@@ -105,7 +105,7 @@ func (self *SmtpDkimKeys) sendPendingWithPublishLock(ctx context.Context, record
 		}
 	}
 	testHookBarrier("smtp.dkim_publish.before", record.Selector)
-	_, err := self.publisher.SmtpDkimKeys(ctx, args)
+	err := self.postWithPublishLock(ctx, args)
 	testHookBarrier("smtp.dkim_publish.after", record.Selector)
 	if err != nil {
 		if smtpDkimRefusedForGood(err) {
@@ -152,7 +152,7 @@ func (self *SmtpDkimKeys) sendRetireWithPublishLock(ctx context.Context, retirin
 		args.Retire = append(args.Retire, &SmtpDkimKeyRetire{Selector: record.Selector, Domain: record.Domain})
 	}
 	testHookBarrier("smtp.dkim_retire.before", "")
-	_, err := self.publisher.SmtpDkimKeys(ctx, args)
+	err := self.postWithPublishLock(ctx, args)
 	testHookBarrier("smtp.dkim_retire.after", "")
 	if err != nil {
 		return err

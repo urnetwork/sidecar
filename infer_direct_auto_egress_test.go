@@ -27,7 +27,7 @@ type testCheckedDirectAutoEgress struct {
 
 func (self *testCheckedDirectAutoEgress) Session(ctx context.Context, args *sidecar.ServiceEgressDialArgs) (sidecar.ServiceEgressDialSession, error) {
 	self.t.Helper()
-	if args.Egress != sidecar.AclComputeEgressAuto || args.ClientId != nil || args.Exit != "" || args.Country != "" {
+	if args.Egress != sidecar.AclComputeEgressAuto || args.ClientId != nil || args.Exit != "" || args.Country != "" || args.RequiredCountry != "" {
 		self.t.Errorf("direct inference attempted a route other than unpinned auto: %+v", args)
 	}
 	return self.egress.Session(ctx, &sidecar.SidecarEgressSessionArgs{
@@ -93,7 +93,7 @@ func TestDirectAutoEgressPreferenceExhaustionAndRecovery(t *testing.T) {
 	infer("initial auto window")
 	infer("reuse the sole eligible exit after exhausting the preference")
 	offer()
-	refuse("no automatic exits offered", "no egress reaches the provider", 2)
+	refuse("no automatic exits offered", "egress_unavailable: auto is unavailable", 2)
 	offer(exitB)
 	infer("automatic exit returns after the outage")
 	// A fresh window opens on A. Its unsafe answer cannot cause a retry on B

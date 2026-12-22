@@ -29,12 +29,12 @@
 // and FS-54 ride along as every Gn-out's, which the tool adds.
 //
 // MLS is Later (owner decision 610; QD-1040, 2026-11-17): the MLS interop freeze, §22.10's 0x0010 artifact, with the
-// mlswg vectors under 0x0001 and owner decision 43's differential runs, and the MLS legs of FS-15, FS-20, FS-24 and
-// FS-104 leave the gates, so this sweep names none of the first, and reads the second open in an item of its own
-// until KEYS reworks those rows onto deliveries. R2's resync half (the ledger's T2-23) is an epoch retention case,
-// and v0 keeps no epochs or acks, so it went with MLS and no test of it is here. §22.10's table, §23.6's M2 row,
-// §23.8's freezes and D-KEYS-10 still name the interop at M2's exit until design-records folds owner decision 610
-// into them; the decision governs.
+// mlswg vectors under 0x0001 and owner decision 43's differential runs, left the gates, so this sweep names none of
+// them, and §22.10's table, §23.6's M2 row, §23.8's freezes and D-KEYS-10 freeze the delivery wire at M2's exit and
+// the MLS wire only when MLS returns (DESIGN-DEFER.md's keys-mls). FS-15, FS-20, FS-24 and FS-104 run on v0's
+// deliveries (QD-1086; owner decision 627), as §22.8's rows say, each case and clause under the convention like any
+// other (fs_keys.go). R2's resync half (the ledger's T2-23) is an epoch retention case, and v0 keeps no epochs or
+// acks, so it went with MLS and no test of it is here.
 
 package fault
 
@@ -130,6 +130,27 @@ func gateM2Cases(catalog *Catalog) map[string][]*GateTest {
 		}
 	}
 	cases[fs133.String()] = tests
+	// Run the same messages at their storage, delivery and policy boundaries,
+	// including the alarms and the release inventory that a fake cannot inspect.
+	cases["FS-150"] = append(gateConventionalTests(catalog.Case("FS-150", "")),
+		&GateTest{Repo: "sidecar", Package: ".", Names: []string{
+			"TestGkmUseDeliveryAndForgedReaderKey", "TestGkmLadderRefusesAMissingKey",
+			"TestParseGenRotateRefusesWhatItCannotVerify", "TestRecordReaderRefusesAForgedWriter",
+			"TestRecordIngestConsumesAForgedWriterUnrecorded", "TestPresenceDecisionNeedsTheDevicesSignature",
+			"TestSocketTicketMacIsWhatAdmits", "TestServiceTlsRefusesWeakKeyExchangeAndChains",
+			"TestSidecarSessionsOnX25519MLKEM768Alone", "TestTlsChainKeysAcceptedRefusesA256BitCurve",
+			"TestTlsFrontNegotiatesX25519MLKEM768First", "TestTlsFrontCountsOlderVisitorSessions",
+			"TestMailReceiverCountsOlderSenderSessions", "TestMailDirectListenerCountsAnOlderSender",
+		}},
+		&GateTest{Repo: "sidecar", Package: "./protocol/bridge", Names: []string{"TestShareCertSignedTakesOnlyDoubleKeys", "TestAShareRidesOnlyAShareSignersDelegation"}},
+		&GateTest{Repo: "sidecar", Package: "./gkmservice", Names: []string{"TestGkmReaderKeyRefusedUnlessTheUploadersOwn", "TestGkmReaderKeyUploadLandsAndReadsBack"}},
+		&GateTest{Repo: "sidecar", Package: "./evsservice", Names: []string{"TestPushRefusesAForeignSignatureBeforeAnyRead", "TestCheckSignatureAndTime"}},
+		&GateTest{Repo: "sidecar", Package: "./socketsservice", Names: []string{"TestGateCommunityClaimSignatureIsTheDialers", "TestSocketRegistrationsRefuseAForgedOrMismatchedClaim", "TestSocketFindJudgesFailedTicketsByTheLeaseKey"}},
+		&GateTest{Repo: "sidecar", Package: "./sidecartest/fault", Tags: "sidecar_testhooks", Names: []string{"TestFs102CommunityForged"}},
+		&GateTest{Repo: "sidecar", Package: "./check", Tags: "sidecar_check", Names: []string{"TestHygieneCurveUsesAreListed", "TestHygieneCurveUsesAllStillMatch", "TestHygieneCurveRowsAreSection26"}},
+		&GateTest{Repo: "server", Package: "./tlsedgehost", Stores: true, Names: []string{"TestEdgeClientsSessionsHoldX25519Mlkem768Alone"}},
+		&GateTest{Repo: "server", Package: "./smtpedgehost", Stores: true, Names: []string{"TestEdgeClientsSessionsHoldX25519Mlkem768Alone"}},
+	)
 	return cases
 }
 
@@ -471,10 +492,6 @@ func gateM2OutItems(catalog *Catalog) []*GateItem {
 		&GateItem{
 			Item:     "twenty agents push for an hour, the test published (R-TEST-7; §23.6's M2 exit)",
 			External: "hardware: the twenty-agent hour on T5's performance host; a run on this host is a smoke, which is no evidence",
-		},
-		&GateItem{
-			Item:     "the MLS legs of FS-15, FS-20, FS-24 and FS-104 left the gates with MLS (owner decision 610; QD-1040), as did the 0x0010 interop, the mlswg vectors, the differential runs and R2's epoch resync: until KEYS reworks those rows onto deliveries their drafted schedules still run, so a pass there counts only their delivery legs",
-			External: "people: the review phase's rework of FS-15, FS-20, FS-24 and FS-104 onto deliveries (KF1-KF7), and design-records' fold of owner decision 610 into §22.8, §22.10, §23.6 and D-KEYS-10",
 		},
 	)
 	return items

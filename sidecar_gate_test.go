@@ -82,6 +82,16 @@ func TestNilGateRefuses(t *testing.T) {
 	}
 }
 
+// Derive the first number past the wire enum independently of the gate.
+// A newly added action must never double as the invalid fixture.
+func testUnassignedSidecarActionKind() SidecarActionKind {
+	last := SidecarActionUnspecified
+	for number := range protocol.SidecarActionKind_name {
+		last = max(last, SidecarActionKind(number))
+	}
+	return last + 1
+}
+
 // Every kind of record.proto's SidecarActionKind but unspecified is one of §5.4's list and reaches the installed
 // gate as it was asked; unspecified and a value past the list are refused before any gate. A kind whose device policy
 // this sidecar has not read, having no follower, is refused before the gate, and reaches it once its policy passes.
@@ -113,10 +123,13 @@ func TestEveryKindReachesGate(t *testing.T) {
 	if len(gate.actions) != len(sidecarGateKinds) {
 		t.Errorf("%d actions reached the gate", len(gate.actions))
 	}
-	for _, kind := range []SidecarActionKind{SidecarActionUnspecified, SidecarActionMailUnsubscribe + 1} {
+	for _, kind := range []SidecarActionKind{SidecarActionUnspecified, testUnassignedSidecarActionKind()} {
 		if err := sidecar.Authorize(t.Context(), testSidecarAction(t, kind), nil); !errors.Is(err, ErrSidecarActionInvalid) {
 			t.Errorf("kind %d: %v", kind, err)
 		}
+	}
+	if len(gate.actions) != len(sidecarGateKinds) {
+		t.Fatal("an invalid kind reached the gate")
 	}
 	for name, action := range map[string]*SidecarAction{
 		"nil":          nil,

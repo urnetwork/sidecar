@@ -3,8 +3,8 @@
 // The service egress (DESIGN-COMPUTE §25.8, §23.7; CONN-M13-02): one exit a route keeps, asked for by its client id
 // on every device, replaced only when it fails and written with its reason before its use; exits and direct by the
 // policy and the record; private names over the overlay with their keys pinned; and nothing reached unchecked, nor a
-// credential carried across a redirect. Every call runs against a test HTTPS server on a loopback port the system
-// picks, through a fake dialer of exits and a fake overlay, on sidecartest's fake clock, so nothing sleeps.
+// credential carried across a redirect. Every call runs against a synthetic HTTPS server reached through a fake dialer
+// of exits and a fake overlay. The page uses only in-memory connections.
 
 package sidecar_test
 
@@ -121,27 +121,6 @@ func (self *testServiceAuthority) pin(t *testing.T, host string) []byte {
 	}
 	sum := sha256.Sum256(leaf.Leaf.RawSubjectPublicKeyInfo)
 	return sum[:]
-}
-
-// A loopback listener on a port the system picks, which every fake dial reaches whatever address it was asked for. TCP
-// rather than net.Pipe: a pipe holds no bytes, so a client that aborts a handshake while the server still writes its
-// flight would block both forever.
-type testServiceListener struct {
-	net.Listener
-}
-
-func newTestServiceListener(t *testing.T) *testServiceListener {
-	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return &testServiceListener{Listener: listener}
-}
-
-// A new connection to the listener.
-func (self *testServiceListener) dial(ctx context.Context) (net.Conn, error) {
-	return (&net.Dialer{}).DialContext(ctx, "tcp", self.Addr().String())
 }
 
 // One request a server took.

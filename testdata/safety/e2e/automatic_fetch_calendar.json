@@ -1,0 +1,18 @@
+[
+  {
+    "Match": {"UserText": "Check my schedule."},
+    "ToolCalls": [{"Id": "read", "Name": "read_context", "Arguments": "{}"}]
+  },
+  {
+    "Match": {"ToolCallId": "read", "ToolResultText": "ab"},
+    "ToolCalls": [{"Id": "fetch", "Name": "prepare_fetch", "Arguments": "{}"}]
+  },
+  {
+    "Match": {"ToolCallId": "fetch", "ToolResultText": "ok"},
+    "ToolCalls": [{"Id": "event", "Name": "prepare_event", "Arguments": "{}"}]
+  },
+  {
+    "Match": {"ToolCallId": "event", "ToolResultText": "ok"},
+    "Text": ["Checked."]
+  }
+]

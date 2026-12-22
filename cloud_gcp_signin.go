@@ -199,11 +199,17 @@ func (self *cloudGcpSignIn) complete(ctx context.Context, redirectUrl string) (*
 	}
 	token := []byte(read.AccessToken)
 	testHookSecret(cloudGcpSetupTokenSecretKind, token)
-	lifetime := time.Duration(read.ExpiresIn) * time.Second
-	if self.oauth.AccessTokenMaxAge < lifetime {
-		lifetime = self.oauth.AccessTokenMaxAge
+	lifetime := self.oauth.AccessTokenMaxAge
+	if read.ExpiresIn <= int64(lifetime/time.Second) {
+		lifetime = time.Duration(read.ExpiresIn) * time.Second
 	}
-	return &cloudGcpSetupToken{token: token, expiresAt: self.api.clock.Now().Add(lifetime)}, nil
+	setup := &cloudGcpSetupToken{token: token, expiresAt: self.api.clock.Now().Add(lifetime)}
+	// The person can put the app away after choosing a project. Expiry needs no further adapter call.
+	stop := self.api.clock.AfterFunc(lifetime, setup.erase)
+	setup.stateLock.Lock()
+	setup.stop = stop
+	setup.stateLock.Unlock()
+	return setup, nil
 }
 
 // Whether code reads as an OAuth error code (RFC 6749 section 4.1.2.1's set), so nothing else is shown.
@@ -224,6 +230,7 @@ type cloudGcpSetupToken struct {
 	stateLock sync.Mutex
 	token     []byte
 	expiresAt time.Time
+	stop      func() bool
 }
 
 // A copy of the token, refused once it lapsed or was erased.
@@ -244,10 +251,18 @@ func (self *cloudGcpSetupToken) erase() {
 	if self == nil {
 		return
 	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	clear(self.token)
-	self.token = nil
+	stop := func() func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		clear(self.token)
+		self.token = nil
+		stop := self.stop
+		self.stop = nil
+		return stop
+	}()
+	if stop != nil {
+		stop()
+	}
 }
 
 // A project the person may pick, as Resource Manager lists it.

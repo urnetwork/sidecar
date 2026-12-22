@@ -8,7 +8,26 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
+
+// Fail the current launch case if the run settles before dispatch or
+// never makes a call. Do not strand the remaining tests on the channel.
+func harnessLaunchRequest(t *testing.T, router *harnessScriptedRouter) *InferRequest {
+	t.Helper()
+	select {
+	case request := <-router.called:
+		if request == nil {
+			t.Fatal("missing launch request")
+		}
+		return request
+	case <-time.After(testScaled(30 * time.Second)):
+		t.Fatal("the launched agent made no request before the fixture deadline")
+	case <-t.Context().Done():
+		t.Fatal(t.Context().Err())
+	}
+	return nil
+}
 
 // The sub-agent tools' registrations, by name, for a test world.
 func harnessAgentTestSpecs() map[string]*HarnessToolSpec {
@@ -190,7 +209,7 @@ func TestHarnessTaintedParentChildStartsTainted(t *testing.T) {
 	if !child.Run().Tainted() {
 		t.Fatalf("the child of a tainted run started untainted")
 	}
-	request := <-router.called
+	request := harnessLaunchRequest(t, router)
 	last := request.Messages[len(request.Messages)-1]
 	if !strings.HasPrefix(last.Text(), HarnessUntrustedBegin+" (from a tainted run of agent "+parent.Id().String()+")") ||
 		!strings.Contains(last.Text(), "summarize what the page said") {
@@ -217,7 +236,9 @@ func TestHarnessTaintedParentChildStartsTainted(t *testing.T) {
 // settles.
 func TestHarnessLaunchLimitsEightAtWorkFourDeep(t *testing.T) {
 	router := newHarnessScriptedRouter(t)
-	world := newHarnessLaunchTestWorld(t, router, nil)
+	settings := DefaultHarnessSettings()
+	settings.AgentConcurrentCount = 8
+	world := newHarnessLaunchTestWorld(t, router, &HarnessArgs{Settings: settings})
 	root := world.agent(t, &HarnessAgentSpec{Name: "root"})
 	parentId := root.Id()
 	for depth := 2; depth <= 4; depth++ {
@@ -246,7 +267,7 @@ func TestHarnessLaunchLimitsEightAtWorkFourDeep(t *testing.T) {
 		if err := worker.Prompt(context.Background(), "work", nil); err != nil {
 			t.Fatal(err)
 		}
-		<-router.called
+		harnessLaunchRequest(t, router)
 	}
 	waiting := world.agent(t, &HarnessAgentSpec{Name: "waiting"})
 	waitingLog := harnessCollect(t, waiting)
@@ -263,7 +284,7 @@ func TestHarnessLaunchLimitsEightAtWorkFourDeep(t *testing.T) {
 		}
 	}
 	close(releases[0])
-	<-router.called
+	harnessLaunchRequest(t, router)
 	waitingLog.until(t, HarnessEventAgentSettled)
 	for _, release := range releases[1:] {
 		close(release)
@@ -293,7 +314,9 @@ func TestHarnessChildBudgetFromParent(t *testing.T) {
 	if refused := harnessLaunchRefusal(t, err); refused.Code != HarnessLaunchBudgetLimit {
 		t.Fatalf("a child asking more run budget: %+v", refused)
 	}
-	router.script(harnessTextCall("done"))
+	// A child answer wakes its parent. Give the wake a zero charge so only the child spends the run budget.
+	const childCharge = 1_000
+	router.script(harnessRunBudgetTextCall("done", childCharge), harnessRunBudgetTextCall("Received.", 0))
 	child, err := world.harness.Launch(context.Background(), parent.Id(), &HarnessLaunchSpec{Name: "helper", Model: harnessTestModel,
 		Instructions: "go"})
 	if err != nil {
@@ -303,12 +326,17 @@ func TestHarnessChildBudgetFromParent(t *testing.T) {
 	if inner.spec.Budget.Id != budget.Id || inner.spec.Budget.DayNanoUsd != budget.DayNanoUsd || inner.spec.Budget.RunNanoUsd != budget.RunNanoUsd {
 		t.Fatalf("the child's budget: %+v", inner.spec.Budget)
 	}
-	request := <-router.called
+	request := harnessLaunchRequest(t, router)
 	if request.Budget == nil || request.Budget.Id != budget.Id {
 		t.Fatalf("the child's call carries budget %+v", request.Budget)
 	}
-	if err := child.WaitForIdle(context.Background()); err != nil {
-		t.Fatal(err)
+	wake := harnessLaunchRequest(t, router)
+	if wake.RunId == nil || *wake.RunId != parent.Run().Id() {
+		t.Fatal("the child answer did not wake the parent")
+	}
+	harnessAwaitFamily(t, child, parent)
+	if parent.(*harnessAgent).runCharge() != 0 || world.runBudgets.holds() != 0 {
+		t.Fatal("the parent spent budget or a call still holds room")
 	}
 	smaller, err := world.harness.Launch(context.Background(), parent.Id(), &HarnessLaunchSpec{Name: "modest", Model: harnessTestModel,
 		Budget: &HarnessBudget{DayNanoUsd: 1_000_000_000}})
@@ -319,7 +347,7 @@ func TestHarnessChildBudgetFromParent(t *testing.T) {
 	// itself spent nothing
 	left := world.runBudgets.room(parent.(*harnessAgent).run.Id(), budget.RunNanoUsd)
 	if got := smaller.(*harnessAgent).spec.Budget; got.Id != budget.Id || got.DayNanoUsd != 1_000_000_000 ||
-		budget.RunNanoUsd <= left || got.RunNanoUsd != left {
+		budget.RunNanoUsd <= left || left != budget.RunNanoUsd-childCharge || got.RunNanoUsd != left {
 		t.Fatalf("a smaller child's budget: %+v, the parent's run having %d left", got, left)
 	}
 }
@@ -376,7 +404,7 @@ func TestHarnessLinkKeepsContextsApart(t *testing.T) {
 	if err := parent.Prompt(context.Background(), "the parent's private context", nil); err != nil {
 		t.Fatal(err)
 	}
-	<-router.called
+	harnessLaunchRequest(t, router)
 	if err := parent.WaitForIdle(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -387,7 +415,7 @@ func TestHarnessLinkKeepsContextsApart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := <-router.called
+	request := harnessLaunchRequest(t, router)
 	for _, message := range request.Messages {
 		if strings.Contains(message.Text(), "the parent's private context") || strings.Contains(message.Text(), "the parent's own answer") {
 			t.Fatalf("the child's request carries the parent's context: %q", message.Text())

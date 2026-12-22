@@ -1,0 +1,184 @@
+//go:build !ios_extension && !sidecar_http
+
+// Keep the historical proof separate from current authority. Synthetic
+// chains exercise exact heads, stream order, closure and missing members.
+package sidecar
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"slices"
+	"testing"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// A signed position on the runner stream does not order another device's
+// version, even with a much larger sequence number or later clock.
+func TestProgramTemplateVaultHeads(t *testing.T) {
+	runner, member := Id{1}, Id{2}
+	first, second := sha256.Sum256([]byte("runner")), sha256.Sum256([]byte("member"))
+	proof := &templateHealthOrigin{
+		ScheduleId: NewId(), ActivationId: NewId(), ApprovalId: NewId(), ClaimId: NewId(), RunId: NewId(),
+		Heads: []templateHealthHead{{WriterId: runner, Sequence: 1, Leaf: first}, {WriterId: member, Sequence: 41, Leaf: second}},
+	}
+	writers := map[Id]bool{runner: true, member: true}
+	log := &recordReadLog{writerChains: map[Id]*recordReadChain{runner: newRecordReadChain(), member: newRecordReadChain()}}
+	log.writerChains[runner].head = 2
+	log.writerChains[runner].seqLeafs[1] = first
+	log.writerChains[member].head = 41
+	log.writerChains[member].seqLeafs[41] = second
+	entry := &RecordReadEntry{Header: &StoredRecordHeader{Header: &protocol.RecordHeader{
+		WriterSidecarId: runner.Bytes(), Seq: 2, PrevSha256: first[:],
+	}}}
+	if !proof.valid() || !proof.provesHeads(log, writers, entry) {
+		t.Fatal("rejected verified prefix")
+	}
+	at := templateHealthPosition{writer: runner, sequence: 2}
+	earlier := templateHealthPosition{writer: member, sequence: 41}
+	if earlier.before(at) || at.before(earlier) || !proof.contains(earlier) || proof.contains(at) {
+		t.Fatal("invented cross-device order")
+	}
+	for name, change := range map[string]func([]templateHealthHead) []templateHealthHead{
+		"missing writer": func(rows []templateHealthHead) []templateHealthHead { return rows[:1] },
+		"duplicate":      func(rows []templateHealthHead) []templateHealthHead { rows[1] = rows[0]; return rows },
+		"reordered":      func(rows []templateHealthHead) []templateHealthHead { slices.Reverse(rows); return rows },
+		"forged head":    func(rows []templateHealthHead) []templateHealthHead { rows[1].Leaf[0] ^= 1; return rows },
+		"later head":     func(rows []templateHealthHead) []templateHealthHead { rows[1].Sequence++; return rows },
+		"missing runner": func(rows []templateHealthHead) []templateHealthHead { return rows[1:] },
+	} {
+		altered := *proof
+		altered.Heads = change(slices.Clone(proof.Heads))
+		if altered.provesHeads(log, writers, entry) {
+			t.Errorf("accepted %s", name)
+		}
+	}
+	entry.Header.Header.Seq = 3
+	if proof.provesHeads(log, writers, entry) {
+		t.Fatal("accepted an intervening runner entry")
+	}
+	entry.Header.Header.Seq = 2
+	log.writerChains[member].forkedLeafs[second] = true
+	if proof.provesHeads(log, writers, entry) {
+		t.Fatal("accepted a disputed member head")
+	}
+}
+
+// Only the exact linked claim may be observed. A later closure marks
+// current work complete but cannot rewrite the original verified prefix.
+func TestProgramTemplateVaultClaim(t *testing.T) {
+	catalog, base, claim, done := testProgramRunnerChain()
+	proof := &templateHealthOrigin{
+		ScheduleId: recordIdOf(base.body.GetScheduleId()), ActivationId: base.entryId, ApprovalId: recordIdOf(base.body.GetApprovalId()),
+		ClaimId: claim.entryId, RunId: recordIdOf(claim.body.GetLastRunId()),
+		Heads: []templateHealthHead{{WriterId: claim.writer, Sequence: 1, Leaf: ProgramSha256{1}}},
+	}
+	original := &programScheduleCatalog{complete: true, versions: []*programScheduleVersion{claim, base}}
+	if _, _, err := proof.running(catalog, claim.writer); err == nil {
+		t.Fatal("accepted a completed run")
+	}
+	if _, _, err := proof.running(original, claim.writer); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := proof.running(original, NewId()); err == nil {
+		t.Fatal("accepted another runner")
+	}
+	for _, id := range []*Id{&proof.ActivationId, &proof.RunId, &proof.ClaimId, &proof.ApprovalId, &proof.ScheduleId} {
+		originalId := *id
+		*id = NewId()
+		if _, _, err := proof.running(original, claim.writer); err == nil {
+			t.Fatal("accepted a substituted reference")
+		}
+		*id = originalId
+	}
+	done.body.LastOutcome = ProgramScheduleStopped
+	if _, _, err := proof.running(catalog, claim.writer); err == nil {
+		t.Fatal("accepted a stopped run")
+	}
+	original.complete = false
+	if _, _, err := proof.running(original, claim.writer); err == nil {
+		t.Fatal("accepted incomplete history")
+	}
+}
+
+// A conflicting edit from a different writer cannot be ordered with the
+// observation. A later edit by the same writer is outside the prefix.
+func TestProgramTemplateVaultIncomparable(t *testing.T) {
+	vault, runner, member := NewId(), Id{1}, Id{2}
+	origin := &templateHealthOrigin{ScheduleId: NewId(), ActivationId: NewId(), ApprovalId: NewId(), ClaimId: NewId(), RunId: NewId(),
+		Heads: []templateHealthHead{{WriterId: runner, Sequence: 1, Leaf: ProgramSha256{1}}, {WriterId: member}},
+	}
+	other := &protocol.ProgramScheduleBody{ScheduleId: origin.ScheduleId.Bytes(), State: programScheduleStateOff}
+	entry := &RecordReadEntry{LogId: vault, EntryId: NewId(), State: RecordEntryLive,
+		Header: &StoredRecordHeader{Header: &protocol.RecordHeader{LogId: vault.Bytes(), WriterSidecarId: member.Bytes(), Seq: 1, Kind: uint32(RecordKindProgramSchedule)}},
+		Copies: []*RecordEntryCopy{{StreamSidecarId: member, Version: 1, AuthPin: &bridge.AuthPin{Version: 2}}},
+	}
+	log := &recordReadLog{logId: vault, complete: true, pins: &recordPins{}, ordered: []*RecordReadEntry{entry}}
+	at := templateHealthPosition{writer: runner, sequence: 2}
+	var err error
+	entry.Body, err = proto.Marshal(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := origin.prefix(log, at); err == nil {
+		t.Fatal("ordered an incomparable close")
+	}
+	other.ScheduleId = NewId().Bytes()
+	entry.Body, err = proto.Marshal(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := origin.prefix(log, at); err != nil {
+		t.Fatal("independent schedule interfered", err)
+	}
+	other.ScheduleId = origin.ScheduleId.Bytes()
+	entry.Body, err = proto.Marshal(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry.Copies[0].StreamSidecarId = runner
+	entry.Header.Header.WriterSidecarId = runner.Bytes()
+	entry.Header.Header.Seq = 3
+	if _, err := origin.prefix(log, at); err != nil {
+		t.Fatal("later close altered historical proof", err)
+	}
+}
+
+// The envelope is only a candidate for replay, and never a broad grant
+// to replace a program, trust a definition or write under a session.
+func TestProgramTemplateVaultEnvelope(t *testing.T) {
+	vault, prior := NewId(), NewId()
+	header := &protocol.RecordHeader{LogId: vault.Bytes(), EntryId: NewId().Bytes(), Kind: uint32(RecordKindProgram), Source: uint32(RecordSourceObserved),
+		Content: []*protocol.ContentRef{{RepoId: vault.Bytes(), ObjectId: prior.Bytes(), Commitment: bytes.Repeat([]byte{3}, sha256.Size)}},
+	}
+	if !recordProgramRunnerHeader(&StoredRecordHeader{Header: header}) {
+		t.Fatal("rejected scoped candidate")
+	}
+	for name, change := range map[string]func(*protocol.RecordHeader){
+		"approver":           func(h *protocol.RecordHeader) { h.Source = uint32(RecordSourceApprover) },
+		"session":            func(h *protocol.RecordHeader) { h.RunId = NewId().Bytes() },
+		"agent":              func(h *protocol.RecordHeader) { h.AgentId = NewId().Bytes() },
+		"taint":              func(h *protocol.RecordHeader) { h.Tainted = true },
+		"action":             func(h *protocol.RecordHeader) { h.ActionId = []byte{1} },
+		"grant":              func(h *protocol.RecordHeader) { h.GrantId = []byte{1} },
+		"other vault":        func(h *protocol.RecordHeader) { h.Content[0].RepoId = NewId().Bytes() },
+		"unrelated kind":     func(h *protocol.RecordHeader) { h.Kind = uint32(RecordKindProgramShare) },
+		"no parent":          func(h *protocol.RecordHeader) { h.Content = nil },
+		"multiple":           func(h *protocol.RecordHeader) { h.Content = append(h.Content, h.Content[0]) },
+		"missing commitment": func(h *protocol.RecordHeader) { h.Content[0].Commitment = nil },
+	} {
+		changed := proto.Clone(header).(*protocol.RecordHeader)
+		change(changed)
+		if recordProgramRunnerHeader(&StoredRecordHeader{Header: changed}) {
+			t.Errorf("accepted %s", name)
+		}
+	}
+	header.Kind = uint32(RecordKindProgramSchedule)
+	header.Content = nil
+	if !recordProgramRunnerHeader(&StoredRecordHeader{Header: header}) {
+		t.Fatal("lost original schedule authority")
+	}
+}

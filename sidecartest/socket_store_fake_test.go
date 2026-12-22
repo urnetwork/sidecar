@@ -125,7 +125,7 @@ func TestFakeSocketClientSetEndsAtItsTtl(t *testing.T) {
 	}
 }
 
-// One Find is one call, whatever it carries (§22.5's one script per Find).
+// Pick handles the verified reports and selects listeners together (§22.5, QD-2052).
 func TestFakeSocketPickIsOneCall(t *testing.T) {
 	ctx := context.Background()
 	clock := NewFakeClock(DefaultClockStart())
@@ -134,7 +134,8 @@ func TestFakeSocketPickIsOneCall(t *testing.T) {
 	networkId := socketSuiteId()
 	listenerId := socketSuiteId()
 	registration := socketSuiteRegistration("")
-	if err := env.mustApplyWhole(networkId, listenerId, 1, registration); err != nil {
+	report, err := env.leaseForReport(networkId, listenerId, 1, registration)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.Pick(ctx, &socketsservice.SocketStorePickRequest{
@@ -142,7 +143,7 @@ func TestFakeSocketPickIsOneCall(t *testing.T) {
 		NameKey:         registration.NameKey(),
 		DialerClientId:  socketSuiteId(),
 		DialerNetworkId: networkId,
-		Reports:         []*socketsservice.SocketStoreReport{{ListenerClientId: listenerId, ListenId: *registration.ListenId}},
+		Reports:         []*socketsservice.SocketStoreReport{report},
 	}); err != nil {
 		t.Fatal(err)
 	}

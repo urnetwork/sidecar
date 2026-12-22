@@ -319,6 +319,10 @@ type ComputeHoldRequest struct {
 	ShortfallMaxNanoUsd int64
 	// A requested incarnation needs its full first interval. A running incarnation may take a partial interval.
 	IntervalMode ComputeIntervalHoldMode
+	// An interval's alone: what its enclave's month has left for it, held before the balance; and at suspension the
+	// network's indexer enclave's grace past the floor (DESIGN-SECOND-PASS.md §48.13; compute_hold_interval.go).
+	IntervalReserveNanoUsd int64
+	IntervalGraceNanoUsd   int64
 }
 
 // What a hold came to.
@@ -329,7 +333,7 @@ type ComputeHoldResult struct {
 	// The Redis TIME of the hold, the operation's start; for a refusal, when it was refused; zero for a repeat whose
 	// hold has settled.
 	Time time.Time
-	// For budget, the request's line that refused, so the refusal names its budget and period (§6.6); nil otherwise.
+	// The line that refused a call or limited a direct reservation (§44.4), when applicable.
 	Line *ComputeBudgetLine
 	// For taken, the reservation the hold took: the request's for a TEE call and a search, the script's for a direct
 	// call or an enclave interval. An interval's reservation is its actual hold and has no budget lines.

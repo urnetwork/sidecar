@@ -23,7 +23,7 @@ var ErrComputeTreasuryArgs = errors.New("compute treasury: arguments refused")
 
 // Whether text is words an operator or a job may keep in a treasury row: from 1 to maxByteCount bytes of UTF-8 with
 // no control character and no space at either end. Never content: a reference, a name, a reason, a job's summary.
-func computeTreasuryTextValid(text string, maxByteCount int) bool {
+func ComputeTreasuryTextValid(text string, maxByteCount int) bool {
 	if text == "" || maxByteCount < len(text) || !utf8.ValidString(text) {
 		return false
 	}
@@ -91,7 +91,7 @@ func computeProviderLedgerCheck(entry *ComputeProviderLedgerEntry, textMaxByteCo
 			return fmt.Errorf("%w: a balance read names no day or note", ErrComputeTreasuryArgs)
 		}
 	case ComputeProviderLedgerReview:
-		if entry.Day == nil || entry.Note == nil || !computeTreasuryTextValid(*entry.Note, textMaxByteCount) {
+		if entry.Day == nil || entry.Note == nil || !ComputeTreasuryTextValid(*entry.Note, textMaxByteCount) {
 			return fmt.Errorf("%w: a review names its day and a note of at most %d bytes", ErrComputeTreasuryArgs, textMaxByteCount)
 		}
 	default:
@@ -224,7 +224,7 @@ func ComputeProviderLedgerOf(env operator.Env, ctx context.Context, provider int
 // A review already closed keeps its first close. A reference that is not words of at most textMaxByteCount bytes
 // refuses.
 func ComputeProviderReviewClose(env operator.Env, ctx context.Context, provider int16, day time.Time, reference string, textMaxByteCount int, now time.Time) (bool, error) {
-	if provider <= 0 || !computeTreasuryTextValid(reference, textMaxByteCount) {
+	if provider <= 0 || !ComputeTreasuryTextValid(reference, textMaxByteCount) {
 		return false, fmt.Errorf("%w: a close names its provider and a reference of at most %d bytes", ErrComputeTreasuryArgs, textMaxByteCount)
 	}
 	db, err := env.Db()
@@ -343,7 +343,7 @@ func computeGammaOpCheck(op *ComputeGammaOp, textMaxByteCount int) error {
 	if venueStep != (op.Venue != nil && op.VenueRef != nil) {
 		return fmt.Errorf("%w: a buy or a withdrawal, and only they, name the venue and its reference", ErrComputeTreasuryArgs)
 	}
-	if venueStep && (*op.Venue != ComputeGammaVenuePrime || !computeTreasuryTextValid(*op.VenueRef, textMaxByteCount)) {
+	if venueStep && (*op.Venue != ComputeGammaVenuePrime || !ComputeTreasuryTextValid(*op.VenueRef, textMaxByteCount)) {
 		return fmt.Errorf("%w: a venue step's venue is Prime and its reference words of at most %d bytes", ErrComputeTreasuryArgs, textMaxByteCount)
 	}
 	chainStep := op.Kind == ComputeGammaOpMint || op.Kind == ComputeGammaOpCap || op.Kind == ComputeGammaOpSpend
@@ -477,6 +477,9 @@ type ComputeProviderCostDay struct {
 	CostNanoUsd int64
 	// The part of it the enclave kinds hold (§9.6's 2, 3 and 4); the rest is inference's and search's.
 	EnclaveCostNanoUsd int64
+	// Direct calls billed past their reservations, independent of cost and payments.
+	OverrunCount   int64
+	OverrunNanoUsd int64
 }
 
 // Each provider's cost by UTC day for the charges that started from since's UTC day up to until's, summed from
@@ -499,7 +502,8 @@ func ComputeProviderCostDays(env operator.Env, ctx context.Context, since time.T
 		rows, err := conn.Query(ctx, `
 			SELECT provider, (start_time AT TIME ZONE 'UTC')::date AS day,
 				sum(cost_nano_usd)::bigint,
-				coalesce(sum(cost_nano_usd) FILTER (WHERE kind = ANY($3::smallint[])), 0)::bigint
+				coalesce(sum(cost_nano_usd) FILTER (WHERE kind = ANY($3::smallint[])), 0)::bigint,
+				count(*) FILTER (WHERE overrun_nano_usd > 0), sum(overrun_nano_usd)::bigint
 			FROM compute_charge
 			WHERE start_time >= $1 AND start_time < $2 AND provider <> 0
 			GROUP BY provider, day
@@ -511,7 +515,7 @@ func ComputeProviderCostDays(env operator.Env, ctx context.Context, since time.T
 		defer rows.Close()
 		for rows.Next() {
 			costDay := &ComputeProviderCostDay{}
-			if err := rows.Scan(&costDay.Provider, &costDay.Day, &costDay.CostNanoUsd, &costDay.EnclaveCostNanoUsd); err != nil {
+			if err := rows.Scan(&costDay.Provider, &costDay.Day, &costDay.CostNanoUsd, &costDay.EnclaveCostNanoUsd, &costDay.OverrunCount, &costDay.OverrunNanoUsd); err != nil {
 				return err
 			}
 			costDay.Day = ComputeUtcDay(costDay.Day)

@@ -1,0 +1,221 @@
+//go:build darwin || linux
+
+// Binds one foreground terminal to one attended Harness event session.
+package main
+
+import (
+	"context"
+	"errors"
+	"os"
+	"time"
+
+	"github.com/urnetwork/sidecar"
+
+	"golang.org/x/sys/unix"
+)
+
+// The local guard checks the active controlling terminal and foreground group on both descriptors.
+// Accept a shell's canonical echoing display, declining nested raw displays and dumb terminals.
+func (self *urCli) liveHarnessConsole() *urHarnessConsole {
+	owner := func(ctx context.Context, input, output *os.File) bool {
+		state, err := unix.IoctlGetTermios(int(input.Fd()), urHarnessConsoleReadTermios)
+		return err == nil && state.Lflag&unix.ICANON != 0 && state.Lflag&unix.ECHO != 0 && self.getenv("TERM") != "dumb"
+	}
+	return self.fileConsole(newUrHarnessConsoleLocal(owner, self.runHarnessConsole))
+}
+
+// Only the poll worker touches the watched connection while attached. Display state stays on the main loop.
+type urHarnessConsolePoll struct {
+	after uint64
+	reply *sidecar.HarnessEventsReply
+	err   error
+}
+
+// Fetch events until cancellation or the end of the run. Never let a blocked send outlive the view.
+func (self *urHarnessView) pollConsole(ctx context.Context, client *sidecar.DaemonClient, polls chan<- urHarnessConsolePoll) {
+	defer close(polls)
+	params := &sidecar.HarnessEventsParams{Network: self.network, Agent: self.agent.Agent, WaitMs: self.cli.settings.HarnessEventsWait.Milliseconds()}
+	for ctx.Err() == nil {
+		reply := &sidecar.HarnessEventsReply{}
+		callCtx, cancel := context.WithTimeout(ctx, self.cli.settings.CallTimeout)
+		err := client.Call(callCtx, sidecar.HarnessDaemonMethodEvents, params, self.person, reply)
+		cancel()
+		select {
+		case <-ctx.Done():
+			return
+		case polls <- urHarnessConsolePoll{params.After, reply, err}:
+		}
+		if err != nil || reply.Closed {
+			return
+		}
+		params.After = reply.Next
+	}
+}
+
+// A terminal lifetime can include multiple attended sessions when the person switches agents.
+func (self *urCli) runHarnessConsole(ctx context.Context, terminal *urHarnessConsoleTerminal, size urHarnessConsoleSize, args urHarnessConsoleArgs, input <-chan []byte) error {
+	var resume urHarnessConsoleSession
+	// Older daemons lack console preferences and in-memory drafts.
+	if err := self.callDaemon(ctx, urHarnessConsoleSessionMethod, &urHarnessConsoleSessionParams{Network: args.network}, true, &resume); err != nil {
+		resume = urHarnessConsoleSession{}
+	}
+	params := &sidecar.HarnessAgentParams{Network: args.network, Name: args.agentName, Model: args.modelName, Task: args.task, Watch: true}
+	args.combination.apply(params)
+	if args.agentName == "" && args.modelName == "" && args.task == "" {
+		params.Agent = resume.Agent
+	}
+	if args.file != nil && args.file.agent != "" {
+		// Returning from the file view reattaches the same agent. It cannot start a different task or pair.
+		params = &sidecar.HarnessAgentParams{Network: args.network, Agent: args.file.agent, Watch: true}
+	}
+	if params.Agent == "" && params.Task == "" && resume.Task.Label() != "" {
+		params.Task = string(resume.Task)
+	}
+	shortGuide := resume.ShortGuide
+	for {
+		view := &urHarnessView{planFirst: args.planFirst, cli: self, network: args.network, person: true, settled: make(chan struct{}, 1), agent: &sidecar.HarnessAgentReply{}}
+		client, err := view.openEventSession(ctx, params, view.agent)
+		if err != nil && urHarnessConsoleNeedsPick(params, err) {
+			task, err := self.pickBeforeRun(ctx, terminal, &size, input, args.network, sidecar.PickerTask(params.Task), defaultUrHarnessConsoleSettings().escapeTimeout)
+			if task == "" || err != nil {
+				return err
+			}
+			params.Task = string(task)
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		view.running = view.agent.Running
+		view.work = newUrHarnessWorkView(view.agent.Agent, view.agent.Run)
+		settings := sidecar.DefaultHarnessSettings()
+		transcript := &urHarnessConsoleTranscript{data: make([]byte, 0, settings.OutputByteCount)}
+		var texts sidecar.HarnessDisclosureTexts
+		if urHarnessDisclosureEntry != nil {
+			texts, view.acker = urHarnessDisclosureEntry(self, args.network)
+		}
+		view.renderer = sidecar.NewHarnessTerminalRenderer(&sidecar.HarnessTerminalRendererArgs{Settings: settings, Out: transcript, Disclosures: texts})
+		screen := &urHarnessLiveScreen{modelTask: sidecar.PickerTask(view.agent.Task), view: view, transcript: transcript, settings: defaultUrHarnessConsoleSettings(), shortGuide: shortGuide}
+		screen.input.privacy = &urHarnessConsolePrivacy{ctx: ctx, cli: self, network: args.network}
+		frame := &screen.input.frame
+		frame.sessionName = view.agent.Name
+		frame.contextShare = view.agent.Model
+		frame.hint = self.takeUpdateHint()
+		if args.file != nil && args.file.notice != "" {
+			frame.hint = args.file.notice
+			args.file.notice = ""
+		}
+		if resume.Agent == view.agent.Agent && resume.Run == view.agent.Run {
+			if resume.Task != "" {
+				screen.modelTask = resume.Task
+			}
+			frame.insertPaste(resume.Draft)
+		}
+		err = screen.attach(ctx, client, terminal, &size, input)
+		if err != nil {
+			return err
+		}
+		save := &urHarnessConsoleSessionParams{Network: args.network, Save: &urHarnessConsoleSession{Agent: view.agent.Agent, Run: view.agent.Run, Task: screen.modelTask, Draft: frame.draft}}
+		if err := view.call(ctx, urHarnessConsoleSessionMethod, save, nil); err != nil && frame.draft != "" {
+			return errors.New("left the run open but the daemon could not keep this draft")
+		}
+		if screen.fileCommand != "" && args.file != nil {
+			args.file.agent, args.file.words = view.agent.Agent, screen.fileCommand
+		}
+		if screen.nextAgent == "" {
+			return nil
+		}
+		params = &sidecar.HarnessAgentParams{Network: args.network, Agent: screen.nextAgent, Watch: true}
+		resume = urHarnessConsoleSession{}
+	}
+}
+
+// The renderer, keyboard and size changes share one loop. Detach cancels polling without aborting or closing the run.
+func (self *urHarnessLiveScreen) attach(ctx context.Context, client *sidecar.DaemonClient, terminal *urHarnessConsoleTerminal, size *urHarnessConsoleSize, input <-chan []byte) error {
+	ctx, cancel := context.WithCancel(ctx)
+	polls := make(chan urHarnessConsolePoll)
+	go self.view.pollConsole(ctx, client, polls)
+	defer func() {
+		cancel()
+		client.Close()
+		for range polls {
+		}
+	}()
+	decoder := newUrHarnessConsoleDecoder(self.settings.draftBytes)
+	defer decoder.close()
+	self.input.lifetime = decoder.lifetime
+	self.refreshPills(ctx)
+	threadFeed := self.view.threadFeed(ctx)
+	var escape <-chan time.Time
+	var decision *urHarnessConsoleEscapeDecision
+	resizes := terminal.resizes
+	receive := func(event *urHarnessConsoleInputEvent) {
+		self.receive(ctx, event)
+		if self.nextAgent != "" || self.fileCommand != "" {
+			decoder.close()
+		}
+	}
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if size.columns > 0 && size.rows > 0 {
+			if err := terminal.write(self.layout(*size).screen()); err != nil {
+				return err
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case _, ok := <-resizes:
+			if !ok {
+				resizes = nil
+				continue
+			}
+			next, err := terminal.size()
+			if err != nil {
+				return err
+			}
+			*size = next
+		case review, ok := <-threadFeed:
+			if !ok {
+				threadFeed = nil
+				continue
+			}
+			self.threadSnapshot(review)
+		case poll, ok := <-polls:
+			if !ok {
+				return ctx.Err()
+			}
+			if poll.err != nil {
+				return poll.err
+			}
+			discarded := self.transcript.discarded
+			self.view.presentEvents(ctx, poll.reply, poll.after)
+			self.scrollback.discardTextPrefix(self.transcript.discarded - discarded)
+			if poll.reply.Closed {
+				return errUrHarnessRunClosed
+			}
+			self.refreshPills(ctx)
+		case chunk, ok := <-input:
+			if !ok {
+				return nil
+			}
+			decoder.feed(chunk, receive)
+			if decoder.lifetime.closed {
+				return nil
+			}
+			if decoder.escape != decision {
+				decision = decoder.escape
+				escape = nil
+				if decision != nil {
+					escape = time.After(self.settings.escapeTimeout)
+				}
+			}
+		case <-escape:
+			decoder.expireEscape(decision, receive)
+			escape = nil
+			decision = nil
+		}
+	}
+}

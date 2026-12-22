@@ -121,8 +121,24 @@ func VerifyRecordEntry(auth RecordAuthView, logId Id, signedBytes []byte, arriva
 	if err := bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgSigning, key); err != nil {
 		return nil, fmt.Errorf("%w: its signature: %v", ErrRecordEntryRefused, err)
 	}
+	if header.Kind().reservedRedaction() {
+		// Never accept a deposit, a reader's assertion of authority or
+		// an old pin interpreted against current membership.
+		vault, ok := recordProgramVault(judged, writerId)
+		row := header.Header
+		source := RecordSource(row.GetSource())
+		if arrival.UnretainedAtHead || arrival.StreamSidecarId != writerId || !ok || vault != logId ||
+			len(row.GetAgentId()) != 0 || row.GetAgentSource() != 0 || len(row.GetActionId()) != 0 ||
+			source != RecordSourceApprover && source != RecordSourceObserved {
+			return nil, ErrRecordEntryRefused
+		}
+	}
 	if recordProgramKind(header.Kind()) {
 		vaultId, ok := recordProgramVault(judged, writerId)
+		if !ok && recordProgramRunnerHeader(header) {
+			_, vaultId, ok = recordProgramRunnerVault(judged, writerId)
+			header.programRunner = ok
+		}
 		if !ok || vaultId != logId || arrival.StreamSidecarId != writerId {
 			return nil, fmt.Errorf("%w: a program record outside its member's own vault stream", ErrRecordEntryRefused)
 		}

@@ -144,6 +144,24 @@ func TestCopilotInstallDiffsAreGolden(t *testing.T) {
 	}
 }
 
+// Check the complete entry after both installation and repair. The harness
+// and the initial agent have the same spelling but occupy different slots.
+func testCopilotInstalledEntry(t *testing.T, after []byte) {
+	t.Helper()
+	root, err := harnessParseJson(after, sidecar.DefaultSidecarSettings().Ingest.HarnessConfigDepthCount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, err := harnessJsonValue(after, root.get("mcpServers").get(urMcpServerName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"command": testHarnessUrPath, "args": []any{"mcp", "--harness", "copilot", "--agent", "copilot"}, "tools": []any{"*"}}
+	if !reflect.DeepEqual(entry, want) {
+		t.Errorf("mcpServers.ur is %v, want %v", entry, want)
+	}
+}
+
 // The install writes ur's MCP entry into mcp-config.json, every tool declared, and its whole hooks file, each of the
 // eight events running ur hook copilot; the person's settings and own hooks file stay as they were; the seal holds the
 // two files; the skills go under ~/.agents/skills; and running it again changes nothing.
@@ -169,18 +187,7 @@ func TestCopilotInstallWritesItsFiles(t *testing.T) {
 			t.Errorf("the person's line %q is gone:\n%s", line, after)
 		}
 	}
-	root, err := harnessParseJson(after, sidecar.DefaultSidecarSettings().Ingest.HarnessConfigDepthCount)
-	if err != nil {
-		t.Fatal(err)
-	}
-	entry, err := harnessJsonValue(after, root.get("mcpServers").get(urMcpServerName))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := map[string]any{"command": testHarnessUrPath, "args": []any{"mcp", "--harness", "copilot"}, "tools": []any{"*"}}
-	if !reflect.DeepEqual(entry, want) {
-		t.Errorf("mcpServers.ur is %v, want %v", entry, want)
-	}
+	testCopilotInstalledEntry(t, after)
 	hooks, err := os.ReadFile(testCopilotHooks(home))
 	if err != nil {
 		t.Fatal(err)
@@ -350,7 +357,12 @@ func TestCopilotWidenedEntryChangesHash(t *testing.T) {
         "*"
       ]`, replacement: `"tools": ["dns_set"]`},
 		{name: "an added member", old: `"command": "/opt/ur/bin/ur",`, replacement: `"command": "/opt/ur/bin/ur", "trust": true,`},
-		{name: "another harness named", old: `"copilot"`, replacement: `"claude"`},
+		{name: "another harness named", old: `"--harness",
+        "copilot"`, replacement: `"--harness",
+        "claude"`},
+		{name: "another agent named", old: `"--agent",
+        "copilot"`, replacement: `"--agent",
+        "other"`},
 	}
 	for _, change := range changes {
 		home := testHarnessHome(t, copilotHookHarness)
@@ -370,6 +382,7 @@ func TestCopilotWidenedEntryChangesHash(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		testCopilotInstalledEntry(t, content)
 		if strings.Contains(string(content), `"trust": true`) || strings.Contains(string(content), `["dns_set"]`) {
 			t.Errorf("%s survived the install:\n%s", change.name, content)
 		}

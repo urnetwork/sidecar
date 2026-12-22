@@ -203,6 +203,12 @@ func (self *ConfigState) searchWriterMember(sidecar Id) (Id, bool) {
 
 // Every ref is named by local verified evidence and scoped to the reader that holds it.
 func (self *memberSearchSource) Repos(ctx context.Context) ([]*SearchScopeRepo, error) {
+	return self.repos(ctx, nil)
+}
+
+// A remote serving cursor may carry the indexer's current authority for
+// one mailbox. Local queries and all sync rounds use Repos with no such grant.
+func (self *memberSearchSource) repos(ctx context.Context, mailboxes map[Id]memberSearchMailboxSeat) ([]*SearchScopeRepo, error) {
 	state := self.state()
 	if state == nil {
 		return nil, ErrSidecarSearchUnavailable
@@ -244,21 +250,22 @@ func (self *memberSearchSource) Repos(ctx context.Context) ([]*SearchScopeRepo, 
 		if !repo.Readable || indexRepoExcluded(repo.Kind) {
 			continue
 		}
+		history := self.host.running.historyView(self.record, id, repo.Kind)
+		if history != nil {
+			if history.unavailable {
+				continue
+			}
+			authorized := repo.valid
+			repo.valid = func() bool { return authorized() && history.valid() }
+			repo.privateScan = history.localOnly()
+		}
 		repo.ReceiptRequired = aclRepoKindOwnerBound(repo.Kind) && !rights.Has(AclEvsWrite)
 		repo.Refs, err = self.refs(repo, len(row.GetPrefixRules()) == 0, live)
 		if err != nil {
 			return nil, err
 		}
 		if repo.GroupInbox || repo.Kind == protocol.RepoKind_REPO_KIND_MAILBOX {
-			mail := self.heldMail(id)
-			if mail == nil {
-				for _, ref := range repo.Refs {
-					ref.Unbuilt = true
-				}
-			} else {
-				authorized := repo.valid
-				repo.valid = func() bool { return authorized() && mail() }
-			}
+			self.holdMailbox(repo, state, mailboxes[id])
 		}
 		if memberSearchCompanion(repo.Kind) && slices.ContainsFunc(repo.Refs, func(ref *SearchScopeRef) bool { return !ref.Unbuilt && !ref.IndexOff }) {
 			rows, valid := self.recordIndexRows(ctx, repo)
@@ -435,7 +442,7 @@ func (self *memberSearchSource) refs(repo *SearchScopeRepo, unrestricted bool, l
 		refs[id] = ref
 	}
 	defaultFileRef := memberSearchDefaultFileRef(repo.Kind)
-	if memberSearchCompanion(repo.Kind) {
+	if memberSearchCompanion(repo.Kind) && !repo.privateScan {
 		index, err := EvsRefId(key, EvsIndexRefName)
 		if err != nil {
 			return nil, err
@@ -497,7 +504,7 @@ func (self *memberSearchSource) refs(repo *SearchScopeRepo, unrestricted bool, l
 	}
 	out := make([]*SearchScopeRef, 0, len(refs))
 	for _, r := range refs {
-		if unrestricted && (r.Companion || defaultFileRef != "" && (!memberSearchRecordKind(repo.Kind) || r.Name == defaultFileRef)) {
+		if unrestricted && !repo.privateScan && (r.Companion || defaultFileRef != "" && (!memberSearchRecordKind(repo.Kind) || r.Name == defaultFileRef)) {
 			live[[2]Id{repo.RepoId, r.indexId()}] = true
 			if err := self.follow(repo, r); err != nil {
 				return nil, err
@@ -529,7 +536,7 @@ func (self *memberSearchSource) follow(repo *SearchScopeRepo, ref *SearchScopeRe
 		nonWriter, deposit := searchReceiptFollowArgs(repo, self.record.Receipts().Deposit)
 		source := &memberIndexSource{member: self, store: newIndexEvsStore(self.evs.Repo(repo.RepoId), []byte(ref.Name), ref.Companion), contentRef: indexId, kind: repo.Kind, nonWriter: nonWriter}
 		source.store.searchMetadata = nonWriter
-		err := self.syncer.Follow(&searchSyncRefArgs{repoId: repo.RepoId, refId: indexId, repoKind: repo.Kind, companion: ref.Companion, source: source, nonWriter: nonWriter, depositReceipt: deposit,
+		err := self.syncer.Follow(&searchSyncRefArgs{repoId: repo.RepoId, refId: indexId, repoKind: repo.Kind, groupInbox: repo.GroupInbox, companion: ref.Companion, source: source, nonWriter: nonWriter, depositReceipt: deposit,
 			keepLatest: func() bool { return self.policy.KeepsLatest(repo.Kind) }, keepAll: func() bool { return self.policy.KeepsAll(repo.RepoId, 0) },
 			mayErase: func(signer Id, when int64) bool {
 				state := self.state()

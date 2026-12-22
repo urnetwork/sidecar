@@ -57,6 +57,8 @@ func inferModelCallRoute(kind InferCatalogKind) (string, error) {
 		return RecordModelCallRouteTee, nil
 	case InferCatalogKindDirect:
 		return RecordModelCallRouteDirect, nil
+	case InferCatalogKindPlan:
+		return RecordModelCallRoutePlan, nil
 	}
 	return "", fmt.Errorf("%w: a %s entry is no model's", ErrInferModelCallInvalid, kind)
 }
@@ -88,6 +90,19 @@ func InferModelCall(args *InferModelCallArgs) (*protocol.ModelCallBody, error) {
 		RequestId: args.RequestId,
 		Route:     route,
 	}
+	if route == RecordModelCallRouteDirect || route == RecordModelCallRoutePlan {
+		choice := call.Egress
+		if args.Usage != nil && args.Usage.modelExit != "" {
+			choice = args.Usage.modelExit
+		}
+		if choice == "" {
+			choice = ModelEgressAuto
+			if route == RecordModelCallRoutePlan {
+				choice = ModelEgressDevice
+			}
+		}
+		body.Exit = string(choice)
+	}
 	if !args.StartedAt.IsZero() {
 		body.StartedMillis = args.StartedAt.UnixMilli()
 	}
@@ -98,12 +113,14 @@ func InferModelCall(args *InferModelCallArgs) (*protocol.ModelCallBody, error) {
 		body.InputTokens = usage.InputTokens
 		body.OutputTokens = usage.OutputTokens
 		body.CacheReadTokens = usage.CachedTokens
-		if route != RecordModelCallRouteLocal {
+		body.CacheWriteTokens = usage.CacheWriteTokens
+		if route != RecordModelCallRouteLocal && route != RecordModelCallRoutePlan {
 			body.ReportedMicroUsd = inferMicroUsd(usage.ChargeNanoUsd)
 		}
 	}
-	if route != RecordModelCallRouteLocal {
+	if route != RecordModelCallRouteLocal && route != RecordModelCallRoutePlan {
 		body.CatalogVersion = args.CatalogVersion
+		body.Tier = inferTierInteractive
 	}
 	switch {
 	case route == RecordModelCallRouteTee && args.Attestation == nil:
@@ -111,6 +128,16 @@ func InferModelCall(args *InferModelCallArgs) (*protocol.ModelCallBody, error) {
 	case route != RecordModelCallRouteTee && args.Attestation != nil:
 		return nil, fmt.Errorf("%w: an attestation on a %s call", ErrInferModelCallInvalid, route)
 	case route == RecordModelCallRouteTee:
+		body.SellerChoice = "picked"
+		if call.anySeller {
+			body.SellerChoice = "any_verified"
+		}
+		if call.offer != nil {
+			if call.offer.name != call.Name || call.offer.provider != call.Entry.Provider || !call.offer.verified || !call.offer.allowed || call.offer.excluded || (call.offer.tier.Name != inferTierBatch && call.offer.tier.Name != inferTierInteractive) {
+				return nil, ErrInferModelCallInvalid
+			}
+			body.Tier = call.offer.tier.Name
+		}
 		body.Attestation = proto.Clone(args.Attestation).(*protocol.AttestationResult)
 		// the platform the policy profile names, attested; the model stays as the provider names it
 		body.Platform = &protocol.ModelField{Value: args.Attestation.GetProfileId(), Evidence: RecordModelEvidenceAttested}

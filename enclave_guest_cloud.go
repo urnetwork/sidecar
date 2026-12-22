@@ -22,13 +22,12 @@
 //	enroll     with the invite and the keys the evidence bound, under a sidecar id this guest draws, since no device
 //	           drew one; the caller's enrollment writes the boot line the device matches it by (D-CORE-26)
 //	join       once the settings are taken, which must anchor to the invite's genesis at or past its head, the data
-//	           disk mounted on the store directory (EnclaveDataDisk, D-ENC-19), then the join
+//	           disk mounted for an indexer only (EnclaveDataDisk, D-ENC-19), then the join
 //
 // cloud-boot's reader (cli/cloud_boot_metadata.go) reads a cloud indexer's invite alone and lives in package main, so
-// this file reads the enclave's three names itself. Held, each failing closed: extending H into a vTPM PCR on Google's
-// SEV-SNP (cloud-attest's Google path, without which the device's policy lists no gcp profile), and `ur enclave boot`'s
-// cloud mode (cli/cmd_enclave_boot.go), which builds EnclaveGuestCloud over the serial console, the daemon's Sidecar
-// and the data disk.
+// this file reads the enclave's three names itself. The measured cloud command binds the serial console,
+// memory enrollment, follower and exact indexer disk (QD-2183 and QD-2184). On Google SEV-SNP the boot extends H
+// as PCR 15's final event before enrollment. Live vTPM evidence and Google image release measurements remain held.
 
 package sidecar
 
@@ -49,6 +48,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/google/go-tpm/tpm2"
+	"github.com/google/go-tpm/tpm2/transport"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
@@ -79,6 +80,7 @@ type EnclaveSettingsServer struct {
 	makerId   Id
 	sidecarId Id
 	formats   EnclaveFormatSettings
+	current   func(context.Context) error
 	open      func(sealed []byte) (*protocol.EnclaveProvisionBundle, error)
 	take      func(ctx context.Context, bundle *protocol.EnclaveProvisionBundle) error
 	closed    atomic.Bool
@@ -150,6 +152,9 @@ func (self *EnclaveSettingsServer) handle(ctx context.Context, request *Subproto
 	if request == nil || request.Peer == nil || request.Peer.Admission == nil || request.Peer.SidecarId != self.makerId {
 		return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_PERMISSION_DENIED}
 	}
+	if self.current != nil && self.current(ctx) != nil {
+		return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_PERMISSION_DENIED}
+	}
 	settingsRequest := &protocol.EnclaveSettingsRequest{}
 	// The one bytes field has only a tag and a length besides its sealed bytes.
 	if len(request.Body) > protowire.SizeTag(1)+protowire.SizeBytes(self.formats.BundleMaxByteCount) ||
@@ -168,7 +173,13 @@ func (self *EnclaveSettingsServer) handle(ctx context.Context, request *Subproto
 	if mustTake {
 		// the barriers with no lock held: a held one stalls only this request
 		testHookBarrier("enclave.guest_cloud.settings.before", self.sidecarId.String())
-		err := self.take(ctx, bundle)
+		// Opening can outlast the guest's admission. Keep the claim until
+		// the recheck and take finish so a retry cannot overtake either.
+		if self.current != nil && self.current(ctx) != nil {
+			err = &SubprotocolError{Code: protocol.ErrorCode_ERR_PERMISSION_DENIED}
+		} else {
+			err = self.take(ctx, bundle)
+		}
 		testHookBarrier("enclave.guest_cloud.settings.after", self.sidecarId.String())
 		func() {
 			self.stateLock.Lock()
@@ -583,6 +594,8 @@ type EnclaveGuestCloudArgs struct {
 	// The VM's metadata (EnclaveCloudMetadata over the daemon's marked client), a test's.
 	Launch EnclaveCloudLaunchSource
 	Quoter EnclaveGuestQuoter
+	// The guest's connection to the Shielded VM vTPM. Required only on Google SEV-SNP.
+	GcpVtpm transport.TPM
 	// The host firewall, and the tun its table names; nil refuses the boot, since nothing may dial before it.
 	Firewall     *EnclaveHostFirewall
 	TunInterface string
@@ -595,6 +608,8 @@ type EnclaveGuestCloudArgs struct {
 	Enroll func(ctx context.Context, credential *SidecarEnrollCredential) error
 	// Attaches the settings server to the enrolled Sidecar, so its maker's ENCLAVE_SETTINGS reaches it over the overlay.
 	Serve func(ctx context.Context, server *EnclaveSettingsServer) error
+	// The measured host's live admission and enrolled follower check. A synthetic guest may supply its own Serve.
+	Current func(context.Context) error
 	// Mounts the VM's persistent data disk on the store directory of B's network (EnclaveDataDisk; D-ENC-19) before the
 	// join opens anything there.
 	MountDataDisk func(ctx context.Context, bootstrap *protocol.EnclaveBootstrap) error
@@ -649,6 +664,32 @@ func NewEnclaveGuestCloud(args *EnclaveGuestCloudArgs) (*EnclaveGuestCloud, erro
 		nonces:   map[string]bool{},
 	}
 	return &EnclaveGuestCloud{args: args, cloudSettings: cloudSettings, guest: guest}, nil
+}
+
+// Extend the SHA-256 bank once with SHA-256(H), H being the final event data after the measured boot events.
+// A failed command may have reached the vTPM, so the caller must abort this boot without retrying (QD-2043).
+func (self *EnclaveGuestCloud) bindGcpSnp(keys *protocol.EnclavePublicKeys) error {
+	if self.args.GcpVtpm == nil {
+		return errors.New("Google SEV-SNP requires a Shielded VM vTPM")
+	}
+	keysSha256, err := EnclavePublicKeysSha256(keys)
+	if err != nil {
+		return err
+	}
+	digest := sha256.Sum256(keysSha256[:])
+	extend := tpm2.PCRExtend{
+		PCRHandle: tpm2.AuthHandle{
+			Handle: tpm2.TPMHandle(attestGceVtpmBindingPcr),
+			Auth:   tpm2.PasswordAuth(nil),
+		},
+		Digests: tpm2.TPMLDigestValues{Digests: []tpm2.TPMTHA{
+			{HashAlg: tpm2.TPMAlgSHA256, Digest: digest[:]},
+		}},
+	}
+	if _, err := extend.Execute(self.args.GcpVtpm); err != nil {
+		return fmt.Errorf("extending the Google SEV-SNP binding PCR: %w", err)
+	}
+	return nil
 }
 
 // See EnclaveGuestCloud: answers only once the join returned, or the first step that failed.
@@ -709,7 +750,11 @@ func (self *EnclaveGuestCloud) Boot(ctx context.Context) error {
 		self.guest.keys = keys
 	}()
 
-	answer, err := self.guest.Evidence(ctx, launch.Nonce)
+	var bindSnp func(keys *protocol.EnclavePublicKeys) error
+	if launch.Cloud == EnclaveProviderGcp {
+		bindSnp = self.bindGcpSnp
+	}
+	answer, err := self.guest.evidence(ctx, launch.Nonce, bindSnp)
 	if err != nil {
 		return fmt.Errorf("%w: the metadata's nonce: %w", ErrEnclaveBootFailed, err)
 	}
@@ -767,6 +812,7 @@ func (self *EnclaveGuestCloud) Boot(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrEnclaveBootFailed, err)
 	}
+	server.current = self.args.Current
 	if err := self.args.Serve(ctx, server); err != nil {
 		server.Close()
 		return fmt.Errorf("%w: the settings server: %w", ErrEnclaveBootFailed, err)

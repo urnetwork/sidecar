@@ -145,6 +145,9 @@ type McpServerSettings struct {
 	SearchTools *sidecar.SearchToolSettings
 	// DESIGN-COMPUTE §28's support skill, whose switch decides whether its tools are registered (tools_support.go).
 	Support *sidecar.SupportSettings
+	// DESIGN-COMPUTE §20.9's skill set, whose skills skill_read answers (tools_skill.go). Nil takes the release's
+	// defaults.
+	Skill *sidecar.SkillSettings
 	// The longest line a session reads, the daemon's request bound (SidecarLocalSettings.RequestByteCount): a line
 	// past it closes the session, as a control session's does.
 	RequestByteCount int64
@@ -171,6 +174,7 @@ func NewMcpServerSettings(settings *sidecar.SidecarSettings, version string) *Mc
 		Search:           &search,
 		SearchTools:      sidecar.DefaultSearchToolSettings(),
 		Support:          settings.Support,
+		Skill:            settings.Skill,
 		RequestByteCount: settings.LocalSettings.RequestByteCount,
 		Version:          version,
 		Clock:            settings.Clock,
@@ -190,6 +194,7 @@ type McpServer struct {
 	processes sidecar.ProcessTable
 	binder    *RunBinder
 	hooks     mcpHooks
+	attached  mcpAttachedBindings
 
 	stateLock sync.Mutex
 	// one go-sdk Server per instructions text
@@ -205,12 +210,15 @@ type McpServer struct {
 	// nil refuses every subscription
 	subscribeCheck McpSubscribeCheck
 	// run_restore's points (tools_restore.go); nil answers unavailable
+	threadSource  func(networkId sidecar.Id, runId sidecar.Id) (sidecar.ThreadSource, bool)
 	restorePoints *RestorePoints
 	// the bridge tools' filings and listing (tools_bridge.go); nil answers unavailable
 	bridges McpBridges
 	// the search the installed search tools reach, which a hit argument resolves through (tools_hit.go); nil while no
 	// search tool is installed, which opens no hit
 	searchOf mcpSearchOfFunction
+	// the installed tools that read only the release's text and resolve no network (McpToolSpec.Release)
+	releaseTools map[string]bool
 }
 
 // A server for daemon.
@@ -237,6 +245,8 @@ func NewMcpServer(daemon McpDaemon, settings *McpServerSettings) *McpServer {
 		serverSessions:      map[*gomcp.ServerSession]*McpSession{},
 	}
 	self.binder = newRunBinder(self)
+	self.attached.commands = newAttachedSessionCommands(processes)
+	self.attached.commands.binder = self.binder
 	registered := func() McpClaimsInstructions {
 		mcpClaimsInstructionsRegistered.stateLock.Lock()
 		defer mcpClaimsInstructionsRegistered.stateLock.Unlock()
@@ -405,6 +415,7 @@ func (self *McpServer) newSessionAt(ctx context.Context, hello *sidecar.DaemonHe
 		session.claims = claimsDaemon.SessionClaims(hello)
 		if session.claims != nil {
 			if networkId, err := self.daemon.ResolveNetwork(hello, ""); err == nil {
+				session.startNetworkId = networkId
 				session.startClaims = session.claims.For(ctx, networkId)
 			}
 		}
@@ -429,7 +440,8 @@ func (self *McpServer) Serve(ctx context.Context, hello *sidecar.DaemonHello, st
 	// no request reaches the middleware before the session is known by its go-sdk session
 	gate := make(chan struct{})
 	reader := &mcpLineReader{reader: stream, gate: gate, maxByteCount: self.settings.RequestByteCount}
-	transport := &gomcp.IOTransport{Reader: reader, Writer: &mcpStreamWriter{writer: stream}}
+	session.attachedWriter = &mcpStreamWriter{writer: stream}
+	transport := &gomcp.IOTransport{Reader: reader, Writer: session.attachedWriter}
 	serverSession, err := server.Connect(ctx, transport, nil)
 	if err != nil {
 		close(gate)
@@ -479,6 +491,16 @@ func (self *McpServer) middleware(next gomcp.MethodHandler) gomcp.MethodHandler 
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: "no session"}
 		}
 		ctx = context.WithValue(ctx, mcpSessionContextKey{}, session)
+		if method == "initialize" || method == "server/discover" {
+			answer, err := next(ctx, method, request)
+			if err == nil {
+				self.attachHandshake(ctx, session, method, request, answer)
+				if method == "initialize" {
+					answer = self.claudeResult(session, answer)
+				}
+			}
+			return answer, err
+		}
 		if method != mcpMethodToolsCall && method != mcpMethodResourcesRead {
 			return next(ctx, method, request)
 		}
@@ -487,6 +509,18 @@ func (self *McpServer) middleware(next gomcp.MethodHandler) gomcp.MethodHandler 
 		}
 		network := ""
 		if params, ok := request.GetParams().(*gomcp.CallToolParamsRaw); ok {
+			if self.releaseTool(params.Name) {
+				// the release's own text: no network to resolve, so it answers a Locked or Unenrolled daemon too
+				result, err := session.limits.run(ctx, func(ctx context.Context) (any, error) {
+					ctx = context.WithValue(ctx, mcpCallContextKey{}, &McpCall{Session: session})
+					return next(ctx, method, request)
+				})
+				if err != nil {
+					return nil, err
+				}
+				answer, _ := result.(gomcp.Result)
+				return answer, nil
+			}
 			network = mcpNetworkArgument(params.Arguments)
 		}
 		if params, ok := request.GetParams().(*gomcp.ReadResourceParams); ok && strings.HasPrefix(params.URI, mcpEvsUriPrefix) {
@@ -510,6 +544,23 @@ func (self *McpServer) middleware(next gomcp.MethodHandler) gomcp.MethodHandler 
 		answer, _ := result.(gomcp.Result)
 		return answer, nil
 	}
+}
+
+// Notes the installed tools that resolve no network (McpToolSpec.Release).
+func (self *McpServer) setReleaseTools(names []string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.releaseTools = map[string]bool{}
+	for _, name := range names {
+		self.releaseTools[name] = true
+	}
+}
+
+// Whether the installed tool named name resolves no network.
+func (self *McpServer) releaseTool(name string) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.releaseTools[name]
 }
 
 // A call's network, resolved by §5.8's rules and ready: refused with FAILED_PRECONDITION when none resolves, or when
@@ -623,14 +674,24 @@ var errMcpLineTooLong = errors.New("an mcp line past the request bound")
 
 // A session's output: the stream, which the daemon closes once Serve returns.
 type mcpStreamWriter struct {
-	writer io.Writer
+	writeLock sync.Mutex
+	closed    bool
+	writer    io.Writer
 }
 
 func (self *mcpStreamWriter) Write(p []byte) (int, error) {
+	self.writeLock.Lock()
+	defer self.writeLock.Unlock()
+	if self.closed {
+		return 0, io.ErrClosedPipe
+	}
 	return self.writer.Write(p)
 }
 
 func (self *mcpStreamWriter) Close() error {
+	self.writeLock.Lock()
+	defer self.writeLock.Unlock()
+	self.closed = true
 	return nil
 }
 

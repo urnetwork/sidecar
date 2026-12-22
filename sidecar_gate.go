@@ -5,8 +5,9 @@
 // spend check passes, the use reserved durably before the effect (D-MCP-11), or writes an ApprovalRequest and answers
 // *ApprovalPendingError, which Authorize announces as approval_pending.
 //
-// Fail closed: until the host installs §16's gate (Sidecar.InstallApprovalGate, record_gate.go), sidecarGateDeny
-// refuses every action, and a nil gate never passes. A kind whose network policy the device reads itself
+// Fail closed: the host installs §16's gate (Sidecar.InstallApprovalGate, record_gate.go) or supplies it
+// privately to one native SDK mail call (QD-2025). Without either, sidecarGateDeny refuses every action.
+// A kind whose network policy the device reads itself
 // (sidecarGatePolicyKinds: kind 28 under the compute block's programs.share, DESIGN-COMPUTE §29.12) is held to it
 // before any gate sees it, and refused on a leg that registered no reading of it.
 // The run binding (RunId, AgentId) and the decision pass through unchanged, so §16's gate judges a tainted run's
@@ -122,6 +123,8 @@ var sidecarGateKinds = [...]SidecarActionKind{
 	SidecarActionProgramShare,
 	SidecarActionProgramSchedule,
 	SidecarActionMailUnsubscribe,
+	SidecarActionDeliveryReview,
+	SidecarActionThreadsFinish,
 }
 
 // Whether kind is one of §5.4's.
@@ -209,11 +212,41 @@ func (self *Sidecar) gate() SidecarGate {
 	return self.gates.gate
 }
 
+// The single native SDK call carrying a private mail gate when the host has no installed gate (QD-2025).
+// Neither the gate nor this key is published. The action pointer and once guard reject copies and replay.
+type sidecarMailGate struct {
+	owner  *Sidecar
+	action *SidecarAction
+	gate   SidecarGate
+	once   sync.Once
+}
+
+// Only the original send or personal address call has a value under this key.
+type sidecarMailGateKey struct{}
+
+// Returns the installed gate, or the one this exact native action provided. A host gate that arrived after
+// the call was prepared invalidates the private route. Other calls keep the normal refusal.
+func (self *Sidecar) actionGate(ctx context.Context, action *SidecarAction, decision *bridge.Signed) SidecarGate {
+	scoped, _ := ctx.Value(sidecarMailGateKey{}).(*sidecarMailGate)
+	if scoped == nil {
+		return self.gate()
+	}
+	self.gates.stateLock.Lock()
+	defer self.gates.stateLock.Unlock()
+	if self.gates.gate != nil || scoped.owner != self || decision != nil || scoped.action != action ||
+		(action.Kind != SidecarActionMail && action.Kind != SidecarActionAliasCreate) || ctx.Err() != nil {
+		return sidecarGateDeny{}
+	}
+	var selected SidecarGate = sidecarGateDeny{}
+	scoped.once.Do(func() { selected = scoped.gate })
+	return selected
+}
+
 // §5.4's gate, the one entry point every outward method calls before its effect (D-CORE-11): nil when the installed
 // gate passed action under an approved grant or a decision, the use reserved; *ApprovalPendingError while it waits for
 // a person, approval_pending raised with its id; any other error refuses. A malformed action, and one its kind's
-// network policy refuses on this device (ErrSidecarActionPolicy), is refused before any gate sees it, and with no gate
-// installed every action is refused (I-8). decision may be nil; the run binding passes through unchanged.
+// network policy refuses on this device (ErrSidecarActionPolicy), is refused before any gate sees it. Without an
+// installed gate or the exact native mail call's own gate, every action is refused (I-8). decision may be nil; the run binding passes through unchanged.
 func (self *Sidecar) Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
 	if action == nil || !sidecarGateKindKnown(action.Kind) || len(action.Canonical) == 0 ||
 		(action.Risk != SidecarRiskNormal && action.Risk != SidecarRiskHigh) {
@@ -223,7 +256,7 @@ func (self *Sidecar) Authorize(ctx context.Context, action *SidecarAction, decis
 		return err
 	}
 	testHookBarrier("sidecar.authorize.before", fmt.Sprint(int(action.Kind)))
-	err := self.gate().Authorize(ctx, action, decision)
+	err := self.actionGate(ctx, action, decision).Authorize(ctx, action, decision)
 	testHookBarrier("sidecar.authorize.after", fmt.Sprint(int(action.Kind)))
 	pending := &ApprovalPendingError{}
 	if errors.As(err, &pending) {

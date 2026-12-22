@@ -160,6 +160,7 @@ type SupportPersonKey struct {
 
 // What a SupportClient is built on: the parts of its Sidecar it uses, which a test may fake.
 type supportHost interface {
+	supportAgentReaders(ctx context.Context, scope string, version uint32) (supportReaderPair, error)
 	SecretMatcher() (*SecretMatcher, error)
 	Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error
 	RegisterEffectLookup(kind SidecarActionKind, lookup SidecarEffectLookup) func()
@@ -194,12 +195,17 @@ type SupportClientArgs struct {
 	// The service's client, nil for one that verifies against the system's roots: a test sets one trusting its server.
 	HttpClient *http.Client
 	Sources    *SupportSources
+	// A hosted fixture can supply its own signed reader policy while the
+	// actual enrolled host retains ownership of the store and approvals.
+	recordedReaders func(context.Context, string, uint32) (supportReaderPair, error)
 	// No run loop: a test drives each pass itself, so what it reads is what one pass did.
 	manual bool
 }
 
 // A Sidecar's support client.
 type SupportClient struct {
+	recordedReaders func(context.Context, string, uint32) (supportReaderPair, error)
+
 	ctx        context.Context
 	cancel     context.CancelFunc
 	host       supportHost
@@ -278,6 +284,8 @@ func NewSupportClient(args *SupportClientArgs) (*SupportClient, error) {
 		sources = &SupportSources{}
 	}
 	self := &SupportClient{
+		recordedReaders: args.recordedReaders,
+
 		ctx:        ctx,
 		cancel:     cancel,
 		host:       args.Host,
@@ -572,6 +580,14 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 	if err != nil {
 		return nil, self.refuse(args, supportRefused(SupportRefusalNoHost))
 	}
+	var readers supportReaderPair
+	if !person {
+		readers, err = self.supportAgentReaders(ctx, scope, disclosureVersion)
+		if err != nil {
+			return nil, err
+		}
+		outward = outward || readers.readers != 0
+	}
 
 	// limits, before a person is asked about a message that could not go
 	self.sendLock.Lock()
@@ -696,6 +712,10 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 	// kind 27: the message waits in the outbox until a decision spends it; the effect lets it go
 	support := &protocol.SupportFields{
 		Product: SupportProductUrnetwork, Entry: args.Entry, Kind: kind, Text: text, Files: fileFields, ClientRef: clientRef,
+	}
+	if readers.readers != 0 {
+		support.Readers = readers.readers
+		support.ReaderScope = readers.digest[:]
 	}
 	if bundle != nil {
 		support.Bundle = supportBundleManifestFields(bundle.Manifest)
@@ -908,6 +928,9 @@ func (self *SupportClient) limitRefusal(state *supportState, agentName string, l
 // Files a kind-27 item's request, or spends its decision: nil once the effect ran, the request's id while a person
 // decides. A decline answers the request's state as declined and removes the item.
 func (self *SupportClient) authorize(ctx context.Context, item *supportOutboxItem) (*Id, error) {
+	if _, err := self.postScope(item); err != nil {
+		return nil, err
+	}
 	stored, err := ParseStoredCanonicalAction(item.Canonical)
 	if err != nil {
 		return nil, err
@@ -917,6 +940,9 @@ func (self *SupportClient) authorize(ctx context.Context, item *supportOutboxIte
 		return nil, err
 	}
 	action.Summary = "a message to URnetwork's support, which its team and the subprocessors its disclosure names will read"
+	if notice := supportReaderNotice(stored.Action.GetSupport().GetReaders()); notice != "" {
+		action.Summary = notice + " Send this message to support"
+	}
 	action.Effect = &supportOutboxEffect{client: self, clientRef: item.ClientRef}
 	err = self.host.Authorize(ctx, action, nil)
 	var pending *ApprovalPendingError
@@ -951,12 +977,34 @@ func (self *supportOutboxEffect) Run(ctx context.Context, effectKey []byte) ([]b
 		spend = spent
 		approved = supportDeciderOf(spent.Decisions)
 	}
+	current, err := self.client.outboxItem(self.clientRef)
+	if err != nil {
+		if errors.Is(err, errSupportOutboxItemAbsent) {
+			return nil, fmt.Errorf("%w: no waiting message", ErrSidecarEffectNotDone)
+		}
+		return nil, err
+	}
+	if current.State == supportOutboxAwaiting {
+		if _, err := self.client.postScope(current); err != nil {
+			return nil, fmt.Errorf("%w: support readers cannot be verified", ErrSidecarEffectNotDone)
+		}
+		stored, err := ParseStoredCanonicalAction(current.Canonical)
+		if err != nil {
+			return nil, fmt.Errorf("%w: invalid support action", ErrSidecarEffectNotDone)
+		}
+		if stored.Action.GetSupport().GetReaders() != 0 {
+			if err := supportFloorSpend(current, spend); err != nil {
+				return nil, err
+			}
+		}
+	}
 	moved, binds := false, true
-	err := self.client.changeOutboxItem(self.clientRef, func(item *supportOutboxItem) {
+	err = self.client.changeOutboxItem(self.clientRef, func(item *supportOutboxItem) {
 		if item.State != supportOutboxAwaiting {
 			return
 		}
-		if !supportOutboxItemBinds(item, spend) {
+		if current.State != supportOutboxAwaiting || item.Disclosure != current.Disclosure || item.Scope != current.Scope ||
+			!bytes.Equal(item.Canonical, current.Canonical) || !supportOutboxItemBinds(item, spend) {
 			binds = false
 			return
 		}
@@ -1290,12 +1338,17 @@ func (self *SupportClient) post(owner supportWriteOwner, item *supportOutboxItem
 		return
 	}
 	if err != nil {
+		// a token the service refused goes, so the next pass exchanges again (SUP-M13-08)
+		forgetRefusedSupportToken(self.currentSources().Tokens, err)
 		result := supportServiceResultOf(err)
 		attempts := item.Attempts + 1
 		givenUp := !supportServiceRetryable(err) && SupportRefusalOf(err) != SupportRefusalNoHost || self.settings.RetryWindow <= now.Sub(item.windowStart())
 		self.log.Event(SupportLogCodeSupportPostFailed, SupportLogFieldPostResult(result), SupportLogFieldAttempts(int64(attempts)))
 		if err := self.changeOutboxItemFor(self.ctx, owner, item.ClientRef, func(stored *supportOutboxItem) {
 			stored.Hold = ""
+			if SupportRefusalOf(err) == SupportRefusalPaused {
+				stored.Hold = SupportHoldPaused
+			}
 			stored.Attempts = attempts
 			if givenUp {
 				stored.State = supportOutboxGivenUp
@@ -1398,6 +1451,7 @@ func (self *SupportClient) readEvents(owner supportWriteOwner) error {
 		return scopeErr
 	}
 	self.recordSupportReach(sources.generation, host, err == nil)
+	forgetRefusedSupportToken(sources.Tokens, err)
 	if err != nil {
 		self.log.Event(SupportLogCodeSupportStreamChanged, SupportLogFieldStreamState(SupportLogStreamStateFailed),
 			SupportLogFieldPostResult(supportServiceResultOf(err)))

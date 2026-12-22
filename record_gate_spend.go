@@ -56,6 +56,8 @@ type approvalSpendPlan struct {
 	// the decisions the use spends on, each its Signed as stored, and their earliest not_after
 	decisions      [][]byte
 	notAfterMillis int64
+	// Only the sole decision on the first use can supply a run note.
+	automatic *approvalAutoReceipt
 	// step 3's stale: the run is tainted and the request was not
 	stale bool
 }
@@ -88,15 +90,23 @@ func (self *ApprovalGate) spend(ctx context.Context, action *SidecarAction, stor
 func (self *ApprovalGate) spendOnce(ctx context.Context, action *SidecarAction, stored *StoredCanonicalAction, approvalId Id,
 	actionId [sha256.Size]byte, effectKey [sha256.Size]byte, tainted bool) (*SidecarOutcome, error) {
 	kind := SidecarActionKind(stored.Action.GetKind())
+	standing, err := self.standingSpend(ctx, action, approvalId)
+	if err != nil {
+		return nil, err
+	}
+	enclave := self.enclaveSpend(ctx, action, approvalId)
 	plan, err := func() (*approvalSpendPlan, error) {
 		hold := self.args.Ledger.Hold(approvalId)
 		defer hold.Release()
-		return self.planWithHold(hold, action, stored, approvalId, actionId, effectKey, tainted)
+		return self.planWithHold(ctx, hold, action, stored, approvalId, actionId, effectKey, tainted, standing, enclave)
 	}()
 	if err != nil {
 		return nil, err
 	}
 	if plan.stale {
+		if _, exact := action.Effect.(approvalToolLaunch); exact {
+			return nil, ErrApprovalRefused
+		}
 		// TS1: a decision on an untainted request spends nothing in a tainted run, so the run asks afresh, tainted, for
 		// the template the action asks in its place where it asks one (owner decision 613)
 		template, err := approvalActionTemplate(action, stored)
@@ -117,6 +127,12 @@ func (self *ApprovalGate) spendOnce(ctx context.Context, action *SidecarAction, 
 	spendCtx := withApprovalSpend(ctx, &ApprovalSpend{
 		ApprovalId: approvalId, Decisions: plan.decisions, Action: plan.request.Action.Bytes, Detail: plan.request.Detail(),
 	})
+	spendCtx = approvalCommandContext(spendCtx, plan.request)
+	// QD-2111. An unanswered command has no retry interval. The
+	// only further operation is an authenticated claim lookup.
+	if plan.retry && approvalIsCommand(stored) {
+		return self.reconcileUse(spendCtx, approvalId, plan, kind, action.RunId)
+	}
 	completeBy := time.UnixMilli(plan.notAfterMillis).Add(self.args.Settings.ApprovalCompleteTimeout)
 	if plan.retry && self.args.Clock.Now().After(completeBy) {
 		return self.reconcileUse(spendCtx, approvalId, plan, kind, action.RunId)
@@ -126,8 +142,8 @@ func (self *ApprovalGate) spendOnce(ctx context.Context, action *SidecarAction, 
 
 // Steps 1 to 4 under the approval's mutex: the request binds this requester, run, agent and action; spendable; the
 // retry path where this action's use is reserved; step 3's refusals; and the Reserve.
-func (self *ApprovalGate) planWithHold(hold *ApprovalHold, action *SidecarAction, stored *StoredCanonicalAction, approvalId Id,
-	actionId [sha256.Size]byte, effectKey [sha256.Size]byte, tainted bool) (*approvalSpendPlan, error) {
+func (self *ApprovalGate) planWithHold(ctx context.Context, hold *ApprovalHold, action *SidecarAction, stored *StoredCanonicalAction, approvalId Id,
+	actionId [sha256.Size]byte, effectKey [sha256.Size]byte, tainted bool, standing *programStandingDecision, enclave []byte) (*approvalSpendPlan, error) {
 	state, err := hold.State()
 	if err != nil {
 		return nil, err
@@ -138,6 +154,12 @@ func (self *ApprovalGate) planWithHold(hold *ApprovalHold, action *SidecarAction
 	request, err := ParseStoredApprovalRequest(state.Request)
 	if err != nil {
 		return nil, err
+	}
+	completion := mailCompletionOf(ctx)
+	if (request.Request.GetVersion() == approvalRequestVersion3) != (completion != nil) ||
+		(completion != nil && (completion.approvalId != approvalId || completion.gate != self || completion.action != action)) {
+		// Also refuse an explicit signed version-3 decision presented to an ordinary call.
+		return nil, ErrApprovalRefused
 	}
 	if recordIdOf(request.Request.GetRequesterSidecarId()) != self.args.SidecarId ||
 		recordIdOf(request.Request.GetRunId()) != approvalIdOrZero(action.RunId) ||
@@ -158,6 +180,10 @@ func (self *ApprovalGate) planWithHold(hold *ApprovalHold, action *SidecarAction
 	kept, denied := approvalKeptDecisions(state)
 	existing := state.FindReserve(actionId[:])
 	if existing != nil {
+		// A lost launch result may only be reconciled by the device.
+		if _, exact := action.Effect.(approvalToolLaunch); exact {
+			return nil, ErrApprovalRefused
+		}
 		plan.retry = true
 		plan.reserve = existing
 		plan.outcome = state.Outcome(actionId[:])
@@ -183,7 +209,13 @@ func (self *ApprovalGate) planWithHold(hold *ApprovalHold, action *SidecarAction
 		plan.decisions = append(plan.decisions, bytes.Clone(decision.stored))
 	}
 	input := &SpendInput{Action: request.Action, Spender: self.args.SidecarId, Now: now, Reserved: existing != nil}
-	budget, err := spendableSet(decisions, input, states, self.args.spendSettings().decisionSkew())
+	if standing != nil && (!approvalFiledIn(state) || action.RunId == nil || self.args.Runs.RunTainted(*action.RunId)) {
+		return nil, ErrApprovalRefused
+	}
+	if !approvalEnclaveSpendable(states, self.args.SidecarId, request, kept, now, enclave) {
+		return nil, ErrApprovalRefused
+	}
+	budget, err := spendableLocalSet(decisions, input, states, self.args.spendSettings().decisionSkew(), request, standing)
 	if err != nil {
 		return nil, err
 	}
@@ -205,6 +237,14 @@ func (self *ApprovalGate) planWithHold(hold *ApprovalHold, action *SidecarAction
 		plan.stale = true
 		return plan, nil
 	}
+	if action.readerTarget {
+		for _, decision := range decisions {
+			if approvalChannelAuto(decision) || protocol.ApprovalChannel(decision.Decision.GetChannel()) == protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS {
+				plan.stale = true
+				return plan, nil
+			}
+		}
+	}
 	if tainted && !states.RuleNamesHarness(request.Action) {
 		for _, decision := range decisions {
 			if protocol.ApprovalChannel(decision.Decision.GetChannel()) == protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS {
@@ -223,7 +263,7 @@ func (self *ApprovalGate) planWithHold(hold *ApprovalHold, action *SidecarAction
 	if now.After(reserveBy) {
 		return nil, fmt.Errorf("%w: approval %s", ErrApprovalExpired, approvalId)
 	}
-	if self.lookup(kind) == nil {
+	if self.lookup(kind, stored.Bytes) == nil {
 		return nil, fmt.Errorf("%w: kind %d", ErrApprovalNoLookup, kind)
 	}
 	if holder, ok := action.Effect.(SidecarEffectHolder); ok {
@@ -234,7 +274,15 @@ func (self *ApprovalGate) planWithHold(hold *ApprovalHold, action *SidecarAction
 		}
 	}
 
+	// Serialize the last chance to withdraw with claiming this exact action, after holder and authority checks.
+	if completion != nil && !completion.claim(ctx) {
+		return nil, ErrApprovalCancelled
+	}
+
 	// 4: the Reserve, fsynced before the mutex is released
+	if action.mayReserve != nil && !action.mayReserve(approvalId) {
+		return nil, ErrApprovalRefused
+	}
 	payloadSha256 := stored.PayloadSha256()
 	reserve, created, err := hold.ReserveUse(stored.Bytes, actionId[:], payloadSha256[:], effectKey[:], budget.Uses)
 	if err != nil {
@@ -242,6 +290,12 @@ func (self *ApprovalGate) planWithHold(hold *ApprovalHold, action *SidecarAction
 	}
 	plan.reserve = reserve
 	plan.retry = !created
+	if created && len(decisions) == 1 {
+		decision := decisions[0].Decision
+		if verdict := decision.GetAutoVerdict(); decision.GetChannel() == uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_AUTO) && decision.GetAuto() && verdict != nil {
+			plan.automatic = &approvalAutoReceipt{approvalId: approvalId, reason: verdict.GetReason(), score: verdict.GetScore()}
+		}
+	}
 	return plan, nil
 }
 
@@ -255,6 +309,7 @@ func (self *ApprovalGate) runEffect(ctx context.Context, action *SidecarAction, 
 	if err := self.recordOutcome(approvalId, plan.reserve, outcome, action.RunId); err != nil {
 		return nil, err
 	}
+	outcome.automatic = plan.automatic
 	return outcome, nil
 }
 
@@ -262,7 +317,7 @@ func (self *ApprovalGate) runEffect(ctx context.Context, action *SidecarAction, 
 // and uncertain recorded once where none was. The answer carries ErrApprovalExpired as its error.
 func (self *ApprovalGate) reconcileUse(ctx context.Context, approvalId Id, plan *approvalSpendPlan, kind SidecarActionKind, runId *Id) (*SidecarOutcome, error) {
 	found := &SidecarOutcome{State: ApprovalOutcomeUncertain}
-	if lookup := self.lookup(kind); lookup != nil {
+	if lookup := self.lookup(kind, plan.canonical()); lookup != nil {
 		if answer, err := lookup(ctx, plan.canonical(), bytes.Clone(plan.reserve.EffectKey)); err == nil && answer != nil && answer.State.final() {
 			found = &SidecarOutcome{State: answer.State, EffectRef: bytes.Clone(answer.EffectRef)}
 		}
@@ -271,6 +326,10 @@ func (self *ApprovalGate) reconcileUse(ctx context.Context, approvalId Id, plan 
 		if err := self.recordOutcome(approvalId, plan.reserve, found, runId); err != nil {
 			return nil, err
 		}
+	}
+	if approvalIsCommand(plan.request.Action) {
+		found.Err = fmt.Errorf("approval %s can only confirm a reserved command claim", approvalId)
+		return found, nil
 	}
 	found.Err = fmt.Errorf("%w: approval %s's use only reconciles past not_after and its completion window", ErrApprovalExpired, approvalId)
 	return found, nil
@@ -392,6 +451,9 @@ func (self *approvalFlights) do(ctx context.Context, key string, run func() (*Si
 		return nil, flight.err
 	}
 	outcome := *flight.outcome
+	if !leader {
+		outcome.automatic = nil
+	}
 	outcome.EffectRef = bytes.Clone(flight.outcome.EffectRef)
 	return &outcome, flight.err
 }

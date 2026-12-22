@@ -1,0 +1,396 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// A single remote child is owned by its parent. The scheduler gets no
+// session handle or command API and delivers the result exactly once.
+package sidecar
+
+import (
+	"context"
+	jsonv2 "encoding/json/v2"
+	"slices"
+	"sync"
+	"time"
+)
+
+// These values identify the one child on the authenticated link. The
+// result becomes visible only after transport closure and parent checks.
+type HarnessRemoteChild struct {
+	parent       *harnessAgent
+	target       RemoteHarnessTarget
+	offer        *harnessChildOffer
+	origin       *HarnessOrigin
+	registration harnessChildRegistration
+	currentGrant func(context.Context) bool
+	check        func(context.Context, *harnessAgent, string) (string, error)
+	cancel       context.CancelFunc
+	done         chan struct{}
+	stateLock    sync.Mutex
+	stopped      bool
+	ended        bool
+	checked      bool
+	answer       string
+	listeners    []func()
+}
+
+// Closing the link cancels a blocked command. No abort can be sent to
+// another named agent, even if the remote harness replaces the child.
+func (self *HarnessRemoteChild) Cancel() {
+	self.stateLock.Lock()
+	if !self.ended {
+		self.stopped = true
+	}
+	self.stateLock.Unlock()
+	self.cancel()
+}
+
+// Closed once the parent's check and the terminal result are final.
+func (self *HarnessRemoteChild) Done() <-chan struct{} { return self.done }
+
+// A late subscriber takes the same result without acquiring a transport lock.
+func (self *HarnessRemoteChild) onDone(settled func()) {
+	if settled == nil {
+		return
+	}
+	self.stateLock.Lock()
+	if !self.ended {
+		self.listeners = append(self.listeners, settled)
+		self.stateLock.Unlock()
+		return
+	}
+	self.stateLock.Unlock()
+	settled()
+}
+
+// Neither an unfinished work item nor a successful unchecked answer
+// satisfies a scheduler's evidence requirement.
+func (self *HarnessRemoteChild) Checked() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.ended && self.checked
+}
+
+// Publish one terminal result, then invoke each callback once.
+func (self *HarnessRemoteChild) settle(text string, checked bool) {
+	self.stateLock.Lock()
+	if self.ended {
+		self.stateLock.Unlock()
+		return
+	}
+	if !self.stopped && text != "" {
+		self.checked, self.answer = checked, text
+	}
+	self.ended = true
+	listeners := self.listeners
+	self.listeners = nil
+	close(self.done)
+	self.stateLock.Unlock()
+	for _, listener := range listeners {
+		listener()
+	}
+}
+
+// A shrinking wrap time terminates any outstanding longer grant.
+// An undated parent does not override a child's earlier absolute cap.
+func (self *harnessAgent) childWindow(now, deadline time.Time) bool {
+	if !deadline.IsZero() && !now.Before(deadline) {
+		return false
+	}
+	if clock, ok := any(self).(interface {
+		remoteChildWrapAt(time.Time) (time.Time, bool)
+	}); ok {
+		wrap, ok := clock.remoteChildWrapAt(now)
+		return ok && (wrap.IsZero() || !deadline.IsZero() && !wrap.Before(deadline))
+	}
+	return true
+}
+
+// This also rechecks the exact original parent after link closure,
+// before an answer can enter a model or be displayed as verified.
+func (self *HarnessRemoteChild) current(ctx context.Context) bool {
+	parent := self.parent
+	h := parent.harness
+	live, err := h.workAgent(parent.id, parent.run.Id())
+	if err != nil || live != parent || !parent.childWindow(h.clock.Now(), self.offer.Deadline) ||
+		parent.lifeCtx.Err() != nil || !self.currentGrant(ctx) || !h.childAncestry(ctx, self.offer, self.origin, self.target.CallerId) ||
+		!h.childGroupCurrent(ctx, self.offer, self.origin, self.target.CallerId, parent.spec.Program) {
+		return false
+	}
+	return ctx.Err() == nil && self.currentGrant(ctx) && parent.lifeCtx.Err() == nil && parent.childWindow(h.clock.Now(), self.offer.Deadline)
+}
+
+// Only the scheduler consumes a checked result. Ordinary agent_wait
+// may also read a successful bounded reply without an outcome claim.
+func (self *HarnessRemoteChild) parentAnswer(ctx context.Context) (*HarnessOrigin, string, error) {
+	return self.readAnswer(ctx, true)
+}
+
+// Untrusted text never flows from the remote event stream. The caller
+// gets only the authenticated child identity and final bounded answer.
+func (self *HarnessRemoteChild) readAnswer(ctx context.Context, checked bool) (*HarnessOrigin, string, error) {
+	self.stateLock.Lock()
+	ready, text := self.ended && (!checked || self.checked), self.answer
+	self.stateLock.Unlock()
+	if !ready || text == "" || !self.current(ctx) || !self.parent.run.Tainted() {
+		return nil, "", ErrHarnessRpcRefused
+	}
+	return HarnessRunOrigin(self.registration.Run, self.registration.Agent, true), text, nil
+}
+
+// The result carries all inherited marks. Remote words entering a tool
+// are always untrusted, even for an originally untainted child (§7.10).
+func (self *HarnessRemoteChild) accept(ctx context.Context, result *harnessChildCompletion) (string, bool) {
+	parent := self.parent
+	if !result.Ended || result.Run != self.registration.Run || result.Agent != self.registration.Agent ||
+		self.origin.Tainted && !result.Tainted || result.Marks & ^harnessMarkAll != 0 ||
+		result.Marks&self.offer.Marks != self.offer.Marks || result.Text == "" ||
+		len(result.Text) > parent.harness.settings.ResultCapByteCount || !self.current(ctx) {
+		return "", false
+	}
+	if result.Marks != 0 && parent.run.Mark(ctx, result.Marks) != nil {
+		return "", false
+	}
+	if parent.run.Taint(ctx, RunTaintUntrustedData) != nil {
+		return "", false
+	}
+	text := result.Text
+	if self.check != nil {
+		var err error
+		text, err = self.check(ctx, parent, text)
+		if err != nil || text == "" || len(text) > parent.harness.settings.ResultCapByteCount {
+			return "", false
+		}
+	}
+	if !self.current(ctx) {
+		return "", false
+	}
+	return text, result.Checked
+}
+
+// Keep a single command outstanding. An absent result, replay for a
+// different child or unexpected event closes the link without retry.
+func (self *HarnessRemoteChild) follow(ctx context.Context, remote *HarnessRemoteSession) (string, bool) {
+	h := self.parent.harness
+	if h.settings.WorkEventInterval <= 0 {
+		return "", false
+	}
+	for self.current(ctx) {
+		cmd := NewHarnessRpcCommand(NewId().String(), HarnessRpcManageSubscribe)
+		if cmd.SetField("agents", []string{self.registration.Agent.String()}) != nil {
+			return "", false
+		}
+		response, err := remote.call(ctx, cmd, HarnessRpcManageSubscribe)
+		result := &harnessChildCompletion{}
+		if err != nil || !response.Success || jsonv2.Unmarshal(response.Data, result, jsonv2.RejectUnknownMembers(true)) != nil ||
+			result.Agent != self.registration.Agent || result.Run != self.registration.Run || !remote.allowed(ctx) {
+			return "", false
+		}
+		if result.Ended {
+			return self.accept(ctx, result)
+		}
+		if result.Text != "" || result.Checked || result.Tainted || result.Marks != 0 {
+			return "", false
+		}
+		select {
+		case <-ctx.Done():
+			return "", false
+		case <-h.clock.After(h.settings.WorkEventInterval):
+		}
+	}
+	return "", false
+}
+
+// A parent can offer only currently held tools in the declared order.
+// An explicit request cannot turn an empty intersection into all tools.
+func childTools(parent, asked []string) ([]string, error) {
+	if len(parent) == 0 {
+		return nil, ErrHarnessRpcRefused
+	}
+	if len(asked) == 0 {
+		return slices.Clone(parent), nil
+	}
+	out := []string{}
+	for _, name := range parent {
+		if slices.Contains(asked, name) {
+			out = append(out, name)
+		}
+	}
+	if len(out) != len(asked) {
+		return nil, ErrHarnessRpcRefused
+	}
+	return out, nil
+}
+
+// Build a sealed request from this live parent only. A recording
+// reference must describe a fresh, already recorded ordinary root.
+func (self *Harness) childOffer(ctx context.Context, parent *harnessAgent, spec *HarnessLaunchSpec) (*harnessChildOffer, error) {
+	if parent == nil || parent.harness != self || parent.run == nil || parent.run.schedule != nil || parent.run.scheduleRestricted || parent.spec == nil ||
+		spec == nil || spec.Intent != nil || spec.Paths != nil || spec.Workspace != "" || spec.Hedge != "" ||
+		spec.attemptDir != "" || spec.attemptTest != "" || parent.statusCardId == (Id{}) || parent.id != parent.run.AgentId() ||
+		!parent.childWindow(self.clock.Now(), spec.Deadline) {
+		return nil, ErrHarnessRpcRefused
+	}
+	parent.stateLock.Lock()
+	leaf := parent.leafNodeId
+	grouped := parent.spec.Program != nil
+	ordinary := parent.ordinaryPrompt && parent.promptProgram == nil && parent.spec.Parent == nil && parent.parent == nil
+	parent.stateLock.Unlock()
+	if grouped && !ordinary {
+		return nil, ErrHarnessRpcRefused
+	}
+	budget, err := harnessChildBudget(parent, spec.Budget)
+	if err != nil {
+		return nil, err
+	}
+	if budget != nil {
+		copy := *budget
+		budget = &copy
+	}
+	head := parent.parentHead()
+	if head.tools == nil {
+		return nil, ErrHarnessRpcRefused
+	}
+	tools, err := childTools(head.tools.names, spec.Tools)
+	if err != nil {
+		return nil, err
+	}
+	marks, err := parent.run.Marks()
+	if err != nil {
+		return nil, err
+	}
+	turns := spec.MaxTurnCount
+	if turns == 0 {
+		turns = self.settings.MaxTurnCount
+	}
+	offer := &harnessChildOffer{Parent: parent.id, Card: parent.statusCardId, ParentName: AgentName(parent.name), Leaf: leaf,
+		Depth: parent.depth + 1, Marks: marks, Name: spec.Name, Model: spec.Model, Instructions: spec.Instructions,
+		Tools: tools, Budget: budget, Turns: turns, Deadline: spec.Deadline, AnswerSchema: slices.Clone(spec.AnswerSchema)}
+	if !offer.valid(HarnessRunOrigin(parent.run.Id(), parent.id, parent.run.Tainted()), self) {
+		return nil, ErrHarnessRpcRefused
+	}
+	return offer, self.launchModelCheck(ctx, parent, spec.Model)
+}
+
+// The connection is pinned to the local harness, current component,
+// caller and target. The grant still needs rechecking after the reply.
+func (self *Harness) launchRemote(ctx context.Context, parent *harnessAgent, target RemoteHarnessTarget, spec *HarnessLaunchSpec) (*HarnessRemoteChild, error) {
+	network, ok := self.network.(*harnessSidecarNetwork)
+	if !ok || network == nil || network.sidecar == nil || target.scope == nil || !target.currentScope() ||
+		target.writer == (Id{}) || target.CallerId == (Id{}) || target.writer == target.CallerId || target.Name == "" ||
+		spec == nil || spec.Where != "" && spec.Where != target.Name {
+		return nil, ErrHarnessRpcRefused
+	}
+	component, err := sidecarComputeComponent[remoteHarnessComponent](network.sidecar, remoteHarnessComponentName)
+	if err != nil {
+		return nil, err
+	}
+	host := component.current()
+	if host == nil || host.launch == nil {
+		return nil, ErrHarnessRpcRefused
+	}
+	offer, err := self.childOffer(ctx, parent, spec)
+	if err != nil {
+		return nil, err
+	}
+	check, err := offer.reader(self, nil)
+	if err != nil {
+		return nil, err
+	}
+	origin := HarnessRunOrigin(parent.run.Id(), parent.id, parent.run.Tainted())
+	if !self.childAncestry(ctx, offer, origin, target.CallerId) || !self.childGroupCurrent(ctx, offer, origin, target.CallerId, parent.spec.Program) {
+		return nil, ErrHarnessRpcRefused
+	}
+	grant := &harnessChildGrant{owner: network.sidecar, target: target, parent: parent, offer: offer}
+	if err := grant.prepare(ctx); err != nil {
+		return nil, err
+	}
+	if origin.Tainted != parent.run.Tainted() || !grant.current(ctx) {
+		return nil, ErrHarnessRpcRefused
+	}
+	life, cancel := context.WithCancel(parent.lifeCtx)
+	stop := context.AfterFunc(ctx, cancel)
+	var timer func() bool
+	if !offer.Deadline.IsZero() {
+		timer = self.clock.AfterFunc(offer.Deadline.Sub(self.clock.Now()), cancel)
+	}
+	keep := false
+	defer func() {
+		if !keep {
+			stop()
+			cancel()
+			if timer != nil {
+				timer()
+			}
+		}
+	}()
+	remote, err := host.launch(life, parent, target)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if !keep {
+			remote.Close()
+		}
+	}()
+	if !remote.runLaunch || !sshDeviceRunLaunch(remote.codec.link, origin) || !remote.allowed(life) || remote.peer != target.CallerId {
+		return nil, ErrHarnessRpcRefused
+	}
+	link, ok := remote.codec.link.(*sshDeviceLink)
+	if !ok || link.grant == nil {
+		return nil, ErrHarnessRpcRefused
+	}
+	child := &HarnessRemoteChild{parent: parent, target: target, offer: offer, origin: origin, check: check, cancel: cancel, done: make(chan struct{}),
+		currentGrant: func(ctx context.Context) bool {
+			if !grant.current(ctx) {
+				return false
+			}
+			return component.current() == host && target.currentScope() && link.grant.verify() == nil
+		}}
+	cmd, err := offer.command()
+	if err != nil || !child.current(life) {
+		return nil, ErrHarnessRpcRefused
+	}
+	response, err := remote.call(life, cmd, HarnessRpcLaunchAgent)
+	if err != nil || !response.Success || jsonv2.Unmarshal(response.Data, &child.registration, jsonv2.RejectUnknownMembers(true)) != nil ||
+		!child.registration.valid() || !child.current(life) {
+		return nil, ErrHarnessRpcRefused
+	}
+	registered := child.registration
+	event := &HarnessAgentLink{ChildId: registered.Agent, Name: registered.Name, Model: offer.Model, RunId: registered.Run, Where: target.Name}
+	entry := NewHarnessPiLinkEntry(NewHarnessPiEntryId(), offer.Leaf, self.clock.Now(), &HarnessPiLink{To: "child", AgentId: registered.Agent, RunId: registered.Run, Place: target.Name})
+	if err := parent.journalWith(life, entry, nil, false, ""); err != nil {
+		return nil, err
+	}
+	if !stop() || life.Err() != nil {
+		return nil, ErrHarnessRpcRefused
+	}
+	parent.stateLock.Lock()
+	if parent.closed || parent.remoteChildren[registered.Agent] != nil {
+		parent.stateLock.Unlock()
+		return nil, ErrHarnessRpcRefused
+	}
+	if parent.remoteChildren == nil {
+		parent.remoteChildren = map[Id]harnessRemoteReference{}
+	}
+	parent.remoteChildren[registered.Agent] = child
+	parent.stateLock.Unlock()
+	keep = true
+	parent.emit(NewHarnessAgentSpawnedEvent(event))
+	go func() {
+		text, checked := child.follow(life, remote)
+		if life.Err() != nil {
+			text, checked = "", false
+		}
+		if timer != nil {
+			timer()
+		}
+		remote.Close()
+		cancel()
+		reason := HarnessStopError
+		if text != "" {
+			reason = HarnessStopEnded
+		}
+		parent.emit(NewHarnessAgentExitedEvent(event, reason))
+		child.settle(text, checked)
+	}()
+	return child, nil
+}

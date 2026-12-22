@@ -1,7 +1,7 @@
 // Direct calls in the ledger's stores (DESIGN-COMPUTE §9.7's direct row and Budgets as caps, §9.11's mismatch row,
 // D-BAL-5, D-BAL-9, D-BAL-15; BAL-M12-21; Q-BAL-16 by the owner, QD-1678, which replaced QD-1260's (b)): the direct
-// path's hold script on BAL-M12-02's prelude, the exposure rule's sums, and the record of the mismatches that refuse a
-// network's direct calls. A direct call is charged the provider's whole charge, past its budget reservation where it
+// path's hold script on BAL-M12-02's prelude, the exposure rule's sums, and the record an operator reads when
+// reviewing a mismatch. A direct call is charged the provider's whole charge, past its budget reservation where it
 // runs over, its network paying the overrun past its budgets and URnetwork absorbing nothing: the reservation is what
 // an admission takes of each budget's room, never a cap on the charge.
 //
@@ -16,22 +16,12 @@
 //	                         ComputeProjectionHold runs it for the direct path
 //	ComputeDirectExposureRead  the projection's dx and ds, the open direct calls' gap past their holds and their
 //	                         shortfalls
-//	compute_direct_mismatch  one row a direct call whose provider served a model other than the declared entry, beyond
-//	                         its aliases, as the broker judged its receipt (§6.6): the network flagged, its direct calls
-//	                         refused while a review finds a mismatch the network's, or while two mismatches no review
-//	                         dismissed fall within DirectMismatchWindow of each other, never its enclaves or TEE calls
-//	                         (§9.11)
+//	compute_direct_mismatch   bounded evidence of substitutions, beyond aliases
 //
-// The mismatch record is the last steps of BAL's part of MG-C1 but compute_charge's overrun column (QD-1713), which
-// follows it (ComputeLedgerMigrations appends ComputeDirectMismatchMigrations, then that column's step), under
-// compute-1 by the owner's answer QD-1476 (bal-m12-21-direct-mismatch-row). A row is kept DirectMismatchRetention, 400
-// days as disputes are, and deleted with its network: by the network's compute closure
-// (ComputeDirectMismatchDeleteNetworkInTx, in controller's ComputeCloseNetwork), and by compute_rollup_day, which
-// deletes a closed account's rows, one a late settlement recorded after the closure among them, beside those past
-// their retention (ComputeDirectMismatchPruneInTx). The refusal the record brings is what bounds over time how far a
-// lying device runs its network past its budgets' room (§9.7: at most DirectExposureNanoUsd at once across the
-// network's open direct calls, and twice that in the window a second mismatch takes), so the direct hold's shortfall
-// bound is D-BAL-15's DirectExposureNanoUsd, the network's exposure, which its network is charged (QD-1678).
+// The mismatch record is under compute-1 (QD-1476). ComputeCloseNetwork
+// deletes it with the network. compute_rollup_day prunes late settlements and
+// rows past DirectMismatchRetention. The exposure bound still limits the sum
+// of simultaneous shortfalls. Reviews have no effect on admission (§44.7).
 //
 // No row here names content (R-BAL-6): ids, a provider code, the declared catalog id and the provider's id of the
 // model it served, each a printable token within the settings' bound, and minutes. The network is named in the row,
@@ -143,6 +133,9 @@ if shortfall_max < cmp_get(1, 'ds') + shortfall then
 	return {'budget', '0', cmp_str(now), cmp_str(binding)}
 end
 cmp_take(op, kind, declared, reserve, lines, periods, now, costliest)
+if binding >= 0 then
+	return {'taken', '0', cmp_str(now), cmp_str(reserve), cmp_str(binding)}
+end
 return {'taken', '0', cmp_str(now), cmp_str(reserve)}
 `,
 }
@@ -220,7 +213,8 @@ func computeProjectionHoldDirect(env operator.Env, ctx context.Context, settings
 		return nil, fmt.Errorf("%w: the hold outcome %q", ErrComputeProjectionReply, values[0])
 	}
 	fourth := outcome == ComputeHoldTaken || outcome == ComputeHoldBudget
-	if (fourth && len(values) != 4) || (!fourth && len(values) != 3) {
+	binding := outcome == ComputeHoldTaken && len(values) == 5
+	if (fourth && !binding && len(values) != 4) || (!fourth && len(values) != 3) {
 		return nil, fmt.Errorf("%w: a direct hold answering %s with %d values", ErrComputeProjectionReply, outcome, len(values))
 	}
 	retryMs, err1 := strconv.ParseInt(values[1], 10, 64)
@@ -244,6 +238,13 @@ func computeProjectionHoldDirect(env operator.Env, ctx context.Context, settings
 		// a reservation covers the declared worst case and passes no costliest one; a settled repeat answers zero
 		if err != nil || (!result.Time.IsZero() && (reserve < request.HoldNanoUsd || request.ReserveNanoUsd < reserve)) {
 			return nil, fmt.Errorf("%w: a direct hold's reservation %q", ErrComputeProjectionReply, values[3])
+		}
+		if binding {
+			index, err := strconv.Atoi(values[4])
+			if err != nil || index < 0 || index >= len(request.Lines) || result.Time.IsZero() || request.ReserveNanoUsd <= reserve {
+				return nil, fmt.Errorf("%w: a direct hold's binding budget %q", ErrComputeProjectionReply, values[4])
+			}
+			result.Line = request.Lines[index]
 		}
 		result.ReserveNanoUsd = reserve
 	}
@@ -297,9 +298,8 @@ var ErrComputeDirectMismatchArgs = errors.New("compute direct: mismatch argument
 // The mismatch record's table.
 const computeDirectMismatchTable = "compute_direct_mismatch"
 
-// The mismatch record's steps (see the file header), the last of BAL's part of MG-C1 but the overrun column's after
-// them: ComputeLedgerMigrations appends them, its table's columns are mapped under compute-1 in server's
-// local/sidecar-columns.yml, and compute-1's words name it (QD-1476).
+// ComputeLedgerMigrations appends the mismatch record before the charge's
+// overrun column. Its columns map to compute-1 in server's local/sidecar-columns.yml (QD-1476).
 func ComputeDirectMismatchMigrations() []*operator.Migration {
 	return []*operator.Migration{
 		{
@@ -322,7 +322,7 @@ func ComputeDirectMismatchMigrations() []*operator.Migration {
 			`,
 		},
 		{
-			// a network's mismatches by time: the refusal's check at every direct admission
+			// a network's mismatches by time for operator review
 			Id: "compute_direct_mismatch_network",
 			Sql: `
 				CREATE INDEX compute_direct_mismatch_network ON compute_direct_mismatch (network_id, mismatch_time)
@@ -335,7 +335,7 @@ func ComputeDirectMismatchMigrations() []*operator.Migration {
 type ComputeDirectMismatchReview int16
 
 const (
-	// The network's own: its direct calls are refused while the review stands.
+	// The review attributes the mismatch to the network. Only unanswered overruns can pause calls.
 	ComputeDirectMismatchReviewNetwork ComputeDirectMismatchReview = 1
 	// Dismissed: the provider's substitution, or no fault; it counts nowhere.
 	ComputeDirectMismatchReviewDismissed ComputeDirectMismatchReview = 2
@@ -436,47 +436,8 @@ func ComputeDirectMismatchInsert(env operator.Env, ctx context.Context, settings
 	return inserted, err
 }
 
-// Whether networkId's direct calls are refused (§9.11): a mismatch an operator's review found the network's, or two
-// mismatches no review dismissed within window of each other, so a mismatch more than window after every other one
-// that stands counts afresh. A row past its retention is gone, and counts nowhere.
-func ComputeDirectRefused(env operator.Env, ctx context.Context, networkId operator.Id, window time.Duration) (bool, error) {
-	if window <= 0 {
-		return false, fmt.Errorf("%w: the mismatch window is positive", ErrComputeDirectMismatchArgs)
-	}
-	db, err := env.Db()
-	if err != nil {
-		return false, err
-	}
-	refused := false
-	err = db.Db(ctx, func(conn operator.DbConn) error {
-		refused = false
-		rows, err := conn.Query(ctx, `
-			SELECT EXISTS (
-				SELECT 1 FROM compute_direct_mismatch WHERE network_id = $1 AND review = $2
-			) OR EXISTS (
-				SELECT 1 FROM compute_direct_mismatch a
-				JOIN compute_direct_mismatch b ON b.network_id = a.network_id AND b.op_key <> a.op_key
-					AND a.mismatch_time <= b.mismatch_time AND b.mismatch_time <= a.mismatch_time + make_interval(secs => $4)
-				WHERE a.network_id = $1 AND a.review IS DISTINCT FROM $3 AND b.review IS DISTINCT FROM $3
-			)
-		`, networkId, int16(ComputeDirectMismatchReviewNetwork), int16(ComputeDirectMismatchReviewDismissed), window.Seconds())
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		if rows.Next() {
-			if err := rows.Scan(&refused); err != nil {
-				return err
-			}
-		}
-		return rows.Err()
-	})
-	return refused, err
-}
-
 // Sets an operator's review of opKey's mismatch at now, with the review's reference (a ticket's id): the row as it
-// stands after, ErrComputeOpNotFound where the call has no mismatch row. A later review replaces an earlier one, so a
-// review that dismisses lifts a refusal the mismatch brought.
+// stands after, ErrComputeOpNotFound where the call has no mismatch row. A later review replaces an earlier one.
 func ComputeDirectMismatchReviewSet(env operator.Env, ctx context.Context, settings *ComputeLedgerSettings, opKey operator.Id, review ComputeDirectMismatchReview, ref string, now time.Time) (*ComputeDirectMismatchRow, error) {
 	if review != ComputeDirectMismatchReviewNetwork && review != ComputeDirectMismatchReviewDismissed {
 		return nil, fmt.Errorf("%w: no review %s", ErrComputeDirectMismatchArgs, review)
@@ -548,7 +509,7 @@ func ComputeDirectMismatchPruneInTx(env operator.Env, ctx context.Context, tx op
 }
 
 // Deletes, in tx, every mismatch of networkId: its compute closure's, as the network is deleted (compute-1's "deleted
-// with the network"), reviewed or not, since a closed account admits no direct call for one to refuse. How many went.
+// with the network"), including reviewed entries. Returns the number deleted.
 func ComputeDirectMismatchDeleteNetworkInTx(env operator.Env, ctx context.Context, tx operator.DbTx, networkId operator.Id) (int64, error) {
 	var zero operator.Id
 	if networkId == zero {

@@ -29,10 +29,6 @@ type ComputeAccount struct {
 	NegativeFloorNanoUsd int64
 	// The UTC day of the network's first charge, the spend view's "since"; nil before any.
 	FirstChargeDay *time.Time
-	// §9.9's indexer reserve, which neither available nor the balance the states read counts
-	// (compute-plan-money-schema-gaps, QD-1252); zero while the network has none. compute_reserve's enclave months
-	// replace it at M14 (§48.13; tier-month-reserve-shapes).
-	IndexerReserveNanoUsd int64
 	// §9.11's per-network search cap set by URnetwork's review (`sidecarctl compute search-cap`), nil for the
 	// default cap (compute-plan-money-schema-gaps, QD-1252).
 	SearchCapOverride *int64
@@ -40,6 +36,10 @@ type ComputeAccount struct {
 	// as a decimal string.
 	Version    int64
 	UpdateTime time.Time
+	// A year after the last credit added (DESIGN-SECOND-PASS.md §48.7, D-TIER-39, CO-140): a purchase, a plan's grant
+	// or a pay-as-you-go block moves it, never back; nil before any. The date in force is the later of it and the
+	// terms' floor (ComputeLedgerSettings.CreditExpireTimeOf).
+	CreditExpireTime *time.Time
 }
 
 // compute_lot: one credit and what is left of it (§9.4).
@@ -81,6 +81,10 @@ type ComputeCharge struct {
 	EnclaveId *operator.Id
 	// The model or shape id (§6.3, §11.5).
 	CatalogId *string
+	// Present on a substitution, where CatalogId names the model served.
+	DeclaredId *string
+	// A direct overrun's limiting category and period, when known (§44.4).
+	BindingBudget *string
 	// §4.6's provider code; 0 for an adjustment.
 	Provider int16
 	Units    ComputeUnits
@@ -187,6 +191,8 @@ type ComputeOp struct {
 	// the exposure rule counts the open call at and a lost projection's rebuild takes back (§9.7; BAL-M12-21); nil for
 	// every other row, which is how a row reads as a direct call's.
 	CostliestNanoUsd *int64
+	// Which budget limited this reservation. Never a policy's text or cap.
+	BindingBudget *string
 	// Its charge's start time, fixed here: a direct call's and a search's to the minute.
 	StartTime time.Time
 	// Once settled; nil before.
@@ -196,6 +202,8 @@ type ComputeOp struct {
 // compute_op.outcome: what a settled operation came to (§9.7), JSON. Its absorbed amount is always zero, the charge
 // row's shape kept: URnetwork absorbs nothing (QD-1678), and a settlement or settled write naming it is refused.
 type ComputeOpOutcome struct {
+	// A verified substitution. Never the provider’s unchecked model string.
+	ServedId        string       `json:"served_id,omitempty"`
 	Units           ComputeUnits `json:"units"`
 	AmountNanoUsd   int64        `json:"amount_nano_usd"`
 	CostNanoUsd     int64        `json:"cost_nano_usd"`
@@ -216,6 +224,7 @@ func (self *ComputeOpOutcome) Json() ([]byte, error) {
 // non-negative: an outcome that is not §9.7's never reads as one.
 func ParseComputeOpOutcome(data []byte) (*ComputeOpOutcome, error) {
 	raw := struct {
+		ServedId        string          `json:"served_id,omitempty"`
 		Units           json.RawMessage `json:"units"`
 		AmountNanoUsd   *int64          `json:"amount_nano_usd"`
 		CostNanoUsd     *int64          `json:"cost_nano_usd"`
@@ -239,7 +248,7 @@ func ParseComputeOpOutcome(data []byte) (*ComputeOpOutcome, error) {
 		return nil, fmt.Errorf("compute op outcome: a negative cost or absorbed amount")
 	}
 	return &ComputeOpOutcome{
-		Units:           units,
+		Units: units, ServedId: raw.ServedId,
 		AmountNanoUsd:   *raw.AmountNanoUsd,
 		CostNanoUsd:     *raw.CostNanoUsd,
 		AbsorbedNanoUsd: *raw.AbsorbedNanoUsd,

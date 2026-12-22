@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar/evsservice"
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
@@ -100,7 +101,10 @@ func fs1PagedOut(ctx context.Context, world *EvsWorld) error {
 	return nil
 }
 
-// writerA's write committed at P's version, which every 200 named, and the lb answered P once with it.
+// writerA's write committed at P's version, which every 200 named, and the lb answered P that version once (FI-2's
+// original result). Any other answer the lb gave P is an unrecorded 503 UNAVAILABLE, which refuses nothing and which
+// the device retries (§11.8's outcome rows). On T3 under load, the attempt evs2 held at push arrival has answered
+// one after its step 4 head read, and the device's next attempt got the original version.
 func fs1AnsweredOriginal(world *EvsWorld) error {
 	version, pushId, err := world.CommittedVersion("writerA", "p.bin")
 	if err != nil {
@@ -114,17 +118,21 @@ func fs1AnsweredOriginal(world *EvsWorld) error {
 	if len(pushes) != 1 {
 		return fmt.Errorf("writerA posted %d push ids", len(pushes))
 	}
-	lbAnswers := 0
+	versionAnswers := 0
 	for _, answer := range pushes[0].Answers {
-		if answer.Instance == "lb" {
-			lbAnswers += 1
-			if answer.Status != http.StatusOK || answer.Version != version {
-				return fmt.Errorf("the lb answered %s", answer)
-			}
+		if answer.Instance != "lb" {
+			continue
+		}
+		switch {
+		case answer.Status == http.StatusOK && answer.Version == version:
+			versionAnswers += 1
+		case answer.Status == http.StatusServiceUnavailable && answer.Code == protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE && !answer.Recorded:
+		default:
+			return fmt.Errorf("the lb answered %s", answer)
 		}
 	}
-	if lbAnswers != 1 {
-		return fmt.Errorf("the lb answered P %d times", lbAnswers)
+	if versionAnswers != 1 {
+		return fmt.Errorf("the lb answered P's version %d times", versionAnswers)
 	}
 	return nil
 }

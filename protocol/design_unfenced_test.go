@@ -175,6 +175,9 @@ message BridgeRules {
   // QD-1478 (question exit-own-addresses-egress-exit-link-delegation): the compute block's exits as links, by the
   // selector each tool's exits names, in-process as the rest; design-records folds it into §17.9's link targets.
   repeated BridgeRuleComputeExit compute_exits = 12;
+  // QD-2105. Only a matching private SSH consumer reads these optional witnesses.
+  repeated BridgeRuleEntry harness_targets = 13;
+  repeated BridgeRuleSubject harness_callers = 14;
 }
 message BridgeRuleComputeExit { string exit = 1; repeated BridgeRuleLink links = 2; }
 message BridgeRuleEntry {
@@ -342,6 +345,8 @@ enum EvsRepoState {
   EVS_REPO_SHREDDING = 4; EVS_REPO_SHREDDED = 5;
   // 11.12's Migration's three states, in the order written (owner decision 816; storage-plan-wire-numbers, QD-1580)
   EVS_REPO_ARRIVING = 6; EVS_REPO_MOVING = 7; EVS_REPO_MOVED = 8;
+  // 11.13.1's hidden copies, a merge's and a whole arrival's, as the design's enums row numbers them (QD-1555)
+  EVS_REPO_MERGE_ARRIVING = 9; EVS_REPO_MERGE_SEALED = 10; EVS_REPO_WHOLE_ARRIVING = 11; EVS_REPO_WHOLE_SEALED = 12;
 }
 // 11.13.1's three stores a moved repo's destination may be (storage-plan-wire-numbers, QD-1580).
 enum EvsStoreMode {
@@ -383,11 +388,15 @@ enum EvsReadObjectKind {
   EVS_READ_OBJECT_RESEED = 6;
 }
 // 11.8's repo/, place and slot/ rows, by plan-EVS1-format-bytes#9 and plan-EVSB-repo-network, with 11.12's
-// Migration's migration_id and destination mode (owner decision 816; storage-plan-wire-numbers, QD-1580).
+// Migration's migration_id and destination mode (owner decision 816; storage-plan-wire-numbers, QD-1580), and
+// 11.13.1's cross-log and whole-move fields, as the design's objects row numbers them (QD-1555).
 message EvsRepoObject {
   bytes repo_id = 1; RepoKind kind = 2; bytes owner_member_id = 3; EvsRepoState state = 4; int64 state_ms = 5;
   bytes state_signer = 6; bytes deletion_id = 7; uint32 format = 8; bytes sealed_name = 9; bytes network_id = 10;
   bytes migration_id = 11; EvsStoreMode moved_to = 12;
+  bytes migration_source_genesis = 13; bytes migration_witness_update = 14; uint64 moved_gkm_floor = 15;
+  uint64 migration_witness_revision = 16; bytes migration_group_forms = 17; bytes migration_activation_receipt = 18;
+  bytes migration_source_cut = 19;
 }
 message EvsRepoPlacement { string cluster_id = 1; bytes creator_sidecar_id = 2; }
 // 11.13's index row, by EVSB-M2-10's plan line: pidx/ entries and the containers they name.
@@ -571,66 +580,6 @@ message SocketRegistrationClaim {
   string app_mode = 6; bytes store_genesis = 7;
 }
 
-// sidecar/protocol/storage.proto
-// The storage family's wire (owner decisions 816 and 817; storage-plan-wire-numbers, QD-1580): 11.13.1's export manifest
-// in the shape storage-plan-manifest-shape gives it (QD-1553), the field list the design writes numbered in its order
-// with the object list's SHA-256 and count in the list's place; the status row's answer; the resume row's migrate/
-// record; and §9.9's StoreOpen kinds, whose header is a fixed layout EVS-FORMAT.md gives. What the design and the plan
-// leave open the owner's answer to storage-wire-readings takes as written (QD-1714).
-message EvsStoreManifest {
-  uint32 format = 1; bytes network_id = 2; bytes genesis_sha256 = 3; bytes export_id = 4; int64 time_ms = 5;
-  AuthPin tip = 6; repeated EvsStoreManifestRepo repos = 7; bytes objects_sha256 = 8; uint64 object_count = 9;
-}
-message EvsStoreManifestRepo { bytes repo_id = 1; RepoKind kind = 2; repeated EvsStoreManifestRef refs = 3; }
-message EvsStoreManifestRef { bytes ref_id = 1; uint64 version = 2; bytes chain = 3; }
-message EvsStoreStatus {
-  uint64 store_byte_count = 1; uint64 cap_byte_count = 2; uint64 disk_byte_count = 3; uint64 disk_free_byte_count = 4;
-  uint64 reserve_byte_count = 5; repeated EvsStoreMigration migrations = 6;
-}
-message EvsStoreMigration {
-  bytes migration_id = 1; StorageMigrationState state = 2; uint64 byte_count = 3; uint64 moved_byte_count = 4;
-}
-enum StorageMigrationState {
-  STORAGE_MIGRATION_STATE_UNSPECIFIED = 0; STORAGE_MIGRATION_PENDING = 1; STORAGE_MIGRATION_CLASH = 2;
-  STORAGE_MIGRATION_RUNNING = 3; STORAGE_MIGRATION_PAUSED = 4; STORAGE_MIGRATION_DONE = 5;
-  STORAGE_MIGRATION_FAILED = 6;
-}
-message StorageMigrateRecord {
-  bytes migration_id = 1; StorageMigrationState state = 2; repeated StorageMigrateRepo repos = 3;
-}
-message StorageMigrateRepo { bytes repo_id = 1; StorageMigrateRepoPhase phase = 2; string cursor = 3; }
-enum StorageMigrateRepoPhase {
-  STORAGE_MIGRATE_REPO_PHASE_UNSPECIFIED = 0; STORAGE_MIGRATE_REPO_INVENTORY = 1; STORAGE_MIGRATE_REPO_COPY = 2;
-  STORAGE_MIGRATE_REPO_CUT = 3; STORAGE_MIGRATE_REPO_VERIFY = 4; STORAGE_MIGRATE_REPO_FREE = 5;
-  STORAGE_MIGRATE_REPO_DONE = 6; STORAGE_MIGRATE_REPO_SKIPPED = 7; STORAGE_MIGRATE_REPO_FAILED = 8;
-}
-enum StoreOpenKind { STORE_OPEN_KIND_UNSPECIFIED = 0; STORE_OPEN_HTTP = 1; STORE_OPEN_HINTS = 2; }
-
-// sidecar/protocol/tls.proto
-// §13.7's TlsChargeBindResult statuses, which its fence writes as a comment with their numbers and no names: the
-// values as written, the names tls-signin-plan-wire-numbers' (QD-1510; tls-signin-wire), until design-records writes
-// the enum into §13.7's fence.
-enum TlsChargeBindStatus {
-  TLS_CHARGE_BIND_STATUS_UNSPECIFIED = 0; TLS_CHARGE_BIND_STATUS_BOUND = 1; TLS_CHARGE_BIND_STATUS_BAD_GRANT = 2;
-  TLS_CHARGE_BIND_STATUS_OTHER_ENDPOINT = 3; TLS_CHARGE_BIND_STATUS_OUTSIDE_PREFIX = 4;
-  TLS_CHARGE_BIND_STATUS_REVOKED = 5; TLS_CHARGE_BIND_STATUS_BALANCE_EMPTY = 6;
-}
-
-// sidecar/protocol/acl.proto
-// §13.7's visitors-pay modes (owner decisions 812, 813), which the design names as words alone: the numbers
-// tls-signin-plan-wire-numbers gives them (QD-1510; tls-signin-grants), unspecified reading as off, until
-// design-records writes the enum into §8.8's fence.
-enum AclVisitorPays {
-  ACL_VISITOR_PAYS_UNSPECIFIED = 0; ACL_VISITOR_PAYS_OFF = 1; ACL_VISITOR_PAYS_ASK = 2; ACL_VISITOR_PAYS_REQUIRED = 3;
-}
-// DESIGN-COMPUTE.md §29.12's programs.share, which the design names as words alone: the numbers
-// compute-plan-prog-team-setting gives them (QD-1521; prog-m13-14), unspecified reading as anyone, until design-records
-// writes the enum into §16.4's fence beside AclComputeRows.programs_share.
-enum ProgramsShareMode {
-  PROGRAMS_SHARE_MODE_UNSPECIFIED = 0; PROGRAMS_SHARE_MODE_ANYONE = 1; PROGRAMS_SHARE_MODE_TEAM = 2;
-  PROGRAMS_SHARE_MODE_OFF = 3;
-}
-
 // sidecar/protocol/core.proto
 // plan-CORE-core-hint-body #1's CoreHint and its kinds, PushHint.hint's body on topic core, and QD-159's agent subkey
 // certificate, its fields in the order the owner's answer lists them.
@@ -744,7 +693,7 @@ message EnclaveBootstrap {
 }
 message EnclaveCreateRequest {
   string shape = 1; repeated string provider_preference = 2; EnclaveRole role = 3; bytes bootstrap = 4;
-  bytes bootstrap_sha256 = 5; repeated bytes decisions = 6; bytes action = 7;
+  bytes bootstrap_sha256 = 5; repeated bytes decisions = 6; bytes action = 7; uint32 start_authority = 8;
 }
 message EnclaveView {
   bytes enclave_id = 1; uint64 incarnation = 2; EnclaveState state = 3; int64 state_ms = 4; string shape = 5;
@@ -757,7 +706,7 @@ message EnclavePublicKeys {
 }
 message EnclaveEvidenceAnswer {
   bytes evidence = 1; repeated bytes gpu_evidence = 2; EnclavePublicKeys keys = 3; Signed setup_statement = 4;
-  bytes event_log = 5; bytes certificate_table = 6;
+  bytes event_log = 5; bytes certificate_table = 6; bytes identity_public_key = 7;
 }
 message EnclaveProvisionBundle {
   string auth_key = 1; bytes genesis_sha256 = 2; AuthPin head = 3; bytes enclave_settings = 4; bytes harness_config = 5;
@@ -777,11 +726,30 @@ message EnclaveEvidenceResult {
 // (QD-1543), a design addition (cloud-enclave-provider).
 message EnclaveSettingsRequest { bytes sealed_bundle = 1; }
 message EnclaveSettingsResult { bytes sealed_bundle_sha256 = 1; }
+// plan-m14-01-enclave-model-stream (QD-2023)
+message EnclaveModelOpen { string host = 1; }
 // POST compute/v1/enclaves/{id}/evidence's body and long-poll answer, which §14.3 gives no body: the VM's post carries
 // the nonce its answer is for, and the poll a nonce or the sealed bundle (ENC-M14-10; QD-1243, QD-1246), or B for a room
 // launched without it (QD-1703).
 message EnclaveVmEvidencePost { bytes nonce = 1; bytes answer = 2; }
 message EnclaveVmEvidencePoll { bytes nonce = 1; bytes sealed_bundle = 2; bytes bootstrap = 3; }
+message EnclaveList {
+  repeated EnclaveView enclaves = 1;
+}
+message EnclaveProvisionRequest {
+  uint64 incarnation = 1;
+  bytes bootstrap_sha256 = 2;
+  bytes sealed_bundle = 3;
+  EnclaveReadyReport ready = 4;
+}
+message EnclaveReadyReport {
+  EnclaveRole role = 1;
+  bool host_key_verified = 2;
+  bool harness_serving = 3;
+  bool cards_taken_over = 4;
+  bool mail_receiver_up = 5;
+  bool search_up = 6;
+}
 
 // sidecar/protocol/infer.proto
 // DESIGN-COMPUTE.md §6.3's remote catalog, its fields, sources and version rows written as field lists without numbers:
@@ -794,16 +762,34 @@ message InferCatalogAnswer {
   uint64 version = 1; int64 published_ms = 2; int64 broker_time_ms = 3; repeated InferCatalogModel models = 4;
   repeated InferCatalogSection sections = 5;
 }
-message InferCatalogModel {
-  string provider = 1; string model = 2; InferCatalogModelKind kind = 3; string label = 4; repeated string efforts = 5;
-  string default_effort = 6; int64 context_window = 7; int64 max_output = 8; bool tools = 9;
-  bool structured_output = 10; repeated string modalities = 11; string license = 12; string provider_model_id = 13;
-  int64 input_nano_usd_per_million = 14; int64 output_nano_usd_per_million = 15;
-  int64 cached_input_nano_usd_per_million = 16; bool price_varies = 17; bool serving_code_unmeasured = 18;
-  string host = 19; string receiver_hotkey = 20; repeated InferCatalogTarget targets = 21;
-}
 message InferCatalogTarget { string method = 1; string path = 2; }
 message InferCatalogSection { string name = 1; bytes body = 2; }
+// DESIGN-SECOND-PASS.md entry 25 §50.11's catalog cache (D-CACHE-16, Q-CACHE-12), which the entry gives as a list
+// without fields until its fold as DESIGN-COMPUTE.md §50: per model, how it matches, its minimum prefix and reporting
+// step, its lifetimes, shortest first, with a write's price at each, whether a read renews them, its routing key, and a
+// TEE seller's salt, affinity and billing facts, numbered in the order written; its read price stays
+// cached_input_nano_usd_per_million (cache-write-prices).
+enum InferCatalogCacheMode {
+  INFER_CATALOG_CACHE_MODE_UNSPECIFIED = 0; INFER_CATALOG_CACHE_MODE_AUTOMATIC = 1; INFER_CATALOG_CACHE_MODE_MARKED = 2;
+}
+enum InferCatalogCacheRoutingKey {
+  INFER_CATALOG_CACHE_ROUTING_KEY_UNSPECIFIED = 0; INFER_CATALOG_CACHE_ROUTING_KEY_PROMPT_CACHE_KEY = 1;
+}
+enum InferCatalogCacheAffinity {
+  INFER_CATALOG_CACHE_AFFINITY_UNSPECIFIED = 0; INFER_CATALOG_CACHE_AFFINITY_NONE = 1;
+  INFER_CATALOG_CACHE_AFFINITY_CLIENT_PINNING = 2; INFER_CATALOG_CACHE_AFFINITY_SERVER_KEYING = 3;
+}
+message InferCatalogCacheLifetime { int64 seconds = 1; int64 write_nano_usd_per_million = 2; }
+message InferCatalogCache {
+  InferCatalogCacheMode mode = 1; int64 min_prefix_tokens = 2; int64 step_tokens = 3;
+  repeated InferCatalogCacheLifetime lifetimes = 4; bool read_renews = 5; InferCatalogCacheRoutingKey routing_key = 6;
+  bool honors_salt = 7; InferCatalogCacheAffinity affinity = 8; bool reports_cached = 9; bool bills_cached = 10;
+}
+// DESIGN-SECOND-PASS.md entry 25 §50.11's cached-price check (D-CACHE-25), which the entry gives in words until its fold
+// as DESIGN-COMPUTE.md §50: a TEE model's cached price follows the seller's bill once the broker's monthly check
+// confirms it, so the entry carries the month whose bill did and the price the seller's catalog listed then, numbered
+// in the order written (cache-price-check-dcache25).
+message InferCatalogCachedPriceCheck { int64 month_ms = 1; int64 listed_nano_usd_per_million = 2; }
 // DESIGN-COMPUTE.md §6.6's direct path, step 2: POST compute/v1/infer/authorize's request, the fields its diagram lists
 // ({catalog_version, model, request_id, agent_id, max tokens, body hash, nonce}), and its answer, btauth/1's six headers,
 // the target they sign, the operation key and the settlement tag with the broker's clock, which the design writes
@@ -836,10 +822,13 @@ enum InferSettleState {
 }
 message InferSettleUsage {
   uint64 input_tokens = 1; uint64 output_tokens = 2; uint64 cached_tokens = 3; uint64 reasoning_tokens = 4;
+  uint64 cache_write_tokens = 5; uint64 cache_write_long_tokens = 6;
 }
 message InferSettleAnswer {
   InferSettleState state = 1; InferSettleUsage usage = 2; string served_model = 3; int64 provider_charge_nano_usd = 4;
   int64 charge_nano_usd = 5; int64 covered_nano_usd = 6; int64 retry_after_ms = 7;
+  // overrun-second-pass-usage, §44.4. URnetwork covers nothing.
+  int64 overrun_nano_usd = 8;
 }
 // DESIGN-COMPUTE.md §6.7's charge_mismatch on POST compute/v1/infer/dispute: compute-8's fields, the request id with
 // the device's and the provider's usage numbers, and the provider and the charge they name, which the design writes
@@ -851,6 +840,7 @@ message InferDispute {
 }
 message InferDisputeUsage {
   uint64 input_tokens = 1; uint64 output_tokens = 2; uint64 cached_tokens = 3; uint64 searches = 4;
+  uint64 cache_write_tokens = 5; uint64 cache_write_long_tokens = 6;
 }
 message InferDisputeAnswer { bool recorded = 1; }
 // DESIGN-COMPUTE.md §6.6's TEE path, steps 2 and 5: POST compute/v1/infer/prepare's request and answer, "prepare(model)"
@@ -905,6 +895,9 @@ enum SearchReportAnswer {
 }
 message SearchSignerAnswer { bytes ticket = 1; SearchReportAnswer answer = 2; }
 message SearchSignerAnswers { repeated SearchSignerAnswer answers = 1; }
+// QD-2004 and QD-2147. Both directions must distinguish no decision from revision zero.
+message SearchSignerOperatorStop { optional int64 revision = 1; }
+message SearchSignerOperatorAnswer { optional int64 revision = 1; bool automatic_stop = 2; }
 message SearchSignerDayRequest { int64 day_s = 1; }
 message SearchSignerDay {
   int64 day_s = 1; uint64 issued_count = 2; uint64 issued_value = 3; uint64 settled_count = 4; uint64 settled_value = 5;
@@ -937,12 +930,14 @@ enum DmarcVerdict {
 enum ArcVerdict { ARC_VERDICT_UNSPECIFIED = 0; ARC_NONE = 1; ARC_PASS = 2; ARC_FAIL = 3; ARC_INCOMPLETE = 4; }
 // §15.15's field list and kinds, with plan-MAIL-format-bytes#2's host.
 message MailHint { MailHintKind kind = 1; string host = 2; }
-enum MailHintKind { MAIL_HINT_KIND_UNSPECIFIED = 0; MAIL_HINT_DEPOSIT = 1; MAIL_HINT_RECEIVER_NEEDED = 2; }
+enum MailHintKind { MAIL_HINT_KIND_UNSPECIFIED = 0; MAIL_HINT_DEPOSIT = 1; MAIL_HINT_RECEIVER_NEEDED = 2; MAIL_HINT_RECORDS = 3; }
 // §15.7's deposit list.
 message MailDeposit {
   uint32 version = 1; MailIngress ingress = 2; MailAuthEvidence evidence = 3; bytes mail_from = 4;
   bool require_tls = 5; repeated string recipients = 6; uint32 tls_version = 7; uint32 tls_suite = 8;
   bytes receiver_sidecar_id = 9;
+  // 11.12's mail merge: the source repo's row of the message (storage-plan-mail-merge-label, QD-1552)
+  IndexEntry merged = 10;
 }
 // §15.7's addr/ and burner/ lists, with their kinds and states; a burner's name, predecessor, successor, rotated and
 // ends are §15.9's Rotation (owner decisions 911, 912; sdk-ui-mail-rotate), numbered in the order written.
@@ -968,6 +963,8 @@ message IndexEntry {
   string message_id = 7; bytes thread_key = 8; uint64 size = 9; repeated MailAttachment attachments = 10;
   MailAuthResults auth_results = 11; MailTlsLabel tls_label = 12; MailTlsBasis tls_basis = 13;
   uint32 spam_score = 14; string one_time_code = 15;
+  // carried from another store by a merge, its labels the source's (11.12's mail row; QD-1552)
+  bool merged = 16;
 }
 message MailAttachment { string name = 1; string type = 2; uint64 size = 3; }
 message MailAuthResults {
@@ -1021,6 +1018,7 @@ message MailForward { string address = 1; repeated string burners = 2; uint64 ve
 message MailReverseAlias { string original_sender = 1; string burner_address = 2; }
 // The reverse aliases' key in vault/ and rcpt/'s record, which the answers to mail-m9-04-reverse-alias-key (QD-1095)
 // and mail-m9-01-recipient-approval-bytes (QD-1094) give with their numbers.
+message MailBlockKey { bytes key = 1; }
 message MailReverseAliasKey { bytes key = 1; }
 message MailRecipientApproval { string alias = 1; string recipient = 2; bytes decision = 3; bytes action = 4; }
 // §15.7's o/ row, §14's D-SMTP-18 and plan-SMTP-wire-gaps#4, with mail-proto-format-readings' approval_not_after.
@@ -1067,7 +1065,7 @@ message ApprovalNotice {
 }
 // DESIGN-COMPUTE.md §27.6's reasons and §27.7's rules, which its fences carry as uint32s and number only clean:
 // numbered in the order the design lists them, 0 unspecified, private_data and attachment after inputs_unknown
-// (compute-plan-safe-enum-numbers, QD-1371; CO-45), beside AutoVerdict (SAFE-M13-08).
+// (compute-plan-safe-enum-numbers, QD-1371; CO-45), then harness_run, floor and untrusted_target (QD-2129, QD-2140).
 enum AutoReason {
   AUTO_REASON_UNSPECIFIED = 0; AUTO_REASON_CLEAN = 1; AUTO_REASON_INJECTION = 2; AUTO_REASON_HIDDEN_TEXT = 3;
   AUTO_REASON_RULE = 4; AUTO_REASON_LIMIT = 5; AUTO_REASON_RUN_FLAGGED = 6; AUTO_REASON_UNAVAILABLE = 7;
@@ -1078,7 +1076,8 @@ enum AutoRule {
   AUTO_RULE_OWN_DEFINITION = 4; AUTO_RULE_INTERACTIVE = 5; AUTO_RULE_CONTINUE_RUN = 6;
   AUTO_RULE_PRIVATE_CONTAINER = 7; AUTO_RULE_AMOUNT = 8; AUTO_RULE_SECRET = 9; AUTO_RULE_HIDDEN_TEXT = 10;
   AUTO_RULE_NEW_DESTINATION = 11; AUTO_RULE_AUDIENCE = 12; AUTO_RULE_FLAGGED_URL = 13; AUTO_RULE_INPUTS_UNKNOWN = 14;
-  AUTO_RULE_PRIVATE_DATA = 15; AUTO_RULE_ATTACHMENT = 16;
+  AUTO_RULE_PRIVATE_DATA = 15; AUTO_RULE_ATTACHMENT = 16; AUTO_RULE_HARNESS_RUN = 17;
+  AUTO_RULE_FLOOR = 18; AUTO_RULE_UNTRUSTED_TARGET = 19;
 }
 
 // sidecar/protocol/record.proto
@@ -1086,30 +1085,6 @@ enum AutoRule {
 message StandingBasis { bytes approval_id = 1; bytes payload_sha256 = 2; }
 
 // sidecar/protocol/program.proto
-// DESIGN-COMPUTE.md §29.13 (QD-1516): class action, sealed in the member's vault.
-message ProgramBody {
-  bytes program_id = 1;
-  bytes replaces = 2;  // the prior entry id, empty on the first version
-  uint32 kind = 3;  // 1 prompt, 2 imported, 3 derived
-  string name = 4;
-  string description = 5;
-  bytes parent = 6;  // the source program id of a derived program
-  string source = 7;
-  string entry = 8;
-  repeated ProgramAgentBody agents = 9;
-  repeated ProgramEdgeBody edges = 10;
-  repeated ProgramInputBody inputs = 11;
-  bool trusted = 12;
-  bool favorite = 13;
-  bytes manifest_sha256 = 14;
-  bytes work_json = 15;  // canonical RFC 8785 declaration of the entry plan, absent when undeclared
-}
-
-message ProgramAgentBody {
-  bytes spec_json = 1;  // §7.4's HarnessAgentSpec in RFC 8785 canonical JSON
-  string role = 2;
-}
-
 message ProgramEdgeBody {
   string from = 1;
   string to = 2;
@@ -1154,17 +1129,6 @@ message ProgramShareBody {
   int64 created_millis = 11;
   int64 revoked_millis = 12;
 }
-
-// QD-1675: a device-only action's complete review text and the exact bytes its effect sends.
-message DeviceActionFields {
-  string tool = 1;
-  string target = 2;
-  string title = 3;
-  repeated string lines = 4;
-  bytes body = 5;
-  bytes body_sha256 = 6;
-  repeated string taint_reasons = 7;
-}
 `
 
 // This file's compute entries outside compute's own files (testComputeProtoFiles, whose declarations here need no
@@ -1178,21 +1142,19 @@ var testComputeEntryNames = []string{
 	"TagClaimRow",
 	// QD-1478's compute exits as links, DESIGN-COMPUTE-AMENDMENTS.md's (bridge/bridge.proto)
 	"BridgeRules.compute_exits", "BridgeRuleComputeExit",
+	// QD-2105's private agents' enclave SSH witnesses.
+	"BridgeRules.harness_targets", "BridgeRules.harness_callers",
 	// DESIGN-COMPUTE §26.7's listeners rule (bridge/bridge.proto)
 	"BridgeRuleSubject.listener", "BridgeRuleSubject.addresses",
 	// DESIGN-COMPUTE.md §25.10's limited_use bit (evs.proto)
 	"EvsProvenance.limited_use",
 	// DESIGN-COMPUTE.md §24.7's per-request notice, and §27.6's reasons and §27.7's rules (record.proto)
 	"ApprovalNotice", "AutoReason", "AutoRule",
-	// testFenceAdditions' and testFenceValueAdditions' for DESIGN-COMPUTE.md §11.4, §11.10 and §12.5
-	"IndexerSet.enclave_id", "IndexerRow.enclave_id", "IndexerRow.time_ms", "ProjectionRows.tag_claims",
-	"KeyPurpose.KEY_PURPOSE_SSH", "ProposalKind.PROPOSAL_KIND_ENCLAVE",
-	// testFenceValueAdditions' for DESIGN-COMPUTE.md §11.7's steps in the person's own cloud (QD-1543)
-	"MessageType.ENCLAVE_SETTINGS", "MessageType.ENCLAVE_SETTINGS_RESULT",
-	// Program wire in record.proto (QD-1516, QD-1520, QD-1675).
+	// DESIGN-COMPUTE.md §11.4 (testFenceAdditions)
+	"ProjectionRows.tag_claims",
+	// Program wire in record.proto (QD-1516, QD-1520).
 	"StandingBasis", "ApprovalDecision.basis", "ApprovalChannel.APPROVAL_CHANNEL_STANDING",
-	"SessionEntryBody.program_id", "SessionEntryBody.schedule_id", "CanonicalAction.device_action",
-	"SidecarActionKind.SIDECAR_ACTION_KIND_PROGRAM_SHARE", "SidecarActionKind.SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE",
+	"SessionEntryBody.program_id", "SessionEntryBody.schedule_id",
 }
 
 // Fields the owner's answers add to messages the design fences, ahead of design-records' fold, each with the question
@@ -1203,47 +1165,14 @@ var testFenceAdditions = []struct {
 	field    testFenceField
 	question string
 }{
-	// A cross-log arrival is bound to the Genesis the driver verified (QD-1555).
-	{message: "EvsRepoObject", field: testFenceField{name: "migration_source_genesis", number: 13, typeName: "bytes"}, question: "storage-plan-merge-unverified-statements (QD-1555)"},
-	// A cross-log arrival remains hidden while a witness replacement has an unsettled If-Match.
-	{message: "EvsRepoObject", field: testFenceField{name: "migration_witness_update", number: 14, typeName: "bytes"}, question: "storage-plan-merge-unverified-statements (QD-1555)"},
-	// An active merge cannot write under a generation from the source log (§10.5, D-KEYS-29).
-	{message: "EvsRepoObject", field: testFenceField{name: "moved_gkm_floor", number: 15, typeName: "uint64"}, question: "the GKM merge rule in §10.5"},
-	{message: "EvsRepoObject", field: testFenceField{name: "migration_witness_revision", number: 16, typeName: "uint64"}, question: "the whole-move witness and resume rules in §11.13.1"},
-	{message: "EvsRepoObject", field: testFenceField{name: "migration_group_forms", number: 17, typeName: "bytes"}, question: "the whole-move verification rule in §11.13.1"},
-	{message: "EvsRepoObject", field: testFenceField{name: "migration_activation_receipt", number: 18, typeName: "bytes"}, question: "the state and resume rules in §11.13.1"},
-	{message: "EvsRepoObject", field: testFenceField{name: "migration_source_cut", number: 19, typeName: "bytes"}, question: "the source cut and resume rules in §11.13.1"},
-	// DESIGN-COMPUTE.md §11.10's IndexerSet naming an enclave, and the row that keeps its designation and the time its
-	// Team's reception counts from (ENC-M14-03; compute-plan-enc-readings, QD-1243), past the owner's store at 6 and 7
-	// (QD-1551)
-	{message: "IndexerSet", field: testFenceField{name: "enclave_id", number: 7, typeName: "bytes"}, question: "storage-plan-indexerset-field-numbers"},
-	{message: "IndexerRow", field: testFenceField{name: "enclave_id", number: 8, typeName: "bytes"}, question: "storage-plan-indexerset-field-numbers"},
-	{message: "IndexerRow", field: testFenceField{name: "time_ms", number: 9, typeName: "int64"}, question: "storage-plan-indexerset-field-numbers"},
 	// DESIGN-COMPUTE.md §11.4's claimed tag:enclave-<id>, kept in rows (ENC-M14-03)
 	{message: "ProjectionRows", field: testFenceField{name: "tag_claims", number: 11, typeName: "TagClaimRow", repeated: true}, question: "enc-m14-01-enclave-tag-atoms"},
-	// a publish's sign-in fields (owner decisions 811, 812), on its folded rule and its action, the action's at version 6
-	{message: "AclRule", field: testFenceField{name: "open_routes", number: 13, typeName: "bool"}, question: "tls-signin-plan-wire-numbers (QD-1510)"},
-	{message: "AclRule", field: testFenceField{name: "visitor_pays", number: 14, typeName: "AclVisitorPays"}, question: "tls-signin-plan-wire-numbers (QD-1510)"},
-	{message: "CanonicalAction", field: testFenceField{name: "open_routes", number: 120, typeName: "bool"}, question: "tls-signin-plan-wire-numbers (QD-1510)"},
-	{message: "CanonicalAction", field: testFenceField{name: "visitor_pays", number: 121, typeName: "uint32"}, question: "tls-signin-plan-wire-numbers (QD-1510)"},
-	{message: "CanonicalAction", field: testFenceField{name: "device_action", number: 90, typeName: "DeviceActionFields"}, question: "simplify-s-gov-6 (QD-1675)"},
 	{message: "ApprovalDecision", field: testFenceField{name: "basis", number: 17, typeName: "StandingBasis"}, question: "compute-plan-prog-standing-basis (QD-1520)"},
 	{message: "SessionEntryBody", field: testFenceField{name: "program_id", number: 13, typeName: "bytes"}, question: "compute-plan-prog-record-formats (QD-1516)"},
 	{message: "SessionEntryBody", field: testFenceField{name: "schedule_id", number: 14, typeName: "bytes"}, question: "compute-plan-prog-record-formats (QD-1516)"},
-	// DESIGN-COMPUTE.md §29.12's programs.share, projected as the compute block's other checked fields are (PROG-M13-14)
-	{message: "AclComputeRows", field: testFenceField{name: "programs_share", number: 8, typeName: "ProgramsShareMode"}, question: "compute-plan-prog-team-setting (QD-1521)"},
+	{message: "AclComputeRows", field: testFenceField{name: "direct_stopped", number: 9, typeName: "string", repeated: true}, question: "overrun-second-pass-provider-state"},
 	// a schedule's narrowing, written by the person's device with no approval, until dr29-fold writes RECORD.md's row
 	{message: "ProgramScheduleBody", field: testFenceField{name: "narrowed_scope_json", number: 16, typeName: "bytes"}, question: "prog-m13-12-narrowed-scope (QD-1790)"},
-	// §20.6's spent Community device reaching its store's holder on a direct path alone: Find marks its evs/store ticket
-	{message: "SocketTicket", field: testFenceField{name: "direct_only", number: 17, typeName: "bool"}, question: "storage-plan-spent-direct-path (QD-1573)"},
-	// QD-1587's reviewed implicit tag inventory: the direct-admission list a base projects, and the ServiceSettings seal
-	// of the inventory an Owner or Admin reviewed, each at field 12, the number its synthetic legacy bytes used
-	{message: "AclRows", field: testFenceField{name: "implicit_admission_tag_ids", number: 12, typeName: "bytes", repeated: true}, question: "acl-no-document-tag-owners-second-half (QD-1801, QD-1754)"},
-	{message: "ServiceSettings", field: testFenceField{name: "implicit_tag_inventory_sha256", number: 12, typeName: "bytes"}, question: "acl-no-document-tag-owners-second-half (QD-1801, QD-1754)"},
-	// §11.12's mail merge: a merge's deposit carries its source's row, and the row ingest writes of it says merged
-	// (STORAGE-814 T59; MAIL-FORMAT.md's MailDeposit and i/ sections)
-	{message: "MailDeposit", field: testFenceField{name: "merged", number: 10, typeName: "IndexEntry"}, question: "storage-plan-mail-merge-label (QD-1552)"},
-	{message: "IndexEntry", field: testFenceField{name: "merged", number: 16, typeName: "bool"}, question: "storage-plan-mail-merge-label (QD-1552)"},
 }
 
 // Numbers an owner's answer reserves in a message the design fences, ahead of design-records' fold, each with the
@@ -1257,13 +1186,7 @@ type testFenceReservedAddition struct {
 // Numbers the owner's answers reserve in messages the design fences, ahead of design-records' fold. Each joins the
 // reservations of the fence it extends, as testFenceAdditions' fields join its fields, and one the design comes to
 // write or reserve fails until its line here leaves.
-var testFenceReservedAdditions = []testFenceReservedAddition{
-	{message: "CanonicalAction", numbers: []int32{
-		91, 92, 93, 94, 95, 96, 97, 98, 99, 100,
-		101, 102, 103, 104, 105, 106, 107, 108, 109, 110,
-		111, 112, 113, 114, 115, 116, 117, 118, 119,
-	}, question: "simplify-s-gov-6 (QD-1675)"},
-}
+var testFenceReservedAdditions = []testFenceReservedAddition{}
 
 // Numbers an owner's answer reserves in an enum the design fences, ahead of design-records' fold, with the question or
 // decision that holds its answer.
@@ -1277,11 +1200,7 @@ type testFenceEnumReservedAddition struct {
 // an enum whose fence writes only some of its values, as SignedType's writes its zero and a comment (§6.11), so
 // testFenceValueReservations, which takes out a value the fence writes, cannot hold it. Each joins the reservations of
 // the fence it extends, and one the design comes to write or reserve fails until its line here leaves.
-var testFenceEnumReservedAdditions = []testFenceEnumReservedAddition{
-	// 0x1A02, an agent subkey's certificate, which §6.11's comment writes as withdrawn: an AgentCert carries no
-	// signature of its own (§5.5)
-	{enum: "SignedType", numbers: []int32{0x1A02}, question: "owner decision 821 (sig-agent-cert)"},
-}
+var testFenceEnumReservedAdditions = []testFenceEnumReservedAddition{}
 
 // One field an owner's answer takes out of a message the design fences, its number reserved.
 type testFenceReservation struct {
@@ -1309,26 +1228,8 @@ type testFenceValueAddition struct {
 // that holds its answer. Each joins the fence it extends, as testFenceAdditions' fields do, and one the design comes
 // to write fails until its line here leaves.
 var testFenceValueAdditions = []testFenceValueAddition{
-	// The hidden copy and its durable activation fence (QD-1555).
-	{enum: "EvsRepoState", name: "EVS_REPO_MERGE_ARRIVING", number: 9, question: "storage-plan-merge-unverified-statements (QD-1555)"},
-	{enum: "EvsRepoState", name: "EVS_REPO_MERGE_SEALED", number: 10, question: "storage-plan-merge-unverified-statements (QD-1555)"},
-	{enum: "EvsRepoState", name: "EVS_REPO_WHOLE_ARRIVING", number: 11, question: "the whole-move witness and resume rules in §11.13.1"},
-	{enum: "EvsRepoState", name: "EVS_REPO_WHOLE_SEALED", number: 12, question: "the whole-move witness and resume rules in §11.13.1"},
-	// DESIGN-COMPUTE.md §12.5's and §11.7's own ssh key of a sidecar, registered by itself (ENC-M14-03)
-	{enum: "KeyPurpose", name: "KEY_PURPOSE_SSH", number: 3, question: "compute-plan-enc-readings"},
-	// owner decision 811's two audiences
-	{enum: "AclAudience", name: "ACL_AUDIENCE_ACCOUNTS", number: 5, question: "tls-signin-plan-wire-numbers (QD-1510)"},
-	{enum: "AclAudience", name: "ACL_AUDIENCE_INVITED", number: 6, question: "tls-signin-plan-wire-numbers (QD-1510)"},
-	// DESIGN-COMPUTE.md §11.4's Owner's or Admin's cosign of an agents' enclave's admission where self_admit is off
-	{enum: "ProposalKind", name: "PROPOSAL_KIND_ENCLAVE", number: 5, question: "enc-m14-01-enclave-admit-cosign (QD-1533)"},
-	{enum: "SidecarActionKind", name: "SIDECAR_ACTION_KIND_PROGRAM_SHARE", number: 28, question: "DESIGN-COMPUTE §29.11"},
-	{enum: "SidecarActionKind", name: "SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE", number: 29, question: "DESIGN-COMPUTE §29.10"},
-	{enum: "SidecarActionKind", name: "SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE", number: 30, question: "sdk-ui-mail-unsubscribe-gate (QD-1753)"},
 	{enum: "ApprovalChannel", name: "APPROVAL_CHANNEL_STANDING", number: 5, question: "compute-plan-prog-standing-basis (QD-1520)"},
-	// DESIGN-COMPUTE.md §11.7's steps in the person's own cloud: the settings sealed to P over the overlay, a peer RPC
-	// pair beside EVIDENCE (cloud-enclave-provider)
-	{enum: "MessageType", name: "ENCLAVE_SETTINGS", number: 0x1408, question: "storage-plan-cloud-settings-rpc (QD-1543)"},
-	{enum: "MessageType", name: "ENCLAVE_SETTINGS_RESULT", number: 0x1409, question: "storage-plan-cloud-settings-rpc (QD-1543)"},
+	{enum: "MessageType", name: "ENCLAVE_MODEL_OPEN", number: 0x140A, question: "plan-m14-01-enclave-model-stream (QD-2023)"},
 }
 
 // One value an owner's answer takes out of an enum the design fences, its number reserved.
@@ -1354,9 +1255,20 @@ var testFenceRenames = []struct {
 	to       string
 	number   int32
 	question string
-}{
-	// a Delegation's row holds its key's hash, as every other row does (owner decision 821; D-TEAM-44)
-	{message: "DelegationRow", from: "pubkey", to: "pubkey_sha256", number: 9, question: "sig-plan-delegation-row-key (QD-1729)"},
+}{}
+
+// A field whose implementation follows the folded design entry.
+type testSecondPassField struct {
+	message string
+	future  testFenceField
+	entry   string
+}
+
+// A message whose implementation follows the folded design entry.
+type testSecondPassMessage struct {
+	name  string
+	path  string
+	entry string
 }
 
 // Fields a folded entry of DESIGN-SECOND-PASS.md writes into a message the design fences, ahead of the second pass's
@@ -1365,39 +1277,19 @@ var testFenceRenames = []struct {
 // written, then left out of the copy the two-way comparison reads, so the current wire is held exact to the rest; a
 // file that declares one early fails, and so does a fence that stops writing it, until its line here leaves, as
 // testOwner821Fields' do.
-var testSecondPassFields = []struct {
-	message string
-	future  testFenceField
-	entry   string
-}{
-	// entry 9, files: links from history to files (DESIGN-COMPUTE.md §39.8, §39.9; RECORD.md section 6.4), and a file
-	// the person shared or exported (§39.19); SessionEntryBody's at 15, past QD-1516's program_id and schedule_id
-	{"TranscriptBody", testFenceField{name: "links", number: 5, typeName: "FileLink", repeated: true}, "entry 9"},
-	{"ToolCallBody", testFenceField{name: "links", number: 11, typeName: "FileLink", repeated: true}, "entry 9"},
-	{"DisclosureBody", testFenceField{name: "destination", number: 12, typeName: "uint32"}, "entry 9"},
-	{"DisclosureBody", testFenceField{name: "target", number: 13, typeName: "string"}, "entry 9"},
-	{"DisclosureBody", testFenceField{name: "file", number: 14, typeName: "FileLink"}, "entry 9"},
-	{"SessionEntryBody", testFenceField{name: "links", number: 15, typeName: "FileLink", repeated: true}, "entry 9"},
-}
+var testSecondPassFields = []testSecondPassField{}
 
 // Messages a folded entry of DESIGN-SECOND-PASS.md writes whole ahead of the second pass's implementation, each with
 // the file its fence places it in and its entry. Each must stay undeclared until its line here leaves.
-var testSecondPassMessages = []struct {
-	name  string
-	path  string
-	entry string
-}{
-	// entry 9, files (DESIGN-COMPUTE.md §39.8; RECORD.md section 6.4)
-	{"FileLink", "protocol/record.proto", "entry 9"},
-}
+var testSecondPassMessages = []testSecondPassMessage{}
 
 // Holds testSecondPassFields and testSecondPassMessages to the fences as written and returns the copy the two-way
 // comparison reads: the pending fields left out of their messages, and the pending messages marked so.
-func testSecondPassWireFences(fences *testFences) (*testFences, []string) {
+func testSecondPassWireFences(fences *testFences, fields []testSecondPassField, messages []testSecondPassMessage) (*testFences, []string) {
 	current := *fences
 	current.messages = maps.Clone(fences.messages)
 	findings := []string{}
-	for _, gap := range testSecondPassFields {
+	for _, gap := range fields {
 		message := current.messages[gap.message]
 		if message == nil {
 			findings = append(findings, fmt.Sprintf("second-pass %s: the fence for %s is missing", gap.entry, gap.message))
@@ -1416,7 +1308,7 @@ func testSecondPassWireFences(fences *testFences) (*testFences, []string) {
 		copy.fields = slices.Delete(slices.Clone(message.fields), index, index+1)
 		current.messages[gap.message] = &copy
 	}
-	for _, pending := range testSecondPassMessages {
+	for _, pending := range messages {
 		message := current.messages[pending.name]
 		if message == nil || message.path != pending.path {
 			findings = append(findings, fmt.Sprintf("second-pass %s: no fence writes %s in %s: drop or correct its line in testSecondPassMessages",
@@ -1430,16 +1322,20 @@ func testSecondPassWireFences(fences *testFences) (*testFences, []string) {
 	return &current, findings
 }
 
-// Fields owner decision 821 writes ahead of the named implementation tracks. The current name is empty for an
-// addition. A rename keeps the current field's number and type under test until the implementation lands.
-var testOwner821Fields = []struct {
+// A field owner decision 821 writes ahead of its implementation track: the message, the field as the fence writes it,
+// the current name (empty for an addition) and the track.
+type testOwner821Field struct {
 	message string
 	future  testFenceField
 	current string
 	track   string
-}{
-	{"SignedSocketTicket", testFenceField{name: "mac", number: 4, typeName: "bytes"}, "", "sig-tickets"},
 }
+
+// Fields owner decision 821 writes ahead of the named implementation tracks. A rename keeps the current field's
+// number and type under test until the implementation lands. Every one has landed (sig-tickets' SignedSocketTicket.mac
+// last), so the list is empty; TestWireDifferencesCatchPlantedFaults puts a landed line back to show that a line left
+// here after its field is declared fails.
+var testOwner821Fields = []testOwner821Field{}
 
 // Check the future shape against the written fence first. The ordinary two-way comparison then holds the
 // current wire to the exact remaining fields, so an early declaration or any other drift still fails.

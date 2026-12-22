@@ -232,6 +232,60 @@ func TestProgramExportRemovesRecordPatterns(t *testing.T) {
 	}
 }
 
+// The assignment matches the high-entropy rule first. Its replacement in turn looks like a connection password.
+// Only markers written by this pass may be quoted. Retain adjacent literal markers,
+// the original classes, and the same output on a second review.
+func TestProgramExportCredentialFields(t *testing.T) {
+	const synthetic = "Only-Synthetic_Text_54az"
+	matcher := NewSecretMatcher(nil, nil)
+	input := "literal [removed]\nDB;Password=" + synthetic + ";tail\nmock://worker:" + synthetic + "@db.invalid\nend"
+	want := "literal [removed]\nDB;Password=\"[removed]\";tail\nmock://worker:\"[removed]\"@db.invalid\nend"
+	remaining := defaultProgramExportSettings().matchMaxCount
+	counts := map[string]int{}
+	got, err := programExportText(t.Context(), matcher, input, &remaining, counts)
+	if err != nil || got != want || matcher.Matches([]byte(got)) || counts["high-entropy"] != 1 || counts["url-credential"] != 1 || len(counts) != 2 {
+		t.Fatal("the review did not remove both credential fields and preserve their neighbors and counts")
+	}
+	before := remaining
+	repeated := map[string]int{}
+	again, err := programExportText(t.Context(), matcher, got, &remaining, repeated)
+	if err != nil || again != want || remaining != before || len(repeated) != 0 {
+		t.Fatal("the review changed or recounted its own replacement")
+	}
+	// An unquoted marker supplied by the author in a sensitive field is still scanned.
+	counts = map[string]int{}
+	got, err = programExportText(t.Context(), matcher, "Password=[removed];", &remaining, counts)
+	if err != nil || got != "Password=\"[removed]\";" || counts["connection-string-password"] != 1 || len(counts) != 1 {
+		t.Fatal("a marker supplied by the author bypassed review")
+	}
+}
+
+// A replacement that creates a held form still blocks release before and after quoting.
+func TestProgramExportCredentialFieldRecheck(t *testing.T) {
+	for _, held := range []string{"Password=[removed]", "Password=\"[removed]\""} {
+		matcher := NewSecretMatcher([][]byte{[]byte(held)}, nil)
+		remaining := defaultProgramExportSettings().matchMaxCount
+		counts := map[string]int{}
+		got, err := programExportText(t.Context(), matcher, "Password=Only-Synthetic_Text_54az;", &remaining, counts)
+		if !errors.Is(err, errProgramExportUnavailable) || got != "" || counts["high-entropy"] != 1 {
+			t.Fatal("a replacement that contained a held value was returned")
+		}
+	}
+}
+
+// A partial overlap or even an exact marker outside the new replacement must not be rewritten.
+func TestProgramExportOnlyGeneratedFields(t *testing.T) {
+	matcher := NewSecretMatcher(nil, nil)
+	// One short source password would put the new marker exactly at [9,18).
+	emitted := []RedactMatch{{Rule: "connection-string-password", Start: 9, End: 16}}
+	for _, input := range []string{"Password=TestOnly9;", "Password=[removed]x;", "Password=x[removed];", "Password=[removed]; Pwd=[removed];", "X Password=[removed];"} {
+		text, err := programExportQuotedFields(t.Context(), matcher, []byte(input), emitted)
+		if !errors.Is(err, errProgramExportUnavailable) || len(text) != 0 {
+			t.Fatal("a match other than the exact newly emitted marker authorized a rewrite")
+		}
+	}
+}
+
 func TestProgramExportOverlappingCredentials(t *testing.T) {
 	value := "synthetic-overlapping-credential"
 	matcher := NewSecretMatcher([][]byte{[]byte(value[:22]), []byte(value[10:])}, nil)
@@ -353,5 +407,35 @@ func TestProgramExportRefusesUnrelatedStage(t *testing.T) {
 	err := review.writePrivate(t.Context(), fixture.scope, stage, &output)
 	if err != errProgramExportUnavailable || output.Len() != 0 || other.stageRenames != 0 {
 		t.Fatal("an unrelated store received a reviewed definition")
+	}
+}
+
+// Scan the first prompt even when the entry already has instructions.
+func TestProgramExportScansStartingPromptAsEntryInstructions(t *testing.T) {
+	for _, instructions := range []string{"", "Write a report."} {
+		held := []byte("synthetic task credential for the export fixture")
+		fixture := newTestProgramExport(t, true, nil)
+		fixture.custody.credentials = [][]byte{held}
+		program := testProgramDefinition()
+		program.Inputs = nil
+		program.Agents[1].Spec.Instructions = instructions
+		program.startingPrompt = "Use " + string(held) + "\nThen finish."
+		review, sheet := fixture.review(t, program)
+		if sheet.removedByRule[SecretMatchCredential] != 1 || review.definition.startingPrompt != "" {
+			t.Fatal("review omitted or duplicated the prompt")
+		}
+		data, err := fixture.write(t, review)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "Use [removed]\nThen finish."
+		if instructions != "" {
+			want = instructions + "\n\n" + want
+		}
+		got := testReadAgentxWrittenDefinition(t, data, nil).definition
+		if got.Agents[1].Spec.Name != program.Entry || got.Agents[1].Spec.Instructions != want ||
+			got.Agents[0].Spec.Instructions != "" || got.startingPrompt != "" || got.Trusted {
+			t.Fatal("archive carried text outside the reviewed entry markdown")
+		}
 	}
 }

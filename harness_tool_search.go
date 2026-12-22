@@ -60,7 +60,7 @@ var harnessSearchSchema = []byte(`{"type":"object","properties":{` +
 	`"latest":{"type":"boolean"},"more":{"type":"boolean"},` +
 	`"verify":{"type":"string","enum":["local","none"]},` +
 	`"untrusted":{"type":"string","enum":["withhold","include"]},` +
-	`"fuzzy":{"type":"boolean"},` +
+	`"fuzzy":{"type":"boolean"},"regex":{"type":"boolean"},` +
 	`"limit":{"type":"integer","minimum":1,"maximum":100},` +
 	`"wait_ms":{"type":"integer","minimum":0,"maximum":25000},` +
 	`"cursor":{"type":"string"}},"additionalProperties":false}`)
@@ -213,6 +213,15 @@ func harnessSearchCall(ctx context.Context, tool *harnessDesignTool, call *Harne
 	if err != nil {
 		return nil, harnessSearchError(err)
 	}
+	private, err := harnessPrivateSearch(network, out)
+	if err != nil {
+		return nil, err
+	}
+	if private {
+		if err := call.Run().Mark(ctx, HarnessMarkPrivate); err != nil {
+			return nil, err
+		}
+	}
 	if out.Status.Trust == string(SearchTrustMember) {
 		result.Member()
 	}
@@ -223,7 +232,12 @@ func harnessSearchCall(ctx context.Context, tool *harnessDesignTool, call *Harne
 // The environment one call searches in: the run's session, its taint through the result, MCP's markers, the network's
 // credentials as the matcher, the guard on every hit, and the person's sign_in_mail switch as the network reads it.
 func harnessSearchEnv(ctx context.Context, call *HarnessCall, network harnessDesignNetwork, result *harnessDesignResult, matches func(text []byte) bool) *SearchToolEnv {
+	var visible func(context.Context, *SearchHitRef) bool
+	if host, ok := network.(*harnessSidecarNetwork); ok && host.sidecar != nil {
+		visible = host.sidecar.AgentSearchVisible
+	}
 	return &SearchToolEnv{
+		Visible: visible,
 		Session: harnessSearchSession(call),
 		Taint:   result.Untrusted,
 		Fence:   result.Fence,

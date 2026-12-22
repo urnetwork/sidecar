@@ -5,7 +5,8 @@
 //
 // SafetyRule numbers them in §27.7's table order from 1, 0 unspecified (question compute-plan-safe-enum-numbers,
 // QD-1371), private_data and attachment appended after inputs_unknown (CO-45), so the numbers before them stand: the
-// numbers AutoVerdictBody.rules and CanonicalAction field 70's rules carry, which CACL's checks validate
+// numbers AutoVerdictBody.rules and CanonicalAction field 70's rules carry. The attached task, support floor and
+// untrusted target have distinct numbers (QD-2129, QD-2140). CACL validates the action rules
 // (approval_compute_kinds.go, approval_compute_support.go).
 //
 // Those that follow from the action alone the daemon writes into the action, field 70, AutoFields{basis, rules}, which
@@ -68,6 +69,12 @@ const (
 	SafetyRulePrivateData SafetyRule = 15
 	// A message to support that names a file (27, §28.7).
 	SafetyRuleAttachment SafetyRule = 16
+	// A task, steer or follow-up sent to an attached session (24).
+	SafetyRuleHarnessRun SafetyRule = 17
+	// An agent message to support under a personal or Team floor (27, §47.6).
+	SafetyRuleFloor SafetyRule = 18
+	// A target copied from an untrusted source (§27.7), checked at decision time.
+	SafetyRuleUntrustedTarget SafetyRule = 19
 )
 
 // Each rule's name, §27.7's, by number.
@@ -88,6 +95,9 @@ var safetyRuleNames = map[SafetyRule]string{
 	SafetyRuleInputsUnknown:    "inputs_unknown",
 	SafetyRulePrivateData:      "private_data",
 	SafetyRuleAttachment:       "attachment",
+	SafetyRuleHarnessRun:       "harness_run",
+	SafetyRuleFloor:            "floor",
+	SafetyRuleUntrustedTarget:  "untrusted_target",
 }
 
 // §27.7's name, or "unknown" for a number it does not give.
@@ -105,12 +115,14 @@ func (self SafetyRule) Known() bool {
 }
 
 // Whether the rule follows from the action alone, so field 70 may carry it for kind: other_member to hidden_text for
-// every kind, and private_data and attachment for kind 27 alone.
+// every kind, private_data, attachment and floor for kind 27, and harness_run for kind 24.
 func (self SafetyRule) InAction(kind SidecarActionKind) bool {
 	switch {
 	case SafetyRuleOtherMember <= self && self <= SafetyRuleHiddenText:
 		return true
-	case self == SafetyRulePrivateData || self == SafetyRuleAttachment:
+	case self == SafetyRuleHarnessRun:
+		return kind == SidecarActionTaintedSend
+	case self == SafetyRulePrivateData || self == SafetyRuleAttachment || self == SafetyRuleFloor:
 		return kind == SidecarActionSupportSend
 	}
 	return false
@@ -173,6 +185,10 @@ type SafetyAutoFacts struct {
 	PrivateData bool
 	// A message to support naming a file (27).
 	Attachment bool
+	// A run or steer sent to an attached session (24).
+	HarnessRun bool
+	// A message to support that needs a fresh person decision under the current floor.
+	Floor bool
 }
 
 // Field 70 for an action of kind (see the file comment): its basis and the rules that follow from facts, ascending;
@@ -206,8 +222,10 @@ func SafetyAutoFields(kind SidecarActionKind, facts *SafetyAutoFacts, settings *
 	add(SafetyHiddenText(facts.Text), SafetyRuleHiddenText)
 	add(facts.PrivateData, SafetyRulePrivateData)
 	add(facts.Attachment, SafetyRuleAttachment)
+	add(facts.HarnessRun, SafetyRuleHarnessRun)
+	add(facts.Floor, SafetyRuleFloor)
 	basis := safetyAutoBasisTaint
-	if facts.OutwardInAnyRun {
+	if facts.OutwardInAnyRun || (facts.Floor && kind == SidecarActionSupportSend) {
 		basis = safetyAutoBasisAlways
 	}
 	auto := &protocol.AutoFields{Basis: basis, Rules: []uint32{}}

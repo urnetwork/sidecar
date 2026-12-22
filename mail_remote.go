@@ -14,7 +14,9 @@
 //	          sidecar id; STORAGE-814.md section 7's reading)
 //	calls     the reads (list, list_address, read, read_message, unread, aliases, status, coverage, changes,
 //	          lookup) and the acts (flags, alias_create, alias_delete, send): one route each under
-//	          MailRemoteRoutePrefix (mail_remote_wire.go)
+//	          MailRemoteRoutePrefix (mail_remote_wire.go). The apps' calls beside them (D-SDK-41; STORAGE-814.md
+//	          T63): the burners, the vault, the one-time codes, the groups and the people, read and changed through
+//	          the receiver alike (mail_remote_wire.go's app calls; their paired halves beside each call's own code)
 //	acts      an act's approval stays with the device it starts on: this device's own gate passes the act before
 //	          it asks, and the receiver takes the call as this device's act carrying the use's effect_key, checking
 //	          only that its policy lets this device do it (mail_remote_server.go). Never queued: an act while the
@@ -24,8 +26,10 @@
 //	          offline, and a read the cache lacks answers EVS_HOLDER_OFFLINE
 //	unpair    the place is looked at each call: once this island no longer lists the receiver among its paired peers,
 //	          the cache is purged and every call answers MAIL_ON_RECEIVER, so remote mail ends at once
+//	sends     an internet send, or a tainted run's, passes this device's own gate as one mail_send action and goes by
+//	          the route mailRemoteSendModeFor answers: the receiver's outbox, or this desktop proving it while the
+//	          receiver files its copies (mail_remote_prover.go; STORAGE-814.md T77)
 //
-// Internet sends from a paired device refuse until storage-mail-remote-send (M9): a remote send names members alone.
 // Nothing here logs an address, a subject or a receiver (I-13). Safe for concurrent use.
 
 package sidecar
@@ -72,7 +76,7 @@ func mailRemoteCallIsRead(call string) bool {
 		MailRemoteCallAliases, MailRemoteCallStatus, MailRemoteCallCoverage:
 		return true
 	}
-	return false
+	return mailRemoteAppCallIsRead(call)
 }
 
 // Whether call is one of the remote mail calls.
@@ -82,7 +86,7 @@ func mailRemoteCallKnown(call string) bool {
 		MailRemoteCallLookup, MailRemoteCallAliasRecord:
 		return true
 	}
-	return mailRemoteCallIsRead(call)
+	return mailRemoteCallIsRead(call) || mailRemoteAppCallKnown(call) || mailRemoteSendCallKnown(call)
 }
 
 // Where a device's mail is (see the file header's place row). Format values: the sdk and `ur mail place` show them.
@@ -156,8 +160,10 @@ func MailOnReceiverOf(err error) (*MailOnReceiverError, bool) {
 	return nil, false
 }
 
-// An internet recipient in a send from a paired device: storage-mail-remote-send (M9) builds it. Nothing was sent.
-var ErrMailRemoteSendInternet = errors.New("mail: a paired device sends to members alone until remote internet sends are built")
+// An internet send from a paired device that neither it nor the receiver proves (mailRemoteSendModeFor): a phone
+// receiver sends internet mail through a paired desktop alone, and the queued wait for a prover host is not built
+// (QD-1683). Nothing was sent.
+var ErrMailRemoteSendInternet = errors.New("mail: neither this device nor the receiver it is paired with proves internet mail")
 
 // A remote call the receiver refused, or answered in a shape this device does not read. Nothing names the call's input.
 var ErrMailRemoteRefused = errors.New("mail: the receiver refused the remote call")
@@ -189,6 +195,12 @@ type MailRemoteSettings struct {
 	EffectKeyMaxByteCount int
 	// The most bytes of a refusal's JSON, and of the last receiver's record, read back.
 	SmallJsonMaxByteCount int
+	// How long a paired desktop waits before it proves a send of its own again whose domains are not all ended
+	// (paired_proves; mail_remote_prover.go), where no deferred domain names a later retry_after.
+	ProverRetryInterval time.Duration
+	// The most attempts a paired desktop makes at one proved send in its process before it leaves the send's domains
+	// as or/ last holds them: a day of ProverRetryInterval's 5 min.
+	ProverAttemptMaxCount int
 }
 
 // §15.4's values.
@@ -206,6 +218,8 @@ func DefaultMailRemoteSettings() *MailRemoteSettings {
 		CacheIndexMaxByteCount: 1024 * 1024,
 		EffectKeyMaxByteCount:  64,
 		SmallJsonMaxByteCount:  4096,
+		ProverRetryInterval:    5 * time.Minute,
+		ProverAttemptMaxCount:  288,
 	}
 }
 
@@ -214,7 +228,8 @@ func (self *MailRemoteSettings) valid() bool {
 	return self != nil && 0 < self.PollInterval && 0 < self.ListingInterval && 0 < self.CallTimeout &&
 		0 < self.RequestMaxByteCount && 0 < self.ReplyJsonMaxByteCount && 0 < self.ReplyBodyMaxByteCount &&
 		0 < self.CacheByteCount && 0 < self.CacheEntryMaxCount && 0 < self.CacheIndexMaxByteCount &&
-		0 < self.EffectKeyMaxByteCount && 0 < self.SmallJsonMaxByteCount
+		0 < self.EffectKeyMaxByteCount && 0 < self.SmallJsonMaxByteCount && 0 < self.ProverRetryInterval &&
+		0 < self.ProverAttemptMaxCount
 }
 
 // The remote settings, the default where none is set.
@@ -260,6 +275,27 @@ type mailRemoteState struct {
 	served uint64
 	// the Sidecar's binding, made once per client (mail_remote_dial.go)
 	sidecarBinding MailRemoteBinding
+	// the paired desktop's prover of its own sends, made at the first (mail_remote_prover.go), and whether the
+	// client closed, after which none is made
+	prover       mailRemoteProverCloser
+	proverClosed bool
+}
+
+// What the client closes of a remote prover (mail_remote_prover.go) at its own Close.
+type mailRemoteProverCloser interface {
+	close()
+}
+
+// Ends the paired desktop's prover, if one was made, and makes none after.
+func (self *MailClient) closeRemoteProver() {
+	state := self.remoteState()
+	state.stateLock.Lock()
+	prover := state.prover
+	state.prover, state.proverClosed = nil, true
+	state.stateLock.Unlock()
+	if prover != nil {
+		prover.close()
+	}
 }
 
 // Whether this device's store holds the network's mail repos: its mailcfg stands in the state this device reads. A
@@ -468,6 +504,10 @@ func (self *MailClient) remoteFor(ctx context.Context) (*mailRemoteCall, error) 
 	case MailPlaceOnReceiver:
 		return nil, &MailOnReceiverError{Receiver: place.Receiver}
 	case MailPlaceRemote:
+		// A local one-use action loses its authority if its mailbox moves to another host while pending.
+		if mailCompletionOf(ctx) != nil {
+			return nil, ErrMailRemoteRefused
+		}
 		if place.Receiver == nil {
 			return nil, &MailOnReceiverError{}
 		}
@@ -483,6 +523,28 @@ type mailRemoteAct struct {
 	kind      SidecarActionKind
 	effectKey []byte
 	outcome   *SidecarOutcome
+	// a send's: the approval's not_after on the paired device, whence its o/ entry's retry window; zero for none
+	notAfter time.Time
+	// The paired sender and its request, kept in the receiver's send checkpoint.
+	origin *mailRemoteSendOrigin
+	// a proved send's (file_sent): what takes the internet part in place of the outbox, nil for every other act
+	filing mailRemoteSendFiling
+}
+
+// What a proved send's filing makes of the member's outbox queue (mail_remote_server.go): a queue of its own that
+// files or/ queued under the act's key and keeps the message for the paired desktop, which proves it, rather than
+// writing an o/ entry no prover host of the receiver's would take (paired_proves; QD-1683).
+type mailRemoteSendFiling interface {
+	queueFor(queue mailSendQueue) mailSendQueue
+}
+
+// The approval's not_after a send's o/ entry is queued with: a paired device's act's where ctx carries one, else the
+// decisions ctx's own spend names (mailSendApprovalNotAfter).
+func mailSendNotAfterOf(ctx context.Context) time.Time {
+	if act, ok := mailRemoteActOf(ctx); ok && act.kind == SidecarActionMail {
+		return act.notAfter
+	}
+	return mailSendApprovalNotAfter(ctx)
 }
 
 // The context key a remote act rides under.

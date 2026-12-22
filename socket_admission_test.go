@@ -148,6 +148,8 @@ type testAdmissionFixture struct {
 	dialerPeer     *SubprotocolPeerIdentity
 	urnetworkEdge  Id
 	ticketCount    int
+	// the ticket_key this listen's lease holds, which the fixture's tickets are MACed under (D-SOCK-23)
+	leaseKey []byte
 }
 
 // A listener on name in the test network, its policy allowing the dialer's sidecar, every edge name's own listen and
@@ -163,6 +165,7 @@ func newTestAdmissionFixture(t testing.TB, name string) *testAdmissionFixture {
 		name:           name,
 		dialerClientId: testSocketId("dialer client"),
 		urnetworkEdge:  testSocketId("urnetwork-edge"),
+		leaseKey:       testSocketLeaseKey("admission " + name),
 	}
 	fixture.dialerPeer = &SubprotocolPeerIdentity{SidecarId: testSocketId("dialer sidecar")}
 	_, namespace, err := ParseSocketName(name)
@@ -197,8 +200,15 @@ func newTestAdmissionFixture(t testing.TB, name string) *testAdmissionFixture {
 	return fixture
 }
 
-// A ticket for this listener from the fixture's dialer at the service's now, changed by mutate, signed by key.
+// A ticket for this listener from the fixture's dialer at the service's now, changed by mutate, signed by key and
+// MACed under the fixture's lease key.
 func (self *testAdmissionFixture) ticketBy(t testing.TB, key ed25519.PrivateKey, keyId string, mutate func(ticket *protocol.SocketTicket)) []byte {
+	t.Helper()
+	return self.ticketUnder(t, key, keyId, self.leaseKey, mutate)
+}
+
+// ticketBy's ticket MACed under leaseKey, or with no MAC when it is nil.
+func (self *testAdmissionFixture) ticketUnder(t testing.TB, key ed25519.PrivateKey, keyId string, leaseKey []byte, mutate func(ticket *protocol.SocketTicket)) []byte {
 	t.Helper()
 	self.ticketCount += 1
 	nowMillis := self.state.serverNowMillis(self.clock.Now())
@@ -225,6 +235,11 @@ func (self *testAdmissionFixture) ticketBy(t testing.TB, key ed25519.PrivateKey,
 	if err != nil {
 		t.Fatal(err)
 	}
+	if leaseKey != nil {
+		if err := MacSocketTicket(signed, leaseKey); err != nil {
+			t.Fatal(err)
+		}
+	}
 	ticketBytes, err := proto.Marshal(signed)
 	if err != nil {
 		t.Fatal(err)
@@ -248,11 +263,12 @@ func (self *testAdmissionFixture) edgeRequest(ticketBytes []byte) *socketAdmissi
 
 func (self *testAdmissionFixture) inputs() *socketAdmissionInputs {
 	return &socketAdmissionInputs{
-		admission: self.state,
-		clientId:  self.clientId,
-		sidecarId: self.sidecarId,
-		policy:    self.policy,
-		serving:   true,
+		admission:        self.state,
+		listenTicketKeys: [][]byte{bytes.Clone(self.leaseKey)},
+		clientId:         self.clientId,
+		sidecarId:        self.sidecarId,
+		policy:           self.policy,
+		serving:          true,
 	}
 }
 
@@ -272,9 +288,47 @@ func TestSocketAdmissionTable(t *testing.T) {
 	}
 	otherKey := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x52}, ed25519.SeedSize))
 	cases := []admissionCase{
-		{name: "1: a ticket signed by another key", want: protocol.StreamRejectCode_SR_INVALID,
+		{name: "1: a forged signature beside the true MAC", want: protocol.StreamRejectCode_SR_INVALID,
 			run: func(fixture *testAdmissionFixture) protocol.StreamRejectCode {
 				return fixture.admit(fixture.request(fixture.ticketBy(t, otherKey, testAdmissionKeyId, nil)), fixture.inputs())
+			}},
+		{name: "1: the true signature beside a MAC under another lease's key", want: protocol.StreamRejectCode_SR_INVALID,
+			run: func(fixture *testAdmissionFixture) protocol.StreamRejectCode {
+				ticketBytes := fixture.ticketUnder(t, testAdmissionKey, testAdmissionKeyId, testSocketLeaseKey("another lease"), nil)
+				return fixture.admit(fixture.request(ticketBytes), fixture.inputs())
+			}},
+		{name: "1: the true signature and no MAC", want: protocol.StreamRejectCode_SR_INVALID,
+			run: func(fixture *testAdmissionFixture) protocol.StreamRejectCode {
+				ticketBytes := fixture.ticketUnder(t, testAdmissionKey, testAdmissionKeyId, nil, nil)
+				return fixture.admit(fixture.request(ticketBytes), fixture.inputs())
+			}},
+		{name: "1: a true ticket with no lease key held", want: protocol.StreamRejectCode_SR_INVALID,
+			run: func(fixture *testAdmissionFixture) protocol.StreamRejectCode {
+				inputs := fixture.inputs()
+				inputs.listenTicketKeys = nil
+				return fixture.admit(fixture.request(fixture.ticket(t, nil)), inputs)
+			}},
+		{name: "1: a ticket under the lease's previous key while it is held", want: testAccepted,
+			run: func(fixture *testAdmissionFixture) protocol.StreamRejectCode {
+				inputs := fixture.inputs()
+				previous := fixture.leaseKey
+				fixture.leaseKey = testSocketLeaseKey("a fresh lease")
+				inputs.listenTicketKeys = [][]byte{fixture.leaseKey, previous}
+				ticketBytes := fixture.ticketUnder(t, testAdmissionKey, testAdmissionKeyId, previous, nil)
+				return fixture.admit(fixture.request(ticketBytes), inputs)
+			}},
+		{name: "1: a MAC with one bit changed", want: protocol.StreamRejectCode_SR_INVALID,
+			run: func(fixture *testAdmissionFixture) protocol.StreamRejectCode {
+				signed := &protocol.SignedSocketTicket{}
+				if err := proto.Unmarshal(fixture.ticket(t, nil), signed); err != nil {
+					t.Fatal(err)
+				}
+				signed.Mac[0] ^= 0x01
+				ticketBytes, err := proto.Marshal(signed)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return fixture.admit(fixture.request(ticketBytes), fixture.inputs())
 			}},
 		{name: "1: a ticket under a key no answer gave", want: protocol.StreamRejectCode_SR_INVALID,
 			run: func(fixture *testAdmissionFixture) protocol.StreamRejectCode {

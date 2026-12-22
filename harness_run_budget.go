@@ -10,15 +10,15 @@
 // at the worst case it held, since it may have spent that.
 //
 // The ledger, not the context record, carries what a run spent, keyed by its run id, so a restart, a reopen, a record
-// branch, a mode change or a schema reload resets nothing, and a child's spending counts in its ancestors' tallies.
+// branch, a change in strength or a schema reload resets nothing, and a child's spending counts in its ancestors' tallies.
 // The run's own record (the turn meter, restored from its writer's nodes on reopen) is a floor under the ledger, so a
 // tally the ledger pruned cannot give back room the record shows spent.
 //
 // A local model's call and a plan's spend no compute balance, so no budget binds them (CO-9, CO-54). A Harness with no
 // run budget ledger, as on ur.io's page, refuses a run with a run cap every priced call: the check fails closed.
 //
-// In lean mode that enforced budget is the run's turn limit, with HarnessSettings.LeanMaxTurnCount turns a prompt as
-// the backstop that ends the run with max_turns (Q-HARN-32); guided mode, and a lean run with no enforced run budget,
+// In weak harness that enforced budget is the run's turn limit, with HarnessSettings.WeakMaxTurnCount turns a prompt as
+// the backstop that ends the run with max_turns (Q-HARN-32); strong harness, and a weak run with no enforced run budget,
 // keep the per-prompt cap (turnCap).
 //
 // What stays open: settlement reads the charge the call reported, not an authenticated terminal receipt (the private
@@ -67,20 +67,23 @@ func (self *harnessAgent) runBudgetChain() []*ComputeBudget {
 		chain = append(chain, &ComputeBudget{Name: ComputeBudgetNameRun, SubjectId: agent.run.Id(),
 			Period: ComputeBudgetPeriodRun, CapNanoUsd: agent.spec.Budget.RunNanoUsd, DeviceCounts: true})
 	}
+	if self != nil && self.run != nil {
+		return self.run.schedule.budgets(chain)
+	}
 	return chain
 }
 
-// The turns one prompt runs before the run ends with stop reason max_turns, for the mode the context is in at the
-// turn's start (Q-HARN-32, D-HARN-28): in lean mode, where a run budget this Harness's ledger enforces caps the
-// run's calls, that budget is the run's limit and HarnessSettings.LeanMaxTurnCount the backstop, a positive cap the
-// agent's spec names applying where it is lower; elsewhere guided's cap, the spec's or HarnessSettings.MaxTurnCount.
-// A lean run with no enforced run budget keeps guided's cap, so lifting the cap never leaves a run unbounded by a
+// The turns one prompt runs before the run ends with stop reason max_turns, for the strength the context is in at the
+// turn's start (Q-HARN-32, D-HARN-28): in weak harness, where a run budget this Harness's ledger enforces caps the
+// run's calls, that budget is the run's limit and HarnessSettings.WeakMaxTurnCount the backstop, a positive cap the
+// agent's spec names applying where it is lower; elsewhere strong's cap, the spec's or HarnessSettings.MaxTurnCount.
+// A weak run with no enforced run budget keeps strong's cap, so lifting the cap never leaves a run unbounded by a
 // budget. Non-positive is no cap.
 func (self *harnessAgent) turnCap() int {
-	if !self.leanMode() || self.harness.runBudgets == nil || len(self.runBudgetChain()) == 0 {
+	if !self.weakHarness() || self.harness.runBudgets == nil || len(self.runBudgetChain()) == 0 {
 		return self.maxTurns
 	}
-	backstop := self.harness.settings.LeanMaxTurnCount
+	backstop := self.harness.settings.WeakMaxTurnCount
 	if self.spec != nil {
 		if named := self.spec.MaxTurnCount; 0 < named && (backstop <= 0 || named < backstop) {
 			return named
@@ -125,6 +128,9 @@ func (self *harnessAgent) admitRunBudget(selection *InferCatalogResolution) (*ha
 		return &InferError{Code: InferErrorInsufficientQuota, Model: selection.Name, Reason: InferQuotaReasonBudget,
 			Budget: ComputeBudgetNameRun, Period: ComputeBudgetPeriodRun.String(), Message: message}
 	}
+	if self.run != nil && self.run.schedule != nil && (self.run.schedule.runNanoUsd == 0 || self.run.schedule.monthNanoUsd == 0) {
+		return nil, refuse("this schedule has no approved allowance for priced calls")
+	}
 	// the run's own room, as the person sees it; an ancestor's is another run's, which a refusal never states
 	short := func(room uint64, worstCase uint64) *InferError {
 		return refuse(fmt.Sprintf("the run's budget has %d nano-USD left, below the call's worst case of %d", room, worstCase))
@@ -140,6 +146,19 @@ func (self *harnessAgent) admitRunBudget(selection *InferCatalogResolution) (*ha
 	ledger, err := budgets.Ledger()
 	if err != nil || ledger == nil {
 		return nil, refuse(fmt.Sprintf("the device's budget ledger does not read, so the run's budget admits nothing: %v", err))
+	}
+	// Use the same ledger keys with lower limits, so siblings cannot both
+	// claim the reserved room in the interval before Hold (§35.20).
+	if self.spec != nil && self.spec.laterStep || !self.deadlineSnapshot(self.harness.clock.Now()).FirstReady.IsZero() {
+		percent := uint64(min(100, max(0, self.harness.settings.Deadline.CheckReservePercent)))
+		for _, budget := range chain {
+			cap := budget.CapNanoUsd
+			reserve := cap/100*percent + (cap%100*percent+99)/100
+			budget.CapNanoUsd -= reserve
+			if budget.CapNanoUsd == 0 && worstCase > 0 {
+				return nil, refuse("the run's budget is reserved for final checks")
+			}
+		}
 	}
 	own := chain[0]
 	if own.SubjectId != self.run.Id() {

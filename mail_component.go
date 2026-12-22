@@ -92,8 +92,11 @@ type mailReceiverFactory func(args *mailReceiverFactoryArgs) (*MailReceiver, fun
 
 // What a receiver is built over.
 type mailReceiverFactoryArgs struct {
+	// Only the network's indexer enclave waits for its Team notice period.
+	Indexer *EnclaveIndexerServingGate
 	// The signed network-scope mail designation of this daemon, checked before each direct bind.
 	DirectMxEligible func() bool
+	recordsWake      chan<- struct{}
 	Evs              *EvsClient
 	Config           *MailConfig
 	Api              MailApi
@@ -108,6 +111,10 @@ type mailComponentRun struct {
 	env    *SidecarEnv
 	ctx    context.Context
 	cancel context.CancelFunc
+	// One coalesced request to verify the zone after an enhanced SMTP refusal.
+	verifyRecords chan struct{}
+	// A changed live key or DNS push requests a local verification.
+	recordsWake chan struct{}
 	// A fill read installed the verified read dependencies while this run was waiting for its regular bind.
 	fillBinding *MailBinding
 	// the ingestor running and its repo
@@ -151,7 +158,7 @@ func (self *MailClient) Attach(env *SidecarEnv) error {
 		return fmt.Errorf("%w: mail needs a generation of its own network", ErrMailClientInvalid)
 	}
 	ctx, cancel := context.WithCancel(env.Ctx)
-	run := &mailComponentRun{env: env, ctx: ctx, cancel: cancel}
+	run := &mailComponentRun{env: env, ctx: ctx, cancel: cancel, verifyRecords: make(chan struct{}, 1), recordsWake: make(chan struct{}, 1)}
 	previous := func() *mailComponentRun {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -354,6 +361,7 @@ func (self *MailClient) Close() {
 		run.cancel()
 	}
 	self.closeParts()
+	self.closePairedMailWake()
 }
 
 // Whether mail is on, which keeps a daemon from idling out (§5.8).
@@ -361,16 +369,20 @@ func (self *MailClient) Active() bool {
 	return self.Enabled()
 }
 
-// restore_required's step for mail (§19.10): the receiver posts its host key's TLSA again. Nil with no receiver.
+// After a restore check both signing and receiving keys on the owning desktop.
 func (self *MailClient) Reregister(ctx context.Context) error {
-	receiver := func() *MailReceiver {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		if run, ok := self.componentRun.(*mailComponentRun); ok {
-			return run.receiver
-		}
+	if !self.settings.Profile.MayIndex() {
 		return nil
-	}()
+	}
+	dkim, receiver := self.mailRecordWorkers()
+	if dkim != nil || receiver != nil && receiver.recordLookup != nil {
+		if _, err := self.mailRecordKeys(ctx, &mailRecordRepair{}); err != nil {
+			return err
+		}
+		if receiver == nil || receiver.recordLookup != nil && receiver.Status().Serving {
+			return nil
+		}
+	}
 	if receiver == nil {
 		return nil
 	}
@@ -390,6 +402,25 @@ func (self *MailClient) seams() *mailComponentSeams {
 // generation asks the clock for nothing.
 func (self *MailClient) runGeneration(run *mailComponentRun) {
 	defer self.stopRun(run)
+	defer self.watchMailBlocks(run)()
+	// The push callback never touches storage and coalesces overlapping requests.
+	recordsWake := run.recordsWake
+	if self.settings.Profile.MayIndex() && run.env != nil && run.env.Subprotocol != nil {
+		for _, topic := range []string{PushTopicDns, PushTopicMail} {
+			if remove, err := run.env.Subprotocol.Subscribe(topic, func(notice PushNotice) {
+				if mailRecordsWake(notice) {
+					select {
+					case recordsWake <- struct{}{}:
+					default:
+					}
+				}
+			}); err == nil {
+				defer remove()
+			}
+		}
+	}
+	var verifyServer bool
+	var nextRecords time.Time
 	var beforeWork sidecarWorkWait
 	if self.sidecar != nil {
 		beforeWork = self.sidecar.awaitWorkItem
@@ -406,8 +437,23 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 			return self.changed
 		}()
 		wait := self.settings.CheckInterval
+		if verifyServer && run.env != nil && run.env.SidecarApi != nil {
+			verifyServer = false
+			_, _ = run.env.SidecarApi.CheckMailRecords(run.ctx)
+		}
 		if !self.pass(run) {
 			wait = self.settings.UnboundCheckInterval
+		} else {
+			if retry := self.passMailBlocks(run); retry > 0 && retry < wait {
+				wait = retry
+			}
+			if self.settings.Profile.MayIndex() && run.ctx.Err() == nil && (nextRecords.IsZero() || self.settings.RecordsCheckInterval > 0 && !self.clock.Now().Before(nextRecords)) {
+				if dkim, receiver := self.mailRecordWorkers(); dkim != nil || receiver != nil {
+					if _, err := self.mailRecordKeys(run.ctx, &mailRecordRepair{}); err == nil {
+						nextRecords = self.clock.Now().Add(self.settings.RecordsCheckInterval)
+					}
+				}
+			}
 		}
 		release()
 		if run.ctx.Err() != nil {
@@ -417,6 +463,14 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 		select {
 		case <-run.ctx.Done():
 		case <-changed:
+		case <-run.verifyRecords:
+			verifyServer = true
+			nextRecords = time.Time{}
+		case <-recordsWake:
+			nextRecords = time.Time{}
+			if self.sidecar != nil {
+				self.sidecar.emitEvent(SidecarEvent{Kind: SidecarEventMailRecords})
+			}
 		case <-self.clock.After(wait):
 		}
 	}
@@ -723,8 +777,9 @@ func (self *MailClient) passIngest(run *mailComponentRun, binding *MailBinding) 
 func (self *MailClient) ingestArgs(run *mailComponentRun, binding *MailBinding) *MailIngestArgs {
 	root := self.networkRow().Root
 	return &MailIngestArgs{
-		SidecarId: self.sidecarId,
-		Root:      root,
+		blockDelivery: self.mailBlockIngest,
+		SidecarId:     self.sidecarId,
+		Root:          root,
 		Authority: &MailIngestAclAuthority{
 			Engine: binding.Engine,
 			Root:   root,
@@ -743,6 +798,8 @@ func (self *MailClient) ingestArgs(run *mailComponentRun, binding *MailBinding) 
 				// a merge's message is no new mail: nothing to judge or forward (mail_merge.go)
 				return
 			}
+			// new mail for the member: its paired devices' closed apps are woken (mail_remote_wake.go)
+			self.notePairedMail()
 			self.judgeReceiver(binding, message)
 			// an opted-in burner's mail forwarded, and a reply to a reverse alias relayed (MAIL-M9-04)
 			if _, err := self.considerForward(run.ctx, message); err != nil {
@@ -788,6 +845,18 @@ func (self *MailClient) mayReceive(binding *MailBinding) bool {
 	return state.MayListen(AclSidecarSubject(self.sidecarId), AclSocketName{PublicName: aclMailReceiverName}, self.clock.Now()).Allowed
 }
 
+// The same signed designation selects the receiver and gates every serve.
+func (self *MailClient) indexerServingGate(binding *MailBinding) *EnclaveIndexerServingGate {
+	settings := DefaultEnclaveSettings()
+	if self.sidecar != nil {
+		settings = self.sidecar.settings.Enclave
+	}
+	return &EnclaveIndexerServingGate{
+		SidecarId: self.sidecarId, State: binding.Config, Services: binding.IndexerServices, Settings: settings,
+		MayListen: func() bool { return self.mayReceive(binding) }, Storage: self.storageState,
+	}
+}
+
 // Whether this device registers a receiver's listener by its own choice at the bound config (MailReceiverEligible):
 // a host that binds no config gates nothing here, policy's grant of the listen deciding alone.
 func (self *MailClient) receiverEligible(binding *MailBinding) bool {
@@ -800,6 +869,12 @@ func (self *MailClient) receiverEligible(binding *MailBinding) bool {
 	state, err := binding.Config()
 	if err != nil {
 		return false
+	}
+	if state != nil {
+		if _, enclave := ConfigRowEnclaveAdmission(state.SidecarRow(self.sidecarId)); enclave {
+			ok, _ := self.indexerServingGate(binding).eligible(state, self.clock.Now())
+			return ok
+		}
 	}
 	return MailReceiverEligible(state, self.sidecarId, binding.IndexerServices)
 }
@@ -869,13 +944,23 @@ func (self *MailClient) startReceiver(run *mailComponentRun, binding *MailBindin
 		return nil, err
 	}
 	args := &mailReceiverFactoryArgs{
-		Evs:      binding.Evs,
-		Config:   config,
-		Api:      binding.Api,
-		Store:    self.store,
-		Settings: self.settings.Receive,
-		Clock:    self.clock,
-		Log:      self.log,
+		recordsWake: run.recordsWake,
+		Evs:         binding.Evs,
+		Config:      config,
+		Api:         binding.Api,
+		Store:       self.store,
+		Settings:    self.settings.Receive,
+		Clock:       self.clock,
+		Log:         self.log,
+	}
+	if binding.Config != nil {
+		state, err := binding.Config()
+		if err != nil || state == nil {
+			return nil, errors.New("mail receiver needs the current network configuration")
+		}
+		if _, enclave := ConfigRowEnclaveAdmission(state.SidecarRow(self.sidecarId)); enclave {
+			args.Indexer = self.indexerServingGate(binding)
+		}
 	}
 	if self.Profile().MayIndex() && binding.Config != nil {
 		args.DirectMxEligible = func() bool {

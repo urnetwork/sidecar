@@ -45,6 +45,8 @@ const (
 	ComputeRefusalInvalid ComputeRefusalCode = "invalid"
 	// No passing instance or provider account can take the call now (§6.6, §10.4).
 	ComputeRefusalCapacity ComputeRefusalCode = "capacity"
+	// An operator stop, or a primary that cannot confirm the absence of a stop.
+	ComputeRefusalPaused ComputeRefusalCode = "paused"
 	// The balance would pay but open holds stand in the way (§9.7), or a lost projection is being rebuilt (D-BAL-13).
 	ComputeRefusalHeld ComputeRefusalCode = "held"
 	// A hold refused for the balance or a budget (§6.6, §9.9, §16.4), its reason naming which.
@@ -95,6 +97,7 @@ var computeRefusalStatuses = map[ComputeRefusalCode]int{
 	ComputeRefusalIdempotencyKeyRequired: http.StatusBadRequest,
 	ComputeRefusalInvalid:                http.StatusBadRequest,
 	ComputeRefusalCapacity:               http.StatusServiceUnavailable,
+	ComputeRefusalPaused:                 http.StatusServiceUnavailable,
 	ComputeRefusalHeld:                   http.StatusTooManyRequests,
 	ComputeRefusalInsufficientQuota:      http.StatusPaymentRequired,
 	ComputeRefusalTeeUnverified:          http.StatusServiceUnavailable,

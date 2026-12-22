@@ -28,6 +28,8 @@ type ConfigLogCaller struct {
 	SidecarId         Id
 	IdentityPublicKey []byte
 	InProcess         bool
+	// Set only by the network-store route after its client and holder checks.
+	joinAt *bridge.AuthPin
 }
 
 // The routes' limits: a request body's most bytes, and how many re-seed
@@ -63,9 +65,10 @@ type configLogRouteUpload struct {
 // One store's log routes. The stream server supplies the authenticated
 // StoragePeer, and the sequencer rechecks standing at the write it judges.
 type ConfigLogRoutes struct {
-	sequencer *ConfigSequencer
-	networkId Id
-	settings  ConfigLogRouteSettings
+	sequencer        *ConfigSequencer
+	networkId        Id
+	settings         ConfigLogRouteSettings
+	verifyPairedJoin func(context.Context, *StoragePeer) bool
 
 	uploadLock sync.Mutex
 	uploads    map[Id]configLogRouteUpload
@@ -94,6 +97,13 @@ func configLogUnadmitted() error {
 func (self *ConfigLogRoutes) admitted(state *ConfigState, caller ConfigLogCaller) (bool, error) {
 	if caller.SidecarId == (Id{}) || (!caller.InProcess && !configIdentityKeyValid(caller.IdentityPublicKey)) {
 		return false, configLogUnadmitted()
+	}
+	if caller.joinAt != nil {
+		if caller.InProcess || state == nil || !proto.Equal(state.Pin(), caller.joinAt) ||
+			!storagePairedJoinStands(state, caller.SidecarId, caller.IdentityPublicKey, self.sequencer.settings.Clock.Now()) {
+			return false, configLogUnadmitted()
+		}
+		return false, nil
 	}
 	if state == nil {
 		return false, nil
@@ -144,6 +154,9 @@ func (self *ConfigLogRoutes) PostConfigDelta(ctx context.Context, caller ConfigL
 		if proto.Unmarshal(signedBytes, signed) != nil {
 			return configLogUnadmitted()
 		}
+		if caller.joinAt != nil {
+			return storagePairedJoinDelta(state, caller, signed)
+		}
 		if len(signed.GetSignerId()) == len(Id{}) && len(signed.GetKeyId()) == sha256.Size {
 			return nil
 		}
@@ -156,6 +169,25 @@ func (self *ConfigLogRoutes) PostConfigDelta(ctx context.Context, caller ConfigL
 		}
 		return configLogUnadmitted()
 	})
+}
+
+// A same-key join grants no recovery path or other log write. The verifier checks the signature,
+// signer's authority and every admission rule before the statement takes effect.
+func storagePairedJoinDelta(state *ConfigState, caller ConfigLogCaller, signed *bridge.Signed) error {
+	if bridge.SignedType(signed.GetType()) != bridge.SignedType_SIGNED_SIDECAR_ADMIT || len(signed.GetKeyId()) != 0 ||
+		len(signed.GetSignerId()) != len(Id{}) || len(signed.GetSignature()) == 0 {
+		return configLogUnadmitted()
+	}
+	admit := &protocol.SidecarAdmit{}
+	if proto.Unmarshal(signed.GetBody(), admit) != nil || !bytes.Equal(admit.GetIdentityPublicKey(), caller.IdentityPublicKey) ||
+		!bytes.Equal(admit.GetNetworkId(), state.networkId.Bytes()) || admit.GetCapabilities()&^configKnownCapabilities != 0 {
+		return configLogUnadmitted()
+	}
+	admission, err := configSidecarAdmission(admit)
+	if err != nil || admission.sidecarId != caller.SidecarId || !state.checkAdmissionPosition(admit, admission, state.timeMs) {
+		return configLogUnadmitted()
+	}
+	return nil
 }
 
 // §7.9's base row for a caller. Only an admitted caller posts a base, but for
@@ -467,12 +499,22 @@ func (self *ConfigLogRoutes) ServeHTTP(w http.ResponseWriter, req *http.Request)
 	peer, ok := StoragePeerOf(req.Context())
 	if !ok || peer.NetworkId != self.networkId ||
 		(!peer.InProcess && (peer.ClientId == (Id{}) ||
-			(peer.Class != StoragePeerAdmitted && peer.Class != StoragePeerUnadmitted))) {
+			(peer.Class != StoragePeerAdmitted && peer.Class != StoragePeerUnadmitted && peer.Class != StoragePeerJoining))) {
 		configLogWriteError(w, configLogUnadmitted())
 		return
 	}
 	caller := ConfigLogCaller{SidecarId: peer.SidecarId, IdentityPublicKey: peer.IdentityPublicKey, InProcess: peer.InProcess}
 	ctx := req.Context()
+	if peer.Class == StoragePeerJoining {
+		projection := req.Method == http.MethodGet && req.URL.Path == "/network/config/projection"
+		delta := req.Method == http.MethodPost && req.URL.Path == "/network/config/delta"
+		if peer.InProcess || peer.Tagged || peer.joinAt == nil || (!projection && !delta) ||
+			self.verifyPairedJoin == nil || !self.verifyPairedJoin(ctx, peer) {
+			configLogWriteError(w, configLogUnadmitted())
+			return
+		}
+		caller.joinAt = peer.joinAt
+	}
 	var result any
 	var err error
 	switch {

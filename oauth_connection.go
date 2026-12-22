@@ -51,6 +51,11 @@
 // The keeper (oauth_seal_ask.go) keeps connection.json's sealed entries by the kind registered below: its parse holds
 // the record to its format and fields, refusing a field it does not know, so a keeper on an older build never writes
 // back a record without a newer one's fields. The store reads every record against its settings (Connection.check).
+//
+// A plan's login (DESIGN-COMPUTE §30.6, PLAN-M12-03) is a connection of kind `plan` in the same format, with `kind` and
+// `plan` beside the members above (plan_login.go): its one token entry is the renewal token, and `plan` holds the
+// access token, sealed as the renewal token is, which no connection of a service holds (Q-CONN-4 stays for every
+// service; §30.6 departs from it for a plan alone). A record of an older build has no `kind`, so it reads as a service.
 
 package sidecar
 
@@ -102,6 +107,11 @@ const (
 	ConnectionStateSuspended ConnectionState = "suspended"
 	// Disconnected, the repo about to be deleted.
 	ConnectionStateRemoved ConnectionState = "removed"
+	// A plan's alone (§30.6): the company answered its limit, and the login waits until the time it gave (§30.9).
+	ConnectionStateLimited ConnectionState = "limited"
+	// A plan's alone (§30.6): the company does not let the account's tier in (a 403 at renewal, plan_not_allowed), so
+	// the login is kept unused and no one is asked to sign in again.
+	ConnectionStateOff ConnectionState = "off"
 )
 
 // Why a connection was rejected or suspended (§25.7's rows), kept with its state: identifiers.
@@ -116,24 +126,44 @@ const (
 	ConnectionReasonRefreshLost ConnectionReason = "refresh_lost"
 	// invalid_client, unauthorized_client, deleted_client or a provider's notice: the client itself was refused.
 	ConnectionReasonClientRefused ConnectionReason = "client_refused"
+	// A plan's renewal answered that the account's tier is not let in (§30.3's 403, plan_not_allowed).
+	ConnectionReasonNotAllowed ConnectionReason = "not_allowed"
 )
 
-// Whether the state is one of the four.
-func (self ConnectionState) valid() bool {
+// What a connection is (§25.6, §30.6): identifiers.
+type ConnectionKind string
+
+const (
+	// A connected service's, every record before plans among them, which name no kind.
+	ConnectionKindService ConnectionKind = ""
+	// A plan's login (plan_login.go).
+	ConnectionKindPlan ConnectionKind = "plan"
+)
+
+// Whether the state is one a connection of kind keeps: a service's four; a plan's active, rejected, removed, limited
+// or off (§30.6's states, with removed for a login being ended).
+func (self ConnectionState) valid(kind ConnectionKind) bool {
 	switch self {
-	case ConnectionStateActive, ConnectionStateRejected, ConnectionStateSuspended, ConnectionStateRemoved:
+	case ConnectionStateActive, ConnectionStateRejected, ConnectionStateRemoved:
 		return true
+	case ConnectionStateSuspended:
+		return kind == ConnectionKindService
+	case ConnectionStateLimited, ConnectionStateOff:
+		return kind == ConnectionKindPlan
 	}
 	return false
 }
 
-// Whether reason is one a connection in this state keeps: rejected's three, suspended's one, none otherwise.
+// Whether reason is one a connection in this state keeps: rejected's three, suspended's one, off's one, none
+// otherwise.
 func (self ConnectionState) holds(reason ConnectionReason) bool {
 	switch self {
 	case ConnectionStateRejected:
 		return reason == ConnectionReasonInvalidGrant || reason == ConnectionReasonUnauthorized || reason == ConnectionReasonRefreshLost
 	case ConnectionStateSuspended:
 		return reason == ConnectionReasonClientRefused
+	case ConnectionStateOff:
+		return reason == ConnectionReasonNotAllowed
 	}
 	return reason == ""
 }
@@ -229,6 +259,10 @@ type Connection struct {
 	Reason       ConnectionReason        `json:"reason,omitempty"`
 	Refresh      *ConnectionRefresh      `json:"refresh,omitempty"`
 	Saved        *ConnectionSaved        `json:"saved"`
+	// Empty for a service's; plan for a plan's login (plan_login.go).
+	Kind ConnectionKind `json:"kind,omitempty"`
+	// A plan's login's own members: nil for a service's, set for a plan's.
+	Plan *PlanLogin `json:"plan,omitempty"`
 }
 
 // The purpose a refresh token of clientId is sealed under.
@@ -251,6 +285,9 @@ func (self *Connection) SealedSecrets() []*DeviceSealedSecret {
 	}
 	if self.ClientSecret != nil {
 		secrets = append(secrets, self.ClientSecret)
+	}
+	if self.Plan != nil && self.Plan.AccessToken != nil {
+		secrets = append(secrets, self.Plan.AccessToken)
 	}
 	return secrets
 }
@@ -290,7 +327,7 @@ func (self *Connection) Token(clientId string) *ConnectionTokenEntry {
 // for none, as for an Android phone's Google connection or a platform that has not made it usable yet.
 func (self *Connection) TokenFor(platform DeviceSealPlatform) *ConnectionTokenEntry {
 	for _, entry := range self.Tokens {
-		if entry != nil && entry.Platform.Serves(platform) {
+		if entry != nil && (entry.Platform.Serves(platform) || platform == DeviceSealPlatformPage && entry.Platform == DeviceSealPlatformAny && pageCanAsk(self)) {
 			return entry
 		}
 	}
@@ -426,6 +463,25 @@ func (self *Connection) checkSealed() error {
 			return refuse("a client secret sealed for another purpose or platform")
 		}
 	}
+	switch self.Kind {
+	case ConnectionKindService:
+		// no service's record holds an access token (Q-CONN-4): only a plan's does (§30.6)
+		if self.Plan != nil {
+			return refuse("a plan's members on a service's connection")
+		}
+	case ConnectionKindPlan:
+		if self.Plan == nil {
+			return refuse("a plan's login without its plan")
+		}
+		if secret := self.Plan.AccessToken; secret != nil {
+			if len(self.Tokens) != 1 || secret.Purpose != PlanAccessTokenPurpose(self.Tokens[0].ClientId) ||
+				secret.Platform != DeviceSealPlatformAny {
+				return refuse("an access token sealed for another client or platform")
+			}
+		}
+	default:
+		return refuse("a kind this build does not read")
+	}
 	return nil
 }
 
@@ -517,11 +573,11 @@ func (self *Connection) check(settings *OauthSettings) error {
 		return refuse("scopes that are not each a scope token once, at most %d", listMax)
 	case !connectionListValid(self.ApiHosts, listMax, func(host string) bool { return serviceHostName(host, settings) }):
 		return refuse("API hosts that are not each a host name once, at most %d", listMax)
-	case self.Egress != AclComputeEgressAuto && self.Egress != AclComputeEgressDirect:
+	case self.Kind == ConnectionKindService && self.Egress != AclComputeEgressAuto && self.Egress != AclComputeEgressDirect:
 		return refuse("an egress other than auto or direct")
 	case self.Exit != nil && !self.Exit.valid():
 		return refuse("an exit this build does not read")
-	case !self.State.valid() || !self.State.holds(self.Reason):
+	case !self.State.valid(self.Kind) || !self.State.holds(self.Reason):
 		return refuse("a state, or a reason, this build does not read")
 	case self.Saved == nil || self.Saved.ConnectedBy == (Id{}) || self.Saved.ConnectedAtMs <= 0 ||
 		self.Saved.WrittenBy == (Id{}) || self.Saved.WrittenAtMs <= 0:
@@ -595,6 +651,9 @@ func (self *Connection) check(settings *OauthSettings) error {
 		case entry == nil:
 			return refuse("a refresh attempt naming no token entry")
 		}
+	}
+	if self.Kind == ConnectionKindPlan {
+		return self.checkPlan(settings)
 	}
 	return nil
 }

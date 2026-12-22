@@ -20,6 +20,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -261,4 +262,53 @@ func TestSidecarSecretMatcherRefusesAnAgentOrComponentKeyItCannotRead(t *testing
 	if _, err := sidecar.SecretMatcher(); err != nil {
 		t.Errorf("with the damage gone: %v", err)
 	}
+}
+
+// The same enrolled Sidecar matcher used by a tool sees live keys in both listener and publisher forms.
+// A fresh matcher after retirement retains neither secret.
+func TestTlsVisitorSecretMatcherFollowsLiveServices(t *testing.T) {
+	_, enrollment := newTestEnrolledInstance(t)
+	sidecar := newTestSecretMatchSidecar(t, enrollment.secrets)
+	local := newTlsVisitorTokenFixture(t, nil)
+	desktop := newTlsVisitorTokenFixture(t, nil)
+	component := &TlsComponent{
+		listeners: map[*TlsListener]bool{&TlsListener{front: local.front}: true},
+		publisher: &tlsPublisher{publishes: map[string]*tlsPublish{
+			tlsFrontTestName: {endpoint: &sidecarTlsPublishEndpoint{front: desktop.front}},
+		}},
+	}
+	sidecar.leg = &sidecarConnectLeg{sidecar: sidecar, components: []SidecarComponent{component}}
+	keys := []*tlsVisitorTokenKey{}
+	for _, fixture := range []*tlsFrontFixture{local, desktop} {
+		session := fixture.sealAccountSession(t, NewId(), protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS)
+		fixture.serviceToken(t, fixture.httpClient(tlsAlpnHttp11), "/x", session)
+		authority := fixture.front.visitorAuthority(tlsFrontTestOrigin, fixture.clock.Now())
+		key, err := fixture.front.tokens.key(tlsFrontTestOrigin, authority, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer clear(key.secret[:])
+		keys = append(keys, key)
+	}
+	check := func(live bool) {
+		t.Helper()
+		matcher, err := sidecar.SecretMatcher()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range keys {
+			for _, value := range [][]byte{key.secret[:], []byte(hex.EncodeToString(key.secret[:])), []byte(base64.RawURLEncoding.EncodeToString(key.secret[:]))} {
+				if matcher.Matches(value) != live {
+					t.Fatal("the service key matcher disagreed with front lifetime")
+				}
+			}
+			if matcher.Matches([]byte(key.kid())) {
+				t.Fatal("the public key identifier matched as a credential")
+			}
+		}
+	}
+	check(true)
+	local.front.Close()
+	desktop.front.Close()
+	check(false)
 }

@@ -47,3 +47,12 @@ for _k, (_new, _old) in _G818.items():
     GLOSSARY[_i] = (_t, _new, _s)
 WORDS = sum(len((t + ' ' + d).split()) for t, d, _ in GLOSSARY)
 assert WORDS <= 5839, ('glossary over 5,839 words', WORDS)
+
+# Current tiers and storage grace (§§20.4 and 20.7).
+_TIERS = {'Community, Pro, Team': 'Community and Pro store locally. Team adds members and SSO. Every plan supports custom '
+                         'domains.',
+ 'lapse': 'A fall to Community without recorded customer cancellation. Only uncharged hosted storage gets 90 days, '
+          'versus 30 when chosen.'}
+GLOSSARY = [(term, _TIERS.get(term, meaning), section) for term, meaning, section in GLOSSARY]
+WORDS = sum(len((t + ' ' + d).split()) for t, d, _ in GLOSSARY)
+assert WORDS <= 5839, ('glossary over 5,839 words', WORDS)

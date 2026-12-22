@@ -1,4 +1,4 @@
-// Chutes production eligibility under K-112. The account verifier and technical gate independently attest to
+// Chutes eligibility under G-PROV-chutes or the K-112 fallback. The account verifier and technical gate independently attest to
 // the configured production account. The signed TEE policy separately authorizes publication of its model rows.
 //
 // Three boundaries ask it, each answering from both checks on the clock read after each: before a production policy is
@@ -36,7 +36,7 @@ type computeChutesUsdcGate struct {
 	verifyTechnicalGate func(context.Context, computeUsdcAccountRef, *sidecar.ComputePolicyProvider, time.Time) (computeChutesUsdcEvidence, error)
 }
 
-// Checks both K-112 inputs before signing a production policy.
+// Checks both independent inputs before signing a production policy.
 func (self computeChutesUsdcGate) qualified(ctx context.Context, provider *sidecar.ComputePolicyProvider) bool {
 	if self.now == nil {
 		return false

@@ -205,6 +205,9 @@ func (self *GitRepository) push(ctx context.Context, args *GitPushArgs, refetch 
 	if err != nil {
 		return nil, err
 	}
+	if err := self.evs.container.checkPush(ctx, refId, states); err != nil {
+		return nil, err
+	}
 	coreArgs := &EvsGitPublishArgs{Repo: repo, RefName: refName, New: tip, RunTainted: args.RunTainted, AgentId: args.AgentId}
 	if kept := states[refId]; kept != nil {
 		if kept.StoppedAt != 0 {
@@ -246,10 +249,11 @@ func (self *GitRepository) push(ctx context.Context, args *GitPushArgs, refetch 
 	}
 	coreArgs.Source, coreArgs.State = source, state
 	journal := self.journal()
-	coreArgs.OnAttempt = func(attempt *EvsGitPublishAttempt) error {
-		return journal.record(refId, refName, attempt)
+	publishCtx, err := self.evs.container.publication(ctx, refId, states, coreArgs, journal)
+	if err != nil {
+		return nil, err
 	}
-	published, err := EvsGitPublish(ctx, coreArgs)
+	published, err := EvsGitPublish(publishCtx, coreArgs)
 	if err != nil {
 		attempted, journalErr := journal.holds(refId)
 		if journalErr != nil {

@@ -126,7 +126,7 @@ type FakeEnclaveProviderSettings struct {
 	// The machines VMs land on in turn where a test places none: three. A machine's name is its platform's or chip's in
 	// FakeTeeEvidence, so two providers over one Tee that use one name share that machine.
 	Machines []string
-	// The AMD family of the machines of an SEV-SNP provider: milan.
+	// The AMD family of the machines of an SEV-SNP provider: Genoa, eligible without custody.
 	SnpFamily string
 	// The PCR an SVSM vTPM's image extends: 15, a reading, since §11.3 names no index.
 	LaunchPcr uint
@@ -172,13 +172,17 @@ func DefaultFakeEnclaveProviderSettings() *FakeEnclaveProviderSettings {
 			shape("cpu-2", 2, 8, 64, 50_000_000),
 			shape("cpu-4", 4, 16, 128, 100_000_000),
 			shape("cpu-8", 8, 32, 256, 200_000_000),
+			// entry 23's smallest shapes at Cathedral's room prices, sealed-1x2 and sealed-2x4 (DESIGN-SECOND-PASS.md
+			// §48.14): the indexer's default and its step up, with 10 GiB of scratch
+			shape("cpu-1", 1, 2, 10, 5_000_000),
+			shape("cpu-2s", 2, 4, 10, 10_000_000),
 		},
 		GammaNanoUsd:           1_000_000_000,
 		BootDelay:              20 * time.Second,
 		VmLifetime:             0,
 		PayloadByteCount:       4 * 1024,
 		Machines:               []string{"machine-1", "machine-2", "machine-3"},
-		SnpFamily:              sidecar.ComputePolicyAmdMilan,
+		SnpFamily:              sidecar.ComputePolicyAmdGenoa,
 		LaunchPcr:              15,
 		SvsmGuestVmpl:          0,
 		SetupPort:              22,

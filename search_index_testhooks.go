@@ -260,7 +260,7 @@ func (self *SearchTestWorld) MergeResult(ctx context.Context, signer Id, startDa
 		}
 		startDay = bucket.window.startDay
 	}
-	outcome, err := merger.Merge(ctx, indexRootNumber, startDay)
+	outcome, err := merger.Merge(ctx, indexRepoRoot(self.kind, false), startDay)
 	result := &SearchTestMerge{}
 	if outcome != nil {
 		result.Attempts = outcome.attempts
@@ -301,7 +301,7 @@ func (self *SearchTestWorld) RollUpResult(ctx context.Context, runner Id) (*Sear
 	if err != nil {
 		return nil, err
 	}
-	outcome, err := roller.Roll(ctx, indexRootNumber)
+	outcome, err := roller.Roll(ctx, indexRepoRoot(self.kind, false))
 	return searchTestRollUpOf(outcome, runner), searchTestErr(err)
 }
 

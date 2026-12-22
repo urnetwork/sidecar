@@ -106,15 +106,17 @@ func TestModelEgressWritesOnlyFromConfirmedDevice(t *testing.T) {
 	}
 }
 
-// An applicable override stops the actual inference router before any provider receives a call.
-func TestModelEgressRefusesUndeployedProviderRoute(t *testing.T) {
+// A Team restriction applies to an override before any provider receives a call.
+func TestModelEgressRefusesForbiddenProviderRoute(t *testing.T) {
 	world := newTestInferCheckWorld(t, func(world *testInferCheckWorld) {
 		world.key.read.Key.Egress = map[string]ModelEgress{"engy": ModelEgressDevice}
+		world.block.network.Egress = AclComputeModelEgressAuto
 	})
 	refusal := testInferCheckRefusedBy(t, world, "engy-glm-5.2-off", inferRefusedRuleModelEgress)
-	if !strings.Contains(refusal.Message, ErrModelEgressUnwired.Error()) {
+	if !strings.Contains(refusal.Message, "does not allow") {
 		t.Fatalf("egress refusal: %+v", refusal)
 	}
+	world.block.network.Egress = ""
 	if err := world.infer(t, testInferRequest("chutes-qwen3.8-27b-tee-high", "")); err != nil {
 		t.Fatalf("an unrelated provider was refused: %v", err)
 	}
@@ -487,7 +489,8 @@ func TestModelEgressBoundsFromSettings(t *testing.T) {
 // No agent, tool or MCP call writes models.egress (§30.8: an agent cannot change the choice): the models key's writer
 // refuses every act but the person's confirmed one made under no harness, nothing reaching the vault; and no source of
 // this module calls the writer or sends models.set but the daemon's method, the writer's own chain and ur's commands
-// that confirm on /dev/tty, so no MCP tool, Harness tool or hook reaches it.
+// that confirm on /dev/tty, and the person's provider selection. The console settings can change only cache policy
+// or the confirmed task pick, and the recovery prompt can change only alternate providers.
 func TestModelEgressNoToolOrMcpWrites(t *testing.T) {
 	world := newTestMemberConfigWorld(t)
 	world.vault.put(world.phone, []byte(`{"version":1,"models":{"egress":{"default":"auto"}}}`))
@@ -508,8 +511,9 @@ func TestModelEgressNoToolOrMcpWrites(t *testing.T) {
 		t.Fatal("a refused act reached the vault")
 	}
 
-	// who may reach the writer, by file: the daemon's Confirm method, the writer's own chain and ur's confirmed commands
+	// Each writer must stay in its confirmed caller. Track the alternate action as well as the underlying writer.
 	calls := map[string]*regexp.Regexp{
+		"rememberAlternate":     regexp.MustCompile(`\.rememberAlternate\(`),
 		"InferSetModels":        regexp.MustCompile(`\.InferSetModels\(`),
 		"SetModelsKey":          regexp.MustCompile(`\.SetModelsKey\(`),
 		"SetHarnessModelsKey":   regexp.MustCompile(`\bSetHarnessModelsKey\(`),
@@ -517,11 +521,14 @@ func TestModelEgressNoToolOrMcpWrites(t *testing.T) {
 		"models.set":            regexp.MustCompile(`"models\.set"`),
 	}
 	allowed := map[string][]string{
-		"infer_daemon.go":            {"InferSetModels", "DaemonMethodModelsSet", "models.set"},
-		"infer_models.go":            {"SetModelsKey"},
-		"models_key.go":              {"SetHarnessModelsKey"},
-		"cli/cmd_models.go":          {"DaemonMethodModelsSet"},
-		"cli/cmd_gateway_install.go": {"DaemonMethodModelsSet"},
+		"infer_daemon.go":               {"InferSetModels", "DaemonMethodModelsSet", "models.set"},
+		"infer_models.go":               {"SetModelsKey"},
+		"cli/cmd_harness_cache.go":      {"DaemonMethodModelsSet"},
+		"cli/harness_console_picker.go": {"DaemonMethodModelsSet"},
+		"harness_alternate.go":          {"SetModelsKey", "rememberAlternate"},
+		"models_key.go":                 {"SetHarnessModelsKey"},
+		"cli/cmd_models.go":             {"DaemonMethodModelsSet"},
+		"cli/cmd_gateway_install.go":    {"DaemonMethodModelsSet"},
 	}
 	scanned, reached := 0, map[string]bool{}
 	err := filepath.WalkDir(".", func(path string, entry fs.DirEntry, err error) error {
@@ -542,6 +549,35 @@ func TestModelEgressNoToolOrMcpWrites(t *testing.T) {
 			return err
 		}
 		scanned += 1
+		switch filepath.ToSlash(path) {
+		case "cli/cmd_harness_cache.go", "cli/harness_console_picker.go":
+			text := string(source)
+			// Each console endpoint may submit just its own fields after an explicit choice.
+			if len(calls["DaemonMethodModelsSet"].FindAll(source, -1)) != 1 || strings.Count(text, "sidecar.InferModelsChange{") != 1 || strings.Contains(text, "Egress") {
+				t.Fatalf("%s changed the scope of its console edit", path)
+			}
+			if filepath.ToSlash(path) == "cli/cmd_harness_cache.go" {
+				if !strings.Contains(text, "!self.person") || !strings.Contains(text, "confirmOnTty(self.cli,") || !strings.Contains(text, "err != nil || !confirmed") || !strings.Contains(text, "sidecar.InferModelsChange{CacheLonger: &mode}") {
+					t.Fatal("the retention edit lost its confirmation or changed fields")
+				}
+			} else if !strings.Contains(text, "intent.kind != urHarnessIntentChoose") || !strings.Contains(text, "row.Acknowledge && !current.presented") ||
+				!strings.Contains(text, "sidecar.InferModelsChange{Picks: map[string]string{string(task): row.Id}, AcknowledgePair: row.Acknowledge}") {
+				t.Fatal("the picker edit lost its choice or changed fields")
+			}
+		case "harness_alternate.go":
+			// A provider edit is offered only by the second UI question. A tool, a one-time choice or a second
+			// writer in this file must not acquire authority to change the person's egress preferences.
+			text := string(source)
+			_, always, ok := strings.Cut(text, `case "always":`)
+			arm, _, ended := strings.Cut(always, "default:")
+			if !ok || !ended || !strings.Contains(arm, "router.sidecar.rememberAlternate(ctx, model, name)") ||
+				len(calls["rememberAlternate"].FindAll(source, -1)) != 1 || len(calls["SetModelsKey"].FindAll(source, -1)) != 1 ||
+				!strings.Contains(text, "self.SetModelsKey(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}") ||
+				!strings.Contains(text, "&InferModelsChange{Alternates: map[string][]string{model: {name}}}") ||
+				strings.Contains(text, "Egress") {
+				t.Fatal("the confirmed alternate provider edit acquired a second writer or a different authority")
+			}
+		}
 		for name, call := range calls {
 			if !call.Match(source) {
 				continue
@@ -563,6 +599,26 @@ func TestModelEgressNoToolOrMcpWrites(t *testing.T) {
 				t.Errorf("the scan found no %s in %s", name, path)
 			}
 		}
+	}
+}
+
+// Check the confirmed provider change against an existing default and a provider-specific egress selection.
+func TestModelEgressAlternateKeepsRoutes(t *testing.T) {
+	world := newTestAlternateWorld(t)
+	world.acks.acknowledge("inference:saygm", 1)
+	check := world.router.checker.(*inferSourceChecker)
+	change := &InferModelsChange{Alternates: map[string][]string{testAlternatePrimary: {testAlternateOther}}}
+	save, err := check.alternateChange(t.Context(), world.router.brokerCatalog(t.Context()), change)
+	if err != nil {
+		t.Fatal(err)
+	}
+	routes := map[string]ModelEgress{"default": "auto:us", "engy": "exit:studio", "saygm": "device"}
+	key := &HarnessModelsKey{Egress: maps.Clone(routes)}
+	if err := save(key); err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(key.Egress, routes) || !slices.Equal(key.Alternates[testAlternatePrimary], []string{testAlternateOther}) || world.dispatched() != 0 {
+		t.Fatal("saving a provider alternate changed egress, lost the provider or dispatched an inference")
 	}
 }
 
@@ -614,4 +670,22 @@ func TestModelEgressDefaultAndTeamRefuseUndeployedRoutes(t *testing.T) {
 
 	team := newTestInferCheckWorld(t, func(world *testInferCheckWorld) { world.block.err = ErrModelEgressUnwired })
 	testInferCheckRefusedBy(t, team, "chutes-qwen3.8-27b-tee-high", inferRefusedRuleModelEgress)
+}
+
+// The selected exit passes through real admission, including the second
+// policy read after budget checks, into the provider's direct path.
+func TestModelEgressDirectDispatchUsesTheAllowedChoice(t *testing.T) {
+	for _, choice := range []ModelEgress{"device", "auto:ca", "exit:home"} {
+		world := newTestInferCheckWorld(t, func(world *testInferCheckWorld) {
+			world.acks.acknowledge("inference:engy", 2)
+			world.key.read.Key.Egress = map[string]ModelEgress{"engy": choice}
+			world.block.network.Egress = map[ModelEgress]AclComputeModelEgress{"device": AclComputeModelEgressDevice, "auto:ca": AclComputeModelEgressAuto, "exit:home": AclComputeModelEgressExits}[choice]
+		})
+		if err := world.infer(t, testInferRunRequest("engy-glm-5.2-off", NewId())); err != nil {
+			t.Fatal(err)
+		}
+		if calls := world.direct.called(); len(calls) != 1 || calls[0].Egress != choice {
+			t.Fatalf("admitted %s, dispatched %v", choice, calls)
+		}
+	}
 }

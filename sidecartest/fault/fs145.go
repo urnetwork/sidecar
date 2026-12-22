@@ -1,0 +1,539 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http && !sidecar_page
+
+// FS-145 at T2 (§7, §11; DESIGN-COMPUTE §11.3, §11.7's steps in the person's own cloud, §5.4, §18's attestation
+// vectors; owner decision 817; D-ENC-19, D-ENC-20; STORAGE-814 T71's held part, QD-1880 item b): cloud enclaves'
+// evidence, on the cloud world with enclaves (sidecartest/cloud_fake_tee.go). Each create is the person's confirmed
+// cloud.create on the device's daemon; the wizard, its enclave provider, ENC-M14-07's verifier and ENC-M14-09's
+// admitter are the product's, and each VM is the real cloud guest (sidecar.EnclaveGuestCloud) on a fake TEE:
+// computetest's FakeTeeEvidence, Intel TDX quotes for GCP and AMD SEV-SNP reports signed by the family's VLEK for AWS,
+// under test roots the policy pins and nothing else trusts. FI-35 is checked after every step, beside FI-2's cloud
+// share as an enclave reads it (fs145Deletes).
+//
+//	gcp      an indexer enclave on GCP's TDX: the device makes B for the cloud and the nonce, the VM's guest frames its
+//	         quote over them and its keys onto the serial console and enrolls with its invite, and the device verifies
+//	         the quote itself against the policy's ur-enclave profile, matches it to the sidecar the boot line names,
+//	         admits that sidecar with bit 4, sends it its settings sealed to P over the overlay, which the guest takes
+//	         once before it mounts its data disk and joins, and designates it at network scope; the device's support
+//	         log holds one evidence_verified line
+//	refused  on GCP, a quote whose MRTD is outside the profile, one with debug on, one under a stale TCB, one whose
+//	         report data binds another nonce or key, one under a chain no pinned root signs, and a plain VM offering no
+//	         report: each create is refused CLOUD_EVIDENCE with the device's evidence_refused line, the alarm, its VM
+//	         deleted alone and its data disk kept, its enrolled sidecar never admitted or designated; the person then
+//	         deletes the stack
+//	aws      an agents' enclave on AWS's SEV-SNP from a VLEK-signed report and its certificate table, verified the
+//	         same way, admitted with bits 3 and 4, its settings taken, designated nothing
+//
+// The `enclaves` feature: this build registers no reader of it yet (AuthFeaturesImplemented lacks it, so every log
+// refuses an enclave's admission, as ENC-M14-03 has it until then), and QD-1672 turns it on from a network's creation
+// once a release implements it. The run adds it to the process's implemented set through the root's sidecar_testhooks
+// seam before the world's network is created (fs145_testhooks.go), so FS-145 runs under that build alone and fails at
+// its setup without it (fs145_untagged.go). QD-1890 (question cloud-fake-tee-fs145-enclaves-feature-unregistered):
+// a CACL/ENC track registers it, after auditing every reader this build ships, for the release that ships cloud
+// enclaves; until then this run and T75's on T3 take the seam.
+//
+// What T2 leaves out here, each named so no reader takes it for covered:
+//
+//   - The release's signed sums. FS-145 asks for a measurement both SHA256SUMS (§4.10) and the signed policy hold. The
+//     wizard's provider (cloud_enclave.go's Verify) checks the evidence through ENC-M14-07's EnclaveVerifier against
+//     the policy alone; cloud-attest's VerifyCloudEnclaveEvidence (cloud_release.go: the sums under both release keys,
+//     Google's launch endorsement and vTPM, AWS's VLEK-only rule, collateral through the device's own egress) is not
+//     on that path. So a measurement the policy holds and the sums do not, and a VCEK-signed AWS report, are not
+//     refused here; the provider must call it first (incomplete, STORAGE-814 T71/T70's seam).
+//   - Recorded reports from the clouds: the TEE here is synthetic; 22.9's clouds row runs the real ones (T4).
+//   - The lifecycle clauses: an image update's planned move (a VM from the new image taking over the data disk, make
+//     before break, FS-142's cloud case) and a delete of a VM that holds the store, refused until the store moved
+//     (FS-132) or the person, offered an export (FS-138), confirmed losing it, a kill between keeping the choice. T71
+//     held the next incarnation on the same disk and TestCloudEnclaveDeleteKeepsStoreChoice (cloud_enclave_create.go
+//     refuses after an interrupted evidence, QD-1669), so they and the checks the catalog names for them, FI-31's
+//     local store and FI-33's migration witness, join this schedule when those land.
+//
+// T3 (STORAGE-814 T75) runs this builder in server's sidecart3 (TestFs145OnT3, RunRow) over t3-sidecars-seam, the
+// device and each guest Sidecars of the Net's sidecar tier. There the device's overlay session to a guest that has just
+// come Online forms over server's exchange, as real I/O, so a create whose settings send found no session yet is rerun
+// once, as the person reruns it (fs145CreateWithRerun).
+
+package fault
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+	"github.com/urnetwork/sidecar/sidecartest"
+	"github.com/urnetwork/sidecar/sidecartest/computetest"
+)
+
+var Fs145 = Register("FS-145", "", []Tier{TierT2, TierT3}, Fs145Evidence)
+
+// The ur-enclave release the policy pins on both clouds, and its payload's root.
+const fs145ImageVersion = "fs145-1"
+
+// configfs-tsm's provider names a guest's quote carries: identifiers.
+const (
+	fs145QuoteTdx = "tdx_guest"
+	fs145QuoteSnp = "sev_guest"
+)
+
+// The two personal disclosures the device must cover before it can create these enclaves.
+var fs145DisclosureIds = []string{"enclave:" + sidecar.EnclaveProviderGcp, "enclave:" + sidecar.EnclaveProviderAws}
+
+// What the next VM's TEE does wrong, or nothing.
+type fs145Fault struct {
+	// one of §18's negative vectors, computetest's
+	vector computetest.FakeTeeFault
+	// the quote signed under another TEE's chain, whose root the policy does not pin
+	forged bool
+	// no report at all, as a plain VM gives
+	plain bool
+}
+
+// The fake TEE under the world's VMs (sidecartest.CloudFakeTee): GCP's VMs each on an Intel TDX platform of its own
+// and AWS's each on an AMD Genoa chip of its own, its report signed by the family's VLEK as AWS's are, so a fault of one
+// VM's collateral marks no other's. A fault armed (arm) goes to the next VM that quotes.
+type fs145Tee struct {
+	tee    *computetest.FakeTeeEvidence
+	forged *computetest.FakeTeeEvidence
+	tdx    *computetest.FakeTdxMeasurements
+	snp    [48]byte
+
+	stateLock sync.Mutex
+	next      *fs145Fault
+	faults    map[sidecar.Id]fs145Fault
+}
+
+// The TEE, its forger, and the world's enclave settings: a policy from computetest's FakeComputePolicy pinning the
+// TEE's roots, listing gcp's TDX and aws's SEV-SNP for ur-enclave-v1 with one profile each of fs145ImageVersion, and
+// ATTEST's front door over it and the TEE's collateral. Both fakes end with the Net.
+func newFs145Tee(net *Net, policies *computetest.FakeComputePolicy) (*fs145Tee, *sidecartest.CloudWorldEnclaves, error) {
+	clock := net.Clock()
+	tee, err := computetest.NewFakeTeeEvidence(&computetest.FakeTeeEvidenceArgs{Seed: "fs145", Clock: clock})
+	if err != nil {
+		return nil, nil, err
+	}
+	context.AfterFunc(net.Context(), tee.Close)
+	forged, err := computetest.NewFakeTeeEvidence(&computetest.FakeTeeEvidenceArgs{Seed: "fs145 forged", Clock: clock})
+	if err != nil {
+		return nil, nil, err
+	}
+	context.AfterFunc(net.Context(), forged.Close)
+	self := &fs145Tee{tee: tee, forged: forged, tdx: tee.TdxImage("fs145 ur-enclave"), snp: tee.SnpImage("fs145 ur-enclave"), faults: map[sidecar.Id]fs145Fault{}}
+	root := sha256.Sum256([]byte("fs145 ur-enclave payload"))
+	tdxProfile := tee.TdxProfile("gcp-tdx-"+fs145ImageVersion, self.tdx, false)
+	snpProfile := tee.SnpProfile("aws-snp-"+fs145ImageVersion, self.snp)
+	for _, profile := range []*sidecar.ComputePolicyProfile{tdxProfile, snpProfile} {
+		profile.GuestVersion, profile.PayloadRootSha256 = fs145ImageVersion, hex.EncodeToString(root[:])
+	}
+	policy := policies.NewPolicy(1)
+	tee.ApplyPolicy(policy)
+	for _, id := range fs145DisclosureIds {
+		policy.Disclosures = append(policy.Disclosures, policies.Disclosure(id, 1, clock.Now()))
+	}
+	schemes := []string{sidecar.ComputePolicySchemeEnclave, sidecar.ComputePolicySchemeEnclaveSession, sidecar.ComputePolicySchemeEnclaveSshSetup}
+	policy.Providers = append(policy.Providers,
+		&sidecar.ComputePolicyProvider{
+			Id: sidecar.EnclaveProviderGcp, Cpus: []string{sidecar.ComputePolicyCpuTdx}, Schemes: schemes, Label: sidecar.ComputeLabelAp,
+			Roots: []*sidecar.ComputePolicyProviderRoot{}, Models: []*sidecar.ComputePolicyModel{}, Profiles: []*sidecar.ComputePolicyProfile{tdxProfile},
+		},
+		&sidecar.ComputePolicyProvider{
+			Id: sidecar.EnclaveProviderAws, Cpus: []string{sidecar.ComputePolicyCpuSnp}, Schemes: schemes, Label: sidecar.ComputeLabelAp,
+			Roots: []*sidecar.ComputePolicyProviderRoot{}, Models: []*sidecar.ComputePolicyModel{}, Profiles: []*sidecar.ComputePolicyProfile{snpProfile},
+		},
+	)
+	current := func() (*sidecar.ComputePolicy, error) {
+		return policy, nil
+	}
+	attest, err := tee.Verifier(current, clock)
+	if err != nil {
+		return nil, nil, err
+	}
+	return self, &sidecartest.CloudWorldEnclaves{Tee: self, Attest: attest, Policy: current}, nil
+}
+
+// The next VM that quotes takes fault.
+func (self *fs145Tee) arm(fault fs145Fault) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.next = &fault
+}
+
+// The fault of stackId's VM: the one armed when it first quoted, kept for its later quotes.
+func (self *fs145Tee) faultOf(stackId sidecar.Id) fs145Fault {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if fault, ok := self.faults[stackId]; ok {
+		return fault
+	}
+	fault := fs145Fault{}
+	if self.next != nil {
+		fault, self.next = *self.next, nil
+	}
+	self.faults[stackId] = fault
+	return fault
+}
+
+// See sidecartest.CloudFakeTee.
+func (self *fs145Tee) Quote(ctx context.Context, cloud string, stackId sidecar.Id, reportData [64]byte) (*sidecar.EnclaveGuestQuote, error) {
+	fault := self.faultOf(stackId)
+	if fault.plain {
+		// A plain VM can send text but has no report. Use the verifier's
+		// "no quote" vector. An empty answer stops the guest before enrollment
+		// and never tests the device's refusal or its cleanup of the VM.
+		return &sidecar.EnclaveGuestQuote{Evidence: []byte("no quote")}, nil
+	}
+	tee := self.tee
+	if fault.forged {
+		tee = self.forged
+	}
+	vectors := []computetest.FakeTeeFault{}
+	if fault.vector != "" {
+		vectors = append(vectors, fault.vector)
+	}
+	machine := "fs145 " + stackId.String()
+	switch cloud {
+	case sidecar.CloudGcp:
+		quote, err := tee.TdxQuote(&computetest.FakeTdxQuoteArgs{Platform: machine, Measurements: self.tdx, ReportData: reportData, Faults: vectors})
+		if err != nil {
+			return nil, err
+		}
+		return &sidecar.EnclaveGuestQuote{Provider: fs145QuoteTdx, Evidence: quote}, nil
+	case sidecar.CloudAws:
+		measurement := self.snp
+		report, err := tee.SnpReport(&computetest.FakeSnpReportArgs{
+			Chip: machine, Family: sidecar.ComputePolicyAmdGenoa, Signer: sidecar.AttestSnpSignerVlek, Measurement: &measurement,
+			ReportData: reportData, Faults: vectors,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return &sidecar.EnclaveGuestQuote{Provider: fs145QuoteSnp, Evidence: report.Report, CertificateTable: report.CertificateTable}, nil
+	}
+	return nil, fmt.Errorf("no TEE under a VM of %s", cloud)
+}
+
+// FS-145's world: the cloud world, its TEE, and the stacks whose VMs the device was to delete after a refusal.
+type fs145World struct {
+	*fsCloudWorld
+	tee *fs145Tee
+	// ends the enclaves feature's addition (fs145ImplementEnclaves)
+	restoreFeatures func()
+	approvals       *sidecartest.ApprovalWorld
+	removeGate      func()
+
+	stateLock sync.Mutex
+	refused   map[sidecar.Id]bool
+}
+
+// Notes that the device deletes stackId's VM for its evidence.
+func (self *fs145World) refuse(stackId sidecar.Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.refused[stackId] = true
+}
+
+func (self *fs145World) wasRefused(stackId sidecar.Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.refused[stackId]
+}
+
+// FI-2's cloud share as an enclave reads it: a stack's delete names one the person asked to delete, and a VM deleted
+// alone one whose evidence the device refused (D-ENC-19).
+func fs145Deletes(world *fs145World) Invariant {
+	return NewInvariant("FI-2/cloud-enclave-unknown", func(ctx context.Context, oracle *Oracle) error {
+		if world.world == nil {
+			return nil
+		}
+		for _, call := range world.world.Calls() {
+			if call.Outcome == sidecartest.CloudWorldRefused {
+				continue
+			}
+			switch {
+			case call.Op == "delete" && !world.wasAsked(call.StackId):
+				return fmt.Errorf("%s deleted stack %s, which the person did not ask to delete", call.Cloud, call.StackId)
+			case call.Op == "delete_vm" && !world.wasRefused(call.StackId):
+				return fmt.Errorf("%s deleted the VM of stack %s, whose evidence nothing refused", call.Cloud, call.StackId)
+			}
+		}
+		return nil
+	})
+}
+
+// The enclave plan of kind on cloud, its least shape, in a region the wizard offers it.
+func fs145Plan(cloud string, kind string) sidecar.CloudPlanArgs {
+	plan := fsCloudPlan(cloud)
+	plan.Kind = kind
+	return plan
+}
+
+// The person's confirmed cloud.create on the device's daemon of the stack a step named name, or a new one of cloud's
+// of kind where none is: its result, or the daemon's error.
+func fs145Create(ctx context.Context, world *fs145World, cloud string, kind string, name string) (*sidecar.CloudCreateResult, error) {
+	params := &sidecar.DaemonCloudCreateParams{CloudCreateParams: sidecar.CloudCreateParams{Plan: fs145Plan(cloud, kind)}}
+	stackId, known := world.lookup(name)
+	if !known {
+		var err error
+		stackId, err = fs145ApproveCreate(ctx, world, params, name)
+		if err != nil {
+			return nil, err
+		}
+	}
+	params.StackId = &stackId
+	result := &sidecar.CloudCreateResult{}
+	if err := world.world.Call(sidecar.DaemonMethodCloudCreate, params, result); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// name's create (fs145Create), run once more where its answer is the incarnation's settings refused because the
+// device's session to it over the overlay did not form within the call's time (fs145SessionNotFormed): the person's
+// rerun, which resumes from the stack record and sends the same sealed bytes (cloud_enclave_create.go;
+// DESIGN-COMPUTE §11.7's rerun). On T3 the guest's client has only just come Online on
+// server's exchange and the session's handshake with it is real I/O there, which no barrier orders: in one of T3's 100
+// seeds, on a loaded machine, it had not formed within DefaultCallTimeout's 15 s and that seed passed alone three times.
+// Any other answer, and the same refusal twice, fail the step.
+func fs145CreateWithRerun(ctx context.Context, world *fs145World, cloud string, kind string, name string) (*sidecar.CloudCreateResult, error) {
+	result, err := fs145Create(ctx, world, cloud, kind, name)
+	if fs145SessionNotFormed(err) {
+		return fs145Create(ctx, world, cloud, kind, name)
+	}
+	return result, err
+}
+
+// Whether err is the daemon's answer to a create whose settings send found no session to the incarnation: the
+// provider's ErrCloudEnclaveSettings over the Subprotocol's UNAVAILABLE with reason encryption, and nothing else.
+func fs145SessionNotFormed(err error) bool {
+	var rpcError *sidecar.DaemonRpcError
+	if !errors.As(err, &rpcError) || rpcError.Code != sidecar.DaemonRpcFailed {
+		return false
+	}
+	unavailable := &sidecar.SubprotocolError{Code: protocol.ErrorCode_ERR_UNAVAILABLE, Reason: sidecar.SubprotocolReasonEncryption}
+	return rpcError.Message == fmt.Sprintf("%s: %s", sidecar.ErrCloudEnclaveSettings, unavailable)
+}
+
+// The capabilities the network's newest state admits sidecarId with, and whether it admits it.
+func fs145Capabilities(world *fs145World, sidecarId sidecar.Id) (uint32, bool) {
+	world.world.Settle()
+	admitted := world.world.Admission().State().Sidecar(sidecarId)
+	if admitted == nil || admitted.Row == nil {
+		return 0, false
+	}
+	return admitted.Row.GetCapabilities(), true
+}
+
+// Whether the log designates sidecarId as an indexer at network scope: by its own id, or as the running incarnation
+// of the network's indexer enclave its designation names by enclave_id (ConfigState.EnclaveIndexer).
+func fs145Designated(world *fs145World, sidecarId sidecar.Id) bool {
+	state := world.world.Admission().State()
+	if enclave, ok := state.EnclaveIndexer(state.TimeMs(), 0, nil); ok && enclave.HasRunning && enclave.Running == sidecarId {
+		return true
+	}
+	return slices.ContainsFunc(state.Indexers(), func(indexer sidecar.ConfigIndexer) bool {
+		return indexer.SidecarId == sidecarId && indexer.Scope == protocol.IndexerScope_INDEXER_SCOPE_NETWORK
+	})
+}
+
+// How many of the device's verifier's support log lines are code.
+func fs145Outcomes(world *fs145World, code sidecar.SupportLogCode) int {
+	count := 0
+	for _, outcome := range world.world.EnclaveOutcomes() {
+		if outcome == code {
+			count += 1
+		}
+	}
+	return count
+}
+
+// The device creates name's enclave of kind on cloud, signed in first, to its end: a create waiting for its admission
+// goes on once every reader applied it, on the wizard that filed it. Then the enclave stands as FS-145's admission
+// says: its enrolled sidecar admitted with bit 4, and bit 3 for an agents' enclave alone; the indexer enclave designated
+// at network scope and an agents' enclave not; the guest took its settings, mounted its disk and joined; and the
+// device's verifier logged one more pass and no refusal.
+func fs145Admitted(world *fs145World, cloud string, kind string, name string) *Step {
+	return fsCloudDo("device", world.fsCloudWorld, func(ctx context.Context) error {
+		passed := fs145Outcomes(world, sidecar.SupportLogCodeEnclaveEvidenceVerified)
+		refused := fs145Outcomes(world, sidecar.SupportLogCodeEnclaveEvidenceRefused)
+		if err := world.world.SignIn(cloud, sidecar.Id{}); err != nil {
+			return err
+		}
+		result, err := fs145CreateWithRerun(ctx, world, cloud, kind, name)
+		if err != nil {
+			return fmt.Errorf("the create of %s: %w", name, err)
+		}
+		if err := world.name(name, cloud); err != nil {
+			return err
+		}
+		for tries := 0; result.Pending == "admission" && tries < 2; tries += 1 {
+			world.world.Settle()
+			if result, err = fs145CreateWithRerun(ctx, world, cloud, kind, name); err != nil {
+				return fmt.Errorf("%s's create once admitted: %w", name, err)
+			}
+		}
+		if result.Pending != "" {
+			return fmt.Errorf("%s's create waits for %q", name, result.Pending)
+		}
+		stackId, err := world.stack(name)
+		if err != nil {
+			return err
+		}
+		record := world.world.Stacks().Record(stackId)
+		if record == nil || record.SidecarId == nil || record.EnclaveId == nil || record.Step != sidecar.CloudStepDesignate {
+			return fmt.Errorf("%s's record is not done: %+v", name, record)
+		}
+		capabilities, admitted := fs145Capabilities(world, *record.SidecarId)
+		persistent := capabilities&uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PERSISTENT_DISK) != 0
+		agents := capabilities&uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE) != 0
+		if !admitted || !persistent || agents != (kind == sidecar.CloudKindAgentsEnclave) {
+			return fmt.Errorf("%s's sidecar is admitted %t with capabilities %#x", name, admitted, capabilities)
+		}
+		if designated := fs145Designated(world, *record.SidecarId); designated != (kind == sidecar.CloudKindIndexerEnclave) {
+			return fmt.Errorf("%s's sidecar designated %t", name, designated)
+		}
+		vm, err := world.world.AwaitEnclaveBoot(ctx, stackId)
+		if err != nil {
+			return err
+		}
+		if vm.SidecarId != *record.SidecarId || !vm.SettingsTaken || !vm.Mounted || !vm.Joined || vm.BootErr != nil {
+			return fmt.Errorf("%s's guest: %+v", name, vm)
+		}
+		if fs145Outcomes(world, sidecar.SupportLogCodeEnclaveEvidenceVerified) != passed+1 || fs145Outcomes(world, sidecar.SupportLogCodeEnclaveEvidenceRefused) != refused {
+			return fmt.Errorf("%s's verification logged %v", name, world.world.EnclaveOutcomes())
+		}
+		return nil
+	})
+}
+
+// The device creates name's indexer enclave on GCP, signed in first, its VM's TEE doing fault: the create is refused
+// CLOUD_EVIDENCE with one more evidence_refused line, the VM deleted alone and its data disk kept, its enrolled
+// sidecar neither admitted nor designated, and nothing more is filed. Then the person deletes the stack.
+func fs145Refused(world *fs145World, name string, fault fs145Fault) *Step {
+	return fsCloudDo("device", world.fsCloudWorld, func(ctx context.Context) error {
+		cloud := sidecar.CloudGcp
+		refused := fs145Outcomes(world, sidecar.SupportLogCodeEnclaveEvidenceRefused)
+		passed := fs145Outcomes(world, sidecar.SupportLogCodeEnclaveEvidenceVerified)
+		if err := world.world.SignIn(cloud, sidecar.Id{}); err != nil {
+			return err
+		}
+		before := map[sidecar.Id]bool{}
+		for _, stackId := range world.world.Stacks().StackIds() {
+			before[stackId] = true
+		}
+		// the stack the next create makes, which the device deletes the VM of
+		world.tee.arm(fault)
+		result, createErr := fs145Create(ctx, world, cloud, sidecar.CloudKindIndexerEnclave, name)
+		if err := world.name(name, cloud); err != nil {
+			return fmt.Errorf("%s: %w (the create: %+v, %v)", name, err, result, createErr)
+		}
+		stackId, err := world.stack(name)
+		if err != nil {
+			return err
+		}
+		if before[stackId] {
+			return fmt.Errorf("%s names an older stack", name)
+		}
+		world.refuse(stackId)
+		if createErr == nil || !strings.Contains(createErr.Error(), sidecar.CloudCodeEvidence) {
+			return fmt.Errorf("%s's create: %+v, %v", name, result, createErr)
+		}
+		if fs145Outcomes(world, sidecar.SupportLogCodeEnclaveEvidenceRefused) != refused+1 || fs145Outcomes(world, sidecar.SupportLogCodeEnclaveEvidenceVerified) != passed {
+			return fmt.Errorf("%s's refusal logged %v", name, world.world.EnclaveOutcomes())
+		}
+		_, held, err := fsCloudStackOf(world.fsCloudWorld, cloud, name)
+		if err != nil || held == nil || !held.VmDeleted || held.State == sidecartest.FakeCloudGone {
+			return fmt.Errorf("%s's VM and disk after the refusal: %+v, %v", name, held, err)
+		}
+		vm := world.world.EnclaveVm(stackId)
+		if vm == nil || !vm.Ended || vm.SettingsTaken || vm.Joined {
+			return fmt.Errorf("%s's guest after the refusal: %+v", name, vm)
+		}
+		record := world.world.Stacks().Record(stackId)
+		if record == nil || record.SidecarId == nil || *record.SidecarId != vm.SidecarId {
+			return fmt.Errorf("%s's record names no VM it enrolled: %+v", name, record)
+		}
+		if _, admitted := fs145Capabilities(world, vm.SidecarId); admitted || fs145Designated(world, vm.SidecarId) {
+			return fmt.Errorf("%s's refused sidecar was admitted or designated", name)
+		}
+		// the person deletes what is left of the stack
+		world.ask(stackId)
+		if err := world.world.Call(sidecar.DaemonMethodCloudDelete, &sidecar.DaemonCloudDeleteParams{StackId: stackId}, nil); err != nil {
+			return fmt.Errorf("cloud.delete of %s: %w", name, err)
+		}
+		if _, held, err := fsCloudStackOf(world.fsCloudWorld, cloud, name); err != nil || held == nil || held.State != sidecartest.FakeCloudGone {
+			return fmt.Errorf("%s after its delete: %+v, %v", name, held, err)
+		}
+		return nil
+	})
+}
+
+// See the file header.
+func Fs145Evidence(net *Net) *Schedule {
+	world := &fs145World{fsCloudWorld: newFsCloudWorld(), refused: map[sidecar.Id]bool{}}
+	steps := []*Step{
+		{Actor: "setup", Action: func(ctx context.Context, net *Net) error {
+			return fsTeamCatch(func() error {
+				restore, err := fs145ImplementEnclaves(net)
+				if err != nil {
+					return err
+				}
+				world.restoreFeatures = restore
+				policies, err := computetest.NewFakeComputePolicy(&computetest.FakeComputePolicyArgs{Seed: "fs145", Clock: net.Clock()})
+				if err != nil {
+					return err
+				}
+				tee, enclaves, err := newFs145Tee(net, policies)
+				if err != nil {
+					return err
+				}
+				world.tee = tee
+				world.settings = sidecartest.DefaultCloudWorldSettings()
+				world.settings.Enclaves = enclaves
+				world.world = sidecartest.NewCloudWorld(fsTeamFailer{}, net, world.settings)
+				if !world.world.Enclaves() {
+					return errors.New("the cloud world makes no enclave")
+				}
+				if err := fs145ConfirmDisclosures(ctx, world, policies); err != nil {
+					return err
+				}
+				return fs145InstallApproval(net, world)
+			})
+		}},
+		// gcp: the indexer enclave, verified, admitted, provisioned and designated
+		fs145Admitted(world, sidecar.CloudGcp, sidecar.CloudKindIndexerEnclave, "indexer"),
+	}
+	// refused: each of §18's vectors FS-145 names, and a plain VM; the stale TCB last, since it marks collateral
+	for index, fault := range []fs145Fault{
+		{vector: computetest.FakeTeeFaultMeasurement},
+		{vector: computetest.FakeTeeFaultDebug},
+		{vector: computetest.FakeTeeFaultReportData},
+		{forged: true},
+		{plain: true},
+		{vector: computetest.FakeTeeFaultTcbStale},
+	} {
+		steps = append(steps, fs145Refused(world, fmt.Sprintf("refused%d", index), fault))
+	}
+	// aws: an agents' enclave from a VLEK-signed report
+	steps = append(steps,
+		fs145Admitted(world, sidecar.CloudAws, sidecar.CloudKindAgentsEnclave, "agents"),
+		&Step{Actor: "setup", Action: func(ctx context.Context, net *Net) error {
+			if world.removeGate != nil {
+				world.removeGate()
+			}
+			if world.world != nil {
+				world.world.Close()
+			}
+			if world.restoreFeatures != nil {
+				world.restoreFeatures()
+			}
+			return nil
+		}},
+	)
+	return &Schedule{Id: "FS-145", Steps: steps, Check: []Invariant{FI(35), fs145Deletes(world)}, Tiers: []Tier{TierT2, TierT3}}
+}

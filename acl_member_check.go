@@ -137,11 +137,11 @@ func (self *AclState) repoMemberDecision(sidecar *aclSidecarState, repoId Id, fo
 		// a form this code does not know adds no one
 		return aclDeny(AclReasonNoGrant)
 	}
-	if reason := sidecar.hardDeny(nowMs); reason != 0 {
-		return aclDeny(reason)
-	}
 	access := self.sidecarEvsAccess(sidecar, repoId, AclTokenAudienceEvs, nowMs)
 	if !access.Rights.Has(AclEvsRead) {
+		if !access.Allowed && access.Reason != AclReasonNoGrant {
+			return access.AclDecision
+		}
 		// in an owner-bound repo, a Team scope's own mailcfg included (QD-1107), the owner's device that does not read
 		// is one its owner has not consented
 		repo := self.repos[repoId]

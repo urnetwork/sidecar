@@ -14,8 +14,7 @@
 //   - sdk.wasm's leg, GOOS=js with no tag as sdk/js's Makefile builds it, compiles no file of the sdk's root package
 //     that declares §15.3's surface: one of its types, a method of one, or one of Sidecar's compute accessors.
 //   - The sidecar_page leg compiles every root file of a compute family that the apps' js leg, GOOS=js with no tag,
-//     compiles, but for one it leaves out by name (checkSettings.sidecarPageExcludedComputeFiles): no compute file's
-//     constraint changes for the page leg, so none carries !sidecar_page (TestComputeOnThePageLeg).
+//     compiles. Only the read-only host declaration gives way to its checked page counterpart (QD-2232).
 
 package check
 
@@ -38,18 +37,30 @@ import (
 // and a leg without it refuses to export one. Neither is a compute surface.
 var computeBrowserLegRecordFiles = []string{"session_format.go", "session_export_pii.go"}
 
-// §15.3's sdk surface: its types, and Sidecar's accessors that make or reach them.
+// §15.3's controllers, listener and host interfaces. A binding split into its own file
+// must stay off sdk.wasm even when its controller lives in another, correctly tagged file.
 var computeSdkSurfaceTypes = []string{
-	"SidecarHarness", "SidecarHarnessListener", "SidecarRemoteHarnesses", "SidecarCompute", "SidecarModels",
-	"SidecarEnclaves", "SidecarSshSession", "SidecarSshListener", "SidecarAgents", "SidecarCalendar", "SidecarConnections",
-	"SidecarConnectHost", "SidecarListeners", "SidecarLocalInferenceHost", "SidecarAutoApprovals", "SidecarSupport",
-	"SidecarSafetyClassifierHost",
+	"SidecarPrograms", "SidecarProgramsListener", "SidecarProgramStatusListener",
+	"SidecarHarness", "SidecarHarnessListener", "SidecarHarnessWorkListener", "SidecarHarnessRuns",
+	"SidecarRemoteHarnesses", "SidecarRemoteHarnessesListener",
+	"SidecarCompute", "SidecarComputeListener", "SidecarPlans", "SidecarPlansListener",
+	"SidecarModels", "SidecarModelsListener", "SidecarModelsPullListener",
+	"SidecarEnclaves", "SidecarSshSession", "SidecarSshListener",
+	"SidecarAgents", "SidecarAgentsListener", "SidecarCalendar", "SidecarCalendarListener",
+	"SidecarConnections", "SidecarConnectHost", "SidecarConnectListener",
+	"SidecarListeners", "SidecarListenersListener", "SidecarDisclosuresListener",
+	"SidecarLocalInferenceHost", "SidecarLocalInferenceListener", "SidecarAutoApprovals",
+	"SidecarSupport", "SidecarSupportListener", "SidecarSupportStateListener", "SidecarSupportNotificationListener",
+	"SidecarThreads", "SidecarRedactions", "SidecarHumanInputs", "SidecarHumanInputListener",
+	"SidecarFiles", "SidecarFileHost", "SidecarFilesListener", "SidecarSafetyClassifierHost",
 }
 
+// Sidecar itself is shared. Restrict only the entry points to the compute surface.
 var computeSdkSurfaceAccessors = []string{
-	"NewHarness", "RemoteHarnesses", "Compute", "Models", "Enclaves", "OpenSsh", "Agents", "Calendar", "Connections",
-	"SetConnectHost", "Listeners", "Disclosures", "AckDisclosure", "AckNetworkDisclosure", "SetLocalInferenceHost",
-	"AutoApprovals", "Support", "SetSafetyClassifierHost",
+	"Programs", "NewHarness", "RemoteHarnesses", "Compute", "Plans", "ModelEgresses", "Models", "HarnessRuns",
+	"Enclaves", "OpenSsh", "PreviewRootSsh", "OpenConfirmedRootSsh", "Agents", "Calendar", "Connections", "SetConnectHost", "Listeners",
+	"Disclosures", "AckDisclosure", "AckNetworkDisclosure", "SetLocalInferenceHost", "AutoApprovals",
+	"Support", "Threads", "Redactions", "HumanInputs", "Files", "SetFileHost", "SetSafetyClassifierHost",
 }
 
 // sdk.wasm's build: sdk/js's Makefile, CGO_ENABLED=0 GOOS=js GOARCH=wasm with no tag.
@@ -126,12 +137,14 @@ func (self *repository) pageLegComputeFindings(t testing.TB) []string {
 				compiled[goFile] = true
 			}
 		}
+		roster := self.pageRosterFindings(t, compiled)
+		findings = append(findings, roster...)
 		for _, entry := range entries {
 			name := entry.Name()
 			if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") || !isComputeRootFileName(name) {
 				continue
 			}
-			if _, excluded := self.settings.sidecarPageExcludedComputeFiles[name]; compiled[name] || excluded {
+			if compiled[name] || name == pageRosterStandIn && len(roster) == 0 {
 				continue
 			}
 			onAppsJs, err := appsJsContext.MatchFile(self.moduleDirectory, name)
@@ -227,26 +240,27 @@ func computeSdkSurfaceDeclared(syntax *ast.File) string {
 	return ""
 }
 
-// The page leg over this checkout: every compute family file the apps' js leg compiles is on it, and none is on the
-// sidecar_http leg.
+// The page carries the compute families and the paired roster. The HTTP leg carries neither.
 func TestComputeOnThePageLeg(t *testing.T) {
 	repository := openThisCheckout(t)
 	failFindings(t, "compute page leg", repository.pageLegComputeFindings(t))
 }
 
 // A compute file whose constraint takes it off the page leg is found there, whether it names the tag alone or beside
-// another; a !js one, one the settings leave out by name and one of no compute family are not.
+// another. A second exclusion cannot hide one. A !js file and a file outside these families are harmless.
 func TestComputeOnThePageLegFailsOnAComputeFileOffTheLeg(t *testing.T) {
 	fixture := newFixture(t)
 	fixture.keepLegs(sidecarPageLegName)
-	fixture.settings.sidecarPageExcludedComputeFiles = map[string]string{"infer_planted_excluded.go": "a planted exclusion"}
+	fixture.settings.sidecarPageExcludedComputeFiles["infer_planted_excluded.go"] = "a planted exclusion"
 	fixture.write("harness_planted.go", "//go:build !ios_extension && !sidecar_http && !sidecar_page\n\npackage sidecar\n")
 	fixture.write("websearch_planted.go", "//go:build !sidecar_page\n\npackage sidecar\n")
 	fixture.write("fetch_planted.go", "//go:build !ios_extension && !sidecar_http && !js\n\npackage sidecar\n")
 	fixture.write("infer_planted_excluded.go", "//go:build !ios_extension && !sidecar_http && !sidecar_page\n\npackage sidecar\n")
 	fixture.write("record_planted.go", "//go:build !sidecar_page\n\npackage sidecar\n")
 	wantFindings(t, fixture.open().pageLegComputeFindings(t),
+		"only the paired read-only roster may be excluded",
 		"sidecar_page js/wasm does not compile harness_planted.go, a compute family's that the apps' js leg compiles",
+		"sidecar_page js/wasm does not compile infer_planted_excluded.go, a compute family's that the apps' js leg compiles",
 		"sidecar_page js/wasm does not compile websearch_planted.go, a compute family's that the apps' js leg compiles")
 }
 
@@ -301,4 +315,25 @@ func TestComputeBrowserLegFailsOnAnSdkComputeShellOnTheJsLeg(t *testing.T) {
 	wantFindings(t, fixture.open().computeBrowserLegFindings(t),
 		"sdk.wasm compiles sdk/sidecar_harness.go, which declares §15.3's SidecarHarness and must carry !js",
 		"sdk.wasm compiles sdk/sidecar_planted.go, which declares §15.3's Sidecar.Support and must carry !js")
+}
+
+// The app's program controller, each listener and the files adding methods must stay off sdk.wasm
+// independently. A different receiver's Programs method and a native-only method are harmless.
+func TestComputeBrowserLegFindsProgramBindingsOnTheJsLeg(t *testing.T) {
+	fixture := newFixture(t)
+	fixture.writeSibling("sdk/accessor.go", "package sdk\n\ntype Sidecar struct{}\n\nfunc (self *Sidecar) Programs() *SidecarPrograms { return nil }\n")
+	fixture.writeSibling("sdk/controller.go", "package sdk\n\ntype SidecarPrograms struct{}\n")
+	fixture.writeSibling("sdk/listener.go", "package sdk\n\ntype SidecarProgramsListener interface { OnChange(changeJson string) }\n")
+	fixture.writeSibling("sdk/method.go", "package sdk\n\nfunc (self *SidecarPrograms) ReviewImport() {}\n")
+	fixture.writeSibling("sdk/native.go", "//go:build !js\n\npackage sdk\n\nfunc (self *SidecarPrograms) Import() {}\n")
+	fixture.writeSibling("sdk/other.go", "package sdk\n\ntype Other struct{}\n\nfunc (self Other) Programs() {}\n")
+	fixture.writeSibling("sdk/status.go", "package sdk\n\ntype SidecarProgramStatusListener interface { OnStatus(statusJson string) }\n")
+	fixture.writeSibling("sdk/value.go", "package sdk\n\nfunc (self SidecarPrograms) List() {}\n")
+	wantFindings(t, fixture.open().sdkWasmComputeFindings(),
+		"sdk/accessor.go, which declares §15.3's Sidecar.Programs",
+		"sdk/controller.go, which declares §15.3's SidecarPrograms",
+		"sdk/listener.go, which declares §15.3's SidecarProgramsListener",
+		"sdk/method.go, which declares §15.3's SidecarPrograms.ReviewImport",
+		"sdk/status.go, which declares §15.3's SidecarProgramStatusListener",
+		"sdk/value.go, which declares §15.3's SidecarPrograms.List")
 }

@@ -98,12 +98,15 @@ func newTestProgramRunWorld(t *testing.T, program *Program, settings *ProgramSet
 	return world
 }
 
-// A program of two agents, its entry lead, asking a goal and a week; trusted as trusted says.
+// A program of two agents, its entry lead, asking a goal and a week.
+// The synthetic signer explicitly chose one worker for these runs. The
+// scripted router has no independent reviewer or associated price quote.
 func testRunProgram(trusted bool) *Program {
 	return &Program{
 		Id: NewId(), Kind: ProgramKindImported, Name: "Weekly report", Entry: "lead", Trusted: trusted, Source: "synthetic",
 		Agents: []ProgramAgent{
 			{Spec: HarnessAgentSpec{Name: "lead", Model: harnessTestModel, Profile: HarnessProfileLocal,
+				Reviewer:     &HarnessReviewer{On: false, Model: "auto"},
 				Instructions: "Write the weekly report the goal asks for, and launch checker to read it."}, Role: "Writes the report"},
 			{Spec: HarnessAgentSpec{Name: "checker", Model: harnessTestModel, Profile: HarnessProfileLocal,
 				Instructions: "Check the report's figures."}, Role: "Checks it"},
@@ -138,7 +141,9 @@ func (self *testProgramRunWorld) idle(t *testing.T, id Id) HarnessAgent {
 	if !ok {
 		t.Fatalf("no agent %s is open", id)
 	}
-	if err := agent.WaitForIdle(context.Background()); err != nil {
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
+	defer cancel()
+	if err := agent.WaitForIdle(ctx); err != nil {
 		t.Fatal(err)
 	}
 	return agent
@@ -200,7 +205,7 @@ func TestProgramRunFromManifestNotHistory(t *testing.T) {
 	world := newTestProgramRunWorld(t, program, nil)
 	// an earlier run of the program, whose history holds a line the new run must never read
 	world.router.script(harnessTextCall("Last week's figures."), harnessTextCall("This week's report."))
-	earlier := world.agent(t, &HarnessAgentSpec{Name: "lead", Instructions: "Old instructions.", Program: &program.Id})
+	earlier := world.agent(t, &HarnessAgentSpec{Name: "lead", Instructions: "Old instructions.", Program: &program.Id, Reviewer: &HarnessReviewer{On: false, Model: "auto"}})
 	testProgramPrompt(t, earlier, "HISTORY-MARKER: last week's private figures")
 	earlier.Close()
 
@@ -294,7 +299,11 @@ func TestProgramRunAsksEachInput(t *testing.T) {
 	inputs["notes"] = "north: 12\nsouth: 9"
 	result := world.start(t, inputs)
 	world.idle(t, result.Agent)
-	request := world.router.made()[0]
+	requests := world.router.made()
+	if len(requests) != 1 {
+		t.Fatalf("expected one program request, got %d", len(requests))
+	}
+	request := requests[0]
 	if prompt := request.Messages[len(request.Messages)-1].Text(); !strings.Contains(prompt, "notes (file):\nnorth: 12\nsouth: 9") {
 		t.Fatalf("the first prompt with a file: %q", prompt)
 	}
@@ -423,6 +432,19 @@ func TestTrustedProgramRunStartsClean(t *testing.T) {
 	}
 }
 
+// A confirmed call cannot silently drop the person's requested deadline.
+func TestProgramRunEnclaveRefusesUncarriedDeadline(t *testing.T) {
+	world := newTestProgramRunWorld(t, testRunProgram(true), nil)
+	_, err := world.run.Start(t.Context(), &ProgramRunArgs{
+		Program: world.program.Id, Inputs: testRunInputs(), Enclave: "build-box", Confirmed: true,
+		Deadline: time.Date(2030, 5, 2, 19, 0, 0, 0, time.UTC),
+	})
+	if !errors.Is(err, ErrProgramInvalid) || world.reads != 0 {
+		t.Fatalf("mixed start read %d versions, returned %v", world.reads, err)
+	}
+	world.nothingStarted(t, "a manual deadline on a remote target")
+}
+
 // A run in an enclave is not built: refused before the program is read, with nothing started.
 func TestProgramRunEnclaveNotBuilt(t *testing.T) {
 	world := newTestProgramRunWorld(t, testRunProgram(true), nil)
@@ -467,8 +489,63 @@ func TestProgramRunRefusesWhatCannotStart(t *testing.T) {
 	world.router.script(harnessTextCall("Done."))
 	result := world.start(t, nil)
 	world.idle(t, result.Agent)
-	request := world.router.made()[0]
+	requests := world.router.made()
+	if len(requests) != 1 {
+		t.Fatalf("expected one program request, got %d", len(requests))
+	}
+	request := requests[0]
 	if prompt := request.Messages[len(request.Messages)-1].Text(); prompt != programRunStartText {
 		t.Fatalf("the start line: %q", prompt)
+	}
+}
+
+// Replaying a prompt must preserve the recorded trust of the original definition.
+func TestProgramRunStartingPromptKeepsOriginalTrust(t *testing.T) {
+	for _, trusted := range []bool{true, false} {
+		program := testRunProgram(trusted)
+		program.Kind, program.Inputs, program.Agents[0].Spec.Instructions = ProgramKindPrompt, nil, ""
+		program.startingPrompt = "Prepare the summary.\nInclude every date."
+		world := newTestProgramRunWorld(t, program, nil)
+		world.router.script(harnessTextCall("Drafted."))
+		result := world.start(t, nil)
+		agent := world.idle(t, result.Agent)
+		if result.Tainted == trusted || agent.Run().Tainted() == trusted {
+			t.Fatal("replay changed trust")
+		}
+		calls := world.router.made()
+		if len(calls) != 1 || len(calls[0].Messages) < 2 {
+			t.Fatal("expected one call with an entry prompt")
+		}
+		prompt := calls[0].Messages[len(calls[0].Messages)-1]
+		if prompt.Role != InferRoleUser || prompt.Text() != program.startingPrompt {
+			t.Fatal("the entry did not receive the signed starting prompt")
+		}
+	}
+}
+
+// Without the personal program switch, default review is mandatory.
+// The unattended default for launched agents cannot waive this check.
+func TestProgramRunRequiresIndependentReviewer(t *testing.T) {
+	program := testRunProgram(true)
+	program.Agents[0].Spec.Reviewer = nil
+	world := newTestProgramRunWorld(t, program, nil)
+	world.router.script(harnessTextCall("Should not be sent."))
+	result := world.start(t, testRunInputs())
+	world.idle(t, result.Agent)
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
+	defer cancel()
+	for {
+		select {
+		case event := <-world.events:
+			if event.Type != HarnessEventAgentSettled {
+				continue
+			}
+			if harnessStopReason(event) != HarnessStopCheckFailed || len(world.router.made()) != 0 {
+				t.Fatal("a program missing its required reviewer reached a worker or reported success")
+			}
+			return
+		case <-ctx.Done():
+			t.Fatal("the missing reviewer did not settle the run")
+		}
 	}
 }

@@ -41,14 +41,36 @@ package sidecar
 import (
 	"bytes"
 	"crypto/sha256"
+	"errors"
 	"fmt"
+	"math"
 	"slices"
+	"strings"
+	"time"
 
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// The provider for which kind 19 allows an absent TEE label
+// (QD-1963). The gate validates the same bytes on every build.
+const EnclaveProviderCathedral = "cathedral"
+
+const (
+	// The person's own clouds, as B's cloud and the policy's provider name them (D-ENC-20): provider slugs.
+	EnclaveProviderGcp = "gcp"
+	EnclaveProviderAws = "aws"
+)
+
+// Zero is absent in an older action. A new approval always names
+// one of the explicit choices, including an indexer's opt-out.
+const (
+	enclaveReserveAbsent uint32 = 0
+	enclaveReserveOn     uint32 = 1
+	enclaveReserveOff    uint32 = 2
 )
 
 const (
@@ -75,11 +97,15 @@ const (
 	// A person's confirmed one-click unsubscribe from a list that mailed them (DESIGN.md §15.9's Mail tools item 1;
 	// QD-1753): one POST of RFC 8058's fixed form to the list's https URL, bound to the stored message.
 	SidecarActionMailUnsubscribe SidecarActionKind = 30
+	// One failed delivery's one outward action. No standing grant or automatic decision (§49.8).
+	SidecarActionDeliveryReview SidecarActionKind = 31
+	// A person's approval of a Finish plan or a standing grant for one repository (§36.12, QD-1923).
+	SidecarActionThreadsFinish SidecarActionKind = 32
 )
 
 // Whether kind is one of §16.3's, which CanonicalAction version 5 alone holds.
 func approvalComputeKind(kind SidecarActionKind) bool {
-	return SidecarActionEnclaveCreate <= kind && kind <= SidecarActionMailUnsubscribe
+	return SidecarActionEnclaveCreate <= kind && kind <= SidecarActionThreadsFinish
 }
 
 // CanonicalAction's field numbers version 5 names (§16.3), beside the rules file's.
@@ -248,12 +274,41 @@ var approvalComputeKindRows = []*CanonicalActionKindFields{
 		Versions: []uint32{canonicalActionVersionCompute},
 		Domains:  []protoreflect.FieldNumber{canonicalActionFieldHost},
 	},
+	{
+		Kind:     SidecarActionDeliveryReview,
+		Required: []protoreflect.FieldNumber{canonicalActionFieldDeviceAction},
+		Versions: []uint32{canonicalActionVersionCompute},
+	},
+	{
+		Kind:     SidecarActionThreadsFinish,
+		Required: []protoreflect.FieldNumber{canonicalActionFieldDeviceAction},
+		Versions: []uint32{canonicalActionVersionCompute},
+	},
 }
 
 // Fields no version-5 action sets, whatever its kind's row says at another version: format 2's versioning, a
 // share's network and an egress_change's requirement of default egress.
 var approvalComputeVersion5Refused = []protoreflect.FieldNumber{
 	canonicalActionFieldVersioning, canonicalActionFieldShareNetworkId, canonicalActionFieldRequireDefaultEgress,
+}
+
+// Select the same exclusive send shape for a newly constructed review
+// and for stored bytes. Adding device fields to an ordinary send would
+// let an extra recipient travel beside the reviewed task.
+func approvalComputeSendShape(action *protocol.CanonicalAction, row *CanonicalActionKindFields) (*CanonicalActionKindFields, error) {
+	kind := SidecarActionKind(action.GetKind())
+	// Kind 24 has two disjoint wire shapes. A harness review carries
+	// DeviceActionFields plus field 70. It cannot mix in legacy SendFields.
+	if kind == SidecarActionTaintedSend {
+		harness := slices.Contains(action.GetAuto().GetRules(), approvalComputeAutoRuleHarnessRun)
+		if harness != (action.GetDeviceAction() != nil) {
+			return nil, fmt.Errorf("%w: a harness review needs both rule 17 and field 90", ErrCanonicalActionInvalid)
+		}
+		if harness {
+			row = &CanonicalActionKindFields{Kind: kind, Versions: row.Versions, Required: []protoreflect.FieldNumber{canonicalActionFieldDeviceAction, canonicalActionFieldAuto}}
+		}
+	}
+	return row, nil
 }
 
 // Holds a version-5 action to its version's rules, the file header's, given the fields it sets: its kind takes
@@ -264,6 +319,10 @@ func approvalComputeActionCheck(action *protocol.CanonicalAction, setFields []pr
 	row, ok := CanonicalActionFields(kind)
 	if !ok || !slices.Contains(row.Versions, canonicalActionVersionCompute) {
 		return fmt.Errorf("%w: kind %d at version 5", ErrCanonicalActionInvalid, kind)
+	}
+	row, err := approvalComputeSendShape(action, row)
+	if err != nil {
+		return err
 	}
 	if action.GetScope() {
 		// every use is its own approval
@@ -289,6 +348,11 @@ func approvalComputeActionCheck(action *protocol.CanonicalAction, setFields []pr
 		return fmt.Errorf("%w: a field this build cannot name in a version-5 action", ErrCanonicalActionInvalid)
 	}
 	if deviceAction := action.GetDeviceAction(); deviceAction != nil {
+		if kind == SidecarActionTaintedSend {
+			if err := approvalHarnessReviewCheck(action); err != nil {
+				return err
+			}
+		}
 		return approvalDeviceActionCheck(deviceAction, settings)
 	}
 	for _, number := range row.Domains {
@@ -352,7 +416,13 @@ func approvalComputeActionCheck(action *protocol.CanonicalAction, setFields []pr
 // what its effect sends, and stores field 46 once, so no reader takes two sends for one. A continuation's or a
 // crossing's field 3 hashes the node list it names (§16.3), which no action holds and its builder checks.
 func approvalComputeStoredCheck(action *protocol.CanonicalAction, stored []byte) error {
+	if action.GetSupport() != nil {
+		return approvalSupportStoredCheck(action, stored)
+	}
 	if action.GetDeviceAction() != nil {
+		if SidecarActionKind(action.GetKind()) == SidecarActionTaintedSend {
+			return approvalHarnessReviewStored(stored)
+		}
 		return approvalDeviceActionStoredCheck(stored)
 	}
 	if SidecarActionKind(action.GetKind()) != SidecarActionTaintedSend || action.GetContext() != nil {
@@ -422,6 +492,20 @@ func approvalComputeIdCheck(name string, id []byte, optional bool) error {
 // Field 42: an enclave id of 16 bytes, required where the action names an enclave that stands (20, 22, 24); on kind 19
 // its shape, provider and label, and no name, which rides sealed in field 38.
 func approvalComputeEnclaveCheck(kind SidecarActionKind, enclave *protocol.EnclaveFields) error {
+	// A historic action may have no region. A new own-cloud wizard
+	// requires it before use. No other kind or UR purchase can add one.
+	if region := enclave.GetRegion(); region != "" {
+		if kind != SidecarActionEnclaveCreate ||
+			(enclave.GetProvider() != EnclaveProviderGcp && enclave.GetProvider() != EnclaveProviderAws) ||
+			enclave.GetReserveMonth() != enclaveReserveAbsent || enclave.GetReserveNanoUsd() != 0 ||
+			enclave.GetPricePerHour() > math.MaxInt64 || enclave.GetIncarnation() == 0 || len(enclave.GetEnclaveId()) != recordIdByteCount ||
+			!approvalCloudRegion(region) {
+			return fmt.Errorf("%w: invalid cloud region or approval", ErrCanonicalActionInvalid)
+		}
+	}
+	if err := checkEnclaveReserveChoice(kind, enclave); err != nil {
+		return err
+	}
 	if err := approvalComputeIdCheck("enclave_id", enclave.GetEnclaveId(), kind == SidecarActionEnclaveCreate); err != nil {
 		return err
 	}
@@ -431,10 +515,24 @@ func approvalComputeEnclaveCheck(kind SidecarActionKind, enclave *protocol.Encla
 	if enclave.GetName() != "" {
 		return fmt.Errorf("%w: an enclave_create naming its enclave in the clear", ErrCanonicalActionInvalid)
 	}
-	if enclave.GetShape() == "" || enclave.GetProvider() == "" || enclave.GetLabel() == "" {
+	if enclave.GetShape() == "" || enclave.GetProvider() == "" || (enclave.GetLabel() == "" && enclave.GetProvider() != EnclaveProviderCathedral) {
 		return fmt.Errorf("%w: an enclave_create without its shape, provider or label", ErrCanonicalActionInvalid)
 	}
 	return nil
+}
+
+// An own-cloud region is a lowercase provider identifier. The wizard
+// also checks this exact value against its current offered regions.
+func approvalCloudRegion(region string) bool {
+	if region == "" || strings.HasPrefix(region, "-") || strings.HasSuffix(region, "-") || strings.Contains(region, "--") {
+		return false
+	}
+	for _, ch := range region {
+		if !(ch >= 'a' && ch <= 'z' || ch >= '0' && ch <= '9' || ch == '-') {
+			return false
+		}
+	}
+	return true
 }
 
 // Field 43, or a launch's budget: an agent id of 16 bytes or none, a period §16.3 names and an amount.
@@ -576,4 +674,49 @@ func approvalComputeAutoCheck(kind SidecarActionKind, auto *protocol.AutoFields)
 		}
 	}
 	return nil
+}
+
+// A reserve is a rolling period, independent of a calendar month and of
+// storage's GB-month.
+type ComputeEnclaveMonthSettings struct {
+	// The signed month is exactly 720 hours.
+	ReserveTime time.Duration
+}
+
+// The duration approved on an ordinary create or start.
+func DefaultComputeEnclaveMonthSettings() *ComputeEnclaveMonthSettings {
+	return &ComputeEnclaveMonthSettings{ReserveTime: 30 * 24 * time.Hour}
+}
+
+// A quote cannot omit the rate, round a fractional hour down or wrap
+// into a smaller reserve.
+func (self *ComputeEnclaveMonthSettings) Quote(hourNanoUsd int64) (int64, error) {
+	hours := int64(self.ReserveTime / time.Hour)
+	if hourNanoUsd <= 0 || hours <= 0 || self.ReserveTime%time.Hour != 0 || hourNanoUsd > math.MaxInt64/hours {
+		return 0, errors.New("missing or invalid enclave month price")
+	}
+	return hourNanoUsd * hours, nil
+}
+
+// Accept historic bytes untouched, reject reserve values on every
+// other kind and reject a changed or overflowing quote.
+func checkEnclaveReserveChoice(kind SidecarActionKind, fields *protocol.EnclaveFields) error {
+	switch fields.GetReserveMonth() {
+	case enclaveReserveAbsent:
+		if fields.GetReserveNanoUsd() == 0 {
+			return nil
+		}
+	case enclaveReserveOff:
+		if kind == SidecarActionEnclaveCreate && fields.GetReserveNanoUsd() == 0 && 0 < fields.GetPricePerHour() && fields.GetPricePerHour() <= math.MaxInt64 {
+			return nil
+		}
+	case enclaveReserveOn:
+		if kind == SidecarActionEnclaveCreate && fields.GetPricePerHour() <= math.MaxInt64 {
+			amount, err := DefaultComputeEnclaveMonthSettings().Quote(int64(fields.GetPricePerHour()))
+			if err == nil && fields.GetReserveNanoUsd() == uint64(amount) {
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("%w: invalid enclave reserve choice or quote", ErrCanonicalActionInvalid)
 }

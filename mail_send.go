@@ -22,7 +22,7 @@
 //	resolve   a same-network recipient goes through the signed mailcfg (MailConfig.Resolve): unknown, burned and
 //	          paused alike are MailSendUnknown; a known one's repo is judged by MailSendAuthority.MayDeposit
 //	copy      step 2: the message is kept in this device's member's mailbox as an ordinary m/ and i/ entry labeled sent
-//	          in f/ (plan-MAIL-small-readings#9), before any deposit or queue, so a copy that cannot be kept sends
+//	          in f/ (plan-MAIL-small-readings#9), before any deposit and before or with the queue entry, so a copy that cannot be kept sends
 //	          nothing. A device with no mailbox it writes, an agent's or an unconsented device's, keeps none, and
 //	          queues none
 //	deposit   then one deposit a repo (mail_send_local.go), each answered delivered once evs confirmed it, else failed
@@ -33,10 +33,10 @@
 //	          outcomes following in or/. A probation, suspended or unverified network queues nothing: its internet
 //	          recipients answer internet_refused (§21.7, D-SMTP-14). On the sidecar_http leg, which sends no mail, they
 //	          answer internet_waits
-//	community on Community, where another device holds the member's store, the sent copy and the o/ entry are written
-//	          through the outbox's store (mail_store.go's write row): while the holder is away they wait in this
-//	          device's write queue, in the order made, and every read-back compares against the cache's sealed copy
-//	          (D-SMTP-24; owner decision 816)
+//	community on Community, where another device holds the member's store, one internet send's copy, o/ entry
+//	          and queued or/ share a push. While the holder is away they wait in this device's write queue.
+//	          After a conflict the send watch replans the copy at the holder. A separate deposit requires a
+//	          committed copy first (D-SMTP-24, QD-1897, QD-2010)
 //	grace     while a downgrade's grace holds the hosted mail repos read-only (mail_grace.go; D-SMTP-24, D-MAIL-21), the
 //	          internet recipients answer internet_waits before any gate, nothing kept or queued for them, and no sent
 //	          copy is kept; the members' deposits go as ever
@@ -209,12 +209,38 @@ type MailSendResult struct {
 	SendId Id
 	// Each distinct recipient, in the order named, To then Cc then Bcc.
 	Recipients []*MailSendRecipient
-	// Whether the sent copy was kept in this device's member's mailbox.
+	// Whether the copy was kept, including one queued with the envelope for the member's Community mailbox.
 	SentCopy bool
 	// The o/ entry's key, which names its or/ outcomes too; empty where nothing was queued.
 	EffectKey []byte
 	// A previous presentation supplied a committed delivery receipt, including a member-only send's.
 	replayed bool
+	// Only a comparison with the original message can verify a sent copy.
+	sentCopyCheck string
+}
+
+// A sent copy is evidence of storage alone. No received message, delivery
+// assertion, email address or digest leaves the mailbox through this check.
+func (self *MailSendResult) SentCopyCheck() string {
+	if self == nil {
+		return ""
+	}
+	return self.sentCopyCheck
+}
+
+// The copy's local read has no bearing on delivery and must never cause a send retry.
+func mailCheckSentCopy(read func() (bool, error)) string {
+	same, err := read()
+	switch {
+	case errors.Is(err, ErrMailStoreTooLarge):
+		return "different"
+	case err != nil:
+		return "unavailable"
+	case !same:
+		return "different"
+	default:
+		return "verified"
+	}
 }
 
 // The recipients Delivered, in order.
@@ -244,8 +270,11 @@ func (self *MailClient) sendSettings() *MailSendSettings {
 
 // What a send carries: a draft whose message Send builds, or the message a submission handed in.
 type mailSendContent struct {
+	// An automatic unsubscribe reply expires seven days from its owner's decision (D-BW-9).
+	replyDeadline time.Time
 	// A draft; nil for a submission.
-	draft *MailSendArgs
+	draft      *MailSendArgs
+	verifyCopy bool
 	// A submission's message as its client wrote it, read at offsets, which the submission holds still until the send
 	// has answered (MailClient.SubmitMessage); nil for a draft.
 	raw BlobSource
@@ -418,12 +447,42 @@ func mailSendOwnRecipient(row NetworkLabelRow, address string) (MailRecipient, b
 // recipient, or a tainted run's, waits on §5.4's gate, answered *ApprovalPendingError with nothing kept, deposited or
 // queued while a person's decision is awaited. ErrMailSendUncertain can follow partial delivery of a reserved use.
 // A retry can reconcile it. A completed send reports each recipient's outcome or returns the existing send receipt.
-func (self *MailClient) Send(ctx context.Context, args *MailSendArgs) (*MailSendResult, error) {
+func (self *MailClient) Send(ctx context.Context, args *MailSendArgs) (result *MailSendResult, err error) {
+	observe := mailSentCopyObserver(ctx)
+	check := observe != nil || (args != nil && args.Action.RunId != nil)
+	if check {
+		defer func() {
+			if err != nil || result == nil {
+				return
+			}
+			if result.sentCopyCheck == "" {
+				// A remote draft, replayed receipt or a missing mailbox grants
+				// no new permission to read or send.
+				result.sentCopyCheck = "unavailable"
+			}
+			if observe != nil {
+				// An exact copy cannot certify a rejected or partial delivery.
+				accepted := len(result.Recipients) > 0
+				for _, recipient := range result.Recipients {
+					if recipient == nil || (recipient.Outcome != MailSendDelivered && recipient.Outcome != MailSendQueued) {
+						accepted = false
+						break
+					}
+				}
+				if accepted {
+					observe(result.sentCopyCheck)
+				} else {
+					observe("unavailable")
+				}
+			}
+		}()
+	}
 	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
 		if err != nil {
 			return nil, err
 		}
-		// members alone through the receiver; internet mail waits for storage-mail-remote-send (M9)
+		// through the receiver: an outward send passes this device's gate first, then goes by the route
+		// mailRemoteSendModeFor answers (mail_remote_client.go, mail_remote_prover.go)
 		return remote.sendMail(ctx, args)
 	}
 	if args != nil && 1 < args.Uses && args.Action.RunId == nil {
@@ -435,7 +494,7 @@ func (self *MailClient) Send(ctx context.Context, args *MailSendArgs) (*MailSend
 		return nil, err
 	}
 	draft := mailSendCopyArgs(args)
-	return self.sendPlanned(ctx, plan, &mailSendContent{draft: draft}, args.Action, func(ctx context.Context) (*mailSendPlan, error) {
+	return self.sendPlanned(ctx, plan, &mailSendContent{draft: draft, verifyCopy: check}, args.Action, func(ctx context.Context) (*mailSendPlan, error) {
 		return self.planSend(ctx, draft)
 	})
 }
@@ -448,10 +507,23 @@ func (self *MailClient) SubmitSend(ctx context.Context, args *MailSendArgs) (*Ma
 // The send once planned: at once where it is W, else through the gate (the file header's gate row), whose effect
 // plans it again with replan at the spend.
 func (self *MailClient) sendPlanned(ctx context.Context, plan *mailSendPlan, content *mailSendContent, action MailConfigActionArgs, replan func(context.Context) (*mailSendPlan, error)) (*MailSendResult, error) {
+	if act, ok := mailRemoteActOf(ctx); ok && act.kind == SidecarActionMail {
+		// a paired device's act, which its own gate passed: run under the key it reserved, whatever would make it W
+		// here, so its lookup finds the receipt (mail_remote_server.go)
+		return self.gatedSend(ctx, plan, content, action, replan)
+	}
 	outside := plan.outsideRecipients()
 	if 0 < len(outside) && self.mailWaits() {
 		// the hosted outbox takes no writes in a downgrade's grace: its internet recipients wait, ungated (mail_grace.go)
 		return self.sendWaiting(ctx, plan, content, action, replan)
+	}
+	if marker := ctx.Value(approvalScheduleContextKey{}); marker != nil {
+		scope, ok := marker.(interface {
+			coversMail(context.Context, MailConfigActionArgs, []string) bool
+		})
+		if !ok || !scope.coversMail(ctx, action, plan.recipients) {
+			return self.gatedSend(ctx, plan, content, action, replan)
+		}
 	}
 	tainted := action.RunId != nil && plan.binding.RunTainted != nil && plan.binding.RunTainted(*action.RunId)
 	if len(outside) == 0 && !tainted {
@@ -474,16 +546,29 @@ func mailSendStandingEffectKey() []byte {
 // and the queue. effectKey is the use's, nil for a send to members alone, which queues nothing.
 func (self *MailClient) deliverSend(ctx context.Context, plan *mailSendPlan, content *mailSendContent, effectKey []byte, checkpointName string) (result *MailSendResult, err error) {
 	row, authority, fromAddress := plan.row, plan.authority, plan.fromAddress
-	// A retry may find its queue committed before the gate recorded the answer.
-	if replay, err := self.priorSend(ctx, plan, content, effectKey); err != nil || replay != nil {
-		return replay, err
-	}
 	var checkpoint *mailSendCheckpoint
+	var origin *mailRemoteSendOrigin
+	if act, ok := mailRemoteActOf(ctx); ok {
+		origin = act.origin
+	}
 	if checkpointName != "" {
 		checkpoint, err = self.readSendCheckpoint(checkpointName)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrMailSendUncertain, err)
 		}
+		if checkpoint != nil && (checkpoint.Remote != nil || origin != nil) &&
+			(checkpoint.Remote == nil || origin == nil || *checkpoint.Remote != *origin) {
+			return nil, ErrMailRemoteRefused
+		}
+	}
+	// A retry may find its queue committed before the gate recorded the answer. Match the caller first.
+	if replay, err := self.priorSend(ctx, plan, content, effectKey); err != nil || replay != nil {
+		if origin != nil && checkpoint == nil && replay != nil {
+			return nil, ErrMailRemoteRefused
+		}
+		return replay, err
+	}
+	if checkpointName != "" {
 		if checkpoint != nil && checkpoint.Complete {
 			if checkpoint.Queued {
 				return content.replayedSend(checkpoint.EffectRef, effectKey)
@@ -548,6 +633,10 @@ func (self *MailClient) deliverSend(ctx context.Context, plan *mailSendPlan, con
 			refused = MailSendInternetWaits
 		} else {
 			queue, refused = self.prepareQueue(ctx, plan)
+			if act, ok := mailRemoteActOf(ctx); ok && act.filing != nil && queue != nil {
+				// a paired desktop proves this send: the receiver files or/ and keeps the message for it (QD-1683)
+				queue = act.filing.queueFor(queue)
+			}
 		}
 		if queue == nil {
 			for _, recipient := range outside {
@@ -633,7 +722,11 @@ func (self *MailClient) deliverSend(ctx context.Context, plan *mailSendPlan, con
 	// copy: before any deposit or queue, so one that cannot be kept sends nothing
 	resuming := checkpoint != nil
 	mailboxId, mailboxErr := self.mailboxId()
-	if mailboxErr != nil || !authority.Writes(self.sidecarId, mailboxId) || self.mailWaits() {
+	if !content.replyDeadline.IsZero() {
+		// D-BW-9 keeps the automatic reply in its outbox and history only.
+		// It cannot start a thread or protect this address as a correspondent.
+		mailboxId = Id{}
+	} else if mailboxErr != nil || !authority.Writes(self.sidecarId, mailboxId) || self.mailWaits() {
 		// no mailbox this device writes, or one a downgrade's grace holds read-only, whose sent copies wait with it
 		mailboxId = Id{}
 	}
@@ -646,7 +739,7 @@ func (self *MailClient) deliverSend(ctx context.Context, plan *mailSendPlan, con
 		if checkpoint == nil {
 			checkpoint = &mailSendCheckpoint{
 				SendId: result.SendId, Time: now, Expires: mailSendCheckpointExpiry(ctx, plan.binding.Gate, now),
-				OpaqueId: opaqueId, PlanDigest: digest,
+				OpaqueId: opaqueId, PlanDigest: digest, Remote: origin,
 			}
 			if err := self.writeSendCheckpoint(checkpointName, checkpoint); err != nil {
 				return nil, err
@@ -655,11 +748,21 @@ func (self *MailClient) deliverSend(ctx context.Context, plan *mailSendPlan, con
 			return nil, fmt.Errorf("%w: the message or its authorized destinations changed", ErrMailSendUncertain)
 		}
 	}
+	// Only an internet envelope can share the copy's push. A deposit goes to a different repo and needs the
+	// copy committed first, even when a holder leaves between the listing and the write (QD-2010).
+	joinCopy := false
 	if mailboxId != (Id{}) {
-		if checkpoint == nil || !checkpoint.CopyKept {
-			// on Community the sent copy waits in the write queue with the outbox's writes while the holder is away
-			// (D-SMTP-24), its read-back comparing against the cache's sealed copy
-			if err := self.keepSentCopy(ctx, mailOutboxStore(plan.parts.store(mailboxId)), result.SendId, message, sum, fromAddress, now, resuming); err != nil {
+		if writer, ok := queue.(mailSendCopyQueue); ok && len(targets) == 0 && (checkpoint == nil || !checkpoint.CopyKept) {
+			ctx, joinCopy = writer.withSentCopy(ctx, &mailSendCopy{
+				mailboxId: mailboxId, sendId: result.SendId, message: message, fromAddress: fromAddress, now: now,
+			})
+		}
+		if !joinCopy && (checkpoint == nil || !checkpoint.CopyKept) {
+			var check *string
+			if content.verifyCopy {
+				check = &result.sentCopyCheck
+			}
+			if err := self.keepSentCopy(ctx, mailOutboxStore(plan.parts.store(mailboxId)), result.SendId, message, sum, fromAddress, now, resuming, check); err != nil {
 				return nil, fmt.Errorf("%w: %w", ErrMailSendCopyFailed, err)
 			}
 			if checkpoint != nil {
@@ -669,7 +772,7 @@ func (self *MailClient) deliverSend(ctx context.Context, plan *mailSendPlan, con
 				}
 			}
 		}
-		result.SentCopy = true
+		result.SentCopy = !joinCopy
 	}
 	outcomes, waitingFor, err := self.depositSend(ctx, plan.depositRepo, sendable, fromAddress, targets, checkpointName, checkpoint)
 	if err != nil {
@@ -689,7 +792,7 @@ func (self *MailClient) deliverSend(ctx context.Context, plan *mailSendPlan, con
 			recipients: addresses,
 			message:    sendable,
 			flags:      flags,
-			notAfter:   mailSendApprovalNotAfter(ctx),
+			notAfter:   content.notAfter(ctx),
 		})
 		if err != nil {
 			return nil, err
@@ -698,6 +801,12 @@ func (self *MailClient) deliverSend(ctx context.Context, plan *mailSendPlan, con
 			recipient.Outcome = outcome
 		}
 		if queued != nil {
+			if joinCopy {
+				result.SentCopy = true
+				if checkpoint != nil {
+					checkpoint.CopyKept = true
+				}
+			}
 			if checkpoint != nil {
 				// The local receipt survives loss of mailbox access through the approval's retention window.
 				checkpoint.Complete, checkpoint.Queued, checkpoint.EffectRef = true, true, queued.SendId
@@ -771,6 +880,20 @@ type mailSendQueueArgs struct {
 	message  BlobSource
 	flags    uint32
 	notAfter time.Time
+}
+
+// The original message, including Bcc, whose signed, stripped envelope shares its copy's push (QD-1897).
+type mailSendCopy struct {
+	mailboxId   Id
+	sendId      Id
+	message     BlobSource
+	fromAddress string
+	now         time.Time
+}
+
+// Only the outbox writing to another device's EVS store can queue a send whole.
+type mailSendCopyQueue interface {
+	withSentCopy(ctx context.Context, sent *mailSendCopy) (context.Context, bool)
 }
 
 // What MailOutbox.Queue committed or found under the same key.
@@ -1006,7 +1129,13 @@ func mailSendStripBccHeader(header []byte) []byte {
 // Keeps the sent copy's body, index row and label in one create-once push. A retry can recognize the entire copy by
 // its exact body, by SHA-256 (sum) over a read back into a blob, never two copies in memory, without duplicating a flag
 // or resurrecting a removed message. The body is written from message itself, read at offsets (owner decision 815).
-func (self *MailClient) keepSentCopy(ctx context.Context, store mailStore, sendId Id, message BlobSource, sum func() ([]byte, error), fromAddress string, now time.Time, resuming bool) error {
+//
+// An entry and its outcomes in with go in the same push as the copy. Only that change may plan from a cached
+// listing. Its caller reconciles a lost acknowledgement against o/ and or/, since m/ alone proves no queue.
+func (self *MailClient) keepSentCopy(ctx context.Context, store mailStore, sendId Id, message BlobSource, sum func() ([]byte, error), fromAddress string, now time.Time, resuming bool, check *string, with ...*mailStoreWrite) error {
+	if len(with) == 0 {
+		store = &mailStoreListedAtHolder{mailStore: store}
+	}
 	parseSettings := self.settings.Ingest.Parse
 	if parseSettings == nil {
 		parseSettings = DefaultMailParseSettings()
@@ -1040,7 +1169,7 @@ func (self *MailClient) keepSentCopy(ctx context.Context, store mailStore, sendI
 		}
 		return mailStoreHolds(ctx, store, messagePath, message.Size(), messageSum)
 	}
-	if resuming {
+	if resuming && len(with) == 0 {
 		same, err := held()
 		switch {
 		case err == nil && same:
@@ -1069,12 +1198,21 @@ func (self *MailClient) keepSentCopy(ctx context.Context, store mailStore, sendI
 			return err
 		}
 		tail.add(op)
-		_, writeErr := index.Append(ctx, entry, append(tail.writes, body)...)
+		writes := append(tail.writes, body)
+		_, writeErr := index.Append(ctx, entry, append(writes, with...)...)
 		if writeErr == nil {
+			if check != nil {
+				*check = mailCheckSentCopy(held)
+			}
 			return nil
 		}
-		if same, readErr := held(); readErr == nil && same {
-			return nil
+		if len(with) == 0 {
+			if same, readErr := held(); readErr == nil && same {
+				if check != nil {
+					*check = "verified"
+				}
+				return nil
+			}
 		}
 		if !errors.Is(writeErr, ErrMailStoreConflict) || self.settings.Store.WriteRetryCount <= attempt {
 			return writeErr
@@ -1098,4 +1236,13 @@ func mailStoreHolds(ctx context.Context, store mailStore, path string, size int6
 		return false, err
 	}
 	return bytes.Equal(heldSum, sum), nil
+}
+
+// The earlier of an explicit reply expiry and the sender's approval expiry.
+func (self *mailSendContent) notAfter(ctx context.Context) time.Time {
+	deadline := mailSendNotAfterOf(ctx)
+	if !self.replyDeadline.IsZero() && (deadline.IsZero() || self.replyDeadline.Before(deadline)) {
+		return self.replyDeadline
+	}
+	return deadline
 }

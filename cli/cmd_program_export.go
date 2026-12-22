@@ -4,12 +4,11 @@
 //	review  program.export.review, called unconfirmed first and, where the daemon finds a harness process among ur's
 //	        ancestors, asked on /dev/tty and called again confirmed, as every ur program act is (cmd_program.go)
 //	sheet   printed on /dev/tty alone, never stdout, every text sanitized: the program, its agents and models, what
-//	        the scans removed by rule, and that the history is not included; then the question, on the same terminal
+//	        the scans removed by rule and the selected history; then the question, on the same terminal
 //	write   program.export, confirmed only by a yes typed there, to <file> made absolute against ur's working
 //	        directory; the daemon publishes it where no file stands, and stdout names the file, its size and SHA-256
 //
-// --history is passed through and refused by the daemon until history export is built. ur program export --goal is
-// PROG-M13-09's and is not built.
+// --goal=- reads the person's goal on the controlling terminal. --history separately selects the projected history.
 
 package main
 
@@ -28,7 +27,7 @@ import (
 func init() {
 	registerUrProgramSubcommand(&urProgramSubcommand{
 		words: []string{"export"},
-		usage: "  ur program export <program> -o <file> [--history] [--network=<net>]",
+		usage: "  ur program export <program> -o <file> [--goal=<text>] [--history] [--network=<net>]",
 		run:   runUrProgramExport,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urProgramExportMethods)
@@ -63,16 +62,38 @@ func runUrProgramExport(ctx context.Context, cli *urCli, options docopt.Opts) er
 	}
 	path = filepath.Clean(path)
 	network := urOptionString(options, "--network")
+	selection, err := urProgramSelect(ctx, cli, network, id, urOptionString(options, "--goal"), urOptionBool(options, "--history"))
+	if err != nil {
+		return err
+	}
+	if selection == nil {
+		cli.printf("Nothing exported.\n")
+		return nil
+	}
+	id = selection.program
 	sheet := &sidecar.ProgramExportReview{}
-	reviewed, err := callUrProgramPersonAct(ctx, cli, sidecar.DaemonMethodProgramExportReview,
-		&sidecar.DaemonProgramExportReviewParams{Network: network, Program: id.String(), History: urOptionBool(options, "--history")},
-		fmt.Sprintf("Review program %s for export?", id), sheet)
+	params := &sidecar.DaemonProgramExportReviewParams{Network: network, Program: id.String(), History: selection.history, Proposal: selection.proposal, Citations: selection.citations}
+	reviewed, err := callUrProgramPersonAct(ctx, cli, sidecar.DaemonMethodProgramExportReview, params, fmt.Sprintf("Review program %s for export?", id), sheet)
 	if err != nil {
 		return err
 	}
 	if !reviewed {
 		cli.printf("Nothing exported.\n")
 		return nil
+	}
+	again, err := selection.chooseFiles(cli, sheet.Binary)
+	if err != nil {
+		return err
+	}
+	if again {
+		params.Binary = selection.binary
+		sheet = &sidecar.ProgramExportReview{}
+		if err := cli.callDaemon(ctx, sidecar.DaemonMethodProgramExportReview, params, true, sheet); err != nil {
+			return err
+		}
+	}
+	if sheet.ProgramId != id || sheet.ReviewId == "" || !selection.matches(sheet.History, sheet.Goal, sheet.Binary) {
+		return fmt.Errorf("export sheet differs from the selected file")
 	}
 	tty, err := cli.openTty()
 	if err != nil {
@@ -107,6 +128,18 @@ func urProgramExportSheetText(sheet *sidecar.ProgramExportReview) string {
 	for _, agent := range sheet.Agents {
 		fmt.Fprintf(&text, "  %s  %s\n", sidecar.HarnessSanitizeLine(agent.Name), sidecar.HarnessSanitizeLine(agent.Model))
 	}
+	if sheet.Goal != "" {
+		fmt.Fprintf(&text, "Goal %s\n", sidecar.HarnessSanitizeLine(sheet.Goal))
+	}
+	if sheet.AgentxByteCount > 0 {
+		fmt.Fprintf(&text, "Archive %d bytes\n", sheet.AgentxByteCount)
+	}
+	for _, count := range sheet.Counts {
+		if count != nil {
+			fmt.Fprintf(&text, "  %s %d\n", sidecar.HarnessSanitizeLine(count.Category), count.Count)
+		}
+	}
+	urProgramBinaryLines(&text, sheet.Binary)
 	if sheet.History {
 		text.WriteString("History: included\n")
 	} else {

@@ -395,6 +395,9 @@ func recordKindRaw(kind RecordKind) bool {
 
 // What record_query asks (RECORD.md section 5.6).
 type RecordQueryArgs struct {
+	// A native tool may verify the marks on the exact session node
+	// before projecting any of its fields. A stub has no body to mark.
+	sessionRead func(kind RecordKind, body []byte) error
 	// vault (the default), team, directory, or an R log's id.
 	Log   string
 	RunId *Id
@@ -634,11 +637,45 @@ func (self *RecordProjection) Query(ctx context.Context, args *RecordQueryArgs) 
 		}
 		page.Tainted = true
 	}
+	// An explicit entry or copy can expose the fields of a captured
+	// item. Resolve any requested pieces only from this local page's
+	// snapshot, after the reader has accepted any required taint.
+	var requested []*RecordReadEntry
 	for _, pick := range picks {
 		if !pick.row.Stub {
-			pick.row.Fields = recordExportBodyFields(pick.row.Kind, pick.entry.Body)
+			if args.sessionRead != nil && (pick.row.Kind == RecordKindSessionEntry || pick.row.Kind == RecordKindSessionBlob) {
+				if err := args.sessionRead(pick.row.Kind, pick.entry.Body); err != nil {
+					return nil, err
+				}
+			}
 		}
-		page.Rows = append(page.Rows, pick.row)
+		if !pick.row.Stub && pick.row.Kind == RecordKindSessionBlob {
+			requested = append(requested, pick.entry)
+		}
+	}
+	pieces := sessionExportPieces(auth, log.LogId, requested, entries)
+	var history scrubHistory
+	if redactor := self.record.exportRedactor(nil); redactor != nil {
+		history.RedactionList = redactor.activeList()
+	}
+	for _, pick := range picks {
+		row := pick.row
+		if !row.Stub && row.Kind == RecordKindSessionBlob && !pieces[pick.entry] {
+			row.Stub, row.StubReason = true, RecordStubRaw
+		}
+		if !row.Stub && (row.Kind == RecordKindSessionEntry || row.Kind == RecordKindSessionBlob) {
+			fields, count, err := history.projectHistoryFields(row.Kind, pick.entry.Body)
+			if err != nil {
+				row.Stub, row.StubReason = true, RecordStubNoBody
+			} else if count > 0 {
+				delete(fields, "links")
+				row.Fields = fields
+			}
+		}
+		if !row.Stub && row.Fields == nil {
+			row.Fields = recordExportBodyFields(row.Kind, pick.entry.Body)
+		}
+		page.Rows = append(page.Rows, row)
 	}
 	return page, nil
 }

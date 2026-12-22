@@ -45,6 +45,11 @@ func AckNetworkDisclosureOnWriterForTest(ctx context.Context, parts *NetworkDisc
 	return parts.actor().ack(ctx, args)
 }
 
+// Use the same config writer for a confirmed stop and resume.
+func (self *NetworkDisclosureWriterForTest) SetDirectStopped(ctx context.Context, provider string, stopped bool) error {
+	return self.actor().setDirectStopped(ctx, provider, stopped)
+}
+
 // Its removal on parts, as Sidecar.RemoveNetworkDisclosure makes it.
 func RemoveNetworkDisclosureOnWriterForTest(ctx context.Context, parts *NetworkDisclosureWriterForTest, args *ComputeNetworkDisclosureRemoveArgs) (*bridge.AuthPin, error) {
 	return parts.actor().remove(ctx, args)

@@ -23,6 +23,11 @@ type CloudRevokeAttempt struct {
 // every request bound to that enrollment's authorization and the attempt's network.
 type SidecarCloudRevokeEffects interface {
 	SidecarRevokeEffects
+	deviceCloudRevokeEffects
+}
+
+// An enrolled host may provide just the provider operations beside the existing local installation.
+type deviceCloudRevokeEffects interface {
 	// Reads durable confirmation for the attempt without contacting the provider or using a credential. Confirms only
 	// when current inventory proves the provider verified the necessary removals on every relevant stack.
 	// Returns a zero value or an error when discovery or removal is incomplete.
@@ -236,6 +241,9 @@ func (self *Sidecar) deviceRevokeState() (*SidecarIdentity, SidecarAuthority, de
 	// The selected binding can still have known cloud access while its durable row is unavailable.
 	if committed := self.committedCloudRevokeEnrollment(enrollment); committed.identity != nil {
 		enrollment = committed
+		if _, native := authority.(*ConfigAuthority); native && prepareCloudRevokeHost != nil {
+			prepareCloudRevokeHost(self, enrollment)
+		}
 	}
 	_, effectsVersion, _ := self.cloudRevokeEffects(enrollment)
 	return identity, authority, deviceCloudRevokeScope{
@@ -243,16 +251,30 @@ func (self *Sidecar) deviceRevokeState() (*SidecarIdentity, SidecarAuthority, de
 	}, nil
 }
 
+// The native wizard installs the enrolled provider implementation on builds that include the wizard.
+var prepareCloudRevokeHost func(*Sidecar, deviceCloudEnrollment)
+
+// An explicit cloud handler has precedence, including when its enrollment no longer matches. Caller holds stateLock.
+func (self *sidecarRevokePlans) cloudEffectsWithLock(enrollment deviceCloudEnrollment) deviceCloudRevokeEffects {
+	if explicit, ok := self.effects.(SidecarCloudRevokeEffects); ok {
+		if enrollment.matches(self.cloudEffectEnrollment) {
+			return explicit
+		}
+		return nil
+	}
+	if enrollment.matches(self.hostEnrollment) {
+		return self.cloudHost
+	}
+	return nil
+}
+
 // The installed cloud effects when they were installed for this enrollment (nil otherwise), the effects installation
 // count, and whether this selection of the enrollment is known to have had cloud access.
-func (self *Sidecar) cloudRevokeEffects(enrollment deviceCloudEnrollment) (SidecarCloudRevokeEffects, uint64, bool) {
+func (self *Sidecar) cloudRevokeEffects(enrollment deviceCloudEnrollment) (deviceCloudRevokeEffects, uint64, bool) {
 	self.revokePlans.stateLock.Lock()
 	defer self.revokePlans.stateLock.Unlock()
-	var effects SidecarCloudRevokeEffects
-	if enrollment.matches(self.revokePlans.cloudEffectEnrollment) {
-		effects, _ = self.revokePlans.effects.(SidecarCloudRevokeEffects)
-	}
-	known := enrollment.sameSelection(self.revokePlans.cloudKnownEnrollment)
+	effects := self.revokePlans.cloudEffectsWithLock(enrollment)
+	known := enrollment.sameSelection(self.revokePlans.cloudKnownEnrollment) || enrollment.sameSelection(self.revokePlans.hostEnrollment)
 	return effects, self.revokePlans.effectsVersion, known
 }
 
@@ -338,10 +360,18 @@ func (self *Sidecar) cloudRevokeVerified(cloud deviceCloudRevoke, landing *bridg
 	return self.cloudRevokeCurrent(cloud.scope, opened, binding, config, state, managed, invalidated)
 }
 
-// Final admission uses the same order as enrollment and excludes instance or keychain writers. The earlier
-// signed binding stays valid only while the live keychain holds those exact bytes. Authority is checked last,
-// with the enrollment, authority installation and effect installation pinned. Effects run after the locks release.
+// A reader of the selected device must not consume the watch's one chance to run. Wait for that
+// reader before taking any writer lock. Try the enrollment, instance and keychain locks without
+// waiting, then check the exact binding and all current authority and effect facts. The locks
+// are released before contacting the provider.
 func (self *Sidecar) cloudRevokeCurrent(scope deviceCloudRevokeScope, opened *keychain, binding [sha256.Size]byte, config *ConfigAuthority, state *ConfigState, managed any, invalidated <-chan struct{}) bool {
+	enrollment := scope.enrollment
+	networkId := enrollment.identity.NetworkId
+	if !self.stateLock.TryLock() {
+		testHookBarrier("identity.revoke.cloud.state.wait", networkId.String())
+		self.stateLock.Lock()
+	}
+	defer self.stateLock.Unlock()
 	if !self.enrollLock.TryLock() {
 		return false
 	}
@@ -351,8 +381,6 @@ func (self *Sidecar) cloudRevokeCurrent(scope deviceCloudRevokeScope, opened *ke
 		return false
 	}
 	defer instance.operationLock.Unlock()
-	enrollment := scope.enrollment
-	networkId := enrollment.identity.NetworkId
 	row, keychain := instance.cloudRevokeNetwork(networkId)
 	if instance.ctx.Err() != nil || instance.stateError() != nil || row != enrollment.record ||
 		keychain != opened || !opened.persistLock.TryLock() {
@@ -364,10 +392,9 @@ func (self *Sidecar) cloudRevokeCurrent(scope deviceCloudRevokeScope, opened *ke
 	}
 	defer opened.stateLock.Unlock()
 	record, found := opened.records[cloudRevokeIdentityRecord]
-	if opened.closed || !found || sha256.Sum256(record) != binding || !self.stateLock.TryLock() {
+	if opened.closed || !found || sha256.Sum256(record) != binding {
 		return false
 	}
-	defer self.stateLock.Unlock()
 	now := self.cloudRevokeEnrollmentWithLock()
 	if !enrollment.sameSelection(now) || !self.authorities.stateLock.TryLock() {
 		return false
@@ -377,7 +404,7 @@ func (self *Sidecar) cloudRevokeCurrent(scope deviceCloudRevokeScope, opened *ke
 		return false
 	}
 	defer self.revokePlans.stateLock.Unlock()
-	if self.revokePlans.effectsVersion != scope.effectsVersion || !enrollment.matches(self.revokePlans.cloudEffectEnrollment) {
+	if self.revokePlans.effectsVersion != scope.effectsVersion || self.revokePlans.cloudEffectsWithLock(enrollment) == nil {
 		return false
 	}
 	if config != nil {
@@ -433,7 +460,7 @@ func cloudRevokeClientLive(client *ConfigClient, state *ConfigState, networkId I
 
 // Whether the host durably confirms this exact attempt, with the authorization verified both before and after the
 // read. A provider is never contacted here.
-func (self *Sidecar) cloudRevocationConfirmed(ctx context.Context, effects SidecarCloudRevokeEffects, cloud deviceCloudRevoke, landing *bridge.AuthPin) bool {
+func (self *Sidecar) cloudRevocationConfirmed(ctx context.Context, effects deviceCloudRevokeEffects, cloud deviceCloudRevoke, landing *bridge.AuthPin) bool {
 	if effects == nil || ctx.Err() != nil || !self.cloudRevokeVerified(cloud, landing) {
 		return false
 	}
@@ -450,11 +477,19 @@ func (self *Sidecar) previewCloudRevoke(ctx context.Context, derivation *deviceR
 		scope: derivation.cloudScope, targetId: plan.SidecarId, memberId: derivation.targetMemberId, revokedAt: derivation.revokedAt,
 	}
 	effects, version, known := self.cloudRevokeEffects(cloud.scope.enrollment)
+	if host, ok := effects.(interface{ cloudInventoryEmpty(context.Context) bool }); ok && version == cloud.scope.effectsVersion && host.cloudInventoryEmpty(ctx) {
+		known = false
+	}
 	if known && (version != cloud.scope.effectsVersion || !self.cloudRevocationConfirmed(ctx, effects, cloud, nil)) {
 		plan.Items = append(plan.Items, DeviceRevokeItem{
 			Effect: DeviceRevokeEffectStands, Kind: DeviceRevokeKindCloudAccess,
 			Id: plan.SidecarId.Bytes(), Name: "Cloud access open", Position: derivation.revokedAt,
 		})
+		if host, ok := effects.(interface {
+			cloudSignInNeeded(context.Context, deviceCloudRevoke) bool
+		}); ok && version == cloud.scope.effectsVersion && cloud.revokedAt != 0 && host.cloudSignInNeeded(ctx, cloud) {
+			plan.Items = append(plan.Items, DeviceRevokeItem{Effect: DeviceRevokeEffectStands, Kind: DeviceRevokeKindCloudSignIn, Id: plan.SidecarId.Bytes(), Name: "CLOUD_SIGN_IN · Sign in on this device and retry", Position: derivation.revokedAt})
+		}
 	}
 	return &plan
 }
@@ -474,6 +509,9 @@ func (self *Sidecar) retryCloudRevoke(ctx context.Context, cloud deviceCloudRevo
 	}
 	self.runCloudRevoke(ctx, cloud, nil)
 }
+
+// Carries the selected authority, installation and presence limits through a multi-step provider cleanup.
+type cloudRevokeScopeKey struct{}
 
 // Runs cloud cleanup after the exact landing is verified, or on a confirmed retry of its standing entry.
 func (self *Sidecar) runCloudRevoke(ctx context.Context, cloud deviceCloudRevoke, landing *bridge.AuthPin) {
@@ -519,6 +557,7 @@ func (self *Sidecar) runCloudRevoke(ctx context.Context, cloud deviceCloudRevoke
 		return
 	}
 	defer testHookBarrier("identity.revoke.cloud.after", cloud.targetId.String())
+	ctx = context.WithValue(ctx, cloudRevokeScopeKey{}, cloud)
 	if err := effects.RevokeCloudAccess(ctx, attempt); err != nil {
 		// Provider errors may contain authentication material.
 		self.log.Warningf("[identity]cloud access removal for the revocation at %d was incomplete", attempt.RevokedAt)

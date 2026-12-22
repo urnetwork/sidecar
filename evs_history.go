@@ -60,6 +60,11 @@ import (
 
 // A path's versions, newest first.
 func (self *EvsRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
+	if args != nil {
+		if err := self.checkThreadArchive(ctx, args.Path); err != nil {
+			return nil, err
+		}
+	}
 	if err := self.checkListenersGenericView(); err != nil {
 		return nil, err
 	}

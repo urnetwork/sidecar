@@ -177,6 +177,8 @@ type urBridgeBuildArgs struct {
 	Log      sidecar.Logger
 	// The daemon's forwards for a network, which its listeners list (cmd_listeners_wire.go). Nil lists none.
 	Forwards func(networkId sidecar.Id) []*sidecar.DaemonBridgeForwardStatus
+	// The shared bridge backends for device attachment, never a separate listener.
+	DaemonBridges func() *sidecar.DaemonBridges
 }
 
 // A builder of a network's bridge over the daemon's config follower for it (urBridgeDaemonArgs.Build): the follower's
@@ -232,10 +234,20 @@ func newUrBridgeBuild(args *urBridgeBuildArgs) urBridgeBuildFunction {
 		if err != nil {
 			return nil, err
 		}
+		removeSsh, err := args.installDeviceSsh(ctx, running, network, wire.bridge)
+		if err != nil {
+			// A missing roster disables the device client. Preserve the
+			// network's other services and any existing host binding.
+			if args.Log != nil {
+				args.Log.Info("[bridge] device attach client unavailable")
+			}
+			removeSsh = func() {}
+		}
 		// the network's listeners beside its bridge, unbound with it (cmd_listeners_wire.go)
 		unbindListeners := startUrListeners(args.listenersArgs(wire, network, running))
 		closeNetwork := network.close
 		network.close = func() {
+			removeSsh()
 			unbindListeners()
 			if closeNetwork != nil {
 				closeNetwork()

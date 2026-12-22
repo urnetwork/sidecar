@@ -60,23 +60,29 @@ const (
 	computeTeeReservationReleased = "released"
 )
 
-// The actual guarded request owns its stream. A separately supplied subject cannot redirect an
-// admitted operation's ciphertext to another device.
-func (self computeTeeRequest) owns(stream *ComputeStream) bool {
-	if stream == nil || stream.request == nil || stream.request.stream != stream ||
-		stream.request.writer == nil || stream.request.Ctx == nil || stream.request.Ctx.Err() != nil {
+// A hold belongs to the guarded network and device before the HTTP response is committed.
+func (self computeTeeRequest) ownsRequest(request *ComputeRequest) bool {
+	if request == nil || request.writer == nil || request.Ctx == nil || request.Ctx.Err() != nil {
 		return false
 	}
-	caller := stream.request.Caller
+	caller := request.Caller
+	return caller != nil && caller.NetworkId == self.networkId && caller.SidecarId == self.sidecarId
+}
+
+// A stream must still carry the exact guarded request whose two holds were confirmed.
+func (self computeTeeRequest) owns(stream *ComputeStream) bool {
+	if stream == nil || !self.ownsRequest(stream.request) || stream.request.stream != stream {
+		return false
+	}
 	writer, ok := stream.request.writer.ResponseWriter.(*computeInferWriter)
-	return ok && writer != nil && writer.request == stream.request && caller != nil &&
-		caller.NetworkId == self.networkId && caller.SidecarId == self.sidecarId
+	return ok && writer != nil && writer.request == stream.request
 }
 
 // The caller's authenticated selection must match the existing nine-field header. Informational
-// token maxima can never reduce a hold. Only the streaming codec has a bounded relay here.
+// token maxima can never reduce a hold. A streamed call has the bounded frame relay and a buffered one
+// (stream false) the whole-answer carriage of QD-1832.
 func (self computeTeeRequest) matches(header *protocol.ComputeInferHeader) bool {
-	return header != nil && header.Stream && header.Model == self.model && header.CatalogVersion == self.catalogVersion &&
+	return header != nil && header.Model == self.model && header.CatalogVersion == self.catalogVersion &&
 		bytes.Equal(header.RequestId, self.requestId[:]) &&
 		((self.agentId == (sidecar.Id{}) && len(header.AgentId) == 0) ||
 			(self.agentId != (sidecar.Id{}) && bytes.Equal(header.AgentId, self.agentId[:])))
@@ -207,44 +213,71 @@ func (self *computeTeeAnswer) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// The sole dispatch point. The account gate and customer hold must both succeed. No alternative
-// provider is ever consulted. After handoff even a transport error can mean the call ran.
-func (self *computeTeeBroker) invoke(ctx context.Context, request computeTeeRequest, header *protocol.ComputeInferHeader,
-	envelope []byte, stream *ComputeStream) (*computeTeeCharge, error) {
+// Opening the downstream stream transfers responsibility for both holds from the route to the dispatcher.
+type computeTeeInvocation struct {
+	request *ComputeRequest
+	op      computeTeeOperation
+	call    ComputeInvoke
+}
+
+// Reserve before the first header flush so the caller can distinguish an unfunded account from
+// a successful empty stream. A replay or an ambiguous claim carries no new capacity information.
+func (self *computeTeeBroker) admitInvocation(ctx context.Context, request computeTeeRequest, header *protocol.ComputeInferHeader,
+	envelope []byte, guarded *ComputeRequest) (*computeTeeInvocation, *ComputeRefusal, error) {
 	if !self.ready() || !request.matches(header) || len(envelope) == 0 || len(envelope) > self.settings.EnvelopeMaxByteCount ||
 		!computePrepareTokenValid(header.InstanceId, self.settings.Instances.InstanceIdMaxByteCount) ||
 		!computePrepareTokenValid(header.E2ENonce, self.settings.Instances.NonceMaxByteCount) ||
-		!request.owns(stream) {
-		return nil, errComputeTeeRefused
+		!request.ownsRequest(guarded) || guarded.answered {
+		return nil, nil, errComputeTeeRefused
 	}
-	ctx, cancel := context.WithTimeout(ctx, self.settings.InvokeTimeout)
-	defer cancel()
 	call := ComputeInvoke{InstanceId: header.InstanceId, E2eNonce: header.E2ENonce,
-		Envelope: slices.Clone(envelope), Stream: true}
+		Envelope: slices.Clone(envelope), Stream: header.Stream}
 	terms, ok := self.authorized(ctx, request)
-	if !ok || !request.owns(stream) {
-		return nil, errComputeTeeRefused
+	if !ok || !request.ownsRequest(guarded) {
+		return nil, nil, errComputeTeeRefused
+	}
+	if refusal := guarded.Engine().paymentPause(ctx); refusal != nil {
+		return nil, refusal, errComputeTeeRefused
 	}
 	call.ModelId = terms.route.modelId
 	pick := computeTeePick{terms: terms, instance: call.InstanceId, nonceHash: sha256.Sum256([]byte(call.E2eNonce))}
 	op, err := self.consume(ctx, pick)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if ctx.Err() != nil || !pick.valid(op.grant, self.now()) || !request.owns(stream) {
-		return nil, self.beforeSend(ctx, op, false)
+	if ctx.Err() != nil || !pick.valid(op.grant, self.now()) || !request.ownsRequest(guarded) {
+		return nil, nil, self.beforeSend(ctx, op, false)
 	}
 	if refused := self.account.admit(ctx, op.opKey, terms.reserveUnits); refused != nil {
 		if refused.Code != ComputeRefusalCapacity {
-			return nil, errComputeTeePending
+			return nil, nil, errComputeTeePending
 		}
-		return nil, self.beforeSend(ctx, op, false)
+		if err := self.beforeSend(ctx, op, false); err != errComputeTeeRefused {
+			return nil, nil, err
+		}
+		return nil, self.capacity(), errComputeTeeRefused
+	}
+	if refusal := guarded.Engine().paymentPause(ctx); refusal != nil {
+		return nil, refusal, self.beforeSend(ctx, op, true)
+	}
+	return &computeTeeInvocation{request: guarded, op: op, call: call}, nil, nil
+}
+
+// The sole dispatch point. No alternative provider is consulted. After handoff even a transport
+// error can mean the call ran. Recheck identity, deadlines and the stop after any blocking admission.
+func (self *computeTeeBroker) invoke(ctx context.Context, admitted *computeTeeInvocation, stream *ComputeStream) (*computeTeeCharge, error) {
+	op, call := admitted.op, admitted.call
+	pick := op.grant.pick
+	terms := pick.terms
+	request := terms.request
+	if !request.owns(stream) || stream.request != admitted.request || !pick.valid(op.grant, self.now()) || ctx.Err() != nil {
+		return nil, self.beforeSend(ctx, op, true)
 	}
 	if self.operations.beginDispatch(ctx, op) != nil {
 		return nil, errComputeTeePending
 	}
 	deadline := self.sendUntil(ctx, terms, op.grant.expires)
-	if deadline.IsZero() || !pick.valid(op.grant, self.now()) || !request.owns(stream) {
+	if deadline.IsZero() || admitted.request.Engine().paymentPause(ctx) != nil || !pick.valid(op.grant, self.now()) || !request.owns(stream) {
 		return nil, self.beforeSend(ctx, op, true)
 	}
 	select {
@@ -258,6 +291,11 @@ func (self *computeTeeBroker) invoke(ctx context.Context, request computeTeeRequ
 	}
 	dispatch := op.dispatch()
 	reply, submitted, err := self.adapter.invoke(ctx, dispatch, deadline, call)
+	// An explicit refusal before submission leaves both holds with the broker. A transport
+	// error or an inconsistent dispatch receipt always requires reconciliation.
+	if err == errComputeTeeRefused && submitted == (computeTeeDispatch{}) && reply == nil {
+		return nil, self.beforeSend(ctx, op, true)
+	}
 	if err != nil || submitted != dispatch || !request.owns(stream) || reply == nil || reply.Body == nil ||
 		!computePrepareTokenValid(reply.RequestId, self.settings.IdMaxByteCount) {
 		if reply != nil && reply.Body != nil {
@@ -266,7 +304,11 @@ func (self *computeTeeBroker) invoke(ctx context.Context, request computeTeeRequ
 		return nil, errComputeTeePending
 	}
 	answer := &computeTeeAnswer{ReadCloser: reply.Body, remaining: self.settings.AnswerMaxByteCount}
-	if relayComputeInferBody(ctx, stream, answer, computeInferChutesSseLf, self.settings.FrameMaxByteCount) != nil || !answer.read {
+	if call.Stream {
+		if relayComputeInferBody(ctx, stream, answer, computeInferChutesSseLf, self.settings.FrameMaxByteCount) != nil || !answer.read {
+			return nil, errComputeTeePending
+		}
+	} else if relayComputeInferBuffered(ctx, stream, answer) != nil || !answer.read {
 		return nil, errComputeTeePending
 	}
 	return self.settle(ctx, op, reply.RequestId)
@@ -276,7 +318,7 @@ func (self *computeTeeBroker) invoke(ctx context.Context, request computeTeeRequ
 // additional cross-check, never the recovery authority. Reconciliation may have no reply id.
 // The ledger compares the entire operation to its committed admission before recording a decision.
 func (self *computeTeeBroker) settle(ctx context.Context, op computeTeeOperation, replyId string) (*computeTeeCharge, error) {
-	if !self.ready() || ctx.Err() != nil || op.opKey == (sidecar.Id{}) {
+	if !self.canSettle() || ctx.Err() != nil || op.opKey == (sidecar.Id{}) {
 		return nil, errComputeTeePending
 	}
 	if !computePrepareTokenValid(op.lookupId, self.settings.IdMaxByteCount) {
@@ -308,6 +350,7 @@ func (self *computeTeeBroker) settle(ctx context.Context, op computeTeeOperation
 		!computePrepareTokenValid(usage.RequestId, self.settings.IdMaxByteCount) ||
 		(replyId != "" && usage.RequestId != replyId) || usage.InputTokens > uint64(terms.contextWindow) ||
 		usage.OutputTokens > uint64(terms.maxOutput) || usage.CachedInputTokens > usage.InputTokens ||
+		usage.CacheWriteTokens > usage.InputTokens-usage.CachedInputTokens || usage.CacheWriteLongTokens > usage.CacheWriteTokens ||
 		usage.ReasoningTokens > usage.OutputTokens {
 		return nil, errComputeTeePending
 	}

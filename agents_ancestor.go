@@ -18,6 +18,8 @@ import (
 type AgentsAncestorRun struct {
 	// A run of the network is among the ancestors.
 	Bound bool
+	// All verified ancestor runs. Each must be eligible on an attached task.
+	Runs []Id
 	// One of them is tainted: the first such, by run id, and its reasons.
 	Tainted      bool
 	RunId        Id
@@ -51,6 +53,7 @@ func (self *Sidecar) AgentsAncestorRun(ctx context.Context, pid int) (*AgentsAnc
 			continue
 		}
 		bound.Bound = true
+		bound.Runs = append(bound.Runs, file.RunId)
 		if (file.Tainted || runs.TaintRecorded(file.RunId)) && !bound.Tainted {
 			bound.Tainted, bound.RunId, bound.TaintReasons = true, file.RunId, slices.Clone(file.TaintReasons)
 		}

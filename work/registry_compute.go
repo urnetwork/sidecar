@@ -11,6 +11,7 @@
 //	compute_enclave_meter     ENC    MG-C3  every 10 minutes
 //	compute_provider_prices   INFER  MG-C2  hourly
 //	compute_model_mirror      CSRV          when a manifest adds a file, once-keyed by its SHA-256 (CO-49)
+//	compute_direct_topup      GAMMA  MG-C2  hourly once installed (QD-1797)
 //	compute_provider_balance  GAMMA  MG-C2  hourly once installed (CA-152)
 //	compute_reconcile         GAMMA  MG-C2  daily at 04:00 UTC, web search's part with §10.7's
 //	compute_search_tickets    SRCH   MG-C1  every minute
@@ -19,6 +20,8 @@
 //	compute_search_outcomes   SRCH   MG-C2  hourly
 //	compute_suspend           BAL    MG-C1  every minute
 //	compute_promo_lapse       BAL    MG-C1  hourly
+//	compute_storage           BAL    MG-C1  hourly once installed (DESIGN-SECOND-PASS.md §48.11, tier-storage-charge)
+//	compute_credit_expiry     BAL    MG-C1  daily (DESIGN-SECOND-PASS.md §48.7; tier-credit-expiry)
 //
 // Three old chains may have pending, argument-free requests when CA-152 takes effect. The table keeps
 // their names bound as queued-only retirements. The old watch was a process loop with no queued runs.
@@ -31,7 +34,7 @@
 //
 // The jobs whose logic landed before this registry are registered here: BAL's compute_settle (one run a shard, its
 // args the shard's number), compute_op_recover, compute_rollup_day (its args the cursor a run stopped at, so a
-// continuation resumes there) and compute_promo_lapse, and CSRV-M11-02's compute_model_mirror (its args the manifest's
+// continuation resumes there), compute_promo_lapse and compute_credit_expiry, and CSRV-M11-02's compute_model_mirror (its args the manifest's
 // file, its copy ComputeModelMirror.Copy over the store taskworker installs).
 
 package work
@@ -61,6 +64,8 @@ const (
 	ComputeJobProviderPrices  = "compute_provider_prices"
 	ComputeJobModelMirror     = "compute_model_mirror"
 	ComputeJobProviderBalance = "compute_provider_balance"
+	ComputeJobDirectTopUp     = "compute_direct_topup"
+	ComputeJobChainStopWatch  = "compute_chain_stop_watch"
 	// Retired by CA-152. Reserve the old task names so no later job inherits a queued request.
 	ComputeJobCanary          = "compute_canary"
 	ComputeJobGammaMint       = "compute_gamma_mint"
@@ -73,6 +78,8 @@ const (
 	ComputeJobSearchOutcomes  = "compute_search_outcomes"
 	ComputeJobSuspend         = "compute_suspend"
 	ComputeJobPromoLapse      = "compute_promo_lapse"
+	ComputeJobStorage         = "compute_storage"
+	ComputeJobCreditExpiry    = "compute_credit_expiry"
 	computeJobTaskNamePrefix  = "compute."
 	computeJobNamePrefix      = "compute_"
 	computeJobOwnerBal        = "BAL"
@@ -127,8 +134,9 @@ type ComputeJob struct {
 // The compute jobs' settings (QD-702). BAL's jobs' figures are the ledger's own (model.ComputeLedgerSettings), so each
 // default stays in one place.
 type ComputeJobSettings struct {
-	// compute_settle's interval, shards and batch, compute_op_recover's, compute_auto_renew's, compute_suspend's and
-	// compute_promo_lapse's intervals, and compute_rollup_day's time of day.
+	// compute_settle's interval, shards and batch, compute_op_recover's, compute_auto_renew's, compute_suspend's,
+	// compute_promo_lapse's, compute_storage's and compute_credit_expiry's intervals, and compute_rollup_day's time of
+	// day.
 	Ledger *model.ComputeLedgerSettings
 	// compute_model_mirror's copy, whose CopyTimeout bounds a run.
 	ModelMirror *model.ComputeModelMirrorSettings
@@ -138,6 +146,9 @@ type ComputeJobSettings struct {
 	// intervals take the default, including settings written before the balance job was added.
 	ProviderPricesInterval  time.Duration
 	ProviderBalanceInterval time.Duration
+	DirectTopUpInterval     time.Duration
+	// One finalized wallet check an hour (QD-1774).
+	ChainStopWatchInterval time.Duration
 	// Retained for callers that still set the retired jobs' intervals. They schedule nothing.
 	CanaryInterval         time.Duration
 	GammaMintInterval      time.Duration
@@ -165,6 +176,8 @@ func DefaultComputeJobSettings() *ComputeJobSettings {
 		EnclaveMeterInterval:    10 * time.Minute,
 		ProviderPricesInterval:  1 * time.Hour,
 		ProviderBalanceInterval: time.Hour,
+		DirectTopUpInterval:     time.Hour,
+		ChainStopWatchInterval:  time.Hour,
 		CanaryInterval:          1 * time.Hour,
 		GammaMintInterval:       5 * time.Minute,
 		GammaSpendInterval:      5 * time.Minute,
@@ -203,9 +216,30 @@ func ComputeJobDesign(settings *ComputeJobSettings) []*ComputeJob {
 	daily := func(name string, owner string, group string, timeOfDay time.Duration) *ComputeJob {
 		return &ComputeJob{Name: name, Owner: owner, Group: group, Cadence: ComputeJobCadenceDaily, TimeOfDay: timeOfDay}
 	}
+	topUpInterval := settings.DirectTopUpInterval
+	if topUpInterval <= 0 {
+		topUpInterval = DefaultComputeJobSettings().DirectTopUpInterval
+	}
+	topUp := every(ComputeJobDirectTopUp, computeJobOwnerGamma, ComputeJobGroupProviders, topUpInterval)
+	if deps := computeJobDeps.Load(); deps == nil || deps.DirectTopUpRun == nil {
+		topUp.Cadence = ComputeJobCadenceQueued
+	}
+	watchInterval := settings.ChainStopWatchInterval
+	if watchInterval <= 0 {
+		watchInterval = DefaultComputeJobSettings().ChainStopWatchInterval
+	}
+	watch := every(ComputeJobChainStopWatch, computeJobOwnerGamma, ComputeJobGroupProviders, watchInterval)
+	if deps := computeJobDeps.Load(); deps == nil || deps.ChainStopWatchRun == nil {
+		watch.Cadence = ComputeJobCadenceQueued
+	}
 	balance := every(ComputeJobProviderBalance, computeJobOwnerGamma, ComputeJobGroupProviders, balanceInterval)
 	if deps := computeJobDeps.Load(); deps == nil || deps.ProviderBalanceRun == nil {
 		balance.Cadence = ComputeJobCadenceQueued
+	}
+	// the hosted store's hourly charge runs where the host gave its sample, and is bound everywhere else
+	storage := every(ComputeJobStorage, computeJobOwnerBal, ComputeJobGroupLedger, ledger.StorageChargeInterval)
+	if deps := computeJobDeps.Load(); deps == nil || deps.StorageSampler == nil {
+		storage.Cadence = ComputeJobCadenceQueued
 	}
 	return []*ComputeJob{
 		{Name: ComputeJobSettle, Owner: computeJobOwnerBal, Group: ComputeJobGroupLedger, Cadence: ComputeJobCadenceShardLoop, Interval: ledger.SettleInterval, ShardCount: ledger.SettleShardCount},
@@ -216,6 +250,8 @@ func ComputeJobDesign(settings *ComputeJobSettings) []*ComputeJob {
 		every(ComputeJobProviderPrices, computeJobOwnerInfer, ComputeJobGroupProviders, settings.ProviderPricesInterval),
 		{Name: ComputeJobModelMirror, Owner: computeJobOwnerCsrv, Cadence: ComputeJobCadenceQueued, MaxTime: mirror.CopyTimeout},
 		balance,
+		topUp,
+		watch,
 		daily(ComputeJobReconcile, computeJobOwnerGamma, ComputeJobGroupProviders, settings.ReconcileTimeOfDay),
 		every(ComputeJobSearchTickets, computeJobOwnerSrch, ComputeJobGroupLedger, settings.SearchTicketsInterval),
 		every(ComputeJobSearchPurge, computeJobOwnerSrch, ComputeJobGroupLedger, settings.SearchPurgeInterval),
@@ -223,6 +259,8 @@ func ComputeJobDesign(settings *ComputeJobSettings) []*ComputeJob {
 		every(ComputeJobSearchOutcomes, computeJobOwnerSrch, ComputeJobGroupProviders, settings.SearchOutcomesInterval),
 		every(ComputeJobSuspend, computeJobOwnerBal, ComputeJobGroupLedger, ledger.SuspendInterval),
 		every(ComputeJobPromoLapse, computeJobOwnerBal, ComputeJobGroupLedger, ledger.PromoLapseInterval),
+		storage,
+		every(ComputeJobCreditExpiry, computeJobOwnerBal, ComputeJobGroupLedger, ledger.CreditExpiryInterval),
 		// A retirement touches no table, so every binary can acknowledge an old request.
 		{Name: ComputeJobCanary, Owner: computeJobOwnerProv, Cadence: ComputeJobCadenceQueued},
 		{Name: ComputeJobGammaMint, Owner: computeJobOwnerGamma, Cadence: ComputeJobCadenceQueued},
@@ -233,7 +271,6 @@ func ComputeJobDesign(settings *ComputeJobSettings) []*ComputeJob {
 // The design jobs whose areas have not registered their logic. An area removes its job in the change that registers
 // it.
 var computeJobUnbuilt = []string{
-	ComputeJobEnclaveMeter,
 	ComputeJobReconcile,
 }
 
@@ -287,6 +324,8 @@ var ErrComputeJobDepsNotInstalled = errors.New("work: this process installed not
 
 // What a process gives the compute jobs that sidecar/work cannot reach itself.
 type ComputeJobDeps struct {
+	// The deployment's authenticated TEE reconciliation, absent until K-112.
+	TeeRecoverRun func(context.Context) error
 	// The settings the runs read; nil for the defaults.
 	Settings *ComputeJobSettings
 	// The api's model mirror's objects, server's ComputeModelBlobStore over its blob store; nil where the process holds
@@ -296,6 +335,14 @@ type ComputeJobDeps struct {
 	ModelMirrorFetcher model.ComputeModelFetcher
 	// The hourly provider balance check and delivery. The host owns the providers and monitoring sink.
 	ProviderBalanceRun func(ctx context.Context) error
+	// The wallet count check, without a payment method.
+	ChainStopWatchRun func(ctx context.Context) error
+	// The directly paid provider's balance and operator page. No transfer capability.
+	DirectTopUpRun func(ctx context.Context) error
+	// The hosted store's hourly sample compute_storage charges from (§48.11): server's quota model over
+	// network_quota_state. nil where the process holds none: compute_storage is then bound and queued-only, and a run
+	// fails and waits.
+	StorageSampler controller.ComputeStorageSampler
 	// Where a job logs what it found, never content; nil logs nothing.
 	Log sidecar.Logger
 }
@@ -360,6 +407,9 @@ func init() {
 	}})
 	RegisterJob(&Job{Name: ComputeJobPromoLapse, Run: func(ctx context.Context, args []byte) ([]byte, error) {
 		return nil, ComputePromoLapseTask(ctx, computeJobSettings().Ledger)
+	}})
+	RegisterJob(&Job{Name: ComputeJobCreditExpiry, Run: func(ctx context.Context, args []byte) ([]byte, error) {
+		return nil, ComputeCreditExpiryTask(ctx, computeJobSettings().Ledger)
 	}})
 	RegisterJob(&Job{Name: ComputeJobModelMirror, Run: func(ctx context.Context, args []byte) ([]byte, error) {
 		return nil, computeModelMirrorRun(ctx, args)

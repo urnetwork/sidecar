@@ -138,6 +138,7 @@ type SearchToolArgs struct {
 	Verify    string             `json:"verify,omitempty"`
 	Untrusted string             `json:"untrusted,omitempty"`
 	Fuzzy     bool               `json:"fuzzy,omitempty"`
+	Regex     bool               `json:"regex,omitempty"`
 	Limit     int                `json:"limit,omitempty"`
 	WaitMs    *int               `json:"wait_ms,omitempty"`
 	Cursor    string             `json:"cursor,omitempty"`
@@ -283,6 +284,8 @@ type SearchToolResult struct {
 	Coverage []*SearchToolCoverage `json:"coverage"`
 	Counts   SearchToolCounts      `json:"counts"`
 	Status   SearchToolStatus      `json:"status"`
+	// A local MCP search alone binds its delivered identifiers to the original session (QD-2160).
+	delivery *searchMcpDelivery
 }
 
 // search_agents' result.
@@ -347,6 +350,8 @@ type SearchTools struct {
 	// network and before the directory exists.
 	agentsFold func(hits []SearchHit) []SearchHit
 	allowRepo  func(Id) bool
+	// Classifies only entries already held by the mail client, without opening one.
+	retainedMail func(repoId Id, month MailYearMonth, messageId Id) *MailSignIn
 }
 
 // Tools over engine, on networkId, judged for reader (nil judges every hit untrusted); nil settings take
@@ -395,6 +400,7 @@ func (self *Sidecar) SearchTools() (*SearchTools, error) {
 	if err != nil {
 		return nil, err
 	}
+	tools.retainedMail = self.retainedMailSignIn
 	if cache, err := self.SearchCache(); err == nil {
 		tools.addCursor = cache.AddCursor
 	}
@@ -431,6 +437,9 @@ func (self *Sidecar) searchTrustReader() *SearchTrustReader {
 
 // What one tool call runs with.
 type SearchToolEnv struct {
+	// A measured host rechecks the exact version before a snippet,
+	// path, cursor or hit identifier can reach the caller.
+	Visible func(context.Context, *SearchHitRef) bool
 	// The calling session, whose limits, cursors and hit ids the call takes.
 	Session Id
 	// Taints the call's run, fsynced, before untrusted text joins the result (D-MCP-16); nil refuses include.
@@ -445,6 +454,8 @@ type SearchToolEnv struct {
 	// Whether a hit may be named at all, by its repo and whole path: MCP's guard on a search target (QD-673). A hit it
 	// refuses is left out before anything of it is shown; nil admits every hit.
 	Admit func(repoId Id, path string) bool
+	// Also exclude mail by document kind when a served row lacks a recognizable mail path.
+	ExcludeMail bool
 	// The person's sign_in_mail switch (§16.4's models key), read at most once a call, at the first hit that shows
 	// sign-in mail (the file header's sign-in row): allow shows such a hit whole; nil, or any other answer, withholds.
 	SignInMail func(ctx context.Context) HarnessSignInMail
@@ -486,7 +497,7 @@ func searchToolRepoIds(repos []string) ([]Id, error) {
 // args as the engine's request: its partitions, repos, times and §16.10's filters, the member's expanded to its
 // sidecars by the reader's state.
 func searchToolRequest(args *SearchToolArgs, reader *SearchTrustReader, pageSize int) (*SearchRequest, error) {
-	request := &SearchRequest{Text: args.Query, Ref: args.Ref, Fuzzy: args.Fuzzy, Scope: SearchCached, PageSize: pageSize}
+	request := &SearchRequest{Text: args.Query, Ref: args.Ref, Fuzzy: args.Fuzzy, Regex: args.Regex, Scope: SearchCached, PageSize: pageSize}
 	switch {
 	case args.Latest && args.More:
 		return nil, ErrSearchToolArguments
@@ -765,10 +776,14 @@ func (self *SearchTools) withholdSignIn(hits []SearchHit, allowed func() bool) {
 		if hit.Withheld {
 			continue
 		}
-		if _, _, message := ParseMailMessagePath(hit.Path); hit.DocKind != int(IndexDocMail) && !message {
+		month, messageId, message := ParseMailMessagePath(hit.Path)
+		if hit.DocKind != int(IndexDocMail) && !message {
 			continue
 		}
 		signIn := mailSignInClassifyHit(hit)
+		if message && self.retainedMail != nil {
+			signIn.merge(self.retainedMail(hit.Repo, month, messageId))
+		}
 		if signIn.Class == MailSignInNone || allowed() {
 			continue
 		}
@@ -875,8 +890,16 @@ func (self *SearchTools) Search(ctx context.Context, env *SearchToolEnv, args *S
 		abandon()
 		return nil, err
 	}
+	if env.ExcludeMail {
+		hits = slices.DeleteFunc(hits, searchHitIsMail)
+	}
 	if env.Admit != nil {
 		hits = slices.DeleteFunc(hits, func(hit SearchHit) bool { return !env.Admit(hit.Repo, hit.Path) })
+	}
+	if env.Visible != nil {
+		hits = slices.DeleteFunc(hits, func(hit SearchHit) bool {
+			return !env.Visible(ctx, &SearchHitRef{RepoId: hit.Repo, RefId: hit.Ref, RefName: hit.refName, Path: hit.Path, Version: hit.Version, DocKey: hit.DocKey, DocKind: hit.DocKind})
+		})
 	}
 	switch args.Sort {
 	case "path":
@@ -917,6 +940,7 @@ func (self *SearchTools) Search(ctx context.Context, env *SearchToolEnv, args *S
 	if stream.scopeEnded() {
 		return nil, ErrSearchCursorExpired
 	}
+	result.delivery = self.mcpDelivery(env, stream, result, withheld.hits)
 	return result, nil
 }
 
@@ -961,7 +985,7 @@ func (self *SearchTools) Agents(ctx context.Context, env *SearchToolEnv, args *S
 	}
 	reader := self.reader()
 	request := &SearchAgentsRequest{
-		Task: args.Task, GroupCount: groupCount, Include: include, Taint: env.Taint, Reader: reader, Secret: env.Secret, Admit: env.Admit,
+		Task: args.Task, GroupCount: groupCount, Include: include, Taint: env.Taint, Reader: reader, Secret: env.Secret, Admit: env.Admit, ExcludeMail: env.ExcludeMail,
 		Wait: wait, Fold: self.agentsFold, allowRepo: self.allowRepo,
 	}
 	if request.Since, err = searchToolParseTime(args.Since); err != nil {

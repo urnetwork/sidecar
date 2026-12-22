@@ -135,16 +135,8 @@ type testRecordEnumerationAddition struct {
 	source string
 }
 
-// The values the compute extension adds to section 6.2's rows, which RECORD.md section 21 leaves to the fold while
-// record.proto takes them with their code (QD-1366, compute-plan-record-registry-fold), and kind 30, mail_unsubscribe,
-// which QD-1861 keeps until design-records folds it, as protocol's design_unfenced_test.go lists it meanwhile. A line
-// whose value section 6.2 comes to give fails until it leaves.
-var testRecordEnumerationAdditions = []testRecordEnumerationAddition{
-	{key: "CanonicalAction.kind", number: 28, name: "program_share", source: "DESIGN-COMPUTE §29.11"},
-	{key: "CanonicalAction.kind", number: 29, name: "program_schedule", source: "DESIGN-COMPUTE §29.10"},
-	{key: "CanonicalAction.kind", number: 30, name: "mail_unsubscribe", source: "DESIGN-SECOND-PASS.md entry 26 item 6 (QD-1753; QD-1861 folds it into DESIGN §5.4 and §16.8)"},
-	{key: "ApprovalDecision.channel", number: 5, name: "standing", source: "DESIGN-COMPUTE §29.10 (QD-1520)"},
-}
+// Remove each temporary value once section 6.2 names it.
+var testRecordEnumerationAdditions = []testRecordEnumerationAddition{}
 
 // One kind DESIGN-COMPUTE.md adds to section 6.3 ahead of a design-records fold, with the section that writes it, and
 // where it gives the body, that body's message, which section 6.4 takes at the fold.
@@ -159,11 +151,7 @@ type testRecordKindAddition struct {
 // The kinds the compute extension adds to section 6.3's registry, which record_kind.go takes with their code while
 // RECORD.md waits for the fold (QD-1366, compute-plan-record-registry-fold). A line whose kind section 6.3 comes to
 // give fails until it leaves.
-var testRecordKindAdditions = []testRecordKindAddition{
-	{number: 58, name: "program", class: "action", body: "ProgramBody", source: "DESIGN-COMPUTE §29.13 (QD-1516)"},
-	{number: 59, name: "program_schedule", class: "action", body: "ProgramScheduleBody", source: "DESIGN-COMPUTE §29.13 (QD-1516)"},
-	{number: 60, name: "program_share", class: "action", body: "ProgramShareBody", source: "DESIGN-COMPUTE §29.13 (QD-1516)"},
-}
+var testRecordKindAdditions = []testRecordKindAddition{}
 
 // One class DESIGN-COMPUTE.md adds to section 8 ahead of a design-records fold.
 type testRecordClassAddition struct {
@@ -245,6 +233,9 @@ func testRecordEnumerationRow(t *testing.T, doc *recordMd, key string) map[int]s
 		number, err := strconv.Atoi(numberText)
 		if !ok || err != nil {
 			t.Fatalf("section 6.2's %s holds %q", key, part)
+		}
+		if previous, found := pairs[number]; found {
+			t.Fatalf("section 6.2's %s repeats %d for %q and %q", key, number, previous, name)
 		}
 		pairs[number] = name
 	}
@@ -378,7 +369,7 @@ func TestRecordKindNumbersKeepSectionSixOne(t *testing.T) {
 		t.Error("a kind outside 64 to 79 reads as derived")
 	}
 	// A block's unassigned numbers are kinds this build does not know, kept and shown generically.
-	for _, kind := range []RecordKind{11, 15, 31, 44, 61} {
+	for _, kind := range []RecordKind{11, 15, 31, 44, 62} {
 		if kind.Known() || kind.String() != "kind "+strconv.Itoa(int(kind)) {
 			t.Errorf("unassigned kind %d reads %q, known %v", kind, kind, kind.Known())
 		}
@@ -564,6 +555,8 @@ func TestSidecarActionKindsTakeTheProtoNumbers(t *testing.T) {
 		{kind: SidecarActionProgramShare, name: "SIDECAR_ACTION_KIND_PROGRAM_SHARE"},
 		{kind: SidecarActionProgramSchedule, name: "SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE"},
 		{kind: SidecarActionMailUnsubscribe, name: "SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE"},
+		{kind: SidecarActionDeliveryReview, name: "SIDECAR_ACTION_KIND_DELIVERY_REVIEW"},
+		{kind: SidecarActionThreadsFinish, name: "SIDECAR_ACTION_KIND_THREADS_FINISH"},
 	}
 	for _, c := range kindCases {
 		value, ok := protocol.SidecarActionKind_value[c.name]

@@ -137,7 +137,7 @@ func testComputeActions(t testing.TB) map[SidecarActionKind]*protocol.CanonicalA
 // What a test's kind-19 and kind-21 actions seal.
 func testComputeDetails() map[SidecarActionKind]*protocol.CanonicalActionDetail5 {
 	return map[SidecarActionKind]*protocol.CanonicalActionDetail5{
-		SidecarActionEnclaveCreate:      {Name: "builder", Role: approvalComputeDetailRoleAgents, Harness: "pig"},
+		SidecarActionEnclaveCreate:      {Name: "builder", Role: approvalComputeDetailRoleAgents, Harness: "ur"},
 		SidecarActionComputeBudgetRaise: {},
 	}
 }
@@ -202,7 +202,7 @@ func TestComputeKindsReachGateRefusedForWantOfALookup(t *testing.T) {
 		}
 	}
 	if !slices.Equal(sidecarGateKinds[18:26], testComputeKinds) || approvalComputeKind(SidecarActionMailTlsUnauthenticated) ||
-		approvalComputeKind(SidecarActionMailUnsubscribe+1) {
+		!approvalComputeKind(SidecarActionThreadsFinish) || approvalComputeKind(testUnassignedSidecarActionKind()) {
 		t.Errorf("the gate's list ends %v", sidecarGateKinds[18:])
 	}
 

@@ -270,6 +270,9 @@ func (self *RecordExportArgs) check() error {
 
 // Whether the request takes entry.
 func (self *RecordExportArgs) takes(entry *RecordReadEntry) bool {
+	if entry.Kind().reservedRedaction() {
+		return false
+	}
 	header := entry.Header.Header
 	if header.GetTimeMillis() < self.SinceMillis || (0 < self.UntilMillis && self.UntilMillis <= header.GetTimeMillis()) {
 		return false
@@ -361,6 +364,19 @@ func recordExportBodyFields(kind RecordKind, body []byte) map[string]any {
 	message, ok := kind.NewBody()
 	if !ok || proto.Unmarshal(body, message) != nil {
 		return nil
+	}
+	// An explicitly requested text projection also passes through
+	// here. It never inherits a vault link's resolved name or id.
+	switch typed := message.(type) {
+	case *protocol.SessionEntryBody:
+		typed.Links = nil
+	case *protocol.TranscriptBody:
+		typed.Links = nil
+	case *protocol.ToolCallBody:
+		typed.Links = nil
+	case *protocol.DisclosureBody:
+		typed.File = nil
+		typed.Target = ""
 	}
 	return recordExportFields(message.ProtoReflect())
 }
@@ -461,46 +477,98 @@ func recordExportAgentLabels(entries []*RecordReadEntry) map[string]string {
 	return labels
 }
 
-// A session entry's or blob's line with bodies, its addresses and numbers hashed (DESIGN-COMPUTE §24.9, D-CTXH-11): where
-// hashing changed the body, the line carries the hashed body's fields and pii_hashed, the count, and leaves out the
-// body and salt, which would carry them as written; a body hashing leaves as it was keeps its line whole, verifiable.
-// The fields the ocsf and otel maps read are the hashed body's.
-func recordExportSessionLine(line map[string]any, fields map[string]any, entry *RecordReadEntry, redactor *Redactor) (map[string]any, error) {
+// A body can have both late decisions and PII. Apply both projections to
+// the same detached body, preserving the opening only if neither changed it.
+func recordExportPrivateLine(line map[string]any, fields map[string]any, entry *RecordReadEntry, redactor *Redactor, list *RedactionList) (map[string]any, error) {
 	if entry.Body == nil || entry.State == RecordEntryErased {
 		return fields, nil
 	}
-	hashed, count, err := sessionExportPii(redactor, entry)
-	if err != nil {
-		return nil, err
+	body := entry.Body
+	var piiCount, maskCount int
+	var err error
+	if RecordKindPiiExempt(entry.Kind()) {
+		body, piiCount, err = sessionExportPii(redactor, entry)
+		if err != nil {
+			return nil, err
+		}
 	}
-	if count == 0 {
+	var masked map[string]any
+	if list != nil || entry.Kind() == RecordKindSessionEntry {
+		masked, maskCount, err = (scrubHistory{RedactionList: list}).projectHistoryFields(entry.Kind(), body)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if maskCount == 0 && piiCount == 0 {
 		return fields, nil
 	}
-	hashedFields := recordExportBodyFields(entry.Kind(), hashed)
 	for _, key := range []string{"body", "salt", "entry_version", "fields"} {
 		delete(line, key)
 	}
-	if hashedFields != nil {
-		line["fields"] = hashedFields
+	if piiCount > 0 {
+		line["pii_hashed"] = piiCount
 	}
-	line["pii_hashed"] = count
-	return hashedFields, nil
+	if maskCount > 0 {
+		line["redacted"] = maskCount
+	} else {
+		masked = recordExportBodyFields(entry.Kind(), body)
+	}
+	if masked != nil {
+		line["fields"] = masked
+	}
+	return masked, nil
 }
 
 // The lines of entries in format, each as the format writes one entry.
-func (self *RecordExport) lines(auth RecordAuthView, args *RecordExportArgs, entries []*RecordReadEntry, labels map[string]string) ([]*recordExportOut, error) {
+func (self *RecordExport) lines(auth RecordAuthView, args *RecordExportArgs, entries []*RecordReadEntry, local []*RecordReadEntry) ([]*recordExportOut, error) {
+	if local == nil {
+		local = entries
+	}
+	labels := recordExportAgentLabels(local)
 	lines := []*recordExportOut{}
-	var redactor *Redactor
+	redactor := self.record.exportRedactor(args.Redactor)
+	var list *RedactionList
+	withData := args.Bodies || args.Format != RecordExportFormatJsonl
+	if redactor != nil {
+		list = redactor.activeList()
+	}
+	var pieces map[*RecordReadEntry]bool
+	if withData {
+		pieces = sessionExportPieces(auth, args.LogId, entries, local)
+	}
 	for _, entry := range entries {
+		if args.carriesBodies() && !recordFileBodyAllowed(auth, entry, self.record) {
+			return nil, fmt.Errorf("%w: private or unreadable record body", ErrRecordExportArgs)
+		}
+		// A standalone piece never supplies proof of its place in the item.
+		allowed := entry.Kind() != RecordKindSessionBlob || pieces[entry]
 		label := labels[string(entry.Header.Header.GetRunId())]
-		large := entry.CommittedBlob != nil && entry.State != RecordEntryErased
-		if large && RecordKindPiiExempt(entry.Kind()) && (args.Bodies || args.Format != RecordExportFormatJsonl) {
+		large := allowed && entry.CommittedBlob != nil && entry.State != RecordEntryErased
+		if !allowed {
+			label = ""
+			// Do not materialize a private piece even in an intermediate
+			// map for an alternate output format.
+			header := *entry
+			header.Body, header.Sealed, header.Salt = nil, nil, nil
+			header.BodyBlob, header.CommittedBlob = nil, nil
+			entry = &header
+		} else if list != nil {
+			if withData && (large || entry.BodyGeneric || entry.Body == nil && entry.BodySource() != nil) {
+				return nil, errScrubHistoryUnreadable
+			}
+			masked, _, err := (scrubHistory{RedactionList: list}).projectHistory([]byte(label))
+			if err != nil {
+				return nil, err
+			}
+			label = string(masked)
+		}
+		if large && RecordKindPiiExempt(entry.Kind()) && withData {
 			// kinds 54 and 55 are hashed whole before they leave (D-CTXH-11), which a body past ReadBodyByteCount
 			// is not here: refused, rather than leave as written
 			return nil, fmt.Errorf("%w: entry %s's session body of %d bytes is past what its hashing reads", ErrRecordExportArgs, entry.EntryId, entry.CommittedBlob.Size())
 		}
 		line, fields := recordExportLine(entry, args.Bodies, label)
-		if RecordKindPiiExempt(entry.Kind()) && (args.Bodies || args.Format != RecordExportFormatJsonl) {
+		if allowed && withData && (list != nil || RecordKindPiiExempt(entry.Kind())) {
 			// kinds 54 and 55 keep addresses as written in the vault alone: every export hashes them
 			if redactor == nil {
 				var err error
@@ -509,7 +577,7 @@ func (self *RecordExport) lines(auth RecordAuthView, args *RecordExportArgs, ent
 				}
 			}
 			var err error
-			if fields, err = recordExportSessionLine(line, fields, entry, redactor); err != nil {
+			if fields, err = recordExportPrivateLine(line, fields, entry, redactor, list); err != nil {
 				return nil, err
 			}
 		}
@@ -642,11 +710,11 @@ func (self *RecordExport) Export(ctx context.Context, args *RecordExportArgs) (*
 			taken = append(taken, entry)
 		}
 	}
-	receiptsOnly, err := self.recordExport(ctx, args, taken)
+	lines, err := self.lines(auth, args, taken, all)
 	if err != nil {
 		return nil, err
 	}
-	lines, err := self.lines(auth, args, taken, recordExportAgentLabels(all))
+	receiptsOnly, err := self.recordExport(ctx, args, taken)
 	if err != nil {
 		return nil, err
 	}
@@ -908,15 +976,15 @@ func (self *RecordExport) step(ctx context.Context, job *recordExportJob) (bool,
 		taken = append(taken, entry)
 	}
 	if 0 < len(taken) {
+		lines, err := self.lines(auth, args, taken, all)
+		if err != nil {
+			return false, err
+		}
 		if auth.Deposits(document.LogId, record.writer.sidecarId) && auth.ReceiptOnly(document.LogId, record.writer.sidecarId) {
 			// a receipt that cannot land stops the export
 			if _, err := self.recordExport(ctx, args, taken); err != nil {
 				return false, err
 			}
-		}
-		lines, err := self.lines(auth, args, taken, recordExportAgentLabels(all))
-		if err != nil {
-			return false, err
 		}
 		writer, err := sink(document.Path)
 		if err != nil {

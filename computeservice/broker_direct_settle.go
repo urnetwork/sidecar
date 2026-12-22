@@ -29,8 +29,8 @@
 //	             entry (its provider id and the aliases its gate recorded) and the provider's list as the call's
 //	             catalog version holds it: an id that list does not hold, one the provider listed after the call
 //	             was admitted, is its substitution, alarmed and never the network's; one it holds alarms and flags
-//	             the network through BAL (ComputeDirectMismatch), which refuses its direct calls after a review or a
-//	             second in 30 days (§9.11), never its enclaves or TEE calls
+//	             the network through BAL (ComputeDirectMismatch). A mismatch is advisory. Two unanswered overruns
+//	             pause the affected provider's direct calls (§44.7)
 //	receipts     a settled call whose provider's account (its receipt, or its usage record) fails the policy's rule,
 //	             a served model the entry does not map to or zero retention not shown where the map requires it,
 //	             alarms, and counts against the provider's UTC day, each network's at most
@@ -75,6 +75,7 @@ import (
 
 // One direct call's settlement as BAL's ledger takes it (§9.7's direct row).
 type ComputeDirectSettleRequest struct {
+	ServedId  string
 	NetworkId sidecar.Id
 	OpKey     sidecar.Id
 	// The provider's usage, as charged.
@@ -96,7 +97,8 @@ type ComputeDirectSettleAnswer struct {
 	// row booked and deleted.
 	State controller.ComputeSettleState
 	// For settled and repeat: what the network was charged, the whole charge as the call's row holds it.
-	AmountNanoUsd int64
+	AmountNanoUsd  int64
+	OverrunNanoUsd int64
 }
 
 // A served model the policy does not map to the declared entry (§6.6, §9.11), which BAL counts toward the network.
@@ -117,8 +119,8 @@ type ComputeDirectSettleLedger interface {
 	SettleDirect(ctx context.Context, request *ComputeDirectSettleRequest) (*ComputeDirectSettleAnswer, error)
 	// Flags the network for a mismatch.
 	FlagMismatch(ctx context.Context, mismatch *ComputeDirectMismatch) error
-	// Whether the network's direct calls may be admitted: false after a review or a second mismatch in 30 days.
-	DirectAllowed(ctx context.Context, networkId sidecar.Id) (bool, error)
+	// False only for a pause on this network's direct calls to this provider.
+	DirectAllowed(ctx context.Context, networkId sidecar.Id, provider ComputeProviderCode) (bool, error)
 }
 
 // See ComputeDirectSettleLedger: controller.ComputeSettle on the direct path, which charges the network the whole
@@ -129,7 +131,7 @@ func (self *envComputeDirectLedger) SettleDirect(ctx context.Context, request *C
 		OpKey:     request.OpKey,
 		Path:      model.ComputeHoldPathDirect,
 		Outcome: &controller.ComputeOutcome{
-			Units:         request.Units,
+			Units: request.Units, ServedId: request.ServedId,
 			AmountNanoUsd: request.ChargeNanoUsd,
 			CostNanoUsd:   request.CostNanoUsd,
 			EndTime:       request.EndTime,
@@ -142,6 +144,7 @@ func (self *envComputeDirectLedger) SettleDirect(ctx context.Context, request *C
 	result := &ComputeDirectSettleAnswer{State: answer.State}
 	if answer.Outcome != nil {
 		result.AmountNanoUsd = answer.Outcome.AmountNanoUsd
+		result.OverrunNanoUsd = answer.OverrunNanoUsd
 	}
 	return result, nil
 }
@@ -161,8 +164,8 @@ func (self *envComputeDirectLedger) FlagMismatch(ctx context.Context, mismatch *
 }
 
 // See ComputeDirectSettleLedger: controller.ComputeDirectAllowed.
-func (self *envComputeDirectLedger) DirectAllowed(ctx context.Context, networkId sidecar.Id) (bool, error) {
-	return controller.ComputeDirectAllowed(self.env, ctx, self.settings, networkId)
+func (self *envComputeDirectLedger) DirectAllowed(ctx context.Context, networkId sidecar.Id, provider ComputeProviderCode) (bool, error) {
+	return controller.ComputeDirectAllowed(self.env, ctx, self.settings, networkId, int16(provider))
 }
 
 // Where a settlement reaches a provider's adapter for work under way: the registry's Reachable, which serves a
@@ -213,9 +216,10 @@ type computeDirectSettleResult struct {
 	state protocol.InferSettleState
 	// settled: the provider's usage, the whole charge as priced now and what the network was charged, the row's, which
 	// are one figure since QD-1678; nil and zeros for a row the ledger had already booked away
-	usage         *ComputeUsage
-	chargeNanoUsd int64
-	amountNanoUsd int64
+	usage          *ComputeUsage
+	chargeNanoUsd  int64
+	amountNanoUsd  int64
+	overrunNanoUsd int64
 	// pending: when to ask again
 	retryAfter time.Duration
 }
@@ -345,17 +349,19 @@ func (self *computeDirectSettler) charge(ctx context.Context, flights *computeDi
 		return self.pendingResult(), nil
 	}
 	request := &ComputeDirectSettleRequest{
-		NetworkId: networkId,
-		OpKey:     opKey,
-		Units: model.ComputeUnits{
-			InputTokens:  computeDirectCount(usage.InputTokens),
-			OutputTokens: computeDirectCount(usage.OutputTokens),
-			CachedTokens: computeDirectCount(usage.CachedInputTokens),
-		},
+		NetworkId:      networkId,
+		OpKey:          opKey,
+		Units:          computeDirectUnits(usage),
 		ChargeNanoUsd:  chargeNanoUsd,
 		CostNanoUsd:    costNanoUsd,
 		CatalogVersion: record.CatalogVersion,
 		EndTime:        now,
+	}
+	if !declared {
+		request.ServedId = "other"
+		if entry != nil {
+			request.ServedId = string(call.provider) + "-" + entry.GetModel()
+		}
 	}
 	barrierKey := sidecar.EvsKeyId(opKey)
 	testHookBarrier(BarrierComputeDirectSettleBefore, barrierKey)
@@ -374,6 +380,7 @@ func (self *computeDirectSettler) charge(ctx context.Context, flights *computeDi
 		result.usage = usage
 		result.chargeNanoUsd = chargeNanoUsd
 		result.amountNanoUsd = answer.AmountNanoUsd
+		result.overrunNanoUsd = answer.OverrunNanoUsd
 	case controller.ComputeSettleReleased:
 		result.state = protocol.InferSettleState_INFER_SETTLE_STATE_RELEASED
 	case controller.ComputeSettleGone:
@@ -695,20 +702,54 @@ func computeDirectCount(count uint64) int64 {
 	return int64(min(count, math.MaxInt64))
 }
 
-// usage at entry's prices per million tokens, rounded up to the nano-USD (§9.6): its uncached input at the input
-// price, its cached input at the cached price and its output, reasoning included, at the output price. Exact in 128
-// bits, an error past int64.
+// A usage's cache reads, its cache writes and the longer-lived part of them, each held within what holds it: the reads
+// within all the input, the writes within what the reads leave of it, and the longer-lived writes within the writes
+// (QD-1884). What a charge prices and its units count alike.
+func computeDirectCacheCounts(usage *ComputeUsage) (cached uint64, written uint64, longWritten uint64) {
+	cached = min(usage.CachedInputTokens, usage.InputTokens)
+	written = min(usage.CacheWriteTokens, usage.InputTokens-cached)
+	longWritten = min(usage.CacheWriteLongTokens, written)
+	return cached, written, longWritten
+}
+
+// A settled call's units for its kind 1 charge (§9.4, §9.6; DESIGN-SECOND-PASS.md entry 25 §50.11): its input, output
+// and cache reads, and its cache writes by lifetime as computeDirectUsageCharge priced them, every write in
+// CacheWriteTokens and the longer lifetime's part in CacheWriteLongTokens (QD-1884), so the rollups' cache_write_tokens
+// and a statement add up to what the charges priced.
+func computeDirectUnits(usage *ComputeUsage) model.ComputeUnits {
+	cached, written, longWritten := computeDirectCacheCounts(usage)
+	return model.ComputeUnits{
+		InputTokens:          computeDirectCount(usage.InputTokens),
+		OutputTokens:         computeDirectCount(usage.OutputTokens),
+		CachedTokens:         computeDirectCount(cached),
+		CacheWriteTokens:     computeDirectCount(written),
+		CacheWriteLongTokens: computeDirectCount(longWritten),
+	}
+}
+
+// usage at entry's prices per million tokens, rounded up to the nano-USD (§9.6; DESIGN-SECOND-PASS.md entry 25
+// §50.11, D-CACHE-16): its fresh input at the input price, its cached input at the cached price, its cache writes by
+// lifetime at the catalog's write price of each, a write the entry prices at nothing charged as plain input, as on
+// Chutes (QD-1884's two fields: the longer lifetime's writes, and the rest at the shorter's), and its output, reasoning
+// included, at the output price. Reads and writes are parts of all the input, each held within what remains of it.
+// Exact in 128 bits, an error past int64.
 func computeDirectUsageCharge(usage *ComputeUsage, entry *protocol.InferCatalogModel) (int64, error) {
 	if entry.GetInputNanoUsdPerMillion() < 0 || entry.GetOutputNanoUsdPerMillion() < 0 || entry.GetCachedInputNanoUsdPerMillion() < 0 {
 		return 0, fmt.Errorf("%w: a negative price", model.ErrComputePrice)
 	}
-	cached := min(usage.CachedInputTokens, usage.InputTokens)
+	shortWritePrice, longWritePrice := computeCatalogWritePrices(entry)
+	if shortWritePrice < 0 || longWritePrice < 0 {
+		return 0, fmt.Errorf("%w: a negative price", model.ErrComputePrice)
+	}
+	cached, written, longWritten := computeDirectCacheCounts(usage)
 	terms := []struct {
 		tokens uint64
 		price  int64
 	}{
-		{tokens: usage.InputTokens - cached, price: entry.GetInputNanoUsdPerMillion()},
+		{tokens: usage.InputTokens - cached - written, price: entry.GetInputNanoUsdPerMillion()},
 		{tokens: cached, price: entry.GetCachedInputNanoUsdPerMillion()},
+		{tokens: written - longWritten, price: shortWritePrice},
+		{tokens: longWritten, price: longWritePrice},
 		{tokens: usage.OutputTokens, price: entry.GetOutputNanoUsdPerMillion()},
 	}
 	var sumHi, sumLo uint64

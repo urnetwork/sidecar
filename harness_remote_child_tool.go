@@ -1,0 +1,50 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// Only agent_launch can request a listed enclave or device. The
+// scheduler supplies its independently verified device to launchRemote.
+package sidecar
+
+import "context"
+
+// The launch connection itself verifies availability. Discovery never
+// authorizes an operation and cannot upgrade the run to a person.
+func (self *Harness) launchOnRemote(ctx context.Context, caller *harnessAgent, spec *HarnessLaunchSpec) (*harnessAgentOut, error) {
+	network, ok := self.network.(*harnessSidecarNetwork)
+	if !ok || network == nil || network.sidecar == nil || caller == nil || spec == nil || caller.harness != self {
+		return nil, ErrHarnessToolOff
+	}
+	call, ok := HarnessCallFromContext(ctx)
+	if !ok || call.Run() != caller.run || call.AgentId() != caller.id || call.ToolName() != HarnessToolAgentLaunch {
+		return nil, ErrHarnessRpcRefused
+	}
+	// An omitted child deadline inherits only the time still available
+	// before its parent's wrap-up, including an active item cutoff.
+	if spec.Deadline.IsZero() {
+		wrap, current := caller.remoteChildWrapAt(self.clock.Now())
+		if !current {
+			return nil, ErrHarnessRpcRefused
+		}
+		bounded := *spec
+		bounded.Deadline = wrap
+		spec = &bounded
+	}
+	_, targets, _, err := network.sidecar.remoteHarnessList(ctx, spec.Where)
+	if err != nil {
+		return nil, err
+	}
+	selected, present := targets[spec.Where]
+	if !present || selected.EnclaveId == (Id{}) && selected.DeviceId == (Id{}) || selected.Name != spec.Where || selected.writer == (Id{}) {
+		return nil, ErrHarnessRpcRefused
+	}
+	child, err := self.launchRemote(ctx, caller, selected, spec)
+	if err != nil {
+		return nil, err
+	}
+	return child.agentResult("launched"), nil
+}
+
+// The tool result carries a verified location and never event data.
+func (self *HarnessRemoteChild) agentResult(status string) *harnessAgentOut {
+	return &harnessAgentOut{Agent: self.registration.Agent.String(), Name: self.registration.Name, Run: self.registration.Run.String(),
+		Model: self.offer.Model, Where: self.target.Name, Status: status}
+}

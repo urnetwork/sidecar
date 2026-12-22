@@ -3,7 +3,8 @@ package handler
 // The api/compute frame on Community (D-CACL-9; owner decision 816; storage-compute-broker): api holds no projection,
 // so the network's credential, the owner's sign-in, reads the spend view that elsewhere asks for the person's
 // consented device, buys, and sees the charges, by its role; a sidecar's token there, which names no member, reads the
-// balance alone; and Pro's network credential is still refused the spend view.
+// balance, plans and pay-as-you-go state (§48.17) and handles direct provider questions (§44.7).
+// Pro's network credential is still refused the spend view.
 
 import (
 	"context"
@@ -77,8 +78,9 @@ func TestComputeCommunityNetworkCredentialReadsTheSpendView(t *testing.T) {
 	}
 }
 
-// The Community owner's credential buys and sees the network's charges; a Community sidecar's token, a client of the
-// network with no member, role or consent, reads the balance and nothing a person's surface reads.
+// Community has no membership projection. An untagged device can read its balance,
+// plans and pay-as-you-go state, see its own overruns and pass on a local choice.
+// Payment setup and the person's spend view stay closed.
 func TestComputeCommunityRightsByCredential(t *testing.T) {
 	owner := testComputeCommunityOwner()
 	if !owner.MayBuy() || !owner.SeesNetwork() || owner.ConsentedDevice() {
@@ -89,13 +91,53 @@ func TestComputeCommunityRightsByCredential(t *testing.T) {
 	if _, own := device.SeesMember(); device.MayBuy() || device.SeesNetwork() || own || device.ConsentedDevice() {
 		t.Fatal("a Community sidecar's token holds a person's right")
 	}
-	balance := map[string]bool{}
-	for _, route := range ComputeApiRoutes(nil) {
-		balance[route.Method+" "+route.Path] = route.authorize(device) == nil
+	allowedRoutes := map[string]bool{
+		"GET /compute/balance":   true,
+		"GET /compute/tiers":     true,
+		"GET /compute/paygo":     true,
+		"GET /compute/overruns":  true,
+		"POST /compute/overruns": true,
 	}
-	for key, allowed := range balance {
-		if allowed != (key == "GET /compute/balance") {
+	for _, route := range ComputeApiRoutes(nil) {
+		key := route.Method + " " + route.Path
+		if allowed := route.authorize(device) == nil; allowed != allowedRoutes[key] {
 			t.Errorf("a Community sidecar's token at %s: allowed %v", key, allowed)
+		}
+		delete(allowedRoutes, key)
+	}
+	if len(allowedRoutes) != 0 {
+		t.Fatalf("missing Community routes %v", allowedRoutes)
+	}
+	device.Tagged = true
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		if testComputeApiRoute(t, method, "/compute/overruns").authorize(device) == nil {
+			t.Errorf("a tagged Community device could use %s /compute/overruns", method)
+		}
+	}
+}
+
+// Community plan reads require an untagged personal sidecar. A device cannot set up billing.
+func TestComputeCommunityPlanCredentials(t *testing.T) {
+	sidecarId := operator.Id(sidecar.NewId())
+	device := ComputeApiCaller{Credential: ComputeApiCredentialSidecar, NetworkId: operator.Id(sidecar.NewId()), SidecarId: &sidecarId, Community: true}
+	setup := testComputeApiRoute(t, http.MethodPost, "/compute/paygo")
+	if refusal := setup.authorize(&device); refusal == nil || refusal.Status != http.StatusForbidden || refusal.Code != ComputeApiRefusalCredentialRefused {
+		t.Fatalf("Community device payment setup returned %v", refusal)
+	}
+	for _, path := range []string{"/compute/tiers", "/compute/paygo"} {
+		route := testComputeApiRoute(t, http.MethodGet, path)
+		for label, change := range map[string]func(*ComputeApiCaller){
+			"missing sidecar":  func(caller *ComputeApiCaller) { caller.SidecarId = nil },
+			"tagged":           func(caller *ComputeApiCaller) { caller.Tagged = true },
+			"enclave":          func(caller *ComputeApiCaller) { caller.Enclave = true },
+			"delegated":        func(caller *ComputeApiCaller) { caller.DelegationAdmitted = true },
+			"nonmember on Pro": func(caller *ComputeApiCaller) { caller.Community = false },
+		} {
+			caller := device
+			change(&caller)
+			if refusal := route.authorize(&caller); refusal == nil || refusal.Status != http.StatusForbidden || refusal.Code != ComputeApiRefusalCredentialRefused {
+				t.Errorf("%s at GET %s returned %v", label, path, refusal)
+			}
 		}
 	}
 }

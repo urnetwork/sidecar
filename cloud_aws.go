@@ -392,6 +392,9 @@ func (self *cloudAwsAdapter) EndSignIn(ctx context.Context, start *CloudSignInSt
 	if identities.region != state.region {
 		return nil, cloudRefusal(CloudCodeSignIn, "the Return to the app link names another region")
 	}
+	if scope := start.scope; scope != nil && scope.account != "" && identities.account != scope.account {
+		return nil, cloudRefusal(CloudCodeSignIn, "the Return to the app link names another account")
+	}
 	credential := &CloudCredential{
 		Cloud: CloudAws, StackId: state.stackId, Account: identities.account, Region: identities.region,
 		Identifiers: map[string]string{
@@ -409,6 +412,9 @@ func (self *cloudAwsAdapter) EndSignIn(ctx context.Context, start *CloudSignInSt
 	}
 	if stack == nil || !stack.usable() {
 		return nil, cloudRefusal(CloudCodeSignIn, "the stack is not complete in the AWS console")
+	}
+	if err := start.checkScope(ctx); err != nil {
+		return nil, err
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -721,6 +727,9 @@ func (self *cloudAwsAdapter) RemoveIdentity(ctx context.Context, stack *CloudSta
 	slices.Sort(roles)
 	for _, role := range roles {
 		anchor, err := cloudAwsGetTrustAnchor(ctx, self.client, self.config, session, stack.Region, stack.Names[role], now)
+		if cloudAwsIsNotFound(err) {
+			continue
+		}
 		if err != nil {
 			return cloudAwsRefusal(err)
 		}

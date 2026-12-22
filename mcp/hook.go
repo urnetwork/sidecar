@@ -27,6 +27,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"path"
@@ -91,6 +92,12 @@ const (
 // One harness hook event, as every adapter reads its harness's payload (§16.7). Paths, prompts and commands are the
 // person's own and stay local; nothing here is logged.
 type HookEvent struct {
+	// Local only. The binder verifies the kernel-reported process and
+	// its earlier binding independently of the payload (QD-2031).
+	fileCaller sidecar.ProcessIdentity
+	fileReply  *HookFileReply
+	// Only the local ingest can produce this binding, after a verified hook.
+	attached       *attachedRecordTarget
 	Harness        string
 	AdapterVersion int
 	// The harness's own name for the event.
@@ -318,6 +325,8 @@ type HookHolds func(ctx context.Context, network McpNetwork, networkId sidecar.I
 
 // hook.event's params: the payload as the harness wrote it, or, past Ingest.PayloadByteCount, its size alone.
 type HookEventParams struct {
+	Attached  *HookTaskRequest `json:"attached,omitempty"`
+	reply     *HookTaskReply
 	Payload   json.RawMessage `json:"payload,omitempty"`
 	ByteCount int64           `json:"byte_count"`
 	Oversize  bool            `json:"oversize,omitempty"`
@@ -370,7 +379,43 @@ func (self *McpServer) DaemonMethods() []*sidecar.DaemonMethod {
 					return nil, hookPayloadError("params")
 				}
 			}
-			return nil, self.HandleHook(ctx, call.Hello, call.NetworkId, call.Sidecar, params)
+			if params.Attached != nil {
+				if jsonv2.Unmarshal(call.Params, params, jsonv2.RejectUnknownMembers(true)) != nil || !params.validTask() {
+					return nil, hookPayloadError("attached")
+				}
+				if params.Attached.Sidecar {
+					// A version 1 reader refuses version 2 before it can poll.
+					// Keep even an explicit false wait or empty payload out.
+					var app struct {
+						Attached struct {
+							Version uint32 `json:"version"`
+							Sidecar bool   `json:"sidecar"`
+							Session string `json:"session,omitempty"`
+						} `json:"attached"`
+						ByteCount int64 `json:"byte_count"`
+					}
+					if jsonv2.Unmarshal(call.Params, &app, jsonv2.RejectUnknownMembers(true)) != nil || call.Hello == nil || call.Hello.Harness != "agy" {
+						return nil, hookPayloadError("attached")
+					}
+					return self.waitTask(ctx, call, params.Attached)
+				}
+				if params.Attached.Wait {
+					return self.waitTask(ctx, call, params.Attached)
+				}
+			}
+			reply := &HookFileReply{}
+			if err := self.handleHook(ctx, call.Hello, call.NetworkId, call.Sidecar, params, reply); err != nil {
+				return nil, err
+			}
+			// UserPromptSubmit can report only a pending turn. A save
+			// takes precedence over that hint and consumes no task.
+			if len(reply.Saves) > 0 {
+				return reply, nil
+			}
+			if params.reply != nil {
+				return params.reply, nil
+			}
+			return nil, nil
 		},
 	}}
 }
@@ -378,6 +423,11 @@ func (self *McpServer) DaemonMethods() []*sidecar.DaemonMethod {
 // One hook event of hello's harness on a network: read, bound, tainted for a web tool and noted, all before the
 // answer. An error fails the ack, which `ur hook` passes over, failing open.
 func (self *McpServer) HandleHook(ctx context.Context, hello *sidecar.DaemonHello, networkId sidecar.Id, network McpNetwork, params *HookEventParams) error {
+	return self.handleHook(ctx, hello, networkId, network, params, nil)
+}
+
+// Only the daemon can return a save notice to a verified prompt.
+func (self *McpServer) handleHook(ctx context.Context, hello *sidecar.DaemonHello, networkId sidecar.Id, network McpNetwork, params *HookEventParams, reply *HookFileReply) error {
 	adapter, ok := HookAdapterFor(hello.Harness)
 	if !ok {
 		return hookPayloadError("harness")
@@ -393,11 +443,18 @@ func (self *McpServer) HandleHook(ctx context.Context, hello *sidecar.DaemonHell
 		}
 		return err
 	}
+	if HookAcceptsFileSaves(event) {
+		event.fileReply = reply
+	}
 	// the caller's hello rides with the event: the directory lifecycle reads the session's claims from it
 	if err := self.binder.ingestEvent(withHookHello(ctx, hello), network, networkId, adapter, caller, event, params.Payload); err != nil {
 		return err
 	}
 	self.noteHookStatus(network, hello, adapter, event)
+	self.noteAttached(ctx, networkId, hello, caller, event, params.Payload)
+	if params.Attached != nil && params.validTask() && !params.Attached.Wait && !params.Attached.Sidecar {
+		params.reply = self.taskAtHook(ctx, hello, networkId, event, params.Payload)
+	}
 	return nil
 }
 

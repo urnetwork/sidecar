@@ -283,7 +283,7 @@ func (self *McpResources) read(ctx context.Context, family *mcpResourceFamily, r
 
 // A read's envelope as text: the network with a policy, the family's read under a meter, the result's tags, and the
 // secret check (I-7).
-func mcpReadResource(ctx context.Context, family *mcpResourceFamily, call *McpCall, uri string, variables map[string]string) (string, error) {
+func mcpReadResource(ctx context.Context, family *mcpResourceFamily, call *McpCall, uri string, variables map[string]string) (answer string, readErr error) {
 	if call == nil {
 		return "", errMcpNoCall
 	}
@@ -293,6 +293,34 @@ func mcpReadResource(ctx context.Context, family *mcpResourceFamily, call *McpCa
 	}
 	if network.Identity() == nil || !network.PolicyInstalled() {
 		return "", errMcpNoPolicy
+	}
+	binding, err := mcpReadFloor(ctx, call)
+	if err != nil {
+		return "", err
+	}
+	defer func() {
+		if err := binding.recheck(ctx, call); err != nil {
+			answer, readErr = "", err
+		}
+	}()
+	if scope := mcpImportScope(network); scope != nil {
+		private := family.spec.Name == "record" || family.spec.Name == "record_entry"
+		if family.spec.Name == "evs" {
+			id, _, err := mcpEvsUriVariables(variables)
+			if err != nil {
+				return "", err
+			}
+			private = mcpImportPrivateRepo(network.RepoKind(id))
+		}
+		args, err := json.Marshal(map[string]string{"uri": uri})
+		if err != nil {
+			return "", errMcpImportHeld
+		}
+		next, err := mcpImportCall(ctx, call, network, scope, "read."+family.spec.Name, args, false, private)
+		if err != nil {
+			return "", err
+		}
+		ctx = next
 	}
 	meter := &mcpMeter{}
 	result := newMcpResult(call)

@@ -22,13 +22,16 @@ package sidecar
 
 import (
 	"context"
+	cryptorand "crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 var (
@@ -56,8 +59,9 @@ type HarnessSkill interface {
 
 // What an agent registers with.
 type HarnessAgentRegistration struct {
-	AgentId Id
-	RunId   Id
+	remoteParent AgentName
+	AgentId      Id
+	RunId        Id
 	// The name asked for; empty to take the harness config's default or one from the task.
 	Name    string
 	Model   string
@@ -76,6 +80,9 @@ type HarnessAgentRegistration struct {
 // session_entry, with the run's taint and marks at capture, and, for text an untrusted writer wrote, its trust and
 // sender, which the renderer reads to place the untrusted-data markers.
 type HarnessJournalNode struct {
+	fileEdit *fileAgentNotice
+	// The owning workspace at journal time, outside the rendered item.
+	names   *workspaceNames
 	RunId   Id
 	AgentId Id
 	// Pi's v3 entry; its id is the node's within the run, its parentId the previous node, empty at a root.
@@ -95,10 +102,14 @@ type HarnessJournalNode struct {
 	// The run's program, on the run's root alone (§24.4, §29.5): a root agent's system message, a child's link back
 	// to its parent, or a continuation's first node. Nil on every other node and for a run of no program.
 	ProgramId *Id
+	// The matching native schedule, bound locally on a run's root only.
+	scheduleId *Id
 	// The verified record identity when this node is read back for a reopen.
 	recorded *sessionRecordedNode
 	// The original verified archive form, including references of restored parts.
 	archived *SessionJournaled
+	// The vault the archive form was read from.
+	archivedLogId Id
 	// The reader could not establish native Harness authorship for the node.
 	// Tool-payload trust and a run's taint are independent of this decision.
 	untrustedAccounting bool
@@ -110,6 +121,8 @@ type HarnessJournalNode struct {
 // The tool a journaled tool result came from, as the record's exceptions read it (§24.9): its name, whether it is built
 // in, whether its details said keep: false, which only a built-in's honors, and SRCH's stub of a web search.
 type HarnessJournalTool struct {
+	// In-memory links for this execution only.
+	files      *fileCallActivity
 	Name       string
 	BuiltIn    bool
 	KeepFalse  bool
@@ -204,6 +217,10 @@ func RegisterHarnessTurnHook(name string, hook HarnessTurnHook) {
 
 // What a Harness is built on.
 type HarnessArgs struct {
+	// An absent pool means this caller cannot place work on a separate host.
+	Hosts *HarnessHostPool
+	// A content-free notification after the first successful checkpoint.
+	FirstPassWake func()
 	// Nil takes DefaultHarnessSettings.
 	Settings *HarnessSettings
 	Log      Logger
@@ -211,6 +228,8 @@ type HarnessArgs struct {
 	SkillSettings *SkillSettings
 	// The loop's clock, its retries' and held retries' waits among them; nil for real time.
 	Clock Clock
+	// Interpret local wall times in this zone. Nil keeps the clock's location.
+	DeadlineZone *time.Location
 	// Required: the router every call goes through.
 	Router InferRouter
 	// The context journal; nil sends no call.
@@ -264,9 +283,17 @@ type HarnessArgs struct {
 	// What records a new session's prompt program (PROG's ProgramSession, program_session.go). Nil draws no program for
 	// a new session, so no run names a program that could never be recorded.
 	Programs HarnessPrograms
+	// The person's open threads (DESIGN-COMPUTE §36, harness_thread.go): nil leaves thread_file and threads_list
+	// failing closed and the end check filing nothing.
+	Threads HarnessThreads
+	// Trusted local work runner for Finish. A host without one leaves work open.
+	ThreadRunner ThreadFinishRunner
 	// The agents' container an enclave's Harness starts its enclave-profile tools' processes in (harness_container.go):
 	// set, the Harness serves the enclave profile alone; nil, as on every device, the local profile alone.
 	Container HarnessContainer
+	// The person's redaction list where it applies, read at each model call (DESIGN-COMPUTE §37.8; scrub_live.go):
+	// nil, or answering nil, keeps ur's own formats alone from the model.
+	Redactions func() *RedactionList
 }
 
 // One subscriber: its queue and its goroutine.
@@ -432,6 +459,15 @@ func (self *harnessSubscribers) close() {
 
 // One sidecar host's Harness.
 type Harness struct {
+	tokens        harnessJobTokens
+	hosts         *HarnessHostPool
+	workspaceRate harnessVolumeRate
+	firstPassWake func()
+	deadlineZone  *time.Location
+	durations     harnessDurationHistory
+	// Shared claims are installed on every Sidecar before activation.
+	sessionClaims   *harnessSessionClaims
+	cacheBursts     harnessCacheBursts
 	settings        *HarnessSettings
 	skillSettings   *SkillSettings
 	log             Logger
@@ -454,26 +490,40 @@ type Harness struct {
 	observer        func(agentId Id, event *HarnessEvent)
 	ui              *HarnessUiBroker
 	questions       *harnessQuestions
+	waits           *harnessWaitMeter
+	parked          *harnessParkedCalls
 	stamper         *harnessEventStamper
 	subscribers     *harnessSubscribers
 	support         func() (*SupportClient, error)
 	network         harnessDesignNetwork
-	openRuns        HarnessOpenRuns
-	runReader       HarnessRunReader
-	untaken         HarnessUntaken
-	programs        HarnessPrograms
+	// Member preference for unattended runs, read again at every start and resume.
+	reviewSettings func(context.Context) (*harnessReviewSettings, error)
+	openRuns       HarnessOpenRuns
+	runReader      HarnessRunReader
+	untaken        HarnessUntaken
+	programs       HarnessPrograms
+	// Installed only by the agents' daemon outside the container. Protected by stateLock.
+	programEntry func(context.Context, Id, *HarnessRpcCommand, func(context.Context) error) (*HarnessRpcResponse, error)
+	// the person's open threads, nil for none (harness_thread.go)
+	threads *harnessThreads
 	// the agents' container, nil on a device (harness_container.go)
 	container HarnessContainer
 	// the app's host, nil for none (harness_host.go)
 	host atomic.Pointer[harnessHostSlot]
+	// the check before every model call (DESIGN-COMPUTE §37.8; harness_scrub.go)
+	liveCheck *ScrubLiveCheck
 	// the events a view reads after the fact, nil until a view first asks (harness_view_log.go)
 	view atomic.Pointer[harnessViewLog]
 	// held across one emission: never stateLock
 	emitLock sync.Mutex
 	// Serializes opening a registered run and appending its initial salt when needed.
 	reopenLock sync.Mutex
-	// §7.9's agents at work: a token for each running prompt, at most AgentConcurrentCount (harness_launch.go)
+	// A shared capacity where this host imposes a narrower limit than the per-run backstop.
 	workSlots chan struct{}
+	// Closed on a slot release, protected by stateLock.
+	workSlotChanged chan struct{}
+	// Eligible prompts by shared capacity, protected by stateLock.
+	workQueue map[chan struct{}][]*harnessWorkRank
 
 	// held across the support listener's add and removal, never with stateLock
 	supportLock sync.Mutex
@@ -481,8 +531,13 @@ type Harness struct {
 	supportUnlisten func()
 
 	stateLock sync.Mutex
-	agents    map[Id]*harnessAgent
-	closed    bool
+	// The current host link for confirmed continuations, nil until one is admitted.
+	enclaveLink SessionEnclaveLink
+	// Independent receiving connections share the durable confirmation registry.
+	continuationLock sync.Mutex
+	agents           map[Id]*harnessAgent
+	closed           bool
+	closeDone        chan struct{}
 }
 
 // A Harness over args. Its tools are built for it from their registrations.
@@ -512,6 +567,9 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 		workspaceParent = os.TempDir()
 	}
 	harness := &Harness{
+		hosts:           args.Hosts,
+		firstPassWake:   args.FirstPassWake,
+		deadlineZone:    args.DeadlineZone,
 		settings:        settings,
 		skillSettings:   skillSettings,
 		log:             log,
@@ -538,15 +596,33 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 		programs:        args.Programs,
 		container:       args.Container,
 		workSlots:       make(chan struct{}, max(settings.AgentConcurrentCount, 0)),
+		waits:           newHarnessWaitMeter(),
 		stamper:         newHarnessEventStamper(),
 		subscribers:     newHarnessSubscribers(settings, log),
 		agents:          map[Id]*harnessAgent{},
 	}
-	harness.ui = NewHarnessUiBroker(&HarnessUiBrokerArgs{Emit: harness.Emit, Acks: args.Acks, Clock: harness.clock})
+	liveCheck, err := NewScrubLiveCheck(args.Redactions, nil, cryptorand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	harness.liveCheck = liveCheck
+	harness.ui = NewHarnessUiBroker(&HarnessUiBrokerArgs{harness: harness, Emit: harness.Emit, Acks: args.Acks, Clock: harness.clock})
 	harness.questions = newHarnessQuestions(harness, args.OpenRuns, args.QuestionSafetyInputs)
+	harness.parked = newHarnessParkedCalls(harness)
+	if member, ok := harness.network.(*harnessSidecarNetwork); ok && member != nil && member.sidecar != nil {
+		harness.reviewSettings = member.sidecar.deliveryReviewSettings
+	}
+	harness.threads = newHarnessThreads(harness, args.Threads)
+	if harness.threads != nil {
+		harness.threads.work.runner = args.ThreadRunner
+	}
 	specs := args.Tools
 	if specs == nil {
 		specs = harnessToolSpecs
+		if harness.network != nil && len(harnessNetworkSearchSpecs) > 0 {
+			specs = maps.Clone(specs)
+			maps.Copy(specs, harnessNetworkSearchSpecs)
+		}
 	}
 	harness.tools = newHarnessToolRegistry(harness, specs)
 	hooks := args.TurnHooks
@@ -606,9 +682,16 @@ func harnessEventMembersValid(event *HarnessEvent) bool {
 	return true
 }
 
+// The harness alone owns delivery reviews, questions, waits and parked calls.
+func harnessOwnsRunEvent(event *HarnessEvent) bool {
+	return harnessOwnsQuestionEvent(event) || event.Type == HarnessEventReview || event.Type == HarnessEventWait ||
+		event.Type == HarnessEventHosts || event.Type == HarnessEventSkeleton || event.Type == HarnessEventPlanCut || event.Type == HarnessEventDeadline || event.Type == HarnessEventFirstPass || event.Type == HarnessEventLaterStep ||
+		event.Type == HarnessEventCallParked || event.Type == HarnessEventCallResumed
+}
+
 // Checks the emitter's authority against the same snapshot that can be published. Only the observer's copy carries a
 // local model call's evidence.
-func (self *Harness) publishEventByOrigin(agentId Id, event *HarnessEvent, calendar *calendarProposalProjection, allowQuestion bool, localModelCall bool) (uint64, error) {
+func (self *Harness) publishEventByOrigin(agentId Id, event *HarnessEvent, calendar *calendarProposalProjection, allowRunEvent bool, localModelCall bool) (uint64, error) {
 	if event != nil && event.localModelCall {
 		event = event.Clone()
 	}
@@ -622,9 +705,9 @@ func (self *Harness) publishEventByOrigin(agentId Id, event *HarnessEvent, calen
 	if !harnessEventMembersValid(published) {
 		return 0, fmt.Errorf("%w: invalid event members", ErrHarnessEventInvalid)
 	}
-	protectedQuestion := harnessOwnsQuestionEvent(published)
-	if protectedQuestion && !allowQuestion {
-		return 0, fmt.Errorf("%w: question events are emitted by the Harness", ErrHarnessEventInvalid)
+	protected := harnessOwnsRunEvent(published)
+	if protected && !allowRunEvent {
+		return 0, fmt.Errorf("%w: review, question, wait and parked call events are emitted by the Harness", ErrHarnessEventInvalid)
 	}
 	calendarNotice := calendar != nil
 	if !calendarNotice && published.Type == harnessEventCalendarProposal {
@@ -642,7 +725,7 @@ func (self *Harness) publishEventByOrigin(agentId Id, event *HarnessEvent, calen
 	seq := published.Seq
 	event.Agent, event.Seq = published.Agent, seq
 	if self.observer != nil {
-		if calendarNotice || protectedQuestion {
+		if calendarNotice || protected {
 			observed := published.Clone()
 			observed.localModelCall = localModelCall
 			self.observer(agentId, observed)
@@ -662,7 +745,7 @@ func (self *Harness) publishEventByOrigin(agentId Id, event *HarnessEvent, calen
 			}
 			edited := observed.Clone()
 			if harnessEventMembersValid(edited) && edited.Type != harnessEventCalendarProposal &&
-				!harnessOwnsQuestionEvent(edited) && HarnessEventTypeRegistered(edited.Type) {
+				!harnessOwnsRunEvent(edited) && HarnessEventTypeRegistered(edited.Type) {
 				edited.turnReceiptHandled = edited.turnReceiptHandled || published.turnReceiptHandled
 				published = edited
 			}
@@ -720,21 +803,31 @@ func (self *Harness) Agent(id Id) (HarnessAgent, bool) {
 
 // Closes every agent, ending its run and removing its workspace, the support listener and the subscribers.
 func (self *Harness) Close() {
-	agents := func() []*harnessAgent {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		self.closed = true
-		agents := []*harnessAgent{}
-		for _, agent := range self.agents {
-			agents = append(agents, agent)
-		}
-		return agents
-	}()
+	// The host and the component may both close this Harness. Join the
+	// owner outside the lock so only one caller retires shared resources.
+	self.stateLock.Lock()
+	if self.closeDone != nil {
+		done := self.closeDone
+		self.stateLock.Unlock()
+		<-done
+		return
+	}
+	done := make(chan struct{})
+	self.closeDone = done
+	self.closed = true
+	agents := []*harnessAgent{}
+	for _, agent := range self.agents {
+		agents = append(agents, agent)
+	}
+	self.stateLock.Unlock()
+	defer close(done)
 	// after closed is set, so no agent's start listens again
 	self.unlistenSupport()
+	self.threads.close()
 	for _, agent := range agents {
 		agent.Close()
 		agent.waitWorkClosed()
 	}
+	self.tokens.close()
 	self.subscribers.close()
 }

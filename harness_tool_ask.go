@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
+// Ask about a choice, or close an earlier question the agent has settled.
 package sidecar
 
 import (
@@ -15,8 +16,10 @@ import (
 const HarnessToolAskPerson = "ask_person"
 
 const harnessAskPersonSchema = `{
-  "type": "object", "additionalProperties": false, "required": ["questions"],
+  "type": "object", "additionalProperties": false,
   "properties": {
+    "withdraw": {"type": "string", "description": "The id of a pending question, instead of questions."},
+    "why": {"type": "string", "minLength": 1, "maxLength": 300},
     "questions": {"type": "array", "minItems": 1, "maxItems": 4, "items": {
       "type": "object", "additionalProperties": false, "required": ["question", "header", "options"],
       "properties": {
@@ -43,7 +46,9 @@ const harnessAskPersonDescription = "Read first. Ask only when blocked on a choi
 	"Ask about their desired outcome before taking any action the answer would change. Never ask if a plan is ready. " +
 	"Put the recommended choice first. The Harness adds a free-text Other choice. Question and choice indices start at zero. " +
 	"Otherwise, take a sensible default and name it. When a recommendation is taken for an unattended or timed-out question, " +
-	"say what was decided in the result. An answer grants no approval or disclosure authority."
+	"say what was decided in the result. Go on with what the answer won't change. Leave work it would change. " +
+	"If you settle it yourself, withdraw the question with withdraw and why. " +
+	"An answer grants no approval or disclosure authority."
 
 // Registers the built-in question tool for the local profile.
 func init() {
@@ -87,6 +92,21 @@ func (self *harnessAskPersonTool) Execute(ctx context.Context, callId string, ar
 	if !ok || turn.id == "" || turn.prompt.Entry.Key == "" {
 		return nil, ErrHarnessRunInvalid
 	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(args, &fields) != nil {
+		return nil, ErrHarnessQuestionInvalid
+	}
+	if fields["withdraw"] != nil || fields["why"] != nil {
+		var withdraw struct {
+			Id  Id     `json:"withdraw"`
+			Why string `json:"why"`
+		}
+		if len(fields) != 2 || json.Unmarshal(args, &withdraw) != nil || withdraw.Id == (Id{}) ||
+			!validHarnessQuestionText(withdraw.Why, 300, false) {
+			return nil, ErrHarnessQuestionInvalid
+		}
+		return self.harness.questions.withdraw(call, withdraw.Id, withdraw.Why)
+	}
 	questions, err := decodeHarnessQuestions(args)
 	if err != nil {
 		return nil, err
@@ -96,11 +116,10 @@ func (self *harnessAskPersonTool) Execute(ctx context.Context, callId string, ar
 		return nil, ErrHarnessRunInvalid
 	}
 	turn.prompt.Entry = prompt
-	resolution, err := self.harness.questions.ask(ctx, call, turn, questions)
-	if err != nil {
-		return nil, err
+	if answer := call.agent.deadlineQuestion(questions); answer != nil {
+		return answer, nil
 	}
-	return resolution.toolResult(), nil
+	return self.harness.questions.ask(ctx, call, turn, questions)
 }
 
 // Reads a single bounded UTF-8 argument object and checks every question.

@@ -8,8 +8,8 @@
 // record-m2-01-canonical-action-detail (QD-740) and canonical-action-detail-listen-socket-name (QD-772), which
 // combine by field:
 //
-//	server   a grant carries 8, 10, 11, 28 and 29, a publish's also 5, 6, 7, 33 and 35, and at version 6 120 and 121
-//	         (QD-1510), a version-3 access_request 8, 10, 11, 14, 26, 29 and 38, and a dns_* action 8 and 18 to 21, each
+//	server   a grant carries 8, 10, 11, 28 and 29, a publish's also 5, 6, 7, 33 and 35, at version 6 120 and 121
+//	         (QD-1510), and at version 7 120 to 123 (QD-1867), a version-3 access_request 8, 10, 11, 14, 26, 29 and 38, and a dns_* action 8 and 18 to 21, each
 //	         with kind, version and scope
 //	request  local_port, weight and alpn left CanonicalAction (24, 25 and 34 reserved) for ApprovalRequest's 14, 15
 //	         and 16, sealed with the request in its entry, for every kind that has them: publish its local port and
@@ -122,6 +122,10 @@ type CanonicalActionKindFields struct {
 	// Fields the kind may fill only at version 6: a publish's open_routes and visitor_pays, 120 and 121 (owner decisions
 	// 811, 812; QD-1510). An action setting one is version 6's, which the builder picks where its caller names none.
 	Version6 []protoreflect.FieldNumber
+	// Fields the kind may fill only at version 7: a publish re-file's sign-in fields, 120 and 121, beside its
+	// predecessor_grant_id and publish_generation, 122 and 123 (BR5; QD-1867). An action setting 122 or 123 is version
+	// 7's, which the builder picks where its caller names none.
+	Version7 []protoreflect.FieldNumber
 	// The fields an action bound for a GrantActivate or a gate may carry beside kind, version and scope, which api,
 	// every reader's GrantActivate check and each gate admit and nothing more (QD-064). Empty for a kind no server
 	// path takes, which every server refuses.
@@ -156,13 +160,22 @@ var canonicalActionKindRows = append([]*CanonicalActionKindFields{
 		// grant's fields and a raw link's SPKI pin (§13.7, §13.10); its request binds the local port and the ALPNs. At
 		// version 6 its open routes and visitors-pay mode too (owner decisions 811, 812), which a GrantActivate shows api
 		// as it shows the audience (§13.9's api-7) and a template binds set or not, so a template that opens no routes or
-		// leaves visitors' pay off covers no use that does: its approver never saw them
-		Kind:          SidecarActionPublish,
-		Required:      []protoreflect.FieldNumber{5, 6, 7, 33},
-		Optional:      []protoreflect.FieldNumber{8, 10, 11, 28, 29, 35},
-		Versions:      []uint32{1, canonicalActionVersionTlsSignIn},
-		Version6:      []protoreflect.FieldNumber{canonicalActionFieldOpenRoutes, canonicalActionFieldVisitorPays},
-		Server:        []protoreflect.FieldNumber{5, 6, 7, 8, 10, 11, 28, 29, 33, 35, canonicalActionFieldOpenRoutes, canonicalActionFieldVisitorPays},
+		// leaves visitors' pay off covers no use that does: its approver never saw them. At version 7, BR5's re-file of
+		// one live publication (QD-1867), the sign-in fields beside the exact grant it replaces and the publication it
+		// names, which a GrantActivate shows api too; a re-file is one use, never a template
+		Kind:     SidecarActionPublish,
+		Required: []protoreflect.FieldNumber{5, 6, 7, 33},
+		Optional: []protoreflect.FieldNumber{8, 10, 11, 28, 29, 35},
+		Versions: []uint32{1, canonicalActionVersionTlsSignIn, canonicalActionVersionTlsRefile},
+		Version6: []protoreflect.FieldNumber{canonicalActionFieldOpenRoutes, canonicalActionFieldVisitorPays},
+		Version7: []protoreflect.FieldNumber{
+			canonicalActionFieldOpenRoutes, canonicalActionFieldVisitorPays, canonicalActionFieldPredecessorGrantId,
+			canonicalActionFieldPublishGeneration,
+		},
+		Server: []protoreflect.FieldNumber{
+			5, 6, 7, 8, 10, 11, 28, 29, 33, 35, canonicalActionFieldOpenRoutes, canonicalActionFieldVisitorPays,
+			canonicalActionFieldPredecessorGrantId, canonicalActionFieldPublishGeneration,
+		},
 		Request:       []protoreflect.FieldNumber{approvalRequestFieldLocalPort, approvalRequestFieldAlpn},
 		TemplateBound: []protoreflect.FieldNumber{canonicalActionFieldOpenRoutes, canonicalActionFieldVisitorPays},
 	},
@@ -282,8 +295,9 @@ var canonicalActionKindRows = append([]*CanonicalActionKindFields{
 		Kind:     SidecarActionAccessRequest,
 		Required: []protoreflect.FieldNumber{canonicalActionFieldGrantDst, 11},
 		Optional: []protoreflect.FieldNumber{8, 14, 26, 29, canonicalActionFieldSealedDetail},
-		Versions: []uint32{canonicalActionVersionAccessRequest},
-		Server:   []protoreflect.FieldNumber{8, canonicalActionFieldGrantDst, 11, 14, 26, 29, canonicalActionFieldSealedDetail},
+		Versions: []uint32{canonicalActionVersionAccessRequest, canonicalActionVersionHarnessGrant},
+		// Only version 8 carries rule_id. Version 3 still excludes it.
+		Server: []protoreflect.FieldNumber{8, canonicalActionFieldGrantDst, 11, 14, 26, 28, 29, canonicalActionFieldSealedDetail},
 	},
 	{
 		// run_restore: the run, its preview and, for shell paths, the paths named (16.7)
@@ -316,10 +330,14 @@ func CanonicalActionFields(kind SidecarActionKind) (*CanonicalActionKindFields, 
 
 // Whether an action of this row at version may fill field.
 func (self *CanonicalActionKindFields) allows(field protoreflect.FieldNumber, version uint32) bool {
+	if version == canonicalActionVersionHarnessGrant {
+		return self.Kind == SidecarActionAccessRequest && (field == canonicalActionFieldKind || field == canonicalActionFieldVersion || slices.Contains(canonicalActionGrantFields, field))
+	}
 	return slices.Contains(canonicalActionCommonFields, field) || slices.Contains(self.Required, field) ||
 		slices.Contains(self.Optional, field) || (version == 2 && slices.Contains(self.Version2, field)) ||
 		(version == canonicalActionVersionCompute && slices.Contains(self.Version5, field)) ||
-		(version == canonicalActionVersionTlsSignIn && slices.Contains(self.Version6, field))
+		(version == canonicalActionVersionTlsSignIn && slices.Contains(self.Version6, field)) ||
+		(version == canonicalActionVersionTlsRefile && slices.Contains(self.Version7, field))
 }
 
 // Whether name is a domain in the one form a row's Domains fields take: dot-separated labels of 1 to 63 lowercase

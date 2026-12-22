@@ -1,6 +1,6 @@
 // Outward action 27, support_send (DESIGN-COMPUTE §16.3, §28.8, D-SUP-5): an agent's message to URnetwork's support
 // that needs a decision, built at CanonicalAction version 5 with fields 3, 48, 70 and 80. A Harness run's message that
-// has read nothing untrusted, carries no private mark and names no file is no action at all, W (CO-45); every other
+// has read nothing untrusted, carries no private mark, names no file and has no floor is W (CO-45). Every other
 // agent's message is this kind:
 //
 //	a tainted run's message, with the support log's bundle or none     the classifier first (§27.4), the person when
@@ -30,6 +30,7 @@ import (
 	"slices"
 	"unicode/utf8"
 
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -48,7 +49,76 @@ const supportClientRefByteCount = 16
 const (
 	approvalComputeAutoRulePrivateData uint32 = 15
 	approvalComputeAutoRuleAttachment  uint32 = 16
+	approvalComputeAutoRuleHarnessRun  uint32 = 17
+	approvalComputeAutoRuleFloor       uint32 = 18
 )
+
+// The only signed reader sets for a kind 27 floor action (QD-2129).
+const (
+	supportReaderPerson = 1
+	supportReaderTriage = 2
+)
+
+// Lead both the request summary and the approver's local rendering with the same signed reader set.
+func supportReaderNotice(readers uint32) string {
+	switch readers {
+	case supportReaderPerson:
+		return "A person on URnetwork's support team will read this message."
+	case supportReaderTriage:
+		return "A person on URnetwork's support team, the AI agent and its model's provider will read this message."
+	default:
+		return ""
+	}
+}
+
+// The protobuf reader coalesces duplicate message fields and accepts an explicit zero. A floor proof must occupy
+// exactly one field 80, with its two typed fields present once each. Leave old messages without either field alone.
+func approvalSupportStoredCheck(action *protocol.CanonicalAction, stored []byte) error {
+	present := action.GetSupport().GetReaders() != 0
+	invalid := fmt.Errorf("%w: ambiguous support readers", ErrCanonicalActionInvalid)
+	count := 0
+	var last protowire.Number
+	for len(stored) > 0 {
+		number, wireType, n := protowire.ConsumeField(stored)
+		if n < 0 {
+			return invalid
+		}
+		current := stored[:n]
+		stored = stored[n:]
+		if number != canonicalActionFieldSupport {
+			continue
+		}
+		if wireType != protowire.BytesType {
+			return invalid
+		}
+		count += 1
+		_, _, prefix := protowire.ConsumeTag(current)
+		fields, _ := protowire.ConsumeBytes(current[prefix:])
+		for len(fields) > 0 {
+			field, kind, size := protowire.ConsumeField(fields)
+			if size < 0 {
+				return invalid
+			}
+			fields = fields[size:]
+			switch field {
+			case 8:
+				if !present || last != 0 || kind != protowire.VarintType {
+					return invalid
+				}
+				last = field
+			case 9:
+				if !present || last != 8 || kind != protowire.BytesType {
+					return invalid
+				}
+				last = field
+			}
+		}
+	}
+	if present && (last != 9 || count != 1) {
+		return invalid
+	}
+	return nil
+}
 
 // SupportFields.kind: FB section 4's hints in its order, 0 for none.
 const (
@@ -106,12 +176,16 @@ var supportSendActionKindRow = &CanonicalActionKindFields{
 }
 
 // Whether field 70 may name rule on kind's action: §27.7's rules that follow from the action alone, 1 to 10, and for
-// kind 27 private_data and attachment too.
+// kind 27 private_data, attachment and floor, for kind 24 harness_run.
 func approvalComputeAutoRuleAllowed(kind SidecarActionKind, rule uint32) bool {
 	if approvalComputeAutoRuleFirst <= rule && rule <= approvalComputeAutoRuleLast {
 		return true
 	}
-	return kind == SidecarActionSupportSend && (rule == approvalComputeAutoRulePrivateData || rule == approvalComputeAutoRuleAttachment)
+	if kind == SidecarActionTaintedSend && rule == approvalComputeAutoRuleHarnessRun {
+		return true
+	}
+	return kind == SidecarActionSupportSend && (rule == approvalComputeAutoRulePrivateData ||
+		rule == approvalComputeAutoRuleAttachment || rule == approvalComputeAutoRuleFloor)
 }
 
 // Field 80 (§16.3, §28.8): product urnetwork, an entry in FB's form or none, a kind FB names, the text whole within its
@@ -156,6 +230,15 @@ func approvalComputeSupportCheck(action *protocol.CanonicalAction, support *prot
 		}
 	}
 	auto := action.GetAuto()
+	readers := support.GetReaders()
+	scope := support.GetReaderScope()
+	if slices.Contains(auto.GetRules(), approvalComputeAutoRuleFloor) {
+		if supportReaderNotice(readers) == "" || len(scope) != sha256.Size || bytes.Equal(scope, make([]byte, sha256.Size)) {
+			return fmt.Errorf("%w: field 80's floor readers or scope", ErrCanonicalActionInvalid)
+		}
+	} else if readers != 0 || len(scope) != 0 {
+		return fmt.Errorf("%w: field 80's readers without rule floor", ErrCanonicalActionInvalid)
+	}
 	if (0 < len(files)) != slices.Contains(auto.GetRules(), approvalComputeAutoRuleAttachment) {
 		return fmt.Errorf("%w: field 70's attachment rule on a message with %d files", ErrCanonicalActionInvalid, len(files))
 	}
@@ -181,8 +264,8 @@ type SupportSendActionArgs struct {
 }
 
 // Kind 27's action at version 5, its field 70 built from args: basis taint for a tainted run's plain message, always
-// with private_data or attachment where the mark or a file makes it outward. Refused where nothing makes it outward:
-// a clean run's message with no mark and no file is W, and files no action.
+// with private_data, attachment or floor where the mark, a file or the verified readers make it outward.
+// A clean message without those conditions is W and files no action.
 func NewSupportSendAction(args *SupportSendActionArgs) (*StoredCanonicalAction, error) {
 	if args == nil || args.Support == nil || len(args.Body) == 0 {
 		return nil, fmt.Errorf("%w: a support_send without its message", ErrCanonicalActionInvalid)
@@ -193,6 +276,9 @@ func NewSupportSendAction(args *SupportSendActionArgs) (*StoredCanonicalAction, 
 	}
 	if 0 < len(args.Support.GetFiles()) {
 		rules = append(rules, approvalComputeAutoRuleAttachment)
+	}
+	if args.Support.GetReaders() != 0 || len(args.Support.GetReaderScope()) != 0 {
+		rules = append(rules, approvalComputeAutoRuleFloor)
 	}
 	auto := &protocol.AutoFields{Basis: approvalComputeAutoBasisTaint}
 	switch {

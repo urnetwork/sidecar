@@ -35,6 +35,8 @@ const (
 	ComputeChargeKindAdjustment ComputeChargeKind = 5
 	// One web search (§21).
 	ComputeChargeKindWebSearch ComputeChargeKind = 6
+	// An agent's own payment, counted on its budgets alone (QD-1904).
+	ComputeChargeKindX402Topup ComputeChargeKind = 8
 	// An hour of a compute plan's, a Team's or any network's hosted storage on URnetwork's file clusters, its logical
 	// stored bytes at the GB-month price ÷ 730, the search index's included; drawn from the balance and no budget, and
 	// first from the network's storage retention reserve (§48.11, §48.17).
@@ -50,6 +52,7 @@ var computeChargeKinds = []ComputeChargeKind{
 	ComputeChargeKindAdjustment,
 	ComputeChargeKindWebSearch,
 	ComputeChargeKindStorage,
+	ComputeChargeKindX402Topup,
 }
 
 // Every kind §9.6 names.
@@ -72,6 +75,8 @@ func (self ComputeChargeKind) String() string {
 		return "adjustment"
 	case ComputeChargeKindWebSearch:
 		return "web_search"
+	case ComputeChargeKindX402Topup:
+		return "x402_topup"
 	case ComputeChargeKindStorage:
 		return "storage"
 	}
@@ -88,9 +93,9 @@ func (self ComputeChargeKind) Valid() bool {
 	return false
 }
 
-// Whether a charge may carry the kind at launch: every kind but enclave_disk, which is reserved (§11.9).
+// Whether a charge may carry the kind at launch: excludes reserved and budget-only kinds.
 func (self ComputeChargeKind) Written() bool {
-	return self.Valid() && self != ComputeChargeKindEnclaveDisk
+	return self.Valid() && self != ComputeChargeKindEnclaveDisk && self != ComputeChargeKindX402Topup
 }
 
 // Whether the kind is an enclave's: its holds reach into the floor and budgets never bound it (§9.7, §16.4).
@@ -434,8 +439,8 @@ func (self ComputePaygoState) Valid() bool {
 }
 
 // A charge's units (§9.4): counts alone, each a typed column of the rollups, so an upsert adds them exactly. Inference
-// fills the tokens, an enclave's running time its seconds, host egress its bytes and a search its searches; an
-// adjustment has none.
+// fills the tokens, an enclave's running time its seconds, host egress its bytes, a search its searches and a storage
+// hour its stored bytes; an adjustment has none.
 //
 // Cache writes come by lifetime (§50.11, D-CACHE-16): CacheWriteTokens counts every cache-write token of the call,
 // whatever lifetime the provider kept it for, and CacheWriteLongTokens the part of them written at the model's longer
@@ -462,6 +467,10 @@ type ComputeUnits struct {
 	EgressBytes int64 `json:"egress_bytes"`
 	// One per search authorization Base shows used.
 	Searches int64 `json:"searches"`
+	// A storage hour's logical stored bytes, the count DESIGN §20.7 keeps, so its byte-hours for the hour it charges
+	// (DESIGN-SECOND-PASS.md §48.11, §9.6's kind 7 row). Only the charge keeps it: the rollups have no column for it, so
+	// a rollup's units hold zero (Rolled), and it is left out of the JSON at zero, so no other kind's units name it.
+	StoredBytes int64 `json:"stored_bytes,omitempty"`
 }
 
 // The sum of two units.
@@ -475,6 +484,7 @@ func (self ComputeUnits) Add(other ComputeUnits) ComputeUnits {
 		Seconds:              self.Seconds + other.Seconds,
 		EgressBytes:          self.EgressBytes + other.EgressBytes,
 		Searches:             self.Searches + other.Searches,
+		StoredBytes:          self.StoredBytes + other.StoredBytes,
 	}
 }
 
@@ -483,14 +493,16 @@ func (self ComputeUnits) Add(other ComputeUnits) ComputeUnits {
 func (self ComputeUnits) Valid() bool {
 	return 0 <= self.InputTokens && 0 <= self.OutputTokens && 0 <= self.CachedTokens &&
 		0 <= self.CacheWriteLongTokens && self.CacheWriteLongTokens <= self.CacheWriteTokens &&
-		0 <= self.Seconds && 0 <= self.EgressBytes && 0 <= self.Searches
+		0 <= self.Seconds && 0 <= self.EgressBytes && 0 <= self.Searches && 0 <= self.StoredBytes
 }
 
 // The units as a rollup keeps them: the cache writes' lifetimes summed in CacheWriteTokens, which the one
-// cache_write_tokens column holds (§50.11), and no part of them apart.
+// cache_write_tokens column holds (§50.11), and no part of them apart; and no stored bytes, which no rollup column
+// holds (a storage hour's line counts its charges and amounts).
 func (self ComputeUnits) Rolled() ComputeUnits {
 	rolled := self
 	rolled.CacheWriteLongTokens = 0
+	rolled.StoredBytes = 0
 	return rolled
 }
 
@@ -517,6 +529,7 @@ func ParseComputeUnits(data []byte) (ComputeUnits, error) {
 		"seconds":                 &units.Seconds,
 		"egress_bytes":            &units.EgressBytes,
 		"searches":                &units.Searches,
+		"stored_bytes":            &units.StoredBytes,
 	}
 	for name, raw := range fields {
 		target, ok := targets[name]

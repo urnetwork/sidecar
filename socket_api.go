@@ -165,8 +165,14 @@ type SocketRegistrationsResult struct {
 	// The service's clock in milliseconds, whose offset from the client's a listener applies to tickets
 	// (§9.6's step 4).
 	ServerTimeMillis uint64 `json:"server_time"`
-	// Every key a ticket may verify under, which is admission step 1's list.
+	// Every service key a ticket's evidence may verify under (§9.8): the Ed25519 signature a listener keeps as reach
+	// evidence and a dialer reads a ticket by, which admits nothing (D-SOCK-23).
 	TicketKeys []*SocketTicketKey `json:"ticket_keys"`
+	// One per entry, in the page's order, as Statuses: an ok entry's lease's ticket_key, 32 random bytes the service
+	// drew for its listen and keeps in the lease, given again at each heartbeat, and a lease Redis lost takes a fresh
+	// one; empty for every other status. A ticket's MAC under it is what admits (§9.6's step 1; owner decision 821,
+	// D-SOCK-23), so the answer goes only over TLS with no X25519 fallback (§6.9).
+	LeaseTicketKeys [][]byte `json:"lease_ticket_keys"`
 	// The urnetwork-edge network's id, which admission steps 3 and 6 compare a ticket's to.
 	UrnetworkEdge *connect.Id `json:"urnetwork_edge"`
 	// §20 has stopped new streams, so a listener answers quota (§9.6's step 5).

@@ -188,7 +188,7 @@ func (self *testDirectProviders) Enabled(ctx context.Context, id ComputeProvider
 // ExposureNanoUsd below its floor for calls, zero. And its settlement (INFER-M12-05): the network charged the provider's
 // whole charge, past the call's budget reservation (the provider's costliest worst case unless a test sets less room)
 // where it runs over, which it keeps as the call's overrun, nothing absorbed (Q-BAL-16 by the owner, QD-1678); and
-// §9.11's flags, a network's direct calls refused at its second mismatch in 30 days.
+// §44.7's provider pause after a second unanswered overrun in the window.
 type testDirectLedger struct {
 	stateLock sync.Mutex
 	// settled less unsettled charges
@@ -204,11 +204,10 @@ type testDirectLedger struct {
 	settles     []*ComputeDirectSettleRequest
 	charged     map[sidecar.Id]*ComputeDirectSettleAnswer
 	// each settled call's charge past its reservation, which the network was charged with the rest
-	overruns   map[sidecar.Id]int64
-	mismatches []*ComputeDirectMismatch
-	settleErr  error
-	// the time mismatches are counted against, a test's clock
-	now func() time.Time
+	overruns     map[sidecar.Id]int64
+	providerByOp map[sidecar.Id]ComputeProviderCode
+	mismatches   []*ComputeDirectMismatch
+	settleErr    error
 }
 
 func newTestDirectLedger() *testDirectLedger {
@@ -219,6 +218,7 @@ func newTestDirectLedger() *testDirectLedger {
 		settled:         map[sidecar.Id]*ComputeDirectSettleRequest{},
 		charged:         map[sidecar.Id]*ComputeDirectSettleAnswer{},
 		overruns:        map[sidecar.Id]int64{},
+		providerByOp:    map[sidecar.Id]ComputeProviderCode{},
 	}
 }
 
@@ -250,7 +250,9 @@ func (self *testDirectLedger) SettleDirect(ctx context.Context, request *Compute
 	delete(self.open, request.OpKey)
 	self.settled[request.OpKey] = &copied
 	self.charged[request.OpKey] = answer
+	self.providerByOp[request.OpKey] = hold.Provider
 	self.overruns[request.OpKey] = max(0, request.ChargeNanoUsd-reservation)
+	answer.OverrunNanoUsd = self.overruns[request.OpKey]
 	self.balanceNanoUsd -= answer.AmountNanoUsd
 	result := *answer
 	return &result, nil
@@ -264,19 +266,26 @@ func (self *testDirectLedger) FlagMismatch(ctx context.Context, mismatch *Comput
 	return nil
 }
 
-func (self *testDirectLedger) DirectAllowed(ctx context.Context, networkId sidecar.Id) (bool, error) {
+func (self *testDirectLedger) DirectAllowed(ctx context.Context, networkId sidecar.Id, provider ComputeProviderCode) (bool, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.err != nil {
 		return false, self.err
 	}
-	count := 0
-	for _, mismatch := range self.mismatches {
-		if mismatch.NetworkId == networkId && (self.now == nil || self.now().Sub(mismatch.Time) < 30*24*time.Hour) {
-			count += 1
+	times := []time.Time{}
+	for key, overrun := range self.overruns {
+		call := self.settled[key]
+		if self.providerByOp[key] == provider && call.NetworkId == networkId && overrun > 0 {
+			times = append(times, call.EndTime)
 		}
 	}
-	return count < 2, nil
+	slices.SortFunc(times, time.Time.Compare)
+	for i := 1; i < len(times); i++ {
+		if times[i].Sub(times[i-1]) <= 30*24*time.Hour {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 func (self *testDirectLedger) Hold(ctx context.Context, request *ComputeDirectHoldRequest) (*ComputeDirectHoldAnswer, error) {
@@ -639,6 +648,7 @@ func TestAuthorizeRefusesPastTheNetworksFloorAndProviders(t *testing.T) {
 		rows   *protocol.AclComputeRows
 		reason string
 	}{
+		{name: "stopped", rows: &protocol.AclComputeRows{Providers: []string{"*"}, DirectStopped: []string{"engy"}}, reason: ComputeDirectRefusedStopped},
 		{name: "floor", rows: &protocol.AclComputeRows{AssuranceFloor: protocol.ComputeAssurance_COMPUTE_ASSURANCE_AP, Providers: []string{"*"}},
 			reason: string(sidecar.ComputeModelRuleFloor)},
 		{name: "providers", rows: &protocol.AclComputeRows{AssuranceFloor: protocol.ComputeAssurance_COMPUTE_ASSURANCE_NONE, Providers: []string{"chutes"}},

@@ -9,20 +9,17 @@
 //	                       where that still covers the declared worst case, and admits only under the exposure rule,
 //	                       all in the network's one script (model.computeHoldDirectScript), then commits the row
 //	                       before anything is signed. One hold per authorization: a retry is a new admission
-//	ComputeDirectAllowed   whether a network's direct calls may be admitted: refused while a review finds a mismatch
-//	                       the network's, or while two mismatches no review dismissed fall within the settings' 30 days
-//	                       of each other, never its enclaves or TEE calls, which never ask (§9.11)
+//	ComputeDirectAllowed   whether unanswered overruns have paused this provider's direct calls (§44.7)
 //	ComputeDirectMismatch  the network flagged for a served model other than the declared entry, beyond its aliases
-//	                       (§6.6): recorded once a call in compute_direct_mismatch, answering whether its direct calls
-//	                       are now refused
-//	ComputeDirectReview    an operator's review of a mismatch: the network's, which refuses its direct calls, or
-//	                       dismissed, the provider's substitution, which counts nowhere
+//	                       (§6.6): recorded once a call in compute_direct_mismatch, answering whether this provider
+//	                       is paused
+//	ComputeDirectReview    an advisory review of a mismatch, independent of the provider pause
 //	ComputeDirectJudge     how a receipt's served model reads against the declared entry: declared (its id, an alias
 //	                       or a prefixed form recorded at the provider's gate), the provider's substitution (an id it
 //	                       listed only after the call's admission) or a mismatch
 //	ComputeDirectSettle    a direct call's settlement whole: ComputeSettle on the direct path, then the served model
 //	                       judged and a mismatch recorded, answering the charge, the provider's whole charge, and
-//	                       whether the network's direct calls are now refused
+//	                       whether this provider is paused
 //
 // Settling a direct call is ComputeSettle on the direct path (INFER's receipt or usage lookup, compute_direct_settle):
 // the outcome's amount is the provider's whole charge at the call's catalog version's prices of the model served, or
@@ -40,13 +37,9 @@
 // version and price read its row records, which a later read never changes, and a receipt naming an id the provider
 // listed after the call's admission is the provider's substitution (ComputeDirectJudge), never the network's.
 //
-// The mismatch record is compute_direct_mismatch, under compute-1 by the owner's answer QD-1476
-// (model/compute_hold_direct.go): its refusal is what bounds a lying device over time, so the direct hold's shortfall
-// bound is the settings' DirectExposureNanoUsd (computeHoldShortfallMax), the network's exposure: its open direct calls
-// run at most that past their reservations, which the network is charged, and, the second mismatch within the window
-// refusing the network, a device's lies at most twice that in the window (§9.7). The row names the network for a
-// review; no alarm does (IC-13). A row is kept the settings' DirectMismatchRetention and deleted with its network
-// (ComputeCloseNetwork, compute_rollup_day).
+// Mismatch rows (compute-1, QD-1476) support reviews. Only the provider's
+// unanswered overruns can pause it. DirectExposureNanoUsd still bounds
+// simultaneous shortfalls. The network pays every charge (QD-1678).
 //
 // Each function takes the Env first (owner decision 594). Safe for concurrent use: the network's script, the rows'
 // conditional moves and the mismatch record's key are the serialization.
@@ -118,34 +111,31 @@ func (self *ComputeDirectHoldRequest) holdRequest() *ComputeHoldRequest {
 	}
 }
 
-// Admits one direct call (see the file header): checked whole before any store, then refused with reason mismatch
-// where the network's direct calls are refused, else held by ComputeHold's direct path. A refusal is an answer, never
-// an error; an error means the ledger could not say, and the caller signs nothing.
+// Check the request before reading any store. A paused provider answers
+// provider_paused. The caller signs only after a successful hold.
 func ComputeDirectHold(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, request *ComputeDirectHoldRequest) (*ComputeHoldAnswer, error) {
 	holdRequest := request.holdRequest()
 	if err := computeHoldCheck(settings, holdRequest); err != nil {
 		return nil, err
 	}
-	allowed, err := ComputeDirectAllowed(env, ctx, settings, request.NetworkId)
+	allowed, err := ComputeDirectAllowed(env, ctx, settings, request.NetworkId, request.Provider)
 	if err != nil {
 		return nil, err
 	}
 	if !allowed {
-		return &ComputeHoldAnswer{Refusal: &ComputeRefusal{Reason: ComputeRefusalMismatch}}, nil
+		return &ComputeHoldAnswer{Refusal: &ComputeRefusal{Reason: ComputeRefusalProviderPaused}}, nil
 	}
 	return ComputeHold(env, ctx, settings, holdRequest)
 }
 
-// Whether networkId's direct calls may be admitted (§9.11): false while a review finds a mismatch the network's, or
-// while two mismatches no review dismissed fall within the settings' DirectMismatchWindow of each other. The broker asks
-// this for direct calls alone, so a refusal never touches a network's enclaves or TEE calls. An error means the record
-// could not say, and the caller admits nothing.
-func ComputeDirectAllowed(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, networkId operator.Id) (bool, error) {
+// A provider's pause is independent of operator reviews and of every other provider.
+// The broker checks it only for direct calls, failing closed on read errors.
+func ComputeDirectAllowed(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, networkId operator.Id, provider int16) (bool, error) {
 	var zero operator.Id
 	if networkId == zero {
 		return false, fmt.Errorf("%w: no network", ErrComputeLedgerArgs)
 	}
-	refused, err := model.ComputeDirectRefused(env, ctx, networkId, settings.DirectMismatchWindow)
+	refused, err := model.ComputeDirectRefused(env, ctx, networkId, provider)
 	if err != nil {
 		return false, err
 	}
@@ -170,8 +160,7 @@ type ComputeDirectMismatchReport struct {
 type ComputeDirectMismatchAnswer struct {
 	// The report's call was recorded now; false for a call recorded before, as a receipt delivered twice.
 	Recorded bool
-	// The network's direct calls are refused now (ComputeDirectAllowed), this mismatch the second in the window or a
-	// review standing.
+	// A pause is in effect for this provider, independently of the mismatch.
 	Refused bool
 }
 
@@ -190,15 +179,14 @@ func ComputeDirectMismatch(env operator.Env, ctx context.Context, settings *mode
 	if err != nil {
 		return nil, err
 	}
-	allowed, err := ComputeDirectAllowed(env, ctx, settings, report.NetworkId)
+	allowed, err := ComputeDirectAllowed(env, ctx, settings, report.NetworkId, report.Provider)
 	if err != nil {
 		return nil, err
 	}
 	return &ComputeDirectMismatchAnswer{Recorded: recorded, Refused: !allowed}, nil
 }
 
-// An operator's review of opKey's mismatch (§9.11), its reference a ticket's id: whether the network's direct calls are
-// refused after it. A review that dismisses the mismatches that refused a network admits its direct calls again.
+// An operator's review records its ticket. The returned pause is independent of that decision.
 // `sidecarctl`'s command for it is OPS's and not built; until it is, an operator reviews by this call alone.
 func ComputeDirectReview(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, opKey operator.Id, review model.ComputeDirectMismatchReview, ref string) (bool, error) {
 	clock, err := env.Clock()
@@ -209,7 +197,7 @@ func ComputeDirectReview(env operator.Env, ctx context.Context, settings *model.
 	if err != nil {
 		return false, err
 	}
-	allowed, err := ComputeDirectAllowed(env, ctx, settings, reviewed.NetworkId)
+	allowed, err := ComputeDirectAllowed(env, ctx, settings, reviewed.NetworkId, reviewed.Provider)
 	if err != nil {
 		return false, err
 	}
@@ -273,7 +261,7 @@ type ComputeDirectSettleAnswer struct {
 	// The served model's judgment.
 	Served ComputeDirectServed
 	// For a mismatch: whether this call's mismatch is recorded (now or by an earlier delivery), and whether the
-	// network's direct calls are refused now.
+	// provider is paused for this network.
 	MismatchRecorded bool
 	Refused          bool
 }
@@ -283,11 +271,25 @@ type ComputeDirectSettleAnswer struct {
 // released or vanished call flags nothing. An error after the settlement committed leaves it committed: a repeat of
 // the request finds the row settled and judges again.
 func ComputeDirectSettle(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, request *ComputeDirectSettleRequest) (*ComputeDirectSettleAnswer, error) {
+	served := ComputeDirectJudge(request.ServedModelId, request.DeclaredModelIds, request.ListedModelIds)
+	outcome := request.Outcome
+	if outcome != nil && served != ComputeDirectServedDeclared {
+		copied := *outcome
+		copied.ServedId = "other"
+		// A missing catalog list still requires mismatch review, but cannot
+		// turn a provider's unverified receipt text into a charge or metric label.
+		if served == ComputeDirectServedMismatch && slices.Contains(request.ListedModelIds, request.ServedModelId) {
+			if provider, ok := model.ComputeDirectProviderSlug(request.Provider); ok {
+				copied.ServedId = provider + "-" + request.ServedModelId
+			}
+		}
+		outcome = &copied
+	}
 	settled, err := ComputeSettle(env, ctx, settings, &ComputeSettleRequest{
 		NetworkId: request.NetworkId,
 		OpKey:     request.OpKey,
 		Path:      model.ComputeHoldPathDirect,
-		Outcome:   request.Outcome,
+		Outcome:   outcome,
 		Budgets:   request.Budgets,
 	})
 	if err != nil {
@@ -295,7 +297,7 @@ func ComputeDirectSettle(env operator.Env, ctx context.Context, settings *model.
 	}
 	answer := &ComputeDirectSettleAnswer{
 		State:  settled.State,
-		Served: ComputeDirectJudge(request.ServedModelId, request.DeclaredModelIds, request.ListedModelIds),
+		Served: served,
 	}
 	if settled.Outcome != nil {
 		answer.ChargedNanoUsd = settled.Outcome.AmountNanoUsd

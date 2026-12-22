@@ -229,7 +229,18 @@ func (self *searchEngineRemoteCorpus) Open(ctx context.Context, query *searchRem
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %w", errSearchRemoteQuery, err)
 	}
-	scopeRepos, err := engine.args.Scope.Repos(ctx)
+	var scopeRepos []*SearchScopeRepo
+	if member, ok := engine.args.Scope.(*memberSearchSource); ok {
+		seats := map[Id]memberSearchMailboxSeat{}
+		for _, ask := range asks {
+			if ask.mailbox != nil {
+				seats[ask.repoId] = ask.mailbox
+			}
+		}
+		scopeRepos, err = member.repos(ctx, seats)
+	} else {
+		scopeRepos, err = engine.args.Scope.Repos(ctx)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -371,6 +382,10 @@ func (self *searchEngineRemoteView) openRef(ctx context.Context, ask searchRemot
 		}
 		return searchRemoteRefRow{}, nil, err
 	}
+	if !snapshot.manifest.readyForRoot(indexRepoRoot(repo.Kind, repo.GroupInbox)) {
+		snapshot.Release()
+		return refuse(protocol.SearchServed_REFUSED_ALL_ABSENT)
+	}
 	held, err := engine.args.Cache.Ref(repo.RepoId, ref.indexId())
 	if err != nil {
 		snapshot.Release()
@@ -463,7 +478,7 @@ func (self *searchEngineRemoteView) openRef(ctx context.Context, ask searchRemot
 		for _, file := range snapshot.Files() {
 			files[file.Path] = file
 		}
-		paths := indexNewPaths(companion, indexRootNumber)
+		paths := indexPaths{root: snapshot.manifest.Root}
 		for _, planStep := range plan.steps {
 			if planStep.partition != searchPartitionAll || !planStep.held {
 				continue

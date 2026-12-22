@@ -67,7 +67,7 @@ const (
 	// evs and gkm: a peer the store admits, and an unadmitted client, whose authenticator gives it its own member's
 	// recovery wraps at gkm alone; every scope is the engines' to check.
 	StorageRouteScoped StorageRouteAccess = iota + 1
-	// The log's routes and a member's recovery wraps: an admitted or an unadmitted peer, the routes judging each.
+	// The log's routes, including the paired joiner's projection and own signed admission only.
 	StorageRoutePreAdmission
 	// POST /evs/v1/store/pair: any client of the network, a paired device's unpair and reach included.
 	StorageRoutePairing
@@ -81,8 +81,10 @@ const (
 // Whether a peer of class reaches a route of this access.
 func (self StorageRouteAccess) allows(class StoragePeerClass) bool {
 	switch self {
-	case StorageRouteScoped, StorageRoutePreAdmission:
-		return class == StoragePeerAdmitted || class == StoragePeerUnadmitted
+	case StorageRouteScoped:
+		return class == StoragePeerAdmitted || class == StoragePeerUnadmitted || class == StoragePeerAgentsVault
+	case StorageRoutePreAdmission:
+		return class == StoragePeerAdmitted || class == StoragePeerUnadmitted || class == StoragePeerJoining
 	case StorageRoutePairing:
 		return class == StoragePeerAdmitted || class == StoragePeerUnadmitted || class == StoragePeerMemberDevice || class == StoragePeerPaired
 	case StorageRoutePairedMail:
@@ -171,6 +173,8 @@ type StorageServiceArgs struct {
 	States AclContractStateSource
 	// Whether a state makes this store the network store; nil reads every store as an island (storage_peer.go).
 	NetworkStore func(state *ConfigState) bool
+	// The holder's own current designation and api's word on this joining client. Missing refuses.
+	verifyPairedJoin func(context.Context, *StoragePeer) bool
 	// Resumes migrate/'s records (§11.12), after the store opens and before it serves; nil resumes nothing.
 	ResumeMigrations func(ctx context.Context, service *StorageService) error
 	// Where the tasks log a failed run; nil is the leg's default.
@@ -215,6 +219,8 @@ func (self *storageServiceStates) Changed(networkId Id) {
 
 // One store's service. See the file header.
 type StorageService struct {
+	// A measured guest must re-establish the same live volume for every request.
+	volume    storageIndexerVolume
 	networkId Id
 	directory string
 	settings  *SidecarStorageSettings
@@ -295,7 +301,13 @@ func OpenStorageService(args *StorageServiceArgs) (*StorageService, error) {
 	clock := clockOrReal(args.Clock)
 	directory := StorageStoreDirectoryName(args.NetworkId, args.GenesisSha256)
 	ctx, cancel := context.WithCancel(context.Background())
+	volume, _ := storageFs.(storageIndexerVolume)
+	if volume != nil && (len(args.GenesisSha256) != 0 || args.AppHost || !volume.indexerHolds(args.NetworkId)) {
+		cancel()
+		return nil, ErrStorageStoreUnreachable
+	}
 	self := &StorageService{
+		volume:     volume,
 		networkId:  args.NetworkId,
 		directory:  directory,
 		settings:   settings,
@@ -437,6 +449,7 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 		self.hints.HintTeam(tip.GetVersion(), uint32(protocol.MessageType_AUTHORITY_HEAD_CHANGED))
 	}
 	self.logRoutes = NewConfigLogRoutes(self.sequencer, self.networkId, tuning.LogRoutes)
+	self.logRoutes.verifyPairedJoin = args.verifyPairedJoin
 	evsHandler := evs.Handler()
 	self.routes = []*storageRoute{
 		{pattern: "/evs/v1/", access: StorageRouteScoped, handler: evsHandler, engine: evs},
@@ -541,8 +554,16 @@ func (self *StorageService) route(path string) *storageRoute {
 	return found
 }
 
+// No stream, even an in-process one, extends a guest's store permission.
+func (self *StorageService) indexerCurrent() bool {
+	return self.volume == nil || self.volume.indexerHolds(self.networkId)
+}
+
 // The peer as the store judges it: the holder's own sidecar, in process, as admitted; any other by the classifier.
 func (self *StorageService) classify(peer *StoragePeer) (*StoragePeer, error) {
+	if !self.indexerCurrent() {
+		return nil, ErrStoragePeerRefused
+	}
 	if peer == nil || peer.NetworkId != self.networkId {
 		return nil, fmt.Errorf("%w: another network's client", ErrStoragePeerRefused)
 	}
@@ -692,6 +713,9 @@ func (storageServiceNoLimits) StorageLimits() (*QuotaLimits, bool) {
 // snapshot, with its frozen listing, and the log's tip and Genesis read from what the hold froze. ErrStorageExportHeld
 // while another export holds the store. The caller releases it.
 func (self *StorageService) ExportSnapshot(ctx context.Context) (*StorageExportSnapshot, error) {
+	if !self.indexerCurrent() {
+		return nil, ErrStorageStoreUnreachable
+	}
 	hold, err := self.backend.HoldExport(ctx)
 	if err != nil {
 		return nil, err

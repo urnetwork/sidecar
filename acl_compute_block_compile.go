@@ -68,9 +68,11 @@ func (self *aclCompiler) compileComputeBlock(rows *protocol.AclRows) error {
 		return aclCompileRefusal("a compute block while the network's compute_policy feature is off")
 	}
 	computeRows := &protocol.AclComputeRows{
+		Residency:             string(block.Residency),
 		AssuranceFloor:        block.AssuranceFloor,
 		EnclaveAssuranceFloor: block.EnclaveAssuranceFloor,
 		Providers:             aclSortedStrings(block.Providers),
+		DirectStopped:         aclSortedStrings(block.DirectStopped),
 		EnclaveShapes:         aclSortedStrings(block.EnclaveShapes),
 		SearchEnabled:         block.Search == nil || block.Search.Enabled == nil || *block.Search.Enabled,
 	}

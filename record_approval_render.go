@@ -34,7 +34,9 @@
 // its nested messages field by field, every string escaped visibly rather than dropped (ApprovalUntrustedText), a
 // send's or a body's whole text in a section of its own, and what the device could not show whole or check named as a
 // reason it takes no approval. Versions 1 to 4 render here as before, byte for byte, and so does version 6, a
-// publish's, with its open_routes and its visitor_pays by name (owner decisions 811, 812), each a field of its own.
+// publish's, with its open_routes and its visitor_pays by name (owner decisions 811, 812), each a field of its own,
+// and version 7, a re-file's, with its predecessor_grant_id and publish_generation in hex beside them (QD-1867), so
+// the card names the exact grant the approval replaces.
 //
 // Package-level functions are safe for concurrent use; a render is a value nothing changes. On every leg but the
 // ios_extension legs.
@@ -178,6 +180,9 @@ func approvalKindName(kind SidecarActionKind) string {
 // (QD-729), egress_change's (QD-799) and a share's, which half it is and the other network (QD-820), and empty for a
 // kind whose fields say it themselves.
 func approvalRenderMeaning(action *protocol.CanonicalAction) string {
+	if aclHarnessGrantAction(action) {
+		return fmt.Sprintf("Allow device %x to manage existing agents on %s until %s. They can prompt, steer or stop agents using the sponsor’s budget. They cannot launch agents or open a shell.", action.GetSubject(), action.GetGrantDst()[0], time.UnixMilli(action.GetExpiresMillis()).UTC().Format(time.RFC3339Nano))
+	}
 	switch SidecarActionKind(action.GetKind()) {
 	case SidecarActionMailTlsUnauthenticated:
 		return fmt.Sprintf("Send mail to %s through a mail server that cannot be authenticated: an active URnetwork edge could read it",
@@ -324,6 +329,13 @@ func RenderApprovalRequestDetail(request *StoredApprovalRequest, detail *protoco
 	}
 	render := approvalRenderHead(request)
 	render.Meaning = approvalRenderMeaning(action)
+	if request.Request.GetVersion() == approvalRequestVersion3 {
+		if SidecarActionKind(action.GetKind()) == SidecarActionMail {
+			render.Meaning = "Approving sends this message. " + render.Meaning
+		} else {
+			render.Meaning = "Approving creates this address. " + render.Meaning
+		}
+	}
 	message := action.ProtoReflect()
 	for _, number := range setFieldNumbers(message) {
 		switch number {

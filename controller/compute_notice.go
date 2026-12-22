@@ -1,6 +1,6 @@
 // The compute balance's billing notices (DESIGN-COMPUTE §9.8, §9.9, §9.12, DESIGN §7.4; BAL-M12-11): what auto-renew,
-// §9.9's states and a network's closure owe its billing contacts, the network's Owners and Billing admins, and the hint
-// §9.9's states owe every member device.
+// §9.9's states, a network's closure and credit expiry (DESIGN-SECOND-PASS.md §48.7) owe its billing contacts, the
+// network's Owners and Billing admins, and the hint §9.9's states owe every member device.
 //
 //	ComputeNotifier       the host's half (server's ComputeServerNotifier): owes a notice in the transaction of the
 //	                      change that owes it, on its account message outbox, so the notice exists exactly when the
@@ -10,8 +10,9 @@
 //	RegisterComputeNotifier  the host's registration, once a process
 //
 // A notice names its kind and figures, never a charge's content: amounts, a count, a time, opaque enclave ids. Where no
-// notifier is registered, as in a process that holds no outbox, a notice is owed to no one and its alarm counts it: a
-// notice never holds back the change that owes it, since a state change is what refuses spending.
+// notifier is registered, as in a process that holds no outbox, a notice is owed to no one and its alarm counts it.
+// The personal meter webhook installs the notifier before binding an invoice. An enqueue error rolls back that
+// binding for redelivery. Existing spending refusals retain their independent handling.
 
 package controller
 
@@ -39,6 +40,8 @@ const (
 	ComputeNoticeCardDetached ComputeNoticeKind = "card_detached"
 	// A monthly plan's invoice was not paid: Stripe's billing retry follows (§9.8).
 	ComputeNoticeMonthlyFailed ComputeNoticeKind = "monthly_failed"
+	// A personal pay-as-you-go invoice failed during collection (§9.8, QD-2221).
+	ComputeNoticePaygoFailed ComputeNoticeKind = "paygo_failed"
 	// §9.9's states, each change into one of them.
 	ComputeNoticeLow       ComputeNoticeKind = "low"
 	ComputeNoticeGrace     ComputeNoticeKind = "grace"
@@ -46,12 +49,26 @@ const (
 	// The network was deleted: its unspent purchased credit refunded where the market allows, the rest forfeited
 	// (§9.12).
 	ComputeNoticeClosed ComputeNoticeKind = "closed"
+	// An enclave's month renews in MonthReserveWarning and available can't cover the next: its AmountNanoUsd, the
+	// balance it read, the enclave in AtRiskEnclaveIds and its period's end in RetryTime (DESIGN-SECOND-PASS.md §48.13;
+	// tier-month-reserve-shapes).
+	ComputeNoticeMonthReserveDue ComputeNoticeKind = "month_reserve_due"
+	// A suspended network's hosted storage is deleted LeadDays from now, at DeleteTime, unless credit is added or the
+	// data moved to local islands (DESIGN-SECOND-PASS.md §48.11, Q-TIER-22; compute_storage_suspend.go).
+	ComputeNoticeStorageDelete ComputeNoticeKind = "storage_delete"
+	// The free balance lapses at ExpireTime, a year after the last credit added, unless a credit is added before
+	// (DESIGN-SECOND-PASS.md §48.7, D-TIER-39): owed 30 and 7 days ahead.
+	ComputeNoticeCreditExpiring ComputeNoticeKind = "credit_expiring"
 )
 
 // Every kind, in this file's order.
 var computeNoticeKinds = []ComputeNoticeKind{
 	ComputeNoticeTopUpFailed, ComputeNoticeTopUpOff, ComputeNoticeAuthenticationRequired, ComputeNoticeCardDetached,
-	ComputeNoticeMonthlyFailed, ComputeNoticeLow, ComputeNoticeGrace, ComputeNoticeSuspended, ComputeNoticeClosed,
+	ComputeNoticeMonthlyFailed, ComputeNoticePaygoFailed,
+	ComputeNoticeLow, ComputeNoticeGrace, ComputeNoticeSuspended, ComputeNoticeClosed,
+	ComputeNoticeMonthReserveDue,
+	ComputeNoticeStorageDelete,
+	ComputeNoticeCreditExpiring,
 }
 
 // Every kind a notice may be.
@@ -78,6 +95,14 @@ type ComputeNotice struct {
 	// A closure's: what went back to the card, and what was forfeited.
 	RefundedNanoUsd  int64
 	ForfeitedNanoUsd int64
+	// A hosted storage deletion's warning: its lead in days, the earliest the deletion may come, and the logical stored
+	// bytes it deletes, a count, never a name.
+	LeadDays        int
+	DeleteTime      *time.Time
+	StoredByteCount int64
+	// A credit expiry's: the date the free balance lapses, with BalanceNanoUsd what of it lapses then, reserves left
+	// out; nil for every other kind.
+	ExpireTime *time.Time
 }
 
 // The host's notices and hints (see the file header). Implementations are safe for concurrent use.

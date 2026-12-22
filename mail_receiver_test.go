@@ -593,11 +593,18 @@ func (self *mailReceiverTestWorld) startServing() {
 // error.
 func (self *mailReceiverTestWorld) handshake(dialerNetworkId Id) (*x509.Certificate, error) {
 	self.t.Helper()
+	return self.handshakeWithGroups(dialerNetworkId, nil)
+}
+
+// A sender offering groups, or the standard library's default when nil.
+func (self *mailReceiverTestWorld) handshakeWithGroups(dialerNetworkId Id, groups []tls.CurveID) (*x509.Certificate, error) {
+	self.t.Helper()
 	listenerEnd, senderEnd := newSocketStreamPipe(256 * 1024)
 	ticket := &protocol.SocketTicket{DialerNetworkId: dialerNetworkId.Bytes(), Name: "smtp/25/mx"}
 	self.listener.conns <- newSocketConn(listenerEnd, &SocketAddr{}, &SocketAddr{}, ticket, nil)
 	sender := tls.Client(newSocketConn(senderEnd, &SocketAddr{}, &SocketAddr{}, nil, nil), &tls.Config{
-		ServerName: testMailReceiverServerName,
+		ServerName:       testMailReceiverServerName,
+		CurvePreferences: groups,
 		// a sender in opportunistic mode takes any certificate (§2.8 EX3); what it was shown is what is checked
 		InsecureSkipVerify: true,
 	})
@@ -1029,6 +1036,28 @@ func TestMailReceiverStopsAtOnceWhenItsListenEnds(t *testing.T) {
 	}
 	if status := world.receiver.Status(); status.Listening || !strings.Contains(status.Problem, "listen") {
 		t.Fatalf("status after the gate refused %+v", status)
+	}
+}
+
+// The same receiver counts only older senders who completed the handshake.
+func TestMailReceiverCountsOlderSenderSessions(t *testing.T) {
+	world := newMailReceiverTestWorld(t, nil)
+	world.startServing()
+	older := []tls.CurveID{tls.X25519}
+	if _, err := world.handshakeWithGroups(NewId(), older); err == nil {
+		t.Fatal("accepted a stream outside the edge")
+	}
+	if _, err := world.handshakeWithGroups(world.edgeNetworkId, []tls.CurveID{tls.X25519MLKEM768}); err != nil {
+		t.Fatal(err)
+	}
+	if got := world.receiver.OlderTlsSessionCount(); got != 0 {
+		t.Fatalf("counted %d older senders before any arrived", got)
+	}
+	if _, err := world.handshakeWithGroups(world.edgeNetworkId, older); err != nil {
+		t.Fatal(err)
+	}
+	if got := world.receiver.OlderTlsSessionCount(); got != 1 {
+		t.Fatalf("counted %d older senders, want 1", got)
 	}
 }
 

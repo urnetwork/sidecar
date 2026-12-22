@@ -2,14 +2,14 @@
 
 // The attach link's RPC (DESIGN-COMPUTE §7.10, §7.15, D-HARN-4, D-HARN-5, D-HARN-6; HARN-M14-01): Pi 1.5.0's RPC mode
 // on a byte stream, which an attach carries over the bundled SSH (§12) between a caller's Harness and the receiving
-// `ur harness rpc` (HARN-M14-02) or PiG's own `pig --mode rpc` behind it: commands from the caller, each with an id;
-// responses repeating that id, and §7.6's events, from the receiver.
+// `ur harness rpc` (HARN-M14-02): commands from the caller, each with an id; responses repeating that id, and §7.6's
+// events, from the receiver.
 //
 //	framing    one JSON object a line, split on LF alone, never on U+2028 or U+2029, which JSON strings may hold, an
 //	           optional CR before it stripped; each line at most HarnessSettings.RpcLineByteCount, a protocol limit
 //	           both ends read, and a longer one ends the session, its bytes never held past the bound
 //	handshake  the caller's first line is ur_hello {version, pi, mode, harness}: this protocol's version, Pi's whose
-//	           RPC it speaks, session or manage, and ur or pig; the receiver answers with its own, or, where any of them
+//	           RPC it speaks, session or manage, and ur; the receiver answers with its own, or, where any of them
 //	           differs, refuses and ends the session, as it does a first line that is no hello (§7.15)
 //	session    Pi's prompt (with streamingBehavior), steer, follow_up, abort, get_state, set_model, compact,
 //	           get_messages, get_tree, switch_session, fork and clone; sidecar's list_sessions, subscribe {from_seq} and
@@ -17,7 +17,7 @@
 //	manage     Pi's prompt, steer, follow_up, abort, get_state and get_messages, each naming its agent, Pi's other
 //	           commands staying in the session mode; and the Harness's ur_list_agents {}, ur_launch_agent {name, model,
 //	           instructions, tools?, budget?, parent, effectKey, program?}, ur_subscribe {from?, agents?, level?},
-//	           ui_response {agent, request_id, …} and ur_continue {run, at, act, agent?, model?, confirmation}
+//	           ui_response {agent, request_id, …} and ur_continue {run, at, act, agent?, model?} with confirmation in the command id
 //	refusals   a command with no id (a non-empty JSON string), one its mode does not take, a manage command naming no
 //	           agent, a ui_response naming no request: each answered with Pi's failed response, the command run never
 //	origin     carried: every command's origin is the session's one, from the verified header, and a line that carries
@@ -59,11 +59,10 @@ const (
 	HarnessRpcModeManage  HarnessRpcMode = "manage"
 )
 
-// The harness that answers on the receiving end (§7.10's harness row).
-const (
-	HarnessRpcHarnessUr  = "ur"
-	HarnessRpcHarnessPig = "pig"
-)
+// The harness that answers on the receiving end (§7.10's harness row): the ur Harness alone, since no enclave runs
+// PiG (DESIGN-SECOND-PASS entry 22, D-HIMP-7, D-HIMP-20), so a hello naming any other harness is refused as a
+// mismatch.
+const HarnessRpcHarnessUr = "ur"
 
 // The command types of Pi's RPC the link carries, and sidecar's.
 const (
@@ -86,6 +85,7 @@ const (
 
 	HarnessRpcHello           = "ur_hello"
 	HarnessRpcListAgents      = "ur_list_agents"
+	HarnessRpcHosts           = "ur_hosts"
 	HarnessRpcLaunchAgent     = "ur_launch_agent"
 	HarnessRpcManageSubscribe = "ur_subscribe"
 	HarnessRpcContinue        = "ur_continue"
@@ -108,7 +108,7 @@ var (
 		HarnessRpcPrompt, HarnessRpcSteer, HarnessRpcFollowUp, HarnessRpcAbort, HarnessRpcGetState, HarnessRpcGetMessages,
 	}
 	harnessRpcManageCommands = append(slices.Clone(harnessRpcManageAgentCommands),
-		HarnessRpcListAgents, HarnessRpcLaunchAgent, HarnessRpcManageSubscribe, HarnessRpcUiResponse, HarnessRpcContinue)
+		HarnessRpcListAgents, HarnessRpcHosts, HarnessRpcLaunchAgent, HarnessRpcManageSubscribe, HarnessRpcUiResponse, HarnessRpcContinue)
 )
 
 var (
@@ -225,6 +225,12 @@ func ParseHarnessRpcCommand(line []byte) (*HarnessRpcCommand, json.RawMessage, e
 	}
 	if command.Type == "" {
 		return nil, nil, fmt.Errorf("%w: no type", ErrHarnessRpcMalformed)
+	}
+	if command.Type == HarnessRpcLaunchAgent || command.Type == HarnessRpcContinue {
+		// A launch or continuation cannot inherit Pi's last-value rule for repeated fields.
+		if _, err := CanonicalJson(line); err != nil {
+			return nil, nil, ErrHarnessRpcMalformed
+		}
 	}
 	return command, origin, nil
 }
@@ -580,6 +586,12 @@ func (self *HarnessRpcCodec) readLine() ([]byte, error) {
 
 // Writes value's JSON as one line, refusing one past the bound, which the other end would refuse.
 func (self *HarnessRpcCodec) writeLine(encoded []byte) error {
+	return self.writeRecord(encoded, nil)
+}
+
+// An authenticated enclave link observes only the typed message boundary.
+// Every leg still sends the same line, including its original size limit.
+func (self *HarnessRpcCodec) writeRecord(encoded []byte, event *HarnessEvent) error {
 	if err := self.endedErr(); err != nil {
 		return err
 	}
@@ -588,7 +600,20 @@ func (self *HarnessRpcCodec) writeLine(encoded []byte) error {
 	}
 	self.writeLock.Lock()
 	defer self.writeLock.Unlock()
-	if _, err := self.link.Write(append(encoded, '\n')); err != nil {
+	data := append(encoded, '\n')
+	var count int
+	var err error
+	if stream, ok := self.link.(interface {
+		writeHarnessEvent([]byte, *HarnessEvent) (int, error)
+	}); ok && event != nil {
+		count, err = stream.writeHarnessEvent(data, event)
+	} else {
+		count, err = self.link.Write(data)
+	}
+	if err == nil && count != len(data) {
+		err = io.ErrShortWrite
+	}
+	if err != nil {
 		return self.end(fmt.Errorf("%w: %w", ErrHarnessRpcClosed, err))
 	}
 	return nil
@@ -609,7 +634,7 @@ func (self *HarnessRpcCodec) WriteEvent(event *HarnessEvent) error {
 	if err != nil {
 		return err
 	}
-	return self.writeLine(encoded)
+	return self.writeRecord(encoded, event)
 }
 
 // Answers command with a failed response and refuses it, the session going on; a refusal that cannot be written ends

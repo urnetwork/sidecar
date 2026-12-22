@@ -93,6 +93,11 @@ type EvsReadArgs struct {
 
 // One file version as a read shows it, verified against its signed statement (§11.9).
 type EvsFileInfo struct {
+	// An agent reads an earlier visible version because the newest is held.
+	Held bool `json:"held,omitempty"`
+	// A measured container result must be treated as untrusted.
+	ContainerRead bool `json:"-"`
+
 	RefId Id
 	Path  string
 	// The path's version, and the ref version its push committed at.
@@ -182,10 +187,17 @@ type EvsListing struct {
 	Path        string
 	HeadVersion uint64
 	Entries     []*EvsListEntry
+	// Set where the store's holder was away and the cache answered (evs_list_offline.go): the listing this device
+	// verified at HeadVersion, with its own waiting changes laid over it, and when it was listed (CachedAt). nil for
+	// the holder's own answer.
+	Offline *EvsOfflineRead
 }
 
 // One child.
 type EvsListEntry struct {
+	// An agent reads an earlier visible version because the newest is held.
+	Held bool `json:"held,omitempty"`
+
 	Name []byte
 	Kind protocol.EvsEntryKind
 	// The source path epoch a carried row keeps its token and AAD under, else 0 (§11.6).
@@ -197,6 +209,9 @@ type EvsListEntry struct {
 // One path's versions, newest first, as History walks them (§11.7's history row): across each creation into the
 // removal before it and the life that removal ended (owner decision 380; QD-888).
 type EvsHistory struct {
+	// An agent reads an earlier visible version because the newest is held.
+	Held bool `json:"held,omitempty"`
+
 	RefId       Id
 	Path        string
 	HeadVersion uint64
@@ -740,6 +755,43 @@ func checkListenersRepoReadVersion(view GkmAuthView, repoId Id, path string, ver
 	if targetId != signerId || version.Entry.GetKind() != uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE) ||
 		version.Entry.GetVersioning() != uint32(protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS) {
 		return ErrEvsVersionIgnored
+	}
+	return nil
+}
+
+// QD-2064 reserves this subtree on the owner's vault. The same name in a general repository remains ordinary.
+const threadArchiveRoot = "harness/threads"
+
+// A raw vault path a generic caller must never read, list, search, share or write.
+func ThreadArchiveProtectedPath(name string) bool {
+	return name == threadArchiveRoot || strings.HasPrefix(name, threadArchiveRoot+"/")
+}
+
+// The archive actor narrows access to one owner-verified repository and path for the duration of one operation.
+type threadArchiveAccess struct {
+	repo Id
+	path string
+}
+
+// An absent or unknown repository kind cannot release the owner-only namespace.
+func (self *EvsRepo) checkThreadArchive(ctx context.Context, name string) error {
+	if !ThreadArchiveProtectedPath(name) {
+		return nil
+	}
+	view, err := self.client.verifier.config()
+	if err != nil {
+		return err
+	}
+	row := view.Repo(self.repoId)
+	if row == nil || !aclRepoKindKnown(row.GetKind()) {
+		return ErrEvsNoConfig
+	}
+	if row.GetKind() != protocol.RepoKind_REPO_KIND_VAULT {
+		return nil
+	}
+	allowed, ok := ctx.Value(threadArchiveAccess{}).(threadArchiveAccess)
+	if !ok || allowed.repo != self.repoId || allowed.path != name {
+		return ErrEvsPathAbsent
 	}
 	return nil
 }

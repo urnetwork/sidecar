@@ -20,6 +20,7 @@
 package sidecar
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -37,6 +38,11 @@ func harnessLegWorkspaceByteCount(settings *HarnessSettings) int64 {
 
 // One agent's workspace.
 type harnessWorkspace struct {
+	clock Clock
+	// Present only in the agents' image. There is no daemon host path.
+	container    harnessContainerFiles
+	names        workspaceNames
+	volume       harnessVolumeObserver
 	hostPath     string
 	root         *os.Root
 	capByteCount int64
@@ -63,6 +69,8 @@ func newHarnessWorkspace(args *harnessWorkspaceArgs) (*harnessWorkspace, error) 
 		return nil, err
 	}
 	return &harnessWorkspace{
+		clock:        clockOrReal(args.Clock),
+		volume:       args.volume,
 		hostPath:     hostPath,
 		root:         root,
 		capByteCount: args.CapByteCount,
@@ -82,6 +90,11 @@ func (self *harnessWorkspace) CapByteCount() int64 {
 
 // Removes the workspace and everything in it, as its run ends. Every later use is refused.
 func (self *harnessWorkspace) Remove() error {
+	return self.closeWorkspace(true)
+}
+
+// Release the directory handle even when saving unsent work failed and its files must stay.
+func (self *harnessWorkspace) closeWorkspace(remove bool) error {
 	first := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -94,7 +107,15 @@ func (self *harnessWorkspace) Remove() error {
 	if !first {
 		return nil
 	}
-	self.root.Close()
+	if self.container != nil {
+		return self.container.Close()
+	}
+	if err := self.root.Close(); err != nil {
+		return err
+	}
+	if !remove {
+		return nil
+	}
 	return os.RemoveAll(self.hostPath)
 }
 
@@ -119,7 +140,7 @@ func (self *harnessWorkspace) Usage() (int64, error) {
 		return 0, err
 	}
 	total := int64(0)
-	err := fs.WalkDir(self.root.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
+	err := fs.WalkDir(self.walkFS(), ".", func(name string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			// a file gone since the listing counts nothing
 			if errors.Is(err, fs.ErrNotExist) {
@@ -167,6 +188,10 @@ func (self *harnessWorkspace) Open(name string) (*os.File, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
+	if self.container != nil {
+		file, err := self.container.openFile(held)
+		return file, held, harnessWorkspaceError(err)
+	}
 	file, err := self.root.Open(harnessWorkspaceHostName(held))
 	return file, held, harnessWorkspaceError(err)
 }
@@ -180,6 +205,10 @@ func (self *harnessWorkspace) Stat(name string) (fs.FileInfo, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
+	if self.container != nil {
+		info, err := self.container.Stat(held)
+		return info, held, harnessWorkspaceError(err)
+	}
 	info, err := self.root.Stat(harnessWorkspaceHostName(held))
 	return info, held, harnessWorkspaceError(err)
 }
@@ -191,6 +220,7 @@ func (self *harnessWorkspace) ReadFile(name string, limit int64) ([]byte, string
 		return nil, held, err
 	}
 	defer file.Close()
+	started := self.volume.begin()
 	data, err := io.ReadAll(io.LimitReader(file, limit+1))
 	if err != nil {
 		return nil, held, harnessWorkspaceError(err)
@@ -198,6 +228,7 @@ func (self *harnessWorkspace) ReadFile(name string, limit int64) ([]byte, string
 	if limit < int64(len(data)) {
 		return nil, held, fmt.Errorf("%s is larger than %d bytes", held, limit)
 	}
+	self.volume.end(started, int64(len(data)))
 	return data, held, nil
 }
 
@@ -221,6 +252,9 @@ func (self *harnessWorkspace) WriteFile(name string, data []byte) (string, error
 
 // Writes held with its mutation lock held.
 func (self *harnessWorkspace) writeWithMutation(held string, data []byte) error {
+	if self.container != nil {
+		return self.saveContainerFile(held, data, nil, false)
+	}
 	usage, err := self.Usage()
 	if err != nil {
 		return err
@@ -243,7 +277,14 @@ func (self *harnessWorkspace) writeWithMutation(held string, data []byte) error 
 			return harnessWorkspaceError(err)
 		}
 	}
-	return harnessWorkspaceError(self.root.WriteFile(harnessWorkspaceHostName(held), data, 0o600))
+	started := self.volume.begin()
+	if err := self.root.WriteFile(harnessWorkspaceHostName(held), data, 0o600); err != nil {
+		return harnessWorkspaceError(err)
+	}
+	self.volume.end(started, int64(len(data)))
+	info, _ := self.root.Lstat(harnessWorkspaceHostName(held))
+	self.names.publishFile(held, data, self.clock.Now(), info)
+	return nil
 }
 
 // The entries of a directory of the workspace.
@@ -255,11 +296,53 @@ func (self *harnessWorkspace) ReadDir(name string) ([]fs.DirEntry, string, error
 	if err != nil {
 		return nil, "", err
 	}
-	entries, err := fs.ReadDir(self.root.FS(), held)
+	entries, err := fs.ReadDir(self.walkFS(), held)
 	return entries, held, harnessWorkspaceError(err)
 }
 
 // The workspace as a file system to walk, its root's view: links that resolve outside are refused there.
 func (self *harnessWorkspace) walkFS() fs.FS {
+	if self.container != nil {
+		return self.container
+	}
 	return self.root.FS()
+}
+
+// Restore the absence of a file created by this failed verified slice.
+// Its canonical name is still held under the mutation lock.
+func (self *harnessWorkspace) undoCreatedFile(held string) error {
+	if self.container != nil {
+		return ErrHarnessWorkspacePath
+	}
+	return harnessWorkspaceError(self.root.Remove(harnessWorkspaceHostName(held)))
+}
+
+// Linux supplies this adapter only in the measured agents' image.
+// All paths, including scan and editor paths, use the same descriptor.
+type harnessContainerFiles interface {
+	fs.ReadDirFS
+	fs.StatFS
+	io.Closer
+	openFile(name string) (*os.File, error)
+	write(name string, data, expected []byte, createOnly bool) (fs.FileInfo, error)
+	belongsTo(container HarnessContainer) bool
+	admit(ctx context.Context) error
+}
+
+// A confined write publishes the descriptor's result before returning.
+// The container's filesystem enforces its volume limit. Edits and writes
+// are also bounded by the single-file cap used for the tool's reads.
+func (self *harnessWorkspace) saveContainerFile(held string, data, expected []byte, createOnly bool) error {
+	if err := self.usable(); err != nil {
+		return err
+	}
+	if int64(len(data)) > self.capByteCount {
+		return ErrHarnessWorkspaceFull
+	}
+	info, err := self.container.write(held, data, expected, createOnly)
+	if err != nil {
+		return err
+	}
+	self.names.publishFile(held, data, info.ModTime(), info)
+	return nil
 }

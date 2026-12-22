@@ -30,7 +30,7 @@ func TestSafetyRuleNumbersAreTheDesigns(t *testing.T) {
 	names := []string{
 		"other_member", "reaches_people", "unclassified", "own_definition", "interactive", "continue_run",
 		"private_container", "amount", "secret", "hidden_text", "new_destination", "audience", "flagged_url",
-		"inputs_unknown", "private_data", "attachment",
+		"inputs_unknown", "private_data", "attachment", "harness_run", "floor", "untrusted_target",
 	}
 	for i, name := range names {
 		rule := SafetyRule(i + 1)
@@ -38,22 +38,34 @@ func TestSafetyRuleNumbersAreTheDesigns(t *testing.T) {
 			t.Errorf("rule %d reads %q, want %s", i+1, rule, name)
 		}
 	}
-	if SafetyRule(0).Known() || SafetyRule(17).Known() {
+	if SafetyRuleUntrustedTarget != 19 || SafetyRuleUntrustedTarget.String() != "untrusted_target" {
+		t.Fatal("expected the verdict-only rule at 19")
+	}
+	if SafetyRule(0).Known() || SafetyRule(20).Known() {
 		t.Error("a rule §27.7 does not give reads as known")
 	}
+	for _, kind := range safetyAutoKinds {
+		if SafetyRuleUntrustedTarget.InAction(kind) || approvalComputeAutoRuleAllowed(kind, uint32(SafetyRuleUntrustedTarget)) {
+			t.Errorf("kind %d accepted a rule that requires a check at decision time", kind)
+		}
+	}
 	if uint32(SafetyRuleOtherMember) != approvalComputeAutoRuleFirst || uint32(SafetyRuleHiddenText) != approvalComputeAutoRuleLast ||
-		uint32(SafetyRulePrivateData) != approvalComputeAutoRulePrivateData || uint32(SafetyRuleAttachment) != approvalComputeAutoRuleAttachment {
+		uint32(SafetyRulePrivateData) != approvalComputeAutoRulePrivateData || uint32(SafetyRuleAttachment) != approvalComputeAutoRuleAttachment ||
+		uint32(SafetyRuleHarnessRun) != approvalComputeAutoRuleHarnessRun || uint32(SafetyRuleFloor) != approvalComputeAutoRuleFloor {
 		t.Error("the rules' numbers differ from CACL's checks of field 70")
 	}
 	if safetyAutoBasisTaint != approvalComputeAutoBasisTaint || safetyAutoBasisAlways != approvalComputeAutoBasisAlways {
 		t.Error("the bases differ from CACL's")
 	}
-	for rule := SafetyRuleOtherMember; rule <= SafetyRuleAttachment; rule += 1 {
+	for rule := SafetyRuleOtherMember; rule <= SafetyRuleUntrustedTarget; rule += 1 {
 		inAction := rule <= SafetyRuleHiddenText
 		if rule.InAction(SidecarActionFetchUnlistedUrl) != inAction {
 			t.Errorf("%s in a kind-23 action: %v", rule, rule.InAction(SidecarActionFetchUnlistedUrl))
 		}
-		support := inAction || rule == SafetyRulePrivateData || rule == SafetyRuleAttachment
+		if rule.InAction(SidecarActionTaintedSend) != (inAction || rule == SafetyRuleHarnessRun) {
+			t.Errorf("%s in a kind-24 action", rule)
+		}
+		support := inAction || rule == SafetyRulePrivateData || rule == SafetyRuleAttachment || rule == SafetyRuleFloor
 		if rule.InAction(SidecarActionSupportSend) != support {
 			t.Errorf("%s in a kind-27 action: %v", rule, rule.InAction(SidecarActionSupportSend))
 		}
@@ -91,6 +103,9 @@ func TestSafetyAutoFieldsPerKind(t *testing.T) {
 		{name: "a send on a person's own definition", kind: SidecarActionServiceWrite,
 			facts: &SafetyAutoFacts{ReachesPeople: true, Unclassified: true, OwnDefinition: true, Secrets: secrets}, basis: 1,
 			rules: []SafetyRule{SafetyRuleReachesPeople, SafetyRuleUnclassified, SafetyRuleOwnDefinition}},
+		{name: "support under a floor", kind: SidecarActionSupportSend,
+			facts: &SafetyAutoFacts{PrivateData: true, Attachment: true, Floor: true, Secrets: secrets}, basis: 2,
+			rules: []SafetyRule{SafetyRulePrivateData, SafetyRuleAttachment, SafetyRuleFloor}},
 		{name: "support with a file from a private run", kind: SidecarActionSupportSend,
 			facts: &SafetyAutoFacts{OutwardInAnyRun: true, PrivateData: true, Attachment: true, Secrets: secrets}, basis: 2,
 			rules: []SafetyRule{SafetyRulePrivateData, SafetyRuleAttachment}},

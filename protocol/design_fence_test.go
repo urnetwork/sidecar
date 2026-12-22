@@ -69,6 +69,9 @@ var testComputeFencePlacements = map[string]testComputeFencePlacement{
 	"AttestationResult": {path: "protocol/attest.proto"},
 	// §6.6's header, INFER's (C-36)
 	"ComputeInferHeader": {path: "protocol/infer.proto"},
+	// §6.6.1, the catalog and its published tiers (QD-2125).
+	"InferCatalogModel": {path: "protocol/infer.proto"},
+	"InferCatalogTier":  {path: "protocol/infer.proto"},
 	// §6.8's fields 11-15 on RECORD.md section 12's body: INFER-M11-07's 11-14, CTXH-M11-01's 15 (C-26)
 	"ModelCallBody": {path: "protocol/record.proto", extends: true},
 	// §21.5's payment, SRCH-M13-01's (C-36)
@@ -89,6 +92,9 @@ var testComputeFencePlacements = map[string]testComputeFencePlacement{
 	"AutoInput":        {path: "protocol/record.proto"},
 	// §28.12's kind 30 support_message, whose body RECORD.md section 6.4 takes beside the other kinds' (support-skill)
 	"SupportMessageBody": {path: "protocol/record.proto"},
+	// §29.13's sealed program definition and per-agent selection.
+	"ProgramBody":      {path: "protocol/program.proto"},
+	"ProgramAgentBody": {path: "protocol/program.proto"},
 }
 
 // A fence's block comments, which DESIGN-COMPUTE.md's use (ApprovalChannel's /* DESIGN's 0-3 */) and DESIGN.md's do not.
@@ -133,11 +139,19 @@ type testFenceField struct {
 	number   int32
 	typeName string
 	repeated bool
+	optional bool
 	// a DESIGN-COMPUTE.md fence adds it to a message another document writes, so it is unbuilt until declared
 	extension bool
 	// compute's wire in a declaration that is not (testMarkComputeWire): an extension's field, or one of
 	// design_unfenced_test.go's compute entries, so the draft reports a difference in it rather than failing
 	computeWire bool
+}
+
+// QD-2147 reserves exactly the two synthetic markers for the authenticated
+// signer decision. A new optional declaration elsewhere still fails.
+func testFenceSignerPresence(path string, message string, field testFenceField) bool {
+	return path == "protocol/websearch.proto" && (message == "SearchSignerOperatorStop" || message == "SearchSignerOperatorAnswer") &&
+		field.name == "revision" && field.number == 1 && field.typeName == "int64" && !field.repeated
 }
 
 // A message as a fence writes it, with the file that fence places it in.
@@ -306,8 +320,12 @@ func testParseFenceSource(
 					continue
 				}
 				field := testFenceField{}
-				if tokens[0] == "repeated" {
+				switch tokens[0] {
+				case "repeated":
 					field.repeated = true
+					tokens = tokens[1:]
+				case "optional":
+					field.optional = true
 					tokens = tokens[1:]
 				}
 				field.typeName = tokens[0]
@@ -879,9 +897,9 @@ func testSorted(numbers []int32) []int32 {
 
 // How files differ from fences, in both directions, over every file of the package, so nothing a file adds goes
 // unread. A declaration matches its fence in the file that holds it, each field's number, name, type and cardinality,
-// each enum value and each reservation. Beyond that it may hold no option, optional field, oneof, nested declaration
-// or extension, because no fence writes one and each can change an encoding or add to the wire without touching a
-// number; a map field's entry message is the one nesting allowed. A file holds no service, no extension, and no
+// each enum value and each reservation. The only oneofs are the synthetic presence markers of fields explicitly
+// fenced as optional. A map entry is the only permitted nested declaration. The comparison still rejects options
+// and extensions, which can change an encoding without touching a number. A file holds no service, no extension and no
 // option but go_package, which a release rewrites. Comments, declaration order, imports and JSON names are not
 // compared: none reaches the wire. SignedType's fence is its zero value and a comment, because owners add values with
 // their formats (§6.11), so its values need only be contained, and signed_registry_test.go holds the rest. These are
@@ -904,7 +922,7 @@ func testWireReport(
 	fences *testFences, files *protoregistry.Files,
 ) (differences []string, computeDifferences []string, unbuilt []string) {
 	fences, differences = testOwner821WireFences(fences)
-	fences, secondPassFindings := testSecondPassWireFences(fences)
+	fences, secondPassFindings := testSecondPassWireFences(fences, testSecondPassFields, testSecondPassMessages)
 	differences = append(differences, secondPassFindings...)
 	computeDifferences = []string{}
 	unbuilt = []string{}
@@ -972,7 +990,16 @@ func testWireReport(
 			if field.IsList() != want.repeated {
 				report(compute, "%s.%s repeated is %t, and its fence writes %t", name, want.name, field.IsList(), want.repeated)
 			}
-			if field.HasOptionalKeyword() {
+			presence := testFenceSignerPresence(fence.path, name, want)
+			if want.optional != presence {
+				report(compute, "%s.%s has an unauthorized optional declaration or lost a required one", name, want.name)
+			}
+			if presence {
+				marker := field.ContainingOneof()
+				if !field.HasOptionalKeyword() || !field.HasPresence() || marker == nil || !marker.IsSynthetic() {
+					report(compute, "%s.%s lost its optional presence", name, want.name)
+				}
+			} else if field.HasOptionalKeyword() {
 				report(compute, "%s.%s is optional, which changes its encoding", name, want.name)
 			}
 			if proto.Size(field.Options()) != 0 {
@@ -991,8 +1018,13 @@ func testWireReport(
 		if proto.Size(message.Options()) != 0 {
 			report(fence.computeWire, "%s sets options: %v", name, message.Options())
 		}
-		if message.Oneofs().Len() != 0 {
-			report(fence.computeWire, "%s holds a oneof", name)
+		for i := range message.Oneofs().Len() {
+			oneof := message.Oneofs().Get(i)
+			if !oneof.IsSynthetic() || oneof.Fields().Len() != 1 || !slices.ContainsFunc(fence.fields, func(field testFenceField) bool {
+				return field.optional && testFenceSignerPresence(fence.path, name, field) && field.name == string(oneof.Fields().Get(0).Name())
+			}) {
+				report(fence.computeWire, "%s holds a oneof", name)
+			}
 		}
 		nested := message.Messages()
 		for i := range nested.Len() {
@@ -1227,6 +1259,8 @@ func TestWireDifferencesCatchPlantedFaults(t *testing.T) {
 		name   string
 		want   string
 		mutate func(fileProtos testFileProtos)
+		// the owner decision 821 lines the case reads in place of testOwner821Fields; nil keeps that list
+		owner821 []testOwner821Field
 	}{
 		{
 			name: "ReaderKey's numbers swapped",
@@ -1327,11 +1361,12 @@ func TestWireDifferencesCatchPlantedFaults(t *testing.T) {
 			},
 		},
 		{
-			name: "declaring a planned owner decision 821 field with its exception still listed",
-			want: "SignedSocketTicket.mac is declared and not written",
-			mutate: func(fileProtos testFileProtos) {
-				message := testPlantedMessage(t, fileProtos, "protocol/socket.proto", "SignedSocketTicket")
-				message.Field = append(message.Field, testNewField("mac", 4, bytesKind))
+			// SignedSocketTicket.mac is declared since sig-tickets, so its old line stands in for one left behind
+			name:   "declaring a planned owner decision 821 field with its exception still listed",
+			want:   "SignedSocketTicket.mac is declared and not written",
+			mutate: func(fileProtos testFileProtos) {},
+			owner821: []testOwner821Field{
+				{"SignedSocketTicket", testFenceField{name: "mac", number: 4, typeName: "bytes"}, "", "sig-tickets"},
 			},
 		},
 		{
@@ -1353,19 +1388,18 @@ func TestWireDifferencesCatchPlantedFaults(t *testing.T) {
 			},
 		},
 		{
-			name: "declaring a folded second-pass field with its line still in testSecondPassFields",
-			want: "TranscriptBody.links is declared and not written",
+			name: "a transcript without its file links",
+			want: "TranscriptBody.links is written and not declared",
 			mutate: func(fileProtos testFileProtos) {
-				message := testPlantedMessage(t, fileProtos, "protocol/record.proto", "TranscriptBody")
-				message.Field = append(message.Field, testNewField("links", 5, bytesKind))
+				dropField(testPlantedMessage(t, fileProtos, "protocol/record.proto", "TranscriptBody"), "links")
 			},
 		},
 		{
-			name: "declaring the pending second-pass message",
-			want: "urnetwork.sidecar.FileLink is declared while its second-pass entry 9 is pending",
+			name: "a renumbered file id on the declared link",
+			want: "FileLink.file_id is 15, and its fence writes 10",
 			mutate: func(fileProtos testFileProtos) {
-				file := fileProtos["protocol/record.proto"]
-				file.MessageType = append(file.MessageType, &descriptorpb.DescriptorProto{Name: proto.String("FileLink")})
+				message := testPlantedMessage(t, fileProtos, "protocol/record.proto", "FileLink")
+				testPlantedField(t, message, "file_id").Number = proto.Int32(15)
 			},
 		},
 		{
@@ -1451,8 +1485,34 @@ func TestWireDifferencesCatchPlantedFaults(t *testing.T) {
 	if differences := testWireDifferences(fences, control); len(differences) != 0 {
 		t.Fatalf("the unplanted copy differs: %v", differences)
 	}
+	// Both declarations shipped together. Put their old exceptions back on a private copy of the fences,
+	// leaving the descriptors well formed and the real exception lists untouched.
+	pending, findings := testSecondPassWireFences(fences, []testSecondPassField{
+		{message: "TranscriptBody", future: testFenceField{name: "links", number: 5, typeName: "FileLink", repeated: true}, entry: "entry 9"},
+	}, []testSecondPassMessage{
+		{name: "FileLink", path: "protocol/record.proto", entry: "entry 9"},
+	})
+	if len(findings) != 0 {
+		t.Fatalf("planting entry 9 exceptions: %v", findings)
+	}
+	differences := testWireDifferences(pending, control)
+	for _, want := range []string{
+		"TranscriptBody.links is declared and not written",
+		"urnetwork.sidecar.FileLink is declared while its second-pass entry 9 is pending",
+	} {
+		if !testHasDifference(differences, want) {
+			t.Errorf("entry 9 exceptions: wanted %q, found %v", want, differences)
+		}
+	}
+	owner821 := testOwner821Fields
+	defer func() { testOwner821Fields = owner821 }()
 	for _, c := range cases {
+		testOwner821Fields = owner821
+		if c.owner821 != nil {
+			testOwner821Fields = c.owner821
+		}
 		differences := testWireDifferences(fences, testPlantedFiles(t, c.mutate))
+		testOwner821Fields = owner821
 		if !testHasDifference(differences, c.want) {
 			t.Errorf("%s: wanted %q, found %v", c.name, c.want, differences)
 		}
@@ -1530,7 +1590,7 @@ func TestComputeFencesAreReadAndPlaced(t *testing.T) {
 		}
 		return testSorted(numbers)
 	}
-	if got := extensionNumbers("ModelCallBody"); !slices.Equal(got, []int32{11, 12, 13, 14, 15}) {
+	if got := extensionNumbers("ModelCallBody"); !slices.Equal(got, []int32{11, 12, 13, 14, 15, 16, 17}) {
 		t.Errorf("ModelCallBody's extension fields are %v", got)
 	}
 	if got := extensionNumbers("ApprovalDecision"); !slices.Equal(got, []int32{15, 16}) {

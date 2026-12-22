@@ -49,6 +49,12 @@ const (
 // A release changes these values, so tests verify against testdata/signed/origins.json's fixture origins instead.
 var webAuthnOrigins = [...]string{"https://ur.io"}
 
+// A native host must recognize the current release origin before asking
+// for a new credential. The complete verifier checks the returned bytes.
+func WebAuthnOriginAllowed(origin string) bool {
+	return slices.Contains(webAuthnOrigins[:], origin)
+}
+
 // §7.9's act: m is 1 to 65,535, so its deepest leaf has 16 hashes to the root.
 const (
 	presenceActMaxSize     = 65535
@@ -110,7 +116,7 @@ func PresenceActPath(statementDigests [][sha256.Size]byte, actIndex uint32) ([][
 // row, or one registered to the approver, for a presence decision (§16.6's spend check, D-MCP-43); and decides that a
 // countersignature is required at all, ignoring it where neither asks for one (TEAM-M2-06).
 //
-// A presence key is P-256, so SignedKeyAlgEd25519 refuses. For SignedKeyAlgEcdsaP256 the user verification is the
+// A presence key is P-256, so SignedKeyAlgDouble refuses. For SignedKeyAlgEcdsaP256 the user verification is the
 // access control the key was created with, which no verifier can see (§16.6). For SignedKeyAlgWebAuthnEs256 the rp id
 // hash, client data type and origin come from this file's table.
 func VerifyPresenceCountersign(signed *Signed, purpose string, keyAlg SignedKeyAlg, publicKey []byte) error {

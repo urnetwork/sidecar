@@ -259,7 +259,7 @@ func TestGrokInstallWritesCursorFilesAndAgentsSkills(t *testing.T) {
 		if err := json.Unmarshal(mcpBytes, &mcpDocument); err != nil {
 			t.Fatal(err)
 		}
-		if entry := mcpDocument.McpServers[urMcpServerName]; entry == nil || entry.Type != "" || entry.Command != testHarnessUrPath || !slices.Equal(entry.Args, []string{"mcp"}) {
+		if entry := mcpDocument.McpServers[urMcpServerName]; entry == nil || entry.Type != "" || entry.Command != testHarnessUrPath || !slices.Equal(entry.Args, []string{"mcp", "--harness", "grok", "--agent", "grok"}) {
 			t.Fatalf("%s: the legacy-format MCP entry: %+v", scope, entry)
 		}
 		version, hooks := readTestGrokHooks(t, hookPath)
@@ -1432,5 +1432,67 @@ func TestAgentsDirectoryKeptForOtherTools(t *testing.T) {
 				t.Errorf("%s: another tool's skill: %q %v", scope, content, err)
 			}
 		}
+	}
+}
+
+// The doctor's file and line identify a personal allow rule. The proposed template preserves it verbatim.
+func TestCompetingRuleLocation(t *testing.T) {
+	home, state := testHarnessHome(t, "claude"), t.TempDir()
+	args := testHarnessArgs("claude", home, state)
+	testInstallHarness(t, args)
+	settings := filepath.Join(home, ".claude", "settings.json")
+	testHarnessEdit(t, settings, ` "Read"]`, " \"Read\",\n \"mcp__ur__dns_set\"]")
+	content, err := os.ReadFile(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := PlanHarnessInstall(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer plan.Close()
+	locations, err := plan.CompetingEntries()
+	if err != nil || len(locations) != 1 || !strings.HasPrefix(locations[0], settings+":") || !strings.Contains(locations[0], "allows ur's tools") {
+		t.Fatal(err, locations)
+	}
+	if err := plan.Write(); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(settings)
+	if err != nil || !bytes.Equal(content, after) {
+		t.Fatal("the personal allow rule changed")
+	}
+}
+
+// A replacement seal between the preview and approval must not transfer a skill inventory to another command.
+func TestHarnessRepairRequiresPriorSeal(t *testing.T) {
+	args := testHarnessArgs("codex", testHarnessHome(t, "codex"), t.TempDir())
+	args.SetSkills(sidecar.DefaultSidecarSettings())
+	previous := testInstallHarness(t, args)
+	cfg := filepath.Join(args.Home, ".codex", "config.toml")
+	before, err := os.ReadFile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := *args
+	next.UrPath = filepath.Join(args.Home, "bin", "ur")
+	plan, err := PlanHarnessRepair(&next, previous.Seal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer plan.Close()
+	replacement := *previous.Seal
+	replacement.UrPath = filepath.Join(args.Home, "other", "ur")
+	if err := writeHarnessSeal(args.StateDirectory, &replacement); err != nil {
+		t.Fatal(err)
+	}
+	if err := plan.Write(); err == nil || !strings.Contains(err.Error(), "seal changed") {
+		t.Fatalf("accepted a changed seal: %v", err)
+	}
+	if after, err := os.ReadFile(cfg); err != nil || !bytes.Equal(after, before) {
+		t.Fatal("wrote before checking the seal")
+	}
+	if _, err := PlanHarnessRepair(&next, &replacement); err == nil {
+		t.Fatal("adopted another command's skill record")
 	}
 }

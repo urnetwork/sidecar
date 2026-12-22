@@ -49,9 +49,8 @@ modules:
     leg: [engine, cli, test]
   - module: github.com/creack/pty
     spdx: MIT
-    reason: v1.1.24, the enclave SSH server's shell sessions on a pty (DESIGN-COMPUTE §12.4, Appendix D), on the enclave's ur alone; read from its LICENSE (CARCH-M11-02)
-    leg: [cli]
-    planned: true
+    reason: v1.1.24, the enclave SSH server's shell sessions (DESIGN-COMPUTE §12.4, Appendix D) and the managed desktop plan process (§46.6–7) in the Linux and macOS root outside mobile binds, including the Linux engines' root dependency. Read from its LICENSE (CARCH-M11-02)
+    leg: [client, engine, cli, test]
   - module: github.com/cyphar/filepath-securejoin
     spdx: BSD-3-Clause AND MPL-2.0
     reason: through go-billy's osfs, which go-git's object package links for mlsinterop's oracle
@@ -66,7 +65,7 @@ modules:
     leg: [cli]
   - module: github.com/ebitengine/purego
     spdx: Apache-2.0
-    reason: v0.11.3 reaches the macOS Keychain without cgo, from cli (§5.10, D-CORE-12); and, required by the root since CARCH-M11-02, loads LiteRT-LM's and ONNX Runtime's C libraries without cgo in the local engine's helper and the safety classifier (DESIGN-COMPUTE §6.5, §27.5), and libproc's socket owners without cgo in the root's macOS listeners discovery, which ur and the macOS app link (DESIGN-COMPUTE §26.5; LSTN-M13-03)
+    reason: v0.11.3 reaches the macOS Keychain without cgo, from cli (§5.10, D-CORE-12); and, required by the root since CARCH-M11-02, loads LiteRT-LM's and ONNX Runtime's C libraries without cgo in the local engine's helper and the safety classifier (DESIGN-COMPUTE §6.5, §27.5), and libproc's socket owners without cgo in the root's macOS listeners discovery, which ur and the macOS app link (DESIGN-COMPUTE §26.5; LSTN-M13-03). The desktop CLI also uses it for file-level FSEvents on macOS (DESIGN-COMPUTE §39.6, QD-2247)
     leg: [client, cli]
   - module: github.com/emersion/go-ical
     spdx: MIT
@@ -205,7 +204,7 @@ modules:
     leg: [engine, cli, test]
   - module: github.com/MichaelKinsy/PiG
     spdx: MIT
-    reason: never linked into ur, so no leg ever links it and the row stays planned. PiG is the pinned source of the Harness's Pi 1.5.0 goldens (HARN-M11-01) and the pig the enclave image builds (HARN-M14-07), taken through the module proxy at v0.7.0 (h1:afCNB1Jg/m67tKonylq7vfLe5zFCGRzqAl0bL1iOiEg=, Pi 1.5.0 at f9a26365), the newest version the proxy serves, which cannot fetch main's 40b509fb (QD-1255). Its id is its LICENSE's; its NOTICE lists browser and Node assets it embeds under BSD-3-Clause, ISC and BlueOak-1.0.0, which the image's review reads (CARCH-M11-02)
+    reason: never linked into ur, so no leg ever links it and the row stays planned. PiG is the pinned source of the Harness's Pi 1.5.0 goldens (HARN-M11-01) alone, since no enclave image carries it (CO-117, D-HIMP-20), taken through the module proxy at v0.7.0 (h1:afCNB1Jg/m67tKonylq7vfLe5zFCGRzqAl0bL1iOiEg=, Pi 1.5.0 at f9a26365), the newest version the proxy serves, which cannot fetch main's 40b509fb (QD-1255). Its id is its LICENSE's; its NOTICE lists browser and Node assets it embeds under BSD-3-Clause, ISC and BlueOak-1.0.0, which the image's review reads (CARCH-M11-02)
     leg: [test]
     planned: true
   - module: github.com/miekg/dns
@@ -284,13 +283,9 @@ modules:
     spdx: MIT
     reason: through pion's ice, turn and webrtc, in place of stun/v3 since the 2026-12-01 upgrade
     leg: [client, engine, cli, test]
-  - module: github.com/pion/transport/v4
-    spdx: MIT
-    reason: through pion's stack
-    leg: [client, engine, cli, test]
   - module: github.com/pion/transport/v5
     spdx: MIT
-    reason: through pion's dtls, whose v3.1.13 and later build on it, since the 2026-12-01 upgrade took v3.1.16 for GHSA-7c2r-jhm9-43vf; beside transport/v4, which webrtc v4.2.20 and the rest of pion's set it builds with keep
+    reason: through pion's dtls since the 2026-12-01 upgrade to v3.1.16 for GHSA-7c2r-jhm9-43vf, and through webrtc v4.2.29 and the rest of pion's stack since connect's main merge of 2026-12-16 (QD-1894)
     leg: [client, engine, cli, test]
   - module: github.com/pion/turn/v5
     spdx: MIT
@@ -469,8 +464,8 @@ modules:
     leg: [test]
   - module: gopkg.in/yaml.v3
     spdx: Apache-2.0 AND MIT
-    reason: reads config/<env>/dns.yml in dnsservice (§12.6) and config/<env>/mxedge.yml in mxedgeservice (§15.15), is sidecartest's strict reader of metadata_list.yml (§22.7) and sidecartest/fault's of catalog.yml (§22.8); sdk, sn and server require this version
-    leg: [engine, test]
+    reason: reads config/<env>/dns.yml in dnsservice (§12.6), config/<env>/mxedge.yml in mxedgeservice (§15.15), metadata_list.yml in sidecartest (§22.7) and catalog.yml in sidecartest/fault (§22.8). The root checks Harness syntax, merges template configuration and reads skill names (DESIGN-COMPUTE §§31.7, 41.7, 43.6, QD-2230). Excluded from the Apple extension. sdk, sn and server require this version
+    leg: [client, engine, cli, test]
   - module: gvisor.dev/gvisor
     spdx: Apache-2.0 AND BSD-3-Clause AND MIT
     reason: connect's IP stack, kept out of the sidecar_http leg, which links neither connect nor operator-core (QD-856); a sibling replace

@@ -89,7 +89,7 @@ func (self *testRunSettlementReadTx) Query(ctx context.Context, sql string, args
 				rows.values = append(rows.values, []any{
 					op.OpKey, op.NetworkId, op.Shard, int16(op.State), int16(op.Kind), op.SubjectRef, op.Attempt,
 					op.SidecarId, op.AgentId, op.MemberId, op.EnclaveId, op.CatalogId, op.CatalogVersion, op.Provider,
-					op.PriceRead, op.ProviderRef, op.HoldNanoUsd, op.ReserveNanoUsd, op.CostliestNanoUsd, op.StartTime, row.raw,
+					op.PriceRead, op.ProviderRef, op.HoldNanoUsd, op.ReserveNanoUsd, op.CostliestNanoUsd, op.StartTime, row.raw, op.ProjectionDropped, op.BindingBudget,
 				})
 			}
 		}
@@ -117,7 +117,7 @@ func (self *testRunSettlementReadTx) Query(ctx context.Context, sql string, args
 					charge.ChargeId, charge.NetworkId, int16(charge.Kind), charge.SubjectRef, charge.SidecarId,
 					charge.AgentId, charge.MemberId, charge.EnclaveId, charge.CatalogId, charge.Provider, units,
 					charge.AmountNanoUsd, charge.CostNanoUsd, charge.AbsorbedNanoUsd, charge.OverrunNanoUsd, charge.StartTime,
-					charge.EndTime, charge.SettleTime,
+					charge.EndTime, charge.SettleTime, charge.DeclaredId, charge.BindingBudget,
 				})
 			}
 		}
@@ -321,5 +321,41 @@ func TestComputeRunSettlementReadDiscardsUncommittedAndRetriedResults(t *testing
 	}
 	if got, err := db.read(expected); err != nil || got != (computeRunSettlementObservation{}) {
 		t.Fatalf("successful retry without an operation yielded %+v, %v", got, err)
+	}
+}
+
+// A substitution may also pass a reservation. The observer must retain the
+// admitted identity and verify both details against the final charge.
+func TestComputeRunSettlementReadOverrunDetails(t *testing.T) {
+	expected, op, _ := testComputeRunSettlementOperation(t, 120)
+	op.State = ComputeOpStateApplied
+	op.ProjectionDropped = true
+	op.Outcome.ServedId = "fixture-substitute"
+	op.BindingBudget = new("agent_day")
+	raw, err := op.Outcome.Json()
+	if err != nil {
+		t.Fatal(err)
+	}
+	booked, err := ComputeChargeOf(&op)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := &testRunSettlementReadDb{t: t, current: testRunSettlementSnapshot{
+		operations: []testRunSettlementOperationRow{{op: op, raw: new(string(raw))}},
+		bookings:   []ComputeCharge{*booked},
+	}}
+	if got, err := db.read(expected); err != nil || got.kind != computeRunSettlementObservedCharge || got.amountNanoUsd != 120 {
+		t.Fatalf("substitution %+v %v", got, err)
+	}
+	for _, change := range []func(*ComputeCharge){
+		func(c *ComputeCharge) { c.DeclaredId = nil },
+		func(c *ComputeCharge) { c.CatalogId = new("wrong") },
+		func(c *ComputeCharge) { c.BindingBudget = new("agent_month") },
+	} {
+		db.current.bookings[0] = *booked
+		change(&db.current.bookings[0])
+		if got, err := db.read(expected); !errors.Is(err, ErrComputeOpArgs) || got != (computeRunSettlementObservation{}) {
+			t.Fatalf("conflicting overrun %+v %v", got, err)
+		}
 	}
 }

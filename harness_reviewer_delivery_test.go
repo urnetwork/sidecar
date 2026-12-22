@@ -1,0 +1,263 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// Bind a delivery review to the message, recipient and available budget.
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+)
+
+// A call's review is bound to the daemon-built request and does not
+// deliver the action. Editing the recipient cannot borrow that review.
+func TestHarnessReviewDeliveryBinding(t *testing.T) {
+	world := newTestApprovalWorld(t)
+	run := newHarnessApprovalWorld(t, nil).run
+	agent := &harnessAgent{run: run}
+	draft := &MailSendArgs{From: "me@example.com", To: []string{"recipient@example.com"}, Subject: "Subject under review", Text: "Whole synthetic message"}
+	plan := &mailSendPlan{fromAddress: draft.From, recipients: draft.To}
+	settings := DefaultMailSendSettings()
+	settings.PreviewMaxByteCount = 5
+	original, err := mailSendAction(draft, plan, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := &HarnessAuthorizeRequest{Kind: SidecarActionMail, Action: original, Summary: "private chain of thought", Effect: world.effect}
+	if _, err := agent.reviewPreview(req); !errors.Is(err, ErrHarnessReviewBlocked) {
+		t.Fatal("a digest and a short preview stood in for a message")
+	}
+	req.Effect = &mailSendEffect{content: &mailSendContent{draft: draft}, approved: original.Action}
+	shown, err := agent.reviewPreview(req)
+	if err != nil || strings.Contains(shown, req.Summary) || !strings.Contains(shown, draft.Text) || !strings.Contains(shown, draft.Subject) || !strings.Contains(shown, draft.To[0]) {
+		t.Fatalf("preview %q %v", shown, err)
+	}
+	call := &HarnessCall{run: run, agent: agent, reviewRequired: true}
+	if !errors.Is(call.releaseDelivery(t.Context(), req), ErrHarnessReviewBlocked) {
+		t.Fatal("released with no review")
+	}
+	call.review = &harnessReviewBinding{digest: original.PayloadSha256(), preview: shown}
+	if err := call.releaseDelivery(t.Context(), req); err != nil {
+		t.Fatal(err)
+	}
+	text := draft.Text
+	draft.Text += " after review"
+	if !errors.Is(call.releaseDelivery(t.Context(), req), ErrHarnessReviewBlocked) {
+		t.Fatal("a different message borrowed the reviewed digest")
+	}
+	draft.Text = text
+	original.Action.Recipients[0] = "changed@example.com"
+	if !errors.Is(call.releaseDelivery(t.Context(), req), ErrHarnessReviewBlocked) {
+		t.Fatal("a changed decoded field borrowed the reviewed bytes")
+	}
+	original.Action.Recipients[0] = draft.To[0]
+	req.Action = world.mailAction("other@example.com")
+	if !errors.Is(call.releaseDelivery(t.Context(), req), ErrHarnessReviewBlocked) {
+		t.Fatal("changed authoritative recipient")
+	}
+	req.Action = original
+	req.Detail = &SidecarActionDetail{SocketName: "other"}
+	if !errors.Is(call.releaseDelivery(t.Context(), req), ErrHarnessReviewBlocked) {
+		t.Fatal("changed detail")
+	}
+	if row := harnessParkedRowOf(SidecarActionDeliveryReview); row != "K-139" || harnessWaitRegister[row].cause != HarnessWaitPerson ||
+		!harnessWaitRegister[row].allows(HarnessWaitHoldsCall) || harnessWaitRegister[row].allows(HarnessWaitHoldsRun) {
+		t.Fatal("review approval must park only the affected call")
+	}
+}
+
+// A valid delivery failure at
+// the attempt limit cannot restart the work. Malformation is a separate
+// unavailability result, never a kind-31 prompt.
+func TestHarnessReviewDeliveryCheck(t *testing.T) {
+	const pass = `{"pass":true,"severity":"none","criteria":["Correct?"],"reasons":[]}`
+	testHarnessReviewDeliveryCheck(t, []string{pass}, false)
+}
+
+// A valid rejection at the attempt limit must leave the work stopped.
+func TestHarnessReviewDeliveryCheckNoRepairLeft(t *testing.T) {
+	const fail = `{"pass":false,"severity":"major","criteria":["Correct?"],"reasons":[{"criterion":"Correct?","finding":"wrong","evidence":"line 2"}]}`
+	testHarnessReviewDeliveryCheck(t, []string{fail}, true)
+}
+
+// Two malformed answers leave the review unavailable.
+func TestHarnessReviewDeliveryCheckUnavailable(t *testing.T) {
+	testHarnessReviewDeliveryCheck(t, []string{"malformed", "malformed"}, true)
+}
+
+// Check the isolated review request and its bounded retry.
+func testHarnessReviewDeliveryCheck(t *testing.T, replies []string, failed bool) {
+	t.Helper()
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, &HarnessAgentSpec{Budget: &HarnessBudget{Id: NewId(), RunNanoUsd: 3 * harnessRunBudgetTestWorstCase}}).(*harnessAgent)
+	selection, err := agent.harness.modelEntry(t.Context(), agent.currentModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	budget, err := agent.reserveReview(selection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer budget.close()
+	agent.startAmplifier()
+	agent.amplifier.attempts = agent.harness.settings.CheckAttemptCount
+	calls := 0
+	state := &harnessDeliveryReviewer{agent: agent, model: selection, budget: budget, dispatch: func(ctx context.Context, request *InferRequest, expected *InferCatalogResolution, receive func(*InferEvent)) error {
+		if expected != selection || calls >= len(replies) || request.ToolChoice != "none" || len(request.Tools) != 0 || len(request.Messages) != 2 {
+			t.Fatal("review escaped isolated request")
+		}
+		receive(&InferEvent{Kind: InferEventText, Text: replies[calls]})
+		receive(&InferEvent{Kind: InferEventUsage, Usage: &InferUsage{ChargeNanoUsd: harnessRunBudgetTestCharge}})
+		receive(&InferEvent{Kind: InferEventEnd})
+		calls++
+		return nil
+	}}
+	state.task.Task.Request = "answer the question"
+	messages := []*HarnessPiMessage{}
+	retry, end := state.delivery(t.Context(), "the answer", nil, &messages)
+	if retry || (end != nil) != failed || calls != len(replies) || len(messages) > 0 {
+		t.Fatalf("retry=%t end=%v calls=%d", retry, end, calls)
+	}
+	if len(replies) > 1 && state.last != nil {
+		t.Fatal("malformation became an override")
+	}
+}
+
+// A foreground transition releases the idle holds. An old pointer may
+// not dispatch, and a consumed check is never bought a second time.
+func TestHarnessReviewResumeBudget(t *testing.T) {
+	const worst = harnessRunBudgetTestWorstCase
+	const charge = harnessRunBudgetTestCharge
+	const capNanoUsd = 2 * worst
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, &HarnessAgentSpec{Budget: &HarnessBudget{Id: NewId(), RunNanoUsd: capNanoUsd, DayNanoUsd: capNanoUsd}}).(*harnessAgent)
+	ledger := world.runBudgets
+	selected, err := agent.harness.modelEntry(t.Context(), agent.currentModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	original, err := agent.reserveReview(selected)
+	if err != nil || ledger.holds() != 2 {
+		t.Fatalf("initial reserve %v", err)
+	}
+	if _, err := agent.reserveReviewAfter(selected, original); !errors.Is(err, ErrHarnessReviewUnavailable) {
+		t.Fatal("reserved twice while running")
+	}
+	original.close()
+	if _, err := original.start(); !errors.Is(err, ErrHarnessReviewUnavailable) || ledger.holds() != 0 {
+		t.Fatalf("used a closed reserve: %v", err)
+	}
+	active, err := agent.reserveReviewAfter(selected, original)
+	if err != nil || ledger.holds() != 2 {
+		t.Fatalf("before first check: %v", err)
+	}
+	first, err := active.start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.record(charge)
+	first.finish()
+	active.close()
+	if ledger.holds() != 0 {
+		t.Fatal("idle hold")
+	}
+	last, err := agent.reserveReviewAfter(selected, active)
+	if err != nil || ledger.holds() != 1 || last.checks != 1 || last.calls != 1 || last.cost != charge {
+		t.Fatalf("before second check: %+v %v", last, err)
+	}
+	second, err := last.start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	second.record(charge)
+	second.finish()
+	last.close()
+	done, err := agent.reserveReviewAfter(selected, last)
+	if err != nil || ledger.holds() != 0 || done.checks != 2 || done.cost != 2*charge {
+		t.Fatalf("after second check: %+v %v", done, err)
+	}
+	if _, err := done.start(); !errors.Is(err, ErrBudgetExceeded) {
+		t.Fatal("a pause reset the retry limit")
+	}
+}
+
+// A caller cannot forge a review. Journal failures propagate and the
+// private verdict is a sibling, never a message on the model's path.
+func TestHarnessReviewRecord(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, &HarnessAgentSpec{}).(*harnessAgent)
+	result := &HarnessReview{Model: "sample-model-high", Cost: 12, Verdict: HarnessReviewVerdict{
+		Severity: "major", Criteria: []string{"Right file?"}, Reasons: []HarnessReviewReason{{Criterion: "Right file?", Finding: "Wrong name\n\u001b[31m", Evidence: "The attachment"}}}}
+	event := harnessReviewCard(result)
+	if err := agent.harness.Emit(agent.id, event); !errors.Is(err, ErrHarnessEventInvalid) {
+		t.Fatalf("client review accepted: %v", err)
+	}
+	lines, err := renderHarnessReview(event)
+	rendered := strings.Join(lines, " ")
+	if err != nil || strings.ContainsAny(rendered, "\n\u001b") || !strings.Contains(rendered, "Wrong name") || !strings.Contains(rendered, "reviewer 1 check") {
+		t.Fatalf("render %q %v", rendered, err)
+	}
+	state := &harnessDeliveryReviewer{agent: agent}
+	original := agent.turnPoint()
+	before := len(world.journal.order)
+	if err := state.record(t.Context(), result); err != nil {
+		t.Fatal(err)
+	}
+	if len(world.journal.order) != before+1 || agent.turnPoint().leaf != original.leaf {
+		t.Fatal("review went into model context")
+	}
+	saved := world.journal.node(agent.run.Id(), world.journal.order[before])
+	if saved == nil || saved.Entry.Type() != HarnessPiEntryCustom || saved.Entry.object.str("customType") != "review" {
+		t.Fatal("no private review node")
+	}
+	world.journal.gate = func(*HarnessJournalNode) error { return errors.New("journal offline") }
+	if !errors.Is(state.record(t.Context(), result), ErrHarnessReviewUnavailable) || len(world.journal.order) != before+1 {
+		t.Fatal("failed journal looked successful")
+	}
+}
+
+// A follow-up pass cannot reuse the first delivery's check after an
+// edit. A parked action keeps the files from its own reviewed result.
+func TestHarnessReviewFilesAtDelivery(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	agent.startAmplifier()
+	agent.amplifier.files = map[string]bool{"report.txt": true}
+	write := func(text string) {
+		t.Helper()
+		if _, err := agent.workspace.WriteFile("report.txt", []byte(text)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("original")
+	reviewer := &harnessDeliveryReviewer{agent: agent}
+	snapshot := func() harnessReviewedFiles {
+		input, err := reviewer.input("ready", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return input.reviewedFiles()
+	}
+	reviewer.files = snapshot()
+	first := reviewer.files
+	if !reviewer.sameFiles() {
+		t.Fatal("unchanged delivery")
+	}
+	write("modified")
+	if reviewer.sameFiles() {
+		t.Fatal("reused a stale check")
+	}
+	reviewer.files = snapshot()
+	if !reviewer.sameFiles() || first.matches(agent.workspace) {
+		t.Fatal("a parked approval advanced to a later check")
+	}
+	agent.amplifier.files["other.txt"] = true
+	if reviewer.sameFiles() {
+		t.Fatal("missed a new file")
+	}
+	delete(agent.amplifier.files, "report.txt")
+	if reviewer.sameFiles() {
+		t.Fatal("missed a path change")
+	}
+}

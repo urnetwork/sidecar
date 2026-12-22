@@ -357,6 +357,7 @@ type SupportLog struct {
 	stateLock sync.Mutex
 	// guarded by stateLock
 	pending          []byte
+	vaultCounts      map[SupportLogCode]SupportLogField
 	droppedCount     int64
 	refusedCount     int64
 	writeFailedCount int64
@@ -591,6 +592,21 @@ func (self *SupportLog) Event(code SupportLogCode, fields ...SupportLogField) {
 	if self == nil {
 		return
 	}
+	// Vault activity counters share the flush window and need no per-call frame.
+	if !self.memberPage && len(fields) == 1 && fields[0].number == supportLogFieldNumberCount &&
+		fields[0].fieldType == supportLogFieldTypeCount && fields[0].value == 1 && vaultCountedCode(code) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if !self.closed {
+			if self.vaultCounts == nil {
+				self.vaultCounts = map[SupportLogCode]SupportLogField{}
+			}
+			field := fields[0]
+			field.value += self.vaultCounts[code].value
+			self.vaultCounts[code] = field
+		}
+		return
+	}
 	record, refusedCount := self.encodeEvent(self.clock.Now().Unix(), code, fields)
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -736,11 +752,13 @@ func (self *SupportLog) flushWithFileLock() {
 	now := self.clock.Now().Unix()
 	var pending []byte
 	var droppedCount, refusedCount, writeFailedCount int64
+	var vaultCounts map[SupportLogCode]SupportLogField
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		pending = self.pending
 		self.pending = nil
+		vaultCounts, self.vaultCounts = self.vaultCounts, nil
 		droppedCount, refusedCount, writeFailedCount = self.droppedCount, self.refusedCount, self.writeFailedCount
 		self.droppedCount, self.refusedCount, self.writeFailedCount = 0, 0, 0
 	}()
@@ -748,6 +766,10 @@ func (self *SupportLog) flushWithFileLock() {
 		pending = keepFreshMemberPageEvents(pending, now-int64(self.settings.RingMaxAge/time.Second))
 	}
 	// the counts ride with the flush they belong to, past the held events' bound
+	for _, code := range slices.Sorted(maps.Keys(vaultCounts)) {
+		record, _ := self.encodeEvent(now, code, []SupportLogField{vaultCounts[code]})
+		pending = append(pending, record...)
+	}
 	if 0 < droppedCount {
 		record, _ := self.encodeEvent(now, SupportLogCodeSupportLogEventsDropped, []SupportLogField{SupportLogFieldCount(droppedCount)})
 		pending = append(pending, record...)

@@ -260,6 +260,15 @@ type ComputeProviderCatalog struct {
 	Shapes []*ComputeProviderShape
 }
 
+// An optional seller offer read with this exact model. A nil price means the seller did not
+// supply it. An explicit zero is distinct from a missing price.
+type ComputeProviderBatch struct {
+	WindowSeconds                  int64
+	InputNanoGammaPerMillion       *int64
+	OutputNanoGammaPerMillion      *int64
+	CachedInputNanoGammaPerMillion *int64
+}
+
 // One model of a provider's catalog. Prices are in nano-gamma, 10^-9 gamma, per million tokens.
 type ComputeProviderModel struct {
 	// The provider's own id for it, which the catalog normalizes into its canonical model part (§6.3).
@@ -278,6 +287,13 @@ type ComputeProviderModel struct {
 	Modalities []sidecar.InferModality
 	// Its license, as the provider names it; empty where it names none.
 	License string
+	// Optional TEE seller claims (§6.6.1). Weights includes quantization. None of these fields
+	// proves custody, place, price or eligibility, and the broker never requests them separately.
+	Weights   string
+	Holder    string
+	Custodian string
+	Region    string
+	Batch     *ComputeProviderBatch
 	// Prices per million tokens.
 	InputNanoGammaPerMillion       int64
 	OutputNanoGammaPerMillion      int64
@@ -289,6 +305,37 @@ type ComputeProviderModel struct {
 	CapacityKnown bool
 	// For a TEE label, where §4.5 says the provider's serving code is not measured: "serving code measured: no".
 	ServingCodeUnmeasured bool
+	// Its prompt cache, per model (DESIGN-SECOND-PASS.md entry 25 §50.11, D-CACHE-16); nil where the provider says
+	// nothing of one, its writes then charged as plain input. Its read price is CachedInputNanoGammaPerMillion.
+	Cache *ComputeProviderCache
+}
+
+// A model's prompt cache as its provider documents it (§50.11): how it matches, its minimum prefix and reporting
+// step, its lifetimes with a write's price at each, whether a read renews them, its routing key, and for a TEE seller
+// whether it honors the salt, how it keeps affinity and what it reports and bills of cached tokens.
+type ComputeProviderCache struct {
+	Mode sidecar.InferCacheMode
+	// The shortest prefix it caches and the step its reads are reported in, in tokens; 0 where it names none.
+	MinPrefixTokens int64
+	StepTokens      int64
+	// Its lifetimes, shortest first; a charge's longer-lived writes are the last one's (QD-1884).
+	Lifetimes []*ComputeProviderCacheLifetime
+	// Whether a read renews an entry's lifetime.
+	ReadRenews bool
+	// The routing key it takes, none for "".
+	RoutingKey sidecar.InferCacheRoutingKey
+	// A TEE seller's facts.
+	HonorsSalt    bool
+	Affinity      sidecar.InferCacheAffinity
+	ReportsCached bool
+	BillsCached   bool
+}
+
+// One lifetime of a model's cache, and a write's price at it in nano-gamma per million tokens: 0 where the provider
+// charges none, as Chutes, a write then charged as plain input.
+type ComputeProviderCacheLifetime struct {
+	Seconds                  int64
+	WriteNanoGammaPerMillion int64
 }
 
 // One enclave shape of a provider's catalog (§11.5). Prices are in nano-gamma.
@@ -387,11 +434,17 @@ type ComputeUsage struct {
 	State ComputeUsageState
 	// The provider's own id for the model that served, which settlement compares with the declared one (§6.6).
 	ModelId string
-	// Tokens in, out (reasoning included), read from a cache, and spent reasoning.
+	// Tokens in, out (reasoning included), read from a cache, and spent reasoning. InputTokens is all the input: the
+	// reads, the writes and the fresh input together.
 	InputTokens       uint64
 	OutputTokens      uint64
 	CachedInputTokens uint64
 	ReasoningTokens   uint64
+	// The input written to the provider's cache, every lifetime's, and the part of it written at the model's longer
+	// lifetime, never more than CacheWriteTokens (entry 25 §50.11, QD-1884). A provider whose cache reports no writes,
+	// as Chat Completions' automatic caches, leaves both 0, its writes then in the fresh input.
+	CacheWriteTokens     uint64
+	CacheWriteLongTokens uint64
 	// The provider's own charge for it in nano-gamma, where it states one.
 	ChargeNanoGamma int64
 	// Whether every machine that received the prompt keeps no data (engy's served.zdr), where the provider says.
@@ -521,12 +574,12 @@ const (
 	// In gamma, spent by the API-key hotkey at the provider's service (§10.4): an operator's top-up buys TAO, mints it
 	// into the provider's deposit and spends it whole in one sitting (GAMMA-M12-07).
 	ComputeProviderPaymentGamma ComputeProviderPaymentMethod = 1
-	// A prepaid account at the provider under URnetwork's API key, which an operator tops up by hand, by card, TAO or
-	// USDC as the provider takes it, when the balance check pages, and records with one command (QD-1637;
-	// GAMMA-M12-10, GAMMA-M12-12): the method of every provider that takes no gamma (§10.10), Chutes' when its path is
-	// built and Cathedral's USD account key at launch. Its netuid is kept for the day its subnet takes gamma and moves
-	// it to gamma's top-up by configuration. Never a user's account: the API key is URnetwork's, in vault.
+	// A provider account funded by the operator under agreed terms, as with Cathedral's USD
+	// account (QD-1637). The operator records each payment with compute payout record.
+	// The netuid remains available for a later deployment paying that provider in gamma.
 	ComputeProviderPaymentApiKey ComputeProviderPaymentMethod = 2
+	// Chutes' explicitly selected K-112 fallback, never selected by a failed gamma request.
+	ComputeProviderPaymentDirect ComputeProviderPaymentMethod = 3
 )
 
 // The method's word, as compute_gamma.yml and the treasury's commands write it.
@@ -538,6 +591,8 @@ func (self ComputeProviderPaymentMethod) String() string {
 		return "gamma"
 	case ComputeProviderPaymentApiKey:
 		return "manual"
+	case ComputeProviderPaymentDirect:
+		return "direct"
 	}
 	return fmt.Sprintf("method %d", int(self))
 }
@@ -559,7 +614,7 @@ type ComputeProviderPayment struct {
 // balance pages for a card, TAO or USDC payment that `sidecarctl compute payout record` writes (GAMMA-M12-10,
 // GAMMA-M12-12). False for gamma, which gamma's top-up pays, and for a provider paid nothing.
 func (self ComputeProviderPayment) ManualPaid() bool {
-	return self.Method == ComputeProviderPaymentApiKey
+	return self.Method == ComputeProviderPaymentApiKey || self.Method == ComputeProviderPaymentDirect
 }
 
 // An error for a setup no deployment may run under: a method this build does not know; gamma without its whole triple,
@@ -589,7 +644,10 @@ func (self ComputeProviderPayment) Validate() error {
 		if serviceHotkey == apiKeyHotkey {
 			return errors.New("gamma's service and API-key hotkeys are one account")
 		}
-	case ComputeProviderPaymentApiKey:
+	case ComputeProviderPaymentApiKey, ComputeProviderPaymentDirect:
+		if self.Method == ComputeProviderPaymentDirect && self.Netuid != computeChutesNetuid {
+			return errors.New("Chutes direct payment requires SN64")
+		}
 		if self.ServiceHotkey != "" || self.ApiKeyHotkey != "" {
 			return errors.New("a prepaid account is paid by hand and names no hotkey")
 		}

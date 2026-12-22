@@ -17,20 +17,21 @@
 //	change    each hook's scan of MCP-M3-20's restore point: the commits since the last scan, the counts by
 //	          attribution and each changed path with its hashes, mode and attribution
 //	blob      the after bytes of each changed file within Ingest.FileByteCount, redacted, with the hash of the bytes
-//	          as captured; a hash already stored is not stored again; a file past the cap goes by its hash in the
-//	          change row alone, an oversize gap; one evs push per tree and multi-part pushes are the writer's
+//	          as sealed, after redaction; a hash already stored is not stored again; a file past the cap goes in the
+//	          change row with no hash, an oversize gap; one evs push per tree and multi-part pushes are the writer's
 //	          (EVS1-M2-26)
 //
-// Instruction files are read for their hash alone, and their names are their base names.
+// Every file hash these entries carry is of the bytes as sealed, after redaction, never the bytes' own, which the
+// restore point alone keeps (RECORD.md section 5's file hashes; ingest_sealed_hash.go). Instruction files are read for
+// their hash alone, taken after redaction, and their names are their base names.
 
 package mcp
 
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/hex"
-	"io"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -160,10 +161,10 @@ func (self *Ingest) appendContextWithLock(ctx context.Context, run *ingestRun, r
 	branch, _ := ingestCut([]byte(state.Branch), settings.ContextBranchByteCount)
 	loaded := (*protocol.InstructionFile)(nil)
 	if event.HarnessEvent == ingestInstructionsLoadedEvent {
-		loaded = ingestLoadedInstructionFile(payload, settings.ContextInstructionFileNameByteCount)
+		loaded = self.loadedInstructionFile(redactor, payload)
 	}
-	files, truncations := self.instructionFiles(event.Cwd, loaded)
-	self.appendWithLock(ctx, run, &ingestEntry{
+	files, truncations := self.instructionFiles(redactor, event.Cwd, loaded)
+	sealed, _ := self.appendEntryWithLock(ctx, run, &ingestEntry{
 		kind:   sidecar.RecordKindContext,
 		source: sidecar.RecordSourceHook,
 		body: &protocol.ContextBody{
@@ -183,6 +184,16 @@ func (self *Ingest) appendContextWithLock(ctx context.Context, run *ingestRun, r
 		},
 		coverageSource: sidecar.RecordCoverageSourceHooks,
 	})
+	// A harness without SessionStart (including Codex) opens its session with its first
+	// event. Never take a later tool's working directory as the session's own.
+	adapter := mcpHarnesses[event.Harness].hook
+	if event.Kind == HookEventSessionStart || stage == 1 && adapter != nil && !adapter.ReportsSessionStart() {
+		state.ThreadFolder = ""
+		run.threadAssistant = ""
+		if sealed != nil && !event.Unknown && !event.Drifted {
+			state.ThreadFolder = event.Cwd
+		}
+	}
 }
 
 // Sets the run's title once: its first line, ContextTitleByteCount (120 B) after redaction.
@@ -282,10 +293,10 @@ func (self *Ingest) agentLabel(cwd string) string {
 	return found.Agent
 }
 
-// The file an InstructionsLoaded names, by hash and size, its base name cut to nameByteCount: its file_path read for
-// the hash alone, its scope from memory_type (Managed, User, else the project's). Nil where the payload names no
-// readable regular file.
-func ingestLoadedInstructionFile(payload []byte, nameByteCount int64) *protocol.InstructionFile {
+// The file an InstructionsLoaded names, by hash after redaction and size, its base name cut to
+// ContextInstructionFileNameByteCount: its file_path read for the hash alone, its scope from memory_type (Managed,
+// User, else the project's). Nil where the payload names no readable regular file.
+func (self *Ingest) loadedInstructionFile(redactor *sidecar.Redactor, payload []byte) *protocol.InstructionFile {
 	path := ingestPayloadString(payload, "file_path")
 	if path == "" || !filepath.IsAbs(path) {
 		return nil
@@ -301,14 +312,14 @@ func ingestLoadedInstructionFile(payload []byte, nameByteCount int64) *protocol.
 	case "User":
 		scope = ingestInstructionScopeUser
 	}
-	return ingestHashFile(scope, path, nameByteCount)
+	return self.hashInstructionFile(redactor, scope, path)
 }
 
 // The instruction files under cwd and the home, by scope, base name, hash and size, at most
 // ContextInstructionFileCount (64), with a truncation warning for each past it, up to ContextTruncationCount (16). A
 // directory among the names lists its files. loaded, the file an InstructionsLoaded named, goes first when the lists
 // do not already hold it.
-func (self *Ingest) instructionFiles(cwd string, loaded *protocol.InstructionFile) ([]*protocol.InstructionFile, []string) {
+func (self *Ingest) instructionFiles(redactor *sidecar.Redactor, cwd string, loaded *protocol.InstructionFile) ([]*protocol.InstructionFile, []string) {
 	settings := self.settings
 	files := []*protocol.InstructionFile{}
 	truncations := []string{}
@@ -324,7 +335,7 @@ func (self *Ingest) instructionFiles(cwd string, loaded *protocol.InstructionFil
 			}
 			for _, entry := range entries {
 				if entry.Type().IsRegular() {
-					if hashed := ingestHashFile(scope, filepath.Join(absolute, entry.Name()), settings.ContextInstructionFileNameByteCount); hashed != nil {
+					if hashed := self.hashInstructionFile(redactor, scope, filepath.Join(absolute, entry.Name())); hashed != nil {
 						files = append(files, hashed)
 					}
 				}
@@ -334,7 +345,7 @@ func (self *Ingest) instructionFiles(cwd string, loaded *protocol.InstructionFil
 		if !info.Mode().IsRegular() {
 			return
 		}
-		if hashed := ingestHashFile(scope, absolute, settings.ContextInstructionFileNameByteCount); hashed != nil {
+		if hashed := self.hashInstructionFile(redactor, scope, absolute); hashed != nil {
 			files = append(files, hashed)
 		}
 	}
@@ -365,20 +376,21 @@ func (self *Ingest) instructionFiles(cwd string, loaded *protocol.InstructionFil
 	return files, truncations
 }
 
-// One instruction file by hash and size, its text never kept, its base name cut to nameByteCount.
-func ingestHashFile(scope uint32, absolute string, nameByteCount int64) *protocol.InstructionFile {
+// One instruction file by hash and size, its text never kept, its base name cut to
+// ContextInstructionFileNameByteCount: the hash of its bytes after redaction, read within FileByteCount, and none past
+// it (ingest_sealed_hash.go).
+func (self *Ingest) hashInstructionFile(redactor *sidecar.Redactor, scope uint32, absolute string) *protocol.InstructionFile {
 	file, err := os.Open(absolute)
 	if err != nil {
 		return nil
 	}
 	defer file.Close()
-	hash := sha256.New()
-	size, err := io.Copy(hash, file)
-	if err != nil {
+	sealed, size, ok := ingestSealedFileHash(redactor, file, self.settings.FileByteCount)
+	if !ok {
 		return nil
 	}
-	name, _ := ingestCut([]byte(filepath.Base(absolute)), nameByteCount)
-	return &protocol.InstructionFile{Scope: scope, Name: string(name), Sha256: hash.Sum(nil), Size: uint64(size)}
+	name, _ := ingestCut([]byte(filepath.Base(absolute)), self.settings.ContextInstructionFileNameByteCount)
+	return &protocol.InstructionFile{Scope: scope, Name: string(name), Sha256: sealed, Size: size}
 }
 
 // A hook's scan of the restore point: a change entry with each path's hashes and attribution, and a blob for each
@@ -401,17 +413,46 @@ func (self *Ingest) captureScanWithLock(ctx context.Context, run *ingestRun, red
 	self.captureScanResultWithLock(ctx, run, redactor, scan)
 }
 
-// A scan's change entry and blobs: nothing for a scan that found no change and no commit.
-func (self *Ingest) captureScanResultWithLock(ctx context.Context, run *ingestRun, redactor *sidecar.Redactor, scan *RestoreScan) {
+// A local editor may offer the last independently attributed version
+// an in-place save displaced. The restore point owns the full history.
+type ingestFileObserver interface {
+	FileObservedWrite(name string, digest, sealed []byte)
+}
+
+// Only a named edit or shell write from a verified scan may be offered.
+// Pass a hash alone for the history notice if any bytes were withheld.
+func ingestObserveFile(observer ingestFileObserver, point *RestorePoint, change *RestoreChange, sealed []byte) {
+	if observer == nil || point == nil || !filepath.IsAbs(point.root) || change.After == nil || change.After.Kind != RestoreKindFile {
+		return
+	}
+	if change.Attribution != RestoreAttributionEdit && change.Attribution != RestoreAttributionShell {
+		return
+	}
+	name := filepath.FromSlash(change.Path)
+	if !filepath.IsLocal(name) || filepath.Clean(name) != name || name == "." {
+		return
+	}
+	observer.FileObservedWrite(filepath.Join(point.root, name), change.After.Sha256, sealed)
+}
+
+// A scan's change entry and blobs: nothing for a scan that found no change and no commit. Answers each changed path's
+// after hash as sealed (ingest_sealed_hash.go), by the scan's path, for the file event that ran the scan.
+func (self *Ingest) captureScanResultWithLock(ctx context.Context, run *ingestRun, redactor *sidecar.Redactor, scan *RestoreScan) map[string][]byte {
 	if !slices.Contains(run.state.Sources, sidecar.RecordCoverageSourceScan) {
 		run.state.Sources = append(run.state.Sources, sidecar.RecordCoverageSourceScan)
 		run.dirty = true
 	}
+	sealedAfters := map[string][]byte{}
 	if len(scan.Changes) == 0 && len(scan.Commits) == 0 {
-		return
+		return sealedAfters
 	}
 	if scan.Truncated {
 		self.gap(ctx, run.network, run.networkId, run.runId, sidecar.RecordCoverageGapTruncation)
+	}
+	// the point whose ledger notes each after's sealed hash, for the path's next before
+	point := (*RestorePoint)(nil)
+	if self.restore != nil {
+		point, _ = self.restore.Point(run.networkId, run.runId)
 	}
 	// cut as the context entry's is: a worktree's base name can pass the format's 128 B, and the writer would refuse
 	// the whole change
@@ -423,19 +464,26 @@ func (self *Ingest) captureScanResultWithLock(ctx context.Context, run *ingestRu
 		PathCount:  uint32(scan.PathCount),
 		Capture:    ingestChangeCaptureHooks | ingestChangeCaptureScan,
 	}
+	observer, _ := run.network.(ingestFileObserver)
 	for _, change := range scan.Changes {
 		// the path a card reads, redacted once for the row, its blob and the run's touched paths (ingest_runcard.go)
 		path := self.cardPathWithLock(ctx, run, redactor, change.Path)
 		self.touchWithLock(run, path)
+		// the hashes of the bytes as sealed, never the bytes' own, which the restore point keeps (RECORD.md section 5)
+		afterSha256, redacted, matches := ingestSealedAfter(point, redactor, change)
 		row := &protocol.ChangedPath{
 			Path:        path,
-			AfterSha256: change.After.Sha256,
+			AfterSha256: afterSha256,
 			Mode:        change.After.Mode,
 			Attribution: uint32(change.Attribution),
 		}
 		if change.BeforeKnown && change.Before != nil {
-			row.BeforeSha256 = change.Before.Sha256
+			row.BeforeSha256 = self.sealedBefore(ctx, point, redactor, change)
 		}
+		if point != nil && afterSha256 != nil {
+			point.noteSealedAfter(change.Path, scan.ToSeq, change.After, afterSha256)
+		}
+		sealedAfters[change.Path] = afterSha256
 		switch change.Attribution {
 		case RestoreAttributionEdit:
 			body.EditCount += 1
@@ -446,10 +494,20 @@ func (self *Ingest) captureScanResultWithLock(ctx context.Context, run *ingestRu
 		}
 		if change.After.Kind == RestoreKindFile {
 			if change.AfterBytes == nil {
-				// past FileByteCount: by hash alone, its bytes cut
+				// past FileByteCount: its bytes cut, and with them any hash after redaction
 				self.gap(ctx, run.network, run.networkId, run.runId, sidecar.RecordCoverageGapOversize)
-			} else if entryId := self.captureBlobWithLock(ctx, run, redactor, change, path); entryId != nil {
+			} else if entryId := self.captureBlobWithLock(ctx, run, change, path, afterSha256, redacted, matches); entryId != nil {
 				row.BlobEntryId = entryId
+			}
+			if observer != nil {
+				var sealed []byte
+				if change.AfterBytes != nil && path == change.Path && len(matches) == 0 && slices.Contains(run.state.BlobHashes, hex.EncodeToString(afterSha256)) {
+					sealed = redacted
+					if len(redacted) == 0 {
+						sealed = []byte{}
+					}
+				}
+				ingestObserveFile(observer, point, change, sealed)
 			}
 		}
 		body.Paths = append(body.Paths, row)
@@ -460,17 +518,18 @@ func (self *Ingest) captureScanResultWithLock(ctx context.Context, run *ingestRu
 		body:           body,
 		coverageSource: sidecar.RecordCoverageSourceScan,
 	})
+	return sealedAfters
 }
 
-// A changed file's after bytes as a blob, once per hash, under path, the change row's redacted path: its entry id for
-// the change row, nil where none was written.
-func (self *Ingest) captureBlobWithLock(ctx context.Context, run *ingestRun, redactor *sidecar.Redactor, change *RestoreChange, path string) []byte {
+// A changed file's after bytes as a blob, once per sealed hash, under path, the change row's redacted path: redacted,
+// the after bytes as sealed, sealedSha256 their hash, and matches what was redacted in them. Its entry id for the
+// change row, nil where none was written.
+func (self *Ingest) captureBlobWithLock(ctx context.Context, run *ingestRun, change *RestoreChange, path string, sealedSha256 []byte, redacted []byte, matches []sidecar.RedactMatch) []byte {
 	state := run.state
-	hashHex := hex.EncodeToString(change.After.Sha256)
+	hashHex := hex.EncodeToString(sealedSha256)
 	if slices.Contains(state.BlobHashes, hashHex) {
 		return nil
 	}
-	redacted, matches := redactor.Redact(change.AfterBytes)
 	for range matches {
 		self.gap(ctx, run.network, run.networkId, run.runId, sidecar.RecordCoverageGapRedaction)
 	}
@@ -492,9 +551,11 @@ func (self *Ingest) captureBlobWithLock(ctx context.Context, run *ingestRun, red
 		Body: &protocol.BlobBody{
 			Path:     path,
 			Content:  redacted,
-			Sha256:   change.After.Sha256,
+			Sha256:   sealedSha256,
 			Redacted: len(matches) != 0,
-			Size:     uint64(change.After.Size),
+			// the bytes as sealed, as the hash is (QD-1925): the file's own size less the content would give the
+			// redacted values' length
+			Size: uint64(len(redacted)),
 		},
 	})
 	if err != nil {
@@ -538,4 +599,61 @@ func (self *Ingest) budgetWithLock(ctx context.Context, run *ingestRun, byteCoun
 	state.HourByteCount += byteCount
 	run.dirty = true
 	return true
+}
+
+// A private record target for exactly one authenticated hook session.
+// No tool input can supply this object or choose the destination run.
+type attachedRecordTarget struct {
+	ingest  *Ingest
+	run     *ingestRun
+	harness string
+	session string
+	taint   func(context.Context) error
+}
+
+var errAttachedRecord = errors.New("no current session record for the attached task")
+
+// At dispatch write one stage-2 identity entry to the ordinary record
+// writer. Do not retain task text even as a title, prompt or instruction.
+// An uncertain write consumes this attempt without executing the task.
+func (self *attachedRecordTarget) start(ctx context.Context, origin sidecar.AttachedTaskOrigin) error {
+	if self == nil || self.ingest == nil || self.run == nil || self.taint == nil || self.session == "" ||
+		origin.ThreadId == (sidecar.AgentThreadId{}) || origin.SidecarId == (sidecar.Id{}) || origin.MemberId == (sidecar.Id{}) {
+		return errAttachedRecord
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if origin.Tainted {
+		if err := self.taint(ctx); err != nil {
+			return err
+		}
+	}
+	run := self.run
+	run.runLock.Lock()
+	defer run.runLock.Unlock()
+	state := run.state
+	if state == nil || !state.Started || state.Covered || state.Bypass || state.Harness != self.harness ||
+		state.SessionId != self.session || run.attached[origin.ThreadId] {
+		return errAttachedRecord
+	}
+	body := &protocol.ContextBody{Stage: 2, Harness: state.Harness, Run: &protocol.AttachedRun{
+		ThreadId: slices.Clone(origin.ThreadId[:]), SidecarId: origin.SidecarId.Bytes(), MemberId: origin.MemberId.Bytes(),
+		Agent: string(origin.Agent), Tainted: origin.Tainted,
+	}}
+	if err := sidecar.RecordBodyValidate(sidecar.RecordKindContext, body); err != nil {
+		return err
+	}
+	if run.attached == nil {
+		run.attached = map[sidecar.AgentThreadId]bool{}
+	}
+	run.attached[origin.ThreadId] = true
+	defer self.ingest.saveRunWithLock(run)
+	ref, ok := self.ingest.appendEntryWithLock(ctx, run, &ingestEntry{
+		kind: sidecar.RecordKindContext, source: sidecar.RecordSourceHook, body: body, coverageSource: sidecar.RecordCoverageSourceHooks,
+	})
+	if !ok || ref == nil {
+		return errAttachedRecord
+	}
+	return nil
 }

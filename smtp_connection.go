@@ -313,7 +313,7 @@ func (self *smtpConnection) Run(ctx context.Context, args *smtpConnectionArgs) *
 		RecipientCount:   uint32(len(args.RecipientLocals)),
 		MessageId:        args.Wire.MessageId(),
 		HeaderFromDomain: args.Wire.HeaderFromDomain(),
-		DkimSelector:     selector.DkimSelector(),
+		DkimSelector:     selector.Selector,
 		MessageByteCount: byteCount,
 		RetryOfSendId:    args.RetryOfSendId,
 		Flags:            args.Flags,

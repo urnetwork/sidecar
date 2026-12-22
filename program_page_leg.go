@@ -337,10 +337,17 @@ func (self *Sidecar) ProgramPageHostArgs() *ProgramPageHostArgs {
 
 // The member's devices in the current store, from this device's standing config, and its own id.
 func (self *Sidecar) programPageDevices() (*ProgramPageDevices, error) {
+	return self.programDevicesForRunner(Id{})
+}
+
+// Only the local daemon supplies its own runner id. The ordinary
+// page never asks for access through a tagged admission.
+func (self *Sidecar) programDevicesForRunner(runner Id) (*ProgramPageDevices, error) {
 	store, err := self.ProgramStore()
 	if err != nil {
 		return nil, err
 	}
+	store.scheduleReader = runner
 	vault, err := store.readableVaultScope()
 	if err != nil {
 		return nil, err
@@ -355,8 +362,13 @@ func (self *Sidecar) programPageDevices() (*ProgramPageDevices, error) {
 			rows = append(rows, row)
 		}
 	}
+	proof := newConfigRecordAuth(state, self.settings.ClockOrReal().Now())
 	return &ProgramPageDevices{
-		Devices:   &ProgramCommunityDevices{Ref: self.headCheckStoreRef(), MemberId: vault.memberId, Rows: rows},
+		Devices: &ProgramCommunityDevices{Ref: self.headCheckStoreRef(), MemberId: vault.memberId, Rows: rows,
+			EnclaveVault: func(candidate Id, sponsor Id) bool {
+				member, id, ok := recordProgramRunnerVault(proof, candidate)
+				return ok && sponsor == member && vault.vaultId == id
+			}},
 		SidecarId: sidecarId,
 	}, nil
 }
@@ -422,6 +434,8 @@ type programPageRequest struct {
 // What the person picked on ur.io's schedule sheet (§29.10), which the standing review completes from the program's
 // current version.
 type ProgramPageScheduleRequest struct {
+	// Only native requests can ask for this reviewed timing choice.
+	CheapestBy bool `json:"cheapest_by,omitempty"`
 	// The schedule this approval is for; empty for a new one.
 	ScheduleId string `json:"schedule_id,omitempty"`
 	Trigger    string `json:"trigger"`
@@ -471,6 +485,8 @@ type ProgramPageRunner struct {
 
 // program_schedule_review's answer: the approval as kind 29's card shows it, with its review id.
 type ProgramPageScheduleReview struct {
+	// The person may confirm narrower terms under the existing approval.
+	Narrows  bool                     `json:"narrows,omitempty"`
 	ReviewId string                   `json:"review_id"`
 	Expires  time.Time                `json:"expires"`
 	Approval *ProgramStandingApproval `json:"approval"`
@@ -948,9 +964,41 @@ func (self *ProgramPageHost) importReview(ctx context.Context, archive io.Reader
 	return importer.Review(ctx, io.LimitReader(archive, self.settings.CompressedMaxByteCount+1), true)
 }
 
+// Map the shared page and app choices to the standing review. Neither
+// caller can supply an earlier approval or the identity of the approver.
+func (self *ProgramPageScheduleRequest) standingRequest(programId Id) (*ProgramStandingRequest, error) {
+	runnerId, err := ParseId(self.Runner)
+	if err != nil || runnerId == (Id{}) {
+		return nil, fmt.Errorf("%w: not a runner's id", errProgramPageRequest)
+	}
+	standing := &ProgramStandingRequest{ProgramId: programId, CheapestBy: self.CheapestBy, Trigger: self.Trigger, Zone: self.Zone,
+		RunnerSidecarId: runnerId, RunnerName: self.RunnerName, Tools: self.Tools,
+		RunBudgetNanoUsd: self.RunBudgetNanoUsd, MonthBudgetNanoUsd: self.MonthBudgetNanoUsd}
+	if self.ScheduleId != "" {
+		if standing.ScheduleId, err = programPageId(self.ScheduleId); err != nil {
+			return nil, err
+		}
+	}
+	if self.CatchUpMinutes != nil {
+		catchUp := time.Duration(*self.CatchUpMinutes) * time.Minute
+		standing.CatchUp = &catchUp
+	}
+	if self.PauseLimitMinutes != nil {
+		pauseLimit := time.Duration(*self.PauseLimitMinutes) * time.Minute
+		standing.PauseLimit = &pauseLimit
+	}
+	if self.Scope != nil {
+		standing.Scope = *self.Scope
+	}
+	return standing, nil
+}
+
 // program_schedule_review: the leg's runner refusals first, then the standing review, held here by a random id.
 func (self *ProgramPageHost) scheduleReview(ctx context.Context, request *programPageRequest) (*ProgramPageScheduleReview, error) {
 	picked := request.Schedule
+	if picked != nil && picked.CheapestBy {
+		return nil, errProgramPageRequest
+	}
 	if picked == nil {
 		return nil, fmt.Errorf("%w: schedule is required", errProgramPageRequest)
 	}
@@ -958,29 +1006,11 @@ func (self *ProgramPageHost) scheduleReview(ctx context.Context, request *progra
 	if err != nil {
 		return nil, err
 	}
-	runnerId, err := ParseId(picked.Runner)
-	if err != nil || runnerId == (Id{}) {
-		return nil, fmt.Errorf("%w: not a runner's id", errProgramPageRequest)
+	standing, err := picked.standingRequest(programId)
+	if err != nil {
+		return nil, err
 	}
-	standing := &ProgramStandingRequest{ProgramId: programId, Trigger: picked.Trigger, Zone: picked.Zone,
-		RunnerSidecarId: runnerId, RunnerName: picked.RunnerName, Tools: picked.Tools,
-		RunBudgetNanoUsd: picked.RunBudgetNanoUsd, MonthBudgetNanoUsd: picked.MonthBudgetNanoUsd}
-	if picked.ScheduleId != "" {
-		if standing.ScheduleId, err = programPageId(picked.ScheduleId); err != nil {
-			return nil, err
-		}
-	}
-	if picked.CatchUpMinutes != nil {
-		catchUp := time.Duration(*picked.CatchUpMinutes) * time.Minute
-		standing.CatchUp = &catchUp
-	}
-	if picked.PauseLimitMinutes != nil {
-		pauseLimit := time.Duration(*picked.PauseLimitMinutes) * time.Minute
-		standing.PauseLimit = &pauseLimit
-	}
-	if picked.Scope != nil {
-		standing.Scope = *picked.Scope
-	}
+	runnerId := standing.RunnerSidecarId
 	if self.args.Devices == nil || self.args.ScheduleReview == nil {
 		return nil, ErrProgramVaultUnavailable
 	}

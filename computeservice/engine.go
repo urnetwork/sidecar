@@ -13,7 +13,8 @@
 //     sidecar's only (ur_sidecar_id, else 403 scope); then rev/ for its three subjects (401 when one voids it, 503 when
 //     unknown); then the newest verified state (ComputeAuthState): an admitted, unrevoked sidecar of the token's
 //     network in standing, else 403 scope, 503 while the network's state is not loaded, never an allow; then §16.6's
-//     hold, 503 upgrade_required for a network whose newest base turns on a feature this release does not implement.
+//     hold, 503 upgrade_required for a network whose newest base turns on a feature this release does not implement;
+//     then an agents' enclave's incarnation (capability bit 3), 403 scope until the broker reads its spend.
 //     A route with no caller (collateral) and one that checks its own credential (an enclave VM's evidence) skip it;
 //  3. §19.11's compute gate: the caller's network not admitted, or a write while `writes: false` holds, or for a
 //     route with no caller the gate not enabled at all, answers 503 with the gate's Retry-After, the engine staying
@@ -71,6 +72,16 @@ const (
 
 // What the engine takes beyond its host and settings. A nil seam fails closed.
 type ComputeEngineDeps struct {
+	// K-112 account and billing authorities, absent until the deployment verifies both bindings.
+	Tee *ComputeTeeInstallation
+	// The engine owns its C3 routes and lifecycle. No host may substitute
+	// a preassembled broker with a different registry, primary or gate.
+	enclaves *EnclaveBroker
+	// The block supplies authority and billing attribution separately
+	// from its provider registry. A partial installation stays dark.
+	EnclaveInstallation *ComputeEnclaveInstallation
+	// The host checks the compute quarantine before every background stop.
+	EnclaveRecoveryHeld func(context.Context) bool
 	// The newest verified authorization state (auth_state.go's over the process's AclGateCache). nil answers every
 	// sidecar route 503: nothing is honored without it.
 	AuthState ComputeAuthState
@@ -104,6 +115,8 @@ type ComputeEngineDeps struct {
 	// direct authorization capacity; and BAL's direct calls, nil taking the ledger over Env (broker_authorize.go).
 	HotkeySigner ComputeHotkeySigner
 	DirectLedger ComputeDirectLedger
+	// The optional directly paid account and stop reader. Nil keeps it disabled.
+	DirectUsd *ComputeDirectUsdInstallation
 	// The dispute route's (INFER-M12-06): BAL's disputes, nil taking controller.ComputeDispute over Env
 	// (broker_dispute.go).
 	DisputeLedger ComputeDisputeLedger
@@ -111,8 +124,11 @@ type ComputeEngineDeps struct {
 	// through SecretFile, none where that does not read, so every search answers capacity; the ledger's search calls,
 	// nil taking BAL's over Env; and {cmpa}'s instance's persistence as the host reads it (CONFIG GET save and
 	// appendonly), nil leaving it unsure, so every search answers capacity.
-	SearchSigner          SearchSignerClient
-	SearchLedger          ComputeSearchLedger
+	SearchSigner SearchSignerClient
+	SearchLedger ComputeSearchLedger
+	// The host's current restore and incident quarantine decision for the independent report loop.
+	// Without a decision no report can be leased, processed or acknowledged.
+	SearchRecoveryHeld    func(ctx context.Context) bool
 	AdmissionsPersistence func(ctx context.Context) (*ComputeRedisPersistence, error)
 	// The evidence tunnel's (ATTEST-M14-03, tunnel.go): ENC's orchestrator, which gives an enclave's setup address while
 	// its incarnation is creating or attesting, nil refusing every setup address; and what the tunnel resolves and dials
@@ -132,6 +148,8 @@ type ComputeEngineDeps struct {
 	testHandlers map[string]ComputeHandler
 	// A test's admission checks, run after the registered ones.
 	testAdmissionChecks []ComputeAdmissionCheck
+	// A synthetic primary's current stop. Production always reads compute_chain_stop.
+	testPaymentStopped func(context.Context) (bool, error)
 	// A test's catalog versions, in place of compute_catalog_version over Env (broker_catalog.go).
 	testCatalogStore computeCatalogVersionStore
 	// A test's abuse holds, in place of compute_abuse_hold over Env (abuse_hold.go).
@@ -143,7 +161,7 @@ type ComputeEngineDeps struct {
 	// A test's direct settlement seams (broker_direct_settle.go).
 	testDirectSettle *computeDirectSettleTestDeps
 	// A test's TEE broker over synthetic authorities, adapter and operation store, which the TEE routes serve through
-	// (broker_tee_routes.go); no deployment installs one yet.
+	// (broker_tee_routes.go) in place of the deployment's installation.
 	testTee *computeTeeBroker
 }
 
@@ -167,7 +185,8 @@ type ComputeEngine struct {
 	routes          []*ComputeRoute
 	handler         http.Handler
 	// the provider adapters this deployment enables, and their gating (provider_registry.go)
-	providers *ComputeProviderRegistry
+	providers     *ComputeProviderRegistry
+	chutesBalance *ComputeProviderBalanceJob
 	// the newest catalog versions it read (broker_catalog.go)
 	catalog *computeCatalogCache
 	// web search's admission, suspension and report loop (search_admit.go)
@@ -246,7 +265,20 @@ func NewComputeEngine(ctx context.Context, host *sidecar.ServiceHost, settings *
 		return nil, err
 	}
 	self.providers = providers
+	if deps.EnclaveInstallation != nil {
+		if deps.enclaves != nil {
+			cancel()
+			return nil, ErrEnclaveInvalid
+		}
+		installed := *deps
+		installed.EnclaveInstallation = nil
+		installed.enclaves = self.installedEnclaveBroker(deps.EnclaveInstallation)
+		self.deps = &installed
+	}
 	self.catalog = newComputeCatalogCache(self)
+	if deps.Tee != nil {
+		self.SetCatalogTeeEligibility(self.ChutesUsdcGateUntil)
+	}
 	self.search = newComputeSearchAdmission(self)
 	self.direct = newComputeDirectAuthorize(self)
 	self.tunnel = newComputeTunnel(self)
@@ -258,6 +290,8 @@ func NewComputeEngine(ctx context.Context, host *sidecar.ServiceHost, settings *
 	// every other path and method, the least specific pattern, so a route's own always wins
 	mux.HandleFunc("/", self.serveUnrouted)
 	self.handler = mux
+	self.startChutesBalance()
+	self.startEnclaveBalanceStops()
 	return self, nil
 }
 
@@ -456,6 +490,10 @@ func (self *ComputeEngine) guard(route *ComputeRoute) http.HandlerFunc {
 			request.RefuseCode(ComputeRefusalIdempotencyKeyRequired)
 			return
 		}
+		if refusal := computePlacementRefusal(route.Name, request.Caller); refusal != nil {
+			request.Refuse(refusal)
+			return
+		}
 		if route.Admission {
 			for _, check := range self.admissionChecks {
 				if refusal := check(request); refusal != nil {
@@ -490,8 +528,8 @@ func (self *ComputeEngine) serveUnrouted(writer http.ResponseWriter, httpRequest
 	request.RefuseCode(ComputeRefusalNotFound)
 }
 
-// Step 2 for a sidecar route: the token, a sidecar's, rev/, the state and the features. false once it has answered the
-// refusal.
+// Step 2 for a sidecar route: the token, a sidecar's, rev/, the state, the features and no bit-3 caller. false once it
+// has answered the refusal.
 func (self *ComputeEngine) authenticate(request *ComputeRequest) bool {
 	jwt, ok := strings.CutPrefix(request.Http.Header.Get(computeAuthorizationHeader), computeBearerPrefix)
 	if !ok || jwt == "" {
@@ -538,6 +576,11 @@ func (self *ComputeEngine) authenticate(request *ComputeRequest) bool {
 	if computeFeaturesLacking(features) != 0 {
 		// §16.6's hold: the network waits for this broker's update, which no retry time can name
 		request.RefuseCode(ComputeRefusalUpgradeRequired)
+		return false
+	}
+	if caller.EnclaveIncarnation && (request.route.Name != ComputeRouteEnclaveGet || self.deps.enclaves == nil) {
+		// an agents' enclave's own call: no area reads its spend as its sponsor's yet, so it takes nothing here
+		request.RefuseCode(ComputeRefusalScope)
 		return false
 	}
 	request.Caller = caller

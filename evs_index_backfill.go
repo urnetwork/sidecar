@@ -38,7 +38,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"io"
 	"slices"
 	"sync"
 	"time"
@@ -204,10 +203,10 @@ func (self *IndexBackfiller) barrierKey() string {
 // The index at its head.
 func (self *IndexBackfiller) loadView(ctx context.Context) (*indexView, error) {
 	return indexLoadView(ctx, &indexViewArgs{
-		store:     self.args.store,
-		repoId:    self.args.repoId,
-		refId:     self.args.refId,
-		repoKind:  self.args.repoKind,
+		store:    self.args.store,
+		repoId:   self.args.repoId,
+		refId:    self.args.refId,
+		repoKind: self.args.repoKind, groupInbox: self.args.groupInbox,
 		companion: self.args.companion,
 		isAdmin:   self.args.isAdmin,
 		settings:  self.args.format,
@@ -661,21 +660,7 @@ func (self *indexBackfillBuild) enter(ctx context.Context, refId Id, path string
 		},
 	}
 	if kind == IndexDocMail {
-		stream := indexExtractMailStream(streamArgs)
-		block := make([]byte, settings.ExtractReadByteCount)
-		for offset := int64(0); offset < int64(state.byteCount); {
-			byteCount, err := state.content.ReadAt(block[:min(int64(len(block)), int64(state.byteCount)-offset)], offset)
-			if 0 < byteCount {
-				if _, err := stream.Write(block[:byteCount]); err != nil {
-					return err
-				}
-				offset += int64(byteCount)
-			}
-			if err != nil && !(errors.Is(err, io.EOF) && offset == int64(state.byteCount)) {
-				return err
-			}
-		}
-		if err := stream.Close(); err != nil {
+		if err := indexExtractMailAt(streamArgs, state.content); err != nil {
 			return err
 		}
 		return tombstonesFrom(chunkCount)

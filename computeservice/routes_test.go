@@ -18,8 +18,8 @@ import (
 // route: as mcpCatalogUnbuilt holds MCP's tools, so a gap between the areas' plans fails here, never in a block.
 func TestComputeDesignRoutesAreRegisteredOrUnbuilt(t *testing.T) {
 	design := computeRouteDesign()
-	if len(design) != 20 {
-		t.Fatalf("the table holds %d routes, want 20 from §14.3 and QD-1241", len(design))
+	if len(design) != 21 {
+		t.Fatalf("the table holds %d routes, want 21 from §14.3, QD-1241 and QD-1904", len(design))
 	}
 	registered := registeredComputeRouteHandlers()
 	names := map[string]bool{}
@@ -82,6 +82,9 @@ func TestComputeDesignRoutesCarryTheirFlags(t *testing.T) {
 	}
 	if !routes[ComputeRouteSearchAuthorize].NoLog || 1 < len(slices.DeleteFunc(slices.Collect(maps.Values(routes)), func(route *ComputeRoute) bool { return !route.NoLog })) {
 		t.Error("search authorize alone leaves no line")
+	}
+	if route := routes[ComputeRouteBudgetTopup]; route.Auth != ComputeRouteAuthSidecar || !route.IdempotencyKey || route.Approval != 0 {
+		t.Error("a top-up takes the sidecar token and one key for the payment")
 	}
 	if route := routes[ComputeRouteBudgetRaise]; route.Approval != ComputeApprovalKindBudgetRaise || !route.IdempotencyKey {
 		t.Error("budget raise takes kind 21 under an Idempotency-Key")
@@ -149,7 +152,7 @@ func TestComputeInferSettleRefusesBehindTheGuard(t *testing.T) {
 		http.StatusForbidden, ComputeRefusalScope)
 
 	bearer := fixture.token()
-	fixture.authState.load(fixture.networkId, ComputeAuthFeatureEnclaves)
+	fixture.authState.load(fixture.networkId, testComputeFeatureUnimplemented)
 	requireComputeRefusal(t, fixture.serve(http.MethodPost, path, bearer, "", nil),
 		http.StatusServiceUnavailable, ComputeRefusalUpgradeRequired)
 	fixture.authState.load(fixture.networkId, ComputeAuthFeatureComputePolicy)

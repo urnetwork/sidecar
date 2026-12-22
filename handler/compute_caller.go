@@ -27,8 +27,9 @@
 // On Community (D-CACL-9; owner decision 816) api holds no projection to name an Owner's untagged sidecar, so the mount
 // resolves no sidecar's member, role or consent: the routes that ask for one, and the charges and spend views, take
 // the network credential, the owner's own sign-in, which names the network's one member, its owner, whom every charge
-// there counts to and who pays (ComputeApiCaller.Community). A sidecar's token there is a client of the network and
-// no person's surface, so it reads the balance alone. Pro and Team keep the table above.
+// there counts to and who pays (ComputeApiCaller.Community). A Community sidecar can read the balance.
+// An untagged personal device can also read plans, pay-as-you-go status and its own overruns.
+// Those reads grant no access to payment setup or the person's spend view. Pro and Team keep the table above.
 
 package handler
 
@@ -56,7 +57,9 @@ const (
 // Who calls a route, as the mount verified it. The zero value is no one: every right refuses.
 type ComputeApiCaller struct {
 	Credential ComputeApiCredential
-	NetworkId  operator.Id
+	// A signed-in network login from the web setup page, never a client or API key.
+	WebSignedIn bool
+	NetworkId   operator.Id
 	// The calling sidecar; nil for the network's credential.
 	SidecarId *operator.Id
 	// The member the sidecar's admission names, or the network credential's member; nil for a tagged sidecar.
@@ -75,6 +78,10 @@ type ComputeApiCaller struct {
 	Consented bool
 	// The network keeps its log in a local store, Community's (D-CACL-9). Its sidecar token names no member.
 	Community bool
+	// The verified network subscription is shared by a Team.
+	Team bool
+	// Bound only for the invoice request, after verifying the current membership.
+	CryptoInvoice func(asset string, quantity int64) (*sidecar.ComputeInvoice, error)
 	// The current personal owner authenticated with their own sign-in, which authorizes their Community spend view.
 	CommunityOwnerSignedIn bool
 }

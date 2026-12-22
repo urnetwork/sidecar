@@ -20,7 +20,16 @@ import (
 	"unicode/utf8"
 )
 
+// The name exposed in a local harness.
 const HarnessToolRg = "rg"
+
+// Enable ref searches on every native device with an enrolled network.
+func init() {
+	harnessNetworkSearchSpecs = map[string]*HarnessToolSpec{
+		HarnessToolRg: HarnessRgToolSpec(),
+		"grep":        HarnessGnuGrepToolSpec(),
+	}
+}
 
 const harnessRgDescription = "Search text or list files in this run's local workspace. Pass the words after rg as args. Use --help for the workspace options."
 
@@ -34,13 +43,16 @@ func HarnessRgToolSpec() *HarnessToolSpec {
 			if harness == nil || harness.settings == nil {
 				return nil, errors.New("rg needs the Harness's settings")
 			}
-			return &harnessRgTool{settings: harness.settings, search: defaultHarnessRgSettings()}, nil
+			return &harnessRgTool{harness: harness, settings: harness.settings, search: defaultHarnessRgSettings()}, nil
 		},
 	}
 }
 
 // A bounded search within an opt-in local workspace.
 type harnessRgTool struct {
+	harness  *Harness
+	local    *harnessWorkspace
+	access   *RgAccess
 	settings *HarnessSettings
 	search   harnessRgSettings
 }
@@ -70,7 +82,12 @@ func defaultHarnessRgSettings() harnessRgSettings {
 func (self *harnessRgTool) Name() string { return HarnessToolRg }
 
 // The workspace capability as offered to the model.
-func (self *harnessRgTool) Description() string { return harnessRgDescription }
+func (self *harnessRgTool) Description() string {
+	if self.harness != nil && self.harness.network != nil {
+		return "Search readable ur://network/repo@ref/path files or the workspace. Pass the words after rg as args. Ignore files apply by default. Use --no-ignore to include ignored files."
+	}
+	return harnessRgDescription
+}
 
 // Multiple rg calls may execute together.
 func (self *harnessRgTool) Mode() string { return HarnessToolParallel }
@@ -139,7 +156,7 @@ func harnessRgUsesSummary(mode rgArgsMode) bool {
 
 // Visits options after the shared parser validates their spelling and value syntax.
 // A refused option stays refused even if a later option overrides the same parsed field.
-func harnessRgRefusedFlag(argv []string) string {
+func harnessRgRefusedFlag(argv []string, remote bool) string {
 	for index := 0; index < len(argv); index++ {
 		arg := argv[index]
 		if arg == "--" {
@@ -151,7 +168,8 @@ func harnessRgRefusedFlag(argv []string) string {
 		if strings.HasPrefix(arg, "--") {
 			name, _, attached := strings.Cut(arg, "=")
 			flag := rgArgsFlagByName[name]
-			if !harnessRgHasFlag(flag) {
+			_, evsOutput := rgEvsOutputFlags[name]
+			if !harnessRgHasFlag(flag) && !(remote && (evsOutput || flag.long == "--ur-max-read" || flag.long == "--ur-untrusted")) {
 				return name
 			}
 			if flag.value != "" && !attached {
@@ -162,7 +180,8 @@ func harnessRgRefusedFlag(argv []string) string {
 		for offset := 1; offset < len(arg); offset++ {
 			name := "-" + arg[offset:offset+1]
 			flag := rgArgsFlagByName[name]
-			if !harnessRgHasFlag(flag) {
+			_, evsOutput := rgEvsOutputFlags[name]
+			if !harnessRgHasFlag(flag) && !(remote && evsOutput) {
 				return name
 			}
 			if flag.value != "" {
@@ -215,6 +234,8 @@ type harnessRgPipeOutput struct {
 
 // Collects complete pipe records and reserves room for the Harness trailer.
 type harnessRgOutput struct {
+	fence     func(string) string
+	untrusted harnessRgPipeOutput
 	harnessRgPipeOutput
 	remaining int
 	matched   bool
@@ -431,7 +452,15 @@ func (self *harnessRgOutput) result(limit int) (*HarnessToolResult, error) {
 	} else if !self.matched {
 		status = 1
 	}
-	text := string(append(self.stdout, self.stderr...))
+	text := string(self.stdout) + string(self.stderr)
+	foreign := string(self.untrusted.stdout) + string(self.untrusted.stderr)
+	if foreign != "" {
+		if self.fence != nil {
+			text += self.fence(foreign) + "\n"
+		} else {
+			text += HarnessUntrustedText("evs", foreign) + "\n"
+		}
+	}
 	var trailer string
 	if self.stop != "" {
 		trailer = harnessRgStopPrefix + self.stop + harnessRgStopSuffix
@@ -441,7 +470,11 @@ func (self *harnessRgOutput) result(limit int) (*HarnessToolResult, error) {
 	if limit < 0 || visible > uint64(limit) {
 		return nil, errHarnessDesignTooLarge
 	}
-	return harnessRgResult(text+trailer, status, self.stop), nil
+	result := harnessRgResult(text+trailer, status, self.stop)
+	if foreign != "" {
+		result.Trust = HarnessToolUntrusted
+	}
+	return result, nil
 }
 
 // Formats the visible status line for a failed search or a search with no match.
@@ -465,8 +498,47 @@ func harnessRgResult(text string, status int, stop string) *HarnessToolResult {
 	return &HarnessToolResult{Text: text, Details: details, Trust: HarnessToolTrusted}
 }
 
-// Validates the whole request before resolving workspace authority.
+// Apply the live check before a rendered line, diagnostic or file name
+// reaches a tool event. An expanded marker still counts against the cap.
 func (self *harnessRgTool) Execute(ctx context.Context, _ string, input []byte, _ func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+	result, err := self.searchInput(ctx, input)
+	if err != nil {
+		return nil, err
+	}
+	return self.projectResult(ctx, result)
+}
+
+// Direct terminal paths have no network. A network result must use its
+// own active redactor. Never transfer private fills across environments.
+func (self *harnessRgTool) projectResult(ctx context.Context, result *HarnessToolResult) (*HarnessToolResult, error) {
+	where := &RedactWhere{Place: "tool_result"}
+	if self.harness != nil {
+		if self.harness.liveCheck == nil {
+			return nil, ErrRedactionListUnavailable
+		}
+		var fills *ScrubRunFills
+		if call, ok := HarnessCallFromContext(ctx); ok && call.Run() != nil {
+			runId := call.Run().Id()
+			where.RunId = &runId
+			fills = call.Run().ScrubFills()
+		}
+		result.Text = self.harness.liveCheck.RedactText(result.Text, where, fills, nil)
+	} else if self.access != nil && self.access.Redactor != nil {
+		where.RunId = evsReadContextOf(ctx).RunId
+		text, _ := self.access.Redactor.RedactAt(where, []byte(result.Text))
+		result.Text = string(text)
+	} else {
+		return result, nil
+	}
+	visible := uint64(len(result.Text)) + harnessRgReplacementBytes(result.Text, utf8.DecodeRuneInString)
+	if self.settings.OutputByteCount < 0 || visible > uint64(self.settings.OutputByteCount) {
+		return nil, errHarnessDesignTooLarge
+	}
+	return result, nil
+}
+
+// Validates the whole request before resolving workspace authority.
+func (self *harnessRgTool) searchInput(ctx context.Context, input []byte) (*HarnessToolResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -475,14 +547,23 @@ func (self *harnessRgTool) Execute(ctx context.Context, _ string, input []byte, 
 	if err != nil {
 		return nil, err
 	}
-	args, display, err := rgParseArgs(argv, limits)
+	args, display, err := rgParseOperandArgs(argv, limits, true)
 	var refused string
+	remote := self.access != nil
+	if err == nil && args != nil {
+		for _, name := range args.Paths {
+			remote = remote || strings.HasPrefix(name, "ur://")
+		}
+	}
 	if err == nil {
-		refused = harnessRgRefusedFlag(argv)
+		refused = harnessRgRefusedFlag(argv, remote)
 		if refused == "" && display != rgArgsDisplayNone {
 			text := "ur rg workspace (ripgrep " + rgArgsReferenceVersion + " reference)\n"
 			if display != rgArgsDisplayVersion {
 				text = harnessRgHelp()
+				if self.access != nil || self.local != nil || self.harness != nil && self.harness.network != nil {
+					text += "\nSearch ur://network/repo[@ref][/path] with --ur-max-read=<size>. Use --ur-untrusted=include to taint this run and show untrusted matches.\nEVS output supports -H, -I, -b, --column and --count-matches.\n"
+				}
 			}
 			if len(text) > self.settings.OutputByteCount {
 				return nil, errHarnessDesignTooLarge
@@ -509,7 +590,7 @@ func (self *harnessRgTool) Execute(ctx context.Context, _ string, input []byte, 
 
 	// Preflight the complete argv before any workspace authority or path is opened.
 	for _, name := range args.Paths {
-		if strings.HasPrefix(name, "ur://") {
+		if strings.HasPrefix(name, "ur://") && self.access == nil && (self.harness == nil || self.harness.network == nil) {
 			output.diagnostic(true, "rg: EVS paths require EVS search. This tool serves the local workspace.\n")
 			return output.result(self.settings.OutputByteCount)
 		}
@@ -523,6 +604,9 @@ func (self *harnessRgTool) Execute(ctx context.Context, _ string, input []byte, 
 		case "":
 			output.diagnostic(true, "rg: an empty path does not name a workspace entry\n")
 			return output.result(self.settings.OutputByteCount)
+		}
+		if strings.HasPrefix(name, "ur://") {
+			continue
 		}
 		operand := rgWalkWorkspaceOperand(name)
 		if operand.err != nil {
@@ -581,11 +665,25 @@ func (self *harnessRgTool) Execute(ctx context.Context, _ string, input []byte, 
 		Hidden: args.Hidden, NoIgnore: args.NoIgnore, GlobOverrides: globOverrides, FileType: fileType,
 		WorkspaceParentIgnores: true,
 	}
-	workspace, err := harnessCallWorkspace(ctx)
-	if err != nil {
-		return nil, err
+	if remote {
+		return self.evs(ctx, options, args, compiled, &output)
 	}
-	root, err := rgWalkWorkspaceRoot(ctx, workspace, options, self.search.walk, len(operands) > 0)
+	workspace := self.local
+	if workspace == nil {
+		workspace, err = harnessCallWorkspace(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
+	var root rgWalkDirectory
+	if args.Mode == rgArgsModeFiles {
+		if err := workspace.usable(); err != nil {
+			return nil, err
+		}
+		root = workspace.names.snapshot().directory()
+	} else {
+		root, err = rgWalkWorkspaceRoot(ctx, workspace, options, self.search.walk, len(operands) > 0)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1301,7 +1399,10 @@ func harnessRgPrintMultilineBinary(
 
 // Visits each file once and stops before offering the next file when a byte budget is exhausted.
 func (self *harnessRgTool) walk(ctx context.Context, plan rgWalkPlan, workspace *harnessWorkspace, options rgWalkOptions, args *rgArgs, compiled *rgCompiledPatterns, output *harnessRgOutput) (*HarnessToolResult, error) {
-	workspaceFileLimit := min(self.settings.GrepFileByteCount, workspace.CapByteCount())
+	workspaceFileLimit := self.search.readByteCount
+	if workspace != nil {
+		workspaceFileLimit = min(self.settings.GrepFileByteCount, workspace.CapByteCount())
+	}
 	readRemaining := self.search.readByteCount
 	if compiled != nil && min(workspaceFileLimit, readRemaining) <= 0 {
 		return nil, errors.New("rg needs positive workspace read byte limits")
@@ -1331,15 +1432,59 @@ func (self *harnessRgTool) walk(ctx context.Context, plan rgWalkPlan, workspace 
 	}
 	var terminal error
 	visit := func(file rgWalkFile) bool {
+		if args.WithFilename || args.NoFilename {
+			file.PrefixPath = args.WithFilename
+		}
 		fileOutput := output.trustedFile()
+		directory, remote := plan.roots[file.source].(*rgEvsDirectory)
+		if remote && args.Mode == rgArgsModeFiles {
+			if directory.ref.names[file.Path].untrusted {
+				if !args.IncludeUntrusted {
+					directory.ref.withheld++
+					return true
+				}
+				fileOutput.pipe = &output.untrusted
+			}
+		}
 		if args.Mode == rgArgsModeFiles {
 			output.matched = true
 			return fileOutput.stdout(file.DisplayPath, "\n")
 		}
 		limit := min(workspaceFileLimit, readRemaining)
+		if remote {
+			limit = readRemaining
+			negative := args.Mode == rgArgsModeFilesWithoutMatch
+			if info, excluded := directory.ref.candidates.excludes(ctx, file.Path, negative); excluded {
+				if !negative {
+					return true
+				}
+				if !directory.ref.repo.Allow(string(directory.ref.ref), file.Path) {
+					terminal = errHarnessDesignNotAllowed
+					return false
+				}
+				if err := directory.ref.mark(ctx, info); err != nil {
+					terminal = err
+					return false
+				}
+				if harnessEvsTrust(info, Id{}) == harnessDesignTrustUntrusted {
+					if !args.IncludeUntrusted {
+						directory.ref.withheld++
+						return true
+					}
+					fileOutput.pipe = &output.untrusted
+				}
+				fileOutput.summary(args, file, &harnessRgSummaryCounts{}, false)
+				return output.stop == ""
+			}
+		}
 		read, err := file.readCounted(limit)
-		readRemaining -= read.byteCount
+		if !read.cached {
+			readRemaining -= read.byteCount
+		}
 		content := read.content
+		if remote && directory.ref.names[file.Path].untrusted {
+			fileOutput.pipe = &output.untrusted
+		}
 		var sourceError *rgWalkSourceError
 		if errors.As(err, &sourceError) || errors.Is(err, ErrHarnessWorkspaceRemoved) || ctx.Err() != nil {
 			terminal = err
@@ -1348,7 +1493,7 @@ func (self *harnessRgTool) walk(ctx context.Context, plan rgWalkPlan, workspace 
 			}
 			return false
 		}
-		if errors.Is(err, errRgWalkReadLimit) && limit < workspaceFileLimit {
+		if errors.Is(err, errRgWalkReadLimit) && (remote || limit < workspaceFileLimit) {
 			output.stop = harnessRgReadLimit
 			return false
 		}
@@ -1439,6 +1584,7 @@ func (self *harnessRgTool) walk(ctx context.Context, plan rgWalkPlan, workspace 
 	if terminal != nil {
 		return nil, terminal
 	}
+	output.refNotices(plan)
 	switch result.Stop {
 	case rgWalkDirectoryEntryLimit:
 		output.stop = harnessRgDirEntryLimit

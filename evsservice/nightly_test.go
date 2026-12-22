@@ -61,6 +61,27 @@ func TestNightlyPassCountsStoredBytesByNetwork(t *testing.T) {
 	}
 }
 
+// A retained repo includes batch records and segments. Even a stale orphan
+// stays put and no maintenance is scheduled by this read.
+func TestNightlyRetainedRepoReadOnly(t *testing.T) {
+	fixture := newNightlyFixture(t)
+	key, _, body := fixture.putSegment("retained")
+	fixture.pastTheHorizon()
+	place, _ := fixture.commit("record")
+	queued := len(fixture.host.Tasks.AllRequests())
+	counter := fixture.pass()
+	count, err := counter.StoredRepoBytes(fixture.ctx, fixture.cluster, fixture.check.repoId, fixture.check.networkId)
+	if err != nil || count != int64(len(body))+int64(place.GetLength()) {
+		t.Fatalf("retained count %d, error %v", count, err)
+	}
+	if _, err := counter.StoredRepoBytes(fixture.ctx, fixture.cluster, fixture.check.repoId, sidecar.NewId()); err == nil {
+		t.Fatal("accepted another network's repo")
+	}
+	if !fixture.stands(fixture.segmentCluster(), key) || len(fixture.host.Tasks.AllRequests()) != queued {
+		t.Fatal("counting retained bytes changed the store or its task queue")
+	}
+}
+
 // The count is read whatever stops deletion: on an unsure clock, and on a build that has not passed the settle
 // cases, the pass still counts and deletes nothing.
 func TestNightlyPassCountsWhileItMayNotDelete(t *testing.T) {

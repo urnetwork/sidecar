@@ -70,6 +70,10 @@ type serviceCallJson struct {
 
 // service_call's arguments as they read: the query encoded and the body serialized by the daemon.
 type serviceCallArguments struct {
+	// Only the ephemeral invocation has an input host and run.
+	env        *ServiceToolEnv
+	input      *HumanInput
+	human      bool
 	connection string
 	method     string
 	path       string
@@ -81,6 +85,9 @@ type serviceCallArguments struct {
 // The arguments of raw, strictly: ErrServiceToolArgs for what does not hold to §25.9's schema, too_large past the
 // query's or the body's bound.
 func serviceCallArgumentsOf(raw []byte, settings *OauthSettings) (*serviceCallArguments, error) {
+	if err := CheckHumanInput("service_call", raw); err != nil {
+		return nil, ErrServiceToolArgs
+	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	read := &serviceCallJson{}
@@ -118,6 +125,7 @@ func serviceCallArgumentsOf(raw []byte, settings *OauthSettings) (*serviceCallAr
 			return nil, serviceRefusal(ServiceCodeTooLarge, nil, "a request body past %d bytes", settings.RequestBodyMaxByteCount)
 		}
 		arguments.body, arguments.hasBody = serialized, true
+		arguments.human = strings.ContainsAny(serialized, humanOpen+humanClose)
 	}
 	return arguments, nil
 }
@@ -458,11 +466,13 @@ func (self *ServiceComponent) admit(env *ServiceToolEnv, call *ServiceCall, take
 	return self.rates.take(env.AgentId, env.RunId, tainted && reads, take)
 }
 
-// A context ended by timeout on clock, whether that bound ended it, and the end that releases its timer.
+// A context bounded by the device clock, whether the deadline has arrived,
+// and the end that releases its timer.
 func serviceCallContext(ctx context.Context, timeout time.Duration, clock Clock) (context.Context, func() bool, func()) {
 	callCtx, cancel := context.WithCancel(ctx)
+	deadline := clock.Now().Add(timeout)
 	fired := make(chan struct{})
-	stop := clock.AfterFunc(timeout, func() {
+	stop := ClockAfterFuncAt(clock, deadline, func() {
 		close(fired)
 		cancel()
 	})
@@ -471,7 +481,8 @@ func serviceCallContext(ctx context.Context, timeout time.Duration, clock Clock)
 		case <-fired:
 			return true
 		default:
-			return false
+			// The transport may return before the timer's callback runs.
+			return !clock.Now().Before(deadline)
 		}
 	}
 	return callCtx, timedOut, func() {
@@ -500,7 +511,7 @@ func (self *serviceAnswer) redirected() bool {
 
 // Sends call once with access's token through a session of the connection's egress, which lists the call's host alone,
 // and reads its answer; whether any byte of the request may have left, whatever the error.
-func (self *ServiceComponent) send(ctx context.Context, judgment *serviceJudgment, access *ConnectionAccess) (*serviceAnswer, bool, error) {
+func (self *ServiceComponent) send(ctx context.Context, judgment *serviceJudgment, access *ConnectionAccess, arguments *serviceCallArguments) (*serviceAnswer, bool, error) {
 	call := judgment.call
 	client, err := self.client()
 	if err != nil {
@@ -516,6 +527,11 @@ func (self *ServiceComponent) send(ctx context.Context, judgment *serviceJudgmen
 	if err != nil {
 		return nil, false, err
 	}
+	filled, values, err := self.humanBody(ctx, call, target, arguments)
+	if err != nil {
+		return nil, false, serviceRefusal(ServiceCodeRefused, err, "human-only input was not approved")
+	}
+	defer clear(filled)
 	callCtx, timedOut, end := serviceCallContext(ctx, self.settings.CallTimeout, self.clock)
 	defer end()
 	var sent atomic.Bool
@@ -524,7 +540,9 @@ func (self *ServiceComponent) send(ctx context.Context, judgment *serviceJudgmen
 		GotConn: func(info httptrace.GotConnInfo) { sent.Store(true) },
 	})
 	var body io.Reader
-	if call.HasBody {
+	if filled != nil {
+		body = bytes.NewReader(filled)
+	} else if call.HasBody {
 		body = strings.NewReader(call.Body)
 	}
 	request, err := http.NewRequestWithContext(callCtx, call.Method, target.String(), body)
@@ -550,10 +568,20 @@ func (self *ServiceComponent) send(ctx context.Context, judgment *serviceJudgmen
 	}
 	response, err := session.Do(request)
 	if err != nil {
+		if filled != nil {
+			// Drop private transport details before classifying the deadline.
+			err = serviceRefusal(ServiceCodeUnreachable, nil, "the human-only request did not complete")
+		}
 		return nil, sent.Load(), failed(err)
 	}
 	defer response.Body.Close()
+	// A transport may deliver headers while the clock cancels the request.
+	// A late status cannot settle a write, authorize a retry or release a body.
+	if err := failed(nil); err != nil {
+		return nil, true, err
+	}
 	answer := &serviceAnswer{status: response.StatusCode, header: response.Header}
+	defer answer.maskHuman(values)
 	if answer.redirected() {
 		if host := ServiceRedirectHost(response); serviceHostName(host, self.settings) {
 			answer.redirectHost = host
@@ -561,8 +589,20 @@ func (self *ServiceComponent) send(ctx context.Context, judgment *serviceJudgmen
 		return answer, true, nil
 	}
 	answer.body, err = io.ReadAll(io.LimitReader(response.Body, int64(self.settings.ResponseMaxByteCount)+1))
+	// A timely status does not release a late body or authorize a retry.
+	// Cancellation also takes precedence over an incomplete response.
+	if bound := failed(nil); bound != nil {
+		clear(answer.body)
+		answer.body = nil
+		return nil, true, bound
+	}
 	if err != nil {
-		answer.bodyErr = failed(serviceRefusal(ServiceCodeUnreachable, err, "the answer did not arrive whole"))
+		if values != nil {
+			clear(answer.body)
+			answer.body = nil
+			err = nil
+		}
+		answer.bodyErr = serviceRefusal(ServiceCodeUnreachable, err, "the answer did not arrive whole")
 	}
 	if self.settings.ResponseMaxByteCount < len(answer.body) {
 		answer.body, answer.tooLarge = nil, true
@@ -577,9 +617,12 @@ func (self *ServiceComponent) exchange(ctx context.Context, judgment *serviceJud
 	if err != nil {
 		return nil, nil, false, err
 	}
-	answer, sent, err := self.send(ctx, judgment, access)
+	answer, sent, err := self.send(ctx, judgment, access, arguments)
 	if err != nil || answer.status != http.StatusUnauthorized {
 		return answer, mask, sent, err
+	}
+	if arguments.human {
+		return nil, nil, false, self.unauthorized(ctx, access)
 	}
 	client, err := self.client()
 	if err != nil {
@@ -598,7 +641,7 @@ func (self *ServiceComponent) exchange(ctx context.Context, judgment *serviceJud
 	if err != nil {
 		return nil, nil, false, err
 	}
-	answer, sent, err = self.send(ctx, judgment, again)
+	answer, sent, err = self.send(ctx, judgment, again, arguments)
 	if err == nil && answer.status == http.StatusUnauthorized {
 		third, err := client.Unauthorized(ctx, again)
 		if err == nil {
@@ -638,6 +681,14 @@ func (self *ServiceComponent) Call(ctx context.Context, env *ServiceToolEnv, raw
 	if err != nil {
 		return nil, serviceToolErrorOf(err, "")
 	}
+	arguments.env = env
+	arguments.input = self.humanBroker()
+	if arguments.input != nil && env.bindHumanInput != nil {
+		env.bindHumanInput(arguments.input)
+	}
+	if arguments.human && arguments.input == nil {
+		return nil, ErrServiceToolArgs
+	}
 	result, label, err := self.call(ctx, env, arguments)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -659,6 +710,9 @@ func (self *ServiceComponent) call(ctx context.Context, env *ServiceToolEnv, arg
 		return nil, label, err
 	}
 	label := judgment.call.Label
+	if env.verifyOnly != nil && !harnessSameResource(env.verifyOnly, judgment.call) {
+		return nil, label, serviceRefusal(ServiceCodeRefused, nil, "no matching read for this change")
+	}
 	if err := self.admit(env, judgment.call, false); err != nil {
 		return nil, label, err
 	}
@@ -676,25 +730,32 @@ func (self *ServiceComponent) call(ctx context.Context, env *ServiceToolEnv, arg
 	defer access.Clear()
 	if judgment.call.Class == ServiceRuleRead {
 		result, err := self.read(ctx, env, judgment, access, arguments)
-		return result, label, err
+		return result, label, serviceUnavailableError(err, label, judgment.definition.Name)
 	}
 	// as the run reads now: one that took taint while the token was fetched, or while its rates were taken, asks for
 	// approval
-	outward := env.CountsTainted || env.Tainted()
+	readerTarget := func() bool { return env.readerTarget != nil && env.readerTarget(judgment.call) }
+	outward := env.writeNeedsReview(ctx, judgment.call) || readerTarget()
 	if !outward {
 		if err := self.admit(env, judgment.call, true); err != nil {
 			return nil, label, err
 		}
 		testHookBarrier("oauth_service_call.send.before", judgment.call.RepoId.String())
-		outward = env.Tainted()
+		outward = env.writeNeedsReview(ctx, judgment.call) || readerTarget()
 	}
 	if outward {
 		access.Clear()
 		result, err := self.writeOutward(ctx, env, judgment, arguments)
-		return result, label, err
+		if err == nil {
+			self.verifyMutation(ctx, env, judgment.call, arguments, result)
+		}
+		return result, label, serviceUnavailableError(err, label, judgment.definition.Name)
 	}
 	result, err := self.writeNow(ctx, judgment, access, arguments)
-	return result, label, err
+	if err == nil {
+		self.verifyMutation(ctx, env, judgment.call, arguments, result)
+	}
+	return result, label, serviceUnavailableError(err, label, judgment.definition.Name)
 }
 
 // A mark that could not be written, as a refusal: a *ServiceError or *ServiceToolError as it is (service_model), and
@@ -792,9 +853,13 @@ func (self *ServiceComponent) writeOutward(ctx context.Context, env *ServiceTool
 	if matcher, err := self.secrets(); err == nil && matcher != nil {
 		secrets = matcher
 	}
+	reasons := env.requestReasons(ctx)
+	if len(reasons) == 0 && env.readerTarget != nil && env.readerTarget(call) {
+		reasons = []RunTaintReason{RunTaintUntrustedData}
+	}
 	stored, err := ServiceWriteAction(&ServiceWriteActionArgs{
 		Call:         call,
-		TaintReasons: env.taintReasons(),
+		TaintReasons: reasons,
 		Secrets:      secrets,
 		Safety:       self.safety,
 	})

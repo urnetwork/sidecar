@@ -110,14 +110,15 @@ func (self *Sidecar) HoldsStoreDesignation() (bool, error) {
 	return self.storeDesignationHolds(designations), nil
 }
 
-// Whether one of designations holds a store: a store designation on Community, or on a tier not known yet, which is
-// never read as Pro's or Team's. Pro and Team keep the hosted store, so a store bit there holds nothing.
+// Whether one of designations holds a store: a store designation where the store is local, Community's or Pro's, or on
+// a tier not known yet, which is never read as hosted. A compute plan and a Team keep the hosted store, so a store bit
+// there holds nothing (§48.11).
 func (self *Sidecar) storeDesignationHolds(designations []SidecarIndexerDesignation) bool {
 	for _, designation := range designations {
 		if !designation.Store {
 			continue
 		}
-		if limits, known := self.StorageLimits(); !known || limits.Tier == storageTierCommunity {
+		if limits, known := self.StorageLimits(); !known || storageLimitsStoreTier(limits) == storageTierCommunity {
 			return true
 		}
 	}
@@ -132,7 +133,7 @@ func (self *Daemon) ShouldIdleExit() bool {
 }
 
 // When the daemon will have been idle for IdleExitTimeout, and whether it may idle out at all: false for a unit-run
-// daemon, with no timeout, or with a session open.
+// daemon, with no timeout, with a session open or during a cloud create.
 func (self *Daemon) idleAt() (time.Time, bool) {
 	timeout := self.settings.Local.IdleExitTimeout
 	if !self.settings.AutoSpawned || timeout <= 0 {
@@ -140,7 +141,7 @@ func (self *Daemon) idleAt() (time.Time, bool) {
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if 0 < len(self.sessions) {
+	if 0 < len(self.sessions) || 0 < self.cloudCreateCount {
 		return time.Time{}, false
 	}
 	return self.lastActivity.Add(timeout), true

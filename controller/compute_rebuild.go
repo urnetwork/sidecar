@@ -44,7 +44,7 @@ var ErrComputeRebuildNoBudgets = errors.New("compute rebuild: no budget lines to
 
 // Whether a kind's operations count to budgets: calls and searches, never an enclave's running time (§16.4).
 func computeKindHasBudgets(kind model.ComputeChargeKind) bool {
-	return kind == model.ComputeChargeKindInference || kind == model.ComputeChargeKindWebSearch
+	return kind == model.ComputeChargeKindInference || kind == model.ComputeChargeKindWebSearch || kind == model.ComputeChargeKindX402Topup
 }
 
 // Rebuilds networkId's projection where it is absent or marked (see the file header): whether this call wrote it. A
@@ -120,6 +120,15 @@ func ComputeRebuild(env operator.Env, ctx context.Context, settings *model.Compu
 		testHookBarrier("compute_rebuild.script.before", networkId.String())
 		if err := model.ComputeProjectionRebuild(env, ctx, settings, snapshot); err != nil {
 			return err
+		}
+		questions, err := model.ComputeOverrunsInTx(ctx, tx, networkId)
+		if err != nil {
+			return err
+		}
+		for _, q := range questions {
+			if err := model.ComputeOverrunProject(env, ctx, networkId, q.Provider, q.Revision, q.Paused); err != nil {
+				return err
+			}
 		}
 		testHookBarrier("compute_rebuild.script.after", networkId.String())
 		rebuilt = true

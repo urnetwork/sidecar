@@ -44,8 +44,12 @@ const harnessModelsKeyName = "models"
 // The models key's fields (§16.4).
 const (
 	harnessModelsFieldDefault    = "default"
+	harnessModelsFieldPicks      = "picks"
+	harnessModelsFieldAlternates = "alternates"
 	harnessModelsFieldAllow      = "allow"
 	harnessModelsFieldTeeOnly    = "tee_only"
+	harnessModelsFieldResidency  = "residency"
+	harnessModelsFieldAnySeller  = "any_seller"
 	harnessModelsFieldSignInMail = "sign_in_mail"
 	harnessModelsFieldMcpMail    = "mcp_mail"
 	harnessModelsFieldHarness    = "harness"
@@ -93,12 +97,20 @@ type HarnessModelsAgent struct {
 // The person's models key (§16.4). The zero value is the defaults: every model, tee_only off, sign_in_mail withhold,
 // mcp_mail on.
 type HarnessModelsKey struct {
+	// Canonical worker or paired ids selected explicitly, by task type.
+	Picks map[string]string
 	// The default model, a canonical name; empty for none.
 	Default string
+	// Other providers the person chose, in order, by canonical model name (§34.9).
+	Alternates map[string][]string
 	// The globs every model a call runs must match one of; nil is every model, empty is none.
 	Allow []string
 	// The person's floor of AP: no remote model below it.
 	TeeOnly bool
+	// This member's additional restriction on where work may run.
+	Residency ComputeResidency
+	// Exact names of the TEE models open to another equivalent seller.
+	AnySeller []string
 	// withhold or allow; empty reads as withhold.
 	SignInMail HarnessSignInMail
 	// Whether MCP sessions may read mail and calendars (QD-1658); nil reads as true, the default.
@@ -127,7 +139,13 @@ func (self *HarnessModelsKey) McpMailOn() bool {
 // A copy sharing nothing.
 func (self *HarnessModelsKey) Clone() *HarnessModelsKey {
 	clone := *self
+	clone.Picks = maps.Clone(self.Picks)
+	clone.AnySeller = slices.Clone(self.AnySeller)
 	clone.Egress = maps.Clone(self.Egress)
+	clone.Alternates = maps.Clone(self.Alternates)
+	for model, names := range self.Alternates {
+		clone.Alternates[model] = slices.Clone(names)
+	}
 	if self.McpMail != nil {
 		on := *self.McpMail
 		clone.McpMail = &on
@@ -190,13 +208,32 @@ func ParseHarnessModelsKey(raw json.RawMessage, strict bool, settings *ModelsKey
 	}
 	for _, member := range object.members {
 		switch member.key {
+		case harnessModelsFieldPicks:
+			if err := harnessModelsDecode(value(member), &key.Picks, "picks"); err != nil {
+				return nil, nil, err
+			}
+			if err := limits.checkPicks(key.Picks); err != nil {
+				return nil, nil, err
+			}
 		case harnessModelsFieldDefault:
 			if key.Default, err = limits.name(value(member), "default"); err != nil {
+				return nil, nil, err
+			}
+		case harnessModelsFieldAlternates:
+			if key.Alternates, err = limits.alternates(value(member)); err != nil {
 				return nil, nil, err
 			}
 		case harnessModelsFieldAllow:
 			if key.Allow, err = limits.allow(value(member)); err != nil {
 				return nil, nil, err
+			}
+		case harnessModelsFieldAnySeller:
+			if err := harnessModelsDecode(value(member), &key.AnySeller, "any_seller"); err != nil || key.AnySeller == nil || limits.checkAnySeller(key.AnySeller) != nil {
+				return nil, nil, fmt.Errorf("%w: invalid any_seller", ErrModelsKeyInvalid)
+			}
+		case harnessModelsFieldResidency:
+			if key.Residency, err = readComputeResidency(value(member)); err != nil {
+				return nil, nil, fmt.Errorf("%w: invalid residency", ErrModelsKeyInvalid)
 			}
 		case harnessModelsFieldTeeOnly:
 			if err := harnessModelsDecode(value(member), &key.TeeOnly, "tee_only"); err != nil {
@@ -267,6 +304,26 @@ func (self *harnessModelsLimits) checkName(name string, field string) error {
 	return nil
 }
 
+// A pick is scoped to a known task and names only recognized canonical model names.
+func (self *harnessModelsLimits) checkPicks(picks map[string]string) error {
+	for name, id := range picks {
+		task := PickerTask(name)
+		pair, ok := ParsePickerCombination(id)
+		if !ok || task.Label() == "" || (task == PickerChat && pair.Mentor != "") {
+			return fmt.Errorf("%w: invalid task or combination", ErrModelsKeyInvalid)
+		}
+		if err := self.checkName(pair.Worker, "picks"); err != nil {
+			return err
+		}
+		if pair.Mentor != "" {
+			if err := self.checkName(pair.Mentor, "picks"); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // allow's globs, each checked.
 func (self *harnessModelsLimits) allow(value []byte) ([]string, error) {
 	globs := []string{}
@@ -297,6 +354,9 @@ func (self *harnessModelsLimits) checkAllow(globs []string) error {
 func (self *harnessModelsLimits) checkGlob(glob string) error {
 	if glob == "" || self.infer.NameMaxByteCount < len(glob) {
 		return fmt.Errorf("a glob of 1 to %d bytes", self.infer.NameMaxByteCount)
+	}
+	if aclAttachedProvider(glob) || glob == "harness:*" && self.settings.AllowGlobWildcardMaxCount > 0 {
+		return nil
 	}
 	wildcardCount := 0
 	for i := 0; i < len(glob); i += 1 {
@@ -403,6 +463,12 @@ func checkHarnessModelsKey(key *HarnessModelsKey, settings *ModelsKeySettings, i
 	if key == nil {
 		return fmt.Errorf("%w: no key", ErrModelsKeyInvalid)
 	}
+	if err := limits.checkPicks(key.Picks); err != nil {
+		return err
+	}
+	if err := limits.checkAlternates(key.Alternates); err != nil {
+		return err
+	}
 	if key.Default != "" {
 		if err := limits.checkName(key.Default, "default"); err != nil {
 			return err
@@ -412,6 +478,12 @@ func checkHarnessModelsKey(key *HarnessModelsKey, settings *ModelsKeySettings, i
 		if err := limits.checkAllow(key.Allow); err != nil {
 			return err
 		}
+	}
+	if err := limits.checkAnySeller(key.AnySeller); err != nil {
+		return err
+	}
+	if _, err := ParseComputeResidencyProjection(string(key.Residency)); err != nil {
+		return ErrModelsKeyInvalid
 	}
 	switch key.SignInMail {
 	case "", HarnessSignInMailWithhold, HarnessSignInMailAllow:
@@ -479,10 +551,22 @@ func harnessModelsKeyJson(key *HarnessModelsKey) json.RawMessage {
 	if key.Default != "" {
 		add(harnessModelsFieldDefault, harnessModelsJson(key.Default))
 	}
+	if len(key.Picks) > 0 {
+		add(harnessModelsFieldPicks, harnessModelsJson(key.Picks))
+	}
+	if 0 < len(key.Alternates) {
+		add(harnessModelsFieldAlternates, harnessModelsJson(key.Alternates))
+	}
 	if key.Allow != nil {
 		add(harnessModelsFieldAllow, harnessModelsJson(key.Allow))
 	}
 	add(harnessModelsFieldTeeOnly, harnessModelsJson(key.TeeOnly))
+	if len(key.AnySeller) > 0 {
+		add(harnessModelsFieldAnySeller, harnessModelsJson(key.AnySeller))
+	}
+	if key.Residency != "" {
+		add(harnessModelsFieldResidency, []byte(key.Residency))
+	}
 	if key.SignInMail != "" {
 		add(harnessModelsFieldSignInMail, harnessModelsJson(string(key.SignInMail)))
 	}
@@ -517,6 +601,13 @@ func harnessModelsKeyEdits(was *HarnessModelsKey, now *HarnessModelsKey) []*Memb
 	set := func(value json.RawMessage, path ...string) {
 		edits = append(edits, &MemberHarnessConfigEdit{Path: append([]string{harnessModelsKeyName}, path...), Value: value})
 	}
+	if !maps.Equal(was.Picks, now.Picks) {
+		if len(now.Picks) == 0 {
+			set(nil, harnessModelsFieldPicks)
+		} else {
+			set(harnessModelsJson(now.Picks), harnessModelsFieldPicks)
+		}
+	}
 	if was.Default != now.Default {
 		if now.Default == "" {
 			set(nil, harnessModelsFieldDefault)
@@ -529,6 +620,27 @@ func harnessModelsKeyEdits(was *HarnessModelsKey, now *HarnessModelsKey) []*Memb
 			set(nil, harnessModelsFieldAllow)
 		} else {
 			set(harnessModelsJson(now.Allow), harnessModelsFieldAllow)
+		}
+	}
+	if !maps.EqualFunc(was.Alternates, now.Alternates, slices.Equal[[]string]) {
+		if len(now.Alternates) == 0 {
+			set(nil, harnessModelsFieldAlternates)
+		} else {
+			set(harnessModelsJson(now.Alternates), harnessModelsFieldAlternates)
+		}
+	}
+	if !slices.Equal(was.AnySeller, now.AnySeller) {
+		if len(now.AnySeller) == 0 {
+			set(nil, harnessModelsFieldAnySeller)
+		} else {
+			set(harnessModelsJson(now.AnySeller), harnessModelsFieldAnySeller)
+		}
+	}
+	if was.Residency != now.Residency {
+		if now.Residency == "" {
+			set(nil, harnessModelsFieldResidency)
+		} else {
+			set([]byte(now.Residency), harnessModelsFieldResidency)
 		}
 	}
 	if was.TeeOnly != now.TeeOnly {
@@ -636,6 +748,8 @@ type sidecarModels struct {
 	infer    *InferSettings
 	// the store, which keeps only which versions it alarmed on across calls
 	store *MemberHarnessConfig
+	// The same member's enclave settings, with a separate alarm record.
+	enclaves *EnclaveSettingsStore
 }
 
 // Registers the component, from this file (compute_sidecar.go).
@@ -680,6 +794,13 @@ func newSidecarModels(sidecar *Sidecar) (*sidecarModels, error) {
 		return nil, err
 	}
 	self.store = store
+	self.enclaves, err = NewEnclaveSettingsStore(&EnclaveSettingsStoreArgs{
+		Self: store.args.Self, Authority: store.args.Authority, Vault: store.args.Vault, Alarm: store.args.Alarm,
+		Settings: sidecar.settings.Enclave,
+	})
+	if err != nil {
+		return nil, err
+	}
 	return self, nil
 }
 
@@ -712,9 +833,23 @@ func (self *Sidecar) MemberHarnessConfig() (*MemberHarnessConfig, error) {
 // no file or key stands, an unreadable key where the file or the key does not read. An error reads nothing: no
 // verified state or evs client, or a read of the vault that failed.
 func (self *Sidecar) ModelsKey(ctx context.Context) (*HarnessModelsKeyRead, error) {
+	if source := self.enclaveInferenceSponsor(); source != nil {
+		config, err := source.sponsorConfig(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return readHarnessModelsKey(config, self.settings.ModelsKey, self.settings.Infer), nil
+	}
 	models, err := self.models()
 	if err != nil {
 		return nil, err
+	}
+	if self.webFetchEnclave() {
+		config, err := self.modelEnclaveConfig(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return readHarnessModelsKey(config, models.settings, models.infer), nil
 	}
 	return ReadHarnessModelsKey(ctx, models.store, models.settings, models.infer)
 }
@@ -740,7 +875,11 @@ func (self *Sidecar) SetModelsKey(ctx context.Context, args *MemberHarnessConfig
 	if err != nil {
 		return nil, err
 	}
-	return SetHarnessModelsKey(ctx, models.store, models.settings, models.infer, args, change)
+	written, err := SetHarnessModelsKey(ctx, models.store, models.settings, models.infer, args, change)
+	if err == nil {
+		self.bridgeComponent().RefreshModelExits()
+	}
+	return written, err
 }
 
 // Changes the models key in store, as Sidecar.SetModelsKey does.
@@ -799,4 +938,19 @@ func harnessModelsGlobMatch(glob string, name string) bool {
 		rest = rest[index+len(part):]
 	}
 	return len(last) <= len(rest) && strings.HasSuffix(rest, last)
+}
+
+// Only the measured daemon reserves this role. An unavailable sponsor
+// reading is a refusal, never a fallback to another member's settings.
+type enclaveInferenceSettings interface {
+	sponsorConfig(context.Context) (*MemberHarnessConfigRead, error)
+}
+
+// Scope the read to inference. Tagged devices gain no member store.
+func (self *Sidecar) enclaveInferenceSponsor() enclaveInferenceSettings {
+	if self == nil || self.settings == nil || self.settings.Harness == nil {
+		return nil
+	}
+	source, _ := self.settings.Harness.container.(enclaveInferenceSettings)
+	return source
 }

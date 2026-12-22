@@ -6,6 +6,7 @@
 package sidecar
 
 import (
+	"crypto/sha256"
 	"errors"
 	"testing"
 
@@ -19,6 +20,12 @@ func TestForwardingLegKeepsTheSidecarUnenrolled(t *testing.T) {
 	networkId := Id{1}
 	host := &Sidecar{networkId: &networkId}
 	host.lifecycle.state = SidecarStateUnenrolled
+	if prepareCloudRevokeHost != nil {
+		t.Fatal("the forwarding host installed cloud provider adapters")
+	}
+	if _, _, _, err := host.deviceRevokeState(); !errors.Is(err, ErrSidecarDevicesPrecondition) {
+		t.Fatalf("forwarding admitted a device revocation: %v", err)
+	}
 	host.reconcileOpen()
 	if host.lifecycleState() != SidecarStateUnenrolled || host.runningGeneration() != nil {
 		t.Fatal("the forwarding host started a sidecar generation")
@@ -66,6 +73,31 @@ func TestForwardingLegReadsWithoutSearchOrWriteRecovery(t *testing.T) {
 	}
 }
 
+// With no programs.share reader on this leg, even a well-formed share must fail
+// the device policy before reaching the default gate (QD-1932).
+func TestForwardingLegRefusesProgramShares(t *testing.T) {
+	body := []byte("frozen program")
+	digest := sha256.Sum256(body)
+	canonical, err := NewCanonicalAction(&protocol.CanonicalAction{
+		Kind:    uint32(SidecarActionProgramShare),
+		Version: canonicalActionVersionCompute,
+		DeviceAction: &protocol.DeviceActionFields{
+			Tool: "program.share", Target: "programs.example", Title: "Share the program",
+			Body: body, BodySha256: digest[:],
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	action, err := NewSidecarAction(canonical, SidecarRiskNormal, SidecarRiskNormal, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (&Sidecar{}).Authorize(t.Context(), action, nil); !errors.Is(err, ErrSidecarActionPolicy) {
+		t.Errorf("sharing a program returned %v, want the device policy refusal", err)
+	}
+}
+
 // Shared callers cannot open a record, recover a capture, advance a writer or allocate a peer stream id.
 func TestForwardingLegRefusesRecordAndPeerStreamStores(t *testing.T) {
 	if record, err := (&Sidecar{}).Record(); record != nil || !errors.Is(err, ErrRecordStreamsUnavailable) {
@@ -94,7 +126,7 @@ func TestForwardingLegRefusesRecordAndPeerStreamStores(t *testing.T) {
 		Header: &StoredRecordHeader{Header: &protocol.RecordHeader{Kind: uint32(RecordKindSessionEntry)}},
 		Body:   body,
 	}
-	if fields, err := recordExportSessionLine(nil, nil, entry, &Redactor{}); fields != nil || !errors.Is(err, ErrRecordExportArgs) {
+	if fields, err := recordExportPrivateLine(nil, nil, entry, &Redactor{}, nil); fields != nil || !errors.Is(err, ErrRecordExportArgs) {
 		t.Errorf("exporting a session body returned %v, %v", fields, err)
 	}
 	if id, err := reserveStoredStreamIds(nil); id != 0 || !errors.Is(err, errSubprotocolClosed) {

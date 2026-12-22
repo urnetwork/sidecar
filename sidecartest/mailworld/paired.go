@@ -174,14 +174,28 @@ func NewMailPairedWorld(t testing.TB, net *sidecartest.Net, settings *MailPaired
 	if settings == nil {
 		settings = &MailPairedWorldSettings{}
 	}
-	host := NewM8FakeHost(t, net)
 	// D's island store: the mail repos on a disk of D's own, before evs's engine writes anything
-	if err := host.Blobs.UseLocal(nil); err != nil {
-		t.Fatal(err)
-	}
+	host := newMailPairedHost(t, net)
 	// members listen on and send as every alias, and receive (M9PolicySend), so a paired device's same-network send
 	// passes D's policy as D's own would
 	m8 := NewM8World(t, net, &M8WorldSettings{Host: host, Policy: M9PolicySend})
+	return newMailPairedWorldOn(t, net, settings, m8, m8.OwnerMail)
+}
+
+// D's island store's host: M8World's fake host, the mail repos on a disk of D's own (the file header's mail row).
+func newMailPairedHost(t testing.TB, net *sidecartest.Net) *sidecartest.FakeHost {
+	t.Helper()
+	host := NewM8FakeHost(t, net)
+	if err := host.Blobs.UseLocal(nil); err != nil {
+		t.Fatal(err)
+	}
+	return host
+}
+
+// The world over m8, D's mail client receiverMail on m8's mailbox: D's island on a PairingNet of m8's network, its
+// remote mail route mounted over receiverMail, and D listed serving on smtp/25/mx.
+func newMailPairedWorldOn(t testing.TB, net *sidecartest.Net, settings *MailPairedWorldSettings, m8 *M8World, receiverMail *sidecar.MailClient) *MailPairedWorld {
+	t.Helper()
 	pairing, err := sidecartest.NewPairingNet(m8.Context(), &sidecartest.PairingNetArgs{
 		Clock: net.Clock(), Settings: settings.Pairing, NetworkId: m8.Admission.NetworkId(),
 	})
@@ -195,9 +209,9 @@ func NewMailPairedWorld(t testing.TB, net *sidecartest.Net, settings *MailPaired
 	if err != nil {
 		t.Fatal(err)
 	}
-	world.Receiver = &MailPairedDevice{world: world, Name: "D", sidecarId: island.SidecarId(), Island: island, Mail: m8.OwnerMail}
+	world.Receiver = &MailPairedDevice{world: world, Name: "D", sidecarId: island.SidecarId(), Island: island, Mail: receiverMail}
 	world.devices = append(world.devices, world.Receiver)
-	handler := sidecar.MailRemoteTestHandler(m8.OwnerMail, island.PairedPeers, func(peerId sidecar.Id) bool {
+	handler := sidecar.MailRemoteTestHandler(receiverMail, island.PairedPeers, func(peerId sidecar.Id) bool {
 		return island.Pairing().PeerRefused(peerId)
 	})
 	if err := island.Service().Mount(sidecar.MailRemoteRoutePrefix, sidecar.StorageRoutePairedMail, http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
@@ -238,6 +252,13 @@ func (self *MailPairedWorld) Context() context.Context {
 // reach the receiver through the world, not paired with anything.
 func (self *MailPairedWorld) Device(name string) *MailPairedDevice {
 	self.t.Helper()
+	return self.islandDevice(name, nil)
+}
+
+// Device's device, its mail binding's RemoteSender made by prove over the device where prove is not nil (a paired
+// desktop that proves its own internet sends, paired_send.go), none where it is nil.
+func (self *MailPairedWorld) islandDevice(name string, prove func(device *MailPairedDevice, filing sidecar.MailRemoteFiling) (sidecar.MailRemoteSender, error)) *MailPairedDevice {
+	self.t.Helper()
 	island, err := self.Pairing.Island(strings.ToLower(name))
 	if err != nil {
 		self.t.Fatal(err)
@@ -259,13 +280,19 @@ func (self *MailPairedWorld) Device(name string) *MailPairedDevice {
 		self.t.Fatal(err)
 	}
 	device.evs = &mailPairedNoEvs{}
-	client.Bind(&sidecar.MailBinding{
+	binding := &sidecar.MailBinding{
 		Evs:     self.noEvsClient(device),
 		Engine:  engine,
 		Network: self.M8.Row,
 		Gate:    device.Gate,
 		Remote:  device.remote,
-	})
+	}
+	if prove != nil {
+		binding.RemoteSender = func(filing sidecar.MailRemoteFiling) (sidecar.MailRemoteSender, error) {
+			return prove(device, filing)
+		}
+	}
+	client.Bind(binding)
 	self.keep(device)
 	return device
 }

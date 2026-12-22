@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 
-if test "$#" -ne 3 && test "$#" -ne 4; then
-    echo 'usage: build.sh ABSOLUTE_INPUT_DIRECTORY ABSOLUTE_OUTPUT_DIRECTORY IMAGE_VERSION [debian|ubuntu]' >&2
+if test "$#" -ne 3 && test "$#" -ne 4 && test "$#" -ne 5; then
+    echo 'usage: build.sh ABSOLUTE_INPUT_DIRECTORY ABSOLUTE_OUTPUT_DIRECTORY IMAGE_VERSION [debian|ubuntu [cloud:gcp|cloud:aws]]' >&2
     exit 2
 fi
 case "$1:$2" in
@@ -31,6 +31,13 @@ case "$distribution" in
         ;;
     *) echo 'the distribution is debian or ubuntu' >&2; exit 2 ;;
 esac
+launch=broker
+if test "$#" -eq 5; then
+    case "$4:$5" in
+        debian:cloud:gcp|ubuntu:cloud:aws) launch=$5 ;;
+        *) echo 'invalid measured cloud and distribution' >&2; exit 2 ;;
+    esac
+fi
 export LC_ALL=C
 # The pinned snapshot's timestamp, shared with mkosi.
 SOURCE_DATE_EPOCH=$(sed -n 's/^Environment=SOURCE_DATE_EPOCH=//p' "$snapshot")
@@ -41,8 +48,12 @@ export SOURCE_DATE_EPOCH
 
 work=$(mktemp -d)
 publish=
+publish_root=
 cleanup() {
     rm -rf "$work"
+    if test -n "$publish_root"; then
+        rm -f "$publish_root"
+    fi
     if test -n "$publish"; then
         rm -f "$publish"
     fi
@@ -54,7 +65,7 @@ trap 'exit 1' HUP INT TERM
 staged="$work/inputs"
 mkdir -m 0700 "$staged"
 cp "$input/artifacts.sha256" "$staged/artifacts.sha256"
-for artifact in ur pig rust-toolchain.tar linux-image-ur-enclave.deb guest.packages.lock container.packages.lock; do
+for artifact in ur rust-toolchain.tar linux-image-ur-enclave.deb guest.packages.lock container.packages.lock; do
     cp "$input/$artifact" "$staged/$artifact"
     test -s "$staged/$artifact"
     if ! awk -v name="$artifact" 'length($1) == 64 && $1 ~ /^[[:xdigit:]]+$/ && substr($0, 67) == name { count++ } END { exit count != 1 }' "$staged/artifacts.sha256"; then
@@ -62,7 +73,7 @@ for artifact in ur pig rust-toolchain.tar linux-image-ur-enclave.deb guest.packa
         exit 1
     fi
 done
-test "$(wc -l < "$staged/artifacts.sha256")" -eq 6
+test "$(wc -l < "$staged/artifacts.sha256")" -eq 5
 chmod 0400 "$staged"/*
 (cd "$staged" && sha256sum --check --strict artifacts.sha256)
 
@@ -101,7 +112,6 @@ for role in container guest; do
 done
 
 container="$work/container/mkosi.extra"
-install -D -m 0755 "$staged/pig" "$container/usr/bin/pig"
 mkdir -p "$container/opt/rust-toolchain" "$container/usr/local/bin"
 tar --extract --file "$staged/rust-toolchain.tar" --directory "$container/opt/rust-toolchain" --no-same-owner
 for tool in cargo rustc rustdoc; do
@@ -119,9 +129,12 @@ cp "$staged/linux-image-ur-enclave.deb" "$work/guest/mkosi.packages/"
 cp -a "$recipe/guest/repart" "$work/guest/mkosi.repart"
 cp "$recipe/kernel.config" "$work/guest/kernel.config"
 cp "$recipe/verify-built-uki.py" "$work/guest/verify-built-uki.py"
-cp "$recipe/ur-enclave-boot.service" "$work/guest/ur-enclave-boot.service"
+sh "$recipe/boot-unit.sh" "$distribution" "$launch" > "$work/guest/ur-enclave-boot.service"
+if test "$launch" != broker; then
+    printf '%s\n' "$launch" > "$work/guest/cloud-launch"
+fi
 install -D -m 0755 "$staged/ur" "$guest/usr/bin/ur"
-install -D -m 0644 "$recipe/ur-enclave-boot.service" "$guest/etc/systemd/system/ur-enclave-boot.service"
+install -D -m 0644 "$work/guest/ur-enclave-boot.service" "$guest/etc/systemd/system/ur-enclave-boot.service"
 # The image's marker, by which ur update names the cloud wizard's planned move as this ur's way to update
 # (DESIGN-SECOND-PASS.md entry 17, CO-105).
 mkdir -p "$guest/etc/ur"
@@ -142,6 +155,9 @@ install -D -m 0644 "$recipe/dracut/ur-enclave.conf" "$guest/etc/dracut.conf.d/90
 mkdir -p "$output"
 publish=$(mktemp "$output/.ur-enclave.raw.XXXXXX")
 install -m 0644 "$work/guest/ur-enclave.raw" "$publish"
-python3 "$recipe/verify-built-uki.py" "$publish" "$recipe" "$work/guest/ur-enclave-boot-reference.json"
+publish_root=$(mktemp "$output/.ur-enclave.roothash.XXXXXX")
+python3 "$recipe/verify-built-uki.py" "$publish" "$recipe" "$work/guest/ur-enclave-boot-reference.json" > "$publish_root"
+mv -fT -- "$publish_root" "$output/ur-enclave.roothash"
+publish_root=
 mv -fT -- "$publish" "$output/ur-enclave.raw"
 publish=

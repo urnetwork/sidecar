@@ -26,8 +26,8 @@ func (self *EnclaveOrchestrator) terminate(ctx context.Context, ref EnclaveIncar
 	if err != nil || !read.RemovedTime.IsZero() {
 		return read, err
 	}
-	return self.own(ctx, ref, func(ctx context.Context, lease *enclaveLease) (*EnclaveRecord, error) {
-		record, err := self.store.change(ctx, lease, func(record *EnclaveRecord) error {
+	record, err := self.own(ctx, ref, func(ctx context.Context, lease *enclaveLease) (*EnclaveRecord, error) {
+		record, err := self.intentionalStop(ctx, lease, func(record *EnclaveRecord) error {
 			if to == enclaveStopping && (record.State == enclaveStopped || record.State == enclaveFailed) {
 				return nil
 			}
@@ -41,6 +41,14 @@ func (self *EnclaveOrchestrator) terminate(ctx context.Context, ref EnclaveIncar
 		}
 		return self.cleanup(ctx, lease, record)
 	})
+	if errors.Is(err, ErrEnclaveLease) {
+		if store, ok := self.store.(*EnclaveStore); ok {
+			if revokeErr := store.withdrawBalanceRestart(ctx, ref, self.settings.ProviderTimeout); revokeErr != nil {
+				return record, errors.Join(err, revokeErr)
+			}
+		}
+	}
+	return record, err
 }
 
 // Rechecks timeouts, an active room's provider status and an unfinished destruction. It has no
@@ -51,6 +59,7 @@ func (self *EnclaveOrchestrator) Reconcile(ctx context.Context, ref EnclaveIncar
 		return read, err
 	}
 	return self.own(ctx, ref, func(ctx context.Context, lease *enclaveLease) (*EnclaveRecord, error) {
+		reachable := self.installation.reachable(ctx)
 		record, err := self.store.change(ctx, lease, func(record *EnclaveRecord) error {
 			if expired, err := self.expire(record); expired || err != nil {
 				return err
@@ -60,6 +69,9 @@ func (self *EnclaveOrchestrator) Reconcile(ctx context.Context, ref EnclaveIncar
 			}
 			callCtx, cancel := context.WithTimeout(ctx, self.settings.ProviderTimeout)
 			defer cancel()
+			if !reachable {
+				return ErrEnclaveProvider
+			}
 			vm, err := self.provider.VmStatus(callCtx, record.VmId)
 			if err != nil || vm == nil || vm.VmId != record.VmId {
 				return ErrEnclaveProvider
@@ -108,6 +120,10 @@ func (self *EnclaveOrchestrator) cleanup(ctx context.Context, lease *enclaveLeas
 	if record.LastSeenTime.IsZero() {
 		releaseErr = self.firstHold.Release(ctx, record)
 	}
+	if self.monthly != nil {
+		// a stop, a removal, or a failure the enclave won't run on from ends its month (§48.13)
+		releaseErr = errors.Join(releaseErr, self.monthly.Ended(ctx, record))
+	}
 	if !record.VmGone && record.VmId == "" {
 		return record, errors.Join(ErrEnclaveRoomUnknown, releaseErr)
 	}
@@ -115,6 +131,9 @@ func (self *EnclaveOrchestrator) cleanup(ctx context.Context, lease *enclaveLeas
 		return record, releaseErr
 	}
 
+	if !record.VmGone && !self.installation.reachable(ctx) {
+		return record, errors.Join(ErrEnclaveProvider, releaseErr)
+	}
 	cleaned, err := self.store.change(ctx, lease, func(current *EnclaveRecord) error {
 		if current.State != record.State || current.VmId != record.VmId {
 			return ErrEnclaveConflict

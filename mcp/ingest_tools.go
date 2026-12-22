@@ -108,6 +108,15 @@ func (self *Ingest) captureToolCallWithLock(ctx context.Context, run *ingestRun,
 		paths = append(paths, path)
 	}
 	input, output := ingestToolInputOutput(event, payload)
+	if event.ToolServer == "" && event.ToolName == "Read" && len(paths) == 0 {
+		if file := hookObjectString(input, "file_path"); file != "" && filepath.Clean(file) == file {
+			held := self.cardPathWithLock(ctx, run, redactor, file)
+			if len(held) <= sidecar.DefaultRecordBodySettings().FileLinkPathByteCount && filepath.IsLocal(filepath.FromSlash(held)) {
+				paths = append(paths, held)
+				self.touchWithLock(run, held)
+			}
+		}
+	}
 	input = self.redact(ctx, run, redactor, input)
 	output = self.redact(ctx, run, redactor, output)
 	input, output, truncated := self.cutToolBodyWithLock(ctx, run, input, output)
@@ -119,7 +128,7 @@ func (self *Ingest) captureToolCallWithLock(ctx context.Context, run *ingestRun,
 		truncated = true
 	}
 	now := self.clock.Now().UnixMilli()
-	self.appendWithLock(ctx, run, &ingestEntry{
+	entry := &ingestEntry{
 		kind:     sidecar.RecordKindToolCall,
 		source:   sidecar.RecordSourceHook,
 		actionId: self.toolActionIdWithLock(ctx, run, event.ToolUseId, true),
@@ -136,7 +145,11 @@ func (self *Ingest) captureToolCallWithLock(ctx context.Context, run *ingestRun,
 		},
 		byteCount:      int64(len(input) + len(output)),
 		coverageSource: sidecar.RecordCoverageSourceHooks,
-	})
+	}
+	sealed, _ := self.appendEntryWithLock(ctx, run, entry)
+	if sealed != nil && !truncated {
+		self.noteFileAccessWithLock(run, event, entry.body.(*protocol.ToolCallBody))
+	}
 }
 
 // The payload's input and output of a tool event, as its harness's descriptor reads them (toolInputOutput):
@@ -151,8 +164,8 @@ func ingestToolInputOutput(event *HookEvent, payload []byte) ([]byte, []byte) {
 	return hookObjectRaw(raw, "tool_input"), hookObjectRaw(raw, "tool_response")
 }
 
-// Any other event as a hook_event entry: the payload redacted whole. Answers the sealed entry's leaf, nil for none.
-func (self *Ingest) captureHookEventWithLock(ctx context.Context, run *ingestRun, redactor *sidecar.Redactor, event *HookEvent, payload []byte) []byte {
+// Any other event as a hook_event entry: the payload redacted whole. Answers the sealed entry's leaf and the recorded reply, if any.
+func (self *Ingest) captureHookEventWithLock(ctx context.Context, run *ingestRun, redactor *sidecar.Redactor, event *HookEvent, payload []byte) ([]byte, string) {
 	if event.Kind == HookEventPreToolUse {
 		for _, path := range event.Paths {
 			self.touchWithLock(run, self.cardPathWithLock(ctx, run, redactor, path))
@@ -175,9 +188,13 @@ func (self *Ingest) captureHookEventWithLock(ctx context.Context, run *ingestRun
 		coverageSource: sidecar.RecordCoverageSourceHooks,
 	})
 	if sealed == nil {
-		return nil
+		return nil, ""
 	}
-	return append([]byte(nil), sealed.Leaf[:]...)
+	var reply string
+	if event.Kind == HookEventUserPrompt && !cut {
+		reply = ingestPayloadString(redacted, "prompt")
+	}
+	return append([]byte(nil), sealed.Leaf[:]...), reply
 }
 
 // A PermissionRequest as a permission entry: a harness's own step, never an I-8 decision. The tool's name is redacted

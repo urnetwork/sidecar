@@ -2948,7 +2948,12 @@ seams                 the closure's reviewed registration seams, each with its r
                         DESIGN.md §4.4 (owner decision 596): evs_read_provenance.go, six directory_,
                         identity_ and record_ files, and evs_read_erased.go, whose init gives a read its
                         judge of keys gone from their slots, so on the leg a key gone from its slot still
-                        alarms tamper (owner decision 665, QD-1145)
+                        alarms tamper (owner decision 665, QD-1145), and program_team.go, whose init registers
+                        the Team's programs.share reading in sidecar_gate.go's policy table, so on the leg a
+                        program share is refused ErrSidecarActionPolicy, failing closed (QD-1932)
+                        cloud_revoke_host.go registers prepareCloudRevokeHost for enrolled native devices
+                        after restart. The forwarding build checks the hook for nil and takes no provider
+                        action. Known cloud access stays open until removal is confirmed (QD-2055, QD-2234).
 ```
 
 **Why a computed list.** The file closure was found by building the leg with every root and `protocol` file outside a growing set replaced by an empty one, adding the file that declares each undefined name until it compiles (ten rounds). It is 269 files because the root's files are not layered: 31 `record_`, 25 `rpc_`, 18 `identity_` and 11 `directory_` files are in it for a type or constant each. The linker then drops what nothing reaches, so the list's length does not set the size: of the 269, 118 hold any linked code. What the tags buy is the code and tables that a package-level variable or `init` roots, which no dead-code pass removes: `mox/publicsuffix` (335 KB), the `x/text` encodings (about 700 KB), `html`, `x/text/language`. Measured, the same entry points cost 2,004,152 B more unstripped without the tags, 1,885,888 B stripped. Cutting the list further (an `ios_extension` seam so the leg's files stop naming `record_` and `rpc_` types) is review-phase work the ratchet invites; it would shorten the list and barely move the size.
@@ -3894,6 +3899,8 @@ L is defined by one recurrence so that the writer and every reader compute it fr
 **Confirmations.** `SidecarRow.confirmations` keeps every AdmissionConfirm and OwnerConfirm that took effect, with its signer, entry and whether it lifted a park, for the sidecar's life; fields 5-8 stay the newest of each. §8.5's consent replay counts every confirmation the history keeps, each as its own event judged at its own position, never only the newest of each kind, so a later confirmation of a kind never hides an earlier one, and the cascade's consent clause reads the same replay (owner decision 703). The cascade reads the history: "whose park such a sidecar's AdmissionConfirm lifted" is a confirmation with `lifted_park` by a signer then in P from since_n on; "a confirmation of a device then unparked and consented on other signatures adding none" is one with `lifted_park` false whose device's consent (§8.5) also rests on a signature outside P; "whose consent rests only on such a sidecar's OwnerConfirm" is a device every consent basis of which, admission signers, invite, genesis and confirmations alike, lies in P or in a key of a binding P voids. P is a pure function of rows, so api, evs, gkm, a new device and a long-running reader build it alike.
 
 **BASE records in folds.** A fold's `ConfigRecord`s include the BASE entries in (after, ft], kind 1, body the Signed ProjectionHeader, so the head holds every entry's body and a reader holding the genesis recomputes A_1..A_ft from the head alone (A_n = SHA-256(... u64be(n) || A_{n-1} || u32be(kind) || i64be(time_ms) || SHA-256(body))). Compile ignores them; the head check compares them like any record. This closes the far-behind reader's gap (5.5) and gives the new device's anchor a chain it can verify to its first retained entry.
+
+**Same-id replacement (question storage-plan-same-id-readmission, QD-1570).** A `SidecarAdmit` replaces a standing one for the same `sidecar_id`, bit 5 to full at a join (DESIGN.md's D-TEAM-42), only with the same identity key, rewriting `capabilities`, `admitted_at` and `live_since` at the new position; any other admission of an admitted `sidecar_id` is refused as before. The owner declined the reverse replacement on removal (D-TEAM-42, QD-1682). End unpaired, then re-pair.
 
 **Owner decision 197's forwarding key.** No proposal file exists yet (`.stack/plan/proposals/od-197-forwarding.md` is unwritten). Whatever statements the design-od197 track gives the forwarding key, the rules above hold for them unchanged if they are ordinary log statements: a `StatementHeader`, a rule in the rule table judged once at the entry's position, a verdict carried in `tail_verdicts`, and a fold into a row that keeps the signer and the carrying position. The natural fit is `KeyRegister` and `KeyRevoke` with a new `KEY_PURPOSE_FORWARDING = 3`, the key's `member_id` its device's member and its `signer` the device's sidecar or its member's consented device, folded to `KeyRow` as presence keys are; then the cascade voids a forwarding key a sidecar in P registered exactly as it voids a presence key, a rows-only verifier (the VPN component itself may be one, since it needs no config key to verify the log) judges its registration by `KeyRow`, and nothing else in this section changes. If the track makes the key a Delegation instead, `DelegationRow` already carries what this section needs.
 
@@ -5139,7 +5146,7 @@ eligible_S(d, R, p):
   E3 p is admitted, not revoked, parked or suspended, its admission not past not_after, and is an untagged
      member device, not ephemeral (in v1 an app host)
   E4 d and p are both in RepoReaders_S(R) (§8.12), and R's kind is none of secret, config, mailcfg
-  E5 R owner-bound to member M:
+  E5 R owner-bound to member M (or the mailbox exception below):
         consented_S(d, M) (§8.5), and
         member in scopes(d), or network in scopes(d) and S holds one member, and
         p is a consented device of M, or the subject of a live EvsShare of R
@@ -5152,7 +5159,9 @@ eligible_S(d, R, p):
      and for scope all its all usable (7.2.7) (indexer only)
 ```
 
-E5's first line is what the landed function lacks (7.1's A): an owner-bound repo is answered only by a consented device of its owner, whoever else reads it. So p's own vault and mailbox go only to p's member's consented indexers, a vault another member shared with p goes only to that member's indexer, and the audit reader, which is neither, asks nothing. E5's second line is §7.9's "a personal network's designations are network scope and also cover its owner's repos", read as: the state holds one member. A tagged indexer is consented for no one, so it answers team repos only, at network scope, as §7.9 says.
+Ordinary E5 requires a consented device of the owner as the answering indexer, even if another member can read the same repo. A personal network here has one member. A device reading a shared vault asks only the owner's consented indexer. An audit reader asks nothing. Tagged device indexers are consented for no one and serve team repos only at network scope.
+
+DESIGN-COMPUTE §11.10 permits one additional way to satisfy E5 for a mailbox (QD-2174). In a personal network or a Team, the mailbox owner's untagged, consented device may ask the exact running incarnation of the network's indexer enclave. Both sides check the current signed network designation naming search, the indexer role and a valid direct mailbox share signed by a current eligible device of the owner and expiring no later than that incarnation's admission. Each request and page still needs the live seat, both devices' read rights and the other eligibility checks. Ambiguous replacement, missing evidence, another requester, an indirect share or any other repo fails this exception. The seat gives the enclave no member consent.
 
 The indexer's verdict for each repo a request names is a coverage row, decided in this order, the first that holds:
 

@@ -42,6 +42,8 @@ type DaemonMethod struct {
 
 // One call of a DaemonMethod.
 type DaemonCall struct {
+	// The owner of work that outlives a confirmed call.
+	daemon *Daemon
 	// The session's hello.
 	Hello *DaemonHello
 	// The request's params, as sent.
@@ -225,7 +227,7 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 	if method.Confirm && !confirmed {
 		return answer(DaemonRpcConfirmationRequired, "this call needs a person's confirmation on /dev/tty or in an app")
 	}
-	call := &DaemonCall{Hello: hello, Params: request.Params, Confirmed: confirmed, SessionDone: session.done, Notify: session.notify}
+	call := &DaemonCall{daemon: self, Hello: hello, Params: request.Params, Confirmed: confirmed, SessionDone: session.done, Notify: session.notify}
 	if method.allNetworks != nil && method.allNetworks(request.Params) {
 		if hello.Mode != DaemonModeControl {
 			return answer(DaemonRpcFailedPrecondition, "host-wide search requires a control session")

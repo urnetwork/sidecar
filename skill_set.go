@@ -4,7 +4,9 @@ package sidecar
 
 import (
 	_ "embed"
+	"errors"
 	"slices"
+	"strings"
 )
 
 //go:embed skill/sidecar-git/SKILL.md
@@ -48,6 +50,12 @@ var skillSearchText string
 // The search area's (the indexes, web search and web fetch: DESIGN-COMPUTE §21, §22; DESIGN §16.10) directory and
 // exact reader name.
 const SkillSearchName = "sidecar-search"
+
+//go:embed skill/sidecar-models/SKILL.md
+var skillModelsText string
+
+// The area skill for a person's models and attached sessions.
+const SkillModelsName = "sidecar-models"
 
 //go:embed skill/sidecar-calendar/SKILL.md
 var skillCalendarText string
@@ -106,6 +114,8 @@ var sidecarSkills = []SidecarSkill{
 	},
 	{Name: SkillMailName, WhenToRead: "for inbox summaries, reading messages, and mail approvals", source: skillMailText},
 	{Name: SkillSearchName, WhenToRead: "for index and web search, and reading web pages", source: skillSearchText},
+	{Name: SkillModelsName, WhenToRead: "for models and attached runs", source: skillModelsText,
+		feature: func(*SidecarSettings) bool { return skillRunToolsPresent(HarnessToolRegistered) }},
 	{Name: SkillCalendarName, WhenToRead: "for listing and changing calendar events", source: skillCalendarText},
 	{
 		Name:       SkillProgramsName,
@@ -196,8 +206,63 @@ func (self *SidecarSkill) Text(profile SkillProfile, set []*SidecarSkill) (strin
 	return self.source, nil
 }
 
+// A skill whose front matter holds no description this reader takes.
+var errSkillDescription = errors.New("the skill's front matter holds no description")
+
+// The description its front matter gives, as YAML reads it, in the two forms the release's skills use: a plain value,
+// its indented continuation lines folded in with single spaces, or a folded block (">-" or ">"), its indented lines
+// joined the same way, a ">" block's trailing newline dropped. Anything else is errSkillDescription, which the set's
+// test holds every skill clear of (TestSkillDescriptionsReadAsYaml).
+func (self *SidecarSkill) Description() (string, error) {
+	text, opens := strings.CutPrefix(self.source, "---\n")
+	front, _, closes := strings.Cut(text, "\n---\n")
+	if !opens || !closes {
+		return "", errSkillDescription
+	}
+	lines := strings.Split(front, "\n")
+	for i, line := range lines {
+		value, found := strings.CutPrefix(line, "description:")
+		if !found {
+			continue
+		}
+		value = strings.TrimSpace(value)
+		parts := []string{}
+		folded := value == ">-" || value == ">"
+		if !folded {
+			if value == "" || strings.ContainsAny(value[:1], "|>'\"[{&*!%@`#") {
+				return "", errSkillDescription
+			}
+			parts = append(parts, value)
+		}
+		for _, next := range lines[i+1:] {
+			if !strings.HasPrefix(next, " ") {
+				break
+			}
+			parts = append(parts, strings.TrimSpace(next))
+		}
+		description := strings.Join(parts, " ")
+		// a plain value ends at ": " or " #", which a folded block takes as text
+		if description == "" || !folded && (strings.Contains(description, ": ") || strings.Contains(description, " #")) {
+			return "", errSkillDescription
+		}
+		return description, nil
+	}
+	return "", errSkillDescription
+}
+
 // Reports whether the release builds the named Harness tool. Host settings control availability separately.
 func HarnessToolRegistered(name string) bool {
 	_, ok := harnessToolSpecs[name]
 	return ok
+}
+
+// Keep the models instructions out of any build missing an attached
+// operation. The MCP inventory controls check the same five names.
+func skillRunToolsPresent(registered func(string) bool) bool {
+	for _, name := range []string{"harness_models", "harness_run", "harness_run_wait", "harness_run_steer", "harness_run_stop"} {
+		if !registered(name) {
+			return false
+		}
+	}
+	return true
 }

@@ -100,6 +100,10 @@ type Sidecar struct {
 	// §5.9's search state, the index cache and §5.4's search seams (sidecar_search.go), made on first use. Held as any,
 	// so this file, which the forwarding leg links, names none of their types: that leg runs no search (§18.10).
 	search atomic.Value
+	// Enrolled device's attached folders (§39.5). Other legs do not index host paths.
+	fileFolders atomic.Value
+	// File editors are held on enrolled devices only.
+	fileEditors atomic.Value
 	// Forwarding's setup for the app's VPN component, which a host installs (bridge_setup_forward.go). Held as any, as
 	// search is: the forwarding leg sets up nothing.
 	forwardingSetup atomic.Value
@@ -150,7 +154,10 @@ type Sidecar struct {
 	endedGeneration int64
 	// The instance state the run loop last acted on, so Failed alarms once each time it is entered.
 	instanceState SidecarInstanceState
-	closed        bool
+	// Closing seals admission. Closed also revokes the enrollment used
+	// by an already admitted run to release its session claim.
+	closing bool
+	closed  bool
 }
 
 // What an outward action does (I-8), as CanonicalAction.kind carries it (§16.8). Zero is no action,
@@ -220,7 +227,12 @@ const (
 
 // One outward action on its way through §5.4's gate (I-8).
 type SidecarAction struct {
-	Kind SidecarActionKind
+	// Additional local refusal immediately before a fresh use. Never authorizes.
+	mayReserve func(Id) bool
+	// A typed value from a tainted reader selected this action's destination.
+	// Applies only to this action and never grants authority or changes its bytes.
+	readerTarget bool
+	Kind         SidecarActionKind
 	// Built by the daemon, never by an agent. payload_sha256 is SHA-256 of these bytes as stored.
 	Canonical []byte
 	// max(policy, daemon classifier), which an agent may only raise.
@@ -307,6 +319,14 @@ type SidecarEffectHolder interface {
 	HolderAway() error
 }
 
+// The signed fields a run needs for the note on an immediate device
+// decision. A receipt grants no authority and never crosses a transport.
+type approvalAutoReceipt struct {
+	approvalId Id
+	reason     uint32
+	score      uint32
+}
+
 // What a use's effect came to (§16.6's Outcome).
 type SidecarOutcome struct {
 	// done, not_done or uncertain.
@@ -316,6 +336,8 @@ type SidecarOutcome struct {
 	// The reserved use that returned this outcome, supplied in memory by the gate. A component can recover a
 	// receipt under this key when an older ledger entry recorded an incomplete reference.
 	effectKey []byte
+	// Only the caller making the first use announces the device decision.
+	automatic *approvalAutoReceipt
 	// The effect's error in this call; nil on a retry that found a recorded outcome. Never stored.
 	Err error
 }
@@ -388,6 +410,8 @@ const (
 	SidecarEventErasure SidecarEventKind = "erasure"
 	// An internet send's outcome for a recipient domain changed (§14.5).
 	SidecarEventMailSend SidecarEventKind = "mail_send"
+	// Mail DNS status changed. The event carries neither a domain nor a key.
+	SidecarEventMailRecords SidecarEventKind = "mail_records"
 	// A local git ref the sync engine could not move, its commits kept under the conflict ref Path names
 	// (§11.11's restart row; plan-EVS1-evs-events).
 	SidecarEventEvsConflict SidecarEventKind = "evs_conflict"

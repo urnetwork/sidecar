@@ -383,6 +383,9 @@ type testTeeProvider struct {
 	stateLock sync.Mutex
 	// each request body an instance opened, as it read it
 	opened []string
+	// Optional instance-local cache. Each entry is the prefix before the last message,
+	// kept until the test simulates eviction by a competing prefix.
+	prefixes map[string]string
 }
 
 // A provider of id serving the model under modelId on the instances named, each with a key of its own, its hosts named
@@ -701,6 +704,15 @@ type testTeePathWorld struct {
 	// where set, the providers' halves in place of the synthetic one (the Chutes adapter's tests take the registered
 	// halves)
 	halves func(provider string, settings *InferSettings) (InferProviderHalf, error)
+	// where set, the broker the path asks in place of broker, which then serves only the provider's side (the broker
+	// client's tests put the device's client of the broker's routes here, over a stand-in of the routes' wire)
+	pathBroker inferTeeBroker
+	// where set, the path's runner of each fetch ahead (the pin's tests run it in place); a goroutine where nil
+	ahead func(fetch func())
+	// where set, the prompt cache the catalog lists for each model
+	cache *InferRemoteCache
+	// the TEE path the router dispatches to
+	path *inferTeePath
 
 	stateLock sync.Mutex
 	received  []*testTeeReceived
@@ -1035,9 +1047,13 @@ func testTeePathWithRouter(t *testing.T, world *testTeePathWorld) *testTeePathWo
 	if world.nonces == nil {
 		world.nonces = testInferTeeNonceStore(t, world.settings.Tee, testInferTeeNonceSidecarStore(t))
 	}
+	var pathBroker inferTeeBroker = world.broker
+	if world.pathBroker != nil {
+		pathBroker = world.pathBroker
+	}
 	path, err := newInferTeePath(&inferTeePathArgs{
 		Settings:   world.settings,
-		Broker:     world.broker,
+		Broker:     pathBroker,
 		Gate:       world.pathGate,
 		Salts:      salts,
 		Verifier:   func() (*AttestVerifier, error) { return world.verifier, nil },
@@ -1045,10 +1061,12 @@ func testTeePathWithRouter(t *testing.T, world *testTeePathWorld) *testTeePathWo
 		Charges:    charges,
 		Halves:     world.half,
 		SupportLog: world.supportLog,
+		Ahead:      world.ahead,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	world.path = path
 
 	paths := &inferRemotePaths{
 		paths: map[InferCatalogKind]InferRemotePath{InferCatalogKindTee: path, InferCatalogKindDirect: world.direct},
@@ -1091,6 +1109,9 @@ func (self *testTeePathWorld) catalogEntries() []*InferCatalogEntry {
 		if entry == nil {
 			self.t.Fatalf("signed catalog omitted the path fixture for %q", provider.id)
 		}
+		if self.cache != nil {
+			entry.Remote.Cache = self.cache.clone()
+		}
 		entries = append(entries, entry)
 	}
 	return entries
@@ -1098,10 +1119,12 @@ func (self *testTeePathWorld) catalogEntries() []*InferCatalogEntry {
 
 // The account and network facts for test calls under policy.
 func testTeeCheckSources(policy InferPolicySource) *InferCheckSources {
+	network := DefaultComputeNetworkModels()
+	network.outsideEuAndUk = true
 	return &InferCheckSources{
 		Policy:          policy,
 		ModelsKey:       &testInferModelsKey{read: &HarnessModelsKeyRead{Key: &HarnessModelsKey{}}},
-		ComputeBlock:    &testInferComputeBlock{network: DefaultComputeNetworkModels()},
+		ComputeBlock:    &testInferComputeBlock{network: network},
 		Budgets:         &testInferBudgets{},
 		Acknowledgments: &testInferAcknowledgments{scope: InferAcknowledgmentPerson, versions: map[string]uint32{}},
 		Marks:           &testInferMarks{runs: map[Id][]string{}, bindings: map[string][]string{}},
@@ -1279,17 +1302,29 @@ func (self *testTeePathWorld) serveInvoke(provider *testTeeProvider, writer http
 		writer.WriteHeader(http.StatusBadRequest)
 		return
 	}
+	clearUsage, sealedUsage := provider.clearUsage, provider.sealedUsage
 	func() {
 		provider.stateLock.Lock()
 		defer provider.stateLock.Unlock()
 		provider.opened = append(provider.opened, string(plain))
+		if provider.prefixes != nil && sealedUsage != nil {
+			prefix, _ := json.Marshal(body.Messages[:len(body.Messages)-1])
+			usage := *sealedUsage
+			// This fake counts one token per byte.
+			usage.InputTokens = uint64(len(plain))
+			if provider.prefixes[instance.id] == string(prefix) {
+				usage.CachedTokens = uint64(len(prefix))
+			}
+			provider.prefixes[instance.id] = string(prefix)
+			clearUsage, sealedUsage = usage, &usage
+		}
 	}()
 	aead, err := testTeeAead(responseKey, nonce, "response")
 	if err != nil {
 		writer.WriteHeader(http.StatusInternalServerError)
 		return
 	}
-	clear, _ := json.Marshal(provider.clearUsage)
+	clear, _ := json.Marshal(clearUsage)
 	writer.Header().Set("X-Test-Clear-Usage", string(clear))
 	writer.WriteHeader(http.StatusOK)
 	frames := &testTeeFrameWriter{writer: writer, aead: aead}
@@ -1310,7 +1345,7 @@ func (self *testTeePathWorld) serveInvoke(provider *testTeeProvider, writer http
 			return
 		}
 	}
-	last, _ := json.Marshal(&testTeeAnswerLine{Usage: provider.sealedUsage, Done: true})
+	last, _ := json.Marshal(&testTeeAnswerLine{Usage: sealedUsage, Done: true})
 	frames.frame(testTeeFrameData, append(last, '\n'))
 	if !provider.truncate {
 		frames.frame(testTeeFrameEnd, nil)
@@ -1708,9 +1743,10 @@ func TestTeePathRefusesWithoutARemoteWorkTicket(t *testing.T) {
 // Without a registered client of the broker's TEE routes, the registered TEE path does not construct, and the router
 // refuses the kind before any evidence read or prompt leaves.
 func TestTeePathDoesNotConstructWithoutABrokerClient(t *testing.T) {
-	if inferTeeBrokerRegistration != nil {
-		t.Skip("this build registers a TEE broker client")
-	}
+	// Keep this registration confined to this nonparallel test.
+	previousBroker := inferTeeBrokerRegistration
+	t.Cleanup(func() { inferTeeBrokerRegistration = previousBroker })
+	inferTeeBrokerRegistration = nil
 	if _, err := newSidecarInferTeePath(nil, DefaultInferSettings()); !errors.Is(err, errInferTeeNoBroker) {
 		t.Fatalf("constructed without a broker client: %v", err)
 	}
@@ -2160,48 +2196,33 @@ func TestTeePathLetsGoOfTheAnswerWhenTheCallerCancels(t *testing.T) {
 	}
 }
 
-// The call's choice among verified instances follows their load hints within the bound: an instance the hints make far
-// busier keeps the bound's share, and a ratio of 1 or none chooses uniformly; every order holds each instance once.
-func TestTeePathWeightsItsChoiceByLoadWithinItsBound(t *testing.T) {
-	idle := &inferTeeVerifiedInvocation{instanceId: "idle", loadHint: 0}
-	busy := &inferTeeVerifiedInvocation{instanceId: "busy", loadHint: 1e9}
-	half := &inferTeeVerifiedInvocation{instanceId: "half", loadHint: 1}
+// A broker can report any load. Both choices must still be uniform,
+// including an endpoint the broker depicts as effectively unusable.
+func TestTeePathIgnoresUnverifiedLoadHints(t *testing.T) {
+	idle := &inferTeeVerifiedInvocation{instanceId: "idle", publicKey: []byte("idle")}
+	busy := &inferTeeVerifiedInvocation{instanceId: "busy", publicKey: []byte("busy")}
 	const draws = 3000
-	for _, test := range []struct {
-		why         string
-		invocations []*inferTeeVerifiedInvocation
-		ratio       float64
-		// about how many draws put the first invocation first
-		want int
-	}{
-		{why: "hints past the bound", invocations: []*inferTeeVerifiedInvocation{idle, busy}, ratio: 2, want: 2000},
-		{why: "hints within the bound", invocations: []*inferTeeVerifiedInvocation{idle, half}, ratio: 4, want: 2000},
-		{why: "a ratio of 1", invocations: []*inferTeeVerifiedInvocation{idle, busy}, ratio: 1, want: 1500},
-		{why: "no ratio", invocations: []*inferTeeVerifiedInvocation{idle, busy}, ratio: 0, want: 1500},
-	} {
+	for _, hint := range []float64{0, 1, 1e9} {
+		busy.loadHint = hint
 		first := 0
 		for range draws {
-			order, err := inferTeeWeightedOrder(test.invocations, test.ratio, rand.Reader)
-			if err != nil {
-				t.Fatal(err)
+			pair, err := inferDrawTeePair([]*inferTeeVerifiedInvocation{idle, busy}, rand.Reader, nil)
+			if err != nil || pair.first == nil || pair.second == nil || pair.first == pair.second {
+				t.Fatalf("incomplete placement %+v: %v", pair, err)
 			}
-			if len(order) != len(test.invocations) || order[0] == order[1] {
-				t.Fatalf("%s: an order that is not the selection's", test.why)
-			}
-			if order[0] == test.invocations[0] {
-				first += 1
+			if pair.first == idle {
+				first++
 			}
 		}
-		// about 7 standard deviations of the count either way
-		if first < test.want-200 || test.want+200 < first {
-			t.Fatalf("%s: the first instance led %d of %d orders, want about %d", test.why, first, draws, test.want)
+		if first < 1300 || first > 1700 {
+			t.Fatalf("the broker steered %d/%d choices at hint %v", first, draws, hint)
 		}
 	}
-	if order, err := inferTeeWeightedOrder(nil, 2, rand.Reader); err != nil || len(order) != 0 {
+	if _, err := inferDrawTeePair(nil, rand.Reader, nil); err == nil {
 		t.Fatal("an empty selection ordered")
 	}
-	if _, err := inferTeeWeightedOrder([]*inferTeeVerifiedInvocation{idle, busy}, 2, bytes.NewReader(nil)); err == nil {
-		t.Fatal("an order drawn without randomness")
+	if _, err := inferDrawTeePair([]*inferTeeVerifiedInvocation{idle, busy}, bytes.NewReader(nil), nil); err == nil {
+		t.Fatal("a pair drawn without randomness")
 	}
 }
 
@@ -2383,5 +2404,32 @@ func testTeePathSupportLogCanary(t *testing.T, log *SupportLog) {
 		}
 		testInferDrain(t, events)
 		world.watch.Wait()
+	}
+}
+
+// Withdraw a current billing outcome or Owner authorization after the
+// draw. A previously valid anonymous dispatch cannot seal or invoke.
+func TestTeePathRechecksAnonymousAtSend(t *testing.T) {
+	for _, viaOwner := range []bool{false, true} {
+		world := newTestTeePathWorld(t, nil)
+		source := world.router.checker.(*inferSourceChecker).sources.ComputeBlock.(*testInferComputeBlock)
+		network := source.network
+		network.outsideEuAndUk = !viaOwner
+		network.AnonymousEu = viaOwner
+		network.ownerApprovedAnonymousEu = viaOwner
+		world.pathGate.onAsk = func(asked int) {
+			if asked == 2 {
+				next := *network
+				next.ownerApprovedAnonymousEu = false
+				next.outsideEuAndUk = false
+				source.network = &next
+			}
+		}
+		events, err := world.infer(t, "teeone")
+		refused := testInferErrorOf(t, err, InferErrorTeeUnverified)
+		if !strings.Contains(refused.Message, "anonymous_eu") || source.network == network {
+			t.Fatalf("wrong send refusal %q", refused.Message)
+		}
+		world.requireNothingSent(t, events)
 	}
 }

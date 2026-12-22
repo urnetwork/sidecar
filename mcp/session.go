@@ -46,6 +46,10 @@ var errMcpSessionAgentNoRegistry = errors.New("the network keeps no agent ids")
 // One MCP session of the daemon.
 type McpSession struct {
 	server *McpServer
+	// Guarded by the server’s attached bindings lock.
+	attachedClosed bool
+	attachedEnd    context.CancelFunc
+	attachedWriter *mcpStreamWriter
 	// the relay's hello, PeerPid the daemon's own reading
 	hello sidecar.DaemonHello
 	// nil for none
@@ -55,9 +59,10 @@ type McpSession struct {
 	instructions string
 	// the session's claims, nil when its daemon reads none, and the value of the network it started in, nil when
 	// none resolved then; both fixed at the start
-	claims      McpSessionClaims
-	startClaims *sidecar.SidecarClaimsResolution
-	limits      *mcpSessionLimits
+	claims         McpSessionClaims
+	startClaims    *sidecar.SidecarClaimsResolution
+	startNetworkId sidecar.Id
+	limits         *mcpSessionLimits
 	// its search session, limits and cursors' end (session_search.go)
 	search *mcpSessionSearch
 	// the relay's harness process and ancestry, by the pid the system reports; empty when it cannot be read
@@ -67,10 +72,16 @@ type McpSession struct {
 	serverSession *gomcp.ServerSession
 	// The EVS response agreement belongs to this pipe, under stateLock.
 	evsRead mcpEvsReadAgreement
+	// Private review continuations never cross a relay connection.
+	launches       map[sidecar.Id]*mcpEnclaveWait
+	launching      int
+	launchesClosed bool
 	// each network's binding (hook_bind.go)
 	networkIdBindings map[sidecar.Id]*mcpSessionBinding
 	// the agent's id in each network it called in, taken at its first call there; nil before any
 	networkIdAgentIds map[sidecar.Id]sidecar.Id
+	// Network and run pairs whose transient human inputs end with this relay.
+	humanRuns map[[2]sidecar.Id]bool
 }
 
 // A copy of the hello the session opened with. PeerPid is the system's report of the relay's pid.

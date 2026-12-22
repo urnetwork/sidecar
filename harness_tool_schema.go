@@ -13,21 +13,23 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
 // One turn's tools, taken from its rendered request. Compiled declarations own their data and never change.
 type harnessToolAdmission struct {
-	names   []string
-	schemas map[string]*harnessToolSchema
-	mode    HarnessMode
+	names    []string
+	schemas  map[string]*harnessToolSchema
+	strength HarnessStrength
+	taught   HarnessTeacherPack
 }
 
 // The tools request offers, each by its declared schema compiled once. A name declared twice, or a schema outside the
 // vocabulary below, leaves that tool offered with no schema, so every call to it is refused. A tool_choice of none
 // offers nothing, and one naming a tool offers only that tool.
-func newHarnessToolAdmission(request *InferRequest, mode HarnessMode) *harnessToolAdmission {
-	admission := &harnessToolAdmission{schemas: map[string]*harnessToolSchema{}, mode: mode}
+func newHarnessToolAdmission(request *InferRequest, strength HarnessStrength) *harnessToolAdmission {
+	admission := &harnessToolAdmission{schemas: map[string]*harnessToolSchema{}, strength: strength}
 	for _, tool := range request.Tools {
 		if tool == nil || tool.Name == "" || request.ToolChoice == "none" {
 			continue
@@ -53,7 +55,7 @@ func newHarnessToolAdmission(request *InferRequest, mode HarnessMode) *harnessTo
 
 // The agent's current tools offered as one turn: the declarations a strict set captured, else each live tool's own
 // schema, in the set's order.
-func newHarnessToolSetAdmission(set *harnessToolSet, mode HarnessMode) *harnessToolAdmission {
+func newHarnessToolSetAdmission(set *harnessToolSet, strength HarnessStrength) *harnessToolAdmission {
 	request := &InferRequest{}
 	if set != nil && set.declarations != nil {
 		for _, declaration := range set.declarations {
@@ -61,16 +63,17 @@ func newHarnessToolSetAdmission(set *harnessToolSet, mode HarnessMode) *harnessT
 		}
 	} else if set != nil {
 		for index, name := range set.names {
-			request.Tools = append(request.Tools, &InferTool{Name: name, Schema: set.tools[index].Schema()})
+			request.Tools = append(request.Tools, &InferTool{Name: name, Schema: set.schema(set.tools[index])})
 		}
 	}
-	return newHarnessToolAdmission(request, mode)
+	return newHarnessToolAdmission(request, strength)
 }
 
 // The schema keywords used by the native tools. Unsupported keywords and invalid declarations refuse the tool.
 // Properties omitted by a declaration are permitted unless its additionalProperties rule says otherwise.
 type harnessToolSchema struct {
 	never                bool
+	dateTime             bool
 	types, required      []string
 	properties           map[string]*harnessToolSchema
 	propertyNames        []string
@@ -79,6 +82,7 @@ type harnessToolSchema struct {
 	bounds               []harnessToolSchemaBound
 	minLength, maxLength *int
 	minItems, maxItems   *int
+	uniqueItems          bool
 	pattern              *regexp.Regexp
 	patternText          string
 }
@@ -123,9 +127,21 @@ func compileHarnessToolSchema(value any) *harnessToolSchema {
 	if !ok {
 		return nil
 	}
+	// A format is supported only on an explicit string, never on an untyped or mixed value.
+	if _, present := object["format"]; present && object["type"] != "string" {
+		return nil
+	}
 	schema := &harnessToolSchema{}
 	for _, name := range slices.Sorted(maps.Keys(object)) {
 		if !schema.set(name, object[name]) {
+			return nil
+		}
+	}
+	// The published uniqueness constraint is for arrays of strings. Refuse shapes
+	// that would require equality over other JSON values.
+	if _, present := object["uniqueItems"]; present {
+		if !slices.Equal(schema.types, []string{"array"}) || schema.items == nil ||
+			!slices.Equal(schema.items.types, []string{"string"}) {
 			return nil
 		}
 	}
@@ -178,6 +194,10 @@ func (self *harnessToolSchema) set(name string, value any) bool {
 	case "items":
 		self.items = compileHarnessToolSchema(value)
 		return self.items != nil
+	case "uniqueItems":
+		var ok bool
+		self.uniqueItems, ok = value.(bool)
+		return ok
 	case "enum":
 		var ok bool
 		self.enum, ok = harnessToolSchemaEnum(value)
@@ -221,6 +241,9 @@ func (self *harnessToolSchema) set(name string, value any) bool {
 			return false
 		}
 		self.pattern, self.patternText = compiled, text
+	case "format":
+		self.dateTime = value == "date-time"
+		return self.dateTime
 	case "description", "title":
 		_, ok := value.(string)
 		return ok
@@ -230,6 +253,23 @@ func (self *harnessToolSchema) set(name string, value any) bool {
 		return false
 	}
 	return true
+}
+
+// A date-time must carry its offset. Go's parser alone also takes a one-digit hour,
+// a comma before fractions, and offsets with hours of 24 or minutes of 60.
+// An explicit zero would erase a requested deadline at the tool boundary.
+func harnessToolDateTime(value string) (time.Time, bool) {
+	at, err := time.Parse(time.RFC3339Nano, value)
+	if err != nil || at.IsZero() || len(value) < len("2006-01-02T15:04:05Z") || value[13] != ':' || value[19] == ',' {
+		return time.Time{}, false
+	}
+	if !strings.HasSuffix(value, "Z") {
+		zone := value[len(value)-6:]
+		if zone[1:3] > "23" || zone[4:] > "59" {
+			return time.Time{}, false
+		}
+	}
+	return at, true
 }
 
 // A JSON array of strings, false for any other value.
@@ -326,13 +366,32 @@ func (self *harnessToolSchema) check(value any, subject string, limit int) strin
 			return issue
 		}
 		if self.items != nil {
+			var seen map[string]bool
+			if self.uniqueItems {
+				seen = make(map[string]bool, len(value))
+			}
 			for _, item := range value {
 				if issue := self.items.check(item, subject+" item", limit); issue != "" {
 					return issue
 				}
+				if seen != nil {
+					text, ok := item.(string)
+					if !ok {
+						return subject + " item must have type string."
+					}
+					if seen[text] {
+						return subject + " must have unique items."
+					}
+					seen[text] = true
+				}
 			}
 		}
 	case string:
+		if self.dateTime {
+			if _, ok := harnessToolDateTime(value); !ok {
+				return subject + " needs an RFC 3339 timestamp with a time zone."
+			}
+		}
 		if self.minLength != nil || self.maxLength != nil {
 			if issue := harnessToolSchemaLength(utf8.RuneCountInString(value), self.minLength, self.maxLength, subject, "characters"); issue != "" {
 				return issue

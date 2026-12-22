@@ -195,8 +195,55 @@ func DefaultSupportSettings() *SupportSettings {
 // so nothing here writes one, and a write is refused at compile time.
 type SupportLogWriter interface{}
 
+// Shared vault clients call these methods on every leg. Only support_log_vault.go can write an event.
+type vaultSupport struct {
+	log SupportLogWriter
+}
+
+// No event on this leg.
+func (self vaultSupport) evsStarted() {}
+
+// No event on this leg.
+func (self vaultSupport) evsResult(err error, behind bool) {}
+
+// No event on this leg.
+func (self vaultSupport) evsRetried() {}
+
+// No event on this leg.
+func (self vaultSupport) groupJoined() {}
+
+// No event on this leg.
+func (self vaultSupport) rekeyed() {}
+
+// No event on this leg.
+func (self vaultSupport) welcomeLate() {}
+
+// No event on this leg.
+func (self vaultSupport) deliveryRefused() {}
+
+// No event on this leg.
+func (self vaultSupport) configBase() {}
+
+// No event on this leg.
+func (self vaultSupport) configWithheld() {}
+
+// No event on this leg.
+func (self vaultSupport) configStopped(fork *ConfigForkError) {}
+
+// No event on this leg.
+func (self vaultSupport) journalAppended() {}
+
+// No event on this leg.
+func (self vaultSupport) recordGap(code string) {}
+
+// No event on this leg.
+func (self vaultSupport) directoryRefresh(err error) {}
+
 // Constructs nothing: these legs register no compute component.
 func (self *Sidecar) startComputeComponents() {}
+
+// These legs have no Harness or session claims.
+func (self *Sidecar) drainHarnessClaims(ctx context.Context) {}
 
 // Closes nothing, since nothing was constructed.
 func (self *Sidecar) closeComputeComponents() {}

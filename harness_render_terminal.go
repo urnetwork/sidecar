@@ -37,6 +37,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 )
 
@@ -230,7 +231,109 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 		return
 	}
 	switch event.Type {
-	case HarnessEventAgentStart, HarnessEventTurnStart, HarnessEventTurnEnd, HarnessEventAgentEnd:
+	case HarnessEventAgentStart:
+		var warning string
+		if event.Decode("pick_warning", &warning) && warning != "" {
+			self.noteWithLock(prefix, HarnessSanitizeLine(warning))
+		}
+	case HarnessEventTurnStart, HarnessEventTurnEnd:
+	case HarnessEventAgentEnd:
+		var attempts []HarnessAttempt
+		if event.Decode("attempts", &attempts) {
+			for _, attempt := range attempts {
+				self.noteWithLock(prefix, fmt.Sprintf("Attempt %d · %s · %s", attempt.Index, HarnessSanitizeLine(attempt.Status), harnessMeterMoney(attempt.NanoUsd)))
+			}
+		}
+		var remembered []HarnessMemoryEntry
+		if event.Decode("remembered", &remembered) {
+			for _, entry := range remembered {
+				if entry.Kind == harnessMemoryPreference {
+					self.noteWithLock(prefix, "Remembered: "+HarnessSanitizeLine(entry.Text)+" · Undo in Settings › Memory")
+				}
+			}
+		}
+		var status, detail string
+		if event.Decode("check", &status) {
+			event.Decode("checkDetail", &detail)
+			label := "Not checked"
+			switch status {
+			case "passed":
+				label = "Checked"
+			case "failed":
+				label = "Check failed"
+			}
+			if detail != "" {
+				label += ": " + HarnessSanitizeLine(detail)
+			}
+			self.noteWithLock(prefix, label)
+		}
+		var views []*HarnessThreadView
+		if event.Decode(harnessThreadsLeftOpenMember, &views) {
+			for _, view := range views {
+				if view == nil || view.Kind != "problem" {
+					continue
+				}
+				mark := ""
+				if view.Untrusted {
+					mark = " (untrusted text)"
+				}
+				self.noteWithLock(prefix, "Problem reported: "+view.Title+mark)
+			}
+		}
+		var waits []HarnessWaitRecord
+		if event.Decode("longWaits", &waits) {
+			// The event carries whole milliseconds, so a wait just past the threshold can round down to it.
+			threshold := self.settings.longWaitThreshold().Milliseconds()
+			for _, wait := range waits {
+				if wait.DurationMs >= threshold {
+					self.noteWithLock(prefix, fmt.Sprintf("Waited %s on %s", harnessWaitTime(wait.DurationMs), HarnessSanitizeLine(wait.On)))
+				}
+			}
+		}
+	case HarnessEventHosts:
+		if line := event.hostsLine(DefaultHarnessSettings().Hosts); line != "" {
+			self.noteWithLock(prefix, line)
+		}
+	case HarnessEventDeadline:
+		var clock HarnessDeadline
+		if event.Decode("deadline", &clock) {
+			var observed time.Time
+			event.Decode("observed", &observed)
+			self.noteWithLock(prefix, clock.CardLine(observed)+" · "+HarnessSanitizeLine(clock.Source))
+		}
+	case HarnessEventPlanCut:
+		var cut HarnessPlanCut
+		if event.Decode("cut", &cut) {
+			self.noteWithLock(prefix, "Cut "+HarnessSanitizeLine(cut.Step)+" → later · "+HarnessSanitizeLine(cut.Why))
+		}
+	case HarnessEventSkeleton:
+		if event.Field("withheld") == nil {
+			self.noteWithLock(prefix, "Skeleton working")
+		}
+	case HarnessEventFirstPass:
+		var first HarnessPassResult
+		if event.Decode("first_pass", &first) {
+			self.noteWithLock(prefix, "First pass ready at "+first.At.Local().Format("3:04 pm"))
+		}
+	case HarnessEventLaterStep:
+		var result HarnessPassResult
+		if event.Decode("later_step", &result) {
+			self.noteWithLock(prefix, fmt.Sprintf("Later item %d · %s", result.Index, HarnessSanitizeLine(result.Stage)))
+		}
+	case HarnessEventJobStart, HarnessEventJobUpdate, HarnessEventJobEnd:
+		job := HarnessSanitizeLine(harnessTerminalString(event, "job"))
+		tool := HarnessSanitizeLine(harnessTerminalString(event, "tool"))
+		state := harnessTerminalString(event, "status")
+		if reason := harnessTerminalString(event, "stopReason"); reason != "" {
+			state = reason
+		}
+		text := fmt.Sprintf("Job %s · %s · %s", job, tool, HarnessSanitizeLine(state))
+		if output := HarnessSanitizeLine(harnessTerminalString(event, "output")); output != "" {
+			text += " · " + output
+		}
+		self.noteWithLock(prefix, text)
+	case HarnessEventLoop:
+		self.noteWithLock(prefix, "Repeated tool calls ("+HarnessSanitizeLine(harnessTerminalString(event, "stage"))+")")
 	case HarnessEventMessageStart:
 		if message := event.Message(); message != nil && message.Role() == HarnessPiRoleAssistant {
 			self.blocks = map[int]*harnessTerminalBlock{}
@@ -243,7 +346,7 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 	case HarnessEventMessageEnd:
 		self.messageEndWithLock(ctx, prefix, event.Message())
 	case HarnessEventToolExecutionStart:
-		name := harnessTerminalString(event, "toolName")
+		name := harnessTerminalToolName(event)
 		self.writeLine(prefix + self.style(harnessTerminalCyan, "● ") + self.style(harnessTerminalBold, HarnessSanitizeLine(name)) +
 			" " + self.argsSummary(event.Field("args")))
 	case HarnessEventToolExecutionUpdate:
@@ -289,7 +392,18 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 		self.approvalResolvedWithLock(prefix, event)
 	case HarnessEventAttestation:
 		self.attestationWithLock(event)
+	case HarnessEventPlanLimit:
+		var reset int64
+		event.Decode("resetAtMs", &reset)
+		self.noteWithLock(prefix, fmt.Sprintf("%s plan limit, resets at %s", harnessTerminalString(event, "plan"), time.UnixMilli(reset).UTC().Format(time.RFC3339)))
 	case HarnessEventUsage:
+		if move := harnessTerminalString(event, "providerMove"); move != "" {
+			self.noteWithLock(prefix, move)
+		}
+		var hedges, cost uint64
+		if event.TurnMeter() == nil && event.Decode("hedges", &hedges) && event.Decode("hedgeNanoUsd", &cost) {
+			self.noteWithLock(prefix, fmt.Sprintf("hedges %d (%s)", hedges, harnessMeterMoney(cost)))
+		}
 		event.Decode("chargeNanoUsd", &self.status.chargeNanoUsd)
 		event.Decode("runNanoUsd", &self.status.runNanoUsd)
 		if model := harnessTerminalString(event, "model"); model != "" {
@@ -297,6 +411,11 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 		}
 		if meter := event.TurnMeter(); meter != nil {
 			self.noteWithLock(prefix, meter.Text())
+		}
+		// the call's cache miss as the device labeled it, the latest the run's usage shows (entry 25 §50.5)
+		if miss := event.CacheMiss(); miss != nil {
+			self.noteWithLock(prefix, fmt.Sprintf("cache miss: %s, %s tokens not read from the cache",
+				miss.Text(), harnessMeterTokens(miss.MissedTokens, 0)))
 		}
 	case HarnessEventAgentSpawned:
 		self.noteWithLock(prefix, fmt.Sprintf("↳ %s started (%s, %s)", harnessTerminalString(event, "name"),
@@ -628,9 +747,20 @@ func harnessTerminalCut(text string, count int) string {
 	return string(runes[:max(0, count-1)]) + "…"
 }
 
+// A command card names the built-in which actually ran. The ur call id still joins the two events.
+func harnessTerminalToolName(event *HarnessEvent) string {
+	name := harnessTerminalString(event, "toolName")
+	if name == harnessToolUr {
+		if target := harnessTerminalString(event, "commandTool"); target != "" {
+			return target
+		}
+	}
+	return name
+}
+
 // tool_execution_end: the card's end, with the result's diff colored where its details carry one, else its last lines.
 func (self *HarnessTerminalRenderer) toolEndWithLock(prefix string, event *HarnessEvent) {
-	name := HarnessSanitizeLine(harnessTerminalString(event, "toolName"))
+	name := HarnessSanitizeLine(harnessTerminalToolName(event))
 	isError := false
 	event.Decode("isError", &isError)
 	durationMs := int64(-1)

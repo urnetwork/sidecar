@@ -67,6 +67,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
@@ -877,10 +878,12 @@ func (self *EvsClient) postReadWithin(ctx context.Context, repoId Id, request *p
 }
 
 // The field numbers a lent body is found at: EvsReadFrame's object and EvsReadObject's body.
-var (
-	evsReadFrameObjectNumber = (&protocol.EvsReadFrame{}).ProtoReflect().Descriptor().Fields().ByName("object").Number()
-	evsReadObjectBodyNumber  = (&protocol.EvsReadObject{}).ProtoReflect().Descriptor().Fields().ByName("body").Number()
-)
+// Resolve them on the first borrowed frame so a process that never reads EVS can leave its descriptor lazy.
+var evsReadBodyFields = sync.OnceValues(func() (protowire.Number, protowire.Number) {
+	object := (&protocol.EvsReadFrame{}).ProtoReflect().Descriptor().Fields().ByName("object").Number()
+	body := (&protocol.EvsReadObject{}).ProtoReflect().Descriptor().Fields().ByName("body").Number()
+	return object, body
+})
 
 // One protobuf field at the start of b: its number, its wire type, its bytes and its value's; false where it does not
 // parse.
@@ -901,6 +904,7 @@ func evsWireField(b []byte) (protowire.Number, protowire.Type, []byte, []byte, b
 // and the body, the last one as proto takes it, is its bytes in frameBytes. A frame with no body, or that does not
 // parse, is proto.Unmarshal's.
 func evsUnmarshalReadFrameBorrowing(frameBytes []byte, frame *protocol.EvsReadFrame) error {
+	frameObject, objectBody := evsReadBodyFields()
 	var rest, body []byte
 	lending := false
 	for at := 0; at < len(frameBytes); {
@@ -908,7 +912,7 @@ func evsUnmarshalReadFrameBorrowing(frameBytes []byte, frame *protocol.EvsReadFr
 		if !ok {
 			return proto.Unmarshal(frameBytes, frame)
 		}
-		object := number == evsReadFrameObjectNumber && wireType == protowire.BytesType
+		object := number == frameObject && wireType == protowire.BytesType
 		if object && !lending {
 			// the fields before the first object, as they came
 			rest, lending = append([]byte{}, frameBytes[:at]...), true
@@ -929,13 +933,13 @@ func evsUnmarshalReadFrameBorrowing(frameBytes []byte, frame *protocol.EvsReadFr
 				return proto.Unmarshal(frameBytes, frame)
 			}
 			objectBytes = objectBytes[len(objectField):]
-			if objectNumber == evsReadObjectBodyNumber && objectWireType == protowire.BytesType {
+			if objectNumber == objectBody && objectWireType == protowire.BytesType {
 				body, _ = protowire.ConsumeBytes(objectValue)
 			} else {
 				kept = append(kept, objectField...)
 			}
 		}
-		rest = protowire.AppendBytes(protowire.AppendTag(rest, evsReadFrameObjectNumber, protowire.BytesType), kept)
+		rest = protowire.AppendBytes(protowire.AppendTag(rest, frameObject, protowire.BytesType), kept)
 	}
 	if body == nil {
 		return proto.Unmarshal(frameBytes, frame)
@@ -961,6 +965,11 @@ func (self *EvsClient) refEpoch(repoId Id, refId Id) *protocol.EvsPathEpoch {
 // replaced mid-read is read again from the new head (§18.5), a fresh one, at most
 // EvsSettings.ReadReplacedRestartCount times; an older version that was replaced answers ErrEvsCollected.
 func (self *EvsRepo) ReadHead(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error) {
+	if args != nil {
+		if err := self.checkThreadArchive(ctx, args.Path); err != nil {
+			return nil, err
+		}
+	}
 	return self.readHeadContent(ctx, args, out, false)
 }
 
@@ -1099,16 +1108,33 @@ func (self *EvsRepo) readFileOnline(ctx context.Context, refId Id, args *EvsRead
 		}
 		return info, nil
 	}
-	// reconstruct's steps with the push's provenance read between them: after the receipt gate and the content's
-	// checks, and before a byte reaches out, so a read that cannot say whose words these are returns none of them
+	// A search sink can require durable marks before body reconstruction.
+	// Obtain only the sealed metadata after its own receipt gate. Ordinary
+	// reads keep their existing order and size checks.
 	info := evsFileInfoOf(result.refId, result.head, verified)
+	gate, early := out.(interface {
+		admitEvsContent(context.Context, *EvsFileInfo) error
+	})
+	if early {
+		if err := self.client.preDecrypt(ctx, self.repoId, result.refId, nil); err != nil {
+			return nil, err
+		}
+		if info.Provenance, err = evsProvenanceRead(ctx, self, result, verified); err != nil {
+			return nil, err
+		}
+		if err := gate.admitEvsContent(ctx, info); err != nil {
+			return nil, err
+		}
+	}
 	content, fields, oid, err := self.reconstructContent(ctx, result, verified, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer content.Close()
-	if info.Provenance, err = evsProvenanceRead(ctx, self, result, verified); err != nil {
-		return nil, err
+	if !early {
+		if info.Provenance, err = evsProvenanceRead(ctx, self, result, verified); err != nil {
+			return nil, err
+		}
 	}
 	if err := self.checkMailRead(ctx, result, verified, content); err != nil {
 		return nil, err

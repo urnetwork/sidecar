@@ -10,10 +10,5 @@
 
 package sidecar
 
-// Cathedral's slug, its disclosure's id, and the badge every card of a Cathedral enclave shows in place of a TEE label
-// (Q-CATH-8: the owner's words). Identifiers and the owner's text.
-const (
-	EnclaveProviderCathedral     = "cathedral"
-	EnclaveCathedralDisclosureId = "enclave:" + EnclaveProviderCathedral
-	EnclaveCathedralBadge        = "Cathedral: URnetwork and Cathedral can run commands inside"
-)
+// The signed policy disclosure a sponsor acknowledges before provisioning.
+const EnclaveCathedralDisclosureId = "enclave:" + EnclaveProviderCathedral

@@ -14,12 +14,13 @@
 //	directory       every evs tool and ur://evs resource on the team directory but evs_repos naming it (16.11)
 //	writes          evs_write and evs_delete on repos of kind config, mailcfg, secret and directory
 //	harness config  evs_write and evs_delete on a vault's harness/ path (QD-104)
+//	session leases  vault claims, including the attached session directory, are private to the daemon (QD-2094, QD-2166)
 //	mailbox vault   every evs tool, search tool and ur://evs resource on a mailbox's vault/ family, its directory and
 //	                shards as well as its entries, on any ref, so a listing names none of it and an agent holding an
 //	                EvsShare of the mailbox, whose keys open the entries, reaches them by no path (QD-673; §15.7,
 //	                §15.8): only the owner's consented devices read them, through MailVault
 //	inbox settings  the member's private preferences in the mailbox (QD-1727)
-//	recipients      the rcpt/ family on a mailbox or group inbox, including a general repo mailcfg cannot classify
+//	recipients      the rcpt/ and bw/ families on a mailbox or group inbox, including a general repo mailcfg cannot classify
 //	mail            every evs tool but a naming, and the ur://evs resource, on a mailbox's or a group inbox's m/, r/,
 //	                i/ and f/ families, including a general repo mailcfg cannot classify (sidecar.MailAgentRefusedPath;
 //	                DESIGN-COMPUTE §23.4): mail reaches an agent only through mail_list and mail_read, which taint, and
@@ -47,6 +48,7 @@ package mcp
 
 import (
 	"context"
+	"path"
 	"strings"
 	"sync"
 
@@ -198,9 +200,9 @@ func (self *McpTarget) onMailboxVault() bool {
 		(self.Path == mcpMailboxVaultFamily || strings.HasPrefix(self.Path, mcpMailboxVaultFamily+"/"))
 }
 
-// The approved recipients' directory, shards and records.
+// The approved recipients and Block Wizard decisions, including their directories.
 func mcpRecipientPath(path string) bool {
-	return path == "rcpt" || strings.HasPrefix(path, "rcpt/")
+	return path == "rcpt" || strings.HasPrefix(path, "rcpt/") || path == "bw" || strings.HasPrefix(path, "bw/")
 }
 
 // An agents' inbox: the directory and everything under it (DESIGN-COMPUTE §20.4).
@@ -282,8 +284,38 @@ var mcpGuardRows = []mcpGuardRow{
 	{
 		refusal: NewMcpError(McpCodeRefused, "MCP never writes the vault's harness config: run ur install in your own terminal", false),
 		refuses: func(target *McpTarget) bool {
+			return target.Kind == McpTargetRepo && target.RepoKind == protocol.RepoKind_REPO_KIND_VAULT &&
+				(sidecar.ThreadArchiveProtectedPath(target.Path) || target.repoWrite() && strings.HasPrefix(target.Path, mcpVaultHarnessPrefix))
+		},
+	},
+	{
+		refusal: NewMcpError(McpCodeRefused, "MCP never reaches editor drafts", false),
+		refuses: func(target *McpTarget) bool {
+			return target.Kind == McpTargetRepo && target.RepoKind == protocol.RepoKind_REPO_KIND_VAULT && (target.Path == "drafts" || strings.HasPrefix(target.Path, "drafts/"))
+		},
+	},
+	{
+		refusal: NewMcpError(McpCodeRefused, "host reports are private to the person", false),
+		refuses: func(target *McpTarget) bool {
+			return target.Kind == McpTargetRepo && target.RepoKind == protocol.RepoKind_REPO_KIND_VAULT && (target.Path == "hosts" || strings.HasPrefix(target.Path, "hosts/"))
+		},
+	},
+	{
+		refusal: NewMcpError(McpCodeRefused, "only the device daemon writes session offers", false),
+		refuses: func(target *McpTarget) bool {
 			return target.Kind == McpTargetRepo && target.repoWrite() && target.RepoKind == protocol.RepoKind_REPO_KIND_VAULT &&
-				strings.HasPrefix(target.Path, mcpVaultHarnessPrefix)
+				(target.Path == "offers" || strings.HasPrefix(target.Path, "offers/"))
+		},
+	},
+	{
+		refusal: NewMcpError(McpCodeRefused, "only the device daemon accesses session leases", false),
+		refuses: func(target *McpTarget) bool {
+			if target.Kind != McpTargetRepo || target.RepoKind != protocol.RepoKind_REPO_KIND_VAULT {
+				return false
+			}
+			clean := path.Clean("/" + target.Path)
+			return target.Path == "session-claims" || strings.HasPrefix(target.Path, "session-claims/") ||
+				clean == "/session-claims" || strings.HasPrefix(clean, "/session-claims/")
 		},
 	},
 	{

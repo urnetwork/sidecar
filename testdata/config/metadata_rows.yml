@@ -232,6 +232,7 @@ RingRow.statement_id: {number: 1, type: bytes, row: api-7, pending: "DESIGN-DETA
 RingRow.n: {number: 2, type: uint64, row: api-7, pending: "DESIGN-DETAILS 5.8: api-7 gains the applied-id ring"}
 SidecarRow.confirmations: {number: 21, type: repeated ConfirmationRow, row: api-7, pending: "DESIGN-DETAILS 5.8: api-7 gains every confirmation's signer and position"}
 SidecarRow.cascades: {number: 22, type: repeated CascadeSpanRow, row: api-7, sees: "the span each compromise cascade held a sidecar in P (from and until positions)"}
+SidecarRow.revoke_reason: {number: 24, type: SidecarRevokeReason, row: api-7, sees: "the reason for a revocation (SidecarRow.revoke_reason, QD-1561)"}
 ConfirmationRow.kind: {number: 1, type: uint32, row: api-7, pending: "DESIGN-DETAILS 5.8: api-7 gains every confirmation's signer and position"}
 ConfirmationRow.signer: {number: 2, type: bytes, row: api-7, pending: "DESIGN-DETAILS 5.8: api-7 gains every confirmation's signer and position"}
 ConfirmationRow.at: {number: 3, type: uint64, row: api-7, pending: "DESIGN-DETAILS 5.8: api-7 gains every confirmation's signer and position"}

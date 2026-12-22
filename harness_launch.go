@@ -27,6 +27,10 @@
 //     context never takes in the parent's (§24.4); once the child starts, the parent journals a link naming the
 //     child's agent, run and place, and emits agent_spawned, under which the child's events reach the parent's
 //     subscribers; agent_exited follows when the child closes.
+//   - The cache (DESIGN-SECOND-PASS.md entry 25 §50.4 rule 9, §50.6; harness_cache_affinity.go): the child takes its
+//     parent's salt line and root run, names its tools in its parent's order, and on its parent's model declares its
+//     parent's head where it can, so its calls read what its parent's wrote. A quick question to another model is a
+//     child with a short brief, never the run's whole context.
 //
 // Safe for concurrent use.
 
@@ -34,9 +38,11 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // Where a child runs: this Harness. enclave:<name> is HARN-M14-04's.
@@ -49,6 +55,8 @@ const (
 const (
 	// The model may not be called by the child: a floor, the provider list, the person's allow or a limited_use mark.
 	HarnessLaunchModelRefused = "model_refused"
+	// A session takes the task through harness_run.
+	HarnessLaunchHarnessModel = string(InferErrorHarnessModel)
 	// A none model's disclosure is not acknowledged and no person acknowledged it in the launching run.
 	HarnessLaunchDisclosureRequired = "disclosure_required"
 	// The parent chain is AgentDepthCount levels deep already.
@@ -94,8 +102,27 @@ var (
 	ErrHarnessNoWorkSlots = errors.New("this Harness starts no agent's work")
 )
 
+// Parent stop applies immediately to every linked child.
+type harnessRemoteReference interface {
+	Cancel()
+	Done() <-chan struct{}
+	readAnswer(context.Context, bool) (*HarnessOrigin, string, error)
+	agentResult(string) *harnessAgentOut
+}
+
 // What a launch asks (§7.9's agent_launch).
 type HarnessLaunchSpec struct {
+	Deadline time.Time
+	// Internal only, set by the parent after creating an enclave copy.
+	attemptDir  string
+	attemptTest string
+	// A closed answer schema from the parent. Empty requests ordinary text.
+	AnswerSchema json.RawMessage
+	Intent       json.RawMessage
+	Paths        []string
+	Workspace    string
+	// auto (the default) hedges only while a person attends the run.
+	Hedge HarnessHedge
 	// Registered at start (§20.5).
 	Name string
 	// A canonical name, or an alias, from models_list.
@@ -112,39 +139,30 @@ type HarnessLaunchSpec struct {
 	MaxTurnCount int
 }
 
+// A queued or busy run cannot occupy another root's backstop. A host
+// configured with a smaller global capacity retains that narrower limit.
+func (self *harnessAgent) workCapacity() chan struct{} {
+	root := self.workEntryAgent()
+	root.runSlotsOnce.Do(func() {
+		count := cap(self.harness.workSlots)
+		if count < harnessHostBackstop() {
+			root.runSlots = self.harness.workSlots
+		} else {
+			root.runSlots = make(chan struct{}, max(count, self.harness.hosts.logicalCores()/2))
+		}
+	})
+	return root.runSlots
+}
+
 // Takes one of the Harness's work slots for the agent's prompt, waiting its turn past AgentConcurrentCount, until ctx
 // ends. ErrHarnessNoWorkSlots where none may work, ctx's error where it ended first. Each agent holds at most one.
 func (self *harnessAgent) takeWorkSlot(ctx context.Context) error {
-	slots := self.harness.workSlots
-	if cap(slots) == 0 {
-		return ErrHarnessNoWorkSlots
-	}
-	select {
-	case slots <- struct{}{}:
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.workSlotHeld = true
-	return nil
+	return self.waitForWork(ctx, false)
 }
 
-// Takes a work slot as takeWorkSlot does, telling the agent's status it waits only where every slot is taken: a run
-// that starts at once publishes its turn and its first operation, never a wait it did not have.
+// Publish a wait only if the prompt does not start at once.
 func (self *harnessAgent) takeWorkSlotObserved(ctx context.Context) error {
-	if slots := self.harness.workSlots; 0 < cap(slots) {
-		select {
-		case slots <- struct{}{}:
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			self.workSlotHeld = true
-			return nil
-		default:
-		}
-	}
-	self.workActivityChanged()
-	return self.takeWorkSlot(ctx)
+	return self.waitForWork(ctx, true)
 }
 
 // Gives the agent's work slot back, where it holds one.
@@ -157,7 +175,14 @@ func (self *harnessAgent) releaseWorkSlot() {
 		return held
 	}()
 	if held {
-		<-self.harness.workSlots
+		slots := self.workCapacity()
+		self.harness.stateLock.Lock()
+		defer self.harness.stateLock.Unlock()
+		<-slots
+		if self.harness.workSlotChanged != nil {
+			close(self.harness.workSlotChanged)
+			self.harness.workSlotChanged = nil
+		}
 	}
 }
 
@@ -265,18 +290,42 @@ func harnessChildBudget(parent *harnessAgent, asked *HarnessBudget) (*HarnessBud
 	return child, nil
 }
 
+// Refuse a task destination before checking a model or looking up a remote device.
+func harnessLaunchTaskRefusal(model string) *HarnessLaunchError {
+	if refused := inferHarnessModelRefusal(model); refused != nil {
+		return &HarnessLaunchError{Code: HarnessLaunchHarnessModel, Message: refused.Message, Err: refused}
+	}
+	return nil
+}
+
 // The model check a launch makes before the child starts (§7.9): the router's Check under the parent's run, whose marks
 // the child takes. A refusing rule is model_refused; a none model's unacknowledged disclosure is asked in the parent's
 // run while the person is attached to it, and otherwise is disclosure_required; anything else the child's own calls
 // meet again, so it does not refuse the launch.
 func (self *Harness) launchModelCheck(ctx context.Context, parent *harnessAgent, model string) error {
+	if refused := harnessLaunchTaskRefusal(model); refused != nil {
+		return refused
+	}
 	runId, agentId := parent.run.Id(), parent.id
 	request := &InferRequest{Model: model}
 	parent.run.bindInferRequest(request)
+	ctx = parent.run.schedule.modelContext(ctx, model)
 	err := self.router.Check(ctx, request)
 	inferError := &InferError{}
 	if err == nil || !errors.As(err, &inferError) {
 		return nil
+	}
+	if inferCanFailOver(inferError) {
+		if router := self.turnRouter(); router != nil {
+			if primary := router.refusedPrimary(ctx, model); primary != nil {
+				if next := router.nextAlternate(ctx, primary, nil); next != nil {
+					request.alternate = &inferAlternate{name: next.Name}
+					if router.Check(ctx, request) == nil {
+						return nil
+					}
+				}
+			}
+		}
 	}
 	switch inferError.Code {
 	case InferErrorModelRefused, InferErrorServiceModel, InferErrorTeeUnverified:
@@ -285,11 +334,17 @@ func (self *Harness) launchModelCheck(ctx context.Context, parent *harnessAgent,
 		refused := &HarnessLaunchError{Code: HarnessLaunchDisclosureRequired, Model: model, DisclosureId: inferError.DisclosureId,
 			DisclosureVersion: inferError.DisclosureVersion, Err: err,
 			Message: "the model's disclosure is not acknowledged: pick another model, or ask the person to acknowledge it"}
-		if !self.ui.Attached(runId) {
+		if parent.run.schedule != nil || !self.ui.Attached(runId) {
 			return refused
 		}
-		_, askErr := self.ui.Ask(ctx, runId, agentId, &HarnessUiRequest{Method: HarnessUiDisclosure,
-			DisclosureId: inferError.DisclosureId, DisclosureVersion: inferError.DisclosureVersion})
+		disclosure := &HarnessUiRequest{Method: HarnessUiDisclosure,
+			DisclosureId: inferError.DisclosureId, DisclosureVersion: inferError.DisclosureVersion}
+		var askErr error
+		if call, ok := HarnessCallFromContext(ctx); ok && call.agent == parent {
+			_, askErr = call.Ask(ctx, disclosure)
+		} else {
+			_, askErr = self.ui.Ask(ctx, runId, agentId, disclosure)
+		}
 		if askErr != nil {
 			refused.Err = askErr
 			return refused
@@ -312,25 +367,53 @@ func (self *Harness) Launch(ctx context.Context, parentId Id, spec *HarnessLaunc
 
 // Launch, answering the child as this file holds agents.
 func (self *Harness) launch(ctx context.Context, parentId Id, spec *HarnessLaunchSpec) (*harnessAgent, error) {
+	return self.launchStep(ctx, parentId, spec, nil)
+}
+
+// A plan launches through the same checks as a direct agent_launch.
+func (self *Harness) launchStep(ctx context.Context, parentId Id, spec *HarnessLaunchSpec, step *harnessStepReceipt) (*harnessAgent, error) {
 	if spec == nil || spec.Model == "" {
 		return nil, fmt.Errorf("%w: a launch names a model", ErrHarnessSpecInvalid)
+	}
+	switch spec.Workspace {
+	case "", "branch", "shared":
+	default:
+		return nil, fmt.Errorf("%w: workspace must be branch or shared", ErrHarnessSpecInvalid)
 	}
 	switch {
 	case spec.Where == "" || spec.Where == HarnessLaunchWhereLocal:
 	case strings.HasPrefix(spec.Where, harnessLaunchWhereEnclavePrefix):
-		// the attach link's management mode, HARN-M14-04's: refused until it is built
-		return nil, &HarnessLaunchError{Code: HarnessLaunchWhereRefused, Message: "launching into an enclave is not built in this release"}
+		// This method returns a local agent. A remote launch has a separate scoped handle.
+		return nil, &HarnessLaunchError{Code: HarnessLaunchWhereRefused, Message: "an enclave launch requires the native agent tool or scheduler"}
 	default:
 		return nil, &HarnessLaunchError{Code: HarnessLaunchWhereRefused, Message: "where is local"}
+	}
+	reader, err := harnessCompileReader(spec.AnswerSchema, self.settings.ReaderValueCount)
+	if err != nil {
+		return nil, err
 	}
 	parent, ok := self.agentOf(parentId)
 	if !ok || parent.isClosed() {
 		return nil, ErrHarnessAgentUnknown
 	}
+	now := self.clock.Now()
+	parentDue := parent.deadlineSnapshot(now)
+	if !parentDue.WrapAt.IsZero() && (!now.Before(parentDue.WrapAt) || !spec.Deadline.IsZero() && spec.Deadline.After(parentDue.WrapAt)) ||
+		!spec.Deadline.IsZero() && !now.Before(spec.Deadline) {
+		return nil, fmt.Errorf("%w: a child must finish before its parent wraps up", ErrHarnessSpecInvalid)
+	}
+	later, err := parent.childPass(spec.Paths, step, parentDue, now)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrHarnessSpecInvalid, err)
+	}
 	depth := parent.depth + 1
 	if self.settings.AgentDepthCount < depth {
 		return nil, &HarnessLaunchError{Code: HarnessLaunchDepthLimit,
 			Message: fmt.Sprintf("agents may launch agents %d levels deep", max(self.settings.AgentDepthCount, 0))}
+	}
+	info, err := parent.launchContext(spec)
+	if err != nil {
+		return nil, err
 	}
 	budget, err := harnessChildBudget(parent, spec.Budget)
 	if err != nil {
@@ -354,12 +437,20 @@ func (self *Harness) launch(ctx context.Context, parentId Id, spec *HarnessLaunc
 		defer parent.stateLock.Unlock()
 		return parent.leafNodeId
 	}()
+	// the child's salt, root run, model, mode and tools as its parent holds them now, its tools named in its parent's
+	// order (harness_cache_affinity.go)
+	parentHead := parent.parentHead()
+	tools := spec.Tools
+	if parentHead.tools != nil {
+		tools = harnessParentOrder(parentHead.tools.names, spec.Tools)
+	}
 	// the child takes its parent's program and no other: a launch names none (§29.5)
-	childSpec := &HarnessAgentSpec{Name: spec.Name, Model: spec.Model, Profile: parent.profile, Tools: spec.Tools,
+	childSpec := &HarnessAgentSpec{laterStep: later, attemptDir: spec.attemptDir, Test: spec.attemptTest, Deadline: spec.Deadline, Hedge: spec.Hedge, Name: spec.Name, Model: spec.Model, Profile: parent.profile, Tools: tools,
 		Parent: &parent.id, Budget: budget, MaxTurnCount: spec.MaxTurnCount, Program: parent.spec.Program}
 	child, err := self.startAgent(ctx, childSpec, &harnessAgentStart{
-		parent: parent, depth: depth, taintReasons: taintReasons, marks: marks,
-		link: &HarnessPiLink{To: "parent", AgentId: parent.id, RunId: parent.run.Id(), Place: HarnessLaunchWhereLocal, NodeId: leaf},
+		reader: reader, step: step, paths: info.Paths, workspace: spec.Workspace, parent: parent, depth: depth, taintReasons: taintReasons, marks: marks,
+		link:       &HarnessPiLink{To: "parent", AgentId: parent.id, RunId: parent.run.Id(), Place: HarnessLaunchWhereLocal, NodeId: leaf},
+		parentHead: parentHead,
 	})
 	if err != nil {
 		if errors.Is(err, ErrHarnessToolBudget) || errors.Is(err, ErrHarnessToolOutsideProfile) {
@@ -383,12 +474,9 @@ func (self *Harness) launch(ctx context.Context, parentId Id, spec *HarnessLaunc
 		return nil, err
 	}
 	parent.emit(NewHarnessAgentSpawnedEvent(child.link()))
-	if spec.Instructions != "" {
-		origin := HarnessRunOrigin(parent.run.Id(), parent.id, parentTainted)
-		if err := child.PromptAs(ctx, origin, spec.Instructions, nil); err != nil {
-			child.Close()
-			return nil, err
-		}
+	if err := parent.startChildPrompt(ctx, spec, child, info, parentTainted); err != nil {
+		child.Close()
+		return nil, err
 	}
 	return child, nil
 }

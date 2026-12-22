@@ -40,6 +40,8 @@ type harnessMemoryEntry struct {
 
 // One agent's workspace in memory.
 type harnessMemoryWorkspace struct {
+	clock        Clock
+	names        workspaceNames
 	capByteCount int64
 
 	stateLock sync.Mutex
@@ -52,10 +54,11 @@ type harnessMemoryWorkspace struct {
 	pathLocks map[string]*sync.Mutex
 }
 
-// A fresh, empty workspace holding at most capByteCount.
-func newHarnessMemoryWorkspace(capByteCount int64) *harnessMemoryWorkspace {
+// A fresh, empty workspace using the Harness clock and memory cap.
+func newHarnessMemoryWorkspace(args *harnessWorkspaceArgs) *harnessMemoryWorkspace {
 	return &harnessMemoryWorkspace{
-		capByteCount: capByteCount,
+		clock:        clockOrReal(args.Clock),
+		capByteCount: args.CapByteCount,
 		entries:      map[string]*harnessMemoryEntry{".": {directory: true}},
 		pathLocks:    map[string]*sync.Mutex{},
 	}
@@ -248,6 +251,7 @@ func (self *harnessMemoryWorkspace) writeWithMutation(held string, data []byte) 
 	}
 	self.entries[held] = file
 	self.heldByteCount += added - freed
+	self.names.put(held, file.data, self.clock.Now())
 	return nil
 }
 
@@ -447,4 +451,18 @@ func (self *harnessMemoryDirectory) ReadDir(count int) ([]fs.DirEntry, error) {
 	entries := self.unread[:taken]
 	self.unread = self.unread[taken:]
 	return entries, nil
+}
+
+// Roll back one candidate creation while the caller still owns its path.
+func (self *harnessMemoryWorkspace) undoCreatedFile(held string) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.removed {
+		return ErrHarnessWorkspaceRemoved
+	}
+	if entry := self.entries[held]; entry != nil && !entry.directory {
+		self.heldByteCount -= harnessMemoryEntryByteCount(held, entry)
+		delete(self.entries, held)
+	}
+	return nil
 }

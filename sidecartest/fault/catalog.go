@@ -29,15 +29,17 @@ import (
 //go:embed catalog.yml
 var catalogYaml []byte
 
-// §22.8's counts: FS-1 to FS-150 and FI-1 to FI-35, numbered without gaps. Each is a fact of the design's table,
+// §22.8's counts: FS-1 to FS-151 and FI-1 to FI-35, numbered without gaps. Each is a fact of the design's table,
 // as a format's version is, which only a change to §22.8 moves, so neither is a setting.
 const (
-	catalogRowCount       = 150
+	catalogRowCount       = 151
 	catalogInvariantCount = 35
 )
 
 // Where a case must pass, beside Mn-out and Mn-in.
 const (
+	// The mail records check in the second pass (§22.8, MAILDNS-1 to MAILDNS-23). §23.6 keeps its original M9 exit.
+	GateSecondPassM9 = "second-pass-m9"
 	// Each milestone's exit review (FS-55).
 	GateEveryOut = "every-out"
 	// Before place_new names a new metadata cluster (§23.6's last row, §19.9).
@@ -96,7 +98,7 @@ type Row struct {
 type Case struct {
 	// Empty for the row's main part.
 	Name string `yaml:"name"`
-	// Mn-out, Mn-in, every-out or next-cluster.
+	// Mn-out, Mn-in, second-pass-m9, every-out or next-cluster.
 	Gates []string `yaml:"gates"`
 	// The case passes at the later of its gates.
 	LaterOf bool `yaml:"later_of"`
@@ -317,6 +319,7 @@ func tierErrors(owner string, tiers []Tier) []error {
 	return findings
 }
 
+// Report invalid fields and gates for one fault case.
 func (self *Case) fieldErrors() []error {
 	findings := []error{}
 	owner := self.String()
@@ -327,7 +330,7 @@ func (self *Case) fieldErrors() []error {
 		findings = append(findings, fmt.Errorf("%s names no gate", owner))
 	}
 	for _, gate := range self.Gates {
-		if !catalogGatePattern.MatchString(gate) && gate != GateEveryOut && gate != GateNextCluster {
+		if !catalogGatePattern.MatchString(gate) && gate != GateSecondPassM9 && gate != GateEveryOut && gate != GateNextCluster {
 			findings = append(findings, fmt.Errorf("%s names gate %q", owner, gate))
 		}
 	}
@@ -402,7 +405,7 @@ func (self *Catalog) GateCases(gate string) []*Case {
 }
 
 // Every gate a case names, in milestone order: M1-out before M2-out, Mn-in before Mn-out, then
-// every-out and next-cluster.
+// second-pass-m9, every-out and next-cluster.
 func (self *Catalog) Gates() []string {
 	seen := map[string]bool{}
 	for _, row := range self.Rows {
@@ -422,6 +425,7 @@ func (self *Catalog) Gates() []string {
 	return gates
 }
 
+// Order the second mail pass separately from the numbered milestone gates.
 func gateOrder(gate string) int {
 	if match := catalogGatePattern.FindStringSubmatch(gate); match != nil {
 		n, _ := strconv.Atoi(match[1])
@@ -429,6 +433,9 @@ func gateOrder(gate string) int {
 			return 2 * n
 		}
 		return 2*n + 1
+	}
+	if gate == GateSecondPassM9 {
+		return 99
 	}
 	if gate == GateEveryOut {
 		return 100

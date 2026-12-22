@@ -60,8 +60,10 @@ const harnessSealDirectoryName = "harness"
 
 // One install's seal.
 type HarnessSeal struct {
-	Version int    `json:"version"`
-	Harness string `json:"harness"`
+	Plugin    bool                    `json:"plugin,omitempty"`
+	Locations HarnessInstallLocations `json:"locations,omitzero"`
+	Version   int                     `json:"version"`
+	Harness   string                  `json:"harness"`
 	// "" for the person's own files.
 	ProjectDirectory string `json:"project_directory,omitempty"`
 	// The home a user install's files were under.
@@ -102,6 +104,7 @@ type HarnessSealFile struct {
 // The seal of an install: the template's inputs and its entries' hashes.
 func newHarnessSeal(args *HarnessInstallArgs, template *harnessTemplate, adapter harnessInstallAdapter) (*HarnessSeal, error) {
 	seal := &HarnessSeal{
+		Locations:        args.Locations,
 		Version:          harnessSealVersion,
 		Harness:          args.Harness,
 		ProjectDirectory: args.ProjectDirectory,
@@ -113,6 +116,7 @@ func newHarnessSeal(args *HarnessInstallArgs, template *harnessTemplate, adapter
 		RecordRequired:   template.recordRequired,
 		SkillEnclave:     template.skillEnclave,
 		SupportSkill:     template.supportSkill,
+		Plugin:           template.plugin,
 		Gateway:          template.gateway.clone(),
 	}
 	if template.telemetry != nil {
@@ -153,7 +157,13 @@ func harnessTemplateHashes(files []*harnessFile, template *harnessTemplate) ([][
 
 // Matches the exact current or historical seal layout and returns only the protected configuration hashes.
 func harnessSealedConfigFiles(seal *HarnessSeal, adapter harnessInstallAdapter) ([]*harnessFile, [][sha256.Size]byte, bool) {
-	template := &harnessTemplate{gateway: seal.Gateway, supportSkill: seal.SupportSkill}
+	if seal.Locations.check(seal.Harness, seal.ProjectDirectory, harnessScopeFor(seal.Harness)) != nil {
+		return nil, nil, false
+	}
+	if seal.Plugin && (seal.Harness != claudeHookHarness || seal.ProjectDirectory != "" || seal.Gateway != nil || seal.SkillEnclave || !filepath.IsAbs(seal.Home)) {
+		return nil, nil, false
+	}
+	template := &harnessTemplate{plugin: seal.Plugin, locations: seal.Locations, gateway: seal.Gateway, supportSkill: seal.SupportSkill}
 	configFiles := harnessInstallFiles(adapter, seal.Home, seal.ProjectDirectory, template)
 	sealedFiles := configFiles
 	if len(seal.Files) != len(configFiles) {
@@ -417,10 +427,12 @@ func harnessDirectoryHolds(directory string, path string) bool {
 // names a port and that pair is gone, does not read, or names another port, which the check reads as changed.
 func (self *HarnessConfigHashes) templateOf(seal *HarnessSeal) (*harnessTemplate, error) {
 	template := newHarnessTemplate(seal.Harness, seal.UrPath, seal.Agent, seal.Instance, seal.OutwardTools, self.args.Ingest)
+	template.locations = seal.Locations
 	template.cloudKeyFile = seal.CloudKeyFile
 	template.recordRequired = seal.RecordRequired
 	template.skillEnclave = seal.SkillEnclave
 	template.supportSkill = seal.SupportSkill
+	template.plugin = seal.Plugin
 	template.gateway = seal.Gateway.clone()
 	if seal.TelemetryPort != 0 {
 		telemetry, err := ReadHarnessTelemetry(self.args.StateDirectory, self.args.Ingest.HarnessConfigByteCount)
@@ -453,8 +465,14 @@ func ReadHarnessSeals(stateDirectory string, byteCount int64) ([]*HarnessSeal, i
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") || entry.Name() == harnessTelemetryFileName {
 			continue
 		}
+		// Never follow a link or block on a pipe while building a removal checklist.
+		info, err := entry.Info()
+		if err != nil || !info.Mode().IsRegular() {
+			unreadable++
+			continue
+		}
 		seal, err := readHarnessSeal(filepath.Join(directory, entry.Name()), byteCount)
-		if err != nil {
+		if err != nil || filepath.Base(seal.path(stateDirectory)) != entry.Name() {
 			unreadable += 1
 			continue
 		}
@@ -492,6 +510,11 @@ func (self *HarnessConfigHashes) checkSeal(seal *HarnessSeal, adapter harnessIns
 	if !ok {
 		return true, nil
 	}
+	if seal.Plugin {
+		if err := checkClaudePluginDirectory(seal.Home); err != nil {
+			return true, err
+		}
+	}
 	expected, err := harnessTemplateHashes(files, template)
 	if err != nil {
 		return true, err
@@ -501,7 +524,15 @@ func (self *HarnessConfigHashes) checkSeal(seal *HarnessSeal, adapter harnessIns
 		if expected[i] != stored[i] {
 			return true, nil
 		}
-		content, _, _, err := harnessReadFile(file.path, self.args.Ingest)
+		if _, ok := file.kind.(*claudePluginFile); ok {
+			if err := harnessCheckSkillPath(file.path); err != nil {
+				return true, err
+			}
+		}
+		content, mode, _, err := harnessReadFile(file.path, self.args.Ingest)
+		if _, ok := file.kind.(*claudePluginFile); ok && mode != file.mode {
+			return true, err
+		}
 		if err != nil {
 			return true, err
 		}

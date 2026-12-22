@@ -78,12 +78,12 @@ func testDirectHoldRequest(settings *ComputeLedgerSettings) *ComputeHoldRequest 
 func TestComputeDirectHoldAsksItsScript(t *testing.T) {
 	settings := DefaultComputeLedgerSettings()
 	request := testDirectHoldRequest(settings)
-	env := newTestDirectEnv(map[string][]string{"compute-hold-direct": {"taken", "0", "1764072000000", "2000000000"}})
+	env := newTestDirectEnv(map[string][]string{"compute-hold-direct": {"taken", "0", "1764072000000", "2000000000", "0"}})
 	result, err := ComputeProjectionHold(env, context.Background(), settings, request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Outcome != ComputeHoldTaken || result.ReserveNanoUsd != 2_000_000_000 || result.Time.UnixMilli() != 1764072000000 {
+	if result.Outcome != ComputeHoldTaken || result.Line != request.Lines[0] || result.ReserveNanoUsd != 2_000_000_000 || result.Time.UnixMilli() != 1764072000000 {
 		t.Errorf("the hold came to %+v", result)
 	}
 	if len(env.redis.calls) != 1 {
@@ -119,6 +119,8 @@ func TestComputeDirectHoldRefusesAnUnknownReply(t *testing.T) {
 	settings := DefaultComputeLedgerSettings()
 	request := testDirectHoldRequest(settings)
 	for _, reply := range [][]string{
+		{"taken", "0", "1764072000000", "2000000000", "2"},
+		{"taken", "0", "1764072000000", "2000000000", "-1"},
 		{"taken", "0", "1764072000000", "49999999"},
 		{"taken", "0", "1764072000000", "3000000001"},
 		{"taken", "0", "1764072000000"},
@@ -185,25 +187,35 @@ func TestComputeDirectScriptsReadOnlyDeclaredKeys(t *testing.T) {
 	}
 }
 
-// The mismatch record is registered (QD-1476): BAL's part of MG-C1 ends with its steps, in their order, then
-// compute_charge's overrun column (QD-1713), then entries 23's and 25's steps (computeTierLedgerMigrations;
-// tier-ledger-schema-1216), so every database built from the registered groups
-// holds compute_direct_mismatch and the index its refusal reads; its table holds the nine columns compute-1's words
-// name, each classified with the ledger's (TestComputeSchemaHoldsNoContentColumn reads them with the rest).
+// BAL's part of MG-C1 ends with the mismatch record (QD-1476), the overrun column (QD-1713),
+// the tier and cache steps, credit expiry (D-TIER-39), the x402 top-up lookup, suspension warnings (D-TIER-25),
+// metered billing and §44's provider questions and reservation details.
+// The content deletion receipt follows those steps.
+// Each database must have the nine mismatch columns and the index its refusal reads.
 func TestComputeDirectMismatchRecordIsBalsLastSteps(t *testing.T) {
 	declared := append(ComputeDirectMismatchMigrations(), computeChargeOverrunMigrations()...)
+	overrunIndex := len(declared) - 1
 	declared = append(declared, computeTierLedgerMigrations()...)
+	declared = append(declared, computeCreditExpiryMigrations()...)
+	declared = append(declared, &operator.Migration{
+		Id:  "compute_op_x402_topup",
+		Sql: "CREATE INDEX compute_op_x402_topup ON compute_op (network_id, start_time) WHERE kind = 8",
+	})
+	declared = append(declared, computeStorageSuspendMigrations()...)
+	declared = append(declared, computePaygoMigrations()...)
+	declared = append(declared, computeOverrunMigrations()...)
+	declared = append(declared, computeStorageDeleteMigrations()...)
 	part := ComputeMigrationPart(ComputeMigrationGroupC1, ComputeMigrationOwnerBal)
-	if len(declared) == 0 || len(part) < len(declared) {
-		t.Fatalf("BAL's part holds %d steps, the record and the overrun column %d", len(part), len(declared))
+	if overrunIndex < 0 || len(part) < len(declared) {
+		t.Fatalf("BAL's part holds %d steps, expected at least %d", len(part), len(declared))
 	}
 	last := part[len(part)-len(declared):]
 	for i, step := range declared {
 		if last[i].Id != step.Id || last[i].Sql != step.Sql {
-			t.Errorf("BAL's part does not end with the record's steps and the overrun column, at step %s", step.Id)
+			t.Errorf("BAL's migration sequence differs at step %s", step.Id)
 		}
 	}
-	if overrun := part[len(part)-1-len(computeTierLedgerMigrations())]; overrun.Id != "compute_charge_overrun" {
+	if overrun := last[overrunIndex]; overrun.Id != "compute_charge_overrun" {
 		t.Errorf("BAL's part holds %s before entry 23's steps, not compute_charge's overrun column", overrun.Id)
 	}
 	match := testCreateTablePattern.FindStringSubmatch(declared[0].Sql)

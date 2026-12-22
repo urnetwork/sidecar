@@ -15,7 +15,7 @@
 //
 // Its expiry or revocation ends that receiver's publish: the next heartbeat answers revoked, a Find refuses and removes
 // the lease at its listener check, the sweep removes it, and a ticket's grant_expire_time_millis is the grant's expiry,
-// at which the listener resets the stream; the listener holds its half (socket_admission.go). No other name takes this
+// at which the listener resets the stream; the listener holds its half (socket_admission.go). A program page has separate consent rules (system_publish_programs.go). No other name takes this
 // path, tls/<port>/mta-sts on another port included, and it takes no tls_endpoints unit (§13.9): units are counted at a
 // publish grant's activation (§20.7), and this publish activates none. The engine counts no unit for any name.
 //
@@ -51,6 +51,9 @@ func socketSystemPublishListen(view SocketGateView, request *SocketGateRequest, 
 // The listen verdict a registration's entry rests on (registration step 5): MayListen on its name, except on the system
 // publish, where the caller's own smtp/25/mx listen stands in. stored is the entry with §9.5's defaults applied.
 func socketEntryListen(view SocketGateView, request *SocketGateRequest, name *socketParsedName, stored *sidecar.SocketRegistration, now time.Time) *SocketGateVerdict {
+	if socketProgramShareReserved(name) {
+		return socketProgramShareListen(view, request, stored.AppMode, now)
+	}
 	if socketSystemPublish(name) {
 		return socketSystemPublishListen(view, request, stored.AppMode, now)
 	}

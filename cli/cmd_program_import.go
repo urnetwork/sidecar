@@ -9,7 +9,8 @@
 //	        dropped, its budget as capped, the schedule arriving off and the history staying in the file. Each agent
 //	        whose model the router refuses takes a model the sheet offers, from --model=<agent>=<model> or asked on the
 //	        terminal; then the question, and program.import, confirmed only by a yes typed there. stdout names the
-//	        program, untrusted
+//	        program, untrusted. A single shared import reference instead shows the recipient's fresh
+//	        pack review on the terminal and takes only an explicit Get through the personal import flow.
 //	trust   program.trust.review, asked as import's review is; every agent's instructions printed on /dev/tty alone,
 //	        each line sanitized; then the question, and program.trust for exactly the version read, confirmed only by a
 //	        yes typed there
@@ -90,6 +91,23 @@ func runUrProgramImport(ctx context.Context, cli *urCli, options docopt.Opts) er
 		cli.printf("Nothing imported.\n")
 		return nil
 	}
+	if sheet.FileKind == sidecar.ProgramKindImport || sheet.ProgramPackReview != nil {
+		if len(models) != 0 {
+			return sidecar.ErrProgramImportModelChoice
+		}
+		pack := sheet.ProgramPackReview
+		if sheet.FileKind != sidecar.ProgramKindImport || sheet.ReviewId != "" || sheet.Trusted || sheet.Entry != "" ||
+			len(sheet.Agents) != 0 || len(sheet.Models) != 0 || sheet.Schedule != nil || sheet.History.InFile ||
+			sheet.TemplateOrigin != "" || pack == nil || pack.Reference == nil || pack.Offer == nil {
+			return sidecar.ErrProgramImportShared
+		}
+		ref := pack.Reference
+		if ref.Name == "" || ref.Name != sheet.Name || ref.Task != "build" || ref.Enclave != "" || ref.Snapshot != "" ||
+			ref.Removed || ref.Fields == nil || ref.Fields.Featured != nil || ref.Fields.UpdateOf != "" {
+			return sidecar.ErrProgramImportShared
+		}
+		return confirmUrImport(ctx, cli, network, pack, false)
+	}
 	tty, err := cli.openTty()
 	if err != nil {
 		return fmt.Errorf("%w: %w", errUrNoTty, err)
@@ -160,6 +178,9 @@ func urProgramImportSheetText(sheet *sidecar.ProgramImportReview) string {
 	var text strings.Builder
 	fmt.Fprintf(&text, "Import of %s (a %s program where it came from)\n", sidecar.HarnessSanitizeLine(sheet.Name),
 		sidecar.HarnessSanitizeLine(string(sheet.FileKind)))
+	if sheet.TemplateOrigin != "" {
+		fmt.Fprintf(&text, "  %s\n", sidecar.HarnessSanitizeLine(sheet.TemplateOrigin))
+	}
 	if sheet.Description != "" {
 		fmt.Fprintf(&text, "  %s\n", sidecar.HarnessSanitizeLine(sheet.Description))
 	}
@@ -169,6 +190,8 @@ func urProgramImportSheetText(sheet *sidecar.ProgramImportReview) string {
 		fmt.Fprintf(&text, "  %s: %s\n", sidecar.HarnessSanitizeLine(agent.Name), sidecar.HarnessSanitizeLine(agent.Role))
 		model := sidecar.HarnessSanitizeLine(agent.Model)
 		switch {
+		case agent.PlanChoice:
+			model += " (choose this personal plan model or another model for this agent)"
 		case agent.ModelRefused:
 			model += " (refused here: pick another)"
 		case agent.Check != "":

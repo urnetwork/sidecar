@@ -467,12 +467,38 @@ func (self *x9ConnectScan) readDeclarations(syntax *ast.File) {
 // Builds a descriptor set of connect's protos at main and at HEAD with protoc. A checkout without main,
 // or a protoc that cannot run, is a problem the proto rule reports.
 func (self *x9ConnectScan) readDescriptors() {
-	if _, err := runX9Git(self.gitDirectory, "rev-parse", "--verify", "--quiet", "refs/heads/main^{commit}"); err != nil {
+	main, err := runX9Git(self.gitDirectory, "rev-parse", "--verify", "--quiet", "refs/heads/main^{commit}")
+	if err != nil {
 		self.problems = append(self.problems, findingf("connect at %s has no main branch, so nothing shows its changes are additive against main", self.gitDirectory))
 		return
 	}
 	self.hasMain = true
-	listed, err := runX9Git(self.gitDirectory, "ls-tree", "--name-only", "main", "--", "protocol/")
+	// A merge of origin/main need not move the local main. Advance only along
+	// main's own history and only as far as the checkout has actually merged.
+	// Pin the commit for the listing and every subsequent read of a proto.
+	base := strings.TrimSpace(string(main))
+	// A release fixture has only local main. Where a remote exists, a divergent
+	// branch cannot displace local main, and a failed ancestry check is a finding.
+	if remote, err := runX9Git(self.gitDirectory, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/main^{commit}"); err == nil {
+		upstream, err := runX9Git(self.gitDirectory, "merge-base", "--all", "HEAD", strings.TrimSpace(string(remote)))
+		if err != nil {
+			self.problems = append(self.problems, findingf("reading connect's merged origin/main: %v", err))
+			return
+		}
+		commits := strings.Fields(string(upstream))
+		if len(commits) != 1 {
+			self.problems = append(self.problems, findingf("connect has %d merge bases with origin/main, want one", len(commits)))
+			return
+		}
+		var exitError *exec.ExitError
+		if _, err := runX9Git(self.gitDirectory, "merge-base", "--is-ancestor", base, commits[0]); err == nil {
+			base = commits[0]
+		} else if !errors.As(err, &exitError) || exitError.ExitCode() != 1 {
+			self.problems = append(self.problems, findingf("checking connect's main ancestry: %v", err))
+			return
+		}
+	}
+	listed, err := runX9Git(self.gitDirectory, "ls-tree", "--name-only", base, "--", "protocol/")
 	if err != nil {
 		self.problems = append(self.problems, findingf("reading connect's protocol at main: %v", err))
 		return
@@ -488,7 +514,7 @@ func (self *x9ConnectScan) readDescriptors() {
 		if !strings.HasSuffix(listedPath, ".proto") {
 			continue
 		}
-		content, err := runX9Git(self.gitDirectory, "show", "main:"+listedPath)
+		content, err := runX9Git(self.gitDirectory, "show", base+":"+listedPath)
 		if err != nil {
 			self.problems = append(self.problems, findingf("reading %s at connect's main: %v", listedPath, err))
 			return
@@ -674,48 +700,62 @@ func (self *repository) x9ShapeFindings(t testing.TB) []string {
 	return findings
 }
 
-// D-REPO-5's wire-compatible: connect's protos at HEAD keep every message, field and enum value main
-// holds, at its number and type. A checkout without main fails here rather than passing.
+// D-REPO-5's wire-compatible: connect's protos at HEAD keep main's field reservations and every
+// message, field and enum value at its number and type. A checkout without main fails here.
 func (self *repository) x9ProtoFindings(t testing.TB) []string {
 	scan := self.connectScan(t)
 	findings := slices.Clone(scan.problems)
 	if scan.mainDescriptors == nil || scan.headDescriptors == nil {
 		return findings
 	}
-	type fieldShape struct {
-		number   int32
-		kind     descriptorpb.FieldDescriptorProto_Type
-		typeName string
-		label    descriptorpb.FieldDescriptorProto_Label
-	}
-	headMessages := map[string]map[string]fieldShape{}
-	headNumbers := map[string]map[int32]string{}
+	headMessages := map[string]*descriptorpb.DescriptorProto{}
 	x9EachMessage(scan.headDescriptors, func(fullName string, message *descriptorpb.DescriptorProto) {
-		headMessages[fullName] = map[string]fieldShape{}
-		headNumbers[fullName] = map[int32]string{}
-		for _, field := range message.GetField() {
-			headMessages[fullName][field.GetName()] = fieldShape{number: field.GetNumber(), kind: field.GetType(), typeName: field.GetTypeName(), label: field.GetLabel()}
-			headNumbers[fullName][field.GetNumber()] = field.GetName()
-		}
+		headMessages[fullName] = message
 	})
 	x9EachMessage(scan.mainDescriptors, func(fullName string, message *descriptorpb.DescriptorProto) {
-		fields, found := headMessages[fullName]
+		head, found := headMessages[fullName]
 		if !found {
 			findings = append(findings, findingf("connect's HEAD removes message %s, which main holds (D-REPO-5)", fullName))
 			return
 		}
+		// A field retired on main must stay retired, by name and by number.
+		for _, name := range message.GetReservedName() {
+			if !slices.Contains(head.GetReservedName(), name) {
+				findings = append(findings, findingf("connect's HEAD drops reserved name %s.%s (D-REPO-5)", fullName, name))
+			}
+		}
+		for _, reserved := range message.GetReservedRange() {
+			// Ranges have exclusive ends. Skip entire intervals so a reservation
+			// through max costs no more than a single number.
+			for number := reserved.GetStart(); number < reserved.GetEnd(); {
+				index := slices.IndexFunc(head.GetReservedRange(), func(r *descriptorpb.DescriptorProto_ReservedRange) bool {
+					return r.GetStart() <= number && number < r.GetEnd()
+				})
+				if index < 0 {
+					findings = append(findings, findingf("connect's HEAD drops reserved field number %d of %s (D-REPO-5)", number, fullName))
+					break
+				}
+				number = head.GetReservedRange()[index].GetEnd()
+			}
+		}
+		fieldNameDescriptors := map[string]*descriptorpb.FieldDescriptorProto{}
+		fieldNumberNames := map[int32]string{}
+		for _, field := range head.GetField() {
+			fieldNameDescriptors[field.GetName()] = field
+			fieldNumberNames[field.GetNumber()] = field.GetName()
+		}
 		for _, field := range message.GetField() {
-			shape, found := fields[field.GetName()]
+			shape, found := fieldNameDescriptors[field.GetName()]
 			switch {
 			case !found:
-				if other, taken := headNumbers[fullName][field.GetNumber()]; taken {
+				if other, taken := fieldNumberNames[field.GetNumber()]; taken {
 					findings = append(findings, findingf("connect's HEAD removes field %s.%s = %d, which main holds, and gives its number to %s (D-REPO-5)", fullName, field.GetName(), field.GetNumber(), other))
 				} else {
 					findings = append(findings, findingf("connect's HEAD removes field %s.%s = %d, which main holds (D-REPO-5)", fullName, field.GetName(), field.GetNumber()))
 				}
-			case shape.number != field.GetNumber():
-				findings = append(findings, findingf("connect's HEAD renumbers field %s.%s from %d to %d (D-REPO-5)", fullName, field.GetName(), field.GetNumber(), shape.number))
-			case shape.kind != field.GetType() || shape.typeName != field.GetTypeName() || shape.label != field.GetLabel():
+			case shape.GetNumber() != field.GetNumber():
+				findings = append(findings, findingf("connect's HEAD renumbers field %s.%s from %d to %d (D-REPO-5)", fullName, field.GetName(), field.GetNumber(), shape.GetNumber()))
+			case shape.GetType() != field.GetType() || shape.GetTypeName() != field.GetTypeName() || shape.GetLabel() != field.GetLabel():
 				findings = append(findings, findingf("connect's HEAD retypes field %s.%s = %d (D-REPO-5)", fullName, field.GetName(), field.GetNumber()))
 			}
 		}

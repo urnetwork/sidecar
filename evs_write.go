@@ -42,7 +42,8 @@
 //
 // A write whose new slots' bodies pass what one push carries, EvsSettings.PushSlotBodiesByteCount, the seal's bound
 // (QD-819), is the one write that is not one push: sealed and found past it before anything is uploaded, it goes as
-// its halves, each its own write, splitting again in turn (evs_write_split.go).
+// its halves, each its own write, splitting again in turn (evs_write_split.go). A journaled write or a writer
+// requiring one push refuses the oversized write instead, including a mailbox's sent copy with its envelope.
 //
 // A write made in a run names the run's tainted bit, and one made for an agent names it (EvsWritePathsArgs.Tainted,
 // AgentId): every push of the write seals both in its provenance, on format 1 too (§11.6's Records, from M3; QD-042,
@@ -101,9 +102,10 @@ type EvsWritePathsArgs struct {
 	beforeUpload func(plan *EvsWritePlan) error
 	// the write queue's (evs_queue.go): called with each attempt built, before its statement's first POST, so the
 	// attempt is kept SENT before anything of it may commit; its error ends the write there, nothing posted. Nil for
-	// none. A write split into halves (evs_write_split.go) sends its halves with none, the queue's writes being one
-	// path each, which never split
+	// none. A journaled write never splits, including one with several paths.
 	sent func(plan *EvsWritePlan, attempt *evsPushAttempt) error
+	// A writer requiring all paths to become visible together refuses an oversized push before any upload.
+	singlePush bool
 	// The guard of an explicitly scoped single file write. Ordinary writes leave it unset.
 	guard *evsFileWriteGuard
 }
@@ -119,6 +121,11 @@ type EvsWritePathsResult struct {
 
 // Writes or removes one file on a file-mode ref: see the file header.
 func (self *EvsRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsWriteResult, error) {
+	if args != nil {
+		if err := self.checkThreadArchive(ctx, args.Path); err != nil {
+			return nil, err
+		}
+	}
 	switch args.Versioning {
 	case EvsVersioningKeepSetting, EvsVersioningOn:
 	case EvsVersioningOff:
@@ -169,6 +176,10 @@ func (self *EvsRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsWriteRe
 	var queue *evsQueue
 	var source evsCacheStoreRef
 	if _, remote := self.client.cacheHolderOf(endpoint); remote {
+		// A delayed write could outlive the import's single approved run.
+		if ctx.Value(evsExecutionCheckKey{}) != nil {
+			return nil, ErrEvsWriteInvalid
+		}
 		queue = self.client.writeQueue()
 		var err error
 		source, err = self.client.queueSource(endpoint)
@@ -289,6 +300,11 @@ func (self *EvsRepo) writeSealPathsAtHead(ctx context.Context, writes []*EvsPath
 // note.
 func (self *EvsRepo) writePaths(ctx context.Context, args *EvsWritePathsArgs, extras *evsPushExtras) (*EvsWritePathsResult, error) {
 	result, plan, err := self.writePathsPlanned(ctx, args, extras)
+	if errors.Is(err, ErrEvsGitRef) && ctx.Value(evsExecutionCheckKey{}) != nil {
+		// A file approval never covers an implicit commit to the default
+		// branch. Only the container git pipe reviews a named branch.
+		return nil, ErrEvsWriteInvalid
+	}
 	if err != nil {
 		return nil, evsWrittenConflict(err, args.Writes, plan)
 	}
@@ -320,6 +336,16 @@ func evsWrittenConflict(err error, writes []*EvsPathWrite, plan *EvsWritePlan) e
 
 // writePaths' attempts, with the plan whose push an error answers, nil when none was made.
 func (self *EvsRepo) writePathsPlanned(ctx context.Context, args *EvsWritePathsArgs, extras *evsPushExtras) (*EvsWritePathsResult, *EvsWritePlan, error) {
+	if args != nil {
+		for _, write := range args.Writes {
+			if write != nil {
+				if err := self.checkThreadArchive(ctx, write.Path); err != nil {
+					return nil, nil, err
+				}
+			}
+		}
+	}
+	ctx = evsStorageWriteContext(ctx)
 	if args.budget == nil {
 		// the write's one blob budget, which every attempt's plan, its reads and its diffs share (owner decision 815)
 		budgeted := *args
@@ -397,6 +423,9 @@ func (self *EvsRepo) writePathsPlanned(ctx context.Context, args *EvsWritePathsA
 			// another writer created a path this write created: the write's content would replace theirs
 			return nil, creationPlan, creationErr
 		case errors.Is(err, errEvsWriteSplits):
+			if args.singlePush {
+				return nil, plan, ErrEvsSlotBodiesTooLarge
+			}
 			if args.sent != nil {
 				return nil, plan, fmt.Errorf("%w: a journaled write cannot split into separate pushes", ErrEvsWriteInvalid)
 			}
@@ -413,11 +442,13 @@ func (self *EvsRepo) writePathsPlanned(ctx context.Context, args *EvsWritePathsA
 		case (evsNeedsRebuild(err) || errors.Is(err, errEvsPlanEpochMoved) || errors.Is(err, errEvsRetokenSealsAgain)) &&
 			rebuilds < self.client.settings.PushRebuildCount:
 			rebuilds += 1
+			vaultSupport{log: self.client.args.SupportLog}.evsRetried()
 			continue
 		case evsIndexRebuilds(err, plan) && rebuilds < self.client.settings.PushRebuildCount:
 			// the index writer's own files moved, or a CUT moved the epoch: the push is planned again from a fresh
 			// read, its index entries rebuilt against the new head and erasure set (§11.14's conflict and epoch rows)
 			rebuilds += 1
+			vaultSupport{log: self.client.args.SupportLog}.evsRetried()
 			continue
 		case evsCreationConflict(err) && creations == nil && plan != nil:
 			// the write's own creations: the paths its writes name that the plan created, never a parent directory
@@ -440,6 +471,7 @@ func (self *EvsRepo) writePathsPlanned(ctx context.Context, args *EvsWritePathsA
 			// planned once more from a fresh read: the removal the first read did not show sets a creation's version,
 			// and a parent another writer created takes this push's delta
 			creationErr, creationPlan = err, plan
+			vaultSupport{log: self.client.args.SupportLog}.evsRetried()
 		default:
 			return nil, plan, err
 		}

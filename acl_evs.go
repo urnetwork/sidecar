@@ -99,13 +99,16 @@ func (self AclEvsRights) Has(rights AclEvsRights) bool {
 	return self&rights == rights
 }
 
-// Which service a token is for. Only the config tells them apart: member devices but read_only ones get
-// gkm rw on its group, while evs rw stays with config writers (§7.9's commit row, §10.6).
+// Which service a token is for. Only the config tells evs and gkm apart: member devices but read_only ones get
+// gkm rw on its group, while evs rw stays with config writers (§7.9's commit row, §10.6). The feedback service's
+// audience takes no repo scope: its scopes are AclFeedbackScopes' (acl_exchange.go; DESIGN-COMPUTE §28.10, §28.11).
 type AclTokenAudience int
 
 const (
 	AclTokenAudienceEvs AclTokenAudience = iota + 1
 	AclTokenAudienceGkm
+	// URnetwork's feedback service, the support conversation's (SUP-M13-08): no repo scope, at no gate of evs or gkm.
+	AclTokenAudienceFeedback
 )
 
 // One EvsAccess answer: the rights, and what gave the strongest of them or why there are none.
@@ -303,18 +306,37 @@ func aclGrantRoleRights(role protocol.RepoGrantRole) AclEvsRights {
 // scopes; any other subject gets none.
 func (self *AclState) EvsAccess(subject AclSubject, repoId Id, audience AclTokenAudience, now time.Time) AclEvsAccess {
 	nowMs := now.UnixMilli()
+	if subject.Kind == AclSubjectSidecar {
+		sidecar := self.sidecarState(subject.Id)
+		if sidecar == nil {
+			return AclEvsAccess{AclDecision: aclDeny(AclReasonUnadmitted)}
+		}
+		// The scoped path skips resolve, so apply the caller's hard deny before either vault grant.
+		if subject.Deny != 0 {
+			return AclEvsAccess{AclDecision: aclDeny(subject.Deny)}
+		}
+		return self.sidecarEvsAccess(sidecar, repoId, audience, nowMs)
+	}
 	resolved := self.resolve(&subject, nowMs)
 	if resolved.deny != 0 {
 		return AclEvsAccess{AclDecision: aclDeny(resolved.deny)}
 	}
-	if resolved.sidecar == nil {
-		return AclEvsAccess{AclDecision: aclDeny(AclReasonNoGrant)}
-	}
-	return self.sidecarEvsAccess(resolved.sidecar, repoId, audience, nowMs)
+	return AclEvsAccess{AclDecision: aclDeny(AclReasonNoGrant)}
 }
 
-// EvsAccess for an indexed sidecar the caller has resolved and found not hard denied.
+// The exchange, readers, writers and wrap deliveries all use this check at their own evaluation time.
 func (self *AclState) sidecarEvsAccess(sidecar *aclSidecarState, repoId Id, audience AclTokenAudience, nowMs int64) AclEvsAccess {
+	if (audience == AclTokenAudienceEvs || audience == AclTokenAudienceGkm) &&
+		sidecar.agentsVaultId == repoId && sidecar.holdsSponsorVault(nowMs) {
+		// Only the verified sponsor vault. Its writer gets the usual deposit (QD-1173) and no admin scope.
+		return AclEvsAccess{
+			AclDecision: AclDecision{Allowed: true, Reason: AclReasonKindDefault},
+			Rights:      AclEvsRead | AclEvsWrite | AclEvsDeposit,
+		}
+	}
+	if reason := sidecar.hardDeny(nowMs); reason != 0 {
+		return AclEvsAccess{AclDecision: aclDeny(reason)}
+	}
 	repo := self.repos[repoId]
 	if repo == nil {
 		return AclEvsAccess{AclDecision: aclDeny(AclReasonNoRepo)}
@@ -730,9 +752,6 @@ func (self *AclState) repoHolders(repoId Id, right AclEvsRights, now time.Time) 
 	holders := []Id{}
 	for i := range self.sidecars {
 		sidecar := &self.sidecars[i]
-		if sidecar.hardDeny(nowMs) != 0 {
-			continue
-		}
 		if self.sidecarEvsAccess(sidecar, repoId, AclTokenAudienceEvs, nowMs).Rights.Has(right) {
 			holders = append(holders, sidecar.id)
 		}

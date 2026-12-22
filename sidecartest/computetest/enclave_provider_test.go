@@ -99,7 +99,10 @@ func newTestEnclaveWorld(t *testing.T, args *FakeEnclaveProviderArgs) *testEncla
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := sidecar.NewComputePolicyBuilder(&sidecar.ComputePolicyBuilderArgs{Clock: clock}).CheckSignable(document); err != nil {
+	// Only the synthetic reader has upgraded to the fake's SNP floors.
+	reader := sidecar.DefaultComputePolicyBuildSettings()
+	reader.SellerPolicySignable = true
+	if _, err := sidecar.NewComputePolicyBuilder(&sidecar.ComputePolicyBuilderArgs{Clock: clock, Settings: reader}).CheckSignable(document); err != nil {
 		t.Fatalf("a policy listing the provider: %v", err)
 	}
 	return world
@@ -232,7 +235,7 @@ func TestFakeEnclaveProviderVmLifecycle(t *testing.T) {
 	ctx := context.Background()
 	provider := world.provider
 	catalog, err := world.adapter.Catalog(ctx)
-	if err != nil || len(catalog.Shapes) != 3 || catalog.Shapes[0].ShapeId != "cpu-2" || catalog.Provider != computeservice.ComputeProviderIdReference || len(catalog.Models) != 0 {
+	if err != nil || len(catalog.Shapes) != 5 || catalog.Shapes[0].ShapeId != "cpu-2" || catalog.Provider != computeservice.ComputeProviderIdReference || len(catalog.Models) != 0 {
 		t.Fatalf("the catalog %+v: %v", catalog, err)
 	}
 	bootstrap := world.bootstrap(1)
@@ -2136,7 +2139,7 @@ func TestFakeEnclaveProviderOfAnotherSlug(t *testing.T) {
 	if world.adapter.Id() != computeservice.ComputeProviderIdHippius || reference.Provider().Id() != computeservice.ComputeProviderIdReference {
 		t.Fatalf("the providers are %s and %s", world.adapter.Id(), reference.Provider().Id())
 	}
-	if catalog, err := world.adapter.Catalog(ctx); err != nil || catalog.Provider != computeservice.ComputeProviderIdHippius || len(catalog.Shapes) != 3 {
+	if catalog, err := world.adapter.Catalog(ctx); err != nil || catalog.Provider != computeservice.ComputeProviderIdHippius || len(catalog.Shapes) != 5 {
 		t.Fatalf("the catalog %+v: %v", catalog, err)
 	}
 	if _, err := world.adapter.InstanceKeys(ctx, "a model"); !errors.Is(err, computeservice.ErrComputeNotOffered) {
@@ -2310,5 +2313,53 @@ func TestFakeEnclaveProviderArgs(t *testing.T) {
 	if len(policy.Providers) != 1 || len(policy.Providers[0].Profiles) != 2 || policy.Providers[0].Profiles[0].GuestVersion != "a" ||
 		policy.Providers[0].Profiles[0].Mrtd == policy.Providers[0].Profiles[1].Mrtd {
 		t.Fatalf("the policy lists %+v", policy.Providers)
+	}
+}
+
+// Both indexer setup choices must quote the room the broker can actually boot.
+func TestFakeEnclaveProviderIndexerShapes(t *testing.T) {
+	for _, setup := range []struct {
+		mailboxCount  int
+		shapeId       string
+		vcpuCount     int64
+		memoryGib     int64
+		hourNanoGamma int64
+	}{
+		{5, "cpu-1", 1, 2, 5_000_000},
+		{6, "cpu-2s", 2, 4, 10_000_000},
+	} {
+		t.Log(setup.shapeId)
+		ctx := context.Background()
+		world := newTestEnclaveWorld(t, nil)
+		world.role = protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER
+		offer := sidecar.EnclaveIndexerShapeFor(nil, setup.mailboxCount)
+		if offer.ShapeId != setup.shapeId {
+			t.Fatalf("offered %s to %d mailboxes", offer.ShapeId, setup.mailboxCount)
+		}
+		catalog, err := world.adapter.Catalog(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		index := slices.IndexFunc(catalog.Shapes, func(shape *computeservice.ComputeProviderShape) bool {
+			return shape.ShapeId == offer.ShapeId
+		})
+		if index < 0 {
+			t.Fatalf("missing shape %s", offer.ShapeId)
+		}
+		shape := catalog.Shapes[index]
+		if shape.VcpuCount != setup.vcpuCount || shape.MemoryByteCount != setup.memoryGib<<30 || shape.DiskByteCount != 10<<30 ||
+			shape.HourNanoGamma != setup.hourNanoGamma || catalog.GammaNanoUsd != 1_000_000_000 {
+			t.Fatalf("unexpected indexer quote %+v at %d nano-USD per gamma", shape, catalog.GammaNanoUsd)
+		}
+		spec := world.spec(1, world.bootstrap(1), nil)
+		spec.ShapeId = offer.ShapeId
+		vm, guest := world.create(spec)
+		if guest.BootErr() != nil || world.state(vm.VmId) != computeservice.ComputeVmRunning {
+			t.Fatalf("failed to boot %s indexer: %v", offer.ShapeId, guest.BootErr())
+		}
+		vms, err := world.provider.ListVms(ctx)
+		if err != nil || len(vms) != 1 || vms[0].VmId != vm.VmId || vms[0].ShapeId != offer.ShapeId {
+			t.Fatalf("indexer placement %+v: %v", vms, err)
+		}
 	}
 }

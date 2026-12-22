@@ -128,3 +128,21 @@ func TestComputeModelGateGlobReadsNoLabel(t *testing.T) {
 		}
 	}
 }
+
+// The two provider decisions apply only to direct calls. A provider's TEE
+// route continues to pass the independently checked floor and allow list.
+func TestComputeModelGateDirectProviderChoices(t *testing.T) {
+	network := DefaultComputeNetworkModels()
+	network.DirectStopped = []string{"engy"}
+	network.DirectPaused = []string{"saygm"}
+	gate := NewComputeModelGate(network, nil, nil)
+	if rule := testComputeModelRule(t, gate.Allows("engy-glm-5.2-high", ComputeLabelNone)); rule != ComputeModelRuleProviderStopped {
+		t.Errorf("stop %s", rule)
+	}
+	if rule := testComputeModelRule(t, gate.Allows("saygm-deepseek-r2-high", ComputeLabelNone)); rule != ComputeModelRuleProviderPaused {
+		t.Errorf("pause %s", rule)
+	}
+	if err := gate.Allows("engy-glm-5.2-tee-high", ComputeLabelAp); err != nil {
+		t.Errorf("TEE %v", err)
+	}
+}

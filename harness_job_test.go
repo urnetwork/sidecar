@@ -1,0 +1,436 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// Create one configurable tool and its job controls under a bounded local Harness.
+
+package sidecar
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+)
+
+// Create one configurable tool and its job controls under a bounded local Harness.
+func testHarnessJobWorld(t *testing.T, tool *harnessTestTool, limit int) (*harnessTestWorld, *harnessAgent) {
+	t.Helper()
+	settings := DefaultHarnessSettings()
+	settings.JobConcurrentCount = limit
+	specs := map[string]*HarnessToolSpec{tool.name: harnessTestSpec(tool, true, HarnessProfileLocal)}
+	for _, name := range []string{HarnessToolJobRead, HarnessToolJobWait, HarnessToolJobStop} {
+		specs[name] = harnessToolSpecs[name]
+	}
+	world := newHarnessTestWorld(t, nil, specs, &HarnessArgs{Settings: settings})
+	world.router.script(harnessTextCall("Got the job."), harnessTextCall("Another job."))
+	return world, world.agent(t, nil).(*harnessAgent)
+}
+
+// A promoted call retains the mutation claim after its turn and wakes the agent exactly once.
+func TestHarnessJobLimitRetainsKeysAndWakes(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	partial := strings.Repeat("α", 4000) + "\nsecond line\n" + strings.Repeat("ω", 4000)
+	started, finish, unlocked := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	tool := &harnessTestTool{name: "long_check", tier: HarnessToolTierWrite}
+	tool.execute = func(ctx context.Context, id string, args []byte, update func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+		update(&HarnessToolUpdate{Text: partial})
+		close(started)
+		select {
+		case <-finish:
+			return &HarnessToolResult{Text: "the answer", Trust: HarnessToolTrusted}, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	world, agent := testHarnessJobWorld(t, tool, 1)
+	log := harnessCollect(t, agent)
+	call := &HarnessPiToolCall{Id: "check", Name: tool.name, Arguments: json.RawMessage(`{}`)}
+	returned := make(chan *harnessCallResult, 1)
+	turn, stopTurn := context.WithCancel(ctx)
+	defer stopTurn()
+	go func() { returned <- agent.runClaimedCall(turn, agent.run, call, func() { close(unlocked) }) }()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	world.clock.Advance(29 * time.Second)
+	select {
+	case <-returned:
+		t.Fatal("call promoted too early")
+	default:
+	}
+	world.clock.Advance(time.Second)
+	var view harnessJobView
+	select {
+	case result := <-returned:
+		if err := json.Unmarshal(result.details, &view); err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	events := log.until(t, HarnessEventJobStart)
+	running := events[len(events)-1]
+	var status string
+	var elapsed int64
+	if !running.Decode("status", &status) || status != "running" || !running.Decode("elapsedMs", &elapsed) || elapsed != 30000 || running.Field("so_far") != nil {
+		t.Fatalf("unexpected promoted job update %v", running)
+	}
+	var output, why string
+	if !running.Decode("output", &output) || output != view.SoFar || !running.Decode("why", &why) || why != "foreground_limit" {
+		t.Fatalf("promotion details %+v", running)
+	}
+	if view.Job == "" || !strings.HasPrefix(view.SoFar, "α") || !strings.HasSuffix(view.SoFar, "ω") || !utf8.ValidString(view.SoFar) || !agent.run.Tainted() {
+		t.Fatalf("job lost its output or trust: %#v", view)
+	}
+	stopTurn()
+	read, err := harnessAgentToolCall(t, world, agent, HarnessToolJobRead, fmt.Sprintf(`{"id":%q,"from":2,"lines":1}`, view.Job))
+	if err != nil || !strings.Contains(read.Text, `"so_far":"second line\n"`) || read.Trust != HarnessToolUntrusted {
+		t.Fatalf("reading partial output: %+v, %v", read, err)
+	}
+	select {
+	case <-unlocked:
+		t.Fatal("keys released before the job ended")
+	default:
+	}
+	close(finish)
+	select {
+	case <-unlocked:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	select {
+	case request := <-world.router.called:
+		events = log.until(t, HarnessEventJobEnd)
+		done := events[len(events)-1]
+		if !done.Decode("status", &status) || status != "done" || done.Field("result") != nil {
+			t.Fatalf("unexpected completed job update %v", done)
+		}
+		var reason string
+		if !done.Decode("output", &output) || output != "the answer" || !done.Decode("stopReason", &reason) || reason != "done" {
+			t.Fatalf("completion details %+v", done)
+		}
+		if !strings.Contains(request.Messages[len(request.Messages)-1].Text(), "the answer") {
+			t.Fatal("missing completion message")
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if err := agent.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Exercise ordered admission, an unauthorized stop and settled results in request order.
+func TestHarnessJobQueueStopAndWait(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	started := make(chan string, 2)
+	finish := make(chan struct{})
+	tool := &harnessTestTool{name: "compare", tier: HarnessToolTierRead}
+	tool.execute = func(ctx context.Context, id string, args []byte, update func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+		if string(args) != `{"path":"x"}` {
+			return nil, errors.New("tool saw the loop's flag")
+		}
+		update(&HarnessToolUpdate{Text: "working"})
+		started <- id
+		select {
+		case <-finish:
+			return &HarnessToolResult{Text: "compared", Trust: HarnessToolTrusted}, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	world, agent := testHarnessJobWorld(t, tool, 1)
+	other := world.agent(t, &HarnessAgentSpec{Name: "other"})
+	launch := func(id string) *harnessJobView {
+		t.Helper()
+		result := agent.runCall(ctx, agent.run, &HarnessPiToolCall{Id: id, Name: tool.name, Arguments: json.RawMessage(`{"path":"x","background":true}`)})
+		var view harnessJobView
+		if err := json.Unmarshal(result.details, &view); err != nil || view.Job == "" {
+			t.Fatalf("background start: %s, %v", result.text, err)
+		}
+		return &view
+	}
+	next := func(want string) {
+		t.Helper()
+		select {
+		case id := <-started:
+			if id != want {
+				t.Fatalf("ran %s first", id)
+			}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	one := launch("one")
+	next("one")
+	two := launch("two")
+	if two.Status != "queued" {
+		t.Fatal("second job did not queue")
+	}
+	id := fmt.Sprintf(`{"id":%q}`, one.Job)
+	if _, err := harnessAgentToolCall(t, world, other, HarnessToolJobStop, id); !errors.Is(err, errHarnessJobUnknown) {
+		t.Fatalf("another agent addressed this job: %v", err)
+	}
+	if _, err := harnessAgentToolCall(t, world, agent, HarnessToolJobStop, id); err != nil {
+		t.Fatal(err)
+	}
+	next("two")
+	wait := func(mode string) harnessJobWaitResult {
+		t.Helper()
+		args := fmt.Sprintf(`{"ids":[%q,%q],"mode":%q,"timeout_ms":0}`, two.Job, one.Job, mode)
+		result, err := harnessAgentToolCall(t, world, agent, HarnessToolJobWait, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var answer harnessJobWaitResult
+		if err := json.Unmarshal(result.Details, &answer); err != nil {
+			t.Fatal(err)
+		}
+		return answer
+	}
+	partial := wait("any")
+	if len(partial.Settled) != 1 || partial.Settled[0].Status != "stopped" || partial.Settled[0].SoFar != "working" ||
+		len(partial.Working) != 1 || partial.Working[0] != two.Job {
+		t.Fatalf("partial settlement %+v", partial)
+	}
+	close(finish)
+	agent.jobs.workers.Wait()
+	all := wait("all")
+	if len(all.Settled) != 2 || all.Settled[0].Result != "compared" || len(all.Working) != 0 {
+		t.Fatalf("ordered settlement %+v", all)
+	}
+}
+
+// A thread can name an unread job without carrying private tool output.
+func TestHarnessJobUnread(t *testing.T) {
+	jobs := &harnessJobs{idJobs: map[string]*harnessJob{
+		"private": {id: "private", call: &HarnessPiToolCall{Id: "a"}, result: &harnessCallResult{text: "private body", keep: false}},
+		"read":    {id: "read", call: &HarnessPiToolCall{Id: "b"}, result: &harnessCallResult{text: "read answer", keep: true}},
+		"pending": {id: "pending", call: &HarnessPiToolCall{Id: "c"}},
+	}}
+	jobs.consume("read")
+	jobs.consume("pending")
+	notices := jobs.unread(100)
+	if len(notices) != 1 || notices[0].id != "private" || strings.Contains(notices[0].text, "private body") {
+		t.Fatalf("unread notices %v", notices)
+	}
+	jobs.idJobs["pending"].result = &harnessCallResult{text: "late answer", keep: true, untrusted: true}
+	notices = jobs.unread(100)
+	if len(notices) != 2 || notices[0].id != "pending" || !notices[0].untrusted || !strings.Contains(notices[0].text, "late answer") {
+		t.Fatalf("late notices %v", notices)
+	}
+}
+
+// Exercise the native Bash capture. The process stays alive through the
+// foreground limit, a live read and one five-second refresh before Stop.
+func TestHarnessJobBashOutput(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	world, agent := testHarnessJobWorld(t, &harnessTestTool{name: "another_tool", tier: HarnessToolTierRead}, 1)
+	bash := newTestHarnessBashWorld(t, nil, nil)
+	log := harnessCollect(t, agent)
+	started := make(chan *EnclaveContainerExec, 1)
+	bash.container.onExec = func(exec *EnclaveContainerExec) error {
+		started <- exec
+		return nil
+	}
+	toolCall := &HarnessPiToolCall{Id: "build", Name: harnessToolBash, Arguments: json.RawMessage(`{"command":"make test","timeout_s":1800}`)}
+	foreground := make(chan *harnessCallResult, 1)
+	go func() {
+		foreground <- agent.runJobCall(ctx, toolCall, false, func(ctx context.Context, job *harnessJob) *harnessCallResult {
+			call := NewHarnessCall(&HarnessCallArgs{Run: bash.run, AgentName: "builder", Profile: HarnessProfileEnclave,
+				ToolCallId: toolCall.Id, ToolName: harnessToolBash})
+			call.job = job
+			ran, err := harnessRunToolCall(ctx, call, bash.spec, bash.tool, toolCall.Arguments, nil)
+			result := &harnessCallResult{toolCall: toolCall, builtIn: true, keep: true}
+			if err != nil {
+				result.isError = true
+				result.text = err.Error()
+				return result
+			}
+			result.text = ran.result.Text
+			result.details = ran.result.Details
+			result.untrusted = true
+			return result
+		})
+	}()
+	var exec *EnclaveContainerExec
+	select {
+	case exec = <-started:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if _, err := exec.Stdout.Write([]byte("launch")); err != nil {
+		t.Fatal(err)
+	}
+	world.clock.Advance(30 * time.Second)
+	var view harnessJobView
+	select {
+	case result := <-foreground:
+		if err := json.Unmarshal(result.details, &view); err != nil || view.SoFar != "launch" || !result.untrusted {
+			t.Fatalf("partial Bash output %+v, %v", result, err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	log.until(t, HarnessEventJobStart)
+	if _, err := exec.Stderr.Write([]byte("warning")); err != nil {
+		t.Fatal(err)
+	}
+	world.clock.Advance(4 * time.Second)
+	args := fmt.Sprintf(`{"id":%q}`, view.Job)
+	read, err := harnessAgentToolCall(t, world, agent, HarnessToolJobRead, args)
+	if err != nil || !strings.Contains(read.Text, `"so_far":"launch\nwarning"`) || read.Trust != HarnessToolUntrusted {
+		t.Fatalf("job_read of live command %+v, %v", read, err)
+	}
+	if _, err := exec.Stdout.Write([]byte(" complete")); err != nil {
+		t.Fatal(err)
+	}
+	world.clock.Advance(time.Second)
+	events := log.until(t, HarnessEventJobUpdate)
+	event := events[len(events)-1]
+	var output, reason string
+	var elapsed int64
+	if !event.Decode("output", &output) || output != "launch complete\nwarning" || !event.Decode("elapsedMs", &elapsed) || elapsed != 35000 {
+		t.Fatalf("Bash progress %+v", event)
+	}
+	if _, err := harnessAgentToolCall(t, world, agent, HarnessToolJobStop, args); err != nil {
+		t.Fatal(err)
+	}
+	events = log.until(t, HarnessEventJobEnd)
+	event = events[len(events)-1]
+	_, processes := bash.container.started()
+	if len(processes) != 1 || processes[0].killCount() != 1 || !event.Decode("output", &output) || output != "launch complete\nwarning" || !event.Decode("stopReason", &reason) || reason != "stopped" {
+		t.Fatalf("Bash stop %+v", event)
+	}
+	agent.jobs.workers.Wait()
+	if err := agent.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The first rendered request advertises the same background parameter
+// that admission recognizes. A job waiter can never itself become a job.
+func TestHarnessJobFirstRequest(t *testing.T) {
+	tool := &harnessTestTool{name: "long_check", tier: HarnessToolTierRead,
+		schema: []byte(`{"type":"object","additionalProperties":false}`)}
+	world, agent := testHarnessJobWorld(t, tool, 1)
+	if err := agent.Prompt(t.Context(), "Show available tools.", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	requests := world.router.made()
+	if len(requests) != 1 {
+		t.Fatalf("requests %d", len(requests))
+	}
+	found, waiter := false, false
+	for _, declared := range requests[0].Tools {
+		switch declared.Name {
+		case tool.name:
+			found = strings.Contains(string(declared.Schema), `"background"`)
+		case HarnessToolJobWait:
+			waiter = !strings.Contains(string(declared.Schema), `"background"`)
+		}
+	}
+	if !found || !waiter || strings.Contains(string(tool.Schema()), "background") {
+		t.Fatalf("advertised background %v, waiter unchanged %v, native schema %s", found, waiter, tool.Schema())
+	}
+}
+
+// A background write sends two different receipts. Only the later native
+// result lets the new turn verify a claim about the file.
+func TestHarnessJobWriteReceipt(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{"write": harnessToolSpecs["write"]}, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	log := harnessCollect(t, agent)
+	world.router.script(harnessTextCall("Wrote answer.json (2 bytes)"))
+	call := &HarnessPiToolCall{Id: "save", Name: "write", Arguments: json.RawMessage(`{"path":"answer.json","content":"{}","background":true}`)}
+	launch := agent.runCall(t.Context(), agent.run, call)
+	var job harnessJobView
+	if launch.isError || json.Unmarshal(launch.details, &job) != nil || job.Job == "" || launch.writtenPath != "" || launch.executed != nil {
+		t.Fatalf("expected a pending job, got %q", launch.text)
+	}
+	events := log.until(t, HarnessEventAgentSettled)
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var status, detail string
+	for _, event := range events {
+		if event.Type == HarnessEventAgentEnd {
+			event.Decode("check", &status)
+			event.Decode("checkDetail", &detail)
+		}
+	}
+	if status != "passed" || !strings.Contains(detail, "confirmed answer.json") || len(world.router.made()) != 1 {
+		t.Fatalf("completed job check %q, %q", status, detail)
+	}
+}
+
+// The only addition to these tools' original declarations is the optional
+// boolean background flag. Keep each native property's bytes unchanged.
+func testHarnessJobDeclaration(t *testing.T, schema []byte) []byte {
+	t.Helper()
+	var shape, properties map[string]json.RawMessage
+	if json.Unmarshal(schema, &shape) != nil || json.Unmarshal(shape["properties"], &properties) != nil ||
+		properties == nil || properties["background"] != nil {
+		t.Fatal("expected native tool properties without a job flag")
+	}
+	properties["background"] = json.RawMessage(`{"type":"boolean"}`)
+	var err error
+	shape["properties"], err = json.Marshal(properties)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := json.Marshal(shape)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return want
+}
+
+// The job samples progress on its Harness clock. Changing the cadence
+// moves the first update without affecting the foreground timeout.
+func TestHarnessJobProgressInterval(t *testing.T) {
+	settings := DefaultHarnessSettings()
+	if settings.JobProgressInterval != 5*time.Second {
+		t.Fatalf("default progress interval %v", settings.JobProgressInterval)
+	}
+	settings.JobProgressInterval = 37 * time.Millisecond
+	world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Settings: settings})
+	agent := world.agent(t, nil).(*harnessAgent)
+	job := &harnessJob{agent: agent, id: "job", slot: true, call: &HarnessPiToolCall{Id: "call", Name: "work"}}
+	agent.jobs.stateLock.Lock()
+	start := job.eventWithLock()
+	agent.jobs.stateLock.Unlock()
+	if start == nil || start.Type != HarnessEventJobStart {
+		t.Fatalf("start event %+v", start)
+	}
+	defer func() {
+		agent.jobs.stateLock.Lock()
+		defer agent.jobs.stateLock.Unlock()
+		if job.stopProgress != nil {
+			job.stopProgress()
+		}
+	}()
+	job.update("working")
+	world.clock.Advance(settings.JobProgressInterval - time.Nanosecond)
+	agent.jobs.stateLock.Lock()
+	before := job.revision
+	agent.jobs.stateLock.Unlock()
+	world.clock.Advance(time.Nanosecond)
+	agent.jobs.stateLock.Lock()
+	after, output := job.revision, job.lastOutput
+	agent.jobs.stateLock.Unlock()
+	if before != 1 || after != 2 || output != "working" {
+		t.Fatalf("job revisions %d and %d with output %q", before, after, output)
+	}
+}

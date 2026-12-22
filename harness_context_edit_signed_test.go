@@ -36,7 +36,11 @@ func TestHarnessContextEditSignedReceiptsDoNotProveEligibility(t *testing.T) {
 func harnessEditSignedRun(t *testing.T, approval bool) (*protocol.ToolCallBody, []byte) {
 	t.Helper()
 	ctx := t.Context()
-	infer, measured, _ := testInferHarnessModeCheck(t)
+	infer, _, _ := testInferHarnessStrengthCheck(t)
+	// Both signed controls require the typed lookup to return its own result.
+	// A parked lookup would return a notice and send the result separately.
+	measured := testHarnessSettingsPolicy(t, `"measured_on":"2026-12-14","typed_tools":true,"park_calls":false`)
+	infer.policy.setPolicy(measured, nil)
 	host := &Sidecar{log: NewNoopLogger()}
 	registration := newSidecarComputeRegistration(computeInferComponentName, func(*Sidecar) (*sidecarInfer, error) {
 		return &sidecarInfer{router: infer.router}, nil
@@ -107,7 +111,7 @@ func harnessEditSignedRun(t *testing.T, approval bool) (*protocol.ToolCallBody, 
 	names := []string{tool.Name(), editor.Name()}
 	harness, err := NewHarness(&HarnessArgs{
 		Settings: settings, Router: &harnessSidecarRouter{sidecar: host}, Journal: journal, Observer: journal.observe,
-		Runs: runs, Clock: clock, Skill: &harnessTestSkill{text: harnessModeTestSkillText}, WorkspaceParent: t.TempDir(),
+		Runs: runs, Clock: clock, Skill: &harnessTestSkill{text: harnessStrengthTestSkillText}, WorkspaceParent: t.TempDir(),
 		Gate: gate, Approvals: decisions, TurnHooks: map[string]HarnessTurnHook{},
 		Tools: map[string]*HarnessToolSpec{
 			tool.Name(): harnessTestSpec(tool, true, HarnessProfileLocal), editor.Name(): harnessTestSpec(editor, true, HarnessProfileLocal),
@@ -119,7 +123,7 @@ func harnessEditSignedRun(t *testing.T, approval bool) (*protocol.ToolCallBody, 
 	defer harness.Close()
 	recorder.bind(harness)
 	budget := &HarnessBudget{Id: NewId()}
-	agent, err := harness.NewAgent(ctx, &HarnessAgentSpec{Model: harnessModeTestLeanModel, Budget: budget, Tools: slices.Clone(names)})
+	agent, err := harness.NewAgent(ctx, &HarnessAgentSpec{Model: harnessStrengthTestWeakModel, Budget: budget, Tools: slices.Clone(names)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,6 +162,9 @@ func harnessEditSignedRun(t *testing.T, approval bool) (*protocol.ToolCallBody, 
 	}
 	pending, resolved := 0, 0
 	for _, event := range seen {
+		if event.Type == HarnessEventCallParked {
+			t.Fatal("the lookup parked despite the model's signed setting")
+		}
 		if event.Type != HarnessEventApprovalPending && event.Type != HarnessEventApprovalResolved {
 			continue
 		}
@@ -184,11 +191,11 @@ func harnessEditSignedRun(t *testing.T, approval bool) (*protocol.ToolCallBody, 
 	runId, agentId := agent.Run().Id(), agent.Id()
 	for i, call := range calls {
 		r := call.Request
-		system, declared := harnessModeTestRequest(t, r)
-		if call.Policy != measured || call.Name != harnessModeTestLeanModel || call.Entry.HarnessMode != HarnessModeLean ||
+		system, declared := harnessStrengthTestRequest(t, r)
+		if call.Policy != measured || call.Name != harnessStrengthTestWeakModel || call.Entry.HarnessStrength != HarnessStrengthWeak ||
 			r.RunId == nil || *r.RunId != runId || r.AgentId == nil || *r.AgentId != agentId ||
 			r.Budget == nil || r.Budget.Id != budget.Id || r.Budget.Kind != InferBudgetHarness ||
-			system != agent.(*harnessAgent).saltLine+"\n"+harnessLeanPrompt+"\n\n"+harnessModeTestSkillText ||
+			system != agent.(*harnessAgent).saltLine+"\n"+harnessWeakPrompt+"\n\n"+harnessStrengthTestSkillText ||
 			!slices.Equal(declared, names) || !reflect.DeepEqual(r.Tools, calls[0].Request.Tools) {
 			t.Fatalf("wrong signed selection or declarations on request %d", i+1)
 		}
@@ -199,20 +206,21 @@ func harnessEditSignedRun(t *testing.T, approval bool) (*protocol.ToolCallBody, 
 			}
 		}
 	}
-	rows := testHarnessGuidedRows(t, records, world, world.auth.logId)
+	rows := testHarnessStrongRows(t, records, world, world.auth.logId)
 	return harnessEditSignedLinks(t, rows, calls, runId, agentId, names, args)
 }
 
 // The helper above verifies every pending signature and opens the original
 // commitments. Also require both chains, exact request hashes, the named result
 // and each recorder link to agree before comparing any tool bodies.
-func harnessEditSignedLinks(t *testing.T, rows []testHarnessGuidedRow, calls []*InferCall, runId, agentId Id, names []string, args string) (*protocol.ToolCallBody, []byte) {
+func harnessEditSignedLinks(t *testing.T, rows []testHarnessStrongRow, calls []*InferCall, runId, agentId Id, names []string, args string) (*protocol.ToolCallBody, []byte) {
 	t.Helper()
 	var system, previous *protocol.SessionEntryBody
 	var assistants, results []*protocol.SessionEntryBody
-	var models, tools, resultRows, assistantRows []testHarnessGuidedRow
+	var models, tools, resultRows, assistantRows []testHarnessStrongRow
 	var messages []*HarnessPiMessage
 	var user *protocol.SessionEntryBody
+	var revision uint64
 	for _, row := range rows {
 		h := row.header
 		if !bytes.Equal(h.GetRunId(), runId.Bytes()) || !bytes.Equal(h.GetAgentId(), agentId.Bytes()) {
@@ -220,15 +228,25 @@ func harnessEditSignedLinks(t *testing.T, rows []testHarnessGuidedRow, calls []*
 		}
 		switch b := row.body.(type) {
 		case *protocol.SessionEntryBody:
-			if !bytes.Equal(b.GetParentNodeId(), previous.GetNodeId()) ||
-				SessionNodeCheck(b, &SessionNodeCheckArgs{ParentChainSha256: previous.GetChainSha256()}) != nil {
-				t.Fatal("the signed session chain changed")
+			if err := SessionNodeCheck(b, &SessionNodeCheckArgs{ParentChainSha256: previous.GetChainSha256()}); err != nil || !bytes.Equal(b.GetParentNodeId(), previous.GetNodeId()) {
+				t.Fatalf("the signed session chain changed at %d: %v", h.GetSeq(), err)
 			}
-			previous = b
 			var pi HarnessPiEntry
 			if json.Unmarshal(b.GetItem(), &pi) != nil || pi.Type() == harnessPiContextEdit {
 				t.Fatal("unexpected stored edit")
 			}
+			// A clock change is signed against the current leaf but is a
+			// side branch. It cannot parent a model input or response.
+			var kind string
+			if pi.Type() == HarnessPiEntryCustom && json.Unmarshal(pi.Field("customType"), &kind) == nil && kind == harnessDeadlineEntry {
+				var reading HarnessDeadline
+				if json.Unmarshal(pi.Field("data"), &reading) != nil || reading.Run != runId || reading.Revision != revision+1 {
+					t.Fatal("the signed deadline branch changed")
+				}
+				revision = reading.Revision
+				continue
+			}
+			previous = b
 			msg := pi.Message()
 			if msg == nil {
 				continue
@@ -252,6 +270,9 @@ func harnessEditSignedLinks(t *testing.T, rows []testHarnessGuidedRow, calls []*
 			tools = append(tools, row)
 		}
 	}
+	if revision == 0 {
+		t.Fatal("missing signed deadline branch")
+	}
 	if len(assistants) != 3 || len(models) != 3 || len(tools) != 2 || len(results) != 2 || user == nil || system == nil {
 		t.Fatal("missing or duplicate signed model and tool receipts")
 	}
@@ -263,11 +284,11 @@ func harnessEditSignedLinks(t *testing.T, rows []testHarnessGuidedRow, calls []*
 		scope := body.GetContext()
 		request := calls[i].Request
 		hash, err := SessionRequestSha256Of(request)
-		if err != nil || !scope.GetExact() || scope.GetRenderer() != SessionRendererHarness2 ||
+		if err != nil || !scope.GetExact() || scope.GetRenderer() != SessionRendererHarness3 ||
 			!bytes.Equal(scope.GetRequestSha256(), hash[:]) || !bytes.Equal(scope.GetSystemNodeId(), system.GetNodeId()) ||
 			!bytes.Equal(scope.GetInputNodeId(), inputs[i].GetNodeId()) || !bytes.Equal(assistants[i].GetParentNodeId(), inputs[i].GetNodeId()) ||
 			len(scope.GetOutputNodeIds()) != 1 || !bytes.Equal(scope.GetOutputNodeIds()[0], assistants[i].GetNodeId()) ||
-			body.GetModel() != harnessModeTestLeanModel || body.GetRoute() != RecordModelCallRouteDirect ||
+			body.GetModel() != harnessStrengthTestWeakModel || body.GetRoute() != RecordModelCallRouteDirect ||
 			model.header.GetSeq() <= assistantRows[i].header.GetSeq() {
 			t.Fatalf("model receipt %d did not bind the admitted request and signed assistant", i+1)
 		}

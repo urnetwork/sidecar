@@ -4,13 +4,16 @@
 // sidecartest/mailworld/paired.go): a world that pairs islands without a running Sidecar mounts the receiver's route
 // on an island store it holds, judged by the Sidecar's own judge over that island's pairings, and reads each reply as
 // the paired device's caller reads one (mail_remote_dial.go). The route, the judge and the reply's framing are the
-// shipping code; only where the pairings come from is the world's.
+// shipping code; only where the pairings come from is the world's. For FS-148's send case (STORAGE-814 T77,
+// sidecartest/mailworld/paired_send.go) a paired desktop that proves composes its SmtpSender over the mailbox a
+// proved send's filing is (mail_remote_prover.go), as the Sidecar's composition does (mail_remote_prover_sidecar.go).
 //
 // Only the sidecar_testhooks build has it, which no release leg is (§22.4).
 
 package sidecar
 
 import (
+	"context"
 	"net/http"
 )
 
@@ -33,4 +36,48 @@ func MailRemoteTestReply(response *http.Response, settings *MailRemoteSettings, 
 		closeIdle = func() {}
 	}
 	return mailRemoteReplyOf(response, settings, closeIdle)
+}
+
+// Installs the receiver's paired wake on a world without a running Sidecar. Its own island supplies
+// the admissions and the storage push. The returned callback is the mail component's ingest callback.
+func MailRemoteTestWake(ctx context.Context, client *MailClient, peers func() []PairedPeer, push *StorageWakePush) (func(*MailMessage), error) {
+	binding, _, err := client.bound()
+	if err != nil {
+		return nil, err
+	}
+	var wake *MailRemoteWake
+	wake, err = NewMailRemoteWake(ctx, &MailRemoteWakeArgs{
+		Peers: func() []Id {
+			var ids []Id
+			for _, peer := range peers() {
+				ids = append(ids, peer.SidecarId)
+			}
+			return ids
+		},
+		Send: func(ctx context.Context, ids []Id, topic string, version uint64) error {
+			return wake.hintPaired(ctx, push, ids, topic, version)
+		},
+		Clock:        client.clock,
+		Settings:     client.settings.RemoteWake,
+		OwnSidecarId: client.sidecarId,
+	})
+	if err != nil {
+		return nil, err
+	}
+	client.stateLock.Lock()
+	if client.closed || client.pairedWake != nil {
+		client.stateLock.Unlock()
+		wake.Close()
+		return nil, ErrMailRemoteWakeInvalid
+	}
+	client.pairedWake = wake
+	client.stateLock.Unlock()
+	return client.ingestArgs(&mailComponentRun{ctx: ctx}, binding).Message, nil
+}
+
+// The mailbox a paired desktop's SmtpSender and prover host reach for its proved sends, over filing (the receiver's
+// outcomes, file_outcomes and file_dsn): or/ and DSNs through the filing, no outbox, and the device's own prover
+// record kept in it, as the Sidecar's composition builds it.
+func MailRemoteTestSmtpMailbox(filing MailRemoteFiling) SmtpMailbox {
+	return newMailRemoteSmtpMailbox(filing)
 }

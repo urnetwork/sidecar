@@ -244,6 +244,13 @@ func SpendableSet(decisions []*StoredApprovalDecision, input *SpendInput, state 
 
 // SpendableSet under a skew the caller fixes.
 func spendableSet(decisions []*StoredApprovalDecision, input *SpendInput, state SpendState, skew time.Duration) (*SpendBudget, error) {
+	return spendableLocalSet(decisions, input, state, skew, nil, nil)
+}
+
+// Only the local gate can supply a runner's proof. Keep the public and
+// server inputs unchanged. The basis is one person's decision, never
+// one vote in a multi-person approval.
+func spendableLocalSet(decisions []*StoredApprovalDecision, input *SpendInput, state SpendState, skew time.Duration, request *StoredApprovalRequest, standing *programStandingDecision) (*SpendBudget, error) {
 	if len(decisions) == 0 {
 		return nil, spendRefuse(SpendRefusalSet, errors.New("no decision"))
 	}
@@ -251,6 +258,9 @@ func spendableSet(decisions []*StoredApprovalDecision, input *SpendInput, state 
 		if refusal := spendCheckInputs(decision, input, state); refusal != nil {
 			return nil, refusal
 		}
+	}
+	if standing != nil && (len(decisions) != 1 || !standing.binds(request, decisions[0]) || input.Spender != standing.runner || input.Action.PayloadSha256() != standing.action) {
+		return nil, spendRefuse(SpendRefusalSigner, nil)
 	}
 	if state.Forked() {
 		return nil, spendRefuse(SpendRefusalForked, nil)
@@ -274,7 +284,7 @@ func spendableSet(decisions []*StoredApprovalDecision, input *SpendInput, state 
 		if slices.Contains(budget.ApproverMemberIds, approver) {
 			return nil, spendRefuse(SpendRefusalSet, fmt.Errorf("two decisions of approver %s", approver))
 		}
-		if refusal := spendDecision(decision, input, state, skew); refusal != nil {
+		if refusal := spendDecisionAt(decision, input, state, skew, standing); refusal != nil {
 			return nil, refusal
 		}
 		budget.ApproverMemberIds = append(budget.ApproverMemberIds, approver)
@@ -290,7 +300,7 @@ func spendableSet(decisions []*StoredApprovalDecision, input *SpendInput, state 
 		return nil, refusal
 	}
 	for _, decision := range decisions {
-		if refusal := spendUnderRuleAt(decision, rule, input.Action, state); refusal != nil {
+		if refusal := spendUnderRuleWithBasis(decision, rule, input.Action, state, standing); refusal != nil {
 			return nil, refusal
 		}
 	}
@@ -335,17 +345,35 @@ func spendCheckInputs(decision *StoredApprovalDecision, input *SpendInput, state
 
 // spendable's steps before "under P": signer, signature, verdict, requester, payload, template, expiry and pin.
 func spendDecision(decision *StoredApprovalDecision, input *SpendInput, state SpendState, skew time.Duration) *SpendRefusal {
+	return spendDecisionAt(decision, input, state, skew, nil)
+}
+
+// A verified standing decision has a private local signer check. All
+// decisions still need a live key, signature, payload, pin and expiry.
+func spendDecisionAt(decision *StoredApprovalDecision, input *SpendInput, state SpendState, skew time.Duration, standing *programStandingDecision) *SpendRefusal {
 	body := decision.Decision
 	approver := recordIdOf(body.GetApproverMemberId())
 	channel := protocol.ApprovalChannel(body.GetChannel())
 
 	// the signer's identity key, then the signatures over the bytes as received
-	signerId, refusal := spendDecisionSigner(decision, state)
+	signerId, refusal := spendDecisionSignerAt(decision, state, standing)
 	if refusal != nil {
 		return refusal
 	}
 	if protocol.ApprovalVerdict(body.GetDecision()) != protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE {
 		return spendRefuse(SpendRefusalVerdict, nil)
+	}
+
+	// A standing decision or a signature made on a harness's behalf
+	// can never release an action that did not pass review.
+	if SidecarActionKind(input.Action.Action.GetKind()) == SidecarActionDeliveryReview {
+		if !deliveryReviewPerson(decision) {
+			return spendRefuse(SpendRefusalSigner, errors.New("delivery review needs a person's decision"))
+		}
+		review, err := parseDeliveryReviewAction(input.Action.Action.GetDeviceAction())
+		if err != nil || review.ExpiresMillis < body.GetNotAfterMillis() || input.Now.UnixMilli() >= review.ExpiresMillis && !input.Reserved {
+			return spendRefuse(SpendRefusalExpired, err)
+		}
 	}
 
 	// the signer fits the channel
@@ -424,8 +452,17 @@ func spendUnderRule(decision *StoredApprovalDecision, rule SpendRule) *SpendRefu
 // decision judged alone, as the log judges each a GrantActivate embeds, spends for the clause where the rule does not
 // name its approver; only a set's count asks whether it is one of the k.
 func spendUnderRuleAt(decision *StoredApprovalDecision, rule SpendRule, action *StoredCanonicalAction, state SpendState) *SpendRefusal {
+	return spendUnderRuleWithBasis(decision, rule, action, state, nil)
+}
+
+// Channel 5 itself is never evidence. The current rule must accept the
+// channel on which the member approved the schedule.
+func spendUnderRuleWithBasis(decision *StoredApprovalDecision, rule SpendRule, action *StoredCanonicalAction, state SpendState, standing *programStandingDecision) *SpendRefusal {
 	body := decision.Decision
 	approver := recordIdOf(body.GetApproverMemberId())
+	if action != nil && action.Action.GetVersion() == canonicalActionVersionHarnessGrant && !harnessGrantDecision(body) {
+		return spendRefuse(SpendRefusalEvidence, nil)
+	}
 	if !rule.Names(approver) && !rule.ClauseAdmin(approver) {
 		return spendRefuse(SpendRefusalApprover, nil)
 	}
@@ -435,6 +472,12 @@ func spendUnderRuleAt(decision *StoredApprovalDecision, rule SpendRule, action *
 			return spendRefuse(SpendRefusalEvidence, errors.New("the governing evidence list does not admit auto"))
 		}
 		return nil
+	}
+	if channel == ApprovalChannelStanding {
+		if standing == nil || rule.ApproverCount() != 1 || !rule.Names(standing.member) {
+			return spendRefuse(SpendRefusalEvidence, nil)
+		}
+		channel = standing.channel
 	}
 	if !slices.Contains(rule.Evidence(), channel) {
 		return spendRefuse(SpendRefusalEvidence, nil)
@@ -498,11 +541,21 @@ func spendVerifyDecision(decision *StoredApprovalDecision, state SpendState) *Sp
 // decision 821's answer 2). A Signed that carries a key_id is a presence key's own signature, which decides nothing
 // alone. Whether the signer fits the channel is the caller's. The *SpendRefusal of the step that failed, or nil.
 func spendDecisionSigner(decision *StoredApprovalDecision, state SpendState) (Id, *SpendRefusal) {
+	return spendDecisionSignerAt(decision, state, nil)
+}
+
+// The schedule's runner can sign a single request it made. A generic
+// intake, a server gate and other devices have no local standing proof.
+func spendDecisionSignerAt(decision *StoredApprovalDecision, state SpendState, standing *programStandingDecision) (Id, *SpendRefusal) {
 	signed := decision.Signed
 	channel := protocol.ApprovalChannel(decision.Decision.GetChannel())
 	switch channel {
 	case protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS,
 		protocol.ApprovalChannel_APPROVAL_CHANNEL_AUTO, protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE:
+	case ApprovalChannelStanding:
+		if standing == nil || !bytes.Equal(signed.GetSignerId(), standing.runner[:]) {
+			return Id{}, spendRefuse(SpendRefusalSigner, nil)
+		}
 	default:
 		return Id{}, spendRefuse(SpendRefusalSigner, fmt.Errorf("channel %d", decision.Decision.GetChannel()))
 	}
@@ -546,6 +599,9 @@ type SpendGateFields struct {
 	// compares alike whether written as 0 or as AclVisitorPays' off.
 	OpenRoutes  bool
 	VisitorPays uint32
+	// A version-7 re-file's predecessor grant id (QD-1867), which the gate already holds; nil for any other publish,
+	// which matches only an action naming none, so no gate passes a re-file it did not see as one.
+	PredecessorGrantId []byte
 	// A DNS write's name, type, value (its rdata) and ttl (§12.8).
 	DnsName  string
 	DnsType  string
@@ -591,6 +647,8 @@ func CheckSpendGateFields(action *StoredCanonicalAction, fields *SpendGateFields
 			return differ("open_routes")
 		case aclPublishVisitorPays(protocol.AclVisitorPays(canonical.GetVisitorPays())) != aclPublishVisitorPays(protocol.AclVisitorPays(fields.VisitorPays)):
 			return differ("visitor_pays")
+		case !bytes.Equal(canonical.GetPredecessorGrantId(), fields.PredecessorGrantId):
+			return differ("predecessor_grant_id")
 		}
 	case SidecarActionDnsSet, SidecarActionDnsDelete:
 		switch {
@@ -611,13 +669,18 @@ func CheckSpendGateFields(action *StoredCanonicalAction, fields *SpendGateFields
 	return nil
 }
 
-// A server gate's whole check at server time (§16.6's gate step 1, after its stored-result lookup): a channel-4
-// decision refused first, since no gate spends one (DESIGN-COMPUTE §27.9, IC-22); the gate clause; then SpendableSet
+// A server gate's whole check at server time (§16.6's gate step 1, after its stored-result lookup): channel 4 and 5
+// decisions refused first, since no gate spends one (DESIGN-COMPUTE §27.9, §29.10, IC-22), the gate clause; then SpendableSet
 // with no skew, since the gate's own clock is the one decisions are judged by and a first presentation past not_after
 // is refused there (§16.6's expiry row; §8.6's "gates use server time").
 func SpendableAtGate(decisions []*StoredApprovalDecision, input *SpendInput, fields *SpendGateFields, state SpendState) (*SpendBudget, error) {
 	if input == nil {
 		return nil, spendRefuse(SpendRefusalState, errors.New("no action"))
+	}
+	for _, decision := range decisions {
+		if decision != nil && protocol.ApprovalChannel(decision.Decision.GetChannel()) == ApprovalChannelStanding {
+			return nil, spendRefuse(SpendRefusalSigner, errors.New("a schedule decision is local to its runner"))
+		}
 	}
 	if refusal := spendAutoAtGate(decisions); refusal != nil {
 		return nil, refusal

@@ -394,6 +394,7 @@ type enclaveGuestKeys struct {
 	provisioningSeed []byte
 	sshHostSeed      []byte
 	identitySeed     []byte
+	identityPublic   []byte
 	clientKeySeed    []byte
 	readerKeySeed    []byte
 	public           *protocol.EnclavePublicKeys
@@ -434,7 +435,8 @@ func newEnclaveGuestKeys() (*enclaveGuestKeys, error) {
 		keys.erase()
 		return nil, err
 	}
-	identityKeySha256 := bridge.SigningKeyHash(identityKey.PublicKey())
+	keys.identityPublic = identityKey.PublicKey()
+	identityKeySha256 := bridge.SigningKeyHash(keys.identityPublic)
 	provisioningPublic, err := xWingPublic(keys.provisioningSeed)
 	if err != nil {
 		keys.erase()
@@ -475,6 +477,8 @@ func (self *enclaveGuestKeys) erase() {
 
 // What the boot hands its caller's join, all of it in memory.
 type EnclaveGuestJoined struct {
+	// Only a deliberately selected room quoter admits a key-only health response.
+	room bool
 	// B's bytes as read, and B parsed.
 	BootstrapBytes []byte
 	Bootstrap      *protocol.EnclaveBootstrap
@@ -668,7 +672,12 @@ func (self *EnclaveGuest) Boot(ctx context.Context) error {
 	if self.args.Join == nil {
 		return fmt.Errorf("%w: nothing joins the network after enrollment (ENC-M14-15's enclave mode)", ErrEnclaveBootFailed)
 	}
+	_, room := self.args.Quoter.(EnclaveGuestUnattested)
+	if _, ok := self.args.Quoter.(*EnclaveGuestUnattested); ok {
+		room = true
+	}
 	joined := &EnclaveGuestJoined{
+		room:            room && bootstrap.GetCloud() == "",
 		BootstrapBytes:  bytes.Clone(bootstrapBytes),
 		Bootstrap:       proto.Clone(bootstrap).(*protocol.EnclaveBootstrap),
 		SidecarId:       sidecarId,
@@ -778,6 +787,16 @@ func (self *EnclaveGuest) answerUntilBundle(ctx context.Context, broker EnclaveG
 				self.log.Warningf("[enclave]a nonce went unanswered: %v", err)
 				continue
 			}
+			// Send the full public identity only on this brokered provisioning
+			// path. H and the quote still use the fixed hash in Keys (QD-2075).
+			self.stateLock.Lock()
+			if self.keys != nil {
+				answer.IdentityPublicKey = bytes.Clone(self.keys.identityPublic)
+			}
+			self.stateLock.Unlock()
+			if !enclaveProvisionIdentity(answer) {
+				return nil, ErrEnclaveBootFailed
+			}
 			// the broker relays the answer's bytes and decodes none of them
 			answerBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(answer)
 			if err != nil {
@@ -792,6 +811,23 @@ func (self *EnclaveGuest) answerUntilBundle(ctx context.Context, broker EnclaveG
 // over nonce, SHA-256(B) and H, with the five public keys; each nonce answered once (ErrEnclaveGuestNonce), and none
 // before the keys exist.
 func (self *EnclaveGuest) Evidence(ctx context.Context, nonce []byte) (*protocol.EnclaveEvidenceAnswer, error) {
+	return self.evidence(ctx, nonce, nil)
+}
+
+// Only the initial Google Cloud boot supplies a binding step. Later challenges use fresh nonces with the same keys
+// and must leave the binding PCR unchanged.
+func (self *EnclaveGuest) evidence(ctx context.Context, nonce []byte, bindSnp func(keys *protocol.EnclavePublicKeys) error) (*protocol.EnclaveEvidenceAnswer, error) {
+	return self.challenge(ctx, nonce, nil, bindSnp)
+}
+
+// Only the authenticated SSH transport supplies the exchange hash. Consume the
+// nonce under the same lock as provisioning, then release it before quoting.
+func (self *EnclaveGuest) quoteEvidence(ctx context.Context, nonce, exchange []byte) (*protocol.EnclaveEvidenceAnswer, error) {
+	return self.challenge(ctx, nonce, exchange, nil)
+}
+
+// A single nonce registry covers ordinary challenges, boot and SSH.
+func (self *EnclaveGuest) challenge(ctx context.Context, nonce, exchange []byte, bindSnp func(keys *protocol.EnclavePublicKeys) error) (*protocol.EnclaveEvidenceAnswer, error) {
 	var bootstrapSha256 [sha256.Size]byte
 	var public *protocol.EnclavePublicKeys
 	var keysSha256 [sha256.Size]byte
@@ -812,21 +848,33 @@ func (self *EnclaveGuest) Evidence(ctx context.Context, nonce []byte) (*protocol
 		}
 		self.nonces[string(nonce)] = true
 		bootstrapSha256 = self.bootstrapSha256
-		public = proto.Clone(self.keys.public).(*protocol.EnclavePublicKeys)
-		keysSha256 = self.keys.keysSha256
+		if exchange == nil {
+			public = proto.Clone(self.keys.public).(*protocol.EnclavePublicKeys)
+			keysSha256 = self.keys.keysSha256
+		} else if len(exchange) == 0 || self.bootstrap.GetRole() != protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS {
+			return ErrEnclaveGuestNonce
+		}
 		return nil
 	}()
 	if err != nil {
 		return nil, err
 	}
 	// setup over SSH's s is held with that form (QD-1634): none rides the report data
-	reportData, err := AttestReportDataEnclave(nonce, bootstrapSha256[:], keysSha256[:], nil)
+	var reportData [attestReportDataByteCount]byte
+	if exchange == nil {
+		reportData, err = AttestReportDataEnclave(nonce, bootstrapSha256[:], keysSha256[:], nil)
+	} else {
+		reportData, err = AttestReportDataEnclaveSession(nonce, exchange)
+	}
 	if err != nil {
 		return nil, err
 	}
 	quote, err := self.args.Quoter.Quote(ctx, reportData)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrEnclaveGuestQuote, err)
+	}
+	if quote == nil || len(quote.Evidence) == 0 {
+		return nil, ErrEnclaveGuestQuote
 	}
 	if self.settings.Formats.EvidenceMaxByteCount < len(quote.Evidence) {
 		return nil, fmt.Errorf("%w: evidence of %d bytes", ErrEnclaveGuestQuote, len(quote.Evidence))
@@ -839,6 +887,11 @@ func (self *EnclaveGuest) Evidence(ctx context.Context, nonce []byte) (*protocol
 			return nil, fmt.Errorf("%w: a certificate table of %d bytes", ErrEnclaveGuestQuote, len(quote.CertificateTable))
 		}
 		answer.CertificateTable = bytes.Clone(quote.CertificateTable)
+	}
+	if quote.Provider == enclaveGuestProviderSnp && bindSnp != nil {
+		if err := bindSnp(answer.GetKeys()); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrEnclaveGuestQuote, err)
+		}
 	}
 	return answer, nil
 }

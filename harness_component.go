@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 // The name the Harness's compute component and its Sidecar component take.
@@ -39,6 +40,8 @@ type HarnessSources struct {
 	Untaken HarnessUntaken
 	// PROG's record of a new session's prompt program (program_session.go).
 	Programs HarnessPrograms
+	// Attached session or managed Harness resolver for confirmed Finish calls.
+	ThreadRunner ThreadFinishRunner
 }
 
 // An owner's installer: sets its own sources, reading the Sidecar at use, never while it installs.
@@ -91,6 +94,7 @@ func installHarnessSources(sidecar *Sidecar, registrations []*harnessSourcesRegi
 			{name: "Foreground", was: sources.Foreground, isNow: attempt.Foreground},
 			{name: "Untaken", was: sources.Untaken, isNow: attempt.Untaken},
 			{name: "Programs", was: sources.Programs, isNow: attempt.Programs},
+			{name: "ThreadRunner", was: sources.ThreadRunner, isNow: attempt.ThreadRunner},
 		} {
 			if field.was != nil && field.was != field.isNow {
 				replaced = append(replaced, field.name)
@@ -306,11 +310,18 @@ type sidecarHarness struct {
 	component *HarnessComponent
 	addOnce   sync.Once
 	addErr    error
+	stopOnce  sync.Once
+	stopped   chan struct{}
 	// The program finish notices that watch this Harness (program_progress_notifications.go), and the end of that
 	// watch.
-	finishes        *ProgramFinishNotifier
-	unwatchFinishes func()
+	finishes               *ProgramFinishNotifier
+	unwatchFinishes        func()
+	unregisterContinuation func()
+	removeDeliveryLookup   func()
 }
+
+// Set only by the native kind 24 continuation host.
+var registerHarnessContinuationLookup func(*Sidecar) func()
 
 // The Harness over sidecar's settings, log, router, run store, gate and approvals, and the registered sources.
 func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
@@ -331,6 +342,7 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 		observer = observed.observe
 	}
 	harness, err := NewHarness(&HarnessArgs{
+		Container:    settings.container,
 		Settings:     settings,
 		Log:          sidecar.log,
 		Clock:        sidecar.settings.ClockOrReal(),
@@ -356,33 +368,96 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 		Untaken:       sources.Untaken,
 		SkillSettings: sidecar.settings.Skill,
 		Programs:      sources.Programs,
+		Threads:       newHarnessSidecarThreads(sidecar, settings.Threads),
+		ThreadRunner:  sources.ThreadRunner,
 
 		QuestionSafetyInputs: sidecar.SafetyInputs,
+		// the person's list, where it applies, for the live check before every model call (scrub_sidecar.go)
+		Redactions: sidecar.activeRedactions,
 	})
 	if err != nil {
 		return nil, err
 	}
+	harness.hosts = sidecar.nativeHarnessHosts(harness)
+	harness.sessionClaims = &harnessSessionClaims{open: sidecar.sessionClaimVault, clock: harness.clock, settings: settings, owner: sidecar.ctx}
 	if hasObserver {
 		observed.bind(harness)
 	}
+	// Resume the desktop's registered folders even if the person never opens the review.
+	if settings.container == nil {
+		if _, err := harness.ThreadMonitor(); err != nil {
+			sidecar.log.Warningf("[harness]the local folder scanner is unavailable")
+		}
+	}
 	component := &sidecarHarness{sidecar: sidecar, harness: harness, component: &HarnessComponent{harness: harness},
 		unwatchFinishes: func() {}}
+	component.removeDeliveryLookup = sidecar.registerEffectLookup(SidecarActionDeliveryReview, harnessReviewLookup, true)
 	if finishes, err := newSidecarProgramFinishNotifier(sidecar); err != nil {
 		sidecar.log.Warningf("[harness]program finish notices are off: %v", err)
 	} else {
 		component.finishes, component.unwatchFinishes = finishes, finishes.Watch(harness)
 	}
+	if registerHarnessContinuationLookup != nil {
+		component.unregisterContinuation = registerHarnessContinuationLookup(sidecar)
+	}
 	return component, nil
 }
 
-// Closes the Harness: every agent's run ends. The finish notices stop watching first, so a run its close cuts off is
-// not announced as stopped.
-func (self *sidecarHarness) close() {
+// Look up only the constructed component. Calling Harness would register
+// a listener and start a reopen on a Sidecar that had never used it.
+func (self *Sidecar) drainHarnessClaims(ctx context.Context) {
+	component, err := sidecarComputeComponent[sidecarHarness](self, harnessComponentName)
+	if err != nil {
+		return
+	}
+	claims := component.harness.sessionClaims
+	drained := claims.seal()
+	if drained == nil {
+		return
+	}
+	// One budget for all agents. Close can interrupt this wait at any
+	// time, including from a callback the agents are waiting for.
+	wait, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := claims.clock.AfterFunc(claims.settings.SessionClaimTimeout, cancel)
+	defer stop()
+	component.stopHarness()
+	select {
+	case <-drained:
+	case <-wait.Done():
+	case <-self.ctx.Done():
+	}
+}
+
+// An orderly shutdown and the run loop join the same teardown. Start the
+// work outside the caller's goroutine so its deadline can still cancel it.
+func (self *sidecarHarness) stopHarness() <-chan struct{} {
+	self.stopOnce.Do(func() {
+		self.stopped = make(chan struct{})
+		go self.closeHarness()
+	})
+	return self.stopped
+}
+
+// Stop watching before cutting off any run so it gets no finish notice.
+func (self *sidecarHarness) closeHarness() {
+	defer close(self.stopped)
+	if self.unregisterContinuation != nil {
+		self.unregisterContinuation()
+	}
 	self.unwatchFinishes()
 	if self.finishes != nil {
 		self.finishes.close()
 	}
 	self.harness.Close()
+}
+
+// The run loop retires the lookup in the usual component order.
+func (self *sidecarHarness) close() {
+	<-self.stopHarness()
+	if self.removeDeliveryLookup != nil {
+		self.removeDeliveryLookup()
+	}
 }
 
 // This Sidecar's Harness, its component added to the Sidecar at first use so an open run keeps the daemon up; an
@@ -392,13 +467,17 @@ func (self *Sidecar) Harness() (*Harness, error) {
 	if err != nil {
 		return nil, err
 	}
+	if self.isClosed() || component.harness.sessionClaims.stopping() {
+		return nil, ErrHarnessClosed
+	}
 	component.addOnce.Do(func() {
 		_, component.addErr = self.AddComponent(component.component)
 		if component.addErr == nil {
+			self.watchFileSaves()
 			// the runs a daemon held open when it stopped are taken up again (harness_reopen.go)
 			go func() {
 				if _, err := component.harness.Reopen(self.ctx); err != nil {
-					self.log.Warningf("[harness]runs were not reopened: %v", err)
+					self.log.Warningf("[harness]runs were not reopened")
 				}
 			}()
 		}
@@ -435,4 +514,103 @@ func (self *HarnessComponent) Close() {
 // Whether the Harness holds an open run.
 func (self *HarnessComponent) Active() bool {
 	return self.harness.Active()
+}
+
+// The person's thread store as the Harness reaches it on a Sidecar (DESIGN-COMPUTE §36.5): one store over the record,
+// made at first use, so its own versions and listeners stay one; until the record opens, each call fails closed.
+type harnessSidecarThreads struct {
+	sidecar  *Sidecar
+	settings *ThreadSettings
+
+	stateLock sync.Mutex
+	store     *ThreadStore
+	listeners []func(*ThreadVersion)
+}
+
+// The Sidecar's threads under settings, nil taking the defaults.
+func newHarnessSidecarThreads(sidecar *Sidecar, settings *ThreadSettings) *harnessSidecarThreads {
+	return &harnessSidecarThreads{sidecar: sidecar, settings: threadSettingsOr(settings)}
+}
+
+// The store, made once the record opens.
+func (self *harnessSidecarThreads) opened() (*ThreadStore, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.store != nil {
+		return self.store, nil
+	}
+	record, err := self.sidecar.Record()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrThreadVaultUnavailable, err)
+	}
+	store, err := NewThreadStore(record, self.settings, self.sidecar.settings.ClockOrReal())
+	if err != nil {
+		return nil, err
+	}
+	for _, listener := range self.listeners {
+		store.AddListener(listener)
+	}
+	self.store = store
+	return store, nil
+}
+
+// Files in the store, opening it first.
+func (self *harnessSidecarThreads) File(ctx context.Context, args *ThreadFileArgs) (*ThreadFiling, error) {
+	store, err := self.opened()
+	if err != nil {
+		return nil, err
+	}
+	return store.File(ctx, args)
+}
+
+// Lists the store's newest versions, opening it first.
+func (self *harnessSidecarThreads) List(ctx context.Context) ([]*ThreadVersion, error) {
+	store, err := self.opened()
+	if err != nil {
+		return nil, err
+	}
+	// The monitor may have run while the member vault was unavailable.
+	// Retry here, keeping the ordinary review usable on a failed refresh.
+	_ = self.reconcileRedactions(ctx)
+	return store.List(ctx)
+}
+
+// Changes a thread in the store, opening it first.
+func (self *harnessSidecarThreads) Change(ctx context.Context, id Id, source RecordSource, change func(thread *Thread) error) (*ThreadVersion, error) {
+	store, err := self.opened()
+	if err != nil {
+		return nil, err
+	}
+	return store.Change(ctx, id, source, change)
+}
+
+// Closes a thread in the store, opening it first.
+func (self *harnessSidecarThreads) Close(ctx context.Context, id Id, state ThreadState, close *ThreadClose, source RecordSource) (*ThreadVersion, error) {
+	store, err := self.opened()
+	if err != nil {
+		return nil, err
+	}
+	return store.Close(ctx, id, state, close, source)
+}
+
+// Adds listener to the store, now or once it is made. The Harness listens for its life, so no removal reaches a
+// store made later.
+func (self *harnessSidecarThreads) AddListener(listener func(*ThreadVersion)) func() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.store != nil {
+		return self.store.AddListener(listener)
+	}
+	self.listeners = append(self.listeners, listener)
+	return func() {}
+}
+
+// The thread settings the store opens with.
+func (self *harnessSidecarThreads) Settings() *ThreadSettings {
+	return self.settings
+}
+
+// The sidecar's clock now.
+func (self *harnessSidecarThreads) Now() time.Time {
+	return self.sidecar.settings.ClockOrReal().Now()
 }

@@ -94,6 +94,9 @@ type SidecarIngestSettings struct {
 	RunHourInterval time.Duration
 	// The local encrypted spool, which keeps capturing while the daemon is locked: 1 GiB.
 	SpoolByteCount int64
+	// The redaction list's and the redactor's settings (DESIGN-COMPUTE §37.5 to §37.8; scrub_settings.go): nil takes
+	// DefaultScrubSettings.
+	Scrub *ScrubSettings
 	// One spool segment, past which the next record starts another: 16 MiB, a reading, so a drain
 	// removes what it has taken in steps and never holds a gigabyte in one file.
 	SpoolSegmentByteCount int64
@@ -375,6 +378,7 @@ func defaultSidecarIngestSettings() *SidecarIngestSettings {
 		RunHourByteCount:       256 * 1024 * 1024,
 		RunHourInterval:        1 * time.Hour,
 		SpoolByteCount:         1024 * 1024 * 1024,
+		Scrub:                  DefaultScrubSettings(),
 		SpoolSegmentByteCount:  16 * 1024 * 1024,
 		SpoolCursorRecordCount: 64,
 		TranscriptTailInterval: 30 * time.Second,

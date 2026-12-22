@@ -122,6 +122,12 @@ func enclaveSeccompInstall(profile *EnclaveSeccompProfile) error {
 // link, a .. and a link to one all stay inside, and a /proc magic link is refused, so a link an agent planted
 // resolves inside the container whatever it names. flags are open(2)'s; O_CLOEXEC is added.
 func EnclaveContainerOpenInRoot(root *os.File, name string, flags int, mode uint32) (*os.File, error) {
+	return enclaveContainerOpenAt(root, name, flags, mode, 0)
+}
+
+// File tools can additionally refuse mount boundaries and aliases while
+// keeping the container's root and magic-link policy on every open.
+func enclaveContainerOpenAt(root *os.File, name string, flags int, mode uint32, extra uint64) (*os.File, error) {
 	raw, err := root.SyscallConn()
 	if err != nil {
 		return nil, err
@@ -132,7 +138,7 @@ func EnclaveContainerOpenInRoot(root *os.File, name string, flags int, mode uint
 		fd, openErr = unix.Openat2(int(rootFd), name, &unix.OpenHow{
 			Flags:   uint64(flags) | unix.O_CLOEXEC,
 			Mode:    uint64(mode),
-			Resolve: unix.RESOLVE_IN_ROOT | unix.RESOLVE_NO_MAGICLINKS,
+			Resolve: unix.RESOLVE_IN_ROOT | unix.RESOLVE_NO_MAGICLINKS | extra,
 		})
 	}); err != nil {
 		return nil, err
@@ -357,6 +363,12 @@ func (self *enclaveContainerLinuxSystem) run(ctx context.Context, command *Encla
 	cmd.Stdout = command.Stdout
 	cmd.Stderr = command.Stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
+	if command.terminal {
+		if _, ok := command.Stdin.(*os.File); !ok || !command.CgroupLeaf || command.CgroupPath == "" {
+			return nil, ErrEnclaveContainerRefused
+		}
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0, Pdeathsig: syscall.SIGKILL}
+	}
 	process := &enclaveContainerLinuxProcess{cmd: cmd, cgroupPath: command.CgroupPath}
 	if command.CgroupLeaf && command.CgroupPath != "" {
 		leaf := func() string {

@@ -3,11 +3,16 @@
 //	StorageLimits   api's last answer to GET /sidecar/limits, cached with no I/O: storage-host's StorageLimitsSource,
 //	                which a held store's quota reads. The storage component asks again each
 //	                Storage.Device.LimitsRefreshInterval while a generation runs (runStorageLimits)
-//	StorageMode     hosted on Pro and Team; on Community (tier free) network while the network has a store indexer
-//	                and island while it has none. With no answer yet, as at an offline start, the mode storage.state
-//	                kept from the last one; with none kept, hosted, since no store of this device's is known
+//	StorageMode     hosted on a compute plan and Team; on Community and Pro network while the network has a store
+//	                indexer and island while it has none (storageLimitsStoreLocal). With no answer yet, as at an
+//	                offline start, the mode storage.state kept from the last one; with none kept, hosted, since no
+//	                store of this device's is known
 //
-// Every Community rule is conditioned on the tier (the handoff's rule): Pro and Team read hosted whatever else holds.
+// Every Community rule is conditioned on where the store is (the handoff's rule): a network whose store is hosted reads
+// hosted whatever else holds. Since entry 23 (DESIGN-SECOND-PASS.md §48.11's "Who stores where", D-TIER-11; DESIGN §20.7
+// as its Appendix D item 50 amends it) Pro keeps its store local under owner decision 816's rules, as Community does,
+// and only a compute plan and a Team keep the hosted store: storageLimitsStoreTier reads a local Pro network as
+// Community for every such rule.
 // The store indexer, a standing IndexerSet's store designation in the verified config (ConfigState.StoreIndexer), makes
 // the mode network only once this device's join to it verifies, which storage-network-store answers from M5 through
 // setStorageHolderSource; until a source is set, a Community network reads island.
@@ -30,8 +35,49 @@ type storageLimitsCache struct {
 	holderSource func() (*Id, string, bool)
 }
 
-// What a tier reads as.
-const storageTierCommunity = "free"
+// What a tier reads as (§20.5).
+const (
+	storageTierCommunity = "free"
+	storageTierPro       = "pro"
+	storageTierTeam      = "team"
+)
+
+// The limit key of the hosted store's storage, whose answer on Pro says where the store is (storageLimitsStoreLocal).
+const storageLimitsHostedKey = "storage"
+
+// Whether limits put the network's current store on its own devices, local islands or a store indexer's network
+// store, and whether they say (see the file header): Community's store is local and a Team's hosted. api names a compute
+// plan's network pro as it names Pro's, and tells them apart by `storage`: 0, no hosted quota, where the store is local,
+// and none or a limit where the hosted store is the network's. A pro answer that leaves `storage` out, an api before
+// entry 23's, reads hosted as Pro did.
+func storageLimitsStoreLocal(limits *QuotaLimits) (local bool, known bool) {
+	if limits == nil {
+		return false, false
+	}
+	switch limits.Tier {
+	case storageTierCommunity:
+		return true, true
+	case storageTierTeam:
+		return false, true
+	case storageTierPro:
+		storage, ok := limits.Limits[storageLimitsHostedKey]
+		return ok && storage == 0, true
+	default:
+		return false, false
+	}
+}
+
+// The tier as the store's rules read it: Community's for any network whose store is local (storageLimitsStoreLocal),
+// so each rule owner decision 816 gave Community binds a local Pro network too; else the tier api named. "" for nil.
+func storageLimitsStoreTier(limits *QuotaLimits) string {
+	if limits == nil {
+		return ""
+	}
+	if local, known := storageLimitsStoreLocal(limits); known && local {
+		return storageTierCommunity
+	}
+	return limits.Tier
+}
 
 // api's last answer, with no I/O, and false while it has answered nothing (StorageLimitsSource). The caller does not
 // change it.
@@ -152,6 +198,12 @@ func (self *Sidecar) PairedBridgeStorageMode() StorageMode {
 
 // Reads current tier evidence and the last saved mode before the first limits answer.
 func (self *Sidecar) knownStorageModeAndHolder() (StorageMode, *Id, string) {
+	return self.storageModeForNetwork(nil)
+}
+
+// With a required network, use only an answer obtained for this enrollment. The mode saved
+// for offline display cannot authorize a new pairing or a paired device's admission.
+func (self *Sidecar) storageModeForNetwork(required *Id) (StorageMode, *Id, string) {
 	networkId := self.enrolledNetworkId()
 	self.storage.stateLock.Lock()
 	limits := self.storage.limits.limits
@@ -160,6 +212,9 @@ func (self *Sidecar) knownStorageModeAndHolder() (StorageMode, *Id, string) {
 	self.storage.stateLock.Unlock()
 	if limitsNetwork != nil && (networkId == nil || *limitsNetwork != *networkId) {
 		limits = nil
+	}
+	if required != nil && (*required == (Id{}) || limits == nil || limitsNetwork == nil || *limitsNetwork != *required) {
+		return "", nil, ""
 	}
 	if limits == nil {
 		record, err := self.storageStateRecord()
@@ -176,12 +231,11 @@ func (self *Sidecar) knownStorageModeAndHolder() (StorageMode, *Id, string) {
 			return "", nil, ""
 		}
 	}
-	switch limits.Tier {
-	case "pro", "team":
-		return StorageModeHosted, nil, ""
-	case storageTierCommunity:
-	default:
+	switch local, known := storageLimitsStoreLocal(limits); {
+	case !known:
 		return "", nil, ""
+	case !local:
+		return StorageModeHosted, nil, ""
 	}
 	if holderSource != nil {
 		if holderId, holderName, ok := holderSource(); ok && holderId != nil {

@@ -16,6 +16,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"time"
 
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
@@ -50,6 +51,8 @@ func (self *programReadCrossed) Unwrap() error {
 
 // A definition as written in the member's vault.
 type ProgramVersion struct {
+	// Private sealed state is never part of the exported definition or approval.
+	health          *templateHealthRecord
 	Program         *Program
 	EntryId         Id
 	Replaces        *Id
@@ -82,11 +85,15 @@ func (self ProgramDefinitionCursor) Compare(other ProgramDefinitionCursor) (int,
 
 // One version to append. The first prompt supplies a missing name only when its program starts.
 type ProgramPutArgs struct {
-	Program     *Program
-	Replaces    *Id
-	Source      RecordSource
-	Confirmed   bool
-	FirstPrompt string
+	// Set for redacted prompt captures so a retry never crosses vaults.
+	expectedScope *programVaultScope
+	Program       *Program
+	Replaces      *Id
+	Source        RecordSource
+	Confirmed     bool
+	FirstPrompt   string
+	// Exact agent-to-model choices confirmed for this write, independent of archive input.
+	PlanModels map[string]string
 	// Refuses the write while this writer's journal holds a version of the program not yet published, so an edit on
 	// the published newest, such as a star, cannot drop it.
 	NoPending bool
@@ -94,6 +101,9 @@ type ProgramPutArgs struct {
 
 // The member's program view over their verified vault record.
 type ProgramStore struct {
+	// Only a schedule reader may resolve the daemon's verified agents'
+	// incarnation. Personal views and every program edit omit this id.
+	scheduleReader    Id
 	record            *SidecarRecord
 	settings          ProgramSettings
 	definitionStoreId Id
@@ -122,6 +132,22 @@ func (self *Sidecar) ProgramStore() (*ProgramStore, error) {
 // Appends a version to the direct journal. A first version requires a complete vault view. A confirmed edit uses a
 // proved predecessor from the journal or verified history. The reader sees a version once its stream is pushed.
 func (self *ProgramStore) Put(ctx context.Context, args *ProgramPutArgs) (*RecordEntryRef, error) {
+	// Only the personal import gate can attest to an approved kind 19 and
+	// successful setup. Generic graph editors cannot supply a snapshot.
+	if args != nil && args.Program != nil && args.Program.Kind == ProgramKindImport {
+		return nil, ErrProgramConfirmationRequired
+	}
+	return self.putProgramVersion(ctx, args)
+}
+
+// Shared storage checks for graph changes and verified import results.
+func (self *ProgramStore) putProgramVersion(ctx context.Context, args *ProgramPutArgs) (*RecordEntryRef, error) {
+	return self.put(ctx, args, nil)
+}
+
+// An optional review checks the current member and newest signed predecessor under
+// the program writer lock, immediately before the append at the captured journal head.
+func (self *ProgramStore) put(ctx context.Context, args *ProgramPutArgs, review func(Id) error) (*RecordEntryRef, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -135,7 +161,7 @@ func (self *ProgramStore) Put(ctx context.Context, args *ProgramPutArgs) (*Recor
 			return nil, ErrProgramConfirmationRequired
 		}
 	case RecordSourceObserved:
-		if program.Kind != ProgramKindPrompt || args.Replaces != nil || program.Favorite || program.DeclaredWork != nil {
+		if program.Kind != ProgramKindPrompt || args.Replaces != nil || program.Favorite || program.DeclaredWork != nil || program.Deadline != 0 || program.ItemDeadline != 0 || program.hasReviewerChoice() {
 			return nil, ErrProgramConfirmationRequired
 		}
 		if program.Name == "" {
@@ -147,14 +173,19 @@ func (self *ProgramStore) Put(ctx context.Context, args *ProgramPutArgs) (*Recor
 	if err := program.validateDefinition(&self.settings); err != nil {
 		return nil, err
 	}
-	body, err := programBodyOf(&program, args.Replaces, &self.settings)
-	if err != nil {
-		return nil, err
-	}
+	var previous *Program
+	var priorHealth *ProgramVersion
 	self.record.programWriteLock.Lock()
 	defer self.record.programWriteLock.Unlock()
 	writer := self.record.writer
-	vaultId, ok := recordProgramVault(writer.auth(), writer.sidecarId)
+	auth := writer.auth()
+	vaultId, ok := recordProgramVault(auth, writer.sidecarId)
+	if expected := args.expectedScope; expected != nil {
+		member, current := auth.Member(writer.sidecarId)
+		if !current || !ok || expected.memberId != member || expected.vaultId != vaultId {
+			return nil, ErrProgramInvalid
+		}
+	}
 	if !ok {
 		return nil, ErrProgramVaultUnavailable
 	}
@@ -173,6 +204,9 @@ func (self *ProgramStore) Put(ctx context.Context, args *ProgramPutArgs) (*Recor
 	if err != nil {
 		return nil, err
 	}
+	if history.unavailable[program.Id] {
+		return nil, ErrProgramStandingHistoryUnproved
+	}
 	var content []*RecordContentRef
 	if args.Replaces == nil {
 		for _, entry := range history.entries {
@@ -186,15 +220,49 @@ func (self *ProgramStore) Put(ctx context.Context, args *ProgramPutArgs) (*Recor
 		if history.journalPinned {
 			return nil, fmt.Errorf("%w: the program history has a gap before the writer's pin", ErrProgramVaultUnavailable)
 		}
+		if program.Kind == ProgramKindImport && args.expectedScope != nil {
+			current := history.latestProgramVersions(programVersionLineage(history), nil)
+			if err := checkNewImportName(programVersionsInOrder(current), program.Name); err != nil {
+				return nil, err
+			}
+		}
 	} else {
-		predecessor := programVersionLineage(history)[*args.Replaces]
+		lineage := programVersionLineage(history)
+		predecessor := lineage[*args.Replaces]
 		if predecessor == nil || predecessor.version.Program.Id != program.Id {
 			return nil, errors.Join(fmt.Errorf("%w: no such predecessor in this program", ErrProgramVersionConflict), syncErr)
 		}
 		if predecessor.version.Program.Kind != program.Kind {
 			return nil, fmt.Errorf("%w: a version changes the program's kind", ErrProgramVersionConflict)
 		}
+		if program.Kind == ProgramKindTemplate && history.hasHealth(program.Id) {
+			if syncErr != nil || !complete || !history.currentHealthVersion(predecessor) {
+				return nil, ErrProgramVersionConflict
+			}
+			priorHealth = predecessor.version
+		}
+		if program.Kind == ProgramKindImport {
+			current := history.latestProgramVersions(lineage, &program.Id)[program.Id]
+			if syncErr != nil || !complete || history.journalPinned || current == nil || current.EntryId != *args.Replaces ||
+				!validImportTransition(current.Program.Import, program.Import) {
+				return nil, errors.Join(ErrProgramVersionConflict, syncErr)
+			}
+		}
 		content = []*RecordContentRef{&predecessor.ref}
+		previous = predecessor.version.Program
+	}
+	if err := programPlanSelections(&program, previous, args.Source, args.PlanModels); err != nil {
+		return nil, err
+	}
+	body, err := programBodyOf(&program, args.Replaces, &self.settings)
+	if err != nil {
+		return nil, err
+	}
+	if priorHealth != nil {
+		body.TemplateHealthJson, err = priorHealth.carryHealth(&program, self.settings.TemplateMaxByteCount)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if !history.journalProved {
 		return nil, errors.Join(fmt.Errorf("%w: the writer's journal does not extend the verified vault history",
@@ -204,6 +272,11 @@ func (self *ProgramStore) Put(ctx context.Context, args *ProgramPutArgs) (*Recor
 		return link.isProgram && (link.program == nil || link.program.version == nil || link.program.version.Program.Id == program.Id)
 	}) {
 		return nil, fmt.Errorf("%w: a version of the program is not yet published", ErrProgramVersionConflict)
+	}
+	if review != nil {
+		if err := review(vaultId); err != nil {
+			return nil, err
+		}
 	}
 	refs, err := writer.appendAtHead(&RecordDraft{
 		Kind: RecordKindProgram, Source: args.Source, NoSession: true, Body: body, LogId: &vaultId, Content: content,
@@ -420,6 +493,11 @@ func (self *ProgramStore) readableVaultScope() (programVaultScope, error) {
 	writer := self.record.writer
 	auth := writer.auth()
 	memberId, member := auth.Member(writer.sidecarId)
+	if !member && self.scheduleReader != (Id{}) && self.scheduleReader == writer.sidecarId {
+		if owner, vault, ok := recordProgramRunnerVault(auth, self.scheduleReader); ok {
+			return programVaultScope{memberId: owner, vaultId: vault}, nil
+		}
+	}
 	if member {
 		vaultId, ok := auth.Vault(memberId)
 		if ok && !recordIsTeamLog(auth, vaultId) && auth.Consented(vaultId, writer.sidecarId) && auth.Reads(vaultId, writer.sidecarId) {
@@ -455,14 +533,23 @@ func (self *ProgramStore) versions(ctx context.Context, id *Id, view *programDef
 	if err != nil {
 		return programVaultScope{}, nil, err
 	}
-	if view != nil && view.log == nil {
+	if id != nil && history.unavailable[*id] {
+		return programVaultScope{}, nil, ErrProgramStandingHistoryUnproved
+	}
+	if view != nil && (view.log == nil || len(history.unavailable) != 0) {
 		return programVaultScope{}, nil, ErrProgramVaultUnavailable
 	}
+	return scope, history.latestProgramVersions(programVersionLineage(history), id), nil
+}
+
+// Readers and the import writer precondition select the same winning
+// signed entry under the per-writer sequence and push-time rules.
+func (history programHistory) latestProgramVersions(lineage map[Id]*programHistoryEntry, id *Id) map[Id]*ProgramVersion {
 	byWriter := map[Id]map[Id]*ProgramVersion{}
-	for _, entry := range programVersionLineage(history) {
+	for _, entry := range lineage {
 		version := entry.version
 		programId := version.Program.Id
-		if id != nil && programId != *id {
+		if history.unavailable[programId] || id != nil && programId != *id {
 			continue
 		}
 		if byWriter[programId] == nil {
@@ -485,7 +572,7 @@ func (self *ProgramStore) versions(ctx context.Context, id *Id, view *programDef
 			}
 		}
 	}
-	return scope, newest, nil
+	return newest
 }
 
 // A verified definition, or the signed header that remains after its body has been erased or expired.
@@ -503,7 +590,8 @@ type programHistoryEntry struct {
 
 // The entries and gaps used to select a program's first definition and its proved versions.
 type programHistory struct {
-	entries map[Id]*programHistoryEntry
+	unavailable map[Id]bool
+	entries     map[Id]*programHistoryEntry
 	// A gap in verified history or an existing erasure can leave this predecessor unavailable.
 	missing map[Id]bool
 	// The writer can append at the head captured for this audit.
@@ -523,6 +611,13 @@ type programDefinitionView struct {
 func (self *ProgramStore) readProgramHistory(ctx context.Context, vaultId Id, pending *programJournal, view *programDefinitionView) (
 	programHistory, bool, error) {
 	history := programHistory{entries: map[Id]*programHistoryEntry{}}
+	// Only a verified prefix can admit a health transition. Keep the
+	// immutable authorization snapshot separate from the reader lock.
+	var auth RecordAuthView
+	if self.record.writer != nil {
+		auth = self.record.writer.auth()
+	}
+	var unreadable []*RecordReadEntry
 	complete := false
 	err := self.record.Reader().viewSynced(ctx, vaultId, nil, func(log *recordReadLog) {
 		mayHaveMissingEntries := true
@@ -549,6 +644,11 @@ func (self *ProgramStore) readProgramHistory(ctx context.Context, vaultId Id, pe
 				return
 			}
 			for _, entry := range log.ordered {
+				if !programScheduleHasHeader(entry) {
+					complete = false
+					clear(history.entries)
+					return
+				}
 				if entry.Kind() != RecordKindProgram {
 					continue
 				}
@@ -561,9 +661,12 @@ func (self *ProgramStore) readProgramHistory(ctx context.Context, vaultId Id, pe
 				_, seen := history.entries[id]
 				if seen || entry.State == RecordEntryForked || chain != nil && chain.forkedLeafs[entry.Leaf] {
 					history.entries[id] = nil
-					continue
+				} else {
+					history.entries[id] = self.programHistoryEntry(entry, false)
 				}
-				history.entries[id] = self.programHistoryEntry(entry, false)
+				if history.entries[id] == nil && (len(entry.Header.Header.GetContent()) != 0 || templateHealthPresent(entry)) {
+					unreadable = append(unreadable, entry)
+				}
 			}
 			if view != nil {
 				*view = programDefinitionView{log: log, revision: log.searchRevision}
@@ -589,6 +692,10 @@ func (self *ProgramStore) readProgramHistory(ctx context.Context, vaultId Id, pe
 				delete(history.missing, entry.EntryId)
 			}
 		}
+		for _, entry := range unreadable {
+			history.blockUnknownHealth(entry)
+		}
+		history.verifyHealth(log, auth, &self.settings)
 	})
 	return history, complete, err
 }
@@ -672,6 +779,12 @@ func (self *programHistory) addJournal(log *recordReadLog, writer Id, journal *p
 	return pinMatches && highest <= head.Seq && head == journal.head
 }
 
+// Only an exact digest can extend a verified chain. A short slice would
+// panic on conversion and a longer one could conceal a changed link.
+func programChainHeader(entry *RecordReadEntry) bool {
+	return programScheduleHasHeader(entry) && len(entry.Header.Header.GetPrevSha256()) == sha256.Size
+}
+
 // Checks the pin against the remaining writer headers. A missing file can explain a hole, but the exact pinned
 // leaf must survive and every retained adjacent pair must still link, including pairs that arrived out of order.
 func programLivePinAgrees(log *recordReadLog, chain *recordReadChain, head RecordChainHead, pin RecordChainHead) bool {
@@ -683,7 +796,7 @@ func programLivePinAgrees(log *recordReadLog, chain *recordReadChain, head Recor
 		return false
 	}
 	entry := log.leafEntries[pin.Leaf]
-	if entry == nil || entry.State != RecordEntryLive {
+	if !programChainHeader(entry) || entry.State != RecordEntryLive {
 		return false
 	}
 	for seq, leaf := range chain.seqLeafs {
@@ -691,7 +804,7 @@ func programLivePinAgrees(log *recordReadLog, chain *recordReadChain, head Recor
 			continue
 		}
 		entry := log.leafEntries[leaf]
-		if entry == nil || entry.State == RecordEntryForked || chain.forkedLeafs[leaf] {
+		if !programChainHeader(entry) || entry.State == RecordEntryForked || chain.forkedLeafs[leaf] {
 			return false
 		}
 		previous := [sha256.Size]byte(entry.Header.Header.GetPrevSha256())
@@ -708,7 +821,7 @@ func programVerifiedHead(log *recordReadLog, chain *recordReadChain, head Record
 	for seq := head.Seq + 1; seq != 0; seq++ {
 		leaf, held := chain.seqLeafs[seq]
 		entry := log.leafEntries[leaf]
-		if !held || chain.forkedLeafs[leaf] || chain.forkedLeafs[head.Leaf] || entry == nil || entry.State == RecordEntryForked ||
+		if !held || chain.forkedLeafs[leaf] || chain.forkedLeafs[head.Leaf] || !programChainHeader(entry) || entry.State == RecordEntryForked ||
 			[sha256.Size]byte(entry.Header.Header.GetPrevSha256()) != head.Leaf {
 			break
 		}
@@ -744,7 +857,7 @@ func (self *ProgramStore) programHistoryEntry(entry *RecordReadEntry, pending bo
 		candidate.replaces = version.Replaces
 	}
 	if refs := header.GetContent(); len(refs) != 0 {
-		if len(refs) != 1 || source != RecordSourceApprover {
+		if len(refs) != 1 || source != RecordSourceApprover && (candidate.version == nil || candidate.version.health == nil) {
 			return nil
 		}
 		ref := refs[0]
@@ -758,6 +871,10 @@ func (self *ProgramStore) programHistoryEntry(entry *RecordReadEntry, pending bo
 		}
 		candidate.replaces = &id
 		candidate.content = ref
+	}
+	if candidate.version != nil && candidate.version.health != nil &&
+		(candidate.content == nil || source == RecordSourceObserved && !recordProgramRunnerHeader(entry.Header)) {
+		return nil
 	}
 	return candidate
 }
@@ -814,8 +931,8 @@ func programVersionLineage(history programHistory) map[Id]*programHistoryEntry {
 		queue = queue[1:]
 		step.proved = step.proved && step.entry.version != nil
 		var kind ProgramKind
-		if step.entry.source == RecordSourceObserved {
-			// The signed source still limits an erased definition to a Prompt.
+		if step.entry.source == RecordSourceObserved && step.entry.replaces == nil {
+			// An initial observation remains limited to a Prompt.
 			kind = ProgramKindPrompt
 		} else if step.entry.version != nil {
 			kind = step.entry.version.Program.Kind
@@ -830,6 +947,15 @@ func programVersionLineage(history programHistory) map[Id]*programHistoryEntry {
 			program := version.Program
 			if step.program != nil && step.program.Id != program.Id {
 				continue
+			}
+			if step.proved && program.Kind == ProgramKindImport {
+				if step.program == nil {
+					if program.Import == nil || program.Import.Removed || program.Import.Fields.UpdateOf != "" {
+						continue
+					}
+				} else if !validImportTransition(step.program.Import, program.Import) {
+					continue
+				}
 			}
 			step.program = program
 			reachable[version.EntryId] = step
@@ -903,7 +1029,17 @@ func programBodyOf(program *Program, replaces *Id, settings *ProgramSettings) (*
 	body := &protocol.ProgramBody{
 		ProgramId: program.Id.Bytes(), Kind: programKindNumber(program.Kind), Name: program.Name,
 		Description: program.Description, Source: program.Source, Entry: program.Entry, Trusted: program.Trusted,
-		Favorite: program.Favorite, ManifestSha256: hash[:], WorkJson: work,
+		Favorite: program.Favorite, ManifestSha256: hash[:], WorkJson: work, StartingPrompt: program.startingPrompt,
+		DeadlineSeconds:     uint64(program.Deadline / time.Second),
+		ItemDeadlineSeconds: uint64(program.ItemDeadline / time.Second),
+	}
+	body.ImportJson, err = program.importBytes()
+	if err != nil {
+		return nil, err
+	}
+	body.TemplateJson, err = program.templateBytes(settings)
+	if err != nil {
+		return nil, err
 	}
 	if replaces != nil {
 		body.Replaces = replaces.Bytes()
@@ -920,7 +1056,7 @@ func programBodyOf(program *Program, replaces *Id, settings *ProgramSettings) (*
 		if err != nil {
 			return nil, err
 		}
-		body.Agents = append(body.Agents, &protocol.ProgramAgentBody{SpecJson: spec, Role: agent.Role})
+		body.Agents = append(body.Agents, &protocol.ProgramAgentBody{SpecJson: spec, Role: agent.Role, PlanModelPicked: agent.planModelPicked})
 	}
 	for _, edge := range program.Edges {
 		body.Edges = append(body.Edges, &protocol.ProgramEdgeBody{From: edge.From, To: edge.To, Kind: edge.Kind})
@@ -931,17 +1067,81 @@ func programBodyOf(program *Program, replaces *Id, settings *ProgramSettings) (*
 	return body, nil
 }
 
-// The field carrying canonical work in the ProgramBody wire format.
-const programWorkField = 15
+// Check these optional members on the exact stored wire bytes.
+const (
+	programWorkField           = 15
+	programTemplateField       = 16
+	programImportField         = 17
+	programStartingPromptField = 18
+	programHealthField         = 21
+)
 
 // Checks presence, type and cardinality on the stored bytes before protobuf can merge a known field: a repeated
 // field would otherwise merge to its last value, and an empty one would read as absent.
 func programStoredWorkPresent(stored []byte, settings *ProgramSettings) (bool, error) {
-	present := false
+	present, prompt := false, false
+	hasTemplate, hasHealth := false, false
+	hasImport := false
+	hasDeadline := false
 	for len(stored) != 0 {
 		number, wireType, size := protowire.ConsumeField(stored)
 		if size < 0 {
 			return false, ErrProgramInvalid
+		}
+		if number == programStartingPromptField {
+			if prompt || wireType != protowire.BytesType {
+				return false, ErrProgramInvalid
+			}
+			_, _, tagSize := protowire.ConsumeTag(stored)
+			value, _ := protowire.ConsumeBytes(stored[tagSize:size])
+			if len(value) == 0 || settings.RunInputMaxByteCount < len(value) {
+				return false, ErrProgramInvalid
+			}
+			prompt = true
+		}
+		if number == programImportField {
+			if hasImport || hasTemplate || hasHealth || wireType != protowire.BytesType {
+				return false, ErrProgramInvalid
+			}
+			_, _, tagSize := protowire.ConsumeTag(stored)
+			definition, _ := protowire.ConsumeBytes(stored[tagSize:size])
+			if len(definition) == 0 || int64(len(definition)) > settings.ExpandedMaxByteCount {
+				return false, ErrProgramInvalid
+			}
+			hasImport = true
+		}
+		if number == programHealthField {
+			if hasHealth || hasImport || wireType != protowire.BytesType {
+				return false, ErrProgramInvalid
+			}
+			_, _, tagSize := protowire.ConsumeTag(stored)
+			value, _ := protowire.ConsumeBytes(stored[tagSize:size])
+			if len(value) == 0 || len(value) > settings.TemplateMaxByteCount {
+				return false, ErrProgramInvalid
+			}
+			hasHealth = true
+		}
+		if number == programTemplateField {
+			if hasTemplate || hasImport || wireType != protowire.BytesType {
+				return false, ErrProgramInvalid
+			}
+			_, _, tagSize := protowire.ConsumeTag(stored)
+			definition, _ := protowire.ConsumeBytes(stored[tagSize:size])
+			if len(definition) == 0 || len(definition) > settings.TemplateMaxByteCount {
+				return false, ErrProgramInvalid
+			}
+			hasTemplate = true
+		}
+		if number == 19 || number == 20 {
+			if hasDeadline || wireType != protowire.VarintType {
+				return false, ErrProgramInvalid
+			}
+			_, _, tagSize := protowire.ConsumeTag(stored)
+			seconds, n := protowire.ConsumeVarint(stored[tagSize:size])
+			if seconds == 0 || tagSize != protowire.SizeTag(number) || n != protowire.SizeVarint(seconds) {
+				return false, ErrProgramInvalid
+			}
+			hasDeadline = true
 		}
 		if number == programWorkField {
 			if present || wireType != protowire.BytesType {
@@ -976,7 +1176,12 @@ func programVersionOf(entry *RecordReadEntry, settings *ProgramSettings) (*Progr
 	source := RecordSource(header.GetSource())
 	switch source {
 	case RecordSourceObserved:
-		if body.GetKind() != programKindNumber(ProgramKindPrompt) || len(body.GetReplaces()) != 0 || body.GetFavorite() || hasWork {
+		if body.GetKind() == programKindNumber(ProgramKindTemplate) {
+			if len(body.GetTemplateHealthJson()) == 0 || len(body.GetReplaces()) != len(Id{}) {
+				return nil, ErrProgramInvalid
+			}
+		} else if slices.ContainsFunc(body.GetAgents(), func(agent *protocol.ProgramAgentBody) bool { return agent.GetPlanModelPicked() }) || body.GetKind() != programKindNumber(ProgramKindPrompt) || len(body.GetReplaces()) != 0 || body.GetFavorite() ||
+			hasWork || body.GetDeadlineSeconds() != 0 || body.GetItemDeadlineSeconds() != 0 {
 			return nil, ErrProgramInvalid
 		}
 	case RecordSourceApprover:
@@ -986,6 +1191,12 @@ func programVersionOf(entry *RecordReadEntry, settings *ProgramSettings) (*Progr
 	program, err := programFromBody(body, settings)
 	if err != nil {
 		return nil, err
+	}
+	// A check observation must replay the owner's complete installed version,
+	// including the existing reviewer, before history can admit it. A prompt
+	// observation can never choose its own reviewer.
+	if source == RecordSourceObserved && program.Kind != ProgramKindTemplate && program.hasReviewerChoice() {
+		return nil, ErrProgramInvalid
 	}
 	version := &ProgramVersion{
 		Program: program, EntryId: entry.EntryId, WriterSidecarId: recordIdOf(header.GetWriterSidecarId()),
@@ -997,6 +1208,23 @@ func programVersionOf(entry *RecordReadEntry, settings *ProgramSettings) (*Progr
 			return nil, ErrProgramInvalid
 		}
 		version.Replaces = &replaces
+	}
+	if raw := body.GetTemplateHealthJson(); raw != nil {
+		version.health, err = readTemplateHealth(raw, program.Template, settings.TemplateMaxByteCount)
+		if err != nil || version.health == nil || version.health.Observed == nil || version.Replaces == nil ||
+			program.Kind != ProgramKindTemplate || program.Template == nil || program.Template.Selection == nil {
+			return nil, ErrProgramInvalid
+		}
+		// No unknown or discarded member of the signed definition can be
+		// silently changed when this version is replayed or edited.
+		restored, err := programBodyOf(program, version.Replaces, settings)
+		if err != nil {
+			return nil, err
+		}
+		restored.TemplateHealthJson = raw
+		if !proto.Equal(body, restored) {
+			return nil, ErrProgramInvalid
+		}
 	}
 	return version, nil
 }
@@ -1013,7 +1241,7 @@ func programFromBody(body *protocol.ProgramBody, settings *ProgramSettings) (*Pr
 	}
 	program := &Program{
 		Id: id, Name: body.GetName(), Description: body.GetDescription(), Source: body.GetSource(), Entry: body.GetEntry(),
-		Trusted: body.GetTrusted(), Favorite: body.GetFavorite(),
+		Trusted: body.GetTrusted(), Favorite: body.GetFavorite(), startingPrompt: body.GetStartingPrompt(),
 	}
 	switch body.GetKind() {
 	case 1:
@@ -1022,8 +1250,34 @@ func programFromBody(body *protocol.ProgramBody, settings *ProgramSettings) (*Pr
 		program.Kind = ProgramKindImported
 	case 3:
 		program.Kind = ProgramKindDerived
+	case 4:
+		program.Kind = ProgramKindTemplate
+	case 5:
+		program.Kind = ProgramKindImport
 	default:
 		return nil, ErrProgramInvalid
+	}
+	if raw := body.GetImportJson(); len(raw) != 0 {
+		if int64(len(raw)) > settings.ExpandedMaxByteCount || json.Unmarshal(raw, &program.Import) != nil || program.Import == nil {
+			return nil, ErrProgramInvalid
+		}
+		encoded, err := json.Marshal(program.Import)
+		if err != nil {
+			return nil, ErrProgramInvalid
+		}
+		canonical, err := CanonicalJson(encoded)
+		if err != nil || !bytes.Equal(canonical, raw) {
+			return nil, ErrProgramInvalid
+		}
+	}
+	if raw := body.GetTemplateJson(); len(raw) > 0 {
+		if len(raw) > settings.TemplateMaxByteCount || json.Unmarshal(raw, &program.Template) != nil || program.Template == nil {
+			return nil, ErrProgramInvalid
+		}
+		canonical, err := programCanonicalJson(program.Template)
+		if err != nil || !bytes.Equal(raw, canonical) {
+			return nil, ErrProgramInvalid
+		}
 	}
 	if len(body.GetParent()) != 0 {
 		parent, err := IdFromBytes(body.GetParent())
@@ -1043,10 +1297,14 @@ func programFromBody(body *protocol.ProgramBody, settings *ProgramSettings) (*Pr
 			return nil, ErrProgramInvalid
 		}
 		spec := HarnessAgentSpec{
-			Name: definition.Name, Model: definition.Model, Profile: definition.Profile,
-			Tools: definition.Tools, Budget: definition.Budget, Instructions: definition.Instructions,
+			Hedge: definition.Hedge, Name: definition.Name, Model: definition.Model, Profile: definition.Profile,
+			Task: definition.Task, SingleAttempt: definition.SingleAttempt, PlanFirst: definition.PlanFirst, Mentor: definition.Mentor, Fallback: definition.Fallback, Test: definition.Test, MentorLabelAcknowledged: definition.MentorLabelAcknowledged,
+			Tools: definition.Tools, Budget: definition.Budget, Instructions: definition.Instructions, Reviewer: definition.Reviewer, ReviewerDisclosure: definition.ReviewerDisclosure,
 		}
-		program.Agents = append(program.Agents, ProgramAgent{Spec: spec, Role: agent.GetRole()})
+		if agent.GetPlanModelPicked() && !ProgramPlanModel(spec.Model) {
+			return nil, ErrProgramInvalid
+		}
+		program.Agents = append(program.Agents, ProgramAgent{Spec: spec, Role: agent.GetRole(), planModelPicked: agent.GetPlanModelPicked()})
 	}
 	for _, edge := range body.GetEdges() {
 		program.Edges = append(program.Edges, ProgramEdge{From: edge.GetFrom(), To: edge.GetTo(), Kind: edge.GetKind()})
@@ -1062,6 +1320,9 @@ func programFromBody(body *protocol.ProgramBody, settings *ProgramSettings) (*Pr
 			return nil, ErrProgramInvalid
 		}
 		program.DeclaredWork = plan
+	}
+	if err := program.setDeadlineSeconds(body.GetDeadlineSeconds(), body.GetItemDeadlineSeconds()); err != nil {
+		return nil, err
 	}
 	if err := program.validateDefinition(settings); err != nil {
 		return nil, err

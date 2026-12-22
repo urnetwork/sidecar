@@ -18,6 +18,14 @@ import (
 
 // DESIGN-COMPUTE §6, inference: the catalog, the router, the local engine and the remote path.
 type InferSettings struct {
+	// Worked examples required in an admitted pack. Non-positive permits none.
+	TeacherMinimumExamples int
+	// Maximum worked examples. Non-positive admits none.
+	TeacherMaximumExamples int
+	// Curated skills per pack. Zero permits no skills.
+	TeacherMaximumSkills int
+	// Maximum signed teaching text, in bytes. Non-positive disables.
+	TeacherByteCount int
 	// §6.3's names. The longest canonical name, alias or search id a parse reads, in bytes: 96, the bound §7.5's
 	// models_list and §9.13's labels put on a name, and twice the longest any provider's catalog gave on 2026-11-23. A
 	// longer one is refused before any other work, so the parser is bounded, and a model part whose names would pass
@@ -244,6 +252,12 @@ type InferSettings struct {
 	// remote models a reachable broker answers, while a call on a device that cannot reach it waits that long once and
 	// lists the local models, the fetch going on in the background. Non-positive waits for none.
 	RemoteCatalogFirstFetchWait time.Duration
+	// The most lifetimes one model's cache lists in the catalog (DESIGN-SECOND-PASS.md entry 25 §50.11, D-CACHE-16;
+	// infer_catalog_cache.go): 2, a shorter and a longer, the two a charge's units keep apart (QD-1884) and the most any
+	// provider sold on 2026-12-15 (Messages' 5 minutes and hour, Responses' in-memory and extended retention). A format
+	// limit both ends read: the broker's build holds itself to it, and an entry listing more is left out. Non-positive
+	// lists no model that names a lifetime.
+	RemoteCatalogCacheLifetimeMaxCount int
 
 	// §6.6's direct path (INFER-M12-03; infer_direct.go, infer_direct_send.go). The largest request body the path sends,
 	// in bytes: 32 MiB, the gateway's bound on a request (§8.7). A larger one is refused context_length before anything
@@ -316,6 +330,14 @@ type InferSettings struct {
 	ChargeMismatchKeepMaxAge time.Duration
 	// The largest dispute answer read, in bytes: 4 KiB, far past one recorded flag.
 	DisputeAnswerMaxByteCount int
+
+	// Each model's cached share on this device (entry 25 §50.13; infer_cache_share.go): the days a share covers and the
+	// models a day counts, DefaultInferCacheShareSettings' values. Nil reads those defaults.
+	CacheShare *InferCacheShareSettings
+	// The provider limits and Gemini write transition, nil for the provider defaults.
+	CacheForm *InferCacheFormSettings
+	// The minimum shared head and maximum wait before starting concurrent calls.
+	CacheFanout *InferCacheFanoutSettings
 }
 
 // One of §6.5's defaults by memory: the local model a device of its classes gets with at least its memory.
@@ -333,6 +355,10 @@ type InferLocalDefault struct {
 // The component's defaults, the only place one is set.
 func DefaultInferSettings() *InferSettings {
 	return &InferSettings{
+		TeacherMinimumExamples:      2,
+		TeacherMaximumExamples:      3,
+		TeacherMaximumSkills:        3,
+		TeacherByteCount:            32 * 1024,
 		NameMaxByteCount:            96,
 		ProviderModelIdMaxByteCount: 256,
 		ProviderModelIdMaxCount:     4096,
@@ -400,6 +426,7 @@ func DefaultInferSettings() *InferSettings {
 		RemoteCatalogMaxAge:                   10 * time.Minute,
 		RemoteCatalogFailureRetryInterval:     1 * time.Minute,
 		RemoteCatalogFirstFetchWait:           5 * time.Second,
+		RemoteCatalogCacheLifetimeMaxCount:    2,
 		DirectBodyMaxByteCount:                32 * 1024 * 1024,
 		DirectUploadMaxDuration:               8 * time.Second,
 		DirectNonceMaxAge:                     10 * time.Second,
@@ -423,6 +450,9 @@ func DefaultInferSettings() *InferSettings {
 		ChargeMismatchKeepMaxAge:       7 * 24 * time.Hour,
 		DisputeAnswerMaxByteCount:      4 * 1024,
 		Tee:                            DefaultInferTeeSettings(),
+		CacheShare:                     DefaultInferCacheShareSettings(),
+		CacheForm:                      DefaultInferCacheFormSettings(),
+		CacheFanout:                    DefaultInferCacheFanoutSettings(),
 		LocalDefaults: []*InferLocalDefault{
 			{
 				Name:               "local-gemma-4-26b-a4b-off",

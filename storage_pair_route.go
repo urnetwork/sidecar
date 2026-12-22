@@ -10,7 +10,7 @@
 //	reach                    a paired peer's ask: PairReach, never a key, K_sock, the config or the policy
 //
 // A client api lists as tagged is refused (question storage-plan-pair-tagged-client: api's word can only refuse), and
-// so is every form on Pro, Team, a network store and a browser's island (STORAGE_REFUSED, 403). The engine computes
+// so is every form on hosted stores, network stores and a browser's island (STORAGE_REFUSED, 403). The engine computes
 // the pairing number from the identity key the stream's Hello verified (StoragePeer.IdentityPublicKey); the body
 // never carries one.
 //
@@ -95,17 +95,54 @@ func (self *Sidecar) islandPairingCandidates(ctx context.Context) ([]*IslandPair
 
 // GET /sidecar/identity?client_id=<id>'s answer as pairing reads it: the sidecar it names and api's tagged word.
 type islandPairingIdentityReply struct {
-	SidecarId *Id   `json:"sidecar_id"`
-	Tagged    *bool `json:"tagged"`
+	SidecarId         *Id    `json:"sidecar_id"`
+	Tagged            *bool  `json:"tagged"`
+	IdentityPublicKey []byte `json:"identity_public_key"`
+	IdentityAlg       string `json:"identity_alg"`
+	Status            string `json:"status"`
+}
+
+// A joiner must also match the client's current active identity at api. Neither a missing tagged
+// flag nor an old sidecar id under a different key is sufficient.
+func (self *islandPairingIdentityReply) matchesJoiner(peer *StoragePeer) bool {
+	return self != nil && peer != nil && self.Tagged != nil && !*self.Tagged &&
+		self.SidecarId != nil && *self.SidecarId == peer.SidecarId && peer.SidecarId != (Id{}) &&
+		self.Status == "active" && self.IdentityAlg == configIdentityAlgDouble &&
+		configIdentityKeyValid(self.IdentityPublicKey) && bytes.Equal(self.IdentityPublicKey, peer.IdentityPublicKey)
 }
 
 // Whether api lists clientId as tagged. An api that cannot be asked, or that answers without the field, is an error,
 // which the engine takes as a refusal.
 func (self *Sidecar) islandPairingTagged(ctx context.Context, clientId Id) (bool, error) {
+	reply, err := self.storagePairingIdentity(ctx, clientId)
+	if err != nil {
+		return false, err
+	}
+	return *reply.Tagged, nil
+}
+
+// API may narrow a verified stream's eligibility. It cannot establish a store designation or a key.
+func (self *Sidecar) verifyStoragePairedJoin(ctx context.Context, peer *StoragePeer) bool {
+	reply, err := self.storagePairingIdentity(ctx, peer.ClientId)
+	if err != nil || !reply.matchesJoiner(peer) {
+		return false
+	}
+	mode, holder, _ := self.storageModeForNetwork(&peer.NetworkId)
+	if mode != StorageModeNetwork || holder == nil {
+		return false
+	}
+	proof, err := self.EvsStoreDesignation()
+	return err == nil && proof.NetworkId == peer.NetworkId && proof.ReaderSidecarId == *holder &&
+		proof.Candidate != nil && proof.Candidate.SidecarId == *holder && peer.joinAt != nil &&
+		proto.Equal(proof.VerifiedAt, peer.joinAt)
+}
+
+// The current client binding from api, refusing a missing id or an omitted tagged flag.
+func (self *Sidecar) storagePairingIdentity(ctx context.Context, clientId Id) (*islandPairingIdentityReply, error) {
 	route := "GET /sidecar/identity?client_id=<client_id>"
 	api := self.sidecarApi
 	if api == nil || clientId == (Id{}) {
-		return false, fmt.Errorf("sidecar api %s: %w", route, ErrSidecarApiArgs)
+		return nil, fmt.Errorf("sidecar api %s: %w", route, ErrSidecarApiArgs)
 	}
 	reply := &islandPairingIdentityReply{}
 	err := api.sendJson(ctx, &sidecarApiRequest{
@@ -116,18 +153,18 @@ func (self *Sidecar) islandPairingTagged(ctx context.Context, clientId Id) (bool
 		bearer:    true,
 	}, nil, reply)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	if reply.SidecarId == nil || *reply.SidecarId == (Id{}) || reply.Tagged == nil {
-		return false, fmt.Errorf("sidecar api %s: %w", route, ErrSidecarApiReply)
+		return nil, fmt.Errorf("sidecar api %s: %w", route, ErrSidecarApiReply)
 	}
-	return *reply.Tagged, nil
+	return reply, nil
 }
 
 // Files this already authorized unpairing at the held island. A retry can return a previous, stronger revoke's
 // position, so read the durable entry and require the same Signed bytes before dispatching a hand-off.
 func (self *Sidecar) applyIslandPairingRevoke(ctx context.Context, peerId Id, signed []byte) error {
-	if err := self.islandPairingAllowed(); err != nil {
+	if err := self.islandUnpairAllowed(); err != nil {
 		return err
 	}
 	identity := self.currentIdentity()
@@ -480,7 +517,7 @@ func pairReachPolicy(sidecar *Sidecar, askerId Id) ([]string, []*PairReachSocket
 type IslandPairingHost interface {
 	// This device's network, sidecar and identity key.
 	Identity() (networkId Id, sidecarId Id, identityPublicKey []byte)
-	// nil where the island may pair; ErrIslandPairingRefused on Pro, Team or a network store.
+	// nil where the island may pair; ErrIslandPairingRefused on a hosted or network store.
 	Allowed() error
 	// A network store stands: the pairings read retired.
 	Retired() bool
@@ -528,6 +565,30 @@ func (self islandPairingHarnessHeld) File(ctx context.Context) error {
 	return self(ctx)
 }
 
+// A harness with a verified island log can distinguish an explicit unpairing from
+// other revocations. A host that reports only a revoked bit stays closed.
+type islandPairingHarnessLog interface {
+	PairingConfig() *ConfigState
+}
+
+// Require the verified row to match the harness's network, paired key and member.
+// The real Sidecar reads its authority directly in islandPairingAdmission.
+func islandPairingHarnessUnpaired(host IslandPairingHost, peerId Id, hash [bridge.SigningKeyHashSize]byte) bool {
+	log, ok := host.(islandPairingHarnessLog)
+	if !ok {
+		return false
+	}
+	state := log.PairingConfig()
+	networkId, holderId, key := host.Identity()
+	if state == nil || state.NetworkId() != networkId || !state.IdentityKeyMatches(holderId, key) {
+		return false
+	}
+	member, ok := configRowMember(state.SidecarRow(holderId))
+	row := state.SidecarRow(peerId)
+	return ok && configUnpairedAdmission(row, peerId) && row.GetRevokedAt() <= state.n &&
+		bytes.Equal(row.GetIdentityKeySha256(), hash[:]) && bytes.Equal(row.GetMemberId(), member.Bytes())
+}
+
 // The pairing of host's island on clock; settings may be nil. Close ends its retries.
 func NewIslandPairingHarness(clock Clock, settings *SidecarStoragePairingSettings, host IslandPairingHost) *IslandPairingHarness {
 	harness := &IslandPairingHarness{host: host, changes: make(chan struct{}, 1)}
@@ -546,6 +607,7 @@ func NewIslandPairingHarness(clock Clock, settings *SidecarStoragePairingSetting
 				identityKeySha256: keySha256,
 				standing:          standing && !revoked,
 				revoked:           revoked,
+				unpaired:          revoked && !standing && islandPairingHarnessUnpaired(host, peerId, keySha256),
 				other:             keySha256 != ([bridge.SigningKeyHashSize]byte{}) && !standing && !revoked,
 			}
 		},

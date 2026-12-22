@@ -6,7 +6,7 @@
 //
 //	head     the system text, the salt's line first (D-ATTEST-4, Q-CACHE-17), then the prompt for the model's strength,
 //	         the skill and the skills the tools come with, and the person's standing instructions, then the tools in
-//	         their fixed order: the same bytes for every agent of a run on one model and profile (harness_mode_prompt.go)
+//	         their fixed order: the same bytes for every agent of a run on one model and profile (harness_strength_prompt.go)
 //	opening  the agent's own instructions, a custom_message of type ur-harness-opening journaled right after the run's
 //	         first model_change, so they open its first message and never the head (Q-CACHE-3); a compaction keeps it
 //	body     the conversation, each message written once: the person's words, the model's turns, tool results ending
@@ -19,7 +19,7 @@
 //	branch   the branch is a context_edit branch whose start's op is compact (harness_context_edit.go): its start names
 //	         the leaf it leaves and its own last entry, so a reopen whose branch did not reach the journal whole goes
 //	         back to the leaf it left, and its copies are no new usage, turn or work report. The original entries stay
-//	         as they were, so the record and every rebuild of an earlier call read them; harness-2 renders the branch
+//	         as they were, so the record and every rebuild of an earlier call read them; harness-3 renders the branch
 //	         as it renders any path, so no renderer changes and an earlier release rebuilds the calls alike
 //	fallback where no branch can be planned (a journal that cannot branch, a path that already holds a Pi compaction
 //	         entry, a kept result whose native form cannot be copied, a context that began in a continued run), the
@@ -211,7 +211,7 @@ func planHarnessCompactionBranch(path []*harnessContextEditNode, systemId string
 		next := *original
 		if message := original.entry.Message(); message != nil && message.Role() == HarnessPiRoleToolResult {
 			// a result's retention is its original admission's, which only its native form carries (as context_edit's)
-			if original.tool == nil || original.tool.Name != message.ToolName() || sessionMailTool(original.tool.Name) ||
+			if !harnessContextResultMatches(original.tool, message) || sessionMailTool(original.tool.Name) ||
 				(original.tool.Name == WebSearchToolName && original.tool.KeepFalse && len(original.tool.SearchStub) == 0) {
 				return errHarnessCompactionNoBranch
 			}
@@ -410,7 +410,7 @@ func (self *harnessAgent) compactByBranch(ctx context.Context, nodes []*harnessC
 			continue
 		}
 		kept = append(kept, &harnessContextNode{entry: node.entry, tokens: self.entryTokens(node.entry),
-			needsCacheSaltPatch: like.needsCacheSaltPatch, needsModePatch: like.needsModePatch, needsToolsLoadPatch: like.needsToolsLoadPatch})
+			needsCacheSaltPatch: like.needsCacheSaltPatch, needsStrengthPatch: like.needsStrengthPatch, needsToolsLoadPatch: like.needsToolsLoadPatch})
 	}
 	tail := branch.entries[len(branch.entries)-1].entry.Id()
 	self.stateLock.Lock()

@@ -56,8 +56,11 @@ message SocketTicket {           // signed: <= 370 B with a 112-byte name and di
   bool direct_only = 17;         // evs/store alone, a spent network's: its dialer refuses a relayed path
                                  // (§20.6; storage-plan-spent-direct-path, QD-1573)
 }
-message SignedSocketTicket {     // in StreamOpen.ticket (<= 512 B); §6's Signed format, purpose socket-ticket
-  string key_id = 1;             // a service key; fixes the algorithm (Ed25519)
+message SignedSocketTicket {     // in StreamOpen.ticket (<= 512 B); purpose socket-ticket
+  string key_id = 1;             // the service key of signature, Ed25519: evidence alone
   bytes ticket = 2;              // SocketTicket
   bytes signature = 3;
+  bytes mac = 4;                 // what admits (owner decision 821; D-SOCK-23): HMAC-SHA256(ticket_key,
+                                 // "urnetwork-sidecar-v1/socket-ticket" || 0x00 || ticket), 32 B, under the
+                                 // listener's lease key (§9.6)
 }

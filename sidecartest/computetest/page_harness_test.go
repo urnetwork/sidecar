@@ -203,13 +203,19 @@ func TestPageHarnessUsesCarrierApprovalAndContinuesOnDesktop(t *testing.T) {
 	authority.SetConsented(identity.SidecarId, approvalWorld.Member, true)
 	t.Cleanup(pageDevice.Sidecar().InstallAuthority(authority))
 	approver := sidecar.NewApprovalApprover(pageDevice.Sidecar(), &pageDecisionLog{requests: approvalWorld.Requests()})
+	// The invite first returns its K-29 ticket. Its result wakes the agent in a new turn (§34.6).
+	parked := NewScriptedStall(0)
+	resumed := NewScriptedStall(0)
+	defer parked.Release()
+	defer resumed.Release()
 	model, err := NewScriptedModel(&ScriptedModelArgs{Clock: net.Clock(), Turns: []*ScriptedTurn{
 		{Match: &ScriptedMatch{UserText: pageHarnessQuestion}, Fail: &sidecar.InferError{Code: sidecar.InferErrorEngineFailed, Message: "fixture device lost"}},
 		{Match: &ScriptedMatch{UserText: pageHarnessQuestion}, ToolCalls: []*ScriptedToolCall{{Id: "write", Name: "write", Arguments: `{"text":"fixture invitation draft"}`}}},
 		{Match: &ScriptedMatch{ToolCallId: "write", ToolResultText: "fixture invitation draft"}, ToolCalls: []*ScriptedToolCall{{Id: "search", Name: "web_search", Arguments: `{"query":"fixture meeting"}`}}},
 		{Match: &ScriptedMatch{ToolCallId: "search", ToolResultText: pageHarnessBrief}, ToolCalls: []*ScriptedToolCall{{Id: "fetch", Name: "web_fetch", Arguments: `{"query":"` + pageHarnessBrief + `"}`}}},
 		{Match: &ScriptedMatch{ToolCallId: "fetch", ToolResultText: "Meeting at 10:00"}, ToolCalls: []*ScriptedToolCall{{Id: "invite", Name: "invite", Arguments: `{}`}}},
-		{Match: &ScriptedMatch{ToolCallId: "invite", ToolResultText: "fixture invitation sent"}, Text: []string{pageHarnessAnswer}},
+		{Match: &ScriptedMatch{ToolCallId: "invite", ToolResultText: `"parked"`}, Text: []string{"Waiting for your approval."}, Stall: parked},
+		{Match: &ScriptedMatch{UserText: "it was approved and ran: fixture invitation sent"}, Text: []string{pageHarnessAnswer}, Stall: resumed},
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -325,6 +331,13 @@ func TestPageHarnessUsesCarrierApprovalAndContinuesOnDesktop(t *testing.T) {
 			if err := approver.Decide(ctx, approvalId, &sidecar.SidecarRequestDecision{Decision: sidecar.SidecarDecisionApprove}, sidecar.SidecarActConfirmed, nil); err != nil {
 				return nil, err
 			}
+			// The previous turn is idle until the approved result reaches the model.
+			select {
+			case <-resumed.Reached():
+				resumed.Release()
+			case <-ctx.Done():
+				return nil, fmt.Errorf("waiting for the approved invitation result: %w", ctx.Err())
+			}
 			return agent.Run().Id().String(), agent.WaitForIdle(ctx)
 		default:
 			return nil, fmt.Errorf("unknown page harness command %s", method)
@@ -334,11 +347,24 @@ func TestPageHarnessUsesCarrierApprovalAndContinuesOnDesktop(t *testing.T) {
 	if err := world.call("prompt", pageHarnessQuestion, &approvalIdText, nil); err != nil {
 		t.Fatal(err)
 	}
+	select {
+	case <-parked.Reached():
+	case <-ctx.Done():
+		t.Fatal("the model did not see the parked invitation")
+	}
 	if effects := approvalWorld.Sink(sidecar.SidecarActionMail).EffectCount(); effects != 0 {
 		t.Fatalf("outward effect ran before the person's decision: %d", effects)
 	}
 	if !agent.Running() || !agent.Run().Tainted() {
 		t.Fatal("the run must wait for the person with its carrier content tainted")
+	}
+	parked.Release()
+	if err := agent.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	calls := harness.ParkedCalls(agent.Run().Id())
+	if len(calls) != 1 || calls[0].CallId != "invite" || calls[0].Row != "K-29" || calls[0].ApprovalId.String() != approvalIdText || model.Remaining() != 1 {
+		t.Fatal("expected only the invitation to await the page's approval")
 	}
 	var runIdText string
 	if err := world.call("approve", approvalIdText, &runIdText, nil); err != nil {

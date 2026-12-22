@@ -8,6 +8,7 @@
 //	POST /v1/reports/answers  SearchSignerAnswers, the broker's answer to each by ticket; an empty answer
 //	POST /v1/day              SearchSignerDayRequest; SearchSignerDay, a UTC day's totals with no network, for the
 //	                          day's reconciliation (SRCH-M13-09)
+//  POST /v1/operator-stop    SearchSignerOperatorStop, the revision alone, and SearchSignerOperatorAnswer (QD-2147)
 //
 // The paths are this plan's (proposed): SRCH-M13-03 and SRCH-M13-04 serve them on the signer. Every body is
 // deterministic protobuf (QD-1246). A status but 200, a body past SignerAnswerMaxByteCount or one that does not parse
@@ -44,10 +45,11 @@ import (
 
 // The signer's routes, from its base url: identifiers of the format.
 const (
-	SearchSignerSignPath    = "/v1/sign"
-	SearchSignerReportsPath = "/v1/reports"
-	SearchSignerAnswersPath = "/v1/reports/answers"
-	SearchSignerDayPath     = "/v1/day"
+	SearchSignerSignPath         = "/v1/sign"
+	SearchSignerReportsPath      = "/v1/reports"
+	SearchSignerAnswersPath      = "/v1/reports/answers"
+	SearchSignerDayPath          = "/v1/day"
+	SearchSignerOperatorStopPath = "/v1/operator-stop"
 )
 
 // The block's vault file the client reads (server/computehost's HostSearchSignerClientFileName), and the kind its
@@ -190,6 +192,13 @@ func (self *httpSearchSignerClient) call(ctx context.Context, path string, messa
 	if err := proto.Unmarshal(data, reply); err != nil {
 		return fmt.Errorf("%w: %s's answer does not parse", ErrSearchSignerCall, path)
 	}
+	if answer, ok := reply.(*protocol.SearchSignerOperatorAnswer); ok {
+		// Reject contradictory duplicate revisions and watcher reports.
+		canonical, err := (proto.MarshalOptions{Deterministic: true}).Marshal(answer)
+		if err != nil || len(answer.ProtoReflect().GetUnknown()) != 0 || !bytes.Equal(data, canonical) {
+			return ErrSearchSignerCall
+		}
+	}
 	return nil
 }
 
@@ -223,4 +232,28 @@ func (self *httpSearchSignerClient) Day(ctx context.Context, request *protocol.S
 		return nil, err
 	}
 	return day, nil
+}
+
+// The broker's control channel over the same authenticated transport, separate from search reports.
+type SearchSignerOperatorClient interface {
+	OperatorStop(ctx context.Context, revision int64) (*protocol.SearchSignerOperatorAnswer, error)
+}
+
+// Synchronize one primary revision. A missing or stale reply cannot satisfy it.
+func (self *httpSearchSignerClient) OperatorStop(ctx context.Context, revision int64) (*protocol.SearchSignerOperatorAnswer, error) {
+	if revision < 0 {
+		return nil, ErrSearchSignerCall
+	}
+	answer := &protocol.SearchSignerOperatorAnswer{}
+	if err := self.call(ctx, SearchSignerOperatorStopPath, &protocol.SearchSignerOperatorStop{Revision: &revision}, answer); err != nil {
+		return nil, err
+	}
+	if answer.Revision == nil || answer.GetRevision() < 0 {
+		return nil, ErrSearchSignerCall
+	}
+	if answer.GetRevision() != revision {
+		// A stale response can still report an independent incident.
+		return answer, ErrSearchSignerCall
+	}
+	return answer, nil
 }

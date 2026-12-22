@@ -119,6 +119,15 @@ func (self *testUrHarnessDaemon) register(daemon *sidecar.Daemon) {
 		answered(sidecar.HarnessDaemonMethodRespondUi, func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			return nil, nil
 		}),
+		answered(sidecar.HarnessDaemonMethodModelSwitch, func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			params := &sidecar.HarnessModelSwitchParams{}
+			if err := json.Unmarshal(call.Params, params); err != nil {
+				return nil, err
+			}
+			cost := &sidecar.HarnessModelSwitchCost{From: self.agent.Model, To: params.Model, ContextTokens: 80_000, CachedPercent: 78,
+				WriteNanoUsd: 720_000, ReadNanoUsd: 1_200_000}
+			return &sidecar.HarnessModelSwitchReply{Cost: cost, Switched: params.Confirm}, nil
+		}),
 		answered(sidecar.HarnessDaemonMethodClose, func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			if !self.holdCloseEvents {
 				self.replies <- &sidecar.HarnessEventsReply{Events: []json.RawMessage{}, Closed: true}
@@ -316,15 +325,15 @@ func TestUrHarnessViewAnswersDialogsAndCloses(t *testing.T) {
 	}
 }
 
-// --enclave refuses until the attach lands, reaching no daemon.
-func TestUrHarnessEnclaveRefusesUntilAttachLands(t *testing.T) {
+// --enclave requires a controlling terminal, reaching no daemon.
+func TestUrHarnessEnclaveRefusesWithoutTerminal(t *testing.T) {
 	fake := newTestUrHarnessDaemon()
 	daemon := startTestUrDaemon(t, shortTestDirectory(t), fake.register)
 	cli, _, stderr := newTestUrCli(daemon.socketPath)
 	if code := cli.main(context.Background(), []string{"ur", "harness", "--enclave=build1"}); code != urExitFailed {
 		t.Fatalf("exit %d", code)
 	}
-	if !strings.Contains(stderr.String(), errUrHarnessAttachNotBuilt.Error()) {
+	if !strings.Contains(stderr.String(), errUrNoTty.Error()) {
 		t.Fatalf("stderr %q", stderr.String())
 	}
 	fake.stateLock.Lock()

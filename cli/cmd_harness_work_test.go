@@ -416,7 +416,8 @@ func testUrHarnessWorkCloseWithoutDrain(t *testing.T, reply *sidecar.HarnessClos
 	}
 }
 
-// Compatibility with an older poll that supplies only ordinary events.
+// The thread status is separate from the event stream. An older poll
+// still renders its ordinary events without adding a work snapshot.
 func TestUrHarnessWorkOldPollKeepsOrdinaryOutput(t *testing.T) {
 	fake := newTestUrHarnessDaemon()
 	fake.queue(1, true, fmt.Sprintf(`{"type":"queue_update","agent":%q,"seq":1,"steering":["hi"],"followUp":[]}`,
@@ -424,7 +425,7 @@ func TestUrHarnessWorkOldPollKeepsOrdinaryOutput(t *testing.T) {
 	stdout, _, wait := testUrHarnessWorkCommand(t, fake)
 	wait()
 	want := fmt.Sprintf("helper on engy-glm-5.2-high, run %s. Type to prompt; /help lists the commands.\n"+
-		"⋯ queued: 1 to steer, 0 to follow up\nthe run is closed\n", fake.agent.Run)
+		"Left open unavailable\n⋯ queued: 1 to steer, 0 to follow up\nthe run is closed\n", fake.agent.Run)
 	if got := stdout.String(); got != want {
 		t.Fatalf("old poll output: %q, want %q", got, want)
 	}
@@ -581,4 +582,23 @@ func TestUrHarnessWorkEarlierUsesRunAndCursor(t *testing.T) {
 	stdout.awaitContains(t, "Older goals · /work earlier 1")
 	fake.queue(0, true)
 	wait()
+}
+
+// The person may be needed while the run's other agents are working. Show
+// minute-old waits once and keep untrusted control sequences out of the line.
+func TestUrHarnessParallelStatus(t *testing.T) {
+	waits := []sidecar.HarnessWaitRecord{
+		{On: "your approval to push", DurationMs: 240000},
+		{On: "an earlier write", DurationMs: 59999},
+	}
+	view := &sidecar.AgentWorkActivity{Busy: sidecar.AgentStateWorking, RunningCount: 3, NeedsYou: 1, Waits: waits}
+	line := urHarnessWorkStatus(view, nil)
+	if !strings.Contains(line, "Working · 1 waiting on you · 3 running · waiting on your approval to push · 4 min") ||
+		strings.Contains(line, "earlier write") {
+		t.Fatal(line)
+	}
+	program := urProgramStatusText(&sidecar.ProgramStatus{Busy: view.Busy, RunningCount: view.RunningCount, NeedsYou: view.NeedsYou, Waits: waits})
+	if !strings.Contains(program, "1 waiting on you") || !strings.Contains(program, "3 running") || strings.Contains(program, "earlier write") {
+		t.Fatal(program)
+	}
 }

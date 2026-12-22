@@ -154,7 +154,7 @@ func validateFixtureControls(expected Provenance, taskIds []string, controls []f
 	return nil
 }
 
-// Checks the source's specific request bounds. The paired scorer checks both modes and every cell of the combined prefix.
+// Checks the source's specific request bounds. The paired scorer checks both strengths and every cell of the combined prefix.
 func validateFixtureBatch(request fixtureBatchRequest, batch []Round, taskCount int) error {
 	if len(batch) != 2*request.roundCount {
 		return fmt.Errorf("harness fixture runner: got %d arm rounds for %d requested pairs", len(batch), request.roundCount)
@@ -165,7 +165,7 @@ func validateFixtureBatch(request fixtureBatchRequest, batch []Round, taskCount 
 		}
 		if len(round.Tasks) != taskCount {
 			return fmt.Errorf("harness fixture runner: %s round %d covers %d tasks, need %d",
-				round.Mode, round.Number, len(round.Tasks), taskCount)
+				round.Strength, round.Number, len(round.Tasks), taskCount)
 		}
 	}
 	return nil

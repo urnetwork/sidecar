@@ -100,11 +100,29 @@ func TestComputeGuardRefusesInOrder(t *testing.T) {
 		{
 			name: "an unimplemented feature",
 			set: func(fixture *computeFixture) string {
-				fixture.authState.load(fixture.networkId, ComputeAuthFeatureComputePolicy|ComputeAuthFeatureEnclaves)
+				fixture.authState.load(fixture.networkId, ComputeAuthFeatureComputePolicy|testComputeFeatureUnimplemented)
 				return fixture.token()
 			},
 			method: http.MethodGet, path: "/v1/catalog",
 			status: http.StatusServiceUnavailable, code: ComputeRefusalUpgradeRequired,
+		},
+		{
+			name: "an agents' enclave's incarnation",
+			set: func(fixture *computeFixture) string {
+				fixture.authState.load(fixture.networkId, ComputeFeaturesImplemented)
+				incarnationId := testComputeId("incarnation-a")
+				fixture.authState.admit(&ComputeCaller{
+					NetworkId: fixture.networkId, ClientId: testComputeId("client-i"), SidecarId: incarnationId,
+					TagIds: []sidecar.Id{testComputeId("tag:enclave"), testComputeId("tag:enclave-a")}, EnclaveIncarnation: true,
+				})
+				principal := fixture.principal(ComputeAudience)
+				principal.ClientId = connect.Id(testComputeId("client-i"))
+				sidecarId := connect.Id(incarnationId)
+				principal.SidecarId = &sidecarId
+				return fixture.authenticator.Issue(principal)
+			},
+			method: http.MethodGet, path: "/v1/catalog",
+			status: http.StatusForbidden, code: ComputeRefusalScope,
 		},
 		{
 			name: "a closed gate",
@@ -145,8 +163,22 @@ func TestComputeGuardRefusesInOrder(t *testing.T) {
 			status: http.StatusBadRequest, code: ComputeRefusalIdempotencyKeyRequired,
 		},
 		{
-			name:   "an approval route with no gate",
-			set:    sidecarToken,
+			name: "the budget gate has no verified snapshot",
+			set: func(fixture *computeFixture) string {
+				testComputePlacement(t, fixture, nil, false)
+				return sidecarToken(fixture)
+			},
+			method: http.MethodPost, path: "/v1/budget/raise", headers: map[string]string{ComputeIdempotencyKeyHeader: "effect-key-1"},
+			status: http.StatusServiceUnavailable, code: ComputeRefusalUnavailable, retryAfter: "1",
+		},
+		{
+			name: "an approval route with no gate",
+			set: func(fixture *computeFixture) string {
+				// Engine construction now installs the budget gate by default.
+				// Remove it only from this instance to exercise the missing gate.
+				fixture.engine.approvalGate = nil
+				return sidecarToken(fixture)
+			},
 			method: http.MethodPost, path: "/v1/budget/raise", headers: map[string]string{ComputeIdempotencyKeyHeader: "effect-key-1"},
 			status: http.StatusServiceUnavailable, code: ComputeRefusalUnavailable, retryAfter: "1",
 		},
@@ -192,7 +224,20 @@ func TestComputeGuardRefusesInOrder(t *testing.T) {
 	if caller == nil || caller.SidecarId != fixture.sidecarId || caller.NetworkId != fixture.networkId || caller.MemberId != fixture.memberId || !caller.Consented {
 		t.Fatalf("the handler's caller is %+v", caller)
 	}
+
+	// a network whose first head turned on every feature the root registers, enclaves among them (QD-1672, QD-1890),
+	// is served, not held
+	fixture.authState.load(fixture.networkId, ComputeFeaturesImplemented)
+	if recorder := fixture.serve(http.MethodGet, "/v1/catalog", fixture.token(), "", nil); recorder.Code != http.StatusOK {
+		t.Fatalf("a network with enclaves on: %d %s", recorder.Code, recorder.Body.String())
+	}
+	if counting.count() != 2 {
+		t.Fatalf("the handler ran %d times", counting.count())
+	}
 }
+
+// A feature bit the broker does not implement, which holds a network that turns it on (§16.6): one no feature names.
+const testComputeFeatureUnimplemented ComputeAuthFeatures = 64
 
 // A network whose state is not loaded answers 503 on every sidecar route and never runs a handler, through the fake
 // and through the real state over a cache that holds nothing, which is asked to load the network.

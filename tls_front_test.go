@@ -677,18 +677,19 @@ func (self *tlsFrontTestBackendListener) Addr() net.Addr {
 
 // A front on fakes, and what a test needs to reach it as a visitor through the edge.
 type tlsFrontFixture struct {
-	t            *testing.T
-	clock        *tlsFrontTestClock
-	listener     *tlsFrontTestListener
-	policy       *tlsFrontTestPolicy
-	secrets      *tlsFrontTestSecrets
-	backend      *tlsFrontTestBackend
-	certificate  *tls.Certificate
-	settings     *TlsFrontSettings
-	target       *TlsFrontTarget
-	issuerClient *http.Client
-	limits       func(ctx context.Context) (*QuotaLimits, error)
-	alpnChanges  chan struct{}
+	t                     *testing.T
+	clock                 *tlsFrontTestClock
+	listener              *tlsFrontTestListener
+	policy                *tlsFrontTestPolicy
+	visitorTokenDirectory string
+	secrets               *tlsFrontTestSecrets
+	backend               *tlsFrontTestBackend
+	certificate           *tls.Certificate
+	settings              *TlsFrontSettings
+	target                *TlsFrontTarget
+	issuerClient          *http.Client
+	limits                func(ctx context.Context) (*QuotaLimits, error)
+	alpnChanges           chan struct{}
 	// runs inside each handshake, after dispatch has read the grant, when set before the front starts
 	onCertificate func()
 	issuerUrl     string
@@ -834,11 +835,13 @@ func newTlsFrontFixture(t *testing.T, configure func(fixture *tlsFrontFixture)) 
 			}
 			return fixture.certificate, nil
 		},
-		Secrets:      fixture.secrets,
-		IssuerUrl:    fixture.issuerUrl,
-		IssuerClient: fixture.issuerClient,
-		Limits:       fixture.limits,
-		DialTarget:   fixture.backend.dial,
+		VisitorTokenDirectory: fixture.visitorTokenDirectory,
+		VisitorTokenInProcess: fixture.visitorTokenDirectory == "",
+		Secrets:               fixture.secrets,
+		IssuerUrl:             fixture.issuerUrl,
+		IssuerClient:          fixture.issuerClient,
+		Limits:                fixture.limits,
+		DialTarget:            fixture.backend.dial,
 		AlpnChanged: func() {
 			fixture.alpnChanges <- struct{}{}
 		},
@@ -1167,6 +1170,51 @@ func TestTlsFrontNegotiatesX25519MLKEM768First(t *testing.T) {
 	config.MaxVersion = tls.VersionTLS12
 	if conn, err := fixture.dialTls(config, nil); err != nil || conn.ConnectionState().Version != tls.VersionTLS12 {
 		t.Errorf("TLS 1.2: %v", err)
+	}
+}
+
+// The front counts a visitor once per successful older-group handshake, even
+// on TLS 1.3. A failed handshake and a hybrid session contribute nothing.
+func TestTlsFrontCountsOlderVisitorSessions(t *testing.T) {
+	fixture := newTlsFrontFixture(t, nil)
+	refused := tlsFrontTestClientConfig(tlsAlpnHttp11)
+	refused.ServerName = tlsFrontTestOtherName
+	refused.MaxVersion = tls.VersionTLS12
+	if _, err := fixture.dialTls(refused, nil); err == nil {
+		t.Fatal("a hello for another name completed")
+	}
+	for _, test := range []struct {
+		version uint16
+		group   tls.CurveID
+		count   uint64
+	}{
+		{version: tls.VersionTLS13, group: tls.X25519MLKEM768, count: 0},
+		{version: tls.VersionTLS12, group: tls.X25519, count: 1},
+		{version: tls.VersionTLS13, group: tls.X25519, count: 2},
+	} {
+		config := tlsFrontTestClientConfig(tlsAlpnHttp11)
+		config.MaxVersion = test.version
+		config.CurvePreferences = []tls.CurveID{test.group}
+		conn, err := fixture.dialTls(config, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if state := conn.ConnectionState(); state.Version != test.version || state.CurveID != test.group {
+			t.Fatalf("version %x, group %v", state.Version, state.CurveID)
+		}
+		// Wait for the server to finish the handshake and serve this stream.
+		if _, err := io.WriteString(conn, "GET / HTTP/1.1\r\nHost: "+tlsFrontTestServerName+"\r\n\r\n"); err != nil {
+			t.Fatal(err)
+		}
+		response, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		fixture.backend.nextRequest(t)
+		if got := fixture.front.OlderTlsSessionCount(); got != test.count {
+			t.Fatalf("after %v: counted %d older sessions, want %d", test.group, got, test.count)
+		}
 	}
 }
 

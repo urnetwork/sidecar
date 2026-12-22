@@ -100,7 +100,7 @@ func searchFetchOrder(manifest *SearchManifest, plan *SearchSyncPlan, lacking ma
 	files := []ordered{}
 	for _, wanted := range plan.Wanted {
 		parsed, ok := indexParsePath(wanted.Path, companion)
-		if !ok || (parsed.kind != indexPathErasureSet && parsed.rootNumber != rootNumber) {
+		if !ok || !searchPathInRoot(parsed, rootNumber) {
 			continue
 		}
 		inLatest, rank := searchFetchRank(parsed)
@@ -367,6 +367,7 @@ func (self *SearchSync) stage(ctx context.Context, ref *searchSyncRef, plan *Sea
 	switch parsed.kind {
 	case indexPathSlot, indexPathLargeEntry:
 		slot := validated.slot
+		staged.Extractor = slot.header.Extractor
 		staged.WindowDays = slot.header.BucketDays
 		for _, row := range slot.header.Coverage {
 			refId, err := IdFromBytes(row.RefId)
@@ -389,6 +390,7 @@ func (self *SearchSync) stage(ctx context.Context, ref *searchSyncRef, plan *Sea
 		if err != nil {
 			return nil, err
 		}
+		staged.Extractor = reader.layout.header.Extractor
 		slot := SearchVersionSlot{Kind: SearchVersionAll}
 		if parsed.kind == indexPathBucketShard {
 			slot = SearchVersionSlot{Kind: SearchVersionShards, StartDay: parsed.bucketStartDay}

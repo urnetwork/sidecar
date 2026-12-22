@@ -14,8 +14,8 @@
 //
 // Every answer of the state is three-valued as the real one's: a sidecar the state does not hold, one of another
 // network, a removed or parked or suspended one, or an untagged one whose member is gone, is denied; only a held
-// admission is allowed. The state keeps no snapshot (ComputeCaller.Snapshot is nil), so an area that reads the
-// projection from the caller reads it as unknown, as the real state's absence reads.
+// admission is allowed. A test can install a synthetic projection on one network. Without one,
+// areas that require a projection keep treating the absent state as unknown.
 //
 // Safe for concurrent use: one lock guards the state, and no method calls out while holding it.
 
@@ -71,6 +71,7 @@ type FakeComputeSidecar struct {
 
 // One network the state holds.
 type fakeComputeNetwork struct {
+	snapshot *sidecar.AclGateSnapshot
 	loaded   bool
 	features computeservice.ComputeAuthFeatures
 	// members by id, each with its role
@@ -409,6 +410,7 @@ func (self *FakeComputeAuthState) Caller(principal *sidecar.Principal) (*compute
 		return nil, computeservice.ComputeAuthDenied
 	}
 	caller := &computeservice.ComputeCaller{
+		Snapshot:           network.snapshot,
 		Principal:          principal,
 		NetworkId:          networkId,
 		ClientId:           sidecar.Id(principal.ClientId),

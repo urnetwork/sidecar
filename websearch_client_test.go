@@ -33,21 +33,22 @@ import (
 
 // The world a search runs in.
 type testWebSearchWorld struct {
-	t        *testing.T
-	clock    *sidecartest.FakeClock
-	base     *computetest.FakeBase
-	parallel *computetest.FakeParallel
-	payer    *computetest.FakeEvmKey
-	signer   hpke.PrivateKey
-	line     *sidecar.WebSearchPolicyLine
-	policy   *testWebSearchPolicy
-	broker   *testWebSearchBroker
-	dialer   *testWebSearchDialer
-	budget   *testWebSearchBudget
-	store    *sidecartest.FakeStore
-	outcomes *sidecar.WebSearchOutcomeLog
-	client   *sidecar.WebSearchClient
-	settings *sidecar.WebSearchSettings
+	t             *testing.T
+	clock         *sidecartest.FakeClock
+	base          *computetest.FakeBase
+	parallel      *computetest.FakeParallel
+	payer         *computetest.FakeEvmKey
+	signer        hpke.PrivateKey
+	line          *sidecar.WebSearchPolicyLine
+	policy        *testWebSearchPolicy
+	broker        *testWebSearchBroker
+	dialer        *testWebSearchDialer
+	budget        *testWebSearchBudget
+	store         *sidecartest.FakeStore
+	outcomes      *sidecar.WebSearchOutcomeLog
+	client        *sidecar.WebSearchClient
+	computeNeeded func(action string)
+	settings      *sidecar.WebSearchSettings
 }
 
 // What a world is built with beyond its defaults.
@@ -116,15 +117,16 @@ func newTestWebSearchWorld(t *testing.T, args *testWebSearchWorldArgs) *testWebS
 // A client over the world's seams, as a restart builds one.
 func (self *testWebSearchWorld) newClient() *sidecar.WebSearchClient {
 	client, err := sidecar.NewWebSearchClient(&sidecar.WebSearchClientArgs{
-		Settings: self.settings,
-		Policy:   self.policy,
-		Broker:   self.broker,
-		Dialer:   self.dialer,
-		Budget:   self.budget,
-		Outcomes: self.outcomes,
-		Clock:    self.clock,
-		RootCAs:  self.parallel.RootCAs(),
-		Version:  "2026.11.27-test",
+		Settings:      self.settings,
+		Policy:        self.policy,
+		Broker:        self.broker,
+		Dialer:        self.dialer,
+		Budget:        self.budget,
+		Outcomes:      self.outcomes,
+		ComputeNeeded: self.computeNeeded,
+		Clock:         self.clock,
+		RootCAs:       self.parallel.RootCAs(),
+		Version:       "2026.11.27-test",
 	})
 	if err != nil {
 		self.t.Fatal(err)
@@ -781,6 +783,26 @@ func TestWebSearchClientRetrySameAuthorization(t *testing.T) {
 	}
 }
 
+// A payment stop after the unpaid offer ends this search immediately,
+// before a signature, a paid retry, a settlement or a catalog refresh.
+func TestPausedWebSearchStopsBeforeRetry(t *testing.T) {
+	world := newTestWebSearchWorld(t, nil)
+	world.broker.refusals = []*sidecar.ComputeServiceError{{
+		Route: "POST /v1/search/authorize", Status: http.StatusServiceUnavailable,
+		Code: sidecar.ComputeRefusalPaused, RetryAfter: 15 * time.Minute,
+	}}
+	_, err := world.client.Search(t.Context(), testWebSearchQuery())
+	var refusal *sidecar.WebSearchError
+	if !errors.As(err, &refusal) || refusal.Code != sidecar.WebSearchCodePaused || refusal.RetryAfter != 15*time.Minute ||
+		refusal.Message != "Paid search is paused. Continue without web search." {
+		t.Fatalf("lost payment pause: %v", err)
+	}
+	if world.policy.refreshes != 0 || len(world.broker.requests) != 1 || len(world.broker.answers) != 0 || len(testWebSearchPaid(world.parallel.Requests())) != 0 ||
+		len(world.parallel.Settlements()) != 0 || world.budget.released != 1 {
+		t.Fatal("retried, signed, paid or kept the hold after a payment stop")
+	}
+}
+
 // The broker's refusals answer as the search's, nothing paid and the hold released: search_off, insufficient_quota,
 // rate_limited with its time, payee_refused, capacity; catalog_stale fetches the catalog and asks once more.
 func TestWebSearchClientBrokerRefusals(t *testing.T) {
@@ -1032,5 +1054,30 @@ func TestWebSearchClientBudgetFirst(t *testing.T) {
 	}
 	if world.broker.requestCount() != 0 || len(world.parallel.Requests()) != 0 || len(world.dialer.asked) != 0 {
 		t.Fatal("past the budget, the gateway or the broker was asked")
+	}
+}
+
+// Search should ask for credit only when the broker refused a payment
+// for lack of balance, never for an agent's budget or an outstanding hold.
+func TestComputeNeededOnSearchAuthorization(t *testing.T) {
+	for _, test := range []struct {
+		reason  string
+		prompts int
+	}{
+		{reason: sidecar.InferQuotaReasonBudget},
+		{reason: sidecar.InferQuotaReasonHeld},
+		{reason: ""},
+		{reason: sidecar.InferQuotaReasonBalance, prompts: 1},
+	} {
+		world := newTestWebSearchWorld(t, nil)
+		var actions []string
+		world.computeNeeded = func(action string) { actions = append(actions, action) }
+		world.client = world.newClient()
+		world.broker.refusal = &sidecar.ComputeServiceError{Code: sidecar.WebSearchCodeInsufficientQuota, Reason: test.reason}
+		_, err := world.client.Search(context.Background(), testWebSearchQuery())
+		if sidecar.WebSearchErrorCode(err) != sidecar.WebSearchCodeInsufficientQuota || len(actions) != test.prompts ||
+			len(actions) != 0 && actions[0] != sidecar.ComputeActionSearch {
+			t.Fatalf("reason %s ended %v, prompts %v", test.reason, err, actions)
+		}
 	}
 }

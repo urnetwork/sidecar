@@ -68,7 +68,8 @@ func (self *testListenService) registrations(ctx context.Context, args *SocketRe
 			PublicKey:        testAdmissionKey.Public().(ed25519.PublicKey),
 			ExpireTimeMillis: uint64(testSocketNow.Add(24 * time.Hour).UnixMilli()),
 		}},
-		UrnetworkEdge: &urnetworkEdge,
+		LeaseTicketKeys: testSocketLeaseKeys(args.Registrations, statuses),
+		UrnetworkEdge:   &urnetworkEdge,
 	}, nil
 }
 
@@ -180,15 +181,19 @@ func (self *testListenFixture) ticket(t testing.TB, listener *SocketListener, mu
 		ExpireTimeMillis: nowMillis + 30_000,
 		PolicyVersion:    5,
 	}
+	// the listener's lease key, by its name key as the scripted service gave it (testSocketLeaseKeys)
+	var leaseKey []byte
 	if listener.namespace.blinded() {
 		ticket.NameToken = listener.nameTokens()[0]
+		leaseKey = testSocketLeaseKey(string(ticket.NameToken))
 	} else {
 		ticket.Name = listener.name
+		leaseKey = testSocketLeaseKey(ticket.Name)
 	}
 	if mutate != nil {
 		mutate(ticket)
 	}
-	signed, err := SignSocketTicket(testAdmissionKeyId, testAdmissionKey, ticket)
+	signed, err := IssueSocketTicket(testAdmissionKeyId, testAdmissionKey, leaseKey, ticket)
 	if err != nil {
 		t.Fatal(err)
 	}

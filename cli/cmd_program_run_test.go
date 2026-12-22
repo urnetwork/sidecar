@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -16,8 +17,9 @@ import (
 // A daemon serving ur program's methods over one saved program, its runs started by the real ProgramRun's checks up to
 // the Harness, which this test answers with a run of its own: what each program.run asked, and the run it answered.
 type testUrProgramRunDaemon struct {
-	program *sidecar.Program
-	result  *sidecar.ProgramRunResult
+	program    *sidecar.Program
+	result     *sidecar.ProgramRunResult
+	management func(*sidecar.ProgramRunArgs) (*sidecar.ProgramRunResult, error)
 
 	stateLock sync.Mutex
 	asked     []sidecar.ProgramRunArgs
@@ -55,6 +57,9 @@ func (self *testUrProgramRunDaemon) register(t *testing.T) func(daemon *sidecar.
 				self.stateLock.Lock()
 				self.asked = append(self.asked, *args)
 				self.stateLock.Unlock()
+				if args.Enclave != "" && self.management != nil {
+					return self.management(args)
+				}
 				result, err := run.Start(ctx, args)
 				if errors.Is(err, errTestUrProgramRunHarness) {
 					return self.result, nil
@@ -105,11 +110,12 @@ func TestUrProgramRunInputs(t *testing.T) {
 	tty := &testTty{lines: []string{"2026-12-14"}}
 	cli.openTty = func() (urTty, error) { return tty, nil }
 	id := program.Id.String()
-	if code := cli.main(t.Context(), []string{"ur", "program", "run", id, "--input=goal=Sales = north", "--input=notes=" + notes}); code != urExitOk {
+	if code := cli.main(t.Context(), []string{"ur", "program", "run", id, "--deadline=2030-05-02T14:00:00-05:00", "--input=goal=Sales = north", "--input=notes=" + notes}); code != urExitOk {
 		t.Fatalf("run exit %d, stderr %q", code, stderr.String())
 	}
 	calls := fake.calls()
 	if len(calls) != 1 || calls[0].Program != program.Id || calls[0].Enclave != "" || !calls[0].Confirmed ||
+		!calls[0].Deadline.Equal(time.Date(2030, 5, 2, 19, 0, 0, 0, time.UTC)) ||
 		len(calls[0].Inputs) != 3 || calls[0].Inputs["goal"] != "Sales = north" || calls[0].Inputs["week"] != "2026-12-14" ||
 		calls[0].Inputs["notes"] != "north: 12\nsouth: 9\n" {
 		t.Fatalf("program.run asked %+v", calls)
@@ -142,6 +148,7 @@ func TestUrProgramRunInputs(t *testing.T) {
 		message string
 		daemon  bool
 	}{
+		{args: []string{"--deadline=2030-05-02T14:00:00-05:00", "--enclave=build-box"}, message: "--deadline cannot be sent to an enclave"},
 		{args: []string{"--input=goal=Sales", "--input=notes=" + notes}, message: "input week is missing (Which week?)"},
 		{args: []string{"--input=goal", "--input=week=2026-12-07", "--input=notes=" + notes}, message: "--input takes <name>=<value>"},
 		{args: []string{"--input=goal=a", "--input=goal=b", "--input=week=2026-12-07", "--input=notes=" + notes}, message: "given twice"},
@@ -164,14 +171,69 @@ func TestUrProgramRunInputs(t *testing.T) {
 		}
 	}
 
-	// a run in an enclave is refused not_built before the program's inputs are read
+	// A remote run reads the same inputs. This daemon has no verified enclave host.
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"y"}}, nil }
 	stdout.Reset()
 	stderr.Reset()
-	if code := cli.main(t.Context(), []string{"ur", "program", "run", id, "--enclave=build-box"}); code == urExitOk ||
+	if code := cli.main(t.Context(), []string{"ur", "program", "run", id, "--enclave=build-box", "--input=goal=sales", "--input=week=2026-12-14", "--input=notes=" + notes}); code == urExitOk ||
 		!strings.Contains(stderr.String(), "not_built") {
 		t.Fatalf("run --enclave exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
 	}
-	if calls := fake.calls(); calls[len(calls)-1].Enclave != "build-box" || len(calls[len(calls)-1].Inputs) != 0 {
+	if calls := fake.calls(); calls[len(calls)-1].Enclave != "build-box" || len(calls[len(calls)-1].Inputs) != 3 ||
+		calls[len(calls)-1].Inputs["notes"] != "north: 12\nsouth: 9\n" {
 		t.Fatalf("program.run asked %+v for a run in an enclave", calls[len(calls)-1])
+	}
+}
+
+// The exact named target needs a pre-dispatch terminal review even
+// outside a Harness. The management double answers only that target.
+func TestUrProgramRunInEnclave(t *testing.T) {
+	program := &sidecar.Program{
+		Id: sidecar.NewId(), Kind: sidecar.ProgramKindImported, Name: "Weekly review", Entry: "lead", Source: "synthetic",
+		Agents: []sidecar.ProgramAgent{{Spec: sidecar.HarnessAgentSpec{Name: "lead", Model: "example-model",
+			Profile: sidecar.HarnessProfileEnclave, Instructions: "Review this goal."}, Role: "Reviewer"}},
+		Inputs: []sidecar.ProgramInput{{Name: "goal", Kind: sidecar.ProgramInputText, Prompt: "What should it cover?"}},
+	}
+	expected := &sidecar.ProgramRunResult{Program: program.Id, Agent: sidecar.NewId(), Name: "lead", Run: sidecar.NewId(), Model: "example-model"}
+	fake := &testUrProgramRunDaemon{program: program, management: func(args *sidecar.ProgramRunArgs) (*sidecar.ProgramRunResult, error) {
+		if !args.Confirmed || args.Program != program.Id || args.Enclave != "build-box" || len(args.Inputs) != 1 {
+			return nil, sidecar.ErrProgramConfirmationRequired
+		}
+		if args.Inputs["goal"] != "private text" {
+			return nil, errors.New("unconfirmed remote outcome")
+		}
+		return expected, nil
+	}}
+	started := startTestUrDaemon(t, shortTestDirectory(t), fake.register(t))
+	cli, stdout, stderr := newTestUrCli(started.socketPath)
+	id := program.Id.String()
+	invoke := func(name, goal string) int {
+		stdout.Reset()
+		stderr.Reset()
+		return cli.main(t.Context(), []string{"ur", "program", "run", id, "--enclave=" + name, "--input=goal=" + goal})
+	}
+	cli.openTty = func() (urTty, error) { return nil, errors.New("no terminal") }
+	if code := invoke("build-box", "private text"); code == urExitOk || len(fake.calls()) != 0 {
+		t.Fatal("missing terminal")
+	}
+	tty := &testTty{lines: []string{"n", "yes", "y"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	for _, name := range []string{"", "../host", "bad\nname"} {
+		if code := invoke(name, "private text"); code == urExitOk || len(fake.calls()) != 0 {
+			t.Fatalf("invalid destination %q", name)
+		}
+	}
+	if code := invoke("build-box", "private text"); code != urExitOk || len(fake.calls()) != 0 || !strings.Contains(stdout.String(), "Nothing started.") {
+		t.Fatal("declined launch", code, stderr.String())
+	}
+	if code := invoke("build-box", "private text"); code != urExitOk || len(fake.calls()) != 1 ||
+		!strings.Contains(stdout.String(), expected.Run.String()) || !strings.Contains(stdout.String(), "Started on enclave build-box.") {
+		t.Fatal("approved launch", code, stderr.String())
+	}
+	if code := invoke("build-box", "lost"); code == urExitOk || len(fake.calls()) != 2 || !strings.Contains(stderr.String(), "unconfirmed remote outcome") {
+		t.Fatal("retried or downgraded attempt", code, stderr.String())
+	}
+	if got := tty.written.String(); strings.Count(got, "Run program "+id+" with these inputs on enclave build-box?") != 3 || strings.Contains(got, "private text") {
+		t.Fatal("review did not identify the exact target privately")
 	}
 }

@@ -9,6 +9,13 @@ amends ends with a line naming it. This file keeps only what the fold could not 
 index of where each answer now stands. Its text before the fold, every item as recorded, is in git history: sidecar
 50d617c3f.
 
+Four of the plan's readings had left this file before the fold: QD-1248 to QD-1251, which the owner folded into
+DESIGN-COMPUTE.md §3.3 and §26 on 2026-11-24, in the change that lined §26 up with
+[owner decision 778](DESIGN.md#od-778) (sidecar e9478d45), and which track dr18-compute-fences then took out (6291c6284;
+their items as recorded are in its parent). The fold did not index them. Since 2026-12-17 (the amendments audit's AU-14)
+each stands in DESIGN-COMPUTE.md as the others do, in a paragraph that begins "Amended by the owner" and names where
+the owner's own words carry it, which govern, and the index below lists them.
+
 Since 2026-12-06 every other design change, fixes included, is an entry in [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md)
 ([HANDOFF.md](HANDOFF.md) section 11), and nothing new is added here. The second pass's entries quote DESIGN-COMPUTE.md
 as the fold left it.
@@ -25,8 +32,8 @@ Builds: BAL-M12-21, INFER-M12-04, INFER-M12-05. Question: `compute-plan-q-bal-16
 **Not folded (2026-12-15).** The owner later decided Q-BAL-16 against this answer: "Charge past the budget" (QD-1678,
 2026-12-02, the simplification review's Q-BAL-16), and again on 2026-12-09 (CO-103, which
 [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) entry 16 folds with CO-104). Marking Q-BAL-16 confirmed would record an
-answer the owner has since refused, so DESIGN-COMPUTE.md keeps it open in Appendix G.1 and G.2 as entry 16's quotes find
-it, and this answer stays here as the record of what stood before.
+answer the owner has since refused. Entry 28 item 12 and CO-103 settle Q-BAL-16 in full against the network.
+This answer stays here as the record of what stood before.
 
 ## What the fold did not write
 
@@ -34,15 +41,17 @@ it, and this answer stays here as the record of what stood before.
   §10.1 and §10.10, with a line naming it in §4.2, §4.4, §4.7, §4.9, §9.1 and §19.2. It does not rewrite each row the
   compute plan's CR-1 to CR-30 name (`.stack/plan/COMPUTE-AMENDMENTS.md`): the answer governs those rows where they
   differ. The simplification of 2026-12-02 (QD-1636 to QD-1638) replaced the automated payout of CR-3 and CR-13 to
-  CR-30, later answers changed Chutes' terms in CR-8, CR-10, CR-11 and CR-29, and DESIGN-SECOND-PASS.md's entries 10 and
-  25 rewrite those rows with them. CR-1's CO-56 went to the owner's own CO-56, so the owner's words carry no CO number
+  CR-30, later answers changed Chutes' terms in CR-8, CR-10, CR-11 and CR-29, and DESIGN-SECOND-PASS.md's entry 28
+  rewrites those rows with them. CR-1's CO-56 went to the owner's own CO-56, so the owner's words carry no CO number
   until the owner's numbering gives one ([owner decision 906](DESIGN.md#od-906) holds them in DESIGN.md).
 - **§14.6's rows.** The answers that change compute's metadata rows stand at the end of §14.6, whole or in a line
   naming those placed in their main sections (QD-1237, QD-1243, QD-1252, QD-1367, QD-1374, QD-1388, QD-1409, QD-1434, QD-1438, QD-1452, QD-1460, QD-1461, QD-1475, QD-1476 and QD-1491); DESIGN.md's §2.8 already carries their words, and
   the rows' own cells are not rewritten.
 - **QD-1379's ticket path.** The reading noted that §5.4 serves the policy at `https://ur.io/compute/policy/v1/<version>.json`
-  and the tickets at `ur.io/compute/policy/<version>/tickets/<day>.bin`, without the `v1` segment; the fold leaves both
-  as written.
+  and the tickets at `ur.io/compute/policy/<version>/tickets/<day>.bin`, without the `v1` segment; the fold left both
+  as written. Since 2026-12-17 (the amendments audit's AU-14) §5.4's QD-1379 paragraph gives the path the build serves
+  and fetches, `https://ur.io/compute/policy/v1/tickets/<day>.bin`, beside the policy files (`AttestSettings.FetchBaseUrls`,
+  attest_policy_fetch.go), and says how it reads the reading's `<version>`.
 - **The later capture.** Track compute-amendment-capture (sidecar e5416c22, never landed) filed later owner decisions
   in this file: QD-1485 (2026-11-30), which no design document carried, and which the fold places in §28.16 and
   Appendix J; and QD-1636 to QD-1638, QD-1658, QD-1671, QD-1696 and QD-1697 (2026-12-02 and after), which
@@ -70,6 +79,10 @@ it, and this answer stays here as the record of what stood before.
 | QD-1245 | the plan's reading | §10.5 |
 | QD-1246 | the plan's reading | §14.3 |
 | QD-1247 | the plan's reading | §4.6 |
+| QD-1248 | the plan's reading | §26.7, folded by the owner (e9478d45) |
+| QD-1249 | the plan's reading | §26.5, folded by the owner (e9478d45) |
+| QD-1250 | the plan's reading | §3.3, folded by the owner (e9478d45) |
+| QD-1251 | the plan's reading | §26.5, folded by the owner (e9478d45) |
 | QD-1252 | the plan's reading | §9.4 |
 | QD-1253 | the plan's reading | §15.4 |
 | QD-1254 | the plan's reading | Appendix D |
@@ -92,12 +105,12 @@ it, and this answer stays here as the record of what stood before.
 | QD-1271 | Q-CONN-17 | confirmed where §25.16 asks it, and in Appendix B |
 | QD-1272 | Q-CONN-4 | confirmed where §25.16 asks it, and in Appendix B |
 | QD-1273 | Q-CONN-9 | confirmed where §25.16 asks it, and in Appendix B |
-| QD-1274 | Q-CPHASE-2 | confirmed where §19.10 asks it, and in Appendix B |
+| QD-1274 | Q-CPHASE-2 | superseded by CO-82 and CO-84, see §19.10 and Appendix B |
 | QD-1275 | Q-CPHASE-3 | confirmed where §19.10 asks it, and in Appendix B |
 | QD-1276 | Q-CTRUST-1 | confirmed where §2.10 asks it, and in Appendix B |
 | QD-1277 | Q-CTRUST-2 | confirmed where §2.10 asks it, and in Appendix B |
 | QD-1278 | Q-CTXH-1 | confirmed where §24.14 asks it, and in Appendix B |
-| QD-1279 | Q-CTXH-10 | confirmed where §24.14 asks it, and in Appendix B |
+| QD-1279 | Q-CTXH-10 | confirmed by CO-75 in §24.14 and Appendix B |
 | QD-1280 | Q-CTXH-11 | confirmed where §24.14 asks it, and in Appendix B |
 | QD-1281 | Q-CTXH-14 | confirmed where §24.14 asks it, and in Appendix B |
 | QD-1282 | Q-CTXH-15 | confirmed where §24.14 asks it, and in Appendix B |
@@ -131,17 +144,17 @@ it, and this answer stays here as the record of what stood before.
 | QD-1310 | Q-GW-5 | confirmed where §8.12 asks it, and in Appendix B |
 | QD-1311 | Q-GW-6 | confirmed where §8.12 asks it, and in Appendix B |
 | QD-1312 | Q-GW-7 | confirmed where §8.12 asks it, and in Appendix B |
-| QD-1313 | Q-HARN-1 | confirmed where §7.14 asks it, and in Appendix B |
-| QD-1314 | Q-HARN-10 | confirmed where §7.14 asks it, and in Appendix B |
-| QD-1315 | Q-HARN-11 | confirmed where §7.14 asks it, and in Appendix B |
-| QD-1316 | Q-HARN-2 | confirmed where §7.14 asks it, and in Appendix B |
-| QD-1317 | Q-HARN-3 | confirmed where §7.14 asks it, and in Appendix B |
-| QD-1318 | Q-HARN-4 | confirmed where §7.14 asks it, and in Appendix B |
-| QD-1319 | Q-HARN-5 | confirmed where §7.14 asks it, and in Appendix B |
-| QD-1320 | Q-HARN-6 | confirmed where §7.14 asks it, and in Appendix B |
-| QD-1321 | Q-HARN-7 | confirmed where §7.14 asks it, and in Appendix B |
-| QD-1322 | Q-HARN-8 | confirmed where §7.14 asks it, and in Appendix B |
-| QD-1323 | Q-HARN-9 | confirmed where §7.14 asks it, and in Appendix B |
+| QD-1313 | Q-HARN-1 | confirmed where §7.15 asks it, and in Appendix B |
+| QD-1314 | Q-HARN-10 | confirmed where §7.15 asks it, and in Appendix B |
+| QD-1315 | Q-HARN-11 | confirmed where §7.15 asks it, and in Appendix B |
+| QD-1316 | Q-HARN-2 | confirmed where §7.15 asks it, and in Appendix B |
+| QD-1317 | Q-HARN-3 | confirmed where §7.15 asks it, and in Appendix B |
+| QD-1318 | Q-HARN-4 | confirmed where §7.15 asks it, and in Appendix B |
+| QD-1319 | Q-HARN-5 | confirmed where §7.15 asks it, and in Appendix B |
+| QD-1320 | Q-HARN-6 | confirmed where §7.15 asks it, and in Appendix B |
+| QD-1321 | Q-HARN-7 | confirmed where §7.15 asks it, and in Appendix B |
+| QD-1322 | Q-HARN-8 | confirmed where §7.15 asks it, and in Appendix B |
+| QD-1323 | Q-HARN-9 | confirmed where §7.15 asks it, and in Appendix B |
 | QD-1324 | Q-INFER-1 | confirmed where §6.11 asks it, and in Appendix B |
 | QD-1325 | Q-INFER-6 | confirmed where §6.11 asks it, and in Appendix B |
 | QD-1326 | Q-INFER-7 | confirmed where §6.11 asks it, and in Appendix B |

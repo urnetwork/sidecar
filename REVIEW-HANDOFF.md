@@ -1,5 +1,175 @@
 # Sidecar: implementation review handoff
 
+## Current review targets for FINAL-MERGE1
+
+The November assessment below describes the original draft. Review the local `sidecar` branches together. The
+[delivery record](FINALIZE3.md) identifies the new work and remaining holds. Use the [integration targets](INTEGRATION.md#final-merge1-integration-targets)
+for the changed entry points and the [execution guide](handoff/fm1/README.md) to check the evidence.
+
+For each change, follow the caller through the SDK or CLI to the device, broker and durable state. Check what a
+second device, a retry and an older client observe. A successful synthetic test covers its fixture only. Keep
+release, account, provider, legal and hardware evidence separate.
+
+### Source acceptance and the integration handoff
+
+The December 21 source roster records 474 accepted members, zero pending or unreconciled entries, and one owner-deferred board track. QD-2260 waives remaining runtime waiting for this source/merge handoff. Previously observed failures, expected refusals, unrun checks and external holds retain their actual status. The successor developer owns the outstanding runtime and broader integration tests in [INTEGRATION.md](INTEGRATION.md#integration-work-handed-to-the-next-developer). Source acceptance and Git publication leave those qualification duties open.
+
+Review the new corrections against their preserved actual evidence.
+
+- For session claims and orderly shutdown, check ownership at claim, release, retry and each shutdown wait. Preserve the observed stale-claim and wait-registration failures and their scoped corrected controls.
+- For public SDK factory cleanup, check that the device completes any pending generation clear before a successful join returns. A delayed load must leave the next owner’s snapshot intact without a second write. Preserve the original failure and corrected barrier witnesses in both profiles.
+- For Page Worker fixture inventory, the Android owner-payout scanner and Burner clipboard wiring, inspect the original errors, targeted fixture corrections and actual receiving source. Keep current native Android packaging, prior JVM results and real connected-device/distribution evidence distinct.
+- For service retention, W216 corrects a test declaration. The original D2 plain and hooks failures remain actual red results. The three direct corrected model tests are unissued and assigned to the integration successor. Keep actual registry setup errors and all original successful service cells in the record.
+- For operational checks, QD-2259 permits independently isolated trials and groups to overlap without routine admission review or numerical test quotas. Preserve actual shared fixture ownership, stateful order and physical safeguards. The W214 prompt cut and W215 numeric/private heavy wrapper installation passed independent actual postflight. QD-2260 applies to this source closeout, with the remaining runtime assigned to the successor. It changes no observed result.
+
+The original review targets below remain the behavioral review agenda. Check hardware, privacy, provider, legal, signing and deployment requirements within their actual authorized scope.
+
+1. **Payments.** Trace a compute credit purchase from the approved broker top-up to a single ledger posting.
+   Repeat with another network, a used approval and a retired renewal request. Confirm that device credentials
+   cannot use the general payment routes. Check the released native compatibility adapters separately from
+   the generated API surface.
+2. **Beta access.** Follow a join racing an operator preview. A waitlisted account keeps its place. A manual
+   admission has its own count. Check a paused program and a full cohort before testing the readout deadline.
+3. **Work and disclosure.** Reconcile the CLI, Worker and mobile choices with the SDK snapshots and the
+   enrolled device's current policy. Check withdrawal between preview and use, a change of identity and
+   cancellation during a retry. Compare the visible receipt with the state committed on the device.
+4. **Imported programs.** Verify the installation receipt on the originating enrolled host. A second device
+   may see the signed reference without gaining the ability to run it, approve charges or raise the budget.
+   Test a stale review after a new installation, a changed limit and a month boundary.
+5. **Calendar and search.** Inspect the journal sequence used for each calendar card after a paused write.
+   Exercise a shared search before the reader creates a personal vault. Verify that the indexer's receipt
+   belongs to the reader and that revoking the share terminates the existing cursor.
+6. **Dispatch and retry.** Check that the MCP catalog offers one `enclave_exec` registration. Reject
+   ambiguous selectors before dispatch. Confirm that a failed continuation or uncertain delivery to an
+   attached client cannot silently send a second request. Review the selected model after reconnect.
+7. **Enclave accounting.** Match the accepted offer and interval boundaries to the durable receipt.
+   Race a delayed keeper against suspension and a second owner. Follow held funds through dispatch,
+   release and replay. Check the signed history before reopening a lost session.
+8. **Pairing and readers.** Distinguish an explicit unpairing from a lost device. Require the same
+   member and key and both fresh confirmations. Try duplicate JSON fields at several depths, including
+   escaped spellings of the same key. Check that the reader rejects the answer before returning any data.
+9. **Thread permissions.** Check all 25 method names against their network and confirmation requirements.
+   Verify that each thread operation rejects calls from an agent before looking up a Harness. Check the
+   four confirmation paths separately from personal reads and the network's device selection.
+10. **Mail records.** Trace the authoritative answer and cache grace period through both private resolvers.
+    Keep operator page timing distinct from user prompts. Test cancellation, recovery and two concurrent
+    affected names. Check that a copied resolver observation cannot corroborate itself.
+11. **Forwarding.** Review QD-2234 against the generated file list for each extension. Prove native cloud
+    recovery and an absent forwarding hook. Confirm that a user cannot act through the forwarding role.
+    Check Harness and MCP archive protections on both sides of the directory boundary.
+12. **Mail history.** Follow a failure and recovery through the pending migration, server, enrolled client
+    and Android display. Compare the current member and admin projections after a role change. Check
+    stale, duplicate and corrected observations independently from a recorded repair.
+13. **DMARC review.** Follow QD-2244 and QD-2245 from authenticated report intake to the Android
+    clipboard. Match an aggregate to its sealed home before trusting any sender. Verify uninterrupted
+    ownership and intake coverage across the entire review window. Try an incomplete first day and a
+    changed device. Approval permits one copy. Keep rollout disabled until the operator supplies evidence.
+14. **Hosted reads.** Verify that the relay reads the compiled policy for the signed base. Exercise the
+    temporary absence of local details with the existing ACL follower test. Recheck the denial after
+    revocation and reconnect.
+15. **SSH and program access.** Compare measured guest evidence, fresh challenges and the active
+    enrollment for both hosting modes. Try a missing guest and stale evidence. Keep the device attach
+    path restricted to the enrolled peer and the approved command.
+16. **Mobile bindings.** Inspect the source marker on `DeviceHarnessRouteArgs` and the omission records
+    on the generated SDK class. Check the exact field names and Go type against QD-2246. Reject a
+    neighboring omission and an unexpected accessor. Preserve the QD-1757 setter checks.
+17. **Terminal selection.** Compare tool output and prompt typography with selection off and on. Check
+    the existing captures and confirm redaction handles only the selected range without a clipboard copy.
+18. **Release checks.** Confirm a detached installation with unchanged coordinates and content works.
+    Change the approved content and verify refusal before the approval callback. Exercise the reviewer
+    method without a person and verify it returns `ErrHarnessReviewPersonOnly`. For MCP Spend, compare
+    concurrent results and withdraw authority after transport. Check both representations of the response.
+19. **Catalog disclosure.** Pair the daemon and CLI in a fresh private directory. Check the AP holder line
+    before the signed disclosure and its absence on Direct. Withdraw a model and check both views again.
+20. **Site layout.** Inspect OAuth grant types and long descriptions at phone and desktop widths in all six
+    locales. On Products, resize the stack and check connector positions, motion preferences, focus and
+    input responsiveness on a slow phone.
+21. **Rechecking admission.** Race a duplicate request with the last guest admission check. Confirm
+    denial prevents delivery and acknowledgment. Retry with the original bytes, then change the bundle and verify refusal.
+22. **Platform readers.** Compare action numbers across the record, wire schema and generated design.
+    Verify that 31 means `delivery_review` and 32 means `threads_finish`. Try a duplicate number
+    and a skipped number. Check that the reference to §29.13 names the compute design explicitly.
+    When a program requires a reviewer and none is assigned, check that the page shows the refusal
+    before requesting a worker. Have the Android editor read back both the prior and requested
+    deadlines, including an explicit false value.
+23. **Guarded actions.** Inspect the untrusted-target warning on an approval card and confirm field 70 stays
+    unchanged. When creating a cloud, check that the app asks for provider disclosure first,
+    then waits for another eligible device's approval. Confirm that guest verification still rejects bad evidence after approval.
+24. **Resource limits.** Compare slow transfers with an otherwise identical job on a faster volume.
+    Separate the expected wait for bandwidth from the third copy's need for additional space.
+25. **Enrollment and custody.** Check that the issuing network owns the approved indexer and
+    the one-use invite carries the two tags for that enclave. Keep the invalid evidence, cleanup
+    and custody refusal cases together with the positive guest cases.
+26. **Android plan rendering.** Verify an incoming plan update reaches the request queue before
+    the fixture answers it. Select a different step and check the old content disappears. Confirm
+    the plan can be withdrawn and that Play screenshot setup uses the same app gate and host.
+27. **Copying commands.** On a 320-pixel phone, compare the API index with an operation description
+    and its sample. Text should wrap inside the card. Copy the command and compare the two original
+    lines, including the long option name and line continuation. Compare the mobile examples at
+    27 columns on the index and 21 on operation cards. Inspect the placeholders, status links and
+    response details on every language version.
+28. **Agent budgets.** Check that waking the parent after a child completes releases all reservations.
+    Verify the displayed remaining budget against the billed amount. Check that a remote single-worker
+    launch and a scheduled run each use the review policy chosen by the member.
+29. **Signed session history.** Reopen a two-turn session and compare the original signed prefix.
+    Each deadline and answer must refer to the same user entry. Check the deadline revision and
+    the first prompt's redaction before truncating the name for display.
+30. **Optional host search.** Check startup without a search signer in both host configurations.
+    The search signer lookup should occur once. Enclave installation should still follow the host setting.
+31. **Verification after a pause.** Compare pending board entries and supplemental receipts with
+    their frozen sources and active jobs. Resume missing checks with their assigned owners.
+    Compare both workflow aliases. Leave active jobs alone. Check that unchanged receipts trigger
+    no new launch, released checks run once and persistent holds identify the owner, evidence and
+    next event. Match partial deliveries to the original batch and ordered receipts. Check the
+    evidence of command exit and the independent verdict for each direct landing under QD-2250.
+32. **Program exports.** Check redacted connection strings and URLs with a literal marker nearby.
+    Confirm the review counts each removal once, a second review leaves the output unchanged
+    and either scan can block release. Keep synthetic samples separate from member data.
+33. **Native folder events.** Check the macOS CLI with cgo enabled and disabled. Watch before scanning,
+    verify the saved cursor belongs to this volume history and rescan if events were lost. Wait for pending
+    callbacks before releasing the stream.
+34. **Concurrent waits.** Deliver a terminal provider event while a second call remains open. Confirm each
+    call closes its own wait. On a pairing restart, check each new engine has entered its retry loop before
+    advancing the clock. A disk timer at the same deadline must leave the hand-off counts unchanged.
+35. **Products layout.** Compare stage height, connector placement and focus on desktop and phone screens.
+    Measure each temporary pose during resize and verify the resulting view after the final placement.
+    Repeat with delayed fonts, reduced motion and the original slow-phone performance budget.
+36. **Public and member pages.** Check Burner and Bot in each language. Follow the public links while
+    signed out. Verify each member route uses the matching beta section and redirects to the app
+    home page when the beta is hidden. Check the reader separately.
+37. **SDK timing.** Retire a connection during refusal and follow the device through the hold and retry.
+    With a crash report pending, also exercise sign-in while the credential poll is waiting.
+38. **Recovery after submission.** In a private queue, interrupt a reply after publishing a handoff with
+    revisions. Repeat it with the same revisions. Verify a single entry, unchanged order and a matching
+    status. Try a different revision and check that the original claim survives.
+39. **Folder replay.** Change a file between app launches on the same volume, then try a changed
+    volume identity. Check replay on the original volume and a fresh scan after continuity is lost.
+40. **Android program reports and indexers.** Inspect the dependencies in a verified read-only report.
+    Check a running indexer with no new offers and compare the price warning when choosing a new seller.
+41. **Discovery after a watch failure.** Exercise upkeep and retry timers with the same deadline.
+    Check the advertised service remains visible up to the host loss timeout and then disappears.
+42. **Older bookmarks.** Check that desktop leaderboard links open the matching Account section.
+    At 780 CSS pixels and below, the store page must preserve the requested path and query.
+    Check both store links and the original performance limits.
+43. **OAuth deadlines.** Compare a reply just inside the configured bound with a late 401. The
+    first keeps its status and ID. The second must leave the write uncertain without sending again.
+    Check that caller cancellation during the body read takes precedence over a simultaneous timeout.
+44. **Team access.** Hold the API lock during a member read, then release it and repeat on the wrong
+    network. Verify both refusals leave the sign-in and target intact without issuing a request.
+45. **Child replies.** Start both children before releasing either response. Match each answer to its
+    own run and verify the parent receives both.
+46. **Recovery output.** Use synthetic recovery words distinct from the CLI status text. Verify
+    the binding and check that standard output reveals none of the chosen words.
+47. **Device replacement.** Refuse a confidential replacement requesting persistent disk. The pin
+    must stay unchanged. Then admit the same identity as an ordinary tagged device. Confirm the
+    pin advances, the admitted key matches and the capabilities are zero. Keep the original Store.
+
+The delivery queue can advance while checks run. A landing receipt proves local ancestry. Acceptance also
+requires matching inputs, both applicable profiles, the named checks and a reviewed result. Keep failures and
+their corrections together. Recheck affected descendants when a fix changes their inputs.
+
+## Original handoff
+
 *2026-11-21, 17:53 (UTC−6), updated as the draft ended; first written 2026-11-20 at 13:40. From the build to the peer
 reviewer.*
 

@@ -101,6 +101,9 @@ type Daemon struct {
 	methods     map[string]*DaemonMethod
 	modes       map[string]DaemonModeHandler
 	sessions    map[net.Conn]bool
+	// Confirmed background creates count as activity and finish before the instance lock is released.
+	cloudCreateCount int
+	cloudCreates     sync.WaitGroup
 	// the last time a session opened or a request arrived, for the idle exit
 	lastActivity time.Time
 	// raised whenever a session opens or closes or a request arrives, so the idle loop re-reads
@@ -110,6 +113,8 @@ type Daemon struct {
 	localListeners map[*DaemonLocalListener]bool
 	// the Sidecar of each network hosted (daemon_networks.go)
 	networkIdSidecars map[Id]*Sidecar
+	// An explicitly provisioned native network may have a keeper.
+	enclaveKeepers map[Id]daemonEnclaveRegistration
 	// the sockets and shares the daemon holds (daemon_socket.go), made on first use
 	sockets *DaemonSockets
 	// the IMAP server and its listener (mail_imap.go), made on first use: a *DaemonMailImap on the legs that build it
@@ -291,6 +296,7 @@ func (self *Daemon) shutdown() {
 	for _, conn := range conns {
 		conn.Close()
 	}
+	self.cloudCreates.Wait()
 	sockets := func() *DaemonSockets {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -299,6 +305,7 @@ func (self *Daemon) shutdown() {
 	if sockets != nil {
 		sockets.close()
 	}
+	self.stopEnclaveKeepers()
 	if self.settings.BeforeUnlock != nil {
 		self.settings.BeforeUnlock()
 	}
@@ -369,7 +376,7 @@ func (self *Daemon) idle() {
 				exiting := func() bool {
 					self.stateLock.Lock()
 					defer self.stateLock.Unlock()
-					if 0 < len(self.sessions) || !self.lastActivity.Add(timeout).Equal(idleAt) {
+					if 0 < len(self.sessions) || 0 < self.cloudCreateCount || !self.lastActivity.Add(timeout).Equal(idleAt) {
 						return false
 					}
 					self.closed = true

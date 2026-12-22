@@ -100,6 +100,9 @@ type RunFile struct {
 	Harness string `json:"harness"`
 	// Set at creation by the embedded Harness, independently of the name.
 	NativeHarness bool `json:"native_harness,omitempty"`
+	// A scheduled run always waits for a person on its parked approvals,
+	// including after the daemon restarts. This marker grants no access.
+	Scheduled bool `json:"scheduled,omitempty"`
 	// Every session id the run bound, each once.
 	SessionIds []string `json:"session_ids"`
 	Worktree   string   `json:"worktree"`
@@ -778,4 +781,39 @@ func (self *Sidecar) RunTainted(runId Id) bool {
 		return true
 	}
 	return runs.Tainted(runId)
+}
+
+// A scheduled run never consults the classifier. If its origin cannot be
+// recovered, withhold automation and leave the request for the person.
+func (self *Sidecar) RunScheduled(runId Id) bool {
+	runs, err := self.Runs()
+	if err != nil {
+		return true
+	}
+	run, err := runs.Get(runId)
+	return err != nil || run == nil || run.Scheduled
+}
+
+// Enumerate only sealed local runs that can be read. An unreadable run cannot prove a held write.
+func (self *RunStore) readableRuns(ctx context.Context) ([]*RunFile, error) {
+	entries, err := self.store.List("")
+	if err != nil {
+		return nil, err
+	}
+	runs := []*RunFile{}
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		runId, err := ParseId(entry.Name)
+		if err != nil || runFileName(runId) != entry.Name {
+			continue
+		}
+		run, err := self.Get(runId)
+		if err != nil {
+			continue
+		}
+		runs = append(runs, run)
+	}
+	return runs, nil
 }

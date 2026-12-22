@@ -55,6 +55,12 @@ var ErrComputeProviderDisabled = errors.New("compute provider disabled")
 // What an adapter's constructor takes. Nothing is read at construction: the policy, the credentials and the network
 // are reached at each call, so a constructor does no I/O.
 type ComputeProviderArgs struct {
+	// The latest platform stop for a billable relay. A missing reader refuses paid work.
+	paymentStopped func(context.Context) (bool, error)
+	// Only the local C3 host can install the dedicated-room adapter.
+	cathedral *CathedralEnclaveProviderSettings
+	// Authenticated TEE billing lookups, where installed.
+	TeeAuthority ComputeTeeAuthority
 	// The provider being built.
 	Id ComputeProviderId
 	// The providers' settings, read only: the adapter's payment (Settings.Payment) and its bounds.
@@ -107,6 +113,10 @@ type computeProviderStatusSource interface {
 
 // What a registry is built from.
 type ComputeProviderRegistryArgs struct {
+	// Only the local C3 host can install the dedicated-room adapter.
+	cathedral *CathedralEnclaveProviderSettings
+	// The deployment's TEE account authorities.
+	Tee *ComputeTeeInstallation
 	// The providers' settings, validated here. nil: DefaultComputeProviderSettings.
 	Settings *ComputeProviderSettings
 	// The database compute_provider is read from, asked at each read: the process's Env's. nil refuses every
@@ -130,6 +140,18 @@ type ComputeProviderRegistryArgs struct {
 	testRegistrations []*computeProviderRegistration
 	// A test's status source, in place of the store over Db.
 	testStatuses computeProviderStatusSource
+}
+
+// Provider status can be cached. An authorization to spend must read the primary each time.
+func (self *ComputeProviderRegistryArgs) paymentStopped(ctx context.Context) (bool, error) {
+	if self.Db == nil {
+		return true, nil
+	}
+	db, err := self.Db()
+	if err != nil {
+		return true, err
+	}
+	return NewComputeChainStop(db).Standing(ctx)
 }
 
 // The adapters a deployment enables and their gating. See the file header.
@@ -208,10 +230,21 @@ func NewComputeProviderRegistry(args *ComputeProviderRegistryArgs) (*ComputeProv
 		if !settings.Enabled(id) {
 			continue
 		}
+		var authority ComputeTeeAuthority
+		if id == ComputeProviderIdChutes && args.Tee != nil {
+			authority = args.Tee.Authority
+		}
+		var cathedral *CathedralEnclaveProviderSettings
+		if id == ComputeProviderIdCathedral {
+			cathedral = args.cathedral
+		}
 		adapter, err := registration.construct(&ComputeProviderArgs{
-			Id:       id,
-			Settings: settings,
-			Policy:   policy,
+			cathedral:      cathedral,
+			paymentStopped: args.paymentStopped,
+			TeeAuthority:   authority,
+			Id:             id,
+			Settings:       settings,
+			Policy:         policy,
 			Credentials: func() ([]byte, error) {
 				return computeProviderCredentials(args.SecretFile, settings, id)
 			},
@@ -398,8 +431,14 @@ func computeProviderCredentials(secretFile func(name string) ([]byte, error), se
 
 // The engine's registry, over its settings' Providers, its Env's database, its policy, its secret files and its clock.
 func newComputeEngineProviderRegistry(engine *ComputeEngine) (*ComputeProviderRegistry, error) {
+	var cathedral *CathedralEnclaveProviderSettings
+	if installation := engine.deps.EnclaveInstallation; engine.enclaveHostReady(installation) && installation.AuthorizeDeployment != nil {
+		cathedral = enclaveDeploymentCopy(installation.Cathedral)
+	}
 	return NewComputeProviderRegistry(&ComputeProviderRegistryArgs{
-		Settings: engine.settings.Providers,
+		cathedral: cathedral,
+		Tee:       engine.deps.Tee,
+		Settings:  engine.settings.Providers,
 		Db: func() (operator.Db, error) {
 			return engine.Env().Db()
 		},

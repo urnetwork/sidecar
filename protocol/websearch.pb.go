@@ -1283,6 +1283,106 @@ func (x *WebSearchCatalogEntry) GetNanoUsdPerSearch() int64 {
 	return 0
 }
 
+// POST /v1/operator-stop from the broker over the existing mTLS channel (QD-1738, QD-2004).
+// Revision 0 is running, an odd revision is stopped. Reject a missing revision.
+type SearchSignerOperatorStop struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Revision      *int64                 `protobuf:"varint,1,opt,name=revision,proto3,oneof" json:"revision,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SearchSignerOperatorStop) Reset() {
+	*x = SearchSignerOperatorStop{}
+	mi := &file_protocol_websearch_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SearchSignerOperatorStop) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SearchSignerOperatorStop) ProtoMessage() {}
+
+func (x *SearchSignerOperatorStop) ProtoReflect() protoreflect.Message {
+	mi := &file_protocol_websearch_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SearchSignerOperatorStop.ProtoReflect.Descriptor instead.
+func (*SearchSignerOperatorStop) Descriptor() ([]byte, []int) {
+	return file_protocol_websearch_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *SearchSignerOperatorStop) GetRevision() int64 {
+	if x != nil && x.Revision != nil {
+		return *x.Revision
+	}
+	return 0
+}
+
+// The durable revision actually held by the signer, with an independent alarm from its own watcher.
+// Neither the signer nor this acknowledgment receives a platform operator's identity or incident text.
+type SearchSignerOperatorAnswer struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Revision      *int64                 `protobuf:"varint,1,opt,name=revision,proto3,oneof" json:"revision,omitempty"`
+	AutomaticStop bool                   `protobuf:"varint,2,opt,name=automatic_stop,json=automaticStop,proto3" json:"automatic_stop,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SearchSignerOperatorAnswer) Reset() {
+	*x = SearchSignerOperatorAnswer{}
+	mi := &file_protocol_websearch_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SearchSignerOperatorAnswer) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SearchSignerOperatorAnswer) ProtoMessage() {}
+
+func (x *SearchSignerOperatorAnswer) ProtoReflect() protoreflect.Message {
+	mi := &file_protocol_websearch_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SearchSignerOperatorAnswer.ProtoReflect.Descriptor instead.
+func (*SearchSignerOperatorAnswer) Descriptor() ([]byte, []int) {
+	return file_protocol_websearch_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *SearchSignerOperatorAnswer) GetRevision() int64 {
+	if x != nil && x.Revision != nil {
+		return *x.Revision
+	}
+	return 0
+}
+
+func (x *SearchSignerOperatorAnswer) GetAutomaticStop() bool {
+	if x != nil {
+		return x.AutomaticStop
+	}
+	return false
+}
+
 var File_protocol_websearch_proto protoreflect.FileDescriptor
 
 const file_protocol_websearch_proto_rawDesc = "" +
@@ -1358,7 +1458,14 @@ const file_protocol_websearch_proto_rawDesc = "" +
 	"\x15WebSearchCatalogEntry\x12\x16\n" +
 	"\x06engine\x18\x01 \x01(\tR\x06engine\x12\x12\n" +
 	"\x04mode\x18\x02 \x01(\tR\x04mode\x12-\n" +
-	"\x13nano_usd_per_search\x18\x03 \x01(\x03R\x10nanoUsdPerSearch*\x80\x03\n" +
+	"\x13nano_usd_per_search\x18\x03 \x01(\x03R\x10nanoUsdPerSearch\"H\n" +
+	"\x18SearchSignerOperatorStop\x12\x1f\n" +
+	"\brevision\x18\x01 \x01(\x03H\x00R\brevision\x88\x01\x01B\v\n" +
+	"\t_revision\"q\n" +
+	"\x1aSearchSignerOperatorAnswer\x12\x1f\n" +
+	"\brevision\x18\x01 \x01(\x03H\x00R\brevision\x88\x01\x01\x12%\n" +
+	"\x0eautomatic_stop\x18\x02 \x01(\bR\rautomaticStopB\v\n" +
+	"\t_revision*\x80\x03\n" +
 	"\x11SearchSignRefusal\x12#\n" +
 	"\x1fSEARCH_SIGN_REFUSAL_UNSPECIFIED\x10\x00\x12%\n" +
 	"!SEARCH_SIGN_REFUSAL_PAYEE_REFUSED\x10\x01\x12$\n" +
@@ -1394,7 +1501,7 @@ func file_protocol_websearch_proto_rawDescGZIP() []byte {
 }
 
 var file_protocol_websearch_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_protocol_websearch_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
+var file_protocol_websearch_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
 var file_protocol_websearch_proto_goTypes = []any{
 	(SearchSignRefusal)(0),                 // 0: urnetwork.sidecar.SearchSignRefusal
 	(SearchSignerReportKind)(0),            // 1: urnetwork.sidecar.SearchSignerReportKind
@@ -1415,6 +1522,8 @@ var file_protocol_websearch_proto_goTypes = []any{
 	(*SearchSignerDay)(nil),                // 16: urnetwork.sidecar.SearchSignerDay
 	(*WebSearchCatalogSection)(nil),        // 17: urnetwork.sidecar.WebSearchCatalogSection
 	(*WebSearchCatalogEntry)(nil),          // 18: urnetwork.sidecar.WebSearchCatalogEntry
+	(*SearchSignerOperatorStop)(nil),       // 19: urnetwork.sidecar.SearchSignerOperatorStop
+	(*SearchSignerOperatorAnswer)(nil),     // 20: urnetwork.sidecar.SearchSignerOperatorAnswer
 }
 var file_protocol_websearch_proto_depIdxs = []int32{
 	5,  // 0: urnetwork.sidecar.ComputeSearchAuthorizeRequest.outcomes:type_name -> urnetwork.sidecar.SearchOutcomes
@@ -1437,13 +1546,15 @@ func file_protocol_websearch_proto_init() {
 	if File_protocol_websearch_proto != nil {
 		return
 	}
+	file_protocol_websearch_proto_msgTypes[16].OneofWrappers = []any{}
+	file_protocol_websearch_proto_msgTypes[17].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_protocol_websearch_proto_rawDesc), len(file_protocol_websearch_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   16,
+			NumMessages:   18,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

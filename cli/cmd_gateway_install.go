@@ -51,12 +51,27 @@ type urGatewayInstall struct {
 
 // The gateway's inputs for an install of harness by args, and what was done for them: see the file header.
 func urInstallHarnessGateway(ctx context.Context, cli *urCli, args *mcp.HarnessInstallArgs, network string, makeDefault bool) (*mcp.HarnessGateway, *urGatewayInstall, error) {
+	return urPrepareInstallGateway(ctx, cli, args, network, makeDefault, false)
+}
+
+// A preview never spawns a daemon, asks a question, makes a grant, or installs the unit.
+func urPreviewHarnessGateway(ctx context.Context, cli *urCli, args *mcp.HarnessInstallArgs, network string, makeDefault bool) (*mcp.HarnessGateway, *urGatewayInstall, error) {
+	preview := *cli
+	preview.spawnDaemon = func([]string) error { return errors.New("a gateway preview needs the instance's running daemon") }
+	return urPrepareInstallGateway(ctx, &preview, args, network, makeDefault, true)
+}
+
+// A batch defers disclosure questions until all the tiers have been chosen.
+func urPrepareInstallGateway(ctx context.Context, cli *urCli, args *mcp.HarnessInstallArgs, network string, makeDefault, dryRun bool) (*mcp.HarnessGateway, *urGatewayInstall, error) {
 	harness := args.Harness
 	if err := mcp.CheckHarnessGatewayInstall(harness, makeDefault); err != nil {
 		return nil, nil, err
 	}
 	if args.ProjectDirectory != "" {
 		return nil, nil, errors.New("--gateway writes the person's own files, since a project's settings ignore providers: run it without --project")
+	}
+	if cli.container {
+		return urContainerGatewayInstall(ctx, cli.callDaemon, args, network, dryRun)
 	}
 	install := &urGatewayInstall{network: network}
 	settings := &sidecar.InferModelsSettings{}
@@ -73,6 +88,9 @@ func urInstallHarnessGateway(ctx context.Context, cli *urCli, args *mcp.HarnessI
 	for _, tier := range mcp.HarnessGatewayTiers(harness) {
 		if settings.Harness[harness][tier] != "" {
 			continue
+		}
+		if dryRun {
+			return nil, nil, fmt.Errorf("choose %s's %s model first with ur models set", harness, tier)
 		}
 		asked, err := urGatewayAskTier(ctx, cli, network, harness, tier, listing, settings)
 		if err != nil {
@@ -98,7 +116,37 @@ func urInstallHarnessGateway(ctx context.Context, cli *urCli, args *mcp.HarnessI
 		Default:                 makeDefault,
 		StreamIdleTimeoutMillis: gatewaySettings.HarnessStreamIdleTimeout.Milliseconds(),
 	}
-	install.notes = append(install.notes, urGatewayAskDisclosures(ctx, cli, network, disclosureIds)...)
+	if dryRun {
+		listed := &sidecar.GatewayGrantsReply{}
+		if err := cli.callDaemon(ctx, sidecar.DaemonMethodGatewayGrants, &sidecar.GatewayGrantsParams{Action: sidecar.GatewayGrantsActionList, Network: network}, false, listed); err != nil {
+			return nil, nil, err
+		}
+		for _, view := range listed.Grants {
+			if gateway.NetworkId != (sidecar.Id{}) && gateway.NetworkId != view.NetworkId {
+				return nil, nil, errors.New("choose a network for the gateway preview with --network")
+			}
+			gateway.NetworkId = view.NetworkId
+		}
+		status := &sidecar.GatewayServerStatus{}
+		if err := cli.callDaemon(ctx, sidecar.DaemonMethodGatewayStatus, struct{}{}, false, status); err != nil {
+			return nil, nil, err
+		}
+		if gateway.NetworkId == (sidecar.Id{}) || status.Port == 0 {
+			cli.printf("%s: the first gateway grant will choose the network and port. Gateway files await that choice. No grant was made.\n", harness)
+			return nil, nil, nil
+		}
+		gateway.Port = status.Port
+		return gateway, nil, nil
+	}
+	if cli.installDisclosures != nil {
+		for _, id := range disclosureIds {
+			if !slices.Contains(*cli.installDisclosures, id) {
+				*cli.installDisclosures = append(*cli.installDisclosures, id)
+			}
+		}
+	} else {
+		install.notes = append(install.notes, urGatewayAskDisclosures(ctx, cli, network, disclosureIds)...)
+	}
 	view, made, err := urGatewayGrant(ctx, cli, network, harness, args.Agent)
 	if err != nil {
 		return nil, nil, err
@@ -210,7 +258,7 @@ func urGatewayModels(harness string, settings *sidecar.InferModelsSettings, list
 // The entry of listing that answers name, nil for none this device may use.
 func urGatewayCatalogEntry(listing *sidecar.InferModelsListing, name string) *sidecar.InferModelsEntry {
 	for _, entry := range listing.Entries {
-		if entry != nil && entry.Unavailable == "" && slices.Contains(entry.Names, name) {
+		if entry != nil && entry.Kind != sidecar.InferCatalogKindAttached && entry.Attached == nil && entry.Unavailable == "" && slices.Contains(entry.Names, name) {
 			return entry
 		}
 	}
@@ -242,7 +290,7 @@ func urGatewayTierChoices(listing *sidecar.InferModelsListing, settings *sidecar
 	allow := &sidecar.GatewayGrant{Models: settings.Allow}
 	choices := []string{}
 	for _, entry := range listing.Entries {
-		if entry == nil || entry.Unavailable != "" || !entry.Tools {
+		if entry == nil || entry.Kind == sidecar.InferCatalogKindAttached || entry.Attached != nil || entry.Unavailable != "" || !entry.Tools {
 			continue
 		}
 		if settings.TeeOnly && entry.Kind != sidecar.InferCatalogKindLocal && !entry.Label.Tee() {

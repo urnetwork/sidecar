@@ -39,11 +39,15 @@
 // writes, so it takes no exporter settings and loses the [otel] table an earlier install wrote (QD-835), and Cursor
 // documents no exporter setting; the install says which.
 //
-// In place of the per-install mail and calendar question the person's mcp_mail switch replaced (QD-1658, S-REACH-4;
-// CA-156), the install says in one line, once the plan stands, that the harness reads the mail and calendar items ur's
-// tools return, that where it calls its own model that model's provider reads them, naming it, and how the person keeps
-// them from every MCP harness: ur models set --mcp-mail=off, which the daemon holds every MCP session to (mcp's
-// tools_mail_switch.go). Nothing is asked, nothing of it is written into the harness's files, and nothing is sealed.
+// Who reads what the harness reads through ur is said after the diff and above the question (DESIGN-COMPUTE §47.7;
+// D-FL-4, D-FL-7; CO-115): the plan's who-reads line, naming the harness's company, and every other reader where the
+// harness runs other companies' models, from §2.8's words (mcp's harness_install_words.go), then how the person keeps
+// mail and calendars from every MCP harness, ur models set --mcp-mail=off, the switch that replaced the per-install mail
+// question (QD-1658, S-REACH-4; CA-156) and that the daemon holds every MCP session to (mcp's tools_mail_switch.go); the
+// earlier line before the diff, which named the harness's models, folds into these two (question
+// fl-install-who-reads-mail-line). Both go to standard output on every one-name install, --project and --gateway
+// included, and neither where nothing changes, since nothing is asked then. Nothing of them is written into the
+// harness's files or sealed, and they say nothing of TEE only: its line comes with D-FL-2, in the second pass.
 //
 // --gateway adds the local gateway's settings (DESIGN-COMPUTE §8.8; GW-M12-07; cmd_gateway_install.go): the person's
 // models key rendered into the harness's own files beside ur's entries, the harness's grant made, the disclosures of
@@ -84,8 +88,8 @@ type urGatewayInstaller func(ctx context.Context, cli *urCli, args *mcp.HarnessI
 func newUrInstallCommand(prepare urGatewayInstaller) *urCommand {
 	return &urCommand{
 		name: "install",
-		usage: "  ur install <harness> [--agent=<name>] [--project] [--cloud-key-file=<path>] [--record-required]\n" +
-			"  ur install <harness> --gateway [--default] [--agent=<name>] [--record-required] [--network=<net>]",
+		usage: "  ur install [<harness>...] [--all] [--yes] [--dry-run] [--diff] [--agent=<name>] [--project] [--plugin] [--cloud-key-file=<path>] [--record-required]\n" +
+			"  ur install [<harness>...] --gateway [--default] [--all] [--yes] [--dry-run] [--diff] [--agent=<name>] [--record-required] [--network=<net>]",
 		summary: "install ur's MCP entry, outward-tool ask rule, hooks and skills in a harness: " + strings.Join(mcp.HarnessNames(), ", "),
 		run: func(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			return runUrInstall(ctx, cli, options, prepare)
@@ -99,7 +103,7 @@ var urHarnessExecutable = func() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Abs(executable)
+	return urStableCommandPath(executable)
 }
 
 // The person's home, under which a user install's files go. A test replaces it.
@@ -141,27 +145,35 @@ func urHarnessTelemetry(ingest *sidecar.SidecarIngestSettings, stateDirectory st
 	return mcp.NewHarnessTelemetry(port, token), nil
 }
 
-// Plans one harness's install, shows its diff and writes it once the person confirms on /dev/tty.
+// One command selects the eligible harnesses before any plans or questions are made.
 func runUrInstall(ctx context.Context, cli *urCli, options docopt.Opts, prepare urGatewayInstaller) error {
-	harness, _ := options.String("<harness>")
-	// a name no release installs (the retired claude-code among them) is refused before any state or daemon is read
-	if err := mcp.HarnessReleased(harness, cli.ingest); err != nil {
+	names := urInstallNames(options)
+	if urOptionBool(options, "--plugin") && (len(names) != 1 || names[0] != "claude" || urOptionBool(options, "--project") || urOptionBool(options, "--all") || urOptionBool(options, "--gateway")) {
+		return errors.New("--plugin is for ur install claude in your own home")
+	}
+	for _, name := range names {
+		if err := mcp.HarnessReleased(name, cli.ingest); err != nil {
+			return err
+		}
+	}
+	if urOptionBool(options, "--all") && len(names) > 0 {
+		return errors.New("choose names or --all")
+	}
+	yes, dryRun := urOptionBool(options, "--yes"), urOptionBool(options, "--dry-run")
+	if cli.container {
+		// Files are private to the agents' image. No person, desktop
+		// credentials or unit participates in this installation.
+		if len(names) != 1 || !urOptionBool(options, "--gateway") || urOptionBool(options, "--project") ||
+			urOptionString(options, "--cloud-key-file") != "" || urOptionBool(options, "--default") {
+			return sidecar.ErrEnclaveContainerNoGrant
+		}
+		yes = true
+	} else if err := urInstallCheckCaller(ctx, cli, yes, dryRun); err != nil {
 		return err
 	}
-	if urOptionBool(options, "--default") && !urOptionBool(options, "--gateway") {
-		return errors.New("--default makes the gateway the harness's own default: name --gateway with it")
-	}
-	agent, _ := options.String("--agent")
-	project, _ := options.Bool("--project")
-	cloudKeyFile, _ := options.String("--cloud-key-file")
-	// the fail-closed form's local flag, which a personal network keeps (plan-MCP-record-required)
-	recordRequired, _ := options.Bool("--record-required")
-	gateway := urOptionBool(options, "--gateway")
-	makeDefault := urOptionBool(options, "--default")
-	network := urOptionString(options, "--network")
-	if gateway {
-		// a form the harness's gateway refuses (Claude Code's --default) stops before anything is read or asked
-		if err := mcp.CheckHarnessGatewayInstall(harness, makeDefault); err != nil {
+	single := len(names) == 1
+	if single && urOptionBool(options, "--gateway") {
+		if err := mcp.CheckHarnessGatewayInstall(names[0], urOptionBool(options, "--default")); err != nil {
 			return err
 		}
 	}
@@ -177,74 +189,64 @@ func runUrInstall(ctx context.Context, cli *urCli, options docopt.Opts, prepare 
 	if err != nil {
 		return err
 	}
-	args := &mcp.HarnessInstallArgs{
-		Harness:        harness,
-		Agent:          agent,
-		Instance:       cli.instance,
-		Home:           home,
-		UrPath:         urPath,
-		StateDirectory: stateDirectory,
-		CloudKeyFile:   cloudKeyFile,
-		RecordRequired: recordRequired,
-		Ingest:         cli.ingest,
-	}
-	args.SetSkills(urHarnessSkillSettings())
-	// a Team's record_required, from a running daemon's config head (owner decision 305): asked only for a harness ur
-	// installs into, and said once the plan stands
-	requiredNote := ""
-	if slices.Contains(mcp.HarnessNamesReleased(cli.ingest), harness) {
-		teamRequired, note := urInstallHarnessTeamRequired(ctx, cli)
-		args.RecordRequired = args.RecordRequired || teamRequired
-		requiredNote = note
-	}
-	if project {
-		cwd, err := cli.cwd()
-		if err != nil {
-			return err
-		}
-		args.ProjectDirectory, err = filepath.Abs(cwd)
-		if err != nil {
-			return err
-		}
-	}
-	// the exporter's settings (QD-822): a user install's, of a harness that exports, while model calls are captured
-	exporterNote := ""
-	if cli.ingest.ModelCalls && !project && slices.Contains(mcp.HarnessNamesReleased(cli.ingest), harness) {
-		if mcp.HarnessExportsTelemetry(harness) {
-			args.Telemetry, err = urHarnessTelemetry(cli.ingest, stateDirectory)
+
+	skills := &urInstallSkills{network: urOptionString(options, "--network")}
+	if !single {
+		if len(names) == 0 && !yes && !dryRun && !urOptionBool(options, "--all") {
+			skills.available, err = sidecar.ProgramFeaturedSources()
 			if err != nil {
 				return err
 			}
-		} else if reason := mcp.HarnessTelemetryNone(harness); reason != "" {
-			exporterNote = reason + "\n"
 		}
-	}
-	// the gateway's part (cmd_gateway_install.go): its inputs, the grant, the disclosures and the unit, before the plan
-	var gatewayInstall *urGatewayInstall
-	if gateway {
-		args.Gateway, gatewayInstall, err = prepare(ctx, cli, args, network, makeDefault)
-		if err != nil {
+		names, err = urInstallSelect(ctx, cli, options, names, home, stateDirectory, skills)
+		if err != nil || len(names) == 0 && len(skills.selected) == 0 {
 			return err
 		}
 	}
-	plan, err := mcp.PlanHarnessInstall(args)
+	// The gateway can choose a port and install a unit while preparing its preview.
+	// Never enter that path without a terminal or an explicit, checked approval.
+	if urOptionBool(options, "--gateway") && !yes && !dryRun {
+		tty, err := cli.openTty()
+		if err != nil {
+			return fmt.Errorf("%w. Use --yes to approve without a terminal", errUrNoTty)
+		}
+		tty.Close()
+	}
+	var readRule sidecar.ComputeModelRule
+	teamRequired, requiredNote := true, ""
+	if !cli.container {
+		teamRequired, requiredNote, readRule = urInstallHarnessTeamRequired(ctx, cli)
+	}
+	if !single {
+		return urInstallBatch(ctx, cli, options, prepare, names, home, stateDirectory, urPath, teamRequired, requiredNote, readRule, skills)
+	}
+	harness := names[0]
+	if dryRun && urOptionBool(options, "--gateway") {
+		prepare = urPreviewHarnessGateway
+	}
+	item, err := urPlanInstall(ctx, cli, options, prepare, harness, home, stateDirectory, urPath, teamRequired)
 	if err != nil {
-		gatewayInstall.undo(ctx, cli)
 		return err
 	}
+	plan, gatewayInstall, exporterNote := item.plan, item.gateway, item.exporterNote
 	defer plan.Close()
 	cli.printf("%s", requiredNote)
-	cli.printf("%s", urInstallHarnessMailLine(harness))
 	cli.printf("%s", mcp.HarnessInstallNote(harness))
+	if harness == "claude" && plan.Seal.ProjectDirectory == "" && plan.Seal.Gateway == nil {
+		if plan.Seal.Plugin {
+			cli.printf("The private Claude plugin preview in ~/.ur-claude-plugin/ is inactive. Registration and activation are separate.\n")
+		} else {
+			cli.printf("To stage a private, inactive plugin preview, run ur install claude --plugin.\n")
+		}
+	}
 	for _, path := range plan.KeptSkills {
 		cli.printf("leaving an edited or shared skill in place at %s\n", path)
 	}
-	changed, err := plan.Changed()
-	if err != nil {
-		gatewayInstall.undo(ctx, cli)
-		return err
-	}
-	if !changed {
+	if !item.changed {
+		if dryRun {
+			cli.printf("%s: nothing to change\n", harness)
+			return nil
+		}
 		cli.printf("ur's entries are installed in %s as they are: nothing to change\n", harness)
 		cli.printf("%s", exporterNote)
 		urInstallHarnessGatewayDone(cli, harness, gatewayInstall, plan)
@@ -256,7 +258,13 @@ func runUrInstall(ctx context.Context, cli *urCli, options docopt.Opts, prepare 
 		fmt.Fprint(cli.stdout, diff)
 		question = fmt.Sprintf("write these changes to %s's files and record its config seal?", harness)
 	}
-	confirmed, err := confirmOnTty(cli, "The config seal covers the MCP entry, hooks and other harness configuration. Skill files are plain files.\n"+question)
+	// Show the readers in the same preview, including scripted installs (D-FL-4, QD-1919).
+	urInstallReaders(cli, plan.WhoReads, harness, readRule)
+	cli.printf("%s\n", urInstallHarnessMailSwitchLine)
+	if dryRun {
+		return nil
+	}
+	confirmed, err := urInstallConfirm(cli, yes, "The config seal covers the MCP entry, hooks and other harness configuration. Skill files are plain files.\n"+question)
 	if err != nil {
 		gatewayInstall.undo(ctx, cli)
 		return err
@@ -266,15 +274,107 @@ func runUrInstall(ctx context.Context, cli *urCli, options docopt.Opts, prepare 
 		cli.printf("nothing written\n")
 		return nil
 	}
+	if err := ctx.Err(); err != nil {
+		gatewayInstall.undo(context.WithoutCancel(ctx), cli)
+		return &urExitError{code: 130, err: err}
+	}
 	if err := plan.Write(); err != nil {
 		gatewayInstall.undo(ctx, cli)
 		return err
 	}
+	urInstallTrust(cli, harness, plan.Seal.ProjectDirectory != "")
 	cli.printf("installed in %s; its config is sealed as %s\n", harness, plan.Seal.ConfigSha256)
 	cli.printf("%s", exporterNote)
 	urInstallHarnessGatewayDone(cli, harness, gatewayInstall, plan)
 	urInstallHarnessReload(ctx, cli, plan.Telemetry())
 	return nil
+}
+
+// A planned harness owns its pinned file handles and any provisional gateway grant.
+type urPlannedInstall struct {
+	plan         *mcp.HarnessInstallPlan
+	gateway      *urGatewayInstall
+	exporterNote string
+	changed      bool
+}
+
+// Shared between one-name and checklist installs. The daemon's Team setting is read once per command.
+func urPlanInstall(ctx context.Context, cli *urCli, options docopt.Opts, prepare urGatewayInstaller, harness, home, stateDirectory, urPath string, teamRequired bool) (*urPlannedInstall, error) {
+	agent, _ := options.String("--agent")
+	project, _ := options.Bool("--project")
+	cloudKeyFile, _ := options.String("--cloud-key-file")
+	// the fail-closed form's local flag, which a personal network keeps (plan-MCP-record-required)
+	recordRequired, _ := options.Bool("--record-required")
+	gateway := urOptionBool(options, "--gateway")
+	makeDefault := urOptionBool(options, "--default")
+	network := urOptionString(options, "--network")
+	if gateway {
+		// a form the harness's gateway refuses (Claude Code's --default) stops before anything is read or asked
+		if err := mcp.CheckHarnessGatewayInstall(harness, makeDefault); err != nil {
+			return nil, err
+		}
+	}
+	args := &mcp.HarnessInstallArgs{
+		Harness:        harness,
+		Plugin:         urOptionBool(options, "--plugin"),
+		Agent:          agent,
+		Instance:       cli.instance,
+		Home:           home,
+		UrPath:         urPath,
+		StateDirectory: stateDirectory,
+		CloudKeyFile:   cloudKeyFile,
+		RecordRequired: recordRequired,
+		Ingest:         cli.ingest,
+	}
+	args.SetSkills(urHarnessSkillSettings())
+	args.RecordRequired = args.RecordRequired || teamRequired
+	if !project {
+		args.Locations = cli.installLocations(harness, home)
+	}
+	var err error
+	if project {
+		cwd, err := cli.cwd()
+		if err != nil {
+			return nil, err
+		}
+		args.ProjectDirectory, err = filepath.Abs(cwd)
+		if err != nil {
+			return nil, err
+		}
+	}
+	// the exporter's settings (QD-822): a user install's, of a harness that exports, while model calls are captured
+	exporterNote := ""
+	if !cli.container && cli.ingest.ModelCalls && !project && slices.Contains(mcp.HarnessNamesReleased(cli.ingest), harness) {
+		if mcp.HarnessExportsTelemetry(harness) {
+			args.Telemetry, err = urHarnessTelemetry(cli.ingest, stateDirectory)
+			if err != nil {
+				return nil, err
+			}
+		} else if reason := mcp.HarnessTelemetryNone(harness); reason != "" {
+			exporterNote = reason + "\n"
+		}
+	}
+	// the gateway's part (cmd_gateway_install.go): its inputs, the grant, the disclosures and the unit, before the plan
+	var gatewayInstall *urGatewayInstall
+	if gateway {
+		args.Gateway, gatewayInstall, err = prepare(ctx, cli, args, network, makeDefault)
+		if err != nil {
+			return nil, err
+		}
+	}
+	plan, err := mcp.PlanHarnessInstall(args)
+	if err != nil {
+		gatewayInstall.undo(ctx, cli)
+		return nil, err
+	}
+
+	changed, err := plan.Changed()
+	if err != nil {
+		plan.Close()
+		gatewayInstall.undo(ctx, cli)
+		return nil, err
+	}
+	return &urPlannedInstall{plan: plan, gateway: gatewayInstall, exporterNote: exporterNote, changed: changed}, nil
 }
 
 // The gateway's lines once an install stands: nothing for an install without the gateway.
@@ -290,12 +390,12 @@ func urInstallHarnessGatewayDone(cli *urCli, harness string, install *urGatewayI
 
 // Whether a network the instance's running daemon hosts sets record_required, read without starting a daemon, and the
 // lines that say so, or what was not read.
-func urInstallHarnessTeamRequired(ctx context.Context, cli *urCli) (bool, string) {
+func urInstallHarnessTeamRequired(ctx context.Context, cli *urCli) (bool, string, sidecar.ComputeModelRule) {
 	reply, err := urRunningDaemonSettings(ctx, cli)
 	if err != nil {
 		return false, "no running daemon gave this instance's networks' settings, so no Team's record_required was read: " +
 			"these hooks are fail-closed only with --record-required, and while a Team this instance hosts requires them the " +
-			"daemon reads a fail-open install as changed until ur install runs again with it up\n"
+			"daemon reads a fail-open install as changed until ur install runs again with it up\n", ""
 	}
 	required, unknown := reply.required()
 	ids := func(networkIds []sidecar.Id) string {
@@ -313,7 +413,42 @@ func urInstallHarnessTeamRequired(ctx context.Context, cli *urCli) (bool, string
 		note += fmt.Sprintf("network %s: record_required is not known here, since this device opens no config head yet; "+
 			"run ur install again once it does\n", ids(unknown))
 	}
-	return 0 < len(required), note
+	return 0 < len(required), note, reply.readRule()
+}
+
+// The install applies to all networks the daemon hosts. Write only a conditional explanation of a known rule.
+func (self *urStatusSettingsReply) readRule() sidecar.ComputeModelRule {
+	var rule sidecar.ComputeModelRule
+	for _, network := range self.Networks {
+		if network == nil || network.NetworkId == (sidecar.Id{}) {
+			continue
+		}
+		switch network.McpReadRule {
+		case sidecar.ComputeModelRuleFloor:
+			return sidecar.ComputeModelRuleFloor
+		case sidecar.ComputeModelRuleTeeOnly:
+			rule = sidecar.ComputeModelRuleTeeOnly
+		}
+	}
+	return rule
+}
+
+// Keep the reader explanation and its applicable gateway guidance together, before the one approval.
+func urInstallReaders(cli *urCli, whoReads, harness string, rule sidecar.ComputeModelRule) {
+	cli.printf("%s\n", whoReads)
+	switch rule {
+	case sidecar.ComputeModelRuleFloor:
+		cli.printf("Where your team requires a model in a TEE or on your device, ")
+	case sidecar.ComputeModelRuleTeeOnly:
+		cli.printf("With TEE only on, ")
+	default:
+		return
+	}
+	if mcp.CheckHarnessGatewayInstall(harness, false) != nil {
+		cli.printf("ur gives it none of them.\n")
+		return
+	}
+	cli.printf("ur gives it none of them until its model calls go through ur: ur install %s --gateway\n", harness)
 }
 
 // Asks a daemon already running to serve the sealed telemetry pair, and says what it serves; nothing for an install
@@ -333,25 +468,5 @@ func urInstallHarnessReload(ctx context.Context, cli *urCli, telemetry *mcp.Harn
 	}
 }
 
-// Each harness's name as a person reads it, and the models it calls by itself, of the harnesses this release's install
-// offers, as mcp's registry holds them (mcp.HarnessOwnModels).
-var urInstallHarnessOwnModels = func() map[string]struct{ name, provider string } {
-	models := map[string]struct{ name, provider string }{}
-	for _, harness := range mcp.HarnessNames() {
-		name, provider := mcp.HarnessOwnModels(harness)
-		models[harness] = struct{ name, provider string }{name: name, provider: provider}
-	}
-	return models
-}()
-
-// The line ur install shows of mail and calendars (the file header's mcp_mail paragraph), "" for a harness it
-// names no model of: the registry's row, so a harness a live conformance run installs before its release says it too.
-func urInstallHarnessMailLine(harness string) string {
-	name, provider := mcp.HarnessOwnModels(harness)
-	if provider == "" {
-		return ""
-	}
-	return fmt.Sprintf("%s reads the mail and calendar items ur's tools return; where it calls %s outside the ur gateway, they "+
-		"reach that provider in plaintext. To keep mail and calendars from every MCP harness, run ur models set --mcp-mail=off "+
-		"in your own terminal\n", name, provider)
-}
+// How the person keeps mail and calendars from every MCP harness, said after the who-reads line (QD-1658).
+const urInstallHarnessMailSwitchLine = "To keep mail and calendars from every MCP harness, run ur models set --mcp-mail=off in your own terminal."

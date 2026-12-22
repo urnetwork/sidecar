@@ -247,6 +247,18 @@ func (self *SocketsService) find(r *http.Request) (*sidecar.SocketFindResult, *s
 		}
 		return nil, socketRefusalOf(sidecar.SocketErrorCodeNoListener, 0)
 	}
+	// a lease that holds no ticket_key takes no ticket (D-SOCK-23): one written before keys were kept, which its next
+	// heartbeat gives one
+	keyed := make([]*socketTicketedListener, 0, len(ticketed))
+	for _, passed := range ticketed {
+		if socketLeaseKeyed(passed.listener) {
+			keyed = append(keyed, passed)
+		}
+	}
+	if len(keyed) == 0 {
+		return nil, socketRefusalOf(sidecar.SocketErrorCodeUnavailable, self.settings.BehindRetryAfter)
+	}
+	ticketed = keyed
 
 	// 8
 	dialerClientIdOf := func(listener *SocketStoreListener) connect.Id {
@@ -389,6 +401,9 @@ func socketFindReaches(caller *socketCaller, networkId connect.Id, name *socketP
 // Step 3's dial check on view: the grant a ticket rests on, and whether the Find may go on. An smtp/ edge Find
 // is checked per receiver at step 7, and so is §13.9's system publish, so each passes here with no grant.
 func (self *SocketsService) dialCheck(caller *socketCaller, view SocketGateView, networkId connect.Id, name *socketParsedName, now time.Time) (*socketTicketGrant, bool) {
+	if socketProgramShareReserved(name) {
+		return nil, socketProgramSharePublish(name.name)
+	}
 	if name.namespace == sidecar.SocketNamespaceSmtp || socketSystemPublish(name) {
 		return nil, true
 	}
@@ -537,6 +552,9 @@ func (self *SocketsService) checkListener(view SocketGateView, networkId connect
 		SidecarId:       listener.SidecarId,
 		Name:            name.name,
 		NameToken:       name.nameToken,
+	}
+	if socketProgramShareReserved(name) {
+		return self.checkProgramShare(view, request, listener, now)
 	}
 	if socketSystemPublish(name) {
 		return socketSystemPublishListenerCheck(view, request, listener, now)

@@ -12,8 +12,8 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-// The stock catalog and result guard must deliver ordinary search DTOs, including
-// opaque public document identifiers. A synthetic held credential still refuses.
+// The ordinary DTO still crosses the stock catalog. This synthetic content responder has no signed local
+// document proof, even when it uses the same identifier shape as FL-4's enrolled index (QD-2160).
 func TestMcpDeliversOrdinarySearchMetadata(t *testing.T) {
 	const version = "2025-11-25"
 	const hitId = "dGVzdC1zdXJ2ZXktaGl0IQ"
@@ -21,10 +21,12 @@ func TestMcpDeliversOrdinarySearchMetadata(t *testing.T) {
 		name       string
 		docKey     string
 		credential bool
+		unproven   bool
 	}{
 		{name: "ordinary_repeated_bytes", docKey: "01020304010203040102030401020304"},
-		{name: "ordinary_opaque_id", docKey: "91b4c7a6d850fe320b2e41c05893fa76"},
+		{name: "ordinary_opaque_id", docKey: "91b4c7a6d850fe320b2e41c05893fa76", unproven: true},
 		{name: "synthetic_credential", docKey: "01020304010203040102030401020304", credential: true},
+		{name: "unproven_with_credential", docKey: "91b4c7a6d850fe320b2e41c05893fa76", credential: true, unproven: true},
 	} {
 		hit := &sidecar.SearchToolHit{
 			HitId: hitId, RepoId: (sidecar.Id{1}).String(), Network: (sidecar.Id{2}).String(),
@@ -62,11 +64,12 @@ func TestMcpDeliversOrdinarySearchMetadata(t *testing.T) {
 				t.Errorf("%s, %s: the MCP request did not reach the search handler", row.name, tool)
 				return
 			}
-			if row.credential {
+			if row.credential || row.unproven {
 				if response.Error == nil || response.Error.Code != McpCodeResultRefused ||
 					(len(response.Result) != 0 && string(response.Result) != "null") || strings.Contains(response.Error.Message, string(testToolCredential)) ||
-					strings.Contains(string(response.Error.Data), string(testToolCredential)) {
-					t.Errorf("%s, %s: a search result with the synthetic credential was not withheld safely", row.name, tool)
+					strings.Contains(string(response.Error.Data), string(testToolCredential)) ||
+					strings.Contains(response.Error.Message, row.docKey) || strings.Contains(string(response.Error.Data), row.docKey) {
+					t.Errorf("%s, %s: a search result without delivery authority was not withheld safely", row.name, tool)
 				}
 				return
 			}

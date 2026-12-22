@@ -2,7 +2,7 @@
 
 // ur harness and the situation note (DESIGN-COMPUTE §33.8): the person prompts agents with ur harness at a terminal,
 // the daemon's own Harness runs them on a hosted writer, and computetest's scripted model answers as a remote direct
-// model behind INFER's own router, with the policy and catalog of the mode test (daemon_harness_mode_test.go) and a
+// model behind INFER's own router, with the policy and catalog of the strength test (daemon_harness_test.go) and a
 // third model whose answer takes nearly all of its window.
 
 package main
@@ -25,7 +25,7 @@ import (
 )
 
 const (
-	// unmeasured, so guided, with an answer that leaves the prompt testHarnessSituationTightRoom tokens of its window
+	// unmeasured, so strong, with an answer that leaves the prompt testHarnessSituationTightRoom tokens of its window
 	testHarnessSituationTightPart = "tighttest"
 	testHarnessSituationTightName = "engy-tighttest-off"
 	testHarnessSituationTightPin  = "computetest/tighttest"
@@ -33,23 +33,23 @@ const (
 	testHarnessSituationTightRoom = 1024
 )
 
-// The mode test's signed policy with the tight model listed beside its two.
+// The strength test's signed policy with the tight model listed beside its two.
 func testHarnessSituationSignedPolicy(t *testing.T, fake *computetest.FakeComputePolicy) *sidecar.ComputePolicy {
 	t.Helper()
 	policy := fake.NewPolicy(1)
 	index := slices.IndexFunc(policy.Direct.Providers, func(provider *sidecar.ComputePolicyDirect) bool {
-		return provider.Slug == testHarnessModeProvider
+		return provider.Slug == testHarnessStrengthProvider
 	})
 	if index < 0 {
-		t.Fatalf("the fake policy lists no direct provider %s", testHarnessModeProvider)
+		t.Fatalf("the fake policy lists no direct provider %s", testHarnessStrengthProvider)
 	}
-	model := func(part string, pin string, mode sidecar.HarnessMode) *sidecar.ComputePolicyDirectModel {
+	model := func(part string, pin string, strength sidecar.HarnessStrength) *sidecar.ComputePolicyDirectModel {
 		return &sidecar.ComputePolicyDirectModel{Model: part, ProviderModelId: pin, Aliases: []string{}, ZeroRetention: true,
-			Upstreams: []string{}, HarnessMode: mode}
+			Upstreams: []string{}, HarnessStrength: strength, Measured: strength != ""}
 	}
 	policy.Direct.Providers[index].Models = []*sidecar.ComputePolicyDirectModel{
-		model(testHarnessModeLeanPart, testHarnessModeLeanPin, sidecar.HarnessModeLean),
-		model(testHarnessModeGuidedPart, testHarnessModeGuidedPin, ""),
+		model(testHarnessStrengthWeakPart, testHarnessStrengthWeakPin, sidecar.HarnessStrengthWeak),
+		model(testHarnessStrengthStrongPart, testHarnessStrengthStrongPin, ""),
 		model(testHarnessSituationTightPart, testHarnessSituationTightPin, ""),
 	}
 	signed, err := fake.Sign(policy, computetest.FakePolicySignerPolicy)
@@ -72,7 +72,7 @@ func testHarnessSituationSignedPolicy(t *testing.T, fake *computetest.FakeComput
 func testHarnessSituationCatalog() *protocol.InferCatalogAnswer {
 	model := func(part string, maxOutput int64) *protocol.InferCatalogModel {
 		return &protocol.InferCatalogModel{
-			Provider:                testHarnessModeProvider,
+			Provider:                testHarnessStrengthProvider,
 			Model:                   part,
 			Kind:                    protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_DIRECT,
 			Label:                   "none",
@@ -88,13 +88,13 @@ func testHarnessSituationCatalog() *protocol.InferCatalogAnswer {
 		}
 	}
 	return &protocol.InferCatalogAnswer{Version: 1, Models: []*protocol.InferCatalogModel{
-		model(testHarnessModeLeanPart, 8*1024), model(testHarnessModeGuidedPart, 8*1024),
+		model(testHarnessStrengthWeakPart, 8*1024), model(testHarnessStrengthStrongPart, 8*1024),
 		model(testHarnessSituationTightPart, testHarnessSituationWindow-testHarnessSituationTightRoom),
 	}}
 }
 
-// The person prompts a lean agent, a guided one, and a guided one on the tight model with ur harness. The lean and
-// guided agents' calls carry the situation note just before the person's words, unfenced, the Harness's own: its
+// The person prompts a weak agent, a strong one, and a strong one on the tight model with ur harness. The weak and
+// strong agents' calls carry the situation note just before the person's words, unfenced, the Harness's own: its
 // time and profile, and its custom message in the view's events. Each follow-up prompt carries a new note, the earlier
 // one kept in its history. On the tight model the request with the note would pass what its answer leaves of the
 // window, so the note is withheld whole and the person's words go alone.
@@ -103,13 +103,13 @@ func TestDaemonHarnessSituationThroughUrHarness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	policy := &testHarnessModePolicy{clock: fake.Clock(), policy: testHarnessSituationSignedPolicy(t, fake)}
+	policy := &testHarnessStrengthPolicy{clock: fake.Clock(), policy: testHarnessSituationSignedPolicy(t, fake)}
 	model, err := computetest.NewScriptedModel(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := &testHarnessModePath{model: model}
-	sources := testHarnessModeSources{}
+	path := &testHarnessStrengthPath{model: model}
+	sources := testHarnessStrengthSources{}
 	answer := testHarnessSituationCatalog()
 	restoreRouter, err := sidecar.SetHarnessVaultTestRouter(func() (sidecar.InferRouter, error) {
 		return sidecar.NewInferRemoteRouterForTest(&sidecar.InferRemoteRouterForTestArgs{
@@ -136,7 +136,7 @@ func TestDaemonHarnessSituationThroughUrHarness(t *testing.T) {
 		}
 	})
 
-	world, engines, writer := newDaemonHarnessModeWorld(t, testHarnessModeMaxTurns)
+	world, engines, writer := newDaemonHarnessStrengthWorld(t, testHarnessStrengthMaxTurns)
 	var harness *sidecar.Harness
 	// Settle the agents and close the writer before testing cancels the world and the engine services unregister.
 	defer func() {
@@ -288,47 +288,47 @@ func TestDaemonHarnessSituationThroughUrHarness(t *testing.T) {
 		return found
 	}
 
-	// both modes: each prompt opens with its own note, just before the person's words, the earlier kept
-	for _, mode := range []struct {
+	// both strengths: each prompt opens with its own note, just before the person's words, the earlier kept
+	for _, strength := range []struct {
 		agent string
 		model string
 	}{
-		{agent: "lean-situation", model: testHarnessModeLeanName},
-		{agent: "guided-situation", model: testHarnessModeGuidedName},
+		{agent: "weak-situation", model: testHarnessStrengthWeakName},
+		{agent: "strong-situation", model: testHarnessStrengthStrongName},
 	} {
 		prompts := []string{"Where am I?", "And now?"}
-		from := script(mode.model, prompts...)
-		printed := view(mode.agent, mode.model, prompts[0])
-		printed += view(mode.agent, "", prompts[1])
+		from := script(strength.model, prompts...)
+		printed := view(strength.agent, strength.model, prompts[0])
+		printed += view(strength.agent, "", prompts[1])
 		calls := played(from, len(prompts))
 		for i, call := range calls {
 			messages := call.Request.Messages
 			// under a harness process the daemon takes the terminal's words as an unknown run's and fences them
 			// (§7.10's origin); the note stays the Harness's own either way
 			if len(messages) < 2 || !strings.Contains(messages[len(messages)-1].Text(), prompts[i]) {
-				t.Fatalf("%s call %d does not end with the person's words %q", mode.agent, i+1, prompts[i])
+				t.Fatalf("%s call %d does not end with the person's words %q", strength.agent, i+1, prompts[i])
 			}
 			if i == 0 {
-				t.Logf("%s: the person's words fenced %v", mode.agent,
+				t.Logf("%s: the person's words fenced %v", strength.agent,
 					strings.HasPrefix(messages[len(messages)-1].Text(), sidecar.HarnessUntrustedBegin))
 			}
 			note := messages[len(messages)-2]
 			if !isNote(note) {
-				t.Fatalf("%s call %d: no note before the person's words: %q", mode.agent, i+1, note.Text())
+				t.Fatalf("%s call %d: no note before the person's words: %q", strength.agent, i+1, note.Text())
 			}
 			if !strings.Contains(note.Text(), "\nProfile local") || strings.Contains(note.Text(), sidecar.HarnessUntrustedBegin) {
-				t.Fatalf("%s call %d's note: %q", mode.agent, i+1, note.Text())
+				t.Fatalf("%s call %d's note: %q", strength.agent, i+1, note.Text())
 			}
 			if len(note.Text()) > sidecar.DefaultHarnessSituationSettings().ByteCount {
-				t.Fatalf("%s call %d's note is %d bytes", mode.agent, i+1, len(note.Text()))
+				t.Fatalf("%s call %d's note is %d bytes", strength.agent, i+1, len(note.Text()))
 			}
 			if got := len(notes(call)); got != i+1 {
-				t.Fatalf("%s call %d carries %d notes, want %d", mode.agent, i+1, got, i+1)
+				t.Fatalf("%s call %d carries %d notes, want %d", strength.agent, i+1, got, i+1)
 			}
 		}
-		t.Logf("%s's note:\n%s", mode.agent, calls[0].Request.Messages[len(calls[0].Request.Messages)-2].Text())
+		t.Logf("%s's note:\n%s", strength.agent, calls[0].Request.Messages[len(calls[0].Request.Messages)-2].Text())
 		if count := strings.Count(printed, `"customType":"ur-harness-situation"`); count < len(prompts) {
-			t.Fatalf("the %s view's events carry %d situation notes, want at least %d:\n%s", mode.agent, count, len(prompts), printed)
+			t.Fatalf("the %s view's events carry %d situation notes, want at least %d:\n%s", strength.agent, count, len(prompts), printed)
 		}
 	}
 

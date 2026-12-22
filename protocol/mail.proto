@@ -130,6 +130,7 @@ enum MailHintKind {
   MAIL_HINT_KIND_UNSPECIFIED = 0;  // a protocol error (§6.11)
   MAIL_HINT_DEPOSIT = 1;           // reserved and never sent: a deposit reaches readers by evs's hint (plan-MAIL-hints)
   MAIL_HINT_RECEIVER_NEEDED = 2;   // the router met host with no receiver, and hints its published ones
+  MAIL_HINT_RECORDS = 3;           // check the mail keys held by this device (§15.9.1)
 }
 
 message MailHint {                 // §6 0x1702, in PushHint.hint on topic mail (§15.15), at most 256 B
@@ -345,6 +346,11 @@ message MailReverseAlias {         // ra/<h>/<token>, mailboxes only (15.10)
 // only if absent by the first forwarding device and read only by the owner's consented devices, as vault entries are.
 message MailReverseAliasKey {
   bytes key = 1;                   // 32 B, HMAC-SHA-256's
+}
+
+// The member's tag key in vault/<h>/block-key. Rotated when a receiver leaves (§15.9.2).
+message MailBlockKey {
+  bytes key = 1;                   // 32 B, HMAC-SHA-256
 }
 
 // An approved recipient (15.10; owner decision 280, QD-1094): rcpt/<h>/<name> in the repo holding the sending alias's

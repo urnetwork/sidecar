@@ -7,7 +7,8 @@
 //     delivered twice meets its (start_time, charge_id) and adds one debit in all; the lots drawn in §9.4's order into
 //     compute_charge_lot; compute_account's settled, version, update_time and first_charge_day; each charge added to
 //     its compute_charge_day and compute_charge_total rows in key order, its cache writes' lifetimes summed in their
-//     cache_write_tokens (§50.11); and every row moved to applied.
+//     cache_write_tokens (§50.11); and every row moved to applied; then each network's storage charges draw its
+//     retention reserve, which is recomputed on the balance the batch left (compute_storage_reserve.go; §48.11).
 //  3. Per network, under its fence again: one drop script, which drops the booked operations' unsettled charges and
 //     sets settled from the committed account where its version is newer. Delete the booked rows, or record the
 //     acknowledgement on the rows kept for a search, refund or adjustment (§9.7).
@@ -159,6 +160,7 @@ func computeBookBatch(env operator.Env, ctx context.Context, settings *model.Com
 			return err
 		}
 		adds := []*model.ComputeRollupAdd{}
+		networkIdBooked := map[operator.Id][]*model.ComputeCharge{}
 		for _, networkId := range networkIds {
 			booked := []*model.ComputeCharge{}
 			for _, op := range networkIdOps[networkId] {
@@ -176,6 +178,7 @@ func computeBookBatch(env operator.Env, ctx context.Context, settings *model.Com
 			}
 			adds = append(adds, networkAdds...)
 			bookedCount += len(booked)
+			networkIdBooked[networkId] = booked
 		}
 		if err := model.ComputeRollupsUpsertInTx(env, ctx, tx, adds); err != nil {
 			return err
@@ -186,6 +189,17 @@ func computeBookBatch(env operator.Env, ctx context.Context, settings *model.Com
 		}
 		if err := model.ComputeOpApplyInTx(env, ctx, tx, opKeys); err != nil {
 			return err
+		}
+		// each enclave's booked intervals draw its month (compute_enclave_reserve.go); the hour's storage charges draw
+		// each network's retention reserve, which is then recomputed on the balance the batch left, its rows applied
+		// (compute_storage_reserve.go)
+		for _, networkId := range networkIds {
+			if err := computeEnclaveReserveBookInTx(env, ctx, tx, networkId, networkIdBooked[networkId]); err != nil {
+				return err
+			}
+			if err := computeStorageReserveBookInTx(env, ctx, tx, settings, networkId, networkIdBooked[networkId], now); err != nil {
+				return err
+			}
 		}
 		applied = ops
 		testHookBarrier("compute_book.commit.before", shardKey(shard))

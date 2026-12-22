@@ -1,0 +1,174 @@
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
+
+// One requested grant covers one verified destination and one other
+// member's requesting device. It conveys no right to launch or attach
+// to a session, even after an authorization change.
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"encoding/hex"
+	"strings"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// Choose the exact grant at login. Never switch grants or authority
+// classes on a live link, even after a simultaneous policy change.
+func (self *sshDeviceGrant) authorized(acl *AclState, now time.Time) bool {
+	if self.login != "" {
+		return self.loginAllowed(acl, now)
+	}
+	dst := AclSidecarSubject(self.target)
+	if self.requested == nil {
+		implicit := false
+		if self.enclave != nil {
+			implicit = self.enclave.permits(self, acl, now)
+		} else {
+			implicit = acl.AllowsDeviceHarnessAttach(self.source, dst, "agent", now)
+		}
+		if implicit || self.identity != nil {
+			return implicit
+		}
+	}
+	if self.enclave != nil {
+		host := self.enclave
+		if host.device != self.target || host.network != self.local.network || host.incarnation == 0 ||
+			!host.matchesKey(self.local.registry, self.target, self.targetKey) {
+			return false
+		}
+		device := acl.sidecarState(self.target)
+		if device == nil || !acl.agentsEnclaveAdmission(device) {
+			return false
+		}
+		admission, ok := ConfigRowEnclaveAdmission(device.facts.Row)
+		if !ok || admission.EnclaveTagId != EnclaveIdTagAtom(host.id) {
+			return false
+		}
+	} else if acl.harnessDeviceMember(dst, now.UnixMilli()) == (Id{}) {
+		return false
+	}
+	id := acl.requestedHarnessGrant(self.source, dst, now, self.requested)
+	if id == nil {
+		return false
+	}
+	if self.identity == nil {
+		self.requested = id
+	}
+	return bytes.Equal(self.requested, id)
+}
+
+// The transport alone labels a link as restricted. Generic management
+// links have no authority to send instructions or control a remote run.
+func sshRequestedManagement(link HarnessAttachLink) bool {
+	device, ok := link.(*sshDeviceLink)
+	return ok && device != nil && device.grant != nil && len(device.grant.requested) != 0
+}
+
+// Build one request over the caller's registered identity and an absolute
+// expiration. The same expiration on a retry identifies the same request.
+// A pending gate does not authorize an operation before activation lands.
+func (self *Sidecar) RequestHarnessManagement(ctx context.Context, target Id, expires time.Time) error {
+	if _, agent := HarnessCallFromContext(ctx); agent || target == (Id{}) {
+		return ErrHarnessRpcRefused
+	}
+	local, err := self.sshAttachIdentity()
+	if err != nil {
+		return err
+	}
+	follower := self.ConfigFollower()
+	if follower == nil || !local.active() {
+		return ErrHarnessRpcRefused
+	}
+	engine, client := follower.StandingPolicy()
+	if engine == nil || client == nil || client.NetworkId() != local.network {
+		return ErrHarnessRpcRefused
+	}
+	now := clockOrReal(self.clock).Now()
+	if !now.Before(expires) {
+		return ErrHarnessRpcRefused
+	}
+	grants := NewAclGrantFiler(self, engine)
+	base := &protocol.CanonicalAction{Kind: uint32(SidecarActionAccessRequest), Version: canonicalActionVersionHarnessGrant}
+	ask := &AclGrantRequest{Subject: local.device, GrantDst: []string{"sidecar:" + hex.EncodeToString(target[:])}, GrantAllow: []string{"ssh"}, ExpiresMs: expires.UnixMilli()}
+	stored, err := grants.Action(ctx, base, ask, now)
+	if err != nil {
+		return err
+	}
+	action, err := NewSidecarAction(stored, SidecarRiskHigh, SidecarRiskNormal, nil, nil)
+	if err != nil {
+		return err
+	}
+	action.Effect = grants.Effect(stored)
+	if !local.active() || self.ConfigFollower() != follower {
+		return ErrHarnessRpcRefused
+	}
+	return self.Authorize(ctx, action, nil)
+}
+
+// Resolve the requested destination by concrete admission only. Do not
+// enumerate another member's devices or load that member's settings.
+// An enclave remains on the separate evidence-bound channel.
+func (self *Sidecar) requestedDeviceManagement(ctx context.Context, name string) (*HarnessRemoteSession, bool, error) {
+	raw, ok := strings.CutPrefix(name, "device:")
+	if !ok {
+		return nil, false, nil
+	}
+	id, err := ParseId(raw)
+	if err != nil || id == (Id{}) || id.String() != raw {
+		return nil, false, nil
+	}
+	if _, agent := HarnessCallFromContext(ctx); agent {
+		return nil, true, ErrHarnessRpcRefused
+	}
+	local, err := self.sshAttachIdentity()
+	if err != nil {
+		return nil, false, nil
+	}
+	state, at := local.registry.current()
+	if state == nil || !configRowMemberDevice(state.SidecarRow(id)) {
+		return nil, false, nil
+	}
+	acl, err := state.Acl()
+	if err != nil {
+		return nil, true, ErrHarnessRpcRefused
+	}
+	from := AclSidecarSubject(local.device)
+	grant := acl.requestedHarnessGrant(from, AclSidecarSubject(id), time.UnixMilli(at), nil)
+	if grant == nil {
+		return nil, false, nil
+	}
+	member := acl.harnessDeviceMember(from, at)
+	scope, err := self.CaptureMemberTeamScope(ctx, member)
+	if err != nil || scope.state != state || scope.owner.identity.SidecarId != local.device {
+		return nil, true, ErrHarnessRpcRefused
+	}
+	component, err := sidecarComputeComponent[remoteHarnessComponent](self, remoteHarnessComponentName)
+	if err != nil {
+		return nil, true, err
+	}
+	target := RemoteHarnessTarget{NetworkId: local.network, MemberId: member, CallerId: local.device,
+		Name: name, DeviceId: id, writer: id, scope: scope}
+	session, err := self.openRemoteHarnessTarget(ctx, component.current(), target, Id{})
+	if err != nil {
+		return nil, true, err
+	}
+	link, ok := session.codec.link.(*sshDeviceLink)
+	if !ok || !sshAgentManagement(link) || link.grant.target != id || !bytes.Equal(grant, link.grant.requested) {
+		session.Close()
+		return nil, true, ErrHarnessRpcRefused
+	}
+	return session, true, nil
+}
+
+// Get a live list on this verified management link. For another member's
+// agents the answer contains only ids and current states.
+func (self *HarnessRemoteSession) ManagedAgents(ctx context.Context) ([]HarnessManageAgent, error) {
+	if self == nil || !sshAgentManagement(self.codec.link) {
+		return nil, ErrHarnessRpcRefused
+	}
+	return self.listAgents(ctx)
+}

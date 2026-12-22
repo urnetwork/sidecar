@@ -22,10 +22,15 @@ const (
 
 // Options already selected by the normal Harness command or bare dispatch.
 type urHarnessConsoleArgs struct {
-	instance  string
-	network   string
-	agentName string
-	modelName string
+	// A file handoff crosses the raw-mode cleanup boundary only on success.
+	file        *urHarnessConsoleFile
+	instance    string
+	network     string
+	agentName   string
+	modelName   string
+	combination *urHarnessCombination
+	task        string
+	planFirst   bool
 }
 
 // An attached console entry with either a local terminal owner or an injected surface.
@@ -38,6 +43,9 @@ type urHarnessConsole struct {
 // Tries the full-screen view only after both streams and the registered entry qualify.
 func (self *urCli) tryHarnessConsole(ctx context.Context, args urHarnessConsoleArgs) (bool, error) {
 	console := self.harnessConsole
+	if console == nil {
+		console = self.liveHarnessConsole()
+	}
 	if console == nil || (console.local == nil && (console.acquire == nil || console.run == nil)) ||
 		!self.stdinIsTerminal() || !self.stdoutIsTerminal() {
 		return false, nil

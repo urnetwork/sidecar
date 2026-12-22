@@ -6,6 +6,9 @@
 //	{"state": "working|waiting|idle|blocked|offline", "activity": "<= 200 chars", "task": "<= 120 chars",
 //	 "updated": "<RFC 3339, UTC>", "run_id": "<32 hex>" | "", "work": <optional bounded plan>}
 //
+// A plan can include needs_you and oldest. Without a plan, a positive count and its oldest wait can
+// appear in work_waits. Both use the same sealed file, writer and minute gate (QD-1862, QD-2082).
+//
 //	write     AgentsClient.WriteStatus, by the card's own sidecar alone (agentsReaderCheck's writer), its push sealing
 //	          the agent's id and the run's tainted bit; EvsWriteOptions{Versioning: off}, which format 2's gate makes
 //	          versionless and which outside the gate keeps every version. A write that loses a versionless race
@@ -35,6 +38,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"math"
@@ -92,16 +96,19 @@ type AgentStatus struct {
 	RunId Id
 	// The current reported plan for the person's views, when present.
 	Work *AgentWorkSnapshot `json:"work,omitempty"`
+	// Only in the absence of a status plan, including before the first reported goal.
+	WorkWaits *AgentStatusWaits `json:"work_waits,omitempty"`
 }
 
 // The status as its file's bytes, in §20.6's field order.
 type agentStatusWire struct {
-	State    string          `json:"state"`
-	Activity string          `json:"activity"`
-	Task     string          `json:"task"`
-	Updated  string          `json:"updated"`
-	RunId    string          `json:"run_id"`
-	Work     json.RawMessage `json:"work,omitempty"`
+	State     string            `json:"state"`
+	Activity  string            `json:"activity"`
+	Task      string            `json:"task"`
+	Updated   string            `json:"updated"`
+	RunId     string            `json:"run_id"`
+	Work      json.RawMessage   `json:"work,omitempty"`
+	WorkWaits *AgentStatusWaits `json:"work_waits,omitempty"`
 }
 
 // The optional member's overhead in a status whose earlier fields are present.
@@ -155,11 +162,12 @@ func AgentCardFieldText(text string, settings *SkillSettings) string {
 // The status's bytes, refusing one that would not read back.
 func EncodeAgentStatus(status *AgentStatus, settings *SkillSettings) ([]byte, error) {
 	wire := &agentStatusWire{
-		State:    string(status.State),
-		Activity: status.Activity,
-		Task:     status.Task,
-		Updated:  agentCardTimeText(status.Updated),
-		RunId:    agentCardIdText(status.RunId),
+		State:     string(status.State),
+		Activity:  status.Activity,
+		Task:      status.Task,
+		Updated:   agentCardTimeText(status.Updated),
+		RunId:     agentCardIdText(status.RunId),
+		WorkWaits: status.WorkWaits,
 	}
 	if status.Work != nil {
 		work, err := json.Marshal(status.Work)
@@ -229,10 +237,21 @@ func ParseAgentStatus(data []byte, settings *SkillSettings) (*AgentStatus, error
 	if status.RunId, err = parseAgentCardId(wire.RunId, "run_id", true); err != nil {
 		return nil, fmt.Errorf("%w: run_id", ErrAgentStatusInvalid)
 	}
+	if wire.WorkWaits != nil {
+		if workByteCount != 0 || status.RunId == (Id{}) || !wire.WorkWaits.valid() {
+			return nil, fmt.Errorf("%w: work_waits", ErrAgentStatusInvalid)
+		}
+		status.WorkWaits = wire.WorkWaits
+	}
 	if workByteCount != 0 {
 		if status.RunId == (Id{}) || json.Unmarshal(wire.Work, &status.Work) != nil || !agentStatusWorkValid(status.Work, workSettings) {
 			return nil, fmt.Errorf("%w: work", ErrAgentStatusInvalid)
 		}
+	}
+	// Existing base fields remain forward compatible. New wait summaries must have one
+	// interpretation, including the count embedded in an otherwise extensible plan.
+	if (status.WorkWaits != nil || status.Work.statusWaits() != nil) && !jsontext.Value(data).IsValid() {
+		return nil, ErrAgentStatusInvalid
 	}
 	return status, nil
 }
@@ -248,6 +267,9 @@ func agentStatusWorkValid(work *AgentWorkSnapshot, settings *AgentWorkSettings) 
 		checkAgentWorkText(work.Goal, "goal", settings.TitleCharCount, true) != nil ||
 		!agentStatusWorkCountsValid(work.Counts, math.MaxInt) ||
 		work.Progress != nil && !work.Progress.validFor(work, settings) {
+		return false
+	}
+	if waits := work.statusWaits(); waits != nil && !waits.valid() {
 		return false
 	}
 	stepIds := make(map[string]bool, len(work.Steps))
@@ -309,20 +331,38 @@ func agentStatusWorkItemsValid(items *agentWorkItemSummary, settings *AgentWorkS
 // writer's base status and as much of its work as fits that limit.
 func encodeCompatibleAgentStatus(status *AgentStatus, settings *SkillSettings) ([]byte, error) {
 	base := *status
-	base.Work = nil
+	base.Work, base.WorkWaits = nil, nil
 	data, err := EncodeAgentStatus(&base, settings)
-	if err != nil || status.Work == nil {
-		return data, err
+	if err != nil {
+		return nil, err
 	}
-	if !agentStatusWorkValid(status.Work, DefaultAgentWorkSettings()) || status.RunId == (Id{}) {
-		return nil, ErrAgentStatusInvalid
+	waits := status.WorkWaits
+	if status.Work != nil {
+		if waits != nil || !agentStatusWorkValid(status.Work, DefaultAgentWorkSettings()) || status.RunId == (Id{}) {
+			return nil, ErrAgentStatusInvalid
+		}
+		budget := settings.StatusMaxByteCount - len(data) - len(agentStatusWorkMember)
+		if base.Work = projectAgentStatusWork(status.Work, budget); base.Work != nil {
+			return EncodeAgentStatus(&base, settings)
+		}
+		waits = status.Work.statusWaits()
 	}
-	budget := settings.StatusMaxByteCount - len(data) - len(agentStatusWorkMember)
-	work := projectAgentStatusWork(status.Work, budget)
-	if work == nil {
+	if waits == nil {
 		return data, nil
 	}
-	base.Work = work
+	if !waits.valid() || status.RunId == (Id{}) {
+		return nil, ErrAgentStatusInvalid
+	}
+	// A missing plan cannot be replaced with invented goal and revision data. Leave room
+	// for every pre-existing field even if the optional summary must be omitted.
+	encoded, err := json.Marshal(waits)
+	if err != nil {
+		return nil, ErrAgentStatusInvalid
+	}
+	if len(data)+len(`,"work_waits":`)+len(encoded) > settings.StatusMaxByteCount {
+		return data, nil
+	}
+	base.WorkWaits = waits
 	return EncodeAgentStatus(&base, settings)
 }
 
@@ -531,6 +571,7 @@ func agentsReadStatus(ctx context.Context, repo AgentsRepoAccess, authority Agen
 		if info != nil {
 			read.Provenance = info.Provenance
 		}
+		status.checkWaitWriter(card, read.Provenance)
 		read.Age = max(now.Sub(version.Time), 0)
 		if settings.OfflineAfter <= read.Age {
 			read.State = AgentStateOffline
@@ -937,6 +978,8 @@ func (self *AgentStatusWriter) write(job *agentStatusJob) error {
 	if job.work != nil {
 		write.agentId = job.work.agentId
 		// The status still stands if a configured work projection budget is too tight.
+		status.Work, status.WorkWaits = nil, nil
+		var waits *AgentStatusWaits
 		snapshot := job.work.run.work.snapshot(self.clock.Now(), job.work.settings)
 		if native := job.work.agent; native != nil {
 			now := native.harness.clock.Now()
@@ -946,9 +989,18 @@ func (self *AgentStatusWriter) write(job *agentStatusJob) error {
 				status.Activity = AgentStatusText(member.Activity, self.settings.StatusActivityCharCount)
 			}
 			native.projectWorkSnapshot(snapshot, now)
+			if member.RunId == status.RunId && status.RunId != (Id{}) {
+				waits = agentStatusObservedWaits(&member)
+				if snapshot != nil && waits != nil {
+					snapshot.NeedsYou, snapshot.Oldest = waits.NeedsYou, waits.Oldest
+				}
+			}
 		}
 		if agentStatusWorkValid(snapshot, DefaultAgentWorkSettings()) {
 			status.Work = projectAgentStatusWork(snapshot, job.work.settings.StatusByteCount)
+		}
+		if status.Work == nil {
+			status.WorkWaits = waits
 		}
 		write.Tainted = write.Tainted || job.work.run.Tainted()
 	}
@@ -1255,8 +1307,8 @@ func (self *agentsTurnHook) TurnEnd(agent HarnessAgent) {
 	writers := agentsTurnWriters(agent)
 	clock := self.summaryClock(agent, writers)
 	outcome := AgentSummaryOutcome{}
-	if native, ok := agent.(*harnessAgent); ok && native.leanMode() {
-		// a lean agent is never reminded: the Harness writes the summary itself once it is due (Q-HARN-33)
+	if native, ok := agent.(*harnessAgent); ok && !native.controls.SummaryReminders.enabled(!native.weakHarness()) {
+		// a weak agent is never reminded: the Harness writes the summary itself once it is due (Q-HARN-33)
 		outcome = clock.TurnEndUnreminded(agentsTurnHookNow(writers))
 	} else {
 		outcome = clock.TurnEnd(agentsTurnHookNow(writers))

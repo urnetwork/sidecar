@@ -168,6 +168,8 @@ func (self *DnsUserRecordContext) userOwnerForm(owner string) (dnsUserOwnerForm,
 			return nil
 		case !isDnsLowerHostLabel(host):
 			return fmt.Errorf("host %q is not a lowercase LDH label", host)
+		case sidecar.ProgramShareLabelReserved(host):
+			return errors.New("the programs- prefix is reserved for program shares")
 		case slices.Contains(dnsUserRefusedHostLabels, host):
 			return fmt.Errorf("%s is a system owner", host)
 		case slices.Contains(self.ScopeLabels, host):

@@ -44,6 +44,8 @@ type ProgramImportSheetAgent struct {
 	Model string `json:"model"`
 	// The router refuses the model: Import needs one of the sheet's models for this agent.
 	ModelRefused bool `json:"model_refused"`
+	// The archive suggests a personal plan. Its agent needs an explicit model choice here.
+	PlanChoice bool `json:"plan_choice,omitempty"`
 	// What the agent's checks answer, "" where it passes: model_refused, disclosure_required or tool_refused
 	// (ProgramRunRefused codes), with the router's or the tool set's words.
 	Check        string `json:"check,omitempty"`
@@ -61,14 +63,14 @@ type ProgramImportSheetAgent struct {
 	// The tools the file names that the profile lacks, dropped.
 	DroppedTools []string `json:"dropped_tools"`
 	// The file's budget, and what Import writes: each period capped by the person's ceilings. Nil for none.
-	FileBudget *ProgramImportBudget `json:"file_budget,omitempty"`
-	Budget     *ProgramImportBudget `json:"budget,omitempty"`
+	FileBudget *ProgramImportSheetBudget `json:"file_budget,omitempty"`
+	Budget     *ProgramImportSheetBudget `json:"budget,omitempty"`
 	// The ceilings lowered a period of the file's budget, or, not reading, dropped it.
 	BudgetCapped bool `json:"budget_capped"`
 }
 
 // An agent's budget on the sheet, in nano-USD; 0 for none on that period.
-type ProgramImportBudget struct {
+type ProgramImportSheetBudget struct {
 	DayNanoUsd   uint64 `json:"day_nano_usd"`
 	MonthNanoUsd uint64 `json:"month_nano_usd"`
 	RunNanoUsd   uint64 `json:"run_nano_usd"`
@@ -94,9 +96,14 @@ type ProgramImportHistory struct {
 	Untrusted bool `json:"untrusted"`
 }
 
-// The review sheet (T17): what Import writes, with the person's model choices. It carries no instruction text.
+// The review sheet (T17) carries no instruction text. An ordinary sheet
+// offers model choices. A shared import goes to its own review (T56).
 type ProgramImportReview struct {
-	// Random and single use; it acts on this sheet alone, until Expires.
+	// A shared enclave import opens the verified T56 review. No ordinary
+	// review id is issued and only the recipient's separate Get can install it.
+	*ProgramPackReview
+	TemplateOrigin string `json:"template_origin,omitempty"`
+	// Random and single use until Expires. Empty for a pack review.
 	ReviewId string `json:"review_id"`
 	// The file's SHA-256, lowercase hex: the imported program's Source.
 	Sha256 string `json:"sha256"`
@@ -195,7 +202,7 @@ func (self *ProgramImport) sheet(ctx context.Context, archive *agentxArchive) (*
 		return nil, nil, err
 	}
 	sheet := &ProgramImportReview{
-		Sha256: hex.EncodeToString(archive.sourceSha256[:]), FileKind: definition.Kind, Name: definition.Name,
+		TemplateOrigin: definition.templateProvenance(), Sha256: hex.EncodeToString(archive.sourceSha256[:]), FileKind: definition.Kind, Name: definition.Name,
 		Description: definition.Description, Entry: definition.Entry, Agents: []ProgramImportSheetAgent{}, Models: []string{},
 		History: ProgramImportHistory{Untrusted: true},
 	}
@@ -215,6 +222,12 @@ func (self *ProgramImport) sheet(ctx context.Context, archive *agentxArchive) (*
 		}
 	}
 	program := definition.clone()
+	// A shared manifest is untrusted. Only the member may change review on
+	// this device, and no prior device's disclosure comes with a file.
+	for i := range program.Agents {
+		program.Agents[i].Spec.Reviewer = nil
+		program.Agents[i].Spec.ReviewerDisclosure = nil
+	}
 	ceilings := &programImportCeilings{read: self.sources.ceilings}
 	refused := false
 	for i := range program.Agents {
@@ -230,11 +243,14 @@ func (self *ProgramImport) sheet(ctx context.Context, archive *agentxArchive) (*
 			Name: spec.Name, Role: agent.Role, Model: spec.Model, FileProfile: cmp.Or(spec.Profile, HarnessProfileLocal),
 			Profile: HarnessProfileLocal, Tools: []string{}, DroppedTools: []string{},
 		}
-		spec.Profile = HarnessProfileLocal
+		if program.Template != nil {
+			row.Profile = HarnessProfileEnclave
+		}
+		spec.Profile = row.Profile
 		spec.Parent, spec.Program = nil, nil
 		if len(spec.Tools) == 0 {
 			row.ProfileTools = true
-			row.Tools = append(row.Tools, harness.tools.Names(HarnessProfileLocal)...)
+			row.Tools = append(row.Tools, harness.tools.Names(row.Profile)...)
 			if err := text.take(row.Tools...); err != nil {
 				return nil, nil, err
 			}
@@ -244,7 +260,14 @@ func (self *ProgramImport) sheet(ctx context.Context, archive *agentxArchive) (*
 				if err := text.take(name); err != nil {
 					return nil, nil, err
 				}
-				if _, _, ok := harness.tools.Tool(name, HarnessProfileLocal); ok && !slices.Contains(kept, name) {
+				_, _, ok := harness.tools.Tool(name, row.Profile)
+				// The phone cannot build the Linux container's file tools. An
+				// exact release still carries their reviewed names. The runner
+				// checks its own enclave registry before it starts the agent.
+				if program.Template != nil && (name == "read" || name == "write" || name == "bash") {
+					ok = true
+				}
+				if ok && !slices.Contains(kept, name) {
 					kept = append(kept, name)
 				} else if !ok {
 					row.DroppedTools = append(row.DroppedTools, name)
@@ -261,7 +284,12 @@ func (self *ProgramImport) sheet(ctx context.Context, archive *agentxArchive) (*
 		}
 		checked := *spec
 		checked.Tools = slices.Clone(spec.Tools)
-		if err := harness.programAgentCheck(ctx, &checked); err != nil {
+		if program.Template != nil {
+			if err := harness.router.Check(ctx, &InferRequest{Model: spec.Model}); err != nil {
+				row.ModelRefused, refused = true, true
+				row.Check = ProgramRunRefusedModel
+			}
+		} else if err := harness.programAgentCheck(ctx, &checked); err != nil {
 			refusal := &ProgramRunRefusedError{}
 			if !errors.As(err, &refusal) {
 				return nil, nil, err
@@ -274,6 +302,10 @@ func (self *ProgramImport) sheet(ctx context.Context, archive *agentxArchive) (*
 			if refusal.Code == ProgramRunRefusedModel {
 				row.ModelRefused, refused = true, true
 			}
+		}
+		if ProgramPlanModel(spec.Model) {
+			row.PlanChoice = true
+			row.ModelRefused, refused = true, true
 		}
 		sheet.Agents = append(sheet.Agents, row)
 	}
@@ -346,7 +378,7 @@ func (self *ProgramImport) capBudget(ctx context.Context, spec *HarnessAgentSpec
 	if asked == nil || asked.DayNanoUsd == 0 && asked.MonthNanoUsd == 0 && asked.RunNanoUsd == 0 {
 		return nil
 	}
-	row.FileBudget = &ProgramImportBudget{DayNanoUsd: asked.DayNanoUsd, MonthNanoUsd: asked.MonthNanoUsd, RunNanoUsd: asked.RunNanoUsd}
+	row.FileBudget = &ProgramImportSheetBudget{DayNanoUsd: asked.DayNanoUsd, MonthNanoUsd: asked.MonthNanoUsd, RunNanoUsd: asked.RunNanoUsd}
 	limit := ceilings.get(ctx)
 	if err := ctx.Err(); err != nil {
 		return err
@@ -361,7 +393,7 @@ func (self *ProgramImport) capBudget(ctx context.Context, spec *HarnessAgentSpec
 		}
 		return value
 	}
-	capped := &ProgramImportBudget{
+	capped := &ProgramImportSheetBudget{
 		DayNanoUsd:   capTo(asked.DayNanoUsd, limit.DayNanoUsd),
 		MonthNanoUsd: capTo(asked.MonthNanoUsd, limit.MonthNanoUsd),
 		RunNanoUsd:   capTo(asked.RunNanoUsd, limit.DayNanoUsd),

@@ -26,12 +26,18 @@ const (
 	HarnessEventApprovalResolved HarnessEventType = "approval_resolved"
 	HarnessEventAttestation      HarnessEventType = "attestation"
 	HarnessEventUsage            HarnessEventType = "usage"
+	HarnessEventPlanLimit        HarnessEventType = "plan_limit"
 	HarnessEventAgentSpawned     HarnessEventType = "agent_spawned"
 	HarnessEventAgentExited      HarnessEventType = "agent_exited"
 	HarnessEventAttachStatus     HarnessEventType = "attach_status"
 	HarnessEventUiRequest        HarnessEventType = "ui_request"
 	HarnessEventUiResponse       HarnessEventType = "ui_response"
 	HarnessEventWorkUpdate       HarnessEventType = "work_update"
+	HarnessEventHosts            HarnessEventType = "hosts"
+	HarnessEventJobStart         HarnessEventType = "job_start"
+	HarnessEventJobUpdate        HarnessEventType = "job_update"
+	HarnessEventJobEnd           HarnessEventType = "job_end"
+	HarnessEventLoop             HarnessEventType = "loop"
 )
 
 // The work update's agent is in the event envelope. A nil Work clears the goal.
@@ -78,7 +84,25 @@ func (self *HarnessEvent) WorkUpdate() *HarnessWorkUpdate {
 // Withholds work payloads for an event view without the person's authorization.
 // It preserves event sequences and other tool calls in mixed messages.
 func (self *HarnessEvent) WithholdWork() *HarnessEvent {
+	if self.privateReview() {
+		event := self.Clone()
+		event.fields = harnessPiObject{}
+		event.fields.set("withheld", true)
+		return event
+	}
 	switch self.Type {
+	case HarnessEventWait, HarnessEventCallParked, HarnessEventCallResumed, HarnessEventJobStart, HarnessEventJobUpdate, HarnessEventJobEnd:
+		event := self.Clone()
+		for _, name := range []string{"wait", "parked", "run", "job", "call", "tool", "status", "error", "queuedMs", "elapsedMs", "why", "output", "stopReason", "revision"} {
+			event.fields.remove(name)
+		}
+		event.fields.set("withheld", true)
+		return event
+	case HarnessEventHosts, HarnessEventDeadline, HarnessEventFirstPass, HarnessEventLaterStep, HarnessEventSkeleton, HarnessEventPlanCut:
+		event := newHarnessEventOf(self.Type, "withheld", true)
+		event.Agent = self.Agent
+		event.Seq = self.Seq
+		return event
 	case HarnessEventWorkUpdate:
 		event := self.Clone()
 		event.fields.remove("work")
@@ -109,6 +133,10 @@ func (self *HarnessEvent) WithholdWork() *HarnessEvent {
 		}
 	case HarnessEventMessageStart, HarnessEventMessageEnd, HarnessEventTurnEnd, HarnessEventAgentEnd:
 		event := self
+		if self.Field("longWaits") != nil {
+			event = self.Clone()
+			event.fields.remove("longWaits")
+		}
 		edit := func(name string, value any) {
 			if event == self {
 				event = self.Clone()
@@ -237,28 +265,63 @@ func NewHarnessAttestationEvent(model string, label ComputeLabel, result *protoc
 	return event
 }
 
-// What usage shows (§7.6's cost meter): the call's tokens and charge, and the run's total charge, in nano-USD.
+// What usage shows (§7.6's cost meter; entry 25 §50.5, §50.13): the call's tokens, all its input with the fresh part,
+// the cache's reads and writes by lifetime as the provider reported them, its output and reasoning, and its charge; the
+// run's total charge, in nano-USD; and the call's cache miss as the device labeled it.
 type HarnessUsage struct {
-	Model           string
-	InputTokens     uint64
-	OutputTokens    uint64
-	CachedTokens    uint64
-	ReasoningTokens uint64
-	ChargeNanoUsd   uint64
-	RunNanoUsd      uint64
+	Parallel     *HarnessParallelMeter
+	Model        string
+	InputTokens  uint64
+	OutputTokens uint64
+	CachedTokens uint64
+	// Every lifetime's cache writes, and the longer lifetime's part of them (InferUsage).
+	CacheWriteTokens     uint64
+	CacheWriteLongTokens uint64
+	ReasoningTokens      uint64
+	ChargeNanoUsd        uint64
+	RunNanoUsd           uint64
+	// The call's cache miss, nil where it had none (D-CACHE-23): the latest a run's usage shows.
+	CacheMiss *InferCacheMiss
 	// Present after a tool-using turn journals its last result.
 	TurnMeter *HarnessTurnMeter
 }
 
 // usage.
 func NewHarnessUsageEvent(usage *HarnessUsage) *HarnessEvent {
+	counts := &InferUsage{InputTokens: usage.InputTokens, CachedTokens: usage.CachedTokens, CacheWriteTokens: usage.CacheWriteTokens}
 	event := newHarnessEventOf(HarnessEventUsage, "model", usage.Model, "inputTokens", usage.InputTokens,
-		"outputTokens", usage.OutputTokens, "cachedTokens", usage.CachedTokens, "reasoningTokens", usage.ReasoningTokens,
-		"chargeNanoUsd", usage.ChargeNanoUsd, "runNanoUsd", usage.RunNanoUsd)
+		"freshInputTokens", counts.FreshInputTokens(), "outputTokens", usage.OutputTokens, "cachedTokens", usage.CachedTokens,
+		"cacheWriteTokens", usage.CacheWriteTokens, "cacheWriteLongTokens", usage.CacheWriteLongTokens,
+		"reasoningTokens", usage.ReasoningTokens, "chargeNanoUsd", usage.ChargeNanoUsd, "runNanoUsd", usage.RunNanoUsd)
+	if usage.CacheMiss != nil {
+		event.SetField(harnessCacheMissMember, usage.CacheMiss)
+	}
+	if usage.Parallel != nil {
+		event.SetField("parallel", usage.Parallel)
+	}
 	if usage.TurnMeter != nil {
 		event.SetField(harnessTurnMeterMember, usage.TurnMeter)
 	}
 	return event
+}
+
+// The usage event's cache miss member.
+const harnessCacheMissMember = "cacheMiss"
+
+// The cache miss a usage event carries, or nil for one with none or that does not read.
+func (self *HarnessEvent) CacheMiss() *InferCacheMiss {
+	if self.Type != HarnessEventUsage {
+		return nil
+	}
+	raw := self.Field(harnessCacheMissMember)
+	if raw == nil {
+		return nil
+	}
+	miss := &InferCacheMiss{}
+	if json.Unmarshal(raw, miss) != nil || !miss.valid() {
+		return nil
+	}
+	return miss
 }
 
 // The settled snapshot on a usage event, or nil for calls without one.
@@ -337,4 +400,9 @@ func (self *HarnessEvent) UiRequest() *HarnessUiRequest {
 		return nil
 	}
 	return request
+}
+
+// A plan's reset time and the available choices, delivered to every view.
+func NewHarnessPlanLimitEvent(limit *PlanLimit) *HarnessEvent {
+	return newHarnessEventOf(HarnessEventPlanLimit, "plan", limit.Plan, "resetAtMs", limit.ResetAtMs, "wait", limit.Wait, "options", []string{PlanLimitWait, PlanLimitLocal, PlanLimitPaid})
 }

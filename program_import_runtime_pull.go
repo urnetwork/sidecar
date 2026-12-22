@@ -1,0 +1,267 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// Reconcile only the branch observed on the trusted git pipe. Staging
+// needs no credentials. All external effects stay inside kind 26.
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"time"
+)
+
+// The request and review become immutable before the live registry
+// publishes the pointer. Completed grants allow only read-back.
+type programImportDraft struct {
+	runtime   *programImportRuntime
+	repo      programImportRepository
+	repoId    Id
+	execution ProgramImportExecution
+	branch    string
+	tip       EvsGitOid
+	request   *StoredApprovalRequest
+	review    *programPullReview
+	completed atomic.Pointer[programPullPermit]
+}
+
+// Only the active gate effect receives this private context.
+type programImportGrant struct {
+	draft   *programImportDraft
+	permit  programPullPermit
+	expires time.Time
+	pushed  atomic.Bool
+	sent    atomic.Bool
+	result  []byte
+}
+
+// A key distinct from the approval gate's own context.
+type programImportGrantKey struct{}
+
+var _ programImportPullHost = (*programImportDraft)(nil)
+
+// A push has already committed locally. Absent a request, connection or
+// signed endpoint, return only the independently reconstructed fetch line.
+func (self *programImportRuntime) observeBranch(ctx context.Context, execution ProgramImportExecution, repoId Id, name string, tip EvsGitOid) string {
+	current, err := self.CurrentImportRun(ctx)
+	if err != nil || *current != execution || !strings.HasPrefix(name, "ur/"+self.ref.Name+"/") {
+		return ""
+	}
+	state, err := self.verified(ctx)
+	if err != nil || state.runId != execution.RunId {
+		return ""
+	}
+	repo, err := self.owner.provider.importRepository(ctx, state.binding, repoId)
+	if err != nil || repo == nil {
+		return ""
+	}
+	source, connection, models, err := repo.branch(ctx, execution, name, tip)
+	if err != nil || source == nil || source.Run != execution.RunId || source.Branch != name || source.Tip != tip {
+		return ""
+	}
+	branch := *source
+	branch.Commits = slices.Clone(source.Commits)
+	branch.Version, err = self.owner.settings.importVersion(ctx, self.ref)
+	if err != nil || branch.Version == nil || branch.Version.EntryId != execution.EntryId {
+		return ""
+	}
+	fetch, err := branch.fetch()
+	if err != nil || connection == (Id{}) || branch.Title == "" || branch.Body == "" {
+		return fetch
+	}
+	secrets, err := self.owner.member.SecretMatcher()
+	if err != nil || secrets == nil {
+		return fetch
+	}
+	host := &programImportDraft{runtime: self, repo: repo, repoId: repoId, execution: execution, branch: name, tip: tip}
+	// Bind the staged text and objects before filing. The gate chooses
+	// the real request id used to derive the action and effect key.
+	review, _, err := branch.review(ctx, host, NewId(), connection, branch.Title, branch.Body, models, secrets)
+	if err != nil {
+		return fetch
+	}
+	proposal := review.proposal.clone()
+	proposal.Request, proposal.Action = Id{}, ProgramSha256{}
+	summary, err := programCanonicalJson(proposal)
+	if err != nil || SafetySecretHolds(string(summary), secrets) {
+		return fetch
+	}
+	stored, err := ParseStoredCanonicalAction(review.action)
+	if err != nil {
+		return fetch
+	}
+	action, err := importPersonalAction(stored, execution, string(summary))
+	if err != nil {
+		return fetch
+	}
+	host.request, err = self.file(ctx, action)
+	if err != nil {
+		return fetch
+	}
+	proposal.Request = host.request.ApprovalId()
+	host.review, err = proposal.review(ctx, host, secrets)
+	if err != nil || !bytes.Equal(host.review.action, review.action) || !bytes.Equal(host.review.proposal.Action[:], host.request.Request.GetActionId()) {
+		return fetch
+	}
+	if self.owner.stageImportPull(ctx, state.binding, host.review, host) != nil {
+		return fetch
+	}
+	return ""
+}
+
+// Reject an old run or newly protected destination before every effect.
+func (self *programImportDraft) current(ctx context.Context) error {
+	protection, err := self.repo.protection(ctx, self.branch)
+	if err != nil || protection.blocked(self.execution.NetworkId, self.repoId, self.branch) {
+		return errProgramPullParked
+	}
+	active, err := self.runtime.CurrentImportRun(ctx)
+	if err != nil || *active != self.execution {
+		return errProgramPullParked
+	}
+	return ctx.Err()
+}
+
+// Stage exactly the verified unpublished range. No historical or imported
+// credentials are used by this local operation.
+func (self *programImportDraft) StageImportPull(ctx context.Context, oldTip EvsGitOid, proposal programPullProposal, commits [][]byte) error {
+	if oldTip != self.tip || proposal.Run != self.execution.RunId || proposal.Branch != self.branch ||
+		proposal.Program != self.execution.ProgramId || proposal.ImportEntry != self.execution.EntryId.String() ||
+		len(commits) != len(proposal.Commits) || self.current(ctx) != nil {
+		return errProgramPullParked
+	}
+	for i, raw := range commits {
+		if evsGitObjectOid(evsGitCommitKind, raw).String() != proposal.Commits[i] {
+			return errProgramPullParked
+		}
+	}
+	return self.repo.stage(ctx, oldTip, proposal, commits)
+}
+
+// Resolve the actual service policy and exact serializer on every read
+// and again before delivery. Never take a guest-supplied url or token.
+func (self *programImportDraft) service(ctx context.Context, call ServiceCall) (*serviceWriteEffect, error) {
+	component, err := self.runtime.owner.member.ServiceComponent()
+	if err != nil || component == nil || !call.Ruled || call.OwnDefinition || call.Class != ServiceRuleSend || call.Method != "POST" {
+		return nil, errProgramPullParked
+	}
+	raw, err := json.Marshal(serviceCallJson{Connection: call.Label, Method: call.Method, Path: call.Path, Body: json.RawMessage(call.Body)})
+	if err != nil {
+		return nil, errProgramPullParked
+	}
+	args, err := serviceCallArgumentsOf(raw, component.settings)
+	if err != nil || args.human {
+		return nil, errProgramPullParked
+	}
+	judgment, err := component.judge(ctx, args)
+	if err != nil || judgment == nil || judgment.call == nil || *judgment.call != call {
+		return nil, errProgramPullParked
+	}
+	env := &ServiceToolEnv{AgentId: self.execution.AgentId, RunId: self.execution.RunId, Tainted: func() bool { return true }, CountsTainted: true}
+	if err := component.admit(env, judgment.call, false); err != nil {
+		return nil, errProgramPullParked
+	}
+	return &serviceWriteEffect{component: component, env: env, judgment: judgment, arguments: args}, nil
+}
+
+// Reconcile the remote head, unpublished history and connection against
+// the local signed installation and the reviewed service call.
+func (self *programImportDraft) Read(ctx context.Context, p programPullProposal) (*programPullView, error) {
+	if p.Branch != self.branch || p.Run != self.execution.RunId || p.Program != self.execution.ProgramId ||
+		p.ImportEntry != self.execution.EntryId.String() || p.ImportName != self.runtime.ref.Name || self.current(ctx) != nil {
+		return nil, errProgramPullParked
+	}
+	view, err := self.repo.read(ctx, p.clone())
+	if err != nil || !p.covers(view) || !p.matchesDraft(view.Draft) {
+		return nil, errProgramPullParked
+	}
+	copy := *view
+	if _, err := self.service(ctx, copy.Draft); err != nil {
+		return nil, errProgramPullParked
+	}
+	return &copy, nil
+}
+
+// The returned value never grants permission to send outside Run.
+func (self *programImportDraft) Permit(ctx context.Context, id Id) (*programPullPermit, error) {
+	if self.request == nil || id != self.request.ApprovalId() || self.current(ctx) != nil {
+		return nil, errProgramPullParked
+	}
+	if finished := self.completed.Load(); finished != nil {
+		copy := *finished
+		return &copy, nil
+	}
+	grant, _ := ctx.Value(programImportGrantKey{}).(*programImportGrant)
+	if grant == nil || grant.draft != self || !self.runtime.owner.importClock().Now().Before(grant.expires) {
+		return nil, errProgramPullParked
+	}
+	permit := grant.permit
+	return &permit, nil
+}
+
+// Compare-and-swap exactly once, never force and never retry on uncertainty.
+func (self *programImportDraft) Push(ctx context.Context, p programPullProposal, permit programPullPermit) error {
+	grant, _ := ctx.Value(programImportGrantKey{}).(*programImportGrant)
+	if grant == nil || grant.draft != self || grant.permit != permit || p.Request != permit.Request ||
+		p.NewHead != self.review.proposal.NewHead || p.Branch != self.branch || p.OldHead != "" || self.current(ctx) != nil ||
+		!self.runtime.owner.importClock().Now().Before(grant.expires) || !grant.pushed.CompareAndSwap(false, true) {
+		return errProgramPullParked
+	}
+	return self.repo.push(ctx, self.review.proposal.clone(), permit)
+}
+
+// The member's ordinary dispatcher owns the durable effect key, token
+// lifetime, policy recheck and exactly one draft request.
+func (self *programImportDraft) Send(ctx context.Context, call ServiceCall, permit programPullPermit) error {
+	grant, _ := ctx.Value(programImportGrantKey{}).(*programImportGrant)
+	if grant == nil || grant.draft != self || grant.permit != permit || !grant.pushed.Load() || call != self.review.call {
+		return errProgramPullParked
+	}
+	effect, err := self.service(ctx, call)
+	if err != nil || self.current(ctx) != nil || !self.runtime.owner.importClock().Now().Before(grant.expires) ||
+		!grant.sent.CompareAndSwap(false, true) {
+		return errProgramPullParked
+	}
+	grant.result, err = effect.Run(ctx, permit.EffectKey[:])
+	return err
+}
+
+// Only the exact live card may spend this signed service decision. Both
+// effects run before the gate records success, and a second invocation
+// can only reconcile a previously completed service result.
+func (self *programImportOwner) authorizeImportPull(ctx context.Context, binding programImportBinding, review *programPullReview, host programPullHost) error {
+	draft, ok := host.(*programImportDraft)
+	if !ok || draft == nil || draft.request == nil || review == nil || draft.review == nil || draft.review.digest != review.digest ||
+		self.current(ctx) != nil || self.member != draft.runtime.owner.member || self.scope != draft.runtime.owner.scope ||
+		self.provider == nil || draft.runtime.owner.provider == nil || self.deviceId != draft.runtime.owner.deviceId ||
+		self.provider.launcher != draft.runtime.owner.provider.launcher || self.provider.host != draft.runtime.owner.provider.host {
+		return errProgramPullParked
+	}
+	current := func(ctx context.Context) error {
+		state, err := self.importState(ctx, binding.EntryId)
+		if err != nil || state == nil || state.binding != binding || draft.current(ctx) != nil {
+			return errProgramPullParked
+		}
+		return ctx.Err()
+	}
+	if current(ctx) != nil {
+		return errProgramPullParked
+	}
+	action, err := importPersonalAction(draft.request.Action, draft.execution, draft.request.Request.GetSummary())
+	if err != nil {
+		return err
+	}
+	effect := &programImportRuntimeEffect{request: draft.request, current: current, joint: draft.review.digest}
+	effect.deliver = func(ctx context.Context, permit programPullPermit) ([]byte, error) {
+		grant := &programImportGrant{draft: draft, permit: permit, expires: effect.expires}
+		if err := draft.review.deliver(context.WithValue(ctx, programImportGrantKey{}, grant), draft); err != nil || !grant.sent.Load() {
+			return nil, errProgramPullParked
+		}
+		draft.completed.Store(&permit)
+		return grant.result, nil
+	}
+	return draft.runtime.spend(ctx, action, effect)
+}

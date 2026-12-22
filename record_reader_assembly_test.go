@@ -8,13 +8,21 @@ import (
 	"testing"
 )
 
-func testRecordAssembly(t *testing.T, record *SidecarRecord, reader *RecordReader) {
+// All records monitor the shared reader. Only enrollment installs the
+// pinned history wake and the writer's bounded review pass (QD-2051).
+func testRecordAssembly(t *testing.T, record *SidecarRecord, reader *RecordReader, enrolled bool) {
 	t.Helper()
 	if reader == nil || record.Reader() != reader || record.Ingester().reader != reader ||
 		record.Approvals().reader != reader || record.Accounting().reader != reader ||
-		record.Log().record != record || record.export.record != record ||
-		len(reader.syncHooks) != 1 || len(reader.logs) != 0 {
-		t.Fatal("record did not share one unused reader and its monitor")
+		record.Log().record != record || record.export.record != record || len(reader.logs) != 0 {
+		t.Fatal("record did not share one unused reader")
+	}
+	if enrolled {
+		if reader.pinSession == nil || len(reader.syncHooks) != 2 || len(record.tendHooks) != 1 {
+			t.Fatal("enrolled reader lost its pins, monitor, history wake or review pass")
+		}
+	} else if reader.pinSession != nil || len(reader.syncHooks) != 1 || len(record.tendHooks) != 0 {
+		t.Fatal("standalone reader must have only the log monitor")
 	}
 }
 
@@ -42,7 +50,7 @@ func TestRecordReaderAssemblyFactory(t *testing.T) {
 	if err != nil || calls != 1 {
 		t.Fatalf("reader factory called %d times, error %v", calls, err)
 	}
-	testRecordAssembly(t, record, selected)
+	testRecordAssembly(t, record, selected, false)
 }
 
 // Observe queue registration without invoking delivery.
@@ -93,7 +101,7 @@ func TestRecordReaderAssemblyFailure(t *testing.T) {
 	if err != nil || alias == nil || alias.reader == rejected || alias.reader.pinSession == nil {
 		t.Fatalf("failed enrollment prevented ordinary retry, error %v", err)
 	}
-	testRecordAssembly(t, alias, alias.reader)
+	testRecordAssembly(t, alias, alias.reader, true)
 	rejected = nil
 	if cached, err := host.enrolledRecord(fail); err != nil || cached != alias || rejected != nil {
 		t.Fatalf("cached enrollment constructed another reader, error %v", err)
@@ -109,10 +117,7 @@ func TestRecordReaderAssemblyStandalone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	testRecordAssembly(t, record, record.Reader())
-	if record.Reader().pinSession != nil {
-		t.Fatal("standalone constructor acquired an enrolled pin session")
-	}
+	testRecordAssembly(t, record, record.Reader(), false)
 }
 
 // No whole-entry getter. The installed ingester can use only its shared
@@ -151,7 +156,7 @@ func TestRecordReaderAssemblyEnrolled(t *testing.T) {
 		t.Fatal(err)
 	}
 	reader := record.Reader()
-	testRecordAssembly(t, record, reader)
+	testRecordAssembly(t, record, reader, true)
 	pins, ok := reader.pinSession.(*recordPinHost)
 	if !ok || pins.host != host || pins.networkId != *disk.networkId || host.records.pinSession != pins {
 		t.Fatal("missing enrollment owner")

@@ -153,7 +153,14 @@ func (self *ComputePolicyView) NetworkModels() *ComputeNetworkModels {
 	if self.block == nil {
 		return models
 	}
+	models.Egress = self.block.ModelEgress
+	models.Residency = self.block.Residency
+	// An ordinary policy edit can be an Admin's. There is no separate
+	// Owner attestation or billing eligibility producer on this version.
+	models.AnonymousEu = self.block.AnonymousEu != nil && *self.block.AnonymousEu
+	models.AnonymousPrivate = self.block.AnonymousPrivate != nil && *self.block.AnonymousPrivate
 	models.Floor = computePolicyLabel(self.block.AssuranceFloor, models.Floor)
+	models.DirectStopped = slices.Clone(self.block.DirectStopped)
 	if self.block.Providers != nil {
 		models.Providers = slices.Clone(self.block.Providers)
 	}
@@ -397,11 +404,11 @@ func (self *sidecarComputeBlockSource) ComputeNetworkModels(ctx context.Context)
 	if err != nil {
 		return nil, err
 	}
-	// Dispatch cannot enforce a narrowed route until PLAN-M12-12 wires the choice.
-	if view.ModelEgressPolicy() != AclComputeModelEgressAny {
-		return nil, ErrModelEgressUnwired
+	models := view.NetworkModels()
+	if device, ok := any(self.sidecar).(interface{ pausedDirectProviders() []string }); ok {
+		models.DirectPaused = device.pausedDirectProviders()
 	}
-	return view.NetworkModels(), nil
+	return models, nil
 }
 
 // Wires the network's compute block into the router's checks (§6.4, D-CACL-4): CACL-M12-03's InferComputeBlockSource.

@@ -15,8 +15,8 @@
 //	             says, so the quote alone covers what booted: A1
 //	snp          on AMD SEV-SNP (n2d): the report verified as any SEV-SNP report, its MEASUREMENT the one the
 //	             endorsement lists for the VM's vCPU count, which covers Google's firmware alone; the boot chain then
-//	             from the Shielded VM vTPM's quote (attest_gce_vtpm.go), with the profile's PCRs replayed and SHA-256(B)
-//	             the last event of the binding PCR, so quote and report bind the same keys (QD-1667): AP
+//	             from the Shielded VM vTPM's quote (attest_gce_vtpm.go), with the profile's PCRs replayed. The final
+//	             event in PCR 15 is H, the same key hash the report binds beside SHA-256(B) and the nonce (QD-2043): AP
 //
 // The endorsement is located by the measurement it vouches for (AttestGceEndorsementUrl) and fetched through the
 // device's own egress, never the broker, which would learn the enclave exists (QD-1536); the AMD and Intel collateral
@@ -43,6 +43,8 @@ import (
 	"time"
 
 	"google.golang.org/protobuf/encoding/protowire"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The protobuf fields of Google's launch endorsement that the checks read, as gce-tcb-verifier's endorsement.proto
@@ -516,9 +518,9 @@ type attestGceSnpArgs struct {
 	Vtpm *AttestGceVtpmEvidence
 	// The nonce the quote must carry as its qualifying data.
 	Nonce []byte
-	// Event data the scheme extends into the binding PCR after the profile's events, each as its SHA-256: SHA-256(B)
-	// (§11.7). Empty for none.
-	VtpmTailEvents [][]byte
+	// The public fields of the answer carrying the report, and the device's SHA-256(B).
+	Keys            *protocol.EnclavePublicKeys
+	BootstrapSha256 []byte
 	// Certificates the device holds for the vTPM AK's root, DER, beside those the evidence carries.
 	VtpmRoots [][]byte
 }
@@ -529,6 +531,20 @@ type attestGceSnpArgs struct {
 func attestVerifyGceSnp(ctx context.Context, args *attestGceSnpArgs) (*AttestSnpClaims, *AttestGceVtpmClaims, error) {
 	if args == nil || args.Snp == nil || args.Snp.Provider == nil {
 		return nil, nil, attestTeeRefusal(ComputePolicyCpuSnp, AttestTeeCheckPolicy, "no provider")
+	}
+	if err := CheckEnclaveEvidenceRequest(&protocol.EnclaveEvidenceRequest{Nonce: args.Nonce}, DefaultEnclaveFormatSettings()); err != nil {
+		return nil, nil, attestTeeRefusal(ComputePolicyCpuSnp, AttestTeeCheckBinding, "%w", err)
+	}
+	keysSha256, err := EnclavePublicKeysSha256(args.Keys)
+	if err != nil {
+		return nil, nil, attestTeeRefusal(ComputePolicyCpuSnp, AttestTeeCheckBinding, "%w", err)
+	}
+	if 0 < len(args.Keys.ProtoReflect().GetUnknown()) {
+		return nil, nil, attestTeeRefusal(ComputePolicyCpuSnp, AttestTeeCheckBinding, "unknown public key fields")
+	}
+	reportData, err := AttestReportDataEnclave(args.Nonce, args.BootstrapSha256, keysSha256[:], nil)
+	if err != nil {
+		return nil, nil, attestTeeRefusal(ComputePolicyCpuSnp, AttestTeeCheckBinding, "%w", err)
 	}
 	endorsed, err := attestVerifyGceEndorsement(&attestGceEndorsementArgs{
 		Cpu:         ComputePolicyCpuSnp,
@@ -547,6 +563,14 @@ func attestVerifyGceSnp(ctx context.Context, args *attestGceSnpArgs) (*AttestSnp
 	derived, originals := attestGceEndorsedProvider(args.Snp.Provider, endorsed, ComputePolicyCpuSnp, args.Vcpus)
 	snpArgs := *args.Snp
 	snpArgs.Provider = derived
+	if args.Snp.Binding != nil {
+		snpArgs.Binding = func(claims *AttestSnpClaims) error {
+			if claims.ReportData != reportData {
+				return errors.New("the report does not bind this nonce, bootstrap and key set")
+			}
+			return args.Snp.Binding(claims)
+		}
+	}
 	claims, err := attestVerifySnp(ctx, &snpArgs)
 	if err != nil {
 		return nil, nil, err
@@ -557,8 +581,7 @@ func attestVerifyGceSnp(ctx context.Context, args *attestGceSnpArgs) (*AttestSnp
 	}
 	claims.Profile = original
 	if original.Endorsement != ComputePolicyEndorsementGce {
-		// a profile pinning its own measurement went through attestVerifySnp's own refusal of replayed registers
-		return claims, nil, nil
+		return nil, nil, attestTeeRefusal(ComputePolicyCpuSnp, AttestTeeCheckReplay, "profile %s does not bind a Shielded VM quote", original.Id)
 	}
 	if len(original.Replayed) == 0 {
 		// the report covers Google's firmware alone; with no PCR replayed nothing would vouch for the boot chain
@@ -569,7 +592,7 @@ func attestVerifyGceSnp(ctx context.Context, args *attestGceSnpArgs) (*AttestSnp
 		Provider:   args.Snp.Provider,
 		Profile:    original,
 		Nonce:      args.Nonce,
-		TailEvents: args.VtpmTailEvents,
+		KeysSha256: keysSha256,
 		Roots:      args.VtpmRoots,
 		Now:        args.Snp.Now,
 		Settings:   args.Snp.Settings,

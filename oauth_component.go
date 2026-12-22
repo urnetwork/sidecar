@@ -55,6 +55,8 @@ var (
 
 // What the component is built on, each read at use.
 type ServiceComponentArgs struct {
+	// Only a local secure host may collect input. Nil refuses a stand-in.
+	HumanInput *HumanInput
 	// Nil takes DefaultOauthSettings.
 	Settings *OauthSettings
 	// The member's connections and the tokens they call with. Required.
@@ -83,19 +85,21 @@ type ServiceComponentArgs struct {
 
 // See the file header.
 type ServiceComponent struct {
-	settings    *OauthSettings
-	store       func() (*ConnectionStore, error)
-	client      func() (*ConnectionClient, error)
-	policy      func() (*ComputePolicyView, error)
-	disclosures *ConnectDisclosureCheck
-	definitions func() (ServiceDefinitionSource, error)
-	secrets     func() (*SecretMatcher, error)
-	secretMatch *SecretMatchSettings
-	entries     ServiceEffectEntries
-	safety      *SafetySettings
-	clock       Clock
-	log         Logger
-	rates       *serviceRates
+	humanInput    *HumanInput
+	humanProvider func() *HumanInput
+	settings      *OauthSettings
+	store         func() (*ConnectionStore, error)
+	client        func() (*ConnectionClient, error)
+	policy        func() (*ComputePolicyView, error)
+	disclosures   *ConnectDisclosureCheck
+	definitions   func() (ServiceDefinitionSource, error)
+	secrets       func() (*SecretMatcher, error)
+	secretMatch   *SecretMatchSettings
+	entries       ServiceEffectEntries
+	safety        *SafetySettings
+	clock         Clock
+	log           Logger
+	rates         *serviceRates
 	// connection_request's cards waiting for the person and each run's requests (oauth_request.go)
 	requests *connectionRequests
 	// removes kind 26's Lookup from the Sidecar's gate; nil for none
@@ -125,6 +129,7 @@ func NewServiceComponent(args *ServiceComponentArgs) (*ServiceComponent, error) 
 	}
 	clock := clockOrReal(args.Clock)
 	return &ServiceComponent{
+		humanInput:  args.HumanInput,
 		settings:    settings,
 		store:       args.Store,
 		client:      args.Client,
@@ -145,8 +150,18 @@ func NewServiceComponent(args *ServiceComponentArgs) (*ServiceComponent, error) 
 // One call as the component sees it: who makes it, its run's taint and marks, the run's gate, and the person where one
 // can answer.
 type ServiceToolEnv struct {
-	AgentId Id
-	RunId   Id
+	// Only the daemon's native call supplies this. Its MarkPrivate
+	// callback holds the per-run crossing check before any private read.
+	crossing *HarnessCall
+	// A lost tool context must not drop a native run's scheduled restriction.
+	scheduled bool
+	// A native run owns the broker whose grants it clears at the end.
+	bindHumanInput func(*HumanInput)
+	readback       *harnessReadback
+	verifyOnly     *ServiceCall
+	readerTarget   func(*ServiceCall) bool
+	AgentId        Id
+	RunId          Id
 	// Whether the run reads tainted now. Required.
 	Tainted func() bool
 	// The run's taint reasons, field 48's; nil for none read.
@@ -176,7 +191,11 @@ func (self *ServiceToolEnv) check() error {
 	if self == nil || self.Tainted == nil || self.Taint == nil || self.MarkPrivate == nil || self.MarkRead == nil {
 		return errServiceToolNoRun
 	}
-	if self.Container || (self.TaintReasons != nil && slices.Contains(self.TaintReasons(), connectionContainerTaint)) {
+	if self.Container {
+		return ErrConnectionPrivateContainer
+	}
+	if self.TaintReasons != nil && slices.Contains(self.TaintReasons(), connectionContainerTaint) &&
+		(self.crossing == nil || self.crossing.Run() == nil || self.crossing.Run().crossingRole() == nil || self.crossing.Run().Id() != self.RunId || self.crossing.AgentId() != self.AgentId) {
 		return ErrConnectionPrivateContainer
 	}
 	return nil
@@ -325,6 +344,9 @@ func newSidecarServiceComponent(sidecar *Sidecar) (*ServiceComponent, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The owner-bound repository is a compute component. Its lookup
+	// cannot succeed until the Sidecar has published the entire set.
+	component.humanProvider = sidecar.humanInputProvider
 	component.unregisterLookup = sidecar.RegisterEffectLookup(SidecarActionServiceWrite, component.Lookup)
 	return component, nil
 }
@@ -340,4 +362,13 @@ func (self *ServiceComponent) close() {
 // none.
 func (self *Sidecar) ServiceComponent() (*ServiceComponent, error) {
 	return sidecarComputeComponent[ServiceComponent](self, serviceComponentName)
+}
+
+// Resolve only at call time, after enrollment and startup. A caller with
+// a self-contained broker can also supply it directly at construction.
+func (self *ServiceComponent) humanBroker() *HumanInput {
+	if self.humanProvider != nil {
+		return self.humanProvider()
+	}
+	return self.humanInput
 }

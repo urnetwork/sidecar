@@ -11,7 +11,8 @@
 //	         never sent back; tool results naming their call; the tools, tool_choice and a JSON schema as
 //	         response_format; max_tokens the call's declared maximum, as the broker holds for it (the request's own
 //	         where it is the smaller); the request's sampling; stream with its usage; the caller value in user, as
-//	         hex; and the effort's parameter as reasoning_effort where the half's table gives one. encoding/json writes
+//	         hex; the run's routing key in prompt_cache_key where the path gives one (entry 25 §50.6); and the
+//	         effort's parameter as reasoning_effort where the half's table gives one. encoding/json writes
 //	         it, so one call's args make one byte string, which the path hashes as it sends it
 //	stream   text/event-stream: an event's data lines joined, one JSON chunk or [DONE]; delta.content as text;
 //	         delta.reasoning_content, or reasoning, as reasoning; delta.tool_calls by index as a call's start, its
@@ -77,6 +78,9 @@ var inferOpenAiToolChoiceWords = []string{"auto", "none", "required"}
 // An image part's media type, as a data URL may carry it without breaking its form.
 var inferOpenAiMediaTypePattern = regexp.MustCompile(`^[a-z]+/[a-z0-9.+-]+$`)
 
+// A routing key's form, InferCacheSaltRoutingKey's hex.
+var inferOpenAiRoutingKeyPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
 // The bounds an OpenAI-shaped half reads a provider's answer within.
 type InferProviderOpenAiSettings struct {
 	// The longest event a stream may carry, its data lines joined, and so the longest line, in bytes: 1 MiB, well
@@ -118,6 +122,11 @@ type inferOpenAiBody struct {
 	Stream         bool                      `json:"stream"`
 	StreamOptions  *inferOpenAiStreamOptions `json:"stream_options,omitempty"`
 	User           string                    `json:"user,omitempty"`
+	// The run's routing key, where the path gives one (entry 25 §50.6, D-CACHE-8): a hint where to route the call, never
+	// a namespace; empty sends none.
+	PromptCacheKey string `json:"prompt_cache_key,omitempty"`
+	// The dated Gemini 4 one-shot opt-out. Other automatic caches set no marker.
+	CacheControl json.RawMessage `json:"cache_control,omitempty"`
 	// The provider's own reasoning parameter, from its half's table; empty sends none.
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 	// engy's routing object, provider.zdr (Q-PROV-6); nil for a call without it.
@@ -242,6 +251,10 @@ func inferOpenAiBodyOf(args *InferProviderRequestArgs) (*inferOpenAiBody, error)
 		// account (§6.6)
 		return nil, newInferError(InferErrorEngineFailed, "the path gave no cache salt line")
 	}
+	if args.CacheRoutingKey != "" && !inferOpenAiRoutingKeyPattern.MatchString(args.CacheRoutingKey) {
+		// the key is the run's derived hex (InferCacheSaltRoutingKey), never a caller's own words
+		return nil, newInferError(InferErrorEngineFailed, "the path gave a cache routing key of another form")
+	}
 	request := args.Call.Request
 	// the salt is the system text's first line, never appended (§6.6)
 	systemLines := []string{args.CacheSaltLine}
@@ -290,7 +303,11 @@ func inferOpenAiBodyOf(args *InferProviderRequestArgs) (*inferOpenAiBody, error)
 		Stream:          true,
 		StreamOptions:   &inferOpenAiStreamOptions{IncludeUsage: true},
 		User:            hex.EncodeToString(args.CallerValue),
+		PromptCacheKey:  args.CacheRoutingKey,
 		ReasoningEffort: args.EffortParameter,
+	}
+	if args.CacheWriteOptOut {
+		body.CacheControl = json.RawMessage(`{"mode":"off"}`)
 	}
 	for _, tool := range request.Tools {
 		if tool == nil || tool.Name == "" {
@@ -395,9 +412,13 @@ type InferOpenAiUsage struct {
 	CompletionTokensDetails *InferOpenAiCompletionDetails `json:"completion_tokens_details,omitempty"`
 }
 
-// The prompt's tokens read from a cache.
+// The prompt's tokens read from a cache, and where the provider reports them, written to one (entry 25 §50.5), both
+// within prompt_tokens. OpenAI's models before GPT-5.6 and Chutes' SGLang models report reads in 128-token steps,
+// which the miss labeler allows for (InferSettings.CacheReportStepTokenCount); an engine that caches by itself reports
+// no write.
 type InferOpenAiPromptDetails struct {
-	CachedTokens uint64 `json:"cached_tokens"`
+	CachedTokens     uint64 `json:"cached_tokens"`
+	CacheWriteTokens uint64 `json:"cache_write_tokens,omitempty"`
 }
 
 // The completion's tokens spent reasoning, which completion_tokens counts.
@@ -405,11 +426,14 @@ type InferOpenAiCompletionDetails struct {
 	ReasoningTokens uint64 `json:"reasoning_tokens"`
 }
 
-// The counts as the router carries them: tokens in, out with reasoning included, cached and spent reasoning.
+// The counts as the router carries them: all input, prompt_tokens, with what it read from a cache and wrote to one at
+// the provider's one lifetime, since Chat Completions names no other; output with reasoning included, and the
+// reasoning.
 func (self *InferOpenAiUsage) Counts() *InferUsage {
 	usage := &InferUsage{InputTokens: self.PromptTokens, OutputTokens: self.CompletionTokens}
 	if self.PromptTokensDetails != nil {
 		usage.CachedTokens = self.PromptTokensDetails.CachedTokens
+		usage.CacheWriteTokens = self.PromptTokensDetails.CacheWriteTokens
 	}
 	if self.CompletionTokensDetails != nil {
 		usage.ReasoningTokens = self.CompletionTokensDetails.ReasoningTokens

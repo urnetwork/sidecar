@@ -35,10 +35,12 @@ var testWebSearchFields = map[protoreflect.Name][]string{
 	"SearchSignerReport": {
 		"1 ticket bytes", "2 kind SearchSignerReportKind", "3 minute_s int64", "4 payee bytes", "5 transaction bytes",
 	},
-	"SearchSignerReports":    {"1 reports repeated SearchSignerReport"},
-	"SearchSignerAnswer":     {"1 ticket bytes", "2 answer SearchReportAnswer"},
-	"SearchSignerAnswers":    {"1 answers repeated SearchSignerAnswer"},
-	"SearchSignerDayRequest": {"1 day_s int64"},
+	"SearchSignerReports":        {"1 reports repeated SearchSignerReport"},
+	"SearchSignerAnswer":         {"1 ticket bytes", "2 answer SearchReportAnswer"},
+	"SearchSignerAnswers":        {"1 answers repeated SearchSignerAnswer"},
+	"SearchSignerOperatorStop":   {"1 revision optional int64"},
+	"SearchSignerOperatorAnswer": {"1 revision optional int64", "2 automatic_stop bool"},
+	"SearchSignerDayRequest":     {"1 day_s int64"},
 	"SearchSignerDay": {
 		"1 day_s int64", "2 issued_count uint64", "3 issued_value uint64", "4 settled_count uint64", "5 settled_value uint64",
 		"6 attributed_count uint64", "7 attributed_value uint64", "8 unattributed_count uint64",
@@ -72,11 +74,14 @@ func testWebSearchFieldLine(field protoreflect.FieldDescriptor) string {
 		line := testFieldLine(field)
 		return line[:len(line)-len(field.Kind().String())] + string(field.Enum().Name())
 	}
+	if field.HasOptionalKeyword() {
+		return strconv.Itoa(int(field.Number())) + " " + string(field.Name()) + " optional " + field.Kind().String()
+	}
 	return testFieldLine(field)
 }
 
-// §21.5's names, numbers and types, and the plan's, each at its number, in its order, with no oneof, nothing nested and
-// nothing else in the file.
+// §21.5, QD-2004 and QD-2147 specify the names, numbers, types and presence. Only
+// the two revision fields have synthetic optional markers.
 func TestWebSearchProtoAsDesigned(t *testing.T) {
 	file := testFile(t, testWebSearchProtoPath)
 	if file.Package() != testProtoPackage {
@@ -100,8 +105,16 @@ func TestWebSearchProtoAsDesigned(t *testing.T) {
 		if !slices.Equal(got, want) {
 			t.Errorf("%s:\n got %q\nwant %q", message.Name(), got, want)
 		}
-		if message.Oneofs().Len() != 0 || message.Messages().Len() != 0 || message.Enums().Len() != 0 {
-			t.Errorf("%s holds a oneof or nests a declaration", message.Name())
+		markers := 0
+		if message.Name() == "SearchSignerOperatorStop" || message.Name() == "SearchSignerOperatorAnswer" {
+			markers = 1
+			revision := message.Fields().ByName("revision")
+			if revision == nil || !revision.HasPresence() || revision.ContainingOneof() == nil || !revision.ContainingOneof().IsSynthetic() {
+				t.Errorf("%s has no explicit revision presence", message.Name())
+			}
+		}
+		if message.Oneofs().Len() != markers || message.Messages().Len() != 0 || message.Enums().Len() != 0 {
+			t.Errorf("%s holds an unexpected oneof or nested declaration", message.Name())
 		}
 		if message.ReservedRanges().Len() != 0 || message.ReservedNames().Len() != 0 {
 			t.Errorf("%s reserves numbers", message.Name())
@@ -131,6 +144,73 @@ func TestWebSearchProtoAsDesigned(t *testing.T) {
 
 func testWebSearchValueLine(value protoreflect.EnumValueDescriptor) string {
 	return strconv.Itoa(int(value.Number())) + " " + string(value.Name())
+}
+
+// Check the exact declaration boundaries even if a future edit tries to
+// relax both the descriptor and the design fence at once.
+func TestWebSearchOperatorFenceOnlyRevisions(t *testing.T) {
+	field := testFenceField{name: "revision", typeName: "int64", number: 1, optional: true}
+	if testFenceSignerPresence("protocol/compute.proto", "SearchSignerOperatorStop", field) ||
+		testFenceSignerPresence(testWebSearchProtoPath, "SearchSignerDay", field) {
+		t.Fatal("an unrelated message gained a presence marker")
+	}
+	for _, change := range []func(*testFenceField){
+		func(field *testFenceField) { field.name = "automatic_stop" },
+		func(field *testFenceField) { field.number = 2 },
+		func(field *testFenceField) { field.typeName = "uint64" },
+		func(field *testFenceField) { field.repeated = true },
+	} {
+		candidate := field
+		change(&candidate)
+		if testFenceSignerPresence(testWebSearchProtoPath, "SearchSignerOperatorAnswer", candidate) {
+			t.Fatalf("accepted a changed revision field: %+v", candidate)
+		}
+	}
+}
+
+// Missing revisions are unsafe for either party. An explicit initial
+// revision must still encode and decode even when its value is zero.
+func TestWebSearchOperatorRevisionPresence(t *testing.T) {
+	for _, message := range []proto.Message{&SearchSignerOperatorStop{}, &SearchSignerOperatorAnswer{}} {
+		reflected := message.ProtoReflect()
+		revision := reflected.Descriptor().Fields().ByName("revision")
+		if revision == nil || reflected.Has(revision) {
+			t.Fatalf("%T starts with a revision", message)
+		}
+		reflected.Set(revision, protoreflect.ValueOfInt64(0))
+		wire, err := proto.Marshal(message)
+		if err != nil || !slices.Equal(wire, []byte{8, 0}) {
+			t.Fatalf("%T revision 0 encoded %x, %v", message, wire, err)
+		}
+		decoded := reflected.New()
+		if err := proto.Unmarshal(wire, decoded.Interface()); err != nil || !decoded.Has(revision) || decoded.Get(revision).Int() != 0 {
+			t.Fatalf("%T lost revision 0: %v", message, err)
+		}
+	}
+}
+
+// A schema that elides the initial revision or lets a oneof choose the
+// revision would break the authenticated acknowledgment.
+func TestWebSearchOperatorFenceRefusesLostPresence(t *testing.T) {
+	fences := testReadFences(t)
+	for _, name := range []string{"SearchSignerOperatorStop", "SearchSignerOperatorAnswer"} {
+		for _, oneof := range []bool{false, true} {
+			files := testPlantedFiles(t, func(files testFileProtos) {
+				message := testPlantedMessage(t, files, testWebSearchProtoPath, name)
+				revision := testPlantedField(t, message, "revision")
+				revision.Proto3Optional = nil
+				if !oneof {
+					revision.OneofIndex = nil
+					message.OneofDecl = nil
+				}
+			})
+			_, findings, _ := testWireReport(fences, files)
+			if !testHasDifference(findings, name+".revision lost its optional presence") ||
+				oneof && !testHasDifference(findings, name+" holds a oneof") {
+				t.Fatalf("%s with oneof %t lost its presence undetected: %v", name, oneof, findings)
+			}
+		}
+	}
 }
 
 // A request round-trips deterministically: what the broker decodes is what the device built, field for field, and the

@@ -663,8 +663,76 @@ D['D-TEAM-3'] = ("Seven built-in roles beside a team's own, compiled into the po
 assert Q['Q-TEAM-2'][1].startswith('(a) no'), 'Q-TEAM-2 row moved'
 Q['Q-TEAM-2'] = (Q['Q-TEAM-2'][0], "(a) no, amended by owner decision 934: yes, a personal network converts in place.")
 assert Q['Q-QUOTA-1'][1].startswith("PLAN's quotas"), 'Q-QUOTA-1 row moved'
-Q['Q-QUOTA-1'] = (Q['Q-QUOTA-1'][0], "Local on Community, 100 GB, Pro's a Team seat; three seats $10; existing overage rates.")
+Q['Q-QUOTA-1'] = (Q['Q-QUOTA-1'][0], "Community and Pro local. Hosted storage costs 0.05 credits per logical GB-month, charged hourly.")
 # The fold's third piece: Q-CTX-3's team was a new network (owner decision 55), which owner decision 934 supersedes.
 assert Q['Q-CTX-3'][1].startswith('A new team network'), 'Q-CTX-3 row moved'
 Q['Q-CTX-3'] = (Q['Q-CTX-3'][0], "Its creator's personal network converted in place (owner decision 934), beside members' "
                 "personal networks.")
+
+# The amended summaries in the folded registers. Status annotations still come from the sections.
+D.update({'D-CTX-4': 'Ship urnetwork conversation and service in v1. Require G-SUP-service for delivery. Launch with human '
+            'triage. G5 follows v1.',
+ 'D-TRUST-9': 'Mail and published sidecars check two public resolvers every six hours for unexpected zone records '
+              'and keys.',
+ 'D-PROTO-28': "A `Hello` proves its session's exporter and epoch. Streams keep the opening slot and await a "
+               'fresh proof after rekey.',
+ 'D-PROTO-29': 'Between URnetwork ends require X25519MLKEM768 after Chrome’s greeting and RSA or P-384 service '
+               'certificate chains.',
+ 'D-TEAM-2': 'At Team creation or conversion, admin_user_id moves once to a synthetic owner. Account authority '
+             'stays personal. Only Owners delete Teams.',
+ 'D-TEAM-40': 'Single-use VM key expires within 15 minutes. Verify evidence for persistent disk and '
+              'serial-console identity for indexer admission.',
+ 'D-TEAM-42': 'Keyless bit-5 pairing grants reach alone. Removal to one device leaves islands unpaired until '
+              'fresh confirmation.',
+ 'D-KEYS-10': "M2 freezes the delivery wire on §22.10's evidence; MLS's wire and 0x0010 freeze on its interop "
+              'artifact when it returns.',
+ 'D-DNS-9': 'Custom domains: a verified TXT, a one-time `_acme-challenge` CNAME, a CAA accounturi pin; CNAME '
+            'hosts are weak mode.',
+ 'D-DNS-11': 'A child owner requires an atomic copy of wildcard MX, TXT, A and AAAA at its `<blabel>`.',
+ 'D-TLS-11': "A custom domain's customer ACME account serves its ordering desktops; the CAA pin excludes "
+             'URnetwork only in strong mode.',
+ 'D-SMTP-15': 'In v1, all plans send from verified custom domains.',
+ 'D-MAIL-22': "Remote mail is the receiver's own mail service on `evs/store` http streams, not IMAP; approvals "
+              'stay where acts start.',
+ 'D-MCP-9': 'Require signed harness_ok evidence. Require named taint coverage. Refuse relay answers, unverified '
+            'hooks and unauthorized actions.',
+ 'D-MCP-25': 'Session cursors pin versions through unchanged sync. Erasure or lost access ends paging. Bound '
+             'waiting by `wait_ms` and report gaps.',
+ 'D-MCP-42': 'Install plain skills on conformant harnesses. Seal configuration separately. Instructions reference '
+             'skills. `evs_repos` names URLs and ref modes.',
+ 'D-BRIDGE-21': 'Publish narrower rules and generation after commit. Close removed flows. Register before dial '
+                'and recheck before first byte.',
+ 'D-BRIDGE-30': 'SHA-256 derives the block and addresses; claims checked; meets settled by the greater id moving; '
+                'no block cycling; downgrades re-derive.',
+ 'D-SDK-31': 'CheckSend and GetSendResult report domain DATA caps and outcomes. Approval binds one exact send. '
+             'Receiving coverage applies only inbound.',
+ 'D-OPS-8': 'Metrics and logs exclude identifying labels, names and queries. Tunnel duration and opens use kind, '
+            'bytes also direction.',
+ 'D-OPS-23': 'Hourly grace pass rechecks uncharged storage, warns once per mark and shreds one network per '
+             'cluster. Site loss re-seeds.',
+ 'D-QUOTA-6': 'Preserve inbound mail on downgrade. Charge and reserve retained hosted bytes on credits. Only '
+              'suspension starts their deletion clock.',
+ 'D-QUOTA-13': 'Community and Pro store locally. Holders count local bytes. Keep counting and reserving hosted '
+               'copies on credits.',
+ 'D-QUOTA-14': 'After 30 days of suspension and required warnings, delete content only. Retain config, hosted log '
+               'and tier. Top-up cancels deletion.',
+ 'D-QUOTA-17': 'Uncharged hosted mail takes deposits during lapse grace only. Credit storage accepts deposits '
+               'while funded and refuses at suspension.',
+ 'D-QUOTA-18': 'Only recorded customer cancellation counts as chosen. Unknown means lapse. For storage on credits '
+               'only suspension starts deletion.',
+ 'D-QUOTA-19': 'Prior limits bound lapse grace deposits on uncharged storage only. On credits enforce mail caps, '
+               'usage limits and suspension.',
+ 'D-TEST-10': 'Deterministic fault schedules FS-1 to FS-151 test every state machine of §7-§21 against FI-1 to '
+              'FI-35, beside TLA+ and Porcupine.',
+ 'D-MAILDNS-1': 'Check and fix mail security records for burners, other network addresses and custom domains on '
+                'every plan.',
+ 'D-EVS-72': "A local store's service runs EVS over local files, keyless with in-memory soft state and no write "
+             'budget.',
+ 'D-EVS-80': 'Api adopts the log on migration. Uncharged copies follow grace rules. On credits only suspension '
+             'starts deletion.',
+ 'D-MAIL-20': 'Only uncharged market lapse grace admits mail deposits for 90 days. Chosen downgrade grace admits '
+              'none for 30 days.',
+ 'D-MAIL-21': 'Prior receivers serve through uncharged market grace. Move mail first. Lapse deposits respect the '
+              'former cap. Ingest waits.',
+ 'D-QUOTA-3': 'Count hosted bytes nightly and adjust by usage batches. Holders track local caps separately.'})
+Q['Q-MCP-2'] = ('Should bare `ur` speak MCP on a terminal?', 'Console on a terminal (CO-61 to CO-63), MCP otherwise. `ur --help` prints help.')

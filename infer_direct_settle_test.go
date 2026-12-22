@@ -218,7 +218,7 @@ func TestDeviceSettlementOfAnAttemptThatServedNothingWaitsForNone(t *testing.T) 
 func TestDirectUsageEventCarriesTheCharge(t *testing.T) {
 	world := newTestDirectPathWorld(t, nil)
 	world.settlement.setCharge(&sidecar.InferDirectCharge{
-		Usage:         &sidecar.InferUsage{InputTokens: 20, OutputTokens: 2, ChargeNanoUsd: 250_000_000, ProviderChargeNanoUsd: 1_400_000_000, CoveredNanoUsd: 1_150_000_000},
+		Usage:         &sidecar.InferUsage{InputTokens: 20, OutputTokens: 2, ChargeNanoUsd: 1_400_000_000, ProviderChargeNanoUsd: 1_400_000_000, OverrunNanoUsd: 1_150_000_000},
 		ServedModelId: testDirectPathModel,
 	})
 	world.provider.Script(testDirectTurn())
@@ -232,8 +232,8 @@ func TestDirectUsageEventCarriesTheCharge(t *testing.T) {
 			usage = event.Usage
 		}
 	}
-	if usage == nil || usage.InputTokens != 20 || usage.OutputTokens != 2 || usage.ChargeNanoUsd != 250_000_000 ||
-		usage.ProviderChargeNanoUsd != 1_400_000_000 || usage.CoveredNanoUsd != 1_150_000_000 {
+	if usage == nil || usage.InputTokens != 20 || usage.OutputTokens != 2 || usage.ChargeNanoUsd != 1_400_000_000 ||
+		usage.ProviderChargeNanoUsd != 1_400_000_000 || usage.CoveredNanoUsd != 0 || usage.OverrunNanoUsd != 1_150_000_000 {
 		t.Fatalf("the usage event %+v", usage)
 	}
 }
@@ -273,6 +273,37 @@ func TestDirectSettlementSendsWhatTheCallKept(t *testing.T) {
 		t.Error("the usage event carries no charge")
 	}
 	if found := checks.checked(); len(found) != 1 || found[0].Usage.ChargeNanoUsd != 250_000_000 {
+		t.Fatalf("the charge's check was given %+v", found)
+	}
+}
+
+// A settled answer's cache writes by lifetime reach the call's charge and the charge's check (DESIGN-SECOND-PASS.md entry
+// 25 §50.11, QD-1884), beside its other counts; an answer whose longer-lived writes pass its writes gives a charge
+// whose do not.
+func TestDirectChargeCarriesTheSettledCacheWrites(t *testing.T) {
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	writes := func(write uint64, longWrite uint64) func(request *protocol.InferSettleRequest) (*protocol.InferSettleAnswer, error) {
+		return func(request *protocol.InferSettleRequest) (*protocol.InferSettleAnswer, error) {
+			answer, err := testSettleSettled(request)
+			answer.Usage.CachedTokens, answer.Usage.CacheWriteTokens, answer.Usage.CacheWriteLongTokens = 4, write, longWrite
+			answer.Usage.ReasoningTokens = 1
+			return answer, err
+		}
+	}
+	broker := newTestSettleBroker(writes(12, 5), writes(12, 30))
+	checks := &testChargeChecks{}
+	keeper, ctx := newTestSettleKeeper(t, clock, broker, checks)
+	charge := keeper.Keep(ctx, testSettleCall(clock, "writes"))
+	if charge == nil || charge.Usage.InputTokens != 20 || charge.Usage.CachedTokens != 4 || charge.Usage.CacheWriteTokens != 12 ||
+		charge.Usage.CacheWriteLongTokens != 5 || charge.Usage.OutputTokens != 2 || charge.Usage.ReasoningTokens != 1 ||
+		charge.Usage.ProviderChargeNanoUsd != 1_400_000_000 || charge.ServedModelId != testDirectPathModel {
+		t.Fatalf("the charge %+v", charge)
+	}
+	past := keeper.Keep(ctx, testSettleCall(clock, "past"))
+	if past == nil || past.Usage.CacheWriteTokens != 12 || past.Usage.CacheWriteLongTokens != 12 {
+		t.Fatalf("longer-lived writes past the writes: %+v", past)
+	}
+	if found := checks.checked(); len(found) != 2 || found[0].Usage.CacheWriteTokens != 12 || found[0].Usage.CacheWriteLongTokens != 5 {
 		t.Fatalf("the charge's check was given %+v", found)
 	}
 }

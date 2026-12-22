@@ -13,6 +13,8 @@ AclComputeRows.search_enabled: {number: 5, type: bool, row: api-7, sees: "the co
 AclComputeRows.search_day_max: {number: 6, type: uint32, row: api-7, sees: "the search day cap"}
 AclComputeRows.budgets: {number: 7, type: repeated AclComputeBudgetRow, row: api-7, sees: "budget amounts with their subjects"}
 AclComputeRows.programs_share: {number: 8, type: ProgramsShareMode, row: api-7, sees: "the compute block's projected fields"}
+AclComputeRows.direct_stopped: {number: 9, type: repeated string, row: api-7, sees: "the direct providers stopped"}
+AclComputeRows.residency: {number: 10, type: string, row: api-7, sees: "the compute block's projected fields"}
 AclComputeBudgetRow.subject: {number: 1, type: bytes, row: api-7, sees: "budget amounts with their subjects"}
 AclComputeBudgetRow.per: {number: 2, type: uint32, row: api-7, sees: "budget amounts with their subjects"}
 AclComputeBudgetRow.day_nano_usd: {number: 3, type: uint64, row: api-7, sees: "budget amounts with their subjects"}

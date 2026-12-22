@@ -5,8 +5,11 @@
 //	                          stored (PROV's computeProviderReadPrices); then a full rebuild where the current version
 //	                          is CatalogRebuildInterval old or none stands, else a prune that takes out at once a model
 //	                          whose cost passed its price or whose provider stopped offering it (§4.5), published as a
-//	                          new version where anything changed; and each direct provider's costliest worst case
-//	                          recomputed and published (ComputeDirectExposure)
+//	                          new version where anything changed; each direct provider's costliest worst case
+//	                          recomputed and published (ComputeDirectExposure); and once a month, for each TEE seller
+//	                          whose bill the deployment reads, each TEE model's cached price checked against the bill,
+//	                          a confirmed billed price rebuilding the catalog at once (D-CACHE-25,
+//	                          broker_cached_price_check.go)
 //	GET compute/v1/catalog    the current version filtered by the current TEE policy and production gates, with the
 //	                          broker's clock
 //	computeCatalogAt          what the authorize and infer routes take a request's version from: the current one, or
@@ -21,6 +24,11 @@
 // from that policy; the efforts, limits, tools, modalities and license as the adapter read them; the three prices per
 // million tokens BAL's price function makes of the provider's gamma price at the read's gamma value (the 1.20 markup,
 // rounded up to $0.001); a price that varies by request listed at the most it charges, as the adapter reads it (§6.3);
+// each model's prompt cache as its adapter documents it, a write's price at each lifetime made by the same function
+// (DESIGN-SECOND-PASS.md entry 25 §50.11, D-CACHE-16), pruned as the three prices are where a write's cost passes what
+// the entry charges a write, and counted in the worst case where a write costs more than input; a TEE model's cached
+// price the seller's bill confirmed (D-CACHE-25) in place of its listed one, carried from version to version while the
+// seller's listed input and cached prices stand as they were confirmed against, and never above its input price;
 // "serving code measured: no" where §4.5 says so; and a direct model's host, receiver and target as its adapter would
 // sign for them, which a device holds equal to its own policy's. The result holds to the device's own rules
 // (sidecar.InferCatalogAnswerEntries): an entry that is not whole is left out, and a build in which two entries share a
@@ -74,7 +82,7 @@ const (
 	computeCatalogAdapterKindReason = "a catalog model changed kind at its provider"
 )
 
-// The gauge the monitor's compute-direct-worst-case-rise reads (server/monitor's SIGNALS.md §32.2), by provider slug.
+// The gauge the monitor's compute-direct-worst-case-rise reads (server/monitor's SIGNALS.md §33.2), by provider slug.
 const computeDirectWorstCaseMetric = "urnetwork_compute_direct_worst_case_nano_usd"
 
 // The efforts in §6.3's order, which a model's default is the nearest to medium of.
@@ -316,7 +324,10 @@ type computeCatalogBuildArgs struct {
 	// A direct model's target as its adapter would sign for it, nil where it has none; nil for no adapter.
 	DirectTarget func(provider ComputeProviderId, model string) *ComputeDirectTarget
 	// The sections, nil for the registered ones.
-	Sections      []*computeCatalogSection
+	Sections []*computeCatalogSection
+	// Each TEE model's cached price the seller's bill confirmed (D-CACHE-25, broker_cached_price_check.go), by seller
+	// and its own id: the current version's, with the month's check's new ones over them. nil confirms none.
+	CachedChecks  map[computeCatalogCachedKey]*computeCatalogCachedCheck
 	Settings      *ComputeBrokerSettings
 	InferSettings *sidecar.InferSettings
 	Log           sidecar.Logger
@@ -373,6 +384,92 @@ func computeCatalogCosts(providerModel *ComputeProviderModel, gammaNanoUsd int64
 	}
 	cached, err = computeNanoGammaToNanoUsd(providerModel.CachedInputNanoGammaPerMillion, gammaNanoUsd)
 	return
+}
+
+// A model's prompt cache as the catalog lists it (DESIGN-SECOND-PASS.md entry 25 §50.11, D-CACHE-16): its facts as the
+// provider documents them, and each lifetime's write price the provider's at the read's gamma value times the markup,
+// rounded up to the token step, as every other price (§9.6); a write the provider prices at nothing stays 0, charged as
+// plain input. Nil for nil.
+func computeCatalogRetailCache(cache *ComputeProviderCache, gammaNanoUsd int64, ledger *model.ComputeLedgerSettings) (*protocol.InferCatalogCache, error) {
+	if cache == nil {
+		return nil, nil
+	}
+	listed := &protocol.InferCatalogCache{
+		Mode:            cache.Mode.Proto(),
+		MinPrefixTokens: cache.MinPrefixTokens,
+		StepTokens:      cache.StepTokens,
+		Lifetimes:       make([]*protocol.InferCatalogCacheLifetime, 0, len(cache.Lifetimes)),
+		ReadRenews:      cache.ReadRenews,
+		RoutingKey:      cache.RoutingKey.Proto(),
+		HonorsSalt:      cache.HonorsSalt,
+		Affinity:        cache.Affinity.Proto(),
+		ReportsCached:   cache.ReportsCached,
+		BillsCached:     cache.BillsCached,
+	}
+	for _, lifetime := range cache.Lifetimes {
+		if lifetime == nil {
+			return nil, fmt.Errorf("%w: a cache lifetime missing", model.ErrComputePrice)
+		}
+		cost, err := computeNanoGammaToNanoUsd(lifetime.WriteNanoGammaPerMillion, gammaNanoUsd)
+		if err != nil {
+			return nil, err
+		}
+		write, err := model.ComputeRetailPrice(ledger, model.ComputePriceClassTokens, cost)
+		if err != nil {
+			return nil, err
+		}
+		listed.Lifetimes = append(listed.Lifetimes, &protocol.InferCatalogCacheLifetime{Seconds: lifetime.Seconds, WriteNanoUsdPerMillion: write})
+	}
+	return listed, nil
+}
+
+// What a cache write costs URnetwork per million tokens at the read, in nano-USD before the markup, at the shorter
+// lifetime and the longer one (QD-1884's two, as sidecar.InferRemoteCache.WritePrices maps them): the input's cost where
+// the provider prices that lifetime's write at nothing or lists no such lifetime, since its bill then counts the write
+// as input.
+func computeCatalogCacheWriteCosts(providerModel *ComputeProviderModel, gammaNanoUsd int64) (short int64, long int64, err error) {
+	input, err := computeNanoGammaToNanoUsd(providerModel.InputNanoGammaPerMillion, gammaNanoUsd)
+	if err != nil {
+		return 0, 0, err
+	}
+	short, long = input, input
+	cache := providerModel.Cache
+	if cache == nil || len(cache.Lifetimes) == 0 {
+		return short, long, nil
+	}
+	cost := func(lifetime *ComputeProviderCacheLifetime) (int64, error) {
+		if lifetime == nil || lifetime.WriteNanoGammaPerMillion == 0 {
+			return input, nil
+		}
+		return computeNanoGammaToNanoUsd(lifetime.WriteNanoGammaPerMillion, gammaNanoUsd)
+	}
+	if short, err = cost(cache.Lifetimes[0]); err != nil {
+		return 0, 0, err
+	}
+	if 1 < len(cache.Lifetimes) {
+		long, err = cost(cache.Lifetimes[len(cache.Lifetimes)-1])
+	}
+	return short, long, err
+}
+
+// What a listed model charges a cache write per million tokens, in nano-USD, at the shorter lifetime and the longer one:
+// its write price at each, or its input price where it lists none, as a charge prices it (computeDirectUsageCharge).
+func computeCatalogWritePrices(entry *protocol.InferCatalogModel) (short int64, long int64) {
+	short, long = sidecar.InferCatalogCacheWritePrices(entry.GetCache())
+	if short == 0 {
+		short = entry.GetInputNanoUsdPerMillion()
+	}
+	if long == 0 {
+		long = entry.GetInputNanoUsdPerMillion()
+	}
+	return short, long
+}
+
+// The most a listed model charges a token of input, in nano-USD per million: its input price, or a cache write's where
+// that is higher (§9.7's worst case, entry 25 §50.11), since a call may write its whole context to the cache.
+func computeCatalogWorstInputPrice(entry *protocol.InferCatalogModel) int64 {
+	short, long := computeCatalogWritePrices(entry)
+	return max(entry.GetInputNanoUsdPerMillion(), short, long)
 }
 
 // The effort an alias asking none runs at: medium where the model takes it, else the nearest to it it takes, the lower
@@ -514,6 +611,17 @@ func computeCatalogProviderModels(read *computeProviderCatalogRead, args *comput
 			faults = append(faults, fmt.Sprintf("%s's %s does not price: %s", read.Provider, part, err))
 			continue
 		}
+		cache, err := computeCatalogRetailCache(providerModel.Cache, catalog.GammaNanoUsd, ledger)
+		if err != nil {
+			faults = append(faults, fmt.Sprintf("%s's %s's cache does not price: %s", read.Provider, part, err))
+			continue
+		}
+		// a TEE model's cached price follows the seller's bill once the monthly check confirms it (D-CACHE-25)
+		var cachedCheck *protocol.InferCatalogCachedPriceCheck
+		if kind == protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE {
+			key := computeCatalogCachedKey{provider: read.Provider, providerModelId: providerModel.ModelId}
+			cached, cachedCheck = args.CachedChecks[key].apply(input, cached)
+		}
 		efforts := make([]string, len(providerModel.Efforts))
 		for i, effort := range providerModel.Efforts {
 			efforts[i] = string(effort)
@@ -541,7 +649,10 @@ func computeCatalogProviderModels(read *computeProviderCatalogRead, args *comput
 			CachedInputNanoUsdPerMillion: cached,
 			PriceVaries:                  providerModel.PriceVaries,
 			ServingCodeUnmeasured:        label == sidecar.ComputeLabelAp,
+			Cache:                        cache,
+			CachedPriceCheck:             cachedCheck,
 		}
+		computeCatalogClaims(entry, providerModel, teeProvider, catalog.GammaNanoUsd, args)
 		if kind == protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_DIRECT && args.DirectTarget != nil {
 			if target := args.DirectTarget(read.Provider, part); target != nil {
 				entry.Host = target.Host
@@ -647,6 +758,10 @@ func computeCatalogPrune(current *protocol.InferCatalogAnswer, reads []*computeP
 			continue
 		}
 		if read.Catalog == nil {
+			if stale := computeCatalogStaleClaims(catalogModel, nil, nil, 0, args); stale != nil {
+				catalogModel = stale
+				reasons = append(reasons, computeCatalogClaimsReason)
+			}
 			pruned.Models = append(pruned.Models, catalogModel)
 			continue
 		}
@@ -670,14 +785,36 @@ func computeCatalogPrune(current *protocol.InferCatalogAnswer, reads []*computeP
 			continue
 		}
 		input, output, cached, err := computeCatalogCosts(providerModel, read.Catalog.GammaNanoUsd)
+		var shortWrite, longWrite int64
+		if err == nil {
+			shortWrite, longWrite, err = computeCatalogCacheWriteCosts(providerModel, read.Catalog.GammaNanoUsd)
+		}
+		listedShortWrite, listedLongWrite := computeCatalogWritePrices(catalogModel)
+		cachedHolds := cached <= catalogModel.GetCachedInputNanoUsdPerMillion() ||
+			computeCatalogCachedCheckStands(catalogModel, providerModel, read.Catalog.GammaNanoUsd, args.Settings.ledger())
 		if err != nil || catalogModel.GetInputNanoUsdPerMillion() < input || catalogModel.GetOutputNanoUsdPerMillion() < output ||
-			catalogModel.GetCachedInputNanoUsdPerMillion() < cached {
+			!cachedHolds || listedShortWrite < shortWrite || listedLongWrite < longWrite {
 			reasons = append(reasons, fmt.Sprintf("%s-%s: its cost passed its price", provider, catalogModel.GetModel()))
 			continue
+		}
+		if stale := computeCatalogStaleClaims(catalogModel, providerModel, view.teeProvider(provider), read.Catalog.GammaNanoUsd, args); stale != nil {
+			catalogModel = stale
+			reasons = append(reasons, computeCatalogClaimsReason)
 		}
 		pruned.Models = append(pruned.Models, catalogModel)
 	}
 	return pruned, reasons, 0 < len(reasons)
+}
+
+// The hourly prune can keep a TEE model at a discount only while both the input and cached prices
+// the bill confirmed still stand, as in the full build (D-CACHE-25).
+func computeCatalogCachedCheckStands(catalogModel *protocol.InferCatalogModel, providerModel *ComputeProviderModel, gammaNanoUsd int64, ledger *model.ComputeLedgerSettings) bool {
+	check := catalogModel.GetCachedPriceCheck()
+	if check == nil || catalogModel.GetKind() != protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE {
+		return false
+	}
+	input, _, listed, err := computeCatalogRetailPrices(providerModel, gammaNanoUsd, ledger)
+	return err == nil && input == catalogModel.GetInputNanoUsdPerMillion() && listed == check.GetListedNanoUsdPerMillion()
 }
 
 // Each direct provider's costliest worst case over its whole list as the hour's reads gave it (§6.6, §9.7), at the
@@ -693,11 +830,19 @@ func computeDirectExposures(reads []*computeProviderCatalogRead, ledger *model.C
 			if providerModel.Label != sidecar.ComputeLabelNone {
 				continue
 			}
-			input, output, _, err := computeCatalogRetailPrices(providerModel, read.Catalog.GammaNanoUsd, ledger)
+			input, output, cached, err := computeCatalogRetailPrices(providerModel, read.Catalog.GammaNanoUsd, ledger)
 			if err != nil {
 				continue
 			}
-			worstCase, err := model.ComputeWorstCase(providerModel.ContextWindow, providerModel.MaxOutput, input, output)
+			cache, err := computeCatalogRetailCache(providerModel.Cache, read.Catalog.GammaNanoUsd, ledger)
+			if err != nil {
+				continue
+			}
+			// a call may write its whole context to the cache, at a write's price where that passes the input's
+			worstInput := computeCatalogWorstInputPrice(&protocol.InferCatalogModel{
+				InputNanoUsdPerMillion: input, CachedInputNanoUsdPerMillion: cached, Cache: cache,
+			})
+			worstCase, err := model.ComputeWorstCase(providerModel.ContextWindow, providerModel.MaxOutput, worstInput, output)
 			if err != nil {
 				// a worst case past int64 is the most any exposure can be
 				worstCase = math.MaxInt64
@@ -862,6 +1007,10 @@ type ComputeProviderPricesJobArgs struct {
 	Clock sidecar.Clock
 	// nil discards.
 	Log sidecar.Logger
+	// D-CACHE-25's monthly check of each TEE model's cached price against its seller's bill
+	// (broker_cached_price_check.go). nil checks none: every TEE model stays at the cached price its seller's catalog
+	// lists, but for a confirmation a published version already carries, which stands until it lapses.
+	CachedPriceCheck *ComputeCachedPriceCheckArgs
 
 	// A test's reads and store, in place of the registry's and the database's.
 	testReadPrices func(ctx context.Context, now time.Time) ([]*computeProviderCatalogRead, error)
@@ -879,6 +1028,14 @@ type ComputeProviderPricesJob struct {
 	worstCase     sidecar.MetricsGauge
 	readPrices    func(ctx context.Context, now time.Time) ([]*computeProviderCatalogRead, error)
 	store         computeCatalogVersionStore
+	cachedCheck   *ComputeCachedPriceCheck
+
+	// cachedStateLock guards the cached-price check's state: for each seller, the newest month whose bill was read
+	// (or that sends none), and the confirmations no published version carries yet. A process that restarts checks the
+	// month once more, which changes nothing a version already carries.
+	cachedStateLock sync.Mutex
+	cachedChecked   map[ComputeProviderId]time.Time
+	cachedConfirmed map[computeCatalogCachedKey]*computeCatalogCachedCheck
 }
 
 // A job over args: settings that do not validate refuse it.
@@ -916,6 +1073,15 @@ func NewComputeProviderPricesJob(args *ComputeProviderPricesJobArgs) (*ComputePr
 	}
 	if args.Metrics != nil {
 		self.worstCase = args.Metrics.Gauge(computeDirectWorstCaseMetric, "a direct compute provider's costliest worst case, in nano-USD", "provider")
+	}
+	if args.CachedPriceCheck != nil {
+		check, err := NewComputeCachedPriceCheck(args.CachedPriceCheck, settings.ledger())
+		if err != nil {
+			return nil, err
+		}
+		self.cachedCheck = check
+		self.cachedChecked = map[ComputeProviderId]time.Time{}
+		self.cachedConfirmed = map[computeCatalogCachedKey]*computeCatalogCachedCheck{}
 	}
 	if self.readPrices == nil {
 		if args.Registry == nil || args.Db == nil {
@@ -959,11 +1125,28 @@ func (self *ComputeProviderPricesJob) Run(ctx context.Context) error {
 		current = newest[0]
 	}
 	exposures := computeDirectExposures(reads, self.settings.ledger())
+	// the confirmed cached prices the current version carries, and the month's check's new ones over them
+	cachedChecks := map[computeCatalogCachedKey]*computeCatalogCachedCheck{}
+	if current != nil {
+		cachedChecks = computeCatalogCachedChecksOf(current.Answer)
+	}
+	cachedConfirmed := self.checkCachedPrices(ctx, now, current)
+	// A failed catalog read cannot apply a confirmation. Leave it pending for the next successful read
+	// and avoid forcing a rebuild that would drop the seller's otherwise eligible models.
+	for _, read := range reads {
+		if read.Catalog == nil {
+			maps.DeleteFunc(cachedConfirmed, func(key computeCatalogCachedKey, _ *computeCatalogCachedCheck) bool {
+				return key.provider == read.Provider
+			})
+		}
+	}
+	computeCatalogCachedChecksMerge(cachedChecks, cachedConfirmed)
 	buildArgs := &computeCatalogBuildArgs{
 		Reads:         reads,
 		Settings:      self.settings,
 		InferSettings: self.inferSettings,
 		Sections:      self.args.testSections,
+		CachedChecks:  cachedChecks,
 		Log:           self.log,
 		Now:           now,
 	}
@@ -982,16 +1165,19 @@ func (self *ComputeProviderPricesJob) Run(ctx context.Context) error {
 		}
 	}
 	var answer *protocol.InferCatalogAnswer
-	if current == nil || self.settings.CatalogRebuildInterval <= 0 || self.settings.CatalogRebuildInterval <= now.Sub(current.PublishedTime) {
+	built := false
+	// a confirmation no version carries yet rebuilds at once, so the list follows the bill at its next read
+	if current == nil || self.settings.CatalogRebuildInterval <= 0 || self.settings.CatalogRebuildInterval <= now.Sub(current.PublishedTime) ||
+		0 < len(cachedConfirmed) {
 		buildArgs.Policy = computeCatalogReadPolicyView(ctx, self.args.Policy, self.args.TeeEligibility, self.clock.Now)
-		built, faults, err := computeCatalogBuild(ctx, buildArgs)
+		rebuilt, faults, err := computeCatalogBuild(ctx, buildArgs)
 		for _, fault := range faults {
 			self.log.Warningf("[compute] compute_provider_prices left out %s", fault)
 		}
 		if err != nil {
 			self.log.Errorf("[compute] compute_provider_prices: the catalog did not build: %s", err)
 		} else {
-			answer = built
+			answer, built = rebuilt, true
 		}
 	}
 	// If a rebuild fails, only publish removals from the existing version, using the usual price and policy checks.
@@ -1027,6 +1213,10 @@ func (self *ComputeProviderPricesJob) Run(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("compute_provider_prices: version %d was not published: %w", version, err)
 		}
+		if built {
+			// a full build applied every confirmation, or found it lapsed, so none waits for another
+			self.cachedPricesPublished(cachedConfirmed)
+		}
 	} else if current != nil {
 		if err := self.store.SetExposure(ctx, current.Version, exposures, now); err != nil {
 			return fmt.Errorf("compute_provider_prices: the exposures were not published: %w", err)
@@ -1034,6 +1224,81 @@ func (self *ComputeProviderPricesJob) Run(ctx context.Context) error {
 	}
 	self.publishExposures(current, exposures)
 	return nil
+}
+
+// D-CACHE-25's month (broker_cached_price_check.go): where the job checks cached prices and a version stands, each
+// seller whose newest due month is unread has its bill read against the month's served sums, the month marked read for
+// it unless its bill could not be read, and the confirmations the check makes kept until a full build publishes them.
+// Answers every confirmation no published build carries yet. A check that fails is logged and read again next run.
+func (self *ComputeProviderPricesJob) checkCachedPrices(ctx context.Context, now time.Time, current *ComputeCatalogVersion) map[computeCatalogCachedKey]*computeCatalogCachedCheck {
+	if self.cachedCheck == nil {
+		return map[computeCatalogCachedKey]*computeCatalogCachedCheck{}
+	}
+	month := self.cachedCheck.DueMonth(now)
+	due := []ComputeProviderId{}
+	func() {
+		self.cachedStateLock.Lock()
+		defer self.cachedStateLock.Unlock()
+		for _, provider := range self.cachedCheck.Providers() {
+			if checked, found := self.cachedChecked[provider]; !found || checked.Before(month) {
+				due = append(due, provider)
+			}
+		}
+	}()
+	if current != nil && 0 < len(due) {
+		report, err := self.cachedCheck.Check(ctx, month, now, current.Answer, due)
+		if err != nil {
+			self.log.Errorf("[compute] compute_provider_prices: the cached-price check of %s did not run: %s", month.Format("2006-01"), err)
+		} else {
+			self.logCachedPriceReport(report)
+			confirmed := computeCatalogCachedChecksConfirmed(report, current.Answer)
+			self.cachedStateLock.Lock()
+			for _, provider := range append(slices.Clone(report.Read), report.NotOffered...) {
+				self.cachedChecked[provider] = month
+			}
+			maps.Copy(self.cachedConfirmed, confirmed)
+			self.cachedStateLock.Unlock()
+		}
+	}
+	self.cachedStateLock.Lock()
+	defer self.cachedStateLock.Unlock()
+	return maps.Clone(self.cachedConfirmed)
+}
+
+// Forgets the confirmations a full build published, each only while it is still the one kept for its model.
+func (self *ComputeProviderPricesJob) cachedPricesPublished(published map[computeCatalogCachedKey]*computeCatalogCachedCheck) {
+	if self.cachedCheck == nil {
+		return
+	}
+	self.cachedStateLock.Lock()
+	defer self.cachedStateLock.Unlock()
+	for key, check := range published {
+		if self.cachedConfirmed[key] == check {
+			delete(self.cachedConfirmed, key)
+		}
+	}
+}
+
+// Logs a month's check: each confirmed price, each month for review, each seller whose bill did not read. Model ids
+// and token sums are public catalog facts and sums across every network; nothing names a network or a request.
+func (self *ComputeProviderPricesJob) logCachedPriceReport(report *ComputeCachedPriceCheckReport) {
+	month := report.Month.Format("2006-01")
+	for _, provider := range report.Unavailable {
+		self.log.Warningf("[compute] compute_provider_prices: %s's bill for %s did not read; its cached prices stay as they are until it does", provider, month)
+	}
+	for _, checked := range report.Models {
+		switch {
+		case checked.Outcome == ComputeCachedPriceConfirmed:
+			self.log.Infof("[compute] compute_provider_prices: %s's bill for %s confirms %s's cached price at %d nano-USD a million (%d listed)",
+				checked.Provider, month, checked.ProviderModelId, checked.BilledNanoUsdPerMillion, checked.BilledRetailNanoUsdPerMillion)
+		case checked.NeedsReview:
+			self.log.Errorf("[compute] compute_provider_prices: %s's bill for %s needs review for %s (%s): %d cached tokens served, %d billed for %d nano-USD",
+				checked.Provider, month, checked.ProviderModelId, checked.Outcome, checked.ServedCachedTokens, checked.BilledCachedTokens, checked.BilledNanoUsd)
+		case checked.Outcome == ComputeCachedPriceUnlisted:
+			self.log.Warningf("[compute] compute_provider_prices: %s's %s for %s names a model the catalog does not list (%s%s): %d cached tokens served, %d billed",
+				checked.Provider, "bill or charges", month, checked.ProviderModelId, checked.Model, checked.ServedCachedTokens, checked.BilledCachedTokens)
+		}
+	}
 }
 
 // Gauges each direct provider's costliest worst case, which the monitor pages a rise of, and logs one above what the

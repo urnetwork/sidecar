@@ -36,7 +36,6 @@
 package sidecar
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"slices"
@@ -227,32 +226,6 @@ func newComputeLabelSources(sidecar *Sidecar, registrations []*computeLabelSourc
 	return sources
 }
 
-// The verified config state and the head its base names, cached on this device, for the config's names; false while
-// either is not held, or the log is forked.
-func (self *Sidecar) computeConfigHead() (*ConfigState, *ConfigHead, bool) {
-	authority, ok := self.authority().(*ConfigAuthority)
-	if !ok || authority.client == nil || authority.client.Fork() != nil {
-		return nil, nil, false
-	}
-	client := authority.client
-	state := client.State()
-	if state == nil || state.Base() == nil {
-		return nil, nil, false
-	}
-	base := state.Base()
-	var head *ConfigHead
-	if held := client.localHead.Load(); held != nil && base.GetConfigVersion() == held.version && bytes.Equal(base.GetConfigHeadSha256(), held.chain[:]) {
-		head = held.head
-	} else if client.args != nil {
-		if local, ok := client.args.Heads.(interface {
-			CachedConfigHead(uint64, []byte) *ConfigHead
-		}); ok {
-			head = local.CachedConfigHead(base.GetConfigVersion(), base.GetConfigHeadSha256())
-		}
-	}
-	return state, head, head != nil
-}
-
 // The members the config names: this device's own member as you, from its verified admission, and each member the
 // policy's resolution names, by the email it resolves.
 func (self *Sidecar) computeConfigMemberNames(ctx context.Context) (map[Id]string, error) {
@@ -278,19 +251,6 @@ func (self *Sidecar) computeConfigMemberNames(ctx context.Context) (map[Id]strin
 		}
 	}
 	return names, nil
-}
-
-// The client names the config's head gives (§7.7).
-func (self *Sidecar) computeConfigSidecarNames(ctx context.Context) (map[Id]string, error) {
-	state, head, ok := self.computeConfigHead()
-	if !ok {
-		return map[Id]string{}, nil
-	}
-	table, err := head.Names()
-	if err != nil {
-		return nil, err
-	}
-	return ConfigNames(table, state.Rows().GetSidecars(), state.TeamScopeLabels())
 }
 
 // The catalog this device sees, each canonical name, alias and search id of each entry, a local or TEE entry's
@@ -575,7 +535,9 @@ func (self *ComputeLabeler) spendRow(by ComputeSpendBy, row *ComputeSpendRow) *C
 
 // One breakdown row with its name.
 type ComputeSpendViewRow struct {
-	Name *ComputeDisplayName `json:"name"`
+	// Nil where the model saw no input.
+	CacheUseBasisPoints *int64              `json:"cache_use_basis_points,omitempty"`
+	Name                *ComputeDisplayName `json:"name"`
 	// The row's key and figures, as answered.
 	Row *ComputeSpendRow `json:"row"`
 }
@@ -592,7 +554,9 @@ type ComputeSpendViewLine struct {
 // §9.13's spend view as the device shows it: each charge kind's line with its named rows, every service together, the
 // window's UTC days and their bounds, the holds apart, and the services that cost nothing.
 type ComputeSpendView struct {
-	By ComputeSpendBy `json:"by"`
+	// Local account rows. These are outside Lines, AllDays and AllTotal.
+	Plans []*PlanUsage   `json:"plans,omitempty"`
+	By    ComputeSpendBy `json:"by"`
 	// The window's UTC days, oldest first, the last today so far (Q-BAL-8).
 	Days []string `json:"days"`
 	// The window's bounds: the first day's start and the last day's end, both midnight UTC.
@@ -642,7 +606,11 @@ func (self *ComputeLabeler) SpendView(spend *ComputeSpend) *ComputeSpendView {
 			Rows:    []*ComputeSpendViewRow{},
 		}
 		for _, row := range line.Rows {
-			viewLine.Rows = append(viewLine.Rows, &ComputeSpendViewRow{Name: self.spendRow(spend.By, row), Row: row})
+			entry := &ComputeSpendViewRow{Name: self.spendRow(spend.By, row), Row: row}
+			if spend.By == ComputeSpendByModel && line.Kind == ComputeChargeKindInference && row.Total != nil {
+				entry.CacheUseBasisPoints = row.Total.Units.CacheUseBasisPoints()
+			}
+			viewLine.Rows = append(viewLine.Rows, entry)
 		}
 		view.Lines = append(view.Lines, viewLine)
 		view.AllTotal = view.AllTotal.add(line.Total)

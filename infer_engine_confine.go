@@ -200,14 +200,19 @@ func inferEngineStartExecChild(spec *inferEngineChildSpec) (*inferEngineChild, e
 		return nil, err
 	}
 	command.Stderr = spec.Stderr
-	if err := command.Start(); err != nil {
+	// The confined helper inherits only its worker's lowered CPU and
+	// disk class. The caller retains its original scheduling policy.
+	releaseGroup := harnessEngineGroup(command)
+	harnessPriorityWorker(harnessUtility, func() { err = command.Start() })
+	if err != nil {
+		releaseGroup()
 		return nil, err
 	}
 	return &inferEngineChild{
 		stdin:  stdin,
 		stdout: stdout,
 		kill:   command.Process.Kill,
-		wait:   command.Wait,
+		wait:   func() error { defer releaseGroup(); return command.Wait() },
 	}, nil
 }
 

@@ -14,7 +14,8 @@
 // GET /dns/zone: the label, allocated on first need, the alias and the version, and the RRsets of the owners on whose
 // host the caller holds publish or admin on dns:<host> by the same gate, never the whole zone, which §12.8 keeps to
 // read roles on api. While the gate has not loaded the network, the view holds no RRset
-// (plan-DNS-sidecar-zone-read's interim), so no device starts an order on it.
+// (plan-DNS-sidecar-zone-read's interim), so no device starts an order on it. QD-2239 separately shows the
+// unscoped receiver its own reserved policy mappings and their one shared TXT.
 //
 // A block whose host gives no store answers 503 to both, and one whose host gives no gate answers 503 to a write under
 // a grant and shows no RRset, so nothing passes around the gate. §19.11's dns gate applies: disabled answers 503, and
@@ -393,16 +394,47 @@ func (self *DnsApi) serveZone(writer http.ResponseWriter, request *http.Request)
 	visible := *zone
 	visible.RecordSets = self.visibleRecordSets(root, networkId, sidecarId, zone.RecordSets)
 	visible.CustomHosts = nil
-	if gate := self.deps.RecordGate; gate != nil {
-		now := self.clock.Now()
-		for _, mapped := range zone.CustomHosts {
-			if !strings.HasSuffix(mapped.Owner, "."+zone.Apex()) {
-				continue
+	now := self.clock.Now()
+	gate := self.deps.RecordGate
+	reserved := "mta-sts." + zone.Apex()
+	var policies []sidecar.DnsCustomHost
+	for _, mapped := range zone.CustomHosts {
+		if !strings.HasSuffix(mapped.Owner, "."+zone.Apex()) {
+			continue
+		}
+		mapped.PendingInterfaces = nil
+		if mapped.MailPolicy != nil || mapped.Owner == reserved {
+			// Generic DNS visibility never grants a custom system publish (QD-2239).
+			if mapped.MailPolicy != nil && mapped.Owner == reserved && strings.HasPrefix(mapped.Host, "mta-sts.") {
+				policies = append(policies, mapped)
 			}
-			host, ok := DnsOwnerHost(root, mapped.Owner)
-			if ok && gate.MayView(networkId, sidecarId, host, now) == DnsGateAllowed {
-				mapped.PendingInterfaces = nil
+			continue
+		}
+		host, ok := DnsOwnerHost(root, mapped.Owner)
+		if ok && gate != nil && gate.MayView(networkId, sidecarId, host, now) == DnsGateAllowed {
+			visible.CustomHosts = append(visible.CustomHosts, mapped)
+		}
+	}
+	// Require a verified grant on the exact receiver. An ordinary TLSA gate alone cannot grant this view.
+	receiver, ok := self.deps.KeyRecordGate.(interface {
+		MayReceiveMailPolicy(networkId sidecar.Id, sidecarId sidecar.Id, now time.Time) bool
+	})
+	if len(policies) != 0 && ok && zone.NetworkId == networkId && zone.Root == root && zone.Label != "" &&
+		receiver.MayReceiveMailPolicy(networkId, sidecarId, now) {
+		valid := zone.MailPolicies(now, nil)
+		for _, mapped := range policies {
+			if _, ok := valid[mapped.Host]; ok {
 				visible.CustomHosts = append(visible.CustomHosts, mapped)
+			}
+		}
+		shared := func(set sidecar.DnsZoneRecordSet) bool {
+			return set.Name == "_mta-sts."+zone.Apex() && set.Type == "TXT" && set.Kind == "system"
+		}
+		if len(valid) != 0 && !slices.ContainsFunc(visible.RecordSets, shared) {
+			for _, set := range zone.RecordSets {
+				if shared(set) {
+					visible.RecordSets = append(visible.RecordSets, set)
+				}
 			}
 		}
 	}
@@ -413,6 +445,11 @@ func (self *DnsApi) serveZone(writer http.ResponseWriter, request *http.Request)
 	}
 	writer.Header().Set("Content-Type", "application/json")
 	writer.Write(answer)
+}
+
+// Only the authenticated host's verified receiver gate can project custom policies.
+func (self verifiedDnsKeyRecordGate) MayReceiveMailPolicy(networkId sidecar.Id, sidecarId sidecar.Id, now time.Time) bool {
+	return self.view.MayReceiveMailPolicy(networkId, sidecarId, now)
 }
 
 // The RRsets on whose host the caller holds publish or admin, each host asked once. A gate with no state shows none.

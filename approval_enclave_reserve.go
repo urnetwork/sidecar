@@ -1,0 +1,42 @@
+//go:build !ios_extension && !sidecar_http
+
+// QD-1961, QD-1962. Freeze the launch's reserve before signing. The
+// broker must never resolve a role or keeper default a second time.
+package sidecar
+
+import (
+	"fmt"
+	"math"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// Bind the verified offer's hourly price and the exact 30-day quote to
+// kind 19 before sealing its detail. An invalid price leaves it unchanged.
+func SetEnclaveReserveChoice(fields *protocol.EnclaveFields, choice *bool, indexer bool, keeper bool) error {
+	if fields == nil || fields.GetRegion() != "" || fields.GetPricePerHour() == 0 || fields.GetPricePerHour() > math.MaxInt64 {
+		return fmt.Errorf("%w: missing or invalid hourly price", ErrCanonicalActionInvalid)
+	}
+	if !ComputeEnclaveReserveOn(choice, indexer, keeper) {
+		fields.ReserveMonth, fields.ReserveNanoUsd = enclaveReserveOff, 0
+		return nil
+	}
+	amount, err := DefaultComputeEnclaveMonthSettings().Quote(int64(fields.GetPricePerHour()))
+	if err != nil {
+		return fmt.Errorf("%w: invalid enclave reserve", ErrCanonicalActionInvalid)
+	}
+	fields.ReserveMonth, fields.ReserveNanoUsd = enclaveReserveOn, uint64(amount)
+	return nil
+}
+
+// An absent choice cannot authorize a new discretionary reserve.
+// A verified explicit choice must match the current price exactly.
+func EnclaveReserveChoice(fields *protocol.EnclaveFields, hourNanoUsd int64) (bool, error) {
+	if fields == nil || fields.GetRegion() != "" || hourNanoUsd <= 0 || fields.GetPricePerHour() != uint64(hourNanoUsd) {
+		return false, fmt.Errorf("%w: enclave price changed", ErrCanonicalActionInvalid)
+	}
+	if err := checkEnclaveReserveChoice(SidecarActionEnclaveCreate, fields); err != nil {
+		return false, err
+	}
+	return fields.GetReserveMonth() == enclaveReserveOn, nil
+}

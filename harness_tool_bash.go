@@ -6,9 +6,9 @@
 //
 //	run      `/bin/bash -c <command>` as root in the agents' container (HarnessContainer), with no stdin, HOME=/root
 //	         and the container's search path, from its root directory
-//	order    the arguments and the time are checked first, a refused call starting nothing and tainting nothing; a run
-//	         with the private mark is refused (QD-1315: private data or the container, not both, until HARN-M14-06's
-//	         crossing asks the person); then the run is tainted (harnessContainerTaint), write-ahead, and only then the
+//	order    the arguments and the time are checked first, a refused call starting nothing and tainting nothing; a private run
+//	         requires the daemon's crossing check (QD-2062 and QD-2066), including its conservative write-ahead
+//	         taint (harnessContainerTaint) even when the person declines, and only then the
 //	         process starts
 //	limit    timeout_s, or BashTimeout where it names none (harness_enclave_timeout.go); at the limit the command and
 //	         everything it started are stopped and joined, and the output read so far returns with timed_out
@@ -28,6 +28,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
 )
 
 // How bash runs a command in the container: the shell's path there and its flag, the user, and the environment the
@@ -88,7 +90,7 @@ type harnessBashTool struct {
 
 var _ HarnessTool = (*harnessBashTool)(nil)
 
-// The registered name, which lean mode also declares where the profile serves it (harness_mode_prompt.go).
+// The registered name, which weak harness also declares where the profile serves it (harness_strength_prompt.go).
 func (self *harnessBashTool) Name() string {
 	return harnessToolBash
 }
@@ -152,20 +154,85 @@ func (self *harnessBashTool) Execute(ctx context.Context, callId string, args []
 	if self.settings.BashStopTimeout <= 0 {
 		return nil, fmt.Errorf("%w: no time to stop a command", errHarnessEnclaveProcessArgs)
 	}
-	// a run holds its person's private data or the agents' container, not both (QD-1315, §7.8): until HARN-M14-06's
-	// crossing asks the person, a run with the private mark, or whose marks do not read, starts no command
-	if marks, err := call.Run().Marks(); err != nil || marks&HarnessMarkPrivate != 0 {
+	// Only a measured daemon can offer the person a crossing (§7.8).
+	// The run checks it while recording the container taint below.
+	if marks, err := call.Run().Marks(); err != nil || marks&HarnessMarkPrivate != 0 && call.Run().crossingRole() == nil {
 		return nil, errHarnessBashPrivate
 	}
 	// write-ahead: the run reads as the container's before anything runs there (D-HARN-11)
 	if err := call.Run().Taint(ctx, harnessContainerTaint); err != nil {
 		return nil, fmt.Errorf("the run's taint did not persist, so the command did not start: %w", err)
 	}
+	if strings.ContainsAny(*in.Command, humanOpen+humanClose) {
+		secure, ok := self.container.(interface {
+			HumanEnclaveHost
+			HumanInput() *HumanInput
+		})
+		if !ok {
+			return nil, ErrHumanInputEnclave
+		}
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		stop := self.clock.AfterFunc(timeout, cancel)
+		defer stop()
+		input := secure.HumanInput()
+		if input != nil {
+			call.Run().humanInput.Store(input)
+		}
+		result, err := input.bash(ctx, secure, "", HumanInputRequest{RunId: call.Run().Id(), AgentId: call.AgentId(), Tool: "bash", Call: *in.Command, Tainted: call.Run().Tainted()})
+		if err != nil {
+			return nil, err
+		}
+		out, err := json.Marshal(result)
+		if err != nil {
+			return nil, ErrHumanInputEnclave
+		}
+		return &HarnessToolResult{Text: string(out), Details: out, Trust: HarnessToolUntrusted}, nil
+	}
+	if call.commandSyntax {
+		started := self.clock.Now()
+		check, err := self.executeCommand(ctx, []string{harnessBashShellPath, "-n", harnessBashShellFlag, *in.Command}, timeout)
+		if err != nil {
+			return nil, err
+		}
+		timeout -= self.clock.Now().Sub(started)
+		if check.timedOut || timeout <= 0 {
+			check.timedOut = true
+			return harnessBashOutcome(check)
+		}
+		if check.exitCode != 0 {
+			return harnessBashOutcome(check)
+		}
+	}
+	outcome, err := self.executeCommand(ctx, []string{harnessBashShellPath, harnessBashShellFlag, *in.Command}, timeout)
+	if err != nil {
+		return nil, err
+	}
+	return harnessBashOutcome(outcome)
+}
+
+// Execute with the same private-mark check and write-ahead taint already made by Execute.
+// Both passes run only in the agents' container under a single command timeout.
+func (self *harnessBashTool) executeCommand(ctx context.Context, argv []string, timeout time.Duration) (*harnessEnclaveProcessOutcome, error) {
+	call, ok := HarnessCallFromContext(ctx)
+	if !ok {
+		return nil, errHarnessBashCall
+	}
+	directory := call.enclaveDir
+	env, release, err := call.buildEnvironment(ctx, self.container)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	capture := newHarnessEnclaveProcess(self.settings)
+	if call.job != nil {
+		call.job.watch(capture.snapshot)
+	}
 	process, err := self.container.Exec(ctx, &EnclaveContainerExec{
 		User:   harnessBashUser,
-		Argv:   []string{harnessBashShellPath, harnessBashShellFlag, *in.Command},
-		Env:    []string{harnessBashHome},
+		Dir:    directory,
+		Argv:   argv,
+		Env:    env,
 		Stdout: &capture.stdout,
 		Stderr: &capture.stderr,
 	})
@@ -173,10 +240,21 @@ func (self *harnessBashTool) Execute(ctx context.Context, callId string, args []
 		return nil, err
 	}
 	go capture.own(process, self.clock)
+	finish := call.prefetchBuild(ctx, self.container, argv)
+	defer finish()
 	outcome, err := capture.wait(ctx, self.clock, timeout, self.settings.BashStopTimeout)
 	if err != nil {
 		return nil, err
 	}
+	if err := call.rescanContainerFiles(self.container); err != nil {
+		return nil, err
+	}
+
+	return outcome, nil
+}
+
+// A syntax failure is a command result and carries the same untrusted provenance and display limits.
+func harnessBashOutcome(outcome *harnessEnclaveProcessOutcome) (*HarnessToolResult, error) {
 	text, err := outcome.result()
 	if err != nil {
 		return nil, err

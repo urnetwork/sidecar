@@ -197,6 +197,8 @@ const (
 
 // What attestVerifySnp checks a report against.
 type attestSnpArgs struct {
+	// The guest will hold keys and must satisfy the launch requirements too.
+	Enclave bool
 	// The ATTESTATION_REPORT as received.
 	Report []byte
 	// The extended report's certificate table, where the host gave one: a VLEK-signed report's VLEK comes only from
@@ -255,7 +257,7 @@ type AttestSnpClaims struct {
 	GuestPolicy  uint64
 	SmtAllowed   bool
 	SingleSocket bool
-	// The platform info, and whether SMT is on: §5.3 reports it and refuses nothing for it (StackWarp, disclosed).
+	// The platform info and whether SMT is on, reported on inference. Key-holding guests require it off.
 	PlatformInfo uint64
 	SmtEnabled   bool
 	// 0.

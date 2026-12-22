@@ -109,8 +109,9 @@ type EnclaveDaemonService struct {
 
 // The two read-only vault results the agents' role consumes.
 type EnclaveDaemonSponsorSettings struct {
-	Enclave *EnclaveSettingsFile
-	Harness *MemberHarnessConfigRead
+	enclaveRead *EnclaveSettingsRead
+	Enclave     *EnclaveSettingsFile
+	Harness     *MemberHarnessConfigRead
 }
 
 // The agents' service dependencies. The settings callback remains the
@@ -121,6 +122,8 @@ type EnclaveDaemonAgents struct {
 	StartSSH        func(context.Context, netip.Addr, *EnclaveHostKeySigner) (*EnclaveDaemonService, error)
 	StartHarness    func(context.Context, netip.Addr, func(context.Context) (*EnclaveDaemonSponsorSettings, error)) (*EnclaveDaemonService, error)
 	TakeOverCards   func(context.Context) error
+	// The daemon's own data-class listener, never installed for an indexer.
+	StartModelRelay func(context.Context, Id) error
 }
 
 // The indexer's service and its own mail and search health sources.
@@ -288,7 +291,7 @@ func (self *EnclaveDaemon) Run(ctx context.Context) (runErr error) {
 	}
 	evidence, err = NewEnclaveEvidenceServer(&EnclaveEvidenceServerArgs{
 		Bootstrap: self.args.Joined.BootstrapBytes, Formats: self.args.Formats,
-		Quote: self.args.Quote, Readiness: self.Readiness,
+		Quote: self.args.Quote, Readiness: self.Readiness, room: self.args.Joined.room,
 		Authorize: func(peerId Id) bool {
 			return serviceCtx.Err() == nil && !self.stopping.Load() && self.args.AuthorizeEvidence(peerId)
 		},
@@ -350,11 +353,7 @@ func (self *EnclaveDaemon) Run(ctx context.Context) (runErr error) {
 		return nil
 	}
 	roleReady := func() bool {
-		status := self.Readiness()
-		if self.bootstrap.GetRole() == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER {
-			return status.MailReceiverUp && status.SearchUp
-		}
-		return status.HarnessServing && status.CardsTakenOver
+		return self.Readiness().RoleReady(self.bootstrap.GetRole())
 	}
 	var readinessCheck <-chan time.Time
 	if roleReady() {
@@ -446,6 +445,11 @@ func (self *EnclaveDaemon) startAgents(joinCtx, serviceCtx context.Context, addr
 	self.lock.Lock()
 	self.ssh, self.harness = ssh, harness
 	self.lock.Unlock()
+	if agents.StartModelRelay != nil {
+		if err := agents.StartModelRelay(serviceCtx, self.args.Joined.SidecarId); err != nil {
+			return services, err
+		}
+	}
 	if err := agents.TakeOverCards(joinCtx); err != nil {
 		return services, err
 	}
@@ -841,7 +845,7 @@ func readEnclaveDaemonSponsorSettings(ctx context.Context, enclaveId Id, enclave
 	}
 	switch harnessRead.Source {
 	case MemberHarnessConfigSourceFile, MemberHarnessConfigSourceMissing:
-		return &EnclaveDaemonSponsorSettings{Enclave: enclaveRead.File, Harness: harnessRead}, nil
+		return &EnclaveDaemonSponsorSettings{Enclave: enclaveRead.File, Harness: harnessRead, enclaveRead: enclaveRead}, nil
 	default:
 		return nil, ErrHarnessConfigUnavailable
 	}
@@ -936,7 +940,7 @@ func newEnclaveIncarnationLifecycle(bootstrap *protocol.EnclaveBootstrap, client
 		Formats: enclaveSettings.Formats, Settings: enclaveSettings.Client,
 	})
 	return func(ctx context.Context) (protocol.EnclaveState, error) {
-		view, err := enclaveClient.Get(ctx, enclaveId)
+		view, err := enclaveClient.incarnationState(ctx, enclaveId)
 		if err != nil {
 			return protocol.EnclaveState_ENCLAVE_STATE_UNSPECIFIED, err
 		}

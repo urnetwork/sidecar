@@ -33,7 +33,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 
 ## Index
 
-112 entries, grouped by the DESIGN.md section that owns the deferred thing. "Described in" lists the subsections of DESIGN.md that point at the entry.
+111 entries, grouped by the DESIGN.md section that owns the deferred thing. "Described in" lists the subsections of DESIGN.md that point at the entry.
 
 | Section | Entry | Stage | Described in |
 |---|---|---|---|
@@ -63,7 +63,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 |  | [Registration over push](#sock-registration-over-push) | Later | §9.17 |
 |  | [§9's v1 set](#sock-v1) | v1 (M6) | §9.17 |
 |  | [IPv6-only cloud VMs](#sock-cloud-ipv6-only) | Later | §9.9, §9.17 |
-| [§10 Group keys for evs: MLS and the GKM service](#s10) | [MLS](#keys-mls) | Later | §10.4, §10.9, §10.12, §10.16, §23.4, §23.8 |
+| [§10 Group keys for evs: MLS and the GKM service](#s10) | [MLS](#keys-mls) | Later | §10.4, §10.9, §10.12, §10.16, §22.10, §23.4, §23.8 |
 |  | [An MLS suite whose signatures are ML-DSA](#keys-suite-0x0020-hybrid-signatures) | Later, with MLS | §10.16 |
 |  | [SafeExportSecret](#keys-safe-export-secret) | Later | §10.16 |
 |  | [Gen packs](#keys-gen-packs) | Later, at §19.9's gen trigger | §10.16, §19.18, §23.4 |
@@ -108,9 +108,8 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 |  | [Several named mail credentials per network](#mail-named-credentials) | Later | §15.10 |
 |  | [§15's v1 set](#mail-v1) | v1 (M7, M8, M10) | §15.17 |
 |  | [A gate on a Community network's `smtp/25/mx` listeners](#mail-community-receiver-gate) | Later | §15.16, §15.17 |
-|  | [Wakes for a paired device's mail](#mail-paired-wakes) | Later | §15.17, §23.4 |
 | [§16 The local MCP server, harness integration, and record primitives](#s16) | [A team's own legal holds](#mcp-team-legal-holds) | Later, with RS3's assurance stage | §16.18, §23.4 |
-|  | [Regex queries](#mcp-regex-queries) | Later | §16.18 |
+|  | [Remote regex confirmation](#mcp-regex-queries) | Later | §16.18 |
 |  | [Semantic search and embedding](#mcp-semantic-search) | Later | §3.6, §16.18, §23.4 |
 |  | [Transcript text in the vault's index](#mcp-transcript-text-index) | Later, once §22.8 measures it | §16.18 |
 |  | [Delegating tasks to a worker's agent and sharing its run sessions](#mcp-worker-task-delegation) | Later | §16.18, §23.4 |
@@ -515,15 +514,15 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 <a id="keys-mls"></a>
 ### MLS
 
-*Later. DESIGN.md: §10.4, §10.9, §10.12, §10.16, §23.4, §23.8.*
+*Later. DESIGN.md: §10.4, §10.9, §10.12, §10.16, §22.10, §23.4, §23.8.*
 
-- **Deferred.** MLS as v0's key distributor: §10.4's RFC 9420 subset on ciphersuite 0x0010, one group per repo with member devices as leaves, PrivateMessage commits, KeyPackages and Welcomes, external commits, epochs and their KEK_e, GenWrap and LeafWrap, sealed GroupInfo, acks, resync and the config and directory groups' leaves rule (owner decisions 1, 43, 44, 60, 113, 128, 144, 182, 361, 363 and 366; D-KEYS-1, -2, -3, -12, -14, -18 and -23; Q-KEYS-9; ledger ids QD-002, QD-074, QD-442, QD-464, QD-526, QD-616 to QD-618, QD-638, QD-641, QD-659, QD-747, QD-956 and QD-1040; DESIGN-DETAILS.md section 6's MLS rules, which wait with it: the roster rule with its committer and member clauses, its D-KEYS-27 row, KF2's and KF5's commits, the dropped-leaf and waiting-leaf hints, D-KEYS-24's Welcome pointer clause, §10.6's note on the claim key, and the commit legs of FS-15, FS-24, FS-97 and FS-104).
+- **Deferred.** MLS as v0's key distributor: §10.4's RFC 9420 subset on ciphersuite 0x0010, one group per repo with member devices as leaves, PrivateMessage commits, KeyPackages and Welcomes, external commits, epochs and their KEK_e, GenWrap and LeafWrap, sealed GroupInfo, acks, resync and the config and directory groups' leaves rule (owner decisions 1, 43, 44, 60, 113, 128, 144, 182, 361, 363 and 366; D-KEYS-1, -2, -3, -12, -14, -18 and -23; Q-KEYS-9; ledger ids QD-002, QD-074, QD-442, QD-464, QD-526, QD-616 to QD-618, QD-638, QD-641, QD-659, QD-747, QD-956 and QD-1040; DESIGN-DETAILS.md section 6's MLS rules, which wait with it: the roster rule with its committer and member clauses, its D-KEYS-27 row, KF2's and KF5's commits, the dropped-leaf and waiting-leaf hints, D-KEYS-24's Welcome pointer clause, §10.6's note on the claim key, and the MLS legs of FS-15, FS-20, FS-24, FS-97 and FS-104: a returning leaf's Remove commit and its path-only commit carrying the newest GenWrap, a commit below its predecessor's generation, a recovery self-join's generation 0 and the commit removing revoked lost leaves, the epoch pointer's rewrite past a killed gkm and the resync probe to a 404, the H1 and H2 hints at an unchanged epoch, and the REMOVE commit past a poisoned generation).
 - **Why.** The complexity review of 2026-11-17 counted about 42.5k MLS-only lines, 15.9k of them production, about 23 decisions, 98 KB of DESIGN-DETAILS.md section 6, about 14 of KEYS' 36 tasks and 27-63 MB of heap at 1,000 leaves; and MLS kept an agent's repo keyless until a member device formed its group, and made recovery above 16 leaves wait for a leaf online. Wraps had grown into a full distributor already, serving agents, member devices past the first 1,000, Delegations and recovery codes. The owner chose wraps only (owner decision 610).
 - **Launch instead.** Every group key RK_g goes by §10.5's `KeyDelivery` wraps: a join is a LATE delivery, a removal the REMOVE rotation, a resync fetches deliveries; gkm keeps no epochs, Welcomes, KeyPackages, GroupInfo or acks, so `gkm:<group_id>` is versioned by generation alone, and the format's epoch fields, GenRotate's `leaf_wrap` among them, stay unset.
 - **Lost.** TreeKEM's post-compromise healing of the key-encryption keys: a copied keychain heals by §10.5's bounds, a reader at its ReaderKey's not_after plus the next generation, where a leaf healed in about 37 days (60 above 50 leaves). Each rotation costs about 1.37 KB a holder, about 1.37 MB and 1,000 objects at 1,000 holders, against one 72 B leaf wrap a leaf.
 - **Dark in code.** The root's `mls_*` files, mlsinterop/, gkm's MLS files, gkmservice's epochs, groupinfo, keypackages, welcomes, acks and reform, and sidecartest's fake_mls, mlssuite and bench_groups stay on the branch, dark, for Later, with owner decision 99's deferred audit; the review phase reworks key formation (KF1 to KF7) onto deliveries and removes gkm's MLS routes and state or leaves them dark.
-- **Held.** The MLS interop freeze (KEYS-M2-11's 0x0010), fuzzing of the `mls_*` decoders, and the MLS legs of FS-15, FS-20, FS-24, FS-97 and FS-104 leave the gates; QD-641's MLS engine rewrite is dropped; the core lane's gkm-guard-right-set is re-briefed to the routes wraps-only keeps. One fold of owner decision 610 waits for the review phase: §22.8's FS-15, FS-20, FS-24 and FS-104 rows, §22.10's table, §23.6's M2 row, §23.8's freezes and D-KEYS-10 still put the MLS legs and the 0x0010 interop at M2's exit, because the fault catalog is held to §22.8's text and KEYS reworks the four rows onto deliveries in the review phase; until then M2's gate runs the rows' drafted schedules, its sweep saying in an open item that their MLS legs count toward nothing (owner decision 627; ledger id QD-1086).
-- **To bring back.** An owner decision that reverses owner decision 610. Then: freeze the MLS wire and suite 0x0010 on §22.10's interop artifact; return KF1-KF7's MLS steps, §7.9's leaves rule and DESIGN-DETAILS.md section 6's MLS rules; restore the interop, fuzzing and FS legs to their gates; and move existing groups onto MLS by a GroupForm under the ladder, which the generations carry unchanged.
+- **Held.** The MLS interop freeze (KEYS-M2-11's 0x0010), with credential 0xF552 and suite 0x0010, fuzzing of the `mls_*` decoders, and the MLS legs of FS-15, FS-20, FS-24, FS-97 and FS-104 leave the gates; QD-641's MLS engine rewrite is dropped; the core lane's gkm-guard-right-set is re-briefed to the routes wraps-only keeps. KEYS reworked FS-15, FS-20, FS-24 and FS-104 onto deliveries (owner decision 627; ledger id QD-1086): §22.8's four rows say their v0 schedules, which M2's gate runs like any other row's, and §22.10's table, §23.6's M2 row, §23.8's freezes and D-KEYS-10 freeze the delivery wire at M2's exit and the MLS wire only with MLS; the rows' drafted MLS schedules stay in sidecartest/gkmschedule, dark, for Later.
+- **To bring back.** An owner decision that reverses owner decision 610. Then: freeze the MLS wire, credential 0xF552 and suite 0x0010 on §22.10's interop artifact, putting it back at that milestone's exit in §22.10's table, §23.6 and §23.8; return KF1-KF7's MLS steps, §7.9's leaves rule and DESIGN-DETAILS.md section 6's MLS rules; restore the interop, fuzzing and FS legs to their gates; and move existing groups onto MLS by a GroupForm under the ladder, which the generations carry unchanged.
 
 <a id="keys-suite-0x0020-hybrid-signatures"></a>
 ### An MLS suite whose signatures are ML-DSA
@@ -1112,19 +1111,6 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 - **Held.** Nothing: no task or track waits on it.
 - **To bring back.** The owner's word, then a check of the network's live `smtp/25/mx` listeners in sockets' `smtp/` listen check and in `/dns/key-record`, and an FS case.
 
-<a id="mail-paired-wakes"></a>
-### Wakes for a paired device's mail
-
-*Later. DESIGN.md: §15.17, §23.4.*
-
-- **Deferred.** A Community network's mail receiver asking api's push sender to wake a closed app that is paired with it when new mail lands, by a content-free wake keyed to the pairing (D-MAIL-22; §15.4, §15.16, §18.16).
-- **Why.** Remote mail answers a paired device's calls while its app is open. A wake keyed to a pairing needs a design of its own: which devices a receiver may wake, under what topic and at what rate. It waits for demand (owner decision 816's answer 25).
-- **Launch instead.** A paired app polls the receiver every 30 s while its mail view is open, and shows what its sealed cache holds while the receiver is away. A store indexer, whose mail every device reads with wakes, serves mail to a closed phone.
-- **Lost.** A closed paired app hears of none of the receiver's new mail until it is opened.
-- **Dark in code.** Nothing is built.
-- **Held.** Nothing: no task or track waits on it.
-- **To bring back.** A receiver's hint request naming a paired device, under a topic that carries no mail metadata, through `POST /sidecar/hint` and §18.7's push sender with its rate; the paired app's resync on that wake; and an FS case.
-
 <a id="s16"></a>
 ## §16 The local MCP server, harness integration, and record primitives
 
@@ -1142,17 +1128,17 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 - **To bring back.** A design: who places and lifts a team hold, a signed statement for it in the config repo, how every eraser's device honors it, and its FS row.
 
 <a id="mcp-regex-queries"></a>
-### Regex queries
+### Remote regex confirmation
 
 *Later. DESIGN.md: §16.18.*
 
-- **Deferred.** Regular-expression queries in `ur search` and the search tools, planned as codesearch's planner does over trigrams (§16.10's query row; §16.18).
-- **Why.** §16.10: "no regex in v1". DESIGN.md gives no further reason.
-- **Launch instead.** Each word or quoted phrase is a required substring term, with OR, exclusion, `field:text` and `fuzzy` (§16.10).
-- **Lost.** No pattern search over indexed text.
-- **Dark in code.** Nothing is built.
+- **Deferred.** A designated indexer confirming a regular expression for a caller through `SEARCH`.
+- **Why.** A remote request needs an explicit mode and a compatible reader (CO-66, Q-RG-7).
+- **Launch instead.** Local pattern matching with index narrowing. A phone without the source text shows possible matches only (§11.14, §16.10).
+- **Lost.** A remote indexer cannot confirm the phone's possible matches for it.
+- **Dark in code.** The remote flag stays off until its own protocol change.
 - **Held.** Nothing: no task or track waits on it.
-- **To bring back.** A regex-to-trigram planner on the device, limits on what a pattern may cost, and a `search_version` step for remote search.
+- **To bring back.** Version `SEARCH`, apply the same visibility checks and enforce pattern and work limits on the host that confirms the text.
 
 <a id="mcp-semantic-search"></a>
 ### Semantic search and embedding

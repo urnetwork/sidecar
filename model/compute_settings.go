@@ -14,15 +14,15 @@
 // figures here as fields: the tiers' prices and grants, credits in $5 steps, crypto's quantity, pay as you go's
 // threshold, block, billing threshold and cap, storage's GB-month price over a 730-hour month and the retention
 // reserve's 30 days, the reserve estimate's 1 credit, the month reserve's 30 days and 3-day warning, and the reserves'
-// 400 days.
+// 400 days. Its 2026-12-16 amendment (D-TIER-39, CO-140; tier-credit-expiry) adds credit expiry's year, its notices at
+// 30 and 7 days, its job's day and batch, and the terms' effective time, unset until the owner publishes them.
 
 package model
 
 import (
-	"math"
-	"math/big"
 	"time"
 
+	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -57,13 +57,9 @@ type ComputeLedgerSettings struct {
 
 	// §9.5's Stripe packs, in credits: 10, 25, 50, 100, 250 and 500, none of 5, on which Stripe's fees take 9%.
 	StripePackCredits []int64
-	// §9.5's store consumables and monthly subscriptions, in credits: 10, 25, 50 and 100 each.
-	StoreConsumableCredits   []int64
-	StoreSubscriptionCredits []int64
-	// §9.8's Stripe monthly plan, M, in credits: 10, 25, 50, 100 or 250.
-	MonthlyPlanCredits []int64
 	// The longest store subscription a store's monthly plan names, the App Store's original transaction id or Play's
-	// purchase token, in bytes: 1024, past both stores' ids. A reading: neither store bounds a purchase token.
+	// purchase token, in bytes: 1024, past both stores' ids. A reading: neither store bounds a purchase token. §9.5's
+	// store consumables and §9.8's monthly plans are gone: the stores and Stripe sell TierPlans' tiers (§48.5).
 	StoreSubscriptionRefMaxByteCount int
 
 	// §9.11's balance cap: $10,000 a network. A purchase that would pass it is refused before payment.
@@ -211,7 +207,7 @@ type ComputeLedgerSettings struct {
 	// their shortfalls, how far past their budget reservations they may run, at most $5, an overrun its network is
 	// charged (Q-BAL-16 by the owner, QD-1678).
 	DirectExposureNanoUsd int64
-	// §9.11: a second direct-call mismatch within 30 days refuses a network's direct calls. Must be positive.
+	// §44.7: a second unanswered overrun within 30 days pauses that provider. Must be positive.
 	DirectMismatchWindow time.Duration
 	// compute-1's ttl for a direct-call mismatch (QD-1476): 400 days, as disputes, so a review finds it well past the
 	// window; compute_rollup_day deletes it after, and with its network before. Longer than DirectMismatchWindow.
@@ -248,10 +244,9 @@ type ComputeLedgerSettings struct {
 	EnclaveGpuPurchasesNanoUsd int64
 	// §9.6's enclave interval: running time is written every 10 minutes and the next 10 held.
 	EnclaveInterval time.Duration
-	// §9.9's indexer enclave: a reserve of 7 days of its price, then 72 hours of grace. §48.13's month reserve
-	// replaces the 7-day reserve at M14 (tier-month-reserve-shapes), MonthReserveTime below; the grace stays.
-	IndexerReserveTime time.Duration
-	IndexerGraceTime   time.Duration
+	// §9.9's indexer enclave: past its month reserve (§48.13, MonthReserveTime below), 72 hours of grace at
+	// suspension, its intervals held past the floor by up to that much of its price.
+	IndexerGraceTime time.Duration
 
 	// §48.4 and §48.5's compute tiers, in 48.4's order: Compute Mini at $14.99 with 5 compute credits a month, Compute
 	// Pro at $29.99 with 15, Compute Ultra at $99.99 with 70 (CO-121, Q-TIER-1, Q-TIER-12).
@@ -276,6 +271,9 @@ type ComputeLedgerSettings struct {
 	PaygoBillAtNanoUsd         int64
 	PaygoFirstBillAtMaxNanoUsd int64
 	PaygoCapNanoUsd            int64
+	// The longest a meter event may be retried under the same id. Leave
+	// an hour inside Stripe's 24 hour deduplication window.
+	PaygoMeterRetryWindow time.Duration
 	// §48.11's storage: 0.05 credits a GB-month (CO-126) of the network's logical stored bytes, a GB being
 	// StorageGbByteCount (10^9) bytes, as 48.11's "100 GB reserves 4.93 credits" counts it; a month of storage is
 	// StorageMonthTime, 730 hours, so an hour's charge is the GB-month price ÷ 730; charged every StorageChargeInterval,
@@ -284,6 +282,9 @@ type ComputeLedgerSettings struct {
 	StorageGbByteCount    int64
 	StorageMonthTime      time.Duration
 	StorageChargeInterval time.Duration
+	// The hourly storage job (compute_storage): the networks one page of the hosted store's sample names, each page's
+	// hours written before the next is read.
+	StorageSamplePageSize int
 	// §48.11's retention reserve: held bytes, live and retained, × the GB-month price for StorageRetentionTime, 30
 	// days of 24 hours, the longest a hosted byte can be kept unpaid (Q-TIER-28), so the target is 720 h ÷ 730 of a
 	// month's storage: 4.93 credits for 100 GB. Recomputed with each StorageChargeInterval's sample (Q-TIER-29).
@@ -291,12 +292,39 @@ type ComputeLedgerSettings struct {
 	// Before an upload, push or copy that would raise the storage reserve by more than this, `ur` and the apps show its
 	// estimate once: 1 credit (Q-TIER-34).
 	ReserveEstimateAboveNanoUsd int64
+	// §48.11's "When the balance runs out" (D-TIER-25, Q-TIER-22): a suspended network's hosted storage is deleted
+	// StorageSuspendDeleteAfter (30 days) after its suspension, its billing contacts and devices warned
+	// StorageSuspendWarningLeadDays (14, 7 and 1 days) before, and never before the shortest warning has had its whole
+	// lead.
+	StorageSuspendDeleteAfter     time.Duration
+	StorageSuspendWarningLeadDays []int
 	// §48.13's month reserve: 30 days of the shape's price, renewed at the period's end, the sponsor's devices and the
 	// billing contacts told MonthReserveWarning (3 days) before when available cannot cover the next (D-TIER-6).
 	MonthReserveTime    time.Duration
 	MonthReserveWarning time.Duration
 	// §48.17: a reserve's rows, and what it returned, are kept 400 days, as the day rollups are.
 	ReserveRetention time.Duration
+	// §48.7's credit expiry (D-TIER-39, CO-140; tier-credit-expiry): a network's free balance, a Team's shared one,
+	// lapses CreditLifetimeMonthCount calendar months (12, a year) after the last credit added to it, a purchase, a
+	// compute plan's grant or a pay-as-you-go block, each moving compute_account.credit_expire_time; a promotion, an
+	// adjustment and a reversal move nothing. Calendar months, not a fixed duration, so a year from Dec 16, 2026 is
+	// Dec 16, 2027 whatever leap day lies between. Must be positive.
+	CreditLifetimeMonthCount int
+	// The notices before the date, to the Owners and Billing admins: 30 and 7 days. Each positive; the job owes one
+	// at the smallest offset the time left falls within, so a date it first sees 6 days ahead owes the 7-day notice
+	// alone.
+	CreditExpiryNoticeOffsets []time.Duration
+	// compute_credit_expiry's run: daily, beside compute_promo_lapse. A reading: §48.7 says "at the date" and names no
+	// cadence, and a day is the date's grain.
+	CreditExpiryInterval time.Duration
+	// The networks one page of compute_credit_expiry reads, by its network-id cursor; a run reads pages until one comes
+	// back short: 500. A reading: §48.7 names no figure.
+	CreditExpiryBatchCount int
+	// When the new terms take effect (§48.7's "Credits sold before the rule, if any, start their year on the day the
+	// new terms take effect, with notice"): every network's date is at least a lifetime past it. nil, the default
+	// until the owner publishes the terms, keeps the rule off: compute_credit_expiry lapses nothing and owes no notice,
+	// and the balance route names no date, while credits added still move the stored date.
+	CreditExpiryTermsTime *time.Time
 
 	// D-BAL-11: at most 10 disputes a network a UTC day; disputes from at least 3 networks past 0.5% of a provider's
 	// requests in a day page (DisputePageBasisPoints 50, in hundredths of a percent).
@@ -376,25 +404,52 @@ func (self *ComputeLedgerSettings) SpendMemberAnswerByteLimit() int64 {
 // 720 ÷ 730). Zero for no bytes, no time, or a settings value that is not positive; past an int64, the largest one,
 // which no balance funds.
 func (self *ComputeLedgerSettings) StorageNanoUsd(heldBytes int64, held time.Duration) int64 {
-	if heldBytes <= 0 || held <= 0 || self.StorageGbMonthNanoUsd <= 0 || self.StorageGbByteCount <= 0 || self.StorageMonthTime <= 0 {
-		return 0
-	}
-	numerator := new(big.Int).Mul(big.NewInt(heldBytes), big.NewInt(self.StorageGbMonthNanoUsd))
-	numerator.Mul(numerator, big.NewInt(int64(held)))
-	denominator := new(big.Int).Mul(big.NewInt(self.StorageGbByteCount), big.NewInt(int64(self.StorageMonthTime)))
-	quotient, remainder := new(big.Int).QuoRem(numerator, denominator, new(big.Int))
-	if remainder.Sign() != 0 {
-		quotient.Add(quotient, big.NewInt(1))
-	}
-	if !quotient.IsInt64() {
-		return math.MaxInt64
-	}
-	return quotient.Int64()
+	return (sidecar.ComputeStoragePrice{
+		GbMonthNanoUsd: self.StorageGbMonthNanoUsd,
+		GbByteCount:    self.StorageGbByteCount,
+		MonthTime:      self.StorageMonthTime,
+	}).NanoUsd(heldBytes, held)
 }
 
 // The retention reserve's target for held bytes (§48.11): StorageNanoUsd over StorageRetentionTime.
 func (self *ComputeLedgerSettings) StorageRetentionTargetNanoUsd(heldBytes int64) int64 {
 	return self.StorageNanoUsd(heldBytes, self.StorageRetentionTime)
+}
+
+// The date a credit added at added carries the balance to (§48.7): CreditLifetimeMonthCount calendar months on, in
+// UTC.
+func (self *ComputeLedgerSettings) CreditExpireTimeAfter(added time.Time) time.Time {
+	return added.UTC().AddDate(0, self.CreditLifetimeMonthCount, 0)
+}
+
+// Whether §48.7's expiry is in force: the terms' effective time is set and the lifetime is positive. Off, nothing
+// lapses and no date is shown (CreditExpiryTermsTime).
+func (self *ComputeLedgerSettings) CreditExpiryInForce() bool {
+	return self.CreditExpiryTermsTime != nil && 0 < self.CreditLifetimeMonthCount
+}
+
+// The earliest date any balance can expire on: a lifetime after the terms take effect, which credits added before
+// them start their year at (§48.7). nil while the rule is off.
+func (self *ComputeLedgerSettings) CreditExpiryFloor() *time.Time {
+	if !self.CreditExpiryInForce() {
+		return nil
+	}
+	floor := self.CreditExpireTimeAfter(*self.CreditExpiryTermsTime)
+	return &floor
+}
+
+// The date a balance whose stored compute_account.credit_expire_time is stored expires on: the later of it and the
+// floor, a stored nil (credit added before the column, or none) taking the floor. nil while the rule is off.
+func (self *ComputeLedgerSettings) CreditExpireTimeOf(stored *time.Time) *time.Time {
+	floor := self.CreditExpiryFloor()
+	if floor == nil {
+		return nil
+	}
+	if stored != nil && floor.Before(*stored) {
+		expire := stored.UTC()
+		return &expire
+	}
+	return floor
 }
 
 // The tier's price and grant, nil for a tier TierPlans does not hold.
@@ -427,10 +482,7 @@ func DefaultComputeLedgerSettings() *ComputeLedgerSettings {
 		GibPriceStepNanoUsd:    1_000_000,
 		SearchPriceStepNanoUsd: 100_000,
 
-		StripePackCredits:        []int64{10, 25, 50, 100, 250, 500},
-		StoreConsumableCredits:   []int64{10, 25, 50, 100},
-		StoreSubscriptionCredits: []int64{10, 25, 50, 100},
-		MonthlyPlanCredits:       []int64{10, 25, 50, 100, 250},
+		StripePackCredits: []int64{10, 25, 50, 100, 250, 500},
 
 		StoreSubscriptionRefMaxByteCount: 1024,
 
@@ -524,7 +576,6 @@ func DefaultComputeLedgerSettings() *ComputeLedgerSettings {
 		EnclaveNewAccountWait:      24 * time.Hour,
 		EnclaveGpuPurchasesNanoUsd: usd(50),
 		EnclaveInterval:            10 * time.Minute,
-		IndexerReserveTime:         7 * day,
 		IndexerGraceTime:           72 * time.Hour,
 
 		TierPlans: []ComputeTierPlanSettings{
@@ -543,15 +594,25 @@ func DefaultComputeLedgerSettings() *ComputeLedgerSettings {
 		PaygoBillAtNanoUsd:          usd(50),
 		PaygoFirstBillAtMaxNanoUsd:  usd(50),
 		PaygoCapNanoUsd:             usd(200),
+		PaygoMeterRetryWindow:       23 * time.Hour,
 		StorageGbMonthNanoUsd:       cents(5),
 		StorageGbByteCount:          1_000_000_000,
 		StorageMonthTime:            730 * time.Hour,
 		StorageChargeInterval:       time.Hour,
+		StorageSamplePageSize:       500,
 		StorageRetentionTime:        30 * day,
 		ReserveEstimateAboveNanoUsd: usd(1),
 		MonthReserveTime:            30 * day,
 		MonthReserveWarning:         3 * day,
 		ReserveRetention:            400 * day,
+		CreditLifetimeMonthCount:    12,
+		CreditExpiryNoticeOffsets:   []time.Duration{30 * day, 7 * day},
+		CreditExpiryInterval:        day,
+		CreditExpiryBatchCount:      500,
+		CreditExpiryTermsTime:       nil,
+
+		StorageSuspendDeleteAfter:     30 * day,
+		StorageSuspendWarningLeadDays: []int{14, 7, 1},
 
 		DisputeNetworkDayMaxCount: 10,
 		DisputePageNetworkCount:   3,

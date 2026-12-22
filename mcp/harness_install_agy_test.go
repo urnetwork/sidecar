@@ -235,7 +235,7 @@ func TestAgyInstallWritesExactlyItsFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := map[string]any{"command": testHarnessUrPath, "args": []any{"mcp"}}; !reflect.DeepEqual(entry, want) {
+	if want := map[string]any{"command": testHarnessUrPath, "args": []any{"mcp", "--harness", "agy", "--agent", "agy"}}; !reflect.DeepEqual(entry, want) {
 		t.Errorf("mcpServers.ur is %v, want %v", entry, want)
 	}
 	if root.get("mcpServers").get("user-server") == nil || root.get("fixturePersonalSettings") == nil {

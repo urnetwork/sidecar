@@ -101,6 +101,9 @@ type CloudStackRecord struct {
 	EnclaveId *Id    `json:"enclave_id,omitempty"`
 	Bootstrap []byte `json:"bootstrap,omitempty"`
 	Nonce     []byte `json:"nonce,omitempty"`
+	// The exact kind 19 request, kept through approval and resumption.
+	// The action alone is no proof that its spend succeeded.
+	EnclaveAction []byte `json:"enclave_action,omitempty"`
 }
 
 // Whether kind is one of the enclave kinds, whose VM the device admits only once its evidence verified.
@@ -128,6 +131,8 @@ func (self *CloudStackRecord) check(stackId Id, settings *CloudSettings) error {
 		return fmt.Errorf("%w: past %d devices", ErrCloudStackUnreadable, settings.StackDeviceMaxCount)
 	case self.InviteCount < 0 || self.DataDiskGiB < 0:
 		return fmt.Errorf("%w: a negative count", ErrCloudStackUnreadable)
+	case len(self.EnclaveAction) > 0 && self.EnclaveId == nil:
+		return fmt.Errorf("%w: an enclave action without an enclave", ErrCloudStackUnreadable)
 	case !cloudEnclaveKind(self.Kind) && (self.EnclaveId != nil || 0 < len(self.Bootstrap) || 0 < len(self.Nonce)):
 		return fmt.Errorf("%w: an enclave's B on another kind", ErrCloudStackUnreadable)
 	case (self.EnclaveId == nil) != (len(self.Bootstrap) == 0) || (len(self.Bootstrap) == 0) != (len(self.Nonce) == 0):
@@ -177,8 +182,10 @@ type CloudStackRead struct {
 	// The record, nil where none was written or the newest one taken is a removal.
 	Record *CloudStackRecord
 	// the path's newest version, which a write is made on, and the vault read
-	base    uint64
-	vaultId Id
+	base      uint64
+	vaultId   Id
+	memberId  Id
+	sidecarId Id
 }
 
 // Where the wizard keeps its stack records.
@@ -254,29 +261,46 @@ func (self *cloudVaultStackStore) place() (*enclaveSettingsPlace, error) {
 
 // The stack's record as this sidecar reads it now: the newest version a member's device wrote.
 func (self *cloudVaultStackStore) Read(ctx context.Context, stackId Id) (*CloudStackRead, error) {
+	return self.read(ctx, stackId, false)
+}
+
+// For inventory confirmation only a fresh authenticated history and the selected fresh version count.
+func (self *cloudVaultStackStore) read(ctx context.Context, stackId Id, fresh bool) (*CloudStackRead, error) {
 	place, err := self.place()
 	if err != nil {
 		return nil, err
 	}
 	path := CloudStackPath(stackId)
-	read := &CloudStackRead{StackId: stackId, vaultId: place.vaultId}
-	history, err := place.vault.History(ctx, &EvsReadArgs{Path: path})
+	read := &CloudStackRead{StackId: stackId, vaultId: place.vaultId, memberId: place.memberId, sidecarId: place.sidecarId}
+	history, err := place.vault.History(ctx, &EvsReadArgs{Path: path, Fresh: fresh, NoWait: fresh})
 	if errors.Is(err, ErrEvsPathAbsent) {
 		return read, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	if history == nil || fresh && (history.Path != path || history.BelowUnknown) {
+		return nil, ErrCloudStackUnreadable
+	}
 	if 0 < len(history.Versions) {
+		if history.Versions[0] == nil {
+			return nil, ErrCloudStackUnreadable
+		}
 		read.base = history.Versions[0].Version
 	}
 	for i, version := range history.Versions {
 		if self.settings.StackReadVersionMaxCount <= i {
 			return nil, fmt.Errorf("%w: no version among the newest %d is one a member's device wrote", ErrCloudStackUnreadable, self.settings.StackReadVersionMaxCount)
 		}
+		if version == nil {
+			return nil, ErrCloudStackUnreadable
+		}
 		if version.Ignored || !place.authority.ConfigWriter(version.SignerSidecarId, place.memberId) {
 			if !version.Ignored {
 				self.alarm(place.vaultId, version)
+			}
+			if fresh {
+				return nil, ErrCloudStackUnreadable
 			}
 			continue
 		}
@@ -284,11 +308,15 @@ func (self *cloudVaultStackStore) Read(ctx context.Context, stackId Id) (*CloudS
 			return read, nil
 		}
 		buffer := &harnessConfigBuffer{maxByteCount: self.settings.StackRecordMaxByteCount}
-		if _, err := place.vault.ReadHead(ctx, &EvsReadArgs{Path: path, Version: version.Version}, buffer); err != nil {
+		info, err := place.vault.ReadHead(ctx, &EvsReadArgs{Path: path, Version: version.Version, Fresh: fresh, NoWait: fresh}, buffer)
+		if err != nil {
 			if errors.Is(err, errHarnessConfigOversize) {
 				return nil, fmt.Errorf("%w: version %d is past %d bytes", ErrCloudStackUnreadable, version.Version, self.settings.StackRecordMaxByteCount)
 			}
 			return nil, err
+		}
+		if fresh && (info == nil || info.Path != path || info.Version != version.Version || info.Offline != nil || info.IgnoredAbove != 0 || info.RuleState != "" || info.SignerSidecarId != version.SignerSidecarId) {
+			return nil, ErrCloudStackUnreadable
 		}
 		record, err := parseCloudStackRecord(buffer.data, stackId, self.settings)
 		if err != nil {
@@ -360,7 +388,7 @@ func (self *cloudVaultStackStore) Write(ctx context.Context, read *CloudStackRea
 	if err != nil {
 		return nil, err
 	}
-	written := &CloudStackRead{StackId: read.StackId, vaultId: place.vaultId}
+	written := &CloudStackRead{StackId: read.StackId, vaultId: place.vaultId, memberId: place.memberId, sidecarId: place.sidecarId}
 	if record != nil {
 		// the caller's record is copied, so a later change of it changes nothing written
 		if written.Record, err = parseCloudStackRecord(data, read.StackId, self.settings); err != nil {

@@ -12,10 +12,15 @@ package sidecar
 import (
 	"context"
 	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // What a CF-17 world is built on.
 type CalendarFlowWorldArgsForTest struct {
+	// Inline exercises the original blocking path. Otherwise the Harness takes all its defaults.
+	Inline bool
 	// The model's router: computetest.ScriptedModel's.
 	Router InferRouter
 	// Messages deposited in the member's mailbox before the run, each a whole RFC 5322 message.
@@ -72,12 +77,18 @@ func NewCalendarFlowWorldForTest(t *testing.T, args *CalendarFlowWorldArgsForTes
 	}))
 	t.Cleanup(host.closeComputeComponents)
 	t.Cleanup(host.InstallGate(approval.gate))
+	var settings *HarnessSettings
+	if args.Inline {
+		settings = DefaultHarnessSettings()
+		settings.ParkCalls = false
+	}
 	harness, err := NewHarness(&HarnessArgs{
-		Router:  args.Router,
-		Journal: newHarnessTestJournal(t),
-		Skill:   &harnessTestSkill{text: "You are an agent of the person's network. Summarize their mail and add events they ask for."},
-		Runs:    approval.runs,
-		Clock:   newHarnessTestClock(),
+		Settings: settings,
+		Router:   args.Router,
+		Journal:  newHarnessTestJournal(t),
+		Skill:    &harnessTestSkill{text: "You are an agent of the person's network. Summarize their mail and add events they ask for."},
+		Runs:     approval.runs,
+		Clock:    newHarnessTestClock(),
 		Tools: map[string]*HarnessToolSpec{
 			HarnessToolMailList: harnessToolSpecs[HarnessToolMailList],
 			HarnessToolMailRead: harnessToolSpecs[HarnessToolMailRead],
@@ -133,6 +144,16 @@ func (self *CalendarFlowWorldForTest) Events() []*HarnessEvent {
 	return self.events
 }
 
+// Wait for the preceding prompt to leave. The later result must then wake the idle agent.
+func (self *CalendarFlowWorldForTest) Idle() {
+	self.t.Helper()
+	ctx, cancel := context.WithTimeout(self.t.Context(), testScaled(30*time.Second))
+	defer cancel()
+	if err := self.agent.WaitForIdle(ctx); err != nil {
+		self.t.Fatal(err)
+	}
+}
+
 // The person's decision on approvalId, signed on their phone, selecting the action's events at selected, kept in the
 // approval log and taken up by the gate's inbox, as an approval-capable device's decision arrives.
 func (self *CalendarFlowWorldForTest) Decide(approvalId Id, selected []uint32) {
@@ -145,7 +166,12 @@ func (self *CalendarFlowWorldForTest) Decide(approvalId Id, selected []uint32) {
 	if err != nil {
 		self.t.Fatal(err)
 	}
-	decision := testComputeSelectingDecision(self.t, self.approval, request, selected)
+	var decision []byte
+	if selected == nil {
+		decision = self.approval.decision(request, self.approval.spend.phone, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY, 0)
+	} else {
+		decision = testComputeSelectingDecision(self.t, self.approval, request, selected)
+	}
 	self.approval.log.putDecision(approvalId, decision)
 	if err := self.approval.inbox.Poll(context.Background()); err != nil {
 		self.t.Fatal(err)

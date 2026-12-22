@@ -147,6 +147,8 @@ type GatewayServerStatus struct {
 
 // The daemon's gateway: see the file header.
 type GatewayServer struct {
+	// Fixed before Start on the daemon's agents listener only.
+	container      *GatewayContainerListener
 	stateDirectory string
 	settings       *GatewaySettings
 	listen         func(network string, address string) (net.Listener, error)
@@ -248,6 +250,7 @@ func NewGatewayServer(args *GatewayServerArgs) *GatewayServer {
 		self.inheritedFiles = append(self.inheritedFiles, file)
 	}
 	self.mux.Handle(GatewayListenerPath, self.proof)
+	self.Handle("POST /v1/ur/compute/credits", self.credits)
 	return self
 }
 
@@ -280,7 +283,13 @@ func (self *GatewayServer) Start() GatewayServerStatus {
 func (self *GatewayServer) Reload() GatewayServerStatus {
 	self.reloadLock.Lock()
 	defer self.reloadLock.Unlock()
-	state, err := ReadGatewayState(self.stateDirectory, self.settings.StateFileByteCount)
+	var state *GatewayState
+	var err error
+	if self.container == nil {
+		state, err = ReadGatewayState(self.stateDirectory, self.settings.StateFileByteCount)
+	} else {
+		state = &GatewayState{Version: gatewayStateVersion, Port: self.container.port, Hold: true}
+	}
 	stateReason := ""
 	if err != nil {
 		// the error names the file's form alone, never a path's contents

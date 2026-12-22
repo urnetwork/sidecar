@@ -1,0 +1,292 @@
+// The person's controlling terminal selects an existing verified agent.
+// One live daemon connection owns that view for the entire session.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/docopt/docopt-go"
+	"github.com/urnetwork/sidecar"
+	"strings"
+	"time"
+)
+
+// Both command forms use the same authenticated view and dispatch.
+func init() {
+	registerUrEnclaveSubcommand(&urEnclaveSubcommand{words: []string{"attach"}, usage: "  ur enclave attach <name> [--plain | --json] [--network=<net>]", run: runUrHarnessAttach})
+}
+
+// The daemon assigns the view. A peer cannot redirect later commands
+// to a different enclave or change the selected agent.
+type urHarnessAttach struct {
+	view   *urHarnessView
+	name   string
+	handle string
+	client interface {
+		Call(context.Context, string, any, bool, any) error
+	}
+	last         uint64
+	reconnecting bool
+}
+
+// One bounded request on the original connection. A failed mutation
+// never reopens a session, changes mode or resubmits the instruction.
+func (self *urHarnessAttach) request(ctx context.Context, operation string, body any) (*sidecar.HarnessRemoteReply, error) {
+	p := &sidecar.HarnessRemoteParams{Network: self.view.network, Harness: self.name, View: self.handle, Operation: operation}
+	if body != nil {
+		data, err := json.Marshal(body)
+		if err != nil {
+			return nil, err
+		}
+		p.Body = data
+	}
+	reply := &sidecar.HarnessRemoteReply{}
+	call, cancel := context.WithTimeout(ctx, self.view.cli.settings.CallTimeout)
+	defer cancel()
+	err := self.client.Call(call, sidecar.HarnessDaemonMethodRemote, p, true, reply)
+	if err != nil {
+		return nil, err
+	}
+	return reply, nil
+}
+
+// Present only verified opaque ids and locally escaped labels. An empty
+// or stale list cannot become an implicit create or a local selection.
+func urHarnessChooseRemote(tty urTty, agents []sidecar.HarnessManageAgent) (sidecar.HarnessManageAgent, error) {
+	var none sidecar.HarnessManageAgent
+	seen := map[sidecar.Id]bool{}
+	if len(agents) == 0 {
+		return none, errors.New("this remote Harness has no available agents")
+	}
+	for _, row := range agents {
+		if row.Id == (sidecar.Id{}) || row.Run == (sidecar.Id{}) || seen[row.Id] {
+			return none, sidecar.ErrHarnessRpcRefused
+		}
+		seen[row.Id] = true
+		fmt.Fprintf(tty, "Agent %s  %s  model %s  run %s\n", row.Id.String(), fmt.Sprintf("%+q", row.Name), fmt.Sprintf("%+q", row.Model), row.Run.String())
+	}
+	if len(agents) == 1 {
+		return agents[0], nil
+	}
+	fmt.Fprint(tty, "Enter the agent id to attach to: ")
+	id, err := tty.readLine()
+	if err != nil {
+		return none, err
+	}
+	for _, row := range agents {
+		if id == row.Id.String() {
+			return row, nil
+		}
+	}
+	return none, errors.New("choose an agent id from this remote Harness")
+}
+
+// Verify the person's terminal before asking the daemon for any data.
+// A detached terminal leaves the remote run open.
+func runUrHarnessAttach(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	device, err := urHarnessDeviceSelector(options)
+	if err != nil {
+		return err
+	}
+	name, _ := options.String("--enclave")
+	if name == "" {
+		name, _ = options.String("<name>")
+	}
+	if device == "" && name == "" || strings.TrimSpace(name) != name || strings.ContainsAny(name, "/:\x00\n\r") {
+		return sidecar.ErrHarnessRpcRefused
+	}
+	network, _ := options.String("--network")
+	raw, _ := options.Bool("--json")
+	tty, err := cli.openTty()
+	if err != nil {
+		return fmt.Errorf("%w: %w", errUrNoTty, err)
+	}
+	defer tty.Close()
+	if device == "" {
+		fmt.Fprintf(tty, "Attach to an existing agent on enclave %+q, network %+q? [y/N] ", name, network)
+		yes, err := tty.readLine()
+		if err != nil {
+			return err
+		}
+		if !strings.EqualFold(yes, "y") && !strings.EqualFold(yes, "yes") {
+			return sidecar.ErrHarnessRpcRefused
+		}
+	}
+	dial, cancel := context.WithTimeout(ctx, cli.settings.CallTimeout)
+	client, err := cli.connectDaemon(dial, cli.hello(sidecar.DaemonModeControl), nil)
+	cancel()
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	view := &urHarnessView{cli: cli, person: true, json: raw, network: network, settled: make(chan struct{}, 1)}
+	if !raw {
+		view.renderer = sidecar.NewHarnessTerminalRenderer(&sidecar.HarnessTerminalRendererArgs{Out: cli.stdout, Styled: cli.stdoutIsTerminal()})
+	}
+	remote := &urHarnessAttach{view: view, name: "enclave:" + name, client: client}
+	var result *sidecar.HarnessRemoteReply
+	if device != "" {
+		remote.name, result, err = cli.manageHarnessDevice(ctx, client, tty, network, device)
+	} else {
+		result, err = remote.request(ctx, "manage", nil)
+	}
+	if err != nil {
+		return err
+	}
+	id, err := sidecar.ParseId(result.View)
+	if err != nil || id == (sidecar.Id{}) || id.String() != result.View {
+		return sidecar.ErrHarnessRpcRefused
+	}
+	remote.handle = result.View
+	defer remote.request(ctx, "unmanage", nil)
+	agent, err := urHarnessChooseRemote(tty, result.Agents)
+	if err != nil {
+		return err
+	}
+	view.agent = &sidecar.HarnessAgentReply{Agent: agent.Id.String(), Run: agent.Run.String(), Name: agent.Name, Model: agent.Model}
+	view.running = agent.Status == sidecar.AgentStateWorking
+	if _, err := remote.request(ctx, "watch", &sidecar.HarnessWatchOptions{Agents: []string{view.agent.Agent}}); err != nil {
+		return err
+	}
+	view.notice("Attached to remote agent " + view.agent.Agent + ". Its output is untrusted. Type /help for commands.")
+	err = remote.run(ctx, tty)
+	if errors.Is(err, errUrHarnessRunClosed) {
+		return nil
+	}
+	return err
+}
+
+// The connection has one reader. Terminal lines never race an event
+// request or trigger the local daemon's unrelated agent operations.
+func (self *urHarnessAttach) run(ctx context.Context, tty urTty) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if err := self.events(ctx); err != nil {
+		return err
+	}
+	lines := make(chan string)
+	go func() {
+		defer close(lines)
+		for {
+			line, err := tty.readLine()
+			if err != nil {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case lines <- line:
+			}
+		}
+	}()
+	ticker := time.NewTicker(sidecar.DefaultHarnessSettings().WorkEventInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+			if err := self.events(ctx); err != nil {
+				return err
+			}
+		case text, ok := <-lines:
+			if !ok || strings.TrimSpace(text) == "/quit" {
+				return nil
+			}
+			if self.reconnecting {
+				self.view.notice("Reconnecting. The line was not sent.")
+				continue
+			}
+			if err := self.line(ctx, text); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// Only these terminal commands address the selected agent. Model changes,
+// disclosure acknowledgments and approvals are separate person actions.
+func (self *urHarnessAttach) line(ctx context.Context, text string) error {
+	view := self.view
+	trimmed := strings.TrimSpace(text)
+	mode := sidecar.HarnessPromptModePrompt
+	switch {
+	case trimmed == "":
+		return nil
+	case trimmed == "/help":
+		view.notice("A line prompts the agent, or steers it while it works. /follow <text> queues a follow-up. /abort ends the turn. /answer <choice> answers a retry dialog. /quit leaves the run open.")
+		return nil
+	case strings.HasPrefix(trimmed, "/answer "):
+		if view.renderer == nil || view.renderer.Dialog() == nil {
+			view.notice("No local retry dialog is open.")
+			return nil
+		}
+		answer := view.renderer.Answer(ctx, strings.TrimSpace(strings.TrimPrefix(trimmed, "/answer ")), nil)
+		if answer == nil || answer.Response == nil || answer.Response.Acknowledged {
+			return nil
+		}
+		_, err := self.request(ctx, "respond_ui", answer.Response)
+		return err
+	case trimmed == "/abort":
+		mode = sidecar.HarnessPromptModeAbort
+		text = ""
+	case strings.HasPrefix(trimmed, "/follow "):
+		mode = sidecar.HarnessPromptModeFollowUp
+		text = strings.TrimSpace(strings.TrimPrefix(trimmed, "/follow "))
+	case strings.HasPrefix(trimmed, "/"):
+		view.notice("Use /help for the available remote commands.")
+		return nil
+	case view.renderer != nil && view.renderer.Dialog() != nil:
+		view.notice("Use /answer <choice> for this dialog. The line was not sent.")
+		return nil
+	case view.running:
+		mode = sidecar.HarnessPromptModeSteer
+	}
+	_, err := self.request(ctx, "command", &sidecar.HarnessRemoteCommand{Agent: view.agent.Agent, Mode: mode, Text: text})
+	if err == nil && mode == sidecar.HarnessPromptModePrompt {
+		view.running = true
+	}
+	return err
+}
+
+// Accept events only for this verified host and selected agent. The
+// renderer handles terminal escaping. No event can invoke local tools.
+func (self *urHarnessAttach) events(ctx context.Context) error {
+	reply, err := self.request(ctx, "events", nil)
+	if err != nil {
+		return err
+	}
+	if reply.Reconnecting != self.reconnecting {
+		self.reconnecting = reply.Reconnecting
+		if self.reconnecting {
+			self.view.notice("Reconnecting to the enclave.")
+		} else {
+			self.view.notice("Reattached to the enclave.")
+		}
+	}
+	for _, raw := range reply.Events {
+		var event sidecar.HarnessEvent
+		if reply.Reconnecting || json.Unmarshal(raw, &event) != nil || event.Enclave != self.name || event.Agent != self.view.agent.Agent || event.Seq <= self.last {
+			return sidecar.ErrHarnessRpcRefused
+		}
+		self.last = event.Seq
+		if self.view.json {
+			if _, err := self.view.cli.stdout.Write(append(sidecar.HarnessJsonTerminalSafe(raw), '\n')); err != nil {
+				return err
+			}
+		} else {
+			self.view.renderer.Render(ctx, &event)
+		}
+		switch event.Type {
+		case sidecar.HarnessEventAgentStart:
+			self.view.running = true
+		case sidecar.HarnessEventAgentSettled:
+			self.view.running = false
+		case sidecar.HarnessEventAgentExited:
+			return errUrHarnessRunClosed
+		}
+	}
+	return nil
+}

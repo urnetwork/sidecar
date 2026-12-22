@@ -26,7 +26,9 @@
 //	          the member's or/ (mail_send_result.go)
 //	remote    on a Community device whose store holds no mail repos, the reads, aliases, status and same-network sends
 //	          are the receiver's through remote mail where this device is paired with it, and MAIL_ON_RECEIVER where
-//	          it is not (mail_remote.go)
+//	          it is not (mail_remote.go); so are a group's members' adds and its address's removal (STORAGE-814.md
+//	          T63), while a group's creation is not offered through the receiver and refuses on a paired device,
+//	          nothing changed (ErrMailRemoteGroupAddress; QD-1891)
 //
 // Nothing here logs an address, an alias or a label (I-13), and no credential leaves through Read or Status (I-7).
 // Safe for concurrent use.
@@ -81,6 +83,8 @@ type MailApi interface {
 
 // What a MailClient works on. A nil field leaves what it serves refused.
 type MailBinding struct {
+	// Present only when the device may read the owner's contacts. Addresses never leave this device.
+	ContactAddresses func(context.Context) ([]string, error)
 	// The network's EvsClient.
 	Evs *EvsClient
 	// §8's verified state, through the device's own engine.
@@ -138,6 +142,10 @@ type MailBinding struct {
 	// how a call reaches the receiver. Nil takes the Sidecar's on the legs that dial evs/store, and elsewhere every
 	// place is local.
 	Remote MailRemoteBinding
+	// What a paired desktop proves its own internet sends with where the receiver is a phone (paired_proves;
+	// mail_remote_prover.go), made once over the receiver's filing. Nil takes the Sidecar's composition on a host with
+	// a prover, and elsewhere this device proves nothing.
+	RemoteSender func(filing MailRemoteFiling) (MailRemoteSender, error)
 	// A downgrade's grace as it holds the mail repos this device reaches (mail_grace.go), read at each use: nil, or an
 	// answer of nil, is no grace, so nothing waits.
 	Grace func() *MailGrace
@@ -268,6 +276,7 @@ type MailClientArgs struct {
 
 // The mail on one device for one network. See the file header.
 type MailClient struct {
+	blocks    mailBlockCache
 	networkId Id
 	sidecarId Id
 	store     SidecarStore
@@ -289,6 +298,15 @@ type MailClient struct {
 
 	stateLock sync.Mutex
 	binding   *MailBinding
+	// A review belongs to one device and binding. A new request consumes
+	// the previous offer before any report is read.
+	guidedSequence uint64
+	guidedReview   *mailGuidedReview
+	// One-use mail actions still able to be withdrawn on this device, under stateLock.
+	completions map[*mailCompletion]struct{}
+	// The embedded requester reuses one inbox per verified local binding. Never taken with stateLock held.
+	completionGateLock sync.Mutex
+	completionGate     *mailNativeGate
 	// a test's stand-ins, else the bound EvsClient's
 	partsOverride mailClientParts
 	// built over the binding, dropped when it changes
@@ -337,6 +355,9 @@ type MailClient struct {
 	remoteLookupRemoves []func()
 	// one-click unsubscribe's effect keys and Lookup registration, on the legs that send one (mail_unsubscribe.go)
 	unsubscribe any
+	// the receiver's wake for its paired devices' closed apps, on the legs that run a component, made at first use and
+	// closed with the client (mail_remote_wake.go)
+	pairedWake any
 }
 
 // A client over args, bound to nothing yet.
@@ -437,6 +458,7 @@ func (self *MailClient) bindWhen(binding *MailBinding, accept func(*MailBinding)
 		if accept != nil && !accept(&copied) {
 			return false
 		}
+		self.guidedReview = nil
 		if self.binding != nil && self.binding.Evs == copied.Evs && self.binding.Engine == copied.Engine {
 			// the same repos and state: keep what is built, take the rest
 			self.binding = &copied
@@ -962,6 +984,12 @@ func (self *MailClient) DeleteAlias(ctx context.Context, localPart string, actio
 
 // Deletes the address of the selected group through the alias approval gate.
 func (self *MailClient) DeleteGroupAddress(ctx context.Context, localPart string, expectedGroupRepoId Id, action MailConfigActionArgs) error {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return err
+		}
+		return remote.deleteGroupAddress(ctx, localPart, expectedGroupRepoId, action)
+	}
 	return self.deleteAlias(ctx, localPart, &expectedGroupRepoId, action)
 }
 
@@ -1009,8 +1037,22 @@ func (self *MailClient) CreateAgentAddress(ctx context.Context, args *MailAgentA
 	})
 }
 
+// A group's creation on a device paired with the Community receiver (the file header's remote row), which a paired
+// device does not offer (QD-1891), so nothing changed (fails closed): D-MAIL-22's remote calls make aliases and
+// burners, not groups, whose signed inbox repo, deposit grant, statement and creation journal would be the receiver's
+// to make, making the receiver, not the person's device, the group repo's creating device and admin
+// (mail_repos_group.go). A group is made on the receiver itself, or on any device once a store indexer holds the mail
+// repos; a group address's removal goes through the receiver as an alias's does.
+var ErrMailRemoteGroupAddress = errors.New("mail: a paired device does not create a group through the receiver")
+
 // Creates the signed group inbox and its address on a confirmed command.
 func (self *MailClient) CreateGroup(ctx context.Context, args *MailCreateGroupArgs) (*EvsRepo, error) {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return nil, err
+		}
+		return nil, ErrMailRemoteGroupAddress
+	}
 	repos, _, err := self.mailRepos()
 	if err != nil {
 		return nil, err
@@ -1034,6 +1076,12 @@ func (self *MailClient) AddGroupMemberForRepo(ctx context.Context, group string,
 
 // Runs add with the member's mail configuration and optional selected repo.
 func (self *MailClient) addGroupMember(ctx context.Context, group string, expectedGroupRepoId *Id, memberId Id) error {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return err
+		}
+		return remote.groupMemberAct(ctx, MailRemoteCallGroupMemberAdd, group, expectedGroupRepoId, memberId)
+	}
 	repos, _, err := self.mailRepos()
 	if err != nil {
 		return err
@@ -1137,6 +1185,13 @@ func (self *MailClient) Status(ctx context.Context) (*MailClientStatus, error) {
 // answers no domain, since none of it goes through §14. ErrMailSendUnavailable on the page Worker's leg, which sends
 // no mail.
 func (self *MailClient) CheckSend(ctx context.Context, args *MailSendArgs) (*SmtpSendCheck, error) {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return nil, err
+		}
+		// the receiver's check, as its send will go (STORAGE-814.md T77)
+		return remote.checkSend(ctx, args)
+	}
 	return self.checkSend(ctx, args)
 }
 
@@ -1146,6 +1201,13 @@ func (self *MailClient) CheckSend(ctx context.Context, args *MailSendArgs) (*Smt
 // each of its domains (mail_send_result.go). ErrMailSendUnknown where the member's mailbox holds neither, as for mail
 // to the network's own addresses alone, which queues nothing; ErrMailSendUnavailable on the page Worker's leg.
 func (self *MailClient) SendResult(ctx context.Context, sendId Id) (*SmtpSendResult, error) {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return nil, err
+		}
+		// the receiver's or/, where a paired device's sends file their outcomes (STORAGE-814.md T77)
+		return remote.sendResult(ctx, sendId)
+	}
 	return self.sendResult(ctx, sendId)
 }
 
@@ -1156,6 +1218,10 @@ func (self *MailClient) closeParts() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.closed = true
+		for completion := range self.completions {
+			close(completion.withdrawn)
+			delete(self.completions, completion)
+		}
 		config := self.config
 		self.config = nil
 		self.repos = nil
@@ -1169,6 +1235,8 @@ func (self *MailClient) closeParts() {
 	if config != nil {
 		config.Close()
 	}
+	// a paired desktop's proved sends end with the client (mail_remote_prover.go)
+	self.closeRemoteProver()
 	remove := func() func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()

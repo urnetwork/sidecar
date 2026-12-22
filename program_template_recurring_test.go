@@ -1,0 +1,130 @@
+//go:build !ios_extension && !sidecar_http
+
+// The ordinary program launcher must never bypass the scoped template
+// checks or expose a finding from a paused rule.
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"testing"
+)
+
+// A confirmed button and a trusted manifest still leave the private
+// runner unavailable without an authenticated personal control.
+func TestProgramTemplateVaultNoGenericLaunch(t *testing.T) {
+	version, _ := testTemplateHealthVersion(t)
+	read := false
+	run, err := NewProgramRun(&ProgramRunSources{
+		Program: func(_ context.Context, id Id) (*ProgramVersion, error) {
+			if id != version.Program.Id {
+				return nil, ErrProgramNotFound
+			}
+			read = true
+			return version, nil
+		},
+		Harness: func() (*Harness, error) {
+			t.Error("the ordinary launcher reached the Harness")
+			return nil, ErrProgramRunNotBuilt
+		},
+		Ceilings: func(context.Context) (*ProgramRunCeilings, error) {
+			t.Error("the ordinary launcher requested a budget")
+			return nil, ErrProgramRunNotBuilt
+		},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := run.Start(t.Context(), &ProgramRunArgs{Program: version.Program.Id, Confirmed: true})
+	if !read || result != nil || !errors.Is(err, ErrProgramTemplateUnavailable) {
+		t.Fatalf("template read %t, launch result %v, error %v", read, result, err)
+	}
+	start := &ProgramScheduledStart{Version: version, Approval: &ProgramStandingApproval{Template: version.Program.templateApproval()}}
+	if (&ProgramScheduler{}).runTemplateChecks(t.Context(), start) == nil {
+		t.Fatal("copied template approval launched")
+	}
+}
+
+// Match duplicate diagnostics as a multiset per rule. Keep the window
+// distinct from the full text, including in the presence of paused rules.
+func TestProgramTemplateVaultReportedFindings(t *testing.T) {
+	checks := []ProgramTemplateCheck{{Language: "Go", Tool: "lint"}, {Language: "Go", Tool: "other"}}
+	base := []*templateMachineReport{{findings: []string{"same", "same", "other"}}, {findings: []string{"private"}}}
+	after := []*templateMachineReport{{findings: []string{"same"}}, {}}
+	paused := map[string]bool{"Go/other": true}
+	result := &templateRunResult{}
+	for range 3 {
+		result.observations = append(result.observations, templateObservation{Rule: "Go/lint", FindingId: NewId()})
+	}
+	if err := result.markFixed(checks, base, after, paused); err != nil {
+		t.Fatal(err)
+	}
+	if result.observations[0].Fixed || !result.observations[1].Fixed || !result.observations[2].Fixed {
+		t.Fatal("wrong finding identity")
+	}
+	after[0].findings = []string{"unseen"}
+	if result.markFixed(checks, base, after, paused) == nil {
+		t.Fatal("unexpected finding marked fixed")
+	}
+}
+
+// A second run verifies the first delivery but cannot recreate its files.
+func TestProgramTemplateRecurringChecks(t *testing.T) {
+	version, _ := testTemplateHealthVersion(t)
+	program := version.Program
+	template := program.Template
+	selected := template.Selection
+	card := program.templateApproval()
+	service := &ProgramStanding{program: *DefaultProgramSettings()}
+	ctx := t.Context()
+	receipt := &ProgramTemplateResult{Program: program.Id, Schedule: selected.ScheduleId, Branch: template.Prefix + "install"}
+	repo := &ProgramTemplateRepository{
+		Base: "current", RunnerId: NewId(), Runner: "runner", Model: selected.Model, Zone: "UTC",
+		Files: map[string]string{"go.mod": "module example", ".ur/guardrails/baseline.json": "{}"},
+		Installed: func(ctx context.Context, id, schedule Id, release string) (*ProgramTemplateResult, error) {
+			if id != program.Id || schedule != selected.ScheduleId || release != template.Sha256 {
+				t.Fatal("receipt for different release")
+			}
+			return receipt, ctx.Err()
+		},
+		ReleaseTool: func(tool, version string) (ProgramSha256, bool) {
+			return ProgramSha256{1}, true
+		},
+	}
+	request := &ProgramTemplateRequest{Template: template.Id, Repository: selected.Repository}
+	if _, err := service.detectTemplate(request, program, repo, selected.Repository, nil); !errors.Is(err, ErrProgramInvalid) {
+		t.Fatalf("new install over old baseline: %v", err)
+	}
+	repo.Files[".ur/guardrails/proposals/.golangci.yml"] = "proposal"
+	preview, err := service.recurringChecks(ctx, program, repo, card)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(preview.Checks) == 0 || len(preview.ToolPins) == 0 || len(preview.Files) != 0 || preview.CanInstall || preview.Baseline != "" {
+		t.Fatalf("checks or paths: %+v", preview)
+	}
+	for name, change := range map[string]func(*ProgramTemplateRepository){
+		"receipt": func(r *ProgramTemplateRepository) { r.Installed = nil },
+		"branch": func(r *ProgramTemplateRepository) {
+			r.Installed = func(context.Context, Id, Id, string) (*ProgramTemplateResult, error) {
+				wrong := *receipt
+				wrong.Branch = template.Prefix + "update"
+				return &wrong, nil
+			}
+		},
+		"alias":     func(r *ProgramTemplateRepository) { r.Files = map[string]string{"go.mod": "", "GO.MOD": ""} },
+		"traversal": func(r *ProgramTemplateRepository) { r.Files = map[string]string{"go.mod": "", "../key": ""} },
+		"pins":      func(r *ProgramTemplateRepository) { r.ReleaseTool = nil },
+		"empty":     func(r *ProgramTemplateRepository) { r.Files = nil },
+	} {
+		r := *repo
+		change(&r)
+		if _, err := service.recurringChecks(ctx, program, &r, card); err == nil {
+			t.Errorf("accepted %s", name)
+		}
+	}
+	card.Drafts = &ProgramTemplateDraftQuote{}
+	if _, err := service.recurringChecks(ctx, program, repo, card); !errors.Is(err, ErrProgramStandingNotCovered) {
+		t.Fatal("draft scope changed", err)
+	}
+}

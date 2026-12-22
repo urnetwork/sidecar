@@ -127,7 +127,11 @@ func (self *AclState) grantApprover(rule *aclRule, signer *aclSidecarState, time
 		if !bytes.Equal(request.GetRuleId(), rule.row.GetSourceRuleId()) {
 			continue
 		}
-		approvers := self.ResolveApprovers(request.GetApproverAtoms(), AclSidecarSubject(subjectId), rule.row.GetTargets(), aclTime(timeMs))
+		ask := &AclGrantAsk{Subject: subjectId, Dst: rule.row.GetTargets()}
+		if rule.allows(protocol.AclAction_ACL_ACTION_SSH) {
+			ask.Allow = []protocol.AclAction{protocol.AclAction_ACL_ACTION_SSH}
+		}
+		approvers := self.grantApprovers(request, ask, aclTime(timeMs))
 		return self.Approves(approvers, signer.memberId)
 	}
 	return false

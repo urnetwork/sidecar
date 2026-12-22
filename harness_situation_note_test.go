@@ -131,7 +131,7 @@ func TestHarnessSituationNoteProjectsOnlyCurrentCommittedWork(t *testing.T) {
 	harnessWorkPrompt(t, world, first,
 		[3]string{"prior", AgentToolWorkPlan, `{"goal":"Prior goal","steps":[{"id":"prior-step","title":"Prior step","state":"todo"}]}`},
 		[3]string{"current", AgentToolWorkPlan, `{
-			"goal":"Current goal",
+			"goal":"Current goal","done":"Check every entry","first_pass":["open-list"],"deadline":"in an hour",
 			"steps":[
 				{"id":"open-list","title":"List label","state":"blocked","note":"` + blockedNote + `"},
 				{"id":"open-batch","title":"Batch label","state":"doing","count":{"done":2,"total":5}},
@@ -147,9 +147,11 @@ func TestHarnessSituationNoteProjectsOnlyCurrentCommittedWork(t *testing.T) {
 	work, err := world.harness.WorkState(first.Id(), first.Run().Id())
 	if err != nil || work == nil || work.Work == nil ||
 		!slices.ContainsFunc(work.Work.Steps, func(step agentWorkStepView) bool {
-			return step.Id == "open-list" && step.State == AgentWorkBlocked && step.Note == blockedNote
+			return step.Id == "open-list" && step.State == AgentWorkBlocked && step.Note == blockedNote &&
+				step.Items != nil && step.Items.Total == 5 && step.Items.Known == 3 &&
+				step.Items.Counts.Todo == 1 && step.Items.Counts.Done == 1 && step.Items.Counts.Failed == 1
 		}) {
-		t.Fatalf("missing blocked step in committed Work: %v", err)
+		t.Fatalf("missing blocked step or item counts in committed Work: %v", err)
 	}
 	firstSnapshot := world.harness.situationSnapshot(t.Context(), first.Id(), first.Run().Id())
 	firstNote := firstSnapshot.render(first.Id(), first.Run().Id(), nil, harnessSituationTestTokens)
@@ -162,7 +164,7 @@ func TestHarnessSituationNoteProjectsOnlyCurrentCommittedWork(t *testing.T) {
 		t.Errorf("second run note %q", secondNote)
 	}
 	for _, text := range []string{
-		"Prior", "Current goal", "List label", "fixture-a", "Label A", "Unrelated", "unrelated-step",
+		"Prior", "Current goal", "Check every entry", "List label", "fixture-a", "Label A", "Unrelated", "unrelated-step",
 		"Byte batch", "Timed batch", "fixture-bytes", "fixture-seconds", blockedNote,
 	} {
 		if strings.Contains(firstNote, text) || strings.Contains(secondNote, text) {
@@ -184,6 +186,8 @@ func TestHarnessSituationNoteProjectsOnlyCurrentCommittedWork(t *testing.T) {
 // The signed native Ask path counts each question until resolution and keeps disclosure waits separate.
 func TestHarnessSituationNoteCountsOnlyLiveNativeQuestions(t *testing.T) {
 	world := newTestHarnessToolCeilingWorld(t, testHarnessAskTools(), nil)
+	// This case checks the model policy that holds its current prompt.
+	world.harness.settings.AskAndContinue = false
 	acks := newHarnessTestAcks()
 	broker := world.harness.UiBroker()
 	broker.acks = acks

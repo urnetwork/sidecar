@@ -6,7 +6,7 @@
 //
 //	assurance_floor          none, AP, A1 or A2: the lowest label remote inference may use; none, every label, by
 //	                         default (CO-18, Q-CACL-3's (a))
-//	providers                `*` alone, or remote inference providers' slugs, never model names
+//	providers                `*` alone, or remote inference providers or attached harness selectors
 //	egress                   any, exits, auto or device: which model egress a Team allows (§30.8)
 //	enclave_assurance_floor  AP, A1 or A2: AP by default (Q-PROV-2), which a network may only raise
 //	budgets                  [{subjects, per, day_usd, month_usd}]: per subject, agent, member or network, an amount per
@@ -199,10 +199,16 @@ var aclComputeDisclosureFamilies = []string{"search", "inference", "enclave", "c
 // One parsed compute block. A key the block leaves out reads as its zero here, nil or 0, and §16.5's default holds
 // for it (ComputePolicyView). Immutable once parsed: lists in the order written.
 type AclComputeBlock struct {
+	// The signed network restriction and its two device-only exceptions.
+	Residency        ComputeResidency
+	AnonymousPrivate *bool
+	AnonymousEu      *bool
 	// 0 where the block leaves it out.
 	AssuranceFloor protocol.ComputeAssurance
 	// Nil where left out; [`*`] for every provider.
 	Providers []string
+	// Direct path only. An empty list permits all providers passing the other gates.
+	DirectStopped []string
 	// Empty where left out: any.
 	ModelEgress AclComputeModelEgress
 	// 0 where left out: AP.
@@ -337,14 +343,25 @@ func (self *aclPolicyReader) readComputeBlock() (*AclComputeBlock, error) {
 	block := &AclComputeBlock{}
 	err := self.readFields(func(key string) func() error {
 		switch key {
+		case "residency":
+			return func() (err error) { block.Residency, err = self.readComputeResidency(); return err }
+		case "anonymous_private":
+			return func() (err error) { block.AnonymousPrivate, err = self.readBool(); return err }
+		case "anonymous_eu":
+			return func() (err error) { block.AnonymousEu, err = self.readBool(); return err }
 		case "assurance_floor":
 			return func() (err error) {
 				block.AssuranceFloor, err = self.readComputeAssurance(false)
 				return err
 			}
+		case "direct_stopped":
+			return func() (err error) {
+				block.DirectStopped, err = self.readComputeNamesAllowEmpty(settings.ProviderMaxCount, settings.ProviderMaxByteCount, false, aclComputeProviderSlug, true)
+				return err
+			}
 		case "providers":
 			return func() (err error) {
-				block.Providers, err = self.readComputeNames(settings.ProviderMaxCount, settings.ProviderMaxByteCount, true, aclComputeProviderSlug)
+				block.Providers, err = self.readComputeNames(settings.ProviderMaxCount, settings.ProviderMaxByteCount, true, aclComputeProviderSelector)
 				return err
 			}
 		case "egress":
@@ -458,6 +475,21 @@ func aclComputeSlug(text string) bool {
 	return strings.Trim(text, aclLowerAlphanumerics+"-") == ""
 }
 
+// Only the providers list also takes an attached harness (§16.4).
+// Neither a model name nor an arbitrary colon-delimited service is a provider.
+func aclComputeProviderSelector(text string) bool {
+	return aclComputeProviderSlug(text) || aclAttachedProvider(text)
+}
+
+// A named attached session is selected by its installed harness binary.
+func aclAttachedProvider(text string) bool {
+	switch text {
+	case "harness:claude", "harness:codex", "harness:agy", "harness:grok", "harness:gemini", "harness:copilot":
+		return true
+	}
+	return false
+}
+
 // A provider's slug: §6.3's [a-z0-9]+, the first part of a canonical name, so a model's name, which holds a hyphen,
 // is never one.
 func aclComputeProviderSlug(text string) bool {
@@ -467,6 +499,11 @@ func aclComputeProviderSlug(text string) bool {
 // A list of names, each at most maxByteCount bytes and valid, none twice, at most maxCount; where every is allowed, `*`
 // alone stands for all. Never empty: a list naming nothing would read as no default.
 func (self *aclPolicyReader) readComputeNames(maxCount int, maxByteCount int, every bool, valid func(text string) bool) ([]string, error) {
+	return self.readComputeNamesAllowEmpty(maxCount, maxByteCount, every, valid, false)
+}
+
+// Only direct_stopped takes the empty list. It removes the last signed stop.
+func (self *aclPolicyReader) readComputeNamesAllowEmpty(maxCount int, maxByteCount int, every bool, valid func(text string) bool, emptyOk bool) ([]string, error) {
 	names, err := aclPolicyReadList(self, func(text string) (string, error) {
 		if every && text == aclComputeEvery {
 			return text, nil
@@ -475,7 +512,7 @@ func (self *aclPolicyReader) readComputeNames(maxCount int, maxByteCount int, ev
 			return "", aclPolicyRefusal("not a name this list takes")
 		}
 		return text, nil
-	}, false)
+	}, emptyOk)
 	if err != nil {
 		return nil, err
 	}

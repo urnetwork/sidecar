@@ -32,9 +32,9 @@ func (self testApprovalDisclosureLines) ApprovalDisclosureLine(id string) (strin
 	return line, nil
 }
 
-// The tests' registry: Hippius's enclave line.
+// Both notices are available for an import.
 func testComputeDisclosures() testApprovalDisclosureLines {
-	return testApprovalDisclosureLines{"enclave:hippius": "Hippius's machines run your enclave; the provider sees its traffic's size and timing."}
+	return testApprovalDisclosureLines{"import:enclave": "An import runs skills in your enclave.", "enclave:hippius": "Hippius's machines run your enclave; the provider sees its traffic's size and timing."}
 }
 
 // Opens a version-5 detail under the tests' key and network, as Sidecar.OpenActionDetail5 does with its own.
@@ -151,6 +151,7 @@ func testComputeRenderForms(t *testing.T) map[string]*StoredCanonicalAction {
 	withFile.Auto = &protocol.AutoFields{Basis: approvalComputeAutoBasisAlways, Rules: []uint32{approvalComputeAutoRuleAttachment}}
 	withFile.Support.Files = []*protocol.FileFields{{Name: "build.log", Type: supportFileTypeText, Size: 120, Sha256: bytes.Repeat([]byte{0x69}, recordHashByteCount)}}
 	return map[string]*StoredCanonicalAction{
+		"v5_19_import":                     testComputeBuilt(t, proto.Clone(actions[SidecarActionEnclaveCreate]).(*protocol.CanonicalAction), testComputeImportDetail()),
 		"v5_19_enclave_create":             testComputeStored(t, SidecarActionEnclaveCreate),
 		"v5_19_enclave_create_indexer":     testComputeBuilt(t, indexer, &protocol.CanonicalActionDetail5{Name: "mail-indexer", Role: approvalComputeDetailRoleIndexer}),
 		"v5_20_enclave_egress_direct":      testComputeStored(t, SidecarActionEnclaveEgressDirect),
@@ -335,6 +336,16 @@ func TestRenderKind19DisclosureLine(t *testing.T) {
 			t.Errorf("%s: whole %v", name, render.Whole())
 		}
 	}
+	linesForImport := testComputeDisclosures()
+	imported := testComputeRender(t, forms["v5_19_import"], linesForImport)
+	if !strings.Contains(imported.Meaning, "anonymous holder · "+enclaveAnonymousHolderWarning) ||
+		strings.Contains(imported.Meaning, enclaveAnonymousIndexerWarning) {
+		t.Errorf("the import's holder warning: %s", imported.Meaning)
+	}
+	delete(linesForImport, "import:enclave")
+	if testComputeRender(t, forms["v5_19_import"], linesForImport).Whole() {
+		t.Error("the holder warning cannot replace the import disclosure")
+	}
 	indexer := testComputeRender(t, forms["v5_19_enclave_create_indexer"], testComputeDisclosures())
 	if !strings.Contains(indexer.Meaning, "It will read every member's incoming mail and the mailboxes members grant it") {
 		t.Errorf("the indexer's meaning: %s", indexer.Meaning)
@@ -474,5 +485,41 @@ func TestRenderVersion5TakesApprovalOnceShownWhole(t *testing.T) {
 	// a channel this device signs on is device, never auto
 	if item.Channel != protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE {
 		t.Errorf("channel %v", item.Channel)
+	}
+}
+
+// Only an actual indexer on the dedicated host carries the password reset
+// warning, which appears in the same review across the CLI and apps.
+func TestIndexerSetupCathedralApprovalNamesMailExposure(t *testing.T) {
+	action := testComputeActions(t)[SidecarActionEnclaveCreate]
+	action.Enclave.Provider, action.Enclave.Label = "cathedral", ""
+	lines := testApprovalDisclosureLines{"enclave:cathedral": "A container on a dedicated host."}
+	for _, role := range []uint32{approvalComputeDetailRoleAgents, approvalComputeDetailRoleIndexer} {
+		stored := testComputeBuilt(t, action, &protocol.CanonicalActionDetail5{Name: "office", Role: role})
+		render := testComputeRender(t, stored, lines)
+		if !render.Whole() || render.Compute.DisclosureId != "enclave:cathedral" {
+			t.Fatalf("missing provider review: %s", render.Text())
+		}
+		for _, clue := range []string{"every member's incoming mail", "URnetwork's account key", "password reset messages"} {
+			if strings.Contains(render.Meaning, clue) != (role == approvalComputeDetailRoleIndexer) {
+				t.Fatalf("role %d, expected indexer-specific %q: %s", role, clue, render.Meaning)
+			}
+		}
+		if testComputeRender(t, stored, nil).Whole() {
+			t.Fatal("a missing policy disclosure permitted confirmation")
+		}
+	}
+}
+
+// A previously valid, labeled Cathedral record keeps its original wording.
+// That old form cannot authorize a new launch.
+func TestIndexerSetupPreservesHistoricalReview(t *testing.T) {
+	action := testComputeActions(t)[SidecarActionEnclaveCreate]
+	action.Enclave.Provider = "cathedral"
+	stored := testComputeBuilt(t, action, &protocol.CanonicalActionDetail5{Name: "office", Role: approvalComputeDetailRoleIndexer})
+	render := testComputeRender(t, stored, testApprovalDisclosureLines{"enclave:cathedral": "Previous disclosure."})
+	if !render.Whole() || strings.Contains(render.Meaning, "password reset messages") ||
+		strings.Contains(render.Meaning, "can run commands inside") {
+		t.Fatal("historical review changed", render.Meaning)
 	}
 }

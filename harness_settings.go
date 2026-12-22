@@ -17,25 +17,110 @@
 package sidecar
 
 import (
+	"runtime"
 	"time"
 )
 
 // DESIGN-COMPUTE §7, the Harness: its sessions, events, tools, approvals and agents.
 type HarnessSettings struct {
+	// Limits shared with a device rendering a failed delivery.
+	DeliveryReview *DeliveryReviewSettings
+	// Per-host sample cadence, headroom and placement settings (§35).
+	Hosts HarnessHostSettings
+	// Maximum bytes of a run-only refinement and its fenced trajectory evidence.
+	RefineByteCount int
+	// Upper bound on copy-only worker turns for each reference or probe.
+	RefineTurnCount int
+	// Per-run limits and the person's preferred zone (§35).
+	Deadline HarnessDeadlineSettings
+	// Compactions between session handoffs. Non-positive disables this trigger.
+	RotationCompactionCount int
+	// Bounded file or page evidence for one rubric. Non-positive omits the judge.
+	RubricEvidenceByteCount int
+	// Maximum criteria a single jury can evaluate. Non-positive omits the judge.
+	RubricCriterionCount int
+	// Maximum bytes of repository instructions. Non-positive disables loading.
+	RepositoryGuidanceByteCount int64
+	// Number of the most relevant earlier tasks. Non-positive omits them.
+	MemoryRecallCount int
+	// Retained entries in the member's vault. Non-positive disables recording.
+	MemoryRecordCount int
+	// Bytes per preference and reminder. Non-positive admits none.
+	MemoryPreferenceByteCount int
+	// Bytes for all standing preferences. Non-positive omits them.
+	MemoryPreferencesByteCount int
+	// Bytes of task and evidence per checked result. Non-positive disables recording.
+	MemoryEvidenceByteCount int
+	// Maximum calls in one repeating cycle. Non-positive disables loop detection.
+	LoopCycleCount int
+	// Person's messages kept whole up to this many bytes. Zero always excerpts the middle messages.
+	PersonSummaryByteCount int
+	// Characters kept per middle message beyond the limit. Non-positive leaves only its source id.
+	PersonExcerptCharCount int
+	// Most recent results that stay whole when clearing. Non-positive keeps none by age.
+	ClearingKeepCount int
+	// Keep errors shorter than this many bytes. Non-positive keeps none by size.
+	ClearingErrorByteCount int
+	// Minimum working budget share to recover in a batch. Zero accepts every saving.
+	ClearingMinimumFraction float64
+	// Consecutive repetitions per detection, guided and lean. Below two disables.
+	LoopRepeatCount     int
+	WeakLoopRepeatCount int
+	// Continuations of a cut final answer per prompt. Non-positive allows none.
+	AnswerContinuationCount int
+	// Total verification attempts, including the first. Below one gives only the initial check.
+	CheckAttemptCount int
+	// Bytes of check output included in one prompt or event. Non-positive omits evidence.
+	CheckEvidenceByteCount int
+	// Consults per run including the reserved delivery consult. Non-positive disables.
+	MentorConsultCount int
+	// Closed values in a reader's schema. Non-positive refuses readers.
+	ReaderValueCount int
+	// Target fingerprints per run. Non-positive or full forces person approval.
+	ReaderTargetCount int
+	// §7.10, QD-1759. The local term and renewal interval, longest peer
+	// term understood, direct request timeout, and bounds on one sealed
+	// claim and the number of observed held sessions retained for expiry.
+	SessionClaimDuration         time.Duration
+	SessionClaimRenewAfter       time.Duration
+	SessionClaimMaxDuration      time.Duration
+	SessionClaimTimeout          time.Duration
+	SessionClaimByteCount        int
+	SessionClaimObservationCount int
+	// Maximum sealed payload for one enclave run's card and tool ceiling.
+	SessionEnclaveRunByteCount int
+	// Reserved before the enclave's Sidecar starts. The profile never
+	// changes, even while its agents' container is unavailable.
+	container HarnessContainer
+
 	// §7.4's loop. The most turns one prompt runs before the run ends with stop reason max_turns: 100 (Pi has no cap),
 	// settable per agent through its spec. A turn is one assistant response and the tool calls it made. Non-positive
 	// sets no cap, as Pi has none.
 	MaxTurnCount int
-	// In lean mode, where a run budget the Harness's ledger enforces caps the run's calls, that budget is the run's
+	// In weak harness, where a run budget the Harness's ledger enforces caps the run's calls, that budget is the run's
 	// limit and this the most turns one prompt runs before the run ends with stop reason max_turns, a backstop against
-	// loops: 1,000 (Q-HARN-32). A lean run with no such budget keeps MaxTurnCount. Non-positive sets no backstop.
-	LeanMaxTurnCount int
+	// loops: 1,000 (Q-HARN-32). A weak run with no such budget keeps MaxTurnCount. Non-positive sets no backstop.
+	WeakMaxTurnCount int
+	// Turns without a new result for a strong harness, and the lower bound for the weak model's
+	// measured backstop. ProgressHistoryCount limits the number of retained result digests.
+	NoProgressTurnCount     int
+	WeakNoProgressTurnCount int
+	ProgressHistoryCount    int
+	// Maximum file cards an agent can request through ur open, which only lists matches.
+	OpenCardCount int
 	// The tries a retryable failure (capacity, transport) gets after the first, each on the same model, never another
 	// (R-INFER-3): 3. Non-positive retries nothing.
 	RetryCount int
 	// The first retry's wait, doubling each try after it: 2 seconds, Pi's base. Run on the Harness's clock, never a
 	// sleep. Non-positive retries at once.
 	RetryBase time.Duration
+	// Until 50 observations for this model, provider and prompt band, use the catalog's p95
+	// or 30 seconds. Keep the most recent 200 successful first-token measurements.
+	HedgeSampleCount int
+	// Keep this many recent successful times per model, provider and prompt band.
+	HedgeHistoryCount int
+	// Use this wait when neither local measurements nor the catalog give a p95.
+	HedgeDelay time.Duration
 	// The retries insufficient_quota with reason held takes, each at the time the broker gives (§6.6, §9.7), before the
 	// run reports the error: 3. Non-positive reports it at once.
 	HeldRetryCount int
@@ -71,11 +156,12 @@ type HarnessSettings struct {
 	// its profile's whole set where it fits, else SmallToolNames. Non-positive gives no room, so every agent gets the
 	// small set and a spec naming tools is refused.
 	ToolBudgetFraction float64
-	// The small set §7.4 names, each taken where a tool of the name is registered for the agent's profile.
+	// The small set §7.4 names, each taken where a tool of the name is registered for the agent's profile, with
+	// skill_read, so an agent on it reads the area skills its system message lists (DESIGN-COMPUTE §20.9; QD-1869).
 	SmallToolNames []string
 	// The most bytes of tool declarations one system message carries, each declaration counted as its JSON: 8 KiB,
 	// half the session record's item (RecordBodySettings.SessionItemByteCount), so a message journals within it
-	// beside its sections. A run's start or a mode change that declares more journals the rest in system messages that
+	// beside its sections. A run's start or a historical strength change that declares more journals the rest in system messages that
 	// follow it, each adding the next declarations within this; a declaration past it goes alone. Non-positive puts
 	// every declaration in one message.
 	SystemToolByteCount int
@@ -100,16 +186,26 @@ type HarnessSettings struct {
 	// How long a tool call runs before the turn hooks hear it is slow (§20.6's status line): 10 seconds.
 	// Non-positive calls them at each call's start.
 	ToolCallSlowAfter time.Duration
+	// The foreground and active job limits of a single agent (§34.6).
+	JobForegroundLimit time.Duration
+	// Interval between progress checks for a running job. Non-positive uses the default.
+	JobProgressInterval time.Duration
+	// Active job slots per agent. Extra invocations retain their call ids while queued.
+	JobConcurrentCount int
+	// The largest head and tail a job exposes in a summary message, in bytes.
+	JobExcerptByteCount int
 	// The most bytes the model reads in the Harness's refusal of a tool call it made (DESIGN-COMPUTE §31.5): 1 KiB,
 	// the design's bound. Non-positive takes the default.
 	ToolRefusalByteCount int
+	// Return immediately after asking an attended question. Disable for models that need the answer in the tool result.
+	AskAndContinue bool
 	// How long an attended question waits before using the recommendation. Zero waits until an answer or stop.
 	QuestionTimeout time.Duration `settings:"zero"`
-	// The most ask_person calls one prompt makes in guided mode (§33.5): 3, unless the bench sets another (§33.12).
+	// The most ask_person calls one prompt makes in strong harness (§33.5): 3, unless the bench sets another (§33.12).
 	// A call past it is refused.
-	QuestionGuidedCallCount int
-	// The same in lean mode: 5.
-	QuestionLeanCallCount int
+	QuestionStrongCallCount int
+	// The same in weak harness: 5.
+	QuestionWeakCallCount int
 	// The most bytes one ask_person call and its outcome take in the prompt's sealed question file: 512 KiB, room for
 	// the largest call §33.5 allows with every character escaped. A prompt's file is read up to this for each call the
 	// larger cap admits, and a call or answer that would pass that is refused before anything is written.
@@ -120,8 +216,29 @@ type HarnessSettings struct {
 	Situation *HarnessSituationSettings
 	// Limits on the work a native agent reports and how much a view reads at once. Nil takes the defaults.
 	Work *AgentWorkSettings
+	// DESIGN-COMPUTE §36's open threads: their bounds, the end check's and the scan's. Nil takes the defaults.
+	Threads *ThreadSettings
 	// Minimum interval between published work updates for an agent, at least the default.
 	WorkUpdateMinInterval time.Duration
+
+	// §34.5's wait helper: the most runs whose waits the Harness keeps for their meters and cards, 256, the run first
+	// seen dropped first once none of its waits is open. Below 1 keeps one.
+	WaitRunCount int
+	// A completed wait longer than this appears in the run result. Non-positive uses the default.
+	LongWaitThreshold time.Duration
+	// §34.6's parked calls (D-PAR-2): whether a call that needs the person parks, answering at once while the agent
+	// goes on, rather than holding its agent on approval_pending. On by default for every model (§34.1); the bench
+	// turns it off for a model where results that come later cost it more than Q-AMP-1's margin (§34.12).
+	ParkCalls bool
+	// A confirmation, disclosure or connection request waits up to 24 hours.
+	// An approval with its own not_after uses that deadline instead.
+	ParkedCallTimeout time.Duration
+	// The most calls one agent holds parked at once: 64. A call past it holds its agent on approval_pending, as with
+	// ParkCalls off, so a runaway loop of parked calls cannot grow without bound.
+	ParkedCallCount int
+	// The most bytes of a parked call's result its message carries to the agent: 50 KiB, the file tools' output
+	// bound. The whole result is in the record.
+	ParkedResultByteCount int
 
 	// §7.5's workspace: the most an agent's temp directory may hold, its files and git worktrees counted together,
 	// checked before a write lands. 1 GiB on desktops, 256 MiB on phones, 64 MiB in the browser, whose workspace is
@@ -180,11 +297,16 @@ type HarnessSettings struct {
 	// Non-positive takes the 16 MiB default.
 	WorkEventSuffixByteCount int64
 
-	// §7.9's limits for a local Harness: 8 agents at work at once, a woken one past them waiting its turn (§20.7), and
-	// 4 levels counted along the parent chain the Harness holds. Non-positive starts none.
+	// §34.8's backstop per run is 32 agents or half the host's logical cores.
+	// An explicitly smaller host capacity applies across runs. Non-positive starts none.
 	AgentConcurrentCount int
-	AgentDepthCount      int
-	// agent_wait's wait for a child to settle (§7.9): 5 minutes where the call names no timeout, and at most 30
+	// Per-device limit on extra attached sessions and per-session waiting runs (§34.11).
+	ExtraSessionCount int
+	// Deliver a child's answer between turns unless disabled for this worker.
+	PushChildAnswers  bool
+	SessionQueueCount int
+	AgentDepthCount   int
+	// agent_wait's wait for a child to settle (§34.8): 10 minutes where the call names no timeout, and at most 30
 	// minutes, past which the call answers that the child is still at work, so a parent's turn is never held past
 	// what a person would wait for an answer. Non-positive answers at once.
 	AgentWaitTimeout    time.Duration
@@ -244,16 +366,78 @@ type HarnessSettings struct {
 	// The largest event the page host posts whole to the page: 4 MiB, the daemon view's. A larger one is posted as a
 	// stub naming its type, agent, seq and size. Non-positive stubs every event.
 	PageEventMaxByteCount int
+
+	// The cache miss labeler's bounds (entry 25 §50.5, D-CACHE-23; harness_cache_miss.go): the provider's reporting
+	// step, its minimum prefix and the shortfall a kept prefix may show. Nil takes DefaultInferCacheMissSettings.
+	CacheMiss *InferCacheMissSettings
+}
+
+// The runaway-launch backstop for the logical cores on this host.
+func harnessHostBackstop() int {
+	return max(32, runtime.NumCPU()/2)
 }
 
 // The component's defaults, the only place one is set.
 func DefaultHarnessSettings() *HarnessSettings {
 	return &HarnessSettings{
-		MaxTurnCount:     100,
-		LeanMaxTurnCount: 1000,
-		RetryCount:       3,
-		RetryBase:        2 * time.Second,
-		HeldRetryCount:   3,
+		DeliveryReview: DefaultDeliveryReviewSettings(),
+		Hosts: HarnessHostSettings{
+			SampleInterval: 5 * time.Second, WriteInterval: 5 * time.Minute, MaximumAge: 10 * time.Second,
+			LocalityWait: 5 * time.Second, PeakInterval: 5 * time.Minute, PeakHistory: time.Hour,
+			MemoryMargin: .10, StorageMargin: .10, PeakMargin: .15, OomMargin: .20, OomExtraBytes: 100 << 20,
+			ThreadWeight: .25, CpuTarget: .95, LowerTarget: .50, BatteryThreshold: .30, WriterFraction: .75, WriterLimit: 24,
+			PersonIdle: 5 * time.Minute, EngineSlowdown: .10, FitPassCount: 3,
+			PrefetchBytes: 4 << 20, PrefetchEntries: 32,
+		},
+		RefineByteCount: 16 * 1024,
+		RefineTurnCount: 3,
+		Deadline: HarnessDeadlineSettings{
+			Default: time.Hour, ProposalCap: 4 * time.Hour, ProposalMultiple: 2,
+			MinimumWrap: time.Minute, MaximumWrap: 10 * time.Minute,
+			WrapPercent: 10, GracePercent: 25, HighPercent: 70, FinalizePercent: 30,
+			ReminderPercent: 20, DriftTurns: 3, SkeletonPercent: 20, ReviewPercent: 25, ReviewTimePercent: 10,
+			BufferPercent: 40, MinimumBufferPercent: 25, HistoryCount: 20, NotifyFirstPass: true, CheckReservePercent: 10,
+		},
+		RotationCompactionCount:     2,
+		RubricEvidenceByteCount:     16384,
+		RubricCriterionCount:        8,
+		RepositoryGuidanceByteCount: 8192,
+		MemoryRecallCount:           3,
+		MemoryRecordCount:           128,
+		MemoryPreferenceByteCount:   600,
+		MemoryPreferencesByteCount:  2048,
+		MemoryEvidenceByteCount:     1024,
+		LoopCycleCount:              5, PersonSummaryByteCount: 4 * 1024, PersonExcerptCharCount: 200,
+		ClearingKeepCount:            5,
+		ClearingErrorByteCount:       1024,
+		ClearingMinimumFraction:      0.25,
+		ProgressHistoryCount:         1024,
+		LoopRepeatCount:              3,
+		WeakLoopRepeatCount:          5,
+		NoProgressTurnCount:          10,
+		WeakNoProgressTurnCount:      30,
+		AnswerContinuationCount:      2,
+		CheckAttemptCount:            3,
+		CheckEvidenceByteCount:       4096,
+		MentorConsultCount:           5,
+		ReaderValueCount:             32,
+		ReaderTargetCount:            1024,
+		MaxTurnCount:                 100,
+		WeakMaxTurnCount:             1000,
+		OpenCardCount:                5,
+		RetryCount:                   3,
+		RetryBase:                    2 * time.Second,
+		HeldRetryCount:               3,
+		HedgeSampleCount:             50,
+		HedgeHistoryCount:            200,
+		HedgeDelay:                   30 * time.Second,
+		SessionClaimDuration:         90 * time.Second,
+		SessionClaimRenewAfter:       30 * time.Second,
+		SessionClaimMaxDuration:      5 * time.Minute,
+		SessionClaimTimeout:          10 * time.Second,
+		SessionClaimByteCount:        1024,
+		SessionClaimObservationCount: 256,
+		SessionEnclaveRunByteCount:   16 * 1024,
 
 		CompactionReserveTokenCount:    16384,
 		CompactionReserveFraction:      0.25,
@@ -267,9 +451,9 @@ func DefaultHarnessSettings() *HarnessSettings {
 
 		ToolBudgetFraction: 0.25,
 		SmallToolNames: []string{
-			"read", "write", "edit", "ls", "grep", "git", "evs_read", "evs_list", "web_search", "web_fetch",
+			"read", "write", "edit", "ls", "find", "rg", "grep", "git", "evs_read", "evs_list", "web_search", "web_fetch",
 			"agent_register", "agent_summary", "agent_send", "agent_inbox", AgentToolWorkPlan, HarnessToolAskPerson,
-			HarnessToolResultRead,
+			HarnessToolResultRead, HarnessToolSkillRead, HarnessToolThreadFile, HarnessToolJobRead, HarnessToolJobWait, HarnessToolJobStop, HarnessToolReportProblem,
 		},
 		SystemToolByteCount:    8 * 1024,
 		ToolsLoadNameCount:     64,
@@ -281,14 +465,26 @@ func DefaultHarnessSettings() *HarnessSettings {
 
 		TokenEstimateByteCount:  4,
 		ToolCallSlowAfter:       10 * time.Second,
+		JobForegroundLimit:      30 * time.Second,
+		JobProgressInterval:     5 * time.Second,
+		JobConcurrentCount:      max(8, runtime.NumCPU()),
+		JobExcerptByteCount:     4096,
 		ToolRefusalByteCount:    1024,
-		QuestionGuidedCallCount: 3,
-		QuestionLeanCallCount:   5,
+		AskAndContinue:          true,
+		QuestionStrongCallCount: 3,
+		QuestionWeakCallCount:   5,
 		QuestionRecordByteCount: 512 * 1024,
 		QuestionCallIdByteCount: 512,
 		Situation:               DefaultHarnessSituationSettings(),
 		Work:                    DefaultAgentWorkSettings(),
+		Threads:                 DefaultThreadSettings(),
 		WorkUpdateMinInterval:   500 * time.Millisecond,
+		WaitRunCount:            256,
+		LongWaitThreshold:       2 * time.Minute,
+		ParkCalls:               true,
+		ParkedCallTimeout:       24 * time.Hour,
+		ParkedCallCount:         64,
+		ParkedResultByteCount:   50 * 1024,
 
 		WorkspaceDesktopByteCount: 1024 * 1024 * 1024,
 		WorkspacePhoneByteCount:   256 * 1024 * 1024,
@@ -315,9 +511,12 @@ func DefaultHarnessSettings() *HarnessSettings {
 		WorkEventInterval:          time.Second / 2,
 		WorkEventSuffixByteCount:   16 * 1024 * 1024,
 
-		AgentConcurrentCount: 8,
+		AgentConcurrentCount: harnessHostBackstop(),
+		ExtraSessionCount:    2,
+		PushChildAnswers:     true,
+		SessionQueueCount:    8,
 		AgentDepthCount:      4,
-		AgentWaitTimeout:     5 * time.Minute,
+		AgentWaitTimeout:     10 * time.Minute,
 		AgentWaitMaxTimeout:  30 * time.Minute,
 
 		RpcLineByteCount:        16 * 1024 * 1024,
@@ -343,6 +542,8 @@ func DefaultHarnessSettings() *HarnessSettings {
 		PageRequestByteCount:   1024 * 1024,
 		PageRequestIdByteCount: 64,
 		PageEventMaxByteCount:  4 * 1024 * 1024,
+
+		CacheMiss: DefaultInferCacheMissSettings(),
 	}
 }
 
@@ -370,4 +571,12 @@ func DefaultHarnessSituationSettings() *HarnessSituationSettings {
 		DeviceLabelByteCount: 63,
 		CommitCount:          3,
 	}
+}
+
+// Collection and terminal display use the same threshold, including for older settings.
+func (self *HarnessSettings) longWaitThreshold() time.Duration {
+	if self.LongWaitThreshold <= 0 {
+		return DefaultHarnessSettings().LongWaitThreshold
+	}
+	return self.LongWaitThreshold
 }

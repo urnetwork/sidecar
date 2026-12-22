@@ -878,7 +878,7 @@ func TestMailSendToMembersGoesAtOnce(t *testing.T) {
 		"subject": "standup", "text": "moved to ten",
 	}))
 	if out.Status != mcpMailStatusSent || out.MessageId == "" || out.ApprovalId != "" || len(out.Recipients) != 2 ||
-		out.Recipients[0].Outcome != "delivered" || !out.SentCopy || envelope.Trust != McpTrustOwn || envelope.Source != "mail:send" {
+		out.Recipients[0].Outcome != "delivered" || !out.SentCopy || out.SentCopyCheck != "unavailable" || envelope.Trust != McpTrustOwn || envelope.Source != "mail:send" {
 		t.Fatalf("the send: %+v, %+v", out, envelope)
 	}
 	if gated := env.mail.gated(); len(gated) != 0 {

@@ -79,10 +79,15 @@ func TestSkillSetFollowsItsSwitches(t *testing.T) {
 			t.Fatalf("skills %v, want %v", got, names)
 		}
 	}
-	expect(t, nil, SkillName, SkillGitName)
+	// the release's default carries every built skill (QD-1869), support's behind its switch
+	beforeSupport := []string{SkillName, SkillGitName, SkillApprovalsName, SkillNetworkName, SkillSharingName,
+		SkillPublishName, SkillMailName, SkillSearchName, SkillModelsName, SkillCalendarName, SkillProgramsName, SkillConnectionsName}
+	switchedOff := append(slices.Clone(beforeSupport), SkillEnclavesName)
+	expect(t, nil, switchedOff...)
 	settings := DefaultSidecarSettings()
+	expect(t, settings, switchedOff...)
 	settings.Support.ServiceEnabled = true
-	expect(t, settings, SkillName, SkillGitName)
+	expect(t, settings, append(slices.Clone(beforeSupport), SupportSkillName, SkillEnclavesName)...)
 	settings.Skill.Installed = []string{SupportSkillName, SkillGitName, "sidecar-future", SkillName}
 	for _, tier := range []string{"free", "pro", "team"} {
 		settings.Skill.NetworkTiers = []string{tier}
@@ -118,8 +123,8 @@ func TestSkillSetLegacySettings(t *testing.T) {
 	if err := settings.validate(); err != nil {
 		t.Fatal(err)
 	}
-	if got := testSkillNames(SkillSet(settings)); !slices.Equal(got, []string{SkillName, SkillGitName}) {
-		t.Fatalf("skills %v for settings predating the skill set", got)
+	if got, want := testSkillNames(SkillSet(settings)), testSkillNames(SkillSet(nil)); !slices.Equal(got, want) {
+		t.Fatalf("skills %v for settings predating the skill set, want the release's %v", got, want)
 	}
 	settings.Skill.Tiers = map[string][]string{}
 	if got := SkillSet(settings); len(got) != 0 {
@@ -147,6 +152,7 @@ func TestSkillRenderingUsesTheSelectedInventory(t *testing.T) {
 			"- Read `sidecar-publish` for publishing a local web service on the TLS edge and its sign-in.\n" +
 			"- Read `sidecar-mail` for inbox summaries, reading messages, and mail approvals.\n" +
 			"- Read `sidecar-search` for index and web search, and reading web pages.\n" +
+			"- Read `sidecar-models` for models and attached runs.\n" +
 			"- Read `sidecar-calendar` for listing and changing calendar events.\n" +
 			"- Read `sidecar-programs` for the program list and pages, and the actions that are the person's.\n" +
 			"- Read `sidecar-connections` for connected service accounts, features, and approvals.\n" +
@@ -159,7 +165,7 @@ func TestSkillRenderingUsesTheSelectedInventory(t *testing.T) {
 		if err != nil || strings.Contains(withoutAreas, "`sidecar-git`") || strings.Contains(withoutAreas, "`sidecar-approvals`") ||
 			strings.Contains(withoutAreas, "`sidecar-network`") || strings.Contains(withoutAreas, "`sidecar-sharing`") ||
 			strings.Contains(withoutAreas, "`sidecar-publish`") || strings.Contains(withoutAreas, "`sidecar-mail`") ||
-			strings.Contains(withoutAreas, "`sidecar-search`") || strings.Contains(withoutAreas, "`sidecar-calendar`") ||
+			strings.Contains(withoutAreas, "`sidecar-models`") || strings.Contains(withoutAreas, "`sidecar-search`") || strings.Contains(withoutAreas, "`sidecar-calendar`") ||
 			strings.Contains(withoutAreas, "`sidecar-programs`") || strings.Contains(withoutAreas, "`sidecar-connections`") ||
 			strings.Contains(withoutAreas, "`sidecar-support`") || strings.Contains(withoutAreas, "`sidecar-enclaves`") {
 			t.Errorf("%s: core rendered an unavailable skill (%v)", profile, err)
@@ -226,5 +232,17 @@ func TestSkillsNamedKeepTheReleaseOrder(t *testing.T) {
 	}
 	if got := SkillsNamed(nil); len(got) != 0 {
 		t.Fatalf("no names selected %v", names(got))
+	}
+}
+
+// Removing any one reviewed task tool must withhold the instructions.
+func TestSidecarModelsInstalledOnlyWithRunTools(t *testing.T) {
+	if !skillRunToolsPresent(HarnessToolRegistered) || !slices.Contains(testSkillNames(SkillSet(nil)), SkillModelsName) {
+		t.Fatal("attached operations missing from this release")
+	}
+	for _, spec := range AttachedTaskSpecs() {
+		if skillRunToolsPresent(func(name string) bool { return name != spec.Name && HarnessToolRegistered(name) }) {
+			t.Fatal("accepted a missing tool", spec.Name)
+		}
 	}
 }

@@ -23,8 +23,10 @@ var testComputeRowFamilies = map[string][]MetadataFamily{
 		{Kind: MetadataFamilyTable, Name: "compute_charge_day"},
 		// the direct-call mismatch record (BAL-M12-21, QD-1476)
 		{Kind: MetadataFamilyTable, Name: "compute_direct_mismatch"},
-		// a call's reservation against a prepaid USDC account (QD-1793)
+		// a call's reservation against a prepaid USDC or Chutes gamma account (QD-1793, QD-2020)
 		{Kind: MetadataFamilyTable, Name: "compute_usdc_request"},
+		{Kind: MetadataFamilyTable, Name: "compute_direct_usd_request"},
+		{Kind: MetadataFamilyTable, Name: "compute_tee_grant"},
 	},
 	"compute-2": {
 		{Kind: MetadataFamilyRedis, Name: "{cmpk_}"}, {Kind: MetadataFamilyTable, Name: "compute_lot"},
@@ -46,17 +48,20 @@ var testComputeRowFamilies = map[string][]MetadataFamily{
 	},
 	"compute-6": {
 		{Kind: MetadataFamilyRedis, Name: "{cmp_}"}, {Kind: MetadataFamilyTable, Name: "compute_auto_renew"},
-		{Kind: MetadataFamilyTable, Name: "compute_budget_raise"},
+		{Kind: MetadataFamilyTable, Name: "compute_budget_raise"}, {Kind: MetadataFamilyTable, Name: "compute_overrun_question"},
 		// a network's compute tier and its pay as you go (DESIGN-SECOND-PASS.md §48.17, §48.19)
 		{Kind: MetadataFamilyTable, Name: "compute_tier"}, {Kind: MetadataFamilyTable, Name: "compute_paygo"},
+		{Kind: MetadataFamilyTable, Name: "compute_paygo_setup"}, {Kind: MetadataFamilyTable, Name: "compute_paygo_usage"},
 	},
 	// the treasury's tables as the owner's simplification of 2026-12-02 leaves them (GAMMA-M12-01, CONTRACTS C-49), the
-	// recorded payment compute_payout among them (QD-1637), and the prepaid USDC account (QD-1793)
+	// recorded payment compute_payout among them (QD-1637), and the prepaid USDC or Chutes gamma account (QD-1793, QD-2020)
 	"compute-7": {
 		{Kind: MetadataFamilyTable, Name: "compute_provider"}, {Kind: MetadataFamilyTable, Name: "compute_provider_price"},
 		{Kind: MetadataFamilyTable, Name: "compute_catalog_version"}, {Kind: MetadataFamilyTable, Name: "compute_provider_ledger"},
 		{Kind: MetadataFamilyTable, Name: "compute_gamma_op"}, {Kind: MetadataFamilyTable, Name: "compute_payout"},
 		{Kind: MetadataFamilyTable, Name: "compute_usdc_account"},
+		{Kind: MetadataFamilyTable, Name: "compute_direct_usd_account"},
+		{Kind: MetadataFamilyTable, Name: "compute_chain_stop"},
 	},
 	"compute-8": {{Kind: MetadataFamilyTable, Name: "compute_dispute"}},
 	"compute-9": {{Kind: MetadataFamilyRedis, Name: "{cmpc_}"}},
@@ -64,6 +69,7 @@ var testComputeRowFamilies = map[string][]MetadataFamily{
 		{Kind: MetadataFamilyRedis, Name: "{cmpr_}"}, {Kind: MetadataFamilyRedis, Name: "{cmps}"}, {Kind: MetadataFamilyRedis, Name: "{cmpa}"},
 		{Kind: MetadataFamilyTable, Name: "compute_search_flag"}, {Kind: MetadataFamilyTable, Name: "search_signer_nonce"},
 		{Kind: MetadataFamilyTable, Name: "search_signer_day"}, {Kind: MetadataFamilyTable, Name: "search_signer_cursor"},
+		{Kind: MetadataFamilyTable, Name: "search_signer_operator_stop"},
 		{Kind: MetadataFamilyTable, Name: "search_signer_facilitator"}, {Kind: MetadataFamilyTable, Name: "search_signer_screen"},
 	},
 	"compute-11": {{Kind: MetadataFamilyRedis, Name: "{cmpo}"}, {Kind: MetadataFamilyTable, Name: "compute_search_outcome_hour"}},

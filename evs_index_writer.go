@@ -40,7 +40,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -92,6 +91,7 @@ func (self *IndexWriter) Install() func() {
 type indexWriterChange struct {
 	planned *EvsPlannedPath
 	write   *EvsPathWrite
+	binary  bool
 }
 
 // Adds this writer's index files and removals to a write's plan: see the file header. An error fails the write; a
@@ -167,7 +167,7 @@ func (self *IndexWriter) Prepare(ctx context.Context, plan *EvsWritePlan) error 
 		}
 	}
 	view, err := indexLoadView(ctx, &indexViewArgs{
-		store: self.args.store(repo, plan.refName), repoId: plan.RepoId, refId: plan.RefId, repoKind: plan.repoKind,
+		store: self.args.store(repo, plan.refName), repoId: plan.RepoId, refId: plan.RefId, repoKind: plan.repoKind, groupInbox: groupInbox,
 		refVersion: plan.BaseVersion, isAdmin: self.args.isAdmin(plan.RepoId), settings: self.args.settings,
 	})
 	if err != nil {
@@ -216,6 +216,21 @@ func (self *IndexWriter) Prepare(ctx context.Context, plan *EvsWritePlan) error 
 	guard, err := indexNewEpochGuard(view)
 	if err != nil {
 		return nil
+	}
+	if plan.repoKind == protocol.RepoKind_REPO_KIND_GENERAL && !groupInbox && !view.writeRoot().off() {
+		padKey, err := indexNewPadKey(repoKey)
+		if err != nil {
+			return err
+		}
+		names, removed, err := view.writeNames(ctx, plan, changes, refKey, writerId, signedTimeMs, normalizer, padKey)
+		if errors.Is(err, errIndexCollected) {
+			return errEvsIndexMoved
+		}
+		if err != nil {
+			return err
+		}
+		files = append(files, names...)
+		removals = append(removals, removed...)
 	}
 	if err := guard.checkFiles(files, false); err != nil {
 		return err
@@ -310,6 +325,7 @@ func (self *indexWriterDocuments) enter(ctx context.Context, change *indexWriter
 	if err != nil || !ok {
 		return ok, err
 	}
+	change.binary = !extraction.text
 	if !extraction.text {
 		// a version turned binary: tombstones for what the replaced text held
 		return true, tombstones(0, count, planned.Version)
@@ -335,7 +351,7 @@ func (self *indexWriterDocuments) enter(ctx context.Context, change *indexWriter
 	return true, tombstones(extraction.count, count, planned.Version)
 }
 
-// One pass over a version's content: its documents as key sets and rows, by the mail extractor for a mailbox's m/ and
+// One version's content: its documents as key sets and rows, by the mail extractor for a mailbox's m/ and
 // the file extractor for the rest. outside is the write's mark, which each document's row carries.
 func (self *indexWriterDocuments) extract(path string, version uint64, content EvsGitDeltaSource, outside bool) (*indexWriterExtraction, error) {
 	settings := self.writer.args.settings
@@ -358,22 +374,7 @@ func (self *indexWriterDocuments) extract(path string, version uint64, content E
 		},
 	}
 	if kind == IndexDocMail {
-		stream := indexExtractMailStream(streamArgs)
-		block := make([]byte, settings.ExtractReadByteCount)
-		size := content.Size()
-		for offset := int64(0); offset < size; {
-			byteCount, err := content.ReadAt(block[:min(int64(len(block)), size-offset)], offset)
-			if 0 < byteCount {
-				if _, err := stream.Write(block[:byteCount]); err != nil {
-					return nil, err
-				}
-				offset += int64(byteCount)
-			}
-			if err != nil && !(errors.Is(err, io.EOF) && offset == size) {
-				return nil, err
-			}
-		}
-		if err := stream.Close(); err != nil {
+		if err := indexExtractMailAt(streamArgs, content); err != nil {
 			return nil, err
 		}
 		return extraction, nil

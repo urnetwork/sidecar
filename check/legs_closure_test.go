@@ -71,9 +71,9 @@ type closureSeam struct {
 	reason string
 }
 
-// The legs' deliberate seams, in the order they were reviewed (QD-1063, QD-1065, QD-1145). Each hook exists so that
-// the file setting it can stay off a leg, and none of these serves the forwarding role, which runs only IP and port
-// forwarding (owner decision 197). An entry joins in the commit that reviews its seam, never to quiet the closure.
+// The legs' deliberate seams, in the order they were reviewed (QD-1063, QD-1065, QD-1145, QD-1932, QD-2234). Each hook exists so
+// that the file setting it can stay off a leg, and none of these serves the forwarding role, which runs only IP and
+// port forwarding (owner decision 197). An entry joins in the commit that reviews its seam, never to quiet the closure.
 var iosExtensionLegSeams = []*closureSeam{
 	{
 		name:   "evs_read_provenance.go",
@@ -110,6 +110,14 @@ var iosExtensionLegSeams = []*closureSeam{
 	{
 		name:   "evs_read_offline.go",
 		reason: "init sets evs_read.go's evsReadCache and evsReadOffline (D-EVS-76): the legs reach no store another device holds, so there a read caches nothing and a holder's EVS_HOLDER_OFFLINE reaches its caller as it came, and the forwarding role links no cache",
+	},
+	{
+		name:   "program_team.go",
+		reason: "init registers programShareActionAllowed in sidecar_gate.go's sidecarGatePolicies (PROG-M13-14; DESIGN-DETAILS 4.2.3; QD-1932): the legs register no reading of programs.share, so there authorizePolicy refuses a program share with ErrSidecarActionPolicy, failing closed, and the forwarding role shares no program (owner decision 197)",
+	},
+	{
+		name:   "cloud_revoke_host.go",
+		reason: "init sets prepareCloudRevokeHost in identity_revoke_cloud.go (QD-2055, QD-2234). Only a native host restores provider adapters after restart. Forwarding leaves this hook nil and keeps known cloud access open until confirmed.",
 	},
 }
 
@@ -161,23 +169,6 @@ type closureDeclarations struct {
 	methodFiles map[string]map[string]map[string][]string
 	// the top-level functions and variables, through which an init function reaches the closure's state
 	values map[string]map[string]bool
-}
-
-// The receiver's type name, generic arguments and pointer aside.
-func receiverTypeName(expression ast.Expr) string {
-	if star, ok := expression.(*ast.StarExpr); ok {
-		expression = star.X
-	}
-	switch typed := expression.(type) {
-	case *ast.IndexExpr:
-		expression = typed.X
-	case *ast.IndexListExpr:
-		expression = typed.X
-	}
-	if ident, ok := expression.(*ast.Ident); ok {
-		return ident.Name
-	}
-	return ""
 }
 
 // Indexes what each candidate declares.

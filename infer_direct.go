@@ -12,10 +12,11 @@
 //  1. the body, from the policy's models map alone (§5.4): the provider's half (infer_provider.go) writes it with the
 //     provider's model id, zero-retention flag and upstreams the policy pins, never the unsigned catalog's (R1-14), the
 //     effort mapped by its table, 16 random bytes in the API's caller field so the hash confirms no guess, and the run's
-//     cache salt as the system text's first line (infer_cache_salt.go); its target must be one the policy's direct line
-//     lists, its size within DirectBodyMaxByteCount, and it is hashed as btauth/1 hashes it, SHA-256 (infer_direct_send.go
-//     sends it);
-//  2. the connection, TLS to the host the policy pins through auto egress, opened before the ask and never reused, and
+//     cache salt as the system text's first line (infer_cache_salt.go), with the run's routing key derived from it where
+//     the catalog says the model takes prompt_cache_key (entry 25 §50.6); its target must be one the policy's direct
+//     line lists, its size within DirectBodyMaxByteCount, and it is hashed as btauth/1 hashes it, SHA-256
+//     (infer_direct_send.go sends it);
+//  2. the connection, TLS to the host the policy pins through the selected egress, opened before the ask and never reused, and
 //     the upload's bound: a body the measured rate cannot deliver within DirectUploadMaxDuration is not sent,
 //     context_length;
 //  3. the authorization, POST compute/v1/infer/authorize, whose answer must sign the policy's receiver, the half's target
@@ -34,8 +35,8 @@
 // Errors map onto §6.6's: model_refused naming a floor's or list's rule, capacity and held with their retry times,
 // insufficient_quota with its reason, context_length for a body the window cannot carry; nothing moves to another
 // model, provider or label (R-INFER-3). The broker sees the header fields and the hash alone; the provider sees the
-// conversation, URnetwork's hotkey, an exit's address, a random caller value and the run's salt, and no field naming the
-// person, the device or the network (§2.8).
+// conversation, URnetwork's hotkey, an exit's address, a random caller value, the run's salt and the key derived from
+// it, and no field naming the person, the device or the network (§2.8).
 //
 // The halves, the egress (FETCH-M13-01's), the settlement keeper (INFER-M12-05, infer_direct_settle.go) and the reporter
 // (INFER-M12-06, infer_charge.go) are seams their owners fill: with none, a provider has no half and its calls are
@@ -103,6 +104,9 @@ type InferUploadMeter interface {
 // What a direct call leaves for its settlement (§6.6's step 4), which the device keeps until the broker answers that it
 // settled (INFER-M12-05) and checks the charge against (INFER-M12-06).
 type InferDirectCall struct {
+	// The route used, for the local call record only. The settlement request
+	// never names a person's device or selected exit.
+	Egress ModelEgress
 	// The canonical name the call ran under, its provider, and the catalog version the authorization named.
 	Name           string
 	Provider       string
@@ -175,8 +179,9 @@ type InferDirectPathArgs struct {
 	Gate InferDirectGate
 	// Required: the cache salts.
 	Salts InferDirectSalts
-	// Required: auto egress (FETCH-M13-01's), or a stand-in that refuses.
-	Egress ServiceEgressDialer
+	// The device's route checks or, in tests, a single caller-supplied dialer.
+	ModelEgress *ModelEgressDialer
+	Egress      ServiceEgressDialer
 	// Nil measures the rate itself, from each send.
 	Meter InferUploadMeter
 	// Nil keeps nothing: the broker's own lookups settle the call.
@@ -199,7 +204,7 @@ type InferDirectPath struct {
 	broker     InferDirectBroker
 	gate       InferDirectGate
 	salts      InferDirectSalts
-	egress     ServiceEgressDialer
+	egress     *ModelEgressDialer
 	meter      InferUploadMeter
 	settlement InferDirectSettlement
 	reporter   InferDirectReporter
@@ -224,7 +229,7 @@ var _ InferRemotePath = (*InferDirectPath)(nil)
 
 // A direct path over args.
 func NewInferDirectPath(args *InferDirectPathArgs) (*InferDirectPath, error) {
-	if args == nil || args.Settings == nil || args.Broker == nil || args.Gate == nil || args.Salts == nil || args.Egress == nil {
+	if args == nil || args.Settings == nil || args.Broker == nil || args.Gate == nil || args.Salts == nil || (args.Egress == nil && args.ModelEgress == nil) {
 		return nil, errors.New("direct path: settings, a broker, the gate, the salts and an egress")
 	}
 	clock := args.Clock
@@ -243,12 +248,20 @@ func NewInferDirectPath(args *InferDirectPathArgs) (*InferDirectPath, error) {
 	if meter == nil {
 		meter = newInferUploadRate(args.Settings)
 	}
+	egress := args.ModelEgress
+	if egress == nil {
+		settings := DefaultPlanSettings()
+		settings.EgressWaitMax = 0
+		egress = &ModelEgressDialer{clock: clock, settings: settings, route: func(context.Context, *modelEgressRequest) (ServiceEgressDialer, string, error) {
+			return args.Egress, "", nil
+		}}
+	}
 	return &InferDirectPath{
 		settings:         args.Settings,
 		broker:           args.Broker,
 		gate:             args.Gate,
 		salts:            args.Salts,
-		egress:           args.Egress,
+		egress:           egress,
 		meter:            meter,
 		settlement:       args.Settlement,
 		reporter:         args.Reporter,
@@ -356,14 +369,21 @@ func (self *InferDirectPath) plan(ctx context.Context, call *InferCall) (*inferD
 	if plan.requestId, err = IdFromBytes(requestIdBytes); err != nil {
 		return nil, newInferError(InferErrorEngineFailed, "no request id: %s", err)
 	}
+	// the run's routing key, where the model's provider takes one (§50.6): derived from the salt the call carries
+	routingKey, err := inferCacheRoutingKeyFor(call, saltLine)
+	if err != nil {
+		return nil, newInferError(InferErrorEngineFailed, "%s", err)
+	}
 	request, err := half.BuildRequest(&InferProviderRequestArgs{
-		Call:            &saltedCall,
-		ProviderModelId: policyModel.ProviderModelId,
-		EffortParameter: effortParameter,
-		ZeroRetention:   policyModel.ZeroRetention,
-		Upstreams:       slices.Clone(policyModel.Upstreams),
-		CacheSaltLine:   saltLine,
-		CallerValue:     callerValue,
+		Call:             &saltedCall,
+		ProviderModelId:  policyModel.ProviderModelId,
+		EffortParameter:  effortParameter,
+		ZeroRetention:    policyModel.ZeroRetention,
+		Upstreams:        slices.Clone(policyModel.Upstreams),
+		CacheSaltLine:    saltLine,
+		CacheRoutingKey:  routingKey,
+		CacheWriteOptOut: self.settings.CacheForm.optOut(saltedRequest, policyModel.ProviderModelId, self.clock.Now()),
+		CallerValue:      callerValue,
 	})
 	if err != nil {
 		return nil, err
@@ -474,10 +494,12 @@ func (self *InferDirectPath) finish(ctx context.Context, call *InferCall, plan *
 	charge := self.keep(ctx, call, plan, result, usage, startedAt)
 	if usage != nil {
 		shown := *usage
+		shown.modelExit = call.Egress
 		if charge != nil && charge.Usage != nil {
 			shown.ChargeNanoUsd = charge.Usage.ChargeNanoUsd
 			shown.ProviderChargeNanoUsd = charge.Usage.ProviderChargeNanoUsd
 			shown.CoveredNanoUsd = charge.Usage.CoveredNanoUsd
+			shown.OverrunNanoUsd = charge.Usage.OverrunNanoUsd
 		}
 		emit(&InferEvent{Kind: InferEventUsage, Usage: &shown})
 	}
@@ -550,7 +572,12 @@ func (self *InferDirectPath) keep(ctx context.Context, call *InferCall, plan *in
 	if self.settlement == nil {
 		return nil
 	}
+	choice := call.Egress
+	if choice == "" {
+		choice = ModelEgressAuto
+	}
 	directCall := &InferDirectCall{
+		Egress:          choice,
 		Name:            call.Name,
 		Provider:        call.Entry.Provider,
 		CatalogVersion:  result.catalogVersion,
@@ -606,16 +633,16 @@ func init() {
 }
 
 // The direct path over sidecar's compute service client, remote catalog, policy gate and run salts, each looked up at
-// use; its egress FETCH-M13-01's, the Sidecar's SidecarEgress on auto.
+// use; its egress selected at admission and checked again when the window opens.
 func newSidecarInferDirectPath(sidecar *Sidecar, settings *InferSettings) (InferRemotePath, error) {
 	args := &InferDirectPathArgs{
-		Settings: settings,
-		Broker:   &inferSidecarDirectBroker{sidecar: sidecar, settings: settings},
-		Gate:     &inferSidecarDirectGate{sidecar: sidecar},
-		Salts:    &inferSidecarDirectSalts{sidecar: sidecar},
-		Egress:   &sidecarServiceEgressDialer{sidecar: sidecar},
-		Clock:    sidecar.clock,
-		Log:      sidecar.log,
+		Settings:    settings,
+		Broker:      &inferSidecarDirectBroker{sidecar: sidecar, settings: settings},
+		Gate:        &inferSidecarDirectGate{sidecar: sidecar},
+		Salts:       &inferSidecarDirectSalts{sidecar: sidecar},
+		ModelEgress: sidecar.ModelEgressDialer(),
+		Clock:       sidecar.clock,
+		Log:         sidecar.log,
 	}
 	if inferDirectSettlementRegistration != nil {
 		args.Settlement = inferDirectSettlementRegistration(sidecar)
@@ -703,6 +730,8 @@ func inferDirectBrokerError(call *InferCall, err error, now time.Time) *InferErr
 		retryAtMs = now.Add(refusal.RetryAfter).UnixMilli()
 	}
 	switch refusal.Code {
+	case ComputeRefusalPaused:
+		return &InferError{Code: InferErrorPaused, Model: call.Name, RetryAtMs: retryAtMs, Message: "Paid models are paused. Choose a local model or your plan."}
 	case "insufficient_quota":
 		return &InferError{Code: InferErrorInsufficientQuota, Model: call.Name, Reason: refusal.Reason, RetryAtMs: retryAtMs,
 			Message: "the broker refused the hold: " + refusal.Reason}

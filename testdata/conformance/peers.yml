@@ -434,17 +434,13 @@ compute:
   - row: The Harness
     design:
       - "event JSON goldens against Pi 1.5.0"
-      - "RPC interop with pinned `pig --mode rpc`"
-    owners: [HARN-M11-01, HARN-M14-07]
+    owners: [HARN-M11-01]
     milestone: M11
     tests: []
     peers:
       - peer: Pi
         pin: "1.5.0"
         source: "§18's Harness row: event JSON goldens against Pi 1.5.0"
-        runs: []
-      - peer: pig --mode rpc
-        unpinned: "HARN-M14-07 pins PiG's module version and hash (main at 40b509fb read for the design, Appendix E)"
         runs: []
 
   - row: The local engine
@@ -492,4 +488,67 @@ compute:
     peers:
       - peer: Llama Prompt Guard 2, 22M and 86M
         unpinned: "SAFE-M13-13's bench pins the model revisions the release's signed manifest names, per model and release"
+        runs: []
+  - row: Models in attached harnesses
+    design:
+      - "per harness and pinned release, each documented path run against the harness itself"
+    owners: [CTEST-M11-03]
+    milestone: M11
+    tests: [TestAttachedLivePath]
+    peers:
+      - peer: codex 0.172.0 app-server
+        pin: "0.172.0"
+        source: "DESIGN-COMPUTE.md Appendix E, Codex 0.172.0"
+        runs: []
+      - peer: codex 0.172.0 queue
+        pin: "0.172.0"
+        source: "DESIGN-COMPUTE.md Appendix E, Codex 0.172.0"
+        runs: []
+      - peer: codex 0.172.0 hook
+        pin: "0.172.0"
+        source: "DESIGN-COMPUTE.md Appendix E, Codex 0.172.0"
+        runs: []
+      - peer: claude 2.1.334 channel
+        pin: "2.1.334"
+        source: "DESIGN-COMPUTE.md Appendix E, Claude Code 2.1.334"
+        runs: []
+      - peer: claude 2.1.334 mod
+        pin: "2.1.334"
+        source: "DESIGN-COMPUTE.md Appendix E, Claude Code 2.1.334"
+        runs: []
+      - peer: claude 2.1.334 hook
+        pin: "2.1.334"
+        source: "DESIGN-COMPUTE.md Appendix E, Claude Code 2.1.334"
+        runs: []
+      - peer: agy 1.5.24 sidecar
+        pin: "1.5.24"
+        source: "DESIGN-COMPUTE.md §46.7, Antigravity 1.5.24 version reference only"
+        runs: []
+      - peer: agy 1.5.24 pull
+        pin: "1.5.24"
+        source: "DESIGN-COMPUTE.md §46.7, Antigravity 1.5.24 version reference only"
+        runs: []
+      - peer: agy 1.5.24 hook
+        pin: "1.5.24"
+        source: "DESIGN-COMPUTE.md §46.7, Antigravity 1.5.24 version reference only"
+        runs: []
+      - peer: copilot 1.0.118 notification
+        pin: "1.0.118"
+        source: "DESIGN-COMPUTE.md Appendix E, Copilot CLI 1.0.118"
+        runs: []
+      - peer: copilot 1.0.118 hook
+        pin: "1.0.118"
+        source: "DESIGN-COMPUTE.md Appendix E, Copilot CLI 1.0.118"
+        runs: []
+      - peer: grok 1.0.97 monitor
+        pin: "1.0.97"
+        source: "DESIGN-COMPUTE.md Appendix E, Grok Build 1.0.97 user guide"
+        runs: []
+      - peer: grok 1.0.97 hook
+        pin: "1.0.97"
+        source: "DESIGN-COMPUTE.md Appendix E, Grok Build 1.0.97 user guide"
+        runs: []
+      - peer: gemini 0.71.1 hook
+        pin: "0.71.1"
+        source: "DESIGN-COMPUTE.md Appendix E, Gemini CLI 0.71.1"
         runs: []

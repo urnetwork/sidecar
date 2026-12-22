@@ -259,6 +259,37 @@
         {"number":6,"name":"act_index","kind":"uint32"},
         {"number":7,"name":"act_path","kind":"repeated bytes"}
       ]
+    },
+    {
+      "name": "urnetwork.sidecar.ModelCallBody",
+      "fields": [
+        {"number":1,"name":"model","kind":"string"},
+        {"number":2,"name":"provider","kind":"string"},
+        {"number":3,"name":"request_id","kind":"string"},
+        {"number":4,"name":"input_tokens","kind":"uint64"},
+        {"number":5,"name":"output_tokens","kind":"uint64"},
+        {"number":6,"name":"cache_read_tokens","kind":"uint64"},
+        {"number":7,"name":"cache_write_tokens","kind":"uint64"},
+        {"number":8,"name":"reported_micro_usd","kind":"uint64"},
+        {"number":9,"name":"started_millis","kind":"int64"},
+        {"number":10,"name":"duration_millis","kind":"uint32"},
+        {"number":11,"name":"attestation","kind":"message urnetwork.sidecar.AttestationResult"},
+        {"number":12,"name":"route","kind":"string"},
+        {"number":13,"name":"catalog_version","kind":"uint64"},
+        {"number":14,"name":"platform","kind":"message urnetwork.sidecar.ModelField"},
+        {"number":15,"name":"context","kind":"message urnetwork.sidecar.CallContext"},
+        {"number":16,"name":"tier","kind":"string"},
+        {"number":17,"name":"seller_choice","kind":"string"},
+        {"number":18,"name":"exit","kind":"string"}
+      ]
+    },
+    {
+      "name": "urnetwork.sidecar.ProgramAgentBody",
+      "fields": [
+        {"number":1,"name":"spec_json","kind":"bytes"},
+        {"number":2,"name":"role","kind":"string"},
+        {"number":3,"name":"plan_model_picked","kind":"bool"}
+      ]
     }
   ],
   "enums": [
@@ -297,6 +328,7 @@
         {"number":5127,"name":"EVIDENCE_RESULT"},
         {"number":5128,"name":"ENCLAVE_SETTINGS"},
         {"number":5129,"name":"ENCLAVE_SETTINGS_RESULT"},
+        {"number":5130,"name":"ENCLAVE_MODEL_OPEN"},
         {"number":5377,"name":"TLS_EDGE_OPEN"},
         {"number":5378,"name":"TLS_HINT"},
         {"number":5379,"name":"TLS_CHARGE_BIND"},
@@ -437,6 +469,7 @@
         {"number":6152,"name":"SIGNED_ATTACH_ORIGIN"},
         {"number":6153,"name":"SIGNED_DISCLOSURE_ACK"},
         {"number":6154,"name":"SIGNED_ENCLAVE_SETUP"},
+        {"number":6156,"name":"SIGNED_HUMAN_INPUT"},
         {"number":6401,"name":"SIGNED_BRIDGE_BLOCK"},
         {"number":6402,"name":"SIGNED_BRIDGE_ADDRESS"},
         {"number":6403,"name":"SIGNED_BRIDGE_ROUTE"},

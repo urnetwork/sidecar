@@ -84,6 +84,8 @@ type SearchManifestFile struct {
 	Run SearchVersionRunId
 	// A bucket file's window in days, from its header or manifest; 0 for others.
 	WindowDays uint32
+	// Verified extractor of a posting file. Missing on manifests from before the mail privacy migration.
+	Extractor uint32
 	// The coverage rows a head or backfill header carries, per content ref (§11.14's coverage row).
 	Coverage []*SearchManifestFileCoverage
 	// A small file's plaintext (the settings, the erasure set, a manifest), kept sealed with the manifest so a snapshot
@@ -252,6 +254,7 @@ type searchManifestFileWire struct {
 	Signer    string                   `json:"signer"`
 	Run       uint64                   `json:"run,omitempty"`
 	Window    uint32                   `json:"window_days,omitempty"`
+	Extractor uint32                   `json:"extractor,omitempty"`
 	Coverage  []searchFileCoverageWire `json:"coverage,omitempty"`
 	Small     []byte                   `json:"small,omitempty"`
 }
@@ -372,7 +375,7 @@ func searchManifestFileWireOf(file *SearchManifestFile) searchManifestFileWire {
 		Path: file.Path, Version: file.Version, Sha256: hex.EncodeToString(file.ContentSha256[:]), Bytes: file.ByteCount,
 		All: file.Partition.All, StartDay: file.Partition.StartDay, State: string(file.State),
 		TimeMinMs: file.TimeMinMs, TimeMaxMs: file.TimeMaxMs, Signer: hex.EncodeToString(file.Signer[:]), Run: uint64(file.Run),
-		Window: file.WindowDays, Small: file.Small,
+		Window: file.WindowDays, Small: file.Small, Extractor: file.Extractor,
 	}
 	for _, row := range file.Coverage {
 		wire.Coverage = append(wire.Coverage, searchFileCoverageWire{RefId: hex.EncodeToString(row.RefId[:]), Version: row.Version, Horizon: row.Horizon})
@@ -403,7 +406,7 @@ func (self searchManifestFileWire) file() (*SearchManifestFile, error) {
 		Path: self.Path, Version: self.Version, ContentSha256: sum, ByteCount: self.Bytes,
 		Partition: SearchCachePartition{All: self.All, StartDay: self.StartDay}, State: state,
 		TimeMinMs: self.TimeMinMs, TimeMaxMs: self.TimeMaxMs, Signer: signer, Run: SearchVersionRunId(self.Run),
-		WindowDays: self.Window, Small: self.Small,
+		WindowDays: self.Window, Small: self.Small, Extractor: self.Extractor,
 	}
 	for _, rowWire := range self.Coverage {
 		refId, err := searchIdOfWire(rowWire.RefId)
@@ -738,4 +741,70 @@ func (self *SearchManifest) check() error {
 		}
 	}
 	return nil
+}
+
+// An erasure set applies across roots. Mail also inherits the admin's legacy settings while a new root is built.
+// Neither exception admits an old slot, shard, manifest or version run (QD-2016).
+func searchPathInRoot(path indexPath, number uint32) bool {
+	return path.kind == indexPathErasureSet || path.rootNumber == number ||
+		(number == indexMailRootNumber && path.rootNumber == indexRootNumber && path.kind == indexPathSettings)
+}
+
+// Effective settings during a migration come from the newest settings commit, independently of path version.
+func (self *SearchManifest) settingsPath() string {
+	companion := searchRootCompanion(self.Root)
+	current := (indexPaths{root: self.Root}).settings()
+	if self.Root != indexNewPaths(companion, indexMailRootNumber).root {
+		return current
+	}
+	previous := indexNewPaths(companion, indexRootNumber).settings()
+	var latest *SearchSyncWanted
+	for _, file := range self.Listing {
+		if (file.Path == current || file.Path == previous) && (latest == nil || latest.CommitVersion < file.CommitVersion ||
+			latest.CommitVersion == file.CommitVersion && file.Path == current) {
+			latest = file
+		}
+	}
+	if latest != nil {
+		return latest.Path
+	}
+	return ""
+}
+
+// Before opening version runs, counting candidates or serving a ref, require a current mail root whose posting
+// files all carry a verified extractor. A lock, a partial build or an empty legacy cache cannot establish coverage.
+func (self *SearchManifest) readyForRoot(number uint32) bool {
+	companion := searchRootCompanion(self.Root)
+	if self.Root != indexNewPaths(companion, number).root {
+		return false
+	}
+	if number != indexMailRootNumber {
+		return true
+	}
+	settingsPath := self.settingsPath()
+	settingsHeld := settingsPath == ""
+	held := false
+	for _, file := range self.Files {
+		path, ok := indexParsePath(file.Path, companion)
+		if !ok || !searchPathInRoot(path, number) {
+			return false
+		}
+		switch path.kind {
+		case indexPathSettings:
+			if file.Path == settingsPath {
+				settings, err := indexDecodeSettings(file.Small)
+				if err != nil || file.State != SearchManifestHeld {
+					return false
+				}
+				settingsHeld = true
+				held = held || settings.Off
+			}
+		case indexPathSlot, indexPathLargeEntry, indexPathBucketShard, indexPathAllShard:
+			if file.State != SearchManifestHeld || file.Extractor != indexMailExtractorId {
+				return false
+			}
+			held = true
+		}
+	}
+	return held && settingsHeld
 }

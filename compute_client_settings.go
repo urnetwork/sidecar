@@ -21,6 +21,10 @@ import (
 // DESIGN-COMPUTE §9, the device's compute client: the balance, purchases, auto-renew and the spend view
 // (BAL-M12-17).
 type ComputeClientSettings struct {
+	// The same rate and reserve threshold the ledger uses.
+	StoragePrice ComputeStoragePrice
+	// At most 10,000 local, final scheduled savings per live generation.
+	WaitSavingMaxCount int
 	// How often the client reads the balance while no client generation holds the compute push topic, the path
 	// compute-plan-compute-low-delivery settles (QD-1238): 1 hour. While a generation holds it, each hint and resync
 	// prompts a read instead, so a device online with push never polls. Non-positive turns the poll off, leaving
@@ -41,8 +45,16 @@ type ComputeClientSettings struct {
 	// §9.5's Stripe packs, in credits, a credit one US dollar: 10, 25, 50, 100, 250 and 500. None of 5, on which
 	// Stripe's fees take 9% (§10.6). A format of what Checkout sells, which api holds too.
 	StripePackCredits []int64
-	// §9.8's monthly plan, in credits a month: 10, 25, 50, 100 or 250.
-	MonthlyPlanCredits []int64
+	// §48.7's credits through Checkout: bought in steps of $5, from $5 to $500 a purchase, at a dollar a credit
+	// (D-TIER-3). A format of what Checkout sells, which api's ledger holds too.
+	CreditStepNanoUsd int64
+	CreditMinNanoUsd  int64
+	CreditMaxNanoUsd  int64
+	// A day after dismissal before another prompt for that action.
+	NotNowInterval time.Duration
+	// An agent's x402 top-up in $5 steps, one to twenty per payment.
+	CryptoStepMinCount int64
+	CryptoStepMaxCount int64
 	// The hosts a Checkout url may name, each over https: Stripe Checkout's own, checkout.stripe.com. A url naming
 	// any other is refused before any surface opens it, so an answer api did not mean cannot send a person's card
 	// elsewhere.
@@ -87,6 +99,8 @@ type ComputeClientSettings struct {
 func DefaultComputeClientSettings() *ComputeClientSettings {
 	spend := protocol.DefaultComputeSpendSettings()
 	return &ComputeClientSettings{
+		StoragePrice:                  DefaultComputeStoragePrice(),
+		WaitSavingMaxCount:            10_000,
 		BalancePollInterval:           1 * time.Hour,
 		BalanceReadMinInterval:        5 * time.Second,
 		BalanceRetryFirstInterval:     30 * time.Second,
@@ -94,7 +108,12 @@ func DefaultComputeClientSettings() *ComputeClientSettings {
 		BalanceRetryMaxCount:          6,
 		RequestTimeout:                30 * time.Second,
 		StripePackCredits:             []int64{10, 25, 50, 100, 250, 500},
-		MonthlyPlanCredits:            []int64{10, 25, 50, 100, 250},
+		CreditStepNanoUsd:             5 * 1_000_000_000,
+		CreditMinNanoUsd:              5 * 1_000_000_000,
+		CreditMaxNanoUsd:              500 * 1_000_000_000,
+		NotNowInterval:                24 * time.Hour,
+		CryptoStepMinCount:            1,
+		CryptoStepMaxCount:            20,
 		CheckoutHosts:                 []string{"checkout.stripe.com"},
 		CheckoutUrlMaxByteCount:       2 * 1024,
 		PromoCodeMinCharacterCount:    8,

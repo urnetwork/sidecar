@@ -200,8 +200,10 @@ type testServiceCalls struct {
 
 // What a test's service world is made with.
 type testServiceCallsArgs struct {
-	world  *sidecar.ServiceWorldArgsForTest
-	device *sidecar.ConnectDeviceArgsForTest
+	// The Worker starts with a grant previously sealed by the desktop.
+	existing func(*testServiceCalls)
+	world    *sidecar.ServiceWorldArgsForTest
+	device   *sidecar.ConnectDeviceArgsForTest
 }
 
 // Graph's rules as the launch definition has them on .example hosts, with a synthetic notes feature beside, whose writes
@@ -268,7 +270,11 @@ func newTestServiceCalls(t *testing.T, args *testServiceCallsArgs) *testServiceC
 	calls.testConnect.world.SetEgress(egress)
 	calls.definitions.set(t, calls.googleRules(), calls.microsoftRules(), calls.oktaDefinition())
 	calls.desktop = calls.testConnect.world.Device(args.device)
-	calls.connectMicrosoft("work", "calendar", "notes")
+	if args.existing != nil {
+		args.existing(calls)
+	} else {
+		calls.connectMicrosoft("work", "calendar", "notes")
+	}
 	worldArgs := args.world
 	if worldArgs == nil {
 		worldArgs = &sidecar.ServiceWorldArgsForTest{}
@@ -539,8 +545,12 @@ func TestServiceCallRequestHeaders(t *testing.T) {
 	calls.must("{\"connection\":\"work\",\"method\":\"POST\",\"path\":\"/v1.0/me/notes\",\"body\":{\"z\":1e2,\"a\":\"\\u003cb\\u003e\\u202e\", \"n\":12345678901234567890}}")
 	calls.must(`{"connection":"work","method":"DELETE","path":"/v1.0/me/notes","body":null}`)
 	taken := calls.api.taken()
-	if len(taken) != 2 {
+	if len(taken) != 3 {
 		t.Fatalf("%d requests", len(taken))
+	}
+	if check := taken[2]; check.method != http.MethodGet || check.path != taken[1].path || check.host != taken[1].host || check.query != taken[1].query ||
+		check.body != "" || check.header.Get("Cookie") != "" || check.header.Get("Content-Type") != "" {
+		t.Fatal("the delete check must issue just one bodyless read on the same resource")
 	}
 	post := taken[0]
 	token, _ := strings.CutPrefix(post.header.Get("Authorization"), "Bearer ")
@@ -1485,5 +1495,282 @@ func TestServiceCallCanaryToken(t *testing.T) {
 				t.Errorf("a token reached %.300s", text)
 			}
 		}
+	}
+}
+
+// A private host for one synthetic input, kept apart from the agent tools.
+type testServiceHumanHost struct {
+	request  *sidecar.HumanInputRequest
+	supplied []byte
+}
+
+// Hands off ownership of a synthetic value for the duration of one call.
+func (self *testServiceHumanHost) Prompt(ctx context.Context, request *sidecar.HumanInputRequest) (*sidecar.HumanInputAnswer, error) {
+	self.request = request
+	uses := []string{""}
+	proof, err := request.Approval(uses)
+	return &sidecar.HumanInputAnswer{DeviceId: request.DeviceId, Values: [][]byte{self.supplied}, Uses: uses, Proof: proof}, err
+}
+
+// No proof for another call is accepted.
+func (self *testServiceHumanHost) Verify(ctx context.Context, device sidecar.Id, approved []byte, proof []byte) error {
+	if !bytes.Equal(approved, proof) {
+		return sidecar.ErrHumanInputDeclined
+	}
+	return nil
+}
+
+// A service sees the filled body once over the fixture's TLS channel.
+// Even a malicious ETag or id cannot carry it to a record or the model.
+func TestHumanInputServiceCall(t *testing.T) {
+	const value = "synthetic-plum-772"
+	host := &testServiceHumanHost{supplied: []byte(value)}
+	settings := sidecar.DefaultHumanInputSettings()
+	settings.DeviceId = sidecar.NewId()
+	settings.Host = host
+	input, err := sidecar.NewHumanInput(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := newTestServiceCalls(t, &testServiceCallsArgs{world: &sidecar.ServiceWorldArgsForTest{HumanInput: input}})
+	defer input.EndRun(calls.world.RunId())
+	calls.api.handle(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("ETag", value)
+		io.WriteString(w, `{"id":"`+value+`"}`)
+	})
+	result := calls.must(`{"connection":"work","method":"POST","path":"/v1.0/me/notes","body":{"title":"⟦ask:text:Note⟧"}}`)
+	written := calls.api.taken()
+	if len(written) != 1 || written[0].host != testServiceGraphHost || !strings.Contains(written[0].body, value) {
+		t.Fatal("incorrect service or body")
+	}
+	if host.request == nil || !strings.Contains(host.request.Call, "⟦ask:text:Note⟧") || host.request.Destination.Origin != "https://"+testServiceGraphHost+":443" {
+		t.Fatal("incorrect approval scope")
+	}
+	if !bytes.Equal(host.supplied, make([]byte, len(value))) {
+		t.Fatal("dialog buffer retained")
+	}
+	data, err := json.Marshal([]any{result.Text, string(result.Details), calls.log.Lines(), host.request})
+	if err != nil || bytes.Contains(data, []byte(value)) {
+		t.Fatal("human-only value in a result, a log or the approval")
+	}
+	for _, event := range calls.world.Events() {
+		if bytes.Contains(event, []byte(value)) {
+			t.Fatal("human-only value in a harness event")
+		}
+	}
+}
+
+// A late success must not turn an expired write into a completed one.
+// The request reached the fixture, so its result remains uncertain even
+// when a private body requires suppressing transport errors.
+func TestHumanInputServiceDeadline(t *testing.T) {
+	const value = "synthetic-plum-773"
+	host := &testServiceHumanHost{supplied: []byte(value)}
+	settings := sidecar.DefaultHumanInputSettings()
+	settings.DeviceId = sidecar.NewId()
+	settings.Host = host
+	input, err := sidecar.NewHumanInput(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := newTestServiceCalls(t, &testServiceCallsArgs{world: &sidecar.ServiceWorldArgsForTest{HumanInput: input}})
+	defer input.EndRun(calls.world.RunId())
+	calls.api.handle(func(w http.ResponseWriter, r *http.Request) {
+		calls.testConnect.world.Advance(sidecar.DefaultOauthSettings().CallTimeout)
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("ETag", value)
+		io.WriteString(w, `{"id":"`+value+`"}`)
+	})
+	_, err = calls.call(`{"connection":"work","method":"POST","path":"/v1.0/me/notes","body":{"title":"⟦ask:text:Note⟧"}}`)
+	if sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeTimeout || !strings.Contains(err.Error(), "may have reached") {
+		t.Fatalf("deadline produced %v instead of an uncertain timeout", sidecar.ServiceErrorCodeOf(err))
+	}
+	written := calls.api.taken()
+	if len(written) != 1 || !strings.Contains(written[0].body, value) || !bytes.Equal(host.supplied, make([]byte, len(value))) {
+		t.Fatal("private request repeated or not cleared")
+	}
+	data, encodeErr := json.Marshal([]any{err.Error(), calls.log.Lines(), host.request})
+	if encodeErr != nil || bytes.Contains(data, []byte(value)) {
+		t.Fatal("private body in a timeout or log")
+	}
+}
+
+// The service clock can reach a deadline before a pending timer's
+// goroutine runs. Leave the world's timers in place and advance only
+// the reading the component sees when it receives the reply.
+type testServiceDeadlineClock struct {
+	sidecar.Clock
+
+	stateLock   sync.Mutex
+	offset      time.Duration
+	afterSample func()
+}
+
+// Sample the device clock, then optionally move it while the body is read.
+func (self *testServiceDeadlineClock) Now() time.Time {
+	now := self.Clock.Now()
+	var afterSample func()
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		now = now.Add(self.offset)
+		afterSample, self.afterSample = self.afterSample, nil
+	}()
+	if afterSample != nil {
+		afterSample()
+	}
+	return now
+}
+
+// Move the reading, keeping any armed callback pending.
+func (self *testServiceDeadlineClock) advance(by time.Duration) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.offset += by
+}
+
+// Once the API has the request, the next sample is the status check.
+func (self *testServiceDeadlineClock) afterStatus(action func()) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.afterSample = action
+}
+
+// Use a nondefault bound on the service component alone.
+func newTestServiceDeadline(t *testing.T, input *sidecar.HumanInput) (*testServiceCalls, *testServiceDeadlineClock, time.Duration) {
+	t.Helper()
+	settings := sidecar.DefaultOauthSettings()
+	settings.CallTimeout /= 2
+	clock := &testServiceDeadlineClock{}
+	calls := newTestServiceCalls(t, &testServiceCallsArgs{
+		existing: func(calls *testServiceCalls) {
+			calls.connectMicrosoft("work", "calendar", "notes")
+			clock.Clock = calls.testConnect.world.Clock()
+		},
+		world: &sidecar.ServiceWorldArgsForTest{HumanInput: input, Settings: settings, Clock: clock},
+	})
+	return calls, clock, settings.CallTimeout
+}
+
+// A private write whose success arrives exactly at the deadline stays
+// uncertain even if the timer callback has not run.
+func TestHumanInputServiceDeadlinePending(t *testing.T) {
+	const value = "synthetic-apricot-214"
+	host := &testServiceHumanHost{supplied: []byte(value)}
+	settings := sidecar.DefaultHumanInputSettings()
+	settings.DeviceId = sidecar.NewId()
+	settings.Host = host
+	input, err := sidecar.NewHumanInput(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls, clock, timeout := newTestServiceDeadline(t, input)
+	defer input.EndRun(calls.world.RunId())
+	calls.api.handle(func(w http.ResponseWriter, r *http.Request) {
+		clock.advance(timeout)
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("ETag", value)
+		io.WriteString(w, `{"id":"`+value+`"}`)
+	})
+	result, err := calls.call(`{"connection":"work","method":"POST","path":"/v1.0/me/notes","body":{"title":"⟦ask:text:Note⟧"}}`)
+	if result != nil || sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeTimeout || !strings.Contains(err.Error(), "may have reached") {
+		t.Fatal("the private write did not report an uncertain timeout")
+	}
+	requests := calls.api.taken()
+	if len(requests) != 1 || !strings.Contains(requests[0].body, value) || !bytes.Equal(host.supplied, make([]byte, len(value))) {
+		t.Fatal("the private write was not sent exactly once and cleared")
+	}
+	data, err := json.Marshal([]any{err.Error(), calls.log.Lines(), host.request})
+	if err != nil || bytes.Contains(data, []byte(value)) {
+		t.Fatal("private value in the timeout, log or prompt")
+	}
+	for _, event := range calls.world.Events() {
+		if bytes.Contains(event, []byte(value)) {
+			t.Fatal("private value in an event")
+		}
+	}
+}
+
+// A reply still inside the configured bound keeps its status and id.
+func TestServiceCallDeadlineBeforeExpiry(t *testing.T) {
+	calls, clock, timeout := newTestServiceDeadline(t, nil)
+	calls.api.handle(func(w http.ResponseWriter, r *http.Request) {
+		clock.advance(timeout - time.Nanosecond)
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"id":"just-in-time"}`)
+	})
+	result := calls.must(`{"connection":"work","method":"POST","path":"/v1.0/me/notes","body":{}}`)
+	if result.Text != `{"status":200,"id":"just-in-time"}` || len(calls.api.taken()) != 1 {
+		t.Fatal("the timely response was lost or the call was repeated")
+	}
+}
+
+// A read whose status was timely cannot return a body at the deadline.
+func TestServiceCallDeadlineLateBody(t *testing.T) {
+	calls, clock, timeout := newTestServiceDeadline(t, nil)
+	calls.api.handle(func(w http.ResponseWriter, r *http.Request) {
+		clock.afterStatus(func() { clock.advance(timeout) })
+		w.Header().Set("Content-Type", "text/plain")
+		io.WriteString(w, "late reply")
+	})
+	result, err := calls.call(`{"connection":"work","method":"GET","path":"/v1.0/me/notes/1"}`)
+	if result != nil || sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeTimeout || strings.Contains(err.Error(), "may have reached") {
+		t.Fatal("the late read did not report a timeout")
+	}
+}
+
+// An expired 401 cannot authorize refreshing and sending a write again.
+func TestServiceCallDeadlineLateUnauthorized(t *testing.T) {
+	calls, clock, timeout := newTestServiceDeadline(t, nil)
+	calls.api.handle(func(w http.ResponseWriter, r *http.Request) {
+		clock.advance(timeout)
+		w.WriteHeader(http.StatusUnauthorized)
+	})
+	result, err := calls.call(`{"connection":"work","method":"POST","path":"/v1.0/me/notes","body":{}}`)
+	if result != nil || sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeTimeout || !strings.Contains(err.Error(), "may have reached") || len(calls.api.taken()) != 1 {
+		t.Fatal("a late 401 settled or repeated the write")
+	}
+}
+
+// Cancellation wins if the caller leaves while the body reaches its deadline.
+func TestServiceCallDeadlineCanceledBody(t *testing.T) {
+	calls, clock, timeout := newTestServiceDeadline(t, nil)
+	ctx, cancel := context.WithCancel(testConnectContext(t))
+	defer cancel()
+	calls.api.handle(func(w http.ResponseWriter, r *http.Request) {
+		clock.afterStatus(func() {
+			clock.advance(timeout)
+			cancel()
+		})
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"id":"already-canceled"}`)
+	})
+	result, err := calls.world.Call(ctx, sidecar.ServiceToolCall, `{"connection":"work","method":"POST","path":"/v1.0/me/notes","body":{}}`)
+	if result != nil || !errors.Is(err, context.Canceled) || len(calls.api.taken()) != 1 {
+		t.Fatal("a canceled write released a response, lost cancellation or repeated")
+	}
+}
+
+// An approved write whose body misses the deadline keeps its sending
+// note. A lookup and a retry both remain uncertain without another send.
+func TestServiceComponentDeadlineNeverResent(t *testing.T) {
+	calls, clock, timeout := newTestServiceDeadline(t, nil)
+	calls.api.handle(func(w http.ResponseWriter, r *http.Request) {
+		clock.afterStatus(func() { clock.advance(timeout) })
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"id":"too-late"}`)
+	})
+	const key = "test-deadline"
+	result, err := calls.approved(key)
+	if result != nil || sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeTimeout || !strings.Contains(err.Error(), "may have reached") {
+		t.Fatal("a late body settled the approved write")
+	}
+	restarted := calls.world.NewComponent(calls.world.Entries)
+	if outcome := calls.lookup(restarted, key); outcome.State != sidecar.ApprovalOutcomeUncertain || len(outcome.EffectRef) != 0 {
+		t.Fatal("the late response was kept")
+	}
+	if outcome := calls.world.Gate.RunAgain(testConnectContext(t), []byte(key)); outcome.State != sidecar.ApprovalOutcomeUncertain || len(calls.api.taken()) != 1 {
+		t.Fatal("a retry settled or repeated the expired write")
 	}
 }

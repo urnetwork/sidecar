@@ -10,9 +10,11 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // A HarnessPrograms that keeps each record it is asked for, answering the errors a test queues, then nil.
@@ -34,6 +36,11 @@ func (self *testHarnessPrograms) PromptProgramName(text string, fallback string)
 		}
 	}
 	return programPromptLine(fallback, DefaultProgramSettings())
+}
+
+// Keep the input text separate from the derived display name in this capture fixture.
+func (self *testHarnessPrograms) CapturePromptProgram(text string, fallback string) (*ProgramPromptStart, error) {
+	return &ProgramPromptStart{Name: self.PromptProgramName(text, fallback), startingPrompt: text}, nil
 }
 
 func (self *testHarnessPrograms) RecordPromptProgram(ctx context.Context, start *ProgramPromptStart) error {
@@ -171,10 +178,52 @@ func TestChildTakesParentsProgram(t *testing.T) {
 	world := newHarnessLaunchTestWorld(t, router, &HarnessArgs{Programs: programs})
 	parent := world.agent(t, &HarnessAgentSpec{Name: "lead"})
 	program := parent.(*harnessAgent).spec.Program
+	requestFor := func(agent HarnessAgent) *InferRequest {
+		t.Helper()
+		request := harnessLaunchRequest(t, router)
+		if request.AgentId == nil || *request.AgentId != agent.Id() || request.RunId == nil || *request.RunId != agent.Run().Id() {
+			t.Fatalf("expected a request from %s on its own run", agent.Name())
+		}
+		return request
+	}
 	router.script(harnessTextCall("Started."))
-	testProgramPrompt(t, parent, "Plan the release")
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
+	defer cancel()
+	if err := parent.Prompt(ctx, "Plan the release", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := parent.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	requestFor(parent)
 
-	router.script(harnessTextCall("Helper done."), harnessTextCall("Checker done."))
+	// Keep both children in flight before either answer can wake the parent
+	// and consume the other child's scripted reply.
+	holdAnswer := func(answer string) func(HarnessAgent) {
+		call := harnessTextCall(answer)
+		call.release = make(chan struct{})
+		release := sync.OnceFunc(func() { close(call.release) })
+		t.Cleanup(release)
+		router.script(call)
+		return func(child HarnessAgent) {
+			t.Helper()
+			router.script(harnessTextCall("Received."))
+			release()
+			harnessAwaitFamily(t, child, parent)
+			wake := requestFor(parent)
+			payload, err := harnessJsonOf(&harnessAgentOut{Agent: child.Id().String(), Name: child.Name(), Status: "settled",
+				StopReason: HarnessStopEnded, Message: answer})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.ContainsFunc(wake.Messages, func(message *InferMessage) bool {
+				return message.Role == InferRoleUser && message.Text() == "Child answer\n"+payload
+			}) {
+				t.Fatalf("the parent did not receive %s's answer", child.Name())
+			}
+		}
+	}
+	finishHelper := holdAnswer("Helper done.")
 	result, err := harnessAgentToolCall(t, world, parent, HarnessToolAgentLaunch,
 		`{"name":"helper","model":"`+harnessTestModel+`","instructions":"Find the failing test."}`)
 	if err != nil {
@@ -184,16 +233,27 @@ func TestChildTakesParentsProgram(t *testing.T) {
 	if !ok {
 		t.Fatal("agent_launch's child is not open")
 	}
-	checker, err := world.harness.Launch(context.Background(), parent.Id(), &HarnessLaunchSpec{
+	requestFor(helper)
+	finishChecker := holdAnswer("Checker done.")
+	checker, err := world.harness.Launch(t.Context(), parent.Id(), &HarnessLaunchSpec{
 		Name: "checker", Model: harnessTestModel, Instructions: "Check the notes.",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	requestFor(checker)
+	if !helper.Running() || !checker.Running() {
+		t.Fatal("both children must be running before either replies")
+	}
+	finishHelper(helper)
+	finishChecker(checker)
+	router.stateLock.Lock()
+	requests, unused := len(router.requests), len(router.calls)
+	router.stateLock.Unlock()
+	if requests != 5 || unused != 0 {
+		t.Fatalf("expected one prompt, two child calls and two parent wakes, got %d requests and %d unused replies", requests, unused)
+	}
 	for _, child := range []HarnessAgent{helper, checker} {
-		if err := child.WaitForIdle(context.Background()); err != nil {
-			t.Fatal(err)
-		}
 		childProgram := child.(*harnessAgent).spec.Program
 		if childProgram == nil || *childProgram != *program {
 			t.Fatalf("%s took program %v, not its parent's %s", child.Name(), childProgram, program)
@@ -327,6 +387,7 @@ func TestPromptProgramRetriesUntilRecorded(t *testing.T) {
 	testProgramPrompt(t, agent, "Third time")
 	asked := programs.asked()
 	if len(asked) != 2 || asked[0].Name != "First things first" || asked[1].Name != "First things first" ||
+		asked[0].startingPrompt != "First things first" || asked[1].startingPrompt != asked[0].startingPrompt ||
 		asked[0].ProgramId != asked[1].ProgramId {
 		t.Fatalf("the records asked: %+v", asked)
 	}
@@ -416,11 +477,12 @@ func TestHarnessReopenAfterRecordAsksNoMore(t *testing.T) {
 		t.Fatalf("the first prompts asked %+v", asked)
 	}
 	byRun := marks()
-	if run := byRun[recorded.Run().Id()]; run == nil || run.PromptProgram || run.Program == nil ||
+	if run := byRun[recorded.Run().Id()]; run == nil || run.PromptProgram || run.PendingPrompt != nil || run.Program == nil ||
 		*run.Program != *recorded.(*harnessAgent).spec.Program || run.WorkPlanReminderCount != 1 {
 		t.Fatalf("the recorded run's record: %+v", run)
 	}
-	if run := byRun[unrecorded.Run().Id()]; run == nil || !run.PromptProgram {
+	if run := byRun[unrecorded.Run().Id()]; run == nil || !run.PromptProgram || run.PendingPrompt == nil ||
+		run.PendingPrompt.Text != "Book the rooms" {
 		t.Fatalf("the unrecorded run's record: %+v", run)
 	}
 
@@ -444,10 +506,49 @@ func TestHarnessReopenAfterRecordAsksNoMore(t *testing.T) {
 	}
 	asked := programs.asked()
 	if len(asked) != 3 || asked[2].RunId != unrecorded.Run().Id() ||
-		asked[2].ProgramId != *unrecorded.(*harnessAgent).spec.Program {
+		asked[2].ProgramId != *unrecorded.(*harnessAgent).spec.Program || asked[2].startingPrompt != "Book the rooms" ||
+		asked[2].Name != "Book the rooms" || asked[2].Trusted != asked[1].Trusted {
 		t.Fatalf("the reopened runs' prompts asked %+v", asked)
 	}
-	if run := marks()[unrecorded.Run().Id()]; run == nil || run.PromptProgram {
+	if run := marks()[unrecorded.Run().Id()]; run == nil || run.PromptProgram || run.PendingPrompt != nil {
 		t.Fatalf("the unrecorded run's record once its version landed: %+v", run)
+	}
+}
+
+// Reopening a legacy run must leave its original first turn in place.
+func TestHarnessReopenDoesNotReplaceLegacyFirstTurn(t *testing.T) {
+	router := newHarnessScriptedRouter(t)
+	programs := &testHarnessPrograms{errs: []error{ErrProgramJournalUnavailable}}
+	store := testWorkPlanReminderRegistryStore(t)
+	openRuns := &harnessStoreOpenRuns{store: func() (SidecarStore, error) { return store, nil }}
+	world := newHarnessLaunchTestWorld(t, router, &HarnessArgs{OpenRuns: openRuns, Programs: programs})
+	agent := world.agent(t, &HarnessAgentSpec{Name: "lead"})
+	router.script(harnessTextCall("Drafted."), harnessTextCall("Updated."))
+	testProgramPrompt(t, agent, "First task")
+	runs, err := openRuns.List()
+	if err != nil || len(runs) != 1 || runs[0].PendingPrompt == nil {
+		t.Fatal("missing the sealed retry")
+	}
+	// Simulate a previous writer that kept only the pending boolean.
+	runs[0].PendingPrompt = nil
+	if err := openRuns.Put(runs[0]); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := NewHarness(&HarnessArgs{
+		Router: world.router, Journal: world.journal, Skill: world.skill, Runs: world.runs, Clock: world.clock,
+		Tools: harnessAgentTestSpecs(), TurnHooks: map[string]HarnessTurnHook{}, OpenRuns: openRuns,
+		RunReader: &harnessTestRunReader{journal: world.journal}, WorkspaceParent: t.TempDir(), Programs: programs,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(restarted.Close)
+	reopened, err := restarted.Reopen(t.Context())
+	if err != nil || len(reopened) != 1 {
+		t.Fatal("legacy run failed to reopen")
+	}
+	testProgramPrompt(t, reopened[0], "Never the first task")
+	if len(programs.asked()) != 1 {
+		t.Fatal("recovered a task from history or the next turn")
 	}
 }

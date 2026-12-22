@@ -59,6 +59,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -174,6 +175,8 @@ type MailReceiverStream struct {
 
 // What NewMailReceiver builds on.
 type MailReceiverArgs struct {
+	// The indexer enclave's additional serving restrictions, nil for an ordinary receiver.
+	Indexer *EnclaveIndexerServingGate
 	// mx, or mx.<scope> for a Team scope's receiver, as POST /dns/key-record and smtp/25/<host> name it.
 	Host string
 	// Sidecar.Listen, through §5.4's gate, which may answer *ApprovalPendingError.
@@ -235,6 +238,11 @@ type MailReceiverStatus struct {
 
 // §15.5's receiver. See the file header.
 type MailReceiver struct {
+	// Shared by the direct listener and the edge's streams (§22.8, FS-150).
+	olderTlsSessionCount atomic.Uint64
+
+	// Desktop-only private authority lookup, installed before the receiver starts.
+	recordLookup mailKeyLookup
 	// The direct-MX listener shares the lifetime of the approved registration.
 	runDirect func(context.Context)
 	// Closed after the registration, key worker and every registered or direct session have exited.
@@ -258,12 +266,15 @@ type MailReceiver struct {
 	communityLock   sync.Mutex
 	communityRecord *mailReceiverCommunityFile
 
-	stateLock  sync.Mutex
-	started    bool
-	listener   MailReceiverListener
-	served     *mailReceiverServedKey
-	approvalId *Id
-	problem    string
+	stateLock sync.Mutex
+	started   bool
+	listener  MailReceiverListener
+	// The older listener finishes its admitted streams before retiring.
+	indexerDraining chan struct{}
+	indexerDrained  bool
+	served          *mailReceiverServedKey
+	approvalId      *Id
+	problem         string
 	// the store the held listen was admitted from under Community's rule, nil where the rule did not hold for it
 	communityStore *MailCommunityStore
 	// the held listen withdrew, or its mail repos moved out: it serves nothing more
@@ -388,6 +399,19 @@ func (self *MailReceiver) keepCertificate(spkiSha256 [sha256.Size]byte, certific
 	}
 }
 
+// The number of successful sender sessions on this receiver that negotiated an
+// older TLS group (§22.8, FS-150). The local count keeps no sender information.
+func (self *MailReceiver) OlderTlsSessionCount() uint64 {
+	return self.olderTlsSessionCount.Load()
+}
+
+// Count once after a successful handshake, before the SMTP session begins.
+func (self *MailReceiver) noteSenderHandshake(state tls.ConnectionState) {
+	if !isServiceKeyExchangeGroup(state.CurveID) {
+		self.olderTlsSessionCount.Add(1)
+	}
+}
+
 // What the receiver says of itself now.
 func (self *MailReceiver) Status() MailReceiverStatus {
 	self.stateLock.Lock()
@@ -488,6 +512,9 @@ func (self *MailReceiver) run(ctx context.Context, listener MailReceiverListener
 	for {
 		if listener != nil {
 			self.serveListener(ctx, listener)
+			if self.args.Indexer != nil && self.indexerRetired(ctx) {
+				return
+			}
 			listener = nil
 			listenErr = nil
 		}
@@ -575,6 +602,10 @@ func (self *MailReceiver) serve(ctx context.Context, listener MailReceiverListen
 		conn.reset(protocol.StreamResetCode_RST_IDENTITY)
 		return
 	}
+	if allowed, _ := self.args.Indexer.receiving(self.clock.Now()); !allowed {
+		conn.Close()
+		return
+	}
 	if self.args.Admit != nil {
 		served := func() []byte {
 			self.stateLock.Lock()
@@ -604,6 +635,7 @@ func (self *MailReceiver) serve(ctx context.Context, listener MailReceiverListen
 		tlsConn.Close()
 		return
 	}
+	self.noteSenderHandshake(tlsConn.ConnectionState())
 	if self.args.Serve == nil {
 		tlsConn.Close()
 		return
@@ -675,6 +707,10 @@ func (self *MailReceiver) keyPass(ctx context.Context, listener MailReceiverList
 		self.problem = problem
 	}()
 
+	// Revoke serving even during a failure reading the keychain or the published records.
+	if allowed, _ := self.args.Indexer.receiving(self.clock.Now()); !allowed {
+		self.setServed(listener, nil, nil)
+	}
 	if err := self.tlsa.load(); err != nil {
 		// unread records publish nothing and serve nothing new, never a key taken as live that is not
 		fail("tlsa records", err)
@@ -734,6 +770,20 @@ func (self *MailReceiver) keyPass(ctx context.Context, listener MailReceiverList
 	if pending != nil {
 		if at, ok := keyLiveAt(pending); ok && now.Before(at) {
 			soonestLive(at)
+		}
+	}
+	if serve == nil && self.args.Indexer != nil && !liveAt.IsZero() && problem == "" {
+		problem = "waiting for the mail host key to go live"
+	}
+	if serve != nil {
+		if allowed, at := self.args.Indexer.receiving(self.clock.Now()); !allowed {
+			serve = nil
+			if !at.IsZero() {
+				soonestLive(at)
+				problem = "waiting for the Team's indexer notice period"
+			} else {
+				problem = "waiting for an active mail designation and listen grant"
+			}
 		}
 	}
 	if serve != nil && served == nil && !self.communityMayServe(ctx, listener) {

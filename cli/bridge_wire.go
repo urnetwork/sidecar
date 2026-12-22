@@ -71,6 +71,11 @@ func (self *urBridgeSink) ResignShares(shareIds []sidecar.Id) error {
 	return self.bridge.ResignShares(connectIds)
 }
 
+// Only the matching in-process device can accept the private SSH policy.
+func (self *urBridgeSink) SupportsDedicatedHarness() bool {
+	return self != nil && self.bridge.SupportsDedicatedHarness()
+}
+
 func (self *urBridgeSink) SetPending(pending *bridge.Pending) error {
 	return self.bridge.SetPending(pending)
 }
@@ -178,7 +183,9 @@ type urBridgeWireArgs struct {
 	ComponentSettings *sidecar.BridgeComponentSettings
 	// The measured enclave daemon's immutable default-egress restriction.
 	EnclaveEgressNone bool
-	Log               sidecar.Logger
+	// Only an agents' measured daemon supplies the dedicated endpoint.
+	EnclaveSsh *connect.EgressTcpEndpoint
+	Log        sidecar.Logger
 }
 
 // One network's bridge: the device role, its host and the component that feeds it.
@@ -216,6 +223,11 @@ func newUrBridgeWire(ctx context.Context, args *urBridgeWireArgs) (*urBridgeWire
 	settings.LinkSign = self.sign
 	settings.LinkTargetKey = self.targetKey
 	settings.EnclaveEgressNone = args.EnclaveEgressNone
+	if !args.EnclaveEgressNone {
+		settings.DeviceSsh = &device.BridgeDeviceSsh{Endpoint: args.Sidecar.DeviceSshBinding(cancelCtx, args.NetworkId)}
+	} else if args.EnclaveSsh != nil {
+		settings.DeviceSsh = &device.BridgeDeviceSsh{Endpoint: args.EnclaveSsh, Agents: true}
+	}
 	if !args.EnclaveEgressNone && urBridgeResolverUpstream != nil {
 		settings.ResolverUpstream = urBridgeResolverUpstream(self.routed)
 	}
@@ -234,6 +246,7 @@ func newUrBridgeWire(ctx context.Context, args *urBridgeWireArgs) (*urBridgeWire
 		Rows:            args.Rows,
 		RepoKeyAt:       args.RepoKeyAt,
 		AclLocal:        args.AclLocal,
+		ModelExitIds:    args.Sidecar.ModelExitIds,
 		ServedRoutes:    args.ServedRoutes,
 		DaemonListeners: args.DaemonListeners,
 		// the implicit listeners rule admits tagged sources only while the network's acknowledgment stands
@@ -428,10 +441,11 @@ func (self *urBridgeWire) network() *urBridgeNetwork {
 
 // One network's bridge as the daemon's tun methods reach it: a wire's, or a test's fakes.
 type urBridgeNetwork struct {
-	networkId sidecar.Id
-	bridge    urTunBridge
-	links     urTunLinks
-	config    *urBridgeConfig
+	enclaveDial sidecar.SshDeviceDial
+	networkId   sidecar.Id
+	bridge      urTunBridge
+	links       urTunLinks
+	config      *urBridgeConfig
 	// whether the network's sidecar is a paired child, whose app's device role may hold the block (§17.11's yield)
 	paired            func() bool
 	componentSettings *sidecar.BridgeComponentSettings

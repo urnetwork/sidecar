@@ -1,0 +1,100 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// The no-exec handshake and the separate read-only tool connection use
+// synthetic keys and the real attach codec.
+
+package sidecar
+
+import (
+	"testing"
+	"time"
+)
+
+// A device probe stops after verifying the signed origin. Neither a
+// workspace nor an RPC session is opened for an inventory check.
+func TestSshDeviceProbeBeforeExec(t *testing.T) {
+	for _, origin := range []*HarnessOrigin{HarnessPersonOrigin(), HarnessRunOrigin(NewId(), NewId(), false)} {
+		world := newTestSshDevices(t)
+		ctx, conn, done := world.connect(t)
+		args, err := world.local.openDeviceChannel(ctx, conn, world.desktop.sidecarId, Id{}, world.sign, origin, true)
+		if err != nil || args != nil {
+			t.Fatalf("probe: %v, %v", args, err)
+		}
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if len(world.editor.grants) != 0 || len(world.receipts) != 0 {
+			t.Fatal("an origin-only probe executed a session")
+		}
+	}
+}
+
+// A run may see only native read-only agent metadata. Neither the
+// submitted command nor a consumer of Header can switch its origin.
+func TestSshDeviceRunReadOnlyList(t *testing.T) {
+	world := newTestSshDevices(t)
+	ctx, conn, done := world.connect(t)
+	origin := HarnessRunOrigin(NewId(), NewId(), false)
+	args, err := world.local.openDeviceChannel(ctx, conn, world.desktop.sidecarId, Id{}, world.sign, origin, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copy := args.Link.Header()
+	*copy.Origin.RunId = NewId()
+	if sshDeviceRunList(args.Link, copy.Origin) || !sshDeviceRunList(args.Link, origin) {
+		t.Fatal("a mutable header changed the verified origin")
+	}
+	session, err := newHarnessRemoteEndpoint(ctx, args, HarnessRpcCaller, HarnessRpcModeManage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agents, err := session.listAgents(ctx)
+	if err != nil || len(agents) != 1 || agents[0].Id != world.agent.id {
+		t.Fatalf("list: %+v %v", agents, err)
+	}
+	for _, command := range []string{HarnessRpcLaunchAgent, HarnessRpcGetState, "ur_file_read"} {
+		if _, err := session.Call(ctx, NewHarnessRpcCommand("refused", command)); err == nil {
+			t.Fatalf("accepted %s", command)
+		}
+	}
+	session.Close()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if len(world.editor.grants) != 0 || len(world.receipts) != 2 {
+		t.Fatalf("grants=%d receipts=%d", len(world.editor.grants), len(world.receipts))
+	}
+	if sshDeviceOriginAllowed(origin, world.agent.run.Id()) || sshDeviceOriginAllowed(HarnessUnknownOrigin(""), Id{}) ||
+		sshDeviceOriginAllowed(HarnessRunOrigin(NewId(), NewId(), true), Id{}) {
+		t.Fatal("accepted a session or untrusted origin")
+	}
+}
+
+// Keep the interval even across a changed signed head. Never recycle
+// stale permission for the next enrollment.
+func TestSshDeviceProbeInterval(t *testing.T) {
+	probes := &sshDeviceProbes{}
+	target := RemoteHarnessTarget{DeviceId: NewId(), CallerId: NewId(), scope: &MemberTeamScope{state: &ConfigState{}}}
+	now := time.Unix(10, 0)
+	interval := DefaultSshSettings().RemoteHarnessProbeInterval
+	calls := 0
+	ask := func() bool {
+		calls += 1
+		return true
+	}
+	if answered, known := probes.observe(t.Context(), target, now, interval, nil); answered || known {
+		t.Fatal("unasked device answered")
+	}
+	for range 3 {
+		if answered, known := probes.observe(t.Context(), target, now, interval, ask); !known || !answered {
+			t.Fatal("probe did not answer")
+		}
+	}
+	target.scope = &MemberTeamScope{state: &ConfigState{}}
+	if answered, known := probes.observe(t.Context(), target, now, interval, ask); known || answered || calls != 1 {
+		t.Fatal("shared an answer across a changed state")
+	}
+	if answered, known := probes.observe(t.Context(), target, now.Add(time.Minute), interval, ask); !known || !answered || calls != 2 {
+		t.Fatal("the probe was not refreshed at the interval")
+	}
+}

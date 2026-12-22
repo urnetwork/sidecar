@@ -36,14 +36,14 @@ const (
 	harnessGrepDescription = "Search file contents in your workspace for a pattern. Returns matching lines with file " +
 		"paths and line numbers. Output is truncated to 100 matches or 50KB (whichever is hit first). Long lines are " +
 		"truncated to 500 chars."
-	harnessFindDescription = "Search for files in your workspace by glob pattern. Returns matching file paths " +
+	harnessFindDescription = "Find files by glob pattern or query words from names and session history. Returns matching file paths " +
 		"relative to the search directory. Output is truncated to 1000 results or 50KB (whichever is hit first)."
 )
 
 // Each tool's argument schema, Pi 1.5.0's names and types.
 const (
 	harnessGrepSchema = `{"type":"object","properties":{"pattern":{"type":"string","description":"Search pattern (regex or literal string)"},"path":{"type":"string","description":"Directory or file to search (default: your workspace)"},"glob":{"type":"string","description":"Filter files by glob pattern, e.g. '*.ts' or '**/*.spec.ts'"},"ignoreCase":{"type":"boolean","description":"Case-insensitive search (default: false)"},"literal":{"type":"boolean","description":"Treat pattern as literal string instead of regex (default: false)"},"context":{"type":"number","description":"Number of lines to show before and after each match (default: 0)"},"limit":{"type":"number","description":"Maximum number of matches to return (default: 100)"}},"required":["pattern"]}`
-	harnessFindSchema = `{"type":"object","properties":{"pattern":{"type":"string","description":"Glob pattern to match files, e.g. '*.ts', '**/*.json', or 'src/**/*.spec.ts'"},"path":{"type":"string","description":"Directory to search in (default: your workspace)"},"limit":{"type":"number","description":"Maximum number of results (default: 1000)"}},"required":["pattern"]}`
+	harnessFindSchema = `{"type":"object","properties":{"query":{"type":"string"},"everywhere":{"type":"boolean"},"untrusted":{"type":"string","enum":["exclude","include"]},"sort":{"type":"string","enum":["rank","time"]},"pattern":{"type":"string","description":"Glob pattern to match files, e.g. '*.ts', '**/*.json', or 'src/**/*.spec.ts'"},"path":{"type":"string","description":"Directory to search in (default: your workspace)"},"limit":{"type":"number","description":"Maximum number of results (default: 1000)"}}}`
 )
 
 // Registers grep and find for the local profile, built in.
@@ -53,18 +53,20 @@ func init() {
 		new  func(harness *Harness) HarnessTool
 	}{
 		{name: "grep", new: func(harness *Harness) HarnessTool { return &harnessGrepTool{settings: harness.settings} }},
-		{name: "find", new: func(harness *Harness) HarnessTool { return &harnessFindTool{settings: harness.settings} }},
+		{name: "find", new: func(harness *Harness) HarnessTool {
+			return &harnessFindTool{settings: harness.settings, harness: harness}
+		}},
 	} {
 		construct := tool.new
 		RegisterHarnessTool(&HarnessToolSpec{
 			Name:     tool.name,
-			Profiles: []HarnessProfile{HarnessProfileLocal},
+			Profiles: harnessFileProfiles(),
 			BuiltIn:  true,
 			New: func(harness *Harness) (HarnessTool, error) {
 				if harness == nil || harness.settings == nil {
 					return nil, errors.New("a file tool needs the Harness's settings")
 				}
-				return construct(harness), nil
+				return harnessProfileFileTool(harness, construct(harness)), nil
 			},
 		})
 	}
@@ -304,13 +306,18 @@ func (self *harnessGrepTool) Execute(ctx context.Context, callId string, args []
 
 // find's arguments.
 type harnessFindArgs struct {
-	Pattern string   `json:"pattern"`
-	Path    string   `json:"path"`
-	Limit   *float64 `json:"limit"`
+	Query      string   `json:"query"`
+	Everywhere bool     `json:"everywhere"`
+	Untrusted  string   `json:"untrusted"`
+	Sort       string   `json:"sort"`
+	Pattern    string   `json:"pattern"`
+	Path       string   `json:"path"`
+	Limit      *float64 `json:"limit"`
 }
 
 // Pi's find, in Go.
 type harnessFindTool struct {
+	harness  *Harness
 	settings *HarnessSettings
 }
 
@@ -349,56 +356,122 @@ func (self *harnessFindTool) Execute(ctx context.Context, callId string, args []
 	if err != nil {
 		return nil, err
 	}
-	searchName := find.Path
-	if searchName == "" {
-		searchName = "."
-	}
-	info, held, err := workspace.Stat(searchName)
-	if err != nil || !info.IsDir() {
-		return nil, fmt.Errorf("Path not found: %s", searchName)
-	}
-	limit := self.settings.FindResultCount
+	settings := DefaultFileFindSettings()
+	settings.MaxResultCount = self.settings.FindResultCount
+	options := FileFindArgs{Query: find.Query, Pattern: find.Pattern, Path: find.Path, Sort: find.Sort, Untrusted: find.Untrusted, Everywhere: find.Everywhere}
 	if find.Limit != nil {
-		limit = max(1, int(*find.Limit))
+		options.Limit = max(1, int(*find.Limit))
 	}
-	glob := find.Pattern
-	if strings.Contains(glob, "/") && !strings.HasPrefix(glob, "/") && !strings.HasPrefix(glob, "**/") && glob != "**" {
-		glob = "**/" + glob
+	call, _ := HarnessCallFromContext(ctx)
+	include := find.Untrusted == "include"
+	if include {
+		if call == nil || call.Run() == nil {
+			return nil, errHarnessDesignNoRun
+		}
+		if err := call.Run().Taint(ctx, RunTaintUntrustedData); err != nil {
+			return nil, err
+		}
+	}
+	now := RealClock{}.Now()
+	if self.harness != nil && self.harness.clock != nil {
+		now = self.harness.clock.Now()
+	}
+	var candidates []*fileCandidate
+	var turns []*fileTurn
+	if !strings.HasPrefix(find.Path, "ur://") {
+		held, err := harnessWorkspacePath(find.Path)
+		if err != nil {
+			return nil, err
+		}
+		if err := workspace.usable(); err != nil {
+			return nil, err
+		}
+		snapshot := workspace.names.snapshot()
+		candidates, err = snapshot.candidates(held, settings)
+		if err != nil {
+			return nil, fmt.Errorf("Path not found: %s", find.Path)
+		}
+		turns = snapshot.turns
+	}
+	var coverage []string
+	var history *fileHistory
+	if strings.HasPrefix(find.Path, "ur://") || find.Everywhere || find.Query != "" && find.Path == "" && self.harness != nil && self.harness.network != nil {
+		remote, missing, err := self.repoNames(ctx, options)
+		if err != nil {
+			return nil, err
+		}
+		workspace.names.rememberRepos(remote)
+		candidates = append(candidates, remote...)
+		coverage = missing
+		if network, ok := self.harness.network.(*harnessSidecarNetwork); ok && find.Query != "" {
+			history = network.sidecar.fileHistory(ctx)
+			if history != nil {
+				turns = append(turns, history.turns...)
+			} else {
+				coverage = append(coverage, "Session history unavailable")
+			}
+		}
+	}
+	found, err := findFileNames(ctx, options, settings, now, candidates, turns, include)
+	if err != nil {
+		return nil, err
+	}
+	if history != nil && !history.valid() {
+		return nil, ErrSearchCursorExpired
+	}
+	if found.Private {
+		if call == nil || call.Run() == nil {
+			return nil, errHarnessDesignNoRun
+		}
+		if err := call.Run().Mark(ctx, HarnessMarkPrivate); err != nil {
+			return nil, err
+		}
 	}
 	results := []string{}
-	err = harnessWorkspaceWalk(workspace, held, func(name string, relative string, entry fs.DirEntry) error {
-		if err := ctx.Err(); err != nil {
-			return err
+	for _, match := range found.Files {
+		line := match.Path
+		if match.Kind == "folder" {
+			line += "/"
 		}
-		if relative == "" || relative == "." || !harnessGlobMatch(glob, relative) {
-			return nil
+		if match.Why != "" {
+			line += " — " + match.Why
 		}
-		if limit <= len(results) {
-			return fs.SkipAll
-		}
-		if entry.IsDir() {
-			relative += "/"
-		}
-		results = append(results, relative)
-		return nil
-	})
-	if err != nil && !errors.Is(err, fs.SkipAll) {
-		return nil, harnessWorkspaceError(err)
+		results = append(results, line)
 	}
 	if len(results) == 0 {
-		return &HarnessToolResult{Text: "No files found matching pattern", Trust: HarnessToolTrusted}, nil
+		results = append(results, "No files found matching pattern")
 	}
+	if found.Remaining > 0 {
+		results = append(results, fmt.Sprintf("%d more. Narrow the search.", found.Remaining))
+	}
+	if found.Withheld > 0 {
+		results = append(results, fmt.Sprintf("%d untrusted results withheld.", found.Withheld))
+	}
+	results = append(results, coverage...)
 	truncation := harnessTruncateHead(results, len(results), self.settings.OutputByteCount)
 	text := strings.Join(truncation.lines, "\n")
 	notices := []string{}
-	if limit <= len(results) {
-		notices = append(notices, fmt.Sprintf("%d results limit reached. Use limit=%d for more, or refine pattern", limit, limit*2))
-	}
 	if truncation.truncated {
 		notices = append(notices, fmt.Sprintf("%s limit reached", harnessFormatSize(self.settings.OutputByteCount)))
 	}
 	if 0 < len(notices) {
 		text += "\n\n[" + strings.Join(notices, ". ") + "]"
+	}
+	if len(coverage) != 0 || strings.HasPrefix(find.Path, "ur://") || find.Everywhere {
+		matcher, err := self.harness.network.SecretMatcher()
+		if err != nil {
+			return nil, errHarnessDesignMatcher
+		}
+		if matcher([]byte(text)) {
+			return nil, errHarnessDesignSecret
+		}
+	}
+	if include {
+		fenced := newHarnessDesignResult(call).Fence(text)
+		if len(fenced) > self.settings.OutputByteCount {
+			return nil, errHarnessDesignTooLarge
+		}
+		return &HarnessToolResult{Text: fenced, Trust: HarnessToolUntrusted}, nil
 	}
 	return &HarnessToolResult{Text: text, Trust: HarnessToolTrusted}, nil
 }

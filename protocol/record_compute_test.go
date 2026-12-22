@@ -1,5 +1,5 @@
-// The version-5 action and approval extensions, read from the registered descriptors. The field numbers,
-// types and reservations in DESIGN-COMPUTE §§16.3, 23.9, 25.10, 27.9, 28.8 and 29.10 stay exact here as in
+// The version-5 action and approval extensions and attached context, read from their descriptors. Field numbers,
+// types and reservations in DESIGN-COMPUTE §§7.12, 16.3, 23.9, 25.10, 27.9, 28.8 and 29.10 stay exact here as in
 // the fence guard. The descriptor also keeps the version-6 publish fields from QD-1510.
 
 package protocol
@@ -132,9 +132,10 @@ func TestCanonicalActionVersion5Descriptor(t *testing.T) {
 	testComputeMessageFields(t, testRecordProtoPath, "CanonicalAction", 80, 89, []string{"80 support SupportFields"})
 	// Programs use field 90 for kinds 28 and 29 and reserve 91 to 119 (QD-1675).
 	testComputeMessageFields(t, testRecordProtoPath, "CanonicalAction", 90, 119, []string{"90 device_action DeviceActionFields"})
-	// A publish's version-6 sign-in fields (QD-1510).
-	testComputeMessageFields(t, testRecordProtoPath, "CanonicalAction", 120, 129, []string{"120 open_routes bool", "121 visitor_pays uint32"})
-	if action.Fields().Len() != 41-4+17+1+1+2 {
+	// A publish's version-6 sign-in fields (QD-1510), and a version-7 re-file's predecessor and publication (QD-1867).
+	testComputeMessageFields(t, testRecordProtoPath, "CanonicalAction", 120, 129, []string{"120 open_routes bool", "121 visitor_pays uint32",
+		"122 predecessor_grant_id bytes", "123 publish_generation bytes"})
+	if action.Fields().Len() != 41-4+17+1+1+2+2 {
 		t.Errorf("CanonicalAction holds %d fields", action.Fields().Len())
 	}
 	for number := protoreflect.FieldNumber(1); number <= 41; number++ {
@@ -154,7 +155,7 @@ func TestCanonicalActionVersion5Descriptor(t *testing.T) {
 
 	testComputeMessageFields(t, testRecordProtoPath, "EnclaveFields", 1, protowire.MaxValidNumber, []string{
 		"1 enclave_id bytes", "2 name string", "3 shape string", "4 provider string", "5 label string",
-		"6 price_per_hour uint64", "7 incarnation uint64",
+		"6 price_per_hour uint64", "7 incarnation uint64", "8 reserve_month uint32", "9 reserve_nano_usd uint64", "10 region string",
 	})
 	testComputeMessageFields(t, testRecordProtoPath, "BudgetFields", 1, protowire.MaxValidNumber, []string{
 		"1 agent_id bytes", "2 period uint32", "3 amount uint64", "4 current uint64",
@@ -188,7 +189,7 @@ func TestCanonicalActionVersion5Descriptor(t *testing.T) {
 	testComputeMessageFields(t, testRecordProtoPath, "AutoFields", 1, protowire.MaxValidNumber, []string{"1 basis uint32", "2 rules repeated uint32"})
 	testComputeMessageFields(t, testRecordProtoPath, "SupportFields", 1, protowire.MaxValidNumber, []string{
 		"1 product string", "2 entry string", "3 kind uint32", "4 text string", "5 bundle BundleManifest",
-		"6 files repeated FileFields", "7 client_ref bytes",
+		"6 files repeated FileFields", "7 client_ref bytes", "8 readers uint32", "9 reader_scope bytes",
 	})
 	testComputeMessageFields(t, testRecordProtoPath, "BundleManifest", 1, protowire.MaxValidNumber, []string{
 		"1 events uint32", "2 first int64", "3 last int64", "4 bytes uint64", "5 sha256 bytes", "6 codes repeated BundleCodeCount",
@@ -196,7 +197,15 @@ func TestCanonicalActionVersion5Descriptor(t *testing.T) {
 	testComputeMessageFields(t, testRecordProtoPath, "BundleCodeCount", 1, protowire.MaxValidNumber, []string{"1 component string", "2 code string", "3 count uint32"})
 	testComputeMessageFields(t, testRecordProtoPath, "FileFields", 1, protowire.MaxValidNumber, []string{"1 name string", "2 type uint32", "3 size uint64", "4 sha256 bytes"})
 	testComputeMessageFields(t, testRecordProtoPath, "CanonicalActionDetail5", 1, protowire.MaxValidNumber, []string{
-		"1 name string", "2 role uint32", "3 harness string", "4 grant_id bytes",
+		"1 name string", "2 role uint32", "3 harness string", "4 grant_id bytes", "5 import ImportFields",
+	})
+	testComputeMessageFields(t, testRecordProtoPath, "ImportFields", 1, protowire.MaxValidNumber, []string{
+		"1 source string", "2 ref string", "3 commit string", "4 tree_sha256 bytes", "5 formats repeated string", "6 harness string", "7 model string", "8 size string", "9 setup_hosts repeated string", "10 egress string", "11 runtime_hosts repeated string", "12 env repeated ImportEnv", "13 repo string", "14 on repeated string", "15 off repeated string", "16 idle_stop uint32", "17 budget_month uint64", "18 featured FeaturedRef", "19 licences repeated ImportLicence", "20 update_of string",
+	})
+	testComputeMessageFields(t, testRecordProtoPath, "ImportEnv", 1, protowire.MaxValidNumber, []string{"1 name string", "2 value string"})
+	testComputeMessageFields(t, testRecordProtoPath, "ImportLicence", 1, protowire.MaxValidNumber, []string{"1 path string", "2 spdx string"})
+	testComputeMessageFields(t, testRecordProtoPath, "FeaturedRef", 1, protowire.MaxValidNumber, []string{
+		"1 name string", "2 release string", "3 sha256 bytes",
 	})
 
 	// field 38 stays one bytes field at every version, the version telling its message
@@ -206,6 +215,7 @@ func TestCanonicalActionVersion5Descriptor(t *testing.T) {
 
 	// §16.3's kinds, appended to DESIGN's 1 to 18 in their order
 	wantKinds := map[int32]string{
+		0:  "SIDECAR_ACTION_KIND_UNSPECIFIED",
 		19: "SIDECAR_ACTION_KIND_ENCLAVE_CREATE",
 		20: "SIDECAR_ACTION_KIND_ENCLAVE_EGRESS_DIRECT",
 		21: "SIDECAR_ACTION_KIND_COMPUTE_BUDGET_RAISE",
@@ -218,13 +228,15 @@ func TestCanonicalActionVersion5Descriptor(t *testing.T) {
 		28: "SIDECAR_ACTION_KIND_PROGRAM_SHARE",
 		29: "SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE",
 		30: "SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE",
+		31: "SIDECAR_ACTION_KIND_DELIVERY_REVIEW",
+		32: "SIDECAR_ACTION_KIND_THREADS_FINISH",
 	}
 	for number, name := range wantKinds {
 		if SidecarActionKind_name[number] != name {
 			t.Errorf("kind %d is %q", number, SidecarActionKind_name[number])
 		}
 	}
-	if len(SidecarActionKind_name) != 31 || SidecarActionKind_name[18] != "SIDECAR_ACTION_KIND_MAIL_TLS_UNAUTHENTICATED" {
+	if len(SidecarActionKind_name) != 33 || SidecarActionKind_name[18] != "SIDECAR_ACTION_KIND_MAIL_TLS_UNAUTHENTICATED" {
 		t.Errorf("SidecarActionKind holds %d values", len(SidecarActionKind_name))
 	}
 }
@@ -259,11 +271,43 @@ func TestApprovalDecisionVersions2Through4Descriptor(t *testing.T) {
 
 // §27.9's AutoVerdict, field for field as its fence writes it.
 func TestAutoVerdictDescriptor(t *testing.T) {
+	if AutoRule_AUTO_RULE_HARNESS_RUN != 17 || AutoRule_AUTO_RULE_FLOOR != 18 || AutoRule_AUTO_RULE_UNTRUSTED_TARGET != 19 {
+		t.Error("the attached harness, support floor and untrusted target rules must remain distinct")
+	}
 	testComputeMessageFields(t, testRecordProtoPath, "AutoVerdict", 1, protowire.MaxValidNumber, []string{
 		"1 verdict uint32", "2 reason uint32", "3 score uint32", "4 threshold uint32", "5 model string",
 		"6 model_sha256 bytes", "7 inputs_sha256 bytes", "8 windows uint32", "9 run_count uint32", "10 day_count uint32",
 	})
 	if len(testComputeReserved(testComputeMessage(t, testRecordProtoPath, "AutoVerdict"))) != 0 {
 		t.Error("AutoVerdict reserves a number")
+	}
+}
+
+// A single vault-only object carries the requesting identity. The flat draft cannot reclaim a name or tag (QD-1989).
+func TestRecordAttachedRunDescriptor(t *testing.T) {
+	testComputeMessageFields(t, testRecordProtoPath, "ContextBody", 17, 21, []string{
+		"17 prompts repeated string", "18 run AttachedRun",
+	})
+	testComputeMessageFields(t, testRecordProtoPath, "AttachedRun", 1, protowire.MaxValidNumber, []string{
+		"1 thread_id bytes", "2 sidecar_id bytes", "3 member_id bytes", "4 agent string", "5 tainted bool",
+	})
+	message := testComputeMessage(t, testRecordProtoPath, "ContextBody")
+	for _, number := range []protoreflect.FieldNumber{19, 20, 21} {
+		if !message.ReservedRanges().Has(number) {
+			t.Errorf("unreserved context tag %d", number)
+		}
+	}
+	for _, name := range []protoreflect.Name{"run_thread", "asked_sidecar_id", "asked_agent_label", "asked_tainted"} {
+		if !message.ReservedNames().Has(name) {
+			t.Errorf("unreserved context name %s", name)
+		}
+	}
+}
+
+// The number appears in a tainted send's action and in its automatic-approval refusal.
+func TestRecordHarnessRuleDescriptor(t *testing.T) {
+	rule := AutoRule_AUTO_RULE_HARNESS_RUN
+	if rule.Number() != 17 || rule.String() != "AUTO_RULE_HARNESS_RUN" || AutoRule_AUTO_RULE_ATTACHMENT.Number() != 16 {
+		t.Fatal("attached harness rule displaced a previously assigned number")
 	}
 }

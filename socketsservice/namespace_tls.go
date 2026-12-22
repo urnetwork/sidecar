@@ -753,6 +753,9 @@ func (self *TlsNamespaceHooks) ValidateListen(ctx context.Context, check *Socket
 		return tlsListenRefused("a port tlsedge does not serve")
 	}
 	// host
+	if sidecar.ProgramShareLabelReserved(host) {
+		return self.validateProgramShare(check, sidecarId, host)
+	}
 	if host == tlsNamespaceSystemHost {
 		// §13.9's system publish keeps lines of its own, and no other port takes the host
 		if check.Name != sidecar.SocketSystemPublishName {
@@ -1130,8 +1133,28 @@ func (self *TlsNamespaceHooks) validateSystemPublish(check *SocketListenCheck, s
 		// @ rides the network's pair, which mta-sts.<net>.<root> does too
 		return tlsListenRefused("no unexpired certificate for the network's pair")
 	}
-	// no custom name or claim rides the system publish
-	check.Registration.CertifiedNames, check.Registration.AcmeNames = nil, nil
+	// QD-2239 permits an exact policy certificate on this receiver only. A wildcard alias, another
+	// publisher's leaf or a TLS-ALPN claim can never turn into a system host. The issuer shortens this
+	// deadline at departure. The receiver already subtracts CertifiedMargin from the physical leaf.
+	names := map[string]bool{}
+	for _, row := range facts.CustomCertified {
+		if row == nil || row.Owner != tlsNamespaceSystemHost || row.SidecarId != sidecarId ||
+			!now.Before(row.NotAfter) {
+			continue
+		}
+		domain, ok := strings.CutPrefix(row.Name, tlsNamespaceSystemHost+".")
+		if _, err := sidecar.TlsCustomIdentifierSet(row.Name, nil); err == nil && ok && strings.Contains(domain, ".") {
+			names[row.Name] = true
+		}
+	}
+	var certified []string
+	for _, name := range check.Registration.CertifiedNames {
+		if names[name] {
+			certified = append(certified, name)
+			delete(names, name)
+		}
+	}
+	check.Registration.CertifiedNames, check.Registration.AcmeNames = certified, nil
 	return nil
 }
 

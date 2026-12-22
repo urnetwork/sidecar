@@ -7,7 +7,7 @@
 // own that a kill ends whole, as the container's cgroup leaf is (enclave_container_linux.go). The Harness's clock is a
 // fake one the test moves, so the limit fires only once the command's output so far has been read.
 //
-// Recorded conditions: the host's /bin/bash, the Harness's settings at their defaults, guided mode (the scripted model
+// Recorded conditions: the host's /bin/bash, the Harness's settings at their defaults, strong harness (the scripted model
 // is unmeasured), no turn hooks. ENC's systemd-nspawn container, its seccomp shim and cgroup.kill, and `ur harness
 // serve` on the enclave leg are not on this path: their own tests and the enclave leg's integration runs hold them.
 
@@ -38,6 +38,7 @@ type testHarnessBashHostContainer struct {
 
 	stateLock sync.Mutex
 	groups    []int
+	commands  [][]string
 	// the bytes each stream has carried, and a channel that closes at the next write
 	written map[string]int
 	wrote   chan struct{}
@@ -74,6 +75,7 @@ func (self *testHarnessBashHostContainer) Exec(ctx context.Context, spec *sideca
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	self.commands = append(self.commands, slices.Clone(spec.Argv))
 	self.groups = append(self.groups, cmd.Process.Pid)
 	return &testHarnessBashHostProcess{cmd: cmd}, nil
 }
@@ -207,6 +209,7 @@ const (
 	testHarnessBashAnswer    = "The slow check timed out after its partial output; the quick one exited 3."
 )
 
+// The strong model records its plan through work_plan before asking bash to run either command.
 // An enclave agent's model calls bash with timeout_s 1 on a command that writes to both streams and then waits on a
 // child holding them: once both writes are read the test moves the Harness's clock to the limit exactly, and the
 // model reads the output so far marked timed_out. The call returned only once the command's whole group was killed and
@@ -232,8 +235,12 @@ func TestHarnessBashFirstPathOnAnEnclaveHarness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	const plan = `{"goal":"Run both build checks","done":"Report both outcomes",` +
+		`"first_pass":["Run the slow check then the quick check"],"deadline":"during this run"}`
 	model, err := computetest.NewScriptedModel(&computetest.ScriptedModelArgs{Turns: []*computetest.ScriptedTurn{
 		{Match: &computetest.ScriptedMatch{UserText: testHarnessBashPrompt}, ToolCalls: []*computetest.ScriptedToolCall{
+			{Id: "plan", Name: sidecar.AgentToolWorkPlan, Arguments: plan}}},
+		{Match: &computetest.ScriptedMatch{ToolCallId: "plan", ToolResultText: "Work plan updated."}, ToolCalls: []*computetest.ScriptedToolCall{
 			{Id: "slow", Name: "bash", Arguments: `{"command":"` + testHarnessBashSlow + `","timeout_s":1}`}}},
 		{Match: &computetest.ScriptedMatch{ToolCallId: "slow", ToolResultText: testHarnessBashSlowResult}, ToolCalls: []*computetest.ScriptedToolCall{
 			{Id: "quick", Name: "bash", Arguments: `{"command":"` + testHarnessBashQuick + `"}`}}},
@@ -284,7 +291,7 @@ func TestHarnessBashFirstPathOnAnEnclaveHarness(t *testing.T) {
 		t.Fatalf("an enclave's Harness started a local agent: %v", err)
 	}
 	agent, err := harness.NewAgent(ctx, &sidecar.HarnessAgentSpec{Name: "builder", Model: computetest.ScriptedModelDefaultName,
-		Tools: []string{"bash"}})
+		Tools: []string{"bash", sidecar.AgentToolWorkPlan}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -303,12 +310,16 @@ func TestHarnessBashFirstPathOnAnEnclaveHarness(t *testing.T) {
 		t.Fatalf("the model has %d turns left: it did not read the results it expected", model.Remaining())
 	}
 	calls := model.Calls()
-	if len(calls) != 4 {
+	if len(calls) != 5 {
 		t.Fatalf("the model took %d calls", len(calls))
 	}
-	declared := false
+	declared, planDeclared := false, false
 	for _, tool := range calls[0].Request.Tools {
+		planDeclared = planDeclared || tool.Name == sidecar.AgentToolWorkPlan
 		declared = declared || tool.Name == "bash" && strings.Contains(string(tool.Schema), `"timeout_s"`)
+	}
+	if !planDeclared {
+		t.Error("the agent's first request did not declare work_plan")
 	}
 	if !declared {
 		t.Error("the agent's first request did not declare bash with timeout_s")
@@ -316,9 +327,21 @@ func TestHarnessBashFirstPathOnAnEnclaveHarness(t *testing.T) {
 	if !slices.Contains(agent.Run().TaintReasons(), sidecar.RunTaintEnclaveContainer) {
 		t.Errorf("the run's taint reasons are %v", agent.Run().TaintReasons())
 	}
-	if groups := container.processGroups(); len(groups) != 2 {
-		t.Errorf("%d commands ran, want the slow and the quick one", len(groups))
-	}
+	func() {
+		container.stateLock.Lock()
+		defer container.stateLock.Unlock()
+		commands := container.commands
+		if len(commands) != 4 {
+			t.Errorf("%d commands ran, want two checks and their two commands", len(commands))
+			return
+		}
+		for _, index := range []int{0, 2} {
+			run := commands[index+1]
+			if len(run) != 3 || !slices.Equal(commands[index], []string{"/bin/bash", "-n", "-c", run[2]}) {
+				t.Errorf("check and command %q", commands[index:index+2])
+			}
+		}
+	}()
 	// the slow command's stop bound, and the quick one's limit, each set from the clock as it stood then
 	for _, at := range []time.Time{started.Add(time.Second + settings.BashStopTimeout), started.Add(time.Second + settings.BashTimeout)} {
 		if pending := clock.PendingTimers(); slices.ContainsFunc(pending, at.Equal) {

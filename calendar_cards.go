@@ -1,8 +1,8 @@
 //go:build !ios_extension && !sidecar_http
 
 // Calendar Add's local notices (§7.6, §23.11). Only the native Harness can publish them, after it journals the
-// ordinary tool result. A notice carries the event's time and the reason an addition became a proposal, or what the
-// approved batch came to for it, from the use's receipts as the ledger holds them (MAILCAL-M13-10):
+// ordinary tool result or the message delivering a parked result. A notice carries the event's time and the reason
+// an addition became a proposal, or the approved batch's recorded outcome (MAILCAL-M13-10):
 //
 //	proposed    no link, or none that writes: the person's add sheet or an .ics file (calendar_proposal.go)
 //	waiting     selected and not sent yet, within the use's time
@@ -44,9 +44,11 @@ var errCalendarProposalNotice = errors.New("calendar: invalid proposal notice")
 
 // The notices and the component that produced them. The native adapter binds its host at handoff.
 type calendarProposalProjection struct {
-	core    *CalendarTools
-	host    *Sidecar
-	notices []calendarProposalNotice
+	// Only a verified use has an approval. Local proposals cannot stand in for a resumed write.
+	approval Id
+	core     *CalendarTools
+	host     *Sidecar
+	notices  []calendarProposalNotice
 	// Only a local proposal carries an event for manual import, keyed by the index in the original call.
 	events   map[int]*CalendarEvent
 	writeKey []byte
@@ -399,7 +401,7 @@ func calendarDeclinesOf(core *CalendarTools, stored *StoredCanonicalAction, live
 	if len(notices) == 0 {
 		return nil
 	}
-	return &calendarProposalProjection{core: core, notices: notices}
+	return &calendarProposalProjection{core: core, notices: notices, approval: approvalId}
 }
 
 // Carries a projection only from this Harness's native Calendar Add, with its own Sidecar bound to it.
@@ -426,10 +428,18 @@ func (self *harnessAgent) bindCalendarProposals(tool HarnessTool, result *harnes
 
 // Emits notices tied to the durable result's original message-end stamp while the producing component is installed.
 func (self *harnessAgent) emitCalendarProposals(proposals *calendarProposalProjection, resultSeq uint64) {
+	self.emitCalendarNotices(proposals, resultSeq, nil)
+}
+
+// A resumed message also rechecks its original authority between notices.
+func (self *harnessAgent) emitCalendarNotices(proposals *calendarProposalProjection, resultSeq uint64, current func() bool) {
 	if proposals == nil || resultSeq == 0 {
 		return
 	}
 	for _, notice := range proposals.notices {
+		if current != nil && !current() {
+			return
+		}
 		notice.ResultSeq = resultSeq
 		event := newHarnessEventOf(harnessEventCalendarProposal, "card", notice)
 		if len(event.Field("card")) > proposals.core.settings.ProposalNoticeMaxByteCount {

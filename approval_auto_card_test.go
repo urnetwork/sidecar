@@ -14,6 +14,9 @@ func TestSafetyRenderWordsEveryRuleAndReason(t *testing.T) {
 			t.Errorf("rule %s has no words", rule)
 		}
 	}
+	if words := SafetyRuleWords(uint32(SafetyRuleUntrustedTarget)); words != "the action's target may have been copied from untrusted text" {
+		t.Errorf("untrusted_target reads %q", words)
+	}
 	if SafetyRuleWords(99) != "rule 99" {
 		t.Errorf("an unknown rule reads %q", SafetyRuleWords(99))
 	}

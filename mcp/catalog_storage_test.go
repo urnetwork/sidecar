@@ -219,7 +219,7 @@ func TestMcpCatalogHasNoStorageOrCloudTool(t *testing.T) {
 // a method called Join could expose one of these acts without spelling out storage or cloud.
 func TestMcpCatalogNamesAreReviewed(t *testing.T) {
 	reviewedNames := []string{
-		"evs_repos", "evs_list", "evs_history", "evs_read", "evs_drop_preview", "evs_write", "evs_delete",
+		"evs_repos", "evs_find", "evs_list", "evs_history", "evs_read", "evs_rg", "evs_drop_preview", "evs_write", "evs_delete",
 		"mail_list", "mail_read", "mail_send", "mail_aliases", "mail_alias_create", "mail_alias_delete",
 		"socket_list", "socket_status", "socket_listen", "socket_unlisten",
 		"tls_publish", "tls_unpublish",
@@ -236,17 +236,30 @@ func TestMcpCatalogNamesAreReviewed(t *testing.T) {
 		"calendar_list", "calendar_add", "calendar_update", "calendar_delete",
 		"connections_list", "service_call",
 		"support_send", "support_list", "support_read",
+		// reads one skill's text from the release by name: no store, island, pairing or cloud resource (tools_skill.go)
+		"skill_read",
+		// These name only this member's admitted sessions or their own
+		// run threads. No repo, cloud, pairing or storage operation.
+		"harness_models", "harness_run", "harness_run_wait", "harness_run_steer", "harness_run_stop",
+		// List and file open work in the recorded session folder. Neither tool can finish or drop it.
+		"threads_list", "thread_file",
 	}
 
-	designed := false
+	// Hold both tables to the reviewed permissions even if they change together.
+	reviewedNameTiers := map[string]McpTier{
+		"evs_repos":    McpTierRead,
+		"threads_list": McpTierRead,
+		"thread_file":  McpTierWrite,
+	}
+	designedNames := map[string]bool{}
 	for _, row := range mcpCatalogDesign {
 		if !slices.Contains(reviewedNames, row.name) {
 			t.Errorf("design tool %q needs D-MCP-37 and D-MCP-39 review", row.name)
 		}
-		if row.name == "evs_repos" {
-			designed = true
-			if row.tier != McpTierRead || row.mayAct || row.multiUse {
-				t.Error("evs_repos must be a read-only design row")
+		if tier, ok := reviewedNameTiers[row.name]; ok {
+			designedNames[row.name] = true
+			if row.tier != tier || row.mayAct || row.multiUse {
+				t.Errorf("%s must stay at %s without outward actions or multiple uses", row.name, tier)
 			}
 		}
 	}
@@ -254,22 +267,24 @@ func TestMcpCatalogNamesAreReviewed(t *testing.T) {
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
 	server := newTestMcpServer(newFakeMcpDaemon(), clock)
 	catalog := NewDaemonMcpCatalog(server, nil)
-	registered := false
+	registeredNames := map[string]bool{}
 	for _, entry := range catalog.sorted() {
 		if !slices.Contains(reviewedNames, entry.tool.Name) {
 			t.Errorf("registered tool %q needs D-MCP-37 and D-MCP-39 review", entry.tool.Name)
 		}
-		if entry.tool.Name == "evs_repos" {
-			registered = true
+		if tier, ok := reviewedNameTiers[entry.tool.Name]; ok {
+			registeredNames[entry.tool.Name] = true
 			hints := entry.tool.Annotations
-			if entry.tier != McpTierRead || entry.mayAct || entry.multiUse || hints == nil ||
-				!hints.ReadOnlyHint || hints.OpenWorldHint == nil || *hints.OpenWorldHint {
-				t.Error("the registered evs_repos and its hints must be read-only")
+			if entry.tier != tier || entry.mayAct || entry.multiUse || hints == nil ||
+				hints.ReadOnlyHint != (tier == McpTierRead) || hints.OpenWorldHint == nil || *hints.OpenWorldHint {
+				t.Errorf("the registered %s and its hints must stay at %s without outward actions or multiple uses", entry.tool.Name, tier)
 			}
 		}
 	}
-	if !designed || !registered {
-		t.Errorf("evs_repos missing from the catalog (designed %t, registered %t)", designed, registered)
+	for name := range reviewedNameTiers {
+		if !designedNames[name] || !registeredNames[name] {
+			t.Errorf("%s missing from the catalog (designed %t, registered %t)", name, designedNames[name], registeredNames[name])
+		}
 	}
 
 	// Include the methods inherited from McpNetwork. LocalStore opens the daemon's sealed local state.

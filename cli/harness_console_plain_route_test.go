@@ -106,6 +106,11 @@ func testUrHarnessPlainRouteOutput(t *testing.T, route string, agent sidecar.Har
 		t.Fatalf("%s: exit %d, stderr %q", route, code, stderr.String())
 	}
 	output := stdout.String()
+	// This daemon has no thread store. Never print a zero on an unavailable review.
+	const missing = "Left open unavailable"
+	if strings.Count(output, missing) != 1 || strings.Index(output, missing) > strings.Index(output, body) {
+		t.Fatalf("%s: expected a single initial thread status before events, got %q", route, output)
+	}
 	if consoleAttempted || strings.Contains(output, urConsoleEnterScreen) || strings.Contains(output, urConsoleEnablePaste) {
 		t.Fatalf("%s: the line command tried to acquire the full-screen terminal", route)
 	}

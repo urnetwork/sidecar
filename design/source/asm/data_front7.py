@@ -205,7 +205,11 @@ def _check(ex_path=_HERE / 'v7' / 'extract.json'):
     peerc = '**Closed by peer review 2026-11-04:**'
     items = {it['id']: it for d in json.loads(ex_path.read_text()) for it in d['items']}
 
+    folded_answer = runpy.run_path(str(_HERE / 'common.py'))['folded_answer']
+
     def status(it):
+        if folded := folded_answer(it):
+            return folded[0]
         lab, t = it['label'], it['text']
         if 'withdrawn' in lab:
             return 'withdrawn'

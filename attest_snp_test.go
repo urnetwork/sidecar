@@ -260,6 +260,8 @@ func newTestSnpWorldOf(t *testing.T, family string, tcb sevkds.TCBVersionV0, asv
 		LaunchTcb:       tcb.Uint64(),
 		Signature:       make([]byte, sevabi.SignatureSize),
 	}
+	world.report.CurrentMitVector = attestSnpRequiredMitigations(family)
+	world.report.LaunchMitVector = world.report.CurrentMitVector
 	world.profile = &ComputePolicyProfile{
 		Id:           "snp-test-1",
 		GuestVersion: "1.0.0",
@@ -284,9 +286,9 @@ func newTestSnpWorldOf(t *testing.T, family string, tcb sevkds.TCBVersionV0, asv
 		Roots:      ComputePolicyRoots{AmdArks: []*ComputePolicyAmdArk{{Family: family, Sha256: hex.EncodeToString(arkSha256[:])}}},
 		Tcb: ComputePolicyTcb{
 			Snp: ComputePolicySnpTcb{MinFirmware: []*ComputePolicySnpFirmware{
-				{Family: ComputePolicyAmdMilan, Build: 0x1f},
-				{Family: ComputePolicyAmdGenoa, Build: 0x1e},
-				{Family: ComputePolicyAmdTurin, Build: 0x08},
+				{Family: ComputePolicyAmdMilan, Microcode: 1, Build: 0x1f},
+				{Family: ComputePolicyAmdGenoa, Microcode: 1, Build: 0x1e},
+				{Family: ComputePolicyAmdTurin, Microcode: 1, Build: 0x08},
 			}},
 			MaxAges: []*ComputePolicyMaxAge{{Vendor: ComputePolicyVendorAmd, CollateralDays: 7, RevocationDays: 7}},
 		},
@@ -781,5 +783,67 @@ func TestSnpSampleReportRefused(t *testing.T) {
 	requireTeeCheck(t, err, AttestTeeCheckFormat)
 	if world.cache.requestCount() != 0 {
 		t.Fatalf("%d collateral requests for a version 2 report", world.cache.requestCount())
+	}
+}
+
+// A non-Milan guest with SMT disallowed, for a key-holding enclave.
+// Direct report tests keep Milan and its own positive and negative cases.
+func newTestSnpKeyHoldingWorld(t *testing.T) *testSnpWorld {
+	t.Helper()
+	world := newTestSnpWorldOf(t, ComputePolicyAmdGenoa, sevkds.TCBVersionV0{BlSpl: 3, SnpSpl: 0x20, UcodeSpl: 0xd5}, nil)
+	world.report.PlatformInfo &^= 1
+	world.report.Policy = sevabi.SnpPolicyToBytes(sevabi.SnpPolicy{ABIMajor: 1, ABIMinor: 58, PageSwapDisable: true})
+	return world
+}
+
+// Check certified firmware, current and launch mitigations on actual
+// signed report fixtures. Zero means the policy predates this floor.
+func TestSnpMeasuredFloors(t *testing.T) {
+	for _, change := range []func(*testSnpWorld){
+		func(w *testSnpWorld) { w.policy.Tcb.Snp.MinFirmware[0].Microcode = 0 },
+		func(w *testSnpWorld) { w.policy.Tcb.Snp.MinFirmware[0].Microcode = 0xd6 },
+		func(w *testSnpWorld) { w.report.CurrentMitVector = 0 },
+		func(w *testSnpWorld) { w.policy.Tcb.Snp.MinFirmware[0].Mitigations = 1 << 15 },
+	} {
+		world := newTestSnpWorld(t)
+		change(world)
+		_, err := world.verify()
+		requireTeeCheck(t, err, AttestTeeCheckFirmware)
+	}
+	world := newTestSnpWorld(t)
+	world.report.ReportIdMa[1] = 1
+	_, err := world.verify()
+	requireTeeCheck(t, err, AttestTeeCheckGuestPolicy)
+	snp := newTestSnpKeyHoldingWorld(t)
+	snp.report.LaunchMitVector = 0
+	guest := newTestVerifierSnpWorld(t, snp)
+	_, err = guest.verify(guest.expected())
+	requireAttestChecks(t, err, AttestTeeCheckFirmware)
+	snp = newTestSnpKeyHoldingWorld(t)
+	snp.report.PlatformInfo |= 1
+	guest = newTestVerifierSnpWorld(t, snp)
+	_, err = guest.verify(guest.expected())
+	requireAttestChecks(t, err, AttestTeeCheckPlatformInfo)
+}
+
+// The same verified Milan chip is refused anonymously and admitted only
+// with an independent current proof for that exact chip and policy.
+func TestSnpMilanNeedsCustody(t *testing.T) {
+	makeGuest := func() *testVerifierSnpWorld {
+		snp := newTestSnpWorld(t)
+		snp.report.PlatformInfo &^= 1
+		snp.report.Policy = sevabi.SnpPolicyToBytes(sevabi.SnpPolicy{ABIMajor: 1, ABIMinor: 58, PageSwapDisable: true})
+		return newTestVerifierSnpWorld(t, snp)
+	}
+	guest := makeGuest()
+	_, err := guest.verify(guest.expected())
+	requireAttestChecks(t, err, AttestTeeCheckPolicy)
+	guest = makeGuest()
+	guest.verifier.custody = func(pass *AttestPass, policy *ComputePolicy) *inferTeeCustody {
+		return &inferTeeCustody{chipKind: pass.ChipKind, chipId: pass.ChipId, policy: policy, name: "Synthetic cloud", place: "Lisbon", country: "PT", expires: testAttestNow.Add(time.Minute)}
+	}
+	pass, err := guest.verify(guest.expected())
+	if err != nil || pass.Result.GetHolder() != inferTeeCustodian {
+		t.Fatalf("verified custodian %v", err)
 	}
 }

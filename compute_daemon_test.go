@@ -2,18 +2,21 @@
 
 package sidecar
 
-// The daemon's compute methods (BAL-M12-17) on the dispatcher with no socket: redemption, auto-renew's changes and
+// The daemon's compute methods (BAL-M12-17) on the dispatcher with no socket: redemption, subscriptions and
 // refunds run only from a confirmed control call, an unconfirmed one or one from mcp reaching no route; the reads and
 // a budget raise run unconfirmed; a refusal api answered is the reply, its code without its text; and a reply passes
 // the walk that keeps secrets out of replies.
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // A daemon hosting one network's Sidecar, the compute methods registered over a client on a scripted api.
@@ -21,22 +24,46 @@ type testComputeDaemonWorld struct {
 	daemon    *Daemon
 	networkId Id
 	transport *scriptedApiTransport
+	checkouts *atomic.Int32
+	price     *atomic.Int64
 }
 
 // The world, its api answering redeem with a lot, or code_redeemed for the code the test names refused, and the
-// auto-renew change with both modes.
+// tier checkout with a prorated change.
 func newTestComputeDaemonWorld(t *testing.T) *testComputeDaemonWorld {
 	t.Helper()
+	return newTestComputeDaemonWorldAt(t, RealClock{}, nil)
+}
+
+// The same daemon on a clock that a storage deadline test can pin.
+func newTestComputeDaemonWorldAt(t *testing.T, clock Clock, personal func(context.Context, *DaemonCall) bool) *testComputeDaemonWorld {
+	t.Helper()
 	lotId := NewId()
+	checkouts := &atomic.Int32{}
+	price := &atomic.Int64{}
+	price.Store(29_990_000_000)
 	transport := testComputeApi(map[string]func(request *http.Request, body []byte) (int, string){
+		"GET /compute/tiers": func(request *http.Request, body []byte) (int, string) {
+			return http.StatusOK, fmt.Sprintf(`{"plans":[{"plan":"community"},{"plan":"network_pro"},{"plan":"mini"},{"plan":"pro","tier":"pro","month_nano_usd":%d},{"plan":"ultra"},{"plan":"team"}],"may_buy":true,"sales_open":true,"network_plan":"network_pro","paygo":{"state":"off"},"price_list":{}}`, price.Load())
+		},
+		"POST /compute/checkout": func(request *http.Request, body []byte) (int, string) {
+			checkouts.Add(1)
+			if string(body) == `{"credits":25}` {
+				return http.StatusOK, `{"url":"https://` + testComputeCheckoutHost + `/c/pay/cs_test_synthetic","expire_time_ms":1795003600000}`
+			}
+			if string(body) != `{"tier":2}` {
+				t.Errorf("unexpected checkout %s", body)
+			}
+			return http.StatusOK, `{"changed":true}`
+		},
 		"POST /compute/promo/redeem": func(request *http.Request, body []byte) (int, string) {
 			if strings.Contains(string(body), "USEDCODE2026") {
 				return http.StatusConflict, `{"code":"code_redeemed","error":"already redeemed"}`
 			}
 			return http.StatusOK, fmt.Sprintf(`{"lot_id":%q,"credit_nano_usd":10000000000,"expire_time_ms":1797600000000}`, lotId)
 		},
-		"POST /compute/auto-renew": func(request *http.Request, body []byte) (int, string) {
-			return http.StatusOK, `{"threshold":{"on":true,"below_nano_usd":5000000000,"pack_credits":20,"month_limit_nano_usd":200000000000},"monthly":{"on":false}}`
+		"POST /compute/reserve": func(request *http.Request, body []byte) (int, string) {
+			return http.StatusOK, `{"unfunded":true,"need_nano_usd":500000000}`
 		},
 		"POST /compute/refund": func(request *http.Request, body []byte) (int, string) {
 			// the lot the request names, refunded
@@ -52,26 +79,159 @@ func newTestComputeDaemonWorld(t *testing.T) *testComputeDaemonWorld {
 			return http.StatusOK, testComputeBalanceBody(ComputeAccountStateActive, 1, "")
 		},
 	})
-	host := newTestComputeHost(t, transport)
-	client := newTestComputeClient(t, host, nil)
 	sidecar, _, _ := newIdentityTestSidecar(t)
 	identity := sidecar.Identity()
+	host := newTestComputeHost(t, transport)
+	host.identity = identity
+	host.networkId = identity.NetworkId
+	host.api.SetByJwt(testRecentComputeToken(identity))
+	client := newTestStorageWarningClient(t, host, clock)
 	daemon := newDispatchTestDaemon(t)
 	if err := daemon.AddSidecar(identity.NetworkId, sidecar); err != nil {
 		t.Fatal(err)
 	}
-	for _, method := range DaemonComputeMethods(&DaemonComputeBackends{Client: func(sidecar *Sidecar) (*ComputeClient, error) {
-		return client, nil
-	}}) {
+	for _, method := range DaemonComputeMethods(&DaemonComputeBackends{
+		Personal: personal,
+		Client:   func(*Sidecar) (*ComputeClient, error) { return client, nil },
+	}) {
 		if err := daemon.RegisterMethod(method); err != nil {
 			t.Fatal(err)
 		}
 	}
-	return &testComputeDaemonWorld{daemon: daemon, networkId: identity.NetworkId, transport: transport}
+	return &testComputeDaemonWorld{daemon: daemon, networkId: identity.NetworkId, transport: transport, checkouts: checkouts, price: price}
+}
+
+// A balance read never purchases credit. The human prompt stays off the
+// tool surfaces even when the daemon uses an Owner's device credential.
+func TestDaemonComputeStorageWarning(t *testing.T) {
+	clock := newTestComputeClock()
+	// Two callers share a shell. Only one runs under the recorded harness.
+	_, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
+	table := testProcessTable{}
+	table.add(10, 1, 100, "zsh")
+	table.add(20, 10, 200, "claude")
+	table.add(30, 20, 300, "ur")
+	table.add(40, 10, 400, "ur")
+	if err := runs.Create(t.Context(), &RunFile{RunId: NewId(), Harness: "claude", ProcessId: 20, ProcessStartMillis: 200}); err != nil {
+		t.Fatal(err)
+	}
+	ingest := DefaultSidecarSettings().Ingest
+	world := newTestComputeDaemonWorldAt(t, clock, func(ctx context.Context, call *DaemonCall) bool {
+		return !harnessAncestorOn(ctx, runs, table, ingest, int(call.Hello.PeerPid))
+	})
+	deadline := clock.Now().Add(24 * time.Hour)
+	wire := testStorageWarningWire(deadline)
+	world.transport.answer = testComputeApi(map[string]func(*http.Request, []byte) (int, string){
+		computeBalanceRoute: func(*http.Request, []byte) (int, string) {
+			return http.StatusOK, testComputeBalanceBody(ComputeAccountStateSuspended, 7, wire)
+		},
+		"GET /compute/reserve": func(*http.Request, []byte) (int, string) {
+			return http.StatusOK, `{"reserves":[]}`
+		},
+	}).answer
+	cases := []struct {
+		mode string
+		pid  int
+		warn bool
+	}{
+		{mode: DaemonModeControl, pid: 40, warn: true},
+		{mode: DaemonModeControl, pid: 30},
+		{mode: DaemonModeControl, pid: 999},
+		{mode: DaemonModeControl},
+		{mode: DaemonModeMcp, pid: 40},
+		{mode: DaemonModeHook, pid: 40},
+	}
+	for _, test := range cases {
+		reply := world.callFromPeer(t, test.mode, test.pid, DaemonMethodComputeBalance, &DaemonComputeParams{Network: world.networkId.String()}, false)
+		balance := &ComputeBalance{}
+		if reply.Error != nil || json.Unmarshal(reply.Result, balance) != nil || balance.State != ComputeAccountStateSuspended {
+			t.Fatalf("%s read returned %+v %s", test.mode, reply.Error, reply.Result)
+		}
+		if test.warn {
+			if balance.StorageReserve == nil || balance.StorageReserve.HeldBytes != 37 || balance.Reserves == nil {
+				t.Errorf("a personal read lost its storage and enclave reserves: %+v", balance)
+			}
+		} else if balance.StorageReserve != nil || balance.Reserves != nil {
+			t.Errorf("mode %s peer %d received reserve details", test.mode, test.pid)
+		}
+		got := balance.StorageDeleteTime
+		if (got != nil) != test.warn || got != nil && !got.Equal(deadline) {
+			t.Errorf("unexpected deadline on %s for peer %d: %v", test.mode, test.pid, got)
+		}
+	}
+	calls := func() []string {
+		world.transport.stateLock.Lock()
+		defer world.transport.stateLock.Unlock()
+		var methods []string
+		for _, request := range world.transport.requests {
+			methods = append(methods, request.Method+" "+request.URL.Path)
+		}
+		return methods
+	}()
+	if !slices.Equal(calls, []string{computeBalanceRoute, "GET /compute/reserve", computeBalanceRoute, computeBalanceRoute, computeBalanceRoute, computeBalanceRoute, computeBalanceRoute}) {
+		t.Errorf("expected only the six balance reads and one reserve view, got %v", calls)
+	}
+}
+
+// A control-mode hello alone cannot establish who is using the socket.
+func TestDaemonComputeStorageWarningNeedsPersonalControl(t *testing.T) {
+	clock := newTestComputeClock()
+	wire := testStorageWarningWire(clock.Now().Add(24 * time.Hour))
+	transport := testComputeApi(map[string]func(*http.Request, []byte) (int, string){
+		computeBalanceRoute: func(*http.Request, []byte) (int, string) {
+			return http.StatusOK, testComputeBalanceBody(ComputeAccountStateSuspended, 7, wire)
+		},
+	})
+	client := newTestStorageWarningClient(t, newTestComputeHost(t, transport), clock)
+	host, _, _ := newIdentityTestSidecar(t)
+	accept := func(context.Context, *DaemonCall) bool { return true }
+	refuse := func(context.Context, *DaemonCall) bool { return false }
+	cases := []struct {
+		name     string
+		personal func(context.Context, *DaemonCall) bool
+		hello    *DaemonHello
+		agent    *SidecarAgent
+	}{
+		{name: "unknown ancestry", hello: &DaemonHello{Mode: DaemonModeControl, PeerPid: 40}},
+		{name: "harness ancestor", personal: refuse, hello: &DaemonHello{Mode: DaemonModeControl, PeerPid: 40}},
+		{name: "named agent", personal: accept, hello: &DaemonHello{Mode: DaemonModeControl, PeerPid: 40, Agent: "agent"}},
+		{name: "named harness", personal: accept, hello: &DaemonHello{Mode: DaemonModeControl, PeerPid: 40, Harness: "harness"}},
+		{name: "resolved agent", personal: accept, hello: &DaemonHello{Mode: DaemonModeControl, PeerPid: 40}, agent: &SidecarAgent{}},
+		{name: "missing hello", personal: accept},
+		{name: "missing peer", personal: accept, hello: &DaemonHello{Mode: DaemonModeControl, Pid: 40}},
+	}
+	for i, test := range cases {
+		var balanceMethod *DaemonMethod
+		for _, method := range DaemonComputeMethods(&DaemonComputeBackends{
+			Personal: test.personal,
+			Client:   func(*Sidecar) (*ComputeClient, error) { return client, nil },
+		}) {
+			if method.Name == DaemonMethodComputeBalance {
+				balanceMethod = method
+			}
+		}
+		if balanceMethod == nil {
+			t.Fatal("missing compute.balance method")
+		}
+		reply, err := balanceMethod.Handler(t.Context(), &DaemonCall{
+			Hello: test.hello, Agent: test.agent, Sidecar: host, Params: json.RawMessage(`{}`),
+		})
+		balance, ok := reply.(*ComputeBalance)
+		if err != nil || !ok || balance == nil || balance.State != ComputeAccountStateSuspended ||
+			balance.StorageDeleteTime != nil || balance.StorageReserve != nil || balance.Reserves != nil || transport.requestCount() != i+1 {
+			t.Fatalf("%s received an unexpected balance or performed an extra read: %+v, %v", test.name, reply, err)
+		}
+	}
 }
 
 // One request line of method in mode, its params, confirmed as asked.
 func (self *testComputeDaemonWorld) call(t *testing.T, mode string, method string, params any, confirmed bool) *daemonRpcResponse {
+	t.Helper()
+	return self.callFromPeer(t, mode, 0, method, params, confirmed)
+}
+
+// Send a call with the peer PID that the daemon obtained from the socket.
+func (self *testComputeDaemonWorld) callFromPeer(t *testing.T, mode string, peerPid int, method string, params any, confirmed bool) *daemonRpcResponse {
 	t.Helper()
 	encoded, err := json.Marshal(params)
 	if err != nil {
@@ -82,13 +242,13 @@ func (self *testComputeDaemonWorld) call(t *testing.T, mode string, method strin
 	if err != nil {
 		t.Fatal(err)
 	}
-	return dispatchTest(self.daemon, mode, string(line))
+	return dispatchDirectoryTest(self.daemon, mode, peerPid, string(line))
 }
 
-// Redemption and auto-renew's changes, and refunds, are Confirm methods: an unconfirmed control call, or a confirmed
+// Provider decisions, redemption, plan requests, reserve changes and refunds are Confirm methods: an unconfirmed control call, or a confirmed
 // one from mcp or hook, is refused before any route is called; a confirmed control call reaches its route and answers
 // its result, or api's refusal as a code. Every compute method acts on a network, and no other is a Confirm method.
-func TestDaemonComputeMethodsConfirmRedeemAndAutoRenew(t *testing.T) {
+func TestDaemonComputeMethodsConfirmRedeemAndReservations(t *testing.T) {
 	confirmed := []string{}
 	for _, method := range DaemonComputeMethods(nil) {
 		if !method.Network || method.Handler == nil {
@@ -99,14 +259,19 @@ func TestDaemonComputeMethodsConfirmRedeemAndAutoRenew(t *testing.T) {
 		}
 	}
 	slices.Sort(confirmed)
-	if want := []string{DaemonMethodComputeAutoRenewSet, DaemonMethodComputeRedeem, DaemonMethodComputeRefund}; !slices.Equal(confirmed, want) {
+	if want := []string{DaemonMethodComputeAnswerOverrun, DaemonMethodComputeRedeem, DaemonMethodComputeRefund, DaemonMethodComputeRequest, DaemonMethodComputeReserve}; !slices.Equal(confirmed, want) {
 		t.Errorf("confirm methods %v, want %v", confirmed, want)
 	}
 
 	world := newTestComputeDaemonWorld(t)
 	network := world.networkId.String()
 	redeem := &DaemonComputeRedeemParams{Network: network, Code: "SPRINGPROMO2026"}
-	change := &DaemonComputeAutoRenewSetParams{Network: network, ComputeAutoRenewChange: ComputeAutoRenewChange{Mode: ComputeAutoRenewThreshold, On: true}}
+	on := true
+	change := &DaemonComputeReserveParams{Network: network, EnclaveId: NewId(), On: &on}
+	missing := world.call(t, DaemonModeControl, DaemonMethodComputeReserve, &DaemonComputeReserveParams{Network: network, EnclaveId: NewId()}, true)
+	if missing.Error == nil {
+		t.Fatal("missing choice released an active month")
+	}
 	lotId := NewId()
 	refund := &DaemonComputeRefundParams{Network: network, LotId: &lotId}
 	for _, c := range []struct {
@@ -114,8 +279,10 @@ func TestDaemonComputeMethodsConfirmRedeemAndAutoRenew(t *testing.T) {
 		params any
 	}{
 		{method: DaemonMethodComputeRedeem, params: redeem},
-		{method: DaemonMethodComputeAutoRenewSet, params: change},
+		{method: DaemonMethodComputeReserve, params: change},
+		{method: DaemonMethodComputeRequest, params: &DaemonComputeRequestParams{Network: network, Action: ComputeActionSearch}},
 		{method: DaemonMethodComputeRefund, params: refund},
+		{method: DaemonMethodComputeAnswerOverrun, params: &DaemonComputeOverrunParams{Network: network, ComputeProviderDecision: ComputeProviderDecision{Provider: "engy", Answer: "keep", Revision: 1}}},
 	} {
 		for _, refused := range []struct {
 			mode      string
@@ -143,9 +310,9 @@ func TestDaemonComputeMethodsConfirmRedeemAndAutoRenew(t *testing.T) {
 	if err := json.Unmarshal(response.Result, redemption); err != nil || redemption.CreditNanoUsd != 10000000000 {
 		t.Errorf("redemption %s, %v", response.Result, err)
 	}
-	response = world.call(t, DaemonModeControl, DaemonMethodComputeAutoRenewSet, change, true)
-	autoRenew := &ComputeAutoRenew{}
-	if response.Error != nil || json.Unmarshal(response.Result, autoRenew) != nil || !autoRenew.Threshold.On {
+	response = world.call(t, DaemonModeControl, DaemonMethodComputeReserve, change, true)
+	reserve := &ComputeReserveResult{}
+	if response.Error != nil || json.Unmarshal(response.Result, reserve) != nil || !reserve.Unfunded {
 		t.Errorf("a confirmed change: %+v %s", response.Error, response.Result)
 	}
 	response = world.call(t, DaemonModeControl, DaemonMethodComputeRefund, refund, true)
@@ -172,13 +339,50 @@ func TestDaemonComputeMethodsConfirmRedeemAndAutoRenew(t *testing.T) {
 	}
 }
 
+// A checkout can carry one reviewed purchase and its network. Refuse all
+// renewal fields, aliases and ambiguous purchases before reaching a broker.
+func TestDaemonComputeCheckoutRefusesLegacyRenewal(t *testing.T) {
+	world := newTestComputeDaemonWorld(t)
+	for _, fields := range []string{
+		`"credits":25,"auto_renew":"threshold"`, `"credits":25,"below_nano_usd":1`,
+		`"credits":25,"top_up_pack_credits":10`, `"credits":25,"month_limit_nano_usd":0`,
+		`"tier":1,"Auto_Renew":"monthly"`, `"credits":25,"credits":50`, `"tier":1,"tier":2`,
+		`"credits":25,"tier":0`, `"credits":25,"network":""`, `"CREDITS":50`,
+	} {
+		params := json.RawMessage(fmt.Sprintf(`{"network":%q,%s}`, world.networkId.String(), fields))
+		if response := world.call(t, DaemonModeControl, DaemonMethodComputeCheckout, params, false); response.Error == nil {
+			t.Errorf("accepted %s", fields)
+		}
+	}
+	if count := world.transport.requestCount(); count != 0 {
+		t.Fatalf("a refused checkout made %d calls", count)
+	}
+	// The post-tier checkout requires the separately confirmed review.
+	// An ordinary credit purchase still needs no review.
+	for _, method := range []string{"compute.auto_renew.set", "compute.packs"} {
+		params := &DaemonComputeParams{Network: world.networkId.String()}
+		if response := world.call(t, DaemonModeControl, method, params, true); response.Error == nil {
+			t.Fatalf("registered the old method %s", method)
+		}
+	}
+	if world.transport.requestCount() != 0 {
+		t.Fatal("a retired method made a request")
+	}
+	params := &DaemonComputeCheckoutParams{Network: world.networkId.String(), ComputeCheckoutArgs: ComputeCheckoutArgs{Credits: 25}}
+	response := world.call(t, DaemonModeControl, DaemonMethodComputeCheckout, params, false)
+	var checkout ComputeCheckout
+	if response.Error != nil || json.Unmarshal(response.Result, &checkout) != nil || checkout.Url == "" || world.transport.requestCount() != 1 {
+		t.Fatal("a one-time purchase failed")
+	}
+}
+
 // Every reply the methods give passes the walk that keeps secrets out of replies.
 func TestDaemonComputeRepliesPassTheSecretWalk(t *testing.T) {
 	days := int64(2)
 	for _, reply := range []any{
 		&DaemonComputeLowReply{Notice: &ComputeLowNotice{State: ComputeAccountStateLow, EnclaveIds: []Id{NewId()}, IndexerDaysLeft: &days}},
 		&DaemonComputeRefusalReply{Refusal: &DaemonComputeRefusal{Code: ComputeRefusalSalesClosed}},
-		&DaemonComputePacksReply{Packs: []*ComputePack{{Market: ComputeMarketStripe, Credits: 10}}},
+		&ComputeTiers{NetworkPlan: "community", Plans: []*ComputePlan{{Plan: "mini", ComputeCredits: 5}}},
 		&ComputeSpendView{Lines: []*ComputeSpendViewLine{{Rows: []*ComputeSpendViewRow{{Name: computePlainName("you"), Row: &ComputeSpendRow{}}}}}},
 		&ComputeBudgetRaiseResult{Outcome: ComputeBudgetRaisePending},
 	} {
@@ -271,5 +475,62 @@ func TestDaemonComputeSpendUsesTheBoundWindow(t *testing.T) {
 				}
 			}
 		}()
+	}
+}
+
+// A plan can be charged immediately in place (QD-1983). Only the
+// reviewed network, tier, current period and monthly rate may execute.
+func TestDaemonComputeTierReviewBeforeCheckout(t *testing.T) {
+	world := newTestComputeDaemonWorld(t)
+	network := world.networkId.String()
+	list := world.call(t, DaemonModeControl, DaemonMethodComputeTiers, &DaemonComputeParams{Network: network}, false)
+	tiers := &ComputeTiers{}
+	if list.Error != nil || json.Unmarshal(list.Result, tiers) != nil || tiers.NetworkId == nil || *tiers.NetworkId != world.networkId {
+		t.Fatalf("missing resolved network: %s %v", list.Result, list.Error)
+	}
+	original := tiers.Review(ComputeTierPro)
+	if original == nil {
+		t.Fatal("missing review")
+	}
+	send := func(mode string, confirmed bool, review *ComputeTierReview) *daemonRpcResponse {
+		return world.call(t, mode, DaemonMethodComputeCheckout, &DaemonComputeCheckoutParams{Network: network, Review: review, ComputeCheckoutArgs: ComputeCheckoutArgs{Tier: ComputeTierPro}}, confirmed)
+	}
+	body, err := json.Marshal(&DaemonComputeCheckoutParams{Network: network, Review: original, ComputeCheckoutArgs: ComputeCheckoutArgs{Tier: ComputeTierPro}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mismatch := range []string{
+		strings.Replace(string(body), `"tier":2`, `"tier":1,"tier":2`, 1),
+		strings.Replace(string(body), `"current":{`, `"current":{"state":"wrong",`, 1),
+		strings.Replace(string(body), `"review":`, `"Review":`, 1),
+		strings.Replace(string(body), `"tier":2`, `"auto_renew":"monthly","tier":2`, 1),
+	} {
+		before := world.transport.requestCount()
+		if mismatch == string(body) || world.call(t, DaemonModeControl, DaemonMethodComputeCheckout, json.RawMessage(mismatch), true).Error == nil || world.transport.requestCount() != before {
+			t.Fatal("ambiguous review reached a peer")
+		}
+	}
+	otherNetwork, otherTier, otherPlan, otherPeriod := *original, *original, *original, *original
+	otherNetwork.NetworkId = NewId()
+	otherTier.Tier = ComputeTierMini
+	otherPlan.NetworkPlan = "team"
+	otherPeriod.Current.Market = "google_play"
+	for _, sent := range []*ComputeTierReview{nil, &otherNetwork, &otherTier, &otherPlan, &otherPeriod} {
+		if reply := send(DaemonModeControl, true, sent); reply.Error == nil {
+			t.Fatalf("accepted wrong review %+v", sent)
+		}
+	}
+	if send(DaemonModeControl, false, original).Error == nil || send(DaemonModeMcp, true, original).Error == nil || send(DaemonModeHook, true, original).Error == nil {
+		t.Fatal("unconfirmed or non-person tier change")
+	}
+	world.price.Add(1)
+	if send(DaemonModeControl, true, original).Error == nil || world.checkouts.Load() != 0 {
+		t.Fatal("stale or mismatched price reached checkout")
+	}
+	world.price.Store(original.MonthNanoUsd)
+	reply := send(DaemonModeControl, true, original)
+	changed := &ComputeCheckout{}
+	if reply.Error != nil || json.Unmarshal(reply.Result, changed) != nil || !changed.Changed || world.checkouts.Load() != 1 {
+		t.Fatalf("matched review %s %v", reply.Result, reply.Error)
 	}
 }

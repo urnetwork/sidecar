@@ -9,8 +9,8 @@
 //	create     the adapter writes B and the nonce to the VM's metadata beside the invite; an adapter that cannot delete
 //	           the VM alone (CloudVmDeleter) makes no enclave, refused before anything is made
 //	evidence   the evidence framed onto the VM's serial console, verified and matched to the sidecar its boot line named
-//	           (Verify), any refusal deleting the VM alone, its data disk kept (D-ENC-19); the person's confirmed
-//	           create is their kind 19 approval, its fields the stack's enclave id, cloud and shape
+//	           (Verify), any refusal deleting the VM alone, its data disk kept (D-ENC-19); the evidence
+//	           is checked against the very fields the person approved for the stack
 //	admit      the verified sidecar admitted with bit 4, beside bit 3 for an agents' enclave (Admit); once the newest
 //	           verified state admits it, the settings sealed to its P go over the overlay (SealSettings, SendSettings);
 //	           create answers pending "admission" while the admission waits for the log or for an Owner's or Admin's
@@ -26,8 +26,7 @@
 // the stack and creates again. The automatic restart (the VM deleted alone, a new nonce, the next incarnation on the same
 // data disk) is not built.
 //
-// Without a provider, an enclave kind's VM is made with no B and create stops at its evidence, CLOUD_EVIDENCE, nothing
-// admitting it, as before (cloud_wizard.go).
+// Creating an enclave requires both a verifier and a signed decision before the first invite.
 
 package sidecar
 
@@ -104,12 +103,6 @@ func cloudEnclaveSettingsRole(kind string) string {
 	return "agents"
 }
 
-// The person's approval of the enclave as the confirmed create carries it: kind 19's enclave fields, the stack's
-// enclave id, its first incarnation, its cloud as provider and its shape.
-func cloudEnclaveApproval(record *CloudStackRecord) *protocol.EnclaveFields {
-	return &protocol.EnclaveFields{EnclaveId: record.EnclaveId.Bytes(), Shape: record.Shape, Provider: record.Cloud, Incarnation: 1}
-}
-
 // The invite step's enclave part: the enclave's id, B and nonce made into record, once.
 func (self *cloudCreateRun) makeEnclaveBootstrap(record *CloudStackRecord) error {
 	if !cloudEnclaveKind(record.Kind) || self.wizard.args.Enclaves == nil || record.EnclaveId != nil {
@@ -165,8 +158,13 @@ func (self *cloudCreateRun) enclaveEvidence(ctx context.Context, record *CloudSt
 		return cloudRefusal(CloudCodeNotOffered, "the cloud's adapter cannot delete an enclave's VM alone")
 	}
 	vm := &cloudEnclaveStackVm{adapter: self.adapter, deleter: deleter, stack: record.Resources, maxByteCount: wizard.settings.ConsoleReadMaxByteCount}
+	stored, err := ParseStoredCanonicalAction(record.EnclaveAction)
+	if err != nil {
+		return err
+	}
 	verified, err := wizard.args.Enclaves.Verify(ctx, &CloudEnclaveVerifyArgs{
-		Approved:  cloudEnclaveApproval(record),
+		Approved:  stored.Action.GetEnclave(),
+		Region:    record.Resources.Region,
 		Bootstrap: record.Bootstrap,
 		Nonce:     record.Nonce,
 		Enrolled:  CloudEnclaveEnrolled{SidecarId: *record.SidecarId, SafetyNumber: record.SafetyNumber},
@@ -186,15 +184,25 @@ func (self *cloudCreateRun) enclaveEvidence(ctx context.Context, record *CloudSt
 	return nil
 }
 
+// A spent nonce can only be resumed on this wizard with its matching verified pass. Check before
+// scheduling a background run and again at admission (QD-1669).
+func (self *CloudWizard) verifiedEnclaveRun(record *CloudStackRecord) (*cloudEnclaveRun, error) {
+	run := self.enclaveRun(record.StackId)
+	if run == nil || run.verified == nil || record.SidecarId == nil || run.verified.SidecarId != *record.SidecarId ||
+		!bytes.Equal(run.nonce, record.Nonce) {
+		return nil, cloudRefusal(CloudCodeEvidence, "the enclave's provisioning was interrupted after its evidence: delete the stack and create it again (QD-1669)")
+	}
+	return run, nil
+}
+
 // The admit step of an enclave kind (the file's comment): pending "admission" until the admission takes effect, then
 // the settings sent.
 func (self *cloudCreateRun) enclaveAdmit(ctx context.Context, record *CloudStackRecord) (string, error) {
 	wizard := self.wizard
 	provider := wizard.args.Enclaves
-	run := wizard.enclaveRun(record.StackId)
-	if run == nil || run.verified == nil || record.SidecarId == nil || run.verified.SidecarId != *record.SidecarId ||
-		!bytes.Equal(run.nonce, record.Nonce) {
-		return "", cloudRefusal(CloudCodeEvidence, "the enclave's provisioning was interrupted after its evidence: delete the stack and create it again (QD-1669)")
+	run, err := wizard.verifiedEnclaveRun(record)
+	if err != nil {
+		return "", err
 	}
 	admitted, err := provider.Admitted(run.verified.SidecarId)
 	if err != nil {

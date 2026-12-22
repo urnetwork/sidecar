@@ -10,6 +10,7 @@ package sidecar
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -75,11 +76,39 @@ type testSocketTicketRefusal struct {
 	Refusal  string `json:"refusal"`
 }
 
+// A ticket's MAC under a lease's ticket_key (D-SOCK-23), and the named ticket's received bytes with it.
+type testSocketTicketMacVector struct {
+	Name      string `json:"name"`
+	Ticket    string `json:"ticket"`
+	TicketKey string `json:"ticket_key"`
+	Mac       string `json:"mac"`
+	Received  string `json:"received"`
+}
+
 type testSocketTicketVectors struct {
 	NowMillis uint64                       `json:"now_millis"`
 	Keys      []*testSocketTicketKeyVector `json:"keys"`
 	Tickets   []*testSocketTicketVector    `json:"tickets"`
 	Refusals  []*testSocketTicketRefusal   `json:"refusals"`
+	Macs      []*testSocketTicketMacVector `json:"macs"`
+}
+
+// A lease's ticket_key for a test, from label.
+func testSocketLeaseKey(label string) []byte {
+	digest := sha256.Sum256([]byte("socket lease key " + label))
+	return digest[:]
+}
+
+// The file's ticket by its name.
+func (self *testSocketTicketVectors) ticket(t testing.TB, name string) *testSocketTicketVector {
+	t.Helper()
+	for _, vector := range self.Tickets {
+		if vector.Name == name {
+			return vector
+		}
+	}
+	t.Fatalf("no ticket %q", name)
+	return nil
 }
 
 // The file, parsed.
@@ -314,6 +343,161 @@ func TestSocketTicketVectorsSign(t *testing.T) {
 	}
 }
 
+// Each MAC vector, from Python's hmac over the named ticket's bytes (D-SOCK-23): MacSocketTicket writes the same tag
+// and the same received bytes, AdmitSocketTicket admits them under the vector's key alone, and SocketTicketMacHolds
+// agrees.
+func TestSocketTicketMacVectors(t *testing.T) {
+	vectors := testReadSocketTicketVectors(t)
+	if len(vectors.Macs) == 0 {
+		t.Fatal("the file has no MAC vector, so this would prove nothing")
+	}
+	key := vectors.key(t, "current")
+	keys := vectors.ticketKeys(t)
+	for _, vector := range vectors.Macs {
+		ticketVector := vectors.ticket(t, vector.Ticket)
+		ticketKey := testSocketHex(t, vector.TicketKey)
+		signedTicket, err := SignSocketTicket(key.KeyId, key.privateKey(t), ticketVector.Fields.ticket(t))
+		if err != nil {
+			t.Fatalf("%s: %v", vector.Name, err)
+		}
+		if err := MacSocketTicket(signedTicket, ticketKey); err != nil {
+			t.Fatalf("%s: %v", vector.Name, err)
+		}
+		if want := testSocketHex(t, vector.Mac); !bytes.Equal(signedTicket.GetMac(), want) {
+			t.Errorf("%s: mac %x, want %x", vector.Name, signedTicket.GetMac(), want)
+		}
+		received, err := proto.MarshalOptions{Deterministic: true}.Marshal(signedTicket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := testSocketHex(t, vector.Received)
+		if !bytes.Equal(received, want) {
+			t.Errorf("%s: received %x, want %x", vector.Name, received, want)
+		}
+		ticket, err := AdmitSocketTicket(want, [][]byte{testSocketLeaseKey("another"), ticketKey}, keys, vectors.NowMillis)
+		if err != nil {
+			t.Errorf("%s: %v", vector.Name, err)
+		} else if !proto.Equal(ticket, ticketVector.Fields.ticket(t)) {
+			t.Errorf("%s: %v", vector.Name, ticket)
+		}
+		if !SocketTicketMacHolds(want, ticketKey) || SocketTicketMacHolds(want, testSocketLeaseKey("another")) {
+			t.Errorf("%s: SocketTicketMacHolds disagrees", vector.Name)
+		}
+		if _, err := AdmitSocketTicket(want, [][]byte{testSocketLeaseKey("another")}, keys, vectors.NowMillis); !errors.Is(err, ErrSocketTicketMac) {
+			t.Errorf("%s: under another key: %v", vector.Name, err)
+		}
+		// the evidence alone still reads, and admits nothing by itself
+		if _, err := VerifySocketTicket(want, keys, vectors.NowMillis); err != nil {
+			t.Errorf("%s: evidence: %v", vector.Name, err)
+		}
+	}
+}
+
+// What admits is the MAC under the lease's ticket_key (owner decision 821, D-SOCK-23): the true signature beside a
+// false MAC, or none, is refused as a MAC failure; a forged signature beside the true MAC is refused by its evidence;
+// a key of another length MACs nothing and admits nothing; and each of the MAC's bytes is covered.
+func TestSocketTicketMacIsWhatAdmits(t *testing.T) {
+	keys := testSocketTicketPublicKeys()
+	leaseKey := testSocketLeaseKey("lease")
+	issued, err := IssueSocketTicket(testSocketTicketKeyId, testSocketTicketPrivateKey, leaseKey, testNamedSocketTicket())
+	if err != nil {
+		t.Fatal(err)
+	}
+	received, err := proto.Marshal(issued)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AdmitSocketTicket(received, [][]byte{leaseKey}, keys, testSocketTicketNow); err != nil {
+		t.Fatalf("the issued ticket: %v", err)
+	}
+
+	// the true signature, a MAC under another lease's key
+	other, err := IssueSocketTicket(testSocketTicketKeyId, testSocketTicketPrivateKey, testSocketLeaseKey("another lease"), testNamedSocketTicket())
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherReceived, err := proto.Marshal(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AdmitSocketTicket(otherReceived, [][]byte{leaseKey}, keys, testSocketTicketNow); !errors.Is(err, ErrSocketTicketMac) {
+		t.Errorf("a true signature beside a false MAC: %v", err)
+	}
+	if _, err := VerifySocketTicket(otherReceived, keys, testSocketTicketNow); err != nil {
+		t.Errorf("its evidence is the service's word all the same: %v", err)
+	}
+
+	// the true signature and no MAC; and no key held
+	unmaced, err := SignSocketTicket(testSocketTicketKeyId, testSocketTicketPrivateKey, testNamedSocketTicket())
+	if err != nil {
+		t.Fatal(err)
+	}
+	unmacedReceived, err := proto.Marshal(unmaced)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AdmitSocketTicket(unmacedReceived, [][]byte{leaseKey}, keys, testSocketTicketNow); !errors.Is(err, ErrSocketTicketMac) {
+		t.Errorf("no MAC: %v", err)
+	}
+	if _, err := AdmitSocketTicket(received, nil, keys, testSocketTicketNow); !errors.Is(err, ErrSocketTicketMac) {
+		t.Errorf("no lease key held: %v", err)
+	}
+	if _, err := AdmitSocketTicket(received, [][]byte{leaseKey[:16]}, keys, testSocketTicketNow); !errors.Is(err, ErrSocketTicketMac) {
+		t.Errorf("a lease key of 16 bytes: %v", err)
+	}
+
+	// a forged signature, by a key that holds the service's key id, beside the true MAC
+	forger := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x5f}, ed25519.SeedSize))
+	forged, err := IssueSocketTicket(testSocketTicketKeyId, forger, leaseKey, testNamedSocketTicket())
+	if err != nil {
+		t.Fatal(err)
+	}
+	forgedReceived, err := proto.Marshal(forged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AdmitSocketTicket(forgedReceived, [][]byte{leaseKey}, keys, testSocketTicketNow); !errors.Is(err, bridge.ErrSignedSignature) {
+		t.Errorf("a forged signature beside the true MAC: %v", err)
+	}
+
+	// every bit of the MAC
+	for index := range issued.GetMac() {
+		tampered := proto.Clone(issued).(*protocol.SignedSocketTicket)
+		tampered.Mac[index] ^= 0x80
+		tamperedReceived, err := proto.Marshal(tampered)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := AdmitSocketTicket(tamperedReceived, [][]byte{leaseKey}, keys, testSocketTicketNow); !errors.Is(err, ErrSocketTicketMac) {
+			t.Errorf("byte %d of the MAC: %v", index, err)
+		}
+	}
+	// a MAC over other ticket bytes: the ticket changed under it
+	moved := proto.Clone(issued).(*protocol.SignedSocketTicket)
+	moved.Ticket = append(bytes.Clone(moved.Ticket), 0x00)
+	movedReceived, err := proto.Marshal(moved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AdmitSocketTicket(movedReceived, [][]byte{leaseKey}, keys, testSocketTicketNow); !errors.Is(err, ErrSocketTicketMac) {
+		t.Errorf("a MAC over other bytes: %v", err)
+	}
+
+	// MacSocketTicket refuses a key no listener was given
+	for _, badKey := range [][]byte{nil, leaseKey[:31], append(bytes.Clone(leaseKey), 0x00)} {
+		signed, err := SignSocketTicket(testSocketTicketKeyId, testSocketTicketPrivateKey, testNamedSocketTicket())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := MacSocketTicket(signed, badKey); !errors.Is(err, ErrSocketTicketMac) || signed.GetMac() != nil {
+			t.Errorf("a key of %d bytes: %v", len(badKey), err)
+		}
+	}
+	if _, err := IssueSocketTicket(testSocketTicketKeyId, testSocketTicketPrivateKey, nil, testNamedSocketTicket()); !errors.Is(err, ErrSocketTicketMac) {
+		t.Errorf("issued under no key: %v", err)
+	}
+}
+
 // Each vector verifies from the bytes alone, to the fields the file states.
 func TestSocketTicketVectorsVerify(t *testing.T) {
 	vectors := testReadSocketTicketVectors(t)
@@ -425,8 +609,8 @@ func TestSocketTicketSizeBoundsAtBothLimits(t *testing.T) {
 	}
 }
 
-// What rides beside a ticket counts toward StreamOpen.ticket too, so a key_id past what fits is refused at
-// signing, and the verifier takes exactly 512 bytes and not one more.
+// What rides beside a ticket counts toward StreamOpen.ticket too, the MAC included (D-SOCK-23), so a key_id past what
+// fits is refused at signing, and the verifier takes exactly 512 bytes and not one more.
 func TestSocketTicketSignedBoundIsExact(t *testing.T) {
 	ticket := testNamedSocketTicket()
 	body := testSignedTicketBody(t, ticket)
@@ -438,6 +622,7 @@ func TestSocketTicketSignedBoundIsExact(t *testing.T) {
 			KeyId:     keyId,
 			Ticket:    body,
 			Signature: make([]byte, ed25519.SignatureSize),
+			Mac:       make([]byte, SocketTicketMacByteCount),
 		})
 		if size == signedSocketTicketMaxByteCount {
 			fitting = keyId
@@ -446,7 +631,8 @@ func TestSocketTicketSignedBoundIsExact(t *testing.T) {
 	if fitting == "" {
 		t.Fatal("no key id brings this ticket to the bound")
 	}
-	signedTicket, err := SignSocketTicket(fitting, testSocketTicketPrivateKey, ticket)
+	leaseKey := testSocketLeaseKey("bound")
+	signedTicket, err := IssueSocketTicket(fitting, testSocketTicketPrivateKey, leaseKey, ticket)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -465,12 +651,18 @@ func TestSocketTicketSignedBoundIsExact(t *testing.T) {
 	if _, err := VerifySocketTicket(received, keys, testSocketTicketNow); err != nil {
 		t.Errorf("at the bound: %v", err)
 	}
+	if _, err := AdmitSocketTicket(received, [][]byte{leaseKey}, keys, testSocketTicketNow); err != nil {
+		t.Errorf("admitted at the bound: %v", err)
+	}
 
 	if _, err := SignSocketTicket(fitting+"k", testSocketTicketPrivateKey, ticket); !errors.Is(err, ErrSocketTicketMalformed) {
 		t.Errorf("signing past the bound: %v", err)
 	}
 	if _, err := VerifySocketTicket(append(received, 0x00), keys, testSocketTicketNow); !errors.Is(err, ErrSocketTicketMalformed) {
 		t.Errorf("verifying past the bound: %v", err)
+	}
+	if _, err := AdmitSocketTicket(append(received, 0x00), [][]byte{leaseKey}, keys, testSocketTicketNow); !errors.Is(err, ErrSocketTicketMalformed) {
+		t.Errorf("admitting past the bound: %v", err)
 	}
 }
 
@@ -837,10 +1029,13 @@ func testSocketDualBody(t testing.TB) []byte {
 }
 
 // §6.11: a body parses only as its registered type. These two encode alike, so nothing in the body tells
-// them apart, and each is refused as the other however a relay relabels it.
+// them apart, and each is refused as the other however a relay relabels it. A claim is a sidecar's identity
+// statement, a double signature (§6.9), and a ticket's signature the service's Ed25519 evidence, which no
+// VerifySigned takes (§2.6's Algorithms): so the service's key, signing a claim's bytes, makes no claim, and
+// what it signs under the claim's purpose and type is no ticket either.
 func TestSocketTicketAndClaimParseOnlyAsTheirRegisteredTypes(t *testing.T) {
 	body := testSocketDualBody(t)
-	publicKey := testSocketTicketPrivateKey.Public().(ed25519.PublicKey)
+	identity := bridge.TestSigningKey("socket claimant")
 	ticketType := bridge.SignedType_SIGNED_SOCKET_TICKET
 	claimType := bridge.SignedType_SIGNED_SOCKET_REGISTRATION
 
@@ -854,29 +1049,41 @@ func TestSocketTicketAndClaimParseOnlyAsTheirRegisteredTypes(t *testing.T) {
 		Signature: ed25519.Sign(testSocketTicketPrivateKey, bridge.SignedBytes(SocketTicketPurpose, ticketType, body)),
 		Type:      uint32(ticketType),
 	}
-	err := bridge.VerifySigned(signed, SocketRegistrationPurpose, claimType, bridge.SignedKeyAlgEd25519, publicKey)
+	err := bridge.VerifySigned(signed, SocketRegistrationPurpose, claimType, bridge.SignedKeyAlgDouble, identity.PublicKey())
 	if !errors.Is(err, bridge.ErrSignedTypeMismatch) {
 		t.Errorf("a ticket as a claim: %v", err)
 	}
 	signed.Type = uint32(claimType)
-	err = bridge.VerifySigned(signed, SocketRegistrationPurpose, claimType, bridge.SignedKeyAlgEd25519, publicKey)
+	err = bridge.VerifySigned(signed, SocketRegistrationPurpose, claimType, bridge.SignedKeyAlgDouble, identity.PublicKey())
 	if !errors.Is(err, bridge.ErrSignedSignature) {
 		t.Errorf("a ticket relabeled a claim: %v", err)
 	}
 
-	// a claim, shown as a ticket, under a key that signed both
+	// a claim, under the claimant's identity key
 	claim := &bridge.Signed{
+		Body:      body,
+		Signature: identity.Sign(SocketRegistrationPurpose, claimType, body),
+		Type:      uint32(claimType),
+	}
+	if err := bridge.VerifySigned(claim, SocketRegistrationPurpose, claimType, bridge.SignedKeyAlgDouble, identity.PublicKey()); err != nil {
+		t.Fatal(err)
+	}
+
+	// the service's key signing the claim's purpose and type: no claim, and shown as a ticket, no ticket
+	serviceClaim := &bridge.Signed{
 		Body:      body,
 		Signature: ed25519.Sign(testSocketTicketPrivateKey, bridge.SignedBytes(SocketRegistrationPurpose, claimType, body)),
 		Type:      uint32(claimType),
 	}
-	if err := bridge.VerifySigned(claim, SocketRegistrationPurpose, claimType, bridge.SignedKeyAlgEd25519, publicKey); err != nil {
-		t.Fatal(err)
+	ticketPublicKey := testSocketTicketPrivateKey.Public().(ed25519.PublicKey)
+	err = bridge.VerifySigned(serviceClaim, SocketRegistrationPurpose, claimType, bridge.SignedKeyAlgDouble, ticketPublicKey)
+	if !errors.Is(err, bridge.ErrSignedKey) {
+		t.Errorf("the service's key as a claimant's: %v", err)
 	}
 	received, err = proto.Marshal(&protocol.SignedSocketTicket{
 		KeyId:     testSocketTicketKeyId,
-		Ticket:    claim.GetBody(),
-		Signature: claim.GetSignature(),
+		Ticket:    serviceClaim.GetBody(),
+		Signature: serviceClaim.GetSignature(),
 	})
 	if err != nil {
 		t.Fatal(err)

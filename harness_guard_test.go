@@ -78,6 +78,13 @@ func TestHarnessGuardRowsRefuseWithoutNamingTheTarget(t *testing.T) {
 		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_DIRECTORY, Operation: harnessRepoRead, Path: path}, row: harnessGuardRowDirectory},
 		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_MAILCFG, Operation: harnessRepoWrite, Path: path}, row: harnessGuardRowWrites},
 		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_VAULT, Operation: harnessRepoDelete, Path: "harness/" + path}, row: harnessGuardRowHarnessConfig},
+		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_VAULT, Operation: harnessRepoWrite, Path: "offers/" + path}, row: harnessGuardRowOffers},
+		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_VAULT, Operation: harnessRepoDelete, Path: "offers"}, row: harnessGuardRowOffers},
+		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_VAULT, Operation: harnessRepoRead, Path: "session-claims/" + path}, row: harnessGuardRowLeases},
+		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_VAULT, Operation: harnessRepoWrite, Path: "session-claims/attached/" + path}, row: harnessGuardRowLeases},
+		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_VAULT, Operation: harnessRepoDelete, Path: "session-claims"}, row: harnessGuardRowLeases},
+		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_VAULT, Operation: harnessRepoList, Path: "session-claims/"}, row: harnessGuardRowLeases},
+		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_VAULT, Operation: harnessRepoSearch, Path: "session-claims/attached"}, row: harnessGuardRowLeases},
 		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_MAILBOX, Operation: harnessRepoList, Path: "vault"}, row: harnessGuardRowMailboxVault},
 		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_MAILBOX, Operation: harnessRepoRead, Path: MailInboxPreferencesPath}, row: harnessGuardRowInboxSettings},
 		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_MAILBOX, Operation: harnessRepoWrite, Path: MailInboxPreferencesPath}, row: harnessGuardRowInboxSettings},
@@ -112,6 +119,8 @@ func TestHarnessGuardRowsRefuseWithoutNamingTheTarget(t *testing.T) {
 func TestHarnessGuardAdmitsTheOrdinaryCalls(t *testing.T) {
 	for _, target := range []harnessGuardTarget{
 		{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_GENERAL, Operation: harnessRepoWrite, Path: "notes/today.md"},
+		{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_GENERAL, Operation: harnessRepoWrite, Path: "session-claims/x"},
+		{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_VAULT, Operation: harnessRepoRead, Path: "session-claims-old/x"},
 		{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_GENERAL, Operation: harnessRepoRead, Path: "inbox/x", TeamInbox: true},
 		{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_AGENT, Operation: harnessRepoWrite, Path: "summary.md"},
 		{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_CONFIG, Operation: harnessRepoName},
@@ -140,5 +149,25 @@ func TestHarnessGuardOmitLeavesOutRefusedItems(t *testing.T) {
 	})
 	if strings.Join(kept, ",") != "a.txt,b.txt,"+MailSpamModelPath {
 		t.Fatalf("kept %v", kept)
+	}
+}
+
+// Generic tool calls cannot name or operate on an owner's archive. Other
+// Harness files in that vault remain readable, and other repos keep their own rules.
+func TestHarnessGuardVaultArchiveBoundary(t *testing.T) {
+	for _, op := range []harnessRepoOperation{harnessRepoName, harnessRepoList, harnessRepoRead, harnessRepoWrite, harnessRepoDelete, harnessRepoSearch} {
+		for _, name := range []string{"harness/threads", "harness/threads/entry", "harness/threads-old", "harness/config.json"} {
+			target := harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_VAULT, Operation: op, Path: name, Ref: "main"}
+			guarded := name == "harness/threads" || name == "harness/threads/entry" || op == harnessRepoWrite || op == harnessRepoDelete
+			refusal := harnessGuardRefusal(&target)
+			if guarded && (refusal == nil || refusal.Row != harnessGuardRowHarnessConfig) || !guarded && refusal != nil {
+				t.Fatalf("vault operation %d on %q returned %v", op, name, refusal)
+			}
+			target.RepoKind = protocol.RepoKind_REPO_KIND_GENERAL
+			target.OrdinaryFileRepo = true
+			if refusal := harnessGuardRefusal(&target); refusal != nil {
+				t.Fatalf("general repo operation %d on %q returned %v", op, name, refusal)
+			}
+		}
 	}
 }

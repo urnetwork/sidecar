@@ -297,6 +297,7 @@ func (self *Sidecar) enrolledRecord(newReader recordReaderFactory) (*SidecarReco
 		return self.records.record, nil
 	}
 	args := &SidecarRecordArgs{
+		SupportLog:        self.settings.SupportLog,
 		SidecarId:         identity.SidecarId,
 		IdentityPublicKey: identity.IdentityPublicKey,
 		Store:             store,
@@ -356,6 +357,11 @@ func (self *Sidecar) enrolledRecord(newReader recordReaderFactory) (*SidecarReco
 			}
 		})
 	}
+	// Only this enrolled host scans its locally verified history. The
+	// writer's ordinary background passes process one held page at a time.
+	review := &scrubRuleReview{owner: self, record: record}
+	record.tendHooks = append(record.tendHooks, review.step)
+	record.reader.addSyncHook(record.wakeHistory())
 	self.records.recordPublished = true
 	self.records.record = record
 	return record, nil

@@ -19,7 +19,7 @@ func harnessCheckWriteWithoutIntent(dispatched *inferDispatchedCall, tier string
 		return nil
 	}
 	if dispatched != nil && dispatched.name != "" && dispatched.entry != nil &&
-		dispatched.entry.HarnessMode.effective() == HarnessModeLean {
+		dispatched.entry.HarnessStrength.effective() == HarnessStrengthWeak {
 		return nil
 	}
 	work, isWorkTool := tool.(*harnessWorkTool)

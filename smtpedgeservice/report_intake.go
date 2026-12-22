@@ -403,7 +403,7 @@ func (self *SmtpReportIntake) netLabel(domain string) string {
 
 // An aggregate's rows as counts by network and domain: a token's all toward its network, <root>'s by
 // each row's label, a row whose label names no network dropped.
-func (self *SmtpReportIntake) aggregateCounts(ctx context.Context, route *smtpReportRoute, rows *SmtpAggregateRows) ([]*SmtpAggregateCount, error) {
+func (self *SmtpReportIntake) aggregateCounts(ctx context.Context, route *smtpReportRoute, rows *SmtpAggregateRows, signals map[*SmtpAggregateCount]bool) ([]*SmtpAggregateCount, error) {
 	type countKey struct {
 		networkId  sidecar.Id
 		domain     string
@@ -465,8 +465,33 @@ func (self *SmtpReportIntake) aggregateCounts(ctx context.Context, route *smtpRe
 		}
 		count.SuccessCount = smtpSaturatingAdd(count.SuccessCount, row.SuccessCount)
 		count.FailureCount = smtpSaturatingAdd(count.FailureCount, row.FailureCount)
+		if row.checkMailDns {
+			signals[count] = true
+		}
 	}
 	return counts, nil
+}
+
+// Pass one transient bit per count to the in-process store for scheduling
+// under the existing report lock. No signal is added to a stored row.
+type SmtpTlsReportStore interface {
+	InsertTlsAggregate(ctx context.Context, report *SmtpAggregateReport, signals []bool) (bool, error)
+}
+
+// The token owner's verified domains can receive a sealed report even
+// when none of its senders contributes to platform delivery counts.
+type SmtpGuidedReportStore interface {
+	VerifiedDmarcDomains(ctx context.Context, networkId sidecar.Id) ([]string, error)
+	// Recheck these domains in the insert transaction. Only a separately
+	// managed domain in the same report may have retained sources.
+	InsertGuidedAggregate(ctx context.Context, report *SmtpAggregateReport, networkId sidecar.Id, domains []string, sources []SmtpDmarcSource) (bool, error)
+}
+
+// Only the token's owner can opt a verified domain into aggregate source
+// retention. The store checks ownership again in the report transaction.
+type SmtpManagedReportStore interface {
+	ManagedDmarcDomains(ctx context.Context, networkId sidecar.Id) ([]string, error)
+	InsertManagedAggregate(ctx context.Context, report *SmtpAggregateReport, networkId sidecar.Id, sources []SmtpDmarcSource) (bool, error)
 }
 
 // An aggregate: verified, counted once, and at a token sealed when the network has a key.
@@ -495,9 +520,66 @@ func (self *SmtpReportIntake) acceptAggregate(ctx context.Context, route *smtpRe
 	if reporter == "" {
 		return SmtpReportOutcomeUnverified, nil
 	}
-	counts, err := self.aggregateCounts(ctx, route, rows)
+	signals := map[*SmtpAggregateCount]bool{}
+	counts, err := self.aggregateCounts(ctx, route, rows, signals)
 	if err != nil {
 		return "", err
+	}
+	var sources []SmtpDmarcSource
+	var guidedDomains []string
+	managed, available := self.store.(SmtpManagedReportStore)
+	guided, canReview := self.store.(SmtpGuidedReportStore)
+	if (available || canReview) && route.kind == smtpReportRouteToken && rows.Kind == SmtpAggregateKindDmarc && len(rows.sources) > 0 {
+		owned := map[string]bool{}
+		if available {
+			readCtx, done := self.storeContext(ctx)
+			domains, err := managed.ManagedDmarcDomains(readCtx, route.networkId)
+			done()
+			if err != nil {
+				return "", err
+			}
+			for _, domain := range domains {
+				owned[domain] = true
+			}
+		}
+		counted := map[string]bool{}
+		for _, count := range counts {
+			counted[count.Domain] = true
+		}
+		var verified map[string]bool
+		for _, source := range rows.sources {
+			if owned[source.Domain] {
+				sources = append(sources, source)
+			} else {
+				// No unmanaged source leaves intake. Even a lost copy must
+				// leave an identity so a device detects incomplete evidence.
+				if counted[source.Domain] || !canReview {
+					continue
+				}
+				if verified == nil {
+					readCtx, done := self.storeContext(ctx)
+					domains, err := guided.VerifiedDmarcDomains(readCtx, route.networkId)
+					done()
+					if err != nil {
+						return "", err
+					}
+					verified = map[string]bool{}
+					for _, domain := range domains {
+						verified[domain] = true
+					}
+				}
+				if !verified[source.Domain] {
+					continue
+				}
+				guidedDomains = append(guidedDomains, source.Domain)
+			}
+			// An all-external report still needs a deduplication row. Its
+			// contribution to the platform sending counters is zero.
+			if !counted[source.Domain] {
+				counts = append(counts, &SmtpAggregateCount{NetworkId: route.networkId, Domain: source.Domain})
+				counted[source.Domain] = true
+			}
+		}
 	}
 	if len(counts) == 0 {
 		return SmtpReportOutcomeEmpty, nil
@@ -519,6 +601,19 @@ func (self *SmtpReportIntake) acceptAggregate(ctx context.Context, route *smtpRe
 		defer done()
 		testHookBarrier("smtpedge.report_insert.before", "")
 		defer testHookBarrier("smtpedge.report_insert.after", "")
+		if len(guidedDomains) != 0 {
+			return guided.InsertGuidedAggregate(ctx, report, route.networkId, guidedDomains, sources)
+		}
+		if len(sources) != 0 {
+			return managed.InsertManagedAggregate(ctx, report, route.networkId, sources)
+		}
+		if tlsStore, ok := self.store.(SmtpTlsReportStore); ok && rows.Kind == SmtpAggregateKindTlsRpt && len(signals) > 0 {
+			checks := make([]bool, len(counts))
+			for index, count := range counts {
+				checks[index] = signals[count]
+			}
+			return tlsStore.InsertTlsAggregate(ctx, report, checks)
+		}
 		return self.store.InsertAggregate(ctx, report)
 	}()
 	if err != nil {

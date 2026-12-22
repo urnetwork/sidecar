@@ -322,8 +322,14 @@ func (self *MemberHarnessConfig) Read(ctx context.Context) (*MemberHarnessConfig
 // The file in the place's vault: the newest version a writer the store takes from wrote, each one above it passed over
 // and alarmed.
 func (self *MemberHarnessConfig) readAt(ctx context.Context, place *memberHarnessConfigPlace) (*MemberHarnessConfigRead, error) {
+	return self.readFileAt(ctx, place, MemberHarnessConfigPath)
+}
+
+// The same authenticated version selection and size limit serve the
+// separate memory file. Neither path is supplied by a tool or a caller.
+func (self *MemberHarnessConfig) readFileAt(ctx context.Context, place *memberHarnessConfigPlace, path string) (*MemberHarnessConfigRead, error) {
 	read := &MemberHarnessConfigRead{Source: MemberHarnessConfigSourceMissing, VaultId: place.vaultId}
-	history, err := place.vault.History(ctx, &EvsReadArgs{Path: MemberHarnessConfigPath})
+	history, err := place.vault.History(ctx, &EvsReadArgs{Path: path})
 	if errors.Is(err, ErrEvsPathAbsent) {
 		return read, nil
 	}
@@ -352,7 +358,7 @@ func (self *MemberHarnessConfig) readAt(ctx context.Context, place *memberHarnes
 			return read, nil
 		}
 		buffer := &harnessConfigBuffer{maxByteCount: self.settings.ConfigMaxByteCount}
-		if _, err := place.vault.ReadHead(ctx, &EvsReadArgs{Path: MemberHarnessConfigPath, Version: version.Version}, buffer); err != nil {
+		if _, err := place.vault.ReadHead(ctx, &EvsReadArgs{Path: path, Version: version.Version}, buffer); err != nil {
 			if errors.Is(err, errHarnessConfigOversize) {
 				return readUnreadable(read, fmt.Sprintf("version %d is past %d bytes", version.Version, self.settings.ConfigMaxByteCount)), nil
 			}
@@ -440,13 +446,19 @@ func (self *MemberHarnessConfig) Update(ctx context.Context, args *MemberHarness
 
 // Applies an already authorized edit at its selected vault and re-reads that vault on a path conflict.
 func (self *MemberHarnessConfig) updateAt(ctx context.Context, place *memberHarnessConfigPlace, change MemberHarnessConfigChange, guard *evsFileWriteGuard) (*MemberHarnessConfigRead, error) {
+	return self.updateFileAt(ctx, place, MemberHarnessConfigPath, change, guard)
+}
+
+// Apply an authorized update to a member file. A moved head reruns the
+// change against the new version in the same vault.
+func (self *MemberHarnessConfig) updateFileAt(ctx context.Context, place *memberHarnessConfigPlace, path string, change MemberHarnessConfigChange, guard *evsFileWriteGuard) (*MemberHarnessConfigRead, error) {
 	for range max(self.settings.ConfigWriteAttemptCount, 1) {
 		if guard != nil {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
 		}
-		read, err := self.readAt(ctx, place)
+		read, err := self.readFileAt(ctx, place, path)
 		if err != nil {
 			return nil, err
 		}
@@ -482,7 +494,7 @@ func (self *MemberHarnessConfig) updateAt(ctx context.Context, place *memberHarn
 		base := read.base
 		result, err := place.vault.WritePaths(ctx, &EvsWritePathsArgs{
 			Writes: []*EvsPathWrite{{
-				Path:          MemberHarnessConfigPath,
+				Path:          path,
 				Content:       bytes.NewReader(data),
 				IfBaseVersion: &base,
 			}},

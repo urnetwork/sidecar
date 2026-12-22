@@ -81,10 +81,13 @@ var (
 
 // A grant: see the file header. Nothing in it is secret.
 type GatewayGrant struct {
-	GrantId    Id     `json:"grant_id"`
-	Harness    string `json:"harness"`
-	AgentLabel string `json:"agent_label"`
-	AgentId    Id     `json:"agent_id"`
+	// Device-only switches. Grant creation cannot supply these.
+	Plans      []string `json:"plans,omitempty"`
+	Container  bool     `json:"container,omitempty"`
+	GrantId    Id       `json:"grant_id"`
+	Harness    string   `json:"harness"`
+	AgentLabel string   `json:"agent_label"`
+	AgentId    Id       `json:"agent_id"`
 	// §16.4's globs; empty for every model the person's models key allows.
 	Models []string `json:"models,omitempty"`
 	// Nil for the agent's default (§16.4).
@@ -110,6 +113,7 @@ type GatewayGrantRaise struct {
 // A deep copy.
 func (self *GatewayGrant) clone() *GatewayGrant {
 	cloned := *self
+	cloned.Plans = slices.Clone(self.Plans)
 	cloned.Models = slices.Clone(self.Models)
 	if self.DayNanoUsd != nil {
 		day := *self.DayNanoUsd
@@ -169,6 +173,7 @@ type gatewayGrantFile struct {
 
 // What a grant is made or changed with. The agent's id is resolved before.
 type GatewayGrantArgs struct {
+	container     bool
 	Harness       string
 	AgentLabel    string
 	AgentId       Id
@@ -192,10 +197,13 @@ type GatewayGrantStoreArgs struct {
 
 // One network's grants and live token hashes: see the file header.
 type GatewayGrantStore struct {
-	store    func() (SidecarStore, error)
-	settings *GatewaySettings
-	clock    Clock
-	random   io.Reader
+	planDevice  func() bool
+	planCallMax int
+	planCounts  map[gatewayPlanKey]int
+	store       func() (SidecarStore, error)
+	settings    *GatewaySettings
+	clock       Clock
+	random      io.Reader
 
 	writeLock sync.Mutex
 
@@ -211,7 +219,7 @@ func NewGatewayGrantStore(args *GatewayGrantStoreArgs) *GatewayGrantStore {
 	if settings == nil {
 		settings = DefaultGatewaySettings()
 	}
-	return &GatewayGrantStore{
+	return &GatewayGrantStore{planCallMax: DefaultPlanSettings().GatewayCallMaxCount,
 		store:      args.Store,
 		settings:   settings,
 		clock:      clockOrReal(args.Clock),
@@ -228,13 +236,15 @@ func init() {
 		if settings == nil {
 			settings = DefaultGatewaySettings()
 		}
-		return NewGatewayGrantStore(&GatewayGrantStoreArgs{
+		grants := NewGatewayGrantStore(&GatewayGrantStoreArgs{
 			Store: func() (SidecarStore, error) {
 				return sidecar.LocalStore().Directory(gatewayGrantDirectoryName, gatewayGrantClass)
 			},
 			Settings: settings,
 			Clock:    sidecar.settings.Clock,
-		}), nil
+		})
+		grants.planDevice = sidecar.gatewayPlanDevice
+		return grants, nil
 	}, nil)
 }
 
@@ -425,7 +435,7 @@ func (self *GatewayGrantStore) Make(ctx context.Context, args *GatewayGrantArgs)
 		index := slices.IndexFunc(grants, func(grant *GatewayGrant) bool {
 			return grant.Harness == args.Harness && grant.AgentLabel == args.AgentLabel
 		})
-		grant := &GatewayGrant{GrantId: NewId(), CreatedMillis: now.UnixMilli()}
+		grant := &GatewayGrant{GrantId: NewId(), CreatedMillis: now.UnixMilli(), Container: args.container}
 		if index < 0 {
 			if self.settings.GrantCount <= len(grants) {
 				return nil, fmt.Errorf("%w: a network holds at most %d grants", ErrGatewayGrantInvalid, self.settings.GrantCount)
@@ -434,6 +444,22 @@ func (self *GatewayGrantStore) Make(ctx context.Context, args *GatewayGrantArgs)
 			isNew = true
 		} else {
 			grant = grants[index]
+			if grant.Container != args.container {
+				return nil, ErrGatewayGrantInvalid
+			}
+			if grant.Container && (!slices.Equal(grant.Models, args.Models) || grant.AgentId != args.AgentId) {
+				// Changing a container's authority never widens a token
+				// that was issued under an earlier set of sponsor settings.
+				for hash, record := range hashTokens {
+					if record.GrantId == grant.GrantId {
+						delete(hashTokens, hash)
+					}
+				}
+				grant.GrantId = NewId()
+			}
+			if grant.Container || !grant.standsAt(now) || grant.AgentId != args.AgentId {
+				grant.Plans = nil
+			}
 		}
 		grant.Harness, grant.AgentLabel, grant.AgentId = args.Harness, args.AgentLabel, args.AgentId
 		grant.Models = slices.Clone(args.Models)
@@ -552,6 +578,12 @@ func (self *GatewayGrantStore) Standing() (bool, error) {
 // Mints a token of grantId, the run handle handle, nil for an unbound one: its hash kept, fsynced, before the token is
 // answered, the grant's oldest token dropped past GrantTokenCount. The token is answered once and kept nowhere.
 func (self *GatewayGrantStore) Mint(ctx context.Context, grantId Id, handle *GatewayRunHandle) (string, *GatewayTokenRecord, error) {
+	return self.mint(ctx, grantId, handle, false)
+}
+
+// Only an authenticated container socket can mint for a container grant.
+// The store checks the provenance atomically with standing and issuance.
+func (self *GatewayGrantStore) mint(ctx context.Context, grantId Id, handle *GatewayRunHandle, container bool) (string, *GatewayTokenRecord, error) {
 	if err := ctx.Err(); err != nil {
 		return "", nil, err
 	}
@@ -568,7 +600,9 @@ func (self *GatewayGrantStore) Mint(ctx context.Context, grantId Id, handle *Gat
 		Handle:        handle.clone(),
 	}
 	err = self.change(func(grants []*GatewayGrant, hashTokens map[[sha256.Size]byte]*GatewayTokenRecord) ([]*GatewayGrant, error) {
-		if !slices.ContainsFunc(grants, func(grant *GatewayGrant) bool { return grant.GrantId == grantId && grant.standsAt(now) }) {
+		if !slices.ContainsFunc(grants, func(grant *GatewayGrant) bool {
+			return grant.GrantId == grantId && grant.Container == container && grant.standsAt(now)
+		}) {
 			return nil, ErrGatewayGrantUnknown
 		}
 		granted := [][sha256.Size]byte{}
@@ -616,6 +650,52 @@ func (self *GatewayGrantStore) Authenticate(hash [sha256.Size]byte) (*GatewayGra
 		}
 	}
 	return nil, nil, ErrGatewayGrantUnknown
+}
+
+// The current gateway grant for a tool caller's harness process on the network hosting the call.
+func (self *Sidecar) McpReadGrant(process ProcessIdentity, harness string) (Id, error) {
+	store, err := self.GatewayGrants()
+	if err != nil {
+		return Id{}, err
+	}
+	if store == nil {
+		return Id{}, ErrGatewayGrantUnknown
+	}
+	return store.ReadGrant(process, harness)
+}
+
+// The one standing grant whose live token names this exact process as its run handle (§47.6).
+// An ancestor, a reused pid, an unbound token and two grants naming the same process prove no unique route.
+func (self *GatewayGrantStore) ReadGrant(process ProcessIdentity, harness string) (Id, error) {
+	if !process.Known() || process.StartMillis <= 0 {
+		return Id{}, ErrGatewayTokenUnknown
+	}
+	if err := self.ensureLoaded(); err != nil {
+		return Id{}, err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	now := self.clock.Now()
+	var found Id
+	for _, record := range self.hashTokens {
+		if record.Handle == nil || record.Handle.Process != process || record.ExpiresMillis <= now.UnixMilli() {
+			continue
+		}
+		for _, grant := range self.grants {
+			if grant.GrantId != record.GrantId || !grant.standsAt(now) {
+				continue
+			}
+			if grant.GrantId == (Id{}) || grant.Harness == "" || (harness != "" && grant.Harness != harness) ||
+				(found != (Id{}) && grant.GrantId != found) {
+				return Id{}, ErrGatewayGrantUnknown
+			}
+			found = grant.GrantId
+		}
+	}
+	if found == (Id{}) {
+		return Id{}, ErrGatewayTokenUnknown
+	}
+	return found, nil
 }
 
 // The distinct run handles of grantId's live tokens, the newest mint's first.

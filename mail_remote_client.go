@@ -6,34 +6,45 @@
 //	read    the receiver's answer, kept in the sealed cache (mail_remote_cache.go) and read back from it, so a body
 //	        streams through storage; while the receiver is away, the cache's copy, the place then saying offline;
 //	        with neither, the caller's *EvsHolderOfflineError naming the receiver
-//	act     flags, alias_create, alias_delete and send: never cached, never queued. An alias act runs through this
+//	act     flags, alias_create, alias_delete and send (and the apps' acts, beside their calls' own code: STORAGE-814.md
+//	        T63): never cached, never queued. An alias act runs through this
 //	        device's own gate as it does where the mail is local, its effect the remote call carrying the use's
 //	        effect_key, and a restart's reconcile asks the receiver's mailcfg by lookup. A flags act is the person's
-//	        own Confirm call, as it is locally. A send names members alone: an internet recipient answers
-//	        ErrMailRemoteSendInternet, and a tainted run's send, which needs this device's gate, answers
-//	        ErrMailRemoteSendGated, before anything leaves. Each act that answers drops the cache's views of the
-//	        mailbox
+//	        own Confirm call, as it is locally. Each act that answers drops the cache's views of the mailbox
+//	send    a send to members alone in a run that is not tainted goes at once, as it does locally. Any other, an
+//	        internet recipient's or a tainted run's, passes this device's own gate as one mail_send action built as
+//	        the local one is (mail_send_gate.go), nothing asked of the receiver before it passes but send_mode, and
+//	        its effect is the route mailRemoteSendModeFor answers: send carrying the use's key, the receiver queueing
+//	        it in its own outbox, or file_sent, this desktop then proving it (mail_remote_prover.go; QD-1683). A
+//	        restart's reconcile asks the receiver's outbox and or/ by lookup. Where neither end proves it answers
+//	        ErrMailRemoteSendInternet, and a template's uses ErrMailRemoteSendGated, before anything leaves.
+//	        check_send and send_result ask the receiver, uncached
 //	poll    WatchRemoteChanges asks the receiver's changes every MailRemoteSettings.PollInterval while the mail view
 //	        is open, and once at each foreground (mail_host.go), dropping the cache's views when its revision moves.
-//	        Nothing wakes a closed app for the receiver's mail here (storage-mail-paired-wake builds that)
+//	        A closed app is woken for the receiver's mail by the receiver's paired wake, and asks once on it
+//	        (WakeRemote, mail_remote_wake.go)
 //
 // Nothing here logs an address, a subject or the receiver (I-13).
 
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// A tainted run's send from a paired device, or one asking a template's uses: it needs this device's gate as a
-// mail_send action, which remote mail does not build yet, so nothing was sent (fails closed).
-var ErrMailRemoteSendGated = errors.New("mail: a paired device's send that needs this device's gate is not built yet")
+// A paired device's send asking a template's uses (owner decision 613): a template filed on this device's gate would
+// be spent by sends the receiver runs, which remote mail does not build, so nothing was sent (fails closed).
+var ErrMailRemoteSendGated = errors.New("mail: a paired device's send that asks a template's uses is not built yet")
 
 // One remote call's way: the client, its binding and the place it looked at.
 type mailRemoteCall struct {
@@ -81,9 +92,9 @@ func (self *mailRemoteCall) send(ctx context.Context, call string, request []byt
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, self.client.remoteSettings().CallTimeout)
-	defer cancel()
 	reply, err := caller.Call(ctx, call, request)
 	if err != nil {
+		cancel()
 		if _, offline := EvsHolderOfflineOf(err); offline {
 			self.client.noteRemoteAnswer(false)
 			return nil, self.offline(err)
@@ -95,36 +106,68 @@ func (self *mailRemoteCall) send(ctx context.Context, call string, request []byt
 		return nil, err
 	}
 	self.client.noteRemoteAnswer(true)
+	if reply.Body == nil {
+		cancel()
+	} else {
+		// the body streams under the call's context, which ends as the caller closes it
+		reply.Body = &mailRemoteCallBody{body: reply.Body, cancel: cancel}
+	}
 	return reply, nil
+}
+
+// A reply's body that ends its call's context once closed.
+type mailRemoteCallBody struct {
+	body   io.ReadCloser
+	cancel context.CancelFunc
+}
+
+// See io.Reader.
+func (self *mailRemoteCallBody) Read(p []byte) (int, error) {
+	return self.body.Read(p)
+}
+
+// See io.Closer.
+func (self *mailRemoteCallBody) Close() error {
+	err := self.body.Close()
+	self.cancel()
+	return err
 }
 
 // A read: the receiver's answer kept and read back from the cache, else the cache's copy while the receiver is away,
 // else the offline error. message names a message's read for the cache, "" for a view.
 func (self *mailRemoteCall) read(ctx context.Context, call string, value any, message string) (*MailRemoteReply, error) {
+	reply, _, err := self.readWithFreshness(ctx, call, value, message)
+	return reply, err
+}
+
+// Reports whether this read obtained a live answer. A different call may already have
+// restored the receiver's online status by the time a wake uses these counts.
+func (self *mailRemoteCall) readWithFreshness(ctx context.Context, call string, value any, message string) (*MailRemoteReply, bool, error) {
 	request, err := mailRemoteJson(value)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	cache := self.client.remoteCache()
 	reply, err := self.send(ctx, call, request)
 	if err != nil {
 		if _, offline := EvsHolderOfflineOf(err); offline && cache != nil {
 			if cached, found := cache.Get(call, request); found {
-				return cached, nil
+				return cached, false, nil
 			}
 		}
-		return nil, err
+		return nil, false, err
 	}
 	if cache == nil {
-		return reply, nil
+		return reply, true, nil
 	}
 	kept, keepErr := cache.Put(call, request, message, reply)
 	reply.Close()
 	if keepErr == nil {
-		return kept, nil
+		return kept, true, nil
 	}
 	// past the cache, or a store that failed: read it again, uncached
-	return self.send(ctx, call, request)
+	reply, err = self.send(ctx, call, request)
+	return reply, err == nil, err
 }
 
 // The offline error, where the binding does not list the receiver: an act then asks nothing, reserves no use of this
@@ -260,8 +303,13 @@ func (self *mailRemoteCall) changes(ctx context.Context) (uint64, error) {
 	return wire.Revision, nil
 }
 
-// A same-network send through the receiver (MailClient.Send): see the file header's act row.
+// A send through the receiver (MailClient.Send): see the file header's send row.
 func (self *mailRemoteCall) sendMail(ctx context.Context, args *MailSendArgs) (*MailSendResult, error) {
+	return self.sendDraft(ctx, args, false)
+}
+
+// A send, or a burner's reply where reply, through the receiver (the file header's send row).
+func (self *mailRemoteCall) sendDraft(ctx context.Context, args *MailSendArgs, reply bool) (*MailSendResult, error) {
 	if args == nil {
 		return nil, fmt.Errorf("%w: no message", ErrMailSendInvalid)
 	}
@@ -273,37 +321,302 @@ func (self *mailRemoteCall) sendMail(ctx context.Context, args *MailSendArgs) (*
 		return nil, ErrMailUnbound
 	}
 	row := binding.Network()
+	outside := false
 	for _, list := range [][]string{args.To, args.Cc, args.Bcc} {
 		for _, address := range list {
 			if _, own := mailSendOwnRecipient(row, address); !own {
-				return nil, ErrMailRemoteSendInternet
+				outside = true
 			}
 		}
 	}
-	tainted := args.Action.RunId != nil && binding.RunTainted != nil && binding.RunTainted(*args.Action.RunId)
-	if tainted || 1 < args.Uses {
+	if 1 < args.Uses {
 		return nil, ErrMailRemoteSendGated
 	}
+	tainted := args.Action.RunId != nil && binding.RunTainted != nil && binding.RunTainted(*args.Action.RunId)
 	if err := self.awayError(); err != nil {
 		return nil, err
 	}
-	reply, err := self.act(ctx, MailRemoteCallSend, &mailRemoteSendRequest{
-		From:      args.From,
-		To:        args.To,
-		Cc:        args.Cc,
-		Bcc:       args.Bcc,
-		Subject:   args.Subject,
-		Text:      args.Text,
-		InReplyTo: args.InReplyTo,
-	})
+	request := mailRemoteSendRequestOf(mailSendCopyArgs(args))
+	request.Reply = reply
+	if !outside && !tainted {
+		// to members alone, untainted: W, at once, as it is locally (§15.10's step 1)
+		answer, err := self.act(ctx, MailRemoteCallSend, request)
+		if err != nil {
+			return nil, err
+		}
+		wire := &mailRemoteSendResult{}
+		if err := mailRemoteReplyInto(answer, wire); err != nil {
+			return nil, err
+		}
+		return wire.result(), nil
+	}
+	effect := &mailRemoteSendEffect{call: self, name: MailRemoteCallSend, request: request}
+	if outside {
+		mode, err := self.sendMode(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if mode == MailRemoteSendPairedProves {
+			// this desktop proves it, the receiver filing its copies (mail_remote_prover.go)
+			if mailRemoteProveFor == nil {
+				return nil, ErrMailRemoteSendInternet
+			}
+			prove, err := mailRemoteProveFor(self.client)
+			if err != nil {
+				return nil, err
+			}
+			effect.name, effect.prove = MailRemoteCallFileSent, prove
+		}
+	}
+	return self.gatedSend(ctx, binding, row, args, effect)
+}
+
+// The route the receiver answers for an internet send from this device (mailRemoteSendModeFor), asked as it stands,
+// never cached: ErrMailRemoteSendInternet where neither end proves.
+func (self *mailRemoteCall) sendMode(ctx context.Context) (MailRemoteSendMode, error) {
+	request, err := mailRemoteJson(&mailRemoteSendModeRequest{Proves: self.client.remoteProves()})
+	if err != nil {
+		return "", err
+	}
+	reply, err := self.send(ctx, MailRemoteCallSendMode, request)
+	if err != nil {
+		return "", err
+	}
+	wire := &mailRemoteSendModeResult{}
+	if err := mailRemoteReplyInto(reply, wire); err != nil {
+		return "", err
+	}
+	switch wire.Mode {
+	case MailRemoteSendReceiverOutbox, MailRemoteSendPairedProves:
+		return wire.Mode, nil
+	}
+	return "", fmt.Errorf("%w: an unknown send mode", ErrMailRemoteRefused)
+}
+
+// An outward send's run through this device's gate as one mail_send action (mail_send_gate.go's action row), built
+// over args as the local one is, its effect the remote call: the delivery's answer once the gate passes it, the
+// recorded send's id where the use was done before, *ApprovalPendingError while a decision is awaited.
+func (self *mailRemoteCall) gatedSend(ctx context.Context, binding *MailBinding, row NetworkLabelRow, args *MailSendArgs, effect *mailRemoteSendEffect) (*MailSendResult, error) {
+	if binding.Gate == nil {
+		return nil, ErrSidecarGateDenied
+	}
+	settings := self.client.sendSettings()
+	recipients, err := mailSendAddressList(row, settings, args.To, args.Cc, args.Bcc)
 	if err != nil {
 		return nil, err
 	}
-	wire := &mailRemoteSendResult{}
-	if err := mailRemoteReplyInto(reply, wire); err != nil {
+	from, err := ParseMailRecipient(row.Root, args.From)
+	fromDomain := from.Domain()
+	if err != nil {
+		if from, fromDomain, err = mailVerifiedCustomFrom(ctx, binding.Api, row, args.From); err != nil {
+			return nil, err
+		}
+	}
+	if !from.Zone.OfNetwork(row) {
+		return nil, ErrMailSendFromRefused
+	}
+	plan := &mailSendPlan{row: row, fromAddress: from.LocalPart + "@" + fromDomain, recipients: recipients}
+	stored, err := mailSendAction(args, plan, settings)
+	if err != nil {
 		return nil, err
 	}
-	return &MailSendResult{SendId: wire.SendId, Recipients: wire.Recipients, SentCopy: wire.SentCopy}, nil
+	effect.outside = plan.outsideRecipients()
+	self.client.registerRemoteLookups(binding.Gate)
+	action := &SidecarAction{
+		Kind:      SidecarActionMail,
+		Canonical: stored.Bytes,
+		Risk:      CanonicalActionRisk(stored, SidecarRiskNormal, args.Action.Risk),
+		RunId:     args.Action.RunId,
+		AgentId:   args.Action.AgentId,
+		Summary:   args.Action.Summary,
+		Effect:    effect,
+	}
+	if err := binding.Gate.Authorize(ctx, action, args.Action.Decision); err != nil {
+		return nil, err
+	}
+	outcome := action.Outcome
+	switch {
+	case outcome == nil:
+		return nil, fmt.Errorf("%w: the gate answered no outcome", ErrMailSendUncertain)
+	case outcome.State == ApprovalOutcomeDone:
+		if result := effect.answer(); result != nil {
+			return result, nil
+		}
+		// a use done before: the receiver's record names the send, which send_result reads
+		if len(outcome.EffectRef) == 0 {
+			return &MailSendResult{replayed: true}, nil
+		}
+		sendId, err := IdFromBytes(outcome.EffectRef)
+		if err != nil {
+			return nil, fmt.Errorf("%w: the recorded outcome names no send", ErrMailSendUncertain)
+		}
+		return &MailSendResult{SendId: sendId, replayed: true}, nil
+	case outcome.State == ApprovalOutcomeNotDone:
+		if outcome.Err != nil {
+			return nil, outcome.Err
+		}
+		return nil, ErrSidecarEffectNotDone
+	case outcome.Err != nil:
+		return nil, fmt.Errorf("%w: %w", ErrMailSendUncertain, outcome.Err)
+	}
+	return nil, ErrMailSendUncertain
+}
+
+// The prove step of a file_sent effect: takes the reply, its body the message, once the receiver filed it, and closes
+// the reply (mail_remote_prover.go).
+type mailRemoteProve func(receiverId Id, effectKey []byte, notAfter time.Time, reply *MailRemoteReply, wire *mailRemoteSendResult) error
+
+// An outward send's effect on this device's gate: the remote call carrying the use's key and the approval's not_after,
+// send or file_sent, its answer kept for gatedSend; for file_sent, prove proves the reply's message. Safe for
+// concurrent use.
+type mailRemoteSendEffect struct {
+	call    *mailRemoteCall
+	name    string
+	request *mailRemoteSendRequest
+	// The approved internet recipients, in envelope order.
+	outside []string
+	// file_sent's, nil for send
+	prove mailRemoteProve
+
+	stateLock sync.Mutex
+	result    *MailSendResult
+}
+
+// See SidecarEffect. A refusal the receiver gives before it acts answers ErrSidecarEffectNotDone, wrapped; the receiver
+// away, or an answer this device cannot read, leaves the use uncertain, and a retry under the same key sends nothing
+// twice, the receiver's record found first (mail_send.go's priorSend).
+func (self *mailRemoteSendEffect) Run(ctx context.Context, effectKey []byte) ([]byte, error) {
+	if len(effectKey) == 0 {
+		// a standing grant's use, which keeps no key of the gate's: a fresh one names the send's entry
+		effectKey = mailSendStandingEffectKey()
+	}
+	notAfter := mailSendApprovalNotAfter(ctx)
+	request := *self.request
+	request.EffectKey = effectKey
+	if !notAfter.IsZero() {
+		request.ApprovalNotAfterMillis = notAfter.UnixMilli()
+	}
+	reply, err := self.call.act(ctx, self.name, &request)
+	if err != nil {
+		if mailRemoteSendNotDone(err) {
+			return nil, fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, err)
+		}
+		return nil, err
+	}
+	wire := &mailRemoteSendResult{}
+	if err := mailRemoteUnjsonReply(reply.Json, wire); err != nil {
+		reply.Close()
+		return nil, err
+	}
+	if self.prove != nil {
+		if wire.Filed && (wire.SendId == (Id{}) || !bytes.Equal(wire.EffectKey, effectKey) ||
+			len(wire.Internet) == 0 || !slices.Equal(wire.Internet, self.outside) || reply.Body == nil) {
+			reply.Close()
+			return nil, fmt.Errorf("%w: the filing does not match the approved send", ErrMailSendUncertain)
+		}
+		if err := self.prove(self.call.receiverId(), effectKey, notAfter, reply, wire); err != nil {
+			return nil, err
+		}
+	} else {
+		reply.Close()
+	}
+	result := wire.result()
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.result = result
+	}()
+	if result.SendId != (Id{}) && (len(result.EffectKey) != 0 || len(result.Delivered()) != 0) {
+		return result.SendId.Bytes(), nil
+	}
+	return nil, nil
+}
+
+// What the effect's run answered, nil where it did not run.
+func (self *mailRemoteSendEffect) answer() *MailSendResult {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.result
+}
+
+// Whether err is a refusal the receiver gives before it keeps, deposits or queues anything, so the use did nothing.
+func mailRemoteSendNotDone(err error) bool {
+	if _, offline := EvsHolderOfflineOf(err); offline {
+		return false
+	}
+	return errors.Is(err, ErrMailClientInvalid) || errors.Is(err, ErrMailConfigNoGrant) || errors.Is(err, ErrMailOnReceiver) ||
+		errors.Is(err, ErrMailUnbound) || errors.Is(err, ErrMailRemoteSendModeChanged) || errors.Is(err, ErrMailRemoteSendInternet) ||
+		errors.Is(err, ErrMailRemoteSendGated)
+}
+
+// The receiver's check of the message Send would make of args (MailClient.CheckSend), asked uncached.
+func (self *mailRemoteCall) checkSend(ctx context.Context, args *MailSendArgs) (*SmtpSendCheck, error) {
+	if args == nil {
+		return nil, fmt.Errorf("%w: no message", ErrMailSendInvalid)
+	}
+	request, err := mailRemoteJson(mailRemoteSendRequestOf(args))
+	if err != nil {
+		return nil, err
+	}
+	reply, err := self.send(ctx, MailRemoteCallCheckSend, request)
+	if err != nil {
+		return nil, err
+	}
+	check := &SmtpSendCheck{}
+	if err := mailRemoteReplyInto(reply, check); err != nil {
+		return nil, err
+	}
+	return check, nil
+}
+
+// The receiver's outcomes of the send sendId names (MailClient.SendResult), asked uncached.
+func (self *mailRemoteCall) sendResult(ctx context.Context, sendId Id) (*SmtpSendResult, error) {
+	if sendId == (Id{}) {
+		return nil, fmt.Errorf("%w: no send_id", ErrMailSendInvalid)
+	}
+	request, err := mailRemoteJson(&mailRemoteSendResultRequest{SendId: sendId})
+	if err != nil {
+		return nil, err
+	}
+	reply, err := self.send(ctx, MailRemoteCallSendResult, request)
+	if err != nil {
+		return nil, err
+	}
+	result := &SmtpSendResult{}
+	if err := mailRemoteReplyInto(reply, result); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// What a paired desktop proves its own sends with (paired_proves; mail_remote_prover.go): an SmtpSender over the
+// receiver's filing, as the Sidecar composes one on a host with a prover, or a test's.
+type MailRemoteSender interface {
+	// One attempt at every domain of message not yet ended, its outcomes filed through the filing it was made over.
+	Send(ctx context.Context, message *SmtpOutboundMessage) (*SmtpSendResult, error)
+	// Ends its sends.
+	Close()
+}
+
+// A proved send's filing at the receiver (outcomes, file_outcomes, file_dsn), which the sender's or/ and DSN writes go
+// through: the SmtpMailbox methods a direct send reaches.
+type MailRemoteFiling interface {
+	ReadOutcomes(ctx context.Context, effectKey []byte) ([]*SmtpDomainOutcome, error)
+	WriteOutcomes(ctx context.Context, effectKey []byte, outcomes []*SmtpDomainOutcome) error
+	DepositDsn(ctx context.Context, effectKey []byte, dsn []byte) error
+}
+
+// The proving of a paired send on the legs that prove (mail_remote_prover.go): the prove step of file_sent's effect
+// on this client, an error where this device proves nothing. Nil on the page Worker's leg.
+var mailRemoteProveFor func(client *MailClient) (mailRemoteProve, error)
+
+// Whether this device proves its own sends, a desktop, the input mailRemoteSendModeFor reads of the paired device: its
+// binding names a remote sender, or its host composes one (mail_remote_prover.go). Nil on the page Worker's leg.
+var mailRemoteProvesFor func(client *MailClient) bool
+
+// See mailRemoteProvesFor.
+func (self *MailClient) remoteProves() bool {
+	return mailRemoteProveFor != nil && mailRemoteProvesFor != nil && mailRemoteProvesFor(self)
 }
 
 // An alias act's effect on this device's gate: the remote call carrying the use's effect key, whose answer is the
@@ -321,8 +634,10 @@ type mailRemoteAliasEffect struct {
 func (self *mailRemoteAliasEffect) Run(ctx context.Context, effectKey []byte) ([]byte, error) {
 	reply, err := self.call.act(ctx, self.name, self.request(effectKey))
 	if err != nil {
+		// a group address's removal that the receiver refused as group_changed removed nothing (deleteAddress checks
+		// the group before its gate and answers it only for a write that failed)
 		if errors.Is(err, ErrMailClientInvalid) || errors.Is(err, ErrMailConfigAddressTaken) || errors.Is(err, ErrMailConfigAddressAbsent) ||
-			errors.Is(err, ErrMailConfigNoGrant) || errors.Is(err, ErrMailOnReceiver) {
+			errors.Is(err, ErrMailConfigNoGrant) || errors.Is(err, ErrMailOnReceiver) || errors.Is(err, ErrMailConfigGroupChanged) {
 			return nil, fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, err)
 		}
 		return nil, err
@@ -337,21 +652,28 @@ func (self *mailRemoteAliasEffect) Run(ctx context.Context, effectKey []byte) ([
 
 // Runs an alias act through this device's gate, its effect the remote call (the file header's act row), and
 // registers the remote lookups of its kinds on the gate first, since the gate refuses a kind with none.
-func (self *mailRemoteCall) aliasAct(ctx context.Context, canonical *protocol.CanonicalAction, args *MailConfigActionArgs, effect *mailRemoteAliasEffect) error {
+func (self *mailRemoteCall) aliasAct(ctx context.Context, canonical *protocol.CanonicalAction, args *MailConfigActionArgs, effect SidecarEffect) error {
+	_, err := self.gatedAct(ctx, canonical, args, effect)
+	return err
+}
+
+// aliasAct's run, answering the done outcome, whose effect reference a burner's creation reads its label from
+// (mail_burner.go).
+func (self *mailRemoteCall) gatedAct(ctx context.Context, canonical *protocol.CanonicalAction, args *MailConfigActionArgs, effect SidecarEffect) (*SidecarOutcome, error) {
 	if err := self.awayError(); err != nil {
-		return err
+		return nil, err
 	}
 	binding, _, err := self.client.bound()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if binding.Gate == nil {
-		return ErrMailConfigNoGate
+		return nil, ErrMailConfigNoGate
 	}
 	self.client.registerRemoteLookups(binding.Gate)
 	stored, err := NewCanonicalAction(canonical)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrMailConfigInvalid, err)
+		return nil, fmt.Errorf("%w: %w", ErrMailConfigInvalid, err)
 	}
 	action := &SidecarAction{
 		Kind:      SidecarActionKind(canonical.GetKind()),
@@ -363,23 +685,23 @@ func (self *mailRemoteCall) aliasAct(ctx context.Context, canonical *protocol.Ca
 		Effect:    effect,
 	}
 	if err := binding.Gate.Authorize(ctx, action, args.Decision); err != nil {
-		return err
+		return nil, err
 	}
 	outcome := action.Outcome
 	switch {
 	case outcome == nil:
-		return fmt.Errorf("%w: the gate answered no outcome", ErrMailConfigUncertain)
+		return nil, fmt.Errorf("%w: the gate answered no outcome", ErrMailConfigUncertain)
 	case outcome.State == ApprovalOutcomeDone:
-		return nil
+		return outcome, nil
 	case outcome.State == ApprovalOutcomeNotDone:
 		if outcome.Err != nil {
-			return outcome.Err
+			return nil, outcome.Err
 		}
-		return ErrSidecarEffectNotDone
+		return nil, ErrSidecarEffectNotDone
 	case outcome.Err != nil:
-		return fmt.Errorf("%w: %w", ErrMailConfigUncertain, outcome.Err)
+		return nil, fmt.Errorf("%w: %w", ErrMailConfigUncertain, outcome.Err)
 	}
-	return ErrMailConfigUncertain
+	return nil, ErrMailConfigUncertain
 }
 
 // An alias's creation through the receiver (MailClient.CreateAlias).
@@ -419,13 +741,28 @@ func (self *mailRemoteCall) createAlias(ctx context.Context, args *MailAliasCrea
 // local removal's does, and the receiver removes the record only at that head (its act gate), nothing once it moved.
 // While the receiver is away nothing is read or reserved.
 func (self *mailRemoteCall) deleteAlias(ctx context.Context, localPart string, action MailConfigActionArgs) error {
+	return self.deleteAddress(ctx, localPart, nil, action)
+}
+
+// A group address's deletion through the receiver (MailClient.DeleteGroupAddress): deleteAlias's, alias_record and
+// alias_delete each carrying the group repo this device selected, so the receiver reads, and removes, the record only
+// while it still delivers to that group (ErrMailConfigGroupChanged otherwise, nothing reserved before the read).
+func (self *mailRemoteCall) deleteGroupAddress(ctx context.Context, localPart string, expectedGroupRepoId Id, action MailConfigActionArgs) error {
+	if expectedGroupRepoId == (Id{}) {
+		return fmt.Errorf("%w: no expected group repo", ErrMailConfigInvalid)
+	}
+	return self.deleteAddress(ctx, localPart, &expectedGroupRepoId, action)
+}
+
+// deleteAlias's and deleteGroupAddress's run, expectedGroupRepoId nil for an alias.
+func (self *mailRemoteCall) deleteAddress(ctx context.Context, localPart string, expectedGroupRepoId *Id, action MailConfigActionArgs) error {
 	if localPart == "" {
 		return fmt.Errorf("%w: no alias", ErrMailClientInvalid)
 	}
 	if err := self.awayError(); err != nil {
 		return err
 	}
-	request, err := mailRemoteJson(&mailRemoteAliasRecordRequest{LocalPart: localPart})
+	request, err := mailRemoteJson(&mailRemoteAliasRecordRequest{LocalPart: localPart, ExpectedGroupRepoId: expectedGroupRepoId})
 	if err != nil {
 		return err
 	}
@@ -441,7 +778,7 @@ func (self *mailRemoteCall) deleteAlias(ctx context.Context, localPart string, a
 		return fmt.Errorf("%w: a record naming no repo, path or alias", ErrMailRemoteRefused)
 	}
 	effect := &mailRemoteAliasEffect{call: self, name: MailRemoteCallAliasDelete, request: func(effectKey []byte) any {
-		return &mailRemoteAliasDeleteRequest{LocalPart: localPart, Record: record, EffectKey: effectKey}
+		return &mailRemoteAliasDeleteRequest{LocalPart: localPart, Record: record, ExpectedGroupRepoId: expectedGroupRepoId, EffectKey: effectKey}
 	}}
 	return self.aliasAct(ctx, record.canonical(), &action, effect)
 }
@@ -482,7 +819,7 @@ func (self *MailClient) registerRemoteLookups(gate MailConfigGate) {
 		remove()
 	}
 	added := []func(){}
-	for _, kind := range []SidecarActionKind{SidecarActionAliasCreate, SidecarActionAliasDelete} {
+	for _, kind := range []SidecarActionKind{SidecarActionAliasCreate, SidecarActionAliasDelete, SidecarActionMail} {
 		kind := kind
 		added = append(added, gate.RegisterEffectLookup(kind, func(ctx context.Context, canonical []byte, effectKey []byte) (*SidecarOutcome, error) {
 			remote, err := self.remoteFor(ctx)
@@ -490,7 +827,7 @@ func (self *MailClient) registerRemoteLookups(gate MailConfigGate) {
 				return nil, err
 			}
 			if remote == nil {
-				// the mail is here now: its own mailcfg's lookups answer once it registers them
+				// the mail is here now: its own mailcfg's and outbox's lookups answer once they register
 				return nil, ErrMailConfigUncertain
 			}
 			return remote.lookup(ctx, kind, canonical, effectKey)
@@ -527,17 +864,32 @@ func (self *MailClient) WatchRemoteChanges(ctx context.Context, wake func()) {
 // One ask of the receiver's changes: its revision, the cache's views dropped where it moved since the last ask. False
 // with a local place or the receiver away.
 func (self *MailClient) pollRemoteChanges(ctx context.Context) (uint64, bool) {
-	remote, err := self.remoteFor(ctx)
-	if err != nil || remote == nil {
+	revision, _, remote, err := self.askRemoteChanges(ctx)
+	if err != nil || !remote {
 		return 0, false
 	}
-	revision, err := remote.changes(ctx)
+	return revision, true
+}
+
+// One ask of the receiver's changes, which the poll and the paired wake (MailClient.WakeRemote) share: its revision,
+// and whether it moved since the client's last ask, the cache's views then dropped; a client's first ask has nothing
+// to compare and reads unmoved. remote false, nothing asked, with a local place; the place's or the call's error,
+// *MailOnReceiverError or *EvsHolderOfflineError among them, as remoteFor and the call answer it.
+func (self *MailClient) askRemoteChanges(ctx context.Context) (revision uint64, moved bool, remote bool, err error) {
+	call, err := self.remoteFor(ctx)
 	if err != nil {
-		return 0, false
+		return 0, false, false, err
+	}
+	if call == nil {
+		return 0, false, false, nil
+	}
+	revision, err = call.changes(ctx)
+	if err != nil {
+		return 0, false, true, err
 	}
 	state := self.remoteState()
 	state.stateLock.Lock()
-	moved := state.revisionSeen && state.revision != revision
+	moved = state.revisionSeen && state.revision != revision
 	state.revision, state.revisionSeen = revision, true
 	state.stateLock.Unlock()
 	if moved {
@@ -545,5 +897,5 @@ func (self *MailClient) pollRemoteChanges(ctx context.Context) (uint64, bool) {
 			cache.DropViews()
 		}
 	}
-	return revision, true
+	return revision, moved, true, nil
 }

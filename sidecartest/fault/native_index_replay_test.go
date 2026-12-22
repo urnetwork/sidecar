@@ -66,6 +66,33 @@ func TestFi22NativeReplayRejectsInvalidEvidence(t *testing.T) {
 		change func(*SearchIndexFile, SearchIndexKeys) (bool, error)
 	}{
 		{
+			name:  "bucket fields in the names manifest",
+			build: Fs107FullEntriesOnEvs, kind: oracleIndexPathNamesManifest, want: "bucket's fields",
+			change: func(file *SearchIndexFile, _ SearchIndexKeys) (bool, error) {
+				settings := DefaultOracleIndexFormatSettings()
+				decoded, err := oracleIndexDecode(file.Path, file.Plaintext, settings)
+				if err != nil {
+					return false, err
+				}
+				decoded.manifest.Days = 30
+				file.Plaintext, err = oracleIndexEncode(decoded, settings)
+				if err != nil {
+					return false, err
+				}
+				hashNativeReplayControl(file)
+				return true, nil
+			},
+		},
+		{
+			name:  "names shard keyed padding",
+			build: Fs107FullEntriesOnEvs, kind: oracleIndexPathNamesShard, want: "not its keyed pad of",
+			change: func(file *SearchIndexFile, _ SearchIndexKeys) (bool, error) {
+				file.Plaintext = append(file.Plaintext, 0)
+				hashNativeReplayControl(file)
+				return true, nil
+			},
+		},
+		{
 			name:  "canonical slot",
 			build: Fs107FullEntriesOnEvs, kind: oracleIndexPathSlot, want: "canonical encoding",
 			change: func(file *SearchIndexFile, _ SearchIndexKeys) (bool, error) {

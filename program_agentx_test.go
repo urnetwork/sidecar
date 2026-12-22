@@ -145,6 +145,50 @@ func TestAgentxRoundTripByteEqual(t *testing.T) {
 	}
 }
 
+// Checks the exact agent bytes for each choice and reads its flags back through the archive inventory.
+func TestAgentxWriterOmitsDisabledFlags(t *testing.T) {
+	const fields = `"model":"model-a","profile":"local","tools":["file_read"],"budget":null,"role":"Entry"}`
+	for _, fixture := range []struct {
+		singleAttempt, planFirst bool
+		prefix                   string
+	}{
+		{prefix: `{`},
+		{singleAttempt: true, prefix: `{"single_attempt":true,`},
+		{planFirst: true, prefix: `{"plan_first":true,`},
+		{singleAttempt: true, planFirst: true, prefix: `{"single_attempt":true,"plan_first":true,`},
+	} {
+		program := testProgramDefinition()
+		program.Agents[1].Spec.SingleAttempt = fixture.singleAttempt
+		program.Agents[1].Spec.PlanFirst = fixture.planFirst
+		data, err := encodeAgentxDefinition(program, testAgentxWrittenTime(), nil)
+		if err != nil {
+			t.Fatalf("%s: %v", fixture.prefix, err)
+		}
+		archive := testReadAgentxWrittenDefinition(t, data, nil)
+		want := fixture.prefix + fields
+		if archive.memberSha256["agents/alpha.json"] != sha256.Sum256([]byte(want)) {
+			t.Errorf("entry spec differs from %s", want)
+		}
+		entry := archive.definition.Agents[1].Spec
+		if entry.Name != "alpha" || entry.SingleAttempt != fixture.singleAttempt || entry.PlanFirst != fixture.planFirst {
+			t.Errorf("entry flags changed on import of %s", want)
+		}
+	}
+}
+
+// Archives written with both flags present and false still import with the default choices.
+func TestAgentxReadsExplicitFalseFlags(t *testing.T) {
+	members := testAgentxMembers()
+	members[2] = testAgentxFile("agents/entry.json",
+		`{"single_attempt":false,"plan_first":false,"model":"test-model","profile":"local","tools":[],"budget":null,"role":"Entry"}`)
+	raw, _ := testAgentxTar(t, members, nil)
+	archive := testReadAgentxWrittenDefinition(t, testAgentxGzip(t, raw), nil)
+	entry := archive.definition.Agents[0].Spec
+	if entry.Name != "entry" || entry.SingleAttempt || entry.PlanFirst {
+		t.Fatal("explicit false enabled an entry flag")
+	}
+}
+
 // Checks exact budget bytes and the old execution hash's independent numeric boundary.
 func TestAgentxWriterPreservesBudgetPrecision(t *testing.T) {
 	cases := []struct {

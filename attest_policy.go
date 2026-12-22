@@ -122,6 +122,8 @@ var (
 
 // §5.4's policy, as verified. The JSON names are the format's; Document and Signature give the verified bytes.
 type ComputePolicy struct {
+	// The signed program reuse window and fallback cache measurements.
+	Cache *ComputePolicyCache `json:"cache,omitempty"`
 	// A counter: a device takes only a higher one, and never one older than its release's copy.
 	Version uint64 `json:"version"`
 	// 90 days after signing (§5.4). A policy past it stays the newest but answers not current, and the gate refuses
@@ -151,6 +153,10 @@ type ComputePolicy struct {
 	// strictly (support_sources.go); nil where the policy carries none, and then no message is posted. A device posts
 	// to the newest policy's host whatever that policy's not_after (ComputePolicyStore.SupportLine).
 	Support json.RawMessage `json:"support,omitempty"`
+	// The cumulative signed bench counts used with this release's own prices.
+	Tags *PickerResults `json:"tags,omitempty"`
+	// The withdrawals each device matches on its own, even after expiry (§43.14).
+	FeaturedDelistings json.RawMessage `json:"featured_delistings,omitempty"`
 	// Per provider, chip identities a custody registry vouches for: a match labels the instance A2.
 	Custody []*ComputePolicyCustody `json:"custody"`
 	// Refused whatever else passes.
@@ -213,6 +219,10 @@ type ComputePolicySnpTcb struct {
 
 // One family's least SNP firmware.
 type ComputePolicySnpFirmware struct {
+	// A positive certified minimum is required before accepting a report.
+	Microcode uint32 `json:"microcode,omitempty"`
+	// The additional mitigations this family needs. The §5.3 minima always apply.
+	Mitigations uint64 `json:"mitigations,omitempty"`
 	// milan, genoa or turin.
 	Family string `json:"family"`
 	// The least SNP firmware security patch level, TCB[SNP], that a chip's VCEK or VLEK may certify, such as 0x1F: 0 to
@@ -233,6 +243,11 @@ type ComputePolicyMaxAge struct {
 
 // One TEE provider (§5.4's providers line).
 type ComputePolicyProvider struct {
+	// A provider declaration cannot grant custody to any chip.
+	Holder string `json:"holder,omitempty"`
+	// A seller price is read through the tunnel or signed under the named key.
+	PriceList *ComputePolicyTeeEndpoint `json:"price_list,omitempty"`
+	PriceKey  string                    `json:"price_key,omitempty"`
 	// The provider's slug, as canonical model names carry it (§6.3).
 	Id string `json:"id"`
 	// tdx, snp or both.
@@ -265,12 +280,32 @@ type ComputePolicyProviderRoot struct {
 
 // One catalog model of a TEE provider.
 type ComputePolicyModel struct {
+	// The same bench tasks must have been used at both sellers. Zero is a measured score.
+	BenchTasks string `json:"bench_tasks,omitempty"`
+	BenchScore *int32 `json:"bench_score,omitempty"`
+	// The policy's identity for the exact weights and quantization (§6.6.1).
+	Weights string `json:"weights,omitempty"`
 	// The model part of its canonical names, <provider>-<model>-<effort> (§6.3).
 	Model string `json:"model"`
+	// The maker's model line (§49.9), shared across deployments of the same weights. Unknown on older pins.
+	Family string `json:"family,omitempty"`
 	// The id the provider knows it by, which AttestationResult.provider_model_id records.
 	ProviderModelId string `json:"provider_model_id"`
-	// The Harness bench's mode for the pinned model (§7.4). Omitted until measured.
-	HarnessMode HarnessMode `json:"harness_mode,omitempty"`
+	// The Harness bench's strength for the pinned model (§42.6).
+	HarnessStrength HarnessStrength `json:"harness,omitempty"`
+	// A signed measurement overrides the frontier default. A missing date denotes a legacy measurement.
+	Measured   bool   `json:"measured,omitempty"`
+	MeasuredOn string `json:"measured_on,omitempty"`
+	// Only the signed policy can mark a closed, top-tier model.
+	Frontier bool `json:"frontier,omitempty"`
+	// Only for signed rows from before CO-96. Keep the signed spelling through a policy copy.
+	LegacyHarness legacyHarnessStrength `json:"harness_mode,omitempty"`
+	// The bench measurements for this exact model pin (§42.9).
+	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
+	// Measured amplifier settings travel with the signed row.
+	Amplifiers InferAmplifiers `json:"amplifiers,omitzero"`
+	// Token counts from the signed Harness bench, per task type and strength (§50.5).
+	BenchCache []InferBenchCache `json:"bench_cache,omitempty"`
 }
 
 // One measurement profile (§5.4): the TD's registers or the SNP measurement a provider's image yields, reviewed before
@@ -291,6 +326,8 @@ type ComputePolicyProfile struct {
 	Rtmr3 string `json:"rtmr3"`
 	// TDX: the XFAM the profile expects, 8 bytes in hex, or empty for any (§5.3).
 	Xfam string `json:"xfam"`
+	// A pinned service TD measurement. Omission admits only zero.
+	ServiceTd string `json:"service_td,omitempty"`
 	// SNP: MEASUREMENT, 48 bytes in hex; empty where Endorsement is set.
 	Measurement string `json:"measurement"`
 	// The launch endorsement whose firmware measurements stand in for MRTD (tdx) or MEASUREMENT (snp), which the profile
@@ -305,6 +342,10 @@ type ComputePolicyProfile struct {
 	// The GPU model and count every instance has, or empty and 0 for a CPU profile.
 	GpuModel string `json:"gpu_model"`
 	GpuCount uint32 `json:"gpu_count"`
+	// D-TEE-14. Older documents remain readable but cannot attest a GPU.
+	GpuTopology      string                          `json:"gpu_topology,omitempty"`
+	GpuDriverMin     string                          `json:"gpu_driver_min,omitempty"`
+	GpuVbiosReleases []*ComputePolicyGpuVbiosRelease `json:"gpu_vbios_releases,omitempty"`
 	// For an enclave image, the payload root hash B must carry (§11.7's step 6), 32 bytes in hex; else empty.
 	PayloadRootSha256 string `json:"payload_root_sha256"`
 	// When the profile stops passing.
@@ -358,15 +399,30 @@ type ComputePolicyDirectTarget struct {
 	Path string `json:"path"`
 }
 
-// One model a direct provider may serve. Its provider id, retention rule, route and Harness mode come from here.
+// One model a direct provider may serve. Its provider id, retention rule, route and Harness strength come from here.
 // The unsigned catalog adds prices and capacity (§5.4).
 type ComputePolicyDirectModel struct {
 	// The model part of its canonical names.
 	Model string `json:"model"`
+	// The maker's model line (§49.9), shared across deployments of the same weights. Unknown on older pins.
+	Family string `json:"family,omitempty"`
 	// The id the provider knows it by.
 	ProviderModelId string `json:"provider_model_id"`
-	// The Harness bench's mode for the pinned model (§7.4). Omitted until measured.
-	HarnessMode HarnessMode `json:"harness_mode,omitempty"`
+	// The Harness bench's strength for the pinned model (§42.6).
+	HarnessStrength HarnessStrength `json:"harness,omitempty"`
+	// A signed measurement overrides the frontier default. A missing date denotes a legacy measurement.
+	Measured   bool   `json:"measured,omitempty"`
+	MeasuredOn string `json:"measured_on,omitempty"`
+	// Only the signed policy can mark a closed, top-tier model.
+	Frontier bool `json:"frontier,omitempty"`
+	// Only for signed rows from before CO-96. Keep the signed spelling through a policy copy.
+	LegacyHarness legacyHarnessStrength `json:"harness_mode,omitempty"`
+	// The bench measurements for this exact model pin (§42.9).
+	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
+	// Measured amplifier settings travel with the signed row.
+	Amplifiers InferAmplifiers `json:"amplifiers,omitzero"`
+	// Token counts from the signed Harness bench, per task type and strength (§50.5).
+	BenchCache []InferBenchCache `json:"bench_cache,omitempty"`
 	// The aliases its gate recorded.
 	Aliases []string `json:"aliases"`
 	// Whether zero retention is required, as engy's provider.zdr (Q-PROV-6).
@@ -650,6 +706,12 @@ func (self *computePolicyJsonWalk) value(target reflect.Type, path string, depth
 	for target.Kind() == reflect.Pointer {
 		target = target.Elem()
 	}
+	if target == reflect.TypeFor[HarnessTeacherPack]() {
+		target = reflect.TypeFor[HarnessTeacherContent]()
+	}
+	if target == reflect.TypeFor[HarnessSwitch]() {
+		target = reflect.TypeFor[bool]()
+	}
 	token, err := self.decoder.Token()
 	if err != nil {
 		return computePolicyFormatError("%s is not json", computePolicyPathName(path))
@@ -742,6 +804,9 @@ func (self *computePolicyJsonWalk) object(target reflect.Type, path string, dept
 		if err := self.value(fieldType, path+"."+name, depth+1); err != nil {
 			return err
 		}
+	}
+	if seen["harness_mode"] && (seen["harness"] || seen["measured"] || seen["measured_on"] || seen["harness_settings"] || seen["frontier"]) {
+		return computePolicyFormatError("%s mixes legacy and current harness fields", computePolicyPathName(path))
 	}
 	if _, err := self.decoder.Token(); err != nil {
 		return computePolicyFormatError("%s is not json", computePolicyPathName(path))
@@ -858,11 +923,19 @@ func (self *ComputePolicy) word(text string, settings *AttestSettings) bool {
 
 // Each line's own rules, after the strict parse.
 func (self *ComputePolicy) check(settings *AttestSettings) error {
+	if !self.Cache.valid() {
+		return computePolicyFormatError("invalid cache policy")
+	}
 	if self.Version == 0 {
 		return computePolicyFormatError("version is 0")
 	}
 	if self.NotAfterMs <= 0 {
 		return computePolicyFormatError("not_after_ms is not set")
+	}
+	if self.Tags != nil {
+		if err := self.Tags.Validate(); err != nil {
+			return computePolicyFormatError("invalid benchmark tags")
+		}
 	}
 	checks := []func(settings *AttestSettings) error{
 		self.checkRoots,
@@ -872,6 +945,7 @@ func (self *ComputePolicy) check(settings *AttestSettings) error {
 		self.checkDisclosures,
 		self.checkCustody,
 		self.checkRevoked,
+		self.checkFeaturedDelistings,
 	}
 	for _, check := range checks {
 		if err := check(settings); err != nil {
@@ -926,8 +1000,8 @@ func (self *ComputePolicy) checkTcb(settings *AttestSettings) error {
 	}
 	families := []string{}
 	for _, firmware := range self.Tcb.Snp.MinFirmware {
-		if !slices.Contains(computePolicyAmdFamilies, firmware.Family) || 0xff < firmware.Build {
-			return computePolicyFormatError("tcb.snp.min_firmware holds an unknown family or a build past 255")
+		if !slices.Contains(computePolicyAmdFamilies, firmware.Family) || 0xff < firmware.Build || firmware.Microcode > 0xff {
+			return computePolicyFormatError("tcb.snp.min_firmware holds an unknown family or a build or microcode floor past 255")
 		}
 		families = append(families, firmware.Family)
 	}
@@ -959,6 +1033,9 @@ func (self *ComputePolicy) checkProviders(settings *AttestSettings) error {
 		if !inferValidProvider(provider.Id) || settings.PolicyMaxIdByteCount < len(provider.Id) || provider.Id == computeLocalProvider {
 			return computePolicyFormatError("providers holds an id that is not a provider slug")
 		}
+		if err := provider.checkSeller(settings); err != nil {
+			return err
+		}
 		providerIds = append(providerIds, provider.Id)
 		if len(provider.Cpus) == 0 || len(provider.Schemes) == 0 {
 			return computePolicyFormatError("providers.%s names no CPU type or no scheme", provider.Id)
@@ -988,9 +1065,24 @@ func (self *ComputePolicy) checkProviders(settings *AttestSettings) error {
 		}
 		models := []string{}
 		for _, model := range provider.Models {
+			if model != nil && model.Family != "" && (inferModelPartFault(model.Family) != "" || len(model.Family) > settings.PolicyMaxIdByteCount) {
+				return computePolicyFormatError("invalid model family")
+			}
+			if model == nil || !inferBenchCacheValid(model.BenchCache) {
+				return computePolicyFormatError("invalid or repeated model cache measurement")
+			}
+			if _, _, valid := inferHarnessStrength(model.HarnessStrength, model.Measured, model.MeasuredOn, model.Frontier, model.LegacyHarness); !valid || !model.HarnessSettings.valid() || model.LegacyHarness != "" && model.HarnessSettings != nil {
+				return computePolicyFormatError("the model has an invalid harness strength or measurement")
+			}
 			if inferModelPartFault(model.Model) != "" || settings.PolicyMaxIdByteCount < len(model.Model) ||
 				model.ProviderModelId == "" || settings.PolicyMaxIdByteCount < len(model.ProviderModelId) {
 				return computePolicyFormatError("providers.%s.models holds a model part outside §6.3's grammar or no provider id", provider.Id)
+			}
+			if (model.BenchTasks != "") != (model.BenchScore != nil) || model.BenchScore != nil && (*model.BenchScore < 0 || *model.BenchScore > 100 || model.Weights == "" || !self.word(model.BenchTasks, settings)) {
+				return computePolicyFormatError("invalid bench tasks or score")
+			}
+			if model.Weights != "" && !self.word(model.Weights, settings) {
+				return computePolicyFormatError("invalid weights identity")
 			}
 			models = append(models, model.Model)
 		}
@@ -1070,6 +1162,9 @@ func (self *ComputePolicy) checkProfile(provider *ComputePolicyProvider, profile
 		if !computePolicyHex(profile.Rtmr3, 48) && !(profile.Rtmr3 == "" && slices.Contains(replayed, "rtmr3")) {
 			return computePolicyFormatError("profile %s lacks RTMR3, neither given nor replayed", profile.Id)
 		}
+		if profile.ServiceTd != "" && !computePolicyHex(profile.ServiceTd, 48) {
+			return computePolicyFormatError("invalid service TD measurement")
+		}
 		if profile.Xfam != "" && !computePolicyHex(profile.Xfam, 8) {
 			return computePolicyFormatError("profile %s's xfam is not 8 bytes in lowercase hex", profile.Id)
 		}
@@ -1085,7 +1180,7 @@ func (self *ComputePolicy) checkProfile(provider *ComputePolicyProvider, profile
 		if !computePolicyHex(profile.Measurement, 48) && profile.Endorsement == "" {
 			return computePolicyFormatError("profile %s lacks MEASUREMENT as 48 bytes in lowercase hex", profile.Id)
 		}
-		if profile.Mrtd != "" || profile.Rtmr0 != "" || profile.Rtmr1 != "" || profile.Rtmr2 != "" || profile.Rtmr3 != "" || profile.Xfam != "" {
+		if profile.Mrtd != "" || profile.Rtmr0 != "" || profile.Rtmr1 != "" || profile.Rtmr2 != "" || profile.Rtmr3 != "" || profile.Xfam != "" || profile.ServiceTd != "" {
 			return computePolicyFormatError("profile %s is snp and carries TDX's fields", profile.Id)
 		}
 		for _, register := range replayed {
@@ -1096,6 +1191,9 @@ func (self *ComputePolicy) checkProfile(provider *ComputePolicyProvider, profile
 	}
 	if (profile.GpuCount == 0) != (profile.GpuModel == "") || (profile.GpuModel != "" && !self.word(profile.GpuModel, settings)) {
 		return computePolicyFormatError("profile %s names a GPU model without a count, or the reverse", profile.Id)
+	}
+	if profile.hasGpuFloor() && !profile.validGpuFloor(settings) {
+		return computePolicyFormatError("profile %s has an invalid GPU topology, driver floor or VBIOS release table", profile.Id)
 	}
 	if profile.PayloadRootSha256 != "" && !computePolicyHex(profile.PayloadRootSha256, 32) {
 		return computePolicyFormatError("profile %s's payload root hash is not a SHA-256 in lowercase hex", profile.Id)
@@ -1149,6 +1247,15 @@ func (self *ComputePolicy) checkDirect(settings *AttestSettings) error {
 		}
 		models := []string{}
 		for _, model := range provider.Models {
+			if model != nil && model.Family != "" && (inferModelPartFault(model.Family) != "" || len(model.Family) > settings.PolicyMaxIdByteCount) {
+				return computePolicyFormatError("invalid model family")
+			}
+			if model == nil || !inferBenchCacheValid(model.BenchCache) {
+				return computePolicyFormatError("invalid or repeated model cache measurement")
+			}
+			if _, _, valid := inferHarnessStrength(model.HarnessStrength, model.Measured, model.MeasuredOn, model.Frontier, model.LegacyHarness); !valid || !model.HarnessSettings.valid() || model.LegacyHarness != "" && model.HarnessSettings != nil {
+				return computePolicyFormatError("the model has an invalid harness strength or measurement")
+			}
 			if inferModelPartFault(model.Model) != "" || settings.PolicyMaxIdByteCount < len(model.Model) ||
 				model.ProviderModelId == "" || settings.PolicyMaxIdByteCount < len(model.ProviderModelId) {
 				return computePolicyFormatError("direct.providers.%s.models holds a model part outside §6.3's grammar or no provider id", provider.Slug)

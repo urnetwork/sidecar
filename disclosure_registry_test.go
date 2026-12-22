@@ -1,15 +1,16 @@
 //go:build !ios_extension && !sidecar_http
 
-// The disclosure registry (CTRUST-M11-01) on a fixture store built from testdata/disclosure/: §2.8's ids, the version-1
+// The disclosure registry (CTRUST-M11-01) on a fixture store built from testdata/disclosure/: §2.8's ids, the current
 // texts held to DESIGN-COMPUTE.md byte for byte, which ids ask, the locale's fallback, and a registry with no policy or
 // with an entry it refuses.
 //
 // testdata/disclosure/disclosures.json is the fixture disclosures line. Its English texts are DESIGN-COMPUTE.md's
-// version 1, each fence's wrapped lines joined with a space, the enclave form filled with each provider's <inside> line,
-// the cloud form with each customer cloud's <label>, <account> and <inside> lines (owner decision 817), the harness
-// form with each binary's <harness>, <vendor> and <readers> lines (CO-52), and the connect form with each service's
-// <revocation> line, connect:custom's <service> worded generically (QD-1440);
-// its one translation is a test translation. With
+// version 3 for Chutes and version 1 otherwise. Join wrapped lines with a space. Fill the enclave form with each
+// provider's <inside> line and the cloud form with each customer's <label>, <account> and <inside> lines (owner
+// decision 817). The harness form takes each binary's <harness>, <vendor> and <readers> lines (CO-52) and its
+// <training> line (CO-112, §47.8). Hold back the TEE-only promise until D-FL-1 and D-FL-2 both hold (D-FL-7).
+// Fill the connect form with each service's <revocation> line and use generic wording for connect:custom's
+// <service> (QD-1440). The one translation is a test translation. With
 // SIDECAR_REGENERATE_DISCLOSURE_FIXTURE=1, TestComputeDisclosureTextsVersion1 writes the English texts again from the
 // design, keeping each entry's version, grace, instant and translations.
 
@@ -33,6 +34,9 @@ var testDisclosureFixturePath = filepath.Join("testdata", "disclosure", "disclos
 
 // What the fixture fills support:urnetwork's <retention> with: a test value, not any agreement's words (§28.13).
 const testDisclosureRetention = "30 days"
+
+// Enable the last Private line when both attached runs and MCP results obey the floor (D-FL-7).
+const testDisclosureHarnessTeeOnlyReady = false
 
 // The fixture's disclosures line.
 func testDisclosureFixture(t testing.TB) []*ComputePolicyDisclosure {
@@ -126,8 +130,8 @@ func testDisclosureDesignFences(t *testing.T, design string, heading string) []s
 
 // A fence's disclosures, each item's wrapped lines joined with a space: by header line (a text with none under the
 // key ""), and the fill lists after them (<inside>, by provider; <label>, <account> and <inside>, by cloud;
-// <revocation>, by service; <harness>, <vendor> and <readers>, by harness), name to line, a placeholder's lists by
-// provider and by cloud read as one.
+// <revocation>, by service; <harness>, <vendor>, <readers> and <training>, by harness), name to line, a placeholder's
+// lists by provider and by cloud read as one.
 func testDisclosureDesignParse(t *testing.T, fence string) (map[string]*testDisclosureDesignText, map[string]map[string]string) {
 	t.Helper()
 	texts := map[string]*testDisclosureDesignText{}
@@ -233,7 +237,7 @@ func testDisclosureFilled(text *testDisclosureDesignText, replacements map[strin
 // enclave:gcp. Every other enclave id is its provider's name lowercased.
 var testDisclosureCloudIds = map[string]string{"Google Cloud": "gcp", "AWS": "aws"}
 
-// Version 1 of each id the fixture carries, from DESIGN-COMPUTE.md: §2.8's four inference texts, the enclave form
+// The current version of each id the fixture carries, from DESIGN-COMPUTE.md: §2.8's four inference texts, the enclave form
 // filled for each provider, the cloud form for each customer cloud and the harness form for each binary; §21.6's search,
 // §25.12's connect form for Google and Microsoft, and for connect:custom with <service> worded generically (QD-1440, question
 // ctrust-m11-01-connect-custom-text), §26.6's listeners, §27.11's automatic approvals, §28.13's support with the
@@ -258,7 +262,7 @@ func testDisclosureDesignVersion1(t *testing.T) map[string]*testDisclosureDesign
 		}
 		version1[id] = texts[id]
 	}
-	maps.Copy(version1, testDisclosureHarnessForms(t, texts, fills))
+	maps.Copy(version1, testDisclosureHarnessForms(t, texts, fills, testDisclosureHarnessTeeOnlyReady))
 	enclave := texts["enclave:<provider>"]
 	cloud := texts["enclave:<cloud>"]
 	if enclave == nil || cloud == nil || len(fills["<inside>"]) != 5 {
@@ -366,10 +370,40 @@ func testDisclosureDesignVersion1(t *testing.T) map[string]*testDisclosureDesign
 		}
 		version1[id] = texts[id]
 	}
+	// The managed plan's whole disclosure is a separate fence.
+	fences = testDisclosureDesignFences(t, design, "### 46.14 ")
+	if len(fences) != 1 {
+		t.Fatal("missing managed Google plan disclosure")
+	}
+	texts, _ = testDisclosureDesignParse(t, fences[0])
+	if texts["plan:google"] == nil {
+		t.Fatal("missing plan:google")
+	}
+	version1["plan:google"] = texts["plan:google"]
+	// §43.13 labels three wrapped paragraphs.
+	for _, fence := range testDisclosureDesignFences(t, design, "### 43.13 ") {
+		if !strings.HasPrefix(fence, "summary ") {
+			continue
+		}
+		summary, rest, found := strings.Cut(fence, "\nexposed ")
+		exposed, private, complete := strings.Cut(rest, "\nprivate ")
+		if !found || !complete || version1["import:enclave"] != nil {
+			t.Fatal("ambiguous import disclosure")
+		}
+		unwrap := func(text string) string { return strings.Join(strings.Fields(text), " ") }
+		version1["import:enclave"] = &testDisclosureDesignText{
+			summary: unwrap(strings.TrimPrefix(summary, "summary ")),
+			exposed: []string{unwrap(exposed)},
+			private: []string{unwrap(private)},
+		}
+	}
+	if version1["import:enclave"] == nil {
+		t.Fatal("missing import disclosure")
+	}
 	return version1
 }
 
-// Each fixture text is its section's version 1, byte for byte, the three enclave texts the one form filled with each
+// Each fixture text is its section's current version, byte for byte, the three enclave texts the one form filled with each
 // provider's line; each header's asks words are the registry's.
 func TestComputeDisclosureTextsVersion1(t *testing.T) {
 	version1 := testDisclosureDesignVersion1(t)
@@ -382,11 +416,18 @@ func TestComputeDisclosureTextsVersion1(t *testing.T) {
 		ids = append(ids, entry.Id)
 		want := version1[entry.Id]
 		if want == nil {
-			t.Errorf("the fixture carries %s, which no section's version 1 gives", entry.Id)
+			t.Errorf("the fixture carries %s, which no section gives", entry.Id)
 			continue
 		}
 		english := entry.English()
-		if entry.Version != 1 || entry.Revision != 0 || english == nil || entry.Locales[0] != english {
+		version := uint32(1)
+		if entry.Id == "inference:chutes" {
+			version = 3
+			if !strings.Contains(want.header, " · version 3 · AP: in a TEE, Chutes trusted · anonymous holder · ") {
+				t.Errorf("Chutes disclosure lacks its version or holder in §2.8: %s", want.header)
+			}
+		}
+		if entry.Version != version || entry.Revision != 0 || english == nil || entry.Locales[0] != english {
 			t.Errorf("%s: version %d revision %d, English first %v", entry.Id, entry.Version, entry.Revision, english != nil)
 			continue
 		}
@@ -426,10 +467,10 @@ func TestComputeDisclosureTextsVersion1(t *testing.T) {
 	}
 }
 
-// The six harnesses' texts (CO-52, §7.12): §2.8's harness:<binary> form, filled by binary from its <harness>, <vendor>
-// and <readers> lists, one for each of the six binaries, each with its summary and both lists, and each saying, as the
-// owner decided (Q-HARN-17), that the person's own plan's terms apply and are theirs to follow. They remain version 1
-// drafts until a release shows them (D-CTRUST-5).
+// The six harnesses' texts (CO-52, §7.12): §2.8's harness:<binary> form, filled by binary from its <harness>, <vendor>,
+// <readers> and <training> lists (CO-112, §47.8), one for each of the six binaries, each with its summary and both
+// lists, and each saying, as the owner decided (Q-HARN-17), that the person's own plan's terms apply and are theirs to
+// follow. They remain version 1 drafts until a release shows them (D-CTRUST-5).
 func TestComputeDisclosureHarnessFormsAreDrafts(t *testing.T) {
 	data, err := os.ReadFile("DESIGN-COMPUTE.md")
 	if err != nil {
@@ -440,7 +481,17 @@ func TestComputeDisclosureHarnessFormsAreDrafts(t *testing.T) {
 		t.Fatalf("§2.8 holds %d text fences, want 1", len(fences))
 	}
 	texts, fills := testDisclosureDesignParse(t, fences[0])
-	for id, text := range testDisclosureHarnessForms(t, texts, fills) {
+	eligible := testDisclosureHarnessForms(t, texts, fills, true)
+	for id, text := range testDisclosureHarnessForms(t, texts, fills, false) {
+		binary := strings.TrimPrefix(id, "harness:")
+		full := eligible[id]
+		want := "With TEE only on, ur sends " + fills["<harness>"][binary] +
+			" no task, and gives it none of your files, mail or history unless its model calls go through ur."
+		if strings.Contains(strings.Join(text.private, " "), "TEE only") ||
+			!slices.Equal(full.private, append(slices.Clone(text.private), want)) ||
+			!slices.Equal(full.exposed, text.exposed) || full.header != text.header || full.summary != text.summary {
+			t.Fatalf("%s: only the floor's promise should depend on D-FL-1 and D-FL-2", id)
+		}
 		if text.summary == "" || len(text.exposed) == 0 || len(text.private) == 0 {
 			t.Errorf("%s: %+v", id, text)
 		}
@@ -458,24 +509,32 @@ func TestComputeDisclosureHarnessFormsAreDrafts(t *testing.T) {
 }
 
 // Version 1 of each attached harness's text, filled from §2.8's lists.
-func testDisclosureHarnessForms(t *testing.T, texts map[string]*testDisclosureDesignText, fills map[string]map[string]string) map[string]*testDisclosureDesignText {
+func testDisclosureHarnessForms(t *testing.T, texts map[string]*testDisclosureDesignText, fills map[string]map[string]string, teeOnlyReady bool) map[string]*testDisclosureDesignText {
 	t.Helper()
 	form := texts["harness:<binary>"]
 	if form == nil || !strings.Contains(form.header, " · version 1 · ") {
 		t.Fatalf("§2.8 holds no harness:<binary> form at version 1: %v", form)
 	}
 	binaries := []string{"agy", "claude", "codex", "copilot", "gemini", "grok"}
-	for _, placeholder := range []string{"<harness>", "<vendor>", "<readers>"} {
+	for _, placeholder := range []string{"<harness>", "<vendor>", "<readers>", "<training>"} {
 		if names := slices.Sorted(maps.Keys(fills[placeholder])); !slices.Equal(names, binaries) {
 			t.Fatalf("§2.8's %s list names %v, want %v", placeholder, names, binaries)
 		}
 	}
 	filled := map[string]*testDisclosureDesignText{}
 	for _, binary := range binaries {
-		filled["harness:"+binary] = testDisclosureFilled(form, map[string]string{
+		text := testDisclosureFilled(form, map[string]string{
 			"<binary>": binary, "<harness>": fills["<harness>"][binary], "<vendor>": fills["<vendor>"][binary],
-			"<readers>": fills["<readers>"][binary],
+			"<readers>": fills["<readers>"][binary], "<training>": fills["<training>"][binary],
 		})
+		if !teeOnlyReady {
+			last := len(text.private) - 1
+			if last < 0 || !strings.HasPrefix(text.private[last], "With TEE only on, ur sends ") {
+				t.Fatalf("%s: the last Private line in §2.8 changed", binary)
+			}
+			text.private = text.private[:last]
+		}
+		filled["harness:"+binary] = text
 	}
 	return filled
 }
@@ -494,13 +553,13 @@ func testDisclosureRegenerateFixture(t *testing.T, version1 map[string]*testDisc
 		"harness:claude", "harness:codex", "harness:grok", "harness:agy", "harness:gemini", "harness:copilot",
 		"enclave:hippius", "enclave:lium", "enclave:cathedral", "enclave:gcp", "enclave:aws",
 		"search:parallel", "connect:google", "connect:microsoft", "connect:custom",
-		"listeners:publish", "approvals:auto", "support:urnetwork", "plan:chatgpt", "plan:grok",
+		"listeners:publish", "approvals:auto", "support:urnetwork", "plan:chatgpt", "plan:grok", "plan:google", "import:enclave",
 	}
 	regenerated := []*ComputePolicyDisclosure{}
 	for _, id := range order {
 		text := version1[id]
 		if text == nil {
-			t.Fatalf("no version 1 of %s", id)
+			t.Fatalf("no disclosure of %s", id)
 		}
 		english := &ComputePolicyDisclosureText{Locale: computePolicyEnglish, Summary: text.summary, Exposed: text.exposed, Private: text.private}
 		entry := &ComputePolicyDisclosure{Id: id, Version: 1, GraceDays: 14, SinceMs: 1796083200000, Locales: []*ComputePolicyDisclosureText{english}}
@@ -508,6 +567,8 @@ func testDisclosureRegenerateFixture(t *testing.T, version1 map[string]*testDisc
 			held := fixture[index]
 			entry.Version, entry.Revision, entry.GraceDays, entry.SinceMs = held.Version, held.Revision, held.GraceDays, held.SinceMs
 			entry.Locales = append(entry.Locales, held.Locales[1:]...)
+		} else if id == "inference:chutes" {
+			entry.Version = 3
 		}
 		regenerated = append(regenerated, entry)
 	}
@@ -529,7 +590,7 @@ func TestComputeDisclosureIdParse(t *testing.T) {
 	settings := DefaultComputeDisclosureSettings()
 	for _, text := range []string{
 		"search:parallel", "inference:local", "inference:chutes", "inference:engy-2", "enclave:hippius", "connect:google",
-		"connect:custom", "listeners:publish", "approvals:auto", "support:urnetwork", "plan:chatgpt", "plan:grok",
+		"connect:custom", "listeners:publish", "approvals:auto", "support:urnetwork", "plan:chatgpt", "plan:grok", "plan:google", "import:enclave",
 		"inference:" + strings.Repeat("a", settings.IdSlugMaxByteCount),
 	} {
 		id, err := ParseComputeDisclosureId(text, settings)
@@ -541,7 +602,7 @@ func TestComputeDisclosureIdParse(t *testing.T) {
 		"", "search", "weather:today", "Search:parallel", "inference:Chutes", "inference:", "inference:chutes ",
 		"inference:chu tes", "search:parallel:", "inference:-engy", "inference:engy-", "inference:en--gy",
 		"inference:" + strings.Repeat("a", settings.IdSlugMaxByteCount+1), "listeners:all", "approvals:manual",
-		"support:sidecar", ":parallel", "inference:é", "plan:claude", "plan:other", "plan:ChatGPT", "plan:grok:extra",
+		"support:sidecar", "import:other", ":parallel", "inference:é", "plan:claude", "plan:other", "plan:ChatGPT", "plan:grok:extra",
 		"plan:",
 	} {
 		if _, err := ParseComputeDisclosureId(text, settings); !errors.Is(err, ErrComputeDisclosureIdInvalid) {
@@ -623,8 +684,10 @@ func TestComputeDisclosureAsks(t *testing.T) {
 		"listeners:publish": {asks: true},
 		"approvals:auto":    {asks: true},
 		"support:urnetwork": {asks: true},
+		"import:enclave":    {asks: true},
 		"plan:chatgpt":      {asks: true, label: ComputeLabelNone},
 		"plan:grok":         {asks: true, label: ComputeLabelNone},
+		"plan:google":       {asks: true, label: ComputeLabelNone},
 	} {
 		disclosure, err := registry.Disclosure(id)
 		if err != nil {
@@ -781,6 +844,7 @@ func TestComputeDisclosureRefusesMissingSummary(t *testing.T) {
 		"an unfilled harness": func(entry *ComputePolicyDisclosure) { entry.Locales[0].Summary = "Runs on your <harness> session." },
 		"an unfilled vendor":  func(entry *ComputePolicyDisclosure) { entry.Locales[0].Exposed[0] = "Your plan with <vendor> applies." },
 		"an unfilled readers": func(entry *ComputePolicyDisclosure) { entry.Locales[0].Exposed[0] = "Your task goes to <readers>." },
+		"missing training":    func(entry *ComputePolicyDisclosure) { entry.Locales[0].Exposed[0] = "Your setting applies. <training>" },
 	}
 	for name, change := range cases {
 		policy := testDisclosurePolicy(t)

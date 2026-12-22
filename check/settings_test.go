@@ -110,8 +110,7 @@ type checkSettings struct {
 	sidecarPageSpikePath string
 	// how many times the spike starts each build in Node, its start time the median of them. Non-positive is once.
 	sidecarPageSpikeStartRunCount int
-	// root compute files the page leg leaves out by name, each with why (TestComputeOnThePageLeg): none, since the
-	// compute families link there as on the apps' leg and no compute file's constraint names sidecar_page
+	// The sole read-only js stand-in replaced by the verified page controller (QD-2232).
 	sidecarPageExcludedComputeFiles map[string]string
 	// -iosversion in sdk/build/Makefile, which gomobile turns into -miphoneos-version-min
 	iosMinimumVersion string
@@ -129,6 +128,15 @@ type checkSettings struct {
 	// holds it equal to its source and rewrites it: the stale rule passes a listed file while that test exists,
 	// which every module's go test runs in make check
 	generatedFileTests map[string]string
+
+	// §2.6's Algorithms (signing_inventory_test.go; D-TRUST-14): each place a non-test file a release links uses
+	// Ed25519, P-256 or RSA-2048, keyed "<file> <algorithm>", with the §2.6 row it rests under, or the question of
+	// one §2.6 has no row for yet, and why (signing_uses_test.go). A use that matches nothing fails, so the list only
+	// shrinks.
+	curveUses map[string]curveUse
+	// §2.6's Algorithms table's rows the list names, each by a short key, as the row's Use cell reads in the design
+	// source, which TestHygieneCurveRowsAreSection26 holds it to
+	curveRows map[string]string
 }
 
 // What a module's license file says beyond its licenses' own words, read by a person.
@@ -250,15 +258,19 @@ func defaultCheckSettings() *checkSettings {
 		sidecarHttpGoalSlipRecorded:   false,
 		iosMinimumVersion:             "16.0",
 
-		// ur.io's page Worker's leg (§18.10; owner decision 794), from HARN-M13-01's size spike
-		sidecarPageMaxByteCount:         100347536,
-		sidecarPageGateMarginPercent:    10,
-		sidecarPageLinkerFlags:          "-s -w",
-		sidecarPageSpikePath:            "check/testdata/page_leg_spike.json",
-		sidecarPageSpikeStartRunCount:   5,
-		sidecarPageExcludedComputeFiles: map[string]string{},
+		// Full ur.io page Worker measured after integration (§18.10, owner decision 794, QD-2252).
+		sidecarPageMaxByteCount:       151136471,
+		sidecarPageGateMarginPercent:  10,
+		sidecarPageLinkerFlags:        "-s -w",
+		sidecarPageSpikePath:          "check/testdata/page_leg_spike.json",
+		sidecarPageSpikeStartRunCount: 5,
+		sidecarPageExcludedComputeFiles: map[string]string{
+			pageRosterStandIn: "QD-2232: the page takes RemoteHarnessHost from harness_remote_controller.go. Compiling both would declare it twice.",
+		},
 
 		generatedFileTests: map[string]string{
+			// Appendix K's wait register, checked against the table and its decided amendments.
+			"harness_wait_register.go": "TestHarnessWaitRegisterIsCurrent",
 			// mail_operators.yml's list as Go (plan-MAIL-small-readings#18)
 			"mail_operators_gen.go": "TestMailOperatorsGenIsCurrent",
 			// HTML's named character references as Go, from testdata/index/conformance/entities.json (DESIGN-DETAILS 11.2.6)
@@ -362,6 +374,10 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-12-14",
 				why:   "OpenSSH's algorithm names, ssh-mldsa44-ed25519@openssh.com among them, which the SSH wire format fixes; no host",
 			},
+			"cli/harness_console_skills_test.go github.com": {
+				since: "2026-12-19",
+				why:   "§43.15 names the featured obra/superpowers repository. The console must show its GitHub URL before consent.",
+			},
 			"cloud_aws_sigv4_test.go example.amazonaws.com": {
 				since: "2026-12-16",
 				why:   "AWS's published Signature Version 4 test suite, whose host is part of each signed vector",
@@ -438,6 +454,10 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-12-14",
 				why:   "the pattern the image's snapshot.conf must match: §11.5 builds ur-enclave from pinned snapshot.debian.org timestamps, which the release pipeline fetches; the test reads the file and dials nothing",
 			},
+			"enclave_stream_rpc_test.go ur.io": {
+				since: "2026-12-19",
+				why:   "QD-2165 (D-TEE-15) fixes the SSH request names origin@ur.io and origin-shaped-v1@ur.io for ordinary and verified enclave connections. The suffix identifies the request type and is never dialed.",
+			},
 			"mxedgeservice/caps_test.go 203.0.114.1": {
 				since: "2026-11-09",
 				why:   "routable, one /24 past 203.0.113.0/24: MAIL's owner moves it into 203.0.113.0/24",
@@ -470,6 +490,50 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-11-29",
 				why:   "DESIGN-COMPUTE §25.4's table fixes Google's API host and its calendar scopes, which name it, which the test holds the staging definition's fixture to",
 			},
+			"program_import_change_test.go github.com": {
+				since: "2026-12-19",
+				why:   "§43.6 resolves owner/repo to GitHub. The §43.16 comparison fixture accepts only that source and its two pinned commits.",
+			},
+			"program_import_featured_get_test.go github.com": {
+				since: "2026-12-19",
+				why:   "The §43.14 import notice identifies the GitHub URL resolved from the §43.6 shorthand.",
+			},
+			"program_import_featured_get_test.go registry.npmjs.org": {
+				since: "2026-12-19",
+				why:   "The review must disclose the §43.15 npm registry even with setup off.",
+			},
+			"program_import_featured_test.go registry.npmjs.org": {
+				since: "2026-12-19",
+				why:   "The §43.15 npm setup entry must match the registry in the reviewed host list.",
+			},
+			"program_import_featured_tree_test.go github.com": {
+				since: "2026-12-19",
+				why:   "§43.15 binds a featured tree to its GitHub repository. A different owner on the same host must fail.",
+			},
+			"program_import_public_test.go api.github.com": {
+				since: "2026-12-19",
+				why:   "The §43.16 comparison of GitHub commits must address the GitHub API.",
+			},
+			"program_import_public_test.go bitbucket.org": {
+				since: "2026-12-19",
+				why:   "§43.6 accepts Bitbucket pages. Its archive uses the get path and a twelve-character commit prefix in the root.",
+			},
+			"program_import_public_test.go codeberg.org": {
+				since: "2026-12-19",
+				why:   "§43.6 recognizes a Codeberg page without a .git suffix and fetches the archive on that host.",
+			},
+			"program_import_public_test.go codeload.github.com": {
+				since: "2026-12-19",
+				why:   "The GitHub archive for §43.6 uses the codeload host listed in §43.15.",
+			},
+			"program_import_public_test.go github.com": {
+				since: "2026-12-19",
+				why:   "The §43.6 GitHub repository URL must resolve to the separate archive host.",
+			},
+			"program_import_public_test.go gitlab.com": {
+				since: "2026-12-19",
+				why:   "§43.6 accepts GitLab pages. Its archive stays on GitLab and names the pinned commit in both directory and filename.",
+			},
 			"record_presence_attest_test.go ur.io": {
 				since: "2026-11-09",
 				why:   "§16.6's presence profile fixes ur.io as the WebAuthn relying party id, a format constant",
@@ -495,6 +559,8 @@ func defaultCheckSettings() *checkSettings {
 				why:   "an address literal a ClientHello must not carry as SNI; TLS's owner may move it to documentation space",
 			},
 		},
+		curveUses: defaultCurveUses(),
+		curveRows: defaultCurveRows(),
 	}
 }
 

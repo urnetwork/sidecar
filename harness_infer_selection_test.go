@@ -21,7 +21,7 @@ func TestHarnessSelectedWorkRelayPreservesRenderedCall(t *testing.T) {
 	const name = "directtest-test-model-35b-high"
 	const activity = "working on a turn"
 	ctx := t.Context()
-	world, initialPolicy, _ := testInferHarnessModeCheck(t)
+	world, initialPolicy, _ := testInferHarnessStrengthCheck(t)
 	host := &Sidecar{log: NewNoopLogger()}
 	registration := newSidecarComputeRegistration(computeInferComponentName, func(_ *Sidecar) (*sidecarInfer, error) {
 		return &sidecarInfer{router: world.router}, nil
@@ -136,7 +136,7 @@ func TestHarnessSelectedWorkRelayPreservesRenderedCall(t *testing.T) {
 	wrongModel := *request
 	wrongModel.Model = "directtest-test-model-35b-off"
 	refusedInput(&wrongModel, selected)
-	replacement := testInferHarnessModeReplacement(t)
+	replacement := testInferHarnessStrengthReplacement(t)
 	world.policy.setPolicy(replacement, nil)
 	refused := testInferErrorOf(t, agent.inferSelectedWithWork(ctx, request, selected, activity, receive), InferErrorModelRefused)
 	if refused.Reason != inferRefusedRuleSelectionChanged || refused.Model != name {
@@ -151,15 +151,15 @@ func TestHarnessSelectedWorkRelayPreservesRenderedCall(t *testing.T) {
 	freshInputNodeId := journalInput(freshPrompt)
 	fresh := prepare()
 	callContext := journal.callContext(runId, "")
-	if callContext == nil || !callContext.GetExact() || callContext.GetRenderer() != SessionRendererHarness2 {
+	if callContext == nil || !callContext.GetExact() || callContext.GetRenderer() != SessionRendererHarness3 {
 		t.Fatal("the plain-text render has no exact call context")
 	}
-	// the replacement measures no mode, so the lean context took the guided prompt in a system message after the input
+	// a repin affects provider admission but leaves the run's system message and strength intact
 	patchNodeId, _, ok := sessions.Node(runId, agent.systemNodeId)
-	if !ok || patchNodeId == systemNodeId || agent.contextMode() != HarnessModeGuided {
-		t.Fatal("the fresh render did not take the replacement's mode")
+	if !ok || patchNodeId != systemNodeId || agent.contextStrength() != HarnessStrengthWeak {
+		t.Fatal("the fresh render changed strength")
 	}
-	if freshInputNodeId == inputNodeId || !bytes.Equal(callContext.GetInputNodeId(), patchNodeId.Bytes()) ||
+	if freshInputNodeId == inputNodeId || !bytes.Equal(callContext.GetInputNodeId(), freshInputNodeId.Bytes()) ||
 		!bytes.Equal(callContext.GetSystemNodeId(), patchNodeId.Bytes()) || bytes.Equal(callContext.GetRequestSha256(), initialHash[:]) {
 		t.Fatalf("the fresh render reused the stale context: %+v", callContext)
 	}
@@ -181,7 +181,7 @@ func TestHarnessSelectedWorkRelayPreservesRenderedCall(t *testing.T) {
 	}
 	call := calls[0]
 	if call.Request != fresh.request || call.Request == request || call.Name != name || call.Policy != replacement ||
-		call.Entry.HarnessMode != HarnessModeGuided || call.Entry.Remote.ProviderModelId != "test/repinned-model" {
+		call.Entry.HarnessStrength != HarnessStrengthStrong || call.Entry.Remote.ProviderModelId != "test/repinned-model" {
 		t.Fatalf("the provider received a different request or selection: %+v", call)
 	}
 	if sent := call.Request; sent.Model != params.Model || sent.RunId == nil || *sent.RunId != *params.RunId ||

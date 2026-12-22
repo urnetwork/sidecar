@@ -58,6 +58,11 @@ SearchSignerAnswer.ticket: {number: 1, type: bytes, row: compute-10, sees: "the 
 SearchSignerAnswer.answer: {number: 2, type: SearchReportAnswer, row: compute-10, sees: "then only the answer it gave, with no network, an hour"}
 SearchSignerAnswers.answers: {number: 1, type: repeated SearchSignerAnswer, row: compute-10, sees: "then only the answer it gave, with no network, an hour"}
 
+# The signer answers with its durable revision and the independent alarm from its own watcher (QD-2147).
+SearchSignerOperatorStop.revision: {number: 1, type: int64, row: compute-10, sees: "the current operator stop revision"}
+SearchSignerOperatorAnswer.revision: {number: 1, type: int64, row: compute-10, sees: "the current operator stop revision"}
+SearchSignerOperatorAnswer.automatic_stop: {number: 2, type: bool, row: compute-10, sees: "independent of the signer's own safety stops"}
+
 SearchSignerDayRequest.day_s: {number: 1, type: int64, row: compute-10, sees: "each UTC day's issued, settled, attributed and unattributed counts and values"}
 SearchSignerDay.day_s: {number: 1, type: int64, row: compute-10, sees: "each UTC day's issued, settled, attributed and unattributed counts and values"}
 SearchSignerDay.issued_count: {number: 2, type: uint64, row: compute-10, sees: "each UTC day's issued, settled, attributed and unattributed counts and values"}

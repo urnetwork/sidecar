@@ -36,6 +36,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 // The model selection that shaped the Harness context changed before admission.
@@ -54,9 +55,27 @@ type InferRouter interface {
 	Check(ctx context.Context, request *InferRequest) error
 }
 
+// Recognize a task destination without consulting the broker or revealing whether a private session offers it.
+func inferHarnessModelRefusal(name string) *InferError {
+	rest, ok := strings.CutPrefix(name, "harness/")
+	if !ok {
+		return nil
+	}
+	binary, model, ok := strings.Cut(rest, "/")
+	if !ok || attachedDisplayName(binary) == "" || strings.TrimSpace(model) == "" || strings.Contains(model, "/") ||
+		checkAgentMessageSubject(model, len(model)) != nil {
+		return nil
+	}
+	return newInferError(InferErrorHarnessModel, "an attached session runs a whole task. Choose it with harness_models, "+
+		"start with harness_run, then use harness_run_wait, harness_run_steer or harness_run_stop")
+}
+
 // Looks up a named model through routers that can narrow their catalog to its
 // provider. Custom routers still supply their ordinary catalog.
 func inferCatalogForModel(ctx context.Context, router InferRouter, model string) (*InferCatalog, error) {
+	if refused := inferHarnessModelRefusal(model); refused != nil {
+		return nil, refused
+	}
 	if named, ok := router.(interface {
 		catalogForModel(context.Context, string) (*InferCatalog, error)
 	}); ok {
@@ -87,6 +106,8 @@ type inferChecker interface {
 
 // What newInferRouter builds on.
 type inferRouterArgs struct {
+	// The member setting read before buying a longer lifetime.
+	CacheLonger func(context.Context) string
 	// Required.
 	Settings *InferSettings
 	// Nil logs nothing.
@@ -103,10 +124,19 @@ type inferRouterArgs struct {
 	Checker inferChecker
 	// Nil for real time: the background's grants run on it (infer_background.go).
 	Clock Clock
+	// Nil counts nothing: else called with each dispatched call's usage as its engine or path emits it, before its
+	// reader sees it (infer_cache_share.go's count).
+	Usage func(call *InferCall, usage *InferUsage)
+	// The account balance refused a remote call, once per failed stream.
+	ComputeNeeded func(action string)
 }
 
 // §6.4's router.
 type inferRouter struct {
+	tokenTimes  harnessTokenTimes
+	cacheLonger func(context.Context) string
+	// A single device's in-flight first tokens, independent of its admission checks.
+	fanout           *inferCacheFanout
 	settings         *InferSettings
 	log              Logger
 	manifest         *InferManifest
@@ -118,6 +148,9 @@ type inferRouter struct {
 
 	// the app's lifecycle: calls in flight, and whether the app is in the background (infer_background.go)
 	background *inferBackground
+	// sees each call's usage, nil for none
+	usage         func(call *InferCall, usage *InferUsage)
+	computeNeeded func(action string)
 
 	stateLock   sync.Mutex
 	localEngine InferLocalEngine
@@ -138,6 +171,9 @@ func newInferRouter(args *inferRouterArgs) (*inferRouter, error) {
 	if remotePaths == nil {
 		remotePaths = newInferRemotePaths(nil, args.Settings, nil)
 	}
+	if plans, ok := remotePaths.paths[InferCatalogKindPlan].(*planPath); ok {
+		plans.checker, _ = args.Checker.(*inferSourceChecker)
+	}
 	manifest, manifestErr := args.Manifest, args.ManifestErr
 	if manifest == nil && manifestErr == nil {
 		manifest, manifestErr = InferReleaseManifest(args.Settings)
@@ -152,6 +188,10 @@ func newInferRouter(args *inferRouterArgs) (*inferRouter, error) {
 		remoteCatalogErr: args.RemoteCatalogErr,
 		checker:          args.Checker,
 		background:       newInferBackground(args.Settings, args.Clock),
+		cacheLonger:      args.CacheLonger,
+		fanout:           newInferCacheFanout(args.Settings.CacheFanout, args.Clock),
+		usage:            args.Usage,
+		computeNeeded:    args.ComputeNeeded,
 	}, nil
 }
 
@@ -217,7 +257,7 @@ func (self *inferRouter) local(ctx context.Context) *InferCatalog {
 
 // The catalog before the checks: the local view, joined with the remote catalog's entries where there is one. A remote
 // catalog that fails or is refused leaves the local view, saying why no remote entry is offered.
-func (self *inferRouter) base(ctx context.Context) *InferCatalog {
+func (self *inferRouter) brokerCatalog(ctx context.Context) *InferCatalog {
 	local := self.local(ctx)
 	switch {
 	case self.remoteCatalogErr != nil:
@@ -242,7 +282,22 @@ func (self *inferRouter) baseForModel(ctx context.Context, model string) *InferC
 	if strings.HasPrefix(model, computeLocalProvider+"-") {
 		return self.local(ctx)
 	}
-	return self.base(ctx)
+	provider, _, _ := strings.Cut(model, "-")
+	if provider == PlanIdGoogle {
+		return self.local(ctx)
+	}
+	if model != "" && !planLoginIdKnown(provider) {
+		return self.brokerCatalog(ctx)
+	}
+	base := self.local(ctx)
+	if model == "" {
+		base = self.brokerCatalog(ctx)
+	}
+	plans, _ := self.remotePaths.paths[InferCatalogKindPlan].(*planPath)
+	if plans == nil {
+		return base
+	}
+	return plans.join(ctx, base, provider)
 }
 
 // catalog, its entries shared, saying why it offers no remote entry.
@@ -270,7 +325,7 @@ func (self *inferRouter) catalogForModel(ctx context.Context, model string) (*In
 
 // See InferRouter.
 func (self *inferRouter) Check(ctx context.Context, request *InferRequest) error {
-	call, err := self.prepare(ctx, request, nil)
+	call, err := self.prepareSelection(ctx, request, nil, true)
 	if err != nil {
 		return err
 	}
@@ -305,6 +360,7 @@ func (self *inferRouter) infer(ctx context.Context, request *InferRequest, expec
 
 // The selected identity and logical request hash from one checked dispatch.
 type inferDispatchedCall struct {
+	warmHead      *harnessCacheHead
 	name          string
 	entry         *InferCatalogEntry
 	requestSha256 [sha256.Size]byte
@@ -339,11 +395,21 @@ func (self *inferRouter) dispatchChecked(ctx context.Context, request *InferRequ
 		observation = inferDispatchedCall{name: call.Name, entry: call.Entry.clone(),
 			requestSha256: hash, requestHashed: err == nil}
 	}
+	if observed != nil && self.fanout != nil && request.cacheWait != nil {
+		observation.warmHead = self.fanout.candidate(call)
+	}
 	events, err := self.dispatch(ctx, call, source, gpu)
 	if err != nil {
 		return call, nil, err
 	}
 	if observed != nil {
+		if observation.warmHead != nil {
+			if call.cacheRetention > 0 {
+				observation.warmHead = nil
+			} else {
+				observation.warmHead.start = call.cacheStart
+			}
+		}
 		*observed = observation
 	}
 	return call, events, nil
@@ -351,11 +417,20 @@ func (self *inferRouter) dispatchChecked(ctx context.Context, request *InferRequ
 
 // The call request makes, resolved and checked; else the *InferError Infer answers.
 func (self *inferRouter) prepare(ctx context.Context, request *InferRequest, expected *InferCatalogResolution) (*InferCall, error) {
+	return self.prepareSelection(ctx, request, expected, false)
+}
+
+// A check can run before the Harness assigns a run to an agent.
+// Bind its distinction from dispatch to this one resolved call.
+func (self *inferRouter) prepareSelection(ctx context.Context, request *InferRequest, expected *InferCatalogResolution, checkOnly bool) (*InferCall, error) {
 	if ctx.Err() != nil {
 		return nil, newInferError(InferErrorCanceled, "the call's context ended before it was sent")
 	}
 	if request == nil {
 		return nil, newInferError(InferErrorModelRefused, "no request")
+	}
+	if refused := inferHarnessModelRefusal(request.Model); refused != nil {
+		return nil, refused
 	}
 	if refused := self.background.refusal(request.Model); refused != nil {
 		return nil, refused
@@ -364,7 +439,15 @@ func (self *inferRouter) prepare(ctx context.Context, request *InferRequest, exp
 		return nil, &InferError{Code: InferErrorModelRefused, Model: request.Model, Message: "a negative maximum output"}
 	}
 	catalog := self.baseForModel(ctx, request.Model)
-	resolution, err := catalog.Resolve(request.Model, request.Reasoning)
+	name := request.Model
+	if route := request.alternate; route != nil {
+		if _, err := inferAlternateCall(catalog, name, route.name); err != nil {
+			return nil, self.refusal(catalog, name, err)
+		}
+		name = route.name
+		ctx = inferCheckWithoutAsking(ctx)
+	}
+	resolution, err := catalog.Resolve(name, request.Reasoning)
 	if err != nil {
 		return nil, self.refusal(catalog, request.Model, err)
 	}
@@ -376,6 +459,9 @@ func (self *inferRouter) prepare(ctx context.Context, request *InferRequest, exp
 	}
 	if expected != nil && !inferModelSelectionMatches(expected, resolution) {
 		return nil, inferSelectionRefused(call)
+	}
+	if checkOnly {
+		ctx = context.WithValue(ctx, programScheduledCheckKey{}, call)
 	}
 	if err := self.checker.check(ctx, call, expected != nil); err != nil {
 		refused := inferErrorOf(err)
@@ -398,9 +484,14 @@ func inferModelSelectionMatches(expected *InferCatalogResolution, resolved *Infe
 	want, got := expected.Entry, resolved.Entry
 	if want == nil || expected.Name != resolved.Name || expected.Effort != resolved.Effort ||
 		want.Provider != got.Provider || want.Model != got.Model || want.Kind != got.Kind || want.Label != got.Label ||
-		want.HarnessMode != got.HarnessMode || want.ContextWindow != got.ContextWindow || want.MaxOutput != got.MaxOutput ||
+		want.Family != got.Family || want.Amplifiers != got.Amplifiers ||
+		!want.HarnessSettings.same(got.HarnessSettings) || want.HarnessStrength != got.HarnessStrength || want.Frontier != got.Frontier ||
+		want.Measured != got.Measured || want.MeasuredOn != got.MeasuredOn || want.ContextWindow != got.ContextWindow || want.MaxOutput != got.MaxOutput ||
 		want.Tools != got.Tools || want.ToolBudget != got.ToolBudget {
 		return false
+	}
+	if got.Kind == InferCatalogKindPlan {
+		return want.plan != nil && got.plan != nil && *want.plan == *got.plan
 	}
 	if got.Kind == InferCatalogKindLocal {
 		// Admission binds the release file set. The host chooses its accelerator and file within that set.
@@ -447,7 +538,7 @@ func (self *inferRouter) source(call *InferCall) (func(ctx context.Context, call
 			return nil, refused(newInferError(InferErrorModelRefused, "no local engine runs on this host"))
 		}
 		return engine.Generate, nil
-	case InferCatalogKindTee, InferCatalogKindDirect:
+	case InferCatalogKindTee, InferCatalogKindDirect, InferCatalogKindPlan:
 		path, inferError := self.remotePaths.path(call.Entry.Kind)
 		if inferError != nil {
 			return nil, refused(inferError)
@@ -462,18 +553,93 @@ func (self *inferRouter) source(call *InferCall) (func(ctx context.Context, call
 func (self *inferRouter) dispatch(ctx context.Context, call *InferCall, source func(ctx context.Context, call *InferCall, emit InferEmit) error, gpu bool) (<-chan *InferEvent, error) {
 	callCtx, cancelCall := context.WithCancel(ctx)
 	stream := newInferStream(self.settings, call.Name, cancelCall)
+	if call.Entry.Kind == InferCatalogKindDirect || call.Entry.Kind == InferCatalogKindTee {
+		stream.computeNeeded = self.computeNeeded
+	}
 	// tracked for the app's lifecycle until the source returns (infer_background.go)
 	tracked := self.background.track(gpu, cancelCall)
 	testHookBarrier("infer.dispatch.before", string(call.Entry.Kind))
+	release, err := self.fanout.enter(callCtx, call, call.Request.cacheFirstTokenP95)
+	if err != nil {
+		cancelCall()
+		tracked()
+		return nil, inferErrorOf(err)
+	}
+	if call.Request != nil && call.Request.cachePing != nil {
+		ping := call.Request.cachePing
+		if !ping.admitted(callCtx, self, call) {
+			if release != nil {
+				release()
+			}
+			cancelCall()
+			tracked()
+			return nil, inferSelectionRefused(call)
+		}
+	} else {
+		call.cacheRetention = self.fanout.retention(call, self.cacheLonger, callCtx)
+	}
 	if refused := call.confirmRemoteAdmission(callCtx); refused != nil {
+		if release != nil {
+			release()
+		}
 		cancelCall()
 		tracked()
 		return nil, refused
 	}
+	if self.fanout != nil && call.Request != nil && call.Request.cacheWait != nil {
+		call.cacheStart = self.fanout.clock.Now()
+	}
+	emit := stream.emit
+	var charge *inferTurnCharge
+	var burst *harnessCacheBurst
+	if call.Request != nil {
+		charge = call.Request.turnCharge
+		burst = call.Request.cacheBurst
+	}
+	if self.usage != nil || charge != nil || burst != nil && self.fanout != nil {
+		var start time.Time
+		if burst != nil && self.fanout != nil {
+			start = self.fanout.clock.Now()
+		}
+		emit = func(event *InferEvent) {
+			if event != nil && event.Kind == InferEventUsage && event.Usage != nil {
+				if charge != nil {
+					charge.record(event.Usage)
+				}
+				if burst != nil && self.fanout != nil {
+					burst.used(call, start, event.Usage, self.fanout.settings.ActiveHeadCount)
+				}
+				if self.usage != nil {
+					self.usage(call, event.Usage)
+				}
+			}
+			stream.emit(event)
+		}
+	}
 	go func() {
 		defer tracked()
 		defer cancelCall()
-		err := source(callCtx, call, stream.emit)
+		if release != nil {
+			defer release()
+			downstream := emit
+			emit = func(event *InferEvent) {
+				if inferCacheFirstToken(event) {
+					release()
+				}
+				downstream(event)
+			}
+		}
+		// Final admission can wait on policy or an approval. A renewal
+		// whose head expired while waiting is no longer a paid read.
+		var err error
+		if call.Request != nil && call.Request.cachePing != nil && !call.Request.cachePing.admitted(callCtx, self, call) {
+			err = inferSelectionRefused(call)
+		} else {
+			err = source(callCtx, call, emit)
+		}
+		if charge != nil {
+			charge.finish()
+		}
 		stream.finish(err)
 	}()
 	go stream.run(ctx)
@@ -488,7 +654,8 @@ type inferStream struct {
 	// the canonical name a terminal error names
 	name string
 	// ends the engine's or path's context
-	cancelCall context.CancelFunc
+	cancelCall    context.CancelFunc
+	computeNeeded func(action string)
 
 	stateLock sync.Mutex
 	// events not yet handed to out, in order, deltas folded
@@ -684,6 +851,11 @@ func (self *inferStream) run(ctx context.Context) {
 			}
 			select {
 			case self.out <- terminal:
+				// Native clients and gateway clients consume this same stream.
+				if self.computeNeeded != nil && terminal.Kind == InferEventError && terminal.Error != nil &&
+					terminal.Error.Code == InferErrorInsufficientQuota && terminal.Error.Reason == InferQuotaReasonBalance {
+					self.computeNeeded(ComputeActionModel)
+				}
 				return
 			case <-ctx.Done():
 			}
@@ -731,9 +903,11 @@ func init() {
 	registerComputeComponent(computeInferComponentName, newSidecarInfer, nil)
 }
 
-// Inference's component on a Sidecar: its one router.
+// Inference's component on a Sidecar: its one router, and the book of each model's cached share on this device the
+// router counts every call's usage into (infer_cache_share.go).
 type sidecarInfer struct {
 	router *inferRouter
+	shares *inferCacheShareBook
 }
 
 // The router over sidecar's settings and log, with every registered remote path and the remote catalog built for it.
@@ -743,12 +917,18 @@ func newSidecarInfer(sidecar *Sidecar) (*sidecarInfer, error) {
 	if settings == nil {
 		settings = DefaultInferSettings()
 	}
+	shares := newInferCacheShareBook(settings.CacheShare, sidecar.clock, func() (SidecarStore, error) {
+		return sidecar.LocalStore().Directory(inferCacheShareDirectory, inferCacheShareClass)
+	}, sidecar.log)
 	args := &inferRouterArgs{
-		Settings:    settings,
-		Log:         sidecar.log,
-		Clock:       sidecar.clock,
-		RemotePaths: newInferRemotePaths(sidecar, settings, inferRemotePathRegistrations),
-		Checker:     newInferSidecarChecker(sidecar, settings),
+		Settings:      settings,
+		Log:           sidecar.log,
+		Clock:         sidecar.clock,
+		RemotePaths:   newInferRemotePaths(sidecar, settings, inferRemotePathRegistrations),
+		Checker:       newInferSidecarChecker(sidecar, settings),
+		Usage:         shares.count,
+		ComputeNeeded: sidecarComputeNeeded(sidecar),
+		CacheLonger:   sidecar.HarnessCacheLonger,
 	}
 	if inferRemoteCatalogRegistration != nil {
 		args.RemoteCatalog, args.RemoteCatalogErr = inferRemoteCatalogRegistration(sidecar, settings)
@@ -760,7 +940,7 @@ func newSidecarInfer(sidecar *Sidecar) (*sidecarInfer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &sidecarInfer{router: router}, nil
+	return &sidecarInfer{router: router, shares: shares}, nil
 }
 
 // This Sidecar's router (D-INFER-1), the one the Harness and the gateway share, or an error wrapping
@@ -782,5 +962,14 @@ func (self *Sidecar) SetInferLocalEngine(engine InferLocalEngine) error {
 		return err
 	}
 	infer.router.setLocalEngine(engine)
+	return nil
+}
+
+// The compute client is absent on the browser build, which also uses
+// this router and the search client.
+func sidecarComputeNeeded(sidecar *Sidecar) func(action string) {
+	if host, ok := any(sidecar).(interface{ ComputeNeeded(string) }); ok {
+		return host.ComputeNeeded
+	}
 	return nil
 }

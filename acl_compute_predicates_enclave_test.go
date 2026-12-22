@@ -130,6 +130,9 @@ func TestEvsMemberRequiresScopedConsent(t *testing.T) {
 		incarnationId := testPredicateEnclave(fixture, memberId, signerId)
 		row := fixture.admission(incarnationId).Row
 		row.Sponsor = memberId.Bytes()
+		fixture.view.sponsors[incarnationId] = memberId
+		vaultId, vault := fixture.repo(protocol.RepoKind_REPO_KIND_VAULT, memberId)
+		vault.ConsentedSidecarIds = [][]byte{signerId.Bytes()}
 		if c.edit != nil {
 			c.edit(fixture, row, signerId)
 		}
@@ -137,5 +140,49 @@ func TestEvsMemberRequiresScopedConsent(t *testing.T) {
 		if got := acl.EvsMember(incarnationId, memberId, aclTestNow); got != c.want {
 			t.Errorf("%s: evs membership %t, want %t", c.name, got, c.want)
 		}
+		rights := acl.EvsAccess(AclSidecarSubject(incarnationId), vaultId, AclTokenAudienceEvs, aclTestNow).Rights
+		if acl.HoldsSponsorVault(incarnationId, aclTestNow) != c.want ||
+			rights.Has(AclEvsRead) != c.want || rights.Has(AclEvsWrite) != c.want || rights.Has(AclEvsAdmin) {
+			t.Errorf("%s: vault rights %v, want read and write %t", c.name, rights, c.want)
+		}
 	}
+}
+
+// A live admission alone cannot pick a second vault or supply the signer missing from a vault's consent list.
+func TestAgentsEnclaveSponsorVaultSelection(t *testing.T) {
+	fixture := newAclTestFixture()
+	memberId := fixture.member(bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	signerId := fixture.invitedDevice(memberId)
+	runnerId := testPredicateEnclave(fixture, memberId, signerId)
+	fixture.admission(runnerId).Row.Sponsor = memberId.Bytes()
+	fixture.view.sponsors[runnerId] = memberId
+	secondId, second := fixture.repo(protocol.RepoKind_REPO_KIND_VAULT, memberId)
+	firstId, first := fixture.repo(protocol.RepoKind_REPO_KIND_VAULT, memberId)
+	first.Admins = []*protocol.AclRepoAdminRow{{SidecarId: signerId.Bytes(), Signer: signerId.Bytes(), At: fixture.next()}}
+	second.Admins = []*protocol.AclRepoAdminRow{{SidecarId: signerId.Bytes(), Signer: signerId.Bytes(), At: fixture.next()}}
+	second.ConsentedSidecarIds = [][]byte{signerId.Bytes()}
+	check := func(want Id) {
+		t.Helper()
+		acl := testPredicateState(t, fixture, AuthFeatureEnclaves)
+		if !acl.EvsMember(runnerId, memberId, aclTestNow) || acl.HoldsSponsorVault(runnerId, aclTestNow) != (want != (Id{})) {
+			t.Fatalf("signed admission and vault grant disagree for %v", want)
+		}
+		for _, repoId := range []Id{firstId, secondId} {
+			rights := acl.EvsAccess(AclSidecarSubject(runnerId), repoId, AclTokenAudienceEvs, aclTestNow).Rights
+			if rights.Has(AclEvsWrite) != (repoId == want) || rights.Has(AclEvsRead) != (repoId == want) {
+				t.Errorf("got %v on %v, want only %v", rights, repoId, want)
+			}
+		}
+	}
+	check(Id{})
+	first.ConsentedSidecarIds = [][]byte{runnerId.Bytes()}
+	check(Id{})
+	first.ConsentedSidecarIds = [][]byte{signerId.Bytes()}
+	check(firstId)
+	first.Deletion = &protocol.AclRepoDeletionRow{DeletedAt: fixture.next()}
+	check(secondId)
+	first.Deletion.RestoredAt = fixture.next()
+	check(firstId)
+	delete(fixture.view.sponsors, runnerId)
+	check(Id{})
 }

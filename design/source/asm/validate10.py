@@ -10,6 +10,7 @@ from whole entries as well as headings, and every item a 2026-11-04 entry names 
 generated text (front matter and appendices) grepped for open-question and withdrawn-figure phrasing.
 """
 import json, re, runpy, sys, pathlib, collections
+from urllib.parse import unquote
 
 design = pathlib.Path(sys.argv[1]); asm = pathlib.Path(sys.argv[2])
 doc_path = pathlib.Path(sys.argv[3]); research_dir = pathlib.Path(sys.argv[4])
@@ -29,6 +30,8 @@ for f in sorted((design / 'sections').glob('*.md')):
     for k, l in enumerate(sl):
         if m[k]:
             continue
+        if f.name == '12-DNS.md' and l.startswith('**D-DNS-2 and Git (QD-1758).** '):
+            continue
         mm = re.match(r'^\*\*([DQ]-[A-Z]+-\d+)[^*]*\*\*', l)
         if mm:
             defs[mm.group(1)].append(f"{f.name}:{k+1}")
@@ -41,15 +44,25 @@ for f in sorted((design / 'sections').glob('*.md')):
 dups = {k: v for k, v in defs.items() if len(v) > 1}
 fam = collections.Counter(k.split('-')[0] for k in defs)
 # own-section check: D-/Q-/R- CODE matches the file's CODE
-wrong_sec = [(k, v) for k, v in defs.items() if k[0] in 'DQR' and k.split('-')[1] not in v[0].split(':')[0]]
+# MAILDNS and BW are the two additional §15 families in How to review.
+def owning_section(code):
+    return '15-MAIL.md' if code in ('MAILDNS', 'BW') else code
+
+
+wrong_sec = [(k, v) for k, v in defs.items() if k[0] in 'DQR' and owning_section(k.split('-')[1]) not in v[0].split(':')[0]]
 inv = sorted(int(k.split('-')[1]) for k in defs if k.startswith('I-'))
 # references to undefined ids anywhere in the doc (outside code)
+# Only actual definitions in the two companion documents resolve their own identifiers.
+companion_ids = set(re.findall(r'^\| (Q-UI-\d+) \|', (design.parent.parent / 'DESIGN-UI.md').read_text(), re.M))
+compute_doc = (design.parent.parent / 'DESIGN-COMPUTE.md').read_text()
+companion_ids.update(re.findall(r'^\*\*(D-ENC-\d+|Q-PROG-\d+)[ .]', compute_doc, re.M))
+program_refs = set(re.findall(r'^#{2,4} (29(?:\.\d+)*)[. ]', compute_doc, re.M))
 undefined = collections.Counter()
 for k, l in enumerate(lines):
     if mask[k]:
         continue
     for m in re.finditer(r'(?<![\w-])([DQR]-[A-Z]+-\d+|I-\d+)(?![\w])', l):
-        if m.group(1) not in defs:
+        if m.group(1) not in defs and m.group(1) not in companion_ids:
             undefined[m.group(1)] += 1
 out['ids'] = {'counts': dict(fam), 'duplicates': dups, 'defined_outside_own_section': wrong_sec,
               'invariants': f"I-{inv[0]}..I-{inv[-1]}, {len(inv)} defined" if inv else 'none',
@@ -74,7 +87,10 @@ for k, l in enumerate(lines):
         pre = l[max(0, m.start() - 40):m.start()]
         # On a line that names DESIGN-COMPUTE.md, a § this document does not hold is that document's (the eighth late
         # fold, which takes DESIGN-COMPUTE.md's Appendix D and §2.8's compute rows).
-        if EXTERNAL.search(pre) or 'DESIGN-COMPUTE' in l:
+        if (EXTERNAL.search(pre) or 'DESIGN-COMPUTE' in l
+                or (m[1] in program_refs and l.startswith(('| CO-50 |', '| CO-51 |')))
+                or (m[1] == '7.4.9' and 'RFC 5246 §6.3, ' in l[:m.start()])
+                or (m[1] == '4.4.1' and 'RFC 9989 §11.4' in l[:m.start()])):
             external[re.sub(r'.*?([A-Za-z.\]]+\S*)\s*$', r'\1', pre)[-24:]] += 1
             continue
         # the RFC 9420 feature table in §10.4 and similar rows cite RFC sections by number only
@@ -135,7 +151,7 @@ out['anchors'] = {'toc_links': len(toc_links), 'toc_missing': [a for a in toc_li
 want = [sl2 for (k, lvl, t) in C['headings'](doc) for sl2 in [t] if lvl in (2, 3) and (re.match(r'^\d+\.', t) or t.startswith('Appendix'))]
 out['anchors']['sections_and_appendices'] = sum(1 for (k, lvl, t) in C['headings'](doc) if lvl == 2 and (re.match(r'^\d+\.', t) or t.startswith('Appendix')))
 rel = [m for m in re.findall(r'\]\(((?!#|https?:)[^)]+)\)', doc)]
-out['anchors']['relative_links_missing'] = sorted(set(r for r in rel if not (doc_path.parent / r.split('#')[0]).exists()))
+out['anchors']['relative_links_missing'] = sorted(set(r for r in rel if not (doc_path.parent / unquote(r.split('#')[0])).exists()))
 
 # ---------------------------------------------------------------- 6. owner decisions cited
 cites = json.loads((V7 / 'cites.json').read_text())
@@ -199,7 +215,10 @@ yrows, cur = collections.OrderedDict(), None
 for l in yaml.split('\n'):
     m = re.match(r'^([a-z]+-\d+):\s*$', l)
     if m:
-        cur = m.group(1); yrows[cur] = False; continue
+        cur = m.group(1)
+        assert cur not in yrows, ('duplicate row', cur)
+        yrows[cur] = False
+        continue
     if re.match(r'^\s+withdrawn:', l) and cur:
         yrows[cur] = True
 hdr = re.search(r'metadata_list\.yml (v\d+), updated (\d{4}-\d\d-\d\d)', yaml)
@@ -209,6 +228,14 @@ if not hdr:
 g0 = doc.index('## Appendix G.'); g1 = doc.index('## Appendix H.')
 gtext = doc[g0:g1]
 gmis = []
+families = collections.defaultdict(list)
+for rid in yrows:
+    family, number = rid.split('-')
+    assert str(int(number)) == number, ('noncanonical row', rid)
+    families[family].append(int(number))
+spans = [C['metadata_span'](p, ns, yaml, design) for p, ns in families.items()]
+if ', '.join(spans[:-1]) + ' and ' + spans[-1] + ';' not in gtext:
+    gmis.append('row ranges differ from §2.8')
 if hdr.group(1) not in gtext or hdr.group(2) not in gtext:
     gmis.append('version or date differs from §2.8')
 if f"has {len(yrows)} rows, {sum(yrows.values())} of them withdrawn" not in gtext:
@@ -246,6 +273,8 @@ PEERC = '**Closed by peer review 2026-11-04:**'
 
 
 def qst(it):
+    if folded := C['folded_answer'](it):
+        return folded[0]
     lab, t = it['label'], it['text']
     if 'withdrawn' in lab:
         return 'withdrawn'
@@ -297,8 +326,10 @@ decs = (design / 'owner' / 'DECISIONS.md').read_text()
 # The build's folds start at 901. The owner's release-key amendment occupies 822.
 RESERVED = set(range(823, 901))
 entries = {}
-for m in re.finditer(r'^(\d{1,3})\. \*\*(.*?)\*\*', decs, re.M):
-    entries[int(m.group(1))] = m.group(2)
+entry_numbers = []
+for m in re.finditer(r'^(\d{1,4})\. \*\*(.*?)\*\*', decs, re.M):
+    entry_numbers.append(int(m.group(1)))
+    entries[entry_numbers[-1]] = m.group(2)
 qstatus = {it['id']: qst(it) for d in EX for it in d['items'] if it['id'].startswith('Q-')}
 named_open = []
 for n, head in sorted(entries.items()):
@@ -309,7 +340,7 @@ for n, head in sorted(entries.items()):
             named_open.append({'decision': n, 'q': q, 'issue': 'no such item'})
 open_items = [q for q, st in qstatus.items() if st == 'open']
 qf = json.loads((V7 / 'qfields.json').read_text())
-out['owner_record'] = {'entries': len(entries), 'entry_numbers_ok': sorted(entries) == [n for n in range(1, 935) if n not in RESERVED],
+out['owner_record'] = {'entries': len(entries), 'entry_numbers_ok': entry_numbers == [n for n in range(1, 1096) if n not in RESERVED],
                        'q_named_by_decisions': sum(len(re.findall(r'Q-[A-Z]+-\d+', h)) for h in entries.values()),
                        'named_but_open': named_open,
                        'open_items': open_items,
@@ -317,14 +348,43 @@ out['owner_record'] = {'entries': len(entries), 'entry_numbers_ok': sorted(entri
 # Seventh assembly: Q- ids named anywhere in an entry (its body included, such as entry 140's correction naming
 # Q-EVS-9), and every item a 2026-11-04 entry's heading names reading "Decided by owner 2026-11-04".
 bodies = {}
-_starts = [(int(m.group(1)), m.start()) for m in re.finditer(r'^(\d{1,3})\. \*\*', decs, re.M)]
+_starts = [(int(m.group(1)), m.start()) for m in re.finditer(r'^(\d{1,4})\. \*\*', decs, re.M)]
 for (n, s), nxt in zip(_starts, _starts[1:] + [(None, len(decs))]):
     body = decs[s:nxt[1]]
     h2 = re.search(r'^## ', body, re.M)
     bodies[n] = body[:h2.start()] if h2 else body
 items_text = {it['id']: it['text'] for d in EX for it in d['items']}
 body_named_open = sorted({(n, q) for n, b in bodies.items() for q in re.findall(r'Q-[A-Z]+-\d+', b) if qstatus.get(q) == 'open'})
-body_named_missing = sorted({(n, q) for n, b in bodies.items() for q in re.findall(r'Q-[A-Z]+-\d+', b) if q not in qstatus})
+# The new statements cite their companion documents. Check the actual answer rows there.
+# A reference in the statement alone cannot settle a question in the system design.
+root = design.parent.parent
+companion_answers = {}
+companion_refs = set()
+for source in ('DESIGN-COMPUTE.md', 'DESIGN-UI.md', 'design/reports/Cathedral enclave integration.md'):
+    for line in (root / source).read_text().splitlines():
+        match = re.match(r'^\*\*(Q-[A-Z]+-\d+)\b.*\*(?:Answer|Decided)', line)
+        if not match:
+            match = re.match(r'^\| (Q-UI-\d+) \|.*\*\*(?:Decided|Answered)', line)
+        if not match:
+            match = re.match(r'^\s*- \*\*(Q-CATH-\d+)[,:]', line)
+        if match:
+            companion_answers[match[1]] = source
+        # Q-OB references are to the onboarding review. Verify the attribution against the
+        # very same owner statement, without treating a quotation as a local question.
+        statement = re.match(r'^(?:\| |> )((?:CO|UI)-\d+)\b', line)
+        if statement:
+            for q in re.findall(r'Q-OB-\d+', line):
+                companion_refs.add((statement[1], q))
+body_named_missing = []
+for n, body in bodies.items():
+    for q in sorted(set(re.findall(r'Q-[A-Z]+-\d+', body))):
+        if q in qstatus:
+            continue
+        if 935 <= n <= 1095:
+            statement = entries[n].split()[0]
+            if q in companion_answers or (statement, q) in companion_refs:
+                continue
+        body_named_missing.append((n, q))
 not_dated_0304 = []
 for n in range(112, 146):
     for q in re.findall(r'Q-[A-Z]+-\d+', entries.get(n, '')):
@@ -554,8 +614,43 @@ LATE_DATES = {198: '2026-11-10', 199: '2026-11-10', 200: '2026-11-10', 201: '202
               **{_n: '2026-11-25' for _n in range(907, 916)}, **{_n: '2026-11-26' for _n in range(916, 924)},
               **{_n: '2026-11-27' for _n in range(924, 929)}, 929: '2026-11-26', 930: '2026-11-26',
               931: '2026-11-27', 932: '2026-11-27', 933: '2026-11-27', 934: '2026-11-30'}
-idx_rows = re.findall(r'^\| <a id="od-(\d+)"></a>\d+ \| (2026-11-(?:0[34569]|1[0123456789]|2[0123456789]|30)|2026-12-0[134]) \|', doc, re.M)
-out['decision_rows'] = {'rows': len(idx_rows), 'numbers_ok': [int(n) for n, d in idx_rows] == [n for n in range(1, 935) if n not in RESERVED],
+LATE_DATES.update({
+    935: '2026-12-01',
+    936: '2026-12-03',
+    937: '2026-12-03',
+    **{_n: '2026-12-04' for _n in range(938, 946)},
+    **{_n: '2026-12-05' for _n in range(946, 949)},
+    **{_n: '2026-12-06' for _n in range(949, 954)},
+    **{_n: '2026-12-07' for _n in range(954, 968)},
+    **{_n: '2026-12-08' for _n in range(968, 980)},
+    **{_n: '2026-12-09' for _n in range(980, 990)},
+    **{_n: '2026-12-10' for _n in range(990, 994)},
+    **{_n: '2026-12-11' for _n in range(994, 1000)},
+    **{_n: '2026-12-15' for _n in range(1000, 1020)},
+    **{_n: '2026-12-16' for _n in range(1020, 1023)},
+    1023: '2026-11-27',
+    1024: '2026-11-30',
+    **{_n: '2026-12-01' for _n in range(1025, 1028)},
+    1028: '2026-12-03',
+    1029: '2026-12-03',
+    **{_n: '2026-12-04' for _n in range(1030, 1045)},
+    1045: '2026-12-06',
+    **{_n: '2026-12-07' for _n in range(1046, 1050)},
+    1050: '2026-12-08',
+    1051: '2026-12-08',
+    1052: '2026-12-09',
+    1053: '2026-12-09',
+    1054: '2026-12-10',
+    **{_n: '2026-12-15' for _n in range(1055, 1070)},
+    **{_n: '2026-12-16' for _n in range(1070, 1087)},
+    **{_n: '2026-12-02' for _n in range(1087, 1092)},
+    1092: '2026-12-03',
+    1093: '2026-12-14',
+    1094: '2026-12-02',
+    1095: '2026-12-02',
+})
+idx_rows = re.findall(r'^\| <a id="od-(\d+)"></a>\1 \| (2026-11-(?:0[34569]|1[0123456789]|2[0123456789]|30)|2026-12-(?:0[1-9]|1[0-6])) \|', doc, re.M)
+out['decision_rows'] = {'rows': len(idx_rows), 'numbers_ok': [int(n) for n, d in idx_rows] == [n for n in range(1, 1096) if n not in RESERVED],
                         'dates_ok': all(d == ('2026-11-03' if int(n) <= 111 else '2026-11-04' if int(n) <= 145 else '2026-11-05' if int(n) <= 187 else '2026-11-06' if int(n) <= 196 else '2026-11-09' if int(n) == 197 else LATE_DATES.get(int(n))) for n, d in idx_rows),
                         'known_gaps_heading': '### Known gaps' in doc,
                         'closed_by_peer_review_text': len(re.findall(r'closed by peer review', doc))}

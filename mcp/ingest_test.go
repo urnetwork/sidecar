@@ -489,7 +489,7 @@ func TestIdleCoverageThenContinues(t *testing.T) {
 	}
 }
 
-// Instruction files reach the context entry by base name, hash and size, never by text.
+// The initial context keeps each instruction file's base name, scope and the hash and size of its redacted bytes (QD-1925).
 func TestInstructionFilesByHashOnly(t *testing.T) {
 	env := newIngestTestEnv(t)
 	instructions := "Always run the tests. The deploy key is " + ingestTestSecret + ".\n"
@@ -513,8 +513,11 @@ func TestInstructionFilesByHashOnly(t *testing.T) {
 	for _, file := range body.InstructionFiles {
 		names[file.Name] = file
 	}
-	sum := sha256.Sum256([]byte(instructions))
-	if file := names["CLAUDE.md"]; file == nil || !bytes.Equal(file.Sha256, sum[:]) || file.Size != uint64(len(instructions)) || file.Scope != ingestInstructionScopeProject {
+	redacted, _ := env.redactor.Redact([]byte(instructions))
+	sealedHash := sha256.Sum256(redacted)
+	rawHash := sha256.Sum256([]byte(instructions))
+	if file := names["CLAUDE.md"]; file == nil || file.Scope != ingestInstructionScopeProject ||
+		!bytes.Equal(file.Sha256, sealedHash[:]) || bytes.Equal(file.Sha256, rawHash[:]) || file.Size != uint64(len(redacted)) {
 		t.Errorf("CLAUDE.md: %+v", file)
 	}
 	if file := names["go.mdc"]; file == nil {
@@ -643,9 +646,14 @@ func TestInstructionsLoadedRestatesContext(t *testing.T) {
 		t.Fatalf("%d context entries", len(contexts))
 	}
 	body := contexts[1].Body.(*protocol.ContextBody)
-	sum := sha256.Sum256([]byte(instructions))
+	// the hash and size of the file after redaction (RECORD.md section 5, QD-1925), never of its bytes as they are,
+	// which hold a secret
+	redacted, _ := env.redactor.Redact([]byte(instructions))
+	sum := sha256.Sum256(redacted)
+	raw := sha256.Sum256([]byte(instructions))
 	if body.Stage != 2 || len(body.InstructionFiles) != 1 || body.InstructionFiles[0].Name != "CLAUDE.md" || !bytes.Equal(body.InstructionFiles[0].Sha256, sum[:]) ||
-		body.InstructionFiles[0].Size != uint64(len(instructions)) || body.InstructionFiles[0].Scope != ingestInstructionScopeProject {
+		bytes.Equal(body.InstructionFiles[0].Sha256, raw[:]) || body.InstructionFiles[0].Size != uint64(len(redacted)) ||
+		body.InstructionFiles[0].Scope != ingestInstructionScopeProject {
 		t.Errorf("the restated context: %+v", body)
 	}
 	if encoded, _ := proto.Marshal(body); bytes.Contains(encoded, []byte("Nested rules")) || bytes.Contains(encoded, []byte(ingestTestSecret)) {
@@ -672,8 +680,9 @@ func TestInstructionsLoadedRestatesContext(t *testing.T) {
 	}
 }
 
-// A changed file past Ingest.FileByteCount goes by its hash in the change row, with no blob and an oversize gap.
-func TestOverCapFileIsHashOnlyAndGapped(t *testing.T) {
+// A changed file past Ingest.FileByteCount goes in the change row by its path alone, with no hash, since its bytes are
+// never redacted (RECORD.md section 5's file hashes), no blob and an oversize gap.
+func TestOverCapFileIsPathOnlyAndGapped(t *testing.T) {
 	restoreEnv := newRestoreTestEnv(t)
 	env := newIngestTestEnv(t)
 	env.cwd = restoreEnv.dir
@@ -691,7 +700,7 @@ func TestOverCapFileIsHashOnlyAndGapped(t *testing.T) {
 		t.Fatalf("change entries: %+v", changes)
 	}
 	change := changes[0].Body.(*protocol.ChangeBody)
-	if len(change.Paths) != 1 || !bytes.Equal(change.Paths[0].AfterSha256, sha256Of([]byte(large))) || len(change.Paths[0].BlobEntryId) != 0 || change.ShellCount != 1 {
+	if len(change.Paths) != 1 || len(change.Paths[0].AfterSha256) != 0 || len(change.Paths[0].BlobEntryId) != 0 || change.ShellCount != 1 {
 		t.Errorf("the change body: %+v", change)
 	}
 	if blobs := env.writer.of(sidecar.RecordKindBlob); len(blobs) != 0 {
@@ -880,5 +889,44 @@ func TestIngestOnRecordStreams(t *testing.T) {
 	}
 	if !slices.ContainsFunc(coverage.Gaps, func(gap string) bool { return strings.HasPrefix(gap, sidecar.RecordCoverageGapRedaction) }) {
 		t.Errorf("the coverage does not name the redaction: %v", coverage.Gaps)
+	}
+}
+
+// An attached harness's hook and transcript share the native list and one
+// question for the session. The original transcript belongs to the harness.
+func TestScrubAttachedSessionUsesList(t *testing.T) {
+	env := newIngestTestEnv(t)
+	settings := sidecar.DefaultScrubSettings()
+	value := "fixture-prompt-phrase"
+	envValue := "fixture-env-phrase"
+	settings.Environment = func() []string { return []string{"SAMPLE_PASSWORD=" + envValue} }
+	list, err := sidecar.NewRedactionList(&sidecar.RedactionListArgs{Settings: settings})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.redactor.SetList(list, func() bool { return true })
+	if _, err := list.Redact([]byte(value)); err != nil {
+		t.Fatal(err)
+	}
+	path := env.writeTranscript("s1", `{"text":"`+value+" "+envValue+`"}`+"\n")
+	harness := env.harnessIn(sidecartest.FakeHarnessClaudeCode)
+	harness.SessionStart("s1", "startup")
+	harness.Hook(harness.Payload("s1", "UserPromptSubmit", map[string]any{"prompt": "use " + value + " " + envValue}))
+	harness.SessionEnd("s1", "exit")
+	if len(env.writer.of(sidecar.RecordKindTranscript)) == 0 {
+		t.Fatal("missing transcript")
+	}
+	for _, draft := range env.writer.drafts {
+		body, err := proto.Marshal(draft.Body)
+		if err != nil || bytes.Contains(body, []byte(value)) || bytes.Contains(body, []byte(envValue)) {
+			t.Fatalf("unredacted session data in %s", draft.Kind)
+		}
+	}
+	view, err := list.List()
+	if err != nil || len(view.Asks) != 1 || view.Asks[0].RunId == nil || *view.Asks[0].RunId != env.runOf("claude", "s1") {
+		t.Fatal("the question did not belong to the attached run")
+	}
+	if raw, err := os.ReadFile(path); err != nil || !bytes.Contains(raw, []byte(value)) {
+		t.Fatal("changed a harness-owned transcript without consent")
 	}
 }

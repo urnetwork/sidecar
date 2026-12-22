@@ -600,9 +600,23 @@ func (self *RunBinder) spoolTaintHandler(ctx context.Context, runs *sidecar.RunS
 
 // Ends a session's bindings: a placeholder that holds a file starts its retention, so the sweep removes it in time.
 func (self *McpSession) close() {
+	self.server.attached.closeSession(context.Background(), self)
+	self.stateLock.Lock()
+	humanRuns := self.humanRuns
+	self.humanRuns = nil
+	self.stateLock.Unlock()
+	for ids := range humanRuns {
+		if network, ok := self.server.daemon.Network(ids[0]); ok {
+			if host, ok := network.(interface{ EndHumanInput(sidecar.Id) }); ok {
+				host.EndHumanInput(ids[1])
+			}
+		}
+	}
 	bindings := func() map[sidecar.Id]*mcpSessionBinding {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		self.launchesClosed = true
+		self.launches = nil
 		return self.networkIdBindings
 	}()
 	for networkId, binding := range bindings {

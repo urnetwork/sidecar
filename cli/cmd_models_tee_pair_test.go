@@ -80,10 +80,20 @@ func TestUrModelsReadsSignedTeeCatalog(t *testing.T) {
 	type expected struct {
 		name, pin, profile, disclosure string
 	}
-	kept := expected{"teetest-test-model-27b-off", "chute-test-0001", "teetest-2026.11.1",
-		"A test provider's line, in a TEE that keeps its miners out."}
-	joined := expected{"chutes-synthetic-model-14b-off", "synthetic-chute-0002", "chutes-2026.12.1",
-		"The signed fixture's synthetic Chutes summary."}
+	kept := expected{
+		name:       "teetest-test-model-27b-off",
+		pin:        "chute-test-0001",
+		profile:    "teetest-2026.11.1",
+		disclosure: "A test provider's line, in a TEE that keeps its miners out.",
+	}
+	joined := expected{
+		name:       "chutes-synthetic-model-14b-off",
+		pin:        "synthetic-chute-0002",
+		profile:    "chutes-2026.12.1",
+		disclosure: "The signed fixture's synthetic Chutes summary.",
+	}
+	// A signed model pin does not establish custody of the machine.
+	holder := "AP · anonymous holder"
 	check := func(withChutes bool) {
 		t.Helper()
 		want := map[string]expected{"teetest": kept}
@@ -91,11 +101,15 @@ func TestUrModelsReadsSignedTeeCatalog(t *testing.T) {
 			want["chutes"] = joined
 		}
 		plain := read("--tee")
-		if strings.Count(plain, "serving code measured: no") != len(want) || strings.Contains(plain, "directtest") {
+		if strings.Count(plain, "serving code measured: no") != len(want) ||
+			strings.Count(plain, holder) != len(want) || strings.Contains(plain, "directtest") {
 			t.Fatalf("wrong TEE labels or filter: %s", plain)
 		}
 		for _, row := range want {
-			line := row.name + "  AP  off|high  serving code measured: no\n    " + row.disclosure + "\n"
+			line := row.name + "  AP  off|high  serving code measured: no\n" +
+				"    harness: strong (not yet measured)\n" +
+				"    More structure for smaller models, less for strong ones.\n" +
+				"    " + holder + "\n    " + row.disclosure + "\n"
 			if strings.Count(plain, line) != 1 {
 				t.Fatalf("expected %q once in %q", line, plain)
 			}
@@ -117,6 +131,17 @@ func TestUrModelsReadsSignedTeeCatalog(t *testing.T) {
 			if err := json.Unmarshal([]byte(raw), &listing); err != nil || listing.RemoteUnavailable != "" {
 				t.Fatalf("expected the available catalog: %s (%v)", raw, err)
 			}
+			if !teeOnly {
+				if listing.Picker == nil || listing.Picker.Task != "chat" {
+					t.Fatalf("unfiltered catalog has no Chat view: %s", raw)
+				}
+				for _, row := range want {
+					choice := listing.Picker.Entry(row.name)
+					if choice == nil || choice.Worker == nil || !choice.Worker.Signed || choice.Worker.DisclosureLine != row.disclosure {
+						t.Fatalf("picker lost signed disclosure for %s: %s", row.name, raw)
+					}
+				}
+			}
 			seen := map[string]bool{}
 			for _, row := range listing.Entries {
 				if row == nil || row.Remote == nil || seen[row.Provider] || !row.Signed || row.Unavailable != "" {
@@ -124,13 +149,14 @@ func TestUrModelsReadsSignedTeeCatalog(t *testing.T) {
 				}
 				seen[row.Provider] = true
 				if row.Provider == "directtest" && !teeOnly {
-					if row.Kind != sidecar.InferCatalogKindDirect || row.Remote.ProviderModelId != "test/model-35b" {
+					if row.Kind != sidecar.InferCatalogKindDirect || row.HolderLine != "" || row.Remote.ProviderModelId != "test/model-35b" {
 						t.Fatalf("wrong Direct control: %+v", row)
 					}
 					continue
 				}
 				w, ok := want[row.Provider]
-				if !ok || row.Kind != sidecar.InferCatalogKindTee || row.Label != sidecar.ComputeLabelAp ||
+				if !ok || row.Kind != sidecar.InferCatalogKindTee || row.Label != sidecar.ComputeLabelAp || row.HolderLine != holder ||
+					row.HarnessStrength != sidecar.HarnessStrengthStrong || row.Measured || row.Frontier ||
 					row.Name != w.name || row.Remote.ProviderModelId != w.pin || !row.Remote.ServingCodeUnmeasured ||
 					!slices.Equal(row.Remote.Profiles, []string{w.profile}) || row.DisclosureLine != w.disclosure {
 					t.Fatalf("row differs from its signed policy: %+v", row)

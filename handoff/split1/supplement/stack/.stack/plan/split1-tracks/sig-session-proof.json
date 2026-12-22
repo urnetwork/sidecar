@@ -1,0 +1,17 @@
+{
+  "track": "sig-session-proof",
+  "repos": "sidecar",
+  "after": "sig-hello-size, sig-switch-identity (step 3 of the nine; about 1.5 days)",
+  "lane": "any",
+  "tasks": [],
+  "files": [
+    "sidecar/rpc_identity.go",
+    "sidecar/rpc_admission.go",
+    "sidecar/rpc_hello.go",
+    "sidecar/protocol/envelope.proto",
+    "sidecar/protocol/envelope.pb.go",
+    "sidecar/protocol/core.proto",
+    "sidecar/settings.go"
+  ],
+  "body": "Owner decision 821: every signature becomes two signatures, Ed25519 and ML-DSA-65, and both must pass. Read first: .stack/plan/SIGNATURES-821.md, sections 0 to 3 and your track's section; DESIGN.md as merged by design-merge-821 (714c3939), the sections your track names; BRIEF.md. Rules: keep every signed limit a settings field (QD-702); no Signed statement is checked in two forms at any landing; new code signs and checks only through protocol/bridge's signing functions, never raw crypto/ed25519 (the allow list in check/ names the few exceptions); tests use barriers and fake clocks, never sleeps; direct go test only. Nothing has shipped, so nothing migrates: make test networks again. Where the design and a plan differ, the design wins; name it in your report. No push, no outward action; no production hosts; no secrets. The session proof in Hello (§6.4, D-PROTO-28): `Hello.session_proof = 8`, `SessionProof{network_id, sidecar_id, client_id, peer_client_id, exporter 32 B}` with purpose session-proof, SIGNED_SESSION_PROOF 0x1A03. Each side signs the exporter (C25, label `urnetwork-sidecar-v1 session`, no context) of the session that carries its Hello; the receiver computes its own session's exporter and refuses a proof over another session, epoch, peer or direction. A Hello ends with the epoch (C25) as well as at today's points. If storage-restricted-session has landed, its restricted peers show the proof too; if not, that track adds it. Tests: a man in the middle between two sidecars, a replay on another session, a proof after a rekey, a proof with one half changed."
+}

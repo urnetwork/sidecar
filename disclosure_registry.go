@@ -8,7 +8,7 @@
 //	         inference, enclave and connect taking any slug of lowercase ASCII letters, digits and inner hyphens
 //	         within IdSlugMaxByteCount. Listeners, approvals and support each have one id (listeners:publish,
 //	         approvals:auto, support:urnetwork), harness has the six attached harnesses' binary names (§7.12), and plan
-//	         has the two plans' ids, plan:chatgpt and plan:grok (§30.13).
+//	         has plan:chatgpt, plan:grok and plan:google (§30.13, §46.14).
 //	         §5.4's id list omits approvals:auto and inference:local, which §2.8 names, so the registry takes every
 //	         family §2.8 names
 //	text     the newest verified policy's disclosures line alone (§5.4, D-ATTEST-7), read through ComputeDisclosureSource,
@@ -17,7 +17,7 @@
 //	         nothing renders
 //	taken    an entry whose id is §2.8's, whose English text comes first with a one-line summary and no empty item, and
 //	         which holds none of the design's form placeholders (<provider>, <inside>, <cloud>, <account>, <label>,
-//	         <service>, <revocation>, <retention>, <binary>, <harness>, <vendor>, <readers>), so an unfilled form never
+//	         <service>, <revocation>, <retention>, <binary>, <harness>, <vendor>, <readers>, <training>), so an unfilled form never
 //	         shows; a translation that fails the same rules is dropped and its locale falls back to English. ATTEST's
 //	         parse refuses most of this already; the registry holds it again
 //	asks     search, enclave, connect, listeners:publish, approvals:auto, support:urnetwork, harness and plan ask before
@@ -54,6 +54,8 @@ const (
 	ComputeDisclosureFamilySearch ComputeDisclosureFamily = "search"
 	// A model provider, inference:<provider>, local's among them (§6).
 	ComputeDisclosureFamilyInference ComputeDisclosureFamily = "inference"
+	// Running an import in its own enclave (§43.13).
+	ComputeDisclosureFamilyImport ComputeDisclosureFamily = "import"
 	// An enclave provider, enclave:<provider> (§11).
 	ComputeDisclosureFamilyEnclave ComputeDisclosureFamily = "enclave"
 	// A connected service, connect:<service>, connect:custom for every person's own definition (§25.12).
@@ -66,17 +68,18 @@ const (
 	ComputeDisclosureFamilySupport ComputeDisclosureFamily = "support"
 	// Runs sent to an attached session, harness:<binary> (§7.12).
 	ComputeDisclosureFamilyHarness ComputeDisclosureFamily = "harness"
-	// A person's own ChatGPT or Grok plan, plan:<id> (§30.13).
+	// A person's own plan, plan:<id> (§30.13, §46.14).
 	ComputeDisclosureFamilyPlan ComputeDisclosureFamily = "plan"
 )
 
 // The slugs §2.8 names for each family with a fixed set of ids.
 var computeDisclosureFixedSlugs = map[ComputeDisclosureFamily][]string{
+	ComputeDisclosureFamilyImport:    {"enclave"},
 	ComputeDisclosureFamilyListeners: {"publish"},
 	ComputeDisclosureFamilyApprovals: {"auto"},
 	ComputeDisclosureFamilySupport:   {"urnetwork"},
 	ComputeDisclosureFamilyHarness:   {"claude", "codex", "grok", "agy", "gemini", "copilot"},
-	ComputeDisclosureFamilyPlan:      {PlanIdChatGpt, PlanIdGrok},
+	ComputeDisclosureFamilyPlan:      {PlanIdChatGpt, PlanIdGrok, PlanIdGoogle},
 }
 
 // The families that take any slug.
@@ -94,7 +97,7 @@ const ComputeDisclosureIdLocal = "inference:local"
 // still holding one is an unfilled form, which no surface shows.
 var computeDisclosureFormPlaceholders = []string{
 	"<provider>", "<inside>", "<cloud>", "<account>", "<label>", "<service>", "<revocation>", "<retention>",
-	"<binary>", "<harness>", "<vendor>", "<readers>",
+	"<binary>", "<harness>", "<vendor>", "<readers>", "<training>",
 }
 
 // The refusals' codes, as surfaces and the sdk name them.

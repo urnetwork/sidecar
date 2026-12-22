@@ -23,9 +23,12 @@
 //	            room taking B from the broker's answer to its first post (QD-1703), so B's network and device ids never
 //	            cross Cathedral's API, which reads env values in plaintext. Nothing else rides: no label, name or
 //	            network id
-//	shapes      cpu-2 on sealed-4x8 and cpu-4 on sealed-8x16, no cpu-8 (Q-CATH-7), at the guide's per-hour prices in
-//	            dollars, Cathedral's "gamma" its dollar, the catalog adding the 1.20 markup; their disk is Cathedral's
-//	            budget, 10 GiB on the dedicated host today, 64 GiB asked
+//	shapes      cpu-2 on sealed-4x8 and cpu-4 on sealed-8x16, no cpu-8 (Q-CATH-7), and entry 23's smallest, cpu-1 on
+//	            sealed-1x2 and cpu-2s on sealed-2x4 (DESIGN-SECOND-PASS.md §48.14, D-TIER-16, Q-TIER-8, Q-TIER-9), at
+//	            the guide's per-hour prices in dollars, Cathedral's "gamma" its dollar, the catalog adding the 1.20
+//	            markup; their disk is Cathedral's budget, 10 GiB on the dedicated host today, 64 GiB asked. cpu-1 is the
+//	            network's indexer enclave's default and the shape a compute tier's grant is priced on; it sells at
+//	            sealed-1x2's price only once Cathedral passes G-PROV-cathedral (§48.14, the handoff's "What waits")
 //	status      GET /v1/sandboxes/{id}, its state word mapped by the settings' table; a room the host's restart ended
 //	            is lost (§11.11). A word the table does not hold is an error, never a state guessed
 //	delete      DELETE /v1/sandboxes/{id} under an idempotency key of its own; a room already gone (404) is deleted
@@ -142,7 +145,8 @@ type CathedralEnclaveProviderSettings struct {
 	Formats *sidecar.EnclaveFormatSettings
 }
 
-// The guide's values: cpu-2 and cpu-4 on sealed-4x8 and sealed-8x16 at $0.02 and $0.04 an hour, 10 GiB of disk.
+// The guide's values: cpu-2 and cpu-4 on sealed-4x8 and sealed-8x16 at $0.02 and $0.04 an hour, and cpu-1 and cpu-2s
+// on the smallest rooms, sealed-1x2 at $0.005 and sealed-2x4 at $0.01 an hour (§48.14), each with 10 GiB of disk.
 func DefaultCathedralEnclaveProviderSettings() *CathedralEnclaveProviderSettings {
 	gib := int64(1024 * 1024 * 1024)
 	return &CathedralEnclaveProviderSettings{
@@ -154,6 +158,8 @@ func DefaultCathedralEnclaveProviderSettings() *CathedralEnclaveProviderSettings
 		Templates: []*ComputeCathedralTemplate{
 			{ShapeId: "cpu-2", Template: "sealed-4x8", VcpuCount: 4, MemoryByteCount: 8 * gib, DiskGib: 10, HourNanoUsd: 20_000_000},
 			{ShapeId: "cpu-4", Template: "sealed-8x16", VcpuCount: 8, MemoryByteCount: 16 * gib, DiskGib: 10, HourNanoUsd: 40_000_000},
+			{ShapeId: "cpu-1", Template: "sealed-1x2", VcpuCount: 1, MemoryByteCount: 2 * gib, DiskGib: 10, HourNanoUsd: 5_000_000},
+			{ShapeId: "cpu-2s", Template: "sealed-2x4", VcpuCount: 2, MemoryByteCount: 4 * gib, DiskGib: 10, HourNanoUsd: 10_000_000},
 		},
 		MaxSpendDays: 30,
 		StateWords: map[string]ComputeVmState{
@@ -195,7 +201,11 @@ func (self *CathedralEnclaveProviderSettings) check() error {
 // Registers Cathedral's adapter.
 func init() {
 	registerComputeProvider(ComputeProviderIdCathedral, func(args *ComputeProviderArgs) (ComputeProvider, error) {
-		return newCathedralEnclaveProvider(args, DefaultCathedralEnclaveProviderSettings())
+		settings := args.cathedral
+		if settings == nil {
+			settings = DefaultCathedralEnclaveProviderSettings()
+		}
+		return newCathedralEnclaveProvider(args, settings)
 	})
 }
 

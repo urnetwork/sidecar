@@ -33,7 +33,7 @@ func (self testCloudEgressCollateral) cloudEgressOnly() bool {
 // The SEV-SNP world as an AWS m6a.large VM: its report signed by AWS's VLEK, the policy's aws line labeled AP.
 func newTestCloudAwsWorld(t *testing.T) *testSnpWorld {
 	t.Helper()
-	world := newTestSnpWorld(t)
+	world := newTestSnpKeyHoldingWorld(t)
 	world.signWithVlek()
 	world.provider.Id = CloudReleaseCloudAws
 	world.provider.Label = ComputeLabelAp
@@ -129,7 +129,7 @@ func TestCloudReleaseMeasurementInBoth(t *testing.T) {
 	world.profile.Measurement = measurement
 
 	// AWS's shared tenancy signs with its VLEK alone
-	vcek := newTestSnpWorld(t)
+	vcek := newTestSnpKeyHoldingWorld(t)
 	vcek.provider.Id = CloudReleaseCloudAws
 	vcek.serve()
 	vcekArgs := testCloudAwsArgs(vcek, release)

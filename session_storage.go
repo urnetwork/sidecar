@@ -58,10 +58,13 @@ var (
 
 // One run's history in the vault.
 type SessionRunSize struct {
-	RunId      Id     `json:"run"`
-	AgentId    *Id    `json:"agent,omitempty"`
-	AgentLabel string `json:"agent_label,omitempty"`
-	Model      string `json:"model,omitempty"`
+	// Only a member-bound app search includes file paths. These describe
+	// historical mentions. Opening one requires current read authority.
+	FilePaths  []string `json:"file_paths,omitempty"`
+	RunId      Id       `json:"run"`
+	AgentId    *Id      `json:"agent,omitempty"`
+	AgentLabel string   `json:"agent_label,omitempty"`
+	Model      string   `json:"model,omitempty"`
 	// The device that wrote it: an agents' enclave is one of the member's devices.
 	WriterSidecarId Id `json:"device"`
 	// The run it continues, from its stage-2 context entry: a run and its continuations are one conversation.
@@ -79,6 +82,10 @@ type SessionRunSize struct {
 	ErasedCount   int `json:"erased_count,omitempty"`
 	// Open in this device's Harness now.
 	Open bool `json:"open,omitempty"`
+	// The current verified claim, independent of Open and WriterSidecarId.
+	// Without ClaimKnown neither a missing list nor an old peer means free.
+	ClaimKnown bool     `json:"claim_known,omitempty"`
+	ClaimedBy  []string `json:"claimed_by,omitempty"`
 }
 
 // The bytes a run's history holds in all.
@@ -252,6 +259,11 @@ func (self *SessionStorage) Sizes(ctx context.Context, filter *SessionSizesFilte
 	if filter.Tree && filter.RunId != nil {
 		if sizes.Tree, err = self.tree(ctx, vaultId, *filter.RunId); err != nil {
 			return nil, err
+		}
+	}
+	if self.harness != nil {
+		if harness := self.harness(); harness != nil {
+			harness.sessionClaims.project(ctx, sizes)
 		}
 	}
 	return sizes, nil

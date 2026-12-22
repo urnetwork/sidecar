@@ -38,7 +38,6 @@ package mcp
 import (
 	"fmt"
 	"path/filepath"
-	"slices"
 	"strings"
 )
 
@@ -72,6 +71,11 @@ func (self *copilotInstallAdapter) projectSettingsFiles(cwd string) []*harnessFi
 	return nil
 }
 
+// DESIGN-COMPUTE §2.8's fills for copilot, which the install's who-reads line names (§47.7, D-FL-4).
+func (self *copilotInstallAdapter) words() harnessWords {
+	return harnessWords{harness: "Copilot CLI", vendor: "GitHub", readers: "GitHub, and for another company's model, that company"}
+}
+
 // --project is refused until §16.7 names Copilot CLI's project files (QD-1594).
 func (self *copilotInstallAdapter) projectRefusal() error {
 	return fmt.Errorf("%w: Copilot CLI takes a user install only, `ur install copilot` without --project: §16.7 names no "+
@@ -92,11 +96,7 @@ type copilotMcpEntryFile struct {
 
 // The entry: ur mcp naming its harness, then its agent and instance, every tool declared.
 func (self *copilotMcpEntryFile) entry(template *harnessTemplate) copilotMcpEntry {
-	args := template.mcpArgs()
-	if len(args) < 2 || args[1] != "--harness" {
-		args = slices.Insert(args, 1, "--harness", copilotHookHarness)
-	}
-	return copilotMcpEntry{Command: template.urPath, Args: args, Tools: []string{"*"}}
+	return copilotMcpEntry{Command: template.urPath, Args: template.mcpArgs(), Tools: []string{"*"}}
 }
 
 func (self *copilotMcpEntryFile) template(template *harnessTemplate) (any, error) {

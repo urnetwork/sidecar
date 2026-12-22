@@ -10,7 +10,7 @@
 //
 // C17, a js connect build without gVisor or the IP stack, does not exist (DESIGN-DEFER's C17 is the extension's
 // streaming Worker's, Later). Its overlay keeps tun.go's settings and address pools and refuses every Tun.
-// The HTTP upgrade's type switch also drops the case for that stack's sockets. The spike checks that the
+// The HTTP upgrade omits that stack's sockets. IP transport checksums use connect's portable sum. The spike checks that the
 // resulting build's closure holds no gVisor package.
 // That shape is what the page leg would weigh without the stack its tools' egress needs (FETCH-M13-01's Tun), which is
 // why compute-plan-page-worker-leg takes the full client.
@@ -160,7 +160,7 @@ func TestPageLegSpike(t *testing.T) {
 		overlay string
 	}{
 		{name: "full", client: "the full connect client, its userspace TCP/IP stack (gVisor) among it, as the page leg links it"},
-		{name: "c17", client: "C17-shaped: connect with a stand-in that refuses every Tun and omits its socket case from HTTP upgrade backoff", overlay: c17Overlay},
+		{name: "c17", client: "C17-shaped: connect with a stand-in that refuses every Tun, omits its socket case from HTTP upgrade backoff and uses the portable IP checksum", overlay: c17Overlay},
 	} {
 		unstripped, _ := repository.buildSidecarPageMain(t, "", c.overlay)
 		stripped, strippedPath := repository.buildSidecarPageMain(t, settings.sidecarPageLinkerFlags, c.overlay)
@@ -254,7 +254,7 @@ func (self *repository) pageLegGvisorPackageCount(t testing.TB, overlay string) 
 	return count
 }
 
-// The spike alone replaces the IP stack and its one socket-specific HTTP upgrade case.
+// Only the comparison build substitutes the IP stack, its upgrade case and its packet checksum helper.
 func (self *repository) pageLegC17Overlay(t testing.TB) string {
 	t.Helper()
 	connectDirectory := self.siblingPath("connect")
@@ -282,6 +282,7 @@ func (self *repository) pageLegC17Overlay(t testing.TB) string {
 	}
 	overlay("tun.go", pageLegC17TunSource)
 	overlay("http_upgrade.go", pageLegC17UpgradeSource)
+	overlay("ip.go", pageLegC17ChecksumSource)
 	data, err := json.Marshal(map[string]map[string]string{"Replace": replace})
 	if err != nil {
 		t.Fatal(err)
@@ -403,6 +404,92 @@ func unrelated() { keepOther() }
 	} {
 		if _, err := pageLegC17UpgradeSource(changed); err == nil {
 			t.Fatal("accepted an unsupported import or Tun socket case")
+		}
+	}
+}
+
+// In the C17 comparison only, use connect's portable segment sum from before 9cd9fd81.
+// The IP pseudo-header, packet handling and all other imports stay as in the full build.
+func pageLegC17ChecksumSource(source string) (string, error) {
+	files := token.NewFileSet()
+	file, err := parser.ParseFile(files, "ip.go", source, 0)
+	if err != nil {
+		return "", err
+	}
+	const body = "^checksum.Checksum(transport, ^checksumFinish(sum))"
+	offset := func(pos token.Pos) int { return files.Position(pos).Offset }
+	var imported ast.Node
+	var checksum ast.Expr
+	for _, decl := range file.Decls {
+		switch node := decl.(type) {
+		case *ast.GenDecl:
+			for _, spec := range node.Specs {
+				imp, ok := spec.(*ast.ImportSpec)
+				if !ok || imp.Path.Value != `"gvisor.dev/gvisor/pkg/tcpip/checksum"` {
+					continue
+				}
+				if imported != nil || imp.Name != nil {
+					return "", errors.New("expected a single unaliased checksum import")
+				}
+				imported = imp
+				if len(node.Specs) == 1 {
+					imported = node
+				}
+			}
+		case *ast.FuncDecl:
+			if node.Name.Name != "transportChecksum" || node.Recv != nil || node.Body == nil || len(node.Body.List) == 0 {
+				continue
+			}
+			result, ok := node.Body.List[len(node.Body.List)-1].(*ast.ReturnStmt)
+			if !ok || len(result.Results) != 1 || checksum != nil {
+				return "", errors.New("expected one final transportChecksum result")
+			}
+			checksum = result.Results[0]
+		}
+	}
+	if imported == nil || checksum == nil || imported.End() > checksum.Pos() || strings.Count(source, "checksum.") != 1 ||
+		source[offset(checksum.Pos()):offset(checksum.End())] != body {
+		return "", errors.New("transportChecksum no longer has the expected gVisor sum")
+	}
+	const portable = "checksumFinish(checksumAdd(sum, transport))"
+	trimmed := source[:offset(imported.Pos())] + source[offset(imported.End()):offset(checksum.Pos())] +
+		portable + source[offset(checksum.End()):]
+	formatted, err := format.Source([]byte(trimmed))
+	return string(formatted), err
+}
+
+// Only the imported segment sum changes. A moved or altered call needs a new reading.
+func TestPageLegC17ChecksumSource(t *testing.T) {
+	const fixture = `package connect
+import (
+	_ "fixture/init"
+	"gvisor.dev/gvisor/pkg/tcpip/checksum"
+	alias "fixture/keep"
+)
+func transportChecksum(transport []byte) uint16 {
+	sum := pseudoHeader(transport)
+	return ^checksum.Checksum(transport, ^checksumFinish(sum))
+}
+func unrelated() { alias.Keep() }
+`
+	got, err := pageLegC17ChecksumSource(fixture)
+	if err != nil || strings.Contains(got, "gvisor.dev/") || !strings.Contains(got, `_ "fixture/init"`) ||
+		!strings.Contains(got, `alias "fixture/keep"`) || !strings.Contains(got, "alias.Keep()") ||
+		!strings.Contains(got, "sum := pseudoHeader(transport)") || !strings.Contains(got, "return checksumFinish(checksumAdd(sum, transport))") {
+		t.Fatalf("unexpected checksum comparison source: %v\n%s", err, got)
+	}
+	const path = `"gvisor.dev/gvisor/pkg/tcpip/checksum"`
+	for _, changed := range []string{
+		strings.Replace(fixture, path, "", 1),
+		strings.Replace(fixture, path, "other "+path, 1),
+		strings.Replace(fixture, path, path+"\n"+path, 1),
+		strings.Replace(fixture, "transportChecksum", "other", 1),
+		strings.Replace(fixture, "alias.Keep()", "checksum.Keep()", 1),
+		strings.Replace(fixture, "checksumFinish(sum)", "checksumFinish(sum+1)", 1),
+		strings.Replace(fixture, "return ^checksum", "return checksum", 1),
+	} {
+		if _, err := pageLegC17ChecksumSource(changed); err == nil {
+			t.Fatal("accepted an unsupported checksum source")
 		}
 	}
 }

@@ -18,6 +18,9 @@ import (
 // Local resource limits, which ComputeEngineSettings.TeeBroker carries. Only the provider can establish the validity
 // window of its one-use nonces.
 type ComputeTeeBrokerSettings struct {
+	// QD-1966 retention, after prepare expiry and after confirmed settlement respectively.
+	UnusedGrantRetention time.Duration
+	ReceiptRetention     time.Duration
 	// The provider's instance list as prepare takes it: its instances, their ids, keys and nonces, and their bytes.
 	Instances computePrepareInstanceLimits
 	// The longest contract id, billing scope, recovery lookup id or provider request id the broker takes.
@@ -38,6 +41,8 @@ type ComputeTeeBrokerSettings struct {
 // Conservative ceilings for an inert broker. None supplies a missing provider deadline or authority.
 func DefaultComputeTeeBrokerSettings() *ComputeTeeBrokerSettings {
 	return &ComputeTeeBrokerSettings{
+		UnusedGrantRetention: 24 * time.Hour,
+		ReceiptRetention:     model.DefaultComputeLedgerSettings().ChargeRetention,
 		Instances: computePrepareInstanceLimits{
 			InstanceMaxCount:         256,
 			InstanceIdMaxByteCount:   256,
@@ -67,7 +72,7 @@ func (self *ComputeTeeBrokerSettings) Validate() error {
 	case self.IdMaxByteCount <= 0 || self.HeaderMaxByteCount <= 0 || self.EnvelopeMaxByteCount <= 0 ||
 		self.FrameMaxByteCount <= 0 || self.AnswerMaxByteCount <= 0:
 		return fmt.Errorf("compute TEE broker: a byte bound is not positive")
-	case self.PrepareTimeout <= 0 || self.InvokeTimeout <= 0 || self.SettleTimeout <= 0:
+	case self.UnusedGrantRetention <= 0 || self.ReceiptRetention <= 0 || self.PrepareTimeout <= 0 || self.InvokeTimeout <= 0 || self.SettleTimeout <= 0:
 		return fmt.Errorf("compute TEE broker: a timeout is not positive")
 	}
 	return nil
@@ -107,6 +112,9 @@ type computeTeeRoute struct {
 // Immutable admission values. Each price is nano-USD per million tokens. Provider account units
 // are separately quoted under the identified contract and billing scope.
 type computeTeeTerms struct {
+	memberId                             sidecar.Id
+	tagged, policyNamesBudgets           bool
+	nanoUsdPerUnit, priceRead            int64
 	request                              computeTeeRequest
 	policyVersion                        uint64
 	route                                computeTeeRoute
@@ -207,8 +215,8 @@ type computeTeeOperations interface {
 	finish(context.Context, computeTeeOperation, computeTeeOutcome) error
 }
 
-// The engine's account is the only default. No installed engine currently supplies the other
-// dependencies needed for dispatch. Tests inject approved synthetic account and billing authorities.
+// The route assembles a broker from verified authorities for a single caller and signed model.
+// The default installation is empty while K-112 remains open.
 type computeTeeBroker struct {
 	settings   ComputeTeeBrokerSettings
 	now        func() time.Time
@@ -238,9 +246,14 @@ func (self *ComputeEngine) teeBroker(authority computeTeeAuthority, adapter comp
 
 // Keep private assembly fail closed even for a caller that bypasses the engine's constructor.
 func (self *computeTeeBroker) ready() bool {
-	if self == nil || self.now == nil || self.account == nil || self.account.policy == nil ||
+	return self != nil && self.adapter != nil && self.account != nil && self.account.policy != nil && self.canSettle()
+}
+
+// Recovery needs account history and a billing authority, never an adapter that can submit a call.
+func (self *computeTeeBroker) canSettle() bool {
+	if self == nil || self.now == nil || self.account == nil ||
 		self.account.store == nil || self.account.settings == nil || self.authority == nil ||
-		self.adapter == nil || self.operations == nil {
+		self.operations == nil {
 		return false
 	}
 	if _, ok := self.account.store.(computeTeeAccountHistory); !ok {
@@ -275,32 +288,47 @@ func (self *computeTeeBroker) authorized(ctx context.Context, request computeTee
 		return empty, false
 	}
 	provider := policy.Provider(name.Provider)
-	if provider == nil || provider.Transport == nil {
+	if provider == nil {
 		return empty, false
 	}
-	transport := provider.Transport
-	modelId := provider.ProviderModelId(name.Model)
-	list := transport.InstanceList
-	list.Path = strings.Replace(list.Path, "{model}", modelId, 1)
-	if modelId == "" || modelId != terms.route.modelId || transport.BindingScheme != sidecar.ComputePolicySchemeChutesE2e ||
-		transport.Envelope == "" || transport.Envelope != terms.route.envelope || list != terms.route.instances ||
-		transport.Invoke != terms.route.invoke || list.Host == "" || list.Path == "" ||
-		transport.Invoke.Host == "" || transport.Invoke.Path == "" {
+	if route, ok := computeTeeRouteOf(provider, provider.ProviderModelId(name.Model)); !ok || route != terms.route {
 		return empty, false
-	}
-	required := []string{"x-chute-id", "x-instance-id", "x-e2e-nonce", "x-e2e-stream"}
-	if len(transport.InvokeHeaders) != len(required) {
-		return empty, false
-	}
-	for _, header := range required {
-		if !slices.Contains(transport.InvokeHeaders, header) {
-			return empty, false
-		}
 	}
 	// Strip process-local monotonic readings from values compared after a durable round trip.
 	terms.until = terms.until.UTC()
 	now := self.now()
 	return terms, ctx.Err() == nil && !now.IsZero() && now.Before(terms.until)
+}
+
+// The route provider's signed line pins for the model whose provider model id is modelId (Chutes: its chute_id): its
+// instance list, its {model} segment that id, its invoke route and its envelope. False where the line has no transport,
+// names another binding scheme or no envelope, lacks an endpoint or one of the streaming form's four invoke headers, or
+// pins no model under modelId.
+func computeTeeRouteOf(provider *sidecar.ComputePolicyProvider, modelId string) (computeTeeRoute, bool) {
+	var none computeTeeRoute
+	if provider == nil || provider.Transport == nil || modelId == "" ||
+		!slices.ContainsFunc(provider.Models, func(model *sidecar.ComputePolicyModel) bool {
+			return model != nil && model.ProviderModelId == modelId
+		}) {
+		return none, false
+	}
+	transport := provider.Transport
+	list := transport.InstanceList
+	list.Path = strings.Replace(list.Path, "{model}", modelId, 1)
+	if transport.BindingScheme != sidecar.ComputePolicySchemeChutesE2e || transport.Envelope == "" || list.Host == "" ||
+		list.Path == "" || transport.Invoke.Host == "" || transport.Invoke.Path == "" {
+		return none, false
+	}
+	required := []string{"x-chute-id", "x-instance-id", "x-e2e-nonce", "x-e2e-stream"}
+	if len(transport.InvokeHeaders) != len(required) {
+		return none, false
+	}
+	for _, header := range required {
+		if !slices.Contains(transport.InvokeHeaders, header) {
+			return none, false
+		}
+	}
+	return computeTeeRoute{modelId: modelId, instances: list, invoke: transport.Invoke, envelope: transport.Envelope}, true
 }
 
 // What one prepare committed: the copied instances, the grants' common expiry on the broker's clock, and the signed

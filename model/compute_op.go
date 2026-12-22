@@ -43,7 +43,7 @@ var (
 // compute_op's columns, in the order computeOpScan reads them.
 const computeOpColumns = `op_key, network_id, shard, state, kind, subject_ref, attempt, sidecar_id, agent_id, member_id,
 	enclave_id, catalog_id, catalog_version, provider, price_read, provider_ref, hold_nano_usd, reserve_nano_usd,
-	costliest_nano_usd, start_time, outcome::text, projection_dropped IS TRUE`
+	costliest_nano_usd, start_time, outcome::text, projection_dropped IS TRUE, binding_budget`
 
 // One compute_op row from rows, in computeOpColumns' order.
 func computeOpScan(rows operator.DbRows) (*ComputeOp, error) {
@@ -53,7 +53,7 @@ func computeOpScan(rows operator.DbRows) (*ComputeOp, error) {
 	err := rows.Scan(
 		&op.OpKey, &op.NetworkId, &shard, &state, &kind, &op.SubjectRef, &op.Attempt, &op.SidecarId, &op.AgentId,
 		&op.MemberId, &op.EnclaveId, &op.CatalogId, &op.CatalogVersion, &provider, &op.PriceRead, &op.ProviderRef,
-		&op.HoldNanoUsd, &op.ReserveNanoUsd, &op.CostliestNanoUsd, &op.StartTime, &outcome, &op.ProjectionDropped,
+		&op.HoldNanoUsd, &op.ReserveNanoUsd, &op.CostliestNanoUsd, &op.StartTime, &outcome, &op.ProjectionDropped, &op.BindingBudget,
 	)
 	if err != nil {
 		return nil, err
@@ -155,8 +155,8 @@ func ComputeOpCheck(settings *ComputeLedgerSettings, op *ComputeOp) error {
 const computeOpInsertSql = `
 	INSERT INTO compute_op (op_key, network_id, shard, state, kind, subject_ref, attempt, sidecar_id, agent_id, member_id,
 		enclave_id, catalog_id, catalog_version, provider, price_read, provider_ref, hold_nano_usd, reserve_nano_usd,
-		costliest_nano_usd, start_time, outcome)
-	VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21::jsonb)
+		costliest_nano_usd, start_time, outcome, binding_budget)
+	VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21::jsonb, $22)
 	ON CONFLICT (op_key) DO NOTHING
 `
 
@@ -174,7 +174,7 @@ func computeOpInsertArgs(settings *ComputeLedgerSettings, op *ComputeOp) ([]any,
 	return []any{
 		op.OpKey, op.NetworkId, ComputeOpShard(settings, op.NetworkId), int16(op.State), int16(op.Kind), op.SubjectRef,
 		op.Attempt, op.SidecarId, op.AgentId, op.MemberId, op.EnclaveId, op.CatalogId, op.CatalogVersion, op.Provider,
-		op.PriceRead, op.ProviderRef, op.HoldNanoUsd, op.ReserveNanoUsd, op.CostliestNanoUsd, op.StartTime.UTC(), outcome,
+		op.PriceRead, op.ProviderRef, op.HoldNanoUsd, op.ReserveNanoUsd, op.CostliestNanoUsd, op.StartTime.UTC(), outcome, op.BindingBudget,
 	}, nil
 }
 
@@ -404,6 +404,7 @@ func ComputeOpHeldAtWorstCase(kind ComputeChargeKind, direct bool) bool {
 
 // What a settlement's move did.
 type ComputeOpSettleResult struct {
+	Overrun ComputeOverrunChange
 	// The row moved from open to settled now.
 	Moved bool
 	// The row as it stands after the call: settled with the outcome committed now, or as it stood (settled, applied
@@ -421,7 +422,10 @@ type ComputeOpSettleResult struct {
 // carries its costliest worst case): a settlement that names another path changes nothing and is refused, so no direct
 // call is cut at its hold. A row not open is left as it is and answered; no row answers ErrComputeOpNotFound, and
 // nothing is booked for it.
-func ComputeOpSettle(env operator.Env, ctx context.Context, networkId operator.Id, opKey operator.Id, direct bool, outcome *ComputeOpOutcome) (*ComputeOpSettleResult, error) {
+func ComputeOpSettle(env operator.Env, ctx context.Context, settings *ComputeLedgerSettings, networkId operator.Id, opKey operator.Id, direct bool, outcome *ComputeOpOutcome) (*ComputeOpSettleResult, error) {
+	if outcome.ServedId != "" && (!direct || !computeOpTokenValid(outcome.ServedId, settings.CatalogIdMaxByteCount)) {
+		return nil, ErrComputeOpArgs
+	}
 	if !outcome.Units.Valid() || outcome.AmountNanoUsd < 0 || outcome.CostNanoUsd < 0 {
 		return nil, fmt.Errorf("%w: a settlement's outcome is a charge, never a negative amount", ErrComputeOpArgs)
 	}
@@ -480,6 +484,18 @@ func ComputeOpSettle(env operator.Env, ctx context.Context, networkId operator.I
 		settled.Outcome = &committed
 		result.Moved = true
 		result.Op = &settled
+		if overrun := ComputeOpOverrunNanoUsd(&settled); overrun > 0 {
+			closed, err := computeOverrunClosed(ctx, tx, networkId)
+			if err != nil || closed {
+				return err
+			}
+			q, err := computeOverrunLock(ctx, tx, networkId, op.Provider)
+			if err != nil {
+				return err
+			}
+			result.Overrun = q.add(committed.SettleTime, overrun, settings.DirectMismatchWindow)
+			return q.save(ctx, tx, networkId)
+		}
 		return nil
 	}, operator.DbIsolationReadCommitted)
 	if err != nil {

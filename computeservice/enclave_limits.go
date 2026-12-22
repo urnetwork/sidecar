@@ -11,10 +11,12 @@ import (
 	"github.com/urnetwork/sidecar/model"
 )
 
+// Carry the admission limits and restart policy into the launch transaction.
 type enclaveLaunchLimits struct {
-	tier        *sidecar.EnclaveTierLimit
-	accountMax  int
-	tryMaxCount int
+	keeperRestart bool
+	tier          *sidecar.EnclaveTierLimit
+	accountMax    int
+	tryMaxCount   int
 }
 
 // A start is an explicit request for the next incarnation of a stopped or failed enclave.

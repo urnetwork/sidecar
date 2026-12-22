@@ -33,9 +33,10 @@ type urNetworkSettings struct {
 	// Its config names a team record or a directory.
 	Team bool `json:"team,omitempty"`
 	// No verified state yet, or a head this device cannot open: the fields below are not known.
-	Unknown        bool `json:"unknown,omitempty"`
-	RecordCost     bool `json:"record_cost,omitempty"`
-	RecordRequired bool `json:"record_required,omitempty"`
+	Unknown        bool                     `json:"unknown,omitempty"`
+	RecordCost     bool                     `json:"record_cost,omitempty"`
+	RecordRequired bool                     `json:"record_required,omitempty"`
+	McpReadRule    sidecar.ComputeModelRule `json:"mcp_read_rule,omitempty"`
 }
 
 // status.settings' reply: each hosted network.
@@ -96,7 +97,14 @@ func urStatusSettingsMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	return []*sidecar.DaemonMethod{{
 		Name: urMethodStatusSettings,
 		Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-			return urStatusSettingsOf(hosting.hosted(), urSidecarTeamSettings), nil
+			hosted := hosting.hosted()
+			reply := urStatusSettingsOf(hosted, urSidecarTeamSettings)
+			for index, network := range hosted {
+				if network.Sidecar != nil {
+					reply.Networks[index].McpReadRule, _ = network.Sidecar.McpModelFloor(ctx, network.NetworkId)
+				}
+			}
+			return reply, nil
 		},
 	}}
 }
@@ -164,6 +172,7 @@ func printUrRequiredHarnesses(cli *urCli, reply *urStatusSettingsReply) {
 		if _, known := mcp.HookAdapterFor(seal.Harness); !known || seal.RecordRequired {
 			continue
 		}
+		cli.statusNeedsDoctor = true
 		where := "your own files"
 		if seal.ProjectDirectory != "" {
 			where = seal.ProjectDirectory

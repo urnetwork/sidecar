@@ -1,7 +1,7 @@
 // FI-22, determinism (§22.8; §11.14's codes and determinism rows; D-TEST-15; TEST-M10-02), and the oracle's own reading
 // of index format 1, which FI-18's, FI-19's and FI-20's checks read the index through.
 //
-// The codec here is written from protocol/INDEX-FORMAT.md alone and shares no index code (D-TEST-14): the oracle reads
+// The codec follows protocol/INDEX-FORMAT.md and QD-1943, sharing no index code (D-TEST-14): the oracle reads
 // every index file version a source holds with it, encodes again what it read, and holds the two equal. A writer whose
 // bytes are not the canonical encoding of what they hold fails here whatever the writer's own decoder makes of them, and
 // what the other checks read is what the bytes say, not what the index's code says. Its output is compared, never
@@ -31,6 +31,7 @@ package fault
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -38,6 +39,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"math/bits"
 	"slices"
 	"strconv"
@@ -63,6 +65,10 @@ const (
 	oracleIndexNormalizer    = 1
 	oracleIndexExtractor     = 1
 
+	// QD-2016 changes only the extractor for the separate mail root.
+	oracleIndexMailRoot      = 2
+	oracleIndexMailExtractor = 2
+
 	oracleIndexTypeSlot        = 1
 	oracleIndexTypeLargeEntry  = 2
 	oracleIndexTypeBucketShard = 3
@@ -76,6 +82,7 @@ const (
 	oracleIndexDocMail    = 2
 	oracleIndexDocRecord  = 3
 	oracleIndexDocDerived = 4
+	oracleIndexDocName    = 5
 
 	oracleIndexPrefixMask = 0x03
 	oracleIndexBitsetFlag = 0x04
@@ -142,6 +149,8 @@ const (
 	oracleIndexPathSlot
 	oracleIndexPathLargeEntry
 	oracleIndexPathErasureSet
+	oracleIndexPathNamesManifest
+	oracleIndexPathNamesShard
 )
 
 func (self oracleIndexPathKind) String() string {
@@ -154,6 +163,10 @@ func (self oracleIndexPathKind) String() string {
 		return "all manifest"
 	case oracleIndexPathAllShard:
 		return "all shard"
+	case oracleIndexPathNamesManifest:
+		return "names manifest"
+	case oracleIndexPathNamesShard:
+		return "names shard"
 	case oracleIndexPathBucketManifest:
 		return "bucket manifest"
 	case oracleIndexPathBucketShard:
@@ -222,6 +235,15 @@ func oracleIndexParsePath(path string, settings *OracleIndexFormatSettings) (ora
 		parsed.kind = oracleIndexPathSettings
 	case len(parts) == 2 && parts[1] == "lock":
 		parsed.kind = oracleIndexPathLock
+	case len(parts) == 3 && parts[1] == "n" && parts[2] == "m":
+		parsed.kind = oracleIndexPathNamesManifest
+	case len(parts) == 3 && parts[1] == "n":
+		n, ok := oracleIndexDecimal(parts[2])
+		if !ok {
+			return parsed, false
+		}
+		parsed.kind = oracleIndexPathNamesShard
+		parsed.shard = n
 	case len(parts) == 3 && parts[1] == "a" && parts[2] == "m":
 		parsed.kind = oracleIndexPathAllManifest
 	case len(parts) == 3 && parts[1] == "a":
@@ -303,13 +325,13 @@ type oracleIndexRow struct {
 	// In ur/index only.
 	refId   []byte
 	locator string
-	// By field number; 0 and 5 stay empty, and 6-15 hold something only on record and derived rows.
+	// By field number. Fields 0 and 5 stay empty. Names use fields 6 to 9.
 	fields [16]string
 }
 
-// A row's fields in the order they encode: 1-4, and 6-15 on record and derived rows.
+// Names use the full registered field layout even when the last six fields are empty.
 func (self *oracleIndexRow) fieldNumbers() []int {
-	if self.docKind == oracleIndexDocRecord || self.docKind == oracleIndexDocDerived {
+	if self.docKind == oracleIndexDocRecord || self.docKind == oracleIndexDocDerived || self.docKind == oracleIndexDocName {
 		return []int{1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}
 	}
 	return []int{1, 2, 3, 4}
@@ -359,7 +381,7 @@ func (self *oracleIndexFile) keyedEntries() []*oracleIndexEntry {
 	switch self.path.kind {
 	case oracleIndexPathSlot, oracleIndexPathLargeEntry:
 		return self.entries
-	case oracleIndexPathBucketShard, oracleIndexPathAllShard:
+	case oracleIndexPathBucketShard, oracleIndexPathAllShard, oracleIndexPathNamesShard:
 		return append(slices.Clone(self.documents), self.tombstones...)
 	}
 	return nil
@@ -455,10 +477,56 @@ func oracleIndexVByteLength(value uint64) int {
 	return len(binary.AppendUvarint(nil, value))
 }
 
+// A names row represents one complete path. Only tainted and outside apply
+// to the row itself. Field 8 has its own ordered set of display flags.
+func oracleIndexCheckName(row *oracleIndexRow) error {
+	if row.chunk != 0 || row.flags & ^uint64(3) != 0 || !fs.ValidPath(row.locator) || row.locator == "." ||
+		strings.ContainsAny(row.locator, "\x00\r\n") {
+		return errors.New("invalid name locator, chunk or flags")
+	}
+	for component := range strings.SplitSeq(row.locator, "/") {
+		if strings.EqualFold(component, ".git") || strings.EqualFold(component, ".ur-index") {
+			return errors.New("reserved name locator")
+		}
+	}
+	for field, value := range row.fields {
+		switch field {
+		case 6, 9:
+			id, err := hex.DecodeString(value)
+			if err != nil || len(id) != 16 || [16]byte(id) == [16]byte{} || strings.ToLower(value) != value {
+				return fmt.Errorf("invalid name identity in field %d", field)
+			}
+		case 7:
+			if value != "file" && value != "folder" && value != "link" {
+				return errors.New("invalid name kind")
+			}
+		case 8:
+			switch value {
+			case "", "hidden", "ignored", "binary", "hidden ignored", "hidden binary", "ignored binary", "hidden ignored binary":
+			default:
+				return errors.New("invalid name display flags")
+			}
+		default:
+			if value != "" {
+				return fmt.Errorf("unexpected field %d in a name", field)
+			}
+		}
+	}
+	return nil
+}
+
 // The row a doc kind may hold, as the format refuses it.
-func oracleIndexCheckRow(row *oracleIndexRow, companion bool) error {
-	if row.docKind < oracleIndexDocFile || oracleIndexDocDerived < row.docKind {
+func oracleIndexCheckRow(row *oracleIndexRow, companion bool, names bool) error {
+	if row.docKind < oracleIndexDocFile || oracleIndexDocName < row.docKind {
 		return fmt.Errorf("a row of doc kind %d", row.docKind)
+	}
+	if names != (row.docKind == oracleIndexDocName) {
+		return errors.New("a row in the wrong names or content partition")
+	}
+	if names {
+		if err := oracleIndexCheckName(row); err != nil {
+			return err
+		}
 	}
 	registered := row.docKind == oracleIndexDocRecord || row.docKind == oracleIndexDocDerived
 	// bits 0-2 and the cut bits of fields 1-4 (3-6) and the inexact locator (18); bits 8-17 on registered rows; never
@@ -479,7 +547,7 @@ func oracleIndexCheckRow(row *oracleIndexRow, companion bool) error {
 	return nil
 }
 
-func (self *oracleIndexReader) row(companion bool, settings *OracleIndexFormatSettings) *oracleIndexRow {
+func (self *oracleIndexReader) row(companion bool, names bool, settings *OracleIndexFormatSettings) *oracleIndexRow {
 	start := self.at
 	row := &oracleIndexRow{docKind: self.oneByte()}
 	row.flags = self.vbyte()
@@ -506,7 +574,7 @@ func (self *oracleIndexReader) row(companion bool, settings *OracleIndexFormatSe
 		self.refuse("has a row past %d B", settings.RowMaxByteCount)
 		return nil
 	}
-	if err := oracleIndexCheckRow(row, companion); err != nil {
+	if err := oracleIndexCheckRow(row, companion, names); err != nil {
 		self.refuse("has %v", err)
 		return nil
 	}
@@ -551,7 +619,7 @@ func (self *oracleIndexReader) entry(companion bool, settings *OracleIndexFormat
 	entry.timeSeconds = self.vbyte()
 	switch entry.kind {
 	case oracleIndexEntryFull:
-		entry.row = self.row(companion, settings)
+		entry.row = self.row(companion, false, settings)
 		entry.keys = self.keySet(settings)
 		if self.err == nil && entry.row.trigrams != uint64(len(entry.keys)) {
 			self.refuse("has a full entry whose trigram count is not its key set's")
@@ -641,7 +709,7 @@ func oracleIndexDecode(path string, plaintext []byte, settings *OracleIndexForma
 	case oracleIndexPathLock:
 		file.lock = &protocol.IndexLock{}
 		err = oracleIndexSmall(plaintext, file.lock)
-	case oracleIndexPathAllManifest, oracleIndexPathBucketManifest:
+	case oracleIndexPathAllManifest, oracleIndexPathBucketManifest, oracleIndexPathNamesManifest:
 		file.manifest = &protocol.IndexManifest{}
 		err = oracleIndexSmall(plaintext, file.manifest)
 		if err == nil {
@@ -666,13 +734,18 @@ func oracleIndexCheckManifest(path oracleIndexPath, manifest *protocol.IndexMani
 	if path.kind == oracleIndexPathBucketManifest && (manifest.StartDay != path.bucket || manifest.Days == 0 || manifest.RolledThroughDay != 0) {
 		return errors.New("is not its path's bucket's manifest")
 	}
-	if path.kind == oracleIndexPathAllManifest && (manifest.StartDay != 0 || manifest.Days != 0 || 0 < len(manifest.Absorbed)) {
+	if (path.kind == oracleIndexPathAllManifest || path.kind == oracleIndexPathNamesManifest) && (manifest.StartDay != 0 || manifest.Days != 0 || 0 < len(manifest.Absorbed)) {
 		return errors.New("is all's manifest with a bucket's fields")
 	}
 	if !oracleIndexStrictlySorted(manifest.Shards, func(a *protocol.IndexShard, b *protocol.IndexShard) int {
-		return int(a.N) - int(b.N)
+		return cmp.Compare(a.N, b.N)
 	}) {
 		return errors.New("lists shards out of order or twice")
+	}
+	for _, shard := range manifest.Shards {
+		if shard.LastDay < shard.FirstDay {
+			return errors.New("lists a shard with reversed day bounds")
+		}
 	}
 	if !oracleIndexStrictlySorted(manifest.Absorbed, func(a *protocol.IndexWatermark, b *protocol.IndexWatermark) int {
 		return bytes.Compare(a.WriterSidecarId, b.WriterSidecarId)
@@ -733,7 +806,11 @@ func oracleIndexDecodeFramed(file *oracleIndexFile, plaintext []byte, settings *
 		return fmt.Errorf("has a header that %w", err)
 	}
 	file.header = header
-	if header.Format != oracleIndexFormatVersion || header.Normalizer != oracleIndexNormalizer || header.Extractor != oracleIndexExtractor ||
+	extractor := uint32(oracleIndexExtractor)
+	if file.path.root == oracleIndexMailRoot {
+		extractor = oracleIndexMailExtractor
+	}
+	if header.Format != oracleIndexFormatVersion || header.Normalizer != oracleIndexNormalizer || header.Extractor != extractor ||
 		header.UnicodeVersion == "" || header.TextModuleVersion == "" {
 		return errors.New("has a header naming no format, normalizer, extractor or tables")
 	}
@@ -824,7 +901,7 @@ func oracleIndexDecodeShard(file *oracleIndexFile, body *oracleIndexReader, sett
 		if header.Type != oracleIndexTypeBucketShard || header.BucketStartDay != file.path.bucket || header.BucketDays == 0 {
 			return errors.New("has a header that is not its bucket's shard's")
 		}
-	case oracleIndexPathAllShard:
+	case oracleIndexPathAllShard, oracleIndexPathNamesShard:
 		if header.Type != oracleIndexTypeAllShard || header.BucketStartDay != 0 || header.BucketDays != 0 || header.Tombstones != 0 {
 			return errors.New("has a header that is not an all shard's")
 		}
@@ -837,7 +914,7 @@ func oracleIndexDecodeShard(file *oracleIndexFile, body *oracleIndexReader, sett
 		copy(document.key[:], body.take(16))
 		document.version = body.vbyte()
 		document.timeSeconds = body.vbyte()
-		document.row = body.row(file.path.companion, settings)
+		document.row = body.row(file.path.companion, file.path.kind == oracleIndexPathNamesShard, settings)
 		if body.err != nil {
 			return body.err
 		}
@@ -1265,7 +1342,7 @@ func oracleIndexEncode(file *oracleIndexFile, settings *OracleIndexFormatSetting
 		return proto.MarshalOptions{Deterministic: true}.Marshal(file.settingsFile)
 	case oracleIndexPathLock:
 		return proto.MarshalOptions{Deterministic: true}.Marshal(file.lock)
-	case oracleIndexPathAllManifest, oracleIndexPathBucketManifest:
+	case oracleIndexPathAllManifest, oracleIndexPathBucketManifest, oracleIndexPathNamesManifest:
 		return proto.MarshalOptions{Deterministic: true}.Marshal(file.manifest)
 	case oracleIndexPathErasureSet:
 		return proto.MarshalOptions{Deterministic: true}.Marshal(file.erasureSet)
@@ -1279,7 +1356,7 @@ func oracleIndexEncode(file *oracleIndexFile, settings *OracleIndexFormatSetting
 		header := proto.CloneOf(file.header)
 		header.Count = uint32(len(entries))
 		return oracleIndexFrame(header, body, file.padByteCount)
-	case oracleIndexPathBucketShard, oracleIndexPathAllShard:
+	case oracleIndexPathBucketShard, oracleIndexPathAllShard, oracleIndexPathNamesShard:
 		body, err := oracleIndexShardBody(file.documents, file.tombstones, file.blockKeyCounts, settings)
 		if err != nil {
 			return nil, err
@@ -1365,7 +1442,7 @@ func fi22Judge(push *SearchIndexPush, written *SearchIndexFile, read *oracleInde
 		return append(errs, fmt.Errorf("%s does not encode again to its bytes: %d B written, %d B canonical, first difference at %d",
 			at, len(written.Plaintext), len(again), fi22FirstDifference(again, written.Plaintext)))
 	}
-	if read.path.kind != oracleIndexPathBucketShard && read.path.kind != oracleIndexPathAllShard {
+	if read.path.kind != oracleIndexPathBucketShard && read.path.kind != oracleIndexPathAllShard && read.path.kind != oracleIndexPathNamesShard {
 		return errs
 	}
 	rewrite := push.Kind == SearchIndexPushClosure || push.Kind == SearchIndexPushDrop

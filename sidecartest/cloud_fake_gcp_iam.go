@@ -460,6 +460,21 @@ func (self *FakeGcp) iamWithLock(call *fakeGcpRequest) *http.Response {
 		}
 		providers[provider] = &fakeGcpProvider{anchors: anchors}
 		return self.iamOperationWithLock(request, resource)
+	case len(parts) == 6 && parts[2] == "workloadIdentityPools" && parts[4] == "providers" && call.method == http.MethodGet:
+		resource := project + rest
+		if !self.allowedWithLock(call.principal, "iam.workloadIdentityPoolProviders.get", resource) {
+			return denied
+		}
+		provider := self.iam.pools[parts[3]][parts[5]]
+		if provider == nil {
+			return fakeGcpError(request, http.StatusNotFound, "NOT_FOUND")
+		}
+		var anchors []map[string]string
+		for _, cert := range provider.anchors {
+			encoded := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw})
+			anchors = append(anchors, map[string]string{"pemCertificate": string(encoded)})
+		}
+		return fakeGcpAnswer(request, http.StatusOK, map[string]any{"name": resource, "x509": map[string]any{"trustStore": map[string]any{"trustAnchors": anchors}}})
 	case len(parts) == 6 && parts[2] == "workloadIdentityPools" && parts[4] == "providers" && call.method == http.MethodDelete:
 		resource := project + rest
 		if !self.allowedWithLock(call.principal, "iam.workloadIdentityPoolProviders.delete", resource) {

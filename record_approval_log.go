@@ -303,9 +303,16 @@ func (self *RecordApprovals) FileAutoDecided(request *StoredApprovalRequest, ver
 		return nil, fmt.Errorf("%w: a decision whose evidence is not its verdict entry", ErrRecordDraftInvalid)
 	}
 	if !bytes.Equal(verdictBody.GetApprovalId(), request.Request.GetApprovalId()) ||
-		!bytes.Equal(verdictBody.GetActionId(), request.Request.GetActionId()) || verdictBody.GetVerdict() != approvalAutoVerdictAllow {
+		!bytes.Equal(verdictBody.GetActionId(), request.Request.GetActionId()) || verdictBody.GetVerdict() != approvalAutoVerdictAllow ||
+		len(verdictBody.GetRules()) != 0 {
 		return nil, fmt.Errorf("%w: a verdict entry that is not this request's allow", ErrRecordDraftInvalid)
 	}
+	return self.fileLocalDecision(request, storedDecision)
+}
+
+// The shared local route for a checked decision and its request. Keep
+// both under the member's ordinary recorded approval path.
+func (self *RecordApprovals) fileLocalDecision(request *StoredApprovalRequest, storedDecision []byte) (*RecordEntryRef, error) {
 	auth := self.writer.auth()
 	authorId, ok := auth.Member(self.writer.sidecarId)
 	if !ok {

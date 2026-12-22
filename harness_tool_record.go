@@ -437,8 +437,12 @@ func harnessRecordQueryCall(ctx context.Context, tool *harnessDesignTool, call *
 	}
 	result := newHarnessDesignResult(call)
 	query.Taint = func() error { return result.Untrusted(ctx) }
+	query.sessionRead = harnessPrivateSession(ctx, call)
 	page, err := record.Query(ctx, query)
 	if err != nil {
+		if errors.Is(err, ErrConnectionPrivateContainer) {
+			return nil, ErrConnectionPrivateContainer
+		}
 		return nil, harnessRecordError(err)
 	}
 	result.SetSource("record:" + page.Log.Name)
@@ -502,8 +506,7 @@ func harnessRecordAppendCall(ctx context.Context, tool *harnessDesignTool, call 
 		return nil, err
 	}
 	appendArgs := &RecordAppendArgs{Kind: kind, Targets: in.Targets, Text: in.Text}
-	runId := call.Run().Id()
-	appendArgs.RunId = &runId
+	appendArgs.RunId, _ = call.Run().commandOrigin()
 	if appendArgs.ActionId, err = harnessRecordActionId(in.ActionId); err != nil {
 		return nil, err
 	}

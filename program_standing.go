@@ -119,9 +119,15 @@ func (self *programStandingRegistryModels) StandingModel(model string) (*Program
 		return nil, err
 	}
 	id := inferDisclosurePrefix + name.Provider
+	if ProgramPlanModel(model) {
+		id = PlanDisclosureId(name.Provider)
+	}
 	disclosure, err := registry.Disclosure(id)
 	if err != nil {
 		return nil, err
+	}
+	if ProgramPlanModel(model) {
+		return &ProgramStandingModel{Label: ComputeLabelNone, DisclosureId: id, DisclosureVersion: disclosure.Version()}, nil
 	}
 	if disclosure.Label == "" {
 		return nil, fmt.Errorf("%w: the policy names no label for the model's provider", ErrProgramStandingInvalid)
@@ -156,7 +162,9 @@ func ProgramStandingCeilingsFor(budgets *BudgetSettings, agentCount int) *Progra
 
 // What the person picked on the schedule sheet (§29.10), which Review completes from the program's current version.
 type ProgramStandingRequest struct {
-	ProgramId Id
+	// Only for a personally approved, proven scheduling discount.
+	CheapestBy bool
+	ProgramId  Id
 	// The schedule the approval is for; zero for a new one.
 	ScheduleId Id
 	Trigger    string
@@ -180,8 +188,18 @@ type ProgramStandingRequest struct {
 
 // A standing approval built for the person's review, and the action File files. Never changed once built.
 type ProgramStandingReview struct {
-	Approval *ProgramStandingApproval
-	Action   *StoredCanonicalAction
+	timing programTimingProof
+	// A retry may spend only the request previously returned as pending.
+	pending Id
+	// Eligible for a confirmed narrowing against a verified active head.
+	previous *ProgramStandingApproval
+	// For a held app review, refuse a changed predecessor even at the
+	// last writer check. Unheld callers have no such precondition.
+	selection *programScheduleSelection
+	// Set only on a checked personal change for this predecessor.
+	draftChange *programTemplateDraftChange
+	Approval    *ProgramStandingApproval
+	Action      *StoredCanonicalAction
 	// The program version the approval names.
 	Version *ProgramVersion
 }
@@ -240,9 +258,16 @@ type ProgramStandingArgs struct {
 
 // The standing approvals of this device's schedules, as the file header says.
 type ProgramStanding struct {
-	record    func() (*SidecarRecord, error)
-	authorize func(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error
-	models    ProgramStandingModels
+	// Nil until compatible readers and a real seller contract exist.
+	timing           programTimingSource
+	changes          programScheduleChanges
+	notices          CallbackList[func()]
+	schedules        *ProgramSchedules
+	reviewers        programReviewers
+	record           func() (*SidecarRecord, error)
+	authorize        func(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error
+	models           ProgramStandingModels
+	templateReviewer func(context.Context, string) (*HarnessReviewerPreview, error)
 	// SupportLogOrNone's, never nil
 	supportLog SupportLogWriter
 	settings   ProgramStandingSettings
@@ -289,6 +314,9 @@ const programStandingComponentName = "program-standing"
 // Registers the component, its close removing kind 29's Lookup.
 func init() {
 	registerComputeComponent(programStandingComponentName, newSidecarProgramStanding, func(component *ProgramStanding) {
+		if component.schedules != nil {
+			component.schedules.close()
+		}
 		if component.unregister != nil {
 			component.unregister()
 		}
@@ -314,6 +342,20 @@ func newSidecarProgramStanding(sidecar *Sidecar) (*ProgramStanding, error) {
 	if err != nil {
 		return nil, err
 	}
+	standing.schedules = NewProgramSchedules(standing, sidecar.settings.ClockOrReal(), sidecar.programPageDevices, sidecar.programScheduleDecision)
+	// Imports have a different isolated guest. An ordinary installation
+	// resolves its existing provisioner lazily, including after recovery.
+	if standing.program.importWrites == nil && standing.program.TemplateHost == nil {
+		standing.program.TemplateHost = &programTemplateHost{device: sidecar, standing: standing}
+	}
+	standing.templateReviewer = sidecar.HarnessReviewerTemplatePreview
+	standing.reviewers = func(ctx context.Context, program *Program, entryId Id, store *ProgramStore) (map[string]ProgramStandingReviewer, error) {
+		if store != nil {
+			return sidecar.programReviewersAt(ctx, program, entryId, store)
+		}
+		return sidecar.ProgramReviewers(ctx, program, entryId)
+	}
+	standing.schedules.app = sidecar
 	standing.unregister = sidecar.RegisterEffectLookup(SidecarActionProgramSchedule, standing.Lookup)
 	return standing, nil
 }
@@ -454,6 +496,8 @@ func programStandingSortedSet(values []string) []string {
 // upper case. A calendar or connection named twice is refused.
 func programStandingScopeOf(scope *ProgramStandingScope, settings *ProgramActionSettings) (ProgramStandingScope, error) {
 	written := ProgramStandingScope{}
+	written.FinishThreads = slices.Clone(scope.FinishThreads)
+	slices.SortFunc(written.FinishThreads, programStandingFinishOrder)
 	for _, address := range scope.MailRecipients {
 		at := strings.LastIndexByte(address, '@')
 		if at <= 0 {
@@ -542,6 +586,9 @@ func (self *ProgramStanding) build(version *ProgramVersion, request *ProgramStan
 	if err != nil {
 		return nil, err
 	}
+	if err := checkProgramPlans(program); err != nil {
+		return nil, err
+	}
 	agents := []*ProgramStandingAgent{}
 	for _, agent := range program.Agents {
 		model, err := self.models.StandingModel(agent.Spec.Model)
@@ -575,6 +622,7 @@ func (self *ProgramStanding) build(version *ProgramVersion, request *ProgramStan
 	approval := &ProgramStandingApproval{
 		Format: programActionFormat,
 		Schedule: ProgramStandingSchedule{
+			CheapestBy:        request.CheapestBy,
 			ProgramId:         program.Id,
 			ProgramEntryId:    version.EntryId,
 			Name:              program.Name,
@@ -593,8 +641,11 @@ func (self *ProgramStanding) build(version *ProgramVersion, request *ProgramStan
 		RunBudget:   ProgramStandingBudget{Period: approvalComputeBudgetPeriodRun, Amount: run},
 		MonthBudget: ProgramStandingBudget{Period: approvalComputeBudgetPeriodMonth, Amount: month},
 	}
-	if request.Previous != nil {
-		approval.Widens = ProgramStandingWidens(request.Previous, approval)
+	if program.Template != nil {
+		approval.Template = program.templateApproval()
+		if approval.Template == nil {
+			return nil, ErrProgramStandingInvalid
+		}
 	}
 	return approval, nil
 }
@@ -632,11 +683,28 @@ func (self *ProgramStanding) Review(ctx context.Context, request *ProgramStandin
 	if err != nil {
 		return nil, err
 	}
+	if approval.Template != nil {
+		approval.Template.Drafts, err = self.currentDrafts(ctx, version.Program)
+		if err != nil {
+			return nil, err
+		}
+	}
+	approval, err = self.resolvedReviewers(ctx, version, approval, programReviewPreview, nil)
+	if err != nil {
+		return nil, err
+	}
+	if request.Previous != nil {
+		approval.Widens = ProgramStandingWidens(request.Previous, approval)
+	}
 	action, err := NewProgramScheduleAction(approval, &self.actions)
 	if err != nil {
 		return nil, err
 	}
-	return &ProgramStandingReview{Approval: approval, Action: action, Version: version}, nil
+	timing, err := self.reviewTiming(ctx, approval)
+	if err != nil {
+		return nil, err
+	}
+	return &ProgramStandingReview{Approval: approval, Action: action, Version: version, timing: timing}, nil
 }
 
 // The review of the program's current version under the schedule and scope of the approval canonical holds, as a
@@ -648,6 +716,10 @@ func (self *ProgramStanding) Rereview(ctx context.Context, canonical []byte) (*P
 		return nil, err
 	}
 	schedule := &approval.Schedule
+	if schedule.CheapestBy {
+		// A renewal must never grant or change a timing choice.
+		return nil, ErrProgramStandingNotCovered
+	}
 	catchUp := time.Duration(schedule.CatchUpMinutes) * time.Minute
 	pauseLimit := time.Duration(schedule.PauseLimitMinutes) * time.Minute
 	return self.Review(ctx, &ProgramStandingRequest{
@@ -687,13 +759,27 @@ func (self *ProgramStanding) File(ctx context.Context, review *ProgramStandingRe
 	if !bytes.Equal(checked.Bytes, review.Action.Bytes) || !proto.Equal(checked.Action, review.Action.Action) {
 		return nil, fmt.Errorf("%w: the action differs from the reviewed approval", ErrProgramStandingInvalid)
 	}
+	if review.Version == nil || review.Version.EntryId != schedule.ProgramEntryId || self.checkDrafts(ctx, review.Version.Program, review.Approval) != nil {
+		return nil, ErrProgramStandingNotCovered
+	}
+	if current, err := self.reviewTiming(ctx, review.Approval); err != nil || current != review.timing {
+		return nil, ErrProgramStandingNotCovered
+	}
+	if _, err := self.resolvedReviewers(ctx, review.Version, review.Approval, programReviewFile, nil); err != nil {
+		return nil, err
+	}
+	if template := review.Approval.Template; template != nil && template.DraftChange {
+		if review.draftChange == nil || !review.draftChange.covers(self, review) {
+			return nil, fmt.Errorf("%w: the settings change differs from the installed definition or scope", ErrProgramStandingNotCovered)
+		}
+	}
 	action, err := NewSidecarAction(checked, SidecarRiskNormal, SidecarRiskNormal, nil, nil)
 	if err != nil {
 		return nil, err
 	}
 	// the person's own act, so the request's words are the daemon's title, never an agent's
 	action.Summary = programStandingTitle(review.Approval)
-	action.Effect = &programStandingEffect{standing: self, canonical: bytes.Clone(checked.Bytes)}
+	action.Effect = &programStandingEffect{timing: review.timing, draftChange: review.draftChange, pending: review.pending, selection: review.selection, standing: self, canonical: bytes.Clone(checked.Bytes)}
 	if err := self.authorize(ctx, action, nil); err != nil {
 		if pending := (*ApprovalPendingError)(nil); errors.As(err, &pending) {
 			self.supportLog.Event(SupportLogCodeProgramsStandingPending, SupportLogFieldRequest(pending.ApprovalId.Bytes()))
@@ -716,8 +802,12 @@ func (self *ProgramStanding) File(ctx context.Context, review *ProgramStandingRe
 
 // Kind 29's effect for one approved action, as the file header's effect row says.
 type programStandingEffect struct {
-	standing  *ProgramStanding
-	canonical []byte
+	timing      programTimingProof
+	pending     Id
+	selection   *programScheduleSelection
+	standing    *ProgramStanding
+	canonical   []byte
+	draftChange *programTemplateDraftChange
 }
 
 // Writes the schedule's version under the use's spend, which must be of this action, answering its entry id.
@@ -726,12 +816,27 @@ func (self *programStandingEffect) Run(ctx context.Context, effectKey []byte) ([
 	if !ok || !bytes.Equal(spend.Action, self.canonical) {
 		return nil, fmt.Errorf("%w: the use spends another action than this schedule's approval", ErrSidecarEffectNotDone)
 	}
-	return self.standing.writeSchedule(ctx, spend.ApprovalId, spend.Action, effectKey)
+	if self.pending != (Id{}) && spend.ApprovalId != self.pending {
+		return nil, errors.Join(ErrSidecarEffectNotDone, ErrProgramVersionConflict)
+	}
+	if change := self.draftChange; change != nil {
+		request := change.request
+		request.Pending = &spend.ApprovalId
+		fresh, err := self.standing.reviewTemplateDrafts(ctx, &request)
+		if err != nil {
+			return nil, errors.Join(ErrSidecarEffectNotDone, err)
+		}
+		if !fresh.saved || fresh.selection != change.selection || !bytes.Equal(fresh.canonical, change.canonical) ||
+			fresh.preview.PreviewSha256 != change.preview.PreviewSha256 {
+			return nil, errors.Join(ErrSidecarEffectNotDone, ErrProgramVersionConflict)
+		}
+	}
+	return self.standing.writeSchedule(ctx, spend.ApprovalId, spend.Action, effectKey, self.selection, self.timing)
 }
 
 // Writes the schedule's kind-59 version for the approval approvalId names, once per effect key: the version already
 // written where its header's action_id is the use's, else, where the history still lets the approval stand, a new one.
-func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, canonical []byte, effectKey []byte) ([]byte, error) {
+func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, canonical []byte, effectKey []byte, selection *programScheduleSelection, timing programTimingProof) ([]byte, error) {
 	approval, err := ParseProgramScheduleAction(canonical, &self.actions)
 	if err != nil {
 		return nil, errors.Join(ErrSidecarEffectNotDone, err)
@@ -772,11 +877,23 @@ func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, c
 			self.supportLog.Event(SupportLogCodeProgramsStandingEffectHeld, SupportLogFieldRequest(approvalId.Bytes()))
 			return nil, fmt.Errorf("%w: %s", ErrSidecarEffectNotDone, start.Reason)
 		}
+		if _, err := self.resolvedReviewers(ctx, start.Version, approval, programReviewFile, store); err != nil {
+			return nil, errors.Join(ErrSidecarEffectNotDone, err)
+		}
 		schedule := &approval.Schedule
 		previous, err := catalog.admit(ctx, store, vaultId, schedule)
 		if err != nil {
 			self.supportLog.Event(SupportLogCodeProgramsStandingEffectHeld, SupportLogFieldRequest(approvalId.Bytes()))
 			return nil, err
+		}
+		if selection != nil {
+			selected, _, err := catalog.selectProgram(schedule.ProgramId, record.writer.sidecarId, vaultId)
+			if err != nil || selected != *selection {
+				return nil, errors.Join(ErrSidecarEffectNotDone, ErrProgramVersionConflict)
+			}
+		}
+		if current, err := self.reviewTiming(ctx, approval); err != nil || current != timing {
+			return nil, errors.Join(ErrSidecarEffectNotDone, ErrProgramStandingNotCovered)
 		}
 		// no narrowing: a new approval starts from the scope the person approved
 		body := &protocol.ProgramScheduleBody{
@@ -815,6 +932,7 @@ func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, c
 	if err != nil {
 		return nil, err
 	}
+	self.changes.changed()
 	if 0 < self.settings.LandTimeout && refs[0].Seq != 0 {
 		// written now: the version is signed in the journal whatever the wait comes to, so a failed wait answers done
 		landCtx, cancel := context.WithTimeout(ctx, self.settings.LandTimeout)
@@ -830,7 +948,13 @@ const programScheduleStateActive uint32 = 1
 // One kind-59 version in the vault or the writer's journal: its signed header's action_id, and its body where the body
 // still reads.
 type programScheduleVersion struct {
-	entryId Id
+	// Writer identity and authority from the verified header, never the body.
+	writer        Id
+	enclaveWriter bool
+	// The signed entry time anchors the first interval and counts actual
+	// starts in their UTC day, independently of delayed due times.
+	writtenMillis int64
+	entryId       Id
 	// nil where the version is erased or expired, or its body does not read: its header alone stands
 	body     *protocol.ProgramScheduleBody
 	leaf     [sha256.Size]byte
@@ -892,8 +1016,17 @@ func programSchedulePending(record *SidecarRecord, vaultId Id, journal *programJ
 		if err != nil {
 			return nil, fmt.Errorf("%w: a schedule journal entry's body", ErrRecordChainCorrupt)
 		}
+		auth := writer.auth()
+		_, ordinary := auth.Member(writer.sidecarId)
+		if !ordinary {
+			_, runnerVault, ok := recordProgramRunnerVault(auth, writer.sidecarId)
+			if !ok || vaultId != runnerVault || !recordProgramRunnerHeader(header) {
+				return nil, ErrProgramStandingHistoryUnproved
+			}
+		}
 		versions = append(versions, &programScheduleVersion{
-			entryId: sealed.EntryId, body: body, leaf: sealed.Leaf,
+			writer: writer.sidecarId, enclaveWriter: !ordinary,
+			entryId: sealed.EntryId, body: body, leaf: sealed.Leaf, writtenMillis: header.Header.GetTimeMillis(),
 			actionId: bytes.Clone(header.Header.GetActionId()),
 		})
 	}
@@ -998,12 +1131,18 @@ func (self *ProgramStanding) checkStart(ctx context.Context, approvalId Id, cano
 	if err != nil {
 		return nil, self.logReadFailure(approvalId, err)
 	}
+	// A matching activation alone may open this read-only program view.
+	store.scheduleReader = approval.Schedule.RunnerSidecarId
 	start, err := self.check(ctx, store, approvalId, approval)
 	if err != nil {
 		return nil, err
 	}
 	if start.Verdict == ProgramStandingProceed {
-		start.Scope = scope
+		resolved, err := self.resolvedReviewers(ctx, start.Version, scope, programReviewRun, store)
+		if err != nil {
+			return &ProgramStandingStart{Verdict: ProgramStandingNotCovered, Reason: "the approved reviewers or their two checks are unavailable"}, nil
+		}
+		start.Scope = resolved
 	}
 	return start, nil
 }
@@ -1068,6 +1207,9 @@ func (self *ProgramStanding) check(ctx context.Context, store *ProgramStore, app
 	if changed {
 		return &ProgramStandingStart{Verdict: ProgramStandingChanged, Version: current, Reason: "the program changed since its approval"}, nil
 	}
+	if self.checkDrafts(ctx, current.Program, approval) != nil {
+		return &ProgramStandingStart{Verdict: ProgramStandingNotCovered, Reason: "the template scope differs from its approval"}, nil
+	}
 	if !current.Program.Trusted {
 		return &ProgramStandingStart{Verdict: ProgramStandingNotCovered, Reason: "the program is no longer trusted"}, nil
 	}
@@ -1106,6 +1248,9 @@ func (self *ProgramStore) standingView(ctx context.Context, programId Id) (*prog
 	history, complete, err := self.readProgramHistory(ctx, vaultId, nil, nil)
 	if err != nil {
 		return nil, err
+	}
+	if history.unavailable[programId] {
+		return nil, ErrProgramStandingHistoryUnproved
 	}
 	view := &programStandingView{
 		programId: programId, complete: complete, entries: map[Id]*programHistoryEntry{}, versions: map[Id]*ProgramVersion{},
@@ -1222,6 +1367,13 @@ func ProgramStandingWidens(approved *ProgramStandingApproval, proposed *ProgramS
 	if was.ManifestSha256 != is.ManifestSha256 {
 		widens = append(widens, fmt.Sprintf("the program's manifest SHA-256 %s, from %s", is.ManifestSha256, was.ManifestSha256))
 	}
+	if was.CheapestBy != is.CheapestBy {
+		change := "run On time instead of Cheapest by"
+		if is.CheapestBy {
+			change = "run Cheapest by the deadline instead of On time"
+		}
+		widens = append(widens, change)
+	}
 	if was.Trigger != is.Trigger || was.Zone != is.Zone {
 		widens = append(widens, fmt.Sprintf("runs %s in time zone %s, from %s in %s", is.Trigger, is.Zone, was.Trigger, was.Zone))
 	}
@@ -1239,6 +1391,9 @@ func ProgramStandingWidens(approved *ProgramStandingApproval, proposed *ProgramS
 			line := fmt.Sprintf("agent %s with model %s, label %s", agent.Name, agent.Model, agent.Label)
 			if agent.DisclosureId != "" {
 				line += fmt.Sprintf(", acknowledging disclosure %s version %d", agent.DisclosureId, agent.DisclosureVersion)
+			}
+			if review := agent.Reviewer.line(); review != "" {
+				line += ". " + review
 			}
 			widens = append(widens, line)
 		}
@@ -1268,6 +1423,11 @@ func ProgramStandingWidens(approved *ProgramStandingApproval, proposed *ProgramS
 			if !approved.CoversConnection(connection.Label, method) {
 				widens = append(widens, fmt.Sprintf("connection %s with %s", connection.Label, method))
 			}
+		}
+	}
+	for _, grant := range proposed.Scope.FinishThreads {
+		if !slices.Contains(approved.Scope.FinishThreads, grant) {
+			widens = append(widens, grant.line())
 		}
 	}
 	for _, host := range proposed.Scope.FetchHosts {

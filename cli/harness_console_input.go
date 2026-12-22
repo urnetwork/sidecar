@@ -11,6 +11,7 @@ import (
 
 // One owned input lifetime. Closing it also invalidates already decoded input.
 type urHarnessConsoleInputLifetime struct {
+	private  *urHarnessPrivateEdit
 	closed   bool
 	delivery *urHarnessConsoleInputEvent
 }
@@ -109,6 +110,8 @@ func newUrHarnessConsoleDecoder(pasteLimit int) *urHarnessConsoleDecoder {
 // Releases partial framing and prevents deferred input from acting.
 func (self *urHarnessConsoleDecoder) close() {
 	self.lifetime.closed = true
+	self.lifetime.private.close()
+	self.lifetime.private = nil
 	self.lifetime.delivery = nil
 	self.escape = nil
 	self.scalarCount = 0
@@ -469,6 +472,7 @@ type urHarnessConsoleIntent struct {
 
 // The draft and input focus for one view. Choice sets come from that view's fixture.
 type urHarnessConsoleInputView struct {
+	privacy    *urHarnessConsolePrivacy
 	lifetime   *urHarnessConsoleInputLifetime
 	frame      urHarnessConsoleFrame
 	focus      urHarnessConsoleFocus
@@ -521,6 +525,7 @@ func (self *urHarnessConsoleInputView) searchRequest(query string) urHarnessCons
 
 // Returns to the draft and leaves any transient selection behind.
 func (self *urHarnessConsoleInputView) prompt() {
+	self.frame.picker = nil
 	self.focus = urHarnessFocusPrompt
 	self.selection = urHarnessConsoleChoiceId{}
 	self.activePill = urHarnessConsoleChoiceId{}
@@ -538,10 +543,14 @@ func (self *urHarnessConsoleInputView) apply(event *urHarnessConsoleInputEvent) 
 		return urHarnessConsoleIntent{}
 	}
 	self.lifetime.delivery = nil
+	if self.lifetime.private != nil {
+		return self.privateKey(event)
+	}
 	switch event.key {
 	case urHarnessKeyText:
 		if self.editing() {
 			self.frame.insertPaste(event.text)
+			self.beginRedact(false)
 		} else if self.focus == urHarnessFocusSearch {
 			return self.searchRequest(self.query + sidecar.HarnessSanitizeLine(event.text))
 		}
@@ -562,6 +571,7 @@ func (self *urHarnessConsoleInputView) apply(event *urHarnessConsoleInputEvent) 
 		}
 	case urHarnessKeyPaste:
 		self.frame.insertPaste(event.text)
+		self.beginRedact(false)
 	case urHarnessKeyEscape:
 		self.prompt()
 	case urHarnessKeyClear:
@@ -602,11 +612,19 @@ func (self *urHarnessConsoleInputView) apply(event *urHarnessConsoleInputEvent) 
 			count := utf8.RuneCountInString(self.frame.draft)
 			cursor := min(max(0, self.frame.draftCursor), count)
 			self.frame.draftCursor = min(max(0, cursor+direction), count)
+		} else if self.focus == urHarnessFocusTakeover && self.frame.picker != nil {
+			return self.pickerTask(direction)
 		} else if self.focus == urHarnessFocusPills {
 			self.moveChoice(self.pills, direction)
 		}
 	case urHarnessKeyUp, urHarnessKeyDown:
 		self.vertical(event.key == urHarnessKeyUp)
+		if self.focus == urHarnessFocusTakeover && self.frame.picker != nil {
+			copy := *self.frame.picker
+			copy.confirm = ""
+			copy.index = urHarnessConsoleChoiceIndex(self.activeTakeoverRows(), self.selection)
+			self.frame.picker = &copy
+		}
 	}
 	return urHarnessConsoleIntent{}
 }
@@ -617,6 +635,9 @@ func (self *urHarnessConsoleInputView) enter() urHarnessConsoleIntent {
 	var kind urHarnessConsoleIntentKind
 	switch self.focus {
 	case urHarnessFocusPrompt:
+		if self.beginRedact(true) {
+			return urHarnessConsoleIntent{}
+		}
 		if self.frame.draft != "" {
 			return self.draftRequest(urHarnessIntentPrompt)
 		}

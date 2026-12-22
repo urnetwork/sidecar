@@ -17,7 +17,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"unicode"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -36,6 +35,8 @@ const (
 	ModelEgressAddressDevice = "device"
 	// An exit's address, the network choosing the exit, in a country where the person picks one.
 	ModelEgressAddressNetworkExit = "network_exit"
+	// The selected enclave’s configured exit.
+	ModelEgressAddressEnclave = "enclave"
 )
 
 // Why a choice is not offered on this device.
@@ -75,26 +76,15 @@ func (self ModelEgress) parts() (string, string, bool) {
 // Holds the known egress vocabulary, using the application's lowercase two-letter country codes: the syntax alone,
 // which the models key's settings bound (checkModelEgressEntry).
 func (self ModelEgress) valid() bool {
-	kind, target, hasTarget := self.parts()
-	if !hasTarget {
-		return self == ModelEgressDevice || self == ModelEgressAuto
-	}
-	switch kind {
-	case "auto":
-		return len(target) == 2 && 'a' <= target[0] && target[0] <= 'z' && 'a' <= target[1] && target[1] <= 'z'
-	case "exit":
-		return aclComputeSlug(target)
-	case "enclave":
-		return target != "" && strings.TrimSpace(target) == target && strings.IndexFunc(target, func(c rune) bool {
-			return c == ':' || !unicode.IsGraphic(c) || c == unicode.ReplacementChar
-		}) < 0
-	}
-	return false
+	return modelExitSyntax(string(self))
 }
 
 // An egress key and its choice by their syntax alone: the key is default or a remote provider's slug, never the local
 // provider, which sends nothing; the choice one this build knows.
 func checkModelEgressSyntax(provider string, egress ModelEgress) error {
+	if provider == PlanIdGoogle && egress != ModelEgressDevice && !strings.HasPrefix(string(egress), "enclave:") {
+		return fmt.Errorf("%w: %w", ErrModelsKeyInvalid, ErrGooglePlanMachineEgress)
+	}
 	if provider != harnessModelsFieldDefault && (provider == computeLocalProvider || !aclComputeProviderSlug(provider)) {
 		return fmt.Errorf("%w: egress names an invalid provider", ErrModelsKeyInvalid)
 	}
@@ -171,6 +161,12 @@ func (self *HarnessModelsKey) ModelEgressFor(provider string, plan bool) ModelEg
 // person's or a plan's default, leaves by auto (§30.8's ur.io paragraph). Empty for the local provider, which sends
 // nothing.
 func (self *HarnessModelsKey) modelEgressOnLeg(provider string, plan bool, page bool) ModelEgress {
+	if plan && provider == PlanIdGoogle {
+		if self != nil && self.Egress[provider] != "" {
+			return self.Egress[provider]
+		}
+		return ModelEgressDevice
+	}
 	if provider == computeLocalProvider {
 		return ""
 	}
@@ -219,8 +215,12 @@ func (self *Sidecar) ModelEgresses() ([]ModelEgressChoice, error) {
 	}
 	view := NewComputePolicyView(installed.local.Compute, state.AuthFeatureOn(AuthFeatureComputePolicy))
 	// Named exits need the sink's accepted route links. The BridgeComponent exposes attempted compiles.
-	return modelEgressChoices(view.ModelEgressPolicy(), installed.state.EgressMode(installed.self), modelEgressInPage), nil
+	choices := modelEgressChoices(view.ModelEgressPolicy(), installed.state.EgressMode(installed.self), modelEgressInPage)
+	return append(choices, self.modelEnclaveChoices(state, installed.self.Id, view.ModelEgressPolicy())...), nil
 }
+
+// Why a browser cannot send plan traffic over the local network.
+const modelPageDeviceRefusal = "a page opens no connection of its own, so calls made here leave by URnetwork unless an exit is picked"
 
 // The choices and their refusals from the verified compute policy, the device's network egress mode and whether it
 // runs in a page: device, never offered in a page; auto, refused where the egress mode offers no automatic exit;
@@ -235,7 +235,7 @@ func modelEgressChoices(policy AclComputeModelEgress, mode bridge.BridgeEgressMo
 		switch {
 		case choice.Egress == ModelEgressDevice && page:
 			choice.RefusedBy = ModelEgressRefusedPage
-			choice.Refusal = "a page opens no connection of its own, so calls made here leave by URnetwork unless an exit is picked"
+			choice.Refusal = modelPageDeviceRefusal
 		case !policy.allows(choice.Egress):
 			choice.RefusedBy = ModelEgressRefusedPolicy
 			choice.Refusal = "the network's compute policy does not allow this route"

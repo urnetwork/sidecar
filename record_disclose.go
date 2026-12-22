@@ -62,6 +62,7 @@ const (
 	RecordDisclosureActPacket  = 1
 	RecordDisclosureActOpening = 2
 	RecordDisclosureActExport  = 3
+	RecordDisclosureActFile    = 4
 )
 
 var (
@@ -155,9 +156,23 @@ func (self *SidecarRecord) Disclosure() *RecordDisclosure {
 
 // Holds a disclosure body to section 11's caps.
 func recordDisclosureValidate(body *protocol.DisclosureBody) error {
+	if body.GetAct() == RecordDisclosureActFile {
+		file := body.GetFile()
+		if body.GetDestination() < 1 || body.GetDestination() > 3 || len(body.GetTarget()) > DefaultRecordBodySettings().FileTargetByteCount ||
+			!recordFileLinkValid(file, DefaultRecordBodySettings()) || file.GetKind() != 8 || file.GetWho() != 1 ||
+			!recordBodyLength(file.GetSha256(), recordHashByteCount, false) || file.GetWhere() == 1 && file.GetVersion() == 0 ||
+			len(body.GetPacketSha256()) != 0 || len(body.GetEntryIds()) != 0 || body.GetRecipient() != "" || body.GetPurpose() != "" ||
+			body.GetSinceMillis() != 0 || body.GetUntilMillis() != 0 || body.GetFormat() != 0 || body.GetBodies() || len(body.GetKinds()) != 0 || len(body.GetRunId()) != 0 {
+			return recordBodyRule(false, "invalid file disclosure")
+		}
+		return nil
+	}
+	if body.GetDestination() != 0 || body.GetTarget() != "" || body.GetFile() != nil {
+		return recordBodyRule(false, "unexpected file disclosure")
+	}
 	packetAct := body.GetAct() == RecordDisclosureActPacket || body.GetAct() == RecordDisclosureActOpening
 	checks := []error{
-		recordBodyRule(RecordDisclosureActPacket <= body.GetAct() && body.GetAct() <= RecordDisclosureActExport, "disclosure act %d", body.GetAct()),
+		recordBodyRule(RecordDisclosureActPacket <= body.GetAct() && body.GetAct() <= RecordDisclosureActFile, "disclosure act %d", body.GetAct()),
 		recordBodyRule(recordBodyLength(body.GetPacketSha256(), recordHashByteCount, !packetAct) && (packetAct || len(body.GetPacketSha256()) == 0), "packet_sha256 of %d bytes for act %d", len(body.GetPacketSha256()), body.GetAct()),
 		recordBodyRule(len(body.GetEntryIds()) <= recordDisclosureEntryCount && (packetAct || len(body.GetEntryIds()) == 0), "%d entry ids for act %d", len(body.GetEntryIds()), body.GetAct()),
 		recordBodyRule(len(body.GetRecipient()) <= recordDisclosureRecipientByteCount, "recipient of %d bytes", len(body.GetRecipient())),
@@ -292,6 +307,37 @@ func recordApprovalIdOf(entry *RecordReadEntry) (Id, bool) {
 	return Id{}, false
 }
 
+// A signed opening is only useful unchanged. Select the exact local
+// snapshot used for the piece proof. Never reuse an earlier request's
+// check or let an unselected sibling prove an unrelated piece.
+func recordDisclosurePieces(auth RecordAuthView, logId Id, ids []Id, local []*RecordReadEntry) map[Id]*RecordReadEntry {
+	wanted := map[Id]bool{}
+	for _, id := range ids {
+		wanted[id] = true
+	}
+	var selected []*RecordReadEntry
+	for _, entry := range local {
+		if entry.Kind() == RecordKindSessionBlob && wanted[entry.EntryId] {
+			selected = append(selected, entry)
+		}
+	}
+	proved := map[Id]*RecordReadEntry{}
+	for entry := range sessionExportPieces(auth, logId, selected, local) {
+		proved[entry.EntryId] = entry
+	}
+	return proved
+}
+
+// Header-only choices carry no private bytes. A session item that would
+// need a projection cannot be sent as an original.
+func recordDisclosureBodyAllowed(auth RecordAuthView, entry *RecordReadEntry, record *SidecarRecord) bool {
+	if !recordFileBodyAllowed(auth, entry, record) {
+		return false
+	}
+	return entry.Kind() != RecordKindSessionEntry || entry.Body == nil ||
+		entry.State == RecordEntryErased || recordSessionOriginalAllowed(entry.Body)
+}
+
 // Reads the log and chooses the entries the request's profile takes, in the log's read order.
 func (self *RecordDisclosure) choose(ctx context.Context, args *RecordDiscloseArgs) (RecordDisclosureProfile, []*recordDisclosureChoice, error) {
 	profile, err := args.check()
@@ -314,7 +360,22 @@ func (self *RecordDisclosure) choose(ctx context.Context, args *RecordDiscloseAr
 	}
 	entries := record.reader.Entries(args.LogId)
 	choices := []*recordDisclosureChoice{}
+	unsafeBody := false
+	var pieces map[Id]*RecordReadEntry
 	take := func(entry *RecordReadEntry, opened bool) {
+		if opened && entry.Kind() == RecordKindSessionBlob && entry.Body != nil && entry.State != RecordEntryErased {
+			if pieces == nil {
+				pieces = recordDisclosurePieces(auth, args.LogId, args.EntryIds, entries)
+			}
+			if pieces[entry.EntryId] != entry {
+				unsafeBody = true
+				return
+			}
+		}
+		if opened && !recordDisclosureBodyAllowed(auth, entry, record) {
+			unsafeBody = true
+			return
+		}
 		choices = append(choices, &recordDisclosureChoice{entry: entry, opened: opened && entry.Body != nil && entry.State != RecordEntryErased})
 	}
 	approvalEntries := func(approvalIds map[Id]bool, request bool, uses bool) {
@@ -381,6 +442,9 @@ func (self *RecordDisclosure) choose(ctx context.Context, args *RecordDiscloseAr
 		}
 		approvalEntries(approvalIds, true, true)
 	}
+	if unsafeBody {
+		return "", nil, fmt.Errorf("%w: private or unreadable record body", ErrRecordDisclosureArgs)
+	}
 	if len(choices) == 0 {
 		return "", nil, fmt.Errorf("%w: nothing matches", ErrRecordDisclosureNotFound)
 	}
@@ -391,7 +455,7 @@ func (self *RecordDisclosure) choose(ctx context.Context, args *RecordDiscloseAr
 }
 
 // The author's openings a request carries, each verified to open its own header: by the entry id they open.
-func recordDisclosureContent(files [][]byte) (map[Id]*protocol.Opening, []*protocol.DisclosedKey, error) {
+func recordDisclosureContent(auth RecordAuthView, files [][]byte, record *SidecarRecord) (map[Id]*protocol.Opening, []*protocol.DisclosedKey, error) {
 	openings := map[Id]*protocol.Opening{}
 	keys := []*protocol.DisclosedKey{}
 	for _, file := range files {
@@ -403,6 +467,9 @@ func recordDisclosureContent(files [][]byte) (map[Id]*protocol.Opening, []*proto
 			opened, err := VerifyRecordOpening(entry.GetOpening())
 			if err != nil {
 				return nil, nil, fmt.Errorf("%w: a content file's opening: %v", ErrRecordDisclosureArgs, err)
+			}
+			if len(entry.GetOpening().ProtoReflect().GetUnknown()) != 0 || !recordFileOpeningAllowed(auth, opened, nil, record) {
+				return nil, nil, fmt.Errorf("%w: private or unreadable content opening", ErrRecordDisclosureArgs)
 			}
 			openings[recordIdOf(opened.Header.Header.GetEntryId())] = entry.GetOpening()
 		}
@@ -439,7 +506,7 @@ func (self *RecordDisclosure) Plan(ctx context.Context, args *RecordDiscloseArgs
 	if err != nil {
 		return nil, err
 	}
-	content, _, err := recordDisclosureContent(args.Content)
+	content, _, err := recordDisclosureContent(self.record.writer.auth(), args.Content, self.record)
 	if err != nil {
 		return nil, err
 	}
@@ -522,7 +589,7 @@ func (self *RecordDisclosure) Disclose(ctx context.Context, args *RecordDisclose
 			return nil, ErrRecordDisclosureChanged
 		}
 	}
-	content, contentKeys, err := recordDisclosureContent(args.Content)
+	content, contentKeys, err := recordDisclosureContent(self.record.writer.auth(), args.Content, self.record)
 	if err != nil {
 		return nil, err
 	}
@@ -686,10 +753,21 @@ func (self *RecordDisclosure) Open(ctx context.Context, args *RecordOpenArgs) (*
 	body := &protocol.DisclosureBody{Act: RecordDisclosureActOpening, Recipient: args.Recipient, Purpose: args.Purpose}
 	plan := &RecordDisclosurePlan{LogId: vault.logId, Profile: RecordDisclosureProfileEntries}
 	keyed := map[Id]bool{}
+	var pieces map[Id]*RecordReadEntry
 	for _, entryId := range args.EntryIds {
 		entry, ok := record.reader.Entry(vault.logId, entryId)
 		if !ok {
 			return nil, fmt.Errorf("%w: entry %s", ErrRecordDisclosureNotFound, entryId)
+		}
+		if entry.Kind() == RecordKindSessionBlob && entry.Body != nil && entry.State != RecordEntryErased {
+			if pieces == nil {
+				local, _ := record.reader.EntriesOfKinds(vault.logId, 0, RecordKindSessionEntry, RecordKindSessionBlob)
+				pieces = recordDisclosurePieces(auth, vault.logId, args.EntryIds, local)
+			}
+			entry = pieces[entryId]
+		}
+		if entry == nil || !recordDisclosureBodyAllowed(auth, entry, record) {
+			return nil, fmt.Errorf("%w: private or unreadable record body", ErrRecordDisclosureArgs)
 		}
 		opening := &protocol.Opening{Header: bytes.Clone(entry.SignedBytes)}
 		item := &RecordDisclosureItem{EntryId: entry.EntryId, Kind: entry.Kind(), TimeMillis: entry.Header.Header.GetTimeMillis(), Erased: entry.State.KeyGone()}

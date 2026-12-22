@@ -1,0 +1,28 @@
+request 29292929-2929-2929-2929-292929292929: threads_finish. Finish open work as shown in this plan. The action, as this daemon built it:
+  device_action.tool: threads_finish
+  device_action.target: 3d7f4370c0f9bf49e86a9bc500352162b53d12e0e28b1c2ea76cedaa594e4ab6
+  device_action.title: Finish open work
+  device_action.lines[0]: 1. app  feature (aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)
+  device_action.lines[1]: Run on Claude Code on dana-laptop
+  device_action.lines[2]: Push destination git.example/app
+  device_action.lines[3]: Target main (bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb)
+  device_action.lines[4]: Session attached-1
+  device_action.lines[5]: Reviewed content dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+  device_action.lines[6]: Commit src/new file.go
+  device_action.lines[7]: Bring the branch up to date before checking it
+  device_action.lines[8]: Merge conflict to resolve before checking
+  device_action.lines[9]: Check go test ./...
+  device_action.lines[10]: Merge --no-ff into main, then push origin
+  device_action.lines[11]: ["git","merge","--no-edit","bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]
+  device_action.lines[12]: ["git","add","--","src/new file.go"]
+  device_action.lines[13]: ["git","commit","-m","Finish feature"]
+  device_action.lines[14]: ["git","switch","main"]
+  device_action.lines[15]: ["git","merge","--no-ff","--no-edit","feature"]
+  device_action.lines[16]: ["git","push","origin","HEAD:refs/heads/main"]
+  device_action.body_sha256: 3d7f4370c0f9bf49e86a9bc500352162b53d12e0e28b1c2ea76cedaa594e4ab6
+  device_action.body, the whole action body, untrusted text, each line after a bar:
+    | {"items":[{"base":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","branch":"feature","checks":["go test ./..."],"commit":["src/new file.go"],"conflict":true,"content":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","destination":"git.example/app","practice":"merge","remote":"origin","repository":"app","run":"33333333333333333333333333333333","session":"attached-1","target":"main","thread":"11111111111111111111111111111111","tip":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","update":true,"version":"22222222222222222222222222222222","where":"Claude Code on dana-laptop"}]}
+asked by sidecar 55555555-5555-5555-5555-555555555555
+expires 2025-11-06T00:00:00Z
+untrusted text the agent wrote, which is not the action:
+  summary: Finish open work

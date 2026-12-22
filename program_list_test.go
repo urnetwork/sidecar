@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
@@ -507,5 +508,122 @@ func TestProgramListNamesUnavailableSources(t *testing.T) {
 	}
 	if _, err := NewProgramList(&ProgramListSources{}, nil); !errors.Is(err, ErrProgramVaultUnavailable) {
 		t.Fatalf("a list with no definitions: %v", err)
+	}
+}
+
+// A missing duration does not distinguish a finite program with no
+// default from a continuous one without an item window. The T14 page
+// carries that signed distinction without changing the status object.
+func TestProgramDeadlineOpenEndedPage(t *testing.T) {
+	for _, step := range []struct {
+		plan *AgentWorkPlan
+		want bool
+	}{
+		{plan: nil, want: false},
+		{plan: &AgentWorkPlan{Goal: "Finish this batch"}, want: false},
+		{plan: &AgentWorkPlan{Goal: "Watch this inbox", OpenEnded: true}, want: true},
+	} {
+		world := newTestProgramListWorld()
+		program := world.program("support", "lead")
+		program.DeclaredWork = step.plan
+		page, err := world.list(t).Show(t.Context(), program.Id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := json.Marshal(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var raw map[string]json.RawMessage
+		if err := json.Unmarshal(body, &raw); err != nil {
+			t.Fatal(err)
+		}
+		if raw["deadline_seconds"] != nil || raw["item_deadline_seconds"] != nil || raw["open_ended"] == nil {
+			t.Fatal("missing run scope or unexpected override")
+		}
+		var result ProgramPage
+		if err := json.Unmarshal(body, &result); err != nil || result.OpenEnded == nil || *result.OpenEnded != step.want {
+			t.Fatalf("incorrect run scope, want %v: %v", step.want, err)
+		}
+	}
+	var old ProgramPage
+	if err := json.Unmarshal([]byte(`{"entry":"lead"}`), &old); err != nil || old.OpenEnded != nil {
+		t.Fatal("legacy response implied a finite run")
+	}
+}
+
+// Changing a pick replaces only the reviewed entry agent. It cannot grant trust,
+// change task defaults or carry an obsolete standing approval into a new manifest.
+func TestProgramPickerVersionAndRole(t *testing.T) {
+	world := newTestProgramListWorld()
+	source := world.program("Reports", "writer", "editor")
+	source.Trusted = false
+	list := world.list(t)
+	list.sources.ValidatePick = func(ctx context.Context, change *InferModelsChange) error {
+		if change.Picks["files"] == "worker+mentor:expert" && !change.AcknowledgePair {
+			return ErrModelsKeyInvalid
+		}
+		if change.Picks["files"] == "lost" {
+			return ErrInferPickRequired
+		}
+		return nil
+	}
+	page, err := list.Show(t.Context(), source.Id)
+	if err != nil || page.Pick == nil || page.Pick.Id != "example-model" || page.Pick.Version != world.versions[0].EntryId {
+		t.Fatalf("page %+v, %v", page, err)
+	}
+	pick := &ProgramPick{Task: "files", Id: "worker+mentor:expert", Version: page.Pick.Version}
+	apply := func(acknowledged, confirmed bool) error {
+		return list.SetPick(t.Context(), source.Id, pick, acknowledged, confirmed)
+	}
+	if !errors.Is(apply(false, true), ErrModelsKeyInvalid) || !errors.Is(apply(true, false), ErrProgramConfirmationRequired) {
+		t.Fatal("missing confirmation accepted")
+	}
+	pick.Version = NewId()
+	if !errors.Is(apply(true, true), ErrProgramInvalid) {
+		t.Fatal("stale version accepted")
+	}
+	pick.Version = page.Pick.Version
+	world.tagged = true
+	if !errors.Is(apply(true, true), ErrProgramTaggedSidecar) {
+		t.Fatal("tagged edit accepted")
+	}
+	world.tagged = false
+	pick.Id = "lost"
+	if !errors.Is(apply(true, true), ErrInferPickRequired) || len(world.puts) != 0 {
+		t.Fatal("unavailable row accepted")
+	}
+	before, err := ProgramManifestSha256(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, id := range []string{"worker+mentor:expert", "worker+fallback:backup", "worker"} {
+		previous := world.versions[0].EntryId
+		pick.Version = previous
+		pick.Id = id
+		if err := apply(true, true); err != nil || len(world.puts) != i+1 {
+			t.Fatalf("%s refused: %v", id, err)
+		}
+		write := world.puts[i]
+		program := write.Program
+		spec := program.Agents[0].Spec
+		if write.Replaces == nil || *write.Replaces != previous || !write.Confirmed || !write.NoPending || write.Source != RecordSourceApprover ||
+			program.Trusted || program.Agents[1].Spec.Model != "example-model" || source.Agents[0].Spec.Model != "example-model" ||
+			spec.Task != "files" || spec.Model != "worker" || spec.Mentor != []string{"expert", "", ""}[i] || spec.MentorLabelAcknowledged != (i == 0) || spec.Fallback != []string{"", "backup", ""}[i] {
+			t.Fatalf("wrong replacement %+v, entry %+v", write, spec)
+		}
+		digest, err := ProgramManifestSha256(program)
+		if err != nil || digest == before {
+			t.Fatalf("standing approval did not change: %v", err)
+		}
+		before = digest
+		world.versions[0] = &ProgramVersion{Program: program, EntryId: NewId()}
+		if got := programPickOf(world.versions[0]); got.Id != id || got.Task != "files" {
+			t.Fatalf("saved %+v", got)
+		}
+	}
+	pick.Version = world.versions[0].EntryId
+	if err := apply(false, true); err != nil || len(world.puts) != 3 {
+		t.Fatal("unchanged choice wrote another version")
 	}
 }

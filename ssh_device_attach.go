@@ -1,0 +1,303 @@
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
+
+// The device endpoint's common checks (QD-1417, QD-1418, QD-2006).
+// A device has no attestation. Its SSH host key must be live in the
+// confirmed config on both sides of this one exchange.
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"net"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+)
+
+// Distinguish a permanently restricted channel even after its grant
+// expires. Invalidating Join must never promote a session.
+func sshJoinedRun(link HarnessAttachLink) Id {
+	if native, ok := link.(*sshDeviceLink); ok && native != nil {
+		return native.joinOnly
+	}
+	return Id{}
+}
+
+// net.Conn interprets absolute deadlines on the real transport clock.
+// Enrollment and grant validity still use the verified configuration clock.
+func sshTransportDeadline(timeout time.Duration) time.Time {
+	return RealClock{}.Now().Add(timeout)
+}
+
+// Local identity and non-exporting signer bound to the enrollment at open.
+type sshDeviceIdentity struct {
+	core     *Sidecar
+	network  Id
+	device   Id
+	registry *SshKeyRegistry
+	signer   ssh.Signer
+	settings *SshSettings
+	active   func() bool
+}
+
+// Keep the follower and signer of one enrolled Sidecar. A stale component
+// cannot reuse its registration after an identity or authority change.
+func (self *Sidecar) sshAttachIdentity() (*sshDeviceIdentity, error) {
+	authority, ok := self.authority().(*ConfigAuthority)
+	if !ok || authority == nil || authority.client == nil || self.settings == nil || self.settings.Ssh == nil {
+		return nil, ErrSshDeviceKeyRefused
+	}
+	keys, err := self.SshDeviceKeys()
+	if err != nil {
+		return nil, err
+	}
+	identity, err := keys.activeIdentity()
+	if err != nil {
+		return nil, err
+	}
+	signer, err := keys.readSigner(false)
+	if err != nil {
+		return nil, err
+	}
+	registry := NewSshKeyRegistry(authority.client)
+	if owner, live := registry.Sidecar(signer.PublicKey()); !live || owner != identity.SidecarId || authority.client.NetworkId() != identity.NetworkId {
+		return nil, ErrSshDeviceKeyRefused
+	}
+	return &sshDeviceIdentity{
+		core: self, network: identity.NetworkId, device: identity.SidecarId,
+		registry: registry, signer: signer, settings: self.settings.Ssh,
+		active: func() bool {
+			current, err := keys.activeIdentity()
+			return err == nil && current.NetworkId == identity.NetworkId && current.SidecarId == identity.SidecarId &&
+				current.Generation == identity.Generation && self.authority() == authority
+		},
+	}, nil
+}
+
+// Both registrations and the caller's identity must stand at one pin.
+type sshDeviceGrant struct {
+	// An enclave grant uses the independently admitted host key and role.
+	enclave   *sshEnclaveInstance
+	local     *sshDeviceIdentity
+	source    AclSubject
+	target    Id
+	sourceKey ssh.PublicKey
+	targetKey ssh.PublicKey
+	identity  []byte
+	// Only the original signed activation can keep this link alive.
+	requested []byte
+	// A command channel never shares this grant with a Harness session.
+	login     string
+	loginRule []byte
+}
+
+// The owner of a plain registered Ed25519 key. Certificates, even
+// certificates of a registered key, are outside the endpoint's protocol.
+func sshDeviceKeyMatches(state *ConfigState, key ssh.PublicKey, expected Id, at int64) bool {
+	public, ok := sshPlainDeviceKey(key)
+	if !ok || expected == (Id{}) {
+		return false
+	}
+	owner, live := sshRegisteredOwner(state, public, at)
+	return live && owner == expected
+}
+
+// Check the current config before dispatch and before returning data.
+// Pin the origin's signing key at authentication, before sharing this grant.
+func (self *sshDeviceGrant) verify() error {
+	if self == nil || self.local == nil || !self.local.active() || self.source.Kind != AclSubjectSidecar ||
+		(self.source.Id != self.local.device && self.target != self.local.device) {
+		return ErrSshDeviceKeyRefused
+	}
+	registry := self.local.registry
+	state, at := registry.current()
+	if state == nil || state.NetworkId() != self.local.network ||
+		!sshDeviceKeyMatches(state, self.sourceKey, self.source.Id, at) ||
+		!sshDeviceKeyMatches(state, self.targetKey, self.target, at) {
+		return ErrSshDeviceKeyRefused
+	}
+	acl, err := state.Acl()
+	if err != nil {
+		return ErrHarnessRpcRefused
+	}
+	if !self.authorized(acl, time.UnixMilli(at)) {
+		return ErrHarnessRpcRefused
+	}
+	key := state.IdentityKey(self.source.Id)
+	if len(key) == 0 || self.identity != nil && !bytes.Equal(key, self.identity) || sshKeyConfigState(registry.client) != state {
+		return ErrSshDeviceKeyRefused
+	}
+	if self.identity == nil {
+		self.identity = bytes.Clone(key)
+	}
+	return nil
+}
+
+// Verify a presented device host key against its live row. Include the
+// selected device's id in a refusal so it cannot be mistaken for another.
+func (self *SshKeyRegistry) VerifyDeviceHostKey(deviceId Id, key ssh.PublicKey) error {
+	state, at := self.current()
+	if state == nil || !configRowMemberDevice(state.SidecarRow(deviceId)) ||
+		!sshDeviceKeyMatches(state, key, deviceId, at) || sshKeyConfigState(self.client) != state {
+		return fmt.Errorf("%w: device %s", ErrSshDeviceKeyRefused, deviceId)
+	}
+	return nil
+}
+
+// The two existing-session forms allowed by a native device. Parse the
+// full byte string. Nothing is passed to a shell or to a command runner.
+func sshDeviceSession(command string) (Id, bool) {
+	if command == "ur harness rpc --manage" {
+		return Id{}, true
+	}
+	raw, session := strings.CutPrefix(command, "ur harness rpc --session ")
+	if !session {
+		return Id{}, false
+	}
+	id, err := ParseId(strings.TrimSuffix(raw, " --harness ur"))
+	if err != nil || id == (Id{}) || (raw != id.String() && raw != id.String()+" --harness ur") {
+		return Id{}, false
+	}
+	return id, true
+}
+
+// One SSH channel carries one duplex codec. Closing interrupts the
+// underlying connection, including a caller blocked on a pending write.
+type sshDeviceLink struct {
+	receive    *enclaveStreamReader
+	transmit   enclaveStreamOutput
+	exchange   []byte
+	hostsOnly  bool
+	launchOnly bool
+	joinOnly   Id
+	grant      *sshDeviceGrant
+	channel    ssh.Channel
+	conn       net.Conn
+	header     HarnessAttachHeader
+	once       sync.Once
+	stop       func() bool
+	idle       time.Duration
+	read       atomic.Uint64
+	written    atomic.Uint64
+}
+
+// Keep the carried origin private from the consumer.
+func (self *sshDeviceLink) Header() *HarnessAttachHeader {
+	header := self.header
+	if header.Origin != nil {
+		copy := *header.Origin
+		if copy.RunId != nil {
+			id := *copy.RunId
+			copy.RunId = &id
+		}
+		if copy.AgentId != nil {
+			id := *copy.AgentId
+			copy.AgentId = &id
+		}
+		header.Origin = &copy
+	}
+	return &header
+}
+
+// Count only channel data. SSH setup, keepalives and flags are no
+// evidence of activity in an otherwise idle session.
+func (self *sshDeviceLink) Read(p []byte) (int, error) {
+	var count int
+	var err error
+	if self.receive != nil {
+		count, err = self.receive.Read(p)
+	} else {
+		count, err = self.channel.Read(p)
+	}
+	self.received(count)
+	return count, err
+}
+
+// Padding is neither activity nor payload. The command path may use
+// the same counter after decoding a multiplexed stderr record.
+func (self *sshDeviceLink) received(n int) {
+	if n > 0 {
+		self.read.Add(uint64(n))
+		self.conn.SetDeadline(sshTransportDeadline(self.idle))
+	}
+}
+
+// Keep a separate count for replies.
+func (self *sshDeviceLink) Write(p []byte) (int, error) {
+	return self.writeHarnessEvent(p, nil)
+}
+
+// Only the internal authenticated link sees this event. Ordinary callers
+// still send the original wire bytes to their peer.
+func (self *sshDeviceLink) writeHarnessEvent(p []byte, event *HarnessEvent) (int, error) {
+	if self.transmit != nil {
+		return self.sendShaped(enclaveStreamEvent(p, event))
+	}
+	n, err := self.channel.Write(p)
+	self.sent(n)
+	return n, err
+}
+
+// Count the logical payload after its final checked record.
+func (self *sshDeviceLink) sendShaped(request *enclaveStreamWrite) (int, error) {
+	n, err := self.transmit.write(request)
+	self.sent(n)
+	return n, err
+}
+
+// Only a successful application write renews the original idle deadline.
+func (self *sshDeviceLink) sent(n int) {
+	if n > 0 {
+		self.written.Add(uint64(n))
+		self.conn.SetDeadline(sshTransportDeadline(self.idle))
+	}
+}
+
+// End both directions exactly once.
+func (self *sshDeviceLink) Close() error {
+	self.once.Do(func() {
+		self.stop()
+		self.conn.Close()
+	})
+	return nil
+}
+
+// A link grants only its authenticated caller and its fixed peer.
+func (self *sshDeviceLink) sessionArgs(grant *sshDeviceGrant) *HarnessRemoteSessionArgs {
+	var guest Id
+	if self.joinOnly == (Id{}) && grant.enclave != nil && grant.enclave.device == grant.target {
+		guest = grant.target
+	}
+	return &HarnessRemoteSessionArgs{
+		fileGuest:    guest,
+		Link:         self,
+		enclaveEntry: self.joinOnly == (Id{}) && grant.enclave != nil && len(grant.requested) == 0,
+		Authorize: func(ctx context.Context, link HarnessAttachLink, peer Id) error {
+			if ctx.Err() != nil || link != self || peer != grant.source.Id {
+				return ErrHarnessRpcRefused
+			}
+			return grant.verify()
+		},
+	}
+}
+
+// Negotiate a single purpose. A second proof cannot widen a verified
+// mode or authorize another command, even if both signatures are valid.
+func sshVerifiedSession(command string, link *sshDeviceLink) (Id, bool) {
+	if link == nil || link.joinOnly != (Id{}) || link.launchOnly && link.hostsOnly ||
+		sshRequestedManagement(link) && (link.hostsOnly || link.launchOnly || command != "ur harness rpc --manage") {
+		return Id{}, false
+	}
+	if link.hostsOnly {
+		return sshHostsSession(command, true)
+	}
+	if link.launchOnly {
+		return sshLaunchSession(command, true)
+	}
+	return sshDeviceSession(command)
+}

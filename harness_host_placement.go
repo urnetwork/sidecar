@@ -1,0 +1,481 @@
+//go:build !ios_extension && !sidecar_http
+
+// A work request reserves capacity immediately before dispatch. It carries
+// only targets the surrounding tool and data guards already authorized.
+package sidecar
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"slices"
+	"sync"
+	"time"
+)
+
+// Later and speculative requests cannot jump a waiting first pass.
+type harnessHostRank int
+
+const (
+	harnessHostFirst harnessHostRank = iota
+	harnessHostCheck
+	harnessHostLater
+	harnessHostHelp
+)
+
+// Transfer cost is determined by the native workspace and cache indexes.
+// A pinned request has only its original host, even if another has space.
+type harnessHostTarget struct {
+	id       Id
+	volume   string
+	transfer int64
+}
+
+// No field comes from the model's claimed CPU or memory requirement.
+type harnessHostWork struct {
+	kind        string
+	targets     []harnessHostTarget
+	rank        harnessHostRank
+	shell       bool
+	writer      bool
+	restartable bool
+	critical    bool
+	short       bool
+	waiting     bool
+	model       bool
+	localEngine bool
+	bytes       int64
+	bandwidth   int64
+	threads     int
+	readAhead   int64
+	on          HarnessWait
+}
+
+// K-98 has one absolute deadline, including any number of sample changes.
+type harnessHostRequest struct {
+	work    harnessHostWork
+	until   time.Time
+	ordinal uint64
+}
+
+// A reservation stays live through a writer's cleanup, or the final
+// response and observer measurements for a normal call.
+type harnessHostLease struct {
+	started      time.Time
+	initialHeap  int64
+	initialFree  int64
+	peak         int64
+	cpuSum       float64
+	cpuSamples   int
+	retained     bool
+	firstPending bool
+	firstAt      time.Time
+	slowFirst    bool
+	shared       bool
+	pool         *HarnessHostPool
+	host         *harnessHost
+	request      *harnessHostRequest
+	memory       int64
+	cpu          float64
+	volume       string
+	ctx          context.Context
+	cancel       context.CancelFunc
+	stopped      bool
+	once         sync.Once
+}
+
+// Drop all dimensions together, waking even smaller work behind a held request.
+func (self *harnessHostLease) close() {
+	if self == nil {
+		return
+	}
+	self.once.Do(func() {
+		self.pool.stateLock.Lock()
+		delete(self.host.active, self)
+		self.pool.changedWithLock()
+		self.pool.stateLock.Unlock()
+		self.cancel()
+	})
+}
+
+// A restart is explicit. Cancellation or a tool failure alone cannot repeat a write.
+func (self *harnessHostLease) interrupted() bool {
+	self.pool.stateLock.Lock()
+	defer self.pool.stateLock.Unlock()
+	return self.stopped
+}
+
+// Pressure interrupts the youngest restartable item. Tail work gets out
+// of the way at serious heat. An ordinary busy CPU never interrupts a call.
+func (self *harnessHost) brakeWithLock(pressure bool) []context.CancelFunc {
+	var youngest *harnessHostLease
+	var stop []context.CancelFunc
+	for lease := range self.active {
+		work := lease.request.work
+		if !work.restartable || lease.stopped {
+			continue
+		}
+		if self.sample.Thermal == "critical" && !work.waiting || self.sample.Thermal == "serious" && work.rank == harnessHostHelp {
+			lease.stopped = true
+			stop = append(stop, lease.cancel)
+		} else if pressure && (youngest == nil || lease.request.ordinal > youngest.request.ordinal) {
+			youngest = lease
+		}
+	}
+	if youngest != nil {
+		youngest.stopped = true
+		stop = append(stop, youngest.cancel)
+	}
+	return stop
+}
+
+// The platform pressure callback does not wait for the next periodic report.
+func (self *HarnessHostPool) pressure(id Id, active bool) {
+	self.stateLock.Lock()
+	host := self.hosts[id]
+	var stop []context.CancelFunc
+	if host != nil && host.source.Local {
+		self.pressureVersion++
+	}
+	if host != nil && host.sample.Pressure != active {
+		host.sample.Pressure = active
+		stop = host.brakeWithLock(active)
+		self.changedWithLock()
+	}
+	self.stateLock.Unlock()
+	for _, cancel := range stop {
+		cancel()
+	}
+}
+
+// A reservation's actual headroom is computed from the sampled host plus
+// live holds. The first, never-measured invocation must run alone.
+type harnessHostFit struct {
+	host       *harnessHost
+	volume     string
+	resource   string
+	impossible bool
+	memory     int64
+	cpu        float64
+	spare      float64
+	transfer   int64
+	lowered    bool
+}
+
+// For an unknown family, take the largest measurement on any of the
+// person's hosts until this host supplies its own.
+func (self *HarnessHostPool) demandWithLock(host *harnessHost, kind string, now time.Time) (int64, float64) {
+	memory, cpu := host.history[kind].demand(now, self.settings)
+	if memory == 0 {
+		for _, other := range self.hosts {
+			peak, average := other.history[kind].demand(now, self.settings)
+			memory = max(memory, peak)
+			cpu = max(cpu, average)
+		}
+	}
+	return memory, cpu
+}
+
+// Reserve percentages are rounded up. Negative remaining space always blocks.
+func harnessHostRoom(total, free int64, margin float64) int64 {
+	return max(0, free) - int64(math.Ceil(float64(total)*margin))
+}
+
+// Check permanent failures before transient ones. A full memory bar cannot
+// disguise that the requested copy would never fit on this volume.
+func (self *HarnessHostPool) fitWithLock(host *harnessHost, work harnessHostWork, target harnessHostTarget, now time.Time) harnessHostFit {
+	settings := self.settings
+	sample := host.sample
+	memory, cpu := self.demandWithLock(host, work.kind, now)
+	if work.readAhead > 0 {
+		// Cache hints have a known bound even before the first measured run.
+		memory, cpu = max(memory, work.readAhead), max(cpu, float64(work.threads))
+	}
+	fit := harnessHostFit{host: host, memory: memory, cpu: cpu, transfer: target.transfer, lowered: sample.target(settings) < settings.CpuTarget}
+	volume := sample.Volumes[0]
+	if target.volume != "" {
+		i := slices.IndexFunc(sample.Volumes, func(v HarnessHostVolume) bool { return v.Name == target.volume })
+		if i < 0 {
+			fit.resource, fit.impossible = "storage volume", true
+			return fit
+		}
+		volume = sample.Volumes[i]
+	}
+	fit.volume = volume.Name
+	if memory > harnessHostRoom(sample.Total, sample.Total, settings.MemoryMargin) {
+		fit.resource, fit.impossible = fmt.Sprintf("memory (%d bytes)", memory), true
+		return fit
+	}
+	if work.bytes > harnessHostRoom(volume.Total, volume.Total, settings.StorageMargin) ||
+		volume.BytesPerSecond > 0 && work.bandwidth > volume.BytesPerSecond {
+		fit.resource, fit.impossible = fmt.Sprintf("storage (%d bytes, %d bytes/s)", work.bytes, work.bandwidth), true
+		return fit
+	}
+	if work.threads > sample.Logical {
+		fit.resource, fit.impossible = "CPU tokens", true
+		return fit
+	}
+	if sample.Pressure {
+		fit.resource = "memory"
+		return fit
+	}
+	available := harnessHostRoom(sample.Total, sample.Available, settings.MemoryMargin)
+	free := harnessHostRoom(volume.Total, volume.Free, settings.StorageMargin)
+	bandwidth := volume.BytesPerSecond
+	threads := sample.Logical
+	cores := sample.cores(settings)
+	var load float64
+	writers := 0
+	engineBusy := false
+	firstModel, protectModel, otherWork := false, false, false
+	for lease := range host.active {
+		held := lease.request.work
+		if work.readAhead > 0 && held.readAhead > 0 {
+			fit.resource = "cache already warming"
+			return fit
+		}
+		if !lease.retained && (lease.memory == 0 || memory == 0) {
+			fit.resource = "memory"
+			return fit
+		}
+		if !lease.retained && available < lease.memory {
+			fit.resource = "memory"
+			return fit
+		}
+		if !lease.retained {
+			available -= lease.memory
+		}
+		if lease.volume == volume.Name {
+			free -= held.bytes
+			if !lease.retained {
+				// Until the first measured transfer, let one writer copy
+				// establish throughput without competing with another.
+				if volume.BytesPerSecond == 0 && work.writer && held.writer && work.bytes > 0 && held.bytes > 0 {
+					fit.resource = "storage"
+					return fit
+				}
+				bandwidth -= held.transferRate(volume.BytesPerSecond, settings.SampleInterval)
+			}
+			if free < 0 || volume.BytesPerSecond > 0 && bandwidth < 0 {
+				fit.resource = "storage"
+				return fit
+			}
+		}
+		if !lease.retained {
+			load += lease.cpu
+		}
+		threads -= held.threads
+		if held.writer {
+			writers++
+		}
+		engineBusy = engineBusy || held.localEngine
+		firstModel = firstModel || held.localEngine && held.rank == harnessHostFirst
+		if held.localEngine && held.rank == harnessHostFirst {
+			history := host.history[held.kind]
+			protectModel = protectModel || lease.firstPending || lease.slowFirst || history != nil && history.slowSharing
+		}
+		otherWork = otherWork || !lease.retained && held.rank != harnessHostFirst
+	}
+	if work.writer {
+		fit.cpu = max(1, fit.cpu)
+	}
+	fit.spare = cores - max(load, sample.Load*cores)
+	switch {
+	case available < memory:
+		fit.resource = "memory"
+	case free < work.bytes || volume.BytesPerSecond > 0 && bandwidth < work.transferRate(volume.BytesPerSecond, settings.SampleInterval):
+		fit.resource = "storage"
+	case host.source.Phone && !sample.Foreground:
+		fit.resource = "foreground"
+	case sample.Thermal == "critical" && !work.waiting || sample.Thermal == "serious" && work.rank == harnessHostHelp:
+		fit.resource = "thermal"
+	case work.localEngine && engineBusy && host.source.Phone:
+		fit.resource = "engine"
+	// Until the active call sends a first token, an older good latency
+	// cannot justify sharing its engine. One successful measurement
+	// permits one companion, never an unmeasured burst of other work.
+	case firstModel && work.rank != harnessHostFirst && (protectModel || otherWork || sample.SoloFirstToken <= 0 || sample.FirstToken <= 0 || float64(sample.FirstToken) > float64(sample.SoloFirstToken)*(1+settings.EngineSlowdown)):
+		fit.resource = "first pass model speed"
+	case work.writer && writers >= min(settings.WriterLimit, max(1, int(math.Floor(cores*settings.WriterFraction)))):
+		fit.resource = "CPU for writer"
+	case threads < work.threads || max(sample.Load, load/cores) >= sample.target(settings):
+		fit.resource = "CPU"
+	}
+	return fit
+}
+
+// Prefer the fastest critical path, then least data moved, then spare capacity.
+// Keep data locality ahead of ordinary load balancing only while it can help.
+func harnessPreferHost(a, b *harnessHostFit, work harnessHostWork) bool {
+	if b == nil {
+		return true
+	}
+	if a.lowered != b.lowered && (work.shell || work.writer || work.localEngine || a.cpu >= 1) {
+		return !a.lowered
+	}
+	if work.critical && a.host.sample.Speed != b.host.sample.Speed {
+		return a.host.sample.Speed > b.host.sample.Speed
+	}
+	if !work.short && a.transfer != b.transfer {
+		return a.transfer < b.transfer
+	}
+	return a.spare > b.spare
+}
+
+// Ignore sleeping hosts. A full data holder can keep the request at most
+// once, and only if an eligible alternative actually exists.
+func (self *HarnessHostPool) chooseWithLock(request *harnessHostRequest, now time.Time) (*harnessHostFit, bool, error) {
+	work := request.work
+	var best, busy *harnessHostFit
+	var reason string
+	for _, target := range work.targets {
+		host := self.hosts[target.id]
+		if host == nil || !host.reachable || now.Sub(host.sample.At) > self.settings.MaximumAge || work.shell && !host.source.Enclave {
+			continue
+		}
+		fit := self.fitWithLock(host, work, target, now)
+		if fit.impossible {
+			reason = fit.resource
+			continue
+		}
+		if fit.resource != "" {
+			if busy == nil || fit.transfer < busy.transfer {
+				busy = &fit
+			}
+		} else if harnessPreferHost(&fit, best, work) {
+			best = &fit
+		}
+	}
+	if best != nil {
+		if busy != nil && !work.short && busy.transfer < best.transfer && now.Before(request.until) && !busy.lowered && busy.resource != "foreground" {
+			return busy, true, nil
+		}
+		return best, false, nil
+	}
+	if busy != nil {
+		return busy, false, nil
+	}
+	if reason != "" {
+		return nil, false, fmt.Errorf("no host fits the required %s", reason)
+	}
+	return nil, false, errors.New("no authorized host is reachable")
+}
+
+// Choose the first request that fits on this host. A larger head of queue
+// cannot prevent another host or a smaller request from making progress.
+func (self *HarnessHostPool) aheadWithLock(request *harnessHostRequest, host *harnessHost, now time.Time) bool {
+	for _, other := range self.queue {
+		if other == request {
+			break
+		}
+		fit, _, err := self.chooseWithLock(other, now)
+		if err == nil && fit.resource == "" && fit.host == host {
+			return true
+		}
+	}
+	return false
+}
+
+// Wait only after releasing the scheduler lock, using the run's clock and
+// deadline. A sponsor revocation while queued cancels the grant before use.
+func (self *Harness) reserveHost(ctx context.Context, work harnessHostWork) (*harnessHostLease, error) {
+	pool := self.hosts
+	if pool == nil || work.kind == "" || work.bytes < 0 || work.bandwidth < 0 || work.threads < 0 {
+		return nil, errors.New("invalid host request")
+	}
+	request := &harnessHostRequest{work: work, until: self.clock.Now().Add(pool.settings.LocalityWait)}
+	pool.stateLock.Lock()
+	pool.next++
+	request.ordinal = pool.next
+	index, _ := slices.BinarySearchFunc(pool.queue, request, func(a, b *harnessHostRequest) int {
+		if n := cmp.Compare(a.work.rank, b.work.rank); n != 0 {
+			return n
+		}
+		return cmp.Compare(a.ordinal, b.ordinal)
+	})
+	pool.queue = slices.Insert(pool.queue, index, request)
+	pool.stateLock.Unlock()
+	defer func() {
+		pool.stateLock.Lock()
+		pool.queue = slices.DeleteFunc(pool.queue, func(item *harnessHostRequest) bool { return item == request })
+		pool.changedWithLock()
+		pool.stateLock.Unlock()
+	}()
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		sources := pool.sourceSnapshot()
+		for _, target := range work.targets {
+			if source, ok := sources[target.id]; ok && !source.Allowed(ctx) {
+				pool.stateLock.Lock()
+				if current := pool.activeHostWithLock(source); current != nil && current.reachable {
+					current.reachable = false
+					pool.changedWithLock()
+				}
+				pool.stateLock.Unlock()
+			}
+		}
+		pool.stateLock.Lock()
+		now := self.clock.Now()
+		fit, locality, err := pool.chooseWithLock(request, now)
+		if err != nil {
+			pool.stateLock.Unlock()
+			return nil, err
+		}
+		host := fit.host
+		if fit.resource == "" && pool.aheadWithLock(request, host, now) {
+			fit.resource = "ready first-pass work"
+		}
+		if fit.resource == "" {
+			run, cancel := context.WithCancel(ctx)
+			lease := &harnessHostLease{pool: pool, host: host, request: request, memory: fit.memory, cpu: fit.cpu, volume: fit.volume, ctx: run, cancel: cancel,
+				firstPending: work.localEngine && work.rank == harnessHostFirst}
+			// An overlap ends an isolated speed sample even if the other
+			// call completes before this one produces its next token.
+			for other := range host.active {
+				if !other.retained {
+					lease.shared = true
+					other.shared = true
+				}
+			}
+			host.active[lease] = true
+			pool.stateLock.Unlock()
+			if !host.source.Allowed(ctx) || ctx.Err() != nil {
+				lease.close()
+				return nil, errors.New("host access ended")
+			}
+			return lease, nil
+		}
+		if work.readAhead > 0 {
+			// This optional optimization never queues a wait or displaces
+			// work. The active command can proceed with a cold cache.
+			pool.stateLock.Unlock()
+			return nil, errors.New("no spare capacity for cache hints")
+		}
+		on := work.on
+		on.On = fmt.Sprintf("host %s: %s", host.source.SidecarId, fit.resource)
+		on.Cause = HarnessWaitHost
+		changed := pool.changed
+		var yield []context.CancelFunc
+		if !locality {
+			yield = pool.yieldWithLock(request, fit, now)
+		}
+		pool.stateLock.Unlock()
+		for _, stop := range yield {
+			stop()
+		}
+		if locality {
+			on.Row, on.Deadline = "K-98", request.until
+			err = self.Wait(ctx, &on, changed, func() error { return nil })
+		} else {
+			on.Row = "K-97"
+			err = self.Wait(ctx, &on, changed, nil)
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+}

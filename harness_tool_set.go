@@ -30,7 +30,7 @@ var (
 	errHarnessToolTextInvalid    = errors.New("the tool catalog contains invalid UTF-8")
 	errHarnessToolSkillReserved  = errors.New("the tool skill uses a reserved system section")
 	errHarnessToolSkillConflict  = errors.New("the tool skills have different text for the same system section")
-	errHarnessToolLoadMode       = errors.New("tool loading requires a lean selection with tool support")
+	errHarnessToolLoadMode       = errors.New("tool loading requires a weak selection with tool support")
 	errHarnessToolLoadSnapshot   = errors.New("tool loading requires the preceding declaration snapshot")
 )
 
@@ -45,7 +45,8 @@ func harnessEstimateTokens(settings *HarnessSettings, byteCount int) int64 {
 
 // The tokens one tool's declaration takes in a request: its name, description and schema.
 func harnessToolTokens(settings *HarnessSettings, tool HarnessTool) int64 {
-	return harnessEstimateTokens(settings, len(tool.Name())+len(tool.Description())+len(tool.Schema()))
+	set := harnessToolSet{noJobs: !settings.jobsEnabled()}
+	return harnessEstimateTokens(settings, len(tool.Name())+len(tool.Description())+len(set.schema(tool)))
 }
 
 // The tool budget of a model: the catalog's where it gives one, else ToolBudgetFraction of its window; 0 where there
@@ -65,32 +66,34 @@ func harnessToolBudget(settings *HarnessSettings, entry *InferCatalogEntry) int6
 
 // One agent's tools, in the order a request declares them.
 type harnessToolSet struct {
-	names []string
-	tools []HarnessTool
-	specs []*HarnessToolSpec
+	// The admitted model or host disabled jobs, including the background parameter.
+	noJobs bool
+	names  []string
+	tools  []HarnessTool
+	specs  []*HarnessToolSpec
 	// the skills the tools come with, each once, in the order their first tool is declared
 	skills []*HarnessToolSkill
-	// Declarations captured by a strict proposal. A guided set keeps live tool references.
+	// Declarations captured by a strict proposal. A strong set keeps live tool references.
 	declarations []HarnessPiTool
 	coreSkill    string
 	// whether the profile's whole set did not fit and the small set was taken
 	small bool
 }
 
-// Which tools a selection requires. An empty ceiling allows all tools in the profile. A selection that is not lean
-// leaves out the tools only a lean agent declares.
+// Which tools a selection requires. An empty ceiling allows all tools in the profile. A selection that is not weak
+// leaves out the tools only a weak agent declares.
 type harnessToolSelection struct {
 	ceiling           []string
 	requireRegistered bool
 	requireAvailable  bool
 	deferDeclarations bool
-	lean              bool
+	weak              bool
 }
 
-// Builds a fresh ordered set from the current registry, with the live cost for guided selection.
+// Builds a fresh ordered set from the current registry, with the live cost for strong selection.
 func selectHarnessTools(ctx context.Context, settings *HarnessSettings, registry *HarnessToolRegistry, profile HarnessProfile,
 	names []string, skillText string, selection harnessToolSelection) (*harnessToolSet, int64, error) {
-	set := &harnessToolSet{}
+	set := &harnessToolSet{noJobs: !settings.jobsEnabled()}
 	tokens := harnessEstimateTokens(settings, len(skillText))
 	seen := map[string]bool{}
 	skills := map[string]bool{}
@@ -99,6 +102,12 @@ func selectHarnessTools(ctx context.Context, settings *HarnessSettings, registry
 			continue
 		}
 		seen[name] = true
+		if set.noJobs && harnessJobControl(name) {
+			if selection.requireAvailable {
+				return nil, 0, fmt.Errorf("%w: %s", ErrHarnessToolOff, name)
+			}
+			continue
+		}
 		if len(selection.ceiling) > 0 && !slices.Contains(selection.ceiling, name) {
 			return nil, 0, fmt.Errorf("%w: %q", errHarnessToolOutsideCeiling, name)
 		}
@@ -109,15 +118,21 @@ func selectHarnessTools(ctx context.Context, settings *HarnessSettings, registry
 			}
 			continue
 		}
-		if spec.LeanOnly && !selection.lean {
-			// guided never declares a lean-only tool, even one its ceiling names: the ceiling serves both modes
+		if _, explicit := tool.(harnessMailGate); explicit && !slices.Contains(selection.ceiling, name) {
+			if selection.requireRegistered {
+				return nil, 0, errHarnessToolOutsideCeiling
+			}
+			continue
+		}
+		if spec.WeakOnly && !selection.weak {
+			// strong never declares a weak-only tool, even one its ceiling names: the ceiling serves both strengths
 			continue
 		}
 		if available, conditional := tool.(HarnessToolAvailable); conditional && !available.Available(ctx) {
 			if selection.requireAvailable {
 				return nil, 0, fmt.Errorf("%w: %q", errHarnessToolUnavailable, name)
 			}
-			// Guided selection leaves tools out while their feature is unavailable.
+			// Strong selection leaves tools out while their feature is unavailable.
 			continue
 		}
 		set.names = append(set.names, name)
@@ -149,7 +164,7 @@ func harnessToolSetWithinBudget(set *harnessToolSet, tokens, budget int64) (*har
 func newHarnessToolSet(settings *HarnessSettings, registry *HarnessToolRegistry, profile HarnessProfile, named []string, skillText string, budget int64) (*harnessToolSet, error) {
 	ctx := context.Background()
 	if 0 < len(named) {
-		set, tokens, err := selectHarnessTools(ctx, settings, registry, profile, named, skillText, harnessToolSelection{requireRegistered: true})
+		set, tokens, err := selectHarnessTools(ctx, settings, registry, profile, named, skillText, harnessToolSelection{ceiling: named, requireRegistered: true})
 		if err != nil {
 			return nil, err
 		}
@@ -192,12 +207,24 @@ func (self *harnessToolSet) tokens(settings *HarnessSettings, skillText string) 
 }
 
 // The set's tools, then other's not among them, in order: a later system message can add a tool but never takes one
-// back, so a mode change declares both. Small only where both are.
+// back, so a change in strength declares both. Small only where both are.
 func (self *harnessToolSet) union(other *harnessToolSet) *harnessToolSet {
-	set := &harnessToolSet{small: self.small && other.small}
+	set := &harnessToolSet{noJobs: self.noJobs, small: self.small && other.small}
 	for _, from := range []*harnessToolSet{self, other} {
 		for i, name := range from.names {
 			set.add(name, from.tools[i], from.specs[i])
+		}
+	}
+	return set
+}
+
+// The set's tools that ceiling names, in the set's order, with the skills they come with: what a run whose head lists
+// more, a launched child's (harness_cache_affinity.go), may call.
+func (self *harnessToolSet) within(ceiling []string) *harnessToolSet {
+	set := &harnessToolSet{noJobs: self.noJobs, small: self.small}
+	for i, name := range self.names {
+		if slices.Contains(ceiling, name) {
+			set.add(name, self.tools[i], self.specs[i])
 		}
 	}
 	return set
@@ -262,7 +289,7 @@ func (self *harnessToolSet) captureDeclarations(settings *HarnessSettings, previ
 			}
 			declaration.Parameters = bytes.Clone(declaration.Parameters)
 		} else {
-			schema := tool.Schema()
+			schema := self.schema(tool)
 			if schema == nil {
 				// A nil RawMessage in a Pi declaration is recorded as JSON null.
 				schema = []byte("null")
@@ -289,7 +316,7 @@ func (self *harnessToolSet) captureDeclarations(settings *HarnessSettings, previ
 // The first capture from live tools is provisional. The turn loop owns proving, journaling and activating it.
 func (self *harnessToolSet) prepareLoad(ctx context.Context, settings *HarnessSettings, registry *HarnessToolRegistry, profile HarnessProfile,
 	ceiling, requested []string, skillText string, budget int64) (*harnessToolSet, error) {
-	selection := harnessToolSelection{ceiling: ceiling, requireRegistered: true, requireAvailable: true, deferDeclarations: true, lean: true}
+	selection := harnessToolSelection{ceiling: ceiling, requireRegistered: true, requireAvailable: true, deferDeclarations: true, weak: true}
 	names := slices.Concat(self.names, requested)
 	set, _, err := selectHarnessTools(ctx, settings, registry, profile, names, skillText, selection)
 	if err != nil {
@@ -316,8 +343,8 @@ type harnessToolLoadPatch struct {
 // Prepares one request against the last accepted proposal. The caller owns the verified selection, the original
 // ceiling and the binding of the preceding snapshot to the active system entries. No dispatch or journal changes here.
 func (self *harnessToolSet) prepareLoadPatch(ctx context.Context, settings *HarnessSettings, registry *HarnessToolRegistry, profile HarnessProfile,
-	ceiling, requested []string, selection *InferCatalogResolution) (*harnessToolLoadPatch, error) {
-	if selection == nil || selection.Entry == nil || selection.Entry.HarnessMode != HarnessModeLean || !selection.Entry.Tools {
+	ceiling, requested []string, selection *InferCatalogResolution, strength HarnessStrength) (*harnessToolLoadPatch, error) {
+	if selection == nil || selection.Entry == nil || strength != HarnessStrengthWeak || !selection.Entry.Tools {
 		return nil, errHarnessToolLoadMode
 	}
 	if self == nil || self.declarations == nil || len(self.names) != len(self.declarations) {

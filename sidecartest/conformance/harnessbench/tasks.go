@@ -7,7 +7,7 @@
 //   - staging   tasks join with their tools: 32 scored tasks at M11, 44 from M13a and all 50 from M13b, beside 6
 //               intent tasks at M11 and all 8 from M13a. A task that needs the enclave profile runs only where the
 //               bench has it, with bash; without it the stage leaves the task out, and its scores are a partial
-//               preflight kept out of mode selection (HARNESS-MODES.md).
+//               preflight kept out of strength selection (HARNESS-MODES.md).
 //   - reruns    a published measurement runs again on a model release, a Harness release, a fixture release, or
 //               when its milestone's task set grows.
 //
@@ -162,7 +162,7 @@ type Stage struct {
 
 // Stages the milestone's named tasks for the host. A task that needs the enclave profile runs there with bash, and is
 // left out where the host lacks it. A task either profile can run is staged on the local profile, the device's own,
-// so its profile holds across modes and rounds.
+// so its profile holds across strengths and rounds.
 func StageTasks(args StageArgs) (*Stage, error) {
 	if milestoneRank(args.Milestone) == 0 {
 		return nil, fmt.Errorf("harness bench stage: unknown milestone %q", args.Milestone)
@@ -208,7 +208,7 @@ func StageTasks(args StageArgs) (*Stage, error) {
 }
 
 // Whether the stage leaves out a scored task of its milestone. Its scores are then a partial preflight, reported as
-// such and kept out of mode selection.
+// such and kept out of strength selection.
 func (self *Stage) PartialPreflight() bool {
 	return 0 < len(self.OmittedTaskIds)
 }
@@ -242,9 +242,9 @@ func (self *Stage) Task(taskId string) (StagedTask, bool) {
 }
 
 // Scores a partial preflight: a host without the enclave profile runs the pinned milestone's stage on the pinned
-// billing leg, and every round of each mode covers exactly that stage's scored tasks, each under its staged profile
+// billing leg, and every round of each strength covers exactly that stage's scored tasks, each under its staged profile
 // and limit. The stage comes from the pins, never from the caller, so no stage can relax a task's profile or limit.
-// The scores select no mode: a host with the enclave profile runs the full measurement, which Compare and the paired
+// The scores select no strength: a host with the enclave profile runs the full measurement, which Compare and the paired
 // rule decide.
 func ScorePreflight(expected Provenance, rounds []Round) (Score, Score, error) {
 	if !hasPin(expected.HarnessVersion) || !hasPin(expected.Model) || !hasPin(expected.ModelVersion) || !hasPin(expected.FixtureVersion) {
@@ -261,11 +261,11 @@ func ScorePreflight(expected Provenance, rounds []Round) (Score, Score, error) {
 	for _, task := range stage.Tasks {
 		expectedTasks[task.TaskId] = expectedTask{limit: task.Limit, requiredProfile: task.Profile}
 	}
-	guided, lean, err := scoreModeRounds(expected, expectedTasks, rounds)
+	strong, weak, err := scoreStrengthRounds(expected, expectedTasks, rounds)
 	if err != nil {
 		return Score{}, Score{}, fmt.Errorf("harness bench preflight: %w", err)
 	}
-	return guided, lean, nil
+	return strong, weak, nil
 }
 
 // Why a published measurement must run again.
@@ -276,11 +276,12 @@ const (
 	RerunHarnessRelease RerunReason = "harness_release"
 	RerunFixtureRelease RerunReason = "fixture_release"
 	RerunTaskSetGrew    RerunReason = "task_set_grew"
+	RerunServingChanged RerunReason = "serving_changed"
 )
 
 // The reasons a measurement published under published must run again for current, in a fixed order; none where it
 // still stands. Both name the same model on the same billing leg, with every pin present. The bench cannot tell
-// whether a Harness release changed either mode, so every Harness release counts as one that may have. A current
+// whether a Harness release changed either strength, so every Harness release counts as one that may have. A current
 // milestone behind the published one is refused: the task set never shrinks.
 func RerunReasons(published Provenance, current Provenance) ([]RerunReason, error) {
 	for _, pins := range []Provenance{published, current} {
@@ -312,6 +313,9 @@ func RerunReasons(published Provenance, current Provenance) ([]RerunReason, erro
 	}
 	if len(TaskIds(published.Milestone)) < len(TaskIds(current.Milestone)) {
 		reasons = append(reasons, RerunTaskSetGrew)
+	}
+	if published.Serving != current.Serving {
+		reasons = append(reasons, RerunServingChanged)
 	}
 	return reasons, nil
 }

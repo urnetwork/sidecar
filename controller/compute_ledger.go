@@ -17,8 +17,8 @@
 //	ComputeSettle        the outcome committed to the row, open to settled, then the hold turned into an unsettled
 //	                     charge; compute_settle books the row from PostgreSQL and drops the charge after (BAL-M12-04)
 //	ComputeRelease       the row moved open to void, then the hold dropped
-//	ComputeWriteSettled  a host egress hour's, a refund's or an adjustment's row, written already settled, its derived
-//	                     key claiming its subject once
+//	ComputeWriteSettled  a host egress or storage hour's, a refund's or an adjustment's row, written already settled,
+//	                     its derived key claiming its subject once
 //
 // Every move is conditional on the row's state before it, so a repeated receipt, report or interval changes nothing
 // and one whose row is gone books nothing; each script acts once per operation key. Until the last script the
@@ -134,6 +134,10 @@ type ComputeHoldRequest struct {
 	Capacity ComputeProviderCapacity
 	// Set by ComputeHoldInterval from the committed incarnation state.
 	intervalMode model.ComputeIntervalHoldMode
+	// Set by ComputeHoldInterval: what the enclave's month has left for this interval beyond its other unbooked
+	// intervals, and at suspension, the network's indexer enclave's grace past the floor (compute_enclave_reserve.go).
+	intervalReserveNanoUsd int64
+	intervalGraceNanoUsd   int64
 }
 
 // What an admission came to.
@@ -248,15 +252,17 @@ func computeHoldCheck(settings *model.ComputeLedgerSettings, request *ComputeHol
 func computeHoldScript(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, request *ComputeHoldRequest, opKey operator.Id, shortfallMax int64) (*model.ComputeHoldResult, error) {
 	testHookBarrier("compute_ledger.hold.before", opKey.String())
 	result, err := model.ComputeProjectionHold(env, ctx, settings, &model.ComputeHoldRequest{
-		NetworkId:           request.NetworkId,
-		OpKey:               opKey,
-		Kind:                request.Kind,
-		Path:                request.Path,
-		HoldNanoUsd:         request.HoldNanoUsd,
-		ReserveNanoUsd:      request.ReserveNanoUsd,
-		Lines:               request.Lines,
-		ShortfallMaxNanoUsd: shortfallMax,
-		IntervalMode:        request.intervalMode,
+		NetworkId:              request.NetworkId,
+		OpKey:                  opKey,
+		Kind:                   request.Kind,
+		Path:                   request.Path,
+		HoldNanoUsd:            request.HoldNanoUsd,
+		ReserveNanoUsd:         request.ReserveNanoUsd,
+		Lines:                  request.Lines,
+		ShortfallMaxNanoUsd:    shortfallMax,
+		IntervalMode:           request.intervalMode,
+		IntervalReserveNanoUsd: request.intervalReserveNanoUsd,
+		IntervalGraceNanoUsd:   request.intervalGraceNanoUsd,
 	})
 	testHookBarrier("compute_ledger.hold.after", opKey.String())
 	return result, err
@@ -401,6 +407,9 @@ func ComputeHold(env operator.Env, ctx context.Context, settings *model.ComputeL
 	// the row, before anything can bind URnetwork to a provider for the call; bounded well inside the unconfirmed
 	// hold's age, so the confirm below follows its hold
 	row := computeHoldRow(effective, opKey, start, reserve)
+	if row.CostliestNanoUsd != nil && result.Line != nil {
+		row.BindingBudget = result.Line.BindingBudget()
+	}
 	inserted, stands, err := func() (bool, *model.ComputeOp, error) {
 		testHookBarrier("compute_ledger.row.before", opKey.String())
 		defer testHookBarrier("compute_ledger.row.after", opKey.String())
@@ -426,7 +435,7 @@ func ComputeHold(env operator.Env, ctx context.Context, settings *model.ComputeL
 				return nil, err
 			}
 		}
-		return computeIntervalConfirm(env, ctx, settings, request.intervalMode, row, false, rowPending), nil
+		return computeIntervalConfirm(env, ctx, settings, request.intervalMode, row, false, rowPending, request.intervalReserveNanoUsd), nil
 	}
 	if !rowPending && !inserted {
 		// a derived key's repeat: the first admission's row stands
@@ -534,7 +543,8 @@ const (
 
 // What a settlement came to.
 type ComputeSettleAnswer struct {
-	State ComputeSettleState
+	OverrunNanoUsd int64
+	State          ComputeSettleState
 	// For settled and repeat: the outcome the row holds, its amount cut to the hold where a kind held at its worst case
 	// passed it, a direct call's the provider's whole charge, which its network is charged (QD-1678); its absorbed
 	// amount is zero.
@@ -571,7 +581,7 @@ func ComputeSettle(env operator.Env, ctx context.Context, settings *model.Comput
 		return nil, err
 	}
 	testHookBarrier("compute_ledger.outcome.before", request.OpKey.String())
-	moved, err := model.ComputeOpSettle(env, ctx, request.NetworkId, request.OpKey, direct, outcome)
+	moved, err := model.ComputeOpSettle(env, ctx, settings, request.NetworkId, request.OpKey, direct, outcome)
 	testHookBarrier("compute_ledger.outcome.after", request.OpKey.String())
 	if errors.Is(err, model.ErrComputeOpNotFound) {
 		return &ComputeSettleAnswer{State: ComputeSettleGone}, nil
@@ -589,11 +599,14 @@ func ComputeSettle(env operator.Env, ctx context.Context, settings *model.Comput
 	default:
 		return nil, fmt.Errorf("compute ledger: a settlement left its row %s", op.State)
 	}
-	answer := &ComputeSettleAnswer{State: ComputeSettleRepeat, Outcome: op.Outcome}
+	answer := &ComputeSettleAnswer{State: ComputeSettleRepeat, Outcome: op.Outcome, OverrunNanoUsd: model.ComputeOpOverrunNanoUsd(op)}
 	committedAt := op.Outcome.SettleTime
 	if moved.Moved {
 		answer.State = ComputeSettleSettled
 		committedAt = clock.Now()
+		if direct {
+			computeDirectSettled(env, ctx, op, moved.Overrun)
+		}
 	}
 	if settings.SettleScriptWindow < clock.Now().Sub(committedAt) {
 		// late: a booking may already have dropped this operation, and its memo gone; the drop counts it instead
@@ -758,23 +771,26 @@ func computeDropSearchVoid(env operator.Env, ctx context.Context, settings *mode
 // One operation written already settled (§9.7): a host egress hour, a refund or a support adjustment.
 type ComputeSettledWrite struct {
 	NetworkId operator.Id
-	// Its derived key: ComputeOpKeyForEgressHour, ComputeOpKeyForRefund (of SubjectRef, the charge it returns) or
-	// ComputeOpKeyForAdjustment.
+	// Its derived key: ComputeOpKeyForEgressHour, ComputeOpKeyForStorageHour, ComputeOpKeyForRefund (of SubjectRef, the
+	// charge it returns) or ComputeOpKeyForAdjustment.
 	OpKey operator.Id
-	// enclave_host_egress, adjustment, or for a refund the kind of the charge it returns.
+	// enclave_host_egress, storage, adjustment, or for a refund the kind of the charge it returns.
 	Kind model.ComputeChargeKind
-	// The enclave, the charge a refund returns, or the support case.
+	// The enclave, the network a storage hour charges, the charge a refund returns, or the support case.
 	SubjectRef operator.Id
-	// As the charge's: the nil id and provider 0 for an adjustment; for a refund, the refunded charge's.
+	// As the charge's: the nil id and provider 0 for an adjustment and a storage hour; for a refund, the refunded
+	// charge's.
 	SidecarId operator.Id
 	AgentId   *operator.Id
 	MemberId  *operator.Id
 	EnclaveId *operator.Id
 	CatalogId *string
 	Provider  int16
-	// Its charge's start: the egress hour's start; a refund's or an adjustment's first write, which the claim keeps.
+	// Its charge's start: the egress or storage hour's start; a refund's or an adjustment's first write, which the
+	// claim keeps.
 	StartTime time.Time
-	// A refund's amount is negative; a host egress hour's is a charge; an adjustment's is a debit or a credit.
+	// A refund's amount is negative; a host egress or storage hour's is a charge; an adjustment's is a debit or a
+	// credit.
 	Outcome *ComputeOutcome
 }
 
@@ -805,6 +821,12 @@ func computeWriteCheck(write *ComputeSettledWrite) error {
 	case write.Kind == model.ComputeChargeKindAdjustment:
 		if write.SidecarId != zero || write.Provider != 0 || write.MemberId != nil || write.AgentId != nil {
 			return fmt.Errorf("%w: an adjustment counts to the network's own line", ErrComputeLedgerArgs)
+		}
+	case write.Kind == model.ComputeChargeKindStorage && 0 <= amount:
+		// the hosted store's hour draws the balance and no budget, counted to the network's own line (§48.11)
+		if write.SidecarId != zero || write.Provider != 0 || write.MemberId != nil || write.AgentId != nil ||
+			write.EnclaveId != nil || write.CatalogId != nil || write.SubjectRef != write.NetworkId {
+			return fmt.Errorf("%w: a storage hour counts to the network's own line, its subject the network", ErrComputeLedgerArgs)
 		}
 	case amount < 0 && write.Kind.Written():
 		// a refund: a negative charge of the kind it returns, keyed by the charge it names

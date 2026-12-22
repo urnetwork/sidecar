@@ -19,20 +19,68 @@ package sidecar
 import (
 	"errors"
 	"sync"
+	"sync/atomic"
 )
 
 // The plans component's name among the Sidecar's compute components.
 const planComponentName = "plans"
 
+// The scoped sealer for personal plan records alone.
+const planConnectionComponentName = "plan_connections"
+
 // Registers the plans component, which every Sidecar on a compute leg then constructs.
 func init() {
 	registerComputeComponent(planComponentName, newSidecarPlans, nil)
+	registerComputeComponent(planConnectionComponentName, newPlanConnectionStore, (*ConnectionStore).close)
 }
 
-// The plans component on one Sidecar: its support log and the report its plan sources share.
+// The plans component on one Sidecar: its support log, the report its plan sources share, and its plan store, made
+// at first use, since the connection store it reads may construct after this component.
 type sidecarPlans struct {
-	supportLog SupportLogWriter
-	report     *planDefinitionsReport
+	// A managed task link owns no plan credentials.
+	google atomic.Pointer[googlePlanRegistration]
+	// Active only for the full, enrolled ur.io Worker.
+	page atomic.Pointer[PlanPageHost]
+	// Per-network, short-lived second account decisions. Only a random
+	// request id and a one-shot response channel live here, never a token.
+	decisionLock sync.Mutex
+	decisions    map[string]chan bool
+	supportLog   SupportLogWriter
+	report       *planDefinitionsReport
+
+	storeLock sync.Mutex
+	store     *PlanStore
+	renewer   *PlanRenewer
+	end       *PlanEnd
+}
+
+// The Sidecar's plan store (plan_store.go), made once over its connection store and plan definitions, with the
+// Sidecar's own word on whether it is an enclave read at each use.
+func (self *sidecarPlans) planStore(sidecar *Sidecar) (*PlanStore, error) {
+	self.storeLock.Lock()
+	defer self.storeLock.Unlock()
+	if self.store != nil {
+		return self.store, nil
+	}
+	connections, err := sidecarComputeComponent[ConnectionStore](sidecar, planConnectionComponentName)
+	if err != nil {
+		return nil, err
+	}
+	definitions, err := sidecar.PlanDefinitionSource()
+	if err != nil {
+		return nil, err
+	}
+	store, err := newPlanStore(&planStoreArgs{
+		Connections: connections,
+		Definitions: definitions,
+		Enclave:     func() bool { return webSearchSidecarEnclave(sidecar) },
+	})
+	if err != nil {
+		return nil, err
+	}
+	store.supportLog = self.supportLog
+	self.store = store
+	return store, nil
 }
 
 // The Sidecar's plans component, writing to its support log, or to none where it keeps none.

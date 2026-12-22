@@ -1,14 +1,16 @@
 //go:build !ios_extension && !sidecar_http
 
+// Verify the local measured image recipe and its negative controls.
 package sidecar
 
 import (
 	"bytes"
 	"compress/gzip"
 	"crypto/md5"
-	"encoding/base64"
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -105,14 +107,39 @@ func TestEnclaveImageDefinitionLint(t *testing.T) {
 		t.Fatal("the guest enables io_uring")
 	}
 
-	lock := strings.Split(strings.TrimSpace(read("pig.lock")), "\n")
-	if len(lock) != 3 || lock[0] != "module=github.com/MichaelKinsy/PiG" ||
-		!regexp.MustCompile(`^version=v[0-9]+\.[0-9]+\.[0-9]+$`).MatchString(lock[1]) || !strings.HasPrefix(lock[2], "sum=h1:") {
-		t.Fatal("pig.lock must name a released module and its checksum")
+	// HIMP-12: the image carries no PiG (DESIGN-SECOND-PASS entry 22, D-HIMP-7, D-HIMP-20). Its staged inputs are ur, the
+	// Rust toolchain, the kernel package and the two package locks alone, no pin is left, and no file of the recipe or
+	// of the containers' definitions, the package lists among them, names it.
+	requires("build.sh", script,
+		"for artifact in ur rust-toolchain.tar linux-image-ur-enclave.deb guest.packages.lock container.packages.lock; do",
+		`test "$(wc -l < "$staged/artifacts.sha256")" -eq 5`)
+	if _, err := os.Stat(filepath.Join("enclave/image", "pig.lock")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the image still pins PiG: %v", err)
 	}
-	digest, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(lock[2], "sum=h1:"))
-	if err != nil || len(digest) != 32 {
-		t.Fatalf("invalid PiG checksum: %v", err)
+	pig := regexp.MustCompile(`(?i)\bpig\b`)
+	for _, root := range []string{"enclave/image", "enclave/container"} {
+		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if pig.MatchString(entry.Name()) {
+				t.Errorf("%s names PiG", path)
+			}
+			if entry.IsDir() {
+				return nil
+			}
+			content, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			if pig.Match(content) {
+				t.Errorf("%s names PiG", path)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -144,8 +171,17 @@ func TestEnclaveImageStagedPolicyRefusesWidening(t *testing.T) {
 		mask      string
 		alias     string
 		bootAlias bool
+		cloud     string
 	}{
 		{name: "measured guest"},
+		{name: "GCP guest", cloud: "gcp"},
+		{name: "AWS guest", cloud: "aws"},
+		{name: "cross-cloud command", cloud: "aws", file: unitPath, change: func(input []byte) []byte {
+			return bytes.ReplaceAll(input, []byte("cloud:aws"), []byte("cloud:gcp"))
+		}, refusal: "boot must check the early firewall"},
+		{name: "broker volume on cloud", cloud: "gcp", file: unitPath, change: func(input []byte) []byte {
+			return append(input, []byte("\nExecStopPost=-/usr/bin/umount /run/ur-enclave/launch\n")...)
+		}, refusal: "broker launch in a measured cloud image"},
 		{
 			name: "enabled provider service", file: "usr/lib/systemd/system/multi-user.target.wants/provider.service",
 			content: "[Service]\nExecStart=/usr/bin/provider\n", refusal: "outside the enabled unit policy",
@@ -241,6 +277,9 @@ func TestEnclaveImageStagedPolicyRefusesWidening(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if path == unitPath && example.cloud != "" {
+				content = testMeasuredCloudUnit(t, recipe, example.cloud)
+			}
 			if path == example.file && example.change != nil {
 				content = example.change(content)
 			}
@@ -279,7 +318,25 @@ func TestEnclaveImageStagedPolicyRefusesWidening(t *testing.T) {
 		if err := os.Symlink("../ur-enclave-boot.service", filepath.Join(wants, "ur-enclave-boot.service")); err != nil {
 			t.Fatal(err)
 		}
-		command := exec.CommandContext(t.Context(), "sh", filepath.Join(recipe, "verify-staged-image.sh"), "guest", root)
+		verifier := recipe
+		if example.cloud != "" {
+			verifier = t.TempDir()
+			for _, file := range []string{"verify-staged-image.sh", "verify-staged-units.py"} {
+				data, err := os.ReadFile(filepath.Join(recipe, file))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(verifier, file), data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for file, data := range map[string][]byte{"cloud-launch": []byte("cloud:" + example.cloud + "\n"), "ur-enclave-boot.service": testMeasuredCloudUnit(t, recipe, example.cloud)} {
+				if err := os.WriteFile(filepath.Join(verifier, file), data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		command := exec.CommandContext(t.Context(), "sh", filepath.Join(verifier, "verify-staged-image.sh"), "guest", root)
 		output, err := command.CombinedOutput()
 		if example.refusal == "" {
 			if err != nil {
@@ -584,8 +641,9 @@ esac
 			"UR_ENCLAVE_TEST_UKI="+filepath.Join(fixture, "uki-"+example.name+".efi"), "UR_ENCLAVE_TEST_INITRD="+filepath.Join(fixture, "initrd"))
 		output, err := command.CombinedOutput()
 		if example.refusal == "" {
-			if err != nil {
-				t.Errorf("%s was refused: %v: %s", example.name, err, output)
+			want := strings.Repeat("1", 32) + strings.Repeat("2", 32) + "\n"
+			if err != nil || string(output) != want {
+				t.Errorf("%s did not return the verified root: %v: %s", example.name, err, output)
 			}
 		} else if err == nil || !strings.Contains(string(output), example.refusal) {
 			t.Errorf("%s: expected %q refusal, got %v: %s", example.name, example.refusal, err, output)

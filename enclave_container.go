@@ -24,7 +24,7 @@
 //	           Start refuses to run a container with no firewall to admit its veth, before the veth can carry a
 //	           packet; the veth's host end also drops a source outside its prefix by strict reverse-path filtering
 //	hooks      Exec runs a tool process or an SSH session's program inside a running container's namespaces, under
-//	           the same filter (HARN's bash, git and pig; SSH.md's agent and edit sessions); RootHandle is an O_PATH
+//	           the same filter (HARN's bash and git; SSH.md's agent and edit sessions); RootHandle is an O_PATH
 //	           descriptor of the container's root, for the Harness's file tools to open beneath with openat2's
 //	           RESOLVE_IN_ROOT (EnclaveContainerOpenInRoot); ListenInNamespace opens a listener on the container's
 //	           own loopback, in its network namespace, for the gateway (GW C§8.7); LeaderPid names the container's
@@ -619,6 +619,8 @@ func (self *EnclaveContainerPlan) mountAt(target string) *EnclaveContainerMount 
 
 // One process to run inside a running container (Exec): HARN's tool processes, SSH.md's sessions' programs.
 type EnclaveContainerExec struct {
+	// Only a person’s SSH session may acquire a controlling terminal.
+	terminal bool
 	// The user inside the container: "root", or "<uid>:<gid>" in the container's own ids. Agents run as root
 	// (§11.10).
 	User string
@@ -668,6 +670,8 @@ func (self *EnclaveContainerExec) environment(searchPath string) ([]string, erro
 
 // One command the system runs outside a container: the runtime's supervisor, or an Exec's shim.
 type EnclaveContainerCommand struct {
+	// Only a person’s SSH session may acquire a controlling terminal.
+	terminal bool
 	// The program's path and its arguments.
 	Argv []string
 	// argv[0] as the process sees it, when it differs from Argv[0]: the seccomp shim's name. Empty is Argv[0].

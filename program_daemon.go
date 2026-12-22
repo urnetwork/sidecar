@@ -16,12 +16,13 @@
 //	                  (ProgramStatusView), as the sdk's Programs().Subscribe reads them over a remote backend
 //	program.items     {program, step, run?, state?, search?, cursor?}: a page of one step's items of the program's run
 //	                  this device runs (ProgramItemsPage), ur program show --items
+//	program.single_attempt {program, version, single_attempt} on the specified network, confirmed by the person
 //	program.favorite  {program, favorite}: the person's act
 //	program.stop      {program}: the person's act; aborts this device's agents of the program (ProgramStopResult)
 //	program.run       {program, inputs?, enclave?}: the person's act (PROG-M13-05); starts a run from the program's
 //	                  manifest on this device's Harness, the inputs the person's own, and opens the entry agent's view so
 //	                  ur harness follows it (ProgramRunResult); a refusal names its agent or input and why
-//	                  (ProgramRunRefusedError's text), and an enclave answers not_built
+//	                  (ProgramRunRefusedError's text), and an enclave needs an independent confirmed person
 //
 // A person's act (favorite, stop, run, and every later task's export, import, trust, share and schedule) is refused to a
 // caller with a harness process among its ancestors unless ur confirmed it on /dev/tty (Sidecar.HarnessAncestor, the
@@ -38,17 +39,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // The local control methods.
 const (
-	DaemonMethodProgramList     = "program.list"
-	DaemonMethodProgramShow     = "program.show"
-	DaemonMethodProgramFavorite = "program.favorite"
-	DaemonMethodProgramStop     = "program.stop"
-	DaemonMethodProgramRun      = "program.run"
-	DaemonMethodProgramStatus   = "program.status"
-	DaemonMethodProgramItems    = "program.items"
+	DaemonMethodProgramList          = "program.list"
+	DaemonMethodProgramShow          = "program.show"
+	DaemonMethodProgramFavorite      = "program.favorite"
+	DaemonMethodProgramPick          = "program.pick"
+	DaemonMethodProgramSingleAttempt = "program.single_attempt"
+	DaemonMethodProgramStop          = "program.stop"
+	DaemonMethodProgramRun           = "program.run"
+	DaemonMethodProgramRefine        = "program.refine"
+	DaemonMethodProgramStatus        = "program.status"
+	DaemonMethodProgramItems         = "program.items"
 )
 
 // program.list's params: the saved Favorites alone, or the list's parts.
@@ -85,6 +90,22 @@ type DaemonProgramParams struct {
 	Program string `json:"program"`
 }
 
+// A confirmed choice made in the settings of the displayed version only.
+type DaemonProgramPickParams struct {
+	Network      string       `json:"network,omitempty"`
+	Program      string       `json:"program"`
+	Pick         *ProgramPick `json:"pick"`
+	Acknowledged bool         `json:"acknowledged,omitempty"`
+}
+
+// A person changes one reviewed program version. An absent preference is invalid.
+type DaemonProgramSingleAttemptParams struct {
+	Network       string `json:"network"`
+	Program       string `json:"program"`
+	Version       string `json:"version"`
+	SingleAttempt *bool  `json:"single_attempt"`
+}
+
 // program.favorite's params.
 type DaemonProgramFavoriteParams struct {
 	Network  string `json:"network,omitempty"`
@@ -92,13 +113,23 @@ type DaemonProgramFavoriteParams struct {
 	Favorite *bool  `json:"favorite"`
 }
 
-// program.run's params.
-type DaemonProgramRunParams struct {
+// A model is chosen by catalog name only. Review is empty during preview.
+type DaemonProgramRefineParams struct {
 	Network string `json:"network,omitempty"`
 	Program string `json:"program"`
+	On      *bool  `json:"on"`
+	Model   string `json:"model,omitempty"`
+	Review  string `json:"review,omitempty"`
+}
+
+// program.run's params.
+type DaemonProgramRunParams struct {
+	Deadline time.Time `json:"deadline,omitzero"`
+	Network  string    `json:"network,omitempty"`
+	Program  string    `json:"program"`
 	// Each input by name: a file input's text as its caller read it, a date as YYYY-MM-DD.
 	Inputs map[string]string `json:"inputs,omitempty"`
-	// An enclave to run in, by name; "" runs on this device. Refused not_built until PROG-M14-01.
+	// An enclave to run in, by name; "" runs on this device. A remote target also needs an attended control.
 	Enclave string `json:"enclave,omitempty"`
 }
 
@@ -111,6 +142,7 @@ type DaemonProgramFavoriteReply struct {
 // What the methods are built on: the list a call's network reaches, its runs, and whether its caller runs under a
 // harness.
 type programDaemonSource struct {
+	refine       func(context.Context, *DaemonCall, string, *ProgramRefineArgs) (*ProgramRefineView, error)
 	list         func(ctx context.Context, call *DaemonCall, network string) (*ProgramList, error)
 	run          func(ctx context.Context, call *DaemonCall, network string, args *ProgramRunArgs) (*ProgramRunResult, error)
 	underHarness func(ctx context.Context, call *DaemonCall) bool
@@ -145,6 +177,9 @@ func ProgramDaemonMethods(daemon *Daemon) []*DaemonMethod {
 			if err != nil {
 				return nil, err
 			}
+			if args.Enclave != "" && args.enclaveHost != sidecar {
+				return nil, ErrProgramConfirmationRequired
+			}
 			run, err := sidecar.ProgramRun()
 			if err != nil {
 				return nil, err
@@ -154,6 +189,17 @@ func ProgramDaemonMethods(daemon *Daemon) []*DaemonMethod {
 				harness.OpenView(agent)
 			}
 			return run.Start(ctx, args)
+		},
+		refine: func(ctx context.Context, call *DaemonCall, network string, args *ProgramRefineArgs) (*ProgramRefineView, error) {
+			core, err := hosted(call, network)
+			if err != nil {
+				return nil, err
+			}
+			var origin *MemberHarnessConfigUpdateArgs
+			if call.Confirmed {
+				origin = &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}
+			}
+			return core.RefineProgram(ctx, origin, args)
 		},
 		underHarness: programDaemonUnderHarness(daemon),
 	})
@@ -180,6 +226,7 @@ func programDaemonUnderHarness(daemon *Daemon) func(ctx context.Context, call *D
 // call's network reaches, its runs (nil refusing program.run as unavailable), and whether its caller runs under a
 // harness process, nil reading as under one, the closed reading.
 type DaemonProgramArgs struct {
+	Refine          func(context.Context, *DaemonCall, string, *ProgramRefineArgs) (*ProgramRefineView, error)
 	List            func(ctx context.Context, call *DaemonCall, network string) (*ProgramList, error)
 	Run             func(ctx context.Context, call *DaemonCall, network string, args *ProgramRunArgs) (*ProgramRunResult, error)
 	HarnessAncestor func(ctx context.Context, call *DaemonCall) bool
@@ -196,7 +243,7 @@ func NewDaemonProgramMethods(args *DaemonProgramArgs) []*DaemonMethod {
 	if underHarness == nil {
 		underHarness = func(ctx context.Context, call *DaemonCall) bool { return true }
 	}
-	return programDaemonMethods(nil, &programDaemonSource{list: args.List, run: args.Run, underHarness: underHarness})
+	return programDaemonMethods(nil, &programDaemonSource{list: args.List, run: args.Run, refine: args.Refine, underHarness: underHarness})
 }
 
 // The methods over source; daemon serves the qualified Favorites read.
@@ -237,6 +284,50 @@ func programDaemonMethods(daemon *Daemon, source *programDaemonSource) []*Daemon
 				return nil, err
 			}
 			return list.Show(ctx, id)
+		}},
+		{Name: DaemonMethodProgramPick, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+			var params DaemonProgramPickParams
+			if err := programDaemonParams(call, DaemonMethodProgramPick, &params); err != nil {
+				return nil, err
+			}
+			// A prompt's process cannot change a pick, even with a confirmation bit.
+			if !call.Confirmed || source.underHarness(ctx, call) {
+				return nil, ErrProgramPersonAct
+			}
+			id, err := programDaemonId(params.Program)
+			if err != nil {
+				return nil, err
+			}
+			list, err := source.list(ctx, call, params.Network)
+			if err != nil {
+				return nil, err
+			}
+			return nil, list.SetPick(ctx, id, params.Pick, params.Acknowledged, true)
+		}},
+		{Name: DaemonMethodProgramSingleAttempt, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+			var params DaemonProgramSingleAttemptParams
+			if err := programDaemonParams(call, DaemonMethodProgramSingleAttempt, &params); err != nil {
+				return nil, err
+			}
+			if !call.Confirmed || source.underHarness(ctx, call) {
+				return nil, ErrProgramPersonAct
+			}
+			if params.Network == "" || params.SingleAttempt == nil {
+				return nil, ErrProgramInvalid
+			}
+			id, err := programDaemonId(params.Program)
+			if err != nil {
+				return nil, err
+			}
+			version, err := programDaemonId(params.Version)
+			if err != nil {
+				return nil, err
+			}
+			list, err := source.list(ctx, call, params.Network)
+			if err != nil {
+				return nil, err
+			}
+			return list.SetSingleAttempt(ctx, id, version, *params.SingleAttempt, true)
 		}},
 		{Name: DaemonMethodProgramFavorite, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 			var params DaemonProgramFavoriteParams
@@ -283,21 +374,49 @@ func programDaemonMethods(daemon *Daemon, source *programDaemonSource) []*Daemon
 		}},
 		{Name: DaemonMethodProgramRun, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 			var params DaemonProgramRunParams
-			if err := programDaemonParams(call, DaemonMethodProgramRun, &params); err != nil {
+			if err := programRunWire(call, &params); err != nil {
 				return nil, err
 			}
 			id, err := programDaemonId(params.Program)
 			if err != nil {
 				return nil, err
 			}
-			if err := programPersonAct(ctx, call, source); err != nil {
+			if params.Enclave != "" && !params.Deadline.IsZero() {
+				return nil, fmt.Errorf("%w: a manual deadline cannot be sent to an enclave", ErrProgramInvalid)
+			}
+			args := &ProgramRunArgs{Program: id, Inputs: params.Inputs, Enclave: params.Enclave, Deadline: params.Deadline, Confirmed: true}
+			if params.Enclave != "" {
+				args.enclaveCaller = programDaemonEnclavePermit(daemon, call, params.Network, source, args)
+				if args.enclaveCaller == nil || !args.enclaveAuthorized(ctx) {
+					return nil, ErrProgramConfirmationRequired
+				}
+			} else if err := programPersonAct(ctx, call, source); err != nil {
 				return nil, err
 			}
 			if source.run == nil {
 				return nil, fmt.Errorf("%w: program runs", ErrComputeComponentUnavailable)
 			}
-			return source.run(ctx, call, params.Network, &ProgramRunArgs{Program: id, Inputs: params.Inputs,
-				Enclave: params.Enclave, Confirmed: true})
+			return source.run(ctx, call, params.Network, args)
+		}},
+		{Name: DaemonMethodProgramRefine, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+			var params DaemonProgramRefineParams
+			if err := programDaemonParams(call, DaemonMethodProgramRefine, &params); err != nil {
+				return nil, err
+			}
+			id, err := programDaemonId(params.Program)
+			if err != nil {
+				return nil, err
+			}
+			if params.On == nil || !*params.On && params.Model != "" {
+				return nil, ErrProgramInvalid
+			}
+			if source.underHarness(ctx, call) || call.Confirmed != (params.Review != "") {
+				return nil, ErrProgramPersonAct
+			}
+			if source.refine == nil {
+				return nil, ErrComputeComponentUnavailable
+			}
+			return source.refine(ctx, call, params.Network, &ProgramRefineArgs{Program: id, On: *params.On, Model: params.Model, Review: params.Review})
 		}},
 		{Name: DaemonMethodProgramStatus, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 			var params DaemonProgramStatusParams

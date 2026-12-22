@@ -130,3 +130,45 @@ def norm_decider(raw, status):
 
 def words(s):
     return len(s.split())
+
+def folded_answer(item):
+    """Read the dated owner decisions and the two series answered by the second-pass design."""
+    qid, text = item['id'], item['text']
+    decision = re.search(r'\*\*Decided by the owner (\d{4}-\d\d-\d\d) \((CO-\d+)(?:, item \d+)?\):', text)
+    if decision:
+        return 'decided', f'decided ({decision[2]}, {decision[1]})'
+    if '*Answer:*' in text and '*Decider:* peer review.' in text:
+        for prefix, entry in (('Q-MAILDNS-', 11), ('Q-BW-', 19)):
+            if qid.startswith(prefix):
+                note = f"answered by entry {entry}'s design"
+                amended = re.search(r'Its change to owner decision (\d+) was accepted by the owner \d{4}-\d\d-\d\d \((CO-\d+),', text)
+                if amended:
+                    note += f'; its change to owner decision {amended[1]} accepted ({amended[2]})'
+                return 'answered', note
+    return None
+
+
+def metadata_span(family, numbers, yaml, design):
+    """Validate one family of metadata row IDs and render its ranges for Appendix G."""
+    def span(first, last):
+        if first == last:
+            return f'{family}-{first}'
+        join = 'and' if last == first + 1 else 'to'
+        return f'{family}-{first} {join} {family}-{last}'
+
+    ns = sorted(numbers)
+    if family != 'api':
+        assert ns and ns == list(range(1, len(ns) + 1)), (family, ns)
+        return span(1, len(ns))
+
+    # QD-1029 cancelled the proposed api-16 before it ever became a row.
+    # QD-2107 resumes at api-17. A withdrawn row, by contrast, keeps its ID.
+    owner = (design / 'owner' / 'DECISIONS.md').read_text()
+    entries = re.findall(r'^588\. \*\*sockets authenticates .*?(?=\n\n|\Z)', owner, re.M | re.S)
+    assert len(entries) == 1, 'missing or repeated owner decision 588'
+    assert "the §2.8 row a later answer had asked for them (the build's ledger, QD-1022), which is not added." in entries[0]
+    assert "the build's ledger, QD-1029). It reverses the answers to QD-040, QD-797, QD-848, QD-993, QD-1012, QD-1013 and QD-1022." in entries[0]
+    history = "# v55, updated 2026-11-18 for the owner's answer QD-1029 (owner decision 588), adds no row: sockets authenticates"
+    assert yaml.splitlines().count(history) == 1, 'missing or repeated §2.8 retirement under QD-1029'
+    assert ns == list(range(1, 16)) + list(range(17, len(ns) + 2)), (family, ns)
+    return span(1, 15) if len(ns) == 15 else span(1, 15) + ' and ' + span(17, ns[-1])

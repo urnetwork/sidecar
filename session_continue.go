@@ -17,7 +17,7 @@
 //	context   the path from that node to its root, into another run where a parent link crosses, cut above the first
 //	          node whose body this device does not hold (erased, withheld, dropped), which a rebuild reads unverifiable;
 //	          a node that failed the reader's checks refuses the whole continuation. A part not held reads as its marker
-//	          (§24.10's after row) and makes the new run's calls inexact. The context is harness-2's of that path: the
+//	          (§24.10's after row) and makes the new run's calls inexact. The context is harness-3's of that path: the
 //	          system messages on it, then the messages from its newest compaction on
 //	taint     the new run starts tainted (reason inherited) if any node of that context is flagged, untrusted (a tagged
 //	          sidecar other than the member's own enclave wrote it, D-CTXH-9) or holds the Harness's untrusted member;
@@ -31,7 +31,7 @@
 //	record    the new run's stage-2 context entry names continues_run_id and continues_entry_id, the old run and the
 //	          session_entry of the node it continues (RECORD.md section 4.3 as Appendix D amends it), so an erasure
 //	          finds the continuation
-//	enclave   continuing into an enclave is CTXH-M14-01's, refused here
+//	enclave   the person's confirmation binds an enclave and its incarnation to this plan (session_continue_enclave.go)
 //	store     a run is read from this device's vault in the network's current store, and continues or forks only where
 //	          that store is read (D-CTXH-5, D-HARN-17): on Community the network store or this device's island, so a run
 //	          of a store this device does not read is not found here. A read of what this device's cache lacks while
@@ -81,7 +81,7 @@ var (
 	// not be read: a fork goes on where a continue is refused.
 	ErrSessionContinueLive = errors.New("session continue: the run is live; fork it, or continue once it is idle")
 	// Into an enclave: CTXH-M14-01's, with HARN-M14-04's harness_continue and the person's confirmation.
-	ErrSessionContinueEnclave = errors.New("session continue: continuing a run in an enclave is not built yet")
+	ErrSessionContinueEnclave = errors.New("session continue: no admitted agents' enclave for this continuation")
 	// The run's tip is not held on this device: its body is withheld past a cap, dropped or erased, so it continues
 	// only on its own device, or as a fork of an earlier node.
 	ErrSessionContinueUnheld = errors.New("session continue: the run's newest node is not held here")
@@ -101,15 +101,18 @@ type SessionContinueSpec struct {
 	Model string `json:"model,omitempty"`
 	// The new agent's registered name; empty takes the harness config's default.
 	Name string `json:"name,omitempty"`
-	// An enclave to continue in: refused until CTXH-M14-01.
-	Enclave string `json:"enclave,omitempty"`
+	// The agents' enclave the person selected. A continuation there requires the exact preview they confirmed.
+	Enclave   string               `json:"enclave,omitempty"`
+	Confirmed *SessionContinuePlan `json:"confirmed_plan,omitempty"`
 }
 
 // What a continuation would take before it starts: DESIGN-UI.md's T10, where it last ran, the model, and what carries
 // over.
 type SessionContinuePlan struct {
-	RunId Id                 `json:"run"`
-	Act   SessionContinueAct `json:"act"`
+	// An enclave preview names the exact destination and a fresh decision id.
+	Enclave *SessionEnclaveReview `json:"enclave,omitempty"`
+	RunId   Id                    `json:"run"`
+	Act     SessionContinueAct    `json:"act"`
 	// The node the new run hangs from, and its session_entry, which the new run's stage-2 context entry names.
 	NodeId  Id `json:"node"`
 	EntryId Id `json:"entry"`
@@ -295,7 +298,13 @@ type sessionContinueNode struct {
 
 // What planning a continuation found.
 type sessionContinueWork struct {
-	plan *SessionContinuePlan
+	// Only set by the successor after consuming the predecessor's claim.
+	reopen *sessionEnclaveTransfer
+	// Populated only after an admitted kind 24 continuation consumes the key.
+	effect []byte
+	plan   *SessionContinuePlan
+	// The program on the selected run's own verified root, never an earlier run or an argument.
+	program *Id
 	// root first
 	path    []*sessionContinueNode
 	context []*sessionContinueNode
@@ -501,10 +510,10 @@ func sessionContinueEntries(path []*sessionContinueNode) error {
 	return nil
 }
 
-// The context the new run takes: harness-2's of the path, its system messages and the messages from its newest
+// The context the new run takes: harness-3's of the path, its system messages and the messages from its newest
 // compaction on, by the nodes they are.
 func sessionContinueContext(path []*sessionContinueNode) ([]*sessionContinueNode, []*sessionContinueNode, error) {
-	renderer, err := SessionRendererOf(SessionRendererHarness2)
+	renderer, err := SessionRendererOf(SessionRendererHarness3)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -596,6 +605,15 @@ func (self *RecordReader) sessionEntryAgent(logId Id, entryId Id) (Id, bool) {
 // Whether the run is live, and its state: its agent running in this Harness, else its status (SessionRunLiveness).
 func (self *SessionContinue) liveness(ctx context.Context, agentId Id, runId Id) (AgentState, error) {
 	if self.harness != nil {
+		if self.harness.sessionClaims != nil {
+			free, err := self.harness.sessionClaims.available(ctx, runId)
+			if err != nil {
+				return "", err
+			}
+			if !free {
+				return AgentStateWorking, nil
+			}
+		}
 		for _, agent := range self.harness.Agents() {
 			if agent.Run().Id() == runId && agent.Running() {
 				return AgentStateWorking, nil
@@ -617,7 +635,7 @@ func (self *SessionContinue) plan(ctx context.Context, spec *SessionContinueSpec
 	if spec == nil || spec.RunId == (Id{}) {
 		return nil, fmt.Errorf("%w: no run", ErrSessionContinueInvalid)
 	}
-	if spec.Enclave != "" {
+	if spec.Enclave != "" || spec.Confirmed != nil {
 		return nil, ErrSessionContinueEnclave
 	}
 	act, err := spec.act()
@@ -688,6 +706,21 @@ func (self *SessionContinue) plan(ctx context.Context, spec *SessionContinueSpec
 		AgentId: self.agentOf(view, writerId), Cut: cut,
 	}
 	work := &sessionContinueWork{plan: plan, path: path, tip: path[len(path)-1]}
+	for _, node := range path {
+		if node.runId != spec.RunId {
+			continue
+		}
+		body := node.read.Body
+		if program := body.GetProgramId(); len(program) != 0 {
+			id, err := IdFromBytes(program)
+			if err != nil || id == (Id{}) || node.read.Source != RecordSourceObserved ||
+				len(body.GetSameAs()) != 0 || !nativeProgramRunRoot(spec.RunId, body) {
+				return nil, ErrSessionContinueRefused
+			}
+			work.program = &id
+		}
+		break
+	}
 	marks := uint32(0)
 	for _, node := range append(slices.Clone(system), messages...) {
 		if node == nil {
@@ -740,6 +773,10 @@ func (self *SessionContinue) plan(ctx context.Context, spec *SessionContinueSpec
 
 // What continuing spec would take: T10's preview. Nothing is started or sent.
 func (self *SessionContinue) Plan(ctx context.Context, spec *SessionContinueSpec) (*SessionContinuePlan, error) {
+	if spec != nil && spec.Enclave != "" {
+		plan, _, err := self.previewEnclave(ctx, spec)
+		return plan, err
+	}
 	work, err := self.plan(ctx, spec)
 	if err != nil {
 		return nil, err
@@ -765,6 +802,12 @@ func (self *SessionContinue) Continue(ctx context.Context, spec *SessionContinue
 			return nil, fmt.Errorf("%w: its agent is %s", ErrSessionContinueLive, plan.LiveState)
 		}
 	}
+	return self.start(ctx, spec, work)
+}
+
+// The same verified journal path, marks and program start the run on either host.
+func (self *SessionContinue) start(ctx context.Context, spec *SessionContinueSpec, work *sessionContinueWork) (*SessionContinued, error) {
+	plan := work.plan
 	adopter, ok := self.harness.journal.(harnessJournalAdopter)
 	if !ok {
 		return nil, fmt.Errorf("%w: this Harness's journal renders no other run's nodes", ErrHarnessJournalUnwired)
@@ -773,6 +816,7 @@ func (self *SessionContinue) Continue(ctx context.Context, spec *SessionContinue
 		return nil, err
 	}
 	continuation := &HarnessContinuation{
+		effect:      work.effect,
 		ParentRunId: work.tip.runId, ParentNodeId: work.tip.key, PreviousModel: plan.PreviousModel,
 	}
 	for _, node := range work.context {
@@ -799,7 +843,17 @@ func (self *SessionContinue) Continue(ctx context.Context, spec *SessionContinue
 	if plan.LimitedUse {
 		continuation.Marks |= HarnessMarkLimitedUse
 	}
-	agent, err := self.harness.Continue(ctx, &HarnessAgentSpec{Name: spec.Name, Model: plan.Model, Profile: HarnessProfileLocal}, continuation)
+	agentSpec := &HarnessAgentSpec{Name: spec.Name, Model: plan.Model, Profile: HarnessProfileLocal, Program: work.program}
+	if work.reopen != nil {
+		continuation.reopen = work.reopen
+		agentSpec = work.reopen.held.spec()
+		agentSpec.Model = plan.Model
+	} else if plan.Enclave != nil {
+		agentSpec.Profile = HarnessProfileEnclave
+		parent := plan.AgentId
+		agentSpec.Parent = &parent
+	}
+	agent, err := self.harness.Continue(ctx, agentSpec, continuation)
 	if err != nil {
 		return nil, err
 	}
@@ -856,7 +910,8 @@ func (self *harnessSessionJournal) adopt(path []*sessionContinueNode) error {
 			parts = append(parts, part)
 		}
 		journaled := &SessionJournaled{
-			Key: node.key, NodeId: nodeId, Item: node.itemNode.Body.GetItem(), Parts: parts,
+			links: sessionFileLinks(body),
+			Key:   node.key, NodeId: nodeId, Item: node.itemNode.Body.GetItem(), Parts: parts,
 			Redactions: int(body.GetRedactions()), Stubs: int(body.GetStubs()),
 		}
 		copy(journaled.ItemSha256[:], body.GetItemSha256())
@@ -904,7 +959,7 @@ func (self *harnessRecorder) continued(ctx context.Context, runId Id, agentId Id
 }
 
 // What a host that builds its own Harness over a session journal wires (an app's test host, a test): the Harness's
-// context journal over the session journal and harness-2, as a Sidecar's Harness has it (harness_record.go), its
+// context journal over the session journal and harness-3, as a Sidecar's Harness has it (harness_record.go), its
 // recorder writing the run's own entries, the observer the Harness hands its events to, and Bind, called with the
 // Harness once it is built.
 type SessionHarnessSources struct {

@@ -6,7 +6,7 @@
 //
 //	registry  each open run's agent, run, name, model, profile, tools, budget, parent and depth, one record a run in the
 //	          Harness's sealed store, written when the agent starts and removed when it closes; it holds no item of
-//	          the run, which the record holds
+//	          the run. A failed first vault write can leave its redacted program definition pending here (QD-2049)
 //	reopen    Harness.Reopen reads each registered run's nodes back (CTXH's SessionReader on a Sidecar), restores its
 //	          session tree to the agent, its leaf the last node the run journaled on its path and its system node the
 //	          system message in force there, and the run's taint and marks from its run file, which never lose a bit;
@@ -38,25 +38,56 @@ var (
 
 // One open run as the registry keeps it.
 type harnessOpenRun struct {
-	AgentId        Id             `json:"agent_id"`
-	BillingAgentId *Id            `json:"billing_agent_id,omitempty"`
-	StatusCardId   Id             `json:"status_card_id,omitzero"`
-	RunId          Id             `json:"run_id"`
-	Name           string         `json:"name"`
-	Model          string         `json:"model"`
-	Profile        HarnessProfile `json:"profile"`
-	Tools          []string       `json:"tools,omitempty"`
-	Budget         *HarnessBudget `json:"budget,omitempty"`
-	MaxTurnCount   int            `json:"max_turn_count,omitempty"`
-	Parent         *Id            `json:"parent,omitempty"`
-	Depth          int            `json:"depth,omitempty"`
+	Task          string `json:"task,omitempty"`
+	PlanFirst     bool   `json:"plan_first,omitempty"`
+	SingleAttempt bool   `json:"single_attempt,omitempty"`
+	// Person-approved options survive a restart. An imported tool command cannot supply them.
+	Mentor                  string         `json:"mentor,omitempty"`
+	MentorLabelAcknowledged bool           `json:"mentor_label_acknowledged,omitempty"`
+	Fallback                string         `json:"fallback,omitempty"`
+	Test                    string         `json:"test,omitempty"`
+	AgentId                 Id             `json:"agent_id"`
+	BillingAgentId          *Id            `json:"billing_agent_id,omitempty"`
+	StatusCardId            Id             `json:"status_card_id,omitzero"`
+	RunId                   Id             `json:"run_id"`
+	Name                    string         `json:"name"`
+	Model                   string         `json:"model"`
+	Profile                 HarnessProfile `json:"profile"`
+	Tools                   []string       `json:"tools,omitempty"`
+	Budget                  *HarnessBudget `json:"budget,omitempty"`
+	MaxTurnCount            int            `json:"max_turn_count,omitempty"`
+	Parent                  *Id            `json:"parent,omitempty"`
+	Depth                   int            `json:"depth,omitempty"`
+	// The root run the run's calls share a prefix with where it is another run's, a launched child's root or a
+	// continuation's continued run (harness_cache_affinity.go); a record without it reopens on the run's own.
+	AffinityRunId *Id `json:"affinity_run_id,omitempty"`
 	// The run's program (§29.5), and whether it is a new session's prompt program this Harness drew, whose first
 	// version a reopened run's next prompt writes where none stands yet (program_session.go).
-	Program       *Id  `json:"program,omitempty"`
-	PromptProgram bool `json:"prompt_program,omitempty"`
+	Program       *Id                   `json:"program,omitempty"`
+	PromptProgram bool                  `json:"prompt_program,omitempty"`
+	PendingPrompt *harnessPendingPrompt `json:"pending_prompt,omitempty"`
 
 	// Slots spent before their reminder messages reach the vault.
 	WorkPlanReminderCount int `json:"work_plan_reminder_count,omitempty"`
+}
+
+// Only the original redacted definition travels through the sealed retry slot. The agent
+// fields already in the record have to match, so this never carries entry instructions.
+type harnessPendingPrompt struct {
+	Text     string `json:"text"`
+	Name     string `json:"name"`
+	Trusted  bool   `json:"trusted"`
+	MemberId Id     `json:"member_id"`
+	VaultId  Id     `json:"vault_id"`
+}
+
+// Compares a first capture with the immutable fields in the registered run.
+func (self *harnessOpenRun) canRetryPrompt(start *ProgramPromptStart) bool {
+	entry := start.Entry
+	return self.Program != nil && start.ProgramId == *self.Program && start.RunId == self.RunId &&
+		start.startingPrompt != "" && entry.Name == self.Name && entry.Instructions == "" &&
+		entry.Model == self.Model && entry.Profile == self.Profile && slices.Equal(entry.Tools, self.Tools) &&
+		(entry.Budget == nil && self.Budget == nil || entry.Budget != nil && self.Budget != nil && *entry.Budget == *self.Budget)
 }
 
 // The registry of open runs: a sealed store's files on a Sidecar, or a test's.
@@ -76,7 +107,7 @@ type harnessWorkPlanReminderStore interface {
 // writes it no more (program_session.go).
 type harnessPromptProgramStore interface {
 	// The rest of the run's record stays as it stands.
-	promptProgramRecorded(runId Id) error
+	promptProgramUpdate(runId Id, start *ProgramPromptStart) error
 }
 
 // A run's journaled nodes read back: CTXH's SessionReader on a Sidecar, or a test's. Each node's entry, trust and
@@ -179,9 +210,9 @@ func (self *harnessStoreOpenRuns) spendWorkPlanReminder(runId Id, count int) (in
 	return count, err
 }
 
-// Clears run's PromptProgram, read and written under the registry's lock so a reminder spent meanwhile stays spent. A
+// Saves or clears a pending program under the registry's lock so a reminder spent meanwhile stays spent. A
 // record without the mark is left unwritten; one that is gone, its run closed, is an error the caller only logs.
-func (self *harnessStoreOpenRuns) promptProgramRecorded(runId Id) error {
+func (self *harnessStoreOpenRuns) promptProgramUpdate(runId Id, start *ProgramPromptStart) error {
 	store, err := self.store()
 	if err != nil {
 		return err
@@ -198,7 +229,13 @@ func (self *harnessStoreOpenRuns) promptProgramRecorded(runId Id) error {
 	if !run.PromptProgram {
 		return nil
 	}
-	run.PromptProgram = false
+	if start != nil && run.canRetryPrompt(start) {
+		run.PendingPrompt = &harnessPendingPrompt{Text: start.startingPrompt, Name: start.Name, Trusted: start.Trusted,
+			MemberId: start.scope.memberId, VaultId: start.scope.vaultId}
+	} else {
+		run.PromptProgram = false
+		run.PendingPrompt = nil
+	}
 	_, err = self.putWithLock(store, run)
 	return err
 }
@@ -256,10 +293,14 @@ func (self *harnessStoreOpenRuns) List() ([]*harnessOpenRun, error) {
 // Registers agent's run as open, where a registry is wired; a registry that does not write is logged, the run going on
 // with a later reopen unable to take it.
 func (self *Harness) openRunStarted(agent *harnessAgent) {
+	if agent.spec.attemptDir != "" {
+		return
+	}
 	if self.openRuns == nil {
 		return
 	}
-	run := &harnessOpenRun{AgentId: agent.id, StatusCardId: agent.statusCardId, RunId: agent.run.Id(), Name: agent.name, Model: agent.currentModel(),
+	run := &harnessOpenRun{AgentId: agent.id, Task: agent.spec.Task, PlanFirst: agent.spec.PlanFirst, SingleAttempt: agent.spec.SingleAttempt, StatusCardId: agent.statusCardId, RunId: agent.run.Id(), Name: agent.name, Model: agent.currentModel(),
+		Mentor: agent.spec.Mentor, MentorLabelAcknowledged: agent.spec.MentorLabelAcknowledged, Fallback: agent.spec.Fallback, Test: agent.spec.Test,
 		Profile: agent.profile, Tools: slices.Clone(agent.spec.Tools), Budget: agent.spec.Budget, MaxTurnCount: agent.spec.MaxTurnCount,
 		Depth: agent.depth, BillingAgentId: agent.run.billingAgentId, Program: harnessProgramCopy(agent.spec.Program),
 		PromptProgram: agent.promptProgram != nil}
@@ -267,20 +308,22 @@ func (self *Harness) openRunStarted(agent *harnessAgent) {
 		parentId := agent.parent.id
 		run.Parent = &parentId
 	}
+	if affinityRunId := agent.run.AffinityRunId(); affinityRunId != agent.run.Id() {
+		run.AffinityRunId = &affinityRunId
+	}
 	if err := self.openRuns.Put(run); err != nil {
 		self.log.Warningf("[harness]an open run was not registered: %v", err)
 	}
 }
 
-// Marks agent's run as one whose prompt program is recorded, where the registry keeps the mark; one that does not write
-// is logged, and a later reopen's next prompt finds the version standing.
-func (self *Harness) openRunPromptRecorded(agent *harnessAgent) {
+// Records the sealed retry before the first vault write. Clear the mark once the version stands.
+func (self *Harness) openRunPromptUpdate(agent *harnessAgent, start *ProgramPromptStart) {
 	store, ok := self.openRuns.(harnessPromptProgramStore)
 	if !ok {
 		return
 	}
-	if err := store.promptProgramRecorded(agent.run.Id()); err != nil {
-		self.log.Warningf("[harness]an open run's recorded program was not marked: %v", err)
+	if err := store.promptProgramUpdate(agent.run.Id(), start); err != nil {
+		self.log.Warningf("[harness]an open run's prompt program mark could not be updated")
 	}
 }
 
@@ -316,7 +359,7 @@ func (self *Harness) Reopen(ctx context.Context) ([]HarnessAgent, error) {
 			return self.reopen(ctx, run)
 		}()
 		if err != nil {
-			self.log.Warningf("[harness]a run was not reopened: %v", err)
+			self.log.Warningf("[harness]a run was not reopened")
 			if firstErr == nil {
 				firstErr = err
 			}
@@ -346,10 +389,23 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if self.journal == nil {
 		return nil, ErrHarnessJournalUnavailable
 	}
+	// Only the original daemon reaches here through its sealed registry.
+	// Acquiring a lease by itself never restores a run.
+	lease, err := self.sessionClaims.acquire(ctx, open.RunId)
+	if err != nil {
+		return nil, err
+	}
+	published := false
+	defer func() {
+		if !published {
+			lease.release()
+		}
+	}()
 	nodes, err := self.runReader.Nodes(ctx, open.RunId)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrHarnessReopenUnread, err)
 	}
+	hadUserPrompt := false
 	keyNodes := map[string]*HarnessJournalNode{}
 	order := []string{}
 	for _, node := range nodes {
@@ -358,6 +414,9 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		}
 		if _, err := harnessRecordedBlocks(node.Entry.Message()); err != nil {
 			return nil, err
+		}
+		if message := node.Entry.Message(); message != nil && message.Role() == HarnessPiRoleUser {
+			hadUserPrompt = true
 		}
 		keyNodes[node.Entry.Id()] = node
 		order = append(order, node.Entry.Id())
@@ -371,7 +430,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 			continue
 		}
 		entry := node.Entry
-		if harnessQuestionStoppedEntry(entry) {
+		if harnessQuestionStoppedEntry(entry) || entry.Type() == HarnessPiEntryCustom && entry.object.str("customType") == harnessReaderMarker {
 			continue
 		}
 		if harnessIsCompactionBranch(entry, func() *HarnessPiEntry {
@@ -407,7 +466,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	slices.Reverse(path)
 	// a context_edit branch whose last entry did not journal is not taken (harness_context_edit.go)
 	path = harnessCompleteContextEditPath(path, keyNodes)
-	path = harnessCompleteModePath(path)
+	path = harnessCompleteStrengthPath(path)
 	path = harnessCompleteToolsLoadPath(path)
 	if 0 < len(path) {
 		leafKey = path[len(path)-1].Entry.Id()
@@ -447,34 +506,55 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrHarnessSkillUnavailable, err)
 	}
-	// the run's own record names its model and mode, never the current policy; its next call records any change the
-	// current policy makes (harness_mode_dispatch.go)
+	// the run's own record names its model and strength independent of policy refreshes
 	model := harnessRecordedModel(path, open.Model)
 	resolution, err := self.modelEntry(ctx, model)
 	if err != nil {
 		return nil, err
 	}
-	mode := harnessRecordedMode(path)
-	toolSet, err := newHarnessModeToolSet(self.settings, self.tools, mode, profile, toolCeiling, skillText, harnessToolBudget(self.settings, resolution.Entry))
+	strength := harnessRecordedStrength(path)
+	controls, err := harnessRecordedSettings(path)
 	if err != nil {
 		return nil, err
 	}
-	modePatchAt, modeSections := harnessModePatches(path, keyNodes)
-	if 0 <= modePatchAt {
-		// a run that changed mode keeps declaring every tool it declared
-		toolSet = toolSet.union(harnessDeclaredToolSet(self.tools, profile, path))
+	toolSet, err := newHarnessStrengthToolSet(self.settings.parallelFor(controls), self.tools, strength, controls.TypedTools.enabled(false), profile, toolCeiling, skillText, harnessToolBudget(self.settings, resolution.Entry))
+	if err != nil {
+		return nil, err
+	}
+	toolSet.editFormat(resolution.Entry.Amplifiers.EditFormat)
+	strengthPatchAt, strengthSections := harnessStrengthPatches(path, keyNodes)
+	// the tools the run's system messages declared, and of them the ones its ceiling names: a launched child's head may
+	// list its parent's tools past its own (harness_cache_affinity.go), which its set never takes up
+	allDeclared := harnessDeclaredToolSet(self.tools, profile, path)
+	declared := allDeclared
+	if 0 < len(toolCeiling) {
+		declared = allDeclared.within(toolCeiling)
+	}
+	if 0 <= strengthPatchAt {
+		// a run that changed strength keeps declaring every tool it declared within its ceiling
+		toolSet = toolSet.union(declared)
 	}
 	// the tools tools_load declared, rebuilt from the registry under the ceiling, never taken from the record's names
 	toolsLoad := harnessReopenedToolsLoad(path)
 	toolsLoadAt := harnessToolsLoadPatchAt(path)
 	toolSet = self.reopenedToolsLoad(ctx, profile, toolCeiling, toolSet, toolsLoad)
-	run, err := NewHarnessRun(ctx, &HarnessRunArgs{RunId: open.RunId, AgentId: open.AgentId, Runs: self.runs, Gate: self.gate,
-		Approvals: self.approvals, AutoVerdicts: self.autoVerdicts, Emit: self.Emit, billingAgentId: open.BillingAgentId})
+	spec := &HarnessAgentSpec{Name: open.Name, Task: open.Task, PlanFirst: open.PlanFirst, SingleAttempt: open.SingleAttempt, Mentor: open.Mentor, MentorLabelAcknowledged: open.MentorLabelAcknowledged, Fallback: open.Fallback, Test: open.Test, Model: resolution.Name, Profile: profile, Tools: toolCeiling, Parent: open.Parent,
+		Budget: open.Budget, MaxTurnCount: open.MaxTurnCount, Program: harnessProgramCopy(open.Program)}
+	if err := self.addMentor(ctx, spec, resolution, toolSet, skillText); err != nil {
+		return nil, err
+	}
+	runArgs := &HarnessRunArgs{harness: self, RunId: open.RunId, AgentId: open.AgentId, Runs: self.runs, Gate: self.gate,
+		Approvals: self.approvals, AutoVerdicts: self.autoVerdicts, Emit: self.Emit, billingAgentId: open.BillingAgentId}
+	if open.AffinityRunId != nil {
+		runArgs.AffinityRunId = *open.AffinityRunId
+	}
+	run, err := NewHarnessRun(ctx, runArgs)
 	if err != nil {
 		return nil, err
 	}
 	// a context_edit branch's copies report no work, usage or turn of their own
 	originals := harnessWithoutContextEditCopies(nodes)
+	run.readerTargets.restore(originals, self.settings.ReaderTargetCount)
 	if _, err := run.replayWork(ctx, originals, 0, self.workSettings()); err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -492,18 +572,17 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 			self.log.Warningf("[harness]a reopened run's downtime was not counted: %v", err)
 		}
 	}
-	workspace, err := newHarnessWorkspace(self.workspaceArgs())
+	workspace, err := self.agentWorkspace(ctx)
 	if err != nil {
 		return nil, err
 	}
-	spec := &HarnessAgentSpec{Name: open.Name, Model: resolution.Name, Profile: profile, Tools: toolCeiling, Parent: open.Parent,
-		Budget: open.Budget, MaxTurnCount: open.MaxTurnCount, Program: harnessProgramCopy(open.Program)}
 	maxTurns := spec.MaxTurnCount
 	if maxTurns == 0 {
 		maxTurns = self.settings.MaxTurnCount
 	}
-	lifeCtx, lifeCancel := context.WithCancel(context.Background())
+	lifeCtx, lifeCancel := lease.lifetime()
 	agent := &harnessAgent{
+		lease:        lease,
 		harness:      self,
 		id:           open.AgentId,
 		statusCardId: open.StatusCardId,
@@ -511,33 +590,62 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		spec:         spec,
 		profile:      profile,
 		run:          run,
-		workspace:    workspace,
+		workspace:    workspace, workspaceRef: &harnessWorkspaceRef{workspace: workspace, owners: 1},
 		toolSet:      toolSet,
 		subscribers:  newHarnessSubscribers(self.settings, self.log),
 		maxTurns:     maxTurns,
 		lifeCtx:      lifeCtx,
 		lifeCancel:   lifeCancel,
 		model:        resolution.Name,
-		mode:         mode,
+		strength:     strength,
+		controls:     controls,
 		idle:         make(chan struct{}),
 		depth:        max(open.Depth, 1),
 		systemNodeId: systemKey,
 		leafNodeId:   leafKey,
 		meter:        harnessRestoreMeter(originals),
 
-		modePatchSections: modeSections,
-		toolsLoad:         toolsLoad,
+		strengthPatchSections: strengthSections,
+		toolsLoad:             toolsLoad,
+	}
+	agent.workspaceRef.finish = agent.closeThreadWorkspace
+	// the head's tools past the set, which a change in strength never declares again
+	for _, name := range allDeclared.names {
+		if _, _, held := toolSet.tool(name); !held {
+			agent.headExtra = append(agent.headExtra, name)
+		}
 	}
 	if trustedSalt {
 		agent.saltLine, _ = InferCacheSaltCut(recordedSkill)
 	}
 	close(agent.idle)
 	if open.Program != nil && open.PromptProgram && self.programs != nil {
-		// unnamed until its next prompt, which writes the version where none stands yet
-		agent.promptProgram = &harnessPromptProgram{}
+		if pending := open.PendingPrompt; pending != nil {
+			// No model alias, system patch, mode change or later prompt can redefine this entry.
+			entry := HarnessAgentSpec{Name: open.Name, Model: open.Model, Profile: open.Profile,
+				Tools: slices.Clone(open.Tools), Budget: open.Budget}
+			start := &ProgramPromptStart{ProgramId: *open.Program, RunId: open.RunId, Entry: entry,
+				Name: pending.Name, Trusted: pending.Trusted, startingPrompt: pending.Text,
+				scope: programVaultScope{memberId: pending.MemberId, vaultId: pending.VaultId}}
+			if open.canRetryPrompt(start) {
+				agent.promptProgram = &harnessPromptProgram{start: start}
+			}
+		} else if !hadUserPrompt {
+			agent.promptProgram = &harnessPromptProgram{}
+		}
 	}
 	if open.Parent != nil {
 		agent.parent, _ = self.agentOf(*open.Parent)
+	}
+	if err := agent.restoreDeadline(originals); err != nil {
+		workspace.Remove()
+		lifeCancel()
+		return nil, err
+	}
+	for _, node := range originals {
+		if node != nil && node.RunId == open.RunId && node.AgentId == open.AgentId && !node.Untrusted && !node.untrustedAccounting {
+			agent.rememberPerson(node.Entry)
+		}
 	}
 	if err := self.questions.restore(ctx, agent, path, nodes); err != nil {
 		workspace.Remove()
@@ -559,7 +667,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 			}
 			agent.contextNodes = append(agent.contextNodes, &harnessContextNode{
 				entry: node.Entry, tokens: agent.entryTokens(node.Entry), needsCacheSaltPatch: !saltSeen,
-				needsModePatch: i < modePatchAt, needsToolsLoadPatch: i < toolsLoadAt,
+				needsStrengthPatch: i < strengthPatchAt, needsToolsLoadPatch: i < toolsLoadAt,
 			})
 		}
 	}
@@ -582,11 +690,18 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if restoredWork {
 		agent.restoreWorkProgress()
 	}
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		self.agents[agent.id] = agent
-	}()
+	if len(agent.reopenedQuestions) != 0 {
+		// The caller may close the agent as soon as it becomes visible.
+		agent.parkedWorkers.Add(1)
+		defer agent.parkedWorkers.Done()
+	}
+	if err := self.publishClaimedAgent(ctx, agent, nil); err != nil {
+		workspace.Remove()
+		lifeCancel()
+		return nil, err
+	}
+	published = true
+	agent.closeOnLeaseLoss()
 	if restoredWork {
 		agent.workChanged()
 	}
@@ -595,6 +710,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 			self.log.Warningf("[harness]a reopened question could not resume: %v", err)
 		}
 	}
+	self.questions.reopenReceipts(agent)
 	self.listenSupport()
 	return agent, nil
 }
@@ -623,10 +739,10 @@ func (self *harnessAgent) newCacheSaltPatch(parentId string) *HarnessPiEntry {
 	return NewHarnessPiMessageEntry(NewHarnessPiEntryId(), parentId, now, message)
 }
 
-// Keeps only the path before a mode change whose last system entry did not reach the journal.
-func harnessCompleteModePath(path []*HarnessJournalNode) []*HarnessJournalNode {
+// Keeps only the path before a change in strength whose last system entry did not reach the journal.
+func harnessCompleteStrengthPath(path []*HarnessJournalNode) []*HarnessJournalNode {
 	for i, node := range path {
-		tailId, transition := harnessModeTransitionTail(node.Entry)
+		tailId, transition := harnessStrengthTransitionTail(node.Entry)
 		if !transition {
 			continue
 		}
@@ -650,9 +766,9 @@ func harnessCompleteModePath(path []*HarnessJournalNode) []*HarnessJournalNode {
 	return path
 }
 
-// Where on path the run's newest mode change gave its system message, -1 for none, and the sections its mode changes
-// gave, merged: a system message whose parent is a model_change is a mode change's (harness_mode_dispatch.go).
-func harnessModePatches(path []*HarnessJournalNode, keyNodes map[string]*HarnessJournalNode) (int, []*HarnessPiSection) {
+// Where on path the run's newest strength change gave its system message, -1 for none, and the sections its strength changes
+// gave, merged: a system message whose parent is a model_change is a change in strength's (harness_strength_dispatch.go).
+func harnessStrengthPatches(path []*HarnessJournalNode, keyNodes map[string]*HarnessJournalNode) (int, []*HarnessPiSection) {
 	at := -1
 	var sections []*HarnessPiSection
 	for i, node := range path {

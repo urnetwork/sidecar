@@ -240,6 +240,11 @@ func urProgramRowText(row *sidecar.ProgramListRow) string {
 	if 0 < len(places) {
 		parts = append(parts, "on "+strings.Join(places, ", "))
 	}
+	if row.ProblemCount == 1 {
+		parts = append(parts, "1 problem")
+	} else if row.ProblemCount > 1 {
+		parts = append(parts, fmt.Sprintf("%d problems", row.ProblemCount))
+	}
 	if row.SpendTodayNanoUsd != nil {
 		parts = append(parts, urProgramUsd(*row.SpendTodayNanoUsd)+" today")
 	}
@@ -332,9 +337,32 @@ func urProgramProgressText(progress *sidecar.ProgramStatusProgress, needsYou int
 	return strings.Join(parts, " · ")
 }
 
+// Show only a bounded description and UTC minute from the status. No arbitrary value from
+// a daemon, even an older or unknown kind, is a terminal label or an approval target.
+func urProgramWaitText(hint *sidecar.AgentStatusWait) string {
+	if hint == nil || hint.At.IsZero() {
+		return ""
+	}
+	var kind string
+	switch hint.Kind {
+	case sidecar.AgentWorkAttentionApproval:
+		kind = "approval"
+	case sidecar.AgentWorkAttentionQuestion:
+		kind = "question"
+	case sidecar.AgentWorkAttentionHarnessPrompt:
+		kind = "harness prompt"
+	case sidecar.AgentWorkAttentionPlanLimit:
+		kind = "plan limit"
+	default:
+		return ""
+	}
+	return " · oldest " + kind + " since " + hint.At.UTC().Format("2006-01-02 15:04Z")
+}
+
 // A status in one line: its dot, its bar and words, how many runs run, and Needs you with its count.
 func urProgramStatusText(status *sidecar.ProgramStatus) string {
 	parts := []string{urProgramBusyText(status.Busy), urProgramProgressText(&status.Progress, status.NeedsYou)}
+	parts = append(parts, urHarnessParallelStatus(status.RunningCount, status.NeedsYou, status.Waits)...)
 	if 1 < status.RunsRunning {
 		parts = append(parts, fmt.Sprintf("%d runs running", status.RunsRunning))
 	}
@@ -462,6 +490,32 @@ func runUrProgramShow(ctx context.Context, cli *urCli, options docopt.Opts) erro
 			cli.printf("%s\n", line)
 		}
 	}
+	if page.Program.TemplateOrigin != "" {
+		cli.printf("%s\n", sidecar.HarnessSanitizeLine(page.Program.TemplateOrigin))
+	}
+	if update := page.TemplateUpdate; update != nil {
+		label := "Update"
+		if update.Proposal {
+			label = "Proposal"
+		}
+		cli.printf("%s to %s %s for %s\n", label, sidecar.HarnessSanitizeLine(update.Template), sidecar.HarnessSanitizeLine(update.Version), sidecar.HarnessSanitizeLine(update.Repository))
+	}
+	for _, problem := range page.Problems {
+		if problem == nil {
+			continue
+		}
+		trust := ""
+		if problem.Untrusted {
+			trust = " (untrusted text)"
+		}
+		runs := ""
+		if count := len(problem.ProblemRunIds); count == 1 {
+			runs = " (1 run)"
+		} else if count > 1 {
+			runs = fmt.Sprintf(" (%d runs)", count)
+		}
+		cli.printf("Problem%s: %s — %s%s\n", trust, sidecar.HarnessSanitizeLine(problem.Title), sidecar.HarnessSanitizeLine(problem.Why), runs)
+	}
 	if page.Program.Source != "" {
 		cli.printf("Source: %s\n", sidecar.HarnessSanitizeLine(page.Program.Source))
 	}
@@ -503,7 +557,7 @@ func runUrProgramShow(ctx context.Context, cli *urCli, options docopt.Opts) erro
 			line += "  " + urProgramBusyText(run.Busy) + "  " + urProgramProgressText(run.Progress, run.NeedsYou)
 		}
 		if 0 < run.NeedsYou {
-			line += fmt.Sprintf("  needs you (%d)", run.NeedsYou)
+			line += fmt.Sprintf("  needs you (%d)", run.NeedsYou) + urProgramWaitText(run.Oldest)
 		}
 		cli.printf("  %s\n", sidecar.HarnessSanitizeLine(line))
 	}

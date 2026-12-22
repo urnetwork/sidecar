@@ -2,7 +2,7 @@
 
 // The cloud wizard's control methods (STORAGE-814 T65; D-SDK-38's engine half; FS-143, FS-144): what ur and a
 // remote-mode app call on the daemon to plan, create and manage a stack in the person's own cloud (cloud_wizard.go).
-// cloud.clouds, cloud.plan and cloud.status read; cloud.sign_in_begin, cloud.projects (the places the sign-in lets the
+// cloud.clouds, cloud.plan, cloud.stacks and cloud.status read. cloud.sign_in_begin, cloud.projects (the places the sign-in lets the
 // stack go, QD-1857) and cloud.sign_in_end run only from control;
 // cloud.create, cloud.start, cloud.stop, cloud.resize, cloud.delete and cloud.share are Confirm methods, the person's
 // acts. Every one is refused outside a control session: no MCP tool or hook reaches a cloud, and ur native-host relays
@@ -20,6 +20,7 @@ const (
 	DaemonMethodCloudClouds      = "cloud.clouds"
 	DaemonMethodCloudPlan        = "cloud.plan"
 	DaemonMethodCloudStatus      = "cloud.status"
+	DaemonMethodCloudStacks      = "cloud.stacks"
 	DaemonMethodCloudSignInBegin = "cloud.sign_in_begin"
 	DaemonMethodCloudSignInEnd   = "cloud.sign_in_end"
 	DaemonMethodCloudProjects    = "cloud.projects"
@@ -129,6 +130,58 @@ func daemonCloudMethod[P any](name string, confirm bool, backends *DaemonCloudBa
 	}
 }
 
+// Runs the confirmed steps on the daemon until completion or shutdown. Registration and the shutdown gate share
+// the state lock, so shutdown can wait for the last step before releasing the instance.
+func (self *Daemon) launchCloudCreate(run func(context.Context)) bool {
+	if self == nil {
+		return false
+	}
+	opened := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.closed || self.ctx.Err() != nil {
+			return false
+		}
+		self.cloudCreateCount += 1
+		self.cloudCreates.Add(1)
+		return true
+	}()
+	if !opened {
+		return false
+	}
+	self.touchActivity()
+	go func() {
+		defer self.cloudCreates.Done()
+		defer self.touchActivity()
+		defer func() {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.cloudCreateCount -= 1
+			self.lastActivity = self.clock.Now()
+		}()
+		run(self.ctx)
+	}()
+	return true
+}
+
+// The confirmed creation request writes the initial record. The daemon owns the steps after it answers.
+func daemonCloudCreateMethod(backends *DaemonCloudBackends) *DaemonMethod {
+	return &DaemonMethod{
+		Name: DaemonMethodCloudCreate, Network: true, Confirm: true,
+		Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+			wizard, err := daemonCloudWizard(backends, call)
+			if err != nil {
+				return nil, err
+			}
+			params := &DaemonCloudCreateParams{}
+			if err := decodeDaemonSocketParams(call, params); err != nil {
+				return nil, err
+			}
+			return wizard.create(ctx, &params.CloudCreateParams, call.daemon.launchCloudCreate)
+		},
+	}
+}
+
 // The cloud methods over backends.
 func DaemonCloudMethods(backends *DaemonCloudBackends) []*DaemonMethod {
 	return []*DaemonMethod{
@@ -141,6 +194,9 @@ func DaemonCloudMethods(backends *DaemonCloudBackends) []*DaemonMethod {
 		daemonCloudMethod(DaemonMethodCloudStatus, false, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudStackParams) (any, error) {
 			return wizard.Status(ctx, params.StackId)
 		}),
+		daemonCloudMethod(DaemonMethodCloudStacks, false, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudStackParams) (any, error) {
+			return wizard.Stacks(ctx)
+		}),
 		daemonCloudMethod(DaemonMethodCloudSignInBegin, false, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudSignInBeginParams) (any, error) {
 			return wizard.SignInBegin(ctx, &params.CloudSignInBeginArgs)
 		}),
@@ -150,9 +206,7 @@ func DaemonCloudMethods(backends *DaemonCloudBackends) []*DaemonMethod {
 		daemonCloudMethod(DaemonMethodCloudProjects, false, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudProjectsParams) (any, error) {
 			return wizard.SignInProjects(ctx, params.SignInId, params.RedirectUrl)
 		}),
-		daemonCloudMethod(DaemonMethodCloudCreate, true, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudCreateParams) (any, error) {
-			return wizard.Create(ctx, &params.CloudCreateParams)
-		}),
+		daemonCloudCreateMethod(backends),
 		daemonCloudMethod(DaemonMethodCloudStart, true, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudStackParams) (any, error) {
 			return &DaemonCloudDoneReply{Done: true}, wizard.Start(ctx, params.StackId)
 		}),

@@ -97,6 +97,9 @@ var (
 	ErrRecordDraftUnspoolable = errors.New("record draft too large to spool")
 	// A program version could not reach its direct journal and has no predecessor entry id to return.
 	ErrProgramJournalUnavailable = errors.New("program versions require a direct journal")
+	// An open thread's version could not reach the person's own vault stream now (DESIGN-COMPUTE §36.5): nothing was
+	// written, and the thread is not filed.
+	ErrThreadVaultUnavailable = errors.New("open threads require the person's own vault stream")
 	// An entry a write-ahead act waits on did not commit in evs now: the act is refused.
 	ErrRecordNotLanded = errors.New("record entry not landed")
 	// The drain met a record no handler takes, or a draft no log takes yet: it stopped there, leaving that record and
@@ -191,7 +194,9 @@ var recordSidecarAgentSigner func(sidecar *Sidecar) RecordAgentSignFunction
 
 // What a SidecarRecord needs of its sidecar, which Sidecar.Record fills and a test fakes.
 type SidecarRecordArgs struct {
-	SidecarId Id
+	// The local support ring. Nil records no events.
+	SupportLog SupportLogWriter
+	SidecarId  Id
 	// This sidecar's identity key, which every entry it adopts from its own stream must verify under.
 	IdentityPublicKey []byte
 	// The record component's sealed directory, <state>/net/<network_id>/record/ (§5.9).
@@ -244,6 +249,9 @@ type SidecarRecord struct {
 	// Serializes the predecessor check and append of one program definition across this record's program views.
 	programWriteLock sync.Mutex
 	stateLock        sync.Mutex
+	// A standalone record without a spool redactor shares one in-memory epoch
+	// between its thread views. The key is never serialized or persisted.
+	threadRedactor *Redactor
 	// the mirrors and kept deposits (record_mirror.go, which no ios_extension leg links), made at the first Mirrors:
 	// held as any, as reach is
 	mirrors any
@@ -569,6 +577,7 @@ type recordCapturePosition struct {
 
 // The writer: routing, sealing, spooling, and the queues the push loop empties.
 type recordWriter struct {
+	support           vaultSupport
 	sidecarId         Id
 	identityPublicKey []byte
 	store             SidecarStore
@@ -651,6 +660,7 @@ func newRecordWriter(args *SidecarRecordArgs) *recordWriter {
 		log = NewNoopLogger()
 	}
 	return &recordWriter{
+		support:           vaultSupport{log: args.SupportLog},
 		sidecarId:         args.SidecarId,
 		identityPublicKey: bytes.Clone(args.IdentityPublicKey),
 		store:             args.Store,
@@ -827,14 +837,17 @@ func (self *RecordDraft) check() error {
 }
 
 // The body as it will be sealed: the stored bytes, or the message marshaled once, deterministically. Held to section
-// 6.4's caps either way, and a directory kind's to §16.11's redaction row, so no field it covers is sealed holding a
-// secret.
+// 6.4's caps either way, a directory kind's to §16.11's redaction row, so no field it covers is sealed holding a
+// secret, and a blob's hash to its content as sealed (RECORD.md section 5's file hashes).
 func (self *RecordDraft) bodyBytes() ([]byte, error) {
 	if self.StoredBody != nil {
 		if err := RecordBodyValidateStored(self.Kind, self.StoredBody); err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrRecordDraftInvalid, err)
 		}
 		if err := directoryRefuseUnredacted(self.Kind, nil, self.StoredBody); err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrRecordDraftInvalid, err)
+		}
+		if err := recordBlobRefuseUnsealedHash(self.Kind, nil, self.StoredBody); err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrRecordDraftInvalid, err)
 		}
 		return bytes.Clone(self.StoredBody), nil
@@ -849,6 +862,9 @@ func (self *RecordDraft) bodyBytes() ([]byte, error) {
 		}
 	}
 	if err := directoryRefuseUnredacted(self.Kind, self.Body, nil); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrRecordDraftInvalid, err)
+	}
+	if err := recordBlobRefuseUnsealedHash(self.Kind, self.Body, nil); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrRecordDraftInvalid, err)
 	}
 	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(self.Body)
@@ -924,6 +940,9 @@ type recordSpoolDraft struct {
 	// a session_blob's body past 1 MiB from its source in place of Body, which is then nil: never spooled
 	// (RecordDraft.BodyContent)
 	bodySource BlobSource
+	// Neither a schedule result nor an observed check may be spooled.
+	templateHealth bool
+	programRunner  bool
 	// A ProgramStore write must extend this exact audited head. The check is never spooled.
 	expectedHead *RecordChainHead
 	// A native model_call can only seal beside its verified assistant. This restriction is never spooled.
@@ -950,6 +969,33 @@ func (self *recordSpoolDraft) contentRefs() []*protocol.ContentRef {
 // The routes of a spooled draft now: its named log's, or its kind's (record_team.go).
 func (self *recordWriter) routesOf(draft *recordSpoolDraft) (*recordRoutes, error) {
 	auth := self.auth()
+	if draft.programRunner {
+		_, vault, ok := recordProgramRunnerVault(auth, self.sidecarId)
+		if !ok || draft.LogId == nil || *draft.LogId != vault || draft.requiredVault == nil || *draft.requiredVault != vault ||
+			draft.expectedHead == nil || !draft.runnerBody(vault) || !draft.NoSession ||
+			draft.Source != uint32(RecordSourceObserved) || len(draft.ActionId) != 0 || len(draft.GrantId) != 0 || draft.AgentId != nil || draft.RunId != nil {
+			return nil, ErrRecordRouteNoLog
+		}
+		return &recordRoutes{vault: &recordRoute{logId: vault}, vaultEntry: true}, nil
+	}
+	// An act-4 receipt contains a vault-only link. Recheck the named
+	// destination on every attempt, including after spool recovery.
+	if RecordKind(draft.Kind) == RecordKindDisclosure {
+		var body protocol.DisclosureBody
+		if proto.Unmarshal(draft.Body, &body) != nil {
+			return nil, ErrRecordDraftInvalid
+		}
+		if body.Act == RecordDisclosureActFile || body.File != nil {
+			if recordDisclosureValidate(&body) != nil || draft.LogId == nil || draft.TeamOnly {
+				return nil, ErrRecordDraftInvalid
+			}
+			vault, err := recordVaultRoute(auth, self.sidecarId)
+			if err != nil || vault.deposit || vault.logId != *draft.LogId || !auth.Reads(vault.logId, self.sidecarId) {
+				return nil, ErrRecordRouteNoLog
+			}
+			return &recordRoutes{vault: vault, vaultEntry: true}, nil
+		}
+	}
 	if draft.LogId != nil {
 		return recordRoutesToLog(auth, self.sidecarId, RecordKind(draft.Kind), *draft.LogId)
 	}
@@ -1071,6 +1117,18 @@ func (self *recordWriter) appendModelCallInVault(draft *RecordDraft, vault Id) (
 
 // Appends through the ordinary draft path with an optional in-memory head or vault restriction.
 func (self *recordWriter) appendDraft(draft *RecordDraft, expectedHead *RecordChainHead, requiredVault *Id) ([]*RecordEntryRef, error) {
+	return self.appendScopedDraft(draft, expectedHead, requiredVault, false)
+}
+
+// Only the scheduler's checked result can select the runner route.
+// Public drafts, ordinary program changes and spool replay never do.
+func (self *recordWriter) appendScopedDraft(draft *RecordDraft, expectedHead *RecordChainHead, requiredVault *Id, programRunner bool) ([]*RecordEntryRef, error) {
+	return self.appendBoundDraft(draft, expectedHead, requiredVault, programRunner, false)
+}
+
+// An in-memory check edit uses the same head comparison as the scheduled
+// result, with a narrower body gate before selecting the runner's vault.
+func (self *recordWriter) appendBoundDraft(draft *RecordDraft, expectedHead *RecordChainHead, requiredVault *Id, programRunner, templateHealth bool) ([]*RecordEntryRef, error) {
 	if draft == nil {
 		return nil, fmt.Errorf("%w: no draft", ErrRecordDraftInvalid)
 	}
@@ -1110,6 +1168,8 @@ func (self *recordWriter) appendDraft(draft *RecordDraft, expectedHead *RecordCh
 		Body:        body,
 		bodySource:  bodySource,
 	}
+	spoolDraft.programRunner = programRunner
+	spoolDraft.templateHealth = templateHealth
 	spoolDraft.expectedHead = expectedHead
 	spoolDraft.requiredVault = requiredVault
 	if draft.RunId != nil {
@@ -1261,6 +1321,10 @@ func (self *recordWriter) spoolDraft(draft *recordSpoolDraft, gapCode string) ([
 		// A definition needs a signed entry id for its successors. Its writer retries when it can journal directly.
 		return nil, ErrProgramJournalUnavailable
 	}
+	if RecordKind(draft.Kind) == RecordKindThread {
+		// a thread's next version names this one by its entry id, which a spooled draft has not got (thread_store.go)
+		return nil, ErrThreadVaultUnavailable
+	}
 	if draft.bodySource != nil {
 		// the spool holds a body whole, which this one never is: its caller writes it again later (owner decision 815)
 		return nil, fmt.Errorf("%w: a %s of %d bytes", ErrRecordDraftUnspoolable, RecordKind(draft.Kind), draft.bodySource.Size())
@@ -1296,6 +1360,7 @@ func (self *recordWriter) spoolDraft(draft *recordSpoolDraft, gapCode string) ([
 
 // Counts one gap against a run, when the entry has one.
 func (self *recordWriter) countGap(runId *Id, code string) {
+	self.support.recordGap(code)
 	if runId != nil && self.gap != nil {
 		self.gap(*runId, code)
 	}
@@ -1341,6 +1406,8 @@ func (self *recordWriter) drainSpool(ctx context.Context) error {
 		var err error
 		if RecordKind(draft.Kind) == RecordKindProgram {
 			err = fmt.Errorf("%w: %w", ErrRecordDraftInvalid, ErrProgramJournalUnavailable)
+		} else if RecordKind(draft.Kind) == RecordKindThread {
+			err = fmt.Errorf("%w: %w", ErrRecordDraftInvalid, ErrThreadVaultUnavailable)
 		} else {
 			routes, err = self.routesOf(draft)
 		}

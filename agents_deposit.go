@@ -44,6 +44,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -359,7 +360,7 @@ func (self *AgentsClient) ingestDeposit(ctx context.Context, place *agentsPlace,
 		return refuse(SidecarRecordAlarmPathRule)
 	}
 	message, err := ParseAgentMessage(data, self.settings)
-	if err != nil || message.Kind == AgentMessageKindSupport || message.From.Support {
+	if err != nil || message.Kind == AgentMessageKindSupport || message.Kind == AgentMessageKindRun || message.From.Support {
 		// no message of a thread: a deposit anywhere but inbox/<thread>/
 		return refuse(SidecarRecordAlarmPathRule)
 	}
@@ -384,6 +385,7 @@ func (self *AgentsClient) ingestDeposit(ctx context.Context, place *agentsPlace,
 	testHookBarrier("agents_deposit.ingest.after", "")
 	switch {
 	case err == nil:
+		self.noteManagementDeposit(repoId, depositorId, message, data)
 		result.Ingested += 1
 		return true, nil
 	case agentsWriteConflict(err):
@@ -611,4 +613,96 @@ func (self *AgentDepositWatch) lease(repoId Id) {
 		return
 	}
 	self.subscriptions[repoId] = subscription
+}
+
+// The existing durable person envelope identifies a member, not a device.
+// Remember one locally verified deposit during a live SSH exchange only.
+// Replayed writes and a preexisting file never create this proof.
+type agentsManagementDeposit struct {
+	client *AgentsClient
+	peer   Id
+	repo   Id
+	path   string
+	digest [sha256.Size]byte
+}
+
+// Open before watching the recipient. The peer is the transport's verified device.
+func (self *AgentsClient) receiveManagementDeposit(peer Id) *agentsManagementDeposit {
+	proof := &agentsManagementDeposit{client: self, peer: peer}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.managementDeposits == nil {
+		self.managementDeposits = map[*agentsManagementDeposit]bool{}
+	}
+	self.managementDeposits[proof] = true
+	return proof
+}
+
+// Forget the transient witness at link closure.
+func (self *agentsManagementDeposit) close() {
+	if self == nil {
+		return
+	}
+	self.client.stateLock.Lock()
+	defer self.client.stateLock.Unlock()
+	delete(self.client.managementDeposits, self)
+	self.forgetWithLock()
+}
+
+// Clear on use, including on a change in the currently authorized command.
+func (self *agentsManagementDeposit) clear() {
+	if self == nil {
+		return
+	}
+	self.client.stateLock.Lock()
+	defer self.client.stateLock.Unlock()
+	self.forgetWithLock()
+}
+
+// Discard all stored references to an ingested message.
+func (self *agentsManagementDeposit) forgetWithLock() {
+	self.repo = Id{}
+	self.path = ""
+	self.digest = [sha256.Size]byte{}
+}
+
+// The ingester calls this only on the first successful create, after
+// checking the depositor, recipient, provenance and path.
+func (self *AgentsClient) noteManagementDeposit(repo, signer Id, message *AgentMessage, data []byte) {
+	if !agentManagementSubject(message.Subject) || !message.From.Person {
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for proof := range self.managementDeposits {
+		if proof.peer == signer {
+			proof.repo = repo
+			proof.path = message.Path()
+			proof.digest = sha256.Sum256(data)
+		}
+	}
+}
+
+// A locator permits a read, never an instruction.
+func (self *agentsManagementDeposit) matchesLocation(repo Id, path string) bool {
+	if self == nil {
+		return false
+	}
+	self.client.stateLock.Lock()
+	defer self.client.stateLock.Unlock()
+	return self.client.managementDeposits[self] && repo != (Id{}) && self.repo == repo && self.path == path
+}
+
+// Verify the entire canonical envelope against the exact signed deposit.
+func (self *agentsManagementDeposit) holds(repo Id, message *AgentMessage, settings *SkillSettings) bool {
+	if self == nil {
+		return false
+	}
+	data, err := EncodeAgentMessage(message, settings)
+	if err != nil {
+		return false
+	}
+	self.client.stateLock.Lock()
+	defer self.client.stateLock.Unlock()
+	return self.client.managementDeposits[self] && self.repo == repo && self.path == message.Path() && self.digest == sha256.Sum256(data)
 }

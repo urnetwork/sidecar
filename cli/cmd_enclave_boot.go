@@ -9,7 +9,7 @@
 //	--launch     where B and the per-VM token come from: dir:<path>, the launch directory the image mounts from the
 //	             provider's launch input (the settings' by default), or env, a room's environment (Cathedral as
 //	             offered), which carries the token with the enclave's id and broker's url, B then coming from the
-//	             broker (QD-1703)
+//	             broker (QD-1703). The measured own-cloud variants use cloud:gcp or cloud:aws only (QD-2183).
 //	--evidence   tee, this TEE's own quotes (configfs-tsm, then the guest devices), the default; or none, a room's, whose
 //	             provider gives it no TEE interface: its answers carry its keys alone (QD-1632)
 //	--scratch    the VM's scratch disk, formatted under dm-integrity and dm-crypt at each incarnation (the settings' by
@@ -59,7 +59,9 @@ const (
 type urEnclaveBootState struct {
 	Instance *sidecar.SidecarInstance
 	Sidecar  *sidecar.Sidecar
-	Guest    *sidecar.EnclaveGuest
+	Guest    sidecar.EnclaveEvidenceSource
+	// The one follower that authenticated the own-cloud settings exchange.
+	Follower *sidecar.SidecarConfigFollower
 	Firewall *sidecar.EnclaveHostFirewall
 	Settings *sidecar.SidecarSettings
 	// AuthorityContext keeps the enrolled Sidecar alive for bounded stop cleanup.
@@ -85,14 +87,18 @@ var urEnclaveBootManagedLifecycle func(*sidecar.Sidecar, *protocol.EnclaveBootst
 func init() {
 	registerUrEnclaveSubcommand(&urEnclaveSubcommand{
 		words: []string{"boot"},
-		usage: "  ur enclave boot [--launch=<source>] [--evidence=<source>] [--scratch=<device>]",
+		usage: urEnclaveBootUsage,
 		run:   runUrEnclaveBoot,
 	})
 }
 
 // See the file header.
 func runUrEnclaveBoot(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	if urEnclaveBootManagedLifecycle == nil {
+	cloud, err := urEnclaveCloudSelection(options, os.Environ())
+	if err != nil {
+		return err
+	}
+	if cloud == "" && urEnclaveBootManagedLifecycle == nil {
 		return fmt.Errorf("%w: the managed boot has no authenticated lifecycle reader", sidecar.ErrEnclaveDaemonUnavailable)
 	}
 	log := newUrStderrLogger(cli.stderr)
@@ -108,9 +114,12 @@ func runUrEnclaveBoot(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	enclaveSettings := settings.Enclave
 	guestSettings := enclaveSettings.Guest
 
-	launch, err := urEnclaveBootLaunch(urOptionString(options, "--launch"), guestSettings)
-	if err != nil {
-		return err
+	var launch sidecar.EnclaveLaunchSource
+	if cloud == "" {
+		launch, err = urEnclaveBootLaunch(urOptionString(options, "--launch"), guestSettings)
+		if err != nil {
+			return err
+		}
 	}
 	var quoter sidecar.EnclaveGuestQuoter
 	var image *sidecar.EnclaveGuestImage
@@ -130,20 +139,21 @@ func runUrEnclaveBoot(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		return fmt.Errorf("--evidence takes %s or %s", urEnclaveBootEvidenceTee, urEnclaveBootEvidenceNone)
 	}
 	var scratch *sidecar.EnclaveScratchVolume
-	switch device := urOptionString(options, "--scratch"); device {
-	case urEnclaveBootScratchNone:
-	default:
-		scratchSettings := *enclaveSettings.Scratch
-		if device != "" {
-			scratchSettings.DevicePath = device
+	if cloud == "" {
+		switch device := urOptionString(options, "--scratch"); device {
+		case urEnclaveBootScratchNone:
+		default:
+			scratchSettings := *enclaveSettings.Scratch
+			if device != "" {
+				scratchSettings.DevicePath = device
+			}
+			scratch = sidecar.NewEnclaveScratchVolume(&sidecar.EnclaveScratchVolumeArgs{Settings: &scratchSettings, Log: log})
 		}
-		scratch = sidecar.NewEnclaveScratchVolume(&sidecar.EnclaveScratchVolumeArgs{Settings: &scratchSettings, Log: log})
+
 	}
 
 	// every socket connect makes carries the mark the firewall passes, the evidence route's among them
 	connect.SetEgressMark(enclaveSettings.Firewall.TransportMark)
-	strategy := connect.NewClientStrategy(ctx, connect.DefaultClientStrategySettings())
-	brokerClient := urEnclaveBootBrokerClient(ctx, strategy, settings.ServiceKeyExchange)
 	firewall := sidecar.NewEnclaveHostFirewall(&sidecar.EnclaveHostFirewallArgs{Settings: enclaveSettings.Firewall, Log: log})
 
 	// the enrollment's Sidecar, on an instance in memory alone, as an ephemeral daemon's
@@ -154,6 +164,9 @@ func runUrEnclaveBoot(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		releaseAuthority()
 	}()
 
+	if err := settings.Harness.ReserveEnclaveProfile(); err != nil {
+		return err
+	}
 	keyStore := sidecar.NewSidecarMemoryKeyStore()
 	instance, err := sidecar.NewSidecarInstance(authorityCtx, &sidecar.SidecarInstanceArgs{
 		Backend:  sidecar.NewSidecarMemoryBackend(),
@@ -167,6 +180,15 @@ func runUrEnclaveBoot(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	if err := instance.Unlock(nil); err != nil {
 		return err
 	}
+	if cloud != "" {
+		state := &urEnclaveBootState{Instance: instance, Firewall: firewall, Settings: settings,
+			AuthorityContext: authorityCtx, ReleaseAuthority: releaseAuthority}
+		return runUrEnclaveCloudGuest(ctx, cli, state, &urEnclaveCloudBoot{
+			cloud: cloud, image: image, quoter: quoter, keyStore: keyStore, detach: releaseOnBootCancellation,
+		})
+	}
+	strategy := connect.NewClientStrategy(ctx, connect.DefaultClientStrategySettings())
+	brokerClient := urEnclaveBootBrokerClient(ctx, strategy, settings.ServiceKeyExchange)
 	running, err := sidecar.NewSidecar(authorityCtx, &urSidecarHost{store: instance.Store(nil), keyStore: keyStore}, nil, settings)
 	if err != nil {
 		return err

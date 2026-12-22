@@ -36,6 +36,9 @@ type StorageServiceStatus struct {
 
 // The store's status now.
 func (self *StorageService) Status() (*StorageServiceStatus, error) {
+	if !self.indexerCurrent() {
+		return nil, ErrStorageStoreUnreachable
+	}
 	// a fresh disk sample, so a status asked for reads the disk as it is
 	_ = self.cap.SampleDisk()
 	capStatus, counted := self.cap.statusWithCount()

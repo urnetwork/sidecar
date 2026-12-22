@@ -72,6 +72,22 @@ func TestGuardRefusesItsTable(t *testing.T) {
 
 		{name: "the vault's harness config read", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoRead, "", "harness/config.json")},
 		{name: "the vault's harness config written", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoWrite, "", "harness/config.json"), refused: true},
+		{name: "read a personal draft", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoRead, "", "drafts/synthetic"), refused: true},
+		{name: "search personal drafts", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoSearch, "", "drafts"), refused: true},
+		{name: "list personal drafts", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoList, "", "drafts/"), refused: true},
+		{name: "delete a personal draft", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoDelete, "", "drafts/synthetic"), refused: true},
+		{name: "write a personal draft", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoWrite, "", "drafts/synthetic"), refused: true},
+		{name: "general repo named drafts", target: testRepoTarget(general, McpRepoRead, "", "drafts/synthetic")},
+		{name: "device offers read", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoRead, "", "offers/one.json")},
+		{name: "device offers write", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoWrite, "", "offers/one.json"), refused: true},
+		{name: "device offers removal", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoDelete, "", "offers"), refused: true},
+		{name: "native lease", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoRead, "", "session-claims/x"), refused: true},
+		{name: "attached lease", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoWrite, "", "session-claims/attached/x"), refused: true},
+		{name: "lease folder removal", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoDelete, "", "session-claims"), refused: true},
+		{name: "lease list", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoList, "", "session-claims/"), refused: true},
+		{name: "lease search", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoSearch, "", "session-claims/attached"), refused: true},
+		{name: "unrelated lease name", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoRead, "", "session-claims-old/x")},
+		{name: "unrelated repo", target: testRepoTarget(protocol.RepoKind_REPO_KIND_GENERAL, McpRepoWrite, "", "session-claims/x")},
 		{name: "another vault path written", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoWrite, "", "notes/x")},
 
 		{name: "a mailbox's vault entry read", target: testRepoTarget(protocol.RepoKind_REPO_KIND_MAILBOX, McpRepoRead, "", "vault/m1"), refused: true},
@@ -91,6 +107,12 @@ func TestGuardRefusesItsTable(t *testing.T) {
 
 		// QD-1097: the rcpt/ family on a mailbox, and on a general repo mailcfg does not confirm is an ordinary file
 		// repo, a group inbox or one mailcfg could not be read for, the target's OrdinaryFileRepo unset
+		{name: "Block Wizard decisions listed", target: testRepoTarget(protocol.RepoKind_REPO_KIND_MAILBOX, McpRepoList, "", "bw"), refused: true},
+		{name: "Block Wizard decision read", target: testRepoTarget(protocol.RepoKind_REPO_KIND_MAILBOX, McpRepoRead, "", "bw/ab/x"), refused: true},
+		{name: "Block Wizard decision written", target: testRepoTarget(protocol.RepoKind_REPO_KIND_MAILBOX, McpRepoWrite, "other", "bw/ab/x"), refused: true},
+		{name: "Block Wizard decision deleted", target: testRepoTarget(protocol.RepoKind_REPO_KIND_MAILBOX, McpRepoDelete, "", "bw/ab/x"), refused: true},
+		{name: "Block Wizard decision searched", target: testRepoTarget(protocol.RepoKind_REPO_KIND_MAILBOX, McpRepoSearch, "", "bw/ab"), refused: true},
+		{name: "Block Wizard sibling", target: testRepoTarget(protocol.RepoKind_REPO_KIND_MAILBOX, McpRepoRead, "", "bws/ab")},
 		{name: "a mailbox's approved recipient read", target: testRepoTarget(protocol.RepoKind_REPO_KIND_MAILBOX, McpRepoRead, "", "rcpt/ab/x"), refused: true},
 		{name: "a mailbox's rcpt directory listed", target: testRepoTarget(protocol.RepoKind_REPO_KIND_MAILBOX, McpRepoList, "", "rcpt"), refused: true},
 		{name: "a mailbox's rcpt shard searched", target: testRepoTarget(protocol.RepoKind_REPO_KIND_MAILBOX, McpRepoSearch, "", "rcpt/ab"), refused: true},
@@ -203,6 +225,8 @@ var testRepoReaches = []struct {
 	{reach: "evs_list", operation: McpRepoList},
 	{reach: "evs_history", operation: McpRepoRead},
 	{reach: "evs_read", operation: McpRepoRead},
+	{reach: "evs_find", operation: McpRepoRead},
+	{reach: "evs_rg", operation: McpRepoRead},
 	{reach: "evs_drop_preview", operation: McpRepoRead},
 	{reach: "evs_write", operation: McpRepoWrite},
 	{reach: "evs_delete", operation: McpRepoDelete},
@@ -211,6 +235,23 @@ var testRepoReaches = []struct {
 	{reach: "search_status", operation: McpRepoName},
 	{reach: "ur://evs read", operation: McpRepoRead},
 	{reach: "ur://evs subscribe", operation: McpRepoRead},
+}
+
+// A parent listing and a stale search hit are two ways to reach a lease
+// without submitting its path to the tool. Both must omit the whole family.
+func TestGuardOmitsSessionClaims(t *testing.T) {
+	vault := protocol.RepoKind_REPO_KIND_VAULT
+	hide := []string{"session-claims", "session-claims/", "session-claims/one", "session-claims/attached",
+		"session-claims/attached/two", "./session-claims/one", "x/../session-claims/y", "/session-claims/one", "session-claims/../notes"}
+	show := []string{"", "notes", "session-claims-old/x", "x/session-claims", "offers/device.json"}
+	for _, op := range []McpRepoOperation{McpRepoList, McpRepoSearch, McpRepoRead} {
+		rows := McpGuardOmit(slices.Concat(show, hide), func(path string) McpTarget {
+			return testRepoTarget(vault, op, "", path)
+		})
+		if !slices.Equal(rows, show) {
+			t.Fatal("unexpected lease visibility", op)
+		}
+	}
 }
 
 // QD-673: every evs tool, search tool and the ur://evs resource is refused on a mailbox's vault/ family, on any ref and

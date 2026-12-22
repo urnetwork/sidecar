@@ -1569,8 +1569,20 @@ func TestRecordMdStatesWhatIsBuilt(t *testing.T) {
 	recordMdRequire(t, "section 3", section, "`protocol/record.proto` holds §16.8's messages")
 }
 
-// Every section the document cites is one it holds, and every § and id it takes from DESIGN.md is there, so a
-// renumbering here or a renamed item there leaves no rule pointing at nothing.
+// Release branches keep the design documents above the versioned module.
+func recordMdDesignFile(t *testing.T, name string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(name)
+	if errors.Is(err, os.ErrNotExist) {
+		data, err = os.ReadFile("../" + name)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// Check local section numbers, design references and the definitions of cited ids.
 func TestRecordMdReferencesResolve(t *testing.T) {
 	doc := newRecordMd(t)
 	flat := recordMdFlat(doc.text)
@@ -1587,21 +1599,27 @@ func TestRecordMdReferencesResolve(t *testing.T) {
 		}
 	}
 
-	// a release branch keeps DESIGN.md at the repository's top, beside the module moved into v2026/
-	design, err := os.ReadFile("DESIGN.md")
-	if errors.Is(err, os.ErrNotExist) {
-		design, err = os.ReadFile("../DESIGN.md")
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
+	// A bare section sign refers to DESIGN.md. Explicit compute references use their own headings.
+	design := recordMdDesignFile(t, "DESIGN.md")
+	compute := recordMdDesignFile(t, "DESIGN-COMPUTE.md")
+	heading := regexp.MustCompile(`(?m)^#{2,4} (\d+(?:\.\d+)*)\.? `)
 	designHeadings := map[string]bool{}
-	for _, match := range regexp.MustCompile(`(?m)^#{2,4} (\d+(?:\.\d+)?)[. ]`).FindAllSubmatch(design, -1) {
-		designHeadings[string(match[1])] = true
+	for name, text := range map[string][]byte{"DESIGN.md": design, "DESIGN-COMPUTE.md": compute} {
+		for _, match := range heading.FindAllSubmatch(text, -1) {
+			designHeadings[name+" §"+string(match[1])] = true
+		}
 	}
-	for _, match := range regexp.MustCompile(`(RFC \d+ )?§(\d+(?:\.\d+)?)`).FindAllStringSubmatch(flat, -1) {
-		if match[1] == "" && !designHeadings[match[2]] {
-			t.Errorf("RECORD.md cites §%s, and DESIGN.md holds none", match[2])
+	reference := regexp.MustCompile(`(\bRFC \d+ |\bDESIGN-COMPUTE\.md )?§(\d+(?:\.\d+)*)`)
+	for _, match := range reference.FindAllStringSubmatch(flat, -1) {
+		if strings.HasPrefix(match[1], "RFC ") {
+			continue
+		}
+		target := match[0]
+		if match[1] == "" {
+			target = "DESIGN.md " + target
+		}
+		if !designHeadings[target] {
+			t.Errorf("RECORD.md cites missing %s", target)
 		}
 	}
 	idPattern := regexp.MustCompile(`\b(?:[DRQ]-[A-Z0-9]+-\d+|FS-\d+|FI-\d+|I-\d+|evs-\d+)\b`)

@@ -69,7 +69,7 @@ func TestComputeCheckoutRouteIsRegistered(t *testing.T) {
 func TestComputeCheckoutRefusedToWhoMayNotBuy(t *testing.T) {
 	stripe := &testCheckoutStripe{}
 	route := testCheckoutRoute(t, stripe)
-	body := []byte(`{"pack_credits":25}`)
+	body := []byte(`{"credits":25}`)
 	for label, change := range map[string]func(caller *ComputeApiCaller){
 		"an agent's token":       func(caller *ComputeApiCaller) { caller.Credential = ComputeApiCredentialAgent },
 		"a tagged sidecar":       func(caller *ComputeApiCaller) { caller.Tagged = true },
@@ -95,7 +95,7 @@ func TestComputeCheckoutClosedUntilSalesOpen(t *testing.T) {
 	stripe := &testCheckoutStripe{}
 	route := testCheckoutRoute(t, stripe)
 	for _, role := range []bridge.MemberRole{bridge.MemberRole_MEMBER_ROLE_OWNER, bridge.MemberRole_MEMBER_ROLE_BILLING_ADMIN} {
-		answer := route.Serve(context.Background(), testComputeMemberDevice(role), nil, []byte(`{"pack_credits":100}`))
+		answer := route.Serve(context.Background(), testComputeMemberDevice(role), nil, []byte(`{"credits":100}`))
 		if code, _ := testComputeApiCode(t, answer); answer.Status != http.StatusConflict || code != string(controller.ComputeCheckoutRefusalSalesClosed) {
 			t.Errorf("%s with no service that can spend: %d %s", role, answer.Status, code)
 		}
@@ -105,24 +105,38 @@ func TestComputeCheckoutClosedUntilSalesOpen(t *testing.T) {
 	}
 }
 
-// A body that is not the device's ComputeCheckoutArgs, a pack §9.5 does not sell, settings of a mode not turned on and
-// a monthly plan beside a pack are refused 400; the monthly plan answers 503 where the host holds no Stripe for
-// auto-renew, and a pack with threshold on meets the sales check, auto-renew taking its card (BAL-M12-11); none
-// reaches Stripe.
+// A body that is not the device's ComputeCheckoutArgs (a §9.5 pack's old field among them), credits off §48.7's $5 steps
+// or outside $5 to $500 (TIER-5's $12, $0 and $505), settings of a mode not turned on, a tier beside credits or a mode, a
+// tier §48.5 does not name, and the monthly mode, which the tiers replace (§48.5), are refused 400; a compute tier
+// answers 503 where the host holds no Stripe for auto-renew, and credits on the steps, $5 and $500 among them, with
+// threshold on or not, meet the sales check, auto-renew taking threshold's card (BAL-M12-11); none reaches Stripe.
 func TestComputeCheckoutRefusesBadRequestsAndUnbuiltModes(t *testing.T) {
 	stripe := &testCheckoutStripe{}
 	route := testCheckoutRoute(t, stripe)
 	owner := testComputeMemberDevice(bridge.MemberRole_MEMBER_ROLE_OWNER)
 	for _, body := range []string{
 		`{}`,
-		`{"pack_credits":5}`,
-		`{"pack_credits":"25"}`,
-		`{"pack_credits":25,"network_id":"x"}`,
-		`{"pack_credits":25,"auto_renew":"weekly"}`,
-		`{"pack_credits":25,"below_nano_usd":5000000000}`,
-		`{"pack_credits":25,"auto_renew":"monthly","monthly_credits":25}`,
-		`{"auto_renew":"monthly","monthly_credits":30}`,
-		`{"pack_credits":25,"auto_renew":"threshold","below_nano_usd":-1}`,
+		`{"pack_credits":25}`,
+		`{"credits":12}`,
+		`{"credits":0}`,
+		`{"credits":505}`,
+		`{"credits":-5}`,
+		`{"credits":1000}`,
+		`{"credits":9223372036854775807}`,
+		`{"credits":"25"}`,
+		`{"credits":25,"network_id":"x"}`,
+		`{"credits":25,"auto_renew":"weekly"}`,
+		`{"credits":25,"below_nano_usd":5000000000}`,
+		`{"credits":25,"auto_renew":"monthly","monthly_credits":25}`,
+		`{"auto_renew":"monthly","monthly_credits":25}`,
+		`{"auto_renew":"monthly"}`,
+		`{"tier":4}`,
+		`{"tier":-1}`,
+		`{"tier":"mini"}`,
+		`{"tier":1,"credits":25}`,
+		`{"tier":2,"auto_renew":"threshold"}`,
+		`{"tier":3,"below_nano_usd":5000000000}`,
+		`{"credits":25,"auto_renew":"threshold","below_nano_usd":-1}`,
 	} {
 		answer := route.Serve(context.Background(), owner, nil, []byte(body))
 		if code, _ := testComputeApiCode(t, answer); answer.Status != http.StatusBadRequest || code != ComputeApiRefusalBadRequest {
@@ -133,8 +147,12 @@ func TestComputeCheckoutRefusesBadRequestsAndUnbuiltModes(t *testing.T) {
 		status int
 		code   string
 	}{
-		`{"auto_renew":"monthly","monthly_credits":25}`: {http.StatusServiceUnavailable, ComputeApiRefusalUnavailable},
-		`{"pack_credits":25,"auto_renew":"threshold"}`:  {http.StatusConflict, string(controller.ComputeCheckoutRefusalSalesClosed)},
+		`{"tier":1}`: {http.StatusServiceUnavailable, ComputeApiRefusalUnavailable},
+		`{"tier":3}`: {http.StatusServiceUnavailable, ComputeApiRefusalUnavailable},
+		`{"credits":25,"auto_renew":"threshold"}`: {http.StatusBadRequest, ComputeApiRefusalBadRequest},
+		`{"credits":5}`:   {http.StatusConflict, string(controller.ComputeCheckoutRefusalSalesClosed)},
+		`{"credits":35}`:  {http.StatusConflict, string(controller.ComputeCheckoutRefusalSalesClosed)},
+		`{"credits":500}`: {http.StatusConflict, string(controller.ComputeCheckoutRefusalSalesClosed)},
 	} {
 		answer := route.Serve(context.Background(), owner, nil, []byte(body))
 		if code, _ := testComputeApiCode(t, answer); answer.Status != want.status || code != want.code {
@@ -146,7 +164,7 @@ func TestComputeCheckoutRefusesBadRequestsAndUnbuiltModes(t *testing.T) {
 	noMember.Credential = ComputeApiCredentialNetwork
 	noMember.SidecarId = nil
 	noMember.MemberId = nil
-	answer := route.Serve(context.Background(), noMember, nil, []byte(`{"pack_credits":25}`))
+	answer := route.Serve(context.Background(), noMember, nil, []byte(`{"credits":25}`))
 	if code, _ := testComputeApiCode(t, answer); answer.Status != http.StatusForbidden || code != ComputeApiRefusalCredentialRefused {
 		t.Errorf("no paying member: %d %s", answer.Status, code)
 	}
@@ -159,7 +177,7 @@ func TestComputeCheckoutRefusesBadRequestsAndUnbuiltModes(t *testing.T) {
 // unavailable, never a session.
 func TestComputeCheckoutUnavailableWithoutStripeOrKeys(t *testing.T) {
 	route := testComputeApiRoute(t, http.MethodPost, "/compute/checkout")
-	answer := route.Serve(context.Background(), testComputeMemberDevice(bridge.MemberRole_MEMBER_ROLE_OWNER), nil, []byte(`{"pack_credits":25}`))
+	answer := route.Serve(context.Background(), testComputeMemberDevice(bridge.MemberRole_MEMBER_ROLE_OWNER), nil, []byte(`{"credits":25}`))
 	if code, _ := testComputeApiCode(t, answer); answer.Status != http.StatusServiceUnavailable || code != ComputeApiRefusalUnavailable {
 		t.Fatalf("an unkeyed host without Stripe: %d %s", answer.Status, code)
 	}
@@ -169,7 +187,7 @@ func TestComputeCheckoutUnavailableWithoutStripeOrKeys(t *testing.T) {
 		func() controller.ComputeLedgerSecrets { return testCheckoutSecrets{} },
 		func() controller.ComputeStripeCheckout { return nil },
 	))
-	answer = testComputeApiRoute(t, http.MethodPost, "/compute/checkout").Serve(context.Background(), testComputeMemberDevice(bridge.MemberRole_MEMBER_ROLE_OWNER), nil, []byte(`{"pack_credits":25}`))
+	answer = testComputeApiRoute(t, http.MethodPost, "/compute/checkout").Serve(context.Background(), testComputeMemberDevice(bridge.MemberRole_MEMBER_ROLE_OWNER), nil, []byte(`{"credits":25}`))
 	if code, _ := testComputeApiCode(t, answer); answer.Status != http.StatusServiceUnavailable || code != ComputeApiRefusalUnavailable {
 		t.Fatalf("a keyed host without Stripe: %d %s", answer.Status, code)
 	}
@@ -180,7 +198,7 @@ func TestComputeCheckoutUnavailableWithoutStripeOrKeys(t *testing.T) {
 		func() controller.ComputeLedgerSecrets { return nil },
 		func() controller.ComputeStripeCheckout { return stripe },
 	))
-	answer = testComputeApiRoute(t, http.MethodPost, "/compute/checkout").Serve(context.Background(), testComputeMemberDevice(bridge.MemberRole_MEMBER_ROLE_OWNER), nil, []byte(`{"pack_credits":25}`))
+	answer = testComputeApiRoute(t, http.MethodPost, "/compute/checkout").Serve(context.Background(), testComputeMemberDevice(bridge.MemberRole_MEMBER_ROLE_OWNER), nil, []byte(`{"credits":25}`))
 	if code, _ := testComputeApiCode(t, answer); answer.Status != http.StatusServiceUnavailable || code != ComputeApiRefusalUnavailable || stripe.count() != 0 {
 		t.Fatalf("an unkeyed host with Stripe: %d %s, %d sessions", answer.Status, code, stripe.count())
 	}

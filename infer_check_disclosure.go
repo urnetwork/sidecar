@@ -7,6 +7,9 @@
 // policy's current version, or at the previous version while the current one's grace runs (§2.8's new version: grace
 // days from the instant the version took effect, compute-plan-disclosure-grace-start; a grace of 0 refuses at once).
 //
+// Scheduled inference uses the exact standing disclosure for this occurrence (§29.10), with no grace, ordinary
+// acknowledgment or prompt. A scheduled plan must still satisfy the separate personal acknowledgment below.
+//
 // Otherwise, where a person is attached to the run, the router asks them through the run (§7.6's disclosure request,
 // naming the id and version alone) and waits: their acknowledgment must then have landed in the acknowledgments the
 // source reads, since the router takes no answer on its word, and "Not now" fails the call disclosure_required with
@@ -119,6 +122,17 @@ func (self *inferSourceChecker) checkDisclosureOf(ctx context.Context, call *Inf
 	disclosure := policy.Disclosure(id)
 	if disclosure == nil {
 		return inferRefused(call, InferRefusedRuleDisclosure, "the policy carries no disclosure %s, which a model labeled none waits for", id)
+	}
+	if run, _ := ctx.Value(approvalScheduleContextKey{}).(*programScheduledRun); run != nil {
+		// A plan needs both the exact scheduled terms and the person's
+		// acknowledgment. Only the latter has ordinary grace (QD-2169).
+		if !run.coversInference(ctx, call, disclosure) {
+			return inferDisclosureRequired(call, disclosure, InferAcknowledgmentPerson, InferDisclosureReasonUnacknowledged)
+		}
+		if !planDisclosurePersonal(id) {
+			return nil
+		}
+		ctx = inferCheckWithoutAsking(ctx)
 	}
 	covered, scope, err := self.disclosureCovered(ctx, disclosure)
 	if err != nil {

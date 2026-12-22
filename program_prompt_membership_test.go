@@ -32,7 +32,7 @@ func testProgramPromptCapture(t *testing.T, world *testSessionJournalWorld, runI
 		}
 	}
 	if len(rows) != count || len(nodes) != count {
-		t.Fatalf("expected %d signed native nodes", count)
+		t.Fatalf("expected %d signed native nodes, got %d session entries and %d distinct nodes", count, len(rows), len(nodes))
 	}
 	slices.SortFunc(rows, func(a, b *sidecar.RecordReadEntry) int {
 		return cmp.Compare(a.Header.Header.GetSeq(), b.Header.Header.GetSeq())
@@ -65,10 +65,15 @@ func testProgramPromptCapture(t *testing.T, world *testSessionJournalWorld, runI
 				t.Fatal("missing independent native system root")
 			}
 		} else {
-			if !parent || parentKey != items[i-1].Id() || !bytes.Equal(body.GetParentNodeId(), bodies[i-1].GetNodeId()) {
+			// A deadline is a side branch. Both it and the answer descend from the same user item.
+			parentIndex := i - 1
+			if i == 5 || i == 9 {
+				parentIndex = i - 2
+			}
+			if !parent || parentKey != items[parentIndex].Id() || !bytes.Equal(body.GetParentNodeId(), bodies[parentIndex].GetNodeId()) {
 				t.Fatalf("the signed and Pi parents differ at node %d", i)
 			}
-			args.ParentChainSha256 = bodies[i-1].GetChainSha256()
+			args.ParentChainSha256 = bodies[parentIndex].GetChainSha256()
 		}
 		if sidecar.SessionNodeCheck(&body, args) != nil {
 			t.Fatalf("invalid signed item chain at node %d", i)
@@ -82,7 +87,9 @@ func testProgramPromptCapture(t *testing.T, world *testSessionJournalWorld, runI
 }
 
 // The display bound cuts a synthetic pattern before its end. Applying the rule after taking the first line loses
-// the match. Only the complete recorded user item supplies the redacted first line for this fixture.
+// the match. Only the complete recorded user item supplies the redacted first line for this fixture. Each prompt's
+// turn is the Harness's situation note (DESIGN-COMPUTE §33.8), journaled just before the person's words, then the
+// person's message, the deadline entry and the answer.
 func TestProgramPromptDisplayBoundary(t *testing.T) {
 	world := newTestSessionJournalWorld(t, nil, nil)
 	settings := sidecar.DefaultProgramSettings()
@@ -104,7 +111,7 @@ func TestProgramPromptDisplayBoundary(t *testing.T) {
 		t.Fatal("cannot flush the fixture journal")
 	}
 	world.open(nil)
-	rows, items, bodies := testProgramPromptCapture(t, world, runId, agentId, 6)
+	rows, items, bodies := testProgramPromptCapture(t, world, runId, agentId, 10)
 	for i, row := range early {
 		if row.EntryId != rows[i].EntryId || row.Leaf != rows[i].Leaf {
 			t.Fatal("the first prompt changed its signed prefix")
@@ -113,20 +120,33 @@ func TestProgramPromptDisplayBoundary(t *testing.T) {
 	if got, err := testOpenProgramStore(t, world.record).ProgramOfRun(t.Context(), runId); err != nil || got != nil {
 		t.Fatal("a legacy session gained an association without a signed Program root")
 	}
-	for _, i := range []int{2, 4} {
-		if items[i].Message() == nil || items[i].Message().Role() != sidecar.HarnessPiRoleUser ||
-			items[i+1].Message() == nil || items[i+1].Message().Role() != sidecar.HarnessPiRoleAssistant {
+	for turn, i := range []int{2, 6} {
+		var customType, deadlineType string
+		var deadline sidecar.HarnessDeadline
+		if sidecar.SessionNodeType(bodies[i].GetType()) != sidecar.SessionNodeCustomMessage ||
+			items[i].Type() != sidecar.HarnessPiEntryCustomMessage ||
+			json.Unmarshal(items[i].Field("customType"), &customType) != nil || customType != "ur-harness-situation" ||
+			bodies[i].GetRedactions() != 0 ||
+			sidecar.SessionNodeType(bodies[i+1].GetType()) != sidecar.SessionNodeMessage ||
+			items[i+1].Message() == nil || items[i+1].Message().Role() != sidecar.HarnessPiRoleUser ||
+			sidecar.SessionNodeType(bodies[i+2].GetType()) != sidecar.SessionNodeCustom ||
+			items[i+2].Type() != sidecar.HarnessPiEntryCustom ||
+			json.Unmarshal(items[i+2].Field("customType"), &deadlineType) != nil || deadlineType != "ur_deadline" ||
+			json.Unmarshal(items[i+2].Field("data"), &deadline) != nil || deadline.Run != runId ||
+			deadline.Revision != uint64(turn+1) || deadline.Requested.IsZero() || bodies[i+2].GetRedactions() != 0 ||
+			sidecar.SessionNodeType(bodies[i+3].GetType()) != sidecar.SessionNodeMessage ||
+			items[i+3].Message() == nil || items[i+3].Message().Role() != sidecar.HarnessPiRoleAssistant {
 			t.Fatalf("unexpected turn shape at node %d", i)
 		}
 	}
-	recorded := items[2].Message().Text()
+	recorded := items[3].Message().Text()
 	redactor, err := sidecar.NewRedactor(bytes.NewReader(bytes.Repeat([]byte{0x52}, 64)))
 	if err != nil {
 		t.Fatal("cannot initialize the synthetic redactor")
 	}
 	protected, matches := redactor.RedactKind(sidecar.RecordKindSessionEntry, []byte(first))
-	if len(matches) != 1 || bodies[2].GetRedactions() != 1 || len(bodies[2].GetParts()) != 0 ||
-		recorded != string(protected) || items[4].Message().Text() != later {
+	if len(matches) != 1 || bodies[3].GetRedactions() != 1 || len(bodies[3].GetParts()) != 0 ||
+		recorded != string(protected) || items[7].Message().Text() != later {
 		t.Fatal("the signed user item did not capture the complete redacted first prompt")
 	}
 	title := sidecar.ProgramNameFromFirstPrompt(recorded, settings)

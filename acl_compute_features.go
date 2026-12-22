@@ -7,7 +7,8 @@
 //	          compute_policy 2, listeners 4, enclaves 8, implicit_tag_owners 16 (AuthFeature; QD-1754, QD-1801, whose
 //	          activation is a reviewed act of its own, never a first head's default nor TurnOnAuthFeature's: see
 //	          acl_compile_implicit_tags.go); SIDECAR_CAPABILITY_ENCLAVE (8), capability
-//	          bit 3, beside them, which admissions keep refusing as an unknown bit until ENC's admission under enclaves
+//	          bit 3, beside them, which admissions refuse as an unknown bit before the base that turns enclaves on
+//	          (config_enclave.go, which registers it)
 //	compile   each base's rows carry ProjectionSettings.auth_features from its head's ServiceSettings
 //	          (ConfigProjectionSettings), and a network's first head sets every feature its creating release
 //	          implements (BootstrapNetwork); bits only accumulate: a base whose rows clear a bit the base before set is
@@ -422,6 +423,11 @@ func (self *aclCompiler) aclImplicitFeatureRules(rows *protocol.AclRows, ruleIds
 	}
 	for _, registration := range authFeatureRegistrations {
 		if self.input.AuthFeatures&registration.feature == 0 || registration.fragment == nil {
+			continue
+		}
+		// No compute resource may appear before compute_policy. An
+		// enclaves-only head retains its original admission semantics.
+		if registration.feature == AuthFeatureEnclaves && self.input.AuthFeatures&AuthFeatureComputePolicy == 0 {
 			continue
 		}
 		policy, err := ParseAclPolicy(registration.fragment)

@@ -70,15 +70,17 @@ func (self *Harness) inForeground() bool {
 func (self *Harness) workspaceArgs() *harnessWorkspaceArgs {
 	host := self.appHost()
 	if host == nil {
-		return &harnessWorkspaceArgs{Parent: self.workspaceParent, CapByteCount: self.workspaceCap}
+		return &harnessWorkspaceArgs{Clock: self.clock, Parent: self.workspaceParent, CapByteCount: self.workspaceCap,
+			volume: harnessVolumeObserver{rate: &self.workspaceRate, parent: self.workspaceParent, clock: self.clock}}
 	}
-	args := &harnessWorkspaceArgs{Parent: host.WorkspaceDirectory(), CapByteCount: harnessLegWorkspaceByteCount(self.settings)}
+	args := &harnessWorkspaceArgs{Clock: self.clock, Parent: host.WorkspaceDirectory(), CapByteCount: harnessLegWorkspaceByteCount(self.settings)}
 	if args.Parent == "" {
 		args.Parent = self.workspaceParent
 	}
 	if host.Mobile() {
 		args.CapByteCount = self.settings.WorkspacePhoneByteCount
 	}
+	args.volume = harnessVolumeObserver{rate: &self.workspaceRate, parent: args.Parent, clock: self.clock}
 	return args
 }
 
@@ -125,6 +127,31 @@ func HarnessAgentModel(agent HarnessAgent) string {
 		return ""
 	}
 	return inner.currentModel()
+}
+
+// The task type chosen for this session. An older session without a choice leaves it empty.
+func HarnessAgentTask(agent HarnessAgent) string {
+	if inner, ok := agent.(*harnessAgent); ok && inner.spec != nil {
+		return inner.spec.Task
+	}
+	return ""
+}
+
+// The strength the run started with, or empty for an agent from another host.
+func HarnessAgentStrength(agent HarnessAgent) HarnessStrength {
+	if inner, ok := agent.(*harnessAgent); ok {
+		return inner.contextStrength()
+	}
+	return ""
+}
+
+// The immutable measurements the run started with. The result is a detached copy. A model switch,
+// a catalog refresh or a caller changing its local copy cannot alter the run's controls.
+func HarnessAgentSettings(agent HarnessAgent) *HarnessModelSettings {
+	if inner, ok := agent.(*harnessAgent); ok && inner.controls.MeasuredOn != "" {
+		return inner.controls.clone()
+	}
+	return nil
 }
 
 // The tokens agent's context holds now, estimated as Pi does, and its model's window: what an app's session pill and

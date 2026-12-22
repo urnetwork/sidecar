@@ -92,7 +92,7 @@ func (self *DelegatedZones) Lookup(name string) (apex string, labelApex string, 
 	}
 	for offset, end := 0, false; !end; offset, end = dns.NextLabel(name, offset) {
 		suffix := name[offset:]
-		if !strings.HasPrefix(suffix, dnsDomainKeyLabel+".") {
+		if !strings.HasPrefix(suffix, dnsDomainKeyLabel+".") && !strings.HasPrefix(suffix, "ur."+dnsDomainKeyLabel+".") {
 			continue
 		}
 		labels, held := self.apexLabels[suffix]
@@ -147,9 +147,9 @@ func validateDnsDelegatedApexes(root string, apexes []string) error {
 	return nil
 }
 
-// Whether apex is _domainkey.<domain>. canonical, domain a dotted name of host labels.
+// Whether apex is ur._domainkey.<domain>. or legacy _domainkey.<domain>. canonical, domain a dotted name of host labels.
 func validateDnsDelegatedApex(apex string) error {
-	domain, ok := strings.CutPrefix(apex, dnsDomainKeyLabel+".")
+	domain, ok := strings.CutPrefix(strings.TrimPrefix(apex, "ur."), dnsDomainKeyLabel+".")
 	if !ok || !isCanonicalDnsName(apex) {
 		return fmt.Errorf("apex %q is not a canonical _domainkey.<domain>", apex)
 	}
@@ -203,6 +203,25 @@ func NewDnsDelegatedRow(settings *DnsSettings, root string, labelApex string, do
 		return nil, fmt.Errorf("%w: %w", ErrDnsDelegatedRefused, err)
 	}
 	return set, nil
+}
+
+// New delegations cover URnetwork's selectors alone. A domain already
+// delegated at _domainkey retains its previous apex across reconciles.
+func NewDnsMailDelegatedRow(settings *DnsSettings, root string, labelApex string, domains []string, previous []string) (*DnsRecordSet, error) {
+	row, err := NewDnsDelegatedRow(settings, root, labelApex, domains)
+	if err != nil {
+		return nil, err
+	}
+	for index, apex := range row.Rdata {
+		if !slices.Contains(previous, apex) {
+			row.Rdata[index] = "ur." + apex
+		}
+	}
+	slices.Sort(row.Rdata)
+	if err := row.Validate(root); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrDnsDelegatedRefused, err)
+	}
+	return row, nil
 }
 
 // The answer to query in the delegated zone at apex, whose selectors view's labelApex answers, unsigned

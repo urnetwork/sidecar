@@ -77,7 +77,11 @@
 // version 6, which a publish setting either takes, so an approver that cannot render either refuses it whole
 // (D-MCP-17), as the owner's answer to tls-signin-plan-wire-numbers gives them (QD-1510). A publish setting neither
 // keeps its version. design_unfenced_test.go writes both fields until a design-records fold fences them in §16.8; a
-// GrantActivate shows them to api as it shows the publish's audience (§13.9's api-7).
+// GrantActivate shows them to api as it shows the publish's audience (§13.9's api-7). A re-file of one live
+// publication (BR5; the owner's answer to tls-signin-br5-atomic-refile-action, QD-1867) takes version 7 with
+// predecessor_grant_id = 122, the exact requested grant it replaces, and publish_generation = 123, 16 random bytes
+// naming the publication on its device, which carry no target or visitor: the GrantActivate that activates it retires
+// the predecessor in the same fold, and api sees both ids where it sees the publish (api-7, api-10).
 //
 // The verifiable log's second key (RECORD.md sections 10.1 and 10.2; owner decision 821; sig-record-note):
 // LogSettingsBody's note_mldsa_public_key = 7, the log key's ML-DSA-44 half, whose cosignature each note carries beside
@@ -145,7 +149,10 @@ message CanonicalAction {                   // built by the daemon; hashed as st
                                             // 10, 11, 28, 29 and 38, a share's also 40; 5 for DESIGN-COMPUTE.md's
                                             // kinds 19 to 29, and for kind
                                             // 5 with field 49 (§16.3); 6 for a publish setting field 120 or 121
-                                            // (QD-1510); approvers that do not know a version refuse it
+                                            // (QD-1510); 7 for a one-publisher TLS re-file, in fields 122 and 123
+                                            // (QD-1867). Version 8 is kind 15's requested Harness grant
+                                            // alone, fields 8, 10, 11, 28 and 29 (QD-2084), with scope false.
+                                            // Approvers that do not know a version refuse it.
   bool scope = 13;                          // a multi-use template (16.6)
   bytes repo_id = 14; string path = 15; bytes content_sha256 = 16; uint64 base_version = 17;  // O-tier evs_write,
                                                         // evs_delete; mail_alias_delete's mailcfg record (16.6)
@@ -214,12 +221,16 @@ message CanonicalAction {                   // built by the daemon; hashed as st
   reserved 71 to 79;
   SupportFields support = 80;               // 27 (DESIGN-COMPUTE §28.8): the whole message, rendered as untrusted text
   reserved 81 to 89;                        // kind 27's
-  DeviceActionFields device_action = 90;    // 28 and 29 (QD-1675): rendered whole as untrusted text
+  DeviceActionFields device_action = 90;    // 28, 29 and 32 (QD-1675, QD-1923): rendered whole as untrusted text
   reserved 91 to 119;
   // A publish's sign-in fields (§13.7; owner decisions 811 to 813), each set only at version 6, which a publish
-  // setting either takes: unset reads as false and as off.
+  // setting either takes, or at a version-7 re-file: unset reads as false and as off.
   bool open_routes = 120;                   // tls_publish: some route of the endpoint's table is optional or public
   uint32 visitor_pays = 121;                // tls_publish: AclVisitorPays' off, ask or required
+  // A version-7 re-file of one live publication (QD-1867): the GrantActivate that activates it retires the
+  // predecessor in the same fold, and the approval binds both.
+  bytes predecessor_grant_id = 122;         // tls_publish at version 7: the exact 32 B requested grant it replaces
+  bytes publish_generation = 123;           // tls_publish at version 7: 16 random B naming the one live publication
 }
 // What field 42 holds: the enclave an action creates, removes, sends into or turns default egress off for.
 message EnclaveFields {
@@ -229,6 +240,9 @@ message EnclaveFields {
   string label = 5;                         // §4.3's label, as the catalog writes it
   uint64 price_per_hour = 6;                // nano-USD
   uint64 incarnation = 7;
+  uint32 reserve_month = 8;                 // kind 19 only: 0 legacy, 1 on, 2 off
+  uint64 reserve_nano_usd = 9;              // on: 720 times price_per_hour, otherwise zero
+  string region = 10;                       // own-cloud kind 19 only, signed and shown on the approval card
 }
 // What field 43 holds, and a launch's budget in field 46: an amount over a period.
 message BudgetFields {
@@ -311,6 +325,8 @@ message SupportFields {
   BundleManifest bundle = 5;                // the support log's bundle's, where the message carries one
   repeated FileFields files = 6;            // at most 3, each shown whole on the card
   bytes client_ref = 7;                     // 16 bytes (§28.6)
+  uint32 readers = 8;                       // floor only: 1 a person, 2 a person and authorized AI triage
+  bytes reader_scope = 9;                   // floor only: 32 bytes binding readers, route and disclosure (QD-2129)
 }
 // A support log bundle's manifest (§28.7): what an agent and a card learn of it, never an event's fields.
 message BundleManifest {
@@ -334,6 +350,43 @@ message CanonicalActionDetail5 {
   uint32 role = 2;                          // kind 19's: 1 agents, 2 indexer
   string harness = 3;
   bytes grant_id = 4;                       // kind 21's gateway grant
+  ImportFields import = 5;                 // kind 19 only, inside the sealed detail
+}
+// The sealed reference and the person's exact choices in kind 19 (§43.13, QD-1950).
+message ImportFields {
+  string source = 1;
+  string ref = 2;
+  string commit = 3;
+  bytes tree_sha256 = 4;
+  repeated string formats = 5;
+  string harness = 6;
+  string model = 7;
+  string size = 8;
+  repeated string setup_hosts = 9;
+  string egress = 10;
+  repeated string runtime_hosts = 11;
+  repeated ImportEnv env = 12;
+  string repo = 13;
+  repeated string on = 14;
+  repeated string off = 15;
+  uint32 idle_stop = 16;
+  uint64 budget_month = 17;
+  FeaturedRef featured = 18;
+  repeated ImportLicence licences = 19;
+  string update_of = 20;
+}
+message ImportEnv {
+  string name = 1;
+  string value = 2;
+}
+message ImportLicence {
+  string path = 1;
+  string spdx = 2;
+}
+message FeaturedRef {
+  string name = 1;
+  string release = 2;
+  bytes sha256 = 3;
 }
 // What sealed_detail opens to: what a dial or route grant's clear fields may not hold (QD-740).
 message CanonicalActionDetail {
@@ -462,6 +515,8 @@ enum SidecarActionKind {
   SIDECAR_ACTION_KIND_PROGRAM_SHARE = 28;
   SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE = 29;
   SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE = 30;   // a person's confirmed one-click unsubscribe (QD-1753)
+  SIDECAR_ACTION_KIND_DELIVERY_REVIEW = 31;    // independent review failed, person decides (§49.8)
+  SIDECAR_ACTION_KIND_THREADS_FINISH = 32;    // the person approves one plan or a repository policy (§36.12)
 }
 // ApprovalRequest.risk: numeric order is the max §5.4 takes, and an agent may only raise it.
 enum SidecarRisk { SIDECAR_RISK_UNSPECIFIED = 0; SIDECAR_RISK_NORMAL = 1; SIDECAR_RISK_HIGH = 2; }
@@ -475,13 +530,15 @@ enum AutoReason {
   AUTO_REASON_INPUTS_UNKNOWN = 8; AUTO_REASON_NOT_ACKNOWLEDGED = 9;
 }
 // DESIGN-COMPUTE.md §27.7's rules, AutoVerdictBody.rules' and CanonicalAction field 70's, in its table's order, then
-// private_data and attachment after inputs_unknown (CO-45; QD-1371).
+// private_data, attachment, harness_run, floor and untrusted_target after inputs_unknown (QD-2129, QD-2140).
+// Only a verdict may name untrusted_target. Only a kind-24 action may name harness_run.
 enum AutoRule {
   AUTO_RULE_UNSPECIFIED = 0; AUTO_RULE_OTHER_MEMBER = 1; AUTO_RULE_REACHES_PEOPLE = 2; AUTO_RULE_UNCLASSIFIED = 3;
   AUTO_RULE_OWN_DEFINITION = 4; AUTO_RULE_INTERACTIVE = 5; AUTO_RULE_CONTINUE_RUN = 6;
   AUTO_RULE_PRIVATE_CONTAINER = 7; AUTO_RULE_AMOUNT = 8; AUTO_RULE_SECRET = 9; AUTO_RULE_HIDDEN_TEXT = 10;
   AUTO_RULE_NEW_DESTINATION = 11; AUTO_RULE_AUDIENCE = 12; AUTO_RULE_FLAGGED_URL = 13; AUTO_RULE_INPUTS_UNKNOWN = 14;
-  AUTO_RULE_PRIVATE_DATA = 15; AUTO_RULE_ATTACHMENT = 16;
+  AUTO_RULE_PRIVATE_DATA = 15; AUTO_RULE_ATTACHMENT = 16; AUTO_RULE_HARNESS_RUN = 17;
+  AUTO_RULE_FLOOR = 18; AUTO_RULE_UNTRUSTED_TARGET = 19;
 }
 // ApprovalDecision.channel and AclRequestRule.evidence, as RECORD.md section 6.2 numbers them.
 enum ApprovalChannel {
@@ -525,6 +582,16 @@ message ContextBody {                       // context
   repeated string prompts = 17;             // V: the run's user prompts as they arrive (§16.7), each redacted and
                                             // none empty, in order, <= 2,048 B together; stage 2 entries carry
                                             // them, which a vault's run card reads (section 7.4; owner decision 467)
+  AttachedRun run = 18;                     // V: one attached task at its start, stage 2 only (QD-1604)
+  reserved 19 to 21;
+  reserved "run_thread", "asked_sidecar_id", "asked_agent_label", "asked_tainted";
+}
+message AttachedRun {
+  bytes thread_id = 1;                      // 16 bytes, the asking thread
+  bytes sidecar_id = 2;                     // 16 bytes, the asking device
+  bytes member_id = 3;                      // 16 bytes, the asking member
+  string agent = 4;                         // the agent label or empty for a person
+  bool tainted = 5;                         // the asking run's taint
 }
 message InstructionFile {
   uint32 scope = 1;                         // 1 managed, 2 user, 3 project
@@ -542,9 +609,9 @@ message ChangeBody {                        // change: one scan's changes (§16.
 }
 message ChangedPath {                       // in T a row keeps its hashes, as §16.7's `change` entry with hashes
   string path = 1;                          // V: relative to the worktree
-  bytes before_sha256 = 2; bytes after_sha256 = 3;  // §16.7's ledger; empty when absent or unknown
+  bytes before_sha256 = 2; bytes after_sha256 = 3;  // after redaction (section 5's file hashes); empty when absent or unknown
   uint32 mode = 4;                          // git's file mode
-  uint32 attribution = 5;                   // 1 edit, 2 shell, 3 foreign (§16.7)
+  uint32 attribution = 5;                   // 1 edit, 2 shell, 3 foreign (§16.7), 4 person (§39.17)
   bytes blob_entry_id = 6;                  // V: the blob with the after bytes; empty past §16.7's 8 MiB
 }
 message PermissionBody {                    // permission: a harness's own step, never an I-8 decision
@@ -650,6 +717,8 @@ message TranscriptBody {                    // transcript: a chunk of §16.7's t
   uint64 first_line = 1; uint32 line_count = 2;
   bytes lines = 3;                          // the harness's JSONL lines after redaction, <= 1 MiB
   bool truncated = 4;
+  repeated FileLink links = 5;              // <= 1,024: the files the lines mention or their calls touched,
+                                            // made at ingest (DESIGN-COMPUTE.md 39.8)
 }
 message ToolCallBody {                      // tool_call: §16.7's PostToolUse family and the daemon's MCP calls
   string tool_name = 1; string tool_use_id = 2; uint32 tool_class = 3;  // tool_class as PermissionBody
@@ -657,6 +726,22 @@ message ToolCallBody {                      // tool_call: §16.7's PostToolUse f
   int64 started_millis = 6; int64 ended_millis = 7; int32 exit_code = 8;
   repeated string paths = 9;                // <= 256: the paths the call names
   bool truncated = 10;
+  repeated FileLink links = 11;             // <= 256: each path resolved to its file (DESIGN-COMPUTE.md 39.8)
+}
+message FileLink {                          // a link from text, or from a call, to a file (DESIGN-COMPUTE.md 39.8)
+  uint32 kind = 1;                          // 1 mention, 2 read, 3 wrote, 4 created, 5 moved, 6 deleted,
+                                            // 7 opened, 8 exported
+  uint32 who = 2;                           // 1 the person, 2 an agent, 3 a harness
+  bytes agent_id = 3;                       // who 2
+  uint64 start = 4; uint32 length = 5;      // the span's bytes in its item's or line's text; 0, 0 for a call
+  uint32 where = 6;                         // 1 a repo's ref, 2 a workspace, 3 a folder on a device, 4 an enclave
+  bytes repo_id = 7; bytes ref_id = 8;      // where 1
+  bytes sidecar_id = 9;                     // where 2 to 4: the device or enclave that holds the file
+  bytes file_id = 10;                       // 16 B: the names index's (DESIGN-COMPUTE.md 39.5)
+  string written = 11;                      // the path as the text wrote it, <= 512 B
+  string path = 12;                         // the path it resolved to then, <= 512 B
+  bytes sha256 = 13;                        // the content's SHA-256 then, where this device held it
+  uint64 version = 14;                      // its entry version then, in EVS
 }
 message HookEventBody {                     // hook_event: the payload ur hook passed, after redaction, <= 1 MiB
   string event = 1;                         // the harness's event name
@@ -669,7 +754,7 @@ message FileEventBody {                     // file_event (M6)
 }
 message BlobBody {                          // blob: one changed file's after bytes
   string path = 1; bytes content = 2;       // after redaction, <= 8 MiB (§16.7)
-  bytes sha256 = 3;                         // the bytes as captured, before redaction: the ledger's after_sha256
+  bytes sha256 = 3;                         // the bytes as sealed, after redaction: the change's after_sha256
   bool redacted = 4; uint64 size = 5;
 }
 
@@ -731,7 +816,8 @@ message DisclosedKey {
   string label = 5;                         // the person or device, as the team states it
 }
 message DisclosureBody {                    // disclosure: the log's own record of the act
-  uint32 act = 1;                           // 1 packet, 2 opening, 3 export
+  uint32 act = 1;                           // 1 packet, 2 opening, 3 export, 4 file: the person shared or
+                                            // exported a file (DESIGN-COMPUTE.md 39.19)
   bytes packet_sha256 = 2;                  // acts 1, 2: the file's SHA-256
   repeated bytes entry_ids = 3;             // acts 1, 2: <= 1,024
   string recipient = 4;                     // <= 128 B (prose), as typed
@@ -741,6 +827,11 @@ message DisclosureBody {                    // disclosure: the log's own record 
   bool bodies = 9;                          // act 3: bodies left the log
   repeated uint32 kinds = 10;               // act 3: --kind's list, empty for all
   bytes run_id = 11;                        // act 3: --run, else empty
+  uint32 destination = 12;                  // act 4: 1 a share sheet, 2 a file or folder on this device,
+                                            // 3 a download
+  string target = 13;                       // act 4: what the platform reports, such as Mail or AirDrop, or
+                                            // the folder's name, <= 64 B; never the content
+  FileLink file = 14;                       // act 4: the file, with its version and hash
 }
 
 // RECORD.md section 11: a person's statement about commits (M6).
@@ -772,10 +863,13 @@ message ModelCallBody {                     // model_call (M6)
   uint64 reported_micro_usd = 8;            // the harness's own amount, else 0
   int64 started_millis = 9; uint32 duration_millis = 10;
   AttestationResult attestation = 11;       // remote TEE calls only (DESIGN-COMPUTE §6.8)
-  string route = 12;                        // "local" | "tee" | "direct"; empty on a hook's or a harness's own call
+  string route = 12;                        // "local" | "tee" | "direct" | "plan"; empty on a hook's or a harness's own call
   uint64 catalog_version = 13;              // the broker's catalog version a remote call named
   ModelField platform = 14;                 // evidence 4: the policy profile verified; the model stays evidence 2
   CallContext context = 15;                 // the call's place in the run's session tree (DESIGN-COMPUTE §24.5)
+  string tier = 16;                         // "interactive" | "batch" (§6.6.1)
+  string seller_choice = 17;                // "picked" | "any_verified" (§6.6.1)
+  string exit = 18;                         // device, auto, auto:<country>, exit:<name> or enclave:<name> (§30.8)
 }
 
 // DESIGN-COMPUTE.md §24.5: a run's session tree, one node an entry, its large parts as blobs, and a model call's place
@@ -785,7 +879,8 @@ message SessionEntryBody {                  // session_entry: one message of a r
   bytes parent_node_id = 2;                 // empty at a root; may name another run's node (24.7)
   bytes parent_run_id = 3;                  // set when the parent is another run's
   uint32 type = 4;                          // 1 message, 2 model_change, 3 thinking_level_change, 4 usage,
-                                            // 5 compaction, 6 branch_summary, 7 custom, 8 custom_message, 9 link
+                                            // 5 compaction, 6 branch_summary, 7 custom, 8 custom_message, 9 link,
+                                            // 10 file_edit, the person's save through open (§39.17)
   bytes item = 5;                           // the Harness's Pi v3 entry, or the gateway's API item, RFC 8785 JSON,
                                             // after redaction and stubs (24.9); <= 16 KiB, larger parts in blobs
   repeated SessionPart parts = 6;           // <= 64
@@ -798,6 +893,8 @@ message SessionEntryBody {                  // session_entry: one message of a r
                                             // mark; bit 1 private, §7.8's (CO-43)
   bytes program_id = 13;                    // 16 bytes, only on the root of a program's run (§29.13)
   bytes schedule_id = 14;                   // 16 bytes, alongside program_id on a scheduled run
+  repeated FileLink links = 15;             // <= 256: the files this node's text mentions and its tool calls
+                                            // touched (§39.8; RECORD.md section 6.4's FileLink)
 }
 message SessionPart {
   string pointer = 1;                       // RFC 6901 pointer to the part within the item
@@ -914,4 +1011,93 @@ message SupportMessageBody {                // support_message (M13b)
   uint32 status = 14; string fixed_in = 15; // a status event's
   bytes approval_id = 16;                   // a kind-27 use's
   uint32 disclosure_version = 17;           // a sent message's support:urnetwork version
+}
+
+// DESIGN-COMPUTE.md §36.5's open thread, record kind 61 (Appendix D), sealed in the person's vault and written only by
+// the daemon or sdk of their own devices: one version a change, naming the version it replaces, the newest holding.
+// §36.5 writes the fields as a list without numbers, so they take the order written, as QD-451 numbers every such
+// list and QD-1516 numbered kinds 58 to 60 (question thr-thread-record-end-check-thread-body). Nothing here reaches a
+// server but as the vault's ciphertext (D-THR-14), so no field has a §2.8 row.
+message ThreadBody {                        // thread (second pass, entry 4)
+  bytes thread_id = 1;                      // 16 bytes, the same in every version
+  bytes replaces = 2;                       // the entry id of the version this one replaces, empty on the first
+  uint32 kind = 3;                          // 1 question, 2 work (including editor drafts), 3 problem, 4 reserved (QD-1960)
+  uint32 what = 4;                          // what it is (thread.go's ThreadWhat), 26 an editor draft of kind 2
+  ThreadSource source = 5;
+  string title = 6;                         // at most 120 characters
+  string why = 7;                           // at most 300, the agent's
+  string next = 8;                          // the next step, in a few words
+  ThreadWhere where = 9;
+  int64 opened_ms = 10;
+  int64 activity_ms = 11;                   // its last activity, from which its age counts
+  int64 seen_ms = 12;                       // when a scan or an event last saw it
+  uint32 state = 13;                        // 1 open, 2 finishing, 3 finished, 4 dropped, 5 gone unmerged
+  ThreadClose close = 14;                   // at its close
+  uint32 waits_on = 15;                     // 1 the person, 2 a reviewer, 3 CI, 4 upstream
+  string default_choice = 16;               // for a question, the choice the agent takes meanwhile (§7.5)
+  bool found = 17;                          // the end check found it and the agent did not file it (§36.10)
+  bool unverified = 18;                     // the check could not decide it (§36.10)
+}
+
+message ThreadSource {
+  uint32 kind = 1;                          // 1 a run, 2 an attached session, 3 a folder the person added
+  bytes run_id = 2;
+  string session = 3;
+  string folder = 4;
+  bytes sidecar_id = 5;                     // the device
+  string harness = 6;
+  string model = 7;
+  bytes agent_id = 8;
+}
+
+message ThreadWhere {
+  string repository = 1;                    // its folder, or its ur:// path
+  string branch = 2;
+  repeated string paths = 3;                // names only, never a file's contents
+  string pull_request = 4;
+  string message = 5;                       // a question's call or message id
+  bytes oid = 6;                            // the tip, stash or HEAD it names
+  uint32 count = 7;                         // commits or changed files
+  string worktree = 8;
+  bool at_risk = 9;                         // a worktree under a temporary folder
+  int64 refs_read_ms = 10;                  // the remote-tracking refs' age where the host was not read; 0 where it was
+  bytes fingerprint = 11;                   // SHA-256 of the uncommitted state it names (§36.9's again)
+}
+
+message ThreadClose {
+  uint32 by = 1;                            // 1 the person, 2 the agent, 3 evidence, 4 someone else, 5 a bot, 6 unknown
+  int64 at_ms = 2;
+  uint32 evidence = 3;                      // thread.go's ThreadEvidence
+  string text = 4;                          // "merged as 4f2a9c1 into main", "your answer: B"
+  string who = 5;                           // the host's name for who closed it, else empty
+}
+
+// QD-2021. Reserved for the owner vault. No v1 writer publishes either kind.
+message RedactionBody {                     // redaction: one version for (epoch, value_hmac)
+  bytes value_hmac = 1;                     // whole 32 B HMAC-SHA256(K_r, value)
+  ContentRef replaces = 2;                  // absent on the first, otherwise the preceding decision
+  uint64 epoch = 3;
+  string rule = 4;
+  string class = 5;
+  uint32 length = 6;                        // bytes, only for a value no rule finds again
+  bytes fingerprint = 7;                    // then 8 B keyed rolling fingerprint
+  int64 first_seen_ms = 8;
+  bytes first_seen_run_id = 9;              // absent or 16 B
+  string first_seen_place = 10;
+  string service = 11;
+  uint32 state = 12;                        // 1 asked, 2 redact, 3 kept, 4 forgotten
+  string decided_by = 13;                   // you or rule
+  string decided_how = 14;                  // card, redact, rule, dropped or forget
+  int64 decided_ms = 15;
+  repeated RedactionPosting postings = 16;  // <= 1,000
+}
+message RedactionPosting {
+  bytes entry_id = 1;                       // 16 B in this vault
+  string field = 2;
+}
+message RedactedBody {                      // redacted: replacement for one signed entry
+  ContentRef original = 1;
+  uint32 original_kind = 2;
+  bytes body = 3;                           // rewritten body of original_kind
+  bytes erasure_id = 4;                     // the following reason-5 erasure
 }

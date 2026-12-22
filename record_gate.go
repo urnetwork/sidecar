@@ -95,15 +95,16 @@ type ApprovalGateArgs struct {
 
 // §16.6's gate for one sidecar. Safe for concurrent use.
 type ApprovalGate struct {
-	args    *ApprovalArgs
-	inbox   *ApprovalInbox
-	router  *ApprovalRouter
-	grants  ApprovalStandingGrants
-	harness ApprovalHarnessEvidence
-	auto    ApprovalAutoEvidence
-	lookups func(kind SidecarActionKind) SidecarEffectLookup
-	log     Logger
-	flights *approvalFlights
+	args              *ApprovalArgs
+	inbox             *ApprovalInbox
+	router            *ApprovalRouter
+	grants            ApprovalStandingGrants
+	harness           ApprovalHarnessEvidence
+	auto              ApprovalAutoEvidence
+	lookups           func(kind SidecarActionKind) SidecarEffectLookup
+	cloudCreateLookup SidecarEffectLookup
+	log               Logger
+	flights           *approvalFlights
 	// one automatic decision per request at a time (record_gate_auto.go)
 	autoFlights *approvalAutoFlights
 }
@@ -150,8 +151,18 @@ func (self *ApprovalGate) Router() *ApprovalRouter {
 	return self.router
 }
 
-// The Lookup of kind, nil for none.
-func (self *ApprovalGate) lookup(kind SidecarActionKind) SidecarEffectLookup {
+// Own-cloud approvals spend a device-local instruction. They never reach
+// the broker's kind 19 lookup, including on restart.
+func (self *ApprovalGate) lookup(kind SidecarActionKind, canonical []byte) SidecarEffectLookup {
+	if kind == SidecarActionEnclaveCreate {
+		stored, err := ParseStoredCanonicalAction(canonical)
+		if err != nil {
+			return nil
+		}
+		if stored.Action.GetEnclave().GetRegion() != "" {
+			return self.cloudCreateLookup
+		}
+	}
 	if self.lookups == nil {
 		return nil
 	}
@@ -186,13 +197,45 @@ func (self *ApprovalGate) Authorize(ctx context.Context, action *SidecarAction, 
 	isTemplate := stored.Action.GetScope()
 
 	// 1: the run's taint, now
-	tainted := action.RunId != nil && self.args.Runs.RunTainted(*action.RunId)
+	tainted := action.readerTarget || action.RunId != nil && self.args.Runs.RunTainted(*action.RunId)
+
+	// Validate the live opt-in even when a standing grant may make a decision unnecessary.
+	completion := mailCompletionOf(ctx)
+	if completion != nil {
+		if completion.gate != self || completion.action != nil || decision != nil || template != nil || tainted || action.RunId != nil || action.AgentId != nil {
+			return ErrApprovalRefused
+		}
+		if err := completion.current(ctx, action); err != nil {
+			return err
+		}
+		completion.action = action
+	}
+
+	// A tool's machine launch must present its own single-use private
+	// request. No standing grant, similar action or template can replace it.
+	if launch, ok := action.Effect.(approvalToolLaunch); ok {
+		if action.Kind != SidecarActionEnclaveCreate || action.Risk != SidecarRiskHigh ||
+			action.Uses != 1 || isTemplate || template != nil || decision != nil || action.Detail != nil {
+			return ErrApprovalRefused
+		}
+		return launch.withLaunchReview(ctx, self, action, stored, tainted, func(id Id) error {
+			return self.spend(ctx, action, stored, id, tainted)
+		})
+	}
 
 	// 2: a standing grant, in an untainted run alone, for an action that is no template
-	if !tainted && !isTemplate && self.standingCovers(action, stored, now) {
+	if !tainted && !isTemplate && !self.scheduled(ctx, action) && self.standingCovers(action, stored, now) {
+		if action.mayReserve != nil && !action.mayReserve(Id{}) {
+			return ErrApprovalRefused
+		}
 		effectRef, runErr := action.Effect.Run(ctx, nil)
 		action.Outcome = approvalOutcomeOfRun(effectRef, runErr, false)
 		return nil
+	}
+
+	// A person's opt-in waits only on its own new request, never on a matching old action or harness.
+	if completion != nil {
+		return completion.authorize(ctx, self, action, stored)
 	}
 
 	// 3: the decisions
@@ -206,6 +249,9 @@ func (self *ApprovalGate) Authorize(ctx context.Context, action *SidecarAction, 
 		approvalId, err = self.inbox.Receive(ctx, storedSigned)
 		if err != nil {
 			return err
+		}
+		if self.inbox.completionOnly(approvalId) {
+			return ErrApprovalRefused
 		}
 		found = true
 	} else {
@@ -288,7 +334,13 @@ func (self *ApprovalGate) request(ctx context.Context, action *SidecarAction, st
 			return approvalId, nil
 		}
 	}
-	if self.auto != nil && template == nil && approvalAsksAuto(filedStored, tainted) {
+	scheduled := self.scheduled(ctx, action)
+	if scheduled && !action.readerTarget && !tainted && template == nil {
+		if id, decided, err := self.standingRequest(ctx, action, stored); err != nil || decided {
+			return id, err
+		}
+	}
+	if !scheduled && !action.readerTarget && self.auto != nil && template == nil && approvalAsksAuto(filedStored, tainted) {
 		// DESIGN-COMPUTE §27.9: the device's classifier decides first; an ask files below for the person
 		approvalId, decided, err := self.autoRequest(ctx, filed, filedStored, tainted)
 		if err != nil {
@@ -301,6 +353,9 @@ func (self *ApprovalGate) request(ctx context.Context, action *SidecarAction, st
 	request, err := self.router.findOrFile(ctx, filed, filedStored, tainted)
 	if err != nil {
 		return Id{}, err
+	}
+	if scheduled || action.readerTarget {
+		return Id{}, &ApprovalPendingError{ApprovalId: request.ApprovalId()}
 	}
 	if storedSigned := self.harnessDecision(ctx, filed, request); storedSigned != nil {
 		harnessApprovalId, err := self.inbox.Receive(ctx, storedSigned)
@@ -316,7 +371,7 @@ func (self *ApprovalGate) request(ctx context.Context, action *SidecarAction, st
 
 // The harness decision MCP-M3-10's evidence signs on request, its Signed as stored, nil for none.
 func (self *ApprovalGate) harnessDecision(ctx context.Context, action *SidecarAction, request *StoredApprovalRequest) []byte {
-	if self.harness == nil {
+	if action.Kind == SidecarActionDeliveryReview || self.harness == nil {
 		return nil
 	}
 	storedSigned, err := self.harness.HarnessDecision(ctx, action, request)
@@ -469,20 +524,35 @@ func (self *Sidecar) installApprovalGate(sources *ApprovalGateSources, onlyIfAbs
 			return nil, nil, nil
 		}
 	}
+	gate, err := self.newApprovalGate(sources)
+	if err != nil {
+		return nil, nil, err
+	}
+	gate.cloudCreateLookup = self.cloudCreateLookup
+	remove := self.installGate(gate, onlyIfAbsent)
+	if remove == nil {
+		return nil, nil, nil
+	}
+	return gate, remove, nil
+}
+
+// Constructs the same gate for a host installation and the native SDK's private single-action route.
+// Construction alone grants no caller access and never changes the host's gate.
+func (self *Sidecar) newApprovalGate(sources *ApprovalGateSources) (*ApprovalGate, error) {
 	if sources == nil {
 		sources = &ApprovalGateSources{}
 	}
 	args, err := self.ApprovalArgs(sources.States)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	inbox, err := NewApprovalInbox(args)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	router, err := NewApprovalRouter(args, inbox)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	gate, err := NewApprovalGate(args, inbox, router, &ApprovalGateArgs{
 		Grants:  sources.Grants,
@@ -491,13 +561,9 @@ func (self *Sidecar) installApprovalGate(sources *ApprovalGateSources, onlyIfAbs
 		Lookups: self.effectLookup,
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	remove := self.installGate(gate, onlyIfAbsent)
-	if remove == nil {
-		return nil, nil, nil
-	}
-	return gate, remove, nil
+	return gate, nil
 }
 
 // The installed §16.6 gate, or ErrApprovalNoState where another gate, or none, stands.
@@ -537,4 +603,27 @@ func (self *ApprovalInbox) freshStatus(ctx context.Context, approvalId Id) (*App
 		}
 	}
 	return self.Status(approvalId)
+}
+
+// Only the local scheduler installs this marker. Its only effect at the
+// ordinary gate is to prohibit a general grant or an automated decision.
+type approvalScheduleContextKey struct{}
+
+// The current launch and its durable run file both carry the restriction.
+// A resumed call may have a new context. It still waits for a person.
+func (self *ApprovalGate) scheduled(ctx context.Context, action *SidecarAction) bool {
+	if ctx.Value(approvalScheduleContextKey{}) != nil {
+		return true
+	}
+	if action == nil || action.RunId == nil {
+		return false
+	}
+	view, ok := self.args.Runs.(interface{ RunScheduled(Id) bool })
+	return ok && view.RunScheduled(*action.RunId)
+}
+
+// Native launch continuation may only narrow the spender to the one
+// privately filed request for this invocation (QD-2120).
+type approvalToolLaunch interface {
+	withLaunchReview(context.Context, *ApprovalGate, *SidecarAction, *StoredCanonicalAction, bool, func(Id) error) error
 }

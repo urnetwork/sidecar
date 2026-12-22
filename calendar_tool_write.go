@@ -755,7 +755,14 @@ func (self *CalendarTools) Write(ctx context.Context, env *CalendarToolEnv, tool
 	for _, item := range live {
 		actionEvents = append(actionEvents, item.actionEvent(ownAddresses))
 	}
-	if env.Tainted || calendarActionReachesPeople(actionEvents) {
+	if env.readback != nil {
+		defer func() {
+			for i, item := range live {
+				env.readback.calendar(ctx, call.client, zone, actionEvents[i], item.answer.State)
+			}
+		}()
+	}
+	if env.Tainted || env.scheduledCalendarReview(ctx, tool, call) || calendarActionReachesPeople(actionEvents) || env.readerValues != nil && env.readerValues(call.entry.Link.Label, call.entry.RepoId.String(), call.host) {
 		return self.writeOutward(ctx, env, call, live, actionEvents, result)
 	}
 	if err := self.takeWrites(env.AgentId, len(live)); err != nil {

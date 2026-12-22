@@ -205,15 +205,23 @@ func TestRecordApprovalsRefusesATamperedAction(t *testing.T) {
 
 // An action of a version this build's approvers do not know is refused, never rendered (§22.5's §16 row).
 func TestRecordApprovalsRefusesAnUnknownActionVersion(t *testing.T) {
+	testRecordApprovalsRefusesDnsVersion(t, 9, sidecar.ErrCanonicalActionVersionUnknown, sidecar.ErrCanonicalActionInvalid)
+}
+
+// Version 8 belongs to the requested Harness grant (QD-2084). The approver recognizes it and refuses a DNS action.
+func TestRecordApprovalsRefusesDnsAtVersionEight(t *testing.T) {
+	testRecordApprovalsRefusesDnsVersion(t, 8, sidecar.ErrCanonicalActionInvalid, sidecar.ErrCanonicalActionVersionUnknown)
+}
+
+func testRecordApprovalsRefusesDnsVersion(t *testing.T, version uint32, want, other error) {
+	t.Helper()
 	world := newTestRecordWorld(t)
 	requester := world.device(true)
 	approver := world.device(true)
 	requesterRecord := requester.open()
-	// a version this build does not know: 2 is known from M10 (RECORD-M10-03), 5 from M12a (CACL-M12-01) and 6 with
-	// §13.17's v1 (QD-1510)
 	later, err := proto.Marshal(&protocol.CanonicalAction{
 		Kind:     uint32(sidecar.SidecarActionDnsSet),
-		Version:  7,
+		Version:  version,
 		DnsName:  "app.example",
 		DnsType:  "A",
 		DnsValue: "198.51.100.7",
@@ -235,8 +243,12 @@ func TestRecordApprovalsRefusesAnUnknownActionVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pending) != 1 || !errors.Is(pending[0].Refused, sidecar.ErrCanonicalActionVersionUnknown) {
-		t.Fatalf("an unknown version: %d pending, %v", len(pending), pending)
+	if len(pending) != 1 {
+		t.Fatalf("DNS action at version %d: %d pending, want one", version, len(pending))
+	}
+	item := pending[0]
+	if item.Request != nil || !errors.Is(item.Refused, want) || errors.Is(item.Refused, other) {
+		t.Fatalf("DNS action at version %d: request %v, refusal %v, want %v", version, item.Request != nil, item.Refused, want)
 	}
 }
 

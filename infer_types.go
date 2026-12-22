@@ -14,7 +14,10 @@
 package sidecar
 
 import (
+	"context"
 	"encoding/json"
+	"math/bits"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -41,7 +44,9 @@ const (
 
 // One part of a message's content, in order: text, or an image.
 type InferPart struct {
-	Kind InferPartKind `json:"kind"`
+	// Gateway markers stay in memory, outside the request recorded by §24.8.
+	cacheMarker string
+	Kind        InferPartKind `json:"kind"`
 	// A text part's text.
 	Text string `json:"text,omitempty"`
 	// An image part's media type, such as image/png, and its bytes, already at the model's input size (§8.5).
@@ -52,7 +57,17 @@ type InferPart struct {
 // One message of a request (§6.4): the system text, a user's text and images, an assistant's answer with its reasoning
 // and tool calls, or a tool's result naming the call it answers.
 type InferMessage struct {
-	Role InferRole `json:"role"`
+	// A private receipt, understood by its issuing plan alone.
+	planReasoning *planReasoning
+	// A gateway tool result's marker belongs to the whole result.
+	cacheMarker string
+	// A compaction entry, set by the journal renderer rather than inferred from a user's text.
+	cacheSummary bool
+	// A journaled instruction before a program’s variable inputs.
+	cacheOpening bool
+	// The positions of deferred tools loaded in a Messages result.
+	cacheToolReferences []inferCacheToolReference
+	Role                InferRole `json:"role"`
 	// The content, in order.
 	Parts []*InferPart `json:"parts,omitempty"`
 	// An assistant's reasoning, where the model gave it and the request sends it back.
@@ -76,9 +91,12 @@ func (self *InferMessage) Text() string {
 
 // A tool a request offers the model: its name, what it does, and the JSON schema of its arguments.
 type InferTool struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description,omitempty"`
-	Schema      json.RawMessage `json:"schema,omitempty"`
+	// A Messages tool precedes the salt. Only a personal account may receive its marker.
+	cacheMarker  string
+	deferLoading *bool
+	Name         string          `json:"name"`
+	Description  string          `json:"description,omitempty"`
+	Schema       json.RawMessage `json:"schema,omitempty"`
 }
 
 // A request's sampling: each nil or empty leaves the engine's or provider's own default.
@@ -118,6 +136,11 @@ type InferBudgetRef struct {
 
 // One call to a model (§6.4).
 type InferRequest struct {
+	// Set only by the authenticated local gateway, never from caller JSON.
+	gatewayPlan func(string) bool
+	// An approved route for this exact request, private to native dispatch.
+	alternate  *inferAlternate
+	turnCharge *inferTurnCharge
 	// A canonical name, <provider>-<model>-<effort>, or an alias without the effort (§6.3).
 	Model string `json:"model"`
 	// The conversation, in order.
@@ -146,6 +169,42 @@ type InferRequest struct {
 	billingAgentId *Id
 	// The rendered Harness skill sections' byte counts, excluding the cache salt and instructions.
 	harnessSkillSectionByteCounts []int
+	// Where the call's prefix is warm (DESIGN-SECOND-PASS.md entry 25 §50.6, D-CACHE-8): nil for a call that shares no
+	// prefix with another, which the router places as it would any.
+	affinity *InferAffinity
+	// The tools of Tools the model may call, in Tools' order, where the request lists more than the caller may call: a
+	// child's head carrying its parent's whole list on Messages and Responses (entry 25 §50.4 rule 9, D-CACHE-5). nil
+	// where every tool listed may be called. Responses' form sends it as allowed_tools; on every form the Harness's own
+	// tool gate refuses a call outside it (harness_cache_affinity.go).
+	allowedTools []string
+	// The front and per-call hints are never part of the recorded request.
+	gatewayForm         InferApiForm
+	gatewayCacheKey     string
+	gatewayCacheControl string
+	// In-band changes live at the same message boundaries as their journal entries.
+	cacheEfforts []inferCacheEffort
+	// The caller knows this call ends the conversation (classifier, reviewer or title).
+	cacheOneShot bool
+	// A local observation only. The hedge gets fresh evidence and a new invocation.
+	teeRace       *inferTeeRace
+	teeHedge      *inferTeeHedge
+	teeFirstToken time.Duration
+	// Catalog or measured first-token p95 for this model and prompt band.
+	// Never taken from a caller's JSON or persisted into a session.
+	cacheFirstTokenP95 time.Duration
+	// A hedge already waited on this prefix. A Harness follower records K-140.
+	cacheBypassFanout bool
+	cachePing         *harnessCacheHead
+	cacheWait         func(context.Context, time.Time, <-chan struct{}, func()) error
+	// Local program and template identity for start-to-start prediction.
+	cacheProgramId Id
+	cacheTaskType  string
+	cacheBurst     *harnessCacheBurst
+}
+
+// Marks a final call for the provider's write policy. This dispatch hint never enters the journal.
+func (self *InferRequest) SetCacheOneShot(oneShot bool) {
+	self.cacheOneShot = oneShot
 }
 
 // The agent whose balance lines and charges a call uses. Callers outside a
@@ -157,28 +216,156 @@ func (self *InferRequest) agentForBilling() *Id {
 	return self.AgentId
 }
 
+// Where a request's prefix is warm, nil for nowhere in particular.
+func (self *InferRequest) cacheAffinity() *InferAffinity {
+	return self.affinity
+}
+
+// The tools the request's model may call where it lists more, nil where it may call every one listed.
+func (self *InferRequest) callableTools() []string {
+	return self.allowedTools
+}
+
+// The calls that share one prefix (DESIGN-SECOND-PASS.md entry 25 §50.6, D-CACHE-8 to D-CACHE-10): the router keeps
+// the calls of one affinity on one model where their prefix is warm, the TEE path on the instance the first of them
+// took (D-CACHE-20), and derives the provider's routing key from its run (D-CACHE-9). Calls name one affinity when
+// they share a head and a conversation:
+//
+//	an agent's calls        every turn, each retry within §6.4's tries, a retry the failure choice takes, and each
+//	                        compaction's summary call, which is a fork of the agent's own request (D-CACHE-22)
+//	a launched child's      its root run's affinity, so a child on its parent's model reads the head its parent wrote,
+//	                        and a child on another model shares with its siblings there (the router keys by model too)
+//	a continuation's        the continued run's, whose salt and context it takes over
+//	a mentor's consults     the run's root and the mentor's own conversation, one instance for each mentor in a run
+//	                        (§50.12, D-CACHE-17); §31.10's mentor is not built yet, so no call names one
+//	a gateway call's        its run handle's run, else its session within the grant's run of unbound calls, else the
+//	                        hash of its head (gateway_cache_affinity.go)
+//
+// The affinity is a placement hint and never an isolation: the cache salt is the isolation (D-ATTEST-4).
+type InferAffinity struct {
+	// The root run whose calls share the head: the run itself for a run with no parent.
+	RunId Id
+	// The conversation within the root run: empty for the agents' own, a mentor's name for its consults, a gateway
+	// call's session or head by its hash.
+	Conversation string
+	// For a call kept by the hash of its head alone, the head's estimated tokens: a head under the model's minimum
+	// prefix, which no provider's cache keeps, keeps no instance, and such a call draws per call (§50.6). 0 for every
+	// other affinity.
+	HeadTokenCount int64
+}
+
+// The wire form a model's route speaks, which decides what a provider's cache keys on (DESIGN-SECOND-PASS.md entry
+// 25 §50.4 rule 9, §50.10).
+type InferApiForm string
+
+const (
+	// OpenAI's Chat Completions, which every route of this build speaks, and a local engine's chat template: an
+	// automatic block cache, where the tools follow the system text and a prefix is served up to its first change.
+	InferApiChatCompletions InferApiForm = "chat_completions"
+	// OpenAI's Responses: the tools come before the input, and allowed_tools narrows what may be called in-band.
+	InferApiResponses InferApiForm = "responses"
+	// Anthropic's Messages: the tools come first, and the cache keeps entries only at markers.
+	InferApiMessages InferApiForm = "messages"
+)
+
+// The form entry's route speaks: Chat Completions on every route this build has, local engines', the TEE path's and
+// the direct path's sellers alike. Entry 20's frontier routes bring Messages and Responses (cache-markers-forms
+// writes their bodies); until a route speaks one, no catalog entry reads as it.
+func inferApiFormOf(entry *InferCatalogEntry) InferApiForm {
+	if entry != nil && entry.Kind == InferCatalogKindPlan {
+		return InferApiResponses
+	}
+	return InferApiChatCompletions
+}
+
+// Whether form keeps a prefix only where every tool before it is the same, so a child that shares its parent's head
+// lists its parent's whole tool list (entry 25 §50.4 rule 9).
+func (self InferApiForm) toolsLeadThePrefix() bool {
+	return self == InferApiMessages || self == InferApiResponses
+}
+
+// Whether form changes a setting the prefix counts in-band, Messages' mid-conversation system message or Responses'
+// configuration_update item, so the change breaks no prefix (entry 25 §50.4 rule 2, D-CACHE-27).
+func (self InferApiForm) changesSettingsInBand() bool {
+	return self == InferApiMessages || self == InferApiResponses
+}
+
 // A tool call the model makes: its id, the tool's name, and its arguments as JSON text, whole on tool_call_end and a
 // delta on tool_call_args.
 type InferToolCall struct {
-	Id        string `json:"id"`
-	Name      string `json:"name,omitempty"`
-	Arguments string `json:"arguments,omitempty"`
+	// The gateway marker after this call and the number of text parts that preceded it.
+	cacheMarker string
+	afterParts  int
+	Id          string `json:"id"`
+	Name        string `json:"name,omitempty"`
+	Arguments   string `json:"arguments,omitempty"`
 }
 
-// What a call used: tokens in, out, read from a cache and spent reasoning, and for a remote call what the broker
-// charged, in nano-USD (§9.6).
+// What a call used (§6.4; DESIGN-SECOND-PASS.md entry 25 §50.5): all its input, of which some was read from a cache,
+// some written to one, by lifetime, and the rest fresh; its output and the reasoning within it; the label of the
+// cache miss the device saw, where it saw one; and for a remote call what the broker charged, in nano-USD (§9.6).
 type InferUsage struct {
-	InputTokens     uint64 `json:"input_tokens"`
-	OutputTokens    uint64 `json:"output_tokens"`
+	// Recorded by the native Harness only, outside all usage and gateway JSON.
+	planReasoning *planReasoning
+	modelExit     ModelEgress
+	// All the call's input, the provider's input fields summed (InferOpenAiUsage, InferResponsesUsage and
+	// InferMessagesUsage read each API's): reads, writes and fresh input together.
+	InputTokens  uint64 `json:"input_tokens"`
+	OutputTokens uint64 `json:"output_tokens"`
+	// The input read from a provider's cache, or a local engine's reused prefix: h's numerator (InferCacheHitRate).
 	CachedTokens    uint64 `json:"cached_tokens"`
 	ReasoningTokens uint64 `json:"reasoning_tokens"`
-	ChargeNanoUsd   uint64 `json:"charge_nano_usd,omitempty"`
-	// A remote call's whole charge, the provider's usage at the catalog's prices of the model it served, of which
-	// ChargeNanoUsd is the part charged, never past the call's budget reservation (§9.7): equal to it where URnetwork
-	// covered nothing, zero where the broker gave no charge.
+	// The input written to a provider's cache, every lifetime's (QD-1884): input the cache did not serve. A provider
+	// that caches by itself and reports no write, as Chat Completions' engines, leaves it 0 and its writes in the fresh
+	// input.
+	CacheWriteTokens uint64 `json:"cache_write_tokens,omitempty"`
+	// The part of CacheWriteTokens written at the model's longer lifetime, Messages' hour or Responses' extended
+	// retention, never more than CacheWriteTokens; the shorter lifetime's writes are the difference (QD-1884).
+	CacheWriteLongTokens uint64 `json:"cache_write_long_tokens,omitempty"`
+	ChargeNanoUsd        uint64 `json:"charge_nano_usd,omitempty"`
+	// A remote call's whole charge, equal to the amount charged to the network (QD-1678).
 	ProviderChargeNanoUsd uint64 `json:"provider_charge_nano_usd,omitempty"`
-	// What URnetwork covered of the whole charge, the "URnetwork covered $x" a direct call's usage shows (§9.7).
+	// Part of the call's full amount past the budget reservation (§44.4).
+	OverrunNanoUsd uint64 `json:"overrun_nano_usd,omitempty"`
+	// Legacy covered amounts from older broker replies. New settlements return zero.
 	CoveredNanoUsd uint64 `json:"covered_nano_usd,omitempty"`
+	// Why the call's cache served less than its request shared with the one before, as the device labeled it
+	// (D-CACHE-23, infer_cache_miss.go); nil where it missed nothing or nothing compared it. It stays on the device.
+	CacheMiss *InferCacheMiss `json:"cache_miss,omitempty"`
+}
+
+// The input that was neither read from a cache nor written to one: all input less reads and writes, never below 0.
+func (self *InferUsage) FreshInputTokens() uint64 {
+	served := min(self.CachedTokens, self.InputTokens)
+	return self.InputTokens - served - min(self.CacheWriteTokens, self.InputTokens-served)
+}
+
+// The call's hit rate, h (InferCacheHitRate).
+func (self *InferUsage) CacheHitRate() float64 {
+	return InferCacheHitRate(self.CachedTokens, self.InputTokens)
+}
+
+// The hit rate h (entry 25 §50.5, D-CACHE-24): cache reads over all input, token-weighted, so a cache write counts as
+// input the cache did not serve, and Messages' input is its three fields summed. The one definition the meter, the
+// bench, the release gate and the fleet's share use: a run's or a model's h is its reads summed over its input
+// summed, never a mean of the calls' rates. A read past all input, which no honest provider reports, counts as all
+// of it, and no input at all reads 0.
+func InferCacheHitRate(readTokens uint64, inputTokens uint64) float64 {
+	if inputTokens == 0 {
+		return 0
+	}
+	return float64(min(readTokens, inputTokens)) / float64(inputTokens)
+}
+
+// h as a whole percent, rounded down, as the meter shows it (`cached 0.94M, 78%`): 0 to 100, exact for any count.
+func InferCacheHitPercent(readTokens uint64, inputTokens uint64) uint64 {
+	if inputTokens == 0 {
+		return 0
+	}
+	// read × 100 has its high word under 100, which is under inputTokens whenever it is nonzero, so Div64 holds
+	high, low := bits.Mul64(min(readTokens, inputTokens), 100)
+	percent, _ := bits.Div64(high, low, inputTokens)
+	return percent
 }
 
 // What an event is (§6.4).

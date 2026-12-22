@@ -34,20 +34,31 @@ var urComputeCommandDesign = []urComputeCommandForm{
 	// the Harness in the terminal (§7.11), its RPC and management (§7.10), and its history (§24.6, §24.7, §24.10)
 	{form: "harness --agent --model --json", owner: "HARN-M11-09"},
 	{form: "harness --enclave", owner: "HARN-M14-03"},
-	{form: "harness rpc --session --new --harness", owner: "HARN-M14-02"},
+	{form: "harness --device", owner: "HARN-M14-08"},
+	{form: "harness rpc --session --new", owner: "HARN-M14-02"},
 	{form: "harness rpc --manage", owner: "HARN-M14-02"},
 	{form: "harness ls --enclave --live --json", owner: "HARN-M14-04"},
+	{form: "harness ls --device --live --json", owner: "HARN-M14-08"},
 	{form: "harness export", owner: "CTXH-M11-05"},
 	{form: "harness runs --agent --size", owner: "CTXH-M11-06"},
 	{form: "harness show --call", owner: "CTXH-M11-04"},
 	{form: "harness continue --at --model", owner: "CTXH-M11-05"},
 	{form: "harness continue --enclave", owner: "CTXH-M14-01"},
+	{form: "harness continue --device", owner: "HARN-M14-08"},
 	// the catalog, local models and the person's models key (§6.3, §6.5, §16.4)
 	{form: "models --local --tee --provider", owner: "INFER-M11-08"},
+	{form: "models show", owner: "HSTR-2"},
 	{form: "models pull", owner: "INFER-M11-08"},
 	{form: "models settings", owner: "INFER-M11-08"},
 	{form: "models set --default --tee-only --sign-in-mail --allow --harness --tier", owner: "INFER-M11-08"},
 	{form: "infer --model", owner: "INFER-M11-08"},
+	// Personal plans, their exits and the desktop gateway (§30)
+	{form: "plan ls --json", owner: "PLAN-M12-15"},
+	{form: "plan connect", owner: "PLAN-M12-15"},
+	{form: "plan disconnect", owner: "PLAN-M12-15"},
+	{form: "plan replace", owner: "PLAN-M12-15"},
+	{form: "plan gateway --harness", owner: "PLAN-M12-17"},
+	{form: "models set --egress --provider", owner: "PLAN-M12-15"},
 	// disclosures (§2.8)
 	{form: "disclosures --json", owner: "CTRUST-M11-01"},
 	{form: "disclosures ack", owner: "CTRUST-M12-01"},
@@ -67,9 +78,10 @@ var urComputeCommandDesign = []urComputeCommandForm{
 	{form: "compute status", owner: "BAL-M12-18"},
 	{form: "compute buy", owner: "BAL-M12-18"},
 	{form: "compute redeem", owner: "BAL-M12-18"},
-	{form: "compute auto-renew threshold", owner: "BAL-M12-18"},
-	{form: "compute auto-renew monthly", owner: "BAL-M12-18"},
-	{form: "compute auto-renew off", owner: "BAL-M12-18"},
+	{form: "compute buy --crypto", owner: "BAL-M12-18"},
+	{form: "compute buy --tier", owner: "BAL-M12-18"},
+	{form: "compute plan --prices --json", owner: "BAL-M12-18"},
+	{form: "compute paygo --json", owner: "BAL-M12-18"},
 	{form: "compute charges", owner: "BAL-M12-18"},
 	{form: "compute statement --month", owner: "BAL-M12-18"},
 	{form: "compute refund", owner: "BAL-M12-18"},
@@ -81,6 +93,8 @@ var urComputeCommandDesign = []urComputeCommandForm{
 	// enclaves and the indexer enclave (§11, §11.10), attaching and their SSH (§7.10, §12)
 	{form: "enclave create --shape --egress", owner: "ENC-M14-27"},
 	{form: "enclave create --role", owner: "ENC-M14-27"},
+	{form: "enclave create --shape --provider", owner: "QD-2177"},
+	{form: "enclave create --role --provider", owner: "QD-2177"},
 	{form: "mail indexer grant", owner: "ENC-M14-27"},
 	{form: "mail indexer revoke", owner: "ENC-M14-27"},
 	{form: "enclave ls", owner: "ENC-M14-27"},
@@ -171,7 +185,7 @@ var urComputeCommandDesign = []urComputeCommandForm{
 var urComputeCommandUnbuilt = []string{
 	// registered, and refused until HARN-M14-03's attach lands (cmd_harness.go's urHarnessAttachEntry)
 	"harness --enclave",
-	"harness rpc --session --new --harness",
+	"harness rpc --session --new",
 	"harness rpc --manage",
 	"harness ls --enclave --live --json",
 	"harness continue --enclave",
@@ -186,7 +200,6 @@ var urComputeCommandUnbuilt = []string{
 	"enclave rm",
 	"enclave egress",
 	"enclave keeper",
-	"enclave held",
 	"enclave release",
 	"enclave attach",
 	"enclave ssh",
@@ -383,7 +396,7 @@ func TestComputeCommandsFailAPlantedGap(t *testing.T) {
 
 // The families of the daemon's compute methods, by the prefix each area's methods take.
 var testComputeDaemonMethodPrefixes = []string{
-	"harness.", "compute.", "models.", "infer.", "gateway.", "enclave.", "enclaves.", "ssh.", "git.", "agents.",
+	"harness.", "plan.", "compute.", "models.", "infer.", "gateway.", "enclave.", "enclaves.", "ssh.", "git.", "agents.",
 	"websearch.", "web_search.", "fetch.", "listeners.", "calendar.", "connections.", "connect.", "safety.", "support.",
 }
 

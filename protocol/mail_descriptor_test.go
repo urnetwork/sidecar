@@ -128,6 +128,7 @@ var testMailMessageFields = map[string][]string{
 	"MailForward":      {"1 string address", "2 repeated string burners", "3 uint64 verified_time_ms"},
 	"MailReverseAlias": {"1 string original_sender", "2 string burner_address"},
 	// QD-1095's and QD-1094's answers
+	"MailBlockKey":          {"1 bytes key"},
 	"MailReverseAliasKey":   {"1 bytes key"},
 	"MailRecipientApproval": {"1 string alias", "2 string recipient", "3 bytes decision", "4 bytes action"},
 	"SmtpOutboxEntry": {
@@ -441,7 +442,7 @@ func TestMailEnumNumbersStable(t *testing.T) {
 		{
 			name: "MailHintKind",
 			got:  MailHintKind_value,
-			want: map[string]int32{"MAIL_HINT_KIND_UNSPECIFIED": 0, "MAIL_HINT_DEPOSIT": 1, "MAIL_HINT_RECEIVER_NEEDED": 2},
+			want: map[string]int32{"MAIL_HINT_KIND_UNSPECIFIED": 0, "MAIL_HINT_DEPOSIT": 1, "MAIL_HINT_RECEIVER_NEEDED": 2, "MAIL_HINT_RECORDS": 3},
 		},
 		{
 			name: "MailAddressKind",

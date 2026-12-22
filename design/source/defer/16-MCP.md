@@ -8,15 +8,15 @@ Stage: Later, with RS3's assurance stage
 - **Held:** Nothing: no task or track waits on it.
 - **To bring back:** A design: who places and lifts a team hold, a signed statement for it in the config repo, how every eraser's device honors it, and its FS row.
 
-### mcp-regex-queries: Regex queries
+### mcp-regex-queries: Remote regex confirmation
 Stage: Later
-- **Deferred:** Regular-expression queries in `ur search` and the search tools, planned as codesearch's planner does over trigrams (§16.10's query row; §16.18).
-- **Why:** §16.10: "no regex in v1". DESIGN.md gives no further reason.
-- **Launch instead:** Each word or quoted phrase is a required substring term, with OR, exclusion, `field:text` and `fuzzy` (§16.10).
-- **Lost:** No pattern search over indexed text.
-- **Dark in code:** Nothing is built.
+- **Deferred:** A designated indexer confirming a regular expression for a caller through `SEARCH`.
+- **Why:** A remote request needs an explicit mode and a compatible reader (CO-66, Q-RG-7).
+- **Launch instead:** Local pattern matching with index narrowing. A phone without the source text shows possible matches only (§11.14, §16.10).
+- **Lost:** A remote indexer cannot confirm the phone's possible matches for it.
+- **Dark in code:** The remote flag stays off until its own protocol change.
 - **Held:** Nothing: no task or track waits on it.
-- **To bring back:** A regex-to-trigram planner on the device, limits on what a pattern may cost, and a `search_version` step for remote search.
+- **To bring back:** Version `SEARCH`, apply the same visibility checks and enforce pattern and work limits on the host that confirms the text.
 
 ### mcp-semantic-search: Semantic search and embedding
 Stage: Later

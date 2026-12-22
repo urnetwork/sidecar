@@ -207,6 +207,12 @@ func (self *SshKeys) Signer() (ssh.Signer, error) {
 
 // Loads the client seed, creating it only when the keychain reports absence.
 func (self *SshKeys) signer() (*sshDeviceSigner, error) {
+	return self.readSigner(true)
+}
+
+// Only the explicit enrollment or preview path can create a key. A
+// registration confirmation or incoming link must never replace one.
+func (self *SshKeys) readSigner(create bool) (*sshDeviceSigner, error) {
 	unlock, err := self.lockSigningEnrollment()
 	if err != nil {
 		return nil, err
@@ -218,7 +224,7 @@ func (self *SshKeys) signer() (*sshDeviceSigner, error) {
 	}
 	name := sidecarCoreSecretsNamespace + "/ssh/client/" + owner.identity.SidecarId.String()
 	seed, err := opened.getRecord(name)
-	if errors.Is(err, ErrSidecarStoreAbsent) {
+	if create && errors.Is(err, ErrSidecarStoreAbsent) {
 		generated, generateErr := newSidecarKeySeed(rand.Reader, "ssh_client_key", ed25519.SeedSize)
 		if generateErr != nil {
 			return nil, generateErr
@@ -303,6 +309,12 @@ func (self *sshDeviceSigner) Sign(_ io.Reader, message []byte) (*ssh.Signature, 
 // Registers the client key through the person's confirmed act. A retry posts the same pending statement where one
 // stands. It succeeds when the verified config contains this sidecar's exact live key.
 func (self *SshKeys) Register(ctx context.Context, origin SidecarActOrigin, check SidecarPresenceCheck) error {
+	return self.register(ctx, origin, check, nil)
+}
+
+// The same authority and presence requirements apply to a reviewed
+// key. When a review is supplied its original seed must still exist.
+func (self *SshKeys) register(ctx context.Context, origin SidecarActOrigin, check SidecarPresenceCheck, review *sshKeyReview) error {
 	if origin != SidecarActConfirmed {
 		return ErrSidecarActMode
 	}
@@ -335,11 +347,11 @@ func (self *SshKeys) Register(ctx context.Context, origin SidecarActOrigin, chec
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	signer, err := self.signer()
+	signer, err := self.readSigner(review == nil)
 	if err != nil {
 		return err
 	}
-	if !owner.matches(signer.owner) {
+	if !owner.matches(signer.owner) || review != nil && !review.matches(signer, authority, state) {
 		return ErrSshDeviceKeyRefused
 	}
 	// One key id for this SSH client key. The log itself refuses a duplicate id.
@@ -396,7 +408,7 @@ func (self *SshKeys) Register(ctx context.Context, origin SidecarActOrigin, chec
 			}
 		}
 	}
-	pin, err := self.postRegistration(ctx, authority, owner, state, act, pending, keyId[:], signer.public)
+	pin, err := self.postRegistration(ctx, authority, owner, state, act, pending, keyId[:], signer.public, review)
 	if err != nil {
 		return err
 	}
@@ -411,7 +423,7 @@ func (self *SshKeys) Register(ctx context.Context, origin SidecarActOrigin, chec
 
 // Posts one confirmed statement under its original enrollment. A retry only uses the already confirmed bytes.
 func (self *SshKeys) postRegistration(ctx context.Context, authority *ConfigAuthority, owner sshKeyOwner,
-	state *ConfigState, act *sidecarAct, pending *sidecarPendingStatement, keyId []byte, public ed25519.PublicKey,
+	state *ConfigState, act *sidecarAct, pending *sidecarPendingStatement, keyId []byte, public ed25519.PublicKey, review *sshKeyReview,
 ) (*bridge.AuthPin, error) {
 	sidecar := self.sidecar
 	self.signingLock.Lock()
@@ -434,6 +446,14 @@ func (self *SshKeys) postRegistration(ctx context.Context, authority *ConfigAuth
 	current, _, err := self.registrationState(authority, owner)
 	if err != nil {
 		return nil, err
+	}
+	// Reopen after any presence prompt while enrollment is excluded,
+	// before signing the act or forwarding earlier confirmed bytes.
+	if review != nil {
+		currentSigner, err := self.readSigner(false)
+		if err != nil || !review.matches(currentSigner, authority, current) {
+			return nil, ErrSshDeviceKeyRefused
+		}
 	}
 	if current.RegisteredKey(keyId) != nil {
 		return nil, self.checkRegisteredKey(ctx, authority, owner, keyId, public)
@@ -565,14 +585,24 @@ func NewSshKeyRegistry(client *ConfigClient) *SshKeyRegistry {
 	return &SshKeyRegistry{client: client}
 }
 
-// The unique standing sidecar that registered the offered Ed25519 public key.
-func (self *SshKeyRegistry) Sidecar(key ssh.PublicKey) (Id, bool) {
+// Both registry and attachment checks require a plain SSH Ed25519 key.
+// An SSH certificate cannot stand in for the registered key.
+func sshPlainDeviceKey(key ssh.PublicKey) (ed25519.PublicKey, bool) {
 	cryptoKey, ok := key.(ssh.CryptoPublicKey)
 	if !ok || key.Type() != ssh.KeyAlgoED25519 {
-		return Id{}, false
+		return nil, false
 	}
 	raw, ok := cryptoKey.CryptoPublicKey().(ed25519.PublicKey)
 	if !ok || len(raw) != ed25519.PublicKeySize {
+		return nil, false
+	}
+	return raw, true
+}
+
+// The unique standing sidecar that registered the offered Ed25519 public key.
+func (self *SshKeyRegistry) Sidecar(key ssh.PublicKey) (Id, bool) {
+	raw, ok := sshPlainDeviceKey(key)
+	if !ok {
 		return Id{}, false
 	}
 	state, at := self.current()

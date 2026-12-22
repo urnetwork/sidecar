@@ -21,19 +21,19 @@ import (
 // being placed in one fails until someone says what it holds.
 var testComputeGammaColumnClasses = map[string][]string{
 	// opaque ids of the treasury's own rows
-	"id": {"entry_id", "op_id", "payment_id", "account_id", "unit_id", "request_id"},
+	"id": {"entry_id", "op_id", "payment_id", "account_id", "unit_id", "request_id", "pause_payment_id", "incident_id"},
 	// amounts in nano-USD, gamma units, rao or a prepaid account's own unit
-	"amount": {"amount_nano_usd", "price_nano_usd", "credited_nano_usd", "tao_rao", "gamma_units", "balance_units", "held_units", "unreflected_units", "served_units"},
+	"amount": {"amount_nano_usd", "price_nano_usd", "credited_nano_usd", "tao_rao", "gamma_units", "balance_units", "held_units", "unreflected_units", "served_units", "held_nano_usd", "served_nano_usd", "unreflected_nano_usd", "balance_nano_usd"},
 	// times and UTC days
-	"time": {"entry_time", "op_time", "paid_time", "record_time", "credited_time", "reviewed_time", "day", "balance_read_time", "reserve_time", "settle_time", "reflected_time"},
+	"time": {"entry_time", "op_time", "paid_time", "record_time", "credited_time", "reviewed_time", "day", "balance_read_time", "reserve_time", "settle_time", "reflected_time", "hold_time", "pause_time", "set_time", "first_time", "second_time"},
 	// identifiers, enums and the chain's numbers
-	"code": {"provider", "kind", "method", "venue", "netuid", "block_number", "state"},
+	"code": {"provider", "kind", "method", "venue", "netuid", "block_number", "state", "singleton", "revision", "signer_revision"},
 	// URnetwork's accounts and the chain's hashes, public on chain
 	"chain": {"hotkey", "service", "coldkey", "extrinsic_hash"},
 	// another party's id for the same money: a venue's order or withdrawal, a receipt, a transaction, a review's ticket
 	"reference": {"venue_ref", "reference", "review_reference", "billing_scope", "provider_request_id"},
 	// an operator's or a job's own words, never a person's content
-	"operator": {"recorded_by", "reason", "note"},
+	"operator": {"recorded_by", "reason", "note", "first_by", "first_key", "second_by"},
 }
 
 // What no treasury column may be: a subject a user, network or device could be told apart by (compute-7).
@@ -46,7 +46,15 @@ func testComputeGammaTables(t *testing.T) []*testComputeTable {
 		if strings.Contains(migration.Sql, "ALTER TABLE") {
 			t.Errorf("the step %s alters a table, which GAMMA's part has no need of yet", migration.Id)
 		}
-		match := testCreateTablePattern.FindStringSubmatch(migration.Sql)
+		sql := migration.Sql
+		if migration.Id == "compute_chain_stop" {
+			ddl, seed, found := strings.Cut(sql, ";")
+			if !found || strings.TrimSpace(seed) != "INSERT INTO compute_chain_stop (singleton, revision, incident_id, recorded_by, reason, first_by, second_by, signer_revision) VALUES (true, 0, '', '', '', '', '', -1)" {
+				t.Fatal("chain stop does not start at revision zero")
+			}
+			sql = ddl
+		}
+		match := testCreateTablePattern.FindStringSubmatch(sql)
 		if match == nil {
 			if !strings.Contains(migration.Sql, "INDEX "+migration.Id+" ON") {
 				t.Errorf("the step %s makes no table and not the index its id names", migration.Id)
@@ -87,7 +95,7 @@ func TestGammaRowsHoldNoUser(t *testing.T) {
 	for _, table := range tables {
 		names = append(names, table.name)
 	}
-	if !slices.Equal(names, []string{"compute_provider_ledger", "compute_gamma_op", "compute_payout", "compute_usdc_account", "compute_usdc_request"}) {
+	if !slices.Equal(names, []string{"compute_provider_ledger", "compute_gamma_op", "compute_payout", "compute_usdc_account", "compute_usdc_request", "compute_direct_usd_account", "compute_direct_usd_request", "compute_chain_stop"}) {
 		t.Fatalf("GAMMA's part makes %v", names)
 	}
 	classed := map[string]string{}

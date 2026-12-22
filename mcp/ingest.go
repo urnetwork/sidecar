@@ -24,7 +24,8 @@
 // matched by the calls that carried them and by the hashes the tool served in the run.
 //
 // Limits are Ingest's settings: a payload or tool body over PayloadByteCount is cut, a file over FileByteCount goes by
-// hash and size, and a run past RunHourByteCount in an hour drops the rest of that hour's bodies. Every cut, missed
+// its path alone, with no hash, since a hash must be of the bytes as sealed, after redaction (RECORD.md section 5;
+// ingest_sealed_hash.go), and a run past RunHourByteCount in an hour drops the rest of that hour's bodies. Every cut, missed
 // event, redaction, bypass mode and changed config is a gap on the run's file (RunStore.AddGap), in RECORD.md's codes,
 // counted where it occurs and never inferred at the end. Redaction runs before anything is sealed, with the network's
 // spool redactor (MCP-M3-17); with none, nothing is sealed and the event is a gap, the closed direction. A run in a
@@ -262,6 +263,9 @@ func NewIngest(args *IngestArgs) *Ingest {
 		runs:         map[restorePointKey]*ingestRun{},
 		lockedEvents: map[restoreLockedKey]int{},
 	}
+	server.stateLock.Lock()
+	server.threadSource = self.threadSource
+	server.stateLock.Unlock()
 	server.SetHookCapture(self.captureHook)
 	if self.restore != nil {
 		server.SetHookHolds(self.restore.HookHolds())
@@ -273,6 +277,8 @@ func NewIngest(args *IngestArgs) *Ingest {
 
 // One run's ingest state, in memory and in ingest/<run_id>.
 type ingestRun struct {
+	// Single-use stage-two rows in the current session, under runLock.
+	attached  map[sidecar.AgentThreadId]bool
 	networkId sidecar.Id
 	runId     sidecar.Id
 	network   McpNetwork
@@ -286,6 +292,12 @@ type ingestRun struct {
 	tailStop func() bool
 	// whether the file needs writing
 	dirty bool
+	// The verified folder may be larger than the transcript checkpoint.
+	fileIds      map[string]sidecar.Id
+	fileIdsDirty bool
+	// Prompt notices require an access made by the same live process.
+	fileCaller sidecar.ProcessIdentity
+	fileReads  map[sidecar.Id]uint64
 	// the card's cadence (ingest_runcard.go): the moved due's timer, when the last due was, whether a source entry
 	// came since, and the dues waiting for the lock to be released
 	cardStop      func() bool
@@ -296,15 +308,22 @@ type ingestRun struct {
 	// network's served set; built at the run's first need, and again while it has no served set
 	stubber       *sidecar.SessionStubber
 	stubberServed bool
+
+	// The last assistant answer, only after sealing the redacted transcript.
+	threadAssistant string
 }
 
 // The persisted part of a run's ingest state: enough for a restart to resume the tail, keep the hour's budget and
 // write the Coverage's range.
 type ingestRunState struct {
-	Version   int    `json:"version"`
-	Harness   string `json:"harness"`
-	SessionId string `json:"session_id"`
-	Cwd       string `json:"cwd"`
+	// Digest of the separately sealed folder identities at this checkpoint.
+	FileIdsSha256 []byte `json:"file_ids_sha256,omitempty"`
+	Version       int    `json:"version"`
+	Harness       string `json:"harness"`
+	SessionId     string `json:"session_id"`
+	Cwd           string `json:"cwd"`
+	// The session's own recorded starting folder. A later tool's cwd cannot widen the scan.
+	ThreadFolder string `json:"thread_folder,omitempty"`
 	// the transcript and how far it was read: a byte offset and the next line's number, from 1
 	TranscriptPath string `json:"transcript_path"`
 	TranscriptAt   int64  `json:"transcript_at"`
@@ -336,7 +355,8 @@ type ingestRunState struct {
 	Sources []string `json:"sources"`
 	// whether the newest Coverage is newer than the last event
 	Covered bool `json:"covered"`
-	// the after hashes already stored as blobs, hex, newest last
+	// the after hashes already stored as blobs, hex of the bytes as sealed, after redaction, newest last (a state
+	// written before that held the bytes' own, which match the sealed ones wherever nothing was redacted)
 	BlobHashes []string `json:"blob_hashes"`
 	// the transcript's missing path was counted once
 	TranscriptGapped bool `json:"transcript_gapped"`
@@ -368,6 +388,7 @@ func (self *Ingest) runFor(ctx context.Context, network McpNetwork, networkId si
 	}
 	if found && state.Version == ingestStateVersion {
 		run.state = state
+		run.loadFileIds(store, self.settings.RestoreManifestByteCount)
 		if !state.Covered {
 			// a restart while the run lived: whatever came between is lost
 			self.gap(ctx, network, networkId, runId, sidecar.RecordCoverageGapDowntime)
@@ -402,7 +423,10 @@ func (self *Ingest) saveRunWithLock(run *ingestRun) {
 	if err != nil {
 		return
 	}
-	if err := writeRestoreJson(store, run.runId.String(), run.state); err != nil {
+	if run.fileIdsDirty {
+		run.saveFileIdsWithLock(store, self.settings.RestoreManifestByteCount)
+	}
+	if err := run.saveCheckpointWithLock(store, self.settings.IngestStateByteCount); err != nil {
 		self.log.Warningf("[ingest]a run's state was not written: %s", err)
 		return
 	}
@@ -445,7 +469,7 @@ func (self *Ingest) redactor(network McpNetwork) (*sidecar.Redactor, error) {
 
 // text redacted, each match a redaction gap on the run.
 func (self *Ingest) redact(ctx context.Context, run *ingestRun, redactor *sidecar.Redactor, text []byte) []byte {
-	redacted, matches := redactor.Redact(text)
+	redacted, matches := redactor.RedactAt(&sidecar.RedactWhere{RunId: &run.runId, Place: "attached_harness"}, text)
 	for range matches {
 		self.gap(ctx, run.network, run.networkId, run.runId, sidecar.RecordCoverageGapRedaction)
 	}
@@ -491,6 +515,7 @@ func (self *Ingest) appendEntryWithLock(ctx context.Context, run *ingestRun, ent
 		self.gap(ctx, run.network, run.networkId, run.runId, sidecar.RecordCoverageGapMissedEvent)
 		return nil, false
 	}
+	self.linkEntryWithLock(run, entry.body)
 	runId := run.runId
 	refs, err := writer.Append(&sidecar.RecordDraft{
 		Kind:       entry.kind,
@@ -564,6 +589,9 @@ func (self *Ingest) captureHook(ctx context.Context, captured *HookCaptured) err
 	}
 	run.dirty = true
 	reopened := state.Covered
+	if reopened || event.Kind == HookEventSessionStart || event.Kind == HookEventSessionEnd {
+		run.fileReads = nil
+	}
 	state.Covered = false
 	if !slices.Contains(state.Sources, sidecar.RecordCoverageSourceHooks) {
 		state.Sources = append(state.Sources, sidecar.RecordCoverageSourceHooks)
@@ -574,6 +602,11 @@ func (self *Ingest) captureHook(ctx context.Context, captured *HookCaptured) err
 		self.armIdleWithLock(run)
 		return nil
 	}
+	if event.Kind == HookEventSessionStart || !state.Started {
+		if err := redactor.StartSession(); err != nil {
+			self.gap(ctx, run.network, run.networkId, run.runId, sidecar.RecordCoverageGapRedaction)
+		}
+	}
 	// a harness's copies of web_search results never reach a capture (§24.9)
 	payload := self.stubPayloadWithLock(ctx, run, event, captured.Payload)
 	if event.PermissionMode != "" && slices.Contains(self.settings.BypassPermissionModes, event.PermissionMode) {
@@ -582,12 +615,17 @@ func (self *Ingest) captureHook(ctx context.Context, captured *HookCaptured) err
 		}
 		state.Bypass = true
 	}
+	var threadReply string
+	if event.Kind == HookEventUserPrompt {
+		run.threadAssistant = ""
+	}
+	self.watchFolderWithLock(run)
 	self.captureContextWithLock(ctx, run, redactor, event, payload)
 	switch event.Kind {
 	case HookEventPostToolUse:
 		self.captureToolCallWithLock(ctx, run, redactor, event, payload)
 	default:
-		captured.EventLeaf = self.captureHookEventWithLock(ctx, run, redactor, event, payload)
+		captured.EventLeaf, threadReply = self.captureHookEventWithLock(ctx, run, redactor, event, payload)
 	}
 	self.captureHookModelCallWithLock(ctx, run, redactor, event, payload)
 	if event.Kind == HookEventPermissionRequest {
@@ -595,11 +633,20 @@ func (self *Ingest) captureHook(ctx context.Context, captured *HookCaptured) err
 	}
 	if event.Kind == HookEventUserPrompt {
 		self.capturePromptWithLock(ctx, run, redactor, event, payload)
+		if len(captured.EventLeaf) != 0 && ctx.Err() == nil {
+			self.filePromptWithLock(run, event, redactor)
+		}
 	}
 	self.captureScanWithLock(ctx, run, redactor, event, payload)
 	switch event.Kind {
 	case HookEventStop, HookEventCompact, HookEventSessionEnd:
 		self.tailTranscriptWithLock(ctx, run, redactor)
+	}
+	if !event.Unknown && !event.Drifted {
+		if event.Kind != HookEventSessionEnd && event.SessionId != "" && state.Started && !state.Bypass {
+			event.attached = &attachedRecordTarget{ingest: self, run: run, harness: event.Harness, session: event.SessionId}
+		}
+		self.reportSessionWithLock(run, event.Kind, threadReply)
 	}
 	if self.lifecycle != nil && state.Started && event.Kind != HookEventSessionStart && event.Kind != HookEventSessionEnd {
 		self.lifecycle.RunMoved(ctx, run.networkId, run.runId)

@@ -265,6 +265,7 @@ sealed_messages:
   EnclaveEvidenceResult: "EVIDENCE_RESULT, as EnclaveEvidenceRequest"
   EnclaveSettingsRequest: "ENCLAVE_SETTINGS, peer to peer over a Required overlay session between the device that made B and an incarnation in the person's own cloud, its one field sealed to the incarnation's provisioning key, so only sizes and timing show (DESIGN-COMPUTE §11.7; QD-1543)"
   EnclaveSettingsResult: "ENCLAVE_SETTINGS_RESULT, as EnclaveSettingsRequest"
+  EnclaveModelOpen: "only the sponsor's authenticated device and its enclave exchange the policy hostname over a peer data stream. The enclave refuses edge sessions (DESIGN-COMPUTE §30.8, QD-2023)"
 
 sealed_files:
   protocol/compute_disclosure.proto: "a statement inside the ACL document's compute block, or a network's block-alone record, in the config head, which evs seals as any file of the config repo; it stays out of the projection and its rows (DESIGN-COMPUTE §2.8, §16.4, Q-CTRUST-2; CTRUST-M12-02)"
@@ -275,7 +276,7 @@ sealed_files:
   protocol/harness.proto: "peer to peer in a session of the bundled SSH, over a Required overlay connection between a member's sidecar and its enclave, so only sizes and timing show (DESIGN-COMPUTE §7.10, §12.5, IC-2; HARN-M14-01)"
   protocol/listeners.proto: "a device's list as JSON inside its versionless s/<sidecar_id> in the network's listeners repo, which evs seals as any file, and the live ask peer to peer over a Required session on the control class, so only sizes and timing show (DESIGN-COMPUTE §26.6, §26.8, §26.11; LSTN-M13-01)"
   protocol/mail.proto: "only MailIngress and MailHint pass through a server, and the rest is sealed under §11 (§15.5, §15.7, §15.8)"
-  protocol/program.proto: "program records are sealed in the member's vault and generic device actions never take a server path (DESIGN-COMPUTE §29.13, QD-1516, QD-1675)"
+  protocol/program.proto: "program records, including kind 58's redacted starting_prompt, are sealed in the member's vault and generic device actions never take a server path (DESIGN-COMPUTE §29.13, QD-1516, QD-1675, QD-1841, QD-2047)"
   protocol/record.proto: "each RecordEntry is a sealed file in its writer's stream (§16.8); the roots above are what a gate reads"
   protocol/search.proto: "peer to peer over a Required session, so only sizes show (§11.14, connect-5)"
   protocol/storage.proto: "what only devices and a holder's keyless storage service read, on the person's own device or cloud account: a local store's status, an export's manifest among the person's own files, a held store's migrate/ record, and §9.9's stream header, end to end over evs/store; no hosted store serves or keeps one (§11.13.1; owner decisions 816, 817)"
@@ -322,6 +323,7 @@ fields:
   SignedSocketTicket.key_id: sock-2
   SignedSocketTicket.ticket: sock-2
   SignedSocketTicket.signature: sock-2
+  SignedSocketTicket.mac: sock-2
   # protocol/tls.proto
   TlsEdgeOpen.client_ip: tls-2
   TlsEdgeOpen.client_port: tls-2
@@ -796,6 +798,7 @@ unset:
   CanonicalAction.support: "DESIGN-COMPUTE §28.8: kind 27's, which reaches no server path"
   CanonicalAction.device_action: "DESIGN-COMPUTE §29.10 and §29.11 (QD-1675): kinds 28 and 29, which reach no server path"
   EnclaveFields.name: "DESIGN-COMPUTE §16.3: empty on kind 19, the one kind whose enclave a server sees, its name riding sealed in field 38"
+  EnclaveFields.region: "DESIGN-COMPUTE §16.3 and QD-1964: the signed region for provisioning on the person’s own cloud, handled on the device and refused by a UR purchase"
   # A version-2 decision is kind 25's and a version-3 decision channel 4's, and neither reaches a server gate, since
   # kinds 23 to 26 have none (DESIGN-COMPUTE §23.9, §27.9).
   ApprovalDecision.selected: "DESIGN-COMPUTE §23.9: version 2's, kind 25's alone, which no server gate takes"
@@ -905,6 +908,11 @@ values:
   # (certsservice's order.go and acme.go)
   "every SAN, that is <net>.<root>, *.<net>.<root>, live aliases and Team scope labels": cert-2
   "URnetwork's ACME accounts": cert-2
+  # The custom domain's DNS hosts see the queries and the owner applies the signed template (§15.9.1).
+  "URnetwork's authoritative queries, from the site, for a custom domain's mail names": ext-16
+  "the signed template URnetwork mail and its values": ext-16
+  # The public artifact request identifies the file, architecture and system (§4.10, DESIGN-COMPUTE §45.11).
+  "the client's address and time and the file's name, which names the release, the system and the architecture": ext-17
 
 not_keys:
   "urnetwork/evs-merge-activation-witnesses/v1<>": "the hash domain for a merge activation's signed ref witness inventory (§11.13.1)"
@@ -916,6 +924,8 @@ not_keys:
   "ur/": "the first segment of a ur/<service> platform socket name (§9.4), by which the sockets engine reads the service a name is of (SOCK-M9-01's namespace_ur.go): no stored key"
   "state/<>/<>": "a compute billing notice's key, state/<network>/<version>, which the account message outbox keeps only as the SHA-256 of it and its template's name (DESIGN-COMPUTE §9.9; BAL-M12-12): no stored key"
   "monthly/<>/<>": "a compute billing notice's key, monthly/<network>/<invoice>, hashed into the outbox's message key as state/'s is (DESIGN-COMPUTE §9.8; BAL-M12-11): no stored key"
+  "paygo/<>/<>": "the first nonterminal pay-as-you-go invoice failure notice outside Team, hashed with the recipient and template into the outbox message key as monthly/ is (DESIGN-COMPUTE §9.8, §48.9, QD-2221)"
+  "off/<>": "the previous setup id marked disabled in Stripe Checkout metadata so an older checkout cannot restore metered billing (DESIGN-COMPUTE §48.9)"
   "closed/<>": "a compute billing notice's key, closed/<network>, a deleted network's closure notice, hashed into the outbox's message key as state/'s is (DESIGN-COMPUTE §9.12; BAL-M12-14): no stored key"
   "btauth/1": "btauth/1's protocol line, the first of the eight lines K_P signs for a direct call (DESIGN-COMPUTE §6.6; INFER-M12-04's computeBtauthMessage): no stored key"
 
@@ -934,6 +944,7 @@ rows:
   api-13: {server: [transfer_balance]}
   api-14: {planned: M5}
   api-15: {planned: M2}
+  api-17: {server: [account_preferences]}
   sock-1: {server: ["{sg_}", "{sg_}ix"]}
   sock-3: {server: ["{svc_}"]}
   sock-4: {server: ["{sn_}names"]}

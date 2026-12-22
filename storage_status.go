@@ -47,12 +47,12 @@ type SidecarStorageState struct {
 	HolderCloud string
 	// That GCP project or AWS account, which the storage screen names.
 	HolderAccount string
-	// "": none; chosen (a chosen downgrade: 30 days) or lapse (90 days, its mail deposits still landing), the hosted
+	// "": none; chosen (30 days), change (90 days to move Pro stores) or lapse (90 days with mail), the hosted
 	// store read-only meanwhile; paying restores all (§20.7).
 	GraceKind string
 	// When the hosted copies are deleted; else zero.
 	GraceEnd time.Time
-	// The next warning: 7 and 1 days before a chosen downgrade's end, 30, 7 and 1 before a lapse's; else zero.
+	// The next warning: 7 and 1 days before a chosen downgrade's end, 30, 7 and 1 for a lapse or plan change; else zero.
 	GraceWarning time.Time
 	// A browser holds this island, which the browser may clear (§18.8).
 	Clearable bool
@@ -97,6 +97,7 @@ type SidecarStorageState struct {
 const (
 	StorageGraceKindLapse  = "lapse"
 	StorageGraceKindChosen = "chosen"
+	StorageGraceKindChange = "change"
 )
 
 // §5.4's modes.

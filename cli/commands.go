@@ -1,7 +1,7 @@
 // ur's dispatch (§4.10, §5.8): one registry of commands, each in its own cmd_<name>.go, which registers itself with
 // registerUrCommand at init, so an area adds a command without touching a shared file (C-21). --instance is global,
 // taken off the arguments before a command parses its own with docopt. Bare ur speaks MCP when stdin is not a
-// terminal and prints help on one (owner decision 57); ur run as git-remote-ur goes to that entry (§4.10), which
+// terminal and opens the console on a foreground terminal (§7.11). ur run as git-remote-ur goes to that entry, which
 // §11's track registers.
 //
 // Spellings DESIGN.md does not state follow plan-CORE-cli-ui-missing's answers (ur keychain pass, ur lock, --replace,
@@ -147,6 +147,10 @@ type urSettings struct {
 	// A cloud VM's first start under ur daemon --cloud-boot: its metadata read's bounds and the serial port its boot
 	// record goes to (cloud_boot.go).
 	CloudBoot *cloudBootSettings
+	// ur update's caps, times and paths (cmd_update.go).
+	Update *urUpdateSettings
+	// The independent check deadlines and the administrator's update policy.
+	Doctor *urDoctorSettings
 }
 
 // The defaults, a fresh value each call.
@@ -176,6 +180,8 @@ func defaultUrSettings() *urSettings {
 		// the daemon's own cap on an events wait, so the two have one default
 		StorageEventsWait: sidecar.DefaultSidecarSettings().LocalSettings.EventWaitTimeout,
 		CloudBoot:         defaultCloudBootSettings(),
+		Update:            defaultUrUpdateSettings(),
+		Doctor:            defaultUrDoctorSettings(),
 	}
 }
 
@@ -185,11 +191,16 @@ type urLoginFunction func(ctx context.Context, cli *urCli, invite string) (authK
 
 // One ur process: its instance, its streams and the seams a test replaces. Every field is set by newUrCli.
 type urCli struct {
-	settings *urSettings
-	instance string
-	stdin    io.Reader
-	stdout   io.Writer
-	stderr   io.Writer
+	// The measured CLI has no desktop daemon fallback.
+	container bool
+	// Only an explicit --instance restricts the local doctor report to one instance.
+	instanceSelected  bool
+	statusNeedsDoctor bool
+	settings          *urSettings
+	instance          string
+	stdin             io.Reader
+	stdout            io.Writer
+	stderr            io.Writer
 	// whether stdin is a terminal, which decides what bare ur does
 	stdinIsTerminal func() bool
 	// whether stdout is a terminal, which decides whether ur search shows untrusted text and drops control characters
@@ -234,6 +245,10 @@ type urCli struct {
 	// the working directory and pid a hello names
 	cwd func() (string, error)
 	pid int
+	// what ur update reads of the computer and runs on it (cmd_update.go); nil is the system's
+	updateHost         *urUpdateHost
+	installSettings    *urInstallSettings
+	installDisclosures *[]string
 }
 
 // This process's ur.
@@ -263,6 +278,13 @@ func newUrCli() *urCli {
 		getenv:           os.Getenv,
 		cwd:              os.Getwd,
 		pid:              os.Getpid(),
+		updateHost:       newUrUpdateHost(),
+		installSettings:  defaultUrInstallSettings(),
+	}
+	if urContainerSocketPath != "" {
+		cli.container = true
+		cli.socketPath = func(string) (string, error) { return urContainerSocketPath, nil }
+		cli.spawnDaemon = func([]string) error { return sidecar.ErrEnclaveContainerCaller }
 	}
 	cli.openSocketSession = cli.socketSession
 	cli.stdoutIsTerminal = func() bool { return isTerminal(os.Stdout) }
@@ -296,6 +318,7 @@ func (self *urCli) main(ctx context.Context, args []string) int {
 		fmt.Fprintf(self.stderr, "ur: %s\n", err)
 		return urExitUsage
 	}
+	self.instanceSelected = instanceFlag != ""
 	instance := instanceFlag
 	if instance == "" {
 		instance = self.getenv("UR_INSTANCE")
@@ -317,11 +340,20 @@ func (self *urCli) main(ctx context.Context, args []string) int {
 		if handled, err := self.tryHarnessConsole(ctx, urHarnessConsoleArgs{}); handled {
 			return self.commandExit("harness", err)
 		}
-		self.printHelp(self.stdout)
-		return urExitOk
+		// Neither stream may take over a display the foreground command does not own.
+		rest = []string{"--help"}
 	}
 	if len(rest) == 1 && rest[0] == "--plain" {
 		return self.runCommand(ctx, urCommands["harness"], []string{"harness", "--plain"})
+	}
+	if len(rest) > 1 && rest[0] == "help" {
+		if usage := sidecar.HarnessCommandHelp(rest[1:]); usage != "" {
+			fmt.Fprintln(self.stdout, usage)
+			return urExitOk
+		}
+	}
+	if usage, reads := sidecar.HarnessCommandUsage(rest); usage != "" {
+		return self.runHarnessCommand(ctx, rest, usage, reads)
 	}
 	switch rest[0] {
 	case "--version", "version":
@@ -346,17 +378,35 @@ func (self *urCli) runCommand(ctx context.Context, command *urCommand, args []st
 		fmt.Fprintln(self.stderr, "ur: that command is not built yet")
 		return urExitFailed
 	}
+	// The bare picker has no argument. The explicit --template=<name>
+	// form below still requires --repo and keeps its ordinary parser.
+	if command == urProgramCommand && slices.Equal(args, []string{"program", "new", "--template"}) {
+		return self.commandExit(command.name, self.chooseProgramTemplate(ctx))
+	}
 	if command.raw != nil {
 		return command.raw(ctx, self, args[1:])
 	}
+	display, usage := command.usage, command.usage
+	if command.name == "models" {
+		// docopt assigns a single arity to each option. The bare
+		// --harness filter exists only in the first (listing) form.
+		// All settings forms retain --harness=<h> in the registry.
+		display = urModelsUsage
+		if slices.Contains(args[1:], "--harness") {
+			usage, _, _ = strings.Cut(display, "\n")
+		}
+	}
 	if slices.Contains(args[1:], "-h") || slices.Contains(args[1:], "--help") {
-		fmt.Fprintf(self.stdout, "Usage:\n%s\n", command.usage)
+		fmt.Fprintf(self.stdout, "Usage:\n%s\n", display)
 		return urExitOk
 	}
 	parser := &docopt.Parser{HelpHandler: docopt.NoHelpHandler, SkipHelpFlags: true}
-	options, err := parser.ParseArgs("Usage:\n"+command.usage+"\n", append([]string{}, args...), "")
+	options, err := parser.ParseArgs("Usage:\n"+usage+"\n", args, "")
+	if err != nil && usage != command.usage {
+		options, err = parser.ParseArgs("Usage:\n"+command.usage+"\n", args, "")
+	}
 	if err != nil {
-		fmt.Fprintf(self.stderr, "Usage:\n%s\n", command.usage)
+		fmt.Fprintf(self.stderr, "Usage:\n%s\n", display)
 		return urExitUsage
 	}
 	return self.commandExit(command.name, command.run(ctx, self, options))
@@ -366,7 +416,11 @@ func (self *urCli) runCommand(ctx context.Context, command *urCommand, args []st
 func (self *urCli) commandExit(name string, err error) int {
 	if err != nil {
 		// a credential never reaches an error's text: errors carry codes, and RedactAuthKey covers a key
-		fmt.Fprintf(self.stderr, "ur %s: %s\n", name, sidecar.RedactAuthKey(err.Error()))
+		reason := sidecar.RedactAuthKey(err.Error())
+		if (name == "install" || name == "setup" || name == "uninstall") && !strings.Contains(reason, "ur doctor") {
+			reason += ", or run ur doctor"
+		}
+		fmt.Fprintf(self.stderr, "ur %s: %s\n", name, reason)
 		// a command whose exit code is part of its contract names it (ur record verify's 2)
 		var exit *urExitError
 		if errors.As(err, &exit) {
@@ -451,6 +505,9 @@ func (self *urCli) connectDaemon(ctx context.Context, hello *sidecar.DaemonHello
 	client, err := self.dialDaemon(ctx, socketPath, hello)
 	if err == nil {
 		return client, nil
+	}
+	if self.container {
+		return nil, err
 	}
 	if refusal := refused(err); refusal != nil {
 		return nil, refusal

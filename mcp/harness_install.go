@@ -96,7 +96,12 @@ func McpAgentConfigPath(ingest *sidecar.SidecarIngestSettings, path string) bool
 
 // What one install is: the template's inputs and where its files go.
 type HarnessInstallArgs struct {
-	Harness string
+	// Stage the private Claude preview on an explicit user request.
+	Plugin bool
+	// Only PlanHarnessRepair supplies the previous seal, so an ordinary install never adopts an unrelated inventory.
+	repairSeal *HarnessSeal
+	Locations  HarnessInstallLocations
+	Harness    string
 	// The agent label every MCP session of the entry acts as, "" for none (§5.8's --agent).
 	Agent string
 	// The daemon's instance; the default one is named nowhere.
@@ -144,10 +149,12 @@ const claudeHookOnFailureBlock = "block"
 
 // The template's inputs: what ur writes into a harness's files is a function of these alone.
 type harnessTemplate struct {
-	harness  string
-	urPath   string
-	agent    string
-	instance string
+	plugin    bool
+	locations HarnessInstallLocations
+	harness   string
+	urPath    string
+	agent     string
+	instance  string
 	// sorted
 	outwardTools []string
 	// in whole seconds
@@ -184,12 +191,13 @@ func newHarnessTemplate(harness string, urPath string, agent string, instance st
 	}
 }
 
-// The MCP entry's arguments: ur mcp, its agent and its instance.
+// The sealed MCP entry names its binary, initial card label and instance (§7.12).
 func (self *harnessTemplate) mcpArgs() []string {
-	args := []string{"mcp"}
-	if self.agent != "" {
-		args = append(args, "--agent", self.agent)
+	agent := self.agent
+	if agent == "" {
+		agent = self.harness
 	}
+	args := []string{"mcp", "--harness", self.harness, "--agent", agent}
 	if self.instance != "" {
 		args = append(args, "--instance", self.instance)
 	}
@@ -340,6 +348,9 @@ type harnessInstallAdapter interface {
 	// The settings files of a session's working directory, whose competing entries the check counts at
 	// SessionStart (QD-103).
 	projectSettingsFiles(cwd string) []*harnessFile
+	// DESIGN-COMPUTE §2.8's <harness>, <vendor> and <readers> for its binary, which the install's who-reads line names
+	// (§47.7, D-FL-4; harness_install_words.go).
+	words() harnessWords
 }
 
 // The installs, by harness, each registered from its harness's own file (registerMcpHarness).
@@ -356,7 +367,10 @@ var ErrHarnessProjectUnsupported = errors.New("no project install")
 
 // The adapter's files and then the gateway's own. An install preview includes the plain skill files between them.
 func harnessInstallFiles(adapter harnessInstallAdapter, home string, projectDirectory string, template *harnessTemplate, skills ...*harnessFile) []*harnessFile {
-	files := adapter.files(home, projectDirectory)
+	files := template.locations.files(adapter, home, projectDirectory)
+	if template.plugin {
+		files = append(files, claudePluginFiles(home)...)
+	}
 	files = append(files, skills...)
 	return append(files, harnessGatewayFiles(adapter, home, template)...)
 }
@@ -451,6 +465,7 @@ func harnessReadFileWithOpen(path string, ingest *sidecar.SidecarIngestSettings,
 
 // One file of a plan: its bytes before and after.
 type HarnessFilePlan struct {
+	target  string
 	Path    string
 	Existed bool
 	Before  []byte
@@ -475,15 +490,20 @@ type HarnessInstallPlan struct {
 	scopedSeal   [sha256.Size]byte
 	scopedFiles  []*harnessFile
 	proofPreview *harnessProofPreview
-	args         *HarnessInstallArgs
-	template     *harnessTemplate
-	project      *harnessInstallProject
+	// One shared file changed after preview. Capture the insertion the writer actually applied.
+	replanned bool
+	args      *HarnessInstallArgs
+	template  *harnessTemplate
+	project   *harnessInstallProject
 	// Claude's separate gateway settings, written and removed as one sealed whole (harness_install_gateway_claude.go).
 	overlay *claudeOverlayPlan
 	Files   []*HarnessFilePlan
 	Seal    *HarnessSeal
 	// Stale skills kept because a person edited them or another install needs them.
-	KeptSkills  []string
+	KeptSkills []string
+	// The line `ur install <binary>` prints after the diff and above its question: who reads what the harness reads
+	// through ur's tools (DESIGN-COMPUTE §47.7, D-FL-4, D-FL-7), without a line ending.
+	WhoReads    string
 	skillRecord *harnessSkillRecordPlan
 	// What a first --default replaces, written before any file; nil where none is new (harness_install_gateway.go).
 	replaced *harnessGatewayReplaced
@@ -506,6 +526,9 @@ func PlanHarnessInstall(args *HarnessInstallArgs) (*HarnessInstallPlan, error) {
 		return nil, err
 	}
 	scope := harnessScopeFor(args.Harness)
+	if err := args.Locations.check(args.Harness, args.ProjectDirectory, scope); err != nil {
+		return nil, err
+	}
 	if !scope.matches(args.Home, args.StateDirectory) {
 		return nil, harnessConfigError("install ownership is unavailable for this scope")
 	}
@@ -523,11 +546,16 @@ func PlanHarnessInstall(args *HarnessInstallArgs) (*HarnessInstallPlan, error) {
 	if args.ProjectDirectory != "" && !filepath.IsAbs(args.ProjectDirectory) {
 		return nil, errors.New("the project's directory is not absolute")
 	}
+	// no install goes ahead without naming who reads what the harness reads through ur (D-FL-4)
+	words := adapter.words()
+	if !words.complete() {
+		return nil, fmt.Errorf("the install of %s names no company that reads what it reads through ur", args.Harness)
+	}
 	// A caller may reuse its argument object after preview. Never let a
 	// later change retarget Changed or Write.
 	snapshot := *args
 	args = &snapshot
-	plan := &HarnessInstallPlan{args: args, scope: scope}
+	plan := &HarnessInstallPlan{args: args, scope: scope, WhoReads: words.whoReadsLine()}
 	readFile := harnessReadFile
 	if scope != nil {
 		if args.ProjectDirectory != "" || args.Gateway != nil || args.Telemetry != nil || args.selectedSkills != nil || args.Skills != nil {
@@ -567,6 +595,7 @@ func PlanHarnessInstall(args *HarnessInstallArgs) (*HarnessInstallPlan, error) {
 		}()
 	}
 	template := newHarnessTemplate(args.Harness, args.UrPath, args.Agent, args.Instance, McpOutwardToolNames(), args.Ingest)
+	template.locations = args.Locations
 	template.recordRequired = args.RecordRequired
 	if args.CloudKeyFile != "" {
 		if err := checkHarnessCloudKeyFile(args, adapter); err != nil {
@@ -607,6 +636,9 @@ func PlanHarnessInstall(args *HarnessInstallArgs) (*HarnessInstallPlan, error) {
 		template.gateway = gateway
 		plan.replaced = replaced
 	}
+	if err := checkClaudePlugin(args, template); err != nil {
+		return nil, err
+	}
 	plan.template = template
 	if template.gateway != nil && args.Harness == claudeHookHarness {
 		plan.overlay, err = previewClaudeOverlay(args.Home, args.Ingest)
@@ -633,6 +665,12 @@ func PlanHarnessInstall(args *HarnessInstallArgs) (*HarnessInstallPlan, error) {
 			return nil, fmt.Errorf("%s: %w", file.path, err)
 		}
 		_, skill := file.kind.(*harnessSkillFile)
+		if !skill && scope == nil && plan.project == nil {
+			filePlan.target, err = harnessInstallTarget(file.path)
+			if err != nil {
+				return nil, err
+			}
+		}
 		filePlan.sealed = !skill
 		plan.Files = append(plan.Files, filePlan)
 	}
@@ -769,7 +807,7 @@ func (self *HarnessInstallPlan) Changed() (bool, error) {
 	if err != nil {
 		return true, nil
 	}
-	if self.args.ProjectDirectory == "" && harnessRecordsOwnership(self.args.Harness, self.args.Home, self.args.StateDirectory) {
+	if self.usesOwnership() {
 		pending, err := self.installPending(sealed)
 		if pending || err != nil {
 			return pending, err
@@ -818,7 +856,21 @@ func (self *HarnessInstallPlan) Diff() string {
 // seal. A stale Claude overlay always stops the write. A shared configuration the harness rewrote is replanned up to
 // Ingest.HarnessInstallRetryCount times. A pair another install sealed since the plan stops the write before any file.
 func (self *HarnessInstallPlan) Write() error {
-	owned := self.scope != nil || self.args.ProjectDirectory == "" && harnessRecordsOwnership(self.args.Harness, self.args.Home, self.args.StateDirectory)
+	if self.template != nil && self.template.plugin {
+		if err := checkClaudePluginDirectory(self.args.Home); err != nil {
+			return err
+		}
+		for _, file := range self.Files {
+			if file.file != nil {
+				if _, ok := file.file.kind.(*claudePluginFile); ok {
+					if err := self.checkPluginFile(file); err != nil {
+						return err
+					}
+				}
+			}
+		}
+	}
+	owned := self.usesOwnership()
 	if err := self.checkInstallScope(); err != nil {
 		return err
 	}
@@ -852,6 +904,10 @@ func (self *HarnessInstallPlan) Write() error {
 			return harnessConfigError("cannot establish first-write ownership for %s", self.args.Harness)
 		}
 	}
+	edits, err := self.prepareInstallEdits()
+	if err != nil {
+		return err
+	}
 	if self.overlay != nil {
 		if err := self.overlay.begin(); err != nil {
 			return err
@@ -880,6 +936,15 @@ func (self *HarnessInstallPlan) Write() error {
 		if err := self.writeFile(file); err != nil {
 			return fmt.Errorf("%s: %w", file.Path, err)
 		}
+	}
+	if edits != nil && self.replanned {
+		edits, err = self.prepareInstallEdits()
+		if err != nil {
+			return err
+		}
+	}
+	if err := self.publishInstallEdits(edits); err != nil {
+		return err
 	}
 	if err := self.publishSkillInventory(); err != nil {
 		return err
@@ -928,6 +993,15 @@ func (self *HarnessInstallPlan) writeFile(file *HarnessFilePlan) error {
 		return nil
 	}
 	if file.file != nil {
+		if _, ok := file.file.kind.(*claudePluginFile); ok {
+			check := func() error { return self.checkPluginFile(file) }
+			if err := check(); err != nil {
+				return err
+			}
+			return harnessWriteFileIn(nil, file.Path, file.After, file.Mode, true, check)
+		}
+	}
+	if file.file != nil {
 		if skill, ok := file.file.kind.(*harnessSkillFile); ok {
 			if err := self.checkSkillFile(file); err != nil {
 				return err
@@ -951,12 +1025,32 @@ func (self *HarnessInstallPlan) writeFile(file *HarnessFilePlan) error {
 	}
 	current := file
 	for range max(1, ingest.HarnessInstallRetryCount) {
-		now, _, existed, err := readFile(current.Path, ingest)
+		now, mode, existed, err := readFile(current.Path, ingest)
 		if err != nil {
 			return err
 		}
 		if existed == current.Existed && bytes.Equal(now, current.Before) {
-			return writeFile(current.Path, current.After, current.Mode, self.args.ProjectDirectory == "")
+			if existed {
+				current.Mode = mode
+			}
+			if self.project == nil {
+				check := func() error {
+					target, err := harnessInstallTarget(current.Path)
+					if err != nil || target != file.target {
+						return harnessConfigError("the link changed after the preview")
+					}
+					return nil
+				}
+				if err := check(); err != nil {
+					return err
+				}
+				path := current.Path
+				if file.target != "" {
+					path = file.target
+				}
+				return harnessWriteFileIn(nil, path, current.After, current.Mode, true, check)
+			}
+			return writeFile(current.Path, current.After, current.Mode, false)
 		}
 		if current.file == nil {
 			// a `.ur` that appeared since the plan is the project's: left as it is
@@ -967,7 +1061,10 @@ func (self *HarnessInstallPlan) writeFile(file *HarnessFilePlan) error {
 			return err
 		}
 		replanned.sealed = current.sealed
-		current = replanned
+		replanned.target = file.target
+		*file = *replanned
+		self.replanned = true
+		current = file
 	}
 	return errors.New("the harness kept rewriting the file: run ur install again")
 }

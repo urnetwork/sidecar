@@ -11,11 +11,13 @@
 // links (D-MCP-1, D-MCP-2). Its logs go to stderr, never stdout.
 //
 // --auto-spawned is the relay's: such a daemon exits when idle. --unit is its unit's (install-daemon), and never
-// idles out; neither does a daemon a person runs by hand. --ephemeral keeps everything in memory, for an ephemeral
-// enrollment (§5.6). --port sets the first port of the local services and --listen the addresses they bind, every
-// interface otherwise (owner decision 84; plan-CORE-cli-ui-missing #6). Service urls come from §18.9's host table, the
-// one copy of those names (QD-119), and every dial goes through HTTPS_PROXY when it names a proxy (https_proxy.go); a
-// table or a proxy ur cannot use runs no Sidecar, and status says why.
+// idles out; neither does a daemon a person runs by hand. On a Linux release each runs the person's daily update check,
+// and once ur update puts another release at ur's stable path it restarts at its idle minute (daemon_update.go).
+// --ephemeral keeps everything in memory, for an ephemeral enrollment (§5.6). --port sets the first port of the local
+// services and --listen the addresses they bind, every interface otherwise (owner decision 84; plan-CORE-cli-ui-missing
+// #6). Service urls come from §18.9's host table, the one copy of those names (QD-119), and every dial goes through
+// HTTPS_PROXY when it names a proxy (https_proxy.go); a table or a proxy ur cannot use runs no Sidecar, and status says
+// why.
 //
 // --cloud-boot=gcp|aws is a cloud VM image's unit's (D-CORE-26): while the instance records no network, the daemon
 // reads the wizard's invite from the cloud's metadata, enrolls with it and writes its boot record to the serial
@@ -69,15 +71,22 @@ var urDaemonGitService sidecar.DaemonGitService
 
 // status's params.
 type urStatusParams struct {
-	Stats bool `json:"stats,omitempty"`
+	AppReached    bool `json:"app_reached,omitempty"`
+	AppWasOffline bool `json:"app_was_offline,omitempty"`
+	Stats         bool `json:"stats,omitempty"`
+	// Include the latest api clock in status, or return only that reading for update and doctor.
+	IncludeClock bool `json:"include_clock,omitempty"`
+	ClockOnly    bool `json:"clock_only,omitempty"`
 }
 
 // status's reply: nothing secret, which the daemon's reply walk holds it to.
 type urStatusReply struct {
-	Instance   string `json:"instance"`
-	State      string `json:"state,omitempty"`
-	Reason     string `json:"reason,omitempty"`
-	Generation int64  `json:"generation,omitempty"`
+	ApiClock   *urUpdateApiClock `json:"api_clock,omitempty"`
+	Version    string            `json:"version,omitempty"`
+	Instance   string            `json:"instance"`
+	State      string            `json:"state,omitempty"`
+	Reason     string            `json:"reason,omitempty"`
+	Generation int64             `json:"generation,omitempty"`
 	// Why no Sidecar runs, when none does.
 	NoSidecar string `json:"no_sidecar,omitempty"`
 	// Which store wraps U: keychain, dpapi, secret_service, key_file or pass.
@@ -166,11 +175,14 @@ type urNetworksTarget interface {
 // The daemon's instance and its Sidecars, one per network (CORE-M6-01), and the unenrolled one a further network's
 // enrollment takes, which joins the daemon's registry once it has a network. Safe for concurrent use.
 type urDaemonNetwork struct {
+	supportLog   sidecar.SupportLogWriter
+	log          sidecar.Logger
 	instance     *sidecar.SidecarInstance
 	daemon       *sidecar.Daemon
 	noSidecar    string
 	tlsSettings  *sidecar.TlsCustomSettings
 	searchBudget *sidecar.SidecarRemoteBudget
+	mcpServer    *mcp.McpServer
 	// local model work, shared across the instance's networks
 	localInference *urLocalInference
 	// each network's zone watch (daemon_dns.go)
@@ -200,6 +212,13 @@ func (self *urDaemonNetwork) addSidecar(networkId sidecar.Id, running *sidecar.S
 		if _, err := self.daemon.HostRemoteSearch(networkId, self.searchBudget); err != nil {
 			self.daemon.RemoveSidecar(networkId)
 			return err
+		}
+	}
+	// A schedule may run only in a daemon with its own standing
+	// config follower. Failure leaves the other services available.
+	if running.ConfigFollower() != nil {
+		if _, err := self.daemon.HostLocalProgramSchedules(networkId); err != nil && self.log != nil {
+			self.log.Info("[ur] the network's scheduled programs are unavailable")
 		}
 	}
 	return nil
@@ -473,16 +492,30 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 			Name: urMethodStatus,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				params := &urStatusParams{}
-				decodeUrParams(call, params)
-				status, noSidecar := target.status()
-				reply := &urStatusReply{
-					Instance:   instance,
-					State:      string(status.State),
-					Reason:     string(status.Reason),
-					Generation: status.Generation,
-					NoSidecar:  noSidecar,
-					KeyStore:   string(keyStoreKind),
+				if err := decodeUrParams(call, params); err == nil && params.AppReached {
+					if host, ok := target.(*urDaemonNetwork); ok && host.supportLog != nil {
+						// The remote app can report a failed contact only after this daemon answers again.
+						if params.AppWasOffline {
+							host.supportLog.Event(sidecar.SupportLogCodeAppDaemonUnreachable)
+						}
+						host.supportLog.Event(sidecar.SupportLogCodeAppDaemonReached)
+					}
 				}
+				reply := &urStatusReply{Version: sidecar.Version, Instance: instance}
+				if params.IncludeClock || params.ClockOnly {
+					if network, ok := target.(*urDaemonNetwork); ok && network.daemon != nil {
+						reply.ApiClock = urHostedApiClock(network.daemon)
+					}
+					if params.ClockOnly {
+						return reply, nil
+					}
+				}
+				status, noSidecar := target.status()
+				reply.State = string(status.State)
+				reply.Reason = string(status.Reason)
+				reply.Generation = status.Generation
+				reply.NoSidecar = noSidecar
+				reply.KeyStore = string(keyStoreKind)
 				for _, store := range hostStores() {
 					reply.CredentialStores = append(reply.CredentialStores, store.Kind)
 				}
@@ -652,6 +685,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	settings := sidecar.DefaultSidecarSettings()
 	settings.Instance = cli.instance
 	settings.Log = log
+	settings.Ingest.Scrub.Environment = urEnviron
 	// a Community network's held store runs evs and gkm in this process (storage_engines.go)
 	settings.Connect.StorageEngines = urStorageEngines
 	// every network's fetches send the host's locale as their Accept-Language (cmd_fetch.go)
@@ -798,7 +832,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		} else {
 			log.Warningf("[ur]no git found, so this daemon serves no local git tier: %s", err)
 		}
-		if executable, err := os.Executable(); err == nil {
+		if executable, err := urHarnessExecutable(); err == nil {
 			urDaemonClients.HookCommand, urDaemonClients.HookEnvironment = urDaemonGitHookCommand(executable, cli.instance)
 		} else {
 			log.Warningf("[ur]this daemon cannot name its own ur, so its git tier takes no push: %s", err)
@@ -810,7 +844,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		localInference = startUrLocalInference(ctx, stateDirectory, settings, daemon, log)
 		defer localInference.close()
 	}
-	network := &urDaemonNetwork{instance: instance, daemon: daemon, stop: closeSidecar, tlsSettings: urDesktopTlsSettings(),
+	network := &urDaemonNetwork{supportLog: settings.SupportLog, log: log, instance: instance, daemon: daemon, stop: closeSidecar, tlsSettings: urDesktopTlsSettings(),
 		dnsWatchSettings: sidecar.DefaultDnsWatchComponentSettings(), localInference: localInference}
 	if settings.Search.RemoteServe {
 		network.searchBudget, err = sidecar.NewSidecarRemoteBudget(settings.Search, settings.Clock)
@@ -825,6 +859,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	bridgeArgs.Build = newUrBridgeBuild(&urBridgeBuildArgs{
 		StateDirectory: stateDirectory,
 		Listeners:      daemon.LocalListeners,
+		DaemonBridges:  network.sharedDaemonBridges,
 		Settings:       settings,
 		Log:            log,
 		// each network's listeners list the daemon's forwards for it (cmd_listeners_wire.go)
@@ -866,6 +901,12 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			if err != nil {
 				return nil, err
 			}
+			running.SetFileFolderWatch(func(root string, changed func(string)) (func(), error) {
+				return urFsnotifyWatch(root, settings.Ingest.FileEventDirectoryCount, &mcp.IngestFileWatchSink{
+					Change: func(change *mcp.IngestFileChange) { changed(change.Path) },
+					Lost:   func() { changed("") },
+				})
+			}, urFileFolderNative)
 			runningLock.Lock()
 			runningSidecars[running] = true
 			runningLock.Unlock()
@@ -938,6 +979,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	}
 	// §16's MCP, whatever the networks' states: a call on a Locked or Unenrolled one names what the person runs
 	mcpServer := mcp.NewMcpServer(mcp.DaemonOf(daemon), mcp.NewMcpServerSettings(settings, sidecar.Version))
+	network.mcpServer = mcpServer
 	if settings.Directory.SearchInstructions {
 		// §16.11's instructions from M10: search_agents as their tool, and a personal network's text
 		mcpServer.SetClaimsInstructions(mcp.DirectoryInstructionsSearch)
@@ -1021,6 +1063,15 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	if gateway != nil {
 		gateway.SetRunBinder(mcpServer.Binder().GatewayRunBinder())
 	}
+	// Only the kernel peer's live, synchronized run may enter a
+	// noninteractive command. No shell or person grant crosses here.
+	sshRun := daemon.SshRunMethod(settings.Ingest, func(ctx context.Context, core *sidecar.Sidecar, pid int) (*sidecar.Id, error) {
+		return mcpServer.Binder().RunForPid(ctx, core, pid)
+	})
+	if err := daemon.RegisterMethod(sshRun); err != nil {
+		daemon.Close()
+		return err
+	}
 	// ur hook's hook.event, which shares the server's run bindings (§16.7)
 	for _, method := range mcpServer.DaemonMethods() {
 		if err := daemon.RegisterMethod(method); err != nil {
@@ -1050,6 +1101,11 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			return err
 		}
 	}
+	// DESIGN-COMPUTE §45.10's daily check, and §45.8's restart at the idle minute once ur update put another release at
+	// ur's stable path, which ends the daemon for its unit or the next ur to start again (daemon_update.go)
+	unit, _ := options.Bool("--unit")
+	update := startUrDaemonUpdate(ctx, cli, daemon, localInference, unit, autoSpawned, ephemeral, log)
+	defer update.stop()
 	// an interrupt or a terminate ends the run, which Accept alone would not see
 	stopOnSignal := context.AfterFunc(ctx, daemon.Close)
 	defer stopOnSignal()
@@ -1058,5 +1114,5 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	if err != nil && !errors.Is(err, os.ErrClosed) {
 		return err
 	}
-	return nil
+	return update.exitErr()
 }

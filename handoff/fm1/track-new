@@ -1,0 +1,171 @@
+#!/usr/bin/env -S python3 -I -B
+"""Create or reopen sc/<track> worktrees with explicit peer repositories."""
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+
+
+ROOT = Path("/Users/builder/urnetwork-sidecar")
+DISKS = (Path("/Volumes/Extend/urnetwork-sidecar"), Path("/Volumes/SidecarWork"))
+# FINALIZE2 §2.1, including read-only peers and the tests and minio tip snapshots.
+PEERS = """android apple build config connect extension factury glog goidenticons gvisor
+linux localizations minio mmm operator-core proxy quic-go release sdk server sidecar
+skill sn tests userwireguard version warp windows xops""".split()
+
+
+def mode(path):
+    try:
+        return path.lstat().st_mode
+    except FileNotFoundError:
+        return 0
+
+
+def directory(path):
+    """Only probe a child after checking its parent without following links."""
+    current = Path("/")
+    for part in path.parts[1:]:
+        current /= part
+        kind = mode(current)
+        if not kind:
+            return False
+        if not stat.S_ISDIR(kind):
+            raise ValueError("expected a physical directory")
+    return True
+
+
+def location(slot, group, disk):
+    """Only an exact, direct track or scratch link may cross to a work volume."""
+    if not directory(slot.parent):
+        raise ValueError("missing workspace parent")
+    kind = mode(slot)
+    if stat.S_ISLNK(kind):
+        target = os.readlink(slot)
+        if target not in [str(base / group / slot.name) for base in DISKS] or not directory(Path(target)):
+            raise ValueError("invalid work volume link")
+        return Path(target)
+    if kind:
+        if not stat.S_ISDIR(kind):
+            raise ValueError("invalid track location")
+        return slot
+    parent = disk / group
+    if directory(parent) and os.access(parent, os.W_OK):
+        target = parent / slot.name
+        if directory(target) and group == "tracks":
+            raise ValueError("unlinked track directory already exists")
+        return target
+    return slot
+
+
+def checkout(path, source):
+    """A reopened checkout must point back to its own worktree registration."""
+    pointer = path / ".git"
+    if not stat.S_ISREG(mode(pointer)):
+        raise ValueError("invalid worktree pointer")
+    prefix = source / ".git" / "worktrees"
+    match = re.fullmatch(r"gitdir: " + re.escape(str(prefix / source.name)) + r"([0-9]*)\n?", pointer.read_text())
+    if not match:
+        raise ValueError("unexpected worktree owner")
+    registration = prefix / (source.name + match[1])
+    if not directory(registration):
+        raise ValueError("missing worktree registration")
+    for name, value in (("commondir", "../.."), ("gitdir", str(pointer))):
+        file = registration / name
+        if not stat.S_ISREG(mode(file)) or file.read_text().rstrip("\n") != value:
+            raise ValueError("unexpected worktree registration")
+
+
+def git(path, *args):
+    return subprocess.check_output(["git", "-C", path, *args], text=True).strip()
+
+
+def create(track, repos):
+    if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", track) or ".." in track
+            or track.casefold().endswith((".", ".lock")) or track.casefold() == "vault"):
+        raise ValueError("invalid track name")
+    if any(repo not in PEERS for repo in repos):
+        raise ValueError("expected a named peer repository")
+
+    extend, legacy = DISKS
+    disk = extend if directory(extend / "tracks") and os.access(extend / "tracks", os.W_OK) else legacy
+    slot = ROOT / ".tracks" / track
+    scratch = ROOT / ".stack" / "scratch" / track
+    base = location(slot, "tracks", disk)
+    notes = location(scratch, "scratch", disk)
+    sibling = ROOT if base != slot else Path("../..")
+    branch = f"sc/{track}"
+    additions = []
+    links = []
+    # Finish preflight for every operand and sibling before creating anything.
+    for name in PEERS:
+        source = ROOT / name
+        path = base / name
+        if not directory(source / ".git"):
+            if name in repos:
+                raise ValueError("missing requested repository")
+            continue
+        kind = mode(path)
+        if name not in repos:
+            if not kind:
+                links.append(name)
+            continue
+        if stat.S_ISDIR(kind):
+            checkout(path, source)
+            continue
+        if kind and (not stat.S_ISLNK(kind) or os.readlink(path) != str(sibling / name)):
+            raise ValueError("unexpected checkout entry")
+        directory(source / ".git" / "worktrees")
+        additions.append((name, bool(kind)))
+
+    worktrees = []
+    for name, promote in additions:
+        source = ROOT / name
+        check = subprocess.run(["git", "-C", source, "show-ref", "--verify", "--quiet", "refs/heads/" + branch])
+        path = base / name
+        if check.returncode == 0:
+            args = [path, branch]
+        elif check.returncode == 1:
+            git(source, "rev-parse", "--verify", "refs/heads/sidecar^{commit}")
+            args = ["-b", branch, path, "sidecar"]
+        else:
+            check.check_returncode()
+        worktrees.append((name, promote, args))
+
+    for alias, physical in ((slot, base), (scratch, notes)):
+        if not mode(alias):
+            if alias != physical:
+                physical.mkdir(exist_ok=alias == scratch)
+                alias.symlink_to(physical)
+            elif alias == slot:
+                alias.mkdir()
+    for name, promote, args in worktrees:
+        path = base / name
+        if promote:
+            if os.readlink(path) != str(sibling / name):
+                raise ValueError("peer changed during promotion")
+            path.unlink()
+        try:
+            git(ROOT / name, "worktree", "add", "-q", *args)
+        except (OSError, subprocess.CalledProcessError):
+            if promote and not mode(path):
+                path.symlink_to(sibling / name)
+            raise
+    for name in links:
+        (base / name).symlink_to(sibling / name)
+    print(f"track {track} ready at {slot}")
+    for name in repos:
+        path = base / name
+        print(f"  {name:10} {git(path, 'branch', '--show-current')} {git(path, 'log', '-1', '--format=%h')}")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 3:
+        print("usage: track-new <track> <repo> [<repo>...]", file=sys.stderr)
+        sys.exit(64)
+    try:
+        create(sys.argv[1], sys.argv[2:])
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        print(f"track-new: {error}", file=sys.stderr)
+        sys.exit(65)

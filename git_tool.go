@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The git tool (DESIGN-COMPUTE §13.6, §7.5's local column, D-GIT-3, R-GIT-3; GIT-M13-07): one tool, git(args:
 // string[]), argv as models know it, running the bundled git's porcelain (GitRun) in the agent's workspace:
@@ -37,12 +37,10 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
-
-// The tool's name.
-const HarnessToolGit = "git"
 
 // The tool's description and schema, fixed by the build.
 const (
@@ -71,17 +69,27 @@ var (
 	errGitToolInitNew = errors.New("making a new repo needs the policy's leave, which agents are not given yet")
 )
 
-// Registers the git tool for the local profile, built in (§7.5's local column; the enclave runs its system git).
+// The measured Linux profile supplies its private per-call transport.
+var gitGuestTool func(*GitTool) HarnessTool
+
+// Local workspaces and the measured guest have distinct backends.
 func init() {
 	RegisterHarnessTool(&HarnessToolSpec{
 		Name:     HarnessToolGit,
-		Profiles: []HarnessProfile{HarnessProfileLocal},
+		Profiles: harnessFileProfiles(),
 		BuiltIn:  true,
 		New: func(harness *Harness) (HarnessTool, error) {
 			if harness == nil || harness.network == nil {
 				return nil, ErrHarnessToolOff
 			}
-			return NewGitTool(harness, nil), nil
+			tool := NewGitTool(harness, nil)
+			if harness.profile() == HarnessProfileEnclave {
+				if gitGuestTool == nil {
+					return nil, ErrHarnessToolOff
+				}
+				return gitGuestTool(tool), nil
+			}
+			return tool, nil
 		},
 	})
 }
@@ -286,10 +294,10 @@ func (self *GitTool) worktreeOf(workspace *harnessWorkspace, parsed *GitParsedAr
 	if parsed.Command == "clone" || parsed.Command == "init" || parsed.Dir != "" {
 		return held, nil
 	}
-	if _, err := workspace.root.Lstat(harnessWorkspaceHostName(path.Join(held, ".git"))); err == nil {
+	if gitWorkspaceHasMetadata(workspace, held) {
 		return held, nil
 	}
-	entries, err := fs.ReadDir(workspace.root.FS(), held)
+	entries, _, err := workspace.ReadDir(held)
 	if err != nil {
 		return "", errGitToolWhichWorktree
 	}
@@ -298,7 +306,7 @@ func (self *GitTool) worktreeOf(workspace *harnessWorkspace, parsed *GitParsedAr
 		if !entry.IsDir() {
 			continue
 		}
-		if _, err := workspace.root.Lstat(harnessWorkspaceHostName(path.Join(entry.Name(), ".git"))); err == nil {
+		if gitWorkspaceHasMetadata(workspace, entry.Name()) {
 			worktrees = append(worktrees, entry.Name())
 		}
 	}
@@ -374,7 +382,13 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 	if err != nil {
 		return nil, err
 	}
-	defer closeFileSystem()
+	var activity *gitFileActivity
+	var succeeded bool
+	defer func() {
+		if err := closeFileSystem(); err == nil && succeeded && activity != nil {
+			activity.publish(call)
+		}
+	}()
 	run := call.Run()
 	if gitWorktreeUntrusted(fileSystem) {
 		// what an untrusted push brought into this worktree is read in a tainted run alone
@@ -383,6 +397,9 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 		}
 	}
 	connect := func(ctx context.Context, remote *GitRemoteUrl) (*GitEvsArgs, error) {
+		if expected, ok := ctx.Value(harnessBranchRemote{}).(string); ok && expected != remote.String() {
+			return nil, errGitToolRepoUnlisted
+		}
 		client, err := self.evsOf(ctx, call, remote)
 		if err != nil {
 			return nil, err
@@ -403,11 +420,24 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 		committer = &GitCommitter{ClientId: *clientId, Name: name}
 	}
 	agentId := call.AgentId()
+	if (parsed.Command == "mv" || parsed.Command == "rm") && callId != "" && call.ToolCallId() == callId {
+		activity = &gitFileActivity{GitFileSystem: fileSystem, workspace: workspace, dir: worktree, agentId: agentId}
+		fileSystem = activity
+	}
 	result := GitRun(ctx, &GitRunArgs{
-		FileSystem: fileSystem, Dir: worktree, Settings: self.settings, Args: parsed.Args, Connect: connect,
+		observedBranch: call.run.noteProgramGit,
+		FileSystem:     fileSystem, Dir: worktree, Settings: self.settings, Args: parsed.Args, Connect: connect,
 		CreateRepo: func(ctx context.Context, network string) (Id, error) { return Id{}, errGitToolInitNew },
 		Committer:  committer, RunTainted: run.Tainted(), AgentId: &agentId,
 	})
+	if self.harness != nil && result.ExitCode == 0 && (parsed.Command == "merge" || parsed.Command == "pull" || parsed.Command == "commit") {
+		if active, ok := self.harness.Agent(agentId); ok {
+			if agent, ok := active.(*harnessAgent); ok && agent.run == run {
+				details, _ := result.Details.(*GitMergeDetails)
+				agent.checkChildMerge(ctx, callId, worktree, fileSystem, self.settings, details)
+			}
+		}
+	}
 	stdout, stderr, cut := gitCapOutput(result.Stdout, result.Stderr, self.settings.OutputByteCount)
 	text := stdout + stderr
 	if result.ExitCode != 0 {
@@ -417,5 +447,30 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 	if err != nil {
 		return nil, err
 	}
-	return &HarnessToolResult{Text: text, Details: details, Trust: HarnessToolTrusted}, nil
+	trust := HarnessToolTrusted
+	if result.ExitCode == 0 && call.guidance != nil && call.guidanceBytes > 0 && call.guidance.first("git:"+worktree) {
+		for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
+			info, err := fileSystem.Lstat(name)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil || !info.Mode().IsRegular() {
+				break
+			}
+			data, err := gitReadFile(fileSystem, name, call.guidanceBytes)
+			if err != nil || !utf8.Valid(data) {
+				break
+			}
+			// A local worktree alone cannot prove the provenance of
+			// every version. Keep its instructions inside the fence.
+			if err := run.Taint(ctx, RunTaintUntrustedData); err != nil {
+				return nil, fmt.Errorf("%w: %w", errHarnessDesignTaint, err)
+			}
+			trust = HarnessToolUntrusted
+			text += "\n" + name + "\n" + string(data)
+			break
+		}
+	}
+	succeeded = result.ExitCode == 0
+	return &HarnessToolResult{Text: text, Details: details, Trust: trust}, nil
 }

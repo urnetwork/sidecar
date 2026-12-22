@@ -38,7 +38,7 @@ func searchPlanSets(plan *SearchSyncPlan, companion bool) ([]*SearchSyncWanted, 
 	latest, all := []*SearchSyncWanted{}, []*SearchSyncWanted{}
 	for _, wanted := range plan.Wanted {
 		parsed, ok := indexParsePath(wanted.Path, companion)
-		if !ok || (parsed.kind != indexPathErasureSet && parsed.rootNumber != rootNumber) {
+		if !ok || !searchPathInRoot(parsed, rootNumber) {
 			continue
 		}
 		inLatest, rank := searchFetchRank(parsed)

@@ -24,7 +24,7 @@ var testEnclaveFields = map[protoreflect.Name][]string{
 	},
 	"EnclaveCreateRequest": {
 		"1 shape string", "2 provider_preference repeated string", "3 role EnclaveRole", "4 bootstrap bytes",
-		"5 bootstrap_sha256 bytes", "6 decisions repeated bytes", "7 action bytes",
+		"5 bootstrap_sha256 bytes", "6 decisions repeated bytes", "7 action bytes", "8 start_authority uint32",
 	},
 	"EnclaveView": {
 		"1 enclave_id bytes", "2 incarnation uint64", "3 state EnclaveState", "4 state_ms int64", "5 shape string",
@@ -38,7 +38,7 @@ var testEnclaveFields = map[protoreflect.Name][]string{
 	},
 	"EnclaveEvidenceAnswer": {
 		"1 evidence bytes", "2 gpu_evidence repeated bytes", "3 keys EnclavePublicKeys", "4 setup_statement Signed",
-		"5 event_log bytes", "6 certificate_table bytes",
+		"5 event_log bytes", "6 certificate_table bytes", "7 identity_public_key bytes",
 	},
 	"EnclaveProvisionBundle": {
 		"1 auth_key string", "2 genesis_sha256 bytes", "3 head AuthPin", "4 enclave_settings bytes",
@@ -53,10 +53,14 @@ var testEnclaveFields = map[protoreflect.Name][]string{
 		"1 answer EnclaveEvidenceAnswer", "2 bootstrap bytes", "3 mail_receiver_up bool", "4 search_up bool",
 		"5 harness_serving bool", "6 cards_taken_over bool",
 	},
-	"EnclaveSettingsRequest": {"1 sealed_bundle bytes"},
-	"EnclaveSettingsResult":  {"1 sealed_bundle_sha256 bytes"},
-	"EnclaveVmEvidencePost":  {"1 nonce bytes", "2 answer bytes"},
-	"EnclaveVmEvidencePoll":  {"1 nonce bytes", "2 sealed_bundle bytes", "3 bootstrap bytes"},
+	"EnclaveSettingsRequest":  {"1 sealed_bundle bytes"},
+	"EnclaveSettingsResult":   {"1 sealed_bundle_sha256 bytes"},
+	"EnclaveModelOpen":        {"1 host string"},
+	"EnclaveVmEvidencePost":   {"1 nonce bytes", "2 answer bytes"},
+	"EnclaveVmEvidencePoll":   {"1 nonce bytes", "2 sealed_bundle bytes", "3 bootstrap bytes"},
+	"EnclaveList":             {"1 enclaves repeated EnclaveView"},
+	"EnclaveProvisionRequest": {"1 incarnation uint64", "2 bootstrap_sha256 bytes", "3 sealed_bundle bytes", "4 ready EnclaveReadyReport"},
+	"EnclaveReadyReport":      {"1 role EnclaveRole", "2 host_key_verified bool", "3 harness_serving bool", "4 cards_taken_over bool", "5 mail_receiver_up bool", "6 search_up bool"},
 }
 
 // Each enum's values in declaration order, zero unspecified.

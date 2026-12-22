@@ -636,7 +636,7 @@ func TestRecordHashesRefuseWhatTheirFormulasCannotHold(t *testing.T) {
 
 // What an approver and a spender refuse in a request: an unknown version or field, a risk SidecarRisk does not name,
 // no expiry, a payload_sha256 or action_id that is not its action's, and an action ParseStoredCanonicalAction refuses.
-// Version 2 is known from QD-1010, so 3 stands for a version this build does not know; its uses rules are
+// Version 3 is known from QD-2011, so 4 stands for a version this build does not know; its uses rules are
 // TestParseStoredApprovalRequestHoldsUsesToItsVersion's.
 func TestParseStoredApprovalRequestRefuses(t *testing.T) {
 	storedAction := testRecordStored(t, testRecordDnsAction())
@@ -644,9 +644,9 @@ func TestParseStoredApprovalRequestRefuses(t *testing.T) {
 		change func(request *protocol.ApprovalRequest)
 		err    error
 	}{
-		"version 3": {
+		"version 4": {
 			change: func(request *protocol.ApprovalRequest) {
-				request.Version = 3
+				request.Version = 4
 				request.Uses = 1
 			},
 			err: ErrApprovalVersionUnknown,
@@ -666,12 +666,12 @@ func TestParseStoredApprovalRequestRefuses(t *testing.T) {
 			},
 			err: ErrRecordStoredInvalid,
 		},
-		"action version 7": {
+		"action version 9": {
 			change: func(request *protocol.ApprovalRequest) {
-				// 2 is known from M10 (RECORD-M10-03), 5 from M12a (CACL-M12-01) and 6 with §13.17's v1 (QD-1510), so
-				// 7 stands for a version this build does not know
+				// 2 is known from M10 (RECORD-M10-03), 5 from M12a (CACL-M12-01), 6 with §13.17's v1 (QD-1510) and 7
+				// with BR5 (QD-1867). Version 8 is the requested Harness grant, so 9 remains unknown.
 				action := testRecordDnsAction()
-				action.Version = 7
+				action.Version = 9
 				request.CanonicalAction = testRecordStored(t, action)
 				payloadSha256 := ApprovalPayloadSha256(request.CanonicalAction)
 				actionId := ApprovalActionId(Id(request.ApprovalId), request.CanonicalAction)

@@ -224,6 +224,9 @@ func checkBridgeRules(rules *bridge.BridgeRules) error {
 	if err != nil {
 		return err
 	}
+	if err := checkBridgeHarnessRules(rules, blocks); err != nil {
+		return err
+	}
 	return checkBridgeRulesComputeExits(rules)
 }
 

@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"time"
 )
 
 // How an engine or a path hands the router its events. It never blocks: the router holds what its reader has not
@@ -30,6 +31,16 @@ type InferEmit func(event *InferEvent)
 
 // One call the router resolved and checked, as an engine or a path receives it.
 type InferCall struct {
+	// The chosen offer, withheld on a call without a seller comparison.
+	offer *inferTeeOffer
+	// Only a verified delayed choice has an independent due-time price.
+	dueOffer  *inferTeeOffer
+	anySeller bool
+	// The denied destinations and marks at admission, checked again at sealing.
+	placement       inferTeePlacement
+	placementSource *inferSourceChecker
+	// The route checked for this call. Empty on a local call.
+	Egress ModelEgress
 	// The request as its caller gave it: read, never changed.
 	Request *InferRequest
 	// The model's catalog entry, a copy.
@@ -48,6 +59,9 @@ type InferCall struct {
 	Floor ComputeLabel
 	// The router consumes this check before an ordinary remote call reaches its path or Check returns.
 	recheckRemoteAdmission *inferRemoteAdmission
+	// The head retention which paid for this call. Zero means shortest.
+	cacheRetention time.Duration
+	cacheStart     time.Time
 }
 
 // A pending remote admission check. Its pointer keeps InferCall comparable.
@@ -81,7 +95,7 @@ func registerInferRemotePath(kind InferCatalogKind, construct InferRemotePathCon
 	registered := slices.ContainsFunc(inferRemotePathRegistrations, func(registration *inferRemotePathRegistration) bool {
 		return registration.kind == kind
 	})
-	if (kind != InferCatalogKindTee && kind != InferCatalogKindDirect) || construct == nil || registered {
+	if (kind != InferCatalogKindTee && kind != InferCatalogKindDirect && kind != InferCatalogKindPlan) || construct == nil || registered {
 		panic(fmt.Sprintf("remote inference path %q registered twice, for no remote kind or without a constructor", kind))
 	}
 	inferRemotePathRegistrations = append(inferRemotePathRegistrations, &inferRemotePathRegistration{

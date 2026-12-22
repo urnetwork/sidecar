@@ -418,10 +418,10 @@ func configApplySponsorSet(next *configStateBuilder, statement *configStatement)
 //	E6  R a team repo (general, which a group inbox is, record, team_record, the directory): network is in
 //	    scopes(d), or member is and d and p are untagged devices of one member
 //
-// So a member's own vault and mailbox go only to that member's consented indexers, a vault another member shared goes
-// only to its owner's, the audit reader, which is neither an owner's device nor a share's subject, gets none, and a
-// tagged indexer, consented for no one, answers team repos only, at network scope. A kind this code does not know
-// answers none.
+// Under ordinary E5 a vault or mailbox goes only to its owner's consented indexers. The audit reader gets
+// none. Tagged device indexers answer team repos at network scope. Under §11.10 the network's designated
+// indexer enclave may also answer its grantor's own mailbox under an exact live seat (QD-2174). Unknown
+// kinds have no indexers.
 //
 // services opens a designation's sealed services, the caller holding the key of the config's generation
 // (ConfigIndexerServicesOpener); a designation it cannot open serves no search.
@@ -519,6 +519,13 @@ func (self *ConfigState) searchIndexersAt(searcherId Id, repoId Id, services fun
 			answering = append(answering, scopes.sidecarId)
 		}
 	}
+	// The one designated enclave can answer only its grantor's own
+	// mailbox, including on a Team. Ordinary scopes stay unchanged.
+	if repo.GetKind() == protocol.RepoKind_REPO_KIND_MAILBOX && acl.ConsentedFor(searcherId, ownerId) {
+		if id, known := self.enclaveSearchDesignation(nowMs, services); known && slices.Contains(readers, id) && self.enclaveSearchSeat(acl, id, searcherId, repoId, nowMs) && !slices.Contains(answering, id) {
+			answering = append(answering, id)
+		}
+	}
 	return answering
 }
 
@@ -558,9 +565,10 @@ func (self *Sidecar) Indexers() ([]ConfigIndexer, error) {
 }
 
 // The network's store indexer at the newest verified state (ConfigState.StoreIndexer), for `ur indexer ls`: false for
-// none, before the state stands, and on Pro and Team, whose readers ignore IndexerSet.store (owner decision 816).
+// none, before the state stands, and where the store is hosted, a compute plan's or a Team's, whose readers ignore
+// IndexerSet.store (owner decision 816; §48.11).
 func (self *Sidecar) StoreIndexer() (Id, bool) {
-	if limits, ok := self.StorageLimits(); ok && limits.Tier != storageTierCommunity {
+	if limits, ok := self.StorageLimits(); ok && storageLimitsStoreTier(limits) != storageTierCommunity {
 		return Id{}, false
 	}
 	state, err := self.verifiedConfigState()
@@ -882,7 +890,7 @@ func (self *Sidecar) indexerStoreTier(ctx context.Context) error {
 	switch {
 	case !ok:
 		return indexerStoreRefused(indexerStoreRefusedTierOpen)
-	case limits.Tier != storageTierCommunity:
+	case storageLimitsStoreTier(limits) != storageTierCommunity:
 		return indexerStoreRefused(indexerStoreRefusedTier)
 	}
 	return nil
@@ -933,7 +941,7 @@ func (self *Sidecar) RetireIndexerScope(ctx context.Context, scope protocol.Inde
 	// a retire here would leave Community's store with no holder
 	if state, err := self.verifiedConfigState(); err == nil && scope == protocol.IndexerScope_INDEXER_SCOPE_NETWORK {
 		limits, known := self.StorageLimits()
-		if indexer, ok := state.StoreIndexer(); ok && indexer.SidecarId == identity.SidecarId && (!known || limits.Tier == storageTierCommunity) {
+		if indexer, ok := state.StoreIndexer(); ok && indexer.SidecarId == identity.SidecarId && (!known || storageLimitsStoreTier(limits) == storageTierCommunity) {
 			return indexerStoreRefused(indexerStoreRefusedRetire)
 		}
 	}

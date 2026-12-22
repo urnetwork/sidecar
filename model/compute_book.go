@@ -179,7 +179,19 @@ func ComputeChargeOf(op *ComputeOp) (*ComputeCharge, error) {
 	if op.Outcome == nil {
 		return nil, fmt.Errorf("%w: a row with no outcome books no charge", ErrComputeOpArgs)
 	}
+	catalogId := op.CatalogId
+	var declaredId *string
+	if op.CostliestNanoUsd != nil && op.Outcome.ServedId != "" && catalogId != nil && *catalogId != op.Outcome.ServedId {
+		declaredId = catalogId
+		catalogId = &op.Outcome.ServedId
+	}
+	var bindingBudget *string
+	if ComputeOpOverrunNanoUsd(op) > 0 {
+		bindingBudget = op.BindingBudget
+	}
 	return &ComputeCharge{
+		DeclaredId:      declaredId,
+		BindingBudget:   bindingBudget,
 		ChargeId:        op.OpKey,
 		NetworkId:       op.NetworkId,
 		Kind:            op.Kind,
@@ -188,7 +200,7 @@ func ComputeChargeOf(op *ComputeOp) (*ComputeCharge, error) {
 		AgentId:         op.AgentId,
 		MemberId:        op.MemberId,
 		EnclaveId:       op.EnclaveId,
-		CatalogId:       op.CatalogId,
+		CatalogId:       catalogId,
 		Provider:        op.Provider,
 		Units:           op.Outcome.Units,
 		AmountNanoUsd:   op.Outcome.AmountNanoUsd,
@@ -219,6 +231,7 @@ func ComputeChargeInsertInTx(env operator.Env, ctx context.Context, tx operator.
 		return inserted, nil
 	}
 	chargeIds, networkIds, subjectRefs, sidecarIds := []string{}, []string{}, []string{}, []string{}
+	declaredIds, bindingBudgets := []*string{}, []*string{}
 	agentIds, memberIds, enclaveIds, catalogIds := []*string{}, []*string{}, []*string{}, []*string{}
 	kinds, providers := []int16{}, []int16{}
 	units := []string{}
@@ -237,6 +250,8 @@ func ComputeChargeInsertInTx(env operator.Env, ctx context.Context, tx operator.
 		memberIds = append(memberIds, computeIdText(charge.MemberId))
 		enclaveIds = append(enclaveIds, computeIdText(charge.EnclaveId))
 		catalogIds = append(catalogIds, charge.CatalogId)
+		declaredIds = append(declaredIds, charge.DeclaredId)
+		bindingBudgets = append(bindingBudgets, charge.BindingBudget)
 		kinds = append(kinds, int16(charge.Kind))
 		providers = append(providers, charge.Provider)
 		units = append(units, string(data))
@@ -251,14 +266,14 @@ func ComputeChargeInsertInTx(env operator.Env, ctx context.Context, tx operator.
 	rows, err := tx.Query(ctx, `
 		INSERT INTO compute_charge (charge_id, network_id, kind, subject_ref, sidecar_id, agent_id, member_id, enclave_id,
 			catalog_id, provider, units, amount_nano_usd, cost_nano_usd, absorbed_nano_usd, overrun_nano_usd, start_time,
-			end_time, settle_time)
+			end_time, settle_time, declared_id, binding_budget)
 		SELECT * FROM unnest($1::uuid[], $2::uuid[], $3::smallint[], $4::uuid[], $5::uuid[], $6::uuid[], $7::uuid[],
 			$8::uuid[], $9::text[], $10::smallint[], $11::jsonb[], $12::bigint[], $13::bigint[], $14::bigint[],
-			$15::bigint[], $16::timestamptz[], $17::timestamptz[], $18::timestamptz[])
+			$15::bigint[], $16::timestamptz[], $17::timestamptz[], $18::timestamptz[], $19::text[], $20::text[])
 		ON CONFLICT DO NOTHING
 		RETURNING charge_id
 	`, chargeIds, networkIds, kinds, subjectRefs, sidecarIds, agentIds, memberIds, enclaveIds, catalogIds, providers,
-		units, amounts, costs, absorbeds, overruns, starts, ends, settles)
+		units, amounts, costs, absorbeds, overruns, starts, ends, settles, declaredIds, bindingBudgets)
 	if err != nil {
 		return nil, err
 	}
@@ -420,15 +435,10 @@ func ComputeLotsChangeInTx(env operator.Env, ctx context.Context, tx operator.Db
 
 // Books a batch's net change into networkId's account: settled falls by settledDelta (negative raises it), the
 // version rises by one, update_time is now, and first_charge_day takes the earlier of its own and firstDay, since
-// charges settle out of start order. A network with no account gets one, active with no floor, as its first booking
-// makes it. The account as it stands after.
+// charges settle out of start order. A first booking creates the account, closed for a deleted network.
+// The account as it stands after.
 func ComputeAccountBookInTx(env operator.Env, ctx context.Context, tx operator.DbTx, networkId operator.Id, settledDelta int64, firstDay time.Time, now time.Time) (*ComputeAccount, error) {
-	_, err := tx.Exec(ctx, `
-		INSERT INTO compute_account (network_id, settled_nano_usd, state, negative_floor_nano_usd, first_charge_day, version, update_time)
-		VALUES ($1, 0, $2, 0, NULL, 0, $3)
-		ON CONFLICT (network_id) DO NOTHING
-	`, networkId, int16(ComputeAccountStateActive), now.UTC())
-	if err != nil {
+	if err := computeEnsureAccountInTx(ctx, tx, networkId, now); err != nil {
 		return nil, err
 	}
 	accounts, err := computeAccountQuery(ctx, tx, `
@@ -452,7 +462,7 @@ func ComputeAccountBookInTx(env operator.Env, ctx context.Context, tx operator.D
 // compute_account's columns, in the order computeAccountScan reads them; the first charge day written as YYYY-MM-DD
 // whatever the session's date style.
 const computeAccountColumns = `network_id, settled_nano_usd, state, negative_floor_nano_usd, to_char(first_charge_day, 'YYYY-MM-DD'),
-	indexer_reserve_nano_usd, search_cap_override, version, update_time`
+	search_cap_override, version, update_time, credit_expire_time`
 
 func computeAccountQuery(ctx context.Context, querier operator.DbQuerier, sql string, args ...any) ([]*ComputeAccount, error) {
 	rows, err := querier.Query(ctx, sql, args...)
@@ -466,12 +476,17 @@ func computeAccountQuery(ctx context.Context, querier operator.DbQuerier, sql st
 		var state int16
 		var firstDay *string
 		err := rows.Scan(&account.NetworkId, &account.SettledNanoUsd, &state, &account.NegativeFloorNanoUsd, &firstDay,
-			&account.IndexerReserveNanoUsd, &account.SearchCapOverride, &account.Version, &account.UpdateTime)
+			&account.SearchCapOverride, &account.Version, &account.UpdateTime,
+			&account.CreditExpireTime)
 		if err != nil {
 			return nil, err
 		}
 		account.State = ComputeAccountState(state)
 		account.UpdateTime = account.UpdateTime.UTC()
+		if account.CreditExpireTime != nil {
+			expire := account.CreditExpireTime.UTC()
+			account.CreditExpireTime = &expire
+		}
 		if firstDay != nil {
 			day, err := time.ParseInLocation(computeDayLayout, *firstDay, time.UTC)
 			if err != nil {
@@ -516,9 +531,14 @@ func ComputeAccountProjectionInTx(env operator.Env, ctx context.Context, tx oper
 	return account, err
 }
 
+// The projection's settled is the account's less what its open reserves have yet to pay for beyond what their
+// enclaves' unbooked intervals already stand on in the projection (§9.7's projection as entry 23's item 18 amends it:
+// available leaves the open reserves out; computeReservedProjectionSql, ComputeReserved.ProjectionNanoUsd's sum), so
+// a hold never spends a reserve, and whatever moves a reserve raises the account's version, which the drop script's
+// guard then takes (compute_reserve.go).
 func computeAccountProjectionReadInTx(ctx context.Context, tx operator.DbTx, networkId operator.Id, now time.Time) (*ComputeProjectionAccount, error) {
 	rows, err := tx.Query(ctx, `
-		SELECT a.version, a.settled_nano_usd, a.negative_floor_nano_usd, a.state,
+		SELECT a.version, a.settled_nano_usd - `+computeReservedProjectionSql+`, a.negative_floor_nano_usd, a.state,
 			(SELECT coalesce(sum(remaining_nano_usd), 0)::bigint FROM compute_lot
 				WHERE network_id = $1 AND kind = $2 AND reversed_time IS NULL AND expire_time > $3)
 		FROM compute_account a WHERE a.network_id = $1
@@ -900,15 +920,20 @@ type ComputeBookedDay struct {
 }
 
 // networkId's booked charges of calls and searches since since's UTC day, by day, kind, sidecar, agent and member,
-// from compute_charge_day.
+// from compute_charge_day, and paid top-ups from compute_op. A top-up has no spend row.
 func ComputeRebuildDaysInTx(env operator.Env, ctx context.Context, tx operator.DbTx, networkId operator.Id, since time.Time) ([]*ComputeBookedDay, error) {
 	rows, err := tx.Query(ctx, `
 		SELECT day::text, kind, sidecar_id, agent_id, member_id, sum(amount_nano_usd + refunded_nano_usd)::bigint
 		FROM compute_charge_day
 		WHERE network_id = $1 AND day >= $2::date AND kind IN ($3, $4)
 		GROUP BY day, kind, sidecar_id, agent_id, member_id
-		ORDER BY day, kind, sidecar_id
-	`, networkId, ComputeUtcDay(since).Format(computeDayLayout), int16(ComputeChargeKindInference), int16(ComputeChargeKindWebSearch))
+		UNION ALL
+		SELECT ((start_time AT TIME ZONE 'UTC')::date)::text, kind, sidecar_id, agent_id, member_id, sum(reserve_nano_usd)::bigint
+		FROM compute_op
+		WHERE network_id = $1 AND start_time >= ($2::date::timestamp AT TIME ZONE 'UTC') AND kind = 8 AND state = $5
+		GROUP BY 1, kind, sidecar_id, agent_id, member_id
+		ORDER BY 1, 2, 3
+	`, networkId, ComputeUtcDay(since).Format(computeDayLayout), int16(ComputeChargeKindInference), int16(ComputeChargeKindWebSearch), int16(ComputeOpStateApplied))
 	if err != nil {
 		return nil, err
 	}

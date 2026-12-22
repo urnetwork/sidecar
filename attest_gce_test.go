@@ -29,6 +29,9 @@ import (
 
 	sevabi "github.com/google/go-sev-guest/abi"
 	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // RSA keys for Google's stand-in CAs, signers and AKs, made once for the package's tests.
@@ -379,12 +382,15 @@ func TestAttestGceEndorsementRefusesOtherMrtd(t *testing.T) {
 }
 
 // The SEV-SNP world's report as a Google n2d VM's: the endorsement's measurement for the VM's vCPU count stands in for
-// the profile's, and the vTPM's quote replays the profile's PCRs with SHA-256(B) last; a vCPU count the endorsement
-// does not list, a VM offering no vTPM evidence and a profile replaying no PCR each refuse.
+// the profile's. The guest supplies both its report data and the final PCR extension through the real boot path.
+// The device must derive the same H for both independently, even if a caller's binding check accepts anything.
 func TestAttestGceSnpReportAndVtpmQuote(t *testing.T) {
 	endorser := newTestGceEndorser(t)
 	vtpm := newTestGceVtpm(t, false)
 	world := newTestSnpWorld(t)
+	// The guest holds keys. Disable simultaneous multithreading in both the policy and the platform.
+	world.report.Policy &^= 1 << 16
+	world.report.PlatformInfo &^= 1 << 0
 	measurement := world.report.Measurement
 	world.profile.Endorsement = ComputePolicyEndorsementGce
 	world.profile.Measurement = ""
@@ -400,23 +406,43 @@ func TestAttestGceSnpReportAndVtpmQuote(t *testing.T) {
 	golden.snp[2] = measurement
 	golden.snp[4] = bytes.Repeat([]byte{0x44}, sevabi.MeasurementSize)
 	endorsement := endorser.endorse(t, golden)
-	nonce := bytes.Repeat([]byte{0x6e}, 32)
-	bootstrapSha256 := sha256.Sum256([]byte("a cloud enclave's bootstrap"))
+	bootstrap := testEnclaveCloudBootstrap(t, EnclaveProviderGcp, testConfigId("report and vTPM"))
+	guest := newTestEnclaveGuestCloudWorld(t, bootstrap, testEnclaveCloudGcpMetadata, EnclaveProviderGcp)
+	quoter := &testEnclaveSnpQuoter{world: world}
+	guest.guest.guest.args.Quoter = quoter
+	stop := errors.New("stop at enrollment")
+	guest.guest.args.Enroll = func(ctx context.Context, credential *SidecarEnrollCredential) error { return stop }
+	if err := guest.guest.Boot(context.Background()); !errors.Is(err, stop) {
+		t.Fatal(err)
+	}
+	answer := guest.answer(t, EnclaveProviderGcp)
+	asked := quoter.asked()
+	if len(asked) != 1 || guest.vtpm.commands != 1 {
+		t.Fatalf("report requests %d, PCR extensions %d", len(asked), guest.vtpm.commands)
+	}
+	world.reportData = asked[0]
+	world.report.ReportData = slices.Clone(world.reportData[:])
+	nonce := guest.nonce
+	bootstrapSha256 := EnclaveBootstrapSha256(bootstrap)
 	args := func(vcpus uint32, evidence *AttestGceVtpmEvidence) *attestGceSnpArgs {
 		return &attestGceSnpArgs{
-			Snp:            world.args(world.raw(), nil),
-			Vcpus:          vcpus,
-			Endorsement:    endorsement,
-			Vtpm:           evidence,
-			Nonce:          nonce,
-			VtpmTailEvents: [][]byte{bootstrapSha256[:]},
+			Snp:             world.args(answer.GetEvidence(), nil),
+			Vcpus:           vcpus,
+			Endorsement:     endorsement,
+			Vtpm:            evidence,
+			Nonce:           nonce,
+			Keys:            answer.GetKeys(),
+			BootstrapSha256: bootstrapSha256[:],
 		}
 	}
-	evidence := vtpm.quote(t, nonce, bootstrapSha256[:])
+	evidence := vtpm.quote(t, nonce, guest.vtpm.digest[:])
 
 	claims, vtpmClaims, err := attestVerifyGceSnp(context.Background(), args(2, evidence))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if claims.SmtAllowed || claims.SmtEnabled {
+		t.Fatal("the key-holding guest allowed or enabled SMT")
 	}
 	if claims.Profile != world.profile || vtpmClaims == nil || len(vtpmClaims.Pcrs) != 3 || vtpmClaims.AttestSha256 != sha256.Sum256(evidence.Attest) {
 		t.Fatalf("the claims %+v, %+v", claims.Profile, vtpmClaims)
@@ -424,6 +450,93 @@ func TestAttestGceSnpReportAndVtpmQuote(t *testing.T) {
 	if len(world.profile.Replayed) != 3 || world.profile.Measurement != "" {
 		t.Fatal("the policy's profile was changed")
 	}
+
+	keysSha256, err := EnclavePublicKeysSha256(answer.GetKeys())
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldTail := sha256.Sum256(bootstrapSha256[:])
+	otherKeys := proto.Clone(answer.GetKeys()).(*protocol.EnclavePublicKeys)
+	otherKeys.IdentityPublicKey[0] ^= 1
+	otherHash, err := EnclavePublicKeysSha256(otherKeys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherTail := sha256.Sum256(otherHash[:])
+	for label, quote := range map[string]*AttestGceVtpmEvidence{
+		"no extension":                 vtpm.quote(t, nonce),
+		"raw H":                        vtpm.quote(t, nonce, keysSha256[:]),
+		"bootstrap only":               vtpm.quote(t, nonce, oldTail[:]),
+		"another key set in the quote": vtpm.quote(t, nonce, otherTail[:]),
+		"bootstrap before H":           vtpm.quote(t, nonce, oldTail[:], guest.vtpm.digest[:]),
+		"H twice":                      vtpm.quote(t, nonce, guest.vtpm.digest[:], guest.vtpm.digest[:]),
+	} {
+		_, _, err := attestVerifyGceSnp(context.Background(), args(2, quote))
+		testGceWantCheck(t, label, err, AttestTeeCheckReplay)
+	}
+	_, _, err = attestVerifyGceSnp(context.Background(), args(2, vtpm.quote(t, bytes.Repeat([]byte{0x71}, len(nonce)), guest.vtpm.digest[:])))
+	testGceWantCheck(t, "another nonce in the quote", err, AttestTeeCheckBinding)
+	badKeys := proto.Clone(answer.GetKeys()).(*protocol.EnclavePublicKeys)
+	badKeys.IdentityPublicKey = badKeys.IdentityPublicKey[:31]
+	for label, edit := range map[string]func(*attestGceSnpArgs){
+		"no keys":                       func(a *attestGceSnpArgs) { a.Keys = nil },
+		"a short identity hash":         func(a *attestGceSnpArgs) { a.Keys = badKeys },
+		"another key set in the answer": func(a *attestGceSnpArgs) { a.Keys = otherKeys },
+		"no B hash":                     func(a *attestGceSnpArgs) { a.BootstrapSha256 = nil },
+		"another B":                     func(a *attestGceSnpArgs) { a.BootstrapSha256 = oldTail[:] },
+		"no nonce":                      func(a *attestGceSnpArgs) { a.Nonce = nil },
+		"another nonce":                 func(a *attestGceSnpArgs) { a.Nonce = bytes.Repeat([]byte{0x71}, len(nonce)) },
+		"another signed report": func(a *attestGceSnpArgs) {
+			world.report.ReportData[0] ^= 1
+			a.Snp.Report = world.raw()
+			world.report.ReportData[0] ^= 1
+		},
+	} {
+		candidate := args(2, evidence)
+		candidate.Snp.Binding = func(*AttestSnpClaims) error { return nil }
+		edit(candidate)
+		_, _, err := attestVerifyGceSnp(context.Background(), candidate)
+		testGceWantCheck(t, label, err, AttestTeeCheckBinding)
+	}
+
+	// The public release gate reaches the same checks but must still refuse a good quote until Google's image
+	// measurements ship in the signed release.
+	release := newTestCloudRelease(t, testCloudReleaseManifestText(strings.Repeat("55", 48)))
+	admission := &CloudEnclaveEvidenceArgs{
+		Cloud: CloudReleaseCloudGcp, Cpu: ComputePolicyCpuSnp, MachineType: "n2d-standard-2", Vcpus: 2,
+		Policy: world.policy, ReleaseVersion: testCloudReleaseVersion, Release: release.files, ReleaseKeys: release.keys,
+		Endorsement: endorsement, Vtpm: evidence, Answer: answer, Nonce: nonce, BootstrapSha256: bootstrapSha256[:],
+		SnpBinding: world.args(nil, nil).Binding, Collateral: testCloudEgressCollateral{AttestCollateralClient: world.client},
+		Now: world.clock.Now(), Settings: world.settings,
+	}
+	if verified, err := VerifyCloudEnclaveEvidence(context.Background(), admission); verified != nil || !errors.Is(err, errCloudReleaseUnlisted) {
+		t.Fatalf("a matched Google quote before image measurements ship: %+v, %v", verified, err)
+	}
+	// Either bit alone must stop an otherwise matching signed report at the public gate.
+	for _, field := range []struct {
+		name  string
+		value *uint64
+		bit   uint64
+	}{
+		{name: "policy allows SMT", value: &world.report.Policy, bit: 1 << 16},
+		{name: "platform enables SMT", value: &world.report.PlatformInfo, bit: 1 << 0},
+	} {
+		*field.value |= field.bit
+		candidate := *admission
+		candidate.Answer = proto.Clone(answer).(*protocol.EnclaveEvidenceAnswer)
+		candidate.Answer.Evidence = world.raw()
+		*field.value &^= field.bit
+		_, err := VerifyCloudEnclaveEvidence(context.Background(), &candidate)
+		testGceWantCheck(t, field.name, err, AttestTeeCheckPlatformInfo)
+	}
+	admission.Vtpm = vtpm.quote(t, nonce, oldTail[:])
+	_, err = VerifyCloudEnclaveEvidence(context.Background(), admission)
+	testGceWantCheck(t, "the old release path with only a bootstrap in the PCR", err, AttestTeeCheckReplay)
+	admission.Vtpm = evidence
+	admission.Answer = nil
+	admission.Report = answer.GetEvidence()
+	_, err = VerifyCloudEnclaveEvidence(context.Background(), admission)
+	testGceWantCheck(t, "a report without the answer's keys", err, AttestTeeCheckBinding)
 
 	_, _, err = attestVerifyGceSnp(context.Background(), args(8, evidence))
 	testGceWantCheck(t, "8 vCPUs, which the endorsement does not list", err, AttestTeeCheckMeasurement)
@@ -591,5 +704,33 @@ func TestPolicyBuilderRefusesCloudEndorsementUntilReadersShip(t *testing.T) {
 	testAttestWantBuildRefused(t, "check signable", err, errComputePolicyBuildCloudEndorsement)
 	if _, err := guarded.Build(&ComputePolicyBuildArgs{Changes: changes(false)}); err != nil {
 		t.Fatalf("a policy without an endorsement: %v", err)
+	}
+}
+
+// The generic verifier used by the cloud wizard only receives an enclave answer. Even a valid report under a
+// profile pinning the image measurement cannot replace the nonce-bound Shielded VM quote and the signed release.
+func TestEnclaveVerifyGcpSnpNeedsShieldedVmQuote(t *testing.T) {
+	bootstrap := testEnclaveCloudBootstrap(t, EnclaveProviderGcp, testConfigId("no vTPM quote"))
+	world := newTestEnclaveVerifyWorldOf(t, ComputePolicyCpuSnp, bootstrap)
+	world.provider.Id = EnclaveProviderGcp
+	report := world.evidence(world.nonce, world.bootstrap, world.keys, nil)
+	verified, err := world.verifier.Verify(context.Background(), world.args(report))
+	if verified != nil || EnclaveVerifyCheckOf(err) != EnclaveVerifyCheckAttest ||
+		!slices.Equal(AttestChecksOf(err), []string{AttestTeeCheckFormat}) {
+		t.Fatalf("Google SEV-SNP report alone: admitted %t, err %v", verified != nil, err)
+	}
+	if world.attest.Passes().Len() != 0 {
+		t.Fatal("a report without the vTPM quote left a cached pass")
+	}
+
+	// The answer does not name its CPU. Listing SNP before TDX must still allow an actual TDX quote to be tried.
+	tdx := newTestEnclaveVerifyWorldOf(t, ComputePolicyCpuTdx, bootstrap)
+	tdx.provider.Id = EnclaveProviderGcp
+	tdx.provider.Cpus = []string{ComputePolicyCpuSnp, ComputePolicyCpuTdx}
+	tdx.provider.Profiles = []*ComputePolicyProfile{world.profile, tdx.profile}
+	quote := tdx.evidence(tdx.nonce, bootstrap, tdx.keys, nil)
+	verified, err = tdx.verifier.Verify(context.Background(), tdx.args(quote))
+	if err != nil || verified == nil || verified.Result.GetCpu() != ComputePolicyCpuTdx {
+		t.Fatalf("Google TDX with SNP listed first: %v", err)
 	}
 }

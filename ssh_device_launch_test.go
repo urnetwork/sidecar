@@ -1,0 +1,200 @@
+//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+
+// Synthetic devices use the real SSH and RPC paths without sockets.
+package sidecar
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+
+	"google.golang.org/protobuf/proto"
+)
+
+// The extra challenge is bound to one exchange, member, target and
+// untainted run. A signed roster origin alone proves no launch access.
+func TestSshDeviceLaunchProof(t *testing.T) {
+	core, _, keys := newIdentityTestSidecar(t)
+	expect, args := testHarnessDeviceAttachExpect(core.Identity(), NewId())
+	args.Mode, args.Origin = HarnessAttachModeCarried, HarnessRunOrigin(NewId(), NewId(), false)
+	statement, err := NewHarnessAttachOrigin(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed, err := core.SignHarnessAttachOrigin(statement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := keys.identityPublicKey()
+	first, err := VerifyHarnessAttachOrigin(signed, key, expect)
+	if err != nil {
+		t.Fatal(err)
+	}
+	normal, err := proto.Marshal(signed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof, err := sshLaunchProof(args, core.SignHarnessAttachOrigin)
+	if err != nil || !sshVerifyLaunchProof(proof, key, expect, first) {
+		t.Fatalf("valid launch refused: %v", err)
+	}
+	if sshVerifyLaunchProof(normal, key, expect, first) {
+		t.Fatal("ordinary origin accepted twice")
+	}
+	other := *expect
+	other.DeviceSidecarId = NewId()
+	if sshVerifyLaunchProof(proof, key, &other, first) {
+		t.Fatal("retargeted proof")
+	}
+	other = *expect
+	other.ExchangeHash = []byte("another session")
+	if sshVerifyLaunchProof(proof, key, &other, first) {
+		t.Fatal("replayed proof")
+	}
+	for _, origin := range []*HarnessOrigin{
+		HarnessRunOrigin(NewId(), *args.Origin.AgentId, false), HarnessRunOrigin(*args.Origin.RunId, NewId(), false),
+		HarnessRunOrigin(*args.Origin.RunId, *args.Origin.AgentId, true), HarnessPersonOrigin(), nil,
+	} {
+		fake := *first
+		fake.Origin = origin
+		if sshVerifyLaunchProof(proof, key, expect, &fake) {
+			t.Fatal("rebound principal")
+		}
+	}
+	proof[len(proof)-1] ^= 1
+	if sshVerifyLaunchProof(proof, key, expect, first) {
+		t.Fatal("modified proof")
+	}
+}
+
+// A dedicated receipt cannot open a list, shell, file or program path.
+func TestSshDeviceLaunchExclusive(t *testing.T) {
+	if _, ok := sshLaunchSession(sshLaunchCommand, false); ok {
+		t.Fatal("flag alone granted access")
+	}
+	for _, command := range []string{"ur harness rpc --manage", "ur harness rpc --session " + NewId().String(), sshLaunchCommand + " ", sshLaunchCommand + " --hosts-only", "ur harness rpc --manage --hosts-only", sshLaunchCommand + "\n", sshLaunchCommand + " --session " + NewId().String()} {
+		if _, ok := sshLaunchSession(command, true); ok {
+			t.Fatalf("accepted %q", command)
+		}
+	}
+}
+
+// Exercise signed SSH, real command codecs, the parent and child cards,
+// status authentication and the child model on synthetic local stores.
+func TestSshDeviceLaunchOneChild(t *testing.T) {
+	world := newTestSshDevices(t)
+	caller, target := world.local.device, world.desktop.sidecarId
+	cards := newTestAgentCardsWorld(t)
+	for _, id := range []Id{caller, target} {
+		cards.members[id] = cards.member
+		cards.consented[id] = true
+	}
+	source, destination := cards.client(caller), cards.client(target)
+	left, right := newTestAgentsHarness(t, source), newTestAgentsHarness(t, destination)
+	// The member on the receiving device chose a single worker for this launch.
+	right.harness.reviewSettings = harnessTestSingleWorkerSettings
+	entry, err := left.harness.NewAgent(t.Context(), &HarnessAgentSpec{Name: "planner", Model: harnessTestModel})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := entry.(*harnessAgent)
+	now := left.harness.clock.Now()
+	parent.startDeadline(&harnessInput{requested: now, text: "in 20 minutes", origin: HarnessPersonOrigin()})
+	wrap, ok := parent.remoteChildWrapAt(now)
+	if !ok || wrap.IsZero() {
+		t.Fatal("no parent cutoff")
+	}
+	if err := source.WriteStatus(t.Context(), &AgentStatusWrite{Name: "planner", Status: &AgentStatus{
+		State: AgentStateWorking, RunId: parent.run.Id(), Activity: "planning", Updated: cards.now()}}); err != nil {
+		t.Fatal(err)
+	}
+	world.server.target = right.harness
+	right.router.script(harnessTextCall("verified answer"))
+	ctx, conn, done := world.connect(t)
+	ctx = context.WithValue(ctx, sshLaunchAgent{}, parent)
+	ctx = context.WithValue(ctx, sshLaunchTarget{}, target)
+	origin := sshLaunchOrigin(ctx, target)
+	if origin == nil || sshLaunchOrigin(ctx, NewId()) != nil {
+		t.Fatal("unbound parent")
+	}
+	args, err := world.local.openDeviceChannel(ctx, conn, target, Id{}, world.sign, origin, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sshDeviceRunList(args.Link, origin) || !sshDeviceRunLaunch(args.Link, origin) {
+		t.Fatal("mixed admission")
+	}
+	remote, err := newHarnessRemoteEndpoint(ctx, args, HarnessRpcCaller, HarnessRpcModeManage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remote.Close()
+	for _, kind := range []string{"ur_hosts", HarnessRpcGetState, HarnessRpcListAgents, HarnessRpcContinue, "ur_file_read"} {
+		if _, err := remote.call(ctx, NewHarnessRpcCommand("refused", kind), kind); !errors.Is(err, ErrHarnessRpcRefused) {
+			t.Fatalf("%s: %v", kind, err)
+		}
+	}
+
+	request := &HarnessLaunchSpec{Name: "helper", Model: harnessTestModel,
+		Instructions: "Summarize this task", Tools: []string{AgentToolList}}
+	if _, err := left.harness.childOffer(ctx, parent, request); !errors.Is(err, ErrHarnessRpcRefused) {
+		t.Fatal("silently omitted deadline")
+	}
+	request.Deadline = wrap
+	request.Workspace = "shared"
+	if _, err := left.harness.childOffer(ctx, parent, request); !errors.Is(err, ErrHarnessRpcRefused) {
+		t.Fatal("accepted workspace sharing")
+	}
+	request.Workspace = ""
+	offer, err := left.harness.childOffer(ctx, parent, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !right.harness.childAncestry(ctx, offer, origin, caller) {
+		t.Fatal("parent card did not verify")
+	}
+	cmd, err := offer.command()
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := remote.call(ctx, cmd, HarnessRpcLaunchAgent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got harnessChildRegistration
+	if !response.Success || json.Unmarshal(response.Data, &got) != nil || !got.valid() || got.Name != "helper" {
+		t.Fatal("registration did not arrive")
+	}
+	card, err := source.Card(ctx, AgentName(got.Name))
+	if err != nil || card.Card == nil || card.Card.Parent != "planner" || card.Card.AgentId != got.Card || card.Card.SidecarId != target {
+		t.Fatal("child card has wrong root or owner")
+	}
+	for {
+		cmd := NewHarnessRpcCommand(NewId().String(), HarnessRpcManageSubscribe)
+		if err := cmd.SetField("agents", []string{got.Agent.String()}); err != nil {
+			t.Fatal(err)
+		}
+		response, err := remote.call(ctx, cmd, HarnessRpcManageSubscribe)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var end harnessChildCompletion
+		if !response.Success || json.Unmarshal(response.Data, &end) != nil || end.Agent != got.Agent || end.Run != got.Run {
+			t.Fatal("unbound subscription")
+		}
+		if end.Ended {
+			if end.Text != "verified answer" {
+				t.Fatal("missing assistant answer")
+			}
+			break
+		}
+	}
+	remote.Close()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if len(world.receipts) != 2 || len(world.editor.grants) != 0 || len(right.router.made()) != 1 {
+		t.Fatal("missing receipt, inherited workspace or repeated prompt")
+	}
+}

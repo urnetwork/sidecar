@@ -38,7 +38,7 @@ type testChutesTeeReceived struct {
 	body   []byte
 }
 
-// A synthetic Chutes API: the instance list and the invoke route, each with a way to misbehave.
+// A synthetic Chutes API: the instance list, the invoke route and the evidence route, each with a way to misbehave.
 type testChutesTeeApi struct {
 	server *httptest.Server
 	// the instance list's answer; nil answers the relay world's keys
@@ -46,6 +46,8 @@ type testChutesTeeApi struct {
 	// the invoke route's answer; nil answers body under the invocation id served
 	answer func(writer http.ResponseWriter)
 	body   string
+	// the evidence route's answer, which takes no key; nil answers one entry an instance of the relay world's keys
+	evidence func(writer http.ResponseWriter, request *http.Request)
 
 	stateLock sync.Mutex
 	received  []*testChutesTeeReceived
@@ -61,8 +63,21 @@ func newTestChutesTeeApi(t *testing.T, keys []*ComputeInstanceKey, body string) 
 		api.received = append(api.received, &testChutesTeeReceived{
 			method: request.Method, host: request.Host, path: request.URL.Path, header: request.Header.Clone(), body: read,
 		})
-		list, answer := api.list, api.answer
+		list, answer, evidence, body := api.list, api.answer, api.evidence, api.body
 		api.stateLock.Unlock()
+		if request.Host == testChutesTeeHost && request.Method == http.MethodGet &&
+			request.URL.Path == "/chutes/chute-test-0001/evidence" {
+			if evidence != nil {
+				evidence(writer, request)
+				return
+			}
+			entries := []map[string]any{}
+			for _, key := range keys {
+				entries = append(entries, testChutesTeeEvidenceEntry(key.InstanceId, request.URL.Query().Get("nonce")))
+			}
+			json.NewEncoder(writer).Encode(map[string]any{"evidence": entries, "failed_instance_ids": []string{}})
+			return
+		}
 		if request.Header.Get("Authorization") != "Bearer "+testChutesTeeApiKey || request.Host != testChutesTeeHost {
 			writer.WriteHeader(http.StatusUnauthorized)
 			return
@@ -91,13 +106,35 @@ func newTestChutesTeeApi(t *testing.T, keys []*ComputeInstanceKey, body string) 
 			writer.Header().Set(testChutesTeeInvocationId, "served")
 			writer.Header().Set("Content-Type", "text/event-stream")
 			writer.WriteHeader(http.StatusOK)
-			io.WriteString(writer, api.body)
+			io.WriteString(writer, body)
 		default:
 			writer.WriteHeader(http.StatusNotFound)
 		}
 	}))
 	t.Cleanup(api.server.Close)
 	return api
+}
+
+// One instance's entry of the synthetic evidence answer, in Chutes' published members, for the nonce asked.
+func testChutesTeeEvidenceEntry(instanceId string, nonce string) map[string]any {
+	return map[string]any{
+		"instance_id": instanceId, "tee_type": "tdx", "quote": "c3ludGhldGlj", "certificate": "synthetic",
+		"signature": "c2lnbmVk", "attested_body": base64.StdEncoding.EncodeToString([]byte(`{"nonce":"` + nonce + `"}`)),
+	}
+}
+
+// Answers the invoke route's body as body from now on.
+func (self *testChutesTeeApi) setBody(body string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.body = body
+}
+
+// Answers the evidence route with evidence from now on.
+func (self *testChutesTeeApi) setEvidence(evidence func(writer http.ResponseWriter, request *http.Request)) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.evidence = evidence
 }
 
 // Answers the instance list with list from now on.
@@ -164,23 +201,37 @@ func (self *testChutesTeeRecorded) invoke(ctx context.Context, dispatch computeT
 	return stream, submitted, err
 }
 
-// The relay world on Chutes' documented routes under the synthetic API's host, its broker calling a Chutes adapter
-// over the API.
-func newTestChutesTeeWorld(t *testing.T) (*testTeeRelay, *testChutesTeeApi, *computeChutesTeeAdapter) {
+// Puts w on Chutes' documented routes under the synthetic API's host, its policy's Chutes line pinning them and the
+// evidence route, and serves them from a synthetic API.
+func testChutesTeeOnRelay(t *testing.T, w *testTeeRelay) *testChutesTeeApi {
 	t.Helper()
-	w := newTestTeeRelay(t)
+	pinTestChutesTeeRoute(w)
+	return newTestChutesTeeApi(t, w.keys, w.body)
+}
+
+// Both payment fixtures must use the same model and endpoints in the grant and the policy.
+func pinTestChutesTeeRoute(w *testTeeRelay) {
 	w.pinned.instances = sidecar.ComputePolicyTeeEndpoint{Host: testChutesTeeHost, Path: "/e2e/instances/" + w.pinned.modelId}
 	w.pinned.invoke = sidecar.ComputePolicyTeeEndpoint{Host: testChutesTeeHost, Path: "/e2e/invoke"}
 	w.terms.route = w.pinned
 	transport := w.policy.Providers[0].Transport
 	transport.InstanceList = sidecar.ComputePolicyTeeEndpoint{Host: testChutesTeeHost, Path: "/e2e/instances/{model}"}
 	transport.Invoke = w.pinned.invoke
+	transport.Evidence = sidecar.ComputePolicyTeeEndpoint{Host: testChutesTeeHost, Path: "/chutes/{model}/evidence"}
 	w.body = "event: e2e_init\ndata: opaque-init\n\nevent: e2e\ndata: opaque-chunk\n\n"
-	api := newTestChutesTeeApi(t, w.keys, w.body)
+}
+
+// The relay world on Chutes' documented routes under the synthetic API's host, its broker calling a Chutes adapter
+// over the API.
+func newTestChutesTeeWorld(t *testing.T) (*testTeeRelay, *testChutesTeeApi, *computeChutesTeeAdapter) {
+	t.Helper()
+	w := newTestTeeRelay(t)
+	api := testChutesTeeOnRelay(t, w)
 	adapter, err := newComputeChutesTeeAdapter(&computeChutesTeeArgs{
 		settings:  testChutesTeeSettings(),
 		route:     w.pinned,
 		apiKey:    func(ctx context.Context) (string, error) { return testChutesTeeApiKey, nil },
+		canInvoke: func(context.Context) bool { return true },
 		transport: api.transport(),
 		now:       w.operations.now,
 	})
@@ -261,7 +312,9 @@ func TestComputeChutesTeeAdapterRefusesAListThatIsNotWhole(t *testing.T) {
 			io.WriteString(writer, `{"instances":[`+strings.Repeat(`{"instance_id":"i","e2e_pubkey":"Aw==","nonces":["n"]},`, 256)+
 				`{"instance_id":"j","e2e_pubkey":"Aw==","nonces":["n"]}]}`)
 		},
-		func(writer http.ResponseWriter) { io.WriteString(writer, `{"instances":[],"pad":"`+strings.Repeat("x", 1024*1024)+`"}`) },
+		func(writer http.ResponseWriter) {
+			io.WriteString(writer, `{"instances":[],"pad":"`+strings.Repeat("x", 1024*1024)+`"}`)
+		},
 	}
 	for i, answer := range answers {
 		w, api, _ := newTestChutesTeeWorld(t)
@@ -282,6 +335,7 @@ func TestComputeChutesTeeAdapterRefusesAListThatIsNotWhole(t *testing.T) {
 		settings:  testChutesTeeSettings(),
 		route:     w.pinned,
 		apiKey:    func(ctx context.Context) (string, error) { return testChutesTeeApiKey, nil },
+		canInvoke: func(context.Context) bool { return true },
 		transport: api.transport(),
 		now: func() time.Time {
 			asked += 1
@@ -320,7 +374,9 @@ func TestComputeChutesTeeAdapterSendsNothingOffItsRoute(t *testing.T) {
 	dispatch := computeTeeDispatch{route: route, instance: "first", nonceHash: testChutesTeeNonceHash("same")}
 	for i, change := range []func(dispatch *computeTeeDispatch, call *ComputeInvoke, until *time.Time){
 		func(dispatch *computeTeeDispatch, call *ComputeInvoke, until *time.Time) { dispatch.route = other },
-		func(dispatch *computeTeeDispatch, call *ComputeInvoke, until *time.Time) { call.ModelId = "chute-other" },
+		func(dispatch *computeTeeDispatch, call *ComputeInvoke, until *time.Time) {
+			call.ModelId = "chute-other"
+		},
 		func(dispatch *computeTeeDispatch, call *ComputeInvoke, until *time.Time) { call.InstanceId = "other" },
 		func(dispatch *computeTeeDispatch, call *ComputeInvoke, until *time.Time) { call.E2eNonce = "second" },
 		func(dispatch *computeTeeDispatch, call *ComputeInvoke, until *time.Time) { call.Envelope = nil },
@@ -396,6 +452,7 @@ func TestComputeChutesTeeSettingsValidate(t *testing.T) {
 		settings:  testChutesTeeSettings(),
 		route:     w.pinned,
 		apiKey:    func(ctx context.Context) (string, error) { return testChutesTeeApiKey, nil },
+		canInvoke: func(context.Context) bool { return true },
 		transport: http.DefaultTransport,
 		now:       w.operations.now,
 	}
@@ -405,6 +462,7 @@ func TestComputeChutesTeeSettingsValidate(t *testing.T) {
 	for i, change := range []func(args *computeChutesTeeArgs){
 		func(args *computeChutesTeeArgs) { args.settings = DefaultComputeChutesTeeSettings() },
 		func(args *computeChutesTeeArgs) { args.apiKey = nil },
+		func(args *computeChutesTeeArgs) { args.canInvoke = nil },
 		func(args *computeChutesTeeArgs) { args.transport = nil },
 		func(args *computeChutesTeeArgs) { args.now = nil },
 		func(args *computeChutesTeeArgs) { args.route.modelId = "" },

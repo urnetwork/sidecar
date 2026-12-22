@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http && !js
 
+// Read the applicable safety verdict from the signed history of a run.
 package sidecar
 
 import (
@@ -171,6 +172,16 @@ func TestSafetyHistoryNamesTheDeviceNeverThePerson(t *testing.T) {
 // The ask reason a card shows on the running device is the one this device's own newest ask verdict names; another
 // device's, an allow and another approval's are none.
 func TestSafetyAskReasonIsTheRunningDevicesOwn(t *testing.T) {
+	testSafetyAskReasonIsTheRunningDevicesOwn(t, 17)
+}
+
+// Show the floor verdict only for the running device and approval.
+func TestSafetyAskReasonIsTheRunningDevicesOwnFloor(t *testing.T) {
+	testSafetyAskReasonIsTheRunningDevicesOwn(t, 18)
+}
+
+func testSafetyAskReasonIsTheRunningDevicesOwn(t *testing.T, rule uint32) {
+	t.Helper()
 	reader := &testSafetyVaultReader{logId: NewId()}
 	vault := &SafetyVault{Reader: reader, LogId: reader.logId}
 	deviceId, otherId := NewId(), NewId()
@@ -193,5 +204,19 @@ func TestSafetyAskReasonIsTheRunningDevicesOwn(t *testing.T) {
 	}
 	if _, found := safetyAskReasonIn(vault, deviceId, NewId()); found {
 		t.Fatal("another approval gave a reason")
+	}
+	// An earlier reason cannot stand in for an ambiguous record from this same device and request.
+	body := &protocol.AutoVerdictBody{
+		ApprovalId: approvalId.Bytes(), ActionId: request.Request.GetActionId(), Verdict: uint32(SafetyVerdictAsk),
+		Reason: uint32(SafetyReasonRule), Rules: []uint32{rule, 19},
+	}
+	data, err := proto.MarshalOptions{Deterministic: true}.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader.add(RecordKindAutoVerdict, 2, true, data)
+	reader.entries[len(reader.entries)-1].Header.Header.WriterSidecarId = deviceId.Bytes()
+	if _, found := safetyAskReasonIn(vault, deviceId, approvalId); found {
+		t.Fatal("an ambiguous verdict showed a reason")
 	}
 }

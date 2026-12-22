@@ -91,6 +91,14 @@ func connectionEnclaveAdmit(ctx context.Context, call *HarnessCall) error {
 	if call.Profile() != HarnessProfileEnclave {
 		return nil
 	}
+	if run := call.Run(); run != nil && run.crossingRole() != nil {
+		// The verified role checks both directions under one lock in
+		// Mark and Taint. No service may consume this preliminary check.
+		if !run.validCrossingCall(call) {
+			return ErrConnectionPrivateContainer
+		}
+		return ctx.Err()
+	}
 	if connectionEnclaveCrossing != nil {
 		return connectionEnclaveCrossing(ctx, call)
 	}

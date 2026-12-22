@@ -21,7 +21,12 @@
 // AclVisitorPays names, and each only where §13.7 gives it a meaning: visitors pay on http under an audience that
 // signs visitors in, open routes under such an audience and never raw. A publish setting neither keeps its version, so
 // an approver built before version 6 still approves it, and refuses whole one that sets either, never rendering a
-// card without them. At every version a clear grant_dst names its destination alone,
+// card without them. Version 7 is BR5's re-file of one live publication (the owner's answer to
+// tls-signin-br5-atomic-refile-action, QD-1867): kind publish alone, one use, http with a finite expiry, naming the
+// exact requested grant it replaces in predecessor_grant_id, 122, and the publication in publish_generation, 123, 16
+// random bytes, which no other version sets, beside the sign-in fields as version 6 holds them; the GrantActivate that
+// activates it retires that predecessor in the same fold (acl_grant.go). At every version a clear grant_dst names its
+// destination alone,
 // since a GrantActivate carries a prefix or a port only sealed (owner decision 220), so no parser admits what the
 // builder refuses.
 //
@@ -39,6 +44,7 @@ package sidecar
 import (
 	"bytes"
 	"cmp"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -76,9 +82,12 @@ const (
 	canonicalActionFieldShareNetworkId = 40
 	// An egress_change's requirement of default egress, under exits alone (QD-1060).
 	canonicalActionFieldRequireDefaultEgress = 41
-	// A publish's sign-in fields, version 6's alone (owner decisions 811, 812; QD-1510).
+	// A publish's sign-in fields, version 6's and a version-7 re-file's (owner decisions 811, 812; QD-1510, QD-1867).
 	canonicalActionFieldOpenRoutes  = 120
 	canonicalActionFieldVisitorPays = 121
+	// A re-file's predecessor grant and publication, version 7's alone (QD-1867).
+	canonicalActionFieldPredecessorGrantId = 122
+	canonicalActionFieldPublishGeneration  = 123
 
 	// field 37's version, versioning at format 2 (§11.7; RECORD-M10-03): the one version that may carry it.
 	canonicalActionVersionVersioning = 2
@@ -90,7 +99,16 @@ const (
 	canonicalActionVersionCompute = 5
 	// A publish setting field 120 or 121 (owner decisions 811, 812; QD-1510).
 	canonicalActionVersionTlsSignIn = 6
+	// A one-publisher re-file of a live publication, naming its predecessor and publication in fields 122 and 123
+	// (BR5; the owner's answer to tls-signin-br5-atomic-refile-action, QD-1867).
+	canonicalActionVersionTlsRefile = 7
+	// A single owner-approved Harness grant under kind 15 (QD-2084).
+	canonicalActionVersionHarnessGrant = 8
 )
+
+// The byte count of a version-7 re-file's publish_generation, the random nonce naming one live publication on its
+// device: a format's size, as an id's is (QD-1867).
+const canonicalActionPublishGenerationByteCount = 16
 
 // §16.8's limits on a CanonicalAction, which every builder, approver, spender and gate holds alike (QD-702): the
 // protocol's values, so changing one is a protocol change no deployment makes on one side alone. The package-level
@@ -151,11 +169,13 @@ var canonicalActionSealedGrantAllows = []string{"dial", "route"}
 // 4, a dial or route grant's sealed form (QD-740), and 2, field 37's versioning, at M10 (RECORD-M10-03), which the
 // agent-config writes alone take; the evs write honors field 37 only under §19.11's format2 gate (EvsVersioningFor);
 // and 5, DESIGN-COMPUTE.md's kinds 19 to 26 and kind 5's field 49, at M12a (CACL-M12-01), whose rules are
-// approval_compute_kinds.go's; and 6, a publish's sign-in fields, with §13.17's v1 (owner decisions 811 to 813).
+// approval_compute_kinds.go's; 6, a publish's sign-in fields, with §13.17's v1 (owner decisions 811 to 813); and 7, a
+// one-publisher re-file of a live publication (BR5, QD-1867). Version 8
+// identifies a single requested Harness grant under kind 15 (QD-2084).
 func CanonicalActionVersionKnown(version uint32) bool {
 	switch version {
 	case 1, canonicalActionVersionVersioning, canonicalActionVersionAccessRequest, canonicalActionVersionSealedGrant,
-		canonicalActionVersionCompute, canonicalActionVersionTlsSignIn:
+		canonicalActionVersionCompute, canonicalActionVersionTlsSignIn, canonicalActionVersionTlsRefile, canonicalActionVersionHarnessGrant:
 		return true
 	}
 	return false
@@ -184,6 +204,53 @@ func checkTlsSignInAction(action *protocol.CanonicalAction, setFields []protoref
 		// a publish that sets neither keeps its version, so version 6 says one is set
 		return fmt.Errorf("%w: a version-6 publish setting neither open_routes nor visitor_pays", ErrCanonicalActionInvalid)
 	}
+	if _, named := protocol.AclVisitorPays_name[int32(visitorPays)]; !named {
+		return fmt.Errorf("%w: visitor_pays %d", ErrCanonicalActionInvalid, action.GetVisitorPays())
+	}
+	audience := protocol.AclAudience(action.GetAudience())
+	appMode := protocol.AclAppMode(action.GetAppMode())
+	if !aclPublishVisitorPaysFits(audience, appMode, visitorPays) {
+		return fmt.Errorf("%w: visitor_pays %d under audience %d and app_mode %d", ErrCanonicalActionInvalid, visitorPays, audience, appMode)
+	}
+	if !aclPublishOpenRoutesFits(audience, appMode, action.GetOpenRoutes()) {
+		return fmt.Errorf("%w: open_routes under audience %d and app_mode %d", ErrCanonicalActionInvalid, audience, appMode)
+	}
+	return nil
+}
+
+// Holds a version-7 action to its shape (BR5; the owner's answer to tls-signin-br5-atomic-refile-action, QD-1867),
+// given the fields it sets: kind publish, in its row's fields at version 7, one use and never a template, since the
+// approval binds one live publication; an http publish with a finite expiry; predecessor_grant_id a 32-byte grant id
+// and publish_generation 16 bytes, both set; and its sign-in fields, which it may leave unset (open routes false,
+// visitors pay off), each only where §13.7 gives it a meaning, as version 6 holds them. Whether the predecessor is the
+// publication's exact live grant is the GrantActivate check's to judge at the entry's position
+// (AclState.tlsPublishRefilePredecessor), and whether the publication is still the one named is its device's.
+func checkTlsRefileAction(action *protocol.CanonicalAction, setFields []protoreflect.FieldNumber) error {
+	if SidecarActionKind(action.GetKind()) != SidecarActionPublish {
+		return fmt.Errorf("%w: kind %d at version 7", ErrCanonicalActionInvalid, action.GetKind())
+	}
+	row, ok := CanonicalActionFields(SidecarActionPublish)
+	if !ok {
+		return fmt.Errorf("%w: no publish row", ErrCanonicalActionInvalid)
+	}
+	for _, number := range setFields {
+		if !row.allows(number, canonicalActionVersionTlsRefile) {
+			return fmt.Errorf("%w: field %d at version 7", ErrCanonicalActionInvalid, number)
+		}
+	}
+	switch {
+	case action.GetScope():
+		return fmt.Errorf("%w: a version-7 re-file as a template", ErrCanonicalActionInvalid)
+	case len(action.GetPredecessorGrantId()) != sha256.Size:
+		return fmt.Errorf("%w: a version-7 re-file's predecessor of %d bytes", ErrCanonicalActionInvalid, len(action.GetPredecessorGrantId()))
+	case len(action.GetPublishGeneration()) != canonicalActionPublishGenerationByteCount:
+		return fmt.Errorf("%w: a version-7 re-file's publication of %d bytes", ErrCanonicalActionInvalid, len(action.GetPublishGeneration()))
+	case action.GetExpiresMillis() <= 0:
+		return fmt.Errorf("%w: a version-7 re-file with no expiry", ErrCanonicalActionInvalid)
+	case aclPublishAppMode(protocol.AclAppMode(action.GetAppMode())) != protocol.AclAppMode_ACL_APP_MODE_HTTP:
+		return fmt.Errorf("%w: a version-7 re-file of app_mode %d", ErrCanonicalActionInvalid, action.GetAppMode())
+	}
+	visitorPays := protocol.AclVisitorPays(action.GetVisitorPays())
 	if _, named := protocol.AclVisitorPays_name[int32(visitorPays)]; !named {
 		return fmt.Errorf("%w: visitor_pays %d", ErrCanonicalActionInvalid, action.GetVisitorPays())
 	}
@@ -242,6 +309,12 @@ func canonicalActionCheck(action *protocol.CanonicalAction, known func(version u
 		return fmt.Errorf("%w: kind %s at version %d", ErrCanonicalActionInvalid, kind, version)
 	}
 	accessRequest := kind == protocol.SidecarActionKind_SIDECAR_ACTION_KIND_ACCESS_REQUEST
+	if version == canonicalActionVersionHarnessGrant {
+		if !aclHarnessGrantAction(action) {
+			return fmt.Errorf("%w: malformed Harness grant", ErrCanonicalActionInvalid)
+		}
+		return nil
+	}
 	if accessRequest != (version == canonicalActionVersionAccessRequest) {
 		return fmt.Errorf("%w: kind %s at version %d", ErrCanonicalActionInvalid, kind, version)
 	}
@@ -270,8 +343,12 @@ func canonicalActionCheck(action *protocol.CanonicalAction, known func(version u
 			// DESIGN-COMPUTE.md's fields, 42 to 119, are version 5's alone
 			return fmt.Errorf("%w: field %d at version %d", ErrCanonicalActionInvalid, number, version)
 		}
-		if canonicalActionFieldOpenRoutes <= number && version != canonicalActionVersionTlsSignIn {
-			// a publish's sign-in fields, 120 and 121, are version 6's alone
+		if canonicalActionFieldOpenRoutes <= number && version != canonicalActionVersionTlsSignIn && version != canonicalActionVersionTlsRefile {
+			// a publish's sign-in fields, 120 and 121, are version 6's and a re-file's alone
+			return fmt.Errorf("%w: field %d at version %d", ErrCanonicalActionInvalid, number, version)
+		}
+		if canonicalActionFieldPredecessorGrantId <= number && version != canonicalActionVersionTlsRefile {
+			// a re-file's predecessor and publication, 122 and 123, are version 7's alone (QD-1867)
 			return fmt.Errorf("%w: field %d at version %d", ErrCanonicalActionInvalid, number, version)
 		}
 		if number == canonicalActionFieldSealedDetail && !sealedVersion {
@@ -338,6 +415,11 @@ func canonicalActionCheck(action *protocol.CanonicalAction, known func(version u
 	}
 	if version == canonicalActionVersionTlsSignIn {
 		if err := checkTlsSignInAction(action, setFields); err != nil {
+			return err
+		}
+	}
+	if version == canonicalActionVersionTlsRefile {
+		if err := checkTlsRefileAction(action, setFields); err != nil {
 			return err
 		}
 	}

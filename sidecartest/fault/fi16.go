@@ -759,10 +759,10 @@ func evsObservedThroughout(previousSet bool, previous sidecar.Format2Mode, now s
 	return now == sidecar.Format2Observe && (!previousSet || previous == sidecar.Format2Observe)
 }
 
-// What a DELETE's line says of it.
+// What a DELETE's line says of it: who made it, with the work of the actor's it was made for (evs1/purge).
 func evsDeleteText(entry *sidecartest.BlobHistoryEntry) string {
-	actor := entry.Actor
-	if actor == "" {
+	actor := entry.Who()
+	if entry.Actor == "" {
 		actor = "an unnamed actor"
 	}
 	return fmt.Sprintf("%s's DELETE of %s on %s at %s", actor, entry.Key, entry.ClusterId, entry.Invoked.UTC().Format(time.RFC3339Nano))

@@ -75,7 +75,9 @@ type EvsConfigWaitFunction func(ctx context.Context, n uint64) error
 
 // What an EvsClient runs on.
 type EvsClientArgs struct {
-	NetworkId Id
+	// The local support ring. Nil records no events.
+	SupportLog SupportLogWriter
+	NetworkId  Id
 	// SidecarSettings.EvsUrl: absolute, no trailing slash.
 	EvsUrl string
 	// SidecarApi's transport: the client strategy's on a connect leg, fetch on sidecar_http. Nil refuses every call.
@@ -167,14 +169,16 @@ type EvsRepoCreated struct {
 
 // One network's client of evs.
 type EvsClient struct {
-	searchNames atomic.Bool
-	args        *EvsClientArgs
-	settings    *EvsSettings
-	clock       Clock
-	log         Logger
-	http        *evsHttp
-	pins        *EvsPinStore
-	verifier    *EvsVerifier
+	// Serialize local names cache replacement and eviction across this network's refs.
+	namesCacheLock sync.Mutex
+	searchNames    atomic.Bool
+	args           *EvsClientArgs
+	settings       *EvsSettings
+	clock          Clock
+	log            Logger
+	http           *evsHttp
+	pins           *EvsPinStore
+	verifier       *EvsVerifier
 
 	stateLock sync.Mutex
 	// the newest ref version a hint named, per repo and ref, which sends the next read past evs's head cache
