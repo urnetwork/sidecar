@@ -33,8 +33,12 @@ func sidecarDecideAdmission(ctx context.Context, self *Sidecar, authority Sideca
 		return fmt.Errorf("%w: the network ended this device's sign-in, so it takes no approval of its own: approve on another of the network's devices",
 			ErrSidecarDevicesPrecondition)
 	}
-	if !self.admitsFor(authority, request.SidecarId, request.MemberId, request.browser) {
+	if !self.admitsFor(authority, request.SidecarId, request.MemberId, request.browser) &&
+		(request.inviteId == nil || !self.admitsInvitee(authority, request.MemberId)) {
 		return self.admissionRefusal(authority, request.MemberId)
+	}
+	if request.inviteId != nil {
+		return self.admitInvitedDevice(ctx, authority, request, origin, check)
 	}
 	if request.browser != nil {
 		confirmed, _ := ctx.Value(browserAdmissionConfirmation{}).(*BrowserAdmissionTerms)
@@ -99,6 +103,7 @@ func (self *Sidecar) OpenAdmission(request *SidecarAdmissionRequest) (Id, error)
 		IdentityPublicKey: bytes.Clone(request.IdentityPublicKey),
 		Capabilities:      request.Capabilities,
 		Browser:           request.browser,
+		InviteId:          request.inviteId,
 		RaisedAtMs:        self.clock.Now().UnixMilli(),
 	})
 	return itemId, self.persistAlarmRecord(record)

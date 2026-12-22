@@ -145,7 +145,30 @@ func (self *ComputeEngine) teeRouteBroker(ctx context.Context, caller *ComputeCa
 		return nil
 	}
 	admission.account = broker.account
+	if beacon := self.beacon; beacon != nil {
+		broker.beacon = func(ctx context.Context, instanceIds []string) (*computeBeaconModelFetch, error) {
+			return beacon.ModelEvidence(ctx, chutes, route.modelId, instanceIds)
+		}
+	}
 	return broker
+}
+
+// The version's one TEE row of name, bound to the provider's model modelId and taking name's effort and new work (§4.3's
+// E7); nil where it has none, or two rows share the name.
+func computeTeeCatalogModel(version *ComputeCatalogVersion, name *sidecar.InferModelName, modelId string) *protocol.InferCatalogModel {
+	var entry *protocol.InferCatalogModel
+	for _, candidate := range version.Answer.GetModels() {
+		if candidate.GetProvider() != name.Provider || candidate.GetModel() != name.Model {
+			continue
+		}
+		if entry != nil || candidate.GetKind() != protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE ||
+			candidate.GetProviderModelId() != modelId || !slices.Contains(candidate.GetEfforts(), string(name.Effort)) ||
+			candidate.GetUnavailable() != protocol.InferCatalogUnavailable_INFER_CATALOG_UNAVAILABLE_UNSPECIFIED {
+			return nil
+		}
+		entry = candidate
+	}
+	return entry
 }
 
 // Revalidate the exact guarded caller's model, limits, provider and price version. Refuse
@@ -172,17 +195,7 @@ func (self *computeTeeAdmission) authorize(ctx context.Context, request computeT
 	if refusal != nil || version == nil || version.Version != request.catalogVersion {
 		return refused, errComputeTeeRefused
 	}
-	var entry *protocol.InferCatalogModel
-	for _, candidate := range version.Answer.GetModels() {
-		if candidate.GetProvider() != name.Provider || candidate.GetModel() != name.Model {
-			continue
-		}
-		if entry != nil || candidate.GetKind() != protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE ||
-			candidate.GetProviderModelId() != self.route.modelId || !slices.Contains(candidate.GetEfforts(), string(name.Effort)) {
-			return refused, errComputeTeeRefused
-		}
-		entry = candidate
-	}
+	entry := computeTeeCatalogModel(version, name, self.route.modelId)
 	// Re-read the signed policy after checking both K-112 results. The route we
 	// resolved and the catalog pin must still have the same production signer and bytes.
 	view := computeCatalogReadPolicyView(ctx, engine.deps.Policy, engine.catalog.teeEligibility(), engine.clock.Now)

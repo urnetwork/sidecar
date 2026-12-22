@@ -868,12 +868,17 @@ message InferDisputeAnswer { bool recorded = 1; }
 // (teep-m12b-broker-relay-prepare-invoke-wire).
 message InferPrepareRequest {
   uint64 catalog_version = 1; string model = 2; bytes request_id = 3; bytes agent_id = 4; uint64 policy_version = 5;
+  InferNonceAuthority nonce_authority = 6;
 }
 enum InferNonceAuthority {
   INFER_NONCE_AUTHORITY_UNSPECIFIED = 0; INFER_NONCE_AUTHORITY_DEVICE = 1; INFER_NONCE_AUTHORITY_BEACON = 2;
 }
 message InferPrepareAnswer {
   repeated InferPreparedInstance instances = 1; uint64 nonce_lifetime_ms = 2; InferNonceAuthority nonce_authority = 3;
+  repeated InferBeaconEvidence beacon_evidence = 4;
+}
+message InferBeaconEvidence {
+  string instance_id = 1; uint64 round = 2; bytes round_signature = 3; bytes document = 4;
 }
 message InferPreparedInstance {
   string instance_id = 1; bytes e2e_public_key = 2; repeated string nonces = 3; uint32 load_hint_milli = 4;

@@ -94,6 +94,8 @@ type testEnrollApi struct {
 	removeRefusal *testApiRefusal
 	enrollRefusal *testApiRefusal
 	bindRefusal   *testApiRefusal
+	// the membership the enrolled client's token names, nil for a personal network's
+	memberId      *Id
 	onBind        func()
 	generationsBy map[Id]int64
 	bindingsBy    map[Id][]byte
@@ -174,7 +176,7 @@ func (self *testEnrollApi) RoundTrip(request *http.Request) (*http.Response, err
 		}
 		clientId := NewId()
 		self.clients = append(self.clients, clientId)
-		byJwt := testClientTokenOf(self.networkId, clientId)
+		byJwt := testMemberTokenOf(self.networkId, clientId, self.memberId)
 		return testApiAnswer(http.StatusOK, map[string]any{
 			"by_client_jwt":  byJwt,
 			"client_id":      clientId,
