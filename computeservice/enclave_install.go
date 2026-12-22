@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"maps"
 	"math"
 	"net/url"
@@ -153,6 +154,9 @@ func (self *enclaveBrokerInstallation) unaccepted(ctx context.Context, request *
 	}
 	if !enclaveImageConfigured(self.provider.settings, request.Spec) {
 		return errors.New("enclave launch: the shape or image is not configured")
+	}
+	if _, err := self.provider.pinnedRoom(request.Spec.ImageVersion); err != nil {
+		return fmt.Errorf("enclave launch: %w", err)
 	}
 	catalog, err := provider.Catalog(ctx)
 	if err != nil || catalog == nil || catalog.Provider != provider.Id() {
@@ -303,6 +307,10 @@ func (self *enclaveBrokerInstallation) permits(ctx context.Context, caller *Comp
 		!bytes.Equal(b.NetworkId, caller.NetworkId[:]) || !bytes.Equal(b.SidecarId, caller.SidecarId[:]) ||
 		b.GetCloud() != "" || (row == nil) != (b.Incarnation == 1) || row != nil && !bytes.Equal(b.EnclaveId, row.Ref.EnclaveId[:]) ||
 		!enclaveImageConfigured(deployment, &ComputeVmSpec{ShapeId: launch.Shape, ImageVersion: b.GetImageVersion()}) {
+		return false
+	}
+	// the settings name what this deployment has, and the policy's own pins what may run on it (QD-1698)
+	if _, err := self.provider.pinnedRoom(b.GetImageVersion()); err != nil {
 		return false
 	}
 	return self.authorizeDeployment(ctx, caller, check, enclaveDeploymentCopy(deployment)) == nil && ctx.Err() == nil

@@ -58,8 +58,10 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/url"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -503,6 +505,46 @@ func (self *ConfigClient) State() *ConfigState {
 		return nil
 	}
 	return log.State()
+}
+
+// The config head state's newest base names, as this device holds it; nil while it holds none. Reads no store and asks
+// nothing of api.
+func (self *ConfigClient) heldHead(state *ConfigState) *ConfigHead {
+	base := state.Base()
+	if base == nil {
+		return nil
+	}
+	if held := self.localHead.Load(); held != nil && base.GetConfigVersion() == held.version && bytes.Equal(base.GetConfigHeadSha256(), held.chain[:]) {
+		return held.head
+	}
+	if self.args == nil {
+		return nil
+	}
+	if local, ok := self.args.Heads.(interface {
+		CachedConfigHead(uint64, []byte) *ConfigHead
+	}); ok {
+		return local.CachedConfigHead(base.GetConfigVersion(), base.GetConfigHeadSha256())
+	}
+	return nil
+}
+
+// The client name of each sidecar state holds that has one (§7.7), from the head its newest base names. Nil while this
+// device does not hold that head, or where its table does not read: a name is for a person to read, and nothing is
+// decided by it.
+func (self *ConfigClient) clientNames(state *ConfigState) map[Id]string {
+	head := self.heldHead(state)
+	if head == nil {
+		return nil
+	}
+	table, err := head.Names()
+	if err != nil {
+		return nil
+	}
+	names, err := ConfigNames(table, slices.Collect(maps.Values(state.sidecars)), state.TeamScopeLabels())
+	if err != nil {
+		return nil
+	}
+	return names
 }
 
 // The newest state this client verified, the log a full start is still building included: while its pages apply,

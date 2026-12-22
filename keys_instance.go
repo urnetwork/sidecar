@@ -107,8 +107,12 @@ type SidecarInstance struct {
 	// Serializes first enrollment writes from multiple Sidecars sharing the instance.
 	firstEnrollmentLock sync.Mutex
 
-	lastUseMillis atomic.Int64
-	holdCount     atomic.Int64
+	// The last use on the wall clock, which counts a sleep on, and since startedAt, which a clock that is set does not
+	// move.
+	startedAt            time.Time
+	lastUseMillis        atomic.Int64
+	lastUseElapsedMillis atomic.Int64
+	holdCount            atomic.Int64
 
 	stateLock sync.Mutex
 	// Nil once sidecar.json fails to decode, which holds this instance at Failed.
@@ -158,6 +162,7 @@ func newSidecarInstance(ctx context.Context, args *SidecarInstanceArgs, now func
 		now:                now,
 		after:              after,
 		random:             random,
+		startedAt:          now(),
 		state:              NewMonitorValue(SidecarInstanceLocked),
 		networkIdKeychains: map[Id]*keychain{},
 		durableWrapPaths:   map[string]bool{},
@@ -711,9 +716,11 @@ func (self *SidecarInstance) removeTreeWithLock(prefix string) error {
 	return nil
 }
 
-// Marks a use of the keychain, which is what holds off auto-lock. Costs an atomic store.
+// Marks a use of the keychain, which is what holds off auto-lock. Costs two atomic stores.
 func (self *SidecarInstance) touch() {
-	self.lastUseMillis.Store(self.now().UnixMilli())
+	now := self.now()
+	self.lastUseMillis.Store(now.UnixMilli())
+	self.lastUseElapsedMillis.Store(now.Sub(self.startedAt).Milliseconds())
 }
 
 // Keeps auto-lock off until the answer is called: for work that must keep serving with no keychain call
@@ -768,13 +775,15 @@ func (self *SidecarInstance) Close() {
 }
 
 // How long until an open keychain has been idle for AutoLockTimeout. A hold counts as use, for a full
-// timeout, which also keeps the loop from spinning while one stands.
+// timeout, which also keeps the loop from spinning while one stands. The longer of the two counts is the idle time: the
+// wall clock's goes on while the computer sleeps, and the process's own goes on when a clock that was ahead is set right.
 func (self *SidecarInstance) idleRemaining() time.Duration {
 	if 0 < self.holdCount.Load() {
 		return self.settings.AutoLockTimeout
 	}
-	idle := time.Duration(self.now().UnixMilli()-self.lastUseMillis.Load()) * time.Millisecond
-	return max(self.settings.AutoLockTimeout-idle, 0)
+	now := self.now()
+	idleMillis := max(now.UnixMilli()-self.lastUseMillis.Load(), now.Sub(self.startedAt).Milliseconds()-self.lastUseElapsedMillis.Load())
+	return max(self.settings.AutoLockTimeout-time.Duration(idleMillis)*time.Millisecond, 0)
 }
 
 // Auto-lock: waits out the idle time while the instance is open, and sleeps on its state otherwise. Each

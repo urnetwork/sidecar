@@ -91,6 +91,10 @@ type mcpSessionBinding struct {
 // for a session working in cwd. An error reads changed.
 type HarnessConfigCheck func(ctx context.Context, harness string, cwd string) (changed bool, err error)
 
+// The hash of the entries `ur install` sealed for a harness's session in cwd (HarnessConfigHashes.ConfigSha256), which
+// the run's context entries carry. An error where no seal holds.
+type HarnessConfigSha256 func(harness string, cwd string) ([]byte, error)
+
 // The daemon's run bindings, shared by its hook method and its MCP sessions.
 type RunBinder struct {
 	server *McpServer
@@ -101,6 +105,8 @@ type RunBinder struct {
 	replayDoneNetworks map[McpNetwork]bool
 	// nil reads every config changed, the closed direction until MCP-M3-16 seals hashes
 	configCheck HarnessConfigCheck
+	// nil leaves the context entries without a config hash
+	configSha256 HarnessConfigSha256
 }
 
 // A binder for server.
@@ -117,6 +123,31 @@ func (self *RunBinder) SetConfigCheck(check HarnessConfigCheck) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.configCheck = check
+}
+
+// Sets what reads the config hash a run's context entries carry. Nil leaves them without one.
+func (self *RunBinder) SetConfigSha256(read HarnessConfigSha256) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.configSha256 = read
+}
+
+// The config hash of harness's session in cwd, nil where nothing is installed for it or nothing reads one.
+func (self *RunBinder) contextConfigSha256(harness string, cwd string) []byte {
+	read := func() HarnessConfigSha256 {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.configSha256
+	}()
+	if read == nil {
+		return nil
+	}
+	hash, err := read(harness, cwd)
+	if err != nil {
+		// the check beside it reads the same seals and taints the run
+		return nil
+	}
+	return hash
 }
 
 // The place of a session's or a hook's peer, by the pid the system reports. Empty when the system names no peer or

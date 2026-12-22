@@ -95,8 +95,8 @@ func threadReviewOf(v *ThreadVersion, now time.Time, settings *ThreadSettings) *
 		row.SourceRunId = t.Source.RunId.String()
 		row.SourceAgentId = t.Source.AgentId.String()
 	}
-	if t.Source.SidecarId != nil {
-		row.Device = threadReviewId(*t.Source.SidecarId)
+	if holder := threadHolder(v); holder != (Id{}) {
+		row.Device = threadReviewId(holder)
 	}
 	if !t.State.Counted() {
 		if t.Close == nil {
@@ -138,13 +138,23 @@ func threadReviewForPrograms(records []*ThreadVersion, questions []*HarnessQuest
 	old := map[string]*ThreadReviewGroup{}
 	seen := map[Id]bool{}
 	live := map[string]bool{}
+	// a waiting question the person dropped on another device, by the thread it was filed as
+	gone := map[string]bool{}
+	for _, v := range records {
+		if v != nil && v.Thread != nil && v.Thread.What == ThreadWhatAsked && v.Thread.State == ThreadStateDropped {
+			gone[v.Thread.Where.Message] = true
+		}
+	}
 	for _, request := range questions {
 		if request == nil || len(request.Questions) == 0 || seen[request.Id] {
 			continue
 		}
+		if !slices.ContainsFunc(harnessQuestionThreadMessages(request), func(message string) bool { return !gone[message] }) {
+			continue
+		}
 		seen[request.Id] = true
-		for i := range request.Questions {
-			live[fmt.Sprintf("%s/%d", request.Id, i)] = true
+		for _, message := range harnessQuestionThreadMessages(request) {
+			live[message] = true
 		}
 		id := threadReviewId(request.Id)
 		age := time.Duration(0)
@@ -281,20 +291,25 @@ func (self *Harness) threadReviewQuestions() []*HarnessQuestionRequest {
 	if self.questions == nil {
 		return nil
 	}
-	active := func() map[Id]Id {
+	// active is by question, and one agent's run may wait on several
+	type asker struct {
+		agentId Id
+		runId   Id
+	}
+	askers := func() map[asker]bool {
 		self.questions.stateLock.Lock()
 		defer self.questions.stateLock.Unlock()
-		ids := map[Id]Id{}
-		for run, wait := range self.questions.active {
+		found := map[asker]bool{}
+		for _, wait := range self.questions.active {
 			if wait.ready && !wait.stopping && wait.answer == nil {
-				ids[run] = wait.request.AgentId
+				found[asker{agentId: wait.request.AgentId, runId: wait.request.RunId}] = true
 			}
 		}
-		return ids
+		return found
 	}()
 	var requests []*HarnessQuestionRequest
-	for run, agent := range active {
-		requests = append(requests, self.PendingQuestions(agent, run)...)
+	for one := range askers {
+		requests = append(requests, self.PendingQuestions(one.agentId, one.runId)...)
 	}
 	return requests
 }
@@ -309,11 +324,13 @@ func (self *Harness) ThreadReview(ctx context.Context) (*ThreadReview, error) {
 	if err != nil {
 		return nil, err
 	}
+	self.threads.work.drops.notice(versions)
 	backlogs, err := readThreadBacklogs(self.threads.reminders.local)
 	if err != nil {
 		return nil, err
 	}
 	review := threadReviewForPrograms(versions, self.threadReviewQuestions(), store.Now(), store.Settings(), backlogs, self.reviewPrograms(ctx, versions))
+	self.nameThreadSources(ctx, review, versions)
 	if err := self.threads.reminders.decorate(review); err != nil {
 		return nil, err
 	}
