@@ -56,12 +56,16 @@ func (self *urHarnessLiveScreen) refreshPills(ctx context.Context) {
 		pending = fmt.Sprintf("question:%s:%d", request.Id, len(view.questions.answers))
 		input.frame.needsYouCount++
 	}
-	// a provider's question waits in the pill and never takes the keys from what the person is typing
-	quiet := pending == ""
+	input.frame.needsYouCount += len(view.approvals)
+	waiting := pending
+	if waiting == "" && len(view.approvals) != 0 {
+		waiting = urHarnessApprovalSubject + view.approvals[0].id.String()
+	}
+	// a provider's question waits in the pill as an approval does, and never takes the keys from what the person types
 	if _, question := self.overrunPending(); question != "" {
 		input.frame.needsYouCount += len(urHarnessOverrunsOpen(self.overruns))
-		if quiet {
-			pending = question
+		if waiting == "" {
+			waiting = question
 		}
 	}
 	input.frame.running = view.running
@@ -69,8 +73,8 @@ func (self *urHarnessLiveScreen) refreshPills(ctx context.Context) {
 	for _, name := range []string{"Session", "Model", "Harness", "Agents", "Balance"} {
 		input.pills = append(input.pills, urHarnessLiveChoice(view.agent.Run, name, name))
 	}
-	if pending != "" {
-		input.pills = append(input.pills, urHarnessLiveChoice(pending, "Needs you", "Needs you"))
+	if waiting != "" {
+		input.pills = append(input.pills, urHarnessLiveChoice(waiting, "Needs you", "Needs you"))
 	}
 	if view.running {
 		input.pills = append(input.pills, urHarnessLiveChoice(view.agent.Run, "Stop", "Stop"))
@@ -83,8 +87,7 @@ func (self *urHarnessLiveScreen) refreshPills(ctx context.Context) {
 	}
 	if pending != self.pending {
 		self.pending = pending
-		self.overrunStopping = false
-		if pending != "" && !quiet {
+		if pending != "" {
 			if self.templates != nil || self.skills != nil {
 				self.skills = nil
 				self.templates = nil

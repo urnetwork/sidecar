@@ -87,9 +87,9 @@ func TestProgramTemplateGateWorkflow(t *testing.T) {
 		want    string
 		passes  bool
 	}{
-		{[3]string{"success", "success", "success"}, "", true},
-		{[3]string{"success", "success", "skipped"}, "::error title=ur-gate::skipped: unit-tests\n", false},
-		{[3]string{"failure", "success", "cancelled"}, "::error title=ur-gate::failure: ur-checks\n::error title=ur-gate::cancelled: unit-tests\n", false},
+		{results: [3]string{"success", "success", "success"}, want: "", passes: true},
+		{results: [3]string{"success", "success", "skipped"}, want: "::error title=ur-gate::skipped: unit-tests\n", passes: false},
+		{results: [3]string{"failure", "success", "cancelled"}, want: "::error title=ur-gate::failure: ur-checks\n::error title=ur-gate::cancelled: unit-tests\n", passes: false},
 	} {
 		job := gate
 		job.Steps = slices.Clone(gate.Steps)

@@ -115,7 +115,8 @@ func TestUrHarnessConsoleAnswersAProviderOverrun(t *testing.T) {
 	}
 	open := func() {
 		t.Helper()
-		index := urHarnessConsoleChoiceIndex(screen.input.pills, urHarnessConsoleChoiceId{subject: screen.pending, choice: "Needs you"})
+		_, question := screen.overrunPending()
+		index := urHarnessConsoleChoiceIndex(screen.input.pills, urHarnessConsoleChoiceId{subject: question, choice: "Needs you"})
 		if index < 0 {
 			t.Fatal("no Needs you pill")
 		}

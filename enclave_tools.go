@@ -54,12 +54,13 @@ func (self *Sidecar) EnclaveTools(ctx context.Context, run, agent Id, live func(
 }
 
 // Whether scope, this operation's or its waiting request's, still stands. Other work that holds a lock the scope reads,
-// such as a keychain write, says nothing of the person, so it is waited out for ReviewCheckTimeout.
+// such as a keychain write, says nothing of the person, so it is waited out for ReviewCheckTimeout. Nor does a new repo in
+// the signed configuration, which an agent's own start makes while its first call may already wait.
 func (self *EnclaveTools) stands(ctx context.Context, scope *MemberTeamScope) bool {
 	settings := self.core.settings
 	settled, _, end := serviceCallContext(ctx, settings.Program.ReviewCheckTimeout, settings.ClockOrReal())
 	defer end()
-	return scope.SettledCurrent(settled)
+	return remoteHarnessScopeStands(settled, scope)
 }
 
 // Unknown, missing or contradictory taint can never qualify as a W

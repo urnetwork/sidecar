@@ -36,6 +36,7 @@ type InferEngineFixtureAnswer struct {
 	Usage         InferUsage
 }
 
+// Answers one message, giving its text to emit as it comes.
 type InferEngineFixtureScript func(message *InferEngineFixtureMessage, emit func(text string)) (*InferEngineFixtureAnswer, error)
 
 // Confines this process as ur-engine confines itself, then serves the helper's protocol on stdio with script as the
@@ -61,6 +62,7 @@ type inferEngineFixture struct {
 	script InferEngineFixtureScript
 }
 
+// One model for each instance asked for, all over the one script.
 func (self *inferEngineFixture) load(params *inferEngineLoadParams) ([]inferEngineModel, error) {
 	models := []inferEngineModel{}
 	for range params.Settings.InstanceCount {
@@ -75,10 +77,12 @@ type inferEngineFixtureModel struct {
 	name   string
 }
 
+// See inferEngineModel.
 func (self *inferEngineFixtureModel) open(config *inferEngineConversationConfig) (inferEngineConversation, error) {
 	return &inferEngineFixtureConversation{model: self, config: config, canceled: make(chan struct{})}, nil
 }
 
+// See inferEngineModel. A script holds nothing to free.
 func (self *inferEngineFixtureModel) close() {}
 
 // See inferEngineConversation.
@@ -89,6 +93,7 @@ type inferEngineFixtureConversation struct {
 	cancelOnce sync.Once
 }
 
+// Asks the script and passes on its text and its tool call. A canceled call answers so, whatever the script said.
 func (self *inferEngineFixtureConversation) send(message json.RawMessage, args *inferEngineSendArgs, chunk func(chunk *inferEngineChunk)) (*InferUsage, error) {
 	decoded := &inferEngineMessage{}
 	if err := json.Unmarshal(message, decoded); err != nil {
@@ -120,8 +125,10 @@ func (self *inferEngineFixtureConversation) send(message json.RawMessage, args *
 	return &usage, nil
 }
 
+// See inferEngineConversation. Safe to call again.
 func (self *inferEngineFixtureConversation) cancel() {
 	self.cancelOnce.Do(func() { close(self.canceled) })
 }
 
+// See inferEngineConversation. A script holds nothing to free.
 func (self *inferEngineFixtureConversation) close() {}

@@ -391,7 +391,15 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 	case HarnessEventPlanLimit:
 		var reset int64
 		event.Decode("resetAtMs", &reset)
-		self.noteWithLock(prefix, fmt.Sprintf("%s plan limit, resets at %s", harnessTerminalString(event, "plan"), time.UnixMilli(reset).UTC().Format(time.RFC3339)))
+		of, mentor := "", false
+		if event.Decode("mentor", &mentor) && mentor {
+			of = "the mentor's "
+		}
+		if standIn := harnessTerminalString(event, "standIn"); standIn != "" {
+			self.noteWithLock(prefix, "mentor for this run: "+standIn)
+			break
+		}
+		self.noteWithLock(prefix, fmt.Sprintf("%s%s plan limit, resets at %s", of, harnessTerminalString(event, "plan"), time.UnixMilli(reset).UTC().Format(time.RFC3339)))
 	case HarnessEventUsage:
 		if move := harnessTerminalString(event, "providerMove"); move != "" {
 			self.noteWithLock(prefix, move)

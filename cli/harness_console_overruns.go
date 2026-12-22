@@ -128,7 +128,11 @@ func urHarnessOverrunText(view *sidecar.ComputeOverrunsView, provider *sidecar.C
 
 // Takes a fresh read: a question answered elsewhere leaves the pill, and one the person is looking at closes.
 func (self *urHarnessLiveScreen) overrunSnapshot(ctx context.Context, view *sidecar.ComputeOverrunsView) {
+	_, before := self.overrunPending()
 	self.overruns = view
+	if _, after := self.overrunPending(); after != before {
+		self.overrunStopping = false
+	}
 	self.refreshPills(ctx)
 }
 

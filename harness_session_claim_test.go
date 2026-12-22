@@ -457,6 +457,9 @@ func TestSessionClaimSidecarShutdown(t *testing.T) {
 		if err != nil || after == nil || !agent.isClosed() {
 			t.Fatal("missing claim or agent still open after shutdown", err)
 		}
+		if runs, err := agent.harness.openRuns.List(); err != nil || len(runs) != 1 || runs[0].RunId != runId {
+			t.Fatalf("an %s shutdown left %d runs for the restart: %v", mode, len(runs), err)
+		}
 		if mode == "orderly" {
 			before.Released = true
 			if *after != *before || current <= version {

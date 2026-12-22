@@ -3,7 +3,24 @@
 // The first-write decision's strength, resolved tier, and native Work inputs.
 package sidecar
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
+
+// BOT-14. The strong prompt says what a plan and a final message tell the person; the weak prompt leaves both to the
+// model.
+func TestHarnessIntentGuidanceIsTheStrongPrompts(t *testing.T) {
+	strong := harnessStrengthSkillText(HarnessStrengthStrong, "the skill")
+	for _, taught := range []string{"beyond their words", "ask only what blocks you", "what was decided for the person", "what you offer next"} {
+		if !strings.Contains(strong, taught) {
+			t.Errorf("the strong prompt does not say %q", taught)
+		}
+	}
+	if strings.Contains(harnessStrengthSkillText(HarnessStrengthWeak, "the skill"), harnessIntentGuidance) {
+		t.Error("the weak prompt carries the strong prompt's paragraph on intent")
+	}
+}
 
 // An admitted Weak dispatch makes intent optional. Missing and unmeasured dispatches are Strong.
 func TestHarnessIntentGateDispatchMode(t *testing.T) {

@@ -128,8 +128,8 @@ func TestComputeStorageShowsItsEstimateAtTheTerminal(t *testing.T) {
 		byteCount uint64
 		want      []string
 	}{
-		{10_000_000_000, []string{}},
-		{40_000_000_000, []string{"This adds about 40 GB: 1.97 credits set aside for retention, and 2 credits a month to store"}},
+		{byteCount: 10_000_000_000, want: []string{}},
+		{byteCount: 40_000_000_000, want: []string{"This adds about 40 GB: 1.97 credits set aside for retention, and 2 credits a month to store"}},
 	} {
 		shown = []string{}
 		ctx := evsStorageWriteContext(terminal)
