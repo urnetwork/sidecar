@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -242,6 +244,82 @@ func TestComputerStopsAProgramJustBeforeItStarts(t *testing.T) {
 	}
 	if got := shell(t, on, 0, "cat file").Stdout; got != "last\n" {
 		t.Fatalf("got %q after the cut", got)
+	}
+}
+
+// A program in the computer ends for the test when it ends, whatever other programs the test has running: on every thread
+// that started one, the kernel counts it among that thread's own (INST-20, whose Nginx went on beside the computer).
+func TestComputerWaitsForItsOwnProgramsAlone(t *testing.T) {
+	on := newComputer(t, &computer.Args{Family: computer.Plain})
+	const others = 64
+	started, all := make(chan *exec.Cmd, others), make(chan struct{})
+	for range others {
+		go func() {
+			// each on a thread of its own until all have started
+			runtime.LockOSThread()
+			defer runtime.UnlockOSThread()
+			other := exec.Command("sleep", "1000")
+			if err := other.Start(); err != nil {
+				t.Error(err)
+				other = nil
+			}
+			started <- other
+			<-all
+		}()
+	}
+	running := []*exec.Cmd{}
+	for range others {
+		if other := <-started; other != nil {
+			running = append(running, other)
+		}
+	}
+	close(all)
+	for range 20 {
+		process, err := on.Start(&computer.Command{Argv: []string{"/bin/sh", "-c", "sleep 1000 & true"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		<-process.Exited()
+		if err := process.Stop(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, other := range running {
+		other.Process.Kill()
+		var ended *exec.ExitError
+		if err := other.Wait(); !errors.As(err, &ended) {
+			t.Fatalf("the test's own program: %v", err)
+		}
+	}
+}
+
+// A program killed while it starts others leaves none behind: one whose maker died before the kernel could report it is
+// killed with the rest.
+func TestComputerStopsAProgramThatKeepsStartingOthers(t *testing.T) {
+	on := newComputer(t, &computer.Args{Family: computer.Plain})
+	for range 60 {
+		process, err := on.Start(&computer.Command{Argv: []string{"python3", "-c", `
+import os, signal
+signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+print("up", flush=True)
+while True:
+    if os.fork() == 0:
+        os._exit(0)
+`}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for stdout := ""; stdout == ""; stdout, _ = process.Output() {
+			select {
+			case <-process.Exited():
+				t.Fatal("the program ended on its own")
+			default:
+				runtime.Gosched()
+			}
+		}
+		if err := process.Stop(); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
