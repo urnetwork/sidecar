@@ -18,9 +18,11 @@ func usd(nanoUsd uint64) string {
 
 // What the pass did, line by line.
 func (self *Report) Lines() []string {
+	probes, probeNanoUsd := self.probed()
 	lines := []string{
 		"Harness search " + self.Pass,
-		fmt.Sprintf("Protocol spend: %d sessions and %d probes, %s", self.Sessions, self.Probes, usd(self.ProtocolNanoUsd)),
+		fmt.Sprintf("Protocol spend: %d sessions, %s, and %d probes, %s", self.Sessions, usd(self.ProtocolNanoUsd), probes, usd(probeNanoUsd)),
+		fmt.Sprintf("Base runs: %d, %s. Left of the family's cap: %s", self.Runs-probes, usd(self.RunNanoUsd-probeNanoUsd), usd(self.LeftNanoUsd)),
 	}
 	if measured := self.Measurement; measured != nil {
 		lines = append(lines, fmt.Sprintf("Measuring, apart from it: %d runs on the held-out tasks, %s", 2*len(measured.Pairs), usd(measured.SpentNanoUsd)))
@@ -55,6 +57,19 @@ func (self *Report) Lines() []string {
 		lines = append(lines, measuredLines(self.Measurement)...)
 	}
 	return append(lines, self.verdict())
+}
+
+// How many of the pass's runs were probes, and what they cost. The rest are its tasks' base runs.
+func (self *Report) probed() (count int, spentNanoUsd uint64) {
+	for _, task := range self.Tasks {
+		for _, entry := range task.Entries {
+			if entry.Probe != nil {
+				count++
+				spentNanoUsd += entry.Probe.SpentNanoUsd
+			}
+		}
+	}
+	return count, spentNanoUsd
 }
 
 // What became of one session's candidate.

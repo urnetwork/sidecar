@@ -101,6 +101,9 @@ type MailBinding struct {
 	Gate MailConfigGate
 	// The mail routes, which *SidecarApi answers.
 	Api MailApi
+	// Api's last answered limits (Sidecar.StorageLimits), which a burner made with Api out of reach is held to. Nil, or
+	// false, keeps none, so such a creation is refused.
+	KeptLimits func() (*QuotaLimits, bool)
 	// Whether a mail indexer stands for the network (§7.9's IndexerSet for mail, §15.6); nil reads unknown.
 	MailIndexer func() (bool, error)
 	// §7.9's verified config, which the designations and team_mail are read from (mail_indexer.go); nil leaves the
@@ -127,9 +130,13 @@ type MailBinding struct {
 	// Whether a run read untrusted content or lost hook coverage (Sidecar.RunTainted, I-9): its sends each take the
 	// gate, records approving none. Nil reads every run untainted, as a host that runs no agents binds.
 	RunTainted func(runId Id) bool
-	// P, for re-verifying an approved recipient's record at each use (mail_approved.go): nil approves no record. A running
-	// daemon binds none until its approval gate's state source is installed (MCP-M3-06), so none approves there yet.
+	// P, for re-verifying an approved recipient's record at each use (mail_approved.go): nil approves no record. A
+	// running Sidecar answers with what its installed approval gate reads, and with no gate approves none.
 	SpendState func() (SpendState, error)
+	// Whether the installed gate holds a use of exactly this send. The same draft sent again after its answer was lost
+	// takes the gate and answers that use's outcome, where an approved recipient's record alone would send it twice.
+	// Nil holds none.
+	SendReserved func(action *StoredCanonicalAction, runId *Id, agentId *Id) bool
 	// Retires a burner's DKIM selector at its burn (SmtpDkimKeys.Retire, MAIL-M9-03): nil retires nothing here, and
 	// the device that published the selector retires its own once it reads the burn.
 	BurnerSelectors MailBurnerSelectors
@@ -811,12 +818,18 @@ func (self *MailClient) setNetworkEnabled(enabled bool) {
 // next call: a creation is taken up again under its id, never filed twice (MailRepos). On Community a store with no
 // mail repos makes none while mail reads enabled (ErrMailOnReceiver).
 func (self *MailClient) Enable(ctx context.Context) (*MailEnabled, error) {
-	return self.enable(ctx, false)
+	return self.enable(ctx, false, nil)
+}
+
+// Enable, its statements filed by fileStatement, which `ur mail enable` brings after its person's yes
+// (Sidecar.ConfirmedStatements): a daemon's evs client files none by itself. Nil files by the binding's own.
+func (self *MailClient) EnableFiledBy(ctx context.Context, fileStatement EvsFileStatementFunction) (*MailEnabled, error) {
+	return self.enable(ctx, false, fileStatement)
 }
 
 // Enable, chosen where the person chose this device as the receiver (ChooseReceiverHere), which makes the mail repos
 // here on Community whatever GET /mail/status reads.
-func (self *MailClient) enable(ctx context.Context, chosen bool) (*MailEnabled, error) {
+func (self *MailClient) enable(ctx context.Context, chosen bool, fileStatement EvsFileStatementFunction) (*MailEnabled, error) {
 	binding, _, err := self.bound()
 	if err != nil {
 		return nil, err
@@ -828,6 +841,7 @@ func (self *MailClient) enable(ctx context.Context, chosen bool) (*MailEnabled, 
 	if err != nil {
 		return nil, err
 	}
+	repos = repos.FiledBy(fileStatement)
 	if _, ok := repos.MailConfigRepo(); !ok {
 		if !chosen {
 			if err := self.communityMayCreate(ctx, binding); err != nil {
@@ -1237,16 +1251,25 @@ func (self *MailClient) CheckSend(ctx context.Context, args *MailSendArgs) (*Smt
 // member's or/ holds them, found by the send_id its record names, so every device of the member answers alike, after
 // the send's o/ entry is gone too. A send still in o/ that no prover host has written outcomes for answers queued at
 // each of its domains (mail_send_result.go). ErrMailSendUnknown where the member's mailbox holds neither, as for mail
-// to the network's own addresses alone, which queues nothing; ErrMailSendUnavailable on the page Worker's leg.
+// to the network's own addresses alone, which queues nothing; ErrMailSendUnavailable on the page Worker's leg. A domain
+// that waits because the network has used up a daily limit names it (smtp_day_limit.go).
 func (self *MailClient) SendResult(ctx context.Context, sendId Id) (*SmtpSendResult, error) {
-	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
-		if err != nil {
-			return nil, err
-		}
-		// the receiver's or/, where a paired device's sends file their outcomes (STORAGE-814.md T77)
-		return remote.sendResult(ctx, sendId)
+	remote, err := self.remoteFor(ctx)
+	if err != nil {
+		return nil, err
 	}
-	return self.sendResult(ctx, sendId)
+	var result *SmtpSendResult
+	if remote != nil {
+		// the receiver's or/, where a paired device's sends file their outcomes (STORAGE-814.md T77)
+		result, err = remote.sendResult(ctx, sendId)
+	} else {
+		result, err = self.sendResult(ctx, sendId)
+	}
+	if err != nil {
+		return nil, err
+	}
+	self.nameDayLimit(ctx, result)
+	return result, nil
 }
 
 // Ends what the client built: mailcfg's follower, and kind mail's Lookup on its gate, which a registration still in

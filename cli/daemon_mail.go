@@ -119,12 +119,14 @@ type urMailAppParams struct {
 // mail.vault.put's params: each field left out keeps what the entry holds, and one given, empty included, replaces
 // it. entry_id left out makes a new entry.
 type urMailVaultPutParams struct {
-	Network   string           `json:"network,omitempty"`
-	EntryId   *sidecar.Id      `json:"entry_id,omitempty"`
-	Address   *string          `json:"address,omitempty"`
-	Title     *string          `json:"title,omitempty"`
-	Username  *string          `json:"username,omitempty"`
-	Password  *string          `json:"password,omitempty"`
+	Network  string      `json:"network,omitempty"`
+	EntryId  *sidecar.Id `json:"entry_id,omitempty"`
+	Address  *string     `json:"address,omitempty"`
+	Title    *string     `json:"title,omitempty"`
+	Username *string     `json:"username,omitempty"`
+	Password *string     `json:"password,omitempty"`
+	// The password rotates the site's, the old one written into the notes under its date.
+	Rotate    bool             `json:"rotate,omitempty"`
 	Urls      *[]string        `json:"urls,omitempty"`
 	Notes     *string          `json:"notes,omitempty"`
 	Totp      *urMailVaultTotp `json:"totp,omitempty"`
@@ -389,7 +391,7 @@ func urMailAppMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 // The update the params name, refusing a one-time auth both set and cleared, or one with an algorithm no word names.
 func (self *urMailVaultPutParams) update() (*sidecar.MailVaultEntryUpdate, error) {
 	update := &sidecar.MailVaultEntryUpdate{
-		Address: self.Address, Title: self.Title, Username: self.Username, Password: self.Password, Notes: self.Notes,
+		Address: self.Address, Title: self.Title, Username: self.Username, Password: self.Password, Rotate: self.Rotate, Notes: self.Notes,
 		Urls: self.Urls, ClearTotp: self.ClearTotp,
 	}
 	if self.EntryId != nil {

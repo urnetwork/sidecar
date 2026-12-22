@@ -39,6 +39,29 @@ func harnessMentorUnanswered(advice string) []string {
 	return named
 }
 
+// Lets the delivery consult read the result where its one consult came before a mark did, as at a first pass, which is
+// delivered before the last message a mark may name. The run's cap still holds.
+func (self *harnessAgent) reviewNewMarks() {
+	if !slices.ContainsFunc(self.threadCheck.asks, func(ask AgentWorkAsk) bool {
+		return ask.Answered != "" && self.threadCheck.checked[harnessAskKey(ask.Text)] != ask.Answered
+	}) {
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.mentor.changed = true
+}
+
+// Keeps the marks that stood once the mentor read the result, so it reads each of them once.
+func (self *harnessThreadCheck) marksChecked() {
+	self.checked = map[string]string{}
+	for _, ask := range self.asks {
+		if ask.Answered != "" {
+			self.checked[harnessAskKey(ask.Text)] = ask.Answered
+		}
+	}
+}
+
 // Takes back the marks of the named asks. Where the result stands, the same mark again is no new answer, so it stays
 // refuted; where the run goes on to repair it, the agent may mark the ask anew. A name that matches no marked ask
 // changes nothing.

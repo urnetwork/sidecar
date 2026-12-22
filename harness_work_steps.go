@@ -122,8 +122,11 @@ func (self *harnessAgent) recordStep(ctx context.Context, receipt *harnessStepRe
 }
 
 // Snapshot under the work lock. The caller owns the parent turn and
-// releases that lock before any activity that could wait on a child.
-func (self *agentWorkRun) readyChildren() (uint64, []AgentWorkStep) {
+// releases that lock before any activity that could wait on a child. In a
+// weak harness the steps keep the plan's own order, later ones included:
+// the model ordered them, and canStartStep holds back only what is past
+// the first pass's due point (§42.14).
+func (self *agentWorkRun) readyChildren(weak bool) (uint64, []AgentWorkStep) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.current == nil {
@@ -146,9 +149,12 @@ func (self *agentWorkRun) readyChildren() (uint64, []AgentWorkStep) {
 	}
 	var ready []AgentWorkStep
 	for _, step := range plan.Steps {
-		if step.Agent != nil && slices.Contains(graph.Ready, step.Id) && !(first && step.Pass == AgentWorkLater) {
+		if step.Agent != nil && slices.Contains(graph.Ready, step.Id) && (weak || !(first && step.Pass == AgentWorkLater)) {
 			ready = append(ready, step)
 		}
+	}
+	if weak {
+		return self.current.revision, ready
 	}
 	slices.SortStableFunc(ready, func(left, right AgentWorkStep) int {
 		a, b := slices.Contains(graph.CriticalPath, left.Id), slices.Contains(graph.CriticalPath, right.Id)
@@ -180,8 +186,9 @@ func (self *harnessAgent) startReadySteps(ctx context.Context) error {
 		return nil
 	}
 
-	goal, ready := self.run.work.readyChildren()
-	if self.harness.hostPool() != nil && !self.weakHarness() && len(ready) > 1 {
+	weak := self.weakHarness()
+	goal, ready := self.run.work.readyChildren(weak)
+	if self.harness.hostPool() != nil && !weak && len(ready) > 1 {
 		if plan, _ := self.run.work.deadlinePlan(); plan != nil {
 			if forecast, err := self.harness.hostPool().forecast(plan, self.profile == HarnessProfileEnclave); err == nil {
 				slices.SortStableFunc(ready, func(a, b AgentWorkStep) int {
@@ -190,16 +197,18 @@ func (self *harnessAgent) startReadySteps(ctx context.Context) error {
 			}
 		}
 	}
-	// the skeleton first, each part in the order above
-	slices.SortStableFunc(ready, func(a, b AgentWorkStep) int {
-		switch {
-		case a.Skeleton == b.Skeleton:
-			return 0
-		case a.Skeleton:
-			return -1
-		}
-		return 1
-	})
+	if !weak {
+		// the skeleton first, each part in the order above
+		slices.SortStableFunc(ready, func(a, b AgentWorkStep) int {
+			switch {
+			case a.Skeleton == b.Skeleton:
+				return 0
+			case a.Skeleton:
+				return -1
+			}
+			return 1
+		})
+	}
 	for _, step := range ready {
 		now := self.harness.clock.Now()
 		if self.canStartStep(step, self.deadlineSnapshot(now), now) != nil {

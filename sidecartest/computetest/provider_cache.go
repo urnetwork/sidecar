@@ -94,6 +94,9 @@ type FakePrefixCacheSettings struct {
 	RoutingKeyScoped bool
 	// Whether Responses' instructions are billed as uncached input outside the prefix, as on GPT-6.2 and later.
 	InstructionsUncached bool
+	// The tokens the provider's own template puts after a request's last block, where its answer opens: plain input, which
+	// no marker covers and no entry holds. 0; not negative.
+	OpeningTokenCount int64
 }
 
 // The defaults for form, the only place one is set: an automatic cache per account for Chat Completions and
@@ -204,7 +207,7 @@ func NewFakePrefixCache(settings *FakePrefixCacheSettings, clock sidecar.Clock) 
 	}
 	if settings.TokenByteCount <= 0 || settings.StepTokenCount <= 0 || settings.MinimumTokenCount < 0 ||
 		settings.Lifetime <= 0 || settings.LongLifetime <= 0 || settings.LookbackBlockCount <= 0 || settings.MarkerMaxCount <= 0 ||
-		settings.EntryMaxCount < 0 {
+		settings.EntryMaxCount < 0 || settings.OpeningTokenCount < 0 {
 		return nil, fmt.Errorf("%w: a cache setting out of range", ErrFakeProviderInvalid)
 	}
 	if clock == nil {
@@ -253,7 +256,7 @@ func (self *FakePrefixCache) Observe(key FakePrefixCacheKey, body []byte) (*Fake
 	prefix := bytes.Join(request.blocks, nil)
 	now := self.clock.Now()
 	usage := &FakePrefixCacheUsage{UncachedInstructionTokenCount: self.tokens(len(request.uncachedInstruction))}
-	usage.InputTokenCount = self.tokens(len(prefix)) + usage.UncachedInstructionTokenCount
+	usage.InputTokenCount = self.tokens(len(prefix)) + usage.UncachedInstructionTokenCount + self.settings.OpeningTokenCount
 
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

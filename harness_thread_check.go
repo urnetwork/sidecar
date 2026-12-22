@@ -12,6 +12,8 @@
 //	          reply the Harness files whatever is still unfiled, marked found
 //	weak      a weak agent's findings are filed by the Harness at once, marked found, with no follow-up (Q-HARN-33);
 //	          so are those of an agent launched with tools that leave out thread_file, which has nothing to file with
+//	children  a child's threads go to its parent in its answer, and the root run's check files what is left
+//	          (harness_thread_children.go)
 //	never     the check never tells the agent to run a git action and never loops: one follow-up at most a prompt; a
 //	          repository it cannot read is filed unverified
 //	result    agent_end carries leftOpen, the run's threads still counted (§7.6); a run that leaves nothing says
@@ -22,6 +24,7 @@ package sidecar
 import (
 	"context"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -41,6 +44,8 @@ type harnessThreadCheck struct {
 	asks         []AgentWorkAsk
 	// the marks the mentor found wrong, by harnessAskKey: the same mark again answers nothing (harness_ask_check.go)
 	refuted map[string]string
+	// the marks the mentor read against a result and let stand, by harnessAskKey
+	checked map[string]string
 	// the questions the reply the follow-up answered held, which its next reply may no longer repeat
 	prose    []string
 	ran      bool
@@ -106,12 +111,17 @@ func (self *harnessAgent) threadsLeftOpen(newMessages []*HarnessPiMessage, end *
 			return self.threadCheck.leftOpen
 		}
 		return nil
-	case HarnessStopBackgrounded:
-		return nil
 	}
 	settings := threads.store.Settings()
 	ctx, cancel := context.WithTimeout(threadRunContext(context.Background(), settings), settings.EndCheckTimeout)
 	defer cancel()
+	if end.stopReason == HarnessStopBackgrounded {
+		// the run goes on elsewhere and checks there: only what its children here left has no one else to file it
+		if self.parent == nil {
+			self.fileChildThreads(ctx, self.takeChildThreads(), nil)
+		}
+		return nil
+	}
 	return self.threadsFile(ctx, self.threadsGather(ctx, newMessages, true))
 }
 
@@ -233,23 +243,34 @@ func (self *harnessAgent) threadsGather(ctx context.Context, messages []*Harness
 	}
 	known, _ := threads.store.List(ctx)
 	for _, repository := range repositories {
-		tips := []EvsGitOid{}
-		for _, version := range known {
-			thread := version.Thread
-			if thread.State.Counted() && thread.Where.Oid != nil && threadRepositoryKey(thread.Where.Repository) == threadRepositoryKey(repository) {
-				tips = append(tips, *thread.Where.Oid)
+		if scan := self.threadsScan(ctx, repository, known); scan != nil {
+			if self.filesProgramBranches(ctx) {
+				scan.Findings = self.run.schedule.threads.others(scan.Findings)
 			}
+			gathered.scans = append(gathered.scans, scan)
 		}
-		scan, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: repository, Tips: tips, Settings: settings, Evs: self.threadScanEvs(), Reader: threadRepositoryReader(threads.store)})
-		if err != nil {
-			if !threadScanNoRepository(err) {
-				self.harness.log.Warningf("[harness]the end check's scan stopped: %v", err)
-			}
-			continue
-		}
-		gathered.scans = append(gathered.scans, scan)
 	}
 	return gathered
+}
+
+// One repository's scan against the tips of the threads known of it; nil where there is nothing there to read.
+func (self *harnessAgent) threadsScan(ctx context.Context, repository string, known []*ThreadVersion) *ThreadScanResult {
+	store := self.harness.threads.store
+	tips := []EvsGitOid{}
+	for _, version := range known {
+		thread := version.Thread
+		if thread.State.Counted() && thread.Where.Oid != nil && threadRepositoryKey(thread.Where.Repository) == threadRepositoryKey(repository) {
+			tips = append(tips, *thread.Where.Oid)
+		}
+	}
+	scan, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: repository, Tips: tips, Settings: store.Settings(), Evs: self.threadScanEvs(), Reader: threadRepositoryReader(store)})
+	if err != nil {
+		if !threadScanNoRepository(err) {
+			self.harness.log.Warningf("[harness]the end check's scan stopped: %v", err)
+		}
+		return nil
+	}
+	return scan
 }
 
 // A declaration accounts for the same thing only. Two questions from the same run need separate filings.
@@ -268,10 +289,11 @@ func (self *harnessAgent) threadsAccounted(ctx context.Context) map[string]bool 
 // The follow-up names only undecided findings. Unverified findings are the Harness's to file.
 func (self *harnessAgent) threadsUnfiled(ctx context.Context, gathered *harnessThreadGathered) []string {
 	accounted := self.threadsAccounted(ctx)
+	left := self.childThreadKeys()
 	named := []string{}
 	for _, scan := range gathered.scans {
 		for _, finding := range scan.Findings {
-			if finding.Unverified || accounted[finding.Key()] {
+			if finding.Unverified || accounted[finding.Key()] || left[finding.Key()] {
 				continue
 			}
 			named = append(named, harnessThreadNamed(finding))
@@ -360,8 +382,19 @@ func (self *harnessAgent) deliverThreadsFollowUp(ctx context.Context, text strin
 
 // Files what the check gathered: each scan reconciled (its evidence closing what it shows done, its findings filed,
 // marked found where nothing accounts for them), the last message's questions past the agent's, and the stopped asks;
-// then the run's counted threads, for agent_end.
+// then the run's counted threads, for agent_end. A child leaves its own findings and questions to its root's check.
 func (self *harnessAgent) threadsFile(ctx context.Context, gathered *harnessThreadGathered) []*HarnessThreadView {
+	if left := self.leaveChildThreads(); left != nil {
+		views := self.threadsFileLeaving(ctx, gathered, left)
+		if self.workEntryAgent().holdChildThreads(left) {
+			return views
+		}
+	}
+	return self.threadsFileLeaving(ctx, gathered, nil)
+}
+
+// threadsFile, keeping what no one filed yet in left where it is a child's; nil files it all.
+func (self *harnessAgent) threadsFileLeaving(ctx context.Context, gathered *harnessThreadGathered, left *harnessChildThreads) []*HarnessThreadView {
 	self.fileParkedThreads(ctx)
 	threads := self.harness.threads
 	settings := threads.store.Settings()
@@ -369,13 +402,51 @@ func (self *harnessAgent) threadsFile(ctx context.Context, gathered *harnessThre
 	accounted := self.threadsAccounted(ctx)
 	source := harnessThreadSourceOf(self.run.Id(), self.id, self)
 	keys := map[string]bool{}
+	views := []*HarnessThreadView{}
+	filed := map[string]bool{}
+	if left != nil {
+		versions, _ := threads.store.List(ctx)
+		for _, version := range versions {
+			if version.Thread.State.Counted() {
+				filed[version.Thread.Key()] = true
+			}
+		}
+	}
+	// a thread already in the person's vault keeps its state current; any other waits for the root's check
+	leaves := func(thread *Thread, into *[]*Thread) bool {
+		if left == nil || filed[thread.Key()] {
+			return false
+		}
+		named := left.thread(thread, settings)
+		*into = append(*into, named)
+		views = append(views, harnessThreadViewOf(&ThreadVersion{Thread: named, Flagged: self.run.Tainted()}))
+		return true
+	}
+	children := []*harnessChildThreads{}
+	leavers := map[string]*harnessChildThreads{}
+	scanned := map[string]bool{}
+	if self.parent == nil {
+		children = self.takeChildThreads()
+		for _, child := range children {
+			for _, finding := range child.findings {
+				leavers[finding.Key()] = child
+			}
+		}
+	}
 	for _, scan := range gathered.scans {
+		scanned[threadRepositoryKey(scan.Repository)] = true
 		for _, finding := range scan.Findings {
 			keys[finding.Key()] = true
 		}
 		_, err := ThreadReconcile(ctx, &ThreadReconcileArgs{
 			Store: threads.store, Scan: scan, Source: source,
 			Found: func(key string) bool { return !accounted[key] },
+			Attribute: func(thread *Thread) {
+				if child := leavers[thread.Key()]; child != nil {
+					*thread = *child.thread(thread, settings)
+				}
+			},
+			FileIf: func(thread *Thread) bool { return left == nil || !leaves(thread, &left.findings) },
 		})
 		if err != nil {
 			self.harness.log.Warningf("[harness]the end check did not file %s: %v", scan.Repository, err)
@@ -383,7 +454,7 @@ func (self *harnessAgent) threadsFile(ctx context.Context, gathered *harnessThre
 	}
 	self.fileProgramBranches(ctx)
 	for _, thread := range gathered.questions {
-		if accounted[thread.Key()] {
+		if accounted[thread.Key()] || left != nil && leaves(thread, &left.questions) {
 			continue
 		}
 		keys[thread.Key()] = true
@@ -414,15 +485,19 @@ func (self *harnessAgent) threadsFile(ctx context.Context, gathered *harnessThre
 	for _, wait := range gathered.waiting {
 		self.harness.questions.threadFiled(ctx, wait)
 	}
-	versions, _ := threads.store.List(ctx)
 	runId := self.run.Id()
-	views := []*HarnessThreadView{}
+	runs := map[Id]bool{runId: true}
+	maps.Copy(keys, self.fileChildThreads(ctx, children, scanned))
+	for _, child := range children {
+		runs[child.runId] = true
+	}
+	versions, _ := threads.store.List(ctx)
 	for _, version := range versions {
 		thread := version.Thread
 		if !thread.State.Counted() {
 			continue
 		}
-		if (thread.Source.RunId != nil && *thread.Source.RunId == runId) || slices.Contains(version.ProblemRunIds, runId) || keys[thread.Key()] {
+		if (thread.Source.RunId != nil && runs[*thread.Source.RunId]) || slices.Contains(version.ProblemRunIds, runId) || keys[thread.Key()] {
 			views = append(views, harnessThreadViewOf(version))
 		}
 	}

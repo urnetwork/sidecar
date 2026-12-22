@@ -324,6 +324,7 @@ func (self *Harness) ThreadReview(ctx context.Context) (*ThreadReview, error) {
 	if err != nil {
 		return nil, err
 	}
+	self.threads.work.drops.notice(versions)
 	backlogs, err := readThreadBacklogs(self.threads.reminders.local)
 	if err != nil {
 		return nil, err

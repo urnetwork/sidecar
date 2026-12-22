@@ -235,6 +235,11 @@ func (self *ApprovalGate) Authorize(ctx context.Context, action *SidecarAction, 
 
 	// A person's opt-in waits only on its own new request, never on a matching old action or harness.
 	if completion != nil {
+		if action.mayAsk != nil {
+			if err := action.mayAsk(ctx); err != nil {
+				return err
+			}
+		}
 		return completion.authorize(ctx, self, action, stored)
 	}
 
@@ -263,6 +268,11 @@ func (self *ApprovalGate) Authorize(ctx context.Context, action *SidecarAction, 
 
 	// 4: no decision yet: the request, the template's where the action asks one, and the harness's evidence on it
 	if !found {
+		if action.mayAsk != nil {
+			if err := action.mayAsk(ctx); err != nil {
+				return err
+			}
+		}
 		approvalId, err = self.request(ctx, action, stored, template, tainted, now)
 		if err != nil {
 			return err
@@ -577,6 +587,33 @@ func (self *Sidecar) ApprovalGate() (*ApprovalGate, error) {
 		return nil, fmt.Errorf("%w: no approval gate is installed", ErrApprovalNoState)
 	}
 	return gate, nil
+}
+
+// P as the installed gate's spend check reads it, for a check of a person's kept decision outside a spend
+// (mail_approved.go). ErrApprovalNoState with no approval gate installed.
+func (self *Sidecar) approvalSpendState() (SpendState, error) {
+	gate, err := self.ApprovalGate()
+	if err != nil {
+		return nil, err
+	}
+	return gate.args.states()
+}
+
+// Whether the installed gate holds a use of exactly this action by the run and agent, whose outcome Authorize answers
+// when the action comes again. False where no approval gate is installed or its ledger does not read.
+func (self *Sidecar) approvalReserved(action *StoredCanonicalAction, runId *Id, agentId *Id) bool {
+	gate, err := self.ApprovalGate()
+	if err != nil || gate.inbox.ensureLoaded() != nil {
+		return false
+	}
+	for _, candidate := range gate.inbox.candidates(action, nil, runId, agentId) {
+		approvalId := candidate.request.ApprovalId()
+		actionId := ApprovalActionId(approvalId, action.Bytes)
+		if state, err := gate.args.Ledger.State(approvalId); err == nil && state.FindReserve(actionId[:]) != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // Where one of this sidecar's approvals stands, the data behind ur://approval/{id} and RECORD-M3-09's approval_status:

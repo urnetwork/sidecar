@@ -54,6 +54,13 @@ type SidecarRevokeAuthority interface {
 	EntryTime(n uint64) (time.Time, bool)
 }
 
+// The names a device list shows, which the config head gives (§7.7). Optional beside SidecarAuthority: an authority
+// without it lists its devices unnamed.
+type SidecarClientNameAuthority interface {
+	// The client name of each sidecar that has one; empty while this device holds no config head.
+	ClientNames() map[Id]string
+}
+
 // The state the log gives a device's row, before any group view speaks.
 func memberDeviceState(admission *AclSidecar, suspended bool) string {
 	switch {
@@ -98,10 +105,15 @@ func (self *Sidecar) Devices() ([]MemberDevice, error) {
 		return []MemberDevice{}, nil
 	}
 	revokes, _ := authority.(SidecarRevokeAuthority)
+	names := map[Id]string{}
+	if named, ok := authority.(SidecarClientNameAuthority); ok {
+		names = named.ClientNames()
+	}
 	device := func(admission *AclSidecar) MemberDevice {
 		sidecarId, _ := IdFromBytes(admission.Row.GetSidecarId())
 		memberDevice := MemberDevice{
 			SidecarId: sidecarId,
+			Name:      names[sidecarId],
 			This:      sidecarId == identity.SidecarId,
 			ReadOnly:  sidecarIsPageWorker(admission.Row.GetCapabilities()),
 			Ephemeral: admission.Ephemeral,
@@ -139,6 +151,15 @@ func (self *Sidecar) Devices() ([]MemberDevice, error) {
 		}
 	}
 	return devices, nil
+}
+
+// SidecarClientNameAuthority over the head the newest state's base names.
+func (self *ConfigAuthority) ClientNames() map[Id]string {
+	state := self.client.State()
+	if state == nil {
+		return nil
+	}
+	return self.client.clientNames(state)
 }
 
 // SidecarRevokeAuthority over ConfigState: §16.6's approval-capable device, ACL's predicate.
