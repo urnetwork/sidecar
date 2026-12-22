@@ -13741,6 +13741,11 @@ spread    work past one host's capacity spreads to another: preparing many works
 profile   a host takes only work its profile runs: commands, builds and test shards go to hosts with a shell,
           the person's enclaves; the person's own devices take the Harness's own work (35.1), since CO-6
           stands (CO-71: "Keep CO-6 as is")
+commands  until the owner decides otherwise, a command, build or test shard runs on the host of the agent that
+          asked for it: one enclave reaches another only by a rule naming both (Q-HARN-9), an enclave's shell
+          takes no run's command from a tagged source (QD-2115), and a child holds no tool its parent lacks, so
+          a device's agent hands no enclave a shell; the scheduler sends none of these elsewhere and proposes
+          no enclave to run them on, since the time it would save would not be true
 power     a device on battery below 30%, or thermally throttled, sends its CPU-heavy work to the person's
           other hosts where they have room (35.19)
 gates     the scheduler never places work across a gate the agent didn't cross: work that would file kind 24,
