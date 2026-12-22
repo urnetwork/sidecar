@@ -628,6 +628,26 @@ func (self *ProgramSession) RecordPromptProgram(ctx context.Context, start *Prog
 	return nil
 }
 
+// Tells a person's session from a run of a program, where a Harness's programs can.
+type harnessPromptSessions interface {
+	promptSession(ctx context.Context, programId Id) bool
+}
+
+var _ harnessPromptSessions = (*ProgramSession)(nil)
+
+// Whether programId is still only the record of a session's first prompt, as the Harness observed it: every session
+// draws a program (§29.5), so its id alone does not make a run unattended (§49.10). A definition the person has
+// confirmed since, an imported or derived one, and one that cannot be read are programs.
+func (self *ProgramSession) promptSession(ctx context.Context, programId Id) bool {
+	store, err := self.store()
+	if err != nil || store == nil {
+		return false
+	}
+	version, err := store.Get(ctx, programId)
+	return err == nil && version != nil && version.Program != nil && version.Program.Kind == ProgramKindPrompt &&
+		version.Source == RecordSourceObserved
+}
+
 // RecordPromptProgram's write.
 func (self *ProgramSession) record(ctx context.Context, start *ProgramPromptStart) error {
 	store, err := self.store()
