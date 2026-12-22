@@ -52,12 +52,19 @@ func (self *harnessAgent) laterWork(reading HarnessDeadline) bool {
 	return later && !first
 }
 
+// Whether all that is left of a child is the answer its parent's first pass waits for. Its own first pass is then
+// delivered with nothing after it, and its parent's isn't until it has answered (§35.13).
+func (self *harnessAgent) owesFirstPass(reading HarnessDeadline, now time.Time) bool {
+	return self.parent != nil && (self.spec == nil || !self.spec.laterStep) && !reading.FirstReady.IsZero() && reading.LaterCount == 0 &&
+		!self.parent.laterWork(self.parent.deadlineSnapshot(now))
+}
+
 // Slack uses time left less the unsatisfied path. A child inherits the
 // position of its parent's step even when its own first pass is still open.
 func (self *harnessAgent) workRank() *harnessWorkRank {
 	now := self.harness.clock.Now()
 	reading := self.deadlineSnapshot(now)
-	rank := &harnessWorkRank{later: self.laterWork(reading), slack: time.Duration(1<<63 - 1)}
+	rank := &harnessWorkRank{later: self.laterWork(reading) && !self.owesFirstPass(reading, now), slack: time.Duration(1<<63 - 1)}
 	if self.parent != nil && self.step != nil {
 		plan, _ := self.parent.run.work.deadlinePlan()
 		if plan != nil {
