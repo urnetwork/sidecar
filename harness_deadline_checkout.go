@@ -199,12 +199,7 @@ func (self *harnessAgent) enterFolder(folder string) {
 	if self.workspace == nil {
 		return
 	}
-	files, ok := self.workspace.container.(harnessFolderFiles)
-	if !ok {
-		return
-	}
-	files.follow(folder)
-	if err := self.workspace.rescanNames("."); err != nil {
+	if err := self.workspace.followFolder(folder); err != nil {
 		self.harness.log.Warningf("[harness]could not list the files of the agent's folder")
 	}
 }
