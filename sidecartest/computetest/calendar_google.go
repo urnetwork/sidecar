@@ -334,10 +334,12 @@ func (self *FakeCalendarServer) googleFindWithLock(calendar *fakeCalendar, event
 		}
 		return event, master, true
 	}
-	masterId, suffix, ok := strings.Cut(eventId, "_")
-	if !ok {
+	// an imported series' own id holds underscores too
+	split := strings.LastIndex(eventId, "_")
+	if split < 0 {
 		return nil, nil, false
 	}
+	masterId, suffix := eventId[:split], eventId[split+1:]
 	master, ok := calendar.googleEvents[masterId]
 	if !ok || len(master.Recurrence) == 0 {
 		return nil, nil, false
