@@ -18,7 +18,7 @@
 // The first look at a repo leases main for it, unless another subscription of the client has. An owner-bound repo that
 // this sidecar does not write is asked at each look, since each of its reads leaves a receipt (§8.19).
 //
-// On every leg. Safe for concurrent use.
+// On every leg, its History and List where the client has them (evs_look_history.go). Safe for concurrent use.
 
 package sidecar
 
@@ -29,7 +29,6 @@ import (
 	"errors"
 	"io"
 	"maps"
-	"slices"
 	"sync"
 	"time"
 )
@@ -71,34 +70,6 @@ type evsHeadReader interface {
 type evsLookedRepo struct {
 	*EvsRepo
 	look *evsLook
-}
-
-// EvsRepo.History, or the answer held.
-func (self *evsLookedRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
-	answer, _, err := self.client.looks.answer(ctx, self, "history", args, func() (*evsLookAnswer, error) {
-		history, err := self.EvsRepo.History(ctx, args)
-		return &evsLookAnswer{history: history}, err
-	})
-	if err != nil {
-		return nil, err
-	}
-	history := *answer.history
-	history.Versions = slices.Clone(history.Versions)
-	return &history, nil
-}
-
-// EvsRepo.List, or the answer held.
-func (self *evsLookedRepo) List(ctx context.Context, args *EvsReadArgs) (*EvsListing, error) {
-	answer, _, err := self.client.looks.answer(ctx, self, "list", args, func() (*evsLookAnswer, error) {
-		listing, err := self.EvsRepo.List(ctx, args)
-		return &evsLookAnswer{listing: listing, passing: err == nil && listing.Offline != nil}, err
-	})
-	if err != nil {
-		return nil, err
-	}
-	listing := *answer.listing
-	listing.Entries = slices.Clone(listing.Entries)
-	return &listing, nil
 }
 
 // EvsRepo.ReadHead, or the answer held.
