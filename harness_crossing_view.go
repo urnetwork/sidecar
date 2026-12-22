@@ -77,10 +77,9 @@ func (self *Sidecar) crossingView(ctx context.Context, file *EnclaveSettingsFile
 	now := time.UnixMilli(max(state.TimeMs(), clockOrReal(self.clock).Now().UnixMilli()))
 	admission, ok := ConfigRowEnclaveAdmission(state.SidecarRow(guest))
 	source := AclSidecarSubject(guest)
-	current := acl.resolve(&source, now.UnixMilli())
+	// Its row names a sponsor beside its tags, which the ordinary subject checks deny to every enclave.
 	if !ok || !admission.Agents || admission.EnclaveTagId != EnclaveIdTagAtom(file.EnclaveId) ||
-		current.deny != 0 || current.sidecar == nil || !acl.agentsEnclaveAdmission(current.sidecar) ||
-		!agentsEnclaveAdmitted(current.sidecar, now.UnixMilli()) || !acl.EvsMember(guest, admission.MemberId, now) {
+		admission.MemberId == (Id{}) || acl.harnessEnclaveMember(source, now) != admission.MemberId {
 		return refuse("the enclave's admission does not hold")
 	}
 	component, err := sidecarComputeComponent[fetchEnclaveComponent](self, fetchEnclaveComponentName)

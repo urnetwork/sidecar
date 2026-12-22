@@ -247,6 +247,8 @@ type ProgramListSources struct {
 	Shares func(ctx context.Context) ([]*ProgramListShare, error)
 	// Appends a version (ProgramStore.Put). Nil refuses Favorite.
 	Put func(ctx context.Context, args *ProgramPutArgs) (*RecordEntryRef, error)
+	// Waits until every reader has the appended version (SidecarRecord.Land). Nil answers as soon as it is journaled.
+	Land func(ctx context.Context, refs []*RecordEntryRef) error
 	// Whether this sidecar acts for no person (§29.12). Nil reads as tagged, the closed reading.
 	Tagged func() bool
 	// This sidecar's id, whose agents run on this device.
@@ -394,6 +396,8 @@ type ProgramPage struct {
 	// failed and blocked items; nil where the agents' cards were not read, or no plan is readable.
 	Status *ProgramStatus     `json:"status,omitempty"`
 	Work   *AgentWorkSnapshot `json:"work,omitempty"`
+	// The devices its status counts as offline, for the page to name.
+	Unreachable []ProgramListPlace `json:"unreachable,omitempty"`
 }
 
 // An agent Stop could not reach from this device.
@@ -1200,6 +1204,7 @@ func (self *Sidecar) ProgramList() (*ProgramList, error) {
 		LocalAgents:   self.programLocalAgents,
 		Spend:         self.programListSpend(),
 		Put:           store.Put,
+		Land:          store.record.Land,
 		Tagged:        func() bool { return listenersSidecarTagged(self) },
 		SidecarId:     identity.SidecarId,
 		Now:           self.settings.ClockOrReal().Now,

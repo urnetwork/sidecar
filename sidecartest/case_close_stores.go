@@ -7,10 +7,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 type CasePrivacySettings struct {
@@ -102,15 +106,95 @@ func (self *CaseClose) ScanPrivacyAfter(name string, capture *PrivacyCapture, re
 		}
 		reading := NewCaseReading()
 		reading.Looked("items", len(items))
-		for _, finding := range capture.ScanItems(items).Findings {
-			// a secret the capture refused is the world scan's finding
-			if finding.NeedleKind != privacyNeedleRefused {
-				reading.Findf("%s", finding)
-			}
+		// what a rule refused, a secret or a frame, is the world scan's finding
+		findings, _, _ := capture.matchItems(items)
+		for _, finding := range findings {
+			reading.Findf("%s", finding)
 		}
 		return reading, nil
 	})
 }
+
+// The stores a Community network's own devices hold (§22.7's CC5; owner decision 816). A device's stands on its disk while
+// its daemon writes it, so each is read once: after the device has stopped, and before its folder goes. Safe for
+// concurrent use.
+type CaseHeldStores struct {
+	capture *PrivacyCapture
+	log     *CaseLog
+	// makes what Read finds a source of the privacy check, once
+	probe func()
+
+	stateLock  sync.Mutex
+	storeNames []string
+	itemCount  int
+	findings   []*PrivacyFinding
+}
+
+// Turns the privacy check on over what each device's Read finds. noneReason is for a case where no device holds a
+// network's store, and stands on the receipt; a store that a device holds after all is read all the same. Without it, a
+// case whose stores nobody read proves nothing, and fails.
+func (self *CaseClose) ScanHeldStores(name string, capture *PrivacyCapture, noneReason string) *CaseHeldStores {
+	self.reporter.Helper()
+	held := &CaseHeldStores{capture: capture, log: self.log}
+	held.probe = sync.OnceFunc(func() {
+		self.ProbeAfter(CaseCheckPrivacy, name, held.read)
+	})
+	if noneReason == "" {
+		held.probe()
+	} else {
+		self.LeaveSourceOut(CaseCheckPrivacy, name, noneReason)
+	}
+	return held
+}
+
+func (self *CaseHeldStores) read(ctx context.Context) (*CaseReading, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	reading := NewCaseReading()
+	reading.Looked(string(PrivacyClassStore), self.itemCount)
+	if 0 < len(self.storeNames) {
+		reading.Note("held by", strings.Join(self.storeNames, ", "))
+	}
+	for _, finding := range self.findings {
+		reading.Findf("%s", finding)
+	}
+	return reading, nil
+}
+
+// Looks through every store under a stopped device's folder: each network's directory under a <state>/store/ (§5.4). The
+// rest of the folder is the device's own, whose words may stand there.
+func (self *CaseHeldStores) Read(deviceName string, folder string) {
+	items, storeNames := []*PrivacyItem{}, []string{}
+	err := filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !entry.IsDir() || filepath.Base(filepath.Dir(path)) != "store" || !caseStoreDirectory.MatchString(entry.Name()) {
+			return nil
+		}
+		storeNames = append(storeNames, deviceName)
+		items = append(items, privacyTreeItems(PrivacyClassStore, deviceName+"'s store", os.DirFS(path))...)
+		return fs.SkipDir
+	})
+	if err != nil {
+		items = append(items, privacyUnreadItem(PrivacyClassStore, deviceName+"'s folder", fmt.Errorf("the folder could not be walked: %w", err)))
+	}
+	self.log.Add("privacy", "read stores", fmt.Sprintf("%s, %d", deviceName, len(storeNames)), err)
+	findings, _, _ := self.capture.matchItems(items)
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.itemCount += len(items)
+		self.storeNames = append(self.storeNames, storeNames...)
+		self.findings = append(self.findings, findings...)
+	}()
+	if 0 < len(items) {
+		self.probe()
+	}
+}
+
+// A network's directory under <state>/store/, as sidecar.StorageStoreDirectoryName names it.
+var caseStoreDirectory = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}(-[0-9a-f]{16})?$`)
 
 // A Redis family no row of metadata_list.yml names by its key, and what stands for the row: exactly one of Row with
 // Says, Earlier and Open.

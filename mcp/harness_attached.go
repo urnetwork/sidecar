@@ -71,6 +71,7 @@ func (self *McpServer) attachHandshake(ctx context.Context, session *McpSession,
 		return
 	}
 	networkId, err := self.daemon.ResolveNetwork(hello, "")
+	self.attached.noteUnselected(session, err)
 	if err != nil {
 		return
 	}

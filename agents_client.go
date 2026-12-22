@@ -61,6 +61,10 @@ type AgentsClientArgs struct {
 	Authority func() (AgentsAuthority, error)
 	// The repo's calls by its id: EvsClient.Repo's. Nil, or nil for a repo, reads and writes nothing.
 	Repo func(repoId Id) AgentsRepoAccess
+	// The repo as a model on this device may read it (DESIGN-COMPUTE §7.8, Q-HARN-10): in an enclave that reaches out,
+	// without the versions held for the sponsor's release (Sidecar.HeldAgentRepo). Nil, or nil for a repo, where nothing
+	// is ever held.
+	ModelRepo func(repoId Id) AgentsRepoAccess
 	// Creates an agents or agent repo bound to its creator's member: EvsClient.CreateRepo's, answering its id.
 	CreateRepo func(ctx context.Context, args *EvsCreateRepoArgs) (Id, error)
 	// The network's agent repo label key (EvsClient.AgentRepoLabelKey, QD-1434): what an agent repo's RepoCreate files
@@ -126,7 +130,10 @@ func NewAgentsClient(args *AgentsClientArgs) (*AgentsClient, error) {
 	if settings == nil {
 		settings = DefaultSkillSettings()
 	}
-	clock := args.Clock
+	clock := settings.clock
+	if clock == nil {
+		clock = args.Clock
+	}
 	if clock == nil {
 		clock = RealClock{}
 	}
@@ -162,6 +169,16 @@ func newSidecarAgents(sidecar *Sidecar) (*AgentsClient, error) {
 				return nil
 			}
 			return client.Repo(repoId)
+		},
+		ModelRepo: func(repoId Id) AgentsRepoAccess {
+			client := sidecar.EvsClient()
+			if client == nil {
+				return nil
+			}
+			if held := sidecar.HeldAgentRepo(client.Repo(repoId)); held != nil {
+				return held
+			}
+			return nil
 		},
 		CreateRepo: func(ctx context.Context, args *EvsCreateRepoArgs) (Id, error) {
 			client := sidecar.EvsClient()
@@ -346,6 +363,27 @@ func (self *AgentsClient) readCard(ctx context.Context, place *agentsPlace, name
 	})
 }
 
+// readCard at place for one pass: each name is read once, and the pass answers it again from that read.
+func (self *AgentsClient) cardReader(ctx context.Context, place *agentsPlace) func(name AgentName) (*AgentCardRead, error) {
+	type answer struct {
+		read *AgentCardRead
+		err  error
+	}
+	answers := map[AgentName]*answer{}
+	return func(name AgentName) (*AgentCardRead, error) {
+		if place.agentsRepo == nil {
+			return nil, ErrAgentsRepoAbsent
+		}
+		held := answers[name]
+		if held == nil {
+			held = &answer{}
+			held.read, held.err = self.readCard(ctx, place, name)
+			answers[name] = held
+		}
+		return held.read, held.err
+	}
+}
+
 // One card as a person's views and the agent_* tools show it.
 type AgentCardView struct {
 	*AgentCardRead
@@ -391,13 +429,19 @@ func (self *AgentsClient) Cards(ctx context.Context, includeRetired bool) ([]*Ag
 
 // The verified cards in the member's repo selected by place.
 func (self *AgentsClient) cardsAt(ctx context.Context, place *agentsPlace, includeRetired bool) ([]*AgentCardView, error) {
+	return self.cardsRead(ctx, place, includeRetired, self.cardReader(ctx, place))
+}
+
+// cardsAt, each card as the pass's cardReader answers it.
+func (self *AgentsClient) cardsRead(ctx context.Context, place *agentsPlace, includeRetired bool,
+	readCard func(name AgentName) (*AgentCardRead, error)) ([]*AgentCardView, error) {
 	names, err := self.cardNames(ctx, place)
 	if err != nil {
 		return nil, err
 	}
 	views := []*AgentCardView{}
 	for _, name := range names {
-		read, err := self.readCard(ctx, place, name)
+		read, err := readCard(name)
 		if errors.Is(err, ErrAgentCardWithheld) {
 			continue
 		}
@@ -448,10 +492,15 @@ func (self *AgentsClient) AgentRepo(ctx context.Context, name AgentName) (Id, er
 	if err != nil {
 		return Id{}, err
 	}
+	return self.agentRepoRead(place, name, self.cardReader(ctx, place))
+}
+
+// AgentRepo at place, each card as the pass's cardReader answers it.
+func (self *AgentsClient) agentRepoRead(place *agentsPlace, name AgentName, readCard func(name AgentName) (*AgentCardRead, error)) (Id, error) {
 	visited := map[AgentName]bool{}
 	for next := name; next != "" && !visited[next] && len(visited) <= self.settings.AncestorWalkMaxCount; {
 		visited[next] = true
-		read, err := self.readCard(ctx, place, next)
+		read, err := readCard(next)
 		if err != nil {
 			return Id{}, err
 		}
@@ -464,6 +513,19 @@ func (self *AgentsClient) AgentRepo(ctx context.Context, name AgentName) (Id, er
 		next = read.Card.Parent
 	}
 	return Id{}, fmt.Errorf("%w: %s has no agent repo, nor any ancestor", ErrAgentCardAbsent, name)
+}
+
+// Where the person's message to name lands, cardRepo the repo its standing card names: AgentRepo's, or the member's agents
+// repo, addressed to the agent, where neither the card nor an ancestor's names one, as an enclave's agent's while the
+// network's log takes no repo from an enclave. The shared inbox holds messages to one agent as well (§20.7's to row), and
+// every agent's watch reads it. An agent's own message is not sent there: only a broadcast's check lets a tainted run
+// write where every agent reads (§7.8).
+func (self *AgentsClient) personMessageRepo(ctx context.Context, place *agentsPlace, name AgentName, cardRepo Id) (Id, error) {
+	repoId, err := self.AgentRepo(ctx, name)
+	if errors.Is(err, ErrAgentCardAbsent) && cardRepo == (Id{}) && place.agentsRepoId != (Id{}) {
+		return place.agentsRepoId, nil
+	}
+	return repoId, err
 }
 
 // Writes card at name over the version base, the read's newest (0 creates), as this sidecar: ErrEvsPathMoved or an

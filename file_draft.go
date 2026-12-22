@@ -169,6 +169,18 @@ func (self *fileDraftCheckpoint) finish(ctx context.Context, dropped bool) error
 	return nil
 }
 
+// A dropped draft is live again with its edit as it was, and its thread is open.
+func (self *fileDraftCheckpoint) reopen(ctx context.Context, name string) error {
+	if self.body.DroppedMillis != 0 {
+		kept := *self.body
+		kept.DroppedMillis = 0
+		if err := self.replace(ctx, &kept); err != nil {
+			return err
+		}
+	}
+	return self.vault.file(ctx, self.id, name)
+}
+
 // A loaded draft is still based on the opened version. The first save
 // compares it with the current file and may require a merge or a choice.
 func (self *fileDraftCheckpoint) resume(ctx context.Context, id Id, expected *protocol.FileLink, name string, settings *FileEditorSettings, restore bool) (*fileEditorVersion, []byte, bool, error) {
@@ -182,12 +194,7 @@ func (self *fileDraftCheckpoint) resume(ctx context.Context, id Id, expected *pr
 	}
 	self.id, self.version, self.body, self.filed = id, version, body, true
 	if restore {
-		kept := *body
-		kept.DroppedMillis = 0
-		if err := self.replace(ctx, &kept); err != nil {
-			return nil, nil, false, err
-		}
-		if err := self.vault.file(ctx, id, name); err != nil {
+		if err := self.reopen(ctx, name); err != nil {
 			return nil, nil, false, err
 		}
 	}

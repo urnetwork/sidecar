@@ -19,9 +19,10 @@
 // sign-in for an existing stack (cloud.sign_in_begin with its id) opens the stack's outputs page in the console, where
 // the person takes Return to the app again. The adapter never creates a stack itself: its CreateStack refuses.
 //
-// What this build does not do yet: an enclave's stack, whose bootstrap bundle B and nonce the device makes (§11.7's
-// step 2, cloud-enclave-provider) and whose evidence the engine does not verify yet (cloud-attest), so create refuses
-// an enclave kind CLOUD_EVIDENCE; a lapsed invite's stack update, which the person approves in the console (question
+// An enclave's link carries beside those the bootstrap bundle B and the nonce the device made for it (§11.7's step 2),
+// which the wizard has only once it can verify the machine's evidence; without them create refuses CLOUD_EVIDENCE.
+//
+// What this build does not do yet: a lapsed invite's stack update, which the person approves in the console (question
 // storage-plan-cloud-restarts), so a lapsed invite answers CLOUD_ENROLL; and the typed 12-digit account number, which
 // waits on M8's check of alias ARNs for Roles Anywhere.
 
@@ -341,15 +342,14 @@ func (self *cloudAwsAdapter) CreateStack(ctx context.Context, args *CloudCreateA
 	return nil, cloudRefusal(CloudCodeSignIn, "an AWS stack is made in the person's own console from its quick-create link")
 }
 
-// The quick-create link for the stack args name, carrying the invite and this device's CA certificate (§11.7's step 3
-// on AWS), as a sign-in whose Return to the app EndSignIn takes.
+// The quick-create link for the stack args name, carrying the invite, this device's CA certificate and an enclave's B
+// and nonce (§11.7's step 3 on AWS), as a sign-in whose Return to the app EndSignIn takes.
 func (self *cloudAwsAdapter) BeginConsoleCreate(ctx context.Context, args *CloudCreateArgs) (*CloudSignInStart, error) {
 	if args == nil || args.Plan == nil || args.Identity == nil || args.StackId == (Id{}) {
 		return nil, cloudRefusal(CloudCodeInvalid, "a console create names its stack, plan and identity")
 	}
-	if cloudAwsKindIsEnclave(args.Plan.Kind) {
-		// §11.7's step 2: B and the nonce are cloud-enclave-provider's to make, and the evidence cloud-attest's to check
-		return nil, cloudRefusal(CloudCodeEvidence, "this build makes no AWS enclave's bootstrap bundle")
+	if cloudAwsKindIsEnclave(args.Plan.Kind) && (len(args.Bootstrap) == 0 || len(args.Nonce) != cloudAwsNonceByteCount) {
+		return nil, cloudRefusal(CloudCodeEvidence, "an enclave needs its bootstrap bundle and the device's nonce")
 	}
 	deviceCa, err := x509.ParseCertificate(args.Identity.CaCertificateDer)
 	if err != nil {
@@ -357,7 +357,7 @@ func (self *cloudAwsAdapter) BeginConsoleCreate(ctx context.Context, args *Cloud
 	}
 	link, err := cloudAwsQuickCreateLink(self.config, &cloudAwsLinkValues{
 		stackId: args.StackId, region: args.Plan.Region, kind: args.Plan.Kind, shape: args.Plan.Shape,
-		dataDiskGiB: args.Plan.DataDiskGiB, invite: args.Invite, deviceCa: deviceCa,
+		dataDiskGiB: args.Plan.DataDiskGiB, bootstrap: args.Bootstrap, nonce: args.Nonce, invite: args.Invite, deviceCa: deviceCa,
 	})
 	if err != nil {
 		return nil, cloudAwsRefusal(err)
@@ -589,6 +589,20 @@ func (self *cloudAwsAdapter) Stop(ctx context.Context, stack *CloudStackResource
 		return err
 	}
 	return cloudAwsRefusal(cloudAwsInstanceAct(ctx, self.client, self.config, session, stack.Region, "StopInstances", instanceId, self.now()))
+}
+
+// Terminates the stack's VM alone, its data volume and the stack's identities kept: what an enclave whose evidence was
+// refused loses (D-ENC-19). A VM already gone counts as deleted.
+func (self *cloudAwsAdapter) DeleteVm(ctx context.Context, stack *CloudStackResources) error {
+	session, instanceId, err := self.resourceSession(ctx, stack, cloudAwsNameInstance)
+	if err != nil {
+		return err
+	}
+	err = cloudAwsInstanceAct(ctx, self.client, self.config, session, stack.Region, "TerminateInstances", instanceId, self.now())
+	if cloudAwsIsNotFound(err) {
+		return nil
+	}
+	return cloudAwsRefusal(err)
 }
 
 // Moves the stopped VM to machineType and grows its data volume to dataDiskGiB (0: unchanged), under the role's

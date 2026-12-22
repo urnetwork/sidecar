@@ -119,6 +119,10 @@ type urNetworkStatus struct {
 	Config       string `json:"config,omitempty"`
 	ConfigReason string `json:"config_reason,omitempty"`
 	ConfigPin    uint64 `json:"config_pin,omitempty"`
+	// Where the log is held (§16.6): the position of the base that turned on the features ConfigLacks names, which this
+	// release does not implement. Nothing past it applies here before an update. Zero while the log follows on.
+	ConfigHeldAt uint64 `json:"config_held_at,omitempty"`
+	ConfigLacks  string `json:"config_lacks,omitempty"`
 	// The search index's share of the network's storage as the Sidecar last read it (D-QUOTA-10): counts and a time,
 	// nothing secret. Absent before any read.
 	IndexShare *sidecar.SidecarIndexShare `json:"index_share,omitempty"`
@@ -287,10 +291,20 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 			followerStatus := follower.Status()
 			networkStatus.Config, networkStatus.ConfigReason = string(followerStatus.State), followerStatus.Reason
 			networkStatus.ConfigPin = followerStatus.Pin.GetVersion()
+			if client := follower.Client(); client != nil {
+				networkStatus.setConfigHold(client.Fork())
+			}
 		}
 		statuses = append(statuses, networkStatus)
 	}
 	return statuses
+}
+
+// Names the hold the log stands at, if stop is one, so a held network never reads as one that follows (START-6).
+func (self *urNetworkStatus) setConfigHold(stop *sidecar.ConfigForkError) {
+	if stop.Held() && !stop.Rederiving {
+		self.ConfigHeldAt, self.ConfigLacks = stop.N, stop.UpgradeRequired.String()
+	}
 }
 
 // The name a person knows a hosted network by, empty while its label table holds none.
@@ -693,7 +707,7 @@ func installUrMcpCatalog(ctx context.Context, server *mcp.McpServer, sink mcp.Mc
 	return nil
 }
 
-// Runs the daemon until ctx ends, Close, or an auto-spawned daemon's idle exit.
+// Runs the daemon until ctx ends and the gateway's calls in flight with it, Close, or an auto-spawned daemon's idle exit.
 func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr error) {
 	evsReadExtension, err := urEvsReadOption(cli.settings, options)
 	if err != nil {
@@ -739,6 +753,14 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		gateway = newUrDaemonGateway(stateDirectory, settings, log)
 		defer gateway.Close()
 	}
+	drainGateway := func(ctx context.Context) {
+		if gateway != nil {
+			drainUrDaemonGateway(ctx, gateway, log)
+		}
+	}
+	// ctx is what the daemon serves on from here: an interrupt or a terminate ends it once the gateway has drained
+	ctx, stopServing := urDaemonServingContext(ctx, drainGateway)
+	defer stopServing()
 
 	var keyStore sidecar.SidecarKeyStore
 	keyStoreKind := osKeyStorePass
@@ -777,6 +799,8 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 
 	var localInference *urLocalInference
 	gatewayBusy := urDaemonGatewayBusy(gateway)
+	hosted := newUrDaemonHosted(ctx)
+	defer hosted.stop()
 	daemon, err := sidecar.NewDaemon(ctx, &sidecar.DaemonSettings{
 		Instance:       cli.instance,
 		StateDirectory: stateDirectory,
@@ -790,8 +814,11 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		Busy: func() bool {
 			return localInference.pulling() || (gatewayBusy != nil && gatewayBusy())
 		},
-		BeforeUnlock: func() { localInference.closePulls() },
-		Log:          log,
+		BeforeUnlock: func() {
+			localInference.closePulls()
+			hosted.end()
+		},
+		Log: log,
 	})
 	if err != nil {
 		if errors.Is(err, sidecar.ErrDaemonRunning) {
@@ -805,6 +832,9 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			return err
 		}
 	}
+	// the clock the hosted networks' api answers give, so a wrong clock here is named as one (device_clock.go)
+	sidecar.SetDeviceClockSkewSource(daemon)
+	defer sidecar.SetDeviceClockSkewSource(nil)
 	// §28.7's support log: this process's ring under <state>/support-log, which every Sidecar the daemon hosts writes
 	// through; its stop is recorded last, after every Sidecar has closed (cmd_support.go)
 	stopSupportLog, err := startUrSupportLog(daemon, stateDirectory, settings, ephemeral, autoSpawned, log)
@@ -815,7 +845,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	defer func() { stopSupportLog(urSupportStopReason(ctx, runErr, autoSpawned)) }()
 	// §16.6's presence prompt: the host's authenticator, nil where it has none (presence.go)
 	daemon.SetPresenceProvider(urPlatformPresenceProvider(stateDirectory, settings.Ingest, log))
-	instance, err := sidecar.NewSidecarInstance(ctx, &sidecar.SidecarInstanceArgs{
+	instance, err := sidecar.NewSidecarInstance(hosted.ctx, &sidecar.SidecarInstanceArgs{
 		Backend:   backend,
 		KeyStore:  keyStore,
 		MachineId: machineId,
@@ -867,6 +897,12 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		} else {
 			log.Warningf("[ur]this daemon cannot name its own ur, so its git tier takes no push: %s", err)
 		}
+		// a mount an earlier daemon served over http is served again, with no ur mount add
+		urDaemonClients.MountsLoaded = func(running *sidecar.Sidecar, mounts *sidecar.EvsMounts) {
+			if _, err := daemon.GitHttp().Serve(running, mounts); err != nil && !errors.Is(err, sidecar.ErrDaemonGitHttpNoMount) {
+				log.Warningf("[ur]git's http did not start: %s", err)
+			}
+		}
 	}
 	// §6.5's local engine, ur-engine's process client, and the pull its models come through: one for the instance, which
 	// every network it hosts shares (cmd_models.go); none on a daemon whose state is in memory
@@ -886,6 +922,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	// the bridges and ur tun end with the daemon, the tun's routes removed, on every path Run returns by; each network's
 	// bridge is built over its config follower (daemon_config.go)
 	bridgeArgs := urBridgeDaemonArgsOf(cli.instance, log)
+	harnessEvidence := mcp.NewHarnessEvidenceStore(settings.Ingest, settings.Clock)
 	bridgeArgs.Build = newUrBridgeBuild(&urBridgeBuildArgs{
 		StateDirectory: stateDirectory,
 		Listeners:      daemon.LocalListeners,
@@ -899,6 +936,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			}
 			return nil
 		},
+		Harness: harnessEvidence,
 	})
 	// sidecar.json's order of enrollment, which decides who routes a block two networks hold (§17.4)
 	bridgeArgs.JoinOrder = func() []sidecar.Id {
@@ -927,7 +965,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		log.Warningf("[ur]%s", urlsErr)
 	} else {
 		network.start = func(networkId *sidecar.Id) (*sidecar.Sidecar, error) {
-			running, err := sidecar.NewSidecar(ctx, &urSidecarHost{store: instance.Store(networkId), keyStore: keyStore}, nil, settings)
+			running, err := sidecar.NewSidecar(hosted.ctx, &urSidecarHost{store: instance.Store(networkId), keyStore: keyStore}, nil, settings)
 			if err != nil {
 				return nil, err
 			}
@@ -1057,16 +1095,17 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			Log:    log,
 		}),
 	})
-	defer func() {
-		closeCtx, cancel := context.WithTimeout(context.Background(), cli.settings.CloseTimeout)
-		defer cancel()
-		ingest.Close(closeCtx)
-	}()
 	// §16.18's harness OpenTelemetry (QD-822; status_telemetry.go): the telemetry listener on 127.0.0.1 at the port ur
 	// install sealed, taking its token for model calls alone, while Ingest.ModelCalls is on (M6's, off by
 	// default); it ends before the ingest it captures into
 	telemetry := mcp.NewIngestTelemetryListener(&mcp.IngestTelemetryListenerArgs{Ingest: ingest, StateDirectory: stateDirectory})
-	defer telemetry.Close()
+	hosted.sealRuns = func() {
+		telemetry.Close()
+		closeCtx, cancel := context.WithTimeout(context.Background(), cli.settings.CloseTimeout)
+		defer cancel()
+		ingest.Close(closeCtx)
+	}
+	defer hosted.end()
 	for _, method := range urTelemetryMethods(telemetry) {
 		if err := daemon.RegisterMethod(method); err != nil {
 			daemon.Close()
@@ -1080,16 +1119,18 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	}
 	// §16.6's harness evidence: each PermissionRequest the capture sealed, kept for a network's gate to ask about
 	// (MCP-M3-10), on the hook path after the ingest's capture
-	mcp.NewHarnessEvidenceStore(settings.Ingest, settings.Clock).Install(mcpServer)
+	harnessEvidence.Install(mcpServer)
 	// §16.6's config check over the seals ur install wrote (cmd_install.go): a harness with none, or
 	// whose files no longer hold ur's entries, taints its runs
-	configCheck := mcp.HarnessConfigCheck(mcp.NewHarnessConfigHashes(&mcp.HarnessConfigHashesArgs{
+	configHashes := mcp.NewHarnessConfigHashes(&mcp.HarnessConfigHashesArgs{
 		StateDirectory: stateDirectory,
 		Executable:     urHarnessExecutable,
 		Ingest:         settings.Ingest,
 		// while a hosted network's record_required is set, a fail-open install reads changed (status_settings.go)
 		RecordRequired: func() bool { return urDaemonRecordRequired(daemon.Sidecars()) },
-	}).Check)
+	})
+	configCheck := mcp.HarnessConfigCheck(configHashes.Check)
+	mcpServer.Binder().SetConfigSha256(configHashes.ConfigSha256)
 	// the skills ur install wrote kept in step with the release's set (cmd_install_refresh.go) and, where the daemon
 	// runs the gateway, the gateway's harness settings with the models key (cmd_gateway_refresh.go), before each check
 	refreshCtx, cancelRefresh := context.WithCancel(ctx)
@@ -1097,7 +1138,9 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	configCheck = urHarnessRefreshConfigCheck(refreshCtx, daemon, gateway != nil, stateDirectory, settings, log, configCheck)
 	mcpServer.Binder().SetConfigCheck(configCheck)
 	// a session of Grok Build's TUI is recorded once, by its own entries, where ur install wrote them (§38.6)
-	mcpServer.SetGrokTuiInstalled(func() bool { return mcp.GrokTuiInstalled(stateDirectory, settings.Ingest) })
+	mcpServer.SetGrokTuiInstalled(func(grokHome string) bool {
+		return mcp.GrokTuiInstalled(stateDirectory, urGrokDirectory(grokHome, home), settings.Ingest)
+	})
 	// the gateway's run handles bind through the same run bindings (DESIGN-COMPUTE §8.9; mcp's hook_bind_gateway.go)
 	if gateway != nil {
 		gateway.SetRunBinder(mcpServer.Binder().GatewayRunBinder())
@@ -1143,11 +1186,11 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	// DESIGN-COMPUTE §45.10's daily check, and §45.8's restart at the idle minute once ur update put another release at
 	// ur's stable path, which ends the daemon for its unit or the next ur to start again (daemon_update.go)
 	unit, _ := options.Bool("--unit")
-	update := startUrDaemonUpdate(ctx, cli, daemon, localInference, unit, autoSpawned, ephemeral, log)
+	update := startUrDaemonUpdate(ctx, cli, daemon, localInference, drainGateway, unit, autoSpawned, ephemeral, log)
 	defer update.stop()
-	// an interrupt or a terminate ends the run, which Accept alone would not see
-	stopOnSignal := context.AfterFunc(ctx, daemon.Close)
-	defer stopOnSignal()
+	// the serving context's end ends the run, which Accept alone would not see
+	stopRun := context.AfterFunc(ctx, daemon.Close)
+	defer stopRun()
 	log.Infof("[ur]daemon of instance %s serving", cli.instance)
 	err = daemon.Run()
 	if err != nil && !errors.Is(err, os.ErrClosed) {

@@ -55,10 +55,10 @@ func cloudProgressError(err error) (string, string) {
 
 // Starts a local create that belongs to ctx for its lifetime. The app polls Status for the step.
 func (self *CloudWizard) BeginCreate(ctx context.Context, params *CloudCreateParams) (*CloudCreateResult, error) {
-	return self.create(ctx, params, func(run func(context.Context)) bool {
+	return self.labeled(self.create(ctx, params, func(run func(context.Context)) bool {
 		go run(ctx)
 		return true
-	})
+	}))
 }
 
 // A new stack's durable id precedes the first step. Only the setup of the run belongs to the request. A caller
@@ -141,6 +141,7 @@ func (self *CloudWizard) stackStatus(ctx context.Context, stackId Id, listing bo
 		return nil, cloudRefusal(CloudCodeUnknownStack, "no such stack")
 	}
 	status.Record = read.Record
+	status.Label, status.Holder = self.verifiedLabel(read.Record)
 	if !listing && (status.Running || status.Code != "") {
 		return status, nil
 	}

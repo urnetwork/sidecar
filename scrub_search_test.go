@@ -239,6 +239,33 @@ func TestScrubFileWarnings(t *testing.T) {
 	}
 }
 
+// A file's own name warns though no history ever linked it, where the person may read it. A repo that does not answer
+// is left out.
+func TestScrubFileNamesWarnUnlinked(t *testing.T) {
+	list := newTestRedactionList(t, nil, 58)
+	linked, named, hidden, index, away := NewId(), NewId(), NewId(), NewId(), NewId()
+	repo := func(id Id, names ...string) *FileFindRepo {
+		return &FileFindRepo{Remote: EvsRepoRemote{Url: (&GitRemoteUrl{Network: "acme", RepoId: id}).String()}, Allow: func(name string) bool { return id != hidden || name == "" },
+			Names: func(context.Context, []byte, bool) (*FileNames, error) {
+				if id == away {
+					return nil, ErrEvsNoConfig
+				}
+				files := []*FileName{}
+				for _, name := range names {
+					files = append(files, &FileName{Path: name, Kind: "file"})
+				}
+				return &FileNames{RepoId: id, Files: files}, nil
+			}}
+	}
+	preview := &RedactionPreview{fileNames: map[Id]bool{linked: true}}
+	preview.scanFileNames(t.Context(), []byte("orchard-7f3a9c"), list.Settings(), []*FileFindRepo{
+		repo(named, "notes.md", "keys/orchard-7f3a9c.txt"), repo(hidden, "orchard-7f3a9c.txt"), repo(index, ".ur-index/orchard-7f3a9c"), repo(away), repo(NewId(), "orchard.txt"),
+	})
+	if len(preview.fileNames) != 2 || !preview.fileNames[linked] || !preview.fileNames[named] {
+		t.Fatalf("the preview warns of %v", preview.fileNames)
+	}
+}
+
 // Even a valid outer signature cannot reintroduce an old file identity,
 // an original hash or a substituted root in the replacement.
 func TestScrubRootReplacement(t *testing.T) {

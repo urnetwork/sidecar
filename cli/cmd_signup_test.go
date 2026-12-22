@@ -328,7 +328,7 @@ func TestUrAgentSignupFailureKeepsTheWallet(t *testing.T) {
 			if code, stdout, stderr = runTestAgentSignup(t, server.URL, state, nil, args...); code != urExitOk {
 				t.Fatalf("fault %d: run again: exit %d: %s", c.fault, code, stderr)
 			}
-			if !strings.Contains(stdout, "this run sent no payment") {
+			if !strings.Contains(stdout, "this run sent no payment") || !strings.Contains(stdout, server.URL+"/x402/agent/team_1month") {
 				t.Fatalf("fault %d: %q says nothing of the purchase", c.fault, stdout)
 			}
 		}

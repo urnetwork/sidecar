@@ -386,6 +386,9 @@ func (self *Folder) PageOut(ctx context.Context, request *EvsPageOutRequest) (*E
 			return nil, err
 		}
 		if sidecar.EvsWindowMaxEntryCount < entryCount+1 {
+			// the ref takes no push until a page-out finishes, so what stops it is said whatever the verbosity
+			self.log.Warningf("[evs] page-out of repo %s ref %s stands in the way of its pushes at %d entries: %v",
+				sidecar.EvsKeyId(request.RepoId), sidecar.EvsKeyId(request.RefId), entryCount, reason)
 			return nil, &EvsFoldBehindError{RetryAfter: self.settings.FoldBehindRetryAfter}
 		}
 		if self.log.V(1).Enabled() {

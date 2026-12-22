@@ -4,13 +4,18 @@
 package harnessbench
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -29,10 +34,10 @@ type ReleaseAudit struct {
 // Findings may be external hypotheses about a measurable component, or a static text diagnostic.
 // A decision is present only for a completed paired comparison.
 type AuditFinding struct {
-	Source   string
-	Note     string
-	Setting  string
-	Decision *SettingDecision
+	Source   string           `json:"source"`
+	Note     string           `json:"note"`
+	Setting  string           `json:"setting,omitempty"`
+	Decision *SettingDecision `json:"decision,omitempty"`
 }
 
 // The same scan covers both strengths. Ordinary lower-case permission words are not emphasis.
@@ -44,6 +49,13 @@ func (self *ReleaseAudit) scanText(name, text string) {
 	for _, phrase := range effortText.FindAllString(strings.Join(words, " "), -1) {
 		self.Findings = append(self.Findings, AuditFinding{Source: name, Note: "effort instruction: " + phrase})
 	}
+}
+
+// The same scan over text as a model reads it, a rendered prompt or a tool's description.
+func ScanModelText(name, text string) []AuditFinding {
+	report := &ReleaseAudit{}
+	report.scanText(name, text)
+	return report.Findings
 }
 
 // Fold adjacent strings and raw literals without evaluating calls, loading packages or running code.
@@ -100,35 +112,65 @@ func (self *ReleaseAudit) scanSource(name string, data []byte) error {
 	return nil
 }
 
+// What a file outside the Harness's own names holds when it gives an agent a tool, whose description a model reads.
+var toolRegistration = []byte("HarnessToolSpec{")
+
+// Reads one regular file of the release and scans it.
+func (self *ReleaseAudit) scanFile(source fs.FS, name string) error {
+	info, err := fs.Stat(source, name)
+	if err != nil || !info.Mode().IsRegular() {
+		return fmt.Errorf("missing release file %s", name)
+	}
+	data, err := fs.ReadFile(source, name)
+	if err != nil {
+		return err
+	}
+	self.Files[name] = sha256.Sum256(data)
+	if strings.HasSuffix(name, ".go") {
+		return self.scanSource(name, data)
+	}
+	self.scanText(name, string(data))
+	return nil
+}
+
 // The release's source snapshot, never a user's run or workspace. Only regular files in the release
-// inventory are read. A missing category is an incomplete audit, not an empty list of findings.
+// inventory are read: the Harness, its model adapters and its agents by name, every other file that
+// registers a tool, and the skills. A missing category is an incomplete audit, not an empty list of findings.
 func AuditRelease(source fs.FS) (*ReleaseAudit, error) {
 	report := &ReleaseAudit{Files: map[string][sha256.Size]byte{}}
-	for _, pattern := range []string{"harness_*.go", "infer_*.go", "agents_*.go", "skill/*/SKILL.md"} {
+	shipped := func(pattern string) ([]string, error) {
 		names, err := fs.Glob(source, pattern)
+		return slices.DeleteFunc(names, func(name string) bool { return strings.HasSuffix(name, "_test.go") }), err
+	}
+	for _, pattern := range []string{"harness_*.go", "infer_*.go", "agents_*.go", "skill/*/SKILL.md"} {
+		names, err := shipped(pattern)
 		if err != nil {
 			return nil, err
 		}
-		names = slices.DeleteFunc(names, func(name string) bool { return strings.HasSuffix(name, "_test.go") })
 		if len(names) == 0 {
 			return nil, fmt.Errorf("missing release audit files: %s", pattern)
 		}
 		for _, name := range names {
-			info, err := fs.Stat(source, name)
-			if err != nil || !info.Mode().IsRegular() {
-				return nil, fmt.Errorf("missing release file %s", name)
-			}
-			data, err := fs.ReadFile(source, name)
-			if err != nil {
+			if err := report.scanFile(source, name); err != nil {
 				return nil, err
 			}
-			report.Files[name] = sha256.Sum256(data)
-			if strings.HasSuffix(name, ".go") {
-				if err := report.scanSource(name, data); err != nil {
-					return nil, err
-				}
-			} else {
-				report.scanText(name, string(data))
+		}
+	}
+	names, err := shipped("*.go")
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range names {
+		if _, scanned := report.Files[name]; scanned {
+			continue
+		}
+		data, err := fs.ReadFile(source, name)
+		if err != nil {
+			return nil, err
+		}
+		if bytes.Contains(data, toolRegistration) {
+			if err := report.scanFile(source, name); err != nil {
+				return nil, err
 			}
 		}
 	}
@@ -136,6 +178,44 @@ func AuditRelease(source fs.FS) (*ReleaseAudit, error) {
 		return nil, fmt.Errorf("missing measured prompt or command text")
 	}
 	return report, nil
+}
+
+// The report as a release keeps it (§42.19): which release, the weak prompt's count beside its budget, each file
+// read by its digest, and the findings with what the bench decided of them.
+type ReleaseAuditReport struct {
+	Release             string            `json:"release"`
+	WeakPromptWords     int               `json:"weak_prompt_words"`
+	WeakPromptWordLimit int               `json:"weak_prompt_word_limit"`
+	CommandWords        int               `json:"ur_description_words"`
+	Files               map[string]string `json:"files"`
+	Findings            []AuditFinding    `json:"findings"`
+}
+
+// The audit of release as it is kept.
+func (self *ReleaseAudit) Report(release string) ReleaseAuditReport {
+	report := ReleaseAuditReport{Release: release, WeakPromptWords: self.WeakPromptWords, WeakPromptWordLimit: defaultScoreSettings().WeakPromptWordCount,
+		CommandWords: self.CommandWords, Files: map[string]string{}, Findings: append([]AuditFinding{}, self.Findings...)}
+	for name, digest := range self.Files {
+		report.Files[name] = hex.EncodeToString(digest[:])
+	}
+	return report
+}
+
+// Audits source and writes the report to path, where the release keeps it. Findings are for the release notes and the
+// bench, so they are no error.
+func KeepReleaseAudit(source fs.FS, release string, path string) (*ReleaseAudit, error) {
+	if !hasPin(release) {
+		return nil, errors.New("the audit's report names its release")
+	}
+	audit, err := AuditRelease(source)
+	if err != nil {
+		return nil, err
+	}
+	encoded, err := json.MarshalIndent(audit.Report(release), "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return audit, os.WriteFile(path, append(encoded, '\n'), 0o644)
 }
 
 // Test a release finding or removal proposal in the same runner as any other measured switch. The

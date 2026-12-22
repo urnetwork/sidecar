@@ -147,6 +147,24 @@ func TestUrBridgePublicTlsRawLinkAndTheWaitRunningOut(t *testing.T) {
 	}
 }
 
+// An http link publish prints the signed link its guests open, once, where the person who published reads it.
+func TestUrBridgePublicTlsPrintsTheGuestLink(t *testing.T) {
+	daemon := &testUrBridgeDaemon{}
+	guestLink := "https://docs.abcdefghij.sidecar.example/.well-known/ur/link?t=c3ludGhldGlj"
+	cli, out, _ := startTestUrSocketCli(t, daemon.method(sidecar.DaemonMethodTlsPublish, false, func(callCount int) (any, error) {
+		return &sidecar.DaemonTlsPublishReply{Publish: &sidecar.DaemonTlsPublishStatus{
+			Name: "tls/443/docs", Url: "https://docs.abcdefghij.sidecar.example", Audience: "link", AppMode: "http",
+			Passthrough: sidecar.TlsPublishPassthrough, GuestLink: guestLink, Serving: true,
+		}}, nil
+	}))
+	if code := cli.main(context.Background(), []string{"ur", "bridge", "public-tls", "docs:8080", "--audience=link"}); code != urExitOk {
+		t.Fatalf("exit %d", code)
+	}
+	if printed := out.String(); strings.Count(printed, "guest link  "+guestLink+"\n") != 1 || !strings.Contains(printed, "audience   link") {
+		t.Fatalf("printed %q", printed)
+	}
+}
+
 // --stop ends the publish unconfirmed, the subject's own filing, and exits 1 for a name this device does not publish;
 // --status lists the publishes, the certificates and a degraded CT watch.
 func TestUrBridgePublicTlsStopAndStatus(t *testing.T) {
@@ -402,8 +420,8 @@ func TestUrBridgePublicTlsRulesAlone(t *testing.T) {
 		}),
 	)
 	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"y"}}, nil }
-	if code := cli.main(context.Background(), []string{"ur", "bridge", "public-tls", "--rules", "blog", "--port=8443", "--route=/docs=optional",
-		"--invite=Ada@Example.com", "--network=acme"}); code != urExitOk {
+	if code := cli.main(context.Background(), []string{"ur", "bridge", "public-tls", "--rules", "blog", "--port=8443", "--route=/=required",
+		"--route=/docs=optional", "--route=/api=public", "--invite=Ada@Example.com", "--invite=ben@example.com", "--network=acme"}); code != urExitOk {
 		t.Fatalf("exit %d: %s", code, stderr.String())
 	}
 	if !strings.Contains(out.String(), "rules      saved in the network's config") || !strings.Contains(out.String(), "note: the name's grant carries no open routes") {
@@ -416,10 +434,10 @@ func TestUrBridgePublicTlsRulesAlone(t *testing.T) {
 	routes := &sidecar.DaemonTlsSetRoutesParams{}
 	invites := &sidecar.DaemonTlsSetInvitesParams{}
 	if json.Unmarshal(calls[0], routes) != nil || routes.Name != "tls/8443/blog" || routes.Network != "acme" ||
-		!reflect.DeepEqual(routes.Routes, []sidecar.TlsSignInRoute{{Prefix: "/docs", Mode: "optional"}}) {
+		!reflect.DeepEqual(routes.Routes, []sidecar.TlsSignInRoute{{Prefix: "/", Mode: "required"}, {Prefix: "/docs", Mode: "optional"}, {Prefix: "/api", Mode: "public"}}) {
 		t.Errorf("set_routes %s", calls[0])
 	}
-	if json.Unmarshal(calls[1], invites) != nil || invites.Name != "tls/8443/blog" || !reflect.DeepEqual(invites.Invites, []string{"ada@example.com"}) {
+	if json.Unmarshal(calls[1], invites) != nil || invites.Name != "tls/8443/blog" || !reflect.DeepEqual(invites.Invites, []string{"ada@example.com", "ben@example.com"}) {
 		t.Errorf("set_invites %s", calls[1])
 	}
 	writer = false
