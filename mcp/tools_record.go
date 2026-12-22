@@ -421,19 +421,21 @@ type mcpRunCoverageIn struct {
 
 // One run's coverage row.
 type mcpRunCoverageRowOut struct {
-	RunId    string   `json:"run_id"`
-	Log      string   `json:"log"`
-	Harness  string   `json:"harness,omitempty"`
-	Version  string   `json:"version,omitempty"`
-	Sources  []string `json:"sources"`
-	Gaps     []string `json:"gaps"`
-	FirstSeq uint64   `json:"first_seq"`
-	LastSeq  uint64   `json:"last_seq"`
-	Ended    bool     `json:"ended"`
-	Open     bool     `json:"open,omitempty"`
-	Time     string   `json:"time"`
-	Trust    string   `json:"trust"`
-	Stub     bool     `json:"stub,omitempty"`
+	RunId   string   `json:"run_id"`
+	Log     string   `json:"log"`
+	Harness string   `json:"harness,omitempty"`
+	Version string   `json:"version,omitempty"`
+	Sources []string `json:"sources"`
+	Gaps    []string `json:"gaps"`
+	// How the run found files and what became of those opened from it, in counts alone.
+	Files    *sidecar.RunFileCounts `json:"files,omitempty"`
+	FirstSeq uint64                 `json:"first_seq"`
+	LastSeq  uint64                 `json:"last_seq"`
+	Ended    bool                   `json:"ended"`
+	Open     bool                   `json:"open,omitempty"`
+	Time     string                 `json:"time"`
+	Trust    string                 `json:"trust"`
+	Stub     bool                   `json:"stub,omitempty"`
 }
 
 // run_coverage's data.
@@ -652,6 +654,7 @@ func addRecordTools(catalog *McpCatalog, recordOf mcpRecordOfFunction) {
 				Version:  row.Version,
 				Sources:  append([]string{}, row.Sources...),
 				Gaps:     append([]string{}, row.Gaps...),
+				Files:    row.Files,
 				FirstSeq: row.FirstSeq,
 				LastSeq:  row.LastSeq,
 				Ended:    row.Ended,

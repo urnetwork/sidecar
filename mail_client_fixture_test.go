@@ -75,7 +75,9 @@ func (self *mailTestLogger) snapshot() []string {
 type mailClientTestApi struct {
 	stateLock   sync.Mutex
 	enableCount int
-	status      *MailNetworkStatus
+	// what POST /mail/disable refuses with, while set
+	disableErr error
+	status     *MailNetworkStatus
 }
 
 func (self *mailClientTestApi) MailEnable(ctx context.Context) (*MailEnabled, error) {
@@ -84,6 +86,16 @@ func (self *mailClientTestApi) MailEnable(ctx context.Context) (*MailEnabled, er
 	self.enableCount += 1
 	self.status = &MailNetworkStatus{Enabled: true}
 	return &MailEnabled{EnabledTime: time.UnixMilli(testMailIngestPushMillis)}, nil
+}
+
+func (self *mailClientTestApi) MailDisable(ctx context.Context) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.disableErr != nil {
+		return self.disableErr
+	}
+	self.status = &MailNetworkStatus{}
+	return nil
 }
 
 func (self *mailClientTestApi) MailStatus(ctx context.Context) (*MailNetworkStatus, error) {

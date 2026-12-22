@@ -102,6 +102,17 @@ func urHarnessShowShort(idHex string) string {
 	return idHex[:min(8, len(idHex))]
 }
 
+// The model that answered a call and the effort it was asked for, empty where the record holds neither.
+func urHarnessShowModel(model string, effort sidecar.InferEffort) string {
+	switch {
+	case model == "":
+		return ""
+	case effort == "":
+		return model
+	}
+	return model + ", effort " + string(effort)
+}
+
 // Runs ur harness show.
 func runUrHarnessShow(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	params := &urHarnessShowParams{Run: urOptionString(options, "<run>"), Network: urOptionString(options, "--network"), Terminal: cli.stdoutIsTerminal()}
@@ -150,6 +161,11 @@ func printUrHarnessShow(cli *urCli, reply *urHarnessShowReply) {
 				cli.printf("  %s\n", node.Item)
 			}
 		}
+		for _, call := range reply.Calls {
+			if line := urHarnessShowModel(call.Model, call.Effort); line != "" {
+				cli.printf("call %d: %s\n", call.N, line)
+			}
+		}
 		if reply.Stubbed {
 			cli.printf("[the run's text prints only to a terminal]\n")
 		}
@@ -168,6 +184,9 @@ func printUrHarnessShow(cli *urCli, reply *urHarnessShowReply) {
 			call.Omitted, call.MailReferences)
 	}
 	cli.printf("\n")
+	if line := urHarnessShowModel(call.Model, call.Effort); line != "" {
+		cli.printf("%s\n", line)
+	}
 	for _, row := range call.Path {
 		if row.Check != string(sidecar.SessionCheckVerified) {
 			cli.printf("  node %s: %s, %s\n", urHarnessShowShort(row.NodeId), row.Check, row.Why)

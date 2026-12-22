@@ -120,4 +120,15 @@ func TestFileEditorOpenedLinkScope(t *testing.T) {
 	if err != nil || !standalone.NoSession || standalone.AgentId != nil || standalone.RunId != nil {
 		t.Fatal("standalone file attributed to a run")
 	}
+	// and so is the copy the person exports from it, until the session ends
+	for _, session := range []*harnessAgent{workspace.agent, nil} {
+		exported := &RecordDraft{Kind: RecordKindDisclosure, Source: RecordSourceApprover, NoSession: true}
+		if err := bindFileSession(exported, session); err != nil || exported.NoSession != (session == nil) || (exported.RunId == nil) != (session == nil) {
+			t.Fatalf("the export of session %v is filed as %+v: %v", session != nil, exported, err)
+		}
+	}
+	workspace.agent.id = NewId()
+	if err := bindFileSession(&RecordDraft{NoSession: true}, workspace.agent); err == nil {
+		t.Fatal("an export was filed under another agent's run")
+	}
 }

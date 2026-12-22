@@ -196,6 +196,11 @@ func TestMailRemoteAppsVaultCodesGroupsAndPeople(t *testing.T) {
 	if atReceiver, err := receiver.client.VaultEntry(ctx, entryId); err != nil || atReceiver.GetPassword() != password || len(atReceiver.GetTotp().GetSecret()) == 0 {
 		t.Fatalf("R's entry after E's update %+v: %v", atReceiver, err)
 	}
+	rotated := "third"
+	if entry, err := device.UpdateVaultEntry(ctx, &MailVaultEntryUpdate{EntryId: entryId, Password: &rotated, Rotate: true}); err != nil ||
+		!strings.HasSuffix(entry.GetNotes(), " old password: second") {
+		t.Fatalf("E's rotated password's notes %+v: %v", entry, err)
+	}
 	if _, err := device.UsedAt(ctx, entryId); err != nil {
 		t.Fatalf("E's Used at: %v", err)
 	}

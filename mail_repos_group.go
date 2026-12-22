@@ -154,7 +154,7 @@ func (self *MailRepos) CreateGroup(ctx context.Context, config *MailConfig, args
 	}
 	if !creation.Activated {
 		create := &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_GENERAL, Inbox: protocol.RepoInbox_REPO_INBOX_GROUP,
-			DisplayName: creation.DisplayName, Private: creation.Private, Confirmed: true}
+			DisplayName: creation.DisplayName, Private: creation.Private, Confirmed: true, FileStatement: self.createStatement}
 		if row == nil {
 			create.proposedRepoId = &creation.RepoId
 		} else {

@@ -60,7 +60,7 @@ func (self *urCli) runHarnessConsole(ctx context.Context, terminal *urHarnessCon
 	if err := self.callDaemon(ctx, urHarnessConsoleSessionMethod, &urHarnessConsoleSessionParams{Network: args.network}, true, &resume); err != nil {
 		resume = urHarnessConsoleSession{}
 	}
-	params := &sidecar.HarnessAgentParams{Network: args.network, Name: args.agentName, Model: args.modelName, Task: args.task, Watch: true}
+	params := &sidecar.HarnessAgentParams{Network: args.network, Name: args.agentName, Model: args.modelName, Task: args.task, Folder: urHarnessFolder(), Watch: true}
 	args.combination.apply(params)
 	if args.agentName == "" && args.modelName == "" && args.task == "" {
 		params.Agent = resume.Agent

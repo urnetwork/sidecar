@@ -5,7 +5,6 @@
 package sidecar
 
 import (
-	"bytes"
 	"context"
 )
 
@@ -21,17 +20,7 @@ func (self *Sidecar) computeConfigHead() (*ConfigState, *ConfigHead, bool) {
 	if state == nil || state.Base() == nil {
 		return nil, nil, false
 	}
-	base := state.Base()
-	var head *ConfigHead
-	if held := client.localHead.Load(); held != nil && base.GetConfigVersion() == held.version && bytes.Equal(base.GetConfigHeadSha256(), held.chain[:]) {
-		head = held.head
-	} else if client.args != nil {
-		if local, ok := client.args.Heads.(interface {
-			CachedConfigHead(uint64, []byte) *ConfigHead
-		}); ok {
-			head = local.CachedConfigHead(base.GetConfigVersion(), base.GetConfigHeadSha256())
-		}
-	}
+	head := client.heldHead(state)
 	return state, head, head != nil
 }
 

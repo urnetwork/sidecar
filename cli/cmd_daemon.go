@@ -897,6 +897,12 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		} else {
 			log.Warningf("[ur]this daemon cannot name its own ur, so its git tier takes no push: %s", err)
 		}
+		// a mount an earlier daemon served over http is served again, with no ur mount add
+		urDaemonClients.MountsLoaded = func(running *sidecar.Sidecar, mounts *sidecar.EvsMounts) {
+			if _, err := daemon.GitHttp().Serve(running, mounts); err != nil && !errors.Is(err, sidecar.ErrDaemonGitHttpNoMount) {
+				log.Warningf("[ur]git's http did not start: %s", err)
+			}
+		}
 	}
 	// §6.5's local engine, ur-engine's process client, and the pull its models come through: one for the instance, which
 	// every network it hosts shares (cmd_models.go); none on a daemon whose state is in memory
@@ -916,6 +922,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	// the bridges and ur tun end with the daemon, the tun's routes removed, on every path Run returns by; each network's
 	// bridge is built over its config follower (daemon_config.go)
 	bridgeArgs := urBridgeDaemonArgsOf(cli.instance, log)
+	harnessEvidence := mcp.NewHarnessEvidenceStore(settings.Ingest, settings.Clock)
 	bridgeArgs.Build = newUrBridgeBuild(&urBridgeBuildArgs{
 		StateDirectory: stateDirectory,
 		Listeners:      daemon.LocalListeners,
@@ -929,6 +936,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			}
 			return nil
 		},
+		Harness: harnessEvidence,
 	})
 	// sidecar.json's order of enrollment, which decides who routes a block two networks hold (§17.4)
 	bridgeArgs.JoinOrder = func() []sidecar.Id {
@@ -1111,7 +1119,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	}
 	// §16.6's harness evidence: each PermissionRequest the capture sealed, kept for a network's gate to ask about
 	// (MCP-M3-10), on the hook path after the ingest's capture
-	mcp.NewHarnessEvidenceStore(settings.Ingest, settings.Clock).Install(mcpServer)
+	harnessEvidence.Install(mcpServer)
 	// §16.6's config check over the seals ur install wrote (cmd_install.go): a harness with none, or
 	// whose files no longer hold ur's entries, taints its runs
 	configHashes := mcp.NewHarnessConfigHashes(&mcp.HarnessConfigHashesArgs{

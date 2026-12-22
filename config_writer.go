@@ -346,6 +346,12 @@ func (self *ConfigWriter) SaveHead(ctx context.Context, edit func(head *ConfigHe
 	return self.publish(ctx, false, edit, nil)
 }
 
+// SaveHead folded through the tip, for an edit that names what the log gained since the newest base's fold, a member who
+// just joined: compile judges a head by the rows at its fold. Answers the base's pin.
+func (self *ConfigWriter) SaveHeadFolded(ctx context.Context, edit func(head *ConfigHead) (*ConfigHead, error)) (*bridge.AuthPin, error) {
+	return self.publish(ctx, true, edit, nil)
+}
+
 // Publishes a base at the tip: folding through it when fold is set or the tail would pass the cap, else keeping the
 // previous base's fold, over the store's current head, a pending one included. Answers the base's pin.
 func (self *ConfigWriter) PublishBase(ctx context.Context, fold bool) (*bridge.AuthPin, error) {

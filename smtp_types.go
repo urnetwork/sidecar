@@ -185,6 +185,10 @@ type SmtpDomainOutcome struct {
 	UpdateTime time.Time
 	// The send's I-11 label.
 	TlsLevel SmtpTlsLevel
+	// deferred: the daily limit the network has used up, which holds the message back. MailClient.SendResult reads it
+	// from GET /smtp/status with each result (smtp_day_limit.go), so no record of the send and no other device's answer
+	// carries it. nil where none is, or where it could not be read.
+	DayLimit *SmtpDayLimit `json:"-"`
 }
 
 // What Check found for each recipient domain.

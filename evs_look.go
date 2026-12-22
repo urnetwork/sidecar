@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // A person's look at what their own repos hold. Opening the model picker, its task types and its filters stay on the
 // device (DESIGN-COMPUTE §40.17), so a look must tell no service that it happened, and a read tells evs. What is behind
 // the picker's rows stands in the person's repos all the same: their models key and acknowledgments in the vault, each
@@ -18,7 +20,8 @@
 // The first look at a repo leases main for it, unless another subscription of the client has. An owner-bound repo that
 // this sidecar does not write is asked at each look, since each of its reads leaves a receipt (§8.19).
 //
-// On every leg, its History and List where the client has them (evs_look_history.go). Safe for concurrent use.
+// On every leg but the iOS extension, which shows no one anything and looks at no repo (evs_read_extension.go). Safe for
+// concurrent use.
 
 package sidecar
 

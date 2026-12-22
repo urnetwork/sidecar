@@ -1,12 +1,15 @@
 // ur evs log's lines (EVS1-M2-38; DESIGN-DETAILS 16.2.5's History row and 16.2.7's metadata row; QD-833): each version
 // with its state, one this device ignores marked so, and one a later repair wrote over marked with that repair's
 // version. What History answers against evs, and which versions it marks, is the root's (evs_prefix_repair_test.go).
+// Then ur evs import and export, which take as long as the history they move (STORE-3).
 
 package main
 
 import (
+	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -78,5 +81,39 @@ func TestEvsLogPrintsAnUnmarkedHistoryAsBefore(t *testing.T) {
 	}
 	if got := urEvsLogLines(&sidecar.EvsHistory{}); len(got) != 0 {
 		t.Errorf("no versions: %q", got)
+	}
+}
+
+// An import and an export of a history that takes longer than a call may take still end well: the daemon's methods have
+// no request bound, and only ur's connection is under CallTimeout.
+func TestEvsImportAndExportOutlastTheCallTimeout(t *testing.T) {
+	const callTimeout = 2 * time.Second
+	for _, method := range urEvsRepoMethods(&urDaemonNetwork{}) {
+		if want := method.Name == urMethodEvsImport || method.Name == urMethodEvsExport; method.Long != want {
+			t.Errorf("%s is long: %t", method.Name, method.Long)
+		}
+	}
+	started := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		for _, name := range []string{urMethodEvsImport, urMethodEvsExport} {
+			if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: name, Long: true, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				// it starts after the caller's own timeout did, so the answer comes when that has passed
+				select {
+				case <-time.After(callTimeout + callTimeout/2):
+					return &urEvsRepoReply{Lines: []string{name + " ended"}}, nil
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	repoId := sidecar.NewId().String()
+	for _, part := range []string{"import", "export"} {
+		cli, stdout, stderr := newTestUrCli(started.socketPath)
+		cli.settings.CallTimeout = callTimeout
+		if code := cli.main(t.Context(), []string{"ur", "evs", part, repoId, t.TempDir()}); code != urExitOk || !strings.Contains(stdout.String(), "evs."+part+" ended") {
+			t.Errorf("ur evs %s: %d, %q, %q", part, code, stdout.String(), stderr.String())
+		}
 	}
 }

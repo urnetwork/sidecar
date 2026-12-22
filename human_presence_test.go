@@ -14,6 +14,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -248,6 +249,46 @@ func TestHumanInputDeviceReady(t *testing.T) {
 	}
 	if err := world.sidecar.humanInputRefusal(t.Context()); err != ErrHumanInputUnavailable {
 		t.Fatalf("a member with no other device was told %v", err)
+	}
+}
+
+// Over a verified log and the head its base names: the refusal offers the
+// member's other device once that one holds a presence key, and never the
+// device of another member (HUMAN-7, §37.15).
+func TestHumanInputRefusalNamesTheDevice(t *testing.T) {
+	net := newTestBridgeCompileNet(t)
+	net.namesFile = testConfigMarshal(t, &protocol.ConfigNameTable{Names: []*protocol.ConfigName{
+		{SidecarId: net.host.sidecarId.Bytes(), Name: "dana-laptop"},
+		{SidecarId: net.peer.sidecarId.Bytes(), Name: "dana-phone"},
+		{SidecarId: net.other.sidecarId.Bytes(), Name: "sam-phone"},
+	}})
+	keys := testPresenceKeys(t)
+	net.registerPresenceKey(net.other, keys[0])
+	client := &ConfigClient{}
+	client.configLog.Store(net.log)
+	device := &Sidecar{settings: &SidecarSettings{Clock: &testModelExitClock{now: time.UnixMilli(net.timeMs)}}}
+	device.identity = &SidecarIdentity{NetworkId: net.networkId, SidecarId: net.host.sidecarId}
+	device.authorities.authority = &ConfigAuthority{client: client}
+	device.configFollower.Store(&SidecarConfigFollower{
+		sidecar: device, state: NewMonitorValue(SidecarConfigFollowerStanding), client: client,
+	})
+	hold := func() {
+		base := net.log.State().Base()
+		held := &configClientLocalHead{version: base.GetConfigVersion(), head: net.view().Head()}
+		if copy(held.chain[:], base.GetConfigHeadSha256()) != len(held.chain) {
+			t.Fatal("missing head digest")
+		}
+		client.localHead.Store(held)
+	}
+	hold()
+	if err := device.humanInputRefusal(t.Context()); err != ErrHumanInputUnavailable {
+		t.Fatalf("with no presence key of the member's own: %v", err)
+	}
+	net.registerPresenceKey(net.peer, keys[1])
+	hold()
+	err := device.humanInputRefusal(t.Context())
+	if !errors.Is(err, ErrHumanInputUnavailable) || err.Error() != ErrHumanInputUnavailable.Error()+", such as dana-phone" {
+		t.Fatalf("with the phone's presence key registered: %v", err)
 	}
 }
 
