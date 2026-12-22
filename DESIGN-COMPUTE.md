@@ -14362,6 +14362,30 @@ draft     a draft of `open`'s editor (§39.16) opens in the editor, and its Save
           check, finishes it; a draft waiting for its store saves once the store is back
 ```
 
+**A branch an enclave holds.** The person's device finishes it, as it finishes a run's saved branch, and the enclave does only what its container alone can:
+
+```text
+asked     over the person's own management link (§7.12, §15.3), from an approval-capable device of the enclave's
+          sponsor, for a thread that enclave itself filed; the enclave checks both again at each request
+device    reads the branch's objects from the container, holds each to its id, merges it with the default branch
+          in its own memory, parses what changed, takes the approval (kind 32), and publishes the merge under
+          its own client. It runs no test, and the sheet says so
+enclave   commits the uncommitted files the sheet listed, only while they are byte for byte those, and pushes
+          that one branch under its own client and grants, as its agents' own `ur git push` does (owner
+          decision 81). It never moves the default branch, takes no approval and gets no key
+again     before the merge the device reads the pushed branch back from EVS: it is the reviewed tip, or one
+          commit of the reviewed files on it, else nothing is merged and the thread says to look again
+origin    the container's own config names it, so it is taken only where it is a listed general repository in EVS
+          that this device and that enclave may both read and write
+tainted   the branch comes from a container an agent shares, so its merge is published as untrusted data as the
+          branch is, and no standing approval covers it
+refused   with the reason on the sheet: an enclave that can't be reached or was stopped, an origin outside EVS,
+          a pull request, which a repository in EVS has none of, a stash, a linked worktree's changes, and work
+          on the default branch or on no branch, which the agent first puts on a branch
+closed    a branch the person finished isn't filed again while it stands at the finished tip, since an enclave
+          whose agents may not read the merge keeps its older refs
+```
+
 ### 36.13 Drop
 
 Drop can be undone (R-THR-6, D-THR-9; Q-THR-4, CO-73: "Archive 30 days, then delete (Recommended)"). A git bundle holds refs and commits only, not the index, the working tree or the stash, so Drop archives those as refs first:

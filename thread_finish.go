@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -33,11 +34,15 @@ type ThreadFinishEvidence struct {
 // Runners get no archive keys, journal or choice of approval scope.
 type threadWorkHost struct {
 	// the person's connections to hosts, for a scan; nil for none
-	reader  ThreadRepositoryReader
-	runner  ThreadFinishRunner
-	member  func() ThreadFinishRunner
-	policy  threadFinishPolicies
-	drops   *threadDrops
+	reader ThreadRepositoryReader
+	runner ThreadFinishRunner
+	member func() ThreadFinishRunner
+	policy threadFinishPolicies
+	drops  *threadDrops
+	// the files of the enclave of the person's that writes as holder, nil where none does (thread_container_work.go)
+	container func(ctx context.Context, holder Id) *threadContainerFiles
+	// the merge of a branch such a container holds (thread_finish_container.go)
+	branch  func(files *threadContainerFiles) ThreadFinishRunner
 	approve func(ctx context.Context, action *SidecarAction) error
 	// where a request for the person's approval stands, by the clock of those approvals; nil refuses to wait for one
 	approvals HarnessApprovals
@@ -53,7 +58,9 @@ type threadWorkDecision struct {
 	versions map[string]*ThreadVersion
 	runners  map[string]ThreadFinishRunner
 	standing map[string]bool
-	drop     *threadDropDecision
+	// the items whose work an enclave holds
+	held map[string]bool
+	drop *threadDropDecision
 }
 
 // What a sheet says where no session can take the work up: what to open, and on which device (§36.12).
@@ -66,6 +73,14 @@ func (self *threadWorkHost) noSession(v *ThreadVersion) string {
 		device = "the device holding " + v.Thread.Where.Repository
 	}
 	return fmt.Sprintf("Open Claude Code or another harness with sidecar on %s to finish this", device)
+}
+
+// The container that holds v's work, nil for a folder of a device and for a workspace, which EVS holds.
+func (self *threadWorkHost) containerOf(ctx context.Context, v *ThreadVersion) *threadContainerFiles {
+	if self.container == nil || v.Thread.What == ThreadWhatWorkspace || !path.IsAbs(v.Thread.Where.Repository) {
+		return nil
+	}
+	return self.container(ctx, threadHolder(v))
 }
 
 // Neither a question nor an editor draft, job or parked call can become a work command.
@@ -84,7 +99,7 @@ func threadFinishable(t *Thread) bool {
 // Only a vault thread can name the repository. The trusted runner verifies registration and source device.
 func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice, d *threadDecision, versions []*ThreadVersion) error {
 	host := &self.threads.work
-	d.work = &threadWorkDecision{batch: choice.All, versions: map[string]*ThreadVersion{}, runners: map[string]ThreadFinishRunner{}, standing: map[string]bool{}}
+	d.work = &threadWorkDecision{batch: choice.All, versions: map[string]*ThreadVersion{}, runners: map[string]ThreadFinishRunner{}, standing: map[string]bool{}, held: map[string]bool{}}
 	if choice.Verb != ThreadFinish {
 		err := host.previewDrop(ctx, d, choice)
 		if choice.Verb == ThreadDrop && errors.Is(err, ErrThreadReviewChanged) && host.refreshDrop(ctx, d) {
@@ -133,9 +148,13 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 			}
 			d.preview.Untrusted = true
 		}
-		practice, err := host.policy.practice(ctx, t.Where.Repository)
-		if err != nil {
-			return err
+		held, practice := host.containerOf(ctx, v), ""
+		if held == nil {
+			// a container's path is one many enclaves have, so no practice is kept under it: the merges tell it
+			var err error
+			if practice, err = host.policy.practice(ctx, t.Where.Repository); err != nil {
+				return err
+			}
 		}
 		if choice.Practice != "" {
 			if choice.All && choice.Repository == "" {
@@ -147,11 +166,27 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 		if t.What == ThreadWhatWorkspace && host.member != nil {
 			runner = host.member()
 		}
+		if held != nil {
+			if choice.Always {
+				// what an enclave holds is always looked at first
+				return ErrSidecarApprovalAuthority
+			}
+			runner = host.branch(held)
+		}
 		if runner == nil {
 			d.preview.Blocked = host.noSession(v)
 			return nil
 		}
 		step, err := runner.Inspect(ctx, v.clone(), practice)
+		if held != nil {
+			if blocked := held.finishBlocked(err); blocked != "" {
+				d.preview.Blocked = blocked
+				if errors.Is(err, errThreadContainerPull) {
+					d.preview.Need = "practice"
+				}
+				return nil
+			}
+		}
 		if errors.Is(err, ErrThreadNoSession) {
 			d.preview.Blocked = host.noSession(v)
 			return nil
@@ -176,9 +211,11 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 		if err := GitCheckRefName(GitBranchPrefix + step.Branch); err != nil {
 			return err
 		}
-		covered, err := host.policy.standing(*step)
-		if err != nil {
-			return err
+		covered := false
+		if held == nil {
+			if covered, err = host.policy.standing(*step); err != nil {
+				return err
+			}
 		}
 		if covered && !v.Flagged && !choice.Always {
 			d.work.standing[step.Thread] = true
@@ -199,6 +236,7 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 		previous[key] = *step
 		d.work.versions[step.Thread] = v
 		d.work.runners[step.Thread] = runner
+		d.work.held[step.Thread] = held != nil
 		plan.Items = append(plan.Items, *step)
 	}
 	if len(plan.Items) == 0 {
@@ -307,8 +345,16 @@ func (self *threadDecision) finishRepositories(ctx context.Context, host *thread
 			}
 		}
 	}
-	if err := host.policy.remember(ctx, plan); err != nil {
-		return err
+	kept := &ThreadFinishPlan{Always: plan.Always}
+	for _, step := range plan.Items {
+		if !self.work.held[step.Thread] {
+			kept.Items = append(kept.Items, step)
+		}
+	}
+	if len(kept.Items) != 0 {
+		if err := host.policy.remember(ctx, kept); err != nil {
+			return err
+		}
 	}
 	slots := make(chan struct{}, max(1, self.store.Settings().FinishParallel))
 	failures := make(chan error, len(groups))

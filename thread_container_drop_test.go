@@ -69,7 +69,13 @@ func newTestThreadEnclave(t *testing.T) *testThreadEnclave {
 	world.daemon = &Harness{clock: device.clock, container: container}
 	world.daemon.threads = &harnessThreads{harness: world.daemon, store: daemonStore}
 	host := &device.threads.work
+	host.container = world.files
 	host.drops.container = world.files
+	host.branch = func(files *threadContainerFiles) ThreadFinishRunner {
+		return newThreadContainerFinish(files, store.Settings(), func(context.Context, Id, string) (*GitEvsArgs, Id, error) {
+			return nil, Id{}, ErrSidecarApprovalAuthority
+		})
+	}
 	host.drops.name = func(id Id) string { return map[Id]string{world.laptop: "sam-laptop"}[id] }
 	host.drops.asker = func(id Id) bool { return id == world.laptop }
 	host.drops.waiting = host.carryDrops
@@ -345,6 +351,40 @@ func TestThreadContainerDropOfAStoppedEnclave(t *testing.T) {
 	world.decide(t, filed, ThreadRestore)
 	if reopened := world.thread(t, filed); reopened.State != ThreadStateOpen {
 		t.Fatalf("reopened as %+v", reopened)
+	}
+	sheet, err := world.device.PreviewThread(t.Context(), &ThreadChoice{Id: threadReviewId(filed.Thread.Id), Verb: ThreadFinish})
+	if err != nil || sheet.Blocked != "build1 was stopped, and the disk this work was on ended with it. There is nothing to finish" {
+		t.Fatalf("Finish of a stopped enclave's work: %+v, %v", sheet, err)
+	}
+}
+
+// Why an enclave's work can't be finished now is on its sheet, and no standing approval covers any of it.
+func TestThreadContainerFinishSaysWhyNot(t *testing.T) {
+	world := newTestThreadEnclave(t)
+	filed := world.file(t, "unmerged:fix-cache")
+	choice := &ThreadChoice{Id: threadReviewId(filed.Thread.Id), Verb: ThreadFinish}
+	blocked := func(want string) {
+		t.Helper()
+		sheet, err := world.device.PreviewThread(t.Context(), choice)
+		if err != nil || sheet.Blocked != want || sheet.Plan != nil {
+			t.Errorf("the sheet %+v, %v, want %q", sheet, err, want)
+			return
+		}
+		if err := world.device.ApplyThread(t.Context(), choice, sheet.Digest, SidecarActConfirmed); err == nil {
+			t.Error("a blocked Finish was applied")
+		}
+	}
+	blocked("Only a branch whose origin is in EVS can be finished from here. Finish this one in build1")
+	world.away = true
+	blocked("build1 can't be reached. Start it, then finish this")
+	world.away = false
+	always := *choice
+	always.Always = true
+	if sheet, err := world.device.PreviewThread(t.Context(), &always); !errors.Is(err, ErrSidecarApprovalAuthority) {
+		t.Errorf("a standing approval: %+v, %v", sheet, err)
+	}
+	if held := world.thread(t, filed); held.State != ThreadStateOpen || slices.Contains(world.asked, threadContainerPush) {
+		t.Errorf("the thread %+v after %v", held, world.asked)
 	}
 }
 
