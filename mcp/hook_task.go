@@ -238,7 +238,19 @@ func (self *McpServer) taskAtHook(ctx context.Context, hello *sidecar.DaemonHell
 		reply.Kind, reply.Decision = "permission", answer
 		return reply
 	}
-	if route.Path != "hook" && !(active && route.Path != "app-server" && event.Kind == HookEventStop) {
+	if active && event.StopError != "" {
+		// The turn ended on an error of the plan the session runs on. The
+		// harness reads no answer here, so nothing is handed to it.
+		event.attached.run.runLock.Lock()
+		result := event.attached.run.threadAssistant
+		event.attached.run.runLock.Unlock()
+		reason, limit := hookTurnFailure(event.StopError)
+		ctx, cancel := self.toldAfterHook(ctx)
+		defer cancel()
+		host.Complete(ctx, relay, route.Session, route.Path, route.Active, result, reason, limit)
+		return nil
+	}
+	if event.StopError != "" || route.Path != "hook" && !(active && route.Path != "app-server" && event.Kind == HookEventStop) {
 		return nil
 	}
 	switch event.Kind {
@@ -297,6 +309,22 @@ func (self *McpServer) taskAtHook(ctx context.Context, hello *sidecar.DaemonHell
 		return reply
 	}
 	return nil
+}
+
+// What the asking device is told of an event the harness takes no answer to
+// goes on after `ur hook` has left, within a bound of its own.
+func (self *McpServer) toldAfterHook(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), self.settings.Ingest.HookPathTimeout)
+}
+
+// How a run ends whose turn failed with the harness's own error word, and the
+// limit it reports where the plan's own limit ended it.
+func hookTurnFailure(word string) (reason string, limit string) {
+	switch word {
+	case "rate_limit", "billing_error":
+		return "limit", word
+	}
+	return "failed", ""
 }
 
 // Produce only the documented shape for this harness and matching event.

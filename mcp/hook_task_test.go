@@ -173,3 +173,33 @@ func TestAttachedWatchConnection(t *testing.T) {
 		t.Fatal("no trusted process owner")
 	}
 }
+
+// Claude Code ends a turn its plan's limit stopped with StopFailure, not Stop:
+// the event carries the error, no reply answers it, and only the plan's own
+// limit is one (BOT-6).
+func TestAttachedHookTurnFailure(t *testing.T) {
+	ingest := sidecar.DefaultSidecarSettings().Ingest
+	adapter, ok := HookAdapterFor(claudeHookHarness)
+	if !ok {
+		t.Fatal("unregistered hook")
+	}
+	for _, check := range []struct{ field, word, reason, limit string }{
+		{`"error":"rate_limit","error_details":"429 Too Many Requests",`, "rate_limit", "limit", "rate_limit"},
+		{`"error":"billing_error",`, "billing_error", "limit", "billing_error"},
+		{`"error":"server_error",`, "server_error", "failed", ""},
+		{``, "unknown", "failed", ""},
+	} {
+		event, err := adapter.Parse([]byte(`{"session_id":"ours","transcript_path":"/work/t.jsonl","cwd":"/work/project","hook_event_name":"StopFailure",`+
+			check.field+`"last_assistant_message":"synthetic limit"}`), ingest)
+		if err != nil || event.Kind != HookEventStop || event.StopError != check.word || event.Unknown || event.Drifted {
+			t.Fatalf("%q read as %+v, %v", check.field, event, err)
+		}
+		if reason, limit := hookTurnFailure(event.StopError); reason != check.reason || limit != check.limit {
+			t.Fatalf("%q ends the run as %q with limit %q", check.word, reason, limit)
+		}
+	}
+	event, err := adapter.Parse([]byte(`{"session_id":"ours","cwd":"/work/project","hook_event_name":"Stop","stop_hook_active":false}`), ingest)
+	if err != nil || event.StopError != "" {
+		t.Fatalf("a turn that ended by itself read as %+v, %v", event, err)
+	}
+}

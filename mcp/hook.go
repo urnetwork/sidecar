@@ -110,7 +110,10 @@ type HookEvent struct {
 	TranscriptPath string
 	PermissionMode string
 	Model          string
-	ToolKind       HookToolKind
+	// Why the turn ended where an error of the harness's model API ended it, in the harness's own word; empty for a turn
+	// that ended by itself.
+	StopError string
+	ToolKind  HookToolKind
 	// The tool, the harness's MCP prefix stripped.
 	ToolName string
 	// The MCP server the tool is of, empty for the harness's own tool.
