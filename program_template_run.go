@@ -278,6 +278,7 @@ func (self *templateRun) readRow(ctx context.Context, tree map[string]string, ch
 	if err != nil || check.Whole && len(report.tests) == 0 {
 		return nil, &templateBrokenCheck{tool: check.Tool}
 	}
+	report.withoutQuarantined(templateQuarantine(self.guard.base, self.day))
 	return report, nil
 }
 
