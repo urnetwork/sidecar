@@ -67,6 +67,34 @@ import (
 	sevtrust "github.com/google/go-sev-guest/verify/trust"
 )
 
+// The endorsement key a report's signer info names, empty for any other key.
+func attestSnpSigner(info sevabi.SignerInfo) string {
+	switch info.SigningKey {
+	case sevabi.VcekReportSigner:
+		return AttestSnpSignerVcek
+	case sevabi.VlekReportSigner:
+		return AttestSnpSignerVlek
+	}
+	return ""
+}
+
+// The endorsement key a report says signed it, empty for bytes that are no report. It verifies nothing: a guest asks it
+// of its own report, to know whether the report needs the host's certificate table.
+func attestSnpReportSigner(reportBytes []byte) string {
+	if len(reportBytes) != sevabi.ReportSize {
+		return ""
+	}
+	report, err := sevabi.ReportToProto(reportBytes)
+	if err != nil {
+		return ""
+	}
+	info, err := sevabi.ParseSignerInfo(report.GetSignerInfo())
+	if err != nil {
+		return ""
+	}
+	return attestSnpSigner(info)
+}
+
 // Verifies args.Report as §5.3's SEV-SNP block says (the file header): the claims of a report that passes every check,
 // or an *AttestTeeError naming the first that refused.
 func attestVerifySnp(ctx context.Context, args *attestSnpArgs) (*AttestSnpClaims, error) {
@@ -132,13 +160,8 @@ func attestVerifySnp(ctx context.Context, args *attestSnpArgs) (*AttestSnpClaims
 	if err != nil {
 		return nil, refuse(AttestTeeCheckFormat, "the report's signer info: %w", err)
 	}
-	signer := ""
-	switch signerInfo.SigningKey {
-	case sevabi.VcekReportSigner:
-		signer = AttestSnpSignerVcek
-	case sevabi.VlekReportSigner:
-		signer = AttestSnpSignerVlek
-	default:
+	signer := attestSnpSigner(signerInfo)
+	if signer == "" {
 		return nil, refuse(AttestTeeCheckSignature, "a report no endorsement key signed")
 	}
 	chipId := report.GetChipId()

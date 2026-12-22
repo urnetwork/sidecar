@@ -115,6 +115,8 @@ type HarnessRunArgs struct {
 	// The program the run is of and its agent's name in the definition, which its run file keeps. Nil for none.
 	Program   *Id
 	AgentName string
+	// How another agent launched this one, which its run file keeps. Nil for an agent of no launch.
+	Launch *RunLaunch
 	// The signed registration this run spends against, when the skill holds one.
 	billingAgentId *Id
 	// Required: the network's run store.
@@ -199,7 +201,7 @@ func NewHarnessRun(ctx context.Context, args *HarnessRunArgs) (*HarnessRun, erro
 	run.schedule, _ = ctx.Value(approvalScheduleContextKey{}).(*programScheduledRun)
 	scheduled := ctx.Value(approvalScheduleContextKey{}) != nil
 	err := args.Runs.Create(ctx, &RunFile{RunId: args.RunId, Harness: HarnessRunHarnessName, NativeHarness: true, Program: harnessProgramCopy(args.Program),
-		AgentName: args.AgentName, Scheduled: scheduled, Asker: args.Asker})
+		AgentName: args.AgentName, Launch: args.Launch, Scheduled: scheduled, Asker: args.Asker})
 	run.scheduleRestricted = scheduled
 	if errors.Is(err, ErrRunExists) {
 		previous, readErr := args.Runs.Get(args.RunId)

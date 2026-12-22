@@ -39,6 +39,10 @@ type threadWorkHost struct {
 	policy  threadFinishPolicies
 	drops   *threadDrops
 	approve func(ctx context.Context, action *SidecarAction) error
+	// where a request for the person's approval stands, by the clock of those approvals; nil refuses to wait for one
+	approvals HarnessApprovals
+	clock     Clock
+	carries   threadCarries
 	// cancels a request the person withdrew here, by their own signed cancel; nil where this device takes no approval
 	cancel func(ctx context.Context, approvalId Id) error
 }
@@ -215,8 +219,8 @@ func (self *threadDecision) personalFinishPlan() *ThreadFinishPlan {
 	return approval
 }
 
-// One person-originated approval for all steps without standing authority.
-func (self *threadDecision) applyWork(ctx context.Context, h *Harness, choice *ThreadChoice) error {
+// One person-originated approval for all steps without standing authority. tell hears that it waits for one.
+func (self *threadDecision) applyWork(ctx context.Context, h *Harness, choice *ThreadChoice, tell func(error)) error {
 	host := &h.threads.work
 	if choice.Verb != ThreadFinish {
 		if err := host.applyDrop(ctx, self, choice); err != nil {
@@ -244,7 +248,7 @@ func (self *threadDecision) applyWork(ctx context.Context, h *Harness, choice *T
 	}
 	action.Summary = stored.Action.DeviceAction.Title
 	action.Effect = &threadFinishEffect{canonical: bytes.Clone(stored.Bytes), decision: self, host: host}
-	if err := host.approve(ctx, action); err != nil {
+	if err := host.authorize(ctx, action, tell); err != nil {
 		return err
 	}
 	if action.Outcome == nil || action.Outcome.State != ApprovalOutcomeDone {

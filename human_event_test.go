@@ -106,7 +106,7 @@ func TestHumanInputRecordTellsHowFilled(t *testing.T) {
 	if len(shown) != 3 || shown[0].State != HarnessHumanInputWaiting || shown[0].Fields[0].Filled != "" || len(entries) != 2 {
 		t.Fatalf("%d private input events and %d entries", len(shown), len(entries))
 	}
-	for i, wanted := range []struct{ call, filled string }{{"first", HarnessHumanFilledTyped}, {"second", HarnessHumanFilledRun}} {
+	for i, wanted := range []struct{ call, filled string }{{call: "first", filled: HarnessHumanFilledTyped}, {call: "second", filled: HarnessHumanFilledRun}} {
 		recorded := testHumanInputEntry(t, entries[i])
 		if recorded.State != HarnessHumanInputAnswered || recorded.CallId != wanted.call || len(recorded.Fields) != 1 ||
 			recorded.Fields[0].Label != "synthetic field" || recorded.Fields[0].Kind != "text" || recorded.Fields[0].Filled != wanted.filled ||

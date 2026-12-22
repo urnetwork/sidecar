@@ -8,6 +8,7 @@ import (
 	"io"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -568,6 +569,8 @@ func TestFoldsBlockedUntilTheWindowReaches255ThenReleased(t *testing.T) {
 	world := newEvsWorld(t)
 	budget := newGatedBudget(world.host.Budget)
 	world.folder = world.otherFolder(budget)
+	lines := []string{}
+	world.folder.log = &capturingLogger{lines: &lines}
 	files := []sidecar.EvsTokenPath{worldPath("a"), worldPath("b"), worldPath("c"), worldPath("d")}
 	step := world.pageOutStep()
 	for version := uint64(1); version <= 255; version += 1 {
@@ -582,6 +585,10 @@ func TestFoldsBlockedUntilTheWindowReaches255ThenReleased(t *testing.T) {
 	var behind *EvsFoldBehindError
 	if !errors.As(err, &behind) || behind.RetryAfterMs() != 1000 || world.head.Version() != 255 {
 		t.Fatalf("past 255: %v at version %d", err, world.head.Version())
+	}
+	// the one refusal says what stands in the way
+	if len(lines) != 1 || !strings.Contains(lines[0], sidecar.EvsKeyId(world.repoId)) || !strings.Contains(lines[0], "no P2 budget now") {
+		t.Fatalf("the refusal's log is %q", lines)
 	}
 	budget.open()
 	for _, want := range []struct {

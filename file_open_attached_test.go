@@ -174,6 +174,65 @@ func TestFileEditorAttachedWorkspace(t *testing.T) {
 	}
 }
 
+// The apps name the session a file is opened in by its agent. An attached agent's file is read and saved at its host, a
+// path there never falls back to this device, and once the link has gone the card names the host that is away.
+func TestFileEditorFollowsAnAttachedAgent(t *testing.T) {
+	host, workspace, agentId := testFileEditorHost(t)
+	phone, _, _ := testFileEditorHost(t)
+	const name = "notes.md"
+	asked := FileOpenArgs{AgentId: agentId.String(), Path: name}
+	ctx := t.Context()
+	if cards, err := phone.FileCards(ctx, asked); err == nil && len(cards.Cards) != 0 {
+		t.Fatalf("an agent of no attached host showed %+v", cards)
+	}
+	caller, receiver, _ := newTestHarnessRpcSession(t, testHarnessPersonHeader(), HarnessRpcModeSession, DefaultHarnessSettings())
+	detach, err := phone.AttachFileSession("enclave:build1", &testFileSessionLink{caller: caller, receiver: receiver, handle: host.FileSessionHandler(agentId)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(detach)
+	phone.nameFileSession("enclave:build1", agentId)
+	cards, err := phone.FileCards(ctx, asked)
+	if err != nil || len(cards.Cards) != 1 || cards.Cards[0].Location != "enclave:build1" || cards.Cards[0].Preview != "before" || cards.Cards[0].ReadOnly != "" {
+		t.Fatalf("the card %+v, %v", cards, err)
+	}
+	if args := phone.fileHostArgs(asked); args.Host != "enclave:build1" || args.AgentId != "" || args.Path != name {
+		t.Fatalf("the file leads to %+v", args)
+	}
+	for _, elsewhere := range []FileOpenArgs{
+		{AgentId: agentId.String(), Path: "ur://notes.example/notes.md"},
+		{AgentId: NewId().String(), Path: name},
+		{Path: name},
+	} {
+		if args := phone.fileHostArgs(elsewhere); args != elsewhere {
+			t.Fatalf("%+v leads to %+v", elsewhere, args)
+		}
+	}
+	for _, outside := range []string{"/etc/passwd", "../private"} {
+		if cards, err := phone.FileCards(ctx, FileOpenArgs{AgentId: agentId.String(), Path: outside}); !errors.Is(err, errHarnessDesignNotAllowed) {
+			t.Fatalf("%s showed %+v, %v", outside, cards, err)
+		}
+	}
+	detach()
+	away, err := phone.FileCards(ctx, asked)
+	if err != nil || len(away.Cards) != 1 || away.Cards[0].Path != name || away.Cards[0].Location != "enclave:build1" ||
+		away.Cards[0].ReadOnly != "build1 is offline" || away.Cards[0].Preview != "" {
+		t.Fatalf("the card of a host that is away %+v, %v", away, err)
+	}
+	if cards, err := phone.FileCards(ctx, FileOpenArgs{AgentId: agentId.String(), Path: "/etc/passwd"}); !errors.Is(err, errHarnessDesignNotAllowed) {
+		t.Fatalf("a path outside showed %+v, %v while the host was away", cards, err)
+	}
+	if opened, err := phone.FileOpen(ctx, asked); !errors.Is(err, ErrFileHostAway) || err.Error() != "build1 is offline" {
+		t.Fatalf("opened %+v, %v", opened, err)
+	}
+	if err := fileHostAway("device:" + NewId().String()); err != ErrFileHostAway {
+		t.Fatalf("a host without a name is told as %v", err)
+	}
+	if data, _, err := workspace.ReadFile(name, 1024); err != nil || string(data) != "before" {
+		t.Fatalf("the host's file reads %q, %v", data, err)
+	}
+}
+
 // A small transport bound exercises the whole multi-part exchange and
 // the single-save escape. Each operation uses the real session codec.
 func TestFileEditorAttachedLineBound(t *testing.T) {

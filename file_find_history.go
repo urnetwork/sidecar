@@ -189,6 +189,16 @@ func (self *Sidecar) findFiles(ctx context.Context, args FileFindArgs, repos []*
 	if history != nil && !history.valid() {
 		return nil, ErrSearchCursorExpired
 	}
+	if list := self.historyList(); list != nil {
+		// a file keeps a name that holds a redacted value (§39.18), and no line about it says the value again
+		projection := scrubHistory{RedactionList: list}
+		for _, match := range out.Files {
+			match.Why = projection.historyName(match.Why)
+		}
+	}
+	if local && args.Path == "" {
+		coverage = fileHostsCoverage(coverage, self.fileHosts())
+	}
 	out.Coverage = coverage
 	return out, nil
 }

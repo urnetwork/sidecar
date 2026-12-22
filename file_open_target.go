@@ -90,7 +90,7 @@ func (self *Sidecar) fileTarget(agentId, name string, settings *FileEditorSettin
 	return nil, errHarnessDesignNotAllowed
 }
 
-// The branch as the store's calls take it: nil for main, whose address names none. An empty name is no branch to them.
+// The ref the store reads and writes: nil for an address without one, which is the main ref. An empty name is no ref.
 func (self *fileEvsTarget) refName() []byte {
 	if self.ref == "" {
 		return nil

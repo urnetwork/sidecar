@@ -129,8 +129,12 @@ func (self *Sidecar) humanInputRefusal(ctx context.Context) error {
 		return ErrHumanInputUnavailable
 	}
 	own := authority.Admission(identity.SidecarId)
+	if own == nil {
+		return ErrHumanInputUnavailable
+	}
 	names, err := self.computeConfigSidecarNames(ctx)
-	if own == nil || err != nil {
+	if err != nil {
+		loggerOrDefault(self.log).Warningf("[human]the devices' names do not read, so a refusal names none: %v", err)
 		return ErrHumanInputUnavailable
 	}
 	devices := self.otherDevices()
