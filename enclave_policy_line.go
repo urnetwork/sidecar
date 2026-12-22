@@ -7,7 +7,12 @@
 //	{"cathedral": {
 //	  "dedicated_host": "<Cathedral's id of URnetwork's dedicated host>",
 //	  "amd_chip_id": "<that host's chip, lowercase hex>",
-//	  "room_images": [{"version": "<B's image_version>", "sha256": "<the room image's digest, lowercase hex>"}]}}
+//	  "room_images": [{"version": "<B's image_version>", "sha256": "<the room image's digest, lowercase hex>",
+//	    "payload_root_sha256": "<the image's payload root hash, lowercase hex>", "expires_ms": <ms since the epoch>}]}}
+//
+// payload_root_sha256 and expires_ms come together or not at all. B carries the first (§11.7 step 2) and the guest
+// checks it, and the second is the incarnation's admission's not_after (§11.11). An image pinned without them reads,
+// but no device makes a room of it (RoomImage below), since nothing but the signed policy may say either.
 //
 // The broker makes no room but on these pins (computeservice's Cathedral adapter): what its own settings name only has
 // to agree with them. The pins say where a room is placed and which image it was asked to boot. They are no evidence
@@ -16,11 +21,14 @@
 package sidecar
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 )
 
 // What a policy that pins no usable room for a provider wraps: no line, one this build cannot read, or one without the
@@ -49,6 +57,35 @@ type EnclaveRoomImagePin struct {
 	Version string `json:"version"`
 	// The image's digest.
 	Sha256 string `json:"sha256"`
+	// The image's payload root hash, which a device puts in B and the guest checks. Empty for an image no device may
+	// make a room of.
+	PayloadRootSha256 string `json:"payload_root_sha256,omitempty"`
+	// When the image's profile ends, ms since the epoch: an incarnation's admission ends with it. Zero with an empty
+	// payload root.
+	ExpiresMs int64 `json:"expires_ms,omitempty"`
+}
+
+// The image a device makes a new room of at nowMs: the first the policy lists, in its authors' order, that says its
+// payload root and has not ended. ErrEnclavePolicyPins where it lists none.
+func (self *EnclaveCathedralPins) RoomImage(nowMs int64) (*EnclaveRoomImage, error) {
+	if self == nil {
+		return nil, fmt.Errorf("%w: it names no provider", ErrEnclavePolicyPins)
+	}
+	for _, image := range self.RoomImages {
+		if image == nil || image.PayloadRootSha256 == "" || image.ExpiresMs <= nowMs {
+			continue
+		}
+		payloadRoot, err := hex.DecodeString(image.PayloadRootSha256)
+		if err != nil || len(payloadRoot) != sha256.Size {
+			continue
+		}
+		return &EnclaveRoomImage{
+			Version:           image.Version,
+			PayloadRootSha256: [sha256.Size]byte(payloadRoot),
+			ProfileExpiresMs:  image.ExpiresMs,
+		}, nil
+	}
+	return nil, fmt.Errorf("%w: it pins no current room image with its payload root", ErrEnclavePolicyPins)
 }
 
 // The digest pinned for version, empty for a version the policy does not pin.
@@ -104,6 +141,11 @@ func (self *EnclaveCathedralPins) check(settings *AttestSettings) error {
 	for i, image := range self.RoomImages {
 		if image == nil || !word(image.Version) || !computePolicyHex(image.Sha256, 32) {
 			return errors.New("cathedral has a room image without a version or a SHA-256 in lowercase hex")
+		}
+		// a zero root is no root: B would name nothing
+		if image.ExpiresMs < 0 || (image.PayloadRootSha256 == "") != (image.ExpiresMs == 0) || image.PayloadRootSha256 != "" &&
+			(!computePolicyHex(image.PayloadRootSha256, sha256.Size) || strings.Trim(image.PayloadRootSha256, "0") == "") {
+			return errors.New("cathedral has a room image whose payload_root_sha256 and expires_ms are not both there in their form")
 		}
 		if slices.ContainsFunc(self.RoomImages[:i], func(earlier *EnclaveRoomImagePin) bool { return earlier.Version == image.Version }) {
 			return errors.New("cathedral pins one room image version twice")
