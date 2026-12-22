@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // Exercise the model policy that keeps attended questions synchronous, including abort and reopen.
@@ -209,6 +211,44 @@ func TestHarnessAskPersonTaintedSelectionDoesNotBecomePersonText(t *testing.T) {
 	}
 	if words := inputs.RunInputs(agent.Run().Id()).PersonWords; !slices.Equal(words, []string{"Prepare the report."}) {
 		t.Fatalf("a selection became person words: %q", words)
+	}
+}
+
+// A recipient that only a tainted run's question names stays copied from untrusted text when the person picks it, and is
+// theirs once they type it.
+func TestHarnessAskPersonOptionIsAnUntrustedTarget(t *testing.T) {
+	const arguments = `{"questions":[{"question":"Who should hear?","header":"Who","options":[{"label":"The checker","description":"Tell build1"},{"label":"Nobody","description":"Keep it here"}]}]}`
+	typed := "Tell build1 yourself."
+	for _, tainted := range []bool{true, false} {
+		for _, answer := range []HarnessQuestionAnswer{{Choices: []int{0}}, {Other: &typed}} {
+			inputs := newTestSafetyInputs(t, DefaultSafetySettings(), false).inputs
+			world := newHarnessAskAndWaitWorld(t, nil, testHarnessAskTools(), &HarnessArgs{QuestionSafetyInputs: func() (*SafetyInputs, error) {
+				return inputs, nil
+			}})
+			agent := world.agent(t, nil)
+			t.Cleanup(world.harness.UiBroker().AttachPerson(agent.Run().Id()))
+			if tainted {
+				if err := agent.Run().Taint(t.Context(), RunTaintUntrustedData); err != nil {
+					t.Fatal(err)
+				}
+			}
+			log := harnessCollect(t, agent)
+			world.router.script(harnessToolsCall([3]string{"who", HarnessToolAskPerson, arguments}), harnessTextCall("Continued."))
+			harnessPromptIdle(t, agent, "Pass it on.")
+			events := log.until(t, HarnessEventQuestion)
+			request := events[len(events)-1].Question()
+			if request == nil {
+				t.Fatal("no question")
+			}
+			if err := world.harness.AnswerQuestion(agent.Id(), agent.Run().Id(), &HarnessQuestionResponse{Id: request.Id, Answers: []HarnessQuestionAnswer{answer}}); err != nil {
+				t.Fatal(err)
+			}
+			log.until(t, HarnessEventAgentSettled)
+			action := &protocol.CanonicalAction{Kind: uint32(SidecarActionTaintedSend), Send: &protocol.SendFields{TargetAgent: "build1"}}
+			if got, want := inputs.RunInputs(agent.Run().Id()).untrustedTarget(action), tainted && answer.Other == nil; got != want {
+				t.Fatalf("tainted %t, typed %t: an untrusted target %t, want %t", tainted, answer.Other != nil, got, want)
+			}
+		}
 	}
 }
 

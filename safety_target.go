@@ -53,6 +53,22 @@ func (self *safetyTargetIndex) add(text string, limit int) {
 	self.hashes[hash] = true
 }
 
+// Adds other's tokens, which were read without the holder's lock.
+func (self *safetyTargetIndex) merge(other safetyTargetIndex, limit int) {
+	if self.hashes == nil {
+		self.hashes = other.hashes
+	} else {
+		for hash := range other.hashes {
+			if len(self.hashes) >= limit {
+				self.full = true
+				break
+			}
+			self.hashes[hash] = true
+		}
+	}
+	self.full = self.full || other.full
+}
+
 // Keep address, host and repository punctuation together. Also index the
 // components of a URL, so copying its host into a different operation counts.
 func (self *safetyTargetIndex) read(text string, limit int) {
