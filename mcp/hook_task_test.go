@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -297,6 +298,41 @@ func TestAttachedHookEndsTheTurnsTask(t *testing.T) {
 	check("a finished task", "ours", "Stop", 1)
 }
 
+// `ur hook` leaves after 300 ms, so on a busy machine it is gone while the daemon still takes its event. The task of the
+// session it spoke for is found all the same: the host is asked to end it, and warned of as above, having no session.
+func TestAttachedHookGoneBeforeItsTaskIsTold(t *testing.T) {
+	env := newHookTestEnv(t)
+	log := &testHookWarnings{Logger: sidecar.NewNoopLogger()}
+	env.server.log = log
+	harness := env.harness(claudeHookHarness)
+	hook := harness.ShellChild("ur")
+	env.server.SetHookCapture(func(ctx context.Context, captured *HookCaptured) error {
+		captured.Event.attached = &attachedRecordTarget{run: &ingestRun{threadAssistant: "checked"}}
+		env.table.Exit(hook.Identity.Pid)
+		return nil
+	})
+	queue := testAttachedHookRelay(env, harness, func() bool { return false })
+	id := sidecar.NewId()
+	facts := sidecar.HarnessSessionFacts{Session: env.networkId.String() + "/" + claudeHookHarness + "/ours"}
+	if _, err := queue.Offer(facts, sidecar.HarnessSessionRequest{Id: id, WhenBusy: sidecar.HarnessWhenBusyQueue}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := queue.Take(id); err != nil {
+		t.Fatal(err)
+	}
+	if err := harness.HookFrom(hook, harness.Payload("ours", "Stop", nil)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.table.Process(hook.Identity.Pid); err == nil {
+		t.Fatal("the hook is still there")
+	}
+	log.stateLock.Lock()
+	defer log.stateLock.Unlock()
+	if len(log.lines) != 1 || strings.Contains(log.lines[0], errHookTaskUnavailable.Error()) {
+		t.Fatalf("the task of a hook that left was not found: warned %q", log.lines)
+	}
+}
+
 // No task reply overrides an outward permission check or grants standing access.
 func TestAttachedHookSingleDecision(t *testing.T) {
 	e := &HookEvent{SessionId: "ours", Harness: "claude", Kind: HookEventPermissionRequest}
@@ -370,6 +406,31 @@ func TestAttachedWatchConnection(t *testing.T) {
 	defer close(other)
 	if _, err := bindings.claimWatch(other, &sidecar.AttachedHarnessRelay{Binary: "agy"}, &HookTaskRequest{Version: 2, Sidecar: true}); err == nil {
 		t.Fatal("no trusted process owner")
+	}
+}
+
+// `ur hook` leaves at its bound. What the asking device is told of an event no
+// harness reads an answer to goes on, for a time of its own, and an answer the
+// hook was to carry is given up with it.
+func TestAttachedHookToldAfterItLeft(t *testing.T) {
+	env := newHookTestEnv(t)
+	left, leave := context.WithCancel(t.Context())
+	leave()
+	for _, check := range []struct {
+		event  *HookEvent
+		goesOn bool
+	}{
+		{event: &HookEvent{Harness: claudeHookHarness, Kind: HookEventStop, StopError: "rate_limit"}, goesOn: true},
+		{event: &HookEvent{Harness: "grok", Kind: HookEventPermissionRequest}, goesOn: true},
+		{event: &HookEvent{Harness: claudeHookHarness, Kind: HookEventPermissionRequest}},
+		{event: &HookEvent{Harness: claudeHookHarness, Kind: HookEventStop}},
+	} {
+		ctx, cancel := env.server.taskHookContext(left, check.event)
+		_, bounded := ctx.Deadline()
+		if goesOn := ctx.Err() == nil; goesOn != check.goesOn || bounded != check.goesOn {
+			t.Errorf("after its hook left, %+v goes on %t within a bound %t, want %t", check.event, goesOn, bounded, check.goesOn)
+		}
+		cancel()
 	}
 }
 

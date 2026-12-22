@@ -147,7 +147,7 @@ func TestAclComputeResourcesBeforeFeatureRefusedAlike(t *testing.T) {
 	} {
 		world := newTestAclComputeWorld(t, "before "+source, source)
 		input := world.input()
-		for _, features := range []AuthFeature{0, authFeaturesKnown &^ feature} {
+		for _, features := range []AuthFeature{0, authFeaturesKnown() &^ feature} {
 			input.AuthFeatures = features
 			if _, err := CompileAcl(input); !errors.Is(err, ErrAclCompile) || !strings.Contains(err.Error(), "feature is off") {
 				t.Errorf("%s under %s: %v", source, features, err)
