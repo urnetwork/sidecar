@@ -10,6 +10,7 @@ import (
 	"errors"
 	"maps"
 	"sync"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -50,11 +51,14 @@ type programImportObservation struct {
 	failure        string
 	agent          HarnessManageAgent
 	commands       map[string]string
+	// The mode in force at the guest's daemon (EnclaveEgressPlan.Applied), empty where the source has none.
+	egress EnclaveEgressMode
 }
 
 // A read never carries authority across a newer keeper observation.
 type programImportFacts struct {
 	target      EnclaveLifecycleTarget
+	read        *EnclaveSettingsRead
 	lifecycle   *EnclaveLifecycle
 	card        *EnclaveKeeperCard
 	view        *protocol.EnclaveView
@@ -254,7 +258,17 @@ func (self *programImportOwner) importFacts(ctx context.Context, receipt *Progra
 	observation := *facts
 	observation.holds = maps.Clone(facts.holds)
 	observation.commands = maps.Clone(facts.commands)
-	return &programImportFacts{target: target, lifecycle: lifecycle, card: card, view: view, observation: &observation}, self.liveCurrent(ctx)
+	return &programImportFacts{target: target, read: read, lifecycle: lifecycle, card: card, view: view, observation: &observation}, self.liveCurrent(ctx)
+}
+
+// Whether nothing can leave the import's enclave at now (§7.8, §43.8, QD-2062): its settings and the mode in force at its
+// guest are both none, and no rule lets it dial another device's services. False where any of it is not proved.
+func (self *programImportFacts) contained(member *Sidecar, config *ConfigState, now time.Time) bool {
+	if self.observation.egress != EnclaveEgressNone {
+		return false
+	}
+	view, err := sponsorCrossingView(member, self.read, self.observation.memberId, config, now)
+	return err == nil && view.guest == self.target.SidecarId && !view.reaches()
 }
 
 // The only process that can offer Talk is the named headless agent of
@@ -338,6 +352,10 @@ func (self *programImportOwner) importState(ctx context.Context, entryId Id) (*p
 	state, err := facts.state(receipt)
 	if err != nil {
 		return nil, err
+	}
+	// a config that does not verify proves nothing
+	if config, err := self.member.verifiedConfigState(); err == nil {
+		state.contained = facts.contained(self.member, config, self.importClock().Now())
 	}
 	if state.session != (Id{}) {
 		state.enclave, err = self.provider.importGuest(ctx, facts.target, entryId)

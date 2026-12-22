@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -60,5 +61,37 @@ func TestSponsorCrossingViewNamesTheMembersEnclave(t *testing.T) {
 	// the product's own tools carry it, a person's agent and the daemon's sends alike
 	if tools, err := owner.AgentsTools(); err != nil || tools.args.EnclaveReach == nil {
 		t.Fatalf("the Sidecar's tools name no enclave: %+v, %v", tools, err)
+	}
+}
+
+// An enclave with no internet still reaches out where a rule for its tag dials another device or the services one lists
+// (§7.8, §26.7), and nowhere by a rule for others.
+func TestEnclaveDialsReadsDialAndListenerRules(t *testing.T) {
+	everyHost := AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_NETWORK)
+	for name, test := range map[string]struct {
+		targets func(server Id) []*protocol.AclTarget
+		other   bool
+		dials   bool
+	}{
+		"no rule":                        {},
+		"a dial to a device":             {targets: func(server Id) []*protocol.AclTarget { return []*protocol.AclTarget{aclSidecarTarget(server)} }, dials: true},
+		"a dial to listed services":      {targets: func(server Id) []*protocol.AclTarget { return testListenerTarget(everyHost) }, dials: true},
+		"another tag's dial to a device": {targets: func(server Id) []*protocol.AclTarget { return []*protocol.AclTarget{aclSidecarTarget(server)} }, other: true},
+		"another tag's listed services":  {targets: func(server Id) []*protocol.AclTarget { return testListenerTarget(everyHost) }, other: true},
+	} {
+		fixture := newAclTestFixture()
+		owner := fixture.member(bridge.MemberRole_MEMBER_ROLE_OWNER)
+		server, enclaveTag := fixture.device(owner), fixture.tag(owner)
+		enclave, source := fixture.agent(owner, enclaveTag), enclaveTag
+		if test.other {
+			source = fixture.tag(owner)
+		}
+		if test.targets != nil {
+			fixture.rule([]Id{source}, test.targets(server), protocol.AclAction_ACL_ACTION_DIAL)
+		}
+		dials := fixture.state(t).enclaveDials(AclSidecarSubject(enclave), aclTestNow)
+		if view := (&harnessCrossingView{mode: EnclaveEgressNone, dials: dials}); dials != test.dials || view.reaches() != test.dials {
+			t.Errorf("%s: dials %t, reaches out %t", name, dials, view.reaches())
+		}
 	}
 }

@@ -108,6 +108,9 @@ func (self *harnessHumanPrompt) take(ctx context.Context, input *HumanInput, run
 	}
 	request.RequestId = self.request.RequestId
 	request.NotAfterMs = self.request.NotAfterMs
+	// the choices the person had, whatever was saved while the call waited: a name saved elsewhere since changes the
+	// fields or the warning, which are compared below
+	request.SavedNames = self.request.SavedNames
 	if !reflect.DeepEqual(*request, self.request) || input.settings.Clock.Now().UnixMilli() >= request.NotAfterMs {
 		return nil, ErrHumanInputDeclined
 	}

@@ -34,6 +34,22 @@ func (self *harnessTestWorld) nextInboxCall(t *testing.T, ctx context.Context, a
 	return ""
 }
 
+// Hears each queue update of agent that holds text.
+func subscribeInboxQueued(t *testing.T, agent HarnessAgent, text string) <-chan struct{} {
+	t.Helper()
+	queued := make(chan struct{}, 1)
+	t.Cleanup(agent.Subscribe(func(event *HarnessEvent) {
+		steering := []string{}
+		if event.Type == HarnessEventQueueUpdate && event.Decode("steering", &steering) && strings.Contains(strings.Join(steering, "\n"), text) {
+			select {
+			case queued <- struct{}{}:
+			default:
+			}
+		}
+	}))
+	return queued
+}
+
 // Two agents of one Harness answer each other in one thread. Each message wakes the agent it names alone, untainted,
 // until the wake limit; the one past it waits for the person.
 func TestHarnessInboxWakesTheNamedAgent(t *testing.T) {
@@ -188,6 +204,73 @@ func TestHarnessInboxTakesOnceOnReopen(t *testing.T) {
 	}
 }
 
+// A message is taken as its run's journal has it, never as it queues: a run that closes with it behind a busy turn, or
+// while it waits for a work slot, leaves it for the next run of that name, which hears it once.
+func TestHarnessInboxKeepsWhatAClosedRunNeverHeard(t *testing.T) {
+	for _, behindTurn := range []bool{true, false} {
+		env := newTestAgentDeliverEnv(t)
+		settings := DefaultHarnessSettings()
+		settings.AgentConcurrentCount = 1
+		inboxes := newAgentsHarnessInboxes(func() (*AgentsClient, error) { return env.laptop, nil }, NewNoopLogger())
+		world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Untaken: inboxes, Settings: settings})
+		ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
+		defer cancel()
+		world.router.script(&harnessScriptedCall{events: harnessTextCall("working").events, release: make(chan struct{})},
+			harnessTextCall("back"), harnessTextCall("here"))
+		fix := world.agent(t, &HarnessAgentSpec{Name: "fix"})
+		// the turn that keeps the message out: fix's own, or the one that holds the only work slot
+		busy := fix
+		if !behindTurn {
+			busy = world.agent(t, &HarnessAgentSpec{Name: "worker"})
+		}
+		queued, waiting := subscribeInboxQueued(t, fix, "not heard yet"), harnessCollect(t, fix)
+		if err := busy.Prompt(ctx, "work", nil); err != nil {
+			t.Fatal(err)
+		}
+		world.nextInboxCall(t, ctx, busy)
+		if _, err := env.laptop.Send(env.world.ctx, &AgentSendArgs{From: "orchestrator", To: "fix", Body: "not heard yet"}); err != nil {
+			t.Fatal(err)
+		}
+		if behindTurn {
+			select {
+			case <-queued:
+			case <-ctx.Done():
+				t.Fatal("the message never queued behind the turn")
+			}
+		} else {
+			waiting.until(t, HarnessEventWait)
+		}
+		// while the run holds it, nothing offers it again
+		if untaken, err := env.laptop.Untaken(env.world.ctx, &AgentUntakenArgs{Agent: "fix"}); err != nil || len(untaken) != 0 {
+			t.Fatalf("behind a turn %t: a message its open run holds waits too: %d, %v", behindTurn, len(untaken), err)
+		}
+		fix.Close()
+		busy.Close()
+		untaken, err := env.laptop.Untaken(env.world.ctx, &AgentUntakenArgs{Agent: "fix"})
+		if err != nil || len(untaken) != 1 {
+			t.Fatalf("behind a turn %t: the closed run's message does not wait: %d, %v", behindTurn, len(untaken), err)
+		}
+		again := world.agent(t, &HarnessAgentSpec{Name: "fix"})
+		if heard := world.nextInboxCall(t, ctx, again); !strings.Contains(heard, "not heard yet") {
+			t.Fatalf("behind a turn %t: the next run heard %q", behindTurn, heard)
+		}
+		if err := again.WaitForIdle(ctx); err != nil {
+			t.Fatal(err)
+		}
+		again.Close()
+		if untaken, err := env.laptop.Untaken(env.world.ctx, &AgentUntakenArgs{Agent: "fix"}); err != nil || len(untaken) != 0 {
+			t.Fatalf("behind a turn %t: a heard message still waits: %d, %v", behindTurn, len(untaken), err)
+		}
+		third := world.agent(t, &HarnessAgentSpec{Name: "fix"})
+		if err := third.Prompt(ctx, "anything new", nil); err != nil {
+			t.Fatal(err)
+		}
+		if heard := world.nextInboxCall(t, ctx, third); !strings.Contains(heard, "anything new") {
+			t.Fatalf("behind a turn %t: a message was taken twice: %q", behindTurn, heard)
+		}
+	}
+}
+
 // Another member's message wakes nothing and taints nothing until the person drives a turn, and then taints the run it
 // reaches. The answer, by deposit, wakes the agent that opened the thread.
 func TestHarnessInboxHoldsAnotherMembersMessage(t *testing.T) {
@@ -210,16 +293,7 @@ func TestHarnessInboxHoldsAnotherMembersMessage(t *testing.T) {
 	}
 	bWorld.router.script(harnessTextCall("yes"), harnessTextCall("nothing yet"), harnessTextCall("reading it"), harnessTextCall("read it"))
 	bob := bWorld.agent(t, &HarnessAgentSpec{Name: "bob"})
-	queued := make(chan struct{}, 1)
-	t.Cleanup(bob.Subscribe(func(event *HarnessEvent) {
-		steering := []string{}
-		if event.Type == HarnessEventQueueUpdate && event.Decode("steering", &steering) && strings.Contains(strings.Join(steering, "\n"), "look at the diff") {
-			select {
-			case queued <- struct{}{}:
-			default:
-			}
-		}
-	}))
+	queued := subscribeInboxQueued(t, bob, "look at the diff")
 	if _, err := env.b.Send(cards.ctx, &AgentSendArgs{From: "carol", To: "bob", Body: "are you there"}); err != nil {
 		t.Fatal(err)
 	}

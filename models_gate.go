@@ -73,6 +73,10 @@ type ComputeNetworkModels struct {
 	AnonymousEu              bool
 	outsideEuAndUk           bool
 	ownerApprovedAnonymousEu bool
+	// AnonymousEu is on in the current policy and no Owner's device
+	// turned it on, which the refusal says, since saving it again
+	// approves nothing.
+	unapprovedAnonymousEu bool
 	// True only when the signed projection is enforced by a current
 	// compatible broker, or no broker projection applies to the path.
 	ResidencyEnforced bool

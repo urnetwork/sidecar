@@ -218,6 +218,7 @@ func computeBudgetRaiseAnswerOf(raise *model.ComputeBudgetRaise) *protocol.Compu
 		Amount:     uint64(raise.AmountNanoUsd),
 		ExpireMs:   raise.ExpireTime.UnixMilli(),
 		DeviceOnly: !raise.AtBroker(),
+		CreateMs:   raise.CreateTime.UnixMilli(),
 	}
 	if raise.SubjectId != (sidecar.Id{}) {
 		answer.SubjectId = raise.SubjectId.Bytes()

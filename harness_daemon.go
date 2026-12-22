@@ -346,16 +346,26 @@ func harnessDaemonAgent(harness *Harness, agentId string) (HarnessAgent, error) 
 	return agent, nil
 }
 
-// The open agent of the registered name, or nil.
+// The open agent of the registered name, or nil. A program's runs share its name: the one at work answers to it, else
+// the one that began last.
 func (self *Harness) agentNamed(name string) HarnessAgent {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	var named *harnessAgent
+	atWork := false
 	for _, agent := range self.agents {
-		if agent.name == name && !agent.isClosed() {
-			return agent
+		if agent.name != name || agent.isClosed() {
+			continue
+		}
+		running := agent.Running()
+		if named == nil || running && !atWork || running == atWork && named.Run().Id().Less(agent.Run().Id()) {
+			named, atWork = agent, running
 		}
 	}
-	return nil
+	if named == nil {
+		return nil
+	}
+	return named
 }
 
 // The reply naming agent.
@@ -952,7 +962,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 			},
 		},
 	}
-	return append(methods, threadDaemonMethods(source)...)
+	return append(append(methods, harnessConsoleSessionMethod(source)), threadDaemonMethods(source)...)
 }
 
 // Preserves the log's envelopes and sequences while withholding private reports.

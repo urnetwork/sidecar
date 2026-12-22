@@ -3126,6 +3126,9 @@ commands   Pi's prompt, steer, follow_up, abort, get_state and get_messages, eac
                                            "agent", replayed from the incarnation's journal of each run past
                                            the seq given for it; level status sends state changes only, so
                                            a phone watching several enclaves takes no deltas
+                                           its success names the seq each agent's events begin after,
+                                           {from: {<agent>: seq}}, so a client whose link ends before the
+                                           first event resumes from there
            ur_hosts {}                     this host's resources, at once and then every 5 s while
                                            the caller has a run with work here: physical and logical
                                            cores, model and load; memory total, available and pressure;

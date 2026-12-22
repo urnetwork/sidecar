@@ -343,7 +343,11 @@ func (self *harnessAgent) verifyAnswer(ctx context.Context, reviews *harnessStep
 				return false, nil
 			}
 		} else if self.pairedMentor() != "" {
-			question := "Check the answer against the task. Say PASS if it meets the criteria, otherwise give specific findings.\n" + HarnessUntrustedText("check", guard.checks.detail) + self.changesSection() + self.intentSections() + "\nDoes this deliver the goal? Which expectations of the person are missing? Identify any ask marked answered in error." + "\n" + HarnessUntrustedText("answer", message.Text())
+			question := "Check the answer against the task. Say PASS if it meets the criteria, otherwise give specific findings."
+			if self.memory.vault != (Id{}) && self.mayRemember() {
+				question += harnessMemoryApproachAsk
+			}
+			question += "\n" + HarnessUntrustedText("check", guard.checks.detail) + self.changesSection() + self.intentSections() + "\nDoes this deliver the goal? Which expectations of the person are missing? Identify any ask marked answered in error." + "\n" + HarnessUntrustedText("answer", message.Text())
 			advice, err := self.mentorAdvice(ctx, question, true)
 			if ctx.Err() != nil {
 				return false, self.aborted()
@@ -357,6 +361,7 @@ func (self *harnessAgent) verifyAnswer(ctx context.Context, reviews *harnessStep
 				if !strings.Contains(advice, "\nPASS\n") {
 					return true, nil
 				}
+				self.memory.approach = harnessMentorApproach(advice)
 			}
 		}
 		if guard.checks.status != "failed" {
