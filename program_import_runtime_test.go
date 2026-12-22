@@ -86,6 +86,64 @@ func TestProgramImportExecutionGate(t *testing.T) {
 	}
 }
 
+// The caller's time for a call stands still from the filed request to the person's decision and runs again before the
+// approved call does; a call its caller ended meanwhile stays unrun.
+func TestProgramImportExecutionWait(t *testing.T) {
+	world := newTestApprovalWorld(t)
+	world.lookups[SidecarActionTaintedSend] = world.effect.lookup
+	member, _, _ := newIdentityTestSidecar(t)
+	t.Cleanup(member.InstallGate(world.gate))
+	runtime := &programImportRuntime{owner: &programImportOwner{member: member, deviceId: world.spend.laptop},
+		binding: programImportBinding{MemberId: world.spend.member}}
+	_, fixture := testImportWrites()
+	execution := fixture.active
+	execution.MemberId, execution.RunId, execution.AgentId = world.spend.member, world.runId, world.agentId
+	write := ProgramImportWrite{Execution: execution, Name: "sample", Operation: "agent_send", Arguments: []byte(`{"to":"reader","text":"synthetic"}`)}
+	raw, err := programCanonicalJson(write)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ended := range []error{context.Canceled, nil} {
+		stored, err := write.card(sha256.Sum256(raw), testServiceSecrets{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		action, err := importPersonalAction(stored, execution, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		request, err := runtime.file(t.Context(), action)
+		if err != nil {
+			t.Fatal(err)
+		}
+		waiting, resumed := make(chan struct{}), false
+		ctx := WithProgramImportWait(t.Context(), func(context.Context) func() error {
+			close(waiting)
+			return func() error {
+				resumed = true
+				return ended
+			}
+		})
+		effect := &programImportRuntimeEffect{request: request, current: func(context.Context) error {
+			if !resumed {
+				t.Error("the call went on outside its caller's time")
+			}
+			return nil
+		}}
+		spent := make(chan error, 1)
+		go func() {
+			spent <- runtime.spend(ctx, action, effect)
+		}()
+		<-waiting
+		if _, err := world.inbox.Receive(t.Context(), world.approve(request)); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-spent; (err == nil) != (ended == nil) || effect.consumed.Load() != (ended == nil) {
+			t.Fatalf("a call resumed with %v ended with %v", ended, err)
+		}
+	}
+}
+
 // Even a misclassified agent tool must consume a personal review.
 // Persist the run taint before forwarding or outward classification.
 func TestProgramImportExecutionHarness(t *testing.T) {
