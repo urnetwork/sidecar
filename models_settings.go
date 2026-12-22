@@ -13,6 +13,8 @@
 
 package sidecar
 
+import "time"
+
 // DESIGN-COMPUTE §16.4, the person's models key: the default model, TEE-only, the models allowed and each harness's
 // tiers; and the member's harness config file that holds it beside the other compute keys (CACL-M11-01).
 type ModelsKeySettings struct {
@@ -27,6 +29,9 @@ type ModelsKeySettings struct {
 	// How many times one write tries, reading the file again and applying its change again each time another write
 	// landed first: 4, past which ErrHarnessConfigConflict and nothing written. Must be positive.
 	ConfigWriteAttemptCount int
+	// How long a run's read of the file waits for the store before the file as last read answers in its place
+	// (MemberHarnessConfig.ReadKept; D-PAR-10): 2 s. Must be positive.
+	ConfigReadWaitTimeout time.Duration
 	// The most UTF-8 bytes the person's standing instructions hold (DESIGN-COMPUTE §33.7): 8 KiB, the format's own
 	// limit, which every device that reads or writes them shares. A longer text is refused, on write and on read
 	// (ErrHarnessInstructionsInvalid). Nonpositive takes the default.
@@ -59,6 +64,7 @@ func DefaultModelsKeySettings() *ModelsKeySettings {
 		ConfigMaxByteCount:        64 * 1024,
 		ConfigReadVersionMaxCount: 32,
 		ConfigWriteAttemptCount:   4,
+		ConfigReadWaitTimeout:     2 * time.Second,
 		InstructionsMaxByteCount:  8 * 1024,
 		AllowMaxCount:             64,
 		AllowGlobWildcardMaxCount: 4,

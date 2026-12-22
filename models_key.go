@@ -788,6 +788,7 @@ func newSidecarModels(sidecar *Sidecar) (*sidecarModels, error) {
 			logId := alarm.LogId
 			sidecar.emitEvent(SidecarEvent{Kind: SidecarEventRecordAlarm, RepoId: &logId, SidecarId: alarm.SidecarId, RecordAlarm: alarm.Reason})
 		},
+		Lifetime: sidecar.ctx,
 		Settings: settings,
 	})
 	if err != nil {
@@ -831,7 +832,8 @@ func (self *Sidecar) MemberHarnessConfig() (*MemberHarnessConfig, error) {
 
 // The person's models key as this device reads it now (§16.4): the defaults on a sidecar that reads no vault and where
 // no file or key stands, an unreadable key where the file or the key does not read. An error reads nothing: no
-// verified state or evs client, or a read of the vault that failed.
+// verified state or evs client, or a read of the vault that failed. A run reads it for each prompt and model call, so
+// while the store is away or slow it is the key as last read here (MemberHarnessConfig.ReadKept).
 func (self *Sidecar) ModelsKey(ctx context.Context) (*HarnessModelsKeyRead, error) {
 	if source := self.enclaveInferenceSponsor(); source != nil {
 		config, err := source.sponsorConfig(ctx)
@@ -856,7 +858,7 @@ func (self *Sidecar) ModelsKey(ctx context.Context) (*HarnessModelsKeyRead, erro
 
 // The models key store holds now, as Sidecar.ModelsKey reads it.
 func ReadHarnessModelsKey(ctx context.Context, store *MemberHarnessConfig, settings *ModelsKeySettings, infer *InferSettings) (*HarnessModelsKeyRead, error) {
-	config, err := store.Read(ctx)
+	config, err := store.ReadKept(ctx)
 	if err != nil {
 		return nil, err
 	}
