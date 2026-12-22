@@ -70,6 +70,8 @@ type HarnessAgentSpec struct {
 	SingleAttempt bool
 	// Set only by a native launch, never taken from an agent or user command.
 	attemptDir string
+	// Whether the agent only helps on idle cores, set the same way (harness_deadline_idle.go).
+	helps bool
 	// The clone a later item's child works in, set the same way (harness_deadline_beside.go).
 	itemDir string
 	// auto (the default) hedges only while a person attends the run.
@@ -200,20 +202,22 @@ type harnessAgent struct {
 	restrictedProgram bool
 	deadline          harnessDeadlineState
 	delivery          harnessDelivery
-	reader            *harnessReaderSchema
-	parkedWorkers     sync.WaitGroup
-	paths             []string
-	harness           *Harness
-	id                Id
-	statusCardId      Id
-	name              string
-	spec              *HarnessAgentSpec
-	profile           HarnessProfile
-	run               *HarnessRun
-	workspace         *harnessWorkspace
-	workspaceRef      *harnessWorkspaceRef
-	branches          []harnessChildBranch
-	lastBranches      []harnessChildReport
+	// What helps the open first pass on idle cores, nil where nothing does.
+	idleHelp      atomic.Pointer[harnessIdleHelp]
+	reader        *harnessReaderSchema
+	parkedWorkers sync.WaitGroup
+	paths         []string
+	harness       *Harness
+	id            Id
+	statusCardId  Id
+	name          string
+	spec          *HarnessAgentSpec
+	profile       HarnessProfile
+	run           *HarnessRun
+	workspace     *harnessWorkspace
+	workspaceRef  *harnessWorkspaceRef
+	branches      []harnessChildBranch
+	lastBranches  []harnessChildReport
 	// The files of a reviewed prompt from before the run changed them, which its write tools add to. Nil where the
 	// prompt has no delivery reviewer.
 	reviewBase atomic.Pointer[harnessReviewBase]

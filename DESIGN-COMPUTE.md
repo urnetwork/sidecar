@@ -11765,7 +11765,7 @@ Each setting is chosen on the bench's per-call rates and on small single-call te
 
 ### 31.11 Wave 3: parallel attempts, judges and long runs (M14)
 
-- **Parallel attempts** (Q-AMP-6). On work in an enclave with a test to pick the winner (31.7), a model the bench shows gaining from them runs the 2 to 4 attempts the bench set, each a sub-run in its own copy of the workspace. The Harness keeps an attempt that passes the check, breaking ties with a verifier: the paired mentor where there is one, else the model judging the passing diffs. They are on for such models whenever the run's budget covers every attempt, and otherwise one attempt runs. The person can turn them off for an agent or program, and the meter and the run's result show each attempt and what it cost.
+- **Parallel attempts** (Q-AMP-6). On work in an enclave with a test to pick the winner (31.7), a model the bench shows gaining from them runs the 2 to 4 attempts the bench set, each a sub-run in its own copy of the workspace. The Harness keeps an attempt that passes the check, breaking ties with a verifier: the paired mentor where there is one, else the model judging the passing diffs. They are on for such models whenever the run's budget covers every attempt, and otherwise one attempt runs. The person can turn them off for an agent or program, and the meter and the run's result show each attempt and what it cost. Attempts that start on idle cores in the middle of a run (35.18) follow the same rules but one: the checks alone decide them, with no verifier to break a tie.
 - **Completion of isolated attempts** (§34.8, K-32, QD-2222). Only results from the launched prompts that settled within the wait may qualify. Check each candidate independently within the signed scope. A late completion or verdict cannot authorize a change. Choose among passing attempts independently of arrival order. On timeout, cancellation or session loss, abort and join the unfinished attempts. Account for their actual charges and keep each isolated checkout until all its writers have stopped.
 - **Rubric judges.** Research and file tasks have no tests, so their check (31.7) adds a judge: a sub-agent that turns the person's request into a short list of yes-or-no criteria, in a fixed order: that the result was delivered; that it has the shape the request asked for, its names, fields, sections and order, with values as values; that it is faithful to the sources; that it is consistent; that it can be used as its reader will use it; and then its finish. It gathers evidence for each from the result and the sources it cites, reading the files and pages, not the transcript (31.14.1). Its verdict is the run's `check`. Where a mentor is paired, the judge is its delivery consult, one grader call that also writes its findings (31.10, §42.13); else it runs on the run's own model, within the run's budget.
 - **Long runs.** A run expected to outlast a session, a program's step or a scheduled task, keeps a status-only item list (`work_items`, DESIGN-UI.md UI-27) and progress notes in its workspace, and starts a fresh session with a handoff from the record at each item, or once compaction has run twice; the record links the sessions (§24.7). That is the strong harness's default; in a weak harness a long run keeps one session, compaction its backstop, unless the bench turns rotation on for the model (§42.9).
@@ -13808,6 +13808,25 @@ thinking  spare time goes to later work, or to competing attempts picked by chec
           57% of the cost (Danger of Overthinking)
 helpers   helping work writes only its own scratch, holds no key a pass-1 call holds, runs at the lowest
           priority (35.19), and its results are kept only if used
+help      while the first pass is open and on time, the Harness helps the run's own agent over its pinned
+          repository: once another pass-1 step is done and one is still open, and once a pass-1 call has waited
+          IdleWait, 15 s, for a key, the agent's or a child's, it looks for a host with room no other work
+          waits for, and looks again each 15 s of the wait until there was some; it never waits for room
+          itself, and a pass-1 call that needs the room stops it at once
+wider     the run's whole test, configured or the repository's, runs on a copy of the files as they stand, made
+          with nothing written in their repository; each state is tested once, at most IdleTestCount, 4, times
+          in a first pass; a failure goes to the agent as untrusted evidence at the next turn; a pass is not
+          told and replaces no check of the gate (35.7), and a copy lacks what git ignores, which the note says
+compete   attempts start only at a step whose call waits for a key, once for each step, where §31.11's own
+          conditions hold: a model the bench found gaining, the budget for every attempt, and the person's
+          switch on; the agent's own work is the first of the 2 to 4 attempts the bench set, so one fewer
+          child starts; each works in its own copy, is ranked as helping work, and leaves the 10% of 35.20
+kept      once all of a step's attempts have ended, the first in the order they started that passed the whole
+          test is kept, and none that changed or removed a test or changed how the tests run; its change goes
+          into the files only while they are what it started from and no call holds their keys; if they have
+          changed, the agent's own work stands and the agent is shown the change as untrusted text; when the
+          step is done, or the first pass is delivered or out of time, attempts left over end unused; every
+          attempt's cost shows on the meter and the run's result
 idle      idle cores with ready work show on the meter as a bottleneck: "CPU 61% on 3 hosts · 5 cores idle
           with work ready"
 ```

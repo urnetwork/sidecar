@@ -479,7 +479,10 @@ func (self *harnessKeyClaim) acquire(ctx context.Context, agent *harnessAgent) e
 		key, _ := self.conflict(earlier)
 		wait := &HarnessWait{Row: "K-19", Cause: HarnessWaitKey, Holds: HarnessWaitHoldsCall, RunId: agent.run.Id(),
 			AgentId: agent.id, CallId: self.callId, On: "call " + earlier.callId + " touching " + key.String()}
-		if err := agent.harness.Wait(ctx, wait, earlier.done, nil); err != nil {
+		stop := agent.helpWhileWaiting()
+		err := agent.harness.Wait(ctx, wait, earlier.done, nil)
+		stop()
+		if err != nil {
 			return err
 		}
 	}

@@ -118,6 +118,8 @@ type HarnessLaunchSpec struct {
 	// Internal only, set by the parent after creating an enclave copy.
 	attemptDir  string
 	attemptTest string
+	// Internal only, an attempt that may take only what the first pass leaves of the hosts and of the budget.
+	helps bool
 	// Internal only, a later item's own copy of the run's checkpoint: its clone's folder, or a device's files.
 	itemDir   string
 	itemFiles *harnessWorkspaceRef
@@ -455,7 +457,7 @@ func (self *Harness) launchStep(ctx context.Context, parentId Id, spec *HarnessL
 		// nobody else writes in its copy, so there is no sibling to coordinate with
 		paths = nil
 	}
-	childSpec := &HarnessAgentSpec{laterStep: later, itemDir: spec.itemDir, attemptDir: spec.attemptDir, Test: spec.attemptTest, Deadline: spec.Deadline, Hedge: spec.Hedge, Name: spec.Name, Model: spec.Model, Profile: parent.profile, Tools: tools,
+	childSpec := &HarnessAgentSpec{laterStep: later || spec.helps, helps: spec.helps, itemDir: spec.itemDir, attemptDir: spec.attemptDir, Test: spec.attemptTest, Deadline: spec.Deadline, Hedge: spec.Hedge, Name: spec.Name, Model: spec.Model, Profile: parent.profile, Tools: tools,
 		Parent: &parent.id, Budget: budget, MaxTurnCount: spec.MaxTurnCount, Program: parent.spec.Program}
 	child, err := self.startAgent(ctx, childSpec, &harnessAgentStart{
 		reader: reader, step: step, paths: paths, workspace: spec.Workspace, files: spec.itemFiles, parent: parent, depth: depth, taintReasons: taintReasons, marks: marks,

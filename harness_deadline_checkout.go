@@ -87,7 +87,11 @@ func (self *harnessAgent) checkoutCommand(ctx context.Context, command string) (
 	if directory != expected {
 		return "", errHarnessCheckout
 	}
-	out, err := self.enclaveCheck(ctx, harnessCheckoutStart+"[[ $PWD = "+expected+" ]]\n"+command, false)
+	return harnessCheckoutOutput(self.enclaveCheck(ctx, harnessCheckoutStart+"[[ $PWD = "+expected+" ]]\n"+command, false))
+}
+
+// The whole output of one of the harness's own commands, which ended well or failed.
+func harnessCheckoutOutput(out *harnessBashResult, err error) (string, error) {
 	if err != nil {
 		return "", err
 	}

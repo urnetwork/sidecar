@@ -56,6 +56,9 @@ func (self *harnessAgent) localLease(ctx context.Context, work harnessHostWork) 
 	if rank.later && work.rank < harnessHostLater {
 		work.rank = harnessHostLater
 	}
+	if self.spec != nil && self.spec.helps {
+		work.rank = harnessHostHelp
+	}
 	lease, err := self.harness.reserveHost(ctx, work)
 	if err != nil {
 		return nil, err

@@ -83,6 +83,11 @@ func (self *harnessAgent) testOutcome(ctx context.Context, command string) harne
 	if err != nil {
 		return harnessOutcome{status: "failed", detail: err.Error()}
 	}
+	return harnessTestOutcome(command, output)
+}
+
+// What a configured test's output says of the files it ran on.
+func harnessTestOutcome(command string, output *harnessBashResult) harnessOutcome {
 	test := harnessReviewTest(command, output)
 	if output.TimedOut || output.ExitCode == nil || *output.ExitCode != 0 {
 		failed := harnessOutcome{status: "failed", detail: "tests failed\n" + output.Stderr + "\n" + output.Stdout, test: test}
