@@ -37,6 +37,9 @@ func urPickerRowLine(row *sidecar.InferPickerRow) string {
 	if tag != "" {
 		parts = append(parts, tag)
 	}
+	if row.Connect != "" {
+		parts = append(parts, "ur plan connect "+row.Connect)
+	}
 	return sidecar.HarnessSanitizeLine(strings.Join(parts, " · "))
 }
 
@@ -102,7 +105,8 @@ func urPickerDetail(row *sidecar.InferPickerRow) []string {
 	}
 	if tag.Source != "" {
 		lines = append(lines, "Source "+sidecar.HarnessSanitizeLine(tag.Source)+" · prices "+sidecar.HarnessSanitizeLine(tag.PriceDate),
-			fmt.Sprintf("Finishes %.0f%% against %.0f%% · %.2f against %.2f minutes per finished task", tag.Worker.Success*100, tag.Reference.Success*100, tag.Worker.MinutesPerPass, tag.Reference.MinutesPerPass),
+			sidecar.HarnessSanitizeLine(fmt.Sprintf("Finishes %.0f%% of %s, against %.0f%% for %s alone · %.2f against %.2f minutes per finished task", tag.Worker.Success*100,
+				strings.ToLower(tag.Task.Label()), tag.Reference.Success*100, tag.Baseline, tag.Worker.MinutesPerPass, tag.Reference.MinutesPerPass)),
 			fmt.Sprintf("Cost per finished task $%.6f against $%.6f", tag.Worker.NanoUsdPerPass/1e9, tag.Reference.NanoUsdPerPass/1e9))
 	}
 	for _, member := range []*sidecar.InferModelsEntry{row.Worker, row.Mentor} {
@@ -162,7 +166,8 @@ func (self *urCli) harnessCombination(ctx context.Context, network string, task 
 	if !ok || task == "" || task == string(sidecar.PickerChat) || pair.Mentor == "" {
 		return nil, sidecar.ErrInferPickRequired
 	}
-	request := &sidecar.DaemonModelsListParams{Network: network, InferModelsFilter: sidecar.InferModelsFilter{Task: task}}
+	// every row, since the person may name one the picker hides for the task type
+	request := &sidecar.DaemonModelsListParams{Network: network, InferModelsFilter: sidecar.InferModelsFilter{Task: task, All: true}}
 	listing := &sidecar.InferModelsListing{}
 	if err := self.callDaemon(ctx, sidecar.DaemonMethodModelsList, request, false, listing); err != nil {
 		return nil, err
@@ -171,7 +176,7 @@ func (self *urCli) harnessCombination(ctx context.Context, network string, task 
 		return nil, sidecar.ErrInferPickRequired
 	}
 	row := listing.Picker.Entry(model)
-	if row == nil || row.Disabled != "" || row.Worker == nil || row.Mentor == nil || row.Role != pair.Role {
+	if row == nil || !row.Nameable() || row.Worker == nil || row.Mentor == nil || row.Role != pair.Role {
 		return nil, sidecar.ErrInferPickRequired
 	}
 	lines := append(urPickerDetail(row), "Use this combination for the new run?")
