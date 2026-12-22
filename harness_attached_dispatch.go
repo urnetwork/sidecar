@@ -54,7 +54,19 @@ func (self *AttachedHarnessHost) BindQueue(queue *HarnessSessionQueue) error {
 // Device-local queue identity. Equal aliases in different networks never
 // share a queue position or a receipt.
 func (self *attachedHostSession) key() string {
-	return self.relay.NetworkId.String() + "/" + self.relay.Binary + "/" + self.session.Session
+	return self.relay.queueKey(self.session.Session)
+}
+
+// The queue identity of one of the relay's sessions.
+func (self *AttachedHarnessRelay) queueKey(session string) string {
+	return self.NetworkId.String() + "/" + self.Binary + "/" + session
+}
+
+// Whether queue has a task for one of the relay's sessions, waiting or
+// running. The host's lock, held across the network, is not taken, so a hook
+// can be answered at once.
+func (self *AttachedHarnessRelay) HasTask(queue *HarnessSessionQueue, session string) bool {
+	return queue != nil && queue.Holds(self.queueKey(session))
 }
 
 // Release before forgetting a relay. No replacement or automatic replay

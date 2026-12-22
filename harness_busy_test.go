@@ -59,6 +59,10 @@ func TestHarnessBusyAdmission(t *testing.T) {
 	if !read.NewSession || !read.ReadOnly || write.NewSession || !write.Queued || !separate.NewSession {
 		t.Fatalf("%#v %#v %#v", read, write, separate)
 	}
+	// a waiting run holds the session, and another session of the device holds nothing
+	if !pool.Holds(facts.Session) || pool.Holds("codex") {
+		t.Fatal("the waiting runs are not the session's own")
+	}
 	extra := offer(HarnessSessionRequest{Directory: other})
 	if !extra.Queued || !strings.Contains(extra.Reason, "2 extra sessions") {
 		t.Fatal(extra)
