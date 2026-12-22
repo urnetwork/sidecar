@@ -219,7 +219,8 @@ func (self *inferRouter) emptyCatalog(localUnavailable string) *InferCatalog {
 }
 
 // The local view (§6.3, §6.5): the release manifest's models judged for the local engine's device, built once for an
-// engine and kept; with no engine, no manifest or no capabilities, a catalog of no local entry saying why.
+// engine and kept; with no engine, no manifest or no capabilities, a catalog of no local entry saying why. A browser
+// tab, which has no engine, lists the release's models as the person's computers'.
 func (self *inferRouter) local(ctx context.Context) *InferCatalog {
 	engine, view := func() (InferLocalEngine, *InferCatalog) {
 		self.stateLock.Lock()
@@ -229,18 +230,22 @@ func (self *inferRouter) local(ctx context.Context) *InferCatalog {
 	if view != nil {
 		return view
 	}
+	var capabilities *InferDeviceCapabilities
 	switch {
 	case self.manifestErr != nil:
 		return self.emptyCatalog("this build's release manifest does not read: " + self.manifestErr.Error())
-	case engine == nil:
+	case engine != nil:
+		var err error
+		if capabilities, err = engine.Capabilities(ctx); err != nil {
+			// not kept: a later call asks again
+			return self.emptyCatalog("the local engine does not say what this device can run: " + err.Error())
+		}
+	case self.settings.BrowserTab:
+		capabilities = &InferDeviceCapabilities{Platform: inferBrowserPlatform}
+	default:
 		return self.emptyCatalog("no local engine runs on this host")
 	}
-	capabilities, err := engine.Capabilities(ctx)
-	if err != nil {
-		// not kept: a later call asks again
-		return self.emptyCatalog("the local engine does not say what this device can run: " + err.Error())
-	}
-	view, err = NewInferLocalCatalog(self.manifest, capabilities, self.settings)
+	view, err := NewInferLocalCatalog(self.manifest, capabilities, self.settings)
 	if err != nil {
 		return self.emptyCatalog("the local view does not build: " + err.Error())
 	}

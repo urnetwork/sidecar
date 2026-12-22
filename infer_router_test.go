@@ -743,6 +743,46 @@ func TestRouterEventsCarryOnlyTheirFields(t *testing.T) {
 	}
 }
 
+// PICK-17. ur.io's page has no local engine, and says of each of the release's local models that the person's computers
+// run it. It recommends none, and refuses a call that names one with the same words. A host with an engine of its own
+// lists what that engine runs.
+func TestRouterBrowserTabListsLocalModels(t *testing.T) {
+	world := newTestInferRouterWorld(t, func(world *testInferRouterWorld) {
+		world.engine, world.settings.BrowserTab = nil, true
+	})
+	catalog, err := world.router.Catalog(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	locals := []string{}
+	for _, entry := range catalog.Entries() {
+		if entry.Kind != InferCatalogKindLocal {
+			continue
+		}
+		locals = append(locals, entry.Model)
+		if entry.Unavailable != inferBrowserUnavailable {
+			t.Errorf("a browser tab lists %s as %q", entry.Model, entry.Unavailable)
+		}
+	}
+	if len(locals) != len(world.router.manifest.Models) {
+		t.Errorf("a browser tab lists the local models %v", locals)
+	}
+	if name, _ := catalog.Recommended(); name != "" {
+		t.Errorf("a browser tab recommends %s", name)
+	}
+	_, err = world.router.Infer(t.Context(), testInferRequest("local-gemma-4-e4b-off", ""))
+	if refused := testInferErrorOf(t, err, InferErrorModelRefused); !strings.Contains(refused.Message, inferBrowserUnavailable) {
+		t.Errorf("a call to a local model from a browser tab: %+v", refused)
+	}
+	world.router.setLocalEngine(&testInferEngine{capabilities: testInferDevice("linux/amd64", InferDeviceClassLaptop, 24, false)})
+	if catalog, err = world.router.Catalog(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if name, _ := catalog.Recommended(); name != "local-gemma-4-e4b-off" {
+		t.Errorf("with an engine of its own the host recommends %q", name)
+	}
+}
+
 // The local view says why it lists no local model, and a local name answers that reason: no engine, an engine that
 // cannot say what the device runs, and a model the device lacks the memory for, which stays the local model's error,
 // never a move to another (Q-INFER-1).
