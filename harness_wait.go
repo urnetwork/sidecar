@@ -331,6 +331,8 @@ func (self harnessWaitRow) allows(holds HarnessWaitHolds) bool {
 		return holds == HarnessWaitHoldsAgent || holds == HarnessWaitHoldsCall
 	case "K-86":
 		return holds == HarnessWaitHoldsRun || holds == HarnessWaitHoldsCall
+	case "K-93":
+		return holds == HarnessWaitHoldsRun || holds == HarnessWaitHoldsAgent
 	case "K-95":
 		return holds == HarnessWaitHoldsRun || holds == HarnessWaitHoldsAgent || holds == HarnessWaitHoldsCall
 	}
