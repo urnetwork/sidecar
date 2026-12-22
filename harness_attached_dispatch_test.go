@@ -5,6 +5,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 )
@@ -31,6 +32,10 @@ func testAttachedDispatchFor(t *testing.T, row *attachedSession) *testAttachedDi
 	t.Helper()
 	env := newTestAgentThreadEnv(t)
 	d := &testAttachedDispatch{local: testAttachedVault(t, env.laptop), sender: testAttachedVault(t, env.phone), allowed: true}
+	// a harness that joins after version 1 is tried as its own release would offer it
+	if !slices.Contains(d.local.paths.Launch, row.Harness) {
+		d.local.paths.Launch = append(d.local.paths.Launch, row.Harness)
+	}
 	for _, path := range d.local.paths.Paths {
 		if path.Binary == row.Harness && path.Version == row.Version && path.Path == row.Path {
 			path.State = "pass"
