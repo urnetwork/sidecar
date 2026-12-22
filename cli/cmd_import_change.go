@@ -33,8 +33,21 @@ func urImportChangeText(review *sidecar.ProgramImportUpdate) string {
 		}
 		line("%s %s  %s  %s  %s", status, file.Area, file.Path, file.Before, file.After)
 	}
+	for _, host := range review.Hosts {
+		switch {
+		case !host.Added:
+			line("Setup host no longer open %s", host.Host)
+		case host.Allowed:
+			line("New setup host %s  %s", host.Host, host.Reason)
+		default:
+			line("New setup host %s  %s, closed unless you add --keep=host:%s", host.Host, host.Reason, host.Host)
+		}
+	}
 	for _, licence := range review.Licences {
 		line("Licence change in %s from %s to %s", licence.Folder, licence.Before, licence.After)
+	}
+	if review.Stop != "" {
+		line("%s", review.Stop)
 	}
 	line("Current settings")
 	text.WriteString(urImportText(&sidecar.ProgramPackReview{Reference: review.Before}))
