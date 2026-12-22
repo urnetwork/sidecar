@@ -144,6 +144,20 @@ func TestEnclaveAgentPathsHeldToIncarnation(t *testing.T) {
 	}
 }
 
+// A person's first agents' enclave may start before any device of theirs ran an agent, so before the agents repo: it has
+// no card to take over, and its daemon goes on.
+func TestEnclaveTakeoverBeforeTheAgentsRepo(t *testing.T) {
+	world := newTestAgentCardsWorld(t)
+	first := testConfigId("agents first enclave")
+	world.addIncarnation(first, &AgentsEnclave{TagIds: []Id{testConfigId("agents tag enclave")}, SponsorId: world.member})
+	if taken, err := world.client(first).TakeOverEnclaveCards(world.ctx); err != nil || len(taken) != 0 {
+		t.Fatalf("the takeover with no agents repo: %v, %v", taken, err)
+	}
+	if _, err := world.client(world.cloud).TakeOverEnclaveCards(world.ctx); !errors.Is(err, ErrAgentsNotWriter) {
+		t.Fatalf("a takeover by no enclave: %v", err)
+	}
+}
+
 func TestTaggedVersionOutsideOwnPathsAlarmed(t *testing.T) {
 	env := newTestAgentsEnclaveEnv(t)
 	world := env.world
