@@ -61,7 +61,8 @@ func (self *programTemplateHost) TemplateWorkspace(ctx context.Context, runner I
 	if err != nil || grant.Template == nil || preview.RunnerId != runner || preview.Repository != repository || preview.Base != base {
 		return nil, ErrProgramStandingNotCovered
 	}
-	offer, err := s.offer(ctx, repository, preview.Task)
+	approved := &programTemplateApproved{Base: base, Model: preview.Model, RunnerId: runner, Runner: preview.Runner}
+	offer, err := s.offer(approved.bind(ctx), repository, preview.Task)
 	if err != nil {
 		return nil, err
 	}
@@ -96,7 +97,7 @@ func (self *programTemplateHost) TemplateWorkspace(ctx context.Context, runner I
 		if private != nil {
 			_ = private.Close()
 		}
-		return nil, ErrProgramTemplateUnavailable
+		return nil, templateRefused(err)
 	}
 	work := &programTemplateInstall{private: private, preview: preview, base: snap.Files, reads: templateReadChecks(preview.Checks), programTemplateGuest: programTemplateGuest{
 		target: target, guest: private, settings: &self.standing.program, checks: preview.Checks, pins: maps.Clone(preview.ToolPins), recheck: recheck}}
@@ -204,7 +205,10 @@ func (self *programTemplateInstall) Changes(ctx context.Context) (map[string]str
 		return nil, err
 	}
 	files, err := self.private.Changes(ctx)
-	if err != nil || files == nil || !self.paths(files) {
+	if err != nil {
+		return nil, templateRefused(err)
+	}
+	if files == nil || !self.paths(files) {
 		return nil, ErrProgramTemplateUnavailable
 	}
 	if err := self.current(ctx, Id{}); err != nil {

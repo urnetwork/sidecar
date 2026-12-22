@@ -89,6 +89,15 @@ func pack(id string) entry {
 		files["install/"+file["path"].(string)] = []byte(file["content"].(string))
 		delete(file, "content")
 	}
+	if _, ok := files["install/manifest.json"]; ok {
+		panic(id + ": install/manifest.json is the tool pins'")
+	}
+	// The verified checksum of each tool's release artifact, recorded as the version is cut (§41.21). A version without
+	// them installs nowhere, and its preview names the tools that miss theirs.
+	if tools, ok := template["tools"].([]any); ok && len(tools) != 0 {
+		files["install/manifest.json"] = encode(tools)
+	}
+	delete(template, "tools")
 	names := []string{"fixer"}
 	if id == "evals" {
 		names = append(names, "runner")

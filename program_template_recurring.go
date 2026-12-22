@@ -213,6 +213,7 @@ func (self *ProgramStanding) recurringChecks(ctx context.Context, program *Progr
 		paths[key] = true
 	}
 	preview := &ProgramTemplatePreview{}
+	repo = repo.withInstalledPins(template, self.program.TemplateToolPlatform)
 	preview.detectChecks(template, repo)
 	preview.addSuite(repo)
 	if template.Id == "dead-code" {
@@ -298,7 +299,9 @@ func (self *ProgramScheduler) startTemplateChecks(ctx context.Context, start *Pr
 	}
 	template := program.Template
 	selected := template.Selection
-	repo, err := settings.TemplateHost.TemplateRepository(ctx, selected.Repository, template.Task)
+	// The commit is main's as the run starts. The model and the runner stay the approval's.
+	approved := &programTemplateApproved{Model: selected.Model, RunnerId: self.RunnerId, Runner: start.Approval.Schedule.RunnerName}
+	repo, err := settings.TemplateHost.TemplateRepository(approved.bind(ctx), selected.Repository, template.Task)
 	if err != nil {
 		return err
 	}

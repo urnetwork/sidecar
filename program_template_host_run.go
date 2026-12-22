@@ -107,7 +107,7 @@ func (self *programTemplateOffer) openRun(ctx context.Context, scope ProgramTemp
 		if guest != nil {
 			_ = guest.Close()
 		}
-		return nil, ErrProgramTemplateUnavailable
+		return nil, templateRefused(err)
 	}
 	work := &programTemplateRun{private: guest, files: maps.Clone(v.Files), limit: start.Approval.RunBudget.Amount,
 		programTemplateGuest: programTemplateGuest{target: target, guest: guest, settings: &s.host.standing.program,

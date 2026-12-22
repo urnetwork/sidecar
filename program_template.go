@@ -15,21 +15,23 @@ import (
 
 // The signed defaults, the person's selected scope and the install plan bound by kind 29.
 type ProgramTemplate struct {
-	Id           string                    `json:"id"`
-	Version      string                    `json:"version"`
-	Sha256       string                    `json:"sha256"`
-	Goal         string                    `json:"goal"`
-	Why          string                    `json:"why"`
-	Done         string                    `json:"done"`
-	Task         string                    `json:"task"`
-	Trigger      string                    `json:"trigger"`
-	Prefix       string                    `json:"prefix"`
-	RunNanoUsd   uint64                    `json:"run_nano_usd"`
-	MonthNanoUsd uint64                    `json:"month_nano_usd"`
-	Checks       []ProgramTemplateCheck    `json:"checks"`
-	Install      []ProgramTemplateFile     `json:"install"`
-	Evals        []ProgramTemplateEval     `json:"evals"`
-	Selection    *ProgramTemplateSelection `json:"selection,omitempty"`
+	Id           string                 `json:"id"`
+	Version      string                 `json:"version"`
+	Sha256       string                 `json:"sha256"`
+	Goal         string                 `json:"goal"`
+	Why          string                 `json:"why"`
+	Done         string                 `json:"done"`
+	Task         string                 `json:"task"`
+	Trigger      string                 `json:"trigger"`
+	Prefix       string                 `json:"prefix"`
+	RunNanoUsd   uint64                 `json:"run_nano_usd"`
+	MonthNanoUsd uint64                 `json:"month_nano_usd"`
+	Checks       []ProgramTemplateCheck `json:"checks"`
+	Install      []ProgramTemplateFile  `json:"install"`
+	// The artifacts the version's cut pinned (§41.21), none for a version cut without them.
+	Tools     []ProgramTemplateTool     `json:"tools,omitempty"`
+	Evals     []ProgramTemplateEval     `json:"evals"`
+	Selection *ProgramTemplateSelection `json:"selection,omitempty"`
 }
 
 // A check runs only on a matching language. Its reader chooses the verdict, including on exit zero.
@@ -169,11 +171,14 @@ func (self *Program) templateBytes(settings *ProgramSettings) ([]byte, error) {
 	seen := map[string]bool{}
 	for _, file := range template.Install {
 		key := strings.ToLower(file.Path)
-		if !templatePath(file.Path) || seen[key] || len("install/"+file.Path) > settings.NameMaxByteCount || !utf8.ValidString(file.Content) ||
+		if !templatePath(file.Path) || key == templateToolManifest || seen[key] || len("install/"+file.Path) > settings.NameMaxByteCount || !utf8.ValidString(file.Content) ||
 			!slices.Contains([]string{"adopt", "merge", "beside"}, file.Strategy) {
 			return nil, ErrProgramInvalid
 		}
 		seen[key] = true
+	}
+	if !template.toolsValid() {
+		return nil, ErrProgramInvalid
 	}
 	if choice := template.Selection; choice != nil {
 		if choice.DraftChange && template.Id != "evals" {
@@ -228,6 +233,7 @@ func (self *ProgramTemplate) clone() *ProgramTemplate {
 	}
 	copyTemplate.Evals = slices.Clone(self.Evals)
 	copyTemplate.Install = slices.Clone(self.Install)
+	copyTemplate.Tools = cloneTemplateTools(self.Tools)
 	if self.Selection != nil {
 		choice := *self.Selection
 		choice.Files = slices.Clone(choice.Files)
@@ -258,12 +264,30 @@ func readAgentxTemplate(raw []byte, members map[string]agentxMember, settings *P
 	if template == nil && files == 0 {
 		return nil, nil
 	}
-	if template == nil || files != len(template.Install) {
+	if template == nil || len(template.Tools) != 0 {
+		return nil, agentxRefusal("archive install inventory")
+	}
+	// The pins of the version's cut stand beside the files it installs (§41.21).
+	if member, pinned := members["install/"+templateToolManifest]; pinned && member.kind == agentxInstallMember {
+		files--
+		if remaining < member.size {
+			return nil, agentxRefusal("archive tool manifest")
+		}
+		remaining -= member.size
+		data, err := member.contents()
+		if err != nil {
+			return nil, err
+		}
+		if template.Tools, err = readTemplateToolManifest(data); err != nil {
+			return nil, err
+		}
+	}
+	if files != len(template.Install) {
 		return nil, agentxRefusal("archive install inventory")
 	}
 	for i, file := range template.Install {
 		member := members["install/"+file.Path]
-		if file.Content != "" || member.kind != agentxInstallMember || remaining < member.size {
+		if strings.EqualFold(file.Path, templateToolManifest) || file.Content != "" || member.kind != agentxInstallMember || remaining < member.size {
 			return nil, agentxRefusal("archive install file")
 		}
 		remaining -= member.size
