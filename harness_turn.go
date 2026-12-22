@@ -116,6 +116,7 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 			return
 		}
 	}
+	self.pinReviewCheckout(ctx)
 	plan := (!input.wake && self.spec.PlanFirst) || self.planning.required
 	if body, ok := strings.CutPrefix(input.text, "/plan "); !input.wake && ok {
 		plan = true
@@ -258,7 +259,10 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.lastTypedPassed = typed
-		self.lastStopReason = end.stopReason
+		self.lastStopReason, self.lastDisclosureStop = end.stopReason, ""
+		if end.stopReason == HarnessStopDisclosureRequired {
+			self.lastDisclosureStop = end.errorMessage
+		}
 		self.meter.completed = time.Time{}
 		if end.stopReason == HarnessStopEnded {
 			self.meter.completed = self.harness.clock.Now()
@@ -682,6 +686,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 			if err := self.beginDeliveryReview(ctx, first.text); err != nil {
 				return &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: err.Error()}
 			}
+			self.pinReviewCheckout(ctx)
 		}
 		self.progress = harnessProgress{}
 		self.threadCheck = harnessThreadCheck{}

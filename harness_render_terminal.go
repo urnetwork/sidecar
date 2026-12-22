@@ -412,7 +412,7 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 			self.status.model = model
 		}
 		if meter := event.TurnMeter(); meter != nil {
-			self.noteWithLock(prefix, meter.Text())
+			self.noteWithLock(prefix, meter.PersonText())
 		}
 		// the call's cache miss as the device labeled it, the latest the run's usage shows (entry 25 §50.5)
 		if miss := event.CacheMiss(); miss != nil {

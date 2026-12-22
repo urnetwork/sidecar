@@ -281,10 +281,12 @@ type harnessAgentOut struct {
 	// agent_prompt's mode
 	Mode string `json:"mode,omitempty"`
 	// agent_wait's: the settled run's stop reason and its last message
-	StopReason string               `json:"stop_reason,omitempty"`
-	Branches   []harnessChildReport `json:"branches,omitempty"`
-	Message    string               `json:"message,omitempty"`
-	LeftOpen   []*HarnessThreadView `json:"left_open,omitempty"`
+	StopReason string `json:"stop_reason,omitempty"`
+	// Names the disclosure where stop_reason is disclosure_required, so the caller's result can name it (§2.8).
+	StopMessage string               `json:"stop_message,omitempty"`
+	Branches    []harnessChildReport `json:"branches,omitempty"`
+	Message     string               `json:"message,omitempty"`
+	LeftOpen    []*HarnessThreadView `json:"left_open,omitempty"`
 }
 
 // A remote child cannot apply local workspace, intent or hedge choices.

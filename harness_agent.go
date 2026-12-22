@@ -34,6 +34,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -200,6 +201,9 @@ type harnessAgent struct {
 	workspaceRef      *harnessWorkspaceRef
 	branches          []harnessChildBranch
 	lastBranches      []harnessChildReport
+	// The files of a reviewed prompt from before the run changed them, which its write tools add to. Nil where the
+	// prompt has no delivery reviewer.
+	reviewBase atomic.Pointer[harnessReviewBase]
 	// the end check's state for the prompt in progress (harness_thread_check.go), touched only on the run's goroutine
 	threadCheck harnessThreadCheck
 	toolSet     *harnessToolSet
@@ -310,6 +314,8 @@ type harnessAgent struct {
 	lastMessage    *HarnessPiMessage
 	lastLeftOpen   []*HarnessThreadView
 	lastStopReason string
+	// The disclosure the last stop named, empty for any other stop.
+	lastDisclosureStop string
 	// A scheduled failed delivery remains failed while the person decides.
 	failedDelivery *HarnessReview
 	// The instant the isolated prompt became idle, under stateLock.
@@ -1123,9 +1129,12 @@ func (self *harnessAgent) endRun() {
 	}
 	if self.run != nil && self.run.schedule != nil {
 		var outcome error
-		if stopped == HarnessStopCheckFailed && failed != nil {
+		switch {
+		case stopped == HarnessStopCheckFailed && failed != nil:
 			outcome = self.run.schedule.failedDelivery(self, failed)
-		} else if stopped != HarnessStopEnded {
+		case stopped == HarnessStopDisclosureRequired && self.parent != nil:
+			// a child stopped by its own model's disclosure is its parent's to report, and the run goes on (§2.8, §34.13)
+		case stopped != HarnessStopEnded:
 			outcome = ErrProgramScheduledStopped
 		}
 		self.run.schedule.leave(outcome)
