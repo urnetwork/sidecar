@@ -219,7 +219,9 @@ func (self *Ingest) capturePermissionWithLock(ctx context.Context, run *ingestRu
 
 // One of the daemon's own MCP calls, source observed: what MCP-M3-12's tool wrapper reports for every W call through
 // McpCallSink. The arguments and result are redacted here, and the call's action_id links nothing a hook could name,
-// so it takes random bytes and no gap. Nothing while the call's run is unbound, since its placeholder is no run file.
+// so it takes random bytes and no gap. A session no hook has bound is recorded in its placeholder's run, tainted
+// before the call ran (hook_coverage.go): the relay's hello alone names its harness, and idling ends it, as no hook
+// will, so ur doctor finds the harness whose hooks nobody trusts (DESIGN-COMPUTE §38.16).
 func (self *Ingest) RecordMcpCall(ctx context.Context, call *McpCall, toolName string, arguments []byte, result []byte, startedMillis int64, endedMillis int64, callErr error) {
 	if call == nil || call.RunId == (sidecar.Id{}) {
 		return
@@ -229,7 +231,7 @@ func (self *Ingest) RecordMcpCall(ctx context.Context, call *McpCall, toolName s
 		return
 	}
 	if _, err := runs.Get(call.RunId); err != nil {
-		// an unbound session's placeholder: no run holds the call
+		// no run holds the call
 		return
 	}
 	run, err := self.runFor(ctx, call.Network, call.NetworkId, call.RunId)
@@ -251,6 +253,17 @@ func (self *Ingest) RecordMcpCall(ctx context.Context, call *McpCall, toolName s
 	run.state.ToolCounts[string(name)] += 1
 	run.state.LastActivityMillis = self.clock.Now().UnixMilli()
 	run.dirty = true
+	if !slices.Contains(run.state.Sources, sidecar.RecordCoverageSourceHooks) {
+		if run.state.Harness == "" && call.Session != nil {
+			// a name ur hooks alone: any other is the relay's own word
+			if adapter, known := HookAdapterFor(call.Session.hello.Harness); known {
+				run.state.Harness = adapter.Harness()
+			}
+		}
+		// a call after its idle coverage opens it again, and its next coverage supersedes
+		run.state.Covered = false
+		defer self.armIdleWithLock(run)
+	}
 	input := self.redact(ctx, run, redactor, arguments)
 	output := self.redact(ctx, run, redactor, result)
 	input, output, truncated := self.cutToolBodyWithLock(ctx, run, input, output)
