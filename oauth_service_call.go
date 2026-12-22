@@ -21,8 +21,8 @@
 //	           daemon alone, through the connection's own egress session listing the one host; no redirect followed, one
 //	           request, within CallTimeout on the device's clock, the answer's body at most ResponseMaxByteCount
 //	401        the token dropped and refreshed once (§25.7), and the same request sent once more, since a request a 401
-//	           answers was not applied (RFC 9110 section 15.5.2); a second 401 rejects the connection. A kind-26 effect
-//	           sends nothing a second time (oauth_action.go)
+//	           answers was not applied (RFC 9110 section 15.5.2); a second 401, for the token minted for this call,
+//	           rejects the connection. A kind-26 effect sends nothing a second time (oauth_action.go)
 //
 // Safe for concurrent use: nothing here keeps state but the rates (oauth_component.go).
 
