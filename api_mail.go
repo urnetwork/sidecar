@@ -1,9 +1,9 @@
 //go:build !ios_extension
 
 // §15.1's mail routes on SidecarApi (MAIL-M7-22, QD-478): POST /mail/enable, which creates the network's mailbox
-// records on the platform, and GET /mail/status, which a device reads before it offers mail and a sender reads for
-// the network's custom domains in strict mode (QD-1129), the set smtpedge derives envelope_domain from. Both carry
-// the client JWT, and a refusal of either is a *SidecarApiError as every route's is. An answer that is not the
+// records on the platform, POST /mail/disable, which takes them away, and GET /mail/status, which a device reads before it offers mail and a sender reads for
+// the network's custom domains in strict mode (QD-1129), the set smtpedge derives envelope_domain from. All carry
+// the client JWT, and a refusal of any is a *SidecarApiError as every route's is. An answer that is not the
 // route's shape is refused whole (ErrSidecarApiReply), never taken in part: a strict domain that is not a name of
 // two or more lowercase LDH labels among them, since a sender would put it in MAIL FROM.
 //
@@ -20,8 +20,9 @@ import (
 
 // The routes as errors name them.
 const (
-	sidecarMailEnableRoute = "POST /mail/enable"
-	sidecarMailStatusRoute = "GET /mail/status"
+	sidecarMailEnableRoute  = "POST /mail/enable"
+	sidecarMailDisableRoute = "POST /mail/disable"
+	sidecarMailStatusRoute  = "GET /mail/status"
 )
 
 // What POST /mail/enable answers.
@@ -73,6 +74,29 @@ func (self *SidecarApi) MailEnable(ctx context.Context) (*MailEnabled, error) {
 		return nil, fmt.Errorf("sidecar api %s: %w", sidecarMailEnableRoute, ErrSidecarApiReply)
 	}
 	return &MailEnabled{EnabledTime: time.UnixMilli(*answer.EnabledTime).UTC()}, nil
+}
+
+// POST /mail/disable: turns mail off for the token's network, whose zone then says it takes none. It takes no body, and
+// disabling a network with mail off answers the same. An answer that does not say mail is off is not the route's.
+// Never the packet path.
+func (self *SidecarApi) MailDisable(ctx context.Context) error {
+	answer := struct {
+		Enabled *bool `json:"enabled"`
+	}{}
+	err := self.sendJson(ctx, &sidecarApiRequest{
+		route:     sidecarMailDisableRoute,
+		operation: "mail_disable",
+		method:    "POST",
+		url:       self.settings.ApiUrl + "/mail/disable",
+		bearer:    true,
+	}, nil, &answer)
+	if err != nil {
+		return err
+	}
+	if answer.Enabled == nil || *answer.Enabled {
+		return fmt.Errorf("sidecar api %s: %w", sidecarMailDisableRoute, ErrSidecarApiReply)
+	}
+	return nil
 }
 
 // GET /mail/status: the token's network's mail status. An answer lacking any of its five fields, or naming a strict

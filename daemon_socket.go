@@ -516,6 +516,9 @@ func daemonSocketErrorStatus(err error) (string, uint32) {
 	return DaemonSocketSessionFailed, 0
 }
 
+// The daemon hosts no network the address names, so a socket session dials nothing.
+var ErrDaemonSocketNoNetwork = errors.New("the daemon hosts no network by that name")
+
 // The error a socket session's status line stands for, as a client reads it: §9.9's value, or a failure that names the
 // code. Nil for ok.
 func DaemonSocketSessionError(answer *DaemonSocketSessionAnswer) error {
@@ -539,7 +542,7 @@ func DaemonSocketSessionError(answer *DaemonSocketSessionAnswer) error {
 	case DaemonSocketSessionReset:
 		codeErr.Err = ErrSocketReset
 	case DaemonSocketSessionNoNetwork:
-		return errors.New("the daemon hosts no network by that name")
+		return ErrDaemonSocketNoNetwork
 	default:
 		return errors.New("the dial failed")
 	}

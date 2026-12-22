@@ -6,12 +6,15 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"path"
 	"slices"
 	"strings"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -71,21 +74,21 @@ func (self *Sidecar) fileSessionFind(ctx context.Context, args FileOpenArgs, que
 		return nil, err
 	}
 	find := DefaultFileFindSettings()
-	snapshot := target.agent.workspace.names.snapshot()
-	turns := snapshot.turns
+	names := &target.agent.workspace.names
+	turns := names.heldTurns()
 	network := &harnessSidecarNetwork{sidecar: self}
 	matcher, err := network.SecretMatcher()
 	if err != nil {
 		return nil, err
 	}
-	var shared []*fileCandidate
+	var shared []*fileNameSet
 	var coverage []string
 	var history *fileHistory
 	if !alone {
-		if shared, coverage, err = fileRepoCandidates(ctx, FileFindArgs{}, harnessFindRepos(ctx, network, self.clock)); err != nil {
+		if shared, coverage, err = fileRepoSets(ctx, FileFindArgs{}, harnessFindRepos(ctx, network, self.clock)); err != nil {
 			return nil, err
 		}
-		folders, partial, err := self.folderCandidates(ctx, FileFindArgs{})
+		folders, partial, err := self.folderSets(ctx, FileFindArgs{})
 		if err != nil {
 			return nil, err
 		}
@@ -98,29 +101,31 @@ func (self *Sidecar) fileSessionFind(ctx context.Context, args FileOpenArgs, que
 			}
 		}
 	}
-	var rows []*fileCandidate
+	var sets []*fileNameSet
 	if args.Path == "" {
-		if rows, err = snapshot.candidates(".", find); err != nil {
-			return nil, err
-		}
-		rows = append(rows, shared...)
+		own := names.findSet(find)
+		own.own = true
+		sets = append([]*fileNameSet{own}, shared...)
 	} else {
 		name, err := harnessWorkspacePath(args.Path)
 		if err != nil {
 			return nil, err
 		}
 		query.Path = ""
-		if rows, err = snapshot.candidates(name, find); err != nil {
+		if own, held := names.findSetUnder(name, find); !held {
 			// no folder of the workspace's
-			rows = fileNamedCandidates(shared, name)
-		} else if name != "." {
-			for _, row := range rows {
-				row.relative, row.file.Path = row.file.Path, name+"/"+row.file.Path
+			sets = fileNamedSets(shared, name)
+		} else {
+			if name != "." {
+				own.prefix = name + "/"
 			}
+			sets = append(sets, own)
 		}
 	}
-	rows = slices.DeleteFunc(rows, func(row *fileCandidate) bool { return matcher([]byte(row.file.Path)) })
-	result, err := findFileNames(ctx, query, find, self.clock.Now(), rows, turns, false)
+	for _, set := range sets {
+		set.deny = func(name string) bool { return matcher([]byte(name)) }
+	}
+	result, err := findFileNames(ctx, query, find, self.fileNow(), sets, &fileFindAccess{turns: turns, person: !alone})
 	if err != nil {
 		return nil, err
 	}
@@ -138,23 +143,35 @@ func (self *Sidecar) fileSessionFind(ctx context.Context, args FileOpenArgs, que
 		}
 	}
 	result.Coverage = coverage
+	if args.Query != "" && !args.NamesOnly && target.agent.run != nil {
+		// the list a person narrows as they type is no find of its own
+		target.agent.run.countFind(ctx, result)
+	}
 	return result, nil
 }
 
 // What a relative name means in the repos and folders the person reads: the file there in each of them, else the files
 // inside each one's folder of that name.
-func fileNamedCandidates(shared []*fileCandidate, name string) []*fileCandidate {
-	exact, inside := []*fileCandidate{}, []*fileCandidate{}
-	for _, row := range shared {
-		if row.file.Kind != "file" {
-			continue
-		}
-		if row.relative == name {
-			exact = append(exact, row)
-		} else if held, ok := strings.CutPrefix(row.relative, name+"/"); ok {
-			named := *row
-			named.relative = held
-			inside = append(inside, &named)
+func fileNamedSets(shared []*fileNameSet, name string) []*fileNameSet {
+	exact, inside := []*fileNameSet{}, []*fileNameSet{}
+	for _, set := range shared {
+		var held *fileCandidate
+		within := false
+		set.current(func(row *fileCandidate) {
+			if row.file.Kind != "file" {
+				return
+			}
+			if row.file.Path == name {
+				held = row
+			}
+			within = within || strings.HasPrefix(row.file.Path, name+"/")
+		})
+		if held != nil {
+			exact = append(exact, newFileNameSet(set.scope, set.prefix, held))
+		} else if within {
+			under := *set
+			under.under, under.prefix = name, set.prefix+name+"/"
+			inside = append(inside, &under)
 		}
 	}
 	if len(exact) != 0 {
@@ -186,7 +203,7 @@ func (self *Sidecar) fileWriter(ctx context.Context, signer Id, provenance *EvsP
 		device = signer.String()
 	}
 	if provenance != nil && provenance.AgentId != nil {
-		if name := self.fileAgentName(ctx, *provenance.AgentId); name != "" {
+		if name := self.fileAgentName(ctx, signer, *provenance.AgentId); name != "" {
 			return name
 		}
 		return "an agent on " + device
@@ -197,9 +214,10 @@ func (self *Sidecar) fileWriter(ctx context.Context, signer Id, provenance *EvsP
 	return device
 }
 
-// An agent's registered name, from this device's live agents and then the person's agents directory; "" for an agent
-// neither knows. A name found is kept, since an agent keeps its own.
-func (self *Sidecar) fileAgentName(ctx context.Context, agentId Id) string {
+// The registered name of an agent of signer's, from this device's live agents, the record its run left in the person's
+// vault, and then the person's agents directory; "" for an agent none of them knows. A name found is kept, since an agent
+// keeps its own.
+func (self *Sidecar) fileAgentName(ctx context.Context, signer, agentId Id) string {
 	if agent := self.fileSessionAgent(agentId.String()); agent != nil && agent.name != "" {
 		return agent.name
 	}
@@ -209,6 +227,18 @@ func (self *Sidecar) fileAgentName(ctx context.Context, agentId Id) string {
 	active.stateLock.Unlock()
 	if name != "" {
 		return name
+	}
+	if record, _, vault, err := self.fileRecorder(); err == nil {
+		entries, _ := record.Reader().EntriesOfKinds(vault, 0, RecordKindContext)
+		if name := fileRecordedAgentName(entries, signer, agentId); name != "" {
+			active.stateLock.Lock()
+			defer active.stateLock.Unlock()
+			if active.agentNames == nil {
+				active.agentNames = map[Id]string{}
+			}
+			active.agentNames[agentId] = name
+			return name
+		}
 	}
 	client, err := self.AgentsClient()
 	if err != nil {
@@ -229,6 +259,25 @@ func (self *Sidecar) fileAgentName(ctx context.Context, agentId Id) string {
 		}
 	}
 	return active.agentNames[agentId]
+}
+
+// The name a run's own record gives its agent. A Harness's agent signs its writes by the id its runs carry, and its
+// directory card has another. Only the device that signed the version names the agent.
+func fileRecordedAgentName(entries []*RecordReadEntry, signer, agentId Id) string {
+	for _, entry := range slices.Backward(entries) {
+		if entry == nil || entry.Header == nil || entry.State != RecordEntryLive || entry.BodyInvalid || entry.BodyGeneric {
+			continue
+		}
+		header := entry.Header.Header
+		if !bytes.Equal(header.GetAgentId(), agentId.Bytes()) || !bytes.Equal(header.GetWriterSidecarId(), signer.Bytes()) {
+			continue
+		}
+		run := &protocol.ContextBody{}
+		if proto.Unmarshal(entry.Body, run) == nil && run.GetAgentLabel() != "" {
+			return run.GetAgentLabel()
+		}
+	}
+	return ""
 }
 
 // The fixed words for the person's save: which file, when, its versions and how much changed.

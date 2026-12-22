@@ -211,6 +211,20 @@ func (self *ComputeDisclosureAcks) Read(ctx context.Context) (*ComputeDisclosure
 	return readComputeDisclosureAcks(config), nil
 }
 
+// The acknowledgments for a run to go on with: as Read reads them, and as last read where the store that holds the vault
+// is away or slow (MemberHarnessConfig.ReadKept).
+func (self *ComputeDisclosureAcks) ReadKept(ctx context.Context) (*ComputeDisclosureAckRead, error) {
+	store, err := self.store()
+	if err != nil {
+		return nil, err
+	}
+	config, err := store.ReadKept(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return readComputeDisclosureAcks(config), nil
+}
+
 // Records the person's acknowledgment of args.Id at args.Version: see the file header's who row. Nothing is written
 // where the act is not the person's, the id is not the newest verified policy's, or the version is not its current one
 // (ErrDisclosureChanged); a version already held, or a higher one, writes nothing and answers nil.

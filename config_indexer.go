@@ -313,6 +313,21 @@ func (self *ConfigState) StoreIndexer() (ConfigIndexer, bool) {
 	return earliest, found
 }
 
+// Whether the network's store is on the device's disk: it is the store indexer, or its store designation was never
+// retired and no other store indexer stands. A revocation ends its service and moves nothing, so the only copy may
+// still be there.
+func (self *ConfigState) keepsStore(sidecarId Id) bool {
+	if indexer, ok := self.StoreIndexer(); ok {
+		return indexer.SidecarId == sidecarId
+	}
+	for _, key := range self.indexerKeys() {
+		if key.sidecarId == sidecarId && self.indexers[key].GetStore() {
+			return true
+		}
+	}
+	return false
+}
+
 // The subjects of the store designations that hold, unrevoked and unparked, for the acl part's retire row
 // (acl_state.go), which judges suspensions itself: Indexers reads the acl part, so it cannot be asked here.
 func (self *ConfigState) aclStoreIndexerSubjects() []Id {

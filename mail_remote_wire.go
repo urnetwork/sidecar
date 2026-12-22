@@ -804,6 +804,7 @@ type mailRemoteVaultUpdateRequest struct {
 	Title     *string   `json:"title,omitempty"`
 	Username  *string   `json:"username,omitempty"`
 	Password  *string   `json:"password,omitempty"`
+	Rotate    bool      `json:"rotate,omitempty"`
 	Notes     *string   `json:"notes,omitempty"`
 	Urls      *[]string `json:"urls,omitempty"`
 	Totp      []byte    `json:"totp,omitempty"`
@@ -818,6 +819,7 @@ func mailRemoteVaultUpdateRequestOf(update *MailVaultEntryUpdate) (*mailRemoteVa
 		Title:     update.Title,
 		Username:  update.Username,
 		Password:  update.Password,
+		Rotate:    update.Rotate,
 		Notes:     update.Notes,
 		Urls:      update.Urls,
 		ClearTotp: update.ClearTotp,
@@ -840,6 +842,7 @@ func (self *mailRemoteVaultUpdateRequest) update() (*MailVaultEntryUpdate, error
 		Title:     self.Title,
 		Username:  self.Username,
 		Password:  self.Password,
+		Rotate:    self.Rotate,
 		Notes:     self.Notes,
 		Urls:      self.Urls,
 		ClearTotp: self.ClearTotp,

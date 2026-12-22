@@ -91,6 +91,80 @@ func TestHarnessReleaseRefusesClaimedWriter(t *testing.T) {
 	}
 }
 
+// A summary is written by its own tool, whose record names the version, its push and the card the push is signed for.
+func TestHarnessReleaseVerifiedNativeSummary(t *testing.T) {
+	repo, push, card := NewId(), NewId(), NewId()
+	record := func(change func(*agentSummaryRecord)) *agentSummaryRecord {
+		record := &agentSummaryRecord{Name: "clerk", RepoId: repo.String(), Version: 2, PushId: push.String(), CardId: card.String()}
+		if change != nil {
+			change(record)
+		}
+		return record
+	}
+	// the evidence of an evs_write with the result of tool in its place
+	attribute := func(tool, text string, record *agentSummaryRecord) (*HarnessHoldWriter, bool) {
+		t.Helper()
+		writing, node, entry := testHarnessReleaseWrite(t)
+		details, err := json.Marshal(record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		message := NewHarnessPiToolResultMessage("summary-1", tool, []*HarnessPiBlock{NewHarnessPiTextBlock(text)}, details, false, 1)
+		if node.Body.Item, err = NewHarnessPiMessageEntry(NewHarnessPiEntryId(), "", time.Unix(1, 0), message).Json(); err != nil {
+			t.Fatal(err)
+		}
+		node.Body.Links = nil
+		if !harnessWriteNode(node) && tool == AgentToolSummary {
+			t.Fatal("the release passes over a summary's entry")
+		}
+		proof, ok := writing.candidate(node, entry)
+		if ok && (proof.RunId != writing.run.RunId || proof.WriterId != writing.writer || proof.AgentId == card || proof.Container || proof.ReachesOut) {
+			t.Fatalf("widened attribution: %+v", proof)
+		}
+		return proof, ok
+	}
+	proof, ok := attribute(AgentToolSummary, agentSummaryWrittenText, record(nil))
+	if !ok || proof.Path != AgentSummaryPath("clerk") || proof.RepoId != repo || proof.PushId != push || proof.Version != 2 || proof.pushAgentId() != card {
+		t.Fatalf("a native summary's writer: %+v, %t", proof, ok)
+	}
+	for i, claimed := range []*struct {
+		tool, text string
+		record     *agentSummaryRecord
+	}{
+		{tool: AgentToolList, text: agentSummaryWrittenText, record: record(nil)},
+		{tool: AgentToolSummary, text: "Another's summary is written.", record: record(nil)},
+		{tool: AgentToolSummary, text: agentSummaryWrittenText, record: record(func(record *agentSummaryRecord) { record.Name = "../cards/clerk" })},
+		{tool: AgentToolSummary, text: agentSummaryWrittenText, record: record(func(record *agentSummaryRecord) { record.Version = 0 })},
+		{tool: AgentToolSummary, text: agentSummaryWrittenText, record: record(func(record *agentSummaryRecord) { record.PushId = "" })},
+		{tool: AgentToolSummary, text: agentSummaryWrittenText, record: record(func(record *agentSummaryRecord) { record.CardId = Id{}.String() })},
+	} {
+		if proof, ok := attribute(claimed.tool, claimed.text, claimed.record); ok {
+			t.Errorf("claim %d attributed as %+v", i, proof)
+		}
+	}
+}
+
+// The push names the card, so the proof does too: another card's, or the running agent's own id, is no match.
+func TestHarnessReleaseSummaryNamesItsCard(t *testing.T) {
+	test := newTestHarnessHold()
+	card := *test.history.Versions[0].Provenance.AgentId
+	for _, expected := range []*struct {
+		agent, card Id
+		attributed  bool
+	}{
+		{agent: testConfigId("running agent"), card: card, attributed: true},
+		{agent: testConfigId("running agent")},
+		{agent: card, card: testConfigId("another card")},
+		{card: card},
+	} {
+		test.proof.AgentId, test.proof.CardId = expected.agent, expected.card
+		held, err := test.hold.Held(t.Context(), []HarnessHoldPath{test.path})
+		if err != nil || len(held) != 1 || held[0].Attributed != expected.attributed || expected.attributed && held[0].AgentId != expected.agent {
+			t.Errorf("agent %s, card %s: %+v, %v", expected.agent, expected.card, held, err)
+		}
+	}
+}
+
 func TestHarnessReleaseWrongVersionProof(t *testing.T) {
 	test := newTestHarnessHold()
 	test.proof.Container, test.proof.ReachesOut = true, true

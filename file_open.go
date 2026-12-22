@@ -9,11 +9,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"path"
-	"strings"
 	"sync"
 )
 
-// A path opens directly. Words open a list of readable candidates.
+// A path opens directly. Words open a list of readable candidates. A run's
+// node and the place of one of its links select the file a mention is of.
 // Only a separate, explicit restore can reopen a dropped draft.
 type FileOpenArgs struct {
 	Host      string `json:"host,omitempty"`
@@ -23,6 +23,9 @@ type FileOpenArgs struct {
 	DraftId   string `json:"draft_id,omitempty"`
 	Restore   bool   `json:"restore,omitempty"`
 	NamesOnly bool   `json:"names_only,omitempty"`
+	Run       string `json:"run,omitempty"`
+	Node      string `json:"node,omitempty"`
+	Link      int    `json:"link,omitempty"`
 }
 
 // What the person's UI can show before opening the editor.
@@ -37,6 +40,9 @@ type FileCard struct {
 	ReadOnly       string   `json:"read_only,omitempty"`
 	Why            string   `json:"why,omitempty"`
 	DraftIds       []string `json:"draft_ids,omitempty"`
+	// A mention's file that is no more: when it was removed, and the last version its repo keeps.
+	DeletedSeconds int64  `json:"deleted_seconds,omitempty"`
+	Version        uint64 `json:"version,omitempty"`
 	// The media type of a file that is no text, such as an image, whose card shows its kind and size alone.
 	Kind string `json:"kind,omitempty"`
 }
@@ -88,8 +94,16 @@ func (self *Sidecar) FileCards(ctx context.Context, args FileOpenArgs) (*FileCar
 func (self *Sidecar) fileCards(ctx context.Context, args FileOpenArgs, alone bool) (*FileCardResult, error) {
 	settings := DefaultFileEditorSettings()
 	result := &FileCardResult{Cards: []*FileCard{}}
-	if (args.Path == "") == (strings.TrimSpace(args.Query) == "") {
+	if !args.SelectsCard() || args.Node != "" && (alone || args.Host != "") {
 		return nil, errHarnessDesignNotAllowed
+	}
+	if args.Node != "" {
+		card, err := self.fileMentionCard(ctx, args)
+		if err != nil {
+			return nil, err
+		}
+		result.Cards = append(result.Cards, card)
+		return result, nil
 	}
 	if args.Host != "" {
 		if args.AgentId != "" {
@@ -206,6 +220,7 @@ type fileEditors struct {
 	nativeFolder   FileFolderEventSource
 	watchFolder    func(string, func(string)) (func(), error)
 	hosts          map[string]*fileSessionHost
+	hostDevices    map[string]Id
 	draftClaims    fileDraftClaims
 	recoveryOnce   sync.Once
 	recoveryWake   func()

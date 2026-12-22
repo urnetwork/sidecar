@@ -94,6 +94,7 @@ const (
 	HarnessRpcAnswerQuestion  = "ur_answer_question"
 	HarnessRpcDeadline        = "ur_deadline"
 	HarnessRpcQuestions       = "ur_questions"
+	HarnessRpcThread          = "ur_thread"
 	HarnessRpcModels          = "ur_models"
 )
 
@@ -112,7 +113,7 @@ var (
 	}
 	harnessRpcManageAgentCommands = []string{
 		HarnessRpcPrompt, HarnessRpcSteer, HarnessRpcFollowUp, HarnessRpcAbort, HarnessRpcGetState, HarnessRpcGetMessages,
-		HarnessRpcDeadline, HarnessRpcQuestions,
+		HarnessRpcDeadline, HarnessRpcQuestions, HarnessRpcThread,
 	}
 	harnessRpcManageCommands = append(slices.Clone(harnessRpcManageAgentCommands),
 		HarnessRpcListAgents, HarnessRpcHosts, HarnessRpcLaunchAgent, HarnessRpcManageSubscribe, HarnessRpcUiResponse, HarnessRpcContinue,
@@ -234,7 +235,8 @@ func ParseHarnessRpcCommand(line []byte) (*HarnessRpcCommand, json.RawMessage, e
 	if command.Type == "" {
 		return nil, nil, fmt.Errorf("%w: no type", ErrHarnessRpcMalformed)
 	}
-	if command.Type == HarnessRpcLaunchAgent || command.Type == HarnessRpcContinue || command.Type == HarnessRpcDeadline || command.Type == HarnessRpcQuestions || command.Type == HarnessRpcModels {
+	switch command.Type {
+	case HarnessRpcLaunchAgent, HarnessRpcContinue, HarnessRpcDeadline, HarnessRpcQuestions, HarnessRpcThread, HarnessRpcModels:
 		// A launch, a continuation or a person's own act cannot inherit Pi's last-value rule for repeated fields.
 		if _, err := CanonicalJson(line); err != nil {
 			return nil, nil, ErrHarnessRpcMalformed

@@ -366,3 +366,46 @@ func TestRequestTimeoutAnswers(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+// A Long method's work runs on past the request bound, as an import of a large repository does, and is stopped once its
+// caller is gone, as by a Ctrl-C in ur (STORE-3).
+func TestLongMethodRunsWhileItsCallerWaits(t *testing.T) {
+	clock := newTokenTestClock()
+	started := startTestDaemon(t, func(settings *DaemonSettings) {
+		settings.Clock = clock
+	})
+	entered, release, ended := make(chan struct{}, 2), make(chan struct{}), make(chan error, 2)
+	if err := started.daemon.RegisterMethod(&DaemonMethod{Name: "synthetic.long", Long: true, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+		entered <- struct{}{}
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		ended <- ctx.Err()
+		return true, ctx.Err()
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	call := func(client *DaemonClient) <-chan error {
+		result := make(chan error, 1)
+		go func() { result <- client.Call(context.Background(), "synthetic.long", nil, false, nil) }()
+		<-entered
+		return result
+	}
+	finished := call(dialTestDaemon(t, started, DaemonModeControl))
+	clock.Advance(24 * time.Hour)
+	release <- struct{}{}
+	if err := <-finished; err != nil {
+		t.Fatalf("a day's work was not answered: %v", err)
+	}
+	if err := <-ended; err != nil {
+		t.Fatalf("a day's work was stopped: %v", err)
+	}
+	left := dialTestDaemon(t, started, DaemonModeControl)
+	stopped := call(left)
+	left.Close()
+	if err := <-ended; !errors.Is(err, context.Canceled) {
+		t.Fatalf("the work ran on with no caller: %v", err)
+	}
+	<-stopped
+}

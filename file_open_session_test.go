@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -24,6 +26,7 @@ func TestFileCardLines(t *testing.T) {
 		{file: &HarnessFile{Action: HarnessFileMerged, Name: "a.md", Version: 9, Added: 2, Writer: "desktop", ChangedSeconds: at}, line: "Merged with desktop's change of 14:02 · Saved a.md · version 9 · +2"},
 		{file: &HarnessFile{Action: HarnessFileMerged, Name: "a.md", Writer: "you"}, line: "Merged with your change · Saved a.md"},
 		{file: &HarnessFile{Action: HarnessFileWaiting, Name: "out/report.txt", Location: "enclave:build1"}, line: "Waits for build1 · out/report.txt"},
+		{file: &HarnessFile{Action: HarnessFileWaiting, Name: "notes/123.md", Location: "ur://dana/notes"}, line: "Waits for the store · notes/123.md"},
 		{file: &HarnessFile{Action: HarnessFileConflict, Name: "a.md", Writer: "desktop"}, line: "a.md changed while you edited"},
 		{file: &HarnessFile{Action: HarnessFileOpened, Name: "a.md"}, line: "Opened a.md"},
 		{file: &HarnessFile{Action: "unchanged", Name: "a.md"}, line: "a.md is unchanged"},
@@ -50,29 +53,41 @@ func TestFileCardLines(t *testing.T) {
 }
 
 // A relative name means the file there in each shared place, and otherwise the files inside the folders of that name.
-func TestFileNamedCandidates(t *testing.T) {
-	row := func(place, relative, kind string) *fileCandidate {
-		return &fileCandidate{relative: relative, file: &FileName{Path: place + "/" + relative, Kind: kind}}
-	}
-	shared := []*fileCandidate{
-		row("ur://dana/notes", "notes", "folder"), row("ur://dana/notes", "notes/123.md", "file"), row("ur://dana/notes", "notes/old/1.md", "file"),
-		row("ur://dana/work", "notes/123.md", "file"), row("ur://dana/work", "notes-old/123.md", "file"),
-	}
-	paths := func(rows []*fileCandidate) string {
-		held := []string{}
-		for _, row := range rows {
-			held = append(held, row.file.Path)
+func TestFileNamedSets(t *testing.T) {
+	place := func(prefix string, folder string, files ...string) *fileNameSet {
+		rows := []*fileCandidate{{file: &FileName{Path: folder, Kind: "folder"}, folded: fileFoldName(folder)}}
+		for _, name := range files {
+			rows = append(rows, &fileCandidate{file: &FileName{Path: name, Kind: "file"}, folded: fileFoldName(name)})
 		}
-		return strings.Join(held, " ")
+		return newFileNameSet(fileScope{where: 1, repoId: NewId()}, prefix, rows...)
+	}
+	shared := []*fileNameSet{
+		place("ur://dana/notes/", "notes", "notes/123.md", "notes/old/1.md"),
+		place("ur://dana/work/", "notes", "notes/123.md", "notes-old/123.md"),
 	}
 	for name, want := range map[string]string{
 		"notes/123.md": "ur://dana/notes/notes/123.md ur://dana/work/notes/123.md",
 		"notes":        "ur://dana/notes/notes/123.md ur://dana/notes/notes/old/1.md ur://dana/work/notes/123.md",
 		"123.md":       "",
 	} {
-		if got := paths(fileNamedCandidates(shared, name)); got != want {
+		out, err := findFileNames(t.Context(), FileFindArgs{Pattern: "**"}, DefaultFileFindSettings(), time.Unix(0, 0), fileNamedSets(shared, name), &fileFindAccess{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		held := []string{}
+		for _, match := range out.Files {
+			held = append(held, match.Path)
+		}
+		if got := strings.Join(held, " "); got != want {
 			t.Errorf("%s means %q, want %q", name, got, want)
 		}
+	}
+	// a name a credential filter refuses neither shows nor counts
+	held := fileNamedSets(shared, "notes/123.md")
+	held[0].deny = func(name string) bool { return strings.HasPrefix(name, "ur://dana/notes/") }
+	out, err := findFileNames(t.Context(), FileFindArgs{Query: "123"}, DefaultFileFindSettings(), time.Unix(0, 0), held, &fileFindAccess{})
+	if err != nil || len(out.Files) != 1 || out.Files[0].Path != "ur://dana/work/notes/123.md" || out.Remaining != 0 {
+		t.Errorf("a refused name leaves %+v, %v", out, err)
 	}
 }
 
@@ -140,5 +155,25 @@ func TestFileWriterNames(t *testing.T) {
 	}
 	if core.fileSessionAgent(NewId().String()) != nil || core.fileSessionAgent("") != nil || core.fileSessionAgent(agentId.String()) == nil {
 		t.Error("an open belongs to another session")
+	}
+}
+
+// Another device's agent has the name its own run recorded, and no other device can name it.
+func TestFileRecordedAgentName(t *testing.T) {
+	signer, agentId := NewId(), NewId()
+	entry := func(writer, agent Id, label string) *RecordReadEntry {
+		body, err := proto.Marshal(&protocol.ContextBody{Stage: 1, AgentLabel: label})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &RecordReadEntry{State: RecordEntryLive, Body: body,
+			Header: &StoredRecordHeader{Header: &protocol.RecordHeader{WriterSidecarId: writer.Bytes(), AgentId: agent.Bytes()}}}
+	}
+	entries := []*RecordReadEntry{entry(signer, agentId, "build-helper"), entry(signer, agentId, ""), entry(signer, NewId(), "other"), entry(NewId(), agentId, "impostor")}
+	if name := fileRecordedAgentName(entries, signer, agentId); name != "build-helper" {
+		t.Errorf("the agent is %q", name)
+	}
+	if name := fileRecordedAgentName(entries, NewId(), agentId); name != "" {
+		t.Errorf("another device's agent is %q", name)
 	}
 }

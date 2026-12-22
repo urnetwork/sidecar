@@ -78,7 +78,7 @@ func TestRgEvsPinnedReadAndTrust(t *testing.T) {
 		t.Fatalf("names %+v, %v", names, err)
 	}
 	out, err := run("-n", "needle", target)
-	if err != nil || !strings.HasPrefix(out.Text, target+"/a.txt:2:needle\n"+target+"/b.txt:2:needle\n") || strings.Contains(out.Text, "foreign.txt") || !strings.Contains(out.Text, "withheld") || !strings.Contains(out.Text, "1m0s old") || !slices.Equal(reader.reads, []string{"a.txt", "b.txt", "foreign.txt"}) {
+	if err != nil || !strings.HasPrefix(out.Text, target+"/a.txt:2:needle\n"+target+"/b.txt:2:needle\n") || strings.Contains(out.Text, "foreign.txt") || !strings.Contains(out.Text, "withheld") || !strings.Contains(out.Text, "[sidecar] searched "+root+" as of "+reader.now.Add(-time.Minute).Format("15:04")+", 1 minute ago: this device can't reach its store.\n") || !slices.Equal(reader.reads, []string{"a.txt", "b.txt", "foreign.txt"}) {
 		t.Fatalf("held %+v, reads %q, %v", out, reader.reads, err)
 	}
 	reader.include = true
@@ -88,8 +88,19 @@ func TestRgEvsPinnedReadAndTrust(t *testing.T) {
 	}
 	reader.include = false
 	out, err = run("--ur-max-read=1", "needle", target)
-	if err != nil || out.Stop != harnessRgReadLimit {
+	if err != nil || out.Stop != harnessRgReadLimit ||
+		!strings.Contains(out.Text, "[sidecar] rg stopped at its 1 B read limit on this device: 3 of 3 files not searched. Narrow the paths, -g or -t, use a longer literal, or raise --ur-max-read.\n") {
 		t.Fatalf("limit %+v, %v", out, err)
+	}
+	// a budget the first file spends whole: the two after it are the ones not searched
+	out, err = run("--ur-max-read=13", "needle", target)
+	if err != nil || out.ExitCode != 0 || !strings.HasPrefix(out.Text, target+"/a.txt:needle\n") || !strings.Contains(out.Text, "2 of 3 files not searched") {
+		t.Fatalf("spent %+v, %v", out, err)
+	}
+	// a refused flag names every flag this command takes, and the next call works
+	out, err = run("-P", "needle", target)
+	if err != nil || out.ExitCode != 2 || !strings.HasPrefix(out.Text, "not supported by ur rg: -P; supported: ") || !strings.Contains(out.Text, "-e, --regexp=PATTERN") || !strings.Contains(out.Text, "--count-matches") {
+		t.Fatalf("refused %+v, %v", out, err)
 	}
 	reader.pin++
 	if _, err := run("needle", target); err == nil {
@@ -210,6 +221,10 @@ func TestRgEvsPrivateNamesAndBudget(t *testing.T) {
 		if _, err := settings.budget(item.platform, uint64(item.limit)*4+1); err == nil {
 			t.Fatal("oversized budget")
 		}
+	}
+	// the app's host says it runs on a phone, whatever system the app was built for
+	if got, err := (&RgAccess{Mobile: true}).readBudget(&rgArgs{}); err != nil || got != settings.MobileByteCount {
+		t.Fatalf("a phone's budget %d %v", got, err)
 	}
 	remote := "ur://example/repo"
 	reader := &testRgRef{id: NewId(), head: 1, pin: 1}
