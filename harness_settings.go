@@ -403,7 +403,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 			MinimumWrap: time.Minute, MaximumWrap: 10 * time.Minute,
 			WrapPercent: 10, GracePercent: 25, HighPercent: 70, FinalizePercent: 30,
 			ReminderPercent: 20, DriftTurns: 3, SkeletonPercent: 20, ReviewPercent: 25, ReviewTimePercent: 10,
-			BufferPercent: 40, MinimumBufferPercent: 25, HistoryCount: 20, HistoryByteCount: 1024 * 1024, NotifyFirstPass: true, CheckReservePercent: 10,
+			BufferPercent: 40, MinimumBufferPercent: 25, HistoryCount: 20, HistoryByteCount: 1024 * 1024, NotifyFirstPass: true, NoticeTimeout: 30 * time.Second, CheckReservePercent: 10,
 		},
 		RotationCompactionCount:     2,
 		RubricEvidenceByteCount:     16384,

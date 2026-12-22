@@ -32,6 +32,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -440,6 +441,27 @@ func (self *BudgetLedger) end(callId Id, chargeNanoUsd *uint64) error {
 	return self.save(state)
 }
 
+// The agents with a tally in a window open at now.
+func (self *BudgetLedger) agents(now time.Time) []Id {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	agentIds := []Id{}
+	for _, tally := range self.state.Tallies {
+		parts := strings.Split(tally.Budget, ":")
+		if len(parts) != 3 || parts[0] != ComputeBudgetNameAgent || tally.EndsMs <= now.UnixMilli() {
+			continue
+		}
+		id, err := hex.DecodeString(parts[1])
+		if err != nil {
+			continue
+		}
+		if agentId, err := IdFromBytes(id); err == nil {
+			agentIds = append(agentIds, agentId)
+		}
+	}
+	return agentIds
+}
+
 // Drops tallies whose window ended LedgerRetention before now and that no hold counts in; a run's when it last changed
 // that long ago.
 func (self *BudgetLedger) prune(state *budgetLedgerState, now time.Time) {
@@ -486,6 +508,8 @@ type sidecarBudgets struct {
 
 	stateLock sync.Mutex
 	ledgers   map[Id]*BudgetLedger
+	// the approved raises by network (budget_raises.go)
+	raises map[Id]*sidecarBudgetRaises
 }
 
 // The ledger of networkId, built from its store at its first use.
@@ -521,8 +545,8 @@ func (self *Sidecar) BudgetLedger() (*BudgetLedger, error) {
 }
 
 // What a call from this sidecar is, for its budgets at now: its identity, its admission's tags and member, the
-// compute block's budgets that bind it, and the agent the call names. ErrComputePolicyUnread where the device has
-// read no head, so no call passes a budget it has not read.
+// compute block's budgets that bind it, the raises its person approved, and the agent the call names.
+// ErrComputePolicyUnread where the device has read no head, so no call passes a budget it has not read.
 func (self *Sidecar) computeBudgetCall(agentId *Id, now time.Time) (*ComputeBudgetCall, error) {
 	identity := self.currentIdentity()
 	if identity == nil {
@@ -549,6 +573,9 @@ func (self *Sidecar) computeBudgetCall(agentId *Id, now time.Time) (*ComputeBudg
 		}
 	}
 	call.Policy = ComputePolicyBudgetsBinding(aclState, AclSidecarSubject(identity.SidecarId), now)
+	if budgets, err := sidecarComputeComponent[sidecarBudgets](self, budgetComponentName); err == nil {
+		call.Raises = budgets.raisesOf(identity)
+	}
 	return call, nil
 }
 
@@ -623,9 +650,20 @@ func (self *sidecarBudgetGate) Admit(ctx context.Context, call *InferCall) error
 		return nil
 	}
 	if err := ledger.Check(budgets, worstCase); err != nil {
-		return refuse(err.Error())
+		return computeBudgetRefusal(call.Name, err)
 	}
 	return nil
+}
+
+// The router's refusal of a call to model by err, a budget check's. It names the budget and the period that ran out,
+// which raising the budget asks about (§7.4).
+func computeBudgetRefusal(model string, err error) *InferError {
+	refusal := &InferError{Code: InferErrorInsufficientQuota, Model: model, Reason: InferQuotaReasonBudget, Message: err.Error()}
+	var exceeded *ComputeBudgetExceededError
+	if errors.As(err, &exceeded) {
+		refusal.Budget, refusal.Period = exceeded.Budget, exceeded.Period.String()
+	}
+	return refusal
 }
 
 // What is left of an agent's day and month budgets on this device, for compute_balance (BAL's ComputeBudgetLeftSource):
@@ -685,7 +723,7 @@ func (self *sidecarRunBudgets) WorstCase(entry *InferCatalogEntry) (uint64, bool
 // Harness's run budgets.
 func init() {
 	registerComputeComponent(budgetComponentName, func(sidecar *Sidecar) (*sidecarBudgets, error) {
-		return &sidecarBudgets{sidecar: sidecar, ledgers: map[Id]*BudgetLedger{}}, nil
+		return &sidecarBudgets{sidecar: sidecar, ledgers: map[Id]*BudgetLedger{}, raises: map[Id]*sidecarBudgetRaises{}}, nil
 	}, nil)
 	registerInferCheckSources("cacl-budgets", func(sidecar *Sidecar, sources *InferCheckSources) error {
 		sources.Budgets = &sidecarBudgetGate{sidecar: sidecar}

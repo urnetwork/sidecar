@@ -205,8 +205,14 @@ func (self *harnessAgent) childPass(paths []string, receipt *harnessStepReceipt,
 			overlap = true
 		}
 	}
-	if later && (reading.Phase == "Overdue" || reading.Phase == "finalize" || reading.FirstReady.IsZero() && overlap && (self.spec == nil || !self.spec.laterStep)) {
-		return false, errors.New("finish the first pass before this later child")
+	if later && (reading.Phase == "Overdue" || reading.Phase == "finalize") {
+		return false, errors.New("leave later work for the next run")
+	}
+	// a child that shares a key with the open first pass is refused as the step itself is
+	if later && overlap && (self.spec == nil || !self.spec.laterStep) {
+		if err := self.firstPassOpen(reading); err != nil {
+			return false, err
+		}
 	}
 	return later, nil
 }

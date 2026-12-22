@@ -40,6 +40,8 @@ type HarnessDeadlineSettings struct {
 	// The most bytes the device's duration log takes.
 	HistoryByteCount int
 	NotifyFirstPass  bool
+	// How long the first pass's notice may take to publish the result and summon the person's other devices.
+	NoticeTimeout time.Duration
 	// The fraction of each run cap left for final checks, in percent.
 	CheckReservePercent int
 }
@@ -248,7 +250,7 @@ func (self *harnessAgent) startDeadline(input *harnessInput) {
 		reading.Due, reading.Source = time.Time{}, HarnessDeadlineNone
 	}
 	if !self.spec.programStart && reading.Source != HarnessDeadlineProgram && input.origin != nil && input.origin.Kind == HarnessOriginPerson {
-		if due := harnessRequestDeadline(input.text, requested, self.harness.deadlineZone); !due.IsZero() {
+		if due := harnessRequestDeadline(input.text, requested, self.harness.personZone()); !due.IsZero() {
 			reading.Due, reading.Source = due, HarnessDeadlinePerson
 		}
 	}

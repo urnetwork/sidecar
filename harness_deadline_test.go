@@ -130,6 +130,17 @@ func TestHarnessDeadlineTiersAndLaterCutoff(t *testing.T) {
 	}
 }
 
+// DUE-3. The refusal reads as the design writes it, however many steps are open.
+func TestHarnessDeadlineNamesOpenSteps(t *testing.T) {
+	for want, ids := range map[string][]string{
+		"step 1 is": {"1"}, "steps 1 and 2 are": {"1", "2"}, "steps 1, 2 and 3 are": {"1", "2", "3"},
+	} {
+		if got := harnessOpenSteps(ids); got != want {
+			t.Errorf("%v read %q, want %q", ids, got, want)
+		}
+	}
+}
+
 // DUE-10. A grace is a single interval for the known remaining critical
 // path. Missing outputs, investigations and excessive work fail closed.
 func TestHarnessDeadlineGraceKnownPath(t *testing.T) {
