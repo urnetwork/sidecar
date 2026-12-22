@@ -141,6 +141,13 @@ func (self *testAgentsRepoAs) WritePaths(ctx context.Context, args *EvsWritePath
 	if self.repo.world.writeRefused[self.signer] {
 		return nil, ErrEvsWriteInvalid
 	}
+	if 0 < len(self.repo.world.nextWriteErrs) {
+		err := self.repo.world.nextWriteErrs[0]
+		self.repo.world.nextWriteErrs = self.repo.world.nextWriteErrs[1:]
+		if err != nil {
+			return nil, err
+		}
+	}
 	result := &EvsWritePathsResult{}
 	for _, write := range args.Writes {
 		newest := self.repo.newest(write.Path)
@@ -326,7 +333,9 @@ type testAgentCardsWorld struct {
 	writeCount     int
 	// how many of the next writes land and lose their answers
 	loseAnswers int
-	beforeWrite func()
+	// what each of the next writes answers in place of landing, nil for one that lands
+	nextWriteErrs []error
+	beforeWrite   func()
 	// each device's agent ids by label, as its keychain keeps them
 	agentIds map[Id]map[string]Id
 	revoked  map[Id]bool
