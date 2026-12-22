@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/miekg/dns"
+	"golang.org/x/net/dns/dnsmessage"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -277,6 +278,15 @@ func TestFakeValidatingResolverCaches(t *testing.T) {
 	if got := text(); got != "two" {
 		t.Errorf("a sticky resolver gave %q", got)
 	}
+	// the log tells an answer kept too long from one still good
+	queries := tree.resolver.Queries()
+	stale := []bool{}
+	for _, query := range queries {
+		stale = append(stale, query.Stale)
+	}
+	if !slices.Equal(stale, []bool{false, false, false, true}) {
+		t.Errorf("answers past their TTL %v", stale)
+	}
 	tree.clock.Advance(5 * time.Minute)
 	if got := text(); got != "three" {
 		t.Errorf("past its stickiness %q", got)
@@ -289,6 +299,28 @@ func TestFakeValidatingResolverCaches(t *testing.T) {
 	if reply := tree.ask(t, "tcp", "shop.example.", dns.TypeTXT); reply.Answer[0].Header().Ttl != 60 {
 		t.Errorf("a capped TTL is %d", reply.Answer[0].Header().Ttl)
 	}
+	// one that keeps nothing asks afresh, a denial included, and its log names each party it forwards for
+	tree.resolver.Adjust(func(settings *FakeValidatingResolverSettings) { settings.KeepNothing = true })
+	set("four")
+	if got := text(); got != "four" {
+		t.Errorf("keeping nothing it gave %q", got)
+	}
+	for _, dnssec := range []bool{false, true} {
+		forward := tree.resolver.Forwarder("laptop").Forward
+		if dnssec {
+			forward = tree.resolver.Forwarder("laptop").ForwardDnssec
+		}
+		packed, ok := forward(t.Context(), dnsmessage.TypeTXT, "shop.example")
+		reply := new(dns.Msg)
+		if !ok || reply.Unpack(packed) != nil || !slices.Contains(testAnswerTexts(reply), "shop.example. TXT four") {
+			t.Errorf("a forwarded question gave %v, %v", reply, ok)
+		}
+		queries := tree.resolver.Queries()
+		if last := queries[len(queries)-1]; last.From != "laptop" || last.Name != "shop.example." || last.Dnssec != dnssec {
+			t.Errorf("the log has %+v", last)
+		}
+	}
+	tree.resolver.Adjust(func(settings *FakeValidatingResolverSettings) { settings.KeepNothing = false })
 	// a denial outlives the record's arrival by its own TTL
 	if reply := tree.ask(t, "udp", "new.shop.example.", dns.TypeTXT); reply.Rcode != dns.RcodeNameError {
 		t.Fatalf("new.shop.example. gave %v", reply)
@@ -302,6 +334,36 @@ func TestFakeValidatingResolverCaches(t *testing.T) {
 	tree.clock.Advance(5 * time.Minute)
 	if reply := tree.ask(t, "udp", "new.shop.example.", dns.TypeTXT); reply.Rcode != dns.RcodeSuccess {
 		t.Errorf("the denial outlived its TTL: %v", reply)
+	}
+}
+
+// A chain whose DS or DNSKEY no server gives is unreachable, not bogus, and validates once the servers are back.
+func TestFakeValidatingResolverChainUnreachable(t *testing.T) {
+	for _, c := range []struct {
+		zone   string
+		rrtype uint16
+		silent func(tree *testDnsTree, fault FakeDnsFault) *FakeDnsFaultHandle
+	}{
+		{zone: "shop.example.", rrtype: dns.TypeDS, silent: func(tree *testDnsTree, fault FakeDnsFault) *FakeDnsFaultHandle { return tree.registry.AddFault(fault) }},
+		{zone: "shop.example.", rrtype: dns.TypeDNSKEY, silent: func(tree *testDnsTree, fault FakeDnsFault) *FakeDnsFaultHandle { return tree.host.AddFault(fault) }},
+	} {
+		tree := newTestDnsTree(t)
+		// the answer itself is at hand
+		query := new(dns.Msg)
+		query.SetQuestion("www.shop.example.", dns.TypeA)
+		query.CheckingDisabled = true
+		fault := c.silent(tree, FakeDnsFault{Kind: FakeDnsFaultNoAnswer, Name: c.zone, Type: c.rrtype})
+		if reply, err := tree.resolver.ExchangeDns(t.Context(), "test", query); err != nil || len(reply.Answer) != 1 || reply.AuthenticatedData {
+			t.Errorf("%s: checking disabled gave %v, %v", dns.TypeToString[c.rrtype], reply, err)
+		}
+		reply := tree.ask(t, "udp", "www.shop.example.", dns.TypeA)
+		if reply.Rcode != dns.RcodeServerFailure || testBogus(reply) || fault.ActedCount() == 0 || len(tree.resolver.BogusReasons()) != 0 {
+			t.Errorf("%s: with its servers silent %v, %v", dns.TypeToString[c.rrtype], reply, tree.resolver.BogusReasons())
+		}
+		fault.Remove()
+		if reply := tree.ask(t, "udp", "www.shop.example.", dns.TypeA); reply.Rcode != dns.RcodeSuccess || !reply.AuthenticatedData {
+			t.Errorf("%s: with its servers back %v", dns.TypeToString[c.rrtype], reply)
+		}
 	}
 }
 
@@ -356,7 +418,7 @@ func TestFakeValidatingResolverServers(t *testing.T) {
 func TestFakeDnsRelay(t *testing.T) {
 	tree := newTestDnsTree(t)
 	relay, err := NewFakeDnsRelay(&FakeDnsRelaySettings{
-		Name: "ns2.zone.example.", Address: netip.MustParseAddr("198.51.100.53"), Network: tree.network, Clock: tree.clock,
+		Name: "ns2.zone.example.", Addresses: []netip.Addr{netip.MustParseAddr("198.51.100.53")}, Network: tree.network, Clock: tree.clock,
 		Authority: FakeDnsAuthorityFunc(func(ctx context.Context, from string, query *dns.Msg) (*dns.Msg, error) {
 			return tree.network.Exchange(ctx, "relay", netip.MustParseAddr("203.0.113.53"), query)
 		}),
@@ -377,6 +439,11 @@ func TestFakeDnsRelay(t *testing.T) {
 	}
 	if got := ask(); got != "shop.example. TXT v=spf1 -all" {
 		t.Errorf("a held relay gave %q", got)
+	}
+	// a question it was never asked has no old answer, and the log says so
+	testDnsAsk(t, tree.host, "udp", "198.51.100.53:53", "www.shop.example.", dns.TypeA)
+	if queries := relay.Queries(); len(queries) != 3 || queries[0].Stale || !queries[1].Stale || queries[1].Unscripted || queries[2].Stale || !queries[2].Unscripted {
+		t.Errorf("a held relay logged %+v", queries)
 	}
 	relay.Release()
 	if got := ask(); got != "shop.example. TXT two" {

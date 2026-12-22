@@ -781,7 +781,7 @@ func (self *FakeTeeInstance) SetFaults(faults *FakeTeeInstanceFaults) error {
 			return fmt.Errorf("%w: instance %s has no GPU to miss", ErrFakeProviderInvalid, self.id)
 		}
 	}
-	if err := fakeTeeCheckFaults(faults.Cpu, FakeTeeFaults...); err != nil {
+	if err := fakeTeeCheckFaults(faults.Cpu, FakeTeeFaultsOf(sidecar.ComputePolicyCpuTdx)...); err != nil {
 		return err
 	}
 	for name, gpuFaults := range faults.Gpu {

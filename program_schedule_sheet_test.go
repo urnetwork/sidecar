@@ -280,11 +280,11 @@ func TestProgramScheduleSheetOwnTools(t *testing.T) {
 	}
 
 	// the person narrows it on the sheet, and a new time from the terminal keeps that
-	narrow := *full
-	narrow.ScheduleId, narrow.Trigger, narrow.Tools, narrow.Scope = first.ScheduleId.String(), draft.Trigger, []string{"write", "work_plan"}, &sidecar.ProgramStandingScope{}
+	narrow := *draft
+	narrow.ScheduleId, narrow.Tools = first.ScheduleId.String(), []string{"write", "work_plan"}
 	smaller, err := sheet.Review(t.Context(), w.program.Id, &narrow)
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || !smaller.Narrows {
+		t.Fatalf("the narrower review = %+v, %v", smaller, err)
 	}
 	if _, err := sheet.Schedule(t.Context(), smaller.ReviewId); err != nil {
 		t.Fatal(err)

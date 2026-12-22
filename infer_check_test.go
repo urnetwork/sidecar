@@ -600,6 +600,20 @@ func TestCheckCatalogListsRefusedModelsUnavailable(t *testing.T) {
 			t.Errorf("%s listed %q", model, unavailable[model])
 		}
 	}
+	// a seller that places its machines where sidecar never pays for work is listed with the rule, not first at a call
+	excluded := newTestInferCheckWorld(t, nil)
+	for claim, want := range map[string]string{"": "", "Portugal": "", "Iran": "the sanctions rule", "China": "the country-of-concern rule"} {
+		listed := testInferRemoteEntry("chutes", "qwen3.8-27b-tee", ComputeLabelAp, InferEffortLow, InferEffortHigh)
+		listed.Remote.RegionClaim = claim
+		catalog, err := newInferCatalog([]*InferCatalogEntry{listed}, nil, "", excluded.settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entry := excluded.router.checker.limit(t.Context(), catalog).Entries()[0]
+		if (entry.Unavailable == "") != (want == "") || !strings.Contains(entry.Unavailable, want) {
+			t.Errorf("a model claimed in %q is listed %q", claim, entry.Unavailable)
+		}
+	}
 	unwired := newTestInferCheckWorld(t, func(world *testInferCheckWorld) {
 		world.sources.Marks = nil
 	})

@@ -108,6 +108,12 @@ type testEnrollApi struct {
 	clients  []Id
 	removed  []Id
 	removers []string
+	// the signed removals of the caller's own client: api takes no token of that client after one, save by an island's
+	// log, which is the device's own and not api
+	signedRemovals [][]byte
+	// a signed removal is refused in its 200, as one api's rows do not admit
+	signedRemovalRefused bool
+	goneBearers          map[string]bool
 	// the bearers of GET /sidecar/limits, which every generation's storage component asks on its own (QD-1887): no
 	// act's request, so kept apart from paths, and answered 404
 	limitsBearers []string
@@ -152,6 +158,9 @@ func (self *testEnrollApi) RoundTrip(request *http.Request) (*http.Response, err
 	self.paths = append(self.paths, request.URL.Path)
 	self.bodies = append(self.bodies, body)
 	self.bearers = append(self.bearers, bearer)
+	if self.goneBearers[bearer] && request.URL.Path != "/network/config/delta" {
+		return testApiAnswer(http.StatusUnauthorized, map[string]string{"error": "Not authorized."})
+	}
 	switch request.URL.Path {
 	case "/network/enroll":
 		if self.enrollRefusal != nil {
@@ -221,9 +230,21 @@ func (self *testEnrollApi) RoundTrip(request *http.Request) (*http.Response, err
 			return testApiAnswer(self.removeRefusal.status, map[string]string{"error": "synthetic refusal", "code": self.removeRefusal.code})
 		}
 		wire := &struct {
-			ClientId Id `json:"client_id"`
+			ClientId Id     `json:"client_id"`
+			Signed   []byte `json:"signed"`
 		}{}
 		json.Unmarshal(body, wire)
+		if len(wire.Signed) != 0 {
+			self.signedRemovals = append(self.signedRemovals, wire.Signed)
+			if self.signedRemovalRefused {
+				return testApiAnswer(http.StatusOK, map[string]any{"error": map[string]string{"message": "Invalid client."}})
+			}
+			if self.goneBearers == nil {
+				self.goneBearers = map[string]bool{}
+			}
+			self.goneBearers[bearer] = true
+			return testApiAnswer(http.StatusOK, map[string]any{})
+		}
 		self.removed = append(self.removed, wire.ClientId)
 		self.removers = append(self.removers, bearer)
 		return testApiAnswer(http.StatusOK, map[string]any{})
