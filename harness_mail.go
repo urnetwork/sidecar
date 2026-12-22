@@ -15,7 +15,8 @@
 //	             message the hit names in the repo it names; MailClient.ReadForAgent's header fields, its body's window
 //	             from start (MailReadChunkMaxCharacterCount at most, 16,000 characters), the total and where to read on,
 //	             attachments by name, type and size, never their bytes, and an invitation's events parsed; at most
-//	             MailRunReadMaxCount reads a run. The read's text leaves out the message's flags and the person's spam
+//	             MailRunReadMaxCount reads a run, shared by its agents and growing with them
+//	             (harness_run_allowance.go). The read's text leaves out the message's flags and the person's spam
 //	             verdict, which change, so the call re-renders exactly from the mailbox while the message stands (§23.11)
 //	taint        a page or message holding outside mail taints the run, write-ahead, fsynced, before any of it is
 //	             returned, and its JSON goes between the untrusted-data markers; member mail (D-MAIL-8) does not
@@ -135,6 +136,8 @@ type harnessMailRun struct {
 // One call as the tools see it: its run, the run's taint, write-ahead, and the hits its own searches gave.
 type HarnessMailEnv struct {
 	RunId Id
+	// Where the run's reads count, and by how much their allowance has grown; the zero value is the run's own.
+	Allowance RunAllowance
 	// Which of the run's prompts the call runs in (HarnessRun.PromptCount): the summary cap is one prompt's.
 	Prompt uint64
 	// Taints the run, fsynced before it returns. Required.
@@ -505,8 +508,9 @@ func (self *HarnessMailTools) Read(ctx context.Context, env *HarnessMailEnv, raw
 	spent := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		state := self.runWithLock(env.RunId)
-		if max(0, self.settings.MailRunReadMaxCount) <= state.reads {
+		allowance := env.Allowance.of(env.RunId)
+		state := self.runWithLock(allowance.RunId)
+		if max(0, allowance.MaxCount(self.settings.MailRunReadMaxCount)) <= state.reads {
 			return true
 		}
 		state.reads += 1
@@ -810,7 +814,7 @@ func (self *harnessMailTool) Execute(ctx context.Context, callId string, args []
 		return nil, errHarnessMailUnavailable
 	}
 	run := call.Run()
-	env := &HarnessMailEnv{RunId: run.Id(), Prompt: run.PromptCount(), Taint: func(ctx context.Context) error {
+	env := &HarnessMailEnv{RunId: run.Id(), Allowance: run.Allowance(), Prompt: run.PromptCount(), Taint: func(ctx context.Context) error {
 		return run.Taint(ctx, RunTaintUntrustedData)
 	}}
 	if self.name == HarnessToolMailList {

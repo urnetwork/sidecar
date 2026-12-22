@@ -19,9 +19,10 @@
 //     again rather than going at R
 //  4. policy     the compute block's fetch object, read at each fetch: off answers fetch_off; its egress, auto or
 //     exits with its exit, but on an enclave's daemon the enclave's own mode (fetch_enclave.go)
-//  5. rates      RunFetchMaxCount a run and AgentFetchMinuteMaxCount an AgentFetchWindow an agent, rate_limited past
-//     either; then the fetch's turn at the device's rate, the fetcher's, waited for before the tier is checked again
-//     and the fetch counted, so one refused at a limit of the device counts nowhere (DESIGN-THIRD-PASS §53.6). A run's R calls for one URL at once are one
+//  5. rates      RunFetchMaxCount a run, shared by its agents and growing with them (harness_run_allowance.go), and
+//     AgentFetchMinuteMaxCount an AgentFetchWindow an agent, rate_limited past either; then the fetch's turn at the
+//     device's rate, the fetcher's, waited for before the tier is checked again and the fetch counted, so one refused
+//     at a limit of the device counts nowhere (DESIGN-THIRD-PASS §53.6). A run's R calls for one URL at once are one
 //     fetch, counted once, its page or refusal each one's to render (§53.4)
 //  6. fetch      FetchClient through the Sidecar's egress (fetch_get.go): an R call's here, an O call's as kind 23's
 //     effect, once under its effect key
@@ -648,6 +649,8 @@ func (self *WebFetchTool) outwardPage(outcome *SidecarOutcome, effect *fetchUnli
 type webFetchCaller struct {
 	runId   Id
 	agentId Id
+	// where it counts, and up to how many
+	allowance RunAllowance
 	// the run's scrubbed values; nil for none
 	fills *ScrubRunFills
 	// whether the run is tainted, as it reads now
@@ -658,7 +661,7 @@ type webFetchCaller struct {
 func webFetchCallerOf(call *HarnessCall, view FetchRunView) webFetchCaller {
 	caller := webFetchCaller{runId: view.RunId(), agentId: call.AgentId(), tainted: view.Tainted}
 	if run := call.Run(); run != nil {
-		caller.fills = run.ScrubFills()
+		caller.allowance, caller.fills = run.Allowance(), run.ScrubFills()
 	}
 	return caller
 }
@@ -734,10 +737,11 @@ func (self *WebFetchTool) fetch(ctx context.Context, caller webFetchCaller, rawU
 	return page, nil
 }
 
-// rate_limited past the run's or the agent's fetches; else counts one in each where count is set, answering
+// rate_limited past the fetches caller's run shares or its agent's; else counts one in each where count is set, answering
 // what takes the count back.
 func (self *WebFetchTool) countFetch(caller webFetchCaller, count bool) (func(), error) {
-	runId, agentId, runMaxCount := caller.runId, caller.agentId, self.settings.RunFetchMaxCount
+	allowance, agentId := caller.allowance.of(caller.runId), caller.agentId
+	runId, runMaxCount := allowance.RunId, allowance.MaxCount(self.settings.RunFetchMaxCount)
 	now := self.clock.Now()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

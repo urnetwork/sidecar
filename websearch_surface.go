@@ -184,7 +184,7 @@ func (self *WebSearchTool) SearchSurface(ctx context.Context, args *WebSearchSur
 	if args.RunId != nil {
 		runKey = *args.RunId
 	}
-	device, err := self.admit(ctx, runKey, agentKey, nil)
+	device, err := self.admit(ctx, runKey, RunAllowance{}, agentKey, nil)
 	if err != nil {
 		return nil, err
 	}

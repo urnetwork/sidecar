@@ -20,7 +20,8 @@
 //     becomes a confirm ui_request showing the query and what matched in an attached run, the search leaving only if
 //     the person confirms, and refuses otherwise; in a tainted run, a URL or host the run may not fetch refuses
 //     unlisted_url_in_query
-//  5. limits     RunSearchMaxCount a run and AgentSearchMaxCount an AgentSearchWindow an agent: limit
+//  5. limits     RunSearchMaxCount a run, shared by its agents and growing with them (harness_run_allowance.go), and
+//     AgentSearchMaxCount an AgentSearchWindow an agent: limit
 //  6. search     by the x402 client, charged to the run's agent; before the paid retry leaves, the payment's nonce and
 //     minute go out as the tool's update, which HARN journals, so the charge check counts a search whose answer is
 //     lost
@@ -409,12 +410,13 @@ func (self *WebSearchTool) checkListed(call *HarnessCall, check *WebSearchQueryC
 	return nil
 }
 
-// Admits a search of agentId's runId that is about to go: past the run's or the agent's limits it is refused at
-// once, else it waits its turn on this device, is held to recheck where given, for what the wait may
+// Admits a search of agentId's runId that is about to go: past what the run shares (allowance) or the agent's limits
+// it is refused at once, else it waits its turn on this device, is held to recheck where given, for what the wait may
 // have changed, and counts. The answer rides through the search by its context, and its end gives back what a search
 // refused at a limit of the device took.
-func (self *WebSearchTool) admit(ctx context.Context, runId Id, agentId Id, recheck func() error) (*DeviceCall, error) {
-	if _, err := self.take(runId, agentId, false); err != nil {
+func (self *WebSearchTool) admit(ctx context.Context, runId Id, allowance RunAllowance, agentId Id, recheck func() error) (*DeviceCall, error) {
+	allowance = allowance.of(runId)
+	if _, err := self.take(allowance, agentId, false); err != nil {
 		return nil, err
 	}
 	call := newDeviceCall(&DeviceCallArgs{AgentId: agentId, RunId: runId, Timeout: self.settings.AnswerTimeout,
@@ -430,7 +432,7 @@ func (self *WebSearchTool) admit(ctx context.Context, runId Id, agentId Id, rech
 			return nil, err
 		}
 	}
-	uncount, err := self.take(runId, agentId, true)
+	uncount, err := self.take(allowance, agentId, true)
 	if err != nil {
 		call.giveBack()
 		return nil, err
@@ -439,9 +441,10 @@ func (self *WebSearchTool) admit(ctx context.Context, runId Id, agentId Id, rech
 	return call, nil
 }
 
-// Holds a search to the run's and the agent's limits, answering limit past either, and counts it where counted
+// Holds a search to the limit the run shares and the agent's, answering limit past either, and counts it where counted
 // is set; the answer takes the count back.
-func (self *WebSearchTool) take(runId Id, agentId Id, counted bool) (func(), error) {
+func (self *WebSearchTool) take(allowance RunAllowance, agentId Id, counted bool) (func(), error) {
+	runId, runMaxCount := allowance.RunId, allowance.MaxCount(self.settings.RunSearchMaxCount)
 	now := self.clock.Now()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -455,8 +458,8 @@ func (self *WebSearchTool) take(runId Id, agentId Id, counted bool) (func(), err
 		count = &webSearchRunCount{}
 		self.runCounts[runId] = count
 	}
-	if self.settings.RunSearchMaxCount <= count.count {
-		return nil, webSearchRefusal(WebSearchCodeLimit, nil, "a run makes at most %d searches", self.settings.RunSearchMaxCount)
+	if runMaxCount <= count.count {
+		return nil, webSearchRefusal(WebSearchCodeLimit, nil, "a run makes at most %d searches", runMaxCount)
 	}
 	recent := []time.Time{}
 	for _, at := range self.agentSearches[agentId] {
@@ -507,7 +510,7 @@ func (self *WebSearchTool) Execute(ctx context.Context, callId string, args []by
 		return nil, err
 	}
 	agentId := call.AgentId()
-	device, err := self.admit(ctx, call.Run().Id(), agentId, func() error {
+	device, err := self.admit(ctx, call.Run().Id(), call.Run().Allowance(), agentId, func() error {
 		// the person was asked already; what the wait may have changed is the run
 		return self.checkListed(call, CheckWebSearchQuery(arguments.Objective, arguments.Queries))
 	})

@@ -483,7 +483,7 @@ func (self *ServiceComponent) hold(env *ServiceToolEnv, call *ServiceCall, count
 			return nil, serviceRefusal(ServiceCodeSecretInRequest, nil, "a tainted run's read that holds what looks like a secret")
 		}
 	}
-	return self.rates.take(env.AgentId, env.RunId, tainted && reads, count)
+	return self.rates.take(env.AgentId, env.Allowance.of(env.RunId), tainted && reads, count)
 }
 
 // A context bounded by the device clock, whether the deadline has arrived,

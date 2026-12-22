@@ -23,7 +23,8 @@
 //	            (oauth_action.go), decided before anything leaves
 //
 // rates  AgentCallMaxCount an AgentCallWindow per agent, DeviceCallMaxCount a DeviceCallWindow on this device,
-//        RunCallMaxCount a run and TaintedRunReadMaxCount reads a tainted run, counted in this process as a request is
+//        RunCallMaxCount a run and TaintedRunReadMaxCount reads a tainted run. A run's are its agents' together, and
+//        only the first grows with them (harness_run_allowance.go). They are counted in this process as a request is
 //        about to leave: a restart counts anew, as fetch's and the calendar's do. The counts of the last
 //        CallRunKeptMaxCount runs are kept. A call past the device's rate waits its turn, at most half of CallTimeout,
 //        and one a limit of the device refuses, there or among the egress's windows, counts in none (device_limit.go;
@@ -165,6 +166,8 @@ type ServiceToolEnv struct {
 	readerTarget   func(*ServiceCall) bool
 	AgentId        Id
 	RunId          Id
+	// Where the run's calls count, and by how much its allowances have grown; the zero value is the run's own.
+	Allowance RunAllowance
 	// Whether the run reads tainted now. Required.
 	Tainted func() bool
 	// The run's taint reasons, field 48's; nil for none read.
@@ -256,9 +259,10 @@ func serviceTimesWithin(times []time.Time, window time.Duration, now time.Time) 
 	return times[cut:]
 }
 
-// rate_limited, with when to retry, where a call of agentId's runId, a tainted run's read or not, is past a rate of the
-// run's or the agent's; else counts it in each where count is set, answering what takes the count back.
-func (self *serviceRates) take(agentId Id, runId Id, taintedRead bool, count bool) (func(), error) {
+// rate_limited, with when to retry, where a call of agentId's run, a tainted run's read or not, is past a rate of its
+// agents' or the agent's; else counts it in each where count is set, answering what takes the count back.
+func (self *serviceRates) take(agentId Id, allowance RunAllowance, taintedRead bool, count bool) (func(), error) {
+	runId := allowance.RunId
 	now := self.clock.Now()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -281,9 +285,10 @@ func (self *serviceRates) take(agentId Id, runId Id, taintedRead bool, count boo
 	}
 	agentTimes := self.agentIdTimes[agentId]
 	switch {
-	case self.settings.RunCallMaxCount <= run.calls:
+	case allowance.MaxCount(self.settings.RunCallMaxCount) <= run.calls:
 		return nil, limited("past the calls a run may make", 0)
 	case taintedRead && self.settings.TaintedRunReadMaxCount <= run.taintedReads:
+		// however many agents are at work: it limits what a hijacked run can take
 		return nil, limited("past the reads a run that has read untrusted content may make", 0)
 	case self.settings.AgentCallMaxCount <= len(agentTimes):
 		return nil, limited("past the calls an agent may make a window", agentTimes[0].Add(self.settings.AgentCallWindow).Sub(now))
