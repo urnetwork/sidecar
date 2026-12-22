@@ -200,7 +200,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 **The list** (the only TTL table; I-18):
 
 ```yaml
-# metadata_list.yml v91; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
+# metadata_list.yml v93; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # §7.9, §10, §11). v6 adds to v5 (2026-11-04) connect-1's ShareCert, api-6's push-token slot sentinels, api-7's
 # {acl_}q, cascade signers, recovery bindings, restored bindings' recovery windows and orphaned networks, api-13's
 # per-eraser closure counters, evs-1's secret kind and orphans, evs-3's creation block, fence time, deleted flag
@@ -611,6 +611,8 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # v90, updated 2026-12-22 for a month reserve its person turned off (DESIGN-COMPUTE §48.13). compute-4 keeps the choice as long as the enclave's row.
 # v91, updated 2026-12-22 for MCP enclaves (DESIGN-MCP §51.7, §51.27). compute-4 names which enclave is a network's MCP enclave, until that enclave
 # is deleted, and one count over all networks.
+# v92, updated 2026-12-22 for the device a store sold a compute tier on (DESIGN-COMPUTE §48.6). compute-6 keeps its sidecar's opaque id with the tier.
+# v93, updated 2026-12-22 for a new team member's first device (§7.5's join). api-5 keeps the invite it joins by and its join's MAC with its identity.
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
 # their ids so citations resolve. Public: this list ships in DESIGN.md on the public sidecar repo (owner
@@ -714,7 +716,7 @@ api-4:
 api-5:
   service: api
   store: sidecar_identity, sidecar_identity_binding
-  sees: sidecar_id, network_id, identity public key and algorithm, status, create and revoke times; append-only bindings (generation, client_id, client public key, dual signatures, time); identity lookups (GET /sidecar/identity/<sidecar_id>, with its pages of older bindings, and GET /sidecar/identity?client_id=, caller and target, and GET /sidecar/signing-key/<hash>, caller and hash; the internal POST /internal/gate/sidecar-identity-clients, by which gkm and other hosts without Postgres turn sidecar ids into client ids for §6.8's hints, logs no per-target record)
+  sees: sidecar_id, network_id, identity public key and algorithm, status, create and revoke times; append-only bindings (generation, client_id, client public key, dual signatures, time); of a new team member's first device, the id of the invite it joins by and its join's MAC, made with the invite link's one-time secret, which api never holds (§7.5); identity lookups (GET /sidecar/identity/<sidecar_id>, with its pages of older bindings, and GET /sidecar/identity?client_id=, caller and target, and GET /sidecar/signing-key/<hash>, caller and hash; the internal POST /internal/gate/sidecar-identity-clients, by which gkm and other hosts without Postgres turn sidecar ids into client ids for §6.8's hints, logs no per-target record)
   why: durable identity across the reaper; peer binding checks (§5.5, §6.4); git committer resolution (owner decision 81)
   ttl: never reaped; deleted with their network; lookups only in ops-1's logs
   owner: §5.15
@@ -1403,7 +1405,7 @@ compute-5:
 compute-6:
   service: compute (the broker) and api (the pay as you go, budget raise and provider decision routes); taskworker (compute_auto_renew)
   store: compute_auto_renew, compute_budget_raise, compute_tier, compute_paygo, compute_paygo_setup, compute_paygo_usage and compute_overrun_question (MG-C1); Redis {cmp_<network_id>} (the projection's budget amounts by subject id and per-provider pauses) and {cmp_<network_id>}:b:<subject_id> (the budget counters, per day and month)
-  sees: "auto-renew settings; the network's compute tier, its market and period, and pay as you go's settings, state and this period's blocks (§48.9); setup and meter references, paying member, keyed payer hash and the invoice and outcome for each block (QD-1948); budget amounts by subject id (from the projection), and each raise kind 21 approved, with its approval id and use (DESIGN-COMPUTE §16.3); what each subject's budgets have spent this UTC day and month (§16.4); per network and direct provider, overrun times, window, counts and total excess, pause, decision, revision, when and which sidecar answered (§44.7)"
+  sees: "auto-renew settings; the network's compute tier, its market and period, the sidecar whose app first reported a store's purchase of it (DESIGN-COMPUTE §48.6), and pay as you go's settings, state and this period's blocks (§48.9); setup and meter references, paying member, keyed payer hash and the invoice and outcome for each block (QD-1948); budget amounts by subject id (from the projection), and each raise kind 21 approved, with its approval id and use (DESIGN-COMPUTE §16.3); what each subject's budgets have spent this UTC day and month (§16.4); per network and direct provider, overrun times, window, counts and total excess, pause, decision, revision, when and which sidecar answered (§44.7)"
   why: the budgets the broker holds every call to, whatever a device says, and the raises a person approved (DESIGN-COMPUTE §16.4); top-ups (§9.8); the compute tiers and pay as you go (§48.5, §48.9); pause a direct provider until answered (§44.7)
   ttl: "while set; a raise until its expiry; a day's counters a day, a month's a month; provider questions for the network's life, deleted with the network"
   owner: DESIGN-COMPUTE §14.6 (§16.4)
