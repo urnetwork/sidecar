@@ -112,6 +112,34 @@ func (self *ProgramScheduler) currentTemplate(ctx context.Context, start *Progra
 	return ctx.Err()
 }
 
+// Every run finishes on the repository's whole test suite (§41.8), and only
+// the CI gate lists it among its own checks. Any other template's run takes the
+// gate's from the same release, for the languages found, by the same pins.
+func (preview *ProgramTemplatePreview) addSuite(repo *ProgramTemplateRepository) {
+	if slices.ContainsFunc(preview.Checks, func(check ProgramTemplateCheck) bool { return check.Whole }) {
+		return
+	}
+	gate := releaseTemplate("ci-gate")
+	if gate == nil {
+		return
+	}
+	suite := &ProgramTemplatePreview{}
+	suite.detectChecks(gate.Template, repo)
+	preview.suites = map[string]bool{}
+	for _, check := range suite.Checks {
+		if check.Whole {
+			preview.Checks = append(preview.Checks, check)
+			preview.suites[templateCheckName(check)] = true
+		}
+	}
+	preview.Unsupported = append(preview.Unsupported, suite.Unsupported...)
+	preview.MissingPins = append(preview.MissingPins, suite.MissingPins...)
+	if preview.ToolPins == nil {
+		preview.ToolPins = map[string]ProgramSha256{}
+	}
+	maps.Copy(preview.ToolPins, suite.ToolPins)
+}
+
 // An installed baseline or an earlier proposal is ordinary repository
 // data. Never repeat the installer or generate a new proposal on a timer.
 func (self *ProgramStanding) recurringChecks(ctx context.Context, program *Program, repo *ProgramTemplateRepository, card *ProgramTemplateApproval) (*ProgramTemplatePreview, error) {
@@ -129,6 +157,7 @@ func (self *ProgramStanding) recurringChecks(ctx context.Context, program *Progr
 	}
 	preview := &ProgramTemplatePreview{}
 	preview.detectChecks(template, repo)
+	preview.addSuite(repo)
 	if len(preview.Checks) == 0 || len(preview.Unsupported) != 0 || len(preview.MissingPins) != 0 {
 		return nil, ErrProgramTemplateUnavailable
 	}
@@ -235,7 +264,7 @@ func (self *ProgramSettings) runTemplateWorkspace(ctx context.Context, start *Pr
 		}
 	}()
 	run := &templateRun{settings: self, approval: start.Approval, template: program.Template, health: start.Version.health,
-		work: work, checks: slices.Clone(preview.Checks), pins: maps.Clone(preview.ToolPins),
+		work: work, checks: slices.Clone(preview.Checks), suites: maps.Clone(preview.suites), pins: maps.Clone(preview.ToolPins),
 		instructions: program.Agents[0].Spec.Instructions,
 		recheck: func(ctx context.Context) (uint64, int, error) {
 			if err := current(ctx); err != nil {

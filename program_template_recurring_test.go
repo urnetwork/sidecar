@@ -103,6 +103,12 @@ func TestProgramTemplateRecurringChecks(t *testing.T) {
 	if len(preview.Checks) == 0 || len(preview.ToolPins) == 0 || len(preview.Files) != 0 || preview.CanInstall || preview.Baseline != "" {
 		t.Fatalf("checks or paths: %+v", preview)
 	}
+	// Guardrails lists no test suite, and its run ends on the gate's one for Go
+	suite := preview.Checks[len(preview.Checks)-1]
+	if len(preview.Checks) != 6 || !suite.Whole || suite.Command[0] != "go" || !preview.suites[templateCheckName(suite)] || len(preview.suites) != 1 ||
+		preview.ToolPins[suite.Tool+"@"+suite.Version] == (ProgramSha256{}) {
+		t.Fatalf("the run has no suite: %+v", preview.Checks)
+	}
 	for name, change := range map[string]func(*ProgramTemplateRepository){
 		"receipt": func(r *ProgramTemplateRepository) { r.Installed = nil },
 		"branch": func(r *ProgramTemplateRepository) {
