@@ -59,6 +59,8 @@ type InferPicker struct {
 	Rows            []*InferPickerRow `json:"rows"`
 	// The independent reviewer beside the chosen combination, never one of the rows.
 	Reviewer *InferPickerReviewer `json:"reviewer,omitempty"`
+	// Why no remote model can be picked, whatever the filter, or empty where one can (§6.3).
+	RemoteUnavailable string `json:"remote_unavailable,omitempty"`
 }
 
 // Return only a row that actually appears under the current filter.
@@ -122,6 +124,19 @@ func inferPickerMember(entry *InferModelsEntry) (group string, privacy string, p
 		return "Providers that see your work", entry.Provider + " sees it", tokenPrice
 	default:
 		return "In your harnesses", entry.Provider + " sees it", "in your harness"
+	}
+}
+
+// Whether the entry is a remote model the person can pick now.
+func (self *InferModelsEntry) pickerRemote() bool {
+	if self == nil || self.Unavailable != "" || self.Attached != nil {
+		return false
+	}
+	switch self.Kind {
+	case InferCatalogKindTee, InferCatalogKindDirect, InferCatalogKindPlan:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -307,6 +322,9 @@ func BuildInferPicker(listing *InferModelsListing, table *PickerTable, task Pick
 		return nil, ErrModelsKeyInvalid
 	}
 	view := &InferPicker{Task: task, Title: "Recommended for " + task.Label(), Pick: selected, Rows: []*InferPickerRow{}, Recommendations: []string{}}
+	if !slices.ContainsFunc(listing.Entries, (*InferModelsEntry).pickerRemote) {
+		view.RemoteUnavailable = listing.RemoteUnavailable
+	}
 	entries := map[string]*InferModelsEntry{}
 	pairs := map[string]PickerCombination{}
 	offers := map[string]int{}
