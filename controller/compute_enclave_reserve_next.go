@@ -22,7 +22,8 @@ type ComputeMonthDue struct {
 }
 
 // What reserve's next month needs at its enclave's current price, given what is available and the network's tier renewal
-// by then, nil for none. Nil where the month does not renew, its enclave no longer stands, or they cover it.
+// by then, nil for none. Nil where the month does not renew, its enclave no longer stands or its person turned the month
+// off, or they cover it.
 func computeEnclaveReserveNextInTx(
 	env operator.Env,
 	ctx context.Context,
@@ -36,7 +37,7 @@ func computeEnclaveReserveNextInTx(
 		return nil, nil
 	}
 	facts, err := model.ComputeEnclaveReserveFactsInTx(env, ctx, tx, reserve.NetworkId, *reserve.EnclaveId)
-	if err != nil || !computeEnclaveReserveStands(facts) {
+	if err != nil || !computeEnclaveReserveNextWanted(facts) {
 		return nil, err
 	}
 	next := reserve.PeriodEnd.Add(settings.MonthReserveTime)

@@ -147,5 +147,11 @@ func computeEnclaveMigrations() []*operator.Migration {
 				)
 			`,
 		},
+		// Whether the enclave's person turned its month reserve off (§48.13's "Defaults"), which a stop never does. A
+		// restart that nobody signed keeps the last incarnation's.
+		{
+			Id:  "compute_enclave_month_off",
+			Sql: `ALTER TABLE compute_enclave ADD COLUMN month_off boolean NOT NULL DEFAULT false`,
+		},
 	}
 }

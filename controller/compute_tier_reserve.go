@@ -6,7 +6,8 @@
 //	          credits it (Stripe) or once the store's grant is credited (ComputeMonthlyStoreReport), so nothing else
 //	          is admitted on the grant first; the same period again, a replay or an upgrade within it, reserves nothing
 //	which     the network's newest standing indexer enclave, at its pinned price; none, and the whole grant is credit
-//	          (Q-TIER-2). A month its person turned off stays off
+//	          (Q-TIER-2). A month its person turned off, at the start or since, stays off; one that a stop, a failure or a
+//	          suspension ended is reserved again once its enclave runs
 //	before    a month that ended with the last period is ended at its end and followed from there; one still running,
 //	          made by a person within the period or by the renewal job before the invoice came, ends at the interval
 //	          running now, what it hasn't paid for returned, and the tier's takes over from that interval
@@ -73,7 +74,7 @@ func computeTierMonthInTx(env operator.Env, ctx context.Context, tx operator.DbT
 			break
 		}
 	}
-	if facts == nil {
+	if facts == nil || facts.MonthOff {
 		return false, nil
 	}
 	latest, err := model.ComputeEnclaveReserveLatestInTx(ctx, tx, tier.NetworkId, facts.EnclaveId)
@@ -83,11 +84,7 @@ func computeTierMonthInTx(env operator.Env, ctx context.Context, tx operator.DbT
 	start, end := computeEnclaveReservePeriod(settings, now, periodEnd)
 	open := latest != nil && latest.EndTime == nil && latest.PeriodEnd != nil
 	endTime := start
-	switch {
-	case latest == nil:
-	case !latest.Renew:
-		return false, nil
-	case open && !latest.PeriodEnd.After(now):
+	if open && !latest.PeriodEnd.After(now) {
 		// it ended with the last period: the tier's follows it with no gap
 		endTime = *latest.PeriodEnd
 		from := endTime
