@@ -229,7 +229,9 @@ func (self agentWorkTime) duration(at time.Time) time.Duration {
 
 // State for one registered agent. All fields are owned by the tree lock.
 type agentWorkActivityState struct {
-	planWait   string
+	planWait string
+	// why the agent's inbox messages wait, past a wake limit
+	inboxWait  string
 	running    bool
 	queued     bool
 	lastActive time.Time
@@ -474,6 +476,9 @@ func (self *agentWorkActivity) member(agentId Id, at time.Time) (AgentWorkMember
 	if state.planWait != "" {
 		member.Busy = AgentStateWaiting
 		member.Activity = state.planWait
+	} else if !state.running && !state.queued {
+		// it stays idle: only its messages wait
+		member.Activity = state.inboxWait
 	}
 	member.RunningCount = state.clock.active
 	if state.running || state.queued || 0 < len(state.operations) {
@@ -805,4 +810,14 @@ func (self *agentWorkActivity) setPlanWait(agentId Id, reason string) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.stateWithLock(agentId).planWait = reason
+}
+
+// Keeps why an idle agent's messages wait visible until one is handed on or its person speaks. Whether it changed.
+func (self *agentWorkActivity) setInboxWait(agentId Id, reason string) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	state := self.stateWithLock(agentId)
+	changed := state.inboxWait != reason
+	state.inboxWait = reason
+	return changed
 }

@@ -541,65 +541,90 @@ func TestSessionForkNotRefusedWhileLive(t *testing.T) {
 	}
 }
 
-// A forked run's call through a Sidecar's own router is recorded with the context it took from the run it forked, and
-// rebuilds across both runs to the request that was sent (§24.6, §24.7); neither run counts a missed event.
+// A forked or continued run's call through a Sidecar's own router is recorded with the context it took from the run
+// before, and rebuilds across the runs to the request that was sent (§24.6, §24.7): forked on the device that wrote the
+// run, continued on another, and continued again from a continuation. No run counts a missed event.
 func TestSessionForkRecordsCallsWithInheritedContext(t *testing.T) {
 	world := newTestSessionJournalWorld(t, nil, nil)
-	router, model := sidecar.NewHarnessReceiptRouterForTest(t, "Two deliveries came.", "Every delivery matched its manifest.")
-	desktop := newTestSessionHostWithRouter(t, world.world, false, testSessionSkill{}, nil, router)
+	host := func(answers ...string) (*testSessionHarnessHost, string) {
+		router, model := sidecar.NewHarnessReceiptRouterForTest(t, answers...)
+		return newTestSessionHostWithRouter(t, world.world, false, testSessionSkill{}, nil, router), model
+	}
+	desktop, model := host("Two deliveries came.", "Every delivery matched its manifest.")
+	laptop, _ := host("The second came late.", "Tell the carrier.")
 	source, err := desktop.harness.NewAgent(t.Context(), &sidecar.HarnessAgentSpec{Model: model})
 	if err != nil {
 		t.Fatal(err)
 	}
-	desktop.prompt(source, "List the deliveries.")
+	// an outside sender's words keep their mark in the context the next run takes
+	if err := source.PromptAs(t.Context(), sidecar.HarnessUnknownOrigin("a forwarded note"), "List the deliveries.", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := source.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	if err := desktop.record.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	forked, err := desktop.continues.Continue(t.Context(), &sidecar.SessionContinueSpec{RunId: source.Run().Id(), Act: sidecar.SessionContinueActClone})
-	if err != nil {
-		t.Fatal(err)
+	take := func(host *testSessionHarnessHost, runId sidecar.Id, act sidecar.SessionContinueAct, prompt string) sidecar.Id {
+		t.Helper()
+		taken, err := host.continues.Continue(t.Context(), &sidecar.SessionContinueSpec{RunId: runId, Act: act})
+		if err != nil {
+			t.Fatal(err)
+		}
+		agent, ok := host.harness.Agent(taken.AgentId)
+		if !ok {
+			t.Fatal("the new run has no agent")
+		}
+		host.prompt(agent, prompt)
+		if err := host.record.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		return taken.NewRunId
 	}
-	agent, ok := desktop.harness.Agent(forked.AgentId)
-	if !ok {
-		t.Fatal("the fork opened no agent")
-	}
-	desktop.prompt(agent, "Summarize the checks.")
-	if err := desktop.record.Flush(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	sourceId := source.Run().Id()
+	forkedId := take(desktop, sourceId, sidecar.SessionContinueActClone, "Summarize the checks.")
+	continuedId := take(laptop, sourceId, sidecar.SessionContinueActContinue, "Was either late?")
+	againId := take(laptop, continuedId, sidecar.SessionContinueActClone, "What should I do?")
 
 	sessions := world.world.device(true).open().SessionReader()
 	otherRun := func(ctx context.Context, runId sidecar.Id) (*sidecar.SessionRunView, error) {
 		return sessions.Open(ctx, world.world.vaultId, runId)
 	}
-	for _, runId := range []sidecar.Id{source.Run().Id(), forked.NewRunId} {
-		view, err := sessions.Open(t.Context(), world.world.vaultId, runId)
+	for _, run := range []struct {
+		host  *testSessionHarnessHost
+		runId sidecar.Id
+		// the runs its call's path crosses, its own included
+		runCount int
+	}{{desktop, sourceId, 1}, {desktop, forkedId, 2}, {laptop, continuedId, 2}, {laptop, againId, 3}} {
+		view, err := sessions.Open(t.Context(), world.world.vaultId, run.runId)
 		if err != nil {
 			t.Fatal(err)
 		}
 		call, ok := view.Call(1)
 		if !ok || len(view.Calls) != 1 {
-			t.Fatalf("run %s recorded %d calls, want 1", runId, len(view.Calls))
+			t.Fatalf("the run across %d runs recorded %d calls, want 1", run.runCount, len(view.Calls))
 		}
 		rebuilt, err := sidecar.SessionRebuild(t.Context(), &sidecar.SessionRebuildArgs{Run: view, Call: call, OtherRun: otherRun})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if rebuilt.Check != sidecar.SessionCheckVerified || !rebuilt.Exact {
-			t.Fatalf("run %s's call rebuilds %s (%s), exact %t", runId, rebuilt.Check, rebuilt.Fault, rebuilt.Exact)
+			t.Fatalf("the call across %d runs rebuilds %s (%s), exact %t", run.runCount, rebuilt.Check, rebuilt.Fault, rebuilt.Exact)
 		}
-		crossed := slices.ContainsFunc(rebuilt.Path, func(node *sidecar.SessionRebuiltNode) bool {
-			return node.RunId != runId
-		})
-		if crossed != (runId == forked.NewRunId) {
-			t.Fatalf("run %s's call crosses into another run: %t", runId, crossed)
+		crossed := map[sidecar.Id]bool{}
+		for _, node := range rebuilt.Path {
+			crossed[node.RunId] = true
 		}
-		file, err := desktop.runs.Get(runId)
+		if len(crossed) != run.runCount {
+			t.Fatalf("the call's path crosses %d runs, want %d", len(crossed), run.runCount)
+		}
+		file, err := run.host.runs.Get(run.runId)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if len(file.Gaps) != 0 {
-			t.Fatalf("run %s holds gaps %q", runId, file.Gaps)
+			t.Fatalf("the run across %d runs holds gaps %q", run.runCount, file.Gaps)
 		}
 	}
 }

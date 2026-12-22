@@ -5,7 +5,9 @@
 //	                            number over that store and this device, and asks on /dev/tty whether the store's device
 //	                            shows the same: yes takes the store once its device admits this one (`ur approve
 //	                            device` there), no declines it. A device paired with the store's device compares
-//	                            nothing again. <device> names the store's holder where more than one is listed
+//	                            nothing again. <device> names the store's holder where more than one is listed. It
+//	                            lists again for some seconds before it says there is no store to join, since a store
+//	                            made on another device a moment ago is not listed yet
 //
 // The daemon goes on joining after ur ends, so an interrupted wait loses nothing and the command may be run again.
 
@@ -166,14 +168,22 @@ func runUrStorageJoin(ctx context.Context, cli *urCli, network string, device st
 		return err
 	}
 	var candidate *urStorageJoinCandidate
+	lists, listed := 1, before.Lists
 	reply, err := urStorageJoinWait(ctx, cli, network, func(reply *urStorageJoinReply) (bool, error) {
 		if reply.Joined != nil {
 			return true, nil
 		}
 		var err error
 		candidate, err = reply.choose(device)
-		// a list that ran after the refresh and found no store is the answer
-		return candidate != nil || before.Lists < reply.Lists, err
+		if candidate != nil || err != nil || reply.Lists <= listed {
+			return candidate != nil, err
+		}
+		// a list that ran after the refresh and holds a store judged already is the answer, and an empty one is asked again
+		if len(reply.Candidates) != 0 || cli.settings.StorageJoinListCount <= lists {
+			return true, nil
+		}
+		lists, listed = lists+1, reply.Lists
+		return false, cli.callDaemon(ctx, urMethodStorageJoinStatus, &urStorageJoinParams{Network: network, Refresh: true}, false, &urStorageJoinReply{})
 	})
 	if err != nil {
 		return err
