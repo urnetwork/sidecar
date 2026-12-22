@@ -93,7 +93,16 @@ type fs145Fault struct {
 	forged bool
 	// no report at all, as a plain VM gives
 	plain bool
+	// AWS's alone: the chip's family, empty for Genoa, and whether the report is one the host made with a VCEK whose key
+	// is public, on a chip the policy revokes, in place of the family's VLEK
+	family     string
+	publicVcek bool
+	// the check the person's refusal names, empty where a caller asks for none
+	check string
 }
+
+// The chip whose VCEK key is public, which the policy revokes by its id.
+const fs145PublicChip = "fs145 public vcek"
 
 // The fake TEE under the world's VMs (sidecartest.CloudFakeTee): GCP's VMs each on an Intel TDX platform of its own
 // and AWS's each on an AMD Genoa chip of its own, its report signed by the family's VLEK as AWS's are, so a fault of one
@@ -133,6 +142,11 @@ func newFs145Tee(net *Net, policies *computetest.FakeComputePolicy) (*fs145Tee, 
 	}
 	policy := policies.NewPolicy(1)
 	tee.ApplyPolicy(policy)
+	publicChipId, err := tee.SnpChipId(fs145PublicChip, sidecar.ComputePolicyAmdGenoa)
+	if err != nil {
+		return nil, nil, err
+	}
+	policy.Revoked.Chips = append(policy.Revoked.Chips, &sidecar.ComputePolicyChip{Kind: sidecar.ComputePolicyChipAmdChipId, Id: publicChipId})
 	for _, id := range fs145DisclosureIds {
 		policy.Disclosures = append(policy.Disclosures, policies.Disclosure(id, 1, clock.Now()))
 	}
@@ -206,8 +220,15 @@ func (self *fs145Tee) Quote(ctx context.Context, cloud string, stackId sidecar.I
 		return &sidecar.EnclaveGuestQuote{Provider: fs145QuoteTdx, Evidence: quote}, nil
 	case sidecar.CloudAws:
 		measurement := self.snp
+		family, signer := fault.family, sidecar.AttestSnpSignerVlek
+		if family == "" {
+			family = sidecar.ComputePolicyAmdGenoa
+		}
+		if fault.publicVcek {
+			machine, signer = fs145PublicChip, sidecar.AttestSnpSignerVcek
+		}
 		report, err := tee.SnpReport(&computetest.FakeSnpReportArgs{
-			Chip: machine, Family: sidecar.ComputePolicyAmdGenoa, Signer: sidecar.AttestSnpSignerVlek, Measurement: &measurement,
+			Chip: machine, Family: family, Signer: signer, Measurement: &measurement,
 			ReportData: reportData, Faults: vectors,
 		})
 		if err != nil {
@@ -411,12 +432,12 @@ func fs145Admitted(world *fs145World, cloud string, kind string, name string) *S
 	})
 }
 
-// The device creates name's indexer enclave on GCP, signed in first, its VM's TEE doing fault: the create is refused
-// CLOUD_EVIDENCE with one more evidence_refused line, the VM deleted alone and its data disk kept, its enrolled
-// sidecar neither admitted nor designated, and nothing more is filed. Then the person deletes the stack.
-func fs145Refused(world *fs145World, name string, fault fs145Fault) *Step {
+// The device creates name's indexer enclave on cloud, signed in first, its VM's TEE doing fault: the create is refused
+// CLOUD_EVIDENCE, naming the check where fault names one, with one more evidence_refused line, the VM deleted alone and
+// its data disk kept, its enrolled sidecar neither admitted nor designated, and nothing more is filed. Then the person
+// deletes the stack.
+func fs145Refused(world *fs145World, cloud string, name string, fault fs145Fault) *Step {
 	return fsCloudDo("device", world.fsCloudWorld, func(ctx context.Context) error {
-		cloud := sidecar.CloudGcp
 		refused := fs145Outcomes(world, sidecar.SupportLogCodeEnclaveEvidenceRefused)
 		passed := fs145Outcomes(world, sidecar.SupportLogCodeEnclaveEvidenceVerified)
 		if err := world.world.SignIn(cloud, sidecar.Id{}); err != nil {
@@ -442,6 +463,9 @@ func fs145Refused(world *fs145World, name string, fault fs145Fault) *Step {
 		world.refuse(stackId)
 		if createErr == nil || !strings.Contains(createErr.Error(), sidecar.CloudCodeEvidence) {
 			return fmt.Errorf("%s's create: %+v, %v", name, result, createErr)
+		}
+		if fault.check != "" && !strings.Contains(createErr.Error(), "refused by the check "+fault.check+":") {
+			return fmt.Errorf("%s's refusal names another check than %s: %v", name, fault.check, createErr)
 		}
 		if fs145Outcomes(world, sidecar.SupportLogCodeEnclaveEvidenceRefused) != refused+1 || fs145Outcomes(world, sidecar.SupportLogCodeEnclaveEvidenceVerified) != passed {
 			return fmt.Errorf("%s's refusal logged %v", name, world.world.EnclaveOutcomes())
@@ -473,38 +497,60 @@ func fs145Refused(world *fs145World, name string, fault fs145Fault) *Step {
 	})
 }
 
+// Makes the world: the enclaves feature, the TEE under the policy, the clouds, the person's two disclosures and her
+// approval.
+func fs145Setup(world *fs145World) *Step {
+	return &Step{Actor: "setup", Action: func(ctx context.Context, net *Net) error {
+		return fsTeamCatch(func() error {
+			restore, err := fs145ImplementEnclaves(net)
+			if err != nil {
+				return err
+			}
+			world.restoreFeatures = restore
+			policies, err := computetest.NewFakeComputePolicy(&computetest.FakeComputePolicyArgs{Seed: "fs145", Clock: net.Clock()})
+			if err != nil {
+				return err
+			}
+			tee, enclaves, err := newFs145Tee(net, policies)
+			if err != nil {
+				return err
+			}
+			world.tee = tee
+			world.settings = sidecartest.DefaultCloudWorldSettings()
+			world.settings.Enclaves = enclaves
+			world.world = sidecartest.NewCloudWorld(fsTeamFailer{}, net, world.settings)
+			if !world.world.Enclaves() {
+				return errors.New("the cloud world makes no enclave")
+			}
+			if err := fs145ConfirmDisclosures(ctx, world, policies); err != nil {
+				return err
+			}
+			return fs145InstallApproval(net, world)
+		})
+	}}
+}
+
+// Ends the world.
+func fs145Teardown(world *fs145World) *Step {
+	return &Step{Actor: "setup", Action: func(ctx context.Context, net *Net) error {
+		if world.removeGate != nil {
+			world.removeGate()
+		}
+		if world.world != nil {
+			world.world.Close()
+		}
+		if world.restoreFeatures != nil {
+			world.restoreFeatures()
+		}
+		return nil
+	}}
+}
+
 // See the file header.
 func Fs145Evidence(net *Net) *Schedule {
 	world := &fs145World{fsCloudWorld: newFsCloudWorld(), refused: map[sidecar.Id]bool{}}
 	steps := []*Step{
-		{Actor: "setup", Action: func(ctx context.Context, net *Net) error {
-			return fsTeamCatch(func() error {
-				restore, err := fs145ImplementEnclaves(net)
-				if err != nil {
-					return err
-				}
-				world.restoreFeatures = restore
-				policies, err := computetest.NewFakeComputePolicy(&computetest.FakeComputePolicyArgs{Seed: "fs145", Clock: net.Clock()})
-				if err != nil {
-					return err
-				}
-				tee, enclaves, err := newFs145Tee(net, policies)
-				if err != nil {
-					return err
-				}
-				world.tee = tee
-				world.settings = sidecartest.DefaultCloudWorldSettings()
-				world.settings.Enclaves = enclaves
-				world.world = sidecartest.NewCloudWorld(fsTeamFailer{}, net, world.settings)
-				if !world.world.Enclaves() {
-					return errors.New("the cloud world makes no enclave")
-				}
-				if err := fs145ConfirmDisclosures(ctx, world, policies); err != nil {
-					return err
-				}
-				return fs145InstallApproval(net, world)
-			})
-		}},
+		fs145Setup(world),
 		// gcp: the indexer enclave, verified, admitted, provisioned and designated
 		fs145Admitted(world, sidecar.CloudGcp, sidecar.CloudKindIndexerEnclave, "indexer"),
 	}
@@ -517,23 +563,42 @@ func Fs145Evidence(net *Net) *Schedule {
 		{plain: true},
 		{vector: computetest.FakeTeeFaultTcbStale},
 	} {
-		steps = append(steps, fs145Refused(world, fmt.Sprintf("refused%d", index), fault))
+		steps = append(steps, fs145Refused(world, sidecar.CloudGcp, fmt.Sprintf("refused%d", index), fault))
 	}
 	// aws: an agents' enclave from a VLEK-signed report
 	steps = append(steps,
 		fs145Admitted(world, sidecar.CloudAws, sidecar.CloudKindAgentsEnclave, "agents"),
-		&Step{Actor: "setup", Action: func(ctx context.Context, net *Net) error {
-			if world.removeGate != nil {
-				world.removeGate()
-			}
-			if world.world != nil {
-				world.world.Close()
-			}
-			if world.restoreFeatures != nil {
-				world.restoreFeatures()
-			}
-			return nil
-		}},
+		fs145Teardown(world),
 	)
 	return &Schedule{Id: "FS-145", Steps: steps, Check: []Invariant{FI(35), fs145Deletes(world)}, Tiers: []Tier{TierT2, TierT3}}
+}
+
+// The SEV-SNP states an enclave's device refuses in the person's own cloud (DESIGN-COMPUTE §5.3, D-TEE-13;
+// INTEGRATION.md TEE-10): each an indexer enclave on AWS, one state at a time, refused by the check beside it, after one
+// in none of them that passes and before another. An enclave's guest holds keys, so SMT is refused here at a microcode
+// level that would pass it for any other guest; a Milan chip is refused with no custodian to name for it. The device's
+// daemon restarts before the state restartAt counts from 0, and never for one past them.
+func Fs145SnpFloors(net *Net, restartAt int) *Schedule {
+	world := &fs145World{fsCloudWorld: newFsCloudWorld(), refused: map[sidecar.Id]bool{}}
+	steps := []*Step{fs145Setup(world), fs145Admitted(world, sidecar.CloudAws, sidecar.CloudKindIndexerEnclave, "sound")}
+	for index, fault := range []fs145Fault{
+		{vector: computetest.FakeTeeFaultPageSwap, check: sidecar.AttestTeeCheckGuestPolicy},
+		{vector: computetest.FakeTeeFaultAliasCheck, check: sidecar.AttestTeeCheckPlatformInfo},
+		{vector: computetest.FakeTeeFaultMicrocodeLow, check: sidecar.AttestTeeCheckFirmware},
+		{vector: computetest.FakeTeeFaultMitigationMissing, check: sidecar.AttestTeeCheckFirmware},
+		{vector: computetest.FakeTeeFaultHostRequested, check: sidecar.AttestTeeCheckVmpl},
+		{vector: computetest.FakeTeeFaultSmt, check: sidecar.AttestTeeCheckPlatformInfo},
+		{publicVcek: true, check: sidecar.AttestTeeCheckChipRevoked},
+		{family: sidecar.ComputePolicyAmdMilan, check: sidecar.AttestTeeCheckPolicy},
+	} {
+		if index == restartAt {
+			steps = append(steps, fsCloudDo("device", world.fsCloudWorld, func(context.Context) error {
+				world.world.DropWizard()
+				return nil
+			}))
+		}
+		steps = append(steps, fs145Refused(world, sidecar.CloudAws, fmt.Sprintf("refused%d", index), fault))
+	}
+	steps = append(steps, fs145Admitted(world, sidecar.CloudAws, sidecar.CloudKindAgentsEnclave, "agents"), fs145Teardown(world))
+	return &Schedule{Id: "TEE-10", Steps: steps, Check: []Invariant{FI(35), fs145Deletes(world)}, Tiers: []Tier{TierT2, TierT3}}
 }
