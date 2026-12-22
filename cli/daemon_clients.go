@@ -851,7 +851,6 @@ var (
 	_ sidecar.GkmClient       = (*urNetworkGkm)(nil)
 	_ sidecar.GkmGroupDrafter = (*urNetworkGkm)(nil)
 	_ sidecar.GkmConfigJoiner = (*urNetworkGkm)(nil)
-	_ sidecar.GkmReaderSealer = (*urNetworkGkm)(nil)
 )
 
 // This host forms and follows groups through their signed generation and KeyDelivery wraps.
@@ -976,16 +975,6 @@ func (self *urNetworkGkm) EnsureWritable(ctx context.Context, repoId sidecar.Id)
 		return nil, err
 	}
 	return group.EnsureWritable(ctx, repoId)
-}
-
-// The group client's, ErrGkmUnavailable before it is built: an enclave's daemon and a tagged sidecar's read the config
-// and claim their own addresses in it (GkmReaderSealer).
-func (self *urNetworkGkm) EnsureSealable(ctx context.Context, repoId sidecar.Id) (*sidecar.EvsRepoKey, error) {
-	group, err := self.group()
-	if err != nil {
-		return nil, err
-	}
-	return group.EnsureSealable(ctx, repoId)
 }
 
 // The group client's, ErrGkmUnavailable before it is built.
