@@ -183,6 +183,38 @@ type RunFile struct {
 	Asker *RunAsker `json:"asker,omitempty"`
 }
 
+// A run's counts, zero for nothing yet.
+type RunFileCounts struct {
+	// Each tier and linked once, ascending.
+	Finds     []RunFindCount `json:"finds,omitempty"`
+	Opens     uint64         `json:"opens,omitempty"`
+	Saves     uint64         `json:"saves,omitempty"`
+	Merges    uint64         `json:"merges,omitempty"`
+	Conflicts uint64         `json:"conflicts,omitempty"`
+	Drafts    uint64         `json:"drafts,omitempty"`
+	Exports   uint64         `json:"exports,omitempty"`
+}
+
+// The finds of one tier.
+type RunFindCount struct {
+	// How the first result's name matched: 6 the whole path, 5 the name, 4 its start, 3 words in it, 2 a part of it, 1
+	// the characters in order; 0 a pattern's match, one by history alone, or no result.
+	Tier uint32 `json:"tier"`
+	// Whether a link from history served one of the results.
+	Linked bool   `json:"linked,omitempty"`
+	Count  uint64 `json:"count"`
+}
+
+// A copy that shares no find with the original; nil for nil.
+func (self *RunFileCounts) clone() *RunFileCounts {
+	if self == nil {
+		return nil
+	}
+	cloned := *self
+	cloned.Finds = slices.Clone(self.Finds)
+	return &cloned
+}
+
 // A deep copy.
 func (self *RunFile) clone() *RunFile {
 	cloned := *self

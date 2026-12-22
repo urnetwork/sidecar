@@ -61,7 +61,8 @@ func TestMemberReplicaAppSignsConfirmedConfig(t *testing.T) {
 	}
 }
 
-// An app that holds its own island writes the network's config only while it does (DESIGN-COMPUTE §15.3; decision 816):
+// An app that holds its own island, designated as the network's store or not, writes the network's config only while it
+// does (DESIGN-COMPUTE §15.3; decision 816):
 // one ref refuses a device that joined another's store since, whose network's store is api's, that is no config writer,
 // or whose admission is revoked, and writes again on its island.
 func TestMemberReplicaIslandSignsOnlyOnItsOwnIsland(t *testing.T) {
@@ -86,6 +87,17 @@ func TestMemberReplicaIslandSignsOnlyOnItsOwnIsland(t *testing.T) {
 	}
 	core.setStorageHolderSource(nil)
 	requireWriter("back on its island")
+	// the follower keeps this ref over the designation, which is no other store
+	ownId := core.Identity().SidecarId
+	core.setStorageHolderSource(func() (*Id, string, bool) { return &ownId, "indexer", true })
+	if mode := core.StorageMode(); mode != StorageModeNetwork {
+		t.Fatalf("the designated island's storage is %s", mode)
+	}
+	requireWriter("as the network's store")
+	if designated, ok := replica.ConfirmedAclConfigRef().(*memberConfigRef); !ok || designated.standing() != nil {
+		t.Fatal("an app started as the network's store has no confirmed config writer")
+	}
+	core.setStorageHolderSource(nil)
 	core.setStorageLimits(&QuotaLimits{Tier: storageTierTeam})
 	if err := ref.standing(); !errors.Is(err, ErrSidecarActNoAuthority) {
 		t.Fatalf("a device whose network's store is api's still signs its config: %v", err)
