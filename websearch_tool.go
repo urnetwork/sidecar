@@ -77,6 +77,12 @@ type WebSearchSearcher interface {
 	Search(ctx context.Context, query *WebSearchQuery) (*WebSearchAnswer, error)
 }
 
+// A searcher whose device holds its searches to a pace: Turn waits for a search's place in it, which ctx's DeviceCall
+// holds for the Search that follows.
+type webSearchTurns interface {
+	Turn(ctx context.Context) error
+}
+
 // The network's policy as the tool reads it (§21.9; CACL's compute block and compute:search). Safe for concurrent use.
 type WebSearchNetworkPolicy interface {
 	// The compute block's search object, §16.5's defaults where it says nothing; an error before the device has read
@@ -390,6 +396,11 @@ func (self *WebSearchTool) checkQuery(ctx context.Context, call *HarnessCall, ar
 			return refusal
 		}
 	}
+	return self.checkListed(call, check)
+}
+
+// A tainted run's search names only URLs and hosts the run may fetch, the run as it reads now.
+func (self *WebSearchTool) checkListed(call *HarnessCall, check *WebSearchQueryCheck) error {
 	if run := call.Run(); run != nil && run.Tainted() {
 		if _, unlisted := check.unlisted(self.runUrls, run.Id()); unlisted {
 			return webSearchRefusal(WebSearchCodeUnlistedUrl, nil, "this run read untrusted content, and its search names a URL or host it may not fetch")
@@ -398,8 +409,39 @@ func (self *WebSearchTool) checkQuery(ctx context.Context, call *HarnessCall, ar
 	return nil
 }
 
-// Takes one search of the run's and the agent's limits, or answers limit.
-func (self *WebSearchTool) take(runId Id, agentId Id) error {
+// Admits a search of agentId's runId that is about to go: past the run's or the agent's limits it is refused at
+// once, else it waits its turn on this device, is held to recheck where given, for what the wait may
+// have changed, and counts. The answer rides through the search by its context, and its end gives back what a search
+// refused at a limit of the device took.
+func (self *WebSearchTool) admit(ctx context.Context, runId Id, agentId Id, recheck func() error) (*DeviceCall, error) {
+	if _, err := self.take(runId, agentId, false); err != nil {
+		return nil, err
+	}
+	call := newDeviceCall(&DeviceCallArgs{AgentId: agentId, RunId: runId, Timeout: self.settings.AnswerTimeout,
+		Settings: self.settings.DeviceLimit, Clock: self.clock})
+	if turns, ok := self.searcher.(webSearchTurns); ok {
+		if err := turns.Turn(call.context(ctx)); err != nil {
+			return nil, err
+		}
+	}
+	if recheck != nil {
+		if err := recheck(); err != nil {
+			call.giveBack()
+			return nil, err
+		}
+	}
+	uncount, err := self.take(runId, agentId, true)
+	if err != nil {
+		call.giveBack()
+		return nil, err
+	}
+	call.took(uncount)
+	return call, nil
+}
+
+// Holds a search to the run's and the agent's limits, answering limit past either, and counts it where counted
+// is set; the answer takes the count back.
+func (self *WebSearchTool) take(runId Id, agentId Id, counted bool) (func(), error) {
 	now := self.clock.Now()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -414,7 +456,7 @@ func (self *WebSearchTool) take(runId Id, agentId Id) error {
 		self.runCounts[runId] = count
 	}
 	if self.settings.RunSearchMaxCount <= count.count {
-		return webSearchRefusal(WebSearchCodeLimit, nil, "a run makes at most %d searches", self.settings.RunSearchMaxCount)
+		return nil, webSearchRefusal(WebSearchCodeLimit, nil, "a run makes at most %d searches", self.settings.RunSearchMaxCount)
 	}
 	recent := []time.Time{}
 	for _, at := range self.agentSearches[agentId] {
@@ -426,12 +468,20 @@ func (self *WebSearchTool) take(runId Id, agentId Id) error {
 		self.agentSearches[agentId] = recent
 		refusal := webSearchRefusal(WebSearchCodeLimit, nil, "an agent makes at most %d searches a %s", self.settings.AgentSearchMaxCount, self.settings.AgentSearchWindow)
 		refusal.RetryAfter = recent[0].Add(self.settings.AgentSearchWindow).Sub(now)
-		return refusal
+		return nil, refusal
+	}
+	if !counted {
+		return func() {}, nil
 	}
 	self.agentSearches[agentId] = append(recent, now)
 	count.count += 1
 	count.lastAt = now
-	return nil
+	return sync.OnceFunc(func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		count.count -= 1
+		self.agentSearches[agentId] = withoutTime(self.agentSearches[agentId], now)
+	}), nil
 }
 
 // One call (see the file header). See HarnessTool.
@@ -457,9 +507,15 @@ func (self *WebSearchTool) Execute(ctx context.Context, callId string, args []by
 		return nil, err
 	}
 	agentId := call.AgentId()
-	if err := self.take(call.Run().Id(), agentId); err != nil {
+	device, err := self.admit(ctx, call.Run().Id(), agentId, func() error {
+		// the person was asked already; what the wait may have changed is the run
+		return self.checkListed(call, CheckWebSearchQuery(arguments.Objective, arguments.Queries))
+	})
+	if err != nil {
 		return nil, err
 	}
+	defer device.end()
+	ctx = device.context(ctx)
 	billingAgentId := call.agentForBilling()
 	// every payment the search makes, which its stub names (SRCH-M13-12's check)
 	payments := []*WebSearchPayment{}
@@ -525,6 +581,15 @@ func (self *WebSearchTool) Execute(ctx context.Context, callId string, args []by
 // A Sidecar's searcher: its web search client, read at use.
 type webSearchSidecarSearcher struct {
 	sidecar *Sidecar
+}
+
+// See webSearchTurns.
+func (self *webSearchSidecarSearcher) Turn(ctx context.Context) error {
+	client, err := self.sidecar.WebSearchClient()
+	if err != nil {
+		return webSearchRefusal(WebSearchCodeUnavailable, err, "no web search client on this device")
+	}
+	return client.Turn(ctx)
 }
 
 // See WebSearchSearcher.

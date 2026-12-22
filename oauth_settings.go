@@ -116,6 +116,8 @@ type OauthSettings struct {
 	DeviceCallWindow       time.Duration
 	RunCallMaxCount        int
 	TaintedRunReadMaxCount int
+	// How a call waits at the device's rate (DESIGN-THIRD-PASS §53.6). Nil takes DefaultDeviceLimitSettings.
+	DeviceLimit *DeviceLimitSettings
 	// service_call's path argument (§25.9's schema): at most 2,048 bytes as the agent writes it.
 	CallPathMaxByteCount int
 	// A call's query as the daemon encodes it: at most 8 KiB, a reading of §25.9, which bounds none, so a request line
@@ -259,6 +261,7 @@ func DefaultOauthSettings() *OauthSettings {
 		DeviceCallWindow:               time.Second,
 		RunCallMaxCount:                300,
 		TaintedRunReadMaxCount:         50,
+		DeviceLimit:                    DefaultDeviceLimitSettings(),
 		CallPathMaxByteCount:           2048,
 		CallQueryMaxByteCount:          8 * 1024,
 		CallRunKeptMaxCount:            4096,

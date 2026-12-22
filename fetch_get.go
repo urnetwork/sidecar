@@ -27,8 +27,10 @@
 //	           last response's headers is timeout
 //	http       a plain http hop is fetched as given and the page marked insecure, since its exit and anyone on its path
 //	           read it
-//	rate       DeviceFetchSecondMaxCount fetches a DeviceFetchWindow on this device, past which rate_limited, naming
-//	           when to retry; a fetch's robots.txt and redirects are part of it
+//	rate       DeviceFetchSecondMaxCount fetches a DeviceFetchWindow on this device. A fetch past it waits its turn, at
+//	           most half of FetchTimeout, which counts from the wait's start, and is then refused rate_limited, naming
+//	           when to retry (device_limit.go; DESIGN-THIRD-PASS §53.6); a refused fetch's place, there or among the
+//	           egress's windows, is another's. A fetch's robots.txt and redirects are part of it
 //
 // A page whose status is not 2xx is still a page: the extractor reads its body and the status rides in the result.
 // Logs name no host, path or address, only what happened (I-13). Safe for concurrent use.
@@ -210,7 +212,7 @@ type FetchClient struct {
 	clock     Clock
 	log       Logger
 	robots    *FetchRobots
-	rate      *fetchRate
+	rate      *DeviceLimit
 
 	// the settings' Accept-Language, canonical
 	acceptLanguageDefault string
@@ -244,6 +246,8 @@ func NewFetchClient(args *FetchClientArgs) (*FetchClient, error) {
 	if !ok {
 		return nil, fmt.Errorf("fetch settings: an Accept-Language that is not a language tag: %q", settings.AcceptLanguage)
 	}
+	rate := NewDeviceLimit(&DeviceLimitArgs{On: fmt.Sprintf("%d web fetches a %s", settings.DeviceFetchSecondMaxCount, settings.DeviceFetchWindow),
+		MaxCount: settings.DeviceFetchSecondMaxCount, Window: settings.DeviceFetchWindow, Settings: settings.DeviceLimit, Clock: clock})
 	return &FetchClient{
 		settings:              settings,
 		userAgent:             FetchUserAgent(args.Version),
@@ -251,7 +255,7 @@ func NewFetchClient(args *FetchClientArgs) (*FetchClient, error) {
 		clock:                 clock,
 		log:                   log,
 		robots:                NewFetchRobots(settings, clock),
-		rate:                  &fetchRate{},
+		rate:                  rate,
 		acceptLanguageDefault: acceptLanguage,
 		acceptLanguage:        acceptLanguage,
 	}, nil
@@ -374,20 +378,68 @@ func (self *fetchState) holdSession() func() {
 	}
 }
 
+// The call a fetch is part of, as the device's limits see it: ctx's, or a new one its caller ends, and whether ctx's.
+func (self *FetchClient) deviceCall(ctx context.Context) (*DeviceCall, bool) {
+	return deviceCallOf(ctx, &DeviceCallArgs{Timeout: self.settings.FetchTimeout, Settings: self.settings.DeviceLimit, Clock: self.clock})
+}
+
+// Waits for the turn of a fetch of rawUrl on this device, held by ctx's DeviceCall for the Get that follows, so that
+// its caller reads what may have changed meanwhile, its run's taint and counts, after the wait and not before it.
+func (self *FetchClient) Turn(ctx context.Context, rawUrl string) error {
+	if _, err := self.checkUrl(rawUrl); err != nil {
+		return err
+	}
+	call, carried := self.deviceCall(ctx)
+	if !carried {
+		return errors.New("fetch: a turn with no call to hold it")
+	}
+	return self.turn(ctx, call)
+}
+
+// Takes call's turn, where it holds none.
+func (self *FetchClient) turn(ctx context.Context, call *DeviceCall) error {
+	if call.holdsTurn() {
+		return nil
+	}
+	place, err := self.rate.Take(ctx, call)
+	if err != nil {
+		return self.limitRefusal(FetchCodeRateLimited, err)
+	}
+	call.tookTurn(place)
+	return nil
+}
+
+// err of a device limit as the fetcher's refusal: code with when to retry, or timeout where the fetch ended waiting.
+func (self *FetchClient) limitRefusal(code string, err error) error {
+	limitErr, ok := deviceLimitErrorOf(err)
+	if !ok {
+		return err
+	}
+	if limitErr.Err != nil {
+		return &FetchError{Code: FetchCodeTimeout, Err: limitErr}
+	}
+	self.log.Infof("[fetch]refused: a limit of the device")
+	return &FetchError{Code: code, RetryAfter: limitErr.RetryAfter, Err: limitErr}
+}
+
 // The fetch, its session from open, closed at its end where owned.
 func (self *FetchClient) get(ctx context.Context, rawUrl string, open FetchSessionOpener, owned bool) (*FetchedPage, error) {
 	target, err := self.checkUrl(rawUrl)
 	if err != nil {
 		return nil, err
 	}
-	if retryAfter, ok := self.rate.take(self.clock.Now(), self.settings.DeviceFetchWindow, self.settings.DeviceFetchSecondMaxCount); !ok {
-		self.log.Infof("[fetch]refused: the device's rate")
-		return nil, &FetchError{Code: FetchCodeRateLimited, Message: "past this device's fetches a window", RetryAfter: retryAfter}
+	call, carried := self.deviceCall(ctx)
+	if !carried {
+		ctx = call.context(ctx)
+		defer call.end()
+	}
+	if err := self.turn(ctx, call); err != nil {
+		return nil, err
 	}
 	fetchCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var timedOut atomic.Bool
-	stop := self.clock.AfterFunc(self.settings.FetchTimeout, func() {
+	stop := ClockAfterFuncAt(self.clock, call.Began.Add(self.settings.FetchTimeout), func() {
 		timedOut.Store(true)
 		cancel()
 	})
@@ -396,6 +448,9 @@ func (self *FetchClient) get(ctx context.Context, rawUrl string, open FetchSessi
 	if err != nil {
 		if timedOut.Load() && ctx.Err() == nil {
 			return nil, fetchRefusal(FetchCodeTimeout, err, "the session did not open within %s", self.settings.FetchTimeout)
+		}
+		if _, limited := deviceLimitErrorOf(err); limited {
+			return nil, self.limitRefusal(string(SidecarEgressCodeBusy), err)
 		}
 		return nil, err
 	}
@@ -907,28 +962,4 @@ func fetchReadAtMost(reader io.Reader, maxByteCount int64) ([]byte, bool, error)
 		return body[:maxByteCount], true, nil
 	}
 	return body, false, err
-}
-
-// The device's fetches in their window (§22.4's Rates row): when each started. Safe for concurrent use.
-type fetchRate struct {
-	stateLock  sync.Mutex
-	startTimes []time.Time
-}
-
-// Takes one fetch's place at now among maxCount a window, or answers how long until one frees.
-func (self *fetchRate) take(now time.Time, window time.Duration, maxCount int) (time.Duration, bool) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	kept := self.startTimes[:0]
-	for _, startTime := range self.startTimes {
-		if now.Sub(startTime) < window {
-			kept = append(kept, startTime)
-		}
-	}
-	self.startTimes = kept
-	if maxCount <= len(self.startTimes) {
-		return self.startTimes[0].Add(window).Sub(now), false
-	}
-	self.startTimes = append(self.startTimes, now)
-	return 0, true
 }

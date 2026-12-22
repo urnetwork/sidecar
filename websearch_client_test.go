@@ -985,8 +985,8 @@ func TestWebSearchClientTicketLapsed(t *testing.T) {
 	}
 }
 
-// At most 25 searches a minute from a device: the 26th is rate_limited with when a place frees, before anything is
-// sent, and one goes again once the window passes.
+// At most 25 searches a minute from a device: the 26th waits its turn, asking for no egress, and past half of
+// AnswerTimeout is rate_limited with when a place frees; one whose place frees sooner goes as it does.
 func TestWebSearchClientPace(t *testing.T) {
 	world := newTestWebSearchWorld(t, nil)
 	world.dialer.refuse = errors.New("planted: no egress, so each search ends after its place in the pace")
@@ -996,17 +996,29 @@ func TestWebSearchClientPace(t *testing.T) {
 		}
 		world.clock.Advance(time.Second)
 	}
+	search := func() chan error {
+		answered := make(chan error, 1)
+		go func() {
+			_, err := world.client.Search(context.Background(), testWebSearchQuery())
+			answered <- err
+		}()
+		sidecar.AwaitWebSearchTurnsForTest(t, world.client, 1)
+		return answered
+	}
+	answered := search()
+	world.clock.Advance(world.settings.AnswerTimeout / 2)
 	var refusal *sidecar.WebSearchError
-	if _, err := world.client.Search(context.Background(), testWebSearchQuery()); !errors.As(err, &refusal) || refusal.Code != sidecar.WebSearchCodeRateLimited ||
-		refusal.RetryAfter != 35*time.Second {
+	if err := <-answered; !errors.As(err, &refusal) || refusal.Code != sidecar.WebSearchCodeRateLimited || refusal.RetryAfter != 20*time.Second {
 		t.Fatalf("the 26th: %v", err)
 	}
 	if len(world.dialer.asked) != world.settings.DevicePaceCount {
 		t.Fatal("the 26th asked for egress")
 	}
-	world.clock.Advance(35 * time.Second)
-	if _, err := world.client.Search(context.Background(), testWebSearchQuery()); sidecar.WebSearchErrorCode(err) != sidecar.WebSearchCodeUnavailable {
-		t.Fatalf("after the window: %v", err)
+	world.clock.Advance(10 * time.Second)
+	answered = search()
+	world.clock.Advance(10 * time.Second)
+	if err := <-answered; sidecar.WebSearchErrorCode(err) != sidecar.WebSearchCodeUnavailable {
+		t.Fatalf("one whose place came free: %v", err)
 	}
 }
 
@@ -1054,6 +1066,22 @@ func TestWebSearchClientBudgetFirst(t *testing.T) {
 	}
 	if world.broker.requestCount() != 0 || len(world.parallel.Requests()) != 0 || len(world.dialer.asked) != 0 {
 		t.Fatal("past the budget, the gateway or the broker was asked")
+	}
+}
+
+// A search refused before it leaves, here at the budget, takes no place in the device's pace: twice as many as the pace
+// holds are each told so at once, and the next one goes.
+func TestWebSearchClientRefusedTakesNoPace(t *testing.T) {
+	world := newTestWebSearchWorld(t, nil)
+	world.budget.refuse = errors.New("planted: the agent's day budget is spent")
+	for i := range 2 * world.settings.DevicePaceCount {
+		if _, err := world.client.Search(t.Context(), testWebSearchQuery()); sidecar.WebSearchErrorCode(err) != sidecar.WebSearchCodeInsufficientQuota {
+			t.Fatalf("search %d: %v", i, err)
+		}
+	}
+	world.budget.refuse = nil
+	if _, err := world.client.Search(t.Context(), testWebSearchQuery()); err != nil {
+		t.Fatalf("a search after them: %v", err)
 	}
 }
 

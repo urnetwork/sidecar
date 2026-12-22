@@ -94,6 +94,8 @@ type CalendarSettings struct {
 	AgentCallWindow    time.Duration
 	DeviceCallMaxCount int
 	DeviceCallWindow   time.Duration
+	// How a call waits at the device's rate (DESIGN-THIRD-PASS §53.6). Nil takes DefaultDeviceLimitSettings.
+	DeviceLimit *DeviceLimitSettings
 	// Writes an agent makes in untainted runs (§23.8's Limits): 60 an hour, each event written counting one.
 	AgentWriteMaxCount int
 	AgentWriteWindow   time.Duration
@@ -206,6 +208,7 @@ func DefaultCalendarSettings() *CalendarSettings {
 		AgentCallWindow:         time.Minute,
 		DeviceCallMaxCount:      5,
 		DeviceCallWindow:        time.Second,
+		DeviceLimit:             DefaultDeviceLimitSettings(),
 		AgentWriteMaxCount:      60,
 		AgentWriteWindow:        time.Hour,
 		SendingReceiptReadAfter: 20 * time.Second,

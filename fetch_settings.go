@@ -131,6 +131,9 @@ type FetchSettings struct {
 	// second.
 	DeviceFetchSecondMaxCount int
 	DeviceFetchWindow         time.Duration
+	// How a fetch waits at the device's rate, and a session for a window (DESIGN-THIRD-PASS §53.6). Nil takes
+	// DefaultDeviceLimitSettings.
+	DeviceLimit *DeviceLimitSettings
 
 	// The listed-URL rule once a run is tainted (§22.5).
 
@@ -214,6 +217,7 @@ func DefaultFetchSettings() *FetchSettings {
 		AgentFetchWindow:          time.Minute,
 		DeviceFetchSecondMaxCount: 5,
 		DeviceFetchWindow:         time.Second,
+		DeviceLimit:               DefaultDeviceLimitSettings(),
 
 		TaintedTurnFetchMaxCount: 10,
 		TaintedPageLinkMaxCount:  16,

@@ -25,9 +25,10 @@
 //	          no cookies kept (the session keeps no jar and refuses one sent), User-Agent ur-calendar/<version>
 //	caps      a response at most ResponseMaxByteCount, an ics file IcsFileMaxByteCount, too_large past either; each
 //	          request within RequestTimeout on the transport's clock, its body read included
-//	rates     CalendarTransport.Admit, once a call: DeviceCallMaxCount a DeviceCallWindow for the device, and
-//	          AgentCallMaxCount an AgentCallWindow for an agent's call, rate_limited with the wait; a provider's 429
-//	          answers rate_limited with its Retry-After
+//	rates     CalendarTransport.Admit, once a call: DeviceCallMaxCount a DeviceCallWindow for the device, past which
+//	          the call waits its turn, at most half of RequestTimeout (device_limit.go; DESIGN-THIRD-PASS §53.6), and
+//	          AgentCallMaxCount an AgentCallWindow for an agent's call, rate_limited with the wait past either; a
+//	          provider's 429 answers rate_limited with its Retry-After
 //	answers   a 2xx returns, 304 too where the caller asked conditionally (ics); every other status a *CalendarError:
 //	          401 link_rejected, 403 read_only_link where its DAV:error names need-privileges (too_large for CalDAV's
 //	          max-resource-size, invalid_event for an object the server refuses, conflict for a UID another resource
@@ -140,10 +141,10 @@ type CalendarTransport struct {
 	log       Logger
 	// the OAuth forms' connections; nil for none
 	connections func() (CalendarOauthConnections, error)
+	// this device's calls, DeviceCallMaxCount a DeviceCallWindow
+	device *DeviceLimit
 
 	stateLock sync.Mutex
-	// the device's calls within DeviceCallWindow, oldest first
-	deviceCalls []time.Time
 	// each agent's calls within AgentCallWindow, oldest first
 	agentIdCalls map[Id][]time.Time
 	// the ics files kept, by link
@@ -177,16 +178,19 @@ func NewCalendarTransport(args *CalendarTransportArgs) (*CalendarTransport, erro
 	if args.Version != "" {
 		userAgent += "/" + args.Version
 	}
+	clock := clockOrReal(args.Clock)
 	return &CalendarTransport{
-		settings:     settings,
-		egress:       args.Egress,
-		policy:       args.Policy,
-		exits:        exits,
-		fetch:        fetch,
-		userAgent:    userAgent,
-		clock:        clockOrReal(args.Clock),
-		log:          log,
-		connections:  args.Connections,
+		settings:    settings,
+		egress:      args.Egress,
+		policy:      args.Policy,
+		exits:       exits,
+		fetch:       fetch,
+		userAgent:   userAgent,
+		clock:       clock,
+		log:         log,
+		connections: args.Connections,
+		device: NewDeviceLimit(&DeviceLimitArgs{On: fmt.Sprintf("%d calendar calls a %s", settings.DeviceCallMaxCount, settings.DeviceCallWindow),
+			MaxCount: settings.DeviceCallMaxCount, Window: settings.DeviceCallWindow, Settings: settings.DeviceLimit, Clock: clock}),
 		agentIdCalls: map[Id][]time.Time{},
 		repoIdIcs:    map[Id]*calendarIcsCacheEntry{},
 	}, nil
@@ -197,48 +201,68 @@ func (self *CalendarTransport) Settings() *CalendarSettings {
 	return self.settings
 }
 
-// Admits one calendar call (§23.7's Rates): the device's DeviceCallMaxCount a DeviceCallWindow, and for an agent's
-// call, nil for the person's own, the agent's AgentCallMaxCount an AgentCallWindow. A call past either is refused
-// rate_limited with how long until one is free, and counts nowhere.
-func (self *CalendarTransport) Admit(agentId *Id) error {
+// Admits one calendar call (§23.7's Rates): its turn among the device's DeviceCallMaxCount a DeviceCallWindow, waited
+// for at most half of RequestTimeout, and for an agent's call, nil for the person's own, the agent's AgentCallMaxCount
+// an AgentCallWindow. A call past either is refused rate_limited with how long until one is free, and counts nowhere.
+// The answer rides through the call by its context, and its end gives back what the call took where the device had no
+// window for it.
+func (self *CalendarTransport) Admit(ctx context.Context, agentId *Id) (*DeviceCall, error) {
+	args := &DeviceCallArgs{Timeout: self.settings.RequestTimeout, Settings: self.settings.DeviceLimit, Clock: self.clock}
+	if agentId != nil {
+		args.AgentId = *agentId
+		if _, err := self.takeAgentCall(*agentId, false); err != nil {
+			return nil, err
+		}
+	}
+	call := newDeviceCall(args)
+	place, err := self.device.Take(ctx, call)
+	if err != nil {
+		return nil, calendarErrorOf(err)
+	}
+	call.took(place.GiveBack)
+	if agentId != nil {
+		uncount, err := self.takeAgentCall(*agentId, true)
+		if err != nil {
+			call.giveBack()
+			return nil, err
+		}
+		call.took(uncount)
+	}
+	return call, nil
+}
+
+// rate_limited with when to retry where agentId is past its calls a window; else counts one where count is set,
+// answering what takes the count back.
+func (self *CalendarTransport) takeAgentCall(agentId Id, count bool) (func(), error) {
 	now := self.clock.Now()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	prune := func(calls []time.Time, window time.Duration) []time.Time {
-		cut := 0
-		for cut < len(calls) && !now.Before(calls[cut].Add(window)) {
-			cut += 1
-		}
-		return calls[cut:]
-	}
-	refuse := func(oldest time.Time, window time.Duration) error {
-		return &CalendarError{Code: CalendarCodeRateLimited, RetryAfter: oldest.Add(window).Sub(now)}
-	}
-	self.deviceCalls = prune(self.deviceCalls, self.settings.DeviceCallWindow)
-	if max(0, self.settings.DeviceCallMaxCount) <= len(self.deviceCalls) {
-		if len(self.deviceCalls) == 0 {
-			return refuse(now, self.settings.DeviceCallWindow)
-		}
-		return refuse(self.deviceCalls[0], self.settings.DeviceCallWindow)
-	}
-	if agentId != nil {
-		calls := prune(self.agentIdCalls[*agentId], self.settings.AgentCallWindow)
-		if max(0, self.settings.AgentCallMaxCount) <= len(calls) {
-			if len(calls) == 0 {
-				return refuse(now, self.settings.AgentCallWindow)
-			}
-			return refuse(calls[0], self.settings.AgentCallWindow)
-		}
-		self.agentIdCalls[*agentId] = append(calls, now)
-		// an agent idle past its window holds no memory
-		for id, calls := range self.agentIdCalls {
-			if len(calls) == 0 || !now.Before(calls[len(calls)-1].Add(self.settings.AgentCallWindow)) {
-				delete(self.agentIdCalls, id)
-			}
+	// an agent idle past its window holds no memory
+	for id, calls := range self.agentIdCalls {
+		kept := serviceTimesWithin(calls, self.settings.AgentCallWindow, now)
+		if len(kept) == 0 {
+			delete(self.agentIdCalls, id)
+		} else {
+			self.agentIdCalls[id] = kept
 		}
 	}
-	self.deviceCalls = append(self.deviceCalls, now)
-	return nil
+	calls := self.agentIdCalls[agentId]
+	if max(0, self.settings.AgentCallMaxCount) <= len(calls) {
+		retry := self.settings.AgentCallWindow
+		if 0 < len(calls) {
+			retry = calls[0].Add(self.settings.AgentCallWindow).Sub(now)
+		}
+		return nil, &CalendarError{Code: CalendarCodeRateLimited, RetryAfter: retry}
+	}
+	if !count {
+		return func() {}, nil
+	}
+	self.agentIdCalls[agentId] = append(calls, now)
+	return sync.OnceFunc(func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.agentIdCalls[agentId] = withoutTime(self.agentIdCalls[agentId], now)
+	}), nil
 }
 
 // Whether a public host may be listed on port: https's 443, or 1024 and up less the Fetch standard's bad ports
