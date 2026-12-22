@@ -26,6 +26,8 @@
 //	          engine's gate from the sequencer, before the append answers and before the hint goes out: a device that
 //	          made a repo is let into it, and one that was revoked let into nothing, by their next request and not by
 //	          the gate's poll. An append waits Tuning.GateTimeout for it at most, since the entry stands either way
+//	recovery  the store's tasks append the tick that activates a recovery once its window ran, as api's worker does for
+//	          a hosted log (storage_log_recovery.go)
 //	routes    /evs/v1/ to evs and /gkm/ to gkm, each StorageRouteScoped; /network/config/ to the log core's
 //	          ConfigLogRoutes, StorageRoutePreAdmission; /evs/v1/store/status to the service (storage_service_status.go);
 //	          /evs/v1/store/objects and /evs/v1/store/object/ to evs, a local store's own routes, which evs serves an
@@ -140,6 +142,8 @@ type StorageServiceTuning struct {
 	Metrics   *StorageMetricsSettings
 	Sequencer *ConfigSequencerSettings
 	LogRoutes *ConfigLogRouteSettings
+	// The log's recovery activations (storage_log_recovery.go).
+	LogActivations *StorageLogActivationSettings
 	// An export's limits (storage_export_manifest.go).
 	Export *StorageExportSettings
 	// The largest hints frame a reader takes: 64 KiB, far past a reset part's 48 versions or a hint's 256 B.
@@ -273,9 +277,11 @@ type StorageService struct {
 	auth       *StorageAuthenticator
 	sequencer  *ConfigSequencer
 	logRoutes  *ConfigLogRoutes
-	host       *ServiceHost
-	evs        HttpEngine
-	gkm        HttpEngine
+	// the recovery windows of the held log
+	activations *storageLogActivations
+	host        *ServiceHost
+	evs         HttpEngine
+	gkm         HttpEngine
 
 	server   *http.Server
 	listener *storageStreamListener
@@ -480,6 +486,13 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 	sequencerSettings.Clock = self.clock
 	sequencerSettings.Control = self.backend
 	self.sequencer = NewConfigSequencer(cluster, sequencerSettings, &ConfigSequencerHooks{Landed: self.logLanded})
+	self.activations, err = newStorageLogActivations(self.networkId, self.sequencer, self.tasks, self.clock, self.log, tuning.LogActivations)
+	if err != nil {
+		return err
+	}
+	if err := self.activations.open(self.ctx); err != nil {
+		return err
+	}
 	// the file header's hints: the store's tip, which no stream is open yet to hear as a hint
 	if tip, err := self.sequencer.Tip(self.ctx, self.networkId); err == nil && tip != nil {
 		self.hints.HintTeam(tip.GetVersion(), uint32(protocol.MessageType_AUTHORITY_HEAD_CHANGED))
@@ -522,6 +535,7 @@ func (self *StorageService) logLanded(ctx context.Context, networkId Id, pin *br
 	if err := self.states.await(ctx, networkId, pin.GetVersion(), self.tuning.GateTimeout); err != nil {
 		self.log.Warningf("[storage]the gate does not hold the log at %d yet: %v", pin.GetVersion(), err)
 	}
+	self.activations.landed(ctx, state)
 	self.hints.LogLanded(ctx, networkId, pin, state, entry)
 }
 
