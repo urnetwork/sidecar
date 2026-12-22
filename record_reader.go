@@ -2093,6 +2093,8 @@ func sessionEntryOfRun(entry *RecordReadEntry, runId Id) bool {
 type recordBodySelection struct {
 	sessionRunId *Id
 	selects      func(entry *RecordReadEntry) bool
+	// Takes each body as it opens, the newest entry's first. The reader keeps none: its entry stays deferred.
+	visit func(entry *RecordReadEntry) error
 }
 
 // Fetches the bodies of logId's deferred entries that match selects, nil for every one (DESIGN-COMPUTE §24.5, §24.7):
@@ -2102,6 +2104,14 @@ type recordBodySelection struct {
 // keeping what it completed. One sync or fetch of a log at a time.
 func (self *RecordReader) FetchBodies(ctx context.Context, logId Id, selects func(entry *RecordReadEntry) bool) (int, error) {
 	return self.fetchBodies(ctx, logId, recordBodySelection{selects: selects})
+}
+
+// Shows visit each deferred entry of logId with its body, held to its header as FetchBodies holds it, and keeps none, so
+// a scan of a whole log has one body in memory at a time. The newest come first: a scan that runs out of time has read
+// what the person saw last. visit must not keep the entry, nor sync or fetch this log.
+func (self *RecordReader) visitDeferredBodies(ctx context.Context, logId Id, visit func(entry *RecordReadEntry) error) error {
+	_, err := self.fetchBodies(ctx, logId, recordBodySelection{visit: visit})
+	return err
 }
 
 // Only the enrolled native reader has a host session. Check again after
@@ -2210,6 +2220,9 @@ func (self *RecordReader) fetchBodiesWithLock(ctx context.Context, streams Recor
 		}
 		return pendings
 	}()
+	if selection.visit != nil {
+		slices.Reverse(pendings)
+	}
 	fetched := 0
 	slotRows := map[Id]map[uint32][]byte{}
 	for _, p := range pendings {
@@ -2309,6 +2322,12 @@ func (self *RecordReader) fetchBodiesWithLock(ctx context.Context, streams Recor
 			}()
 			if err != nil {
 				return err
+			}
+			if selection.visit != nil {
+				if err := self.checkFetch(ctx); err != nil {
+					return err
+				}
+				return selection.visit(opened)
 			}
 			return self.publishFetch(ctx, func() {
 				if p.entry.State != RecordEntryDeferred {
