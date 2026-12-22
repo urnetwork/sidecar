@@ -1,0 +1,144 @@
+//go:build !ios_extension && !sidecar_http
+
+// What a session holds and says of a file its person opened from it.
+package sidecar
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// The line of each card, and that the event carries it whole to a view that reads the card back.
+func TestFileCardLines(t *testing.T) {
+	at := time.Date(2026, time.March, 4, 14, 2, 0, 0, time.Local).Unix()
+	for _, c := range []struct {
+		file *HarnessFile
+		line string
+	}{
+		{file: &HarnessFile{Action: HarnessFileSaved, Name: "notes/123.md", Version: 14, Added: 1, Removed: 1}, line: "Saved notes/123.md · version 14 · +1 −1"},
+		{file: &HarnessFile{Action: HarnessFileSaved, Name: "notes/123.md", Added: 1}, line: "Saved notes/123.md · +1"},
+		{file: &HarnessFile{Action: HarnessFileMerged, Name: "a.md", Version: 9, Added: 2, Writer: "desktop", ChangedSeconds: at}, line: "Merged with desktop's change of 14:02 · Saved a.md · version 9 · +2"},
+		{file: &HarnessFile{Action: HarnessFileMerged, Name: "a.md", Writer: "you"}, line: "Merged with your change · Saved a.md"},
+		{file: &HarnessFile{Action: HarnessFileWaiting, Name: "out/report.txt", Location: "enclave:build1"}, line: "Waits for build1 · out/report.txt"},
+		{file: &HarnessFile{Action: HarnessFileConflict, Name: "a.md", Writer: "desktop"}, line: "a.md changed while you edited"},
+		{file: &HarnessFile{Action: HarnessFileOpened, Name: "a.md"}, line: "Opened a.md"},
+		{file: &HarnessFile{Action: "unchanged", Name: "a.md"}, line: "a.md is unchanged"},
+	} {
+		if line := c.file.Line(); line != c.line {
+			t.Errorf("the line %q, want %q", line, c.line)
+		}
+		c.file.Path, c.file.Told = "ur://dana/notes/"+c.file.Name, []string{"build-helper"}
+		event, err := c.file.event()
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines, err := HarnessEventTerminalRendering(HarnessEventFile)(event)
+		if err != nil || len(lines) != 1 || lines[0] != c.line {
+			t.Errorf("the terminal shows %q, %v", lines, err)
+		}
+		if read := event.File(); read == nil || read.Path != c.file.Path || len(read.Told) != 1 || read.Told[0] != "build-helper" {
+			t.Errorf("the card reads back as %+v", read)
+		}
+	}
+	if (&HarnessEvent{Type: HarnessEventFile}).File() != nil || NewHarnessEvent(HarnessEventAgentEnd).File() != nil {
+		t.Error("an event with no file reads as one")
+	}
+}
+
+// A relative name means the file there in each shared place, and otherwise the files inside the folders of that name.
+func TestFileNamedCandidates(t *testing.T) {
+	row := func(place, relative, kind string) *fileCandidate {
+		return &fileCandidate{relative: relative, file: &FileName{Path: place + "/" + relative, Kind: kind}}
+	}
+	shared := []*fileCandidate{
+		row("ur://dana/notes", "notes", "folder"), row("ur://dana/notes", "notes/123.md", "file"), row("ur://dana/notes", "notes/old/1.md", "file"),
+		row("ur://dana/work", "notes/123.md", "file"), row("ur://dana/work", "notes-old/123.md", "file"),
+	}
+	paths := func(rows []*fileCandidate) string {
+		held := []string{}
+		for _, row := range rows {
+			held = append(held, row.file.Path)
+		}
+		return strings.Join(held, " ")
+	}
+	for name, want := range map[string]string{
+		"notes/123.md": "ur://dana/notes/notes/123.md ur://dana/work/notes/123.md",
+		"notes":        "ur://dana/notes/notes/123.md ur://dana/notes/notes/old/1.md ur://dana/work/notes/123.md",
+		"123.md":       "",
+	} {
+		if got := paths(fileNamedCandidates(shared, name)); got != want {
+			t.Errorf("%s means %q, want %q", name, got, want)
+		}
+	}
+}
+
+// The person's save stands in the session it was made from as their file_edit, with a wrote link that names no agent,
+// and leaves the agent's own path where it was.
+func TestFileSaveJournaledInItsSession(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	world.router.script(harnessTextCall("Ready."))
+	opened := world.agent(t, nil)
+	harnessPromptIdle(t, opened, "Wait for me.")
+	world.harness.stateLock.Lock()
+	agent := world.harness.agents[opened.Id()]
+	world.harness.stateLock.Unlock()
+	agent.stateLock.Lock()
+	leaf := agent.leafNodeId
+	agent.stateLock.Unlock()
+
+	from := &protocol.FileLink{Kind: 1, Who: 1, Where: 1, FileId: NewId().Bytes(), RepoId: NewId().Bytes(), RefId: NewId().Bytes(), Path: "notes/123.md", Version: 13}
+	link := &protocol.FileLink{Kind: 3, Who: 1, Where: 1, FileId: from.FileId, RepoId: from.RepoId, RefId: from.RefId, Path: "notes/123.md", Version: 14}
+	base := &fileEditorVersion{link: from}
+	if err := agent.journalFileEdit(t.Context(), link, base, []byte("one\ntwo\n"), []byte("one\n2\n")); err != nil {
+		t.Fatal(err)
+	}
+	world.journal.stateLock.Lock()
+	last := world.journal.order[len(world.journal.order)-1]
+	world.journal.stateLock.Unlock()
+	node := world.journal.node(agent.run.Id(), last)
+	_, session, err := SessionNodeOfHarness(node, nil)
+	if err != nil || session.Type != SessionNodeFileEdit || node.fileEdit.link.Who != 1 || len(node.fileEdit.link.AgentId) != 0 {
+		t.Fatalf("the session's node %+v, %v", session, err)
+	}
+	line, err := node.Entry.Json()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"The person saved notes/123.md", "(version 14, from 13)", "+1 −1 lines", "-two", "+2"} {
+		if !bytes.Contains(line, []byte(text)) {
+			t.Errorf("the session's node lacks %q: %s", text, line)
+		}
+	}
+	if parent, _ := node.Entry.ParentId(); parent != leaf {
+		t.Errorf("the save hangs on %s, not the agent's last entry %s", parent, leaf)
+	}
+	agent.stateLock.Lock()
+	defer agent.stateLock.Unlock()
+	if agent.leafNodeId != leaf {
+		t.Error("the person's save moved the agent's own path")
+	}
+}
+
+// A card names who changed the file as the person knows them, never by a bare id.
+func TestFileWriterNames(t *testing.T) {
+	core, _, agentId := testFileEditorHost(t)
+	harness, err := core.Harness()
+	if err != nil {
+		t.Fatal(err)
+	}
+	harness.agents[agentId].run = &HarnessRun{agentId: agentId, runId: NewId()}
+	device := core.Identity().SidecarId
+	if name := core.fileWriter(t.Context(), device, nil); name != "you" {
+		t.Errorf("the person at this device is %q", name)
+	}
+	if name := core.fileWriter(t.Context(), device, &EvsPushProvenance{AgentId: &agentId}); name != "writer" {
+		t.Errorf("the agent is %q", name)
+	}
+	if core.fileSessionAgent(NewId().String()) != nil || core.fileSessionAgent("") != nil || core.fileSessionAgent(agentId.String()) == nil {
+		t.Error("an open belongs to another session")
+	}
+}

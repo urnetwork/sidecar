@@ -4,6 +4,8 @@ package sidecar
 
 import (
 	"bytes"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -64,38 +66,61 @@ func TestSponsorCrossingViewNamesTheMembersEnclave(t *testing.T) {
 	}
 }
 
-// An enclave's own daemon takes its admission as it stands, from its entry to its end, whatever the ordinary subject
-// check says of a row with a sponsor and tags (IMP-10): refused, it would answer no file to its container.
-func TestAgentsEnclaveSponsorStandsInsideItsAdmission(t *testing.T) {
+// The enclave's own view of what it reaches, on the row its admission gives it, which names its sponsor beside its tags. An
+// admission that ended, another enclave's settings and an egress not in force give none.
+func TestCrossingViewOnTheEnclaveItself(t *testing.T) {
 	net := newTestEnclaveNet(t)
-	enclaveId := testConfigId("build enclave")
-	guest := net.incarnation("build incarnation")
+	enclaveId, guest := testConfigId("build enclave"), net.incarnation("build incarnation")
 	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(guest, net.member, enclaveId))
-	for _, phase := range testEnclaveAclStartAndRestore(t, net.testConfigNet) {
-		acl, err := phase.state.Acl()
-		if err != nil {
-			t.Fatal(err)
-		}
-		row := phase.state.SidecarRow(guest.sidecarId)
-		start, end := time.UnixMilli(row.GetAdmittedTimeMs()), time.UnixMilli(row.GetNotAfter())
-		for _, check := range []struct {
-			name           string
-			guest, enclave Id
-			at             time.Time
-			stands         bool
-		}{
-			{name: "from its entry", guest: guest.sidecarId, enclave: enclaveId, at: start, stands: true},
-			{name: "until its end", guest: guest.sidecarId, enclave: enclaveId, at: end.Add(-time.Millisecond), stands: true},
-			{name: "before its entry", guest: guest.sidecarId, enclave: enclaveId, at: start.Add(-time.Millisecond)},
-			{name: "at its end", guest: guest.sidecarId, enclave: enclaveId, at: end},
-			{name: "as another enclave", guest: guest.sidecarId, enclave: testConfigId("another enclave"), at: start},
-			{name: "its sponsor's own device", guest: net.sponsorDevice.sidecarId, enclave: enclaveId, at: start},
-			{name: "a sidecar nobody admitted", guest: testConfigId("another sidecar"), enclave: enclaveId, at: start},
-		} {
-			sponsor, stands := acl.agentsEnclaveSponsor(check.guest, check.enclave, check.at)
-			if stands != check.stands || stands != (sponsor == net.member) {
-				t.Errorf("%s, %s: stands %t for %v", phase.name, check.name, stands, sponsor)
+	device, acts, _ := newActTestSidecar(t)
+	t.Cleanup(device.InstallAuthority(&testEnclaveAdmitAuthority{testActAuthority: acts, state: net.log.State()}))
+	func() {
+		device.stateLock.Lock()
+		defer device.stateLock.Unlock()
+		device.identity.SidecarId = guest.sidecarId
+	}()
+	components := newSidecarComputeComponents(device, []*sidecarComputeRegistration{
+		newSidecarComputeRegistration(fetchEnclaveComponentName, newFetchEnclaveComponent, nil),
+	})
+	device.compute.Store(components)
+	t.Cleanup(components.close)
+	plan, _, _, _, _ := newTestEnclaveEgressPlan(t)
+	if err := plan.Apply(t.Context(), &EnclaveEgressState{Mode: EnclaveEgressNone}); err != nil {
+		t.Fatal(err)
+	}
+	remove, err := device.InstallWebFetchEnclaveEgress(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(remove)
+	admitted := time.UnixMilli(net.timeMs)
+	for _, test := range []struct {
+		name      string
+		enclaveId Id
+		egress    EnclaveEgressMode
+		now       time.Time
+		cause     string
+	}{
+		{name: "its own", enclaveId: enclaveId, egress: EnclaveEgressNone, now: admitted},
+		{name: "ended", enclaveId: enclaveId, egress: EnclaveEgressNone, now: admitted.Add(24 * time.Hour), cause: "the enclave's admission does not hold"},
+		{name: "another enclave", enclaveId: testConfigId("another enclave"), egress: EnclaveEgressNone, now: admitted, cause: "the enclave's admission does not hold"},
+		{name: "another egress", enclaveId: enclaveId, egress: EnclaveEgressAuto, now: admitted, cause: "the egress in force is not the settings'"},
+	} {
+		device.clock = &testEnclaveAdmitClock{Clock: device.clock, now: test.now}
+		view, err := device.crossingView(t.Context(), &EnclaveSettingsFile{
+			Version: 1, EnclaveId: test.enclaveId, Name: "build1", Shape: "cpu-4", Role: "agents", Provider: "reference", Label: "AP", Egress: string(test.egress),
+			Incarnations: []*EnclaveProvisionState{{Incarnation: 1, Step: EnclaveStepRunning, SidecarId: &guest.sidecarId}},
+		}, guest.sidecarId)
+		if test.cause != "" {
+			if err == nil || !errors.Is(err, ErrConnectionPrivateContainer) || !strings.Contains(err.Error(), test.cause) {
+				t.Errorf("%s: %+v, %v", test.name, view, err)
 			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: %v", test.name, err)
+		} else if !view.valid() || view.guest != guest.sidecarId || view.sponsor != net.member || view.mode != EnclaveEgressNone || view.reaches() {
+			t.Errorf("%s: %+v", test.name, view)
 		}
 	}
 }
