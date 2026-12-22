@@ -198,8 +198,9 @@ func TestPickerEvidence(t *testing.T) {
 	release.Models[0].Serving, release.Models[1].Quantization = "s2", ""
 	check("Measured Dec 17 · 8 tasks, 3 rounds each · measured before Opus 5.5 changed; measuring again")
 	release.Models[0].Serving, results.Bench = "s1", "test2"
+	results.Previous = []PickerCommitmentSet{{Bench: "test1", Commitments: results.Commitments}}
 	check("Measured Dec 17 · 8 tasks, 3 rounds each · measured before our test tasks changed; measuring again")
-	results.Bench, results.Cells[1].Date = "test1", "2025-12-30"
+	results.Bench, results.Previous, results.Cells[1].Date = "test1", nil, "2025-12-30"
 	check("Measured Dec 30, 2025 · 8 tasks, 3 rounds each")
 
 	// 10 passes of 24 against 24 of 24 is under half.
