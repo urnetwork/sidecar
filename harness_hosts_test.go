@@ -7,6 +7,7 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -41,6 +42,53 @@ func testHarnessHostPool(t *testing.T, clock Clock, samples ...*HarnessHostSampl
 		}
 	}
 	return &Harness{settings: settings, clock: clock, hosts: pool}
+}
+
+// DUE-22. A run's reporter and a step that looks for a host read the same
+// host at once. The read the other one overtook goes on with the newer sample
+// and does not lose the host.
+func TestHarnessHostsOvertakenRead(t *testing.T) {
+	clock := newHarnessTestClock()
+	id := Id{1}
+	first := testHarnessHostSample(clock, id)
+	pool := testHarnessHostPool(t, clock, &first).hosts
+	for _, lost := range []bool{false, true} {
+		var newer HarnessHostSample
+		later := pool.sources[id]
+		later.Sample = func(context.Context) (*HarnessHostSample, error) { return &newer, nil }
+		overtaken := pool.sources[id]
+		overtaken.Sample = func(ctx context.Context) (*HarnessHostSample, error) {
+			clock.Advance(time.Second)
+			older := testHarnessHostSample(clock, id)
+			clock.Advance(time.Second)
+			newer = testHarnessHostSample(clock, id)
+			newer.Load = .5
+			if _, err := pool.refresh(ctx, later, false); err != nil {
+				t.Fatal(err)
+			}
+			if lost {
+				gone := pool.sources[id]
+				gone.Sample = func(context.Context) (*HarnessHostSample, error) { return nil, errors.New("no answer") }
+				if _, err := pool.refresh(ctx, gone, false); err == nil {
+					t.Fatal("a host that gave no answer was read")
+				}
+			}
+			return &older, nil
+		}
+		sample, err := pool.refresh(t.Context(), overtaken, false)
+		if host := pool.hosts[id]; host.reachable == lost || !host.sample.At.Equal(newer.At) {
+			t.Fatalf("lost %t left the host reachable %t with the sample of %s, want %s", lost, host.reachable, host.sample.At, newer.At)
+		}
+		if lost {
+			if err == nil {
+				t.Fatalf("an old answer brought back a lost host: %+v", sample)
+			}
+			continue
+		}
+		if err != nil || !sample.At.Equal(newer.At) || sample.Load != newer.Load {
+			t.Fatalf("the overtaken read answered %+v, %v", sample, err)
+		}
+	}
 }
 
 // Admission waits are observed by advancing the actual wait helper's
@@ -533,6 +581,70 @@ func TestHarnessHostsPreemptHelpers(t *testing.T) {
 		t.Fatal("first pass lost the released capacity")
 	}
 	first.close()
+}
+
+// DUE-13. The host's own counters show the cores of a later search as busy. The first pass takes them back and starts as
+// soon as the search has stopped, not at the next sample. What another program keeps busy, no later call can give back.
+func TestHarnessHostsPreemptMeasuredLoad(t *testing.T) {
+	clock := newHarnessTestClock()
+	sample := testHarnessHostSample(clock, Id{1})
+	h := testHarnessHostPool(t, clock, &sample)
+	pool, id := h.hosts, sample.SidecarId
+	host, idle := pool.hosts[id], sample.Load
+	observe := func(load float64) {
+		t.Helper()
+		clock.Advance(pool.settings.SampleInterval)
+		sample.At, sample.Load = clock.Now(), load
+		if _, err := pool.refresh(t.Context(), pool.sources[id], false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for kind, cores := range map[string]float64{"grep": sample.cores(pool.settings), "read": .1} {
+		if err := pool.measure(id, kind, 1<<20, cores, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	later, first := testHarnessHostWork(id, "grep"), testHarnessHostWork(id, "read")
+	later.rank, later.restartable = harnessHostLater, true
+	search, err := h.reserveHost(t.Context(), later)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer search.close()
+	observe(1)
+	first.on.Deadline = clock.Now().Add(time.Hour)
+	result := make(chan *harnessHostLease, 1)
+	go func() {
+		lease, _ := h.reserveHost(t.Context(), first)
+		result <- lease
+	}()
+	if err := clock.AwaitTimers(t.Context(), 1); err != nil {
+		t.Fatal(err)
+	}
+	if !search.interrupted() {
+		t.Fatal("the first pass waits for the cores of a later search")
+	}
+	search.close()
+	read := <-result
+	if read == nil {
+		t.Fatal("the first pass lost the cores given back to it")
+	}
+	read.close()
+
+	observe(idle)
+	later.kind = "read"
+	small, err := h.reserveHost(t.Context(), later)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer small.close()
+	observe(1)
+	pool.stateLock.Lock()
+	defer pool.stateLock.Unlock()
+	fit := pool.fitWithLock(host, first, first.targets[0], clock.Now())
+	if fit.resource != "CPU" || len(pool.yieldWithLock(&harnessHostRequest{work: first}, &fit, clock.Now())) != 0 || small.stopped {
+		t.Fatalf("a later read was stopped for cores another program holds: %+v", fit)
+	}
 }
 
 // DUE-21. Even a first pass cannot preempt a writer or discard work

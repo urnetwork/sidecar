@@ -52,11 +52,17 @@ func templateToolFindings(reader string, data []byte, exit int) ([]string, bool,
 		findings, err = templateMutantFindings(reader, data)
 	}
 	// a threshold on what wasn't covered, or a mutant that timed out, leaves no survivor to list
-	unlisted := reader == "gremlins" && exit == 11 || reader == "cargo-mutants" && exit == 3
+	unlisted := reader == "gremlins" && exit == 11 || reader == "cargo-mutants" && exit == 3 || reader == "mutation" && templateUncovered(reader, data)
 	if err != nil || exit != 0 && len(findings) == 0 && !unlisted {
 		return nil, true, errTemplateReport
 	}
 	return findings, true, nil
+}
+
+// Whether a mutation report has a mutant no test reaches, which StrykerJS counts against its break.
+func templateUncovered(reader string, data []byte) bool {
+	mutants, err := templateReadMutants(reader, data)
+	return err == nil && slices.ContainsFunc(mutants, func(mutant templateMutant) bool { return mutant.Status == "uncovered" })
 }
 
 // Each line that says anything.
