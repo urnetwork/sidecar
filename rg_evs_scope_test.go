@@ -7,6 +7,8 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -234,5 +236,69 @@ func TestRgEvsVerifiedMatchLocations(t *testing.T) {
 	out, err := access.Search(t.Context(), &RgArgs{Args: []string{"-HobI", "--column", "n", "ur://fixture/repo"}})
 	if err != nil || out.ExitCode != 0 || out.Text != "1:4:3:n\n1:6:5:n\n" {
 		t.Fatalf("byte positions %+v, %v", out, err)
+	}
+}
+
+// Counts the requests a handler serves.
+type rgCountingHandler struct {
+	handler http.Handler
+	count   int
+}
+
+func (self *rgCountingHandler) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+	self.count += 1
+	self.handler.ServeHTTP(writer, request)
+}
+
+// A search asks the index about every file it visits: the first file of a directory brings the versions of the next ones
+// with it, so the rest cost no request, and each keeps its own verdict.
+func TestRgEvsVerifiedVersionsComeTogether(t *testing.T) {
+	world := newRgEvsFixture(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	names := []string{"a.txt", "b.txt", "c.txt", "d.txt"}
+	for _, name := range names {
+		world.write(t, name, "omega\n", false)
+	}
+	listing, err := world.repo.List(t.Context(), &EvsReadArgs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	normalizer, err := indexNewNormalizer(indexLinkedTables())
+	if err != nil {
+		t.Fatal(err)
+	}
+	query, err := searchRequestQuery(t.Context(), &SearchRequest{Regex: true, Text: "alpha"}, normalizer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := newIndexEvsStore(world.repo, nil, false)
+	content.searchMetadata = true
+	candidates := &rgIndexCandidates{
+		content: content, refKey: make([]byte, 32), refId: listing.RefId, version: listing.HeadVersion, query: query, chunkBytes: 65536, winners: indexNewMergeWinners(),
+		ahead: func(name string, count int) []string { return names[slices.Index(names, name)+1:] },
+	}
+	// the index holds c.txt, at the version its one push wrote, without the words asked for
+	key, err := indexDocKey(candidates.refKey, candidates.refId, []byte("c.txt"), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := indexTrigrams([]byte("omega"))
+	candidates.winners.consider(&indexMergeCandidate{kind: indexEntryFull, key: key, version: 1, keys: keys, row: &indexRow{
+		docKind: indexDocFile, locator: "c.txt", byteCount: uint64(len("omega\n")), trigramCount: uint64(len(keys)),
+	}})
+	counted := &rgCountingHandler{handler: world.writer.server}
+	world.reader.client.http.transport = wrapSidecarApiTransport(&evsTestTransport{handler: counted})
+	for index, name := range names {
+		if _, excluded := candidates.excludes(t.Context(), name, false); excluded != (name == "c.txt") {
+			t.Errorf("%s excluded %t", name, excluded)
+		}
+		if index == 0 && counted.count == 0 {
+			t.Fatal("the versions were read from nowhere")
+		}
+		if index == 0 {
+			counted.count = 0
+		}
+	}
+	if counted.count != 0 {
+		t.Errorf("%d requests for files read with the first", counted.count)
 	}
 }

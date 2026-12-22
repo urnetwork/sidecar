@@ -174,8 +174,6 @@ func (self *harnessAgent) closeMergedChildren(merged []harnessChildBranch) {
 		if !open || !slices.ContainsFunc(child.branches, func(branch harnessChildBranch) bool { return slices.Contains(merged, branch) }) {
 			continue
 		}
-		if child.copyDone() {
-			child.Close()
-		}
+		child.closeCopy()
 	}
 }

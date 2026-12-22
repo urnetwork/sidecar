@@ -308,6 +308,17 @@ func (self *HarnessSessionQueue) Holds(session string) bool {
 	return self.active[session] != (Id{}) || 0 < len(self.waiting[session])
 }
 
+// The run that started in the session and has not finished, zero for none. It reads memory alone.
+func (self *HarnessSessionQueue) Running(session string) Id {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	id := self.active[session]
+	if held := self.reservations[id]; held == nil || !held.started {
+		return Id{}
+	}
+	return id
+}
+
 // Admit the oldest waiting run when the attachment reports it is idle.
 func (self *HarnessSessionQueue) Idle(session string) (HarnessSessionDecision, bool) {
 	self.stateLock.Lock()

@@ -106,7 +106,10 @@ var enclaveRefusalRouteCodes = map[string][]string{
 }
 
 // The codes that carry a reason from a closed set (the broker's ComputeRefusal.Reason); the others carry none.
-var enclaveRefusalReasonCodes = []string{"insufficient_quota", "suspended", "approval_refused"}
+var enclaveRefusalReasonCodes = []string{"insufficient_quota", "suspended", "approval_refused", "rate_limited"}
+
+// The codes that may carry when to ask again.
+var enclaveRefusalRetryCodes = []string{"unavailable", "held", "rate_limited"}
 
 // The gates an enclave provider passes before its shapes enter the catalog (§4.7, §11.3): Hippius', Cathedral's and
 // Lium's, the three CO-28 chose. Identifiers.
@@ -504,7 +507,7 @@ func enclaveRefusal(route string, status int, body []byte, wordMaxByteCount int)
 	var retryAfter time.Duration
 	if refusal.RetryAfterMs != nil {
 		milliseconds, err := strconv.ParseInt(string(bytes.TrimSpace(refusal.RetryAfterMs)), 10, 64)
-		if refusal.Code != "unavailable" && refusal.Code != "held" || err != nil || milliseconds <= 0 || math.MaxInt64/int64(time.Millisecond) < milliseconds {
+		if !slices.Contains(enclaveRefusalRetryCodes, refusal.Code) || err != nil || milliseconds <= 0 || math.MaxInt64/int64(time.Millisecond) < milliseconds {
 			return nil
 		}
 		retryAfter = time.Duration(milliseconds) * time.Millisecond

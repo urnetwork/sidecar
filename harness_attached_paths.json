@@ -1,4 +1,4 @@
-{"v":1,"paths":[
+{"v":1,"launch":["claude","codex","grok","agy"],"paths":[
   {"binary": "codex", "version": "0.172.0", "path": "app-server", "state": "open", "peer": "codex 0.172.0 app-server"},
   {"binary": "codex", "version": "0.172.0", "path": "queue", "state": "open", "peer": "codex 0.172.0 queue"},
   {"binary": "codex", "version": "0.172.0", "path": "hook", "state": "open", "peer": "codex 0.172.0 hook"},
