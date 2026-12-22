@@ -323,3 +323,69 @@ func TestAttributionStoresNoReceivedAddress(t *testing.T) {
 func bytesContain(haystack []byte, needle []byte) bool {
 	return 0 < len(needle) && bytes.Contains(haystack, needle)
 }
+
+// The headers of message alone, as a person's device reports them (§21.8).
+func (self *joinWorld) joinSigned(message []byte) *smtpedgeservice.SmtpJoinResult {
+	self.t.Helper()
+	headerBlock, _, found := bytes.Cut(message, []byte("\r\n\r\n"))
+	if !found {
+		self.t.Fatal("the message has no header block")
+	}
+	result, err := self.attribution.JoinSigned(self.ctx, append(bytes.Clone(headerBlock), "\r\n\r\n"...))
+	if err != nil {
+		self.t.Fatalf("join: %v", err)
+	}
+	return result
+}
+
+// A person's own report joins the network whose signature verifies over the headers and whose log holds the very
+// send, naming a burner's label as a loop's report does.
+func TestAttributionPersonsReportJoinsTheSignersOwnSend(t *testing.T) {
+	w := newJoinWorld(t)
+	for _, xUrRef := range []string{w.xUrRef, ""} {
+		result := w.joinSigned(joinSign(w.message("n1.root.example", joinMessageIdA, xUrRef, joinSendingAddress), w.keyA))
+		w.expect(result, smtpedgeservice.SmtpConfidenceHigh, w.networkA)
+		if !bytes.Equal(result.Send.SendId, w.send.SendId) || !bytes.Equal(result.MessageIdHash, w.send.MessageIdHash) || result.DkimResult != smtpedgeservice.SmtpDkimResultPass || result.Label != "" {
+			t.Fatalf("result %+v", result)
+		}
+	}
+	burnerKey := sidecartest.NewSmtpDkimFixtureEd25519Key("join-burner", "cccccccccccccccccccccccccc", "otter-1234.n1.root.example")
+	w.store.PutDkimKey(burnerKey.StoredKey(w.networkA))
+	result := w.joinSigned(joinSign(w.message("otter-1234.n1.root.example", joinMessageIdA, w.xUrRef, joinSendingAddress), burnerKey))
+	w.expect(result, smtpedgeservice.SmtpConfidenceHigh, w.networkA)
+	if result.Label != "otter-1234" {
+		t.Fatalf("label %q", result.Label)
+	}
+}
+
+// Whatever a verified loop's word would carry to a medium or a low join carries a person's report to nothing.
+func TestAttributionPersonsReportNeedsTheSignatureAndTheVerySend(t *testing.T) {
+	w := newJoinWorld(t)
+	signed := joinSign(w.message("n1.root.example", joinMessageIdA, w.xUrRef, joinSendingAddress), w.keyA)
+	masked := bytes.Replace(signed, []byte("To: recipient@receiver.example"), []byte("To: xxxxxxxxx@receiver.example"), 1)
+	otherRef, err := smtpedgeservice.IssueSmtpXUrRef(testXUrRefKey, bytes.Repeat([]byte{0xb4}, smtpedgeservice.SmtpSendIdByteCount), w.networkA, smtpedgeservice.SmtpXUrRefDay(joinSendTime))
+	if err != nil {
+		t.Fatal(err)
+	}
+	late := bytes.Replace(signed, []byte(joinSendTime.Add(time.Minute).Format(time.RFC1123Z)), []byte(joinSendTime.Add(3*time.Hour).Format(time.RFC1123Z)), 1)
+	for _, row := range []struct {
+		what    string
+		message []byte
+		dropped string
+	}{
+		{"medium's masked recipient", masked, smtpedgeservice.SmtpJoinDropUnsigned},
+		{"low's bare Message-ID", w.message("n1.root.example", joinMessageIdA, "", joinSendingAddress), smtpedgeservice.SmtpJoinDropUnsigned},
+		{"another network's signature over the reference", joinSign(w.message("n2.root.example", joinMessageIdA, w.xUrRef, joinSendingAddress), w.keyB), smtpedgeservice.SmtpJoinDropUnjoined},
+		{"a signed Message-ID no send carried", joinSign(w.message("n1.root.example", "<never@n1.root.example>", "", joinSendingAddress), w.keyA), smtpedgeservice.SmtpJoinDropUnjoined},
+		{"no Message-ID", joinSign(w.message("n1.root.example", "", "", joinSendingAddress), w.keyA), smtpedgeservice.SmtpJoinDropUnjoined},
+		{"a reference of no send", joinSign(w.message("n1.root.example", joinMessageIdA, otherRef, joinSendingAddress), w.keyA), smtpedgeservice.SmtpJoinDropUnjoined},
+		{"another sending address", joinSign(w.message("n1.root.example", joinMessageIdA, w.xUrRef, joinOtherAddress), w.keyA), smtpedgeservice.SmtpJoinDropUnjoined},
+		{"hours later", late, smtpedgeservice.SmtpJoinDropUnjoined},
+		{"no address of URnetwork's", joinSign(w.message("n1.root.example", joinMessageIdA, w.xUrRef, netip.MustParseAddr("198.51.100.7")), w.keyA), smtpedgeservice.SmtpJoinDropNoReceived},
+	} {
+		result := w.joinSigned(row.message)
+		if result.Confidence != "" || result.Dropped != row.dropped {
+			t.Errorf("%s: joined %q (dropped %q), want dropped %q", row.what, result.Confidence, result.Dropped, row.dropped)
+		}
+	}
+}

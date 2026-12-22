@@ -26,6 +26,11 @@
 // masked recipients and verifies, so such a report is high; medium is a report whose every URnetwork signature
 // was broken by the reporter, which the X-UR-Ref and the Received hop then pin to one send.
 //
+// JoinSigned is the join of a person's own report of a message URnetwork carried (§21.8's Burner's reports). It
+// takes nothing but the headers, from a device rather than a verified loop, so it joins on the sending network's own
+// signature alone: high or nothing, and the send must be the one the Message-ID names. It runs in api, which holds
+// no X-UR-Ref key, so a reference a message carries must name that very send, in place of its MAC.
+//
 // What a join reads stays in memory: the Received address and time, the send it matched, and every other
 // header. The complaint row keeps smtp-5's fields alone (records.go), so no third-party address or Received IP
 // reaches a row (§2.8 smtp-5). SmtpOutcome never feeds attribution (§14.8).
@@ -72,6 +77,8 @@ const (
 	SmtpJoinDropReplay = "replay"
 	// Nothing joined: no signature's network sent then, and no Message-ID named one network's send.
 	SmtpJoinDropUnjoined = "unjoined"
+	// A person's report whose headers no network's signature verifies over (JoinSigned).
+	SmtpJoinDropUnsigned = "unsigned"
 )
 
 // What one join found. Memory only: SmtpComplaint is what a row keeps of it.
@@ -387,4 +394,84 @@ func (self *SmtpAttribution) Join(ctx context.Context, report *SmtpArfReport) (*
 		}
 	}
 	return rest(SmtpConfidenceLow, sends[0].NetworkId, nil, sends[0])
+}
+
+// Joins a person's own report of a message URnetwork carried, from its header block alone (§21.8). High when a
+// network's signature verifies over the headers and that network's log holds the send the Message-ID names, from the
+// Received hop's address within the window of its time; an X-UR-Ref the message carries must name that same send. Every other report joins nothing, with no medium and no low: those rest on a verified loop's word, and
+// here anyone with an account may be the reporter. The result is never nil. An error is a store or key read that did
+// not answer, after which a retry may join.
+func (self *SmtpAttribution) JoinSigned(ctx context.Context, headerBlock []byte) (*SmtpJoinResult, error) {
+	testHookBarrier("smtpedge.join_signed.before", "")
+	defer testHookBarrier("smtpedge.join_signed.after", "")
+	block := smtpCutHeaderBlock(headerBlock, self.settings.ReportHeaderByteCount)
+	headers, err := parseSmtpReportHeaders(block, self.settings)
+	if err != nil {
+		return &SmtpJoinResult{Dropped: SmtpJoinDropNoHeaders}, nil
+	}
+	drop := func(reason string) (*SmtpJoinResult, error) {
+		return &SmtpJoinResult{Dropped: reason, Domain: headers.FromDomain}, nil
+	}
+	received := headers.ReceivedAddress.Unmap()
+	if !received.IsValid() || headers.ReceivedTime.IsZero() {
+		return drop(SmtpJoinDropNoReceived)
+	}
+	messageIdHash := SmtpMessageIdHash(headers.MessageId)
+	if messageIdHash == nil {
+		// nothing names the send
+		return drop(SmtpJoinDropUnjoined)
+	}
+	var sendId []byte
+	if headers.XUrRef != "" {
+		ref, err := ParseSmtpXUrRef(headers.XUrRef)
+		if err != nil {
+			return drop(SmtpJoinDropXUrRef)
+		}
+		sendId = ref.SendId
+	}
+	signatures, err := self.verifier.VerifyHeaders(ctx, block)
+	if err != nil {
+		return nil, err
+	}
+	temporary := false
+	signed := false
+	for _, signature := range signatures {
+		if signature.Result == SmtpDkimResultTempError {
+			temporary = true
+		}
+		if signature.Result != SmtpDkimResultPass || signature.NetworkId == (sidecar.Id{}) {
+			continue
+		}
+		signed = true
+		sends, err := self.sendsAt(ctx, &SmtpJoinKey{SendId: sendId, NetworkId: signature.NetworkId, MessageIdHash: messageIdHash, SendingAddress: received}, headers.ReceivedTime)
+		if errors.Is(err, errSmtpJoinTooWide) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if len(sends) == 0 {
+			continue
+		}
+		return &SmtpJoinResult{
+			Confidence:    SmtpConfidenceHigh,
+			NetworkId:     signature.NetworkId,
+			Label:         smtpReportLabel(self.settings, headers.FromDomain),
+			Domain:        headers.FromDomain,
+			DkimDomain:    signature.Domain,
+			DkimSelector:  signature.Selector,
+			DkimResult:    signature.Result,
+			MessageIdHash: messageIdHash,
+			XUrRef:        headers.XUrRef,
+			FeedbackId:    headers.FeedbackId,
+			Send:          sends[0],
+		}, nil
+	}
+	if temporary {
+		return nil, errors.New("smtp join: a DKIM key read did not answer")
+	}
+	if !signed {
+		return drop(SmtpJoinDropUnsigned)
+	}
+	return drop(SmtpJoinDropUnjoined)
 }
