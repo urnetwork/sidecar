@@ -112,6 +112,9 @@ type HarnessRunArgs struct {
 	harness *Harness
 	RunId   Id
 	AgentId Id
+	// The program the run is of and its agent's name in the definition, which its run file keeps. Nil for none.
+	Program   *Id
+	AgentName string
 	// The signed registration this run spends against, when the skill holds one.
 	billingAgentId *Id
 	// Required: the network's run store.
@@ -195,7 +198,8 @@ func NewHarnessRun(ctx context.Context, args *HarnessRunArgs) (*HarnessRun, erro
 	}
 	run.schedule, _ = ctx.Value(approvalScheduleContextKey{}).(*programScheduledRun)
 	scheduled := ctx.Value(approvalScheduleContextKey{}) != nil
-	err := args.Runs.Create(ctx, &RunFile{RunId: args.RunId, Harness: HarnessRunHarnessName, NativeHarness: true, Scheduled: scheduled, Asker: args.Asker})
+	err := args.Runs.Create(ctx, &RunFile{RunId: args.RunId, Harness: HarnessRunHarnessName, NativeHarness: true, Program: harnessProgramCopy(args.Program),
+		AgentName: args.AgentName, Scheduled: scheduled, Asker: args.Asker})
 	run.scheduleRestricted = scheduled
 	if errors.Is(err, ErrRunExists) {
 		previous, readErr := args.Runs.Get(args.RunId)
@@ -271,6 +275,10 @@ func (self *HarnessRun) PromptCount() uint64 {
 // read back from its journal. One naming no URL counts too: each is new input (§22.5).
 func (self *HarnessRun) addPersonInput(text string) {
 	urls := strings.Join(FetchTextUrls(text), "\n")
+	if inputs := self.safetyInputs(); inputs != nil {
+		// what the person names is known to them, and what an action copies of it is not scored (§27.6)
+		inputs.PersonWords(self.runId, text)
+	}
 	self.personLock.Lock()
 	defer self.personLock.Unlock()
 	self.personInputs = append(self.personInputs, urls)
@@ -289,7 +297,51 @@ func (self *HarnessRun) Taint(ctx context.Context, reason RunTaintReason) error 
 	if role := self.crossingRole(); role != nil && reason == harnessContainerTaint {
 		return self.enterContainer(ctx, role)
 	}
+	if call, ok := HarnessCallFromContext(ctx); ok && reason == RunTaintUntrustedData && call.run == self && call.beginRead() {
+		return self.taintCovered(ctx)
+	}
 	return self.runs.Taint(ctx, self.runId, reason)
+}
+
+// The safety classifier's inputs of this device's runs, nil where it keeps none.
+func (self *HarnessRun) safetyInputs() *SafetyInputs {
+	if self.harness == nil || self.harness.questions == nil {
+		return nil
+	}
+	return self.harness.questions.safetyInputs()
+}
+
+// Taints the run for untrusted text its model reads next, and registers text as one of the inputs the safety classifier
+// scores (§27.6).
+func (self *HarnessRun) taintReading(ctx context.Context, text string) error {
+	if err := self.taintCovered(ctx); err != nil {
+		return err
+	}
+	self.registerRead(text)
+	return nil
+}
+
+// Taints the run for a read its caller registers with registerRead before the model has it. The read counts as covered
+// before the taint counts it: no action decided meanwhile can come of a text no model has read, and one that found the
+// run a read short would end the run's automatic approvals.
+func (self *HarnessRun) taintCovered(ctx context.Context) error {
+	inputs := self.safetyInputs()
+	if inputs != nil {
+		inputs.Cover(self.runId, 1)
+	}
+	err := self.runs.Taint(ctx, self.runId, RunTaintUntrustedData)
+	if err != nil && inputs != nil {
+		inputs.MarkUnknown(self.runId, "the taint of an untrusted read did not persist")
+	}
+	return err
+}
+
+// Registers text, as the model reads it, for the classifier to score. Its session entry is written later, so a review
+// knows the input by its hash.
+func (self *HarnessRun) registerRead(text string) {
+	if inputs := self.safetyInputs(); inputs != nil {
+		inputs.Register(self.runId, &SafetyInputItem{Text: text, Held: SafetyInputHeldHash})
+	}
 }
 
 // Whether the run is tainted: true too where its file is missing or unreadable.

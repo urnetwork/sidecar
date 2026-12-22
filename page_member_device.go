@@ -36,13 +36,34 @@ func (self *Sidecar) OpenFullPageMemberReplica(ctx context.Context) (*MemberRepl
 	return self.openMemberReplicaWithPageWriter(ctx, true, true)
 }
 
-// The config head a full member page signs ACL config through, nil unless the replica was opened for the page's
-// config writes.
+// The config head a replica signs a person's confirmed config through: a full member page's, and on an app that holds
+// its own island that app's, the device that signed the network's Genesis and the only one that can write its config.
+// Nil on any other replica, whose network has another device for it.
 func (self *MemberReplica) ConfirmedAclConfigRef() ConfigHeadRef {
-	if self.pageConfigWrites {
-		return &pageMemberConfigRef{replica: self}
+	switch {
+	case self.pageConfigWrites:
+		return &memberConfigRef{replica: self, standing: self.pageMemberStanding}
+	case self.running.holdsOwnIsland():
+		return &memberConfigRef{replica: self, standing: self.islandMemberStanding}
 	}
 	return nil
+}
+
+// Authority to write follows the island: a device that joined the network's store since, or whose row is no longer a
+// config writer's, signs no head.
+func (self *MemberReplica) islandMemberStanding() error {
+	config, identity := self.Config(), self.activeIdentity()
+	if config == nil || identity == nil || !self.running.holdsOwnIsland() || !self.running.Admitted() {
+		return ErrSidecarActNoAuthority
+	}
+	if err := sidecarAuthorityHold(self.running.authority()); err != nil {
+		return err
+	}
+	state := config.State()
+	if state == nil {
+		return ErrSidecarActNoAuthority
+	}
+	return CheckConfigHeadWriter(state, identity.SidecarId)
 }
 
 // Authority to write follows the current signed admission, even if a browser
@@ -81,21 +102,22 @@ func (self *MemberReplica) pageMemberStanding() error {
 	return nil
 }
 
-// A config head reference that rechecks the page's standing as a full member device before every read and write.
-type pageMemberConfigRef struct {
-	replica *MemberReplica
+// A config head reference that rechecks the device's standing to write config before every read and write.
+type memberConfigRef struct {
+	replica  *MemberReplica
+	standing func() error
 }
 
-// The replica's head reader, once the page's current admission still makes it a config signer.
-func (self *pageMemberConfigRef) reader() (*EvsConfigHeadReader, error) {
-	if err := self.replica.pageMemberStanding(); err != nil {
+// The replica's head reader, while the device's current admission still makes it a config signer.
+func (self *memberConfigRef) reader() (*EvsConfigHeadReader, error) {
+	if err := self.standing(); err != nil {
 		return nil, err
 	}
 	return self.replica.headReader(nil)
 }
 
 // Reads the verified tip after the standing check.
-func (self *pageMemberConfigRef) CurrentConfigHeadTip(ctx context.Context) (*ConfigHeadTip, error) {
+func (self *memberConfigRef) CurrentConfigHeadTip(ctx context.Context) (*ConfigHeadTip, error) {
 	reader, err := self.reader()
 	if err != nil {
 		return nil, err
@@ -104,7 +126,7 @@ func (self *pageMemberConfigRef) CurrentConfigHeadTip(ctx context.Context) (*Con
 }
 
 // The current head with its version and chain hash, after the standing check.
-func (self *pageMemberConfigRef) CurrentConfigHead(ctx context.Context) (*ConfigHead, uint64, [sha256.Size]byte, error) {
+func (self *memberConfigRef) CurrentConfigHead(ctx context.Context) (*ConfigHead, uint64, [sha256.Size]byte, error) {
 	tip, err := self.CurrentConfigHeadTip(ctx)
 	if err != nil {
 		return nil, 0, [sha256.Size]byte{}, err
@@ -113,7 +135,7 @@ func (self *pageMemberConfigRef) CurrentConfigHead(ctx context.Context) (*Config
 }
 
 // Prepares the signed push of head at version, after the standing check.
-func (self *pageMemberConfigRef) PrepareConfigHead(ctx context.Context, head *ConfigHead, version uint64) (*ConfigHeadPush, error) {
+func (self *memberConfigRef) PrepareConfigHead(ctx context.Context, head *ConfigHead, version uint64) (*ConfigHeadPush, error) {
 	reader, err := self.reader()
 	if err != nil {
 		return nil, err
@@ -122,7 +144,7 @@ func (self *pageMemberConfigRef) PrepareConfigHead(ctx context.Context, head *Co
 }
 
 // Commits a prepared push, after the standing check.
-func (self *pageMemberConfigRef) CommitConfigHead(ctx context.Context, push *ConfigHeadPush) error {
+func (self *memberConfigRef) CommitConfigHead(ctx context.Context, push *ConfigHeadPush) error {
 	reader, err := self.reader()
 	if err != nil {
 		return err
@@ -131,7 +153,7 @@ func (self *pageMemberConfigRef) CommitConfigHead(ctx context.Context, push *Con
 }
 
 // The signed pushes past version after up to version through, after the standing check.
-func (self *pageMemberConfigRef) ConfigHeadPushes(ctx context.Context, after uint64, through uint64) ([][]byte, error) {
+func (self *memberConfigRef) ConfigHeadPushes(ctx context.Context, after uint64, through uint64) ([][]byte, error) {
 	reader, err := self.reader()
 	if err != nil {
 		return nil, err

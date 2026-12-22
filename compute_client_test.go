@@ -9,6 +9,7 @@ package sidecar
 // generation holds the compute push topic. The loop runs on a clock the test moves, so no test sleeps.
 
 import (
+	"bytes"
 	"context"
 	cryptorand "crypto/rand"
 	"encoding/json"
@@ -42,6 +43,15 @@ type testComputeHost struct {
 	identity  *SidecarIdentity
 	actions   []*SidecarAction
 	authorize func(action *SidecarAction) error
+	// the raises the gate says it filed for approval
+	filed []*StoredCanonicalAction
+}
+
+// See computeBudgetRaiseFiler.
+func (self *testComputeHost) filedBudgetRaises(runId *Id, agentId *Id) []*StoredCanonicalAction {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.filed)
 }
 
 // The Checkout host the tests' settings allow, in place of Stripe's own (CODESTYLE's test data rule).
@@ -1272,6 +1282,23 @@ func TestComputeRaiseBudgetFilesKind21(t *testing.T) {
 		!slices.Equal(budget.GetAgentId(), agentId.Bytes()) || budget.GetPeriod() != approvalComputeBudgetPeriodDay ||
 		budget.GetAmount() != 10000000000 || budget.GetCurrent() != 5000000000 {
 		t.Errorf("stored %+v", stored.Action)
+	}
+
+	// asked again, by the app, ur's poll or Codex, it is the raise the person decides on, and another amount is not
+	func() {
+		host.stateLock.Lock()
+		defer host.stateLock.Unlock()
+		host.filed = []*StoredCanonicalAction{stored}
+	}()
+	more := *args
+	more.AmountNanoUsd += 1
+	for _, again := range []*ComputeBudgetRaiseArgs{args, &more} {
+		if _, err := client.RaiseBudget(ctx, again); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if actions := host.authorized(); len(actions) != 3 || !bytes.Equal(actions[1].Canonical, stored.Bytes) || bytes.Equal(actions[2].Canonical, stored.Bytes) {
+		t.Fatalf("%d actions: a raise asked again must be the one filed, and another raise its own", len(actions))
 	}
 
 	host.authorize = func(action *SidecarAction) error {

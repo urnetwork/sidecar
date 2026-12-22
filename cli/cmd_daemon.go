@@ -107,7 +107,9 @@ type urStatusReply struct {
 
 // One hosted network in status: ids and its state, nothing secret.
 type urNetworkStatus struct {
-	NetworkId  sidecar.Id  `json:"network_id"`
+	NetworkId sidecar.Id `json:"network_id"`
+	// The network's label, else its alias, as `.ur` names it. Empty while the daemon read neither.
+	Name       string      `json:"name,omitempty"`
 	SidecarId  *sidecar.Id `json:"sidecar_id,omitempty"`
 	State      string      `json:"state"`
 	Reason     string      `json:"reason,omitempty"`
@@ -272,6 +274,7 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 		status := network.Sidecar.Status()
 		networkStatus := urNetworkStatus{
 			NetworkId:  network.NetworkId,
+			Name:       self.networkName(network.NetworkId),
 			State:      string(status.State),
 			Reason:     string(status.Reason),
 			Generation: status.Generation,
@@ -288,6 +291,18 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 		statuses = append(statuses, networkStatus)
 	}
 	return statuses
+}
+
+// The name a person knows a hosted network by, empty while its label table holds none.
+func (self *urDaemonNetwork) networkName(networkId sidecar.Id) string {
+	if self.daemon == nil {
+		return ""
+	}
+	return self.daemon.NetworkName(networkId)
+}
+
+func (self *urDaemonNetwork) namesNetworks() bool {
+	return self.daemon != nil && self.daemon.NamesNetworks()
 }
 
 func (self *urDaemonNetwork) localListeners() []sidecar.DaemonLocalListenerStatus {

@@ -196,7 +196,9 @@ type testStandingGate struct {
 	lose       bool
 	approvalId sidecar.Id
 	presented  [][]byte
-	effectKey  []byte
+	// the action each approval was given for, by its id
+	decided   map[sidecar.Id][]byte
+	effectKey []byte
 }
 
 // The gate's answer to one presentation of action, the person's own act, with no run or agent.
@@ -208,6 +210,10 @@ func (self *testStandingGate) authorize(ctx context.Context, action *sidecar.Sid
 	if !self.approved {
 		return &sidecar.ApprovalPendingError{ApprovalId: self.approvalId}
 	}
+	if self.decided == nil {
+		self.decided = map[sidecar.Id][]byte{}
+	}
+	self.decided[self.approvalId] = bytes.Clone(action.Canonical)
 	actionId := sidecar.ApprovalActionId(self.approvalId, action.Canonical)
 	effectKey := sidecar.ApprovalEffectKey(self.approvalId, actionId)
 	self.effectKey = effectKey[:]

@@ -922,6 +922,44 @@ func TestEnclaveGuestUnattestedAnswersKeysAlone(t *testing.T) {
 	}
 }
 
+// A TEE that answers with nothing.
+type testEnclaveGuestSilentQuoter struct{}
+
+func (testEnclaveGuestSilentQuoter) Quote(ctx context.Context, reportData [attestReportDataByteCount]byte) (*EnclaveGuestQuote, error) {
+	return &EnclaveGuestQuote{}, nil
+}
+
+// A room's guest answers its device's nonce with its five keys and no evidence, which the Cathedral path alone takes;
+// a guest whose TEE gives nothing answers no nonce, and neither binds an SSH session.
+func TestEnclaveGuestRoomAnswersItsNonce(t *testing.T) {
+	for _, row := range []struct {
+		quoter EnclaveGuestQuoter
+		room   bool
+	}{
+		{quoter: EnclaveGuestUnattested{}, room: true},
+		{quoter: &EnclaveGuestUnattested{}, room: true},
+		{quoter: testEnclaveGuestSilentQuoter{}},
+	} {
+		func() {
+			settings := DefaultEnclaveGuestSettings()
+			guest, _, end := testEnclaveGuestAtPoll(t, row.quoter, settings)
+			defer end()
+			answer, err := guest.Evidence(context.Background(), bytes.Repeat([]byte{1}, settings.Formats.NonceByteCount))
+			if !row.room {
+				if !errors.Is(err, ErrEnclaveGuestQuote) {
+					t.Errorf("a TEE that gave nothing: %v, %v", answer, err)
+				}
+			} else if err != nil || !enclaveRoomAnswer(answer, false) {
+				t.Errorf("a room's answer from %T: %v, %v", row.quoter, answer, err)
+			}
+			answer, err = guest.quoteEvidence(context.Background(), bytes.Repeat([]byte{2}, settings.Formats.NonceByteCount), []byte("exchange"))
+			if err == nil {
+				t.Errorf("%T bound an SSH session with %v", row.quoter, answer)
+			}
+		}()
+	}
+}
+
 // An enclave enrolls under the keys its evidence bound (§11.7 step 8; IC-3): the identity, ClientKey and ReaderKey it
 // made at boot and the sidecar id the device drew, the binding naming that client under the attested ClientKey, and no
 // key made anew; on a keychain in memory alone, a first enrollment alone, with keys in their forms, each refusal before

@@ -89,7 +89,11 @@ func TestProgramRunStartsFromDeclaredWork(t *testing.T) {
 			select {
 			case <-world.events:
 			case <-guard:
-				t.Fatalf("plan first %t: the graph stopped at %+v", planFirst, view)
+				heard := []string{}
+				for _, request := range world.router.made() {
+					heard = append(heard, request.Messages[len(request.Messages)-1].Text())
+				}
+				t.Fatalf("plan first %t: the graph stopped at %+v, each request ending in %.400q", planFirst, view, heard)
 			}
 		}
 		world.idle(t, result.Agent)
