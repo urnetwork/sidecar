@@ -282,7 +282,8 @@ type HarnessUsage struct {
 	RunNanoUsd           uint64
 	// The call's cache miss, nil where it had none (D-CACHE-23): the latest a run's usage shows.
 	CacheMiss *InferCacheMiss
-	// Present after a tool-using turn journals its last result.
+	// Present after a tool-using turn journals its last result, on the delivery consult, and on the answer that follows
+	// parallel attempts.
 	TurnMeter *HarnessTurnMeter
 }
 

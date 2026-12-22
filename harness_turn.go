@@ -556,6 +556,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 					return &harnessRunEnd{stopReason: HarnessStopBackgrounded}
 				}
 				turnCount += 1
+				self.lastTurn = turnCount
 				if end := self.beforeDeadlineCall(ctx, newMessages); end != nil {
 					return end
 				}
@@ -1244,7 +1245,12 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 	self.stateLock.Unlock()
 	hasTools := len(stream.toolIndexes) != 0
 	if failure != nil || !hasTools {
-		self.emitResponseUsage(model, response, nil)
+		var meter *HarnessTurnMeter
+		if failure == nil && 0 < len(self.amplifier.parallel) {
+			// no tool turn follows to show the prompt's attempts and their costs on the meter
+			meter = self.settleMeter(ctx, response, self.lastTurn)
+		}
+		self.emitResponseUsage(model, response, meter)
 	}
 	stream.closeOpen()
 	if failure != nil {
