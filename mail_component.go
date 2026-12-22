@@ -678,7 +678,7 @@ func (self *MailClient) bindFromSidecar(ctx context.Context, env *SidecarEnv) bo
 		prior = self.binding
 		self.stateLock.Unlock()
 	}
-	binding := &MailBinding{Gate: sidecar}
+	binding := &MailBinding{Gate: sidecar, KeptLimits: sidecar.StorageLimits}
 	if evs := sidecar.EvsClient(); evs != nil {
 		binding.Evs = evs
 		binding.Gkm = evs.args.Gkm

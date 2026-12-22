@@ -100,6 +100,9 @@ type MailBinding struct {
 	Gate MailConfigGate
 	// The mail routes, which *SidecarApi answers.
 	Api MailApi
+	// Api's last answered limits (Sidecar.StorageLimits), which a burner made with Api out of reach is held to. Nil, or
+	// false, keeps none, so such a creation is refused.
+	KeptLimits func() (*QuotaLimits, bool)
 	// Whether a mail indexer stands for the network (§7.9's IndexerSet for mail, §15.6); nil reads unknown.
 	MailIndexer func() (bool, error)
 	// §7.9's verified config, which the designations and team_mail are read from (mail_indexer.go); nil leaves the
