@@ -17,7 +17,7 @@ func TestUrStatusInferPrintsEachMismatch(t *testing.T) {
 	disputed, refused, searched := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
 	hosted := []sidecar.DaemonNetwork{{NetworkId: first}, {NetworkId: second}, {NetworkId: third}}
 	calls := 0
-	reply := urStatusInferOf(hosted, func(running *sidecar.Sidecar) ([]*sidecar.InferChargeMismatch, error) {
+	reply := sidecar.DaemonInferChargeReplyOf(hosted, func(running *sidecar.Sidecar) ([]*sidecar.InferChargeMismatch, error) {
 		calls += 1
 		switch calls {
 		case 2:

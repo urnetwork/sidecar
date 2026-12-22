@@ -59,6 +59,10 @@ type InferSettings struct {
 	// classes, so a laptop or desktop below the next floor still gets the largest default its memory fits. Empty
 	// recommends nothing.
 	LocalDefaults []*InferLocalDefault
+	// Whether this Sidecar runs in ur.io's page Worker. No tab runs a local model in version 1 (CO-145), so its catalog
+	// lists the release's own as ones the person's computers run (§40.16), each unavailable there. False by default;
+	// the page's build sets it. An engine set on the router ends it.
+	BrowserTab bool
 
 	// §6.4's stream. The events a call's channel holds ahead of its reader: 64, a few seconds of a fast local model's
 	// deltas at the Harness's 30 renders a second, past which the router holds them, folding text, reasoning and

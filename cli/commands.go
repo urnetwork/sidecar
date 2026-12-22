@@ -119,6 +119,9 @@ type urSettings struct {
 	// How long ur daemon waits at its end for each Sidecar, and for the ingest, to close: 30 s, a generation's
 	// components joining and the ingest's last flush on a slow disk.
 	CloseTimeout time.Duration
+	// How long systemd gives a stopping daemon past the gateway's PlannedRestartWait before it kills it: 90 s, systemd's
+	// own time to stop a service that names none (unit.go).
+	UnitCloseTimeout time.Duration
 	// The longest line `ur share get -` takes as the link, from stdin or the terminal (cmd_share.go): 1 KiB, far past
 	// the longest link's 161 B (a 63-character label, share/, a 26-character token and a 64-character fragment), so a
 	// file piped in by mistake is not read whole. A longer line is refused; zero or less refuses every line.
@@ -179,6 +182,7 @@ func defaultUrSettings() *urSettings {
 		RelayAnswerByteCount:       64 * 1024 * 1024,
 		RelayReconnectInterval:     1 * time.Second,
 		CloseTimeout:               30 * time.Second,
+		UnitCloseTimeout:           90 * time.Second,
 		ShareLinkByteCount:         1024,
 		AclSourceMaxByteCount:      4 * 1024 * 1024,
 		AclMemberPageCount:         8,

@@ -133,6 +133,25 @@ func (self *AttachedHarnessHost) completeWithLock(ctx context.Context, relay *At
 	return err
 }
 
+// Finish task with the turn it ran in, whose hook did not stay for the next.
+// A stop that came first is what ended it. A follow-up has no hook to go to, so
+// it ends unanswered with the run. An app server reports its own turns' ends.
+func (self *AttachedHarnessHost) EndTurn(ctx context.Context, relay *AttachedHarnessRelay, name string, task AgentThreadId, text string) error {
+	route, err := self.Route(ctx, relay, name)
+	if err != nil {
+		return err
+	}
+	if route.Path == "app-server" || task == (AgentThreadId{}) || route.Active != task {
+		return nil
+	}
+	reason := "done"
+	// a control that cannot be read or answered leaves the result as it is
+	if action, err := self.Control(ctx, relay, name, route.Path, true); err == nil && action != nil && action.Op == "stop" {
+		reason = "stopped"
+	}
+	return self.Complete(ctx, relay, name, route.Path, task, text, reason, "")
+}
+
 // An adapter may report a single permission without supplying any answer.
 // The requesting device receives only the session's actual prompt.
 func (self *AttachedHarnessHost) prompt(ctx context.Context, relay *AttachedHarnessRelay, name, path string, task AgentThreadId, tool, text string, canRelay bool) (*attachedReservation, AgentMessageId, time.Time, error) {
@@ -157,7 +176,7 @@ func (self *AttachedHarnessHost) prompt(ctx context.Context, relay *AttachedHarn
 	if err != nil {
 		return nil, AgentMessageId{}, time.Time{}, err
 	}
-	held.prompted = true
+	held.prompted, held.resumed = true, false
 	if at != "relay" {
 		return nil, AgentMessageId{}, time.Time{}, nil
 	}
@@ -166,7 +185,8 @@ func (self *AttachedHarnessHost) prompt(ctx context.Context, relay *AttachedHarn
 
 // A tool call of the active task ended, so whatever prompt it waited at was
 // answered. An answer given at the session itself is told to the asking device
-// here, whose card would wait on the prompt until the result.
+// here, whose card would wait on the prompt until the result. A word that does
+// not land is told again at each of the host's polls (arm).
 func (self *AttachedHarnessHost) Resumed(ctx context.Context, relay *AttachedHarnessRelay, name string) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -174,22 +194,48 @@ func (self *AttachedHarnessHost) Resumed(ctx context.Context, relay *AttachedHar
 	if session == nil || session.relay != relay || !session.prompted() {
 		return nil
 	}
-	vault, _, held, card, _, err := self.active(ctx, relay, name, session.session.Path)
+	for _, held := range session.tasks {
+		if held.started {
+			held.resumed = held.prompted
+		}
+	}
+	return self.tellResumedWithLock(ctx, session)
+}
+
+// Tells the asking device that the session's task goes on from its prompt,
+// where that is still to be told.
+func (self *AttachedHarnessHost) tellResumedWithLock(ctx context.Context, session *attachedHostSession) error {
+	if !session.resumed() {
+		return nil
+	}
+	vault, _, held, card, _, err := self.active(ctx, session.relay, session.session.Session, session.session.Path)
 	if err != nil || held == nil {
 		return err
 	}
-	held.prompted = false
-	if card.State != "waiting" || int(card.latest) >= vault.agents.settings.Attached.ProgressMaxCount-1 {
-		return nil
+	if card.State == "waiting" && int(card.latest) < vault.agents.settings.Attached.ProgressMaxCount-1 {
+		if _, err := vault.reply(ctx, card, &AgentAttachedRun{Op: "progress", State: "working"}, AgentMessageId{}); err != nil {
+			return err
+		}
 	}
-	_, err = vault.reply(ctx, card, &AgentAttachedRun{Op: "progress", State: "working"}, AgentMessageId{})
-	return err
+	held.prompted, held.resumed = false, false
+	return nil
 }
 
 // Whether a started task has shown a prompt that no tool call has followed.
 func (self *attachedHostSession) prompted() bool {
 	for _, held := range self.tasks {
 		if held.started && held.prompted {
+			return true
+		}
+	}
+	return false
+}
+
+// Whether a started task went on from its prompt and the asking device is still
+// to be told.
+func (self *attachedHostSession) resumed() bool {
+	for _, held := range self.tasks {
+		if held.started && held.resumed {
 			return true
 		}
 	}
@@ -282,6 +328,14 @@ func (self *AttachedHarnessHost) arm() {
 		for _, session := range collected {
 			ctx := context.Background()
 			self.pollDelivery(ctx, session)
+			func() {
+				self.stateLock.Lock()
+				defer self.stateLock.Unlock()
+				// one that ended since the pass began has nobody left to tell
+				if self.sessions[session.session.Session] == session {
+					self.tellResumedWithLock(ctx, session)
+				}
+			}()
 			self.Working(ctx, session.relay, session.session.Session, session.session.Path)
 		}
 		self.stateLock.Lock()
