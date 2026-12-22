@@ -14079,7 +14079,12 @@ cut       POST /evs/v1/repos/<id>/move (admin, source) {migration_id, to: moving
 store     on a local store only, for an Owner's consented device: GET /evs/v1/store/objects?after=<key>, a page of up
           to 1,000 of the store's object keys with their sizes and SHA-256, and GET /evs/v1/store/object/<key>, one
           object's bytes as stored, by which a device whose store another holds exports it (11.13.1's export);
-          GET /evs/v1/store/status for any sidecar the store admits (11.13.1's status row)
+          ?snapshot=new on the list has the holder take one consistent snapshot for that device and name it in
+          Evs-Store-Snapshot, with the time it was taken in Evs-Store-Snapshot-Time, and every later page and
+          object read names it, ?snapshot=<id>. A store keeps one snapshot at a time, its holder's own export's
+          among them, 503 while another stands; it ends 10 min after the device's last read, at its next one, or
+          when the store's writes outran it, and is 404 from then on, so the export runs again, writing only what
+          it lacks. GET /evs/v1/store/status for any sidecar the store admits (11.13.1's status row)
 ```
 
 A repo whose id the destination already holds is no clash where its history extends the destination's on every ref: only the versions the destination lacks move, as when repos moved down meet the hosted copies a payment restored in their grace (11.13.1's restore row); one that diverged on any ref, as an island's copy of a repo it took from the store (11.13.1's move row), is a clash. A clash is otherwise a repo being moved that meets one of the destination's of its kind and display name, or a singleton, which a network or a member has one of by kind: config, mailcfg, listeners, the mail repos (a member's mailbox, a group inbox by its address) and a member's vault and agents repos. The wizard asks about each clash in turn, none chosen ahead: keep both moves the repo whole beside the destination's, its display name suffixed with the source's name, the device's, as "notes (Pixel)", or "(hosted)" or "(`export <date>`)" where the source is no device; merge writes the source's content into the destination's repo by kind, through a device that reads both; skip leaves the source's copy where it is, never freed, and the bar with it, until the person deletes it there, readable and writable at its source, the device routing that repo to the old store's holder, its own island or the old holder while it lives (QD-1572). A singleton offers only merge or skip, another record repo or a `secret`, which have no merge, only keep both or skip, and a diverged repo of the same id only merge, which delivers the source's later pushes as a write queue (11.11), or skip. Merge by kind (D-EVS-78):
@@ -14698,6 +14703,14 @@ status    `ur status` reports each repo's coverage: full when every ref is mirro
           naming what is missing; an unmirrored record-class repo is named, as is a network no indexer mirrors, and
           each indexer is listed with its services and the newest sign of it this device holds (§3.6)
 erasure   immediate on the server; on each mirror, which applies each ERASE push before its next sync (11.12)
+upkeep    `ur`'s daemon keeps the mirrors its designations ask for, a sync at once when a repo joins the plan, soon after
+          a change its lease brings and at least every 20 min, and a hash check after the first sync and every 5 days;
+          a personal network's one designation, network scope, covers its owner's repos too (§7.9). The device that
+          holds the network's store keeps no mirror of it, so its designation covers nothing (11.11's cache row). A
+          mirror no designation asks for any longer is synced no more: it goes once evs answers a head at or above
+          each ref it holds, so the last copy of what evs lost stays, and at once when the device reads the repo no
+          longer or its deletion passed the restore window (5.9's delete row); while the device is suspended or
+          parked, cannot open the designation, or the state holds the repo no longer, nothing is deleted
 re-seed   by §19.10's runbook (POST .../reseed): config first, then groups, then per repo, placed afresh (11.8), the
           ERASE pushes devices hold first, then statements, payloads, parts, segments and pack contents past the
           current head in version order, as reseed records, and last, after every ref's history, the slots; the
