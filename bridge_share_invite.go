@@ -466,10 +466,7 @@ func (self *BridgeFiler) AcceptInvite(ctx context.Context, origin *BridgeFileOri
 	if len(code) != bridgeShareCodeByteCount {
 		return nil, fmt.Errorf("%w: a code of %d bytes", ErrBridgeFileRefused, len(code))
 	}
-	var writer BridgeHeadWriter
-	if self.args.HeadWriter != nil {
-		writer = self.args.HeadWriter()
-	}
+	writer := self.confirmedWriter()
 	if acts.keys == nil || writer == nil {
 		// checked before anything is claimed or filed: an accept that cannot write its signer accepts nothing
 		return nil, fmt.Errorf("%w: this device holds no share keyring or runs no config writer", ErrBridgeFileRefused)
@@ -624,21 +621,37 @@ func (self *BridgeFiler) AcceptInvite(ctx context.Context, origin *BridgeFileOri
 	return accepted, nil
 }
 
+// The renewer of the signers of the shares this device accepted (§17.9; DESIGN-DETAILS 12.2.7), over the filer's
+// keyring, config and writers: a renewal carries on the accept a person confirmed here. An error where the device keeps
+// no ShareKeys.
+func (self *BridgeFiler) ShareSignerRenewer(settings *BridgeShareSignerSettings) (*BridgeShareSignerRenewer, error) {
+	share := self.args.Share
+	if share == nil {
+		share = &BridgeShareFilerArgs{}
+	}
+	return NewBridgeShareSignerRenewer(&BridgeShareSignerRenewerArgs{
+		Keyring: share.Keys, Config: self.args.Config, Heads: self.args.Heads, HeadWriter: self.confirmedWriter,
+		Generation: self.shareGeneration, Clock: self.clock, Log: self.log, Settings: settings,
+	})
+}
+
+// The config repo's generation as this device holds it: the one a share's signer is certified for.
+func (self *BridgeFiler) shareGeneration(ctx context.Context) (uint64, error) {
+	if args := self.args.Share; args != nil && args.Generation != nil {
+		return args.Generation(ctx)
+	}
+	repoKey, err := self.sealKey(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return repoKey.Generation(), nil
+}
+
 // Writes the share's first signer where the head holds none a sidecar would sign with.
 func (self *BridgeFiler) writeShareSigner(ctx context.Context, acts *bridgeShareActs, writer BridgeHeadWriter, view *bridgeFileView, shareId Id) error {
-	generation := uint64(0)
-	if args := self.args.Share; args != nil && args.Generation != nil {
-		held, err := args.Generation(ctx)
-		if err != nil {
-			return fmt.Errorf("%w: the config's generation: %w", ErrBridgeFileRefused, err)
-		}
-		generation = held
-	} else {
-		repoKey, err := self.sealKey(ctx)
-		if err != nil {
-			return fmt.Errorf("%w: the config's generation: %w", ErrBridgeFileRefused, err)
-		}
-		generation = repoKey.Generation()
+	generation, err := self.shareGeneration(ctx)
+	if err != nil {
+		return fmt.Errorf("%w: the config's generation: %w", ErrBridgeFileRefused, err)
 	}
 	if use, err := ReadBridgeShareSigner(view.head, shareId); err == nil && use != nil && generation <= use.Generation &&
 		BridgeShareSignerUsable(use, 0, self.clock.Now().UnixMilli()) == nil {
@@ -740,10 +753,7 @@ func (self *BridgeFiler) ActivateShare(ctx context.Context, origin *BridgeFileOr
 		return nil, err
 	}
 	grants := self.args.Grants
-	var writer BridgeHeadWriter
-	if self.args.HeadWriter != nil {
-		writer = self.args.HeadWriter()
-	}
+	writer := self.confirmedWriter()
 	if grants == nil || writer == nil {
 		return nil, fmt.Errorf("%w: this device files no grant or runs no config writer", ErrBridgeFileRefused)
 	}
