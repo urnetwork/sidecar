@@ -731,3 +731,31 @@ func TestRemoteRequesterDropsAnExpiredGranteeWithoutAnotherConfigEntry(t *testin
 		t.Fatal("the expired device was still a search recipient")
 	}
 }
+
+// A notice names the person whose indexer it asks about by the email the config holds of them, and a member it holds
+// none of by the id alone.
+func TestAnIndexersMemberIsNamed(t *testing.T) {
+	team := newTestConfigSearchTeam(t)
+	fixture := newTestSearchRemoteAsker(t, team, team.danaPhone)
+	const email = "owner@people.example"
+	named := Id{}
+	fixture.client.args.MemberName = func(memberId Id) string {
+		if named == (Id{}) {
+			named = memberId
+		}
+		return map[Id]string{named: email}[memberId]
+	}
+	count := 0
+	for _, indexer := range fixture.client.Indexers() {
+		if indexer.MemberId == nil {
+			t.Fatalf("the indexer %s names no member", indexer.SidecarId)
+		}
+		if want := map[bool]string{true: email}[*indexer.MemberId == named]; indexer.Member != want {
+			t.Errorf("the member %s is named %q, wanted %q", *indexer.MemberId, indexer.Member, want)
+		}
+		count += 1
+	}
+	if count < 2 {
+		t.Fatalf("the phone lists %d indexers", count)
+	}
+}

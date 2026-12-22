@@ -287,6 +287,10 @@ func newMailSidecarReceiverFactory(sidecar *Sidecar) mailReceiverFactory {
 					sessions.log.Warningf("[mail]direct MX listener settings: %v", err)
 					return
 				}
+				listen := (&net.ListenConfig{}).Listen
+				if receive.Direct != nil && receive.Direct.Listen != nil {
+					listen = receive.Direct.Listen
+				}
 				direct.runAssigned(ctx, sessions.settings.StatusInterval, func(ctx context.Context) []netip.Addr {
 					if !args.DirectMxEligible() {
 						return nil
@@ -296,7 +300,7 @@ func newMailSidecarReceiverFactory(sidecar *Sidecar) mailReceiverFactory {
 						return nil
 					}
 					return status.DirectMxAddresses
-				}, (&net.ListenConfig{}).Listen)
+				}, listen)
 			}
 		}
 		return receiver, closeParts, nil

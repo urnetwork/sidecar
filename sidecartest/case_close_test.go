@@ -5,6 +5,7 @@ package sidecartest
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -17,6 +18,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar"
 )
 
 // A testing.TB's part of a close, kept.
@@ -338,6 +341,69 @@ func TestCaseClosePrivacyScansWhatWasWrittenAsTheWorldClosed(t *testing.T) {
 			requireCaseErrors(t, "a clean close", recorder)
 		}
 	}
+}
+
+// A device's own store holds sealed objects alone, and only it is looked through: the rest of a device's folder is the
+// person's.
+func TestCaseClosePrivacyReadsAStoreADeviceHeld(t *testing.T) {
+	networkId := sidecar.NewId()
+	sealed, leak := "ur/store/"+networkId.String()+"/log/1", "file name in CC5/store the nas's store leak"
+	// the check's other source, which finds nothing
+	world := func(ctx context.Context) (*CaseReading, error) {
+		reading := NewCaseReading()
+		reading.Looked("items", 1)
+		return reading, nil
+	}
+	for _, check := range []struct {
+		name      string
+		community bool
+		paths     []string
+		wants     []string
+	}{
+		{name: "sealed objects alone", community: true, paths: []string{sealed}},
+		{name: "a word of the person's in the store", community: true, paths: []string{sealed, "ur/store/" + networkId.String() + "/leak"}, wants: []string{leak}},
+		{name: "a second store", community: true, paths: []string{"ur/store/" + sidecar.StorageStoreDirectoryName(networkId, make([]byte, 32)) + "/leak"}, wants: []string{leak}},
+		{name: "the person's own files", community: true, paths: []string{sealed, "ur/files/leak", "store/leak"}},
+		{name: "a Community network whose store nobody read", community: true, paths: []string{"ur/files/leak"}, wants: []string{"looked at no CC5/store"}},
+		{name: "a hosted network", paths: []string{"ur/files/leak"}},
+		{name: "a store on a device though the case named none", paths: []string{"ur/store/" + networkId.String() + "/leak"}, wants: []string{leak}},
+	} {
+		folder := t.TempDir()
+		recorder := caseCloseOf(t, caseTestSettings(), CaseCheckPrivacy, func(caseClose *CaseClose) {
+			capture := NewPrivacyCapture()
+			canary := capture.CanaryText("file name")
+			for _, path := range check.paths {
+				body := "sealed"
+				if filepath.Base(path) == "leak" {
+					body = hex.EncodeToString([]byte(canary))
+				}
+				path = filepath.Join(folder, path)
+				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			noneReason := "every network of the case keeps the hosted store"
+			if check.community {
+				noneReason = ""
+			}
+			caseClose.Probe(CaseCheckPrivacy, "world", world)
+			held := caseClose.ScanHeldStores("held stores", capture, noneReason)
+			held.Read("the nas", folder)
+		})
+		requireCaseErrors(t, check.name, recorder, check.wants...)
+	}
+	unexplained := caseCloseOf(t, caseTestSettings(), CaseCheckPrivacy, func(caseClose *CaseClose) {
+		caseClose.Probe(CaseCheckPrivacy, "world", world)
+		caseClose.LeaveSourceOut(CaseCheckPrivacy, "held stores", " ")
+	})
+	requireCaseErrors(t, "a source left out without a reason", unexplained, "a source is left out by its name and with a reason")
+	gone := caseCloseOf(t, caseTestSettings(), CaseCheckPrivacy, func(caseClose *CaseClose) {
+		caseClose.ScanHeldStores("held stores", NewPrivacyCapture(), "every network of the case keeps the hosted store").Read("the nas", filepath.Join(t.TempDir(), "gone"))
+	})
+	requireCaseErrors(t, "a folder that is gone", gone, "the folder could not be walked")
 }
 
 func TestPrivacyCredentialPassesInItsOwnServersTrafficAlone(t *testing.T) {

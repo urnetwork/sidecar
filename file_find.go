@@ -104,6 +104,9 @@ type FileFindResult struct {
 	Withheld int      `json:"withheld,omitempty"`
 	Coverage []string `json:"coverage,omitempty"`
 	Private  bool     `json:"private,omitempty"`
+	// For a run's count of its finds: the first result's name tier, and whether a link from history served a result.
+	tier   uint32
+	linked bool
 }
 
 // The matches as a person or an agent reads them, one a line with why it matched. The hidden and ignored ones stand
@@ -1000,7 +1003,11 @@ func findFileNames(ctx context.Context, args FileFindArgs, settings *FileFindSet
 		return nil, err
 	}
 	out := &FileFindResult{Files: []*FileFindMatch{}, Hidden: found.hidden, Ignored: found.ignored, Withheld: found.withheld}
-	for _, rank := range found.ranks {
+	for index, rank := range found.ranks {
+		if index == 0 {
+			out.tier = uint32(rank.nameTier)
+		}
+		out.linked = out.linked || rank.history
 		out.Files = append(out.Files, rank.match)
 		out.Private = out.Private || rank.private
 	}
