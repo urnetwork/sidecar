@@ -497,14 +497,14 @@ func TestDeniedAndNoLookupRefuse(t *testing.T) {
 // again: their yes is spent by that call, and their no refuses it.
 func TestAnswerBetweenTheGatesLooksIsNotAskedAgain(t *testing.T) {
 	world := newTestApprovalWorld(t)
-	// sends to recipient, whose person answers verdict in between
-	send := func(recipient string, verdict protocol.ApprovalVerdict) (*SidecarAction, error) {
+	// sends to recipient, whose person answers verdict for uses in between
+	send := func(recipient string, verdict protocol.ApprovalVerdict, uses uint32) (*SidecarAction, error) {
 		stored := world.mailAction(recipient)
 		request := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(stored), nil))
 		filed := world.log.filedCount()
 		action := world.action(stored)
 		action.mayAsk = func(ctx context.Context) error {
-			world.log.putDecision(request.ApprovalId(), world.decision(request, world.spend.phone, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, verdict, 0))
+			world.log.putDecision(request.ApprovalId(), world.decision(request, world.spend.phone, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, verdict, uses))
 			return world.inbox.Poll(ctx)
 		}
 		err := world.gate.Authorize(t.Context(), action, nil)
@@ -513,9 +513,9 @@ func TestAnswerBetweenTheGatesLooksIsNotAskedAgain(t *testing.T) {
 		}
 		return action, err
 	}
-	action, err := send("someone@example.com", protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE)
+	action, err := send("someone@example.com", protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE, 1)
 	testGateExpectOutcome(t, "an approval in between", err, action, ApprovalOutcomeDone)
-	if _, err := send("another@example.com", protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY); !errors.Is(err, ErrApprovalDenied) {
+	if _, err := send("another@example.com", protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY, 0); !errors.Is(err, ErrApprovalDenied) {
 		t.Errorf("a denial in between: %v", err)
 	}
 	if runCount, _ := world.effect.counts(); runCount != 1 {

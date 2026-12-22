@@ -14930,6 +14930,8 @@ named     what no program reaches is named in the result: what `ur` printed to t
 away      a device away redraws when it returns, before it shows the run again
 ```
 
+**Built, on the device that holds the list (QD-1937).** A decision to redact masks the events the Harness keeps for its views, then gives each open agent's views a `redaction` event with `state: redacted` and no value. The console reads the kept events again and redraws from them. An app sends each text it holds to `redactions.display`, the sdk's `SidecarRedactions.Display`, and draws the answer in its place. A view opened later reads the masked events, and `ur harness show` masks a run sealed before the redaction. The event stays on its device: another device's views redraw once the list itself reaches it (37.9).
+
 ### 37.12 The `redact` command
 
 The owner: "a built in command "redact" that can take any string and redact it" (R-SCRUB-8; D-SCRUB-10):

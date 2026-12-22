@@ -589,6 +589,7 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 			self.withdrawLater(entry)
 		}
 	}()
+	ctx = harnessKeyClaimContext(ctx, claim)
 	call := entry.agent.newLoopCall(entry.agent.run, entry.toolCall)
 	call.parkedInvocation = entry.view.Id
 	call.timer = entry.timer

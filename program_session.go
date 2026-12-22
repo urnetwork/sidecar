@@ -512,6 +512,15 @@ type HarnessPrograms interface {
 	RecordPromptProgram(ctx context.Context, start *ProgramPromptStart) error
 }
 
+// Captures a prompt for the run it opens, where a Harness's programs can. A program's prompt is redacted before the
+// run journals it, so this is where the redaction list first meets what the person pasted, and its question is the
+// run's (§37.7).
+type harnessPromptCaptures interface {
+	capturePromptProgram(runId Id, text string, fallback string) (*ProgramPromptStart, error)
+}
+
+var _ harnessPromptCaptures = (*ProgramSession)(nil)
+
 // A new session's prompt program as its first prompt starts it.
 type ProgramPromptStart struct {
 	// Private until prepared for the encrypted vault or its sealed retry.
@@ -564,17 +573,26 @@ func NewProgramSession(args *ProgramSessionArgs) (*ProgramSession, error) {
 
 // See HarnessPrograms. The whole text is redacted before any line is taken, so a secret across a cut leaves nothing.
 func (self *ProgramSession) PromptProgramName(text string, fallback string) string {
-	_, name := self.redactedPrompt(text, fallback)
+	_, name := self.redactedPrompt(nil, text, fallback)
 	return name
 }
 
-// Computes both fields from one redaction, before cutting the first line to the name limit.
-func (self *ProgramSession) redactedPrompt(text string, fallback string) (string, string) {
+// Where the redaction list meets the prompt that opens runId.
+func programPromptWhere(runId Id) *RedactWhere {
+	return &RedactWhere{RunId: &runId, Place: programPromptRedactPlace}
+}
+
+// The place of a prompt in the redaction list, as the record's own prompts have it.
+const programPromptRedactPlace = "prompt"
+
+// Computes both fields from one redaction, before cutting the first line to the name limit. where is the run the text
+// opens, nil for none.
+func (self *ProgramSession) redactedPrompt(where *RedactWhere, text string, fallback string) (string, string) {
 	redactor, err := self.redactor()
 	if err != nil || redactor == nil {
 		return "", programPromptLine(fallback, self.settings)
 	}
-	redacted, _ := redactor.RedactKind(RecordKindProgram, []byte(text))
+	redacted, _ := redactor.RedactKindAt(RecordKindProgram, where, []byte(text))
 	prompt := string(redacted)
 	for line := range strings.SplitSeq(prompt, "\n") {
 		if name := programPromptLine(line, self.settings); name != "" {
@@ -586,6 +604,16 @@ func (self *ProgramSession) redactedPrompt(text string, fallback string) (string
 
 // Freezes a prompt in the member's own vault scope. A failed capture is never retried with a different prompt.
 func (self *ProgramSession) CapturePromptProgram(text string, fallback string) (*ProgramPromptStart, error) {
+	return self.capturePrompt(nil, text, fallback)
+}
+
+// See harnessPromptCaptures.
+func (self *ProgramSession) capturePromptProgram(runId Id, text string, fallback string) (*ProgramPromptStart, error) {
+	return self.capturePrompt(programPromptWhere(runId), text, fallback)
+}
+
+// CapturePromptProgram, for the run in where.
+func (self *ProgramSession) capturePrompt(where *RedactWhere, text string, fallback string) (*ProgramPromptStart, error) {
 	store, err := self.store()
 	if err != nil || store == nil {
 		return nil, ErrProgramVaultUnavailable
@@ -594,7 +622,7 @@ func (self *ProgramSession) CapturePromptProgram(text string, fallback string) (
 	if err != nil {
 		return nil, err
 	}
-	prompt, name := self.redactedPrompt(text, fallback)
+	prompt, name := self.redactedPrompt(where, text, fallback)
 	program := Program{Kind: ProgramKindPrompt, startingPrompt: prompt}
 	if prompt == "" || !program.startingPromptValid(self.settings) {
 		return nil, ErrProgramInvalid
@@ -674,7 +702,7 @@ func (self *ProgramSession) record(ctx context.Context, start *ProgramPromptStar
 			return ErrProgramInvalid
 		}
 		var prompt string
-		prompt, name = self.redactedPrompt(start.startingPrompt, start.Entry.Name)
+		prompt, name = self.redactedPrompt(programPromptWhere(start.RunId), start.startingPrompt, start.Entry.Name)
 		if prompt != start.startingPrompt {
 			return ErrProgramInvalid
 		}
@@ -768,7 +796,13 @@ func (self *harnessAgent) promptProgramStart(origin *HarnessOrigin, text string)
 		entry.Budget = &copied
 	}
 	self.stateLock.Unlock()
-	start, err := self.harness.programs.CapturePromptProgram(text, entry.Name)
+	capture := self.harness.programs.CapturePromptProgram
+	if programs, ok := self.harness.programs.(harnessPromptCaptures); ok {
+		capture = func(text string, fallback string) (*ProgramPromptStart, error) {
+			return programs.capturePromptProgram(self.run.Id(), text, fallback)
+		}
+	}
+	start, err := capture(text, entry.Name)
 	if err != nil || start == nil || start.startingPrompt == "" {
 		self.finishPromptProgram(nil)
 		return nil
