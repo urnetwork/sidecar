@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -258,6 +259,41 @@ func TestAttachedHookEndsTheTurnsTask(t *testing.T) {
 	check("the task's turn", "ours", "Stop", 1)
 	queue.Finish(id)
 	check("a finished task", "ours", "Stop", 1)
+}
+
+// `ur hook` leaves after 300 ms, so on a busy machine it is gone while the daemon still takes its event. The task of the
+// session it spoke for is found all the same: the host is asked to end it, and warned of as above, having no session.
+func TestAttachedHookGoneBeforeItsTaskIsTold(t *testing.T) {
+	env := newHookTestEnv(t)
+	log := &testHookWarnings{Logger: sidecar.NewNoopLogger()}
+	env.server.log = log
+	harness := env.harness(claudeHookHarness)
+	hook := harness.ShellChild("ur")
+	env.server.SetHookCapture(func(ctx context.Context, captured *HookCaptured) error {
+		captured.Event.attached = &attachedRecordTarget{run: &ingestRun{threadAssistant: "checked"}}
+		env.table.Exit(hook.Identity.Pid)
+		return nil
+	})
+	queue := testAttachedHookRelay(env, harness, func() bool { return false })
+	id := sidecar.NewId()
+	facts := sidecar.HarnessSessionFacts{Session: env.networkId.String() + "/" + claudeHookHarness + "/ours"}
+	if _, err := queue.Offer(facts, sidecar.HarnessSessionRequest{Id: id, WhenBusy: sidecar.HarnessWhenBusyQueue}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := queue.Take(id); err != nil {
+		t.Fatal(err)
+	}
+	if err := harness.HookFrom(hook, harness.Payload("ours", "Stop", nil)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.table.Process(hook.Identity.Pid); err == nil {
+		t.Fatal("the hook is still there")
+	}
+	log.stateLock.Lock()
+	defer log.stateLock.Unlock()
+	if len(log.lines) != 1 || strings.Contains(log.lines[0], errHookTaskUnavailable.Error()) {
+		t.Fatalf("the task of a hook that left was not found: warned %q", log.lines)
+	}
 }
 
 // No task reply overrides an outward permission check or grants standing access.
