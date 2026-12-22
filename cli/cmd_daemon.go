@@ -785,6 +785,8 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 
 	var localInference *urLocalInference
 	gatewayBusy := urDaemonGatewayBusy(gateway)
+	hosted := newUrDaemonHosted(ctx)
+	defer hosted.stop()
 	daemon, err := sidecar.NewDaemon(ctx, &sidecar.DaemonSettings{
 		Instance:       cli.instance,
 		StateDirectory: stateDirectory,
@@ -798,8 +800,11 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		Busy: func() bool {
 			return localInference.pulling() || (gatewayBusy != nil && gatewayBusy())
 		},
-		BeforeUnlock: func() { localInference.closePulls() },
-		Log:          log,
+		BeforeUnlock: func() {
+			localInference.closePulls()
+			hosted.end()
+		},
+		Log: log,
 	})
 	if err != nil {
 		if errors.Is(err, sidecar.ErrDaemonRunning) {
@@ -823,7 +828,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	defer func() { stopSupportLog(urSupportStopReason(ctx, runErr, autoSpawned)) }()
 	// §16.6's presence prompt: the host's authenticator, nil where it has none (presence.go)
 	daemon.SetPresenceProvider(urPlatformPresenceProvider(stateDirectory, settings.Ingest, log))
-	instance, err := sidecar.NewSidecarInstance(ctx, &sidecar.SidecarInstanceArgs{
+	instance, err := sidecar.NewSidecarInstance(hosted.ctx, &sidecar.SidecarInstanceArgs{
 		Backend:   backend,
 		KeyStore:  keyStore,
 		MachineId: machineId,
@@ -935,7 +940,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		log.Warningf("[ur]%s", urlsErr)
 	} else {
 		network.start = func(networkId *sidecar.Id) (*sidecar.Sidecar, error) {
-			running, err := sidecar.NewSidecar(ctx, &urSidecarHost{store: instance.Store(networkId), keyStore: keyStore}, nil, settings)
+			running, err := sidecar.NewSidecar(hosted.ctx, &urSidecarHost{store: instance.Store(networkId), keyStore: keyStore}, nil, settings)
 			if err != nil {
 				return nil, err
 			}
@@ -1065,16 +1070,17 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			Log:    log,
 		}),
 	})
-	defer func() {
-		closeCtx, cancel := context.WithTimeout(context.Background(), cli.settings.CloseTimeout)
-		defer cancel()
-		ingest.Close(closeCtx)
-	}()
 	// §16.18's harness OpenTelemetry (QD-822; status_telemetry.go): the telemetry listener on 127.0.0.1 at the port ur
 	// install sealed, taking its token for model calls alone, while Ingest.ModelCalls is on (M6's, off by
 	// default); it ends before the ingest it captures into
 	telemetry := mcp.NewIngestTelemetryListener(&mcp.IngestTelemetryListenerArgs{Ingest: ingest, StateDirectory: stateDirectory})
-	defer telemetry.Close()
+	hosted.sealRuns = func() {
+		telemetry.Close()
+		closeCtx, cancel := context.WithTimeout(context.Background(), cli.settings.CloseTimeout)
+		defer cancel()
+		ingest.Close(closeCtx)
+	}
+	defer hosted.end()
 	for _, method := range urTelemetryMethods(telemetry) {
 		if err := daemon.RegisterMethod(method); err != nil {
 			daemon.Close()
@@ -1105,7 +1111,9 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	configCheck = urHarnessRefreshConfigCheck(refreshCtx, daemon, gateway != nil, stateDirectory, settings, log, configCheck)
 	mcpServer.Binder().SetConfigCheck(configCheck)
 	// a session of Grok Build's TUI is recorded once, by its own entries, where ur install wrote them (§38.6)
-	mcpServer.SetGrokTuiInstalled(func() bool { return mcp.GrokTuiInstalled(stateDirectory, settings.Ingest) })
+	mcpServer.SetGrokTuiInstalled(func(grokHome string) bool {
+		return mcp.GrokTuiInstalled(stateDirectory, urGrokDirectory(grokHome, home), settings.Ingest)
+	})
 	// the gateway's run handles bind through the same run bindings (DESIGN-COMPUTE §8.9; mcp's hook_bind_gateway.go)
 	if gateway != nil {
 		gateway.SetRunBinder(mcpServer.Binder().GatewayRunBinder())

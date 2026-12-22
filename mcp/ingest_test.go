@@ -580,6 +580,64 @@ func TestMcpCallObserved(t *testing.T) {
 	}
 }
 
+// A call of ur's that the daemon recorded is one tool_call, the daemon's: the hook that reports it writes no other, in
+// any harness's words, and a call the daemon did not record is the hook's (RECORD.md section 6.3).
+func TestObservedCallIsRecordedOnce(t *testing.T) {
+	for _, kind := range []string{sidecartest.FakeHarnessClaudeCode, sidecartest.FakeHarnessCodex, sidecartest.FakeHarnessGrok, sidecartest.FakeHarnessGemini,
+		sidecartest.FakeHarnessCopilot, sidecartest.FakeHarnessAgy} {
+		env := newIngestTestEnv(t)
+		env.server.settings.Ingest.ObservedCallCount = 2
+		harness := env.harnessIn(kind)
+		if err := harness.SessionStart("s1", "startup"); err != nil {
+			t.Fatal(err)
+		}
+		call := env.call(env.server.newSession(harness.RelayHello("")))
+		write := func(path string, reported bool) {
+			env.ingest.RecordMcpCall(t.Context(), call, "evs_write", []byte(`{"repo":"notes", "path":"`+path+`"}`), []byte(`{}`), 1, 2, nil)
+			if !reported {
+				return
+			}
+			if err := harness.ToolCall("s1", false, "mcp__ur__evs_write", map[string]any{"path": path, "repo": "notes"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		check := func(what string, want ...sidecar.RecordSource) {
+			t.Helper()
+			sources := []sidecar.RecordSource{}
+			for _, draft := range env.writer.of(sidecar.RecordKindToolCall) {
+				sources = append(sources, draft.Source)
+			}
+			if !slices.Equal(sources, want) {
+				t.Fatalf("%s: %s is recorded from %v, not %v", kind, what, sources, want)
+			}
+		}
+		const observed, hook = sidecar.RecordSourceObserved, sidecar.RecordSourceHook
+		write("a.md", true)
+		check("a write", observed)
+		write("a.md", true)
+		check("the same write again", observed, observed)
+		if capture := env.ingest.Capture(env.networkId, env.runOf(kind, "s1")); capture == nil || capture.ToolCounts["ur/evs_write"] != 2 {
+			t.Fatalf("%s: the run's card counts %+v", kind, capture)
+		}
+		if err := harness.ToolCall("s1", false, "mcp__ur__evs_write", map[string]any{"path": "b.md", "repo": "notes"}); err != nil {
+			t.Fatal(err)
+		}
+		check("a write the daemon did not record", observed, observed, hook)
+		// the oldest of three unreported calls is past the bound
+		write("c.md", false)
+		write("d.md", false)
+		write("e.md", true)
+		if err := harness.ToolCall("s1", false, "mcp__ur__evs_write", map[string]any{"path": "d.md", "repo": "notes"}); err != nil {
+			t.Fatal(err)
+		}
+		check("calls within the bound", observed, observed, hook, observed, observed, observed)
+		if err := harness.ToolCall("s1", false, "mcp__ur__evs_write", map[string]any{"path": "c.md", "repo": "notes"}); err != nil {
+			t.Fatal(err)
+		}
+		check("a call past the bound", observed, observed, hook, observed, observed, observed, hook)
+	}
+}
+
 // A session whose hooks nobody trusted is on the record all the same: its calls' coverage names the harness, with mcp
 // its one source, once it idles, and again after a later call. It is what ur doctor finds untrusted hooks by.
 func TestMcpCallWithoutHooks(t *testing.T) {

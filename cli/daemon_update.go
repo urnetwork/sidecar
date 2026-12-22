@@ -155,8 +155,9 @@ func (self *urDaemonUpdate) restart(ctx context.Context, reason string) {
 			runCtx, cancel := context.WithTimeout(ctx, self.updater.settings.RestartCommandTimeout)
 			output, err := self.args.Run(runCtx, argv)
 			cancel()
-			if err == nil {
-				// the unit stops this daemon and starts it again on the release it names
+			if err == nil || ctx.Err() != nil {
+				// the unit stops this daemon and starts it again on the release it names. It may stop it before the
+				// command has ended, which ends the command too: that is the restart asked for, and no failure
 				log.Infof("[ur]restarting through the unit: %s", reason)
 				return
 			}
