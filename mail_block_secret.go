@@ -471,6 +471,20 @@ func (self *MailClient) loadMailBlocks(ctx context.Context, state *AclState) {
 	}
 }
 
+// The block sets as a receiver's first session finds them, read within FirstLoadTimeout: a store that does not answer
+// delays the receiver no longer, since its mail waits on the same store anyway.
+func (self *MailClient) loadFirstMailBlocks(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, self.settings.Vault.blockSettings().FirstLoadTimeout)
+	defer cancel()
+	if seams := self.seams(); seams != nil && seams.loadBlocks != nil {
+		seams.loadBlocks(ctx)
+		return
+	}
+	if _, _, state, err := self.state(); err == nil {
+		self.loadMailBlocks(ctx, state)
+	}
+}
+
 // Watch evs head-change pushes without doing storage work in the callback.
 func (self *MailClient) watchMailBlocks(run *mailComponentRun) func() {
 	if run.env == nil || run.env.Subprotocol == nil {

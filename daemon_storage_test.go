@@ -44,6 +44,7 @@ func TestDaemonStorageMethodsAreRegisteredPlainAndConfirm(t *testing.T) {
 	for name, confirm := range map[string]bool{
 		DaemonMethodStorageStatus: false,
 		DaemonMethodStorageCache:  false,
+		DaemonMethodStorageKeep:   false,
 		DaemonMethodStorageCap:    true,
 	} {
 		method := methods[name]

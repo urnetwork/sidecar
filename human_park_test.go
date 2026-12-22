@@ -18,10 +18,13 @@ type testHumanWaiting struct {
 	testHumanHost
 	opened  chan int64
 	release chan struct{}
+	// the request's own id, readable once opened answered
+	request Id
 }
 
 // A named trigger, without a timer or any ordinary UI response.
 func (self *testHumanWaiting) Prompt(ctx context.Context, request *HumanInputRequest) (*HumanInputAnswer, error) {
+	self.request = request.RequestId
 	self.opened <- request.NotAfterMs
 	select {
 	case <-self.release:
@@ -123,7 +126,7 @@ func testHumanInputParkedNative(t *testing.T, action string) {
 	if record == nil || record.Row != "K-100" || record.ApprovalId != (Id{}) || record.WaitingOn != harnessHumanWaitingOn || !record.Expires.Equal(deadline) {
 		t.Fatal("private wait lost its own row, text or deadline")
 	}
-	log.until(t, HarnessEventAgentSettled)
+	waiting := append(events, log.until(t, HarnessEventAgentSettled)...)
 	if err := agent.WaitForIdle(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -163,17 +166,56 @@ func testHumanInputParkedNative(t *testing.T, action string) {
 		t.Fatalf("unexpected outcome for %s", action)
 	}
 	log.until(t, HarnessEventAgentSettled)
+	events = append(waiting, events...)
 	for _, event := range events {
 		data, err := json.Marshal(event)
-		if err != nil || bytes.Contains(data, []byte(sample)) || bytes.Contains(data, []byte("first.example")) {
-			t.Fatal("a private response reached an ordinary event")
+		if err != nil || bytes.Contains(data, []byte(sample)) || bytes.Contains(data, []byte(host.request.String())) {
+			t.Fatal("a private response, or what a dialog answers by, reached an event")
+		}
+		// where the value goes is human_input's alone to say (DESIGN-COMPUTE 7.6)
+		if event.Type != HarnessEventHumanInput && bytes.Contains(data, []byte("first.example")) {
+			t.Fatal("the private request reached an ordinary event")
 		}
 	}
+	testHumanInputEnd(t, world, agent, events, action)
 	answered := action == "submit" || action == "overnight"
 	if (answered && (effects.Load() != 1 || checks.Load() != 2)) || (!answered && effects.Load() != 0) {
 		t.Fatal("effect was repeated or authorized by the wrong request")
 	}
 	if answered && (agent.Name() == "" || host.prompt.AgentName != agent.Name()) {
 		t.Fatal("the dialog does not name the agent that asks")
+	}
+}
+
+// The run's views see one wait and its end, the end before the call resumes, and the record holds the end alone.
+func testHumanInputEnd(t *testing.T, world *harnessTestWorld, agent HarnessAgent, events []*HarnessEvent, action string) {
+	t.Helper()
+	state, filled, why := HarnessHumanInputAnswered, HarnessHumanFilledTyped, ""
+	switch action {
+	case "change":
+		state, filled, why = HarnessHumanInputDeclined, "", harnessHumanWhyChanged
+	case "decline":
+		state, filled, why = HarnessHumanInputDeclined, "", harnessHumanWhyDeclined
+	case "expire":
+		state, filled, why = HarnessHumanInputDeclined, "", harnessHumanWhyExpired
+	}
+	shown := testHumanInputEvents(events)
+	if len(shown) != 2 || shown[0].State != HarnessHumanInputWaiting || shown[0].CallId != "secret" ||
+		shown[0].Destination.Origin != "https://first.example:443" || shown[0].RunId != agent.Run().Id() {
+		t.Fatalf("%d private input events for one wait", len(shown))
+	}
+	entries := testHumanInputEntries(t, world.journal, agent.Run().Id())
+	if len(entries) != 1 {
+		t.Fatalf("%d record entries for one stand-in", len(entries))
+	}
+	for _, input := range []*HarnessHumanInput{shown[1], testHumanInputEntry(t, entries[0])} {
+		if input.State != state || input.Why != why || input.CallId != "secret" || len(input.Fields) != 1 ||
+			input.Fields[0].Label != "synthetic field" || input.Fields[0].Filled != filled {
+			t.Fatalf("%s ended as %+v", action, input)
+		}
+	}
+	// events ends at call_resumed
+	if events[len(events)-1].Type != HarnessEventCallResumed {
+		t.Fatal("the stand-in's end came after its call resumed")
 	}
 }

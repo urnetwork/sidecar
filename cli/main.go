@@ -13,13 +13,13 @@ import (
 	"syscall"
 )
 
-// A context that ends at an interrupt or a terminate, so a daemon closes its Sidecar and releases its lock.
-func urSignalContext() (context.Context, context.CancelFunc) {
-	return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+// A context of ctx that ends at an interrupt or a terminate, so a daemon closes its Sidecar and releases its lock.
+func urSignalContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 }
 
 func main() {
-	ctx, cancel := urSignalContext()
+	ctx, cancel := urSignalContext(context.Background())
 	exitCode := newUrCli().main(ctx, os.Args)
 	cancel()
 	os.Exit(exitCode)

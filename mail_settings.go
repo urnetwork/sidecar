@@ -85,7 +85,7 @@ type MailSettings struct {
 	// generation they are sealed to, which its GkmClient may fetch (mail_indexer.go): past it that designation reads
 	// unknown for that look. 10 s, the config follower's own wait for a config key (RepoKeyTimeout).
 	IndexerKeyTimeout time.Duration
-	// A test's clock for the mail alone (SetClockForTest). Nil takes the device's.
+	// A test's clock for the device's mail alone (SetClockForTest); nil for the device's.
 	clock Clock
 }
 

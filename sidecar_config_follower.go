@@ -145,8 +145,8 @@ func DefaultSidecarConfigFollowerSettings() *SidecarConfigFollowerSettings {
 
 // What a follower runs on beyond its Sidecar.
 type SidecarConfigFollowerArgs struct {
-	// This host's device may propose Genesis on an empty log (§7.9's Bootstrap). At api only a top-level client may,
-	// and api checks its owner's membership; a device client's child, as an app's sidecar is, makes its own island's.
+	// This host's device may propose Genesis on an empty log (§7.9's Bootstrap), an app's sidecar too. At api only the
+	// network owner's may, which api checks.
 	BootstrapFirstOwner bool
 	// The config repo's head reader through evs: each base's head is checked by it, and the acl follower's local
 	// policy and the bridge's compile read heads through it. Nil holds every base withheld.

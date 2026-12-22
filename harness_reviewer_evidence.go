@@ -125,11 +125,11 @@ func (self *harnessAgent) changesSection() string {
 	guard, base := &self.amplifier, self.reviewBase.Load()
 	names := slices.Sorted(maps.Keys(guard.files))
 	diff, omitted := "", names
-	if base != nil && self.workspace != nil {
+	if workspace := self.checkingWorkspace(); base != nil && workspace != nil {
 		var files []harnessReviewFile
 		omitted = nil
 		for _, name := range names {
-			data, _, err := self.workspace.ReadFile(name, base.limit)
+			data, _, err := workspace.ReadFile(name, base.limit)
 			if err != nil || !utf8.Valid(data) {
 				omitted = append(omitted, name)
 				continue

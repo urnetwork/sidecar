@@ -465,15 +465,21 @@ func (self *Sidecar) restoreRegistrations(ctx context.Context, restorers []Sidec
 }
 
 // A refused generation's move: Online drops to Offline as its connection does, then Unenrolled with the reason, each
-// naming the generation, so an older generation's refusal is dropped (D-SDK-14).
+// naming the generation, so an older generation's refusal is dropped (D-SDK-14). The client is still up, so one that
+// connects between the two moves drops to Offline again.
 func (self *Sidecar) tokenRefused(generation int64, reason SidecarStateReason) {
 	online := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return self.lifecycle.state == SidecarStateOnline
-	}()
-	if online {
-		self.applyTransition(sidecarTransition{to: SidecarStateOffline, generation: generation})
+		return self.lifecycle.state == SidecarStateOnline && self.lifecycle.generation == generation
 	}
-	self.applyTransition(sidecarTransition{to: SidecarStateUnenrolled, reason: reason, generation: generation})
+	for {
+		if online() {
+			self.applyTransition(sidecarTransition{to: SidecarStateOffline, generation: generation})
+		}
+		moved := self.applyTransition(sidecarTransition{to: SidecarStateUnenrolled, reason: reason, generation: generation})
+		if moved || !online() {
+			return
+		}
+	}
 }

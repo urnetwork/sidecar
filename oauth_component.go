@@ -104,6 +104,8 @@ type ServiceComponent struct {
 	requests *connectionRequests
 	// removes kind 26's Lookup from the Sidecar's gate; nil for none
 	unregisterLookup func()
+	// what a call with a stand-in answers where this device cannot ask the person; nil for the plain refusal
+	humanRefusal func(context.Context) error
 }
 
 // The component over args.
@@ -347,6 +349,7 @@ func newSidecarServiceComponent(sidecar *Sidecar) (*ServiceComponent, error) {
 	// The owner-bound repository is a compute component. Its lookup
 	// cannot succeed until the Sidecar has published the entire set.
 	component.humanProvider = sidecar.humanInputProvider
+	component.humanRefusal = sidecar.humanInputRefusal
 	component.unregisterLookup = sidecar.RegisterEffectLookup(SidecarActionServiceWrite, component.Lookup)
 	return component, nil
 }

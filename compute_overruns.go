@@ -7,6 +7,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
@@ -22,6 +23,9 @@ const SidecarEventComputeOverrun SidecarEventKind = "compute_overrun"
 
 // A request presented without a current, eligible human confirmation.
 var ErrComputeProviderChoice = errors.New("refresh model providers and confirm the choice on an untagged administrator device")
+
+// The same, to a caller with a harness process among its ancestors, who is shown no question either.
+var ErrComputeProviderUnderHarness = fmt.Errorf("%w: a person decides on a provider, never under a harness process (§44.8)", ErrComputeProviderChoice)
 
 // Counts are scoped to the caller's own charges unless their role sees the network.
 type ComputeProviderStatus struct {
