@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -68,5 +69,19 @@ func TestUrThreadsNeedsTheReviewedChoiceOnTheTty(t *testing.T) {
 	}
 	if len(confirmed) != 4 || confirmed[0].Id != id || confirmed[1].Verb != "restore" || confirmed[2].Verb != "finish" || !confirmed[3].All || confirmed[3].Repository == "" {
 		t.Fatalf("choices %v", confirmed)
+	}
+}
+
+// HSTR-10. A reported problem reads as one, with how many runs reported it. Other rows say neither.
+func TestUrThreadsLinesNameAProblemAndItsReports(t *testing.T) {
+	review := &sidecar.ThreadReview{Problems: 2, Questions: 1, Groups: []sidecar.ThreadReviewGroup{{Kind: "waiting", Name: "Waiting on you", Rows: []*sidecar.ThreadReviewRow{
+		{Id: "a", Kind: "problem", Title: "tests can't run", ProblemRunIds: []string{"first", "second"}},
+		{Id: "b", Kind: "problem", Title: "the port is closed", Untrusted: true, ProblemRunIds: []string{"first"}},
+		{Id: "c", Kind: "question", Title: "Which suite first?"},
+	}}}}
+	want := []string{"Waiting on you (3)", "  a  Problem: tests can't run", "    2 reports", "  b  [untrusted] Problem: the port is closed", "    1 report",
+		"  c  Which suite first?", "    "}
+	if lines := urThreadsLines(review); !slices.Equal(lines, want) {
+		t.Fatalf("ur threads prints %q, want %q", lines, want)
 	}
 }
