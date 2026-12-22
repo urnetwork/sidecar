@@ -77,8 +77,8 @@ func (self *testProgramRunnerStreams) ReadStream(ctx context.Context, repoId Id,
 }
 
 // An admitted agents' enclave signs its claim in its own stream of its sponsor's vault, which no device consent opens
-// to it, at its first due time and not a retry later. Its other drafts still have no route there, and without its
-// grant it signs nothing.
+// to it, at its first due time and not a retry later. A public draft of a program's kinds still has no route there, and
+// without its grant it signs nothing.
 func TestProgramScheduleRunnerSignsItsClaim(t *testing.T) {
 	net := newTestEnclaveNet(t)
 	vault := testConfigId("claiming sponsor vault")
