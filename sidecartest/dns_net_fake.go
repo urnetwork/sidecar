@@ -232,6 +232,8 @@ type FakeDnsFault struct {
 	Kind FakeDnsFaultKind
 	// the name server, by the name it was given, where the fake runs several
 	Server string
+	// the name server's address, where it has several
+	Address netip.Addr
 	// the asker's label
 	From string
 	// the exact name asked
@@ -291,13 +293,14 @@ func (self *fakeDnsFaults) add(fault FakeDnsFault) *FakeDnsFaultHandle {
 }
 
 // The first fault that matches, counted as acted.
-func (self *fakeDnsFaults) take(server string, transport string, from string, question dns.Question) *FakeDnsFault {
+func (self *fakeDnsFaults) take(server string, address netip.Addr, transport string, from string, question dns.Question) *FakeDnsFault {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	name := dns.CanonicalName(question.Name)
 	for i, handle := range self.handles {
 		fault := &handle.fault
 		if fault.Server != "" && fault.Server != server ||
+			fault.Address.IsValid() && fault.Address != address ||
 			fault.From != "" && fault.From != from ||
 			fault.Name != "" && fault.Name != name ||
 			fault.Zone != "" && !dns.IsSubDomain(fault.Zone, name) ||
@@ -388,6 +391,8 @@ type FakeDnsQuery struct {
 	At time.Time
 	// the name server asked, by name, or the resolver's own name
 	Server string
+	// the name server's address on the network; none for a resolver
+	Address netip.Addr
 	// "udp", "tcp" or "in process"
 	Transport string
 	// the asker's label
@@ -400,7 +405,10 @@ type FakeDnsQuery struct {
 	Rcode string
 	// the fault that acted, or empty
 	Fault FakeDnsFaultKind
-	// the zone held none of it: nothing was scripted for this name
+	// The answer was an old one, as the test made it: a server behind or frozen, a relay held, or a resolver
+	// past the TTL.
+	Stale bool
+	// Nothing was scripted for this name: the host has no such zone, or a held relay had no old answer to give.
 	Unscripted bool
 }
 
