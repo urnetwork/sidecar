@@ -261,6 +261,12 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 			event.Decode("checkDetail", &detail)
 			self.noteWithLock(prefix, HarnessCheckText(status, detail))
 		}
+		var asks []AgentWorkAsk
+		if event.Decode("asks", &asks) {
+			for _, line := range harnessAskLines(asks) {
+				self.noteWithLock(prefix, line)
+			}
+		}
 		var views []*HarnessThreadView
 		if event.Decode(harnessThreadsLeftOpenMember, &views) {
 			for _, view := range views {

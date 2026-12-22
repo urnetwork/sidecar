@@ -49,6 +49,15 @@ func harnessTestParkedThread(t *testing.T, drop bool) {
 		t.Fatalf("duplicate or missing thread %v, %v", versions, err)
 	}
 	id := versions[0].Thread.Id
+	// Finish names the approval that runs the call and confirms nothing itself
+	choice := &ThreadChoice{Verb: ThreadFinish, Id: threadReviewId(id)}
+	preview, err := world.harness.PreviewThread(t.Context(), choice)
+	if err != nil || preview.Need != threadNeedApproval || preview.Approval != view.ApprovalId.String() || preview.Digest != "" || preview.Blocked == "" {
+		t.Fatalf("the parked call's Finish shows %+v, %v", preview, err)
+	}
+	if err := world.harness.ApplyThread(t.Context(), choice, preview.Digest, SidecarActConfirmed); err == nil || approval.effect.count() != 0 {
+		t.Fatalf("a thread ran the call: %v, effect count %d", err, approval.effect.count())
+	}
 	if drop {
 		canceled := []Id{}
 		world.harness.threads.work.cancel = func(ctx context.Context, approvalId Id) error {
@@ -81,7 +90,7 @@ func harnessTestParkedThread(t *testing.T, drop bool) {
 			t.Fatalf("withdrawn result %+v, effect count %d, thread %+v", result, approval.effect.count(), thread)
 		}
 	} else if result.Outcome != HarnessParkedRan || approval.effect.count() != 1 || thread.State != ThreadStateFinished ||
-		thread.Close == nil || thread.Close.Evidence != ThreadEvidenceSettled {
+		thread.Close == nil || thread.Close.Evidence != ThreadEvidenceSettled || thread.Close.Text != "approved, and the action ran" {
 		t.Fatalf("settled result %+v, effect count %d, thread %+v", result, approval.effect.count(), thread)
 	}
 }

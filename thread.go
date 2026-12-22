@@ -158,6 +158,8 @@ const (
 	// the state it named is gone with no merge to show for it: uncommitted changes since committed or discarded, a stash
 	// applied or dropped, a worktree cleared or removed, a repository that reads again (QD-1929)
 	ThreadEvidenceCleared ThreadEvidence = 12
+	// the person dropped it as never open, a false filing of the check that found it (§36.17)
+	ThreadEvidenceNotOpen ThreadEvidence = 13
 )
 
 var (

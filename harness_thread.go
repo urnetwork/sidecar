@@ -69,12 +69,16 @@ type harnessThreads struct {
 
 	stateLock sync.Mutex
 	// by run id
-	stopped   map[Id][]HarnessQuestionRequest
-	monitor   *ThreadMonitor
-	work      threadWorkHost
-	reminders threadReminders
-	changed   chan struct{}
-	closed    bool
+	stopped map[Id][]HarnessQuestionRequest
+	// by thread id, those whose run goes on by the person's Finish (thread_leftover.go)
+	continued map[Id]*threadContinued
+	// by the id each writes as (thread_source_name.go)
+	idEnclaves map[Id]string
+	monitor    *ThreadMonitor
+	work       threadWorkHost
+	reminders  threadReminders
+	changed    chan struct{}
+	closed     bool
 
 	// the reads of starts' open threads (thread_opening.go), which end with the Harness; made at the first
 	openingCtx    context.Context
