@@ -59,16 +59,19 @@ type harnessReviewBinding struct {
 	detail     *SidecarActionDetail
 	review     *harnessReviewAction
 	released   bool
-	files      harnessReviewedFiles
+	// The person read a failed verdict in the run and chose Send anyway.
+	chosen bool
+	files  harnessReviewedFiles
 	// The enclave checkout the verdict judged, empty for a run with none.
 	tree string
 }
 
 // Whether what the action was admitted on still stands. A passed verdict judged the files, so any change to them needs
-// its own check. A person's kind 31 decision rests on the action they were shown, whose digest, detail and preview
-// releaseDelivery compares, and the run's other work goes on while it waits for them (§49.8).
+// its own check. A person's Send anyway, in the run or as kind 31, rests on the action they were shown, whose digest,
+// detail and preview releaseDelivery compares. The run's other work goes on while the action waits for them, or for an
+// approval of its own (§49.8).
 func (self *harnessReviewBinding) stands(ctx context.Context, agent *harnessAgent) bool {
-	return self.review != nil || self.files.matches(agent.workspace) && agent.holdsReviewTree(ctx, self.tree)
+	return self.review != nil || self.chosen || self.files.matches(agent.workspace) && agent.holdsReviewTree(ctx, self.tree)
 }
 
 // Copy available action data through the ordinary daemon renderer. Emit
@@ -337,6 +340,9 @@ func (self *harnessDeliveryReviewer) batch(ctx context.Context, message *Harness
 			retry, end := self.retry(ctx, self.last, messages)
 			return nil, retry, end
 		case "Send anyway":
+			for _, binding := range batch {
+				binding.chosen = true
+			}
 		default:
 			// The person read the verdict and sent nothing, so the run reports that verdict as its result (§49.8).
 			return nil, false, &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: "Didn't pass review"}
