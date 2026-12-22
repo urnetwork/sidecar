@@ -163,6 +163,10 @@ type ProgramLocalAgent struct {
 	charge  *programRunCharge
 	AgentId Id
 	Name    string
+	// The agent whose budgets the run's calls spend, which is not the Harness's own id for it: the agent as it
+	// registered, or for a subagent the agent that asked. Zero for a run that ended.
+	billingAgentId Id
+	subagent       bool
 	// Zero for an agent of no program.
 	Program Id
 	Model   string

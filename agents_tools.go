@@ -187,6 +187,9 @@ type AgentsToolCaller struct {
 	LimitedUse func() bool
 	// The one session chosen from a daemon listing. Only a local control command sets this.
 	attachedOffer string
+	// The one harness whose sessions harness_run considers, by its binary (claude, codex); "" for every one. An MCP
+	// call's harness argument sets it; the Harness's own tool names a harness only in its model.
+	AttachedHarness string
 	// The session's agent: the Harness agent's registered name, an MCP session's label or the name it registered;
 	// "" for a session with none, which registers one first.
 	Agent string

@@ -1,3 +1,5 @@
+//go:build !js
+
 // Builds the `ur` that a test turns into any test release's (computetest.FakeReleaseUr): this tree's own, with the
 // declarations a release writes into its source read from a region of the binary instead. It runs on the machine that has
 // the Go toolchain, and a test in the worker is given the file it makes:
