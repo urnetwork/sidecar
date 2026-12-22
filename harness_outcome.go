@@ -347,7 +347,7 @@ func (self *harnessAgent) verifyAnswer(ctx context.Context, reviews *harnessStep
 			if self.memory.vault != (Id{}) && self.mayRemember() {
 				question += harnessMemoryApproachAsk
 			}
-			question += "\n" + HarnessUntrustedText("check", guard.checks.detail) + self.changesSection() + self.intentSections() + "\nDoes this deliver the goal? Which expectations of the person are missing? Identify any ask marked answered in error." + "\n" + HarnessUntrustedText("answer", message.Text())
+			question += "\n" + HarnessUntrustedText("check", guard.checks.detail) + self.changesSection() + self.intentSections() + "\nDoes this deliver the goal? Which expectations of the person are missing? Identify any ask marked answered in error." + self.asksCheckedAsk() + "\n" + HarnessUntrustedText("answer", message.Text())
 			advice, err := self.mentorAdvice(ctx, question, true)
 			if ctx.Err() != nil {
 				return false, self.aborted()
@@ -355,6 +355,7 @@ func (self *harnessAgent) verifyAnswer(ctx context.Context, reviews *harnessStep
 			if err != nil {
 				guard.checks = self.withoutReview(guard.checks, err)
 			} else {
+				self.threadCheck.refuteAsks(harnessMentorUnanswered(advice), strings.Contains(advice, "\nPASS\n"))
 				if err := self.steerAmplifier(ctx, nil, advice, messages); err != nil {
 					return false, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 				}
