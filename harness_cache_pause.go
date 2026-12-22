@@ -334,8 +334,10 @@ func (self *Harness) renewWhileParked(agent *harnessAgent, head *harnessCacheHea
 		return slices.Clone(agent.cacheWaits[cause])
 	}()
 	active := func(child context.Context) bool {
+		// The lease answers from what this device holds, as before a model call (section 34.10). A renewal is optional: a
+		// store that is slow to show the claim must not end the session, and with it the job or call the run waits for.
 		if child.Err() != nil || !head.policy.Current(self.clock.Now()) || !agent.stillWaits(cause) ||
-			agent.lease != nil && !agent.sessionHeld(child) {
+			!agent.lease.holds() || !agent.lease.admitsWork() {
 			return false
 		}
 		agent.stateLock.Lock()

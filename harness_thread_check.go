@@ -161,8 +161,8 @@ func (self *harnessThreadCheck) planAsks(work *agentWorkRun, settings *AgentWork
 	}
 }
 
-// The next message from the person in this session answers only its prose questions. One they finish in the review
-// closes with that answer.
+// The next message from the person in this session answers only the questions its replies put to them. One they finish
+// in the review closes with that answer, and one the agent filed without saying it waits for theirs or their drop.
 // The journal must have accepted the message first. Child prompts and automatic notes are never answers.
 func (self *harnessAgent) threadsNextMessage(ctx context.Context, origin *HarnessOrigin, text string) {
 	if self.harness.threads == nil || origin == nil || origin.Kind != HarnessOriginPerson || !self.replied() {
@@ -178,7 +178,7 @@ func (self *harnessAgent) threadsNextMessage(ctx context.Context, origin *Harnes
 	for _, version := range versions {
 		thread := version.Thread
 		if !thread.State.Counted() || thread.What != ThreadWhatProse || thread.Source.RunId == nil || *thread.Source.RunId != self.run.Id() ||
-			self.harness.threads.continuing(thread.Id) {
+			self.harness.threads.continuing(thread.Id) || !thread.Found && !self.said(thread.Title) {
 			continue
 		}
 		close := &ThreadClose{By: ThreadCloserPerson, AtMillis: store.Now().UnixMilli(), Evidence: ThreadEvidenceNextMessage, Text: threadTextCut(text, store.Settings().WhyMaxCharCount)}
@@ -200,6 +200,17 @@ func (self *harnessAgent) replied() bool {
 		}
 		message := node.entry.Message()
 		return message != nil && message.Role() == HarnessPiRoleAssistant
+	})
+}
+
+// Whether a reply of the run's, as the context still holds it, has text in its words.
+func (self *harnessAgent) said(text string) bool {
+	text = strings.ToLower(strings.TrimSpace(text))
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.ContainsFunc(self.contextNodes, func(node *harnessContextNode) bool {
+		message := node.entry.Message()
+		return message != nil && message.Role() == HarnessPiRoleAssistant && strings.Contains(strings.ToLower(message.Text()), text)
 	})
 }
 
