@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
@@ -61,9 +62,10 @@ func templateReadMutants(reader string, data []byte) ([]templateMutant, error) {
 			SchemaVersion string
 			Files         map[string]struct {
 				Mutants []struct {
-					Id       string
-					Status   string
-					Location struct{ Start struct{ Line int } }
+					Id          string
+					MutatorName string
+					Status      string
+					Location    struct{ Start struct{ Line int } }
 				}
 			}
 		}
@@ -75,7 +77,8 @@ func templateReadMutants(reader string, data []byte) ([]templateMutant, error) {
 				return nil, errTemplateReport
 			}
 			for _, item := range report.Files[file].Mutants {
-				mutants = append(mutants, templateMutant{File: file, Line: item.Location.Start.Line, Id: item.Id, Status: item.Status})
+				// its id only counts the mutants of one run
+				mutants = append(mutants, templateMutant{File: file, Line: item.Location.Start.Line, Id: cmp.Or(item.MutatorName, item.Id), Status: item.Status})
 			}
 		}
 	case "gremlins":

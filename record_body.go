@@ -137,6 +137,8 @@ type RecordBodySettings struct {
 	// the support client reads (SupportSettings.EventMaxByteCount), past a message's 16 KiB and room for a reply support
 	// wrote.
 	SupportTextByteCount int
+	// The note a person adds to an attestation (RECORD.md section 11).
+	AttestationNoteByteCount int
 	// A support_message's agent label, the agent's registered name and where it ran, in bytes: 192, a 64-byte name and
 	// its place.
 	SupportAgentLabelByteCount int
@@ -223,6 +225,7 @@ func DefaultRecordBodySettings() *RecordBodySettings {
 		FileTargetByteCount:       64,
 
 		SupportTextByteCount:       64 * 1024,
+		AttestationNoteByteCount:   512,
 		SupportAgentLabelByteCount: 192,
 		SupportFileCount:           DefaultCanonicalActionSettings().SupportFileMaxCount,
 		SupportFileNameByteCount:   255,
@@ -489,6 +492,8 @@ func RecordBodyValidate(kind RecordKind, body proto.Message) error {
 		return recordLogCheckpointValidate(typed)
 	case *protocol.DisclosureBody:
 		return recordDisclosureValidate(typed)
+	case *protocol.AttestationBody:
+		return recordAttestationValidate(typed)
 	case *protocol.SupportMessageBody:
 		return recordSupportMessageValidate(typed)
 	case *protocol.SessionEntryBody:
@@ -1231,6 +1236,8 @@ var recordKindsProjected = []RecordKind{
 	RecordKindRestore,
 	RecordKindCoverage,
 	RecordKindCost,
+	// owner decision 453: T's entry is the person's whole statement, which marks no field V:
+	RecordKindAttestation,
 	// DESIGN-COMPUTE.md §28.12: V and T, T's copy holding no text
 	RecordKindSupportMessage,
 }

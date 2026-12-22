@@ -436,6 +436,17 @@ func (self *McpEnclaveBroker) Create(ctx context.Context, args *McpEnclaveCreate
 			return self.existing(ctx, row)
 		}
 		self.counted(created)
+		if !created {
+			// what the call's first try launched stands on the terms it was launched on. The call names no price and no
+			// image, so it is the same one though the catalog's price or the policy's image has moved since
+			born, record, err := self.current(ctx, row)
+			if err != nil {
+				return nil, err
+			}
+			if record != nil && (record.State != enclaveRequested || record.Ref.Incarnation != 1) {
+				return self.status(born, record), nil
+			}
+		}
 		request, err = self.birthRequest(args.NetworkId, args.Provider, row, birth)
 		if err != nil {
 			return nil, err

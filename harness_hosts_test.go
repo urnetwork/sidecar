@@ -531,6 +531,32 @@ func TestHarnessHostsPersonReturns(t *testing.T) {
 	}
 }
 
+// DUE-22. What a person sends an agent from their other device doesn't say
+// that somebody is at this one. What they type here does.
+func TestHarnessHostsPersonElsewhere(t *testing.T) {
+	clock := newHarnessTestClock()
+	sample := testHarnessHostSample(clock, Id{1})
+	sample.LastInput = clock.Now().Add(-time.Hour)
+	h := testHarnessHostPool(t, clock, &sample)
+	host := h.hosts.hosts[sample.SidecarId]
+	host.source.Enclave = false
+	agent := &harnessAgent{harness: h}
+	for _, check := range []struct {
+		origin *HarnessOrigin
+		want   time.Time
+	}{
+		{origin: HarnessPersonOrigin().elsewhere(), want: sample.LastInput},
+		{origin: HarnessPersonOrigin(), want: clock.Now()},
+	} {
+		if err := agent.admit(t.Context(), check.origin, "Go on.", nil); err != nil {
+			t.Fatal(err)
+		}
+		if got := host.sample.LastInput; !got.Equal(check.want) {
+			t.Fatalf("after %+v the last input here is %s, want %s", check.origin, got, check.want)
+		}
+	}
+}
+
 // DUE-21. Reclaim only the needed interruptible capacity. Never hand a
 // token to the first pass while its previous holder is still cleaning up.
 func TestHarnessHostsPreemptHelpers(t *testing.T) {
@@ -581,6 +607,70 @@ func TestHarnessHostsPreemptHelpers(t *testing.T) {
 		t.Fatal("first pass lost the released capacity")
 	}
 	first.close()
+}
+
+// DUE-13. The host's own counters show the cores of a later search as busy. The first pass takes them back and starts as
+// soon as the search has stopped, not at the next sample. What another program keeps busy, no later call can give back.
+func TestHarnessHostsPreemptMeasuredLoad(t *testing.T) {
+	clock := newHarnessTestClock()
+	sample := testHarnessHostSample(clock, Id{1})
+	h := testHarnessHostPool(t, clock, &sample)
+	pool, id := h.hosts, sample.SidecarId
+	host, idle := pool.hosts[id], sample.Load
+	observe := func(load float64) {
+		t.Helper()
+		clock.Advance(pool.settings.SampleInterval)
+		sample.At, sample.Load = clock.Now(), load
+		if _, err := pool.refresh(t.Context(), pool.sources[id], false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for kind, cores := range map[string]float64{"grep": sample.cores(pool.settings), "read": .1} {
+		if err := pool.measure(id, kind, 1<<20, cores, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	later, first := testHarnessHostWork(id, "grep"), testHarnessHostWork(id, "read")
+	later.rank, later.restartable = harnessHostLater, true
+	search, err := h.reserveHost(t.Context(), later)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer search.close()
+	observe(1)
+	first.on.Deadline = clock.Now().Add(time.Hour)
+	result := make(chan *harnessHostLease, 1)
+	go func() {
+		lease, _ := h.reserveHost(t.Context(), first)
+		result <- lease
+	}()
+	if err := clock.AwaitTimers(t.Context(), 1); err != nil {
+		t.Fatal(err)
+	}
+	if !search.interrupted() {
+		t.Fatal("the first pass waits for the cores of a later search")
+	}
+	search.close()
+	read := <-result
+	if read == nil {
+		t.Fatal("the first pass lost the cores given back to it")
+	}
+	read.close()
+
+	observe(idle)
+	later.kind = "read"
+	small, err := h.reserveHost(t.Context(), later)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer small.close()
+	observe(1)
+	pool.stateLock.Lock()
+	defer pool.stateLock.Unlock()
+	fit := pool.fitWithLock(host, first, first.targets[0], clock.Now())
+	if fit.resource != "CPU" || len(pool.yieldWithLock(&harnessHostRequest{work: first}, &fit, clock.Now())) != 0 || small.stopped {
+		t.Fatalf("a later read was stopped for cores another program holds: %+v", fit)
+	}
 }
 
 // DUE-21. Even a first pass cannot preempt a writer or discard work

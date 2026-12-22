@@ -65,8 +65,8 @@ func TestUrInstallFeatured(t *testing.T) {
 	}
 }
 
-// One answer asks for every import at once: each Get here answers only once both have arrived, as the phone decides them
-// in whatever order (§43.17; IMP-18). One that fails is named, and the other still ends.
+// One answer asks for every import at once: each Get here answers only once all have arrived, as the phone decides them
+// in whatever order (§43.17; IMP-18). One that fails is named, one the person declined says so, and the other still ends.
 func TestUrInstallAsksForImportsTogether(t *testing.T) {
 	var arrived atomic.Int32
 	both := make(chan struct{})
@@ -76,7 +76,7 @@ func TestUrInstallAsksForImportsTogether(t *testing.T) {
 			if json.Unmarshal(call.Params, &request) != nil || !call.Confirmed {
 				return nil, sidecar.ErrProgramImportTree
 			}
-			if arrived.Add(1) == 2 {
+			if arrived.Add(1) == 3 {
 				close(both)
 			}
 			select {
@@ -84,8 +84,11 @@ func TestUrInstallAsksForImportsTogether(t *testing.T) {
 			case <-ctx.Done():
 				return nil, ctx.Err()
 			}
-			if request.Reference.Name == "gluing" {
+			switch request.Reference.Name {
+			case "gluing":
 				return nil, sidecar.ErrProgramImportChanged
+			case "cutting":
+				return nil, sidecar.ErrProgramImportDeclined
 			}
 			return &sidecar.ProgramImportProgress{Phase: "ready"}, nil
 		}}); err != nil {
@@ -94,17 +97,17 @@ func TestUrInstallAsksForImportsTogether(t *testing.T) {
 	})
 	cli, stdout, stderr := newTestUrCli(started.socketPath)
 	skills := &urInstallSkills{}
-	for _, name := range []string{"folding", "gluing"} {
+	for _, name := range []string{"folding", "gluing", "cutting"} {
 		skills.reviews = append(skills.reviews, &sidecar.ProgramPackReview{
 			Reference: &sidecar.ProgramImportReference{Name: name, Task: "build", Fields: &protocol.ImportFields{}},
 			Offer:     &sidecar.ProgramImportOffer{Provider: "hippius", PricePerHour: 1},
 		})
 	}
 	err := skills.request(t.Context(), cli)
-	if err == nil || err.Error() != "check the import of gluing in Programs before retrying" {
+	if err == nil || err.Error() != "check the import of gluing in Programs before retrying\ncutting: This import was declined, so nothing was imported." {
 		t.Fatalf("got %v", err)
 	}
-	if stdout.String() != "folding · ready\n" || !strings.Contains(stderr.String(), "folding, gluing: waiting for your approval") {
+	if stdout.String() != "folding · ready\n" || !strings.Contains(stderr.String(), "folding, gluing, cutting: waiting for your approval") {
 		t.Fatalf("got %q and %q", stdout, stderr)
 	}
 }
