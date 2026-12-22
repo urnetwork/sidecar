@@ -61,6 +61,8 @@ type DaemonGitSsh struct {
 	hostKey   ssh.Signer
 	// the Sidecars whose config a goroutine follows for a first key
 	followed map[*Sidecar]bool
+	// closed once the listener opened
+	opened chan struct{}
 }
 
 // Where git's ssh serves.
@@ -77,7 +79,7 @@ func (self *Daemon) GitSsh() *DaemonGitSsh {
 	if held, ok := self.gitSsh.(*DaemonGitSsh); ok {
 		return held
 	}
-	held := &DaemonGitSsh{daemon: self, ctx: self.ctx, rights: daemonGitSshConfigRights{}, followed: map[*Sidecar]bool{}}
+	held := &DaemonGitSsh{daemon: self, ctx: self.ctx, rights: daemonGitSshConfigRights{}, followed: map[*Sidecar]bool{}, opened: make(chan struct{})}
 	self.gitSsh = held
 	return held
 }
@@ -125,6 +127,7 @@ func (self *DaemonGitSsh) Serve(running *Sidecar, mounts *EvsMounts) (*DaemonGit
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.listener, self.hostKey = listener, hostKey
+		close(self.opened)
 	}()
 	return self.status(), nil
 }

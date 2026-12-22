@@ -264,13 +264,13 @@ func (self *EvsGitSshFront) serveSession(ctx context.Context, channel ssh.Channe
 			// one answer for a repo that is not mounted and one this key may not run service on
 			ok = self.args.Allowed(ctx, key, service, mount.RepoId) == nil
 		}
+		// a refusal is taken and exits 1, since ssh shows no reason for a command the server does not take
+		request.Reply(true, nil)
 		if !ok {
-			request.Reply(false, nil)
 			fmt.Fprintln(channel.Stderr(), "ur: only git-upload-pack and git-receive-pack of a mounted repo this key may use")
 			channel.SendRequest("exit-status", false, ssh.Marshal(&evsSshExitStatus{Status: 1}))
 			return
 		}
-		request.Reply(true, nil)
 		code := self.runService(ctx, channel, service, mounts, mount, agent)
 		channel.SendRequest("exit-status", false, ssh.Marshal(&evsSshExitStatus{Status: uint32(code)}))
 		return
