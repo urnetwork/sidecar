@@ -62,6 +62,8 @@ var Exceptions = map[string]string{
 	"agents_work_activity.go:relayInferenceWork:range events":                  "Relay the provider or summary stream until its terminal receipt.",
 	"agents_work_activity.go:relayInferenceWork:relay.Wait()":                  "Join the provider or summary stream before reading the terminal receipt.",
 	"harness_turn.go:call:stream.waitingCalls.Wait()":                          "Join K-20 event publications after receiving the response.",
+	"harness_agent.go:startPromptRun:<-leaving":                                "Hand a prompt over from the settled run, which only stops, to the one it starts.",
+	"harness_agent.go:startPromptRun:<-ctx.Done()":                             "Give up that handover with the prompt that asked for it.",
 	"harness_agent.go:closeAgent:self.parkedWorkers.Wait()":                    "Join approved actions before deleting the workspace.",
 	"harness_wait.go:renderHarnessWait:event.Wait()":                           "Decode the event record without waiting.",
 	"harness.go:run:<-self.queue":                                              "The event dispatcher sleeps between publications.",
