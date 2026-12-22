@@ -22,6 +22,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/urnetwork/connect"
 )
 
 // What a list of models shows: `ur models`' --local, --tee and --provider, and the picker's TEE switch (§6.3, §15.1).
@@ -68,7 +70,7 @@ type InferModelsEntry struct {
 	HolderLine string `json:"holder_line,omitempty"`
 	// Offer the switch only for several sellers pinned to the same weights.
 	SellerEligible bool `json:"seller_eligible,omitempty"`
-	// The policy check that refused this task. No member globs or host errors enter the listing.
+	// The router's check that refused this model or task (§6.4). No member globs or host errors enter the listing.
 	RefusedBy ComputeModelRule `json:"refused_by,omitempty"`
 	// The projected price in nano-USD per solved task when a caller supplied totals.
 	SolvedTaskNanoUsd *float64 `json:"solved_task_nano_usd,omitempty"`
@@ -115,8 +117,11 @@ type InferModelsEntry struct {
 	// A remote model's prices and its TEE's caveat.
 	Remote *InferRemoteModel `json:"remote,omitempty"`
 	// Whether a signed source vouches for its name and label: the release manifest for a local model, the newest
-	// verified policy for a remote one. Any other's shows only between the untrusted-data markers.
+	// verified policy for a remote one, and for a plan's in the picker the release's own table. Any other's shows only
+	// between the untrusted-data markers.
 	Signed bool `json:"signed"`
+	// The plan whose sign-in brings the model, for a picker's offer (planOffers).
+	connect string
 }
 
 // One catalog search endpoint with its price and the verified policy's disclosure summary.
@@ -145,6 +150,10 @@ type InferModelsListing struct {
 	RemoteUnavailable string `json:"remote_unavailable,omitempty"`
 	// Endpoints with a price and a matching disclosure under the current search policy.
 	Search []InferModelsSearchEntry `json:"search,omitempty"`
+	// The device the local entries were judged for, nil for none known.
+	device *InferDeviceCapabilities
+	// Models only a login the person has not made would bring, refused with why, for the picker alone (planOffers).
+	planOffers []*InferModelsEntry
 }
 
 // The summary line of the disclosure id in policy, its first locale's, English: empty where there is none.
@@ -183,6 +192,7 @@ func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 	filtered := catalog.Filter(catalogFilter)
 	device := filtered.Device()
 	listing := &InferModelsListing{
+		device:            device,
 		Entries:           []*InferModelsEntry{},
 		Recommended:       recommended,
 		LocalUnavailable:  filtered.LocalUnavailable(),
@@ -214,6 +224,7 @@ func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 			Modalities:       slices.Clone(entry.Modalities),
 			License:          entry.License,
 			Unavailable:      entry.Unavailable,
+			RefusedBy:        entry.refusedBy,
 			DisclosureId:     entry.DisclosureId(),
 			DisclosureLine:   inferDisclosureLine(policy, entry.DisclosureId()),
 			Remote:           entry.Remote,
@@ -320,8 +331,20 @@ func (self *Sidecar) inferCurrentPolicy() *ComputePolicy {
 
 // This Sidecar's list of models (§6.3, §15.1, §15.3): its router's catalog, as the checks list it, filtered, with the
 // newest verified policy's disclosure lines and, where pull is not nil, each local model's file state. TEE rows
-// must still have their signed selection and a current profile after projection.
+// must still have their signed selection and a current profile after projection. A list for a task type is a person's
+// look at the picker, which no service learns of (§40.17): it reads their repos as this device holds them (evs_look.go).
 func (self *Sidecar) InferModels(ctx context.Context, filter *InferModelsFilter, pull *InferPull) (*InferModelsListing, error) {
+	if filter != nil && filter.Task != "" {
+		again := *filter
+		ctx = withEvsLook(ctx, func(ctx context.Context) {
+			connect.HandleError(func() { self.reviewedInferModels(ctx, &again, nil) })
+		})
+	}
+	return self.reviewedInferModels(ctx, filter, pull)
+}
+
+// inferModels with the reviewer beside its picker.
+func (self *Sidecar) reviewedInferModels(ctx context.Context, filter *InferModelsFilter, pull *InferPull) (*InferModelsListing, error) {
 	listing, err := self.inferModels(ctx, filter, pull)
 	if err == nil && listing.Picker != nil {
 		listing.Picker.Reviewer = self.pickerReviewer(ctx, listing.Picker)
@@ -353,6 +376,8 @@ func (self *Sidecar) inferModels(ctx context.Context, filter *InferModelsFilter,
 			return nil, err
 		}
 		listing.deviceModel, _ = catalog.localDefault(true)
+		table.vouchPlans(listing)
+		listing.planOffers = self.planOffers(ctx, table)
 		listing.Picker, err = BuildInferPicker(listing, table, PickerTask(filter.Task), filter.All, settings.Picks[filter.Task])
 		if err != nil {
 			return nil, err

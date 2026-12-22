@@ -380,9 +380,13 @@ func (self *mxSmtpSession) replyFor(verb string, fallback string) string {
 	return fallback
 }
 
-// The address conn came from, or none.
+// The address conn came from, or none: a pipe may be made with no addresses (NewMxPipe).
 func mxSource(conn net.Conn) netip.Addr {
-	source, err := netip.ParseAddrPort(conn.RemoteAddr().String())
+	address := conn.RemoteAddr()
+	if address == nil {
+		return netip.Addr{}
+	}
+	source, err := netip.ParseAddrPort(address.String())
 	if err != nil {
 		return netip.Addr{}
 	}

@@ -78,7 +78,7 @@ func (self *Sidecar) HarnessInstructions(ctx context.Context) (*HarnessInstructi
 		if defaults != nil {
 			return harnessInstructionsFromConfig(defaults, maxByteCount)
 		}
-		config, err := self.readHarnessMemberFile(ctx, store, place, MemberHarnessConfigPath)
+		config, err := self.readHarnessMemberFile(ctx, store, place, MemberHarnessConfigPath, false)
 		if err == nil {
 			return harnessInstructionsFromConfig(config, maxByteCount)
 		}
@@ -89,8 +89,9 @@ func (self *Sidecar) HarnessInstructions(ctx context.Context) (*HarnessInstructi
 }
 
 // Both standing instruction sources use the same verified owner, ACL,
-// active sidecar and member vault before and after the EVS read.
-func (self *Sidecar) readHarnessMemberFile(ctx context.Context, store *MemberHarnessConfig, place *memberHarnessConfigPlace, path string) (*MemberHarnessConfigRead, error) {
+// active sidecar and member vault before and after the EVS read. An optional file is one a run goes on without where
+// the store has not answered in time (MemberHarnessConfig.readKeptFileAt).
+func (self *Sidecar) readHarnessMemberFile(ctx context.Context, store *MemberHarnessConfig, place *memberHarnessConfigPlace, path string, optional bool) (*MemberHarnessConfigRead, error) {
 	binding, err := self.harnessInstructionsReadBinding(ctx)
 	if err != nil {
 		return nil, err
@@ -109,7 +110,7 @@ func (self *Sidecar) readHarnessMemberFile(ctx context.Context, store *MemberHar
 	if err := binding.check(checkRights); err != nil {
 		return nil, err
 	}
-	config, readErr := store.readKeptFileAt(binding.ctx, place, path)
+	config, readErr := store.readKeptFileAt(binding.ctx, place, path, optional)
 	if err := binding.check(checkRights); err != nil {
 		return nil, err
 	}

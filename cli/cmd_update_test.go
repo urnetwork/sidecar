@@ -723,6 +723,25 @@ func TestUpdateDownloadsStopAtTheirCaps(t *testing.T) {
 	}
 }
 
+// UPD-13: a download writes no byte past its listed size, though it reads one more to learn that there is one.
+func TestUpdateWritesNoBytePastTheListedSize(t *testing.T) {
+	const size = 70000
+	for _, test := range []struct {
+		what string
+		sent int
+		over bool
+	}{{"shorter", size - 1, false}, {"whole", size, false}, {"one byte more", size + 1, true}, {"far more", 40 * size, true}} {
+		body, kept := bytes.NewReader(make([]byte, test.sent)), &bytes.Buffer{}
+		over, err := urUpdateCopy(kept, body, size)
+		if err != nil || over != test.over || kept.Len() != min(test.sent, size) {
+			t.Errorf("%s: over %t, %d bytes written, %v", test.what, over, kept.Len(), err)
+		}
+		if read := test.sent - body.Len(); size+1 < read {
+			t.Errorf("%s: %d bytes read", test.what, read)
+		}
+	}
+}
+
 // §45.11: a check is a GET of a public file with User-Agent ur and no cookie, query, account, token or version; a
 // download names only its file.
 func TestUpdateCheckNamesNoOne(t *testing.T) {

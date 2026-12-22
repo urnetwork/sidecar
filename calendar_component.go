@@ -878,6 +878,15 @@ func (self *CalendarComponent) write(ctx context.Context, call *calendarDispatch
 	if err != nil {
 		return nil, err
 	}
+	if event.GetOccurrence() != "" {
+		occurrence, ok := calendarOccurrenceAt(event.GetOccurrence(), call.zone)
+		if !ok {
+			return nil, calendarRefusal(CalendarCodeInvalidEvent, nil)
+		}
+		if read, err = calendarOccurrenceRead(ctx, client, read, occurrence); err != nil {
+			return nil, err
+		}
+	}
 	if read.Revision != event.GetExpected() {
 		return nil, calendarRefusal(CalendarCodeConflict, nil)
 	}
@@ -912,7 +921,7 @@ func (self *CalendarComponent) writeAt(ctx context.Context, call *calendarDispat
 	if event.GetOperation() == approvalComputeEventOperationRemove {
 		// an occurrence's removal is an EXDATE written into its series, and no override in its place
 		series.ExceptionDates = append(slices.Clone(read.ExceptionDates), occurrence)
-		return client.Update(ctx, &series, expected, nil)
+		return calendarOccurrenceWrite(ctx, client, event.GetOperation(), &series, calendarSeriesInstance(read, occurrence, occurrence), expected)
 	}
 	// the instance as it stands, its organizer and its attendees' answers among what the action does not name, the
 	// action's values over it
@@ -922,7 +931,7 @@ func (self *CalendarComponent) writeAt(ctx context.Context, call *calendarDispat
 	}
 	instance.Recurrence = ""
 	series.Overrides = append(series.Overrides, instance)
-	return client.Update(ctx, &series, expected, nil)
+	return calendarOccurrenceWrite(ctx, client, event.GetOperation(), &series, instance, expected)
 }
 
 // What a read makes of an event left sending (§23.9's table: CalDAV's row, and Google's and Microsoft's by

@@ -85,3 +85,20 @@ func (self *PlanRouterForTest) AfterEachToken(then func()) {
 		return &planTokensForTest{PlanTokenSource: source, then: then}, nil
 	}
 }
+
+// The picker over this router's catalog and table, as Sidecar.InferModels joins them.
+func (self *PlanRouterForTest) Picker(t *testing.T, table *PickerTable, all bool, selected string) *InferPicker {
+	t.Helper()
+	catalog, err := self.Catalog(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	listing := InferModelsListingOf(catalog, nil, self.world.policy.policy, nil)
+	table.vouchPlans(listing)
+	listing.planOffers = self.world.router.remotePaths.paths[InferCatalogKindPlan].(*planPath).offers(t.Context(), table)
+	view, err := BuildInferPicker(listing, table, PickerFiles, all, selected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return view
+}

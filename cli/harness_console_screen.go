@@ -32,6 +32,9 @@ type urHarnessLiveScreen struct {
 	templates      *urTemplateConsole
 	skills         *urSkillConsole
 	templateClosed bool
+	// The providers' questions as last read, and whether the person is looking at what Stop using would move.
+	overruns        *sidecar.ComputeOverrunsView
+	overrunStopping bool
 }
 
 // A row must match the live request or agent as well as the action. Its displayed text is never a command.
@@ -53,13 +56,25 @@ func (self *urHarnessLiveScreen) refreshPills(ctx context.Context) {
 		pending = fmt.Sprintf("question:%s:%d", request.Id, len(view.questions.answers))
 		input.frame.needsYouCount++
 	}
+	input.frame.needsYouCount += len(view.approvals)
+	waiting := pending
+	if waiting == "" && len(view.approvals) != 0 {
+		waiting = urHarnessApprovalSubject + view.approvals[0].id.String()
+	}
+	// a provider's question waits in the pill as an approval does, and never takes the keys from what the person types
+	if _, question := self.overrunPending(); question != "" {
+		input.frame.needsYouCount += len(urHarnessOverrunsOpen(self.overruns))
+		if waiting == "" {
+			waiting = question
+		}
+	}
 	input.frame.running = view.running
 	input.pills = nil
 	for _, name := range []string{"Session", "Model", "Harness", "Agents", "Balance"} {
 		input.pills = append(input.pills, urHarnessLiveChoice(view.agent.Run, name, name))
 	}
-	if pending != "" {
-		input.pills = append(input.pills, urHarnessLiveChoice(pending, "Needs you", "Needs you"))
+	if waiting != "" {
+		input.pills = append(input.pills, urHarnessLiveChoice(waiting, "Needs you", "Needs you"))
 	}
 	if view.running {
 		input.pills = append(input.pills, urHarnessLiveChoice(view.agent.Run, "Stop", "Stop"))

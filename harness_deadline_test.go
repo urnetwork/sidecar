@@ -350,7 +350,9 @@ func TestHarnessDeadlineFinalDeliveryConsult(t *testing.T) {
 }
 
 // A failed later item never lands on top of the verified state, including
-// a candidate that silently replaces one of the original checks.
+// a candidate that silently replaces one of the original checks. A turn after
+// it is checked on the delivery and the person's request, not on the item's
+// files, which closed with its copy.
 func TestHarnessDeadlineLaterRollback(t *testing.T) {
 	world, value := newHarnessWorkEventWorld(t, nil)
 	agent := value.(*harnessAgent)
@@ -364,11 +366,16 @@ func TestHarnessDeadlineLaterRollback(t *testing.T) {
 	if err := agent.freezeChecks(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	prompt := &harnessDeliveryReviewer{agent: agent}
+	prompt.task.Task.Request = "Prepare the output"
 	for i, defect := range []string{"syntax", "changed test", "past limit"} {
 		if err := agent.openLaterWorkspace(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 		agent.delivery.laterActive = i + 1
+		agent.reviewer = &harnessDeliveryReviewer{agent: agent}
+		agent.reviewer.task.Task.Request = "Sort it"
+		agent.pinReviewCheckout(t.Context(), prompt)
 		w := agent.checkingWorkspace()
 		if w == agent.workspace {
 			t.Fatal("later candidate shared the delivery")
@@ -380,7 +387,10 @@ func TestHarnessDeadlineLaterRollback(t *testing.T) {
 		if _, err := w.WriteFile("out.json", []byte(content)); err != nil {
 			t.Fatal(err)
 		}
-		agent.amplifier.files["out.json"] = true
+		if _, err := w.WriteFile("extra.json", []byte("{}")); err != nil {
+			t.Fatal(err)
+		}
+		agent.amplifier.files["out.json"], agent.amplifier.files["extra.json"] = true, true
 		if defect == "changed test" {
 			if _, err := w.WriteFile("base_test.go", []byte("package q")); err != nil {
 				t.Fatal(err)
@@ -397,6 +407,12 @@ func TestHarnessDeadlineLaterRollback(t *testing.T) {
 		}
 		if data, _, err := agent.workspace.ReadFile("out.json", agent.workspace.CapByteCount()); err != nil || string(data) != "{}" {
 			t.Fatalf("%s touched original %q %v", defect, data, err)
+		}
+		if checks := agent.outcome(t.Context(), "It is ready."); checks.status == "failed" {
+			t.Fatalf("after the %s item the delivery fails its checks: %+v", defect, checks)
+		}
+		if input, err := agent.reviewer.input(t.Context(), "It is ready.", nil); err != nil || input.Task.Request != "Prepare the output" {
+			t.Fatalf("after the %s item the delivery is judged on %+v, %v", defect, input, err)
 		}
 	}
 }

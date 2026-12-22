@@ -21,6 +21,8 @@ type testAttachedCodexPeer struct {
 	events       []AttachedCodexEvent
 	refuseModels bool
 	uncertain    bool
+	// Runs as the pass reads its next event.
+	polled func()
 }
 
 // The original settings belong to the terminal rather than the run.
@@ -30,6 +32,9 @@ func (self *testAttachedCodexPeer) Settings(ctx context.Context) (AttachedCodexS
 
 // Return the next recorded event immediately, or nil when the queue is empty.
 func (self *testAttachedCodexPeer) Poll(ctx context.Context) (*AttachedCodexEvent, error) {
+	if self.polled != nil {
+		self.polled()
+	}
 	if len(self.events) == 0 {
 		return nil, ctx.Err()
 	}

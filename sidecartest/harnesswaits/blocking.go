@@ -18,6 +18,7 @@ import (
 var Exceptions = map[string]string{
 	"harness_attached_daemon.go:DaemonRunsMethods:<-call.SessionDone":              "Revoke the app control when its daemon session disconnects.",
 	"harness_attached_daemon.go:DaemonRunsMethods:<-ctx.Done()":                    "A completed control call releases its disconnect watcher.",
+	"harness_mentor_limit.go:endMentorAsk:<-ask.done":                              "The next prompt cancels the mentor's limit question, and its goroutine ends without the person.",
 	"harness_plan_first.go:reviewPlan:<-self.planCard.answered":                    "Join the plan card's own K-18 wait, which its answer, Stop or the run's deadline ends.",
 	"harness_session_lease.go:maintain:<-self.ctx.Done()":                          "Stop the lease service on cancellation even while the session is idle.",
 	"harness_session_lease.go:maintain:<-self.vault.swapped":                       "An enrollment change terminates the former lease writer.",
@@ -40,6 +41,8 @@ var Exceptions = map[string]string{
 	"harness_agent.go:closeAgent:self.jobs.workers.Wait()":                     "Join tool workers after lifetime cancellation before reclaiming the workspace.",
 	"harness_agent.go:closeAgent:self.summaries.Wait()":                        "Join the canceled provisional summary after the owning turn has stopped.",
 	"harness_cache_pause.go:renewWhileParked:<-ctx.Done()":                     "A background renewal of a settled run hears that its parked K-29 approval ended.",
+	"harness_cache_pause.go:renewWhileWaiting:<-answering":                     "The cache renewal beside a registered wait hears that the answer which asked for the call has ended.",
+	"harness_cache_pause.go:renewWhileWaiting:<-child.Done()":                  "That renewal hears that the registered wait it runs beside has ended.",
 	"harness_outcome.go:outcome:checks.Wait()":                                 "Join the checks once K-93 settles, before the workspace can be reclaimed.",
 	"harness.go:Close:self.hostSaves.Wait()":                                   "Join canceled host status writes before the Harness releases its jobserver.",
 	"harness_job.go:runJobCall:<-job.foreground":                               "Receive the single tool result or K-21 and K-23 job receipt after admission.",

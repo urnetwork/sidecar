@@ -74,6 +74,8 @@ type harnessRunEnd struct {
 // it aborted.
 func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	defer self.endRun()
+	// a run that ends before its prompt is journaled leaves the message in the inbox
+	defer input.inbox.release()
 	self.startDeadline(input)
 	finishReports := self.reportHosts(ctx)
 	defer finishReports()
@@ -116,7 +118,7 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 			return
 		}
 	}
-	self.pinReviewCheckout(ctx)
+	self.pinReviewCheckout(ctx, nil)
 	plan := (!input.wake && self.spec.PlanFirst) || self.planning.required
 	if body, ok := strings.CutPrefix(input.text, "/plan "); !input.wake && ok {
 		plan = true
@@ -146,6 +148,7 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 		self.settle(ctx, newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
 		return
 	}
+	input.inbox.take()
 	if err := self.recordStep(ctx, input.step); err != nil {
 		self.settle(ctx, newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
 		return
@@ -410,6 +413,8 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 // Delivers queued text as user messages before the next request, text from an origin that is not trusted fenced (its
 // run was tainted when it was queued).
 func (self *harnessAgent) deliver(ctx context.Context, queued []*harnessQueued, newMessages *[]*HarnessPiMessage, followUp bool) error {
+	// what a failure leaves undelivered waits in the inbox
+	defer harnessReleaseInbox(queued)
 	for i, item := range queued {
 		message := NewHarnessPiUserMessage(item.text, nil, self.harness.clock.Now().UnixMilli())
 		message.decisions = item.decisions
@@ -433,6 +438,7 @@ func (self *harnessAgent) deliver(ctx context.Context, queued []*harnessQueued, 
 		if err != nil {
 			return err
 		}
+		item.inbox.take()
 		self.rememberPerson(entry)
 		if err := self.recordStep(ctx, item.step); err != nil {
 			return err
@@ -487,6 +493,8 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 	if self.amplifier.start == nil {
 		self.startAmplifier()
 	}
+	// after the reviews are joined, which can still raise it
+	defer self.endMentorAsk()
 	reviews := newHarnessStepReviews(ctx, self.harness.settings.MentorConsultCount)
 	defer func() { reviews.close() }()
 	defer self.closePlanCard()
@@ -495,6 +503,8 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 		self.progress = harnessProgress{}
 	}
 	pending := []*harnessQueued{}
+	// what the run's end leaves undelivered waits in the inbox
+	defer func() { harnessReleaseInbox(pending) }()
 	followUp := false
 	for {
 		hasMoreToolCalls := true
@@ -726,10 +736,11 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 		// Only a new user prompt supplies new task text. A tool wake or
 		// a job receipt cannot replace the task with its result.
 		if first := pending[0]; first != nil && first.job == "" && first.step == nil && !first.wake {
+			before := self.reviewer
 			if err := self.beginDeliveryReview(ctx, first.text); err != nil {
 				return &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: err.Error()}
 			}
-			self.pinReviewCheckout(ctx)
+			self.pinReviewCheckout(ctx, before)
 		}
 		self.progress = harnessProgress{}
 		self.threadCheck = harnessThreadCheck{}

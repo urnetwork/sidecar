@@ -672,6 +672,24 @@ type ComputeChargeViewRow struct {
 	Charge *ComputeChargeRow `json:"charge"`
 }
 
+// What a direct call's charge says beside its amount (§44.4): nil for one that stayed within its budgets and served
+// what it declared, and for any charge of another kind.
+func (self *ComputeChargeViewRow) DirectCharge() *InferDirectChargeNote {
+	charge := self.Charge
+	if charge.Kind != ComputeChargeKindInference || charge.OverrunNanoUsd <= 0 && charge.DeclaredId == "" {
+		return nil
+	}
+	item := &ComputeOverrunItem{ProviderSlug: computeProviderSlugs[charge.Provider], CatalogId: charge.CatalogId, DeclaredId: charge.DeclaredId,
+		BindingBudget: charge.BindingBudget, AmountNanoUsd: charge.AmountNanoUsd, OverrunNanoUsd: charge.OverrunNanoUsd}
+	if self.Names != nil && charge.AgentId != nil {
+		item.AgentName = self.Names.Agent
+	}
+	if !computeDirectProvider(item.ProviderSlug) {
+		return nil
+	}
+	return item.DirectCharge()
+}
+
 // One page of charges, each named.
 type ComputeChargesView struct {
 	Charges    []*ComputeChargeViewRow `json:"charges"`

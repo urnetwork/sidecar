@@ -589,9 +589,9 @@ func (self *ApprovalInbox) candidates(action *StoredCanonicalAction, detail *Sid
 	return candidates
 }
 
-// The actions of kind this run and agent filed for approval, newest first, decided or not: what an action sealed anew
+// The requests for actions of kind this run and agent filed, newest first, decided or not: what an action sealed anew
 // each time it is made is matched to, since candidates takes the same bytes alone. None where the ledger cannot be read.
-func (self *ApprovalInbox) filedActions(kind SidecarActionKind, runId *Id, agentId *Id) []*StoredCanonicalAction {
+func (self *ApprovalInbox) filedRequests(kind SidecarActionKind, runId *Id, agentId *Id) []*StoredApprovalRequest {
 	if err := self.ensureLoaded(); err != nil {
 		return nil
 	}
@@ -614,11 +614,7 @@ func (self *ApprovalInbox) filedActions(kind SidecarActionKind, runId *Id, agent
 	slices.SortFunc(requests, func(a *StoredApprovalRequest, b *StoredApprovalRequest) int {
 		return b.ApprovalId().Cmp(a.ApprovalId())
 	})
-	actions := []*StoredCanonicalAction{}
-	for _, request := range requests {
-		actions = append(actions, request.Action)
-	}
-	return actions
+	return requests
 }
 
 // The request for exactly this action, its detail, run and agent that still waits for a decision at now: filed

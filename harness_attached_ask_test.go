@@ -153,11 +153,11 @@ func TestAttachedOfferedBefore(t *testing.T) {
 		admits        func(string) bool
 		want          []string
 	}{
-		{"Opus 5.5", "", all, []string{"Claude Code", "GitHub Copilot CLI"}},
-		{"harness/claude/claude-opus-5-5", "", all, []string{"Claude Code"}},
-		{"Opus 5.5", "copilot", all, []string{"GitHub Copilot CLI"}},
-		{"Opus 5.5", "", func(harness string) bool { return harness != "claude" }, []string{"GitHub Copilot CLI"}},
-		{"Opus 4", "", all, []string{}},
+		{model: "Opus 5.5", binary: "", admits: all, want: []string{"Claude Code", "GitHub Copilot CLI"}},
+		{model: "harness/claude/claude-opus-5-5", binary: "", admits: all, want: []string{"Claude Code"}},
+		{model: "Opus 5.5", binary: "copilot", admits: all, want: []string{"GitHub Copilot CLI"}},
+		{model: "Opus 5.5", binary: "", admits: func(harness string) bool { return harness != "claude" }, want: []string{"GitHub Copilot CLI"}},
+		{model: "Opus 4", binary: "", admits: all, want: []string{}},
 	} {
 		if names := attachedOfferedBefore(agents, check.model, check.binary, check.admits); !slices.Equal(names, check.want) {
 			t.Fatalf("%q of %q was offered by %q, want %q", check.model, check.binary, names, check.want)

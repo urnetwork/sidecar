@@ -1,0 +1,95 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/urnetwork/sidecar"
+)
+
+// An approval that waits counts in the console's Needs you pill and takes no key from the prompt. Its takeover shows the
+// whole action; Enter answers there where this device may, and otherwise the takeover says where to.
+func TestUrHarnessConsoleApprovals(t *testing.T) {
+	fake := newTestUrHarnessDaemon()
+	decisions, approvalId := []string{sidecar.SidecarDecisionApprove, sidecar.SidecarDecisionDeny}, sidecar.NewId()
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		fake.register(daemon)
+		for name, answer := range map[string]func() any{
+			urMethodApprovalsRequests: func() any {
+				return &urRequestsReply{Items: []*urRequestItem{{ApprovalId: &approvalId, Kind: "evs_write", Uses: 1, Channel: "presence", Decisions: decisions}}}
+			},
+			urMethodApprovalsRequest: func() any { return nil },
+		} {
+			if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: name, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				fake.record(name, call)
+				return answer(), nil
+			}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	cli, _, _ := newTestUrCli(daemon.socketPath)
+	view := &urHarnessView{cli: cli, person: true, agent: fake.agent}
+	view.renderer = sidecar.NewHarnessTerminalRenderer(&sidecar.HarnessTerminalRendererArgs{Out: &strings.Builder{}})
+	screen := &urHarnessLiveScreen{view: view, settings: defaultUrHarnessConsoleSettings(), shortGuide: true, transcript: &urHarnessConsoleTranscript{}}
+	decoder := newUrHarnessConsoleDecoder(screen.settings.draftBytes)
+	defer decoder.close()
+	screen.input.lifetime = decoder.lifetime
+	press := func(keys string) {
+		decoder.feed([]byte(keys), func(event *urHarnessConsoleInputEvent) { screen.receive(t.Context(), event) })
+	}
+	show := func(event *sidecar.HarnessEvent) string {
+		if event != nil {
+			encoded, err := event.Json()
+			if err != nil {
+				t.Fatal(err)
+			}
+			view.show(t.Context(), encoded)
+		}
+		screen.refreshPills(t.Context())
+		return strings.Join(screen.layout(urHarnessConsoleSize{rows: 24, columns: 100}).rows, "\n")
+	}
+	pending := func() string {
+		return show(sidecar.NewHarnessApprovalPendingEvent(&sidecar.HarnessApprovalPending{ApprovalId: approvalId, Kind: "evs_write",
+			Text: "Write notes/plan.md\nin the Team's repo " + strings.Repeat("long ", 30) + "end", Evidence: []string{"device"}}))
+	}
+
+	press("half a pro")
+	if text := pending(); !strings.Contains(text, "[Needs you 1]") || !strings.Contains(text, "> half a pro") {
+		t.Fatalf("a waiting approval shows\n%s", text)
+	}
+	press("mpt")
+	if screen.input.frame.draft != "half a prompt" || len(fake.callsOf(urMethodApprovalsRequest)) != 0 {
+		t.Fatalf("the approval took keys of the prompt %q", screen.input.frame.draft)
+	}
+	open := "\x1b[B" + strings.Repeat("\x1b[C", 5) + "\r"
+	press(open)
+	if text := show(nil); !strings.Contains(text, "Approval · evs_write") || !strings.Contains(text, "Write notes/plan.md") || !strings.Contains(text, "long end") ||
+		!strings.Contains(text, "your presence key signs the answer") ||
+		!strings.Contains(text, "› Deny") || !strings.Contains(text, "  Approve") {
+		t.Fatalf("the takeover shows\n%s", text)
+	}
+	press("\x1b[B\r")
+	calls := fake.callsOf(urMethodApprovalsRequest)
+	var answer urRequestDecideParams
+	if len(calls) != 1 || !calls[0].confirmed || json.Unmarshal(calls[0].params, &answer) != nil || answer.ApprovalId != approvalId || answer.Decision != sidecar.SidecarDecisionApprove {
+		t.Fatalf("Enter on Approve sent %+v", calls)
+	}
+	resolved := sidecar.NewHarnessApprovalResolvedEvent(&sidecar.HarnessApprovalResolved{ApprovalId: approvalId, State: "approved"})
+	if text := show(resolved); strings.Contains(text, "Needs you") || !strings.Contains(text, "> half a prompt") {
+		t.Fatalf("an answered approval leaves\n%s", text)
+	}
+
+	decisions = nil
+	pending()
+	press(open)
+	if text := show(nil); !strings.Contains(text, "another of your devices") || strings.Contains(text, "Approve") {
+		t.Fatalf("an approval for another device shows\n%s", text)
+	}
+	press("\r")
+	if len(fake.callsOf(urMethodApprovalsRequest)) != 1 {
+		t.Fatal("this device answered an approval that isn't its to decide")
+	}
+}

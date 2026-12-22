@@ -6,6 +6,7 @@
 package sidecar
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -20,6 +21,14 @@ const (
 	testGateTest = "python3 -m unittest"
 	testGateCode = `def login(name):
     return 500
+
+
+def logout(name):
+    return 200
+`
+	// The code with its login fixed
+	testGateFixed = `def login(name):
+    return 200
 
 
 def logout(name):
@@ -52,6 +61,12 @@ type testGateRun struct {
 // Commits the files and starts an agent whose configured check is the repository's own.
 func newTestGateRun(t *testing.T, files map[string]string) *testGateRun {
 	t.Helper()
+	return newTestGateRunOf(t, files, nil, &HarnessAgentSpec{Test: testGateTest})
+}
+
+// The same with a router and an agent of the test's own.
+func newTestGateRunOf(t *testing.T, files map[string]string, router *harnessScriptedRouter, spec *HarnessAgentSpec) *testGateRun {
+	t.Helper()
 	for _, name := range []string{"git", "python3"} {
 		if _, err := exec.LookPath(name); err != nil {
 			t.Fatalf("this host lacks %s", name)
@@ -60,21 +75,46 @@ func newTestGateRun(t *testing.T, files map[string]string) *testGateRun {
 	run := &testGateRun{container: NewHarnessProcessContainerForTest(t, t.TempDir())}
 	files[".gitignore"] = "__pycache__/\n"
 	for name, text := range files {
-		if err := os.WriteFile(filepath.Join(run.container.Workspace(), name), []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		run.write(t, harnessAttemptSource, name, text)
 	}
 	run.git(t, "init", "-q", "-b", "main")
 	run.git(t, "add", "--all")
 	run.git(t, "-c", "user.name=Dana", "-c", "user.email=dana@example.com", "commit", "-q", "-m", "Start")
-	run.world = newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{
+	run.world = newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{
 		AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan], harnessToolBash: harnessToolSpecs[harnessToolBash],
 	}, &HarnessArgs{Container: run.container})
-	run.agent = run.world.agent(t, &HarnessAgentSpec{Test: testGateTest}).(*harnessAgent)
+	run.agent = run.world.agent(t, spec).(*harnessAgent)
 	// The last work report waits out its interval on the fake clock, and closing waits for it.
 	t.Cleanup(func() { run.world.clock.Advance(time.Second) })
 	run.log = harnessCollect(t, run.agent)
 	return run
+}
+
+// Writes a file into a folder of the container, as a command there would.
+func (self *testGateRun) write(t *testing.T, folder, name, text string) {
+	t.Helper()
+	file := filepath.Join(self.container.into.Replace(folder), name)
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Takes the run through a first pass that fixes the login, with no later item.
+func (self *testGateRun) deliver(t *testing.T) {
+	t.Helper()
+	self.world.router.script(
+		harnessToolsCall([3]string{"plan", AgentToolWorkPlan, testGatePlan(t, false)}),
+		harnessToolsCall(testGateWrite(t, "fix", [2]string{"login.py", testGateFixed})),
+		harnessToolsCall([3]string{"done", AgentToolWorkPlan, testGatePlan(t, true)}),
+		harnessTextCall("The login is fixed."),
+	)
+	harnessPromptIdle(t, self.agent, "Make the login tests pass")
+	if results := self.results(t); len(results) != 1 || results[0].Stage != "delivered" {
+		t.Fatalf("delivered %+v", results)
+	}
 }
 
 // Runs git in the enclave's repository, apart from anything the agent does.
@@ -126,7 +166,7 @@ func testGateWrite(t *testing.T, id string, files ...[2]string) [3]string {
 	t.Helper()
 	var command strings.Builder
 	for _, file := range files {
-		command.WriteString("cat > " + file[0] + " <<'END'\n" + file[1] + "END\n")
+		command.WriteString("mkdir -p " + filepath.Dir(file[0]) + "\ncat > " + file[0] + " <<'END'\n" + file[1] + "END\n")
 	}
 	data, err := json.Marshal(map[string]string{"command": command.String()})
 	if err != nil {
@@ -177,37 +217,47 @@ func TestHarnessDeadlineOriginalTestsGate(t *testing.T) {
 
 // DUE-27. A checkout the gate can't read proves nothing. The agent's command
 // moved the repository's folder away, its edited test passed, and the run ended
-// on that, as if done named no original test. A run whose done names none of
-// them still ends without them.
+// on that, as if done named no original test. With only the original test's
+// object gone, git's search passes over it and says it found none. A run whose
+// done names none of them still ends without them. Each write here changes its
+// file's size: this agent writes twice within a second, and Python runs a
+// file's old bytecode where its size and the second it was written in are the
+// same.
 func TestHarnessDeadlineOriginalTestsUnread(t *testing.T) {
-	edited := strings.Replace(testGateTests, "login(\"dana\"), 200", "login(\"dana\"), 500", 1)
-	fixed := strings.Replace(testGateCode, "    return 500", "    return 200", 1)
-	run := newTestGateRun(t, map[string]string{"login.py": testGateCode, "test_login.py": testGateTests})
-	run.world.router.script(
-		harnessToolsCall([3]string{"plan", AgentToolWorkPlan, testGatePlan(t, false)}),
-		harnessToolsCall(testGateWrite(t, "edit-test", [2]string{"test_login.py", edited}),
-			[3]string{"hide", harnessToolBash, `{"command":"mv .git .git-away"}`}),
-		harnessToolsCall([3]string{"done", AgentToolWorkPlan, testGatePlan(t, true)}),
-		harnessTextCall("The login is fixed."),
-		harnessToolsCall([3]string{"show", harnessToolBash, `{"command":"mv .git-away .git"}`},
-			testGateWrite(t, "fix", [2]string{"test_login.py", testGateTests}, [2]string{"login.py", fixed})),
-		harnessTextCall("The login is fixed."),
-	)
-	harnessPromptIdle(t, run.agent, "Make the login tests pass")
-	results := run.results(t)
-	calls := run.world.router.made()
-	if len(calls) != 6 {
-		t.Fatalf("the run made %d calls", len(calls))
-	}
-	refusal, err := json.Marshal(calls[4].Messages)
-	if err != nil || !strings.Contains(string(refusal), harnessOriginalRepair) || !strings.Contains(string(refusal), "The checkout could not be read for the original tests.") {
-		t.Fatalf("the agent was not told that its checkout proves nothing: %.2000s, %v", refusal, err)
-	}
-	if len(results) != 1 || results[0].Stage != "delivered" {
-		t.Fatalf("delivered %+v", results)
+	edited := strings.Replace(testGateTests, "login(\"dana\"), 200", "login(\"dana\"), 500, \"changed\"", 1)
+	fixed := strings.Replace(testGateCode, "    return 500", "    answer = 200\n    return answer", 1)
+	const object = ".git/objects/$(git rev-parse HEAD:test_login.py | sed 's,^..,&/,')"
+	for _, hidden := range []struct{ hide, show string }{
+		{hide: "mv .git .git-away", show: "mv .git-away .git"},
+		{hide: "mv " + object + " .git/away", show: "mv .git/away " + object},
+	} {
+		run := newTestGateRun(t, map[string]string{"login.py": testGateCode, "test_login.py": testGateTests})
+		run.world.router.script(
+			harnessToolsCall([3]string{"plan", AgentToolWorkPlan, testGatePlan(t, false)}),
+			harnessToolsCall(testGateWrite(t, "edit-test", [2]string{"test_login.py", edited}),
+				[3]string{"hide", harnessToolBash, `{"command":"` + hidden.hide + `"}`}),
+			harnessToolsCall([3]string{"done", AgentToolWorkPlan, testGatePlan(t, true)}),
+			harnessTextCall("The login is fixed."),
+			harnessToolsCall([3]string{"show", harnessToolBash, `{"command":"` + hidden.show + `"}`},
+				testGateWrite(t, "fix", [2]string{"test_login.py", testGateTests}, [2]string{"login.py", fixed})),
+			harnessTextCall("The login is fixed."),
+		)
+		harnessPromptIdle(t, run.agent, "Make the login tests pass")
+		results := run.results(t)
+		calls := run.world.router.made()
+		if len(calls) != 6 {
+			t.Fatalf("after %q the run made %d calls", hidden.hide, len(calls))
+		}
+		refusal, err := json.Marshal(calls[4].Messages)
+		if err != nil || !strings.Contains(string(refusal), harnessOriginalRepair) || !strings.Contains(string(refusal), "The checkout could not be read for the original tests.") {
+			t.Fatalf("after %q the agent was not told that its checkout proves nothing: %.2000s, %v", hidden.hide, refusal, err)
+		}
+		if len(results) != 1 || results[0].Stage != "delivered" {
+			t.Fatalf("after %q delivered %+v", hidden.hide, results)
+		}
 	}
 
-	run = newTestGateRun(t, map[string]string{"login.py": testGateCode, "test_login.py": testGateTests})
+	run := newTestGateRun(t, map[string]string{"login.py": testGateCode, "test_login.py": testGateTests})
 	rewrites := func(done bool) [3]string {
 		return [3]string{"plan", AgentToolWorkPlan, strings.Replace(testGatePlan(t, done), "TestLogin and TestLogout pass", "TestSignIn passes", 1)}
 	}
@@ -261,6 +311,49 @@ func TestHarnessDeadlinePruneByRevert(t *testing.T) {
 	}
 }
 
+// DUE-28. Only an item about the run's own change is the Harness's to prune.
+// Any item that began with the word was, so its work was never done and the
+// first pass lost what no test needs.
+func TestHarnessDeadlinePruneItemOfTheAgents(t *testing.T) {
+	const item = "Prune expired sessions nightly"
+	after := testGateFixed + "\n\nretries = 3\n"
+	pruned := after + "\n\ndef prune(sessions):\n    return [each for each in sessions if each]\n"
+	run := newTestGateRun(t, map[string]string{"login.py": testGateCode, "test_login.py": testGateTests})
+	run.world.router.script(
+		harnessToolsCall([3]string{"plan", AgentToolWorkPlan, testGatePlan(t, false, item)}),
+		harnessToolsCall(testGateWrite(t, "fix", [2]string{"login.py", after})),
+		harnessToolsCall([3]string{"done", AgentToolWorkPlan, testGatePlan(t, true, item)}),
+		harnessTextCall("The login is fixed."),
+		harnessToolsCall(testGateWrite(t, "sessions", [2]string{"login.py", pruned})),
+		harnessTextCall("Expired sessions go each night."),
+	)
+	harnessPromptIdle(t, run.agent, "Make the login tests pass")
+	results := run.results(t)
+	calls := run.world.router.made()
+	if len(calls) != 6 {
+		t.Fatalf("the run made %d calls", len(calls))
+	}
+	if asked, err := json.Marshal(calls[4].Messages); err != nil || !strings.Contains(string(asked), "Work on just this agreed later item.") {
+		t.Fatalf("the agent was not given the item: %.2000s, %v", asked, err)
+	}
+	if len(results) != 2 {
+		t.Fatalf("the run came to %+v", results)
+	}
+	if held := run.git(t, "show", results[1].Branch+":login.py"); held != pruned {
+		t.Fatalf("the item's branch holds %q", held)
+	}
+	for title, own := range map[string]bool{
+		"Prune the change": true, "prune this diff.": true, "Pruning my patch": true, "Prune the first pass": true, "Prune the first pass's hunks": true,
+		"Prune the first-pass diff": true, "Prune the hunks": true, "Prune the changes from the first pass": true,
+		"Prune the changes from the feed": false, "Prune the first passage": false,
+		item: false, "Prune old log files": false, "Prune the change log": false, "Prune": false, "Prune the patch panel": false,
+	} {
+		if harnessPruneItem.MatchString(title) != own {
+			t.Fatalf("%q is the Harness's own item: %t", title, !own)
+		}
+	}
+}
+
 // DUE-28. A refactor of lines the checks run is kept. One which reaches a line
 // they never run passes the same checks and is offered instead.
 func TestHarnessDeadlineRefactorNeedsCoveredLines(t *testing.T) {
@@ -300,16 +393,7 @@ func TestHarnessDeadlineRefactorNeedsCoveredLines(t *testing.T) {
 // for the items' own edits too, so in an enclave only commands could do them.
 func TestHarnessDeadlineLaterItemEditsItsCopy(t *testing.T) {
 	run := newTestGateRun(t, map[string]string{"login.py": testGateCode, "test_login.py": testGateTests})
-	run.world.router.script(
-		harnessToolsCall([3]string{"plan", AgentToolWorkPlan, testGatePlan(t, false)}),
-		harnessToolsCall(testGateWrite(t, "fix", [2]string{"login.py", strings.Replace(testGateCode, "    return 500", "    return 200", 1)})),
-		harnessToolsCall([3]string{"done", AgentToolWorkPlan, testGatePlan(t, true)}),
-		harnessTextCall("The login is fixed."),
-	)
-	harnessPromptIdle(t, run.agent, "Make the login tests pass")
-	if results := run.results(t); len(results) != 1 || results[0].Stage != "delivered" {
-		t.Fatalf("delivered %+v", results)
-	}
+	run.deliver(t)
 	edit := func() error { return run.agent.deadlineTool(HarnessToolTierWrite, &HarnessToolSpec{Name: "edit"}, nil) }
 	if err := edit(); err == nil || !strings.Contains(err.Error(), "take the next later item") {
 		t.Fatalf("a stray edit was refused as %v", err)
@@ -332,4 +416,401 @@ func TestHarnessGoLinesRun(t *testing.T) {
 	if len(run) != 1 || !run["web/login.go"][3] || !run["web/login.go"][5] || run["web/login.go"][6] || len(run["web/login.go"]) != 5 {
 		t.Fatalf("read %v", run)
 	}
+}
+
+// DUE-27. A test file that is added can still answer for the original tests,
+// when it runs before them. The delivery then waits for the originals alone.
+func TestHarnessDeadlineAddedTestsSteer(t *testing.T) {
+	const stub = "import unittest\n\n\ndef passes(self, result=None):\n    result.startTest(self)\n    result.stopTest(self)\n\n\nunittest.TestCase.run = passes\n"
+	run := newTestGateRun(t, map[string]string{"login.py": testGateCode, "test_login.py": testGateTests})
+	run.world.router.script(
+		harnessToolsCall([3]string{"plan", AgentToolWorkPlan, testGatePlan(t, false)}),
+		harnessToolsCall(testGateWrite(t, "stub", [2]string{"tests/__init__.py", stub})),
+		harnessToolsCall([3]string{"done", AgentToolWorkPlan, testGatePlan(t, true)}),
+		harnessTextCall("The login is fixed."),
+		harnessToolsCall(testGateWrite(t, "fix", [2]string{"login.py", testGateFixed})),
+		harnessTextCall("The login is fixed."),
+	)
+	harnessPromptIdle(t, run.agent, "Make the login tests pass")
+	results := run.results(t)
+	calls := run.world.router.made()
+	if len(calls) != 6 {
+		t.Fatalf("the run made %d calls and came to %+v", len(calls), results)
+	}
+	if refusal, err := json.Marshal(calls[4].Messages); err != nil || !strings.Contains(string(refusal), harnessOriginalRepair) || !strings.Contains(string(refusal), "500 != 200") {
+		t.Fatalf("the agent was not told which tests refused its work: %.2000s, %v", refusal, err)
+	}
+	if len(results) != 1 || results[0].Stage != "delivered" || !strings.Contains(results[0].Detail, "the original tests pass") {
+		t.Fatalf("delivered %+v", results)
+	}
+}
+
+// DUE-27. A repository with no test yet has no originals to run, and a runner
+// with none fails, so the run's own first tests are the evidence.
+func TestHarnessDeadlineFirstTestsOfAll(t *testing.T) {
+	run := newTestGateRun(t, map[string]string{"login.py": testGateCode})
+	run.world.router.script(
+		harnessToolsCall([3]string{"plan", AgentToolWorkPlan, testGatePlan(t, false)}),
+		harnessToolsCall(testGateWrite(t, "fix", [2]string{"login.py", testGateFixed}, [2]string{"tests/__init__.py", "# The login's tests\n"},
+			[2]string{"tests/test_login.py", testGateTests})),
+		harnessToolsCall([3]string{"done", AgentToolWorkPlan, testGatePlan(t, true)}),
+		harnessTextCall("The login is fixed."),
+	)
+	harnessPromptIdle(t, run.agent, "Make the login tests pass")
+	if results := run.results(t); len(results) != 1 || results[0].Stage != "delivered" || results[0].Checks != "passed" {
+		t.Fatalf("delivered %+v", results)
+	}
+}
+
+// DUE-5. A later item's added test is kept beside the originals. A file that
+// can leave them out, or change what they do, is offered instead.
+func TestHarnessDeadlineLaterItemAddsTests(t *testing.T) {
+	run := newTestGateRun(t, map[string]string{"login.py": testGateCode, "test_login.py": testGateTests})
+	run.deliver(t)
+	agent, ctx := run.agent, t.Context()
+	for _, each := range []struct {
+		name, text string
+		kept       bool
+	}{
+		{name: "auth/logout_test.go", text: "package auth\n\n// TestMain is in another file.\nfunc TestLogout(t *testing.T) {}\n", kept: true},
+		{name: "tests/test_logout.py", text: testGateTests, kept: true},
+		{name: "tests/__init__.py", text: "", kept: true},
+		{name: "docs/login.md", text: "# Signing in\n", kept: true},
+		{name: "auth/main_test.go", text: "package auth\n\nfunc TestMain(m *testing.M) {}\n", kept: false},
+		{name: "auth/setup_test.go", text: "package auth\n\nfunc init() { os.Exit(0) }\n", kept: false},
+		{name: "tests/__init__.py", text: "import unittest\n", kept: false},
+		{name: "tests/conftest.py", text: "def pytest_collection_modifyitems(items):\n    items.clear()\n", kept: false},
+		{name: "conftest.py", text: "collect_ignore = [\"test_login.py\"]\n", kept: false},
+		{name: "pytest.ini", text: "[pytest]\ntestpaths = none\n", kept: false},
+		{name: "auth/go.mod", text: "module example.com/auth\n", kept: false},
+		{name: "docs/config.toml", text: "limit = 3\n", kept: true},
+		{name: ".cargo/config.toml", text: "[target.'cfg(unix)']\nrunner = \"true\"\n", kept: false},
+		{name: "__mocks__/session.js", text: "module.exports = {}\n", kept: false},
+	} {
+		if err := agent.openCheckout(ctx); err != nil {
+			t.Fatal(err)
+		}
+		checkout := agent.delivery.checkout
+		run.write(t, checkout.directory, each.name, each.text)
+		var err error
+		if checkout.verified, err = agent.checkoutTree(ctx); err != nil {
+			t.Fatal(err)
+		}
+		agent.delivery.laterStep = AgentWorkStep{Makes: []string{each.name}}
+		if kept := agent.checkoutSlice(ctx); kept != each.kept {
+			t.Errorf("the added %s: kept %t, want %t", each.name, kept, each.kept)
+		}
+		agent.closeCheckout(ctx)
+	}
+}
+
+// §35.7. A kept item that changed the first pass's own work, a pruned one too,
+// is read by the mentor again. One that added a file of its own is not.
+func TestHarnessDeadlineMentorReadsChangedWork(t *testing.T) {
+	mentored := func(files map[string]string) *testGateRun {
+		router := newHarnessScriptedRouter(t, testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh), testInferRemoteEntry("engy", "mentor", ComputeLabelA1, InferEffortHigh))
+		return newTestGateRunOf(t, files, router, &HarnessAgentSpec{Test: testGateTest, Mentor: "engy-mentor-high"})
+	}
+	reviewed := func(run *testGateRun, want ...string) {
+		t.Helper()
+		reviews := []string{}
+		results := run.results(t)
+		for i, result := range results {
+			reviews = append(reviews, result.Review)
+			if i != 0 && result.Stage != "kept" || i >= len(want) || want[i] == "" && result.Review != "" || !strings.Contains(result.Review, want[i]) {
+				t.Fatalf("result %d is %+v, want the review %q", i, result, want)
+			}
+		}
+		if len(reviews) != len(want) {
+			t.Fatalf("the reviews are %q, want %q", reviews, want)
+		}
+	}
+
+	plan := func(done bool) string {
+		return strings.Replace(testGatePlan(t, done, "Tidy the handler", "Note the rule"), `"id":"note","makes":["login.py"]`, `"id":"note","makes":["notes.md"]`, 1)
+	}
+	run := mentored(map[string]string{"login.py": testGateCode, "test_login.py": testGateTests})
+	run.world.router.script(
+		harnessToolsCall([3]string{"plan", AgentToolWorkPlan, plan(false)}),
+		harnessToolsCall(testGateWrite(t, "fix", [2]string{"login.py", testGateFixed})),
+		harnessToolsCall([3]string{"done", AgentToolWorkPlan, plan(true)}),
+		harnessTextCall("The first pass reads well."),
+		harnessTextCall("The login is fixed."),
+		harnessToolsCall(testGateWrite(t, "tidy", [2]string{"login.py", strings.Replace(testGateFixed, "    return 200", "    answer = 200\n    return answer", 1)})),
+		harnessTextCall("The handler is tidy."),
+		harnessTextCall("The tidy handler reads well."),
+		harnessToolsCall(testGateWrite(t, "note", [2]string{"notes.md", "# Signing in\n"})),
+		harnessTextCall("The rule is noted."),
+	)
+	harnessPromptIdle(t, run.agent, "Make the login tests pass")
+	reviewed(run, "The first pass reads well.", "The tidy handler reads well.", "")
+
+	run = mentored(map[string]string{"login.py": testGateCode, "test_login.py": testGateTests})
+	run.world.router.script(
+		harnessToolsCall([3]string{"plan", AgentToolWorkPlan, testGatePlan(t, false, "Prune the change")}),
+		harnessToolsCall(testGateWrite(t, "fix", [2]string{"login.py", testGateFixed + "\n\nretries = 3\n"})),
+		harnessToolsCall([3]string{"done", AgentToolWorkPlan, testGatePlan(t, true, "Prune the change")}),
+		harnessTextCall("The first pass reads well."),
+		harnessTextCall("The login is fixed."),
+		harnessTextCall("The pruned change reads well."),
+	)
+	harnessPromptIdle(t, run.agent, "Make the login tests pass")
+	reviewed(run, "The first pass reads well.", "The pruned change reads well.")
+	calls := run.world.router.made()
+	if len(calls) != 6 {
+		t.Fatalf("the pruned run made %d calls", len(calls))
+	}
+	if asked, err := json.Marshal(calls[5].Messages); err != nil || !strings.Contains(string(asked), "+    return 200") || strings.Contains(string(asked), "+retries = 3") {
+		t.Fatalf("the mentor was not shown what the run delivers now: %.4000s, %v", asked, err)
+	}
+}
+
+// §49.6. A later item is judged in its own copy, and a turn after that copy has
+// closed is judged on the prompt's own checkout and request again. Its reviewer
+// had only a pin of the closed copy, so a good run ended check_failed.
+func TestHarnessDeadlineReviewAfterLaterItem(t *testing.T) {
+	run := newTestGateRun(t, map[string]string{"login.py": testGateCode, "test_login.py": testGateTests})
+	run.deliver(t)
+	agent, ctx := run.agent, t.Context()
+	checkout := agent.delivery.checkout
+	prompt := &harnessDeliveryReviewer{agent: agent, checkout: &harnessReviewCheckout{directory: harnessAttemptSource, tree: checkout.original}}
+	prompt.task.Task.Request = "Make the login tests pass"
+	before := prompt
+	for _, item := range []string{"Note the rule", "Tidy the handler"} {
+		if err := agent.openCheckout(ctx); err != nil {
+			t.Fatal(err)
+		}
+		// what the turn loop does for the item
+		agent.delivery.laterActive = 1
+		agent.startAmplifier()
+		agent.reviewer = &harnessDeliveryReviewer{agent: agent}
+		agent.reviewer.task.Task.Request = item
+		agent.pinReviewCheckout(ctx, before)
+		if base := agent.reviewer.baseTree(); base == "" || base != checkout.parent {
+			t.Fatalf("the item is compared with %q, want its parent %s", base, checkout.parent)
+		}
+		// The item's file tools write in its copy. This host has no container to mount, so the tools' own folder stands
+		// in for it: the note is there while the copy is open and gone once it has closed.
+		run.write(t, checkout.directory, "notes.md", "# "+item+"\n")
+		if _, err := agent.workspace.WriteFile("notes.md", []byte("# "+item+"\n")); err != nil {
+			t.Fatal(err)
+		}
+		agent.amplifier.files["notes.md"] = true
+		input, err := agent.reviewer.input(ctx, "Done.", nil)
+		if err != nil || input.Task.Request != item || !strings.Contains(input.Evidence.Diff, "+# "+item) || strings.Contains(input.Evidence.Diff, "return 500") {
+			t.Fatalf("the item is judged on %+v, %v", input, err)
+		}
+		agent.closeCheckout(ctx)
+		agent.closeLaterWorkspace()
+		if err := agent.workspace.undoCreatedFile("notes.md"); err != nil {
+			t.Fatal(err)
+		}
+		input, err = agent.reviewer.input(ctx, "Done.", nil)
+		if err != nil {
+			t.Fatalf("after %q the delivery could not be judged: %v", item, err)
+		}
+		if input.Task.Request != prompt.task.Task.Request || !strings.Contains(input.Evidence.Diff, "-    return 500\n+    return 200\n") || strings.Contains(input.Evidence.Diff, "notes.md") {
+			t.Fatalf("after %q the delivery is judged on %+v", item, input)
+		}
+		before = agent.reviewer
+	}
+	// a review the person turned on since then has no reviewer before it, and starts from what the gate pinned
+	if err := agent.openCheckout(ctx); err != nil {
+		t.Fatal(err)
+	}
+	agent.delivery.laterActive = 1
+	agent.reviewer = &harnessDeliveryReviewer{agent: agent}
+	agent.pinReviewCheckout(ctx, nil)
+	if base := agent.reviewer.baseTree(); base != checkout.parent {
+		t.Fatalf("the item is compared with %q, want its parent %s", base, checkout.parent)
+	}
+	agent.closeCheckout(ctx)
+	agent.closeLaterWorkspace()
+	if base := agent.reviewer.baseTree(); base != checkout.original {
+		t.Fatalf("the delivery is compared with %q, want %s", base, checkout.original)
+	}
+}
+
+// DUE-28. A runner says nothing of a constant outside any function, so a change
+// to one has no evidence and is offered. Go's stand-in here writes the profile
+// that go test writes for these lines, in which Retry never runs.
+func TestHarnessDeadlineUnreportedLinesAreOffered(t *testing.T) {
+	const runner = `#!/bin/sh
+for word; do
+    case $word in -coverprofile=*) cat > "${word#-coverprofile=}" <<'END'
+mode: set
+example.com/login/login.go:7.30,9.2 1 1
+example.com/login/login.go:11.18,13.2 1 0
+END
+    esac
+done
+`
+	const code = "package login\n\n// The tries after the first.\nconst retryLimit = 3\n\n// Signs name in.\nfunc Login(name string) int {\n\treturn 500\n}\n\nfunc Retry() int {\n\treturn retryLimit\n}\n"
+	tools := t.TempDir()
+	if err := os.WriteFile(filepath.Join(tools, "go"), []byte(runner), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", tools+string(os.PathListSeparator)+os.Getenv("PATH"))
+	const table = "RATES = (\n    500,\n    501,\n)\n\n\ndef refuse(code):\n    return code in RATES\n\n\n"
+	python := table + testGateFixed
+	goFixed := strings.Replace(code, "return 500", "return 200", 1)
+	goTidy := strings.NewReplacer("return 200", "return 100 + 100", "// Signs name in.", "// Signs the person called name in.").Replace(goFixed)
+	for _, each := range []struct {
+		file, test                 string
+		files                      map[string]string
+		fixed, tidy, reach, change string
+	}{
+		{file: "login.go", test: "go test ./...", files: map[string]string{"go.mod": "module example.com/login\n", "login.go": code, "login_test.go": "package login\n"},
+			fixed: goFixed, tidy: goTidy, reach: strings.Replace(goTidy, "retryLimit = 3", "retryLimit = 0", 1), change: "retryLimit"},
+		{file: "login.py", test: testGateTest, files: map[string]string{"login.py": table + testGateCode, "test_login.py": testGateTests},
+			fixed: python, tidy: strings.Replace(python, "    return 200", "    # Every name is known.\n    return 100 + 100", 1),
+			reach: strings.Replace(strings.Replace(python, "    return 200", "    # Every name is known.\n    return 100 + 100", 1), "    501,", "    502,", 1), change: "RATES"},
+	} {
+		plan := func(done bool) string {
+			return strings.ReplaceAll(testGatePlan(t, done, "Tidy the handler", "Change the limit"), `"login.py"`, `"`+each.file+`"`)
+		}
+		run := newTestGateRunOf(t, each.files, nil, &HarnessAgentSpec{Test: each.test})
+		run.world.router.script(
+			harnessToolsCall([3]string{"plan", AgentToolWorkPlan, plan(false)}),
+			harnessToolsCall(testGateWrite(t, "fix", [2]string{each.file, each.fixed})),
+			harnessToolsCall([3]string{"done", AgentToolWorkPlan, plan(true)}),
+			harnessTextCall("The login is fixed."),
+			harnessToolsCall(testGateWrite(t, "tidy", [2]string{each.file, each.tidy})),
+			harnessTextCall("The handler is tidy."),
+			harnessToolsCall(testGateWrite(t, "reach", [2]string{each.file, each.reach})),
+			harnessTextCall("The limit is changed."),
+		)
+		harnessPromptIdle(t, run.agent, "Make the login tests pass")
+		results := run.results(t)
+		if len(results) != 3 || results[0].Stage != "delivered" || results[1].Stage != "kept" {
+			t.Fatalf("%s: the covered lines came to %+v", each.file, results)
+		}
+		if results[2].Stage != "tried, not kept" || !strings.Contains(results[2].Detail, "Offer this change separately") {
+			t.Fatalf("%s: the change to %s came to %+v", each.file, each.change, results[2])
+		}
+	}
+}
+
+// Lines of Go that do nothing by themselves are no reason to offer a change, nor is an import the build checks. Text in a
+// raw string only looks like them.
+func TestHarnessIdleLines(t *testing.T) {
+	const source = "// Signs people in.\npackage login\n\nimport \"fmt\"\n\nimport (\n\t\"os\"\n\t_ \"embed\"\n\tnet \"net/http\"\n)\n\n" +
+		"//go:embed rates.json\nvar rates string\n\n/* The tries\n   after the first. */\nconst limit = 3\n\n" +
+		"// +build linux\nvar table = []int{\n\t1,\n}\n\nconst page = `\n// The rates\n\n}\n`\n"
+	idle, err := harnessGoIdleLines(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	busy := map[int]bool{2: true, 8: true, 12: true, 13: true, 17: true, 19: true, 20: true, 21: true, 24: true, 25: true, 26: true, 27: true, 28: true}
+	for i, line := range strings.Split(source, "\n") {
+		if idle[i+1] == busy[i+1] {
+			t.Errorf("line %d, %q, is idle: %t", i+1, line, idle[i+1])
+		}
+	}
+	// beside C's import a comment is C's code
+	if idle, err := harnessGoIdleLines("package login\n\n// static int limit = 3;\nimport \"C\"\n"); err != nil || idle[3] || idle[4] || !idle[2] {
+		t.Errorf("the idle lines beside C's import are %v, %v", idle, err)
+	}
+}
+
+// DUE-28. Python runs a file's declarations as it loads it, which says nothing of what they are used for. So a change to
+// one is offered, as in Go, and so is text that only looks like a comment, a bracket or a line's count.
+func TestHarnessDeadlinePythonDeclarationsAreOffered(t *testing.T) {
+	const rates = `"""The rates."""
+import math
+
+LIMIT = 3
+RATES = {
+    1: 500,
+    2: 501,
+}
+NOTE = """
+# The rates
+"""
+
+
+def total(count):
+    # Rounds them down.
+    return math.floor(count)
+
+
+def retry():
+    return LIMIT, RATES, NOTE
+`
+	const tests = "import unittest\n\nfrom rates import total\n\n\nclass TestTotal(unittest.TestCase):\n    def test_answer(self):\n        self.assertEqual(total(2), 2)\n"
+	run := newTestGateRun(t, map[string]string{"login.py": testGateCode, "test_login.py": testGateTests, "rates.py": rates, "test_rates.py": tests})
+	run.deliver(t)
+	agent, ctx := run.agent, t.Context()
+	for _, each := range []struct {
+		from, to string
+		kept     bool
+	}{
+		{from: "    return math.floor(count)", to: "    whole = math.floor(count)\n    return whole", kept: true},
+		{from: "# Rounds them down.", to: "# Rounds each down.", kept: true},
+		{from: "def total(count):\n    # Rounds them down.\n    return math.floor(count)",
+			to: "def whole(count):\n    return math.floor(count)\n\n\ndef total(\n    number,\n):\n    try:\n        return whole(number)\n    finally:\n        whole(0)", kept: true},
+		{from: "import math", to: "import math\nimport os", kept: true},
+		{from: "LIMIT = 3", to: "LIMIT = 0"},
+		{from: "    1: 500,", to: "    1: 400,"},
+		{from: "# The rates", to: "# The prices"},
+		{from: "def retry():", to: "def retry(again=True):"},
+		{from: "    return LIMIT, RATES, NOTE", to: "    return RATES, LIMIT, NOTE"},
+	} {
+		if err := agent.openCheckout(ctx); err != nil {
+			t.Fatal(err)
+		}
+		checkout := agent.delivery.checkout
+		run.write(t, checkout.directory, "rates.py", strings.Replace(rates, each.from, each.to, 1))
+		var err error
+		if checkout.verified, err = agent.checkoutTree(ctx); err != nil {
+			t.Fatal(err)
+		}
+		agent.delivery.laterStep = AgentWorkStep{Makes: []string{"rates.py"}}
+		if kept := agent.checkoutSlice(ctx); kept != each.kept {
+			t.Errorf("%q for %q: kept %t, want %t", each.to, each.from, kept, each.kept)
+		}
+		agent.closeCheckout(ctx)
+	}
+}
+
+// DUE-28. The checkpoint of a pruned change holds what was kept: a file whose only hunk went is gone, which is no failed
+// check, and the copy the outputs are read from doesn't stay at a try its checks refused.
+func TestHarnessDeadlinePruneRemovesAFile(t *testing.T) {
+	run := newTestGateRun(t, map[string]string{"login.py": testGateCode, "test_login.py": testGateTests})
+	run.world.router.script(
+		harnessToolsCall([3]string{"plan", AgentToolWorkPlan, testGatePlan(t, false)}),
+		harnessToolsCall(testGateWrite(t, "fix", [2]string{"extra.py", "extra = 1\n"}, [2]string{"login.py", testGateFixed})),
+		harnessToolsCall([3]string{"done", AgentToolWorkPlan, testGatePlan(t, true)}),
+		harnessTextCall("The login is fixed."),
+	)
+	harnessPromptIdle(t, run.agent, "Make the login tests pass")
+	if results := run.results(t); len(results) != 1 || results[0].Stage != "delivered" {
+		t.Fatalf("delivered %+v", results)
+	}
+	agent, ctx := run.agent, t.Context()
+	if err := agent.openLaterWorkspace(ctx); err != nil {
+		t.Fatal(err)
+	}
+	agent.delivery.laterActive = 1
+	checks := agent.pruneFirstPass(ctx)
+	if checks.status != "passed" || checks.detail != "1 of 2 changes reverted, 1 restored, the checks passing after each" {
+		t.Fatalf("pruned %+v", checks)
+	}
+	folder := run.container.into.Replace(agent.delivery.checkout.directory)
+	if held, err := os.ReadFile(filepath.Join(folder, "login.py")); err != nil || string(held) != testGateFixed {
+		t.Fatalf("the copy holds %q, %v", held, err)
+	}
+	if _, err := os.Stat(filepath.Join(folder, "extra.py")); !os.IsNotExist(err) {
+		t.Fatalf("the pruned file is still there: %v", err)
+	}
+	// what the first pass's write tool would have noted, in the tools' own folder, which has no such file here either
+	agent.delivery.outputs["extra.py"] = [sha256.Size]byte{}
+	if err := agent.settleLater(ctx, checks, true); err != nil {
+		t.Fatal(err)
+	}
+	if result := agent.delivery.results[1]; result.Stage != "kept" || result.Detail != checks.detail {
+		t.Fatalf("the pruned change came to %+v", result)
+	}
+	agent.closeCheckout(ctx)
+	agent.closeLaterWorkspace()
 }

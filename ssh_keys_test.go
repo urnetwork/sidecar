@@ -825,6 +825,8 @@ type testSshConfigTransport struct {
 	pin         *bridge.AuthPin
 	loseReply   bool
 	beforeReply func(context.Context) error
+	// the follower learns of an entry some time after its reply, as from a store on another device
+	followsLater bool
 }
 
 // Delivers the server's signed entries to the local follower through its verifier.
@@ -866,8 +868,10 @@ func (self *testSshConfigTransport) RoundTrip(request *http.Request) (*http.Resp
 			return nil, err
 		}
 	}
-	if err := self.publish(); err != nil {
-		return nil, err
+	if !self.followsLater {
+		if err := self.publish(); err != nil {
+			return nil, err
+		}
 	}
 	pin := self.pin
 	answer, err := json.Marshal(&sidecarConfigPinReply{N: pin.GetVersion(), Chain: pin.GetChain()})

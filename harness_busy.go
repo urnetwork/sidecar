@@ -301,6 +301,13 @@ func (self *HarnessSessionQueue) Finish(id Id) {
 	}
 }
 
+// Whether a run waits for the session or holds it. It reads memory alone.
+func (self *HarnessSessionQueue) Holds(session string) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.active[session] != (Id{}) || 0 < len(self.waiting[session])
+}
+
 // Admit the oldest waiting run when the attachment reports it is idle.
 func (self *HarnessSessionQueue) Idle(session string) (HarnessSessionDecision, bool) {
 	self.stateLock.Lock()

@@ -4,11 +4,13 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // Only records commands. The two workers see disjoint directories and
@@ -20,6 +22,8 @@ type harnessAttemptContainer struct {
 	applied   string
 	// The copies a worker's own command reached.
 	written []string
+	// Whether the test fails in the first copy.
+	failing bool
 }
 
 // What a worker runs to change its copy.
@@ -45,6 +49,10 @@ func (self *harnessAttemptContainer) Exec(ctx context.Context, spec *EnclaveCont
 		self.clones = append(self.clones, fields[len(fields)-1])
 	case cmd == "go test ./..." && strings.HasPrefix(spec.Dir, "/tmp/"):
 		self.roots[spec.Dir] = true
+		if self.failing && spec.Dir == self.clones[0] {
+			fmt.Fprint(spec.Stdout, "FAIL\n")
+			result.exit(1)
+		}
 	case cmd == harnessAttemptWrite && spec.Argv[1] != "-n":
 		self.written = append(self.written, spec.Dir)
 	case strings.Contains(cmd, "git add -A"):
@@ -105,8 +113,8 @@ func TestHarnessAttemptsPickPassingCopy(t *testing.T) {
 }
 
 // A strong harness refuses every write before the first plan, and a shorter
-// tool list cannot waive that. So each worker is offered the plan and its
-// command reaches its own copy.
+// tool list cannot waive that. So each worker is offered the plan, also where
+// its parent holds none, and its command reaches its own copy.
 func TestHarnessAttemptsPlanBeforeWriting(t *testing.T) {
 	model := testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh)
 	model.HarnessStrength = HarnessStrengthStrong
@@ -119,8 +127,11 @@ func TestHarnessAttemptsPlanBeforeWriting(t *testing.T) {
 		tools[name] = harnessToolSpecs[name]
 	}
 	world := newHarnessTestWorld(t, router, tools, &HarnessArgs{Container: container})
-	agent := world.agent(t, &HarnessAgentSpec{Name: "planner", Budget: &HarnessBudget{Id: NewId(), RunNanoUsd: harnessRunBudgetTestWorstCase * 12}})
+	agent := world.agent(t, &HarnessAgentSpec{Name: "planner", Tools: []string{harnessToolBash, HarnessToolAgentLaunch},
+		Budget: &HarnessBudget{Id: NewId(), RunNanoUsd: harnessRunBudgetTestWorstCase * 12}})
 
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
 	// both workers ask before either is answered, so each takes one plan and one ending
 	both := make(chan struct{})
 	for range 2 {
@@ -135,18 +146,116 @@ func TestHarnessAttemptsPlanBeforeWriting(t *testing.T) {
 		for range 2 {
 			select {
 			case <-router.called:
-			case <-t.Context().Done():
+			case <-ctx.Done():
 			}
 		}
 	}()
-	harnessAmplifierPrompt(t, agent)
+	// Nothing listens to the agents here. A listener is owed each plan's last
+	// report, which waits for a clock that stands still in this test.
+	if err := errors.Join(agent.Prompt(ctx, "Write the result.", nil), agent.WaitForIdle(ctx)); err != nil {
+		t.Fatal(err)
+	}
 	slices.Sort(container.written)
 	if slices.Sort(container.clones); len(container.clones) != 2 || !slices.Equal(container.written, container.clones) {
 		t.Fatalf("the workers wrote in %v of their copies %v", container.written, container.clones)
 	}
 	for _, request := range router.made()[:2] {
-		if len(request.Tools) != 2 || !slices.ContainsFunc(request.Tools, func(tool *InferTool) bool { return tool.Name == AgentToolWorkPlan }) {
-			t.Fatalf("a worker was offered %d tools, want bash and the plan", len(request.Tools))
+		for _, name := range []string{harnessToolBash, AgentToolWorkPlan} {
+			if !slices.ContainsFunc(request.Tools, func(tool *InferTool) bool { return tool.Name == name }) {
+				t.Fatalf("a worker was not offered %s", name)
+			}
+		}
+	}
+}
+
+// A strong model the bench measured two attempts for, as the signed policy says it.
+func testHarnessAttemptsModel() *InferCatalogEntry {
+	model := testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh)
+	model.HarnessStrength = HarnessStrengthStrong
+	model.Amplifiers = InferAmplifiers{ParallelAttempts: 2}
+	model.policyModel = &inferCatalogPolicyModel{provider: model.Provider, model: model.Model, kind: model.Kind, label: model.Label, defaultEffort: model.DefaultEffort, providerEffort: model.DefaultEffort, providerModelId: model.Remote.ProviderModelId, harnessStrength: model.HarnessStrength, amplifiers: model.Amplifiers}
+	return model
+}
+
+// The person's app follows each worker's run too. A worker whose test keeps
+// failing is one result of two, so it ends without a question to them.
+func TestHarnessAttemptsFailWithoutAsking(t *testing.T) {
+	router := newHarnessScriptedRouter(t, testHarnessAttemptsModel())
+	container := &harnessAttemptContainer{roots: map[string]bool{}, failing: true}
+	world := newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{harnessToolBash: harnessToolSpecs[harnessToolBash], HarnessToolAgentLaunch: harnessToolSpecs[HarnessToolAgentLaunch]}, &HarnessArgs{Container: container})
+	agent := world.agent(t, &HarnessAgentSpec{Name: "planner", Budget: &HarnessBudget{Id: NewId(), RunNanoUsd: harnessRunBudgetTestWorstCase * 8}})
+	// no worker is answered until the app watches it
+	watched := make(chan struct{})
+	spawned := 0
+	t.Cleanup(agent.Subscribe(func(event *HarnessEvent) {
+		run := Id{}
+		if event.Type != HarnessEventAgentSpawned || !event.Decode("run", &run) {
+			return
+		}
+		agent.(*harnessAgent).harness.ui.AttachPerson(run)
+		if spawned++; spawned == 2 {
+			close(watched)
+		}
+	}))
+	// the failed check goes back once in each of its worker's three goes, and the copy that passes is answered once
+	for index := range 2*3 + 1 {
+		call := harnessTextCall("Done")
+		if index < 2 {
+			call.release = watched
+		}
+		router.script(call)
+	}
+	router.script(harnessTextCall("Tests passed."))
+	var attempts []HarnessAttempt
+	for _, event := range harnessAmplifierPrompt(t, agent) {
+		switch event.Type {
+		case HarnessEventUiRequest:
+			t.Fatalf("a worker asked the person: %s", event.Field("title"))
+		case HarnessEventAgentEnd:
+			event.Decode("attempts", &attempts)
+		}
+	}
+	if len(attempts) != 2 || attempts[0].Status != "failed" || attempts[0].NanoUsd != 6000 || attempts[1].Status != "selected" || attempts[1].NanoUsd != 1000 {
+		t.Fatalf("the attempts ended as %+v", attempts)
+	}
+}
+
+// A mentor that costs more than its worker picks among the passing diffs also
+// where the workers spent their whole shares. A budget one unit short of that
+// makes a single attempt.
+func TestHarnessAttemptsFundTheMentorsChoice(t *testing.T) {
+	const priceRatio = 4
+	for _, short := range []uint64{0, 1} {
+		mentor := testInferRemoteEntry("engy", "mentor", ComputeLabelA1, InferEffortHigh)
+		mentor.Remote.InputNanoUsdPerMillion *= priceRatio
+		mentor.Remote.OutputNanoUsdPerMillion *= priceRatio
+		router := newHarnessScriptedRouter(t, testHarnessAttemptsModel(), mentor)
+		container := &harnessAttemptContainer{roots: map[string]bool{}}
+		world := newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{harnessToolBash: harnessToolSpecs[harnessToolBash], HarnessToolAgentLaunch: harnessToolSpecs[HarnessToolAgentLaunch]}, &HarnessArgs{Container: container})
+		// a call of each worker's and of their parent's, the mentor's choice and its delivery consult
+		agent := world.agent(t, &HarnessAgentSpec{Name: "planner", Mentor: "engy-mentor-high",
+			Budget: &HarnessBudget{Id: NewId(), RunNanoUsd: harnessRunBudgetTestWorstCase*(2+1+2*priceRatio) - short}})
+		if short == 0 {
+			for range 2 {
+				router.script(harnessRunBudgetTextCall("Done", harnessRunBudgetTestWorstCase))
+			}
+			router.script(harnessTextCall("2"))
+		}
+		router.script(harnessTextCall("Tests passed."), harnessTextCall("PASS"))
+		var attempts []HarnessAttempt
+		for _, event := range harnessAmplifierPrompt(t, agent) {
+			if event.Type == HarnessEventAgentEnd && event.Agent == agent.Id().String() {
+				event.Decode("attempts", &attempts)
+			}
+		}
+		if short != 0 {
+			if len(attempts) != 0 || len(container.clones) != 0 {
+				t.Fatalf("a budget %d short made the attempts %+v", short, attempts)
+			}
+			continue
+		}
+		if len(attempts) != 2 || attempts[0].Status != "passed" || attempts[1].Status != "selected" {
+			t.Fatalf("the mentor chose the second diff, and the attempts ended as %+v", attempts)
 		}
 	}
 }

@@ -463,6 +463,7 @@ func (self *harnessMemoryWorkspace) undoCreatedFile(held string) error {
 	if entry := self.entries[held]; entry != nil && !entry.directory {
 		self.heldByteCount -= harnessMemoryEntryByteCount(held, entry)
 		delete(self.entries, held)
+		self.names.withdrawFile(held)
 	}
 	return nil
 }

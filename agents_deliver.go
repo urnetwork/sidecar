@@ -16,7 +16,9 @@
 //	          record holds, a late one whose seq falls below the last taken included, so none is lost or taken twice
 //	taken     the taken record (AgentTakenRecord) is CTXH's session entries in the design (§24.4), which a run's
 //	          context records as it takes each message; until that seam is wired, the device's sealed store keeps one
-//	          (agentsStoreTaken), per agent and thread, so taking is idempotent by message id on the device
+//	          (agentsStoreTaken), per agent and thread, so taking is idempotent by message id on the device. A message a
+//	          run queued is taken once the run's journal has it, and waits again where the run ends first
+//	          (agents_inbox_receipt.go)
 //	wakes     within AgentWakeLimiter's limits (agents_wake.go): past them the delivery stops queuing, the agent's
 //	          status says so (AgentWatchArgs.Limited), and the message waits for the person's turn; a message from
 //	          outside the member wakes only where it answers, from the agent or member it was sent to, a thread the
@@ -52,7 +54,7 @@ type AgentInboxDelivery interface {
 	// Whether name's run is open on this host: a closed run's messages wait in the inbox until it reopens.
 	RunOpen(name AgentName) bool
 	// Hands one message to name's run: queued for its next turn, and with Wake an idle agent woken. A nil error takes
-	// the message: the watch records it taken.
+	// the message: the watch records it taken, at once unless the delivery kept its receipt (agents_inbox_receipt.go).
 	Deliver(ctx context.Context, delivery *AgentDelivery) error
 }
 
@@ -64,6 +66,8 @@ type AgentDelivery struct {
 	Wake bool
 	// Taking the message taints the run that takes it (AgentMessageTrust.Taints): the Harness taints first.
 	Taints bool
+	// What the run that queues the message takes or releases, nil outside a watch.
+	receipt *agentInboxReceipt
 }
 
 // The thread_message event's payload (§7.6, §20.7's person in a thread): one message as the person's view shows it,
@@ -173,10 +177,13 @@ func (self *agentsStoreTaken) readWithLock(agent AgentName, thread AgentThreadId
 	return taken, nil
 }
 
-// Whether agent took the message id of thread, as the record holds it.
+// Whether agent took the message id of thread, as the record holds it, or an open run of the agent holds it now.
 func (self *agentsStoreTaken) Taken(agent AgentName, thread AgentThreadId, id AgentMessageId) (bool, error) {
 	self.client.takenLock.Lock()
 	defer self.client.takenLock.Unlock()
+	if self.client.inboxReceipts[agentInboxReceiptKey{agent: agent, thread: thread, message: id}] != nil {
+		return true, nil
+	}
 	taken, err := self.readWithLock(agent, thread)
 	if err != nil {
 		return false, err
@@ -585,6 +592,14 @@ func (self *AgentInboxWatch) deliverThread(ctx context.Context, place *agentsPla
 			if !target.person && self.args.Delivery == nil {
 				continue
 			}
+			key := agentInboxReceiptKey{agent: target.name, thread: thread.Thread, message: message.Message.Id}
+			// before the record, which is written before a receipt goes
+			if receipt := self.client.inboxReceipt(key); receipt != nil {
+				if err := receipt.settle(); err != nil {
+					return err
+				}
+				continue
+			}
 			taken, err := self.taken.Taken(target.name, thread.Thread, message.Message.Id)
 			if err != nil {
 				return err
@@ -620,11 +635,19 @@ func (self *AgentInboxWatch) deliverThread(ctx context.Context, place *agentsPla
 					break
 				}
 			}
-			err = self.args.Delivery.Deliver(ctx, &AgentDelivery{Agent: target.name, Message: message, Wake: wake, Taints: message.Trust.Taints()})
+			receipt := self.handReceipt(key)
+			err = self.args.Delivery.Deliver(ctx, &AgentDelivery{Agent: target.name, Message: message, Wake: wake, Taints: message.Trust.Taints(), receipt: receipt})
 			if err != nil {
+				receipt.release()
 				return err
 			}
-			if err := self.taken.Take(target.name, thread.Thread, message.Message.Id); err != nil {
+			if receipt.isKept() {
+				// the run takes it as it journals it
+				continue
+			}
+			err = self.taken.Take(target.name, thread.Thread, message.Message.Id)
+			receipt.release()
+			if err != nil {
 				return err
 			}
 		}

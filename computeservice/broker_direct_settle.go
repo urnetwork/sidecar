@@ -99,6 +99,8 @@ type ComputeDirectSettleAnswer struct {
 	// For settled and repeat: what the network was charged, the whole charge as the call's row holds it.
 	AmountNanoUsd  int64
 	OverrunNanoUsd int64
+	// The budget the overrun ran past, by category and period.
+	BindingBudget string
 }
 
 // A served model the policy does not map to the declared entry (§6.6, §9.11), which BAL counts toward the network.
@@ -145,6 +147,7 @@ func (self *envComputeDirectLedger) SettleDirect(ctx context.Context, request *C
 	if answer.Outcome != nil {
 		result.AmountNanoUsd = answer.Outcome.AmountNanoUsd
 		result.OverrunNanoUsd = answer.OverrunNanoUsd
+		result.BindingBudget = answer.BindingBudget
 	}
 	return result, nil
 }
@@ -220,6 +223,7 @@ type computeDirectSettleResult struct {
 	chargeNanoUsd  int64
 	amountNanoUsd  int64
 	overrunNanoUsd int64
+	bindingBudget  string
 	// pending: when to ask again
 	retryAfter time.Duration
 }
@@ -381,6 +385,7 @@ func (self *computeDirectSettler) charge(ctx context.Context, flights *computeDi
 		result.chargeNanoUsd = chargeNanoUsd
 		result.amountNanoUsd = answer.AmountNanoUsd
 		result.overrunNanoUsd = answer.OverrunNanoUsd
+		result.bindingBudget = answer.BindingBudget
 	case controller.ComputeSettleReleased:
 		result.state = protocol.InferSettleState_INFER_SETTLE_STATE_RELEASED
 	case controller.ComputeSettleGone:

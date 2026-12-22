@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -218,6 +219,68 @@ func TestSchedulerWritesPastAnEntryBetween(t *testing.T) {
 			if written[sidecar.ProgramScheduleRunning] != hour || written[sidecar.ProgramScheduleCompleted] != hour {
 				t.Fatal(name, step, "the schedule holds", written)
 			}
+		}
+	}
+}
+
+// Streams whose every listing first tells between its number, from 1. What between does may list them again.
+type testScheduleListings struct {
+	sidecar.RecordStreams
+	between func(listing int)
+
+	stateLock sync.Mutex
+	count     int
+	within    bool
+}
+
+func (self *testScheduleListings) Streams(ctx context.Context, logId sidecar.Id) ([]*sidecar.RecordStreamHead, error) {
+	listing := func() int {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.within {
+			return 0
+		}
+		self.count++
+		self.within = true
+		return self.count
+	}()
+	if listing != 0 {
+		self.between(listing)
+		self.stateLock.Lock()
+		self.within = false
+		self.stateLock.Unlock()
+	}
+	return self.RecordStreams.Streams(ctx, logId)
+}
+
+// An entry this device signs and sends as one of an occurrence's reads is under way, after that read took the journal
+// and before it lists the vault, does not stop the run at any of them, and the run starts once.
+func TestSchedulerReadsPastAnEntrySentBetween(t *testing.T) {
+	r := newTestProgramRunner(t, 30*time.Minute)
+	world := r.world
+	at := 0
+	listings := &testScheduleListings{RecordStreams: world.device.tap.RecordStreams}
+	listings.between = func(listing int) {
+		if listing != at {
+			return
+		}
+		ref := testRecordAppend(t, world.record, testRecordNote(nil, "sent between"))
+		if err := world.record.Land(t.Context(), []*sidecar.RecordEntryRef{ref}); err != nil {
+			t.Error(err)
+		}
+	}
+	world.device.tap.RecordStreams = listings
+	r.at(time.Hour)
+	reads := listings.count
+	if reads < 4 {
+		t.Fatalf("an occurrence listed the vault %d times", reads)
+	}
+	for read := range reads {
+		listings.count, at = 0, read+1
+		world.records.clock.AdvanceTo(r.activated.Add(time.Duration(read+2) * time.Hour))
+		result, err := r.scheduler.RunDue(t.Context(), r.schedule)
+		if err != nil || result.Outcome != sidecar.ProgramScheduleCompleted || int(r.calls.Load()) != read+2 {
+			t.Errorf("with an entry in listing %d of %d: %+v, %v, after %d runs", at, reads, result, err, r.calls.Load())
 		}
 	}
 }

@@ -253,13 +253,24 @@ func (self *harnessAgent) reviewDirectory() string {
 }
 
 // Pins the checkout before the worker's first turn. A container with no repository has no diff, and a run whose
-// grant holds no commands changes no checkout.
-func (self *harnessAgent) pinReviewCheckout(ctx context.Context) {
+// grant holds no commands changes no checkout. A later item starts in its own copy, which closes before the prompt
+// ends, so its reviewer keeps the pin and the request of the reviewer before it for the turns after that. Where none came
+// before it, as when the person turned the review on since, the tree that the first pass's gate pinned stands in.
+func (self *harnessAgent) pinReviewCheckout(ctx context.Context, before *harnessDeliveryReviewer) {
 	reviewer := self.reviewer
-	if reviewer == nil || self.profile != HarnessProfileEnclave {
+	if reviewer == nil {
 		return
 	}
-	if !harnessHoldsRepository(self.harness.container) {
+	if self.delivery.laterActive != 0 {
+		if before != nil {
+			reviewer.checkout, reviewer.request = before.checkout, before.task.Task.Request
+		}
+		if checkout := self.delivery.checkout; checkout != nil && reviewer.checkout == nil {
+			reviewer.checkout = &harnessReviewCheckout{directory: harnessAttemptSource, tree: checkout.original}
+		}
+		return
+	}
+	if self.profile != HarnessProfileEnclave || !harnessHoldsRepository(self.harness.container) {
 		return
 	}
 	raw, err := self.reviewGit(ctx, harnessReviewSnapshot+`printf '%s\n' "$tree"`)
@@ -268,6 +279,19 @@ func (self *harnessAgent) pinReviewCheckout(ctx context.Context) {
 	}
 	if tree, err := harnessCheckoutOid(raw); err == nil {
 		reviewer.checkout = &harnessReviewCheckout{directory: self.reviewDirectory(), tree: tree}
+	}
+}
+
+// Back from a later item's copy to the prompt's own files, where the work to check is the delivery again: the person's
+// request, and the outputs that the run's own folder holds. What an item wrote and the run didn't take over is only in
+// the copy that closed and on the item's branch.
+func (self *harnessAgent) leaveLaterReview() {
+	if reviewer := self.reviewer; reviewer != nil && reviewer.request != "" {
+		reviewer.task.Task.Request, reviewer.request = reviewer.request, ""
+	}
+	self.amplifier.files = map[string]bool{}
+	for name := range self.delivery.outputs {
+		self.amplifier.files[name] = true
 	}
 }
 

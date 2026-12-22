@@ -24,6 +24,7 @@ func (self *Sidecar) UseEnclaveSshDialForTest(t testing.TB, dial SshDeviceDial) 
 	self.useSshDialsForTest(t, func(context.Context, Id, Id) (net.Conn, error) { return nil, ErrRemoteHarnessUnavailable }, dial)
 }
 
+// Puts both dials in place of the member's own, until the test ends.
 func (self *Sidecar) useSshDialsForTest(t testing.TB, dial, dialEnclave SshDeviceDial) {
 	t.Helper()
 	if !testing.Testing() {

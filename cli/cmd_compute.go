@@ -522,15 +522,10 @@ func runUrComputeCharges(ctx context.Context, cli *urCli, options docopt.Opts) e
 		cli.printf("  model %s, provider %s, member %s, agent %s, sidecar %s\n", urComputeName(row.Names.Model), urComputeName(row.Names.Provider),
 			urComputeName(row.Names.Member), urComputeName(row.Names.Agent), urComputeName(row.Names.Sidecar))
 		// a direct call's amount is the provider's whole charge, URnetwork covering nothing (Q-BAL-16 by the owner,
-		// QD-1678): the part of it past the call's budget reservation is said under it (QD-1713)
-		if 0 < charge.OverrunNanoUsd {
-			cli.printf("  includes %s charged past the budget's room\n", sidecar.ComputeMoneyText(charge.OverrunNanoUsd))
-			printUrComputeBindingBudget(cli, charge.BindingBudget, row.Names.Agent, charge.OverrunNanoUsd)
-			declared := charge.DeclaredId
-			if declared == "" {
-				declared = charge.CatalogId
-			}
-			cli.printf("  %s reserved for %s, served %s, declared %s\n", sidecar.ComputeMoneyText(charge.AmountNanoUsd-charge.OverrunNanoUsd), urComputeName(row.Names.Agent), charge.CatalogId, declared)
+		// QD-1678): which budget it ran past, and the model that served in place of the one declared, are said under it
+		// (§44.4, §44.8)
+		if note := row.DirectCharge(); note != nil {
+			cli.printf("  %s\n", note.Text())
 		}
 	}
 	if view.NextCursor != "" {
@@ -705,6 +700,8 @@ func runUrComputeBudgetRaise(ctx context.Context, cli *urCli, options docopt.Opt
 		if result.Outcome != sidecar.ComputeBudgetRaisePending || result.ApprovalId == nil {
 			return fmt.Errorf("the raise answered %q", result.Outcome)
 		}
+		// the polls ask about this approval, so a denial ends the command instead of asking the person again
+		params.ApprovalId = result.ApprovalId
 		if !prompted {
 			cli.printf("approval pending: run ur approve %s on an approval-capable device; waiting\n", result.ApprovalId)
 			prompted = true

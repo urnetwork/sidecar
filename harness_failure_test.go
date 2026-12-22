@@ -150,6 +150,26 @@ func TestHarnessFailureChoiceOffers(t *testing.T) {
 		t.Fatalf("after the raise: %q", harnessStopReason(events[len(events)-1]))
 	}
 
+	// an agent opened with no budget of its own is held to the device's default, which is raised the same way; where the
+	// device holds none there is nothing to raise
+	for _, held := range []uint64{5 * 1000 * 1000 * 1000, 0} {
+		router = newHarnessScriptedRouter(t)
+		defaults := &harnessTestDefaultRaiser{capNanoUsd: held}
+		world = newHarnessTestWorld(t, router, nil, &HarnessArgs{BudgetRaiser: defaults})
+		agent = world.agent(t, nil)
+		defer world.harness.UiBroker().AttachPerson(agent.Run().Id())()
+		log = harnessCollect(t, agent)
+		router.script(&harnessScriptedCall{refuse: &InferError{Code: InferErrorInsufficientQuota, Reason: InferQuotaReasonBudget,
+			Budget: ComputeBudgetNameAgent, Period: "day", Model: harnessTestModel, Message: "the agent budget for the day ran out"}})
+		agent.Prompt(context.Background(), "go", nil)
+		request = asked(world, agent, log)
+		if slices.Contains(request.Options, HarnessFailureRaiseBudget) != (held != 0) {
+			t.Fatalf("the choice of an agent with the default budget %d: %+v", held, request)
+		}
+		world.harness.UiBroker().Respond(&HarnessUiResponse{Id: request.Id, Cancelled: true})
+		log.until(t, HarnessEventAgentSettled)
+	}
+
 	// a budget that is not the agent's: raising the agent's would leave it standing, so no raise is offered
 	router = newHarnessScriptedRouter(t)
 	world = newHarnessTestWorld(t, router, nil, &HarnessArgs{BudgetRaiser: raiser})
@@ -243,6 +263,16 @@ func (self *harnessTestRaiser) BudgetRaise(ctx context.Context, raise *HarnessBu
 	stored.Action.Kind = uint32(SidecarActionComputeBudgetRaise)
 	return &HarnessAuthorizeRequest{Kind: SidecarActionComputeBudgetRaise, Action: stored, PolicyRisk: SidecarRiskNormal,
 		AgentAskedRisk: SidecarRiskNormal, Effect: &harnessTestEffect{}}, nil
+}
+
+// A raiser that holds every agent to one default cap.
+type harnessTestDefaultRaiser struct {
+	harnessTestRaiser
+	capNanoUsd uint64
+}
+
+func (self *harnessTestDefaultRaiser) BudgetCap(ctx context.Context, raise *HarnessBudgetRaise) (uint64, error) {
+	return self.capNanoUsd, nil
 }
 
 func (self *harnessTestRaiser) count() int {
