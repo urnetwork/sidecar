@@ -564,7 +564,17 @@ func (self *SidecarConfigFollower) CurrentConfigKey(ctx context.Context) (*EvsRe
 	if err != nil {
 		return nil, err
 	}
-	return self.args.Gkm.EnsureWritable(ctx, repoId)
+	repoKey, err := self.args.Gkm.EnsureWritable(ctx, repoId)
+	if sealer, ok := self.args.Gkm.(configReaderSealer); ok && errors.Is(err, ErrGkmNotWriter) {
+		// an agents' enclave and a tagged sidecar only read the config, and file statements about themselves all the same
+		return sealer.EnsureSealable(ctx, repoId)
+	}
+	return repoKey, err
+}
+
+// The key client's answer to a device that seals to the config's generation and may not rotate it.
+type configReaderSealer interface {
+	EnsureSealable(ctx context.Context, repoId Id) (*EvsRepoKey, error)
 }
 
 // The config repo's key of generation, from the key client: nil before the follower stands, with no key client, and for

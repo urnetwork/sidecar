@@ -29,6 +29,10 @@
 //	                that is not (KF7). A token refused for good, the exchange's or gkm's 401, is no unreachability:
 //	                the write ends at step 2 with that refusal and seals nothing from the keychain
 //	                (gkmTokenRefused), so a revoked device's own lagging state never carries its write
+//	EnsureSealable  steps 1, 2, 4 and 5 for a device that reads the repo and writes none of it, as an agents' enclave
+//	                and a tagged sidecar read the config: a statement it files about itself in the authorization log
+//	                is sealed to the config's current generation (§17.9), and it neither commits nor rotates. It waits,
+//	                ErrGkmWait, for a writer to rotate past a shrink, so nothing is sealed to a key a non-reader holds
 //	ForgetRepo      §11.12's shred: every record of the repo in the keychain, its RK_g, GenRotates, draft, pins,
 //	                pending and sync records, and its group's MLS state
 //
@@ -228,8 +232,14 @@ func (self *gkmGroupManager) ensureWritableInFlow(ctx context.Context) (*EvsRepo
 		return nil, err
 	}
 
+	return self.coveredNewestInFlow(ctx)
+}
+
+// Steps 4 and 5: the newest generation's key, only while that generation covers everything this device's state shows.
+func (self *gkmGroupManager) coveredNewestInFlow(ctx context.Context) (*EvsRepoKey, error) {
+	client := self.client
 	// 4
-	state, err = client.currentState()
+	state, err := client.currentState()
 	if err != nil {
 		return nil, err
 	}
@@ -262,6 +272,41 @@ func (self *gkmGroupManager) ensureWritableInFlow(ctx context.Context) (*EvsRepo
 	}
 	// 5
 	return client.withFirst(self.repoId, top.key)
+}
+
+// The generation a device that only reads the repo seals a statement about itself to. See the file header.
+func (self *GkmGroupClient) EnsureSealable(ctx context.Context, repoId Id) (*EvsRepoKey, error) {
+	manager := self.manager(repoId)
+	manager.flowLock.Lock()
+	defer manager.flowLock.Unlock()
+	return manager.ensureSealableInFlow(ctx)
+}
+
+// EnsureSealable with the group's flow held.
+func (self *gkmGroupManager) ensureSealableInFlow(ctx context.Context) (*EvsRepoKey, error) {
+	client := self.client
+	state, err := client.currentState()
+	if err != nil {
+		return nil, err
+	}
+	if state.Repo(self.repoId) == nil {
+		return nil, fmt.Errorf("%w: repo %s", ErrGkmNoRepo, self.repoId)
+	}
+	row := state.SidecarRow(client.args.SidecarId)
+	_, reads := gkmFindId(state.RepoReadersAt(self.repoId, client.clock.Now()), client.args.SidecarId)
+	if !gkmRowStanding(row) || gkmRowReadOnly(row) || !reads {
+		return nil, fmt.Errorf("%w: it seals nothing of the repo", ErrGkmNotWriter)
+	}
+	// it takes what gkm holds and commits nothing: a rotation that is due is a writer's
+	if err := self.takeGenerationsInFlow(ctx, state); err != nil {
+		if !gkmUnreachable(ctx, err) {
+			return nil, err
+		}
+		if client.log.V(1).Enabled() {
+			client.log.Infof("[gkm]unreachable, sealing on what the keychain holds: %v", err)
+		}
+	}
+	return self.coveredNewestInFlow(ctx)
 }
 
 // Steps 2 and 3 with gkm reachable: the leaf's catch-up or resync, the pending engine's commits and its rotation;
