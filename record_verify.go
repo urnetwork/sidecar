@@ -134,7 +134,7 @@ func VerifyRecordEntry(auth RecordAuthView, logId Id, signedBytes []byte, arriva
 		}
 	}
 	if recordProgramKind(header.Kind()) {
-		vaultId, ok := recordProgramVault(judged, writerId)
+		vaultId, ok := recordOwnStreamVault(judged, writerId, header.Kind())
 		if !ok && recordProgramRunnerHeader(header) {
 			_, vaultId, ok = recordProgramRunnerVault(judged, writerId)
 			header.programRunner = ok

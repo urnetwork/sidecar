@@ -44,8 +44,9 @@ type RgAccess struct {
 	Repos    []*RgRepo
 	Taint    func(context.Context) error
 	Mark     func(context.Context, HarnessMark) error
-	Secret   func([]byte) bool
-	Now      time.Time
+	// What refuses the whole result instead of being marked in it.
+	Secret func([]byte) bool
+	Now    time.Time
 	// The caller is an app on a phone, as its host says: a phone's read budget on whatever system the app was built for.
 	Mobile bool
 }

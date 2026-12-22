@@ -262,7 +262,8 @@ func (self directoryReaderStreams) ReadErasures(ctx context.Context, repoId Id, 
 }
 
 // The client's part of name, made by build at its first ask and kept: nil when build answers nil, which is asked
-// again at the next call.
+// again at the next call. build runs under the client's stateLock, so it calls nothing of the client's: a build that
+// does goes through composedPart.
 func (self *DirectoryClient) part(name string, build func() any) any {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -274,6 +275,25 @@ func (self *DirectoryClient) part(name string, build func() any) any {
 		self.parts[name] = part
 	}
 	return part
+}
+
+// A part whose build asks the client for its other parts or adds a hook.
+type directoryComposedPart struct {
+	// one build at a time; the client's stateLock is only ever taken under it, never the other way
+	buildLock sync.Mutex
+	// what build answered, nil until it answers one
+	made any
+}
+
+// part for such a build, which part itself cannot run: it builds under the stateLock those calls take.
+func (self *DirectoryClient) composedPart(name string, build func() any) any {
+	composed := self.part(name, func() any { return &directoryComposedPart{} }).(*directoryComposedPart)
+	composed.buildLock.Lock()
+	defer composed.buildLock.Unlock()
+	if composed.made == nil {
+		composed.made = build()
+	}
+	return composed.made
 }
 
 // Adds what a part runs after each sync the loop finished without error, with no lock held.
