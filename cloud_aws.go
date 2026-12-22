@@ -95,6 +95,9 @@ var (
 	// was deleted or disabled, or the role removed, in the AWS console. The app says that its access was removed
 	// there and offers the sign-in again (§11.3's kept credential).
 	errCloudAwsAccessRemoved = errors.New("aws refused this device's access to the stack")
+	// errCloudAwsHeld means AWS refused the act for the account's quota, its standing, or the machines the zone has
+	// left; the device's access stands. The refusal's code says which (cloudAwsHoldReason).
+	errCloudAwsHeld = errors.New("aws holds the account back")
 	// errCloudAwsResponse means an AWS answer was refused whole: too long, malformed, or not what the call asked.
 	errCloudAwsResponse = errors.New("aws answered with a response that was refused")
 )
@@ -283,6 +286,8 @@ func cloudAwsRefusal(err error) error {
 		return nil
 	case errors.Is(err, ErrCloud):
 		return err
+	case errors.Is(err, errCloudAwsHeld) && errors.As(err, &statusError):
+		return cloudRefusal(CloudCodeRefused, cloudAwsHoldReason(statusError.code)+" ("+statusError.code+")")
 	case errors.Is(err, errCloudAwsAccessRemoved):
 		return cloudRefusal(CloudCodeAccessRemoved, "AWS refused this device's access: its trust anchor, profile or role was removed or disabled in the AWS console; sign in again")
 	case errors.Is(err, errCloudAwsNotOffered):
@@ -761,7 +766,7 @@ func (self *cloudAwsAdapter) Status(ctx context.Context, stack *CloudStackResour
 	if len(instances) != 1 {
 		return &CloudVmStatus{State: "gone"}, nil
 	}
-	status := &CloudVmStatus{State: cloudAwsVmState(instances[0].state), MachineType: instances[0].instanceType}
+	status := &CloudVmStatus{State: cloudAwsVmState(instances[0].state), MachineType: instances[0].instanceType, Reason: instances[0].stopReason}
 	if volumeId := stack.Names[cloudAwsNameVolume]; volumeId != "" {
 		volumes, err := cloudAwsDescribeVolumes(ctx, self.client, self.config, session, stack.Region, stack.StackId, volumeId, now)
 		if err != nil {

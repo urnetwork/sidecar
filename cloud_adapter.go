@@ -72,6 +72,9 @@ type CloudVmStatus struct {
 	State       string `json:"state"`
 	MachineType string `json:"machine_type"`
 	DataDiskGiB int64  `json:"data_disk_gib"`
+	// Why the cloud stopped the VM, in its own words (DESIGN.md §18's CloudSetup: a stop the cloud made); empty for a
+	// VM that runs, one the person stopped, and a stop the cloud says nothing of.
+	Reason string `json:"reason,omitempty"`
 }
 
 // A device's identity the cloud trusts for a stack (D-ENC-21): its stack CA certificate, public, and that
