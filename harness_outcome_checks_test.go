@@ -229,6 +229,44 @@ func TestHarnessMentorDeliveryOnMeter(t *testing.T) {
 	}
 }
 
+// The mentor checks the work itself at delivery: it reads the patch of what the run's tools changed beside the task.
+func TestHarnessMentorDeliveryReadsChanges(t *testing.T) {
+	router := newHarnessScriptedRouter(t, testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh), testInferRemoteEntry("engy", "mentor", ComputeLabelA1, InferEffortHigh))
+	settings := DefaultHarnessSettings()
+	settings.DeliveryReview.ReviewFileByteCount = 64
+	world := newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{"edit": harnessToolSpecs["edit"]}, &HarnessArgs{Settings: settings})
+	agent := world.agent(t, &HarnessAgentSpec{Mentor: "engy-mentor-high"}).(*harnessAgent)
+	for name, text := range map[string]string{"week.txt": "one\ntwo\nthree\n", "long.txt": "first\n" + strings.Repeat("x", 64)} {
+		if _, err := agent.workspace.WriteFile(name, []byte(text)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const task = "Number the second day."
+	router.script(harnessToolsCall([3]string{"1", "edit", `{"path":"week.txt","edits":[{"oldText":"two","newText":"2"}]}`}),
+		harnessToolsCall([3]string{"2", "edit", `{"path":"long.txt","edits":[{"oldText":"first","newText":"1"}]}`}), harnessTextCall("Numbered it."), harnessTextCall("PASS"))
+	log := harnessCollect(t, agent)
+	if err := agent.Prompt(t.Context(), task, nil); err != nil {
+		t.Fatal(err)
+	}
+	log.until(t, HarnessEventAgentSettled)
+	requests := router.made()
+	if len(requests) != 4 || requests[3].Model != "engy-mentor-high" {
+		t.Fatalf("%d requests were made", len(requests))
+	}
+	read := ""
+	for _, message := range requests[3].Messages {
+		read += message.Text()
+	}
+	for _, part := range []string{task, "--- a/week.txt\n+++ b/week.txt\n", "\n-two\n+2\n", "changes not shown", "long.txt"} {
+		if !strings.Contains(read, part) {
+			t.Errorf("the mentor read %q, without %q", read, part)
+		}
+	}
+	if strings.Contains(read, "xxx") {
+		t.Errorf("the mentor read a file over the bound: %q", read)
+	}
+}
+
 // The open run's record holds the pairing as the person left it.
 func TestHarnessMentorSwitchKeptWithOpenRun(t *testing.T) {
 	store := newTestAgentsStore()

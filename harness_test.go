@@ -165,6 +165,8 @@ type harnessTestJournal struct {
 	turnEnds int
 	// called with each node before it is kept; an error fails the journal
 	gate func(node *HarnessJournalNode) error
+	// called as each turn's record leaves, after its agent_settled
+	leaving func()
 }
 
 func newHarnessTestJournal(t *testing.T) *harnessTestJournal {
@@ -220,6 +222,9 @@ func (self *harnessTestJournal) node(runId Id, id string) *HarnessJournalNode {
 
 // Counts a turn's end.
 func (self *harnessTestJournal) TurnEnd(ctx context.Context, runId Id) error {
+	if self.leaving != nil {
+		self.leaving()
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.turnEnds += 1
@@ -753,6 +758,97 @@ func TestHarnessPromptWhileRunningRefused(t *testing.T) {
 		t.Fatalf("a prompt once idle: %v", err)
 	}
 	log.until(t, HarnessEventAgentSettled)
+}
+
+// Once agent_settled is out the views read the agent idle, so a prompt that comes while the turn's record still leaves
+// waits for it instead of being refused, and no longer than its caller does.
+func TestHarnessPromptWaitsForASettledRunToLeave(t *testing.T) {
+	router := newHarnessScriptedRouter(t)
+	router.script(harnessTextCall("first answer"), harnessTextCall("second answer"))
+	world := newHarnessTestWorld(t, router, nil, nil)
+	leave := make(chan struct{})
+	world.journal.leaving = func() { <-leave }
+	agent := world.agent(t, nil)
+	log := harnessCollect(t, agent)
+	if err := agent.Prompt(t.Context(), "first", nil); err != nil {
+		t.Fatal(err)
+	}
+	log.until(t, HarnessEventAgentSettled)
+	if !agent.Running() {
+		t.Fatal("the run left before its record did")
+	}
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := agent.Prompt(gone, "given up", nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a prompt whose caller left while the settled run leaves: %v", err)
+	}
+	prompted := make(chan error, 1)
+	go func() { prompted <- agent.Prompt(t.Context(), "second", nil) }()
+	close(leave)
+	if err := <-prompted; err != nil {
+		t.Fatalf("a prompt while the settled run leaves: %v", err)
+	}
+	log.until(t, HarnessEventAgentSettled)
+	made := router.made()
+	if len(made) != 2 || made[1].Messages[len(made[1].Messages)-1].Text() != "second" {
+		t.Fatalf("%d model requests, the last without the second prompt", len(made))
+	}
+}
+
+// A steer or follow-up that comes after the run read its queues for the last time starts a turn of its own, where it
+// waited for a turn nobody starts. A run the person stopped keeps it queued.
+func TestHarnessLateMessageStartsATurn(t *testing.T) {
+	queues := map[string]func(agent HarnessAgent, text string){
+		"steer":     func(agent HarnessAgent, text string) { agent.Steer(text) },
+		"follow-up": func(agent HarnessAgent, text string) { agent.FollowUp(text) },
+	}
+	for name, queue := range queues {
+		for _, aborted := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/aborted=%t", name, aborted), func(t *testing.T) {
+				router := newHarnessScriptedRouter(t)
+				first := harnessTextCall("first answer")
+				if aborted {
+					first.release = make(chan struct{})
+				}
+				router.script(first, harnessTextCall("late answer"))
+				world := newHarnessTestWorld(t, router, nil, nil)
+				leave := make(chan struct{})
+				world.journal.leaving = func() { <-leave }
+				agent := world.agent(t, nil)
+				log := harnessCollect(t, agent)
+				if err := agent.Prompt(t.Context(), "first", nil); err != nil {
+					t.Fatal(err)
+				}
+				if aborted {
+					<-router.called
+					agent.Abort()
+				}
+				log.until(t, HarnessEventAgentSettled)
+				queue(agent, "one more thing")
+				close(leave)
+				if !aborted {
+					log.until(t, HarnessEventAgentSettled)
+				}
+				if err := agent.WaitForIdle(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				made, inner := router.made(), agent.(*harnessAgent)
+				steering, followUps := inner.queues()
+				if aborted {
+					if len(made) != 1 || len(steering)+len(followUps) != 1 {
+						t.Fatalf("after an abort %d model requests and %d queued", len(made), len(steering)+len(followUps))
+					}
+					return
+				}
+				if len(made) != 2 || made[1].Messages[len(made[1].Messages)-1].Text() != "one more thing" {
+					t.Fatalf("%d model requests, the last without the late message", len(made))
+				}
+				if len(steering)+len(followUps) != 0 {
+					t.Fatal("the late message is still queued")
+				}
+			})
+		}
+	}
 }
 
 // A steer is delivered after the current turn, before the next model request.

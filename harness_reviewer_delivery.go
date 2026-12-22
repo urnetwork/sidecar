@@ -292,6 +292,10 @@ func (self *harnessAgent) beginDeliveryReview(ctx context.Context, request strin
 	self.closeDeliveryReview()
 	self.reviewer = nil
 	self.reviewBase.Store(nil)
+	if self.spec.Mentor != "" {
+		// the mentor reads the run's changes at delivery too, though no reviewer is set
+		self.reviewBase.Store(newHarnessReviewBase(self.harness.settings.DeliveryReview.ReviewFileByteCount))
+	}
 	choice, err := self.reviewChoice(ctx)
 	if err != nil || choice == nil {
 		return err

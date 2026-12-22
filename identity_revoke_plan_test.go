@@ -157,7 +157,18 @@ func TestPreviewDeviceRevokeRefusals(t *testing.T) {
 	world.authority.edit(func() {
 		world.authority.sidecars[agentId] = &AclSidecar{Row: &bridge.SidecarRow{SidecarId: agentId.Bytes(), Sponsor: world.memberId.Bytes()}, TagIds: []Id{NewId()}}
 	})
-	for name, sidecarId := range map[string]Id{"another member's device": foreignId, "a tagged agent": agentId, "an unknown id": NewId()} {
+	enclaveId, foreignEnclaveId := NewId(), NewId()
+	for sidecarId, memberId := range map[Id]Id{enclaveId: world.memberId, foreignEnclaveId: NewId()} {
+		world.authority.edit(func() {
+			world.authority.sidecars[sidecarId] = &AclSidecar{MemberId: memberId, TagIds: []Id{NewId(), NewId()}, Row: &bridge.SidecarRow{
+				SidecarId: sidecarId.Bytes(), MemberId: memberId.Bytes(), Sponsor: memberId.Bytes(), Capabilities: configCapabilityEnclave}}
+		})
+	}
+	if code := preview(enclaveId); code != "ok" {
+		t.Errorf("the member's own agents' enclave: %s", code)
+	}
+	for name, sidecarId := range map[string]Id{"another member's device": foreignId, "a tagged agent": agentId, "another member's enclave": foreignEnclaveId,
+		"an unknown id": NewId()} {
 		if code := preview(sidecarId); code != DeviceRevokeCodeNotOwn {
 			t.Errorf("%s: %s", name, code)
 		}

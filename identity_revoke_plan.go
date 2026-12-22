@@ -5,8 +5,9 @@
 //	caller   this sidecar, approval-capable for its member M and not suspended, as the log says
 //	         (SidecarRevokeAuthority.ApprovalCapable): else REVOKE_NOT_CAPABLE, a read_only page Worker, a quick burner,
 //	         a tagged sidecar and an unconsented device included
-//	scope    a sidecar whose untagged admission names M, parked, stale, revoked and admin-admitted ones included: never
-//	         this sidecar (REVOKE_SELF), nor another member's, a tagged one M sponsors or an unknown id (REVOKE_NOT_OWN)
+//	scope    a sidecar whose untagged admission names M, parked, stale, revoked and admin-admitted ones included, or an
+//	         agents' enclave of M's: never this sidecar (REVOKE_SELF), nor another member's, another tagged one M sponsors
+//	         or an unknown id (REVOKE_NOT_OWN)
 //	reasons  lost: no cascade, and lostAt and sinceN are ignored; compromise: since_n is the first entry timed at or
 //	         after the loss time (SidecarAuthority.ProposedSince), which a person may move earlier, never later, never
 //	         past the tip, and never from a loss time in the future (REVOKE_SINCE)
@@ -280,8 +281,10 @@ func (self *Sidecar) deriveDeviceRevoke(authority SidecarAuthority, identity *Si
 	if sidecarId == identity.SidecarId {
 		return refuse(DeviceRevokeCodeSelf)
 	}
+	// an agents' enclave is one of its sponsor's devices, though its admission carries tags too (DESIGN-COMPUTE §11.4), and
+	// its removal is a revocation by the device that approved it (§11.11)
 	target := authority.Admission(sidecarId)
-	if target == nil || target.Row == nil || 0 < len(target.TagIds) || target.MemberId != own.MemberId {
+	if target == nil || target.Row == nil || 0 < len(target.TagIds) && !configRowEnclave(target.Row) || target.MemberId != own.MemberId {
 		return refuse(DeviceRevokeCodeNotOwn)
 	}
 	pin := authority.Pin()
