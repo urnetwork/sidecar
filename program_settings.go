@@ -62,6 +62,8 @@ type ProgramSettings struct {
 	ArchiveMemoryMaxByteCount int64 `settings:"zero"`
 	// Schedules per member. Zero allows none.
 	ScheduleMaxCount int
+	// How long a runner waits before it reads its schedules again after a read that failed. Zero never reads again.
+	ScheduleReadRetryInterval time.Duration
 	// Scheduled runs per program per day. Zero allows none.
 	ScheduleRunDayMaxCount int
 	// Minimum whole hours for an "every" trigger. Zero is outside the trigger's range.
@@ -176,6 +178,7 @@ func DefaultProgramSettings() *ProgramSettings {
 		NameMaxByteCount:           255,
 		ArchiveMemoryMaxByteCount:  1024 * 1024,
 		ScheduleMaxCount:           20,
+		ScheduleReadRetryInterval:  time.Minute,
 		ScheduleRunDayMaxCount:     24,
 		EveryMinHours:              DefaultProgramActionSettings().TriggerEveryMinHours,
 		EveryMaxHours:              DefaultProgramActionSettings().TriggerEveryMaxHours,

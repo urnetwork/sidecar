@@ -9,6 +9,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 )
 
 // A confirmed button and a trusted manifest still leave the private
@@ -175,6 +176,43 @@ func TestProgramTemplateRecurringSuites(t *testing.T) {
 		slices.Sort(suites)
 		if !slices.Equal(suites, row.suites) || len(preview.suites) != row.added || !slices.Equal(preview.Unsupported, row.unsupported) || len(preview.MissingPins) != 0 {
 			t.Errorf("%s on %v runs %v, %d of them the gate's, without %v", row.template, row.files, suites, len(preview.suites), preview.Unsupported)
+		}
+	}
+}
+
+// Stands still at one moment.
+type testTemplateMoment struct {
+	RealClock
+	at time.Time
+}
+
+func (self testTemplateMoment) Now() time.Time { return self.at }
+
+// §29.10, §35.5: every template's default trigger names no window, so its runs
+// take the default any run takes, from their start. A window keeps its own end.
+func TestProgramTemplateRunDeadline(t *testing.T) {
+	at := time.Date(2026, 12, 14, 6, 0, 0, 0, time.UTC)
+	settings := DefaultHarnessSettings()
+	settings.Deadline.Default = 40 * time.Minute
+	for _, test := range []struct {
+		start    time.Time
+		harness  *HarnessSettings
+		deadline time.Time
+	}{
+		{start: at.Add(30 * time.Minute), harness: settings, deadline: at.Add(30 * time.Minute)},
+		{harness: settings, deadline: at.Add(40 * time.Minute)},
+		{deadline: at.Add(DefaultHarnessSettings().Deadline.Default)},
+	} {
+		scheduler := &ProgramScheduler{Clock: testTemplateMoment{at: at}, runner: &Sidecar{settings: &SidecarSettings{Harness: test.harness}}}
+		deadline, err := scheduler.templateDeadline(t.Context(), &ProgramScheduledStart{Deadline: test.start})
+		if err != nil || !deadline.Equal(test.deadline) || !deadline.After(at) {
+			t.Fatalf("a run from %s with the window's end %s ends %s, want %s: %v", at, test.start, deadline, test.deadline, err)
+		}
+	}
+	for _, template := range readTemplateRelease(templateRelease) {
+		trigger, err := ParseProgramTrigger(template.Template.Trigger, "Etc/UTC", DefaultProgramSettings())
+		if err != nil || trigger.Window() != 0 {
+			t.Fatalf("%s runs %q: %v", template.Template.Id, template.Template.Trigger, err)
 		}
 	}
 }

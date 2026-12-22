@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -186,5 +187,110 @@ func TestSchedulerWatchTerminalAndOff(t *testing.T) {
 	}
 	if runner.calls.Load() != 2 {
 		t.Fatal("a refusal was retried or a withdrawn schedule ran")
+	}
+}
+
+// Waits for the runner's timer at at.
+func awaitTestScheduleTimer(t *testing.T, runner *testProgramRunner, at time.Time, done <-chan error) {
+	t.Helper()
+	for {
+		pending, added := runner.world.records.clock.WatchTimers()
+		if slices.ContainsFunc(pending, at.Equal) {
+			return
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("the watch ended before its timer: %v", err)
+		case <-t.Context().Done():
+			t.Fatal(t.Context().Err())
+		case <-added:
+		}
+	}
+}
+
+// Fails every read of the runner's schedules while away is set, as a store out of reach does.
+func (self *testProgramRunner) awayWhile(away *atomic.Bool) {
+	eligible := self.scheduler.Eligible
+	self.scheduler.Eligible = func(ctx context.Context, device sidecar.Id) error {
+		if away.Load() {
+			return errors.New("synthetic store is out of reach")
+		}
+		return eligible(ctx, device)
+	}
+}
+
+// An occurrence that comes due while the store is out of reach runs once it answers, within the catch-up window, and
+// the schedule goes on.
+func TestSchedulerRunsOnceTheStoreAnswers(t *testing.T) {
+	r := newTestProgramRunner(t, time.Hour)
+	clock := r.world.records.clock
+	retry := sidecar.DefaultProgramSettings().ScheduleReadRetryInterval
+	away := &atomic.Bool{}
+	r.awayWhile(away)
+	done := make(chan error, 1)
+	outcomes := make(chan sidecar.ProgramScheduleResult, 2)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		done <- r.scheduler.WatchSchedule(ctx, r.schedule, make(chan struct{}), func(result sidecar.ProgramScheduleResult) { outcomes <- result })
+	}()
+	first := r.activated.Add(time.Hour)
+	awaitTestScheduleTimer(t, r, first, done)
+	away.Store(true)
+	clock.AdvanceTo(first)
+	awaitTestScheduleTimer(t, r, first.Add(retry), done)
+	if r.calls.Load() != 0 || len(outcomes) != 0 {
+		t.Fatal("a run started from schedules that were not read")
+	}
+	away.Store(false)
+	clock.Advance(retry)
+	awaitTestScheduleTimer(t, r, first.Add(time.Hour), done)
+	if outcome := <-outcomes; outcome.Outcome != sidecar.ProgramScheduleCompleted || !outcome.Due.Equal(first) || r.calls.Load() != 1 {
+		t.Fatalf("the late occurrence came to %+v after %d runs", outcome, r.calls.Load())
+	}
+}
+
+// A change read while the store is out of reach ends no schedule: the person hears of it once, the armed run starts at
+// its time, and the schedules are read again by themselves.
+func TestSchedulerWatchOutlivesAFailedRead(t *testing.T) {
+	r := newTestProgramRunner(t, time.Hour)
+	clock := r.world.records.clock
+	retry := sidecar.DefaultProgramSettings().ScheduleReadRetryInterval
+	away := &atomic.Bool{}
+	r.awayWhile(away)
+	done := make(chan error, 1)
+	notices := make(chan sidecar.ProgramScheduleNotice, 4)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		done <- r.scheduler.Watch(ctx, func(event sidecar.ProgramScheduleNotice) { notices <- event })
+	}()
+	first := r.activated.Add(time.Hour)
+	awaitTestScheduleTimer(t, r, first, done)
+	away.Store(true)
+	r.world.edit(func(program *sidecar.Program) { program.Name = "Renamed" })
+	event := <-notices
+	if event.Err == nil || event.ScheduleId != (sidecar.Id{}) {
+		t.Fatalf("the failed read's notice was %+v", event)
+	}
+	again := clock.Now().Add(retry)
+	awaitTestScheduleTimer(t, r, again, done)
+	clock.Advance(retry)
+	awaitTestScheduleTimer(t, r, again.Add(retry), done)
+	if len(notices) != 0 {
+		t.Fatal("the person heard of one outage twice")
+	}
+	away.Store(false)
+	clock.AdvanceTo(first)
+	select {
+	case event := <-notices:
+		if event.Err != nil || event.ScheduleId != r.schedule || event.Result.Outcome != sidecar.ProgramScheduleCompleted {
+			t.Fatalf("the armed occurrence came to %+v", event)
+		}
+	case err := <-done:
+		t.Fatalf("the watch ended with the failed read: %v", err)
+	}
+	if r.calls.Load() != 1 {
+		t.Fatal(r.calls.Load())
 	}
 }
