@@ -226,7 +226,7 @@ func (self *Harness) RunCard(ctx context.Context, agentId, runId Id) (*HarnessRu
 	card.Clock.phaseAt(card.At, self.settings.Deadline)
 	card.Fit = agent.deadlineFit(card.At)
 	agent.run.work.fillCard(card)
-	card.Hosts = self.hosts.cardHosts(ctx)
+	card.Hosts = self.hostPool().cardHosts(ctx)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -337,7 +337,7 @@ func (self *HarnessRunCard) Lines() []string {
 		}
 	}
 	for _, cut := range self.Fit.Cuts {
-		lines = append(lines, fmt.Sprintf("Cut %s → later · %s", HarnessSanitizeLine(cut.Step), HarnessSanitizeLine(cut.Why)))
+		lines = append(lines, cut.Line())
 	}
 	for _, result := range self.Results {
 		heading := "First pass"

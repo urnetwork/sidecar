@@ -10,6 +10,7 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"runtime"
+	"testing"
 )
 
 // A generated sidecar id is the only input to the status path.
@@ -102,7 +103,40 @@ func (self *Sidecar) saveHarnessHost(ctx context.Context, sample HarnessHostSamp
 	return err
 }
 
-// Resolve the identity at construction, and verify it again whenever a
+// The machine a test binary's Sidecar runs on unless the test scripts one:
+// idle, cool and never short of memory. No test then waits for the load of
+// the host it happens to share. testing.Testing reads true only in a binary
+// go test linked, so a daemon always reads its own counters.
+type harnessCalmMeter struct{}
+
+// Eight cores keep the fixed counts of jobs and agents as they are.
+func (self harnessCalmMeter) Measure(ctx context.Context, sample *HarnessHostSample) error {
+	sample.Model, sample.Physical, sample.Logical = "test", 8, 8
+	sample.Total, sample.Available = 64<<30, 48<<30
+	sample.Volumes = []HarnessHostVolume{{Name: "workspace", Total: 1 << 40, Free: 900 << 30, BytesPerSecond: 1 << 30}}
+	sample.Battery, sample.Thermal = 1, "nominal"
+	return nil
+}
+
+// It never warns.
+func (self harnessCalmMeter) WatchPressure(notify func()) func() { return func() {} }
+
+// Keep one pool for as long as the device keeps its identity. While it has
+// none, as before the first unlock, the pool it had stays and grants nothing.
+func (self *Sidecar) harnessHostsOpener(harness *Harness) func(*HarnessHostPool) *HarnessHostPool {
+	return func(current *HarnessHostPool) *HarnessHostPool {
+		identity := self.Identity()
+		if identity == nil {
+			return current
+		}
+		if current != nil && current.owner == identity.SidecarId && current.network == identity.NetworkId {
+			return current
+		}
+		return self.nativeHarnessHosts(harness)
+	}
+}
+
+// Resolve the identity when the pool opens, and verify it again whenever a
 // sample is read. Re-enrollment cannot release data from the previous device.
 func (self *Sidecar) nativeHarnessHosts(harness *Harness) *HarnessHostPool {
 	identity := self.Identity()
@@ -112,6 +146,15 @@ func (self *Sidecar) nativeHarnessHosts(harness *Harness) *HarnessHostPool {
 	id := identity.SidecarId
 	sampler := &harnessNativeMeter{}
 	source := HarnessHostSource{SidecarId: id, Local: true, openPressure: openHarnessPressure, Enclave: harness.profile() == HarnessProfileEnclave, Phone: runtime.GOOS == "android" || runtime.GOOS == "ios", Save: self.saveHarnessHost}
+	meter := harness.settings.hostMeter
+	if meter == nil && testing.Testing() {
+		meter = harnessCalmMeter{}
+	}
+	if meter != nil {
+		source.openPressure = func(notify func()) *harnessPressureWatch {
+			return newHarnessPressureWatch(func() {}, func() {}, meter.WatchPressure(notify))
+		}
+	}
 	source.Allowed = func(ctx context.Context) bool {
 		current := self.Identity()
 		return ctx.Err() == nil && current != nil && current.SidecarId == id && current.NetworkId == identity.NetworkId
@@ -121,6 +164,12 @@ func (self *Sidecar) nativeHarnessHosts(harness *Harness) *HarnessHostPool {
 			return nil, err
 		}
 		sample := &HarnessHostSample{SidecarId: id, At: harness.clock.Now(), Foreground: harness.inForeground(), Model: runtime.GOARCH}
+		if meter != nil {
+			if err := meter.Measure(ctx, sample); err != nil {
+				return nil, err
+			}
+			return sample, nil
+		}
 		parent := harness.workspaceArgs().Parent
 		if err := sampler.read(sample, parent); err != nil {
 			return nil, err
@@ -136,5 +185,6 @@ func (self *Sidecar) nativeHarnessHosts(harness *Harness) *HarnessHostPool {
 	if err != nil {
 		return nil
 	}
+	pool.owner, pool.network = id, identity.NetworkId
 	return pool
 }

@@ -8,7 +8,32 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/controller"
+	"github.com/urnetwork/sidecar/model"
 )
+
+// A budget's refusal names the budget and its period, which the device's offer to raise it needs (§6.6, §44.4), and
+// never its subject or cap. A refusal of the balance, or of holds, names none.
+func TestLedgerRefusalNamesItsBudgetAndPeriod(t *testing.T) {
+	line := &model.ComputeBudgetLine{SubjectId: sidecar.NewId(), Budget: model.ComputeBudgetAgent, Period: model.ComputeBudgetPeriodDay, CapNanoUsd: 5_000_000_000}
+	for _, c := range []struct {
+		refusal *controller.ComputeRefusal
+		want    string
+	}{
+		{refusal: &controller.ComputeRefusal{Reason: controller.ComputeRefusalBudget, Line: line},
+			want: `{"code":"insufficient_quota","reason":"budget","budget":"agent","period":"day"}`},
+		{refusal: &controller.ComputeRefusal{Reason: controller.ComputeRefusalBalance}, want: `{"code":"insufficient_quota","reason":"balance"}`},
+		{refusal: &controller.ComputeRefusal{Reason: controller.ComputeRefusalHeld, RetryAfter: time.Second},
+			want: `{"code":"insufficient_quota","reason":"held","retry_after_ms":1000}`},
+	} {
+		if body := string(computeLedgerRefusal(c.refusal).body()); body != c.want {
+			t.Errorf("%s answers %s, want %s", c.refusal.Reason, body, c.want)
+		}
+	}
+}
 
 // No reason, amount or other balance hint belongs in this response.
 func TestPausedSaysNoBalance(t *testing.T) {

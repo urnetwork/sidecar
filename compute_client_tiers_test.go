@@ -38,7 +38,10 @@ func TestComputeUpsellFromOneTable(t *testing.T) {
 		{action: ComputeAction{Action: "model", Reason: "held"}},
 		{action: ComputeAction{Action: "model", Reason: "balance", Onboarding: true}},
 	} {
-		facts := &ComputeTiers{MayBuy: !test.member, Plans: []*ComputePlan{{Tier: "ultra", ComputeCredits: 70}}}
+		facts := &ComputeTiers{MayBuy: !test.member, Plans: []*ComputePlan{
+			{Name: "URnetwork Pro"}, {Tier: "mini", Name: "Compute Mini", ComputeCredits: 5},
+			{Tier: "pro", Name: "Compute Pro", ComputeCredits: 15}, {Tier: "ultra", Name: "Compute Ultra", ComputeCredits: 70},
+		}}
 		if test.tier != "" {
 			facts.Period = &ComputePeriod{Tier: test.tier, EndMs: 1797600000000}
 		}
@@ -48,6 +51,18 @@ func TestComputeUpsellFromOneTable(t *testing.T) {
 		got := facts.Upsell(test.action)
 		if got.Sheet != test.sheet || got.Plan != test.plan || got.RaiseCap != test.action.CanLink {
 			t.Errorf("%+v chose %+v", test, got)
+		}
+		// the refusal's own line names what the plan offered adds, and is empty for every other sheet and for none
+		line := map[string]string{
+			"mini":  "Compute Mini adds 5 compute credits each month",
+			"pro":   "Compute Pro adds 15 compute credits each month",
+			"ultra": "Compute Ultra adds 70 compute credits each month",
+		}[test.plan]
+		if test.sheet != "tiers" && test.sheet != "upgrade" {
+			line = ""
+		}
+		if text := facts.PlanLine(test.action); text != line {
+			t.Errorf("%+v says %q, want %q", test, text, line)
 		}
 		if got.Sheet == "renewal" && (got.ComputeCredits != 70 || got.RenewMs != facts.Period.EndMs) {
 			t.Error("the renewal lost its date or amount")
