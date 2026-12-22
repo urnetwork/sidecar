@@ -557,10 +557,24 @@ func (self computeAutoRenewCardTaker) CardSaved(env operator.Env, ctx context.Co
 // Auto-renew's compute tiers through Checkout in subscription mode (BAL-M12-08's seam, §48.6).
 type computeTierCheckoutTaker struct{}
 
+// The most request's tier can charge today, which §9.11's limits take for the purchase: the tier's price for a new
+// subscription; for one Stripe moves in place, what the price adds to the tier it renews as, since a move up pays the
+// rest of its month's difference and a move down pays nothing before the renewal (§48.6). Zero is no purchase.
+func computeTierPurchaseNanoUsd(settings *model.ComputeLedgerSettings, product *sidecar.ComputeStoreProduct, replaces string, row *model.ComputeAutoRenew) int64 {
+	if replaces == "" || row == nil || row.MonthlyCredits == nil {
+		return product.PriceNanoUsd
+	}
+	current, ok := computeTierProductOfCredits(settings, *row.MonthlyCredits)
+	if !ok {
+		return product.PriceNanoUsd
+	}
+	return max(0, product.PriceNanoUsd-current.PriceNanoUsd)
+}
+
 // Opens request's tier (see ComputeTierCheckout), in this order: no Stripe on the host, or no payer key, refused
-// before anything is read; sales closed; the network's limits and the cap for the tier's price; then the network's
-// tier as it stands: one renewing in a store is changed there (store_tier), the same tier on Stripe is on already
-// (monthly_on), another on Stripe moves to this one in place, prorated; else a new session.
+// before anything is read; sales closed; the network's tier as it stands: one renewing in a store is changed there
+// (store_tier), the same tier on Stripe is on already (monthly_on); the network's limits and the cap for what the tier
+// can charge today; then another tier on Stripe moves to this one in place, prorated; else a new session.
 func (self computeTierCheckoutTaker) TierCheckout(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, request *ComputeCheckoutRequest) (*ComputeCheckoutAnswer, error) {
 	product, ok := computeTierProduct(settings, request.Tier)
 	if !ok {
@@ -575,13 +589,6 @@ func (self computeTierCheckoutTaker) TierCheckout(env operator.Env, ctx context.
 	}
 	if !ComputeSalesOpen(env, ctx, request.NetworkId) {
 		return &ComputeCheckoutAnswer{Refusal: ComputeCheckoutRefusalSalesClosed}, nil
-	}
-	limits, err := ComputePurchaseCheck(env, ctx, settings, ComputeRegisteredLedgerSecrets(), &ComputePurchaseRequest{NetworkId: request.NetworkId, AmountNanoUsd: product.PriceNanoUsd})
-	if err != nil {
-		return nil, err
-	}
-	if !limits.Allowed {
-		return &ComputeCheckoutAnswer{Refusal: ComputeCheckoutRefusal(limits.Code())}, nil
 	}
 	db, err := env.Db()
 	if err != nil {
@@ -606,6 +613,15 @@ func (self computeTierCheckoutTaker) TierCheckout(env operator.Env, ctx context.
 		}
 		if row.StripeSubscriptionId != nil {
 			replaces = *row.StripeSubscriptionId
+		}
+	}
+	if amount := computeTierPurchaseNanoUsd(settings, product, replaces, row); 0 < amount {
+		limits, err := ComputePurchaseCheck(env, ctx, settings, ComputeRegisteredLedgerSecrets(), &ComputePurchaseRequest{NetworkId: request.NetworkId, AmountNanoUsd: amount})
+		if err != nil {
+			return nil, err
+		}
+		if !limits.Allowed {
+			return &ComputeCheckoutAnswer{Refusal: ComputeCheckoutRefusal(limits.Code())}, nil
 		}
 	}
 	answer, err := stripe.TierCheckout(ctx, &ComputeStripeTierRequest{
