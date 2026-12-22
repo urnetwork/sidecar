@@ -343,7 +343,13 @@ func (self *EnclaveBroker) provision(req *ComputeRequest, row *EnclaveRecord) {
 		return
 	}
 	if report := body.Ready; report != nil {
-		if row.State != enclaveJoining || report.Role != row.Role ||
+		// a born incarnation has no device to provision it, so its own report joins it (enclave_mcp_agent.go)
+		kind, err := self.rooms.agentReport(req.Ctx, req.Caller, row.Ref)
+		if err != nil {
+			req.Unavailable()
+			return
+		}
+		if row.State != enclaveJoining && kind != enclaveAgentReportBorn || report.Role != row.Role ||
 			row.Role == protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS && (report.MailReceiverUp || report.SearchUp) ||
 			row.Role == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER && (report.HostKeyVerified || report.HarnessServing || report.CardsTakenOver) {
 			req.RefuseCode(ComputeRefusalInvalid)
@@ -355,6 +361,16 @@ func (self *EnclaveBroker) provision(req *ComputeRequest, row *EnclaveRecord) {
 		if err != nil || updated == nil || updated.State != enclaveRunning {
 			req.RefuseCode(ComputeRefusalScope)
 			return
+		}
+		switch kind {
+		case enclaveAgentReportBorn:
+			// no sealed bundle ends a born room's relay
+			self.relay.close(row.Ref)
+		case enclaveAgentReportSuccessor:
+			if err := self.rooms.agentReports.replaced(req.Ctx, row.Ref); err != nil {
+				// the successor runs, and the running incarnation's next report of it, or the next replacement, ends the old one
+				req.engine.log.Warningf("[compute] an MCP enclave's replacement needs another report: %v", err)
+			}
 		}
 		req.Reply(self.view(updated))
 		return
