@@ -42,8 +42,8 @@ func (self *AttachedHarnessHost) Route(ctx context.Context, relay *AttachedHarne
 		return nil, errAttachedSession
 	}
 	if err := self.eligible(ctx, vault, relay); err != nil {
-		retired := self.retireIneligible(ctx, vault, row, err)
-		return nil, errors.Join(err, retired, self.publish(ctx))
+		closed := self.closeIneligible(ctx, vault, row, err)
+		return nil, errors.Join(err, closed, self.publish(ctx))
 	}
 	offers, err := vault.offers(ctx)
 	if err != nil {

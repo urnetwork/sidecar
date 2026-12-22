@@ -1,0 +1,397 @@
+//go:build !ios_extension && !sidecar_http
+
+// What the run changed, for its delivery reviewer (§49.5): the diff and each changed file whole, read by the Harness
+// from the files themselves and never from what the worker says it did.
+//
+//	local    the write and edit tools keep a file's content from before the run's first change to it, so a delivery
+//	         has the content on both sides of the diff
+//	enclave  a run changes its checkout through commands, which name no file, so the Harness pins the checkout's tree
+//	         before the worker's first turn and compares the delivered tree with it, with the enclave's own git and
+//	         the same gate, bounds and taint as every check (harness_environment.go)
+//
+// A changed file that is not text, and a diff over its bound, is named as left out, never shown in part.
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io/fs"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"unicode/utf8"
+)
+
+// The enclave's git and base64 did not give a checkout's changes whole.
+var errHarnessReviewCheckout = errors.New("the enclave checkout's changes could not be read")
+
+// One file from before the run's first change to it.
+type harnessReviewBefore struct {
+	content []byte
+	exists  bool
+	// The content is over the bound, so there is no diff to show.
+	skipped bool
+}
+
+// A local run's files from before it changed them, by workspace path. The tools add to it as they write, beside each
+// other, each path's first change under that path's mutation lock.
+type harnessReviewBase struct {
+	limit int64
+
+	stateLock sync.Mutex
+	files     map[string]*harnessReviewBefore
+}
+
+// A base for one prompt, keeping files of at most limit bytes.
+func newHarnessReviewBase(limit int64) *harnessReviewBase {
+	return &harnessReviewBase{limit: limit, files: map[string]*harnessReviewBefore{}}
+}
+
+// Keeps held as it stands, where the run has not changed it before. The caller holds held's mutation lock.
+func (self *harnessReviewBase) keep(workspace *harnessWorkspace, held string) {
+	kept := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.files[held] != nil
+	}()
+	if kept {
+		return
+	}
+	before := &harnessReviewBefore{exists: true}
+	data, _, err := workspace.ReadFile(held, self.limit)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		before.exists = false
+	case err != nil:
+		before.skipped = true
+	default:
+		before.content = data
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.files[held] == nil {
+		self.files[held] = before
+	}
+}
+
+// The patch from the kept files to files, as git prints one, and the names of those it could not compare.
+func (self *harnessReviewBase) diff(files []harnessReviewFile) (string, []string) {
+	settings := DefaultGitSettings()
+	const mode = 0o100644
+	var pairs []*GitDiffFile
+	var omitted []string
+	for _, file := range files {
+		held, err := harnessWorkspacePath(file.Name)
+		if err != nil {
+			omitted = append(omitted, file.Name)
+			continue
+		}
+		before := func() *harnessReviewBefore {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			return self.files[held]
+		}()
+		if before == nil || before.skipped {
+			omitted = append(omitted, file.Name)
+			continue
+		}
+		after := []byte(file.Content)
+		if before.exists && bytes.Equal(before.content, after) {
+			continue
+		}
+		pair := &GitDiffFile{Status: GitDiffModified, OldPath: held, NewPath: held, OldMode: mode, NewMode: mode,
+			oldContent: before.content, newContent: after, context: settings.Diff.ContextLineCount}
+		if !before.exists {
+			pair.Status, pair.OldPath, pair.OldMode = GitDiffAdded, "", 0
+		}
+		pair.Hunks, pair.Binary = gitDiffFileHunks(pair, settings)
+		pairs = append(pairs, pair)
+	}
+	if len(pairs) == 0 {
+		return "", omitted
+	}
+	return strings.Join(GitDiffPatch(nil, pairs, settings), "\n") + "\n", omitted
+}
+
+// A tool about to change held in the run's workspace keeps the file for the run's delivery review, where it has one.
+// The caller holds held's mutation lock.
+func harnessKeepReviewBase(ctx context.Context, workspace *harnessWorkspace, held string) {
+	call, ok := HarnessCallFromContext(ctx)
+	if !ok || call == nil || call.agent == nil {
+		return
+	}
+	if base := call.agent.reviewBase.Load(); base != nil {
+		base.keep(workspace, held)
+	}
+}
+
+// The checkout an enclave run was given, as it stood before the worker's first turn.
+type harnessReviewCheckout struct {
+	directory string
+	tree      string
+}
+
+// What changed in a checkout between two trees.
+type harnessReviewChanges struct {
+	tree  string
+	diff  string
+	files []harnessReviewFile
+	// Changed files with no text to show, and a diff over the bound.
+	omitted []string
+}
+
+// One changed path of git's raw diff, its new side.
+type harnessReviewBlob struct {
+	name string
+	oid  string
+}
+
+// The working tree as a tree object, tracked and new files alike, through an index of its own, so the run's index,
+// branch and files stay as they are. A repository with no commit yet starts from an empty tree.
+const harnessReviewSnapshot = `tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+export GIT_INDEX_FILE="$tmp/index"
+if g rev-parse -q --verify 'HEAD^{commit}' >/dev/null; then g read-tree HEAD; else g read-tree --empty; fi
+g add --all -- .
+tree=$(g write-tree)
+`
+
+// Runs a fixed git command in the agent's current checkout, whole or not at all.
+func (self *harnessAgent) reviewGit(ctx context.Context, command string) (string, error) {
+	out, err := self.enclaveCheck(ctx, harnessCheckoutStart+command, false)
+	if err != nil {
+		return "", err
+	}
+	if out.TimedOut || out.StdoutTruncated || out.ExitCode == nil || *out.ExitCode != 0 {
+		return "", errHarnessReviewCheckout
+	}
+	return out.Stdout, nil
+}
+
+// A run that has read something private runs no further command in its enclave (harness_tool_bash.go), so its checkout
+// can't be read for it either. The evidence then says the changes are not shown.
+func (self *harnessAgent) commandsOver() bool {
+	marks, err := self.run.Marks()
+	return err != nil || marks&HarnessMarkPrivate != 0 && self.run.crossingRole() == nil
+}
+
+// What a git command prints, whole or not at all, up to limit bytes. A command's own output is bounded and is text
+// (harness_tool_bash.go), so it comes in base64 pieces that each fit one.
+func (self *harnessAgent) reviewStream(ctx context.Context, command string, limit int64) ([]byte, error) {
+	piece := int(self.harness.settings.BashStreamByteCount / 2)
+	if piece <= 0 {
+		return nil, errHarnessReviewCheckout
+	}
+	var stream []byte
+	for index := 0; ; index++ {
+		raw, err := self.reviewGit(ctx, `tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+`+command+` > "$tmp/out"
+dd if="$tmp/out" bs=`+strconv.Itoa(piece)+` skip=`+strconv.Itoa(index)+` count=1 status=none | base64 | tr -d '\n'`)
+		if err != nil {
+			return nil, err
+		}
+		data, err := base64.StdEncoding.DecodeString(strings.TrimSpace(raw))
+		if err != nil || piece < len(data) || limit < int64(len(stream)+len(data)) {
+			return nil, errHarnessReviewCheckout
+		}
+		stream = append(stream, data...)
+		if len(data) < piece {
+			return stream, nil
+		}
+	}
+}
+
+// The directory the agent's commands run in now.
+func (self *harnessAgent) reviewDirectory() string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.enclaveDir
+}
+
+// Pins the checkout before the worker's first turn. A container with no repository has no diff, and a run whose
+// grant holds no commands changes no checkout.
+func (self *harnessAgent) pinReviewCheckout(ctx context.Context) {
+	reviewer := self.reviewer
+	if reviewer == nil || self.profile != HarnessProfileEnclave {
+		return
+	}
+	if _, ok := self.harness.container.(harnessRepositoryContainer); !ok {
+		return
+	}
+	raw, err := self.reviewGit(ctx, harnessReviewSnapshot+`printf '%s\n' "$tree"`)
+	if err != nil {
+		return
+	}
+	if tree, err := harnessCheckoutOid(raw); err == nil {
+		reviewer.checkout = &harnessReviewCheckout{directory: self.reviewDirectory(), tree: tree}
+	}
+}
+
+// The tree the current delivery is compared with: the one pinned, or in a later pass's own clone (§35.7) the commit
+// that clone was opened at, since the clone holds no other of its parent's objects.
+func (self *harnessDeliveryReviewer) baseTree() string {
+	if self.checkout == nil {
+		return ""
+	}
+	if self.agent.reviewDirectory() == self.checkout.directory {
+		return self.checkout.tree
+	}
+	if later := self.agent.delivery.checkout; later != nil && later.directory == self.agent.reviewDirectory() {
+		return later.parent
+	}
+	return ""
+}
+
+// Whether the checkout still holds the reviewed tree. An empty tree is a run with no checkout to compare.
+func (self *harnessAgent) holdsReviewTree(ctx context.Context, tree string) bool {
+	if tree == "" {
+		return true
+	}
+	raw, err := self.reviewGit(ctx, harnessReviewSnapshot+`printf '%s\n' "$tree"`)
+	if err != nil {
+		return false
+	}
+	current, err := harnessCheckoutOid(raw)
+	return err == nil && current == tree
+}
+
+// What the run changed in its checkout, or nil where it has none.
+func (self *harnessDeliveryReviewer) checkoutChanges(ctx context.Context) (*harnessReviewChanges, error) {
+	if self.checkout == nil || self.agent.commandsOver() {
+		return nil, nil
+	}
+	base := self.baseTree()
+	if base == "" {
+		return nil, errHarnessReviewCheckout
+	}
+	agent := self.agent
+	raw, err := agent.reviewGit(ctx, harnessReviewSnapshot+`printf '%s\n' "$tree"
+g diff --raw -z --no-abbrev --no-renames --no-ext-diff `+base+` "$tree" -- | base64 | tr -d '\n'`)
+	if err != nil {
+		return nil, err
+	}
+	line, listing, _ := strings.Cut(raw, "\n")
+	changes := &harnessReviewChanges{}
+	if changes.tree, err = harnessCheckoutOid(line); err != nil {
+		return nil, err
+	}
+	names, err := base64.StdEncoding.DecodeString(strings.TrimSpace(listing))
+	if err != nil {
+		return nil, errHarnessReviewCheckout
+	}
+	blobs, err := harnessReviewBlobs(string(names))
+	if err != nil {
+		return nil, err
+	}
+	if len(names) == 0 {
+		return changes, nil
+	}
+	// the diff is evidence the reviewer can do without, and the changed files are not (harnessReviewInput.request)
+	settings := agent.harness.settings.DeliveryReview
+	diff, err := agent.reviewStream(ctx, "g diff --no-ext-diff --no-textconv --no-renames "+base+" "+changes.tree+" --", settings.ReviewFileByteCount)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if err != nil {
+		changes.omitted = append(changes.omitted, "the diff")
+	}
+	changes.diff = strings.ToValidUTF8(string(diff), "\uFFFD")
+	room := settings.ReviewFileByteCount
+	for group := range slices.Chunk(blobs, max(1, settings.ReviewReadFileCount)) {
+		contents, err := agent.reviewBlobs(ctx, group, room)
+		if err != nil {
+			return nil, err
+		}
+		for i, content := range contents {
+			room -= int64(len(content))
+			if !utf8.Valid(content) || bytes.IndexByte(content, 0) >= 0 {
+				changes.omitted = append(changes.omitted, fmt.Sprintf("%s, a binary file of %d bytes", group[i].name, len(content)))
+				continue
+			}
+			changes.files = append(changes.files, harnessReviewFile{Name: group[i].name, Content: string(content)})
+		}
+	}
+	return changes, nil
+}
+
+// The new side of each path in a raw diff's NUL-separated listing. A deleted file and a submodule have no file of
+// their own to show, and the diff names both.
+func harnessReviewBlobs(listing string) ([]harnessReviewBlob, error) {
+	parts := strings.Split(strings.TrimSuffix(listing, "\x00"), "\x00")
+	if listing == "" {
+		return nil, nil
+	}
+	if len(parts)%2 != 0 {
+		return nil, errHarnessReviewCheckout
+	}
+	var blobs []harnessReviewBlob
+	for i := 0; i < len(parts); i += 2 {
+		fields := strings.Fields(strings.TrimPrefix(parts[i], ":"))
+		if len(fields) != 5 || parts[i+1] == "" || !strings.HasPrefix(parts[i], ":") {
+			return nil, errHarnessReviewCheckout
+		}
+		if fields[4] == "D" || fields[1] == "160000" {
+			continue
+		}
+		oid, err := harnessCheckoutOid(fields[3])
+		if err != nil {
+			return nil, err
+		}
+		blobs = append(blobs, harnessReviewBlob{name: strings.ToValidUTF8(parts[i+1], "\uFFFD"), oid: oid})
+	}
+	return blobs, nil
+}
+
+// Each blob's content, in order, over as many reads as they need, at most limit bytes of them.
+func (self *harnessAgent) reviewBlobs(ctx context.Context, blobs []harnessReviewBlob, limit int64) ([][]byte, error) {
+	oids := make([]string, 0, len(blobs))
+	for _, blob := range blobs {
+		oids = append(oids, blob.oid)
+	}
+	// each blob comes under a line naming it and its size, so the limit leaves room for those
+	stream, err := self.reviewStream(ctx, `printf '%s\n' `+strings.Join(oids, " ")+` | g cat-file --batch`, limit+int64(len(blobs)*128))
+	if err != nil {
+		return nil, err
+	}
+	contents := make([][]byte, 0, len(blobs))
+	for _, blob := range blobs {
+		header, rest, found := bytes.Cut(stream, []byte("\n"))
+		size, err := strconv.Atoi(strings.TrimPrefix(string(header), blob.oid+" blob "))
+		if !found || err != nil || size < 0 || len(rest) < size+1 || rest[size] != '\n' {
+			return nil, errHarnessReviewCheckout
+		}
+		contents = append(contents, rest[:size:size])
+		stream = rest[size+1:]
+	}
+	if len(stream) != 0 {
+		return nil, errHarnessReviewCheckout
+	}
+	return contents, nil
+}
+
+// The digest of each workspace file as the reviewer reads it now.
+func (self *harnessReviewInput) hold(name string, data []byte) {
+	if self.held == nil {
+		self.held = harnessReviewedFiles{}
+	}
+	self.held[name] = sha256.Sum256(data)
+}
+
+// The test the Harness ran, for the reviewer: what it printed, with its exit code last, since a passing test may
+// print nothing.
+func harnessReviewTest(command string, output *harnessBashResult) harnessReviewEvidence {
+	text := strings.TrimSpace(output.Stdout + "\n" + output.Stderr)
+	if output.StdoutTruncated || output.StderrTruncated {
+		text += "\nThe output past its first part is left out."
+	}
+	if output.ExitCode != nil {
+		text = strings.TrimSpace(text + "\nexit code " + strconv.Itoa(*output.ExitCode))
+	}
+	return harnessReviewEvidence{Command: command, Output: text}
+}
