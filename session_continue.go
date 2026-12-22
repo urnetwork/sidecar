@@ -855,6 +855,8 @@ func (self *SessionContinue) start(ctx context.Context, spec *SessionContinueSpe
 		agentSpec.Profile = HarnessProfileEnclave
 		parent := plan.AgentId
 		agentSpec.Parent = &parent
+	} else if sessions, ok := self.harness.programs.(harnessPromptSessions); ok && work.program != nil {
+		continuation.attended = sessions.promptSession(ctx, *work.program)
 	}
 	agent, err := self.harness.Continue(ctx, agentSpec, continuation)
 	if err != nil {

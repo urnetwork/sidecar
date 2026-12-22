@@ -292,6 +292,7 @@ func TestHarnessReviewAttendedStop(t *testing.T) {
 		receive(&InferEvent{Kind: InferEventEnd})
 		return nil
 	}}
+	reviewer.task.Task.Request = "Send the release note for version two."
 	agent.reviewer = reviewer
 	broker := world.harness.UiBroker()
 	defer broker.AttachPerson(agent.run.Id())()
@@ -301,18 +302,23 @@ func TestHarnessReviewAttendedStop(t *testing.T) {
 			asked <- event.UiRequest()
 		}
 	})()
-	answered := make(chan error, 1)
+	answered, ended := make(chan error, 1), make(chan struct{})
 	go func() {
-		request := <-asked
-		stop := "Stop"
-		answered <- broker.Respond(&HarnessUiResponse{Id: request.Id, Value: &stop})
+		select {
+		case request := <-asked:
+			stop := "Stop"
+			answered <- broker.Respond(&HarnessUiResponse{Id: request.Id, Value: &stop})
+		case <-ended:
+			answered <- errors.New("the delivery ended and nobody was asked")
+		}
 	}()
 	call := &HarnessPiToolCall{Id: "send", Name: "send_note", Arguments: []byte(`{}`)}
 	message := NewHarnessPiAssistantMessage(&HarnessPiAssistant{StopReason: HarnessPiStopToolUse})
 	messages := []*HarnessPiMessage{}
 	batch, retry, end := reviewer.batch(t.Context(), message, []*HarnessPiToolCall{call}, &messages)
+	close(ended)
 	if err := <-answered; err != nil {
-		t.Fatal(err)
+		t.Fatalf("%v: end %+v", err, end)
 	}
 	if batch != nil || retry || end == nil || end.stopReason != HarnessStopCheckFailed || end.errorMessage != "Didn't pass review" {
 		t.Fatalf("batch %v, retry %t, end %+v", batch, retry, end)

@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"slices"
 	"strings"
 )
 
@@ -163,7 +164,7 @@ func templateTestReport(reader string, output []byte) ([]string, error) {
 	collected := map[string]bool{}
 	switch reader {
 	case "test2json":
-		running := map[string]bool{}
+		running, echoes := map[string]bool{}, map[string]bool{}
 		for line := range bytes.Lines(output) {
 			var event struct{ Action, Package, Test string }
 			if json.Unmarshal(line, &event) != nil || event.Action == "" {
@@ -175,6 +176,12 @@ func templateTestReport(reader string, output []byte) ([]string, error) {
 			}
 			if event.Action == "fail" || event.Action == "pass" || event.Action == "skip" {
 				delete(running, name)
+			}
+			if event.Action == "fail" && event.Test != "" {
+				echoes[event.Package+"/"] = true
+				for _, above := range templateGoParents(event.Test) {
+					echoes[event.Package+"/"+above] = true
+				}
 			}
 			switch event.Action {
 			case "fail", "skip", "build-fail":
@@ -188,6 +195,7 @@ func templateTestReport(reader string, output []byte) ([]string, error) {
 		if len(running) != 0 {
 			return nil, errTemplateReport
 		}
+		findings = slices.DeleteFunc(findings, func(name string) bool { return echoes[name] })
 	case "junit":
 		decoder := xml.NewDecoder(bytes.NewReader(output))
 		var report templateTestSuite

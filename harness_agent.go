@@ -269,12 +269,14 @@ type harnessAgent struct {
 	repositoryTest  string
 	enclaveDir      string
 	// Authenticated person messages, protected by stateLock.
-	memory            harnessMemoryPrompt
-	planning          harnessPlanning
-	planCard          *harnessPlanCard
-	personMessages    []harnessPersonMessage
-	personBytes       int
-	mentor            harnessMentor
+	memory         harnessMemoryPrompt
+	planning       harnessPlanning
+	planCard       *harnessPlanCard
+	personMessages []harnessPersonMessage
+	personBytes    int
+	mentor         harnessMentor
+	// The pairing follows the agent's card. A launched child's and a named program's run keep their definition's.
+	cardMentor        bool
 	lastGraphReminder string
 	// The journaled original prompt, updated by the turn loop and restored before the agent opens.
 	questionPrompt harnessQuestionPromptPosition
@@ -282,6 +284,9 @@ type harnessAgent struct {
 	reopenedQuestions []*harnessQuestionWait
 	// The run's aggregate usage and the meter's elapsed-time clock.
 	meter harnessMeterAccounting
+	// The worker's last response and its turn in the prompt, for a meter with no tool call after it. The turn loop's own.
+	lastResponse *harnessResponseUsage
+	lastTurn     int
 	// Owned by the prompt's turn worker.
 	progress harnessProgress
 	// The labeler of the agent's calls' cache misses and the planned breaks noted since its last call (entry 25 §50.5,
@@ -365,6 +370,9 @@ type HarnessContinuation struct {
 	// The cache salt's line the continued run's system text starts with, which the new run keeps (§6.6). Empty where the
 	// text taken over starts with none: the new run draws its own.
 	CacheSaltLine string
+	// The continued run is the person's own session, which only its first prompt made a program (promptSession). They
+	// have it open, so it stays an attended agent and takes no program's reviewer (§49.10).
+	attended bool
 }
 
 // Starts an agent's run on a context the journal rebuilt (CTXH's continue and fork): its first node hangs from the
@@ -598,7 +606,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	specCopy := *spec
 	specCopy.Tools = toolCeiling
 	specCopy.Program = program
-	start.review.program = spec.Program != nil && spec.Parent == nil
+	start.review.program = spec.Program != nil && spec.Parent == nil && (continuation == nil || !continuation.attended)
 	lifeCtx, lifeCancel := lease.lifetime()
 	lifeCtx = scheduled.modelContext(lifeCtx, spec.Model)
 	agent := &harnessAgent{
@@ -611,6 +619,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		harness:      self,
 		id:           agentId,
 		statusCardId: registration.statusCardId,
+		cardMentor:   spec.Parent == nil && spec.Program == nil,
 		name:         name,
 		spec:         &specCopy,
 		programPlans: personal,
@@ -1327,6 +1336,16 @@ func (self *harnessAgent) setModel(model string, changedBy string) error {
 	return nil
 }
 
+// The refusal of a call on model, which the catalog did not resolve for err. A model the catalog lists but this device
+// may not use says why, the rule or the missing piece, as the router's own refusal does (§6.6).
+func harnessModelUnresolved(model string, err error) *InferError {
+	refused := &InferError{Code: InferErrorModelRefused, Model: model, Message: "the model does not resolve in the catalog"}
+	if errors.Is(err, ErrInferModelUnavailable) {
+		refused.Message = err.Error()
+	}
+	return refused
+}
+
 // Takes a pending model change before a call, journaling its model_change. Answers an *InferError where the catalog
 // stopped naming the model after SetModel took it or the run's tools and skill do not fit it, the call's failure for
 // the failure choice, and any other error where the model_change did not journal, which ends the run.
@@ -1343,7 +1362,7 @@ func (self *harnessAgent) applyPendingModel(ctx context.Context) error {
 	}
 	resolution, err := self.harness.modelEntry(ctx, model)
 	if err != nil {
-		return &InferError{Code: InferErrorModelRefused, Model: model, Message: "the model does not resolve in the catalog"}
+		return harnessModelUnresolved(model, err)
 	}
 	// the run keeps the strength, prompt and tools it started with
 	return self.changeSelection(ctx, resolution, previous, changedBy)
@@ -1358,7 +1377,7 @@ func (self *harnessAgent) currentModel() string {
 
 // Compacts the context now, while idle.
 func (self *harnessAgent) Compact(ctx context.Context, instructions string) error {
-	if self.lease != nil && !self.lease.verify(ctx) {
+	if !self.lease.holds() {
 		return ErrSessionClaimUnavailable
 	}
 	runCtx, err := self.startRun()

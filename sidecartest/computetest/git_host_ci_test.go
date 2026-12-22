@@ -426,6 +426,8 @@ func TestFakeGitHostCiConditions(t *testing.T) {
 	addTestGitApp(t, host, &FakeGitRepositoryArgs{})
 	host.ScriptCi("", "", FakeGitCiAnswer(&FakeGitCiResult{}))
 	host.ScriptCi("", "breaks", FakeGitCiAnswer(&FakeGitCiResult{Conclusion: FakeGitCiFailure}))
+	host.ScriptCi("", "works", FakeGitCiAnswer(&FakeGitCiResult{Outputs: map[string]string{"code": "true"}}))
+	host.ScriptCi("", "reads-output", FakeGitCiShell(nil))
 	addTestGitBranch(t, host, testGitDana, "work", map[string]string{".github/workflows/jobs.yml": `on: push
 jobs:
   breaks: {steps: []}
@@ -439,6 +441,10 @@ jobs:
   read-result: {needs: breaks, if: "always() && needs.breaks.result == 'failure'", steps: []}
   waits: {needs: breaks, if: "needs.breaks.result == 'failure'", steps: []}
   never: {if: false, steps: []}
+  code-changed: {needs: works, if: "needs.works.outputs.code == 'true'", steps: []}
+  code-same: {needs: works, if: "needs.works.outputs.code != 'true'", steps: []}
+  no-output: {needs: breaks, if: "always() && needs.breaks.outputs.code == 'true'", steps: []}
+  reads-output: {needs: works, steps: [{run: "test '${{ needs.works.outputs.code }}' = true"}]}
 `})
 	runs, err := host.AwaitCi(t.Context(), testGitApp, "work")
 	if err != nil || len(runs) != 1 {
@@ -447,7 +453,7 @@ jobs:
 	for job, conclusion := range testGitConclusions(runs[0]) {
 		expected := map[string]string{
 			"breaks": FakeGitCiFailure, "works": FakeGitCiSuccess, "far-cleanup": FakeGitCiSuccess, "whatever": FakeGitCiSuccess,
-			"on-push": FakeGitCiSuccess, "read-result": FakeGitCiSuccess,
+			"on-push": FakeGitCiSuccess, "read-result": FakeGitCiSuccess, "code-changed": FakeGitCiSuccess, "reads-output": FakeGitCiSuccess,
 		}[job]
 		if expected == "" {
 			expected = FakeGitCiSkipped
@@ -457,11 +463,13 @@ jobs:
 		}
 	}
 	checkTestGitHost(t, host)
-	for _, condition := range []string{"github.actor == 'dana'", "success() || failure()", "contains(github.ref, 'x')"} {
+	// an output its job's script never gave is unread too, as is a job this one doesn't need
+	for _, condition := range []string{"github.actor == 'dana'", "success() || failure()", "contains(github.ref, 'x')",
+		"needs.zero.outputs.code == 'true'", "needs.two.result == 'success'"} {
 		unread := newTestGitHost(t, nil)
 		addTestGitApp(t, unread, &FakeGitRepositoryArgs{})
 		unread.ScriptCi("", "", FakeGitCiAnswer(&FakeGitCiResult{}))
-		addTestGitBranch(t, unread, testGitDana, "work", map[string]string{".github/workflows/a.yml": "on: push\njobs:\n  one:\n    if: " + condition + "\n    steps: []\n"})
+		addTestGitBranch(t, unread, testGitDana, "work", map[string]string{".github/workflows/a.yml": "on: push\njobs:\n  zero:\n    steps: []\n  two:\n    steps: []\n  one:\n    needs: zero\n    if: " + condition + "\n    steps: []\n"})
 		runs, err := unread.AwaitCi(t.Context(), testGitApp, "work")
 		if err != nil || len(runs) != 1 || runs[0].Conclusion != FakeGitCiFailure || !errors.Is(unread.Err(), ErrFakeGitUnscripted) || !strings.Contains(unread.Err().Error(), fmt.Sprintf("%q", condition)) {
 			t.Fatal(condition, runs, err, unread.Err())
