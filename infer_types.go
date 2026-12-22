@@ -195,6 +195,9 @@ type InferRequest struct {
 	// Catalog or measured first-token p95 for this model and prompt band.
 	// Never taken from a caller's JSON or persisted into a session.
 	cacheFirstTokenP95 time.Duration
+	// The call a summary's fork extends, on that call and on the fork: the fork goes after the call's first token.
+	cacheLead    *inferCacheLead
+	cacheFollows *inferCacheLead
 	// A hedge already waited on this prefix. A Harness follower records K-140.
 	cacheBypassFanout bool
 	cachePing         *harnessCacheHead

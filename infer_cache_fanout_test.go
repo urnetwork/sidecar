@@ -216,3 +216,121 @@ func TestInferCacheFanoutWait(t *testing.T) {
 		t.Fatal("did not record a single follower")
 	}
 }
+
+// A summary's fork repeats its agent's call and one message more. It goes after the call's first token or end, whichever
+// of the two reached the router first, and the call never waits on it.
+func TestInferCacheFork(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		headTokens int
+		bodyTokens int
+		minTokens  int64
+		wait       bool
+		fails      bool
+		timeout    time.Duration
+	}{
+		{name: "a short head and a long body", headTokens: 1000, bodyTokens: 9000, wait: true},
+		{name: "a head another call would lead", headTokens: 60000, wait: true},
+		{name: "a short call", headTokens: 1000, bodyTokens: 1000},
+		{name: "a call under the provider's minimum", headTokens: 1000, bodyTokens: 9000, minTokens: 16000},
+		{name: "a call that ends without a token", headTokens: 1000, bodyTokens: 9000, wait: true, fails: true},
+		{name: "a call slow to its first token", headTokens: 1000, bodyTokens: 9000, wait: true, timeout: 30 * time.Second},
+	} {
+		t.Log(test.name)
+		func() {
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			clock := newHarnessTestClock()
+			settings := DefaultInferSettings()
+			router := &inferRouter{settings: settings, fanout: newInferCacheFanout(settings.CacheFanout, clock), background: newInferBackground(settings, clock)}
+			run, lead := NewId(), newInferCacheLead()
+			opened, issue := make(chan bool, 2), make(chan struct{})
+			provider := func(ctx context.Context, call *InferCall, emit InferEmit) error {
+				fork := call.Request.cacheFollows != nil
+				emit(&InferEvent{Kind: InferEventStart})
+				opened <- fork
+				if !fork {
+					select {
+					case <-issue:
+					case <-ctx.Done():
+						return ctx.Err()
+					}
+					if test.fails {
+						return newInferError(InferErrorEngineFailed, "no answer")
+					}
+				}
+				emit(&InferEvent{Kind: InferEventText, Text: "answer"})
+				return nil
+			}
+			dispatch := func(fork bool) <-chan error {
+				call := testInferCacheFanoutCall(run, test.headTokens, strings.Repeat("body", test.bodyTokens))
+				call.Entry.Remote.Cache.MinPrefixTokens = test.minTokens
+				call.recheckRemoteAdmission = &inferRemoteAdmission{check: func(ctx context.Context) *InferError { return nil }}
+				if fork {
+					call.Request.cacheFollows = lead
+					call.Request.Messages = append(call.Request.Messages, &InferMessage{Role: InferRoleUser, Parts: []*InferPart{{Kind: InferPartText, Text: "Summarize."}}})
+				} else {
+					call.Request.cacheLead = lead
+				}
+				finished := make(chan error, 1)
+				go func() {
+					stream, err := router.dispatch(ctx, call, provider, false)
+					if err == nil {
+						for event := range stream {
+							if event.Kind == InferEventError {
+								err = event.Error
+							}
+						}
+					}
+					finished <- err
+				}()
+				return finished
+			}
+			await := func(fork bool) {
+				t.Helper()
+				select {
+				case got := <-opened:
+					if got != fork {
+						t.Fatalf("the fork went out %t, want %t", got, fork)
+					}
+				case <-ctx.Done():
+					t.Fatal("no call went out")
+				}
+			}
+			forked := dispatch(true)
+			if test.wait {
+				if err := clock.AwaitTimers(ctx, 1); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				await(true)
+			}
+			own := dispatch(false)
+			await(false)
+			if 0 < test.timeout {
+				clock.Advance(test.timeout - time.Nanosecond)
+				if len(opened) != 0 || clock.TimerCount() != 1 {
+					t.Fatal("the fork went out before its deadline")
+				}
+				clock.Advance(time.Nanosecond)
+				await(true)
+			}
+			if len(opened) != 0 {
+				t.Fatal("the fork went out before the call's first token")
+			}
+			close(issue)
+			if test.wait && test.timeout == 0 {
+				await(true)
+			}
+			if err := <-own; (err != nil) != test.fails {
+				t.Fatal(err)
+			}
+			if err := <-forked; err != nil {
+				t.Fatal(err)
+			}
+			if clock.TimerCount() != 0 || len(router.fanout.active) != 0 {
+				t.Fatalf("%d timers and %d heads are left", clock.TimerCount(), len(router.fanout.active))
+			}
+		}()
+	}
+}
