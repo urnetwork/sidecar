@@ -84,9 +84,12 @@ func TestHarnessAttemptsPickPassingCopy(t *testing.T) {
 		}
 		router.script(harnessTextCall("Tests passed."))
 		events := harnessAmplifierPrompt(t, agent)
-		var attempts []HarnessAttempt
+		var attempts, metered []HarnessAttempt
 		children := map[string]bool{}
 		for _, e := range events {
+			if meter := e.TurnMeter(); meter != nil && e.Agent == agent.Id().String() {
+				metered = meter.Attempts
+			}
 			if e.Type == HarnessEventAgentSettled && e.Agent != agent.Id().String() {
 				children[e.Agent] = true
 			}
@@ -105,6 +108,10 @@ func TestHarnessAttemptsPickPassingCopy(t *testing.T) {
 			count, _ := worker.attemptBudget(t.Context())
 			t.Fatalf("attempt receipts %+v, eligible %d, profile %s, test %q, directory %q, copies %v, calls %d, stop %s", attempts,
 				count, worker.profile, worker.repositoryTest, worker.enclaveDir, container.clones, len(router.made()), worker.lastStopReason)
+		}
+		// the run answered with no tool, so the answer's own usage carries the meter
+		if !slices.Equal(metered, attempts) {
+			t.Fatalf("the meter shows the attempts %+v, want %+v", metered, attempts)
 		}
 		if len(container.roots) != 2 || len(container.clones) != 2 || !strings.Contains(container.applied, container.clones[1]) || len(router.made()) != 4 {
 			t.Fatalf("roots %v, copies %v, publish %q", container.roots, container.clones, container.applied)
@@ -216,6 +223,28 @@ func TestHarnessAttemptsFailWithoutAsking(t *testing.T) {
 		}
 	}
 	if len(attempts) != 2 || attempts[0].Status != "failed" || attempts[0].NanoUsd != 6000 || attempts[1].Status != "selected" || attempts[1].NanoUsd != 1000 {
+		t.Fatalf("the attempts ended as %+v", attempts)
+	}
+}
+
+// The member's review switch is on for the agents an agent launches. An attempt is none of them: its test alone checks
+// it, and it neither waits for a reviewer nor ends for want of one.
+func TestHarnessAttemptsTakeNoReviewer(t *testing.T) {
+	router := newHarnessScriptedRouter(t, testHarnessAttemptsModel())
+	container := &harnessAttemptContainer{roots: map[string]bool{}}
+	world := newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{harnessToolBash: harnessToolSpecs[harnessToolBash], HarnessToolAgentLaunch: harnessToolSpecs[HarnessToolAgentLaunch]}, &HarnessArgs{Container: container})
+	world.harness.reviewSettings = func(context.Context) (*harnessReviewSettings, error) {
+		return &harnessReviewSettings{defaultChoice: harnessReviewChoice{Reviewer: HarnessReviewer{Model: "auto", On: true}}}, nil
+	}
+	agent := world.agent(t, &HarnessAgentSpec{Name: "planner", Budget: &HarnessBudget{Id: NewId(), RunNanoUsd: harnessRunBudgetTestWorstCase * 8}})
+	router.script(harnessTextCall("first copy"), harnessTextCall("second copy"), harnessTextCall("2"), harnessTextCall("Tests passed."))
+	var attempts []HarnessAttempt
+	for _, event := range harnessAmplifierPrompt(t, agent) {
+		if event.Type == HarnessEventAgentEnd && event.Agent == agent.Id().String() {
+			event.Decode("attempts", &attempts)
+		}
+	}
+	if len(attempts) != 2 || attempts[0].Status != "passed" || attempts[1].Status != "selected" {
 		t.Fatalf("the attempts ended as %+v", attempts)
 	}
 }

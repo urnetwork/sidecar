@@ -17,6 +17,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"strings"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -51,6 +52,15 @@ const (
 func osKeyStoreItemFile(name string) string {
 	sum := sha256.Sum256([]byte(name))
 	return hex.EncodeToString(sum[:])
+}
+
+// What a person reads of the item in a key store's own window. An agent's wallet key, the only way into its network, is
+// not to be deleted for the instance's unlock key.
+func osKeyStoreItemLabel(name string) string {
+	if strings.HasPrefix(name, urAgentWalletItemPrefix) {
+		return "ur agent wallet key"
+	}
+	return "ur unlock key"
 }
 
 // Runs call, answering failed should it panic, so no platform call panics across the host boundary (D-SDK-15).

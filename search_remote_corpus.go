@@ -426,7 +426,7 @@ func (self *searchEngineRemoteView) openRef(ctx context.Context, ask searchRemot
 		probe: searchProbeOf(snapshot.Versions()), keys: keys, searchableSinceSeconds: searchSearchableSinceSeconds(nowMs, repo.SearchableAge),
 	}
 	if engine.args.Local != nil {
-		opened.local = engine.args.Local(repo.RepoId, ref.RefId)
+		opened.local = engine.args.Local(repo.RepoId, ref.RefId, snapshot.Pin().Version)
 	}
 	var localNewest searchLocalNewestFunc
 	if opened.local != nil {

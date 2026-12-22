@@ -276,6 +276,14 @@ func TestHookPassesPayloadWhole(t *testing.T) {
 	directory := shortTestDirectory(t)
 	hookDaemon := startTestHookDaemon(t, directory)
 	cli, stdout, stderr := newTestHookCli(t, filepath.Join(directory, "s"))
+	// the folder of the Grok Build TUI that may run the hook, which the daemon looks for its entries in
+	grokHome := filepath.Join(directory, "grok-home")
+	cli.getenv = func(name string) string {
+		if name == "GROK_HOME" {
+			return grokHome
+		}
+		return ""
+	}
 	payload := `{"session_id":"s1","cwd":"/tmp/sidecartest/project","hook_event_name":"SessionStart","source":"startup"}`
 	finished := runTestHook(t.Context(), cli, payload, "claude")
 	call := hookDaemon.next(t, finished)
@@ -284,7 +292,7 @@ func TestHookPassesPayloadWhole(t *testing.T) {
 		t.Fatalf("exit %d; stderr %q", code, stderr.String())
 	}
 	if call.hello.Mode != sidecar.DaemonModeHook || call.hello.Harness != "claude" || string(call.params.Payload) != payload ||
-		call.params.ByteCount != int64(len(payload)) || call.params.Oversize {
+		call.params.ByteCount != int64(len(payload)) || call.params.Oversize || call.params.Tui || call.params.GrokHome != grokHome {
 		t.Errorf("the daemon took %+v %+v", call.hello, call.params)
 	}
 	if stdout.Len() != 0 || stderr.Len() != 0 {

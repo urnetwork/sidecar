@@ -1458,10 +1458,14 @@ func listenersCompileHost(view BridgeConfigView, hostId Id, viewerId Id, network
 // runs none, or answers none.
 func listenersSidecarZone(sidecar *Sidecar) string {
 	component := sidecar.bridgeComponent()
-	if component == nil || len(component.args.NameZones) == 0 {
+	if component == nil || component.args.NameZones == nil {
 		return ""
 	}
-	return strings.ToLower(strings.TrimSuffix(component.args.NameZones[0], "."))
+	zones := component.args.NameZones()
+	if len(zones) == 0 {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSuffix(zones[0], "."))
 }
 
 // ListenersViewFiles over a Sidecar's evs client and standing config: the network's listeners repo as the state names
