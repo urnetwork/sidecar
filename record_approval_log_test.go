@@ -218,6 +218,45 @@ func TestRecordWriterMakesTheVaultARunWaitsFor(t *testing.T) {
 	}
 }
 
+// A request filed by `ur` on a computer waits for the member's vault, which its daemon does not make unasked, so the app
+// that would show the request makes it with nothing of its own to write, once.
+func TestRecordMakesTheVaultAnApproversAppAsksFor(t *testing.T) {
+	world := newTestRecordWorld(t)
+	device := world.device(true)
+	delete(world.fixture.Vaults, world.memberId)
+	world.publish()
+	record := device.open()
+	filings := make(chan struct{}, 8)
+	record.SetVaultFiler(func(context.Context) error {
+		world.fixture.Vaults[world.memberId] = world.vaultId
+		world.publish()
+		filings <- struct{}{}
+		return nil
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		record.Run(ctx)
+	}()
+	if !record.Approvals().AskVault() {
+		t.Error("a member with no vault has none to make")
+	}
+	select {
+	case <-filings:
+	case <-t.Context().Done():
+		t.Fatal("the vault the app asked for was never filed")
+	}
+	if record.Approvals().AskVault() {
+		t.Error("a member with a vault has one to make")
+	}
+	cancel()
+	<-done
+	if len(filings) != 0 {
+		t.Error("a member with a vault was made another")
+	}
+}
+
 // The first thing a member does on their only device may need their yes, before any device has made their vault, which
 // is where their devices list requests from. The push loop makes the vault for the request, trying again after a filing
 // that failed, and what waited lands. A note alone asks for no vault.
