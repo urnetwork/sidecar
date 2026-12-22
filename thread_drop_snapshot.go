@@ -174,6 +174,11 @@ type threadDropLocal struct {
 	member   threadDropMemberAccess
 	local    threadFoldersLocal
 	settings *ThreadSettings
+	// The root of the agents' container whose worker this is (thread_container_work.go), where nobody registered a
+	// folder and its daemon named the work. Empty on a device.
+	container string
+	// Only reads the work, for a Finish: a branch some worktree has checked out can be read, and its stashes are not.
+	reads bool
 }
 
 // Resolve the original registered folder, or the attached session's repository, again and refuse paths through
@@ -182,14 +187,30 @@ func (self *threadDropLocal) registered(ctx context.Context, t *Thread) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	// Read the sealed registration directly. Never reenter the monitor from a store callback.
-	monitor := &ThreadMonitor{local: self.local, clock: clockOrReal(nil), folders: map[string]map[string]threadFolderFinding{}}
-	if err := monitor.loadFolders(); err != nil {
-		return err
+	held := func(name string) bool {
+		relative, err := filepath.Rel(self.container, name)
+		return err == nil && relative != "." && filepath.IsLocal(relative)
 	}
-	folders := slices.Collect(maps.Keys(monitor.folders))
-	if t.Source.Kind == ThreadSourceSession {
-		folders = append(folders, threadSessionRoots(ctx, t, self.settings.Scan)...)
+	if self.container == "" {
+		// Read the sealed registration directly. Never reenter the monitor from a store callback.
+		monitor := &ThreadMonitor{local: self.local, clock: clockOrReal(nil), folders: map[string]map[string]threadFolderFinding{}}
+		if err := monitor.loadFolders(); err != nil {
+			return err
+		}
+		folders := slices.Collect(maps.Keys(monitor.folders))
+		if t.Source.Kind == ThreadSourceSession {
+			folders = append(folders, threadSessionRoots(ctx, t, self.settings.Scan)...)
+		}
+		held = func(name string) bool {
+			return slices.ContainsFunc(folders, func(folder string) bool {
+				checked, err := threadMonitorFolder(folder)
+				if err != nil || checked != folder {
+					return false
+				}
+				relative, err := filepath.Rel(folder, name)
+				return err == nil && filepath.IsLocal(relative)
+			})
+		}
 	}
 	for _, name := range []string{t.Where.Repository, t.Where.Worktree} {
 		if name == "" {
@@ -207,18 +228,11 @@ func (self *threadDropLocal) registered(ctx context.Context, t *Thread) error {
 		} else if err != nil || checked != name {
 			return ErrThreadFolderRefused
 		}
-		if !slices.ContainsFunc(folders, func(folder string) bool {
-			checked, err := threadMonitorFolder(folder)
-			if err != nil || checked != folder {
-				return false
-			}
-			relative, err := filepath.Rel(folder, name)
-			return err == nil && filepath.IsLocal(relative)
-		}) {
+		if !held(name) {
 			return ErrThreadFolderRefused
 		}
 	}
-	if t.Where.Repository == "" || t.Source.Kind == ThreadSourceRun {
+	if t.Where.Repository == "" || t.Source.Kind == ThreadSourceRun && self.container == "" {
 		return ErrThreadNeedsOwner
 	}
 	return nil
@@ -315,7 +329,16 @@ func (self *threadDropLocal) inspect(ctx context.Context, t *Thread) (*threadDro
 			out.Loss.Commits = append(out.Loss.Commits, oid.String())
 		}
 	}
-	switch t.What {
+	what := t.What
+	if self.reads {
+		switch what {
+		case ThreadWhatUnmerged, ThreadWhatUnpushed, ThreadWhatChildBranch:
+			return out, out.collect(ctx, repo, self.settings.ArchiveByteCount)
+		case ThreadWhatStash:
+			return nil, ErrThreadNeedsOwner
+		}
+	}
+	switch what {
 	case ThreadWhatUnmerged, ThreadWhatUnpushed:
 		if t.Where.Branch == "" || t.Where.Worktree != "" {
 			return nil, ErrThreadNeedsOwner
@@ -337,7 +360,7 @@ func (self *threadDropLocal) inspect(ctx context.Context, t *Thread) (*threadDro
 	default:
 		return nil, ErrThreadNeedsOwner
 	}
-	if t.What == ThreadWhatStash || t.What == ThreadWhatWorktree || t.What == ThreadWhatUncommitted {
+	if !self.reads && (what == ThreadWhatStash || what == ThreadWhatWorktree || what == ThreadWhatUncommitted) {
 		stashes, err := scan.stashes()
 		if err != nil {
 			return nil, err

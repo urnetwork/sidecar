@@ -13,8 +13,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // A host that answers as its fields say and notes what reached it.
@@ -100,7 +98,7 @@ func templateTestChecks(failed int, going, found bool) func() (int, bool, bool, 
 type templateTestDelivery struct {
 	repository *templateTestRepository
 	host       *templateTestHost
-	clock      *sidecartest.FakeClock
+	clock      *harnessTestClock
 	files      map[string]string
 	base       string
 	last       *ProgramTemplateRunDelivery
@@ -110,7 +108,8 @@ func newTemplateTestDelivery(t *testing.T) *templateTestDelivery {
 	t.Helper()
 	self := &templateTestDelivery{repository: newTemplateTestRepository(), files: templateTestTree(),
 		host:  &templateTestHost{branches: map[string]string{}, pulls: map[string]templateHostPull{}},
-		clock: sidecartest.NewFakeClock(time.Date(2026, 12, 14, 6, 0, 0, 0, time.UTC))}
+		clock: newHarnessTestClock()}
+	self.clock.now = time.Date(2026, 12, 14, 6, 0, 0, 0, time.UTC)
 	self.base = self.repository.commit(t, self.files)
 	return self
 }
@@ -298,8 +297,12 @@ func TestTemplateDeliveryWaitsForCiAndNoLonger(t *testing.T) {
 	settings := DefaultProgramTemplateDeliverySettings()
 	var result *ProgramTemplateRunDelivery
 	for result == nil {
-		pending, added := world.clock.WatchTimers()
-		if len(pending) != 0 {
+		added, pending := func() (chan struct{}, int) {
+			world.clock.stateLock.Lock()
+			defer world.clock.stateLock.Unlock()
+			return world.clock.armed, len(world.clock.timers)
+		}()
+		if pending != 0 {
 			world.clock.Advance(settings.CiPollInterval)
 			continue
 		}

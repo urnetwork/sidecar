@@ -26,10 +26,12 @@ type enclaveHarnessService struct {
 	reopening sync.WaitGroup
 	ctx       context.Context
 	container HarnessContainer
-	check     func(context.Context) error
-	read      func(context.Context) (*MemberHarnessConfigRead, error)
-	mark      func()
-	observe   func(context.Context) (*harnessCrossingView, error)
+	// The container runs the measured image, whose read-only ur holds the thread scan's worker.
+	measured bool
+	check    func(context.Context) error
+	read     func(context.Context) (*MemberHarnessConfigRead, error)
+	mark     func()
+	observe  func(context.Context) (*harnessCrossingView, error)
 }
 
 // Refuse before startup, on shutdown, or when the sponsor's settings

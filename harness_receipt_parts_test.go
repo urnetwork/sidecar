@@ -3,7 +3,8 @@
 // A native turn receipt (harness_record.go) over calls whose context or output holds a large part (DESIGN-COMPUTE
 // §24.5): the dispatch is held to the request as rendered to be sent, never to the recorded form's request_sha256,
 // which names each part by its reference; an output part kept whole is checked against the item the Harness wrote;
-// and an output kept by hash and size alone leaves the call a gap. Through the real Prompt path, two calls, a large
+// an input part kept by hash and size alone leaves the call signed over a context that is not exact (§24.10);
+// and an output kept so leaves the call a gap. Through the real Prompt path, two calls, a large
 // prompt and a large answer, each sign a model_call whose request_sha256 a reader recomputes from the signed nodes.
 
 package sidecar
@@ -13,6 +14,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -254,6 +256,12 @@ func TestHarnessStrongReceiptRecordsCallsWithParts(t *testing.T) {
 	}
 }
 
+// Past a storage cap a prompt too large for its node is kept by hash and size alone. Its call, and the one after it over
+// the same context, are still signed: inexact, over the hash of the form recorded, which a reader recomputes (§24.10).
+func TestHarnessStrongReceiptRecordsCallsOverAnOmittedPrompt(t *testing.T) {
+	testHarnessStrongParts(t, "omitted input part")
+}
+
 // A prompt holding a key of ur's own format is sent and recorded with its marker, and every call of the run from then on
 // is recorded over a context that says it is not exact (§24.6), not lost as a gap.
 func TestHarnessStrongReceiptRecordsCallsOverARedaction(t *testing.T) {
@@ -315,12 +323,13 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 	record := world.recordWith(t, recordStore, func(args *SidecarRecordArgs) {
 		args.Clock, args.Runs, args.Spool = clock, sessionGatewayRunStore{runs: runs}, spool
 	})
+	gaps := []string{}
 	sessions, err := NewSessionJournal(&SessionJournalArgs{Record: record, Store: sessionStore, Redactor: spool.Redactor(),
-		Clock: clock, Ingest: ingest})
+		Clock: clock, Ingest: ingest, Gap: func(_ Id, code string) { gaps = append(gaps, code) }})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if scenario == "omitted output part" {
+	if scenario == "omitted output part" || scenario == "omitted input part" {
 		// past the history cap a part that needs a blob is kept by hash and size (§24.10)
 		sessions.SetCapped(func() bool { return true })
 	}
@@ -366,6 +375,9 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 	if scenario == "omitted output part" {
 		// a short prompt, so the context holds no part and only the output's part is omitted
 		prompts, answers = []string{"List the deliveries."}, []string{longAnswer}
+	}
+	if scenario == "omitted input part" {
+		answers = []string{"Each delivery was checked.", "Every delivery matched its manifest."}
 	}
 	if scenario == "advisory calls" {
 		prompts, answers = []string{"List the deliveries."}, []string{"Two deliveries came.", "PASS", "[]", "The run listed two deliveries."}
@@ -434,6 +446,31 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 		}
 		if run := recorder.runs[runId]; run == nil || len(run.cost.Usage) != 1 || run.cost.Usage[0].Calls != 1 {
 			t.Fatal("the gap's call was not counted toward the run's cost")
+		}
+		return
+	}
+	if scenario == "omitted input part" {
+		if len(modelCalls) != 2 || missed != 0 {
+			t.Fatalf("calls over an omitted prompt signed %d model calls with %d missed events, want 2 and 0", len(modelCalls), missed)
+		}
+		prompt := nodes[Id(modelCalls[0].GetContext().GetInputNodeId())]
+		text := sha256.Sum256([]byte(longPrompt))
+		if parts := prompt.GetParts(); len(parts) != 1 || !parts[0].GetOmitted() || len(parts[0].GetBlobEntryIds()) != 0 ||
+			parts[0].GetSize() != uint64(len(longPrompt)) || !bytes.Equal(parts[0].GetSha256(), text[:]) {
+			t.Fatal("the long prompt is not one part kept by hash and size")
+		}
+		for i, body := range modelCalls {
+			call := body.GetContext()
+			recorded := testHarnessReceiptRecordedSha256(t, nodes, call)
+			sent, err := SessionRequestSha256Of(calls[i].Request)
+			if err != nil || call.GetExact() || len(call.GetOutputNodeIds()) != 1 || !bytes.Equal(recorded[:], call.GetRequestSha256()) ||
+				receipts[i].sentSha256 != sent || receipts[i].dispatched.requestSha256 != sent {
+				t.Fatalf("call %d: exact %t with %d outputs, or its hashes are not the recorded form's and the request's: %v", i, call.GetExact(),
+					len(call.GetOutputNodeIds()), err)
+			}
+		}
+		if !slices.Equal(gaps, []string{RecordCoverageGapOversize}) {
+			t.Fatalf("the run does not count its omitted prompt once: %q", gaps)
 		}
 		return
 	}
