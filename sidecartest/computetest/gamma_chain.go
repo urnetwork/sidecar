@@ -791,7 +791,8 @@ func (self *FakeGammaChain) Finalize(ctx context.Context, hash computeservice.Ga
 	if mined == nil {
 		return nil, nil, fmt.Errorf("%w: %s", ErrFakeGammaNotIncluded, hash.Hex())
 	}
-	if head := self.head(); head.Number < mined.block {
+	// at the chain's start the finalized head stands until the best block is the lag past it, so one pass can fall short
+	for head := self.head(); head.Number < mined.block; head = self.head() {
 		self.Advance(mined.block - head.Number)
 	}
 	self.stateLock.Lock()

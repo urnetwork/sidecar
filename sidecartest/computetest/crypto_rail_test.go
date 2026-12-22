@@ -25,8 +25,8 @@ type testCryptoRailClient struct {
 	nc     int
 }
 
-// Calls method with params, answering the result or the JSON-RPC error's code.
-func (self *testCryptoRailClient) call(method string, params any, result any) int {
+// Sends method with params under its digest: the answer as it came, or the connection's error.
+func (self *testCryptoRailClient) send(method string, params any) (*http.Response, error) {
 	self.t.Helper()
 	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": "0", "method": method, "params": params})
 	if err != nil {
@@ -59,7 +59,13 @@ func (self *testCryptoRailClient) call(method string, params any, result any) in
 		`Digest username="%s", realm="%s", nonce="%s", uri="%s", algorithm=MD5, response="%s", qop=auth, nc=%s, cnonce="synthetic-cnonce"`,
 		settings.User, settings.Realm, nonce, parsed.RequestURI(), digest, nc,
 	))
-	response, err = http.DefaultClient.Do(request)
+	return http.DefaultClient.Do(request)
+}
+
+// Calls method with params, answering the result or the JSON-RPC error's code.
+func (self *testCryptoRailClient) call(method string, params any, result any) int {
+	self.t.Helper()
+	response, err := self.send(method, params)
 	if err != nil {
 		self.t.Fatal(err)
 	}
