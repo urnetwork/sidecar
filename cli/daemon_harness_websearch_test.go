@@ -230,6 +230,8 @@ type harnessSearchToolNetwork interface {
 	mcp.McpSafetyNetwork
 	mcp.McpAgentNetwork
 	SessionServedHashes() (*sidecar.SessionServedHashes, error)
+	// every read asks for the person's and the Team's model rules first
+	McpModelFloor(ctx context.Context, networkId sidecar.Id) (sidecar.ComputeModelRule, error)
 }
 
 type harnessSearchNetwork struct {

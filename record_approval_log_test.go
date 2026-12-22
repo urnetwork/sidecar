@@ -10,6 +10,7 @@ package sidecar_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -168,6 +169,92 @@ func TestRecordApprovalsRoundTripInAPersonalNetwork(t *testing.T) {
 	}
 	if pending, err := approverRecord.Approvals().Pending(t.Context()); err != nil || len(pending) != 0 {
 		t.Errorf("still pending after its decision: %d, %v", len(pending), err)
+	}
+}
+
+// The first thing a member does on their only device may need their yes, before any device has made their vault, which
+// is where their devices list requests from. The push loop makes the vault for the request, trying again after a filing
+// that failed, and what waited lands. A note alone asks for no vault.
+func TestRecordWriterMakesTheVaultAnApprovalRequestWaitsFor(t *testing.T) {
+	world := newTestRecordWorld(t)
+	device := world.device(true)
+	delete(world.fixture.Vaults, world.memberId)
+	world.publish()
+	record := device.open()
+	filings := make(chan int, 8)
+	count := 0
+	record.SetVaultFiler(func(context.Context) error {
+		count += 1
+		filings <- count
+		if count == 1 {
+			return errors.New("the store did not answer")
+		}
+		world.fixture.Vaults[world.memberId] = world.vaultId
+		world.publish()
+		return nil
+	})
+	commits := make(chan struct{}, 8)
+	defer world.streams.For(world.readerId).Subscribe(world.vaultId, func(sidecar.Id) { commits <- struct{}{} })()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		record.Run(ctx)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	// one pass of the loop: it waits on the clock again once it has done what it can
+	pass := func() {
+		t.Helper()
+		if err := world.clock.AwaitTimers(t.Context(), 1); err != nil {
+			t.Fatal(err)
+		}
+		world.clock.Advance(device.settings.PushCoalesce)
+	}
+
+	if ref := testRecordAppend(t, record, testRecordNote(nil, "a note")); !ref.Spooled {
+		t.Fatalf("a note with no vault: %+v", ref)
+	}
+	pass()
+	if err := world.clock.AwaitTimers(t.Context(), 1); err != nil {
+		t.Fatal(err)
+	}
+	if len(filings) != 0 {
+		t.Fatal("a note alone made a vault")
+	}
+
+	stored, err := sidecar.ParseStoredApprovalRequest(world.approvalRequest(device, testRecordDnsSet(t, "198.51.100.7").Bytes, "set it", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref, err := record.Approvals().FileRequest(stored)
+	if err != nil || !ref.Spooled {
+		t.Fatalf("a request with no vault: %+v, %v", ref, err)
+	}
+	for want := 1; want <= 2; want++ {
+		pass()
+		select {
+		case got := <-filings:
+			if got != want {
+				t.Fatalf("filing %d, not %d", got, want)
+			}
+		case <-t.Context().Done():
+			t.Fatalf("the vault's filing %d never came", want)
+		}
+	}
+	pass()
+	testRecordAwaitCommit(t, commits)
+	pending, err := record.Approvals().Pending(t.Context())
+	if err != nil || len(pending) != 1 || pending[0].Request == nil || pending[0].Request.ApprovalId() != stored.ApprovalId() {
+		t.Fatalf("the device lists %d requests: %v", len(pending), err)
+	}
+	if entries := world.storedEntries(device.sidecarId); len(entries) != 2 {
+		t.Fatalf("the vault holds %d entries, not the note and the request", len(entries))
+	}
+	if len(filings) != 0 {
+		t.Fatal("a member with a vault was made another")
 	}
 }
 

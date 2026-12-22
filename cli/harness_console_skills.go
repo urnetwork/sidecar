@@ -58,12 +58,13 @@ func openUrSkillConsole(ctx context.Context, view *urHarnessView) (*urSkillConso
 	return menu, nil
 }
 
-// What a card says of its price. A device with no enclave provider has none to show.
+// What a card says of its price, with every digit, as its preview says it. A device with no enclave provider has none to
+// show.
 func urSkillPrice(card sidecar.ProgramImportCard) string {
 	if card.PricePerHour == 0 {
 		return "no enclave provider on this device"
 	}
-	return urProgramBudgetUsd(card.PricePerHour) + "/hour"
+	return sidecar.EnclavePriceText(card.PricePerHour) + "/hour"
 }
 
 // A card names the exact source, tree and hourly price. A changed release

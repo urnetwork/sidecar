@@ -299,7 +299,9 @@ func init() {
 				return attestCollateralParamNames(params)
 			},
 			request: func(params map[string]string, settings *AttestSettings) (string, []byte) {
-				return settings.CollateralIntelPcsUrl + "/tdx/certification/v4/qe/identity", nil
+				// early, as the TCB info is: both are held to the policy's one minimum evaluation number, which Intel's
+				// default collateral can stand below for a year
+				return settings.CollateralIntelPcsUrl + "/tdx/certification/v4/qe/identity?update=early", nil
 			},
 			expiry: attestIntelSignedExpiry(attestIntelQeIdentityMember),
 			verify: attestVerifyIntelSigned(attestIntelQeIdentityMember, attestIntelTdxQeIdentityId),
@@ -810,7 +812,7 @@ func newSidecarAttestCollateralClient(sidecar *Sidecar) (*AttestCollateralClient
 		Settings: sidecar.settings.Attest,
 		CacheUrl: inferSettings.ComputeServiceUrl,
 		Egress:   &sidecarServiceEgressDialer{sidecar: sidecar},
-		Clock:    sidecar.clock,
+		Clock:    sidecar.inferClock(),
 		Log:      sidecar.log,
 	})
 }

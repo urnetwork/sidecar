@@ -107,7 +107,11 @@ func (self *SshDeviceEndpoint) checkFlow(ctx context.Context, conn net.Conn, gra
 		subject.Id != grant.source.Id || subject.Deny != 0 {
 		return ErrSshDeviceKeyRefused
 	}
-	return grant.verifyFollowed(ctx)
+	err = grant.verifyFollowed(ctx)
+	if err != nil && ctx.Err() == nil && self.target != nil && self.target.log != nil {
+		self.target.log.Infof("[ssh]device %s is refused here: %v", grant.source.Id, err)
+	}
+	return err
 }
 
 // Authenticate one client over one delivered flow. PublicKeyCallback

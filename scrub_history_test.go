@@ -43,7 +43,7 @@ func TestScrubHistoryPreview(t *testing.T) {
 		return entries[from:min(len(entries), from+limit)], len(entries), nil
 	}
 	preview := &RedactionPreview{Sample: true}
-	if err := preview.scanHistory(t.Context(), value, settings, page); err != nil {
+	if err := preview.scanHistory(t.Context(), value, settings, page, nil); err != nil {
 		t.Fatal(err)
 	}
 	if !preview.PlacesCounted || preview.PlaceCount != 2 || preview.RunCount != 1 || len(preview.Places) != 1 || len(preview.Exports) != 1 || preview.Exports[0].DisclosureId != prior.EntryId {
@@ -55,7 +55,7 @@ func TestScrubHistoryPreview(t *testing.T) {
 	entries[1].Body = nil
 	entries[2].State = RecordEntryErased
 	preview = &RedactionPreview{}
-	if err := preview.scanHistory(t.Context(), value, settings, page); err != nil || preview.PlacesCounted || preview.PlaceCount != 0 {
+	if err := preview.scanHistory(t.Context(), value, settings, page, nil); err != nil || preview.PlacesCounted || preview.PlaceCount != 0 {
 		t.Fatal("missing body read as complete", err)
 	}
 }

@@ -130,6 +130,10 @@ type RunFile struct {
 	Harness string `json:"harness"`
 	// Set at creation by the embedded Harness, independently of the name.
 	NativeHarness bool `json:"native_harness,omitempty"`
+	// The program a native run is of and its agent's name in the definition, set at creation by the embedded Harness.
+	// They select the runs a program's history export reads, and prove nothing: the run's signed root does (QD-2057).
+	Program   *Id    `json:"program,omitempty"`
+	AgentName string `json:"agent_name,omitempty"`
 	// A scheduled run always waits for a person on its parked approvals,
 	// including after the daemon restarts. This marker grants no access.
 	Scheduled bool `json:"scheduled,omitempty"`
@@ -168,6 +172,10 @@ func (self *RunFile) clone() *RunFile {
 	cloned.TaintReasons = slices.Clone(self.TaintReasons)
 	cloned.Marks = slices.Clone(self.Marks)
 	cloned.Gaps = slices.Clone(self.Gaps)
+	if self.Program != nil {
+		program := *self.Program
+		cloned.Program = &program
+	}
 	if self.Asker != nil {
 		cloned.Asker = self.Asker.clone()
 	}

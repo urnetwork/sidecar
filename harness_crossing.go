@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"slices"
+	"sync"
 )
 
 // Installed only on the measured container. The same role checks the
@@ -34,13 +35,61 @@ func (self *HarnessRun) validCrossingCall(call *HarnessCall) bool {
 		call.agent.profile == HarnessProfileEnclave
 }
 
+// The turn of one crossing at a time. A response's calls start together
+// (§34), so a call that finds the turn taken waits for it rather than
+// being refused for another call's. The zero value is free.
+type harnessCrossingLock struct {
+	stateLock sync.Mutex
+	// Closed when the call that has the turn gives it up, nil while free.
+	released chan struct{}
+}
+
+// Takes the turn where it is free, and answers what the call waits on where it is not.
+func (self *harnessCrossingLock) take() <-chan struct{} {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.released != nil {
+		return self.released
+	}
+	self.released = make(chan struct{})
+	return nil
+}
+
+// Gives the turn up to whoever waits.
+func (self *harnessCrossingLock) release() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	close(self.released)
+	self.released = nil
+}
+
+// Waits for the crossing's turn, within ctx, and answers what gives it up. It is
+// a call behind another call's hold on the same thing, which is the container.
+func (self *HarnessRun) takeCrossing(ctx context.Context) (func(), error) {
+	wait := &HarnessWait{Row: "K-19", Cause: HarnessWaitKey, Holds: HarnessWaitHoldsCall, RunId: self.runId, AgentId: self.agentId,
+		On: "another call's crossing between private data and the container"}
+	if call, ok := HarnessCallFromContext(ctx); ok {
+		wait.CallId = call.ToolCallId()
+	}
+	for {
+		taken := self.crossingLock.take()
+		if taken == nil {
+			return self.crossingLock.release, nil
+		}
+		if err := self.harness.Wait(ctx, wait, taken, nil); err != nil {
+			return nil, err
+		}
+	}
+}
+
 // Even a declined crossing taints conservatively. Keep the mark and the
 // opposing check serialized across a concurrent private read.
 func (self *HarnessRun) enterContainer(ctx context.Context, role harnessCrossingRole) error {
-	if !self.crossingLock.TryLock() {
-		return ErrConnectionPrivateContainer
+	release, err := self.takeCrossing(ctx)
+	if err != nil {
+		return err
 	}
-	defer self.crossingLock.Unlock()
+	defer release()
 	if err := self.runs.Taint(ctx, self.runId, harnessContainerTaint); err != nil {
 		return err
 	}

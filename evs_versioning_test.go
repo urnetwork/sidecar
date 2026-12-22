@@ -195,6 +195,11 @@ func TestEvsFormat2AdmittedReadsCoresGates(t *testing.T) {
 	if admitted, known := client.Format2Gate(); admitted || !known {
 		t.Errorf("a held store's gate reads %v, known %v", admitted, known)
 	}
+	// a host's own source judges the held store itself
+	host := &EvsClient{http: client.http, format2Source: func() (bool, bool) { return true, true }}
+	if admitted, known := host.Format2Gate(); !admitted || !known {
+		t.Errorf("a held store its host opened reads %v, known %v", admitted, known)
+	}
 	if err := client.SetStoreEndpoint(hosted); err != nil {
 		t.Fatal(err)
 	}
@@ -213,21 +218,26 @@ func TestEvsFormat2AdmittedReadsCoresGates(t *testing.T) {
 func TestEvsFormat2GateOfAHeldStoreIsItsHolders(t *testing.T) {
 	open := &SidecarSyncCore{Version: 2, Gates: []string{EvsFormat2GateName}}
 	for _, c := range []struct {
-		held       bool
-		heldAdmits bool
-		core       *SidecarSyncCore
-		admitted   bool
-		known      bool
+		inUseHeld   bool
+		reachesHeld bool
+		heldAdmits  bool
+		core        *SidecarSyncCore
+		admitted    bool
+		known       bool
 	}{
-		{held: false, core: open, admitted: true, known: true},
-		{held: false, core: nil},
-		{held: true, core: open, known: true},
-		{held: true, core: nil, known: true},
-		{held: true, heldAdmits: true, core: nil, admitted: true, known: true},
-		{held: false, heldAdmits: true, core: &SidecarSyncCore{Version: 2}, known: true},
+		{core: open, admitted: true, known: true},
+		{core: nil},
+		{inUseHeld: true, reachesHeld: true, core: open, known: true},
+		{inUseHeld: true, reachesHeld: true, core: nil, known: true},
+		{inUseHeld: true, reachesHeld: true, heldAdmits: true, core: nil, admitted: true, known: true},
+		{heldAdmits: true, core: &SidecarSyncCore{Version: 2}, known: true},
+		// between two stores
+		{inUseHeld: true, heldAdmits: true, core: open, known: true},
+		{reachesHeld: true, heldAdmits: true, core: open, known: true},
 	} {
-		if admitted, known := evsFormat2GateOf(c.held, c.heldAdmits, c.core); admitted != c.admitted || known != c.known {
-			t.Errorf("held %t, its holder admits %t, core %v: admitted %t, known %t", c.held, c.heldAdmits, c.core, admitted, known)
+		if admitted, known := evsFormat2GateOf(c.inUseHeld, c.reachesHeld, c.heldAdmits, c.core); admitted != c.admitted || known != c.known {
+			t.Errorf("held %t, reached held %t, its holder admits %t, core %v: admitted %t, known %t",
+				c.inUseHeld, c.reachesHeld, c.heldAdmits, c.core, admitted, known)
 		}
 	}
 	device := &Sidecar{settings: DefaultSidecarSettings()}

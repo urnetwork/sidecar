@@ -12,8 +12,9 @@
 //   - the full signature follows it, d= and s= first, and covers the fields §14.6 lists that the
 //     message holds and the issued ones, with From oversigned, so a From added later breaks it.
 //
-// Each field is folded in one fixed way, and every value in it but bh= is of a fixed length, so the
-// octets differ from ByteCount's placeholder rendering only in value, never in length. The issued
+// Each field is folded in one fixed way, and every value in it but bh= is of a fixed length, s= once the
+// selector is pinned, so the octets differ from SignedByteCount's placeholder rendering only in value,
+// never in length. The issued
 // X-UR-Ref and Feedback-ID come from the edge, which is untrusted, so each is held to its exact form
 // before it reaches a header: a value holding CRLF would otherwise add fields of the edge's choosing.
 //
@@ -58,7 +59,7 @@ const (
 // What signs a DKIM digest. SmtpDkimSelector is the one a send uses, its key kept in the keychain. Safe
 // for concurrent use.
 type SmtpDkimSigner interface {
-	// s=, SmtpDkimSelectorLength characters.
+	// s=, SmtpDkimSelectorLength characters, or with .ur after them under a custom domain's delegation.
 	DkimSelector() string
 	// d=.
 	DkimDomain() string
@@ -115,7 +116,8 @@ type smtpDkimValues struct {
 	expireTime string
 }
 
-// Placeholders of the real values' lengths, for ByteCount and assembly's header block bounds.
+// Placeholders of the real values' lengths, for ByteCount and assembly's header block bounds, under a selector of
+// one label.
 func smtpDkimPlaceholderValues() *smtpDkimValues {
 	return &smtpDkimValues{
 		selector:   strings.Repeat("a", SmtpDkimSelectorLength),
@@ -243,8 +245,8 @@ func (self *SmtpWireMessage) render(values *smtpDkimValues, sign func(digest []b
 }
 
 // The message's final octets, SmtpProofJob.Message: wire with the issued fields and both of §14.6's
-// signatures, under the selector the preamble declared. Its length is wire.ByteCount(SmtpModeBdat) and
-// its dot-stuffed length wire.ByteCount(SmtpModeData). Refuses issued values outside their exact
+// signatures, under the selector the preamble declared. Its length is wire.SignedByteCount(SmtpModeBdat, selector)
+// and its dot-stuffed length wire.SignedByteCount(SmtpModeData, selector). Refuses issued values outside their exact
 // forms, a signer for another domain, and times whose t= or x= would not be ten digits. The octets come
 // whole, for a caller that holds them whole anyway, a test's; a send reads smtpDkimSignSource's instead.
 func SmtpDkimSign(wire *SmtpWireMessage, args *SmtpDkimSignArgs) ([]byte, error) {
@@ -270,7 +272,7 @@ func smtpDkimSignSource(wire *SmtpWireMessage, args *SmtpDkimSignArgs) (BlobSour
 		return nil, errors.New("smtp dkim: nothing to sign")
 	}
 	selector := args.Signer.DkimSelector()
-	if !smtpDkimSelectorForm(strings.TrimSuffix(selector, ".ur")) || args.Signer.DkimDomain() != wire.headerFromDomain {
+	if !smtpDkimSelectorForm(strings.TrimSuffix(selector, smtpDkimDelegatedSuffix)) || args.Signer.DkimDomain() != wire.headerFromDomain {
 		return nil, errors.New("smtp dkim: the signer is not the message's selector")
 	}
 	if !smtpXUrRefForm(args.Issued.XUrRef) || !smtpFeedbackIdForm(args.Issued.FeedbackId) {

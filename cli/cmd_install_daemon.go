@@ -26,6 +26,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/docopt/docopt-go"
 
@@ -443,14 +444,21 @@ func unmovedStore(ctx context.Context, cli *urCli, network *urNetworkStatus) (bo
 	if err != nil {
 		return false, 0, err
 	}
-	byteCount := int64(0)
-	err = filepath.WalkDir(filepath.Join(stateDirectory, "net", network.NetworkId.String(), "store"), func(path string, entry fs.DirEntry, err error) error {
+	// store/<network_id>/, and store/<network_id>-<g8>/ beside it while a store moves (sidecar.StorageStoreDirectoryName)
+	byteCount, stores, current := int64(0), filepath.Join(stateDirectory, "store"), sidecar.StorageStoreDirectoryName(network.NetworkId, nil)
+	err = filepath.WalkDir(stores, func(path string, entry fs.DirEntry, err error) error {
 		if errors.Is(err, fs.ErrNotExist) {
 			// the daemon runs, and removes a file of its own as it goes
 			return nil
 		}
-		if err != nil || entry.IsDir() {
+		if err != nil {
 			return err
+		}
+		if entry.IsDir() {
+			if name := entry.Name(); filepath.Dir(path) == stores && name != current && !strings.HasPrefix(name, current+"-") {
+				return fs.SkipDir
+			}
+			return nil
 		}
 		if info, err := entry.Info(); err == nil {
 			byteCount += info.Size()

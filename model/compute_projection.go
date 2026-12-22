@@ -319,10 +319,13 @@ type ComputeHoldRequest struct {
 	ShortfallMaxNanoUsd int64
 	// A requested incarnation needs its full first interval. A running incarnation may take a partial interval.
 	IntervalMode ComputeIntervalHoldMode
-	// An interval's alone: what its enclave's month has left for it, held before the balance; and at suspension the
-	// network's indexer enclave's grace past the floor (DESIGN-SECOND-PASS.md §48.13; compute_hold_interval.go).
+	// An interval's alone: what its enclave's month has left for it, held before the balance; and once the balance is
+	// spent the network's indexer enclave's grace past the floor (DESIGN-SECOND-PASS.md §48.13;
+	// compute_hold_interval.go).
 	IntervalReserveNanoUsd int64
 	IntervalGraceNanoUsd   int64
+	// A running interval's alone: refused for the balance unless all of it can be held, in place of a part.
+	IntervalWhole bool
 }
 
 // What a hold came to.

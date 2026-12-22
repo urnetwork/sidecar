@@ -204,7 +204,7 @@ func DefaultForwarderSettings(hostClass ForwarderHostClass) *ForwarderSettings {
 		CompileDeferredAlarmTimeout:      10 * time.Minute,
 		CompileMemoryMaxByteCount:        10 * 1024 * 1024,
 		CompileHeapCeilingByteCount:      30 * 1024 * 1024,
-		CompileEstimateRowsFactor:        5,
+		CompileEstimateRowsFactor:        6,
 		CompileEstimateHeadFactor:        2,
 		CompileEstimateStateFactor:       2,
 		CompileEstimateOverheadByteCount: 1024 * 1024,

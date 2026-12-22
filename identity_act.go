@@ -612,7 +612,8 @@ func (self *sidecarAct) sign(ctx context.Context, check SidecarPresenceCheck) ([
 	return signedStatements, nil
 }
 
-// Run's second half: keep the removals and statements, then post the removals at api before the log statements.
+// Run's second half: keep the removals and statements, then post the removals at api before the log statements, but this
+// device's own, which goes after them.
 func (self *sidecarAct) file(ctx context.Context, signedStatements []*sidecarPendingStatement) ([]*bridge.AuthPin, error) {
 	// on Community, each revocation's removal at api is kept first (identity_remove_api.go)
 	removes, err := self.keepRemovesAtApi(signedStatements)
@@ -628,7 +629,15 @@ func (self *sidecarAct) file(ctx context.Context, signedStatements []*sidecarPen
 		}
 	}
 	// the removals at api go at once, ahead of the write queue and whatever the holder's state
-	self.sidecar.postRemovesAtApi(ctx, removes)
+	others, own := []*sidecarPendingRemove{}, []*sidecarPendingRemove{}
+	for _, remove := range removes {
+		if self.sidecar.signsOutThisDevice(remove.signed) {
+			own = append(own, remove)
+		} else {
+			others = append(others, remove)
+		}
+	}
+	self.sidecar.postRemovesAtApi(ctx, others)
 	pins := make([]*bridge.AuthPin, 0, len(signedStatements))
 	for _, pending := range signedStatements {
 		pin, err := self.sidecar.postPendingInOrder(ctx, pending)
@@ -641,6 +650,7 @@ func (self *sidecarAct) file(ctx context.Context, signedStatements []*sidecarPen
 		// nil for a stale revocation dropped unposted, its Worker holding a leaf again
 		pins = append(pins, pin)
 	}
+	self.sidecar.postRemovesAtApi(ctx, own)
 	return pins, nil
 }
 

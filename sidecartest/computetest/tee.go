@@ -122,9 +122,39 @@ const (
 	// The previous quote or report made on the platform or chip, answered again byte for byte, as a TEE replaying an
 	// earlier nonce's evidence would. Refused at binding, its report data the earlier nonce's.
 	FakeTeeFaultReplayedNonce FakeTeeFault = "replayed_nonce"
+	// The states §5.3's CPU floors refuse (D-TEE-13), first on TDX. A platform whose TCB level Intel calls
+	// ConfigurationAndSWHardeningNeeded or OutOfDateConfigurationNeeded: refused at tcb.
+	FakeTeeFaultConfigurationAndSwHardening FakeTeeFault = "configuration_and_sw_hardening"
+	FakeTeeFaultOutOfDateConfiguration      FakeTeeFault = "out_of_date_configuration"
+	// A TD launched under a TDX module Intel has called OutOfDate since and not relaunched under the platform's current
+	// one, which Intel's own verifier calls TD_RELAUNCH_ADVISED: a version 5 quote whose TEE_TCB_SVN is the old module's
+	// and whose TEE_TCB_SVN2 is the current one's. Refused at tcb.
+	FakeTeeFaultTdRelaunchAdvised FakeTeeFault = "td_relaunch_advised"
+	// A TD under profiling, one of TD_ATTRIBUTES' TUP bits, or one that may migrate, MIGRATABLE. Refused at
+	// td_attributes.
+	FakeTeeFaultTdProfiling  FakeTeeFault = "td_profiling"
+	FakeTeeFaultTdMigratable FakeTeeFault = "td_migratable"
+	// A service TD bound to the TD: a version 5 quote whose SERVTD_HASH is not zero. Refused at measurement by a profile
+	// that names no service TD.
+	FakeTeeFaultServiceTd FakeTeeFault = "service_td"
+	// The rest are SEV-SNP's. A guest policy without PAGE_SWAP_DISABLE, bit 25: refused at guest_policy.
+	FakeTeeFaultPageSwap FakeTeeFault = "page_swap"
+	// PLATFORM_INFO without ALIAS_CHECK_COMPLETE, bit 5: refused at platform_info.
+	FakeTeeFaultAliasCheck FakeTeeFault = "alias_check"
+	// A chip whose VCEK or VLEK certifies StaleUcodeSpl, under the microcode floor ApplyPolicy signs: refused at
+	// firmware.
+	FakeTeeFaultMicrocodeLow FakeTeeFault = "microcode_low"
+	// Firmware without its family's newest mitigation active, neither now nor at the guest's launch: refused at
+	// firmware.
+	FakeTeeFaultMitigationMissing FakeTeeFault = "mitigation_missing"
+	// A report the host asked for, not the guest: VMPL 0xffffffff. Refused at vmpl.
+	FakeTeeFaultHostRequested FakeTeeFault = "host_requested"
+	// SMT on, in the guest policy and on the platform: refused at platform_info for an enclave, whose guest holds keys,
+	// and only reported for any other guest.
+	FakeTeeFaultSmt FakeTeeFault = "smt"
 )
 
-// Every fault, in the order §18's list gives them, an expired item beside the revocations.
+// Every fault, in the order §18's list gives them, an expired item beside the revocations, then §5.3's CPU floors.
 var FakeTeeFaults = []FakeTeeFault{
 	FakeTeeFaultDebug,
 	FakeTeeFaultMeasurement,
@@ -137,6 +167,41 @@ var FakeTeeFaults = []FakeTeeFault{
 	FakeTeeFaultTcbEvaluationLow,
 	FakeTeeFaultReportData,
 	FakeTeeFaultReplayedNonce,
+	FakeTeeFaultConfigurationAndSwHardening,
+	FakeTeeFaultOutOfDateConfiguration,
+	FakeTeeFaultTdRelaunchAdvised,
+	FakeTeeFaultTdProfiling,
+	FakeTeeFaultTdMigratable,
+	FakeTeeFaultServiceTd,
+	FakeTeeFaultPageSwap,
+	FakeTeeFaultAliasCheck,
+	FakeTeeFaultMicrocodeLow,
+	FakeTeeFaultMitigationMissing,
+	FakeTeeFaultHostRequested,
+	FakeTeeFaultSmt,
+}
+
+// The faults with no form on a CPU type: SEV-SNP's alone, which no TDX quote has, and TDX's alone, which no SEV-SNP
+// report has.
+var (
+	fakeTeeSnpOnlyFaults = []FakeTeeFault{
+		FakeTeeFaultPageSwap, FakeTeeFaultAliasCheck, FakeTeeFaultMicrocodeLow, FakeTeeFaultMitigationMissing,
+		FakeTeeFaultHostRequested, FakeTeeFaultSmt,
+	}
+	fakeTeeTdxOnlyFaults = []FakeTeeFault{
+		FakeTeeFaultRtmr, FakeTeeFaultTcbEvaluationLow, FakeTeeFaultConfigurationAndSwHardening,
+		FakeTeeFaultOutOfDateConfiguration, FakeTeeFaultTdRelaunchAdvised, FakeTeeFaultTdProfiling,
+		FakeTeeFaultTdMigratable, FakeTeeFaultServiceTd,
+	}
+)
+
+// Every fault a quote of cpu has a form of.
+func FakeTeeFaultsOf(cpu string) []FakeTeeFault {
+	others := fakeTeeSnpOnlyFaults
+	if cpu == sidecar.ComputePolicyCpuSnp {
+		others = fakeTeeTdxOnlyFaults
+	}
+	return slices.DeleteFunc(slices.Clone(FakeTeeFaults), func(fault FakeTeeFault) bool { return slices.Contains(others, fault) })
 }
 
 // The faults a platform's or chip's collateral carries, as against those of the quote's own bytes.
@@ -147,6 +212,8 @@ var fakeTeeCollateralFaults = []FakeTeeFault{
 	FakeTeeFaultCollateralExpired,
 	FakeTeeFaultCollateralAged,
 	FakeTeeFaultTcbEvaluationLow,
+	FakeTeeFaultConfigurationAndSwHardening,
+	FakeTeeFaultOutOfDateConfiguration,
 }
 
 // The fake's settings (QD-702).
@@ -192,6 +259,9 @@ type FakeTeeEvidenceSettings struct {
 	// The certified SNP firmware level FakeTeeFaultTcbStale gives a chip: 0x07, under every family's minimum §5.3
 	// gives (0x1F, 0x1E, 0x08).
 	StaleSnpSpl uint8
+	// The certified microcode level FakeTeeFaultMicrocodeLow gives a chip: 0x01, under every family's SnpTcbs level,
+	// which ApplyPolicy signs as the policy's floor.
+	StaleUcodeSpl uint8
 	// How long before the fake's start the vendors' certificates' validity begins, and how long it lasts: 30 days, and
 	// 10 years, past any test's clock.
 	CertificateBackdate time.Duration
@@ -231,6 +301,7 @@ func DefaultFakeTeeEvidenceSettings() *FakeTeeEvidenceSettings {
 			sidecar.ComputePolicyAmdGenoa: {BlSpl: 4, TeeSpl: 0, SnpSpl: 0x1f, UcodeSpl: 0x54},
 		},
 		StaleSnpSpl:         0x07,
+		StaleUcodeSpl:       0x01,
 		CertificateBackdate: 30 * 24 * time.Hour,
 		CertificateLifetime: 10 * 365 * 24 * time.Hour,
 		ProfileLifetime:     180 * 24 * time.Hour,

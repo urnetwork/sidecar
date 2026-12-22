@@ -545,7 +545,9 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 					release()
 					return
 				}
-				results[i] = self.runClaimedCall(ctx, self.run, toolCall, release)
+				settle := self.workspaceRef.keyQueue.releaseShown(claim)
+				defer settle()
+				results[i] = self.runClaimedCall(ctx, self.run, toolCall, settle)
 			} else {
 				release()
 			}

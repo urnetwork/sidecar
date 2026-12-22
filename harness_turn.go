@@ -18,8 +18,8 @@
 // A prompt, and each follow-up taken up once no work remained, is counted on the run (HarnessRun.PromptCount), and
 // opens with the situation note, journaled before the person's words (harness_situation_prompt.go).
 //
-// MaxTurnCount turns per prompt end the run with stop reason max_turns; a weak run whose run budget is enforced takes
-// that budget and WeakMaxTurnCount's backstop instead (harness_run_budget.go's turnCap). On a phone the loop starts no
+// MaxTurnCount turns per prompt end the run with stop reason max_turns; a weak run whose run budget is enforced, or
+// that spends nothing, takes WeakMaxTurnCount's backstop instead (harness_run_budget.go's turnCap). On a phone the loop starts no
 // model call and no tool call while the app is in the background, settling with stop reason backgrounded at the item
 // boundary, and Resume takes it up again from what it left.
 
@@ -161,6 +161,7 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	self.startMeter(entry.Timestamp())
 	self.startAmplifier()
 	self.recordOutcome(self.jobs.consume(input.job))
+	self.recordOutcome(input.decided)
 	seq := self.emitDeliveredMessage(message, &newMessages)
 	input.calendar.publish(ctx, self, input.origin, message, seq)
 	approved := self.programWorkApproved
@@ -296,6 +297,21 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 			}
 		}
 	}()
+	outcome := self.amplifier.checks
+	if end.stopReason != HarnessStopEnded && end.stopReason != HarnessStopCheckFailed {
+		outcome = harnessOutcome{}
+	}
+	if outcome.status == "" {
+		outcome.status = "none"
+	}
+	if end.stopReason != HarnessStopBackgrounded {
+		// before the agent reads idle, so its card never shows an ended run without its check
+		func() {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.lastCheck = outcome
+		}()
+	}
 	cut := self.cutShort(newMessages)
 	if end.stopReason != HarnessStopBackgrounded {
 		if err := self.settleChanges(context.WithoutCancel(ctx), !cut && end.stopReason == HarnessStopEnded); err != nil {
@@ -322,13 +338,6 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 		if waits := self.workActivity.resultWaits(); len(waits) != 0 {
 			ended.SetField("longWaits", waits)
 		}
-	}
-	outcome := self.amplifier.checks
-	if end.stopReason != HarnessStopEnded && end.stopReason != HarnessStopCheckFailed {
-		outcome = harnessOutcome{}
-	}
-	if outcome.status == "" {
-		outcome.status = "none"
 	}
 	ended.SetField("check", outcome.status)
 	if len(self.amplifier.parallel) > 0 {
@@ -364,6 +373,11 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 	settled := NewHarnessAgentSettledEvent(end.aborted, end.stopReason)
 	if end.errorMessage != "" {
 		settled.SetField("errorMessage", end.errorMessage)
+	}
+	if end.stopReason != HarnessStopBackgrounded {
+		self.stateLock.Lock()
+		self.leaving = true
+		self.stateLock.Unlock()
 	}
 	self.emit(settled)
 	if err := self.harness.journal.TurnEnd(context.Background(), self.run.Id()); err != nil {
@@ -429,6 +443,7 @@ func (self *harnessAgent) deliver(ctx context.Context, queued []*harnessQueued, 
 			self.startAmplifier()
 		}
 		self.recordOutcome(self.jobs.consume(item.job))
+		self.recordOutcome(item.decided)
 		seq := self.emitDeliveredMessage(message, newMessages)
 		item.calendar.publish(ctx, self, item.origin, message, seq)
 	}
@@ -502,6 +517,12 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				}
 			}
 			first = false
+			if !resuming {
+				// before the messages that wait for this turn, which a fresh session would otherwise leave behind
+				if err := self.rotateIfDue(ctx, newMessages); err != nil {
+					return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
+				}
+			}
 			if err := self.deliver(ctx, pending, newMessages, followUp); err != nil {
 				return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 			}
@@ -529,9 +550,6 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				turnCount += 1
 				if end := self.beforeDeadlineCall(ctx, newMessages); end != nil {
 					return end
-				}
-				if err := self.rotateIfDue(ctx, newMessages); err != nil {
-					return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 				}
 				if err := self.startReadySteps(ctx); err != nil {
 					if ctx.Err() != nil {
@@ -1074,19 +1092,11 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 	self.stateLock.Unlock()
 	answered := self.openAnswer()
 	defer answered()
-	var engine *harnessHostLease
-	if resolution.Entry.Kind == InferCatalogKindLocal && self.harness.hostPool() != nil {
-		var err error
-		engine, err = self.localLease(ctx, harnessHostWork{kind: "model/" + resolution.Name, model: true, localEngine: true, waiting: self.parent == nil,
-			on: HarnessWait{Cause: HarnessWaitHost, Holds: HarnessWaitHoldsAgent, On: "local model host"}})
-		if err != nil {
-			return nil, nil, err
-		}
-		defer engine.completed(false)
-		if harnessHostLater <= engine.request.work.rank {
-			ctx = withInferLaterCall(ctx)
-		}
+	ctx, engine, err := self.engineLease(ctx, resolution)
+	if err != nil {
+		return nil, nil, err
 	}
+	defer engine.completed(false)
 	var lastToken time.Time
 	// the run's budget admits the call's worst case before anything is sent (harness_run_budget.go)
 	hold, refused := self.admitRunBudget(resolution)

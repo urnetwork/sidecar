@@ -68,8 +68,9 @@ type urEvsTarget interface {
 	evsClient() (*sidecar.EvsClient, error)
 }
 
-// How long ur mount add's first call waits for the network's log to stand on this device: 20 s, as ur login waits
-// (urLoginAdmissionSettings), since a device's first log lands some seconds after its sign-in.
+// How long ur mount add's first call, and git in a mounted directory, wait for the network's log to stand on this
+// device: 20 s, as ur login waits (urLoginAdmissionSettings), since a device's first log lands some seconds after its
+// sign-in, and a push may itself have started the daemon (§5.9), which reads its log again first.
 type urMountSettings struct {
 	StandTimeout time.Duration
 }
@@ -86,10 +87,12 @@ type urStandingTarget interface {
 // Waits until the only hosted network's follower stands or refuses, timeout at most. What it waits for, or why it will
 // not stand, is evsClient's to say.
 func (self *urDaemonNetwork) awaitStanding(ctx context.Context, timeout time.Duration) {
-	running, err := self.onlySidecar()
-	if err != nil {
-		return
+	if running, err := self.onlySidecar(); err == nil {
+		awaitUrStanding(ctx, running, timeout)
 	}
+}
+
+func awaitUrStanding(ctx context.Context, running *sidecar.Sidecar, timeout time.Duration) {
 	if follower := running.ConfigFollower(); follower != nil {
 		waitCtx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()

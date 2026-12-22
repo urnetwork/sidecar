@@ -108,6 +108,14 @@ func TestFakeNrasTokenVerifiesUnderTheTestRoot(t *testing.T) {
 // Every GPU fault fails the attestation it is in, and the machine passes again without it.
 func TestFakeGpuEvidenceFaultsAreRefused(t *testing.T) {
 	world := newTestGpuWorld(t)
+	// the claims NRAS lets fail, for the states an end-to-end test tells apart by them
+	failed := map[FakeGpuFault][]string{
+		FakeGpuFaultNonce:    {"x-nvidia-gpu-attestation-report-nonce-match"},
+		FakeGpuFaultDevTools: {"dbgstat", "measres", "x-nvidia-gpu-vbios-rim-fetched", "x-nvidia-gpu-vbios-rim-measurements-available"},
+		FakeGpuFaultModeFlag: {"measres", "x-nvidia-gpu-vbios-rim-fetched", "x-nvidia-gpu-vbios-rim-measurements-available"},
+		FakeGpuFaultRimHold:  {"x-nvidia-gpu-vbios-rim-cert-chain"},
+		FakeGpuFaultDebug:    {"dbgstat"},
+	}
 	for _, fault := range FakeGpuFaults {
 		evidence := world.evidence(map[string][]FakeGpuFault{"gpu-b": {fault}}, "gpu-a", "gpu-b")
 		if _, err := world.verify(evidence); err == nil || !strings.Contains(err.Error(), "overall result") {
@@ -116,6 +124,9 @@ func TestFakeGpuEvidenceFaultsAreRefused(t *testing.T) {
 		calls := world.tee.NrasCalls()
 		if calls[len(calls)-1].Passed {
 			t.Fatalf("%s passed", fault)
+		}
+		if want, ok := failed[fault]; ok && !slices.Equal(calls[len(calls)-1].Failed, want) {
+			t.Fatalf("%s failed %v, wanted %v", fault, calls[len(calls)-1].Failed, want)
 		}
 		if _, err := world.verify(world.evidence(nil, "gpu-a", "gpu-b")); err != nil {
 			t.Fatalf("without %s: %v", fault, err)

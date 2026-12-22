@@ -28,7 +28,9 @@
 // that carries its header, at s/<n>, the n of its e/<n>, unless its log's bodies are held: then the header goes alone,
 // the plan says so, and once the push commits the body waits in bodies/<log_id>/<n>, before the journal record that
 // held it is acknowledged; a later push of the log the hold no longer stops carries waiting bodies beside its entries,
-// and the files go once that push is settled. A deposit carries every entry whole, so a depositor holds no body.
+// or, once a cap check finds room (releaseBodies), one of bodies alone, which names no slot since its entries' pushes
+// made their rows; and the files go once that push is settled. A deposit carries every entry whole, so a depositor
+// holds no body.
 //
 // Barriers: record.push.before and record.push.after around each send, keyed by the log, with no lock held.
 
@@ -93,6 +95,8 @@ type recordLogQueue struct {
 	firstRidingMillis int64
 	// the newest seq of an entry that sends at once: a batch is due while a seq at or below it waits
 	flushThroughSeq uint64
+	// the log's held bodies may leave now, in a push of their own where no entry waits to carry them
+	bodiesReleased bool
 	// the plan outstanding, nil for none
 	plan *recordPushPlan
 	// the plan's own entries by seq, with their keys
@@ -120,9 +124,9 @@ func (self *recordWriter) queueWithLock(logId Id) *recordLogQueue {
 	return queue
 }
 
-// Whether the queue holds anything a plan has not taken.
+// Whether the queue holds anything a plan has not taken: an entry, or held bodies that may leave now.
 func (self *recordLogQueue) waitingWithLock() bool {
-	return 0 < len(self.waitingSeqEntries) || 0 < len(self.waitingIngested)
+	return 0 < len(self.waitingSeqEntries) || 0 < len(self.waitingIngested) || self.bodiesReleased
 }
 
 // How many waiting entries do not ride: the ones that make a batch due by count or time.
@@ -165,6 +169,17 @@ func (self *recordLogQueue) waitingByteCountWithLock() int {
 		byteCount += len(entry.Signed) + int(entry.sealedBodyByteCount()) + RecordSlotRowByteCount
 	}
 	return byteCount
+}
+
+// Lets logId's held bodies leave at once: each pushes to its s/<n> once there is room, whether or not the writer has
+// another entry to send (DESIGN-COMPUTE §24.10's caps row).
+func (self *recordWriter) releaseBodies(logId Id) {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.queueWithLock(logId).bodiesReleased = true
+	}()
+	self.signal()
 }
 
 // Takes a journaled plan back after a restart: its own entries leave the waiting set for the plan. False when a seq
@@ -236,8 +251,9 @@ func recordPushEntryCount(settings *SidecarRecordSettings) int {
 }
 
 // How this sidecar reaches logId now, by the state's rights: its own stream as a consented writer of a vault, or as a
-// writer of a team log, which has no owner to consent; else deposits. False when it may do neither, and its entries
-// wait.
+// writer of a team log, which has no owner to consent; else deposits. An agents' enclave writes its own stream in its
+// sponsor's vault by the grant of its admission, which is no device's consent. False when it may do neither, and its
+// entries wait.
 func recordLogMode(auth RecordAuthView, sidecarId Id, logId Id) (bool, bool) {
 	if recordIsTeamLog(auth, logId) {
 		if auth.Writes(logId, sidecarId) {
@@ -249,6 +265,9 @@ func recordLogMode(auth RecordAuthView, sidecarId Id, logId Id) (bool, bool) {
 		return false, false
 	}
 	if auth.Consented(logId, sidecarId) && auth.Writes(logId, sidecarId) {
+		return false, true
+	}
+	if _, vault, ok := recordProgramRunnerVault(auth, sidecarId); ok && vault == logId {
 		return false, true
 	}
 	if auth.Deposits(logId, sidecarId) && !auth.ReceiptOnly(logId, sidecarId) {
@@ -263,7 +282,7 @@ func (self *recordWriter) dueWithLock(queue *recordLogQueue, deposit bool, nowMi
 	if !queue.waitingWithLock() {
 		return false
 	}
-	if force || queue.flushWaitingWithLock() {
+	if force || queue.bodiesReleased || queue.flushWaitingWithLock() {
 		return true
 	}
 	queue.pruneRidingWithLock()
@@ -423,7 +442,7 @@ func (self *recordWriter) nextWake() (time.Time, bool) {
 					at = rideAt
 				}
 			}
-			if queue.flushWaitingWithLock() {
+			if queue.bodiesReleased || queue.flushWaitingWithLock() {
 				at = nowMillis
 			}
 			consider(max(at, queue.nextAttemptMillis))
@@ -526,7 +545,14 @@ func (self *recordWriter) pumpLog(ctx context.Context, logId Id, force bool) (bo
 		}
 		if built == nil {
 			// what waits cannot go this way now, such as ingested entries once this device only deposits
-			self.backoff(logId)
+			waits := func() bool {
+				self.stateLock.Lock()
+				defer self.stateLock.Unlock()
+				return self.queueWithLock(logId).waitingWithLock()
+			}()
+			if waits {
+				self.backoff(logId)
+			}
 			return false, nil
 		}
 		plan = built
@@ -962,6 +988,7 @@ func (self *recordWriter) refused(plan *recordPushPlan, err error) {
 		}
 		queue.planSeqEntries = map[uint64]*RecordSealedEntry{}
 		queue.waitingIngested = append(ingested, queue.waitingIngested...)
+		queue.bodiesReleased = queue.bodiesReleased || 0 < len(plan.Bodies)
 		queue.plan = nil
 		if code == protocol.EvsRefusalCode_EVS_REFUSAL_REF_MODE || code == protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT {
 			queue.counterLoaded = false
@@ -1021,7 +1048,7 @@ func (self *recordWriter) keepDeposit(plan *recordPushPlan, commit *RecordStream
 // Settles a committed plan: the journal acknowledged, the counter raised, the plan file removed, the queue cleared and
 // the hooks called. A kill anywhere here leaves a plan that reads committed or retries to the same commit.
 func (self *recordWriter) finishCommittedPlan(plan *recordPushPlan) error {
-	if !plan.Deposit {
+	if !plan.Deposit && 0 < len(plan.Entries) {
 		if err := self.writeCounter(plan.LogId, plan.lastCounter()); err != nil {
 			return err
 		}
@@ -1164,6 +1191,25 @@ func (self *recordWriter) readHeldBody(logId Id, counter uint64) (*recordHeldBod
 		return nil, fmt.Errorf("%w: held body %d of log %s names its file amiss", ErrRecordChainCorrupt, counter, logId)
 	}
 	return held, nil
+}
+
+// Whether plan is of held bodies alone and one of them is gone, which only its commit removes: it names no journaled
+// seq to say so.
+func (self *recordWriter) bodiesCommitted(plan *recordPushPlan) (bool, error) {
+	if 0 < len(plan.Entries) {
+		return false, nil
+	}
+	for _, body := range plan.Bodies {
+		content, err := self.chain.readFile(recordHeldBodyName(plan.LogId, body.Counter))
+		if err != nil {
+			return false, err
+		}
+		if content == nil {
+			return true, nil
+		}
+		clear(content)
+	}
+	return false, nil
 }
 
 // Every body of logId the writer holds, by counter.

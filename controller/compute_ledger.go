@@ -138,6 +138,8 @@ type ComputeHoldRequest struct {
 	// intervals, and at suspension, the network's indexer enclave's grace past the floor (compute_enclave_reserve.go).
 	intervalReserveNanoUsd int64
 	intervalGraceNanoUsd   int64
+	// Refuses an interval the balance, the month and the grace cannot cover whole, in place of taking the part they can.
+	intervalWhole bool
 }
 
 // What an admission came to.
@@ -263,6 +265,7 @@ func computeHoldScript(env operator.Env, ctx context.Context, settings *model.Co
 		IntervalMode:           request.intervalMode,
 		IntervalReserveNanoUsd: request.intervalReserveNanoUsd,
 		IntervalGraceNanoUsd:   request.intervalGraceNanoUsd,
+		IntervalWhole:          request.intervalWhole,
 	})
 	testHookBarrier("compute_ledger.hold.after", opKey.String())
 	return result, err

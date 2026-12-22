@@ -5,6 +5,8 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"slices"
 )
 
@@ -109,17 +111,21 @@ func (self *HarnessRemoteSession) receiveEvents(stream *harnessRemoteEventStream
 			case <-self.closed:
 				return
 			case event := <-events:
-				if !self.allowed(self.life) {
-					self.Close()
+				if err := self.refusal(self.life, self.codec.Mode()); err != nil {
+					self.fail(err)
 					return
 				}
 				stream.deliver(event)
 			}
 		}
 	}()
-	for self.allowed(self.life) {
+	for {
 		response, event, err := self.codec.ReadRecord()
-		if err != nil || !self.allowed(self.life) {
+		if err == nil {
+			err = self.refusal(self.life, self.codec.Mode())
+		}
+		if err != nil {
+			self.fail(err)
 			return
 		}
 		if response != nil {
@@ -131,10 +137,12 @@ func (self *HarnessRemoteSession) receiveEvents(stream *harnessRemoteEventStream
 			continue
 		}
 		if event == nil || event.Enclave != "" || event.Seq <= stream.cursor[event.Agent] || len(stream.agents) != 0 && !slices.Contains(stream.agents, event.Agent) {
+			self.fail(fmt.Errorf("%w: an event out of order, or of another agent", ErrHarnessRpcMalformed))
 			return
 		}
 		clean := harnessRemoteEvent(event, stream.status)
 		if clean == nil {
+			self.fail(fmt.Errorf("%w: an event of type %.40q does not cross", ErrHarnessRpcMalformed, event.Type))
 			return
 		}
 		stream.cursor[event.Agent] = event.Seq
@@ -142,6 +150,7 @@ func (self *HarnessRemoteSession) receiveEvents(stream *harnessRemoteEventStream
 		select {
 		case events <- clean:
 		default:
+			self.fail(errors.New("this device fell behind the events"))
 			return
 		}
 	}

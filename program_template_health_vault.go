@@ -190,6 +190,22 @@ func (self *programHistory) blockHealth(programId Id) {
 	self.unavailable[programId] = true
 }
 
+// What a replay of the log's check histories would stand on now. A later read
+// of the same log can rely on one that held, where each run reads its program
+// about a thousand times and every step costs signatures and digests. False
+// where none may be kept: a log read in part, or one with a pinned head past
+// what was read, which its revision alone does not show.
+func programHealthProofOf(log *recordReadLog, auth RecordAuthView, limit int) (programHealthProof, bool) {
+	if log == nil || auth == nil || !log.complete || log.pinIndex != nil && log.pinIndex.retainedGap || !programDefinitionChainsComplete(log) {
+		return programHealthProof{}, false
+	}
+	pin := auth.Pin()
+	if pin == nil {
+		return programHealthProof{}, false
+	}
+	return programHealthProof{searchRevision: log.searchRevision, authVersion: pin.GetVersion(), authChain: string(pin.GetChain()), byteLimit: limit}, true
+}
+
 // Validate each step against the sealed entry, including old observations.
 // A later closure affects new execution only. Missing proof at an earlier
 // step leaves that program unavailable, even after a subsequent edit.

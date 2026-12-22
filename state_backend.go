@@ -188,8 +188,8 @@ func NewSidecarMemoryBackend() SidecarStoreBackend {
 	}
 }
 
-// A file's bytes never change once committed, so a reader needs no copy: an append or a truncate
-// swaps in a new slice rather than writing into the one a reader holds.
+// A file's bytes never change once committed, so a reader needs no copy: an append writes past the
+// end of the slice a reader holds, and a truncate swaps in a new one.
 type memoryStoreBackend struct {
 	stateLock    sync.Mutex
 	pathContents map[string][]byte
@@ -334,7 +334,8 @@ func (self *memoryStoreBackend) OpenAppend(path string) (SidecarStoreBackendAppe
 	return &memoryAppendFile{backend: self, path: path}, !ok, nil
 }
 
-// One appender. Each change copies, so a reader holding the old slice keeps reading what it opened.
+// One appender. A write never touches the bytes a reader opened. It copies the file only when its
+// room runs out, since a record's log takes many small writes and only grows.
 type memoryAppendFile struct {
 	backend *memoryStoreBackend
 	path    string
@@ -348,7 +349,7 @@ func (self *memoryAppendFile) Write(p []byte) (int, error) {
 	}
 	self.backend.stateLock.Lock()
 	defer self.backend.stateLock.Unlock()
-	self.backend.pathContents[self.path] = slices.Concat(self.backend.pathContents[self.path], p)
+	self.backend.pathContents[self.path] = append(self.backend.pathContents[self.path], p...)
 	return len(p), nil
 }
 

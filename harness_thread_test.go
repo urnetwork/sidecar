@@ -28,8 +28,8 @@ type harnessThreadTestWorld struct {
 	clone  string
 }
 
-// Give one agent a thread store and a scripted model in the requested strength.
-func newHarnessThreadTestWorld(t *testing.T, weak bool) *harnessThreadTestWorld {
+// Give one agent a thread store and a scripted model in the requested strength, with every tool where none is named.
+func newHarnessThreadTestWorld(t *testing.T, weak bool, agentTools ...string) *harnessThreadTestWorld {
 	t.Helper()
 	// the catalog's entry names the mode, as the verified record would
 	manifest := testInferManifest()
@@ -47,7 +47,7 @@ func newHarnessThreadTestWorld(t *testing.T, weak bool) *harnessThreadTestWorld 
 	}
 	// the router admits each call as a binding router does, so the agent runs in its entry's mode
 	world := newHarnessTestWorld(t, router, tools, &HarnessArgs{Router: &harnessAskModeRouter{harnessScriptedRouter: router}, Threads: store})
-	agent := world.agent(t, &HarnessAgentSpec{Model: "local-gemma-4-e2b-off"})
+	agent := world.agent(t, &HarnessAgentSpec{Model: "local-gemma-4-e2b-off", Tools: agentTools})
 	native := agent.(*harnessAgent)
 	if native.weakHarness() != weak {
 		t.Fatalf("the agent's strength is weak %v, want %v", native.weakHarness(), weak)
@@ -163,6 +163,24 @@ func TestThreadEndCheckStrongSendsOneFollowUpThenFilesTheRest(t *testing.T) {
 	}
 	if threadEvents < 2 {
 		t.Fatalf("%d thread events", threadEvents)
+	}
+}
+
+// A strong agent launched without thread_file is not asked for that call: its open work is filed for it.
+func TestThreadEndCheckFilesForAnAgentWithoutThreadFile(t *testing.T) {
+	world := newHarnessThreadTestWorld(t, false, HarnessToolThreadsList)
+	world.router.script(harnessTextCall("I read the cache."))
+	log := harnessCollect(t, world.agent)
+	if err := world.agent.Prompt(context.Background(), "Read the cache.", nil); err != nil {
+		t.Fatal(err)
+	}
+	events := log.until(t, HarnessEventAgentSettled)
+	if requests := world.router.made(); len(requests) != 1 {
+		t.Fatalf("%d model calls: an agent without thread_file was asked to file", len(requests))
+	}
+	branch := world.counted(t)["fix-cache: 1 commit not pushed"]
+	if branch == nil || !branch.Found || len(harnessThreadTestLeftOpen(t, events)) != 1 {
+		t.Fatalf("the Harness's own filing: %+v", branch)
 	}
 }
 
