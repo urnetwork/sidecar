@@ -1577,7 +1577,7 @@ func (self *SupportClient) receive(owner supportWriteOwner, records RecordWriter
 	fresh, fixCheck := false, false
 	err := self.changeStateFor(self.ctx, owner, func(state *supportState) error {
 		item, fresh = state.apply(event, self.clock.Now(), self.settings.ConversationMaxItemCount)
-		fixCheck = fresh && item.askFixCheck()
+		fixCheck = fresh && event.Type != "deleted" && item.askFixCheck()
 		return nil
 	})
 	if err != nil || !fresh {

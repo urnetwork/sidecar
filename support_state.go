@@ -206,12 +206,24 @@ func (self *supportState) itemOrNew(entry string, now time.Time, maxCount int) *
 	return item
 }
 
-// Takes event into the view: the item it names, its status, and a message or reply. False where the view held its
-// entry and seq already, which a repeat or a second device's copy is. An event with no time takes now.
+// Takes event into the view: the item it names, its status, and a message or reply, or the item out of it where the
+// person took it back. False where the view held its entry and seq already, which a repeat or a second device's copy is.
+// An event with no time takes now.
 func (self *supportState) apply(event *SupportServiceEvent, now time.Time, maxCount int) (*supportItem, bool) {
 	at := event.At
 	if at.IsZero() {
 		at = now
+	}
+	if event.Type == "deleted" {
+		// taken back: it leaves this device's view as it left the view of the device the person took it back on, where
+		// the event would otherwise make an empty item again
+		item := self.item(event.Entry)
+		if item == nil {
+			item = &supportItem{Entry: event.Entry, Status: event.Status, FixedIn: event.FixedIn}
+		}
+		item.Final = event.Final
+		self.Items = slices.DeleteFunc(self.Items, func(held *supportItem) bool { return held.Entry == event.Entry })
+		return item, true
 	}
 	item := self.itemOrNew(event.Entry, at, maxCount)
 	for _, message := range item.Messages {
