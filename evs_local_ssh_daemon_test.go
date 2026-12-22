@@ -45,6 +45,7 @@ func newTestGitSshNet(t *testing.T) *testGitSshNet {
 		Header: net.header(), RepoId: world.repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL,
 	})
 	for subject, role := range map[Id]protocol.RepoGrantRole{
+		world.host.memberId:   protocol.RepoGrantRole_REPO_GRANT_ROLE_WRITER,
 		world.writer.memberId: protocol.RepoGrantRole_REPO_GRANT_ROLE_WRITER,
 		world.reader.memberId: protocol.RepoGrantRole_REPO_GRANT_ROLE_READER,
 	} {
