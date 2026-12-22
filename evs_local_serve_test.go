@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The environment variable that turns this test binary into git-remote-ur (the helper process below).
@@ -122,6 +124,44 @@ func TestEvsLocalServeCloneWithNoPriorMount(t *testing.T) {
 	}
 	if head := strings.TrimSpace(evsTestGit(t, other, "rev-parse", "main")); head != c2 {
 		t.Fatalf("the second clone's main %s", head)
+	}
+}
+
+// A repo that keeps files has no commit for git: a clone is refused rather than left empty, and a push to its main says
+// what to use instead of naming a race no pull ends. Neither writes anything.
+func TestEvsLocalServeSaysAFileRepoKeepsNoCommits(t *testing.T) {
+	publisher := newEvsTestPublisher(t)
+	publisher.writer.world.mode = protocol.EvsRefMode_EVS_REF_FILE
+	if _, err := publisher.writer.write(t, "guide.md", []byte("the handout\n")); err != nil {
+		t.Fatal(err)
+	}
+	_, env := newEvsTestRemote(t, publisher)
+	repoId := publisher.writer.world.repoId.String()
+	url := "ur://team.test/id:" + repoId
+	dir := filepath.Join(t.TempDir(), "clone")
+	out, ok := evsTestGitWith(t, env, "clone", "-q", url, dir)
+	if ok || !strings.Contains(out, "keeps files, not Git commits") || !strings.Contains(out, "evs_write") || !strings.Contains(out, "ur evs ls "+repoId) {
+		t.Fatalf("a clone of a file repo: %v %s", ok, out)
+	}
+	source := t.TempDir()
+	evsTestGit(t, source, "init", "-q", "-b", "main")
+	evsTestGit(t, source, "config", "user.name", "agent one")
+	evsTestGit(t, source, "config", "user.email", publisher.email)
+	if err := os.WriteFile(filepath.Join(source, "guide.md"), []byte("the handout, by git\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	evsTestGit(t, source, "add", "guide.md")
+	evsTestGit(t, source, "commit", "-q", "-m", "by git")
+	posted := publisher.posted()
+	out, ok = evsTestGitWith(t, env, "-C", source, "push", url, "HEAD:refs/heads/main")
+	if ok || !strings.Contains(out, "the ref keeps files, not commits") || !strings.Contains(out, "evs_write") || strings.Contains(out, "non-fast-forward") {
+		t.Fatalf("a push to a file repo's main: %v %s", ok, out)
+	}
+	if publisher.posted() != posted {
+		t.Error("the refused push sent a statement")
+	}
+	if content, _, err := publisher.writer.read(t, "guide.md"); err != nil || string(content) != "the handout\n" {
+		t.Errorf("the file after the push: %q %v", content, err)
 	}
 }
 
