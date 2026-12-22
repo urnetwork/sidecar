@@ -20,10 +20,13 @@ package sidecar
 import (
 	"bytes"
 	cryptorand "crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"strconv"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -48,9 +51,10 @@ var (
 )
 
 // A new token for one grant and host until expireTime, with a fresh nonce: what `ur bridge public-tls --audience
-// link` signs (§13.10), its expiry at most the grant's.
+// link` signs (§13.10), its expiry at most the grant's. grantId is the rule_id of the rule that grants the publish: a
+// policy rule's 16 bytes, or the 32 of a grant an approval activated.
 func NewTlsLinkToken(grantId []byte, host string, expireTime time.Time) (*protocol.TlsLinkToken, error) {
-	if len(grantId) != len(Id{}) || !tlsDnsNameCanonical(host) || expireTime.UnixMilli() <= 0 {
+	if (len(grantId) != len(Id{}) && len(grantId) != sha256.Size) || !tlsDnsNameCanonical(host) || expireTime.UnixMilli() <= 0 {
 		return nil, fmt.Errorf("%w: a grant id, a host and an expiry", ErrTlsLinkToken)
 	}
 	nonce := make([]byte, tlsLinkNonceByteCount)
@@ -81,9 +85,53 @@ func SignTlsLinkToken(token *protocol.TlsLinkToken, sign TlsKeyAttestationSignFu
 	return proto.MarshalOptions{Deterministic: true}.Marshal(signed)
 }
 
-// The link a guest opens: https://<host>/.well-known/ur/link?t=<base64url of signedToken>.
+// The link a guest opens: https://<host>/.well-known/ur/link?t=<base64url of signedToken>. host is the token's, with
+// :<port> after it where the endpoint's port is not 443.
 func TlsLinkUrl(host string, signedToken []byte) string {
 	return "https://" + host + tlsLinkPath + "?" + tlsLinkQueryParameter + "=" + base64.RawURLEncoding.EncodeToString(signedToken)
+}
+
+// The link a guest opens at an endpoint this sidecar publishes under audience link: a new token signed by sign for the
+// grant policy holds for the endpoint named name at now, and the origin it opens at, serverName with the port where it
+// is not 443. The link ends with its grant, or lifetime after now under a grant that never ends. Of several rules that
+// grant the publish it names the one that ends last. ErrTlsLinkToken with no link grant in force.
+func newTlsGuestLink(policy TlsFrontPolicy, sidecarId Id, name string, host string, serverName string, port int, lifetime time.Duration,
+	now time.Time, sign TlsKeyAttestationSignFunction) (string, error) {
+	grant := policy.PublishGrant(name, host, now)
+	if grant == nil || grant.Audience != protocol.AclAudience_ACL_AUDIENCE_LINK {
+		return "", fmt.Errorf("%w: no link grant in force", ErrTlsLinkToken)
+	}
+	var grantId []byte
+	var expireTime time.Time
+	for _, held := range grant.GrantIds {
+		rule := policy.PublishGrantOf(sidecarId, held, name, host, now)
+		if rule == nil || rule.Audience != protocol.AclAudience_ACL_AUDIENCE_LINK {
+			continue
+		}
+		end := rule.Expires
+		if end.IsZero() {
+			end = now.Add(lifetime)
+		}
+		if grantId == nil || expireTime.Before(end) {
+			grantId, expireTime = held, end
+		}
+	}
+	if grantId == nil {
+		return "", fmt.Errorf("%w: no link grant in force", ErrTlsLinkToken)
+	}
+	token, err := NewTlsLinkToken(grantId, serverName, expireTime)
+	if err != nil {
+		return "", err
+	}
+	signed, err := SignTlsLinkToken(token, sign)
+	if err != nil {
+		return "", err
+	}
+	authority := serverName
+	if port != 443 {
+		authority = net.JoinHostPort(serverName, strconv.Itoa(port))
+	}
+	return TlsLinkUrl(authority, signed), nil
 }
 
 // The token value holds, a link URL's t or a __Host-ur-link cookie, if it verifies for conn under grant, the

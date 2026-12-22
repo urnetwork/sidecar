@@ -129,7 +129,7 @@ func (self *sidecarGeneration) passCredentialRefusal() {
 }
 
 // The client connected or lost its connection: Online or Offline at this generation, which the machine drops once a
-// newer generation runs.
+// newer generation runs or this one was refused.
 func (self *sidecarGeneration) connectionChanged(connected bool) {
 	if self.ctx.Err() != nil {
 		return
@@ -145,7 +145,7 @@ func (self *sidecarGeneration) connectionChanged(connected bool) {
 	if connected {
 		to = SidecarStateOnline
 	}
-	self.sidecar.applyTransition(sidecarTransition{to: to, generation: self.generation})
+	self.sidecar.applyTransition(sidecarTransition{to: to, generation: self.generation, clientReport: true})
 }
 
 // The generation the run loop is running, or nil.
@@ -323,9 +323,10 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 // on the sidecar_http leg's poll loop for a poll client it starts later in a generation (sidecar_generation_http.go).
 func (self *Sidecar) subprotocolStoreFailed(generation int64) {
 	entered := self.applyTransition(sidecarTransition{
-		to:         SidecarStateOffline,
-		reason:     SidecarReasonSubprotocolStoreFailed,
-		generation: generation,
+		to:           SidecarStateOffline,
+		reason:       SidecarReasonSubprotocolStoreFailed,
+		generation:   generation,
+		clientReport: true,
 	})
 	if !entered {
 		return

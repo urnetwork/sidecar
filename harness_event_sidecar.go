@@ -98,7 +98,7 @@ func (self *HarnessEvent) WithholdWork() *HarnessEvent {
 		}
 		event.fields.set("withheld", true)
 		return event
-	case HarnessEventHosts, HarnessEventDeadline, HarnessEventFirstPass, HarnessEventLaterStep, HarnessEventPlanCut:
+	case HarnessEventHosts, HarnessEventDeadline, HarnessEventFirstPass, HarnessEventLaterStep, HarnessEventPlanCut, HarnessEventHumanInput:
 		event := newHarnessEventOf(self.Type, "withheld", true)
 		event.Agent = self.Agent
 		event.Seq = self.Seq

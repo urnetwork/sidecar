@@ -156,6 +156,8 @@ type planRenewerArgs struct {
 	Http  PlanHttpSource
 	// The person's current choice, nil when a fixture always uses the saved route.
 	Choice func(context.Context, string) (ModelEgress, error)
+	// Whether this device's calls leave as a page's do (ModelEgress.onLeg); nil says they do not.
+	Page func() bool
 	// Nil reads real time.
 	Clock Clock
 }
@@ -168,6 +170,7 @@ type PlanRenewer struct {
 	watch  func(repoId Id, notify func()) func()
 	http   PlanHttpSource
 	choice func(context.Context, string) (ModelEgress, error)
+	page   func() bool
 	clock  Clock
 
 	slotsLock sync.Mutex
@@ -180,7 +183,7 @@ func newPlanRenewer(args *planRenewerArgs) (*PlanRenewer, error) {
 	if args == nil || args.Store == nil || args.Notes == nil || args.Http == nil {
 		return nil, errors.New("plans: a renewal needs its store, notes and exit")
 	}
-	return &PlanRenewer{store: args.Store, notes: args.Notes, watch: args.Watch, http: args.Http, choice: args.Choice,
+	return &PlanRenewer{store: args.Store, notes: args.Notes, watch: args.Watch, http: args.Http, choice: args.Choice, page: args.Page,
 		clock: clockOrReal(args.Clock), slots: map[string]chan struct{}{}}, nil
 }
 
@@ -340,7 +343,7 @@ func (self *PlanRenewer) accessOf(opened *PlanOpened, fresh bool) *PlanAccess {
 	return &PlanAccess{
 		PlanId: connection.Plan.Id, RepoId: opened.RepoId, ClientId: opened.ClientId(),
 		Generation: connection.Plan.AccessGeneration, ExpiresAt: time.UnixMilli(connection.Plan.AccessExpiresMs),
-		Fresh: fresh, Egress: connection.Plan.Egress, opened: opened,
+		Fresh: fresh, Egress: connection.Plan.Egress.onLeg(self.page != nil && self.page()), opened: opened,
 	}
 }
 
@@ -687,7 +690,7 @@ func (self *Sidecar) PlanTokenSource() (PlanTokenSource, error) {
 		return plans.renewer, nil
 	}
 	plans.renewer, err = newPlanRenewer(&planRenewerArgs{
-		Store: store, Watch: client.watch, Http: self.modelPlanHttpClient, Clock: self.clock, Choice: self.modelPlanChoice,
+		Store: store, Watch: client.watch, Http: self.modelPlanHttpClient, Clock: self.clock, Choice: self.modelPlanChoice, Page: self.modelEgressPage,
 		Notes: func() (SidecarStore, error) {
 			return self.LocalStore().Directory(connectionNotesDirectory, connectionNotesClass)
 		},
