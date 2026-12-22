@@ -496,3 +496,29 @@ message BridgeWithdraw {               // the rule's signer or an admin; bodiles
   bytes rule_id = 2;
   BridgeWithdrawMode mode = 3;
 }
+
+// What one of two devices paired across islands (§7.9's pair row) states of itself for the other, where the pairing
+// stream that proved it does not reach: the asker's VPN component, and an SSH handshake. Each is the body of a §6
+// Signed by the stating device's identity key, which it carries, purposes paired-reach and paired-ssh-key.
+// pairing_sha256 is the digest the pairing number's digits are of (§5.6), over the network and both identity keys'
+// hashes, so a statement holds for the pair whose number the two persons compared and for no other. They travel on
+// the pairing stream and the device RPC, never to a server, so neither takes a §2.8 row.
+message PairedReach {
+  bytes network_id = 1;
+  bytes pairing_sha256 = 2;
+  bytes sidecar_id = 3;                  // the stating device
+  bytes peer_sidecar_id = 4;             // the one device it answers
+  string address = 5;                    // its derived overlay address, dotted, and the i it is derivation of (§17.4)
+  uint32 derivation = 6;
+  repeated string routes = 7;            // the subnet routes its island's policy opens to the peer
+  int64 issued_ms = 8;                   // of two, the later stands
+}
+
+message PairedSshKey {
+  bytes network_id = 1;
+  bytes pairing_sha256 = 2;
+  bytes sidecar_id = 3;
+  bytes peer_sidecar_id = 4;
+  bytes ssh_public_key = 5;              // the Ed25519 device key its own island holds live, 32 B; empty: none
+  int64 issued_ms = 6;
+}
