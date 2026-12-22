@@ -17,7 +17,7 @@ func (self *harnessAgent) limitAttachedRun(stop func(ctx context.Context) error)
 		// the timer's goroutine never waits on another device
 		go func() {
 			if err := stop(self.lifeCtx); err != nil && !errors.Is(err, errAttachedStale) && self.lifeCtx.Err() == nil {
-				self.harness.log.Warningf("[harness]a later run in an attached session was not stopped: %v", err)
+				self.harness.log.Warningf("[harness]a later run in a connected harness was not stopped: %v", err)
 			}
 		}()
 	})
