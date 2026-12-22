@@ -514,6 +514,59 @@ func TestPlanSharedTokenUsedForItsLife(t *testing.T) {
 	}
 }
 
+// Devices the company refuses at one time say so once: only the first writes the login, so none of them spends its
+// writes against the others' and the renewal's, and one renewal serves them all (MODEL-7).
+func TestPlanRefusedTogetherMarksStaleOnce(t *testing.T) {
+	fixture := newTestPlanFixture(t)
+	devices := []*sidecar.PlanDeviceForTest{fixture.device(nil), fixture.device(nil), fixture.device(nil), fixture.device(nil)}
+	entry := fixture.signIn(devices[0], testPlanHostIdA)
+	for _, device := range devices {
+		device.Device.Sync(entry.RepoId)
+	}
+	ctx := t.Context()
+	refused := []*sidecar.PlanAccess{}
+	for _, device := range devices {
+		access, err := device.Renewal.PlanToken(ctx, sidecar.PlanIdGrok)
+		if err != nil || access.Fresh {
+			t.Fatalf("the shared token: %v", err)
+		}
+		refused = append(refused, access)
+	}
+	version := func() uint64 {
+		t.Helper()
+		standing, err := devices[0].Plans.Get(ctx, sidecar.PlanIdGrok)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return standing.Version
+	}
+	before, marked := version(), uint64(0)
+	for i, access := range refused {
+		if err := devices[i].Renewal.PlanUnauthorized(ctx, access); err != nil {
+			t.Fatalf("device %d's 401 with the shared token: %v", i, err)
+		}
+		access.Clear()
+		if i == 0 {
+			marked = version()
+		}
+	}
+	if marked == before || version() != marked {
+		t.Fatalf("the login went from version %d to %d at the first refusal, and is at %d after the others", before, marked, version())
+	}
+	renewed := testPlanToken(ctx, devices[3])
+	if renewed.err != nil || !renewed.fresh {
+		t.Fatalf("the call after the refusals: %v", renewed.err)
+	}
+	for i, device := range devices[:3] {
+		if result := testPlanToken(ctx, device); result.err != nil || !bytes.Equal(result.token, renewed.token) {
+			t.Fatalf("device %d after the renewal: %v", i, result.err)
+		}
+	}
+	if renewals := fixture.transport.Renewals(); renewals != 1 {
+		t.Fatalf("%d renewals for one refused token", renewals)
+	}
+}
+
 // The newest policy governs each renewal on every device (DEC-10): a plan turned off is refused before anything
 // leaves, and a token endpoint the line no longer lists gets no token.
 func TestPlanRenewalFollowsThePolicy(t *testing.T) {
