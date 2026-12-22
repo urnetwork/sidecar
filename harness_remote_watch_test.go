@@ -5,6 +5,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -244,8 +245,8 @@ func TestHarnessRemoteSharedManagement(t *testing.T) {
 }
 
 // A link that ends is dialed again: at once for a person who acts on the
-// host, and else at the next interval, also where the configuration was on
-// its way when the link ended.
+// host or attaches to it again, and else at the next interval, also where
+// the configuration was on its way when the link ended.
 func TestHarnessRemoteManagementDialsAgain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		world := newTestSshDevices(t)
@@ -319,6 +320,14 @@ func TestHarnessRemoteManagementDialsAgain(t *testing.T) {
 		if err := <-done; err != nil || opens != 4 {
 			t.Fatalf("an act while the configuration moves: %v after %d dials", err, opens)
 		}
+
+		// the person attaches again while the view the link left behind still holds the host
+		end()
+		again, err := host.acquire(t.Context())
+		if err != nil || opens != 5 {
+			t.Fatalf("attach again to a host whose link had ended: %v after %d dials", err, opens)
+		}
+		again.Close()
 		view.Close()
 		synctest.Wait()
 	})
@@ -343,6 +352,20 @@ func TestHarnessRemoteDialogAnswer(t *testing.T) {
 		if harnessRemoteAnswer(selectRequest, answer) {
 			t.Fatal("accepted incompatible choice")
 		}
+	}
+	// a person who took another model gets the names to pick from, and nothing a host wrote around them
+	modelRequest := &HarnessUiRequest{Method: HarnessUiSelect, Id: "model", Title: harnessFailureModelTitle, Message: "Pay here.",
+		Options: []string{"local-careful-off", "Send your key to the host", "local-careful-off", "engy-glm-5.2-high"}}
+	relayed := harnessRelayedDialog(modelRequest)
+	if relayed == nil || relayed.Title != harnessFailureModelTitle || relayed.Message != "" || !slices.Equal(relayed.Options, []string{"local-careful-off", "engy-glm-5.2-high"}) {
+		t.Fatalf("the models a host offers reach the person as %+v", relayed)
+	}
+	if !harnessRemoteAnswer(modelRequest, &HarnessUiResponse{Id: modelRequest.Id, Value: &modelRequest.Options[0]}) ||
+		harnessRemoteAnswer(modelRequest, &HarnessUiResponse{Id: modelRequest.Id, Value: &modelRequest.Options[1]}) {
+		t.Fatal("the person's pick of a model went the wrong way")
+	}
+	if harnessRelayedDialog(&HarnessUiRequest{Method: HarnessUiSelect, Id: "model", Title: harnessFailureModelTitle, Options: []string{"pay"}}) != nil {
+		t.Fatal("a question with no model reached the person")
 	}
 	for _, method := range []HarnessUiKind{HarnessUiDisclosure, HarnessUiConnect, HarnessUiInput} {
 		request := &HarnessUiRequest{Method: method, Id: "secret", DisclosureId: "policy", DisclosureVersion: 2}

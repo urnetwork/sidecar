@@ -69,9 +69,9 @@ var webSearchBrokerCodes = []string{
 	WebSearchCodeCapacity, WebSearchCodeCatalogStale, WebSearchCodePaused,
 }
 
-// The broker's refusal as the search's, naming the balance or the budget that ran out, and true; false for an error
-// that is no refusal, a request that never reached the broker or an answer lost, which the client may ask again with
-// the same bytes.
+// The broker's refusal as the search's, naming the clause not accepted, or the balance or the budget that ran out, and
+// true; false for an error that is no refusal, a request that never reached the broker or an answer lost, which the
+// client may ask again with the same bytes.
 func webSearchBrokerRefusal(err error) (*WebSearchError, bool) {
 	var refusal *ComputeServiceError
 	if !errors.As(err, &refusal) {
@@ -84,6 +84,9 @@ func webSearchBrokerRefusal(err error) (*WebSearchError, bool) {
 		}
 	}
 	message := "the broker refused the authorization"
+	if code == WebSearchCodeSearchOff && refusal.Reason == WebSearchOffReasonClause {
+		message = "the network has not accepted the compute terms' web search clause; an Owner or Admin accepts it with ur compute terms accept"
+	}
 	if code == WebSearchCodeInsufficientQuota {
 		switch {
 		case refusal.Budget != "":

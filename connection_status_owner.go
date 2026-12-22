@@ -74,3 +74,12 @@ func (self *Sidecar) connectionStatusOwner() (connectionStatusOwner, error) {
 	}
 	return owner, nil
 }
+
+// The follower behind owner's verified reads: the member replica's own, or, for a network ur daemon hosts, which opens
+// no replica, the config component that follows for it. Nil where neither runs.
+func (self *Sidecar) connectionStatusFollower(owner connectionStatusOwner) *SidecarConfigFollower {
+	if owner.replica != nil {
+		return owner.replica.follower
+	}
+	return self.ConfigFollower()
+}

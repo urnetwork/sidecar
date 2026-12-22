@@ -83,13 +83,14 @@ func (self *harnessStream) startReadyReads(ctx context.Context, admission *harne
 		claim := agent.workspaceRef.keyQueue.reserve(keys, call.Id)
 		agent.emit(NewHarnessToolExecutionStartEvent(call.Id, call.Name, call.Arguments))
 		read.finished.Go(func() {
-			release := func() { agent.workspaceRef.keyQueue.release(claim) }
 			if err := claim.acquire(ctx, agent); err != nil {
-				release()
+				agent.workspaceRef.keyQueue.release(claim)
 				read.result = &harnessCallResult{toolCall: call, text: err.Error(), isError: true, keep: true}
 			} else {
 				readCtx := context.WithValue(ctx, harnessReadOnlyKey{}, true)
-				read.result = agent.runClaimedCall(context.WithValue(readCtx, harnessEarlyJobKey{}, read), agent.run, call, release)
+				settle := agent.workspaceRef.keyQueue.releaseShown(claim)
+				defer settle()
+				read.result = agent.runClaimedCall(context.WithValue(readCtx, harnessEarlyJobKey{}, read), agent.run, call, settle)
 			}
 			result := read.result
 			agent.emit(NewHarnessToolExecutionEndEvent(call.Id, call.Name, result.payload(), result.isError, result.durationMs))
@@ -195,6 +196,7 @@ func (self *harnessEarlyRead) routeJob(job *harnessJob, decision uint8) {
 	delete(jobs.idJobs, job.id)
 	jobs.changedWithLock()
 	jobs.stateLock.Unlock()
+	defer job.agent.workEnded()
 	if err := self.journalAside(context.Background(), job.agent, job.result); err != nil {
 		job.agent.harness.log.Warningf("[harness]discarded job result was not recorded: %v", err)
 	}

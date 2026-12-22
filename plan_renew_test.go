@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"net/url"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -520,7 +521,8 @@ func TestPlanRefusedTogetherMarksStaleOnce(t *testing.T) {
 	fixture := newTestPlanFixture(t)
 	devices := []*sidecar.PlanDeviceForTest{fixture.device(nil), fixture.device(nil), fixture.device(nil), fixture.device(nil)}
 	entry := fixture.signIn(devices[0], testPlanHostIdA)
-	for _, device := range devices {
+	// the others ask, then the device that signed in seals its login to them
+	for _, device := range append(slices.Clone(devices[1:]), devices[0]) {
 		device.Device.Sync(entry.RepoId)
 	}
 	ctx := t.Context()

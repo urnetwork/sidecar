@@ -63,6 +63,9 @@ type Sidecar struct {
 	hostStores func() []SidecarHostCredentialStore
 	// One enrollment at a time, held across its requests, so never stateLock (identity_enroll.go).
 	enrollLock sync.Mutex
+	// A first child enrollment whose binding api may have recorded though its answer was lost, nil for none. Under
+	// enrollLock (identity_enroll_child.go).
+	unansweredChild *sidecarUnansweredChild
 	// Taken before enrollLock by each short check of the committed enrollment, so two checks wait for one another
 	// (lockEnrollCheck).
 	enrollCheckLock sync.Mutex
@@ -148,6 +151,8 @@ type Sidecar struct {
 	coreSecrets SidecarSecrets
 	// Ids, generation and public keys, never a private key. Nil until the keychain holds an identity.
 	identity *SidecarIdentity
+	// this device's own client once api removed it on its signed sign-out (identity_remove_api.go)
+	removedClientId *Id
 	// The network this sidecar is enrolled in: the host store's, or the one Enroll recorded. Nil before.
 	networkId *Id
 	// The client generation running, which only the run loop starts and ends. Nil when none runs.

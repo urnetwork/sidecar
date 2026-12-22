@@ -189,8 +189,11 @@ type PiSessionEntry struct {
 	// "" at a root.
 	ParentId string
 	Type     string
-	// A message entry's role and its text parts joined, "" for another type's.
+	// A message entry's role, "" for another type's.
 	Role string
+	// A custom_message entry's customType, "" for another type's.
+	CustomType string
+	// A message entry's text parts joined, or a custom_message entry's content.
 	Text string
 }
 
@@ -225,6 +228,8 @@ func ReadPiSession(data []byte) (*PiSession, error) {
 				Role    string          `json:"role"`
 				Content json.RawMessage `json:"content"`
 			} `json:"message"`
+			CustomType string          `json:"customType"`
+			Content    json.RawMessage `json:"content"`
 		}
 		if err := json.Unmarshal([]byte(line), &entry); err != nil {
 			return nil, fmt.Errorf("%w: line %d: %w", ErrProgramWorld, i+2, err)
@@ -248,6 +253,13 @@ func ReadPiSession(data []byte) (*PiSession, error) {
 				return nil, fmt.Errorf("%w: line %d's message: role %q, %v", ErrProgramWorld, i+2, read.Role, err)
 			}
 			read.Text = text
+		}
+		if entry.Type == "custom_message" {
+			text, err := piMessageText(entry.Content)
+			if err != nil || entry.CustomType == "" {
+				return nil, fmt.Errorf("%w: line %d's custom message of type %q: %v", ErrProgramWorld, i+2, entry.CustomType, err)
+			}
+			read.CustomType, read.Text = entry.CustomType, text
 		}
 		session.Entries = append(session.Entries, read)
 	}

@@ -101,7 +101,7 @@ func (self *Sidecar) sessionClaimVault() (*sessionClaimVault, error) {
 			}
 			auth := record.writer.auth()
 			return !recordIsTeamLog(auth, vaultId) && auth.Reads(vaultId, device) &&
-				(!write || auth.Writes(vaultId, device) && auth.Consented(vaultId, device))
+				(!write || recordVaultWriter(auth, vaultId, device))
 		},
 	}
 	if !vault.current(false) {

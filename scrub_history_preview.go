@@ -83,9 +83,12 @@ type scrubHistoryDisclosure struct {
 	body   *protocol.DisclosureBody
 }
 
-// Collects matches within this reader's local snapshot. A changing page
-// count or an unavailable body leaves PlacesCounted false.
-func (self *RedactionPreview) scanHistory(ctx context.Context, value []byte, settings *ScrubSettings, page func(context.Context, int, int) ([]*RecordReadEntry, int, error)) error {
+// Collects matches in the entries page answers, and in the bodies apart
+// shows for those that page left deferred, which is where what an agent
+// read and said is filed (§24.5). A changing page count or an unavailable
+// body leaves PlacesCounted false. A nil apart leaves every deferred body.
+func (self *RedactionPreview) scanHistory(ctx context.Context, value []byte, settings *ScrubSettings, page func(context.Context, int, int) ([]*RecordReadEntry, int, error),
+	apart func(visit func(*RecordReadEntry) error) error) error {
 	temporary, err := NewRedactionList(&RedactionListArgs{Settings: settings})
 	if err != nil {
 		return err
@@ -105,6 +108,38 @@ func (self *RedactionPreview) scanHistory(ctx context.Context, value []byte, set
 	var exports []scrubHistoryDisclosure
 	runs := map[string]bool{}
 	complete := true
+	scan := func(entry *RecordReadEntry) {
+		if entry.Body == nil || entry.BodyInvalid || entry.BodyGeneric {
+			complete = false
+			return
+		}
+		header := entry.Header.Header
+		when := header.GetTimeMillis()
+		if entry.Kind() == RecordKindDisclosure {
+			body := &protocol.DisclosureBody{}
+			if proto.Unmarshal(entry.Body, body) == nil && body.GetAct() == RecordDisclosureActExport && body.GetBodies() {
+				exports = append(exports, scrubHistoryDisclosure{export: RedactionExport{DisclosureId: entry.EntryId, Format: RecordExportFormat(body.GetFormat()), AtMs: when}, body: body})
+			}
+		}
+		_, count, err := projection.projectHistoryFields(entry.Kind(), entry.Body)
+		if err != nil {
+			complete = false
+			return
+		}
+		reads.collect(entry, projection, count != 0)
+		if count == 0 {
+			return
+		}
+		runId := header.GetRunId()
+		hits = append(hits, scrubHistoryHit{timeMs: when, runId: bytes.Clone(runId), kind: entry.Kind()})
+		if len(runId) > 0 {
+			runs[string(runId)] = true
+		}
+		if self.Sample && len(self.Places) < settings.SamplePlaceCount {
+			self.Places = append(self.Places, RedactionPlace{EntryId: entry.EntryId, Kind: entry.Kind().String(), AtMs: when})
+		}
+	}
+	deferred := map[Id]bool{}
 	total := -1
 	for from := 0; total < 0 || from < total; {
 		entries, count, err := page(ctx, from, settings.HistoryPageCount)
@@ -125,37 +160,29 @@ func (self *RedactionPreview) scanHistory(ctx context.Context, value []byte, set
 			if entry.State.KeyGone() {
 				continue
 			}
-			if entry.Body == nil || entry.BodyInvalid || entry.BodyGeneric {
-				complete = false
+			if apart != nil && entry.State == RecordEntryDeferred {
+				deferred[entry.EntryId] = true
 				continue
 			}
-			header := entry.Header.Header
-			when := header.GetTimeMillis()
-			if entry.Kind() == RecordKindDisclosure {
-				body := &protocol.DisclosureBody{}
-				if proto.Unmarshal(entry.Body, body) == nil && body.GetAct() == RecordDisclosureActExport && body.GetBodies() {
-					exports = append(exports, scrubHistoryDisclosure{export: RedactionExport{DisclosureId: entry.EntryId, Format: RecordExportFormat(body.GetFormat()), AtMs: when}, body: body})
-				}
-			}
-			_, count, err := projection.projectHistoryFields(entry.Kind(), entry.Body)
-			if err != nil {
-				complete = false
-				continue
-			}
-			reads.collect(entry, projection, count != 0)
-			if count == 0 {
-				continue
-			}
-			runId := header.GetRunId()
-			hits = append(hits, scrubHistoryHit{timeMs: when, runId: bytes.Clone(runId), kind: entry.Kind()})
-			if len(runId) > 0 {
-				runs[string(runId)] = true
-			}
-			if self.Sample && len(self.Places) < settings.SamplePlaceCount {
-				self.Places = append(self.Places, RedactionPlace{EntryId: entry.EntryId, Kind: entry.Kind().String(), AtMs: when})
-			}
+			scan(entry)
 		}
 		from += len(entries)
+	}
+	if len(deferred) != 0 {
+		err := apart(func(entry *RecordReadEntry) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			delete(deferred, entry.EntryId)
+			if !entry.State.KeyGone() {
+				scan(entry)
+			}
+			return nil
+		})
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		complete = complete && err == nil && len(deferred) == 0
 	}
 	for _, disclosure := range exports {
 		if err := ctx.Err(); err != nil {

@@ -58,6 +58,10 @@ func urServeGit(ctx context.Context, session *sidecar.DaemonGitSession) error {
 		return urRefuseGit(session.Stream, "ur: "+errUrNoEvsClient.Error())
 	}
 	client, err := urDaemonEvsClient(session.Sidecar)
+	if errors.Is(err, errUrEvsNotFollowing) {
+		awaitUrStanding(ctx, session.Sidecar, defaultUrMountSettings().StandTimeout)
+		client, err = urDaemonEvsClient(session.Sidecar)
+	}
 	if err != nil {
 		return urRefuseGit(session.Stream, "ur: "+err.Error())
 	}

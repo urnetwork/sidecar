@@ -85,7 +85,7 @@ func (self *ScriptedMx) ServeMx(conn net.Conn) {
 	if _, err := conn.Write([]byte(banner + "\r\n")); err != nil || banner[0] != '2' {
 		return
 	}
-	plain := &mxSmtpSession{host: self.host, script: self.script, record: &self.mxRecord, reader: bufio.NewReader(conn), writer: conn}
+	plain := &mxSmtpSession{host: self.host, source: mxSource(conn), script: self.script, record: &self.mxRecord, reader: bufio.NewReader(conn), writer: conn}
 	startTls, err := plain.serve()
 	if err != nil || !startTls {
 		return
@@ -100,6 +100,6 @@ func (self *ScriptedMx) ServeMx(conn net.Conn) {
 	if err := server.Handshake(); err != nil {
 		return
 	}
-	secure := &mxSmtpSession{host: self.host, script: self.script, record: &self.mxRecord, reader: bufio.NewReader(server), writer: server, secure: true}
+	secure := &mxSmtpSession{host: self.host, source: mxSource(conn), script: self.script, record: &self.mxRecord, reader: bufio.NewReader(server), writer: server, secure: true}
 	secure.serve()
 }

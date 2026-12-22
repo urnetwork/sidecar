@@ -98,6 +98,40 @@ func TestCacheFormHarnessBoundaries(t *testing.T) {
 	}
 }
 
+// A keep-alive ping reads and renews the entry at the head, the one the run's next call looks for, so it marks nothing
+// after it (§50.9).
+func TestCacheFormPingMarksOnlyItsHead(t *testing.T) {
+	for _, api := range []InferApiForm{InferApiMessages, InferApiResponses} {
+		form := &InferCacheForm{Api: api, Settings: DefaultInferCacheFormSettings()}
+		request := &InferRequest{Messages: []*InferMessage{testCacheFormText(InferRoleSystem, "head"), testCacheFormText(InferRoleUser, ".")}}
+		args := testCacheFormArgs(request)
+		marker := `"` + inferCacheMarkerMember + `"`
+		if api == InferApiResponses {
+			marker = `"` + inferCacheBreakpointMember + `"`
+		}
+		if body := testCacheFormBody(t, form, args); strings.Count(body, marker) != 2 {
+			t.Fatalf("%s: an ordinary call does not mark its head and tail: %s", api, body)
+		}
+		request.cachePing = &harnessCacheHead{}
+		blocks, head, _, _, err := form.content(map[string]any{}, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := form.mark(args, blocks, head, -1, -1, form.Settings.MarkerMaxCount); err != nil {
+			t.Fatal(err)
+		}
+		member := strings.Trim(marker, `"`)
+		for index, block := range blocks {
+			if _, marked := block.fields[member]; marked != (index == head) {
+				t.Fatalf("%s: a ping's block %d of %d is marked %t, its head is %d", api, index, len(blocks), marked, head)
+			}
+		}
+		if body := testCacheFormBody(t, form, args); strings.Count(body, marker) != 1 {
+			t.Fatalf("%s: a ping marks more than its head: %s", api, body)
+		}
+	}
+}
+
 // A premium write cannot pay on a one-shot call. A Kimi-priced write always
 // can. Automatic caches receive no markers and request the shortest lifetime.
 func TestCacheFormOneShotAndRetention(t *testing.T) {

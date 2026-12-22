@@ -7,6 +7,7 @@ package main
 
 import (
 	"bufio"
+	"io"
 	"os"
 
 	"golang.org/x/sys/windows"
@@ -37,8 +38,8 @@ func (self *osTty) Write(p []byte) (int, error) {
 	return self.out.Write(p)
 }
 
-// A line typed with echo off, the console's mode put back after.
-func (self *osTty) readSecretLine() ([]byte, error) {
+// Asked and typed with echo off, the console's mode put back after.
+func (self *osTty) readSecretLine(prompt string) ([]byte, error) {
 	handle := windows.Handle(self.in.Fd())
 	var mode uint32
 	if err := windows.GetConsoleMode(handle, &mode); err != nil {
@@ -49,6 +50,9 @@ func (self *osTty) readSecretLine() ([]byte, error) {
 		return nil, err
 	}
 	defer windows.SetConsoleMode(handle, mode)
+	if _, err := io.WriteString(self, prompt); err != nil {
+		return nil, err
+	}
 	return readTtyLine(self.reader)
 }
 

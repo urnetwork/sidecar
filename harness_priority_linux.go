@@ -6,6 +6,9 @@ package sidecar
 
 import "golang.org/x/sys/unix"
 
+// Whether the calling thread is the process's first, whose id is the process's.
+func harnessMainThread() bool { return unix.Gettid() == unix.Getpid() }
+
 // pid zero means the calling thread for IOPRIO_WHO_PROCESS and sched_setattr.
 func harnessInstallPriority(priority harnessWorkPriority) {
 	// IOPRIO_CLASS_IDLE occupies the top three bits.

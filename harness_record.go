@@ -583,7 +583,9 @@ type harnessTurnReceipt struct {
 	runId   Id
 	agentId Id
 	// a summary's, a consult's or a judge's call, whose answer is kept beside the run's path
-	advisory    bool
+	advisory bool
+	// the advisory call ended before its answer, as a step review does when the run ends: it has no output to name
+	cut         bool
 	dispatched  inferDispatchedCall
 	usage       *InferUsage
 	attestation *protocol.AttestationResult
@@ -1142,7 +1144,8 @@ func (self *harnessRecorder) closeTurnReceipt(receipt *harnessTurnReceipt, answe
 	self.writeTurnReceiptWithLock(context.Background(), receipt.runId, run, receipt, self.args.Clock.Now(), answered)
 }
 
-// Charges the actual call once and writes its original output association only into the assistant's signed vault.
+// Charges the actual call once and writes its original output association only into the assistant's signed vault. A cut
+// advisory call is signed with the context it was sent and names no output, so nothing of the run is missing.
 func (self *harnessRecorder) writeTurnReceiptWithLock(ctx context.Context, runId Id, run *harnessRecordRun,
 	receipt *harnessTurnReceipt, now time.Time, messageEnded bool) {
 	if receipt.consumed || receipt.journal != self.journal || receipt.runId != runId || receipt.agentId != run.agentId {
@@ -1176,10 +1179,16 @@ func (self *harnessRecorder) writeTurnReceiptWithLock(ctx context.Context, runId
 		self.modelCallGap(ctx, runId, err)
 		return
 	}
-	if messageEnded || usage != nil {
+	if messageEnded || usage != nil || receipt.cut {
 		run.cost.AddCall(body, self.args.Cost)
 	}
-	if !messageEnded || receipt.output == nil || self.args.Writer == nil {
+	vault := Id{}
+	if messageEnded && receipt.output != nil {
+		vault = receipt.output.LogId
+	} else if receipt.cut && receipt.context != nil && receipt.dispatched.requestHashed && receipt.dispatched.requestSha256 == receipt.sentSha256 {
+		vault = receipt.vault
+	}
+	if vault == (Id{}) || self.args.Writer == nil {
 		self.modelCallGap(ctx, runId, fmt.Errorf("%w: the original assistant append is unavailable", ErrInferModelCallInvalid))
 		return
 	}
@@ -1193,7 +1202,7 @@ func (self *harnessRecorder) writeTurnReceiptWithLock(ctx context.Context, runId
 		if !ok || native != receipt.writer {
 			return nil, fmt.Errorf("%w: the original assistant's writer is no longer active", ErrInferModelCallInvalid)
 		}
-		return native.appendModelCallInVault(draft, receipt.output.LogId)
+		return native.appendModelCallInVault(draft, vault)
 	})
 }
 

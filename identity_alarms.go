@@ -325,11 +325,21 @@ func sidecarReadAlarmFacts(authority SidecarAuthority, identity *SidecarIdentity
 			return device.Row == nil || bytes.Equal(device.Row.GetSidecarId(), admittedId.Bytes())
 		})
 		facts.admissions[admittedId] = &sidecarAlarmAdmissionFacts{
-			unsigned:    !sidecarSignedByOneOf(effect.Signers, devices),
-			unconsented: !admit.GetEphemeral() && !authority.Consented(admittedId, facts.memberId),
+			unsigned: !sidecarSignedByOneOf(effect.Signers, devices),
+			unconsented: !admit.GetEphemeral() && !authority.Consented(admittedId, facts.memberId) &&
+				!sidecarEnclaveConsented(authority, admit, effect.Signers, facts.memberId),
 		}
 	}
 	return facts
+}
+
+// Whether admit is an agents' enclave of the member's that one of their consented devices admitted. The enclave is then
+// consented as one of its sponsor's devices (DESIGN-COMPUTE §11.4, CO-43), though its tags keep §8.5's predicate from
+// ever answering so, and there is nothing to ask the person a second time.
+func sidecarEnclaveConsented(authority SidecarAuthority, admit *protocol.SidecarAdmit, signers []ConfigSigner, memberId Id) bool {
+	return configAdmitEnclave(admit) && slices.ContainsFunc(signers, func(signer ConfigSigner) bool {
+		return signer.Kind == ConfigSignerSidecar && authority.Consented(signer.SidecarId, memberId)
+	})
 }
 
 // Applies one entry: raises its alarms, records them and the windows, then emits, once per entry. The verified state

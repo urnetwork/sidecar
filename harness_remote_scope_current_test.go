@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -46,8 +47,58 @@ func TestRemoteHarnessesTargetsShareCurrentScope(t *testing.T) {
 		opened.scope != a.scope || opened.scopeLock != a.scopeLock {
 		t.Fatal("opening a copy replaced its scope", err)
 	}
+	// DUE-17 to DUE-20. Another write of this device, or a check on another host, holds what the scope reads for a
+	// moment. That refuses no link: the check waits for it, but not for ever.
+	core.settings = DefaultSidecarSettings()
+	for _, lock := range []interface {
+		Lock()
+		Unlock()
+	}{&core.enrollLock, &core.stateLock, a.scope.keychain.persistLock} {
+		core.settings.Ssh.ScopeBusyTimeout = time.Millisecond
+		lock.Lock()
+		busy := a.currentScope()
+		core.settings.Ssh.ScopeBusyTimeout = time.Hour
+		answered, checking := make(chan bool, 1), make(chan struct{})
+		go func() {
+			close(checking)
+			answered <- a.currentScope()
+		}()
+		<-checking
+		lock.Unlock()
+		if busy || !<-answered {
+			t.Fatal("a check of a busy scope answered while it was busy, or refused it afterwards")
+		}
+	}
+	// DUE-16 to DUE-20. A new repo moves the configuration, as an agent's own does when its host starts it. That takes no
+	// device's right to reach that host away, so its links go on. A new device or a revoked key ends every copy.
+	pinned := a.scope.state
+	repo := testConfigId("a later repo")
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{Header: net.header(), RepoId: repo.Bytes(),
+		Kind: protocol.RepoKind_REPO_KIND_VAULT})
+	if net.log.State() == pinned || net.log.State().Repo(repo) == nil || a.scope.Current() {
+		t.Fatal("the new repo did not move the configuration")
+	}
+	if !a.currentScope() || !b.currentScope() || !opened.currentScope() {
+		t.Fatal("a new repo ended the links between its member's devices")
+	}
+	_, later, _, err := core.remoteHarnessList(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	net.admitRemoteHarnessDevice("third")
+	if a.currentScope() || later["device:"+second.sidecarId.String()].currentScope() {
+		t.Fatal("the original scope survived a new device")
+	}
+	_, later, _, err = core.remoteHarnessList(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := later["device:"+second.sidecarId.String()]
+	if !c.currentScope() {
+		t.Fatal("a scope found under the new enrollment does not stand")
+	}
 	net.mustPost(first, bridge.SignedType_SIGNED_KEY_REVOKE, &protocol.KeyRevoke{Header: net.header(), KeyId: key.KeyId})
-	if a.currentScope() || b.currentScope() || opened.currentScope() {
+	if a.currentScope() || b.currentScope() || opened.currentScope() || c.currentScope() {
 		t.Fatal("the original scope survived a signed revocation")
 	}
 }

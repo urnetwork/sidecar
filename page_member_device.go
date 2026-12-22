@@ -36,17 +36,46 @@ func (self *Sidecar) OpenFullPageMemberReplica(ctx context.Context) (*MemberRepl
 	return self.openMemberReplicaWithPageWriter(ctx, true, true)
 }
 
-// The config head a replica signs a person's confirmed config through: a full member page's, and on an app that holds
-// its own island that app's, the device that signed the network's Genesis and the only one that can write its config.
-// Nil on any other replica, whose network has another device for it.
+// The config head a replica signs a person's confirmed config through: a full member page's, and an app's, whose
+// person may own no other device to save on. An app that holds its own island signed the network's Genesis and is the
+// only device that can write its config; on any other store an app signs what its person confirms in it, a stopped
+// provider or the network's acknowledgment (DESIGN-COMPUTE §15.3, §44.8), where the signed log makes it a config
+// writer. Nil on a page's read-only replica.
 func (self *MemberReplica) ConfirmedAclConfigRef() ConfigHeadRef {
 	switch {
 	case self.pageConfigWrites:
 		return &memberConfigRef{replica: self, standing: self.pageMemberStanding}
 	case self.running.holdsOwnIsland():
 		return &memberConfigRef{replica: self, standing: self.islandMemberStanding}
+	case self.running.Paired():
+		return &memberConfigRef{replica: self, standing: self.appMemberStanding}
 	}
 	return nil
+}
+
+// Authority to write follows the app's own signed admission: an admin's untagged, unparked device that signs config
+// and may approve.
+func (self *MemberReplica) appMemberStanding() error {
+	config, identity := self.Config(), self.activeIdentity()
+	if config == nil || identity == nil || !self.running.Admitted() {
+		return ErrSidecarActNoAuthority
+	}
+	if err := sidecarAuthorityHold(self.running.authority()); err != nil {
+		return err
+	}
+	state := config.State()
+	own := PageDeviceAdmission(state, identity, false)
+	if own == nil {
+		return ErrSidecarActNoAuthority
+	}
+	acl, err := state.Acl()
+	if err != nil {
+		return err
+	}
+	if !acl.ConfigSigner(identity.SidecarId, own.MemberId) || !acl.ApprovalCapable(identity.SidecarId) {
+		return ErrSidecarApprovalNotEligible
+	}
+	return CheckConfigHeadWriter(state, identity.SidecarId)
 }
 
 // Authority to write follows the island: a device that joined the network's store since, or whose row is no longer a

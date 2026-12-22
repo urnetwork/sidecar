@@ -146,6 +146,21 @@ func TestProgramTemplateVaultSignedHistory(t *testing.T) {
 	}
 	proof := &templateHealthOrigin{Heads: heads, ScheduleId: selected.ScheduleId, ActivationId: active.EntryId, ApprovalId: approvalId, ClaimId: claim.EntryId, RunId: run}
 	health.Observed = proof
+	// an observation waits for its own claim, or another schedule's entry, to reach the vault, and for a view that moved
+	claimed := log.pins.writerHeads[runner.sidecarId]
+	for name, row := range map[string]struct {
+		write *templateHealthWrite
+		moved bool
+	}{
+		"published": {&templateHealthWrite{head: claimed, revision: log.searchRevision}, false},
+		"signed but unpublished": {&templateHealthWrite{head: RecordChainHead{Seq: claimed.Seq + 1, Leaf: sha256.Sum256([]byte("another schedule's claim"))},
+			revision: log.searchRevision}, true},
+		"read before another entry": {&templateHealthWrite{head: claimed, revision: log.searchRevision + 1}, true},
+	} {
+		if moved := row.write.moved(log, runner.sidecarId); moved != row.moved {
+			t.Fatal(name, "moved", moved)
+		}
+	}
 	body, err = programBodyOf(program, &version.EntryId, settings)
 	if err != nil {
 		t.Fatal(err)

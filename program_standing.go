@@ -602,19 +602,31 @@ func (self *ProgramStanding) build(version *ProgramVersion, request *ProgramStan
 	if err := checkProgramPlans(program); err != nil {
 		return nil, err
 	}
+	// what the card says of one model: its label, and the disclosure a none-labeled one is acknowledged by
+	terms := func(name string) (ProgramStandingFallback, error) {
+		model, err := self.models.StandingModel(name)
+		if err != nil {
+			return ProgramStandingFallback{}, fmt.Errorf("%w: an agent's model's label does not read: %w", ErrProgramStandingInvalid, err)
+		}
+		if model.Label != ComputeLabelNone {
+			return ProgramStandingFallback{Model: name, Label: string(model.Label)}, nil
+		}
+		if model.DisclosureId == "" || model.DisclosureVersion == 0 {
+			return ProgramStandingFallback{}, fmt.Errorf("%w: a none-labeled model with no disclosure to acknowledge", ErrProgramStandingInvalid)
+		}
+		return ProgramStandingFallback{Model: name, Label: string(model.Label), DisclosureId: model.DisclosureId, DisclosureVersion: model.DisclosureVersion}, nil
+	}
 	agents := []*ProgramStandingAgent{}
 	for _, agent := range program.Agents {
-		model, err := self.models.StandingModel(agent.Spec.Model)
+		own, err := terms(agent.Spec.Model)
 		if err != nil {
-			return nil, fmt.Errorf("%w: an agent's model's label does not read: %w", ErrProgramStandingInvalid, err)
+			return nil, err
 		}
-		standing := &ProgramStandingAgent{Name: agent.Spec.Name, Model: agent.Spec.Model, Label: string(model.Label)}
-		if model.Label == ComputeLabelNone {
-			if model.DisclosureId == "" || model.DisclosureVersion == 0 {
-				return nil, fmt.Errorf("%w: a none-labeled model with no disclosure to acknowledge", ErrProgramStandingInvalid)
+		standing := &ProgramStandingAgent{Name: agent.Spec.Name, Model: own.Model, Label: own.Label, DisclosureId: own.DisclosureId, DisclosureVersion: own.DisclosureVersion}
+		if agent.Spec.Fallback != "" {
+			if standing.Fallback, err = terms(agent.Spec.Fallback); err != nil {
+				return nil, err
 			}
-			standing.DisclosureId = model.DisclosureId
-			standing.DisclosureVersion = model.DisclosureVersion
 		}
 		agents = append(agents, standing)
 	}
@@ -1404,6 +1416,9 @@ func ProgramStandingWidens(approved *ProgramStandingApproval, proposed *ProgramS
 			line := fmt.Sprintf("agent %s with model %s, label %s", agent.Name, agent.Model, agent.Label)
 			if agent.DisclosureId != "" {
 				line += fmt.Sprintf(", acknowledging disclosure %s version %d", agent.DisclosureId, agent.DisclosureVersion)
+			}
+			if fallback := agent.Fallback.line(agent.Name); fallback != "" {
+				line += ". " + fallback
 			}
 			if review := agent.Reviewer.line(); review != "" {
 				line += ". " + review

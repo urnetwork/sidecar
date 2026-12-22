@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -306,6 +307,20 @@ func TestDaemonEvsClientWaitsForTheFollowerToStand(t *testing.T) {
 	if !strings.Contains(answer, "ERR ur: the repo cannot be read from evs now") {
 		t.Fatalf("the standing network's session: %q", answer)
 	}
+	// a daemon git itself started still reads its log again when git asks: the session waits for it
+	build, asked := urDaemonEvsClient, 0
+	t.Cleanup(func() { urDaemonEvsClient = build })
+	urDaemonEvsClient = func(running *sidecar.Sidecar) (*sidecar.EvsClient, error) {
+		asked += 1
+		if asked == 1 {
+			return nil, fmt.Errorf("%w (catching_up)", errUrEvsNotFollowing)
+		}
+		return build(running)
+	}
+	if answer := session(goodSidecar); asked != 2 || !strings.Contains(answer, "ERR ur: the repo cannot be read from evs now") {
+		t.Fatalf("the session of a daemon that catches up, asked %d times: %q", asked, answer)
+	}
+	urDaemonEvsClient = build
 	client, err := urDaemonEvsClient(goodSidecar)
 	if err != nil {
 		t.Fatal(err)
@@ -434,5 +449,27 @@ func TestDaemonChoosesEachKeyClientFromItsRow(t *testing.T) {
 			t.Fatalf("network %d selected an epoch-based key client", i)
 		}
 
+	}
+}
+
+// git runs a mount's hooks in a cleaned environment, so the hook is told where its daemon's socket is: without it a
+// push to a mount finds no daemon wherever the socket is under the session's own directory (STORE-1 island).
+func TestUrGitHookIsToldWhereTheDaemonsSocketIs(t *testing.T) {
+	directory := t.TempDir()
+	name := "XDG_RUNTIME_DIR"
+	if runtime.GOOS == "darwin" {
+		name = "TMPDIR"
+	}
+	t.Setenv(name, directory)
+	command, environment := urDaemonGitHookCommand("/opt/ur/bin/ur", "work")
+	if !slices.Equal(command, []string{"/opt/ur/bin/ur", "git-hook"}) {
+		t.Fatalf("the hook runs %q", command)
+	}
+	want := []string{"UR_INSTANCE=work", name + "=" + directory}
+	if runtime.GOOS == "windows" {
+		want = want[:1]
+	}
+	if !slices.Equal(environment, want) {
+		t.Fatalf("the hook runs in %q, want %q", environment, want)
 	}
 }

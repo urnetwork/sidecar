@@ -310,6 +310,54 @@ func TestComputeTierCheckoutRefusesWithoutStripe(t *testing.T) {
 	}
 }
 
+// §9.11's limits count what a tier can charge today: its price for a new subscription, the difference for a move up in
+// place, and nothing for a move down. At the whole price a new payer's $100 a day refused Compute Pro's move to Compute
+// Ultra on the day Pro was bought, and could refuse a move down that charges nothing (TIER-2).
+func TestComputeTierPurchaseIsWhatAMoveCharges(t *testing.T) {
+	settings := model.DefaultComputeLedgerSettings()
+	price := func(tier sidecar.ComputeTier) int64 {
+		product, ok := computeTierProduct(settings, tier)
+		if !ok {
+			t.Fatalf("%s is not sold", tier.Name())
+		}
+		return product.PriceNanoUsd
+	}
+	const mini, pro, ultra = sidecar.ComputeTierMini, sidecar.ComputeTierPro, sidecar.ComputeTierUltra
+	for _, c := range []struct {
+		current, tier sidecar.ComputeTier
+		replaces      string
+		want          int64
+	}{
+		{0, ultra, "", price(ultra)},
+		// a plan that ended keeps its row and is replaced by a new subscription
+		{pro, ultra, "", price(ultra)},
+		{mini, pro, "sub_example", price(pro) - price(mini)},
+		{pro, ultra, "sub_example", price(ultra) - price(pro)},
+		{ultra, pro, "sub_example", 0},
+		{ultra, mini, "sub_example", 0},
+	} {
+		var row *model.ComputeAutoRenew
+		if c.current != 0 {
+			current, _ := computeTierProduct(settings, c.current)
+			row = &model.ComputeAutoRenew{MonthlyCredits: &current.ComputeCredits}
+		}
+		product, _ := computeTierProduct(settings, c.tier)
+		if got := computeTierPurchaseNanoUsd(settings, product, c.replaces, row); got != c.want {
+			t.Errorf("%s to %s, replacing %q, counts %d, want %d", c.current.Name(), c.tier.Name(), c.replaces, got, c.want)
+		}
+	}
+	// credits no tier sells tell nothing of the price they were sold at
+	unknown := int64(1)
+	product, _ := computeTierProduct(settings, ultra)
+	if got := computeTierPurchaseNanoUsd(settings, product, "sub_example", &model.ComputeAutoRenew{MonthlyCredits: &unknown}); got != product.PriceNanoUsd {
+		t.Errorf("a move from an unknown tier counts %d, want the whole price", got)
+	}
+	// Compute Pro and the move to Compute Ultra on one day are within a new payer's day
+	if day := price(pro) + price(ultra) - price(pro); settings.NewAccountDayNanoUsd < day {
+		t.Errorf("a day's move up from Compute Pro counts %d of a new account's %d", day, settings.NewAccountDayNanoUsd)
+	}
+}
+
 // A checkout naming the monthly mode is refused as the tiers it became, as is a tier with credits or threshold beside it
 // or one §48.5 does not name; a tier alone passes the shape check (§48.6).
 func TestComputeCheckoutTiersReplaceTheMonthlyPlan(t *testing.T) {

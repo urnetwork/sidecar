@@ -433,6 +433,16 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 	if trial != nil && !self.refinementTimeAvailable() {
 		return "", errHarnessRefineDelivery
 	}
+	var engine *harnessHostLease
+	if beside == nil {
+		if ctx, engine, err = self.engineLease(ctx, selection); err != nil {
+			return "", err
+		}
+		defer engine.completed(false)
+	} else if self.workRank().later {
+		// it can wait for the very call it is prepared beside, so it takes its place at the engine and no lease
+		ctx = withInferLaterCall(ctx)
+	}
 	// the run's budget admits the call's worst case, under the selection it is sent with, before anything is sent
 	// (harness_run_budget.go)
 	hold, refused := self.admitRunBudget(selection)
@@ -450,7 +460,7 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 		asked, end = self.consultScope(ctx)
 		defer end()
 	}
-	err = self.inferWithObservedWork(asked, rendered, selection, activity, mode.waitRow(), func(event *InferEvent) {
+	err = self.inferWithObservedWork(asked, rendered, selection, activity, mode.waitRow(), engine.observing(func(event *InferEvent) {
 		switch event.Kind {
 		case InferEventStart:
 			started = true
@@ -479,7 +489,7 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 		case InferEventError:
 			failure = event.Error
 		}
-	}, observed)
+	}), observed)
 	if err != nil {
 		hold.release()
 	} else {
@@ -526,6 +536,7 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 		// the answer is kept whole beside the path, and the call is signed with it as any call of the run is (§6.8)
 		receipt.usage, receipt.attestation = usage, attestation
 		answered := err == nil && failure == nil && text.Len() != 0
+		receipt.cut = !answered
 		if answered {
 			answer := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), inputNodeId, self.harness.clock.Now(),
 				harnessCompactionCustomType, text.String(), false)
