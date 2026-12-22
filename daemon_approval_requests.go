@@ -57,6 +57,10 @@ type DaemonRequestItem struct {
 	// device or presence, empty where this device signs none
 	Channel   string   `json:"channel,omitempty"`
 	Decisions []string `json:"decisions"`
+	// The network's rules count no approval from this device, which signs a denial alone
+	Uncounted bool `json:"uncounted,omitempty"`
+	// The member's other devices whose approval counts, by name
+	Elsewhere []string `json:"elsewhere,omitempty"`
 	// A calendar write's event count, the indexes its cards number from 0; 0 for every other kind.
 	EventCount int `json:"event_count,omitempty"`
 }
@@ -143,6 +147,8 @@ func DaemonApprovalRequestMethods(requests *DaemonApprovalRequests) []*DaemonMet
 						Refused:   item.Refused,
 						Channel:   daemonApprovalChannelName(item.Channel),
 						Decisions: item.Decisions,
+						Uncounted: item.Uncounted,
+						Elsewhere: item.Elsewhere,
 					}
 					if item.Render != nil {
 						approvalId := item.ApprovalId
