@@ -125,6 +125,13 @@ type SidecarInstance struct {
 	// Native private record claims under stateLock. Each attempt owns its
 	// network's durable record prefix until its completion channel closes.
 	recordStoreClaims map[Id]<-chan struct{}
+
+	// What writes each document whole that may have changes, under stateLock (state_document.go).
+	documentFolds map[storeDocumentFold]func() error
+
+	// Moves when a failed sync takes back batches a network's log held (SidecarStoreEpoch). One for every network, since
+	// it moves so seldom.
+	storeEpoch atomic.Uint64
 }
 
 // Reads sidecar.json and sweeps a kill's temp files. An instance that cannot read its state comes back
@@ -161,6 +168,7 @@ func newSidecarInstance(ctx context.Context, args *SidecarInstanceArgs, now func
 		state:              NewMonitorValue(SidecarInstanceLocked),
 		networkIdKeychains: map[Id]*keychain{},
 		durableWrapPaths:   map[string]bool{},
+		documentFolds:      map[storeDocumentFold]func() error{},
 	}
 	self.touch()
 	if err := self.loadDocument(); err != nil {
@@ -483,6 +491,11 @@ func (self *SidecarInstance) keychainWithLock(networkId Id) (*keychain, error) {
 		opened.close()
 		return nil, err
 	}
+	// a kill's writes reach their files before any store reads one
+	if err := opened.log.replay(); err != nil {
+		opened.close()
+		return nil, err
+	}
 	self.cacheKeychain(opened)
 	return opened, nil
 }
@@ -647,6 +660,11 @@ func (self *SidecarInstance) createKeychainWithLock(networkId Id) (*keychain, er
 		return nil, err
 	}
 	opened := newKeychain(self, networkId, map[uint64][]byte{1: root}, 1)
+	// one an earlier enrollment's removal left is under a root that is gone
+	if err := opened.log.removeSegments(); err != nil {
+		opened.close()
+		return nil, err
+	}
 	self.cacheKeychain(opened)
 	return opened, nil
 }
@@ -734,11 +752,11 @@ func (self *SidecarInstance) Hold() func() {
 func (self *SidecarInstance) Lock() {
 	self.operationLock.Lock()
 	defer self.operationLock.Unlock()
-	self.lockWithLock()
+	self.lockWithLock(false)
 }
 
-// See Lock.
-func (self *SidecarInstance) lockWithLock() {
+// See Lock. Answers the networks it closed, with every log cut that would be where isEnd says the instance closes.
+func (self *SidecarInstance) lockWithLock(isEnd bool) []Id {
 	var keychains []*keychain
 	func() {
 		self.stateLock.Lock()
@@ -753,18 +771,27 @@ func (self *SidecarInstance) lockWithLock() {
 		}
 		self.networkIdKeychains = map[Id]*keychain{}
 	}()
+	networkIds := []Id{}
 	for _, opened := range keychains {
+		if isEnd {
+			opened.log.end()
+		}
 		opened.close()
+		networkIds = append(networkIds, opened.networkId)
 	}
 	if self.state.Value() == SidecarInstanceOpen {
 		self.state.Set(SidecarInstanceLocked)
 	}
+	return networkIds
 }
 
-// Ends auto-lock and locks. Safe to call again.
+// Ends auto-lock and locks, leaving the state as an older version reads it. Safe to call again.
 func (self *SidecarInstance) Close() {
 	self.cancel()
-	self.Lock()
+	self.foldDocuments()
+	self.operationLock.Lock()
+	defer self.operationLock.Unlock()
+	self.forgetLoggedWithLock(self.lockWithLock(true))
 }
 
 // How long until an open keychain has been idle for AutoLockTimeout. A hold counts as use, for a full
@@ -787,7 +814,7 @@ func (self *SidecarInstance) run() {
 			if self.log.V(1).Enabled() {
 				self.log.Infof("[keys]auto-lock after %v idle", self.settings.AutoLockTimeout)
 			}
-			self.lockWithLock()
+			self.lockWithLock(false)
 		}
 	}
 	for {
