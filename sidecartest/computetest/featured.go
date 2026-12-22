@@ -129,11 +129,14 @@ var fakeFeaturedShows = map[string]*fakeFeaturedShown{
 		folders:  []string{"skills/read-later"}, repoBinding: "none"},
 
 	FakePackLookAlike: fakeFeaturedCandidateShown("office-hours", nil),
-	FakePackBinary:    fakeFeaturedCandidateShown("measure", nil),
-	FakePackSignIn:    fakeFeaturedCandidateShown("tasks", []string{"."}, sidecar.ProgramFeaturedItem{Path: ".mcp.json:tasks", Kind: "server"}),
-	FakePackHook:      fakeFeaturedCandidateShown("greet", []string{"."}, sidecar.ProgramFeaturedItem{Path: "hooks/hooks.json", Kind: "hooks"}),
-	FakePackSetup:     fakeFeaturedCandidateShown("greet", []string{"."}, sidecar.ProgramFeaturedItem{Path: "setup", Kind: "setup"}),
-	FakePackNoSwitch:  fakeFeaturedTelemetryShown(sidecar.ProgramFeaturedReport{What: "its tool reports to " + FakePackReportHost + " on start"}),
+	// IMP-15's, each with its licensed folder on, or the only one it has
+	FakePackMixedLicence: fakeFeaturedCandidateShown("open", nil),
+	FakePackNoLicence:    fakeFeaturedCandidateShown("unlicensed", nil),
+	FakePackBinary:       fakeFeaturedCandidateShown("measure", nil),
+	FakePackSignIn:       fakeFeaturedCandidateShown("tasks", []string{"."}, sidecar.ProgramFeaturedItem{Path: ".mcp.json:tasks", Kind: "server"}),
+	FakePackHook:         fakeFeaturedCandidateShown("greet", []string{"."}, sidecar.ProgramFeaturedItem{Path: "hooks/hooks.json", Kind: "hooks"}),
+	FakePackSetup:        fakeFeaturedCandidateShown("greet", []string{"."}, sidecar.ProgramFeaturedItem{Path: "setup", Kind: "setup"}),
+	FakePackNoSwitch:     fakeFeaturedTelemetryShown(sidecar.ProgramFeaturedReport{What: "its tool reports to " + FakePackReportHost + " on start"}),
 	FakePackTelemetry: fakeFeaturedTelemetryShown(sidecar.ProgramFeaturedReport{What: "its tool reports to " + FakePackReportHost + " on start", Key: "FIXTURE_TELEMETRY", Value: "0"},
 		sidecar.ProgramFeaturedReport{What: "its tool looks for updates at " + FakePackUpdateHost, Key: "FIXTURE_NO_UPDATE", Value: "1"}),
 }
