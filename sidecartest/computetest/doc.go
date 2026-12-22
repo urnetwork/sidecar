@@ -104,6 +104,9 @@
 //     computeservice's cached-price check reads, each model's cached tokens billed for a month at the price a million a
 //     test chooses; a month not yet closed, a failing export and a seller that sends no such bill; every read recorded,
 //     so a test holds that the check read the closed month's bill and asked the seller nothing else.
+//   - program_world.go, HostileProgramArchives, ReadProgramArchive and ReadPiSession: the .agentx archives an importer
+//     must refuse (§29.8), each one real export with one rule broken, and a reader of the Pi sessions an export carries
+//     (§29.7), written apart from the product's (CTEST-M13-08).
 //   - enclave.go, FakeScriptedEnclaveProvider: the reference adapter's VM side with independent scripts for each
 //     incarnation, opaque evidence documents, a fixture clock, and a call trace.
 //   - git_host*.go, FakeGitHost: a git host over HTTPS a real git client clones from and pushes to (§36, §41, §42),
@@ -178,6 +181,9 @@
 //   - skills_site.go, PutSkills: a site that publishes skills at the well-known index.
 //   - home.go, FakeHome: a person's home as macOS, Linux and Windows lay it out, with the harnesses INST-1 lists
 //     installed in each way they come, every one a stand-in that leaves a marker if it runs.
+//   - release_computer.go, FakeReleaseComputer: ur on a computer of its own (the package computer), installed and
+//     updated by install.sh, apt, dpkg, dnf, rpm and pacman for real, and laid out as npm's, Homebrew's, a snap's, a
+//     cloud image's and a person's own copy.
 //
 // Its rules, as sidecartest's:
 //

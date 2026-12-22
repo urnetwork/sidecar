@@ -71,11 +71,15 @@ type modelCalibrationSettings struct {
 	BudgetMultiplier    uint64
 	PassingPercentile   int
 	BootstrapDrawCount  int
+	// What a model that drifts or runs late is tried at (§35.21).
+	DeadlineDriftTurns  int
+	DeadlineWrapPercent int
 }
 
 // The same protocol for each model in the release.
 func defaultModelCalibrationSettings() modelCalibrationSettings {
-	return modelCalibrationSettings{EffortSampleDivisor: 3, BudgetMultiplier: 5, PassingPercentile: 99, BootstrapDrawCount: 2000}
+	return modelCalibrationSettings{EffortSampleDivisor: 3, BudgetMultiplier: 5, PassingPercentile: 99, BootstrapDrawCount: 2000,
+		DeadlineDriftTurns: 2, DeadlineWrapPercent: 15}
 }
 
 // Token and time totals are aggregated across all tasks. A failed run contributes only to spend and time.

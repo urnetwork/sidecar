@@ -93,25 +93,88 @@ func (self *harnessAgent) canStartStep(step AgentWorkStep, reading HarnessDeadli
 	if reading.Phase == "Overdue" || reading.Phase == "finalize" {
 		return errors.New("leave later work for the next run")
 	}
-	weak := self.weakHarness()
-	if reading.FirstReady.IsZero() && weak && reading.BehindMinutes > 0 {
-		return errors.New("the first pass is due: deliver it before later work")
-	}
-	if reading.FirstReady.IsZero() && (!weak || self.controls.RefuseLater.enabled(false)) {
-		open := self.remainingPass()
-		ids := make([]string, 0, len(open.Steps))
-		for _, pending := range open.Steps {
-			ids = append(ids, pending.Id)
-		}
-		if len(ids) == 0 {
-			return errors.New("finish the first pass first: the checks are open")
-		}
-		return fmt.Errorf("finish the first pass first: steps %s are open", strings.Join(ids, ", "))
+	if err := self.firstPassOpen(reading); err != nil {
+		return err
 	}
 	if !reading.Due.IsZero() && (step.Estimate <= 0 || now.Add(self.correctedDuration(step.Estimate)).After(reading.FinalizeAt)) {
 		return errors.New("this later item would not finish before finalize")
 	}
 	return nil
+}
+
+// The skeleton steps still to start that step must wait for (§35.11). What one
+// of them needs, directly or through other steps, starts ahead of it. A blocked
+// skeleton step holds back nothing, since no other step may ever free it.
+func harnessSkeletonFirst(plan *AgentWorkPlan, step AgentWorkStep) []string {
+	if plan == nil || step.Skeleton || step.Pass == AgentWorkLater {
+		return nil
+	}
+	after := map[string][]string{}
+	var waiting, needs []string
+	for _, other := range plan.Steps {
+		after[other.Id] = other.After
+		if other.Skeleton && other.State == AgentWorkTodo {
+			waiting = append(waiting, other.Id)
+			needs = append(needs, other.After...)
+		}
+	}
+	seen := map[string]bool{}
+	for len(needs) > 0 {
+		id := needs[len(needs)-1]
+		needs = needs[:len(needs)-1]
+		if id == step.Id {
+			return nil
+		}
+		if !seen[id] {
+			seen[id] = true
+			needs = append(needs, after[id]...)
+		}
+	}
+	return waiting
+}
+
+// A strong harness starts the thinnest working path before what thickens it.
+func (self *harnessAgent) checkSkeletonFirst(plan *AgentWorkPlan, step AgentWorkStep) error {
+	if self.weakHarness() {
+		return nil
+	}
+	if waiting := harnessSkeletonFirst(plan, step); len(waiting) > 0 {
+		return fmt.Errorf("start the skeleton first: steps %s are open", strings.Join(waiting, ", "))
+	}
+	return nil
+}
+
+// Why later work can't start in the first pass's place, nil where it may: once the first pass is delivered, and in a
+// weak harness while it is still on time, unless the bench turned the refusal on for the model (§35.6).
+func (self *harnessAgent) firstPassOpen(reading HarnessDeadline) error {
+	if !reading.FirstReady.IsZero() {
+		return nil
+	}
+	weak := self.weakHarness()
+	if weak && reading.BehindMinutes > 0 {
+		return errors.New("the first pass is due: deliver it before later work")
+	}
+	if weak && !self.controls.RefuseLater.enabled(false) {
+		return nil
+	}
+	open := self.remainingPass()
+	ids := make([]string, 0, len(open.Steps))
+	for _, pending := range open.Steps {
+		ids = append(ids, pending.Id)
+	}
+	if len(ids) == 0 {
+		return errors.New("finish the first pass first: the checks are open")
+	}
+	return fmt.Errorf("finish the first pass first: %s open", harnessOpenSteps(ids))
+}
+
+// The open steps as a sentence names them: "step 1 is", or "steps 1, 2 and 3 are" (§35.6).
+func harnessOpenSteps(ids []string) string {
+	last := len(ids) - 1
+	if last <= 0 {
+		return "step " + strings.Join(ids, "") + " is"
+	}
+	return "steps " + strings.Join(ids[:last], ", ") + " and " + ids[last] + " are"
 }
 
 // Inspect the staged declaration before committing a receipt. A rejection
@@ -153,6 +216,12 @@ func (self *harnessAgent) checkDeadlinePlan(next *agentWorkRun) error {
 			if err := self.canStartStep(step, reading, now); err != nil {
 				return err
 			}
+			if err := self.checkSkeletonFirst(plan, step); err != nil {
+				return err
+			}
+		}
+		if scope != nil && old.Skeleton && !step.Skeleton && !old.State.finished() {
+			return errors.New("keep the agreed skeleton steps")
 		}
 		if scope != nil && old.Id != "" && old.Pass != AgentWorkLater &&
 			(step.Pass == AgentWorkLater && !cuts[step.Id] || step.State == AgentWorkSkipped || !slices.Equal(step.Makes, old.Makes)) {

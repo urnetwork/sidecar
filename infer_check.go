@@ -28,9 +28,10 @@
 //
 // The facts come from InferCheckSources, seams the owning areas fill. This build wires the policy and its gate
 // (ATTEST's ComputePolicyGate) and the person's models key (CACL's Sidecar.ModelsKey) itself; the network's compute
-// block, the device-side budgets, the acknowledgments, the run marks and the person attached to a run install from
-// their owners' files through registerInferCheckSources. A source not wired refuses every remote call and never a
-// local one. Nothing here writes an acknowledgment or the models key, and no remote call files an approval (Q-CACL-1).
+// block, the device-side budgets, the acknowledgments, the run marks (infer_check_marks_source.go) and the person
+// attached to a run install from their owners' files through registerInferCheckSources. A source not wired refuses
+// every remote call and never a local one. Nothing here writes an acknowledgment or the models key, and no remote call
+// files an approval (Q-CACL-1).
 //
 // Safe for concurrent use: the sources are fixed when the checks are built.
 

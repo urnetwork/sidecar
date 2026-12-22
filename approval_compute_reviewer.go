@@ -9,6 +9,9 @@ import (
 	"strings"
 )
 
+// What a card and a sheet say when Auto had only the worker's family to pick from (§49.9).
+const programReviewerSameFamilyText = "Same family as the worker: no other is allowed here."
+
 // The named model underneath the switch and the charge for one check.
 // A schedule holds two such checks from each agent's run allowance.
 type ProgramStandingReviewer struct {
@@ -65,7 +68,7 @@ func (self ProgramStandingReviewer) line() string {
 		line += fmt.Sprintf(" This acknowledges disclosure %s version %d for these runs alone.", self.DisclosureId, self.DisclosureVersion)
 	}
 	if self.Choice == "auto" && self.SameFamily {
-		line += " Same family as the worker: no other is allowed here."
+		line += " " + programReviewerSameFamilyText
 	}
 	return line
 }

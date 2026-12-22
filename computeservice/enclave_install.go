@@ -32,6 +32,9 @@ type ComputeEnclaveInstallation struct {
 	// A blank deployment or missing check cannot authorize a new room.
 	Cathedral           *CathedralEnclaveProviderSettings
 	AuthorizeDeployment EnclaveDeploymentCheck
+	// The orchestrator's timeouts, limits and loops. Nil is
+	// DefaultEnclaveOrchestratorSettings.
+	Settings *EnclaveOrchestratorSettings
 }
 
 // A provider and registry belonging to this block. Existing VMs can
@@ -101,10 +104,12 @@ func (engine *ComputeEngine) installedEnclaveBroker(installation *ComputeEnclave
 	}
 	rooms, err := NewEnclaveOrchestrator(&EnclaveOrchestratorArgs{
 		Env: env, Redis: engine.host.Redis, Provider: provider, FirstHold: first, MonthReserve: month, Clock: engine.clock,
+		Settings: installation.Settings,
 	})
 	if err != nil {
 		return nil
 	}
+	rooms.admitted = engine.enclaveAdmitted
 	rooms.installation = &enclaveBrokerInstallation{engine: engine, provider: provider, settings: settings, authorizeDeployment: installation.AuthorizeDeployment, formats: rooms.settings.Enclave.Formats}
 	broker, err := NewEnclaveBroker(rooms, installation.Authority)
 	if err != nil {

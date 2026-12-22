@@ -106,7 +106,7 @@ func testAttachedPicker(t *testing.T, row *InferModelsEntry) {
 	id := "attached+" + row.Attached.Id
 	task := view.Entry(id)
 	if len(view.Rows) != 1 || len(view.Recommendations) != 0 || task == nil || !task.WholeTask ||
-		task.Worker != row || task.Name != row.Attached.Display() || task.Disabled != "" || task.Tag.Recommended ||
+		task.Worker != row || task.Name != row.Attached.Display() || task.Group != "In your harnesses" || task.Disabled != "" || task.Tag.Recommended ||
 		task.Mentor != nil || task.SuggestedMentor != nil || task.Free || task.Own || task.Acknowledge {
 		t.Fatalf("not a distinct reviewed task: %+v", task)
 	}

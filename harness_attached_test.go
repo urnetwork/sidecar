@@ -100,3 +100,21 @@ func TestAttachedModelGateAndRule(t *testing.T) {
 		t.Fatal("wrong always-ask rule")
 	}
 }
+
+// A tagged runner belongs to no member, so it learns that before anything
+// about a vault, a model or a floor (FL-2).
+func TestAttachedOwner(t *testing.T) {
+	world := newTestAgentCardsWorld(t)
+	if err := world.client(world.laptop).attachedOwner(); err != nil {
+		t.Fatalf("the person's own device was refused: %v", err)
+	}
+	for _, id := range []Id{world.cloud, testConfigId("unknown runner")} {
+		if err := world.client(id).attachedOwner(); !errors.Is(err, errAttachedOwner) || err.Error() != "not_own_device" {
+			t.Fatalf("%s asked for a run: %v", id, err)
+		}
+	}
+	world.enclaves[world.cloud] = &AgentsEnclave{SponsorId: world.member}
+	if err := world.client(world.cloud).attachedOwner(); err != nil {
+		t.Fatalf("the person's own agents' enclave was refused: %v", err)
+	}
+}

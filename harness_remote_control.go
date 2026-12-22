@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"strings"
 	"sync"
@@ -30,17 +31,19 @@ type HarnessRemoteParams struct {
 // Remote output contains a view reference, registered agents, their
 // events or an authorized roster. Never return credentials or the grant.
 type HarnessRemoteReply struct {
-	PackTarget   string                   `json:"pack_target,omitempty"`
-	SshReview    *SshReview               `json:"ssh_review,omitempty"`
-	SshEvent     *SshTerminalEvent        `json:"ssh_event,omitempty"`
-	Joined       bool                     `json:"joined,omitempty"`
-	Key          *HarnessRemoteKeyPreview `json:"key,omitempty"`
-	Reconnecting bool                     `json:"reconnecting,omitempty"`
-	View         string                   `json:"view,omitempty"`
-	Agent        string                   `json:"agent,omitempty"`
-	Agents       []HarnessManageAgent     `json:"agents,omitempty"`
-	List         *RemoteHarnessList       `json:"list,omitempty"`
-	Events       []json.RawMessage        `json:"events,omitempty"`
+	PackTarget   string                    `json:"pack_target,omitempty"`
+	SshReview    *SshReview                `json:"ssh_review,omitempty"`
+	SshEvent     *SshTerminalEvent         `json:"ssh_event,omitempty"`
+	Joined       bool                      `json:"joined,omitempty"`
+	Key          *HarnessRemoteKeyPreview  `json:"key,omitempty"`
+	Reconnecting bool                      `json:"reconnecting,omitempty"`
+	View         string                    `json:"view,omitempty"`
+	Agent        string                    `json:"agent,omitempty"`
+	Agents       []HarnessManageAgent      `json:"agents,omitempty"`
+	List         *RemoteHarnessList        `json:"list,omitempty"`
+	Events       []json.RawMessage         `json:"events,omitempty"`
+	Questions    []*HarnessQuestionRequest `json:"questions,omitempty"`
+	Reading      json.RawMessage           `json:"reading,omitempty"`
 }
 
 // The ordinary root launch has no caller-selected profile, program or
@@ -53,7 +56,8 @@ type HarnessRemoteLaunch struct {
 	Budget       *HarnessBudget `json:"budget,omitempty"`
 }
 
-// Only agent text and stop. Approval and UI commands cannot pass here.
+// Only agent text and stop. Approval and UI commands cannot pass here, and a
+// deadline or a question's answer has its own operation.
 type HarnessRemoteCommand struct {
 	Agent string `json:"agent"`
 	Mode  string `json:"mode"`
@@ -94,6 +98,8 @@ type harnessRemoteControlView struct {
 	byteCount int64
 	overflow  bool
 	dialogs   map[string]*harnessRemoteDialog
+	// What the watched agents ask the person, by question id, until the host says how each one ended.
+	questions map[Id]*HarnessQuestionRequest
 }
 
 // Replace every remote dialog id by a local opaque reference. The
@@ -146,7 +152,7 @@ func (self *harnessRemoteControlView) close() {
 		return
 	}
 	self.closed = true
-	self.events, self.dialogs = nil, nil
+	self.events, self.dialogs, self.questions = nil, nil, nil
 	self.lock.Unlock()
 	self.stop()
 	if self.session != nil {
@@ -220,12 +226,16 @@ func (self *harnessRemoteControlView) deliver(channel *HarnessRemoteSession, eve
 		clean.Agent, clean.Seq, clean.Enclave = event.Agent, event.Seq, event.Enclave
 		event = clean
 	}
+	if !self.followQuestion(id, event) {
+		return
+	}
 	data, err := event.Json()
 	if err != nil || len(data) > settings.DaemonViewReplyByteCount || len(self.events) >= settings.DaemonViewEventCount ||
-		self.byteCount+int64(len(data)) > settings.DaemonViewEventByteCount {
+		self.byteCount+int64(len(data)) > settings.DaemonViewEventByteCount || len(self.questions) > settings.DaemonViewEventCount {
 		self.overflow = true
 		self.events = nil
 		self.dialogs = nil
+		self.questions = nil
 		return
 	}
 	self.events = append(self.events, data)
@@ -319,7 +329,7 @@ func (self *HarnessRemoteControl) openChecked(ctx context.Context, p *HarnessRem
 			return nil, err
 		}
 	}
-	view := &harnessRemoteControlView{control: self, id: NewId(), name: name, pack: pack, link: link, joined: joining, stop: cancel, dialogs: map[string]*harnessRemoteDialog{}}
+	view := &harnessRemoteControlView{control: self, id: NewId(), name: name, pack: pack, link: link, joined: joining, stop: cancel, dialogs: map[string]*harnessRemoteDialog{}, questions: map[Id]*HarnessQuestionRequest{}}
 	keep := false
 	defer func() {
 		if !keep {
@@ -570,6 +580,16 @@ func (self *harnessRemoteControlView) call(ctx context.Context, p *HarnessRemote
 			return nil, ErrHarnessRpcRefused
 		}
 		err = self.link.Command(ctx, id, args.Mode, args.Text)
+	case HarnessRpcDeadline:
+		var args HarnessRemotePersonAct
+		if !harnessRemoteBody(p.Body, &args) {
+			return nil, ErrHarnessRpcRefused
+		}
+		id, ok := harnessWatchId(args.Agent)
+		if !ok || self.attached != (Id{}) && self.attached != id {
+			return nil, ErrHarnessRpcRefused
+		}
+		reply.Reading, err = self.link.PersonAct(ctx, id, p.Operation, args.Params)
 	case "launch":
 		var args HarnessRemoteLaunch
 		if self.attached != (Id{}) || !harnessRemoteBody(p.Body, &args) {
@@ -606,6 +626,21 @@ func (self *harnessRemoteControlView) call(ctx context.Context, p *HarnessRemote
 			return nil, ErrHarnessRpcRefused
 		}
 		err = self.answer(ctx, &HarnessUiResponse{Id: args.Id, Value: args.Value, Confirmed: args.Confirmed, Cancelled: args.Cancelled})
+	case "questions":
+		var args HarnessRemoteQuestion
+		if !harnessRemoteBody(p.Body, &args) || args.Response != nil {
+			return nil, ErrHarnessRpcRefused
+		}
+		// a host that refuses the read still showed the watch its questions
+		if err = self.readQuestions(ctx, args.Agent, args.Run); err == nil || errors.Is(err, ErrHarnessRpcRefused) {
+			reply.Questions, err = self.pendingQuestions(args.Agent, args.Run), nil
+		}
+	case "answer_question":
+		var args HarnessRemoteQuestion
+		if !harnessRemoteBody(p.Body, &args) {
+			return nil, ErrHarnessRpcRefused
+		}
+		err = self.answerQuestion(ctx, &args)
 	default:
 		return nil, ErrHarnessRpcRefused
 	}

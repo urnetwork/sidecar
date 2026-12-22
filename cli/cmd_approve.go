@@ -40,7 +40,7 @@ import (
 
 // The control methods ur approve calls.
 const (
-	urMethodApprovalsList          = "approvals.list"
+	urMethodApprovalsList          = sidecar.DaemonMethodApprovalsList
 	urMethodApprovalsDecide        = "approvals.decide"
 	urMethodApprovalsRevokePlan    = "approvals.revoke_plan"
 	urMethodApprovalsCleanupList   = "approvals.cleanup_list"
@@ -50,7 +50,7 @@ const (
 func init() {
 	registerUrCommand(&urCommand{
 		name:    "approve",
-		usage:   "  ur approve [<approval_id>] [--deny | --revoke] [--uses=<n>] [--events=<i,...>]\n  ur approve cancel <approval_id>\n  ur approve browser <sidecar_id> [--member-device] [--network=<network>]\n  ur approve burner <sidecar_id> <mailbox_repo_id> --for=<duration> [--network=<network>]",
+		usage:   "  ur approve [<approval_id>] [--deny | --revoke] [--uses=<n>] [--events=<i,...>]\n  ur approve cancel <approval_id>\n  ur approve device <sidecar_id> [--network=<network>]\n  ur approve browser <sidecar_id> [--member-device] [--network=<network>]\n  ur approve burner <sidecar_id> <mailbox_repo_id> --for=<duration> [--network=<network>]",
 		summary: "list what waits for this device's decision, or decide one on the terminal",
 		run:     runUrApprove,
 	})
@@ -175,21 +175,11 @@ func newUrCleanupListReply(list *sidecar.SidecarCleanupList) *urCleanupListReply
 	return reply
 }
 
-// One item as approvals.list answers it: ids and kinds, never a secret.
-type urApprovalItem struct {
-	ApprovalId   sidecar.Id  `json:"approval_id"`
-	Kind         string      `json:"kind"`
-	SidecarId    *sidecar.Id `json:"sidecar_id,omitempty"`
-	MemberId     *sidecar.Id `json:"member_id,omitempty"`
-	Position     uint64      `json:"position,omitempty"`
-	SafetyNumber string      `json:"safety_number,omitempty"`
-	Decisions    []string    `json:"decisions"`
-}
-
-// approvals.list's reply.
-type urApprovalsReply struct {
-	Items []*urApprovalItem `json:"items"`
-}
+// approvals.list's items and reply (daemon_approval_requests.go).
+type (
+	urApprovalItem   = sidecar.DaemonApprovalItem
+	urApprovalsReply = sidecar.DaemonApprovalsReply
+)
 
 // approvals.decide's params.
 type urDecideParams struct {
@@ -215,28 +205,7 @@ func urApproveMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		return nil
 	}
 	methods := []*sidecar.DaemonMethod{
-		{
-			Name: urMethodApprovalsList,
-			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				items, err := approvals.pendingApprovals()
-				if err != nil {
-					return nil, err
-				}
-				reply := &urApprovalsReply{Items: []*urApprovalItem{}}
-				for _, item := range items {
-					reply.Items = append(reply.Items, &urApprovalItem{
-						ApprovalId:   item.ApprovalId,
-						Kind:         item.Kind,
-						SidecarId:    item.SidecarId,
-						MemberId:     item.MemberId,
-						Position:     item.Position,
-						SafetyNumber: item.SafetyNumber,
-						Decisions:    item.Decisions,
-					})
-				}
-				return reply, nil
-			},
-		},
+		sidecar.DaemonApprovalListMethod(approvals.pendingApprovals),
 		{
 			Name: urMethodApprovalsRevokePlan,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
@@ -308,6 +277,9 @@ func urApproveMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 
 // Lists the items, or decides the one named.
 func runUrApprove(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	if urOptionBool(options, "device") {
+		return runUrApproveDevice(ctx, cli, options)
+	}
 	if urOptionBool(options, "browser") || urOptionBool(options, "burner") {
 		return runUrApproveBrowser(ctx, cli, options)
 	}

@@ -1,10 +1,12 @@
 package computeservice
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -21,6 +23,7 @@ type testEnclaveLifecycleStore struct {
 	fence         int64
 	afterAccept   func(*EnclaveRecord)
 	afterCreating func(*enclaveLease)
+	reviews       int
 }
 
 func (self *testEnclaveLifecycleStore) accept(ctx context.Context, requested *EnclaveRecord, start bool, limits enclaveLaunchLimits) (*EnclaveRecord, error) {
@@ -112,6 +115,27 @@ func (self *testEnclaveLifecycleStore) Read(ctx context.Context, ref EnclaveInca
 	}
 	copy := *record
 	return &copy, nil
+}
+
+// The rooms of one page, as the store's query selects them.
+func (self *testEnclaveLifecycleStore) reviewRooms(ctx context.Context, before enclaveReviewTimes, limit int, after *EnclaveIncarnation) ([]*EnclaveRecord, error) {
+	var from EnclaveIncarnation
+	if after != nil {
+		from = *after
+	}
+	self.reviews++
+	records := []*EnclaveRecord{}
+	for ref, record := range self.records {
+		expired, timed := before[record.State]
+		due := timed && !record.StateTime.After(expired) || record.State == enclaveRunning ||
+			record.State == enclaveDeleting && record.RemovedTime.IsZero() || record.State == enclaveFailed && !record.VmGone && record.VmId != ""
+		if due && 0 < bytes.Compare(ref.EnclaveId[:], from.EnclaveId[:]) {
+			copy := *record
+			records = append(records, &copy)
+		}
+	}
+	slices.SortFunc(records, func(a, b *EnclaveRecord) int { return bytes.Compare(a.Ref.EnclaveId[:], b.Ref.EnclaveId[:]) })
+	return records[:min(limit, len(records))], nil
 }
 
 type testEnclaveLifecycleProvider struct {

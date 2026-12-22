@@ -99,6 +99,13 @@ func (self *aclCompiler) compileComputeBlock(rows *protocol.AclRows) error {
 	computeRows.Budgets = aclSortComputeBudgets(computeRows.Budgets)
 	rows.ComputeRows = computeRows
 	self.local.Compute = block
+	if head := self.input.head; head != nil {
+		path := ConfigHeadComputePath
+		if self.hasDocument {
+			path = ConfigHeadPolicyPath
+		}
+		self.local.computeSignerId, _ = head.fileSigner(path)
+	}
 	return nil
 }
 

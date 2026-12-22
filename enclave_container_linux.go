@@ -118,37 +118,6 @@ func enclaveSeccompInstall(profile *EnclaveSeccompProfile) error {
 	return nil
 }
 
-// Opens name beneath root, a container's root (RootHandle), as openat2 with RESOLVE_IN_ROOT resolves it: an absolute
-// link, a .. and a link to one all stay inside, and a /proc magic link is refused, so a link an agent planted
-// resolves inside the container whatever it names. flags are open(2)'s; O_CLOEXEC is added.
-func EnclaveContainerOpenInRoot(root *os.File, name string, flags int, mode uint32) (*os.File, error) {
-	return enclaveContainerOpenAt(root, name, flags, mode, 0)
-}
-
-// File tools can additionally refuse mount boundaries and aliases while
-// keeping the container's root and magic-link policy on every open.
-func enclaveContainerOpenAt(root *os.File, name string, flags int, mode uint32, extra uint64) (*os.File, error) {
-	raw, err := root.SyscallConn()
-	if err != nil {
-		return nil, err
-	}
-	fd := -1
-	openErr := error(nil)
-	if err := raw.Control(func(rootFd uintptr) {
-		fd, openErr = unix.Openat2(int(rootFd), name, &unix.OpenHow{
-			Flags:   uint64(flags) | unix.O_CLOEXEC,
-			Mode:    uint64(mode),
-			Resolve: unix.RESOLVE_IN_ROOT | unix.RESOLVE_NO_MAGICLINKS | extra,
-		})
-	}); err != nil {
-		return nil, err
-	}
-	if openErr != nil {
-		return nil, &os.PathError{Op: "openat2", Path: name, Err: openErr}
-	}
-	return os.NewFile(uintptr(fd), name), nil
-}
-
 // The enclave's system.
 type enclaveContainerLinuxSystem struct {
 	// how deep the daemon's own PID namespace is, by /proc/self/status's NSpid: a container's first process is one
@@ -291,6 +260,16 @@ type enclaveContainerLinuxProcess struct {
 	cgroupPath string
 	// whether cgroupPath is this process's own leaf, removed once it exits
 	cgroupLeaf bool
+	// what the leaf said of its memory, read by Wait before the leaf goes
+	memoryPeak   int64
+	memoryKilled bool
+}
+
+var _ EnclaveContainerMemoryKill = (*enclaveContainerLinuxProcess)(nil)
+
+// See EnclaveContainerMemoryKill.
+func (self *enclaveContainerLinuxProcess) MemoryKill() (int64, bool) {
+	return self.memoryPeak, self.memoryKilled
 }
 
 // The process's pid in the daemon's namespace.
@@ -302,6 +281,7 @@ func (self *enclaveContainerLinuxProcess) Pid() int {
 func (self *enclaveContainerLinuxProcess) Wait() (int, error) {
 	err := self.cmd.Wait()
 	if self.cgroupLeaf {
+		self.memoryPeak, self.memoryKilled = enclaveContainerMemoryKill(self.cgroupPath)
 		// empty once its processes are gone; one that forked away and lives keeps it, and Kill ends them
 		os.Remove(self.cgroupPath)
 	}
@@ -459,6 +439,9 @@ func (self *enclaveContainerLinuxSystem) PrepareExecCgroup(plan *EnclaveContaine
 	if err := os.Mkdir(plan.ExecCgroupPath, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
+	// Each command's leaf then counts its own memory. A host that does not
+	// delegate the controller runs commands the same, with no such count.
+	os.WriteFile(filepath.Join(plan.ExecCgroupPath, "cgroup.subtree_control"), []byte("+memory"), 0)
 	return nil
 }
 

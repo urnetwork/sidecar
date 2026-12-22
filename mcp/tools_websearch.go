@@ -130,10 +130,24 @@ func init() {
 	})
 }
 
+// A disclosure's refusal as §15.2 has every tool answer it: the id, its summary line in the verified policy's words and
+// the fix, which only the person, or an Owner or Admin for the network, makes, then what the call did. Nil where there
+// is no text to name, so the tool answers its own constant words.
+func mcpDisclosureRefusal(required *sidecar.DisclosureRequiredError, then string) error {
+	if required.Id == "" || required.Summary == "" || errors.Unwrap(required) != nil {
+		return nil
+	}
+	return NewMcpError(McpCodeRefused, sidecar.ComputeDisclosureCodeRequired+": "+required.Id+" is not acknowledged ("+
+		required.Summary+"); "+required.Fix()+". "+then, false)
+}
+
 // A search's refusal as the tool answers it: its constant text by code.
 func mcpWebSearchError(err error) error {
 	var required *sidecar.DisclosureRequiredError
 	if errors.As(err, &required) {
+		if refusal := mcpDisclosureRefusal(required, "Nothing was sent. Go on without web search"); refusal != nil {
+			return refusal
+		}
 		if required.Scope == sidecar.ComputeDisclosureScopeNetwork {
 			return errMcpWebSearchDisclosureNetwork
 		}
