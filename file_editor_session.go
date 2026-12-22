@@ -39,6 +39,8 @@ type fileEditorVersion struct {
 	path           string
 	token          string
 	data           []byte
+	// The agents told of the save that made this version, by name.
+	told []string
 }
 
 // A session-scoped store verifies the person's authority on every call.
@@ -67,6 +69,31 @@ type FileEditorResult struct {
 	Version             string `json:"version"`
 	Text                string `json:"text"`
 	ReadOnly            string `json:"read_only,omitempty"`
+	// What a save tells the person: the file's name in its own place, the version an EVS file has now, and the lines
+	// the save added to and removed from the version it replaced.
+	Name          string `json:"name,omitempty"`
+	VersionNumber uint64 `json:"version_number,omitempty"`
+	AddedCount    int    `json:"added_count,omitempty"`
+	RemovedCount  int    `json:"removed_count,omitempty"`
+	// Where the file lives, as its card says it, and the agents told of the save.
+	Location string   `json:"location,omitempty"`
+	Told     []string `json:"told,omitempty"`
+}
+
+// Takes the file's own name and version from its verified link. A disk file has no version number.
+func (self *FileEditorResult) describe(version *fileEditorVersion) {
+	self.Name, self.VersionNumber = version.link.GetPath(), version.link.GetVersion()
+	self.Location, self.Told = version.location, version.told
+}
+
+// Counts what a save changed in the version it replaced.
+func (self *FileEditorResult) countLines(before, after []byte) {
+	self.AddedCount, self.RemovedCount = 0, 0
+	changes, _, _ := gitMyers(before, after, DefaultGitDiffSettings())
+	for _, change := range changes {
+		self.RemovedCount += change.Count1
+		self.AddedCount += change.Count2
+	}
 }
 
 // State belongs to one editor. Only one operation can use its current
@@ -152,7 +179,9 @@ func (self *fileEditorSession) retry(ctx context.Context) (*FileEditorResult, er
 // Return the bytes and conflict state the session will show next.
 func (self *fileEditorSession) result(state string, version *fileEditorVersion, data []byte) *FileEditorResult {
 	text := fileEditorDecode(data, self.settings)
-	return &FileEditorResult{State: state, DraftIntervalMillis: self.settings.DraftInterval.Milliseconds(), Writer: version.writer, ChangedSeconds: version.changedSeconds, Path: version.path, Version: version.token, Text: text.text, ReadOnly: text.reason}
+	result := &FileEditorResult{State: state, DraftIntervalMillis: self.settings.DraftInterval.Milliseconds(), Writer: version.writer, ChangedSeconds: version.changedSeconds, Path: version.path, Version: version.token, Text: text.text, ReadOnly: text.reason}
+	result.describe(version)
+	return result
 }
 
 // No version is written until a draft checkpoint has succeeded. If the
@@ -243,7 +272,7 @@ func (self *fileEditorSession) commit(ctx context.Context, mine []byte, choice s
 	if choice != "" && current.token != self.conflict.token {
 		return nil, ErrFileVersionChanged
 	}
-	output := mine
+	output, previous := mine, current.data
 	previousWriter, previousChanged := current.writer, current.changedSeconds
 	state := "saved"
 	switch choice {
@@ -254,7 +283,7 @@ func (self *fileEditorSession) commit(ctx context.Context, mine []byte, choice s
 		}
 		return self.result("draft_kept", current, current.data), nil
 	case "copy":
-		current = &fileEditorVersion{path: fileEditorCopyPath(current.path)}
+		current, previous = &fileEditorVersion{path: fileEditorCopyPath(current.path)}, nil
 		state = "copied"
 	case "":
 		if self.base.token != current.token && !bytes.Equal(mine, current.data) {
@@ -293,6 +322,7 @@ func (self *fileEditorSession) commit(ctx context.Context, mine []byte, choice s
 		self.setHold(false)
 	}
 	result := self.result(state, current, current.data)
+	result.countLines(previous, current.data)
 	if state == "merged" {
 		result.Writer, result.ChangedSeconds = previousWriter, previousChanged
 	}

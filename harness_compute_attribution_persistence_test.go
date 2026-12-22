@@ -115,6 +115,12 @@ func TestHarnessComputeBudgetUsesPeriodSubject(t *testing.T) {
 	if _, err := tool.Execute(harnessCallContext(t.Context(), call), "balance", nil, nil); err != nil || host.readAgentId != billingId {
 		t.Fatalf("the budget view read %s instead of the durable subject %s: %v", host.readAgentId, billingId, err)
 	}
+	// the turn's meter shows the same day, not that of the Harness's own id, which nothing is charged to
+	host.readAgentId = Id{}
+	agent := &harnessAgent{harness: &Harness{purchases: host}, id: liveId, run: run}
+	if agent.observedMeterBudget(t.Context()); host.readAgentId != billingId {
+		t.Fatalf("the turn's meter read %s instead of the durable subject %s", host.readAgentId, billingId)
+	}
 	tool.name = HarnessToolComputeBudgetRaise
 	for _, candidate := range []struct {
 		args string

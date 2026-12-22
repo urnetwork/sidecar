@@ -3,11 +3,14 @@
 package computetest_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
 	"strings"
 	"testing"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -118,6 +121,63 @@ func TestFakeFeaturedReleaseIsReadByTheDevice(t *testing.T) {
 	}
 	if after, err := sidecar.ProgramFeaturedSources(); err != nil || len(after) != len(shipped) {
 		t.Fatalf("the shipped list is not back: %d entries, %v", len(after), err)
+	}
+}
+
+// A device with no enclave provider, whose gateway answers with the model it is asked for.
+type featuredChoiceHost struct {
+	*featuredHost
+}
+
+func (self *featuredChoiceHost) EnclaveOffer(ctx context.Context, size string) (*protocol.CanonicalAction, error) {
+	return nil, &sidecar.EnclaveNoProviderError{Gates: []string{"fixture"}}
+}
+
+func (self *featuredChoiceHost) GatewayModel(ctx context.Context, harness string, task string, model string) (string, error) {
+	return cmp.Or(model, "fixture-model"), nil
+}
+
+// A person chooses a featured skill's model, size, network, idle stop and budget, as a link import's (§43.17's flags). What
+// its signed review fixes is refused in words that say so, and nothing the person says moves it.
+func TestFeaturedSkillTakesThePersonsShape(t *testing.T) {
+	restore, err := newFeatured(t, newRegistry(t), nil).Install()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restore()
+	host := &featuredChoiceHost{featuredHost: newFeaturedHost(t)}
+	host.files = newPack(t, computetest.FakePackDocs, "/markers").Files
+	settings := sidecar.DefaultProgramSettings()
+	settings.ImportHost = host
+	plain, err := settings.DetectPack(t.Context(), &sidecar.ProgramPackRequest{Input: computetest.FakePackDocs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chosen, err := settings.DetectPack(t.Context(), &sidecar.ProgramPackRequest{Input: computetest.FakePackDocs, Options: sidecar.ProgramImportOptions{
+		Model: "larger-model", Size: "cpu-4", Egress: "hosts", RuntimeHosts: []string{"docs.example"}, IdleStop: 60, BudgetMonth: 10_000_000_000,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := proto.Clone(plain.Reference.Fields).(*protocol.ImportFields)
+	want.Model, want.Size, want.Egress, want.RuntimeHosts = "larger-model", "cpu-4", "hosts", []string{"docs.example"}
+	want.IdleStop, want.BudgetMonth = 60, 10_000_000_000
+	if !proto.Equal(chosen.Reference.Fields, want) {
+		t.Fatalf("the person's shape reads %v, want %v", chosen.Reference.Fields, want)
+	}
+	for _, request := range []*sidecar.ProgramPackRequest{
+		{Ref: "v2"},
+		{Options: sidecar.ProgramImportOptions{Name: "other"}},
+		{Options: sidecar.ProgramImportOptions{Harness: "codex"}},
+		{Options: sidecar.ProgramImportOptions{Repo: "edit"}},
+		{Options: sidecar.ProgramImportOptions{Env: map[string]string{"FIXTURE": "1"}}},
+		{Options: sidecar.ProgramImportOptions{Items: map[string]bool{"skills/doc-tables/SKILL.md": false}}},
+		{Options: sidecar.ProgramImportOptions{SetupHosts: []string{"registry.example"}}},
+	} {
+		request.Input = computetest.FakePackDocs
+		if _, err := settings.DetectPack(t.Context(), request); !errors.Is(err, sidecar.ErrProgramFeaturedChoice) {
+			t.Fatalf("%+v: %v", request, err)
+		}
 	}
 }
 

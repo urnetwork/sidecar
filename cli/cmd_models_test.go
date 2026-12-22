@@ -487,6 +487,22 @@ func TestUrModelsShowsHarnessStrength(t *testing.T) {
 	}
 }
 
+// A plan's list is the company's own, so its rows are unsigned, and the terminal still names the strength of each: weak
+// for a model the signed policy marks, strong for any other (HSTR-2).
+func TestUrModelsShowsPlanStrength(t *testing.T) {
+	entry := &sidecar.InferModelsEntry{Name: "chatgpt-plain-off", Names: []string{"chatgpt-plain-off"}, Provider: sidecar.PlanIdChatGpt, Kind: sidecar.InferCatalogKindPlan,
+		Label: sidecar.ComputeLabelNone, PlanName: "your ChatGPT plan", HarnessStrength: sidecar.HarnessStrengthWeak, Frontier: true}
+	for _, want := range []string{"harness: weak (frontier-class, not yet measured)", "harness: strong (not yet measured)"} {
+		stand := &testUrModelsStand{replies: map[string][]any{sidecar.DaemonMethodModelsList: {&sidecar.InferModelsListing{Entries: []*sidecar.InferModelsEntry{entry}}}}}
+		cli, output, _ := testUrModelsCli(t, stand)
+		code := cli.main(t.Context(), []string{"ur", "models", "show", entry.Name})
+		if printed := output.stdout.String(); code != urExitOk || !strings.Contains(printed, entry.Name) || !strings.Contains(printed, want+"\n    "+urHarnessStrengthExplanation) {
+			t.Errorf("ur models show answered %d without %q: %s %s", code, want, printed, output.stderr)
+		}
+		entry.HarnessStrength, entry.Frontier = sidecar.HarnessStrengthStrong, false
+	}
+}
+
 // The bare filter and the older tier setting share a spelling. Each
 // form must still parse independently, including a space before the label.
 func TestUrModelsAttachedFlagAndTier(t *testing.T) {

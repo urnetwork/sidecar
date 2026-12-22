@@ -5,7 +5,9 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -83,6 +85,86 @@ func TestThreadSessionHereScopesAndMarksContext(t *testing.T) {
 	h.threads.work.drops.clock.(*harnessTestClock).Advance(30 * 24 * time.Hour)
 	if list, err := h.SessionThreads(ctx, source, ""); err != nil || len(list) != 1 {
 		t.Fatalf("expired drop %v %v", list, err)
+	}
+}
+
+// A store whose device reads the repository's host, as a member's does.
+type threadPullStore struct {
+	*ThreadStore
+	root string
+}
+
+func (self *threadPullStore) OpenThreadPulls(ctx context.Context, folder string, limit int) ([]ThreadPull, error) {
+	if folder != self.root {
+		return nil, ErrThreadInvalid
+	}
+	return []ThreadPull{{Title: "Speed up the parser", Branch: "fast-parser", Paths: []string{"parser_test.go"}, OpenedMillis: 1}}, nil
+}
+
+// A session a person starts in a folder of a repository gets that repository's threads and its open pull requests, as
+// context: the run is tainted, and private for what the connection answered, and threads_list reads the same threads.
+// A session started in the home folder, or with no folder, gets none.
+func TestSessionAgentStartsWithItsFoldersThreads(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	threadTestGit(t, root, "init", "-q", "-b", "main", root)
+	below := filepath.Join(root, "internal", "parser")
+	if err := os.MkdirAll(below, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	if got := []string{threadSessionFolder(ctx, below), threadSessionFolder(ctx, home), threadSessionFolder(ctx, ""), threadSessionFolder(ctx, filepath.Join(root, "none"))}; !slices.Equal(got, []string{root, "", "", ""}) {
+		t.Fatalf("session folders %q", got)
+	}
+	memory, _ := newThreadTestStore(nil)
+	store := &threadPullStore{ThreadStore: memory, root: root}
+	for title, where := range map[string]string{"fix-cache isn't merged": root, "elsewhere isn't merged": root + "-other"} {
+		thread := &Thread{Kind: ThreadKindWork, What: ThreadWhatUnmerged, Source: ThreadSource{Kind: ThreadSourceFolder, Folder: where},
+			Title: title, Where: ThreadWhere{Repository: where, Branch: "fix-cache"}}
+		if _, err := store.File(ctx, &ThreadFileArgs{Thread: thread}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Threads: store})
+	context := func(agent *harnessAgent) string {
+		text := ""
+		for _, node := range agent.contextNodes {
+			entry, err := node.entry.Json()
+			if err != nil {
+				t.Fatal(err)
+			}
+			text += string(entry)
+		}
+		return text
+	}
+	native := world.agent(t, &HarnessAgentSpec{Folder: threadSessionFolder(ctx, below)}).(*harnessAgent)
+	text := context(native)
+	marks, err := native.run.Marks()
+	if err != nil || marks&HarnessMarkPrivate == 0 || !native.run.Tainted() || !strings.Contains(text, "fix-cache isn't merged") ||
+		!strings.Contains(text, "Open pull request: Speed up the parser (fast-parser) parser_test.go") || strings.Contains(text, "elsewhere") {
+		t.Fatalf("marks %v, %v, tainted %t, context %s", marks, err, native.run.Tainted(), text)
+	}
+	call := NewHarnessCall(&HarnessCallArgs{Run: native.run, ToolName: HarnessToolThreadsList, ToolCallId: "call", Workspace: native.workspace})
+	call.agent = native
+	list := &harnessThreadsListTool{harness: world.harness}
+	for args, want := range map[string]string{`{}`: "fix-cache isn't merged", `{"where":"` + below + `"}`: "No open threads here."} {
+		result, err := list.Execute(harnessCallContext(ctx, call), "call", []byte(args), nil)
+		if err != nil || !strings.Contains(result.Text, want) || strings.Contains(result.Text, "elsewhere") {
+			t.Fatalf("threads_list %s: %+v, %v", args, result, err)
+		}
+	}
+	if _, err := list.Execute(harnessCallContext(ctx, call), "call", []byte(`{"where":"`+root+`-other"}`), nil); !errors.Is(err, ErrThreadFolderRefused) {
+		t.Fatalf("threads_list read outside the session's folder: %v", err)
+	}
+	plain := world.agent(t, nil).(*harnessAgent)
+	if text := context(plain); strings.Contains(text, "fix-cache") || plain.run.Tainted() {
+		t.Fatalf("a session with no folder started with %s", text)
 	}
 }
 

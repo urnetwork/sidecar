@@ -208,6 +208,32 @@ func TestUninstallChecklistRefusesAnUnownedSealWhole(t *testing.T) {
 	}
 }
 
+// REC-6, QD-1810: ur replaced an entry the person had typed for it, which no uninstall can undo. The whole uninstall is
+// refused, naming that file, with every harness left as it is.
+func TestUninstallChecklistRefusesAReplacedEntryWhole(t *testing.T) {
+	cli, tty, home, state, _ := testInstallBatch(t)
+	typed := filepath.Join(home, ".claude.json")
+	if err := os.WriteFile(typed, []byte("{\"mcpServers\": {\"ur\": {\"command\": \"ur\", \"args\": [\"mcp\"]}}}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if exit := cli.main(t.Context(), []string{"ur", "install", "claude", "codex", "--yes"}); exit != urExitOk {
+		t.Fatalf("install %d: %s", exit, cli.stderr)
+	}
+	before := testUninstallSnapshot(t, home, state)
+	tty.written.Reset()
+	cli.stderr.(*bytes.Buffer).Reset()
+	exit := cli.main(t.Context(), []string{"ur", "uninstall", "--all", "--yes"})
+	if said := cli.stderr.(*bytes.Buffer).String(); exit != urExitFailed || !strings.Contains(said, typed) || !strings.Contains(said, "nothing changed") {
+		t.Fatalf("uninstall over a replaced entry: exit %d: %s", exit, said)
+	}
+	if strings.Contains(tty.written.String(), "remove install metadata") {
+		t.Fatalf("the refused uninstall showed a preview: %s", tty.written.String())
+	}
+	if !reflect.DeepEqual(before, testUninstallSnapshot(t, home, state)) {
+		t.Fatal("the refused uninstall changed files")
+	}
+}
+
 // A folder under the home reads as a person types it, and a folder a shell would misread is quoted whole.
 func TestUninstallProjectCommand(t *testing.T) {
 	for _, row := range []struct{ path, want string }{
