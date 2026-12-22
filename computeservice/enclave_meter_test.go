@@ -123,7 +123,7 @@ func TestEnclaveFirstIntervalClosesNeverReadyReservation(t *testing.T) {
 	canceled := fixture.db.ops[key]
 	if canceled == nil || canceled[3] != int16(model.ComputeOpStateVoid) || canceled[16] != int64(0) ||
 		!canceled[19].(time.Time).Equal(start) || fixture.db.inserts != 1 ||
-		!slices.Equal(fixture.projection.calls, []string{"compute-hold-interval", "compute-projection-void"}) {
+		!slices.Equal(fixture.projection.calls, []string{"compute-hold-interval", "compute-projection-read", "compute-projection-void"}) {
 		t.Fatalf("failed request lacks its durable zero-reserve cancellation: %v, %v", canceled, fixture.projection.calls)
 	}
 	fixture.clock.Advance(fixture.settings.EnclaveInterval)
