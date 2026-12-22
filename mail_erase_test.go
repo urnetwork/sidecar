@@ -999,3 +999,75 @@ func testMailEraseTakeRow(t *testing.T, world *mailEraseTestWorld, eraser *MailE
 		t.Fatal(err)
 	}
 }
+
+// A mailbox ends its trash by itself: a device that administers it erases what has stood in trash for 30 days at the
+// end of an ingest pass, once a TrashInterval, on the clock the trash's age is read on. A device that does not
+// administer the repo and a TrashInterval of zero erase nothing, and a failure fails no pass.
+func TestMailIngestErasesTrashAfterItsRetention(t *testing.T) {
+	world := newMailEraseTestWorld(t)
+	ctx := t.Context()
+	ids := world.ingestMessages("Old trash", "New trash", "Kept")
+	start, flagPath := world.clock.Now(), MailFlagPath(world.month, 0)
+	trash := func(messageId Id) {
+		t.Helper()
+		writer := NewMailFlagWriter(world.eraseStore, NewMailHlc(world.clock), NewId(), DefaultMailStoreSettings())
+		if _, err := writer.Apply(ctx, []*MailFlagChange{{Month: world.month, MessageId: messageId, Kind: protocol.MailFlagKind_MAIL_FLAG_TRASH, Set: true}}); err != nil {
+			t.Fatal(err)
+		}
+		world.eraseStore.eraseLock.Lock()
+		defer world.eraseStore.eraseLock.Unlock()
+		world.eraseStore.pushTimes[flagPath] = world.clock.Now()
+	}
+	// the ingestor's own clock stands still: the trash's age is read on the eraser's trash clock alone
+	device := func(administers bool, interval time.Duration) *MailIngestor {
+		settings := DefaultMailIngestSettings()
+		settings.TrashInterval = interval
+		settings.Erase = DefaultMailEraseSettings()
+		settings.Erase.TrashClock = world.clock
+		still := &mailTestClock{now: start}
+		ingestor := newMailIngestor(world.repoId, world.repo, world.eraseStore, &MailIngestArgs{
+			SidecarId: NewId(), Root: testMailIngestRoot, Authority: world.mailIngestTestWorld.authority, Clock: still, Settings: settings,
+		})
+		ingestor.eraser = newMailEraser(world.repoId, world.eraseStore, world.repo, &MailEraserArgs{
+			SidecarId: ingestor.sidecarId, Authority: &mailEraseTestAuthority{admin: administers}, Purge: world.purge, Clock: still, Settings: settings.Erase,
+		})
+		return ingestor
+	}
+	pass := func(ingestor *MailIngestor, what string, want ...Id) {
+		t.Helper()
+		if _, err := ingestor.Ingest(ctx); err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		rows, want := world.rowIds(), slices.Clone(want)
+		slices.SortFunc(rows, mailIdCompare)
+		slices.SortFunc(want, mailIdCompare)
+		if !slices.Equal(rows, want) {
+			t.Fatalf("%s: %d messages stand, want %d", what, len(rows), len(want))
+		}
+	}
+	day := 24 * time.Hour
+	trash(ids[0])
+	owner, reader, never := device(true, day), device(false, day), device(true, 0)
+	world.clock.now = start.Add(30*day - time.Minute)
+	pass(owner, "a minute before the retention", ids...)
+	world.clock.now = start.Add(30 * day)
+	pass(owner, "at the retention, within a day of the last look", ids...)
+	pass(reader, "on a device that does not administer the mailbox", ids...)
+	pass(never, "with no interval", ids...)
+	// a look that fails is a look: the pass stands, and the next look is a day on
+	failed := device(true, day)
+	world.eraseStore.eraseLock.Lock()
+	world.eraseStore.failErase = errors.New("a synthetic failure")
+	world.eraseStore.eraseCount = 1
+	world.eraseStore.eraseLock.Unlock()
+	pass(failed, "after a failed erasure", ids...)
+	pass(failed, "within a day of the failure", ids...)
+	world.clock.now = start.Add(31 * day)
+	trash(ids[1])
+	pass(owner, "the day after, with the month's flags just written", ids...)
+	world.clock.now = start.Add(61 * day)
+	pass(owner, "30 days after the last flag", ids[2])
+	if !slices.Contains(world.purge.messageIds, ids[0]) || !slices.Contains(world.purge.messageIds, ids[1]) || slices.Contains(world.purge.messageIds, ids[2]) {
+		t.Errorf("this device's own copies: %d purged", len(world.purge.messageIds))
+	}
+}

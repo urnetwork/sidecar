@@ -105,7 +105,8 @@ func (self *harnessAgent) checkProgress(ctx context.Context, reviews *harnessSte
 	default:
 		return nil
 	}
-	retry, end := self.failureChoice(ctx, &InferError{Code: InferErrorEngineFailed, Model: self.currentModel(), Message: explanation})
+	// the question names the stop's own reason, as guardStop's does: no engine failed
+	retry, end := self.failureChoice(ctx, &InferError{Code: InferErrorCode(reason), Model: self.currentModel(), Message: explanation})
 	if retry {
 		self.progress.stalled = 0
 		if reason == HarnessStopCost {

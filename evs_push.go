@@ -635,6 +635,9 @@ func (self *EvsRepo) sendSealedChecked(ctx context.Context, sealed *EvsSealedWri
 		if err == nil {
 			self.client.epochs.noteCommitted(self.repoId, sealed.Plan.RefId, reply.GetVersion())
 			self.client.gateOpened(evsRefKey{repoId: self.repoId, refId: sealed.Plan.RefId})
+			for _, committed := range sealed.Plan.committed {
+				committed(reply.GetVersion())
+			}
 		}
 		if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_GATE_CLOSED) && evsCreatesSharedRef(sealed.Plan) {
 			self.client.followClosedGate(ctx, evsRefKey{repoId: self.repoId, refId: sealed.Plan.RefId},

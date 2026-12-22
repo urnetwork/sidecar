@@ -90,3 +90,19 @@ func (self *Sidecar) networkLabelKeptRow() (NetworkLabelRow, bool) {
 	}
 	return rows[0], true
 }
+
+// The zones the network's private names answer under (§12.9), from the row its label table keeps: <label>.<root>, then
+// <alias>.<root> where it has chosen an alias. A retiring alias gives none. Empty before the label is known.
+func (self *Sidecar) PrivateNameZones() []string {
+	zones := []string{}
+	row, ok := self.networkLabelKeptRow()
+	if !ok {
+		return zones
+	}
+	for _, label := range []string{row.Label, row.Alias} {
+		if label != "" {
+			zones = append(zones, label+"."+row.Root)
+		}
+	}
+	return zones
+}

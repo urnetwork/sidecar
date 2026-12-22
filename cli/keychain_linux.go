@@ -138,7 +138,7 @@ func (self *dbusSecretService) put(name string, value []byte) (bool, error) {
 	}
 	defer self.closeSession(session)
 	properties := map[string]dbus.Variant{
-		secretItemInterface + ".Label":      dbus.MakeVariant("ur unlock key"),
+		secretItemInterface + ".Label":      dbus.MakeVariant(osKeyStoreItemLabel(name)),
 		secretItemInterface + ".Attributes": dbus.MakeVariant(secretServiceAttributes(name)),
 	}
 	secret := secretServiceSecret{Session: session, Parameters: []byte{}, Value: value, ContentType: "application/octet-stream"}

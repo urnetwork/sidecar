@@ -181,6 +181,8 @@ type testGatewayTurn struct {
 // checkRefusal; the catalog holds the scripted models.
 type testGatewayRouter struct {
 	catalog *InferCatalog
+	// runs in each Check, before its answer; nil for nothing
+	checking func()
 
 	stateLock    sync.Mutex
 	checkRefusal *InferError
@@ -220,6 +222,9 @@ func (self *testGatewayRouter) Catalog(ctx context.Context) (*InferCatalog, erro
 }
 
 func (self *testGatewayRouter) Check(ctx context.Context, request *InferRequest) error {
+	if self.checking != nil {
+		self.checking()
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.checked = append(self.checked, request)
@@ -1175,6 +1180,36 @@ func TestPlannedRestartRefusesNewCalls(t *testing.T) {
 	}
 	if answer := <-done; !strings.Contains(answer.Body.String(), "event: response.completed") {
 		t.Errorf("the call in flight: %s", answer.Body.String())
+	}
+}
+
+// A call the restart finds between its front and its model, as while its machine's evidence is read, was taken, so it
+// counts as in flight and ends whole.
+func TestPlannedRestartCountsACallBeingChecked(t *testing.T) {
+	world := newTestGatewayFrontWorld(t, nil)
+	world.router.script(&testGatewayTurn{text: []string{"checked"}})
+	checking, checked := make(chan struct{}), make(chan struct{})
+	world.router.checking = func() {
+		close(checking)
+		<-checked
+	}
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		done <- world.serve(gatewayResponsesFront{}, testGatewayCodexBody(true), nil)
+	}()
+	select {
+	case <-checking:
+	case <-time.After(testGatewayWait):
+		t.Fatal("the call was never checked")
+	}
+	ended, end := context.WithCancel(context.Background())
+	end()
+	if left := world.fronts.Drain(ended); left != 1 {
+		t.Errorf("the restart found %d calls in flight, want the one being checked", left)
+	}
+	close(checked)
+	if answer := <-done; answer.Code != http.StatusOK || !strings.Contains(answer.Body.String(), "event: response.completed") {
+		t.Errorf("the call being checked: %d %s", answer.Code, answer.Body.String())
 	}
 }
 
