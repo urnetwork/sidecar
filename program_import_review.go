@@ -345,6 +345,9 @@ func (self *ProgramSettings) ReviewSharedImport(ctx context.Context, reader Prog
 		return nil, ErrProgramImportShared
 	}
 	checkout, review, err := self.verifyImport(ctx, reader, policy, shared)
+	if unreached := importUnreached(err); unreached != nil {
+		return nil, unreached
+	}
 	if err != nil || checkout == nil {
 		return nil, ErrProgramImportShared
 	}
@@ -366,6 +369,9 @@ func (self *ProgramSettings) verifyImport(ctx context.Context, reader ProgramImp
 	}
 	source.ref = reference.Fields.Ref
 	checkout, err := self.fetchImport(ctx, reader, source, reference.Fields.Commit)
+	if unreached := importUnreached(err); unreached != nil {
+		return nil, nil, unreached
+	}
 	if err != nil || !bytes.Equal(reference.Fields.TreeSha256, checkout.digest[:]) {
 		return nil, nil, ErrProgramImportChanged
 	}
