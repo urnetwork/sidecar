@@ -431,3 +431,45 @@ door.recv(1)'`
 		t.Fatalf("got %v for somebody with no account", err)
 	}
 }
+
+// A clock that moves while programs run: a fortnight passes for a server that was started before.
+func TestComputerMovesItsClock(t *testing.T) {
+	on := newComputer(t, &computer.Args{Family: computer.Plain, ClockMoves: true})
+	server, err := on.Start(&computer.Command{Argv: []string{"python3", "-c", `
+import os, time
+os.mkfifo("/tmp/ask")
+print(int(time.time()), flush=True)
+open("/tmp/ask").read()
+print(int(time.time()), flush=True)
+`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Stop()
+	near := func(text string, offset time.Duration) {
+		t.Helper()
+		got, err := strconv.ParseInt(strings.TrimSpace(text), 10, 64)
+		want := time.Now().Add(offset).Unix()
+		if err != nil || got < want-60 || want+60 < got {
+			t.Fatalf("got %q, want about %d", text, want)
+		}
+	}
+	shell(t, on, 0, "until [ -p /tmp/ask ]; do :; done")
+	near(shell(t, on, 0, "date +%s").Stdout, 0)
+	const fortnight = 14 * 24 * time.Hour
+	if err := on.SetClockOffset(fortnight); err != nil {
+		t.Fatal(err)
+	}
+	near(shell(t, on, 0, "date +%s; echo > /tmp/ask").Stdout, fortnight)
+	result, err := server.Wait(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, after, _ := strings.Cut(strings.TrimSpace(result.Stdout), "\n")
+	near(before, 0)
+	near(after, fortnight)
+	still := newComputer(t, &computer.Args{Family: computer.Plain})
+	if err := still.SetClockOffset(fortnight); !errors.Is(err, computer.ErrArgs) {
+		t.Fatalf("got %v for a computer on the machine's clock", err)
+	}
+}
