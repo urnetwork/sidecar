@@ -485,6 +485,10 @@ func TestInferPickerRefusals(t *testing.T) {
 				Unavailable: "its provider is not among the network's allowed providers", RefusedBy: ComputeModelRuleProvider},
 			{Name: "chutes-qwen3.8-27b-tee-high", Kind: InferCatalogKindTee, Provider: "chutes", Label: ComputeLabelAp, Signed: true,
 				Unavailable: "no glob of allow matches it", RefusedBy: ComputeModelRuleAllow},
+			{Name: "chatgpt-gpt-6-luna-high", Kind: InferCatalogKindPlan, Provider: PlanIdChatGpt, Label: ComputeLabelNone,
+				Unavailable: "its label is below the network's assurance floor AP", RefusedBy: ComputeModelRuleFloor},
+			{Name: "chatgpt-gpt-6.2-sol-high", Kind: InferCatalogKindPlan, Provider: PlanIdChatGpt, Label: ComputeLabelNone,
+				Unavailable: "tee_only keeps to TEE models", RefusedBy: ComputeModelRuleTeeOnly},
 		},
 	}
 	hidden, err := BuildInferPicker(listing, nil, PickerFiles, false, "")
@@ -498,6 +502,8 @@ func TestInferPickerRefusals(t *testing.T) {
 	for id, want := range map[string]string{
 		"local-gemma-4-26b-a4b-off":   "Needs 48 GiB of memory; this phone has 8",
 		"engy-glm-5.2-high":           "Your team doesn't allow engy",
+		"chatgpt-gpt-6-luna-high":     "Your team allows models in a TEE or on your device",
+		"chatgpt-gpt-6.2-sol-high":    "TEE only is on",
 		"grok-grok-4.7-high":          "Your team doesn't allow Grok",
 		"chutes-qwen3.8-27b-tee-high": "no glob of allow matches it",
 	} {
