@@ -222,14 +222,18 @@ func (self *Harness) jobLimit() int {
 	return count
 }
 
-// Read each authorized link at admission and continue polling only while
-// this run holds or requests capacity there. A second link gets a fresh read.
+// A host a plan's steps may go to is read all through the run, since each fit
+// plans with its capacity (D-DUE-15). Another link is read at admission, and
+// then only while this run has work there. A second link gets a fresh read.
 func (self *harnessHostReporter) needsHost(source HarnessHostSource) bool {
 	if source.attachment == nil {
 		return true
 	}
 	if source.attachment.ctx.Err() != nil {
 		return false
+	}
+	if source.launch != nil {
+		return true
 	}
 	if self.sampled == nil {
 		self.sampled = map[*harnessHostAttachment]bool{}
