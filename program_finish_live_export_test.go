@@ -120,7 +120,7 @@ func (self *ProgramFinishWorldForTest) Exercise(t *testing.T, core *Sidecar, jou
 	}
 	core.leg = &sidecarConnectLeg{sidecar: core, components: []SidecarComponent{&EvsComponent{client: sessions}}}
 	defer func() { core.leg = nil }()
-	local := newHarnessSidecarThreads(core, DefaultThreadSettings())
+	local := newHarnessSidecarThreads(core, DefaultThreadSettings(), self.clock)
 	local.store = store
 	if owner, _, err := local.archivePlace(); err != nil || owner != place {
 		t.Fatal("no verified holder for live run", err)

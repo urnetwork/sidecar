@@ -457,6 +457,8 @@ type SmtpFixtureDmarcRecord struct {
 	DkimDomain   string
 	DkimSelector string
 	DkimResult   string
+	// Why the receiver set the policy aside, such as mailing_list. "": it didn't.
+	OverrideReason string
 }
 
 // The policy a report says its reporter read at the domain it is about. An empty Aspf writes no element, as for a
@@ -486,7 +488,11 @@ func BuildSmtpDmarcPolicyXml(orgName string, reportId string, begin time.Time, p
 	fmt.Fprintf(&builder, "    <p>%s</p>\n  </policy_published>\n", policy.Level)
 	for _, record := range records {
 		fmt.Fprintf(&builder, "  <record>\n    <row>\n      <source_ip>%s</source_ip>\n      <count>%d</count>\n", record.SourceIp, record.Count)
-		fmt.Fprintf(&builder, "      <policy_evaluated>\n        <disposition>%s</disposition>\n        <dkim>%s</dkim>\n        <spf>%s</spf>\n      </policy_evaluated>\n    </row>\n", record.Disposition, record.DkimAligned, record.SpfAligned)
+		fmt.Fprintf(&builder, "      <policy_evaluated>\n        <disposition>%s</disposition>\n        <dkim>%s</dkim>\n        <spf>%s</spf>\n", record.Disposition, record.DkimAligned, record.SpfAligned)
+		if record.OverrideReason != "" {
+			fmt.Fprintf(&builder, "        <reason>\n          <type>%s</type>\n        </reason>\n", record.OverrideReason)
+		}
+		builder.WriteString("      </policy_evaluated>\n    </row>\n")
 		fmt.Fprintf(&builder, "    <identifiers>\n      <header_from>%s</header_from>\n      <envelope_to>receiver.example</envelope_to>\n    </identifiers>\n", record.HeaderFrom)
 		fmt.Fprintf(&builder, "    <auth_results>\n      <dkim>\n        <domain>%s</domain>\n        <selector>%s</selector>\n        <result>%s</result>\n      </dkim>\n", record.DkimDomain, record.DkimSelector, record.DkimResult)
 		builder.WriteString("      <spf>\n        <domain>b.root.example</domain>\n        <result>pass</result>\n      </spf>\n    </auth_results>\n  </record>\n")

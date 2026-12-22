@@ -14,9 +14,10 @@
 //	            in production too, unlike the reference provider; G-PROV-cathedral gates nothing as offered
 //	create      POST /v1/sandboxes under Idempotency-Key, SHA-256 of the enclave id and the incarnation, so a retried
 //	            call never makes two rooms: required_hardware amd_sev_snp; tenancy dedicated on the dedicated host
-//	            with its chip required (require_chip_id), both this deployment's settings, never a request's; the
-//	            room image by the digest the settings pin for B's image version, the room build of ur-enclave
-//	            (ENC-M14-16); network internet with network_capability tun, the one egress ur tun can own, any other
+//	            with its chip required (require_chip_id), and the room image of B's image version, the room build of
+//	            ur-enclave (ENC-M14-16), by its digest, all three from the enclaves line of the newest verified policy
+//	            (QD-1698), never a request's: this deployment's settings name the same three and are refused where they
+//	            differ, so they add no authority; network internet with network_capability tun, the one egress ur tun can own, any other
 //	            refused (EPC-4); lifetime_policy until_delete; the shape's template and disk; a spend cap of the
 //	            shape's price over MaxSpendDays; and env_vars carrying the per-VM token, the enclave's id and B's
 //	            broker url, the room's launch input (`ur enclave boot --launch=env --evidence=none --scratch=none`), the
@@ -92,7 +93,7 @@ var (
 	// orchestrator fails the incarnation and pages (§11.6, §14.7).
 	ErrComputeEnclaveCapacity = errors.New("the enclave provider has no capacity now")
 	// What the adapter refuses before any request: an egress other than internet with tun, a shape it does not offer,
-	// an image version the settings pin no digest for, no dedicated host or chip, or a spec outside its form.
+	// a host, chip or image that is not the newest verified policy's (QD-1698), none set, or a spec outside its form.
 	ErrCathedralRefused = errors.New("cathedral refused")
 	// What Cathedral leaves undocumented, which the adapter does not guess: the balance, a state word outside the
 	// table.
@@ -120,11 +121,11 @@ type CathedralEnclaveProviderSettings struct {
 	// default, which refuses every call before any request.
 	ApiBaseUrl string
 	// URnetwork's dedicated host, Cathedral's hotel id, and its chip, which every create requires: this deployment's,
-	// empty by default, which refuses every create.
+	// empty by default, which refuses every create, as does one the policy's enclaves line does not pin (QD-1698).
 	DedicatedHotel string
 	ChipId         string
 	// The room build of ur-enclave by its digest, per image version B names; none by default, which refuses every
-	// create (ENC-M14-16, ENC-M14-17 publish them).
+	// create (ENC-M14-16, ENC-M14-17 publish them), as does a digest the policy's enclaves line does not pin.
 	RoomImages map[string]string
 	// The egress the rooms are made with: internet, the one ur tun can own (EPC-4). Anything else refuses every create.
 	Network string
@@ -406,6 +407,47 @@ func computeCathedralIdempotencyKey(domain string, enclaveId sidecar.Id, incarna
 	return hex.EncodeToString(hash.Sum(nil))
 }
 
+// Where a room is made and what it boots, as the policy pins them.
+type computeCathedralPinnedRoom struct {
+	dedicatedHost string
+	chipId        string
+	// The image with its registry's name, which the settings give, and the policy's digest.
+	image string
+}
+
+// The host, chip and image a room of imageVersion is made on, from the enclaves line of the newest verified policy
+// (QD-1698), read at each call so a newer policy's pins hold from its arrival. ErrCathedralRefused where there is no
+// policy in force, it pins no such room, or this deployment's settings name another host, chip or digest.
+func (self *CathedralEnclaveProvider) pinnedRoom(imageVersion string) (*computeCathedralPinnedRoom, error) {
+	var policy *sidecar.ComputePolicy
+	if self.args.Policy != nil {
+		policy = self.args.Policy()
+	}
+	if policy != nil && !policy.Current(self.now()) {
+		return nil, fmt.Errorf("%w: the newest verified policy is past its not_after", ErrCathedralRefused)
+	}
+	pins, err := policy.CathedralPins(nil)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrCathedralRefused, err)
+	}
+	registry, digest, ok := strings.Cut(self.settings.RoomImages[imageVersion], "@sha256:")
+	switch {
+	case !ok || registry == "":
+		return nil, fmt.Errorf("%w: no room image digest for version %q", ErrCathedralRefused, imageVersion)
+	case pins.DedicatedHost != self.settings.DedicatedHotel:
+		return nil, fmt.Errorf("%w: this deployment's dedicated host is not the policy's", ErrCathedralRefused)
+	case pins.AmdChipId != self.settings.ChipId:
+		return nil, fmt.Errorf("%w: this deployment's chip is not the policy's", ErrCathedralRefused)
+	case pins.ImageSha256(imageVersion) == "":
+		return nil, fmt.Errorf("%w: the policy pins no room image of version %q", ErrCathedralRefused, imageVersion)
+	case pins.ImageSha256(imageVersion) != digest:
+		return nil, fmt.Errorf("%w: this deployment's room image of version %q is not the policy's", ErrCathedralRefused, imageVersion)
+	}
+	return &computeCathedralPinnedRoom{
+		dedicatedHost: pins.DedicatedHost, chipId: pins.AmdChipId, image: registry + "@sha256:" + pins.ImageSha256(imageVersion),
+	}, nil
+}
+
 // See ComputeProvider: one room for the incarnation (the file header's create row). Refused before any request for a
 // spec the adapter cannot make as offered. A room id in a successful response remains available for
 // cleanup if the room's reported state is unrecognized.
@@ -443,18 +485,18 @@ func (self *CathedralEnclaveProvider) CreateVm(ctx context.Context, spec *Comput
 	if template == nil {
 		return nil, fmt.Errorf("%w: the shape %q", ErrCathedralRefused, spec.ShapeId)
 	}
-	image := self.settings.RoomImages[spec.ImageVersion]
-	if !strings.Contains(image, "@sha256:") {
-		return nil, fmt.Errorf("%w: no room image digest for version %q", ErrCathedralRefused, spec.ImageVersion)
+	pinned, err := self.pinnedRoom(spec.ImageVersion)
+	if err != nil {
+		return nil, err
 	}
 	maxSpendNanoUsd := template.HourNanoUsd * 24 * int64(self.settings.MaxSpendDays)
 	create := &computeCathedralCreate{
 		RequiredHardware:  computeCathedralHardware,
 		Template:          template.Template,
-		Image:             image,
+		Image:             pinned.image,
 		Tenancy:           computeCathedralTenancy,
-		DedicatedHotel:    self.settings.DedicatedHotel,
-		RequireChipId:     self.settings.ChipId,
+		DedicatedHotel:    pinned.dedicatedHost,
+		RequireChipId:     pinned.chipId,
 		Network:           computeCathedralNetwork,
 		NetworkCapability: computeCathedralCapability,
 		LifetimePolicy:    computeCathedralLifetime,

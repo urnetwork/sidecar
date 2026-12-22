@@ -21,6 +21,16 @@ type rgIndexCandidates struct {
 	query      *SearchQuery
 	chunkBytes uint64
 	winners    *indexMergeWinners
+	// What the walk asks of the files it has reached and of those read ahead with them, by path, for this one call.
+	verdicts map[string]rgIndexVerdict
+	// The next files of a file's directory, read with it; nil reads each file's version alone.
+	ahead func(name string, count int) []string
+}
+
+// Whether a file's own rows at the held pin rule it out, and its origin where the caller asked for it.
+type rgIndexVerdict struct {
+	excluded bool
+	info     *EvsFileInfo
 }
 
 // A ref may have an independent index on ur/index. The content version
@@ -101,45 +111,80 @@ func (self *EvsRepo) rgIndexAt(ctx context.Context, ref []byte, refId Id, versio
 	return candidates
 }
 
-// Check the current sealed path version at the held pin before narrowing.
-// The metadata reader opens no body, even for a version without a digest.
+// Check the current sealed path version at the held pin before narrowing. A search asks this of every file it visits, so
+// the versions of a directory's next files come with the first one's, up to one read's path count.
 func (self *rgIndexCandidates) excludes(ctx context.Context, name string, needsTrust bool) (*EvsFileInfo, bool) {
 	if self == nil || self.query.Empty() {
 		return nil, false
 	}
+	verdict, judged := self.verdicts[name]
+	if !judged {
+		names := []string{name}
+		if self.ahead != nil {
+			for _, next := range self.ahead(name, DefaultEvsFormatSettings().ReadMaxPathCount-1) {
+				if _, judged := self.verdicts[next]; !judged {
+					names = append(names, next)
+				}
+			}
+		}
+		if self.verdicts == nil {
+			self.verdicts = map[string]rgIndexVerdict{}
+		}
+		if !self.judge(ctx, names, needsTrust) && 1 < len(names) {
+			// one path's own failure fails the whole read: from here each file is asked for alone
+			self.ahead = nil
+			self.judge(ctx, names[:1], needsTrust)
+		}
+		verdict = self.verdicts[name]
+	}
+	return verdict.info, verdict.excluded
+}
+
+// Reads the current versions of names in one read and keeps each one's verdict; false where the read failed. The
+// metadata reader opens no body, even for a version without a digest.
+func (self *rgIndexCandidates) judge(ctx context.Context, names []string, needsTrust bool) bool {
 	repo := self.content.repo
-	result, err := repo.read(ctx, self.refId, []string{name}, 0, false)
+	result, err := repo.read(ctx, self.refId, names, 0, false)
 	if err != nil {
-		return nil, false
+		return false
 	}
 	defer result.objects.close()
-	if indexHeadOfEvs(result.head).version != self.version || len(result.replies) != 1 {
-		return nil, false
-	}
-	verified := result.replies[0]
-	if verified.Absent || verified.Removal != nil || verified.Entry == nil || verified.Entry.GetKind() != uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE) {
-		return nil, false
+	if indexHeadOfEvs(result.head).version != self.version || len(result.replies) != len(names) {
+		return false
 	}
 	if err := repo.client.preDecrypt(ctx, repo.repoId, self.refId, nil); err != nil {
-		return nil, false
+		return false
+	}
+	for index, verified := range result.replies {
+		self.verdicts[names[index]] = self.verdict(ctx, result, names[index], verified, needsTrust)
+	}
+	return true
+}
+
+// One file's verdict from its verified version at the pin.
+func (self *rgIndexCandidates) verdict(ctx context.Context, result *evsReadResult, name string, verified *EvsVerifiedPath, needsTrust bool) rgIndexVerdict {
+	if verified.Absent || verified.Removal != nil || verified.Entry == nil || verified.Entry.GetKind() != uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE) {
+		return rgIndexVerdict{}
 	}
 	version, err := self.content.fileVersion(ctx, result, name, verified)
 	if err != nil || version.byteCount < 0 || !self.excludesVersion(name, version.version, uint64(version.byteCount)) {
-		return nil, false
+		return rgIndexVerdict{}
 	}
 	if !needsTrust {
-		return nil, true
+		return rgIndexVerdict{excluded: true}
 	}
 	// A negative match can itself expose a path. Check the original push
 	// before disclosing it, exactly as for a positive match.
 	if evsProvenanceRead == nil {
-		return nil, false
+		return rgIndexVerdict{}
 	}
-	provenance, err := evsProvenanceRead(ctx, repo, result, verified)
+	provenance, err := evsProvenanceRead(ctx, self.content.repo, result, verified)
 	if err != nil {
-		return nil, false
+		return rgIndexVerdict{}
 	}
-	return &EvsFileInfo{RefId: self.refId, HeadVersion: self.version, Version: version.version, SignerSidecarId: version.signerSidecarId, Provenance: provenance}, true
+	return rgIndexVerdict{excluded: true, info: &EvsFileInfo{
+		RefId: self.refId, HeadVersion: self.version, Version: version.version, SignerSidecarId: version.signerSidecarId, Provenance: provenance,
+	}}
 }
 
 // A utf-16 stream can expand to three bytes per two input bytes. Requiring

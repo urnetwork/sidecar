@@ -14,6 +14,8 @@
 //	                                   shows the accepted share on the terminal (the other network, each target with
 //	                                   its alias, the ShareKey's fingerprint, both tables' hashes), asks, and on a yes
 //	                                   activates exactly what was shown; a share that changed in between is refused
+//	ur bridge close <share_id>         ends a share from either side: the inviting network revokes its grant, which
+//	                                   resets what runs through it, and the accepting one gives up its aliases
 //
 // The code reaches the terminal alone; the daemon's logs name opaque ids (I-13). activate needs a terminal before it
 // reads the share, and shows the share there rather than on stdout: what the person confirms reaches the person, and
@@ -282,7 +284,49 @@ func runUrBridgeActivate(ctx context.Context, cli *urCli, network string, shareI
 		cli.printf("approval   %s\n", reply.ApprovalId)
 	}
 	cli.printf("Each host of this network serves the share once its next state takes the grant.\n")
+	cli.printf("ur bridge close %s ends it\n", shareId)
 	return nil
+}
+
+// ur bridge close with a share's id: asks, then ends the share from this network's side of it.
+func runUrBridgeEndShare(ctx context.Context, cli *urCli, network string, shareId sidecar.Id) error {
+	confirmed, err := confirmOnTty(cli, fmt.Sprintf("End share %s? What runs through it stops, and neither network can take it up again.", shareId))
+	if err != nil {
+		return err
+	}
+	if !confirmed {
+		return &urExitError{code: urExitFailed, err: errors.New("not confirmed: the share stays as it is")}
+	}
+	reply := &sidecar.DaemonBridgeEndShareReply{}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodBridgeEndShare, &sidecar.DaemonBridgeEndShareParams{Network: network, ShareId: shareId}, true, reply); err != nil {
+		return urBridgeShareRefusal(err, "the share was not ended")
+	}
+	if reply.GrantId != "" {
+		cli.printf("ended      share %s, revoking grant %s\n", shareId, reply.GrantId)
+		return nil
+	}
+	cli.printf("ended      share %s, releasing its aliases (%d)\n", shareId, reply.ReleasedAliasCount)
+	return nil
+}
+
+// Runs renewer until ctx ends, and wakes it at each generation of the config the device takes: a signer certified for an
+// older one ends with it (DESIGN-DETAILS 12.2.7's renew row).
+func renewUrBridgeShareSigners(ctx context.Context, renewer *sidecar.BridgeShareSignerRenewer, follower *sidecar.SidecarConfigFollower) {
+	wake := make(chan struct{}, 1)
+	go renewer.Run(ctx, wake)
+	for {
+		// armed before the pass it asks for, so a generation taken during that pass asks for another
+		taken := follower.ConfigKeyTaken()
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-taken:
+		}
+	}
 }
 
 // The share acts of a network's backend: its filer's, where the filer offers them, as sidecar.BridgeFiler does.
@@ -328,6 +372,15 @@ func (self *urBridgeBackend) ActivateShare(ctx context.Context, origin *sidecar.
 		return nil, err
 	}
 	return shares.ActivateShare(ctx, origin, preview, lifetime)
+}
+
+// sidecar.DaemonBridgeShareBackend's end, the filer's.
+func (self *urBridgeBackend) EndShare(ctx context.Context, origin *sidecar.BridgeFileOrigin, shareId sidecar.Id) (*sidecar.BridgeShareEnded, error) {
+	shares, err := self.shareFiler()
+	if err != nil {
+		return nil, err
+	}
+	return shares.EndShare(ctx, origin, shareId)
 }
 
 var _ sidecar.DaemonBridgeShareBackend = (*urBridgeBackend)(nil)

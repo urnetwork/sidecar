@@ -14,6 +14,9 @@
 //	          the time the daemon was down is the run's downtime gap, never silence (D-HARN-3). A run whose nodes do
 //	          not read back stays registered and is refused, so a later reopen can take it, and nothing of it is sent
 //	          an older run with unsalted system text records a salt in a new system message patch before it can call
+//	claim     a daemon that crashed, or an app its system ended, finds its own session claim still standing, which
+//	          lapses once its term has passed with no renewal (§7.10, QD-1759): the runs it holds are tried again then.
+//	          A run another device holds is not waited for
 //	inbox     a reopened agent's messages its runs have not taken wait in its inbox (§20.7's where agents wait row);
 //	          taking them is SKILL's delivery into the Harness (AgentsClient.Untaken), which installs through
 //	          HarnessSources.Untaken and is called once each agent is open again
@@ -39,7 +42,9 @@ var (
 
 // One open run as the registry keeps it.
 type harnessOpenRun struct {
-	Task          string `json:"task,omitempty"`
+	Task string `json:"task,omitempty"`
+	// The folder the person started the session in, whose open threads it reads.
+	Folder        string `json:"folder,omitempty"`
 	PlanFirst     bool   `json:"plan_first,omitempty"`
 	SingleAttempt bool   `json:"single_attempt,omitempty"`
 	// Person-approved options survive a restart. An imported tool command cannot supply them.
@@ -324,7 +329,7 @@ func (self *Harness) openRunStarted(agent *harnessAgent) {
 	if self.openRuns == nil {
 		return
 	}
-	run := &harnessOpenRun{AgentId: agent.id, Task: agent.spec.Task, PlanFirst: agent.spec.PlanFirst, SingleAttempt: agent.spec.SingleAttempt, StatusCardId: agent.statusCardId, RunId: agent.run.Id(), Name: agent.name, Model: agent.currentModel(),
+	run := &harnessOpenRun{AgentId: agent.id, Task: agent.spec.Task, Folder: agent.spec.Folder, PlanFirst: agent.spec.PlanFirst, SingleAttempt: agent.spec.SingleAttempt, StatusCardId: agent.statusCardId, RunId: agent.run.Id(), Name: agent.name, Model: agent.currentModel(),
 		Mentor: agent.pairedMentor(), CardMentor: agent.cardMentor, MentorLabelAcknowledged: agent.mentorLabelAcknowledged(), Fallback: agent.spec.Fallback, Test: agent.spec.Test,
 		Profile: agent.profile, Tools: slices.Clone(agent.spec.Tools), Budget: agent.spec.Budget, MaxTurnCount: agent.spec.MaxTurnCount,
 		Depth: agent.depth, BillingAgentId: agent.run.billingAgentId, Program: harnessProgramCopy(agent.spec.Program),
@@ -378,14 +383,40 @@ func (self *Harness) openRunClosed(agent *harnessAgent) {
 // Takes up each run the registry holds that this Harness has not open, as the file header says: the agents it reopened,
 // and the first error among those it could not, which stay registered.
 func (self *Harness) Reopen(ctx context.Context) ([]HarnessAgent, error) {
+	reopened, _, err := self.reopenRegistered(ctx)
+	return reopened, err
+}
+
+// Takes up the registered runs, and again after each term of a session claim while this device's own earlier claim
+// holds one of them (the file header's claim row). Once it waits, a claim it cannot read is asked for again as well,
+// so a lost connection does not end the wait. The error is the last pass's, or ctx's.
+func (self *Harness) reopenAsClaimsLapse(ctx context.Context) error {
+	waiting := false
+	for {
+		_, claimed, err := self.reopenRegistered(ctx)
+		waiting = claimed || waiting && errors.Is(err, ErrSessionClaimUnavailable)
+		if !waiting {
+			return err
+		}
+		select {
+		case <-self.clock.After(self.settings.SessionClaimDuration):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// One pass of Reopen, and whether a run was refused for this device's own earlier claim.
+func (self *Harness) reopenRegistered(ctx context.Context) ([]HarnessAgent, bool, error) {
 	if self.openRuns == nil || self.runReader == nil {
-		return nil, nil
+		return nil, false, nil
 	}
 	runs, err := self.openRuns.List()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	reopened := []HarnessAgent{}
+	claimed := false
 	var firstErr error
 	for _, run := range runs {
 		agent, err := func() (*harnessAgent, error) {
@@ -397,7 +428,12 @@ func (self *Harness) Reopen(ctx context.Context) ([]HarnessAgent, error) {
 			return self.reopen(ctx, run)
 		}()
 		if err != nil {
-			self.log.Warningf("[harness]a run was not reopened")
+			if self.sessionClaims.heldByThisDevice(err) {
+				claimed = true
+				self.log.Infof("[harness]a run is reopened once its session's claim lapses")
+			} else {
+				self.log.Warningf("[harness]a run was not reopened")
+			}
 			if firstErr == nil {
 				firstErr = err
 			}
@@ -414,7 +450,7 @@ func (self *Harness) Reopen(ctx context.Context) ([]HarnessAgent, error) {
 			}
 		}
 	}
-	return reopened, firstErr
+	return reopened, claimed, firstErr
 }
 
 // One run reopened under its agent and run: its nodes read back and restored, its downtime counted.
@@ -468,7 +504,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 			continue
 		}
 		entry := node.Entry
-		if harnessQuestionStoppedEntry(entry) || entry.Type() == HarnessPiEntryCustom && entry.object.str("customType") == harnessReaderMarker {
+		if harnessQuestionStoppedEntry(entry) || harnessHumanInputEntry(entry) || entry.Type() == HarnessPiEntryCustom && entry.object.str("customType") == harnessReaderMarker {
 			continue
 		}
 		if harnessIsCompactionBranch(entry, func() *HarnessPiEntry {
@@ -576,7 +612,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	toolsLoad := harnessReopenedToolsLoad(path)
 	toolsLoadAt := harnessToolsLoadPatchAt(path)
 	toolSet = self.reopenedToolsLoad(ctx, profile, toolCeiling, toolSet, toolsLoad)
-	spec := &HarnessAgentSpec{Name: open.Name, Task: open.Task, PlanFirst: open.PlanFirst, SingleAttempt: open.SingleAttempt, Mentor: open.Mentor, MentorLabelAcknowledged: open.MentorLabelAcknowledged, Fallback: open.Fallback, Test: open.Test, Model: resolution.Name, Profile: profile, Tools: toolCeiling, Parent: open.Parent,
+	spec := &HarnessAgentSpec{Name: open.Name, Task: open.Task, Folder: open.Folder, PlanFirst: open.PlanFirst, SingleAttempt: open.SingleAttempt, Mentor: open.Mentor, MentorLabelAcknowledged: open.MentorLabelAcknowledged, Fallback: open.Fallback, Test: open.Test, Model: resolution.Name, Profile: profile, Tools: toolCeiling, Parent: open.Parent,
 		Budget: open.Budget, MaxTurnCount: open.MaxTurnCount, Program: harnessProgramCopy(open.Program)}
 	if err := self.addMentor(ctx, spec, resolution, toolSet, skillText); err != nil {
 		return nil, err

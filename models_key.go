@@ -867,6 +867,18 @@ func (self *Sidecar) fileMemberVault(ctx context.Context) error {
 	return models.fileVault(ctx, nil)
 }
 
+// Files the member's vault, or finds the one that stands, as part of an act its person confirmed. A device files it
+// itself where its evs client has a poster (§11.12), and a daemon's has none, so a lone `ur` would keep every recorded
+// session in its spool: turning a harness's recording on with `ur install` brings the person's yes for it.
+// ErrRecordVaultNotCreator on a device that is not a member's own.
+func (self *Sidecar) FileMemberVaultConfirmed(ctx context.Context) error {
+	models, err := self.models()
+	if err != nil {
+		return err
+	}
+	return models.fileVault(ctx, models.confirmedStatements())
+}
+
 // RecordVaultAuthority: a consented device of the member that is not read_only, which approval-capable says.
 func (self *sidecarModels) VaultCreator(sidecarId Id, memberId Id) bool {
 	authority, err := self.authority()
