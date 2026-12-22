@@ -49,11 +49,10 @@ func (self *ProgramSettings) FeaturedCards(ctx context.Context, category string)
 	if !ok {
 		return nil, ErrProgramImportUnavailable
 	}
-	skills, err := host.FeaturedPolicyGate().FeaturedSkills()
+	skills, err := featuredSkillsOf(host.FeaturedPolicyGate(), category)
 	if err != nil {
 		return nil, err
 	}
-	skills = slices.DeleteFunc(skills, func(pin ProgramFeaturedSkill) bool { return category != "" && pin.Category != category })
 	rows := make([]ProgramImportCard, 0, len(skills))
 	if len(skills) == 0 {
 		return rows, nil
@@ -76,6 +75,15 @@ func (self *ProgramSettings) FeaturedCards(ctx context.Context, category string)
 		rows = append(rows, ProgramImportCard{Skill: skill, PricePerHour: offer.Enclave.GetPricePerHour()})
 	}
 	return rows, nil
+}
+
+// The release's skills in category, empty for all, in the release's own order, which every surface keeps.
+func featuredSkillsOf(gate *ComputePolicyGate, category string) ([]ProgramFeaturedSkill, error) {
+	skills, err := gate.FeaturedSkills()
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(skills, func(pin ProgramFeaturedSkill) bool { return category != "" && pin.Category != category }), nil
 }
 
 // What a person asked to change on a featured skill that its signed review fixes.
