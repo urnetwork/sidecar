@@ -1388,7 +1388,12 @@ func (self *SupportClient) post(owner supportWriteOwner, item *supportOutboxItem
 		forgetRefusedSupportToken(self.currentSources().Tokens, err)
 		result := supportServiceResultOf(err)
 		attempts := item.Attempts + 1
-		givenUp := !supportServiceRetryable(err) && SupportRefusalOf(err) != SupportRefusalNoHost || self.settings.RetryWindow <= now.Sub(item.windowStart())
+		held, waitErr := HoldWait(&HarnessWait{Row: "K-82", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall, On: "the feedback service",
+			Deadline: item.windowStart().Add(self.settings.RetryWindow), Default: "gives up"}, item.windowStart())
+		if waitErr != nil {
+			return
+		}
+		givenUp := !supportServiceRetryable(err) && SupportRefusalOf(err) != SupportRefusalNoHost || held.Over(now)
 		self.log.Event(SupportLogCodeSupportPostFailed, SupportLogFieldPostResult(result), SupportLogFieldAttempts(int64(attempts)))
 		if err := self.changeOutboxItemFor(self.ctx, owner, item.ClientRef, func(stored *supportOutboxItem) {
 			stored.Hold = ""

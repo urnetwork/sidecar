@@ -302,8 +302,14 @@ func (self *ProgramScheduler) claim(ctx context.Context, scheduleId Id, expected
 	if catchUp < settings.CatchUpMin || catchUp > settings.CatchUpMax || pause < settings.PauseLimitMin || pause > settings.PauseLimitMax {
 		return nil, nil, ErrProgramScheduleRefused
 	}
+	// a run due while this device was off waits for it through the catch-up window, whose last millisecond still starts it
+	late, err := HoldWait(&HarnessWait{Row: "K-84", Cause: HarnessWaitDevice, Holds: HarnessWaitHoldsRun, On: "its device to be on",
+		Deadline: time.UnixMilli(times.due.Add(max(catchUp, settings.ScheduleStartGrace)).UnixMilli() + 1), Default: "skipped"}, times.due)
+	if err != nil {
+		return nil, nil, err
+	}
 	switch {
-	case now.UnixMilli() > times.due.Add(max(catchUp, settings.ScheduleStartGrace)).UnixMilli():
+	case late.Over(now):
 		result.Outcome = ProgramScheduleSkippedLate
 	default:
 		result.Outcome = outcome
