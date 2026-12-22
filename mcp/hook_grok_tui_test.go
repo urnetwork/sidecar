@@ -23,6 +23,8 @@ func TestGrokTuiSessionIsTakenOnce(t *testing.T) {
 		installed bool
 		// changes the TUI's own file after the install, nil for none; nil bytes remove it
 		edit func(content []byte) []byte
+		// the folder the TUI runs with as its GROK_HOME, under the home; "" for the install's
+		grokHome string
 		// the sessions taken, by the harness each event came as
 		taken []string
 	}{
@@ -40,6 +42,10 @@ func TestGrokTuiSessionIsTakenOnce(t *testing.T) {
 			edit: func(content []byte) []byte {
 				return bytes.Replace(content, []byte(`"stop": [`), []byte(`"stop": [{"command": "/usr/bin/true"},`), 1)
 			}},
+		"the TUI with another GROK_HOME": {program: sidecartest.FakeHarnessGrok, installed: true, taken: []string{"claude", "grok", "grok"},
+			grokHome: "other-grok"},
+		"the TUI with a GROK_HOME that links to the install's": {program: sidecartest.FakeHarnessGrok, installed: true, taken: []string{"grok"},
+			grokHome: "linked-grok"},
 		"Claude Code beside the TUI":         {program: sidecartest.FakeHarnessClaudeCode, installed: true, taken: []string{"claude", "grok", "grok"}},
 		"the legacy CLI beside the TUI":      {program: "cursor-agent", installed: true, taken: []string{"claude", "grok", "grok"}},
 		"a Windows TUI with its own entries": {program: `C:\Users\dana\.grok\bin\Grok.EXE`, installed: true, taken: []string{"grok"}},
@@ -69,8 +75,24 @@ func TestGrokTuiSessionIsTakenOnce(t *testing.T) {
 			}
 		}
 
+		grokHome := ""
+		if test.grokHome != "" {
+			grokHome = filepath.Join(home, test.grokHome)
+			if err := os.Mkdir(filepath.Join(home, "other-grok"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(args.Locations.GrokDirectory, filepath.Join(home, "linked-grok")); err != nil {
+				t.Fatal(err)
+			}
+		}
+
 		env := newHookTestEnv(t)
-		env.server.SetGrokTuiInstalled(func() bool { return GrokTuiInstalled(state, args.Ingest) })
+		env.server.SetGrokTuiInstalled(func(grokHome string) bool {
+			if grokHome == "" {
+				grokHome = filepath.Join(home, ".grok")
+			}
+			return GrokTuiInstalled(state, grokHome, args.Ingest)
+		})
 		taken := []string{}
 		env.server.SetHookCapture(func(ctx context.Context, captured *HookCaptured) error {
 			taken = append(taken, captured.Event.Harness)
@@ -93,7 +115,7 @@ func TestGrokTuiSessionIsTakenOnce(t *testing.T) {
 			hook := env.table.Spawn(shell.Identity.Pid, "ur")
 			hello := &sidecar.DaemonHello{Mode: sidecar.DaemonModeHook, Harness: event.harness, Cwd: hookTestCwd, PeerPid: int64(hook.Identity.Pid)}
 			if err := env.server.HandleHook(t.Context(), hello, env.networkId, env.network,
-				&HookEventParams{Payload: event.payload, ByteCount: int64(len(event.payload)), Tui: event.tui}); err != nil {
+				&HookEventParams{Payload: event.payload, ByteCount: int64(len(event.payload)), Tui: event.tui, GrokHome: grokHome}); err != nil {
 				t.Errorf("%s: %v", name, err)
 			}
 		}

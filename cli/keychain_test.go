@@ -390,3 +390,15 @@ func (self *memorySecretService) remove(name string) (bool, error) {
 	delete(self.items, name)
 	return false, nil
 }
+
+// A person who tidies their key store reads which of ur's items is which.
+func TestKeyStoreItemLabel(t *testing.T) {
+	for name, want := range map[string]string{
+		urAgentWalletItemPrefix + "synthetic":   "ur agent wallet key",
+		"urnetwork-sidecar-v1/unlock/synthetic": "ur unlock key",
+	} {
+		if label := osKeyStoreItemLabel(name); label != want {
+			t.Errorf("%s reads %q, want %q", name, label, want)
+		}
+	}
+}

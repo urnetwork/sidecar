@@ -28,6 +28,51 @@ func (self *mailClientTestApi) Limits(ctx context.Context) (*QuotaLimits, error)
 // The native client uses the in-memory RPC test store.
 func newMailClientFixtureStore(t *testing.T) SidecarStore { return newTestMemoryStore() }
 
+// Mail turned off here stays off across a restart, and a refused disable leaves it on. A device that enabled mail itself
+// follows another's disable at its next status read, but not a read that began before its own enable.
+func TestMailClientTurnsMailOff(t *testing.T) {
+	ctx := t.Context()
+	world := newMailClientTestWorld(t)
+	mailboxId := world.enable()
+	setApi := func(change func(api *mailClientTestApi)) {
+		world.api.stateLock.Lock()
+		defer world.api.stateLock.Unlock()
+		change(world.api)
+	}
+	refused := errors.New("not an admin")
+	setApi(func(api *mailClientTestApi) { api.disableErr = refused })
+	if err := world.client.Disable(ctx); !errors.Is(err, refused) || !world.client.Enabled() || !world.newClient().Enabled() {
+		t.Fatalf("a refused disable: %v, mail on %t", err, world.client.Enabled())
+	}
+	setApi(func(api *mailClientTestApi) { api.disableErr = nil })
+	if err := world.client.Disable(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if world.client.Enabled() || world.newClient().Enabled() {
+		t.Fatal("mail is on after the disable, or after a restart")
+	}
+	if status, err := world.client.Status(ctx); err != nil || status.Enabled || status.Prompt != "" {
+		t.Fatalf("the status with mail off %+v: %v", status, err)
+	}
+
+	// on again: the mailbox is the one it had
+	if again := world.enable(); again != mailboxId {
+		t.Fatalf("a second mailbox %s, want %s", again, mailboxId)
+	}
+	before := world.client.currentEnableSequence()
+	if _, err := world.client.Enable(ctx); err != nil {
+		t.Fatal(err)
+	}
+	world.client.takeNetworkStatus(before, &MailNetworkStatus{})
+	if !world.client.Enabled() {
+		t.Fatal("a status asked for before the enable turned mail off")
+	}
+	setApi(func(api *mailClientTestApi) { api.status = &MailNetworkStatus{} })
+	if status, err := world.client.Status(ctx); err != nil || status.Enabled || world.client.Enabled() || world.newClient().Enabled() {
+		t.Fatalf("another device's disable left mail on here: %+v, %v", status, err)
+	}
+}
+
 // The ordinary component pass ingests a group's deposit once. Membership adds a reference only,
 // and the member's next pass removes it after a group administrator erases the message.
 func TestMailComponentIngestsSharedMailAndReconcilesMemberReferences(t *testing.T) {
@@ -350,6 +395,43 @@ func TestMailComponentStartsTheReceiverOnlyWhereGranted(t *testing.T) {
 	}
 	if run.receiver != nil || world.client.receiverStatus.Running {
 		t.Fatal("the receiver outlived its grant")
+	}
+}
+
+// A receiver has the network's block sets before its first listen, so a device that starts again refuses a blocked
+// sender from its first session on.
+func TestMailComponentLoadsTheBlocksBeforeItListens(t *testing.T) {
+	world := newMailClientTestWorld(t)
+	receivers := newMailReceiverTestWorld(t, nil)
+	loads := 0
+	world.client.componentSeams = &mailComponentSeams{
+		mayReceive: func() bool { return true },
+		factory: func(args *mailReceiverFactoryArgs) (*MailReceiver, func(), error) {
+			return receivers.newReceiver(nil), func() {}, nil
+		},
+		loadBlocks: func(ctx context.Context) {
+			loads += 1
+			if _, bounded := ctx.Deadline(); !bounded {
+				t.Error("a store that does not answer holds the receiver up for good")
+			}
+			if published := receivers.publisher.publishes(); len(published) != 0 {
+				t.Errorf("the receiver published its key %d times before it had the block sets", len(published))
+			}
+		},
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	run := &mailComponentRun{ctx: ctx, cancel: cancel}
+	world.enable()
+	binding, _, err := world.client.bound()
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.client.passReceive(run, binding)
+	receivers.publisher.awaitCount(1)
+	world.client.passReceive(run, binding)
+	if loads != 1 {
+		t.Errorf("one receiver's start read the block sets %d times", loads)
 	}
 }
 

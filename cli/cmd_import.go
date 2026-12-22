@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -176,6 +177,9 @@ func runUrImport(ctx context.Context, cli *urCli, options docopt.Opts) error {
 				continue
 			}
 			cli.printf("%s\n", sidecar.HarnessSanitizeLine(fmt.Sprintf("%s  %s  %s  %s  %s  %s this month", ref.Name, row.Phase, ref.Fields.Harness, ref.Fields.Model, ref.Fields.Commit, urProgramBudgetUsd(row.MonthSpentNanoUsd))))
+			if row.Live != nil && row.Live.Log != "" {
+				cli.printf("%s\n", sidecar.HarnessSanitizeLine(row.Live.SetupStep+": "+row.Live.Log))
+			}
 			if request.Input != "" {
 				cli.printf("%s", urImportText(&sidecar.ProgramPackReview{Reference: ref, Items: urImportChoices(ref)}))
 			}
@@ -247,6 +251,12 @@ func confirmUrImport(ctx context.Context, cli *urCli, network string, review *si
 // --json stays whole.
 func (self *urCli) importWaits(names ...string) {
 	fmt.Fprintf(self.stderr, "%s: waiting for your approval where a device asks for it, then setting up. Ctrl-C leaves it running.\n", sidecar.HarnessSanitizeLine(strings.Join(names, ", ")))
+}
+
+// Whether the person said no to the import, so nothing of it is left to look for.
+func urImportDeclined(err error) bool {
+	var rpcErr *sidecar.DaemonRpcError
+	return errors.As(err, &rpcErr) && rpcErr.Code == sidecar.DaemonRpcFailed && rpcErr.Message == sidecar.ErrProgramImportDeclined.Error()
 }
 
 // Only a verified current policy can supply either first-use notice. The

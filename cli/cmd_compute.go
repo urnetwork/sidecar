@@ -793,11 +793,12 @@ func printUrComputeSpend(cli *urCli, view *sidecar.ComputeSpendView) {
 			cli.printf("  %s  %s in all, %s in the %d days\n", urComputeName(row.Name), urComputeFigureText(row.Row.Total),
 				sidecar.ComputeMoneyText(urComputeDaysSum(row.Row.Days)), dayCount)
 			if view.By == sidecar.ComputeSpendByModel && row.Row.Total != nil && line.Kind == sidecar.ComputeChargeKindInference {
-				units := row.Row.Total.Units
+				// the share is the window's (§50.13), the writes the total's, as the statement's are the month's
+				units := row.Row.WindowUnits()
 				if share := units.CacheUseBasisPoints(); share != nil {
-					cli.printf("    Cached %d.%02d%% (%d of %d input tokens)\n", *share/100, *share%100, units.CachedTokens, units.InputTokens)
+					cli.printf("    Cached %d.%02d%% (%d of %d input tokens) in the %d days\n", *share/100, *share%100, units.CachedTokens, units.InputTokens, dayCount)
 				}
-				cli.printf("    Cache writes  %d tokens\n", units.CacheWriteTokens)
+				cli.printf("    Cache writes  %d tokens\n", row.Row.Total.Units.CacheWriteTokens)
 			}
 		}
 	}
