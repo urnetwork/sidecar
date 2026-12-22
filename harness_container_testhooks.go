@@ -1,22 +1,15 @@
-//go:build sidecar_testhooks && !ios_extension && !sidecar_http && !js
+//go:build sidecar_testhooks && !ios_extension && !sidecar_http
 
-// Lets a test serve the enclave profile over a container of its own. A real
-// enclave's daemon reserves the profile at measured boot (harness_serve_linux.go).
 package sidecar
 
-import (
-	"testing"
-)
-
-// Makes the Harness of these settings an enclave's, its agents' commands run
-// in container. Call it before the Sidecar opens.
-func UseHarnessContainerForTest(t testing.TB, settings *HarnessSettings, container HarnessContainer) {
-	t.Helper()
-	if !testing.Testing() {
-		panic("UseHarnessContainerForTest runs only in a test binary")
+// Gives a test device's Harness the enclave profile over container, as the measured boot of an enclave does with the
+// agents' own (HarnessSettings.ReserveEnclaveProfile): its agents run bash there, and its component, journal, record
+// and daemon methods are the release's. Set before the Sidecar opens. Only the sidecar_testhooks build has it, and a
+// release leg built with that tag fails make check.
+func (self *HarnessSettings) SetContainerForTest(container HarnessContainer) error {
+	if self == nil || self.container != nil || container == nil {
+		return ErrHarnessContainerUnavailable
 	}
-	if settings == nil || container == nil || settings.container != nil {
-		t.Fatal("the test names no Harness settings, no container, or a second one")
-	}
-	settings.container = container
+	self.container = container
+	return nil
 }
