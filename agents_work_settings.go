@@ -8,10 +8,12 @@ import "time"
 
 // Bounds for validating reported work and projecting it for Harness views.
 type AgentWorkSettings struct {
-	TitleCharCount        int
-	NoteCharCount         int
-	IdCharCount           int
-	StepCount             int
+	TitleCharCount int
+	NoteCharCount  int
+	IdCharCount    int
+	StepCount      int
+	// The most cores one step may say it keeps busy.
+	StepWidth             int
 	ItemUpdateCount       int
 	StepItemCount         int
 	ToolArgumentByteCount int
@@ -47,6 +49,7 @@ func DefaultAgentWorkSettings() *AgentWorkSettings {
 		NoteCharCount:         200,
 		IdCharCount:           120,
 		StepCount:             100,
+		StepWidth:             4096,
 		ItemUpdateCount:       500,
 		StepItemCount:         10000,
 		ToolArgumentByteCount: 4 * 1024 * 1024,

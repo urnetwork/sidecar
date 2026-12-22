@@ -47,8 +47,10 @@
 // storage-restricted-session's (rpc_restricted.go), which comes after this component: the component finds it through
 // storageRestrictedSessionsSwitch, and sets nothing on a build without it.
 //
-// Not here yet: the second store at store/<network_id>-<g8>/, which only a migration's record opens
-// (storage-migrate-engine), and which this build has no record for.
+// Once this device joins another store, the island it left stays open as its move's source, for its own calls alone
+// (storage_component_source.go).
+//
+// Not here yet: the second store at store/<network_id>-<g8>/, which a whole move's record opens at its destination.
 
 package sidecar
 
@@ -104,6 +106,8 @@ type storageComponent struct {
 	closed          bool
 	// the downgrade grace's source and warnings while the instance is open (storage_grace_status.go)
 	grace *StorageGraceStatus
+	// the island this device left, open as its move's source (storage_component_source.go)
+	source storageSourceStore
 }
 
 // D-PROTO-25's restricted sessions switch on the Sidecar, which storage-restricted-session adds (rpc_restricted.go):
@@ -178,6 +182,7 @@ func (self *storageComponent) Locked() {
 	self.stateLock.Unlock()
 	self.closeIslandPairings()
 	self.closeGrace()
+	self.closeSource()
 	self.closeStore()
 }
 
@@ -189,6 +194,7 @@ func (self *storageComponent) Close() {
 	self.stateLock.Unlock()
 	self.closeIslandPairings()
 	self.closeGrace()
+	self.closeSource()
 	self.closeStore()
 }
 
@@ -293,6 +299,7 @@ func (self *storageComponent) reconcile() {
 	if err != nil {
 		self.sidecar.log.Warningf("[storage]no store opened: %s", err)
 		self.closeStore()
+		self.syncSource()
 		return
 	}
 	self.stateLock.Lock()
@@ -302,10 +309,14 @@ func (self *storageComponent) reconcile() {
 	switch {
 	case !hold:
 		self.closeStore()
+		self.syncSource()
 	case same:
 	default:
 		self.closeStore()
-		if err := self.openStore(*networkId, network); err != nil {
+		opened := self.currentStoreOpening()
+		err := self.openStore(*networkId, network)
+		opened()
+		if err != nil {
 			self.sidecar.log.Warningf("[storage]the store did not open: %s", err)
 		}
 	}
