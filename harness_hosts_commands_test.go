@@ -537,7 +537,8 @@ func TestHarnessWriterCopyWaitsForPerson(t *testing.T) {
 		}
 		gone := make(chan struct{}, 8)
 		child.followWork(func() {
-			if child.isClosed() {
+			// a closed agent leaves the Harness once its copy is removed
+			if _, open := world.harness.agentOf(child.Id()); !open {
 				gone <- struct{}{}
 			}
 		})
