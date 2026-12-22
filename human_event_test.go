@@ -75,6 +75,13 @@ func newTestHumanAgent(t *testing.T, sample string, use string) (*harnessTestWor
 	settings.DeviceId = NewId()
 	settings.Host = host
 	settings.Clock = world.clock
+	// the person renames the device after it first asks
+	name := "dana-phone"
+	settings.DeviceName = func(context.Context) string {
+		called := name
+		name = "dana-new-phone"
+		return called
+	}
 	created, err := NewHumanInput(settings)
 	if err != nil {
 		t.Fatal(err)
@@ -84,7 +91,8 @@ func newTestHumanAgent(t *testing.T, sample string, use string) (*harnessTestWor
 }
 
 // A value typed for the run fills the next call with no new question, and the record tells the two apart. The entries
-// stand off the path the model reads, and the dialog's warning stays the person's.
+// stand off the path the model reads, and the dialog's warning stays the person's. Each names the device as it was
+// called when it asked, and a new name since does not void the answer.
 func TestHumanInputRecordTellsHowFilled(t *testing.T) {
 	const sample = "synthetic-private-record-test"
 	world, agent, host, effects := newTestHumanAgent(t, sample, HumanInputUseRun)
@@ -106,11 +114,12 @@ func TestHumanInputRecordTellsHowFilled(t *testing.T) {
 	if len(shown) != 3 || shown[0].State != HarnessHumanInputWaiting || shown[0].Fields[0].Filled != "" || len(entries) != 2 {
 		t.Fatalf("%d private input events and %d entries", len(shown), len(entries))
 	}
-	for i, wanted := range []struct{ call, filled string }{{call: "first", filled: HarnessHumanFilledTyped}, {call: "second", filled: HarnessHumanFilledRun}} {
+	for i, wanted := range []struct{ call, filled, device string }{{call: "first", filled: HarnessHumanFilledTyped, device: "dana-phone"},
+		{call: "second", filled: HarnessHumanFilledRun, device: "dana-new-phone"}} {
 		recorded := testHumanInputEntry(t, entries[i])
 		if recorded.State != HarnessHumanInputAnswered || recorded.CallId != wanted.call || len(recorded.Fields) != 1 ||
 			recorded.Fields[0].Label != "synthetic field" || recorded.Fields[0].Kind != "text" || recorded.Fields[0].Filled != wanted.filled ||
-			recorded.DeviceId != host.prompt.DeviceId || !recorded.At.Equal(world.clock.Now()) ||
+			recorded.DeviceId != host.prompt.DeviceId || recorded.DeviceName != wanted.device || !recorded.At.Equal(world.clock.Now()) ||
 			recorded.Destination != (HumanDestination{Origin: "https://first.example:443"}) {
 			t.Fatalf("the record of %s: %+v", wanted.call, recorded)
 		}
@@ -212,13 +221,15 @@ func TestHumanInputEventAuthorityAndRendering(t *testing.T) {
 		state  HarnessHumanInputState
 		filled string
 		why    string
+		device string
 		wants  []string
 	}{
 		{state: HarnessHumanInputWaiting, wants: []string{"This run read outside content", "service_call waits for your private input", "(code)", "https://first.example:443"}},
 		{state: HarnessHumanInputAnswered, filled: HarnessHumanFilledTyped, wants: []string{"service_call was given your private input", input.DeviceId.String(), "10:42", "typed"}},
+		{state: HarnessHumanInputAnswered, filled: HarnessHumanFilledTyped, device: "dana\x1b[2J-phone", wants: []string{" on dana", "-phone at 10:42"}},
 		{state: HarnessHumanInputDeclined, why: harnessHumanWhyDeclined, wants: []string{"service_call was given no private input", "declined"}},
 	} {
-		input.State, input.Fields[0].Filled, input.Why = c.state, c.filled, c.why
+		input.State, input.Fields[0].Filled, input.Why, input.DeviceName = c.state, c.filled, c.why, c.device
 		lines, err := renderHarnessHumanInput(event())
 		text := strings.Join(lines, "\n")
 		if err != nil || strings.Contains(text, "\x1b") {
