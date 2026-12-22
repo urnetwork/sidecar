@@ -23,9 +23,27 @@ type cloudConnectedRate struct {
 }
 
 // Only an in-process adapter with a complete, previously verified
-// catalog result can supply one. The current Google adapter has none.
+// catalog result can supply one.
 type cloudConnectedCatalog interface {
 	connectedCatalogPrice(project string, plan CloudPlanArgs) (cloudConnectedRate, bool)
+}
+
+// See cloudConnectedCatalog. The catalog a sign-in to the same project
+// read for a plan, while it is current. Nothing is asked of Google here.
+func (self *CloudGcpAdapter) connectedCatalogPrice(project string, plan CloudPlanArgs) (cloudConnectedRate, bool) {
+	catalog := self.currentCatalog(self.api.clock.Now())
+	if catalog == nil || project == "" || catalog.project != project {
+		return cloudConnectedRate{}, false
+	}
+	machine := self.offer.ShapeMachineTypes[plan.Shape]
+	rate := self.rateIn(catalog, plan.Kind, machine, plan.Region, plan.DataDiskGiB)
+	if rate == nil || rate.confidentialSku == "" {
+		return cloudConnectedRate{}, false
+	}
+	return cloudConnectedRate{
+		project: project, plan: plan, machine: machine, machineSku: rate.machineSku, diskSku: rate.diskSku,
+		confidentialSku: rate.confidentialSku, price: rate.price, observed: catalog.observed, expires: catalog.expires,
+	}, true
 }
 
 // Verify the exact release entries before multiplying anything. In

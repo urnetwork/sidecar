@@ -134,6 +134,50 @@ func TestWatchDeliversOnLease(t *testing.T) {
 	}
 }
 
+// A pass reads each card once, whoever asks for it: a target, the parents its inbox is found by, the member's repos and
+// the senders of every thread. An agent with hundreds of helpers under way read each of their cards several times a pass.
+func TestWatchReadsEachCardOnce(t *testing.T) {
+	env := newTestAgentDeliverEnv(t)
+	world := env.world
+	var opened *AgentSendResult
+	for _, body := range []string{"one", "two"} {
+		sent, err := env.laptop.Send(world.ctx, &AgentSendArgs{From: "orchestrator", To: "fix", Body: body})
+		if err != nil {
+			t.Fatal(err)
+		}
+		opened = sent
+	}
+	if _, err := env.laptop.Send(world.ctx, &AgentSendArgs{From: "fix", To: "orchestrator", Thread: opened.Message.Thread,
+		ThreadRepoId: opened.RepoId, Body: "done"}); err != nil {
+		t.Fatal(err)
+	}
+	fix, boss := 0, 0
+	unwrapped := env.laptop.args.Repo
+	env.laptop.args.Repo = func(repoId Id) AgentsRepoAccess {
+		repo := unwrapped(repoId)
+		if repo == nil {
+			return nil
+		}
+		return &testCountedHistoryRepo{path: AgentCardPath(env.boss.Name), count: &boss,
+			AgentsRepoAccess: &testCountedHistoryRepo{AgentsRepoAccess: repo, path: AgentCardPath(env.fix.Name), count: &fix}}
+	}
+	delivery := newTestAgentsDelivery("fix", "orchestrator")
+	watch := newTestAgentsWatch(t, env.laptop, &AgentWatchArgs{Agents: []AgentName{"fix", "orchestrator"}, Delivery: delivery})
+	if delivered := delivery.drain(); len(delivered) != 3 || fix != 1 || boss != 1 {
+		t.Fatalf("the first pass delivered %d messages and read the two agents' cards %d and %d times", len(delivered), fix, boss)
+	}
+	fix, boss = 0, 0
+	watch.watch.Poke()
+	watch.pass(t)
+	if delivered := delivery.drain(); len(delivered) != 0 || fix != 1 || boss != 1 {
+		t.Fatalf("the next pass delivered %d messages and read the two agents' cards %d and %d times", len(delivered), fix, boss)
+	}
+	fix, boss = 0, 0
+	if _, err := env.laptop.Untaken(world.ctx, &AgentUntakenArgs{Agent: "fix"}); err != nil || fix != 1 || boss != 1 {
+		t.Fatalf("what waits for one agent read the two agents' cards %d and %d times, %v", fix, boss, err)
+	}
+}
+
 func TestClosedRunTakesOnceOnReopen(t *testing.T) {
 	env := newTestAgentDeliverEnv(t)
 	world := env.world

@@ -102,6 +102,8 @@ type fs145Fault struct {
 	// which the step that arms the fault looks up; empty and zero for its own
 	copiedOf string
 	copied   sidecar.Id
+	// Google Cloud's SEV-SNP alone (fs145_google.go): the VM booted another image, which only its vTPM shows
+	image bool
 	// the check the person's refusal names, empty where a caller asks for none
 	check string
 }
@@ -117,6 +119,8 @@ type fs145Tee struct {
 	forged *computetest.FakeTeeEvidence
 	tdx    *computetest.FakeTdxMeasurements
 	snp    [48]byte
+	// Google Cloud's SEV-SNP machines in place of its TDX ones (fs145_google.go), nil for TDX
+	google *fs145Google
 
 	stateLock sync.Mutex
 	next      *fs145Fault
@@ -130,7 +134,12 @@ type fs145Tee struct {
 // ATTEST's front door over it and the TEE's collateral. Both fakes end with the Net.
 func newFs145Tee(net *Net, policies *computetest.FakeComputePolicy) (*fs145Tee, *sidecartest.CloudWorldEnclaves, error) {
 	clock := net.Clock()
-	tee, err := computetest.NewFakeTeeEvidence(&computetest.FakeTeeEvidenceArgs{Seed: "fs145", Clock: clock})
+	settings := computetest.DefaultFakeTeeEvidenceSettings()
+	// a Milan chip at the lowest firmware §5.3 passes for its family
+	milan := settings.SnpTcbs[sidecar.ComputePolicyAmdMilan]
+	milan.SnpSpl = 0x1f
+	settings.SnpTcbs[sidecar.ComputePolicyAmdMilan] = milan
+	tee, err := computetest.NewFakeTeeEvidence(&computetest.FakeTeeEvidenceArgs{Seed: "fs145", Clock: clock, Settings: settings})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -249,6 +258,9 @@ func (self *fs145Tee) quote(cloud string, stackId sidecar.Id, fault fs145Fault, 
 		vectors = append(vectors, fault.vector)
 	}
 	machine := "fs145 " + stackId.String()
+	if cloud == sidecar.CloudGcp && self.google != nil {
+		return self.google.quote(tee, machine, reportData, vectors)
+	}
 	switch cloud {
 	case sidecar.CloudGcp:
 		quote, err := tee.TdxQuote(&computetest.FakeTdxQuoteArgs{Platform: machine, Measurements: self.tdx, ReportData: reportData, Faults: vectors})

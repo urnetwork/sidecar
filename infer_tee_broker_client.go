@@ -7,7 +7,8 @@
 //
 //	prepare  POST compute/v1/infer/prepare with InferPrepareRequest: the catalog version the device's remote catalog
 //	         holds (asked again once under a newer one at catalog_stale, as the direct path's authorize is), the
-//	         canonical name, the call's request id, the agent that pays and the signed policy's version. The answer is
+//	         canonical name, the call's request id, the agent that pays and the signed policy's version, and the beacon
+//	         authority where the device asks for the broker's evidence (infer_tee_assignment.go). The answer is
 //	         read on this device's clock at its arrival (inferTeePrepareAnswerOf), with the catalog version it was
 //	         asked under, which the invoke repeats, since the broker grants the nonces to that exact selection.
 //	invoke   POST compute/v1/infer once: the call's ComputeInferHeader in Ur-Compute-Infer, unpadded base64url of its
@@ -191,6 +192,10 @@ func (self *inferComputeTeeBroker) Prepare(ctx context.Context, request *inferTe
 		return nil, err
 	}
 	wire := &protocol.InferPrepareAnswer{}
+	authority, maxByteCount := protocol.InferNonceAuthority_INFER_NONCE_AUTHORITY_UNSPECIFIED, self.settings.ComputeServiceAnswerMaxByteCount
+	if request.NonceAuthority == inferTeeNonceAuthorityBeacon {
+		authority, maxByteCount = protocol.InferNonceAuthority_INFER_NONCE_AUTHORITY_BEACON, self.teeSettings.PrepareEvidenceMaxByteCount
+	}
 	var version uint64
 	err = catalog.WithVersion(ctx, func(asked uint64) error {
 		version = asked
@@ -200,7 +205,8 @@ func (self *inferComputeTeeBroker) Prepare(ctx context.Context, request *inferTe
 			RequestId:      request.RequestId.Bytes(),
 			AgentId:        inferTeeAgentBytes(request.AgentId),
 			PolicyVersion:  request.PolicyVersion,
-		}, wire, self.settings.ComputeServiceAnswerMaxByteCount)
+			NonceAuthority: authority,
+		}, wire, maxByteCount)
 	})
 	if err != nil {
 		return nil, err

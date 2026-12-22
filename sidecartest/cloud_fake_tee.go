@@ -17,7 +17,9 @@
 //	          world's CloudFakeTee's for that stack, its framed evidence on the serial console (FakeCloud.AppendConsole)
 //	          before it enrolls, its enrollment the VM's own TestSidecar's with the invite and the attested keys,
 //	          after which the boot line goes to the console, and the ENCLAVE_SETTINGS server attached to that
-//	          Sidecar, which follows the network's log like a host so its overlay Hello can verify the device
+//	          Sidecar, which follows the network's log like a host so its overlay Hello can verify the device. A
+//	          Google Cloud VM has a Shielded VM's vTPM where the caller gives one (CloudWorldEnclaves.Vtpm), which the
+//	          guest binds its keys into and quotes beside its report
 //	stand-ins the host firewall's kernel (an nft system in memory that lists back the table it applied), the data
 //	          disk's mount and the join, ENC-M14-15's enclave mode, each recorded (CloudWorldEnclaveVm) and nothing
 //	          more; the TEE, whose quote or report is the CloudFakeTee's (fault/fs145.go's is computetest's
@@ -45,6 +47,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/google/go-tpm/tpm2/transport"
+
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -65,6 +69,12 @@ type CloudWorldEnclaves struct {
 	Attest *sidecar.AttestVerifier
 	// The newest verified policy, which the verifier, B's image and the admission's not_after read. Required.
 	Policy func() (*sidecar.ComputePolicy, error)
+	// The vTPM of a Google Cloud VM as its boot left it, asked once for each VM; nil gives every VM none, as a TDX
+	// VM's evidence needs none.
+	Vtpm func(stackId sidecar.Id) (transport.TPM, error)
+	// The client with no cache that evidence held to a signed release is checked through, where the world's cloud
+	// settings name a release source (sidecar.CloudEnclaveSettings.Release); nil is the provider's own.
+	Collateral *sidecar.AttestCollateralClient
 }
 
 // The tun interface the guest's host firewall names, as the image's unit sets it.
@@ -198,10 +208,14 @@ func (self *CloudWorld) startEnclaves(enclaves *CloudWorldEnclaves) {
 	if err != nil {
 		self.t.Fatal(err)
 	}
-	state.provider, err = sidecar.NewCloudEnclaveProvider(&sidecar.CloudEnclaveProviderArgs{
+	providerArgs := &sidecar.CloudEnclaveProviderArgs{
 		Sidecar: device, Verifier: verifier, Admitter: admitter, Policy: enclaves.Policy, Settings: self.cloudSettings.Enclave,
 		Clock: self.net.Clock(),
-	})
+	}
+	if enclaves.Collateral != nil {
+		providerArgs.Collateral = enclaves.Collateral
+	}
+	state.provider, err = sidecar.NewCloudEnclaveProvider(providerArgs)
 	if err != nil {
 		self.t.Fatal(err)
 	}
@@ -362,7 +376,16 @@ func (self *CloudWorld) bootEnclaveVm(cloud string, stackId sidecar.Id) (*TestSi
 	markEnrolled := func() {
 		enrolledOnce.Do(func() { close(guest.enrolled) })
 	}
+	var vtpm transport.TPM
+	if self.enclaves.settings.Vtpm != nil && cloud == sidecar.CloudGcp {
+		if vtpm, err = self.enclaves.settings.Vtpm(stackId); err != nil {
+			cancel()
+			vm.Close()
+			return nil, err
+		}
+	}
 	boot, err := sidecar.NewEnclaveGuestCloud(&sidecar.EnclaveGuestCloudArgs{
+		GcpVtpm:      vtpm,
 		Launch:       &cloudWorldEnclaveLaunch{cloud: cloud, stackId: stackId, fake: fake},
 		Quoter:       &cloudWorldEnclaveQuoter{tee: self.enclaves.settings.Tee, cloud: cloud, stackId: stackId},
 		Firewall:     sidecar.NewEnclaveHostFirewall(&sidecar.EnclaveHostFirewallArgs{System: &cloudWorldFirewall{}}),

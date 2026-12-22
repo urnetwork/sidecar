@@ -49,6 +49,9 @@ const (
 	urcliScopeAll      = "all"
 )
 
+// What the approval page reads a Team invite's bearer under, after its address's #.
+const urcliInviteFragmentName = "invite"
+
 // The one scope ur-cli asks for a command, as the issuer checks it: auth_keys for POST /network/auth-keys, all for
 // every other admin command.
 func urcliCommandScope(command *sidecar.AdminCommand) string {
@@ -91,8 +94,11 @@ type urcliEnv struct {
 	httpClient *http.Client
 	// opens the authorization page in the person's browser; ur prints the url either way
 	openBrowser func(authorizationUrl string) error
-	random      io.Reader
-	now         func() time.Time
+	// the bearer of the Team invite the person accepts on the approval page (urcli_login.go), "" for none. It goes
+	// after the address's #, which no request carries
+	inviteBearer string
+	random       io.Reader
+	now          func() time.Time
 	// the person's terminal: stderr, never stdout, which an MCP relay owns
 	out io.Writer
 }
@@ -347,6 +353,9 @@ func urcliAdminToken(ctx context.Context, env *urcliEnv, command *sidecar.AdminC
 	query.Set("dpop_jkt", dpopKey.Thumbprint)
 	query.Set("authorization_details", details)
 	authorizationUrl := metadata.AuthorizationEndpoint + "?" + query.Encode()
+	if env.inviteBearer != "" {
+		authorizationUrl += "#" + urcliInviteFragmentName + "=" + env.inviteBearer
+	}
 
 	fmt.Fprintf(env.out, "Approve in your browser. If it does not open, open:\n\n  %s\n\n", authorizationUrl)
 	fmt.Fprintf(env.out, "Approve only if the page shows this code:\n\n  %s\n\n", consentCode)

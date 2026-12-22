@@ -20,7 +20,8 @@
 //	          readable and continuable, their oldest large parts reading [pruned: <size>, sha256 <8 hex>]. On
 //	          Community the store's size the fraction takes is the holder's cap, or on an unbounded store its disk, so
 //	          there the tap expires until the disk is under ExpiryTargetFraction full or history holds no blob left to
-//	          expire (D-CTXH-13)
+//	          expire (D-CTXH-13). At the cap of a hosted network whose bytes api reports the tap offers nothing: what is
+//	          erased counts there until compaction (owner decision 247)
 //	switch    SetAutoExpire, the person's switch that expires so again at each cap, confirmed as the tap is, kept in
 //	          the session component's sealed store
 //	hold      LiveHold, what retention's expiry leaves: every node of a run open in this Harness, or live by its agent's

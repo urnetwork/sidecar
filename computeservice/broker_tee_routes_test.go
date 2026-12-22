@@ -342,6 +342,71 @@ func TestComputeTeeRoutesServeOneCallOnceThroughTheAllowedRoute(t *testing.T) {
 	}
 }
 
+// A device that asks for the beacon's evidence is answered the window's for each prepared instance that has it, within
+// the answer's bound, under the beacon's authority; one that does not ask is answered none and the window is not read. A
+// broker that serves none refuses before it grants a nonce, saying so, and one whose window has none for any prepared
+// instance refuses capacity.
+func TestComputeTeeRoutesRelayTheBeaconsEvidence(t *testing.T) {
+	routes := newTestTeeRoutes(t)
+	broker := &routes.relay.broker
+	request := routes.prepareRequest()
+	request.NonceAuthority = protocol.InferNonceAuthority_INFER_NONCE_AUTHORITY_BEACON
+	status, _, refusal := routes.prepare(request)
+	if status != http.StatusServiceUnavailable || !strings.Contains(refusal, string(ComputeRefusalCapacity)) ||
+		!strings.Contains(refusal, `"`+ComputeTeeNoBeacon+`"`) || len(routes.relay.operations.grants) != 0 {
+		t.Fatalf("a broker with no beacon answered %d %s with %d grants", status, refusal, len(routes.relay.operations.grants))
+	}
+
+	fetch := &computeBeaconModelFetch{
+		round: &sidecar.AttestBeaconRound{Round: 9, Signature: []byte{1, 2}},
+		evidence: map[string]*ComputeEvidence{
+			"first":    {Scheme: sidecar.ComputePolicySchemeChutesE2e, Document: []byte("first's")},
+			"other":    {Scheme: sidecar.ComputePolicySchemeChutesE2e, Document: []byte("other's")},
+			"unlisted": {Scheme: sidecar.ComputePolicySchemeChutesE2e, Document: []byte("unlisted's")},
+		},
+	}
+	asked := [][]string{}
+	broker.beacon = func(ctx context.Context, instanceIds []string) (*computeBeaconModelFetch, error) {
+		asked = append(asked, instanceIds)
+		return fetch, nil
+	}
+	status, answer, refusal := routes.prepare(routes.prepareRequest())
+	if status != http.StatusOK || answer.GetNonceAuthority() != protocol.InferNonceAuthority_INFER_NONCE_AUTHORITY_DEVICE ||
+		len(answer.GetBeaconEvidence()) != 0 || len(asked) != 0 {
+		t.Fatalf("a prepare that asked for no evidence: %d %s, %v", status, refusal, answer)
+	}
+
+	ids := []string{routes.relay.keys[0].InstanceId, routes.relay.keys[1].InstanceId}
+	prepare := func() (int, *protocol.InferPrepareAnswer) {
+		routes = newTestTeeRoutes(t)
+		routes.relay.broker.beacon = broker.beacon
+		routes.relay.broker.settings.BeaconAnswerMaxByteCount = broker.settings.BeaconAnswerMaxByteCount
+		request := routes.prepareRequest()
+		request.NonceAuthority = protocol.InferNonceAuthority_INFER_NONCE_AUTHORITY_BEACON
+		status, answer, _ := routes.prepare(request)
+		return status, answer
+	}
+	status, answer = prepare()
+	if status != http.StatusOK || answer.GetNonceAuthority() != protocol.InferNonceAuthority_INFER_NONCE_AUTHORITY_BEACON ||
+		len(answer.GetInstances()) != 2 || len(answer.GetBeaconEvidence()) != 2 || len(asked) != 1 || !slices.Equal(asked[0], ids) {
+		t.Fatalf("a prepare that asked for evidence: %d, %v, asked %v", status, answer, asked)
+	}
+	for i, evidence := range answer.GetBeaconEvidence() {
+		if evidence.GetInstanceId() != ids[i] || evidence.GetRound() != 9 || !bytes.Equal(evidence.GetRoundSignature(), []byte{1, 2}) ||
+			!bytes.Equal(evidence.GetDocument(), fetch.evidence[ids[i]].Document) {
+			t.Fatalf("record %d relays %v", i, evidence)
+		}
+	}
+	broker.settings.BeaconAnswerMaxByteCount = len(fetch.evidence[ids[0]].Document)
+	if status, answer = prepare(); status != http.StatusOK || len(answer.GetBeaconEvidence()) != 1 {
+		t.Fatalf("an answer at its bound: %d, %v", status, answer)
+	}
+	fetch.evidence = map[string]*ComputeEvidence{"unlisted": fetch.evidence["unlisted"]}
+	if status, _ = prepare(); status != http.StatusServiceUnavailable {
+		t.Fatalf("a window with none for the prepared instances answered %d", status)
+	}
+}
+
 // A refused prepare grants nothing, and a call the caller's admission refuses, a header that is not whole, an envelope past
 // the broker's bound or a nonce no prepare granted reaches no provider.
 func TestComputeTeeRoutesRefuseWhatPrepareDidNotGrant(t *testing.T) {

@@ -47,6 +47,12 @@
 //
 // Every limit is a CloudEnclaveSettings field (QD-702), which CloudSettings.Enclave carries. Safe for concurrent use:
 // everything is read per call.
+//
+// Where CloudEnclaveSettings.Release gives this device a source of the release's signed files, they hold the measurement
+// beside the policy (cloud_enclave_release.go). Google Cloud's SEV-SNP machines pass on no other terms, since their
+// report covers Google's firmware alone and the Shielded VM's vTPM quotes the image. No build has a source until a
+// release publishes its enclave measurements and both release keys are pinned, so in production NewBootstrap refuses an
+// image the policy pins for those machines alone.
 
 package sidecar
 
@@ -57,6 +63,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -101,6 +108,13 @@ type CloudEnclaveSettings struct {
 	// How long the device waits for the answer before it deletes the VM. 15 minutes, the invite's own life, past
 	// which the VM could not have enrolled either.
 	EvidenceWaitTimeout time.Duration
+	// Where a release's signed files for its cloud images are read (cloud_enclave_release.go). Nil, the default and
+	// every build's: the evidence is checked against the policy alone, and Google Cloud's SEV-SNP machines hold no
+	// enclave.
+	Release CloudReleaseSource
+	// The country of each Google Cloud region the wizard offers enclaves in, as Google's list of its regions gives it: a
+	// region not here names no custodian, so its Milan machines hold no enclave.
+	GcpRegionPlaces map[string]CloudRegionPlace
 	// B's and the answer's limits. Nil takes DefaultEnclaveFormatSettings.
 	Formats *EnclaveFormatSettings
 }
@@ -112,7 +126,11 @@ func DefaultCloudEnclaveSettings() *CloudEnclaveSettings {
 		AwsEvidence:          defaultAwsCloudEnclaveEvidenceSettings(),
 		EvidencePollInterval: 5 * time.Second,
 		EvidenceWaitTimeout:  15 * time.Minute,
-		Formats:              DefaultEnclaveFormatSettings(),
+		GcpRegionPlaces: map[string]CloudRegionPlace{
+			"us-central1": {Country: "US"}, "europe-west3": {Country: "DE", Eea: true},
+			"europe-west4": {Country: "NL", Eea: true}, "asia-southeast1": {Country: "SG"},
+		},
+		Formats: DefaultEnclaveFormatSettings(),
 	}
 }
 
@@ -149,6 +167,8 @@ type CloudEnclaveVerifyArgs struct {
 	Approved *protocol.EnclaveFields
 	// The VM's actual region, as the provider returned it for this stack.
 	Region string
+	// The VM's machine type, as the stack's record holds it: the release's measurements are listed by it.
+	MachineType string
 	// B as this device made it (step 2), naming the cloud and no broker url.
 	Bootstrap []byte
 	// The nonce this device drew and wrote to the VM's metadata beside B.
@@ -189,6 +209,9 @@ type CloudEnclaveProviderArgs struct {
 	Identity func(ctx context.Context, sidecarId Id) (*SidecarIdentityRecord, error)
 	// The network's genesis anchor, whose genesis_sha256 a safety number takes. Nil reads Sidecar.Anchor.
 	Anchor func() (*SidecarAnchor, error)
+	// What a release's evidence is checked through, with no cache (NewCloudAttestCollateralClient). Nil takes a new one
+	// over the Sidecar's own egress.
+	Collateral cloudAttestCollateralGetter
 	// Nil takes DefaultCloudEnclaveSettings.
 	Settings *CloudEnclaveSettings
 	// Nil reads real time.
@@ -200,6 +223,10 @@ type CloudEnclaveProvider struct {
 	args     *CloudEnclaveProviderArgs
 	settings *CloudEnclaveSettings
 	clock    Clock
+
+	stateLock sync.Mutex
+	// the release evidence's collateral client, made at its first use where args gave none
+	collateral cloudAttestCollateralGetter
 }
 
 // A provider over args.
@@ -214,7 +241,7 @@ func NewCloudEnclaveProvider(args *CloudEnclaveProviderArgs) (*CloudEnclaveProvi
 	if settings.Formats == nil {
 		settings.Formats = DefaultEnclaveFormatSettings()
 	}
-	return &CloudEnclaveProvider{args: args, settings: settings, clock: clockOrReal(args.Clock)}, nil
+	return &CloudEnclaveProvider{args: args, settings: settings, clock: clockOrReal(args.Clock), collateral: args.Collateral}, nil
 }
 
 // Steps 5 and 6 on the device (the file header): the evidence read off the VM's console, verified, and matched to the
@@ -262,6 +289,7 @@ func (self *CloudEnclaveProvider) verify(ctx context.Context, args *CloudEnclave
 		Bootstrap: args.Bootstrap,
 		Nonce:     args.Nonce,
 		Answer:    answer,
+		cloud:     self.releaseOf(args, bootstrap, answer),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrCloudEnclaveEvidence, err)
@@ -641,6 +669,10 @@ func (self *CloudEnclaveProvider) NewBootstrap(args *CloudEnclaveBootstrapArgs) 
 	}, self.settings.Formats)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %w", ErrCloudEnclaveInvalid, err)
+	}
+	if image.ShieldedVm && self.settings.Release == nil {
+		// Google's SEV-SNP machines alone run it, and their evidence passes only beside the release's signed measurements
+		return nil, nil, cloudRefusal(CloudCodeEvidence, "this device has no signed measurements of the enclave image on Google Cloud's AMD machines, which their evidence is checked by")
 	}
 	nonce, err := self.args.Verifier.Nonce()
 	if err != nil {

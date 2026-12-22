@@ -102,6 +102,10 @@ type sidecarFirstEnrollment struct {
 	knownNetwork   bool
 	startingOver   bool
 	allowStartOver bool
+	// a pre-approved key's bundle and the admission it signed, nil for none; the admission is nil too on Community, whose
+	// store join signs it (identity_bundle.go)
+	bundle    *AuthKeyBundle
+	admission *sidecarPendingStatement
 }
 
 // Writes the keychain first and commits sidecar.json last. A partial replacement never becomes
@@ -162,6 +166,11 @@ func (self *Sidecar) persistFirstEnrollment(ctx context.Context, enrollment *sid
 	}
 	if enrollment.anchor != nil {
 		if err := persistSidecarAnchor(secrets, enrollment.anchor); err != nil {
+			return err
+		}
+	}
+	if enrollment.bundle != nil {
+		if err := keepBundleAdmission(secrets, enrollment.bundle, enrollment.admission); err != nil {
 			return err
 		}
 	}
