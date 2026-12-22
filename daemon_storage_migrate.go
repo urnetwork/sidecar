@@ -558,7 +558,6 @@ func (self *daemonStorageJobs) listMigrations(ctx context.Context, running *Side
 	if err != nil {
 		return nil, err
 	}
-	running.NameStorageMigrations(migrations)
 	driverId := daemonStorageDriver(running)
 	reply := &DaemonStorageMigrationsReply{Migrations: []*DaemonStorageMigration{}, HolderError: list.HolderError}
 	for _, state := range list.Migrations {
