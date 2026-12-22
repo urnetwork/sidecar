@@ -90,6 +90,10 @@ func (self *urCli) openConsoleFile(ctx context.Context, network, agent, words st
 		return err
 	}
 	selection.Path, selection.Query = card.Path, ""
+	if strings.HasPrefix(card.Path, "/") {
+		// A watched folder's file, which the session's workspace does not hold.
+		selection.AgentId = ""
+	}
 	return editor.openCard(ctx, self.getenv, card, selection, true)
 }
 
