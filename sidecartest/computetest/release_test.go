@@ -378,6 +378,7 @@ func TestFakeFileSiteFaults(t *testing.T) {
 		{&computetest.FakeFileFault{Kind: computetest.FakeFileBroken, At: 4}, http.StatusOK, "the gile\n", false},
 		{&computetest.FakeFileFault{Kind: computetest.FakeFileSwapped, Body: []byte("other")}, http.StatusOK, "other", false},
 		{&computetest.FakeFileFault{Kind: computetest.FakeFilePadded, ByteCount: 3}, http.StatusOK, "the file\nxxx", false},
+		{&computetest.FakeFileFault{Kind: computetest.FakeFilePadded, ByteCount: 3, Unnamed: true}, http.StatusOK, "the file\nxxx", false},
 		{&computetest.FakeFileFault{Kind: computetest.FakeFileShort, At: 3}, http.StatusOK, "the", false},
 		{&computetest.FakeFileFault{Kind: computetest.FakeFileCut, At: 3}, http.StatusOK, "the", true},
 		{&computetest.FakeFileFault{Kind: computetest.FakeFileRedirected, Location: "https://files.example/other"}, http.StatusOK, "another file\n", false},
@@ -405,6 +406,42 @@ func TestFakeFileSiteFaults(t *testing.T) {
 		if _, err := site.AddFault(fault); !errors.Is(err, computetest.ErrFakeFileArgs) {
 			t.Errorf("the fault %+v: %v", fault, err)
 		}
+	}
+}
+
+// A padded answer names its true length, or none, so a reader learns of the bytes past the file from the length or only
+// from reading them.
+func TestFakeFileSitePadsWithAndWithoutALength(t *testing.T) {
+	site, err := computetest.NewFakeFileSite(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(site.Close)
+	const address = "https://files.example/a/file"
+	if err := site.PutBytes(address, []byte("the file\n")); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		unnamed bool
+		length  int64
+	}{{false, 12}, {true, -1}} {
+		if _, err := site.AddFault(&computetest.FakeFileFault{Kind: computetest.FakeFilePadded, Address: address, ByteCount: 3, Unnamed: test.unnamed}); err != nil {
+			t.Fatal(err)
+		}
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, address, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response, err := site.Client().Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(response.Body)
+		response.Body.Close()
+		if err != nil || string(body) != "the file\nxxx" || response.ContentLength != test.length {
+			t.Errorf("unnamed %t: %q under the length %d, %v", test.unnamed, body, response.ContentLength, err)
+		}
+		site.ClearFaults()
 	}
 }
 

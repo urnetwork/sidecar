@@ -12,6 +12,8 @@
 //	mount      the first use creates an implicit mount under <state>, with no working directory and no listener, and
 //	           replays the repo's followed refs, and the refs the store lists that it does not follow yet, before
 //	           the service starts, so a clone needs no prior mount and a fetch shows another device's new branch
+//	away       while the store's holder cannot be reached a push is taken and queued, and a clone or a fetch gets what
+//	           this device last read; a repo it has read nothing of is refused, never shown as an empty one
 //	file mode  a repo whose main keeps files and that has no branch is refused to a clone or a fetch, saying which tools
 //	           do read it, and a push to such a main is refused by the receive path the same way
 //	trust      the hello selects a protocol, never a privilege; only a same-uid process reaches the daemon (§5.8's
@@ -79,6 +81,18 @@ func (self *EvsClient) Mounts() (*EvsMounts, error) {
 	return mounts, nil
 }
 
+// The person's own checkout of the repo on this device, as its mount names it, empty for none.
+func evsMountFolder(client *EvsClient, repoId Id) string {
+	mounts := client.mounts()
+	if mounts == nil {
+		return ""
+	}
+	if mount, ok := mounts.Get(repoId); ok {
+		return mount.Dir
+	}
+	return ""
+}
+
 // Serves one git session (DaemonGitService): see the file header. A session that cannot be served gets git's ERR
 // line, naming the reason and nothing the caller sent.
 func (self *EvsClient) ServeGit(ctx context.Context, session *DaemonGitSession) error {
@@ -105,7 +119,8 @@ func (self *EvsClient) ServeGit(ctx context.Context, session *DaemonGitSession) 
 			return refuseDaemonGit(session.Stream, "ur: the repo cannot be mounted")
 		}
 	}
-	if err := mount.sync.ReplayFollowed(ctx); err != nil {
+	if err := mount.sync.ReplayFollowed(ctx); err != nil && !mount.sync.servesAway(session.Service, err) {
+		self.log.Warningf("[evs]git is served nothing of repo %s: %v", repoId, err)
 		return refuseDaemonGit(session.Stream, "ur: "+evsGitReadRefusal(err))
 	}
 	if session.Service == daemonGitUploadPack && mount.sync.filesAlone(ctx) {
@@ -163,6 +178,21 @@ func (self *EvsGitSyncEngine) filesAlone(ctx context.Context) bool {
 	return err == nil && len(bytes.TrimSpace(out)) == 0
 }
 
+// Whether a git session goes on where the replay before it ended in err: the store's holder is away (§11.11's queue and
+// offline rows). A push is taken then, its update queued for the holder, and a clone or a fetch gets what the mount's
+// repository holds, as this device last read it. Where this device has read nothing of the repo there is nothing to
+// fetch, and git would call it an empty repository.
+func (self *EvsGitSyncEngine) servesAway(service string, err error) bool {
+	if !errors.Is(err, ErrEvsHolderOffline) {
+		return false
+	}
+	if service == daemonGitReceivePack {
+		return true
+	}
+	refs, err := self.GitRefs()
+	return err == nil && slices.ContainsFunc(refs, func(ref *EvsGitRef) bool { return ref.Version != 0 })
+}
+
 // Why git is served nothing where the repo's newest history could not be read: what no later try mends by itself, and
 // anything else, evs out of reach above all, as what may pass.
 func evsGitReadRefusal(err error) string {
@@ -170,9 +200,11 @@ func evsGitReadRefusal(err error) string {
 	case errors.Is(err, ErrEvsHeadForked):
 		// the device has alarmed
 		return "evs shows another history of the repo than the one this device read, so nothing of it is taken"
-	case errors.Is(err, syscall.ENOSPC), strings.Contains(err.Error(), "No space left on device"):
-		// the state directory's own write, or a git's on its stderr
+	case storeDiskFull(err):
+		// the state directory's own write, or that of a git the daemon ran
 		return "this computer's disk is full: no space left on device for the repo's newest history"
+	case errors.Is(err, ErrEvsHolderOffline):
+		return "the device that keeps this repo is offline, and this computer has read nothing of the repo yet"
 	}
 	return "the repo cannot be read from evs now"
 }

@@ -8,12 +8,17 @@
 //	push   what a commit of the run holds, once a shell call of the run pushed to a remote outside EVS, by git's own
 //	       words of the refs it moved. The commit is read in the run's worktree, where a scan finds it, for the files
 //	       the run left a listed value in. Nothing asks the remote anything
+//	copy   what the harness's vendor keeps of the session: each Copilot CLI session, which syncs to the person's
+//	       GitHub account unless they turned it off, which nothing here sees, so its caveat says may; a Claude Code
+//	       session under Remote Control, once its transcript says so; and one sent with /feedback, which the person
+//	       may still have left at its last question. A transcript that doesn't say so is not named
 //
 // What a run left where is kept in memory alone: after a daemon's restart a push names only what is committed since.
 
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/url"
@@ -26,15 +31,82 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-// Notes that the harness's own model read text, which held what matched. The run's lock is held.
+// Notes that the harness's own model read text, which held what matched, and that its vendor keeps it where it does.
+// The run's lock is held.
 func (self *Ingest) noteReadWithLock(run *ingestRun, redactor *sidecar.Redactor, text []byte) {
 	if run.state.Harness == "" {
 		return
 	}
+	listed := redactor.ListedIn(text)
+	if sync := self.vendorSyncWithLock(run); sync != nil {
+		// the harness syncs its own session, whoever answers its model calls
+		redactor.NoteSent(listed, sync)
+	}
 	if gateway, ok := run.network.(ingestGatewayNetwork); ok && gateway.SessionGatewayRecorded(run.runId) {
 		return
 	}
-	redactor.NoteSent(redactor.ListedIn(text), sidecar.RedactionSentToOwnModel(run.state.Harness, run.runId, self.clock.Now().UnixMilli()))
+	redactor.NoteSent(listed, sidecar.RedactionSentToOwnModel(run.state.Harness, run.runId, self.clock.Now().UnixMilli()))
+}
+
+// The copy the harness's vendor keeps of the run's session as it goes, nil where none is known.
+func (self *Ingest) vendorSyncWithLock(run *ingestRun) *sidecar.RedactionSentTo {
+	possible := run.state.Harness == "copilot"
+	if !possible && !run.state.Synced {
+		return nil
+	}
+	return sidecar.RedactionSentToVendor(sidecar.RedactionSentToSync, run.state.Harness, run.runId, self.clock.Now().UnixMilli(), possible)
+}
+
+// Notes what whole transcript lines say the harness's vendor was sent of the session.
+func (self *Ingest) noteVendorCopiesWithLock(run *ingestRun, redactor *sidecar.Redactor, lines []byte) {
+	if run.state.Harness != "claude" {
+		return
+	}
+	synced, feedback := ingestClaudeVendorCopies(lines)
+	if synced && !run.state.Synced {
+		run.state.Synced, run.dirty = true, true
+		redactor.NoteRunSent(run.runId, self.vendorSyncWithLock(run))
+	}
+	if feedback {
+		redactor.NoteRunSent(run.runId, sidecar.RedactionSentToVendor(sidecar.RedactionSentToFeedback, run.state.Harness, run.runId, self.clock.Now().UnixMilli(), true))
+	}
+}
+
+// The commands that send Claude Code's session with the person's feedback, as its transcript names a command.
+var ingestClaudeFeedbackCommands = []string{"<command-name>/feedback</command-name>", "<command-name>/bug</command-name>"}
+
+// Whether lines of Claude Code's transcript say that Remote Control was on, and that the feedback command ran: the
+// harness's own lines alone, never what a tool printed.
+func ingestClaudeVendorCopies(lines []byte) (synced bool, feedback bool) {
+	for line := range bytes.Lines(lines) {
+		if !bytes.Contains(line, []byte("bridge")) && !bytes.Contains(line, []byte("command-name")) {
+			continue
+		}
+		entry := struct {
+			Type    string          `json:"type"`
+			Subtype string          `json:"subtype"`
+			Content json.RawMessage `json:"content"`
+			Message struct {
+				Content json.RawMessage `json:"content"`
+			} `json:"message"`
+		}{}
+		if json.Unmarshal(line, &entry) != nil {
+			continue
+		}
+		synced = synced || entry.Type == "bridge-session" || entry.Type == "system" && entry.Subtype == "bridge_status"
+		content := entry.Message.Content
+		if entry.Type == "system" && entry.Subtype == "local_command" {
+			content = entry.Content
+		} else if entry.Type != "user" {
+			continue
+		}
+		// a command's own line is one string; a tool's output is a list
+		command := ""
+		if json.Unmarshal(content, &command) == nil {
+			feedback = feedback || slices.ContainsFunc(ingestClaudeFeedbackCommands, func(name string) bool { return strings.HasPrefix(strings.TrimSpace(command), name) })
+		}
+	}
+	return synced, feedback
 }
 
 // Keeps that the run left a value of the person's list in a file, whose commits are read for it.

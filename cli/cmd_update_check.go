@@ -441,11 +441,11 @@ func (self *urUpdater) verifyStatement(ctx context.Context, version urUpdateVers
 	}
 	rsaSignature, err := self.fetch(ctx, base+"SHA256SUMS.sig", "SHA256SUMS.sig", self.settings.SignatureByteCount)
 	if err != nil {
-		return nil, fmt.Errorf("refused: %w; both signatures are required", err)
+		return nil, urUpdateUnsigned(err)
 	}
 	mldsaSignature, err := self.fetch(ctx, base+"SHA256SUMS.mldsa", "SHA256SUMS.mldsa", self.settings.SignatureByteCount)
 	if err != nil {
-		return nil, fmt.Errorf("refused: %w; both signatures are required", err)
+		return nil, urUpdateUnsigned(err)
 	}
 	pair, err := self.reachKeys(ctx)
 	if err != nil {
@@ -470,6 +470,14 @@ func (self *urUpdater) verifyStatement(ctx context.Context, version urUpdateVers
 		return nil, fmt.Errorf("refused: latest.json is not the %s ur %s's signed SHA256SUMS lists", urUpdateStatementSumName, version.text)
 	}
 	return listed, nil
+}
+
+// The refusal of sums one of whose signatures could not be read, for err. One past its cap is a refusal already.
+func urUpdateUnsigned(err error) error {
+	if strings.HasPrefix(err.Error(), "refused: ") {
+		return fmt.Errorf("%w; both signatures are required", err)
+	}
+	return fmt.Errorf("refused: %w; both signatures are required", err)
 }
 
 // The client every request goes through, made once for the update: the computer's own routes, HTTPS_PROXY for https

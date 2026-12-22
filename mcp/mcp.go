@@ -27,13 +27,15 @@ import (
 )
 
 // The JSON-RPC errors this server and ur's relay answer, in the range JSON-RPC leaves to servers, clear of go-sdk's
-// own (-32002, -32020 to -32022, -32042), and equal to the daemon's control codes where they mean the same.
+// own (-32002, -32004, -32020 to -32022, -32042), and otherwise equal to the daemon's control codes where they mean the
+// same.
 const (
 	// The call ran past SidecarMcpSettings.CallTimeout (§16.4).
 	McpCodeTimeout = -32003
 	// §5.8's FAILED_PRECONDITION: the call's network is Locked or Unenrolled, or none resolves. The message names what
-	// the person runs in their own terminal; MCP never asks for the pass (§16.4).
-	McpCodeFailedPrecondition = -32004
+	// the person runs in their own terminal; MCP never asks for the pass (§16.4). Not the daemon's -32004, which go-sdk's
+	// client takes for a closed connection, dropping the message.
+	McpCodeFailedPrecondition = -32012
 	// A W call past the session's rate (§16.4).
 	McpCodeRateLimited = -32005
 	// ur's relay lost its daemon while the call was in flight, so nothing says whether it ran; the same call may be
