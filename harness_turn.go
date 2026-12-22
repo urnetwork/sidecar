@@ -1025,7 +1025,7 @@ func (self *harnessAgent) callOnce(ctx context.Context) (*HarnessPiMessage, *Inf
 // callOnce, taking a pending model change first only where applyPending: a retry of a call whose selection changed
 // before admission stays on its model, and a later change waits for the next call.
 func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*HarnessPiMessage, *InferError, error) {
-	if self.lease != nil && !self.lease.verify(ctx) {
+	if !self.lease.holds() {
 		return nil, nil, ErrSessionClaimUnavailable
 	}
 	if applyPending {
