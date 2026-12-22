@@ -540,7 +540,7 @@ func (self *Sidecar) connectionStatusScope(store *ConnectionStore) (connectionSt
 			return connectionStatusScope{}, ErrConnectionRefused
 		}
 		acl, err := state.Acl()
-		if err != nil || !acl.ConsentedFor(identity.SidecarId, memberId) {
+		if err != nil || !deviceSealHolder(acl, identity.SidecarId, memberId, clockOrReal(self.clock).Now()) {
 			return connectionStatusScope{}, ErrConnectionRefused
 		}
 	}

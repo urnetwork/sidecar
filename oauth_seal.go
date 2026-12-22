@@ -18,10 +18,10 @@
 //	aad                 the ReaderKey's SHA-256, of its xwing_public_key, so an entry relabeled to another key opens
 //	                    under none
 //
-// Who holds an entry: every device consented for the repo's owner (AclState.ConsentedFor, §8.5's one predicate), whatever
+// Who holds an entry: every device consented for the repo's owner (deviceSealHolder, §8.5's one predicate), whatever
 // its platform (QD-1659, the owner's simplification of §25.6's per-platform rule), to a ReaderKey gkm serves for it,
-// signed by its admitted identity key and valid now (§10.5's readerkey row). From M14 the member's agents' enclaves'
-// incarnations join them, once the enclaves feature makes them consented through the same predicate. So a Team's audit
+// signed by its admitted identity key and valid now (§10.5's readerkey row). The member's agents' enclaves' standing
+// incarnations are among them where the enclaves feature is on, consented by their sponsor's admission (§11.4). So a Team's audit
 // reader that holds the repo and a tagged sidecar open none, and each device of the member holds every value, so that the
 // person's Disconnect or Replace on any of them ends every token. A device uses a value, opening it to call with it or
 // sealing it anew, only where the value serves its platform (Open, Seal): a Google desktop token on desktops and
@@ -386,7 +386,7 @@ type deviceSealHost interface {
 	self() (*deviceSealSelf, error)
 	// The repo as the verified state holds it; nil for a repo it does not hold.
 	repo(repoId Id) (*deviceSealRepo, error)
-	// Whether device is consented for memberId now (AclState.ConsentedFor).
+	// Whether device is consented for memberId now (deviceSealHolder).
 	consented(device Id, memberId Id) (bool, error)
 	// The identity key the state admits for device; nil for none.
 	identityKey(device Id) ([]byte, error)
@@ -781,6 +781,13 @@ func (self *deviceSealSidecarHost) repo(repoId Id) (*deviceSealRepo, error) {
 	return repo, nil
 }
 
+// Whether device is one of memberId's that hold what they seal to one another, at now: a consented device of theirs, or
+// a standing incarnation of their agents' enclave, whose admission by their device consents it (§8.5's scoped clause,
+// §11.4). Every other tagged sidecar holds nothing.
+func deviceSealHolder(acl *AclState, device Id, memberId Id, now time.Time) bool {
+	return acl.ConsentedFor(device, memberId) || acl.EvsMember(device, memberId, now)
+}
+
 // See deviceSealHost: §8.5's one predicate.
 func (self *deviceSealSidecarHost) consented(device Id, memberId Id) (bool, error) {
 	state, err := self.state()
@@ -791,7 +798,7 @@ func (self *deviceSealSidecarHost) consented(device Id, memberId Id) (bool, erro
 	if err != nil {
 		return false, err
 	}
-	return acl.ConsentedFor(device, memberId), nil
+	return deviceSealHolder(acl, device, memberId, clockOrReal(self.sidecar.clock).Now()), nil
 }
 
 // See deviceSealHost.
