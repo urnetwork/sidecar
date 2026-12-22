@@ -41,6 +41,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 )
@@ -499,6 +501,28 @@ func (self *Harness) childClosed(child *harnessAgent) {
 		return child.lastStopReason
 	}()
 	parent.emit(NewHarnessAgentExitedEvent(child.link(), stopReason))
+}
+
+// The end of a run gives back the copies of its writers that have ended,
+// merged or not, since EVS holds their branches (§35.15). A writer still at
+// work, or with anything EVS doesn't have, stays open for the person.
+func (self *harnessAgent) closePushedChildren() {
+	self.stateLock.Lock()
+	ids := slices.Collect(maps.Keys(self.childIds))
+	self.stateLock.Unlock()
+	for _, id := range ids {
+		if child, open := self.harness.agentOf(id); open && child.pushedWriter() {
+			child.Close()
+		}
+	}
+}
+
+// Whether this is a writer child at rest whose every branch is on EVS.
+func (self *harnessAgent) pushedWriter() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return len(self.branches) > 0 && !self.running && self.paused == nil && len(self.lastBranches) == len(self.branches) &&
+		!slices.ContainsFunc(self.lastBranches, func(report harnessChildReport) bool { return report.Status != "pushed" })
 }
 
 // Whether ancestor launched agent, at any depth.

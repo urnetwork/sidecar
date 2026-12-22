@@ -35,7 +35,7 @@ func (self *HarnessHostPool) yieldWithLock(request *harnessHostRequest, fit *har
 			continue
 		}
 		simulated.active[lease] = true
-		if work.rank >= harnessHostLater && work.restartable && !lease.retained && !work.writer && !work.shell && !work.model {
+		if work.rank >= harnessHostLater && work.restartable && !lease.retained && !work.writer && !work.model {
 			candidates = append(candidates, lease)
 		}
 	}

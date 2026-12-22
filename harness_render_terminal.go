@@ -306,13 +306,11 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 		if event.Decode("cut", &cut) {
 			self.noteWithLock(prefix, cut.Line())
 		}
-	case HarnessEventSkeleton:
-		if event.Field("withheld") == nil {
-			self.noteWithLock(prefix, "Skeleton working")
-		}
 	case HarnessEventFirstPass:
 		var first HarnessPassResult
-		if event.Decode("first_pass", &first) {
+		if harnessTerminalString(event, "stage") == HarnessFirstPassSkeleton {
+			self.noteWithLock(prefix, "Skeleton working")
+		} else if event.Decode("first_pass", &first) {
 			self.noteWithLock(prefix, "First pass ready at "+first.At.Local().Format("3:04 pm"))
 		}
 	case HarnessEventLaterStep:
