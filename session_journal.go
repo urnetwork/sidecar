@@ -583,7 +583,7 @@ func (self *SessionJournal) journalNode(state *sessionJournalRun, run *SessionRu
 		return nil, err
 	}
 	if node.names != nil && len(words) > 0 {
-		node.names.remember(words, body.Links, self.clock.Now(), run.Tainted, body.Marks != 0)
+		node.names.remember(node.session, words, body.Links, self.clock.Now(), run.Tainted, body.Marks != 0)
 	}
 	if len(refs) == 1 && !refs[0].Spooled {
 		written.Entry = refs[0]

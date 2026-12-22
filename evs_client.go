@@ -154,6 +154,9 @@ type EvsClientArgs struct {
 	QueueChanged   func()
 	QueueFirst     func(ctx context.Context) error
 	RegisterStatus func(name string, source StorageStatusSource) func()
+	// The cache's cap the person chose, 0 for none (storage.state; evs_mirror_cache.go), read as the cache opens. Nil,
+	// or an error, starts it at EvsSettings.CacheByteCount.
+	CacheCap func() (int64, error)
 }
 
 // A repo CreateRepo made, as EvsClientArgs.RepoCreated takes it.

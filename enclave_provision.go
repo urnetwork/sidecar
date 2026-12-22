@@ -291,7 +291,7 @@ func (self *enclaveAttempt) run(ctx context.Context, request *protocol.EnclaveCr
 	request.BootstrapSha256 = self.hash[:]
 	view, err := p.client.launchRoom(ctx, request, self.state.EffectKey, v.Incarnation > 1)
 	if err != nil {
-		return err
+		return enclaveLimitRefused(err, p.device.clock.Now())
 	}
 	if !self.matches(view) || view.State != protocol.EnclaveState_ENCLAVE_STATE_CREATING && view.State != protocol.EnclaveState_ENCLAVE_STATE_ATTESTING {
 		return ErrEnclaveLaunchChanged

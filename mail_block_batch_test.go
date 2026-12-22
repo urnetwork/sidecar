@@ -141,6 +141,51 @@ func TestMailBlockBatchUntilDoneAndUnblock(t *testing.T) {
 	}
 }
 
+// Two of the owner's devices that open the wizard at once show one batch: the second write loses, and its device shows
+// the batch that stands. A write that failed for another reason still answers its error.
+func TestMailBlockTwoDevicesOpenOneBatch(t *testing.T) {
+	ctx := context.Background()
+	store := newMailVaultTestStore()
+	first := newMailVaultTestDevice(t, store, testMailVaultDeviceId, nil)
+	second := newMailVaultTestDevice(t, store, testMailVaultOtherId, nil)
+	now := first.clock.Now()
+	propose := func() []*mailBlockCandidate {
+		return mailBlockCandidates(DefaultMailBlockSettings(), now, testBlockMessages(now, 3), nil, nil, "")
+	}
+	// both read the mailbox before either writes
+	firstBook, err := first.vault.blockBook(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondBook, err := second.vault.blockBook(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened, err := firstBook.start(ctx, propose())
+	if err != nil || opened.Resumed || len(opened.Cards) != 3 {
+		t.Fatalf("the first device opened %+v: %v", opened, err)
+	}
+	shown, err := secondBook.start(ctx, propose())
+	if err != nil || !shown.Resumed || shown.Review != opened.Review || len(shown.Cards) != len(opened.Cards) {
+		t.Fatalf("the second device opened %+v, not the batch that stands: %v", shown, err)
+	}
+	// the batch is the second device's to decide too
+	for _, card := range shown.Cards {
+		if err := secondBook.decide(ctx, card.Key, "keep"); err != nil {
+			t.Fatalf("the second device's choice: %v", err)
+		}
+	}
+	if done, err := secondBook.finish(ctx, now); err != nil || !done.Done {
+		t.Fatalf("the second device's Done: %+v %v", done, err)
+	}
+	if _, err := firstBook.finish(ctx, now); err == nil {
+		t.Error("Done took effect twice")
+	}
+	if open := firstBook.openedMeanwhile(ctx, firstBook.open(), errors.New("no disk")); open != nil {
+		t.Errorf("a failed write answered %d cards", len(open))
+	}
+}
+
 // Require consent before key creation and avoid rotating the key twice.
 func TestMailBlockKeyRequiresConsentAndRotatesOnce(t *testing.T) {
 	ctx := context.Background()

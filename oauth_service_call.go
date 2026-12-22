@@ -704,8 +704,12 @@ func (self *ServiceComponent) Call(ctx context.Context, env *ServiceToolEnv, raw
 	if arguments.input != nil && env.bindHumanInput != nil {
 		env.bindHumanInput(arguments.input)
 	}
-	if arguments.human && arguments.input == nil {
-		// the call is well formed: this device can't ask the person, and the agent is told what can (§37.15)
+	if arguments.human && !arguments.input.ready() {
+		// the call is well formed: this device can't ask the person, and the agent is told what can (§37.15), before
+		// anyone is asked to approve a call that could not be filled
+		if self.humanRefusal != nil {
+			return nil, self.humanRefusal(ctx)
+		}
 		return nil, ErrHumanInputUnavailable
 	}
 	result, label, err := self.call(ctx, env, arguments)

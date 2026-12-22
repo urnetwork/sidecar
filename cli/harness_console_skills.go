@@ -146,6 +146,9 @@ func (self *urSkillConsole) get(ctx context.Context, view *urHarnessView) {
 	request := &sidecar.ProgramPackRequest{Network: self.network, Reference: self.review.Reference, Offer: self.review.Offer}
 	result := &sidecar.ProgramImportProgress{}
 	if err := view.cli.callDaemon(ctx, sidecar.DaemonMethodPackGet, request, true, result); err != nil {
+		if urImportDeclined(err) {
+			self.message = sidecar.ErrProgramImportDeclined.Error()
+		}
 		return
 	}
 	if result.Phase == "ready" {

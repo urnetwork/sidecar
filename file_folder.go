@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"strings"
 	"sync"
@@ -34,6 +35,13 @@ type fileFolder struct {
 	stateLock sync.Mutex
 	ready     bool
 	warning   string
+	// The folder as its person writes it, "~/notes".
+	label string
+	// How far the scan in progress is, of the names it expects. The first scan and one that repairs a gap in the
+	// events say so to a find. passed is negative for every other scan.
+	passed    int
+	total     int
+	fileTotal int
 }
 
 // Register the next snapshot and its coverage together. A failed scan
@@ -43,14 +51,43 @@ func (self *fileFolder) status(ready bool, warning string) {
 	defer self.stateLock.Unlock()
 	self.ready, self.warning = ready, warning
 	self.indexing = false
+	self.passed = -1
 	self.revision++
+}
+
+// A scan a find should be told of begins. total is what it expects to pass, 0 while that is not known.
+func (self *fileFolder) expect(total, fileTotal int) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.passed, self.total, self.fileTotal = 0, total, fileTotal
+}
+
+// The scan has passed this many names.
+func (self *fileFolder) advance(passed int) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if 0 <= self.passed {
+		self.passed = passed
+	}
 }
 
 // Check coverage without retaining a lock across ranking or I/O.
 func (self *fileFolder) coverage() (bool, string) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.ready, self.warning
+	if !self.indexing || self.passed < 0 || self.label == "" {
+		return self.ready, self.warning
+	}
+	percent := 0
+	if 0 < self.total {
+		// Files can appear while the scan runs. It is done only once it says so.
+		percent = min(99, 100*self.passed/self.total)
+	}
+	text := fmt.Sprintf("Indexing %s: %d%%", self.label, percent)
+	if 0 < self.fileTotal {
+		text += " (" + fileCount(self.fileTotal) + " files)"
+	}
+	return self.ready, text
 }
 
 // Current registry. Do not ask the host for permission or names here.
@@ -77,12 +114,12 @@ func (self *fileFolderSet) held(device Id) []*fileFolder {
 
 // The working directory is a scope, never a request to access that
 // directory. Resolve the complete, canonical folder before selecting rows.
-func (self *Sidecar) folderCandidates(ctx context.Context, args FileFindArgs) ([]*fileCandidate, []string, error) {
+func (self *Sidecar) folderSets(ctx context.Context, args FileFindArgs) ([]*fileNameSet, []string, error) {
 	identity := self.Identity()
 	if identity == nil {
 		return nil, nil, errHarnessDesignNotAllowed
 	}
-	var rows []*fileCandidate
+	var sets []*fileNameSet
 	var partial []string
 	selected := args.Path == ""
 	for _, folder := range self.folderSet().held(identity.SidecarId) {
@@ -105,23 +142,20 @@ func (self *Sidecar) folderCandidates(ctx context.Context, args FileFindArgs) ([
 		if !ready {
 			continue
 		}
-		candidates, err := folder.names.snapshot().candidates(relative, DefaultFileFindSettings())
-		if err != nil {
+		set, held := folder.names.findSetUnder(relative, DefaultFileFindSettings())
+		if !held {
 			continue
 		}
-		prefix := folder.root + "/"
+		set.scope.where = 3
+		set.prefix = folder.root + "/"
 		if relative != "." {
-			prefix += relative + "/"
+			set.prefix += relative + "/"
 		}
-		for _, candidate := range candidates {
-			candidate.scope.where = 3
-			candidate.relative = candidate.file.Path
-			candidate.file.Path = prefix + candidate.file.Path
-			rows = append(rows, candidate)
-		}
+		set.own = args.from != "" && (args.from == folder.root || strings.HasPrefix(args.from, folder.root+"/"))
+		sets = append(sets, set)
 	}
 	if !selected {
 		return nil, nil, errHarnessDesignNotAllowed
 	}
-	return rows, partial, nil
+	return sets, partial, nil
 }
