@@ -125,7 +125,7 @@ type SupportSendArgs struct {
 
 // What Send answers, under the JSON names every other answer uses (AN-40).
 type SupportSendResult struct {
-	// queued or approval_pending.
+	// queued, approval_pending or declined.
 	Outcome    string `json:"outcome"`
 	ClientRef  string `json:"client_ref"`
 	ApprovalId *Id    `json:"approval_id,omitempty"`
@@ -139,6 +139,8 @@ type SupportSendResult struct {
 const (
 	SupportOutcomeQueued          = "queued"
 	SupportOutcomeApprovalPending = "approval_pending"
+	// the person refused the message, which the outbox no longer holds
+	SupportOutcomeDeclined = "declined"
 )
 
 // The notice type of an item's one fix check, "did the fix work?", sent when support first marks it fixed (§51.24).
@@ -755,6 +757,11 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 		return nil, err
 	}
 	approvalId, err := self.authorize(ctx, item)
+	if supportDeclined(err) {
+		// a resumed run's repeat of a call its person has refused since
+		result.Outcome = SupportOutcomeDeclined
+		return result, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -972,7 +979,8 @@ func (self *SupportClient) limitRefusal(state *supportState, agentName string, l
 }
 
 // Files a kind-27 item's request, or spends its decision: nil once the effect ran, the request's id while a person
-// decides. A decline answers the request's state as declined and removes the item.
+// decides. A decline (supportDeclined) removes the item: the gate refuses each later try of it, so it can never go, and
+// a list would say for its whole window that it still waits for the person who refused it.
 func (self *SupportClient) authorize(ctx context.Context, item *supportOutboxItem) (*Id, error) {
 	if _, err := self.postScope(item); err != nil {
 		return nil, err
@@ -999,10 +1007,20 @@ func (self *SupportClient) authorize(ctx context.Context, item *supportOutboxIte
 			stored.ApprovalId = &approvalId
 		})
 		return &approvalId, changeErr
+	case supportDeclined(err):
+		self.removeOutboxItem(item.ClientRef)
+		self.log.Event(SupportLogCodeSupportMessageQueued, SupportLogFieldOutcome(SupportLogOutcomeDeclined),
+			SupportLogFieldDecider(SupportLogDeciderPerson), SupportLogFieldRequest([]byte(item.ClientRef)))
+		return nil, err
 	case err != nil:
 		return nil, err
 	}
 	return nil, nil
+}
+
+// Whether err is the person's no to a kind-27 message, by denying its request or by cancelling it.
+func supportDeclined(err error) bool {
+	return errors.Is(err, ErrApprovalDenied) || errors.Is(err, ErrApprovalCancelled)
 }
 
 // Kind 27's effect: the approved message, moved from awaiting to pending, which the run loop posts. Idempotent per

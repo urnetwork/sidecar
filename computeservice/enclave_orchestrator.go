@@ -92,9 +92,10 @@ type EnclaveChainStop interface {
 type EnclaveLaunchRequest struct {
 	// Derived solely from a verified start, independent of the month reserve choice.
 	keeperRestart bool
-	// The agent's call a birth stands for (DESIGN-MCP.md §51.6), which the
-	// MCP enclave's broker alone sets, in an agent-only network. Zero for
-	// every other launch, whose ApprovedAction is a stored approval.
+	// The agent's call a birth stands for, or the running incarnation's for
+	// its successor (DESIGN-MCP.md §51.6), which the MCP enclave's broker
+	// alone sets, in an agent-only network. Zero for every other launch,
+	// whose ApprovedAction is a stored approval.
 	birthKey [sha256.Size]byte
 	// An authenticated route can narrow admission again after a wait.
 	recheck             func(context.Context) error
@@ -117,6 +118,9 @@ type EnclaveLaunchRequest struct {
 	// Optional redundant request value. If supplied it must match the
 	// authorized fields. A nil choice leaves the signed choice intact.
 	ReserveMonth *bool
+	// What the incarnation's charges name, kept on its row
+	// (enclave_charge_terms.go). Nil keeps none.
+	Charge *EnclaveChargeTerms
 }
 
 // The broker's granted stores, clock and resolved Cathedral adapter.
@@ -146,6 +150,9 @@ type EnclaveOrchestrator struct {
 	// Only an explicitly installed broker consults the deployment
 	// registry. Resolution happens outside lifecycle transactions.
 	installation *enclaveBrokerInstallation
+	// Which reports an agent-only network's MCP enclave may bring itself
+	// (enclave_mcp_agent.go). Nil takes a sponsor's device's alone.
+	agentReports enclaveAgentReports
 	// Whether an incarnation of the enclave is still admitted, true where this broker cannot tell. Nil keeps no
 	// stopping room for its own revocation.
 	admitted      func(context.Context, EnclaveIncarnation) bool
@@ -178,7 +185,7 @@ func NewEnclaveOrchestrator(args *EnclaveOrchestratorArgs) (*EnclaveOrchestrator
 		settings.Enclave.TryMaxCount <= 0 || settings.LeaseRenewInterval <= 0 ||
 		settings.LeaseLifetime <= settings.LeaseRenewInterval || settings.ProviderTimeout <= 0 ||
 		settings.RemovedRetention <= 0 || settings.SweepMaxCount <= 0 || settings.BalanceStopInterval <= 0 ||
-		settings.ReviewInterval <= 0 || settings.StopGrace < 0 {
+		settings.ReviewInterval <= 0 || settings.SweepInterval <= 0 || settings.StopGrace < 0 {
 		return nil, ErrEnclaveInvalid
 	}
 	clock := args.Clock
@@ -303,6 +310,13 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 		Role: request.Role, Egress: egress, PricePerHourNanoUsd: request.PricePerHourNanoUsd,
 		BootstrapSha256: bootstrapSha256, Authorization: authorization, State: enclaveRequested, StateTime: now,
 		CreatedTime: now, stateSequence: 1, tryCount: 1,
+	}
+	if request.Charge != nil {
+		if !request.Charge.valid() {
+			return nil, ErrEnclaveInvalid
+		}
+		charge := *request.Charge
+		requested.charge = &charge
 	}
 	if self.paused(ctx) {
 		// A transport replay can recover a committed answer. A request
