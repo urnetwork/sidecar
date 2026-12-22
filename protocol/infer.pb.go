@@ -2094,8 +2094,12 @@ type InferPrepareRequest struct {
 	AgentId []byte `protobuf:"bytes,4,opt,name=agent_id,json=agentId,proto3" json:"agent_id,omitempty"`
 	// The signed policy's version the device admitted the selection under; the broker refuses another.
 	PolicyVersion uint64 `protobuf:"varint,5,opt,name=policy_version,json=policyVersion,proto3" json:"policy_version,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// The authority whose evidence the device asks for. BEACON asks for the broker's own fetch for the window's round
+	// (§5.6), which a device needs where the provider refused its own read for its rate; the broker refuses it, granting
+	// nothing, where it has none. Any other value asks for no evidence.
+	NonceAuthority InferNonceAuthority `protobuf:"varint,6,opt,name=nonce_authority,json=nonceAuthority,proto3,enum=urnetwork.sidecar.InferNonceAuthority" json:"nonce_authority,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *InferPrepareRequest) Reset() {
@@ -2163,6 +2167,13 @@ func (x *InferPrepareRequest) GetPolicyVersion() uint64 {
 	return 0
 }
 
+func (x *InferPrepareRequest) GetNonceAuthority() InferNonceAuthority {
+	if x != nil {
+		return x.NonceAuthority
+	}
+	return InferNonceAuthority_INFER_NONCE_AUTHORITY_UNSPECIFIED
+}
+
 // POST compute/v1/infer/prepare's answer: every instance the provider's authenticated instance list gave, unchosen,
 // each with its key and the one-use nonces the broker granted the caller for this request.
 type InferPrepareAnswer struct {
@@ -2171,8 +2182,11 @@ type InferPrepareAnswer struct {
 	// How long, from this answer, the broker takes the nonces: the earlier of the provider's lifetime and the admission's.
 	NonceLifetimeMs uint64              `protobuf:"varint,2,opt,name=nonce_lifetime_ms,json=nonceLifetimeMs,proto3" json:"nonce_lifetime_ms,omitempty"`
 	NonceAuthority  InferNonceAuthority `protobuf:"varint,3,opt,name=nonce_authority,json=nonceAuthority,proto3,enum=urnetwork.sidecar.InferNonceAuthority" json:"nonce_authority,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Under BEACON, the broker's one fetch of the window for the prepared instances, at most one each (§5.6); empty
+	// under any other authority.
+	BeaconEvidence []*InferBeaconEvidence `protobuf:"bytes,4,rep,name=beacon_evidence,json=beaconEvidence,proto3" json:"beacon_evidence,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *InferPrepareAnswer) Reset() {
@@ -2226,6 +2240,85 @@ func (x *InferPrepareAnswer) GetNonceAuthority() InferNonceAuthority {
 	return InferNonceAuthority_INFER_NONCE_AUTHORITY_UNSPECIFIED
 }
 
+func (x *InferPrepareAnswer) GetBeaconEvidence() []*InferBeaconEvidence {
+	if x != nil {
+		return x.BeaconEvidence
+	}
+	return nil
+}
+
+// One instance's evidence for a beacon round (§5.6), relayed as the provider answered it. The broker vouches for none of
+// it: the device verifies the round under the chain it pins and the evidence under the signed policy.
+type InferBeaconEvidence struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	InstanceId string                 `protobuf:"bytes,1,opt,name=instance_id,json=instanceId,proto3" json:"instance_id,omitempty"`
+	// The drand round whose signature the evidence's nonce is derived from.
+	Round          uint64 `protobuf:"varint,2,opt,name=round,proto3" json:"round,omitempty"`
+	RoundSignature []byte `protobuf:"bytes,3,opt,name=round_signature,json=roundSignature,proto3" json:"round_signature,omitempty"`
+	// The provider's evidence document, byte for byte.
+	Document      []byte `protobuf:"bytes,4,opt,name=document,proto3" json:"document,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InferBeaconEvidence) Reset() {
+	*x = InferBeaconEvidence{}
+	mi := &file_protocol_infer_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InferBeaconEvidence) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InferBeaconEvidence) ProtoMessage() {}
+
+func (x *InferBeaconEvidence) ProtoReflect() protoreflect.Message {
+	mi := &file_protocol_infer_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InferBeaconEvidence.ProtoReflect.Descriptor instead.
+func (*InferBeaconEvidence) Descriptor() ([]byte, []int) {
+	return file_protocol_infer_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *InferBeaconEvidence) GetInstanceId() string {
+	if x != nil {
+		return x.InstanceId
+	}
+	return ""
+}
+
+func (x *InferBeaconEvidence) GetRound() uint64 {
+	if x != nil {
+		return x.Round
+	}
+	return 0
+}
+
+func (x *InferBeaconEvidence) GetRoundSignature() []byte {
+	if x != nil {
+		return x.RoundSignature
+	}
+	return nil
+}
+
+func (x *InferBeaconEvidence) GetDocument() []byte {
+	if x != nil {
+		return x.Document
+	}
+	return nil
+}
+
 // One prepared instance (§6.6's step 2), as ComputeInstanceKey holds it.
 type InferPreparedInstance struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
@@ -2243,7 +2336,7 @@ type InferPreparedInstance struct {
 
 func (x *InferPreparedInstance) Reset() {
 	*x = InferPreparedInstance{}
-	mi := &file_protocol_infer_proto_msgTypes[20]
+	mi := &file_protocol_infer_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2255,7 +2348,7 @@ func (x *InferPreparedInstance) String() string {
 func (*InferPreparedInstance) ProtoMessage() {}
 
 func (x *InferPreparedInstance) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_infer_proto_msgTypes[20]
+	mi := &file_protocol_infer_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2268,7 +2361,7 @@ func (x *InferPreparedInstance) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InferPreparedInstance.ProtoReflect.Descriptor instead.
 func (*InferPreparedInstance) Descriptor() ([]byte, []int) {
-	return file_protocol_infer_proto_rawDescGZIP(), []int{20}
+	return file_protocol_infer_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *InferPreparedInstance) GetInstanceId() string {
@@ -2311,7 +2404,7 @@ type InferInvokeRequest struct {
 
 func (x *InferInvokeRequest) Reset() {
 	*x = InferInvokeRequest{}
-	mi := &file_protocol_infer_proto_msgTypes[21]
+	mi := &file_protocol_infer_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2323,7 +2416,7 @@ func (x *InferInvokeRequest) String() string {
 func (*InferInvokeRequest) ProtoMessage() {}
 
 func (x *InferInvokeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_infer_proto_msgTypes[21]
+	mi := &file_protocol_infer_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2336,7 +2429,7 @@ func (x *InferInvokeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InferInvokeRequest.ProtoReflect.Descriptor instead.
 func (*InferInvokeRequest) Descriptor() ([]byte, []int) {
-	return file_protocol_infer_proto_rawDescGZIP(), []int{21}
+	return file_protocol_infer_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *InferInvokeRequest) GetEnvelope() []byte {
@@ -2366,7 +2459,7 @@ type InferInvokeUsage struct {
 
 func (x *InferInvokeUsage) Reset() {
 	*x = InferInvokeUsage{}
-	mi := &file_protocol_infer_proto_msgTypes[22]
+	mi := &file_protocol_infer_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2378,7 +2471,7 @@ func (x *InferInvokeUsage) String() string {
 func (*InferInvokeUsage) ProtoMessage() {}
 
 func (x *InferInvokeUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_infer_proto_msgTypes[22]
+	mi := &file_protocol_infer_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2391,7 +2484,7 @@ func (x *InferInvokeUsage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InferInvokeUsage.ProtoReflect.Descriptor instead.
 func (*InferInvokeUsage) Descriptor() ([]byte, []int) {
-	return file_protocol_infer_proto_rawDescGZIP(), []int{22}
+	return file_protocol_infer_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *InferInvokeUsage) GetRequestId() []byte {
@@ -2589,18 +2682,26 @@ const file_protocol_infer_proto_rawDesc = "" +
 	"\n" +
 	"request_id\x18\a \x01(\fR\trequestId\x12\x19\n" +
 	"\bagent_id\x18\b \x01(\fR\aagentId\x12\x16\n" +
-	"\x06stream\x18\t \x01(\bR\x06stream\"\xb5\x01\n" +
+	"\x06stream\x18\t \x01(\bR\x06stream\"\x86\x02\n" +
 	"\x13InferPrepareRequest\x12'\n" +
 	"\x0fcatalog_version\x18\x01 \x01(\x04R\x0ecatalogVersion\x12\x14\n" +
 	"\x05model\x18\x02 \x01(\tR\x05model\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x03 \x01(\fR\trequestId\x12\x19\n" +
 	"\bagent_id\x18\x04 \x01(\fR\aagentId\x12%\n" +
-	"\x0epolicy_version\x18\x05 \x01(\x04R\rpolicyVersion\"\xd9\x01\n" +
+	"\x0epolicy_version\x18\x05 \x01(\x04R\rpolicyVersion\x12O\n" +
+	"\x0fnonce_authority\x18\x06 \x01(\x0e2&.urnetwork.sidecar.InferNonceAuthorityR\x0enonceAuthority\"\xaa\x02\n" +
 	"\x12InferPrepareAnswer\x12F\n" +
 	"\tinstances\x18\x01 \x03(\v2(.urnetwork.sidecar.InferPreparedInstanceR\tinstances\x12*\n" +
 	"\x11nonce_lifetime_ms\x18\x02 \x01(\x04R\x0fnonceLifetimeMs\x12O\n" +
-	"\x0fnonce_authority\x18\x03 \x01(\x0e2&.urnetwork.sidecar.InferNonceAuthorityR\x0enonceAuthority\"\x9e\x01\n" +
+	"\x0fnonce_authority\x18\x03 \x01(\x0e2&.urnetwork.sidecar.InferNonceAuthorityR\x0enonceAuthority\x12O\n" +
+	"\x0fbeacon_evidence\x18\x04 \x03(\v2&.urnetwork.sidecar.InferBeaconEvidenceR\x0ebeaconEvidence\"\x91\x01\n" +
+	"\x13InferBeaconEvidence\x12\x1f\n" +
+	"\vinstance_id\x18\x01 \x01(\tR\n" +
+	"instanceId\x12\x14\n" +
+	"\x05round\x18\x02 \x01(\x04R\x05round\x12'\n" +
+	"\x0fround_signature\x18\x03 \x01(\fR\x0eroundSignature\x12\x1a\n" +
+	"\bdocument\x18\x04 \x01(\fR\bdocument\"\x9e\x01\n" +
 	"\x15InferPreparedInstance\x12\x1f\n" +
 	"\vinstance_id\x18\x01 \x01(\tR\n" +
 	"instanceId\x12$\n" +
@@ -2655,7 +2756,7 @@ func file_protocol_infer_proto_rawDescGZIP() []byte {
 }
 
 var file_protocol_infer_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
-var file_protocol_infer_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
+var file_protocol_infer_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
 var file_protocol_infer_proto_goTypes = []any{
 	(InferCatalogModelKind)(0),           // 0: urnetwork.sidecar.InferCatalogModelKind
 	(InferCatalogCacheMode)(0),           // 1: urnetwork.sidecar.InferCatalogCacheMode
@@ -2683,9 +2784,10 @@ var file_protocol_infer_proto_goTypes = []any{
 	(*ComputeInferHeader)(nil),           // 23: urnetwork.sidecar.ComputeInferHeader
 	(*InferPrepareRequest)(nil),          // 24: urnetwork.sidecar.InferPrepareRequest
 	(*InferPrepareAnswer)(nil),           // 25: urnetwork.sidecar.InferPrepareAnswer
-	(*InferPreparedInstance)(nil),        // 26: urnetwork.sidecar.InferPreparedInstance
-	(*InferInvokeRequest)(nil),           // 27: urnetwork.sidecar.InferInvokeRequest
-	(*InferInvokeUsage)(nil),             // 28: urnetwork.sidecar.InferInvokeUsage
+	(*InferBeaconEvidence)(nil),          // 26: urnetwork.sidecar.InferBeaconEvidence
+	(*InferPreparedInstance)(nil),        // 27: urnetwork.sidecar.InferPreparedInstance
+	(*InferInvokeRequest)(nil),           // 28: urnetwork.sidecar.InferInvokeRequest
+	(*InferInvokeUsage)(nil),             // 29: urnetwork.sidecar.InferInvokeUsage
 }
 var file_protocol_infer_proto_depIdxs = []int32{
 	7,  // 0: urnetwork.sidecar.InferCatalogAnswer.models:type_name -> urnetwork.sidecar.InferCatalogModel
@@ -2704,14 +2806,16 @@ var file_protocol_infer_proto_depIdxs = []int32{
 	18, // 13: urnetwork.sidecar.InferSettleAnswer.usage:type_name -> urnetwork.sidecar.InferSettleUsage
 	21, // 14: urnetwork.sidecar.InferDispute.device_usage:type_name -> urnetwork.sidecar.InferDisputeUsage
 	21, // 15: urnetwork.sidecar.InferDispute.provider_usage:type_name -> urnetwork.sidecar.InferDisputeUsage
-	26, // 16: urnetwork.sidecar.InferPrepareAnswer.instances:type_name -> urnetwork.sidecar.InferPreparedInstance
-	5,  // 17: urnetwork.sidecar.InferPrepareAnswer.nonce_authority:type_name -> urnetwork.sidecar.InferNonceAuthority
-	18, // 18: urnetwork.sidecar.InferInvokeUsage.usage:type_name -> urnetwork.sidecar.InferSettleUsage
-	19, // [19:19] is the sub-list for method output_type
-	19, // [19:19] is the sub-list for method input_type
-	19, // [19:19] is the sub-list for extension type_name
-	19, // [19:19] is the sub-list for extension extendee
-	0,  // [0:19] is the sub-list for field type_name
+	5,  // 16: urnetwork.sidecar.InferPrepareRequest.nonce_authority:type_name -> urnetwork.sidecar.InferNonceAuthority
+	27, // 17: urnetwork.sidecar.InferPrepareAnswer.instances:type_name -> urnetwork.sidecar.InferPreparedInstance
+	5,  // 18: urnetwork.sidecar.InferPrepareAnswer.nonce_authority:type_name -> urnetwork.sidecar.InferNonceAuthority
+	26, // 19: urnetwork.sidecar.InferPrepareAnswer.beacon_evidence:type_name -> urnetwork.sidecar.InferBeaconEvidence
+	18, // 20: urnetwork.sidecar.InferInvokeUsage.usage:type_name -> urnetwork.sidecar.InferSettleUsage
+	21, // [21:21] is the sub-list for method output_type
+	21, // [21:21] is the sub-list for method input_type
+	21, // [21:21] is the sub-list for extension type_name
+	21, // [21:21] is the sub-list for extension extendee
+	0,  // [0:21] is the sub-list for field type_name
 }
 
 func init() { file_protocol_infer_proto_init() }
@@ -2725,7 +2829,7 @@ func file_protocol_infer_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_protocol_infer_proto_rawDesc), len(file_protocol_infer_proto_rawDesc)),
 			NumEnums:      6,
-			NumMessages:   23,
+			NumMessages:   24,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

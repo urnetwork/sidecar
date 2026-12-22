@@ -139,6 +139,11 @@ func (self *ComputeEngine) teeRouteBroker(ctx context.Context, caller *ComputeCa
 		return nil
 	}
 	admission.account = broker.account
+	if beacon := self.beacon; beacon != nil {
+		broker.beacon = func(ctx context.Context, instanceIds []string) (*computeBeaconModelFetch, error) {
+			return beacon.ModelEvidence(ctx, chutes, route.modelId, instanceIds)
+		}
+	}
 	return broker
 }
 
