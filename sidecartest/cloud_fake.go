@@ -3,7 +3,8 @@
 // credential it carried for FS-144's scope and privacy checks. Its VMs write their boot line to the serial console when
 // the test says they booted, and an enclave's evidence lines when the test writes them (AppendConsole). An enclave
 // kind's VM keeps B and the nonce in its metadata beside the invite (EnclaveMetadata), and its VM alone can be deleted,
-// its data disk kept (DeleteVm, D-ENC-19). It names no real project, account or endpoint.
+// its data disk kept (DeleteVm, D-ENC-19). RestartVm gives the VM new boot values over the same disks and console, as a
+// restarted enclave's (cloud_enclave_restart.go). It names no real project, account or endpoint.
 
 package sidecartest
 
@@ -433,6 +434,19 @@ func (self *fakeCloudAdapter) ReplaceInvite(ctx context.Context, resources *side
 	return self.run("replace_invite", resources.StackId, func(stack *fakeCloudStack) error {
 		stack.invite = invite
 		stack.inviteCount += 1
+		return nil
+	})
+}
+
+// Stops the VM, writes its new boot values over the old and starts it, its disks and its console's earlier lines kept.
+func (self *fakeCloudAdapter) RestartVm(ctx context.Context, resources *sidecar.CloudStackResources, boot *sidecar.CloudVmBoot) error {
+	return self.run("restart", resources.StackId, func(stack *fakeCloudStack) error {
+		if stack.vmDeleted {
+			return errFakeCloudNoVm
+		}
+		stack.bootstrap, stack.nonce, stack.invite = slices.Clone(boot.Bootstrap), slices.Clone(boot.Nonce), boot.Invite
+		stack.inviteCount += 1
+		stack.state = FakeCloudRunning
 		return nil
 	})
 }

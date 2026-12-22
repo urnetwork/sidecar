@@ -28,8 +28,8 @@
 // wizard's memory alone (cloud_enclave_create.go): a create pending "admission" goes on in the next call. A world
 // without CloudWorldEnclaves has no enclave provider.
 //
-// A VM the wizard deletes alone, after a refusal, or with its stack, ends: its guest's boot is cancelled and its
-// Sidecar closed.
+// A VM the wizard deletes alone, after a refusal, or with its stack, or stops, ends: its guest's boot is cancelled and
+// its Sidecar closed. One it restarts ends too, and the stack's VM boots a new guest on its new boot values.
 //
 // The network's `enclaves` feature (DESIGN-COMPUTE §16.6, QD-1672) must be one the process implements, or every log
 // refuses the admission. This build registers none, so a caller adds it under sidecar_testhooks
@@ -553,6 +553,17 @@ func (self *CloudWorld) endEnclaveVm(stackId sidecar.Id) {
 	if guest != nil {
 		guest.end()
 	}
+}
+
+// Ends the stack's enclave VM and forgets it, so the same VM boots another guest.
+func (self *CloudWorld) dropEnclaveVm(stackId sidecar.Id) {
+	if self.enclaves == nil {
+		return
+	}
+	self.endEnclaveVm(stackId)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	delete(self.enclaves.guests, stackId)
 }
 
 // Ends every enclave VM.

@@ -96,3 +96,37 @@ func fs145ApproveCreate(ctx context.Context, world *fs145World, params *sidecar.
 	}
 	return stackId, nil
 }
+
+// The restart of name's running enclave waits for a kind 19 request of its own, which names the next incarnation of the
+// same enclave, while the one that runs is left alone. The requester cannot decide it; the phone does.
+func fs145ApproveRestart(ctx context.Context, world *fs145World, name string, status *sidecar.CloudStackStatus) error {
+	record := status.Record
+	if status.Pending != "approval" || record == nil || record.Prior == nil || record.Step != sidecar.CloudStepNone ||
+		record.SidecarId != nil || record.InviteCount != 0 || record.ApprovalId == nil || record.EnclaveId == nil || record.Resources == nil {
+		return fmt.Errorf("%s's restart does not wait for its approval: %+v, %+v", name, status, record)
+	}
+	if vm := world.world.EnclaveVm(record.StackId); vm == nil || vm.Ended || vm.SidecarId != record.Prior.SidecarId || !world.world.Admitted(vm.SidecarId) {
+		return fmt.Errorf("%s was touched before its restart was approved: %+v", name, vm)
+	}
+	approvals := world.approvals
+	request := approvals.Log().Request(*record.ApprovalId)
+	if request == nil || request.Request == nil || request.Action == nil || !bytes.Equal(record.EnclaveAction, request.Action.Bytes) ||
+		request.Action.Action.GetKind() != uint32(sidecar.SidecarActionEnclaveCreate) {
+		return fmt.Errorf("%s has no matching restart request", name)
+	}
+	fields := request.Action.Action.GetEnclave()
+	if !bytes.Equal(fields.GetEnclaveId(), record.EnclaveId.Bytes()) || fields.GetIncarnation() != record.Incarnation ||
+		record.Incarnation != max(record.Prior.Incarnation, 1)+1 {
+		return fmt.Errorf("%s requested incarnation %d in place of %d", name, fields.GetIncarnation(), record.Prior.Incarnation)
+	}
+	until := time.UnixMilli(request.Request.GetNotAfterMillis())
+	own, err := approvals.SignDecision(*record.ApprovalId, 1, until, approvals.Laptop, approvals.State().Pin())
+	if err != nil {
+		return err
+	}
+	var refusal *sidecar.SpendRefusal
+	if _, err := approvals.Gate().Inbox().Receive(ctx, own); !errors.As(err, &refusal) || refusal.Code != sidecar.SpendRefusalSigner {
+		return fmt.Errorf("%s's restart needed a signer refusal, got %v", name, err)
+	}
+	return approvals.Approve(ctx, *record.ApprovalId, 1, until, nil)
+}

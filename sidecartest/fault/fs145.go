@@ -40,12 +40,12 @@
 //     on that path. So a measurement the policy holds and the sums do not, and a VCEK-signed AWS report, are not
 //     refused here; the provider must call it first (incomplete, STORAGE-814 T71/T70's seam).
 //   - Recorded reports from the clouds: the TEE here is synthetic; 22.9's clouds row runs the real ones (T4).
-//   - The lifecycle clauses: an image update's planned move (a VM from the new image taking over the data disk, make
-//     before break, FS-142's cloud case) and a delete of a VM that holds the store, refused until the store moved
-//     (FS-132) or the person, offered an export (FS-138), confirmed losing it, a kill between keeping the choice. T71
-//     held the next incarnation on the same disk and TestCloudEnclaveDeleteKeepsStoreChoice (cloud_enclave_create.go
-//     refuses after an interrupted evidence, QD-1669), so they and the checks the catalog names for them, FI-31's
-//     local store and FI-33's migration witness, join this schedule when those land.
+//   - The lifecycle clauses. A restart is scope4_restart.go's schedule. An image update's planned move, make before
+//     break (cloud_enclave_update.go), needs a cloud of two VMs a stack, which CloudWorld does not model:
+//     cloud_enclave_update_test.go and cloud_gcp_update_test.go hold it. A delete of a VM that holds the store, refused
+//     until the store moved (FS-132) or the person, offered an export (FS-138), confirmed losing it, is
+//     TestCloudEnclaveDeleteKeepsStoreChoice's; it and the checks the catalog names, FI-31's local store and FI-33's
+//     migration witness, join this schedule when they land.
 //
 // T3 (STORAGE-814 T75) runs this builder in server's sidecart3 (TestFs145OnT3, RunRow) over t3-sidecars-seam, the
 // device and each guest Sidecars of the Net's sidecar tier. There the device's overlay session to a guest that has just
@@ -186,6 +186,13 @@ func (self *fs145Tee) arm(fault fs145Fault) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.next = &fault
+}
+
+// stackId's VM, which ran before, takes fault from its next boot on.
+func (self *fs145Tee) armStack(stackId sidecar.Id, fault fs145Fault) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.faults[stackId] = fault
 }
 
 // The fault of stackId's VM: the one armed when it first quoted, kept for its later quotes.
@@ -447,32 +454,8 @@ func fs145Admitted(world *fs145World, cloud string, kind string, name string) *S
 		if result.Pending != "" {
 			return fmt.Errorf("%s's create waits for %q", name, result.Pending)
 		}
-		stackId, err := world.stack(name)
-		if err != nil {
+		if err := fs145Stands(ctx, world, kind, name); err != nil {
 			return err
-		}
-		record := world.world.Stacks().Record(stackId)
-		if record == nil || record.SidecarId == nil || record.EnclaveId == nil || record.Step != sidecar.CloudStepDesignate {
-			return fmt.Errorf("%s's record is not done: %+v", name, record)
-		}
-		capabilities, admitted := fs145Capabilities(world, *record.SidecarId)
-		persistent := capabilities&uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PERSISTENT_DISK) != 0
-		agents := capabilities&uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE) != 0
-		if !admitted || !persistent || agents != (kind == sidecar.CloudKindAgentsEnclave) {
-			return fmt.Errorf("%s's sidecar is admitted %t with capabilities %#x", name, admitted, capabilities)
-		}
-		if designated := fs145Designated(world, *record.SidecarId); designated != (kind == sidecar.CloudKindIndexerEnclave) {
-			return fmt.Errorf("%s's sidecar designated %t", name, designated)
-		}
-		if err := fs145Kept(ctx, world, record); err != nil {
-			return fmt.Errorf("%s's settings: %w", name, err)
-		}
-		vm, err := world.world.AwaitEnclaveBoot(ctx, stackId)
-		if err != nil {
-			return err
-		}
-		if vm.SidecarId != *record.SidecarId || !vm.SettingsTaken || !vm.Mounted || !vm.Joined || vm.BootErr != nil {
-			return fmt.Errorf("%s's guest: %+v", name, vm)
 		}
 		if fs145Outcomes(world, sidecar.SupportLogCodeEnclaveEvidenceVerified) != passed+1 || fs145Outcomes(world, sidecar.SupportLogCodeEnclaveEvidenceRefused) != refused {
 			return fmt.Errorf("%s's verification logged %v", name, world.world.EnclaveOutcomes())
@@ -481,8 +464,41 @@ func fs145Admitted(world *fs145World, cloud string, kind string, name string) *S
 	})
 }
 
-// The member's vault names a made agents' enclave under its own name, running as the stack's sidecar, and holds nothing
-// of an indexer enclave, which reads no vault.
+// name's enclave of kind runs as its record's incarnation: admitted with its bits, designated where it is the indexer,
+// and its guest settled, on its disk and joined.
+func fs145Stands(ctx context.Context, world *fs145World, kind string, name string) error {
+	stackId, err := world.stack(name)
+	if err != nil {
+		return err
+	}
+	record := world.world.Stacks().Record(stackId)
+	if record == nil || record.SidecarId == nil || record.EnclaveId == nil || record.Prior != nil || record.Step != sidecar.CloudStepDesignate {
+		return fmt.Errorf("%s's record is not done: %+v", name, record)
+	}
+	capabilities, admitted := fs145Capabilities(world, *record.SidecarId)
+	persistent := capabilities&uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PERSISTENT_DISK) != 0
+	agents := capabilities&uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE) != 0
+	if !admitted || !persistent || agents != (kind == sidecar.CloudKindAgentsEnclave) {
+		return fmt.Errorf("%s's sidecar is admitted %t with capabilities %#x", name, admitted, capabilities)
+	}
+	if designated := fs145Designated(world, *record.SidecarId); designated != (kind == sidecar.CloudKindIndexerEnclave) {
+		return fmt.Errorf("%s's sidecar designated %t", name, designated)
+	}
+	if err := fs145Kept(ctx, world, record); err != nil {
+		return fmt.Errorf("%s's settings: %w", name, err)
+	}
+	vm, err := world.world.AwaitEnclaveBoot(ctx, stackId)
+	if err != nil {
+		return err
+	}
+	if vm.SidecarId != *record.SidecarId || !vm.SettingsTaken || !vm.Mounted || !vm.Joined || vm.BootErr != nil {
+		return fmt.Errorf("%s's guest: %+v", name, vm)
+	}
+	return nil
+}
+
+// The member's vault names a made agents' enclave under its own name, running as the stack's sidecar with each of its
+// incarnations kept, and holds nothing of an indexer enclave, which reads no vault.
 func fs145Kept(ctx context.Context, world *fs145World, record *sidecar.CloudStackRecord) error {
 	read, err := world.world.EnclaveFiles().Read(ctx, *record.EnclaveId)
 	if err != nil {
@@ -495,10 +511,11 @@ func fs145Kept(ctx context.Context, world *fs145World, record *sidecar.CloudStac
 		}
 		return nil
 	}
-	if file == nil || file.Name == "" || file.Name != record.Name || file.Provider != record.Cloud || file.Label == "" || len(file.Incarnations) != 1 {
+	if file == nil || file.Name == "" || file.Name != record.Name || file.Provider != record.Cloud || file.Label == "" ||
+		len(file.Incarnations) != int(max(record.Incarnation, 1)) {
 		return fmt.Errorf("the file is %+v", file)
 	}
-	incarnation := file.Incarnations[0]
+	incarnation := file.Incarnations[len(file.Incarnations)-1]
 	if incarnation.Step != sidecar.EnclaveStepRunning || incarnation.SidecarId == nil || *incarnation.SidecarId != *record.SidecarId ||
 		!bytes.Equal(incarnation.Bootstrap, record.Bootstrap) {
 		return fmt.Errorf("the incarnation is at step %d as %v", incarnation.Step, incarnation.SidecarId)

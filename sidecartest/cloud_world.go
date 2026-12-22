@@ -982,11 +982,15 @@ func (self *CloudWorldAdapter) Start(ctx context.Context, stack *sidecar.CloudSt
 	})
 }
 
-// Stops the VM.
+// Stops the VM; an enclave VM's guest ends with it.
 func (self *CloudWorldAdapter) Stop(ctx context.Context, stack *sidecar.CloudStackResources) error {
-	return self.do("stop", stack.StackId, func() error {
+	err := self.do("stop", stack.StackId, func() error {
 		return self.inner.Stop(ctx, stack)
 	})
+	if err == nil || errors.Is(err, ErrCloudWorldAnswerLost) {
+		self.world.endEnclaveVm(stack.StackId)
+	}
+	return err
 }
 
 // Resizes the stopped VM and grows its disk.
@@ -1087,6 +1091,31 @@ func (self *CloudWorldAdapter) DeleteVm(ctx context.Context, stack *sidecar.Clou
 	})
 	if err == nil || errors.Is(err, ErrCloudWorldAnswerLost) {
 		self.world.endEnclaveVm(stack.StackId)
+	}
+	return err
+}
+
+// Restarts the VM on new boot values: the guest that ran ends, and the next boots where AutoBoot holds, whether or not
+// the cloud's answer came back.
+func (self *CloudWorldAdapter) RestartVm(ctx context.Context, stack *sidecar.CloudStackResources, boot *sidecar.CloudVmBoot) error {
+	restarter, ok := self.inner.(sidecar.CloudVmRestarter)
+	if !ok {
+		return errors.New("the fake restarts no VM")
+	}
+	err := self.do("restart", stack.StackId, func() error {
+		return restarter.RestartVm(ctx, stack, boot)
+	})
+	if err != nil && !errors.Is(err, ErrCloudWorldAnswerLost) {
+		return err
+	}
+	self.world.dropEnclaveVm(stack.StackId)
+	self.world.stateLock.Lock()
+	autoBoot := self.world.autoBoot
+	self.world.stateLock.Unlock()
+	if autoBoot {
+		if _, bootErr := self.world.BootVm(self.cloud, stack.StackId); bootErr != nil {
+			return fmt.Errorf("the VM did not boot: %w", bootErr)
+		}
 	}
 	return err
 }
