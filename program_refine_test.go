@@ -234,6 +234,27 @@ func TestProgramRefineDeclineKeepsPlainWorker(t *testing.T) {
 	}
 }
 
+// A budget short of refining's cost is asked for once, and the raise the person approves pays for the refinement: the
+// reference run and both improver sessions are called.
+func TestProgramRefineApprovedRaiseRefines(t *testing.T) {
+	world, raiser := newHarnessRunBudgetRaiseWorld(t)
+	// Sixteen calls at their worst case fit twice this cap and not the cap itself.
+	agent := world.agent(t, &HarnessAgentSpec{Budget: &HarnessBudget{Id: NewId(), RunNanoUsd: 9 * harnessRunBudgetTestWorstCase}}).(*harnessAgent)
+	model, err := world.harness.modelEntry(t.Context(), agent.currentModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.refinement = model
+	world.router.script(harnessTextCall("Drafted."), harnessTextCall("no edit"), harnessTextCall("no edit"), harnessTextCall("no edit"), harnessTextCall("no edit"))
+	var messages []*HarnessPiMessage
+	if err := agent.programAttempts(t.Context(), "Draft release notes.", &messages); err != nil {
+		t.Fatal(err)
+	}
+	if len(raiser.raises) != 1 || len(world.router.made()) != 5 {
+		t.Fatalf("an approved raise: %d asks, %d refinement calls", len(raiser.raises), len(world.router.made()))
+	}
+}
+
 // The enabled state on the owner's page carries the terms the owner reviewed. A tagged
 // sidecar cannot read even the current choice.
 func TestProgramRefineOwnerPage(t *testing.T) {

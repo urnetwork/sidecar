@@ -145,7 +145,8 @@ func (self *harnessAgent) attemptBudget(ctx context.Context) (int, *HarnessBudge
 	if !known {
 		return 0, nil
 	}
-	room = min(room, self.spec.Budget.RunNanoUsd-min(self.spec.Budget.RunNanoUsd, self.runCharge()))
+	cap := self.runBudgetCap()
+	room = min(room, cap-min(cap, self.runCharge()))
 	cost, ok := self.harness.runBudgets.WorstCase(worker.Entry)
 	if !ok || room < cost {
 		return 0, nil

@@ -239,7 +239,8 @@ func (self *harnessAgent) refinementDraft(ctx context.Context, scope, evidence, 
 // The up-front estimate covers all admitted probe turns, each correction, and at least the
 // first kept turn. Every actual call still gets its own ledger hold and settlement.
 func (self *harnessAgent) refinementFits(worker *InferCatalogResolution) bool {
-	if self.spec.Budget == nil || self.spec.Budget.RunNanoUsd == 0 {
+	cap := self.runBudgetCap()
+	if cap == 0 {
 		return true
 	}
 	var required uint64
@@ -266,7 +267,6 @@ func (self *harnessAgent) refinementFits(worker *InferCatalogResolution) bool {
 		return true
 	}
 	room, known := self.observedRunBudgetRoom()
-	cap := self.spec.Budget.RunNanoUsd
 	return known && min(room, cap-min(cap, self.runCharge())) >= required
 }
 
