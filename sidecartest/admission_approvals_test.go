@@ -342,6 +342,66 @@ func TestOpenDeviceAdmissionReadsTheBinding(t *testing.T) {
 	}
 }
 
+// api lists an attacker's device as a colleague's. Its item names the colleague, as api said, and carries the number of
+// the key the device signed itself, which is not the one the colleague reads from their own device. An answer that is
+// not the device's own binding opens nothing.
+func TestAWronglyListedDeviceShowsItsOwnNumber(t *testing.T) {
+	world := newTestApprovalsWorld(t)
+	admission := world.Admission()
+	owner := admission.Owner()
+	memberId, _ := admission.ConsentedMember("m")
+	approver := world.AddHost("owner laptop", owner.MemberId, owner, 0)
+	enrolled := func(name string) *sidecar.SidecarIdentity {
+		testSidecar, err := world.net.AddSidecarIn(name, admission.NetworkId(), sidecar.DefaultSidecarSettings())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return testSidecar.Sidecar().Identity()
+	}
+	genesisChain := admission.GenesisChain()
+	number := func(identity *sidecar.SidecarIdentity) string {
+		safetyNumber, err := sidecar.SafetyNumber(genesisChain[:], bridge.SigningKeyHash(identity.IdentityPublicKey))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return safetyNumber
+	}
+	colleague, attacker := enrolled("m phone"), enrolled("attacker phone")
+	running := approver.Sidecar.Sidecar()
+	if _, err := running.OpenDeviceAdmission(admission.Context(), attacker.SidecarId, memberId); err != nil {
+		t.Fatal(err)
+	}
+	item := testAdmissionItem(approver, attacker.SidecarId)
+	if item == nil || item.MemberId == nil || *item.MemberId != memberId || item.SafetyNumber != number(attacker) || item.SafetyNumber == number(colleague) {
+		t.Fatalf("the attacker's device: %+v, the colleague's own shows %s", item, number(colleague))
+	}
+
+	api, err := world.net.Api()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lie := range []*FakeApiIdentityLie{
+		{FromId: attacker.SidecarId, Key: true},
+		{FromId: attacker.SidecarId, Binding: true},
+		{FromId: attacker.SidecarId, Key: true, Binding: true},
+	} {
+		api.SetIdentityLie(colleague.SidecarId, lie)
+		if _, err := running.OpenDeviceAdmission(admission.Context(), colleague.SidecarId, memberId); !errors.Is(err, sidecar.ErrSidecarAdmissionIdentity) {
+			t.Errorf("the attacker's key %t and binding %t as the colleague's: %v", lie.Key, lie.Binding, err)
+		}
+		if item := testAdmissionItem(approver, colleague.SidecarId); item != nil {
+			t.Errorf("the attacker's key %t and binding %t opened %+v", lie.Key, lie.Binding, item)
+		}
+	}
+	api.SetIdentityLie(colleague.SidecarId, nil)
+	if _, err := running.OpenDeviceAdmission(admission.Context(), colleague.SidecarId, memberId); err != nil {
+		t.Fatal(err)
+	}
+	if item := testAdmissionItem(approver, colleague.SidecarId); item == nil || item.SafetyNumber != number(colleague) {
+		t.Fatalf("the colleague's own: %+v, want %s", item, number(colleague))
+	}
+}
+
 // Two approvers holding a request for one device: the first yes settles it for the other, whose item closes with
 // nothing signed.
 func TestAnotherApproversYesClosesTheRequest(t *testing.T) {
