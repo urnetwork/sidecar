@@ -66,6 +66,43 @@ func TestAttachedHookEndOfTurn(t *testing.T) {
 	}
 }
 
+// Only a session's start takes the open threads, in the shape its harness adds as context, and only from the harnesses
+// that document one.
+func TestAttachedHookContextAtSessionStart(t *testing.T) {
+	ingest := sidecar.DefaultSidecarSettings().Ingest
+	const payload = `{"session_id":"ours","hook_event_name":"SessionStart","source":"startup"}`
+	reply := &HookTaskReply{Version: 1, Session: "ours", Kind: "context", Text: "2 threads"}
+	const want = `{"hookSpecificOutput":{"additionalContext":"2 threads","hookEventName":"SessionStart"}}`
+	for _, harness := range []string{claudeHookHarness, codexHookHarness} {
+		adapter, ok := HookAdapterFor(harness)
+		if !ok {
+			t.Fatalf("no adapter for %s", harness)
+		}
+		event, err := adapter.Parse([]byte(payload), ingest)
+		if err != nil {
+			t.Fatalf("%s: %v", harness, err)
+		}
+		if got := string(reply.Answer(event, ingest.PayloadByteCount)); got != want || !HookTakesContext(event) {
+			t.Errorf("%s answered %q, want %q", harness, got, want)
+		}
+		event.Harness = geminiHookHarness
+		if got := reply.Answer(event, ingest.PayloadByteCount); got != nil || HookTakesContext(event) {
+			t.Errorf("a harness whose shape is not known was answered %q", got)
+		}
+	}
+	adapter, _ := HookAdapterFor(claudeHookHarness)
+	prompt, err := adapter.Parse([]byte(`{"session_id":"ours","hook_event_name":"UserPromptSubmit","prompt":"go"}`), ingest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reply.Answer(prompt, ingest.PayloadByteCount); got != nil {
+		t.Errorf("a prompt was answered %q", got)
+	}
+	if ingest.HookContextTimeout <= sidecar.DefaultThreadSettings().OpeningWait {
+		t.Error("the hook leaves before the daemon answers")
+	}
+}
+
 // The daemon rejects incompatible opt-ins before consulting an offer.
 // Old acknowledgements and plain waits have no implicit event payload.
 func TestAttachedHookSeparateModes(t *testing.T) {
