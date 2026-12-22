@@ -297,7 +297,7 @@ type inferFormTestHalf struct {
 	forms map[string]InferApiForm
 }
 
-// See inferApiFormHalf.
+// See inferProviderHalfForms.
 func (self *inferFormTestHalf) ApiForm(providerModelId string) InferApiForm {
 	if form, ok := self.forms[providerModelId]; ok {
 		return form
