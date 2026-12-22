@@ -119,6 +119,10 @@ type urNetworkStatus struct {
 	Config       string `json:"config,omitempty"`
 	ConfigReason string `json:"config_reason,omitempty"`
 	ConfigPin    uint64 `json:"config_pin,omitempty"`
+	// Where the log is held (§16.6): the position of the base that turned on the features ConfigLacks names, which this
+	// release does not implement. Nothing past it applies here before an update. Zero while the log follows on.
+	ConfigHeldAt uint64 `json:"config_held_at,omitempty"`
+	ConfigLacks  string `json:"config_lacks,omitempty"`
 	// The search index's share of the network's storage as the Sidecar last read it (D-QUOTA-10): counts and a time,
 	// nothing secret. Absent before any read.
 	IndexShare *sidecar.SidecarIndexShare `json:"index_share,omitempty"`
@@ -287,10 +291,20 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 			followerStatus := follower.Status()
 			networkStatus.Config, networkStatus.ConfigReason = string(followerStatus.State), followerStatus.Reason
 			networkStatus.ConfigPin = followerStatus.Pin.GetVersion()
+			if client := follower.Client(); client != nil {
+				networkStatus.setConfigHold(client.Fork())
+			}
 		}
 		statuses = append(statuses, networkStatus)
 	}
 	return statuses
+}
+
+// Names the hold the log stands at, if stop is one, so a held network never reads as one that follows (START-6).
+func (self *urNetworkStatus) setConfigHold(stop *sidecar.ConfigForkError) {
+	if stop.Held() && !stop.Rederiving {
+		self.ConfigHeldAt, self.ConfigLacks = stop.N, stop.UpgradeRequired.String()
+	}
 }
 
 // The name a person knows a hosted network by, empty while its label table holds none.
@@ -805,6 +819,9 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			return err
 		}
 	}
+	// the clock the hosted networks' api answers give, so a wrong clock here is named as one (device_clock.go)
+	sidecar.SetDeviceClockSkewSource(daemon)
+	defer sidecar.SetDeviceClockSkewSource(nil)
 	// §28.7's support log: this process's ring under <state>/support-log, which every Sidecar the daemon hosts writes
 	// through; its stop is recorded last, after every Sidecar has closed (cmd_support.go)
 	stopSupportLog, err := startUrSupportLog(daemon, stateDirectory, settings, ephemeral, autoSpawned, log)
