@@ -78,6 +78,11 @@ func newHarnessWorkspace(args *harnessWorkspaceArgs) (*harnessWorkspace, error) 
 	}, nil
 }
 
+// Whether its files are the agents' container's own, in the agents' image, and not a directory of its own.
+func (self *harnessWorkspace) inContainer() bool {
+	return self.container != nil
+}
+
 // The workspace's root on this host, for the bundled git's worktrees, which live beneath it; never shown to a model.
 func (self *harnessWorkspace) HostPath() string {
 	return self.hostPath
