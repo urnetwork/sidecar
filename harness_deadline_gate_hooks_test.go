@@ -548,3 +548,93 @@ func TestHarnessDeadlineReviewAfterLaterItem(t *testing.T) {
 		before = agent.reviewer
 	}
 }
+
+// DUE-28. A runner says nothing of a constant outside any function, so a change
+// to one has no evidence and is offered. Go's stand-in here writes the profile
+// that go test writes for these lines, in which Retry never runs.
+func TestHarnessDeadlineUnreportedLinesAreOffered(t *testing.T) {
+	const runner = `#!/bin/sh
+for word; do
+    case $word in -coverprofile=*) cat > "${word#-coverprofile=}" <<'END'
+mode: set
+example.com/login/login.go:7.30,9.2 1 1
+example.com/login/login.go:11.18,13.2 1 0
+END
+    esac
+done
+`
+	const code = "package login\n\n// The tries after the first.\nconst retryLimit = 3\n\n// Signs name in.\nfunc Login(name string) int {\n\treturn 500\n}\n\nfunc Retry() int {\n\treturn retryLimit\n}\n"
+	tools := t.TempDir()
+	if err := os.WriteFile(filepath.Join(tools, "go"), []byte(runner), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", tools+string(os.PathListSeparator)+os.Getenv("PATH"))
+	const table = "RATES = (\n    500,\n    501,\n)\n\n\ndef refuse(code):\n    return code in RATES\n\n\n"
+	python := table + testGateFixed
+	goFixed := strings.Replace(code, "return 500", "return 200", 1)
+	goTidy := strings.NewReplacer("return 200", "return 100 + 100", "// Signs name in.", "// Signs the person called name in.").Replace(goFixed)
+	for _, each := range []struct {
+		file, test                 string
+		files                      map[string]string
+		fixed, tidy, reach, change string
+	}{
+		{"login.go", "go test ./...", map[string]string{"go.mod": "module example.com/login\n", "login.go": code, "login_test.go": "package login\n"},
+			goFixed, goTidy, strings.Replace(goTidy, "retryLimit = 3", "retryLimit = 0", 1), "retryLimit"},
+		{"login.py", testGateTest, map[string]string{"login.py": table + testGateCode, "test_login.py": testGateTests},
+			python, strings.Replace(python, "    return 200", "    # Every name is known.\n    return 100 + 100", 1),
+			strings.Replace(strings.Replace(python, "    return 200", "    # Every name is known.\n    return 100 + 100", 1), "    501,", "    502,", 1), "RATES"},
+	} {
+		plan := func(done bool) string {
+			return strings.ReplaceAll(testGatePlan(t, done, "Tidy the handler", "Change the limit"), `"login.py"`, `"`+each.file+`"`)
+		}
+		run := newTestGateRunOf(t, each.files, nil, &HarnessAgentSpec{Test: each.test})
+		run.world.router.script(
+			harnessToolsCall([3]string{"plan", AgentToolWorkPlan, plan(false)}),
+			harnessToolsCall(testGateWrite(t, "fix", [2]string{each.file, each.fixed})),
+			harnessToolsCall([3]string{"done", AgentToolWorkPlan, plan(true)}),
+			harnessTextCall("The login is fixed."),
+			harnessToolsCall(testGateWrite(t, "tidy", [2]string{each.file, each.tidy})),
+			harnessTextCall("The handler is tidy."),
+			harnessToolsCall(testGateWrite(t, "reach", [2]string{each.file, each.reach})),
+			harnessTextCall("The limit is changed."),
+		)
+		harnessPromptIdle(t, run.agent, "Make the login tests pass")
+		results := run.results(t)
+		if len(results) != 3 || results[0].Stage != "delivered" || results[1].Stage != "kept" {
+			t.Fatalf("%s: the covered lines came to %+v", each.file, results)
+		}
+		if results[2].Stage != "tried, not kept" || !strings.Contains(results[2].Detail, "Offer this change separately") {
+			t.Fatalf("%s: the change to %s came to %+v", each.file, each.change, results[2])
+		}
+	}
+}
+
+// Lines that do nothing by themselves are no reason to offer a change, and an
+// import the build checks is none either.
+func TestHarnessIdleLines(t *testing.T) {
+	for text, idle := range map[string]bool{
+		"": true, "}": true, "})": true, "// A comment.": true, "//": true,
+		"const limit = 0": false, "//go:embed rates.json": false, "// +build linux": false, "// #define LIMIT 0": false, "{\"a\", 1},": false, "type rate int": false,
+	} {
+		if harnessGoIdle.MatchString(text) != idle {
+			t.Errorf("Go's %q is idle: %t", text, !idle)
+		}
+	}
+	for text, idle := range map[string]bool{
+		"": true, ")": true, "},": true, "# A comment": true, "else:": true, "finally:  # always": true, "try:": true,
+		"501,": false, "\"\"\"The rates.\"\"\"": false, "else: return 0": false, "limit = 0": false,
+	} {
+		if harnessPythonIdle.MatchString(text) != idle {
+			t.Errorf("Python's %q is idle: %t", text, !idle)
+		}
+	}
+	lines := harnessGoImportLines("package login\n\nimport \"fmt\"\n\nimport (\n\t\"os\"\n\t_ \"embed\"\n\tnet \"net/http\"\n)\n\nconst limit = 3\n")
+	for number, held := range map[int]bool{1: false, 3: true, 5: true, 6: true, 7: false, 8: true, 11: false} {
+		if lines[number] != held {
+			t.Errorf("line %d is an import: %t", number, !held)
+		}
+	}
+	if lines := harnessGoImportLines("package login\n\nimport \"C\"\n"); lines[3] {
+		t.Error("a C preamble passed as an import")
+	}
+}
