@@ -16,6 +16,9 @@
 // Code's onFailure block and Cursor's failClosed read as stop, and which blocks a Codex PreToolUse while it runs: no
 // daemon answering, a refusal, an answer past the bound or a failed call. A payload that could not be read is not
 // the daemon's to take, so it fails open as before.
+//
+// --tui is on the commands of Grok Build's TUI's own file, which the daemon takes a TUI's events from alone
+// (mcp's hook_grok_tui.go).
 
 package main
 
@@ -39,7 +42,7 @@ import (
 func init() {
 	registerUrCommand(&urCommand{
 		name:    "hook",
-		usage:   "  ur hook <harness> [--required]\n  ur hook <harness> --wait [--session=<id>] [--follow]\n  ur hook <harness> --sidecar",
+		usage:   "  ur hook <harness> [--required] [--tui]\n  ur hook <harness> --wait [--session=<id>] [--follow]\n  ur hook <harness> --sidecar",
 		summary: "pass a harness hook's payload to the daemon: " + strings.Join(mcp.HookHarnesses(), ", "),
 		run:     runUrHook,
 	})
@@ -81,7 +84,7 @@ func runUrHook(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		fmt.Fprintf(cli.stderr, "ur hook: the payload could not be read: %s\n", err)
 		return nil
 	}
-	params := &mcp.HookEventParams{ByteCount: byteCount, Oversize: oversize}
+	params := &mcp.HookEventParams{ByteCount: byteCount, Oversize: oversize, Tui: urOptionBool(options, "--tui")}
 	var reply *mcp.HookFileReply
 	if !oversize {
 		params.Payload = payload

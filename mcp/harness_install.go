@@ -163,6 +163,8 @@ type harnessTemplate struct {
 	cloudKeyFile string
 	// The fail-closed form (HarnessInstallArgs.RecordRequired).
 	recordRequired bool
+	// The entries of Grok Build's TUI's own file (hook_grok_tui.go).
+	grokTui bool
 	// The telemetry pair the exporter's settings name, nil for none (HarnessInstallArgs.Telemetry).
 	telemetry *HarnessTelemetry
 	// The sidecar skill's installed-enclave rendering (HarnessInstallArgs.Enclave), and support's skill beside it
@@ -212,6 +214,9 @@ func (self *harnessTemplate) hookCommand() string {
 	}
 	if self.recordRequired {
 		command += " " + HarnessHookRequiredFlag
+	}
+	if self.grokTui {
+		command += " " + GrokHookTuiFlag
 	}
 	return command
 }
