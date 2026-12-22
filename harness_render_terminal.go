@@ -442,8 +442,12 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 }
 
 // A registered card through its type's terminal rendering, each line sanitized and printed in the renderer's style; a
-// type this build does not know prints a note.
+// type this build does not know prints a note, and one whose content the daemon kept from this view prints nothing.
 func (self *HarnessTerminalRenderer) cardWithLock(prefix string, event *HarnessEvent) {
+	withheld := false
+	if event.Decode("withheld", &withheld) && withheld {
+		return
+	}
 	render := HarnessEventTerminalRendering(event.Type)
 	if render == nil {
 		self.noteWithLock(prefix, fmt.Sprintf("(a %s event this build does not show)", event.Type))
