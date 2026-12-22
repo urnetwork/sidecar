@@ -208,3 +208,69 @@ func TestUrUninstallDaemonPurgeDeclinedDeletesNothing(t *testing.T) {
 		}
 	}
 }
+
+// A key store that is locked for deletes.
+type testLockedKeyStore struct {
+	sidecar.SidecarKeyStore
+}
+
+func (self *testLockedKeyStore) DeleteSecret(name string) sidecar.SidecarKeyStoreStatus {
+	return sidecar.SidecarKeyStoreLocked
+}
+
+// --purge deletes ur's item from the system's key store before the state that names it (§5.8, §5.9), and nobody else's; a
+// key store that is locked keeps the state, so running it again finishes.
+func TestUrUninstallDaemonPurgeDeletesTheKeyStoreItem(t *testing.T) {
+	for _, locked := range []bool{false, true} {
+		runner := &testUnitRunner{}
+		target := &testStoreUrDaemonTarget{testIndexerUrDaemonTarget: testIndexerUrDaemonTarget{order: runner}}
+		daemon := startTestStoreUrDaemon(t, target, &testUrMigrations{})
+		cli, _, _ := newTestStoreUninstallCli(t, daemon.socketPath, runner, "y")
+		state := filepath.Join(t.TempDir(), "state")
+		backend, err := sidecar.NewSidecarOsBackend(state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		store := sidecar.NewSidecarMemoryKeyStore()
+		if status := store.PutSecret("another program's", []byte("synthetic")); status != sidecar.SidecarKeyStoreOk {
+			t.Fatal(status)
+		}
+		instance, err := sidecar.NewSidecarInstance(t.Context(), &sidecar.SidecarInstanceArgs{Backend: backend, KeyStore: store, Settings: sidecar.DefaultSidecarSettings()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := instance.Unlock(nil); err != nil {
+			t.Fatal(err)
+		}
+		instance.Close()
+		names, err := sidecar.SidecarUnlockItemNames(backend, sidecar.DefaultSidecarSettings().KeychainSettings)
+		if err != nil || len(names) == 0 {
+			t.Fatalf("the state names %v: %v", names, err)
+		}
+		if _, status := store.GetSecret(names[0]); status != sidecar.SidecarKeyStorePresent {
+			t.Fatalf("the instance's item is %v", status)
+		}
+		cli.stateDirectory = func(string) (string, error) { return state, nil }
+		cli.systemKeyStore = func(string) (sidecar.SidecarKeyStore, error) {
+			if locked {
+				return &testLockedKeyStore{SidecarKeyStore: store}, nil
+			}
+			return store, nil
+		}
+		stderr := &strings.Builder{}
+		cli.stdout, cli.stderr = &strings.Builder{}, stderr
+		code := cli.main(context.Background(), []string{"ur", "--instance", "work", "uninstall-daemon", "--purge"})
+		_, status := store.GetSecret(names[0])
+		_, stateErr := os.Stat(state)
+		if locked {
+			if code == urExitOk || status != sidecar.SidecarKeyStorePresent || stateErr != nil || !strings.Contains(stderr.String(), "unlock the key store and run it again") {
+				t.Errorf("locked: exit %d %q, the item %v, the state %v", code, stderr.String(), status, stateErr)
+			}
+		} else if code != urExitOk || status != sidecar.SidecarKeyStoreAbsent || !errors.Is(stateErr, os.ErrNotExist) {
+			t.Errorf("exit %d %q, the item %v, the state %v", code, stderr.String(), status, stateErr)
+		}
+		if _, status := store.GetSecret("another program's"); status != sidecar.SidecarKeyStorePresent {
+			t.Errorf("another program's item is %v", status)
+		}
+	}
+}

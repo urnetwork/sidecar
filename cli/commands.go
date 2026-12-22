@@ -237,6 +237,8 @@ type urCli struct {
 	unitRunner func(cli *urCli) unitRunner
 	// <state> of an instance
 	stateDirectory func(instance string) (string, error)
+	// The host's own key store for the instance with this state, nil where it has none (newOsKeyStore).
+	systemKeyStore func(stateDirectory string) (sidecar.SidecarKeyStore, error)
 	// a socket session past its status line, the daemon's dial answered (cmd_socket.go): socketSession, unless a test
 	// stands a stream in
 	openSocketSession func(ctx context.Context, hello *sidecar.DaemonHello) (sidecar.DaemonSessionStream, func(), error)
@@ -275,11 +277,15 @@ func newUrCli() *urCli {
 		unitEnv:          hostUnitEnv,
 		unitRunner:       execUnitRunner,
 		stateDirectory:   sidecar.SidecarStateDirectory,
-		getenv:           os.Getenv,
-		cwd:              os.Getwd,
-		pid:              os.Getpid(),
-		updateHost:       newUrUpdateHost(),
-		installSettings:  defaultUrInstallSettings(),
+		systemKeyStore: func(stateDirectory string) (sidecar.SidecarKeyStore, error) {
+			store, _, err := newOsKeyStore(&osKeyStoreArgs{Directory: filepath.Join(stateDirectory, urKeyStoreDirectoryName)})
+			return store, err
+		},
+		getenv:          os.Getenv,
+		cwd:             os.Getwd,
+		pid:             os.Getpid(),
+		updateHost:      newUrUpdateHost(),
+		installSettings: defaultUrInstallSettings(),
 	}
 	if urContainerSocketPath != "" {
 		cli.container = true

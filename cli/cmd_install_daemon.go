@@ -7,7 +7,7 @@
 // confirmed on /dev/tty, and stops, saying why, when a retire cannot land or a network's designations cannot be read,
 // since a designation left standing lists a dead indexer (CORE-M2-09). --purge then logs every network out, each
 // signing its SidecarRevoke{removed} first (CORE-M2-07), and stops with everything kept if one cannot; then the unit
-// goes and, with --purge, <state>.
+// goes and, with --purge, ur's item in the system's key store and <state>.
 //
 // A store indexer's store designation is no retire (owner decision 816; D-CORE-23; storage-daemon-migrate): it goes
 // only with the store's move (§11.12), so uninstall-daemon asks for the move first, walking `ur storage migrate`'s
@@ -147,11 +147,45 @@ func runUrUninstallDaemon(ctx context.Context, cli *urCli, options docopt.Opts) 
 		if err != nil {
 			return err
 		}
+		if err := deleteUnlockItems(cli, stateDirectory); err != nil {
+			return err
+		}
 		if err := os.RemoveAll(stateDirectory); err != nil {
 			return err
 		}
 	}
 	cli.printf("the daemon unit of instance %s is removed\n", cli.instance)
+	return nil
+}
+
+// Deletes ur's items from the system's key store, while the state that names them is still there. The daemon has stopped
+// and signed out by then; a store that is locked or fails keeps the state, so running it again finishes.
+func deleteUnlockItems(cli *urCli, stateDirectory string) error {
+	backend, err := sidecar.NewSidecarOsBackend(stateDirectory)
+	if err != nil {
+		return err
+	}
+	names, err := sidecar.SidecarUnlockItemNames(backend, sidecar.DefaultSidecarSettings().KeychainSettings)
+	if err != nil {
+		// a state too broken to name its items is no reason to keep it: an item without its state opens nothing
+		cli.printf("ur's item in the system's key store could not be found from its state: %s\n", err)
+		return nil
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	store, err := cli.systemKeyStore(stateDirectory)
+	if err != nil {
+		return fmt.Errorf("uninstall stopped: the system's key store did not open, and %s is kept until ur's item in it is deleted: %w", stateDirectory, err)
+	}
+	if store == nil {
+		return nil
+	}
+	for _, name := range names {
+		if status := store.DeleteSecret(name); status != sidecar.SidecarKeyStoreOk && status != sidecar.SidecarKeyStoreAbsent {
+			return fmt.Errorf("uninstall stopped: ur's item in the system's key store was not deleted, %v, and %s is kept: unlock the key store and run it again", status, stateDirectory)
+		}
+	}
 	return nil
 }
 
