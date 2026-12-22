@@ -1295,6 +1295,7 @@ secret * gkm_keys.go
 secret * mls_state.go
 secret AdminDpopKey config_admin_command.go
 secret ClientKey api_dpop.go
+secret ClientKey client_key_listing.go
 secret ClientKey identity_binding_retry.go
 secret ClientKey identity_keys.go
 secret KEK_e mls_engine.go

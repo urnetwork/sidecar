@@ -199,7 +199,8 @@ func TestNetworkMethodReadsItsArgument(t *testing.T) {
 	}
 }
 
-// §5.8's hello: every mode's fields, version skew refused, and a refusal that repeats nothing of the line.
+// §5.8's hello: every mode's fields, version skew refused but for a hook, whose hello then says so, and a refusal that
+// repeats nothing of the line.
 func TestDaemonHelloParse(t *testing.T) {
 	version := "synthetic-version"
 	accepted := []string{
@@ -212,12 +213,23 @@ func TestDaemonHelloParse(t *testing.T) {
 	}
 	helloByteCount := DefaultSidecarSettings().LocalSettings.HelloByteCount
 	for _, line := range accepted {
-		if _, code, err := parseDaemonHello([]byte(line), version, helloByteCount); err != nil {
+		if hello, code, err := parseDaemonHello([]byte(line), version, helloByteCount); err != nil || hello.otherVersion {
+			t.Errorf("%s: %s %v", line, code, err)
+		}
+	}
+	for _, line := range []string{
+		`{"ur_local":1,"mode":"hook","version":"other-version","harness":"synthetic","cwd":"/tmp/x","pid":1}`,
+		`{"ur_local":1,"mode":"hook","version":""}`,
+	} {
+		if hello, code, err := parseDaemonHello([]byte(line), version, helloByteCount); err != nil || !hello.otherVersion {
 			t.Errorf("%s: %s %v", line, code, err)
 		}
 	}
 	refused := map[string]string{
 		`{"ur_local":1,"mode":"control","version":"other-version"}`:                                             DaemonHelloErrorVersionSkew,
+		`{"ur_local":1,"mode":"hook","version":"other-version","repo":"a/b"}`:                                   DaemonHelloErrorMalformed,
+		`{"ur_local":1,"mode":"hook","version":"other-version","ur_confirmed":true}`:                            DaemonHelloErrorMalformed,
+		`{"ur_local":2,"mode":"hook","version":"other-version"}`:                                                DaemonHelloErrorMalformed,
 		`{"ur_local":2,"mode":"control","version":"synthetic-version"}`:                                         DaemonHelloErrorMalformed,
 		`{"ur_local":1,"mode":"admin","version":"synthetic-version"}`:                                           DaemonHelloErrorMode,
 		`{"ur_local":1,"mode":"control","version":"synthetic-version","extra":1}`:                               DaemonHelloErrorMalformed,
