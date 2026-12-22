@@ -1,7 +1,7 @@
 //go:build !ios_extension
 
-// The sponsor's agents and agent repos through signed enclave admission, restoration, expiry and revocation
-// (DESIGN-COMPUTE §20.4, CO-43; INTEGRATION SAFE-1 and SAFE-4).
+// The sponsor's agents, agent and secret repos through signed enclave admission, restoration, expiry and revocation
+// (DESIGN-COMPUTE §11.4, §20.4, §25.6, CO-43; INTEGRATION SAFE-1, SAFE-4 and TOOL-4).
 
 package sidecar
 
@@ -47,13 +47,24 @@ func (self *testEnclaveNet) agentRepos(device testConfigDevice, label string) []
 	return []Id{agentsId, agentId}
 }
 
-// Inside its signed interval the incarnation reads, writes and deposits in its sponsor's agents and agent repos by a
-// wrap, and administers, forms and drops nothing there.
+// A secret repo that device's member holds, as a connection's or a calendar link's is.
+func (self *testEnclaveNet) secretRepo(device testConfigDevice, label string) Id {
+	self.t.Helper()
+	repoId := testConfigId(label + " secret")
+	self.mustPost(device, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		Header: self.header(), RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_SECRET,
+	})
+	return repoId
+}
+
+// Inside its signed interval the incarnation reads, writes and deposits in its sponsor's agents, agent and secret repos
+// by a wrap, and administers, forms and drops nothing there.
 func TestAgentsEnclaveSponsorAgentRepoRights(t *testing.T) {
 	net := newTestEnclaveAgentsNet(t)
-	before := net.agentRepos(net.sponsorDevice, "before the enclave")
+	before := append(net.agentRepos(net.sponsorDevice, "before the enclave"), net.secretRepo(net.sponsorDevice, "before the enclave"))
 	_, runner := net.sponsorVaultRunner(true)
-	repoIds := append(before, net.agentRepos(net.sponsorDevice, "after the enclave")...)
+	repoIds := slices.Concat(before, net.agentRepos(net.sponsorDevice, "after the enclave"),
+		[]Id{net.secretRepo(net.sponsorDevice, "after the enclave")})
 	id := runner.sidecarId
 	for _, phase := range testEnclaveAclStartAndRestore(t, net.testConfigNet) {
 		state := phase.state
@@ -122,22 +133,18 @@ func TestAgentsEnclaveSponsorAgentRepoRights(t *testing.T) {
 	}
 }
 
-// Another member's agent repos, the sponsor's other owner-bound repos, a tagged sidecar and the network's indexer take
-// nothing from it.
+// Another member's agent and secret repos and the sponsor's mailbox stay closed to it, and a tagged sidecar, the
+// network's indexer and another member's device take nothing from it.
 func TestAgentsEnclaveAgentRepoScope(t *testing.T) {
 	net := newTestEnclaveAgentsNet(t)
 	_, runner := net.sponsorVaultRunner(true)
-	repoIds := net.agentRepos(net.sponsorDevice, "the sponsor's")
+	repoIds := append(net.agentRepos(net.sponsorDevice, "the sponsor's"), net.secretRepo(net.sponsorDevice, "the sponsor's"))
 	_, anotherDevice := net.consentedMember("another member")
-	anothers := net.agentRepos(anotherDevice, "another member's")
-	closed := slices.Clone(anothers)
-	for _, kind := range []protocol.RepoKind{protocol.RepoKind_REPO_KIND_SECRET, protocol.RepoKind_REPO_KIND_MAILBOX} {
-		repoId := testConfigId("the sponsor's " + kind.String())
-		net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
-			Header: net.header(), RepoId: repoId.Bytes(), Kind: kind,
-		})
-		closed = append(closed, repoId)
-	}
+	mailboxId := testConfigId("the sponsor's mailbox")
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		Header: net.header(), RepoId: mailboxId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_MAILBOX,
+	})
+	closed := append(net.agentRepos(anotherDevice, "another member's"), net.secretRepo(anotherDevice, "another member's"), mailboxId)
 	tag := testConfigId("ordinary agent tag")
 	net.withTagOwner(tag, net.member)
 	tagged := net.incarnation("tagged by the sponsor")

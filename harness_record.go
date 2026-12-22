@@ -386,6 +386,9 @@ func harnessRenderParams(args *HarnessRenderArgs, untrustedResults []Id) ([]byte
 	if len(untrustedResults) != 0 {
 		params[sessionHarnessUntrustedToolResultsParam] = untrustedResults
 	}
+	if args.NoTools {
+		params["tool_choice"] = "none"
+	}
 	encoded, err := json.Marshal(params)
 	if err != nil {
 		return nil, err
@@ -574,11 +577,13 @@ func (self *harnessSessionJournal) renderCallWithLock(args *HarnessRenderArgs, r
 // Carries one call's original append observation through the ordinary journal path.
 type harnessTurnAppendKey struct{}
 
-// One native turn's private receipt, assembled on its original render, dispatch and append path.
+// One native model call's private receipt, assembled on its original render, dispatch and append path.
 type harnessTurnReceipt struct {
-	journal     *harnessSessionJournal
-	runId       Id
-	agentId     Id
+	journal *harnessSessionJournal
+	runId   Id
+	agentId Id
+	// a summary's, a consult's or a judge's call, whose answer is kept beside the run's path
+	advisory    bool
 	dispatched  inferDispatchedCall
 	usage       *InferUsage
 	attestation *protocol.AttestationResult
@@ -675,7 +680,16 @@ func (self *harnessTurnReceipt) takeRender(path []*harnessSessionNode, live []*S
 	self.context = proto.CloneOf(call)
 }
 
-// Accepts only the original signed assistant append extending the submitted logical request's input: the request
+// Whether entry is the kind of node this call's answer is journaled as.
+func (self *harnessTurnReceipt) writes(entry *HarnessPiEntry) bool {
+	if self.advisory {
+		return entry.Type() == HarnessPiEntryCustomMessage && entry.object.str("customType") == harnessCompactionCustomType
+	}
+	message := entry.Message()
+	return message != nil && message.Role() == HarnessPiRoleAssistant
+}
+
+// Accepts only the original signed append of the answer extending the submitted logical request's input: the request
 // dispatched is the one rendered, and the output is recorded whole, a large part kept in blobs (never omitted) and
 // checked against the item as the Harness wrote it.
 func (self *harnessTurnReceipt) takeAppend(journal *harnessSessionJournal, store *SessionJournal, node *HarnessJournalNode, sessionNode *SessionNode, output *SessionJournaled) {
@@ -686,8 +700,7 @@ func (self *harnessTurnReceipt) takeAppend(journal *harnessSessionJournal, store
 		output.Entry.LogId != self.vault || output.Redactions != 0 || output.Stubs != 0 || output.SameAs != nil {
 		return
 	}
-	message := node.Entry.Message()
-	if message == nil || message.Role() != HarnessPiRoleAssistant {
+	if !self.writes(node.Entry) {
 		return
 	}
 	item, err := CanonicalJson(sessionNode.Item)
@@ -1118,10 +1131,15 @@ func (self *harnessRecorder) modelCallGap(ctx context.Context, runId Id, err err
 
 // Closes a checked dispatch that cannot produce its ordinary assistant message_end.
 func (self *harnessRecorder) abandonTurnReceipt(receipt *harnessTurnReceipt) {
+	self.closeTurnReceipt(receipt, false)
+}
+
+// Closes a call no message_end follows, answered where its answer is journaled.
+func (self *harnessRecorder) closeTurnReceipt(receipt *harnessTurnReceipt, answered bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	run := self.runWithLock(receipt.runId, receipt.agentId)
-	self.writeTurnReceiptWithLock(context.Background(), receipt.runId, run, receipt, self.args.Clock.Now(), false)
+	self.writeTurnReceiptWithLock(context.Background(), receipt.runId, run, receipt, self.args.Clock.Now(), answered)
 }
 
 // Charges the actual call once and writes its original output association only into the assistant's signed vault.

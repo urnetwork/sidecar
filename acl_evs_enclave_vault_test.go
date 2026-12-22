@@ -190,9 +190,9 @@ func TestAgentsEnclaveSponsorVaultScope(t *testing.T) {
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
 		Header: net.header(), RepoId: another.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT,
 	})
-	secret := testConfigId("different kind")
+	mailbox := testConfigId("different kind")
 	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
-		Header: net.header(), RepoId: secret.Bytes(), Kind: protocol.RepoKind_REPO_KIND_SECRET,
+		Header: net.header(), RepoId: mailbox.Bytes(), Kind: protocol.RepoKind_REPO_KIND_MAILBOX,
 	})
 	tag := testConfigId("ordinary vault tag")
 	net.withTagOwner(tag, net.member)
@@ -217,7 +217,7 @@ func TestAgentsEnclaveSponsorVaultScope(t *testing.T) {
 			}
 		}
 		check(another, runner.sidecarId)
-		check(secret, runner.sidecarId)
+		check(mailbox, runner.sidecarId)
 		check(vaultId, tagged.sidecarId)
 		check(vaultId, indexer.sidecarId)
 		for _, audience := range []AclTokenAudience{0, AclTokenAudienceGkm + 1} {
