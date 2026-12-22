@@ -616,6 +616,13 @@ type attachedRecordTarget struct {
 
 var errAttachedRecord = errors.New("no current session record for the attached task")
 
+// The assistant's captured text of the turn, a task's result once it ended.
+func (self *attachedRecordTarget) finalAnswer() string {
+	self.run.runLock.Lock()
+	defer self.run.runLock.Unlock()
+	return self.run.threadAssistant
+}
+
 // At dispatch write one stage-2 identity entry to the ordinary record
 // writer. Do not retain task text even as a title, prompt or instruction.
 // An uncertain write consumes this attempt without executing the task.

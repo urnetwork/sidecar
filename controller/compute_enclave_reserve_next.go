@@ -19,6 +19,8 @@ type ComputeMonthDue struct {
 	NeedNanoUsd int64
 	// The end of the month it runs on now.
 	PeriodEnd time.Time
+	// Whether it is the network's mail indexer.
+	Indexer bool
 }
 
 // What reserve's next month needs at its enclave's current price, given what is available and the network's tier renewal
@@ -57,7 +59,9 @@ func computeEnclaveReserveNextInTx(
 	if err != nil || need <= available {
 		return nil, err
 	}
-	return &ComputeMonthDue{EnclaveId: *reserve.EnclaveId, NeedNanoUsd: need, PeriodEnd: *reserve.PeriodEnd}, nil
+	return &ComputeMonthDue{
+		EnclaveId: *reserve.EnclaveId, NeedNanoUsd: need, PeriodEnd: *reserve.PeriodEnd, Indexer: facts.Indexer(),
+	}, nil
 }
 
 // Each of networkId's months due at now that available does not cover, by the time its month ends. A month that ended

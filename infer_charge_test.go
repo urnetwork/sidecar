@@ -10,6 +10,7 @@ package sidecar_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"slices"
 	"sync"
 	"testing"
@@ -231,5 +232,45 @@ func TestRefusedReceiptIsReportedWithItsRequestId(t *testing.T) {
 	}
 	if len(world.raised()) != 0 {
 		t.Error("a refused receipt raised a charge_mismatch, which the router's model_refused already says")
+	}
+}
+
+// A web search charge with no search behind it (§21.8) raises charge_mismatch once by its request id, kept with the
+// searches charged, and its dispute names the charge and one search against none; one the broker refuses is kept as not
+// disputed yet, and raised again only files again.
+func TestChargeWatchDisputesASearchOnce(t *testing.T) {
+	world := newTestChargeWatch(t)
+	requestId, chargeId := sidecar.NewId(), sidecar.NewId()
+	refusal := &sidecar.ComputeServiceError{Route: "POST /v1/infer/dispute", Status: 429, Code: "rate_limited", Reason: "dispute_limit"}
+	world.disputes.refusal = refusal
+	if err := world.watch.DisputeSearch(context.Background(), requestId, chargeId, "parallel", 1); !errors.Is(err, refusal) {
+		t.Fatalf("a refused dispute: %v", err)
+	}
+	mismatches := world.watch.Mismatches()
+	if len(mismatches) != 1 || mismatches[0].RequestId != requestId || mismatches[0].Name != sidecar.WebSearchToolName ||
+		mismatches[0].Provider != "parallel" || mismatches[0].ChargedSearches != 1 || mismatches[0].Disputed || mismatches[0].DisputeError != refusal.Error() {
+		t.Fatalf("mismatches %+v", mismatches)
+	}
+	world.disputes.stateLock.Lock()
+	world.disputes.refusal = nil
+	world.disputes.stateLock.Unlock()
+	if err := world.watch.DisputeSearch(context.Background(), requestId, chargeId, "parallel", 1); err != nil {
+		t.Fatal(err)
+	}
+	if mismatches = world.watch.Mismatches(); len(mismatches) != 1 || !mismatches[0].Disputed || mismatches[0].DisputeError != "" {
+		t.Fatalf("after the second dispute: %+v", mismatches)
+	}
+	if events := world.raised(); len(events) != 1 || events[0].Kind != sidecar.SidecarEventChargeMismatch || events[0].RequestId == nil || *events[0].RequestId != requestId {
+		t.Fatalf("events %+v", events)
+	}
+	filed := world.disputes.filed()
+	if len(filed) != 2 {
+		t.Fatalf("%d disputes filed", len(filed))
+	}
+	for _, dispute := range filed {
+		if !bytes.Equal(dispute.GetRequestId(), requestId.Bytes()) || !bytes.Equal(dispute.GetChargeId(), chargeId.Bytes()) || dispute.GetProvider() != "parallel" ||
+			dispute.GetDeviceUsage().GetSearches() != 0 || dispute.GetProviderUsage().GetSearches() != 1 {
+			t.Fatalf("the dispute %v", dispute)
+		}
 	}
 }

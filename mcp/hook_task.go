@@ -218,18 +218,44 @@ func (self *McpServer) waitTask(ctx context.Context, call *sidecar.DaemonCall, r
 // memory alone, since the turn waits for the answer.
 func (self *McpServer) taskWaiting(call *sidecar.DaemonCall, session string) *HookTaskReply {
 	_, relay, err := self.taskPeer(call.Hello, call.NetworkId)
-	if err != nil {
-		return nil
-	}
-	queue := func() *sidecar.HarnessSessionQueue {
-		self.attached.stateLock.Lock()
-		defer self.attached.stateLock.Unlock()
-		return self.attached.queue
-	}()
-	if !relay.HasTask(queue, session) {
+	if err != nil || !relay.HasTask(self.attached.taskQueue(), session) {
 		return nil
 	}
 	return &HookTaskReply{Version: 1, Session: session, Kind: "waiting"}
+}
+
+// The task that runs in the caller's session, zero for none, from memory alone.
+func (self *McpServer) runningTask(hello *sidecar.DaemonHello, network sidecar.Id, session string) sidecar.AgentThreadId {
+	_, relay, err := self.taskPeer(hello, network)
+	if err != nil {
+		return sidecar.AgentThreadId{}
+	}
+	return relay.RunningTask(self.attached.taskQueue(), session)
+}
+
+// The device's queue of tasks, nil before its first attached session.
+func (self *mcpAttachedBindings) taskQueue() *sidecar.HarnessSessionQueue {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.queue
+}
+
+// A turn ended whose hook asks for no task, as where this daemon did not say in
+// time that it has one. The task that ran in the turn ends with it all the
+// same: its result needs no hook, and the session would never take another.
+func (self *McpServer) endedAtHook(ctx context.Context, hello *sidecar.DaemonHello, network sidecar.Id, event *HookEvent, task sidecar.AgentThreadId) {
+	if event.attached == nil {
+		return
+	}
+	host, relay, err := self.taskPeer(hello, network)
+	if err == nil {
+		ctx, cancel := self.toldAfterHook(ctx)
+		defer cancel()
+		err = host.EndTurn(ctx, relay, event.SessionId, task, event.attached.finalAnswer())
+	}
+	if err != nil {
+		self.log.Warningf("[mcp]a task that ended with its session's turn was not answered: %s", err)
+	}
 }
 
 // End-of-turn delivery does not append a task to a user's prompt. The
@@ -276,9 +302,7 @@ func (self *McpServer) taskAtHook(ctx context.Context, hello *sidecar.DaemonHell
 	if active && event.StopError != "" {
 		// The turn ended on an error of the plan the session runs on. The
 		// harness reads no answer here, so nothing is handed to it.
-		event.attached.run.runLock.Lock()
-		result := event.attached.run.threadAssistant
-		event.attached.run.runLock.Unlock()
+		result := event.attached.finalAnswer()
 		reason, limit := hookTurnFailure(event.StopError)
 		ctx, cancel := self.toldAfterHook(ctx)
 		defer cancel()
@@ -321,10 +345,7 @@ func (self *McpServer) taskAtHook(ctx context.Context, hello *sidecar.DaemonHell
 			if action != nil && action.Op == "stop" {
 				reason = "stopped"
 			}
-			run := event.attached.run
-			run.runLock.Lock()
-			result := run.threadAssistant
-			run.runLock.Unlock()
+			result := event.attached.finalAnswer()
 			if err := host.Complete(ctx, relay, route.Session, route.Path, route.Active, result, reason, ""); err != nil {
 				return nil
 			}
