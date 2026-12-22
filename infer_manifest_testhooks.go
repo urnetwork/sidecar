@@ -5,6 +5,8 @@
 package sidecar
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"testing"
 )
@@ -26,4 +28,29 @@ func UseInferReleaseManifestForTest(t testing.TB, manifest *InferManifest) {
 	t.Setenv("URNETWORK_TEST_INFER_MANIFEST", "1")
 	previous := inferReleaseManifestForTest.Swap(&data)
 	t.Cleanup(func() { inferReleaseManifestForTest.Store(previous) })
+}
+
+// Installs release as the projections the build ships, for a nonparallel test, and pins them in the manifest in force, as
+// the release pipeline does. The picker checks the pin and the document as it would a release's.
+func UseInferReleaseProjectionsForTest(t testing.TB, release *PickerRelease) {
+	t.Helper()
+	if !testing.Testing() {
+		panic("UseInferReleaseProjectionsForTest runs only in a test binary")
+	}
+	document, err := json.Marshal(release)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parseProjections(document, DefaultAttestSettings()); err != nil {
+		t.Fatalf("the projections do not read: %v", err)
+	}
+	manifest, err := InferReleaseManifest(DefaultInferSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(document)
+	manifest.ProjectionsSha256 = hex.EncodeToString(digest[:])
+	previous := inferReleaseProjectionsForTest.Swap(&document)
+	t.Cleanup(func() { inferReleaseProjectionsForTest.Store(previous) })
+	UseInferReleaseManifestForTest(t, manifest)
 }

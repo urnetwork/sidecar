@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -20,7 +21,20 @@ import (
 var (
 	ErrProgramScheduleRefused       = errors.New("the current device cannot run this schedule")
 	ErrProgramSchedulePausedTimeout = errors.New("the scheduled run reached its pause limit")
+	// The vault took another entry between a runner's read of it and its write. Nothing was written.
+	errProgramScheduleMoved = fmt.Errorf("%w: the vault changed as it was read", ErrProgramStandingHistoryUnproved)
 )
+
+// Repeats step, which reads the vault and then writes what follows from it, while another entry comes between the two.
+// Schedules that share a minute write at the same time on one runner, and an outcome given up there would leave its
+// run shown as running and each later occurrence skipped for it. Every repeat follows an entry that did get in.
+func programScheduleSettle(ctx context.Context, step func() error) error {
+	for {
+		if err := step(); !errors.Is(err, errProgramScheduleMoved) || ctx.Err() != nil {
+			return err
+		}
+	}
+}
 
 // Only a runner host with verified local enrollment, access to the signed
 // decision and an installed scheduled-run gate can supply these callbacks.
@@ -157,14 +171,18 @@ func (self *programScheduleView) appendVersion(ctx context.Context, body *protoc
 // A changed view refuses both a person's edit and an outcome. Only the
 // latter can request the separate verified incarnation route.
 func (self *programScheduleView) appendChecked(ctx context.Context, body *protocol.ProgramScheduleBody, runner bool) (Id, error) {
-	current := false
+	complete, current := false, false
 	if err := self.record.Reader().viewSynced(ctx, self.vaultId, nil, func(log *recordReadLog) {
-		current = log != nil && log.complete && log.searchRevision == self.catalog.revision
+		complete = log != nil && log.complete
+		current = complete && log.searchRevision == self.catalog.revision
 	}); err != nil {
 		return Id{}, err
 	}
-	if !current {
+	switch {
+	case !complete:
 		return Id{}, ErrProgramStandingHistoryUnproved
+	case !current:
+		return Id{}, errProgramScheduleMoved
 	}
 	if err := self.store.checkReadVault(ctx, self.vaultId); err != nil {
 		return Id{}, err
@@ -175,6 +193,9 @@ func (self *programScheduleView) appendChecked(ctx context.Context, body *protoc
 	refs, err := self.record.writer.appendScopedDraft(&RecordDraft{
 		Kind: RecordKindProgramSchedule, Source: RecordSourceObserved, NoSession: true, Body: body, LogId: &self.vaultId,
 	}, &self.catalog.head, &self.vaultId, runner)
+	if errors.Is(err, errRecordHeadChanged) {
+		return Id{}, errors.Join(errProgramScheduleMoved, err)
+	}
 	if err != nil {
 		return Id{}, err
 	}
@@ -355,9 +376,14 @@ func (self *ProgramScheduler) checked(ctx context.Context, scheduleId Id, result
 	return scheduled, nil
 }
 
+// Writes a run's outcome, again on a fresh read for as long as another entry comes between.
+func (self *ProgramScheduler) finish(ctx context.Context, scheduleId Id, result *ProgramScheduleResult) error {
+	return programScheduleSettle(ctx, func() error { return self.finishOnce(ctx, scheduleId, result) })
+}
+
 // A simultaneous skipped occurrence may have advanced the due time.
 // Preserve it while settling the original run, and never another run.
-func (self *ProgramScheduler) finish(ctx context.Context, scheduleId Id, result *ProgramScheduleResult) error {
+func (self *ProgramScheduler) finishOnce(ctx context.Context, scheduleId Id, result *ProgramScheduleResult) error {
 	record, store, err := self.openRunner()
 	if err != nil {
 		return err
@@ -406,7 +432,13 @@ func (self *ProgramScheduler) RunDue(ctx context.Context, scheduleId Id) (*Progr
 	if err != nil {
 		return nil, err
 	}
-	result, activation, err := self.claim(ctx, scheduleId, expected)
+	var result *ProgramScheduleResult
+	var activation *programScheduleVersion
+	err = programScheduleSettle(ctx, func() error {
+		var err error
+		result, activation, err = self.claim(ctx, scheduleId, expected)
+		return err
+	})
 	if err != nil || result.Outcome != ProgramScheduleRunning {
 		return result, err
 	}

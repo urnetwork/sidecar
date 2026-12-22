@@ -844,6 +844,15 @@ func (self *sidecarModels) fileVault(ctx context.Context) error {
 	return err
 }
 
+// fileVault over this Sidecar's network, for the record's push loop (SidecarRecord.SetVaultFiler).
+func (self *Sidecar) fileMemberVault(ctx context.Context) error {
+	models, err := self.models()
+	if err != nil {
+		return err
+	}
+	return models.fileVault(ctx)
+}
+
 // RecordVaultAuthority: a consented device of the member that is not read_only, which approval-capable says.
 func (self *sidecarModels) VaultCreator(sidecarId Id, memberId Id) bool {
 	authority, err := self.authority()

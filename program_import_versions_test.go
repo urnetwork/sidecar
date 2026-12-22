@@ -5,6 +5,7 @@
 package sidecar
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -25,6 +26,13 @@ func AdvanceImportFixture(t *testing.T, store *ProgramStore, before *ProgramVers
 		ref.Snapshot = strings.Repeat("d", 64)
 	}
 	return store.replaceImport(t.Context(), before, &ProgramImportProgress{Phase: "ready", Reference: ref, Seal: ProgramSha256{1}})
+}
+
+// ImportLabelsFixture is a labeler over the store's imports beside the names the enclaves' own settings hold.
+func ImportLabelsFixture(ctx context.Context, store *ProgramStore, settings map[Id]string) *ComputeLabeler {
+	return NewComputeLabeler(ctx, &ComputeLabelSources{
+		Enclaves: func(context.Context) (map[Id]string, error) { return settings, nil }, Imports: store.importEnclaveNames,
+	}, nil, nil, nil)
 }
 
 // No alias, changed source, reused incarnation or removal with edits may
@@ -54,5 +62,12 @@ func TestProgramImportTransition(t *testing.T) {
 		if validImportTransition(before, ref) {
 			t.Errorf("accepted %s", name)
 		}
+	}
+}
+
+// A device installs the imports' names among its label sources.
+func TestProgramImportLabelsAreInstalled(t *testing.T) {
+	if sources := newComputeLabelSources(&Sidecar{}, computeLabelSourcesRegistrations); sources.Imports == nil {
+		t.Fatal("no owner installs the imports' names")
 	}
 }

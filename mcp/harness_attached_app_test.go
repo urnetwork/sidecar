@@ -151,17 +151,15 @@ func TestAttachedObservationOutlivesItsCaller(t *testing.T) {
 	cancel()
 	left := *sidecar.DefaultSidecarSettings().Ingest
 	bindings, observation, session, release := open(&left)
-	observation.start(gone)
+	observation.start(gone, left.HookExitTimeout)
 	select {
 	case <-observation.done:
 		t.Fatal("the registration ended with the hook that reported it")
 	default:
 	}
 	// the hook's own bound passes with its caller still there
-	brief := left
-	brief.HookExitTimeout = time.Nanosecond
-	next := bindings.observe(observation.host, observation.relay, &sidecar.AttachedHarnessHook{}, &brief)
-	next.start(t.Context())
+	next := bindings.observe(observation.host, observation.relay, &sidecar.AttachedHarnessHook{}, &left)
+	next.start(t.Context(), time.Nanosecond)
 	close(release)
 	<-next.done
 	if session.attachedClosed || bindings.relays[session] != observation.relay || observation.queue.ctx.Err() != nil {
@@ -172,7 +170,7 @@ func TestAttachedObservationOutlivesItsCaller(t *testing.T) {
 	late.AttachedObserveTimeout = time.Nanosecond
 	bindings, observation, session, release = open(&late)
 	close(release)
-	observation.start(t.Context())
+	observation.start(t.Context(), late.HookExitTimeout)
 	<-observation.done
 	if !session.attachedClosed || len(bindings.relays) != 0 || len(bindings.observations) != 0 {
 		t.Fatal("a registration past its bound kept its session")

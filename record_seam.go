@@ -151,7 +151,8 @@ type RecordStreamPush struct {
 	// The stream's writer, which must be the caller itself: evs refuses another's (§11.8's refs table).
 	WriterSidecarId Id
 	// The push's one slot object, drawn as PushId is: a retry keeps it, and a rebuilt push draws another and re-signs
-	// no entry, since key_slot_id and key_index lie outside the signed header (§16.8).
+	// no entry, since key_slot_id and key_index lie outside the signed header (§16.8). Zero, with no rows, for a push
+	// of held bodies alone, which brings no entry to key (DESIGN-COMPUTE §24.10).
 	SlotId Id
 	// At most 64, in ascending key_index (§11.8's slot bound).
 	SlotRows []*RecordSlotRow
