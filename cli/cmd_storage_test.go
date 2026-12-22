@@ -305,3 +305,12 @@ func TestNativeHostRelaysStorageStatusAndRefusesCap(t *testing.T) {
 		t.Error("storage.cap reached the daemon")
 	}
 }
+
+// One waiting change reads as one, in ur storage status and in ur status (HOME-3).
+func TestStorageOneChangeWaitingReadsAsOne(t *testing.T) {
+	for count, want := range map[int]string{1: "1 change waiting", 2: "2 changes waiting", 12: "12 changes waiting"} {
+		if text := urStorageWaitingText(count); text != want {
+			t.Errorf("%d reads %q, want %q", count, text, want)
+		}
+	}
+}

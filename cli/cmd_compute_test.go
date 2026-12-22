@@ -306,6 +306,24 @@ func TestUrComputeRefundRefusedUnderAHarness(t *testing.T) {
 	}
 }
 
+// Nor does one read or answer a provider's question: the refusal says it is a person's to decide (OVR-9).
+func TestUrComputeProvidersRefusedUnderAHarness(t *testing.T) {
+	stand := newTestUrComputeStand()
+	stand.underHarness = true
+	cli, output := testUrComputeCli(t, stand)
+	for _, args := range [][]string{{}, {"keep", "saygm"}, {"stop", "saygm"}, {"resume", "saygm"}} {
+		if code := cli.main(context.Background(), append([]string{"ur", "compute", "providers"}, args...)); code == urExitOk {
+			t.Errorf("ur compute providers %v ran under a harness", args)
+		}
+	}
+	if calls, _, _ := stand.recorded(); len(calls) != 0 {
+		t.Errorf("the provider methods ran: %v", calls)
+	}
+	if count := strings.Count(output.stderr.String(), "never under a harness process"); count != 4 {
+		t.Errorf("%d of 4 refusals name the rule: %s", count, output.stderr.String())
+	}
+}
+
 // Redemption asks on /dev/tty: with no terminal or on a no nothing is sent; on a yes one confirmed call. The code taken
 // from the terminal with - never stands in argv, and the question shows only its last characters.
 func TestUrComputeRedeemNeedsTheTerminal(t *testing.T) {

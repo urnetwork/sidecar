@@ -41,6 +41,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"time"
 
@@ -894,10 +895,54 @@ func (self *MailClient) ingestArgs(run *mailComponentRun, binding *MailBinding) 
 		},
 		// read-only in a downgrade's grace until the mail repos move (mail_grace.go)
 		Waits:    self.mailWaits,
+		Purge:    &mailClientPurge{client: self},
+		Journal:  self.erasureJournal(),
 		Clock:    self.clock,
 		Log:      self.log,
 		Settings: self.settings.Ingest,
 	}
+}
+
+// The directory of the client's sealed store that the erasures begun on this device are journaled in.
+const mailErasureJournalDirectoryName = "erasures"
+
+// That directory, or nil where the store gives none: an erasure is then not journaled.
+func (self *MailClient) erasureJournal() SidecarStore {
+	if self.store == nil {
+		return nil
+	}
+	directory, err := self.store.Directory(mailErasureJournalDirectoryName, "")
+	if err != nil {
+		self.log.Warningf("[mail]no journal of erasures: %v", err)
+		return nil
+	}
+	return directory
+}
+
+// What the client holds decrypted of its mail: the lists' kept months and the IMAP stores it has open. A
+// MailLocalPurge.
+type mailClientPurge struct {
+	client *MailClient
+}
+
+// Takes the messages from each of them, and raises IDLE's hint so an open session sees them go.
+func (self *mailClientPurge) PurgeMail(ctx context.Context, repoId Id, messageIds []Id) error {
+	stores := func() []*MailImapStore {
+		self.client.stateLock.Lock()
+		defer self.client.stateLock.Unlock()
+		for _, view := range self.client.views {
+			view.Invalidate()
+		}
+		return slices.Collect(maps.Values(self.client.imapStores))
+	}()
+	for _, store := range stores {
+		if err := store.PurgeMail(ctx, repoId, messageIds); err != nil {
+			return err
+		}
+	}
+	self.client.invalidateSearchJoin()
+	self.client.imapHints.Update(func(revision uint64) uint64 { return revision + 1 })
+	return nil
 }
 
 // Drops the view's kept month where the mailbox's ingest wrote, so the next list reads it afresh, and raises IDLE's
