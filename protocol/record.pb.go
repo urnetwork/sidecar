@@ -9903,7 +9903,7 @@ func (x *ThreadClose) GetWho() string {
 	return ""
 }
 
-// QD-2021. Reserved for the owner vault. No v1 writer publishes either kind.
+// QD-2021. The owner's vault alone holds these, kinds 62, 63 and 44, each written by the owner's own daemon or sdk.
 type RedactionBody struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	ValueHmac      []byte                 `protobuf:"bytes,1,opt,name=value_hmac,json=valueHmac,proto3" json:"value_hmac,omitempty"` // whole 32 B HMAC-SHA256(K_r, value)
@@ -10186,6 +10186,134 @@ func (x *RedactedBody) GetErasureId() []byte {
 		return x.ErasureId
 	}
 	return nil
+}
+
+type RedactionConfirmBody struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	DecisionIds   [][]byte               `protobuf:"bytes,1,rep,name=decision_ids,json=decisionIds,proto3" json:"decision_ids,omitempty"` // <= 256 redaction entries this holder applies to all it writes after this
+	ErasureIds    [][]byte               `protobuf:"bytes,2,rep,name=erasure_ids,json=erasureIds,proto3" json:"erasure_ids,omitempty"`    // <= 256 reason-5 erasures no copy this holder keeps outlives
+	Sweeps        []*RedactionSweep      `protobuf:"bytes,3,rep,name=sweeps,proto3" json:"sweeps,omitempty"`                              // <= 64, by the device that rewrote
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RedactionConfirmBody) Reset() {
+	*x = RedactionConfirmBody{}
+	mi := &file_protocol_record_proto_msgTypes[95]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RedactionConfirmBody) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RedactionConfirmBody) ProtoMessage() {}
+
+func (x *RedactionConfirmBody) ProtoReflect() protoreflect.Message {
+	mi := &file_protocol_record_proto_msgTypes[95]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RedactionConfirmBody.ProtoReflect.Descriptor instead.
+func (*RedactionConfirmBody) Descriptor() ([]byte, []int) {
+	return file_protocol_record_proto_rawDescGZIP(), []int{95}
+}
+
+func (x *RedactionConfirmBody) GetDecisionIds() [][]byte {
+	if x != nil {
+		return x.DecisionIds
+	}
+	return nil
+}
+
+func (x *RedactionConfirmBody) GetErasureIds() [][]byte {
+	if x != nil {
+		return x.ErasureIds
+	}
+	return nil
+}
+
+func (x *RedactionConfirmBody) GetSweeps() []*RedactionSweep {
+	if x != nil {
+		return x.Sweeps
+	}
+	return nil
+}
+
+type RedactionSweep struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	DecisionId    []byte                 `protobuf:"bytes,1,opt,name=decision_id,json=decisionId,proto3" json:"decision_id,omitempty"`  // the redaction entry
+	ConfirmIds    [][]byte               `protobuf:"bytes,2,rep,name=confirm_ids,json=confirmIds,proto3" json:"confirm_ids,omitempty"`  // <= 256 holders' confirmations of it that the sweep read past
+	ErasureIds    [][]byte               `protobuf:"bytes,3,rep,name=erasure_ids,json=erasureIds,proto3" json:"erasure_ids,omitempty"`  // <= 256 the erasures it made
+	PlaceCount    uint32                 `protobuf:"varint,4,opt,name=place_count,json=placeCount,proto3" json:"place_count,omitempty"` // the entries it rewrote
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RedactionSweep) Reset() {
+	*x = RedactionSweep{}
+	mi := &file_protocol_record_proto_msgTypes[96]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RedactionSweep) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RedactionSweep) ProtoMessage() {}
+
+func (x *RedactionSweep) ProtoReflect() protoreflect.Message {
+	mi := &file_protocol_record_proto_msgTypes[96]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RedactionSweep.ProtoReflect.Descriptor instead.
+func (*RedactionSweep) Descriptor() ([]byte, []int) {
+	return file_protocol_record_proto_rawDescGZIP(), []int{96}
+}
+
+func (x *RedactionSweep) GetDecisionId() []byte {
+	if x != nil {
+		return x.DecisionId
+	}
+	return nil
+}
+
+func (x *RedactionSweep) GetConfirmIds() [][]byte {
+	if x != nil {
+		return x.ConfirmIds
+	}
+	return nil
+}
+
+func (x *RedactionSweep) GetErasureIds() [][]byte {
+	if x != nil {
+		return x.ErasureIds
+	}
+	return nil
+}
+
+func (x *RedactionSweep) GetPlaceCount() uint32 {
+	if x != nil {
+		return x.PlaceCount
+	}
+	return 0
 }
 
 var File_protocol_record_proto protoreflect.FileDescriptor
@@ -11191,7 +11319,21 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\roriginal_kind\x18\x02 \x01(\rR\foriginalKind\x12\x12\n" +
 	"\x04body\x18\x03 \x01(\fR\x04body\x12\x1d\n" +
 	"\n" +
-	"erasure_id\x18\x04 \x01(\fR\terasureId*\x89\n" +
+	"erasure_id\x18\x04 \x01(\fR\terasureId\"\x95\x01\n" +
+	"\x14RedactionConfirmBody\x12!\n" +
+	"\fdecision_ids\x18\x01 \x03(\fR\vdecisionIds\x12\x1f\n" +
+	"\verasure_ids\x18\x02 \x03(\fR\n" +
+	"erasureIds\x129\n" +
+	"\x06sweeps\x18\x03 \x03(\v2!.urnetwork.sidecar.RedactionSweepR\x06sweeps\"\x94\x01\n" +
+	"\x0eRedactionSweep\x12\x1f\n" +
+	"\vdecision_id\x18\x01 \x01(\fR\n" +
+	"decisionId\x12\x1f\n" +
+	"\vconfirm_ids\x18\x02 \x03(\fR\n" +
+	"confirmIds\x12\x1f\n" +
+	"\verasure_ids\x18\x03 \x03(\fR\n" +
+	"erasureIds\x12\x1f\n" +
+	"\vplace_count\x18\x04 \x01(\rR\n" +
+	"placeCount*\x89\n" +
 	"\n" +
 	"\x11SidecarActionKind\x12#\n" +
 	"\x1fSIDECAR_ACTION_KIND_UNSPECIFIED\x10\x00\x12\x1f\n" +
@@ -11291,7 +11433,7 @@ func file_protocol_record_proto_rawDescGZIP() []byte {
 }
 
 var file_protocol_record_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
-var file_protocol_record_proto_msgTypes = make([]protoimpl.MessageInfo, 95)
+var file_protocol_record_proto_msgTypes = make([]protoimpl.MessageInfo, 97)
 var file_protocol_record_proto_goTypes = []any{
 	(SidecarActionKind)(0),         // 0: urnetwork.sidecar.SidecarActionKind
 	(SidecarRisk)(0),               // 1: urnetwork.sidecar.SidecarRisk
@@ -11394,14 +11536,16 @@ var file_protocol_record_proto_goTypes = []any{
 	(*RedactionBody)(nil),          // 98: urnetwork.sidecar.RedactionBody
 	(*RedactionPosting)(nil),       // 99: urnetwork.sidecar.RedactionPosting
 	(*RedactedBody)(nil),           // 100: urnetwork.sidecar.RedactedBody
-	(*bridge.Signed)(nil),          // 101: urnetwork.sidecar.Signed
-	(*DeviceActionFields)(nil),     // 102: urnetwork.sidecar.DeviceActionFields
-	(*bridge.AuthPin)(nil),         // 103: urnetwork.sidecar.AuthPin
-	(*AttestationResult)(nil),      // 104: urnetwork.sidecar.AttestationResult
+	(*RedactionConfirmBody)(nil),   // 101: urnetwork.sidecar.RedactionConfirmBody
+	(*RedactionSweep)(nil),         // 102: urnetwork.sidecar.RedactionSweep
+	(*bridge.Signed)(nil),          // 103: urnetwork.sidecar.Signed
+	(*DeviceActionFields)(nil),     // 104: urnetwork.sidecar.DeviceActionFields
+	(*bridge.AuthPin)(nil),         // 105: urnetwork.sidecar.AuthPin
+	(*AttestationResult)(nil),      // 106: urnetwork.sidecar.AttestationResult
 }
 var file_protocol_record_proto_depIdxs = []int32{
 	7,   // 0: urnetwork.sidecar.RecordHeader.content:type_name -> urnetwork.sidecar.ContentRef
-	101, // 1: urnetwork.sidecar.RecordEntry.header:type_name -> urnetwork.sidecar.Signed
+	103, // 1: urnetwork.sidecar.RecordEntry.header:type_name -> urnetwork.sidecar.Signed
 	10,  // 2: urnetwork.sidecar.CanonicalAction.enclave:type_name -> urnetwork.sidecar.EnclaveFields
 	11,  // 3: urnetwork.sidecar.CanonicalAction.budget:type_name -> urnetwork.sidecar.BudgetFields
 	12,  // 4: urnetwork.sidecar.CanonicalAction.send:type_name -> urnetwork.sidecar.SendFields
@@ -11410,7 +11554,7 @@ var file_protocol_record_proto_depIdxs = []int32{
 	17,  // 7: urnetwork.sidecar.CanonicalAction.service_call:type_name -> urnetwork.sidecar.ServiceCallFields
 	18,  // 8: urnetwork.sidecar.CanonicalAction.auto:type_name -> urnetwork.sidecar.AutoFields
 	19,  // 9: urnetwork.sidecar.CanonicalAction.support:type_name -> urnetwork.sidecar.SupportFields
-	102, // 10: urnetwork.sidecar.CanonicalAction.device_action:type_name -> urnetwork.sidecar.DeviceActionFields
+	104, // 10: urnetwork.sidecar.CanonicalAction.device_action:type_name -> urnetwork.sidecar.DeviceActionFields
 	13,  // 11: urnetwork.sidecar.SendFields.refs:type_name -> urnetwork.sidecar.RefFields
 	11,  // 12: urnetwork.sidecar.SendFields.budget:type_name -> urnetwork.sidecar.BudgetFields
 	16,  // 13: urnetwork.sidecar.CalendarEventAction.before:type_name -> urnetwork.sidecar.CalendarEventFields
@@ -11421,7 +11565,7 @@ var file_protocol_record_proto_depIdxs = []int32{
 	25,  // 18: urnetwork.sidecar.ImportFields.env:type_name -> urnetwork.sidecar.ImportEnv
 	27,  // 19: urnetwork.sidecar.ImportFields.featured:type_name -> urnetwork.sidecar.FeaturedRef
 	26,  // 20: urnetwork.sidecar.ImportFields.licences:type_name -> urnetwork.sidecar.ImportLicence
-	103, // 21: urnetwork.sidecar.ApprovalDecision.auth_pin:type_name -> urnetwork.sidecar.AuthPin
+	105, // 21: urnetwork.sidecar.ApprovalDecision.auth_pin:type_name -> urnetwork.sidecar.AuthPin
 	32,  // 22: urnetwork.sidecar.ApprovalDecision.auto_verdict:type_name -> urnetwork.sidecar.AutoVerdict
 	31,  // 23: urnetwork.sidecar.ApprovalDecision.basis:type_name -> urnetwork.sidecar.StandingBasis
 	38,  // 24: urnetwork.sidecar.Coverage.bodies_dropped:type_name -> urnetwork.sidecar.SeqRange
@@ -11449,14 +11593,14 @@ var file_protocol_record_proto_depIdxs = []int32{
 	81,  // 46: urnetwork.sidecar.ModelManifest.engine_version:type_name -> urnetwork.sidecar.ModelField
 	81,  // 47: urnetwork.sidecar.ModelManifest.quantization:type_name -> urnetwork.sidecar.ModelField
 	81,  // 48: urnetwork.sidecar.ModelManifest.weights_digest:type_name -> urnetwork.sidecar.ModelField
-	104, // 49: urnetwork.sidecar.ModelCallBody.attestation:type_name -> urnetwork.sidecar.AttestationResult
+	106, // 49: urnetwork.sidecar.ModelCallBody.attestation:type_name -> urnetwork.sidecar.AttestationResult
 	81,  // 50: urnetwork.sidecar.ModelCallBody.platform:type_name -> urnetwork.sidecar.ModelField
 	86,  // 51: urnetwork.sidecar.ModelCallBody.context:type_name -> urnetwork.sidecar.CallContext
 	84,  // 52: urnetwork.sidecar.SessionEntryBody.parts:type_name -> urnetwork.sidecar.SessionPart
 	65,  // 53: urnetwork.sidecar.SessionEntryBody.links:type_name -> urnetwork.sidecar.FileLink
 	89,  // 54: urnetwork.sidecar.AutoVerdictBody.inputs:type_name -> urnetwork.sidecar.AutoInput
 	89,  // 55: urnetwork.sidecar.AutoVerdictBody.payload:type_name -> urnetwork.sidecar.AutoInput
-	104, // 56: urnetwork.sidecar.EnclaveEntryBody.attestation:type_name -> urnetwork.sidecar.AttestationResult
+	106, // 56: urnetwork.sidecar.EnclaveEntryBody.attestation:type_name -> urnetwork.sidecar.AttestationResult
 	92,  // 57: urnetwork.sidecar.RunCostBody.usage:type_name -> urnetwork.sidecar.ModelUsage
 	20,  // 58: urnetwork.sidecar.SupportMessageBody.bundle:type_name -> urnetwork.sidecar.BundleManifest
 	22,  // 59: urnetwork.sidecar.SupportMessageBody.files:type_name -> urnetwork.sidecar.FileFields
@@ -11466,11 +11610,12 @@ var file_protocol_record_proto_depIdxs = []int32{
 	7,   // 63: urnetwork.sidecar.RedactionBody.replaces:type_name -> urnetwork.sidecar.ContentRef
 	99,  // 64: urnetwork.sidecar.RedactionBody.postings:type_name -> urnetwork.sidecar.RedactionPosting
 	7,   // 65: urnetwork.sidecar.RedactedBody.original:type_name -> urnetwork.sidecar.ContentRef
-	66,  // [66:66] is the sub-list for method output_type
-	66,  // [66:66] is the sub-list for method input_type
-	66,  // [66:66] is the sub-list for extension type_name
-	66,  // [66:66] is the sub-list for extension extendee
-	0,   // [0:66] is the sub-list for field type_name
+	102, // 66: urnetwork.sidecar.RedactionConfirmBody.sweeps:type_name -> urnetwork.sidecar.RedactionSweep
+	67,  // [67:67] is the sub-list for method output_type
+	67,  // [67:67] is the sub-list for method input_type
+	67,  // [67:67] is the sub-list for extension type_name
+	67,  // [67:67] is the sub-list for extension extendee
+	0,   // [0:67] is the sub-list for field type_name
 }
 
 func init() { file_protocol_record_proto_init() }
@@ -11486,7 +11631,7 @@ func file_protocol_record_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_protocol_record_proto_rawDesc), len(file_protocol_record_proto_rawDesc)),
 			NumEnums:      6,
-			NumMessages:   95,
+			NumMessages:   97,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

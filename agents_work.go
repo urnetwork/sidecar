@@ -409,6 +409,8 @@ type agentWorkGoal struct {
 	recentIdDoneTimes map[string]time.Time
 	// The person reordered the later items, and a report keeps their order.
 	moved bool
+	// The mentor did, which the person's own order replaces.
+	ranked bool
 }
 
 // Keeps an expired or omitted terminal step's count and id without retaining its text or items.

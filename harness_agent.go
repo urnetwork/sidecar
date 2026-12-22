@@ -27,6 +27,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -69,6 +70,8 @@ type HarnessAgentSpec struct {
 	SingleAttempt bool
 	// Set only by a native launch, never taken from an agent or user command.
 	attemptDir string
+	// The clone a later item's child works in, set the same way (harness_deadline_beside.go).
+	itemDir string
 	// auto (the default) hedges only while a person attends the run.
 	Hedge HarnessHedge
 	// Registered at start (§20.5); empty takes the harness config's default.
@@ -453,11 +456,13 @@ type harnessAgentStart struct {
 	place             *harnessStepPlace
 	paths             []string
 	workspace         string
-	continuation      *HarnessContinuation
-	parent            *harnessAgent
-	depth             int
-	taintReasons      []RunTaintReason
-	marks             HarnessMark
+	// A later item's own copy of the files on a device, which the agent takes as its workspace.
+	files        *harnessWorkspaceRef
+	continuation *HarnessContinuation
+	parent       *harnessAgent
+	depth        int
+	taintReasons []RunTaintReason
+	marks        HarnessMark
 	// the child's root link, its parent's run and the node it launched from
 	link *HarnessPiLink
 	// what the child takes from its parent's head, read at the launch (harness_cache_affinity.go)
@@ -661,7 +666,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		refinement:   start.refinement,
 		reviewStart:  start.review,
 		reader:       start.reader,
-		enclaveDir:   spec.attemptDir,
+		enclaveDir:   cmp.Or(spec.attemptDir, spec.itemDir),
 		lease:        lease,
 		cacheBurst:   start.cacheBurst,
 		harness:      self,
@@ -1608,6 +1613,8 @@ func (self *harnessAgent) closeAgentWhere(still func() bool) bool {
 		return self.idle
 	}()
 	<-idle
+	// a run that ended while children still worked on its later items leaves their copies
+	self.dropLaterItems(self.lifeCtx)
 	self.parkedWorkers.Wait()
 	self.summaries.Wait()
 	self.jobs.workers.Wait()

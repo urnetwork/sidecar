@@ -270,7 +270,7 @@ func (self *RecordExportArgs) check() error {
 
 // Whether the request takes entry.
 func (self *RecordExportArgs) takes(entry *RecordReadEntry) bool {
-	if entry.Kind().reservedRedaction() {
+	if entry.Kind().privateRedaction() {
 		return false
 	}
 	header := entry.Header.Header

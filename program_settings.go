@@ -49,6 +49,8 @@ type ProgramSettings struct {
 	// Bytes of one run input's value, a file input's text included, which the run's first prompt carries. Zero allows
 	// no value, so a program that asks an input cannot run.
 	RunInputMaxByteCount int
+	// Bounds of the branch and pull request a template's run delivers (§41.12). Nil is their defaults.
+	TemplateDelivery *ProgramTemplateDeliverySettings `settings:"zero"`
 	// Age a program can appear in Recent. Zero disables Recent.
 	RecentWindow time.Duration
 	// Bytes in a compressed archive. Zero allows no archive data.

@@ -120,6 +120,9 @@ type HarnessLaunchSpec struct {
 	attemptTest string
 	// Internal only, the plan's step this launch is of.
 	place *harnessStepPlace
+	// Internal only, a later item's own copy of the run's checkpoint: its clone's folder, or a device's files.
+	itemDir   string
+	itemFiles *harnessWorkspaceRef
 	// A closed answer schema from the parent. Empty requests ordinary text.
 	AnswerSchema json.RawMessage
 	Intent       json.RawMessage
@@ -449,10 +452,15 @@ func (self *Harness) launchStep(ctx context.Context, parentId Id, spec *HarnessL
 		tools = harnessParentOrder(parentHead.tools.names, spec.Tools)
 	}
 	// the child takes its parent's program and no other: a launch names none (§29.5)
-	childSpec := &HarnessAgentSpec{laterStep: later, attemptDir: spec.attemptDir, Test: spec.attemptTest, Deadline: spec.Deadline, Hedge: spec.Hedge, Name: spec.Name, Model: spec.Model, Profile: parent.profile, Tools: tools,
+	paths := info.Paths
+	if spec.itemDir != "" || spec.itemFiles != nil {
+		// nobody else writes in its copy, so there is no sibling to coordinate with
+		paths = nil
+	}
+	childSpec := &HarnessAgentSpec{laterStep: later, itemDir: spec.itemDir, attemptDir: spec.attemptDir, Test: spec.attemptTest, Deadline: spec.Deadline, Hedge: spec.Hedge, Name: spec.Name, Model: spec.Model, Profile: parent.profile, Tools: tools,
 		Parent: &parent.id, Budget: budget, MaxTurnCount: spec.MaxTurnCount, Program: parent.spec.Program}
 	child, err := self.startAgent(ctx, childSpec, &harnessAgentStart{
-		reader: reader, step: step, place: spec.place, paths: info.Paths, workspace: spec.Workspace, parent: parent, depth: depth, taintReasons: taintReasons, marks: marks,
+		reader: reader, step: step, place: spec.place, paths: paths, workspace: spec.Workspace, files: spec.itemFiles, parent: parent, depth: depth, taintReasons: taintReasons, marks: marks,
 		link:       &HarnessPiLink{To: "parent", AgentId: parent.id, RunId: parent.run.Id(), Place: HarnessLaunchWhereLocal, NodeId: leaf},
 		parentHead: parentHead,
 	})
@@ -478,6 +486,10 @@ func (self *Harness) launchStep(ctx context.Context, parentId Id, spec *HarnessL
 		return nil, err
 	}
 	parent.emit(NewHarnessAgentSpawnedEvent(child.link()))
+	if spec.itemDir != "" && child.workspaceRef != parent.workspaceRef {
+		// its file tools start where its commands do
+		child.enterFolder(spec.itemDir)
+	}
 	if err := parent.startChildPrompt(ctx, spec, child, info, parentTainted); err != nil {
 		child.Close()
 		return nil, err
