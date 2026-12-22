@@ -18,9 +18,14 @@
 // Every id and address is synthetic and drawn from the seed; nothing sleeps, and no clock is read but the test's: a
 // payment's timestamp is the injected clock's when it entered the pool, and its block's when mined.
 //
-// Not built (the draft's gaps): Zcash's zecd, Bitcoin's Alchemy reads, USDC's Helius webhook, TAO, ETH and SOL, a
-// double spend's flag, time-locked outputs, and the wallet's own restore and rescan. A request for a method it does not
-// serve answers JSON-RPC's -32601, never a default answer.
+// Every request it took, those it does not serve and the faults a test arms are crypto_rail_rpc.go's. Zcash's daemons are
+// FakeZcashRail's (crypto_rail_zcash.go), a USDC payment's delivery and the coins' prices crypto_rail_usdc.go's and
+// crypto_rail_rates.go's.
+//
+// Not built: Bitcoin, ETH, TAO and SOL, whose chain sources server's vault takes over https alone; the pool's double
+// spend's flag, time-locked outputs, and the wallet's own restore and rescan. A request for a method it does not serve
+// answers JSON-RPC's -32601, never a default answer. A credited Bitcoin payment is never taken back (server's
+// cryptoWalletKeepsCredits), so an orphan that reverses a lot is Monero's or Zcash's.
 //
 // Safe for concurrent use.
 
@@ -99,6 +104,9 @@ type fakeCryptoTransfer struct {
 
 // The coin side of the rail (see the file header). Safe for concurrent use.
 type FakeCryptoRail struct {
+	// Every request it took, and the faults armed on them (crypto_rail_rpc.go).
+	*FakeCryptoRailRequests
+
 	settings *FakeCryptoRailSettings
 	clock    sidecar.Clock
 	wallet   *httptest.Server
@@ -111,8 +119,6 @@ type FakeCryptoRail struct {
 	addresses []string
 	transfers []*fakeCryptoTransfer
 	payCount  int
-	// each method's calls, by daemon and method
-	calls map[string]int
 	// the digest nonce each server challenges with
 	nonce string
 }
@@ -124,11 +130,11 @@ func NewFakeCryptoRail(settings *FakeCryptoRailSettings, clock sidecar.Clock) *F
 	}
 	nonce := sha256.Sum256([]byte(settings.Seed + "/nonce"))
 	rail := &FakeCryptoRail{
-		settings:   settings,
-		clock:      clock,
-		blockCount: settings.StartBlockCount,
-		calls:      map[string]int{},
-		nonce:      hex.EncodeToString(nonce[:16]),
+		FakeCryptoRailRequests: newFakeCryptoRailRequests(clock),
+		settings:               settings,
+		clock:                  clock,
+		blockCount:             settings.StartBlockCount,
+		nonce:                  hex.EncodeToString(nonce[:16]),
 	}
 	rail.addresses = []string{rail.syntheticAddress(fakeCryptoRailPrimaryPrefix(settings.Network), 0)}
 	rail.wallet = newFakeStoreServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -175,11 +181,21 @@ func (self *FakeCryptoRail) Height() uint64 {
 	return self.blockCount - 1
 }
 
-// How many times a daemon ("wallet" or "daemon") was asked method.
-func (self *FakeCryptoRail) Calls(daemon string, method string) int {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return self.calls[daemon+"/"+method]
+// server's vault resource monero.yml, naming this rail's daemons and wallet.
+func (self *FakeCryptoRail) VaultYaml() string {
+	return fakeCryptoRailVaultYaml("monero", [][2]string{
+		{"wallet_rpc_url", self.WalletRpcUrl()}, {"wallet_rpc_user", self.settings.User}, {"wallet_rpc_password", self.settings.Password},
+		{"primary_address", self.PrimaryAddress()}, {"wallet_password", "synthetic-wallet-file-password-test-only"},
+		{"daemon_rpc_url", self.NodeRpcUrl()}, {"daemon_rpc_user", self.settings.User}, {"daemon_rpc_password", self.settings.Password}})
+}
+
+// A vault resource of one section, its values quoted.
+func fakeCryptoRailVaultYaml(section string, values [][2]string) string {
+	yaml := section + ":\n"
+	for _, value := range values {
+		yaml += fmt.Sprintf("  %s: %q\n", value[0], value[1])
+	}
+	return yaml
 }
 
 // Pays atomic to address, an issued subaddress, into the pool: the payment's synthetic txid.
@@ -339,9 +355,12 @@ func (self *FakeCryptoRail) serve(writer http.ResponseWriter, request *http.Requ
 		self.answer(writer, call.Id, nil, fakeCryptoRailErrorBadRequest, "Parse error")
 		return
 	}
-	self.stateLock.Lock()
-	self.calls[daemon+"/"+call.Method] += 1
-	self.stateLock.Unlock()
+	fault := self.act(daemon, call.Method)
+	if fault == FakeCryptoRailFaultDown {
+		self.record(daemon, call.Method, string(call.Params), 0, fault)
+		writer.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
 	var result any
 	code := 0
 	message := ""
@@ -368,6 +387,11 @@ func (self *FakeCryptoRail) serve(writer http.ResponseWriter, request *http.Requ
 		self.stateLock.Unlock()
 	default:
 		code, message = fakeCryptoRailErrorNoMethod, "Method not found"
+	}
+	self.record(daemon, call.Method, string(call.Params), code, fault)
+	if fault == FakeCryptoRailFaultAnswerLost {
+		// the server drops the connection
+		panic(http.ErrAbortHandler)
 	}
 	self.answer(writer, call.Id, result, code, message)
 }
