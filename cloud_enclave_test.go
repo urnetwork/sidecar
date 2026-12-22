@@ -114,9 +114,20 @@ type testCloudEnclaveWorld struct {
 	provider  *CloudEnclaveProvider
 }
 
+// The device's authority, whose verified state is the net's own at each read.
+type testCloudEnclaveAuthority struct {
+	*testActAuthority
+	net *testEnclaveNet
+}
+
+func (self *testCloudEnclaveAuthority) configVerifiedState() *ConfigState {
+	return self.net.log.State()
+}
+
 func newTestCloudEnclaveWorld(t *testing.T, role protocol.EnclaveRole) *testCloudEnclaveWorld {
 	t.Helper()
 	admit := newTestEnclaveAdmitWorld(t, role == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER, 0)
+	t.Cleanup(admit.sidecar.InstallAuthority(&testCloudEnclaveAuthority{testActAuthority: newTestActAuthority(), net: admit.net}))
 	identity := admit.sidecar.currentIdentity()
 	world := &testCloudEnclaveWorld{
 		admit:     admit,

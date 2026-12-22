@@ -185,7 +185,7 @@ func TestHarnessPlanFirstGraph(t *testing.T) {
 	if err := agent.startReadySteps(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if _, ready := agent.run.work.readyChildren(); len(ready) != 1 || ready[0].Id != "count" {
+	if _, ready := agent.run.work.readyChildren(false); len(ready) != 1 || ready[0].Id != "count" {
 		t.Fatalf("review consumed an independent child step: %+v", ready)
 	}
 	got, card := agent.currentPlan()
