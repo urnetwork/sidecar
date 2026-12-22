@@ -5,6 +5,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"io"
@@ -326,6 +327,14 @@ func (self *harnessTestNetwork) SecretMatcher() (func(text []byte) bool, error) 
 	}, nil
 }
 
+func (self *harnessTestNetwork) ScanSharedWrite(text []byte) ([]RedactMatch, error) {
+	redactor, err := NewRedactor(rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	return redactor.Scan(text), nil
+}
+
 func (self *harnessTestNetwork) Ingest() *SidecarIngestSettings {
 	return self.ingest
 }
@@ -408,6 +417,21 @@ func harnessDesignTestRow(t *testing.T, err error) string {
 		t.Fatalf("not the guard's refusal: %v", err)
 	}
 	return refusal.Row
+}
+
+// HSTR-18. A typed call's path holds only names a clone can hold, as a ur command's does.
+func TestHarnessEvsPathNames(t *testing.T) {
+	for path, valid := range map[string]bool{
+		"": false, "notes": true, "notes/..week.md": true, "notes/.week": true, "...": true,
+		"/notes": false, "notes/": false, "notes//week.md": false, "..": false, "../notes": false, "notes/../week.md": false, "./notes": false,
+	} {
+		if held, err := harnessEvsPath(path, false); (err == nil) != valid || valid && held != path {
+			t.Errorf("%q is %q, %v", path, held, err)
+		}
+	}
+	if held, err := harnessEvsPath("", true); err != nil || held != "" {
+		t.Errorf("the root is %q, %v", held, err)
+	}
 }
 
 // A write or delete under inbox/ is refused in an agent repo, the agents repo and the Team inbox, before anything is
@@ -689,6 +713,21 @@ func TestHarnessEvsWriteSecretRefused(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), keyId) || strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), "x.env") {
 		t.Fatal("the refusal exposed a write argument")
+	}
+}
+
+// A shared write's message goes to everyone its file does, so a credential in it refuses the write too.
+func TestHarnessEvsWriteMessageSecretRefused(t *testing.T) {
+	network := newHarnessTestNetwork()
+	world := newHarnessDesignTestWorld(t, network, nil, nil)
+	repoId, repo := network.addRepo(protocol.RepoKind_REPO_KIND_GENERAL)
+	token := testScrubToken("ghp_", testScrubAlnum, 36, 5)
+	args, err := json.Marshal(harnessEvsWriteIn{Repo: repoId.String(), Path: "x.md", Content: "plain words", Message: "Push with " + token})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result, err := world.call(t, HarnessToolEvsWrite, string(args)); !errors.Is(err, errHarnessEvsSecret) || result != nil || len(repo.written()) != 0 {
+		t.Fatal("the shared write must refuse the credential in its message before writing")
 	}
 }
 

@@ -50,6 +50,8 @@ const (
 	rgArgsModeFilesWithMatches
 	rgArgsModeFilesWithoutMatch
 	rgArgsModeFiles
+	// Whole lines as one JSON object each, which only a search over refs prints.
+	rgArgsModeJson
 )
 
 // A file-type selection or exclusion, with the name still to be resolved.
@@ -178,7 +180,7 @@ var rgArgsFlagByName = func() map[string]rgArgsFlag {
 }()
 
 // The EVS command serves these pipe formats in addition to the
-// staged workspace grammar. Reuse the same argv scanner for clusters,
+// staged workspace grammar, with §32.4's accepted no-ops and the forms that name what its output already is. Reuse the same argv scanner for clusters,
 // option values, literal patterns and the end-of-options delimiter.
 var rgEvsOutputFlags = map[string]rgArgsFlag{
 	"--column":        {long: "--column"},
@@ -189,6 +191,29 @@ var rgEvsOutputFlags = map[string]rgArgsFlag{
 	"-I":              {short: "-I", long: "--no-filename"},
 	"--no-filename":   {short: "-I", long: "--no-filename"},
 	"--count-matches": {long: "--count-matches"},
+	"--json":          {long: "--json"},
+
+	"-s":               {short: "-s", long: "--case-sensitive"},
+	"--case-sensitive": {short: "-s", long: "--case-sensitive"},
+	"-N":               {short: "-N", long: "--no-line-number"},
+	"--no-line-number": {short: "-N", long: "--no-line-number"},
+	"--no-heading":     {long: "--no-heading"},
+	"--color":          {long: "--color", value: "never"},
+	"--sort":           {long: "--sort", value: "path"},
+	"--engine":         {long: "--engine", value: "default"},
+
+	"-j":                   {short: "-j", long: "--threads", value: "NUM"},
+	"--threads":            {short: "-j", long: "--threads", value: "NUM"},
+	"--mmap":               {long: "--mmap"},
+	"--no-mmap":            {long: "--no-mmap"},
+	"--line-buffered":      {long: "--line-buffered"},
+	"--block-buffered":     {long: "--block-buffered"},
+	"--no-config":          {long: "--no-config"},
+	"--no-messages":        {long: "--no-messages"},
+	"--no-ignore-messages": {long: "--no-ignore-messages"},
+	"--one-file-system":    {long: "--one-file-system"},
+	"--dfa-size-limit":     {long: "--dfa-size-limit", value: "SIZE"},
+	"--regex-size-limit":   {long: "--regex-size-limit", value: "SIZE"},
 }
 
 // The short and long option forms in unsupported-option diagnostics.
@@ -334,6 +359,8 @@ type rgArgsParser struct {
 	hasBeforeContext bool
 	hasAfterContext  bool
 	countMatches     bool
+	// -N was given last, which a --column does not undo.
+	noLineNumber bool
 }
 
 // Applies a supported flag. The original spelling is retained for diagnostics and help length.
@@ -381,14 +408,37 @@ func (self *rgArgsParser) apply(flag rgArgsFlag, name string, value string) erro
 			self.contextLineCount = count
 		}
 	case "--column":
-		self.args.Column, self.args.LineNumber = true, true
+		self.args.Column = true
 	case "--byte-offset":
 		self.args.ByteOffset = true
 	case "--with-filename", "--no-filename":
 		self.args.WithFilename = flag.long == "--with-filename"
 		self.args.NoFilename = !self.args.WithFilename
-	case "--line-number":
-		self.args.LineNumber = true
+	case "--line-number", "--no-line-number":
+		self.noLineNumber = flag.long == "--no-line-number"
+		self.args.LineNumber = !self.noLineNumber
+	case "--case-sensitive":
+		self.args.Case = rgArgsCaseSensitive
+	case "--color", "--engine":
+		if value != flag.value {
+			return rgArgsRefuseFlag(name, value)
+		}
+	case "--sort":
+		// every search is sorted by path already, which is one order "none" allows
+		if value != flag.value && value != "none" {
+			return rgArgsRefuseFlag(name, value)
+		}
+	case "--threads":
+		if _, reason := rgArgsParseCount(value); reason != "" {
+			return invalidValue("value is not a valid number: " + reason)
+		}
+	case "--dfa-size-limit", "--regex-size-limit":
+		// 0 is a size to ripgrep
+		if _, ok := rgArgsParseReadSize(value); !ok && strings.Trim(value, "0") != "" {
+			return invalidValue("invalid size")
+		}
+	case "--no-heading", "--mmap", "--no-mmap", "--line-buffered", "--block-buffered", "--no-config", "--no-messages",
+		"--no-ignore-messages", "--one-file-system":
 	case "--only-matching":
 		self.args.OnlyMatching = true
 	case "--files":
@@ -397,6 +447,8 @@ func (self *rgArgsParser) apply(flag rgArgsFlag, name string, value string) erro
 		self.args.Mode = rgArgsModeFilesWithMatches
 	case "--files-without-match":
 		self.args.Mode = rgArgsModeFilesWithoutMatch
+	case "--json":
+		self.args.Mode = rgArgsModeJson
 	case "--count", "--count-matches":
 		self.args.Mode = rgArgsModeCount
 		self.countMatches = flag.long == "--count-matches"
@@ -454,10 +506,14 @@ func rgParseOperandArgs(argv []string, settings rgArgsSettings, evsOutput bool) 
 	var parser rgArgsParser
 	var positionals []string
 	index := 0
-	takeFlag := func(name string, flag rgArgsFlag, found bool, value string, attached bool) error {
+	lookup := func(name string) (rgArgsFlag, bool) {
+		flag, found := rgArgsFlagByName[name]
 		if !found && evsOutput {
 			flag, found = rgEvsOutputFlags[name]
 		}
+		return flag, found
+	}
+	takeFlag := func(name string, flag rgArgsFlag, found bool, value string, attached bool) error {
 		if !found {
 			if !attached && index+1 < len(argv) {
 				value = argv[index+1]
@@ -488,7 +544,7 @@ arguments:
 			break arguments
 		case strings.HasPrefix(arg, "--"):
 			name, value, attached := strings.Cut(arg, "=")
-			flag, found := rgArgsFlagByName[name]
+			flag, found := lookup(name)
 			if err := takeFlag(name, flag, found, value, attached); err != nil {
 				return nil, rgArgsDisplayNone, err
 			}
@@ -500,7 +556,7 @@ arguments:
 				letter, size := utf8.DecodeRuneInString(cluster)
 				name := "-" + string(letter)
 				cluster = cluster[size:]
-				flag, found := rgArgsFlagByName[name]
+				flag, found := lookup(name)
 				value, attached := strings.CutPrefix(cluster, "=")
 				if attached || flag.value != "" && cluster != "" {
 					cluster, attached = "", true
@@ -515,6 +571,7 @@ arguments:
 	if parser.display != rgArgsDisplayNone {
 		return nil, parser.display, nil
 	}
+	parser.args.LineNumber = parser.args.LineNumber || parser.args.Column && !parser.noLineNumber
 	if parser.args.Mode == rgArgsModeFiles {
 		parser.args.Patterns = nil
 	} else if len(parser.args.Patterns) == 0 {
@@ -536,6 +593,11 @@ arguments:
 	}
 	if !parser.hasAfterContext {
 		parser.args.AfterContextLineCount = parser.contextLineCount
+	}
+	if parser.args.Mode == rgArgsModeJson {
+		// each object holds whole lines and names their matches, whatever -o asks, and their numbers unless -N does not
+		parser.args.LineNumber = !parser.noLineNumber
+		parser.args.OnlyMatching = false
 	}
 	if parser.args.Mode == rgArgsModeCount && parser.countMatches {
 		// The existing -co reducer counts occurrences for positive
