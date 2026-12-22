@@ -144,6 +144,8 @@ type CaseCloseSettings struct {
 	// closing descriptor have no hook to wait on.
 	SettleTimeout  time.Duration
 	SettleInterval time.Duration
+	// Why the case may keep nothing in the object store, "" where it must have. What it does keep is guarded alike.
+	NoObjectsReason string
 	// The most findings one check prints; the rest are counted.
 	FindingLimit int
 	// The most calls a failed case prints from the log, its newest.
@@ -448,6 +450,7 @@ func (self *CaseClose) TurnOn(checks ...CaseCheck) {
 			self.Probe(check, "effects", self.effects.read)
 		case CaseCheckMoney:
 			self.Probe(check, "ledgers", self.ledgers.read)
+			self.ProbeAfter(check, "closed ledgers", self.ledgers.readAfter)
 		case CaseCheckRecord:
 			self.Probe(check, "records", self.records.read)
 		case CaseCheckScreen:

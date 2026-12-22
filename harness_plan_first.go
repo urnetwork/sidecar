@@ -102,7 +102,7 @@ func (self *harnessAgent) currentPlan() (uint64, string) {
 	}
 	for _, row := range current.steps {
 		if row.cut != nil {
-			fmt.Fprintf(&card, "Cut %s → later · %s\n", row.cut.Step, row.cut.Why)
+			card.WriteString(row.cut.Line() + "\n")
 		}
 	}
 	return work.revision, HarnessSanitize(card.String())

@@ -26,6 +26,7 @@ type HarnessDeadlineFit struct {
 	BehindMinutes   int              `json:"behind_minutes"`
 	Fits            bool             `json:"fits"`
 	SkeletonWorking bool             `json:"skeleton_working"`
+	SkeletonLate    bool             `json:"skeleton_late,omitempty"`
 	Cuts            []HarnessPlanCut `json:"cuts,omitempty"`
 }
 
@@ -318,7 +319,40 @@ func (self *harnessAgent) deadlineFit(at time.Time) HarnessDeadlineFit {
 	if !fit.Fits {
 		fit.BehindMinutes = harnessDueMinutes(forecast - max(0, left))
 	}
+	if late := self.skeletonLate(reading, plan, at); late > 0 {
+		fit.Fits, fit.SkeletonLate = false, true
+		fit.BehindMinutes = max(fit.BehindMinutes, harnessDueMinutes(late))
+	}
 	return fit
+}
+
+// How far the skeleton is past its mark at the first check of the fit
+// (§35.11). A cut since that check answers it, and so does a plan with
+// nothing left to cut. The forecast alone then says whether the plan fits.
+func (self *harnessAgent) skeletonLate(reading HarnessDeadline, remaining *AgentWorkPlan, at time.Time) time.Duration {
+	settings := self.harness.settings.Deadline
+	part := reading.Due.Sub(reading.Requested) / 100
+	check := reading.Requested.Add(part * time.Duration(settings.ReviewPercent))
+	if settings.SkeletonPercent <= 0 || settings.ReviewPercent <= 0 || at.Before(check) {
+		return 0
+	}
+	state := &self.deadline
+	state.lock.Lock()
+	answered := state.skeleton || slices.ContainsFunc(state.cuts, func(cut HarnessPlanCut) bool { return !cut.At.Before(check) })
+	state.lock.Unlock()
+	if answered || !slices.ContainsFunc(remaining.Steps, func(step AgentWorkStep) bool { return !step.kept() }) {
+		return 0
+	}
+	plan, _ := self.run.work.deadlinePlan()
+	if plan == nil || !slices.ContainsFunc(plan.Steps, func(step AgentWorkStep) bool { return step.Skeleton }) {
+		return 0
+	}
+	return at.Sub(reading.Requested.Add(part * time.Duration(settings.SkeletonPercent)))
+}
+
+// The skeleton and the checks stay in the first pass at every cut.
+func (self *AgentWorkStep) kept() bool {
+	return self.Skeleton || harnessCheckStep.MatchString(self.Title)
 }
 
 // A local card reads the latest fit and the complete order of the cuts.
@@ -355,7 +389,7 @@ func (self *harnessAgent) permittedCuts(current, next *AgentWorkPlan, at time.Ti
 	}
 	for i := len(current.Steps) - 1; i >= 0; i-- {
 		step := current.Steps[i]
-		if step.Pass == AgentWorkLater || step.State.finished() || step.Skeleton || harnessCheckStep.MatchString(step.Title) || required[step.Id] {
+		if step.Pass == AgentWorkLater || step.State.finished() || step.kept() || required[step.Id] {
 			continue
 		}
 		changed, ok := revisions[step.Id]
@@ -421,5 +455,9 @@ func (self *harnessAgent) reviewFit(at time.Time) string {
 	if fit.Fits {
 		return ""
 	}
-	return fmt.Sprintf("Cut the first pass to what fits: later work first, then the lowest-value first-pass items, never the checks. Or ask to move the deadline. The forecast is %d min behind.", fit.BehindMinutes)
+	text := fmt.Sprintf("Cut the first pass to what fits: later work first, then the lowest-value first-pass items, never the checks. Or ask to move the deadline. The forecast is %d min behind.", fit.BehindMinutes)
+	if fit.SkeletonLate {
+		text += " The skeleton isn't working yet. Keep its steps and cut features."
+	}
+	return text
 }

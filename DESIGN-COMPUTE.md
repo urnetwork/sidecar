@@ -3136,6 +3136,14 @@ commands   Pi's prompt, steer, follow_up, abort, get_state and get_messages, eac
            ui_response {agent, request_id, …}
                                            the person's answer to a remote agent's dialog (7.6), from the
                                            person's origin only
+           ur_deadline {agent, params}     the run's deadline and card as its own person reads and changes
+                                           them on the device it runs on (§35.5): each change names the run
+                                           and the clock revision it saw; from the sponsor's own person only
+           ur_questions {agent, params}    what the agent's run still asks its person (§34.7), so a device
+                                           opened after the question shows it; from the same person only
+           ur_answer_question {agent, run, response}
+                                           the person's answer to a question their watched run asked
+                                           (§34.7), taken once; from the same person only
            ur_continue {run, at, act, agent?, model?}
                                            on a member device, a separately confirmed continuation
                                            from another device of the same person (§24.7, QD-2228)
@@ -5713,7 +5721,7 @@ By inference, this is about one person's full time from M12 and one and a half f
 |---|---|
 | `ur harness [--agent <name>] [--model <name>] [--task <type>] [--enclave <name>] [--json]` | a Harness in the terminal, or attached to an enclave's (§7.11); `--model` takes a model or a combination id, a worker with its mentor or fallback (§40.7), and `--task` the run's task type, else the console's For row, which starts on the type last chosen on this device (§40.6) |
 | `ur harness rpc [--session <id>\|--new]` | Pi's RPC on stdio; what attach runs over SSH (§7.10) |
-| `ur harness rpc --manage` | the whole Harness on stdio: Pi's prompt, steer, follow_up, abort, get_state and get_messages, each naming its agent, and `ur_list_agents`, `ur_launch_agent`, `ur_subscribe`, `ui_response` and `ur_continue`; what management runs over SSH, which the enclave's SSH server joins to the Harness outside the agents' container (§7.10) |
+| `ur harness rpc --manage` | the whole Harness on stdio: Pi's prompt, steer, follow_up, abort, get_state and get_messages, each naming its agent, and `ur_list_agents`, `ur_launch_agent`, `ur_subscribe`, `ui_response`, `ur_deadline`, `ur_questions`, `ur_answer_question` and `ur_continue`; what management runs over SSH, which the enclave's SSH server joins to the Harness outside the agents' container (§7.10) |
 | `ur harness ls [--enclave <name>] [--live] [--json]` | the person's Harnesses, this device's and each enclave's, with each agent's model, state and newest summary (`harness_list`, §7.10); summaries printed as `ur agents` prints prose (DESIGN §16.11) |
 | `ur harness export <run>` | the run as Pi JSONL v3, every node and part: `ur record export --run <id> --bodies` under RECORD.md section 9's rules, confirmed on /dev/tty or in an app and recorded as a `disclosure` entry first (§24.6) |
 | `ur harness runs [--agent <a>] [--size]` | a member's runs with their sizes, per agent and per enclave, blobs apart (§24.10) |
@@ -13520,7 +13528,8 @@ deadline  later work stops: its jobs, children and runs in attached sessions end
           outlives the run as the next plan and as an open thread, §36.7) and what was tried and not kept:
           "Delivered at 3:40: first pass and 2 of 5 later items; 3 left for later"
 overdue   if the first pass isn't done at the deadline, the agent delivers what works, the last checkpoint
-          that passed, and names what's missing; it goes on with pass-1 work alone, marked Overdue, for a
+          that passed, and names what's missing (a first_pass event and result of stage partial, holding the
+          outputs of the steps whose checks pass, made when the run stops); it goes on with pass-1 work alone, marked Overdue, for a
           grace of 25% of the run's time, only where the first pass's remaining steps are known work, each
           with what it makes and an estimate and none of them an investigation, whose corrected critical
           path fits the grace; otherwise it stops at the deadline, as Shape Up's circuit breaker gives no
