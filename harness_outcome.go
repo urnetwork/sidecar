@@ -387,6 +387,7 @@ func (self *harnessAgent) verifyAnswer(ctx context.Context, reviews *harnessStep
 				question += harnessMemoryApproachAsk
 			}
 			question += "\n" + HarnessUntrustedText("check", guard.checks.detail) + self.changesSection() + self.intentSections() + "\nDoes this deliver the goal? Which expectations of the person are missing? Identify any ask marked answered in error." + self.asksCheckedAsk() + "\n" + HarnessUntrustedText("answer", message.Text())
+			self.reviewNewMarks()
 			advice, err := self.mentorAdvice(ctx, question, true)
 			if ctx.Err() != nil {
 				return false, self.aborted()
@@ -395,6 +396,7 @@ func (self *harnessAgent) verifyAnswer(ctx context.Context, reviews *harnessStep
 				guard.checks = self.withoutReview(guard.checks, err)
 			} else {
 				self.threadCheck.refuteAsks(harnessMentorUnanswered(advice), strings.Contains(advice, "\nPASS\n"))
+				self.threadCheck.marksChecked()
 				if err := self.steerAmplifier(ctx, nil, advice, messages); err != nil {
 					return false, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 				}
