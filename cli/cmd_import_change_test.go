@@ -57,10 +57,10 @@ func TestUrImportChanges(t *testing.T) {
 				switch name {
 				case sidecar.DaemonMethodPackChanges:
 					return &sidecar.ProgramImportUpdate{Before: &sidecar.ProgramImportReference{Name: "folding", Fields: &protocol.ImportFields{Commit: before}},
-						After:    &sidecar.ProgramPackReview{Offer: &sidecar.ProgramImportOffer{Provider: "hippius", Label: "AP", PricePerHour: 120_000_000}, Reference: &sidecar.ProgramImportReference{Name: "folding", Fields: &protocol.ImportFields{Commit: after, UpdateOf: before}}},
-						Commits:  []sidecar.ProgramImportCommit{{Commit: after, Author: "A developer", Message: "note\u202e"}},
-						Hosts: []sidecar.ProgramImportHostChange{{Host: "packages.example", Added: true, Reason: "the setup names it"}},
-						Stop:  "The licence changed: MIT to Apache-2.0.", Licences: []sidecar.ProgramImportLicenceChange{{Folder: ".", Before: "MIT", After: "Apache-2.0"}}, NeedsLicenceReview: true, Digest: digest}, nil
+						After:   &sidecar.ProgramPackReview{Offer: &sidecar.ProgramImportOffer{Provider: "hippius", Label: "AP", PricePerHour: 120_000_000}, Reference: &sidecar.ProgramImportReference{Name: "folding", Fields: &protocol.ImportFields{Commit: after, UpdateOf: before}}},
+						Commits: []sidecar.ProgramImportCommit{{Commit: after, Author: "A developer", Message: "note\u202e"}},
+						Hosts:   []sidecar.ProgramImportHostChange{{Host: "packages.example", Added: true, Reason: "the setup names it"}},
+						Stop:    "The licence changed: MIT to Apache-2.0.", Licences: []sidecar.ProgramImportLicenceChange{{Folder: ".", Before: "MIT", After: "Apache-2.0"}}, NeedsLicenceReview: true, Digest: digest}, nil
 				case sidecar.DaemonMethodPackRemoval:
 					return &sidecar.ProgramImportRemoval{Name: "folding", Commit: before, Enclave: "enclave", Digest: digest}, nil
 				case sidecar.DaemonMethodPackWarning:
