@@ -88,6 +88,13 @@ var (
 	errMcpWebSearchOff = NewMcpError(McpCodeRefused,
 		"search_off: web search is off here: the signed compute policy offers none yet, the network's compute policy turns "+
 			"it off, or this device holds no compute:search; an Owner or Admin can turn it on. Nothing was sent", false)
+	// The broker's own search_off: it admits a search after the unpaid question for its price has left (§21.3).
+	errMcpWebSearchOffAdmission = NewMcpError(McpCodeRefused,
+		"search_off: web search is off for this network or this device now; an Owner or Admin can say why. Nothing was paid. "+
+			"Go on without web search", false)
+	errMcpWebSearchOffClause = NewMcpError(McpCodeRefused,
+		"search_off: this network has not accepted the compute terms' web search clause; an Owner or Admin accepts it with "+
+			"ur compute terms accept in their own terminal. Nothing was paid. Go on without web search", false)
 	errMcpWebSearchMode = NewMcpError(McpCodeRefused,
 		"mode_refused: the network's compute policy does not allow that mode; use another, fast among them if allowed", false)
 	errMcpWebSearchSecret = NewMcpError(McpCodeRefused,
@@ -155,7 +162,14 @@ func mcpWebSearchError(err error) error {
 	}
 	switch sidecar.WebSearchErrorCode(err) {
 	case sidecar.WebSearchCodeSearchOff:
-		return errMcpWebSearchOff
+		var admission *sidecar.ComputeServiceError
+		if !errors.As(err, &admission) {
+			return errMcpWebSearchOff
+		}
+		if admission.Reason == sidecar.WebSearchOffReasonClause {
+			return errMcpWebSearchOffClause
+		}
+		return errMcpWebSearchOffAdmission
 	case sidecar.WebSearchCodeModeRefused:
 		return errMcpWebSearchMode
 	case sidecar.WebSearchCodeQueryRefused:
