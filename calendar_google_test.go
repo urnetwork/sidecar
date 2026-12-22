@@ -217,3 +217,28 @@ func TestCalendarGoogleNotOrganizer(t *testing.T) {
 		t.Fatalf("a change to someone else's event: %v", err)
 	}
 }
+
+// An event read by its uid is that event, whatever series stands before it on
+// the calendar.
+func TestCalendarGoogleGetBesideASeries(t *testing.T) {
+	fake, client, _ := newTestCalendarGoogle(t)
+	ctx := context.Background()
+	for _, event := range []string{
+		`{"id":"standup00001","summary":"Stand-up","start":{"dateTime":"2026-12-14T09:30:00Z"},"end":{"dateTime":"2026-12-14T10:00:00Z"},` +
+			`"recurrence":["RRULE:FREQ=WEEKLY;COUNT=3"],"iCalUID":"standup@studio.example"}`,
+		`{"id":"fitting00001","summary":"Fitting","start":{"dateTime":"2026-12-15T11:00:00Z"},"end":{"dateTime":"2026-12-15T12:00:00Z"},` +
+			`"iCalUID":"fitting@studio.example"}`,
+	} {
+		if _, _, err := fake.PutGoogleEvent(testCalendarGoogleAccount, "work@calendar.example", []byte(event)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fitting, err := client.Get(ctx, "fitting@studio.example")
+	if err != nil || fitting.Ref != "fitting00001" || fitting.Recurrence != "" {
+		t.Fatalf("the fitting read: %+v %v", fitting, err)
+	}
+	standup, err := client.Get(ctx, "standup@studio.example")
+	if err != nil || standup.Ref != "standup00001" || standup.Recurrence != "FREQ=WEEKLY;COUNT=3" {
+		t.Fatalf("the series read: %+v %v", standup, err)
+	}
+}

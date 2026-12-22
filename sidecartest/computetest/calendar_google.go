@@ -524,17 +524,18 @@ func (self *FakeCalendarServer) googleList(w http.ResponseWriter, r *http.Reques
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		// iCalUID and q narrow a series as they do any event
+		asked := func(event *fakeGoogleEvent) bool {
+			if uid := query.Get("iCalUID"); uid != "" && event.IcalUid != uid {
+				return false
+			}
+			q := strings.ToLower(query.Get("q"))
+			return q == "" || strings.Contains(strings.ToLower(event.Summary+"\n"+event.Description+"\n"+event.Location), q)
+		}
 		add := func(event *fakeGoogleEvent) {
 			start, _, err1 := fakeGoogleParseTime(event.Start, calendar.zone)
 			end, _, err2 := fakeGoogleParseTime(event.End, calendar.zone)
-			if err1 != nil || err2 != nil || !window.overlaps(start, end) {
-				return
-			}
-			if uid := query.Get("iCalUID"); uid != "" && event.IcalUid != uid {
-				return
-			}
-			if q := strings.ToLower(query.Get("q")); q != "" &&
-				!strings.Contains(strings.ToLower(event.Summary+"\n"+event.Description+"\n"+event.Location), q) {
+			if err1 != nil || err2 != nil || !window.overlaps(start, end) || !asked(event) {
 				return
 			}
 			items = append(items, &listed{event: event.clone(), start: start})
@@ -573,7 +574,7 @@ func (self *FakeCalendarServer) googleList(w http.ResponseWriter, r *http.Reques
 			case event.RecurringEventId != "" && singleEvents:
 				// an exception: listed through its master's instances
 			case len(event.Recurrence) > 0:
-				if cancelled && !showDeleted {
+				if cancelled && !showDeleted || !asked(event) {
 					continue
 				}
 				data, err := fakeGoogleIcalEvent(event, calendar.zone)
