@@ -18,7 +18,8 @@
 //	          member part included, until the gate passes it. A send whose every internet recipient has an approval
 //	          record that verifies now, in a run that is not tainted, is W as well (MailApprovedRecipients, owner
 //	          decision 280): it goes at once, queued under a key of its own, and a device with no SpendState bound
-//	          reads no record as approving, the closed direction (mail_approved.go)
+//	          reads no record as approving, the closed direction (mail_approved.go). The send whose approval wrote the
+//	          record still takes the gate when its caller, having lost the answer, sends it again
 //	resolve   a same-network recipient goes through the signed mailcfg (MailConfig.Resolve): unknown, burned and
 //	          paused alike are MailSendUnknown; a known one's repo is judged by MailSendAuthority.MayDeposit
 //	copy      step 2: the message is kept in this device's member's mailbox as an ordinary m/ and i/ entry labeled sent
@@ -136,6 +137,9 @@ type MailSendSettings struct {
 	PreviewMaxByteCount int
 	// The most bytes in one device-local send checkpoint, including one signed deposit push and its receipts.
 	CheckpointMaxByteCount int
+	// How long a send's result waits for the daily limit that holds it back (smtp_day_limit.go), which it then goes
+	// without.
+	LimitReadTimeout time.Duration
 	// Builds the resolver of each sender the mail component composes on a prover host, which that sender owns and
 	// releases once it has ended (mail_sender_resolver.go). Nil, the default and every host's: a DohCache of the
 	// sender's own over connect's default resolvers, under the DNS root's keys (§2.8 ext-3). A sender in a test binary
@@ -155,6 +159,7 @@ func DefaultMailSendSettings() *MailSendSettings {
 		MessageIdMaxByteCount:  256,
 		PreviewMaxByteCount:    DefaultCanonicalActionSettings().PreviewMaxByteCount,
 		CheckpointMaxByteCount: 1024 * 1024,
+		LimitReadTimeout:       5 * time.Second,
 	}
 }
 
@@ -162,7 +167,7 @@ func DefaultMailSendSettings() *MailSendSettings {
 func (self *MailSendSettings) valid() bool {
 	return self != nil && 0 < self.RecipientMaxCount && 0 < self.AddressMaxByteCount && 0 < self.SubjectMaxByteCount &&
 		0 < self.TextMaxByteCount && 0 < self.MessageMaxByteCount && 0 < self.MessageIdMaxByteCount && 0 < self.PreviewMaxByteCount &&
-		0 < self.CheckpointMaxByteCount
+		0 < self.CheckpointMaxByteCount && 0 < self.LimitReadTimeout
 }
 
 // What Send sends.
@@ -530,8 +535,14 @@ func (self *MailClient) sendPlanned(ctx context.Context, plan *mailSendPlan, con
 		return self.deliverSend(ctx, plan, content, nil, "")
 	}
 	if 0 < len(outside) && !tainted && self.ApprovedRecipients().ApprovedAll(ctx, plan.fromAddress, outside) {
-		// W by approval records alone: no use of the gate's, so a key of its own names the entry
-		return self.deliverSend(ctx, plan, content, mailSendStandingEffectKey(), "")
+		reserved, err := self.sendReserved(plan, content, action)
+		if err != nil {
+			return nil, err
+		}
+		if !reserved {
+			// W by approval records alone: no use of the gate's, so a key of its own names the entry
+			return self.deliverSend(ctx, plan, content, mailSendStandingEffectKey(), "")
+		}
 	}
 	return self.gatedSend(ctx, plan, content, action, replan)
 }

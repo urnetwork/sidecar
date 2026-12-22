@@ -244,6 +244,50 @@ func TestHarnessCachePauseEarlyWait(t *testing.T) {
 	}
 }
 
+// A call parks while its run goes on, and its approval's wait begins as the run's last answer still comes. It takes no
+// head, so the run's end finds that answer's head unused and keeps it renewed until the person decides. The same
+// approval's wait where the call cannot park holds the agent, and renews the head itself.
+func TestHarnessCacheParkedWaitLeavesHead(t *testing.T) {
+	for _, parked := range []bool{true, false} {
+		fixture := newTestHarnessCachePause(t)
+		clock, harness, agent := fixture.clock, fixture.harness, fixture.agent
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		agent.lifeCtx = ctx
+		agent.lastStopReason = HarnessStopEnded
+		agent.stateLock.Lock()
+		head := agent.warmHead
+		agent.clearCacheHeadWithLock()
+		agent.stateLock.Unlock()
+		answered := agent.openAnswer()
+		waitCtx := ctx
+		if parked {
+			waitCtx = context.WithValue(ctx, harnessParkedDeadlineKey{}, true)
+		}
+		finish := harness.renewWhileWaiting(waitCtx, &HarnessWait{RunId: fixture.runId, AgentId: agent.id, Row: "K-57", Holds: HarnessWaitHoldsCall,
+			Cause: HarnessWaitApproval, On: "your approval"})
+		if (finish == nil) != parked {
+			t.Fatalf("parked %t: the wait renews the run's head %t", parked, finish != nil)
+		}
+		agent.keepCacheHead(head, &InferUsage{InputTokens: 9000, CacheWriteTokens: 6000})
+		answered()
+		if !parked {
+			if err := clock.AwaitTimers(ctx, 1); err != nil {
+				t.Fatalf("an approval that holds the agent timed no renewal: %v", err)
+			}
+			finish(true)
+			continue
+		}
+		agent.stateLock.Lock()
+		kept := agent.keepParkedHeadWithLock(true)
+		agent.stateLock.Unlock()
+		if kept != head {
+			t.Fatal("the run ended with its call parked, and its head was dropped")
+		}
+		kept.cancel()
+	}
+}
+
 // A run ends with its call parked for the person (Q-PAR-8), and their decision resumes it on the same head. The head is
 // renewed while the call waits, as an approval that holds the agent is, and the run's next call ends the series and
 // keeps the wait's length. A run with nothing parked keeps no head.
