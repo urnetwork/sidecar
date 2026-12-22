@@ -29,9 +29,10 @@
 // already); a 403 or 429 for a usage limit rate_limited with its Retry-After, never link_rejected;
 // forbiddenForNonOrganizer not_organizer; requiredAccessLevel read_only_link; 404 not_found; 409 and 412 conflict; 410
 // deleted; any other 4xx a refusal that wrote nothing (unreachable); a 5xx or a lost answer unreachable, which a
-// write's dispatch keeps sending. RDATEs, and an override's own fields when a series is read whole, are not read yet:
-// a series reads with its rule and EXDATEs alone, so a moved occurrence is named by the start it had, as a listing's
-// occurrence gives it. Not safe for concurrent use: each call opens its own.
+// write's dispatch keeps sending. A write to a series sets its recurrence whole, so a series reads with every date its
+// EXDATE and RDATE lines give, in whatever zone each names, and one with a date that does not read does not read. An
+// override's own fields when a series is read whole are not read yet, so a moved occurrence is named by the start it
+// had, as a listing's occurrence gives it. Not safe for concurrent use: each call opens its own.
 
 package sidecar
 
@@ -47,6 +48,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/emersion/go-ical"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -419,6 +422,34 @@ func calendarGoogleAnswer(status string) string {
 	return ""
 }
 
+// One line of an event's recurrence as the iCalendar property it is, its name and its parameters' names uppercase.
+func calendarGoogleRecurrenceProp(line string) *ical.Prop {
+	name, value, _ := strings.Cut(line, ":")
+	params := strings.Split(name, ";")
+	prop := &ical.Prop{Name: strings.ToUpper(strings.TrimSpace(params[0])), Params: ical.Params{}, Value: strings.TrimSpace(value)}
+	for _, param := range params[1:] {
+		key, text, _ := strings.Cut(param, "=")
+		prop.Params.Set(strings.ToUpper(key), strings.Trim(text, `"`))
+	}
+	return prop
+}
+
+// The line of event's recurrence that name's dates make, each a date for an all-day event, else in UTC.
+func calendarGoogleRecurrenceLine(name string, event *CalendarEvent, dates []time.Time) string {
+	texts := []string{}
+	for _, at := range dates {
+		if event.AllDay {
+			texts = append(texts, at.Format(calendarGoogleInstanceDateLayout))
+		} else {
+			texts = append(texts, at.UTC().Format(calendarGoogleInstanceLayout))
+		}
+	}
+	if event.AllDay {
+		name += ";VALUE=DATE"
+	}
+	return name + ":" + strings.Join(texts, ",")
+}
+
 // An event of Google's as the tools read one, false where it does not read.
 func (self *CalendarGoogleClient) eventOf(google *calendarGoogleEvent) (*CalendarEvent, bool) {
 	if google == nil || google.Id == "" {
@@ -438,17 +469,24 @@ func (self *CalendarGoogleClient) eventOf(google *calendarGoogleEvent) (*Calenda
 	if event.Uid == "" {
 		return nil, false
 	}
+	// a time with no zone of its own is the event's, a date its calendar's
+	dates := &calendarIcsTimeReader{calendarZone: start.Location()}
 	for _, line := range google.Recurrence {
-		name, value, _ := strings.Cut(line, ":")
-		switch {
-		case strings.EqualFold(name, "RRULE"):
-			event.Recurrence = value
-		case strings.HasPrefix(strings.ToUpper(name), "EXDATE"):
-			for _, text := range strings.Split(value, ",") {
-				if at, err := time.Parse(calendarGoogleInstanceLayout, text); err == nil {
-					event.ExceptionDates = append(event.ExceptionDates, at)
-				}
-			}
+		prop := calendarGoogleRecurrenceProp(line)
+		var err error
+		var read []time.Time
+		switch prop.Name {
+		case ical.PropRecurrenceRule:
+			event.Recurrence = prop.Value
+		case ical.PropExceptionDates:
+			read, err = dates.readList([]ical.Prop{*prop})
+			event.ExceptionDates = append(event.ExceptionDates, read...)
+		case ical.PropRecurrenceDates:
+			read, err = dates.readList([]ical.Prop{*prop})
+			event.RecurrenceDates = append(event.RecurrenceDates, read...)
+		}
+		if err != nil {
+			return nil, false
 		}
 	}
 	if google.OriginalStartTime != nil {
@@ -645,14 +683,13 @@ func calendarGoogleBody(event *CalendarEvent) map[string]any {
 	}
 	recurrence := []string{}
 	if event.Recurrence != "" {
-		recurrence = append(recurrence, "RRULE:"+event.Recurrence)
-		if 0 < len(event.ExceptionDates) {
-			dates := []string{}
-			for _, at := range event.ExceptionDates {
-				dates = append(dates, at.UTC().Format(calendarGoogleInstanceLayout))
-			}
-			recurrence = append(recurrence, "EXDATE:"+strings.Join(dates, ","))
-		}
+		recurrence = append(recurrence, ical.PropRecurrenceRule+":"+event.Recurrence)
+	}
+	if 0 < len(event.RecurrenceDates) {
+		recurrence = append(recurrence, calendarGoogleRecurrenceLine(ical.PropRecurrenceDates, event, event.RecurrenceDates))
+	}
+	if 0 < len(recurrence) && 0 < len(event.ExceptionDates) {
+		recurrence = append(recurrence, calendarGoogleRecurrenceLine(ical.PropExceptionDates, event, event.ExceptionDates))
 	}
 	body := map[string]any{
 		"summary":     event.Title,

@@ -599,7 +599,8 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 	call.reviewUntil = entry.view.Expires
 	call.reviewRequired = entry.reviewRequired
 	call.review = entry.review
-	call.human = entry.human
+	human := entry.human
+	call.human = human
 	entry.human = nil
 	previousAnswer := entry.answer
 	call.dialogAnswer = previousAnswer
@@ -619,6 +620,7 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 			update = func(partial *HarnessToolUpdate) { job.update(partial.Text) }
 		}
 		ran, err := harnessRunToolCall(ctx, call, entry.spec, entry.tool, entry.toolCall.Arguments, update)
+		self.humanUnused(ctx, entry, human)
 		result := &harnessCallResult{toolCall: entry.toolCall, keep: true, builtIn: entry.spec.BuiltIn, resumeError: err}
 		if err != nil {
 			result.isError = true

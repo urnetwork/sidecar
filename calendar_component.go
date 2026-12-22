@@ -15,7 +15,9 @@
 //	          target and reads the calendar's sharing and publishing again, and writes nothing, answering
 //	          destination_changed for every event still to send, unless the repo id is field 54's, the target field
 //	          55's and the audience field 52's: the use is then spent with nothing more written, and the model's next
-//	          call files a new request. A read that fails writes nothing and leaves the use uncertain for a retry
+//	          call files a new request. So is a use whose link the provider refuses (link_rejected): nothing goes until
+//	          the person sets the link again. Any other read that fails writes nothing and leaves the use uncertain for
+//	          a retry, as a refused link leaves an event already sending
 //	send      each selected event without a receipt, one at a time in index order, within the use's expiry (the
 //	          decisions' not_after): its receipt fsynced as sending, then its request, then its result fsynced, done
 //	          with the revision written and the resource's reference, not_done with a code, or conflict. An addition
@@ -543,14 +545,19 @@ func (self *CalendarComponent) dispatchWithUseLock(ctx context.Context, use *cal
 	defer func() {
 		call.close()
 	}()
-	// the recheck, once a dispatch, before its first write; changed where the destination is not the action's
+	// the recheck, once a dispatch, before its first write; changed where the destination is not the action's, rejected
+	// where the provider refuses the link
 	changed := CalendarErrorCode("")
+	var rejected error
 	opened := func() (*calendarDispatchCall, error) {
-		if call != nil || changed != "" {
-			return call, nil
+		if call != nil || changed != "" || rejected != nil {
+			return call, rejected
 		}
 		var err error
 		call, changed, err = self.recheck(ctx, use)
+		if CalendarErrorCodeOf(err) == CalendarCodeLinkRejected {
+			rejected = err
+		}
 		return call, err
 	}
 	stopped := false
@@ -570,12 +577,16 @@ func (self *CalendarComponent) dispatchWithUseLock(ctx context.Context, use *cal
 				}
 				continue
 			}
-			if _, err := opened(); err != nil {
+			if _, err := opened(); err != nil && rejected == nil {
 				// nothing was sent: the use stays uncertain for a retry, which rechecks
 				return nil, err
 			}
-			if changed != "" {
-				receipts[index], err = self.result(ledger, use, index, event, CalendarReceiptNotDone, changed, nil, "")
+			unsent := changed
+			if rejected != nil {
+				unsent = CalendarCodeLinkRejected
+			}
+			if unsent != "" {
+				receipts[index], err = self.result(ledger, use, index, event, CalendarReceiptNotDone, unsent, nil, "")
 				if err != nil {
 					return nil, err
 				}

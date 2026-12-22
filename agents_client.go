@@ -126,7 +126,10 @@ func NewAgentsClient(args *AgentsClientArgs) (*AgentsClient, error) {
 	if settings == nil {
 		settings = DefaultSkillSettings()
 	}
-	clock := args.Clock
+	clock := settings.clock
+	if clock == nil {
+		clock = args.Clock
+	}
 	if clock == nil {
 		clock = RealClock{}
 	}

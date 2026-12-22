@@ -78,13 +78,16 @@ func (self *ProgramSettings) FeaturedCards(ctx context.Context, category string)
 	return rows, nil
 }
 
-// A bare featured name has no link-style script switches or alternate ref.
+// What a person asked to change on a featured skill that its signed review fixes.
+var ErrProgramFeaturedChoice = errors.New("A featured skill keeps the name, harness, commit, repo access, values and items it was reviewed with. You can choose its model, size, network, idle stop and budget.")
+
+// The signed review fixes what a featured skill runs and what it reads. The rest of its shape is the person's choice, as a
+// link import's is (§43.17's flags).
 func (self *ProgramSettings) previewFeaturedRequest(ctx context.Context, request *ProgramPackRequest) (*ProgramPackReview, error) {
 	options := request.Options
-	if request.Ref != "" || options.Name != "" || options.Harness != "" || options.Model != "" || options.Size != "" ||
-		len(options.SetupHosts) != 0 || options.Egress != "" || len(options.RuntimeHosts) != 0 || len(options.Env) != 0 || options.Repo != "" ||
-		len(options.Items) != 0 || options.IdleStop != 0 || options.BudgetMonth != 0 {
-		return nil, errFeaturedInvalid
+	if request.Ref != "" || options.Name != "" || options.Harness != "" || len(options.SetupHosts) != 0 || len(options.Env) != 0 ||
+		options.Repo != "" || len(options.Items) != 0 {
+		return nil, ErrProgramFeaturedChoice
 	}
-	return self.PreviewFeaturedSkill(ctx, request.Input)
+	return self.previewFeatured(ctx, request.Input, options)
 }

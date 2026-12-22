@@ -209,6 +209,7 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				HarnessInstallRetryCount:    3,
 				HarnessEvidenceTimeout:      10 * time.Minute,
 				HarnessEvidenceEventCount:   1024,
+				ObservedCallCount:           64,
 				HarnessPromptingModes:       []string{"default", "acceptEdits", "plan"},
 				// the release's harnesses (QD-1589): gemini joins with its live conformance run
 				InstallHarnesses: []string{"claude", "codex", "grok"},
@@ -478,6 +479,7 @@ func TestDefaultSettingsTheDesignLeavesOpen(t *testing.T) {
 		EventWaitTimeout:       25 * time.Second,
 		PresenceActTimeout:     2 * time.Minute,
 		PresenceActCount:       16,
+		ClockSkewThreshold:     5 * time.Minute,
 	}
 	if *settings.LocalSettings != wantLocal {
 		t.Errorf("local settings %+v, want %+v", *settings.LocalSettings, wantLocal)

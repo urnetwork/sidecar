@@ -9,6 +9,7 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"testing"
 )
 
@@ -23,10 +24,25 @@ type AttachedReleasePathForTest struct {
 // embedded table at cleanup. The caller opens the paths before it starts a
 // device and closes every device first. The table still has to parse as a
 // release's own would, with each pinned version accounting for all its paths.
+//
+// A path of a harness this release does not launch with stays closed, as a
+// live pass leaves it. OpenAttachedLaterReleaseForTest opens those too.
 func OpenAttachedReleaseForTest(t testing.TB, commit string, open ...AttachedReleasePathForTest) {
 	t.Helper()
+	openAttachedReleaseForTest(t, commit, false, open)
+}
+
+// The same for a release after version 1, which offers every harness the
+// named rows are of: Gemini CLI and Copilot CLI join there (CO-145).
+func OpenAttachedLaterReleaseForTest(t testing.TB, commit string, open ...AttachedReleasePathForTest) {
+	t.Helper()
+	openAttachedReleaseForTest(t, commit, true, open)
+}
+
+func openAttachedReleaseForTest(t testing.TB, commit string, later bool, open []AttachedReleasePathForTest) {
+	t.Helper()
 	if !testing.Testing() {
-		panic("OpenAttachedReleaseForTest runs only in a test binary")
+		panic("an attached release opens only in a test binary")
 	}
 	manifest, err := parseAttachedPaths(attachedRelease)
 	if err != nil {
@@ -41,6 +57,9 @@ func OpenAttachedReleaseForTest(t testing.TB, commit string, open ...AttachedRel
 		}
 		if !found {
 			t.Fatalf("the release pins no %s %s %s path", path.Binary, path.Version, path.Path)
+		}
+		if later && !slices.Contains(manifest.Launch, path.Binary) {
+			manifest.Launch = append(manifest.Launch, path.Binary)
 		}
 	}
 	data, err := json.Marshal(manifest)

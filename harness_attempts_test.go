@@ -220,6 +220,28 @@ func TestHarnessAttemptsFailWithoutAsking(t *testing.T) {
 	}
 }
 
+// The member's review switch is on for the agents an agent launches. An attempt is none of them: its test alone checks
+// it, and it neither waits for a reviewer nor ends for want of one.
+func TestHarnessAttemptsTakeNoReviewer(t *testing.T) {
+	router := newHarnessScriptedRouter(t, testHarnessAttemptsModel())
+	container := &harnessAttemptContainer{roots: map[string]bool{}}
+	world := newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{harnessToolBash: harnessToolSpecs[harnessToolBash], HarnessToolAgentLaunch: harnessToolSpecs[HarnessToolAgentLaunch]}, &HarnessArgs{Container: container})
+	world.harness.reviewSettings = func(context.Context) (*harnessReviewSettings, error) {
+		return &harnessReviewSettings{defaultChoice: harnessReviewChoice{Reviewer: HarnessReviewer{Model: "auto", On: true}}}, nil
+	}
+	agent := world.agent(t, &HarnessAgentSpec{Name: "planner", Budget: &HarnessBudget{Id: NewId(), RunNanoUsd: harnessRunBudgetTestWorstCase * 8}})
+	router.script(harnessTextCall("first copy"), harnessTextCall("second copy"), harnessTextCall("2"), harnessTextCall("Tests passed."))
+	var attempts []HarnessAttempt
+	for _, event := range harnessAmplifierPrompt(t, agent) {
+		if event.Type == HarnessEventAgentEnd && event.Agent == agent.Id().String() {
+			event.Decode("attempts", &attempts)
+		}
+	}
+	if len(attempts) != 2 || attempts[0].Status != "passed" || attempts[1].Status != "selected" {
+		t.Fatalf("the attempts ended as %+v", attempts)
+	}
+}
+
 // A mentor that costs more than its worker picks among the passing diffs also
 // where the workers spent their whole shares. A budget one unit short of that
 // makes a single attempt.

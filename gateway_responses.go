@@ -114,8 +114,11 @@ type GatewayFronts struct {
 	stateLock sync.Mutex
 	recorder  GatewayRecorder
 	draining  bool
-	// calls whose producers run, which a planned restart waits on
+	// when a planned restart stops waiting for the calls running, which its first Drain sets
+	drainBy time.Time
+	// calls whose producers run, and calls a front has read and not yet run or refused: a planned restart waits on both
 	running        int
+	preparing      int
 	runningChanged chan struct{}
 }
 
@@ -211,22 +214,27 @@ func (self *GatewayFronts) HostedSearch() *GatewayHostedSearch {
 
 // A planned restart (§8.5's crash paragraph): new calls are refused 503 with BusyRetryAfter, and this waits for the
 // calls running, up to GatewaySettings.PlannedRestartWait or ctx's end, answering how many still ran. The fronts serve
-// nothing new after.
+// nothing new after. A restart has one wait: a later Drain waits out what is left of the first's, and none once ctx
+// ended it.
 func (self *GatewayFronts) Drain(ctx context.Context) int {
-	func() {
+	now := self.clock.Now()
+	left := func() time.Duration {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.draining = true
+		if !self.draining {
+			self.draining, self.drainBy = true, now.Add(self.settings.PlannedRestartWait)
+		}
+		return self.drainBy.Sub(now)
 	}()
 	var deadline <-chan time.Time
-	if 0 < self.settings.PlannedRestartWait {
-		deadline = self.clock.After(self.settings.PlannedRestartWait)
+	if 0 < left {
+		deadline = self.clock.After(left)
 	}
 	for {
 		running, changed := func() (int, chan struct{}) {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
-			return self.running, self.runningChanged
+			return self.running + self.preparing, self.runningChanged
 		}()
 		if running == 0 || deadline == nil {
 			return running
@@ -236,6 +244,11 @@ func (self *GatewayFronts) Drain(ctx context.Context) int {
 		case <-deadline:
 			return running
 		case <-ctx.Done():
+			func() {
+				self.stateLock.Lock()
+				defer self.stateLock.Unlock()
+				self.drainBy = now
+			}()
 			return running
 		}
 	}
@@ -253,11 +266,34 @@ func (self *GatewayFronts) isDraining() bool {
 	return self.draining
 }
 
-// Counts a call's producer in, or out once it ends.
-func (self *GatewayFronts) countRunning(delta int) {
+// Takes a call a planned restart then waits for: false once one has begun. The caller ends it with endPreparing when the
+// call runs or is refused.
+func (self *GatewayFronts) beginPreparing() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.running += delta
+	if self.draining {
+		return false
+	}
+	self.preparing++
+	return true
+}
+
+// Ends beginPreparing's count of a call.
+func (self *GatewayFronts) endPreparing() {
+	self.count(0, -1)
+}
+
+// Counts a call's producer in, or out once it ends.
+func (self *GatewayFronts) countRunning(delta int) {
+	self.count(delta, 0)
+}
+
+// Moves both counts, and wakes who waits on them.
+func (self *GatewayFronts) count(running int, preparing int) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.running += running
+	self.preparing += preparing
 	close(self.runningChanged)
 	self.runningChanged = make(chan struct{})
 }
@@ -372,10 +408,13 @@ type gatewayPreparedCall struct {
 // Serves one request of front for caller (see the file header's order).
 func (self *GatewayFronts) serve(writer http.ResponseWriter, request *http.Request, caller *GatewayCaller, front gatewayFront) {
 	api := front.api()
-	if self.isDraining() {
+	restarting := func() {
 		refusal := gatewayUnavailable(GatewayErrorCodeDraining, "the daemon is restarting: send the request again in a moment")
 		refusal.RetryAfter = max(time.Second, self.settings.BusyRetryAfter)
 		refusal.write(writer, api)
+	}
+	if self.isDraining() {
+		restarting()
 		return
 	}
 	body, err := io.ReadAll(request.Body)
@@ -383,7 +422,22 @@ func (self *GatewayFronts) serve(writer http.ResponseWriter, request *http.Reque
 		gatewayReadError(err, self.settings.RequestByteCount).write(writer, api)
 		return
 	}
-	prepared, refusal := self.prepare(request, caller, front, body)
+	if !self.beginPreparing() {
+		restarting()
+		return
+	}
+	prepared, answer, call, refusal := func() (*gatewayPreparedCall, *gatewayAnswer, *gatewayCallEntry, *gatewayError) {
+		defer self.endPreparing()
+		prepared, refusal := self.prepare(request, caller, front, body)
+		if refusal != nil || prepared.answered != nil {
+			return prepared, nil, nil, refusal
+		}
+		answer, call, refusal := self.answer(request.Context(), prepared)
+		if refusal != nil {
+			clear(prepared.key)
+		}
+		return prepared, answer, call, refusal
+	}()
 	if refusal != nil {
 		refusal.write(writer, api)
 		return
@@ -397,12 +451,6 @@ func (self *GatewayFronts) serve(writer http.ResponseWriter, request *http.Reque
 		}
 		writer.WriteHeader(http.StatusOK)
 		writer.Write(prepared.answered.Bytes())
-		return
-	}
-	answer, call, refusal := self.answer(request.Context(), prepared)
-	if refusal != nil {
-		clear(prepared.key)
-		refusal.write(writer, api)
 		return
 	}
 	delivered := answer.follow(request.Context(), writer, &gatewayFollow{
