@@ -487,6 +487,7 @@ func TestPlanSaveBesideAnotherDevicesHalfMadeRepo(t *testing.T) {
 	}{
 		{name: "no group yet", answers: []error{unformed}},
 		{name: "deleted", answers: []error{deleted}},
+		{name: "a repo the key client has not heard of", answers: []error{fmt.Errorf("%w: repo", ErrGkmNoRepo), unformed}, waits: 1},
 		{name: "a group whose key is on its way", answers: []error{unkeyed, unkeyed, nil}, waits: 2},
 		{name: "not activated yet", answers: []error{keying, nil}, waits: 1},
 		{name: "a key that never comes", answers: []error{unkeyed}, waits: 3, fails: true},

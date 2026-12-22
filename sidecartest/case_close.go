@@ -367,6 +367,25 @@ func (self *CaseClose) LeaveOut(check CaseCheck, reason string) {
 	self.settle("leave out "+string(check), reason, why)
 }
 
+// Says why one source of a check that stays on has nothing to read in this case. The receipt carries it beside the check's
+// other sources.
+func (self *CaseClose) LeaveSourceOut(check CaseCheck, name string, reason string) {
+	self.reporter.Helper()
+	why := func() string {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if !slices.Contains(CaseChecks(), check) {
+			return "10.3 has no such check"
+		}
+		if name == "" || strings.TrimSpace(reason) == "" {
+			return "a source is left out by its name and with a reason"
+		}
+		self.receiptWithLock(check).Notes[name+": "+caseStateLeftOut] = reason
+		return ""
+	}()
+	self.settle("leave out "+string(check)+"'s "+name, reason, why)
+}
+
 // Whether the case left check out.
 func (self *CaseClose) LeftOut(check CaseCheck) bool {
 	self.stateLock.Lock()

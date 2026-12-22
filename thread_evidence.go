@@ -64,9 +64,11 @@ func ThreadReconcile(ctx context.Context, args *ThreadReconcileArgs) (*ThreadRec
 		for _, finding := range scan.Findings {
 			findingKeys[finding.Key()] = true
 		}
+		device := threadDeviceOf(args.Store)
 		for _, version := range versions {
 			thread := version.Thread
-			if thread.Kind != ThreadKindWork || !thread.State.Counted() || threadRepositoryKey(thread.Where.Repository) != threadRepositoryKey(scan.Repository) {
+			if thread.Kind != ThreadKindWork || !thread.State.Counted() || threadRepositoryKey(thread.Where.Repository) != threadRepositoryKey(scan.Repository) ||
+				threadElsewhere(version, device) {
 				continue
 			}
 			// a pull request the host closed is decided though its branch still stands

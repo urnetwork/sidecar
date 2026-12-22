@@ -58,10 +58,8 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"maps"
 	"math"
 	"net/url"
-	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -526,25 +524,6 @@ func (self *ConfigClient) heldHead(state *ConfigState) *ConfigHead {
 		return local.CachedConfigHead(base.GetConfigVersion(), base.GetConfigHeadSha256())
 	}
 	return nil
-}
-
-// The client name of each sidecar state holds that has one (§7.7), from the head its newest base names. Nil while this
-// device does not hold that head, or where its table does not read: a name is for a person to read, and nothing is
-// decided by it.
-func (self *ConfigClient) clientNames(state *ConfigState) map[Id]string {
-	head := self.heldHead(state)
-	if head == nil {
-		return nil
-	}
-	table, err := head.Names()
-	if err != nil {
-		return nil
-	}
-	names, err := ConfigNames(table, slices.Collect(maps.Values(state.sidecars)), state.TeamScopeLabels())
-	if err != nil {
-		return nil
-	}
-	return names
 }
 
 // The newest state this client verified, the log a full start is still building included: while its pages apply,

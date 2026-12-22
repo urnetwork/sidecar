@@ -2,6 +2,7 @@
   "version": 1,
   "date": "2026-12-21",
   "go": "go1.27.5",
+  "reason": "QD-2252: the main gained program and file checks, imports and remote Harness attachment, which put it over the gate before",
   "main": "github.com/urnetwork/sdk/js/cmd/sidecarwasm",
   "goos": "js",
   "goarch": "wasm",

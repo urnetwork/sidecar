@@ -266,7 +266,7 @@ func (self *repository) unregeneratedFindings(t testing.TB) []string {
 	}
 	supportLogFiles := map[string]bool{}
 	if registry, findings := self.supportLogRegistry(); registry != nil && len(findings) == 0 {
-		for _, name := range registry.generatedPaths() {
+		for _, name := range registry.GeneratedPaths() {
 			supportLogFiles[name] = true
 		}
 	}

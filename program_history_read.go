@@ -53,9 +53,9 @@ func (self *programHistorySet) words() []programEditorText {
 }
 
 // Find the program's local runs in their verified writer order, at most limit of them. A run's own file names its
-// program and agent; its session entries carry the Harness's id for the agent, which no agent card holds. A stale or
-// incomplete log cannot prove absence.
-func (self *ProgramStore) historyRuns(ctx context.Context, vaultId Id, runs *RunStore, programId Id, limit int) ([]*programHistoryRun, error) {
+// program and its agent (programRunAgentName); its session entries carry the Harness's id for the agent, which no agent
+// card holds. A stale or incomplete log cannot prove absence.
+func (self *ProgramStore) historyRuns(ctx context.Context, vaultId Id, runs *RunStore, program *Program, limit int) ([]*programHistoryRun, error) {
 	reader := self.record.Reader()
 	if err := reader.Sync(ctx, vaultId); err != nil {
 		return nil, err
@@ -98,7 +98,7 @@ func (self *ProgramStore) historyRuns(ctx context.Context, vaultId Id, runs *Run
 	}
 	out := []*programHistoryRun{}
 	for _, run := range written {
-		name, err := self.historyRunAgent(ctx, runs, run.runId, programId)
+		name, err := self.historyRunAgent(ctx, runs, run.runId, program)
 		if err != nil {
 			return nil, err
 		}
@@ -119,7 +119,7 @@ func (self *ProgramStore) historyRuns(ctx context.Context, vaultId Id, runs *Run
 
 // The agent a run of the program names in its file, "" for a run of another program or of none. A run of the program
 // whose file is gone took its marks with it, so nothing can show it is not private and the export is refused.
-func (self *ProgramStore) historyRunAgent(ctx context.Context, runs *RunStore, runId Id, programId Id) (string, error) {
+func (self *ProgramStore) historyRunAgent(ctx context.Context, runs *RunStore, runId Id, program *Program) (string, error) {
 	run, err := runs.Get(runId)
 	if errors.Is(err, ErrSidecarStoreAbsent) {
 		binding, err := self.programRunBinding(ctx, runId)
@@ -130,7 +130,7 @@ func (self *ProgramStore) historyRunAgent(ctx context.Context, runs *RunStore, r
 		if err != nil {
 			return "", err
 		}
-		if binding != nil && binding.programId == programId {
+		if binding != nil && binding.programId == program.Id {
 			return "", errProgramExportUnavailable
 		}
 		return "", nil
@@ -138,13 +138,14 @@ func (self *ProgramStore) historyRunAgent(ctx context.Context, runs *RunStore, r
 	if err != nil {
 		return "", errProgramExportUnavailable
 	}
-	if !run.NativeHarness || run.Program == nil || *run.Program != programId {
+	if !run.NativeHarness || run.Program == nil || *run.Program != program.Id {
 		return "", nil
 	}
-	if run.AgentName == "" {
+	name := programRunAgentName(run, program)
+	if name == "" {
 		return "", errProgramExportUnavailable
 	}
-	return run.AgentName, nil
+	return name, nil
 }
 
 // Check the source and all run associations before exposing any projected node. Do not substitute
@@ -184,17 +185,30 @@ func programHistoryRunFile(runs *RunStore, id Id) (*RunFile, error) {
 	return run, nil
 }
 
+// Every run is of an agent the definition names, but a private one's, which gives the archive neither its history nor an
+// agent (program_launched.go).
+func checkProgramHistoryAgents(runs *RunStore, definition *Program, candidates []*programHistoryRun) error {
+	for _, candidate := range candidates {
+		if slices.ContainsFunc(definition.Agents, func(agent ProgramAgent) bool { return agent.Spec.Name == candidate.agent }) {
+			continue
+		}
+		run, err := programHistoryRunFile(runs, candidate.runId)
+		if err != nil || len(run.Marks) == 0 {
+			return errProgramExportUnavailable
+		}
+	}
+	return nil
+}
+
 // Separate the local enrollment from verification of the personal vault and source runs.
 func (self *ProgramStore) projectHistory(ctx context.Context, review *programExportReview, vault programVaultScope, runs *RunStore, project programHistoryProjector) (*programHistorySet, error) {
 	store := self
-	candidates, err := store.historyRuns(ctx, vault.vaultId, runs, review.definition.Id, review.settings.EntryMaxCount)
+	candidates, err := store.historyRuns(ctx, vault.vaultId, runs, review.definition, review.settings.EntryMaxCount)
 	if err != nil {
 		return nil, err
 	}
-	for _, candidate := range candidates {
-		if !slices.ContainsFunc(review.definition.Agents, func(agent ProgramAgent) bool { return agent.Spec.Name == candidate.agent }) {
-			return nil, errProgramExportUnavailable
-		}
+	if err := checkProgramHistoryAgents(runs, review.definition, candidates); err != nil {
+		return nil, err
 	}
 	matching, err := review.matcher()
 	if err != nil {
