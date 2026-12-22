@@ -247,10 +247,54 @@ func TestCacheMissLabelsEachCause(t *testing.T) {
 	for _, label := range []*InferCacheMiss{
 		{Kind: InferCacheMissPlannedBreak},
 		{Kind: InferCacheMissProvider, Break: InferCacheBreakCompaction},
+		{Kind: InferCacheMissProvider, Part: InferCachePartTools},
+		{Kind: InferCacheMissPlannedBreak, Break: InferCacheBreakCompaction, Part: InferCachePartMessages},
+		{Kind: InferCacheMissUnplannedChange, Part: "footer"},
 		{Kind: "slow"},
 	} {
 		if label.valid() {
 			t.Errorf("%+v reads as a label", label)
+		}
+	}
+}
+
+// An unplanned change names the first part of the prefix that moved, on each API's own order: the same two tools in
+// another order move the tools and nothing before them (CACHE-6).
+func TestCacheMissNamesTheMovedPart(t *testing.T) {
+	head := strings.Repeat("the head is long and fixed. ", 200)
+	chat := func(system string, choice string, tools []string, messages ...string) []byte {
+		return testCacheChatBody("caller", choice, system, tools, messages...)
+	}
+	responses := func(system string, tools string, input string) []byte {
+		return []byte(`{"model":"gpt","tools":[` + tools + `],"input":[{"type":"message","role":"developer","content":[{"type":"input_text","text":"` +
+			system + `"}]},{"type":"message","role":"user","content":[{"type":"input_text","text":"` + input + `"}]}]}`)
+	}
+	messages := func(system string, tools string, input string) []byte {
+		return []byte(`{"model":"claude","tools":[` + tools + `],"system":[{"type":"text","text":"` + system +
+			`"}],"messages":[{"role":"user","content":[{"type":"text","text":"` + input + `"}]}]}`)
+	}
+	const read, write = `{"name":"read"}`, `{"name":"write"}`
+	for _, moved := range []struct {
+		last, next []byte
+		part       InferCachePart
+	}{
+		{chat(head, "", []string{"read", "write"}, "go"), chat(head, "", []string{"write", "read"}, "go"), InferCachePartTools},
+		{chat(head, "", []string{"read"}, "go"), chat(head+"!", "", []string{"read"}, "go"), InferCachePartSystem},
+		{chat(head, "", []string{"read"}, "go"), chat(head, "required", []string{"read"}, "go"), InferCachePartSettings},
+		{chat(head, "", []string{"read"}, "go"), chat(head, "", []string{"read"}, "stop"), InferCachePartMessages},
+		// a last turn dropped: the part it was of
+		{chat(head, "", []string{"read"}, "go", "done"), chat(head, "", []string{"read"}, "go"), InferCachePartMessages},
+		{responses(head, read+","+write, "go"), responses(head, write+","+read, "go"), InferCachePartTools},
+		{responses(head, read, "go"), responses(head+"!", read, "go"), InferCachePartSystem},
+		{responses(head, read, "go"), responses(head, read, "stop"), InferCachePartMessages},
+		{messages(head, read+","+write, "go"), messages(head, write+","+read, "go"), InferCachePartTools},
+		{messages(head, read, "go"), messages(head+"!", read, "go"), InferCachePartSystem},
+	} {
+		labeler := NewInferCacheMissLabeler(nil)
+		labeler.Observe(testCachePrefix(t, moved.last), nil, &InferUsage{InputTokens: 4000})
+		miss := labeler.Observe(testCachePrefix(t, moved.next), nil, &InferUsage{InputTokens: 4000, CachedTokens: 512})
+		if miss == nil || miss.Kind != InferCacheMissUnplannedChange || miss.Part != moved.part || !miss.valid() || miss.Text() != "unplanned change" {
+			t.Errorf("%s after %s: %+v, want the %s", moved.next, moved.last, miss, moved.part)
 		}
 	}
 }

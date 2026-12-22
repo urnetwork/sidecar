@@ -146,6 +146,8 @@ type ComputeEngineDeps struct {
 	// A test's handlers by route name, served in place of the registered ones, so a test holds the guard to a route
 	// without touching the registry.
 	testHandlers map[string]ComputeHandler
+	// A test's adapters by provider, each built in place of the registered one (provider_registry.go).
+	testAdapters map[ComputeProviderId]ComputeProviderConstructor
 	// A test's admission checks, run after the registered ones.
 	testAdmissionChecks []ComputeAdmissionCheck
 	// A synthetic primary's current stop. Production always reads compute_chain_stop.
@@ -291,7 +293,7 @@ func NewComputeEngine(ctx context.Context, host *sidecar.ServiceHost, settings *
 	mux.HandleFunc("/", self.serveUnrouted)
 	self.handler = mux
 	self.startChutesBalance()
-	self.startEnclaveBalanceStops()
+	self.startEnclaveLoops()
 	return self, nil
 }
 
