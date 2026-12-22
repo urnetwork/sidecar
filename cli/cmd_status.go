@@ -58,6 +58,7 @@ func runUrStatus(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	}
 	// DESIGN-COMPUTE §45.10's update line from the person's update state, and a daemon of another release named in place
 	// of its status (cmd_update_status.go)
+	unanswered := callErr != nil
 	callErr = updater.printStatus(callErr, updateLines)
 	// §18.9's probes run whether or not a daemon answered, since a host out of reach is often why none did
 	list, err := cli.hostList()
@@ -70,7 +71,8 @@ func runUrStatus(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			cli.statusNeedsDoctor = true
 		}
 	}
-	if callErr != nil || err != nil || cli.statusNeedsDoctor {
+	// a daemon of another release is no error of status's own, and doctor restarts it (§38.17)
+	if unanswered || err != nil || cli.statusNeedsDoctor {
 		fmt.Fprintln(cli.stdout, "ur doctor checks this computer's setup and fixes what it can")
 	}
 	return callErr
@@ -183,6 +185,31 @@ const urMethodStatusPrefix = "status.prefix"
 // status.prefix's reply: a line per journalled path, each hosted network's.
 type urStatusPrefixReply struct {
 	Lines []string `json:"lines,omitempty"`
+	// The repos the lines name, which ur doctor names with their repair.
+	Repos []*urStatusPrefixRepo `json:"repos,omitempty"`
+}
+
+// One repo's paths waiting for their repair.
+type urStatusPrefixRepo struct {
+	RepoId    sidecar.Id `json:"repo_id"`
+	PathCount int        `json:"path_count"`
+}
+
+// The units' repos, each once, in the units' order, with how many of its paths wait.
+func urStatusPrefixRepos(units []*sidecar.EvsPrefixIgnored) []*urStatusPrefixRepo {
+	repos := []*urStatusPrefixRepo{}
+	counted := map[sidecar.Id]map[string]bool{}
+	for _, unit := range units {
+		if counted[unit.RepoId] == nil {
+			counted[unit.RepoId] = map[string]bool{}
+			repos = append(repos, &urStatusPrefixRepo{RepoId: unit.RepoId})
+		}
+		counted[unit.RepoId][unit.RefId.String()+" "+unit.Path] = true
+	}
+	for _, repo := range repos {
+		repo.PathCount = len(counted[repo.RepoId])
+	}
+	return repos
 }
 
 // The journal's lines: every ignored event a mirror journalled and no repair has settled, oldest first. A path is this
@@ -225,6 +252,7 @@ func urStatusPrefixMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					continue
 				}
 				reply.Lines = append(reply.Lines, urStatusPrefixLines(units)...)
+				reply.Repos = append(reply.Repos, urStatusPrefixRepos(units)...)
 			}
 			return reply, nil
 		},

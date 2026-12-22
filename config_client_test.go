@@ -13,6 +13,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"sort"
@@ -279,6 +280,8 @@ type testConfigHeadReader struct {
 	forged *ConfigHead
 	// a bridge/block record every head holds, nil for none
 	blockRecord []byte
+	// the store is away, so no head reads
+	away bool
 }
 
 func newTestConfigHeadReader(net *testConfigNet) *testConfigHeadReader {
@@ -300,6 +303,9 @@ func (self *testConfigHeadReader) publish(net *testConfigNet) {
 func (self *testConfigHeadReader) ReadConfigHead(ctx context.Context, configVersion uint64, configHeadSha256 []byte) (*ConfigHead, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.away {
+		return nil, ErrConfigHeadUnavailable
+	}
 	if self.forged != nil {
 		return self.forged, nil
 	}
@@ -696,6 +702,47 @@ func TestConfigClientRestartResumesWithNoLowerPin(t *testing.T) {
 	defer cancel()
 	if err := phone.CatchUp(ctx); err == nil && phone.Pin() != nil && phone.Pin().GetVersion() < pin.GetVersion() {
 		t.Errorf("the phone landed below its pin: %v", phone.Pin())
+	}
+}
+
+// A desktop whose store is away when it starts stands on the log it kept (§7.9's retain row): its log still begins at
+// entry 1 after several bases, whose older heads it cannot read and whose oldest rows it no longer keeps, and its
+// newest base's head is the one it verified before. The store back, it follows on from there.
+func TestConfigClientRestartStandsWithItsStoreAway(t *testing.T) {
+	for _, baseCount := range []int{1, 2, 3} {
+		world := newTestConfigClientWorld(t)
+		net := world.net
+		for i := range baseCount {
+			net.admitMember(net.owner, testConfigId(fmt.Sprintf("before base %d", i)), bridge.MemberRole_MEMBER_ROLE_MEMBER)
+			net.fold(net.owner, net.n, uint64(i)+2)
+		}
+		net.admitMember(net.owner, testConfigId("tail"), bridge.MemberRole_MEMBER_ROLE_MEMBER)
+		world.publish()
+		desktop := DefaultConfigClientSettings()
+		desktop.RetainFullTail = true
+		client := world.client(desktop)
+		kept := world.caughtUp(client)
+		client.Close()
+
+		away := func(isAway bool) {
+			world.heads.stateLock.Lock()
+			defer world.heads.stateLock.Unlock()
+			world.heads.away = isAway
+		}
+		away(true)
+		restarted := world.client(desktop)
+		state := restarted.State()
+		if state == nil {
+			t.Fatalf("%d bases: a desktop with its store away stands on nothing", baseCount)
+		}
+		testConfigStatesEqual(t, state, kept)
+		away(false)
+		net.admitMember(net.owner, testConfigId("after"), bridge.MemberRole_MEMBER_ROLE_MEMBER)
+		net.fold(net.owner, net.n, uint64(baseCount)+2)
+		world.publish()
+		restarted.ReceiveNotice(PushNotice{Topic: PushTopicTeam, Version: net.n})
+		testConfigStatesEqual(t, world.caughtUp(restarted), net.log.State())
+		restarted.Close()
 	}
 }
 

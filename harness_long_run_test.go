@@ -84,9 +84,9 @@ func TestHarnessLongRunFollowsTheProgram(t *testing.T) {
 		if fresh := strings.Index(texts[1], handoff); (fresh >= 0) != program || strings.LastIndex(texts[1], steer) <= fresh {
 			t.Fatalf("with a program %t, the steered turn was asked %s", program, texts[1])
 		}
-		// the clock is current in the new context too, whose tool results stayed behind
-		if meter := strings.LastIndex(texts[1], harnessMeterLinePrefix+"1 of "); meter <= strings.Index(texts[1], handoff) || !strings.Contains(texts[1][meter:], "0 of 60 min") {
-			t.Fatalf("with a program %t, the turn after the first item reads no clock: %s", program, texts[1])
+		// the clock comes with the handoff, since the tool results that carried it stayed behind
+		if meter := strings.LastIndex(texts[1], harnessMeterLinePrefix+"1 of "); program && (meter <= strings.Index(texts[1], handoff) || !strings.Contains(texts[1][meter:], "0 of 60 min")) {
+			t.Fatalf("the turn after the first item reads no clock: %s", texts[1])
 		}
 		// the follow-up finds the first item long done, so nothing takes its place
 		if !strings.Contains(texts[2], followUp) || strings.LastIndex(texts[2], handoff) > strings.LastIndex(texts[2], followUp) {

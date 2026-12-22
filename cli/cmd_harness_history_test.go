@@ -22,6 +22,8 @@ type testUrHarnessHistoryTarget struct {
 	// "plan <act> <at>", "continue <act> <pid> <confirmed>", "export <pid> <confirmed>", in order
 	steps []string
 	live  bool
+	// the device that holds the live run, as the plan names it
+	heldBy string
 }
 
 func (self *testUrHarnessHistoryTarget) step(text string) {
@@ -52,7 +54,7 @@ func (self *testUrHarnessHistoryTarget) harnessContinuePlan(ctx context.Context,
 		plan.Act = params.Act
 	}
 	if self.live {
-		plan.Live, plan.LiveState = true, sidecar.AgentStateWorking
+		plan.Live, plan.LiveState, plan.HeldBy = true, sidecar.AgentStateWorking, self.heldBy
 	}
 	return plan, nil
 }
@@ -141,6 +143,13 @@ func TestUrHarnessContinuePrintsPlanAndAsks(t *testing.T) {
 	}
 	if steps := target.taken(); len(steps) != 5 || asked.written.Len() != 0 {
 		t.Fatalf("a live run: steps %v, asked %q", steps, asked.written.String())
+	}
+	// a run another device holds is refused by that device's name
+	target.heldBy = "device:" + sidecar.NewId().String()
+	cli, _, stderr = newTestUrCli(daemon.socketPath)
+	cli.openTty = func() (urTty, error) { return asked, nil }
+	if code := cli.main(context.Background(), []string{"ur", "harness", "continue", runId}); code == urExitOk || !strings.Contains(stderr.String(), target.heldBy) {
+		t.Fatalf("a held run: exit %d, %q", code, stderr.String())
 	}
 }
 

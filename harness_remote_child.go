@@ -308,7 +308,7 @@ func (self *Harness) launchRemote(ctx context.Context, parent *harnessAgent, tar
 		}
 	}()
 	network, ok := self.network.(*harnessSidecarNetwork)
-	if !ok || network == nil || network.sidecar == nil || target.scope == nil || !target.currentScope() ||
+	if !ok || network == nil || network.sidecar == nil || target.scope == nil || !target.standing() ||
 		target.writer == (Id{}) || target.CallerId == (Id{}) || target.writer == target.CallerId || target.Name == "" ||
 		spec == nil || spec.Where != "" && spec.Where != target.Name {
 		return nil, ErrHarnessRpcRefused
@@ -386,7 +386,7 @@ func (self *Harness) launchRemote(ctx context.Context, parent *harnessAgent, tar
 			if !grant.current(ctx) {
 				return false
 			}
-			return component.current() == host && target.currentScope() && link.grant.verify() == nil
+			return component.current() == host && target.standing() && link.grant.verify() == nil
 		}}
 	step = "the parent and the host as they are now"
 	cmd, err := offer.command()

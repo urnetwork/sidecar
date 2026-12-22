@@ -16,6 +16,25 @@ type HarnessWatchOptions struct {
 	Level  string            `json:"level,omitempty"`
 }
 
+// What a management subscription's success says: the seq each agent's events
+// begin after. A link that ends before the first event resumes from there.
+type harnessWatchStart struct {
+	From map[string]uint64 `json:"from"`
+}
+
+// A start names only agents the options select, and never moves a cursor they gave.
+func (self *harnessWatchStart) valid(options *HarnessWatchOptions) bool {
+	for name, seq := range self.From {
+		if _, ok := harnessWatchId(name); !ok || len(options.Agents) != 0 && !slices.Contains(options.Agents, name) {
+			return false
+		}
+		if after, given := options.From[name]; given && after != seq {
+			return false
+		}
+	}
+	return true
+}
+
 // Accept the canonical id spelling and no extra origin or authority fields.
 func harnessWatchId(value string) (Id, bool) {
 	id, err := ParseId(value)

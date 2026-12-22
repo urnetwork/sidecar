@@ -354,11 +354,12 @@ func TestBudgetRaiseRefusedWithoutAValidDecision(t *testing.T) {
 	}
 }
 
-// The stored row's answer: its approval, use, subject, period, amount and expiry, and device_only for a run's raise
-// and a gateway grant's.
+// The stored row's answer: its approval, use, subject, period, amount, expiry and the time it was taken, and device_only
+// for a run's raise and a gateway grant's.
 func TestBudgetRaiseAnswerIsTheStoredRow(t *testing.T) {
 	subject := sidecar.NewId()
 	expire := time.Date(2026, time.November, 27, 0, 0, 0, 0, time.UTC)
+	created := expire.Add(-2 * time.Second)
 	for _, c := range []struct {
 		raise      *model.ComputeBudgetRaise
 		deviceOnly bool
@@ -367,8 +368,9 @@ func TestBudgetRaiseAnswerIsTheStoredRow(t *testing.T) {
 		{raise: &model.ComputeBudgetRaise{ApprovalId: sidecar.NewId(), SubjectId: subject, Period: model.ComputeBudgetPeriodRun, AmountNanoUsd: 10, ExpireTime: expire}, deviceOnly: true},
 		{raise: &model.ComputeBudgetRaise{ApprovalId: sidecar.NewId(), Period: model.ComputeBudgetPeriodMonth, AmountNanoUsd: 10, ExpireTime: expire}, deviceOnly: true},
 	} {
+		c.raise.CreateTime = created
 		answer := computeBudgetRaiseAnswerOf(c.raise)
-		if answer.GetDeviceOnly() != c.deviceOnly || answer.GetAmount() != 10 || answer.GetExpireMs() != expire.UnixMilli() ||
+		if answer.GetDeviceOnly() != c.deviceOnly || answer.GetAmount() != 10 || answer.GetExpireMs() != expire.UnixMilli() || answer.GetCreateMs() != created.UnixMilli() ||
 			answer.GetPeriod() != uint32(c.raise.Period) || sidecar.Id(answer.GetApprovalId()) != c.raise.ApprovalId {
 			t.Errorf("%+v answers %+v", c.raise, answer)
 		}

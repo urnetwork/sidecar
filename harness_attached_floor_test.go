@@ -6,6 +6,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -249,6 +250,97 @@ func TestAttachedStartedFloorChange(t *testing.T) {
 			if again := d.next(t, true); again == nil || again.Thread == task.Thread || len(d.origins) != 2 {
 				t.Fatalf("%s, stop asked %t: the open session took no new run: %+v", first, stopping, again)
 			}
+		}
+	}
+}
+
+// A policy can also turn on while the start receipt is written. No task text
+// leaves, and the card, which already reads started, says why the run ended.
+func TestAttachedPolicyChangesDuringStart(t *testing.T) {
+	d := newTestAttachedDispatch(t)
+	key := &HarnessModelsKeyRead{Key: &HarnessModelsKey{}}
+	d.host.eligible = func(ctx context.Context, vault *attachedVault, relay *AttachedHarnessRelay) error {
+		if d.card(t).started {
+			key.Key.TeeOnly = true
+		}
+		return NewComputeModelGate(nil, key, nil).allowsAttached(relay.Binary)
+	}
+	if task := d.next(t, true); task != nil || !key.Key.TeeOnly || len(d.session.tasks) != 0 {
+		t.Fatalf("the floor let a task through or kept its reservation: %+v", task)
+	}
+	if card := d.card(t); card.State != "stopped" || !strings.HasPrefix(card.Stopped, "model_refused: TEE only is on") {
+		t.Fatalf("the run that never left reads %+v", card)
+	}
+}
+
+// The app-server's run ends the same way, whether the policy is met before the
+// adapter's pass or in the middle of it. The terminal keeps its turn and the
+// session stays open. Once that turn is over the session has the person's own
+// model back, and its next run answers with its own words alone.
+func TestAttachedCodexStartedFloorChange(t *testing.T) {
+	ctx := t.Context()
+	for _, during := range []bool{false, true} {
+		d, peer, queue := testAttachedCodexHost(t, true)
+		key := &HarnessModelsKeyRead{Key: &HarnessModelsKey{}}
+		d.host.eligible = func(ctx context.Context, vault *attachedVault, relay *AttachedHarnessRelay) error {
+			return NewComputeModelGate(nil, key, nil).allowsAttached(relay.Binary)
+		}
+		poll := func(count int) {
+			for range count {
+				d.host.pollDelivery(ctx, d.host.sessions["session"])
+			}
+		}
+		event := func(method string, value string) AttachedCodexEvent {
+			return AttachedCodexEvent{Thread: "session", Turn: "local-turn", Method: method, Value: value}
+		}
+		request := *d.sent.Message.Run
+		poll(2)
+		if len(d.origins) != 1 || d.card(t).State != "started" {
+			t.Fatal("the allowed run did not start")
+		}
+		peer.settings.Idle = false
+		peer.events = []AttachedCodexEvent{event("item/agentMessage/delta", "before the policy")}
+		if during {
+			peer.polled = func() { key.Key.TeeOnly = true }
+		} else {
+			key.Key.TeeOnly = true
+		}
+		poll(1)
+		peer.polled = nil
+		if card := d.card(t); card.State != "stopped" || !strings.HasPrefix(card.Stopped, "model_refused: TEE only is on") || card.Result != "" {
+			t.Fatalf("during the pass %t: the run the policy ended reads %+v", during, card)
+		}
+		// the turn goes on with the run's model, which its hooks report
+		hook := &AttachedHarnessHook{NetworkId: d.relay.NetworkId, Binary: "codex", Session: "session", Version: d.relay.Version,
+			Process: d.relay.Process, Model: "selected", RecordStart: d.session.hook.RecordStart}
+		if err := d.host.Observe(ctx, d.relay, hook); err != nil {
+			t.Fatal(err)
+		}
+		if row := d.host.sessions["session"]; row == nil || row.hook.Model != "original" || row.session.Path != "app-server" || len(row.tasks) != 0 {
+			t.Fatalf("during the pass %t: the open session was lost or changed: %+v", during, row)
+		}
+		key.Key.TeeOnly = false
+		sent, err := d.sender.postPerson(ctx, "fix", nil, &request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.sent = sent
+		peer.events = []AttachedCodexEvent{event("item/agentMessage/delta", "the ended run's words"), event("thread/status/changed", "idle")}
+		poll(3)
+		if card := d.card(t); card.State != "queued" || card.Position != 1 || len(d.origins) != 1 {
+			t.Fatalf("during the pass %t: a run behind the terminal's turn reads %+v", during, card)
+		}
+		// one pass restores the model, one publishes the idle session, one starts the run
+		peer.settings.Idle = true
+		poll(3)
+		if len(d.origins) != 2 || d.card(t).State != "started" ||
+			!slices.Equal(peer.methods, []string{"model/list", "turn/start", "thread/settings/update", "turn/start"}) || peer.params[2]["model"] != "original" {
+			t.Fatalf("during the pass %t: the open session took no new run: %+v, %v", during, d.card(t), peer.methods)
+		}
+		peer.events = []AttachedCodexEvent{event("item/agentMessage/delta", "its own words"), event("thread/status/changed", "idle")}
+		poll(2)
+		if card := d.card(t); card.State != "finished" || card.Result != "its own words" || len(queue.sent) != 0 {
+			t.Fatalf("during the pass %t: the next run reads %+v", during, card)
 		}
 	}
 }

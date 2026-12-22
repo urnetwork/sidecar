@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"unsafe"
@@ -711,20 +712,45 @@ func (self *supervisor) mine(guest string) bool {
 	return err == nil && !found.lent && found.info != nil && strings.HasPrefix(guest, "/")
 }
 
-// Moves the wall clock a program read.
+// Interrupts every thread of the program and of all it started with SIGURG, which a program that does not catch it never
+// notices, and Go's catches for itself.
+func (self *Process) interrupt() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for pid := range self.pids {
+		// one that has ended has none
+		threads, _ := os.ReadDir(fmt.Sprintf("/proc/%d/task", pid))
+		for _, thread := range threads {
+			if id, err := strconv.Atoi(thread.Name()); err == nil {
+				unix.Tgkill(pid, id, unix.SIGURG)
+			}
+		}
+	}
+}
+
+// Moves the clock a program read: the wall clock, or one that counts the time that passes.
 func (self *supervisor) time(at *follower, registers *syscall.PtraceRegs) {
 	address := registers.Regs[1]
 	unit := int64(1)
+	self.computer.stateLock.Lock()
+	offset, elapsed := self.computer.offset, self.computer.elapsed
+	self.computer.stateLock.Unlock()
 	if registers.Regs[8] == unix.SYS_GETTIMEOFDAY {
 		address = registers.Regs[0]
 		unit = 1000
-	} else if clock := registers.Regs[0]; clock != unix.CLOCK_REALTIME && clock != unix.CLOCK_REALTIME_COARSE {
+	} else {
+		switch registers.Regs[0] {
+		case unix.CLOCK_REALTIME, unix.CLOCK_REALTIME_COARSE:
+		case unix.CLOCK_MONOTONIC, unix.CLOCK_MONOTONIC_COARSE, unix.CLOCK_MONOTONIC_RAW, unix.CLOCK_BOOTTIME:
+			offset = elapsed
+		default:
+			offset = 0
+		}
+	}
+	if offset == 0 {
 		self.pass(at, registers, nil)
 		return
 	}
-	self.computer.stateLock.Lock()
-	offset := self.computer.offset
-	self.computer.stateLock.Unlock()
 	self.pass(at, registers, func(result int64) int64 {
 		data := [16]byte{}
 		if result != 0 || address == 0 || self.read(at, address, data[:]) != nil {
