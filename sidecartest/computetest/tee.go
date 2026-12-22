@@ -387,6 +387,7 @@ type FakeTeeEvidence struct {
 	amd    map[string]*fakeAmdPki
 	nvidia *fakeNvidiaPki
 	roots  *FakeTeeRoots
+	beacon *FakeBeacon
 	server *fakeHttpsServer
 
 	stateLock    sync.Mutex
@@ -452,6 +453,9 @@ func NewFakeTeeEvidence(args *FakeTeeEvidenceArgs) (*FakeTeeEvidence, error) {
 	self.nvidia = nvidia
 	roots.NvidiaDevice, roots.NvidiaNras = nvidia.deviceRoot.certificate, nvidia.nrasRoot.certificate
 	self.roots = roots
+	if self.beacon, err = newFakeBeacon(seed, settings.Attest.BeaconPeriod, self.start, clock); err != nil {
+		return nil, err
+	}
 	// a device's own TLS meets this chain inside the evidence tunnel
 	authority, err := newFakeTlsAuthorityP384(seed + " tee")
 	if err != nil {
@@ -512,14 +516,15 @@ func (self *FakeTeeEvidence) ApplyPolicy(policy *sidecar.ComputePolicy) {
 	}
 }
 
-// A copy of the settings' AttestSettings with its vendor urls pointed at the fake's hosts, for a broker's collateral
-// cache or a device's own fetch that HttpClient's transport reaches.
+// A copy of the settings' AttestSettings with its vendor urls pointed at the fake's hosts and its beacon the fake's own,
+// for a broker's collateral cache or a device's own fetch that HttpClient's transport reaches.
 func (self *FakeTeeEvidence) AttestSettings() *sidecar.AttestSettings {
 	copied := *self.settings.Attest
 	copied.CollateralIntelPcsUrl = "https://" + self.settings.IntelPcsHost
 	copied.CollateralIntelCertificatesUrl = "https://" + self.settings.IntelCertificatesHost
 	copied.CollateralAmdKdsUrl = "https://" + self.settings.AmdKdsHost
 	copied.NrasUrl = "https://" + self.settings.NrasHost
+	copied.BeaconPublicKey, copied.BeaconGenesisUnixSeconds, copied.BeaconPeriod = self.beacon.publicKey, self.beacon.genesis.Unix(), self.beacon.period
 	return &copied
 }
 

@@ -710,8 +710,13 @@ message EnclavePublicKeys {
 }
 message EnclaveEvidenceAnswer {
   bytes evidence = 1; repeated bytes gpu_evidence = 2; EnclavePublicKeys keys = 3; Signed setup_statement = 4;
-  bytes event_log = 5; bytes certificate_table = 6; bytes identity_public_key = 7;
+  bytes event_log = 5; bytes certificate_table = 6; bytes identity_public_key = 7; EnclaveVtpmQuote vtpm_quote = 8;
 }
+message EnclaveVtpmQuote {
+  bytes ak_certificate = 1; repeated bytes ak_chain = 2; bytes attest = 3; bytes signature = 4;
+  repeated EnclaveVtpmPcr pcrs = 5;
+}
+message EnclaveVtpmPcr { uint32 index = 1; bytes value = 2; }
 message EnclaveProvisionBundle {
   string auth_key = 1; bytes genesis_sha256 = 2; AuthPin head = 3; bytes enclave_settings = 4; bytes harness_config = 5;
   bytes sidecar_id = 6;
@@ -863,12 +868,17 @@ message InferDisputeAnswer { bool recorded = 1; }
 // (teep-m12b-broker-relay-prepare-invoke-wire).
 message InferPrepareRequest {
   uint64 catalog_version = 1; string model = 2; bytes request_id = 3; bytes agent_id = 4; uint64 policy_version = 5;
+  InferNonceAuthority nonce_authority = 6;
 }
 enum InferNonceAuthority {
   INFER_NONCE_AUTHORITY_UNSPECIFIED = 0; INFER_NONCE_AUTHORITY_DEVICE = 1; INFER_NONCE_AUTHORITY_BEACON = 2;
 }
 message InferPrepareAnswer {
   repeated InferPreparedInstance instances = 1; uint64 nonce_lifetime_ms = 2; InferNonceAuthority nonce_authority = 3;
+  repeated InferBeaconEvidence beacon_evidence = 4;
+}
+message InferBeaconEvidence {
+  string instance_id = 1; uint64 round = 2; bytes round_signature = 3; bytes document = 4;
 }
 message InferPreparedInstance {
   string instance_id = 1; bytes e2e_public_key = 2; repeated string nonces = 3; uint32 load_hint_milli = 4;

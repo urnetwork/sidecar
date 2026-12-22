@@ -16,9 +16,10 @@ import (
 )
 
 var (
-	// A pre-approved key's bundle, which signs this sidecar's own SidecarAdmit (§5.6), refused whole until the verified
-	// log can give its Delegation's row (TEAM-M2-10), rather than half-applied: FAILED_PRECONDITION.
-	ErrSidecarEnrollBundle = errors.New("a pre-approved auth key's bundle cannot be applied until admission lands")
+	// A pre-approved key's bundle, which signs this sidecar's own SidecarAdmit (§5.6; identity_bundle.go), that is not
+	// whole, does not belong with what came beside it, or meets a log this device cannot take it to: refused whole, never
+	// half-applied.
+	ErrSidecarEnrollBundle = errors.New("the pre-approved auth key's bundle cannot be used")
 	// A child token minted elsewhere, which carries no admin_refused this sidecar saw (D-CORE-7): an sdk host enrolls
 	// through MintChild (CORE-M8-01), and a pairing's token waits for CORE-M8-02.
 	ErrSidecarEnrollChild = errors.New("a child token alone cannot be enrolled: its mint must be this sidecar's")
@@ -51,7 +52,7 @@ type SidecarEnrollCredential struct {
 	// credential, is refused (D-CORE-7).
 	AuthKey string
 	// A pre-approved key's decoded #<bundle>, client-only, which a caller that parsed the key itself may set
-	// (TEAM-M1-05's ParseAuthKey). Refused until CORE-M2-01, as one in AuthKey is.
+	// (TEAM-M1-05's ParseAuthKey), in place of one in AuthKey (identity_bundle.go).
 	Bundle *AuthKeyBundle
 	// A child token minted elsewhere, as a pairing's would be (§5.8). It carries no mint answer this sidecar saw
 	// confirm admin_refused (D-CORE-7), so Enroll refuses it alone; an sdk host enrolls through MintChild.
@@ -80,6 +81,11 @@ type SidecarEnrollCredential struct {
 	// The genesis anchor an invite carries, which Enroll checks whole before anything is sent and records as the
 	// sidecar's SidecarAnchor (identity_anchor.go), the log its ConfigClient follows having to chain to it.
 	Anchor *SidecarEnrollAnchor
+	// The invite link by which this device joins a Team its person has accepted the invitation of, whole
+	// (config_invite.go). Enroll takes the Anchor from its client-only part and posts the join's MAC with the first
+	// binding (member_invite_join.go); neither its bearer nor its join secret is sent. Only a new, lasting device's
+	// enrollment with an auth key takes one.
+	Invite string
 	// An enclave's incarnation's keys, made in its memory at boot and bound by the evidence a device verified
 	// (DESIGN-COMPUTE §11.7 steps 4 and 8; ENC-M14-10): Enroll takes them, and the sidecar id the device drew, in place
 	// of making its own, so the client is bound under the attested ClientKey. Only a first enrollment on a keychain in
@@ -135,6 +141,7 @@ type SidecarEnrollAnchor struct {
 func (self *SidecarEnrollCredential) Erase() {
 	self.AuthKey = ""
 	self.ChildJwt = ""
+	self.Invite = ""
 	self.MintChild = nil
 	self.UseChild = nil
 	if self.Bundle != nil {
@@ -187,8 +194,17 @@ const (
 	sidecarEnrollCodeNotPreview = "not_preview"
 )
 
-// The reason and api's status and code, none of the server's text.
+// api's code for a key that enrolls nobody: unknown, spent, expired or revoked, or its maker may make no such key
+// now, which api says alike (§7.8).
+const sidecarEnrollCodeAuthKeyInvalid = "auth_key_invalid"
+
+// The reason and api's status and code, none of the server's text. A key that enrolls nobody says what can be wrong
+// with it and what to do.
 func (self *SidecarEnrollError) Error() string {
+	if self.Api.Code == sidecarEnrollCodeAuthKeyInvalid {
+		return fmt.Sprintf("enrollment %s: the auth key is not valid: it is spent, expired or revoked, or its maker may not make it any more. "+
+			"Make a new key and use that one (%s)", self.Reason, self.Api.Error())
+	}
 	return fmt.Sprintf("enrollment %s: %s", self.Reason, self.Api.Error())
 }
 

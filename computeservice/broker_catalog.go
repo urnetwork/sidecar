@@ -744,6 +744,8 @@ func computeCatalogProviderModels(read *computeProviderCatalogRead, args *comput
 			ServingCodeUnmeasured:        label == sidecar.ComputeLabelAp,
 			Cache:                        cache,
 			CachedPriceCheck:             cachedCheck,
+			Unavailable: computeCatalogInstances(kind, providerModel,
+				computeCatalogStoodUnavailable(args.Standing, read.Provider, providerModel.ModelId), args.Settings.CatalogModelMinInstanceCount),
 		}
 		computeCatalogClaims(entry, providerModel, teeProvider, catalog.GammaNanoUsd, args)
 		if kind == protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_DIRECT && args.DirectTarget != nil {
@@ -898,6 +900,12 @@ func computeCatalogPrune(current *protocol.InferCatalogAnswer, reads []*computeP
 		if stale := computeCatalogStaleClaims(catalogModel, providerModel, view.teeProvider(provider), read.Catalog.GammaNanoUsd, args); stale != nil {
 			catalogModel = stale
 			reasons = append(reasons, computeCatalogClaimsReason)
+		}
+		unavailable := computeCatalogInstances(kind, providerModel, catalogModel.GetUnavailable(), args.Settings.CatalogModelMinInstanceCount)
+		if unavailable != catalogModel.GetUnavailable() {
+			catalogModel = proto.Clone(catalogModel).(*protocol.InferCatalogModel)
+			catalogModel.Unavailable = unavailable
+			reasons = append(reasons, computeCatalogInstancesChange(catalogModel))
 		}
 		pruned.Models = append(pruned.Models, catalogModel)
 	}
@@ -1124,6 +1132,7 @@ type ComputeProviderPricesJob struct {
 	clock         sidecar.Clock
 	log           sidecar.Logger
 	worstCase     sidecar.MetricsGauge
+	unavailable   sidecar.MetricsGauge
 	readPrices    func(ctx context.Context, now time.Time) ([]*computeProviderCatalogRead, error)
 	store         computeCatalogVersionStore
 	cachedCheck   *ComputeCachedPriceCheck
@@ -1171,6 +1180,7 @@ func NewComputeProviderPricesJob(args *ComputeProviderPricesJobArgs) (*ComputePr
 	}
 	if args.Metrics != nil {
 		self.worstCase = args.Metrics.Gauge(computeDirectWorstCaseMetric, "a direct compute provider's costliest worst case, in nano-USD", "provider")
+		self.unavailable = args.Metrics.Gauge(computeCatalogUnavailableMetric, "a compute provider's listed models that take no new work, too few instances serving them", "provider")
 	}
 	if args.CachedPriceCheck != nil {
 		check, err := NewComputeCachedPriceCheck(args.CachedPriceCheck, settings.ledger())
@@ -1380,10 +1390,12 @@ func (self *ComputeProviderPricesJob) Run(ctx context.Context) error {
 			// a full build applied every confirmation, or found it lapsed, so none waits for another
 			self.cachedPricesPublished(cachedConfirmed)
 		}
+		self.publishUnavailable(buildArgs.Standing, answer)
 	} else if current != nil {
 		if err := self.store.SetExposure(ctx, current.Version, exposures, now); err != nil {
 			return fmt.Errorf("compute_provider_prices: the exposures were not published: %w", err)
 		}
+		self.publishUnavailable(current.Answer, current.Answer)
 	}
 	self.publishExposures(current, exposures)
 	return nil
