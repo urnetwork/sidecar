@@ -335,7 +335,13 @@ func TestScheduledChildDisclosureStopLeavesTheRunGoing(t *testing.T) {
 	*helper = *start.Approval.Agents[0]
 	helper.Name = "helper"
 	run.models[helper.Name], run.reviewers[helper.Name], run.disclosures[helper.Name] = helper.Model, helper.Reviewer, *helper
-	log := harnessCollect(t, entry)
+	// a child's events reach its parent's listeners too, and this waits for the entry's own end
+	log := &harnessEventLog{events: make(chan *HarnessEvent, 4096)}
+	t.Cleanup(entry.Subscribe(func(event *HarnessEvent) {
+		if event.Agent == entry.Id().String() {
+			log.events <- event
+		}
+	}))
 	t.Cleanup(func() {
 		if t.Failed() {
 			for i, request := range world.router.made() {
