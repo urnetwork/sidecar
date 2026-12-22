@@ -18,7 +18,8 @@
 //	vault     VaultEntry reads one entry and UpdateVaultEntry changes only the fields its update names, inside the
 //	          vault's own compare-and-swap (MailVault.UpdateVaultEntry), so a field the caller never read, the TOTP
 //	          secret above all, stays as the newest version holds it, and a racing device's change to another field
-//	          stands. The vault's readers are its own: only the owner's consented devices (§8.5)
+//	          stands. A rotated password's update also writes the old one into the entry's notes under its date
+//	          (§15.8). The vault's readers are its own: only the owner's consented devices (§8.5)
 //	remote    on a Community device whose store holds no mail repos (mail_remote.go's place; D-SDK-41; STORAGE-814.md
 //	          T63) these are the receiver's: a device paired with it lists the groups and people and reads and
 //	          updates vault entries through it, and removes group members there, each act never queued and
@@ -36,6 +37,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -79,7 +81,10 @@ type MailVaultEntryUpdate struct {
 	Username *string
 	// A new password, the one it replaces joining password_history (MailVault's put row).
 	Password *string
-	Notes    *string
+	// The new password rotates the site's: the one it replaces is also written into the entry's notes, on a line of its
+	// own under today's date (§15.8), for the person to read where they look for the site.
+	Rotate bool
+	Notes  *string
 	// Every URL of the entry, in place of the ones it holds.
 	Urls *[]string
 	// A new one-time auth, every field set (mail_totp.go); ClearTotp removes the one held. Neither keeps it.
@@ -345,6 +350,9 @@ func (self *MailClient) UpdateVaultEntry(ctx context.Context, update *MailVaultE
 				*field.target = *field.value
 			}
 		}
+		if previous := current.GetPassword(); update.Rotate && previous != "" && previous != next.Password {
+			next.Notes = mailVaultRotatedNotes(next.Notes, previous, self.clock.Now())
+		}
 		if update.Urls != nil {
 			next.Urls = slices.Clone(*update.Urls)
 		}
@@ -356,6 +364,15 @@ func (self *MailClient) UpdateVaultEntry(ctx context.Context, update *MailVaultE
 		}
 		return next, nil
 	})
+}
+
+// notes with a rotation's line under them: the day, and the password the site no longer takes.
+func mailVaultRotatedNotes(notes string, previous string, now time.Time) string {
+	line := now.Format(time.DateOnly) + " old password: " + previous
+	if notes == "" {
+		return line
+	}
+	return strings.TrimRight(notes, "\n") + "\n" + line
 }
 
 // Writes what change makes of the entry at entryId's newest version, nil for none, as PutVaultEntry writes its

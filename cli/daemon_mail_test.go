@@ -298,7 +298,7 @@ func TestUrMailVaultPutChangesOnlyWhatItNames(t *testing.T) {
 	control := dialTestUrMailDaemon(t, daemon, sidecar.DaemonModeControl)
 	ctx := context.Background()
 	reply := &urMailVaultEntryReply{}
-	if err := control.Call(ctx, urMethodMailVaultPut, map[string]any{"entry_id": sidecar.Id{0x31}, "title": "a new title", "notes": ""}, true, reply); err != nil {
+	if err := control.Call(ctx, urMethodMailVaultPut, map[string]any{"entry_id": sidecar.Id{0x31}, "title": "a new title", "notes": "", "rotate": true}, true, reply); err != nil {
 		t.Fatal(err)
 	}
 	if len(target.client.updates) != 1 {
@@ -306,7 +306,7 @@ func TestUrMailVaultPutChangesOnlyWhatItNames(t *testing.T) {
 	}
 	update := target.client.updates[0]
 	if update.EntryId != (sidecar.Id{0x31}) || update.Title == nil || *update.Title != "a new title" || update.Notes == nil || *update.Notes != "" ||
-		update.Password != nil || update.Address != nil || update.Username != nil || update.Urls != nil || update.Totp != nil || update.ClearTotp {
+		!update.Rotate || update.Password != nil || update.Address != nil || update.Username != nil || update.Urls != nil || update.Totp != nil || update.ClearTotp {
 		t.Fatalf("the update %+v", update)
 	}
 	if reply.Entry == nil || reply.Entry.Title != "a new title" {

@@ -98,7 +98,14 @@ type MailRepos struct {
 	gkm            GkmClient
 	sidecarId      Id
 	log            Logger
+	// what files a creation's statements in place of the evs client's poster (FiledBy), nil for the client's own
+	createStatement EvsFileStatementFunction
 
+	*mailReposCreated
+}
+
+// What a MailRepos remembers of its creations, one for it and every FiledBy of it. Its fields read as MailRepos' own.
+type mailReposCreated struct {
 	// held for one creation at a time, across its calls; never taken with stateLock held
 	createToken chan struct{}
 
@@ -127,18 +134,32 @@ func newMailRepos(evs mailReposEvs, args *MailReposArgs) *MailRepos {
 		log = NewNoopLogger()
 	}
 	return &MailRepos{
-		evs:                   evs,
-		state:                 args.State,
-		fileStatement:         args.FileStatement,
-		mailIndexerTag:        args.MailIndexerTag,
-		gkm:                   args.Gkm,
-		sidecarId:             args.SidecarId,
-		log:                   log,
-		createToken:           make(chan struct{}, 1),
-		createdMailboxIds:     map[Id]Id{},
-		createdScopeConfigIds: map[Id]Id{},
-		adminFiledRepoIds:     map[Id]bool{},
+		evs:            evs,
+		state:          args.State,
+		fileStatement:  args.FileStatement,
+		mailIndexerTag: args.MailIndexerTag,
+		gkm:            args.Gkm,
+		sidecarId:      args.SidecarId,
+		log:            log,
+		mailReposCreated: &mailReposCreated{
+			createToken:           make(chan struct{}, 1),
+			createdMailboxIds:     map[Id]Id{},
+			createdScopeConfigIds: map[Id]Id{},
+			adminFiledRepoIds:     map[Id]bool{},
+		},
 	}
+}
+
+// The same repos, their statements filed by fileStatement, as EvsRepo.FiledBy is: what a command a person confirmed
+// brings (Sidecar.ConfirmedStatements), since a daemon's evs client files nothing by itself. What either creates, the
+// other takes up again. Nil is the repos themselves.
+func (self *MailRepos) FiledBy(fileStatement EvsFileStatementFunction) *MailRepos {
+	if fileStatement == nil {
+		return self
+	}
+	filed := *self
+	filed.fileStatement, filed.createStatement = fileStatement, fileStatement
+	return &filed
 }
 
 // The newest verified state, or ErrMailReposNoState.
@@ -335,6 +356,11 @@ func (self *MailRepos) createOrResume(ctx context.Context, args *EvsCreateRepoAr
 		resumed := *args
 		resumed.ResumeRepoId = remembered
 		args = &resumed
+	}
+	if self.createStatement != nil {
+		confirmed := *args
+		confirmed.FileStatement, confirmed.Confirmed = self.createStatement, true
+		args = &confirmed
 	}
 	repo, err := self.evs.CreateRepo(ctx, args)
 	if repo != nil {

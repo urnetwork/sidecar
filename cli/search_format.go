@@ -213,6 +213,17 @@ func urSearchPartialReasons(result *sidecar.SearchToolResult) []string {
 			break
 		}
 	}
+	uncovered := 0
+	for _, coverage := range result.Coverage {
+		uncovered += coverage.Uncovered
+	}
+	switch uncovered {
+	case 0:
+	case 1:
+		reasons = append(reasons, "1 recent change not yet searchable")
+	default:
+		reasons = append(reasons, fmt.Sprintf("%d recent changes not yet searchable", uncovered))
+	}
 	return reasons
 }
 

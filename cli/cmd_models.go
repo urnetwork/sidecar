@@ -42,10 +42,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/docopt/docopt-go"
 
@@ -488,8 +490,9 @@ func urModelsListingLines(listing *sidecar.InferModelsListing) []string {
 		if entry.Kind == sidecar.InferCatalogKindLocal {
 			lines = append(lines, "    Local · free · on this device")
 		}
-		// a plan's list is the company's own and unsigned, and its frontier mark and measurement are the signed policy's
-		if (entry.Signed || entry.Frontier || entry.Measured) && entry.HarnessStrength != "" {
+		// a plan's list is the company's own and unsigned, but its models' strengths are not the company's word: the signed
+		// policy marks or measured them, and any other runs strong
+		if (entry.Signed || entry.Kind == sidecar.InferCatalogKindPlan) && entry.HarnessStrength != "" {
 			source := "not yet measured"
 			switch {
 			case entry.Measured && entry.MeasuredOn != "":
@@ -567,6 +570,18 @@ func urModelsPullError(pullErr *sidecar.InferPullError) error {
 	return fmt.Errorf("%s%s: %s%s", pullErr.Code, where, sidecar.HarnessSanitizeLine(pullErr.Message), fix)
 }
 
+// What a watch says that ended before its pull did. An interrupt leaves the pull to the daemon; a daemon that stopped
+// took it along, and what passed is kept.
+func urModelsPullCut(ctx context.Context, err error) error {
+	switch {
+	case errors.Is(ctx.Err(), context.Canceled):
+		return &urExitError{code: urExitInterrupted, err: errors.New("no longer watching: the daemon goes on with the pull, and ur models pull again shows it")}
+	case errors.Is(err, io.EOF), errors.Is(err, syscall.ECONNRESET):
+		return urModelsPullError(&sidecar.InferPullError{Code: string(sidecar.InferErrorCanceled), Message: "the daemon stopped"})
+	}
+	return err
+}
+
 // ur models pull: the daemon's pull of name followed to its end, a line at each chunk.
 func runUrModelsPull(ctx context.Context, cli *urCli, network string, name string) error {
 	params := &sidecar.DaemonModelsPullParams{Network: network, Name: name, Follow: true}
@@ -581,7 +596,7 @@ func runUrModelsPull(ctx context.Context, cli *urCli, network string, name strin
 		}
 	})
 	if err != nil {
-		return err
+		return urModelsPullCut(ctx, err)
 	}
 	if reply.State != sidecar.DaemonModelsPullDone {
 		return urModelsPullError(reply.Error)

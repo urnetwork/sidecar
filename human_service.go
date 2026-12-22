@@ -8,6 +8,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net"
 	"net/url"
 	"slices"
@@ -69,6 +70,11 @@ func (self *ServiceComponent) humanBody(ctx context.Context, call *ServiceCall, 
 	request := HumanInputRequest{RunId: env.RunId, AgentId: env.AgentId, Tool: "service_call", Tainted: env.CountsTainted || env.Tainted(), Destination: destination, Call: call.Method + " " + target.String() + "\n" + call.Body}
 	values, err := arguments.input.resolve(ctx, request, fields)
 	if err != nil {
+		if parked := (*harnessParkedError)(nil); errors.As(err, &parked) {
+			// the call waits for the person and nothing left: its rates count it when it is made with their answer
+			self.rates.giveBack(arguments.taken)
+			arguments.taken = nil
+		}
 		return nil, nil, err
 	}
 	defer values.close()
