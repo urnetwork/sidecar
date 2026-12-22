@@ -171,6 +171,16 @@ type Sidecar struct {
 	closed  bool
 }
 
+// A first child enrollment api may have recorded: what the next try posts again.
+type sidecarUnansweredChild struct {
+	parentClientId Id
+	keys           *sidecarIdentityKeys
+	readerKeySeed  []byte
+	sidecarId      Id
+	result         *SidecarAuthClientResult
+	signedBinding  []byte
+}
+
 // What an outward action does (I-8), as CanonicalAction.kind carries it (§16.8). Zero is no action,
 // and refused, so a value left unset never reads as one.
 //
