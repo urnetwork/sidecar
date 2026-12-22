@@ -583,7 +583,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				return self.aborted()
 			}
 			if 0 < len(toolCalls) {
-				self.observeDeadlineDrift(message)
+				self.observeDeadlineDrift(message, results)
 				if err := self.checkFirstPass(ctx, message.Text()); err != nil {
 					return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 				}

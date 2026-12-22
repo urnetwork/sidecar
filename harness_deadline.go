@@ -130,10 +130,12 @@ type harnessRecordedDeadline struct {
 // Writes can arrive while a response streams. Serialize deadline entries
 // on a side branch so a change never replaces the active model history.
 type harnessDeadlineState struct {
-	moving       bool
-	checking     bool
-	arrivals     map[string]time.Time
-	driftWarned  bool
+	moving      bool
+	checking    bool
+	arrivals    map[string]time.Time
+	driftWarned bool
+	// The check commands that passed since the last change to a file.
+	checksPassed map[string]bool
 	started      map[string]harnessDurationSample
 	cuts         []HarnessPlanCut
 	overruns     map[string]bool
@@ -258,7 +260,7 @@ func (self *harnessAgent) startDeadline(input *harnessInput) {
 	}
 	// Older actions keep their timers when a new prompt starts.
 	state.actions = nil
-	state.driftWarned = false
+	state.driftWarned, state.checksPassed = false, nil
 	state.started, state.overruns, state.cuts = nil, nil, nil
 	state.quarter, state.reviewNeeded, state.reviewed, state.skeleton, state.nextStep = 0, false, false, false, ""
 	self.resetDelivery()
