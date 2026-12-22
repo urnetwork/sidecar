@@ -345,6 +345,7 @@ type sidecarHarness struct {
 	unwatchFinishes        func()
 	unregisterContinuation func()
 	removeDeliveryLookup   func()
+	removeFinishLookup     func()
 }
 
 // Set only by the native kind 24 continuation host.
@@ -432,6 +433,7 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 	component := &sidecarHarness{sidecar: sidecar, harness: harness, component: &HarnessComponent{harness: harness, notice: notice},
 		unwatchFinishes: func() {}}
 	component.removeDeliveryLookup = sidecar.registerEffectLookup(SidecarActionDeliveryReview, harnessReviewLookup, true)
+	component.removeFinishLookup = sidecar.registerEffectLookup(SidecarActionThreadsFinish, harness.threadFinishLookup, true)
 	if finishes, err := newSidecarProgramFinishNotifier(sidecar); err != nil {
 		sidecar.log.Warningf("[harness]program finish notices are off: %v", err)
 	} else {
@@ -497,6 +499,9 @@ func (self *sidecarHarness) close() {
 	<-self.stopHarness()
 	if self.removeDeliveryLookup != nil {
 		self.removeDeliveryLookup()
+	}
+	if self.removeFinishLookup != nil {
+		self.removeFinishLookup()
 	}
 }
 

@@ -24,6 +24,12 @@ func InstallComputeEnclaveMeter(run ComputeEnclaveMeterRun) func() {
 	}
 }
 
+// Whether this process has a meter installed.
+func ComputeEnclaveMeterInstalled() bool {
+	installed := computeEnclaveMeterRun.Load()
+	return installed != nil && *installed != nil
+}
+
 // Register the job independently of the lifecycle owner's installation.
 func init() {
 	RegisterJob(&Job{Name: ComputeJobEnclaveMeter, Run: runComputeEnclaveMeter})

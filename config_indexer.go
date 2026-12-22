@@ -296,6 +296,22 @@ func configRowStorePaired(row *bridge.SidecarRow) bool {
 	return row.GetCapabilities()&uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PAIRED) != 0
 }
 
+// Whether the sidecar is an Owner's consented device at now (§11.12's store row): admitted and standing, suspended by
+// nobody, its member an Owner of the network and its consent that member's (§8.5). A holder asks it of the store's own
+// log before it hands the store out whole (evsservice/store_objects.go).
+func (self *ConfigState) OwnersConsentedDevice(sidecarId Id, now time.Time) bool {
+	acl, err := self.Acl()
+	if err != nil || acl.Suspended(sidecarId) {
+		return false
+	}
+	row, standing := self.standingSidecar(sidecarId, now.UnixMilli())
+	if !standing {
+		return false
+	}
+	memberId, untagged := configRowMember(row)
+	return untagged && self.members[memberId].GetRole() == bridge.MemberRole_MEMBER_ROLE_OWNER && acl.ConsentedFor(sidecarId, memberId)
+}
+
 // The store indexer at this state (Indexers; owner decision 816): of the store designations that hold and serve, the
 // earliest, by its entry then its subject, false for none. Readers know no tier, so it answers on every tier, and the
 // callers that act on it read Community's tier themselves.
