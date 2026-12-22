@@ -39,6 +39,12 @@ func newTestPageHumanWorld(t *testing.T, enroll bool) *testPageHumanWorld {
 		t.Fatal(err)
 	}
 	t.Cleanup(page.Close)
+	// the world's enrollment is a test authority's, which opens no vault
+	page.newInput = func(owner *Sidecar, host HumanInputHost) (*HumanInput, error) {
+		settings := DefaultHumanInputSettings()
+		settings.Host, settings.DeviceId, settings.Clock = host, owner.currentIdentity().SidecarId, owner.clock
+		return NewHumanInput(settings)
+	}
 	world.page = page
 	if world.input = page.HumanInputFor(world.sidecar); world.input == nil {
 		t.Fatal("an enrolled page has no private input")

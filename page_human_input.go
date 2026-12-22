@@ -106,6 +106,8 @@ type PageHumanInput struct {
 	settings PageHumanInputSettings
 	ctx      context.Context
 	cancel   context.CancelFunc
+	// the broker over an enrollment's own vault, Sidecar.NewHumanInput but in a test
+	newInput func(owner *Sidecar, host HumanInputHost) (*HumanInput, error)
 	// held by the one call whose dialog, presence and signature are under way
 	slot chan struct{}
 
@@ -132,7 +134,8 @@ func NewPageHumanInput(args *PageHumanInputArgs) (*PageHumanInput, error) {
 		return nil, errInvalidSettings
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &PageHumanInput{args: *args, settings: *settings, ctx: ctx, cancel: cancel, slot: make(chan struct{}, 1)}, nil
+	return &PageHumanInput{args: *args, settings: *settings, ctx: ctx, cancel: cancel, newInput: (*Sidecar).NewHumanInput,
+		slot: make(chan struct{}, 1)}, nil
 }
 
 // Ends every dialog with its page, supplying nothing.
@@ -163,7 +166,7 @@ func (self *PageHumanInput) HumanInputFor(owner *Sidecar) *HumanInput {
 	// opening the vault's store may read it, so no lock is held
 	host := &pageHumanInputHost{page: self}
 	host.device = &humanInputDevice{owner: owner, dialog: self.dialog, check: self.check}
-	input, err := owner.NewHumanInput(host)
+	input, err := self.newInput(owner, host)
 	if err != nil {
 		return nil
 	}
