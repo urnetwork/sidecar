@@ -182,13 +182,17 @@ func runUrUninstallWhole(ctx context.Context, cli *urCli, options docopt.Opts) e
 		return 0
 	})
 	var plans []*urRemovalRow
-	var failures []error
+	var failures, unowned []error
 	earlier := map[string][]string{}
 	for _, row := range rows {
 		if ctx.Err() != nil {
 			return &urExitError{code: 130, err: ctx.Err()}
 		}
 		plan, err := mcp.PlanHarnessRemoval(&mcp.HarnessUninstallArgs{Harness: row.harness, Instance: cli.instance, Home: home, StateDirectory: state, UrPath: path, Ingest: cli.ingest}, row.project, earlier[row.project])
+		if errors.Is(err, mcp.ErrHarnessUnowned) {
+			unowned = append(unowned, fmt.Errorf("%s: %w", row.harness, err))
+			continue
+		}
 		if err != nil {
 			failures = append(failures, fmt.Errorf("%s failed: %w", row.harness, err))
 			continue
@@ -201,6 +205,13 @@ func runUrUninstallWhole(ctx context.Context, cli *urCli, options docopt.Opts) e
 		row.plan = plan
 		plans = append(plans, row)
 		earlier[row.project] = append(earlier[row.project], row.harness)
+	}
+	// QD-1810: every seal's ownership is known before anything is shown or written, and one without its record
+	// refuses them all
+	if len(unowned) > 0 {
+		return fmt.Errorf("nothing changed: ur cannot tell its own entries from yours; remove them by hand or leave them in place: %w", errors.Join(unowned...))
+	}
+	for _, row := range plans {
 		if err := row.preview(cli); err != nil {
 			return err
 		}
