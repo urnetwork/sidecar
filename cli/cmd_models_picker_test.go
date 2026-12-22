@@ -140,6 +140,37 @@ func TestUrModelsPickerStartsOnChat(t *testing.T) {
 	}
 }
 
+// A list whose limits leave no remote model says so under the ranked rows, as the plain catalog does. One model's
+// details and the JSON form carry no such line.
+func TestUrModelsPickerSaysWhyNoRemoteModel(t *testing.T) {
+	const id, line = "local-gemma-4-e4b-off", "no remote model: the network's assurance floor AP\n"
+	listing := testUrModelsListing()
+	listing.Entries, listing.RemoteUnavailable = listing.Entries[:1], "the network's assurance floor AP"
+	var err error
+	listing.Picker, err = sidecar.BuildInferPicker(listing, nil, sidecar.PickerChat, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stand := &testUrModelsStand{replies: map[string][]any{sidecar.DaemonMethodModelsList: {listing}}}
+	for _, given := range []struct {
+		args []string
+		says bool
+	}{
+		{[]string{"ur", "models"}, true},
+		{[]string{"ur", "models", "--task", "chat"}, true},
+		{[]string{"ur", "models", "show", id}, false},
+		{[]string{"ur", "models", "--task", "chat", "--json"}, false},
+	} {
+		cli, output, _ := testUrModelsCli(t, stand)
+		if code := cli.main(t.Context(), given.args); code != urExitOk {
+			t.Fatalf("%v: %d %s", given.args, code, output.stderr)
+		}
+		if printed := output.stdout.String(); strings.HasSuffix(printed, line) != given.says {
+			t.Fatalf("%v printed %s", given.args, printed)
+		}
+	}
+}
+
 // A session catalog stays unranked unless the person requests a task or all picker rows.
 func TestUrModelsAttachedPickerOptIn(t *testing.T) {
 	session := &sidecar.AttachedModelChoice{Model: "Opus", Harness: "Claude Code", Device: "laptop", Project: "project"}
