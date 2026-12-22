@@ -181,6 +181,9 @@
 //   - skills_site.go, PutSkills: a site that publishes skills at the well-known index.
 //   - home.go, FakeHome: a person's home as macOS, Linux and Windows lay it out, with the harnesses INST-1 lists
 //     installed in each way they come, every one a stand-in that leaves a marker if it runs.
+//   - release_computer.go, FakeReleaseComputer: ur on a computer of its own (the package computer), installed and
+//     updated by install.sh, apt, dpkg, dnf, rpm and pacman for real, and laid out as npm's, Homebrew's, a snap's, a
+//     cloud image's and a person's own copy.
 //
 // Its rules, as sidecartest's:
 //
