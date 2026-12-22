@@ -344,8 +344,8 @@ func TestEnclaveIncarnationAsksEntry(t *testing.T) {
 	}
 	calls.incarnation.Sync(phoneOnly)
 	phone.Sync(phoneOnly)
-	if holders := calls.testConnect.world.Connection(phoneOnly).Tokens[0].RefreshToken.Holders(); len(holders) != 2 ||
-		!slices.Contains(holders, phone.Id) || !slices.Contains(holders, calls.incarnation.Id) {
+	if holders := calls.testConnect.world.Connection(phoneOnly).Tokens[0].RefreshToken.Holders(); len(holders) != 4 ||
+		!slices.Contains(holders, phone.Id) || !slices.Contains(holders, calls.incarnation.Id) || !slices.Contains(holders, calls.desktop.Id) || !slices.Contains(holders, next.Id) {
 		t.Fatalf("an iPhone's token is sealed to %v", holders)
 	}
 	if _, err := calls.enclave.Call(ctx, sidecar.ServiceToolCall, `{"connection":"phone","method":"GET","path":"/drive/v3/files"}`); sidecar.ServiceToolErrorCodeForTest(err) != sidecar.ServiceCodeConnectOnDevice || asked != 0 {

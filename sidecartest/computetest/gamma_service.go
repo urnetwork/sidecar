@@ -3,8 +3,9 @@
 // takes what the provider bills a call; and BilledUsage is the usage export §10.7's reconciler reads, one UTC day at a
 // time (computeservice.ComputeProviderBilling), which a test plants a mismatch in with AdjustBill.
 //
-// Mirror keeps a FakeInferenceProvider's balance of the hotkey credited too, so the calls its server takes, its
-// balance endpoint and its 402 follow what the chain spent there.
+// Mirror joins a FakeInferenceProvider's accounts to the service's: a spend credits both, so the calls its server
+// takes, its balance endpoint and its 402 follow what the chain spent there, and each call it debits is a charge here,
+// in the day's bill the reconciler reads.
 //
 // A provider that stops crediting is FakeGammaFaultUncredited: its spends stay on chain, in Missed, and in no balance.
 //
@@ -143,12 +144,35 @@ func (self *FakeGammaService) OnCredited(listener func(credit *FakeGammaCredit))
 	self.listeners = append(self.listeners, listener)
 }
 
-// Credits provider's account of the same hotkey with each spend from now on, in whole micro-USD, what the provider's
-// balance counts in; a remainder under a micro-USD stays at the service alone.
+// From now on, credits provider's account of the same hotkey with each spend, in whole micro-USD, what the provider's
+// balance counts in, a remainder under a micro-USD staying at the service alone; and charges each call provider debits
+// to the hotkey's account here, into the UTC day's bill. The provider decided the call on its own balance, so the charge
+// stands whatever is left here: a balance a test gave the provider beside the chain's takes the service's below zero.
 func (self *FakeGammaService) Mirror(provider *FakeInferenceProvider) {
 	self.OnCredited(func(credit *FakeGammaCredit) {
 		provider.AddBalance(credit.Hotkey.Ss58(), int64(min(credit.Units, math.MaxInt64))/fakeGammaNanoUsdPerMicro)
 	})
+	provider.OnCharged(func(hotkey string, chargeMicro int64) {
+		// every hotkey a provider trusts is an SS58 address
+		accountId, err := computeservice.ParseGammaAccountId(hotkey)
+		if err != nil {
+			panic(fmt.Errorf("%w: a charge to %q: %w", ErrFakeGammaInvalid, hotkey, err))
+		}
+		self.charge(accountId, chargeMicro*fakeGammaNanoUsdPerMicro)
+	})
+}
+
+func (self *FakeGammaService) charge(hotkey computeservice.GammaAccountId, nanoUsd int64) {
+	now := self.chain.clock.Now()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.chargeWithLock(hotkey, nanoUsd, now)
+}
+
+func (self *FakeGammaService) chargeWithLock(hotkey computeservice.GammaAccountId, nanoUsd int64, now time.Time) {
+	self.hotkeyNanoUsd[hotkey] -= nanoUsd
+	self.charges = append(self.charges, &FakeGammaCharge{Hotkey: hotkey, NanoUsd: nanoUsd, Time: now})
+	self.dayNanoUsd[model.ComputeUtcDay(now)] += nanoUsd
 }
 
 func (self *FakeGammaService) credit(credit *FakeGammaCredit) {
@@ -187,9 +211,7 @@ func (self *FakeGammaService) Charge(hotkey computeservice.GammaAccountId, nanoU
 	if self.hotkeyNanoUsd[hotkey] < nanoUsd {
 		return fmt.Errorf("%w: %d of %d nano-USD", ErrFakeGammaBalance, self.hotkeyNanoUsd[hotkey], nanoUsd)
 	}
-	self.hotkeyNanoUsd[hotkey] -= nanoUsd
-	self.charges = append(self.charges, &FakeGammaCharge{Hotkey: hotkey, NanoUsd: nanoUsd, Time: now})
-	self.dayNanoUsd[model.ComputeUtcDay(now)] += nanoUsd
+	self.chargeWithLock(hotkey, nanoUsd, now)
 	return nil
 }
 

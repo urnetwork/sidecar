@@ -41,6 +41,10 @@ type SidecarStorageSettings struct {
 	// App hosts: true, the default: a phone's island rides its iCloud or Google backup, sealed objects only, its keys
 	// kept out (§5.9's backup; §11.13.1's backup row); the person's switch in storage settings persists over it.
 	OsBackup bool
+	// Whether a store this host holds takes storage format 2 (§11.6) and this host's clients write it to a held store,
+	// as §19.11's format2 gate decides for the hosted one: false, the default, until the owner turns it on. A device and
+	// the holder of its network's store take the same value: a store whose own is false refuses the push.
+	Format2 bool
 
 	// The hints a held store sends and a device takes over evs/store's kind 2 (§6.8, §9.9): storage-socket-hints and
 	// storage-hints-wake fill it.
@@ -162,6 +166,10 @@ type SidecarStorageDeviceSettings struct {
 	// 10 min: how often a Community device holding its island lists evs/store for its network store's holder, beside
 	// each start and each foreground (§7.9's discover and join rows; storage-network-store's join, storage_join.go).
 	ListenersListInterval time.Duration
+	// 1 s, doubling to HolderRetryInterval: the wait before a device that holds the network's store tries again to
+	// listen for the others, while its gate, its engines or its registration are not ready. No other device finds the
+	// store until it listens, so the first tries after a designation or a start come soon.
+	ListenRetryInterval time.Duration
 	// 64: the most projection pages a join reads from one holder per pass.
 	JoinReadPageCount int
 	// 16 MiB, like the log client: the largest wire page, also the limit on the entry prefix needed to start at a retained base.
@@ -207,6 +215,7 @@ func DefaultSidecarStorageSettings() *SidecarStorageSettings {
 			StatusEventInterval:   5 * time.Second,
 			LimitsRefreshInterval: 15 * time.Minute,
 			ListenersListInterval: 10 * time.Minute,
+			ListenRetryInterval:   1 * time.Second,
 			JoinReadPageCount:     64,
 			JoinReadPageByteCount: 16 * 1024 * 1024,
 			JoinReadTimeout:       60 * time.Second,

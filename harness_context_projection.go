@@ -343,8 +343,13 @@ func planHarnessContextEdit(path []*harnessContextEditNode, systemId string, cur
 		return nil, errHarnessContextEditRefused
 	}
 	current, finished := harnessContextFinishedTurn(path, currentIndex, len(path))
-	if !finished || current.last != len(path)-1 || !args.clearing && !slices.ContainsFunc(path[currentIndex].entry.Message().ToolCalls(),
-		func(call *HarnessPiToolCall) bool { return call.Name == harnessContextProjectionEditorName }) {
+	if !finished {
+		return nil, errHarnessContextEditRefused
+	}
+	// A model edits in its own turn, which ends the path. A clearing also falls due on a prompt's first call, with the
+	// person's message after the newest turn, and the branch copies that message as it is.
+	if !args.clearing && (current.last != len(path)-1 || !slices.ContainsFunc(path[currentIndex].entry.Message().ToolCalls(),
+		func(call *HarnessPiToolCall) bool { return call.Name == harnessContextProjectionEditorName })) {
 		return nil, errHarnessContextEditRefused
 	}
 	turns := []harnessContextEditTurn{}

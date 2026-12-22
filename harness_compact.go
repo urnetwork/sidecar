@@ -351,11 +351,11 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 	if trial != nil && marks&HarnessMarkPrivate != 0 {
 		return "", ErrHarnessApprovalRefused
 	}
-	journal := func(entry *HarnessPiEntry) error {
+	journal := func(ctx context.Context, entry *HarnessPiEntry) error {
 		return self.harness.journal.Journal(ctx, &HarnessJournalNode{RunId: self.run.Id(), AgentId: self.id, Entry: entry,
 			Tainted: trial != nil || self.run.Tainted(), Marks: marks})
 	}
-	if err := journal(request); err != nil {
+	if err := journal(ctx, request); err != nil {
 		return "", fmt.Errorf("the compaction's context did not journal: %w", err)
 	}
 	inputNodeId := request.Id()
@@ -367,21 +367,31 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 	}
 	// the params the agent's own call renders with (harness_turn.go's prepareTurnCall), so the fork's bytes are its
 	args := &HarnessRenderArgs{RunId: self.run.Id(), InputNodeId: inputNodeId,
-		SystemNodeId: systemNodeId, Model: model, AgentId: &agentId, Budget: budget}
+		SystemNodeId: systemNodeId, Model: model, AgentId: &agentId, Budget: budget, NoTools: mode != harnessAdvisorySummary}
 	var rendered *InferRequest
-	// a summary's request goes as it is recorded, so its call is recorded too (harness_record.go)
+	var receipt *harnessTurnReceipt
+	// where no call has a receipt, a summary's request goes as it is recorded, so its call is recorded too
+	// (harness_record.go)
 	var recorder *harnessRecorder
 	var recorded *protocol.CallContext
 	var vault Id
 	if native, ok := self.harness.journal.(*harnessSessionJournal); ok && mode == harnessAdvisorySummary && native.recorder != nil &&
-		native.recorder.harness.Load() == self.harness {
+		native.recorder.harness.Load() == self.harness && self.receiptJournal() == nil {
 		recorder = native.recorder
 		rendered, recorded, vault, err = native.renderSummary(args)
 	} else {
-		rendered, err = self.harness.journal.Render(ctx, args)
+		rendered, receipt, err = self.renderReceipted(ctx, args, true)
 	}
 	if err != nil {
 		return "", err
+	}
+	if trial != nil {
+		// a trial keeps its own receipt, and may offer tools of its own
+		receipt = nil
+	}
+	var observed *inferDispatchedCall
+	if receipt != nil {
+		observed = &receipt.dispatched
 	}
 	rendered.Model = model
 	rendered.Budget = budget
@@ -423,6 +433,16 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 	if trial != nil && !self.refinementTimeAvailable() {
 		return "", errHarnessRefineDelivery
 	}
+	var engine *harnessHostLease
+	if beside == nil {
+		if ctx, engine, err = self.engineLease(ctx, selection); err != nil {
+			return "", err
+		}
+		defer engine.completed(false)
+	} else if self.workRank().later {
+		// it can wait for the very call it is prepared beside, so it takes its place at the engine and no lease
+		ctx = withInferLaterCall(ctx)
+	}
 	// the run's budget admits the call's worst case, under the selection it is sent with, before anything is sent
 	// (harness_run_budget.go)
 	hold, refused := self.admitRunBudget(selection)
@@ -440,10 +460,19 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 		asked, end = self.consultScope(ctx)
 		defer end()
 	}
-	err = self.inferWithObservedWork(asked, rendered, selection, activity, mode.waitRow(), func(event *InferEvent) {
+	err = self.inferWithObservedWork(asked, rendered, selection, activity, mode.waitRow(), engine.observing(func(event *InferEvent) {
 		switch event.Kind {
 		case InferEventStart:
 			started = true
+			if receipt != nil {
+				receipt.startedAt = self.harness.clock.Now()
+			}
+		case InferEventAttestation:
+			attestation = event.Attest
+		case InferEventEnd:
+			if receipt != nil {
+				receipt.ended = true
+			}
 		case InferEventToolCallStart, InferEventToolCallArgs, InferEventToolCallEnd:
 			if trial != nil {
 				started = true
@@ -457,12 +486,10 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 			text.WriteString(event.Text)
 		case InferEventUsage:
 			usage = event.Usage
-		case InferEventAttestation:
-			attestation = event.Attest
 		case InferEventError:
 			failure = event.Error
 		}
-	}, nil)
+	}), observed)
 	if err != nil {
 		hold.release()
 	} else {
@@ -498,12 +525,27 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 		ent := NewHarnessPiUsageEntry(NewHarnessPiEntryId(), inputNodeId, self.harness.clock.Now(),
 			usageKind, "", model, harnessPiUsageOf(usage))
 		ent.object.set(harnessResponseUsageMember, usage)
-		if journalErr := journal(ent); journalErr != nil {
+		if journalErr := journal(ctx, ent); journalErr != nil {
 			if trial != nil {
 				return "", journalErr
 			}
 			self.harness.log.Warningf("[harness]a compaction's usage did not journal: %v", journalErr)
 		}
+	}
+	if receipt != nil && (started || usage != nil) {
+		// the answer is kept whole beside the path, and the call is signed with it as any call of the run is (§6.8)
+		receipt.usage, receipt.attestation = usage, attestation
+		answered := err == nil && failure == nil && text.Len() != 0
+		receipt.cut = !answered
+		if answered {
+			answer := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), inputNodeId, self.harness.clock.Now(),
+				harnessCompactionCustomType, text.String(), false)
+			if journalErr := journal(context.WithValue(ctx, harnessTurnAppendKey{}, receipt), answer); journalErr != nil {
+				answered = false
+				self.harness.log.Warningf("[harness]a consult's answer did not journal: %v", journalErr)
+			}
+		}
+		receipt.journal.recorder.closeTurnReceipt(receipt, answered)
 	}
 	if err != nil {
 		return "", err
@@ -516,7 +558,7 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 			return "", err
 		}
 		receipt := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), inputNodeId, self.harness.clock.Now(), "ur-program-refine", trial.receipt, false)
-		if err := journal(receipt); err != nil {
+		if err := journal(ctx, receipt); err != nil {
 			return "", err
 		}
 		return text.String(), nil

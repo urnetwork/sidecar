@@ -174,7 +174,7 @@ func testRowsFixtureMeasure(t testing.TB, settings *ForwarderSettings, deviceCou
 
 // The admission rule's rows and overhead terms cover what loading the rows holds, at every size in 4.2.4's table up
 // to the 4 MiB of rows §8.8 allows: 6, 100, 1,000 and 5,000 devices. Each figure is logged beside the ratio 4.2.4
-// measured (12.6, 6.5, 5.1, 4.8), which a move far past it would make worth a new row in that table. The check is not
+// measured last (6.0, 6.1, 6.2, 6.1), which a move far past it would make worth a new row in that table. The check is not
 // vacuous: with a rows factor of 3 the 5,000-device rows' load passes what the rule would count.
 func TestTheCompileEstimateCoversTheLoadedRows(t *testing.T) {
 	settings := DefaultForwarderSettings(ForwarderHostApple)

@@ -1603,19 +1603,115 @@ func TestConnectionServicesFencesNarrowedACL(t *testing.T) {
 	fixture.requireJSON(testConnectionAlphaJSON)
 }
 
-// A running legacy transport can still serve List. Browse requires the registered replica's verified snapshot.
-func TestConnectionServicesRequiresStandingReplica(t *testing.T) {
+// A running legacy transport can still serve List. Browse requires a verified snapshot, the registered replica's or a
+// follower's, and a closed replica is no way around to the follower.
+func TestConnectionServicesRequiresAStandingFollower(t *testing.T) {
 	core, replica, _ := newTestConnectionStatusReplica(t, testConnectionStatusReplicaArgs{running: true})
 	core.memberReplica = nil
+	core.configFollower.Store((*SidecarConfigFollower)(nil))
 	statuses, err := core.ConnectionStatuses(t.Context())
 	if err != nil || statuses == nil || len(statuses) != 0 {
 		t.Fatalf("the local legacy List gave %v, %v", statuses, err)
 	}
 	services, err := core.ConnectionServices(t.Context())
 	requireTestConnectionServiceRefusal(t, services, err, ErrConnectionRefused)
+	if errors.Is(err, errConnectionReadMoved) {
+		t.Fatal("a device that follows nothing was told to read again")
+	}
 
+	core.configFollower.Store(replica.follower)
 	core.memberReplica = replica
 	replica.cancel()
 	services, err = core.ConnectionServices(t.Context())
 	requireTestConnectionServiceRefusal(t, services, err, ErrConnectionRefused)
+}
+
+// ur daemon opens no member replica: the follower of its network answers Browse in the replica's place, under the same
+// checks of the installed admission and the confirmed policy (DESIGN-COMPUTE §15.1's ur connect <service>).
+func TestConnectionServicesReadsADaemonsFollower(t *testing.T) {
+	fixture := newTestConnectionServiceWorld(t)
+	fixture.offer(1, testConnectionServiceDefinitions())
+	fixture.core.memberReplica = nil
+	fixture.requireJSON(testConnectionServiceJSON)
+
+	entry := fixture.extend(`{"services":["alpha"],"generic":false}`)
+	services, err := fixture.readAfterProjection(t.Context(), func() {
+		fixture.apply(fixture.member, entry)
+		fixture.apply(fixture.admission, entry)
+		fixture.compileACL()
+	})
+	requireTestConnectionServiceRefusal(t, services, err, errConnectionReadMoved)
+	fixture.requireJSON(testConnectionAlphaJSON)
+
+	fixture.core.InstallAuthority(nil)
+	fixture.requireRefusal(ErrConnectionRefused)
+}
+
+// A person's read is made again where the catalogue moved under it, and answers what stands then.
+func TestSettledConnectionReadReadsAgainAfterTheStateMoved(t *testing.T) {
+	fixture := newTestConnectionServiceWorld(t)
+	fixture.offer(4, testConnectionServiceDefinitions())
+	entry := fixture.extend(`{"services":["alpha"]}`)
+	reads := 0
+	services, err := SettledConnectionRead(t.Context(), fixture.core, func(ctx context.Context) ([]*ServiceListedService, error) {
+		reads += 1
+		if reads == 1 {
+			return fixture.readAfterProjection(ctx, func() {
+				fixture.apply(fixture.member, entry)
+				fixture.apply(fixture.admission, entry)
+			})
+		}
+		if reads == 2 {
+			// the log stands at the new entry, and the device has not compiled its policy yet
+			services, err := fixture.core.ConnectionServices(ctx)
+			requireTestConnectionServiceRefusal(t, services, err, ErrComputePolicyUnread)
+			fixture.compileACL()
+			return services, err
+		}
+		return fixture.core.ConnectionServices(ctx)
+	})
+	if err != nil || reads != 3 || len(services) != 1 || services[0].Id != "alpha" {
+		t.Fatalf("after %d reads the person got %+v, %v", reads, services, err)
+	}
+}
+
+// A device the network removed is refused at once.
+func TestSettledConnectionReadRefusesARemovedDeviceAtOnce(t *testing.T) {
+	fixture := newTestConnectionServiceWorld(t)
+	fixture.offer(4, testConnectionServiceDefinitions())
+	net := fixture.net
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE,
+		net.revocation(fixture.device, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+	entry := net.entries[len(net.entries)-1]
+	fixture.apply(fixture.member, entry)
+	fixture.apply(fixture.admission, entry)
+	reads := 0
+	services, err := SettledConnectionRead(t.Context(), fixture.core, func(ctx context.Context) ([]*ServiceListedService, error) {
+		reads += 1
+		return fixture.core.ConnectionServices(ctx)
+	})
+	requireTestConnectionServiceRefusal(t, services, err, ErrConnectionRefused)
+	if reads != 1 {
+		t.Fatalf("a removed device's read was made %d times", reads)
+	}
+}
+
+// What never settles is answered as it stands once the wait has passed.
+func TestSettledConnectionReadEnds(t *testing.T) {
+	fixture := newTestConnectionServiceWorld(t)
+	fixture.offer(4, testConnectionServiceDefinitions())
+	settings := *fixture.connections.settings
+	settings.ConnectionReadMovedTimeout, settings.ConnectionReadMovedInterval = 20*time.Millisecond, time.Millisecond
+	fixture.connections.settings = &settings
+	fixture.core.enrollLock.Lock()
+	defer fixture.core.enrollLock.Unlock()
+	reads := 0
+	services, err := SettledConnectionRead(t.Context(), fixture.core, func(ctx context.Context) ([]*ServiceListedService, error) {
+		reads += 1
+		return fixture.core.ConnectionServices(ctx)
+	})
+	requireTestConnectionServiceRefusal(t, services, err, ErrConnectionRefused)
+	if reads < 2 {
+		t.Fatal("a held device was read once")
+	}
 }
