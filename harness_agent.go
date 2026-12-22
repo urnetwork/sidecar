@@ -1053,15 +1053,41 @@ type harnessQueued struct {
 	requested time.Time
 	text      string
 	origin    *HarnessOrigin
-	// The inbox message's receipt: taken as the text is journaled, released where the run ends without it. Nil for
+	// The inbox message's receipt: taken as the text is journaled, given back where the run ends without it. Nil for
 	// anything else.
 	inbox *agentInboxReceipt
 }
 
+// What a run that ends does with the inbox messages of undelivered its journal does not have. A stopped run keeps them
+// queued, as it keeps every wake (claimRunMessageWithLock): given back, the next pass would start again what was just
+// stopped. Its close, which waits for the run, then gives them back. Any other run gives them back now.
+func (self *harnessAgent) leaveInbox(ctx context.Context, undelivered []*harnessQueued) {
+	unheard := []*harnessQueued{}
+	for _, item := range undelivered {
+		if item.inbox.isUnheard() {
+			unheard = append(unheard, item)
+		}
+	}
+	if len(unheard) == 0 {
+		return
+	}
+	if ctx.Err() == nil {
+		harnessGiveBackInbox(unheard)
+		return
+	}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.steering = append(unheard, self.steering...)
+	}()
+	steering, followUps := self.queues()
+	self.emit(NewHarnessQueueUpdateEvent(steering, followUps))
+}
+
 // Gives back to the inbox the messages of queued no journal has.
-func harnessReleaseInbox(queued []*harnessQueued) {
+func harnessGiveBackInbox(queued []*harnessQueued) {
 	for _, item := range queued {
-		item.inbox.release()
+		item.inbox.giveBack()
 	}
 }
 
@@ -1512,14 +1538,14 @@ func (self *harnessAgent) Close() {
 }
 
 // A closed run reads its queues no more: the inbox messages in them wait for the next run.
-func (self *harnessAgent) releaseQueuedInbox() {
+func (self *harnessAgent) giveBackQueuedInbox() {
 	steering, followUps := func() ([]*harnessQueued, []*harnessQueued) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		return self.steering, self.followUps
 	}()
-	harnessReleaseInbox(steering)
-	harnessReleaseInbox(followUps)
+	harnessGiveBackInbox(steering)
+	harnessGiveBackInbox(followUps)
 }
 
 // Reports whether this caller took ownership of teardown. An isolated
@@ -1553,7 +1579,7 @@ func (self *harnessAgent) closeAgent() bool {
 	self.summaries.Wait()
 	self.jobs.workers.Wait()
 	self.retainUnreadJobs()
-	self.releaseQueuedInbox()
+	self.giveBackQueuedInbox()
 	self.fileParallelThreads()
 	if self.run != nil {
 		self.run.ScrubFills().Clear()

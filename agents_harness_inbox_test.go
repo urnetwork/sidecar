@@ -271,6 +271,99 @@ func TestHarnessInboxKeepsWhatAClosedRunNeverHeard(t *testing.T) {
 	}
 }
 
+// A run that ends by itself with a message undelivered, here at its last turn, is offered it again once the watch's retry
+// wait has passed, with nothing else for the watch to read.
+func TestHarnessInboxOffersAgainWhatAnEndedRunNeverHeard(t *testing.T) {
+	env := newTestAgentDeliverEnv(t)
+	env.world.timers = newHarnessTestClock()
+	laptop := env.world.client(env.world.laptop)
+	world := newTestHarnessInboxWorld(t, laptop)
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
+	defer cancel()
+	release := make(chan struct{})
+	world.router.script(&harnessScriptedCall{events: harnessTextCall("working").events, release: release}, harnessTextCall("heard"))
+	fix := world.agent(t, &HarnessAgentSpec{Name: "fix", MaxTurnCount: 1})
+	queued, log := subscribeInboxQueued(t, fix, "not heard yet"), harnessCollect(t, fix)
+	if err := fix.Prompt(ctx, "work", nil); err != nil {
+		t.Fatal(err)
+	}
+	world.nextInboxCall(t, ctx, fix)
+	if _, err := laptop.Send(env.world.ctx, &AgentSendArgs{From: "orchestrator", To: "fix", Body: "not heard yet"}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-queued:
+	case <-ctx.Done():
+		t.Fatal("the message never queued behind the turn")
+	}
+	close(release)
+	if events := log.until(t, HarnessEventAgentSettled); harnessStopReason(events[len(events)-1]) != HarnessStopMaxTurns {
+		t.Fatalf("the run did not end at its last turn: %v", harnessEventTypesOf(events))
+	}
+	if err := fix.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if untaken, err := laptop.Untaken(env.world.ctx, &AgentUntakenArgs{Agent: "fix"}); err != nil || len(untaken) != 1 {
+		t.Fatalf("the ended run's message does not wait: %d, %v", len(untaken), err)
+	}
+	env.world.timers.Advance(env.world.settings.WatchRetryWait)
+	if heard := world.nextInboxCall(t, ctx, fix); !strings.Contains(heard, "not heard yet") {
+		t.Fatalf("the next run heard %q", heard)
+	}
+}
+
+// A run its person stops before it heard its message keeps it queued, so no pass starts again what was stopped. The
+// agent hears it once, at its person's next prompt.
+func TestHarnessInboxKeepsAStoppedRunsMessageQueued(t *testing.T) {
+	env := newTestAgentDeliverEnv(t)
+	settings := DefaultHarnessSettings()
+	settings.AgentConcurrentCount = 1
+	inboxes := newAgentsHarnessInboxes(func() (*AgentsClient, error) { return env.laptop, nil }, NewNoopLogger())
+	world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Untaken: inboxes, Settings: settings})
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
+	defer cancel()
+	release := make(chan struct{})
+	world.router.script(&harnessScriptedCall{events: harnessTextCall("working").events, release: release}, harnessTextCall("on it"), harnessTextCall("heard"))
+	fix, worker := world.agent(t, &HarnessAgentSpec{Name: "fix"}), world.agent(t, &HarnessAgentSpec{Name: "worker"})
+	log := harnessCollect(t, fix)
+	// the worker holds the only work slot, so the message waits before its prompt is journaled
+	if err := worker.Prompt(ctx, "work", nil); err != nil {
+		t.Fatal(err)
+	}
+	world.nextInboxCall(t, ctx, worker)
+	if _, err := env.laptop.Send(env.world.ctx, &AgentSendArgs{From: "orchestrator", To: "fix", Body: "not heard yet"}); err != nil {
+		t.Fatal(err)
+	}
+	log.until(t, HarnessEventWait)
+	fix.Abort()
+	if err := fix.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if untaken, err := env.laptop.Untaken(env.world.ctx, &AgentUntakenArgs{Agent: "fix"}); err != nil || len(untaken) != 0 {
+		t.Fatalf("a pass would start the stopped agent again: %d messages, %v", len(untaken), err)
+	}
+	if steering, _ := fix.(*harnessAgent).queues(); len(steering) != 1 || !strings.Contains(steering[0], "not heard yet") {
+		t.Fatalf("the stopped agent's queue holds %q", steering)
+	}
+	close(release)
+	if err := fix.Prompt(ctx, "go on", nil); err != nil {
+		t.Fatal(err)
+	}
+	if heard := world.nextInboxCall(t, ctx, fix); !strings.Contains(heard, "go on") {
+		t.Fatalf("the person's prompt did not come first: %q", heard)
+	}
+	if heard := world.nextInboxCall(t, ctx, fix); !strings.Contains(heard, "not heard yet") {
+		t.Fatalf("the agent heard %q", heard)
+	}
+	if err := fix.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	fix.Close()
+	if untaken, err := env.laptop.Untaken(env.world.ctx, &AgentUntakenArgs{Agent: "fix"}); err != nil || len(untaken) != 0 {
+		t.Fatalf("a heard message still waits: %d, %v", len(untaken), err)
+	}
+}
+
 // Another member's message wakes nothing and taints nothing until the person drives a turn, and then taints the run it
 // reaches. The answer, by deposit, wakes the agent that opened the thread.
 func TestHarnessInboxHoldsAnotherMembersMessage(t *testing.T) {

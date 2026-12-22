@@ -74,8 +74,8 @@ type harnessRunEnd struct {
 // it aborted.
 func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	defer self.endRun()
-	// a run that ends before its prompt is journaled leaves the message in the inbox
-	defer input.inbox.release()
+	// a run can end before its prompt is journaled
+	defer self.leaveInbox(ctx, []*harnessQueued{{origin: input.origin, text: input.text, wake: true, inbox: input.inbox}})
 	self.startDeadline(input)
 	finishReports := self.reportHosts(ctx)
 	defer finishReports()
@@ -199,7 +199,9 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	// Late replies queued before the idle transition belong in this first
 	// request together, even when the first one claims the run on its own.
 	if input.wake {
-		if err := self.deliver(ctx, self.takeSteering(), &newMessages, false); err != nil {
+		late := self.takeSteering()
+		defer self.leaveInbox(ctx, late)
+		if err := self.deliver(ctx, late, &newMessages, false); err != nil {
 			self.settle(ctx, newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
 			return
 		}
@@ -413,8 +415,6 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 // Delivers queued text as user messages before the next request, text from an origin that is not trusted fenced (its
 // run was tainted when it was queued).
 func (self *harnessAgent) deliver(ctx context.Context, queued []*harnessQueued, newMessages *[]*HarnessPiMessage, followUp bool) error {
-	// what a failure leaves undelivered waits in the inbox
-	defer harnessReleaseInbox(queued)
 	for i, item := range queued {
 		message := NewHarnessPiUserMessage(item.text, nil, self.harness.clock.Now().UnixMilli())
 		message.decisions = item.decisions
@@ -503,8 +503,8 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 		self.progress = harnessProgress{}
 	}
 	pending := []*harnessQueued{}
-	// what the run's end leaves undelivered waits in the inbox
-	defer func() { harnessReleaseInbox(pending) }()
+	// a run can end with these undelivered
+	defer func() { self.leaveInbox(ctx, pending) }()
 	followUp := false
 	for {
 		hasMoreToolCalls := true
