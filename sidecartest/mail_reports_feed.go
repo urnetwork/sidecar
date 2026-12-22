@@ -126,6 +126,8 @@ type DmarcReportArgs struct {
 	Records   []*SmtpFixtureDmarcRecord
 	// "": MailReportGzip.
 	Packing MailReportPacking
+	// What the mail says beside its attachment, one ASCII line; "": the fixture's own.
+	Text string
 }
 
 func (self *MailReportsFeed) Dmarc(ctx context.Context, args *DmarcReportArgs) (*MailReport, error) {
@@ -141,6 +143,9 @@ func (self *MailReportsFeed) Dmarc(ctx context.Context, args *DmarcReportArgs) (
 		return nil, fmt.Errorf("mail reports feed: unknown packing %q", args.Packing)
 	}
 	message := BuildSmtpAggregateMessage(self.args.Domain, args.Recipient, mediaType, name, data)
+	if args.Text != "" {
+		message = bytes.Replace(message, []byte(smtpFixtureAggregateText), []byte(args.Text), 1)
+	}
 	return self.build(ctx, MailReportDmarc, args.Recipient, args.ReportId, message)
 }
 
