@@ -240,13 +240,6 @@ func supportFileTypeOf(head []byte, text bool) (uint32, bool) {
 	return 0, false
 }
 
-// A file type's word, as a body and a card name it.
-var supportFileTypeNames = map[uint32]string{
-	supportFileTypeText: "text",
-	supportFileTypePng:  "png",
-	supportFileTypeJpeg: "jpeg",
-}
-
 // Additional secrets a host supplies to the scan. Sidecar.SecretMatcher reads
 // compute custody itself, including service tokens and connection credentials.
 // The normal client needs no second copy of those credentials.

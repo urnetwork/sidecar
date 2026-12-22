@@ -10602,6 +10602,27 @@ Field 70's basis is `taint` for a tainted run's plain message, and `always` wher
 
 **Why the classifier may decide it** (Q-SUP-7). R-SAFE-3 and Q-SAFE-9 keep sends to other people with a person, since the daemon cannot read an arbitrary send's recipients and an injected send harms them. A support message has one recipient, fixed and known: URnetwork's support, whose host the signed policy pins and whom the person chose by acknowledging `support:urnetwork`. An injected message reaches no address the attacker picked, and an attacker gains from it only by reading support's conversation at URnetwork or at its subprocessor; what a miss costs is up to 16 KiB of the run's text read by URnetwork's support and its triage model's provider (28.15), within §27.8's limits, never a secret (28.6), the person's private data or a file, which always ask. QD-1346 (DESIGN-COMPUTE-AMENDMENTS.md) keeps the classifier to this document's kinds, 23 to 26 when it was written: kind 27 joins them by CO-45, DESIGN's kinds 1 to 18 staying outside at launch (Q-SAFE-3), and Appendix H records the widening.
 
+**Where a message with a file is approved.** Its files' bytes stay in the outbox of the device that asks until the approval, so that device's card alone can show each whole, and it alone offers to approve.
+
+```text
+checked     each file is read whole and held to the action's signed name, size, type and SHA-256 at every listing, at
+            every read, as the approval is signed, and again before the message leaves. One that differs takes no
+            approval, or once approved is not sent and shows as not sent
+shown       an approval names every file its surface showed whole, by SHA-256 in the message's order. The device
+            refuses one that names fewer or others, so a surface that shows no file approves none
+an app      shows a text file in the card's text and draws an image, reading it whole (ReadFile)
+a terminal  ur approve prints each text file whole and escaped before it asks. It shows no image, so it refuses to
+            approve a message that has one and offers to deny it
+a page      shows no file, so it offers deny alone
+elsewhere   another device of the member's shows the message, each file's name, size and hash, and the name of the
+            device where it can be approved. It offers deny alone. Where the device that asks takes no approvals, an
+            enclave's or a tagged sidecar, the card says the message can only be denied
+a harness   gets no file's bytes: the control method that reads one, approvals.file, refuses a caller with a harness
+            process among its ancestors, and approvals.pending holds names, sizes and hashes only
+```
+
+What an image file carries beside its picture, such as a comment, is sent with it, and the card says so.
+
 FB's drafts retire: where a person is needed, the message waits as kind 27's request, whose card is the draft and whose approval the release.
 
 *Answers folded elsewhere that also amend this section:* QD-1398 (§28.6).

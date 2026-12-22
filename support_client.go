@@ -1358,6 +1358,9 @@ func (self *SupportClient) post(owner supportWriteOwner, item *supportOutboxItem
 	if err == nil {
 		host, err = self.postScope(item)
 	}
+	if err == nil {
+		err = self.checkApprovedFiles(owner, item)
+	}
 	if owner.current(self.ctx) != nil {
 		return
 	}
