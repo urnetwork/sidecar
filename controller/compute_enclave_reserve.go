@@ -39,7 +39,8 @@
 //	choice    the person's, at a signed start or by the route since, is kept with the enclave (compute_enclave's
 //	          month_off), apart from any month: off, no renewal reserves one until they turn it on
 //	          (ComputeEnclaveReserveOff); a stop, a failure or a suspension ends a month and leaves the choice, and an
-//	          on that available can't cover is still an on, which a tier's next period reserves
+//	          on that available can't cover is still an on, which a tier's next period reserves. It waits for a change
+//	          of the enclave under way before it takes the fence (model.ComputeEnclaveMonthOffWait)
 //	cut       a chargeback's suspension (§9.11) takes what the balance lacks below zero from what isn't reserved first,
 //	          then from the reserves: the other enclaves' months, the hosted store's retention reserve, and the
 //	          network's indexer enclave's month last of all; a month the cut reaches runs on what is left of it, its
@@ -169,6 +170,11 @@ func ComputeEnclaveReserveMonth(env operator.Env, ctx context.Context, settings 
 	default:
 		return nil, fmt.Errorf("%w: %s makes no enclave's month", ErrComputeEnclaveReserveArgs, request.Source)
 	}
+	if request.Source == model.ComputeReserveSourcePerson {
+		if err := model.ComputeEnclaveMonthOffWait(env, ctx, settings.MonthReserveChoiceWait, request.NetworkId, request.EnclaveId, false); err != nil {
+			return nil, err
+		}
+	}
 	clock, err := env.Clock()
 	if err != nil {
 		return nil, err
@@ -286,6 +292,11 @@ func ComputeEnclaveReserveOff(env operator.Env, ctx context.Context, settings *m
 
 // Both ends of a month, the choice recorded where the person made it.
 func computeEnclaveReserveEnd(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, networkId operator.Id, enclaveId operator.Id, off bool) (*ComputeEnclaveReserveEndAnswer, error) {
+	if off {
+		if err := model.ComputeEnclaveMonthOffWait(env, ctx, settings.MonthReserveChoiceWait, networkId, enclaveId, true); err != nil {
+			return nil, err
+		}
+	}
 	clock, err := env.Clock()
 	if err != nil {
 		return nil, err
