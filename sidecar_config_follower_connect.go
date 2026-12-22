@@ -76,8 +76,17 @@ func (self *SidecarConfigFollower) Attach(env *SidecarEnv) error {
 
 // The connect component subscribes at attachment, including while the follower is joining.
 // Public reads use Evs only after the enrolled anchor has been checked.
+// Every call answers the same component until it closes: each component adds what its client keeps to the storage
+// status, so a second would count each change that waits once more.
 func (self *MemberReplica) EvsComponent() *EvsComponent {
-	return NewEvsComponent(self.evs)
+	self.evsComponentLock.Lock()
+	defer self.evsComponentLock.Unlock()
+	if component, ok := self.evsComponent.(*EvsComponent); ok && !component.ended() {
+		return component
+	}
+	component := NewEvsComponent(self.evs)
+	self.evsComponent = component
+	return component
 }
 
 // Native members use the same verified group, sealed generations and temporary

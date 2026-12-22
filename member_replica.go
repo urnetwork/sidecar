@@ -29,6 +29,9 @@ type MemberReplica struct {
 	configRepoId     Id
 	evs              *EvsClient
 	removeEvs        func()
+	// the one component of evs, typed on the legs that run it (EvsComponent), nil before the first call
+	evsComponentLock sync.Mutex
+	evsComponent     any
 	group            *GkmGroupClient
 	hints            *GkmHints
 	upkeep           *GkmUpkeep

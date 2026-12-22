@@ -91,6 +91,13 @@ func (self *EvsComponent) Client() *EvsClient {
 	return self.client
 }
 
+// Whether Close ended the component, which no host can attach again.
+func (self *EvsComponent) ended() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.closed
+}
+
 // Installs this component's approval lookups before its host publishes it as
 // the network's EVS client. Clients without the host binding keep their
 // explicit lookup registrations.
