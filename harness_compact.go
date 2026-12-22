@@ -127,6 +127,9 @@ func (self *harnessAgent) compactIfDue(ctx context.Context) error {
 			self.cancelAhead()
 			return nil
 		}
+		if self.aheadStands(resolution) {
+			return self.compactAhead(ctx, resolution, threshold, false)
+		}
 		if saved, clear := self.planOlderResults(threshold); clear != nil {
 			if tokens <= threshold {
 				// At the early line, meaningful savings buy another turn.

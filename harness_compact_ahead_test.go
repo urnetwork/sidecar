@@ -6,6 +6,8 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +20,7 @@ func TestHarnessCompactionAheadRetainsNewTurns(t *testing.T) {
 	router := newHarnessScriptedRouter(t, entry)
 	world := newHarnessTestWorld(t, router, nil, nil)
 	agent := world.agent(t, nil).(*harnessAgent)
+	log := harnessCollect(t, agent)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	appendPrompt := func(text string) {
@@ -59,6 +62,10 @@ func TestHarnessCompactionAheadRetainsNewTurns(t *testing.T) {
 	if agent.ahead != fork || agent.contextTokens() < 24576 || len(router.made()) != 1 {
 		t.Fatal("the agent lost a turn or replaced a pending summary")
 	}
+	// the start is told as the summary's call starts, not once its summary is ready
+	if events := log.until(t, HarnessEventCompactionStart); harnessEventCount(events, HarnessEventCompactionEnd) != 0 {
+		t.Fatal("a compaction ended before its summary")
+	}
 	close(allowSummary)
 	select {
 	case <-fork.done:
@@ -72,6 +79,9 @@ func TestHarnessCompactionAheadRetainsNewTurns(t *testing.T) {
 	if agent.ahead != nil || len(router.made()) != 1 || agent.contextTokens() >= 24576 {
 		t.Fatal("the completed summary did not replace its snapshot")
 	}
+	if events := log.until(t, HarnessEventCompactionEnd); harnessEventCount(events, HarnessEventCompactionStart) != 0 {
+		t.Fatal("one summary started twice")
+	}
 	nodes := agent.contextNodes
 	if len(nodes) < 2 || nodes[len(nodes)-1].entry.Message().Text() != newest {
 		t.Fatal("a turn since preparation changed")
@@ -80,5 +90,50 @@ func TestHarnessCompactionAheadRetainsNewTurns(t *testing.T) {
 		if strings.Contains(message.Text(), newest) {
 			t.Fatal("the fork included work beyond its snapshot")
 		}
+	}
+}
+
+// How many of events are of eventType.
+func harnessEventCount(events []*HarnessEvent, eventType HarnessEventType) int {
+	count := 0
+	for _, event := range events {
+		if event.Type == eventType {
+			count++
+		}
+	}
+	return count
+}
+
+// A context that changes under a prepared summary drops it, and says so once.
+func TestHarnessCompactionAheadSaysItWasDropped(t *testing.T) {
+	entry := testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh)
+	entry.ContextWindow = 32768
+	router := newHarnessScriptedRouter(t, entry)
+	world := newHarnessTestWorld(t, router, nil, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	log := harnessCollect(t, agent)
+	for _, size := range []int{71000, 13000} {
+		message := NewHarnessPiUserMessage(strings.Repeat("A", size), nil, world.clock.Now().UnixMilli())
+		if _, err := agent.journalMessage(t.Context(), message, false, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	held := make(chan struct{})
+	defer close(held)
+	router.script(&harnessScriptedCall{events: harnessTextCall("never used").events, release: held})
+	if err := agent.compactIfDue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	log.until(t, HarnessEventCompactionStart)
+	agent.stateLock.Lock()
+	agent.contextNodes = agent.contextNodes[:1]
+	agent.stateLock.Unlock()
+	if err := agent.compactIfDue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	events := log.until(t, HarnessEventCompactionEnd)
+	aborted := false
+	if events[len(events)-1].Decode("aborted", &aborted); !aborted || agent.ahead != nil {
+		t.Fatalf("the dropped summary's end %+v", events[len(events)-1])
 	}
 }
