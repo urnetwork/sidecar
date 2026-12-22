@@ -534,6 +534,9 @@ func BuildSmtpTlsRptJson(orgName string, reportId string, begin time.Time, polic
 	return []byte(builder.String())
 }
 
+// What an aggregate report's mail says beside its attachment.
+const smtpFixtureAggregateText = "This is an aggregate report."
+
 // An aggregate report message from reporterDomain carrying attachment, base64 in a part of mediaType
 // named fileName.
 func BuildSmtpAggregateMessage(reporterDomain string, recipient string, mediaType string, fileName string, attachment []byte) []byte {
@@ -556,7 +559,7 @@ func BuildSmtpAggregateMessage(reporterDomain string, recipient string, mediaTyp
 		"--" + SmtpFixtureBoundary,
 		"Content-Type: text/plain",
 		"",
-		"This is an aggregate report.",
+		smtpFixtureAggregateText,
 		"--" + SmtpFixtureBoundary,
 		"Content-Type: " + mediaType + "; name=\"" + fileName + "\"",
 		"Content-Disposition: attachment; filename=\"" + fileName + "\"",

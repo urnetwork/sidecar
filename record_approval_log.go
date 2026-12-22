@@ -399,9 +399,13 @@ func (self *RecordApprovals) approvalLogs() ([]Id, error) {
 }
 
 // The requests waiting in the logs this approver's device reads, each with no decision or cancel and not past its
-// not_after, in read order, the vault's first. A request this device will not render is listed refused.
+// not_after, in read order, the vault's first. A request this device will not render is listed refused. None waits for
+// a member with no vault yet, since a request has nowhere to go before.
 func (self *RecordApprovals) Pending(ctx context.Context) ([]*RecordPendingApproval, error) {
 	logIds, err := self.approvalLogs()
+	if errors.Is(err, errRecordNoVault) {
+		return []*RecordPendingApproval{}, nil
+	}
 	if err != nil {
 		return nil, err
 	}

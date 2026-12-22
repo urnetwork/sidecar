@@ -210,6 +210,7 @@ type configTeamScopeHeads struct {
 
 var _ configServiceSettingsHeads = (*configTeamScopeHeads)(nil)
 
+// Saves edit's head through the writer, folded through the tip.
 func (self *configTeamScopeHeads) SaveHead(ctx context.Context, edit func(head *ConfigHead) (*ConfigHead, error)) (*bridge.AuthPin, error) {
 	return self.writer.SaveHeadFolded(ctx, edit)
 }

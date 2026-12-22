@@ -254,7 +254,7 @@ func (self *Harness) agentByIdOrName(name string) (*harnessAgent, error) {
 // hold (harness_run_budget.go); the parent's budget's id carried, so the child's spending counts against it. A parent
 // with no budget leaves the child's as asked.
 func harnessChildBudget(parent *harnessAgent, asked *HarnessBudget) (*HarnessBudget, error) {
-	parentBudget := parent.spec.Budget
+	parentBudget := parent.currentBudget()
 	if parentBudget == nil {
 		return asked, nil
 	}

@@ -326,6 +326,18 @@ func (self *storageRemoteStore) setName(name string) {
 	self.name = name
 }
 
+// The holder's device name as the network's config has it now, else as the newest ref carried it.
+func (self *storageRemoteStore) holderName() string {
+	if sidecar := self.sidecar.Value(); sidecar != nil {
+		if name := sidecar.storageHolderConfigName(self.holder.SidecarId); name != "" {
+			return name
+		}
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.name
+}
+
 // Whether close was called.
 func (self *storageRemoteStore) isClosed() bool {
 	self.stateLock.Lock()
@@ -371,6 +383,7 @@ func (self *storageRemoteStore) noteAnswered() {
 // client hands its caller.
 func (self *storageRemoteStore) noteFailed(err error) *EvsHolderOfflineError {
 	now := self.clock.Now()
+	name := self.holderName()
 	offline, changed := func() (*EvsHolderOfflineError, bool) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -381,7 +394,7 @@ func (self *storageRemoteStore) noteFailed(err error) *EvsHolderOfflineError {
 		self.answered = false
 		return &EvsHolderOfflineError{
 			HolderId: self.holder.SidecarId,
-			Holder:   self.name,
+			Holder:   name,
 			Since:    self.offlineSince,
 			Err:      err,
 		}, changed

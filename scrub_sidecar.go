@@ -219,6 +219,7 @@ func (self *Sidecar) PreviewRedaction(ctx context.Context, value []byte) (*Redac
 	if !record.writer.auth().Reads(route.logId, record.writer.sidecarId) {
 		return nil, ErrRecordNotReader
 	}
+	preview.NeverLeft = preview.NeverLeft && preview.PlacesCounted
 	return preview, nil
 }
 
@@ -299,6 +300,27 @@ func (self *Sidecar) RedactValue(ctx context.Context, value []byte) (*RedactionD
 		decided.FileRepositories = preview.FileRepositories
 		decided.Caveats = preview.Caveats
 		decided.Exports = preview.Exports
+		decided.NeverLeft = preview.NeverLeft
 	}
 	return decided, nil
+}
+
+// Text an app drew earlier as it may draw it now, each value the person's list redacts as its marker (§37.11): what an
+// app asks for the text it holds when a redaction event reaches it. Nothing of text is kept.
+func (self *Sidecar) RedactedDisplay(text []byte) (*RedactionDisplay, error) {
+	if !self.RedactionsPersonal() {
+		return nil, ErrRedactionsTagged
+	}
+	list, err := self.Redactions()
+	if err != nil {
+		return nil, err
+	}
+	masked, err := list.RedactedDisplay(text)
+	if err != nil {
+		return nil, err
+	}
+	if masked == nil {
+		masked = text
+	}
+	return &RedactionDisplay{Text: string(masked)}, nil
 }

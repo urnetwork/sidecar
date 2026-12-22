@@ -42,3 +42,30 @@ func TestHarnessAgentLaunchKeys(t *testing.T) {
 		t.Error("a batch of launches no longer runs one at a time")
 	}
 }
+
+// A wait for an agent comes after its own agent's calls. It holds up nothing the agent it waits for does, or the two
+// would wait for each other until the wait's deadline (THR-13, DESIGN-COMPUTE §34.6).
+func TestHarnessAgentWaitKeys(t *testing.T) {
+	lead, child := NewId(), NewId()
+	for _, args := range []string{`{"agent":"child"}`, `{"agents":["child"],"mode":"all"}`} {
+		wait := harnessCallKeys(&harnessTestTool{name: HarnessToolAgentWait}, []byte(args))
+		for _, sample := range []struct {
+			agentId Id
+			tool    string
+			args    string
+			waits   bool
+		}{
+			{agentId: child, tool: harnessToolUr, args: `{"command":"git -C client commit -m Change"}`},
+			{agentId: child, tool: harnessToolBash, args: `{"command":"make"}`},
+			{agentId: child, tool: "write", args: `{"path":"notes.md"}`},
+			{agentId: lead, tool: harnessToolUr, args: `{"command":"git commit -m Change"}`, waits: true},
+		} {
+			queue := &harnessKeyQueue{}
+			queue.reserveCall(lead, wait, "wait")
+			keys := harnessCallKeys(&harnessTestTool{name: sample.tool}, []byte(sample.args))
+			if later := queue.reserveCall(sample.agentId, keys, "later"); (len(later.earlier) != 0) != sample.waits {
+				t.Errorf("a call touching %v waits for %d calls touching %v, want a wait %t", keys, len(later.earlier), wait, sample.waits)
+			}
+		}
+	}
+}

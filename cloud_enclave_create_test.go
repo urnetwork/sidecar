@@ -49,6 +49,7 @@ type testCloudEnclaveDaemonWorld struct {
 	adapter   *testCloudAdapter
 	minter    *testCloudEnclaveMinter
 	stacks    CloudStackStore
+	files     *EnclaveSettingsStore
 	keyring   *CloudKeyring
 	clock     *testCloudClock
 	takes     *testEnclaveSettingsTakes
@@ -134,6 +135,19 @@ func newTestCloudEnclaveDaemonWorld(t *testing.T, role protocol.EnclaveRole) *te
 	if err != nil {
 		t.Fatal(err)
 	}
+	world.files, err = NewEnclaveSettingsStore(&EnclaveSettingsStoreArgs{
+		Self:      sidecar.cloudWizardSidecarId,
+		Authority: func() (MemberHarnessConfigAuthority, error) { return authority, nil },
+		Vault: func(repoId Id) MemberHarnessConfigVault {
+			if repoId != vaultId {
+				return nil
+			}
+			return &testCloudEnclaveFiles{testEnclaveVault: vault}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	world.keyring, err = NewCloudKeyring(&CloudKeyringArgs{Secrets: sidecar.currentCoreSecrets(), Now: world.clock.Now})
 	if err != nil {
 		t.Fatal(err)
@@ -159,7 +173,7 @@ func (self *testCloudEnclaveDaemonWorld) rebuild(t *testing.T) {
 	wizard, err := NewCloudWizard(&CloudWizardArgs{
 		Sidecar: self.admit.sidecar, Adapters: map[string]CloudAdapter{CloudGcp: self.adapter}, Stacks: self.stacks, Keyring: self.keyring,
 		Credentials: NewCloudCredentialStore(self.admit.sidecar.currentCoreSecrets()), Minter: self.minter,
-		Enclaves: self.provider, EnclaveCall: self.call, Now: self.clock.Now, Wait: self.clock.Wait,
+		Enclaves: self.provider, EnclaveFiles: self.files, EnclaveCall: self.call, Now: self.clock.Now, Wait: self.clock.Wait,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -343,6 +357,10 @@ func TestCloudDaemonCreateEnclaveToAdmissionAndSettings(t *testing.T) {
 			if len(posts) != 1 {
 				t.Fatalf("%s: an agents' enclave was designated: %d posts", role, len(posts))
 			}
+		}
+		read, err := world.files.Read(t.Context(), *record.EnclaveId)
+		if err != nil || (read.File != nil) != (role == protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS) {
+			t.Fatalf("%s: the member's file: %+v, %v", role, read, err)
 		}
 
 		status := &CloudStackStatus{}

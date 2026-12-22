@@ -845,6 +845,60 @@ func TestTlsComponentListenServesTheNetworksNamesOnItsIssuedCertificate(t *testi
 	}
 }
 
+// Who used an app listener is in the network's record (owner decision 25, §16.8): a component made of a Sidecar writes
+// through that Sidecar's writer, a visitor's receipt names the listener's device, grant and name, and a listen whose
+// record does not open registers nothing.
+func TestTlsComponentListenWritesItsVisitorsReceipts(t *testing.T) {
+	sidecar := newTlsListenTestSidecar(t, newTlsTestClock())
+	args, err := sidecar.TlsForegroundComponentArgs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, err := sidecar.Record()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if writer, err := args.Record(); err != nil || writer != record.Writer() || args.RecordSettings != sidecar.settings.Record {
+		t.Errorf("a Sidecar's component writes through %v by %v: %v", writer, args.RecordSettings, err)
+	}
+
+	fixture := newAttachedTlsCertFixture(t)
+	fixture.ensureIssued()
+	registrations := &testTlsListenRegistrations{edgeNetworkId: NewId()}
+	component, parts := newTlsListenTestComponent(t, fixture, registrations)
+	component.record = func() (RecordWriter, error) { return nil, ErrSidecarStoreLocked }
+	if _, err := component.listen(t.Context(), "tls/443/app", nil, parts); !errors.Is(err, ErrSidecarStoreLocked) || registrations.count() != 0 {
+		t.Fatalf("a listen with no record to write to: %v, %d registrations", err, registrations.count())
+	}
+
+	writer := newTlsReachTestWriter(t)
+	component.record = func() (RecordWriter, error) { return writer, nil }
+	listener, err := component.listen(t.Context(), "tls/443/app", nil, parts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serveTestTlsApp(t, listener)
+	serverName := "app." + tlsCertTestLabel + "." + tlsCertTestRoot
+	grantExpire := fixture.clock.Now().Add(24 * time.Hour)
+	client := tlsListenTestClient(t, serverName, func() net.Conn {
+		return tlsListenTestVisit(t, registrations.registrations[0], serverName, grantExpire)
+	})
+	if response, body := tlsFrontTestDo(t, client, tlsListenTestRequest(t, serverName, "/")); response.StatusCode != http.StatusOK || body != "app" {
+		t.Fatalf("the visitor got %d %q", response.StatusCode, body)
+	}
+	listener.Close()
+	grant := parts.Policy.PublishGrant("tls/443/app", "app", fixture.clock.Now())
+	// a connection that ends after the close writes its bytes on a receipt of their own, in either order
+	for streamCount := uint64(0); streamCount == 0; {
+		_, receipt := writer.next(t)
+		if receipt.GetKind() != uint32(RecordReachKindPublish) || receipt.GetServerName() != serverName || len(receipt.GetPeers()) != 1 ||
+			!slices.Equal(receipt.GetOwner(), fixture.sidecarId.Bytes()) || !slices.Equal(receipt.GetGrantId(), grant.GrantIds[0]) {
+			t.Errorf("the visitor's receipt: %+v", receipt)
+		}
+		streamCount += receipt.GetStreamCount()
+	}
+}
+
 // One call that reached the lease service, with the registrar's wait count as the call arrived.
 type testTlsLeaseCall struct {
 	args  *SocketRegistrationsArgs
