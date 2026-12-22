@@ -7,8 +7,8 @@
 // or approval, or a person who may not write.
 //
 // A protected branch refuses a push that isn't through a pull request, lacks a required check, drops commits or deletes
-// it. An administrator passes the first two unless EnforceAdmins, as the forges have it, so a test that protects main
-// from its owner sets it. A required check that was skipped passes, as the forges have it too: the reason a CI gate of
+// it. An administrator passes the first two, and merges past them, unless EnforceAdmins, as the forges have it, so a test
+// that protects main from its owner sets it. A required check that was skipped passes, as the forges have it too: the reason a CI gate of
 // one job that always runs is worth installing (§41.15).
 
 package computetest
@@ -484,8 +484,9 @@ type fakeGitMergeable struct {
 	// nil once it isn't open
 	mergeable *bool
 	state     string
-	// what holds it, "" where nothing does
-	held string
+	// what holds it, "" where nothing does, and whether that is a rule an administrator passes
+	held   string
+	passes bool
 }
 
 // Judges whether a pull request would merge now.
@@ -529,6 +530,7 @@ func (self *FakeGitHost) mergeable(ctx context.Context, repository *fakeGitRepos
 		return answer, nil
 	}
 	if protection != nil {
+		answer.passes = !protection.EnforceAdmins
 		if missing := self.missingChecks(repository, protection, view.HeadCommit); 0 < len(missing) {
 			answer.state, answer.held = "blocked", fakeGitExpectedChecks(missing)
 			return answer, nil
@@ -612,13 +614,14 @@ func (self *FakeGitHost) mergePull(ctx context.Context, repository *fakeGitRepos
 	defer repository.gitLock.Unlock()
 	view := self.pullView(repository, pull)
 	method := args.Method
-	deleteBranch := false
+	deleteBranch, admin := false, false
 	owner := ""
 	if refusal := func() *FakeGitRefusal {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		owner = repository.owner
 		deleteBranch = repository.args.DeleteBranchOnMerge
+		admin = self.roleWithLock(repository, principal) == FakeGitRoleAdmin
 		if refusal := self.permitWithLock(repository, principal, fakeGitNeed{role: FakeGitRoleWrite, permission: "contents:write"}); refusal != nil {
 			return refusal
 		}
@@ -642,7 +645,7 @@ func (self *FakeGitHost) mergePull(ctx context.Context, repository *fakeGitRepos
 	if err != nil {
 		return "", fakeGitRefuse(http.StatusInternalServerError, "%v", err)
 	}
-	if judged.held != "" {
+	if judged.held != "" && !(judged.passes && admin) {
 		return "", fakeGitRefuse(http.StatusMethodNotAllowed, "%s", judged.held)
 	}
 	base := self.resolve(ctx, repository, "refs/heads/"+view.Base)
