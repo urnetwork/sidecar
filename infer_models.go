@@ -322,6 +322,15 @@ func (self *Sidecar) inferCurrentPolicy() *ComputePolicy {
 // newest verified policy's disclosure lines and, where pull is not nil, each local model's file state. TEE rows
 // must still have their signed selection and a current profile after projection.
 func (self *Sidecar) InferModels(ctx context.Context, filter *InferModelsFilter, pull *InferPull) (*InferModelsListing, error) {
+	listing, err := self.inferModels(ctx, filter, pull)
+	if err == nil && listing.Picker != nil {
+		listing.Picker.Reviewer = self.pickerReviewer(ctx, listing.Picker)
+	}
+	return listing, err
+}
+
+// InferModels without the reviewer beside the picker, whose own choice reads this list.
+func (self *Sidecar) inferModels(ctx context.Context, filter *InferModelsFilter, pull *InferPull) (*InferModelsListing, error) {
 	router, err := self.InferRouter()
 	if err != nil {
 		return nil, err

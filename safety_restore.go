@@ -23,8 +23,8 @@
 //	           file, and never another device's verdict entries (Q-SAFE-10's (a))
 //	holds      only where the record names every input and every one reads again does the run hold them
 //	           (SafetyInputs.Restored), its inherited taint, a continuation's or a fork's, then standing known
-//	flags      run_flagged and the run's count live in its run file, which a restart keeps and CTXH's marks carry, apart
-//	           from any score; nothing here touches them
+//	flags      run_flagged and the run's count live in its run file, which a restart keeps, apart from any score; a
+//	           continuation or fork starts with its source's flag (session_continue_flag.go). Nothing here touches them
 //
 // SafetyReproducible is the review's and the digest's reading of one verdict entry (SAFE-M13-11): reproducible where
 // the record holds every input as read, whole or by a mail reference whose message still stands, each opened and held
