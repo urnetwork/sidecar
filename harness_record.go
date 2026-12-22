@@ -631,8 +631,20 @@ func (self *harnessTurnReceipt) takeRender(path []*harnessSessionNode, live []*S
 			// reopened: recorded is set only for the writer's own observed entry (harnessNodesFromSessionView)
 			return
 		}
+		liveItem := live[i].Item
+		if 0 < i && path[i-1].node.RunId != held.node.RunId {
+			// a continuation's root is recorded without its parent's key, another run's, which its link names instead
+			// (sessionNodeOf)
+			entry, err := sessionHarnessEntryOf(liveItem)
+			if err != nil {
+				return
+			}
+			if liveItem, err = harnessSessionRootEntry(entry).Json(); err != nil {
+				return
+			}
+		}
 		// a same_as node holds its item's references without its parts, so it fails here and the call is a gap
-		item, err := CanonicalJson(live[i].Item)
+		item, err := CanonicalJson(liveItem)
 		if err != nil || !sessionItemWhole(item, held.journaled.Item, held.journaled.Parts) {
 			return
 		}

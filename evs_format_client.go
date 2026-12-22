@@ -6,6 +6,9 @@
 // client writes: outside the gate every version it writes is versioning 0 and carries no format-2 value, so a format-1
 // network never meets VERSIONING from 5c, and evs holds every push to the gate itself.
 //
+// Core's gates are the hosted store's. A held store's holder keeps format 2 off (storage_gates.go), so a client that
+// reaches one writes format 1 whatever core lists.
+//
 // The answer comes from the core state the composition keeps (SetFormat2Source), which reads the gates of the newest
 // core answer it holds; until one is set, or while it holds none, Format2Admitted answers false, which fails closed to
 // format 1. A client whose EvsSettings.MaxFormat is 1 answers false whatever the gate says, so it writes, as it reads,
@@ -53,6 +56,9 @@ func (self *EvsClient) Format2Gate() (admitted bool, known bool) {
 	self.stateLock.Unlock()
 	if source == nil {
 		return false, false
+	}
+	if !self.ReachesHostedStore() {
+		return false, true
 	}
 	return source()
 }
