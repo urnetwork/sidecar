@@ -394,3 +394,45 @@ func TestConfigFollowerOfAJoiningDeviceStandsOnceItsFullRereadAgrees(t *testing.
 		t.Error("the standing log does not admit the joining Sidecar")
 	}
 }
+
+// A device nobody admitted yet reads the log rows-only and says that it waits, with the safety number its admitter
+// compares, which is what ur login shows its person. Once the log admits it and its key client takes the Welcome, it
+// stands and waits for nothing.
+func TestConfigFollowerSaysAnUnadmittedDeviceWaits(t *testing.T) {
+	world := newConfigFollowWorld(t, 1, nil)
+	network := world.networks[0]
+	keys := newConfigJoinTestKeys()
+	heads := &configJoinTestHeads{keys: keys}
+	world.keys = func(running *sidecar.Sidecar) sidecar.GkmClient {
+		keys.observe(running)
+		return keys
+	}
+	world.wrapHeads = func(running *sidecar.Sidecar, next sidecar.ConfigHeadReader) sidecar.ConfigHeadReader {
+		heads.observe(running, next)
+		return heads
+	}
+	running, err := world.instance.AddSidecarIn(network.NetworkId(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	follower := running.ConfigFollower()
+	keys.waitHanded(t, 1)
+	if !follower.AwaitsAdmission() || running.Admitted() {
+		t.Fatalf("an unadmitted device does not say it waits: %+v", follower.Status())
+	}
+	number, err := running.SafetyNumber()
+	if err != nil {
+		t.Fatalf("a waiting device has no safety number: %v", err)
+	}
+	genesis := world.genesis(network)
+	if want, err := sidecar.SafetyNumber(genesis[:], bridge.SigningKeyHash(running.Identity().IdentityPublicKey)); err != nil || number != want {
+		t.Fatalf("the device shows %s and its admitter %s: %v", number, want, err)
+	}
+
+	network.AdmitSidecar(network.Owner(), running.Identity(), network.Owner().MemberId, 0)
+	keys.hold()
+	world.standing(running, network)
+	if follower.AwaitsAdmission() || !running.Admitted() {
+		t.Fatalf("an admitted device says it still waits: %+v", follower.Status())
+	}
+}
