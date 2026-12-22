@@ -562,6 +562,12 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				self.deliverWorkPlanReminder(ctx, newMessages)
 				var end *harnessRunEnd
 				message, end = self.respond(ctx)
+				if end != nil && end.stopReason == HarnessStopBackgrounded {
+					// the call was cut while the app was away: Resume makes it again from here (§6.5), the turn counted once
+					if err := self.pause(ctx, nil, nil, nil, turnCount-1, nil, nil); err != errHarnessBackgrounded {
+						return self.aborted()
+					}
+				}
 				if end != nil {
 					return end
 				}
@@ -1091,6 +1097,8 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 	self.stateLock.Lock()
 	self.clearCacheHeadWithLock()
 	self.stateLock.Unlock()
+	answered := self.openAnswer()
+	defer answered()
 	ctx, engine, err := self.engineLease(ctx, resolution)
 	if err != nil {
 		return nil, nil, err
@@ -1183,6 +1191,7 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 		if failure == nil && ctx.Err() == nil {
 			self.keepCacheHead(warm, stream.actualUsage)
 		}
+		answered()
 		if winner.hedge {
 			self.noteHedge(stream.actualUsage, false)
 		}
@@ -1246,6 +1255,9 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 	stopReason := stream.finalStopReason(nil, false, hasTools)
 	stream.start()
 	message := stream.message(stopReason, "")
+	if !hasTools {
+		response.Parallel = self.parallelMeter(self.harness.clock.Now())
+	}
 	message.object.set(harnessResponseUsageMember, response)
 	if response.Plan != "" && stream.actualUsage.planReasoning != nil {
 		message.object.set(harnessPlanReasoningMember, stream.actualUsage.planReasoning)

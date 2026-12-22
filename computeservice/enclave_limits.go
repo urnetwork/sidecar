@@ -17,6 +17,8 @@ type enclaveLaunchLimits struct {
 	tier          *sidecar.EnclaveTierLimit
 	accountMax    int
 	tryMaxCount   int
+	// The signed start's choice of no month. Nil, a restart nobody signed, keeps the last incarnation's.
+	monthOff *bool
 }
 
 // A start is an explicit request for the next incarnation of a stopped or failed enclave.

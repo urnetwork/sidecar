@@ -353,13 +353,15 @@ func (self *EnclaveStore) accept(ctx context.Context, requested *EnclaveRecord, 
 		inserted, err := tx.Exec(ctx, `
 			INSERT INTO compute_enclave (enclave_id, incarnation, network_id, sponsor_sidecar_id, shape, provider,
 				role, label, egress_mode, price_per_hour_nano_usd, bootstrap_sha256, approval_id, approval_use,
-				effect_key, state, state_time, create_time, try_count)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $16, $17)
+				effect_key, state, state_time, create_time, try_count, month_off)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $16, $17, coalesce($18::boolean, (
+				SELECT month_off FROM compute_enclave WHERE enclave_id = $1 AND network_id = $3 ORDER BY incarnation DESC LIMIT 1
+			), false))
 			ON CONFLICT DO NOTHING
 		`, ref.EnclaveId, int64(ref.Incarnation), ref.NetworkId, requested.SponsorSidecarId, requested.ShapeId,
 			int16(provider), int16(requested.Role), string(sidecar.ComputeLabelNone), string(requested.Egress),
 			requested.PricePerHourNanoUsd, requested.BootstrapSha256[:], approvalId, approvalUse, effectKey,
-			int16(enclaveRequested), requested.CreatedTime, requested.tryCount)
+			int16(enclaveRequested), requested.CreatedTime, requested.tryCount, limits.monthOff)
 		if err != nil {
 			return err
 		}

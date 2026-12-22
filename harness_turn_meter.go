@@ -340,6 +340,8 @@ type harnessResponseUsage struct {
 	ContextWindow uint64      `json:"contextWindow"`
 	Billing       string      `json:"billing"`
 	RunNanoUsd    uint64      `json:"runNanoUsd"`
+	// The run's counters as a response that called no tool ended. Any other's are on its tool results.
+	Parallel *HarnessParallelMeter `json:"parallel,omitempty"`
 }
 
 // Reads the native usage snapshot stored on a message.
@@ -486,6 +488,9 @@ func harnessRestoreMeter(nodes []*HarnessJournalNode) harnessMeterAccounting {
 				meter.usage.ChargeNanoUsd = max(meter.usage.ChargeNanoUsd, response.RunNanoUsd)
 			} else {
 				meter.add(harnessLegacyUsage(message.Usage()))
+			}
+			if parallel := message.ParallelMeter(); parallel != nil {
+				meter.previous = parallel
 			}
 			switch message.StopReason() {
 			case HarnessPiStopStop, HarnessPiStopLength, HarnessPiStopToolUse:

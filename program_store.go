@@ -379,6 +379,28 @@ func (self *ProgramStore) Get(ctx context.Context, id Id) (*ProgramVersion, erro
 	return version, lookupErr
 }
 
+// Reads the newest definition of id, as Get does, and after it each proved version it came from, back to the first.
+func (self *ProgramStore) versionPath(ctx context.Context, id Id) ([]*ProgramVersion, error) {
+	scope, history, err := self.syncedProgramHistory(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	if history.unavailable[id] {
+		return nil, ErrProgramStandingHistoryUnproved
+	}
+	lineage := programVersionLineage(history)
+	version := history.latestProgramVersions(lineage, &id)[id]
+	if version == nil {
+		return nil, ErrProgramNotFound
+	}
+	versions := []*ProgramVersion{version}
+	for version.Replaces != nil && lineage[*version.Replaces] != nil {
+		version = lineage[*version.Replaces].version
+		versions = append(versions, version)
+	}
+	return versions, self.checkReadVault(ctx, scope.vaultId)
+}
+
 // Reads each program's newest verified version, in program-id order.
 func (self *ProgramStore) List(ctx context.Context) ([]*ProgramVersion, error) {
 	scope, newest, err := self.versions(ctx, nil, nil)

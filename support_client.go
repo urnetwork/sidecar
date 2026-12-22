@@ -731,6 +731,7 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 	// kind 27: the message waits in the outbox until a decision spends it; the effect lets it go
 	support := &protocol.SupportFields{
 		Product: SupportProductUrnetwork, Entry: args.Entry, Kind: kind, Text: text, Files: fileFields, ClientRef: clientRef,
+		Rating: uint32(args.Rating), Worked: supportWorkedNumber(args.Worked),
 	}
 	if readers.readers != 0 {
 		support.Readers = readers.readers
