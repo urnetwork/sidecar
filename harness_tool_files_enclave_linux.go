@@ -60,12 +60,7 @@ func (self *Harness) agentWorkspace(ctx context.Context) (*harnessWorkspace, err
 	}
 	role, ok := self.container.(*enclaveHarnessRole)
 	if !ok || role == nil {
-		if !self.settings.unmeasuredContainer {
-			return nil, ErrHarnessContainerUnavailable
-		}
-		// A test's container that only runs commands (SetContainerForTest) has
-		// no root to open, so its agents keep a private workspace beside it.
-		return newHarnessWorkspace(args)
+		return harnessRolelessWorkspace(args)
 	}
 	role.stateLock.Lock()
 	service := role.active
