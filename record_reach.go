@@ -122,22 +122,6 @@ type RecordReachRelay struct {
 	Operator string
 }
 
-// Whether an endpoint of this kind proves the relay it names (§16.8's relays): a send and a receive, whose endpoint
-// held the TLS session with the mail host it names. A listener, a front, a provider and an SSH server learn none, or
-// would take one on another's word.
-func (self RecordReachKind) ProvesRelay() bool {
-	return self == RecordReachKindSend || self == RecordReachKindReceive
-}
-
-// The relays a receipt proves, in its order, nil for none known (RecordReachNoRelayNote): one a kind that proves none
-// carries is its writer's word alone and is left out.
-func RecordReachRelays(receipt *protocol.ReachReceipt) []string {
-	if !RecordReachKind(receipt.GetKind()).ProvesRelay() || len(receipt.GetRelays()) == 0 {
-		return nil
-	}
-	return slices.Clone(receipt.GetRelays())
-}
-
 // One act the endpoint enforcing a grant let through.
 type RecordReachNote struct {
 	Kind RecordReachKind
