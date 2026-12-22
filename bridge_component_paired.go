@@ -403,18 +403,25 @@ func (self *BridgeComponent) pairedCompileLocal(state *ConfigState, local *Bridg
 	if self.paired == nil {
 		return
 	}
-	mode := self.paired.source.PairedBridgeStorageMode()
+	bridgePairedLocal(self.paired.source, self.paired.reachAnswers, state, local)
+}
+
+// The paired half of a compile's local facts, under the storage mode source tells: the tier, the answers held on an
+// island alone, and the paired admissions no reach comes from now. The daemon's component and an app's private window
+// (sidecar_new_connect_page_overlay.go) compile it alike, so the two agree on a paired device's one link.
+func bridgePairedLocal(source BridgePairingSource, answers func() []*BridgePairedPeer, state *ConfigState, local *BridgeCompileLocal) {
+	mode := source.PairedBridgeStorageMode()
 	local.Community = mode == StorageModeIsland || mode == StorageModeNetwork
 	local.StorageModeUnverified = mode == ""
 	if mode == StorageModeHosted {
 		return
 	}
 	if mode == StorageModeIsland {
-		local.PairedPeers = self.paired.reachAnswers()
+		local.PairedPeers = answers()
 	}
 	for _, sidecarId := range state.SidecarIds() {
 		if configRowPaired(state.SidecarRow(sidecarId)) &&
-			(mode != StorageModeIsland || self.paired.source.IslandPairingPeerRefused(sidecarId)) {
+			(mode != StorageModeIsland || source.IslandPairingPeerRefused(sidecarId)) {
 			local.RefusedPairedPeers = append(local.RefusedPairedPeers, sidecarId)
 		}
 	}
