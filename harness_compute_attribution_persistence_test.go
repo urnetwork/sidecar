@@ -101,6 +101,11 @@ func (self *testHarnessAttributionBudgetHost) ComputeBudgetLeft(_ context.Contex
 	return nil, nil
 }
 
+// Makes the host the Harness's purchases too, which is where the turn's meter reads the budget.
+func (self *testHarnessAttributionBudgetHost) MayBuy(context.Context) (bool, string, error) {
+	return false, "", nil
+}
+
 func TestHarnessComputeBudgetUsesPeriodSubject(t *testing.T) {
 	prior := computeBudgetRaiseEffectSource
 	t.Cleanup(func() { computeBudgetRaiseEffectSource = prior })

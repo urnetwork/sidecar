@@ -194,6 +194,11 @@ type EvsSettings struct {
 	ReadPathMaxEpochCount int
 	// The verified listings a client keeps in memory for lookups, by ref, directory and head version: 256.
 	ListingCacheCount int
+	// The pushes past a ref's names partition a find reads, the newest first, and a writer folds in: 256. Zero reads
+	// none, so a ref any writer without the partition pushed to reads "indexing".
+	NamePushCount int
+	// The paths those pushes change, at most, in one reading: 4,096.
+	NameChangeCount int
 	// A writer raises evs_alarm epoch_overdue this long past a due's due_by_ms: 1 h (§11.6's alarm row).
 	EpochOverdueAfter time.Duration
 	// And raises it again for the same ref and due generation at most this often: 24 h (DESIGN-DETAILS 9.2.8).
@@ -419,6 +424,15 @@ type EvsSettings struct {
 	QueueResolveWalkCount int
 	QueueChunkByteCount   int64
 	QueueFailureCount     int
+
+	// The most bytes of the network's names partitions this device keeps (DESIGN-COMPUTE §39.5, Q-FILE-8): 0 keeps
+	// every one, as desktops, the daemon and enclaves do. Phones and ur.io's page Worker keep 32 MiB, about 250,000
+	// paths, the repos opened or searched most recently first, and fetch the rest at "Search more"
+	// (ApplyNamesCacheEvsSettings).
+	NamesCacheByteCount int64 `settings:"zero"`
+	// The device in words, "on this phone", where a find says which repos it did not search. Set beside
+	// NamesCacheByteCount.
+	NamesCacheWhere string `settings:"zero"`
 }
 
 // The leg's evs settings: the desktop daemon's, a phone's on the phone legs (ApplyMobileEvsSettings) and a browser
@@ -484,6 +498,8 @@ func DefaultEvsSettings() *EvsSettings {
 		EpochFreshFor:            5 * time.Second,
 		ReadEpochCount:           8,
 		ListingCacheCount:        256,
+		NamePushCount:            256,
+		NameChangeCount:          4096,
 		EpochOverdueAfter:        time.Hour,
 		ReadEpochRoundCount:      8,
 
@@ -584,6 +600,7 @@ func ApplyWorkerEvsSettings(settings *EvsSettings) {
 	settings.UploadConcurrency = 1
 	settings.PartConcurrency = 1
 	settings.MapUploadCount = 1
+	ApplyNamesCacheEvsSettings(settings, "in this browser")
 }
 
 // What the design gives a phone over the desktop daemon's (owner decision 815): no diff past 1 MiB (§11.7's traps);
@@ -600,4 +617,12 @@ func ApplyMobileEvsSettings(settings *EvsSettings) {
 	settings.MapUploadCount = 2
 	settings.MapperMobile = true
 	settings.SubscribeBackground = false
+	ApplyNamesCacheEvsSettings(settings, "on this phone")
+}
+
+// What a device that keeps a part of the names takes over the desktop daemon's (Q-FILE-8). where is the device in
+// words, as a find names it. Exported for a host that runs a phone's class on another leg.
+func ApplyNamesCacheEvsSettings(settings *EvsSettings, where string) {
+	settings.NamesCacheByteCount = 32 * 1024 * 1024
+	settings.NamesCacheWhere = where
 }

@@ -420,8 +420,8 @@ func TestUrBridgePublicTlsRulesAlone(t *testing.T) {
 		}),
 	)
 	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"y"}}, nil }
-	if code := cli.main(context.Background(), []string{"ur", "bridge", "public-tls", "--rules", "blog", "--port=8443", "--route=/docs=optional",
-		"--invite=Ada@Example.com", "--network=acme"}); code != urExitOk {
+	if code := cli.main(context.Background(), []string{"ur", "bridge", "public-tls", "--rules", "blog", "--port=8443", "--route=/=required",
+		"--route=/docs=optional", "--route=/api=public", "--invite=Ada@Example.com", "--invite=ben@example.com", "--network=acme"}); code != urExitOk {
 		t.Fatalf("exit %d: %s", code, stderr.String())
 	}
 	if !strings.Contains(out.String(), "rules      saved in the network's config") || !strings.Contains(out.String(), "note: the name's grant carries no open routes") {
@@ -434,10 +434,10 @@ func TestUrBridgePublicTlsRulesAlone(t *testing.T) {
 	routes := &sidecar.DaemonTlsSetRoutesParams{}
 	invites := &sidecar.DaemonTlsSetInvitesParams{}
 	if json.Unmarshal(calls[0], routes) != nil || routes.Name != "tls/8443/blog" || routes.Network != "acme" ||
-		!reflect.DeepEqual(routes.Routes, []sidecar.TlsSignInRoute{{Prefix: "/docs", Mode: "optional"}}) {
+		!reflect.DeepEqual(routes.Routes, []sidecar.TlsSignInRoute{{Prefix: "/", Mode: "required"}, {Prefix: "/docs", Mode: "optional"}, {Prefix: "/api", Mode: "public"}}) {
 		t.Errorf("set_routes %s", calls[0])
 	}
-	if json.Unmarshal(calls[1], invites) != nil || invites.Name != "tls/8443/blog" || !reflect.DeepEqual(invites.Invites, []string{"ada@example.com"}) {
+	if json.Unmarshal(calls[1], invites) != nil || invites.Name != "tls/8443/blog" || !reflect.DeepEqual(invites.Invites, []string{"ada@example.com", "ben@example.com"}) {
 		t.Errorf("set_invites %s", calls[1])
 	}
 	writer = false
