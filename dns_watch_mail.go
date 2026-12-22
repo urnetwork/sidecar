@@ -157,8 +157,8 @@ func (self *DnsWatch) WatchDkimSelector(name string, value string) error {
 	return self.Expect(name, DnsWatchTypeTxt, []string{value})
 }
 
-// Watches name as a retired selector, whose TXT the rotation or the removal deleted: any record there is
-// unrequested. Forget drops it once the watch no longer needs to hold it.
+// Watches name as a retired selector, whose TXT the rotation or the removal deleted: any record there but the TXT of the
+// zone's wildcard is unrequested. Forget drops it once the watch no longer needs to hold it.
 func (self *DnsWatch) RetireDkimSelector(name string) error {
 	return self.Expect(name, DnsWatchTypeTxt, nil)
 }
