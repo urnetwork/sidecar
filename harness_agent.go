@@ -172,7 +172,9 @@ type harnessAgent struct {
 	cacheBurst *harnessCacheBurst
 	lease      *harnessSessionLease
 	// A verified short-lived head, retired by another call or the end of this run.
-	warmHead   *harnessCacheHead
+	warmHead *harnessCacheHead
+	// Open while an answer still comes, closed once the head its call leaves is kept or given up.
+	answering  chan struct{}
 	cacheWaits map[HarnessWaitCause][]time.Duration
 	// Accessed only by the serialized turn loop.
 	pickWarningShown bool
