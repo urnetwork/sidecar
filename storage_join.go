@@ -1017,6 +1017,10 @@ func (self *Sidecar) storageJoinList(ctx context.Context, settings *SidecarStora
 			readCtx, cancel := context.WithTimeout(ctx, device.JoinReadTimeout)
 			verified, err = self.storageJoinRead(readCtx, *networkId, entry, settings, device)
 			cancel()
+			if err != nil && ctx.Err() == nil {
+				// the person sees a refusal's words alone, so the log keeps what failed
+				self.log.Infof("[storage]a listed store was not read: %s", err)
+			}
 		}
 		candidate.MovedTo = nil
 		candidate.head = nil
