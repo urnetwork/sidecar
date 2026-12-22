@@ -217,6 +217,63 @@ func (self *ProgramSchedules) Review(ctx context.Context, programId Id, draft *P
 	return self.holdReview(review, devices, nil)
 }
 
+// Reviews a schedule chosen where no sheet shows its tools, as at a terminal. It asks for the tools the program's own
+// agents name. A live schedule keeps its id, its scope and every term the draft leaves out, and an unchanged program
+// keeps the tools the person approved. The approval lists them all, so nothing is granted unseen.
+func (self *ProgramSchedules) ReviewOwn(ctx context.Context, programId Id, draft *ProgramPageScheduleRequest) (*ProgramPageScheduleReview, error) {
+	if draft == nil || programId == (Id{}) {
+		return nil, ErrProgramStandingInvalid
+	}
+	record, store, err := self.standing.open()
+	if err != nil {
+		return nil, err
+	}
+	versions, err := store.standingView(ctx, programId)
+	if err != nil {
+		return nil, err
+	}
+	if versions.current == nil {
+		return nil, ErrProgramNotFound
+	}
+	view, err := readProgramScheduleView(ctx, record, store)
+	if err != nil {
+		return nil, err
+	}
+	_, head, err := view.catalog.selectProgram(programId, record.writer.sidecarId, view.vaultId)
+	if err != nil {
+		return nil, err
+	}
+	own := *draft
+	own.Tools = nil
+	for _, agent := range versions.current.Program.Agents {
+		own.Tools = append(own.Tools, agent.Spec.Tools...)
+	}
+	if head != nil && head.body.GetState() != programScheduleStateOff {
+		approved, err := self.effective(ctx, view.history, head)
+		if err != nil {
+			return nil, err
+		}
+		schedule := &approved.Schedule
+		own.ScheduleId, own.Scope = schedule.ScheduleId.String(), &approved.Scope
+		if schedule.ProgramEntryId == versions.current.EntryId {
+			own.Tools = approved.Tools
+		}
+		if own.CatchUpMinutes == nil {
+			own.CatchUpMinutes = &schedule.CatchUpMinutes
+		}
+		if own.PauseLimitMinutes == nil {
+			own.PauseLimitMinutes = &schedule.PauseLimitMinutes
+		}
+		if own.RunBudgetNanoUsd == 0 {
+			own.RunBudgetNanoUsd = approved.RunBudget.Amount
+		}
+		if own.MonthBudgetNanoUsd == 0 {
+			own.MonthBudgetNanoUsd = approved.MonthBudget.Amount
+		}
+	}
+	return self.Review(ctx, programId, &own)
+}
+
 // Retain the canonical action and timing proof separately from every
 // presentation field. Never accept a rendered estimate as permission.
 func (self *ProgramSchedules) holdReview(review *ProgramStandingReview, devices *ProgramPageDevices, current func() bool) (*ProgramPageScheduleReview, error) {

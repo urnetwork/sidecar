@@ -414,8 +414,15 @@ func TestFakeTeeProviderCpuFaultsAreRefused(t *testing.T) {
 		FakeTeeFaultTcbEvaluationLow:  sidecar.AttestTeeCheckCollateral,
 		FakeTeeFaultReportData:        sidecar.AttestTeeCheckBinding,
 		FakeTeeFaultReplayedNonce:     sidecar.AttestTeeCheckBinding,
+
+		FakeTeeFaultConfigurationAndSwHardening: sidecar.AttestTeeCheckTcb,
+		FakeTeeFaultOutOfDateConfiguration:      sidecar.AttestTeeCheckTcb,
+		FakeTeeFaultTdRelaunchAdvised:           sidecar.AttestTeeCheckTcb,
+		FakeTeeFaultTdProfiling:                 sidecar.AttestTeeCheckTdAttributes,
+		FakeTeeFaultTdMigratable:                sidecar.AttestTeeCheckTdAttributes,
+		FakeTeeFaultServiceTd:                   sidecar.AttestTeeCheckMeasurement,
 	}
-	for _, fault := range FakeTeeFaults {
+	for _, fault := range FakeTeeFaultsOf(sidecar.ComputePolicyCpuTdx) {
 		check := checks[fault]
 		if check == "" {
 			t.Fatalf("no check is named for %s", fault)

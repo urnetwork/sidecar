@@ -587,7 +587,7 @@ func (self *ProgramShares) Review(ctx context.Context, args *ProgramShareArgs, c
 	}
 	approval := &ProgramShareApproval{
 		Format: programActionFormat, ProgramId: program.Id, Name: program.Name, ManifestSha256: ProgramSha256(manifest),
-		Piece: ProgramSharePieceWhole, Description: programShareDescription(program),
+		Piece: ProgramSharePieceWhole, Description: program.Description,
 		Counts: []*ProgramShareCount{
 			{Category: "agents", Count: uint32(len(program.Agents))},
 			{Category: "edges", Count: uint32(len(program.Edges))},
@@ -610,7 +610,7 @@ func (self *ProgramShares) Review(ctx context.Context, args *ProgramShareArgs, c
 	testHookSecret("program.share.review", []byte(reviewId))
 	now := self.clock.Now()
 	sheet := &ProgramShareReview{
-		ReviewId: reviewId, ProgramId: program.Id, Name: program.Name, Description: approval.Description,
+		ReviewId: reviewId, ProgramId: program.Id, Name: program.Name, Description: program.Description,
 		Agents: []ProgramExportSheetAgent{}, Counts: approval.Counts, History: approval.History, Goal: approval.Goal, Removed: []ProgramExportRemoved{},
 		RemovedCount: removed, Audience: "anyone", Link: approval.Link, ShareId: shareId,
 		AgentxSha256: approval.AgentxSha256.String(), AgentxByteCount: measure.byteCount, Lines: approval.Lines(),
@@ -942,7 +942,7 @@ func (self *ProgramShares) writePieces(record *SidecarRecord, vaultId Id, head R
 	body := &protocol.ProgramShareBody{
 		ShareId: bytes.Clone(held.shareId), ProgramId: program.Id.Bytes(), Host: held.source.Host,
 		Piece: held.approval.Piece, History: held.approval.History, AgentxSha256: bytes.Clone(digest[:]), AgentxSize: uint64(len(file)),
-		BlobEntryIds: blobIds, Description: held.approval.Description, CreatedMillis: self.clock.Now().UnixMilli(),
+		BlobEntryIds: blobIds, Description: program.Description, CreatedMillis: self.clock.Now().UnixMilli(),
 		Audience: held.approval.Audience,
 	}
 	err := sealed(record.writer.appendDraft(&RecordDraft{

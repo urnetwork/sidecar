@@ -584,14 +584,20 @@ func (self *RecordEvsStreams) post(ctx context.Context, repoId Id, route string,
 
 // Commits push to this sidecar's own stream of repoId: see the file header's stream, rows, journal and pin rows.
 func (self *RecordEvsStreams) Append(ctx context.Context, repoId Id, push *RecordStreamPush) (*RecordStreamCommit, error) {
-	if push == nil || len(push.Entries) == 0 || push.AuthPin == nil {
-		return nil, fmt.Errorf("%w: a stream push of no entry or pin", ErrRecordDraftInvalid)
+	if push == nil || len(push.Entries)+len(push.Bodies) == 0 || push.AuthPin == nil {
+		return nil, fmt.Errorf("%w: a stream push of no entry, body or pin", ErrRecordDraftInvalid)
 	}
 	if push.WriterSidecarId != self.sidecarId() {
 		// another's owned ref, as evs answers it (§11.8's refs table)
 		return nil, &RecordStreamRefusal{Code: protocol.EvsRefusalCode_EVS_REFUSAL_REF_MODE}
 	}
-	if err := checkRecordSlotRows(push.SlotRows); err != nil {
+	// held bodies going alone bring no key row, each opened with the row its entry's push made, so no slot
+	bodiesAlone := len(push.Entries) == 0
+	if bodiesAlone {
+		if len(push.SlotRows) != 0 || push.SlotId != (Id{}) {
+			return nil, fmt.Errorf("%w: a slot for a push of no entry", ErrRecordDraftInvalid)
+		}
+	} else if err := checkRecordSlotRows(push.SlotRows); err != nil {
 		return nil, err
 	}
 	for _, entry := range push.Entries {
@@ -635,14 +641,17 @@ func (self *RecordEvsStreams) Append(ctx context.Context, repoId Id, push *Recor
 			}
 			files = append(files, &EvsStreamFile{Path: body.Path, Content: NewBlobReader(body.Body), Size: body.Body.Size()})
 		}
-		built, err := repo.BuildStreamPush(ctx, &EvsStreamPushArgs{
-			RefName:  RecordStreamRefName(push.WriterSidecarId),
-			PushId:   push.PushId,
-			SlotId:   push.SlotId,
-			SlotKeys: func(fek *EvsFekKey) ([]*protocol.EvsSlotKey, error) { return wrapRecordSlotRows(fek, push.SlotRows) },
-			Files:    files,
-			AuthPin:  push.AuthPin,
-		})
+		args := &EvsStreamPushArgs{
+			RefName: RecordStreamRefName(push.WriterSidecarId),
+			PushId:  push.PushId,
+			SlotId:  push.SlotId,
+			Files:   files,
+			AuthPin: push.AuthPin,
+		}
+		if !bodiesAlone {
+			args.SlotKeys = func(fek *EvsFekKey) ([]*protocol.EvsSlotKey, error) { return wrapRecordSlotRows(fek, push.SlotRows) }
+		}
+		built, err := repo.BuildStreamPush(ctx, args)
 		if err != nil {
 			return nil, recordEvsRefusal(err)
 		}

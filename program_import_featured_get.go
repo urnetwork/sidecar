@@ -67,24 +67,6 @@ func featuredImportReview(policy ProgramImportPolicy, reference *ProgramImportRe
 	return review, nil
 }
 
-// What a share's page says program is: its own description, or for a featured skill's import, which has none, the
-// release's one line for the entry it was got from. A link import has no line of its own.
-func programShareDescription(program *Program) string {
-	if program.Description != "" || program.Kind != ProgramKindImport || program.Import == nil || program.Import.Fields.GetFeatured() == nil {
-		return program.Description
-	}
-	entries, err := readFeaturedRelease(programFeaturedRelease)
-	if err != nil {
-		return ""
-	}
-	for index := range entries {
-		if ref, err := entries[index].reference(); err == nil && proto.Equal(program.Import.Fields.Featured, ref) {
-			return entries[index].Pin.Summary
-		}
-	}
-	return ""
-}
-
 // Which of the pack's items the entry turns on, and whether the pack has every
 // folder and item the entry names. A release's builder selects by it too.
 func (self *ProgramFeaturedSkill) items(found *importDetection) (map[string]bool, bool) {
