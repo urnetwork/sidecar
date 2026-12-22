@@ -151,6 +151,8 @@ type fakeComputeSearchLedger struct {
 	spentNanoUsds map[string]int64
 	// every move in order: "hold <op>", "release <op>", "settle <op>"
 	events []string
+	// every hold asked for, in order
+	holds []*ComputeSearchHoldRequest
 	// the ledger cannot say
 	failing bool
 	// the deletion's batch, 0 for any
@@ -242,6 +244,13 @@ func (self *fakeComputeSearchLedger) chargeList() []*fakeSearchCharge {
 		charges = append(charges, &copied)
 	}
 	return charges
+}
+
+// Every hold asked for, in order.
+func (self *fakeComputeSearchLedger) holdList() []*ComputeSearchHoldRequest {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.holds)
 }
 
 func (self *fakeComputeSearchLedger) eventList() []string {
@@ -341,6 +350,8 @@ func (self *fakeComputeSearchLedger) hold(ctx context.Context, request *ComputeS
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	copied := *request
+	self.holds = append(self.holds, &copied)
 	if self.failing {
 		return nil, errors.New("the ledger did not answer")
 	}

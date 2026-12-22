@@ -27,7 +27,9 @@
 // cloud-boot's reader (cli/cloud_boot_metadata.go) reads a cloud indexer's invite alone and lives in package main, so
 // this file reads the enclave's three names itself. The measured cloud command binds the serial console,
 // memory enrollment, follower and exact indexer disk (QD-2183 and QD-2184). On Google SEV-SNP the boot extends H
-// as PCR 15's final event before enrollment. Live vTPM evidence and Google image release measurements remain held.
+// as PCR 15's final event before enrollment and answers the vTPM's quote of the boot chain beside the report, then and
+// for every later challenge (enclave_guest_vtpm.go). The image's measured registers per machine type come from the build
+// repository's boots of the release's image on Google Cloud (enc-m14-08), which no release carries yet.
 
 package sidecar
 
@@ -300,6 +302,15 @@ type EnclaveGuestCloudSettings struct {
 	GcpEvidence CloudEnclaveEvidenceSettings
 	// The console framing on AWS (CloudEnclaveSettings.AwsEvidence).
 	AwsEvidence CloudEnclaveEvidenceSettings
+	// Google Cloud's Shielded VM vTPM as the kernel's resource manager serves it: /dev/tpmrm0.
+	VtpmDevicePath string
+	// The SHA-256 bank's PCRs the vTPM quotes: 0 to 15, the firmware's, the bootloader's, the kernel's and the image's
+	// own, the binding PCR 15 last. The device takes the ones the profile replays.
+	VtpmPcrs []uint32
+	// An NV index at most, an attestation key's certificate or template: 16 KiB, as the device bounds a piece.
+	VtpmNvMaxByteCount int
+	// The bytes one NV read asks: 512, the least a TPM's NV buffer takes.
+	VtpmNvReadByteCount int
 }
 
 // The design's values; the console framing the device's own (enclave_cloud_evidence.go).
@@ -314,6 +325,10 @@ func DefaultEnclaveGuestCloudSettings() *EnclaveGuestCloudSettings {
 		SettingsWaitTimeout:                30 * time.Minute,
 		GcpEvidence:                        defaultGcpCloudEnclaveEvidenceSettings(),
 		AwsEvidence:                        defaultAwsCloudEnclaveEvidenceSettings(),
+		VtpmDevicePath:                     "/dev/tpmrm0",
+		VtpmPcrs:                           []uint32{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, attestGceVtpmBindingPcr},
+		VtpmNvMaxByteCount:                 16 * 1024,
+		VtpmNvReadByteCount:                512,
 	}
 }
 
@@ -668,13 +683,14 @@ func NewEnclaveGuestCloud(args *EnclaveGuestCloudArgs) (*EnclaveGuestCloud, erro
 
 // Extend the SHA-256 bank once with SHA-256(H), H being the final event data after the measured boot events.
 // A failed command may have reached the vTPM, so the caller must abort this boot without retrying (QD-2043).
-func (self *EnclaveGuestCloud) bindGcpSnp(keys *protocol.EnclavePublicKeys) error {
+// Then the vTPM's quote over the nonce, the extend in it.
+func (self *EnclaveGuestCloud) bindGcpSnp(nonce []byte, keys *protocol.EnclavePublicKeys) (*protocol.EnclaveVtpmQuote, error) {
 	if self.args.GcpVtpm == nil {
-		return errors.New("Google SEV-SNP requires a Shielded VM vTPM")
+		return nil, errors.New("Google SEV-SNP requires a Shielded VM vTPM")
 	}
 	keysSha256, err := EnclavePublicKeysSha256(keys)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	digest := sha256.Sum256(keysSha256[:])
 	extend := tpm2.PCRExtend{
@@ -687,9 +703,14 @@ func (self *EnclaveGuestCloud) bindGcpSnp(keys *protocol.EnclavePublicKeys) erro
 		}},
 	}
 	if _, err := extend.Execute(self.args.GcpVtpm); err != nil {
-		return fmt.Errorf("extending the Google SEV-SNP binding PCR: %w", err)
+		return nil, fmt.Errorf("extending the Google SEV-SNP binding PCR: %w", err)
 	}
-	return nil
+	return self.quoteGcpSnp(nonce, keys)
+}
+
+// The vTPM's quote over nonce on the registers as they stand: every challenge after the boot's, which extends nothing.
+func (self *EnclaveGuestCloud) quoteGcpSnp(nonce []byte, keys *protocol.EnclavePublicKeys) (*protocol.EnclaveVtpmQuote, error) {
+	return quoteEnclaveGceVtpm(self.args.GcpVtpm, nonce, self.cloudSettings, self.guest.settings.Formats)
 }
 
 // See EnclaveGuestCloud: answers only once the join returned, or the first step that failed.
@@ -750,11 +771,11 @@ func (self *EnclaveGuestCloud) Boot(ctx context.Context) error {
 		self.guest.keys = keys
 	}()
 
-	var bindSnp func(keys *protocol.EnclavePublicKeys) error
+	var vtpm enclaveGuestVtpmQuoter
 	if launch.Cloud == EnclaveProviderGcp {
-		bindSnp = self.bindGcpSnp
+		vtpm = self.bindGcpSnp
 	}
-	answer, err := self.guest.evidence(ctx, launch.Nonce, bindSnp)
+	answer, err := self.guest.evidence(ctx, launch.Nonce, vtpm)
 	if err != nil {
 		return fmt.Errorf("%w: the metadata's nonce: %w", ErrEnclaveBootFailed, err)
 	}
@@ -850,7 +871,11 @@ func (self *EnclaveGuestCloud) Boot(ctx context.Context) error {
 	return nil
 }
 
-// EVIDENCE after the join, as the broker guest answers it: each nonce once, on the keys and B the boot took.
+// EVIDENCE after the join, as the broker guest answers it: each nonce once, on the keys and B the boot took, with the
+// vTPM's quote over the same nonce on Google SEV-SNP.
 func (self *EnclaveGuestCloud) Evidence(ctx context.Context, nonce []byte) (*protocol.EnclaveEvidenceAnswer, error) {
+	if self.guest.cloud() == EnclaveProviderGcp {
+		return self.guest.evidence(ctx, nonce, self.quoteGcpSnp)
+	}
 	return self.guest.Evidence(ctx, nonce)
 }

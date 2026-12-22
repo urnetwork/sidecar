@@ -169,12 +169,13 @@ func (self *cloudCreateRun) enclaveEvidence(ctx context.Context, record *CloudSt
 		return err
 	}
 	verified, err := wizard.args.Enclaves.Verify(ctx, &CloudEnclaveVerifyArgs{
-		Approved:  stored.Action.GetEnclave(),
-		Region:    record.Resources.Region,
-		Bootstrap: record.Bootstrap,
-		Nonce:     record.Nonce,
-		Enrolled:  CloudEnclaveEnrolled{SidecarId: *record.SidecarId, SafetyNumber: record.SafetyNumber},
-		Vm:        vm,
+		Approved:    stored.Action.GetEnclave(),
+		Region:      record.Resources.Region,
+		MachineType: record.MachineType,
+		Bootstrap:   record.Bootstrap,
+		Nonce:       record.Nonce,
+		Enrolled:    CloudEnclaveEnrolled{SidecarId: *record.SidecarId, SafetyNumber: record.SafetyNumber},
+		Vm:          vm,
 	})
 	switch {
 	case errors.Is(err, ErrCloudEnclaveVmStands):
