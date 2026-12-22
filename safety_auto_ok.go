@@ -44,9 +44,9 @@
 // of the person's words, the pieces left joined by a line break, so the person's words never make their own action ask.
 //
 // Every source not yet built asks: no auto_capable predicate (CACL-M13-01), no reader of the person's key and
-// acknowledgment (SafetyModes, SAFE-M13-10), no evidence check (CACL-M13-01), no known destinations (SAFE-M13-07), no calendar facts
-// (MAILCAL), no inputs, no limits, no classifier. A verdict never returns an error: every failure is an ask with its
-// reason. The agent learns none of it (§27.8): the verdict is the device's and the person's view's alone.
+// acknowledgment (SafetyModes, SAFE-M13-10), no evidence check (CACL-M13-01), no known destinations (SAFE-M13-07), no
+// inputs, no limits, no classifier; so does a calendar write whose facts (calendar_safety.go) cannot be read. A
+// verdict never returns an error: every failure is an ask with its reason. The agent learns none of it (§27.8): the verdict is the device's and the person's view's alone.
 //
 // Safe for concurrent use: SafetyAutoOk holds no state of its own, and its sources are each safe for concurrent use.
 

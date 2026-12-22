@@ -95,3 +95,11 @@ func DefaultPlanSettings() *PlanSettings {
 		RenewalReadMaxCount:          8,
 	}
 }
+
+// The plan limits this Sidecar's host set (SidecarSettings.Plan), or the defaults where it set none.
+func (self *Sidecar) planSettings() *PlanSettings {
+	if self.settings == nil || self.settings.Plan == nil {
+		return DefaultPlanSettings()
+	}
+	return self.settings.Plan
+}

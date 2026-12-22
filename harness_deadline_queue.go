@@ -118,6 +118,18 @@ func (self *harnessAgent) waitForWork(ctx context.Context, observed bool) error 
 			observed = false
 		}
 		wait := &HarnessWait{Row: "K-33", Cause: HarnessWaitAgent, Holds: HarnessWaitHoldsAgent, RunId: self.run.Id(), AgentId: self.id, On: "a free agent slot"}
+		// Each slot given back wakes every waiting agent, and one takes it.
+		wait.again = func() <-chan struct{} {
+			harness.stateLock.Lock()
+			defer harness.stateLock.Unlock()
+			if ctx.Err() != nil || harness.workQueue[slots][0] == rank && len(slots) < cap(slots) {
+				return nil
+			}
+			if harness.workSlotChanged == nil {
+				harness.workSlotChanged = make(chan struct{})
+			}
+			return harness.workSlotChanged
+		}
 		err := harness.Wait(ctx, wait, changed, nil)
 		harness.stateLock.Lock()
 		if err != nil {
@@ -193,8 +205,14 @@ func (self *harnessAgent) childPass(paths []string, receipt *harnessStepReceipt,
 			overlap = true
 		}
 	}
-	if later && (reading.Phase == "Overdue" || reading.Phase == "finalize" || reading.FirstReady.IsZero() && overlap && (self.spec == nil || !self.spec.laterStep)) {
-		return false, errors.New("finish the first pass before this later child")
+	if later && (reading.Phase == "Overdue" || reading.Phase == "finalize") {
+		return false, errors.New("leave later work for the next run")
+	}
+	// a child that shares a key with the open first pass is refused as the step itself is
+	if later && overlap && (self.spec == nil || !self.spec.laterStep) {
+		if err := self.firstPassOpen(reading); err != nil {
+			return false, err
+		}
 	}
 	return later, nil
 }
@@ -225,7 +243,7 @@ func (self *harnessAgent) boundDescendants(at time.Time) []*harnessAgent {
 		if reading.Revision != 0 && !reading.Stopped {
 			switch {
 			case parent.Stopped:
-				reading.Stopped = true
+				reading.Stopped, reading.StoppedAt = true, parent.StoppedAt
 			case !state.limit.IsZero() && (reading.Due.IsZero() || state.limit.Before(reading.Due) ||
 				reading.Source == HarnessDeadlineParent && child.spec.Deadline.IsZero()):
 				reading.Due, reading.Source = state.limit, HarnessDeadlineParent

@@ -5,6 +5,7 @@ package sidecar
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 )
@@ -67,4 +68,42 @@ func TestHarnessDeadlineNestedLaunchBounds(t *testing.T) {
 			t.Fatal("child removed the parent's bound")
 		}
 	}
+}
+
+// DUE-15. The children of a first draft that does not fit wait for the turn
+// that is asked to cut it, and start on the plan that fits.
+func TestHarnessDeadlineDraftLaunchesOnceItFits(t *testing.T) {
+	router := newHarnessScriptedRouter(t)
+	specs := harnessAgentTestSpecs()
+	specs[AgentToolWorkPlan] = harnessToolSpecs[AgentToolWorkPlan]
+	world := newHarnessTestWorld(t, router, specs, nil)
+	root := world.agent(t, &HarnessAgentSpec{Name: "root"}).(*harnessAgent)
+	const plan = `{"goal":"Report","done":"It parses","deadline":"in 20 minutes","first_pass":["count","charts"],"steps":[` +
+		`{"id":"count","title":"Count rows","state":"todo","estimate":6,"agent":{"model":"MODEL","instructions":"Count."}},` +
+		`{"id":"charts","title":"Draw charts","state":"todo","estimate":9,"after":["count"]}]}`
+	draft := strings.Replace(plan, "MODEL", harnessTestModel, 1)
+	fitted := strings.Replace(strings.Replace(draft, `["count","charts"]`, `["count"]`, 1), `"estimate":9`, `"estimate":9,"pass":"later"`, 1)
+	router.script(harnessToolsCall([3]string{"draft", AgentToolWorkPlan, draft}), harnessToolsCall([3]string{"cut", AgentToolWorkPlan, fitted}))
+	// The child's answer can reach its parent before or after the parent's next turn.
+	router.script(harnessTextCall("Counted."), harnessTextCall("Noted."), harnessTextCall("Done."))
+	log := harnessCollect(t, root)
+	if err := root.Prompt(t.Context(), "Count and draw in 20 minutes.", nil); err != nil {
+		t.Fatal(err)
+	}
+	cuts := 0
+	for _, event := range log.until(t, HarnessEventAgentSpawned) {
+		if event.Type == HarnessEventPlanCut {
+			cuts++
+		}
+	}
+	if cuts != 1 {
+		t.Fatalf("the draft's child started after %d cuts", cuts)
+	}
+	for _, agent := range world.harness.Agents() {
+		if err := agent.WaitForIdle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The second plan's report waits out the interval after the first, on a clock that only the test moves.
+	world.clock.Advance(world.harness.settings.WorkUpdateMinInterval)
 }

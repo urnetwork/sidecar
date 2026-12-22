@@ -1,6 +1,6 @@
 // ComputeRefusal: every answer the broker gives but a route's own success. A refusal is its status and a JSON body
-// naming its code, {"code":"…"}, with a reason from the code's own closed set where it has one and retry_after_ms
-// where the design gives a retry time, which Retry-After repeats. The code decides the status from one fixed table,
+// naming its code, {"code":"…"}, with a reason from the code's own closed set where it has one, the budget and period
+// that refused where one did, and retry_after_ms where the design gives a retry time, which Retry-After repeats. The code decides the status from one fixed table,
 // so a device's compute client reads one shape whichever route refused it; a code the table does not have is a
 // handler's fault, which alarms and answers 503 unavailable in its place, refusing nothing.
 //
@@ -18,6 +18,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"time"
+
+	"github.com/urnetwork/sidecar/controller"
 )
 
 // A refusal's code, as its body spells it.
@@ -126,6 +128,10 @@ type ComputeRefusal struct {
 	// A word from the code's own closed set, such as insufficient_quota's balance or budget (§6.6), never anything a
 	// caller sent. Empty for none.
 	Reason string
+	// insufficient_quota's budget: which of the caller's budgets refused, agent, tagged, device, ceiling or a policy's own,
+	// and its period, day or month (§6.6, §16.4), so the device can offer that budget's raise. Empty for none.
+	Budget string
+	Period string
 	// When the caller may ask again, where the design gives a retry time; zero for none. Rounded up to whole seconds
 	// in Retry-After and to milliseconds in the body.
 	RetryAfter time.Duration
@@ -136,22 +142,31 @@ func NewComputeRefusal(code ComputeRefusalCode) *ComputeRefusal {
 	return &ComputeRefusal{Code: code}
 }
 
+// The ledger's refusal of a hold as the broker answers it, naming the budget that refused and its period.
+func computeLedgerRefusal(refusal *controller.ComputeRefusal) *ComputeRefusal {
+	reply := controller.ComputeRefusalAnswer(refusal)
+	return &ComputeRefusal{Code: ComputeRefusalCode(reply.Code), Reason: reply.Reason, Budget: reply.Budget, Period: reply.Period,
+		RetryAfter: reply.RetryAfter}
+}
+
 // What a refusal's body holds.
 type computeRefusalBody struct {
 	Code         ComputeRefusalCode `json:"code"`
 	Reason       string             `json:"reason,omitempty"`
+	Budget       string             `json:"budget,omitempty"`
+	Period       string             `json:"period,omitempty"`
 	RetryAfterMs int64              `json:"retry_after_ms,omitempty"`
 }
 
 // The refusal's body: its JSON, which marshals for every value a refusal can hold.
 func (self *ComputeRefusal) body() []byte {
-	body := &computeRefusalBody{Code: self.Code, Reason: self.Reason}
+	body := &computeRefusalBody{Code: self.Code, Reason: self.Reason, Budget: self.Budget, Period: self.Period}
 	if 0 < self.RetryAfter {
 		body.RetryAfterMs = (self.RetryAfter + time.Millisecond - 1).Milliseconds()
 	}
 	data, err := json.Marshal(body)
 	if err != nil {
-		// a string and two numbers always marshal; the code alone says why if they ever do not
+		// strings and a number always marshal; the code alone says why if they ever do not
 		data = []byte(`{"code":"` + string(ComputeRefusalUnavailable) + `"}`)
 	}
 	return data

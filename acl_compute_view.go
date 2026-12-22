@@ -36,6 +36,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The device has not read its network's verified config head yet, so it cannot say what the compute block allows.
@@ -155,8 +156,8 @@ func (self *ComputePolicyView) NetworkModels() *ComputeNetworkModels {
 	}
 	models.Egress = self.block.ModelEgress
 	models.Residency = self.block.Residency
-	// An ordinary policy edit can be an Admin's. There is no separate
-	// Owner attestation or billing eligibility producer on this version.
+	// An ordinary policy edit can be an Admin's, so the block alone never proves the Owner's approval, which
+	// sidecarComputeBlockSource reads from who signed it. No authenticated billing outcome exists on this version.
 	models.AnonymousEu = self.block.AnonymousEu != nil && *self.block.AnonymousEu
 	models.AnonymousPrivate = self.block.AnonymousPrivate != nil && *self.block.AnonymousPrivate
 	models.Floor = computePolicyLabel(self.block.AssuranceFloor, models.Floor)
@@ -392,6 +393,18 @@ func (self *ComputePolicyView) ProgramsShare() protocol.ProgramsShareMode {
 	return ProgramsShareModeOf(self.block.Programs.Share)
 }
 
+// Whether the network's Owner wrote the compute block signerId's push last wrote (QD-2143): signerId is a config
+// writer's device at this state, and its member an Owner here. An Admin's edit of the file holding the block, whatever
+// it changes, takes the approval away until an Owner saves it again, and so does the Owner's device losing its standing
+// or its member the role.
+func (self *ConfigState) computeSignedByOwner(signerId Id) bool {
+	if signerId == (Id{}) || self.base == nil || !self.IsConfigWriter(signerId) {
+		return false
+	}
+	memberId, untagged := configRowMember(self.sidecars[signerId])
+	return untagged && self.members[memberId].GetRole() == bridge.MemberRole_MEMBER_ROLE_OWNER
+}
+
 // The network's floor and providers for INFER's router (InferComputeBlockSource), read at each check.
 type sidecarComputeBlockSource struct {
 	sidecar *Sidecar
@@ -400,11 +413,13 @@ type sidecarComputeBlockSource struct {
 // See InferComputeBlockSource: ErrComputePolicyUnread until the device has read its head, which refuses every remote
 // call and never a local one.
 func (self *sidecarComputeBlockSource) ComputeNetworkModels(ctx context.Context) (*ComputeNetworkModels, error) {
-	view, err := self.sidecar.ComputePolicy()
+	state, installed, err := self.sidecar.computePolicySnapshot()
 	if err != nil {
 		return nil, err
 	}
-	models := view.NetworkModels()
+	models := NewComputePolicyView(installed.local.Compute, state.AuthFeatureOn(AuthFeatureComputePolicy)).NetworkModels()
+	models.ownerApprovedAnonymousEu = models.AnonymousEu && self.sidecar.ConfigFollower().approvalPolicyCurrent(state, installed.local) &&
+		state.computeSignedByOwner(installed.local.computeSignerId)
 	if device, ok := any(self.sidecar).(interface{ pausedDirectProviders() []string }); ok {
 		models.DirectPaused = device.pausedDirectProviders()
 	}

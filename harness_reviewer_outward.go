@@ -47,6 +47,8 @@ type harnessReviewBinding struct {
 	review     *harnessReviewAction
 	released   bool
 	files      harnessReviewedFiles
+	// The enclave checkout the verdict judged, empty for a run with none.
+	tree string
 }
 
 // Copy available action data through the ordinary daemon renderer. Emit
@@ -159,7 +161,8 @@ func (self *HarnessCall) releaseDelivery(ctx context.Context, request *HarnessAu
 	}
 	bound := self.review
 	if bound == nil || self.agent == nil || self.run == nil || request == nil || request.Action == nil ||
-		request.mailOrigin != bound.mailOrigin || request.Action.PayloadSha256() != bound.digest || !request.Detail.Equal(bound.detail) || !bound.files.matches(self.agent.workspace) {
+		request.mailOrigin != bound.mailOrigin || request.Action.PayloadSha256() != bound.digest || !request.Detail.Equal(bound.detail) || !bound.files.matches(self.agent.workspace) ||
+		!self.agent.holdsReviewTree(ctx, bound.tree) {
 		return ErrHarnessReviewBlocked
 	}
 	preview, err := self.agent.reviewPreview(request)
@@ -285,7 +288,7 @@ func (self *harnessDeliveryReviewer) batch(ctx context.Context, message *Harness
 		return block()
 	}
 	for _, binding := range batch {
-		binding.files = self.files
+		binding.files, binding.tree = self.files, self.tree
 	}
 	if end == nil && self.last.Verdict.Pass {
 		self.delivered = true
@@ -306,16 +309,18 @@ func (self *harnessDeliveryReviewer) batch(ctx context.Context, message *Harness
 			options = append(options, "Retry")
 		}
 		response, err := agent.harness.ui.Ask(ctx, agent.run.Id(), agent.id, &HarnessUiRequest{Id: harnessReviewPromptPrefix + NewId().String(), Method: HarnessUiSelect, Title: title, Options: options})
-		if err != nil || response == nil || response.Cancelled || response.Value == nil || !slices.Contains(options, *response.Value) {
-			return block()
+		choice := "Stop"
+		if err == nil && response != nil && !response.Cancelled && response.Value != nil && slices.Contains(options, *response.Value) {
+			choice = *response.Value
 		}
-		switch *response.Value {
+		switch choice {
 		case "Retry":
 			retry, end := self.retry(ctx, self.last, messages)
 			return nil, retry, end
 		case "Send anyway":
 		default:
-			return block()
+			// The person read the verdict and sent nothing, so the run reports that verdict as its result (§49.8).
+			return nil, false, &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: "Didn't pass review"}
 		}
 		self.delivered = true
 		return batch, false, nil

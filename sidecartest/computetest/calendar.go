@@ -557,6 +557,21 @@ func (self *FakeCalendarServer) GraphApiBase() string {
 
 var fakeCalendarNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 
+// Changes a caldav account's password, as a person does at their provider: the old one is refused from now on.
+func (self *FakeCalendarServer) SetPassword(name string, password string) error {
+	if password == "" {
+		return fmt.Errorf("%w: a caldav account needs a password", ErrFakeCalendarArgs)
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	account, ok := self.accounts[name]
+	if !ok || account.args.Protocol != FakeCalendarCaldav {
+		return fmt.Errorf("%w: caldav account %q", ErrFakeCalendarUnknown, name)
+	}
+	account.args.Password = password
+	return nil
+}
+
 // A .example host name, lowercased.
 func fakeCalendarHost(host string) (string, error) {
 	host = strings.ToLower(host)

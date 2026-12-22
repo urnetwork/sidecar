@@ -416,6 +416,28 @@ func (self *ProgramSchedules) Unschedule(ctx context.Context, programId Id) (*Pr
 	return result, nil
 }
 
+// What a schedule row says a held schedule waits on, an identifier the surfaces read.
+const programScheduleWaitsOnApproval = "approval"
+
+// Whether the program now differs from the manifest the person approved, which holds the next run at its start
+// (§29.10). An approval or a history this device cannot read leaves the row as its signed state says. The runner reads
+// both again at the start and refuses there.
+func (self *ProgramSchedules) changed(ctx context.Context, store *ProgramStore, approvalId Id) bool {
+	if self.decision == nil {
+		return false
+	}
+	canonical, err := self.decision(ctx, approvalId)
+	if err != nil {
+		return false
+	}
+	approval, err := ParseProgramScheduleAction(canonical, &self.standing.actions)
+	if err != nil {
+		return false
+	}
+	start, err := self.standing.check(ctx, store, approvalId, approval)
+	return err == nil && start.Verdict == ProgramStandingChanged
+}
+
 // Read T14's status directly from the selected member's verified history.
 // An off schedule stays on its program for history but has no next run.
 func (self *ProgramSchedules) List(ctx context.Context) ([]*ProgramListSchedule, error) {
@@ -463,6 +485,12 @@ func (self *ProgramSchedules) List(ctx context.Context) ([]*ProgramListSchedule,
 			row.NextRun = times.next
 			if !times.due.IsZero() && !now.After(times.due.Add(time.Duration(body.GetCatchUpMinutes())*time.Minute)) {
 				row.NextRun = times.due
+			}
+			// The runner refuses this start until the person approves the program as it is now.
+			if self.changed(ctx, store, recordIdOf(activation.body.GetApprovalId())) {
+				row.State = "paused"
+				row.Paused = true
+				row.WaitsOn = programScheduleWaitsOnApproval
 			}
 		}
 		rows = append(rows, row)

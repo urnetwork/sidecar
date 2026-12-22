@@ -22,6 +22,8 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -84,6 +86,19 @@ func (self *testProgramShareSource) add(host string, archive []byte, description
 		Description: description, CreatedMillis: createdMillis,
 	}})
 	return programShareIdText(shareId)
+}
+
+// Names audience in the record of the share whose id is id, as the approval's effect does.
+func (self *testProgramShareSource) setAudience(id string, audience uint32) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for index, share := range self.shares {
+		if programShareIdText(share.Body.GetShareId()) == id {
+			body := proto.Clone(share.Body).(*protocol.ProgramShareBody)
+			body.Audience = audience
+			self.shares[index] = &ProgramCommunityShare{EntryId: share.EntryId, Body: body}
+		}
+	}
 }
 
 // Takes the share whose id is id out of the active shares, as its revocation does.
@@ -470,6 +485,60 @@ func TestProgramShareServeServedFromEitherOfTwoDesktops(t *testing.T) {
 	}
 }
 
+// A share approved for anyone opens its graph and file to another network's signed-in account under programs.share's
+// anyone and to members alone under team; one approved for the team takes members under both, and so does its whole host;
+// one that names an audience this build does not know is not served (QD-1876).
+func TestProgramShareServeKeepsTheApprovedAudience(t *testing.T) {
+	const anyone, team = ProgramShareAudienceAnyone, ProgramShareAudienceTeam
+	for _, row := range []struct {
+		mode     protocol.ProgramsShareMode
+		audience uint32
+		account  bool
+	}{
+		{mode: protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_ANYONE, audience: anyone, account: true},
+		{mode: protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_ANYONE, audience: team},
+		{mode: protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_TEAM, audience: anyone},
+		{mode: protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_TEAM, audience: team},
+	} {
+		world := newTestProgramShareWorld(t)
+		world.source.setMode(row.mode)
+		id := world.source.add(world.host, testProgramShareServeArchive(t, ""), "", false, 1)
+		world.source.setAudience(id, row.audience)
+		world.server.pass(t.Context())
+		client := world.client(world.host)
+		for _, path := range []string{"/graph", "/program.agentx"} {
+			if response, _ := tlsFrontTestDo(t, client, world.request(world.host, "/"+id+path, world.memberSession(world.host), true)); response.StatusCode != http.StatusOK {
+				t.Errorf("%s, audience %d: a member at %s: %d", row.mode, row.audience, path, response.StatusCode)
+			}
+			response, _ := tlsFrontTestDo(t, client, world.request(world.host, "/"+id+path, world.accountSession(world.host), false))
+			if (response.StatusCode == http.StatusOK) != row.account {
+				t.Errorf("%s, audience %d: another network's account at %s: %d", row.mode, row.audience, path, response.StatusCode)
+			}
+			if response, _ := tlsFrontTestDo(t, client, world.request(world.host, "/"+id+path, "", false)); response.StatusCode == http.StatusOK {
+				t.Errorf("%s, audience %d: a signed-out visitor reached %s", row.mode, row.audience, path)
+			}
+		}
+	}
+
+	world := newTestProgramShareWorld(t)
+	open := world.source.add(world.host, testProgramShareServeArchive(t, `"Open"`), "", false, 1)
+	world.source.setAudience(open, anyone)
+	closed := world.source.add(world.host, testProgramShareServeArchive(t, `"Closed"`), "", false, 2)
+	world.source.setAudience(closed, team)
+	world.server.pass(t.Context())
+	client := world.client(world.host)
+	for _, id := range []string{open, closed} {
+		if response, _ := tlsFrontTestDo(t, client, world.request(world.host, "/"+id+"/graph", world.accountSession(world.host), false)); response.StatusCode == http.StatusOK {
+			t.Error("an account of another network reached a host that also serves the team's share")
+		}
+	}
+	world.source.setAudience(open, team+1)
+	world.server.pass(t.Context())
+	if response, _ := tlsFrontTestDo(t, client, world.request(world.host, "/"+open, "", true)); response.StatusCode != http.StatusNotFound {
+		t.Errorf("a share for an audience this build does not know: %d", response.StatusCode)
+	}
+}
+
 // A revoked share answers 404 at its next request, before any pass; the pass then withdraws the host, which no other
 // active share names, closing its registration.
 func TestProgramShareServeRevoked404AtNextRequest(t *testing.T) {
@@ -548,7 +617,7 @@ func TestProgramShareServeListenerWithdrawnWhenNoneActive(t *testing.T) {
 }
 
 // programs.share (§29.12): under team the graph and file take members, a members session passing and an account's not;
-// under anyone too, since kind 60 names no audience of its own yet and a share reads as one that asked the team;
+// under anyone too for a share whose record names no audience, which reads as one that asked the team (QD-1876);
 // under off, or a policy not read, every request answers 404 at once and the next pass withdraws the host.
 func TestProgramShareServeTeamModeTakesMembers(t *testing.T) {
 	for _, mode := range []protocol.ProgramsShareMode{protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_TEAM, protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_ANYONE} {

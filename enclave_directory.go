@@ -9,6 +9,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -28,6 +29,19 @@ func (self *Sidecar) EnclaveSettingsStore() (*EnclaveSettingsStore, error) {
 		return nil, err
 	}
 	return models.enclaves, nil
+}
+
+// The name in the member's own settings, "" where this member did not start the enclave.
+func (self *Sidecar) computeEnclaveName(ctx context.Context, enclaveId Id) (string, error) {
+	store, err := self.EnclaveSettingsStore()
+	if err != nil {
+		return "", err
+	}
+	read, err := store.Read(ctx, enclaveId)
+	if err != nil || read.File == nil {
+		return "", err
+	}
+	return read.File.Name, nil
 }
 
 // The directory read available on an EvsRepo. A store with only file access cannot resolve names.
@@ -82,6 +96,31 @@ func (self *EnclaveSettingsStore) walk(ctx context.Context, visit func(file *Enc
 		}
 	}
 	return nil
+}
+
+// The member's file of the enclave a reader knows by its tags, as readAt reads it. ErrEnclaveNameMissing where none of
+// the member's files is that enclave's.
+func (self *EnclaveSettingsStore) readTagged(ctx context.Context, enclave *AgentsEnclave) (*EnclaveSettingsRead, error) {
+	place, err := self.place()
+	if err != nil {
+		return nil, err
+	}
+	if enclave == nil || enclave.SponsorId != place.memberId {
+		return nil, ErrEnclaveNameMissing
+	}
+	var id Id
+	if err := self.walk(ctx, func(file *EnclaveSettingsFile) error {
+		if slices.Contains(enclave.TagIds, EnclaveIdTagAtom(file.EnclaveId)) {
+			id = file.EnclaveId
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if id == (Id{}) {
+		return nil, ErrEnclaveNameMissing
+	}
+	return self.readAt(ctx, place, id)
 }
 
 // The unique id behind a saved name. Never interpret the name itself as an id.

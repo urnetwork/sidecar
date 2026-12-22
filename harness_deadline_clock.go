@@ -6,6 +6,8 @@ package sidecar
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -150,7 +152,9 @@ func (self *harnessAgent) deadlineBoundary(ctx context.Context) *harnessRunEnd {
 		state.lock.Lock()
 		if state.current.Revision == reading.Revision {
 			reading.Stopped = !now.Before(grace)
-			if !reading.Stopped {
+			if reading.Stopped {
+				reading.StoppedAt = now
+			} else {
 				reading.GraceEnd = grace
 			}
 			self.setDeadlineWithLock(reading, now)
@@ -158,6 +162,9 @@ func (self *harnessAgent) deadlineBoundary(ctx context.Context) *harnessRunEnd {
 		state.lock.Unlock()
 	}
 	if err := self.journalDeadlines(ctx); err != nil {
+		return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
+	}
+	if err := self.deliverPartial(ctx); err != nil {
 		return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 	}
 	if self.deadlineSnapshot(now).Phase == "stop" {
@@ -223,16 +230,16 @@ func (self *harnessAgent) beforeDeadlineCall(ctx context.Context, messages *[]*H
 		return end
 	}
 	now := self.harness.clock.Now()
-	text := self.deadlineSteer(now)
-	if fit := self.reviewFit(now); fit != "" {
-		if text != "" {
-			text += "\n"
-		}
-		text += fit
-	}
-	if text == "" {
+	fit := self.reviewFit(now)
+	refitting := fit != "" && !self.firstPassBegun()
+	self.deadline.lock.Lock()
+	self.deadline.refitting = refitting
+	self.deadline.lock.Unlock()
+	lines := slices.DeleteFunc([]string{self.deadlineSteer(now), self.restoredSteer(), fit}, func(line string) bool { return line == "" })
+	if len(lines) == 0 {
 		return nil
 	}
+	text := strings.Join(lines, "\n")
 	self.stateLock.Lock()
 	leaf := self.leafNodeId
 	self.stateLock.Unlock()

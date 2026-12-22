@@ -1,0 +1,141 @@
+package computeservice
+
+import (
+	"context"
+	"sync/atomic"
+	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// The device that launched a room vanishes in each state before running: the review alone fails the incarnation at its
+// timeout, not a moment before, and destroys the room.
+func TestEnclaveReviewEndsAbandonedLaunches(t *testing.T) {
+	for _, state := range []protocol.EnclaveState{enclaveCreating, enclaveAttesting, enclaveProvisioned, enclaveJoining} {
+		orchestrator, store, provider, holds, clock, request := newTestEnclaveLifecycle(t)
+		orchestrator.reviewCursor = new(atomic.Pointer[EnclaveIncarnation])
+		record, err := orchestrator.Create(t.Context(), request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for next := enclaveAttesting; next <= state; next++ {
+			if record, err = orchestrator.Transition(t.Context(), record.Ref, next); err != nil {
+				t.Fatal(err)
+			}
+		}
+		timeout, _ := orchestrator.settings.Enclave.StateTimeout(state)
+		clock.Advance(timeout - 1)
+		if err := orchestrator.ReviewRooms(t.Context()); err != nil || store.record.State != state || provider.deleteCount != 0 {
+			t.Fatalf("%v ended before its timeout: %+v, %v", state, store.record, err)
+		}
+		clock.Advance(1)
+		if err := orchestrator.ReviewRooms(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		failed := store.record
+		if failed.State != enclaveFailed || failed.StateCause != EnclaveCauseTimeout || !failed.VmGone || provider.deleteCount != 1 || holds.releases != 1 {
+			t.Fatalf("%v outlived its timeout: %+v, %d deletes, %d releases", state, failed, provider.deleteCount, holds.releases)
+		}
+		if err := orchestrator.ReviewRooms(t.Context()); err != nil || provider.deleteCount != 1 {
+			t.Fatalf("%v was destroyed again: %v, %d deletes", state, err, provider.deleteCount)
+		}
+	}
+}
+
+// A running room its provider lost fails at the next review, and one it still runs is left without taking its lease.
+func TestEnclaveReviewEndsLostRooms(t *testing.T) {
+	orchestrator, store, provider, _, _, request := newTestEnclaveLifecycle(t)
+	orchestrator.reviewCursor = new(atomic.Pointer[EnclaveIncarnation])
+	record, err := orchestrator.Create(t.Context(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testEnclaveAdvanceMilestones(t, orchestrator, record, enclaveRunning)
+	fence := store.fence
+	if err := orchestrator.ReviewRooms(t.Context()); err != nil || store.record.State != enclaveRunning || store.fence != fence {
+		t.Fatalf("a healthy room was touched: %+v, %v", store.record, err)
+	}
+	provider.state = ComputeVmLost
+	if err := orchestrator.ReviewRooms(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if failed := store.record; failed.State != enclaveFailed || failed.StateCause != EnclaveCauseProviderLost || !failed.VmGone {
+		t.Fatalf("a lost room still runs: %+v", failed)
+	}
+}
+
+// A provider that accepts a removal's delete and keeps the room is asked again until the room is gone.
+func TestEnclaveReviewFinishesARemoval(t *testing.T) {
+	orchestrator, store, provider, _, _, request := newTestEnclaveLifecycle(t)
+	orchestrator.reviewCursor = new(atomic.Pointer[EnclaveIncarnation])
+	record, err := orchestrator.Create(t.Context(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider.deletePending = true
+	deleting, err := orchestrator.Delete(t.Context(), record.Ref)
+	if err != nil || deleting.State != enclaveDeleting || deleting.VmGone {
+		t.Fatalf("an unconfirmed delete removed the room: %+v, %v", deleting, err)
+	}
+	provider.deletePending = false
+	if err := orchestrator.ReviewRooms(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if removed := store.record; removed.State != enclaveDeleted || !removed.VmGone || provider.deleteCount != 2 {
+		t.Fatalf("the review left the removal open: %+v, %d deletes", removed, provider.deleteCount)
+	}
+}
+
+// A stop keeps a room that ran until its incarnation has revoked itself, so the next start finds it revoked.
+func TestEnclaveStopWaitsForTheRevocation(t *testing.T) {
+	orchestrator, _, provider, _, clock, request := newTestEnclaveLifecycle(t)
+	admitted := true
+	orchestrator.admitted = func(context.Context, EnclaveIncarnation) bool { return admitted }
+	record, err := orchestrator.Create(t.Context(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record = testEnclaveAdvanceMilestones(t, orchestrator, record, enclaveRunning)
+	clock.Advance(1)
+	stopping, err := orchestrator.Stop(t.Context(), record.Ref)
+	if err != nil || stopping.State != enclaveStopping || stopping.VmGone || provider.deleteCount != 0 {
+		t.Fatalf("the stop destroyed an admitted room: %+v, %v", stopping, err)
+	}
+	admitted = false
+	stopped, err := orchestrator.Reconcile(t.Context(), record.Ref)
+	if err != nil || stopped.State != enclaveStopped || !stopped.VmGone || provider.deleteCount != 1 {
+		t.Fatalf("the revoked room still stands: %+v, %v", stopped, err)
+	}
+}
+
+// A guest that never revokes itself keeps its room no longer than the grace, and one stopped before it ran, or
+// removed, keeps it not at all.
+func TestEnclaveStopGraceEnds(t *testing.T) {
+	orchestrator, _, provider, _, clock, request := newTestEnclaveLifecycle(t)
+	orchestrator.admitted = func(context.Context, EnclaveIncarnation) bool { return true }
+	record, err := orchestrator.Create(t.Context(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record = testEnclaveAdvanceMilestones(t, orchestrator, record, enclaveRunning)
+	if _, err := orchestrator.Stop(t.Context(), record.Ref); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(orchestrator.settings.StopGrace - 1)
+	if waiting, err := orchestrator.Reconcile(t.Context(), record.Ref); err != nil || waiting.State != enclaveStopping || provider.deleteCount != 0 {
+		t.Fatalf("the grace ended early: %+v, %v", waiting, err)
+	}
+	clock.Advance(1)
+	if stopped, err := orchestrator.Reconcile(t.Context(), record.Ref); err != nil || stopped.State != enclaveStopped || provider.deleteCount != 1 {
+		t.Fatalf("the grace did not end: %+v, %v", stopped, err)
+	}
+
+	orchestrator, _, provider, _, _, request = newTestEnclaveLifecycle(t)
+	orchestrator.admitted = func(context.Context, EnclaveIncarnation) bool { return true }
+	if record, err = orchestrator.Create(t.Context(), request); err != nil {
+		t.Fatal(err)
+	}
+	if stopped, err := orchestrator.Stop(t.Context(), record.Ref); err != nil || stopped.State != enclaveStopped || provider.deleteCount != 1 {
+		t.Fatalf("a room that never ran waited for a revocation: %+v, %v", stopped, err)
+	}
+}
