@@ -193,7 +193,8 @@ func (self *McpServer) noteAttached(ctx context.Context, networkId sidecar.Id, h
 		Model: event.Model, Permission: event.PermissionMode, End: event.Kind == HookEventSessionEnd,
 		Notification: event.Kind == HookEventNotification && event.Harness == "copilot",
 		Start:        event.Kind == HookEventSessionStart && event.Start == HookStartFresh,
-		Idle:         event.Kind == HookEventSessionStart || event.Kind == HookEventStop || event.Kind == HookEventNotification && ingestPayloadString(payload, "notification_type") == "idle_prompt"}
+		Idle: event.Kind == HookEventSessionStart || event.Kind == HookEventStop && event.HarnessEvent != "SubagentStop" ||
+			event.Kind == HookEventNotification && ingestPayloadString(payload, "notification_type") == "idle_prompt"}
 	if event.attached != nil && event.attached.run.networkId == networkId && event.attached.run.runId != (sidecar.Id{}) {
 		hook.RecordStart = event.attached.start
 		// Grok and Codex lack SessionStart. Ingest has admitted the first

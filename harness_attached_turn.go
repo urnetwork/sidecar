@@ -157,10 +157,43 @@ func (self *AttachedHarnessHost) prompt(ctx context.Context, relay *AttachedHarn
 	if err != nil {
 		return nil, AgentMessageId{}, time.Time{}, err
 	}
+	held.prompted = true
 	if at != "relay" {
 		return nil, AgentMessageId{}, time.Time{}, nil
 	}
 	return held, sent.Message.Id, deadline, nil
+}
+
+// A tool call of the active task ended, so whatever prompt it waited at was
+// answered. An answer given at the session itself is told to the asking device
+// here, whose card would wait on the prompt until the result.
+func (self *AttachedHarnessHost) Resumed(ctx context.Context, relay *AttachedHarnessRelay, name string) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	session := self.sessions[name]
+	if session == nil || session.relay != relay || !session.prompted() {
+		return nil
+	}
+	vault, _, held, card, _, err := self.active(ctx, relay, name, session.session.Path)
+	if err != nil || held == nil {
+		return err
+	}
+	held.prompted = false
+	if card.State != "waiting" || int(card.latest) >= vault.agents.settings.Attached.ProgressMaxCount-1 {
+		return nil
+	}
+	_, err = vault.reply(ctx, card, &AgentAttachedRun{Op: "progress", State: "working"}, AgentMessageId{})
+	return err
+}
+
+// Whether a started task has shown a prompt that no tool call has followed.
+func (self *attachedHostSession) prompted() bool {
+	for _, held := range self.tasks {
+		if held.started && held.prompted {
+			return true
+		}
+	}
+	return false
 }
 
 // A later prompt replaces the earlier one even if their display text is
