@@ -281,7 +281,7 @@ func (self *AttachedHarnessHost) PermissionFor(ctx context.Context, relay *Attac
 		return "", err
 	}
 	wait := &HarnessWait{Row: "K-38", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsRun,
-		On: "the attached session's permission prompt", Deadline: deadline}
+		On: "the connected harness's permission prompt", Deadline: deadline}
 	var answer string
 	expired := func() error { return errors.New("permission remains at the session") }
 	read := func(ctx context.Context) (time.Duration, error) {

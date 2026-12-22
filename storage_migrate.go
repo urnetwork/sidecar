@@ -841,6 +841,9 @@ type StorageMigrationProposal struct {
 	Repos []*SidecarMigrationRepo
 	// An import's: when its export was made, which keep both's name gives (D-UI-5).
 	SourceExportMillis int64
+	// Counts each repo's objects and bytes in the source before the record is kept, so the bar shows what waits before
+	// anyone starts the move (§11.13.1's bar row; 0 bytes: no bar). The run's inventory counts them again.
+	Count bool
 }
 
 // Records a pending migration, which nothing moves until the person starts it. A proposal of an id already held
@@ -880,6 +883,12 @@ func (self *StorageMigrationEngine) propose(ctx context.Context, proposal *Stora
 	if whole {
 		repos = storageMigrateWholeOrder(proposal.Reason, repos)
 	}
+	if proposal.Count {
+		var err error
+		if repos, err = self.countRepos(ctx, proposal.Source, repos); err != nil {
+			return nil, err
+		}
+	}
 	migration := &SidecarMigration{
 		MigrationId: proposal.MigrationId, Reason: proposal.Reason, State: SidecarMigrationPending,
 		Source: proposal.Source.clone(), Destinations: storageMigrateCloneStores(proposal.Destinations), RoomByteCount: -1,
@@ -894,6 +903,7 @@ func (self *StorageMigrationEngine) propose(ctx context.Context, proposal *Stora
 		copied.ClashId, copied.SameId, copied.Forks = nil, "", nil
 		copied.GroupAddress = ""
 		migration.Repos = append(migration.Repos, copied)
+		migration.ByteCount += copied.ByteCount
 	}
 	if err := self.save(migration); err != nil {
 		return nil, err

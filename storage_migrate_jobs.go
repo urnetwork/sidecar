@@ -191,6 +191,7 @@ func (self *StorageMigrationJobs) List(ctx context.Context, running *Sidecar) (*
 	if err != nil {
 		return nil, err
 	}
+	running.NameStorageMigrations(migrations)
 	list := &StorageMigrationJobList{Migrations: []*StorageMigrationJobState{}}
 	for _, migration := range migrations {
 		list.Migrations = append(list.Migrations, self.state(running, migration))
@@ -204,6 +205,7 @@ func (self *StorageMigrationJobs) List(ctx context.Context, running *Sidecar) (*
 	if err == nil && driver != nil {
 		var held []*SidecarMigration
 		held, err = driver.Migrations(ctx)
+		running.NameStorageMigrations(held)
 		for _, migration := range held {
 			state, _ := storageHeldAnswer(holderId, migration, nil)
 			list.Migrations = append(list.Migrations, state)

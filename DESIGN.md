@@ -1616,7 +1616,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 **The list** (the only TTL table; I-18):
 
 ```yaml
-# metadata_list.yml v90; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
+# metadata_list.yml v91; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # §7.9, §10, §11). v6 adds to v5 (2026-11-04) connect-1's ShareCert, api-6's push-token slot sentinels, api-7's
 # {acl_}q, cascade signers, recovery bindings, restored bindings' recovery windows and orphaned networks, api-13's
 # per-eraser closure counters, evs-1's secret kind and orphans, evs-3's creation block, fence time, deleted flag
@@ -2025,6 +2025,8 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # The existing dns-1 row covers policy MX names and withdrawal time, and up to 30 days of check results.
 # The admin event rules and the separate 90-day duties for departed domains stay in force.
 # v90, updated 2026-12-22 for a month reserve its person turned off (DESIGN-COMPUTE §48.13). compute-4 keeps the choice as long as the enclave's row.
+# v91, updated 2026-12-22 for MCP enclaves (DESIGN-MCP §51.7, §51.27). compute-4 names which enclave is a network's MCP enclave, until that enclave
+# is deleted, and one count over all networks.
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
 # their ids so citations resolve. Public: this list ships in DESIGN.md on the public sidecar repo (owner
@@ -2802,10 +2804,10 @@ compute-3:
   owner: DESIGN-COMPUTE §14.6 (§9.4, §9.13)
 compute-4:
   service: compute (the orchestrator) and taskworker (compute_enclave_meter, compute_suspend)
-  store: compute_enclave and compute_enclave_event (MG-C3); compute_reserve (MG-C1); Redis {cmpe_<enclave_id>} (the orchestrator's lease and the nonces in flight)
-  sees: "per enclave: id, network, sponsor sidecar, shape, provider, the provider's VM id, states and times including the private funded deadline (balance_stop_time) and balance stop flag (balance_restart), incarnations, the bootstrap hash, egress mode (already api-7's), its create's approval id and use, and the label and price per hour its create's action shows, the catalog's own values for its shape and provider (DESIGN-COMPUTE §16.3); start authority and role-specific readiness checks in memory during validation only; whether it is the network's indexer, for its grace (§9.9); each month reserved for it, its period, amount, what it drew and what returned, and whether its person turned the month off (month_off, §48.13); per network, its storage retention reserve: when its hosted store first held bytes, the logical bytes held, live and retained, and the target at the last hourly recompute, what it holds, what storage charges drew and what returned to the balance (§48.11)"
-  why: enclave lifecycles, one owner per enclave, the meter and its holds (DESIGN-COMPUTE §11.6, §9.6, §14.2); credit set aside for an enclave's month and for a hosted store's retention, which only their own charges draw (§48.11, §48.13)
-  ttl: "life + 90 days; a reserve 400 days; the lease while its orchestrator renews it"
+  store: compute_enclave, compute_enclave_event, compute_mcp_enclave and compute_mcp_enclave_count (MG-C3); compute_reserve (MG-C1); Redis {cmpe_<enclave_id>} (the orchestrator's lease and the nonces in flight)
+  sees: "per enclave: id, network, sponsor sidecar, shape, provider, the provider's VM id, states and times including the private funded deadline (balance_stop_time) and balance stop flag (balance_restart), incarnations, the bootstrap hash, egress mode (already api-7's), its create's approval id and use, and the label and price per hour its create's action shows, the catalog's own values for its shape and provider (DESIGN-COMPUTE §16.3); start authority and role-specific readiness checks in memory during validation only; whether it is the network's indexer, for its grace (§9.9); each month reserved for it, its period, amount, what it drew and what returned, and whether its person turned the month off (month_off, §48.13); per network with an MCP enclave (DESIGN-MCP §51.7), which enclave and incarnation that is, its sidecar, whether the network is agent-only, the time of its last session, whether it stopped idle and when it was made, for an agent-only network the agent's call that made it, by its hash alone (DESIGN-MCP §51.6), and at a replacement the next enclave and its sidecar and the one before with its incarnation; over all networks, how many MCP enclaves were ever made, one number that names none (DESIGN-MCP §51.27); per network, its storage retention reserve: when its hosted store first held bytes, the logical bytes held, live and retained, and the target at the last hourly recompute, what it holds, what storage charges drew and what returned to the balance (§48.11)"
+  why: enclave lifecycles, one owner per enclave, the meter and its holds (DESIGN-COMPUTE §11.6, §9.6, §14.2); one MCP enclave a network, stopped when idle and replaced without a gap (DESIGN-MCP §51.7), and their public count (DESIGN-MCP §51.27); credit set aside for an enclave's month and for a hosted store's retention, which only their own charges draw (§48.11, §48.13)
+  ttl: "life + 90 days; which enclave is a network's MCP enclave until that enclave is deleted; their count kept, since it names nobody; a reserve 400 days; the lease while its orchestrator renews it"
   owner: DESIGN-COMPUTE §14.6 (§11.6)
 compute-5:
   service: compute (the broker's evidence tunnel and provisioning relay)
@@ -27117,6 +27119,19 @@ type QuotaLease interface {
 }
 ```
 
+**Sentences.** A person who meets a limit reads which one, its number and what lifts it, in the same words at every door: the CLI's error, the apps, DNS, evs, api's routes and a held message. `sidecar.LimitSentence(*QuotaRefusal)` (sidecar/limit_sentence.go) is the one table, by limit_key; a server test holds it to 20.4's keys. A sentence names the limit and numbers, never a network, a name or a path. An app that has the person's language words the refusal's `limit_key` and `limit` itself.
+
+```text
+a plan's count     Your network has reached its plan's limit of 5 DNS records.
+a plan's rate      Your network has reached its plan's limit of 5 sends a day.
+not in the plan    Your network's plan doesn't include groups in access rules.
+sidecar_abuse:     Your network has reached the limit of 60 DNS changes an hour.    never "its plan's": every plan has it
+team_seats         Your team is using all of its 3 paid seats. An Owner or a Billing admin can add a seat at ur.io.
+upgrade: true      + A higher plan lifts this.                                      never on a sidecar_abuse: key
+retry_after_ms     + Try again in 2 minutes.                                        rounded up
+unknown key        Your network has reached a limit (<key>).
+```
+
 **Context history at the storage limit** ([owner decision 757](#od-757); DESIGN-COMPUTE.md §24.10). DESIGN-COMPUTE.md's context history stops leaving the device at 90% of the network's storage and at each member's share, the `compute` block's `history.member_share`, by default all of it for one member and 2/n for n, its nodes' bodies waiting in the device's spool while their headers still leave and its blobs kept by hash and size, so mail and repos keep writing. On Community the network's storage is its holder's cap where one is set, and DESIGN-COMPUTE.md §24.10 states what an uncapped store keeps of these rules ([owner decision 816](#od-816)).
 
 **The compute balance** (owner decisions [735](#od-735), [741](#od-741), [742](#od-742), [754](#od-754), [761](#od-761), [762](#od-762), [767](#od-767), [773](#od-773), [774](#od-774); DESIGN-COMPUTE.md §9, §11.13). Beside the transfer balance, and never converting with it, a network holds a prepaid USD compute balance that pays for remote inference, enclaves, but for a cloud enclave in the person's own cloud account, which that cloud bills ([owner decision 817](#od-817)), and web searches, each with its own charge, bought with fiat credits and auto-renew, its spend shown per service in all and over the last 7 days; local inference is free and touches it not at all; enclaves take DESIGN-COMPUTE.md §11.13's limits.
@@ -33843,7 +33858,7 @@ Every statement in sidecar/design/PLAN.md (381 lines), traced to the sections th
 
 ## Appendix G. Server-visible metadata list
 
-§2.8 holds `metadata_list.yml` (v90, updated 2026-12-22 for a month reserve its person turned off), the list the product promises: URnetwork's servers never receive plaintext content or keys, in any mode, and see only the values it names (D-TRUST-4), with two bounded exceptions, the platform report listener and the support conversation (§2.8). This appendix no longer copies it, so the two cannot drift. The list has 121 rows, 5 of them withdrawn: connect-1 to connect-5, api-1 to api-15 and api-17, sock-1 to sock-5, evs-1 to evs-30, gkm-1 to gkm-10, tls-1 to tls-5, cert-1 and cert-2, dns-1 and dns-2, smtp-1 to smtp-7, mx-1 to mx-4, ops-1 to ops-3, ext-1 to ext-17, compute-1 to compute-12 and support-1 to support-3; api-12, evs-20, gkm-3, ext-2 and ext-9 are withdrawn and keep their ids, so citations resolve.
+§2.8 holds `metadata_list.yml` (v91, updated 2026-12-22 for MCP enclaves), the list the product promises: URnetwork's servers never receive plaintext content or keys, in any mode, and see only the values it names (D-TRUST-4), with two bounded exceptions, the platform report listener and the support conversation (§2.8). This appendix no longer copies it, so the two cannot drift. The list has 121 rows, 5 of them withdrawn: connect-1 to connect-5, api-1 to api-15 and api-17, sock-1 to sock-5, evs-1 to evs-30, gkm-1 to gkm-10, tls-1 to tls-5, cert-1 and cert-2, dns-1 and dns-2, smtp-1 to smtp-7, mx-1 to mx-4, ops-1 to ops-3, ext-1 to ext-17, compute-1 to compute-12 and support-1 to support-3; api-12, evs-20, gkm-3, ext-2 and ext-9 are withdrawn and keep their ids, so citations resolve.
 
 ## Appendix H. Research sources
 

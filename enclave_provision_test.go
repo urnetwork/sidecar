@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -54,7 +55,7 @@ func TestEnclaveRoomBootIdentity(t *testing.T) {
 		client := newTestEnclaveClient(t, testEnclaveClientBrokerUrl, &testComputeCredentials{tokens: []string{"synthetic-room-token"}}, func(r *http.Request) (*http.Response, error) {
 			return testEnclaveClientReply(http.StatusOK, computeServiceProtobufContentType, body), nil
 		})
-		result, err := client.roomKeys(t.Context(), testEnclaveClientId, nonce)
+		result, err := client.roomKeys(t.Context(), testEnclaveClientId, nonce, 0)
 		if change != "" {
 			if result != nil || !errors.Is(err, ErrEnclaveEvidenceInvalid) {
 				t.Fatalf("accepted %s boot response: %v", change, err)
@@ -188,5 +189,42 @@ func TestEnclaveProvisionHostRequiresCurrentBindings(t *testing.T) {
 	client.close()
 	if err := client.provisionHost(nil); !errors.Is(err, ErrEnclaveNoProvider) || calls != 1 {
 		t.Fatal("closed client retried provisioning")
+	}
+}
+
+// The request for a booting room's keys outlasts the broker's wait for them, which is longer than any one request's bound:
+// the broker takes one nonce for a room, so a request cut short can't be made again (ATTACH-16).
+func TestEnclaveRoomKeysRequestOutlastsTheBoot(t *testing.T) {
+	hold := DefaultEnclaveSettings().AttestingTimeout
+	if hold <= DefaultInferSettings().ComputeServiceRequestTimeout {
+		t.Fatalf("a room's %s to boot is within one request's bound", hold)
+	}
+	asked := errors.New("asked")
+	for _, c := range []struct {
+		name string
+		hold time.Duration
+		call func(ctx context.Context, client *EnclaveClient) error
+	}{
+		{name: "the room's keys", hold: hold, call: func(ctx context.Context, client *EnclaveClient) error {
+			_, err := client.roomKeys(ctx, testEnclaveClientId, bytes.Repeat([]byte{0x5c}, client.formats.NonceByteCount), hold)
+			return err
+		}},
+		{name: "any other read", call: func(ctx context.Context, client *EnclaveClient) error {
+			_, err := client.Get(ctx, testEnclaveClientId)
+			return err
+		}},
+	} {
+		start, bound := time.Now(), time.Time{}
+		client := newTestEnclaveClient(t, testEnclaveClientBrokerUrl, &testComputeCredentials{tokens: []string{"synthetic-room-token"}}, func(request *http.Request) (*http.Response, error) {
+			bound, _ = request.Context().Deadline()
+			return nil, asked
+		})
+		if err := c.call(t.Context(), client); err == nil {
+			t.Fatalf("%s answered", c.name)
+		}
+		least, most := start.Add(c.hold), time.Now().Add(c.hold+DefaultInferSettings().ComputeServiceRequestTimeout)
+		if !bound.After(least) || bound.After(most) {
+			t.Errorf("%s is bound to %s from its start, not to its hold of %s and a request's own", c.name, bound.Sub(start), c.hold)
+		}
 	}
 }

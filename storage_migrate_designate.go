@@ -21,6 +21,9 @@
 //	once        a move already recorded and not done is answered again rather than recorded twice
 //	            (storageMoveProposeOnce): the same reason, whole or merge, source and destinations
 //
+// Each names what its source holds of every repo, counted as it is recorded, which the bar shows before anyone starts
+// it. A host that runs no evs client counts nothing.
+//
 // A whole move's run fails closed (storage_migrate_whole.go), so these record the bar's moves and the wizard's
 // choices. A merge runs through the engine's merge provider (storage_migrate_scoped_merge.go), with the island the
 // device left reopened as its source (storage_component_source.go).
@@ -92,7 +95,7 @@ func (self *Sidecar) ProposeStorageMoves(ctx context.Context) (*SidecarMigration
 	if len(repos) == 0 {
 		return nil, nil
 	}
-	proposal.Repos = repos
+	proposal.Repos, proposal.Count = repos, self.EvsClient() != nil
 	return storageMoveProposeOnce(ctx, engine, proposal, true)
 }
 
@@ -166,7 +169,8 @@ func (self *Sidecar) proposeIslandMerge(ctx context.Context, holderId Id, genesi
 	if len(repos) == 0 {
 		return nil
 	}
-	proposal.Repos = repos
+	// counted while this device still reads its island: once joined it no longer does
+	proposal.Repos, proposal.Count = repos, self.EvsClient() != nil
 	_, err = storageMoveProposeOnce(ctx, engine, proposal, false)
 	return err
 }
@@ -234,6 +238,7 @@ func (self *Sidecar) proposeStoreMove(ctx context.Context, params *StorageMovePa
 			Mode: params.Mode, HolderId: &holderId, GenesisSha256: bytes.Clone(genesis),
 		}},
 		Repos: repos,
+		Count: self.EvsClient() != nil,
 	}, true)
 }
 
