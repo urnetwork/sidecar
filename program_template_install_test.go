@@ -117,8 +117,12 @@ func (self *templateFixture) Check(ctx context.Context, check sidecar.ProgramTem
 		return []byte(`[{"filePath":"web.ts","messages":[]}]`), 0, nil
 	case "vitest":
 		return []byte(`{"testResults":[{"assertionResults":[{"fullName":"example","status":"passed"}]}]}`), 0, nil
-	case "junit":
+	case "junit", "nextest":
 		return []byte(`<testsuite><testcase name="example"/></testsuite>`), 0, nil
+	case "import-linter":
+		return []byte("Contracts: 1 kept, 0 broken.\n"), 0, nil
+	case "cargo-deny":
+		return []byte(`{"type":"summary","fields":{}}`), 0, nil
 	case "pyright":
 		return []byte(`{"generalDiagnostics":[]}`), 0, nil
 	case "json":
