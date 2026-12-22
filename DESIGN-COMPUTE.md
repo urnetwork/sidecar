@@ -560,7 +560,7 @@ A Google AI plan's runs (§46) add Google, which the person already uses, and fo
 | A TEE provider's instance E2E keys, Chutes' and Partner P's | made in its TEEs | the TEE's software, the serving code included where it is unmeasured (§4.5) |
 | A device's SSH key | its keychain, registered with `KeyRegister` | as its identity key |
 | Gateway tokens | the daemon's sealed store, as hashes, each with the harness process its mint showed, which makes it a run handle (§8.9); the harness's memory for an hour | same-user processes, within the grant's budget, and through a run handle only under its process's marks (§8.9) |
-| URnetwork's provider API keys | vault; the `computeservice` hosts | insiders; spends URnetwork's provider balances |
+| URnetwork's provider API keys | vault; the `computeservice` hosts, and `taskworker`'s, whose hourly balance check alone uses them (§10.4), with a key that only reads where the provider offers one | insiders; spends URnetwork's provider balances |
 | API-key hotkeys K_P | a rate-limited signer on the `computeservice` hosts (§10.5) | insiders with account access can use provider credit and control its VMs. A completed top-up leaves the deposit empty |
 | The compute mint coldkey | treasury signer | the TAO used during a top-up (§10.4) |
 | The treasury’s Prime account | Coinbase Prime with withdrawals limited to approved destinations (§10.5) | authorized operators paying for provider credit |
@@ -4530,6 +4530,8 @@ For URnetwork, gamma is a way to prepay a provider, not a token anyone holds: UR
 
 **Provider balances (QD-1776).** Separate providers’ prepaid balances from the chain wallets. For gamma providers set the treasury to page below three forecast days and replenish to seven. Providers paid by card or otherwise marked `method: manual` retain five and fourteen days respectively. A gamma provider can hold a week’s spending. CO-53’s two-day statement about a wallet does not cap that prepaid balance. Web search keeps its two-day wallet limit.
 
+**Who reads them (2026-12-22).** `taskworker` reads each account `compute_gamma.yml` lists, hourly, through that provider's own adapter, with the provider keys in its own vault's `compute-providers.yml`, the one file its adapters may name. It starts no check where the file lists no account whose adapter the release enables in that env. It holds no K_P, whose signer stays on the `computeservice` hosts alone (§10.5), so those hosts read the account whose read K_P signs, Chutes' paid in gamma. SayGM's read is signed by K_P too: until G-PROV-saygm passes and the compute hosts read it, a listed SayGM account pages as unreadable. A provider paid in gamma is asked at the API host the newest verified policy pins, so a worker with no verified policy reads none of them and pages rather than guess a host.
+
 **Chain stop (QD-1738, QD-1739, QD-1774).** §14.10’s durable platform and operator stops apply before admission and signing. Both watchers trigger them. Two distinct operators clear the same stop.
 
 **Operator top-up (QD-1636, QD-1637, QD-1638).** Every hour compare the last provider balance with trailing spend and the forecast below. Page the operator at the applicable threshold. Show the treasury and provider accounts through `sidecarctl compute treasury status` and `sidecarctl compute payout status`. The page moves no funds.
@@ -5618,7 +5620,7 @@ A script touches one hash tag, as production's Redis Cluster requires: a network
 | `compute_enclave_meter` | 10 min | `enclave_run` charges and next holds (§9.6) |
 | `compute_provider_prices` | hourly | provider prices into the catalog; margin alarms; each direct provider's costliest worst case for the exposure rule, a rise paging (§6.6) |
 | `compute_model_mirror` | when a manifest adds a file | copies the file from Hugging Face's `litert-community` at its pinned commit into the api's store, checks it against the index the release's tooling computed, and only then serves it (§6.5) |
-| Provider balance check | hourly | compare balances with trailing spend and page for an operator top-up (§10.4) |
+| `compute_provider_balance` | hourly, where `compute_gamma.yml` lists an account whose adapter the release enables here | compare balances with trailing spend and page for an operator top-up (§10.4) |
 | Bittensor wallet check | hourly | compare transaction counts with recorded operations and trigger the independent stop on unexplained activity (§14.10) |
 | `compute_direct_topup` | hourly | for Partner P and the authorized Chutes fallback only: its account's balance read, and a transfer, in US dollars, or in USDC in Chutes' fallback, requested from an operator when it falls under the rail's lead time plus 1.5 days of forecast (§10.10) |
 | `compute_reconcile` | daily; web search's at 04:00 UTC | §10.7, with each provider's direct-call overruns by day, with no network (§44.4); the day before's web search balance (§21.8) |
