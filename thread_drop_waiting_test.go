@@ -113,43 +113,47 @@ func TestThreadWaitingDropIsCarriedOutByItsHolder(t *testing.T) {
 	}
 }
 
-// The sheet reads the folder again where the work moved on since the last scan, so what it lists is what is there.
+// The sheet reads the folder again where the work moved on since the last scan, so what it lists is what is there. It does
+// so too for a thread the vault has yet to take (THR-12).
 func TestThreadDropSheetShowsTheWorkAsItIsNow(t *testing.T) {
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	repo, linked := filepath.Join(root, "repo"), filepath.Join(root, "feature")
-	threadTestGit(t, root, "init", "-q", "-b", "main", repo)
-	threadTestGit(t, repo, "commit", "-q", "--allow-empty", "-m", "Initial")
-	threadTestGit(t, repo, "worktree", "add", "-qb", "feature", linked)
-	threadTestWrite(t, linked, "notes", "first\n")
-	h, store, evs := threadDropFixture(t, root)
-	ctx := t.Context()
-	scan, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: repo})
-	if err != nil {
-		t.Fatal(err)
-	}
-	finding := threadTestFindings(scan)["worktree:feature"]
-	finding.Source = ThreadSource{Kind: ThreadSourceFolder, Folder: root}
-	filed := threadActionFixture(t, store, finding)
-	choice := &ThreadChoice{Id: threadReviewId(filed.Thread.Id), Verb: ThreadDrop}
-	first, err := h.PreviewThread(ctx, choice)
-	if err != nil {
-		t.Fatal(err)
-	}
-	threadTestWrite(t, linked, "notes", "first\nsecond\n")
-	if err := h.ApplyThread(ctx, choice, first.Digest, SidecarActConfirmed); err == nil || len(evs.body) != 0 {
-		t.Fatalf("a changed file was removed under the earlier sheet: %v", err)
-	}
-	second, err := h.PreviewThread(ctx, choice)
-	if err != nil || second.Digest == first.Digest || len(second.Loss.Files) != 1 || second.Loss.Files[0].Size != int64(len("first\nsecond\n")) {
-		t.Fatalf("the sheet after the change %+v, %v", second, err)
-	}
-	if err := h.ApplyThread(ctx, choice, second.Digest, SidecarActConfirmed); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(linked); !os.IsNotExist(err) {
-		t.Fatalf("the worktree stands after its drop: %v", err)
+	for _, pending := range []bool{false, true} {
+		root, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		repo, linked := filepath.Join(root, "repo"), filepath.Join(root, "feature")
+		threadTestGit(t, root, "init", "-q", "-b", "main", repo)
+		threadTestGit(t, repo, "commit", "-q", "--allow-empty", "-m", "Initial")
+		threadTestGit(t, repo, "worktree", "add", "-qb", "feature", linked)
+		threadTestWrite(t, linked, "notes", "first\n")
+		h, store, evs := threadDropFixture(t, root)
+		ctx := t.Context()
+		scan, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: repo})
+		if err != nil {
+			t.Fatal(err)
+		}
+		finding := threadTestFindings(scan)["worktree:feature"]
+		finding.Source = ThreadSource{Kind: ThreadSourceFolder, Folder: root}
+		store.log.(*threadTestLog).held = pending
+		filed := threadActionFixture(t, store, finding)
+		choice := &ThreadChoice{Id: threadReviewId(filed.Thread.Id), Verb: ThreadDrop}
+		first, err := h.PreviewThread(ctx, choice)
+		if err != nil {
+			t.Fatal(err)
+		}
+		threadTestWrite(t, linked, "notes", "first\nsecond\n")
+		if err := h.ApplyThread(ctx, choice, first.Digest, SidecarActConfirmed); err == nil || len(evs.body) != 0 {
+			t.Fatalf("a changed file was removed under the earlier sheet: %v", err)
+		}
+		second, err := h.PreviewThread(ctx, choice)
+		if err != nil || second.Digest == first.Digest || len(second.Loss.Files) != 1 || second.Loss.Files[0].Size != int64(len("first\nsecond\n")) {
+			t.Fatalf("the sheet after the change %+v, %v", second, err)
+		}
+		if err := h.ApplyThread(ctx, choice, second.Digest, SidecarActConfirmed); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(linked); !os.IsNotExist(err) {
+			t.Fatalf("the worktree stands after its drop: %v", err)
+		}
 	}
 }

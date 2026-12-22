@@ -8,6 +8,7 @@ package sidecar
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -108,6 +109,54 @@ func TestMemberSearchListsAParkedDevicesOwnVaultAsConsentPending(t *testing.T) {
 	}
 	if !acl.ConsentedFor(phone.sidecarId, dana) || memberSearchConsentPending(acl, phone.sidecarId, acl.Repo(vault)) || pending.valid() {
 		t.Fatal("the vault still waits for consent once Dana confirmed her phone")
+	}
+}
+
+// A repo the device has keys of and has never read is followed and leased, with no ref a query could scan yet.
+func TestMemberSearchFollowsARepoThisDeviceHasNotRead(t *testing.T) {
+	net := newTestConfigNet(t)
+	keys, generations := gkmTestLadder(t, newGkmTestSigner("search"))
+	repoId := keys[0].RepoId()
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		Header: net.header(), RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL,
+	})
+	source, _ := newTestMemberReposOf(t, net, net.owner, testConfigId("directory repo"))
+	held, err := (&gkmHeldGeneration{generation: generations[0], key: keys[0]}).encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := source.host.running.instance.secrets(net.networkId, gkmUpkeepSecretsNamespace).Put(gkmGenerationRecordName(repoId, 1), held); err != nil {
+		t.Fatal(err)
+	}
+	source.evs = newEvsTestClient(t, nil, newEvsTestStore(t)).client
+	source.evs.args.NetworkId = net.networkId
+	syncWorld := newTestSyncWorld(t, false)
+	source.syncer, source.policy = syncWorld.sync, newTestEngineWorld(t, nil).policy
+	refKey, err := NewEvsRefKey(keys[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	mainRefId, err := EvsRefId(refKey, EvsMainRefName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leased := []Id{}
+	source.lease = func(repoId Id, ref *SearchScopeRef) *memberSearchLease {
+		leased = append(leased, repoId, ref.indexId())
+		return &memberSearchLease{cancel: func() {}}
+	}
+	for range 2 {
+		repos, err := source.Repos(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		index := slices.IndexFunc(repos, func(repo *SearchScopeRepo) bool { return repo.RepoId == repoId })
+		if index < 0 || len(repos[index].Refs) != 0 {
+			t.Fatalf("the unread repo among %d repos, at %d", len(repos), index)
+		}
+	}
+	if !slices.Equal(leased, []Id{repoId, mainRefId}) || syncWorld.sync.refs[[2]Id{repoId, mainRefId}] == nil {
+		t.Fatalf("leased %v, want the main ref %s once", leased, mainRefId)
 	}
 }
 

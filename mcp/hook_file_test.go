@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -79,11 +80,66 @@ func TestFileEditorHookPrompt(t *testing.T) {
 	if err := harness.Hook(prompt); err != nil || reply.Lines() != "" {
 		t.Fatalf("repeated save %v", err)
 	}
+	// a hook that left before its answer read nothing, so the next prompt tells the save again, and only once
+	network.saved.Sequence++
+	gone := make(chan struct{})
+	if err := harness.Hook(prompt); err != nil || len(reply.Saves) != 1 {
+		t.Fatalf("the save after the first got %q, %v", reply.Lines(), err)
+	}
+	close(gone)
+	reply.settle(t.Context(), gone)
+	if err := harness.Hook(prompt); err != nil || len(reply.Saves) != 1 {
+		t.Fatalf("a save no hook read got %q at the next prompt, %v", reply.Lines(), err)
+	}
+	reply.settle(t.Context(), nil)
+	if err := harness.Hook(prompt); err != nil || reply.Lines() != "" {
+		t.Fatalf("a save the hook read was told again: %v", err)
+	}
 	network.saved.Sequence++
 	network.saved.FileId = sidecar.NewId()
 	if err := harness.Hook(prompt); err != nil || reply.Lines() != "" {
 		t.Fatalf("replaced file %v", err)
 	}
+}
+
+// The person's save reaches the hook before it leaves, though the session's registration takes as long as the network
+// does: the hook leaves after the same bound the registration is waited for.
+func TestFileEditorHookPromptIsNotHeld(t *testing.T) {
+	restore := newRestoreTestEnv(t)
+	env := newIngestTestEnv(t)
+	env.cwd = restore.dir
+	env.restore = NewRestorePoints(&RestorePointsArgs{Clock: env.clock, Ingest: env.server.settings.Ingest})
+	env.install()
+	network := &testFilePromptNetwork{fakeMcpToolNetwork: newFakeMcpToolNetwork(env.network), folder: env.cwd, saved: sidecar.FilePromptSave{FileId: sidecar.NewId(), Path: "committed.txt", Sequence: 1, Added: 2, Removed: 1, Hour: 14, Minute: 5}}
+	network.identity.NetworkId = env.networkId
+	reply := &HookFileReply{}
+	harness := sidecartest.NewFakeHarness(env.table, env.terminal.Identity.Pid, sidecartest.FakeHarnessClaudeCode, env.cwd, func(hello *sidecar.DaemonHello, payload []byte) error {
+		return env.server.handleHook(t.Context(), hello, env.networkId, network, &HookEventParams{Payload: payload, ByteCount: int64(len(payload))}, reply)
+	})
+	if err := harness.SessionStart("s1", "startup"); err != nil {
+		t.Fatal(err)
+	}
+	if err := harness.ToolCall("s1", false, "Read", map[string]any{"file_path": filepath.Join(env.cwd, "committed.txt")}); err != nil {
+		t.Fatal(err)
+	}
+	network.saved.Sequence++
+	ingest := env.server.settings.Ingest
+	ingest.HookExitTimeout, ingest.AttachedObserveTimeout = time.Hour, time.Hour
+	release := make(chan struct{})
+	testAttachedHookRelay(env.hookTestEnv, harness, func() bool { <-release; return false })
+	finished := make(chan error, 1)
+	go func() {
+		finished <- harness.Hook(harness.Payload("s1", "UserPromptSubmit", map[string]any{"prompt": "next"}))
+	}()
+	select {
+	case err := <-finished:
+		if err != nil || len(reply.Saves) != 1 {
+			t.Errorf("the prompt was told %q, %v", reply.Lines(), err)
+		}
+	case <-time.After(mcpTestTimeout):
+		t.Error("the person's save waited for the registration")
+	}
+	close(release)
 }
 
 // The executable and birth time must match the live process. The
