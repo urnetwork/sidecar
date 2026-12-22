@@ -97,6 +97,8 @@ type fs145Fault struct {
 	// is public, on a chip the policy revokes, in place of the family's VLEK
 	family     string
 	publicVcek bool
+	// the evidence another VM gave, by its stack, in place of this VM's own; zero for its own
+	copied sidecar.Id
 	// the check the person's refusal names, empty where a caller asks for none
 	check string
 }
@@ -116,6 +118,8 @@ type fs145Tee struct {
 	stateLock sync.Mutex
 	next      *fs145Fault
 	faults    map[sidecar.Id]fs145Fault
+	// the last evidence each VM gave, by its stack
+	quotes map[sidecar.Id]*sidecar.EnclaveGuestQuote
 }
 
 // The TEE, its forger, and the world's enclave settings: a policy from computetest's FakeComputePolicy pinning the
@@ -133,7 +137,10 @@ func newFs145Tee(net *Net, policies *computetest.FakeComputePolicy) (*fs145Tee, 
 		return nil, nil, err
 	}
 	context.AfterFunc(net.Context(), forged.Close)
-	self := &fs145Tee{tee: tee, forged: forged, tdx: tee.TdxImage("fs145 ur-enclave"), snp: tee.SnpImage("fs145 ur-enclave"), faults: map[sidecar.Id]fs145Fault{}}
+	self := &fs145Tee{
+		tee: tee, forged: forged, tdx: tee.TdxImage("fs145 ur-enclave"), snp: tee.SnpImage("fs145 ur-enclave"),
+		faults: map[sidecar.Id]fs145Fault{}, quotes: map[sidecar.Id]*sidecar.EnclaveGuestQuote{},
+	}
 	root := sha256.Sum256([]byte("fs145 ur-enclave payload"))
 	tdxProfile := tee.TdxProfile("gcp-tdx-"+fs145ImageVersion, self.tdx, false)
 	snpProfile := tee.SnpProfile("aws-snp-"+fs145ImageVersion, self.snp)
@@ -196,6 +203,27 @@ func (self *fs145Tee) faultOf(stackId sidecar.Id) fs145Fault {
 // See sidecartest.CloudFakeTee.
 func (self *fs145Tee) Quote(ctx context.Context, cloud string, stackId sidecar.Id, reportData [64]byte) (*sidecar.EnclaveGuestQuote, error) {
 	fault := self.faultOf(stackId)
+	quote, err := self.quote(cloud, stackId, fault, reportData)
+	if err != nil {
+		return nil, err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.quotes[stackId] = quote
+	return quote, nil
+}
+
+// What stackId's VM says of reportData in fault.
+func (self *fs145Tee) quote(cloud string, stackId sidecar.Id, fault fs145Fault, reportData [64]byte) (*sidecar.EnclaveGuestQuote, error) {
+	if fault.copied != (sidecar.Id{}) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		quote := self.quotes[fault.copied]
+		if quote == nil {
+			return nil, fmt.Errorf("the VM of %s gave no evidence to copy", fault.copied)
+		}
+		return quote, nil
+	}
 	if fault.plain {
 		// A plain VM can send text but has no report. Use the verifier's
 		// "no quote" vector. An empty answer stops the guest before enrollment

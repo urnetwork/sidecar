@@ -201,7 +201,7 @@ func TestHumanInputEventAuthorityAndRendering(t *testing.T) {
 		Fields:      []HumanInputField{{Kind: "code", Label: "synthetic\x1b[2J field"}},
 	}, time.Date(2026, 1, 2, 10, 42, 0, 0, time.UTC))
 	event := func() *HarnessEvent { return newHarnessEventOf(HarnessEventHumanInput, "input", input) }
-	if _, err := world.harness.Emit(agent.Id(), event()); !errors.Is(err, ErrHarnessEventInvalid) {
+	if err := world.harness.Emit(agent.Id(), event()); !errors.Is(err, ErrHarnessEventInvalid) {
 		t.Fatalf("a tool or a client said a stand-in waits: %v", err)
 	}
 	withheld, err := json.Marshal(event().WithholdWork())
