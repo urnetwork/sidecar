@@ -327,6 +327,8 @@ type harnessAgent struct {
 	remoteChildren map[Id]harnessRemoteReference
 	ordinaryPrompt bool
 	promptProgram  *harnessPromptProgram
+	// The pairing follows the agent's card. A launched child's and a named program's run keep their definition's.
+	cardMentor bool
 	// the plan the program declares, until the first prompt starts from it, and the one the person approved, until the
 	// run settles (program_kept_work.go)
 	programWork         *AgentWorkPlan
@@ -611,6 +613,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		harness:      self,
 		id:           agentId,
 		statusCardId: registration.statusCardId,
+		cardMentor:   spec.Parent == nil && spec.Program == nil,
 		name:         name,
 		spec:         &specCopy,
 		programPlans: personal,
