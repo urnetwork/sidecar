@@ -597,9 +597,17 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if err != nil {
 		return nil, err
 	}
-	runArgs := &HarnessRunArgs{harness: self, RunId: runId, AgentId: agentId, Program: program, AgentName: spec.Name, Runs: self.runs, Gate: self.gate, Approvals: self.approvals,
+	// a prompt program's definition names its agents as they registered, and any other names the agent its caller asked for
+	definedName := spec.Name
+	if newPromptProgram || definedName == "" {
+		definedName = name
+	}
+	runArgs := &HarnessRunArgs{harness: self, RunId: runId, AgentId: agentId, Program: program, AgentName: definedName, Runs: self.runs, Gate: self.gate, Approvals: self.approvals,
 		AutoVerdicts: self.autoVerdicts, Emit: self.Emit, TaintReasons: start.taintReasons, Marks: start.marks,
 		billingAgentId: registration.billingAgentId, AffinityRunId: self.affinityRunIdOf(start, start.parentHead)}
+	if start.parent != nil {
+		runArgs.Launch = &RunLaunch{ParentRunId: start.parent.run.Id(), Name: name, Model: resolution.Name, Profile: string(profile), Tools: toolCeiling}
+	}
 	if spec.Asker != nil {
 		// a subagent starts tainted, whatever its asker's own taint, and its file names who asked (§51.11)
 		runArgs.Asker = spec.Asker.clone()

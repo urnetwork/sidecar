@@ -96,6 +96,20 @@ const (
 	RunTaintMcpSubagent RunTaintReason = "mcp_subagent"
 )
 
+// What a launched agent runs on, which its run file keeps so that a prompt program's export can name the agents its
+// runs launched (DESIGN-COMPUTE §29.4, QD-1647). Its instructions are its run's first prompt, which the record alone
+// holds.
+type RunLaunch struct {
+	// The launching agent's run.
+	ParentRunId Id `json:"parent_run_id"`
+	// The name it registered, by which the program's page and its other agents know it.
+	Name    string `json:"name"`
+	Model   string `json:"model"`
+	Profile string `json:"profile"`
+	// Empty for the profile's whole set.
+	Tools []string `json:"tools,omitempty"`
+}
+
 // The session that asked a subagent's run (§51.11's record): what its run file names.
 type RunAsker struct {
 	// The asking session's agent, by label, and its durable id in this network where the session has one.
@@ -134,6 +148,8 @@ type RunFile struct {
 	// They select the runs a program's history export reads, and prove nothing: the run's signed root does (QD-2057).
 	Program   *Id    `json:"program,omitempty"`
 	AgentName string `json:"agent_name,omitempty"`
+	// How another of the program's agents launched the run's, nil for an agent the person or a schedule started.
+	Launch *RunLaunch `json:"launch,omitempty"`
 	// A scheduled run always waits for a person on its parked approvals,
 	// including after the daemon restarts. This marker grants no access.
 	Scheduled bool `json:"scheduled,omitempty"`
@@ -178,6 +194,11 @@ func (self *RunFile) clone() *RunFile {
 	}
 	if self.Asker != nil {
 		cloned.Asker = self.Asker.clone()
+	}
+	if self.Launch != nil {
+		launch := *self.Launch
+		launch.Tools = slices.Clone(self.Launch.Tools)
+		cloned.Launch = &launch
 	}
 	return &cloned
 }
