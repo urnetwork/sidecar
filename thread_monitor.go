@@ -533,6 +533,10 @@ func (self *ThreadMonitor) scan(ctx context.Context, source ThreadSource) error 
 			result.backlog(now, counted, historical)
 		}
 		args := &ThreadReconcileArgs{Store: self.store, Scan: result, Source: source}
+		if source.Kind == ThreadSourceSession {
+			// a session's scan is its end check, and what its agent filed itself keeps the agent's word (§36.10)
+			args.Found = func(string) bool { return true }
+		}
 		if source.Kind == ThreadSourceFolder {
 			args.FileIf = func(thread *Thread) bool {
 				key := thread.Key()
