@@ -41,17 +41,15 @@ type EnrolledDirectInferTestArgs struct {
 	// settle route, its charge checked as the device checks it, in place of
 	// Settlement.
 	SettleAtBroker bool
-	// Whether the member's harness.cache_longer choice is read before a longer
-	// lifetime or a renewal is bought, as the release's router reads it; false
-	// buys neither.
+	// Set by a caller from before the router read the member's
+	// harness.cache_longer choice in every case, as the release's does.
 	CacheLonger bool
 	// The production TEE path over private evidence hosts, in TeePath's place
 	// (infer_tee_path_testhooks.go).
 	Tee *EnrolledTeeInferTestArgs
 	// A private scripted direct path in place of the shipped one, for a provider API no shipped half speaks yet.
-	// Its router reads the member's harness.cache_longer choice, as with CacheLonger.
 	DirectPath InferRemotePath
-	// The router's clock, which times the gaps between a run's calls; nil for Clock's.
+	// The router's clock, which times the gaps between a run's calls; nil for Clock.
 	RouterClock Clock
 }
 
@@ -170,15 +168,11 @@ func NewEnrolledDirectInferForTest(args *EnrolledDirectInferTestArgs) (*Enrolled
 		paths[InferCatalogKindPlan] = &planPath{settings: plans, infer: settings, clock: clock, store: device.PlanStore,
 			tokens: device.PlanTokenSource, http: device.planHttpClient}
 	}
-	routerArgs := &inferRouterArgs{
-		Settings: settings, Log: device.log, Clock: routerClock, RemoteCatalog: catalog, Usage: shares.count,
+	router, err := newInferRouter(&inferRouterArgs{
+		Settings: settings, Log: device.log, Clock: routerClock, RemoteCatalog: catalog, Usage: shares.count, CacheLonger: device.HarnessCacheLonger,
 		RemotePaths: &inferRemotePaths{paths: paths},
 		Checker:     newInferSourceChecker(settings, sources, nil),
-	}
-	if args.CacheLonger || args.DirectPath != nil {
-		routerArgs.CacheLonger = device.HarnessCacheLonger
-	}
-	router, err := newInferRouter(routerArgs)
+	})
 	if err != nil {
 		return nil, err
 	}
