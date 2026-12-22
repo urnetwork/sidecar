@@ -19999,7 +19999,7 @@ back      `ur update --rollback` renames the link back to the kept previous rele
 
 Each `sudo` step is a plain system command, `install`, `tar`, `ln` or `mv`, shown in the preview as it will run, so the person sees what root does. `ur` itself never runs as root (R-UPD-8).
 
-So `hook.event` is the one call that two releases share. A release changes a hook's hello and that call's parameters only in ways the release before it reads: the old daemon refuses a field it doesn't know, and with it the event.
+So `hook.event` is the one call that two releases share. A release changes a hook's hello and that call's parameters only in ways the release before it reads: a daemon refuses a hello with a field it doesn't know, and an event that also asks for the session's task where its parameters have one, and the event is lost with either.
 
 ### 45.9 Updating a package install
 
