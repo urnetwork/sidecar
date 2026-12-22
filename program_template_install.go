@@ -211,7 +211,7 @@ func (self *ProgramSettings) firstTemplateRun(ctx context.Context, workspace Pro
 		count, err := io.Copy(digest, io.LimitReader(artifact, self.TemplateToolMaxByteCount+1))
 		closeErr := artifact.Close()
 		if err != nil || closeErr != nil || count == 0 || count > self.TemplateToolMaxByteCount || ProgramSha256(digest.Sum(nil)) != expected || expected != preview.ToolPins[key] || expected == (ProgramSha256{}) {
-			return fmt.Errorf("%w: %s failed verification", ErrProgramInvalid, check.Tool)
+			return templateToolMismatch(check)
 		}
 		verified[key] = expected
 	}
