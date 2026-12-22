@@ -236,7 +236,7 @@ func (self *harnessAgent) startDeadline(input *harnessInput) {
 		reading.Due, reading.Source = time.Time{}, HarnessDeadlineNone
 	}
 	if !self.spec.programStart && reading.Source != HarnessDeadlineProgram && input.origin != nil && input.origin.Kind == HarnessOriginPerson {
-		if due := harnessRequestDeadline(input.text, requested, self.harness.deadlineZone); !due.IsZero() {
+		if due := harnessRequestDeadline(input.text, requested, self.harness.personZone()); !due.IsZero() {
 			reading.Due, reading.Source = due, HarnessDeadlinePerson
 		}
 	}
