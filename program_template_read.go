@@ -220,6 +220,9 @@ func templateTestReport(reader string, output []byte) ([]string, error) {
 
 // Reads only the expected structure for each tool. The service never interprets messages as instructions.
 func templateReadCheck(reader string, output []byte, exit int) ([]string, error) {
+	if findings, known, err := templateLintFindings(reader, output, exit); known {
+		return findings, err
+	}
 	// Exit one can denote findings. No larger code or killed process proves
 	// the scan ran to completion, even when the partial output decodes.
 	if exit < 0 || exit > 1 {
