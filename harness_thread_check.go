@@ -564,13 +564,22 @@ func harnessThreadProseQuestions(text string, settings *ThreadSettings) []string
 		if !strings.HasSuffix(strings.TrimRight(sentence, "\"*"), "?") {
 			continue
 		}
-		opening := strings.ToLower(strings.TrimLeftFunc(sentence, func(r rune) bool { return !unicode.IsLetter(r) }))
-		for _, candidate := range settings.ProseOpenings {
-			if strings.HasPrefix(opening, candidate+" ") || opening == candidate+"?" {
-				questions = append(questions, strings.TrimLeftFunc(sentence, func(r rune) bool { return !unicode.IsLetter(r) }))
-				break
-			}
+		sentence = strings.TrimLeftFunc(sentence, func(r rune) bool { return !unicode.IsLetter(r) })
+		if ThreadProseOpening(sentence, settings) != "" {
+			questions = append(questions, sentence)
 		}
 	}
 	return questions
+}
+
+// The entry of settings' prose list that sentence opens with, empty for none: what a question the check found was filed
+// for, which the bench holds against the ones that were none (§36.17).
+func ThreadProseOpening(sentence string, settings *ThreadSettings) string {
+	opening := strings.ToLower(sentence)
+	for _, candidate := range threadSettingsOr(settings).ProseOpenings {
+		if strings.HasPrefix(opening, candidate+" ") || opening == candidate+"?" {
+			return candidate
+		}
+	}
+	return ""
 }
