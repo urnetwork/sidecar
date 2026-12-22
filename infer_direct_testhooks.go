@@ -30,6 +30,15 @@ type EnrolledDirectInferTestArgs struct {
 	// A private scripted TEE path, where a scenario needs to exercise the
 	// consumers of its result through the enrolled router.
 	TeePath InferRemotePath
+	// A local engine and the manifest its models are listed from, as a desktop's
+	// daemon has them, so local and remote models share the one router. Nil reads
+	// this build's manifest and runs no local model.
+	Engine   InferLocalEngine
+	Manifest *InferManifest
+	// Whether each call settles through the release's keeper at the broker's
+	// settle route, its charge checked as the device checks it, in place of
+	// Settlement.
+	SettleAtBroker bool
 }
 
 // The device-facing surfaces over a fixture's policy and transport.
@@ -86,10 +95,24 @@ func NewEnrolledDirectInferForTest(args *EnrolledDirectInferTestArgs) (*Enrolled
 	if args.Marks != nil {
 		sources.Marks = args.Marks
 	}
+	settlement := args.Settlement
+	if args.SettleAtBroker {
+		if settlement != nil {
+			return nil, errors.New("direct inference fixture settles at the broker or in the test, not both")
+		}
+		keeper, err := NewInferDirectSettlementKeeper(device.ctx, &InferDirectSettlementKeeperArgs{
+			Settings: settings, Broker: broker, Charges: &inferSidecarChargeCheck{sidecar: device},
+			Clock: device.clock, Log: device.log,
+		})
+		if err != nil {
+			return nil, err
+		}
+		settlement = keeper
+	}
 	path, err := NewInferDirectPath(&InferDirectPathArgs{
 		Settings: settings, Broker: broker, Gate: args.Policy,
 		Salts: &inferSidecarDirectSalts{sidecar: device}, Egress: args.Egress, RootCAs: args.ProviderRoots,
-		Settlement: args.Settlement, Reporter: args.Reporter, Clock: device.clock, Log: device.log,
+		Settlement: settlement, Reporter: args.Reporter, Clock: device.clock, Log: device.log,
 	})
 	if err != nil {
 		return nil, err
@@ -99,12 +122,15 @@ func NewEnrolledDirectInferForTest(args *EnrolledDirectInferTestArgs) (*Enrolled
 		paths[InferCatalogKindTee] = args.TeePath
 	}
 	router, err := newInferRouter(&inferRouterArgs{
-		Settings: settings, Log: device.log, Clock: device.clock, RemoteCatalog: catalog,
+		Settings: settings, Log: device.log, Clock: device.clock, Manifest: args.Manifest, RemoteCatalog: catalog,
 		RemotePaths: &inferRemotePaths{paths: paths},
 		Checker:     newInferSourceChecker(settings, sources, nil),
 	})
 	if err != nil {
 		return nil, err
+	}
+	if args.Engine != nil {
+		router.setLocalEngine(args.Engine)
 	}
 	return &EnrolledDirectInferTest{
 		Router: router, Broker: client, Disclosures: registry, Acks: acks,
@@ -145,6 +171,34 @@ func (self *EnrolledDirectInferTest) InstallOnDevice() error {
 	return nil
 }
 
+// Makes this fixture's broker client the device's own, so what else reaches the
+// broker, an approved budget raise or a paid web search, takes the same
+// transport.
+func (self *EnrolledDirectInferTest) InstallBroker() error {
+	return self.device.installComputeComponentForTest(computeServiceComponentName, self.Broker)
+}
+
+// Replaces one built component of an enrolled test device.
+func (self *Sidecar) installComputeComponentForTest(name string, component any) error {
+	components, ok := self.compute.Load().(*sidecarComputeComponents)
+	if !ok {
+		return ErrComputeComponentUnavailable
+	}
+	if _, err := components.component(name); err != nil {
+		return err
+	}
+	entries := slices.Clone(components.entries)
+	for index, entry := range entries {
+		if entry.registration.name == name {
+			entries[index] = &sidecarComputeEntry{registration: entry.registration, component: component}
+		}
+	}
+	if !self.compute.CompareAndSwap(components, &sidecarComputeComponents{entries: entries}) {
+		return ErrComputeComponentUnavailable
+	}
+	return nil
+}
+
 // Uses the enrolled device's authenticated compute protocol.
 type enrolledDirectInferTestBroker struct {
 	client  *ComputeServiceClient
@@ -163,4 +217,13 @@ func (self *enrolledDirectInferTestBroker) FetchCatalog(ctx context.Context) (*p
 // Uses the current catalog version and the broker's measured clock offset.
 func (self *enrolledDirectInferTestBroker) Authorize(ctx context.Context, ask func(uint64, time.Time) *protocol.InferAuthorizeRequest) (*protocol.InferAuthorizeAnswer, error) {
 	return inferDirectAuthorizeWithCatalog(ctx, self.client, self.catalog, self.client.settings, ask)
+}
+
+// Settles a call on the transport that authorized it.
+func (self *enrolledDirectInferTestBroker) Settle(ctx context.Context, request *protocol.InferSettleRequest) (*protocol.InferSettleAnswer, error) {
+	answer := &protocol.InferSettleAnswer{}
+	if err := self.client.Post(ctx, inferDirectSettlePath, request, answer, self.client.settings.DirectSettleAnswerMaxByteCount); err != nil {
+		return nil, err
+	}
+	return answer, nil
 }
