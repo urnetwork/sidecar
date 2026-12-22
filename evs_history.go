@@ -4,7 +4,8 @@
 // version (§11.9's request row) and verified against its own statement as a head read's is. The walk follows each
 // version's prev_push_id and prev_commit_version: a write replaces the version one below it, so the walk asks for
 // that one by number with commit_version (DESIGN-DETAILS 9.2.4's history) and checks the entry it gets names the push
-// and commit the newer one said it replaced. At most EvsSettings.HistoryVersionCount versions.
+// and commit the newer one said it replaced. At most EvsSettings.HistoryVersionCount versions, or the fewer a caller
+// names (EvsReadArgs.VersionCount).
 //
 // Lives (§11.9's reply row; owner decision 380; QD-888). A creation names no version it replaces, and a removal names
 // only the number one past the path's last, so below each the walk asks by number alone, which evs answers with the
@@ -104,7 +105,11 @@ func (self *EvsRepo) historyAt(ctx context.Context, refId Id, args *EvsReadArgs,
 	var head *EvsVerifiedHead
 	var keys *evsReadKeys
 	var err error
-	for len(history.Versions) < self.client.settings.HistoryVersionCount {
+	limit := self.client.settings.HistoryVersionCount
+	if 0 < args.VersionCount {
+		limit = min(limit, args.VersionCount)
+	}
+	for len(history.Versions) < limit {
 		path := &evsReadPath{path: args.Path, token: token, version: version}
 		if version != 0 {
 			path.commitVersion, path.prevPushId = expectCommit, expectPushId
