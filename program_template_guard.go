@@ -47,7 +47,7 @@ func (self *templateGuard) controlled(file string) bool {
 	leaf := path.Base(name)
 	switch leaf {
 	case "codeowners", "jenkinsfile", ".gitlab-ci.yml", "agents.md", "makefile", "cargo.toml", "pyproject.toml", "package.json",
-		"pytest.ini", "pytest.toml", "tox.ini", ".coveragerc", "clippy.toml", "deny.toml", "ruff.toml", "biome.json",
+		"pytest.ini", ".pytest.ini", "pytest.toml", ".pytest.toml", "tox.ini", "setup.cfg", ".coveragerc", "clippy.toml", "deny.toml", "ruff.toml", "biome.json",
 		"tsconfig.json", "go.mod", "go.sum", "package-lock.json", "pnpm-lock.yaml", "gradle-wrapper.properties":
 		return true
 	}

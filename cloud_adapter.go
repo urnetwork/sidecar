@@ -36,6 +36,11 @@ type CloudPlan struct {
 	// The cloud's price for the plan (cloud_price.go), nil where none is known; billed by the cloud, never through the
 	// compute balance (D-BAL-16).
 	Price *CloudPrice `json:"price,omitempty"`
+	// An enclave's label under the newest verified policy, who holds its machine and what the label means (CL5); all empty
+	// for a cloud indexer, and where the policy pins no image for the machine. The wizard's own: an adapter sets none.
+	Label      ComputeLabel `json:"label,omitempty"`
+	Holder     string       `json:"holder,omitempty"`
+	Disclosure string       `json:"disclosure,omitempty"`
 }
 
 // What CreateStack makes: the plan's VM and data disk, labelled with the stack id, its metadata (GCP) or user data

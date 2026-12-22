@@ -16,8 +16,9 @@
 //
 // A refresh request is level-triggered, a counter in a MonitorValue, so one made while a refresh is in flight is
 // honored when it returns rather than dropped with an edge nobody was waiting on. Every wait is on the sidecar's
-// Clock. With a host TokenSource the owner starts no manager (CORE-M8-01). This file is in both legs and names no
-// connect type: connect's AuthorizationClosed reaches authorizationClosed through the owner's adapter.
+// Clock. With a host TokenSource that took the signer, the schedule does not run, and each request goes to the host
+// (CORE-M8-01). This file is in both legs and names no connect type: connect's AuthorizationClosed reaches
+// authorizationClosed through the owner's adapter.
 //
 // A manager is safe for concurrent use. Its callbacks run on its own goroutine and must not block for long or call
 // back into it.
@@ -61,8 +62,10 @@ type sidecarTokenManagerArgs struct {
 	// The retry wait after a failed refresh, a uniform draw below RefreshRetryTimeout. Nil draws one; a test fixes it.
 	RetryTimeout func() time.Duration
 	// The host's token source refreshes, holding this generation's signer (api_token_source.go, CORE-M8-01): the
-	// schedule does not run, and the manager carries only the generation's end.
+	// schedule does not run, and the manager carries only the generation's end and the requests for a refresh.
 	HostRefreshes bool
+	// Asks the host for a refresh now, where HostRefreshes. Nil for a source that takes no such request.
+	RequestHostRefresh func()
 }
 
 // What one refresh came to.
@@ -177,12 +180,34 @@ func (self *sidecarTokenManager) scheduledRefreshTimeout(byJwt string) (time.Dur
 	return timeout, now.Add(timeout)
 }
 
+// Passes each request for a refresh to the host, which refreshes in the core's place, until the manager closes. A
+// refusal connect reports would otherwise wait for the host's own schedule, which is days away.
+func (self *sidecarTokenManager) passRequestsToHost() {
+	for {
+		requestCount, notify := self.requests.Get()
+		if self.ctx.Err() != nil {
+			return
+		}
+		if requestCount != self.handledRequests {
+			self.handledRequests = requestCount
+			if self.args.RequestHostRefresh != nil {
+				self.args.RequestHostRefresh()
+			}
+		}
+		select {
+		case <-self.ctx.Done():
+			return
+		case <-notify:
+		}
+	}
+}
+
 // The schedule's loop: waits for the token's point or a request, refreshes, and on a failure retries after the
 // jitter, until the generation ends or the manager closes.
 func (self *sidecarTokenManager) run() {
 	defer close(self.done)
 	if self.args.HostRefreshes {
-		<-self.ctx.Done()
+		self.passRequestsToHost()
 		return
 	}
 	for {

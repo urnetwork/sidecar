@@ -240,7 +240,7 @@ func TestStatementDeadlineUsesTheSequencersClock(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		want := apiTime.Add(7 * 24 * time.Hour).UnixMilli()
+		want := apiTime.Add(7*24*time.Hour - device.settings.StatementClockMargin).UnixMilli()
 		if got := act.statements[0].notAfterMs; got != want {
 			t.Fatalf("device skew %s: signed expiry %d, want %d", skew, got, want)
 		}
@@ -248,6 +248,23 @@ func TestStatementDeadlineUsesTheSequencersClock(t *testing.T) {
 		if err != nil || recovery.GetNotAfterMs() != want {
 			t.Fatalf("device skew %s: recovery expiry %d, want %d: %v", skew, recovery.GetNotAfterMs(), want, err)
 		}
+	}
+}
+
+// A device whose clock is set forward after api's last answer still dates a statement inside the verifier's window, as
+// far as §7.4 lets that clock be off, and one that asks for a shorter time keeps it whole.
+func TestStatementDeadlineOutlastsAClockStep(t *testing.T) {
+	device, _, _ := newActTestSidecar(t)
+	apiTime := device.clock.Now()
+	response := &http.Response{Header: http.Header{"Date": {apiTime.UTC().Format(http.TimeFormat)}}}
+	device.sidecarApi.keepApiClock(response, apiTime, apiTime)
+	device.clock.(*identityTestClock).advance(time.Minute)
+	if got, most := device.statementNotAfterMs(), apiTime.UnixMilli()+configStatementMaxLifetimeMs; most < got {
+		t.Fatalf("a clock set a minute forward dates a statement %d ms past the verifier's window", got-most)
+	}
+	device.settings.StatementTimeout = time.Hour
+	if got, want := device.statementNotAfterMs(), apiTime.Add(time.Minute+time.Hour).UnixMilli(); got != want {
+		t.Fatalf("an hour's statement is dated %d, want %d", got, want)
 	}
 }
 
