@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/urnetwork/connect"
 )
@@ -23,6 +24,10 @@ type SidecarConnectSettings struct {
 	ClientSettings *connect.ClientSettings
 	// The platform connection: connect's default.
 	PlatformTransportSettings *connect.PlatformTransportSettings
+	// How long a closing Sidecar's client may still reach the api to report the contracts it closes, which bill the
+	// bytes they relayed: 5 s. A report that finds the api answers at once; past this the platform's expiry of the
+	// contract is what settles it.
+	CloseReportTimeout time.Duration
 	// SmtpSender's schedule and limits (§14.4, §14.5).
 	SmtpSender *SmtpSenderSettings
 	// The prover a desktop build injects from the nested module smtpproof, which the root never
@@ -51,6 +56,7 @@ func defaultSidecarConnectSettings() *SidecarConnectSettings {
 		ClientStrategySettings:    connect.DefaultClientStrategySettings(),
 		ClientSettings:            clientSettings,
 		PlatformTransportSettings: connect.DefaultPlatformTransportSettings(),
+		CloseReportTimeout:        5 * time.Second,
 		SmtpSender:                DefaultSmtpSenderSettings(),
 	}
 }
@@ -86,6 +92,9 @@ func (self *SidecarSettings) validateLeg() error {
 	}
 	if clientSettings.DefaultTransferOpts.ForceStream {
 		return fmt.Errorf("%w: Connect asks for P2P streams", errInvalidSettings)
+	}
+	if self.Connect.CloseReportTimeout <= 0 {
+		return fmt.Errorf("%w: Connect.CloseReportTimeout", errInvalidSettings)
 	}
 	return self.Connect.SmtpSender.validate()
 }
