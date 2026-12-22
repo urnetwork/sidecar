@@ -23,6 +23,8 @@ type EnclaveBroker struct {
 	records   enclaveDirectory
 	authority EnclaveBrokerAuthority
 	relay     enclaveRelay
+	// The networks' own MCP enclaves (enclave_mcp_install.go). Nil keeps none.
+	mcp *McpEnclaveBroker
 }
 
 // Each call must obtain fresh independent proof for this operation from

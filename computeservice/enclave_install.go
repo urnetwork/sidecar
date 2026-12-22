@@ -37,6 +37,9 @@ type ComputeEnclaveInstallation struct {
 	// The orchestrator's timeouts, limits and loops. Nil is
 	// DefaultEnclaveOrchestratorSettings.
 	Settings *EnclaveOrchestratorSettings
+	// What the networks' own MCP enclaves ask of their accounts
+	// (DESIGN-MCP.md §51.6, §51.7). Nil keeps no MCP enclave here.
+	Mcp *ComputeMcpEnclaveInstallation
 }
 
 // A provider and registry belonging to this block. Existing VMs can
@@ -117,6 +120,10 @@ func (engine *ComputeEngine) installedEnclaveBroker(installation *ComputeEnclave
 	if err != nil {
 		return nil
 	}
+	if err := broker.installMcp(engine, installation.Mcp); err != nil {
+		// the other enclaves' routes stand without it
+		engine.log.Errorf("[compute] no MCP enclave is kept here: %v", err)
+	}
 	return broker
 }
 
@@ -175,10 +182,28 @@ func (self *enclaveBrokerInstallation) unaccepted(ctx context.Context, request *
 	if !enclaveSellerTerms(ctx, prices, catalog, request.Shape, request.PricePerHourNanoUsd) {
 		return errors.New("enclave launch: the offer is not the seller's current machine and price")
 	}
+	if request.birthKey != ([sha256.Size]byte{}) && !self.deploysAgentLaunch(ctx, request) {
+		return errors.New("enclave launch: the deployment does not admit an agent-only network's launch")
+	}
 	if err := request.recheck(ctx); err != nil {
 		return errors.Join(errors.New("enclave launch: the launch no longer stands"), err)
 	}
 	return ctx.Err()
+}
+
+// The deployment's own check of an agent-only network's launch, which no
+// route's permits brought here. The caller names the launch's network and
+// sponsor alone, since no member's session stands behind it.
+func (self *enclaveBrokerInstallation) deploysAgentLaunch(ctx context.Context, request *EnclaveLaunchRequest) bool {
+	if self.authorizeDeployment == nil {
+		return false
+	}
+	check := EnclaveBrokerCheck{Route: ComputeRouteEnclaveCreate, EffectKey: request.Authorization.EffectKey, Launch: &protocol.EnclaveCreateRequest{
+		Bootstrap: bytes.Clone(request.Spec.Bootstrap), BootstrapSha256: bytes.Clone(request.Spec.BootstrapSha256),
+		Shape: request.Shape.ShapeId, Role: request.Role,
+	}}
+	caller := &ComputeCaller{NetworkId: request.NetworkId, SidecarId: request.SidecarId}
+	return self.authorizeDeployment(ctx, caller, check, enclaveDeploymentCopy(self.provider.settings)) == nil
 }
 
 // Require one current CPU template and one matching unexpired stored
