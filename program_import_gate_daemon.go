@@ -54,7 +54,7 @@ func programPackDaemonMethods(underHarness func(context.Context, *DaemonCall) bo
 				defer daemonPersonWait(ctx)()
 				return settings.GetPack(ctx, request.Reference, request.Offer, call.Confirmed)
 			default:
-				return settings.InstalledPacks(ctx, request.Input)
+				return settings.ShownPacks(ctx, request.Input)
 			}
 		}})
 	}
