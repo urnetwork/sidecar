@@ -18,6 +18,14 @@ type EnrolledTeeInferTestArgs struct {
 	EvidenceRoots *x509.CertPool
 	// Nil takes the device's.
 	Settings *AttestSettings
+	// The clock evidence, nonces and prepares are aged by, where a case moves the time between a run's calls; nil takes
+	// the device's.
+	Clock Clock
+	// Runs each admission fetched ahead of a run's next call, so a case can wait for it; nil fetches it on a goroutine
+	// of its own, as a device does.
+	Ahead func(fetch func())
+	// Stands in front of the path, for a case that changes what a run sends or is told; nil for none.
+	Front func(next InferRemotePath) InferRemotePath
 }
 
 // The TEE path over args' broker, policy and evidence roots, asking under catalog's versions.
@@ -33,21 +41,25 @@ func newEnrolledTeePathForTest(args *EnrolledDirectInferTestArgs, client *Comput
 	if attest == nil {
 		attest = DefaultAttestSettings()
 	}
+	clock := tee.Clock
+	if clock == nil {
+		clock = device.clock
+	}
 	infer := device.settings.Infer
 	tunnel := &AttestTunnel{client: client, settings: attest, rootCAs: tee.EvidenceRoots, log: device.log}
 	collateral, err := NewAttestCollateralClient(&AttestCollateralClientArgs{
-		Settings: attest, CacheUrl: infer.ComputeServiceUrl, CacheHttpClient: args.BrokerHttp, Clock: device.clock, Log: device.log,
+		Settings: attest, CacheUrl: infer.ComputeServiceUrl, CacheHttpClient: args.BrokerHttp, Clock: clock, Log: device.log,
 	})
 	if err != nil {
 		return nil, err
 	}
-	nras, err := NewAttestNrasClient(&AttestNrasClientArgs{Dialer: tunnel, Settings: attest, Clock: device.clock})
+	nras, err := NewAttestNrasClient(&AttestNrasClientArgs{Dialer: tunnel, Settings: attest, Clock: clock})
 	if err != nil {
 		return nil, err
 	}
 	verifier, err := NewAttestVerifier(&AttestVerifierArgs{
 		Policy: args.Policy.PolicyCurrent, Collateral: collateral, Gpus: nras, Dialer: tunnel,
-		Settings: attest, Clock: device.clock, Log: device.log,
+		Settings: attest, Clock: clock, Log: device.log,
 	})
 	if err != nil {
 		return nil, err
@@ -56,14 +68,14 @@ func newEnrolledTeePathForTest(args *EnrolledDirectInferTestArgs, client *Comput
 		Settings: infer,
 		Client:   func() (*ComputeServiceClient, error) { return client, nil },
 		Catalog:  func() (inferTeeCatalogVersions, error) { return catalog, nil },
-		Clock:    device.clock,
+		Clock:    clock,
 		Log:      device.log,
 	})
 	if err != nil {
 		return nil, err
 	}
 	supportLog := SupportLogOrNone(device.settings.SupportLog)
-	return newInferTeePath(&inferTeePathArgs{
+	path, err := newInferTeePath(&inferTeePathArgs{
 		Settings:   infer,
 		Broker:     broker,
 		Gate:       args.Policy,
@@ -73,5 +85,13 @@ func newEnrolledTeePathForTest(args *EnrolledDirectInferTestArgs, client *Comput
 		Charges:    &inferSidecarTeeCharges{sidecar: device, supportLog: supportLog},
 		Log:        device.log,
 		SupportLog: supportLog,
+		Ahead:      tee.Ahead,
 	})
+	if err != nil {
+		return nil, err
+	}
+	if tee.Front == nil {
+		return path, nil
+	}
+	return tee.Front(path), nil
 }
