@@ -53,6 +53,11 @@ var (
 	ErrPlanWaitingForDevice = errors.New("Waiting for another of your devices")
 )
 
+// A definition source that reads a policy the device fetches only once it is wanted.
+type planDefinitionWanter interface {
+	WantPlanDefinitions()
+}
+
 // What builds a PlanStore.
 type planStoreArgs struct {
 	Connections *ConnectionStore
@@ -117,6 +122,13 @@ func (self *PlanStore) Definition(planId string) (*PlanDefinition, uint64, error
 	return definition, definitions.PolicyVersion, nil
 }
 
+// A plan in use, or about to be: this device keeps up with the policy that defines it.
+func (self *PlanStore) wantDefinitions() {
+	if source, ok := self.definitions.(planDefinitionWanter); ok {
+		source.WantPlanDefinitions()
+	}
+}
+
 // The person's logins, of every plan, sorted by plan, then by when each was connected, then by repo id: see the file
 // header.
 func (self *PlanStore) List(ctx context.Context) ([]*ConnectionEntry, error) {
@@ -132,6 +144,9 @@ func (self *PlanStore) list(ctx context.Context, memberId Id) ([]*ConnectionEntr
 	entries, err := self.connections.listKind(ctx, memberId, ConnectionKindPlan)
 	if err != nil {
 		return nil, err
+	}
+	if 0 < len(entries) {
+		self.wantDefinitions()
 	}
 	slices.SortFunc(entries, func(a *ConnectionEntry, b *ConnectionEntry) int {
 		return cmp.Or(
