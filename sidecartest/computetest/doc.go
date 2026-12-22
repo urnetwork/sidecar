@@ -31,6 +31,12 @@
 //     USDC's transferWithAuthorization with FiatToken's checks, a finalized head the test moves, reorgs of the unsafe
 //     head, disagreements and lags between the sources; and the EVM primitives both fakes share, EIP-712's digest and
 //     secp256k1 signatures made and recovered with decred's library and Keccak-256.
+//   - release_keys.go, release.go and release_site.go, FakeReleaseSite: a release of `ur` as its two holders sign it
+//     (DESIGN §4.10, DESIGN-COMPUTE §45.7), under test key pairs drawn from one seed every lane shares
+//     (NewFakeReleasePair, NewFakeKeyStatement), whole or broken one way (NewFakeRelease, FakeReleaseBreaks); and the
+//     hosts that serve it, ur.io and a GitHub release, which replay, expire, withhold, break and send without end.
+//   - file_site.go, FakeFileSite: the hosts of fixed files those stand on, with a log of every request, faults that
+//     count the answers they changed, and a listener or CONNECT proxy for a real program.
 //   - fake_https.go: the loopback HTTPS server the network fakes share, named .example hosts under a test authority
 //     drawn from the seed, reached through each fake's dialer and trusted by its pool alone.
 //   - broker.go, Broker: the broker in process, CSRV-M12-01's real engine (computeservice.ComputeEngine) on an
@@ -54,12 +60,26 @@
 //     from the senders it trusts (FakeBtauthSigner, the broker's K_P) and refusing what it cannot check, serving the
 //     model the script names, streaming, signing engy-like receipts over the request's hash under its own key,
 //     answering usage lookups by nonce or body hash in three states, and refusing a call its account cannot cover.
+//   - gamma_chain.go, gamma_venue.go and gamma_service.go, FakeGammaChain: Subtensor as the treasury reads and writes it
+//     (§10.2, §10.4; PAY-5, PAY-7, TEEP-11), a computeservice.GammaChain in process whose blocks the test adds, keeping
+//     runtime 493's rules for mints, daily caps, spends, nonces and the TAO/USD feed; FakeGammaVenue, Coinbase Prime as
+//     the operator uses it, and FakeGammaPriceRecording, a synthetic week of prices both play; FakeGammaSitting, the
+//     operator's host whose Prepare computeservice.GammaOperatorTopup asks for each step; WalletCounts for the hourly
+//     wallet watch, with transactions no job sent; FakeGammaService, a provider's account of what was spent there, its
+//     charges and its bill a UTC day; faults (FakeGammaFault) counted where they acted, and every call kept.
 //   - seller_bill.go, FakeSellerBill: a TEE seller's monthly bill (entry 25 §50.11, D-CACHE-25; CACHE-20), the export
 //     computeservice's cached-price check reads, each model's cached tokens billed for a month at the price a million a
 //     test chooses; a month not yet closed, a failing export and a seller that sends no such bill; every read recorded,
 //     so a test holds that the check read the closed month's bill and asked the seller nothing else.
 //   - enclave.go, FakeScriptedEnclaveProvider: the reference adapter's VM side with independent scripts for each
 //     incarnation, opaque evidence documents, a fixture clock, and a call trace.
+//   - git_host*.go, FakeGitHost: a git host over HTTPS a real git client clones from and pushes to (§36, §41, §42),
+//     bare repositories that the machine's own git serves, answering as Forgejo at git.example and as GitHub at
+//     github.example, or as GitLab or Bitbucket: pull requests and reviews, branch protection, workflow runs whose jobs
+//     a test's functions decide, archives and comparisons, tokens with scopes. Every request and every ref pushed is
+//     logged with whose token made it, faults count where they acted, and a call it doesn't serve is a named error.
+//     git_host_reach.go lists how a client reaches it: the product's egress, a real git client's environment, a
+//     listener in another network.
 //   - web.go and web_resolver.go, FakeWeb: the web a fetch reaches (§22.4), named sites over HTTP and HTTPS under a test
 //     authority on two loopback listeners, a resolver map with an answer sequence per name (DNS rebinding among them)
 //     and a name for each class of §22.4's address corpus, redirects into private space, robots.txt variants,
