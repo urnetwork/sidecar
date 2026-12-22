@@ -321,3 +321,23 @@ func TestUrcliLoginCommandIsV0s(t *testing.T) {
 		t.Fatal("ur login has no ur-cli")
 	}
 }
+
+// ur-cli talks to the host list's own ports: a list whose api or auth host is not at 443 gives an origin with the port,
+// the one the daemon has, and one at 443 gives none, as the issuer names itself (INST-14).
+func TestUrcliEnvTakesTheHostListsPorts(t *testing.T) {
+	list := &sidecar.SidecarHostList{Hosts: []sidecar.SidecarHostListEntry{
+		{Host: "api.ports.example", Tcp: 10443, Service: sidecar.SidecarHostServiceApi},
+		{Host: "auth.ports.example", Tcp: 443, Service: sidecar.SidecarHostServiceAuth},
+	}}
+	cli := &urCli{stderr: &bytes.Buffer{}, hostList: func() (*sidecar.SidecarHostList, error) { return list, nil }}
+	for _, want := range [][2]string{{"https://api.ports.example:10443", "https://auth.ports.example"}, {"https://api.ports.example", "https://auth.ports.example:10443"}} {
+		env, err := newUrcliEnv(cli)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if env.apiOrigin != want[0] || env.issuer != want[1] {
+			t.Errorf("the api is %q and the issuer %q, want %q", env.apiOrigin, env.issuer, want)
+		}
+		list.Hosts[0].Tcp, list.Hosts[1].Tcp = list.Hosts[1].Tcp, list.Hosts[0].Tcp
+	}
+}
