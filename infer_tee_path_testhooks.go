@@ -18,6 +18,9 @@ type EnrolledTeeInferTestArgs struct {
 	EvidenceRoots *x509.CertPool
 	// Nil takes the device's.
 	Settings *AttestSettings
+	// The clock evidence, nonces and prepares are aged by, where a case moves the time between a run's calls; nil takes
+	// the fixture's own.
+	Clock Clock
 	// Runs each admission fetched ahead of a run's next call, so a case can wait for it; nil fetches it on a goroutine
 	// of its own, as a device does.
 	Ahead func(fetch func())
@@ -38,7 +41,10 @@ func newEnrolledTeePathForTest(args *EnrolledDirectInferTestArgs, client *Comput
 	if attest == nil {
 		attest = DefaultAttestSettings()
 	}
-	clock := args.Clock
+	clock := tee.Clock
+	if clock == nil {
+		clock = args.Clock
+	}
 	if clock == nil {
 		clock = device.clock
 	}
