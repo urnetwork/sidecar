@@ -462,7 +462,7 @@ func (self *Ingest) captureScanResultWithLock(ctx context.Context, run *ingestRu
 	project, _ := ingestCut([]byte(run.state.Project), self.settings.ProjectByteCount)
 	body := &protocol.ChangeBody{
 		Project:    string(project),
-		BaseCommit: scan.HeadCommit,
+		BaseCommit: scan.BaseCommit,
 		Commits:    scan.Commits,
 		PathCount:  uint32(scan.PathCount),
 		Capture:    ingestChangeCaptureHooks | ingestChangeCaptureScan,

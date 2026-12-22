@@ -41,6 +41,8 @@ type harnessThreadCheck struct {
 	asks         []AgentWorkAsk
 	// the marks the mentor found wrong, by harnessAskKey: the same mark again answers nothing (harness_ask_check.go)
 	refuted map[string]string
+	// the marks the mentor read against a result and let stand, by harnessAskKey
+	checked map[string]string
 	// the questions the reply the follow-up answered held, which its next reply may no longer repeat
 	prose    []string
 	ran      bool
