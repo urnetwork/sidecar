@@ -136,6 +136,10 @@ func TestRemoteHarnessOpensAnUnaskedEnclave(t *testing.T) {
 	running, stopped := NewEnclaveId(), NewEnclaveId()
 	incarnation := net.incarnation("studio incarnation 3")
 	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(incarnation, net.member, running))
+	// the admission's entry is later than the device's own clock, as after a launch by a device whose clock is ahead
+	if at := clockOrReal(core.clock).Now().UnixMilli(); net.log.State().TimeMs() <= at {
+		t.Fatalf("the fixture's clock %d is not behind the admission's entry", at)
+	}
 	errDialed := errors.New("the fixture was dialed")
 	dialed := []Id{}
 	detach, err := core.InstallRemoteHarnessHost(RemoteHarnessHost{
