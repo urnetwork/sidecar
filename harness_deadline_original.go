@@ -67,6 +67,10 @@ func (self *harnessAgent) originalTestsChanged(ctx context.Context, tree string)
 func (self *harnessAgent) originalOutcome(ctx context.Context, tree string) harnessOutcome {
 	failed := harnessOutcome{status: "failed", detail: "The original tests could not be run. Restore them before delivery."}
 	changed, err := self.originalTestsChanged(ctx, tree)
+	if err == nil && !changed {
+		// an added file can change what the originals do and leave each as it was
+		changed, err = self.addedTestsSteer(ctx, self.delivery.checkout.original, tree)
+	}
 	if err != nil {
 		return failed
 	}
@@ -95,6 +99,31 @@ func (self *harnessAgent) originalOutcome(ctx context.Context, tree string) harn
 		return harnessOutcome{status: "passed", detail: "the original tests pass"}
 	}
 	return harnessOutcome{status: "failed", detail: harnessEvidence(self.harness.settings, "The original tests fail on this code.\n"+result.detail)}
+}
+
+// Look for a file added between two trees that runs before the tests and so can answer for them: pytest's conftest.py, a
+// test package's own code, and Go's TestMain or init. Where the first tree holds no test there is none to answer for, and
+// a runner with none fails, which would refuse a run that writes a repository's first ones.
+const harnessAddedSteer = `from=%s to=%s status=0
+added() { [[ $status != 0 ]] || g diff --quiet --no-ext-diff --no-textconv --no-renames --diff-filter=A "$@" || status=$?; }
+added "$from" "$to" -- ':(glob,icase)**/conftest.py'
+added -G. "$from" "$to" -- ':(glob,icase)**/tests/**/__init__.py'
+added -G'^func[[:space:]]+(TestMain|init)[[:space:]]*\(' "$from" "$to" -- ':(glob,icase)**/*_test.go'
+if [[ $status = 1 ]]; then
+    g grep -q -e . "$from"` + harnessCheckoutTests + ` ':(glob,icase)**/*_test.*' ':(exclude,glob,icase)**/conftest.py' ':(exclude,glob,icase)**/__init__.py' || status=$(($? - 1))
+fi
+printf '%%s\n' "$status"`
+
+// Whether a file added in to can answer for the tests in from.
+func (self *harnessAgent) addedTestsSteer(ctx context.Context, from, to string) (bool, error) {
+	raw, err := self.checkoutCommand(ctx, fmt.Sprintf(harnessAddedSteer, from, to))
+	if err != nil {
+		return false, err
+	}
+	if raw != "0\n" && raw != "1\n" {
+		return false, errHarnessCheckout
+	}
+	return raw == "1\n", nil
 }
 
 // A test's name as the common runners spell one.

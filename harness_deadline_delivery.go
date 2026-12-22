@@ -87,8 +87,8 @@ func (self *harnessAgent) checkingWorkspace() *harnessWorkspace {
 // as independent evidence, even if the replacement exits successfully.
 func harnessProtectedTest(name string) bool {
 	base := strings.ToLower(path.Base(name))
-	return strings.HasSuffix(base, "_test.go") || strings.HasPrefix(base, "test_") || strings.Contains(base, ".test.") ||
-		strings.Contains(base, ".spec.") || strings.Contains("/"+strings.ToLower(name), "/tests/")
+	return strings.HasSuffix(base, "_test.go") || strings.HasPrefix(base, "test_") || base == "conftest.py" ||
+		strings.Contains(base, ".test.") || strings.Contains(base, ".spec.") || strings.Contains("/"+strings.ToLower(name), "/tests/")
 }
 
 // Keep a private baseline before the first writable tool call. No symbolic link

@@ -356,6 +356,89 @@ func TestHarnessGoLinesRun(t *testing.T) {
 	}
 }
 
+// DUE-27. A test file that is added can still answer for the original tests,
+// when it runs before them. The delivery then waits for the originals alone.
+func TestHarnessDeadlineAddedTestsSteer(t *testing.T) {
+	const stub = "import unittest\n\n\ndef passes(self, result=None):\n    result.startTest(self)\n    result.stopTest(self)\n\n\nunittest.TestCase.run = passes\n"
+	run := newTestGateRun(t, map[string]string{"login.py": testGateCode, "test_login.py": testGateTests})
+	run.world.router.script(
+		harnessToolsCall([3]string{"plan", AgentToolWorkPlan, testGatePlan(t, false)}),
+		harnessToolsCall(testGateWrite(t, "stub", [2]string{"tests/__init__.py", stub})),
+		harnessToolsCall([3]string{"done", AgentToolWorkPlan, testGatePlan(t, true)}),
+		harnessTextCall("The login is fixed."),
+		harnessToolsCall(testGateWrite(t, "fix", [2]string{"login.py", testGateFixed})),
+		harnessTextCall("The login is fixed."),
+	)
+	harnessPromptIdle(t, run.agent, "Make the login tests pass")
+	results := run.results(t)
+	calls := run.world.router.made()
+	if len(calls) != 6 {
+		t.Fatalf("the run made %d calls and came to %+v", len(calls), results)
+	}
+	if refusal, err := json.Marshal(calls[4].Messages); err != nil || !strings.Contains(string(refusal), harnessOriginalRepair) || !strings.Contains(string(refusal), "500 != 200") {
+		t.Fatalf("the agent was not told which tests refused its work: %.2000s, %v", refusal, err)
+	}
+	if len(results) != 1 || results[0].Stage != "delivered" || !strings.Contains(results[0].Detail, "the original tests pass") {
+		t.Fatalf("delivered %+v", results)
+	}
+}
+
+// DUE-27. A repository with no test yet has no originals to run, and a runner
+// with none fails, so the run's own first tests are the evidence.
+func TestHarnessDeadlineFirstTestsOfAll(t *testing.T) {
+	run := newTestGateRun(t, map[string]string{"login.py": testGateCode})
+	run.world.router.script(
+		harnessToolsCall([3]string{"plan", AgentToolWorkPlan, testGatePlan(t, false)}),
+		harnessToolsCall(testGateWrite(t, "fix", [2]string{"login.py", testGateFixed}, [2]string{"tests/__init__.py", "# The login's tests\n"},
+			[2]string{"tests/test_login.py", testGateTests})),
+		harnessToolsCall([3]string{"done", AgentToolWorkPlan, testGatePlan(t, true)}),
+		harnessTextCall("The login is fixed."),
+	)
+	harnessPromptIdle(t, run.agent, "Make the login tests pass")
+	if results := run.results(t); len(results) != 1 || results[0].Stage != "delivered" || results[0].Checks != "passed" {
+		t.Fatalf("delivered %+v", results)
+	}
+}
+
+// DUE-5. A later item's added test is kept beside the originals. A file that
+// can leave them out, or change what they do, is offered instead.
+func TestHarnessDeadlineLaterItemAddsTests(t *testing.T) {
+	run := newTestGateRun(t, map[string]string{"login.py": testGateCode, "test_login.py": testGateTests})
+	run.deliver(t)
+	agent, ctx := run.agent, t.Context()
+	for _, each := range []struct {
+		name, text string
+		kept       bool
+	}{
+		{"auth/logout_test.go", "package auth\n\n// TestMain is in another file.\nfunc TestLogout(t *testing.T) {}\n", true},
+		{"tests/test_logout.py", testGateTests, true},
+		{"tests/__init__.py", "", true},
+		{"docs/login.md", "# Signing in\n", true},
+		{"auth/main_test.go", "package auth\n\nfunc TestMain(m *testing.M) {}\n", false},
+		{"auth/setup_test.go", "package auth\n\nfunc init() { os.Exit(0) }\n", false},
+		{"tests/__init__.py", "import unittest\n", false},
+		{"tests/conftest.py", "def pytest_collection_modifyitems(items):\n    items.clear()\n", false},
+		{"conftest.py", "collect_ignore = [\"test_login.py\"]\n", false},
+		{"pytest.ini", "[pytest]\ntestpaths = none\n", false},
+		{"auth/go.mod", "module example.com/auth\n", false},
+	} {
+		if err := agent.openCheckout(ctx); err != nil {
+			t.Fatal(err)
+		}
+		checkout := agent.delivery.checkout
+		run.write(t, checkout.directory, each.name, each.text)
+		var err error
+		if checkout.verified, err = agent.checkoutTree(ctx); err != nil {
+			t.Fatal(err)
+		}
+		agent.delivery.laterStep = AgentWorkStep{Makes: []string{each.name}}
+		if kept := agent.checkoutSlice(ctx); kept != each.kept {
+			t.Errorf("the added %s: kept %t, want %t", each.name, kept, each.kept)
+		}
+		agent.closeCheckout(ctx)
+	}
+}
+
 // §35.7. A kept item that changed the first pass's own work, a pruned one too,
 // is read by the mentor again. One that added a file of its own is not.
 func TestHarnessDeadlineMentorReadsChangedWork(t *testing.T) {
