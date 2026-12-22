@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"google.golang.org/protobuf/proto"
@@ -59,12 +60,14 @@ func (self *EnclaveClient) effectView(ctx context.Context, id Id, key []byte) (*
 }
 
 // Step 5 carries the whole identity only in the boot relay. A room
-// providing no TEE has a separate, strictly key-only response shape.
-func (self *EnclaveClient) roomKeys(ctx context.Context, id Id, nonce []byte) (*protocol.EnclaveEvidenceAnswer, error) {
+// providing no TEE has a separate, strictly key-only response shape. The
+// broker takes one nonce for a room and holds its answer while the room
+// boots, up to hold, so the request outlasts that.
+func (self *EnclaveClient) roomKeys(ctx context.Context, id Id, nonce []byte, hold time.Duration) (*protocol.EnclaveEvidenceAnswer, error) {
 	if id == (Id{}) || CheckEnclaveEvidenceRequest(&protocol.EnclaveEvidenceRequest{Nonce: nonce}, self.formats) != nil {
 		return nil, ErrComputeServiceRequest
 	}
-	raw, err := self.send(ctx, enclaveEvidenceRoute, http.MethodGet, enclaveViewPath+EvsKeyId(id)+enclaveEvidenceTail, url.Values{enclaveNonceQuery: []string{hex.EncodeToString(nonce)}}, "", nil, self.settings.EvidenceAnswerMaxByteCount)
+	raw, err := self.sendHeld(ctx, hold, enclaveEvidenceRoute, http.MethodGet, enclaveViewPath+EvsKeyId(id)+enclaveEvidenceTail, url.Values{enclaveNonceQuery: []string{hex.EncodeToString(nonce)}}, "", nil, self.settings.EvidenceAnswerMaxByteCount)
 	if err != nil {
 		return nil, err
 	}

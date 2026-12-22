@@ -1,8 +1,8 @@
 //go:build !ios_extension && !sidecar_http
 
-// QD-2021. Check candidate bodies against independently verified owner
-// history before publication can be considered. This does not activate a
-// writer, issue an erasure or grant authority to embedded record bytes.
+// QD-2021. Checks a redaction's bodies against independently verified owner
+// history: a writer's before it publishes one, and a reader's before it
+// applies one (scrub_share.go). Embedded record bytes grant no authority.
 package sidecar
 
 import (
@@ -63,12 +63,12 @@ func (self *scrubRecordCheck) validate(version uint32, signed, salt, body []byte
 		return ErrRecordEntryRefused
 	}
 	switch checked.Header.Kind() {
-	case recordReservedRedaction:
+	case RecordKindRedaction:
 		row := &protocol.RedactionBody{}
 		if proto.Unmarshal(body, row) == nil && self.validDecision(row, header) {
 			return nil
 		}
-	case recordReservedRedacted:
+	case RecordKindRedacted:
 		row := &protocol.RedactedBody{}
 		if proto.Unmarshal(body, row) == nil && self.validReplacement(row, header) {
 			return nil
@@ -87,20 +87,28 @@ func scrubRecordId(data []byte) bool {
 // A generic commitment or name from another stream is insufficient.
 func (self *scrubRecordCheck) matches(ref *protocol.ContentRef) bool {
 	prior := self.previous
-	if ref == nil || len(ref.ProtoReflect().GetUnknown()) != 0 || prior == nil || !self.holds(prior, ref.GetObjectId()) {
+	if ref == nil || len(ref.ProtoReflect().GetUnknown()) != 0 || prior == nil ||
+		!self.names(prior, ref.GetObjectId()) && !self.holds(prior, ref.GetObjectId()) {
 		return false
 	}
 	return bytes.Equal(ref.GetRepoId(), self.vault[:]) && bytes.Equal(ref.GetCommitment(), prior.Header.Header.GetBodyCommitment())
 }
 
-// A live, verified entry, with its original commitment, in this log.
+// An entry of this log whose key is gone: its verified header still names it and what its body committed to.
+func (self *scrubRecordCheck) names(entry *RecordReadEntry, id []byte) bool {
+	return entry != nil && entry.State.KeyGone() && entry.LogId == self.vault && scrubRecordId(id) &&
+		bytes.Equal(entry.EntryId[:], id) && entry.Header != nil && entry.Header.Header != nil &&
+		bytes.Equal(entry.Header.Header.GetEntryId(), id)
+}
+
+// A readable, verified entry, with its original commitment, in this log.
 func (self *scrubRecordCheck) holds(entry *RecordReadEntry, id []byte) bool {
-	if entry == nil || entry.BodyInvalid || entry.State != RecordEntryLive || entry.LogId != self.vault ||
+	if entry == nil || entry.BodyInvalid || entry.State != RecordEntryLive && entry.State != RecordEntryArchived || entry.LogId != self.vault ||
 		!scrubRecordId(id) || !bytes.Equal(entry.EntryId[:], id) || entry.Header == nil || entry.Header.Header == nil {
 		return false
 	}
 	header := entry.Header.Header
-	digest, err := RecordBodyCommitment(entry.Salt, entry.Body)
+	digest, err := RecordBodyCommitment(entry.Salt, entry.CommittedBody())
 	return err == nil && bytes.Equal(header.GetEntryId(), id) && bytes.Equal(header.GetLogId(), self.vault[:]) &&
 		bytes.Equal(header.GetBodyCommitment(), digest[:])
 }
@@ -131,11 +139,23 @@ func scrubRecordLabels(row *protocol.RedactionBody) bool {
 	default:
 		return false
 	}
-	exact := rule == scrubRuleVariable || rule == scrubRuleRedact
-	if exact {
-		return row.GetLength() != 0 && len(row.GetFingerprint()) == scrubRecordFingerprintSize
+	windowed := row.GetLength() != 0 && len(row.GetFingerprint()) == scrubRecordFingerprintSize
+	bare := row.GetLength() == 0 && len(row.GetFingerprint()) == 0
+	switch {
+	case rule == scrubRuleVariable || rule == scrubRuleRedact:
+		return windowed
+	case scrubRecordRuleFinds(rule):
+		return bare
 	}
-	return row.GetLength() == 0 && len(row.GetFingerprint()) == 0
+	return windowed || bare
+}
+
+// Whether rule finds its value wherever it stands, by the value's own form: a vendor's or ur's. Any other rule may need
+// the words around it, as a key pair's other half needs the pair, so its decisions carry a length and fingerprint, which
+// find a bare copy (RECORD.md section 6.4).
+func scrubRecordRuleFinds(rule string) bool {
+	class := ScrubRuleIdClass(rule)
+	return rule != scrubRuleAwsSecretKey && (class == ScrubClassVendor || class == ScrubClassAlways)
 }
 
 // A schema field must exist on the referenced record. Only captured
@@ -167,9 +187,7 @@ func (self *scrubRecordCheck) validPosting(posting *protocol.RedactionPosting) b
 // Verify state, method and source together. Redaction cannot be undone by
 // keeping or asking again, and a forgotten epoch cannot be resurrected.
 func (self *scrubRecordCheck) validDecision(row *protocol.RedactionBody, header *protocol.RecordHeader) bool {
-	if self.retired || len(row.ProtoReflect().GetUnknown()) != 0 || len(row.ValueHmac) != sha256.Size ||
-		row.Epoch == 0 || row.FirstSeenMs <= 0 || header.GetTimeMillis() < row.FirstSeenMs || !scrubRecordLabels(row) ||
-		len(row.FirstSeenRunId) != 0 && !scrubRecordId(row.FirstSeenRunId) || len(row.Postings) > scrubRecordPostingCount {
+	if self.retired || len(row.Postings) > scrubRecordPostingCount {
 		return false
 	}
 	seen := map[Id]map[string]bool{}
@@ -186,31 +204,53 @@ func (self *scrubRecordCheck) validDecision(row *protocol.RedactionBody, header 
 		}
 		seen[id][posting.Field] = true
 	}
+	var before *protocol.RedactionBody
 	if self.previous == nil {
 		if row.Replaces != nil || row.State == scrubRecordForgotten {
 			return false
 		}
 	} else {
-		before := &protocol.RedactionBody{}
-		if !self.matches(row.Replaces) || self.previous.Kind() != recordReservedRedaction ||
-			proto.Unmarshal(self.previous.Body, before) != nil || !bytes.Equal(before.ValueHmac, row.ValueHmac) ||
-			before.Epoch != row.Epoch || before.Rule != row.Rule || before.Class != row.Class ||
+		if !self.matches(row.Replaces) || self.previous.Kind() != RecordKindRedaction {
+			return false
+		}
+		if !self.previous.State.KeyGone() {
+			before = &protocol.RedactionBody{}
+			if proto.Unmarshal(self.previous.CommittedBody(), before) != nil {
+				return false
+			}
+		}
+	}
+	return scrubRecordDecision(row, before, RecordSource(header.GetSource()), header.GetTimeMillis())
+}
+
+// The decision itself: its labels, that it follows before, nil for a value's first or for a version whose predecessor's
+// key is gone, and that its source, taken at timeMs on its writer's clock, may make it. Times of two devices' clocks are
+// never compared, so a clock that runs behind cannot turn a person's redaction away.
+func scrubRecordDecision(row *protocol.RedactionBody, before *protocol.RedactionBody, source RecordSource, timeMs int64) bool {
+	if len(row.ProtoReflect().GetUnknown()) != 0 || len(row.ValueHmac) != sha256.Size || row.Epoch == 0 || row.FirstSeenMs <= 0 ||
+		!scrubRecordLabels(row) || len(row.FirstSeenRunId) != 0 && !scrubRecordId(row.FirstSeenRunId) {
+		return false
+	}
+	if row.Replaces == nil && timeMs < row.FirstSeenMs {
+		return false
+	}
+	if before != nil {
+		if !bytes.Equal(before.ValueHmac, row.ValueHmac) || before.Epoch != row.Epoch || before.Rule != row.Rule || before.Class != row.Class ||
 			before.FirstSeenMs != row.FirstSeenMs || before.FirstSeenPlace != row.FirstSeenPlace ||
 			before.Service != row.Service || !bytes.Equal(before.FirstSeenRunId, row.FirstSeenRunId) ||
 			before.Length != row.Length || !bytes.Equal(before.Fingerprint, row.Fingerprint) ||
-			before.State == scrubRecordForgotten || before.DecidedMs > row.DecidedMs ||
+			before.State == scrubRecordForgotten ||
 			before.State == scrubRecordRedact && (row.State == scrubRecordKept || row.State == scrubRecordAsked) ||
 			before.State == scrubRecordKept && row.State == scrubRecordAsked {
 			return false
 		}
 	}
-	source := RecordSource(header.GetSource())
 	always := row.Class == string(ScrubClassAlways)
 	if row.State == scrubRecordAsked {
 		return !always && row.Rule != scrubRuleRedact && source == RecordSourceObserved &&
 			row.DecidedBy == "" && row.DecidedHow == "" && row.DecidedMs == 0
 	}
-	if row.DecidedMs < row.FirstSeenMs || row.DecidedMs > header.GetTimeMillis() {
+	if row.DecidedMs <= 0 || row.Replaces == nil && row.DecidedMs < row.FirstSeenMs || timeMs < row.DecidedMs {
 		return false
 	}
 	if row.DecidedBy == RedactionDeciderRule {
@@ -234,7 +274,7 @@ func (self *scrubRecordCheck) validDecision(row *protocol.RedactionBody, header 
 // Exact bytes are required. No signed authority, chain, opaque or unknown
 // kind can be replaced here. Other kinds stay closed until implemented.
 func (self *scrubRecordCheck) validReplacement(row *protocol.RedactedBody, header *protocol.RecordHeader) bool {
-	if len(row.ProtoReflect().GetUnknown()) != 0 || !self.matches(row.Original) || !scrubRecordId(row.ErasureId) ||
+	if len(row.ProtoReflect().GetUnknown()) != 0 || !self.matches(row.Original) || self.previous.State.KeyGone() || !scrubRecordId(row.ErasureId) ||
 		len(row.Body) == 0 || self.history.RedactionList == nil || self.history.preview ||
 		(self.replacementSource != RecordSourceObserved && self.replacementSource != RecordSourceApprover) ||
 		RecordSource(header.GetSource()) != self.replacementSource || bytes.Equal(header.GetEntryId(), row.ErasureId) ||
@@ -242,8 +282,8 @@ func (self *scrubRecordCheck) validReplacement(row *protocol.RedactedBody, heade
 		return false
 	}
 	kind := self.previous.Kind()
-	original := self.previous.Body
-	if kind == recordReservedRedacted {
+	original := self.previous.CommittedBody()
+	if kind == RecordKindRedacted {
 		previous := &protocol.RedactedBody{}
 		if proto.Unmarshal(original, previous) != nil || bytes.Equal(previous.ErasureId, row.ErasureId) {
 			return false
