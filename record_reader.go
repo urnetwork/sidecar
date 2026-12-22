@@ -2248,6 +2248,9 @@ func (self *RecordReader) fetchBodiesWithLock(ctx context.Context, streams Recor
 	if selection.visit != nil {
 		slices.Reverse(pendings)
 	}
+	if binding, ok := streams.(recordBodyReadStreams); ok && 0 < len(pendings) {
+		streams = binding.bodyReads()
+	}
 	fetched := 0
 	slotRows := map[Id]map[uint32][]byte{}
 	for _, p := range pendings {
