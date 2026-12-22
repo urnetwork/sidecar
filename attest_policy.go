@@ -291,6 +291,9 @@ type ComputePolicyModel struct {
 	Family string `json:"family,omitempty"`
 	// The id the provider knows it by, which AttestationResult.provider_model_id records.
 	ProviderModelId string `json:"provider_model_id"`
+	// A third party's build of another model, which the reviewer who pinned the row says and no name does (§5.4,
+	// QD-1882). The price list marks it.
+	CommunityBuild bool `json:"community_build,omitempty"`
 	// The Harness bench's strength for the pinned model (§42.6).
 	HarnessStrength HarnessStrength `json:"harness,omitempty"`
 	// A signed measurement overrides the frontier default. A missing date denotes a legacy measurement.
