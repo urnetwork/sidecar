@@ -36,7 +36,7 @@ var testUrComputeConfirmMethods = []string{sidecar.DaemonMethodComputeRedeem, si
 func (self *testUrComputeStand) methods() []*sidecar.DaemonMethod {
 	methods := []*sidecar.DaemonMethod{}
 	for _, name := range []string{
-		"compute.auto_renew.set", urEnclaveReserveResolve, sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputeTiers, sidecar.DaemonMethodComputeInvoice, sidecar.DaemonMethodComputeCheckout,
+		"compute.auto_renew.set", urEnclaveReserveResolve, urEnclaveSummaryMethod, sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputeTiers, sidecar.DaemonMethodComputeInvoice, sidecar.DaemonMethodComputeCheckout,
 		sidecar.DaemonMethodComputeRedeem, sidecar.DaemonMethodComputePaygo, sidecar.DaemonMethodComputeReserve, sidecar.DaemonMethodComputeRequest, sidecar.DaemonMethodComputeNotNow, sidecar.DaemonMethodComputeNeeded,
 		sidecar.DaemonMethodComputeCharges, sidecar.DaemonMethodComputeStatement, sidecar.DaemonMethodComputeSpend,
 		sidecar.DaemonMethodComputeOverruns, sidecar.DaemonMethodComputeAnswerOverrun,
@@ -287,6 +287,22 @@ func TestUrComputeRedeemRefusedUnderAHarness(t *testing.T) {
 	// the guard is the daemon's: a caller it cannot name is refused too
 	if !guard(context.Background(), &sidecar.DaemonCall{}) {
 		t.Error("a caller with no pid passed the harness check")
+	}
+}
+
+// Nor does one refund a purchase, though it confirms the call: the daemon refuses it before the refund runs.
+func TestUrComputeRefundRefusedUnderAHarness(t *testing.T) {
+	stand := newTestUrComputeStand()
+	stand.underHarness = true
+	cli, output := testUrComputeCli(t, stand)
+	if code := cli.main(context.Background(), []string{"ur", "compute", "refund", sidecar.NewId().String()}); code == urExitOk {
+		t.Fatal("refunded under a harness")
+	}
+	if calls, _, _ := stand.recorded(); len(calls) != 0 {
+		t.Errorf("the refund method ran: %v", calls)
+	}
+	if !strings.Contains(output.stderr.String(), "a purchase is refunded by a person") {
+		t.Errorf("stderr: %s", output.stderr.String())
 	}
 }
 
@@ -572,13 +588,13 @@ func TestUrComputeBudgetPrintsTheDevicesBudgets(t *testing.T) {
 	device, agent := sidecar.NewId(), sidecar.NewId()
 	stand.replies[sidecar.DaemonMethodComputeBudgets] = []any{[]*sidecar.ComputeBudgetRow{
 		{Subject: "ceiling", SubjectId: device, Period: "day", CapNanoUsd: 50 * urComputeNanoUsdPerUsd, LeftNanoUsd: 45 * urComputeNanoUsdPerUsd},
-		{Subject: "agent", SubjectId: agent, Period: "day", CapNanoUsd: 5 * urComputeNanoUsdPerUsd},
+		{Subject: "agent", SubjectId: agent, Name: "inbox", Period: "day", CapNanoUsd: 5 * urComputeNanoUsdPerUsd},
 	}}
 	cli, output := testUrComputeCli(t, stand)
 	if code := cli.main(context.Background(), []string{"ur", "compute", "budget"}); code != urExitOk {
 		t.Fatalf("exit %d: %s", code, output.stderr.String())
 	}
-	want := fmt.Sprintf("ceiling  %s  $50.00 a day, $45.00 left\nagent    %s  $5.00 a day, $0.00 left\n", device, agent)
+	want := fmt.Sprintf("ceiling  %s  $50.00 a day, $45.00 left\nagent    %s  $5.00 a day, $0.00 left  inbox\n", device, agent)
 	if got := output.stdout.String(); got != want {
 		t.Fatalf("printed:\n%s\nwant:\n%s", got, want)
 	}

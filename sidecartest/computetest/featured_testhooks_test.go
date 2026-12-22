@@ -3,10 +3,14 @@
 package computetest_test
 
 import (
+	"context"
 	"encoding/hex"
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/sidecartest"
 	"github.com/urnetwork/sidecar/sidecartest/computetest"
 )
@@ -114,5 +118,78 @@ func TestFakeFeaturedReleaseIsReadByTheDevice(t *testing.T) {
 	}
 	if after, err := sidecar.ProgramFeaturedSources(); err != nil || len(after) != len(shipped) {
 		t.Fatalf("the shipped list is not back: %d entries, %v", len(after), err)
+	}
+}
+
+// A member with docskills installed from its featured pin, on a device where no enclave has a price.
+type featuredUpdateHost struct {
+	*featuredHost
+	installed *sidecar.ProgramImportReference
+	source    []byte
+}
+
+var errFeaturedUpdateNoOffer = errors.New("no enclave has a price here")
+
+func (self *featuredUpdateHost) ListImports(ctx context.Context) ([]*sidecar.ProgramImportProgress, error) {
+	return []*sidecar.ProgramImportProgress{{Phase: "ready", Reference: self.installed}}, nil
+}
+
+func (self *featuredUpdateHost) InstalledSource(ctx context.Context, enclave string, snapshot string, limit int64) ([]byte, error) {
+	return self.source, nil
+}
+
+func (self *featuredUpdateHost) ImportCommits(ctx context.Context, source string, previous string, next string) ([]sidecar.ProgramImportCommit, error) {
+	return nil, errFeaturedUpdateNoOffer
+}
+
+func (self *featuredUpdateHost) EnclaveOffer(ctx context.Context, size string) (*protocol.CanonicalAction, error) {
+	return nil, errFeaturedUpdateNoOffer
+}
+
+// A later release that signs its new pin's own licence goes on to the update's price. One that signs another licence than
+// the pin's files carry is refused in the person's words, before anything is priced or replaced.
+func TestFeaturedUpdateRefusesAnotherLicence(t *testing.T) {
+	registry := newRegistry(t)
+	host := &featuredUpdateHost{featuredHost: newFeaturedHost(t)}
+	settings := sidecar.DefaultProgramSettings()
+	settings.ImportHost = host
+	pack := newPack(t, computetest.FakePackDocs, "/markers")
+	next := strings.Repeat("d5", 20)
+	pinned := func(at int, commit string, licences map[string]string) {
+		t.Helper()
+		restore, err := newFeatured(t, registry, func(skills map[string]*computetest.FakeFeaturedSkill) {
+			skill := skills[computetest.FakePackDocs]
+			skill.At, skill.Commit, skill.Licences = at, commit, licences
+		}).Install()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(restore)
+		host.files = pack.At(at)
+	}
+
+	pinned(0, packCommit, nil)
+	first, err := settings.PreviewFeaturedSkill(t.Context(), computetest.FakePackDocs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host.installed = first.Reference
+	host.installed.Enclave, host.installed.Snapshot = sidecar.NewId().String(), strings.Repeat("a", 64)
+	if host.source, err = pack.Files.TarGz(""); err != nil {
+		t.Fatal(err)
+	}
+
+	pinned(1, next, nil)
+	if _, err := settings.ReviewPackUpdate(t.Context(), computetest.FakePackDocs, nil); !errors.Is(err, errFeaturedUpdateNoOffer) {
+		t.Fatalf("the reviewed licence did not reach the price: %v", err)
+	}
+	pinned(1, next, map[string]string{"skills/doc-tables": "MIT"})
+	_, err = settings.ReviewPackUpdate(t.Context(), computetest.FakePackDocs, nil)
+	if !errors.Is(err, sidecar.ErrProgramImportUpdateLicence) ||
+		err.Error() != "This update doesn't match its reviewed licence, so it wasn't installed." {
+		t.Fatalf("another licence than the reviewed one: %v", err)
+	}
+	if host.installed.Fields.Commit != packCommit {
+		t.Fatalf("the refused update moved the import to %s", host.installed.Fields.Commit)
 	}
 }

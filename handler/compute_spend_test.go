@@ -609,6 +609,10 @@ func TestComputeBalanceChargesAndStatementMatchTheirGoldens(t *testing.T) {
 		UpdateTime:       time.Date(2026, time.November, 24, 13, 30, 0, 0, time.UTC),
 		AtRiskEnclaveIds: []operator.Id{testComputeReadId(0x2e)},
 		IndexerDaysLeft:  &days,
+		// a cpu-1's next 30 days, wanted three days before its month ends (§48.13, TIER-10)
+		MonthsDue: []*controller.ComputeMonthDue{{
+			EnclaveId: testComputeReadId(0x2e), NeedNanoUsd: 4_320_000_000, PeriodEnd: time.Date(2026, time.November, 27, 13, 30, 0, 0, time.UTC),
+		}},
 		// 120 GB held: 5.92 credits set aside for retention (§48.11, TIER-29)
 		StorageReserve:   &controller.ComputeStorageReserveState{AmountNanoUsd: 5_917_808_220, HeldBytes: 120_000_000_000, TargetNanoUsd: 5_917_808_220, Funded: true},
 		CreditExpireTime: &creditExpire,
