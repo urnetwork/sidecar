@@ -159,6 +159,29 @@ func (self *harnessWorkspace) Usage() (int64, error) {
 	return total, err
 }
 
+// Whether any folder holds a git repository.
+func (self *harnessWorkspace) holdsClone() (bool, error) {
+	if err := self.usable(); err != nil {
+		return false, err
+	}
+	cloned := false
+	err := fs.WalkDir(self.walkFS(), ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			// a folder gone since the listing holds nothing
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		if entry.IsDir() && entry.Name() == ".git" {
+			cloned = true
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return cloned, err
+}
+
 // held's mutation lock, the queue a write to it waits in.
 func (self *harnessWorkspace) pathLock(held string) *sync.Mutex {
 	self.stateLock.Lock()

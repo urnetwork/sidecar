@@ -386,6 +386,11 @@ func (self *harnessAgent) admitParentBranches(ctx context.Context, parent *harne
 	if self.harness.hostPool() == nil {
 		return self.copyParentBranches(ctx, parent)
 	}
+	// Only a clone is copied. Without one there is no copy to make room for,
+	// nor to count among the host's writers while the child lives.
+	if cloned, err := parent.workspace.holdsClone(); err != nil || !cloned {
+		return err
+	}
 	size, err := parent.workspace.Usage()
 	if err != nil {
 		return err
@@ -409,6 +414,11 @@ func (self *harnessAgent) admitParentBranches(ctx context.Context, parent *harne
 		return errors.New("workspace grew past its storage reservation")
 	}
 	volume.end(started, actual)
+	if len(self.branches) == 0 {
+		// A repository with no remote or no commit was left where it is.
+		lease.close()
+		return nil
+	}
 	lease.keepCopy(actual)
 	return nil
 }

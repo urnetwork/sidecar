@@ -7,6 +7,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -80,6 +81,69 @@ func TestHarnessWriterBranch(t *testing.T) {
 	child.write("repo/src/main", "child")
 	if data, _, err := world.workspace.ReadFile("repo/src/main", 100); err != nil || string(data) != "uncommitted" {
 		t.Fatalf("parent read %q: %v", data, err)
+	}
+}
+
+// A lead whose host has eight cores, and the number of writers counted there.
+func harnessTestWriterHost(t *testing.T) (*harnessAgent, func(name string) *harnessAgent, func() int) {
+	t.Helper()
+	world := newHarnessLaunchTestWorld(t, newHarnessScriptedRouter(t), nil)
+	sample := testHarnessHostSample(world.clock, Id{1})
+	sample.Physical, sample.Logical = 8, 8
+	pool := testHarnessHostPool(t, world.clock, &sample).hosts
+	world.harness.hosts = pool
+	parent := world.agent(t, &HarnessAgentSpec{Name: "lead"}).(*harnessAgent)
+	launch := func(name string) *harnessAgent {
+		t.Helper()
+		// The clock stands still, so a launch that waits for the host ends here.
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		child, err := world.harness.Launch(ctx, parent.Id(), &HarnessLaunchSpec{Name: name, Model: harnessTestModel})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		return child.(*harnessAgent)
+	}
+	writers := func() int {
+		pool.stateLock.Lock()
+		defer pool.stateLock.Unlock()
+		count := 0
+		for lease := range pool.hosts[sample.SidecarId].active {
+			if lease.request.work.writer {
+				count++
+			}
+		}
+		return count
+	}
+	return parent, launch, writers
+}
+
+// Start a repository in the lead's folder, with one commit.
+func harnessTestWriterRepository(t *testing.T, parent *harnessAgent) {
+	t.Helper()
+	repo := newGitTestToolWorld(t, nil)
+	repo.run, repo.workspace = parent.run, parent.workspace
+	repo.git("-C", "repo", "init")
+	repo.write("repo/main", "first")
+	repo.git("add", "-A")
+	repo.git("commit", "-m", "initial")
+}
+
+// A child whose parent has no clone copies nothing, so children at rest take
+// no writer's place from the next launch (§34.8, §35.15).
+func TestHarnessWriterWithoutCopy(t *testing.T) {
+	parent, launch, writers := harnessTestWriterHost(t)
+	for i := range 8 {
+		if child := launch(fmt.Sprintf("writer-%d", i)); child.workspace == parent.workspace {
+			t.Fatal("a child that writes shares its parent's workspace")
+		}
+	}
+	if count := writers(); count != 0 {
+		t.Fatalf("%d children hold a copy of a folder with no repository", count)
+	}
+	harnessTestWriterRepository(t, parent)
+	if child := launch("local"); len(child.branches) != 0 || writers() != 0 {
+		t.Fatalf("a repository with no remote gave the child %v and %d copies", child.branches, writers())
 	}
 }
 
