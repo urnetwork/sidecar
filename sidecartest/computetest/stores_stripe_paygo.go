@@ -25,6 +25,11 @@ type fakeStripePaygo struct {
 	threshold     int64
 	usage         map[string]bool
 	invoice       map[string]any
+	// A Team's own subscription and the invoices it has been sent
+	// (stores_stripe_team.go), and the blocks they billed.
+	team         *FakeStripeTeam
+	teamInvoices map[string]map[string]any
+	billed       int64
 }
 
 // Enable a new personal subscription, or an existing Team with seats.
@@ -94,7 +99,9 @@ func (self *FakeStripe) InvoicePaygo(invoiceId string, kind string, blocks int64
 // Render both items after a Team update. A threshold is in blocks.
 func (self *fakeStripePaygo) subscription() map[string]any {
 	items := []any{}
-	if self.seats > 0 {
+	if self.team != nil {
+		items = self.team.items()
+	} else if self.seats > 0 {
 		items = append(items, map[string]any{"id": "si_seats", "price": map[string]string{"id": "price_seats"}, "quantity": self.seats})
 	}
 	if self.item != "" {
@@ -112,6 +119,9 @@ func (self *FakeStripe) servePaygo(request *http.Request, form url.Values) (int,
 	m := self.paygo
 	if m == nil {
 		return 0, nil
+	}
+	if invoice := m.teamInvoices[request.PathValue("id")]; invoice != nil && request.Method+" "+request.URL.Path == "GET /v1/invoices/"+request.PathValue("id") {
+		return http.StatusOK, invoice
 	}
 	switch request.Method + " " + request.URL.Path {
 	case "POST /v1/checkout/sessions":
