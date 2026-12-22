@@ -64,6 +64,14 @@ func urHarnessLocations() []urHarnessLocation {
 	}
 }
 
+// The folder of Grok Build's TUI: grokHome, GROK_HOME's value, or the default under home.
+func urGrokDirectory(grokHome string, home string) string {
+	if grokHome != "" {
+		return grokHome
+	}
+	return filepath.Join(home, ".grok")
+}
+
 // Only explicit environment overrides and conformance-gated entries alter the default layout.
 func (self *urCli) installLocations(harness, home string) mcp.HarnessInstallLocations {
 	locations := mcp.HarnessInstallLocations{}
@@ -78,10 +86,7 @@ func (self *urCli) installLocations(harness, home string) mcp.HarnessInstallLoca
 		}
 	}
 	if harness == "grok" && self.installSettings.grokTui {
-		locations.GrokDirectory = self.getenv("GROK_HOME")
-		if locations.GrokDirectory == "" {
-			locations.GrokDirectory = filepath.Join(home, ".grok")
-		}
+		locations.GrokDirectory = urGrokDirectory(self.getenv("GROK_HOME"), home)
 	}
 	return locations
 }
@@ -156,11 +161,7 @@ func (self *urCli) installPrograms(home string, dirs []string, binary string) (p
 		dirs = append(dirs, self.getenv("CODEX_INSTALL_DIR"), filepath.Join(self.getenv("LOCALAPPDATA"), "Programs/OpenAI/Codex/bin"))
 	case "grok":
 		names = append(names, "cursor-agent")
-		dir := self.getenv("GROK_HOME")
-		if dir == "" {
-			dir = filepath.Join(home, ".grok")
-		}
-		dirs = append(dirs, filepath.Join(dir, "bin"))
+		dirs = append(dirs, filepath.Join(urGrokDirectory(self.getenv("GROK_HOME"), home), "bin"))
 	case "agy":
 		dirs = append(dirs, filepath.Join(self.getenv("LOCALAPPDATA"), "agy/bin"))
 	}
@@ -300,11 +301,7 @@ func (self *urCli) findHarnesses(home string) ([]urHarnessChoice, string) {
 				markers = append(markers, dir+".json", filepath.Join(dir, ".claude.json"))
 			}
 			if binary == "grok" {
-				grok := self.getenv("GROK_HOME")
-				if grok == "" {
-					grok = filepath.Join(home, ".grok")
-				}
-				markers = append(markers, grok)
+				markers = append(markers, urGrokDirectory(self.getenv("GROK_HOME"), home))
 			}
 			if !slices.ContainsFunc(markers, func(path string) bool {
 				if !filepath.IsAbs(path) {

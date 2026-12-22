@@ -48,7 +48,9 @@ func (self *HarnessHostPool) yieldWithLock(request *harnessHostRequest, fit *har
 	target := request.work.targets[index]
 	for count := 0; count <= len(candidates); count++ {
 		if count > 0 {
+			// the sample counts this call's cores as busy, and it would give them back
 			delete(simulated.active, candidates[count-1])
+			simulated.giveBackWithLock(candidates[count-1])
 		}
 		if self.fitWithLock(&simulated, request.work, target, now).resource != "" {
 			continue
