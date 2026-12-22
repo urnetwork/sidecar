@@ -399,8 +399,8 @@ func (self *SessionJournal) Journal(ctx context.Context, run *SessionRun, nodes 
 	return journaled, proofErr
 }
 
-// The node's item as the journal will take it, with the same exceptions and cap for a preflight and a write.
-func (self *SessionJournal) prepareItem(node *SessionNode, keepWhole func(uint64) bool) ([]byte, []*sessionPartCut, *sessionExceptionCounts, error) {
+// The node's item as the journal will take it in runId, with the same exceptions and cap for a preflight and a write.
+func (self *SessionJournal) prepareItem(runId Id, node *SessionNode, keepWhole func(uint64) bool) ([]byte, []*sessionPartCut, *sessionExceptionCounts, error) {
 	value, err := sessionDecodeJson(node.Item)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("%w: %v", ErrSessionNodeRefused, err)
@@ -408,7 +408,7 @@ func (self *SessionJournal) prepareItem(node *SessionNode, keepWhole func(uint64
 	if _, ok := value.(map[string]any); !ok {
 		return nil, nil, nil, fmt.Errorf("%w: an item that is no JSON object", ErrSessionNodeRefused)
 	}
-	value, counts, err := sessionApplyExceptions(value, node.Tool, self.redactor)
+	value, counts, err := sessionApplyExceptions(value, node.Tool, self.redactor, sessionRedactWhere(runId))
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -418,9 +418,9 @@ func (self *SessionJournal) prepareItem(node *SessionNode, keepWhole func(uint64
 	return item, cuts, counts, err
 }
 
-// Checks that the node can be journaled without retaining any of its cut part bodies.
-func (self *SessionJournal) checkItem(node *SessionNode) error {
-	_, _, _, err := self.prepareItem(node, func(uint64) bool { return false })
+// Checks that the node can be journaled in runId without retaining any of its cut part bodies.
+func (self *SessionJournal) checkItem(runId Id, node *SessionNode) error {
+	_, _, _, err := self.prepareItem(runId, node, func(uint64) bool { return false })
 	return err
 }
 
@@ -469,7 +469,8 @@ func (self *SessionJournal) journalNode(state *sessionJournalRun, run *SessionRu
 		return nil, fmt.Errorf("%w: an item that is no JSON object", ErrSessionNodeRefused)
 	}
 	workReceipt := sessionNativeWorkReceipt(node, value)
-	value, counts, err := sessionApplyExceptions(value, node.Tool, self.redactor)
+	where := sessionRedactWhere(run.RunId)
+	value, counts, err := sessionApplyExceptions(value, node.Tool, self.redactor, where)
 	if err != nil {
 		return nil, err
 	}
@@ -522,7 +523,7 @@ func (self *SessionJournal) journalNode(state *sessionJournalRun, run *SessionRu
 		body.Links = node.names.linkIndex().links(words, run.AgentId, recordBody.FileLinkCount)
 		if self.redactor != nil {
 			body.Links = slices.DeleteFunc(body.Links, func(link *protocol.FileLink) bool {
-				_, matches := self.redactor.Redact([]byte(link.Path))
+				_, matches := self.redactor.RedactAt(where, []byte(link.Path))
 				return len(matches) > 0
 			})
 		}

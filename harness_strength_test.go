@@ -81,14 +81,14 @@ func (self *harnessStrengthTestJournal) Journal(ctx context.Context, node *Harne
 
 // Checks a system item as the session journal under it does, so the Harness's check before it writes a system message
 // reaches the session record's real item format here too.
-func (self *harnessStrengthTestJournal) checkSystemItem(entry *HarnessPiEntry, continued bool) error {
+func (self *harnessStrengthTestJournal) checkSystemItem(runId Id, entry *HarnessPiEntry, continued bool) error {
 	checker, ok := self.HarnessContextJournal.(interface {
-		checkSystemItem(entry *HarnessPiEntry, continued bool) error
+		checkSystemItem(runId Id, entry *HarnessPiEntry, continued bool) error
 	})
 	if !ok {
 		return nil
 	}
-	return checker.checkSystemItem(entry, continued)
+	return checker.checkSystemItem(runId, entry, continued)
 }
 
 // The entries of runId's nodes of entryType, in journal order.
