@@ -565,19 +565,28 @@ func (self *EvsClient) placeRepo(ctx context.Context, args *EvsCreateRepoArgs) (
 }
 
 // Places a repo whose RepoCreate is filed. The place call is the first to need the admin scope that entry gives its
-// filer, which api's gate may not hold yet, as STATEMENT_MISSING says evs's does not: the exchange's invalid_scope goes
-// again ReadRetryWait apart until ExchangeScopeWaitTimeout has passed since the first, the last try at its end (QD-1226).
+// filer, which api's gate may not hold yet, as STATEMENT_MISSING says evs's does not.
 func (self *EvsClient) placeFiledRepo(ctx context.Context, repoId Id) error {
-	// the end of the scope's wait, zero while no exchange refused it
+	return self.Repo(repoId).callFreshAdmin(ctx, evsPlaceCall(repoId), func(err error) bool {
+		return errors.Is(err, errEvsNoServiceToken) && sidecarServiceTokenRefusalOf(err).scopeRefused
+	})
+}
+
+// A lifecycle call, one of the first to need the admin scope that an entry just filed gives this device: what lagging
+// says of a gate that does not hold the entry yet, such as the exchange's invalid_scope, goes again ReadRetryWait
+// apart until ExchangeScopeWaitTimeout has passed since the first, the last try at its end (QD-1226).
+func (self *EvsRepo) callFreshAdmin(ctx context.Context, call *evsCall, lagging func(err error) bool) error {
+	clock, settings := self.client.clock, self.client.settings
+	// the end of the scope's wait, zero while nothing refused it
 	var scopeWaitEnd time.Time
 	for {
-		err := self.Repo(repoId).callLifecycle(ctx, evsPlaceCall(repoId))
-		if !errors.Is(err, errEvsNoServiceToken) || !sidecarServiceTokenRefusalOf(err).scopeRefused {
+		err := self.callLifecycle(ctx, call)
+		if err == nil || !lagging(err) {
 			return err
 		}
-		now := self.clock.Now()
+		now := clock.Now()
 		if scopeWaitEnd.IsZero() {
-			scopeWaitEnd = now.Add(self.settings.ExchangeScopeWaitTimeout)
+			scopeWaitEnd = now.Add(settings.ExchangeScopeWaitTimeout)
 		}
 		if !now.Before(scopeWaitEnd) {
 			return err
@@ -585,7 +594,7 @@ func (self *EvsClient) placeFiledRepo(ctx context.Context, repoId Id) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-ClockAfterAt(self.clock, earlierTime(scopeWaitEnd, now.Add(self.settings.ReadRetryWait))):
+		case <-ClockAfterAt(clock, earlierTime(scopeWaitEnd, now.Add(settings.ReadRetryWait))):
 		}
 	}
 }

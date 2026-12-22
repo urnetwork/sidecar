@@ -187,6 +187,21 @@ func (self *Sidecar) Anchor() (*SidecarAnchor, error) {
 	return readSidecarAnchor(secrets)
 }
 
+// The anchor of the log this device follows now: the store's it joined, whose number its person compared, or else its
+// enrollment's. Anchor keeps the Genesis of the island a Community device held before it joined, and nothing said of
+// the store's log is said over that one: neither a safety number nor a recovery key's genesis signature.
+func (self *Sidecar) LogAnchor() (*SidecarAnchor, error) {
+	if joinedLogAnchor != nil {
+		if anchor, err := joinedLogAnchor(self); anchor != nil || err != nil {
+			return anchor, err
+		}
+	}
+	return self.Anchor()
+}
+
+// The storage join supplies this on legs that can follow a store held by another device; nil for no joined store.
+var joinedLogAnchor func(*Sidecar) (*SidecarAnchor, error)
+
 // Reads the enrollment anchor from the caller's specific keychain namespace.
 func readSidecarAnchor(secrets sidecarAnchorSecrets) (*SidecarAnchor, error) {
 	if secrets == nil {

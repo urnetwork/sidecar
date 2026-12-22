@@ -498,7 +498,7 @@ func (self *Sidecar) LearnRecoveryBinding(signedType bridge.SignedType, statemen
 	if own == nil || 0 < len(own.TagIds) {
 		return nil
 	}
-	anchor, err := self.Anchor()
+	anchor, err := self.LogAnchor()
 	if err != nil {
 		return fmt.Errorf("read the recovery binding's genesis anchor: %w", err)
 	}

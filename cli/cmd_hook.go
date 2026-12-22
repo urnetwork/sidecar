@@ -1,6 +1,7 @@
 // ur hook <harness> (§16.7, D-MCP-5): a harness runs this at each hook event, its payload on stdin, and it passes the
 // payload to the daemon (hello mode hook, method hook.event) and exits 0, within Ingest.HookExitTimeout, or, for a
-// PreToolUse naming paths, once the daemon holds them, within Ingest.HookPathTimeout. It fails open: with no daemon it
+// PreToolUse naming paths, once the daemon holds them, within Ingest.HookPathTimeout, or, at the end of a session's
+// turn, once the daemon has handed over a waiting task, within Ingest.HookTaskTimeout. It fails open: with no daemon it
 // starts one for the next event and exits at once, and a daemon that does not answer in time is passed over, since a
 // lapse taints the run (hook_coverage.go) where a failed hook would stop the person's work.
 //
@@ -105,6 +106,8 @@ func runUrHook(ctx context.Context, cli *urCli, options docopt.Opts) error {
 				params.Attached = &mcp.HookTaskRequest{Version: 1}
 				if event.Kind == mcp.HookEventPermissionRequest && harness == "claude" {
 					deadline = start.Add(ingest.PermissionHookTimeout)
+				} else if mcp.HookTakesTask(event) {
+					deadline = start.Add(ingest.HookTaskTimeout)
 				}
 			}
 			if event.Kind == mcp.HookEventPreToolUse && 0 < len(event.Paths) {

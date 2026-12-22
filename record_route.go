@@ -48,6 +48,8 @@ var (
 	// No log takes this sidecar's entries now: no author, no vault, or no right there. The writer spools and the
 	// coverage names no_vault.
 	errRecordUnrouted = errors.New("record has no log to write")
+	// errRecordUnrouted's cause where the author is a member whose vault no device has made yet.
+	errRecordNoVault = errors.New("the author has no vault")
 )
 
 // Section 6.3's kinds whose Personal column is none.
@@ -81,7 +83,7 @@ func recordVaultRoute(auth RecordAuthView, sidecarId Id) (*recordRoute, error) {
 	}
 	vaultId, ok := auth.Vault(authorId)
 	if !ok {
-		return nil, fmt.Errorf("%w: the author has no vault", errRecordUnrouted)
+		return nil, fmt.Errorf("%w: %w", errRecordUnrouted, errRecordNoVault)
 	}
 	if recordVaultWriter(auth, vaultId, sidecarId) {
 		return &recordRoute{logId: vaultId}, nil

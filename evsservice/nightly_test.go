@@ -61,6 +61,34 @@ func TestNightlyPassCountsStoredBytesByNetwork(t *testing.T) {
 	}
 }
 
+// A segment no push adopted leaves the count on the night that deletes it, not a night later (FI-13's
+// (c)); a night that may not delete it still counts it.
+func TestNightlyPassStopsCountingAnOrphanTheNightItGoes(t *testing.T) {
+	fixture := newNightlyFixture(t)
+	adopted, adoptedId, adoptedBytes := fixture.putSegment("adopted")
+	orphan, _, orphanBytes := fixture.putSegment("orphan")
+	fixture.putPidx("a", 1, adoptedId)
+	fixture.pastTheHorizon()
+	seg := fixture.segmentCluster()
+
+	fixture.host.Blobs.SetSettlePassed(seg.ClusterId(), false)
+	result := fixture.runPass()
+	stored := result.NetworkBytes[fixture.check.networkId]
+	if result.Orphans.DeletedCount != 0 || stored == nil || stored.SegmentByteCount != int64(len(adoptedBytes)+len(orphanBytes)) {
+		t.Fatalf("a night that may not delete: %+v, stored %+v", result, stored)
+	}
+
+	fixture.host.Blobs.SetSettlePassed(seg.ClusterId(), true)
+	result = fixture.runPass()
+	if result.Orphans.DeletedCount != 1 || !fixture.stands(seg, adopted) || fixture.stands(seg, orphan) {
+		t.Fatalf("the night the orphan goes: %+v", result)
+	}
+	stored = result.NetworkBytes[fixture.check.networkId]
+	if !result.Complete || stored == nil || stored.SegmentByteCount != int64(len(adoptedBytes)) {
+		t.Fatalf("the night the orphan goes still counts it: %+v, stored %+v", result, stored)
+	}
+}
+
 // A retained repo includes batch records and segments. Even a stale orphan
 // stays put and no maintenance is scheduled by this read.
 func TestNightlyRetainedRepoReadOnly(t *testing.T) {

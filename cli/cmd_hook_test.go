@@ -50,7 +50,7 @@ func testHookWaits(t *testing.T) (context.Context, context.CancelFunc) {
 }
 
 // A ur for a hook test on newTestUrCli's seams, its hook bounds ending past t's deadline, so neither passes while the
-// test runs unless the test sets it. HookPathTimeout is twice HookExitTimeout, further apart than the test can run,
+// test runs unless the test sets it. HookPathTimeout and HookTaskTimeout are twice HookExitTimeout, further apart than the test can run,
 // so the deadline the hook sets on its call tells which bound it took. With no deadline, both are as long as a
 // duration that doubles runs.
 func newTestHookCli(t *testing.T, socketPath string) (*urCli, *bytes.Buffer, *bytes.Buffer) {
@@ -61,6 +61,7 @@ func newTestHookCli(t *testing.T, socketPath string) (*urCli, *bytes.Buffer, *by
 	}
 	cli.ingest.HookExitTimeout = exitTimeout
 	cli.ingest.HookPathTimeout = 2 * exitTimeout
+	cli.ingest.HookTaskTimeout = 2 * exitTimeout
 	return cli, stdout, stderr
 }
 
@@ -305,7 +306,7 @@ func TestHookExitsWithinBound(t *testing.T) {
 	}
 	deadline := newTestHookDeadline(t)
 	startTime := time.Now()
-	finished := runTestHook(deadline, cli, `{"session_id":"s1","hook_event_name":"Stop"}`, "claude")
+	finished := runTestHook(deadline, cli, `{"session_id":"s1","hook_event_name":"SubagentStop"}`, "claude")
 	call := hookDaemon.next(t, finished)
 	defer close(call.release)
 	var hookDial *testHookDial

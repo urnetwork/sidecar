@@ -190,6 +190,7 @@ func TestCanonicalActionVersion5Descriptor(t *testing.T) {
 	testComputeMessageFields(t, testRecordProtoPath, "SupportFields", 1, protowire.MaxValidNumber, []string{
 		"1 product string", "2 entry string", "3 kind uint32", "4 text string", "5 bundle BundleManifest",
 		"6 files repeated FileFields", "7 client_ref bytes", "8 readers uint32", "9 reader_scope bytes",
+		"10 rating uint32", "11 worked uint32",
 	})
 	testComputeMessageFields(t, testRecordProtoPath, "BundleManifest", 1, protowire.MaxValidNumber, []string{
 		"1 events uint32", "2 first int64", "3 last int64", "4 bytes uint64", "5 sha256 bytes", "6 codes repeated BundleCodeCount",

@@ -260,7 +260,7 @@ func TestCacheMissLabelsEachCause(t *testing.T) {
 }
 
 // A marker that moves to the new tail moves nothing of the prefix, wherever it stands in its block: the next request
-// holds the last one whole, and its call is no miss (D-CACHE-9, D-CACHE-27).
+// holds the last one whole, and its call is no miss (D-CACHE-23, D-CACHE-27).
 func TestCachePrefixLeavesAMovedMarkerOut(t *testing.T) {
 	text := strings.Repeat("a turn's words. ", 400)
 	bodies := map[string]func(marked int, count int, marker func(member string, rest string) string) string{

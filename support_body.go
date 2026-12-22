@@ -56,10 +56,8 @@ const (
 	SupportKindFixCheck = "fix_check"
 )
 
-// A review's rating, from 1 to 5, and a fix check's answers (§51.24).
+// A fix check's answers, and what an item's own check has come to (§51.24).
 const (
-	SupportRatingMin        = 1
-	SupportRatingMax        = 5
 	SupportWorkedYes        = "yes"
 	SupportWorkedNo         = "no"
 	supportFixCheckAsked    = "asked"
@@ -76,6 +74,17 @@ func supportKindNumber(kind string) (uint32, bool) {
 		return 0, false
 	}
 	return uint32(index + 1), true
+}
+
+// A fix check's answer's field 80 number, 0 for none.
+func supportWorkedNumber(worked string) uint32 {
+	switch worked {
+	case SupportWorkedYes:
+		return supportWorkedNumberYes
+	case SupportWorkedNo:
+		return supportWorkedNumberNo
+	}
+	return 0
 }
 
 // Who wrote a message, as the platform reads it with the message (§28.10, FB section 3's agent_ref).
