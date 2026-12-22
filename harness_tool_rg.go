@@ -155,6 +155,15 @@ func harnessRgUsesSummary(mode rgArgsMode) bool {
 	return mode == rgArgsModeFilesWithMatches || mode == rgArgsModeFilesWithoutMatch || mode == rgArgsModeCount
 }
 
+// A flag by its name, and whether only a search over refs takes it.
+func harnessRgFlagOf(name string) (rgArgsFlag, bool) {
+	if flag, ok := rgArgsFlagByName[name]; ok {
+		return flag, false
+	}
+	flag, evsOutput := rgEvsOutputFlags[name]
+	return flag, evsOutput
+}
+
 // Visits options after the shared parser validates their spelling and value syntax.
 // A refused option stays refused even if a later option overrides the same parsed field.
 func harnessRgRefusedFlag(argv []string, remote bool) string {
@@ -168,8 +177,7 @@ func harnessRgRefusedFlag(argv []string, remote bool) string {
 		}
 		if strings.HasPrefix(arg, "--") {
 			name, _, attached := strings.Cut(arg, "=")
-			flag := rgArgsFlagByName[name]
-			_, evsOutput := rgEvsOutputFlags[name]
+			flag, evsOutput := harnessRgFlagOf(name)
 			if !harnessRgHasFlag(flag) && !(remote && (evsOutput || flag.long == "--ur-max-read" || flag.long == "--ur-untrusted")) {
 				return name
 			}
@@ -180,8 +188,7 @@ func harnessRgRefusedFlag(argv []string, remote bool) string {
 		}
 		for offset := 1; offset < len(arg); offset++ {
 			name := "-" + arg[offset:offset+1]
-			flag := rgArgsFlagByName[name]
-			_, evsOutput := rgEvsOutputFlags[name]
+			flag, evsOutput := harnessRgFlagOf(name)
 			if !harnessRgHasFlag(flag) && !(remote && evsOutput) {
 				return name
 			}
