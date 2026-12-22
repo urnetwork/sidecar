@@ -693,12 +693,13 @@ func (self *ComputeClient) readRecentSpend(ctx context.Context, by ComputeSpendB
 				<-self.spendScopeGate
 				return nil, err
 			}
-			if !core.enrollLock.TryLock() {
+			unlock, ok := core.lockEnrollCheck()
+			if !ok {
 				<-self.spendScopeGate
 				return nil, errComputeSpendScope
 			}
 			release = func() {
-				core.enrollLock.Unlock()
+				unlock()
 				<-self.spendScopeGate
 			}
 		}
@@ -720,10 +721,11 @@ func (self *ComputeClient) readRecentSpend(ctx context.Context, by ComputeSpendB
 			if err := checkCtx.Err(); err != nil {
 				return nil, err
 			}
-			if !core.enrollLock.TryLock() {
+			unlock, ok := core.lockEnrollCheck()
+			if !ok {
 				return nil, errComputeSpendScope
 			}
-			release = core.enrollLock.Unlock
+			release = unlock
 			if err := self.checkSpendPublication(checkCtx, generation, instanceChanged, permission, *pin); err != nil {
 				release()
 				return nil, err
