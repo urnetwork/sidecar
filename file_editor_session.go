@@ -176,6 +176,18 @@ func (self *fileEditorSession) retry(ctx context.Context) (*FileEditorResult, er
 	return self.commit(ctx, self.mine, "")
 }
 
+// Saves the draft as it stands, with the checks of a Save in the editor.
+func (self *fileEditorSession) finish(ctx context.Context) (*FileEditorResult, error) {
+	if err := self.begin(); err != nil {
+		return nil, err
+	}
+	defer self.end()
+	if self.conflict != nil || self.mine == nil {
+		return nil, ErrFileConflictChoice
+	}
+	return self.commit(ctx, self.mine, "")
+}
+
 // Return the bytes and conflict state the session will show next.
 func (self *fileEditorSession) result(state string, version *fileEditorVersion, data []byte) *FileEditorResult {
 	text := fileEditorDecode(data, self.settings)
