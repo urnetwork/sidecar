@@ -15227,7 +15227,7 @@ admins    a Team's admins never see a member's list or values; the audit reader,
 - `redact`'s count and its result, with the caveat (37.10, 37.12; T39, CN10).
 - Settings › Privacy › Redacted and Saved secrets (T40, T41).
 - The human-only dialog on every surface (37.15; T42, CN11).
-- §7.6's events carry it: `redaction`, values found, asked about, decided or redacted, with the count of places and the holders still to confirm, and the caveat, never a value; and `human_input`, a stand-in waiting, answered or declined, never the value.
+- §7.6's events carry it: `redaction`, values found, asked about, decided or redacted, with the count of places and the holders still to confirm, and the caveat, never a value; and `human_input`, a stand-in waiting, answered or declined, with who answered, on which device, when and how, never the value, the field's label or where it goes (7.6).
 
 **Measured** (D-SCRUB-12, D-HUMAN-8). Coverage counts for each run the values found by kind, asked about, redacted and kept, ur's formats redacted, fills made and kept back, and stand-ins asked, answered and declined, and the values seen in a log, which must always be zero. They are RECORD.md's `Coverage.private` and lines of the run's card (T1), read so:
 
