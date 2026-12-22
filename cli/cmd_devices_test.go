@@ -151,7 +151,8 @@ func TestRevokeNeedsTty(t *testing.T) {
 	// the plan was on the terminal before the question
 	shown := tty.written.String()
 	if !strings.Contains(shown, phoneId.String()) || !strings.Contains(shown, "as lost") || !strings.Contains(shown, keptKeyId+" (presence), entry 8: kept") ||
-		!strings.Contains(shown, goneKeyId+" (presence), entry 8: revoked with the device") || !strings.Contains(shown, "authenticator") {
+		!strings.Contains(shown, goneKeyId+" (presence), entry 8: revoked with the device") || !strings.Contains(shown, "authenticator") ||
+		!strings.Contains(shown, "keeps what it had already downloaded") {
 		t.Errorf("the terminal showed %q", shown)
 	}
 	// a yes
