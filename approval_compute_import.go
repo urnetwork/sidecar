@@ -45,6 +45,12 @@ type ProgramImportSettings struct {
 	MonthNanoUsd uint64
 	// Time available to the pack setup with its socket unmounted. Zero refuses setup.
 	SetupTimeout time.Duration
+	// The commits of one branch a pull request is proposed for (§43.12): at most 250, the most a git host lists of one,
+	// a reading. A longer branch stays in the person's store. Zero proposes none.
+	BranchCommitMaxCount int
+	// The title a pull request takes from its branch's first commit: at most 256 characters, what a git host takes, a
+	// reading. Zero proposes none.
+	PullTitleMaxCharCount int
 }
 
 // The formats an import may hold, in the order that decides its default harness (§43.6). A device names what it found
@@ -72,6 +78,7 @@ func importFormats() []string {
 // A fresh copy for every device or approver.
 func DefaultProgramImportSettings() *ProgramImportSettings {
 	return &ProgramImportSettings{
+		BranchCommitMaxCount: 250, PullTitleMaxCharCount: 256,
 		CommandMaxCount: 256, CommandNameMaxByteCount: 128, CommandDescriptionMaxByteCount: 1024,
 		NameMaxByteCount: 32, HostMaxCount: 20, EnvMaxByteCount: 256, IdleMinMinutes: 5, IdleMaxMinutes: 240, IdleMinutes: 30, MonthNanoUsd: 20_000_000_000, SetupTimeout: 20 * time.Minute}
 }

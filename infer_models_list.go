@@ -257,7 +257,7 @@ func (self *inferModelsListTool) Execute(ctx context.Context, callId string, arg
 				}
 				answer.Models = append(answer.Models, &inferModelsListEntry{
 					Name:    HarnessUntrustedText("session model", row.Name),
-					Session: HarnessUntrustedText("attached session", row.Attached.Display()),
+					Session: HarnessUntrustedText("connected harness", row.Attached.Display()),
 					Label:   row.Label, Provider: row.Provider, Efforts: row.Efforts,
 					DisclosureAcknowledged: row.Attached.Disclosure != nil && row.Attached.Disclosure.Acknowledged,
 				})

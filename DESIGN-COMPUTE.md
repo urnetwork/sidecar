@@ -5585,7 +5585,7 @@ Migration groups, additive and pending under `sidecar_pending` until their miles
 | MG-C1 ledger | `compute_account`, `compute_lot`, `compute_charge` (daily partitions), `compute_charge_lot`, `compute_charge_day`, `compute_charge_total`, `compute_charge_pruned`, `compute_op` (each billable operation from before its liability until booked and dropped: its key, state, hold, budget reservation, subjects, what admitted it and its outcome, §9.7), `compute_auto_renew`, `compute_dispute`, `compute_budget_raise` (approval id, use, effect key, subject id, period, amount, expiry), `compute_promo_code` (a keyed hash of the code, campaign, value, cap, count, last day, whether a paid lot is asked, the operator and the reason) and `compute_promo_redemption` (code, network, lot, the redeeming sidecar's opaque id, time; unique per code and network) (§9.11), `compute_payer` (a payer's keyed hash and first purchase day, no network, 2 years) and `compute_payer_day` (the hash, a day, its purchases' sum, no network, 30 days) (§9.11), `compute_terms` (network, terms version, clauses accepted, the accepting user and time; the web search clause from M13, §21.9) | M12 |
 | MG-C2 providers | `compute_provider` (id, kind, status, gate results; Parallel's gateway as kind `search`), `compute_search_outcome_hour` (hour, outcome class, count, across all networks), `compute_provider_price` (hourly reads), `compute_provider_ledger` (balance reads and credits), `compute_payout` (one operator payment per provider, method and reference, with dollars, operator, reason, times and credit status), `compute_gamma_op` (steps and references for that top-up), `compute_search_flag` (the sanctions records: network, sidecar, reason `payee_refused` or `out_of_band`, payee, transaction, time; §21.5) | M12 |
 | MG-S1 signer, in `searchsigner`'s own database | `search_signer_nonce` (each nonce issued, its value and window, settled or lapsed, attributed or not; no ticket, payee or network; a day past its window), `search_signer_day` (each UTC day's authorizations by their minute, issued, settled, attributed and unattributed, counts and values; no network; 7 years), `search_signer_cursor` (the finalized block read to, §21.5), `search_signer_facilitator` (the facilitator's settlement addresses), `search_signer_screen` (the screen's addresses, each list's source and fetch time) | M13 |
-| MG-C3 enclaves | `compute_enclave` (id, network, sponsor sidecar, shape, provider, state, incarnation, bootstrap hash, times, balance stop fields below, whether its person turned its month reserve off, §48.13), `compute_enclave_event` (transitions, 90 days after removal) | M14 |
+| MG-C3 enclaves | `compute_enclave` (id, network, sponsor sidecar, shape, provider, state, incarnation, bootstrap hash, times, balance stop fields below, whether its person turned its month reserve off, §48.13), `compute_enclave_event` (transitions, 90 days after removal); `compute_mcp_enclave` (which enclave is a network's MCP enclave, until that enclave is deleted) and `compute_mcp_enclave_count` (how many were ever made, one number), DESIGN-MCP.md §51.7, §51.27 | M14 |
 
 **MG-C3 balance stop (QD-2225, QD-2226).** Append one forward-only step to the pending group, preserving every earlier SQL byte. Add nullable `balance_stop_time` (timestamp with time zone) and `balance_restart` (boolean, non-null, default false) to `compute_enclave`. Both are private lifecycle data under compute-4 (§14.6). They contain no person, run, taint, bootstrap material or key. Exclude both from `EnclaveView`, public views, service output receipts, telemetry, metrics and logs.
 
@@ -5849,6 +5849,8 @@ Every tool whose service needs a disclosure the person has not acknowledged answ
 - `harnessParseFile` in `harness_outcome_parse.go` checks the syntax of a completed file (§31.7).
 - `importDeclaredSkill` in `program_import_detect.go` checks a skill’s declared name and conflicts (§43.6).
 - `templateMergeConfig` in `program_template_preview.go` merges existing configuration for the reviewed migration (§41.7).
+
+The CI gate's reading of a repository's own workflow (§41.15) is no fourth use. `program_template_gate.go` holds it and stays off the `sdk_mobile_bind` build. A phone app refuses the CI gate for a repository that has a workflow of its own, and says to set it up on a computer, since a gate that waits for none of the repository's jobs would pass over a red one. The Mac app asks the daemon, which reads it.
 
 Check the active graph and the functions that use the parser. Reject additional importers, renamed or wider uses, hidden calls through helpers and any extension dependency on YAML. SDK runtime code may neither import nor parse YAML. Check the license reader and its local list helpers separately as a unit that uses only the standard library. Refresh each app’s license catalog offline from its actual dependencies and keep sidecar’s declarations accurate for each build. Preserve license parity, notices, packaging, size, FIPS and release checks.
 
@@ -18944,6 +18946,32 @@ without    with no connection to the host, or before that update: "Get the branc
            brings it to the person's own clone
 after      unanswered at its request's not_after, the branch stays in EVS as an open thread (§36.7); the
            import never merges, closes, or pushes to a default or protected branch
+```
+
+**How a branch reaches its host** (IMP-9, IMP-10, IMP-14, IMP-20). The person's own device does all of it, outside the container, whoever's machine the import runs on: neither the import nor its room sees the connection, its token or the host.
+
+```text
+own        the branch's every push in the store's signed history is the import's agent's, from the device its
+           enclave ran as, tainted, or this device's own rewrite of one; a branch with any other push in it, or
+           one an earlier enclave pushed, gives only the fetch
+commits    those the store's `main` doesn't reach, at most `BranchCommitMaxCount` (250), each with one parent
+text       the title is the first commit's subject; the body is that commit's text, or one line a commit where
+           there are several; the import has no other say in either
+host       the person's connection whose service's signed rules list the push, `POST /<owner>/<name>.git/git-receive-pack`,
+           as a send of a feature that is on: that rule is what "lists its git endpoints with write access"
+           means, and a person's own unsigned definition never counts. The repository is one the remotes of the
+           person's checkout name, else the binding's `owner/name`; the host's default branch must hold the commit
+           the branch starts from, so another repository of the same name is never written; the draft goes to that
+           default branch
+stage      commits that lost a trailer replace the branch in the store, from the person's device, tainted and in
+           the import's agent's name, only while it is where the review read it; their committer is that device,
+           as for any commit a device writes, and their author stays
+push       one ref, created only where the host has none of that name; no force, no delete; sent once. A lost answer
+           is read back from the host, never sent again
+draft      through a host whose API has GitHub's form, the one with a draft flag this version reads; another host
+           gives the fetch. One already open from this branch at this head is the delivery; one somebody closed,
+           or opened, from it waits for the person
+fetch      `git fetch ur://<network>/id:<repo id> refs/heads/<branch>`, with every branch, delivered or not
 ```
 
 **Writes outside its branches** (Q-IMP-3, CO-101, item 4; D-IMP-10). In the first version, any other write an import makes, an EVS write outside `ur/<import>/`, a mail send, a calendar or service write, parks for the person whatever tier it would otherwise have, so its work lands only as its own branches and pull requests (K-126; IC-39).
