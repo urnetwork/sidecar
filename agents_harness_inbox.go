@@ -7,7 +7,9 @@
 //	          each pass, and one AgentDepositWatch over their own repos, so another member's deposits are ingested
 //	          where the agent runs. Both end with the Harness
 //	deliver   a message is queued for the agent's next turn, or is an idle agent's next prompt. One that may not wake
-//	          (from outside the member, handed on at a turn the person drives) is queued alone
+//	          (from outside the member, handed on at a turn the person drives) is queued alone. It is taken as the run's
+//	          journal has it: a run that closes with it queued, or before its first turn, leaves it in the inbox for the
+//	          next run (agents_inbox_receipt.go)
 //	trust     every message reaches the model between untrusted-data markers with its verified sender, and is never the
 //	          person's own prompt: no approval, instruction or memory is read from it. One that is neither the
 //	          person's nor an untainted run's of the member taints the run first, write-ahead
@@ -203,7 +205,8 @@ func (self *agentsHarnessInboxes) Deliver(ctx context.Context, delivery *AgentDe
 	}
 	agent.setInboxWait("")
 	inbox := &AgentInboxResult{Messages: []*AgentInboxMessage{message}}
-	return agent.deliverWake(ctx, &harnessQueued{origin: origin, text: "A message in your inbox.\n" + inbox.ModelText(fence), wake: delivery.Wake})
+	return agent.deliverWake(ctx, &harnessQueued{origin: origin, text: "A message in your inbox.\n" + inbox.ModelText(fence), wake: delivery.Wake,
+		inbox: delivery.keepReceipt()})
 }
 
 // The agent's status says why its messages wait.

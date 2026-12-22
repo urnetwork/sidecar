@@ -112,7 +112,10 @@ func (self *sshDeviceBridge) accept(ctx context.Context, who connect.BridgePrinc
 		defer stop()
 		defer cancel()
 		defer server.Close()
-		_ = endpoint.Serve(serve, bound)
+		// The other device learns only that it was refused, and this one's log why.
+		if err := endpoint.Serve(serve, bound); err != nil && serve.Err() == nil && self.owner.log != nil {
+			self.owner.log.Infof("[ssh]a session from another device ended: %v", err)
+		}
 	}()
 	return upstream, nil
 }

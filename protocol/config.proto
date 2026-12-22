@@ -336,11 +336,18 @@ message ConfigFold {
 // sidecar_id, duplicates taking -2, -3 in admission order. Deterministically encoded, in sidecar_id order.
 message ConfigNameTable {
   repeated ConfigName names = 1;
+  repeated ConfigAuthKeyName auth_keys = 2;  // each named auth key (QD-1763), in auth_key_id order
 }
 
 message ConfigName {
   bytes  sidecar_id = 1;
   string name = 2;                     // a DNS label, as ValidateConfigClientName takes it
+}
+
+// What the network's admins call one of its auth keys, which no server stores or sees.
+message ConfigAuthKeyName {
+  bytes  auth_key_id = 1;              // 16 B, api's network_auth_key id
+  string name = 2;                     // text a person typed, never an authorization input
 }
 
 // tags and groups: each tag or group a head's policy names, beside its opaque atom id (plan-ACL-atom-and-rule-ids

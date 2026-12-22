@@ -15,8 +15,9 @@
 // --required, which the fail-closed form ur install writes for a Team's record_required puts on each command
 // (MCP-M6-04; plan-MCP-record-required), makes a hook whose event the daemon could not take exit 2, which Claude
 // Code's onFailure block and Cursor's failClosed read as stop, and which blocks a Codex PreToolUse while it runs: no
-// daemon answering, a refusal, an answer past the bound or a failed call. A payload that could not be read is not
-// the daemon's to take, so it fails open as before.
+// daemon answering, a refusal, an answer past the bound or a failed call. Its bound is Ingest.HookPathTimeout, since
+// giving up stops the person's harness. A payload that could not be read is not the daemon's to take, so it fails
+// open as before.
 //
 // --tui is on the commands of Grok Build's TUI's own file, which the daemon takes a TUI's events from alone
 // (mcp's hook_grok_tui.go).
@@ -65,6 +66,10 @@ func runUrHook(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	ingest := cli.ingest
 	start := time.Now()
 	deadline := start.Add(ingest.HookExitTimeout)
+	if required {
+		// giving up here stops the harness, where a fail-open hook's costs nothing, so a busy daemon gets the longer bound
+		deadline = start.Add(max(ingest.HookExitTimeout, ingest.HookPathTimeout))
+	}
 	if urOptionBool(options, "--sidecar") && harness != "agy" {
 		return errors.New("only the Antigravity App can start its background companion")
 	}

@@ -131,6 +131,8 @@ type SmtpSenderArgs struct {
 type smtpDomainRetry struct {
 	// the last connection's send_id, which the next names as retry_of_send_id
 	retryOfSendId []byte
+	// when a try first found this device's selector served by no name server of URnetwork's, zero before one did
+	unservedTime time.Time
 }
 
 // One network's sender. See the file header.
@@ -814,9 +816,18 @@ func (self *SmtpSender) sendDomain(ctx context.Context, plan *smtpSendPlan, doma
 				})
 			}
 			if errors.Is(connectionResult.Err, ErrSmtpDkimSelectorUnserved) {
-				// published, and not loaded by the name servers yet: the next pass finds it served
-				next, held := self.retry.Hold(message.CreateTime, self.clock.Now(), self.settings.DkimServeRetryTimeout)
-				return hold(next, held, "")
+				// published, and not loaded by the name servers yet: the next pass finds it served. Past
+				// DkimServeHoldTimeout they are not about to load it, and the schedule takes over
+				const reason = "URnetwork's name servers do not serve this device's signing key yet."
+				now := self.clock.Now()
+				if retryState.unservedTime.IsZero() {
+					retryState.unservedTime = now
+				}
+				if self.settings.DkimServeHoldTimeout <= now.Sub(retryState.unservedTime) {
+					return scheduled(reason)
+				}
+				next, held := self.retry.Hold(message.CreateTime, now, self.settings.DkimServeRetryTimeout)
+				return hold(next, held, reason)
 			}
 			if errors.Is(connectionResult.Err, ErrSmtpDkimSelectorUnanswered) {
 				// a custom domain's first selector awaits the domain's answer (QD-1130): held, and named if it ends

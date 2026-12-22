@@ -159,8 +159,58 @@ func TestHarnessRemoteControlLaunchWatched(t *testing.T) {
 	}
 }
 
-// DUE-19 to DUE-25. A link to a host stays up while another device joins, and
-// ends once the host is no longer one of the person's devices with a live key.
+// DUE-21 and DUE-24. A surface that manages a host launches an agent there and
+// attaches to its session once the agent has answered its first prompt.
+func TestHarnessRemoteControlAttachLaunched(t *testing.T) {
+	core, devices, name, _, _ := testHarnessRemoteControl(t)
+	host := newHarnessTestWorld(t, nil, nil, &HarnessArgs{OpenRuns: testHarnessOpenRuns(t)})
+	devices.server.target = host.harness
+	host.router.script(harnessTextCall("Standing by."))
+	control := core.NewHarnessRemoteControl(t.Context())
+	defer control.Close()
+	call := func(operation, view string, body any) *HarnessRemoteReply {
+		t.Helper()
+		data, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply, err := control.Call(t.Context(), &HarnessRemoteParams{Operation: operation, Harness: name, View: view, Body: data})
+		if err != nil {
+			t.Fatalf("%s: %v", operation, err)
+		}
+		return reply
+	}
+	managed := call("manage", "", struct{}{}).View
+	call("watch", managed, &HarnessWatchOptions{Level: "all"})
+	launched := call("launch", managed, &HarnessRemoteLaunch{Name: "stand-by", Model: harnessTestModel, Instructions: "You work for Dana."}).Agent
+	id, err := ParseId(launched)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, ok := host.harness.agentOf(id)
+	if !ok {
+		t.Fatal("the launched agent is not on its host")
+	}
+	// A prompt from another device arrives through EVS, which this pair has not.
+	if err := agent.Prompt(t.Context(), "Stand by.", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	session := map[string]string{"session": agent.Run().Id().String()}
+	attached := call("attach", "", session)
+	if attached.Agent != launched || len(attached.Agents) != 1 || attached.Agents[0].Run != agent.Run().Id() {
+		t.Fatalf("attached to %+v, want agent %s", attached, launched)
+	}
+	if again := call("attach", attached.View, session); again.Agent != launched {
+		t.Fatalf("attached again to %+v", again)
+	}
+}
+
+// DUE-19 to DUE-25. A link to a host, and a child placed there, stay up while
+// another device joins, and end once the host is no longer one of the person's
+// devices with a live key.
 func TestHarnessRemoteControlLinkFollowsConfig(t *testing.T) {
 	core, devices, name, count, _ := testHarnessRemoteControl(t)
 	view, err := core.OpenHarnessManagement(t.Context(), name)
@@ -172,7 +222,22 @@ func TestHarnessRemoteControlLinkFollowsConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	link := view.host.link
+	// A child the Harness placed on the host is asked about under the target it
+	// was placed with.
+	_, targets, _, err := core.remoteHarnessTargets(t.Context(), name)
+	if err != nil || len(targets) != 1 {
+		t.Fatalf("the host's targets are %+v, %v", targets, err)
+	}
+	placed := &harnessChildGrant{owner: core, parent: &harnessAgent{}}
+	for _, placed.target = range targets {
+	}
+	if !placed.current(t.Context()) {
+		t.Fatal("a child on the host was refused as it was placed")
+	}
 	devices.roster.admitRemoteHarnessDevice("tablet")
+	if !placed.current(t.Context()) {
+		t.Fatal("a child on the host ended as a tablet joined")
+	}
 	rows, err := view.Agents(t.Context())
 	if err != nil || len(rows) != 1 || view.host.link != link || link.down() || count.Load() != 1 {
 		t.Fatalf("while a tablet joined: %+v, %v, the link: %v, %d dials", rows, err, link.codec.endedErr(), count.Load())
@@ -182,6 +247,9 @@ func TestHarnessRemoteControlLinkFollowsConfig(t *testing.T) {
 	})
 	if rows, err := view.Agents(t.Context()); err == nil {
 		t.Fatalf("a host with no live key answered %+v", rows)
+	}
+	if placed.current(t.Context()) {
+		t.Fatal("a child goes on on a host with no live key")
 	}
 }
 

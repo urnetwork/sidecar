@@ -120,6 +120,108 @@ func TestProgramTemplateGateWorkflow(t *testing.T) {
 	}
 }
 
+// The gate leaves out only a job that no pull request runs, for a push, a tag
+// or a branch. It waits for one a pull request may run, whatever words its
+// condition holds, and for a merge queue's, and takes a skip for the job's own
+// answer only on the events its condition may keep it from.
+func TestProgramTemplateGateConditions(t *testing.T) {
+	queue := []string{"push", "pull_request", "merge_group"}
+	for _, row := range []struct {
+		condition string
+		on        []string
+		skip      templateGateSkip
+	}{
+		{condition: "github.event_name == 'push'", skip: templateGateOut},
+		{condition: "${{ github.event_name == 'push' }}", skip: templateGateOut},
+		{condition: "github.event_name != 'pull_request'", skip: templateGateOut},
+		{condition: "github.ref == 'refs/heads/main'", skip: templateGateOut},
+		{condition: "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)", skip: templateGateOut},
+		{condition: "startsWith(github.ref, 'refs/tags/')", skip: templateGateOut},
+		{condition: "github.ref_name == 'main'", skip: templateGateOut},
+		{condition: "github.ref_type == 'tag'", skip: templateGateOut},
+		{condition: "success() && github.event_name == 'push' && (github.ref == 'refs/heads/main' || inputs.force)", skip: templateGateOut},
+		{condition: "github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') && github.event_name == 'push'", skip: templateGateOut},
+		{condition: "(github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'", skip: templateGateOut},
+		{condition: "github.repository == 'acme/api' && (github.event_name == 'push' || (github.event_name == 'schedule'))", skip: templateGateOut},
+		{condition: "github.event_name == 'push' &&\ngithub.ref == 'refs/heads/main'\n", skip: templateGateOut},
+		{condition: "false", skip: templateGateOut},
+		{condition: "github.event_name == 'merge_group'", skip: templateGateOut},
+		{condition: "github.event_name == 'merge_group'", on: queue, skip: templateGateQueued},
+		{condition: "github.event_name != 'pull_request'", on: queue, skip: templateGateQueued},
+		{condition: "startsWith(github.ref, 'refs/heads/')", on: queue, skip: templateGateQueued},
+		{condition: "github.event_name == 'push'", on: queue, skip: templateGateOut},
+		{condition: "github.event_name == 'pull_request_target'", on: []string{"pull_request", "pull_request_target"}, skip: templateGateQueued},
+		{condition: "github.event_name == 'pull_request'", skip: templateGateElsewhere},
+		{condition: "github.event_name == 'pull_request'", on: queue, skip: templateGateElsewhere},
+		{condition: "github.event_name != 'schedule'", skip: templateGateElsewhere},
+		{condition: "github.event_name == 'push' || github.event_name == 'pull_request'", skip: templateGateElsewhere},
+		{condition: "(github.event_name == 'push' || github.event_name == 'pull_request') && github.actor != 'renovate'", skip: templateGateElsewhere},
+		{condition: "github.event_name == 'push' || needs.changes.outputs.python == 'true'", skip: templateGateElsewhere},
+		{condition: "(github.event_name == 'push' && always()) == (false)", skip: templateGateElsewhere},
+		{condition: "github.ref != 'refs/heads/release'", skip: templateGateElsewhere},
+		{condition: "!startsWith(github.ref, 'refs/tags/')", skip: templateGateElsewhere},
+		{condition: "startsWith(github.ref, 'refs/pull/')", skip: templateGateElsewhere},
+		{condition: "startsWith(github.ref, 'refs/')", skip: templateGateElsewhere},
+		{condition: "!(always() && github.event_name == 'push' && always())", skip: templateGateElsewhere},
+		{condition: "contains('a && github.ref == b', github.ref_name)", skip: templateGateElsewhere},
+		{condition: ""},
+		{condition: "needs.changes.outputs.python == 'true'"},
+		// GitHub reads a text with an expression in it as true
+		{condition: "${{ always() }} && github.event_name == 'push'"},
+		{condition: "${{ github.event_name == 'push' }}\n"},
+	} {
+		if row.on == nil {
+			row.on = []string{"push", "pull_request"}
+		}
+		text, err := yaml.Marshal(map[string]any{"on": row.on, "jobs": map[string]any{"integration": map[string]any{"if": row.condition}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var want []templateGateNeed
+		if row.skip != templateGateOut {
+			want = []templateGateNeed{{job: "integration", skip: row.skip}}
+		}
+		name, jobs, ok := templateGateWorkflow(map[string]string{".github/workflows/ci.yml": string(text)})
+		if !ok || name != ".github/workflows/ci.yml" || !slices.Equal(jobs, want) {
+			t.Errorf("under %q on %v the gate goes to %q, %v, and waits for %+v, want %+v", row.condition, row.on, name, ok, jobs, want)
+		}
+	}
+}
+
+// A job is skipped with one it needs, whatever their order, unless its own
+// condition asks how that one ended. The gate reads each job's result for the
+// event, and waits for none that waits for the gate.
+func TestProgramTemplateGateNeeds(t *testing.T) {
+	file := templateWorkflowFile(&ProgramTemplatePreview{Template: "ci-gate"}, map[string]string{".github/workflows/ci.yml": `on: {push: {}, pull_request: {}, merge_group: {}}
+jobs:
+  announce: {needs: [lint, smoke]}
+  smoke: {needs: deploy}
+  deploy: {needs: lint, if: "github.event_name == 'push'"}
+  lint: {}
+  title: {if: "github.event_name == 'pull_request'"}
+  labels: {needs: title}
+  soak: {if: "github.event_name == 'merge_group'"}
+  report: {needs: [deploy, soak], if: "!cancelled()"}
+  merge: {needs: ur-gate, if: always()}
+  ur-gate: {needs: [lint], if: always()}
+`})
+	gate := testTemplateWorkflowJobs(t, file.Content)[templateGateName]
+	if file.Strategy != "merge" || !slices.Equal(gate.Needs, []string{templateGateChecks, "lint", "title", "labels", "soak", "report"}) {
+		t.Fatalf("the gate, as %s, waits for %v", file.Strategy, gate.Needs)
+	}
+	for _, line := range []string{
+		"lint ${{ needs.lint.result }}\n",
+		"title ${{ github.event_name != 'pull_request' && needs.title.result == 'skipped' && 'success' || needs.title.result }}\n",
+		"labels ${{ github.event_name != 'pull_request' && needs.labels.result == 'skipped' && 'success' || needs.labels.result }}\n",
+		"soak ${{ needs.soak.result == 'skipped' && 'success' || needs.soak.result }}\n",
+		"report ${{ needs.report.result }}\n",
+	} {
+		if !strings.Contains(gate.Steps[0].Run, "\n"+line) {
+			t.Errorf("the gate lacks %q:\n%s", line, gate.Steps[0].Run)
+		}
+	}
+}
+
 // An advisory check leaves its findings as notes and passes until the person
 // makes it hold, and mutation testing keeps to the change's own lines. A tool
 // that isn't there fails, whoever set what.

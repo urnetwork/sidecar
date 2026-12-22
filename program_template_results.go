@@ -24,25 +24,39 @@ var templateLinterName = regexp.MustCompile(`^[A-Za-z][\w-]{0,63}$`)
 type templateMachineReport struct {
 	findings []string
 	tests    map[string]bool
+	// The tests the runner reported once, and only as skipped.
+	skips map[string]bool
 }
 
 // Duplicate ids in a final suite mean the evidence includes a retry. A failed
 // or skipped attempt cannot disappear behind a later passing one.
-func (self *templateMachineReport) test(name string, passed bool) error {
+func (self *templateMachineReport) test(name string, passed, skipped bool) error {
 	if strings.TrimSpace(name) == "" {
 		return errTemplateReport
 	}
 	if self.tests == nil {
-		self.tests = map[string]bool{}
+		self.tests, self.skips = map[string]bool{}, map[string]bool{}
 	}
 	if _, exists := self.tests[name]; exists {
-		passed = false
+		passed, skipped = false, false
 	}
-	self.tests[name] = passed
+	self.tests[name], self.skips[name] = passed, skipped
 	if !passed {
 		self.findings = append(self.findings, name)
 	}
 	return nil
+}
+
+// Whether a test is skipped here as it was on the base, which is no worse than
+// the base (§41.15). One that failed there, or ran there, is no such test.
+func (self *templateMachineReport) stillSkips(base *templateMachineReport, name string) bool {
+	return self.skips[name] && base.skips[name]
+}
+
+// The report without the tests that are still skipped.
+func (self *templateMachineReport) withoutStillSkipped(base *templateMachineReport) *templateMachineReport {
+	return &templateMachineReport{tests: self.tests, skips: self.skips,
+		findings: slices.DeleteFunc(slices.Clone(self.findings), func(finding string) bool { return self.stillSkips(base, finding) })}
 }
 
 // The tests a Go subtest is in. Go fails each of them, and the package, for the
@@ -129,7 +143,7 @@ func (self *templateMachineReport) bazel(data []byte) error {
 			if event.TestSummary == nil || event.Id.TestSummary == nil || event.TestSummary.OverallStatus == "" {
 				return errTemplateReport
 			}
-			if err := self.test(event.Id.TestSummary.Label, event.TestSummary.OverallStatus == "PASSED"); err != nil {
+			if err := self.test(event.Id.TestSummary.Label, event.TestSummary.OverallStatus == "PASSED", false); err != nil {
 				return err
 			}
 		}
@@ -174,7 +188,7 @@ func (self *templateMachineReport) suite(reader string, data []byte) error {
 						echoes[event.Package+"/"+above] = true
 					}
 				}
-				if err := self.test(key, event.Action == "pass"); err != nil {
+				if err := self.test(key, event.Action == "pass", event.Action == "skip"); err != nil {
 					return err
 				}
 			case "pause", "cont", "output", "bench":
@@ -210,7 +224,8 @@ func (self *templateMachineReport) suite(reader string, data []byte) error {
 			if test.Name == "" {
 				return errTemplateReport
 			}
-			if err := self.test(test.Class+"/"+test.Name, test.Failure == nil && test.Flaky == nil && test.Rerun == nil && test.Error == nil && test.Skipped == nil); err != nil {
+			ran := test.Failure == nil && test.Flaky == nil && test.Rerun == nil && test.Error == nil
+			if err := self.test(test.Class+"/"+test.Name, ran && test.Skipped == nil, ran && test.Skipped != nil); err != nil {
 				return err
 			}
 		}
@@ -236,7 +251,8 @@ func (self *templateMachineReport) suite(reader string, data []byte) error {
 				if test.FullName == "" || test.Status == "" || test.RetryCount < 0 {
 					return errTemplateReport
 				}
-				if err := self.test(suite.Name+"/"+test.FullName, test.Status == "passed" && test.RetryCount == 0); err != nil {
+				skipped := slices.Contains([]string{"skipped", "pending", "todo", "disabled"}, test.Status)
+				if err := self.test(suite.Name+"/"+test.FullName, test.Status == "passed" && test.RetryCount == 0, skipped && test.RetryCount == 0); err != nil {
 					return err
 				}
 			}
@@ -285,7 +301,7 @@ func templateRunnerReport(reader string, data []byte, exit int) (*templateMachin
 // own findings go back as a failure and nobody is told a test was removed.
 func templateLostTest(base, candidate []*templateMachineReport) error {
 	for i, report := range candidate {
-		if report == nil || len(report.findings) != 0 || i >= len(base) || base[i] == nil {
+		if report == nil || i >= len(base) || base[i] == nil || len(report.withoutStillSkipped(base[i]).findings) != 0 {
 			continue
 		}
 		for _, name := range slices.Sorted(maps.Keys(base[i].tests)) {
@@ -359,26 +375,27 @@ func templateFindingWords(value any) any {
 }
 
 // Compare multisets of findings and exact base suite names. An additional
-// regression test must first demonstrate its failure on the unchanged base.
+// regression test must first demonstrate its failure on the unchanged base. A
+// test the base skips too is no failure of the work's.
 func (self *templateMachineReport) against(base *templateMachineReport, failedOnBase map[string]bool) error {
 	if self == nil || base == nil {
 		return errTemplateReport
 	}
 	for _, name := range slices.Sorted(maps.Keys(base.tests)) {
-		if !self.tests[name] {
+		if !self.tests[name] && !self.stillSkips(base, name) {
 			return fmt.Errorf("lost or failing base test %s", name)
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(self.tests)) {
-		if !self.tests[name] {
+		if !self.tests[name] && !self.stillSkips(base, name) {
 			return fmt.Errorf("failed, skipped or repeated test %s", name)
 		}
 		if _, exists := base.tests[name]; !exists && !failedOnBase[name] {
 			return fmt.Errorf("new test %s did not fail on the base", name)
 		}
 	}
-	if len(self.tests) != 0 && len(self.findings) != 0 {
-		return fmt.Errorf("suite failed: %s", self.findings[0])
+	if failed := self.withoutStillSkipped(base).findings; len(self.tests) != 0 && len(failed) != 0 {
+		return fmt.Errorf("suite failed: %s", failed[0])
 	}
 	remaining := map[string]int{}
 	for _, finding := range base.findings {

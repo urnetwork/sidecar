@@ -9,7 +9,8 @@
 //	           automatic approvals flagging it as it did there, and the person's decline of one of its requests
 //
 // The path's every run counts, a continued run's own source among them. What does not read counts as flagged, which
-// only asks the person.
+// only asks the person. So does a path cut above a node not held here, since the run it goes on in is not known,
+// unless the cut is in a run with a file here, which took the flag of every run above it when it started.
 
 package sidecar
 
@@ -20,16 +21,20 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// Whether automatic approvals ended in a run that path takes a node of (see the file comment).
-func (self *SessionContinue) autoFlagged(path []*sessionContinueNode) bool {
+// Whether automatic approvals ended in a run that work's path takes a node of, or may have where the path is cut (see
+// the file comment).
+func (self *SessionContinue) autoFlagged(work *sessionContinueWork) bool {
 	elsewhere := map[Id]bool{}
-	for _, node := range path {
+	for i, node := range work.path {
 		if elsewhere[node.runId] {
 			continue
 		}
 		flagged, err := self.harness.runs.AutoFlagged(node.runId)
 		switch {
 		case errors.Is(err, ErrSidecarStoreAbsent):
+			if i == 0 && work.plan.Cut {
+				return true
+			}
 			elsewhere[node.runId] = true
 		case err != nil || flagged:
 			return true

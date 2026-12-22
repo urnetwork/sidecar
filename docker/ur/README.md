@@ -44,11 +44,19 @@ that daemon stops when the container does. Its socket is
 
 ## ur tun
 
-`ur tun` makes a TUN device, so it also needs:
+`ur tun` makes a TUN device, so its container also needs
+`--cap-add NET_ADMIN --device /dev/net/tun`. The device lives in the daemon and
+ends with it, so run the daemon as the container and ask it for the tun, and
+for anything else ur does while it runs:
 
 ```sh
-docker run --rm -it -v ur:/var/lib/ur --cap-add NET_ADMIN --device /dev/net/tun bringyour/ur tun
+docker run -d --name ur-tun -v ur:/var/lib/ur --cap-add NET_ADMIN --device /dev/net/tun bringyour/ur daemon
+docker exec ur-tun ur tun
 ```
+
+The binary carries `CAP_NET_ADMIN` as a permitted file capability, which
+`ur tun` raises, so ur stays an unprivileged user there too. Under
+`--security-opt no-new-privileges` the kernel ignores it, and `ur tun` refuses.
 
 The MCP server, sign-up and purchases need neither.
 

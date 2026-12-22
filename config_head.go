@@ -219,6 +219,9 @@ type ConfigHead struct {
 	genesis       *bridge.Genesis
 	// folds[i-1] is fold i's shape; its records are read from its file when asked for
 	folds []*configHeadFoldShape
+	// The sidecar whose verified push turned the compute block's anonymous_eu on (evs_config_head.go), zero while it is
+	// off and for a head no push gave: one made from bytes, or one with a block a writer has yet to push.
+	anonymousEuSignerId Id
 }
 
 // One file of a head: its bytes in memory, or a blob that keeps them all on disk (owner decision 815), and its size and
@@ -229,9 +232,6 @@ type configHeadFile struct {
 	blob   *Blob
 	size   int64
 	digest [sha256.Size]byte
-	// the sidecar whose verified push last wrote this version (evs_config_head.go), zero for a file no push gave, one a
-	// writer has yet to push among them
-	signerId Id
 	// a read of the blob failed, so the evs reader reads this version again rather than answer it
 	failed atomic.Bool
 
@@ -370,8 +370,9 @@ func NewConfigHead(files map[string][]byte) (*ConfigHead, error) {
 }
 
 // NewConfigHead over files as they are held, in memory or on disk, shared rather than copied; previous, nil for none,
-// is a head whose genesis is kept again where files hold its genesis file, read from nothing. A fold or genesis kept
-// on disk that does not read is ErrConfigHeadUnavailable, never a malformed head.
+// is a head whose genesis is kept again where files hold its genesis file, read from nothing, and whose
+// anonymousEuSignerId is kept where they hold the files its compute block may be in. A fold or genesis kept on disk
+// that does not read is ErrConfigHeadUnavailable, never a malformed head.
 func newConfigHead(files map[string]*configHeadFile, previous *ConfigHead) (*ConfigHead, error) {
 	self := &ConfigHead{files: files}
 	foldIndexes := []uint64{}
@@ -400,6 +401,11 @@ func newConfigHead(files map[string]*configHeadFile, previous *ConfigHead) (*Con
 			return nil, fmt.Errorf("%w: %w", ErrConfigHeadMalformed, err)
 		}
 		self.signedGenesis, self.genesis = bytes.Clone(signedGenesis), genesis
+	}
+
+	if previous != nil && previous.files[ConfigHeadPolicyPath] == files[ConfigHeadPolicyPath] &&
+		previous.files[ConfigHeadComputePath] == files[ConfigHeadComputePath] {
+		self.anonymousEuSignerId = previous.anonymousEuSignerId
 	}
 
 	slices.Sort(foldIndexes)
@@ -483,16 +489,6 @@ func (self *ConfigHead) Paths() []string {
 // Whether the head holds a file at path, from what it keeps of it, reading nothing.
 func (self *ConfigHead) HasFile(path string) bool {
 	return self.files[path].present()
-}
-
-// The sidecar whose verified push last wrote the file at path as this head holds it: false when the head holds none, and
-// for a file no push gave, such as one of a head made from bytes.
-func (self *ConfigHead) fileSigner(path string) (Id, bool) {
-	file := self.files[path]
-	if !file.present() || file.signerId == (Id{}) {
-		return Id{}, false
-	}
-	return file.signerId, true
 }
 
 // One file's size, false when the head holds none, reading nothing.

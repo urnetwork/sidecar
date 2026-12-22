@@ -7,6 +7,7 @@ package sidecar
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"maps"
 	"math"
 	"slices"
@@ -97,6 +98,8 @@ type programImportState struct {
 	uncertain    bool
 	pull         *programPullReview
 	service      programPullHost
+	// Nothing can leave the enclave now, as far as its live facts prove it (programImportFacts.contained).
+	contained bool
 }
 
 // Show only a classified failure. No process stderr, arguments, signed
@@ -340,6 +343,10 @@ func (self *ProgramSettings) ControlPack(ctx context.Context, request *ProgramPa
 		return nil, err
 	}
 	latest, after, _, err := self.currentImport(ctx, name)
+	if action == "stop" && errors.Is(err, ErrProgramImportChanged) {
+		// the stop is made, and its machine goes from stopping to stopped once by itself: read again what that step passed
+		latest, after, _, err = self.currentImport(ctx, name)
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -21,6 +21,8 @@ type urDoctorFinding struct {
 	failure bool
 	note    bool
 	preview string
+	// A command only root may run, as the person types it after sudo. Doctor prints it and never runs it (Q-INST-19).
+	command string
 	apply   func(context.Context) error
 	close   func()
 }
@@ -80,6 +82,37 @@ func urDoctorFailure(message string) urDoctorFinding {
 	return urDoctorFinding{message: message, failure: true}
 }
 
+// A problem only root can fix, with the command the person runs.
+func urDoctorSudo(message string, command string) urDoctorFinding {
+	return urDoctorFinding{message: message + ". Run sudo " + command, failure: true, command: command}
+}
+
+// The ur command that acts on this view's instance: a bare one would act on the default instance.
+func (self *urDoctor) command(rest string) string {
+	if self.cli.instance == "" || self.cli.instance == nativeHostInstance {
+		return "ur " + rest
+	}
+	return "ur --instance=" + self.cli.instance + " " + rest
+}
+
+// What the preview holds, before the question: "2 fixes, and 1 command for you to run with sudo."
+func urDoctorCount(fixes int, commands int) string {
+	count := func(n int, one string, more string) string {
+		if n == 1 {
+			return "1 " + one
+		}
+		return fmt.Sprintf("%d %s", n, more)
+	}
+	parts := []string{}
+	if 0 < fixes {
+		parts = append(parts, count(fixes, "fix", "fixes"))
+	}
+	if 0 < commands {
+		parts = append(parts, count(commands, "command", "commands")+" for you to run with sudo")
+	}
+	return strings.Join(parts, ", and ") + "."
+}
+
 // Dispose of any private planning buffers on cancellation, refusal and success.
 func closeUrDoctorFindings(findings []urDoctorFinding) {
 	for _, finding := range findings {
@@ -121,6 +154,7 @@ func (self *urDoctor) read(ctx context.Context, check urDoctorCheck) []urDoctorF
 func (self *urDoctor) report(ctx context.Context, checks []urDoctorCheck, dry, yes bool) error {
 	cli := self.cli
 	pending := []urDoctorFinding{}
+	commands := []string{}
 	defer func() { closeUrDoctorFindings(pending) }()
 	failed := false
 	for _, check := range checks {
@@ -143,6 +177,9 @@ func (self *urDoctor) report(ctx context.Context, checks []urDoctorCheck, dry, y
 			if finding.apply != nil {
 				pending = append(pending, finding)
 			}
+			if finding.command != "" {
+				commands = append(commands, finding.command)
+			}
 		}
 	}
 	if len(pending) > 0 {
@@ -150,6 +187,17 @@ func (self *urDoctor) report(ctx context.Context, checks []urDoctorCheck, dry, y
 		for _, item := range pending {
 			fmt.Fprintln(cli.stdout, strings.TrimSpace(item.preview))
 		}
+	}
+	if len(commands) > 0 {
+		fmt.Fprintln(cli.stdout, "\nFor you to run, since ur doctor never runs sudo")
+		for _, command := range commands {
+			fmt.Fprintf(cli.stdout, "  sudo %s\n", sidecar.HarnessSanitizeLine(command))
+		}
+	}
+	if len(pending)+len(commands) > 0 {
+		fmt.Fprintf(cli.stdout, "\n%s\n", urDoctorCount(len(pending), len(commands)))
+	}
+	if len(pending) > 0 {
 		ok := false
 		if !dry {
 			prompt := fmt.Sprintf("Apply these %d fixes?", len(pending))

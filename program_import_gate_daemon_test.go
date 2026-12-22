@@ -108,6 +108,79 @@ func TestProgramImportGetOutlastsTheRequestBound(t *testing.T) {
 	}
 }
 
+// The removal's host, whose disclosure check and removal approval each stand for the hours a person may take.
+type importSlowChangeFixture struct {
+	*importRemoveFixture
+	clock *presenceActTestClock
+}
+
+func (self *importSlowChangeFixture) RequireDisclosure(ctx context.Context, id string) error {
+	self.clock.advance(3 * time.Hour)
+	return self.importRemoveFixture.RequireDisclosure(ctx, id)
+}
+
+func (self *importSlowChangeFixture) ApproveImportRemoval(ctx context.Context, entryId Id, action *StoredCanonicalAction, use func(*StoredCanonicalAction) error) error {
+	self.clock.advance(3 * time.Hour)
+	return self.importRemoveFixture.ApproveImportRemoval(ctx, entryId, action, use)
+}
+
+// An update and a removal wait for the person past the daemon's request bound too, and the change is made (§43.17;
+// IMP-14).
+func TestProgramImportChangesOutlastTheRequestBound(t *testing.T) {
+	for _, name := range []string{DaemonMethodPackUpdate, DaemonMethodPackRemove} {
+		clock := newPresenceActTestClock()
+		settings, base, input := testImportUpdate(t)
+		id, err := ParseId(base.saved[0].Reference.Enclave)
+		if err != nil {
+			t.Fatal(err)
+		}
+		action := testComputeActions(t)[SidecarActionEnclaveDelete]
+		action.Enclave.EnclaveId = id.Bytes()
+		host := &importSlowChangeFixture{clock: clock, importRemoveFixture: &importRemoveFixture{
+			importUpdateFixture: base, target: ProgramRemoveTarget{EntryId: NewId(), Subject: NewId(), Enclave: action.Enclave},
+		}}
+		settings.ImportHost = host
+		change := &ProgramPackChange{Input: input}
+		if name == DaemonMethodPackUpdate {
+			review, err := settings.ReviewPackUpdate(t.Context(), input, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			change.Reviewed, change.LicenceReviewed = review.Digest, true
+		} else {
+			review, err := settings.ReviewPackRemoval(t.Context(), input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			change.Reviewed = review.Digest
+		}
+		params, err := json.Marshal(change)
+		if err != nil {
+			t.Fatal(err)
+		}
+		methods := programPackChangeMethods(func(context.Context, *DaemonCall) bool { return false }, func(*DaemonCall, string) (*ProgramSettings, error) { return settings, nil })
+		index := slices.IndexFunc(methods, func(method *DaemonMethod) bool { return method.Name == name })
+		expired := 0
+		bound := newDaemonRequestBound(clock, 30*time.Second, func() { expired += 1 })
+		started := clock.Now()
+		answer, err := methods[index].Handler(withDaemonRequestBound(t.Context(), bound), &DaemonCall{Hello: &DaemonHello{Mode: DaemonModeControl}, Confirmed: true, Params: params})
+		bound.end()
+		if err != nil || expired != 0 {
+			t.Fatalf("%s: the request's bound ran out %d times: %v", name, expired, err)
+		}
+		if clock.Now().Sub(started) < 3*time.Hour {
+			t.Fatalf("%s asked the person for nothing", name)
+		}
+		if name == DaemonMethodPackUpdate {
+			if state, ok := answer.(*ProgramImportProgress); !ok || state.Phase != "ready" {
+				t.Fatalf("%s answered %+v", name, answer)
+			}
+		} else if answer != true || host.deletes != 1 {
+			t.Fatalf("%s answered %v after %d deletions", name, answer, host.deletes)
+		}
+	}
+}
+
 // A new import gives its turn to another while its person decides, and has it back before anything is set up. Every
 // other change is refused while a turn is held, and an import that stops waiting holds none.
 func TestProgramImportTurn(t *testing.T) {

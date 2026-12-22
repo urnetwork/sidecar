@@ -100,6 +100,9 @@ type HarnessAgentSpec struct {
 	// The agent whose budget and charges the run's calls use, in place of the registration's: a subagent's asking
 	// session agent (DESIGN-MCP.md §51.11; §16.4). Nil keeps the registration's.
 	BillingAgentId *Id
+	// Files the RepoCreates of the repos the agent registers with (§20.5), for a person's confirmed command alone: a
+	// daemon's evs client files none by itself. Nil leaves them to the client.
+	fileStatement EvsFileStatementFunction
 }
 
 // An agent's budget (§16.4), in nano-USD a day, a month and a run; 0 for none on that period. Its id is what a call's
@@ -172,7 +175,9 @@ type harnessAgent struct {
 	cacheBurst *harnessCacheBurst
 	lease      *harnessSessionLease
 	// A verified short-lived head, retired by another call or the end of this run.
-	warmHead   *harnessCacheHead
+	warmHead *harnessCacheHead
+	// Open while an answer still comes, closed once the head its call leaves is kept or given up.
+	answering  chan struct{}
 	cacheWaits map[HarnessWaitCause][]time.Duration
 	// Accessed only by the serialized turn loop.
 	pickWarningShown bool
@@ -317,6 +322,8 @@ type harnessAgent struct {
 	workCloseReport *harnessWorkCloseReport
 	// Pending published tips, removed once a merge contains them.
 	childTips map[harnessChildBranch]string
+	// The tip of each child's branch that a merge last took.
+	mergedTips map[harnessChildBranch]string
 	// the children this agent launched, by id
 	childIds map[Id]bool
 	// whether the agent's prompt holds one of the Harness's work slots (harness_launch.go)
@@ -579,7 +586,8 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		start.cacheBurst = self.cacheBursts.begin(self.clock.Now(), *spec.Program, start.programVersion, runId, resolution)
 	}
 	registration := &HarnessAgentRegistration{AgentId: agentId, RunId: runId, Name: spec.Name,
-		Model: resolution.Name, Profile: profile, Parent: spec.Parent, Program: program, remoteParent: start.remoteParent}
+		Model: resolution.Name, Profile: profile, Parent: spec.Parent, Program: program, remoteParent: start.remoteParent,
+		fileStatement: spec.fileStatement}
 	var name string
 	if continuation != nil && continuation.reopen != nil {
 		name, err = continuation.reopen.register(ctx, self, registration)
@@ -621,6 +629,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	specCopy := *spec
 	specCopy.Tools = toolCeiling
 	specCopy.Program = program
+	specCopy.fileStatement = nil // the command's yes ends with the start
 	start.review.program = spec.Program != nil && spec.Parent == nil && (continuation == nil || !continuation.attended)
 	lifeCtx, lifeCancel := lease.lifetime()
 	lifeCtx = scheduled.modelContext(lifeCtx, spec.Model)
@@ -1044,6 +1053,16 @@ type harnessQueued struct {
 	requested time.Time
 	text      string
 	origin    *HarnessOrigin
+	// The inbox message's receipt: taken as the text is journaled, released where the run ends without it. Nil for
+	// anything else.
+	inbox *agentInboxReceipt
+}
+
+// Gives back to the inbox the messages of queued no journal has.
+func harnessReleaseInbox(queued []*harnessQueued) {
+	for _, item := range queued {
+		item.inbox.release()
+	}
 }
 
 // The texts of queued, in order.
@@ -1223,6 +1242,7 @@ func (self *harnessAgent) endRun() {
 	}
 	close(self.idle)
 	stopped, failed := self.lastStopReason, self.failedDelivery
+	paused := self.paused != nil && stopped == HarnessStopBackgrounded
 	self.providerChoice = nil
 	next, input := self.claimRunMessageWithLock()
 	self.stateLock.Unlock()
@@ -1246,6 +1266,12 @@ func (self *harnessAgent) endRun() {
 	self.refreshEntryWorkProgress()
 	self.workActivityChanged()
 	self.workEnded()
+	if paused && self.foreground() {
+		// the app came back while the run was still settling, when Resume finds it running and nobody asks again
+		if err := self.Resume(self.lifeCtx); err != nil && !errors.Is(err, ErrHarnessAgentRunning) && self.lifeCtx.Err() == nil {
+			self.harness.log.Warningf("[harness]an agent did not resume in the foreground: %v", err)
+		}
+	}
 }
 
 // Queues text for after the current turn, as the person's.
@@ -1482,6 +1508,17 @@ func (self *harnessAgent) Close() {
 	self.closeAgent()
 }
 
+// A closed run reads its queues no more: the inbox messages in them wait for the next run.
+func (self *harnessAgent) releaseQueuedInbox() {
+	steering, followUps := func() ([]*harnessQueued, []*harnessQueued) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.steering, self.followUps
+	}()
+	harnessReleaseInbox(steering)
+	harnessReleaseInbox(followUps)
+}
+
 // Reports whether this caller took ownership of teardown. An isolated
 // checkout already closed elsewhere is never eligible for selection.
 func (self *harnessAgent) closeAgent() bool {
@@ -1511,6 +1548,7 @@ func (self *harnessAgent) closeAgent() bool {
 	self.summaries.Wait()
 	self.jobs.workers.Wait()
 	self.retainUnreadJobs()
+	self.releaseQueuedInbox()
 	self.fileParallelThreads()
 	if self.run != nil {
 		self.run.ScrubFills().Clear()
@@ -1576,6 +1614,7 @@ type harnessInput struct {
 	text      string
 	images    [][]byte
 	origin    *HarnessOrigin
+	inbox     *agentInboxReceipt
 }
 
 // A prompt paused before a model call or with part of an admitted turn's tool batch left.
