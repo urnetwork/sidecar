@@ -140,8 +140,8 @@ func evsGitReadRefusal(err error) string {
 	case errors.Is(err, ErrEvsHeadForked):
 		// the device has alarmed
 		return "evs shows another history of the repo than the one this device read, so nothing of it is taken"
-	case errors.Is(err, syscall.ENOSPC), strings.Contains(err.Error(), "No space left on device"):
-		// the state directory's own write, or a git's on its stderr
+	case storeDiskFull(err):
+		// the state directory's own write, or that of a git the daemon ran
 		return "this computer's disk is full: no space left on device for the repo's newest history"
 	}
 	return "the repo cannot be read from evs now"

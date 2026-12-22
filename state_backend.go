@@ -24,9 +24,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 )
 
 // Bytes by path, with / between segments and relative to the instance's state. A read that finds
@@ -177,7 +179,21 @@ func storeFault(err error) error {
 	for cause := errors.Unwrap(err); cause != nil; cause = errors.Unwrap(err) {
 		err = cause
 	}
+	if storeDiskFull(err) {
+		// kept as an error, so that a person can be told; no other cause is, since a missing file must not read as absent
+		return fmt.Errorf("%w: %w", ErrSidecarStoreFailed, err)
+	}
 	return fmt.Errorf("%w: %v", ErrSidecarStoreFailed, err)
+}
+
+// Whether err says that this device's disk, or the user's quota on it, has no room.
+func storeDiskFull(err error) bool {
+	if errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) {
+		return true
+	}
+	errno := syscall.Errno(0)
+	// ERROR_HANDLE_DISK_FULL, ERROR_DISK_FULL and ERROR_DISK_QUOTA_EXCEEDED
+	return runtime.GOOS == "windows" && errors.As(err, &errno) && slices.Contains([]syscall.Errno{39, 112, 1295}, errno)
 }
 
 // Everything in memory, for an ephemeral sidecar and for tests. Dies with the process, and writes

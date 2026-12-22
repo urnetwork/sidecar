@@ -159,16 +159,39 @@ func TestEvsLocalServeNamesAnotherHistory(t *testing.T) {
 
 // A computer whose own disk is full says so to git, whichever program could not write, and anything else may pass.
 func TestEvsLocalServeNamesAFullDisk(t *testing.T) {
-	for _, err := range []error{
-		fmt.Errorf("evs: the pin: %w", &os.PathError{Op: "write", Path: "pins", Err: syscall.ENOSPC}),
-		errors.New("git index-pack: exit status 128: fatal: write error: No space left on device"),
-	} {
+	dir := t.TempDir()
+	fake := filepath.Join(dir, "git")
+	script := "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'git version 2.47.1'; exit 0; fi\n" +
+		"echo 'fatal: write error: No space left on device' >&2\nexit 128\n"
+	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runner, err := NewEvsGitRunner(context.Background(), fake, dir, DefaultEvsSettings(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, gitErr := runner.Run(context.Background(), "", "index-pack", "--stdin")
+	if code, ok := EvsGitExitCode(gitErr); !ok || code != 128 || !errors.Is(gitErr, ErrEvsGitFailed) {
+		t.Errorf("git's failure on a full disk is %v", gitErr)
+	}
+	diskErr := &os.PathError{Op: "write", Path: "/home/dana/pins", Err: syscall.ENOSPC}
+	storeErr := storeFault(diskErr)
+	if !errors.Is(storeErr, ErrSidecarStoreFailed) || strings.Contains(storeErr.Error(), "dana") {
+		t.Errorf("the store's failure on a full disk is %v", storeErr)
+	}
+	for _, err := range []error{fmt.Errorf("evs: the spool: %w", diskErr), storeErr, gitErr} {
 		if words := evsGitReadRefusal(err); !strings.Contains(words, "disk is full") {
 			t.Errorf("%v reads as %q", err, words)
 		}
 	}
-	if words := evsGitReadRefusal(context.DeadlineExceeded); words != "the repo cannot be read from evs now" {
-		t.Errorf("a timeout reads as %q", words)
+	for _, err := range []error{context.DeadlineExceeded, storeFault(syscall.EIO)} {
+		if words := evsGitReadRefusal(err); words != "the repo cannot be read from evs now" {
+			t.Errorf("%v reads as %q", err, words)
+		}
+	}
+	// what is missing stays a failure of the store, never a file that is not there
+	if err := storeFault(syscall.ENOENT); errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a store's missing directory reads as an absent file: %v", err)
 	}
 }
 
