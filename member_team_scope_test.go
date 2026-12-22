@@ -109,6 +109,50 @@ func TestMemberTeamScopeRefusesDuringGenesisAlarm(t *testing.T) {
 	}
 }
 
+// A core as ur daemon hosts it: its running generation and its config component, with no member replica in front.
+func newTestDaemonMemberTeamScope(t *testing.T) (*Sidecar, *MemberReplica, *testConfigNet, *MemberTeamScope) {
+	t.Helper()
+	core, replica, net, former := newTestMemberTeamScope(t)
+	follower, client := replica.follower, replica.follower.client
+	follower.ctx, follower.cancel = context.WithCancel(core.runningGeneration().ctx)
+	client.ctx, client.cancel = context.WithCancel(follower.ctx)
+	core.memberReplica = nil
+	if former.Current() {
+		t.Fatal("a scope of the replica stands without it")
+	}
+	scope, err := core.CaptureMemberTeamScope(t.Context(), net.ownerMemberId)
+	if err != nil || !scope.Current() {
+		t.Fatalf("the hosted network's enrolled member has no scope: %v", err)
+	}
+	return core, replica, net, scope
+}
+
+// ur daemon opens no member replica, and its network's member still has a scope: the program exports and shares, and the
+// Team read, that a control session asks a daemon for pin it. Another member has none, and the scope ends with the
+// generation, and where an app's replica takes its place.
+func TestMemberTeamScopeStandsOnADaemonsGeneration(t *testing.T) {
+	core, _, net, scope := newTestDaemonMemberTeamScope(t)
+	if role, ok := scope.MemberRole(net.ownerMemberId); !ok || role != bridge.MemberRole_MEMBER_ROLE_OWNER {
+		t.Fatalf("the signed owner role was %v, %t", role, ok)
+	}
+	if result, err := core.CaptureMemberTeamScope(t.Context(), testConfigId("unlisted team member")); result != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
+		t.Fatalf("another member's admission was %v, %v", result, err)
+	}
+	core.generationRefused(core.Identity().Generation)
+	if scope.Current() {
+		t.Fatal("the scope outlived its generation")
+	}
+	if result, err := core.CaptureMemberTeamScope(t.Context(), net.ownerMemberId); result != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
+		t.Fatalf("an ended generation acquired a scope: %v, %v", result, err)
+	}
+
+	core, replica, _, scope := newTestDaemonMemberTeamScope(t)
+	core.memberReplica = replica
+	if scope.Current() {
+		t.Fatal("the generation's scope stands behind a replica")
+	}
+}
+
 // A writer's durable boundary and loss of the enrolled binding both fence publication.
 func TestMemberTeamScopePinsTheCommittedKeychainRecord(t *testing.T) {
 	core, _, net, scope := newTestMemberTeamScope(t)
