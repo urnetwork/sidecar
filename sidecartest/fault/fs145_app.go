@@ -452,9 +452,20 @@ func Fs145AppRefusals(net *Net, app Fs145App, restart bool) *Schedule {
 	world, steps := newFs145AppWorld(app)
 	steps = append(steps,
 		fs145Admitted(world, sidecar.CloudGcp, sidecar.CloudKindIndexerEnclave, "indexer"),
+		// AMD's list is one for the whole chip family and the device keeps a sound copy a day, so its old one comes
+		// before any sound one
+		fs145Refused(world, sidecar.CloudAws, "aged", fs145Fault{vector: computetest.FakeTeeFaultCollateralAged, check: sidecar.AttestTeeCheckCollateral}),
+		fsCloudDo("setup", world.fsCloudWorld, func(context.Context) error {
+			stackId, err := world.stack("aged")
+			if err != nil {
+				return err
+			}
+			// AMD publishes a new list, as the fake does once the chip's newest report asks for no old one
+			_, err = world.tee.quote(sidecar.CloudAws, stackId, fs145Fault{}, [64]byte{})
+			return err
+		}),
 		fs145Admitted(world, sidecar.CloudAws, sidecar.CloudKindAgentsEnclave, "agents"),
 	)
-	// old collateral last on each cloud: AWS's marks every report of the chips' family
 	for index, refused := range []struct {
 		cloud string
 		fault fs145Fault
@@ -465,7 +476,6 @@ func Fs145AppRefusals(net *Net, app Fs145App, restart bool) *Schedule {
 		{cloud: sidecar.CloudGcp, fault: fs145Fault{copiedOf: "indexer", check: sidecar.AttestTeeCheckBinding}},
 		{cloud: sidecar.CloudAws, fault: fs145Fault{copiedOf: "agents", check: sidecar.AttestTeeCheckBinding}},
 		{cloud: sidecar.CloudGcp, fault: fs145Fault{vector: computetest.FakeTeeFaultCollateralExpired, check: sidecar.AttestTeeCheckCollateral}},
-		{cloud: sidecar.CloudAws, fault: fs145Fault{vector: computetest.FakeTeeFaultCollateralAged, check: sidecar.AttestTeeCheckCollateral}},
 	} {
 		if restart && index == 2 {
 			steps = append(steps, fs145Restart(world))
