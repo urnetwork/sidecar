@@ -236,6 +236,27 @@ func TestHarnessBadgeNamesTheHolder(t *testing.T) {
 	}
 }
 
+// A card whose content the daemon keeps from this view prints nothing; the same card with its content prints its line,
+// and one that does not read still says so.
+func TestHarnessWithheldCardPrintsNothing(t *testing.T) {
+	wait := NewHarnessWaitEvent(&HarnessWaitRecord{Id: 1, Phase: HarnessWaitPhaseStart, Row: "K-6", Cause: HarnessWaitProvider,
+		On: "the model's answer", Holds: HarnessWaitHoldsAgent})
+	for _, test := range []struct {
+		event *HarnessEvent
+		want  string
+	}{
+		{event: wait, want: "Waiting on the model's answer"},
+		{event: wait.WithholdWork()},
+		{event: NewHarnessEvent(HarnessEventWait), want: "(a wait card that could not be shown)"},
+	} {
+		renderer, out := newTestHarnessRenderer(false, nil)
+		renderer.Render(t.Context(), test.event)
+		if test.want == "" && out.Len() != 0 || !strings.Contains(out.String(), test.want) {
+			t.Errorf("the card %v printed %q, wanted %q", test.event.FieldNames(), out.String(), test.want)
+		}
+	}
+}
+
 // A disclosure's prompt prints the signed policy's whole text for its id and version, nothing the event carries, and
 // only "I understand" acknowledges it, through CTRUST's path and never as a ui_response; anything else declines it,
 // Not now, and a version whose text cannot be read is never acknowledged here.

@@ -17,6 +17,8 @@ import (
 	"strings"
 	"testing"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -348,6 +350,28 @@ func (self *testImportNoProvider) EnclaveOffer(ctx context.Context, size string)
 	return nil, &EnclaveNoProviderError{Gates: []string{"fixture"}}
 }
 
+// The same gate with a verified policy, which the release's list needs.
+type testImportNoProviderList struct {
+	*testImportNoProvider
+	gate *ComputePolicyGate
+}
+
+func (self *testImportNoProviderList) FeaturedPolicyGate() *ComputePolicyGate {
+	return self.gate
+}
+
+// A gate whose device holds a current signed policy that withdraws nothing.
+func testFeaturedGate(t *testing.T) *ComputePolicyGate {
+	t.Helper()
+	world := newTestAttestStoreWorld(t)
+	store := world.open(t, 3)
+	gate, err := NewComputePolicyGate(&ComputePolicyGateArgs{Store: store, Verifier: store.verifier, Settings: store.settings})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return gate
+}
+
 // The review of a link needs no provider and names the lack of one, and nothing it answers can be got.
 func TestProgramImportReviewWithoutProvider(t *testing.T) {
 	host := &testImportNoProvider{importRunnerFixture: &importRunnerFixture{importFixture: testImportFixture(t)}}
@@ -361,6 +385,19 @@ func TestProgramImportReviewWithoutProvider(t *testing.T) {
 		t.Fatal("got an import with no offer", err)
 	}
 
+	// the release's list shows without a price too
+	list := &testImportNoProviderList{testImportNoProvider: host, gate: testFeaturedGate(t)}
+	settings.ImportHost = list
+	restore := programFeaturedRelease
+	t.Cleanup(func() { programFeaturedRelease = restore })
+	if programFeaturedRelease, err = programCanonicalJson([]featuredReview{testFeaturedReview()}); err != nil {
+		t.Fatal(err)
+	}
+	cards, err := settings.FeaturedCards(t.Context(), "Engineering")
+	if err != nil || len(cards) != 1 || cards[0].Skill.Name != "superpowers" || cards[0].PricePerHour != 0 || host.offers != 2 {
+		t.Fatal(cards, err, host.offers)
+	}
+
 	// neither an owner with no enrollment nor a Get finds a way past the provider
 	owner := &programImportOwner{settings: settings}
 	if owner.reviewing(t.Context()) == nil {
@@ -371,5 +408,22 @@ func TestProgramImportReviewWithoutProvider(t *testing.T) {
 	}
 	if _, _, err := owner.reserveImport(t.Context(), nil); err == nil {
 		t.Fatal("reserved an import without its provider")
+	}
+}
+
+// The daemon answers a review whose sealed fields something has read, and still refuses a secret beside one.
+func TestProgramImportReviewReply(t *testing.T) {
+	review, err := DefaultProgramSettings().DetectProgramImport(t.Context(), testImportFixture(t), testImportFixture(t), "fixtures/folding", ProgramImportOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if proto.Size(review.Reference.Fields) == 0 {
+		t.Fatal("the review has no fields")
+	}
+	if err := checkDaemonReply(review); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkDaemonReply([]any{review, &AuthKey{}}); err == nil {
+		t.Fatal("a secret beside a review was answered")
 	}
 }

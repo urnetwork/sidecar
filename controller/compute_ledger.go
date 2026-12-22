@@ -342,9 +342,11 @@ func ComputeHold(env operator.Env, ctx context.Context, settings *model.ComputeL
 	}
 	if result.Outcome == model.ComputeHoldHeld && request.Budgets != nil {
 		// a lost or marked projection admits nothing until it is rebuilt (D-BAL-13): rebuild it here, under the
-		// network's fence, and ask once more; where the rebuild cannot run, the call stays held with its retry
+		// network's fence, and ask once more; where the rebuild cannot run, the call stays held with its retry. The
+		// script's retry time says that the projection was missing: another call may have rebuilt it since, and the
+		// call asks again rather than answer held for money nothing holds
 		projection, err := model.ComputeProjectionRead(env, ctx, request.NetworkId)
-		if err == nil && (!projection.Present || projection.Marked) {
+		if err == nil && (!projection.Present || projection.Marked || result.RetryAfter == settings.ProjectionRebuildRetry) {
 			if _, err := ComputeRebuild(env, ctx, settings, request.NetworkId, request.Budgets); err == nil {
 				if again, err := computeHoldAttempt(env, ctx, settings, request, opKey); err == nil {
 					result = again

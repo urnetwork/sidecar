@@ -790,7 +790,7 @@ func (self *harnessStream) messageAt(stopReason string, errorMessage string, cap
 	})
 }
 
-// Emits message_start once.
+// Emits message_start once, and for a model without a TEE its label.
 func (self *harnessStream) start() {
 	if self.started {
 		return
@@ -800,6 +800,10 @@ func (self *harnessStream) start() {
 		start := NewHarnessMessageStartEvent(self.message(HarnessPiStopPending, ""))
 		start.turnReceipt = self.receipt
 		self.agent.emit(start)
+		if self.label.Valid() && !self.label.Tee() {
+			// no result will come for a model without a TEE, so its message shows its label alone (§7.6)
+			self.agent.emit(NewHarnessAttestationEvent(self.model, self.label, nil))
+		}
 	}
 }
 
@@ -975,7 +979,7 @@ func (self *harnessAgent) prepareTurnCall(ctx context.Context) (*harnessTurnCall
 	model := self.currentModel()
 	resolution, err := self.harness.turnModelEntry(ctx, model)
 	if err != nil {
-		return nil, &InferError{Code: InferErrorModelRefused, Model: model, Message: "the model does not resolve in the catalog"}, nil
+		return nil, harnessModelUnresolved(model, err), nil
 	}
 	// the tools tools_load declared and accepted, rechecked and declared for this turn (harness_tools_load_run.go)
 	if err := self.admitToolsLoad(ctx, resolution); err != nil {
@@ -1032,7 +1036,7 @@ func (self *harnessAgent) callOnce(ctx context.Context) (*HarnessPiMessage, *Inf
 // callOnce, taking a pending model change first only where applyPending: a retry of a call whose selection changed
 // before admission stays on its model, and a later change waits for the next call.
 func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*HarnessPiMessage, *InferError, error) {
-	if self.lease != nil && !self.lease.verify(ctx) {
+	if !self.lease.holds() {
 		return nil, nil, ErrSessionClaimUnavailable
 	}
 	if applyPending {
@@ -1152,7 +1156,7 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 			move = route.moveNotice(winner.hedge, winner.selection.Entry.Provider, resolution.Entry.Provider)
 			resolution = winner.selection
 			model = resolution.Name
-			stream.model, stream.provider = model, resolution.Entry.Provider
+			stream.model, stream.provider, stream.label = model, resolution.Entry.Provider, resolution.Entry.Label
 		}
 		toolAdmission.taught = self.taughtPack(resolution)
 		winner.relay(ctx, self, first, receive)

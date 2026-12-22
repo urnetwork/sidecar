@@ -137,6 +137,8 @@ func templateMutantFindings(reader string, data []byte) ([]string, error) {
 // An independently executed candidate regression test. Coverage change is
 // reported even when it is zero. No equivalent mutant may acquire a test.
 type ProgramTemplateMutantTest struct {
+	// Its name in the suite's report.
+	Test           string
 	Built          bool
 	Passes         [5]bool
 	FailedOnMutant bool
@@ -149,6 +151,33 @@ type ProgramTemplateMutantTest struct {
 // All five unchanged runs must pass, not merely the last one.
 func (self ProgramTemplateMutantTest) accepted() bool {
 	return self.Built && !slices.Contains(self.Passes[:], false) && self.FailedOnMutant && self.Asserts && !self.Duplicate && !self.Equivalent
+}
+
+// The candidate's tests that the base suite lacks, sorted.
+func templateNewTests(base, candidate []*templateMachineReport) []string {
+	names := map[string]bool{}
+	for i, report := range candidate {
+		if report == nil || i >= len(base) || base[i] == nil {
+			continue
+		}
+		for name := range report.tests {
+			if _, exists := base[i].tests[name]; !exists {
+				names[name] = true
+			}
+		}
+	}
+	return slices.Sorted(maps.Keys(names))
+}
+
+// A test for a surviving mutant passes on unchanged code (§41.16), so what
+// proves it is the mutant it fails on, never a failure on the base.
+func (self ProgramTemplateFinishEvidence) checkNewTests(names []string) error {
+	for _, name := range names {
+		if !slices.ContainsFunc(self.Mutants, func(test ProgramTemplateMutantTest) bool { return test.Test == name }) {
+			return fmt.Errorf("new test %s has no mutant it fails on", name)
+		}
+	}
+	return nil
 }
 
 // Keep the exact weekly score as counts to avoid rounding down a regression.
