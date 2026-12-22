@@ -233,7 +233,7 @@ func TestHarnessReviewFilesAtDelivery(t *testing.T) {
 	write("original")
 	reviewer := &harnessDeliveryReviewer{agent: agent}
 	snapshot := func() harnessReviewedFiles {
-		input, err := reviewer.input("ready", nil)
+		input, err := reviewer.input(t.Context(), "ready", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -241,23 +241,80 @@ func TestHarnessReviewFilesAtDelivery(t *testing.T) {
 	}
 	reviewer.files = snapshot()
 	first := reviewer.files
-	if !reviewer.sameFiles() {
+	if !reviewer.sameFiles(t.Context()) {
 		t.Fatal("unchanged delivery")
 	}
 	write("modified")
-	if reviewer.sameFiles() {
+	if reviewer.sameFiles(t.Context()) {
 		t.Fatal("reused a stale check")
 	}
 	reviewer.files = snapshot()
-	if !reviewer.sameFiles() || first.matches(agent.workspace) {
+	if !reviewer.sameFiles(t.Context()) || first.matches(agent.workspace) {
 		t.Fatal("a parked approval advanced to a later check")
 	}
 	agent.amplifier.files["other.txt"] = true
-	if reviewer.sameFiles() {
+	if reviewer.sameFiles(t.Context()) {
 		t.Fatal("missed a new file")
 	}
 	delete(agent.amplifier.files, "report.txt")
-	if reviewer.sameFiles() {
+	if reviewer.sameFiles(t.Context()) {
 		t.Fatal("missed a path change")
+	}
+}
+
+// The person reads the verdict on an attended run and sends nothing. The
+// run ends with that verdict as its result, and the send never starts.
+func TestHarnessReviewAttendedStop(t *testing.T) {
+	approvals := newTestApprovalWorld(t)
+	draft := &MailSendArgs{From: "me@example.com", To: []string{"recipient@example.com"}, Subject: "Release note", Text: "Version one."}
+	original, err := mailSendAction(draft, &mailSendPlan{fromAddress: draft.From, recipients: draft.To}, DefaultMailSendSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := &HarnessAuthorizeRequest{Kind: SidecarActionMail, Action: original, Effect: approvals.effect}
+	request.Effect = &mailSendEffect{content: &mailSendContent{draft: draft}, approved: original.Action}
+	send := &harnessTestOutwardTool{harnessTestTool: &harnessTestTool{name: "send_note", tier: HarnessToolTierOutward,
+		outward: func(*HarnessCall, []byte) (*HarnessAuthorizeRequest, error) { return request, nil },
+		execute: func(context.Context, string, []byte, func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+			t.Error("the stopped send ran")
+			return &HarnessToolResult{Trust: HarnessToolTrusted}, nil
+		}}}
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{"send_note": harnessTestSpec(send, true, HarnessProfileLocal)}, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	agent.startAmplifier()
+	selection, err := agent.harness.modelEntry(t.Context(), agent.currentModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewer := &harnessDeliveryReviewer{agent: agent, model: selection, budget: &harnessReviewBudget{}, dispatch: func(ctx context.Context, request *InferRequest, expected *InferCatalogResolution, receive func(*InferEvent)) error {
+		receive(&InferEvent{Kind: InferEventText, Text: `{"pass":false,"severity":"major","criteria":["Right version?"],"reasons":[{"criterion":"Right version?","finding":"It says one.","evidence":"The task says two."}]}`})
+		receive(&InferEvent{Kind: InferEventUsage, Usage: &InferUsage{}})
+		receive(&InferEvent{Kind: InferEventEnd})
+		return nil
+	}}
+	agent.reviewer = reviewer
+	broker := world.harness.UiBroker()
+	defer broker.AttachPerson(agent.run.Id())()
+	asked := make(chan *HarnessUiRequest, 1)
+	defer world.harness.Subscribe(func(event *HarnessEvent) {
+		if event.Type == HarnessEventUiRequest {
+			asked <- event.UiRequest()
+		}
+	})()
+	answered := make(chan error, 1)
+	go func() {
+		request := <-asked
+		stop := "Stop"
+		answered <- broker.Respond(&HarnessUiResponse{Id: request.Id, Value: &stop})
+	}()
+	call := &HarnessPiToolCall{Id: "send", Name: "send_note", Arguments: []byte(`{}`)}
+	message := NewHarnessPiAssistantMessage(&HarnessPiAssistant{StopReason: HarnessPiStopToolUse})
+	messages := []*HarnessPiMessage{}
+	batch, retry, end := reviewer.batch(t.Context(), message, []*HarnessPiToolCall{call}, &messages)
+	if err := <-answered; err != nil {
+		t.Fatal(err)
+	}
+	if batch != nil || retry || end == nil || end.stopReason != HarnessStopCheckFailed || end.errorMessage != "Didn't pass review" {
+		t.Fatalf("batch %v, retry %t, end %+v", batch, retry, end)
 	}
 }

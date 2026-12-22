@@ -37,6 +37,42 @@ func TestIslandFirstUseFollowsTheTier(t *testing.T) {
 	}
 }
 
+// An app's sidecar is a device client's child, whose base 1 api refuses: it makes no Genesis there, nor in a store
+// another device holds, and makes its own island's, which no other device would. A top-level client may make either.
+func TestIslandFirstUseIsAnAppChildsOwn(t *testing.T) {
+	for _, child := range []bool{false, true} {
+		instance, _, _ := enrolledInstance(t)
+		thisId, indexerId := NewId(), NewId()
+		sidecar := newTestStorageSidecar(t, instance, thisId)
+		record, ok := sidecar.networkRecordOf(testNetworkId)
+		if !ok {
+			t.Fatal("the device has no network record")
+		}
+		record.Child = child
+		if err := instance.RecordNetwork(record); err != nil {
+			t.Fatal(err)
+		}
+		if sidecar.Paired() != child {
+			t.Fatalf("a recorded child %t reads paired %t", child, sidecar.Paired())
+		}
+		if sidecar.firstUseMakesGenesis() == child {
+			t.Fatalf("child %t before any limits read", child)
+		}
+		sidecar.setStorageLimits(&QuotaLimits{Tier: "pro"})
+		if sidecar.firstUseMakesGenesis() == child {
+			t.Fatalf("child %t at api's log", child)
+		}
+		sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+		if !sidecar.firstUseMakesGenesis() {
+			t.Fatalf("child %t makes no Genesis for its own island", child)
+		}
+		sidecar.setStorageHolderSource(func() (*Id, string, bool) { return &indexerId, "indexer", true })
+		if sidecar.firstUseMakesGenesis() == child {
+			t.Fatalf("child %t in a store another device holds", child)
+		}
+	}
+}
+
 // Hosted: today's handle and no island. Community: the island's own service or a refusal, never api's handle.
 func TestIslandBootstrapHandleNeverApi(t *testing.T) {
 	instance, _, _ := enrolledInstance(t)
