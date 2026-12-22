@@ -403,6 +403,18 @@ func TestScriptedModelRunsOutWithANamedError(t *testing.T) {
 	if trace := events.trace(); len(trace) != 0 {
 		t.Fatalf("a refused call emitted %v", trace)
 	}
+	// a refused call shifts the later ones, and each turn still names the call that took it
+	late := &ScriptedTurn{Text: []string{"late"}}
+	if err := model.Script(late); err != nil {
+		t.Fatal(err)
+	}
+	if model.Took(late) != nil {
+		t.Fatal("a turn no call has taken names one")
+	}
+	scriptedTestAnswer(t, model, scriptedTestCall(ScriptedModelDefaultName, scriptedTestUser("third")))
+	if took := model.Took(late); took == nil || took.Turn != 1 || took.Request.Messages[0].Text() != "third" || len(model.Calls()) != 3 {
+		t.Fatalf("the late turn was taken by %+v", took)
+	}
 
 	settings := DefaultScriptedModelSettings()
 	settings.CallMaxCount = 2

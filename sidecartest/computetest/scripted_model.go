@@ -419,6 +419,21 @@ func (self *ScriptedModel) Calls() []*ScriptedCall {
 	return calls
 }
 
+// The call that took turn, a copy, or nil while none has. A caller's place among Calls says nothing of the turn it took,
+// since a refused call and its retries stand there too.
+func (self *ScriptedModel) Took(turn *ScriptedTurn) *ScriptedCall {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, call := range self.calls {
+		if 0 <= call.Turn && self.turns[call.Turn].turn == turn {
+			copied := *call
+			copied.Request = scriptedCloneRequest(call.Request)
+			return &copied
+		}
+	}
+	return nil
+}
+
 // Whether any request the model took holds needle, in any text, reasoning, tool call, tool result, tool definition,
 // schema or image byte: what a test asserts a model saw, or never saw. An empty needle is in every request.
 func (self *ScriptedModel) Saw(needle []byte) bool {
