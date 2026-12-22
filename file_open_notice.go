@@ -122,7 +122,7 @@ func (self *Sidecar) fileSaveNotice(link *protocol.FileLink, base, saved *fileEd
 			basis, bytesBefore = &fileEditorVersion{link: previous.basis}, previous.before
 		}
 		summary, diff := fileNoticeDiff(activity, basis, bytesBefore, after, DefaultFileEditorSettings().NoticeByteCount)
-		text := fmt.Sprintf("[sidecar] The person saved %s at %s (version %d): %s. Don't undo it unless they ask.\n%s", link.Path, self.clock.Now().Format("15:04"), link.Version, summary, diff)
+		text := fmt.Sprintf("[sidecar] The person saved %s at %s%s: %s. Don't undo it unless they ask.\n%s", link.Path, self.clock.Now().Format("15:04"), fileSavedVersion(link.Version), summary, diff)
 		notice := &fileAgentNotice{owner: self, path: saved.path, token: saved.token, link: proto.CloneOf(link), text: text}
 		if fileNoticeBasisMatches(activity, basis.link) {
 			notice.basis, notice.before = proto.CloneOf(basis.link), bytesBefore
