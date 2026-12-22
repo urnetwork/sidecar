@@ -1062,8 +1062,8 @@ func (self *StorageExportHold) open(ctx context.Context, key string, visit func(
 	})
 }
 
-// The snapshot's objects under keyPrefix after the key after, in key order, from a page of at most limit of the
-// store's keys: the objects, the key the next page starts after, and whether more may follow. A page may hold fewer
+// The snapshot's objects under keyPrefix after the key after, in key order, at most limit, from a page of the store's
+// keys: the objects, the key the next page starts after, and whether more may follow. A page may hold fewer
 // than limit objects, or none, while more follow.
 func (self *StorageExportHold) List(ctx context.Context, keyPrefix string, after string, limit int) (objects []*StorageObject, next string, more bool, err error) {
 	if limit <= 0 {
@@ -1145,6 +1145,11 @@ func (self *StorageExportHold) List(ctx context.Context, keyPrefix string, after
 		if err := takeAside(asideKeys[index]); err != nil {
 			return nil, "", false, err
 		}
+	}
+	if limit < len(objects) {
+		// the objects kept aside stand beside the page's keys: what does not fit starts the next page
+		objects = objects[:limit]
+		next, more = objects[limit-1].Key, true
 	}
 	return objects, next, more, nil
 }
