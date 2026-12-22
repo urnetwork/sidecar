@@ -1,8 +1,9 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http
 
-// The worker that scans an enclave's repositories (DESIGN-COMPUTE §36.8, §36.10), started as QD-2070's Git worker is:
-// the measured, read-only ur, as root of the agents' own user namespace, so it reads what any of them wrote, with a
-// pipe in, a pipe out and an environment of HOME alone.
+// The worker that scans an enclave's repositories (DESIGN-COMPUTE §36.8, §36.10) and does the file steps of a Finish, a
+// Drop and a Restore there (§36.12, §36.13), started as QD-2070's Git worker is: the measured, read-only ur, as root of
+// the agents' own user namespace, so it reads what any of them wrote, with a pipe in, a pipe out and an environment of
+// HOME alone.
 package sidecar
 
 import (
@@ -14,7 +15,7 @@ import (
 )
 
 // Private execution protocol for the packaged, read-only ur binary.
-const threadContainerWorkerArg = "--ur-enclave-thread-scan"
+const threadContainerWorkerArg = "--ur-enclave-thread-files"
 
 // Refuses where the plan holds no read-only ur of its own, as the Git worker's plan does.
 func threadContainerWorkerSpec(plan *EnclaveContainerPlan) (*EnclaveContainerExec, error) {
@@ -27,7 +28,7 @@ func threadContainerWorkerSpec(plan *EnclaveContainerPlan) (*EnclaveContainerExe
 }
 
 // Runs one worker of the measured container that serves now. A role a test serves has no measured ur to run.
-func (self *enclaveHarnessRole) threadContainerScan(ctx context.Context, request []byte, limit int64) ([]byte, error) {
+func (self *enclaveHarnessRole) threadContainerRun(ctx context.Context, request []byte, limit int64) ([]byte, error) {
 	self.stateLock.Lock()
 	service := self.active
 	self.stateLock.Unlock()
@@ -47,6 +48,20 @@ func (self *enclaveHarnessRole) threadContainerScan(ctx context.Context, request
 	stop := context.AfterFunc(service.ctx, cancel)
 	defer stop()
 	return threadContainerExchange(life, self, spec, request, limit)
+}
+
+// The agents' own Git, as `ur git` in the container runs it: the daemon's half holds the credentials and the guard, and
+// a push goes out under the enclave's own client and grants (QD-2070). No run is behind it, so it names no agent.
+func (self *enclaveHarnessRole) threadContainerGit(ctx context.Context, harness *Harness, directory string, args []string) (*GitResult, error) {
+	if harness == nil || harness.container != HarnessContainer(self) {
+		return nil, errThreadContainerWorker
+	}
+	tool := &gitContainerTool{GitTool: NewGitTool(harness, nil)}
+	ran, err := tool.run(ctx, nil, &DaemonGitRunParams{Args: args, Dir: directory})
+	if err != nil {
+		return nil, err
+	}
+	return &GitResult{Stdout: ran.Stdout, Stderr: ran.Stderr, ExitCode: ran.ExitCode}, nil
 }
 
 // The worker has just two pipes. Both close on cancellation, which kills the whole exec leaf, and nothing is read past

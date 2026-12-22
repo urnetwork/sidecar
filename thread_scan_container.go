@@ -44,17 +44,13 @@ var (
 // What the worker writes before it reads anything, so a worker that never ran is no scan that failed.
 const threadContainerReady = "ur-thread-scan\n"
 
-// A container that can scan its own repositories: the measured enclave's role, and a test's stand-in.
-type threadContainerScanner interface {
-	// Writes the request to a worker in the container and returns all it answered, at most limit bytes and one more.
-	threadContainerScan(ctx context.Context, request []byte, limit int64) ([]byte, error)
-}
-
-// What the worker is asked. The commit ids are those of threads this enclave filed before.
+// What the worker is asked: the scan of a folder, whose commit ids are those of threads this enclave filed before, or
+// one step of the person's own decision on a thread's work (thread_container_work.go).
 type threadContainerRequest struct {
-	Folder   string          `json:"folder"`
-	Tips     []string        `json:"tips,omitempty"`
-	Settings *ThreadSettings `json:"settings"`
+	Folder   string               `json:"folder,omitempty"`
+	Tips     []string             `json:"tips,omitempty"`
+	Work     *threadContainerWork `json:"work,omitempty"`
+	Settings *ThreadSettings      `json:"settings"`
 }
 
 // What the worker answers.
@@ -109,9 +105,9 @@ type threadContainerTip struct {
 	Merged     *threadContainerMerged `json:"merged,omitempty"`
 }
 
-// The worker: scans the repositories under the request's folder and answers them. root is the container's own root,
-// "/" in the container, and every path it takes or answers is one in the container.
-func serveThreadContainerScan(ctx context.Context, root string, in io.Reader, out io.Writer) error {
+// The worker: scans the repositories under the request's folder and answers them, or does the one step it is asked.
+// root is the container's own root, "/" in the container, and every path it takes or answers is one in the container.
+func serveThreadContainer(ctx context.Context, root string, in io.Reader, out io.Writer) error {
 	if _, err := io.WriteString(out, threadContainerReady); err != nil {
 		return err
 	}
@@ -119,7 +115,13 @@ func serveThreadContainerScan(ctx context.Context, root string, in io.Reader, ou
 	if err := json.NewDecoder(in).Decode(request); err != nil {
 		return err
 	}
-	if request.Settings == nil || request.Settings.Scan == nil || request.Settings.Scan.Git == nil || !threadContainerPath(request.Folder, request.Settings) {
+	if request.Settings == nil || request.Settings.Scan == nil || request.Settings.Scan.Git == nil {
+		return errThreadContainerAnswer
+	}
+	if request.Work != nil {
+		return serveThreadContainerWork(ctx, root, request.Work, request.Settings, out)
+	}
+	if !threadContainerPath(request.Folder, request.Settings) {
 		return errThreadContainerAnswer
 	}
 	tips := []EvsGitOid{}
@@ -218,15 +220,9 @@ func threadContainerPath(name string, settings *ThreadSettings) bool {
 
 // Asks the container for the scan of every repository under folder, and holds its answer to a scan's own forms. tips
 // are the commits of the threads known of a repository, which its result alone names.
-func threadContainerScans(ctx context.Context, scanner threadContainerScanner, folder string, tips func(repository string) []EvsGitOid, all []EvsGitOid, settings *ThreadSettings, nowMillis int64) ([]*ThreadScanResult, error) {
+func threadContainerScans(ctx context.Context, container threadContainerWorker, folder string, tips func(repository string) []EvsGitOid, all []EvsGitOid, settings *ThreadSettings, nowMillis int64) ([]*ThreadScanResult, error) {
 	settings = threadSettingsOr(settings)
-	asked := *settings
-	scan := *settings.Scan
-	git := *scan.Git
-	// a clock is this process's own, and no scan reads it
-	git.Clock = nil
-	scan.Git, asked.Scan = &git, &scan
-	request := &threadContainerRequest{Folder: folder, Settings: &asked}
+	request := &threadContainerRequest{Folder: folder, Settings: threadContainerSettings(settings)}
 	for _, oid := range all {
 		request.Tips = append(request.Tips, oid.String())
 	}
@@ -235,7 +231,7 @@ func threadContainerScans(ctx context.Context, scanner threadContainerScanner, f
 		return nil, err
 	}
 	limit := settings.Scan.ContainerAnswerByteCount
-	output, err := scanner.threadContainerScan(ctx, content, limit)
+	output, err := container.threadContainerRun(ctx, content, limit)
 	answered, ready := bytes.CutPrefix(output, []byte(threadContainerReady))
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
@@ -423,7 +419,7 @@ func threadContainerFolder(directory string) string {
 
 // The repositories the agent's commands could have left work in, scanned in the container.
 func (self *harnessAgent) threadsScanContainer(ctx context.Context) []*ThreadScanResult {
-	scanner, ok := self.harness.container.(threadContainerScanner)
+	container, ok := self.harness.container.(threadContainerWorker)
 	if !ok || self.spec != nil && self.spec.attemptDir != "" || !slices.Contains(self.run.TaintReasons(), harnessContainerTaint) {
 		// a parallel attempt's copy is removed with it, and what it changed is its judge's
 		return nil
@@ -448,7 +444,7 @@ func (self *harnessAgent) threadsScanContainer(ctx context.Context) []*ThreadSca
 			}
 		}
 	}
-	scans, err := threadContainerScans(ctx, scanner, folder, func(repository string) []EvsGitOid { return held[threadRepositoryKey(repository)] }, all, store.Settings(), store.Now().UnixMilli())
+	scans, err := threadContainerScans(ctx, container, folder, func(repository string) []EvsGitOid { return held[threadRepositoryKey(repository)] }, all, store.Settings(), store.Now().UnixMilli())
 	if err != nil {
 		self.harness.log.Warningf("[harness]the end check read no repository in the container: %v", err)
 		return nil
