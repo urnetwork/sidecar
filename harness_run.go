@@ -144,7 +144,7 @@ type HarnessRunArgs struct {
 type HarnessRun struct {
 	readerTargets harnessReaderTargets
 	// Serialize the private and container transitions on a measured guest.
-	crossingLock sync.Mutex
+	crossingLock harnessCrossingLock
 	harness      *Harness
 	// Set only from the local scheduler after a durable claim.
 	schedule *programScheduledRun
@@ -358,10 +358,11 @@ func (self *HarnessRun) TaintReasons() []RunTaintReason {
 // data that gave them leave only after. An error fails the caller's call.
 func (self *HarnessRun) Mark(ctx context.Context, marks HarnessMark) error {
 	if role := self.crossingRole(); role != nil && marks&HarnessMarkPrivate != 0 {
-		if !self.crossingLock.TryLock() {
-			return ErrConnectionPrivateContainer
+		release, err := self.crossingLock.take(ctx)
+		if err != nil {
+			return err
 		}
-		defer self.crossingLock.Unlock()
+		defer release()
 		if err := self.crossing(ctx, role, true); err != nil {
 			return err
 		}
