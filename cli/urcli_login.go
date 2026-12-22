@@ -41,16 +41,37 @@ type urcliAuthKeyResult struct {
 	} `json:"error"`
 }
 
+// The bearer of the Team invite link a person gave, the only part of it the browser is shown: the daemon keeps the
+// part after the #, which vouches for the Team's network and proves the invite (§7.5). A link with none is refused
+// before anyone signs in, since a device could join by it only unproven.
+func urcliInviteBearer(link string) (string, error) {
+	invite, err := sidecar.ParseMemberInvite(link, nil)
+	if err != nil {
+		return "", errors.New("--invite takes the whole invite link, from ur-invite- to its end")
+	}
+	defer invite.Erase()
+	if invite.Fragment() == nil {
+		return "", sidecar.ErrMemberInviteNoFragment
+	}
+	return invite.Bearer(), nil
+}
+
 // ur login's ur-cli: an auth key of at most 5 minutes for the daemon, and drop, which erases the admin token and
-// its DPoP key. --invite joins a Team's network, which is TEAM-M6-04's, and refuses until then.
+// its DPoP key. With invite, a Team's invite link, the person accepts it on the approval page in the same sign-in, so
+// the key is their membership's (§7.5).
 func urcliLogin(ctx context.Context, cli *urCli, invite string) (authKey string, drop func(), err error) {
+	inviteBearer := ""
 	if invite != "" {
-		return "", nil, errors.New("ur login --invite joins a Team, which is not built yet")
+		inviteBearer, err = urcliInviteBearer(invite)
+		if err != nil {
+			return "", nil, err
+		}
 	}
 	env, err := newUrcliEnv(cli)
 	if err != nil {
 		return "", nil, err
 	}
+	env.inviteBearer = inviteBearer
 	command, err := urcliLoginCommand()
 	if err != nil {
 		return "", nil, err
