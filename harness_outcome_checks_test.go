@@ -136,6 +136,8 @@ func TestHarnessOutcomeMissingReview(t *testing.T) {
 			script = []*harnessScriptedCall{harnessToolsCall(plan("0", AgentWorkDoing)), harnessToolsCall(save), harnessToolsCall(plan("2", AgentWorkDone)), item.review, harnessTextCall("Saved plan.yaml")}
 		}
 		world := newHarnessTestWorld(t, router, specs, nil)
+		// closing waits for the plan's last update, which comes due once this clock moves
+		t.Cleanup(func() { world.clock.Advance(world.harness.settings.WorkUpdateMinInterval) })
 		router.script(script...)
 		agent := world.agent(t, &HarnessAgentSpec{Mentor: "engy-mentor-high"})
 		log := harnessCollect(t, agent)

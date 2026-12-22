@@ -1037,11 +1037,18 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 			return nil, nil, err
 		}
 	}
+	var beside *inferCacheLead
+	if self.ahead != nil {
+		// a summary prepared beside this call goes at its first token, or at its end where it has none
+		beside = self.ahead.call
+		defer beside.release()
+	}
 	prepared, refused, fatal := self.prepareTurnCall(ctx)
 	if refused != nil || fatal != nil {
 		return nil, refused, fatal
 	}
 	request, resolution, receipt := prepared.request, prepared.selection, prepared.receipt
+	request.cacheLead = beside
 	self.stateLock.Lock()
 	self.clearCacheHeadWithLock()
 	self.stateLock.Unlock()
