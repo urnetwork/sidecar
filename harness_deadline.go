@@ -56,8 +56,11 @@ const (
 	HarnessEventFirstPass HarnessEventType = "first_pass"
 	HarnessEventLaterStep HarnessEventType = "later_step"
 	HarnessEventPlanCut   HarnessEventType = "plan_cut"
-	HarnessEventSkeleton  HarnessEventType = "skeleton"
 	harnessDeadlineEntry                   = "ur_deadline"
+
+	// The stage of a first_pass event sent once the skeleton works. A delivery
+	// has the stage of its result.
+	HarnessFirstPassSkeleton = "skeleton"
 )
 
 // Public clock and delivery counts. No unverified goal, paths or model text.
