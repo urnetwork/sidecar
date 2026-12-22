@@ -408,6 +408,10 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 		if meter := event.TurnMeter(); meter != nil {
 			self.noteWithLock(prefix, meter.PersonText())
 		}
+		// what the provider charged past a budget, or for a model nobody asked for (§44.4)
+		if note := event.DirectCharge(); note != nil {
+			self.noteWithLock(prefix, note.Text())
+		}
 		// the call's cache miss as the device labeled it, the latest the run's usage shows (entry 25 §50.5)
 		if miss := event.CacheMiss(); miss != nil {
 			self.noteWithLock(prefix, fmt.Sprintf("cache miss: %s, %s tokens not read from the cache",

@@ -330,9 +330,20 @@ func inferDirectChargeOf(answer *protocol.InferSettleAnswer) *InferDirectCharge 
 			ProviderChargeNanoUsd: amount(answer.GetProviderChargeNanoUsd()),
 			CoveredNanoUsd:        amount(answer.GetCoveredNanoUsd()),
 			OverrunNanoUsd:        min(amount(answer.GetOverrunNanoUsd()), amount(answer.GetChargeNanoUsd())),
+			BindingBudget:         inferDirectBindingBudget(answer),
 		},
 		ServedModelId: answer.GetServedModel(),
 	}
+}
+
+// The budget answer's overrun ran past: one of the categories and periods the design names, and nothing else a broker
+// may write.
+func inferDirectBindingBudget(answer *protocol.InferSettleAnswer) string {
+	binding := answer.GetBindingBudget()
+	if answer.GetOverrunNanoUsd() <= 0 || !computeBindingBudgetValid(binding) {
+		return ""
+	}
+	return binding
 }
 
 // The name the keeper registers its component under.

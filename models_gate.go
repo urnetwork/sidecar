@@ -171,9 +171,9 @@ func (self *ComputeModelGate) Allows(name string, label ComputeLabel) error {
 		case !slices.Contains(self.providers, computeEveryProvider) && !slices.Contains(self.providers, parsed.Provider):
 			return refuse(ComputeModelRuleProvider, "its provider is not among the network's allowed providers")
 		case label == ComputeLabelNone && slices.Contains(self.directStopped, parsed.Provider):
-			return refuse(ComputeModelRuleProviderStopped, "your network stopped using "+parsed.Provider)
+			return refuse(ComputeModelRuleProviderStopped, "your network stopped using "+inferProviderWord(parsed.Provider))
 		case label == ComputeLabelNone && slices.Contains(self.directPaused, parsed.Provider):
-			return refuse(ComputeModelRuleProviderPaused, parsed.Provider+" is paused for your network")
+			return refuse(ComputeModelRuleProviderPaused, inferProviderWord(parsed.Provider)+" is paused for your network")
 		case self.teeOnly && !label.Meets(ComputeLabelAp):
 			return refuse(ComputeModelRuleTeeOnly, "tee_only allows TEE models alone")
 		}

@@ -485,25 +485,27 @@ func (self *InferDirectPath) finish(ctx context.Context, call *InferCall, plan *
 	}
 	usage := end.Usage
 	checkedUsage := false
+	var refused *InferError
 	if end.Receipt != nil || (plan.policyModel.ZeroRetention && end.Complete) {
 		receipt, err := self.checkReceipt(plan, end)
-		if err != nil {
-			refused := inferErrorOf(err)
+		switch {
+		case err != nil:
+			refused = inferErrorOf(err)
 			refused.Model = call.Name
 			if refused.Code == InferErrorModelRefused {
 				refused.Reason = InferRefusedRuleReceipt
 				self.refuseRun(plan.runModelKey)
 				self.report(ctx, call, plan, receipt, refused.Message)
 			}
-			self.keep(ctx, call, plan, result, usage, startedAt)
-			return refused
-		}
-		if receipt.Usage != nil {
+		case receipt.Usage != nil:
 			usage = receipt.Usage
 			checkedUsage = true
 		}
 	}
 	charge := self.keep(ctx, call, plan, result, usage, startedAt)
+	if usage == nil && charge != nil {
+		usage = charge.Usage
+	}
 	if usage != nil {
 		shown := *usage
 		shown.modelExit = call.Egress
@@ -512,10 +514,16 @@ func (self *InferDirectPath) finish(ctx context.Context, call *InferCall, plan *
 			shown.ProviderChargeNanoUsd = charge.Usage.ProviderChargeNanoUsd
 			shown.CoveredNanoUsd = charge.Usage.CoveredNanoUsd
 			shown.OverrunNanoUsd = charge.Usage.OverrunNanoUsd
+			shown.BindingBudget = charge.Usage.BindingBudget
+			shown.ServedModel = inferDirectServedModel(plan, charge.ServedModelId)
 		} else {
 			shown.chargeUnknown = true
 		}
 		emit(&InferEvent{Kind: InferEventUsage, Usage: &shown})
+	}
+	if refused != nil {
+		// the network pays for the answer it may not use, so its charge is shown first (§44.4)
+		return refused
 	}
 	switch {
 	case result.bounded:
