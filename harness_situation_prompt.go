@@ -245,7 +245,7 @@ func (self *harnessAgent) situationRequest(ctx context.Context, selection *Infer
 	if err != nil {
 		return nil, 0
 	}
-	message, err := sessionHarnessMessage(&SessionRenderItem{Item: item}, false, true)
+	message, err := sessionHarnessMessage(&SessionRenderItem{Item: item}, false)
 	if err != nil || message == nil || message.Role != InferRoleUser {
 		return nil, 0
 	}

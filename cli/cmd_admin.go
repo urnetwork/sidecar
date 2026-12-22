@@ -461,6 +461,7 @@ func urMemberRevokePlanLines(plan *urMemberRevokePlanReply) []string {
 			len(plan.AgentIds), ids(plan.AgentIds)))
 	}
 	lines = append(lines, fmt.Sprintf("  %d repo(s) need a new generation before the next write: %s", len(plan.ReposRotating), ids(plan.ReposRotating)))
+	lines = append(lines, "  "+sidecar.MemberRemovalNotice)
 	lines = append(lines, "  the server denies the member at once; the signed MemberRevoke is the removal")
 	return lines
 }
