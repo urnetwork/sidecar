@@ -274,6 +274,12 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 			}
 		}
 	}()
+	cut := self.cutShort(newMessages)
+	if end.stopReason != HarnessStopBackgrounded {
+		if err := self.settleChanges(context.WithoutCancel(ctx), !cut && end.stopReason == HarnessStopEnded); err != nil {
+			self.harness.log.Warningf("[harness]a later child's changes stayed in its parent's folder: %v", err)
+		}
+	}
 	self.workEntryAgent().workActivity.setRunning(self.id, end.stopReason == HarnessStopBackgrounded)
 	if end.stopReason == string(InferErrorPlanLimit) {
 		self.workEntryAgent().workActivity.setPlanWait(self.id, end.errorMessage)
@@ -342,7 +348,7 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 		self.harness.log.Warningf("[harness]the turn's entries did not leave: %v", err)
 	}
 	if self.parent != nil && (end.stopReason == HarnessStopEnded || self.step != nil && end.stopReason != HarnessStopBackgrounded) {
-		if err := self.tellParent(); err != nil && !errors.Is(err, ErrHarnessAgentClosed) {
+		if err := self.tellParent(cut); err != nil && !errors.Is(err, ErrHarnessAgentClosed) {
 			self.harness.log.Warningf("[harness]child answer withheld: %v", err)
 		}
 	}
