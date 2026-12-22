@@ -310,10 +310,10 @@ type harnessPageReply struct {
 
 // An agent as the page sees it.
 type HarnessPageAgentView struct {
-	Agent   string `json:"agent"`
-	Name    string `json:"name"`
-	Run     string `json:"run"`
-	Model   string `json:"model"`
+	Agent string `json:"agent"`
+	Name  string `json:"name"`
+	Run   string `json:"run"`
+	Model string `json:"model"`
 	// The strength its run started with, which the run's details name (§42.16).
 	Strength HarnessStrength `json:"harness,omitempty"`
 	Created  bool            `json:"created,omitempty"`
