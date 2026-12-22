@@ -38,6 +38,30 @@ func TestSidecarApiMailEnableSendsNoBodyAndReadsItsTime(t *testing.T) {
 	}
 }
 
+func TestSidecarApiMailDisableSendsNoBodyAndTakesOnlyOff(t *testing.T) {
+	transport := answerWith(http.StatusOK, `{"enabled":false}`)
+	api := newTestSidecarApi(t, transport)
+	if err := api.MailDisable(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	request, body := transport.onlyRequest(t)
+	if request.Method != "POST" || request.URL.String() != validSidecarSettings().ApiUrl+"/mail/disable" || len(body) != 0 {
+		t.Errorf("request %s %s with %d bytes", request.Method, request.URL, len(body))
+	}
+	if request.Header.Get("Authorization") != "Bearer "+testByJwt {
+		t.Errorf("authorization %q", request.Header.Get("Authorization"))
+	}
+	for _, answer := range []string{`{}`, `{"enabled":true}`, `{"enabled":"no"}`, `[]`} {
+		if err := newTestSidecarApi(t, answerWith(http.StatusOK, answer)).MailDisable(context.Background()); !errors.Is(err, ErrSidecarApiReply) {
+			t.Errorf("disable %s: %v, want a malformed reply", answer, err)
+		}
+	}
+	err := newTestSidecarApi(t, answerWith(http.StatusForbidden, `{"error":"Only an Owner or Admin can turn mail off."}`)).MailDisable(context.Background())
+	if apiErr := asSidecarApiError(t, err); apiErr.Route != sidecarMailDisableRoute || apiErr.Status != http.StatusForbidden {
+		t.Errorf("%+v", apiErr)
+	}
+}
+
 func TestSidecarApiMailStatusReadsItsBody(t *testing.T) {
 	transport := answerWith(http.StatusOK, `{"enabled":true,"storage_full":false,"spent":true,"direct_mx":false,"strict_domains":[]}`)
 	api := newTestSidecarApi(t, transport)
