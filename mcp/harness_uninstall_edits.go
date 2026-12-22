@@ -110,6 +110,7 @@ func (self *HarnessInstallPlan) prepareInstallEdits() (*harnessInstallEdits, err
 		return nil, err
 	}
 	previous := plain
+	withoutDefault := func(_ string, content []byte) ([]byte, error) { return content, nil }
 	if prior != nil && prior.Seal != digest {
 		old, err := readHarnessSeal(seal.path(args.StateDirectory), args.Ingest.HarnessConfigByteCount)
 		if err == nil && old.Harness == seal.Harness && old.Home == seal.Home && old.ProjectDirectory == seal.ProjectDirectory && old.Instance == seal.Instance {
@@ -117,6 +118,11 @@ func (self *HarnessInstallPlan) prepareInstallEdits() (*harnessInstallEdits, err
 			if priorTemplate, err := hashes.templateOf(old); err == nil {
 				priorTemplate.gateway = nil
 				previous = priorTemplate
+			}
+			if old.Gateway != nil && old.Gateway.Default {
+				withoutDefault = func(path string, content []byte) ([]byte, error) {
+					return harnessWithoutGatewayDefault(old, path, content, args)
+				}
 			}
 		}
 	}
@@ -141,8 +147,12 @@ func (self *HarnessInstallPlan) prepareInstallEdits() (*harnessInstallEdits, err
 					next.Config[file.Path] = owner
 					continue
 				}
-				if original, err := owner.undo(file.file, file.Before, previous, args.Ingest); err == nil {
-					base, created = original, owner.Created && !bytes.Equal(original, file.Before)
+				before, err := withoutDefault(file.Path, file.Before)
+				if err != nil {
+					return nil, err
+				}
+				if original, err := owner.undo(file.file, before, previous, args.Ingest); err == nil {
+					base, created = original, owner.Created && !bytes.Equal(original, before)
 				}
 			}
 		}
@@ -159,6 +169,20 @@ func (self *HarnessInstallPlan) prepareInstallEdits() (*harnessInstallEdits, err
 		}
 	}
 	return next, nil
+}
+
+// content, the file at path as an install with the gateway's default left it, as that install without the default would
+// have: the plain insertions are only found again in what they were made in.
+func harnessWithoutGatewayDefault(seal *HarnessSeal, path string, content []byte, args *HarnessInstallArgs) ([]byte, error) {
+	adapter, ok := harnessInstallAdapters[seal.Harness].(harnessGatewayDefaultAdapter)
+	if !ok {
+		return content, nil
+	}
+	replaced, err := readHarnessGatewayReplaced(args.StateDirectory, seal.Harness, args.Ingest.HarnessConfigByteCount)
+	if err != nil || replaced == nil || replaced.Path != path {
+		return content, err
+	}
+	return adapter.gatewayRestore(content, replaced, args.Ingest.HarnessConfigDepthCount)
 }
 
 // Publish only after the confirmed files were written. Do not disturb an identical record.
