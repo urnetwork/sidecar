@@ -5116,8 +5116,8 @@ exist.
 
 **Holds**
 
-- The packet verifies from its own contents and the team's published keys, says which relays carried the work, and
-  shows what was withheld.
+- The packet verifies from its own contents and the team's published keys, names the relay of each mail receipt, says
+  of any other receipt that no relay is known, and shows what was withheld.
 - A changed, missing or reordered entry fails. The disclosure is itself on the record.
 - The erased entry opens for nobody, the chain still verifies with the gap shown, and the app says which copies
   remain.
