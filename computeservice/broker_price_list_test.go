@@ -111,7 +111,7 @@ func testPriceListSourcePolicy(t *testing.T, at time.Time, rows []*testPriceList
 		provider.Id = string(ComputeProviderIdChutes)
 		provider.Models = []*sidecar.ComputePolicyModel{}
 		for _, row := range rows {
-			provider.Models = append(provider.Models, &sidecar.ComputePolicyModel{Model: parts[row.id], ProviderModelId: row.id})
+			provider.Models = append(provider.Models, &sidecar.ComputePolicyModel{Model: parts[row.id], ProviderModelId: row.id, CommunityBuild: row.community})
 		}
 		if len(bench) > 0 {
 			provider.Models[0].BenchCache = bench
@@ -146,21 +146,14 @@ func testPriceListSourceEnclaveReads(t *testing.T) []*computeProviderCatalogRead
 }
 
 // A source over job's store, whose shapes are the job's current reads as the hourly read stores them.
-func testPriceListSourceOver(t *testing.T, job *testCatalogJob, policy func() *sidecar.ComputePolicy, rows []*testPriceListSourceRow) *ComputePriceListSource {
+func testPriceListSourceOver(t *testing.T, job *testCatalogJob, policy func() *sidecar.ComputePolicy) *ComputePriceListSource {
 	t.Helper()
-	community := map[string]bool{}
-	for _, row := range rows {
-		community[row.id] = row.community
-	}
 	maxAge := DefaultComputePriceListSourceSettings().ShapeReadMaxAge
 	source, err := NewComputePriceListSource(&ComputePriceListSourceArgs{
 		Policy:         policy,
 		TeeEligibility: testCatalogTeeGatesPass,
-		CommunityBuild: func(provider string, providerModelId string) bool {
-			return provider == string(ComputeProviderIdChutes) && community[providerModelId]
-		},
-		Clock:     job.clock,
-		testStore: job.store,
+		Clock:          job.clock,
+		testStore:      job.store,
 		testShapes: func(ctx context.Context, now time.Time) ([]*model.ComputePriceListShapeOffer, error) {
 			job.readsLock.Lock()
 			defer job.readsLock.Unlock()
@@ -204,7 +197,7 @@ func TestComputePriceListFollowsTheProvidersPrices(t *testing.T) {
 	readPolicy := func() *sidecar.ComputePolicy { return policy }
 	job := newTestCatalogTeeJob(t, policy, computeCatalogSections)
 	job.job.args.Policy = func() *sidecar.ComputePolicy { return readPolicy() }
-	source := testPriceListSourceOver(t, job, func() *sidecar.ComputePolicy { return readPolicy() }, rows)
+	source := testPriceListSourceOver(t, job, func() *sidecar.ComputePolicy { return readPolicy() })
 	enclaveReads := testPriceListSourceEnclaveReads(t)
 
 	job.run(append([]*computeProviderCatalogRead{testPriceListSourceChutesRead(t, rows, nil)}, enclaveReads...)...)
@@ -350,7 +343,7 @@ func TestComputePriceListFailsClosedWithoutPolicyOrVersion(t *testing.T) {
 	at := sidecartest.DefaultClockStart()
 	job := newTestCatalogTeeJob(t, testPriceListSourcePolicy(t, at, rows, parts), computeCatalogSections)
 
-	empty := testPriceListSourceOver(t, job, nil, rows)
+	empty := testPriceListSourceOver(t, job, nil)
 	if _, err := empty.PriceList(context.Background()); !errors.Is(err, model.ErrComputePriceList) {
 		t.Fatalf("no version: %v", err)
 	}
@@ -522,7 +515,7 @@ func TestComputePriceListVerifiedBenchAndLiveShapeReads(t *testing.T) {
 		sidecar.InferBenchCache{TaskType: "code", Strength: "strong", InputTokens: 1000, CachedTokens: 900},
 		sidecar.InferBenchCache{TaskType: "research", Strength: "weak", InputTokens: 3000, CachedTokens: 1500})
 	job := newTestCatalogTeeJob(t, policy, computeCatalogSections)
-	source := testPriceListSourceOver(t, job, func() *sidecar.ComputePolicy { return policy }, rows)
+	source := testPriceListSourceOver(t, job, func() *sidecar.ComputePolicy { return policy })
 	job.run(append([]*computeProviderCatalogRead{testPriceListSourceChutesRead(t, rows, nil)}, testPriceListSourceEnclaveReads(t)...)...)
 	read := source.shapes
 	unavailable := errors.New("a seller is unavailable")

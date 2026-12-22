@@ -157,6 +157,9 @@ type Sidecar struct {
 	endedGeneration int64
 	// The instance state the run loop last acted on, so Failed alarms once each time it is entered.
 	instanceState SidecarInstanceState
+	// The instance state whose reconcile the run loop has finished, empty while one runs. Behind the instance's own
+	// while the loop catches up with a lock or an unlock (awaitUnlockReconciled).
+	reconciledInstanceState *MonitorValue[SidecarInstanceState]
 	// Closing seals admission. Closed also revokes the enrollment used
 	// by an already admitted run to release its session claim.
 	closing bool

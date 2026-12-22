@@ -256,6 +256,41 @@ func TestOutsidePartyUnscriptedAndTooLong(t *testing.T) {
 	}
 }
 
+// A client that dials the party's address and names another host is answered 421, reaches no handler and fails Check:
+// each side serves its own hosts alone.
+func TestOutsidePartyRefusesAnotherHost(t *testing.T) {
+	for _, want := range []struct {
+		scheme string
+		host   string
+		status int
+	}{
+		{scheme: "https", host: "party.example", status: http.StatusAccepted},
+		{scheme: "https", host: "other.example", status: http.StatusMisdirectedRequest},
+		{scheme: "http", host: "xn--prty-loa.example", status: http.StatusAccepted},
+		{scheme: "http", host: "party.example", status: http.StatusMisdirectedRequest},
+	} {
+		party := newTestOutsideParty(t, nil)
+		address := party.TlsAddress()
+		if want.scheme == "http" {
+			address = party.PlainAddress()
+		}
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, want.scheme+"://"+address+"/", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Host = want.host
+		response, err := party.HttpClient().Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		isServed := want.status == http.StatusAccepted
+		if err := party.Check(); response.StatusCode != want.status || errors.Is(err, ErrOutsidePartyUnserved) == isServed || (err == nil) != isServed {
+			t.Errorf("%s for %s answered %d, and Check %v", want.scheme, want.host, response.StatusCode, err)
+		}
+	}
+}
+
 // Mounted behind another server, the party answers and logs as it does at its own address.
 func TestOutsidePartyHandlerMounts(t *testing.T) {
 	inner := newTestOutsideParty(t, nil)
@@ -270,7 +305,7 @@ func TestOutsidePartyHandlerMounts(t *testing.T) {
 	if err != nil || status != http.StatusAccepted || body != "/through x" {
 		t.Fatalf("answered %d %q, %v", status, body, err)
 	}
-	if calls := inner.Calls(); len(calls) != 1 || calls[0].Host != "ingress.example" {
-		t.Fatalf("the mounted party logged %d calls", len(calls))
+	if calls := inner.Calls(); len(calls) != 1 || calls[0].Host != "ingress.example" || calls[0].ConnectionId != 0 || inner.Check() != nil {
+		t.Fatalf("the mounted party logged %d calls, and Check %v", len(calls), inner.Check())
 	}
 }

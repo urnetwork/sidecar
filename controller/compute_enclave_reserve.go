@@ -28,7 +28,9 @@
 //	          (ComputeEnclaveReserveEnd)
 //	renew     at the period's end the month ends, returning what it has left, and a month that renews begins the next
 //	          30 days from the balance where available covers them, else none: the enclave runs on the balance as one
-//	          with no month. MonthReserveWarning (3 days) before, a month that renews and that available can't cover
+//	          with no month. On a tier each renewal reserves the indexer enclave's month from its grant for the tier's
+//	          own period (compute_tier_reserve.go), and a month this makes for it within that period ends with it.
+//	          MonthReserveWarning (3 days) before, a month that renews and that available can't cover
 //	          owes its notice to the billing contacts once, and a hint to the network's devices, which show "<name>'s
 //	          next month needs $4.32" with the upsell sheet behind it (ComputeEnclaveReserveRenewRun)
 //	defaults  on for the network's indexer enclave and an enclave with a keeper, off for an agents' enclave started for
@@ -320,13 +322,9 @@ func ComputeEnclaveReserveEnd(env operator.Env, ctx context.Context, settings *m
 // Ends reserve, open and locked, at endTime in tx: what it has left beyond its enclave's unbooked intervals in the
 // period returned, the version raised. What returned and what stays pending; reserve as it stands after.
 func computeEnclaveReserveEndInTx(env operator.Env, ctx context.Context, tx operator.DbTx, reserve *model.ComputeReserve, endTime time.Time) (int64, int64, error) {
-	settled, open, err := model.ComputeEnclaveReservePendingInTx(env, ctx, tx, reserve)
-	if err != nil {
-		return 0, 0, err
-	}
-	pending := min(reserve.LeftNanoUsd(), max(0, settled)+max(0, open))
-	returned := reserve.LeftNanoUsd() - pending
-	ended, err := model.ComputeEnclaveReserveEndInTx(env, ctx, tx, reserve.ReserveId, endTime, returned)
+	// ended first, so that only the intervals started before the end stay pending: a later one never draws this month,
+	// and its rest would wait for a booking that never comes
+	ended, err := model.ComputeEnclaveReserveEndInTx(env, ctx, tx, reserve.ReserveId, endTime, 0)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -335,7 +333,20 @@ func computeEnclaveReserveEndInTx(env operator.Env, ctx context.Context, tx oper
 	}
 	end := endTime.UTC()
 	reserve.EndTime = &end
+	settled, open, err := model.ComputeEnclaveReservePendingInTx(env, ctx, tx, reserve)
+	if err != nil {
+		return 0, 0, err
+	}
+	pending := min(reserve.LeftNanoUsd(), max(0, settled)+max(0, open))
+	returned := reserve.LeftNanoUsd() - pending
 	if 0 < returned {
+		moved, err := model.ComputeEnclaveReserveReturnInTx(env, ctx, tx, reserve.ReserveId, returned)
+		if err != nil {
+			return 0, 0, err
+		}
+		if !moved {
+			return 0, 0, fmt.Errorf("%w: month %s did not return its rest", ErrComputeEnclaveReserveArgs, reserve.ReserveId)
+		}
 		total := returned
 		if reserve.ReturnedNanoUsd != nil {
 			total += *reserve.ReturnedNanoUsd
@@ -597,7 +608,16 @@ func computeEnclaveReserveRenew(env operator.Env, ctx context.Context, settings 
 		if reserve.EndTime != nil || !at.After(now.Add(-settings.MonthReserveTime)) {
 			at = now
 		}
-		start, end := computeEnclaveReservePeriod(settings, at, nil)
+		var periodEnd *time.Time
+		if facts.Indexer() {
+			// within a tier's period the mail enclave's month ends with it, so the next renewal's grant takes it over
+			tier, err := model.ComputeTierGetInTx(env, ctx, tx, current.NetworkId, false)
+			if err != nil {
+				return err
+			}
+			periodEnd = computeTierMonthEnd(settings, tier, at)
+		}
+		start, end := computeEnclaveReservePeriod(settings, at, periodEnd)
 		amount, err := ComputeEnclaveReserveAmount(facts.PricePerHourNanoUsd, start, end)
 		if err != nil {
 			return err

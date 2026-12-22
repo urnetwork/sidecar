@@ -140,11 +140,11 @@ func runUrPackDecision(ctx context.Context, cli *urCli, request *sidecar.Program
 		if err := cli.callDaemon(ctx, sidecar.DaemonMethodPackRemoval, request, false, review); err != nil {
 			return err
 		}
-		if review.Name != request.Input || review.Enclave == "" || review.Commit == "" {
+		if review.Name != request.Input || review.Enclave == "" || review.Commit == "" || review.Line == "" {
 			return sidecar.ErrProgramImportChanged
 		}
 		request.Reviewed = review.Digest
-		text = sidecar.HarnessSanitizeLine(review.Name+"  "+review.Commit+"  "+review.Enclave) + "\nThis deletes the enclave and its snapshot. Your program history, branches and open pull requests stay.\n"
+		text = sidecar.HarnessSanitizeLine(review.Name+"  "+review.Commit+"  "+review.Enclave) + "\n" + sidecar.HarnessSanitizeLine(review.Line) + "\n"
 		question = "Remove " + review.Name + "?"
 	}
 	if request.Reviewed == (sidecar.ProgramSha256{}) {
@@ -155,7 +155,14 @@ func runUrPackDecision(ctx context.Context, cli *urCli, request *sidecar.Program
 		return err
 	}
 	var done bool
-	if err := cli.callDaemon(ctx, method, request, true, &done); err != nil {
+	if keep {
+		err = cli.callDaemon(ctx, method, request, true, &done)
+	} else {
+		// the removal waits for the person's approval, which another device may give
+		fmt.Fprintf(cli.stderr, "%s: waiting for your approval where a device asks for it.\n", sidecar.HarnessSanitizeLine(request.Input))
+		err = cli.awaitDaemon(ctx, method, request, true, &done)
+	}
+	if err != nil {
 		return err
 	}
 	if !done {

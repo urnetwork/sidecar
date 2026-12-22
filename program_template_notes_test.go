@@ -174,6 +174,8 @@ func TestProgramTemplateNotesTogether(t *testing.T) {
 		{"kept", `{"Biome":["x"]}`, "", quiet, ""},
 		{"first", "", `{"Biome":["x"]}`, quiet, ""},
 		{"fell", `{"Biome":["x","y"]}`, `{"Biome":["x"]}`, quiet, ""},
+		{"none", `{"Biome":null}`, `{"Biome":[]}`, quiet, ""},
+		{"grew from none", `{"Biome":null}`, `{"Biome":["x"]}`, quiet, "::error file=" + baseline + ",title=Guardrails::The baseline of Biome may only fall"},
 		{"grew", `{"Biome":["x"],"Ruff":[]}`, `{"Biome":["x","y"],"Ruff":[]}`, quiet, "::error file=" + baseline + ",title=Guardrails::The baseline of Biome may only fall"},
 		{"lost a tool", `{"Biome":["x"],"Ruff":[]}`, `{"Ruff":[]}`, quiet, "::error file=" + baseline + ",title=Guardrails::The baseline of Biome is missing"},
 		{"missing", "", "", quiet, "::error title=Guardrails::" + baseline + " is missing"},
