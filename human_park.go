@@ -114,6 +114,8 @@ func (self *harnessHumanPrompt) take(ctx context.Context, input *HumanInput, run
 	// the choices the person had, whatever was saved while the call waited: a name saved elsewhere since changes the
 	// fields or the warning, which are compared below
 	request.SavedNames = self.request.SavedNames
+	// the name the device had when it asked: a new one changes nothing the person approved
+	request.DeviceName = self.request.DeviceName
 	if !reflect.DeepEqual(*request, self.request) || input.settings.Clock.Now().UnixMilli() >= request.NotAfterMs {
 		return nil, ErrHumanInputDeclined
 	}

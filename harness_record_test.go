@@ -642,6 +642,45 @@ func TestHarnessMailResultRecordedByReference(t *testing.T) {
 	}
 }
 
+// Outside mail comes from its tool between markers of its own, which the render breaks inside the Harness's. The hash
+// the record keeps is of those bytes, as the model read them (§24.9; SCOPE-3).
+func TestHarnessOutsideMailHashIsOfTheBytesTheModelRead(t *testing.T) {
+	router := newHarnessScriptedRouter(t, testInferRemoteEntry("engy", "glm-5.2", ComputeLabelNone, InferEffortHigh))
+	repoId := NewId()
+	mail := &harnessTestTool{name: HarnessToolMailRead, execute: func(ctx context.Context, callId string, args []byte, update func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+		return &HarnessToolResult{Text: HarnessUntrustedText("the person's mail", `{"text":"the words of a letter"}`), Details: []byte(`{"kind":"mail_read","mail_reference":{"repo_id":"` +
+			hex.EncodeToString(repoId[:]) + `","message_ids":["202612/a"],"start":0,"max_chars":16000,"sign_in_withheld":false}}`),
+			Trust: HarnessToolUntrusted}, nil
+	}}
+	world := newHarnessRecordTestWorld(t, router, map[string]*HarnessToolSpec{HarnessToolMailRead: harnessTestSpec(mail, true, HarnessProfileLocal)})
+	router.script(harnessToolsCall([3]string{"call_m", HarnessToolMailRead, `{"id":"202612/a"}`}), harnessTextCall("read"))
+	agent := world.agent(t, &HarnessAgentSpec{Name: "reader"})
+	log := harnessCollect(t, agent)
+	if err := agent.Prompt(context.Background(), "read it", nil); err != nil {
+		t.Fatal(err)
+	}
+	log.until(t, HarnessEventAgentSettled)
+	if err := agent.WaitForIdle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	requests := router.made()
+	last := requests[len(requests)-1]
+	read := last.Messages[len(last.Messages)-1].Parts[0].Text
+	_, read, began := strings.Cut(read, ")\n")
+	read, ended := strings.CutSuffix(read, "\n"+HarnessUntrustedEnd)
+	if !began || !ended || !strings.Contains(read, "the words of a letter") {
+		t.Fatalf("the model read the letter as %q", read)
+	}
+	digest := sha256.Sum256([]byte(read))
+	hash := hex.EncodeToString(digest[:])
+	sessionDrafts, _ := world.record.ofKind(RecordKindSessionEntry)
+	if !slices.ContainsFunc(sessionDrafts, func(draft *RecordDraft) bool {
+		return strings.Contains(string(harnessRecordBody(t, draft, &protocol.SessionEntryBody{}).GetItem()), `"text_sha256":"`+hash+`"`)
+	}) {
+		t.Errorf("no session entry holds the SHA-256 of what the model read, %s of %q", hash, read)
+	}
+}
+
 // A prompt holding what reads as a secret is redacted before the context entry seals.
 func TestHarnessRedactionBeforeSeal(t *testing.T) {
 	world := newHarnessRecordTestWorld(t, nil, nil)

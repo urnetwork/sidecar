@@ -10,7 +10,8 @@
 //   - the MX at its mail domain and at the wildcard under it, which must name the host (§12.7: @ and * MX 10
 //     mx.<net>.<root>, a scope's under <scope>), since a forged MX redirects the domain's mail (EX2);
 //   - the host's A and AAAA, which the healthy router interfaces or a direct MX's addresses answer, so addresses and
-//     never a CNAME, as at an edge host, and CAA there only as the device asked;
+//     never a CNAME, as at an edge host, in one family or both, since the zone holds a row only for the families it has
+//     addresses of (DNS-M7-03), and CAA there only as the device asked;
 //   - _25._tcp.<host>'s TLSA, which must hold this receiver's own 3 1 1 record beside any other receiver's, the rest
 //     held to GET /dns/zone's RRset where the device may see it. Where it may not, another receiver's record cannot
 //     be told from a forged one here: each receiver's own watch holds its own record.

@@ -383,6 +383,15 @@ func (self *harnessThreadFileTool) Execute(ctx context.Context, callId string, a
 	}
 	agent, _ := self.harness.agentOf(call.AgentId())
 	source := harnessThreadSourceOf(call.Run().Id(), call.AgentId(), agent)
+	started := call.run.openedMillis
+	if agent != nil {
+		// a child works on what its root's run began
+		root := agent
+		for root.parent != nil {
+			root = root.parent
+		}
+		started = root.run.openedMillis
+	}
 	built := []*Thread{}
 	for _, filing := range filings {
 		thread, err := harnessThreadOfFiling(filing, source, call.Workspace(), settings)
@@ -410,7 +419,7 @@ func (self *harnessThreadFileTool) Execute(ctx context.Context, callId string, a
 	}
 	lines := []string{}
 	for _, thread := range built {
-		filed, err := threads.store.File(ctx, &ThreadFileArgs{Thread: thread, Source: RecordSourceObserved, Agent: true})
+		filed, err := threads.store.File(ctx, &ThreadFileArgs{Thread: thread, Source: RecordSourceObserved, Agent: true, StartedMillis: started})
 		if err != nil {
 			return nil, err
 		}
@@ -418,6 +427,9 @@ func (self *harnessThreadFileTool) Execute(ctx context.Context, callId string, a
 		switch {
 		case filed.KeptDropped:
 			lines = append(lines, fmt.Sprintf("%s: not filed again: the person dropped it and it stands as it was", short))
+		case filed.KeptOpen:
+			// its title may be a tainted run's words, which threads_list shows as such
+			lines = append(lines, fmt.Sprintf("%s: not filed over the open thread of the same thing: it was open before your work, and it stands as it was", short))
 		case filed.Opened:
 			lines = append(lines, fmt.Sprintf("%s: filed: %s", short, filed.Version.Thread.Title))
 		default:

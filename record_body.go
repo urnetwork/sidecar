@@ -25,6 +25,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -1342,4 +1343,32 @@ func recordAttestationValidate(body *protocol.AttestationBody) error {
 		checks = append(checks, recordBodyRule(recordCommitName(commit), "an attested commit's name of %d bytes", len(commit)))
 	}
 	return errors.Join(checks...)
+}
+
+// The best tier a find's first result can have, its whole path.
+const runFindTierMax = 6
+
+// Orders by tier, and in one tier the finds that are not linked first.
+func compareRunFindCount(a, b RunFindCount) int {
+	linked := func(count RunFindCount) int {
+		if count.Linked {
+			return 1
+		}
+		return 0
+	}
+	return cmp.Or(cmp.Compare(a.Tier, b.Tier), cmp.Compare(linked(a), linked(b)))
+}
+
+// Whether every find is one the writer counts, each tier and linked once, ascending.
+func runFindCountsValid(finds []*protocol.FileFindCount) bool {
+	for index, find := range finds {
+		if find.GetCount() == 0 || runFindTierMax < find.GetTier() {
+			return false
+		}
+		held := RunFindCount{Tier: find.GetTier(), Linked: find.GetLinked()}
+		if 0 < index && 0 <= compareRunFindCount(RunFindCount{Tier: finds[index-1].GetTier(), Linked: finds[index-1].GetLinked()}, held) {
+			return false
+		}
+	}
+	return true
 }

@@ -196,7 +196,7 @@ func TestUrHarnessConsoleAnswersAProviderOverrun(t *testing.T) {
 }
 
 // A question longer than the terminal is wide wraps above its choices, all of which show while the region has the rows. In a
-// smaller one the row the person is on still shows (DESIGN-COMPUTE §44.5).
+// smaller one, of two rows or more, the row the person is on still shows (DESIGN-COMPUTE §44.5).
 func TestUrHarnessConsoleWrapsAProviderOverrun(t *testing.T) {
 	member := strings.Repeat("a", 36) + "@acme.example"
 	question := testUrOverrunQuestion(7)
@@ -215,7 +215,7 @@ func TestUrHarnessConsoleWrapsAProviderOverrun(t *testing.T) {
 	screen.open(t.Context(), urHarnessConsoleChoiceId{subject: subject, choice: "Needs you"})
 	screen.input.selection = screen.input.takeover.rows[1].id
 	const asked = "SayGM charged past a budget: $2.00, $1.95 past agent of "
-	for _, size := range []urHarnessConsoleSize{{columns: 80, rows: 24}, {columns: 40, rows: 24}, {columns: 40, rows: 6}} {
+	for _, size := range []urHarnessConsoleSize{{columns: 80, rows: 24}, {columns: 40, rows: 24}, {columns: 40, rows: 8}, {columns: 40, rows: 7}} {
 		layout := screen.layout(size)
 		first := slices.IndexFunc(layout.rows, func(row string) bool { return strings.HasSuffix(row, "Stop using") && strings.HasPrefix(row, "› ") })
 		if first < 0 {

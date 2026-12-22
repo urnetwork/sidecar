@@ -67,14 +67,7 @@ func (self *urCli) openConsoleFile(ctx context.Context, network, agent, words st
 		return "", errUrNoTty
 	}
 	defer tty.Close()
-	editor := &urFileEditor{tty: tty, console: true, call: func(ctx context.Context, method string, args *sidecar.FileEditorCall) (*sidecar.FileEditorAnswer, error) {
-		args.Network = network
-		var answer sidecar.FileEditorAnswer
-		if err := self.callDaemon(ctx, method, args, true, &answer); err != nil {
-			return nil, err
-		}
-		return &answer, nil
-	}, clear: func(ctx context.Context) error { return self.clearConsoleDraft(ctx, network, agent) }}
+	editor := &urFileEditor{tty: tty, console: true, call: self.fileEditorCall(network), clear: func(ctx context.Context) error { return self.clearConsoleDraft(ctx, network, agent) }}
 	// the agent names the session that records the open, for a file outside its workspace too
 	selection := sidecar.FileOpenArgs{Path: words, AgentId: agent}
 	reply, err := editor.call(ctx, "files.card", &sidecar.FileEditorCall{FileOpenArgs: selection})

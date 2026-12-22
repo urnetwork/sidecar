@@ -125,6 +125,12 @@ func NewEnclaveProviderRules(policy *ComputePolicy, providerId string, now time.
 	if providerId == EnclaveProviderCathedral {
 		return &EnclaveProviderRules{ProviderId: providerId, Unattested: true}, nil
 	}
+	return enclaveEntryRules(policy, providerId, now)
+}
+
+// The rules of providerId's own entry under policy at now, Cathedral's too once the policy lists its rooms' reports: what a
+// session's evidence is held to (verifySshSession).
+func enclaveEntryRules(policy *ComputePolicy, providerId string, now time.Time) (*EnclaveProviderRules, error) {
 	if policy == nil {
 		return nil, fmt.Errorf("%w: no verified compute policy", ErrEnclaveProviderRefused)
 	}

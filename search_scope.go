@@ -37,7 +37,7 @@ type SearchScopeRepo struct {
 	RepoId     Id
 	Kind       protocol.RepoKind
 	GroupInbox bool
-	// This sidecar reads it: a repo it does not read is never listed.
+	// This sidecar reads it: a repo it does not read is never listed, but a ConsentPending one.
 	Readable bool
 	// Whether this verified host view still stands when a page or hit reference is opened.
 	valid func() bool
@@ -141,8 +141,8 @@ func searchResolveScope(repos []*SearchScopeRepo, request *SearchRequest) ([]*se
 		if request.allowRepo != nil && !request.allowRepo(repo.RepoId) {
 			continue
 		}
-		if !repo.Readable && !repo.DepositOnly {
-			// a repo this sidecar cannot read is never listed
+		if !repo.Readable && !repo.DepositOnly && !repo.ConsentPending {
+			// a repo this sidecar cannot read is never listed, but its own member's while it waits for consent
 			continue
 		}
 		if _, ok := named[repo.RepoId]; breadth == SearchBreadthRepo && !ok {
@@ -158,11 +158,11 @@ func searchResolveScope(repos []*SearchScopeRepo, request *SearchRequest) ([]*se
 			continue
 		}
 		switch {
-		case !repo.Readable:
-			excluded = append(excluded, SearchExclusion{RepoId: repo.RepoId, Reason: SearchExcludedDepositOnly})
-			continue
 		case repo.ConsentPending:
 			excluded = append(excluded, SearchExclusion{RepoId: repo.RepoId, Reason: SearchExcludedConsentPending})
+			continue
+		case !repo.Readable:
+			excluded = append(excluded, SearchExclusion{RepoId: repo.RepoId, Reason: SearchExcludedDepositOnly})
 			continue
 		}
 		if repo.receiptSkipped {

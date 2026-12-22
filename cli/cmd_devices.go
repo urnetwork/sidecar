@@ -274,6 +274,8 @@ func runUrDevicesRevoke(ctx context.Context, cli *urCli, options docopt.Opts) er
 		fmt.Fprintln(tty, line)
 	}
 	urPrintVoidedBindingNote(tty, plan.Items)
+	// D-SDK-30's words: a revocation ends what comes next, and takes nothing back
+	fmt.Fprintln(tty, "  it will get nothing new from this network, and keeps what it had already downloaded")
 	if 0 < len(planKeyIds) && !plan.Presence {
 		fmt.Fprintln(tty, "  no key is revoked: this device holds no presence key to revoke one under")
 	}

@@ -155,6 +155,8 @@ func (self *MailIngestor) eachWaiting(ctx context.Context, visit func(waiting *M
 	if _, err := erased.refresh(ctx, self.repo.Erasures); err != nil {
 		return false, err
 	}
+	// what the filter learned since the last pass counts here too
+	self.scorer.Refresh()
 	reader := &MailIngestor{
 		repoId: self.repoId, sidecarId: self.sidecarId, root: self.root, repo: self.repo, index: self.index,
 		scorer: self.scorer, erased: erased, authority: self.authority, operators: self.operators, args: self.args,

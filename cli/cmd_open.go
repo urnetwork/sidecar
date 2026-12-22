@@ -55,6 +55,18 @@ func (self *urFileEditor) say(line string) {
 	}
 }
 
+// The person's own calls on the daemon's editor in one network.
+func (self *urCli) fileEditorCall(network string) func(context.Context, string, *sidecar.FileEditorCall) (*sidecar.FileEditorAnswer, error) {
+	return func(ctx context.Context, method string, args *sidecar.FileEditorCall) (*sidecar.FileEditorAnswer, error) {
+		args.Network = network
+		var answer sidecar.FileEditorAnswer
+		if err := self.callDaemon(ctx, method, args, true, &answer); err != nil {
+			return nil, err
+		}
+		return &answer, nil
+	}
+}
+
 // Only the controlling terminal, never redirected input, makes a selection.
 func runUrOpen(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	tty, err := cli.openTty()
@@ -62,15 +74,7 @@ func runUrOpen(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return errUrNoTty
 	}
 	defer tty.Close()
-	network := urOptionString(options, "--network")
-	editor := &urFileEditor{tty: tty, host: urOptionString(options, "--host"), call: func(ctx context.Context, method string, args *sidecar.FileEditorCall) (*sidecar.FileEditorAnswer, error) {
-		args.Network = network
-		var answer sidecar.FileEditorAnswer
-		if err := cli.callDaemon(ctx, method, args, true, &answer); err != nil {
-			return nil, err
-		}
-		return &answer, nil
-	}}
+	editor := &urFileEditor{tty: tty, host: urOptionString(options, "--host"), call: cli.fileEditorCall(urOptionString(options, "--network"))}
 	words := strings.TrimSpace(strings.Join(urOptionStrings(options, "<words>"), " "))
 	if words == "" {
 		return errors.New("name a file to open")
