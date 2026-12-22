@@ -96,7 +96,7 @@ func printUrComputePrices(cli *urCli, data json.RawMessage) error {
 		cli.printf("%s  Local · free  Context %s  Max output —\n", local.Label, window)
 		cli.printf("  %s\n", strings.Join(devices, " · "))
 		if local.RemoteUse {
-			cli.printf("  Use it from your other devices while connected to your network.\n")
+			cli.printf("  Use it from your other devices too, while it's connected to your network.\n")
 		}
 	}
 	cli.printf("Private models per %d tokens\n", list.TokenCount)

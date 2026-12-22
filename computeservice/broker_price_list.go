@@ -77,6 +77,8 @@ type ComputePriceListSourceArgs struct {
 	CacheUse func(provider string, model string) (int64, bool)
 	// Whether a model is a community build (model.ComputePriceListArgs.CommunityBuild). nil: the verified policy's mark.
 	CommunityBuild func(provider string, providerModelId string) bool
+	// The local model's release data (model.ComputePriceListArgs.Local). nil: this release's.
+	Local []byte
 	// The markup and steps. nil: DefaultComputeBrokerSettings.
 	Settings *ComputeBrokerSettings
 	// nil: DefaultComputePriceListSourceSettings.
@@ -191,6 +193,7 @@ func (self *ComputePriceListSource) PriceList(ctx context.Context) (*model.Compu
 		Shapes:         offers,
 		CacheUse:       cacheUse,
 		CommunityBuild: communityBuild,
+		Local:          self.args.Local,
 		Ledger:         self.settings.ledger(),
 		Settings:       self.sourceSettings.List,
 	})
