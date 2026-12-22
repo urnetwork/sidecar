@@ -425,6 +425,9 @@ type RedactionList struct {
 	// told of each value the person redacts, by registration; called with no lock held
 	redactedCallbacks map[int]func()
 	redactedNext      int
+	// called with the runs that met a value whose decision changed (record_run_private.go)
+	answeredCallbacks map[int]func(runIds []Id)
+	answeredNext      int
 	// the session's secret-named variables, by length and fingerprint, all under variablesEpoch, the newest when the
 	// first was noted
 	variables      map[int]map[uint64][]*redactionVariable
@@ -1050,6 +1053,9 @@ func (self *RedactionList) Decide(decisions []*RedactionDecision) (*RedactionDec
 	if err == nil && decided.HistoryRewritePending {
 		self.tellRedacted()
 	}
+	if err == nil {
+		self.tellAnswered(decided.EntryIds)
+	}
 	return decided, err
 }
 
@@ -1137,6 +1143,15 @@ func (self *RedactionList) closeAnsweredWithLock(now time.Time) []string {
 // The review's Drop (Q-SCRUB-15): closes the ask, dropped, and keeps each value still asked about as written, kept by
 // you, so none is asked about again. The caller has checked that this is the person's own act.
 func (self *RedactionList) Drop(askId string) (*RedactionDecided, error) {
+	decided, err := self.drop(askId)
+	if err == nil {
+		self.tellAnswered(decided.EntryIds)
+	}
+	return decided, err
+}
+
+// Drop, before anyone is told.
+func (self *RedactionList) drop(askId string) (*RedactionDecided, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if err := self.loadWithLock(); err != nil {
@@ -1197,6 +1212,7 @@ func (self *RedactionList) Redact(value []byte) (*RedactionDecided, error) {
 	decided, err := self.redact(value)
 	if err == nil {
 		self.tellRedacted()
+		self.tellAnswered(decided.EntryIds)
 	}
 	return decided, err
 }
@@ -1215,6 +1231,58 @@ func (self *RedactionList) onRedacted(redacted func()) (remove func()) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		delete(self.redactedCallbacks, id)
+	}
+}
+
+// Has answered called after each decision the person makes, with the runs that met one of its values, until the answer
+// is called. The list is not locked then.
+func (self *RedactionList) onAnswered(answered func(runIds []Id)) (remove func()) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.answeredCallbacks == nil {
+		self.answeredCallbacks = map[int]func([]Id){}
+	}
+	id := self.answeredNext
+	self.answeredNext += 1
+	self.answeredCallbacks[id] = answered
+	return func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		delete(self.answeredCallbacks, id)
+	}
+}
+
+// Tells every onAnswered callback of the decision on entryIds.
+func (self *RedactionList) tellAnswered(entryIds []string) {
+	callbacks, runIds := func() ([]func([]Id), []Id) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		callbacks, runIds := []func([]Id){}, []Id{}
+		for _, answered := range self.answeredCallbacks {
+			callbacks = append(callbacks, answered)
+		}
+		for _, id := range entryIds {
+			entry := self.entries[id]
+			if entry == nil {
+				continue
+			}
+			met := entry.SeenAgainRunIds
+			if entry.FirstSeenRunId != nil {
+				met = append([]Id{*entry.FirstSeenRunId}, met...)
+			}
+			for _, runId := range met {
+				if !slices.Contains(runIds, runId) {
+					runIds = append(runIds, runId)
+				}
+			}
+		}
+		return callbacks, runIds
+	}()
+	if len(runIds) == 0 {
+		return
+	}
+	for _, answered := range callbacks {
+		answered(slices.Clone(runIds))
 	}
 }
 

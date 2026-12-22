@@ -1092,4 +1092,25 @@ return {'raised'}
 return redis.call('HMGET', KEYS[1], 'version', 'rebuild', 'settled', 'unsettled', 'holds', 'promo', 'floor', 'accrued', 'state')
 `,
 	}
+
+	// What subjects' budgets of one name count in a UTC day and month, read in one step with the projection's version
+	// and rebuild mark, so counters a lost projection took with it never read as an unspent budget.
+	//
+	// KEYS: the projection, then each subject's counters.
+	// ARGV: the budget's name, the day's field and the month's.
+	// Reply: {version, rebuild}, then per subject its day's reservations and charges and its month's, nil for none.
+	computeProjectionBudgetReadScript = &operator.RedisScript{
+		Name: "compute-projection-budget-read",
+		Source: `
+local reply = redis.call('HMGET', KEYS[1], 'version', 'rebuild')
+for i = 2, #KEYS do
+	local counted = redis.call('HMGET', KEYS[i], 'r:' .. ARGV[1] .. ':' .. ARGV[2], 'c:' .. ARGV[1] .. ':' .. ARGV[2],
+		'r:' .. ARGV[1] .. ':' .. ARGV[3], 'c:' .. ARGV[1] .. ':' .. ARGV[3])
+	for j = 1, 4 do
+		table.insert(reply, counted[j])
+	end
+end
+return reply
+`,
+	}
 )
