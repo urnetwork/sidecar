@@ -4,8 +4,9 @@
 // change of its renewal:
 //
 //	Stripe     invoice.paid (ComputeMonthlyGrant) writes the period, active; invoice.payment_failed
-//	           (ComputeMonthlyPaymentFailed) the retry; customer.subscription.deleted (ComputeMonthlyEnded), and auto-renew
-//	           turned off (which cancels it at once), the end
+//	           (ComputeMonthlyPaymentFailed) the retry; customer.subscription.updated (ComputeMonthlyStateChanged) whether
+//	           it renews, ending where it is set to cancel at its period's end; customer.subscription.deleted
+//	           (ComputeMonthlyEnded), and auto-renew turned off (which cancels it at once), the end
 //	the stores each month credited (ComputeCreditTierPeriod) its period, active, whichever of the app's report and the
 //	           store's notice credits it; each report of a subscription (ComputeMonthlyStoreReport) its period and state
 //	           as the store answered it:
@@ -135,6 +136,10 @@ func computeTierNext(current *model.ComputeTier, change *ComputeTierChange) *mod
 		PeriodStart: change.PeriodStart.UTC(),
 		PeriodEnd:   change.PeriodEnd.UTC(),
 		State:       change.State,
+	}
+	if own && change.Market == model.ComputeMarketStripe && change.State == model.ComputeTierStateActive && current.State == model.ComputeTierStateEnding {
+		// a paid invoice, as an upgrade's, says nothing of the next one: the subscription's own update does
+		next.State = model.ComputeTierStateEnding
 	}
 	if own && change.PeriodEnd.Equal(current.PeriodEnd) {
 		// the same period again, or an upgrade within it: its first start, the higher tier, and an end that stays

@@ -151,7 +151,7 @@ func (self *EnclaveTools) prepareLaunch(ctx context.Context, spec EnclaveLaunchS
 			return nil, ErrApprovalRefused
 		}
 		defer pin.lock.Unlock()
-		if pin.id == (Id{}) || !pin.matches(self, launch, gate, file, spec, read, version) {
+		if pin.id == (Id{}) || !pin.matches(ctx, self, launch, gate, file, spec, read, version) {
 			return nil, ErrApprovalRefused
 		}
 		prior, err = ParseStoredCanonicalAction(bytes.Clone(pin.canonical))
@@ -175,7 +175,7 @@ func (self *EnclaveTools) prepareLaunch(ctx context.Context, spec EnclaveLaunchS
 		}
 		self.pending = &EnclaveToolPending{launch: pin}
 	}
-	if !pin.matches(self, launch, gate, self.current(ctx), spec, read, version) || pin.review != effect.review ||
+	if !pin.matches(ctx, self, launch, gate, self.current(ctx), spec, read, version) || pin.review != effect.review ||
 		read != nil && !self.sameTarget(ctx, read, version) {
 		return nil, ErrEnclaveLaunchChanged
 	}
@@ -229,13 +229,13 @@ func sameEnclaveToolSpec(a, b EnclaveLaunchSpec) bool {
 
 // An unchanged request still needs the original active enrollment,
 // taint and signed stopped settings, including their exact writer.
-func (pin *enclaveToolInvocation) matches(tools *EnclaveTools, launch *EnclaveLauncher, gate *ApprovalGate, run *RunFile, spec EnclaveLaunchSpec, read *EnclaveSettingsRead, disclosure uint32) bool {
+func (pin *enclaveToolInvocation) matches(ctx context.Context, tools *EnclaveTools, launch *EnclaveLauncher, gate *ApprovalGate, run *RunFile, spec EnclaveLaunchSpec, read *EnclaveSettingsRead, disclosure uint32) bool {
 	if pin.closed || launch != pin.launch || gate != pin.gate || run == nil ||
 		tools.run != pin.run || tools.agent != pin.agent || run.RunId != pin.run ||
 		pin.tainted != run.Tainted || !enclaveToolReasons(pin.reasons, run.TaintReasons) ||
 		tools.place.vaultId != pin.vault || pin.review.DeviceId != tools.place.sidecarId ||
 		pin.review.MemberId != tools.place.memberId || pin.review.Role != "agents" || pin.review.Store ||
-		!sameEnclaveToolSpec(pin.spec, spec) || !pin.scope.Current() || pin.disclosure != disclosure {
+		!sameEnclaveToolSpec(pin.spec, spec) || !tools.stands(ctx, pin.scope) || pin.disclosure != disclosure {
 		return false
 	}
 	if spec.StartId == (Id{}) {
@@ -288,7 +288,7 @@ func (self *enclaveToolLaunchEffect) current(ctx context.Context) bool {
 		return false
 	}
 	launch, err := self.tools.core.EnclaveLauncher()
-	return err == nil && self.pin.matches(self.tools, launch, gate, self.tools.current(ctx), self.pin.spec, self.read, self.disclosure) &&
+	return err == nil && self.pin.matches(ctx, self.tools, launch, gate, self.tools.current(ctx), self.pin.spec, self.read, self.disclosure) &&
 		(self.read == nil || self.tools.sameTarget(ctx, self.read, self.disclosure))
 }
 

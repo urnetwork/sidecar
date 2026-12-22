@@ -42,8 +42,14 @@ func (self *AttachedHarnessHost) Route(ctx context.Context, relay *AttachedHarne
 		return nil, errAttachedSession
 	}
 	if err := self.eligible(ctx, vault, relay); err != nil {
+		queued := row.session.Queued
 		closed := self.closeIneligible(ctx, vault, row, err)
-		return nil, errors.Join(err, closed, self.publish(ctx))
+		// Every hook event asks for the route, and the session stays open
+		// under the policy. Its offer is written again only once it changed.
+		if self.sessions[row.session.Session] != row || row.session.Queued != queued {
+			closed = errors.Join(closed, self.publish(ctx))
+		}
+		return nil, errors.Join(err, closed)
 	}
 	offers, err := vault.offers(ctx)
 	if err != nil {

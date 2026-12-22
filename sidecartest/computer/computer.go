@@ -154,8 +154,8 @@ type Args struct {
 	Lends []string
 	// Added to the machine's wall clock: a computer whose clock is wrong.
 	ClockOffset time.Duration
-	// Lets SetClockOffset move the clock later, for the programs that run then too. Theirs then answers each question
-	// with a stop of the program, as any ClockOffset's does.
+	// Lets SetClockOffset move the clock later, and Elapse let time pass, for the programs that run then too. Theirs
+	// then answers each question with a stop of the program, as any ClockOffset's does.
 	ClockMoves bool
 }
 
@@ -224,6 +224,8 @@ type Computer struct {
 	running   map[*Process]bool
 	started   int
 	offset    time.Duration
+	// How much more time has passed for its programs than for the machine: Elapse's, which never goes back.
+	elapsed time.Duration
 	// Who each process ran as, by its id, for a socket's other end; one that has ended stays.
 	identities map[int]uint32
 }
@@ -466,6 +468,36 @@ func (self *Computer) SetClockOffset(offset time.Duration) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.offset = offset
+	return nil
+}
+
+// The time the computer's wall clock shows.
+func (self *Computer) Now() time.Time {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return time.Now().Add(self.offset)
+}
+
+// Lets duration pass at once, for the programs running and those to come: the wall clock and the clocks a program
+// measures a wait with move on together, and every program is interrupted, so that one whose wait is over by then goes
+// on, as each of Go's does. One that had read the time and not yet begun to wait misses the interruption, so a test that
+// waits for what the time brings calls Elapse(0) at each look. A program that sleeps until a time of the kernel's own
+// clock, as a C program's clock_nanosleep may, sleeps on.
+func (self *Computer) Elapse(duration time.Duration) error {
+	if !self.clocked || duration < 0 {
+		return fmt.Errorf("%w: time passes forward, in a computer with ClockMoves", ErrArgs)
+	}
+	self.stateLock.Lock()
+	self.offset += duration
+	self.elapsed += duration
+	running := []*Process{}
+	for process := range self.running {
+		running = append(running, process)
+	}
+	self.stateLock.Unlock()
+	for _, process := range running {
+		process.interrupt()
+	}
 	return nil
 }
 

@@ -52,7 +52,7 @@ func (self HarnessInstallLocations) files(adapter harnessInstallAdapter, home, p
 	}
 	if self.GrokDirectory != "" {
 		files = append(files, &harnessFile{path: filepath.Join(self.GrokDirectory, "config.toml"), mode: 0o600, kind: &grokTuiConfigFile{}},
-			&harnessFile{path: filepath.Join(self.GrokDirectory, "hooks", "ur.json"), mode: 0o600, kind: &harnessGatewayOwnFile{render: func(template *harnessTemplate) ([]byte, error) {
+			&harnessFile{path: self.grokTuiHooksPath(), mode: 0o600, kind: &harnessGatewayOwnFile{render: func(template *harnessTemplate) ([]byte, error) {
 				own := *template
 				own.grokTui = true
 				value, err := (&grokHooksFile{}).template(&own)
@@ -64,6 +64,11 @@ func (self HarnessInstallLocations) files(adapter harnessInstallAdapter, home, p
 			}}})
 	}
 	return files
+}
+
+// The hooks file of Grok Build's TUI, ur's whole.
+func (self HarnessInstallLocations) grokTuiHooksPath() string {
+	return filepath.Join(self.GrokDirectory, "hooks", "ur.json")
 }
 
 // Grok's server takes command and arguments alone. Never touch the user's other tables.

@@ -98,6 +98,29 @@ func (self *Sidecar) presenceStanding() (SidecarAuthority, *SidecarIdentity, *Ac
 	return authority, identity, own, nil
 }
 
+// Waits until this device's own log holds an act's entries, for at most ActFollowTimeout: the service that ordered them
+// may be the network's store on another device, and the log follows it a moment later, so without the wait the list a
+// person reads right after their act would not show it. The act landed either way, so a wait that ends first is no error.
+func (self *Sidecar) followAct(ctx context.Context, pins []*bridge.AuthPin) {
+	through := uint64(0)
+	for _, pin := range pins {
+		through = max(through, pin.GetVersion())
+	}
+	authority, ok := self.authority().(*ConfigAuthority)
+	if !ok || through <= authority.client.Pin().GetVersion() {
+		return
+	}
+	timeout := self.settings.ActFollowTimeout
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	if _, err := authority.client.WaitFor(waitCtx, through); err != nil {
+		self.log.Infof("[identity]the act at %d landed, and this device's log does not hold it yet: %s", through, err)
+	}
+}
+
 // The first live key, by key_id, this sidecar registered for its member that provider holds.
 func (self *Sidecar) heldPresenceKey(provider PresenceProvider) (*bridge.KeyRow, error) {
 	authority := self.authority()
@@ -277,6 +300,7 @@ func (self *Sidecar) registerPresenceKey(
 		return nil, err
 	}
 	signed = true
+	self.followAct(ctx, pins)
 	key := &SidecarPresenceKey{
 		KeyId:                bytes.Clone(handle.KeyId),
 		Alg:                  handle.Alg,

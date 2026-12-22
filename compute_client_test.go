@@ -48,7 +48,7 @@ type testComputeHost struct {
 }
 
 // See computeBudgetRaiseFiler.
-func (self *testComputeHost) filedBudgetRaises(runId *Id, agentId *Id) []*StoredCanonicalAction {
+func (self *testComputeHost) filedBudgetRaises(args *ComputeBudgetRaiseArgs) []*StoredCanonicalAction {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return slices.Clone(self.filed)

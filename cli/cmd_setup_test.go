@@ -57,6 +57,7 @@ func TestSetupRefusesInstallOptions(t *testing.T) {
 // A failed step ends setup with that step's own words and exit code, and ur doctor beside them in one readable line.
 func TestSetupNamesDoctorBesideAStepsOwnWords(t *testing.T) {
 	declined := errors.New("the sign-in was declined")
+	harness := errors.New("codex failed: the fixture. Fix it, then ur install codex, or run ur doctor.")
 	noTerminal := errors.New("No terminal for the checklist: name the harnesses, or use --all --yes.")
 	for _, row := range []struct {
 		step string
@@ -65,6 +66,7 @@ func TestSetupNamesDoctorBesideAStepsOwnWords(t *testing.T) {
 	}{
 		{step: "login", err: declined, want: "ur setup: ur login: the sign-in was declined, or run ur doctor\n"},
 		{step: "install", err: noTerminal, want: "ur setup: ur install: No terminal for the checklist: name the harnesses, or use --all --yes. Or run ur doctor.\n"},
+		{step: "install", err: harness, want: "ur setup: ur install: codex failed: the fixture. Fix it, then ur install codex, or run ur doctor.\n"},
 		{step: "install", err: &urExitError{code: urExitInterrupted, err: declined}, want: "ur setup: ur install: the sign-in was declined, or run ur doctor\n"},
 	} {
 		cli, _, _, _, _ := testInstallBatch(t)

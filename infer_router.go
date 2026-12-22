@@ -452,6 +452,9 @@ func (self *inferRouter) prepareSelection(ctx context.Context, request *InferReq
 	}
 	resolution, err := catalog.Resolve(name, request.Reasoning)
 	if err != nil {
+		if refused := self.unlistedPlanRefusal(ctx, name, err); refused != nil {
+			return nil, refused
+		}
 		return nil, self.refusal(catalog, request.Model, err)
 	}
 	call := &InferCall{

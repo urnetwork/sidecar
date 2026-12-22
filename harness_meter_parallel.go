@@ -217,6 +217,23 @@ func (self *HarnessEvent) ParallelMeter() *HarnessParallelMeter {
 	return meter
 }
 
+// The run's parallel counters as this message was made: a tool result's turn meter holds them, and so does the usage of a
+// response that called no tool, which no result follows.
+func (self *HarnessPiMessage) ParallelMeter() *HarnessParallelMeter {
+	var meter *HarnessParallelMeter
+	if turn := self.TurnMeter(); turn != nil {
+		meter = turn.Parallel
+	} else if self.Role() == HarnessPiRoleAssistant {
+		if response := harnessResponseUsageOf(self); response != nil {
+			meter = response.Parallel
+		}
+	}
+	if !meter.valid() {
+		return nil
+	}
+	return meter
+}
+
 // Use one stable card order even when several agents started waits on the
 // same clock tick.
 func compareHarnessWaits(a, b HarnessWaitRecord) int {

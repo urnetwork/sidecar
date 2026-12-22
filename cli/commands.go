@@ -160,6 +160,8 @@ type urSettings struct {
 	Update *urUpdateSettings
 	// The independent check deadlines and the administrator's update policy.
 	Doctor *urDoctorSettings
+	// The bounds of the key ur signup --agent mints (cmd_signup.go).
+	Signup *urSignupSettings
 }
 
 // The defaults, a fresh value each call.
@@ -192,6 +194,7 @@ func defaultUrSettings() *urSettings {
 		CloudBoot:         defaultCloudBootSettings(),
 		Update:            defaultUrUpdateSettings(),
 		Doctor:            defaultUrDoctorSettings(),
+		Signup:            defaultUrSignupSettings(),
 	}
 }
 

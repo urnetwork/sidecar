@@ -42,9 +42,12 @@ func (self *ProgramStore) childPromptRoot(ctx context.Context, version *ProgramV
 			}
 			return nil
 		}
-		if root.State != RecordEntryLive || root.Header.Header.GetSeq() >= version.Seq ||
-			root.AgentProvenance != RecordAgentProvenanceVerified {
+		if root.State != RecordEntryLive || root.Header.Header.GetSeq() >= version.Seq {
 			return ErrProgramRunUnavailable
+		}
+		if root.AgentProvenance != RecordAgentProvenanceVerified {
+			// Agents sign their entries only where AgentSubkeys.SignRecordEntries is set.
+			return fmt.Errorf("%w: its first entry is not signed by its agent", ErrProgramRunUnavailable)
 		}
 		body, err := programRootBody(run, root)
 		if err != nil || len(body.GetParentRunId()) != 0 || SessionNodeType(body.GetType()) != SessionNodeMessage {
@@ -114,14 +117,31 @@ func (self *Harness) childProgram(ctx context.Context, offer *harnessChildOffer,
 		return nil, ErrHarnessRpcRefused
 	}
 	version, err := store.Get(ctx, id)
-	if err != nil || !childPromptVersion(version, id, peer, offer.ParentName) || store.childPromptRoot(ctx, version, peer, origin) != nil {
-		return nil, ErrHarnessRpcRefused
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrHarnessRpcRefused, err)
+	}
+	if !childPromptVersion(version, id, peer, offer.ParentName) {
+		return nil, fmt.Errorf("%w: it is not the record of the parent's first prompt alone", ErrHarnessRpcRefused)
+	}
+	if err := store.childPromptRoot(ctx, version, peer, origin); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrHarnessRpcRefused, err)
 	}
 	return &id, ctx.Err()
 }
 
 // A change of group or proof loss terminates this operation.
 func (self *Harness) childGroupCurrent(ctx context.Context, offer *harnessChildOffer, origin *HarnessOrigin, peer Id, group *Id) bool {
+	return self.childGroupRefusal(ctx, offer, origin, peer, group) == nil
+}
+
+// Why the parent is not in group now, for this device's own log.
+func (self *Harness) childGroupRefusal(ctx context.Context, offer *harnessChildOffer, origin *HarnessOrigin, peer Id, group *Id) error {
 	current, err := self.childProgram(ctx, offer, origin, peer)
-	return err == nil && (group == nil && current == nil || group != nil && current != nil && *current == *group)
+	if err != nil {
+		return err
+	}
+	if (group == nil) != (current == nil) || group != nil && *current != *group {
+		return fmt.Errorf("%w: the parent is in another program", ErrHarnessRpcRefused)
+	}
+	return nil
 }

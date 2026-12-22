@@ -58,13 +58,13 @@ type HumanInputRequest struct {
 	// What the run calls the asking agent, for the dialog's own words alone (§37.15); empty where no agent asks. The
 	// authorization binds AgentId and never this, so the signed fields stay QD-2000's.
 	AgentName string `json:"-"`
-	// The names among this call's stand-ins the person has already saved, which a typed value cannot be saved over
+	// The names this call asks for that the person has already saved, which a typed value cannot be saved over
 	// (CanSave). For the dialog's choices alone and unsigned, as AgentName is; the broker refuses that Save itself.
 	SavedNames []string `json:"-"`
 }
 
 // Whether the dialog may offer "Save to my vault" for a field: never for a code or a saved reference, nor for a value
-// asked afresh because its name is saved for another destination, where the saved one stays as it is (§37.18).
+// whose name is already saved, here or for another destination, where the saved one stays as it is (§37.18).
 func (self *HumanInputRequest) CanSave(field HumanInputField) bool {
 	return !field.Saved && field.Kind != "code" && !slices.Contains(self.SavedNames, field.Label)
 }
@@ -346,6 +346,25 @@ func (self *HumanInput) askAfresh(ctx context.Context, request *HumanInputReques
 	return afresh, nil
 }
 
+// Adds to the request's SavedNames the new values it asks for under a name
+// already saved, so no dialog offers a Save that would fail the call once
+// the person has answered. Only that offer turns on it: where the vault
+// does not read, Save still refuses the name itself.
+func (self *HumanInput) noteSavedNames(ctx context.Context, request *HumanInputRequest) {
+	vault, ok := self.settings.Vault.(HumanInputBinding)
+	if !ok {
+		return
+	}
+	for _, field := range request.Fields {
+		if !request.CanSave(field) {
+			continue
+		}
+		if saved, err := vault.Binding(ctx, field.Label); err == nil && saved != nil {
+			request.SavedNames = append(request.SavedNames, field.Label)
+		}
+	}
+}
+
 // The run lookup and decline check are atomic for the whole dialog.
 // Returns the stand-in behind each field left to ask, in dialog order.
 // bound is the call's own destination, which held values are keyed by.
@@ -424,6 +443,10 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 	run, standIns, err := self.prepare(&request, bound, fields, afresh, values)
 	if err != nil {
 		return nil, err
+	}
+	if call == nil || call.human == nil {
+		// a parked call's dialog was shown with the names saved then (harnessHumanPrompt.take)
+		self.noteSavedNames(ctx, &request)
 	}
 	var pending *harnessHumanPrompt
 	if call != nil && call.agent != nil {

@@ -279,7 +279,15 @@ func (self *harnessAgent) acceptDeadlinePlan(now time.Time) {
 		state.scope = state.scope.clone()
 		for _, cut := range state.cuts {
 			state.scope.FirstPass = slices.DeleteFunc(state.scope.FirstPass, func(name string) bool { return name == cut.Step })
+			// agreed work stays agreed: a cut the plan ranks under later is one of the run's later items (§35.11)
+			step := AgentWorkStep{Id: cut.Step, Title: cut.Title}
+			if intent != nil && harnessLaterPosition(state.scope.Later, step) == -1 {
+				if i := harnessLaterPosition(intent.Later, step); i >= 0 {
+					state.scope.Later = append(state.scope.Later, intent.Later[i])
+				}
+			}
 		}
+		reading.LaterCount = len(state.scope.Later)
 		reading.FirstCount = len(state.scope.FirstPass)
 		reading.FirstChecked = min(reading.FirstChecked, reading.FirstCount)
 	}
