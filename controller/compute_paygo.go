@@ -117,7 +117,8 @@ func ComputePaygoOf(env operator.Env, ctx context.Context, settings *model.Compu
 }
 
 // Validate whole billing blocks before opening a session and again when
-// the completed setup arrives. Changing limits cannot erase current usage.
+// the completed setup arrives. A cap below this period's blocks stops new ones
+// until the next period (§48.9: past it no block is added). It erases no usage.
 func computePaygoLimits(settings *model.ComputeLedgerSettings, state *model.ComputePaygo, change *ComputePaygoChange) error {
 	if change.ThresholdNanoUsd != 0 {
 		state.ThresholdNanoUsd = change.ThresholdNanoUsd
@@ -131,7 +132,7 @@ func computePaygoLimits(settings *model.ComputeLedgerSettings, state *model.Comp
 	block := settings.PaygoBlockNanoUsd
 	if block <= 0 || state.ThresholdNanoUsd <= 0 || settings.BalanceCapNanoUsd < state.ThresholdNanoUsd ||
 		state.BillAtNanoUsd < block || state.BillAtNanoUsd%block != 0 || state.CapNanoUsd < block || state.CapNanoUsd%block != 0 ||
-		state.CapNanoUsd < state.PeriodBlocksNanoUsd || !state.FirstPaid && state.BillAtNanoUsd > settings.PaygoFirstBillAtMaxNanoUsd {
+		!state.FirstPaid && state.BillAtNanoUsd > settings.PaygoFirstBillAtMaxNanoUsd {
 		return ErrComputePaygoArgs
 	}
 	return nil

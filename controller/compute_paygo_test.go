@@ -33,8 +33,9 @@ func TestComputePaygoCapFollowsTheSubscriptionMonth(t *testing.T) {
 	}
 }
 
-// Bound setup before Checkout. A cap cannot be edited below already metered
-// usage and the first invoice's limit remains in force until real payment.
+// Bound setup before Checkout. A payer may lower the cap below the blocks this
+// period already holds, which leaves those blocks as they are. The first
+// invoice's limit remains in force until real payment.
 func TestComputePaygoFirstInvoiceAndLimits(t *testing.T) {
 	settings := model.DefaultComputeLedgerSettings()
 	usd := int64(model.ComputeCreditNanoUsd)
@@ -43,11 +44,15 @@ func TestComputePaygoFirstInvoiceAndLimits(t *testing.T) {
 		t.Fatalf("default setup %+v", state)
 	}
 	state.PeriodBlocksNanoUsd = 15 * usd
-	for _, change := range []*ComputePaygoChange{{ThresholdNanoUsd: -1}, {BillAtNanoUsd: 55 * usd}, {CapNanoUsd: 10 * usd}, {CapNanoUsd: 16 * usd}, {BillAtNanoUsd: usd}} {
+	for _, change := range []*ComputePaygoChange{{ThresholdNanoUsd: -1}, {BillAtNanoUsd: 55 * usd}, {CapNanoUsd: usd}, {CapNanoUsd: 16 * usd}, {BillAtNanoUsd: usd}} {
 		copy := *state
 		if !errors.Is(computePaygoLimits(settings, &copy, change), ErrComputePaygoArgs) {
 			t.Fatalf("accepted %+v", change)
 		}
+	}
+	lowered := *state
+	if err := computePaygoLimits(settings, &lowered, &ComputePaygoChange{CapNanoUsd: 10 * usd}); err != nil || lowered.CapNanoUsd != 10*usd || lowered.PeriodBlocksNanoUsd != 15*usd {
+		t.Fatalf("a cap below the period's blocks: %+v %v", lowered, err)
 	}
 	state.FirstPaid = true
 	if err := computePaygoLimits(settings, state, &ComputePaygoChange{BillAtNanoUsd: 55 * usd, CapNanoUsd: 15 * usd}); err != nil || state.PeriodBlocksNanoUsd != 15*usd {
