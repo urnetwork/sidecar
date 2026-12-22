@@ -200,6 +200,47 @@ func TestHarnessManagementThreadOverSsh(t *testing.T) {
 	}
 }
 
+// An agent whose card names no repo, as an enclave's does while the network's log takes none from an enclave, hears its
+// person over the same link: the signed message stands in the member's shared inbox, addressed to that agent.
+func TestHarnessManagementThreadWithoutAnAgentRepo(t *testing.T) {
+	world := newTestSshDevices(t)
+	_, source, target, registration := testHarnessManagementHost(t, world, false)
+	place, err := target.placeWithRepo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	card := *registration.Card
+	card.AgentRepo = Id{}
+	if _, err := target.writeCard(t.Context(), place, &card, registration.CardVersion); err != nil {
+		t.Fatal(err)
+	}
+	ctx, conn, done := world.connect(t)
+	args, err := world.local.openSession(ctx, conn, world.desktop.sidecarId, Id{}, world.sign)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := newHarnessRemoteEndpoint(ctx, args, HarnessRpcCaller, HarnessRpcModeManage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	if _, err := session.ManageAgent(ctx, registration.AgentId, HarnessRpcSteer, "review the patch"); err != nil {
+		t.Fatal(err)
+	}
+	session.Close()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if len(world.agent.steering) != 1 || world.agent.steering[0].text != "review the patch" || !world.agent.steering[0].origin.Trusted() ||
+		world.agent.Run().Tainted() {
+		t.Fatal("the instruction did not reach the agent as its person's")
+	}
+	threads, err := source.Threads(t.Context(), place.agentsRepoId)
+	if err != nil || len(threads) != 1 {
+		t.Fatalf("the shared inbox holds %d threads, %v", len(threads), err)
+	}
+}
+
 // A requested grantee cannot learn the address through the grant.
 // An independently verified exact deposit stays untrusted at the target.
 func TestHarnessManagementThreadDeposited(t *testing.T) {

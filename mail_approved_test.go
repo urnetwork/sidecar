@@ -140,6 +140,24 @@ func TestMailApprovedRecipientSparesTheGate(t *testing.T) {
 	if actionsAfter, _ := world.gate.counts(); actionsAfter != actionsBefore {
 		t.Fatal("an approved recipient's send asked the gate")
 	}
+	// the send whose use the gate holds takes the gate, which answers that use, the record notwithstanding
+	current, _, err := world.client.bound()
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := *current
+	held.SendReserved = func(action *StoredCanonicalAction, runId *Id, agentId *Id) bool {
+		return action.Action.GetRecipients()[0] == recipient
+	}
+	world.client.Bind(&held)
+	actionsBefore, _ = world.gate.counts()
+	if _, err := world.client.Send(ctx, &MailSendArgs{From: testMailSendFrom, To: []string{recipient}, Text: "x"}); err == nil {
+		t.Fatal("the held send went on the record")
+	}
+	if actionsAfter, _ := world.gate.counts(); actionsAfter != actionsBefore+1 {
+		t.Fatal("the held send passed the gate by")
+	}
+	world.client.Bind(current)
 	if _, err := world.client.Send(ctx, &MailSendArgs{From: testMailSendFrom, To: []string{recipient}, Text: "x", Action: MailConfigActionArgs{RunId: &tainted}}); err == nil {
 		t.Fatal("a tainted run's send went on a record")
 	}

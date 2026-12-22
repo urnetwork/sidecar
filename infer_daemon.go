@@ -177,12 +177,18 @@ func daemonModelsPull(ctx context.Context, pulls *InferPulls, call *DaemonCall, 
 	if !params.Follow {
 		return pulls.Status(params.Name), nil
 	}
-	return pulls.Follow(ctx, params.Name, call.SessionDone, func(status *InferPullStatus) error {
+	end, err := pulls.Follow(ctx, params.Name, call.SessionDone, func(status *InferPullStatus) error {
 		if call.Notify == nil {
 			return nil
 		}
 		return call.Notify(DaemonNotifyModelsPullProgress, status)
 	})
+	if err != nil && ctx.Err() != nil {
+		// the daemon stops and its pulls with it: the end a pull cut short has, which names how it resumes
+		return &DaemonModelsPullReply{Name: params.Name, State: DaemonModelsPullFailed,
+			Error: &InferPullError{Code: string(InferErrorCanceled), Message: "the daemon stopped"}}, nil
+	}
+	return end, err
 }
 
 // Whether the call's process has a harness process of its network's runs among its ancestors; true where the daemon

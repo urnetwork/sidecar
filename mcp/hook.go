@@ -478,14 +478,18 @@ func (self *McpServer) handleHook(ctx context.Context, hello *sidecar.DaemonHell
 	var ended sidecar.AgentThreadId
 	if params.Attached == nil && HookTakesTask(event) {
 		// read before the session is noted idle, when its next task may start
-		ended = self.runningTask(hello, networkId, event.SessionId)
+		ended = self.runningTask(hello, networkId, caller, event.SessionId)
 	}
 	self.noteAttached(ctx, networkId, hello, caller, event, params.Payload, attachedWait)
-	self.resumedAtHook(ctx, hello, networkId, event)
+	self.resumedAtHook(ctx, hello, networkId, caller, event)
 	if params.Attached != nil && params.validTask() && !params.Attached.Wait && !params.Attached.Sidecar {
-		params.reply = self.taskAtHook(ctx, hello, networkId, event, params.Payload)
+		if HookTakesContext(event) {
+			params.reply = self.contextAtHook(ctx, network, networkId, event)
+		} else {
+			params.reply = self.taskAtHook(ctx, hello, networkId, caller, event, params.Payload)
+		}
 	} else if ended != (sidecar.AgentThreadId{}) {
-		self.endedAtHook(ctx, hello, networkId, event, ended)
+		self.endedAtHook(ctx, hello, networkId, caller, event, ended)
 	}
 	return nil
 }

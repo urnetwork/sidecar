@@ -430,15 +430,43 @@ func (self *urCli) runCommand(ctx context.Context, command *urCommand, args []st
 		}
 	}
 	parser := &docopt.Parser{HelpHandler: docopt.NoHelpHandler, SkipHelpFlags: true}
-	options, err := parser.ParseArgs("Usage:\n"+usage+"\n", args, "")
+	options, err := parseUrCommandUsage(parser, usage, args)
 	if err != nil && usage != command.usage {
-		options, err = parser.ParseArgs("Usage:\n"+command.usage+"\n", args, "")
+		options, err = parseUrCommandUsage(parser, command.usage, args)
 	}
 	if err != nil {
 		fmt.Fprintf(self.stderr, "Usage:\n%s\n", display)
 		return urExitUsage
 	}
 	return self.commandExit(command.name, command.run(ctx, self, options))
+}
+
+// args as usage's options. Where several lines of a usage take the same repeated option, docopt reads each line into the
+// one first value it parsed, and so answers some of the values twice: these are read again from the line args are of.
+func parseUrCommandUsage(parser *docopt.Parser, usage string, args []string) (docopt.Opts, error) {
+	options, err := parser.ParseArgs("Usage:\n"+usage+"\n", args, "")
+	if err != nil {
+		return nil, err
+	}
+	for line := range strings.SplitSeq(usage, "\n") {
+		// a usage may end in prose
+		if !strings.HasPrefix(line, "  ur ") {
+			continue
+		}
+		read, err := parser.ParseArgs("Usage:\n"+line+"\n", args, "")
+		if err != nil {
+			continue
+		}
+		for name, value := range read {
+			if values, ok := value.([]string); ok {
+				if _, repeated := options[name].([]string); repeated {
+					options[name] = values
+				}
+			}
+		}
+		break
+	}
+	return options, nil
 }
 
 // Reports a command's error after its view has returned and released its terminal.
