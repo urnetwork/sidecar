@@ -52,6 +52,18 @@ type threadWorkDecision struct {
 	drop     *threadDropDecision
 }
 
+// What a sheet says where no session can take the work up: what to open, and on which device (§36.12).
+func (self *threadWorkHost) noSession(v *ThreadVersion) string {
+	device := ""
+	if holder := threadHolder(v); holder != (Id{}) && self.drops != nil && self.drops.name != nil {
+		device = HarnessSanitizeLine(self.drops.name(holder))
+	}
+	if device == "" {
+		device = "the device holding " + v.Thread.Where.Repository
+	}
+	return fmt.Sprintf("Open Claude Code or another harness with sidecar on %s to finish this", device)
+}
+
 // Neither a question nor an editor draft, job or parked call can become a work command.
 func threadFinishable(t *Thread) bool {
 	if t.Kind != ThreadKindWork || !t.State.Counted() || t.State == ThreadStateFinishing || t.Unverified {
@@ -125,12 +137,12 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 			runner = host.member()
 		}
 		if runner == nil {
-			d.preview.Blocked = ErrThreadNoSession.Error()
+			d.preview.Blocked = host.noSession(v)
 			return nil
 		}
 		step, err := runner.Inspect(ctx, v.clone(), practice)
 		if errors.Is(err, ErrThreadNoSession) {
-			d.preview.Blocked = fmt.Sprintf("Open Claude Code or another harness with sidecar on the device holding %s to finish this", t.Where.Repository)
+			d.preview.Blocked = host.noSession(v)
 			return nil
 		}
 		if err != nil {
