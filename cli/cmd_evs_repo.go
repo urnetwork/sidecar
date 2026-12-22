@@ -148,7 +148,11 @@ func urEvsRepoMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			if err != nil {
 				return nil, err
 			}
-			if err := repo.Delete(ctx, false); err != nil {
+			statements, err := urConfirmedStatements(target)
+			if err != nil {
+				return nil, err
+			}
+			if err := repo.FiledBy(statements).Delete(ctx, false); err != nil {
 				return nil, err
 			}
 			return []string{fmt.Sprintf("repo %s is deleted; ur evs restore %s brings it back while evs keeps it", repoId, repoId)}, nil
@@ -158,7 +162,11 @@ func urEvsRepoMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			if err != nil {
 				return nil, err
 			}
-			if err := repo.Restore(ctx); err != nil {
+			statements, err := urConfirmedStatements(target)
+			if err != nil {
+				return nil, err
+			}
+			if err := repo.FiledBy(statements).Restore(ctx); err != nil {
 				return nil, err
 			}
 			return []string{fmt.Sprintf("repo %s is restored", repoId)}, nil
