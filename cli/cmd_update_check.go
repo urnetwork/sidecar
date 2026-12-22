@@ -473,7 +473,8 @@ func (self *urUpdater) verifyStatement(ctx context.Context, version urUpdateVers
 }
 
 // The client every request goes through, made once for the update: the computer's own routes, HTTPS_PROXY for https
-// where it is set, no cookie jar, and at most RedirectCount redirects, each on its request's own scheme.
+// where it is set and NO_PROXY leaves the host to it, no cookie jar, and at most RedirectCount redirects, each on its
+// request's own scheme.
 func (self *urUpdater) httpClient() *http.Client {
 	if self.client != nil {
 		return self.client
@@ -487,13 +488,18 @@ func (self *urUpdater) httpClient() *http.Client {
 		if value == "" {
 			value = self.cli.getenv("https_proxy")
 		}
-		if value == "" {
+		if value == "" || urNoProxyCovers(urNoProxy(self.cli.getenv), request.URL.Hostname()) {
 			return nil, nil
 		}
 		if !strings.Contains(value, "://") {
 			value = "http://" + value
 		}
-		return url.Parse(value)
+		proxy, err := url.Parse(value)
+		if err != nil {
+			// the parser's own words repeat the value, which may hold a password
+			return nil, fmt.Errorf("%w: it names no proxy host", errUrHttpsProxy)
+		}
+		return proxy, nil
 	}
 	self.client = &http.Client{
 		Transport: transport,
