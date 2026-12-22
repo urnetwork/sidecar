@@ -40,7 +40,7 @@ var Exceptions = map[string]string{
 
 	"harness_agent.go:closeAgent:self.jobs.workers.Wait()":                     "Join tool workers after lifetime cancellation before reclaiming the workspace.",
 	"harness_agent.go:closeAgent:self.summaries.Wait()":                        "Join the canceled provisional summary after the owning turn has stopped.",
-	"harness_cache_pause.go:renewWhileParked:<-ctx.Done()":                     "A background renewal of a settled run hears that its parked K-29 approval ended.",
+	"harness_cache_pause.go:renewWhileParked:<-ctx.Done()":                     "A background renewal of a settled run hears that its parked K-29 approval or its job ended.",
 	"harness_cache_pause.go:renewWhileWaiting:<-answering":                     "The cache renewal beside a registered wait hears that the answer which asked for the call has ended.",
 	"harness_cache_pause.go:renewWhileWaiting:<-child.Done()":                  "That renewal hears that the registered wait it runs beside has ended.",
 	"harness_outcome.go:outcome:checks.Wait()":                                 "Join the checks once K-93 settles, before the workspace can be reclaimed.",
