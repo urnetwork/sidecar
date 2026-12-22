@@ -675,8 +675,8 @@ type SidecarTlsSettings struct {
 	ProbeTimeout time.Duration
 	// The most bytes of the local service's answer the probe reads: 64 KiB, the start of a page.
 	ProbeResponseMaxByteCount int
-	// How long a raw link's client certificate is valid when the publish names no expiry: 7 days, the longest a
-	// Community grant lasts (§13.9).
+	// How long a raw link's client certificate is valid when the publish names no expiry, and an http publish's guest
+	// link under a grant that never ends: 7 days, the longest a Community grant lasts (§13.9).
 	PublishLinkCertificateLifetime time.Duration
 	// How long a publish waits for the grant its approval activated to reach this device's engine before its listen
 	// (tls_publish.go's grant effect, AclGrantFiler.awaitGrant): 30 s, a reading, a forward's AddressLandTimeout, well
