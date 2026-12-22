@@ -16,6 +16,7 @@ import (
 	"maps"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -23,8 +24,12 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Nothing recognized in the pinned tree.
-var ErrProgramImportUnrecognized = errors.New("No skills, plugins or agent files found at this commit.")
+var (
+	// Nothing recognized in the pinned tree.
+	ErrProgramImportUnrecognized = errors.New("No skills, plugins or agent files found at this commit.")
+	// A declared name outside the skill alphabet, which refuses its skill and not the pack.
+	errImportSkillName = errors.New("the skill's name")
+)
 
 // A review row. Blocked entries have a reason and cannot be enabled by an override.
 type ProgramImportItem struct {
@@ -60,7 +65,8 @@ func importSkillName(name string) bool {
 	return true
 }
 
-// The front matter declares the name used by both harnesses.
+// The front matter declares the name used by both harnesses. A name no skill may have comes back with its error, so the
+// review can say which skill it refuses (§43.19).
 func importDeclaredSkill(data []byte) (string, error) {
 	if !utf8.Valid(data) {
 		return "", ErrProgramImportTree
@@ -74,10 +80,20 @@ func importDeclaredSkill(data []byte) (string, error) {
 	var item struct {
 		Name string `yaml:"name"`
 	}
-	if !found || yaml.Unmarshal([]byte(header), &item) != nil || !importSkillName(item.Name) {
+	if !found || yaml.Unmarshal([]byte(header), &item) != nil || item.Name == "" {
 		return "", ErrProgramImportTree
 	}
+	if !importSkillName(item.Name) {
+		return item.Name, errImportSkillName
+	}
 	return item.Name, nil
+}
+
+// A refused name as the review shows it: every letter that could pass for another one escaped.
+func importRefusedName(name string) string {
+	quoted := strconv.QuoteToASCII(name)
+	shown := quoted[1 : len(quoted)-1]
+	return shown[:min(len(shown), DefaultProgramImportSettings().CommandNameMaxByteCount)]
 }
 
 // The checkout order is the manifest's order, then each folder in path order.
@@ -274,23 +290,78 @@ func importSkillPath(relative string) bool {
 // A duplicate may be swapped. A built-in skill may never be shadowed.
 func (self *importDetection) skill(file string, data []byte) error {
 	name, err := importDeclaredSkill(data)
-	if err != nil {
+	if err != nil && !errors.Is(err, errImportSkillName) {
 		return err
 	}
 	dir := path.Dir(file)
 	row := ProgramImportItem{Path: file, Name: name, Kind: "skill", Folder: dir, Enabled: true}
 	switch {
-	case name == SkillName || strings.HasPrefix(name, SkillName+"-") || slices.Contains(self.image, name):
-		row.Enabled = false
-		row.Blocked = true
-		row.Reason = "The image keeps this skill name."
-	case self.names[name]:
-		row.Enabled = false
-		row.Reason = "Another folder has this skill name."
+	case err != nil:
+		row.Name = importRefusedName(name)
+		row.refuse("Refused: a skill's name holds only a to z, 0 to 9 and hyphens.")
+	case name == SkillName || strings.HasPrefix(name, SkillName+"-"):
+		row.refuse("Never placed: it would shadow sidecar's own skills.")
+	case slices.Contains(self.image, name):
+		row.refuse("The image's own " + name + " skill keeps this name.")
 	}
-	self.names[name] = true
+	self.names[row.Name] = true
 	self.items = append(self.items, row)
 	return nil
+}
+
+// Off for good, with why.
+func (self *ProgramImportItem) refuse(reason string) {
+	self.Enabled, self.Blocked, self.Reason = false, true, reason
+}
+
+// Of the skills with one name the first in the pack's order is on, until the person swaps them.
+func (self *importDetection) firstOfEachName() {
+	names := map[string]bool{}
+	for i := range self.items {
+		if row := &self.items[i]; row.Kind == "skill" && !row.Blocked {
+			row.Enabled = !names[row.Name]
+			names[row.Name] = true
+		}
+	}
+	self.explainNames()
+}
+
+// Says on each skill that is off for its name which one has it, as the choices stand.
+func (self *importDetection) explainNames() {
+	counts, on := map[string]int{}, map[string]string{}
+	for _, row := range self.items {
+		if row.Kind == "skill" && !row.Blocked {
+			counts[row.Name]++
+			if row.Enabled {
+				on[row.Name] = row.Folder
+			}
+		}
+	}
+	for i := range self.items {
+		row := &self.items[i]
+		if row.Kind != "skill" || row.Blocked || counts[row.Name] < 2 {
+			continue
+		}
+		row.Reason = ""
+		if folder, ok := on[row.Name]; ok && !row.Enabled {
+			row.Reason = fmt.Sprintf("%d skills are named %s: the one in %s is on.", counts[row.Name], row.Name, folder)
+		}
+	}
+}
+
+// What the pack holds, less the skills its site named otherwise.
+func (self *importCheckout) detect(image []string) (*importDetection, error) {
+	result, err := self.tree.detect(image)
+	if err != nil {
+		return nil, err
+	}
+	for i := range result.items {
+		if row := &result.items[i]; !row.Blocked && self.refused[row.Path] != "" {
+			row.refuse(self.refused[row.Path])
+		}
+	}
+	result.firstOfEachName()
+	return result, nil
 }
 
 // The default harness follows the first format. The caller can narrow the enabled
@@ -573,44 +644,77 @@ func (self *importDetection) selectItems(harness string, changes map[string]bool
 	if len(choices) > 0 {
 		return ErrProgramImportTree
 	}
+	self.explainNames()
 	return nil
+}
+
+// The nearest licence file's text, or no file.
+func (tree importTree) licenceText(folder string) (string, bool) {
+	for {
+		for _, base := range []string{"LICENSE", "LICENSE.md", "LICENSE.txt", "LICENCE", "COPYING"} {
+			if entry, ok := tree[path.Join(folder, base)]; ok {
+				return strings.TrimSpace(string(entry.data)), true
+			}
+		}
+		if folder == "." {
+			return "", false
+		}
+		folder = path.Dir(folder)
+	}
 }
 
 // A folder inherits its nearest licence. Unknown text remains visibly unidentified.
 func (tree importTree) licence(folder string) string {
-	for {
-		for _, base := range []string{"LICENSE", "LICENSE.md", "LICENSE.txt", "LICENCE", "COPYING"} {
-			entry, ok := tree[path.Join(folder, base)]
-			if !ok {
-				continue
-			}
-			text := strings.TrimSpace(string(entry.data))
-			line, _, _ := strings.Cut(text, "\n")
-			line = strings.TrimSpace(line)
-			switch line {
-			case "MIT License", "SPDX-License-Identifier: MIT":
-				return "MIT"
-			case "SPDX-License-Identifier: Apache-2.0":
-				return "Apache-2.0"
-			case "SPDX-License-Identifier: CC-BY-4.0":
-				return "CC-BY-4.0"
-			case "SPDX-License-Identifier: CC-BY-SA-4.0":
-				return "CC-BY-SA-4.0"
-			case "SPDX-License-Identifier: MPL-2.0":
-				return "MPL-2.0"
-			case "SPDX-License-Identifier: BSD-3-Clause":
-				return "BSD-3-Clause"
-			}
-			if line == "" || strings.IndexFunc(line, unicode.IsControl) >= 0 || !utf8.ValidString(line) {
-				return "other"
-			}
-			return fmt.Sprintf("other: %s", line)
-		}
-		if folder == "." {
-			return "none"
-		}
-		folder = path.Dir(folder)
+	text, ok := tree.licenceText(folder)
+	if !ok {
+		return "none"
 	}
+	line, _, _ := strings.Cut(text, "\n")
+	line = strings.TrimSpace(line)
+	switch line {
+	case "MIT License", "SPDX-License-Identifier: MIT":
+		return "MIT"
+	case "SPDX-License-Identifier: Apache-2.0":
+		return "Apache-2.0"
+	case "SPDX-License-Identifier: CC-BY-4.0":
+		return "CC-BY-4.0"
+	case "SPDX-License-Identifier: CC-BY-SA-4.0":
+		return "CC-BY-SA-4.0"
+	case "SPDX-License-Identifier: MPL-2.0":
+		return "MPL-2.0"
+	case "SPDX-License-Identifier: BSD-3-Clause":
+		return "BSD-3-Clause"
+	}
+	if line == "" || strings.IndexFunc(line, unicode.IsControl) >= 0 || !utf8.ValidString(line) {
+		return "other"
+	}
+	return fmt.Sprintf("other: %s", line)
+}
+
+// What a licence asks of whoever uses the folder, with the credit its file names, or its source's name where the file
+// names nobody. Empty for a licence that asks for neither.
+func (tree importTree) licenceTerms(folder string, source string) string {
+	asks := map[string]string{
+		"CC-BY-4.0":    "asks for credit",
+		"CC-BY-SA-4.0": "asks for credit, and that changes stay under the same licence",
+		"MPL-2.0":      "asks for credit, and that its changed files stay under it",
+	}
+	licence := tree.licence(folder)
+	if asks[licence] == "" {
+		return ""
+	}
+	credit := source
+	text, _ := tree.licenceText(folder)
+	for line := range strings.Lines(text) {
+		line = strings.TrimSpace(line)
+		lower := strings.ToLower(line)
+		if (strings.HasPrefix(lower, "copyright ") || strings.HasPrefix(lower, "by ") || strings.HasPrefix(line, "\u00a9")) &&
+			len(line) <= DefaultProgramImportSettings().CommandDescriptionMaxByteCount && utf8.ValidString(line) && strings.IndexFunc(line, unicode.IsControl) < 0 {
+			credit = strings.TrimSuffix(line, ".")
+			break
+		}
+	}
+	return folder + ": " + licence + " " + asks[licence] + ". Credit: " + credit + "."
 }
 
 // A declared authentication or account dependency is never supplied by a link import.

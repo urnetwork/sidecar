@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Use an independent room identity, also on update. The human-facing
@@ -315,7 +316,13 @@ func (self *programImportOwner) CreateImport(ctx context.Context, action *Stored
 	if err != nil {
 		return err
 	}
-	decision, err := launch.host.Decide(ctx, bytes.Clone(attempt.canonical))
+	var decision *bridge.Signed
+	turn, _ := ctx.Value(programImportTurnKey{}).(*programImportTurn)
+	err = turn.during(ctx, func() error {
+		answer, err := launch.host.Decide(ctx, bytes.Clone(attempt.canonical))
+		decision = answer
+		return err
+	})
 	if err != nil {
 		return err
 	}

@@ -78,6 +78,9 @@ func TestEnclaveUnfundedMonthRefusesTheStartBeforeTheProvider(t *testing.T) {
 	request.ReserveMonth = new(true)
 	testPrepareEnclaveApproval(t, request)
 	failed, err := orchestrator.Create(t.Context(), request)
+	if refusal := enclaveFundsRefusal(err); refusal == nil || refusal.Code != ComputeRefusalInsufficientQuota || refusal.Reason != "balance" {
+		t.Fatalf("an unfunded month doesn't name the balance: %+v, %v", refusal, err)
+	}
 	if !errors.Is(err, ErrEnclaveReserveUnfunded) || errors.Is(err, ErrEnclaveFirstHold) || failed == nil ||
 		failed.State != enclaveFailed || provider.createCount != 0 || holds.holds != 0 || holds.releases != 1 {
 		t.Fatalf("an unfunded month: %+v, %v, %d calls, %d holds", failed, err, provider.createCount, holds.holds)

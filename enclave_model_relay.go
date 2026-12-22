@@ -166,7 +166,7 @@ func (self *Sidecar) StartEnclaveModelRelay(ctx context.Context, sidecarId Id) e
 	}
 	relay := &enclaveModelRelay{
 		ctx:     ctx,
-		timeout: DefaultPlanSettings().CallTimeout,
+		timeout: self.planSettings().CallTimeout,
 		authorize: func(deviceId Id) bool {
 			state, installed, err := self.computePolicySnapshot()
 			return err == nil && installed.self.Id == sidecarId && dispatcher == self.runningSubprotocol() &&

@@ -141,6 +141,12 @@ func TestFakeGitHostCi(t *testing.T) {
 	if response := testGitApi(t, host, dana, "PUT", address+"/merge", nil, &refused); response.StatusCode != 405 || refused["message"] != `Required status check "ur-gate" is expected.` {
 		t.Fatal(response.StatusCode, refused)
 	}
+	if err := host.Protect(testGitApp, "main", testGitDana, &FakeGitProtection{RequiredChecks: []string{"Build", "test", "ur-gate"}, EnforceAdmins: true}); err != nil {
+		t.Fatal(err)
+	}
+	if testGitApi(t, host, dana, "PUT", address+"/merge", nil, &refused); refused["message"] != "2 of 3 required status checks are expected." {
+		t.Fatal(refused)
+	}
 	// a skipped required check passes, which is why a gate says so itself
 	if err := host.Protect(testGitApp, "main", testGitDana, &FakeGitProtection{RequiredChecks: []string{"test"}, EnforceAdmins: true}); err != nil {
 		t.Fatal(err)
@@ -361,6 +367,158 @@ func TestFakeGitHostCiUnreadJobs(t *testing.T) {
 		}
 		if asked.Load() != 0 || !errors.Is(host.Err(), ErrFakeGitUnscripted) || !strings.Contains(host.Err().Error(), "many") {
 			t.Fatal(body, asked.Load(), host.Err())
+		}
+	}
+}
+
+// What a trigger's own words keep out: tags where a branch is pushed, a pattern taken back, and actions of a pull request
+// it doesn't name.
+func TestFakeGitHostCiFilters(t *testing.T) {
+	workflows := map[string]string{}
+	for name, on := range map[string]string{
+		"tags":     "{push: {tags: ['v*']}}",
+		"both":     "{push: {tags: ['v*'], branches: [work]}}",
+		"except":   "{push: {branches: ['**', '!skip/**']}}",
+		"opened":   "{pull_request: {types: [opened]}}",
+		"moved":    "{pull_request: {types: [synchronize]}}",
+		"any-pull": "pull_request",
+	} {
+		workflows[".github/workflows/"+name+".yml"] = "name: " + name + "\non: " + on + "\njobs:\n  one:\n    steps: []\n"
+	}
+	host := newTestGitHost(t, nil)
+	addTestGitApp(t, host, &FakeGitRepositoryArgs{Files: workflows})
+	host.ScriptCi("", "", FakeGitCiAnswer(&FakeGitCiResult{}))
+	started := func(commit string) []string {
+		runs, err := host.AwaitCi(t.Context(), testGitApp, commit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := []string{}
+		for _, run := range runs {
+			names = append(names, run.Name)
+		}
+		slices.Sort(names)
+		return names
+	}
+	if names := started(addTestGitBranch(t, host, testGitDana, "skip/this", map[string]string{"a": "a\n"})); len(names) != 0 {
+		t.Fatal(names)
+	}
+	work := addTestGitBranch(t, host, testGitDana, "work", map[string]string{"a": "a\n"})
+	if names := started(work); !slices.Equal(names, []string{"both", "except"}) {
+		t.Fatal(names)
+	}
+	if _, err := host.OpenPull(t.Context(), &FakeGitPullArgs{Repository: testGitApp, Author: testGitDana, Title: "Work", Head: "work"}); err != nil {
+		t.Fatal(err)
+	}
+	if names := started(work); !slices.Equal(names, []string{"any-pull", "both", "except", "opened"}) {
+		t.Fatal(names)
+	}
+	if names := started(addTestGitBranch(t, host, testGitDana, "work", map[string]string{"a": "b\n"})); !slices.Equal(names, []string{"any-pull", "both", "except", "moved"}) {
+		t.Fatal(names)
+	}
+	checkTestGitHost(t, host)
+}
+
+// Which jobs run for how those they need went: a cleanup after a failure however far back, one that never waits, and one
+// for another event. A condition the fake doesn't read fails its job and is named, whatever the script says.
+func TestFakeGitHostCiConditions(t *testing.T) {
+	host := newTestGitHost(t, nil)
+	addTestGitApp(t, host, &FakeGitRepositoryArgs{})
+	host.ScriptCi("", "", FakeGitCiAnswer(&FakeGitCiResult{}))
+	host.ScriptCi("", "breaks", FakeGitCiAnswer(&FakeGitCiResult{Conclusion: FakeGitCiFailure}))
+	addTestGitBranch(t, host, testGitDana, "work", map[string]string{".github/workflows/jobs.yml": `on: push
+jobs:
+  breaks: {steps: []}
+  works: {steps: []}
+  after: {needs: breaks, steps: []}
+  far-cleanup: {needs: after, if: failure(), steps: []}
+  no-cleanup: {needs: works, if: failure(), steps: []}
+  whatever: {needs: [breaks, works], if: "${{ !cancelled() }}", steps: []}
+  on-pull: {if: "github.event_name == 'pull_request'", steps: []}
+  on-push: {needs: works, if: "github.event_name != 'pull_request' && needs.works.result == 'success'", steps: []}
+  read-result: {needs: breaks, if: "always() && needs.breaks.result == 'failure'", steps: []}
+  waits: {needs: breaks, if: "needs.breaks.result == 'failure'", steps: []}
+  never: {if: false, steps: []}
+`})
+	runs, err := host.AwaitCi(t.Context(), testGitApp, "work")
+	if err != nil || len(runs) != 1 {
+		t.Fatal(runs, err)
+	}
+	for job, conclusion := range testGitConclusions(runs[0]) {
+		expected := map[string]string{
+			"breaks": FakeGitCiFailure, "works": FakeGitCiSuccess, "far-cleanup": FakeGitCiSuccess, "whatever": FakeGitCiSuccess,
+			"on-push": FakeGitCiSuccess, "read-result": FakeGitCiSuccess,
+		}[job]
+		if expected == "" {
+			expected = FakeGitCiSkipped
+		}
+		if conclusion != expected {
+			t.Error(job, conclusion)
+		}
+	}
+	checkTestGitHost(t, host)
+	for _, condition := range []string{"github.actor == 'dana'", "success() || failure()", "contains(github.ref, 'x')"} {
+		unread := newTestGitHost(t, nil)
+		addTestGitApp(t, unread, &FakeGitRepositoryArgs{})
+		unread.ScriptCi("", "", FakeGitCiAnswer(&FakeGitCiResult{}))
+		addTestGitBranch(t, unread, testGitDana, "work", map[string]string{".github/workflows/a.yml": "on: push\njobs:\n  one:\n    if: " + condition + "\n    steps: []\n"})
+		runs, err := unread.AwaitCi(t.Context(), testGitApp, "work")
+		if err != nil || len(runs) != 1 || runs[0].Conclusion != FakeGitCiFailure || !errors.Is(unread.Err(), ErrFakeGitUnscripted) || !strings.Contains(unread.Err().Error(), fmt.Sprintf("%q", condition)) {
+			t.Fatal(condition, runs, err, unread.Err())
+		}
+	}
+}
+
+// A checkout leaves what the forge's does: one commit and no other branch, or with fetch-depth: 0 the whole history, on
+// a pull request at its head. What would change how a step runs and the shell doesn't read is named, never passed over.
+func TestFakeGitHostCiShellReads(t *testing.T) {
+	for _, workflow := range []struct {
+		body string
+		// what Err names; empty for one that runs and passes
+		unread string
+	}{
+		{body: `on: pull_request
+jobs:
+  shallow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - id: get
+        uses: actions/checkout@v4
+      - run: |
+          test "$(git rev-list --count HEAD)" = 1
+          if git rev-parse --verify --quiet origin/main; then exit 1; fi
+          test "$GITHUB_REF $GITHUB_REF_NAME" = "refs/pull/1/head 1/head"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+  whole:
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - run: |
+          test "$(git rev-list --count HEAD)" = 2
+          test "$(git merge-base HEAD "origin/$GITHUB_BASE_REF")" = "$(git rev-parse HEAD~1)"
+`},
+		{body: "on: pull_request\njobs:\n  one:\n    steps:\n      - run: \"true\"\n        working-directory: web\n", unread: `a step's "working-directory"`},
+		{body: "on: pull_request\njobs:\n  one:\n    steps:\n      - run: \"false\"\n        continue-on-error: true\n", unread: `a step's "continue-on-error"`},
+		{body: "on: pull_request\njobs:\n  one:\n    container: node\n    steps: []\n", unread: `a job's "container"`},
+		{body: "on: pull_request\ndefaults: {run: {shell: sh}}\njobs:\n  one:\n    steps: []\n", unread: `a job's "defaults"`},
+		{body: "on: pull_request\njobs:\n  one:\n    steps:\n      - uses: actions/checkout@v4\n        with: {ref: main}\n", unread: `a checkout's "ref"`},
+	} {
+		host := newTestGitHost(t, nil)
+		addTestGitApp(t, host, &FakeGitRepositoryArgs{})
+		host.ScriptCi("", "", FakeGitCiShell(nil))
+		head := addTestGitBranch(t, host, testGitDana, "work", map[string]string{".github/workflows/a.yml": workflow.body})
+		if _, err := host.OpenPull(t.Context(), &FakeGitPullArgs{Repository: testGitApp, Author: testGitDana, Title: "Work", Head: "work"}); err != nil {
+			t.Fatal(err)
+		}
+		runs, err := host.AwaitCi(t.Context(), testGitApp, head)
+		if err != nil || len(runs) != 1 || (runs[0].Conclusion == FakeGitCiSuccess) != (workflow.unread == "") {
+			t.Fatalf("%s %+v %v %v", workflow.body, runs, err, host.Err())
+		}
+		if workflow.unread == "" {
+			checkTestGitHost(t, host)
+		} else if !errors.Is(host.Err(), ErrFakeGitUnscripted) || !strings.Contains(host.Err().Error(), workflow.unread) {
+			t.Fatal(workflow.unread, host.Err())
 		}
 	}
 }

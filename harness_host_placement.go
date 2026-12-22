@@ -46,11 +46,18 @@ type harnessHostWork struct {
 	waiting     bool
 	model       bool
 	localEngine bool
-	bytes       int64
-	bandwidth   int64
-	threads     int
-	readAhead   int64
-	on          HarnessWait
+	// Known to load its host's CPU before it was ever measured there.
+	heavy     bool
+	bytes     int64
+	bandwidth int64
+	threads   int
+	readAhead int64
+	// The daemon's own call, whose memory its caps bound, so it needs no
+	// measured peak to run beside other work.
+	bounded bool
+	// Called once, outside the scheduler's lock, before the first wait.
+	held func() error
+	on   HarnessWait
 }
 
 // K-98 has one absolute deadline, including any number of sample changes.
@@ -63,13 +70,15 @@ type harnessHostRequest struct {
 // A reservation stays live through a writer's cleanup, or the final
 // response and observer measurements for a normal call.
 type harnessHostLease struct {
-	started      time.Time
-	initialHeap  int64
-	initialFree  int64
-	peak         int64
-	cpuSum       float64
-	cpuSamples   int
-	retained     bool
+	started     time.Time
+	initialHeap int64
+	initialFree int64
+	peak        int64
+	cpuSum      float64
+	cpuSamples  int
+	retained    bool
+	// When a retained copy was complete. A later sample already counts it.
+	copiedAt     time.Time
 	firstPending bool
 	firstAt      time.Time
 	slowFirst    bool
@@ -175,6 +184,9 @@ func (self *HarnessHostPool) demandWithLock(host *harnessHost, kind string, now 
 			cpu = max(cpu, average)
 		}
 	}
+	if memory == 0 {
+		return self.likeDemandWithLock(host, kind, now)
+	}
 	return memory, cpu
 }
 
@@ -236,7 +248,7 @@ func (self *HarnessHostPool) fitWithLock(host *harnessHost, work harnessHostWork
 			fit.resource = "cache already warming"
 			return fit
 		}
-		if !lease.retained && (lease.memory == 0 || memory == 0) {
+		if !lease.retained && !held.bounded && !work.bounded && (lease.memory == 0 || memory == 0) {
 			fit.resource = "memory"
 			return fit
 		}
@@ -248,7 +260,9 @@ func (self *HarnessHostPool) fitWithLock(host *harnessHost, work harnessHostWork
 			available -= lease.memory
 		}
 		if lease.volume == volume.Name {
-			free -= held.bytes
+			if !lease.retained || !sample.At.After(lease.copiedAt) {
+				free -= held.bytes
+			}
 			if !lease.retained {
 				// Until the first measured transfer, let one writer copy
 				// establish throughput without competing with another.
@@ -298,7 +312,7 @@ func (self *HarnessHostPool) fitWithLock(host *harnessHost, work harnessHostWork
 	// permits one companion, never an unmeasured burst of other work.
 	case firstModel && work.rank != harnessHostFirst && (protectModel || otherWork || sample.SoloFirstToken <= 0 || sample.FirstToken <= 0 || float64(sample.FirstToken) > float64(sample.SoloFirstToken)*(1+settings.EngineSlowdown)):
 		fit.resource = "first pass model speed"
-	case work.writer && writers >= min(settings.WriterLimit, max(1, int(math.Floor(cores*settings.WriterFraction)))):
+	case work.writer && writers > 0 && float64(writers+1) >= min(float64(settings.WriterLimit), cores*settings.WriterFraction):
 		fit.resource = "CPU for writer"
 	case threads < work.threads || max(sample.Load, load/cores) >= sample.target(settings):
 		fit.resource = "CPU"
@@ -312,7 +326,7 @@ func harnessPreferHost(a, b *harnessHostFit, work harnessHostWork) bool {
 	if b == nil {
 		return true
 	}
-	if a.lowered != b.lowered && (work.shell || work.writer || work.localEngine || a.cpu >= 1) {
+	if a.lowered != b.lowered && (work.shell || work.writer || work.localEngine || work.heavy || a.cpu >= 1) {
 		return !a.lowered
 	}
 	if work.critical && a.host.sample.Speed != b.host.sample.Speed {
@@ -378,13 +392,42 @@ func (self *HarnessHostPool) aheadWithLock(request *harnessHostRequest, host *ha
 	return false
 }
 
+// Whether a source's last sample is too old to admit work, and whether its
+// host had answered until then. A host that failed to answer is left to the
+// reporter, so waiters don't wake each other by asking it again.
+func (self *HarnessHostPool) stale(source HarnessHostSource) (stale, reachable bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	host := self.activeHostWithLock(source)
+	if host == nil {
+		return false, false
+	}
+	return self.clock.Now().Sub(host.sample.At) > self.settings.MaximumAge, host.reachable
+}
+
+// Whether this machine's counters have ever answered. Where they can't be
+// read there is no capacity to compare, and the fixed counts alone apply.
+func (self *HarnessHostPool) measured(ctx context.Context, source HarnessHostSource) bool {
+	if stale, _ := self.stale(source); !stale {
+		return true
+	}
+	if _, err := self.refresh(ctx, source, false); err == nil {
+		return true
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	host := self.activeHostWithLock(source)
+	return host != nil && !host.sample.At.IsZero()
+}
+
 // Wait only after releasing the scheduler lock, using the run's clock and
 // deadline. A sponsor revocation while queued cancels the grant before use.
 func (self *Harness) reserveHost(ctx context.Context, work harnessHostWork) (*harnessHostLease, error) {
-	pool := self.hosts
+	pool := self.hostPool()
 	if pool == nil || work.kind == "" || work.bytes < 0 || work.bandwidth < 0 || work.threads < 0 {
 		return nil, errors.New("invalid host request")
 	}
+	held := work.held
 	request := &harnessHostRequest{work: work, until: self.clock.Now().Add(pool.settings.LocalityWait)}
 	pool.stateLock.Lock()
 	pool.next++
@@ -403,79 +446,127 @@ func (self *Harness) reserveHost(ctx context.Context, work harnessHostWork) (*ha
 		pool.changedWithLock()
 		pool.stateLock.Unlock()
 	}()
-	for {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		sources := pool.sourceSnapshot()
-		for _, target := range work.targets {
-			if source, ok := sources[target.id]; ok && !source.Allowed(ctx) {
-				pool.stateLock.Lock()
-				if current := pool.activeHostWithLock(source); current != nil && current.reachable {
-					current.reachable = false
-					pool.changedWithLock()
-				}
-				pool.stateLock.Unlock()
-			}
-		}
-		pool.stateLock.Lock()
-		now := self.clock.Now()
-		fit, locality, err := pool.chooseWithLock(request, now)
-		if err != nil {
-			pool.stateLock.Unlock()
-			return nil, err
-		}
-		host := fit.host
-		if fit.resource == "" && pool.aheadWithLock(request, host, now) {
-			fit.resource = "ready first-pass work"
-		}
-		if fit.resource == "" {
-			run, cancel := context.WithCancel(ctx)
-			lease := &harnessHostLease{pool: pool, host: host, request: request, memory: fit.memory, cpu: fit.cpu, volume: fit.volume, ctx: run, cancel: cancel,
-				firstPending: work.localEngine && work.rank == harnessHostFirst}
-			// An overlap ends an isolated speed sample even if the other
-			// call completes before this one produces its next token.
-			for other := range host.active {
-				if !other.retained {
-					lease.shared = true
-					other.shared = true
-				}
-			}
-			host.active[lease] = true
-			pool.stateLock.Unlock()
-			if !host.source.Allowed(ctx) || ctx.Err() != nil {
-				lease.close()
-				return nil, errors.New("host access ended")
-			}
-			return lease, nil
-		}
+	answer, err := self.tryHost(ctx, pool, request)
+	for err == nil && answer.lease == nil {
 		if work.readAhead > 0 {
 			// This optional optimization never queues a wait or displaces
 			// work. The active command can proceed with a cold cache.
-			pool.stateLock.Unlock()
 			return nil, errors.New("no spare capacity for cache hints")
 		}
+		if held != nil {
+			if err := held(); err != nil {
+				return nil, err
+			}
+			held = nil
+		}
+		waiting := answer
 		on := work.on
-		on.On = fmt.Sprintf("host %s: %s", host.source.SidecarId, fit.resource)
-		on.Cause = HarnessWaitHost
-		changed := pool.changed
-		var yield []context.CancelFunc
-		if !locality {
-			yield = pool.yieldWithLock(request, fit, now)
-		}
-		pool.stateLock.Unlock()
-		for _, stop := range yield {
-			stop()
-		}
-		if locality {
+		on.Cause, on.Row, on.On = HarnessWaitHost, "K-97", waiting.on
+		var atDeadline func() error
+		if waiting.locality {
 			on.Row, on.Deadline = "K-98", request.until
-			err = self.Wait(ctx, &on, changed, func() error { return nil })
-		} else {
-			on.Row = "K-97"
-			err = self.Wait(ctx, &on, changed, nil)
+			atDeadline = func() error { return nil }
 		}
-		if err != nil {
-			return nil, err
+		// Each start, end and sample wakes the whole queue. Whoever still
+		// waits for the same thing goes on with the wait already shown.
+		on.again = func() <-chan struct{} {
+			answer, err = self.tryHost(ctx, pool, request)
+			if err != nil || answer.lease != nil || answer.locality != waiting.locality || answer.on != waiting.on && !answer.behind {
+				return nil
+			}
+			return answer.changed
+		}
+		if waitErr := self.Wait(ctx, &on, waiting.changed, atDeadline); waitErr != nil {
+			answer.lease.close()
+			return nil, waitErr
+		}
+		if err == nil && answer.lease == nil {
+			answer, err = self.tryHost(ctx, pool, request)
 		}
 	}
+	if err != nil {
+		return nil, err
+	}
+	return answer.lease, nil
+}
+
+// One look at the hosts for a queued request: its lease, or what it waits
+// for and the change to look again at.
+type harnessHostAnswer struct {
+	lease    *harnessHostLease
+	on       string
+	locality bool
+	// There is room, and a request ahead of this one takes it.
+	behind  bool
+	changed <-chan struct{}
+}
+
+// Grant the request where a host has room, and otherwise say what it lacks.
+// The first pass may take capacity back from later work on the way.
+func (self *Harness) tryHost(ctx context.Context, pool *HarnessHostPool, request *harnessHostRequest) (harnessHostAnswer, error) {
+	work := request.work
+	if err := ctx.Err(); err != nil {
+		return harnessHostAnswer{}, err
+	}
+	sources := pool.sourceSnapshot()
+	for _, target := range work.targets {
+		source, ok := sources[target.id]
+		if ok && source.Local {
+			// A wake from sleep or a late report leaves no fresh sample
+			// of this machine, and reading one costs a few counters.
+			if stale, reachable := pool.stale(source); stale && reachable {
+				_, _ = pool.refresh(ctx, source, false)
+			}
+		}
+		if ok && !source.Allowed(ctx) {
+			pool.stateLock.Lock()
+			if current := pool.activeHostWithLock(source); current != nil && current.reachable {
+				current.reachable = false
+				pool.changedWithLock()
+			}
+			pool.stateLock.Unlock()
+		}
+	}
+	pool.stateLock.Lock()
+	now := self.clock.Now()
+	fit, locality, err := pool.chooseWithLock(request, now)
+	if err != nil {
+		pool.stateLock.Unlock()
+		return harnessHostAnswer{}, err
+	}
+	host := fit.host
+	behind := fit.resource == "" && pool.aheadWithLock(request, host, now)
+	if behind {
+		fit.resource = "ready first-pass work"
+	}
+	if fit.resource == "" {
+		run, cancel := context.WithCancel(ctx)
+		lease := &harnessHostLease{pool: pool, host: host, request: request, memory: fit.memory, cpu: fit.cpu, volume: fit.volume, ctx: run, cancel: cancel,
+			firstPending: work.localEngine && work.rank == harnessHostFirst}
+		// An overlap ends an isolated speed sample even if the other
+		// call completes before this one produces its next token.
+		for other := range host.active {
+			if !other.retained {
+				lease.shared = true
+				other.shared = true
+			}
+		}
+		host.active[lease] = true
+		pool.stateLock.Unlock()
+		if !host.source.Allowed(ctx) || ctx.Err() != nil {
+			lease.close()
+			return harnessHostAnswer{}, errors.New("host access ended")
+		}
+		return harnessHostAnswer{lease: lease}, nil
+	}
+	answer := harnessHostAnswer{on: fmt.Sprintf("host %s: %s", host.source.SidecarId, fit.resource), locality: locality, behind: behind, changed: pool.changed}
+	var yield []context.CancelFunc
+	if !locality && work.readAhead == 0 {
+		yield = pool.yieldWithLock(request, fit, now)
+	}
+	pool.stateLock.Unlock()
+	for _, stop := range yield {
+		stop()
+	}
+	return answer, nil
 }

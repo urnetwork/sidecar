@@ -226,6 +226,9 @@ func (self *ProgramScheduler) prepare(ctx context.Context, scheduleId Id) (Id, e
 	if err != nil {
 		return Id{}, err
 	}
+	if start.Verdict == ProgramStandingUnproved {
+		return Id{}, ErrProgramStandingHistoryUnproved
+	}
 	if start.Verdict != ProgramStandingProceed || start.Scope == nil || start.Version == nil {
 		return Id{}, ErrProgramScheduleRefused
 	}
