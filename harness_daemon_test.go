@@ -703,7 +703,7 @@ func TestHarnessDaemonWorkPollUsesPersonView(t *testing.T) {
 	if err := person.call(method, params, empty); err != nil {
 		t.Fatal(err)
 	}
-	const idle = `{"run_activity":{"activity":{"busy":"idle","needs_you":0,"devices_offline":0}},"events":[],"next":0}`
+	const idle = `{"run_activity":{"activity":{"busy":"idle","needs_you":0,"devices_offline":0}},"model":"engy-glm-5.2-high","events":[],"next":0}`
 	if line, err := json.Marshal(empty); err != nil || string(line) != idle {
 		t.Fatalf("the unreported reply changed: %s, %v", line, err)
 	}

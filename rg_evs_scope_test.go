@@ -7,6 +7,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"slices"
 	"strings"
@@ -317,13 +318,18 @@ func TestRgEvsVerifiedVersionsComeTogether(t *testing.T) {
 		content: content, refKey: make([]byte, 32), refId: listing.RefId, version: listing.HeadVersion, query: query, chunkBytes: 65536, winners: indexNewMergeWinners(),
 		ahead: func(name string, count int) []string { return names[slices.Index(names, name)+1:] },
 	}
-	// the index holds c.txt, at the version its one push wrote, without the words asked for
+	// the index holds c.txt, at the version its one push wrote, without the words asked for: a new path's versions start
+	// past the ref's own, so the file says which
+	written, err := world.repo.ReadHead(t.Context(), &EvsReadArgs{Path: "c.txt"}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
 	key, err := indexDocKey(candidates.refKey, candidates.refId, []byte("c.txt"), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	keys := indexTrigrams([]byte("omega"))
-	candidates.winners.consider(&indexMergeCandidate{kind: indexEntryFull, key: key, version: 1, keys: keys, row: &indexRow{
+	candidates.winners.consider(&indexMergeCandidate{kind: indexEntryFull, key: key, version: written.Version, keys: keys, row: &indexRow{
 		docKind: indexDocFile, locator: "c.txt", byteCount: uint64(len("omega\n")), trigramCount: uint64(len(keys)),
 	}})
 	counted := &rgCountingHandler{handler: world.writer.server}

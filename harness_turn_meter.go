@@ -422,6 +422,13 @@ func (self *harnessAgent) startMeter(at time.Time) {
 	}
 }
 
+// When the run took its first prompt, zero before it did.
+func (self *harnessAgent) meterStarted() time.Time {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.meter.started
+}
+
 // Older messages held Pi's usage. Convert their cost back to the native unit
 // once on reopen. New messages carry the integer usage directly.
 func harnessLegacyUsage(usage *HarnessPiUsage) *InferUsage {
@@ -552,7 +559,7 @@ func (self *harnessAgent) settleMeter(ctx context.Context, response *harnessResp
 		settled.ElapsedMs = max(0, at.Sub(meter.started).Milliseconds())
 	}
 	if response.Billing == harnessMeterCompute {
-		settled.BudgetLeft = harnessMeterBudget(self.spec.Budget, settled.RunNanoUsd, left)
+		settled.BudgetLeft = harnessMeterBudget(self.currentBudget(), settled.RunNanoUsd, left)
 		settled.CostLimitNanoUsd = self.costStop(response.Billing)
 		if cap := settled.CostLimitNanoUsd; cap > 0 {
 			room := cap - min(cap, settled.RunNanoUsd)
