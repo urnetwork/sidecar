@@ -232,6 +232,13 @@ func (self *templateMachineReport) suite(reader string, data []byte) error {
 
 // Missing evidence is a broken check even if the process exited successfully.
 func templateRunnerReport(reader string, data []byte, exit int) (*templateMachineReport, error) {
+	if findings, known, err := templateToolFindings(reader, data, exit); known {
+		if err != nil {
+			return nil, err
+		}
+		return &templateMachineReport{findings: findings}, nil
+	}
+	reader, exit = templateNextest(reader, exit)
 	if exit < 0 || exit > 1 {
 		return nil, errTemplateReport
 	}
@@ -244,8 +251,6 @@ func templateRunnerReport(reader string, data []byte, exit int) (*templateMachin
 		err = result.bazel(data)
 	case "junit", "vitest", "test2json":
 		err = result.suite(reader, data)
-	case "mutation", "pit":
-		result.findings, err = templateMutantFindings(reader, data)
 	default:
 		result.findings, err = templateReadCheck(reader, data, exit)
 	}

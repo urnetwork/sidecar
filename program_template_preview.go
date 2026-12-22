@@ -215,6 +215,11 @@ func templateChanges(before, after *Program) []ProgramTemplateChange {
 	return changes
 }
 
+// Whether two nodes say the same, whatever their comments and style.
+func templateSameNode(a, b *yaml.Node) bool {
+	return a.Kind == b.Kind && a.Tag == b.Tag && a.Value == b.Value && slices.EqualFunc(a.Content, b.Content, templateSameNode)
+}
+
 // Parses both mappings. Preserve existing scalars and comments, add missing keys and extend
 // string sets. An incompatible existing shape is a proposal beside the original.
 func templateMergeConfig(before, after string) (string, bool) {
@@ -250,6 +255,9 @@ func templateMergeConfig(before, after string) (string, bool) {
 				}
 			}
 		case yaml.SequenceNode:
+			if templateSameNode(dst, src) {
+				return true
+			}
 			for _, value := range src.Content {
 				if value.Kind != yaml.ScalarNode || value.Tag != "!!str" {
 					return false
@@ -525,8 +533,8 @@ func (preview *ProgramTemplatePreview) detectChecks(template *ProgramTemplate, s
 }
 
 // Every file template writes for the checks the preview detected: its own, the verified pins and the CI job.
-func (preview *ProgramTemplatePreview) writtenFiles(template *ProgramTemplate, options map[string]bool) ([]ProgramTemplateFile, error) {
-	files := slices.DeleteFunc(slices.Clone(template.Install), func(file ProgramTemplateFile) bool {
+func (preview *ProgramTemplatePreview) writtenFiles(template *ProgramTemplate, files map[string]string, options map[string]bool) ([]ProgramTemplateFile, error) {
+	written := slices.DeleteFunc(slices.Clone(template.Install), func(file ProgramTemplateFile) bool {
 		return !options[file.When] || file.Language != "Any" && !slices.Contains(preview.Languages, file.Language)
 	})
 	if len(preview.MissingPins) == 0 {
@@ -534,12 +542,12 @@ func (preview *ProgramTemplatePreview) writtenFiles(template *ProgramTemplate, o
 		if err != nil {
 			return nil, err
 		}
-		files = append(files, ProgramTemplateFile{Path: ".ur/" + template.Id + "/manifest.json", Language: "Any", Strategy: "beside", Content: string(manifest) + "\n"})
+		written = append(written, ProgramTemplateFile{Path: ".ur/" + template.Id + "/manifest.json", Language: "Any", Strategy: "beside", Content: string(manifest) + "\n"})
 	}
 	if preview.Actions {
-		files = append(files, ProgramTemplateFile{Path: ".github/workflows/ur-" + template.Id + ".yml", Strategy: "beside", Language: "Any", Content: templateWorkflow(preview)})
+		written = append(written, templateWorkflowFile(preview, files))
 	}
-	return files, nil
+	return written, nil
 }
 
 // Determines the exact install output and the budget the standing gate will accept.
@@ -581,7 +589,7 @@ func (self *ProgramStanding) detectTemplate(request *ProgramTemplateRequest, pro
 	}
 	options := preview.detectChecks(template, snapshot)
 	if len(preview.Checks) != 0 {
-		files, err := preview.writtenFiles(template, options)
+		files, err := preview.writtenFiles(template, snapshot.Files, options)
 		if err != nil {
 			return nil, err
 		}
@@ -589,7 +597,7 @@ func (self *ProgramStanding) detectTemplate(request *ProgramTemplateRequest, pro
 		written := map[string]string{}
 		if previous != nil {
 			prior := &ProgramTemplatePreview{Template: template.Id, Actions: preview.Actions}
-			priorFiles, err := prior.writtenFiles(previous.Program.Template, prior.detectChecks(previous.Program.Template, snapshot))
+			priorFiles, err := prior.writtenFiles(previous.Program.Template, snapshot.Files, prior.detectChecks(previous.Program.Template, snapshot))
 			if err != nil {
 				return nil, err
 			}
@@ -610,7 +618,11 @@ func (self *ProgramStanding) detectTemplate(request *ProgramTemplateRequest, pro
 				} else {
 					change.Action = "beside"
 					if file.Strategy == "merge" {
-						if merged, ok := templateMergeConfig(before, file.Content); ok {
+						mergeConfig := templateMergeConfig
+						if path.Ext(file.Path) == ".toml" {
+							mergeConfig = templateMergeToml
+						}
+						if merged, ok := mergeConfig(before, file.Content); ok {
 							change.Action = "merge"
 							change.After = merged
 						}
@@ -686,53 +698,4 @@ func (self *ProgramStanding) detectTemplate(request *ProgramTemplateRequest, pro
 	preview.CanInstall = preview.RunnerId != (Id{}) && preview.Runner != "" && preview.Model != "" && len(preview.Checks) > 0 && len(preview.MissingPins) == 0 && !preview.Proposal
 	preview.baseLocks = locks
 	return preview, nil
-}
-
-// Builds a repository-owned workflow from the release's commands alone. A skipped job fails the aggregate.
-func templateWorkflow(preview *ProgramTemplatePreview) string {
-	var result strings.Builder
-	result.WriteString(`name: ur-` + preview.Template + `
-on:
-  pull_request:
-  push:
-  schedule:
-    - cron: '0 6 * * 1'
-permissions:
-  contents: read
-env:
-  DO_NOT_TRACK: "1"
-  GOTOOLCHAIN: local
-  GOTELEMETRY: "off"
-  UV_OFFLINE: "1"
-  NEXT_TELEMETRY_DISABLED: "1"
-jobs:
-  checks:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - run: |
-          set -euo pipefail
-          if [ -f mise.lock ]; then mise install --locked; fi
-`)
-	for _, check := range preview.Checks {
-		command := strings.Join(check.Command, " ")
-		if check.Tool == "golangci-lint" {
-			result.WriteString("          if [ -n \"${GITHUB_BASE_REF:-}\" ]; then\n            " + command + " --new-from-merge-base=\"origin/$GITHUB_BASE_REF\"\n          else\n            " + command + "\n          fi\n")
-		} else {
-			result.WriteString("          " + command + "\n")
-		}
-	}
-	if preview.Template == "ci-gate" {
-		result.WriteString(`  ur-gate:
-    if: always()
-    needs: [checks]
-    runs-on: ubuntu-latest
-    steps:
-      - run: test "${{ needs.checks.result }}" = success
-`)
-	}
-	return result.String()
 }

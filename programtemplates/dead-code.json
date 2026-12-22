@@ -39,6 +39,23 @@
         "holds": false
       },
       {
+        "language": "Go",
+        "tool": "go fix",
+        "version": "1.27.5",
+        "licence": "BSD-3-Clause",
+        "command": [
+          "go",
+          "fix",
+          "-diff",
+          "./..."
+        ],
+        "reader": "diff",
+        "config": [],
+        "whole": false,
+        "seconds": 600,
+        "holds": false
+      },
+      {
         "language": "TypeScript and JavaScript",
         "tool": "knip",
         "version": "6.54.0",
@@ -48,7 +65,7 @@
           "--reporter",
           "json"
         ],
-        "reader": "json",
+        "reader": "knip",
         "config": [],
         "whole": false,
         "seconds": 600,
@@ -63,7 +80,7 @@
           "vulture",
           "."
         ],
-        "reader": "paths",
+        "reader": "vulture",
         "config": [],
         "whole": false,
         "seconds": 600,
@@ -78,7 +95,7 @@
           "cargo",
           "shear"
         ],
-        "reader": "paths",
+        "reader": "shear",
         "config": [],
         "whole": false,
         "seconds": 600,
@@ -86,6 +103,12 @@
       }
     ],
     "install": [
+      {
+        "language": "Rust",
+        "path": ".config/nextest.toml",
+        "strategy": "merge",
+        "content": "[profile.ci]\nflaky-result = \"fail\"\n[profile.ci.junit]\npath = \"junit.xml\"\n"
+      },
       {
         "language": "Any",
         "path": ".ur/dead-code/env",
@@ -96,10 +119,10 @@
         "language": "Any",
         "path": ".ur/dead-code/pins.json",
         "strategy": "adopt",
-        "content": "{\n  \"deadcode\": \"0.53.0\",\n  \"knip\": \"6.54.0\",\n  \"vulture\": \"2.16\",\n  \"cargo-shear\": \"1.14.1\"\n}\n"
+        "content": "{\n  \"deadcode\": \"0.53.0\",\n  \"knip\": \"6.54.0\",\n  \"vulture\": \"2.16\",\n  \"cargo-shear\": \"1.14.1\",\n  \"go fix\": \"1.27.5\"\n}\n"
       }
     ],
     "evals": []
   },
-  "checks": "deadcode, knip, vulture, cargo-shear."
+  "checks": "deadcode, go fix, knip, vulture, cargo-shear."
 }
