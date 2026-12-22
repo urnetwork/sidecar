@@ -96,7 +96,8 @@ func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, foll
 	removeForward := running.RegisterEffectLookup(sidecar.SidecarActionForward, grants.Lookup)
 	removeRules := filer.Register()
 	gate, removeGate, err := running.InstallApprovalGateIfAbsent(&sidecar.ApprovalGateSources{
-		Grants: engine,
+		Grants:      engine,
+		Activations: sidecar.NewAclGrantActivations(engine, client),
 		States: func() (sidecar.ApprovalStates, error) {
 			return follower.ApprovalStates(client)
 		},
