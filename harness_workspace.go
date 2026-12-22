@@ -159,11 +159,6 @@ func (self *harnessWorkspace) Usage() (int64, error) {
 	return total, err
 }
 
-// Whether the workspace is the agents' container's own files, not a tree here.
-func (self *harnessWorkspace) onContainer() bool {
-	return self.container != nil
-}
-
 // Whether any folder holds a git repository.
 func (self *harnessWorkspace) holdsClone() (bool, error) {
 	if err := self.usable(); err != nil {

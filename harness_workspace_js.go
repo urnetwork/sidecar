@@ -36,10 +36,6 @@ func (self *harnessMemoryWorkspace) followFolder(string) error { return nil }
 
 // Nor a container to open again.
 func (self *harnessMemoryWorkspace) again() (*harnessMemoryWorkspace, error) { return nil, nil }
-
-// A page runs no agents' container.
-func (self *harnessMemoryWorkspace) onContainer() bool { return false }
-
 // A page's writer gets no copy of its parent's clones (harness_child_branch_js.go).
 func (self *harnessMemoryWorkspace) holdsClone() (bool, error) {
 	return false, nil
