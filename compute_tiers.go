@@ -3,7 +3,11 @@
 // Compute plans and the decision shared by every client (§48.15).
 package sidecar
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"fmt"
+	"time"
+)
 
 // A network or compute plan, in the order the plan sheet displays it.
 type ComputePlan struct {
@@ -161,6 +165,18 @@ type ComputeTierReview struct {
 	Tier         ComputeTier   `json:"tier"`
 	MonthNanoUsd int64         `json:"month_nano_usd"`
 	Current      ComputePeriod `json:"current"`
+}
+
+// What a smaller plan's review tells the person before they confirm: the plan they paid for runs to its end, and only
+// the next renewal is the smaller one's, at its price, so nothing is charged or given back today (D-BAL-8). Empty for
+// a larger plan or a first one, which start at once.
+func (self *ComputeTierReview) RenewalLine() string {
+	current, ok := ParseComputeTier(self.Current.Tier)
+	if !ok || current <= self.Tier || self.Current.EndMs <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s starts when %s renews on %s", self.Tier.Name(), current.Name(),
+		time.UnixMilli(self.Current.EndMs).UTC().Format("Jan 2, 2006"))
 }
 
 // The exact change the control app or CLI presents to the person.

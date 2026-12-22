@@ -431,6 +431,12 @@ func urComputeCheckout(ctx context.Context, cli *urCli, network string, args *si
 		return err
 	}
 	if checkout.Changed {
+		if review != nil {
+			if line := review.RenewalLine(); line != "" {
+				cli.printf("changed    %s\n", line)
+				return nil
+			}
+		}
 		cli.printf("changed    %s on Stripe, prorated; its grant lands once the invoice is paid\n", args.Tier.Name())
 		return nil
 	}
