@@ -1030,7 +1030,10 @@ type harnessQueued struct {
 	answers *harnessAgentWaitTarget
 	// what the Harness decided for the person in text, which the prompt that hears it lists at its end
 	decisions []HarnessQuestionDecision
-	wake      bool
+	// The decided call whose result text tells, for the check of the prompt that hears it (§31.7); nil for a call that
+	// never ran.
+	decided *harnessCallResult
+	wake    bool
 	// a wake that opens a prompt of its own once no work remains, rather than joining the turn that runs
 	followUp bool
 	text     string
@@ -1528,6 +1531,7 @@ type harnessInput struct {
 	job       string
 	step      *harnessStepReceipt
 	decisions []HarnessQuestionDecision
+	decided   *harnessCallResult
 	text      string
 	images    [][]byte
 	origin    *HarnessOrigin
