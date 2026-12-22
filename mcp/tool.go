@@ -286,6 +286,15 @@ func mcpImportPrivateRepo(kind protocol.RepoKind) bool {
 		kind == protocol.RepoKind_REPO_KIND_UNSPECIFIED
 }
 
+// The reads that take the private mark whatever they name (§7.8): the person's mail, calendar and connections.
+func mcpImportPrivateTool(name string) bool {
+	switch name {
+	case "mail_list", "mail_read", sidecar.CalendarToolList, sidecar.ServiceToolConnectionsList:
+		return true
+	}
+	return false
+}
+
 // Never infer privacy from search terms. Inspect the actual returned
 // identities, including the highlighted rows of grouped hits.
 func mcpImportPrivateHits(network McpToolNetwork, value any) bool {
@@ -332,7 +341,7 @@ func mcpImportCall(ctx context.Context, call *McpCall, network McpToolNetwork, s
 		call.Session.server.binder == nil || call.Taint(ctx, sidecar.RunTaintEnclaveContainer) != nil || !call.Tainted() {
 		return nil, errMcpImportHeld
 	}
-	ctx, err := scope.AdmitTool(ctx, call.NetworkId, call.RunId, mcpCallAgentId(call), name, args, write || private)
+	ctx, err := scope.AdmitCall(ctx, call.NetworkId, call.RunId, mcpCallAgentId(call), name, args, write, private)
 	if err != nil {
 		return nil, errMcpImportHeld
 	}
@@ -441,7 +450,7 @@ func mcpRunTool[In, Out any](
 	scope := mcpImportScope(network)
 	private := false
 	if scope != nil {
-		private = spec.Name == sidecar.ServiceToolConnectionsList
+		private = mcpImportPrivateTool(spec.Name)
 		for _, access := range accesses {
 			if access.Resource.Kind == sidecar.AclResourceRepo && mcpImportPrivateRepo(network.RepoKind(access.Resource.RepoId)) {
 				private = true

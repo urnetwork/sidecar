@@ -11,8 +11,8 @@
 // A fault acts on the calls it matches, in the order planned, and counts where it acted: a refusal, or a drop before
 // the party did anything; an answer lost after the party did its part, which a sender must not repeat; and a hold,
 // before or after, that a test releases. SetDown is the whole party gone. A call the party was not scripted for is
-// answered 501 and kept, and Check answers ErrOutsidePartyUnscripted for it, so a test that ends with Check cannot
-// pass over a request nobody planned.
+// answered 501 and kept, and one for a host it does not serve 421; Check answers ErrOutsidePartyUnscripted or
+// ErrOutsidePartyUnserved for it, so a test that ends with Check cannot pass over a request nobody planned.
 //
 // HTTP/1.1 only, so a dropped answer closes its connection. Safe for concurrent use.
 
@@ -237,7 +237,7 @@ func NewOutsideParty(name string, clock Clock, handler http.Handler, settings *O
 		self.plainHosts[strings.ToLower(host)] = true
 	}
 	self.server = &http.Server{
-		Handler:           self.Handler(),
+		Handler:           http.HandlerFunc(self.serveOwn),
 		ReadHeaderTimeout: settings.ReadHeaderTimeout,
 		// a client that hangs up mid-handshake is the client's to report
 		ErrorLog: log.New(io.Discard, "", 0),
@@ -262,7 +262,7 @@ func NewOutsideParty(name string, clock Clock, handler http.Handler, settings *O
 			host := strings.ToLower(hello.ServerName)
 			if host == "" {
 				// a client that dialed the loopback address itself names no host
-				host = "127.0.0.1"
+				host, _, _ = net.SplitHostPort(self.TlsAddress())
 			} else if !self.serves(host, true) {
 				return nil, fmt.Errorf("%w: %q", ErrOutsidePartyUnserved, host)
 			}
@@ -539,9 +539,30 @@ func (self *OutsideParty) Close() {
 	self.serving.Wait()
 }
 
-// The party behind another server's TLS: the same answers, faults and log. Such a call has no connection number.
+// The party behind another server's TLS: the same answers, faults and log. Such a call has no connection number, and
+// which hosts reach the party is that server's to say.
 func (self *OutsideParty) Handler() http.Handler {
-	return http.HandlerFunc(self.serveHttp)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { self.serveHttp(w, r, 0, nil) })
+}
+
+// A call on one of the party's own listeners, which a client may have dialed by address while naming any host.
+func (self *OutsideParty) serveOwn(w http.ResponseWriter, r *http.Request) {
+	connectionId, _ := r.Context().Value(outsidePartyConnectionKey{}).(uint64)
+	host := outsidePartyHost(r)
+	address, _, _ := net.SplitHostPort(self.settings.ListenAddress)
+	var hostErr error
+	if host != address && !self.serves(host, r.TLS != nil) {
+		hostErr = fmt.Errorf("%w: %q", ErrOutsidePartyUnserved, host)
+	}
+	self.serveHttp(w, r, connectionId, hostErr)
+}
+
+// The host a request names, without its port.
+func outsidePartyHost(r *http.Request) string {
+	if host, _, err := net.SplitHostPort(r.Host); err == nil {
+		return strings.ToLower(host)
+	}
+	return strings.ToLower(r.Host)
 }
 
 // An answer held back until the party knows whether it goes.
@@ -592,12 +613,7 @@ func outsidePartyUnscripted(w http.ResponseWriter, detail string) {
 	http.Error(w, err.Error(), http.StatusNotImplemented)
 }
 
-func (self *OutsideParty) serveHttp(w http.ResponseWriter, r *http.Request) {
-	host := r.Host
-	if splitHost, _, err := net.SplitHostPort(host); err == nil {
-		host = splitHost
-	}
-	connectionId, _ := r.Context().Value(outsidePartyConnectionKey{}).(uint64)
+func (self *OutsideParty) serveHttp(w http.ResponseWriter, r *http.Request, connectionId uint64, hostErr error) {
 	body, readErr := io.ReadAll(io.LimitReader(r.Body, self.settings.RequestMaxByteCount+1))
 	isTooLong := self.settings.RequestMaxByteCount < int64(len(body))
 	if isTooLong {
@@ -608,7 +624,7 @@ func (self *OutsideParty) serveHttp(w http.ResponseWriter, r *http.Request) {
 		Time:         self.clock.Now(),
 		Tls:          r.TLS != nil,
 		Method:       r.Method,
-		Host:         strings.ToLower(host),
+		Host:         outsidePartyHost(r),
 		Path:         r.URL.Path,
 		RawQuery:     r.URL.RawQuery,
 		Header:       r.Header.Clone(),
@@ -622,6 +638,9 @@ func (self *OutsideParty) serveHttp(w http.ResponseWriter, r *http.Request) {
 		defer self.stateLock.Unlock()
 		self.calls = append(self.calls, call)
 		call.Index = len(self.calls)
+		if hostErr != nil {
+			return nil
+		}
 		fault := self.takeFaultWithLock(call)
 		if fault != nil {
 			call.Fault = fault.args.Kind
@@ -649,6 +668,9 @@ func (self *OutsideParty) serveHttp(w http.ResponseWriter, r *http.Request) {
 	case kind == OutsidePartyFaultDrop:
 		finish(0, nil)
 		panic(http.ErrAbortHandler)
+	case hostErr != nil:
+		answer.err = hostErr
+		http.Error(answer, hostErr.Error(), http.StatusMisdirectedRequest)
 	case kind == OutsidePartyFaultRefuse:
 		fault.writeRefusal(answer)
 	case isTooLong:

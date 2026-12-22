@@ -181,6 +181,9 @@ type SafetyAutoFacts struct {
 	Text string
 	// The daemon's credentials; nil holds the secret rule, since what would leave cannot be checked against them.
 	Secrets SafetySecretMatcher
+	// What would leave asks for a value only the person holds (§37.14), which holds the secret rule: Text shows the
+	// stand-in and never the value, so no pattern finds it.
+	HumanInput bool
 	// A message to support from a run carrying the private mark (27).
 	PrivateData bool
 	// A message to support naming a file (27).
@@ -218,7 +221,7 @@ func SafetyAutoFields(kind SidecarActionKind, facts *SafetyAutoFacts, settings *
 	add(facts.PrivateContainer, SafetyRulePrivateContainer)
 	// a budget past the bound in any period: a month's can be spent in a day
 	add(facts.LaunchBudget != nil && uint64(settings.AmountRuleNanoUsd) < facts.LaunchBudget.AmountNanoUsd, SafetyRuleAmount)
-	add(SafetySecretHolds(facts.Text, facts.Secrets), SafetyRuleSecret)
+	add(facts.HumanInput || SafetySecretHolds(facts.Text, facts.Secrets), SafetyRuleSecret)
 	add(SafetyHiddenText(facts.Text), SafetyRuleHiddenText)
 	add(facts.PrivateData, SafetyRulePrivateData)
 	add(facts.Attachment, SafetyRuleAttachment)

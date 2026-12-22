@@ -2,7 +2,9 @@
 //
 //	ur storage status          where the network's content lives, as this device sees it: the owner's sentence and
 //	                           which device holds it, then the mode, its holder, the holder's disk figures, this
-//	                           device's cache, the queue and the migrations waiting (storage.status)
+//	                           device's cache, the queue and the migrations waiting (storage.status); then, for a
+//	                           hosted store on credits, what it holds, what is set aside for it and why
+//	                           (DESIGN-COMPUTE.md §48.11)
 //	ur storage join [<device>] joins the network's store another device holds (cmd_storage_join.go)
 //	ur storage cap <size>|none the held store's cap, which refuses the network's writes that add payload once
 //	                           reached: asked y/N on /dev/tty, then sent confirmed (storage.cap, a Confirm method)
@@ -74,6 +76,9 @@ func runUrStorage(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		for _, line := range urStorageStatusLines(reply.Storage) {
 			cli.printf("%s\n", line)
 		}
+		if reply.Storage != nil && reply.Storage.Mode == "hosted" {
+			return printUrStorageReserve(ctx, cli, network)
+		}
 		return nil
 	case urOptionBool(options, "join"):
 		return runUrStorageJoin(ctx, cli, network, urOptionString(options, "<device>"))
@@ -88,6 +93,23 @@ func runUrStorage(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	default:
 		return runUrStorageMigrate(ctx, cli, network, urOptionString(options, "--resolve"), urOptionString(options, "<choice>"))
 	}
+}
+
+// What a hosted store on credits holds and has set aside: the balance's reserve, none before the store's first hour. A
+// balance that cannot be read says so and leaves the status, which is already printed, standing.
+func printUrStorageReserve(ctx context.Context, cli *urCli, network string) error {
+	balance := &sidecar.ComputeBalance{}
+	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeBalance, &sidecar.DaemonComputeParams{Network: network}, false, balance); err != nil {
+		cli.printf("What is set aside for it cannot be read now: %v\n", err)
+		return nil
+	}
+	if balance.StorageReserve == nil {
+		return nil
+	}
+	for _, line := range sidecar.DefaultComputeStoragePrice().ReserveText(balance.StorageReserve) {
+		cli.printf("%s\n", line)
+	}
+	return nil
 }
 
 // ur storage cap: the person's yes on /dev/tty, then the confirmed call.

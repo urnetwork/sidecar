@@ -27,6 +27,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -143,6 +144,9 @@ func (self FakePackFiles) Digest() (string, error) {
 
 // The files below a folder, by their paths from it.
 func (self FakePackFiles) Folder(folder string) FakePackFiles {
+	if folder == "." {
+		return maps.Clone(self)
+	}
 	files := FakePackFiles{}
 	for name, file := range self {
 		if relative, ok := strings.CutPrefix(name, folder+"/"); ok {
@@ -217,6 +221,34 @@ func (self FakePackFiles) TarGz(root string) ([]byte, error) {
 		return nil, err
 	}
 	return data.Bytes(), nil
+}
+
+// The files of a gzipped tar, below its one top folder, as a repository's host serves a commit.
+func ReadFakePackTarGz(data []byte) (FakePackFiles, error) {
+	compressed, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	files := FakePackFiles{}
+	archive := tar.NewReader(compressed)
+	for {
+		header, err := archive.Next()
+		if errors.Is(err, io.EOF) {
+			return files, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		_, name, _ := strings.Cut(header.Name, "/")
+		if header.Typeflag != tar.TypeReg || name == "" {
+			continue
+		}
+		content, err := io.ReadAll(archive)
+		if err != nil {
+			return nil, err
+		}
+		files[name] = FakePackFile{Data: content, Executable: header.Mode&0o100 != 0}
+	}
 }
 
 // The tree as a .zip or .skill.

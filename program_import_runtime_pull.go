@@ -69,7 +69,13 @@ func (self *programImportRuntime) observeBranch(ctx context.Context, execution P
 		return ""
 	}
 	fetch, err := branch.fetch()
-	if err != nil || connection == (Id{}) || branch.Title == "" || branch.Body == "" {
+	if err != nil {
+		return ""
+	}
+	// Open work from this push on, whatever its person decides. The tip is the staged one once a proposal rewrote it.
+	left := tip
+	defer func() { self.fileBranch(ctx, execution, &branch, left) }()
+	if connection == (Id{}) || branch.Title == "" || branch.Body == "" {
 		return fetch
 	}
 	secrets, err := self.owner.member.SecretMatcher()
@@ -84,6 +90,9 @@ func (self *programImportRuntime) observeBranch(ctx context.Context, execution P
 		return fetch
 	}
 	proposal := review.proposal.clone()
+	if staged, err := evsGitOidDecodeHex([]byte(proposal.NewHead)); err == nil {
+		left = staged
+	}
 	proposal.Request, proposal.Action = Id{}, ProgramSha256{}
 	summary, err := programCanonicalJson(proposal)
 	if err != nil || SafetySecretHolds(string(summary), secrets) {
@@ -261,6 +270,7 @@ func (self *programImportOwner) authorizeImportPull(ctx context.Context, binding
 			return nil, errProgramPullParked
 		}
 		draft.completed.Store(&permit)
+		draft.filePull(ctx)
 		return grant.result, nil
 	}
 	return draft.runtime.spend(ctx, action, effect)

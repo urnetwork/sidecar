@@ -81,6 +81,11 @@ func (self *programImportOwner) ReplaceImport(ctx context.Context, previous *Pro
 	if err != nil {
 		return err
 	}
+	// Read while its entry still holds: a published update makes the enclave it replaces nobody's import.
+	replaced, err := self.importFacts(ctx, prior, self.importClock().Now().UTC().Format("2006-01"))
+	if err != nil {
+		return err
+	}
 	state, err := install()
 	if err != nil {
 		return err
@@ -89,7 +94,32 @@ func (self *programImportOwner) ReplaceImport(ctx context.Context, previous *Pro
 		state.installedEntryId == prior.installedEntryId || !validImportTransition(previous, state.Reference) {
 		return ErrProgramImportChanged
 	}
-	return self.SaveImport(ctx, state)
+	if err := self.SaveImport(ctx, state); err != nil {
+		return err
+	}
+	if err := replaced.retire(ctx, self.provider.importErase); err != nil {
+		return errors.Join(ErrProgramImportReplaced, err)
+	}
+	return nil
+}
+
+// Ends the enclave an update replaced, once the update is published: its machine stops, so it costs nothing more, and
+// its snapshot is erased, since the new one replaces it (§43.16; IMP-12). The person's one approval of the update names
+// no removal, so its settings stay listed as a stopped enclave, theirs to remove.
+func (self *programImportFacts) retire(ctx context.Context, erase func(context.Context, EnclaveLifecycleTarget, ProgramSha256) error) error {
+	card, err := self.lifecycle.Keeper.Card(ctx, self.target.EnclaveId)
+	if err != nil {
+		return err
+	}
+	if card.Target != self.target {
+		return ErrProgramImportChanged
+	}
+	if card.Running {
+		if err := self.lifecycle.stopReviewed(ctx, self.target, card, EnclaveStopRecord{Cause: EnclaveStopPerson}, nil); err != nil {
+			return err
+		}
+	}
+	return erase(ctx, self.target, self.observation.snapshot)
 }
 
 // A provisional lease can be returned only before any append attempt.
