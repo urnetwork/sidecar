@@ -623,8 +623,13 @@ func TestEnclaveLoopsSweepRemovedEnclaves(t *testing.T) {
 			if held {
 				kept = 2
 			}
-			if err := clock.AwaitDeadline(ctx, clock.Now().Add(orchestrator.settings.SweepInterval)); err != nil {
-				t.Fatalf("held %v: the sweep did not wait for its next pass: %v", held, err)
+			next := clock.Now().Add(orchestrator.settings.SweepInterval)
+			for {
+				pending, changed := clock.WatchTimers()
+				if slices.Contains(pending, next) {
+					break
+				}
+				testEnclaveRetentionReceive(t, ctx, changed)
 			}
 			db.mu.Lock()
 			count := len(db.data.lifecycle.records)
