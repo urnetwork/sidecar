@@ -210,6 +210,8 @@ type InferRequest struct {
 	cacheProgramId Id
 	cacheTaskType  string
 	cacheBurst     *harnessCacheBurst
+	// The program's agent a run's own turn counts for (infer_program_usage.go).
+	programUse *inferProgramUse
 }
 
 // Marks a final call for the provider's write policy. This dispatch hint never enters the journal.

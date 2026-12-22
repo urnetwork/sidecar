@@ -382,6 +382,9 @@ func (self *Sidecar) inferModels(ctx context.Context, filter *InferModelsFilter,
 		listing.deviceModel, _ = catalog.localDefault(true)
 		table.vouchPlans(listing)
 		listing.planOffers = self.planOffers(ctx, table)
+		if filter.TaskEstimate == nil {
+			listing.placeTask(table, PickerTask(filter.Task))
+		}
 		listing.Picker, err = BuildInferPicker(listing, table, PickerTask(filter.Task), filter.All, settings.Picks[filter.Task])
 		if err != nil {
 			return nil, err
