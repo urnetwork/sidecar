@@ -214,20 +214,23 @@ type SidecarComputePlatform interface {
 }
 
 // The compute service client's http client on sidecar's platform: the platform's compute transport where it carries
-// one (SidecarComputePlatform), nil otherwise, so the client builds its own under §6.9's rule.
+// one (SidecarComputePlatform); api's where the host's dials go through a proxy, as ur's do under HTTPS_PROXY (DESIGN
+// §18.9's rung 2, which gives everything), its TLS under §6.9's rule too; nil otherwise, so the client builds its own
+// under that rule.
 func sidecarComputeServiceHttpClient(sidecar *Sidecar) *http.Client {
 	if sidecar.settings == nil || sidecar.settings.Connect == nil {
 		return nil
 	}
-	platform, ok := sidecar.settings.Connect.Platform.(SidecarComputePlatform)
-	if !ok {
-		return nil
+	connectSettings := sidecar.settings.Connect
+	if platform, ok := connectSettings.Platform.(SidecarComputePlatform); ok {
+		if transport := platform.ComputeTransport(); transport != nil {
+			return newComputeServiceHttpClient(transport)
+		}
 	}
-	transport := platform.ComputeTransport()
-	if transport == nil {
-		return nil
+	if strategySettings := connectSettings.ClientStrategySettings; strategySettings != nil && strategySettings.ProxySettings != nil && sidecar.sidecarApi != nil {
+		return newComputeServiceHttpClient(sidecar.sidecarApi.Transport())
 	}
-	return newComputeServiceHttpClient(transport)
+	return nil
 }
 
 // GET path, its answer decoded into answer, at most maxByteCount bytes (ComputeServiceAnswerMaxByteCount where
