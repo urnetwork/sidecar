@@ -109,21 +109,27 @@ func fileOpenedDraft(target fileOpenTarget, session *harnessAgent, link *protoco
 			return nil, errHarnessDesignNotAllowed
 		}
 		session = workspace.agent
-	} else if session == nil {
-		return draft, nil
+	}
+	if err := bindFileSession(draft, session); err != nil {
+		return nil, err
+	}
+	return draft, nil
+}
+
+// Files an entry of the person's own act under the run of the session they act in, and under none where session is nil.
+func bindFileSession(draft *RecordDraft, session *harnessAgent) error {
+	if session == nil {
+		return nil
 	}
 	if session.run == nil {
-		return nil, errHarnessDesignNotAllowed
+		return errHarnessDesignNotAllowed
 	}
-	run := session.run
-	runId, agentId := run.Id(), run.AgentId()
+	runId, agentId := session.run.Id(), session.run.AgentId()
 	if agentId != session.id || agentId == (Id{}) || runId == (Id{}) {
-		return nil, errHarnessDesignNotAllowed
+		return errHarnessDesignNotAllowed
 	}
-	draft.NoSession = false
-	draft.RunId = &runId
-	draft.AgentId = &agentId
-	return draft, nil
+	draft.NoSession, draft.RunId, draft.AgentId = false, &runId, &agentId
+	return nil
 }
 
 // Redaction precedes hashing, the blob and the change. The written file
@@ -239,8 +245,12 @@ func (self *Sidecar) fileExportEnd(id, ticket string, destination *FileDestinati
 	label, _ := redactor.Redact([]byte(strings.Join(strings.Fields(destination.Target), " ")))
 	target := indexCutUtf8(string(label), DefaultRecordBodySettings().FileTargetByteCount)
 	body := &protocol.DisclosureBody{Act: RecordDisclosureActFile, Destination: kind, Target: target, File: link}
-	_, err = record.Writer().Append(&RecordDraft{Kind: RecordKindDisclosure, Source: RecordSourceApprover, NoSession: true, LogId: &vault, Body: body})
-	if err != nil {
+	draft := &RecordDraft{Kind: RecordKindDisclosure, Source: RecordSourceApprover, NoSession: true, LogId: &vault, Body: body}
+	// the exported link is the session's too, where the file was opened from one
+	if err := bindFileSession(draft, editor.store.sessionAgent()); err != nil {
+		return destination, err
+	}
+	if _, err := record.Writer().Append(draft); err != nil {
 		return destination, err
 	}
 	exported := session.result(HarnessFileExported, session.base, nil)

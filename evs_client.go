@@ -196,6 +196,10 @@ type EvsClient struct {
 	pins        *EvsPinStore
 	verifier    *EvsVerifier
 
+	// The pushes past each ref's names partition that a find read, by evsRefKey (evs_index_names_since.go): a map of no
+	// type, since the extension's legs build no names.
+	namesSince sync.Map
+
 	stateLock sync.Mutex
 	// the newest ref version a hint named, per repo and ref, which sends the next read past evs's head cache
 	hintedVersions map[evsRefKey]uint64

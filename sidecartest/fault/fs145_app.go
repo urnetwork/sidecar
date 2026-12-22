@@ -1,0 +1,588 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http && !sidecar_page
+
+// FS-145's enclaves made from an app (INTEGRATION.md, ENC-6; DESIGN-UI's CL5, CL9 and CL10). The world, its clouds, its
+// TEE and every check of a step are FS-145's (fs145.go); each create and delete is the person's act in an app attached
+// to the device's daemon, and each kind-19 card is approved on their phone while the app follows the create. The app is
+// the caller's (Fs145App): server's sidecare2e gives the apps' SDK, and this package's own test a daemon client.
+//
+//	labels      an indexer enclave on Google Cloud's TDX and an agents' enclave on AWS's SEV-SNP, each with the label,
+//	            the holder and the line of its machine on the plan, on the approval card and, once the device verified
+//	            the evidence and not before, on the machine's card; Google Cloud's SEV-SNP machine on the plan; and a
+//	            region that has no such machine, which plans and makes nothing on either cloud
+//	refused     another measurement, a rewritten boot disk, another machine's report and old collateral, on the clouds
+//	            that can show each: the app says which check refused it, the VM is gone and its disk is kept
+//	store       the holder of the network's store: no delete before the store moved, or before the person said "delete
+//	            the store too", its device revoked or not, and none before its device is revoked
+//
+// What the schedule leaves out: the store's designation, its move and the device's revocation are the Owner's signed
+// statements, posted as another of their devices posts them, since a guest here mounts no block device and so serves no
+// store, and no screen revokes an indexer enclave's device yet.
+
+package fault
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+	"github.com/urnetwork/sidecar/sidecartest"
+	"github.com/urnetwork/sidecar/sidecartest/computetest"
+)
+
+// An app the person works in, attached to the world's device.
+type Fs145App interface {
+	// Attaches to the device's daemon at its control socket.
+	Open(socketPath string) error
+	// The plan's sheet, before anything is made.
+	Plan(ctx context.Context, plan *sidecar.CloudPlanArgs) (*Fs145AppPlan, error)
+	// The person creates what the plan's sheet shows, and the app follows it: each step as the app shows it, the
+	// channel closed after the last.
+	Create(ctx context.Context, plan *Fs145AppPlan) (<-chan *Fs145AppResource, error)
+	// The person opens the stack again, or tries it again.
+	Resume(ctx context.Context, stackId sidecar.Id) (<-chan *Fs145AppResource, error)
+	// The machine's card.
+	Resource(ctx context.Context, stackId sidecar.Id) (*Fs145AppResource, error)
+	// The person deletes the machine, and with deleteStore says "delete the store too".
+	Delete(ctx context.Context, stackId sidecar.Id, deleteStore bool) error
+	Close()
+}
+
+// A plan as the app shows it.
+type Fs145AppPlan struct {
+	// what Create takes
+	PlanId      sidecar.Id
+	MachineType string
+	// tdx or sev-snp
+	Confidential string
+	Label        string
+	Holder       string
+	Disclosure   string
+}
+
+// A machine as the app shows it.
+type Fs145AppResource struct {
+	StackId sidecar.Id
+	// creating, running, deleted, failed or one of the VM's own
+	State string
+	// creating's: the step under way
+	Step   string
+	Label  string
+	Holder string
+	// failed's
+	Code    string
+	Message string
+}
+
+// A refusal as the app shows it.
+type Fs145AppError struct {
+	Code    string
+	Message string
+}
+
+// The code and its words, as the daemon's own error reads.
+func (self *Fs145AppError) Error() string {
+	if strings.HasPrefix(self.Message, self.Code) {
+		return self.Message
+	}
+	return self.Code + ": " + self.Message
+}
+
+const (
+	// the app's words for a machine being made, one made and one refused
+	fs145AppCreating = "creating"
+	fs145AppRunning  = "running"
+	fs145AppFailed   = "failed"
+)
+
+// How often a step looks at a create the app follows, and how long it follows one, in real time: the app reads the
+// daemon on a real clock.
+const (
+	fs145AppPoll    = 20 * time.Millisecond
+	fs145AppTimeout = 2 * time.Minute
+)
+
+// The steps after which the device's own check of the machine is done, so a card may name its label.
+var fs145AppVerifiedSteps = []string{sidecar.CloudStepAdmit, sidecar.CloudStepDesignate}
+
+// What the plan's sheet of an enclave on cloud must say in a machine of the shape (§4.3's labels; DESIGN-UI's CL5).
+func fs145AppExpected(cloud string, shape string) *Fs145AppPlan {
+	switch {
+	case cloud == sidecar.CloudGcp && shape == fs145TdxShape:
+		return &Fs145AppPlan{
+			MachineType: "c3-standard-4", Confidential: "tdx", Label: string(sidecar.ComputeLabelA1), Holder: "Google Cloud",
+			Disclosure: "Your devices check everything it boots",
+		}
+	case cloud == sidecar.CloudGcp:
+		return &Fs145AppPlan{
+			MachineType: "n2d-standard-2", Confidential: "sev-snp", Label: string(sidecar.ComputeLabelAp), Holder: "Google Cloud",
+			Disclosure: "Your devices check its chip's report and its firmware. Google vouches for the rest of what it boots",
+		}
+	}
+	return &Fs145AppPlan{
+		MachineType: "m6a.large", Confidential: "sev-snp", Label: string(sidecar.ComputeLabelAp), Holder: "AWS",
+		Disclosure: "AWS, and whoever holds this AWS account, could change what it boots without your devices seeing",
+	}
+}
+
+// The plan's sheet in the app, which must say what the machine is.
+func fs145AppPlan(ctx context.Context, world *fs145World, args *sidecar.CloudPlanArgs) (*Fs145AppPlan, error) {
+	plan, err := world.app.Plan(ctx, args)
+	if err != nil {
+		return nil, err
+	}
+	want := fs145AppExpected(args.Cloud, args.Shape)
+	want.PlanId = plan.PlanId
+	if *plan != *want {
+		return nil, fmt.Errorf("the sheet of %s's %s shows %+v, not %+v", args.Cloud, args.Shape, plan, want)
+	}
+	return plan, nil
+}
+
+// One create the app follows.
+type fs145AppRun struct {
+	world *fs145World
+	name  string
+	plan  *sidecar.CloudPlanArgs
+	want  *Fs145AppPlan
+	// the last the app showed
+	shown *Fs145AppResource
+	// the kind-19 card was approved on the phone, and the person tried a create again
+	approved bool
+	resumed  bool
+}
+
+// The person makes name's stack from the plan's sheet, or opens it again, and follows it to its end: the phone approves
+// its kind-19 card, and the network's devices apply its admission as it waits for that. Its last step, or the app's
+// refusal.
+func fs145AppCreate(ctx context.Context, world *fs145World, args *sidecar.CloudPlanArgs, name string) (*sidecar.CloudCreateResult, error) {
+	run := &fs145AppRun{world: world, name: name, plan: args, want: fs145AppExpected(args.Cloud, args.Shape)}
+	stackId, known := world.lookup(name)
+	run.approved = known
+	var steps <-chan *Fs145AppResource
+	var err error
+	if known {
+		steps, err = world.app.Resume(ctx, stackId)
+	} else {
+		plan, planErr := fs145AppPlan(ctx, world, args)
+		if planErr != nil {
+			return nil, planErr
+		}
+		steps, err = world.app.Create(ctx, plan)
+	}
+	if err != nil {
+		return nil, err
+	}
+	until := time.After(sidecartest.Scaled(fs145AppTimeout))
+	for {
+		step, open, err := run.next(ctx, steps, until)
+		if err != nil {
+			return nil, err
+		}
+		if step != nil {
+			if err := run.show(step); err != nil {
+				return nil, err
+			}
+			switch step.State {
+			case fs145AppRunning:
+				record := world.world.Stacks().Record(step.StackId)
+				if !run.approved || record == nil {
+					return nil, fmt.Errorf("%s runs without its approval or its record", name)
+				}
+				return &sidecar.CloudCreateResult{Record: record, Label: sidecar.ComputeLabel(step.Label), Holder: step.Holder}, nil
+			case fs145AppCreating:
+			default:
+				if again, err := run.tryAgain(ctx, step); err != nil {
+					return nil, err
+				} else if again != nil {
+					steps = again
+					continue
+				}
+				return nil, &Fs145AppError{Code: step.Code, Message: step.Message}
+			}
+		}
+		if !open {
+			return nil, fmt.Errorf("the app left %s's create at %+v", name, run.shown)
+		}
+		if err := run.attend(ctx); err != nil {
+			return nil, err
+		}
+	}
+}
+
+// The app's next word on the create, nil where it says nothing for a poll, and whether it may say more. The step gives
+// up the baton while it waits, since the daemon runs the create.
+func (self *fs145AppRun) next(ctx context.Context, steps <-chan *Fs145AppResource, until <-chan time.Time) (*Fs145AppResource, bool, error) {
+	var step *Fs145AppResource
+	var err error
+	open := true
+	self.world.net.Barriers().Blocking(func() {
+		select {
+		case step, open = <-steps:
+		case <-time.After(fs145AppPoll):
+		case <-until:
+			err = fmt.Errorf("%s's create did not end; the app last showed %+v", self.name, self.shown)
+		case <-ctx.Done():
+			err = ctx.Err()
+		}
+	})
+	return step, open, err
+}
+
+// Keeps what the app shows, and holds its label to what the device knows: none before its own check of the machine
+// passed, and the plan's after.
+func (self *fs145AppRun) show(step *Fs145AppResource) error {
+	self.shown = step
+	label, holder := "", ""
+	if step.State == fs145AppRunning || slices.Contains(fs145AppVerifiedSteps, step.Step) {
+		label, holder = self.want.Label, self.want.Holder
+	}
+	if step.Label != label || step.Holder != holder {
+		return fmt.Errorf("at %s %s the app labels %s %q by %q, not %q by %q", step.State, step.Step, self.name, step.Label, step.Holder, label, holder)
+	}
+	return nil
+}
+
+// Presses Try again once, where the machine's evidence passed and the next step could not reach it: on T3 the overlay
+// session to a machine that has just come up is real I/O (fs145CreateWithRerun). Nil for any other end.
+func (self *fs145AppRun) tryAgain(ctx context.Context, step *Fs145AppResource) (<-chan *Fs145AppResource, error) {
+	if self.resumed || step.Code != sidecar.CloudCodeUnavailable || !slices.Contains(fs145AppVerifiedSteps, step.Step) {
+		return nil, nil
+	}
+	self.resumed = true
+	return self.world.app.Resume(ctx, step.StackId)
+}
+
+// Does what the create waits for while the daemon runs no step of it: the phone's approval of its card, once, or the
+// network's devices taking its admission.
+func (self *fs145AppRun) attend(ctx context.Context) error {
+	if self.shown == nil || self.world.world.Stacks().Record(self.shown.StackId) == nil {
+		return nil
+	}
+	if err := self.world.name(self.name, self.plan.Cloud); err != nil {
+		return err
+	}
+	wizard, err := self.world.world.Wizard()
+	if err != nil {
+		return err
+	}
+	status, err := wizard.Status(ctx, self.shown.StackId)
+	if err != nil {
+		return fmt.Errorf("the status of %s: %w", self.name, err)
+	}
+	record := status.Record
+	switch {
+	case status.Running || status.Code != "" || record == nil:
+	case status.Pending == "approval" && !self.approved:
+		return self.approve(ctx, record)
+	case status.Pending == "admission" && record.SidecarId != nil && !self.world.world.Admitted(*record.SidecarId):
+		// each settle moves the shared clock on, so one is enough
+		self.world.world.Settle()
+	}
+	return nil
+}
+
+// The phone's approval of the create's card, which names the machine, its place and its label, with nothing made and no
+// invite minted before it.
+func (self *fs145AppRun) approve(ctx context.Context, record *sidecar.CloudStackRecord) error {
+	approvals := self.world.approvals
+	if record.ApprovalId == nil || record.EnclaveId == nil || record.Step != sidecar.CloudStepNone || record.InviteCount != 0 || record.Resources != nil {
+		return fmt.Errorf("%s was not waiting for its approval alone: %+v", self.name, record)
+	}
+	request := approvals.Log().Request(*record.ApprovalId)
+	if request == nil || request.Request == nil || request.Action == nil || request.Action.Action.GetKind() != uint32(sidecar.SidecarActionEnclaveCreate) {
+		return fmt.Errorf("%s has no create card", self.name)
+	}
+	fields := request.Action.Action.GetEnclave()
+	if fields.GetProvider() != self.plan.Cloud || fields.GetRegion() != self.plan.Region || fields.GetShape() != self.plan.Shape ||
+		fields.GetLabel() != self.want.Label {
+		return fmt.Errorf("%s's card names %s's %s in %s as %q", self.name, fields.GetProvider(), fields.GetShape(), fields.GetRegion(), fields.GetLabel())
+	}
+	if _, held, err := fsCloudStackOf(self.world.fsCloudWorld, self.plan.Cloud, self.name); err != nil || held != nil {
+		return fmt.Errorf("%s was made before its approval: %+v, %v", self.name, held, err)
+	}
+	until := time.UnixMilli(request.Request.GetNotAfterMillis())
+	if err := approvals.Approve(ctx, *record.ApprovalId, 1, until, nil); err != nil {
+		return err
+	}
+	self.approved = true
+	return nil
+}
+
+// The person deletes the machine in the app; every reader then stands where the daemon does.
+func fs145AppDelete(ctx context.Context, world *fs145World, stackId sidecar.Id, deleteStore bool) error {
+	err := world.app.Delete(ctx, stackId, deleteStore)
+	world.world.Settle()
+	return err
+}
+
+// The shape FS-145's app world offers Google Cloud's TDX machine at; the default shapes name SEV-SNP ones alone.
+const fs145TdxShape = "cpu-4"
+
+// What the clouds of an app's world offer: Google Cloud's TDX machine beside its SEV-SNP one, each with an image the
+// policy pins, and the machines the app's own shapes name.
+func fs145AppOffer(world *fs145World) func(policy *sidecar.ComputePolicy, settings *sidecartest.CloudWorldSettings) {
+	return func(policy *sidecar.ComputePolicy, settings *sidecartest.CloudWorldSettings) {
+		snp := world.tee.tee.SnpProfile("gcp-snp-"+fs145ImageVersion, world.tee.snp)
+		for _, provider := range policy.Providers {
+			if provider.Id != sidecar.EnclaveProviderGcp {
+				continue
+			}
+			provider.Cpus = append(provider.Cpus, sidecar.ComputePolicyCpuSnp)
+			provider.Label = sidecar.ComputeLabelA1
+			snp.GuestVersion, snp.PayloadRootSha256 = provider.Profiles[0].GuestVersion, provider.Profiles[0].PayloadRootSha256
+			provider.Profiles = append(provider.Profiles, snp)
+		}
+		settings.OfferedMachines = true
+		settings.Cloud = sidecar.DefaultCloudSettings()
+		settings.Cloud.Clouds[sidecar.CloudGcp].ShapeMachineTypes[fs145TdxShape] = fs145AppExpected(sidecar.CloudGcp, fs145TdxShape).MachineType
+	}
+}
+
+// The app world, the app attached to its device once it stands.
+func newFs145AppWorld(app Fs145App) (*fs145World, []*Step) {
+	world := &fs145World{fsCloudWorld: newFsCloudWorld(), refused: map[sidecar.Id]bool{}, app: app, shapes: map[string]string{sidecar.CloudGcp: fs145TdxShape}}
+	world.offer = fs145AppOffer(world)
+	return world, []*Step{fs145Setup(world), fsCloudDo("person", world.fsCloudWorld, func(context.Context) error {
+		return app.Open(world.world.Host.SocketPath)
+	})}
+}
+
+// steps as a schedule, the app closed and the world ended after them, checked as FS-145 is.
+func fs145AppSchedule(id string, world *fs145World, steps []*Step) *Schedule {
+	steps = append(steps, fsCloudDo("person", world.fsCloudWorld, func(context.Context) error {
+		world.app.Close()
+		return nil
+	}), fs145Teardown(world))
+	return &Schedule{Id: id, Steps: steps, Check: []Invariant{FI(35), fs145Deletes(world)}, Tiers: []Tier{TierT2, TierT3}}
+}
+
+// The device's daemon starts again: it holds no pass, filing or sealed settings of a create it ran before.
+func fs145Restart(world *fs145World) *Step {
+	return fsCloudDo("device", world.fsCloudWorld, func(context.Context) error {
+		world.world.DropWizard()
+		return nil
+	})
+}
+
+// The machine's card in the app, once made: its label and holder stay beside its state.
+func fs145AppCard(world *fs145World, cloud string, shape string, name string) *Step {
+	return fsCloudDo("person", world.fsCloudWorld, func(ctx context.Context) error {
+		stackId, err := world.stack(name)
+		if err != nil {
+			return err
+		}
+		card, err := world.app.Resource(ctx, stackId)
+		if err != nil {
+			return err
+		}
+		want := fs145AppExpected(cloud, shape)
+		if card.StackId != stackId || card.State != fs145AppRunning || card.Label != want.Label || card.Holder != want.Holder || card.Code != "" {
+			return fmt.Errorf("%s's card shows %+v", name, card)
+		}
+		return nil
+	})
+}
+
+// ENC-6's labels (the file's header). restart starts the device's daemon again between the two machines.
+func Fs145AppLabels(net *Net, app Fs145App, restart bool) *Schedule {
+	world, steps := newFs145AppWorld(app)
+	steps = append(steps, fsCloudDo("person", world.fsCloudWorld, func(ctx context.Context) error {
+		// Google Cloud's SEV-SNP machine says that Google vouches for part of it, and a plain indexer claims nothing
+		snp := fs145Plan(sidecar.CloudGcp, sidecar.CloudKindAgentsEnclave)
+		if _, err := fs145AppPlan(ctx, world, &snp); err != nil {
+			return err
+		}
+		plain := fsCloudPlan(sidecar.CloudGcp)
+		if plan, err := app.Plan(ctx, &plain); err != nil || plan.Label != "" || plan.Holder != "" || plan.Disclosure != "" {
+			return fmt.Errorf("a plain indexer's sheet: %+v, %v", plan, err)
+		}
+		// a region with none of the machines
+		for cloud, region := range map[string]string{sidecar.CloudGcp: "us-east4", sidecar.CloudAws: "us-west-2"} {
+			none := fs145Plan(cloud, sidecar.CloudKindIndexerEnclave)
+			none.Region = region
+			if shape := world.shapes[cloud]; shape != "" {
+				none.Shape = shape
+			}
+			plan, err := app.Plan(ctx, &none)
+			var refusal *Fs145AppError
+			if !errors.As(err, &refusal) || refusal.Code != sidecar.CloudCodeNotOffered {
+				return fmt.Errorf("a plan in %s's %s, which has no such machine: %+v, %v", cloud, region, plan, err)
+			}
+		}
+		if records, invites := world.world.Stacks().StackIds(), world.world.Invites(); len(records) != 0 || len(invites) != 0 {
+			return fmt.Errorf("the sheets alone left %d records and %d invites", len(records), len(invites))
+		}
+		return nil
+	}),
+		fs145Admitted(world, sidecar.CloudGcp, sidecar.CloudKindIndexerEnclave, "indexer"),
+		fs145AppCard(world, sidecar.CloudGcp, fs145TdxShape, "indexer"),
+	)
+	if restart {
+		steps = append(steps, fs145Restart(world))
+	}
+	steps = append(steps,
+		fs145Admitted(world, sidecar.CloudAws, sidecar.CloudKindAgentsEnclave, "agents"),
+		fs145AppCard(world, sidecar.CloudAws, "cpu-2", "agents"),
+	)
+	return fs145AppSchedule("ENC-6 labels", world, steps)
+}
+
+// ENC-6's refusals (the file's header). restart starts the device's daemon again before the third.
+func Fs145AppRefusals(net *Net, app Fs145App, restart bool) *Schedule {
+	world, steps := newFs145AppWorld(app)
+	steps = append(steps,
+		fs145Admitted(world, sidecar.CloudGcp, sidecar.CloudKindIndexerEnclave, "indexer"),
+		fs145Admitted(world, sidecar.CloudAws, sidecar.CloudKindAgentsEnclave, "agents"),
+	)
+	// old collateral last on each cloud: AWS's marks every report of the chips' family
+	for index, refused := range []struct {
+		cloud string
+		fault fs145Fault
+	}{
+		{cloud: sidecar.CloudGcp, fault: fs145Fault{vector: computetest.FakeTeeFaultMeasurement, check: sidecar.AttestTeeCheckMeasurement}},
+		{cloud: sidecar.CloudAws, fault: fs145Fault{vector: computetest.FakeTeeFaultMeasurement, check: sidecar.AttestTeeCheckMeasurement}},
+		{cloud: sidecar.CloudGcp, fault: fs145Fault{vector: computetest.FakeTeeFaultRtmr, check: sidecar.AttestTeeCheckMeasurement}},
+		{cloud: sidecar.CloudGcp, fault: fs145Fault{copiedOf: "indexer", check: sidecar.AttestTeeCheckBinding}},
+		{cloud: sidecar.CloudAws, fault: fs145Fault{copiedOf: "agents", check: sidecar.AttestTeeCheckBinding}},
+		{cloud: sidecar.CloudGcp, fault: fs145Fault{vector: computetest.FakeTeeFaultCollateralExpired, check: sidecar.AttestTeeCheckCollateral}},
+		{cloud: sidecar.CloudAws, fault: fs145Fault{vector: computetest.FakeTeeFaultCollateralAged, check: sidecar.AttestTeeCheckCollateral}},
+	} {
+		if restart && index == 2 {
+			steps = append(steps, fs145Restart(world))
+		}
+		steps = append(steps, fs145Refused(world, refused.cloud, fmt.Sprintf("refused%d", index), refused.fault))
+	}
+	return fs145AppSchedule("ENC-6 refusals", world, steps)
+}
+
+// The sidecar of the machine a step named name.
+func fs145AppMachine(world *fs145World, name string) (*sidecartest.AdmissionDevice, sidecar.Id, error) {
+	stackId, err := world.stack(name)
+	if err != nil {
+		return nil, sidecar.Id{}, err
+	}
+	record := world.world.Stacks().Record(stackId)
+	if record == nil || record.SidecarId == nil {
+		return nil, sidecar.Id{}, fmt.Errorf("%s's record names no machine: %+v", name, record)
+	}
+	return &sidecartest.AdmissionDevice{Name: name, SidecarId: *record.SidecarId}, stackId, nil
+}
+
+// Names subject the network's store indexer, as the Owner's app does, or ends it.
+func fs145AppHolds(world *fs145World, subject *sidecartest.AdmissionDevice, retire bool) {
+	admission := world.world.Admission()
+	admission.MustLand(fsStorageIndexerSet(admission, admission.Owner(), subject, protocol.IndexerScope_INDEXER_SCOPE_NETWORK, retire))
+	world.world.Settle()
+}
+
+// The Owner removes the machine's device from the network.
+func fs145AppRevoke(world *fs145World, subject *sidecartest.AdmissionDevice) {
+	admission := world.world.Admission()
+	revocation := admission.Revocation(subject, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED, 0)
+	admission.MustLand(admission.Sign(admission.Owner(), bridge.SignedType_SIGNED_SIDECAR_REVOKE, revocation))
+	world.world.Settle()
+}
+
+// The person's delete, which the app must refuse with code, its machine, its disk and its record as they were.
+func fs145AppKept(ctx context.Context, world *fs145World, name string, deleteStore bool, code string) error {
+	_, stackId, err := fs145AppMachine(world, name)
+	if err != nil {
+		return err
+	}
+	record := world.world.Stacks().Record(stackId)
+	err = fs145AppDelete(ctx, world, stackId, deleteStore)
+	var refusal *Fs145AppError
+	if !errors.As(err, &refusal) || refusal.Code != code || refusal.Message == "" {
+		return fmt.Errorf("the delete of %s, the store too %t, was not refused %s: %w", name, deleteStore, code, err)
+	}
+	_, held, err := fsCloudStackOf(world.fsCloudWorld, record.Cloud, name)
+	if err != nil || held == nil || held.VmDeleted || held.State != sidecartest.FakeCloudRunning {
+		return fmt.Errorf("%s after a refused delete: %+v, %v", name, held, err)
+	}
+	return nil
+}
+
+// The person's delete, after which the cloud holds nothing of the machine and the device no record of it.
+func fs145AppGone(ctx context.Context, world *fs145World, name string, deleteStore bool) error {
+	_, stackId, err := fs145AppMachine(world, name)
+	if err != nil {
+		return err
+	}
+	cloud := world.world.Stacks().Record(stackId).Cloud
+	world.ask(stackId)
+	if err := fs145AppDelete(ctx, world, stackId, deleteStore); err != nil {
+		return fmt.Errorf("the delete of %s: %w", name, err)
+	}
+	if _, held, err := fsCloudStackOf(world.fsCloudWorld, cloud, name); err != nil || held == nil || held.State != sidecartest.FakeCloudGone {
+		return fmt.Errorf("%s after its delete: %+v, %v", name, held, err)
+	}
+	if record := world.world.Stacks().Record(stackId); record != nil {
+		return fmt.Errorf("%s's record stands after its delete: %+v", name, record)
+	}
+	return nil
+}
+
+// ENC-6's store rules (the file's header): Google Cloud's enclave holds the store until it moves to a device at home,
+// and AWS's until the person gives the store up. restart starts the device's daemon again while the first holds it.
+func Fs145AppStore(net *Net, app Fs145App, restart bool) *Schedule {
+	world, steps := newFs145AppWorld(app)
+	steps = append(steps,
+		fs145Admitted(world, sidecar.CloudGcp, sidecar.CloudKindIndexerEnclave, "indexer"),
+		fsCloudDo("person", world.fsCloudWorld, func(ctx context.Context) error {
+			machine, _, err := fs145AppMachine(world, "indexer")
+			if err != nil {
+				return err
+			}
+			fs145AppHolds(world, machine, false)
+			if err := fs145AppKept(ctx, world, "indexer", false, sidecar.CloudCodeHoldsStore); err != nil {
+				return err
+			}
+			return fs145AppKept(ctx, world, "indexer", true, sidecar.CloudCodeRevokeFirst)
+		}),
+	)
+	if restart {
+		steps = append(steps, fs145Restart(world))
+	}
+	steps = append(steps,
+		fsCloudDo("person", world.fsCloudWorld, func(ctx context.Context) error {
+			machine, _, err := fs145AppMachine(world, "indexer")
+			if err != nil {
+				return err
+			}
+			// the store moved home: the enclave's device goes first, then its machine
+			fs145AppHolds(world, world.world.Admission().Owner(), false)
+			fs145AppHolds(world, machine, true)
+			if err := fs145AppKept(ctx, world, "indexer", false, sidecar.CloudCodeRevokeFirst); err != nil {
+				return err
+			}
+			fs145AppRevoke(world, machine)
+			return fs145AppGone(ctx, world, "indexer", false)
+		}),
+		fs145Admitted(world, sidecar.CloudAws, sidecar.CloudKindIndexerEnclave, "second"),
+		fsCloudDo("person", world.fsCloudWorld, func(ctx context.Context) error {
+			machine, stackId, err := fs145AppMachine(world, "second")
+			if err != nil {
+				return err
+			}
+			fs145AppHolds(world, machine, false)
+			fs145AppHolds(world, world.world.Admission().Owner(), true)
+			if err := fs145AppKept(ctx, world, "second", false, sidecar.CloudCodeHoldsStore); err != nil {
+				return err
+			}
+			// the store is still on the machine's disk once its device is revoked, so the app still asks
+			fs145AppRevoke(world, machine)
+			if err := fs145AppKept(ctx, world, "second", false, sidecar.CloudCodeHoldsStore); err != nil {
+				return err
+			}
+			world.world.AcceptStoreLoss(stackId)
+			return fs145AppGone(ctx, world, "second", true)
+		}),
+	)
+	return fs145AppSchedule("ENC-6 store", world, steps)
+}

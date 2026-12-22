@@ -333,9 +333,14 @@ func RecordKindPiiExempt(kind RecordKind) bool {
 // Redact for text a body of kind holds: every secret replaced, and PII while it is hashed unless the kind is exempt
 // (RecordKindPiiExempt), so kinds 54 and 55 keep addresses and numbers as written.
 func (self *Redactor) RedactKind(kind RecordKind, text []byte) ([]byte, []RedactMatch) {
+	return self.RedactKindAt(kind, nil, text)
+}
+
+// RedactKind, the list told where the text was met, as RedactAt tells it.
+func (self *Redactor) RedactKindAt(kind RecordKind, where *RedactWhere, text []byte) ([]byte, []RedactMatch) {
 	key, pii := self.state()
 	defer clear(key)
-	return self.redactWith(key, text, pii && !RecordKindPiiExempt(kind), nil)
+	return self.redactWith(key, text, pii && !RecordKindPiiExempt(kind), where)
 }
 
 // Redact's marking: by the person's list where one applies and reads, else every candidate under key, PII when pii.

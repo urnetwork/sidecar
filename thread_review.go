@@ -43,14 +43,29 @@ type ThreadReviewRow struct {
 	SourceRunId   string `json:"sourceRunId,omitempty"`
 	SourceAgentId string `json:"sourceAgentId,omitempty"`
 	HarnessThreadView
-	Revision           string                  `json:"revision"`
-	Source             string                  `json:"source"`
-	AgeMillis          int64                   `json:"ageMillis"`
+	Revision  string `json:"revision"`
+	Source    string `json:"source"`
+	AgeMillis int64  `json:"ageMillis"`
+	// How old the remote-tracking refs were that judged the work, 0 where the host's own heads did (§36.7's fresh).
+	RefsAgeMillis      int64                   `json:"refsAgeMillis,omitempty"`
 	Amber              bool                    `json:"amber"`
 	ClosedMillis       int64                   `json:"closedMillis,omitempty"`
 	RestoreUntilMillis int64                   `json:"restoreUntilMillis,omitempty"`
 	Device             string                  `json:"device,omitempty"`
 	Question           *HarnessQuestionRequest `json:"question,omitempty"`
+}
+
+// What a terminal's row says of the work beside where it is: that it can vanish with a temporary folder, and how old the
+// remote-tracking refs were that judged it.
+func (self *ThreadReviewRow) Marks() []string {
+	marks := []string{}
+	if self.AtRisk {
+		marks = append(marks, "at risk in a temporary folder")
+	}
+	if 0 < self.RefsAgeMillis {
+		marks = append(marks, "remote refs read "+harnessThreadAge(time.Duration(self.RefsAgeMillis)*time.Millisecond)+" ago")
+	}
+	return marks
 }
 
 // The short identity used by a row, the CLI and its ID parameter.
@@ -97,6 +112,10 @@ func threadReviewOf(v *ThreadVersion, now time.Time, settings *ThreadSettings) *
 	}
 	if holder := threadHolder(v); holder != (Id{}) {
 		row.Device = threadReviewId(holder)
+	}
+	if t.State.Counted() && 0 < t.Where.RefsReadMillis {
+		// refs read this very moment, or by a clock that is ahead, still are the refs' word and not the host's
+		row.RefsAgeMillis = max(now.UnixMilli()-t.Where.RefsReadMillis, 1)
 	}
 	if !t.State.Counted() {
 		if t.Close == nil {
@@ -324,6 +343,7 @@ func (self *Harness) ThreadReview(ctx context.Context) (*ThreadReview, error) {
 	if err != nil {
 		return nil, err
 	}
+	self.threads.work.drops.notice(versions)
 	backlogs, err := readThreadBacklogs(self.threads.reminders.local)
 	if err != nil {
 		return nil, err

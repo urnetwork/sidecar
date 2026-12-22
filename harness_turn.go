@@ -85,7 +85,7 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 			return
 		}
 	}
-	self.threadCheck = harnessThreadCheck{}
+	self.startThreadCheck()
 	if self.workEntryAgent().workActivity.openProgress(self.id) {
 		self.workProgressChanged()
 	}
@@ -360,6 +360,7 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 		ended.SetField("checkDetail", outcome.detail)
 	}
 	// what the run left open (§36.10's result, §7.6): a run that ended otherwise is checked now
+	self.closeReadJobThreads(context.WithoutCancel(ctx))
 	later := self.fileLaterList(context.WithoutCancel(ctx))
 	leftOpen := self.threadsLeftOpen(newMessages, end)
 	if later != nil && !slices.ContainsFunc(leftOpen, func(view *HarnessThreadView) bool { return view.Id == later.Id }) {
@@ -587,6 +588,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				if end != nil {
 					return end
 				}
+				self.jobs.answered()
 				*newMessages = append(*newMessages, message)
 				toolCalls = message.ToolCalls()
 			}
@@ -749,7 +751,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 			self.pinReviewCheckout(ctx, before)
 		}
 		self.progress = harnessProgress{}
-		self.threadCheck = harnessThreadCheck{}
+		self.startThreadCheck()
 		followUp = true
 		turnCount = 0
 	}

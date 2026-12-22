@@ -143,6 +143,10 @@ func (self *Sidecar) fileSessionFind(ctx context.Context, args FileOpenArgs, que
 		}
 	}
 	result.Coverage = coverage
+	if args.Query != "" && !args.NamesOnly && target.agent.run != nil {
+		// the list a person narrows as they type is no find of its own
+		target.agent.run.countFind(ctx, result)
+	}
 	return result, nil
 }
 

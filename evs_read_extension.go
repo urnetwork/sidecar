@@ -15,6 +15,17 @@ import (
 // config repo needs no segment retention or eviction.
 type evsClientSegmentCache struct{}
 
+// The forwarding role shows a person nothing, so its client answers no look (evs_look.go).
+type evsLooks struct{}
+
+// The extension's client holds no looks.
+func newEvsLooks(client *EvsClient) *evsLooks {
+	return nil
+}
+
+// No look runs here, so there is nothing to end.
+func (self *evsLooks) end() {}
+
 // The extension never opens mailbox content.
 func (self *EvsRepo) checkMailRead(ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath, content *Blob) error {
 	return nil

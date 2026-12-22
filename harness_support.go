@@ -84,9 +84,10 @@ var (
 		`"required":["entry"],"additionalProperties":false}`)
 )
 
-// Where a sender runs, as the message's body names it (§28.10): this device, or an enclave of the member's.
+// Where a sender runs, as the message's body names it (§28.10): this device, or an enclave of the member's. The client
+// names a tagged sidecar itself (supportWriteOwner.where).
 var harnessSupportWhere = map[HarnessProfile]string{
-	HarnessProfileLocal:   "this device",
+	HarnessProfileLocal:   supportWhereDevice,
 	HarnessProfileEnclave: "an enclave of the member's",
 }
 

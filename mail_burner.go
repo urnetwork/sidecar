@@ -15,7 +15,9 @@
 //	         /sidecar/limits (§20.4), over the network's burner records: those not burned, and those created within
 //	         BurnerSettings.CreatesWindow. A limit not there to read refuses, never an unbounded creation; -1 is none,
 //	         as both read while the answer's enforced is false, so their refusals ship dark as api's do (§20.5;
-//	         owner decision 520), the limits still read so that an answer that does not come still refuses
+//	         owner decision 520), the limits still read so that an answer that does not come still refuses. A device
+//	         that holds the mail repos itself and is offline at a sign-up is held to the answer its core kept last, so
+//	         the label is drawn at once in its own store; one that never had an answer refuses
 //	copy     before this member's first burner, CreateBurner answers §15.9's foreground-only copy while coverage is
 //	         foreground-only or none (mail_coverage.go). It never refuses for coverage (owner decision 12)
 //	burn     local, with no approval (owner decision 32): the record's next version marks the label burned, so
@@ -155,7 +157,7 @@ func (self *MailClient) CreateBurner(ctx context.Context, args *MailBurnerCreate
 	if err != nil {
 		return nil, err
 	}
-	if err := self.checkBurnerLimits(ctx, binding.Api, burners, settings); err != nil {
+	if err := self.checkBurnerLimits(ctx, binding, burners, settings); err != nil {
 		return nil, err
 	}
 	firstBurner := true
@@ -201,10 +203,17 @@ func (self *MailClient) CreateBurner(ctx context.Context, args *MailBurnerCreate
 }
 
 // Holds a creation to the network's local burner limits (the file header's limits row).
-func (self *MailClient) checkBurnerLimits(ctx context.Context, api MailApi, burners []*MailBurnerInfo, settings *MailBurnerSettings) error {
-	limits, err := api.Limits(ctx)
+func (self *MailClient) checkBurnerLimits(ctx context.Context, binding *MailBinding, burners []*MailBurnerInfo, settings *MailBurnerSettings) error {
+	limits, err := binding.Api.Limits(ctx)
 	if err != nil {
-		return fmt.Errorf("%w: the limits were not read: %w", ErrMailBurnerLimit, err)
+		kept, ok := (*QuotaLimits)(nil), false
+		if binding.KeptLimits != nil {
+			kept, ok = binding.KeptLimits()
+		}
+		if !ok {
+			return fmt.Errorf("%w: the limits were not read: %w", ErrMailBurnerLimit, err)
+		}
+		limits = kept
 	}
 	active := 0
 	createdRecently := 0

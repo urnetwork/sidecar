@@ -169,9 +169,9 @@ func TestSessionJoinPurpose(t *testing.T) {
 		sshLaunchAllowed(join, device, run, HarnessRunOrigin(run, NewId(), false), false) {
 		t.Fatal("Join accepted a different session, management, session probe or run origin")
 	}
-	client := &sshCommandClient{}
-	dial := &sshCommandDial{origin: person, target: device, user: "agent", current: func() bool { return true }, serve: client.serve}
-	command := context.WithValue(t.Context(), sshCommandDialKey{}, dial)
+	client := &sshCommandClient{origin: person, op: sshOperation{user: "agent"}, current: func() bool { return true }}
+	command := client.dial(t.Context(), device)
+	dial := command.Value(sshCommandDialKey{}).(*sshCommandDial)
 	if !sshLaunchAllowed(command, device, Id{}, person, false) {
 		t.Fatal("denied an independent terminal admission")
 	}

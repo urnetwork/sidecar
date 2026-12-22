@@ -263,7 +263,11 @@ func (self *HarnessRemoteSession) callStream(ctx context.Context, cmd *HarnessRp
 	stop := context.AfterFunc(ctx, func() { self.Close() })
 	defer stop()
 	if cmd.Field("agent") != nil && (cmd.Type == HarnessRpcPrompt || cmd.Type == HarnessRpcSteer || cmd.Type == HarnessRpcFollowUp) {
-		if self.publishManagement(ctx, cmd, explicit) != nil {
+		if err := self.publishManagement(ctx, cmd, explicit); err != nil {
+			// The screen hears only that it was refused, and this device's own log why.
+			if link, ok := self.codec.link.(*sshDeviceLink); ok && link.grant.local.core != nil && link.grant.local.core.log != nil {
+				link.grant.local.core.log.Warningf("[harness]a person's text for an agent on another device was not sent: %v", err)
+			}
 			return nil, ErrHarnessRpcRefused
 		}
 		if _, ok := harnessManageCommand(cmd, sshRequestedManagement(self.codec.link)); !ok || !self.allowed(ctx) {

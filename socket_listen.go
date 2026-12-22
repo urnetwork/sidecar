@@ -191,6 +191,8 @@ type SocketListener struct {
 	closing      bool
 	serving      bool
 	draining     bool
+	// stops the wait for the end of the listen grant this device holds itself to (holdListenGrant), nil for none
+	stopListenGrant func() bool
 	// the registration's lease is held, so a tls/ or smtp/ listener holds Service
 	held        bool
 	attachments map[uint64]*socketListenerAttachment
@@ -681,9 +683,11 @@ func (self *SocketListener) restate(policy SocketPolicy) {
 }
 
 // Re-derives each stream's grant at now against policy (D-SOCK-14), resetting with RST_REVOKED each it no longer
-// allows, and states a tls/ listen's expiry again (restate).
+// allows, and states a tls/ listen's expiry again (restate). Where this device judges its own names, an application
+// listen whose grant is gone ends (holdListenGrant).
 func (self *SocketListener) recheck(policy SocketPolicy) {
 	self.restate(policy)
+	self.holdListenGrant(policy)
 	streams := func() []*socketListenerStream {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -759,6 +763,10 @@ func (self *SocketListener) Close() error {
 			return nil, nil, false
 		}
 		self.closing = true
+		if self.stopListenGrant != nil {
+			self.stopListenGrant()
+			self.stopListenGrant = nil
+		}
 		attachments := []*socketListenerAttachment{}
 		for seq, attachment := range self.attachments {
 			attachments = append(attachments, attachment)
@@ -1343,6 +1351,9 @@ func (self *SocketComponent) listenAs(ctx context.Context, address *SocketAddres
 			return nil, &SocketCodeError{Err: ErrSocketDenied}
 		}
 	}
+	if err := self.ownPolicyListenError(namespace, name, generation, policy); err != nil {
+		return nil, err
+	}
 	grantExpireTime := time.Time{}
 	if !systemPublish && programShare == nil && socketNamespaceProvidesService(namespace) {
 		if generation == nil || generation.authorize == nil {
@@ -1449,6 +1460,8 @@ func (self *SocketComponent) listenAs(ctx context.Context, address *SocketAddres
 		listener.held = true
 	}()
 	listener.holdService()
+	_, heldPolicy, _ := self.current()
+	listener.holdListenGrant(heldPolicy)
 	return listener, nil
 }
 

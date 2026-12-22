@@ -17,6 +17,7 @@ import (
 
 // A resumed append and a direct append describe the same completed work.
 func (self *threadDropJournal) applyRecord(t *Thread, restoring bool) {
+	t.DropMillis = 0
 	if restoring {
 		t.State, t.Close = ThreadStateOpen, nil
 		t.WaitsOn = ThreadWaitsOnPerson
@@ -24,7 +25,7 @@ func (self *threadDropJournal) applyRecord(t *Thread, restoring bool) {
 	} else {
 		t.State = ThreadStateDropped
 		t.Close = &ThreadClose{By: ThreadCloserPerson, AtMillis: self.Receipt.ClosedMillis, Evidence: ThreadEvidenceDropped, Text: "Archived and dropped"}
-		if strings.HasPrefix(t.Next, "Drop waits for ") {
+		if strings.HasPrefix(t.Next, threadDropWaits) {
 			t.Next = ""
 		}
 	}
