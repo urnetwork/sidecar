@@ -40,7 +40,7 @@ import (
 
 // The control methods ur approve calls.
 const (
-	urMethodApprovalsList          = "approvals.list"
+	urMethodApprovalsList          = sidecar.DaemonMethodApprovalsList
 	urMethodApprovalsDecide        = "approvals.decide"
 	urMethodApprovalsRevokePlan    = "approvals.revoke_plan"
 	urMethodApprovalsCleanupList   = "approvals.cleanup_list"
@@ -175,21 +175,11 @@ func newUrCleanupListReply(list *sidecar.SidecarCleanupList) *urCleanupListReply
 	return reply
 }
 
-// One item as approvals.list answers it: ids and kinds, never a secret.
-type urApprovalItem struct {
-	ApprovalId   sidecar.Id  `json:"approval_id"`
-	Kind         string      `json:"kind"`
-	SidecarId    *sidecar.Id `json:"sidecar_id,omitempty"`
-	MemberId     *sidecar.Id `json:"member_id,omitempty"`
-	Position     uint64      `json:"position,omitempty"`
-	SafetyNumber string      `json:"safety_number,omitempty"`
-	Decisions    []string    `json:"decisions"`
-}
-
-// approvals.list's reply.
-type urApprovalsReply struct {
-	Items []*urApprovalItem `json:"items"`
-}
+// approvals.list's items and reply (daemon_approval_requests.go).
+type (
+	urApprovalItem   = sidecar.DaemonApprovalItem
+	urApprovalsReply = sidecar.DaemonApprovalsReply
+)
 
 // approvals.decide's params.
 type urDecideParams struct {
@@ -215,28 +205,7 @@ func urApproveMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		return nil
 	}
 	methods := []*sidecar.DaemonMethod{
-		{
-			Name: urMethodApprovalsList,
-			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				items, err := approvals.pendingApprovals()
-				if err != nil {
-					return nil, err
-				}
-				reply := &urApprovalsReply{Items: []*urApprovalItem{}}
-				for _, item := range items {
-					reply.Items = append(reply.Items, &urApprovalItem{
-						ApprovalId:   item.ApprovalId,
-						Kind:         item.Kind,
-						SidecarId:    item.SidecarId,
-						MemberId:     item.MemberId,
-						Position:     item.Position,
-						SafetyNumber: item.SafetyNumber,
-						Decisions:    item.Decisions,
-					})
-				}
-				return reply, nil
-			},
-		},
+		sidecar.DaemonApprovalListMethod(approvals.pendingApprovals),
 		{
 			Name: urMethodApprovalsRevokePlan,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
