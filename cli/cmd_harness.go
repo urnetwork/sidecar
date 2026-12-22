@@ -38,6 +38,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -181,7 +182,7 @@ func runUrHarness(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	}
 	agent := &sidecar.HarnessAgentReply{}
 	params := &sidecar.HarnessAgentParams{
-		Network: network, Name: name, Task: task, Model: model, Watch: view.person, RunBudgetUsd: runBudget,
+		Network: network, Name: name, Task: task, Model: model, Watch: view.person, RunBudgetUsd: runBudget, Folder: urHarnessFolder(),
 	}
 	combination.apply(params)
 	client, err := view.openEventSession(ctx, params, agent)
@@ -210,6 +211,15 @@ func runUrHarness(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		view.notice("no terminal: lines are read from stdin, as an unknown run's, which taints the run")
 	}
 	return view.run(ctx, client)
+}
+
+// The folder ur runs in, whose open threads a new session starts with (§36.14); "" where it cannot be read.
+func urHarnessFolder() string {
+	folder, err := os.Getwd()
+	if err != nil {
+		return ""
+	}
+	return folder
 }
 
 // One view of an agent: its input, its renderer or raw output, and what it tracks of the run.

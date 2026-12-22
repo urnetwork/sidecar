@@ -627,8 +627,8 @@ type recordWriter struct {
 	// no drain is tried before this, Unix milliseconds: a drain that failed waits PushCoalesce, so a run of Appends
 	// does not read the whole spool once each
 	drainRetryMillis int64
-	// whether an approval request waits in the spool for its author's first vault, and what makes that vault, nil
-	// for none (fileWantedVault)
+	// whether an approval request or a run's entry waits in the spool for its author's first vault, and what makes that
+	// vault, nil for none (fileWantedVault)
 	vaultWanted bool
 	vaultFiler  func(ctx context.Context) error
 	// the newest spooled capture sealed, nil before any
@@ -1382,18 +1382,19 @@ func (self *recordWriter) spoolDraft(draft *recordSpoolDraft, gapCode string) ([
 }
 
 // Installs what makes this device's member's vault (RecordVault.Ensure), which the push loop calls while an approval
-// request waits for one. Nil makes none.
+// request or a run's entry waits for one. Nil makes none.
 func (self *SidecarRecord) SetVaultFiler(file func(ctx context.Context) error) {
 	self.writer.stateLock.Lock()
 	defer self.writer.stateLock.Unlock()
 	self.writer.vaultFiler = file
 }
 
-// Notes a draft that found no route for want of its author's first vault. Only an approval request asks for the vault:
-// a person waits on it, and their devices list a request from its log alone. Any other draft keeps in the spool, as
-// it can, until the member has a vault.
+// Notes a draft that found no route for want of its author's first vault. An approval request asks for the vault, since
+// a person waits on it and their devices list it from its log alone, and so does an entry of a run, which that person
+// reads on their other devices while it goes on. Any other draft, such as a device's own disclosure, keeps in the spool,
+// as it can, until the member has a vault.
 func (self *recordWriter) wantVault(draft *recordSpoolDraft, err error) {
-	if RecordKind(draft.Kind) != RecordKindApproval || !errors.Is(err, errRecordNoVault) {
+	if (RecordKind(draft.Kind) != RecordKindApproval && draft.RunId == nil) || !errors.Is(err, errRecordNoVault) {
 		return
 	}
 	self.stateLock.Lock()
@@ -1401,8 +1402,8 @@ func (self *recordWriter) wantVault(draft *recordSpoolDraft, err error) {
 	self.vaultWanted = true
 }
 
-// Makes the author's vault while an approval request waits for one: section 11.12's first device with an entry to
-// write. A filing that fails is tried again at the spool's next drain, going on from its journal.
+// Makes the author's vault while a request or a run waits for one: section 11.12's first device with an entry to write.
+// A filing that fails is tried again at the spool's next drain, going on from its journal.
 func (self *recordWriter) fileWantedVault(ctx context.Context) {
 	if !self.drainDue() {
 		return
@@ -1420,7 +1421,7 @@ func (self *recordWriter) fileWantedVault(ctx context.Context) {
 	}
 	if err := file(ctx); err != nil {
 		if self.log.V(1).Enabled() {
-			self.log.Infof("[record]an approval request waits for its author's vault: %s", err)
+			self.log.Infof("[record]an approval request or a run waits for its author's vault: %s", err)
 		}
 		return
 	}

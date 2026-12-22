@@ -110,6 +110,8 @@ func (self *MailEraseAclAuthority) Erases(repoId Id, sidecarId Id) bool {
 type MailEraseSettings struct {
 	// How long a message stays in trash before ShredTrash erases it (§15.7: 30 days).
 	TrashRetention time.Duration
+	// What the trash's age is read on; nil takes the eraser's clock.
+	TrashClock Clock
 	// How many times one segment's part goes again after another writer's append moved the segment under it.
 	// Non-positive tries once.
 	SegmentRetryCount int
@@ -242,8 +244,10 @@ type MailEraser struct {
 	purge     MailLocalPurge
 	progress  func(erasure *SidecarErasure)
 	clock     Clock
-	log       Logger
-	settings  *MailEraseSettings
+	// what the trash's age is read on
+	trashClock Clock
+	log        Logger
+	settings   *MailEraseSettings
 	// A format-2 mailbox's index side (mail_erase_index.go): opened at its first use and kept, nil from indexOpen in
 	// a format-1 mailbox, and a nil indexOpen where the eraser was built over no EvsRepo. Under eraseLock.
 	indexOpen func(ctx context.Context) (*mailEraseIndex, error)
@@ -286,19 +290,25 @@ func newMailEraser(repoId Id, store mailEraseStore, deposits mailEraseDeposits, 
 	if log == nil {
 		log = NewNoopLogger()
 	}
+	clock := clockOrReal(args.Clock)
+	trashClock := settings.TrashClock
+	if trashClock == nil {
+		trashClock = clock
+	}
 	return &MailEraser{
-		repoId:    repoId,
-		sidecarId: args.SidecarId,
-		store:     store,
-		deposits:  deposits,
-		erased:    newMailErasedView(),
-		authority: args.Authority,
-		purge:     args.Purge,
-		progress:  args.Progress,
-		clock:     clockOrReal(args.Clock),
-		log:       log,
-		settings:  settings,
-		journal:   &mailEraseJournal{store: args.Journal, maxByteCount: settings.JournalMaxByteCount},
+		repoId:     repoId,
+		sidecarId:  args.SidecarId,
+		store:      store,
+		deposits:   deposits,
+		erased:     newMailErasedView(),
+		authority:  args.Authority,
+		purge:      args.Purge,
+		progress:   args.Progress,
+		clock:      clock,
+		trashClock: trashClock,
+		log:        log,
+		settings:   settings,
+		journal:    &mailEraseJournal{store: args.Journal, maxByteCount: settings.JournalMaxByteCount},
 	}
 }
 
