@@ -50,7 +50,7 @@ func (self *RedactionEntry) Caveats() []RedactionCaveat {
 	for _, sent := range self.SentTo {
 		notice := "Redaction cannot recall this copy."
 		switch sent.Kind {
-		case "model":
+		case RedactionSentToModel:
 			// The wire labels are shared with legs that omit inference.
 			switch sent.Label {
 			case "local", "A1", "A2":
@@ -60,7 +60,9 @@ func (self *RedactionEntry) Caveats() []RedactionCaveat {
 			default:
 				notice = "Redaction cannot remove it from the provider's logs."
 			}
-		case "push":
+		case RedactionSentToHarness:
+			notice = "Redaction cannot remove it from the provider's logs."
+		case RedactionSentToPush:
 			notice = "A push may have left copies in other clones."
 		}
 		result = append(result, RedactionCaveat{Sent: sent, Notice: notice, Rotate: self.Class == ScrubClassVendor || self.Class == ScrubClassAlways})
@@ -219,5 +221,6 @@ func (self *RedactionPreview) scanHistory(ctx context.Context, value []byte, set
 	self.PlacesCounted = complete
 	self.PlaceCount = len(hits)
 	self.RunCount = len(runs)
+	self.NeverLeft = complete && len(hits) != 0 && len(self.Exports) == 0 && len(self.Caveats) == 0 && !reads.unsettled()
 	return nil
 }
