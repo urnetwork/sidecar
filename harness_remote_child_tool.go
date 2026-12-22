@@ -28,7 +28,9 @@ func (self *Harness) launchOnRemote(ctx context.Context, caller *harnessAgent, s
 		bounded.Deadline = wrap
 		spec = &bounded
 	}
-	_, targets, _, err := network.sidecar.remoteHarnessList(ctx, spec.Where)
+	// An agent that starts several in one answer moves the configuration and
+	// writes this device's keys, so its next start may meet either under way.
+	_, targets, _, err := network.sidecar.remoteHarnessTargets(ctx, spec.Where)
 	if err != nil {
 		return nil, err
 	}

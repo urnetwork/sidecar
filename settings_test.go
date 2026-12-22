@@ -206,6 +206,7 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				HarnessInstallRetryCount:    3,
 				HarnessEvidenceTimeout:      10 * time.Minute,
 				HarnessEvidenceEventCount:   1024,
+				ObservedCallCount:           64,
 				HarnessPromptingModes:       []string{"default", "acceptEdits", "plan"},
 				// the release's harnesses (QD-1589): gemini joins with its live conformance run
 				InstallHarnesses: []string{"claude", "codex", "grok"},
