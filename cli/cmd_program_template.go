@@ -143,7 +143,8 @@ func runUrProgramTemplateInstall(ctx context.Context, cli *urCli, options docopt
 	}
 	request.PreviewSha256 = preview.PreviewSha256
 	result := &sidecar.ProgramTemplateResult{}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodProgramTemplateInstall, request, true, result); err != nil {
+	// once approved, it answers after the first run, whose checks have times of their own
+	if err := cli.awaitDaemon(ctx, sidecar.DaemonMethodProgramTemplateInstall, request, true, result); err != nil {
 		return err
 	}
 	if asJson {
