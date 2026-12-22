@@ -59,6 +59,10 @@ type SidecarStorageSettings struct {
 	Queue *SidecarStorageQueueSettings
 	// The storage component's own (storage-daemon-core): its status events and its cached limits.
 	Device *SidecarStorageDeviceSettings
+
+	// The clock a held store's log takes its entries' times and ends its recovery windows by, nil, the only value a
+	// release has, for the device's own: a test's (SetLogClockForTest).
+	logClock Clock
 }
 
 // The hints' settings beyond the router's wire limits, which the root's StorageHintRouterSettings keeps: a held
