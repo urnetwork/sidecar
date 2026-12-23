@@ -1,0 +1,282 @@
+// A member's role change (§7.5's roles; §7.9's AdminSet and MemberAdmit rows; D-CORE-13), the person's act on an Owner's
+// or Admin's device:
+//
+//	plan    MemberRolePlan reads, at one verified state, what gives the member the role: a MemberAdmit for billing_admin,
+//	        auditor or member, an AdminSet for the other four, and how many admins sign it. A change that touches the
+//	        AdminSet, into it, out of it or within it, is an authority statement, k of n, in which the member it changes
+//	        never counts. It refuses what no signature here could finish: a member's own role, the last Owner's, one with
+//	        too few other Owners and Admins to sign it, and a second AdminSet change while one waits, since each AdminSet
+//	        names all four lists and the later one would undo the earlier
+//	sign    ChangeMemberRole, on a person's confirmation alone: the statement, or at k > 1 its AuthorityProposal, which
+//	        other admins' devices cosign (config_member_cosign.go), through CORE's sidecarAct, so each is kept before it
+//	        is posted; under the presence check wherever §7.9's presence row covers it
+//	who     an Owner's or Admin's standing device changes the roles outside the AdminSet. Who is in the AdminSet is the
+//	        Owner's to start (§7.5's table), and any Owner's or Admin's device may cosign it, as every verifier counts them
+//
+// The server learns a role from the log alone: it mirrors each into network_member as the entry lands, and has no route
+// that sets one. Nothing here is reached from MCP or a hook.
+//
+// On every leg: root Id, no connect type.
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// Why a role is not changed, in words for the person.
+var (
+	ErrMemberRoleUnknown = errors.New("a role is one of owner, admin, network_admin, it_admin, billing_admin, auditor and member")
+	ErrMemberRoleSame    = errors.New("the member has that role already")
+	// The signer is no Owner or Admin, or its device may not sign for them.
+	ErrMemberRoleSigner = errors.New("only an Owner's or Admin's device changes a role")
+	ErrMemberRoleOwner  = errors.New("only an Owner changes who is an Owner, Admin, Network admin or IT admin")
+	ErrMemberRoleSelf   = errors.New("nobody changes their own role: another Owner or Admin does")
+	// Owner decision 329's rule for an account, held here for a role.
+	ErrMemberRoleLastOwner = errors.New("the team's last Owner stays one: make another member Owner first")
+	ErrMemberRoleSigners   = errors.New("too few other Owners and Admins to sign this change")
+	ErrMemberRolePending   = errors.New("another change to the team's admins waits for signatures: it lands or expires first")
+)
+
+// The role word names, as api and the plans spell it: owner, admin, network_admin, it_admin, billing_admin, auditor or
+// member, false for anything else.
+func ParseMemberRole(word string) (bridge.MemberRole, bool) {
+	role := bridge.MemberRole(bridge.MemberRole_value["MEMBER_ROLE_"+strings.ToUpper(word)])
+	return role, role != bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED && word == strings.ToLower(word)
+}
+
+// What a role change does, at one state.
+type MemberRolePlan struct {
+	// The state the plan was read at.
+	Pin      *bridge.AuthPin
+	MemberId Id
+	// The role the state signs, and the one the change signs.
+	Role    bridge.MemberRole
+	NewRole bridge.MemberRole
+	// Either role is one of the AdminSet's four: the change is an authority statement.
+	AdminSet bool
+	// The distinct counted members it needs: k of the AdminSet's n where AdminSet, else one Owner's or Admin's device.
+	// More than one goes as an AuthorityProposal its cosigns complete.
+	Signatures int
+	// The Owners and Admins the change leaves, and how many of them sign an authority statement from then on.
+	AdminCount     int
+	AdminThreshold int
+	signedType     bridge.SignedType
+	statement      proto.Message
+}
+
+// What ChangeMemberRole did.
+type MemberRoleChange struct {
+	// The plan as signed, re-read at the newest state.
+	Plan *MemberRolePlan
+	// The change's entry; nil while a proposal pends or a post's answer is lost.
+	Entry *bridge.AuthPin
+	// §7.9's 32-byte proposal_id while k > 1 pends.
+	ProposalId []byte
+	// The statement is signed and kept, and its post's answer was lost: it goes again with the same bytes.
+	Pending bool
+}
+
+// One member's role change as a person confirmed it.
+type MemberRoleArgs struct {
+	MemberId Id
+	Role     bridge.MemberRole
+	Origin   SidecarActOrigin
+	// Runs the presence check the log asks for, nil for none.
+	Check SidecarPresenceCheck
+}
+
+// The member a device signs a member's admission, role or removal for: an Owner or Admin whose untagged device stands.
+func (self *ConfigState) memberAdminOf(sidecarId Id) (memberId Id, role bridge.MemberRole, ok bool) {
+	memberId, ok = self.countedMember(ConfigSigner{Kind: ConfigSignerSidecar, SidecarId: sidecarId}, ConfigTargets{}, self.timeMs)
+	return memberId, self.members[memberId].GetRole(), ok
+}
+
+// The plan of giving memberId role, signed by signerId's device, at this state.
+func (self *ConfigState) MemberRolePlan(signerId Id, memberId Id, role bridge.MemberRole) (*MemberRolePlan, error) {
+	member := self.members[memberId]
+	if member == nil {
+		return nil, ErrMemberPlanNoMember
+	}
+	if _, known := bridge.MemberRole_name[int32(role)]; !known || role == bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED {
+		return nil, ErrMemberRoleUnknown
+	}
+	signerMemberId, signerRole, ok := self.memberAdminOf(signerId)
+	if !ok {
+		return nil, ErrMemberRoleSigner
+	}
+	plan := &MemberRolePlan{
+		Pin: self.Pin(), MemberId: memberId, Role: member.GetRole(), NewRole: role, Signatures: 1,
+		AdminSet: configRoleInAdminSet(member.GetRole()) || configRoleInAdminSet(role),
+	}
+	if plan.Role == plan.NewRole {
+		return nil, ErrMemberRoleSame
+	}
+	if signerMemberId == memberId {
+		return nil, ErrMemberRoleSelf
+	}
+	if plan.AdminSet && signerRole != bridge.MemberRole_MEMBER_ROLE_OWNER {
+		return nil, ErrMemberRoleOwner
+	}
+	adminSet := &protocol.AdminSet{}
+	others := 0
+	for _, id := range self.MemberIds() {
+		listed := self.members[id].GetRole()
+		if id == memberId {
+			listed = role
+		} else if configRoleAdmitsMembers(listed) {
+			others += 1
+		}
+		switch listed {
+		case bridge.MemberRole_MEMBER_ROLE_OWNER:
+			adminSet.Owners = append(adminSet.Owners, id.Bytes())
+		case bridge.MemberRole_MEMBER_ROLE_ADMIN:
+			adminSet.Admins = append(adminSet.Admins, id.Bytes())
+		case bridge.MemberRole_MEMBER_ROLE_NETWORK_ADMIN:
+			adminSet.NetworkAdmins = append(adminSet.NetworkAdmins, id.Bytes())
+		case bridge.MemberRole_MEMBER_ROLE_IT_ADMIN:
+			adminSet.ItAdmins = append(adminSet.ItAdmins, id.Bytes())
+		}
+	}
+	plan.AdminCount = len(adminSet.Owners) + len(adminSet.Admins)
+	if len(adminSet.Owners) == 0 {
+		return nil, ErrMemberRoleLastOwner
+	}
+	// a threshold set by hand stands while enough admins are left for it, else the default does (configCheckAdminSet)
+	if 2 < plan.AdminCount && 2 <= self.threshold && int(self.threshold) <= plan.AdminCount {
+		adminSet.Threshold = self.threshold
+	}
+	plan.AdminThreshold = configThreshold(plan.AdminCount, adminSet.Threshold)
+	if plan.AdminSet {
+		plan.Signatures, _ = self.Threshold()
+		if others < plan.Signatures {
+			return nil, ErrMemberRoleSigners
+		}
+		if self.adminSetChangePending() {
+			return nil, ErrMemberRolePending
+		}
+	}
+	if configRoleInAdminSet(role) {
+		plan.signedType, plan.statement = bridge.SignedType_SIGNED_ADMIN_SET, adminSet
+	} else {
+		plan.signedType, plan.statement = bridge.SignedType_SIGNED_MEMBER_ADMIT, &protocol.MemberAdmit{MemberId: memberId.Bytes(), Role: role}
+	}
+	return plan, nil
+}
+
+// Whether a proposal that changes who is in the AdminSet is open at this state.
+func (self *ConfigState) adminSetChangePending() bool {
+	for _, proposal := range self.proposals {
+		if !proposal.open(self.timeMs) {
+			continue
+		}
+		switch proposal.statement.signedType {
+		case bridge.SignedType_SIGNED_ADMIN_SET, bridge.SignedType_SIGNED_MEMBER_ADMIT, bridge.SignedType_SIGNED_MEMBER_REVOKE:
+			return true
+		}
+	}
+	return false
+}
+
+// The plan of a role change at the newest verified state, for a person to read before confirming it. Signs nothing.
+func (self *Sidecar) PlanMemberRole(memberId Id, role bridge.MemberRole) (*MemberRolePlan, error) {
+	state, err := self.memberRevokeState()
+	if err != nil {
+		return nil, err
+	}
+	identity := self.currentIdentity()
+	if identity == nil {
+		return nil, ErrSidecarNoIdentity
+	}
+	return state.MemberRolePlan(identity.SidecarId, memberId, role)
+}
+
+// Signs and posts a member's role change as the person confirmed it, re-planned at the newest verified state. Refused
+// through MCP, a hook or an unconfirmed call (D-CORE-13); a covered act with no presence check is ErrSidecarActPresence,
+// nothing signed. ErrSidecarActPending means it is signed and its post goes again.
+func (self *Sidecar) ChangeMemberRole(ctx context.Context, args *MemberRoleArgs) (*MemberRoleChange, error) {
+	if args == nil || args.Origin != SidecarActConfirmed {
+		return nil, ErrSidecarActMode
+	}
+	plan, err := self.PlanMemberRole(args.MemberId, args.Role)
+	if err != nil {
+		return nil, err
+	}
+	act, err := self.newAct(args.Origin)
+	if err != nil {
+		return nil, err
+	}
+	// k > 1 goes as an AuthorityProposal this device signs as the first counted signer
+	proposal := 1 < plan.Signatures
+	if proposal {
+		err = act.addProposal(plan.signedType, plan.statement, nil)
+	} else {
+		err = act.Add(plan.signedType, plan.statement)
+	}
+	if err != nil {
+		return nil, err
+	}
+	// the act's own reading of the log decides the check, whatever the caller expected
+	if _, covered, err := act.CountersignedBytes(); err != nil {
+		return nil, err
+	} else if covered && args.Check == nil {
+		return nil, ErrSidecarActPresence
+	}
+	change := &MemberRoleChange{Plan: plan}
+	if proposal {
+		change.ProposalId = act.proposalId(0)
+	}
+	testHookBarrier("config.member_role.sign.before", args.MemberId.String())
+	pins, runErr := act.Run(ctx, args.Check)
+	testHookBarrier("config.member_role.sign.after", args.MemberId.String())
+	switch {
+	case errors.Is(runErr, ErrSidecarActPending):
+		change.Pending = true
+	case runErr != nil:
+		return nil, runErr
+	}
+	if !proposal && 0 < len(pins) && pins[0] != nil {
+		change.Entry = pins[0]
+		if configRoleInAdminSet(plan.Role) {
+			// the block's head may be signed by one who signs the config no longer (QD-1205)
+			self.saveBridgeBlockAfter(ctx, change.Entry)
+		}
+	}
+	return change, runErr
+}
+
+// A member's role before and after a statement; NewRole is unspecified for one it removes.
+type MemberRoleMove struct {
+	MemberId Id
+	Role     bridge.MemberRole
+	NewRole  bridge.MemberRole
+}
+
+// The moves an AdminSet makes at this state, in member id order.
+func (self *ConfigState) adminSetMoves(adminSet *protocol.AdminSet) ([]MemberRoleMove, error) {
+	roles, err := configAdminSetRoles(adminSet)
+	if err != nil {
+		return nil, err
+	}
+	moves := []MemberRoleMove{}
+	for memberId, newRole := range roles {
+		if role := self.members[memberId].GetRole(); role != newRole {
+			moves = append(moves, MemberRoleMove{MemberId: memberId, Role: role, NewRole: newRole})
+		}
+	}
+	for memberId, member := range self.members {
+		if _, listed := roles[memberId]; !listed && configRoleInAdminSet(member.GetRole()) {
+			moves = append(moves, MemberRoleMove{MemberId: memberId, Role: member.GetRole(), NewRole: bridge.MemberRole_MEMBER_ROLE_MEMBER})
+		}
+	}
+	slices.SortFunc(moves, func(a MemberRoleMove, b MemberRoleMove) int { return a.MemberId.Cmp(b.MemberId) })
+	return moves, nil
+}

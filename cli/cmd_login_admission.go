@@ -18,8 +18,15 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-// The control method ur login asks where its new device stands.
+// The control method ur login, and a desktop app that paired this daemon (sdk/sidecar_team_join.go), ask where the new
+// device stands.
 const urMethodLoginAdmission = "login.admission"
+
+// login.admission's params: the network whose device it asks about, answered as it stands now; without one the newest
+// enrollment's, once its log is read.
+type urLoginAdmissionParams struct {
+	NetworkId *sidecar.Id `json:"network_id,omitempty"`
+}
 
 // Tunables of the daemon's wait for the network's log.
 type urLoginAdmissionSettings struct {
@@ -50,9 +57,10 @@ type urLoginAdmissionReply struct {
 	SafetyNumber string `json:"safety_number,omitempty"`
 }
 
-// What login.admission acts on: a daemon target that knows its newest enrollment.
+// What login.admission acts on: a daemon target that knows its newest enrollment and the networks it hosts.
 type urLoginAdmissionTarget interface {
 	newestEnrollment() (*sidecar.Sidecar, sidecar.Id, bool)
+	hostedSidecar(networkId sidecar.Id) (*sidecar.Sidecar, bool)
 	// The name a person knows a hosted network by, empty while its label table holds none.
 	networkName(networkId sidecar.Id) string
 	// Whether the daemon names networks at all.
@@ -77,6 +85,14 @@ func (self *urDaemonNetwork) newestEnrollment() (*sidecar.Sidecar, sidecar.Id, b
 	return running, networkId, ok
 }
 
+// The Sidecar this daemon runs for a network.
+func (self *urDaemonNetwork) hostedSidecar(networkId sidecar.Id) (*sidecar.Sidecar, bool) {
+	if self.daemon == nil {
+		return nil, false
+	}
+	return self.daemon.SidecarForNetwork(networkId)
+}
+
 func urLoginAdmissionMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	enrolled, ok := target.(urLoginAdmissionTarget)
 	if !ok {
@@ -85,11 +101,24 @@ func urLoginAdmissionMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	return []*sidecar.DaemonMethod{{
 		Name: urMethodLoginAdmission,
 		Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			params := &urLoginAdmissionParams{}
+			if err := decodeUrParams(call, params); err != nil {
+				return nil, err
+			}
 			running, networkId, ok := enrolled.newestEnrollment()
+			if params.NetworkId != nil {
+				networkId = *params.NetworkId
+				running, ok = enrolled.hostedSidecar(networkId)
+			}
 			if !ok {
-				return nil, errors.New("this daemon enrolled no device yet")
+				return nil, errors.New("this daemon enrolled no device there yet")
 			}
 			settings := defaultUrLoginAdmissionSettings()
+			if params.NetworkId != nil {
+				// an app asks as often as it shows the answer, and names the network itself
+				settings.ReadTimeout = 0
+				return awaitUrLoginAdmission(ctx, running, networkId, settings), nil
+			}
 			reply := awaitUrLoginAdmission(ctx, running, networkId, settings)
 			if enrolled.namesNetworks() {
 				reply.Name = awaitUrLoginNetworkName(ctx, func() string { return enrolled.networkName(networkId) }, settings)

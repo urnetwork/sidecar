@@ -1186,6 +1186,14 @@ func (self *AclState) Paired(sidecarId Id) bool {
 	return sidecar != nil && sidecar.paired
 }
 
+// Whether the sidecar is a pair of memberId's own that stands: admitted by the pair row, neither unpaired nor suspended,
+// and no store indexer standing, which ends every pair's admission.
+func (self *AclState) pairedFor(sidecarId Id, memberId Id) bool {
+	sidecar := self.sidecarState(sidecarId)
+	return sidecar != nil && sidecar.paired && sidecar.valid && sidecar.memberId == memberId &&
+		!sidecar.revoked && !sidecar.parked && !sidecar.suspended && !sidecar.memberGone
+}
+
 // Whether a rule's subject targets name the sidecar as a destination: an atom it holds, or its id.
 // autogroup:self depends on the source, so a check reads it, never this.
 func (self *AclState) sidecarIsSubjectTarget(sidecar *aclSidecarState, rule *aclRule) bool {

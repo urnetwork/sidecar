@@ -1,0 +1,300 @@
+// A member's role change and its cosigns on the test network and the act harness: which statement gives each role and
+// how many admins sign it, what is refused before anything is signed, and at k = 2 the proposal another admin's device
+// reads, cosigns once, and only while it does what the person was shown.
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"slices"
+	"testing"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+const (
+	testRoleOwner        = bridge.MemberRole_MEMBER_ROLE_OWNER
+	testRoleAdmin        = bridge.MemberRole_MEMBER_ROLE_ADMIN
+	testRoleNetworkAdmin = bridge.MemberRole_MEMBER_ROLE_NETWORK_ADMIN
+	testRoleBilling      = bridge.MemberRole_MEMBER_ROLE_BILLING_ADMIN
+	testRoleAuditor      = bridge.MemberRole_MEMBER_ROLE_AUDITOR
+	testRoleMember       = bridge.MemberRole_MEMBER_ROLE_MEMBER
+)
+
+// Signs the plan's statement on the test network as signer does it: alone, or proposed and cosigned by cosigner.
+func mustLandTestMemberRole(t *testing.T, net *testConfigNet, plan *MemberRolePlan, signer testConfigDevice, cosigner testConfigDevice) {
+	t.Helper()
+	statement := proto.Clone(plan.statement)
+	switch body := statement.(type) {
+	case *protocol.AdminSet:
+		body.Header = net.header()
+	case *protocol.MemberAdmit:
+		body.Header = net.header()
+	}
+	if plan.Signatures == 1 {
+		net.mustPost(signer, plan.signedType, statement)
+		return
+	}
+	verdict, proposalId := net.propose(signer, plan.signedType, statement)
+	if verdict.Refusal != nil {
+		t.Fatal(verdict.Refusal)
+	}
+	if verdict := net.cosign(cosigner, proposalId); verdict.Refusal != nil {
+		t.Fatal(verdict.Refusal)
+	}
+}
+
+// Each role's statement lands where its plan says, by as many signatures as the plan asks: in a team of one Owner by
+// the Owner alone, and from three admins on by two.
+func TestMemberRolePlansLandTheirRoles(t *testing.T) {
+	net := newTestConfigNet(t)
+	member := testConfigId("cleo")
+	net.admitMember(net.owner, member, testRoleMember)
+	for _, step := range []struct {
+		role     bridge.MemberRole
+		adminSet bool
+	}{
+		{role: testRoleAuditor}, {role: testRoleBilling}, {role: testRoleNetworkAdmin, adminSet: true},
+		{role: testRoleAdmin, adminSet: true}, {role: testRoleOwner, adminSet: true}, {role: testRoleAuditor, adminSet: true},
+		{role: testRoleMember},
+	} {
+		plan, err := net.log.State().MemberRolePlan(net.owner.sidecarId, member, step.role)
+		if err != nil {
+			t.Fatalf("%s: %v", step.role, err)
+		}
+		if plan.Signatures != 1 || plan.AdminSet != step.adminSet || plan.NewRole != step.role {
+			t.Errorf("%s: %d signatures, admin set %t", step.role, plan.Signatures, plan.AdminSet)
+		}
+		mustLandTestMemberRole(t, net, plan, net.owner, testConfigDevice{})
+		state := net.log.State()
+		if role := state.Member(member).GetRole(); role != step.role {
+			t.Errorf("the log signs %s, want %s", role, step.role)
+		}
+		if k, n := state.Threshold(); k != plan.AdminThreshold || n != plan.AdminCount {
+			t.Errorf("%s leaves %d of %d admins, planned %d of %d", step.role, k, n, plan.AdminThreshold, plan.AdminCount)
+		}
+	}
+
+	team := newTestConfigTeam(t)
+	team.admitMember(team.owner, member, testRoleMember)
+	for _, role := range []bridge.MemberRole{testRoleAdmin, testRoleAuditor} {
+		plan, err := team.log.State().MemberRolePlan(team.owner.sidecarId, member, role)
+		if err != nil || plan.Signatures != 2 || !plan.AdminSet {
+			t.Fatalf("%s among three admins: %+v, %v", role, plan, err)
+		}
+		mustLandTestMemberRole(t, team.testConfigNet, plan, team.owner, team.adminB)
+		if got := team.log.State().Member(member).GetRole(); got != role {
+			t.Errorf("the log signs %s, want %s", got, role)
+		}
+	}
+}
+
+// What no signature could finish, or what is not this signer's to change, is refused with its reason.
+func TestMemberRoleRefusals(t *testing.T) {
+	team := newTestConfigTeam(t)
+	member, device := team.consentedMember("cleo")
+	owner, adminB := team.owner, team.adminB
+	for _, refusal := range []struct {
+		signer Id
+		member Id
+		role   bridge.MemberRole
+		want   error
+	}{
+		{owner.sidecarId, testConfigId("nobody"), testRoleAuditor, ErrMemberPlanNoMember},
+		{owner.sidecarId, member, bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED, ErrMemberRoleUnknown},
+		{owner.sidecarId, member, bridge.MemberRole(99), ErrMemberRoleUnknown},
+		{owner.sidecarId, member, testRoleMember, ErrMemberRoleSame},
+		{device.sidecarId, adminB.memberId, testRoleMember, ErrMemberRoleSigner},
+		{testConfigId("no device"), member, testRoleAuditor, ErrMemberRoleSigner},
+		{adminB.sidecarId, member, testRoleNetworkAdmin, ErrMemberRoleOwner},
+		{adminB.sidecarId, owner.memberId, testRoleMember, ErrMemberRoleOwner},
+		{owner.sidecarId, owner.memberId, testRoleMember, ErrMemberRoleSelf},
+	} {
+		if plan, err := team.log.State().MemberRolePlan(refusal.signer, refusal.member, refusal.role); !errors.Is(err, refusal.want) {
+			t.Errorf("%s for %s: %+v, %v, want %v", refusal.role, refusal.member, plan, err, refusal.want)
+		}
+	}
+	// an Admin's device changes the roles that are no admin's
+	if plan, err := team.log.State().MemberRolePlan(adminB.sidecarId, member, testRoleBilling); err != nil || plan.Signatures != 1 || plan.AdminSet {
+		t.Errorf("an Admin makes a Billing admin: %+v, %v", plan, err)
+	}
+	// k of all three leaves too few others to change one of them
+	verdict, proposalId := team.propose(owner, bridge.SignedType_SIGNED_ADMIN_SET, team.adminSet(3))
+	if verdict.Refusal != nil {
+		t.Fatal(verdict.Refusal)
+	}
+	if _, err := team.log.State().MemberRolePlan(owner.sidecarId, member, testRoleAdmin); !errors.Is(err, ErrMemberRolePending) {
+		t.Errorf("a second change to the admins while one waits: %v", err)
+	}
+	if verdict := team.cosign(adminB, proposalId); verdict.Refusal != nil {
+		t.Fatal(verdict.Refusal)
+	}
+	if _, err := team.log.State().MemberRolePlan(owner.sidecarId, adminB.memberId, testRoleMember); !errors.Is(err, ErrMemberRoleSigners) {
+		t.Errorf("an Admin of three, all of whom sign: %v", err)
+	}
+	// a threshold set by hand stands
+	if plan, err := team.log.State().MemberRolePlan(owner.sidecarId, member, testRoleAdmin); err != nil || plan.Signatures != 3 || plan.AdminThreshold != 3 {
+		t.Errorf("a fourth admin under k = 3: %+v, %v", plan, err)
+	}
+}
+
+// The act harness's sidecar as device of the network.
+func newTestMemberRoleSidecar(t *testing.T, net *testConfigNet, device testConfigDevice) (*Sidecar, *testMemberRemoveAuthority, *testDeltaApi) {
+	t.Helper()
+	sidecar, authority, deltaApi, _ := newTestMemberRemoveSidecar(t, net)
+	sidecar.stateLock.Lock()
+	sidecar.identity.SidecarId = device.sidecarId
+	sidecar.stateLock.Unlock()
+	return sidecar, authority, deltaApi
+}
+
+// The one statement posted, and its type.
+func postedTestStatement(t *testing.T, deltaApi *testDeltaApi) (*bridge.Signed, bridge.SignedType) {
+	t.Helper()
+	posts := deltaApi.postsSoFar()
+	signed := &bridge.Signed{}
+	if len(posts) != 1 || proto.Unmarshal(posts[0], signed) != nil {
+		t.Fatalf("posted %d statements", len(posts))
+	}
+	return signed, bridge.SignedType(signed.GetType())
+}
+
+// The act signs on a person's confirmation alone, under the presence check where the log covers it, and once.
+func TestChangeMemberRoleSignsOneStatement(t *testing.T) {
+	net := newTestConfigNet(t)
+	member, _ := net.consentedMember("cleo")
+	ctx := context.Background()
+	sidecar, authority, deltaApi := newTestMemberRoleSidecar(t, net, net.owner)
+	for _, origin := range []SidecarActOrigin{SidecarActMcp, SidecarActHook, SidecarActUnconfirmed} {
+		if _, err := sidecar.ChangeMemberRole(ctx, &MemberRoleArgs{MemberId: member, Role: testRoleAuditor, Origin: origin}); !errors.Is(err, ErrSidecarActMode) {
+			t.Errorf("origin %d: %v", origin, err)
+		}
+	}
+	authority.edit(func() {
+		authority.liveKeys = []*bridge.KeyRow{{}}
+		authority.covered = map[bridge.SignedType]bool{bridge.SignedType_SIGNED_ADMIN_SET: true}
+	})
+	if _, err := sidecar.ChangeMemberRole(ctx, &MemberRoleArgs{MemberId: member, Role: testRoleAdmin, Origin: SidecarActConfirmed}); !errors.Is(err, ErrSidecarActPresence) {
+		t.Errorf("an AdminSet with no presence check: %v", err)
+	}
+	if posts := deltaApi.postsSoFar(); len(posts) != 0 {
+		t.Fatalf("%d statements posted by refused calls", len(posts))
+	}
+	change, err := sidecar.ChangeMemberRole(ctx, &MemberRoleArgs{MemberId: member, Role: testRoleAuditor, Origin: SidecarActConfirmed})
+	if err != nil || change.Entry == nil || change.Pending || change.ProposalId != nil {
+		t.Fatalf("the change: %+v, %v", change, err)
+	}
+	signed, signedType := postedTestStatement(t, deltaApi)
+	admit := &protocol.MemberAdmit{}
+	postedBody(t, signed, admit)
+	if signedType != bridge.SignedType_SIGNED_MEMBER_ADMIT || !bytes.Equal(admit.GetMemberId(), member.Bytes()) || admit.GetRole() != testRoleAuditor {
+		t.Errorf("posted %s %v", signedType, admit)
+	}
+}
+
+// At k = 2 the change is a proposal of the whole AdminSet, which names the other admins as they stand; another admin's
+// device reads what it does, signs it once and only for what it was shown, and the one who proposed it can't.
+func TestMemberRoleProposalIsCosignedAsShown(t *testing.T) {
+	team := newTestConfigTeam(t)
+	member, _ := team.consentedMember("cleo")
+	ctx := context.Background()
+	proposer, _, deltaApi := newTestMemberRoleSidecar(t, team.testConfigNet, team.owner)
+	change, err := proposer.ChangeMemberRole(ctx, &MemberRoleArgs{MemberId: member, Role: testRoleAdmin, Origin: SidecarActConfirmed})
+	if err != nil || change.Entry != nil || len(change.ProposalId) != 32 {
+		t.Fatalf("the change: %+v, %v", change, err)
+	}
+	signed, signedType := postedTestStatement(t, deltaApi)
+	proposal := &protocol.AuthorityProposal{}
+	postedBody(t, signed, proposal)
+	adminSet := &protocol.AdminSet{}
+	if signedType != bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL || bridge.SignedType(proposal.GetStatementType()) != bridge.SignedType_SIGNED_ADMIN_SET ||
+		proto.Unmarshal(proposal.GetStatement(), adminSet) != nil || len(adminSet.GetOwners()) != 1 || len(adminSet.GetAdmins()) != 3 {
+		t.Fatalf("posted %s of %d: %v", signedType, proposal.GetStatementType(), adminSet)
+	}
+
+	adminSet.Header = team.header()
+	verdict, proposalId := team.propose(team.owner, bridge.SignedType_SIGNED_ADMIN_SET, adminSet)
+	if verdict.Refusal != nil {
+		t.Fatal(verdict.Refusal)
+	}
+	shown := func(device testConfigDevice) (*Sidecar, *testMemberRemoveAuthority, *testDeltaApi, *MemberProposal) {
+		sidecar, authority, deltaApi := newTestMemberRoleSidecar(t, team.testConfigNet, device)
+		proposals, err := sidecar.MemberProposals()
+		if err != nil || len(proposals) != 1 || !bytes.Equal(proposals[0].ProposalId, proposalId) {
+			t.Fatalf("the open changes: %+v, %v", proposals, err)
+		}
+		return sidecar, authority, deltaApi, proposals[0]
+	}
+	mine, _, _, own := shown(team.owner)
+	if own.MaySign || !slices.Equal(own.SignedBy, []Id{team.ownerMemberId}) {
+		t.Errorf("the proposer's own view: %+v", own)
+	}
+	if _, err := mine.CosignMemberProposal(ctx, &MemberCosignArgs{ProposalId: proposalId, Effect: own.Effect, Origin: SidecarActConfirmed}); !errors.Is(err, ErrMemberProposalSigner) {
+		t.Errorf("the proposer signs twice: %v", err)
+	}
+	other, _, otherApi, read := shown(team.adminB)
+	if !read.MaySign || !read.Completes() || read.Signatures != 2 || read.AdminCount != 4 || read.AdminThreshold != 2 ||
+		!slices.Equal(read.Moves, []MemberRoleMove{{MemberId: member, Role: testRoleMember, NewRole: testRoleAdmin}}) {
+		t.Errorf("another admin reads %+v", read)
+	}
+	for _, refusal := range []struct {
+		args *MemberCosignArgs
+		want error
+	}{
+		{&MemberCosignArgs{ProposalId: proposalId, Effect: read.Effect, Origin: SidecarActMcp}, ErrSidecarActMode},
+		{&MemberCosignArgs{ProposalId: proposalId, Origin: SidecarActConfirmed}, ErrMemberProposalChanged},
+		{&MemberCosignArgs{ProposalId: change.ProposalId, Effect: read.Effect, Origin: SidecarActConfirmed}, ErrMemberProposalUnknown},
+	} {
+		if _, err := other.CosignMemberProposal(ctx, refusal.args); !errors.Is(err, refusal.want) {
+			t.Errorf("a cosign: %v, want %v", err, refusal.want)
+		}
+	}
+	if posts := otherApi.postsSoFar(); len(posts) != 0 {
+		t.Fatalf("%d statements posted by refused calls", len(posts))
+	}
+	cosigned, err := other.CosignMemberProposal(ctx, &MemberCosignArgs{ProposalId: proposalId, Effect: read.Effect, Origin: SidecarActConfirmed})
+	if err != nil || cosigned.Entry == nil {
+		t.Fatalf("the cosign: %+v, %v", cosigned, err)
+	}
+	signed, signedType = postedTestStatement(t, otherApi)
+	cosign := &protocol.AuthorityCosign{}
+	postedBody(t, signed, cosign)
+	if signedType != bridge.SignedType_SIGNED_AUTHORITY_COSIGN || !bytes.Equal(cosign.GetProposalId(), proposalId) {
+		t.Errorf("posted %s %x", signedType, cosign.GetProposalId())
+	}
+	if verdict := team.cosign(team.adminB, proposalId); verdict.Refusal != nil {
+		t.Fatal(verdict.Refusal)
+	}
+	if role := team.log.State().Member(member).GetRole(); role != testRoleAdmin {
+		t.Errorf("the completed change signs %s", role)
+	}
+}
+
+// An AdminSet names every admin, so one proposed before another change landed would undo it: the digest a person's
+// confirmation carries no longer matches, and nothing is signed.
+func TestMemberProposalEffectFollowsTheState(t *testing.T) {
+	team := newTestConfigTeam(t)
+	member, _ := team.consentedMember("cleo")
+	_, proposalId := team.propose(team.owner, bridge.SignedType_SIGNED_ADMIN_SET, team.adminSet(0, member))
+	before := team.log.State().memberProposals(team.adminB.sidecarId)
+	_, demotion := team.propose(team.owner, bridge.SignedType_SIGNED_MEMBER_ADMIT,
+		&protocol.MemberAdmit{Header: team.header(), MemberId: team.adminC.memberId.Bytes(), Role: testRoleMember})
+	if verdict := team.cosign(team.adminB, demotion); verdict.Refusal != nil {
+		t.Fatal(verdict.Refusal)
+	}
+	after := team.log.State().memberProposals(team.adminB.sidecarId)
+	if len(before) != 1 || len(after) != 1 || !bytes.Equal(after[0].ProposalId, proposalId) {
+		t.Fatalf("open changes: %d before, %d after", len(before), len(after))
+	}
+	if len(before[0].Moves) != 1 || len(after[0].Moves) != 2 || before[0].Effect == after[0].Effect {
+		t.Errorf("the change reads %+v before and %+v after another landed", before[0].Moves, after[0].Moves)
+	}
+	if !slices.Contains(after[0].Moves, MemberRoleMove{MemberId: team.adminC.memberId, Role: testRoleMember, NewRole: testRoleAdmin}) {
+		t.Errorf("the change that would bring an admin back does not say so: %+v", after[0].Moves)
+	}
+}
