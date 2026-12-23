@@ -1320,7 +1320,7 @@ ur setup</pre>
       <div class="trust">
         <div><b>Keys stay on your devices</b><span>Keys are made and held on devices you own; no server holds one that opens your data.</span></div>
         <div><b>Servers carry ciphertext</b><span>Hosted storage, relays and the edges see sealed bytes and the few headers routing needs.</span></div>
-        <div><b>Signed releases, open code</b><span>Two people sign each release offline, and the source is public.</span></div>
+        <div><b>Signed releases, open code</b><span>Each release has two signatures, and the CLI's own updates need both. The source is public.</span></div>
       </div>
     </div>
     <div class="s-sec">
@@ -1411,7 +1411,7 @@ ur setup</pre>
 <h1>Install ur</h1>
 <nav class="install-links" aria-label="Install guide"><a href="#install-linux">Linux</a><a href="#install-packages">Packages</a><a href="#install-update">Update</a><a href="#install-remove">Uninstall</a><a href="#w-cli">Back to CLI</a></nav>
 <h2 id="install-linux">Linux</h2>
-<p>Run the installer as yourself. It checks the release's signature against the pinned key and every file's checksum, prints the fingerprints of both release keys for you to compare, then installs the command and the engine together.</p>
+<p>Run the installer as yourself. It checks one of the release's two signatures and every file's checksum, prints the fingerprint of the key it uses for you to compare, then installs the command and the engine together.</p>
 <pre>curl -fsSL https://ur.io/app/install.sh | sh
 ur setup</pre>
 <h2 id="install-packages">Packages</h2>
