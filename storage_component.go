@@ -409,6 +409,9 @@ func (self *storageComponent) reconcileOnce() {
 		opened()
 		if err != nil {
 			self.sidecar.log.Warningf("[storage]the store did not open: %s", err)
+		} else {
+			// a component that found no store to use as it attached, the daemon's key client, attaches again
+			self.sidecar.wake()
 		}
 	}
 	if confined {

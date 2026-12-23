@@ -217,7 +217,8 @@ func TestStorageComponentOpensFormat2ByTheHostsSetting(t *testing.T) {
 
 // The limits that name an app's island come before the island opens, so its store listeners hear first of a store they
 // cannot reach. Once it opens they hear of it again, served: a client built before the limits leaves hosted's endpoints,
-// and the app's first use makes its group in its own store.
+// and the app's first use makes its group in its own store. The run loop wakes too, which attaches the components that
+// found no store to use.
 func TestStorageComponentTellsTheListenersItsStoreOpened(t *testing.T) {
 	instance, _, _ := enrolledInstance(t)
 	thisId := NewId()
@@ -241,12 +242,16 @@ func TestStorageComponentTellsTheListenersItsStoreOpened(t *testing.T) {
 	if !slices.Equal(served, []bool{false}) {
 		t.Fatalf("the listeners heard %v before the island opened", served)
 	}
+	wakes := sidecar.wakes.Value()
 	component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log})
 	if component.Service() == nil {
 		t.Fatal("the island did not open")
 	}
 	if !slices.Equal(served, []bool{false, true}) {
 		t.Fatalf("the listeners heard %v once the island opened", served)
+	}
+	if sidecar.wakes.Value() == wakes {
+		t.Fatal("the run loop slept through the island's opening")
 	}
 }
 
