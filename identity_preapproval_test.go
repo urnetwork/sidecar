@@ -22,6 +22,8 @@ type testPreApprovalWorld struct {
 	logger  *testApprovalLogger
 	wrapped [][]byte
 	wrapErr error
+	// runs once the Delegation landed, as its wraps are asked for
+	onWraps func()
 }
 
 func newTestPreApprovalWorld(t *testing.T, admin bool) *testPreApprovalWorld {
@@ -37,6 +39,9 @@ func newTestPreApprovalWorld(t *testing.T, admin bool) *testPreApprovalWorld {
 		Config: testForwardingConfig{testBridgeFileConfig: testBridgeFileConfig{net: world.net}},
 		DeliverDelegationWraps: func(ctx context.Context, delegationId []byte) error {
 			world.wrapped = append(world.wrapped, bytes.Clone(delegationId))
+			if world.onWraps != nil {
+				world.onWraps()
+			}
 			return world.wrapErr
 		},
 	}))
@@ -229,8 +234,14 @@ func TestAPreApprovalOnCommunityNamesTheStoresHolder(t *testing.T) {
 	if text, err := world.preApprove(args); text != "" || !errors.Is(err, ErrPreApprovalRefused) || world.api.postCount() != 0 {
 		t.Errorf("a key made on an island: %v, %d posts", err, world.api.postCount())
 	}
+	// the store's own log is storage_current's to reach: here the Delegation lands on api's, and the network's store is
+	// known by the time the bundle is made
 	holderId := testConfigId("store indexer")
-	world.sidecar.setStorageHolderSource(func() (*Id, string, bool) { return &holderId, "", true })
+	world.sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierPro})
+	world.onWraps = func() {
+		world.sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+		world.sidecar.setStorageHolderSource(func() (*Id, string, bool) { return &holderId, "", true })
+	}
 	text, err := world.preApprove(args)
 	if err != nil {
 		t.Fatal(err)

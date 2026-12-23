@@ -60,8 +60,8 @@ func cloudAwsInviteUserData(current []byte, invite string) ([]byte, error) {
 // See CloudVmRestarter: the enclave's three lines written whole while the VM is stopped (QD-1840). A VM whose user data
 // was not an enclave's is no enclave's VM.
 func (self *cloudAwsAdapter) RestartVm(ctx context.Context, stack *CloudStackResources, boot *CloudVmBoot) error {
-	if boot == nil || len(boot.Bootstrap) == 0 || len(boot.Nonce) == 0 || !cloudAwsInvitePattern.MatchString(boot.Invite) {
-		return cloudRefusal(CloudCodeInvalid, "an enclave boots with B, a nonce and an invite of one line")
+	if boot == nil || len(boot.Bootstrap) == 0 || len(boot.Nonce) != cloudAwsNonceByteCount || !cloudAwsInvitePattern.MatchString(boot.Invite) {
+		return cloudRefusal(CloudCodeInvalid, "an enclave boots with B, the device's nonce and an invite of one line")
 	}
 	encoding := base64.RawURLEncoding
 	next := []byte(EnclaveCloudMetadataBootstrap + "=" + encoding.EncodeToString(boot.Bootstrap) + "\n" +

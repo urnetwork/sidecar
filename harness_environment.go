@@ -148,7 +148,7 @@ func (self *harnessAgent) enclaveCheckIn(ctx context.Context, directory, command
 // Inventory the selected repository once. A private run or limited tool
 // grant stays private, and never probes a local shell.
 func (self *harnessAgent) noteEnvironment(ctx context.Context, messages *[]*HarnessPiMessage) error {
-	if self.profile != HarnessProfileEnclave || self.environmentRead {
+	if self.profile != HarnessProfileEnclave || self.environmentRead || self.template.isMeasured() {
 		return nil
 	}
 	if !harnessHoldsRepository(self.harness.container) {

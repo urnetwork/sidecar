@@ -27,7 +27,7 @@ func (self *enclaveContainerPrivateTestSystem) RunPrivate(ctx context.Context, p
 // isolates one: anywhere else it is refused and never becomes an ordinary command inside.
 func TestEnclaveContainerExecPrivate(t *testing.T) {
 	ctx := t.Context()
-	container, plain, firewall := newEnclaveContainerTest(t)
+	container, plain, firewall := newEnclaveContainerTest(t, DefaultEnclaveContainerSettings().StartPollInterval)
 	system := &enclaveContainerPrivateTestSystem{enclaveContainerTestSystem: plain}
 	var stdout, stderr bytes.Buffer
 	spec := func() *EnclaveContainerPrivate {

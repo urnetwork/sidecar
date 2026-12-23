@@ -42,8 +42,10 @@ type templateHistoryFile struct {
 
 // One commit on the branch's first-parent line, as a pull request's merge or squash leaves it.
 type templateHistoryCommit struct {
-	id      string
-	parent  string
+	id     string
+	parent string
+	// The other parents, whose commits a merge brought.
+	others  []string
 	time    time.Time
 	message string
 	files   []templateHistoryFile
@@ -130,6 +132,9 @@ func (self *templateHistory) commit(ctx context.Context, oid EvsGitOid) (*templa
 	commit := &templateHistoryCommit{id: oid.String(), time: time.Unix(committer.TimeSeconds, 0), message: string(decoded.Message)}
 	if len(decoded.ParentOids) != 0 {
 		commit.parent = decoded.ParentOids[0].String()
+		for _, other := range decoded.ParentOids[1:] {
+			commit.others = append(commit.others, other.String())
+		}
 	}
 	return commit, decoded, nil
 }

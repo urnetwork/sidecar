@@ -301,10 +301,29 @@ type templateDeliveryWords struct {
 	tests []string
 	// Whether they are a "Changes checks:" pull request's.
 	changes bool
+	// Whether they are the eval suite's proposals, and the reports they rest on (§41.19).
+	evals   bool
+	reports []string
+	// Whether the whole reports stay with the runner, as a hosted repository's do.
+	sealed bool
+}
+
+// What the run's result says where the proposals' branch couldn't be kept.
+func (self *templateDeliveryWords) unkept() string {
+	if self.evals {
+		return "its proposals couldn't be kept"
+	}
+	return "its changes to checks couldn't be kept"
 }
 
 // "Guardrails: 12 fixes", "Changes checks: CI gate, 1 proposal".
 func (self *templateDeliveryWords) title(findings int) string {
+	if self.evals {
+		if findings == 1 {
+			return self.name + ": 1 change to a rule"
+		}
+		return fmt.Sprintf("%s: %d changes to rules", self.name, findings)
+	}
 	if self.changes {
 		if findings == 1 {
 			return templateChangesTitle + " " + self.name + ", 1 proposal"
@@ -344,6 +363,8 @@ func (self *ProgramTemplateDeliveredFinding) line() string {
 		text = "ignore `" + self.Rule + "` at `" + self.Place + "`"
 	case ProgramTemplateChangeOff:
 		text = "turn off `" + self.Rule + "` in " + text
+	case ProgramTemplateChangeRemove, ProgramTemplateChangeDraft:
+		text = self.evalLine()
 	default:
 		if self.Rule != "" && self.Rule != self.Check {
 			text += " `" + self.Rule + "`"
@@ -378,6 +399,15 @@ func (self *templateDeliveryWords) body(findings []ProgramTemplateDeliveredFindi
 	}
 	for _, finding := range findings {
 		text.WriteString("- " + finding.line() + "\n")
+	}
+	for _, report := range self.reports {
+		text.WriteString("\n## Report\n\n```json\n" + report + "\n```\n")
+	}
+	switch {
+	case self.evals && self.sealed:
+		text.WriteString("\nThe whole reports are kept in the agents' enclave that measured them.\n")
+	case self.evals:
+		text.WriteString("\nThe whole reports are on the branch " + templateEvalBranch + " of the repository in UR.\n")
 	}
 	text.WriteString("\n## Changed\n\n")
 	for _, file := range files {
