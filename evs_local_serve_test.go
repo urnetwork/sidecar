@@ -201,7 +201,8 @@ func TestEvsLocalServeNamesAnotherHistory(t *testing.T) {
 
 // On Community, with the store's holder away: a fetch and a clone get what this device last read, a push is taken and
 // waits for the holder, and it lands once the holder is back. A repo this device has read nothing of is refused, not
-// shown as an empty one.
+// shown as an empty one. A device that knows it is out of the network is served nothing meanwhile, and its push is not
+// taken.
 func TestEvsLocalServeWithTheHolderAway(t *testing.T) {
 	publisher := newEvsTestPublisher(t)
 	commit := publisher.commit(map[string]string{"README": "hello\n"})
@@ -210,7 +211,8 @@ func TestEvsLocalServeWithTheHolderAway(t *testing.T) {
 	}
 	client := publisher.writer.test.client
 	holder := &evsQueuedGitTestHolder{holderId: evsTestId("git store holder"), genesis: [32]byte{1}}
-	var away atomic.Bool
+	var away, removed atomic.Bool
+	client.args.Out = removed.Load
 	holder.RoundTripper = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
 		if away.Load() {
 			if request.Body != nil {
@@ -255,12 +257,26 @@ func TestEvsLocalServeWithTheHolderAway(t *testing.T) {
 	publisher.writer.server.know("README")
 	evsTestGit(t, dir, "commit", "-q", "-am", "written on a train")
 	tip := strings.TrimSpace(evsTestGit(t, dir, "rev-parse", "HEAD"))
-	if out, ok := evsTestGitWith(t, env, "-C", dir, "push", "origin", "HEAD:refs/heads/main"); !ok {
-		t.Fatalf("a push while the holder is away: %s", out)
-	}
 	mount, ok := mounts.Get(world.repoId)
 	if !ok {
 		t.Fatal("the clone left no mount")
+	}
+	removed.Store(true)
+	for _, args := range [][]string{
+		{"-C", dir, "fetch", "origin"},
+		{"clone", "-q", url, filepath.Join(t.TempDir(), "removed")},
+		{"-C", dir, "push", "origin", "HEAD:refs/heads/main"},
+	} {
+		if out, ok := evsTestGitWith(t, env, args...); ok || !strings.Contains(out, "no longer one of the network's devices") {
+			t.Errorf("git %v on a removed device: %s", args, out)
+		}
+	}
+	if local, _ := mount.localRef(t.Context(), "refs/heads/main"); local == nil || local.String() != commit.String() {
+		t.Errorf("a removed device's push left the mount's main at %v", local)
+	}
+	removed.Store(false)
+	if out, ok := evsTestGitWith(t, env, "-C", dir, "push", "origin", "HEAD:refs/heads/main"); !ok {
+		t.Fatalf("a push while the holder is away: %s", out)
 	}
 	if local, _ := mount.localRef(t.Context(), "refs/heads/main"); local == nil || local.String() != tip {
 		t.Fatalf("the taken push left the mount's main at %v", local)
