@@ -221,6 +221,12 @@ func (self *storageRestoreTestPhone) start() {
 	self.sidecar.leg = &sidecarConnectLeg{sidecar: self.sidecar, components: []SidecarComponent{self.component}}
 	self.ownIsland(self.own)
 	self.component.Opened(&SidecarStoreEnv{NetworkId: self.networkId, Log: self.sidecar.log})
+	// an app opens the store an export brought back before it has read who the device is
+	identity := self.sidecar.currentIdentity()
+	self.component.closeRestored()
+	self.sidecar.setIdentity(secrets, nil)
+	self.component.syncRestored()
+	self.sidecar.setIdentity(secrets, identity)
 	if (self.component.Service() == nil) != (self.storeHolderId != nil && *self.storeHolderId != self.device.sidecarId) {
 		self.t.Fatalf("a store is open on the phone: %t", self.component.Service() != nil)
 	}

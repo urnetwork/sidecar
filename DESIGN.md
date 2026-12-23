@@ -12862,7 +12862,9 @@ place     PUT /evs/v1/repos/<id> first creates place/<repo_id> {cluster id, crea
           Genesis fixes, so does any sidecar whose config admin evs's guard honored (every config writer, owner
           decision 352), place/ keeping the cluster and creator it names, so another config writer places a config
           repo whose creator is gone with its repo/ unwritten, its create stopped between place/ and repo/ or a
-          restore having brought back place/ alone (owner decision 567); any other gets 409 REPO_PLACED and picks
+          restore having brought back place/ alone (owner decision 567); a whole move's driver, a repo admin,
+          continues any repo's, since a store coming back meets the placements it left, whichever device created
+          the repo, and repo/ takes it only into its own tombstone (11.13.1); any other gets 409 REPO_PLACED and picks
           another id (owner decision 411); only then does it write
           repo/<id> there (If-None-Match), so of two racing creates exactly one places the repo, and a retry never
           moves it
