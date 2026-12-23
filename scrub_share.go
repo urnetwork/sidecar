@@ -555,7 +555,7 @@ func (self *scrubShare) stepVault(ctx context.Context, list *RedactionList, vaul
 			failed = errors.Join(failed, err)
 		}
 	}
-	if failed == nil && self.keysAsked {
+	if failed == nil && (wants || merged.missing) {
 		// a seal another device makes, or a head this device could not write yet: looked for again before long
 		return ErrRedactionKeyUnavailable
 	}

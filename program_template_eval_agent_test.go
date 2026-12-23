@@ -117,7 +117,7 @@ func TestProgramTemplateEvalWriters(t *testing.T) {
 // the program's. Each is a run of its own, and its end isn't the schedule's.
 func TestProgramTemplateEvalMeasuredAgent(t *testing.T) {
 	ctx, agents, container, world, _ := newTemplateEvalAgentTest(t, ApprovalStatusApproved,
-		harnessToolsCall([3]string{"call-1", harnessToolBash, `{"command":"fix"}`}), harnessTextCall("The error is handled."), harnessTextCall("Nothing to do."))
+		harnessToolsCall([3]string{"call-1", harnessToolBash, `{"command":"fix"}`}), harnessTextCall("The error is handled."), harnessTextCall("Use make to build."), harnessTextCall("Nothing to do."))
 	room := templateEvalTestRoom(0)
 	attempt, err := agents.Work(ctx, room, "AGENTS.md", "Run make.\n", "Handle the error\n\nIt is dropped.")
 	if err != nil {
@@ -147,14 +147,26 @@ func TestProgramTemplateEvalMeasuredAgent(t *testing.T) {
 			t.Errorf("the agent reads the program's %q", text)
 		}
 	}
+	// a run hours after the writer's own prompt works as the first one did, and the writer hears of neither
+	if text, err := agents.Reword(ctx, "AGENTS.md", "Run make.\n", nil); err != nil || text != "Use make to build.\n" {
+		t.Fatalf("the rule in other words is %q: %v", text, err)
+	}
+	world.clock.Advance(5 * time.Hour)
 	bare, err := agents.Work(ctx, templateEvalTestRoom(1), "AGENTS.md", "", "Handle the error")
-	if err != nil || bare.run == attempt.run {
+	if err != nil || bare.run == attempt.run || bare.output != "Nothing to do." {
 		t.Fatalf("the second run is %+v: %v", bare, err)
 	}
-	if requests := world.router.made(); strings.Contains(strings.Join(templateAgentTexts(requests[2]), "\n"), "This repository's rules") {
-		t.Error("an agent without a rule reads one")
+	requests = world.router.made()
+	if len(requests) != 4 {
+		t.Fatalf("%d calls were made", len(requests))
 	}
-	if agents.Spent() != 2000 {
+	if words := strings.Join(templateAgentTexts(requests[2]), "\n"); strings.Contains(words, "The error is handled.") {
+		t.Errorf("the writer reads a measured run: %q", words)
+	}
+	if texts := templateAgentTexts(requests[3]); texts[len(texts)-1] != "Your task:\nHandle the error" {
+		t.Errorf("the agent without a rule reads %q last", texts[len(texts)-1])
+	}
+	if agents.Spent() != 3000 {
 		t.Errorf("the runs were charged %d", agents.Spent())
 	}
 }

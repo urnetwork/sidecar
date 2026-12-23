@@ -380,7 +380,10 @@ func TestStoragePairReachUsesTheClaimedDerivation(t *testing.T) {
 	want := bridgeAddressOf(ipv4)
 	world.net.mustPost(world.net.owner, bridge.SignedType_SIGNED_BRIDGE_ADDRESS,
 		world.net.bridgeAddress(testConfigDevice{sidecarId: world.hostId}, ipv4))
-	client := &ConfigClient{}
+	client := &ConfigClient{
+		args: &ConfigClientArgs{NetworkId: networkId}, clock: world.sidecar.clock, log: NewNoopLogger(),
+		callbacks: NewCallbackList[SidecarAuthorityEntryFunction](),
+	}
 	client.configLog.Store(world.net.log)
 	world.sidecar.configFollower.Store(&SidecarConfigFollower{
 		state:  NewMonitorValue(SidecarConfigFollowerStanding),

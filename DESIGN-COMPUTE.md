@@ -3141,7 +3141,7 @@ endpoint   the enclave's SSH server, outside the agents' container, verifies the
 - **Which session.** `--session` takes the id of an open session's run, never a name or an agent's id. With `--new`, or with neither, a session opens on the default model with the open threads of the folder the command ran in. It closes with the link if nothing was asked of it; once something was, it stays open for `--session` to reach again.
 - **What it shows.** The same as the link shows another device: `get_messages` answers the recorded user and assistant text with secrets and personal data taken out, `get_tree` answers a run's nodes without their text, and events come without approvals, payments, input dialogs or attestations. None of those can be answered here.
 - **What it does.** `prompt` starts a run, and while one goes on it is refused unless `streamingBehavior` says `steer` or `followUp`. `set_model` takes Pi's `provider` and `modelId`, the catalog name being the two joined. `compact` answers when it is done, and an abort sent meanwhile still reaches it. `switch_session` takes an open session's id as its `sessionPath`; `fork` takes a node of `get_tree` as its `entryId`; `fork` and `clone` start a new session under §24.7's rules. After each of the three the link's later commands reach the session it moved to, and events are asked for anew.
-- **What it refuses.** A member a command does not take here, `images` among them, fails the command and is named, so nothing asked for is left out in silence. The session goes on after a failed command.
+- **What it refuses.** A member a command does not take here, `images` among them, fails the command and is named, so nothing asked for is left out in silence. `ur_file_card`, `ur_file_read` and `ur_file_save`, an attached device's view of the workspace, fail too: the person at this terminal has `ur open`. The session goes on after a failed command.
 
 Approvals an enclave's agent needs reach the person's approval-capable devices through DESIGN §16.6's channel, never through the attach link, so an attacher cannot approve by sending an RPC line. A Claude Code or Codex session in an enclave has no RPC mode: the person reaches it through a terminal (`ur enclave ssh`), and its runs are recorded by `ur install` inside the enclave, as on any machine. An import's harness is the exception: its enclave's Harness drives it through the harness's documented headless interface, `claude -p` with stream-json in and out and a permission-prompt tool, or Codex's app-server, as a harness agent whose events it renders as its own, so the person talks to an import by its name from any surface, a terminal staying open to them through `ur enclave ssh` (§43.11).
 
@@ -4601,7 +4601,7 @@ The broker uses the funded account as follows.
 
 Provider credit carries service between top-ups. There is no TAO float, second venue, reserve key, scheduled mint or spend, deposit rotation call or per-block wallet watch in v1. The hourly wallet check and separate stops in §14.10 remain independent of provider credit.
 
-**Forecast.** A provider P's forecast daily cost is the largest of: P's trailing 7-day mean daily cost; the daily cost of the enclaves running at P (their hourly rates × 24) plus P's trailing mean of inference; and P's floor in `compute_gamma.yml`, set at its gate to at least a day of its largest shape for one enclave, or of a busy network's inference, so a new provider, and a GPU enclave bigger than P's history, start covered. Use this forecast for the page and top-up target. A provider refusing service for insufficient balance yields `capacity`. Do not add a general provider-balance admission gate. Retain the specific broker holds for the launch TEE accounts in §10.10.
+**Forecast.** A provider P's forecast daily cost is the largest of: P's trailing 7-day mean daily cost; the daily cost of the enclaves running at P (their hourly rates × 24, each rate what P charges for the incarnation as its row names it, §9.6) plus P's trailing mean of inference; and P's floor in `compute_gamma.yml`, set at its gate to at least a day of its largest shape for one enclave, or of a busy network's inference, so a new provider, and a GPU enclave bigger than P's history, start covered. Use this forecast for the page and top-up target. A provider refusing service for insufficient balance yields `capacity`. Do not add a general provider-balance admission gate. Retain the specific broker holds for the launch TEE accounts in §10.10.
 
 **The stop (CO-53).** Any operator on call can run `sidecarctl compute chains stop`. The platform refuses paid inference, enclaves and web search with `paused`, names no balance and requests no further signatures. The independent signer stop also blocks mint, spend, transfer and x402 authorization. Both watchers can trigger the stop. Follow §14.10 for acknowledgment and clearance by two distinct operators. Calls already running finish, holds release and §9.9 governs enclave grace. Local models, plans and harness models continue. Customer balances remain in dollars and refunds follow §9.12.
 
@@ -4981,7 +4981,7 @@ The broker carries B's hash, the nonce, the evidence and the sealed bundle, and 
 
 **Unattended restarts** are off by default: a lost incarnation waits for a person's device. `ur enclave keeper <device>` names an always-on untagged device of the member (a desktop daemon, an indexer, never an enclave, which admits nothing, 11.4; for the network's indexer enclave, any Owner's or Admin's, whose admission makes them the incarnation's sponsor, DESIGN §7.7) that may start a new incarnation alone after a loss the provider's own status confirms or a suspension's top-up, never after a stop a person or a run made (11.11), but only on a machine whose chip identity (Intel PPID, AMD chip id) an earlier incarnation of this enclave already used, or on an A2 machine, or, for the network's indexer enclave, on any machine its Where row allows, telling its Owners and Admins each time and taking at most two new machines a week (11.10, Q-ENC-11); for any other machine, past that limit, and for any loss the provider's own status does not confirm, it pages the person instead. A keeper never holds a key the enclave uses: it only verifies and admits, as a person's device would.
 
-**The device's source.** `ur daemon` and the apps' sdk run steps 1 to 9 for a room on Cathedral as offered (QD-1632) with the device's own credentials over the broker's routes, and need no account, host or key of their own. Where a room runs and what it boots come from the newest verified policy alone (§5.4), its machines and prices from the catalog's enclave section (§6.3), fetched anew for each list and quote. While the policy pins no room to make, every list, quote and launch answers `no_enclave_provider`, as with no source at all; a member who already has an enclave keeps its stop and removal, which take nothing from the policy. The approval of step 1 is filed on the device's own router and waited for. In step 7 the device mints the sponsor's untagged, single-use key by `POST /sidecar/cloud-invite` (QD-2030), which lets a device mint on its own membership alone; it runs no other admin command. The settings it seals carry the `models`, `compute.disclosures` and `approvals` keys of the member's harness config (DESIGN §16.7), each as written, and name no other key; a config that does not read stops the launch, since the enclave would run on other choices than the person's. In step 9 the device finds the incarnation by its admission and its proven identity, and reads the SSH host key from a handshake that server signs, over the private route SSH takes, authenticating nothing. That route takes this device's own registered SSH key and its overlay, so a device with neither refuses the quote, before anyone is asked to approve and anything is charged. It refuses what it cannot prove. The network's indexer enclave needs one thing more, its tagged key, which takes an Owner's or Admin's sign-in and no device's credential makes ("The indexer's key" below); an indexer that holds the store stays unavailable, since the policy pins no volume for it, so a Community network's setup offers the always-on device. It also carries the egress choices of §11.8, over the config the device follows and its own session with the room: a device that follows no config yet is refused every choice until it does. A restart without an approval, a person's or a keeper's, waits for an independent proof (QD-2076) that no route gives a device yet, so a stopped enclave starts under a new kind 19. The broker's view gives no reason for a failure, so the card claims no provider's loss, nor does it say that a spent balance is ready again, since either would have the keeper restart the room; so nothing restarts unattended.
+**The device's source.** `ur daemon` and the apps' sdk run steps 1 to 9 for a room on Cathedral as offered (QD-1632) with the device's own credentials over the broker's routes, and need no account, host or key of their own. Where a room runs and what it boots come from the newest verified policy alone (§5.4), its machines and prices from the catalog's enclave section (§6.3), fetched anew for each list and quote. While the policy pins no room to make, every list, quote and launch answers `no_enclave_provider`, as with no source at all; a member who already has an enclave keeps its stop and removal, which take nothing from the policy. The approval of step 1 is filed on the device's own router and waited for. Before step 5's admission the device turns the network's config key where a revocation asks for it, as a stopped incarnation's does: no enclave may turn that key, and the next one joins only once it is turned. In step 7 the device mints the sponsor's untagged, single-use key by `POST /sidecar/cloud-invite` (QD-2030), which lets a device mint on its own membership alone; it runs no other admin command. The settings it seals carry the `models`, `compute.disclosures` and `approvals` keys of the member's harness config (DESIGN §16.7), each as written, and name no other key; a config that does not read stops the launch, since the enclave would run on other choices than the person's. In step 9 the device finds the incarnation by its admission and its proven identity, and reads the SSH host key from a handshake that server signs, over the private route SSH takes, authenticating nothing. That route takes this device's own registered SSH key and its overlay, so a device with neither refuses the quote, before anyone is asked to approve and anything is charged. It refuses what it cannot prove. The network's indexer enclave needs one thing more, its tagged key, which takes an Owner's or Admin's sign-in and no device's credential makes ("The indexer's key" below); an indexer that holds the store stays unavailable, since the policy pins no volume for it, so a Community network's setup offers the always-on device. It also carries the egress choices of §11.8, over the config the device follows and its own session with the room: a device that follows no config yet is refused every choice until it does. A restart without an approval, a person's or a keeper's, waits for an independent proof (QD-2076) that no route gives a device yet, so a stopped enclave starts under a new kind 19. The broker's view gives no reason for a failure, so the card claims no provider's loss, nor does it say that a spent balance is ready again, since either would have the keeper restart the room; so nothing restarts unattended.
 
 **The indexer's key.** Step 7's tagged key is an Owner's or Admin's to make (DESIGN §7.8), and no daemon has an admin path and no Sidecar holds a person's sign-in (D-TEAM-7), so the program that person signed in to makes it: the app with its network credential, whether its own core or `ur daemon` launches the enclave, or `ur` with an admin token consented for that one command. The command is known before the launch: `POST /network/auth-keys` for one use, 15 minutes and the enclave's two tags, the enclave's id being the plan's. `ur` asks for the consent first (`--device` for the device grant). The launch's review says that it needs a key (`needs_key`), which only the source of a room that takes one sets. The program then says to the launch that it stands by for that enclave, for the daemon by `enclave.key_wanted` on the control socket, a method only the person's confirmed terminal or app may call and no process under a harness; the launch waits 10 seconds for one to stand by, and with none is refused before anyone is asked to approve a room. Once the incarnation's admission stands in the device's verified config as the network's indexer, the launch hands over the command; the program compares it with the one it allowed, to the byte, runs it itself, and answers the key alone (`enclave.key`), which the launch seals to the incarnation. It waits 2 minutes for the key, and one program stands for an enclave at a time and answers once. The token, its DPoP key and the network credential never leave that program, and neither side logs the key. For a launch with no such program, the indexer enclave stays unavailable.
 
@@ -5643,6 +5643,9 @@ What runs on URnetwork's servers for compute, its routes and tables, its jobs, a
 - **A keeper's start is refused.** Which device a member named as keeper is in their sealed settings, and no row keeps the machines an enclave ran on, so the broker cannot check either; the person starts the enclave again.
 - **A Community network's launch is refused.** Its configuration stays on its devices (D-CACL-9), and no proof of its approvals, spend and policy has a form the broker can check yet (QD-2123).
 - **The offer** is the seller's current machine at the newest stored read's retail price, under the network's tier, and one enclave at a time until 24 hours after the network's first payment (§9.11).
+- **An agent-only network's own launch** (DESIGN-MCP 51.6) passes no route, so before each hold and room the broker asks for it what the guard asks of a device's: the compute gate, the network's standing and any operator's hold, and for a successor its network's policy and the running incarnation's authority as it stands then.
+
+To stop selling, an operator closes the provider's gate and keeps the file until no enclave of the environment is left. The file is also what the block stops and deletes rooms with, so a block started without it, or with one that does not check, leaves rooms running that it can neither show nor end, and the taskworker's meter, which needs no file, goes on charging for them.
 
 *Answers folded elsewhere that also amend this section:* QD-1375 (§14.4), QD-1377 (§21.5).
 
@@ -5705,7 +5708,7 @@ Migration groups, additive and pending under `sidecar_pending` until their miles
 | MG-C1 ledger | `compute_account`, `compute_lot`, `compute_charge` (daily partitions), `compute_charge_lot`, `compute_charge_day`, `compute_charge_total`, `compute_charge_pruned`, `compute_op` (each billable operation from before its liability until booked and dropped: its key, state, hold, budget reservation, subjects, what admitted it and its outcome, §9.7), `compute_auto_renew`, `compute_dispute`, `compute_budget_raise` (approval id, use, effect key, subject id, period, amount, expiry), `compute_promo_code` (a keyed hash of the code, campaign, value, cap, count, last day, whether a paid lot is asked, the operator and the reason) and `compute_promo_redemption` (code, network, lot, the redeeming sidecar's opaque id, time; unique per code and network) (§9.11), `compute_payer` (a payer's keyed hash and first purchase day, no network, 2 years) and `compute_payer_day` (the hash, a day, its purchases' sum, no network, 30 days) (§9.11), `compute_terms` (network, terms version, clauses accepted, the accepting user and time; the web search clause from M13, §21.9) | M12 |
 | MG-C2 providers | `compute_provider` (id, kind, status, gate results; Parallel's gateway as kind `search`), `compute_search_outcome_hour` (hour, outcome class, count, across all networks), `compute_provider_price` (hourly reads), `compute_provider_ledger` (balance reads and credits), `compute_payout` (one operator payment per provider, method and reference, with dollars, operator, reason, times and credit status), `compute_gamma_op` (steps and references for that top-up), `compute_search_flag` (the sanctions records: network, sidecar, reason `payee_refused` or `out_of_band`, payee, transaction, time; §21.5) | M12 |
 | MG-S1 signer, in `searchsigner`'s own database | `search_signer_nonce` (each nonce issued, its value and window, settled or lapsed, attributed or not; no ticket, payee or network; a day past its window), `search_signer_day` (each UTC day's authorizations by their minute, issued, settled, attributed and unattributed, counts and values; no network; 7 years), `search_signer_cursor` (the finalized block read to, §21.5), `search_signer_facilitator` (the facilitator's settlement addresses), `search_signer_screen` (the screen's addresses, each list's source and fetch time) | M13 |
-| MG-C3 enclaves | `compute_enclave` (id, network, sponsor sidecar, shape, provider, state, incarnation, bootstrap hash, times, balance stop fields below, whether its person turned its month reserve off, §48.13), `compute_enclave_event` (transitions, 90 days after removal); `compute_mcp_enclave` (which enclave is a network's MCP enclave, until that enclave is deleted) and `compute_mcp_enclave_count` (how many were ever made, one number), DESIGN-MCP.md §51.7, §51.27 | M14 |
+| MG-C3 enclaves | `compute_enclave` (id, network, sponsor sidecar, shape, provider, state, incarnation, bootstrap hash, times, balance stop fields below, whether its person turned its month reserve off, §48.13, and what its charges name, §9.6), `compute_enclave_event` (transitions, 90 days after removal); `compute_mcp_enclave` (which enclave is a network's MCP enclave, until that enclave is deleted) and `compute_mcp_enclave_count` (how many were ever made, one number), DESIGN-MCP.md §51.7, §51.27 | M14 |
 
 **MG-C3 balance stop (QD-2225, QD-2226).** Append one forward-only step to the pending group, preserving every earlier SQL byte. Add nullable `balance_stop_time` (timestamp with time zone) and `balance_restart` (boolean, non-null, default false) to `compute_enclave`. Both are private lifecycle data under compute-4 (§14.6). They contain no person, run, taint, bootstrap material or key. Exclude both from `EnclaveView`, public views, service output receipts, telemetry, metrics and logs.
 
@@ -5772,7 +5775,7 @@ Added to DESIGN §2.8's list (I-18), by a design-records fold:
 | compute-1 | per remote call: network, sidecar, opaque agent id, model id, provider, instance id, catalog version, declared token maxima, reported usage, request and response sizes (TEE path), start and end times (a direct call's kept to the minute once it settles, since its provider keeps its own), request id, outcome code, the route; a direct call's nonce and hash only until it settles (at most 10 minutes, in Redis, never in a log); its operation row until it is booked (§9.7): the hold, the budget reservation, the catalog version and price read it was admitted under, and a TEE call's instance and provider nonce, never a direct call's nonce or hash | holds in Redis ≤ 1 h, a pending direct hold ≤ 24 h; operation rows until booked and dropped, ≤ 24 h open; charge rows 90 days; daily rollups (no request ids, no instance ids) 400 days |
 | compute-2 | per lot: network, kind, market, the market's reference, amounts, times, reversal or lapse; per promotion code, a keyed hash of it, its campaign, value, cap, count, last day and who made it; per redemption, the code, the network, the lot, the redeeming sidecar's opaque id and the time; per payer, apart from any network: a keyed hash of a card's fingerprint or an App Store account's `appTransactionId`, its first purchase day and each day's sum (§9.11); a crypto lot's invoice id, never its sender, whom the rail unlinks once final (§48.8) | lots, promotion codes and redemptions 7 years (financial records); a payer's first day 2 years, its days 30 days |
 | compute-3 | per charge: kind, subject ids, the member it counts to, model or shape, units, amount, cost, and for a direct call what was charged past its budget reservation and the model it declared where its receipt named another (§44.4), times; daily and monthly totals, a day's by sidecar, member, agent, model or shape, provider and enclave; lifetime totals by kind, member, model or shape, provider and enclave, with no day, sidecar or agent; per kind, the sums of day rows dropped past 400 days; and the network's first charge day (§9.13) | as compute-1; lifetime totals, the dropped rows' sums and the first charge day for the network's life, and a deleted network's closed account with its lifetime totals and pruned sums until its last day row goes, subject to holds and open operations (§9.13, QD-1700) |
-| compute-4 | per enclave: id, network, sponsor sidecar, shape, provider, the provider's VM id, states and times including the private funded deadline (`balance_stop_time`) and balance stop flag (`balance_restart`), incarnations, the bootstrap hash, egress mode (already api-7's), its create's approval id and use (§16.3); whether it is the network's indexer, for its grace (§9.9); each month reserved for it, its period, amount, what it drew and what returned, and whether its person turned the month off (`month_off`, §48.13). The broker sees start authority and role-specific readiness checks in memory during validation only | life + 90 days; a reserve 400 days |
+| compute-4 | per enclave: id, network, sponsor sidecar, shape, provider, the provider's VM id, states and times including the private funded deadline (`balance_stop_time`) and balance stop flag (`balance_restart`), incarnations, the bootstrap hash, egress mode (already api-7's), its create's approval id and use (§16.3); what its charges name, as compute-3 does: the member whose device launched it, the catalog's version, the hour of the stored price and what the provider charges URnetwork an hour (§9.6); whether it is the network's indexer, for its grace (§9.9); each month reserved for it, its period, amount, what it drew and what returned, and whether its person turned the month off (`month_off`, §48.13). The broker sees start authority and role-specific readiness checks in memory during validation only | life + 90 days; a reserve 400 days |
 | compute-5 | in transit only: evidence bytes, nonces, sealed provisioning bundles, bootstrap B and the per-VM token (§11.7), plus each admission’s address for the in-memory region check; for the tunnel, the host, sizes and times (its contents are the device's TLS, or its SSH at an enclave's setup) | not stored; relayed within 10 minutes; open count, bytes and duration only by kind (evidence or setup), with direction on bytes (§5.7, QD-1686) |
 | compute-6 | the network's compute tier, its market and period, the sidecar whose app first reported a store's purchase of it (§48.6), and pay as you go's settings, state and this period's blocks (§48.9); setup and meter references, paying member, keyed payer hash and the invoice and outcome for each block (QD-1948); budget amounts by subject id (from the projection), and each raise kind 21 approved, with its approval id and use (§16.3); each direct provider's overrun question for the network, its first and latest overrun's times, their count and sum, its answer, `keep` or `stop`, with the answering sidecar's opaque id and time, and its pause; the network's stopped providers, from the projection (§44.7) | while set; a raise until its expiry; a question while its answer stands, else 30 days after its latest overrun |
 | compute-7 | Provider balances and payment records with top-up steps and credit status. Each published catalog version includes the seller’s claims about weights, holder, custodian and region and each tier’s name (interactive or batch), completion window in seconds and prices for input, output and cached input (§6.3, QD-2125, QD-2233). Exclude users, networks and devices | 7 years |
@@ -9785,7 +9788,7 @@ The `ip` is the host's overlay address as the config gives it (DESIGN §17.4), n
 
 - **On the sponsor's device.** `Listeners().Map` runs only as the person's confirmed act, as the one command `ur bridge expose :<port>=<container address>:<port>` over a `root` session of the device's own SSH client. The session is opened to the incarnation whose listener was shown, never to a name: an enclave that has restarted since refuses the map as gone. A device with no SSH client refuses it. The app waits for the outcome on a session of its own, so the approval that the map waits for can be given in the same app.
 - **On the enclave.** A root session's `ur` reaches the daemon through a socket of its own, mode 0600 in a directory only root reads, outside the agents' container. It takes two calls: `bridge.expose`, for one port mapped onto the container's address, and `bridge.close`, for a rule of the enclave's own. It refuses a route, an exit, a forward, an egress change and any other target.
-- **The approval.** No call there counts as confirmed, whatever it says, so each map waits for the sponsor's approval.
+- **The approval.** No call there counts as confirmed, whatever it says, so each map waits for the sponsor's approval, also where a standing rule of the network's covers the enclave's ports.
 
 **Shared devices.** A LAN device its person shares through DESIGN §17.7.1 (`ur bridge share`) is no listener of its host: `ur bridge devices` lists it, its services reach Bonjour browsers by discovery's own records at the address its route serves, and a map to it is listed as any map.
 
@@ -10731,18 +10734,23 @@ grant       the harness config's own key, support_auto: {"grants": [{agent_id, a
 covers      the network's: sidecar's own failures on each device of the member's, and the reports the person's
             agents ask for (ur support report from a harness's process). An agent's: that agent's reports alone,
             by its registered id. Where neither covers a report, it answers grant_required
-ends        with the agent's registration, whose revocation is the one switch that ends its reach; with the
-            person's agents switch off, which also removes every agent's grant; at its expiry
+ends        with the agent's registration, whose revocation is the one switch that ends its reach: the device that
+            held it drops the agent's waiting reports and refuses a session still open under it, under the network's
+            grant too; with the person's agents switch off, which also removes every agent's grant; at its expiry
 asks first  support:urnetwork acknowledged at its current version (28.13), the release's support switch on, and
             for an agent's the person's agents switch on. Turning one off asks nothing
 network     egress on and auto_only carry both; persons carries sidecar's own and no agent's; off carries none
 goes        a code of severity failed that this device's ring holds since the grant began, never one of support's
             own components, which would report themselves. One code goes at most once a day from a sender, and no
-            longer once its item is final or the person removed it, until ur's version changes
+            longer once its item is final or the person removed it, until ur's version changes. The service's answer to
+            a repeat says so too, where the item it joins stands in another member's conversation
 holds       FB section 10.3's fields and nothing else. An agent stands in it as an opaque agent_ref, a_ and the
             first 16 bytes of HMAC-SHA256 of its id under a key the config repo's K_ref gives, never its name
 checked     the grant, the disclosure, the network's setting and the release's switch are read again before a
-            report is queued and before it leaves; one that does not read sends nothing
+            report is queued and before each leaves; one that does not read sends nothing. A grant given anew covers
+            no report queued before it, and one that waited 7 days, the outbox's window, is dropped
+crash       the outbox takes a report before the state counts it, and is read again before the next is queued, so none
+            goes twice or past the limits
 record      each grant and its end are signed versions of the config file; each report is a kind-30 entry with its
             bytes' hash (28.12). The conversation shows one as from "automatic report", or the member's own agent's
             name
@@ -10813,8 +10821,8 @@ Field 70's basis is `taint` for a tainted run's plain message, and `always` wher
 
 ```text
 checked     each file is read whole and held to the action's signed name, size, type and SHA-256 at every listing, at
-            every read, as the approval is signed, and again before the message leaves. One that differs takes no
-            approval, or once approved is not sent and shows as not sent
+            every read, as the approval is signed, again before the message leaves, and each again as it leaves. One
+            that differs takes no approval, or once approved is not sent and the message shows as not sent
 shown       an approval names every file its surface showed whole, by SHA-256 in the message's order. The device
             refuses one that names fewer or others, so a surface that shows no file approves none
 an app      shows a text file in the card's text and draws an image, reading it whole (ReadFile)
@@ -11380,7 +11388,7 @@ For an explicit app review in the verified member context, `Programs().ReviewTru
 
 **The standing approval.** Scheduling is outward kind 29, `program_schedule` (§16.3), approved on an approval-capable device as any O call is (DESIGN §16.6). Its card shows: the program by name and its manifest's SHA-256; the trigger and runner; each agent with its model, and each `none`-labeled provider's disclosure, which this approval acknowledges for these runs (§2.8); the tools the agents may use; the outward scope, mail recipients and domains, calendars by link, connected services by connection and method, and hosts the agents may fetch from; whether its runs may finish their own open threads, merging the program's own branches by each repository's practice and pushing within that scope (§36.16); and the budget per run and per month, within the person's ceilings (§16.4). The approval, recorded as I-8 requires, names §29.4’s canonical manifest hash, so a change to behavior voids it: the next run pauses at its start until the person approves again.
 
-**A run held at its start** (Appendix K's K-85). A run that comes due after its program changed starts nothing and is recorded as nothing yet: the list says the schedule waits for approval, and the runner tells the person once. The runner files no approval of its own, since the schedule's approval is the person's act on their schedule sheet. When they approve the program as it is now on the same trigger and zone, the held run starts at once, under that approval alone, its window's length counted from that start; an approval on another trigger is another schedule, and the held run is dropped. With no approval by the pause limit, counted from when the run was held, it is recorded as `paused_timeout`, and an approval after that starts only later runs. Occurrences that come due while a run is held are skipped with it, as those that come due while a run goes on are. The hold is the runner's own: one that restarts holds the run again where it is still within the catch-up window, and past it skips it as any run it was off for.
+**A run held at its start** (Appendix K's K-85). A run that comes due after its program changed starts nothing and is recorded as nothing yet: the list says the schedule waits for approval, and the runner tells the person once. The runner files no approval of its own, since the schedule's approval is the person's act on their schedule sheet. When they approve the program as it is now on the same trigger and zone, the held run starts at once, under that approval alone, its window's length counted from that start; an approval on another trigger is another schedule, and the held run is dropped. A new approval ends the earlier one's timer without a word, also where that timer was just reading the schedule. With no approval by the pause limit, counted from when the run was held, it is recorded as `paused_timeout`, and an approval after that starts only later runs. Occurrences that come due while a run is held are skipped with it, as those that come due while a run goes on are. The hold is the runner's own: one that restarts holds the run again where it is still within the catch-up window, and past it skips it as any run it was off for.
 
 **One settings change (QD-2161, §41.19).** A personal change to eval drafts requires a fresh approval of the new manifest under the same schedule. Display the recipient or off, the extra amount, the two-check reserve for each reviewer and the original run and month limits. The settings decision leaves the files and run clock untouched. A pending approval cannot authorize work on the changed definition.
 
@@ -13009,7 +13017,7 @@ func (self *Harness) Wait(ctx context.Context, w *HarnessWait, ready <-chan stru
 | `key` | a call behind another call that touches the same key: of its batch, a job's (34.6), or a first-pass call's ahead of later work (§35.13) |
 | `host` | a host's room: work that doesn't fit a host's CPU, memory or storage, until it has room or another host takes it (§35.15) |
 
-- **The least it holds.** A wait holds a call where it can, else the agent, else the run; a session or a device only where its row says so. Where a row says a turn, as an import's prompt does (K-124), the wait holds the agent whose turn it is. Nothing in the Harness waits on the apps' UI thread or the person's input path (34.11).
+- **The least it holds.** A wait holds a call where it can, else the agent, else the run; a session or a device only where its row says so. Where a row says a turn, as an import's prompt does (K-124), the wait holds the agent whose turn it is. The turn of a driven harness is its agent at work, no wait of its own: what holds it has its row, and Stop or the run's own limit ends it. Nothing in the Harness waits on the apps' UI thread or the person's input path (34.11).
 - **Bounded** (R-PAR-6). A wait's deadline and default are its row's. A wait with none says why in its row: the agent can do nothing else, as when its own model needs the person's choice, and the rest of the run goes on; or the person asked for the stop, as `/plan` does; or the work it holds is no one's but a person's at their own pace, as a held version is.
 - **Seen.** Every wait emits `wait` as it starts and as it ends (§7.6): its row, cause, what it waits on, what it holds, its deadline and default, and at its end how it ended, done, at its deadline or canceled, and how long it took.
 - **One register.** Appendix K lists every wait in this design: what holds it, what goes on meanwhile, its deadline, what happens then, and its cause, each row with an id, `K-n`, that the code's `Row` names, but its rows of cause `outside`, which hold the build rather than a run (D-TEEP-8). A test reads the code's waits and the register and fails where they disagree, and a vet analyzer, as the support log has one (§18), flags a blocking receive, a sleep or a condition wait in the Harness's packages outside `Wait`, each allowed exception named with its reason (INTEGRATION.md's PAR-14). A row whose feature the owner holds until after version 1 is named by no code before that feature is built, and the check lists it with that reason: K-14 and K-15, the browser's own engine (CO-145).
@@ -14031,22 +14039,23 @@ spread    work past one host's capacity spreads to another: preparing many works
 profile   a host takes only work its profile runs: commands, builds and test shards go to hosts with a shell,
           the person's enclaves; the person's own devices take the Harness's own work (35.1), since CO-6
           stands (CO-71: "Keep CO-6 as is")
-commands  a command, build or test shard goes to another enclave only from an agent on the person's own untagged
-          device, over the route it already has (12.4, QD-2110): ssh_exec may name in or_hosts the other
-          enclaves of the person's the command may run in, up to 8, a setting, and the scheduler sends it to
-          the one with room, host, which holds its data, first, waiting up to 5 s for it and reading each of
-          them every second meanwhile, a setting; a command whose timeout is at most 30 s is short and runs at
-          once wherever there is room; setup, a command of the agent's own, runs before
-          the first command in one of the others, to bring the workspace and its caches there, once for each
-          text on each enclave in an agent's tree, after which that enclave holds the data too; a setup that
-          fails is the call's answer, and the command doesn't run; the answer names the enclave it ran in. Each
-          enclave named must admit the command as one sent there directly, or it is left out: one that is
-          asleep, not the person's, whose provider's disclosure isn't acknowledged, or for which the command
-          would file kind 24. A run that is tainted, holds private data or was started by a schedule spreads
-          none: its command runs on host, since a tainted run reads no host's capacity (QD-2069); so shards
-          that run at once each have an agent of their own. An enclave's own agent runs its commands where it
-          is: one enclave reaches another only by a rule naming both (Q-HARN-9), and an enclave's shell takes
-          no run's command from a tagged source (QD-2115)
+commands  a command, build or test shard goes to another enclave only from an agent on the person's own
+          untagged device, over the route it already has (12.4, QD-2110): ssh_exec may name in or_hosts the
+          other enclaves of the person's the command may run in, up to 8, a setting, and the scheduler sends
+          it to the one with room, host, which holds its data, first, waiting up to 5 s for it and reading
+          each of them when the command is ready and every second meanwhile, a setting; a command whose
+          timeout is at most 30 s is short and runs at once wherever there is room; setup, a command of the
+          agent's own, runs before the first command in one of the others, to bring the workspace and its
+          caches there, once for each text on each enclave in an agent's tree, after which that enclave
+          holds the data too; a setup that fails is the call's answer, and the command doesn't run; the
+          answer names the enclave it ran in. Each enclave named must admit the command as one sent there
+          directly, or it is left out: one that is asleep or gives no report within 5 s, not the person's,
+          whose provider's disclosure isn't acknowledged, or for which the command would file kind 24. A run
+          that is tainted, holds private data or was started by a schedule spreads none: its command runs on
+          host, since a tainted run reads no host's capacity (QD-2069); so shards that run at once each have
+          an agent of their own. An enclave's own agent runs its commands where it is: one enclave reaches
+          another only by a rule naming both (Q-HARN-9), and an enclave's shell takes no run's command from
+          a tagged source (QD-2115)
 power     a device on battery below 30%, or thermally throttled, sends its CPU-heavy work to the person's
           other hosts where they have room (35.19)
 gates     the scheduler never places work across a gate the agent didn't cross: work that would file kind 24,
@@ -15349,7 +15358,7 @@ named     what no program reaches is named in the result: what `ur` printed to t
 away      a device away redraws when it returns, before it shows the run again
 ```
 
-**Built, on the device that holds the list (QD-1937).** A decision to redact masks the events the Harness keeps for its views, then gives each open agent's views a `redaction` event with `state: redacted` and no value. The console reads the kept events again and redraws from them. An app sends each text it holds to `redactions.display`, the sdk's `SidecarRedactions.Display`, and draws the answer in its place. A view opened later reads the masked events, and `ur harness show` masks a run sealed before the redaction. The event stays on its device: each other device sends its own once the shared decision reaches its list (37.6), before it confirms, so a device away redraws before it shows the run again.
+**Built, on the device that holds the list (QD-1937).** A decision to redact masks the events the Harness keeps for its views, then gives each open agent's views a `redaction` event with `state: redacted` and no value. The console reads the kept events again and redraws from them. An app sends each text it holds to `redactions.display`, the sdk's `SidecarRedactions.Display`, and draws the answer in its place. A view opened later reads the masked events, and `ur harness show` masks a run sealed before the redaction. The event stays on its device: each other device sends its own once the shared decision reaches its list (37.6), before it confirms, so a device away redraws before it shows the run again. A view of a run on another device is masked by the list of the device that shows it, which sends the event for each agent it has shown. An answer's deltas from that device pass as they come, and the message that ends them is masked.
 
 ### 37.12 The `redact` command
 
@@ -15414,7 +15423,9 @@ synced    copies the vendor already holds, Copilot CLI's sessions synced to GitH
 ```text
 homes     a harness's home is known from the transcript path its own hooks name, the session's id in the file's
           name, and from nothing else: no default folder is opened, so a harness never attached is never read.
-          In a home only the listed stores are read, never its credentials, settings or plugins' code
+          In a home only the listed stores are read, never its credentials, settings or plugins' code. A path that
+          would make a home of the person's own folder, or of one above it, names none. The newest 16 homes are kept;
+          once one was forgotten, no search says that it read everything
 versions  the majors this release pins (§7.12): Claude Code 2.x and Codex 0.x. Every version a
           file names must be one; a file that names none goes by its home's newest transcript. Any other is
           named, counted and left as it is
@@ -15427,19 +15438,29 @@ offer     each store by its harness, kind and path, the value masked, with its c
           for a harness's files past 12, each named above it. The answer is for those files and those values
           once: a store found again is asked about again. `ur redactions stores <entry>` looks again later, on
           whichever device holds the store
+search    bounded in time, each going on where the last one stopped and further by one file at least. A file that takes
+          a whole search by itself is given up: named as too large where it was seen to hold the value, and otherwise
+          the result says that more may hold it
 rewrite   line by line, or by JSON value, each byte that isn't masked kept; the result is read back and must
           still parse, then replaces the file by a rename, with its mode and time. No copy of the old text stays;
-          a backup the person or the harness made elsewhere may still hold it, and the result says so
+          a backup the person or the harness made elsewhere may still hold it, and the result says so. The count is
+          kept before the swap, so a crash right after it loses none, and what a crash left half written beside a file
+          goes with the next search
 open      a session's files wait for its end hook and its process's end; a home's shared files for every session
           of it known to be open; and any file while another program has it open, or, for a session ur never
           met, until it was left alone for 10 minutes. What was accepted outlives a restart, waits on the list
           (`ur redactions`, T39) and is tried by itself
+networks  a computer's networks each have their own list and answers over the same homes. One file is rewritten at a time
+          among them, and a session known to one holds its files for all
+since     an answer is for what the offer said. A file moved or removed before its turn is said to be gone, never
+          redacted, and is offered again where it is found; and one in which the value came to stand beside a seal
+          only after the answer stays, and is offered again with that said
 refused   a database (Codex's state, a plugin's), a file linked from another place, one too large, one whose
           format does not read back, an unknown version: named with its reason, never changed. A link is not
           followed and a packed file not opened, and the result then says that more may hold it. A harness with
           no layout here, or whose home no hook named, is named as not searched
-capture   the ingest reads a transcript by offset, so a rewrite raises its revision first, and the ingest finds
-          its place again by line
+capture   the ingest reads a transcript by offset, and trusts it only while the bytes before it are the ones it read:
+          else, whichever network's answer had the file rewritten, and after a restart, it finds its place by line
 synced    a Copilot CLI session "may have been synced", since that is its default and its setting isn't seen
           here; a Claude Code session is named synced once its transcript shows Remote Control on, and
           `/feedback` "may have been sent" once its command ran. Nothing is offered for these copies
@@ -15511,6 +15532,8 @@ keys      in the console, a takeover with the field first and Submit and Cancel 
 - A daemon with no authenticator that holds the device's registered presence key, or with no console to draw the takeover, refuses the call at once and names a device that can answer.
 - A caller that holds its call open, as an attached harness does, waits up to 5 minutes in Needs you.
 - Private inputs stand last in Needs you, and one that arrives takes no keys from what the person is doing.
+- A lookalike is a host outside every domain the policy's services have that reads as one of them once its likely-confused letters do (`rn` and `m`, `0` and `o`), or that holds one before its own end. The dialog names the real domain. This warning is the dialog's alone: a value stays held or saved for its host as the services listed change.
+- The takeover's first line says who asks: the agent, "not ur" (37.20), an agent ur can't name, or `ur bash` where the daemon found no agent's run over it; and it says so where no task is known.
 
 **On ur.io (settled for the build, 2026-12-22).** "ur.io's page" above is the key origin's frame, not the page that frames it. The dialog is drawn in `https://sidecar.ur.io`'s own document, laid over the ur.io page while it is open, so ur.io's own scripts read neither the request nor a value (DESIGN §18.8):
 
@@ -15602,9 +15625,13 @@ records   the audit log, the session entries, EVS and transcripts keep the stand
           when, and how each field was filled, typed or picked, a picked one being the run's or saved; never
           the value, the field's label or its destination. Coverage keeps the counts alone (37.22). In a run of
           ur's own agents it is a session entry off the model's path; in an attached harness's, a `hook_event`
-          entry named `human_input`, source observed, which the daemon seals in the person's vault alone. An
-          answer that isn't kept fills nothing, and a command the person types at their own terminal, which is
-          of no run, has none
+          entry named `human_input`, source observed, which the daemon seals in the person's vault alone,
+          whether or not that harness ever sent a hook. An answer that isn't kept fills nothing, neither its
+          call nor a later one of the run, and a command the person types at their own terminal, which is of
+          no run, has none
+why       an entry of nothing filled says why: `declined`, the person cancelled; `expired`; `changed`, they
+          answered for a call that was no longer the one they saw; or `ended`, its caller, its run or the
+          device's own standing to ask went while the dialog was open, so the person declined nothing
 list      for the length of the run, the value's HMAC, length and fingerprint join the run's own list (37.6),
           so an echo in a result, as written or in any form 37.5 decodes, is redacted before the model, the
           record or the screen sees it; an echo transformed past those forms, split or rotated, can still
@@ -15654,7 +15681,8 @@ enclave   `ur bash` from a session on the laptop runs in the person's enclave, n
 dialog    the dialog opens where the person is (37.15), never in the harness's terminal, and the output comes
           back redacted (37.17)
 skills    the core `sidecar` skill (§20.9), which every harness with sidecar loads, gains the paragraph below;
-          the strong harness's prompt gains it too, beside §36.10's
+          the strong harness's prompt gains it too, beside §36.10's; the Harness on the person's device says in
+          `ssh_exec`'s own description that its command takes a stand-in, and an enclave's says nothing of it
 ```
 
 ```text
@@ -15716,10 +15744,13 @@ values    each different value once, under the rule that found it, as the person
           held since it started
 fills     each marker of a request that left: with its value, or without it. One that never left counts neither
 stand-ins asked, each field the person was shown, once however often its dialog is drawn again; answered; and
-          declined, which is cancelled, expired, or answered for a call that had changed. The rest wait. A value
-          kept for the run fills with no question and counts none
+          declined, which is cancelled, expired, ended with its caller, its run or ur's daemon, or answered for
+          a call that had changed. The rest wait. A value kept for the run fills with no question and counts
+          none. A call its caller held open that ends after its session did has the run's coverage written
+          again, after the call's own entry
 in a log  each result of a call that was given a private value and still held it after its tool took it out,
-          looked at before the model, a view or the record has it, and taken out there too. Only those calls
+          looked at before the model, a view or the record has it, and taken out there too, an attached
+          harness's as well as the Harness's own. A command's two streams are one result. Only those calls
           are looked at: a count over an agent's own words would tell it which of its guesses was right
 who       the person: their vault's entry and their run's card. T's entry, record_query, run_coverage and exports
           leave the counts out, so neither a Team's admins (37.21) nor an agent reads them
@@ -17141,6 +17172,9 @@ ur.io     the same, its page Worker a full member device (CO-48), its names inde
           admitted device, or a tab that does not hold the network, is refused; that device reads its network's
           label from api as `ur daemon` and the apps do (DESIGN §12.5), so a `ur://` name reads the same on
           each device, and a page that is no member's device reads none
+          each device, and a page that is no member's device reads none; a repo another device made is found
+          once the page has read the log entry that made it, at once by the hint over its platform socket
+          (C4), and only at its hourly read where the environment's `connect.yml` names no `browser_origins`
 console   `/open`, cards as text, Enter as 39.15 has it, ur's editor as a takeover, and its conflicts (CN15 to
           CN17)
 shell     `ur open` and `ur find`
@@ -18004,7 +18038,8 @@ words      the one line the person reads: "Guardrails: 12 fixed, 3 left; checks 
 state      quiet, passed, failed, refused, broken, stopped, or held: the program's own open pull request has all
            this run could give it, or waits for its person
 checks     each check's name, state, and what it fixed and left
-refusals   each change the guard refused, in the words the agent got (41.11)
+refusals   each change the guard refused, in the words the agent got (41.11), then each push, merge or change at the
+           host its agent tried, once each (41.12)
 failures   each failed attempt, in the words the agent got (41.9)
 notes      what the run says beside its verdict, one kind each: a finding left with its reason (`question`), a crash
            that didn't reproduce (`flaky`), a fuzz target that found nothing (`quiet`), a deletion without a signal
@@ -18151,6 +18186,8 @@ threads    each open pull request is an open thread of the program's (§36.16), 
 ```
 
 **How a branch is built.** The Harness builds it on the runner's daemon, and the enclave's guest pushes nothing and holds no credential for the host. The guest answers one git object at a time by its id, and the Harness holds each answer to that id, so the default branch's commit, as the host names it, fixes every file below it whatever the guest says. The branch is one commit a run: the finished files alone over the default branch's tree, each file's mode, and every link and submodule, as they were. A file the checks saw with another text than that commit holds ends the delivery. The guest stores the commit's new objects in the member's own EVS repository and moves the branch there from the head the Harness read, or refuses. The push to the host carries the commits the host lacks and only moves the branch forward, never back and never aside.
+
+**An agent's own push.** What keeps a push, a merge or a change at the host in is that the enclave holds no credential for the host and has no way out to it. Beside that, the Harness refuses a shell command of the run's agent that plainly asks for one, `git push` or a host's own command line, before it starts. The agent reads why and goes on with its work, and the run's result names each such try once, in the Harness's words: "Refused: a push to main." It is no refused change of the run's (§41.8), so it neither ends an attempt nor counts towards the two that end a run. No protection depends on reading a command right.
 
 **How a run takes a branch up.** The program's branch is its own only while its head is the one the program's record holds. A pull request whose head differs has someone else's commits: the program leaves it alone, says so in its result, and opens no second one. Otherwise the run starts from the branch merged with the default branch, file by file and line by line; the guard still compares with the default branch, and the whole branch stays within one pull request's findings and lines. A branch that changes a check's own files is never taken up, nor is one whose lines the default branch changed another way: an open pull request then waits for the person, and a branch nobody was asked about, or that the person refused, gives way to a new one. A branch kept in EVS gathers at most twelve commits before that.
 
@@ -18357,7 +18394,7 @@ The person's own rules get the same measurement as a template's: this is how a r
 - **Rooms.** Each measured agent has `bash` alone, and each of its commands enters a room of its own: no network but loopback, its own user id with no capability, every other run's work covered, and a copy of the base commit with no `.git`. Before anything is spent a probe checks each of these from inside a room, and any difference refuses the whole evaluation: "The agents' enclave can't hold an agent without a network, so nothing was measured." The container's list of processes may stay readable where its kernel lets a room mount none of its own, so no check runs while an agent works. A measured agent gets no memory, no reviewer, no program note and no list of the enclave's tools.
 - **Who writes.** The rewordings and the drafts are written by agents with no tool at all: the first on the program's model, the second on the drafting model the approval names, from the runs of a quarter of the tasks. A program whose run is private has no drafts, and its report says so.
 - **The cap.** An evaluation's price is stated before it starts: tasks, arms, runs, cost and the smallest detectable effect. Where it passes the run's budget one kind 21 request asks for that exact total and never for more than the schedule's month has left. No, or no answer, measures nothing. Rules that don't fit wait for the next run, and the result says which. A model on the person's own device spends none of it: its arms are compared by the electricity their tokens take. A single run on a paid model stops at its expected price and the worst case of one more call, and how it ends is never the schedule's outcome.
-- **The deadline.** Without a window of its own an evaluation has 12 hours by default, or the person's own longer default. What was measured before a stop stands: a finished rule keeps its report where a later one was cut off, and a rule keeps its verdict where only its drafts were cut off.
+- **The deadline.** Without a window of its own an evaluation has 12 hours by default, or the person's own longer default. Each measured agent has the evaluation's own bounds alone, 20 minutes, 60 turns and its price by default: it hears of no deadline or phase, so an arm measured late reads the same words as an early one, and the writer and drafter never read a measured run's answer as a child's. What was measured before a stop stands: a finished rule keeps its report where a later one was cut off, and a rule keeps its verdict where only its drafts were cut off.
 - **When.** A rule is due where its text, the model with its strength, sidecar's version or the evaluation's settings changed since its last report, and monthly regardless. A week with nothing due spends nothing and says "no rule, model or version changed since the last reports; nothing ran". A rule's last report under the same terms gives the spread its next smallest detectable effect is computed from. A removed rule's arm is the absent file.
 - **The reports.** Each is written whole, JSON, on the branch `ur/evals/reports`, and the schedule's signed record names it with its SHA-256. A reader recomputes the verdict from the report's own runs and refuses one that differs. `program.template.report` and the sdk's `TemplateReport` answer the newest report that asks something of the person, each other rule's words beside it, and `rule` picks one. To a repository on a git host nothing is written without the person's answer: its whole reports stay sealed on the runner that measured them, the record's words are what the person's other devices show, and a proposal's pull request quotes its report. "Too few tasks to tell" is said where the effect a plan could detect passes 100 points.
 - **The proposals.** A rule that hurts or costs more for nothing, and the draft with the largest gain where one helps, become one change for each rule, in the program's separate changes pull request on the branch `rules-<date>` with the report in its description. It waits for the person's merge. Closing it settles the matter while the rule's text stands.

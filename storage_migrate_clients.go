@@ -54,6 +54,20 @@ func (self *StorageMigrationStoreClients) copySourceKeys(ctx context.Context, st
 	return self.sourceKeys.copyRepos(ctx, acl.RepoIds())
 }
 
+// Brings this device's own keys of one repo of the store to the store's clients, for a merge into it
+// (storage_migrate_source_keys.go).
+func (self *StorageMigrationStoreClients) copyHeldKeys(ctx context.Context, repoId Id) error {
+	identity := self.driver.identity()
+	if identity == nil {
+		return ErrSidecarNoIdentity
+	}
+	keys, err := self.driver.sidecar.storageMigrationHeldKeys(identity, self.Gkm.args.Secrets)
+	if err != nil {
+		return err
+	}
+	return keys.copyRepos(ctx, []Id{repoId})
+}
+
 // Stops the config follower and releases the store's client scope once.
 func (self *StorageMigrationStoreClients) Close() {
 	self.closeOnce.Do(func() {

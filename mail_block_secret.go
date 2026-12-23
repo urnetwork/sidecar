@@ -14,6 +14,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -232,10 +233,13 @@ func (self *mailBlockPublication) save(ctx context.Context, vault *MailVault) er
 	return nil
 }
 
+// The device cannot tell yet which devices receive the mailbox's mail.
+var errMailReceiversUnknown = fmt.Errorf("%w: the mail indexers are not all known yet", ErrMailUnbound)
+
 // The serving devices for this member at the current verified policy and storage state.
 func (self *MailClient) blockReceivers(binding *MailBinding, state *AclState, member Id) ([]Id, error) {
 	if binding.Config == nil {
-		return nil, ErrMailUnbound
+		return nil, fmt.Errorf("%w: no config is bound yet", ErrMailUnbound)
 	}
 	config, err := binding.Config()
 	if err != nil {
@@ -243,7 +247,7 @@ func (self *MailClient) blockReceivers(binding *MailBinding, state *AclState, me
 	}
 	selected, known := MailDesignatedReceivers(config, binding.IndexerServices)
 	if !known {
-		return nil, ErrMailUnbound
+		return nil, errMailReceiversUnknown
 	}
 	network := mailNetworkIndexers(config, selected)
 	storage := self.storageState()
@@ -285,7 +289,7 @@ func mailBlockDeparture(previous, current []Id) bool {
 func mailBlockShares(ctx context.Context, binding *MailBinding, state *AclState, member, repo Id, devices []Id) error {
 	row := state.repos[repo]
 	if row == nil || row.kind != protocol.RepoKind_REPO_KIND_SECRET || row.deleted || row.ownerId != member || binding.FileStatement == nil {
-		return ErrMailUnbound
+		return fmt.Errorf("%w: the block set's repo does not stand yet", ErrMailUnbound)
 	}
 	shared := map[Id]bool{}
 	for _, share := range row.shares {
@@ -339,6 +343,31 @@ func (self *MailClient) publishMailBlocks(ctx context.Context, book *mailBlockBo
 	return publishMailBlockBook(ctx, book, func(book *mailBlockBook) error { return self.publishMailBlocksOnce(ctx, book) })
 }
 
+// Publishes what the person has just chosen on this device. A device that joined a moment ago, in a network whose store is
+// on a device, holds the designation of that store but not yet the key that opens it, which another of her devices hands
+// it: her choice waits for it here, and does not come back to her as refused.
+func (self *MailClient) publishMailChoice(ctx context.Context, book *mailBlockBook) error {
+	return awaitMailReceivers(ctx, self.clock, self.settings.Vault.blockSettings(), func() error { return self.publishMailBlocks(ctx, book) })
+}
+
+// Runs publish until it knows the receivers, every ReceiverCheckInterval and for ReceiverTimeout at most.
+func awaitMailReceivers(ctx context.Context, clock Clock, settings *MailBlockSettings, publish func() error) error {
+	timeout := clock.After(settings.ReceiverTimeout)
+	for {
+		err := publish()
+		if !errors.Is(err, errMailReceiversUnknown) {
+			return err
+		}
+		select {
+		case <-clock.After(settings.ReceiverCheckInterval):
+		case <-timeout:
+			return err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
 // Runs publish, and again with the decisions read anew after each write that lost, up to the vault's WriteRetryCount.
 func publishMailBlockBook(ctx context.Context, book *mailBlockBook, publish func(book *mailBlockBook) error) error {
 	for attempt := 0; ; attempt++ {
@@ -385,7 +414,7 @@ func (self *MailClient) publishMailBlocksOnce(ctx context.Context, book *mailBlo
 		return err
 	}
 	if binding.Evs == nil || !binding.Evs.Format2Admitted() {
-		return ErrMailUnbound
+		return fmt.Errorf("%w: evs does not admit format 2 yet", ErrMailUnbound)
 	}
 	owner := book.vault.ownerMemberId
 	devices, err := self.blockReceivers(binding, state, owner)
@@ -399,7 +428,7 @@ func (self *MailClient) publishMailBlocksOnce(ctx context.Context, book *mailBlo
 		}
 		state = binding.Engine.State()
 		if state == nil {
-			return ErrMailUnbound
+			return fmt.Errorf("%w: no network state is verified yet", ErrMailUnbound)
 		}
 	}
 	if err := mailBlockShares(ctx, binding, state, owner, repo, devices); err != nil {

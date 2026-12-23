@@ -8,7 +8,7 @@
 // stood before is unknown. Cursor's null path, or a path that cannot be opened, is a gap once per run. The offset
 // and next line number persist in the run's ingest state, so a restart resumes where it left. A line holding a
 // web_search result is replaced whole by its stub line before it is redacted (DESIGN-COMPUTE §24.9), keeping the
-// framing. A transcript the person had rewritten in place (DESIGN-COMPUTE §37.13) is found again by line
+// framing. A long line waits for its newline too. A transcript the person had rewritten in place (DESIGN-COMPUTE §37.13) is found again by line
 // (ingest_stores.go).
 
 package mcp
@@ -48,6 +48,7 @@ func (self *Ingest) tailTranscriptWithLock(ctx context.Context, run *ingestRun, 
 		return
 	}
 	defer file.Close()
+	defer self.keepPlaceWithLock(run, file)
 	info, err := file.Stat()
 	if err != nil {
 		run.threadAssistant = ""
@@ -81,9 +82,14 @@ func (self *Ingest) tailTranscriptWithLock(ctx context.Context, run *ingestRun, 
 		}
 		if truncated {
 			// the rest of the long line goes unseen: skip to its end
-			skipped, err := ingestSkipLine(file, state.TranscriptAt+consumed, self.settings.TranscriptSkipByteCount)
+			skipped, ended, err := ingestSkipLine(file, state.TranscriptAt+consumed, self.settings.TranscriptSkipByteCount)
 			if err != nil {
 				run.threadAssistant = ""
+				return
+			}
+			if !ended {
+				// a long line still being written waits for its newline as a short one does: read as two, its end
+				// would stand as a line of its own, where a secret may be cut, and every later line's number be off
 				return
 			}
 			consumed += skipped
@@ -187,24 +193,23 @@ func ingestFrameLines(chunk []byte, cap int64) (lines []byte, consumed int64, li
 }
 
 // Skips to the byte after the next newline from offset, reading bufferByteCount at a time, answering how many bytes
-// that is.
-func ingestSkipLine(file *os.File, offset int64, bufferByteCount int) (int64, error) {
-	skipped := int64(0)
+// that is; ended is false where the file has no newline there yet.
+func ingestSkipLine(file *os.File, offset int64, bufferByteCount int) (skipped int64, ended bool, err error) {
 	buffer := make([]byte, max(bufferByteCount, 1))
 	for {
 		read, err := file.ReadAt(buffer, offset+skipped)
 		if read == 0 {
 			if err != nil && !errors.Is(err, io.EOF) {
-				return skipped, err
+				return skipped, false, err
 			}
-			return skipped, nil
+			return skipped, false, nil
 		}
 		if at := bytes.IndexByte(buffer[:read], '\n'); 0 <= at {
-			return skipped + int64(at) + 1, nil
+			return skipped + int64(at) + 1, true, nil
 		}
 		skipped += int64(read)
 		if err != nil {
-			return skipped, nil
+			return skipped, false, nil
 		}
 	}
 }

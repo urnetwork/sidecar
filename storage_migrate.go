@@ -299,6 +299,8 @@ type SidecarMigration struct {
 	// The merge's re-admission list, derived while both verified policies were still available.
 	Readmit            []*StorageMigrateReadmit `json:"readmit,omitempty"`
 	AdmissionsPrepared bool                     `json:"admissions_prepared,omitempty"`
+	// Whether a merge's names were signed into the destination's config (storage_migrate_names.go).
+	NamesCarried bool `json:"names_carried,omitempty"`
 	// The clashes are detected and recorded: nothing moves before.
 	Detected bool `json:"detected,omitempty"`
 	// An export's date where the source is one (an import's), which keep both's name gives: "(export 20 Nov)".
@@ -460,6 +462,22 @@ type StorageMigrationMergeAccess struct {
 	CreateRepo func(ctx context.Context, migrationId Id, repoId Id) error
 	// Refiles the repo's admissible source grants under the destination's log, idempotently under migrationId.
 	RefileGrants func(ctx context.Context, migrationId Id, repoId Id) error
+	// Brings this device's own keys of a repo the destination has to the destination's client, which a merge into that
+	// repo reads and writes by. Nil where the client holds them already.
+	TargetKeys func(ctx context.Context, repoId Id) error
+	// The source device's name, for a kept repo's and a merge's suffixes where the migration was recorded without one.
+	SourceLabel string
+	// The display names the source's config gives its repos (config_repo_names.go); the destination's come with Repos.
+	// Nil where no names are read, so no two repos meet by name.
+	SourceNames func(ctx context.Context) (map[Id]string, error)
+	// Names repos in the destination's config, one base for them all, as the act the person confirmed by starting the
+	// merge. Nil where this device may not, which offers no keep both and leaves the source's names behind.
+	Rename func(ctx context.Context, names map[Id]string) error
+	// The two logs' config repos, and the seam their settings are read and signed through
+	// (storage_migrate_config_across.go). Nil where this device may not sign the destination's settings, which leaves
+	// the source's with it, unasked.
+	ConfigRepos func(ctx context.Context) (source Id, destination Id, err error)
+	Config      StorageConfigMergeSeam
 	// Releases the store clients if this access opened them for the migration.
 	Close func()
 }
@@ -489,9 +507,8 @@ type StorageMigrationEngineArgs struct {
 	// Called after each record is written, outside every lock, nil for none: a Sidecar's StorageChanged, so the bar's
 	// fields (FillStorageStatus) raise a storage event as a migration moves.
 	Changed func()
-	// Keep both's rename. Nil offers no keep both: no route writes a repo's display name yet (repo/'s sealed_name
-	// has no writer, and the wizard's names are this device's), so a Sidecar's own engine offers merge and skip
-	// alone until one does (incomplete).
+	// Keep both's rename for a move within one log, where two repos never meet by name: a Sidecar's own engine wires
+	// none. A merge names repos through its access (StorageMigrationMergeAccess.Rename).
 	Rename StorageMigrationRenameFunction
 	// The merges by kind, nil for the process's (RegisterStorageMerge; storage_migrate_merge.go).
 	Merges *StorageMergeRegistry
@@ -1555,6 +1572,9 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 			}
 			return err
 		}
+		if err := errors.Join(self.readSourceNames(ctx), self.offerConfig(ctx)); err != nil {
+			return errors.Join(errStorageMigrateRetryPending, err)
+		}
 		if err := self.save(); err != nil {
 			return err
 		}
@@ -1619,6 +1639,9 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 				return errors.Join(errStorageMigrateRetryPending, err)
 			}
 		}
+	}
+	if err := self.carryNames(ctx); err != nil {
+		return err
 	}
 	for _, repo := range migration.Repos {
 		if repo.Finished() || self.mergeAccess != nil && repo.canDeliverWithoutSource() {
@@ -1776,14 +1799,19 @@ func (self *storageMigrationRun) repoStep(ctx context.Context, repo *SidecarMigr
 	if self.whole != nil {
 		return self.wholeStep(ctx, repo)
 	}
+	if self.mergeAccess != nil && repo.Kind == protocol.RepoKind_REPO_KIND_CONFIG {
+		return self.configStep(ctx, repo, route)
+	}
 	switch route {
 	case storageMigrateRouteMove, storageMigrateRouteKeepBoth:
 		if self.mergeAccess == nil && repo.Kind == protocol.RepoKind_REPO_KIND_LISTENERS {
 			return repo.Step, errors.Join(errStorageMigrateRetryPending, self.checkListenerMerge(ctx, repo, route))
 		}
 	case storageMigrateRouteMerge, storageMigrateRoutePrefix, storageMigrateRouteExtends:
-		// A saved protected arrival cannot resume through the ordinary logical merge's cut or free.
-		if self.mergeAccess != nil || repo.SourceCutId != nil || repo.GrantsRefiled || repo.BoundaryFiled || len(repo.ActivationDigest) != 0 {
+		// A saved protected arrival cannot resume through the ordinary logical merge's cut or free, nor one into
+		// another log without the stores that check its release.
+		across := self.mergeAccess != nil && route == storageMigrateRouteMerge && storageMigrateMergesAcross(storageMigrateMergeKind(repo))
+		if !across && (self.mergeAccess != nil || repo.SourceCutId != nil) || repo.GrantsRefiled || repo.BoundaryFiled || len(repo.ActivationDigest) != 0 {
 			return repo.Step, fmt.Errorf("%w: merging into an existing repo needs a verified source release", ErrStorageMigrationIncomplete)
 		}
 		if err := self.checkListenerMerge(ctx, repo, route); err != nil {

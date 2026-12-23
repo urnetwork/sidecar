@@ -13,6 +13,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -159,12 +160,28 @@ func TestForwarderCommunityRoutesTheAnswerAPairedDeviceSigned(t *testing.T) {
 		t.Fatal("a device the snapshot does not name is still routed")
 	}
 
-	// this island's own revocation ends the route, whatever answer is held
+	// this island's own revocation reaches the device role at once as a denial, before any compile, and the next compile
+	// routes the device no more, whatever answer is held
 	net := paired.world.net
-	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(paired.laptop, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED))
+	compiles = paired.forwarder.Status().CompileCount
+	revoked := net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE,
+		net.revocation(paired.laptop, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED)).Pin.GetVersion()
+	paired.world.publish()
+	from := len(paired.world.events.list())
+	paired.run()
+	if events := testForwarderCommunityEventsSince(paired.world, from); !slices.Equal(events, []string{fmt.Sprint("deltas ", revoked)}) {
+		t.Fatalf("the unpairing's calls: %v", events)
+	}
+	if status := paired.forwarder.Status(); status.Decision.Pin.GetVersion() != revoked || status.CompileCount != compiles {
+		t.Fatalf("after the unpairing: %+v", status)
+	}
+	net.consentedMember("joined after the unpairing")
 	paired.world.publish()
 	paired.run()
-	if paired.routed(paired.laptop, 0) {
+	if _, frames, _, err := paired.feed.pairedSnapshot(); err != nil || len(frames) != 1 {
+		t.Fatalf("the unpaired device's answer is not held: %d, %v", len(frames), err)
+	}
+	if paired.forwarder.Status().CompileCount <= compiles || paired.routed(paired.laptop, 0) {
 		t.Fatal("an unpaired device is still routed")
 	}
 	paired.hand(nil)

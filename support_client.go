@@ -1498,6 +1498,10 @@ func (self *SupportClient) post(owner supportWriteOwner, item *supportOutboxItem
 
 // Posts a message's bundle and files, each under the message's client_ref and its place.
 func (self *SupportClient) postAttachments(owner supportWriteOwner, token string, entry string, item *supportOutboxItem) error {
+	approved, err := supportApprovedFiles(item)
+	if err != nil {
+		return err
+	}
 	for index := 0; index <= item.FileCount; index += 1 {
 		if index == 0 && !item.Logs {
 			continue
@@ -1508,6 +1512,10 @@ func (self *SupportClient) postAttachments(owner supportWriteOwner, token string
 		}
 		contentType := "application/gzip"
 		if 0 < index {
+			// the bytes that leave are the bytes approved, whatever was read before the body left
+			if 0 < len(approved) && !supportFileIsApproved(data, approved[index-1]) {
+				return errSupportApprovedFileRefused
+			}
 			contentType = map[uint32]string{
 				supportFileTypeText: "text/plain; charset=utf-8", supportFileTypePng: "image/png", supportFileTypeJpeg: "image/jpeg",
 			}[item.FileTypes[index-1]]

@@ -268,7 +268,10 @@ type SidecarAction struct {
 	// A typed value from a tainted reader selected this action's destination.
 	// Applies only to this action and never grants authority or changes its bytes.
 	readerTarget bool
-	Kind         SidecarActionKind
+	// The action takes a person's own decision though a standing grant or rule covers it (BridgeFileOrigin.AsksPerson).
+	// Only ever refuses.
+	asksPerson bool
+	Kind       SidecarActionKind
 	// Built by the daemon, never by an agent. payload_sha256 is SHA-256 of these bytes as stored.
 	Canonical []byte
 	// max(policy, daemon classifier), which an agent may only raise.

@@ -986,11 +986,7 @@ func bridgeEgressSpecOf(specs []*BridgeLedgerEgress, acl *AclState, sidecarId Id
 	}
 	var held *BridgeLedgerEgress
 	for _, spec := range specs {
-		index, found := acl.atomIndexes[spec.Subject]
-		if !found {
-			continue
-		}
-		if _, holds := slices.BinarySearch(sidecarState.atoms, index); !holds {
+		if !acl.sidecarHoldsEgressSubject(sidecarState, spec.Subject) {
 			continue
 		}
 		if spec.Subject == aclEnclaveTagAtom {
