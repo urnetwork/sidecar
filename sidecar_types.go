@@ -447,6 +447,8 @@ const (
 	SidecarEventAdmissionsNearCap SidecarEventKind = "admissions_near_cap"
 	// One of §6.4's alarms or §6.8's rollback, named by HeadAlarm.
 	SidecarEventHeadAlarm SidecarEventKind = "head_alarm"
+	// On member devices, K_sock has been due to rotate for 24 h and no config writer's device has (§9.4).
+	SidecarEventSocketKeyOverdue SidecarEventKind = "socket_key_overdue"
 	// An index entry disagrees with its document (§11.14).
 	SidecarEventIndexMismatch SidecarEventKind = "index_mismatch"
 	// An index file failed its format (§11.14).

@@ -374,7 +374,7 @@ func (self *HarnessRemoteControl) openChecked(ctx context.Context, p *HarnessRem
 	if session != (Id{}) {
 		if pack != nil {
 			result.PackTarget = name
-			view.session, err = self.core.openRemoteHarnessChecked(life, pack.source, pack.target, session, pack.current)
+			view.session, err = pack.open(life, session)
 		} else {
 			view.session, err = self.core.AttachRemoteHarness(life, harness, session)
 		}
@@ -608,10 +608,15 @@ func (self *harnessRemoteControlView) answer(ctx context.Context, answer *Harnes
 // abort. The management transport independently checks its role.
 func (self *harnessRemoteControlView) call(ctx context.Context, p *HarnessRemoteParams) (*HarnessRemoteReply, error) {
 	if !self.acts(ctx, p.Operation) {
-		if p.Operation == "events" && harnessRemoteBody(p.Body, &struct{}{}) && self.reconnecting(ctx) {
+		events := p.Operation == "events"
+		if events && !harnessRemoteBody(p.Body, &struct{}{}) || !self.reconnecting(ctx) {
+			return nil, ErrHarnessRpcRefused
+		}
+		if events {
 			return &HarnessRemoteReply{Reconnecting: true}, nil
 		}
-		return nil, ErrHarnessRpcRefused
+		// nothing was sent, and a refusal would say that the act isn't this person's
+		return nil, ErrHarnessRemoteReconnecting
 	}
 	// An agent can move to a different run without changing its id. Before
 	// sending input, prove that the session still belongs to this installation.
@@ -736,7 +741,7 @@ func (self *harnessRemoteControlView) call(ctx context.Context, p *HarnessRemote
 	if err != nil {
 		return nil, err
 	}
-	if !self.answered(ctx) || self.pack != nil && len(reply.Events) != 0 && !self.currentPackSession(ctx) {
+	if !self.answered(ctx) || self.pack != nil && len(reply.Events)+len(reply.Questions) != 0 && !self.currentPackSession(ctx) {
 		return nil, ErrHarnessRpcRefused
 	}
 	return reply, nil

@@ -1,0 +1,125 @@
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+)
+
+type testCountedStreams struct {
+	*testInlineStreams
+	listed int
+	fault  error
+}
+
+func (self *testCountedStreams) Streams(ctx context.Context, repoId Id) ([]*RecordStreamHead, error) {
+	self.listed++
+	if self.fault != nil {
+		return nil, self.fault
+	}
+	return self.testInlineStreams.Streams(ctx, repoId)
+}
+
+// One check reads a log from the store once. It reads again a log no sync ended, and once the check is over.
+func TestRecordSyncOnce(t *testing.T) {
+	world := newTestRecordBodyWorld()
+	logId := world.auth.logId
+	host, reader, _ := testPinSession(t, logId)
+	t.Cleanup(host.Close)
+	world.writerId = reader.sidecarId
+	world.auth.writerId = world.writerId
+	streams := &testCountedStreams{testInlineStreams: &testInlineStreams{world: world, store: &testInlineStore{SidecarStore: scratchStoreOf(reader.store)},
+		slot: RecordSlot{SlotId: NewEvsSlotId()}}}
+	env := testRecordSealEnv(t, world.writerId, world.key, slices.Concat(testRecordSealedFixture().randoms...))
+	for _, text := range []string{"first", "second"} {
+		note, err := RecordSeal(env, testRecordNoteArgs(logId, text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		streams.notes = append(streams.notes, note)
+	}
+	streams.slot.Rows = []*RecordSlotRow{streams.notes[0].SlotRow(0), streams.notes[1].SlotRow(1), streams.notes[0].SlotRow(2)}
+	record, err := host.Record()
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth := RecordAuthView(world.auth)
+	record.Bind(streams, func() RecordAuthView { return auth })
+
+	step := func(name string, ctx context.Context, listed int, want error) {
+		t.Helper()
+		if err := reader.Sync(ctx, logId); !errors.Is(err, want) || err != nil && want == nil || streams.listed != listed {
+			t.Fatalf("%s: listed %d times, not %d: %v", name, streams.listed, listed, err)
+		}
+	}
+	away := errors.New("the store is away")
+	check, end := withRecordSyncOnce(t.Context())
+	streams.fault = away
+	step("a sync that failed is no look", check, 1, away)
+	streams.fault = nil
+	step("the check's first look", check, 2, nil)
+	step("its second", check, 2, nil)
+	seen := false
+	if err := reader.syncPinned(check, logId, func(log *recordReadLog, pins *recordPins) {
+		seen = log.complete && len(log.ordered) == 2 && pins != nil
+	}); err != nil || !seen || streams.listed != 2 {
+		t.Fatalf("a view of the check read the log %t, listed %d times: %v", seen, streams.listed, err)
+	}
+	step("a sync outside the check", t.Context(), 3, nil)
+	inner, endInner := withRecordSyncOnce(check)
+	step("another check inside it", inner, 4, nil)
+	endInner()
+	log := reader.readLog(logId)
+	func() {
+		reader.stateLock.Lock()
+		defer reader.stateLock.Unlock()
+		log.complete = false
+	}()
+	step("a log another sync left halfway", check, 5, nil)
+	auth = &testRecordNoReads{world.auth}
+	step("a right that ended during the check", check, 5, ErrRecordNotReader)
+	auth = world.auth
+	step("the right given back", check, 5, nil)
+	end()
+	step("the check over", check, 6, nil)
+}
+
+type testRecordNoReads struct{ RecordAuthView }
+
+func (self *testRecordNoReads) Reads(logId Id, sidecarId Id) bool { return false }
+
+// Each look a Talk session takes at its installation is one such check, over when it answered.
+func TestImportTalkLooksOnce(t *testing.T) {
+	s, f := testImportLive(t, nil)
+	rows, err := s.InstalledPacks(t.Context(), "")
+	if err != nil || len(rows) != 1 || rows[0].Live == nil || rows[0].Live.TalkReview == nil {
+		t.Fatal("missing offer", err)
+	}
+	host := &testImportLooks{importLiveFixture: f, looks: map[*recordSyncOnce]int{}}
+	s.ImportHost = host
+	request := ProgramImportTalk{Input: rows[0].Reference.Name, Session: rows[0].Live.TalkSession, Review: *rows[0].Live.TalkReview}
+	for count := range 2 {
+		if _, _, err := s.openedImportTalk(t.Context(), request); err != nil {
+			t.Fatal(err)
+		}
+		if len(host.looks) != count+1 || host.looks[nil] != 0 {
+			t.Fatalf("%d messages' looks were %v", count+1, host.looks)
+		}
+		for once, reads := range host.looks {
+			if reads < 2 || !once.ended {
+				t.Fatalf("a look read the installation %d times, over: %t", reads, once.ended)
+			}
+		}
+	}
+}
+
+type testImportLooks struct {
+	*importLiveFixture
+	looks map[*recordSyncOnce]int
+}
+
+func (self *testImportLooks) importState(ctx context.Context, entry Id) (*programImportState, error) {
+	self.looks[recordSyncOnceOf(ctx)]++
+	return self.importLiveFixture.importState(ctx, entry)
+}

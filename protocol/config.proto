@@ -277,11 +277,14 @@ message VersioningRule {
 // writer creates it with the repo, and only config writers' heads change it (§8.8). It rides heads only,
 // carries no header, and no server reads it: evs holds the head as ciphertext (§7.9). previous_key and
 // rotated_at_ms are set from a rotation until the first writer head at or after rotated_at_ms + 10 min,
-// which clears both.
+// which clears both. What a rotation covered stays, so no later head rotates again for a holder who left
+// before current_key was made.
 message SocketKeyFile {
   bytes current_key = 1;               // 32 B
   bytes previous_key = 2;              // 32 B during a rotation's overlap, else empty
   int64 rotated_at_ms = 3;             // the rotating head's time, with previous_key, else 0
+  uint64 covered_n = 4;                // the log position the newest rotation stood at; 0 before the first
+  int64 covered_ms = 5;                // the newest rotation's rotated_at_ms, kept past the overlap; 0 before the first
 }
 
 // An Owner, Admin or Network admin. Ordered, first match wins, unmatched paths staying versioned; absent,

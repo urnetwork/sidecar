@@ -478,6 +478,10 @@ func (self *Subprotocol) callOnce(
 		}
 	})
 	if err != nil {
+		if code, ok := SubprotocolErrorCode(err); ok && code == protocol.ErrorCode_ERR_CANCELLED && !search && 1 < len(envelopes) {
+			// the peer may hold the first envelopes of a body whose rest never comes
+			self.sendCancel(peerId, requestId)
+		}
 		return nil, err
 	}
 
@@ -509,6 +513,8 @@ func (self *Subprotocol) callOnce(
 // request_id, and is counted. barrier runs before and after each send, at its linearization point. A Required
 // peer with no session, or a refusal at the deadline, is sendFailure's; ctx's end CANCELLED, and the dispatcher's
 // errSubprotocolClosed, a pause whose timer fired as either ended included, so no envelope goes again after the end.
+// connect holds a send until it has a session with the peer, and that wait ends with ctx too, so a call its caller
+// gives up ends then and not at its deadline.
 func (self *Subprotocol) sendEnvelopesUntil(
 	ctx context.Context,
 	peerId connect.Id,
@@ -524,11 +530,17 @@ func (self *Subprotocol) sendEnvelopesUntil(
 			if remaining <= 0 {
 				return &SubprotocolError{Code: protocol.ErrorCode_ERR_DEADLINE_EXCEEDED, RequestId: requestId}
 			}
+			// the peer's lane as any initiated send takes it, which sendEnvelopeAcked gives only a send with no options
+			opts := append(self.peerLaneOpts(peerId), connect.Ctx(ctx))
 			barrier(true)
-			err := self.sendEnvelopeAcked(peerId, envelope, ack, remaining)
+			err := self.sendEnvelopeAcked(peerId, envelope, ack, remaining, opts...)
 			barrier(false)
 			if err == nil {
 				break
+			}
+			// connect's own error for a wait that ended with ctx has no type
+			if ctx.Err() != nil {
+				return self.sendEndErr(ctx, requestId)
 			}
 			if errors.Is(err, connect.ErrEncryptionRequiredNotEstablished) || deadline.Sub(self.clock.Now()) <= 0 {
 				return sendFailure(err, requestId)

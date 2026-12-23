@@ -254,8 +254,9 @@ func TestHarnessRemoteControlLinkFollowsConfig(t *testing.T) {
 }
 
 // DUE-19 to DUE-25. What a person does on a host whose link is down dials it
-// first, and an answer the host gave stands when the link ends after it. A
-// lost right refuses both.
+// first, or says that the host can't be reached and nothing was sent, and an
+// answer the host gave stands when the link ends after it. A lost right
+// refuses both.
 func TestHarnessRemoteControlActsOnEndedLink(t *testing.T) {
 	core, devices, name, count, _ := testHarnessRemoteControl(t)
 	host := newHarnessTestWorld(t, nil, nil, &HarnessArgs{OpenRuns: testHarnessOpenRuns(t)})
@@ -295,11 +296,31 @@ func TestHarnessRemoteControlActsOnEndedLink(t *testing.T) {
 	if !view.answered(t.Context()) {
 		t.Fatal("an answer was taken back because the link ended after it")
 	}
+
+	// While the host can't be dialed an act says so, and that nothing was sent; once it can, the act goes there.
+	view.link.host.lock.Lock()
+	open := view.link.host.open
+	view.link.host.open = func(context.Context, string) (*HarnessRemoteSession, error) { return nil, errors.New("no route to it") }
+	view.link.host.lock.Unlock()
+	command := `{"agent":"` + reply.Agent + `","mode":"` + HarnessRpcPrompt + `","text":"Go on."}`
+	for operation, body := range map[string]string{"launch": launch, "command": command, "manage": `{}`} {
+		if _, err := act(operation, body); !errors.Is(err, ErrHarnessRemoteReconnecting) || len(host.harness.Agents()) != 1 {
+			t.Fatalf("%s on a host that can't be dialed: %v", operation, err)
+		}
+	}
+	view.link.host.lock.Lock()
+	view.link.host.open = open
+	view.link.host.lock.Unlock()
+	if _, err := act("manage", `{}`); err != nil || count.Load() != 4 {
+		t.Fatalf("an act once the host is back: %v after %d dials", err, count.Load())
+	}
+
+	end()
 	devices.local.active = func() bool { return false }
 	if view.answered(t.Context()) {
 		t.Fatal("an answer was given after the right to it ended")
 	}
-	if _, err := act("launch", launch); !errors.Is(err, ErrHarnessRpcRefused) || count.Load() != 3 || len(host.harness.Agents()) != 1 {
+	if _, err := act("launch", launch); !errors.Is(err, ErrHarnessRpcRefused) || count.Load() != 4 || len(host.harness.Agents()) != 1 {
 		t.Fatalf("a launch without the right to it: %v after %d dials", err, count.Load())
 	}
 }

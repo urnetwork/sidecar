@@ -47,6 +47,23 @@ func TestImportTalkCurrentReview(t *testing.T) {
 		}
 	}
 	f.active = saved
+	// what the conversation's own turn holds or spends opens nothing new, and closes nothing: the next turn is asked for
+	bill := f.bill
+	limit := rows[0].Live.Budget.LimitNanoUsd
+	for name, spend := range map[string]func(){
+		"a call under way holds the rest of the month": func() { f.bill.HeldNanoUsd = limit },
+		"the month is spent":                           func() { f.bill.ModelNanoUsd = &limit },
+	} {
+		f.bill = bill
+		spend()
+		if _, _, err := s.reviewedImportTalk(t.Context(), req); err == nil {
+			t.Errorf("%s: Talk opens", name)
+		}
+		if now, _, err := s.openedImportTalk(t.Context(), req); err != nil || !state.binding.sameStart(now.binding) {
+			t.Errorf("%s: the open conversation ended: %v", name, err)
+		}
+	}
+	f.bill = bill
 	f.config["agent/config"] = []byte("changed")
 	if _, _, err := s.reviewedImportTalk(t.Context(), req); err == nil || f.applied != 0 {
 		t.Fatal("changed configuration or implicit write", err)
