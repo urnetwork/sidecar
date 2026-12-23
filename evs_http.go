@@ -205,7 +205,21 @@ func (self *EvsError) computeBalance() bool {
 	return self.Status == http.StatusPaymentRequired && self.Code == protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT && self.Quota.GetLimitKey() == "compute_balance"
 }
 
-// The status and code, and whether the refusal was recorded or its outcome is unknown.
+// The limit's refusal as every other door answers one, nil for an answer that names no limit.
+func (self *EvsError) quotaRefusal() *QuotaRefusal {
+	if self.Quota == nil {
+		return nil
+	}
+	return &QuotaRefusal{
+		LimitKey:     self.Quota.GetLimitKey(),
+		Limit:        self.Quota.GetLimit(),
+		Used:         self.Quota.GetUsed(),
+		RetryAfterMs: self.Quota.GetRetryAfterMs(),
+		Upgrade:      self.Quota.GetUpgrade(),
+	}
+}
+
+// The status and code, whether the refusal was recorded or its outcome is unknown, and the limit it met in words.
 func (self *EvsError) Error() string {
 	text := fmt.Sprintf("evs refused: %d %s", self.Status, self.Code)
 	if self.computeBalance() {
@@ -216,6 +230,9 @@ func (self *EvsError) Error() string {
 	}
 	if self.OutcomeUnknown {
 		text += " (outcome unknown)"
+	}
+	if sentence := LimitSentence(self.quotaRefusal()); sentence != "" {
+		text += ": " + sentence
 	}
 	return text
 }

@@ -53,6 +53,7 @@ func mailListCompare(a *MailListCursor, b *MailListCursor) int {
 	return -cmp.Or(cmp.Compare(a.Time, b.Time), mailIdCompare(a.Id, b.Id))
 }
 
+// An entry's place in the list.
 func mailListCursorOf(entry *MailViewEntry) *MailListCursor {
 	return &MailListCursor{Time: entry.Entry.GetTime(), Id: mailEntryId(entry.Entry)}
 }

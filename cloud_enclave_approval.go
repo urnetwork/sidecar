@@ -134,6 +134,10 @@ func (self *cloudCreateRun) reviewEnclave(ctx context.Context, record *CloudStac
 	if cloudStepIndex(record.Step) >= cloudStepIndex(CloudStepCreate) {
 		// A provider's later prices do not rewrite a completed VM purchase.
 		fields.PricePerHour = stored.Action.GetEnclave().GetPricePerHour()
+	} else if record.Cloud == CloudGcp && fields.PricePerHour == 0 && stored.Action.GetEnclave().GetPricePerHour() != 0 {
+		// Google's catalog is read through a sign-in alone (cloud_gcp_rate.go). A price that cannot be read is no new
+		// price to review, but nor is the approved one still known to hold.
+		return nil, cloudRefusal(CloudCodeSignIn, "the price this enclave was approved at cannot be checked: sign in to Google Cloud again")
 	}
 	if stored.Action.GetKind() != clear.GetKind() || stored.Action.GetEgressMode() != clear.GetEgressMode() ||
 		!proto.Equal(stored.Action.GetEnclave(), fields) || fields.Region == "" {

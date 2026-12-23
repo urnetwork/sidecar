@@ -109,6 +109,9 @@ type Sidecar struct {
 	// §5.9's search state, the index cache and §5.4's search seams (sidecar_search.go), made on first use. Held as any,
 	// so this file, which the forwarding leg links, names none of their types: that leg runs no search (§18.10).
 	search atomic.Value
+	// The full mirrors this device keeps by its designation (sidecar_mirrors.go), nil where no host binds them. Held as
+	// any, as search is.
+	mirrors atomic.Value
 	// Enrolled device's attached folders (§39.5). Other legs do not index host paths.
 	fileFolders atomic.Value
 	// File editors are held on enrolled devices only.
@@ -350,6 +353,16 @@ type SidecarEffectHolder interface {
 	HolderAway() error
 }
 
+// An effect whose result a person may end, as bridge_close withdraws an exposure's rule. A use answers a call of the
+// same action again with its outcome (AU4) only while what it filed stands: a call after its end is a new act, which
+// takes a decision of its own. An exposure is one; a forward's action, sealed afresh once its grant is withdrawn, is
+// another act by its bytes.
+type SidecarEndedEffect interface {
+	SidecarEffect
+	// Whether what a use filed by doneAt, by the reference it answered, has ended since. False where it cannot say.
+	Ended(ctx context.Context, effectRef []byte, doneAt time.Time) bool
+}
+
 // The signed fields a run needs for the note on an immediate device
 // decision. A receipt grants no authority and never crosses a transport.
 type approvalAutoReceipt struct {
@@ -520,6 +533,9 @@ type sidecarDns struct {
 	stateLock sync.Mutex
 	client    sidecarDnsClient
 	watch     sidecarZoneWatch
+
+	// told when the network's name zones may read differently (dns_label_zone_row.go's AddNameZonesCallback)
+	nameZonesCallbacks CallbackList[func()]
 }
 
 // What the Sidecar holds a DnsClient as.

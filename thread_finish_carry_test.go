@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension && !windows
 
 // A confirmed Finish goes on without the call that confirmed it: through the person's approval, and past a caller that
 // went.
@@ -144,6 +144,91 @@ func TestThreadFinishOutlivesItsCaller(t *testing.T) {
 		}
 		if held, err := store.Get(t.Context(), filed.Thread.Id); err != nil || held.Thread.State != want {
 			t.Errorf("closed %t: the thread is %+v, %v", closes, held, err)
+		}
+	}
+}
+
+// The gate reserves a use only of a kind whose Lookup can settle it after a restart, so the approval of a Finish spends
+// nothing until the Harness registers one.
+func TestThreadFinishSpendsItsApprovalAtTheGate(t *testing.T) {
+	device, _, _ := newIdentityTestSidecar(t)
+	component, err := newSidecarHarness(device)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registered := device.effectLookup(SidecarActionThreadsFinish) != nil
+	component.close()
+	if !registered || device.effectLookup(SidecarActionThreadsFinish) != nil {
+		t.Errorf("a Finish's lookup stands while the Harness is open: %t, and stays after it", registered)
+	}
+
+	for _, practice := range []string{ThreadFinishMerge, ThreadFinishPull} {
+		world := newTestApprovalWorld(t)
+		store, log := newThreadTestStore(world.clock)
+		log.held = true
+		runner := &threadRecordedRunner{calls: map[string][]string{}}
+		h := &Harness{threads: &harnessThreads{store: store}}
+		world.lookups[SidecarActionThreadsFinish] = h.threadFinishLookup
+		work := &h.threads.work
+		work.runner, work.approvals, work.clock = runner, &harnessGateApprovals{gate: world.gate}, world.clock
+		work.approve = func(ctx context.Context, action *SidecarAction) error {
+			return world.gate.Authorize(ctx, action, nil)
+		}
+		filed := threadActionFixture(t, store, &Thread{Kind: ThreadKindWork, What: ThreadWhatUnmerged, Title: "one", Where: ThreadWhere{Repository: "app", Branch: "one"}})
+		choice := &ThreadChoice{Verb: ThreadFinish, Id: threadReviewId(filed.Thread.Id), Practice: practice}
+		sheet, err := h.PreviewThread(t.Context(), choice)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request := world.pendingRequest(h.ApplyThread(t.Context(), choice, sheet.Digest, SidecarActConfirmed))
+		key := []byte("the use's key")
+		settled := func(when string, want ApprovalOutcomeState) {
+			t.Helper()
+			outcome, err := h.threadFinishLookup(t.Context(), request.Action.Bytes, key)
+			if err != nil || outcome.State != want || (want == ApprovalOutcomeDone) != slices.Equal(outcome.EffectRef, key) {
+				t.Errorf("%s, %s: the lookup answers %+v, %v", practice, when, outcome, err)
+			}
+		}
+		settled("before the decision", ApprovalOutcomeNotDone)
+		world.log.putDecision(request.ApprovalId(), world.approve(request))
+		if err := world.inbox.Poll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		work.carries.running.Wait()
+		settled("after it", ApprovalOutcomeDone)
+		state := world.state(request.ApprovalId())
+		if len(state.Reserves) != 1 {
+			t.Fatalf("%s: the approval was used %d times", practice, len(state.Reserves))
+		}
+		if outcome := state.Outcome(state.Reserves[0].ActionId); outcome == nil || outcome.State != ApprovalOutcomeDone {
+			t.Errorf("%s: the use ended %+v", practice, outcome)
+		}
+		if len(runner.calls["app"]) == 0 {
+			t.Errorf("%s: nothing ran", practice)
+		}
+	}
+}
+
+// A Finish that stopped between its claim and its end proves nothing either way.
+func TestThreadFinishLookupLeavesAStoppedFinishUncertain(t *testing.T) {
+	store, _ := newThreadTestStore(newHarnessTestClock())
+	h := &Harness{threads: &harnessThreads{store: store}}
+	filed := threadActionFixture(t, store, &Thread{Kind: ThreadKindWork, What: ThreadWhatUnmerged, Title: "one", Where: ThreadWhere{Repository: "app", Branch: "one"}})
+	step := testingThreadFinishStep()
+	step.Thread, step.Version = threadReviewId(filed.Thread.Id), threadReviewId(filed.EntryId)
+	action, err := NewThreadFinishAction(&ThreadFinishPlan{Items: []ThreadFinishStep{step}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []ThreadState{ThreadStateFinishing, ThreadStateOpen} {
+		if _, err := store.Change(t.Context(), filed.Thread.Id, RecordSourceApprover, func(thread *Thread) error {
+			thread.State = state
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if outcome, err := h.threadFinishLookup(t.Context(), action.Bytes, nil); err != nil || outcome.State != ApprovalOutcomeUncertain {
+			t.Errorf("a Finish left %v settles as %+v, %v", state, outcome, err)
 		}
 	}
 }

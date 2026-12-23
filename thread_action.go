@@ -92,7 +92,7 @@ func (self *Harness) threadDecisionStore() (*ThreadStore, error) {
 		switch store := self.threads.store.(type) {
 		case *ThreadStore:
 			return store, nil
-		case *harnessSidecarThreads:
+		case interface{ opened() (*ThreadStore, error) }:
 			return store.opened()
 		}
 	}
@@ -490,7 +490,10 @@ func (self *Harness) ApplyThread(ctx context.Context, choice *ThreadChoice, dige
 		return decision.applyWork(ctx, self, choice, nil)
 	}
 	if decision.draft != nil {
-		if choice.Verb == ThreadRestore {
+		switch choice.Verb {
+		case ThreadFinish:
+			return decision.draft.finish(ctx, decision.version.Thread)
+		case ThreadRestore:
 			return decision.draft.restore(ctx, decision.version.Thread)
 		}
 		return decision.draft.drop(ctx, decision.version.Thread)

@@ -66,6 +66,8 @@ type ProgramTemplateRepository struct {
 	// Host policy verified by the reader. False keeps all work in the member's repository.
 	Hosted  bool
 	Actions bool
+	// The person's connection a delivered branch leaves by, zero where there is none.
+	Connection Id
 }
 
 // An exact proposal. An adopted file is shown but absent from the write set.
@@ -147,6 +149,9 @@ type ProgramTemplatePreview struct {
 // Missing provider evidence must never turn into a local shell or a guessed host.
 var ErrProgramTemplateUnavailable = errors.New("template repository or agents' enclave unavailable")
 
+// The CI gate waits for the jobs of the repository's own workflow, which a phone app doesn't read (§15.3).
+var ErrProgramTemplateComputer = errors.New("this repository has workflows of its own, which the CI gate goes into: set it up on a computer")
+
 // The reader resolves the selected repository, its signed host policy and the task picker's model.
 // The runner opens only the person's enclave. No method takes a model-supplied command.
 type ProgramTemplateHost interface {
@@ -170,6 +175,11 @@ func (self *Program) templateFiles() map[string]string {
 	// a line a field, so a moved pin reads as one changed line and merges beside a person's own change
 	data, _ := json.MarshalIndent(self.Template.Checks, "", "  ")
 	values["checks.json"] = string(data) + "\n"
+	// the update's diff shows each moved pin (§41.22)
+	if len(self.Template.Tools) != 0 {
+		data, _ = json.MarshalIndent(self.Template.Tools, "", "  ")
+		values["tools.json"] = string(data) + "\n"
+	}
 	return values
 }
 
@@ -210,7 +220,7 @@ func templateProposal(installed, changed, latest *Program) []ProgramTemplateChan
 		default:
 			merged := gitMergeText(&gitMergeTextArgs{Base: []byte(original), Ours: []byte(mine[change.Path]), Theirs: []byte(change.After), Settings: DefaultGitSettings()})
 			change.Action = "beside"
-			if known && len(merged.Regions) == 0 && (change.Path != "checks.json" || json.Valid(merged.Content)) {
+			if known && len(merged.Regions) == 0 && (change.Path != "checks.json" && change.Path != "tools.json" || json.Valid(merged.Content)) {
 				change.Action, change.After = "merge", string(merged.Content)
 			}
 		}
@@ -431,6 +441,8 @@ func templateCargoLints(manifest string) bool {
 
 // Plans a release install from the member's read-only snapshot. A missing runner still allows a preview.
 func (self *ProgramStanding) PreviewTemplate(ctx context.Context, request *ProgramTemplateRequest) (*ProgramTemplatePreview, error) {
+	// an app that was closed while its request waited takes it up again on the way to the templates
+	self.filings.follow()
 	if request != nil && request.DraftChange {
 		change, err := self.reviewTemplateDrafts(ctx, request)
 		if err != nil {
@@ -603,6 +615,9 @@ func (preview *ProgramTemplatePreview) writtenFiles(template *ProgramTemplate, f
 		written = append(written, ProgramTemplateFile{Path: ".ur/" + template.Id + "/manifest.json", Language: "Any", Strategy: "beside", Content: string(manifest) + "\n"})
 	}
 	if preview.Actions {
+		if err := templateGateReadable(preview, files, templateReadsWorkflows); err != nil {
+			return nil, err
+		}
 		written = append(written, templateWorkflowFile(preview, files))
 	}
 	return written, nil

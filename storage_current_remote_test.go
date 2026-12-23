@@ -20,6 +20,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -1639,5 +1640,60 @@ func TestStorageCurrentRemoteOwnStoreCarriesItsHintsInProcess(t *testing.T) {
 	component.Close()
 	if stats := service.Push().Stats(); stats.StreamCount != 0 {
 		t.Fatalf("%d hints streams after the stop", stats.StreamCount)
+	}
+}
+
+// §11.12's store row: the store another device holds is asked for whole by an Owner's consented device alone, for one
+// snapshot of it, and a member's device refuses itself before it asks; neither writes to the folder.
+func TestStorageExportAsksTheHolderForAnOwnerAlone(t *testing.T) {
+	net := newTestConfigNet(t)
+	_, member := net.consentedMember("member")
+	body, err := proto.Marshal(&protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name   string
+		device testConfigDevice
+		want   error
+		asks   bool
+	}{
+		// this holder keeps no snapshot
+		{name: "the owner's", device: net.owner, want: ErrStorageExportIncomplete, asks: true},
+		{name: "a member's", device: member, want: ErrStorageExportOwner},
+	} {
+		holder := newStorageCurrentRemoteTestHolder(t, &storageCurrentTestAnswer{status: http.StatusNotFound, body: body})
+		instance := newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore())
+		if err := instance.Unlock(nil); err != nil {
+			t.Fatal(err)
+		}
+		enrollTestNetwork(t, instance, net.networkId)
+		device := newTestStorageSidecar(t, instance, c.device.sidecarId)
+		device.networkId = &net.networkId
+		device.setIdentity(nil, &SidecarIdentity{NetworkId: net.networkId, SidecarId: c.device.sidecarId, IdentityPublicKey: c.device.publicKey()})
+		client := &ConfigClient{args: &ConfigClientArgs{NetworkId: net.networkId}}
+		client.configLog.Store(net.log)
+		device.configFollower.Store(&SidecarConfigFollower{client: client, state: NewMonitorValue(SidecarConfigFollowerStanding)})
+		device.setStorageRemoteDial(holder.remoteDial)
+		storageCurrentTestCloseRemotes(t, device)
+		device.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+		storageCurrentTestDesignate(device, holder.holderId, "nas")
+		if ref, err := device.CompleteStoreJoin(holder.genesis); err != nil || !storageCurrentTestIs(ref, StorageModeNetwork, &holder.holderId) {
+			t.Fatalf("%s: the join: %+v, %v", c.name, ref, err)
+		}
+		root := t.TempDir()
+		folder, err := NewStorageDirFolder(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := device.StorageExport(t.Context(), folder, nil); !errors.Is(err, c.want) {
+			t.Errorf("%s export: %v", c.name, err)
+		}
+		if asked := holder.sawRoute(http.MethodGet, "/evs/v1/store/objects"); asked != c.asks {
+			t.Errorf("%s export asked the holder: %t", c.name, asked)
+		}
+		if entries, err := os.ReadDir(root); err != nil || len(entries) != 0 {
+			t.Errorf("%s export wrote %v, %v", c.name, entries, err)
+		}
 	}
 }

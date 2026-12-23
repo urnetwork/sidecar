@@ -296,6 +296,9 @@ func (self *ConfigLogRoutes) postConfigReseed(ctx context.Context, caller Config
 	if err != nil {
 		return nil, err
 	}
+	if err := checkpoint.movedRefusal(); err != nil {
+		return nil, err
+	}
 	if !checkpoint.restoring() && (state == nil || checkpoint.Committed == nil) {
 		return nil, configSequencerRestoreRequired()
 	}
