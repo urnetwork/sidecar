@@ -162,13 +162,18 @@ func TestStorageCurrentSwitchTakesAnArrivedStoreUnderARenewedPlan(t *testing.T) 
 	if err := first.storageMovesDownTo(island); err == nil {
 		t.Fatal("a paid plan's store moves down")
 	}
-	first.setStorageLimits(&QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: 0}})
+	first.setStorageLimits(&QuotaLimits{Tier: storageTierPro})
 	if err := first.storageMovesDownTo(island); err == nil {
-		t.Fatal("a store whose log api goes on with moves down")
+		t.Fatal("the store of a Pro network with a compute plan moves down")
 	}
-	first.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
-	if err := first.storageMovesDownTo(island); err != nil {
-		t.Fatal(err)
+	// on Pro with no compute plan as on Community the store is its own devices'
+	for _, limits := range []*QuotaLimits{
+		{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: 0}}, {Tier: storageTierCommunity},
+	} {
+		first.setStorageLimits(limits)
+		if err := first.storageMovesDownTo(island); err != nil {
+			t.Fatalf("on %s: %v", limits.Tier, err)
+		}
 	}
 	if err := first.BeginStoreMoveDurably(); err != nil {
 		t.Fatal(err)
