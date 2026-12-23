@@ -283,7 +283,7 @@ func ComputeUsdcRelease(env operator.Env, ctx context.Context, account ComputeUs
 // ledger settings' ChargeRetention before now. A served request no balance has reflected yet stays whatever its age:
 // its cost is still in its account's exposure, and its row is what a later balance takes that cost out by. An open
 // hold stays too. Neither kind of row deleted counts in an account's exposure, so no account row is locked or
-// changed. Answers the rows deleted. No job runs it yet (see the track's report).
+// changed. Answers the rows deleted. compute_reconcile runs it daily (controller.ComputeUsdcRequestsPrune).
 func ComputeUsdcRequestPrune(env operator.Env, ctx context.Context, before time.Time, maxRowCount int) (int64, error) {
 	if env == nil || before.IsZero() || maxRowCount <= 0 {
 		return 0, ErrComputeUsdcInput

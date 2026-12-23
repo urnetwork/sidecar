@@ -481,11 +481,13 @@ type mailMonthsAhead struct {
 	running sync.WaitGroup
 }
 
+// What a read ahead ended with: the month, or why it could not be read.
 type mailMonthRead struct {
 	month *mailViewMonth
 	err   error
 }
 
+// Reads nothing until month is called. The caller calls close once its list ends.
 func newMailMonthsAhead(ctx context.Context, view *MailView, names []MailYearMonth) *mailMonthsAhead {
 	aheadCtx, cancel := context.WithCancel(ctx)
 	return &mailMonthsAhead{ctx: aheadCtx, cancel: cancel, view: view, names: names, reads: make([]chan *mailMonthRead, len(names))}
@@ -511,6 +513,8 @@ func (self *mailMonthsAhead) month(index int) (*mailViewMonth, error) {
 	return read.month, nil
 }
 
+// Reads the month at index on a goroutine of its own, from the kept months where it is one of them. The answer waits in
+// reads until the list comes to it.
 func (self *mailMonthsAhead) start(index int) {
 	read := make(chan *mailMonthRead, 1)
 	self.reads[index] = read

@@ -74,6 +74,8 @@ type Sidecar struct {
 	agentSubkeyLock sync.Mutex
 	// §16's approval ledger and run store, under their own lock (record_ledger.go).
 	records sidecarRecords
+	// Pushes the index files the general repos' journals hold (repo_index.go), nil while no host is bound.
+	flushRepoIndex atomic.Pointer[func(ctx context.Context) error]
 	// The network's verified config state, which admission, acts and alarms read (identity_authority.go).
 	authorities sidecarAuthorities
 	// KEYS-M4-01's group view, which §7.10's stale revocations read (identity_act_stale.go).
@@ -445,6 +447,8 @@ const (
 	SidecarEventAdmissionsNearCap SidecarEventKind = "admissions_near_cap"
 	// One of §6.4's alarms or §6.8's rollback, named by HeadAlarm.
 	SidecarEventHeadAlarm SidecarEventKind = "head_alarm"
+	// On member devices, K_sock has been due to rotate for 24 h and no config writer's device has (§9.4).
+	SidecarEventSocketKeyOverdue SidecarEventKind = "socket_key_overdue"
 	// An index entry disagrees with its document (§11.14).
 	SidecarEventIndexMismatch SidecarEventKind = "index_mismatch"
 	// An index file failed its format (§11.14).

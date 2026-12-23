@@ -395,6 +395,51 @@ func TestSessionClaimOfflineHolder(t *testing.T) {
 	}
 }
 
+// A check the store did not answer in time refuses the use it was made for, such as another device's join, and leaves
+// the lease and its run alone. The next check passes.
+func TestSessionClaimSilenceRefusesTheUseAlone(t *testing.T) {
+	runId := NewId()
+	writer, claims, _ := testSessionClaimPair(t, runId)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	clock := claims.clock.(*harnessTestClock)
+	lease, err := claims.acquire(ctx, runId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.release()
+	onRead := func(hook func(*protocol.EvsReadRequest)) {
+		writer.world.stateLock.Lock()
+		defer writer.world.stateLock.Unlock()
+		writer.world.beforeRead = hook
+	}
+	defer onRead(nil)
+
+	asked := make(chan struct{}, 1)
+	onRead(func(*protocol.EvsReadRequest) {
+		select {
+		case asked <- struct{}{}:
+			clock.Advance(claims.settings.SessionClaimTimeout)
+		default:
+		}
+	})
+	if lease.verify(ctx) {
+		t.Fatal("a store that gave no answer proved the claim")
+	}
+	select {
+	case <-asked:
+	default:
+		t.Fatal("the store was not asked")
+	}
+	if lease.ctx.Err() != nil || !lease.live() || !lease.admitsWork() {
+		t.Fatal("a store that gave no answer ended a run whose claim still stood")
+	}
+	onRead(nil)
+	if !lease.verify(ctx) {
+		t.Fatal("the claim that still stands does not pass once the store answers")
+	}
+}
+
 // A renewal that a busy device's store did not answer in time is asked again within the claim's term, so the run goes on.
 // Where no answer comes at all, the lease ends with that term.
 func TestSessionClaimAsksAgainForAnUnansweredRenewal(t *testing.T) {
@@ -695,12 +740,15 @@ func TestSessionClaimReopensOnceItsOwnClaimLapses(t *testing.T) {
 		own.open = unreadable
 		done := make(chan error, 1)
 		go func() { done <- restart.reopenAsClaimsLapse(ctx) }()
-		<-reads
-		if err := waits.AwaitTimers(ctx, 1); err != nil {
-			t.Fatalf("a claim it could not read yet ended the restart: %v", err)
+		// where it still can't, each wait is twice the last
+		for _, wait := range []time.Duration{own.settings.SessionClaimTimeout, 2 * own.settings.SessionClaimTimeout} {
+			<-reads
+			awaitSessionExpiryTimer(t, ctx, waits, waits.Now().Add(wait))
+			if wait != own.settings.SessionClaimTimeout {
+				own.open = vaultOf
+			}
+			waits.Advance(wait)
 		}
-		own.open = vaultOf
-		waits.Advance(own.settings.SessionClaimTimeout)
 		if holder == "another device" {
 			if err := <-done; !errors.Is(err, ErrSessionClaimHeld) {
 				t.Fatalf("a run another device holds was waited for: %v", err)

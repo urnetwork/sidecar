@@ -55,6 +55,8 @@ type indexContentChange struct {
 	// The change as 16.2.4's verdict judges it; nil where the reader holds none, which the verdict reads as no
 	// change.
 	prefix *AclPrefixChange
+	// The push made the path anew.
+	created bool
 }
 
 // One push of a content ref, as its verified statement shows it.

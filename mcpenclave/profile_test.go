@@ -2,6 +2,8 @@ package mcpenclave
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
@@ -48,6 +50,9 @@ func TestProfileServesItsOwnKeyAndAudience(t *testing.T) {
 	}
 	if _, err := profile.TlsConfig([][]byte{der}); err != nil {
 		t.Fatal(err)
+	}
+	if key, ok := profile.TlsKey.Signer().Public().(*ecdsa.PublicKey); !ok || key.Curve != elliptic.P384() {
+		t.Fatalf("the front's key is a %T on another curve than P-384", profile.TlsKey.Signer().Public())
 	}
 	other, _ := NewTlsKey(nil)
 	otherDer, _ := x509.CreateCertificate(rand.Reader, template, template, other.Signer().Public(), other.Signer())

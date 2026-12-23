@@ -352,10 +352,16 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				CompanionInterval:     5 * time.Minute,
 				JournalByteCount:      64 * 1024 * 1024,
 				CompanionAttemptCount: 8,
-				MeteredMoreByteCount:  25 * 1024 * 1024,
-				DirectoryBuckets:      true,
-				MoreFirstProgress:     500 * time.Millisecond,
-				MoreProgressInterval:  1 * time.Second,
+				// a git repo's companion: how far behind it goes, what one build carries, what a phone reads and makes up for
+				CompanionLogCount:       4096,
+				CompanionBuildByteCount: 8 * 1024 * 1024,
+				CompanionNamesByteCount: 32 * 1024 * 1024,
+				CompanionMissedCount:    64,
+				CompanionJournalWait:    30 * time.Second,
+				MeteredMoreByteCount:    25 * 1024 * 1024,
+				DirectoryBuckets:        true,
+				MoreFirstProgress:       500 * time.Millisecond,
+				MoreProgressInterval:    1 * time.Second,
 				// DESIGN-DETAILS 7.2.1's asker and merge settings (QD-707, QD-709); the ended ids' bound, the retry, reopen
 				// and seen-again counts and the pins that wait are readings of counts the design names
 				RemoteOwnAskCount:          2,

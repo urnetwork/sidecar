@@ -577,6 +577,7 @@ func filePageRefusal(err error) (string, string) {
 		{err: errFilePageEditorsFull, code: programPageCodeRefused, reason: FilePageReasonEditorsFull},
 		{err: errFilePageSession, code: programPageCodeNotFound},
 		{err: ErrFileHostAway, code: programPageCodeUnavailable, reason: FilePageReasonHostAway},
+		{err: ErrFileNamesIndexing, code: programPageCodeUnavailable},
 		{err: errFileSaveUnconfirmed, code: programPageCodeRefused, reason: FilePageReasonUnconfirmed},
 		{err: ErrFileVersionChanged, code: programPageCodeRefused, reason: FilePageReasonChanged},
 		{err: ErrFileEditorBusy, code: programPageCodeRefused, reason: FilePageReasonBusy},

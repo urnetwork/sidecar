@@ -271,6 +271,7 @@ func (self *MailSessionServer) networkStatus(ctx context.Context) (*MailNetworkS
 	return self.networkStatusWithLock(ctx)
 }
 
+// As networkStatus, for a caller that holds statusLock and knows that args.Status is set.
 func (self *MailSessionServer) networkStatusWithLock(ctx context.Context) (*MailNetworkStatus, error) {
 	if err := ctx.Err(); err != nil {
 		return self.status, err
@@ -323,6 +324,8 @@ type mailSessionMark struct {
 	configSyncCount uint64
 }
 
+// Notes how many status reads and config syncs have begun, for a letter that begins now. Both counts stay zero for a
+// server without a status read or without a config.
 func (self *MailSessionServer) mark() *mailSessionMark {
 	if self.args.Status == nil || self.args.mailConfig == nil {
 		return &mailSessionMark{}
