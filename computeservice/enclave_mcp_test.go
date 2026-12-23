@@ -950,7 +950,7 @@ func TestMcpEnclaveSuccessorThatEndedIsReplaced(t *testing.T) {
 			t.Fatalf("%s: the row names %+v, %v", label, row, err)
 		}
 		// one that starts keeps its place
-		other, otherLaunch := scene.successorLaunch()
+		_, otherLaunch := scene.successorLaunch()
 		if _, err := scene.broker.Successor(t.Context(), scene.runningCaller(), otherLaunch, sidecar.NewId()); !errors.Is(err, ErrMcpEnclaveExists) {
 			t.Fatalf("%s: a second successor beside one that starts: %v", label, err)
 		}
