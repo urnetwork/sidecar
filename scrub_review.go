@@ -291,6 +291,10 @@ func (self *RedactionList) reviewMatches(where *RedactWhere, matches []scrubCand
 			self.historyRedacted = true
 			self.dirty = true
 		}
+		if entry.State == RedactionStateRedact && entry.HistoryMs == 0 {
+			entry.HistoryMs = now.UnixMilli()
+			self.dirty = true
+		}
 		if candidate.class == ScrubClassAlways && entry.State != RedactionStateRedact && !self.file.MandatoryHistory {
 			self.file.MandatoryHistory = true
 			self.historyRedacted = true

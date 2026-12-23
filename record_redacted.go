@@ -55,7 +55,7 @@ func recordRedactedKind(kind RecordKind) (shown bool, inPlace bool) {
 	case RecordKindClaim, RecordKindHandoff, RecordKindAsk, RecordKindAnswer, RecordKindCheck, RecordKindNote,
 		RecordKindContext, RecordKindTranscript, RecordKindToolCall, RecordKindHookEvent, RecordKindFileEvent,
 		RecordKindBlob, RecordKindModelCall, RecordKindSessionEntry, RecordKindSessionBlob, RecordKindThread,
-		RecordKindProgram:
+		RecordKindProgram, RecordKindCopy:
 		return true, true
 	case RecordKindApproval, RecordKindPermission, RecordKindChange, RecordKindAutoVerdict, RecordKindPublish, RecordKindRoute:
 		return true, false
@@ -451,6 +451,23 @@ func (self *RecordReader) visitBodies(ctx context.Context, logId Id, pageCount i
 	if len(wants) == 0 {
 		return nil
 	}
+	if err := self.visitHeldBodies(ctx, logId, pageCount, wants, visit); err != nil {
+		return err
+	}
+	_, err := self.fetchBodies(ctx, logId, recordBodySelection{
+		selects: func(entry *RecordReadEntry) bool { return wants[entry.EntryId] },
+		visit: func(entry *RecordReadEntry) error {
+			if entry.BodyInvalid || entry.BodyGeneric {
+				return visit(entry.EntryId, nil)
+			}
+			return visit(entry.EntryId, entry.BodyBytes())
+		},
+	})
+	return err
+}
+
+// visitBodies over the bodies this reader holds alone. visit gets nil for one filed apart as well.
+func (self *RecordReader) visitHeldBodies(ctx context.Context, logId Id, pageCount int, wants map[Id]bool, visit func(entryId Id, body []byte) error) error {
 	for from := 0; ; {
 		held, next, ok := func() ([]*RecordReadEntry, int, bool) {
 			self.stateLock.Lock()
@@ -485,20 +502,10 @@ func (self *RecordReader) visitBodies(ctx context.Context, logId Id, pageCount i
 			}
 		}
 		if !ok {
-			break
+			return nil
 		}
 		from = next
 	}
-	_, err := self.fetchBodies(ctx, logId, recordBodySelection{
-		selects: func(entry *RecordReadEntry) bool { return wants[entry.EntryId] },
-		visit: func(entry *RecordReadEntry) error {
-			if entry.BodyInvalid || entry.BodyGeneric {
-				return visit(entry.EntryId, nil)
-			}
-			return visit(entry.EntryId, entry.BodyBytes())
-		},
-	})
-	return err
 }
 
 // The first entries of logId that a replacement stands for and whose shown body holds marker, by marker, and whether

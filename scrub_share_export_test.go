@@ -45,6 +45,24 @@ func (self *ScrubShareForTest) StepLocal(ctx context.Context) (time.Duration, er
 	return self.share.step(ctx)
 }
 
+// The scan of the vault that follows a rule update (scrub_review.go), over the bodies this device holds, with encoded
+// text opened depth times from now on: what a new release may read that the last one could not.
+func (self *ScrubShareForTest) Rescan(ctx context.Context, vault Id, depth int) error {
+	self.list.stateLock.Lock()
+	settings := *self.list.settings
+	settings.DecodeDepth = depth
+	self.list.settings = &settings
+	self.list.stateLock.Unlock()
+	review := &scrubRuleReview{record: self.share.record, list: self.list}
+	review.rescan(ctx, vault, func(Id) bool { return true })
+	if review.vault.from != 0 {
+		return ErrRedactionListUnavailable
+	}
+	// a release starts with the device: what the last one read here is read again
+	self.share.rewrite, self.share.check = nil, nil
+	return nil
+}
+
 // Has redacted called after each value turns to redact on this device.
 func (self *RedactionList) OnRedactedForTest(redacted func()) {
 	self.onRedacted(redacted)
