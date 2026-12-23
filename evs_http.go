@@ -306,6 +306,10 @@ type evsCall struct {
 // request can use the push retry count when the service is unavailable.
 type evsWritePlanningKey struct{}
 
+// The function a caller others wait beside is told by that evs is answering: called at a call's 200 and at each read
+// that brings some of its body.
+type evsCallHeardKey struct{}
+
 // A segment PUT's raw bytes, or a push part's or a path-map part's request, as a call streams them (owner decisions 814
 // and 815): their exact count, which the request's Content-Length states, and how to open a reader of the same bytes
 // from the first, which each attempt does, and the transport again for a retry of its own (http.Request.GetBody).
@@ -799,7 +803,12 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*evsHttpRespo
 	}
 	if response.StatusCode == http.StatusOK || (call.accepted && response.StatusCode == http.StatusAccepted) {
 		// the body's reader ends the deadline once it is closed
-		response.Body = &evsHttpBody{ReadCloser: response.Body, done: func() { stop(); cancel() }}
+		heard, _ := ctx.Value(evsCallHeardKey{}).(func())
+		if heard == nil {
+			heard = func() {}
+		}
+		heard()
+		response.Body = &evsHttpBody{ReadCloser: response.Body, heard: heard, done: func() { stop(); cancel() }}
 		return &evsHttpResponse{Response: response, endpoint: endpoint}, nil
 	}
 	defer func() {
@@ -844,7 +853,16 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*evsHttpRespo
 // A 200's body, which ends the call's deadline when closed.
 type evsHttpBody struct {
 	io.ReadCloser
-	done func()
+	heard func()
+	done  func()
+}
+
+func (self *evsHttpBody) Read(data []byte) (int, error) {
+	count, err := self.ReadCloser.Read(data)
+	if 0 < count {
+		self.heard()
+	}
+	return count, err
 }
 
 // Closes the body and ends the call's deadline.
