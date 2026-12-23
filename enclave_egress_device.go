@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !js && !ios_extension && !sidecar_http && !sidecar_page
 
 // The person's own device's host of its enclaves' egress choices (DESIGN-COMPUTE §11.8; IMP-10, IMP-11): what a
 // provisioning source embeds to answer EnclaveEgressHost with nothing but this device's verified state and the broker's
