@@ -18506,6 +18506,9 @@ act        the person's: Update files kind 29 again, since the manifest's hash c
            next run brings the repository along in a "Changes checks:" pull request, apart from any fix
 changed    a program the person changed gets the diff as a proposal, merged with their changes where it can
            be, and never applied over them
+files      what the earlier version wrote in the repository, its pins among them, is told from the person's own
+           work by that version's definition, whose signed pins stand where the release no longer carries
+           them: a file nobody touched since is replaced, any other is merged or gets a proposal beside it
 kept       a program keeps working on its version until the person updates it; a release that no longer
            carries a version keeps the programs made from it running, and the gallery shows only the newest
 ```
