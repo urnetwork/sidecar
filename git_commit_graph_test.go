@@ -179,4 +179,165 @@ func TestCommitGraphMatchesStockGit(t *testing.T) {
 	if again, err := os.ReadFile(name); err != nil || !bytes.Equal(again, written) {
 		t.Fatalf("written again, the graph is %d bytes, %v", len(again), err)
 	}
+	// a small one alone does not, two of them do, and the third waits for its next
+	for at, due := range []bool{false, true, false} {
+		if _, _, err := gitStoreTestChain(ctx, store, NewId(), t.TempDir(), fmt.Sprintf("fetch %d", at), 20); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.writeCommitGraph(ctx); err != nil {
+			t.Fatal(err)
+		}
+		again, err := os.ReadFile(name)
+		if err != nil || bytes.Equal(again, written) == due {
+			t.Fatalf("after %d small fetches the graph is %d bytes, was %d, %v", at+1, len(again), len(written), err)
+		}
+		written = again
+	}
+	gitStock(t, directory, "commit-graph", "verify")
+}
+
+// A graph as far behind its store as it may be, with branches off old commits and merges past it, changes no answer:
+// merge bases, two of a criss-cross among them, and how far two commits are apart are what a walk with a full graph
+// says, and one with none, and stock git without its own.
+func TestCommitGraphBehindWalksAlike(t *testing.T) {
+	ctx := t.Context()
+	directory := filepath.Join(t.TempDir(), "store.git")
+	settings := DefaultGitSettings()
+	store := gitStoreTestOpen(t, directory, settings)
+	name := filepath.Join(directory, "objects/info/commit-graph")
+	random := rand.New(rand.NewPCG(5, 6))
+	const graphedCount = 400
+	behindCount := graphedCount/int(settings.StoreGraphCommitCount) - 1
+	// the first of the two last commits, each a merge of the same two in turn
+	crossed := graphedCount + behindCount - 2
+	oids := []EvsGitOid{}
+	// a commit an object, each on one or two before it, the latest or any
+	fetch := func(count int) {
+		stream := &strings.Builder{}
+		held := len(oids)
+		parent := func(at int) string {
+			before := at - 1 - random.IntN(12)
+			if random.IntN(6) == 0 {
+				before = random.IntN(at)
+			}
+			if before = max(0, before); before < held {
+				return oids[before].String()
+			}
+			return fmt.Sprintf(":%d", before+1)
+		}
+		for at := held; at < held+count; at += 1 {
+			fmt.Fprintf(stream, "commit refs/heads/line-%d\nmark :%d\ncommitter a <a@example.com> %d +0000\ndata 0\n", at, at+1, 1700000000+at*50+random.IntN(40))
+			if at == 0 {
+				fmt.Fprintf(stream, "M 100644 inline file\ndata 2\n1\n\n")
+				continue
+			}
+			first, second := parent(at), parent(at)
+			merged := first != second && random.IntN(3) == 0
+			switch at {
+			case graphedCount - 2, graphedCount - 1:
+				// two lines off the first commit, both in the graph
+				first, merged = ":1", false
+			case crossed:
+				first, second, merged = oids[graphedCount-2].String(), oids[graphedCount-1].String(), true
+			case crossed + 1:
+				first, second, merged = oids[graphedCount-1].String(), oids[graphedCount-2].String(), true
+			}
+			fmt.Fprintf(stream, "from %s\n", first)
+			if merged {
+				fmt.Fprintf(stream, "merge %s\n", second)
+			}
+		}
+		gitStockInput(t, directory, stream.String(), "-c", "fastimport.unpackLimit=1", "fast-import", "--quiet", "--force")
+		for at := held; at < held+count; at += 1 {
+			oid, err := evsGitOidDecodeHex([]byte(strings.TrimSpace(gitStock(t, directory, "rev-parse", fmt.Sprintf("refs/heads/line-%d", at)))))
+			if err != nil {
+				t.Fatal(err)
+			}
+			oids = append(oids, oid)
+		}
+	}
+	writeGraph := func() []byte {
+		if err := store.writeCommitGraph(ctx); err != nil {
+			t.Fatal(err)
+		}
+		written, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return written
+	}
+	fetch(graphedCount)
+	behind := writeGraph()
+	fetch(behindCount)
+	if !bytes.Equal(writeGraph(), behind) {
+		t.Fatalf("%d commits after %d have the graph written again", behindCount, graphedCount)
+	}
+
+	pairs := [][2]EvsGitOid{{oids[crossed], oids[crossed+1]}}
+	for range 60 {
+		pairs = append(pairs, [2]EvsGitOid{oids[graphedCount+random.IntN(behindCount)], oids[random.IntN(len(oids))]})
+	}
+	wants := []string{}
+	for _, pair := range pairs {
+		bases := strings.Fields(gitStock(t, directory, "-c", "core.commitGraph=false", "merge-base", "--all", pair[0].String(), pair[1].String()))
+		slices.Sort(bases)
+		apart := strings.Fields(gitStock(t, directory, "-c", "core.commitGraph=false", "rev-list", "--left-right", "--count", pair[0].String()+"..."+pair[1].String()))
+		if len(wants) == 0 && len(bases) != 2 {
+			t.Fatalf("a criss-cross of %d bases", len(bases))
+		}
+		wants = append(wants, fmt.Sprint(bases, apart))
+	}
+	check := func(when string, graphed bool) {
+		dir := t.TempDir()
+		fileSystem, closeFileSystem, err := NewGitOsFileSystem(dir, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer closeFileSystem()
+		repository, err := InitGitRepository(ctx, &GitInitArgs{FileSystem: fileSystem, Settings: settings, Branch: "main"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer repository.Close()
+		if err := repository.borrowFrom(directory, dir, true, nil); err != nil {
+			t.Fatal(err)
+		}
+		_, release, err := repository.holdStore(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		release()
+		for at, pair := range pairs {
+			repository.objects.admission.add(pair[0])
+			repository.objects.admission.add(pair[1])
+			baseOids, err := gitMergeBase(ctx, newGitMergeGraph(repository.objects), pair[0], pair[1])
+			if err != nil {
+				t.Fatalf("%s: %v", when, err)
+			}
+			bases := []string{}
+			for _, oid := range baseOids {
+				bases = append(bases, oid.String())
+			}
+			slices.Sort(bases)
+			first, second, err := gitHistoryApart(ctx, newGitPushSource(repository.objects), pair[:1], pair[1:], true, settings.HistorySlopCount)
+			if err != nil {
+				t.Fatalf("%s: %v", when, err)
+			}
+			if got := fmt.Sprint(bases, []int{len(first), len(second)}); got != wants[at] {
+				t.Fatalf("%s: %s and %s are %s, want %s", when, pair[0], pair[1], got, wants[at])
+			}
+		}
+		if read := 0 < len(repository.objects.graphNamed); read != graphed {
+			t.Fatalf("%s: the graph led a walk: %v", when, read)
+		}
+	}
+	check("a graph behind its store", true)
+	if err := os.Remove(name); err != nil {
+		t.Fatal(err)
+	}
+	check("no graph", false)
+	if full := writeGraph(); len(full) <= len(behind) {
+		t.Fatalf("a full graph of %d bytes after one of %d", len(full), len(behind))
+	}
+	check("a full graph", true)
 }
