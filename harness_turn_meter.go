@@ -389,11 +389,12 @@ func (self *harnessMeterAccounting) add(usage *InferUsage) {
 	self.usage.ChargeNanoUsd += min(usage.ChargeNanoUsd, math.MaxUint64-self.usage.ChargeNanoUsd)
 }
 
-// Counts a call's usage and any answered turn, returning the cumulative charge.
+// Counts a call's usage and any answered turn, returning the cumulative charge. A call whose charge has not come leaves
+// the total unavailable rather than lower (QD-2032).
 func (self *harnessAgent) countUsage(usage *InferUsage, answered bool) uint64 {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if usage == nil {
+	if usage == nil || usage.ChargeUnknown() {
 		self.meter.incomplete = true
 	} else {
 		self.meter.charged = true
