@@ -110,6 +110,14 @@ type Sidecar struct {
 	// The network's config follower, which a host starts (sidecar_config_follower.go). Held as any, as search is: the
 	// forwarding-only leg builds none.
 	configFollower atomic.Value
+	// The network whose store answered that it has no log: nobody started it (identity_network_start.go).
+	networkLogAbsent atomic.Pointer[Id]
+	// The SidecarNetworkStart the host heard last.
+	networkStartTold atomic.Value
+	// The store refused the network the person asked this device to start (NetworkStartRefused).
+	networkStartRefusal atomic.Bool
+	// The SidecarOnlyDevice the host heard last (identity_only_device.go).
+	onlyDeviceTold atomic.Value
 	// The enrolled app or browser host owns one GKM and EVS replica for its identity.
 	memberReplicaLock sync.Mutex
 	memberReplica     interface{ Close() }

@@ -103,6 +103,20 @@ func (self *Sidecar) RecoveryAnchor() (Id, []byte, error) {
 	return identity.NetworkId, bytes.Clone(anchor.GenesisSha256), nil
 }
 
+// The hash of the signing key of the recovery code that counts for this device's member now, nil for none; false while
+// the verified log isn't here or doesn't let this device sign for them.
+func (self *Sidecar) CurrentRecoveryKey() ([]byte, bool) {
+	authority, identity := self.authority(), self.currentIdentity()
+	if authority == nil || identity == nil {
+		return nil, false
+	}
+	own, ok := self.approvalCapableAdmission(authority)
+	if !ok || !authority.Consented(identity.SidecarId, own.MemberId) {
+		return nil, false
+	}
+	return bytes.Clone(authority.CurrentBinding(own.MemberId).GetKeySha256()), true
+}
+
 // Draws a fresh code, signs its binding for this device's member (BindRecovery) and answers the code, shown once. On
 // ErrSidecarActPending the result still carries the code, since the statement may land; on any other error no code
 // is answered, as it binds nothing.
@@ -113,8 +127,7 @@ func (self *Sidecar) RotateRecovery(ctx context.Context, compromise bool, origin
 	if origin != SidecarActConfirmed {
 		return nil, ErrSidecarActMode
 	}
-	networkId, genesisSha256, err := self.RecoveryAnchor()
-	if err != nil {
+	if _, _, err := self.RecoveryAnchor(); err != nil {
 		return nil, err
 	}
 	code, err := NewRecoveryCode(rand.Reader)
@@ -124,6 +137,25 @@ func (self *Sidecar) RotateRecovery(ctx context.Context, compromise bool, origin
 	words, err := code.Words()
 	if err != nil {
 		code.Erase()
+		return nil, err
+	}
+	rotation, bindErr := self.BindRecoveryCode(ctx, code, compromise, origin, check)
+	if rotation != nil {
+		rotation.Words = words
+	}
+	return rotation, bindErr
+}
+
+// RotateRecovery for a code the person was shown and wrote down before anything counts on it: the result holds no
+// words. The code is erased, whatever comes of it. After an error that is not ErrSidecarActPending the member's binding
+// is as it was, unless the answer was lost, which only the log can say (CurrentBinding).
+func (self *Sidecar) BindRecoveryCode(ctx context.Context, code *RecoveryCode, compromise bool, origin SidecarActOrigin, check SidecarPresenceCheck) (*RecoveryRotation, error) {
+	defer code.Erase()
+	if !self.settings.RecoveryBindings {
+		return nil, ErrRecoveryBindingGated
+	}
+	networkId, genesisSha256, err := self.RecoveryAnchor()
+	if err != nil {
 		return nil, err
 	}
 	keys, err := code.Keys()
@@ -141,11 +173,7 @@ func (self *Sidecar) RotateRecovery(ctx context.Context, compromise bool, origin
 	if err != nil {
 		return nil, err
 	}
-	rotation, bindErr := self.BindRecovery(ctx, binding, compromise, origin, check)
-	if rotation != nil {
-		rotation.Words = words
-	}
-	return rotation, bindErr
+	return self.BindRecovery(ctx, binding, compromise, origin, check)
 }
 
 // Signs binding as this device's member's recovery binding: a RecoveryBind where the member has none in effect, else

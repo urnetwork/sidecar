@@ -186,6 +186,8 @@ type SidecarConfigFollower struct {
 	gkm *sidecarConfigFollowerGkm
 	// what WaitStanding watches; it moves under stateLock, and never out of refused or closed
 	state *MonitorValue[SidecarConfigFollowerState]
+	// ends the wait for the anchor's next turn (askAnchor)
+	anchorAsked chan struct{}
 
 	stateLock sync.Mutex
 	reason    string
@@ -237,6 +239,8 @@ func (self *Sidecar) FollowConfig(args *SidecarConfigFollowerArgs) (*SidecarConf
 		ctx:      ctx,
 		cancel:   cancel,
 		state:    NewMonitorValue(SidecarConfigFollowerWaiting),
+
+		anchorAsked: make(chan struct{}, 1),
 	}
 	if args.Gkm != nil {
 		follower.gkm = &sidecarConfigFollowerGkm{GkmClient: args.Gkm}
@@ -293,6 +297,8 @@ func (self *SidecarConfigFollower) followIdentity(identity *SidecarIdentity) err
 	}
 	if client := self.followingClient(); client != nil {
 		client.requestFollow()
+	} else {
+		self.askAnchor()
 	}
 	sidecarId := identity.SidecarId
 	self.startOnce.Do(func() {
@@ -769,15 +775,30 @@ func (self *SidecarConfigFollower) anchorWithRetry(networkId Id) (*SidecarAnchor
 		if self.log.V(1).Enabled() {
 			self.log.Infof("[config]%s no anchor yet, asking again in %s: %v", networkId, wait, err)
 		}
+		asked := false
 		select {
 		case <-self.ctx.Done():
+		case <-self.anchorAsked:
+			asked = true
 		case <-self.clock.After(wait):
 		}
 		// select takes either of its ready cases at random: the wait taken as the follower ended answers the end
 		if err := self.ctx.Err(); err != nil {
 			return nil, err
 		}
-		wait = min(2*wait, self.settings.AnchorRetryMaxInterval)
+		if asked {
+			wait = self.settings.AnchorRetryInterval
+		} else {
+			wait = min(2*wait, self.settings.AnchorRetryMaxInterval)
+		}
+	}
+}
+
+// Asks for the anchor now, if the follower waits for its next turn, or once more after the read that runs.
+func (self *SidecarConfigFollower) askAnchor() {
+	select {
+	case self.anchorAsked <- struct{}{}:
+	default:
 	}
 }
 
@@ -831,7 +852,7 @@ func (self *SidecarConfigFollower) trustFirstUse(networkId Id) error {
 		return err
 	}
 	projection, err := logClient.ReadConfigProjection(ctx, 0)
-	bootstrap := self.args.BootstrapFirstOwner && !self.sidecar.Paired()
+	bootstrap := self.bootstraps(source.handle.Ref().Mode)
 	if err != nil && !bootstrap {
 		return err
 	}
@@ -839,15 +860,32 @@ func (self *SidecarConfigFollower) trustFirstUse(networkId Id) error {
 		projection = &ConfigProjection{}
 	}
 	if bootstrap {
-		return self.trustFirstOwnerGenesis(ctx, source, projection.SignedGenesis, err)
+		err := self.trustFirstOwnerGenesis(ctx, source, projection.SignedGenesis, err)
+		var refusal *SidecarApiError
+		if errors.Is(err, ErrConfigRefused) && errors.As(err, &refusal) && refusal.Route == configProjectionPublishRoute {
+			self.sidecar.refuseNetworkStart()
+		}
+		return err
 	}
 	return self.trustFirstUseGenesis(source, projection.SignedGenesis, nil)
+}
+
+// Whether this device starts the log of a store in mode that answers none. An app's device does only as its person
+// asked (StartNetwork); `ur`'s does on its own client, and on a paired one where it holds its own Community store, whose
+// log takes its Genesis from any client (D-TEAM-34).
+func (self *SidecarConfigFollower) bootstraps(mode StorageMode) bool {
+	if self.args.BootstrapFirstOwner && (mode == StorageModeIsland || !self.sidecar.Paired()) {
+		return true
+	}
+	return self.sidecar.startsNetwork(mode)
 }
 
 // Verifies the signed first-use Genesis and binds the enrollment anchor to the store that served it.
 func (self *SidecarConfigFollower) trustFirstUseGenesis(source *storageFirstUse, signedGenesis []byte, clearDraft func() error) error {
 	networkId := source.identity.NetworkId
 	if len(signedGenesis) == 0 {
+		self.sidecar.networkLogAbsent.Store(&networkId)
+		self.sidecar.tellNetworkStart()
 		return errors.New("api serves no genesis yet")
 	}
 	served, err := NewConfigLog(self.logSettings(), signedGenesis)
@@ -860,13 +898,23 @@ func (self *SidecarConfigFollower) trustFirstUseGenesis(source *storageFirstUse,
 		return errors.New("api serves another network's genesis")
 	}
 	genesisChain := bridge.GenesisChain(signedGenesis)
-	if err := self.sidecar.trustFirstUseAtStore(source, genesisChain[:], clearDraft); err != nil {
+	beforeTrust := func() error {
+		if err := source.secrets.Put(sidecarNetworkStarterName, served.State().Genesis().GetOwnerSidecarId()); err != nil {
+			return err
+		}
+		if clearDraft != nil {
+			return clearDraft()
+		}
+		return nil
+	}
+	if err := self.sidecar.trustFirstUseAtStore(source, genesisChain[:], beforeTrust); err != nil {
 		if errors.Is(err, ErrSidecarAnchorMismatch) {
 			return fmt.Errorf("%w: %w", ErrSidecarConfigRefused, err)
 		}
 		return err
 	}
 	self.log.Infof("[config]%s anchored on the first genesis api served; the admitter compares the safety number", networkId)
+	self.sidecar.networkStarted()
 	return nil
 }
 
