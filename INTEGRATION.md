@@ -2443,7 +2443,8 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-112 | The programs' screens show less at once | [TMPL-2](#tmpl-2), [BOT-3](#bot-3) |
 | UI-113 | An agent's card without addresses it can't read, sessions by date, a joined session whole, and the newer instructions beside a draft | [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5) |
 | UI-114 | Support: one status line an item, Rate URnetwork as a link, a short conversation by the message field | [HELP-1](#help-1) |
-| UI-115 | The recommended answer to every open question, marked "taken" in DESIGN-UI.md (D-UI-1 to D-UI-113) | [SITE-3](#site-3), [NOTICE-8](#notice-8) |
+| UI-115 | The recommended answer to every open question, marked "taken" in DESIGN-UI.md (D-UI-1 to D-UI-114) | [SITE-3](#site-3), [NOTICE-8](#notice-8) |
+| UI-117 | On a computer ur.io/app suggests the desktop app first and can still be used; "Remember my choice" ends the question | [SITE-1](#site-1) |
 | UI-118 | In a team, people open the Bot sessions of their own other devices and cloud computers, and admins can turn it off | [BOT-5](#bot-5) |
 | UI-119 | In a team, everyone may let the team pay for data at other people's sites, and the team can turn it off | [WEB-2](#web-2) |
 | UI-123 | First setup and full use from any single app, the browser and `ur` included | [START-1](#start-1), [SITE-3](#site-3) |
@@ -7252,6 +7253,9 @@ A person who types any of the old addresses lands on one page, signs in, and get
 
 1. Sam opens recurd.dev, ur.network and the old page. Sam signs in. On the phone Sam is sent to the app or the store.
    Dana runs the install command from the page.
+2. On the computer a page first suggests the app for Sam's system (UI-117; not joined yet). Sam picks Use the web app with
+   "Remember my choice" not ticked, and a new visit asks again. Ticked, no later visit asks, until Sam presses the row in
+   Settings that forgets the answer.
 
 **Holds**
 
@@ -7263,7 +7267,10 @@ A person who types any of the old addresses lands on one page, signs in, and get
   or platform icons. The audit note is on the install page instead (UI-43).
 - Every page that frames the key origin names no third-party script, and its headers forbid one.
 
-**Also:** Two tabs. The session ends in one.
+**Also:** Two tabs. The session ends in one. The page that suggests the desktop app never comes on a sign-in link, an
+invitation, the way back from a payment, inside a frame or in an app's own web view. A computer's narrow window gets it
+and never the phone page; an iPad that asks for desktop pages gets the phone page. A browser that can't store the answer
+still opens the web app.
 
 *Uses* sdk: the page Worker; CLI: `ur login`; services: api, auth, evs, lb.
 
