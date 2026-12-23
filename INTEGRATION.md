@@ -7582,7 +7582,7 @@ work.
 - The grace goes on during the loss. Ledgers and quotas equal an uninterrupted run's.
 
 **Also:** A device that returns late holds an older fork. A record repo that no device mirrors: `ur status` had named
-it. The restored database names a network that was deleted.
+it (not yet: no program keeps a full mirror, 2026-12-23; DESIGN §11.13). The restored database names a network that was deleted.
 
 *Uses* sdk: `GetEvs`, `AddEventListener`; CLI: `ur evs repair`, `ur evs retry`, `ur status`; services: evs, gkm, api,
 sockets, quota, taskworker.
@@ -11954,7 +11954,8 @@ finding, gemini found and not set up.
 *P0 · second pass, on M5 · stack (store, island) · from CO-81, D816*
 
 A data problem `ur doctor` notices is named with the command that handles it, and never fixed: a path waiting for its
-repair, a store that must move, a network no indexer mirrors; doctor's fixes never delete data.
+repair, a store that must move, a network no indexer mirrors; doctor's fixes never delete data. No program keeps a full mirror yet (2026-12-23; DESIGN
+§11.13), so today every network is one that no indexer mirrors.
 
 **Who:** sam (Community, a desktop holding the network store, a laptop), a repo with a path its mirror journalled as
 ignored, a store indexer designation retired, and a harness entry to restore.
