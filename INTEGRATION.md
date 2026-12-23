@@ -20620,10 +20620,10 @@ and a write that would raise the reserve by more than 1 credit shows its estimat
 
 **Holds**
 
-- T7 reads "Reserved for storage retention: 5.92 credits" beside "Reserved for mail-indexer until Jan 14 · $4.32".
-- ST3 reads "120 GB stored · 5.92 credits set aside for retention" and its why.
-- The 40 GB copy shows "This adds about 40 GB: 1.97 credits set aside for retention, and 2 credits a month to store"
-  once before it starts; the 10 GB copy, 0.49 credits, shows none.
+- T7 reads "Reserved for storage retention: $5.92" beside "Reserved for mail-indexer until Jan 14 · $4.32".
+- ST3 reads "120 GB stored · $5.92 set aside for retention" and its why.
+- The 40 GB copy shows "This adds about 40 GB: $1.97 set aside for retention, and $2.00 a month to store"
+  once before it starts; the 10 GB copy, $0.49, shows none.
 
 *Uses* sdk: `Compute` (Balance); CLI: `ur compute`; services: compute, api, evs.
 
