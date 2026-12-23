@@ -84,8 +84,8 @@ func cloudReleaseSourceRefusal() error {
 	return cloudRefusal(CloudCodeEvidence, "this device has no signed measurements of the enclave image on Google Cloud's AMD machines, which their evidence is checked by")
 }
 
-// Refuses, before anything is made, an enclave on a Google Cloud SEV-SNP machine that the policy pins an image for on a
-// device with no release source. What the policy pins nothing for is NewBootstrap's and the evidence's to refuse.
+// Refuses, before anything is made or started again, an enclave on a Google Cloud SEV-SNP machine that the policy pins an
+// image for on a device with no release source. What the policy pins nothing for is NewBootstrap's and the evidence's to refuse.
 func (self *CloudEnclaveProvider) checkMachine(cloud string, machineType string) error {
 	if self.settings.Release != nil || cloud != EnclaveProviderGcp || CloudEnclaveMachine(cloud, machineType) != "sev-snp" {
 		return nil
