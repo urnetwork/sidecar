@@ -713,6 +713,7 @@ type mailImapBodyRead struct {
 	errs     []error
 }
 
+// Reads the bodies of messages in order, until close or the server's end.
 func newMailImapBodies(server *MailImapServer, store *MailImapStore, messages []*MailImapMessage) *mailImapBodies {
 	ctx, cancel := context.WithCancel(server.ctx)
 	return &mailImapBodies{server: server, store: store, messages: messages, ctx: ctx, cancel: cancel}
@@ -756,10 +757,12 @@ func (self *mailImapBodies) next(index int) ([]*MailImapMessage, int64) {
 	return self.messages[index : index+count], byteCount
 }
 
+// A message's size, held to what a byte count can say.
 func mailImapBodyByteCount(message *MailImapMessage) int64 {
 	return int64(min(message.Size(), math.MaxInt64))
 }
 
+// Starts one read of messages, a group of small ones after the group before it, since those share one reader.
 func (self *mailImapBodies) begin(messages []*MailImapMessage, byteCount int64) {
 	read := &mailImapBodyRead{messages: messages, done: make(chan struct{})}
 	self.pending = append(self.pending, read)

@@ -76,11 +76,13 @@ type ProgramImportRooms struct {
 	links    map[Id]*programImportRoomsLink
 }
 
+// What an import's owner bound: the binding, and its payment hooks.
 type programImportRoomsPayments struct {
 	binding  programImportBinding
 	payments programImportPayments
 }
 
+// The runtime link to one incarnation, and how to end it and see it ended.
 type programImportRoomsLink struct {
 	incarnation uint64
 	cancel      context.CancelFunc
@@ -150,6 +152,7 @@ func (self *ProgramImportRooms) openRoom(ctx context.Context, target EnclaveLife
 	return stream, nil
 }
 
+// The card the enclave's keeper keeps of it.
 func (self *ProgramImportRooms) keeperCard(ctx context.Context, enclaveId Id) (*EnclaveKeeperCard, error) {
 	lifecycle, err := self.args.Device.EnclaveLifecycle()
 	if err != nil || lifecycle == nil || lifecycle.Keeper == nil {
@@ -168,6 +171,7 @@ func (self *ProgramImportRooms) stopRoom(ctx context.Context, enclaveId Id) erro
 	return stopImportRoom(ctx, lifecycle, enclaveId)
 }
 
+// Asks which addresses the device's exits show.
 func (self *ProgramImportRooms) addressCheck(ctx context.Context) (*EgressAddressCheck, error) {
 	return NewProgramImportExits(self.args.Device).AddressCheck(ctx)
 }
@@ -225,6 +229,7 @@ type programImportRoomRecord struct {
 	Revision Id                      `json:"revision"`
 }
 
+// Where this device keeps a record of each import's enclave.
 func (self *ProgramImportRooms) records() (SidecarStore, error) {
 	local := self.args.store
 	if local == nil {
@@ -265,6 +270,7 @@ func (self *ProgramImportRooms) record(enclaveId Id) (*programImportRoomRecord, 
 	return record, nil
 }
 
+// Writes a record under a new revision.
 func (self *ProgramImportRooms) save(record *programImportRoomRecord) error {
 	store, err := self.records()
 	if err != nil {
@@ -353,6 +359,7 @@ func (self *programImportRoomLease) rollback(ctx context.Context) error {
 	return self.rooms.abandon(ctx, self.record)
 }
 
+// Undoes an import that was not signed: its enclave stops, and what the vault holds of it goes. A repeat goes on.
 func (self *ProgramImportRooms) abandon(ctx context.Context, record *programImportRoomRecord) error {
 	if record.Phase != "rollback" {
 		record.Phase = "rollback"
@@ -370,6 +377,7 @@ func (self *ProgramImportRooms) abandon(ctx context.Context, record *programImpo
 	return self.save(record)
 }
 
+// Removes the import's snapshot and pack from the member's vault.
 func (self *ProgramImportRooms) eraseVault(ctx context.Context, record *programImportRoomRecord) error {
 	if record.Snapshot == "" {
 		// nothing of it was written
@@ -393,6 +401,7 @@ type programImportRoomClient struct {
 var _ ProgramImportEnclave = (*programImportRoomClient)(nil)
 var _ ProgramFeaturedInstaller = (*programImportRoomClient)(nil)
 
+// The enclave's room as setup uses it, with the device's exit addresses checked now.
 func (self *ProgramImportRooms) client(ctx context.Context, target EnclaveLifecycleTarget, record *programImportRoomRecord) (*programImportRoomClient, error) {
 	check, err := self.args.check(ctx)
 	if err != nil {
@@ -444,6 +453,7 @@ func (self *programImportRoomClient) SetupFeatured(ctx context.Context, request 
 	return self.setup(ctx, request, tools)
 }
 
+// Runs the setup in the room, once, and answers the tools it installed. Its log is kept whether it finished or not.
 func (self *programImportRoomClient) setup(ctx context.Context, request *ProgramImportSetup, tools []ProgramFeaturedTool) ([]ProgramSha256, error) {
 	if self.record.Phase != "" || self.pack != nil {
 		return nil, ErrProgramImportChanged

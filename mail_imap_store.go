@@ -350,6 +350,7 @@ func (self *MailImapStore) Folders(ctx context.Context) ([]*MailImapFolder, erro
 	return folders, nil
 }
 
+// The folder of that name as its sessions share it, made at its first use.
 func (self *MailImapStore) folder(name string) *mailImapFolderKept {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

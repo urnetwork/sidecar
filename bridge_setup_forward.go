@@ -226,6 +226,7 @@ func (self *Sidecar) AddForwardingCallback(callback func()) func() {
 	}
 }
 
+// Tells each forwarding callback that a VPN component may lack something of this role's.
 func (self *Sidecar) forwardingChanged() {
 	for _, callback := range self.forwardingCallbacks.Get() {
 		callback()

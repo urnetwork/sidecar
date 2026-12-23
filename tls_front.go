@@ -967,6 +967,7 @@ func (self *TlsFront) Close() error {
 	return err
 }
 
+// Whether the front was closed.
 func (self *TlsFront) isClosed() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

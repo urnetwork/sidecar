@@ -87,6 +87,7 @@ type evsLogBody struct {
 	failure error
 }
 
+// Reads on, and keeps an error other than the end.
 func (self *evsLogBody) Read(p []byte) (int, error) {
 	n, err := self.Reader.Read(p)
 	if err != nil && err != io.EOF {

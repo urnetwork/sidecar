@@ -209,6 +209,7 @@ func (self *programImportPlacing) placeSkill(ctx context.Context, item ProgramIm
 	return self.files.own(link, true)
 }
 
+// A file of the sealed pack, which must be there.
 func (self *programImportPlacing) packFile(name string) ([]byte, error) {
 	data, err := self.files.read(path.Join(self.pack, name), 8<<20)
 	if err == nil && data == nil {

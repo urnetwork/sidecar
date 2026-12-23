@@ -329,6 +329,7 @@ func (self *harnessDrivenLines) Write(data []byte) (int, error) {
 	return count, nil
 }
 
+// Reads no further line, and ends the driven program with err as the refusal.
 func (self *harnessDrivenLines) fail(err error) {
 	self.broken, self.partial = true, nil
 	self.driven.kill(fmt.Errorf("%w: %w", ErrHarnessDrivenRefused, err))
@@ -339,6 +340,7 @@ type harnessDrivenErrors struct {
 	driven *HarnessDriven
 }
 
+// Keeps the last bytes of what the program writes to its error stream, at most ErrorMaxByteCount.
 func (self *harnessDrivenErrors) Write(data []byte) (int, error) {
 	self.driven.stateLock.Lock()
 	defer self.driven.stateLock.Unlock()

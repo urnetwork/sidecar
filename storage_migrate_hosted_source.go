@@ -55,14 +55,18 @@ func newStorageHostedSource(state *ConfigState, migrationId Id, repoId Id, evs *
 	}
 }
 
+// The network whose store stopped.
 func (self *storageHostedSource) NetworkId() Id { return self.networkId }
 
+// The log the store is of.
 func (self *storageHostedSource) GenesisSha256() []byte { return bytes.Clone(self.genesis) }
 
+// The position the store stopped at.
 func (self *storageHostedSource) Tip() *bridge.AuthPin {
 	return proto.Clone(self.tip).(*bridge.AuthPin)
 }
 
+// When it stopped.
 func (self *storageHostedSource) Time() time.Time { return self.time }
 
 // Each admitted member's wraps of the group.

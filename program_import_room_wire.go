@@ -134,6 +134,7 @@ type programImportRoomLink struct {
 	ended bool
 }
 
+// A link over conn, whose frames are held to settings.
 func newProgramImportRoomLink(conn net.Conn, settings *ProgramImportWireSettings) *programImportRoomLink {
 	return &programImportRoomLink{conn: conn, settings: *settings}
 }
@@ -247,9 +248,13 @@ type programImportRoomRefusal struct {
 	usage []ProgramImportUsage
 }
 
+// The failure's own words.
 func (self *programImportRoomRefusal) Error() string { return self.err.Error() }
+
+// The failure as this side's own error.
 func (self *programImportRoomRefusal) Unwrap() error { return self.err }
 
+// The refusal a failure frame carries.
 func (self *programImportRoomLink) failure(payload []byte) error {
 	failure := programImportRoomFailure{}
 	if err := programImportRoomDecode(payload, &failure); err != nil {

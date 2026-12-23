@@ -26,6 +26,7 @@ import (
 // Its Genesis and head are the ones this device's pre-approved auth key named.
 const StorageJoinConfirmedAuthKey = "auth_key"
 
+// Lets a pre-approved key's admission wait for the store its device joins, and the join start with a generation.
 func init() {
 	holdStoreBundleAdmission = (*Sidecar).holdStoreBundle
 	bundleAdmissionAwaitsStore = func(self *Sidecar, pending *sidecarPendingStatement) bool {
