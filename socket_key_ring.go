@@ -1,8 +1,9 @@
 // §9.4's K_sock in the config repo (D-SOCK-13, X3): the file socket/key that a config writer creates with
 // the repo and only config writers' heads change (§8.8), the ring a reader builds from a verified head,
-// and the rule that says when a writer must rotate it. Every admitted sidecar reads the file through the
-// config repo like any config file, agents and overflow member devices by wrap (§7.9), so nothing here
-// fetches or unwraps: a ring is made from bytes a verified head already gave.
+// and the rule that says when a writer must rotate it, which socket_key_rotate.go reads off the log and runs.
+// Every admitted sidecar reads the file through the config repo like any config file, agents and overflow
+// member devices by wrap (§7.9), so nothing here fetches or unwraps: a ring is made from bytes a verified
+// head already gave.
 //
 // The overlap follows plan-SOCK-ksock-rotation's answer. While the file holds a previous key, compiles
 // emit a target under each key, so gates' MayListen and MayDial refuse neither path, and listers open
@@ -48,6 +49,12 @@ type SocketKeyRingSettings struct {
 	BatchDelay time.Duration
 	// How long a due rotation may wait for a writer before member devices alarm: 24 h (§9.4).
 	AlarmDelay time.Duration
+	// The most a config writer's device waits before it saves a head for a due rotation that no head has carried, a
+	// random fraction of it, so the device that made the removal and two writers online at once rarely race: 1 min.
+	// The device that made it waits for none. Non-positive saves at once.
+	RotateDelayMax time.Duration
+	// How long it waits after a save that failed: 10 min.
+	RotateRetryWait time.Duration
 }
 
 // §9.4's values.
@@ -56,6 +63,9 @@ func DefaultSocketKeyRingSettings() *SocketKeyRingSettings {
 		Overlap:    10 * time.Minute,
 		BatchDelay: 24 * time.Hour,
 		AlarmDelay: 24 * time.Hour,
+
+		RotateDelayMax:  time.Minute,
+		RotateRetryWait: 10 * time.Minute,
 	}
 }
 
@@ -73,11 +83,13 @@ func NewSocketKeyFile() *protocol.SocketKeyFile {
 	return &protocol.SocketKeyFile{CurrentKey: newSocketKey()}
 }
 
-// The file after a rotation in the head a writer saves at rotatedAtMs: a fresh key, and the current one
-// kept as previous. A writer passes the later of its clock and the newest trigger it rotates for, so
-// SocketKeyRotationDue counts that trigger covered whatever the skew between its clock and api's. A
-// rotation inside another's overlap drops the older previous key, which an immediate trigger warrants.
-func RotateSocketKeyFile(file *protocol.SocketKeyFile, rotatedAtMs int64) (*protocol.SocketKeyFile, error) {
+// The file after a rotation in the head a writer saves at rotatedAtMs, standing at log position coveredN: a
+// fresh key, and the current one kept as previous. The file keeps both past the overlap as what the rotation
+// covered: every departure at an entry through coveredN, whatever the skew between the writer's clock and
+// api's, and every expiry through rotatedAtMs, which a writer passes as the later of its clock and the newest
+// trigger it rotates for. A rotation inside another's overlap drops the older previous key, which an immediate
+// trigger warrants.
+func RotateSocketKeyFile(file *protocol.SocketKeyFile, coveredN uint64, rotatedAtMs int64) (*protocol.SocketKeyFile, error) {
 	if err := CheckSocketKeyFile(file); err != nil {
 		return nil, err
 	}
@@ -88,11 +100,13 @@ func RotateSocketKeyFile(file *protocol.SocketKeyFile, rotatedAtMs int64) (*prot
 		CurrentKey:  newSocketKey(),
 		PreviousKey: append([]byte(nil), file.GetCurrentKey()...),
 		RotatedAtMs: rotatedAtMs,
+		CoveredN:    max(coveredN, file.GetCoveredN()),
+		CoveredMs:   max(rotatedAtMs, file.GetCoveredMs()),
 	}, nil
 }
 
 // The file a writer's head saved at headTimeMs holds: the previous key cleared once headTimeMs is at or
-// after rotated_at_ms + Overlap, and the file unchanged otherwise. changed says whether the head must
+// after rotated_at_ms + Overlap, what its rotation covered kept, and the file unchanged otherwise. changed says whether the head must
 // write the file. Only a writer's head calls this; a reader never applies a clock to the file.
 func SettleSocketKeyFile(file *protocol.SocketKeyFile, headTimeMs int64, settings *SocketKeyRingSettings) (*protocol.SocketKeyFile, bool, error) {
 	if err := CheckSocketKeyFile(file); err != nil {
@@ -101,7 +115,11 @@ func SettleSocketKeyFile(file *protocol.SocketKeyFile, headTimeMs int64, setting
 	if len(file.GetPreviousKey()) == 0 || headTimeMs < file.GetRotatedAtMs()+settings.Overlap.Milliseconds() {
 		return file, false, nil
 	}
-	return &protocol.SocketKeyFile{CurrentKey: append([]byte(nil), file.GetCurrentKey()...)}, true, nil
+	return &protocol.SocketKeyFile{
+		CurrentKey: append([]byte(nil), file.GetCurrentKey()...),
+		CoveredN:   file.GetCoveredN(),
+		CoveredMs:  file.GetCoveredMs(),
+	}, true, nil
 }
 
 // Holds the file to its rules. A file is checked whole before any key in it is used.
@@ -111,6 +129,9 @@ func CheckSocketKeyFile(file *protocol.SocketKeyFile) error {
 	}
 	if len(file.GetCurrentKey()) != socketKeyByteCount {
 		return fmt.Errorf("%w: a current key of %d bytes", ErrSocketKeyFileInvalid, len(file.GetCurrentKey()))
+	}
+	if file.GetCoveredMs() < 0 {
+		return fmt.Errorf("%w: a rotation covering through %d", ErrSocketKeyFileInvalid, file.GetCoveredMs())
 	}
 	switch previousKey := file.GetPreviousKey(); {
 	case len(previousKey) == 0:
@@ -322,19 +343,6 @@ type SocketKeyRotationVerdict struct {
 	Alarm bool
 	// When they do, 0 when nothing is pending.
 	AlarmAtMs int64
-}
-
-// The triggers of triggers that a rotation saved at rotatedAtMs has not covered: those after it. A
-// file holding no rotation time has covered nothing since the key was made, and the caller passes the
-// time the key was created, or 0 for none.
-func PendingSocketKeyTriggers(triggers []*SocketKeyTrigger, rotatedAtMs int64) []*SocketKeyTrigger {
-	pending := []*SocketKeyTrigger{}
-	for _, trigger := range triggers {
-		if rotatedAtMs < trigger.TimeMs {
-			pending = append(pending, trigger)
-		}
-	}
-	return pending
 }
 
 // §9.4's rotation rule over the triggers no rotation has covered yet, at nowMs. A member's or member
