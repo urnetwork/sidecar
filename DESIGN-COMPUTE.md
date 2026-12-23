@@ -18469,8 +18469,8 @@ By inference it adds about 9.5 to 13.5 engineer-months: the manifest's fields, `
 `ProgramTemplateProvider` is what the gallery, the preview, the install and a run ask for a repository and a place to run. A provisioner that brings its own keeps it. Without one the product's own answers, on the member's devices and in their agents' enclave alike:
 
 ```text
-repository  one of the member's own EVS repositories, by its id, read as that member; a repository on a git
-            host is refused with that reason until the enclave can read one (§36.8)
+repository  one of the member's own EVS repositories, by its id, read as that member; or one on a git host by
+            its owner and name, read through the person's connection, as "A repository on a git host" below says
 access      the enclave writes with the standing the member gave it on that repository, as any device; a template
             gives it none. Where it may not write, the preview says so and asks for that first
 base        the approval names the commit, the model and the runner. A main branch that moved, another pick of
@@ -18487,9 +18487,40 @@ branch      `ur/<template>/install` and `ur/<template>/...` in EVS, never anothe
 
 **The install.** Only the daemon in the approved enclave does it, as the runner of the filed schedule. It writes a kind 59 version that claims the run, whose id is computed from the approved entry, so that one approval has one install however often the daemon starts. It ends the claim as completed or stopped. That signed end is the one proof that a template is installed; the branch's trailers only repeat it for a person reading the commit. A daemon that stops in between takes the same claim up again. A host that can't be reached is tried again within `TemplateInstallTryCount`; any other refusal ends the install, and another try needs the person's approval again. The install takes none of the trigger's own occurrences. A device that asked waits `TemplateInstallWaitTimeout` for the end and then answers `running`.
 
+**A repository on a git host.** The person names it as its host does, `acme/api`. Where the design left a choice open, the narrowest was taken:
+
+```text
+connection  the person's usable connections whose service's signed rules read git's fetch endpoint are asked for that
+            name, and no other service is told it. Exactly one must see it; two are refused by name, and one that
+            doesn't answer is asked again, not passed over. A service that lets only some models read what it
+            answers is refused (§25.10), as is one without a push rule or with writing off, and a host whose API has
+            no draft pull request in GitHub's form, each before the person approves anything
+read        version 2 of git's own protocol, over the connection's egress and with its token, as a read the signed
+            rules list: one commit with its trees, then the bytes of the files that are read. Every object is held to
+            its id, so the head the host names fixes every file. An approved base counts while the default branch
+            holds it. A run that reads history asks for `TemplateFetchCommitCount` commits at a time
+kept        a run's branch nobody has answered for stays sealed on the runner, at most `TemplateKeptBranchMaxCount` for
+            a repository; the repository's own host and evs never see it. An enclave that is gone takes it along, and
+            the next run starts over
+install     the first run builds `ur/<template>/install` as one commit dated by its claim, pushes it and opens its draft
+            under the kind 29 approval, inside the checkout's time. A restart finds or makes the same commit. A branch
+            of that name with any other head is never moved: the person deletes it first
+parked      an install that changes a file its preview didn't list, and every update's "Changes checks:", asks the
+            person once the checkout is closed (kind 26, §29.10), naming those files, for the schedule's pause limit.
+            Unanswered or declined, nothing is pushed and the record says so; the person installs or updates again
+ready       both drafts are marked ready where CI passes within `CiWaitTimeout`, as a run's is (41.12), and else stay
+            drafts for the person, since no later run takes an install's pull request up
+record      the runner's signed end holds the branch, the findings and the pull request's number. The commit and the
+            pull request name none of the member's records, since others may read them
+```
+
+The page previews repositories on evs alone, since it holds no connection's token (§25.6). On the host, a fix's branch and the workflows are as 41.12 and 41.15 have them.
+
+**What a first run says.** Its end holds one line in the schedule's record, as any run's does: what it installed, or the reason it stopped in the product's own words, "Biome 2.6.10: checksum doesn't match the lockfile". An install at a terminal or in the app ends with that line.
+
 **A run.** The scheduler's claim is the authority; the provider opens the checkout at the default branch's head, runs the checks and keeps the finished tree on the runner by its schedule. Where evidence can't be collected here, the run says so and delivers nothing: a finished CI run on the repository's host, and a mutant's replay. So Guardrails can finish, and the other five templates stop with that reason.
 
-**Limits.** Each is a field of `ProgramSettings` whose name starts with `Template`: a tool's time, expanded size and entries, the store's size, a tree's files and bytes, the history read back, the time to stop, an install's time and tries.
+**Limits.** Each is a field of `ProgramSettings` whose name starts with `Template`: a tool's time, expanded size and entries, the store's size, a tree's files and bytes, the history read back, an answer of a git host's and its objects, the branches kept for one, the time to stop, an install's time and tries.
 
 ## 42. Strong and weak harnesses: structure set per model by measurement
 

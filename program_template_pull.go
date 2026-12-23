@@ -640,6 +640,13 @@ func (self *templatePullHost) Ready(ctx context.Context, delivery *ProgramTempla
 		proposal.Pull != "" && proposal.Pull != delivery.Pull || self.args.current(ctx) != nil {
 		return errTemplateNoHost
 	}
+	action := ApprovalActionId(id, request.Action.Bytes)
+	used := ApprovalEffectKey(id, action)
+	return self.mark(ctx, delivery, sha256.Sum256(slices.Concat([]byte("ur template ready\x00"), used[:], []byte(delivery.Head))))
+}
+
+// Marks the draft of delivery's head ready once, under key, where CI passes there now.
+func (self *templatePullHost) mark(ctx context.Context, delivery *ProgramTemplateRunDelivery, key [sha256.Size]byte) error {
 	page, err := self.page(ctx, delivery.Pull)
 	if err != nil {
 		return err
@@ -657,9 +664,6 @@ func (self *templatePullHost) Ready(ctx context.Context, delivery *ProgramTempla
 	if err != nil {
 		return err
 	}
-	action := ApprovalActionId(id, request.Action.Bytes)
-	used := ApprovalEffectKey(id, action)
-	key := sha256.Sum256(slices.Concat([]byte("ur template ready\x00"), used[:], []byte(delivery.Head)))
 	if _, err := effect.Run(ctx, key[:]); err != nil {
 		return err
 	}

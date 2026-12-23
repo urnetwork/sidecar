@@ -58,6 +58,8 @@ type ProgramTemplateResult struct {
 	Parked   bool `json:"parked"`
 	Draft    bool `json:"draft"`
 	Findings int  `json:"findings"`
+	// The number of the install's own pull request on the repository's host, "" for none.
+	Pull string `json:"pull,omitempty"`
 }
 
 // The install's own choices form part of the comparison, including later changes to scope.

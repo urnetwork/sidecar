@@ -6,8 +6,8 @@
 //
 //	allowed  the service's signed rules must list both requests as reads, GET /<owner>/<name>.git/info/refs and POST
 //	         /<owner>/<name>.git/git-upload-pack. A definition that does not list the second reads no repository here
-//	asked    the objects named, never a branch, and no history: a commit with its trees, whose files a second request
-//	         names where the host can leave them out, else all of it at once
+//	asked    the objects named, never a branch, and of the history only as many commits as the caller says: a commit with
+//	         its trees, whose files a second request names where the host can leave them out, else all of it at once
 //	held     each object by the id of its own bytes, so a commit fixes every file below it whatever the host sends
 //	bounded  the answer in bytes on disk and the pack in objects, each object by the caller's store
 //
@@ -21,7 +21,6 @@ import (
 	"context"
 	"crypto/sha1"
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"hash"
 	"io"
@@ -68,6 +67,8 @@ type serviceGitFetchArgs struct {
 	files bool
 	// Leave the files' bytes out where the host can.
 	treesOnly bool
+	// How many commits back it goes from a commit wanted, one for the commit alone.
+	depth int
 	// Holds the answer while it is read, empty and removed by the caller.
 	spool serviceGitSpool
 	store serviceGitStore
@@ -86,6 +87,8 @@ type serviceGitSpool interface {
 // The caller's objects, each written under the id of its bytes. GitObjectStore is one.
 type serviceGitStore interface {
 	WriteGitObject(kind string, content []byte) (EvsGitOid, error)
+	// Whether an object is here already, asking nobody for it.
+	Local(oid EvsGitOid) bool
 	ReadGitObject(ctx context.Context, oid EvsGitOid) (string, []byte, error)
 }
 
@@ -254,7 +257,7 @@ func (self *serviceGitReader) fetch(ctx context.Context, args *serviceGitFetchAr
 	}
 	words := []string{"command=" + serviceGitFetchCommand, "agent=" + connectUserAgent(), "object-format=" + serviceGitObjectFormat, "", "no-progress"}
 	if !args.files {
-		words = append(words, "deepen 1")
+		words = append(words, fmt.Sprintf("deepen %d", max(args.depth, 1)))
 	}
 	if args.treesOnly && !args.files && self.filter {
 		words = append(words, "filter blob:none")
@@ -410,10 +413,10 @@ func readServiceGitPack(ctx context.Context, pack io.Reader, store serviceGitSto
 	pending := []serviceGitPendingDelta{}
 	// whether the delta's base was there
 	apply := func(entry serviceGitPendingDelta) (bool, error) {
-		kind, base, err := store.ReadGitObject(ctx, entry.base)
-		if errors.Is(err, ErrEvsGitObjectMissing) {
+		if !store.Local(entry.base) {
 			return false, nil
 		}
+		kind, base, err := store.ReadGitObject(ctx, entry.base)
 		if err != nil {
 			return false, err
 		}
