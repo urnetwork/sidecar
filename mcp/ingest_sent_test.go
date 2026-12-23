@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -106,7 +107,8 @@ func TestScrubAttachedSessionNamesAKeptValuesReader(t *testing.T) {
 	}
 	env.redactor.SetList(list, func() bool { return true })
 	harness := env.harnessIn(sidecartest.FakeHarnessClaudeCode)
-	input := map[string]any{"command": "cat deploy.env", "description": "token: " + ingestTestSecret}
+	// a format the person is asked about, where ur's own, as ingestTestSecret has, is redacted with no question
+	input := map[string]any{"command": "cat deploy.env", "description": "token: ghp_" + strings.Repeat("a1B2c3D4e", 4)}
 	runIds := []sidecar.Id{}
 	for _, session := range []string{"s1", "s2"} {
 		harness.SessionStart(session, "startup")
