@@ -72,6 +72,12 @@ func (self *HumanInputRequest) CanSave(field HumanInputField) bool {
 	return !field.Saved && field.Kind != "code" && !slices.Contains(self.SavedNames, field.Label)
 }
 
+// Whether the dialog may offer "Use for this run" for a field: never for a code or a saved reference, nor in a run that
+// read outside content, whose every such call is the person's own to approve (§37.18, §37.20).
+func (self *HumanInputRequest) CanUseForRun(field HumanInputField) bool {
+	return !field.Saved && field.Kind != "code" && !self.Tainted
+}
+
 // The host transfers ownership of each buffer on return. Neither the
 // value nor the proof can be serialized in the ordinary response path.
 type HumanInputAnswer struct {
@@ -600,7 +606,8 @@ func (self *HumanInput) recordAnswer(ctx context.Context, run *humanInputRun, re
 		return ErrHumanInputDeclined
 	}
 	for i, field := range request.Fields {
-		if uses[i] != HumanInputUseRun && !field.Saved {
+		if uses[i] != HumanInputUseRun && !field.Saved || request.Tainted {
+			// a run that read outside content is asked each time, so nothing is held for it
 			continue
 		}
 		key := humanInputKey{field: standIns[i], destination: bound}
