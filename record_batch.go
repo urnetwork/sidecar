@@ -455,6 +455,9 @@ func (self *recordWriter) nextWake() (time.Time, bool) {
 	if self.spoolBacklog && 0 < self.drainRetryMillis {
 		consider(self.drainRetryMillis)
 	}
+	if self.vaultWanted && self.vaultFiler != nil && 0 < self.vaultRetryMillis {
+		consider(self.vaultRetryMillis)
+	}
 	if !found {
 		return time.Time{}, false
 	}
