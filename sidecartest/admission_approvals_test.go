@@ -194,7 +194,7 @@ func TestAnAdminsDeviceTakesTwoAdmins(t *testing.T) {
 	world := newTestApprovalsWorld(t)
 	admission := world.Admission()
 	owner := admission.Owner()
-	bId := admission.AdmitMember(owner, "b", bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	bId, _ := admission.ConsentedMember("b")
 	cId := admission.AdmitMember(owner, "c", bridge.MemberRole_MEMBER_ROLE_MEMBER)
 	mId := admission.AdmitMember(owner, "m", bridge.MemberRole_MEMBER_ROLE_MEMBER)
 	ownerHost := world.AddHost("owner laptop", owner.MemberId, owner, 0)

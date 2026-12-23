@@ -93,7 +93,8 @@ var (
 // it is said to be a device of: how a member's or an admin's device takes up one api lists. api's word for the member
 // and for the device is not trusted: the item carries the key the device's own binding signed, whose safety number the
 // person compares with the one the device shows, and the member it names is theirs to know. Refused before it is read
-// where this device's signature would not count. Answers the item's id, or the open proposal's of the same device.
+// where this device's signature would not count, and where no one could consent the device for its member, saying which
+// (identity_first_device.go). Answers the item's id, or the open proposal's of the same device.
 func (self *Sidecar) OpenDeviceAdmission(ctx context.Context, sidecarId Id, memberId Id) (Id, error) {
 	ready := func() (*SidecarIdentity, SidecarAuthority, error) {
 		identity, authority := self.currentIdentity(), self.authority()
@@ -104,8 +105,11 @@ func (self *Sidecar) OpenDeviceAdmission(ctx context.Context, sidecarId Id, memb
 		if sidecarAdmissionSettled(authority, item) {
 			return nil, nil, ErrSidecarAdmissionSettled
 		}
-		if !self.admissionSigning(authority, item).Counts {
+		if !self.admissionWorth(authority, item).Counts {
 			return nil, nil, ErrSidecarApprovalNotEligible
+		}
+		if err := self.firstDeviceRefusal(authority, item); err != nil {
+			return nil, nil, err
 		}
 		return identity, authority, nil
 	}
