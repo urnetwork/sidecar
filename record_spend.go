@@ -707,6 +707,21 @@ func NewSpendCheck(settings *SpendSettings) *SpendCheck {
 	return &SpendCheck{settings: settings}
 }
 
+// A copy of settings, nil for the defaults, whose log runs §16.6's spend check on the default settings where settings
+// name no check: what every verifier that is no follower's builds its log with, so a person's approval activates its
+// grant at a network's own store, and in what is read back from it, as it does at api. The given settings stay as they
+// are.
+func ConfigLogSettingsWithSpendCheck(settings *ConfigLogSettings) *ConfigLogSettings {
+	if settings == nil {
+		settings = DefaultConfigLogSettings()
+	}
+	checked := *settings
+	if checked.AclSpendCheck == nil {
+		checked.AclSpendCheck = NewSpendCheck(nil)
+	}
+	return &checked
+}
+
 // §16.6's check on S(n-1) at the entry's time. A state over any view but a ConfigState holds no keys, so it refuses.
 func (self *SpendCheck) Spendable(state *AclState, decision *StoredApprovalDecision, action *StoredCanonicalAction, spender Id, pin *bridge.AuthPin, now time.Time) error {
 	if state == nil {
