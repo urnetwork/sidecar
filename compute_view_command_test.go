@@ -21,6 +21,7 @@ func TestComputeViewCommandNamesItsNetworkAndQuery(t *testing.T) {
 		func() (*AdminCommand, error) { return ComputeSpendCommand(networkId, ComputeSpendByAgent) },
 		func() (*AdminCommand, error) { return ComputeChargesCommand(networkId, "") },
 		func() (*AdminCommand, error) { return ComputeStatementCommand(networkId, "2026-11") },
+		func() (*AdminCommand, error) { return ComputeTermsCommand(networkId) },
 	} {
 		command, err := made()
 		if err != nil {
@@ -28,7 +29,7 @@ func TestComputeViewCommandNamesItsNetworkAndQuery(t *testing.T) {
 		}
 		commands = append(commands, command)
 	}
-	for i, want := range []string{"days=30", "by=agent&days=30", "limit=" + commandLimit(t), "month=2026-11"} {
+	for i, want := range []string{"days=30", "by=agent&days=30", "limit=" + commandLimit(t), "month=2026-11", ""} {
 		command := commands[i]
 		view, err := ParseComputeViewCommand(command.Path, command.Body)
 		if err != nil || command.Method != "GET" || view.NetworkId != networkId || view.Query.Encode() != want {
