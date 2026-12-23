@@ -36,6 +36,38 @@ func dispatchTest(daemon *Daemon, mode string, line string) *daemonRpcResponse {
 	return daemon.dispatch([]byte(line), &daemonSession{hello: &DaemonHello{UrLocal: 1, Mode: mode, Version: "synthetic-version"}}, runUnbounded)
 }
 
+// A closed method answers its sentence in every mode, confirmed or not, and nothing takes its name afterwards; a name
+// the daemon never had is still not found.
+func TestAClosedMethodSaysWhy(t *testing.T) {
+	daemon := newDispatchTestDaemon(t)
+	handler := func(ctx context.Context, call *DaemonCall) (any, error) { return nil, nil }
+	if err := daemon.CloseMethod("synthetic.closed", "a synthetic sentence"); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{DaemonModeControl, DaemonModeHook} {
+		for _, line := range []string{
+			`{"jsonrpc":"2.0","id":1,"method":"synthetic.closed"}`, `{"jsonrpc":"2.0","id":1,"method":"synthetic.closed","ur_confirmed":true}`,
+		} {
+			response := dispatchTest(daemon, mode, line)
+			if response.Error == nil || response.Error.Code != DaemonRpcFailedPrecondition || response.Error.Message != "a synthetic sentence" {
+				t.Errorf("%s %s: %+v", mode, line, response)
+			}
+		}
+	}
+	if response := dispatchTest(daemon, DaemonModeControl, `{"jsonrpc":"2.0","id":1,"method":"synthetic.absent"}`); response.Error == nil || response.Error.Code != daemonRpcMethodNotFound {
+		t.Errorf("an unknown method: %+v", response)
+	}
+	if err := daemon.RegisterMethod(&DaemonMethod{Name: "synthetic.closed", Handler: handler}); !errors.Is(err, ErrDaemonRegistration) {
+		t.Errorf("a closed name was registered: %v", err)
+	}
+	if err := daemon.RegisterMethod(&DaemonMethod{Name: "synthetic.open", Handler: handler}); err != nil {
+		t.Fatal(err)
+	}
+	if err := daemon.CloseMethod("synthetic.open", "a synthetic sentence"); !errors.Is(err, ErrDaemonRegistration) {
+		t.Errorf("a registered name was closed: %v", err)
+	}
+}
+
 // D-CORE-9: the mode selects a protocol, never a privilege. A Confirm method runs only from control with the ur's
 // confirmation; hook's confirmation counts for nothing, and a method without Confirm runs from either.
 func TestModeGrantsNothing(t *testing.T) {

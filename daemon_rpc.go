@@ -219,6 +219,9 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 	}
 	method, ok := self.method(request.Method)
 	if !ok {
+		if sentence := self.closedMethod(request.Method); sentence != "" {
+			return answer(DaemonRpcFailedPrecondition, sentence)
+		}
 		return answer(daemonRpcMethodNotFound, "method not found")
 	}
 	confirmed := hello.Mode == DaemonModeControl && request.UrConfirmed
