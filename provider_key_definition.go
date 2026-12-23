@@ -151,6 +151,16 @@ func (self *ProviderKeyDefinition) RuleSlug() string {
 	return self.Id + providerKeySlugSuffix
 }
 
+// The disclosure of the key whose models carry slug: a listed provider's own, and custom's for every address.
+func providerKeyDisclosureIdOfSlug(slug string) string {
+	for _, definition := range providerKeyDefinitions {
+		if definition.Id != ProviderKeyCustom && definition.RuleSlug() == slug {
+			return definition.DisclosureId()
+		}
+	}
+	return providerKeyDisclosurePrefix + ProviderKeyCustom
+}
+
 // Whether label names an address (§56.2): a lowercase letter, then letters and digits, at most the settings' bytes, and
 // a slug no listed provider has. custom is refused too, since customkey stands for every address in a network's list.
 func ProviderKeyLabelValid(label string, settings *ProviderKeySettings) bool {
