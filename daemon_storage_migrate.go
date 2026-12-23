@@ -19,7 +19,8 @@
 //	                    call resumes one a pause or a kill stopped, and approves a review the inventory asked for.
 //	                    {clash, choice} answers one clash: a detected clash by its id with keep-both, merge or skip,
 //	                    among its choices; a clash a repo's run raised by its repo's id, with the migration named, with
-//	                    retry or skip. An act that runs the migration starts it as a job and answers at once
+//	                    retry or skip, or take where a whole move offers it. An act that runs the migration starts it
+//	                    as a job and answers at once
 //	storage.pause       Confirm: {migration}, the run stopping at its next barrier
 //	storage.resume      Confirm: {migration}, the run going on from its record, as a job
 //
@@ -112,7 +113,7 @@ type DaemonStorageMigrateParams struct {
 	Destination string `json:"destination,omitempty"`
 	// A detected clash's id, or the repo id of a clash a repo's run raised.
 	Clash string `json:"clash,omitempty"`
-	// keep-both, merge or skip for a detected clash; retry or skip for a raised one.
+	// keep-both, merge or skip for a detected clash; retry, skip or an offered take for a raised one.
 	Choice string `json:"choice,omitempty"`
 	// The answer to a clash's review of settings, in place of a choice: the ids of the review_items to sign, none for none.
 	Approve  bool     `json:"approve,omitempty"`
@@ -419,7 +420,7 @@ func newDaemonStorageMigration(state *StorageMigrationJobState, driverId *Id) *D
 	for _, repo := range migration.Repos {
 		wireRepo := &DaemonStorageMigrationRepo{
 			RepoId: repo.RepoId, Name: repo.Name, ObjectCount: repo.ObjectCount, ByteCount: repo.ByteCount,
-			Vault: repo.Vault, Admin: repo.Admin, AdminDeviceId: storageMigrateCloneId(repo.AdminDeviceId),
+			Vault: repo.Vault, Admin: repo.Movable(), AdminDeviceId: storageMigrateCloneId(repo.AdminDeviceId),
 			Step: string(repo.Step), Finished: repo.Finished(), MismatchKey: repo.MismatchKey, Error: repo.Error,
 		}
 		if repo.Kind != 0 {
@@ -441,11 +442,9 @@ func newDaemonStorageMigration(state *StorageMigrationJobState, driverId *Id) *D
 		}
 		if clash.ClashId != nil {
 			wireClash.Clash = clash.ClashId.String()
-			for _, choice := range clash.Choices {
-				wireClash.Choices = append(wireClash.Choices, string(choice))
-			}
-		} else {
-			wireClash.Choices = []string{string(SidecarMigrationRetry), string(SidecarMigrationSkip)}
+		}
+		for _, choice := range clash.Answers() {
+			wireClash.Choices = append(wireClash.Choices, string(choice))
 		}
 		if clash.Kind != 0 {
 			wireClash.Kind = clash.Kind.String()

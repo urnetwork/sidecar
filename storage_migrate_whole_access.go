@@ -35,6 +35,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -107,6 +108,7 @@ func openStorageWholeAccess(ctx context.Context, sidecar *Sidecar, source Storag
 	}
 	access.Source, access.Destination = whole.from, whole.to
 	access.Repos, access.HandOver, access.Arrive = whole.repos, whole.handOver, whole.arrive
+	access.Administer = sidecar.administerWholeRepo
 	return access, nil
 }
 
@@ -129,7 +131,19 @@ func (self *Sidecar) storageWholeRepos(ctx context.Context) ([]*SidecarMigration
 	if identity == nil || state == nil {
 		return nil, ErrSidecarActNoAuthority
 	}
-	return storageMigrationWholeReposFrom(state, identity.SidecarId, self.clock.Now())
+	return self.storageWholeReposOf(state, identity.SidecarId)
+}
+
+// Has this device join repoId's admins in the log of the store in use, for a move its person confirmed: that log takes
+// it of a config writer, and in an owner-bound repo of a consented device of its owner, alone (§8.8's RepoAdmin row).
+func (self *Sidecar) administerWholeRepo(ctx context.Context, repoId Id) error {
+	identity := self.currentIdentity()
+	if identity == nil {
+		return ErrSidecarNoIdentity
+	}
+	return self.ConfirmedStatements(nil)(ctx, bridge.SignedType_SIGNED_REPO_ADMIN, &protocol.RepoAdmin{
+		RepoId: repoId.Bytes(), SidecarId: identity.SidecarId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD,
+	})
 }
 
 // Hands the held log to api (the file header's log, back and unclear rows). Safe to run again at any point.

@@ -15,7 +15,8 @@
 //	                           again (ST11)
 //	ur storage migrate --resolve=<clash> <choice>
 //	                           one clash answered: a detected clash by its id with keep-both, merge or skip among its
-//	                           choices, or one a repo's run raised by its repo id with retry or skip
+//	                           choices, or one a repo's run raised by its repo id with retry or skip,
+//	                           or with take where this device may join the repo's admins and move it
 //	ur storage migrate pause|resume
 //	                           the migration that runs paused at its next barrier, or the one paused going on (ST10)
 //
@@ -192,7 +193,7 @@ func runUrStorageMigrate(ctx context.Context, cli *urCli, network string, resolv
 	switch {
 	case resolve != "":
 		if choice == "" {
-			return errors.New("ur storage migrate --resolve=<clash> takes its answer: keep-both, merge or skip, or retry or skip for a repo's")
+			return errors.New("ur storage migrate --resolve=<clash> takes its answer: keep-both, merge or skip, or retry, skip or take for a repo's")
 		}
 		return wizard.resolveOne(ctx, resolve, choice)
 	case choice == urStorageMigratePause:
@@ -854,6 +855,8 @@ func urStorageChoiceText(migration *sidecar.DaemonStorageMigration, clash *sidec
 		return fmt.Sprintf("%s: %s stays only on %s until you move or delete it there", choice, name, source)
 	case string(sidecar.SidecarMigrationRetry):
 		return choice + ": its move runs again from its start"
+	case string(sidecar.SidecarMigrationTake):
+		return choice + ": this device becomes one of its admins, for good, and moves it"
 	}
 	return choice
 }
