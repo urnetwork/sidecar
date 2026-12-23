@@ -93,9 +93,14 @@ func TestTemplateProposesARuleOfItsOwnReport(t *testing.T) {
 	world.clock.Advance(7 * 24 * time.Hour)
 	world.files["AGENTS.md"] = "# Build\nmake\n# Style\nTabs, always.\n"
 	world.base = world.repository.commit(t, world.files, world.base)
-	fifth := world.proposeRules(t, []templateEvalProposal{{rule: choice("AGENTS.md#Style"), change: ProgramTemplateChangeRemove, words: words, report: "{}"}}, nil, refused)
+	long := strings.Repeat("x", DefaultProgramTemplateEvalSettings().QuoteMaxByteCount+1)
+	fifth := world.proposeRules(t, []templateEvalProposal{{rule: choice("AGENTS.md#Style"), change: ProgramTemplateChangeRemove, words: words, report: long}}, nil, refused)
 	if fifth.Changes == nil || fifth.Changes.Title != "Eval suite: 1 change to a rule" || len(world.host.asked) != 2 {
 		t.Fatalf("the edited rule's removal is %+v", fifth.Changes)
+	}
+	// a report too long for the description is said to be, not dropped
+	if body := world.host.asked[1].proposal.Body; strings.Contains(body, "xxx") || !strings.Contains(body, "Too long to be shown here: the reports of 1 of these changes.") {
+		t.Errorf("a long report's description says %s", body)
 	}
 	if body := (&templateDeliveryWords{name: "Eval suite", changes: true, evals: true, sealed: true}).body(fifth.Changes.Findings, nil, DefaultProgramTemplateDeliverySettings()); strings.Contains(body, "ur/evals/reports") || !strings.Contains(body, "kept in the agents' enclave that measured them") {
 		t.Errorf("a hosted repository's description says %s", body)
@@ -139,11 +144,19 @@ func TestProgramTemplateEvalReportsStand(t *testing.T) {
 		t.Fatalf("the reports are %+v", reports)
 	}
 	// without a rule the one that asks something of the person comes first
-	if asked := templateEvalAsked(reports, ""); asked == nil || asked.Rule != "AGENTS.md" {
+	if asked := templateEvalAsked(reports, "", nil); asked == nil || asked.Rule != "AGENTS.md" {
 		t.Fatalf("the page opens on %+v", asked)
 	}
-	if asked := templateEvalAsked(reports, "web/AGENTS.md"); asked == nil || asked.AtMillis != 9 || templateEvalAsked(reports, "other") != nil {
+	if asked := templateEvalAsked(reports, "web/AGENTS.md", nil); asked == nil || asked.AtMillis != 9 || templateEvalAsked(reports, "other", nil) != nil {
 		t.Fatalf("a rule's report is %+v", asked)
+	}
+	// a draft that waits in the open pull request asks too, until that is closed
+	open := &ProgramTemplateRunDelivery{Pull: "7", Findings: []ProgramTemplateDeliveredFinding{{Change: ProgramTemplateChangeDraft, Place: templateEvalPlace(newer.Rule, newer.RuleSha256)}}}
+	if asked := templateEvalAsked(reports, "", open); asked == nil || asked.Rule != newer.Rule {
+		t.Fatalf("the page opens on %+v beside its open draft", asked)
+	}
+	if asked := templateEvalAsked(reports, "", &ProgramTemplateRunDelivery{Findings: open.Findings}); asked == nil || asked.Rule != "AGENTS.md" {
+		t.Fatalf("the page opens on %+v without a pull request", asked)
 	}
 	for name, change := range map[string]func(*ProgramTemplateEvalRef){
 		"a file elsewhere": func(ref *ProgramTemplateEvalRef) { ref.File = "AGENTS.md" },

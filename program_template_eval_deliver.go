@@ -70,10 +70,15 @@ func (self *templateDelivery) measured(ctx context.Context, work ProgramTemplate
 		list := &templateChangesList{files: maps.Clone(tree), refused: self.refused, room: room}
 		left := settings.templateEval().QuoteMaxByteCount
 		for i := range proposals {
-			if list.measured(&proposals[i], settings.EvalDraftByteCount) && len(proposals[i].report) <= left {
-				left -= len(proposals[i].report)
-				self.words.reports = append(self.words.reports, proposals[i].report)
+			if !list.measured(&proposals[i], settings.EvalDraftByteCount) {
+				continue
 			}
+			if left < len(proposals[i].report) {
+				self.words.unquoted += 1
+				continue
+			}
+			left -= len(proposals[i].report)
+			self.words.reports = append(self.words.reports, proposals[i].report)
 		}
 		return list
 	})
