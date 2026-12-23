@@ -325,3 +325,18 @@ func urProgramShareSheetText(sheet *sidecar.ProgramShareReview) string {
 	fmt.Fprintf(&text, "This review expires at %s.\n", sheet.Expires.Local().Format("15:04:05"))
 	return text.String()
 }
+
+// Whom a share is open to, and what holds it back now.
+func urProgramShareWho(share *sidecar.ProgramListShare) string {
+	who := "your network's members"
+	if share.Audience == sidecar.ProgramShareAudienceNameAnyone {
+		who = "any URnetwork account"
+	}
+	switch {
+	case share.AudienceNow == "":
+		return who + ", closed to everyone while your network's sharing is off or unread"
+	case share.AudienceNow != share.Audience:
+		return who + ", held to your network's members by its setting"
+	}
+	return who
+}

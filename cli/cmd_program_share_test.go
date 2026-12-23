@@ -279,3 +279,22 @@ func TestUrProgramShareUnavailableHost(t *testing.T) {
 		t.Fatal(shown)
 	}
 }
+
+// ur program show says whom each link is for, and what the network's setting makes of it now.
+func TestUrProgramShareWho(t *testing.T) {
+	const anyone, team = sidecar.ProgramShareAudienceNameAnyone, sidecar.ProgramShareAudienceNameTeam
+	for _, c := range []struct {
+		audience string
+		now      string
+		want     string
+	}{
+		{audience: team, now: team, want: "your network's members"},
+		{audience: anyone, now: anyone, want: "any URnetwork account"},
+		{audience: anyone, now: team, want: "any URnetwork account, held to your network's members by its setting"},
+		{audience: team, want: "your network's members, closed to everyone while your network's sharing is off or unread"},
+	} {
+		if got := urProgramShareWho(&sidecar.ProgramListShare{Audience: c.audience, AudienceNow: c.now}); got != c.want {
+			t.Errorf("%q now %q reads %q", c.audience, c.now, got)
+		}
+	}
+}
