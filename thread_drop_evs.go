@@ -220,10 +220,7 @@ func (self *threadDropLocal) publishMember(ctx context.Context, t *Thread, s *th
 		}
 		states[base] = ref
 	}
-	state, err := newGitReplaySourceState(ctx, source, states)
-	if err != nil {
-		return err
-	}
+	state := newGitReplaySourceState(source, states)
 	pushed, err := EvsGitPublish(ctx, &EvsGitPublishArgs{Repo: snap.vault, Source: source, State: state, Base: snap.overlay, RefName: b.Name,
 		BaseVersion: b.Passed, BaseChain: b.Chain, Old: b.Tip, New: next, Deleted: restore, LastTip: b.LastTip,
 		OnAttempt: func(a *EvsGitPublishAttempt) error {

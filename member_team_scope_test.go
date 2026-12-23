@@ -129,6 +129,58 @@ func TestMemberTeamScopePinsTheCommittedKeychainRecord(t *testing.T) {
 	}
 }
 
+// A held lock is no answer about the member: the capture says busy, and answers once the lock is free.
+func TestMemberTeamScopeSaysBusyForAHeldLock(t *testing.T) {
+	core, replica, net, scope := newTestMemberTeamScope(t)
+	for _, held := range []struct {
+		name string
+		lock sync.Locker
+	}{
+		{name: "enrollment", lock: &core.enrollLock},
+		{name: "member replica", lock: &core.memberReplicaLock},
+		{name: "sidecar", lock: &core.stateLock},
+		{name: "authorities", lock: &core.authorities.stateLock},
+		{name: "instance", lock: &core.instance.stateLock},
+		{name: "instance operation", lock: &core.instance.operationLock},
+		{name: "keychain writer", lock: &scope.keychain.persistLock},
+		{name: "follower", lock: &replica.follower.stateLock},
+		{name: "follower state", lock: &replica.follower.state.stateLock},
+	} {
+		held.lock.Lock()
+		result, err := core.CaptureMemberTeamScope(t.Context(), net.ownerMemberId)
+		held.lock.Unlock()
+		if result != nil || !errors.Is(err, ErrMemberTeamScopeBusy) || !errors.Is(err, ErrMemberTeamScopeRefused) {
+			t.Errorf("a capture under the held %s lock answered %v, %v", held.name, result, err)
+		}
+		if result, err := core.CaptureMemberTeamScope(t.Context(), net.ownerMemberId); err != nil || !result.Current() {
+			t.Fatalf("the capture after the %s lock was let go: %v", held.name, err)
+		}
+	}
+}
+
+// What lasts is a refusal and never busy, so a caller that captures again on busy ends at once.
+func TestMemberTeamScopeRefusalsThatLastAreNotBusy(t *testing.T) {
+	core, replica, net, scope := newTestMemberTeamScope(t)
+	refused := func(name string, memberId Id) {
+		t.Helper()
+		if result, err := core.CaptureMemberTeamScope(t.Context(), memberId); result != nil ||
+			!errors.Is(err, ErrMemberTeamScopeRefused) || errors.Is(err, ErrMemberTeamScopeBusy) {
+			t.Errorf("%s: %v, %v", name, result, err)
+		}
+	}
+	refused("another member", testConfigId("unlisted team member"))
+	refused("no member", Id{})
+	replica.follower.stateLock.Lock()
+	replica.follower.genesisRefused = true
+	replica.follower.stateLock.Unlock()
+	refused("a refused genesis", net.ownerMemberId)
+	replica.follower.stateLock.Lock()
+	replica.follower.genesisRefused = false
+	replica.follower.stateLock.Unlock()
+	core.generationRefused(scope.owner.identity.Generation)
+	refused("an ended generation", net.ownerMemberId)
+}
+
 const testMemberTeamCaptureTimeout = 10 * time.Second
 
 // Stops a real record write at the backend's file sync, with the opened keychain's persistence gate held.

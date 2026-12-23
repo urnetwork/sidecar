@@ -677,9 +677,12 @@ func (self *CalendarTools) Write(ctx context.Context, env *CalendarToolEnv, tool
 	if err != nil {
 		return nil, calendarRefusal(CalendarCodeUnreachable, err)
 	}
-	if err := transport.Admit(&env.AgentId); err != nil {
+	device, err := transport.Admit(ctx, &env.AgentId)
+	if err != nil {
 		return nil, err
 	}
+	defer device.end()
+	ctx = device.context(ctx)
 	call, err := calendarToolOpen(ctx, links, transport, entry, env.Ask)
 	if err != nil {
 		return nil, err

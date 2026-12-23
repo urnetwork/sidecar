@@ -523,7 +523,7 @@ func testMailCompletionNativeAddress(t *testing.T, step string) {
 	}
 	available := true
 	var id Id
-	completion, err := client.newCompletion(t.Context(), func(pending Id) {
+	completion, err := client.newCompletion(t.Context(), nil, func(pending Id) {
 		id = pending
 		switch step {
 		case "stale":

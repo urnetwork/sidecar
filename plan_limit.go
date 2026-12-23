@@ -12,6 +12,7 @@ import (
 	"io"
 	"math"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -124,7 +125,8 @@ func (self *harnessAgent) planLimitChoice(ctx context.Context, failure *InferErr
 	}
 	choice := PlanLimitWait
 	if !limit.Wait {
-		response, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{Method: HarnessUiSelect, Title: "Plan limit", Message: failure.Message, Options: []string{PlanLimitWait, PlanLimitLocal, PlanLimitPaid}})
+		response, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{Method: HarnessUiSelect, Title: "Plan limit", Message: failure.Message, Options: []string{PlanLimitWait, PlanLimitLocal, PlanLimitPaid},
+			Purpose: HarnessUiPurposePlanLimit, Facts: &HarnessUiFacts{Plan: limit.Plan, ResetAtMs: limit.ResetAtMs}})
 		if ctx.Err() != nil {
 			return false, self.aborted()
 		}
@@ -166,7 +168,7 @@ func (self *harnessAgent) pickPaidPlanAlternative(ctx context.Context) bool {
 		return false
 	}
 	choices := map[string]string{}
-	options := []string{}
+	prices := []HarnessUiPrice{}
 	for _, entry := range catalog.Entries() {
 		price := entry.Remote
 		if price == nil || entry.Unavailable != "" || (entry.Kind != InferCatalogKindDirect && entry.Kind != InferCatalogKindTee) {
@@ -181,13 +183,20 @@ func (self *harnessAgent) pickPaidPlanAlternative(ctx context.Context) bool {
 			harnessMeterMoney(uint64(price.CachedInputNanoUsdPerMillion)),
 			harnessMeterMoney(uint64(price.OutputNanoUsdPerMillion)))
 		choices[label] = name
-		options = append(options, label)
+		prices = append(prices, HarnessUiPrice{Option: label, Model: name, InputNanoUsdPerMillion: price.InputNanoUsdPerMillion,
+			CachedInputNanoUsdPerMillion: price.CachedInputNanoUsdPerMillion, OutputNanoUsdPerMillion: price.OutputNanoUsdPerMillion})
 	}
-	if len(options) == 0 {
+	if len(prices) == 0 {
 		return false
 	}
-	slices.Sort(options)
-	response, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{Method: HarnessUiSelect, Title: "Paid model for this run", Options: options})
+	slices.SortFunc(prices, func(a HarnessUiPrice, b HarnessUiPrice) int {
+		return strings.Compare(a.Option, b.Option)
+	})
+	options := []string{}
+	for _, price := range prices {
+		options = append(options, price.Option)
+	}
+	response, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{Method: HarnessUiSelect, Title: "Paid model for this run", Options: options, Purpose: HarnessUiPurposePaidModel, Facts: &HarnessUiFacts{Prices: prices}})
 	if err != nil || response.Cancelled || response.Value == nil {
 		return false
 	}

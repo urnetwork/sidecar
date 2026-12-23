@@ -9,6 +9,10 @@
 //	                             an exit, a subject or a client
 //	connections.services         the services this device may connect, with their features in words
 //	                             (ConnectionServices), which ur connect shows before it asks
+//	connections.statuses         the member's connections as an app's Connections().List shows them (ConnectionStatuses)
+//	connections.services.shown   connections.services, each with its disclosure's text from the same verified policy
+//	                             (ConnectionServicesWithDisclosures), as an app shows it before connecting. These two
+//	                             answer a refusal as the call's error, as the app's own core does
 //	connections.show             one connection by its label; not_found where none of the member's stands
 //	connections.disconnect.plan  what disconnecting a connection by its label does (ConnectionDisconnect.Plan): first the
 //	                             calendar links that name it, then how each of its tokens ends and the provider's pages
@@ -103,6 +107,29 @@ func DaemonConnectionMethods() []*DaemonMethod {
 					return nil, err
 				}
 				return answer(sidecar.ConnectionServices(ctx))
+			},
+		},
+		{
+			Name:    DaemonMethodConnectionsStatuses,
+			Network: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				sidecar, err := sidecarOf(call, &DaemonConnectionsParams{})
+				if err != nil {
+					return nil, err
+				}
+				return sidecar.ConnectionStatuses(ctx)
+			},
+		},
+		{
+			Name:    DaemonMethodConnectionsServicesShown,
+			Network: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				params := &DaemonConnectionServicesShownParams{}
+				sidecar, err := sidecarOf(call, params)
+				if err != nil {
+					return nil, err
+				}
+				return sidecar.ConnectionServicesWithDisclosures(ctx, params.Locale)
 			},
 		},
 		{

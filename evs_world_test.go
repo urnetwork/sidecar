@@ -183,6 +183,8 @@ type evsTestWorld struct {
 	omitVersion    uint64
 	serveVersion   map[string]uint64
 	missingObjects bool
+	// a path is answered with its entry alone, its chain's ranges only to a request that names them, as evs serves them
+	entriesAlone bool
 	// format 2, as evs serves versionless content: a path here answers a version that is no longer its newest
 	// `collected` and that version's segments missing; a staged id is served only beside a path whose served version
 	// names it; and beforeRead sees each read request before it is served, with no lock held
@@ -1100,7 +1102,9 @@ func (self *evsTestWorld) ServeHTTP(writer http.ResponseWriter, request *http.Re
 				return
 			}
 			frames = append(frames, &protocol.EvsReadFrame{Path: reply})
-			locators = append(locators, pathLocators...)
+			if !self.entriesAlone {
+				locators = append(locators, pathLocators...)
+			}
 			for _, locator := range pathLocators {
 				if locator.GetStaged() {
 					namedStaged[string(locator.GetId())] = true

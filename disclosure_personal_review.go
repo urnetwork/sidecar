@@ -47,21 +47,28 @@ type personalDisclosureShown struct {
 // Reads the personal disclosure list for the signed member of this native Core. The review owns only the shown
 // tuples from this read and operates on the same local enrollment, marks and vault.
 func (self *Sidecar) OpenPersonalComputeDisclosureReview(ctx context.Context, args *ComputePersonalDisclosureReviewArgs) (*ComputePersonalDisclosureReview, *ComputeDisclosureList, error) {
+	return self.openPersonalDisclosureReviewFrom(ctx, self.CaptureMemberTeamScope, args)
+}
+
+// OpenPersonalComputeDisclosureReview over the member scope capture reads.
+func (self *Sidecar) openPersonalDisclosureReviewFrom(ctx context.Context, capture memberTeamScopeCapture,
+	args *ComputePersonalDisclosureReviewArgs) (*ComputePersonalDisclosureReview, *ComputeDisclosureList, error) {
 	if args == nil || args.NetworkId == (Id{}) || args.Generation <= 0 || args.WithSignIn == nil {
 		return nil, nil, ErrMemberTeamScopeRefused
 	}
 	if err := args.WithSignIn(nil); err != nil {
 		return nil, nil, err
 	}
-	scope, err := self.CaptureMemberTeamScope(ctx, args.MemberId)
+	scope, err := capture(ctx, args.MemberId)
 	if err != nil {
 		return nil, nil, err
 	}
 	identity := scope.owner.identity
 	// The replica keeps its admitted signing identity across child client rotation. Its active identity is the
-	// current committed enrollment used for EVS plans, including the new client ID and generation.
+	// current committed enrollment used for EVS plans, including the new client ID and generation. A daemon's owner
+	// has no replica, and the scope pins its enrollment.
 	if identity.NetworkId != args.NetworkId || identity.Generation != args.Generation ||
-		!connectionStatusIdentityMatches(identity, scope.owner.replica.activeIdentity()) {
+		(scope.owner.replica != nil && !connectionStatusIdentityMatches(identity, scope.owner.replica.activeIdentity())) {
 		return nil, nil, ErrMemberTeamScopeRefused
 	}
 	component, err := self.computeDisclosures()
@@ -102,8 +109,8 @@ func personalDisclosureVault(scope *MemberTeamScope, memberId Id) (*MemberHarnes
 	if !ok {
 		return nil, nil, ErrHarnessConfigNoVault
 	}
-	evs := scope.owner.replica.Evs()
-	if evs == nil || evs.NetworkId() != scope.NetworkId() {
+	evs := scope.evs()
+	if evs == nil {
 		return nil, nil, ErrHarnessConfigUnavailable
 	}
 	return store, &memberHarnessConfigPlace{

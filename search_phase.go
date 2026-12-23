@@ -176,13 +176,33 @@ func (self *searchOpenedRef) openRead(ctx context.Context, file *SearchManifestF
 	return read, nil
 }
 
-// A kept shard as the match reads it, frames decrypted as its lists are asked for.
+// The name a shard's tables are kept under in the search cache's decoded state, beside its derived parts'.
+const searchShardLayoutPart = "layout"
+
+// A kept shard as the match reads it, frames decrypted as its lists are asked for. Its tables are read once a file
+// version and kept in the cache's decoded state, so a later search opens the shard with no frame read
+// (DESIGN-THIRD-PASS §53.4). Every search opens the record first, under the keys it holds then.
 func (self *searchOpenedRef) shardSource(ctx context.Context, file *SearchManifestFile, n uint32) (*searchShardSource, error) {
 	read, err := self.openRead(ctx, file)
 	if err != nil {
 		return nil, err
 	}
-	reader, err := indexOpenShard(read, self.source.companion)
+	companion := self.source.companion
+	key := SearchDecodedKey{
+		Key:  SearchCacheKey{RepoId: self.repoId, RefId: self.snap.ref.args.refId, Path: file.Path, Version: file.Version},
+		Part: searchShardLayoutPart,
+	}
+	value, err := self.engine.args.Cache.Decoded(key, func() (any, int64, error) {
+		reader, err := indexOpenShard(read, companion)
+		if err != nil {
+			return nil, 0, err
+		}
+		return reader.layout, reader.layout.memoryByteCount(), nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	reader, err := indexOpenShardWithLayout(read, companion, value.(*indexShardLayout))
 	if err != nil {
 		return nil, err
 	}

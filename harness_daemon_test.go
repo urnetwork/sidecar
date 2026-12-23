@@ -117,6 +117,10 @@ func TestHarnessDaemonMethodsBindNetwork(t *testing.T) {
 		{name: "harness.deadline", confirm: true},
 		{name: "harness.model_switch"},
 		{name: "harness.close", confirm: true},
+		{name: "harness.agents"},
+		{name: "harness.compact", confirm: true},
+		{name: "harness.work.state"},
+		{name: "harness.work.items"},
 		{name: "threads.list"},
 		{name: "threads.watch"},
 		{name: "threads.preview"},
@@ -142,7 +146,8 @@ func TestHarnessDaemonMethodsBindNetwork(t *testing.T) {
 		refusal := ErrComputeComponentUnavailable
 		if want[i].name == HarnessDaemonMethodReviewer {
 			refusal = ErrHarnessReviewPersonOnly
-		} else if want[i].confirm || strings.HasPrefix(want[i].name, "threads.") {
+		} else if want[i].confirm || strings.HasPrefix(want[i].name, "threads.") || slices.Contains([]string{
+			HarnessDaemonMethodAgents, HarnessDaemonMethodWorkState, HarnessDaemonMethodWorkItems}, want[i].name) {
 			refusal = ErrHarnessPersonOnly
 		}
 		if !errors.Is(err, refusal) {
@@ -280,7 +285,7 @@ func TestHarnessDaemonWorkCloseRecoversUnobservedTerminal(t *testing.T) {
 	world, agent := newHarnessWorkEventWorld(t, nil)
 	harnessWorkPrompt(t, world, agent, [3]string{"plan", AgentToolWorkPlan, `{"goal":"Review entries","steps":[
 		{"id":"read","title":"Read entries","state":"done"},{"id":"review","title":"Review entries","state":"todo"}]}`})
-	if world.harness.view.Load() != nil || world.clock.TimerCount() != 0 {
+	if world.harness.view.Load().keepsAll || world.clock.TimerCount() != 0 {
 		t.Fatal("the quiet run already had a view or pending work event")
 	}
 	agentId, runId := agent.Id(), agent.Run().Id()
@@ -542,8 +547,7 @@ func testHarnessDaemonWorkEstimate(t *testing.T, withEvents bool) {
 	finishReport()
 	waitStart()
 	// The wait-only reply follows the last stamped event from this held call.
-	world.harness.emitLock.Lock()
-	world.harness.emitLock.Unlock()
+	world.harness.stamper.lockAgent(agent.Id())()
 	method := newTestHarnessDaemonMethods(world, nil)[HarnessDaemonMethodEvents]
 	pollsDone := make(chan struct{})
 	defer close(pollsDone)

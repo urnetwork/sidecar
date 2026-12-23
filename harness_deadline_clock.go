@@ -245,6 +245,6 @@ func (self *harnessAgent) beforeDeadlineCall(ctx context.Context, messages *[]*H
 	self.stateLock.Lock()
 	self.contextNodes = append(self.contextNodes, &harnessContextNode{entry: entry, tokens: tokens})
 	self.stateLock.Unlock()
-	self.emitDeliveredMessage(NewHarnessPiCustomMessage(kind, text, false, nil, now.UnixMilli()), messages)
+	self.emitDeliveredMessage(NewHarnessPiCustomMessage(kind, text, false, nil, now.UnixMilli()).journaledAs(entry, false), messages)
 	return nil
 }

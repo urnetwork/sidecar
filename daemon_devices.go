@@ -80,7 +80,9 @@ type DaemonDevice struct {
 	This      bool   `json:"this,omitempty"`
 	ReadOnly  bool   `json:"read_only,omitempty"`
 	Ephemeral bool   `json:"ephemeral,omitempty"`
-	State     string `json:"state"`
+	// It can answer this member's approvals. An older daemon leaves it out.
+	CanApprove bool   `json:"can_approve,omitempty"`
+	State      string `json:"state"`
 	// In milliseconds since the epoch; 0 for none seen.
 	AdmittedAtMs int64 `json:"admitted_at_ms,omitempty"`
 	LastChangeMs int64 `json:"last_change_ms,omitempty"`
@@ -225,6 +227,25 @@ func daemonDevicesMs(at time.Time) int64 {
 		return 0
 	}
 	return at.UnixMilli()
+}
+
+// Devices as a reply carries them.
+func daemonDevicesOf(devices []MemberDevice) []*DaemonDevice {
+	replyDevices := make([]*DaemonDevice, 0, len(devices))
+	for _, device := range devices {
+		replyDevices = append(replyDevices, &DaemonDevice{
+			SidecarId:    device.SidecarId,
+			Name:         device.Name,
+			This:         device.This,
+			ReadOnly:     device.ReadOnly,
+			Ephemeral:    device.Ephemeral,
+			CanApprove:   device.CanApprove,
+			State:        device.State,
+			AdmittedAtMs: daemonDevicesMs(device.AdmittedAt),
+			LastChangeMs: daemonDevicesMs(device.LastChange),
+		})
+	}
+	return replyDevices
 }
 
 // Plan rows as a reply carries them.
@@ -382,20 +403,7 @@ func DaemonDevicesMethods(daemon *Daemon) []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				reply := &DaemonDevicesListReply{Devices: []*DaemonDevice{}}
-				for _, device := range devices {
-					reply.Devices = append(reply.Devices, &DaemonDevice{
-						SidecarId:    device.SidecarId,
-						Name:         device.Name,
-						This:         device.This,
-						ReadOnly:     device.ReadOnly,
-						Ephemeral:    device.Ephemeral,
-						State:        device.State,
-						AdmittedAtMs: daemonDevicesMs(device.AdmittedAt),
-						LastChangeMs: daemonDevicesMs(device.LastChange),
-					})
-				}
-				return reply, nil
+				return &DaemonDevicesListReply{Devices: daemonDevicesOf(devices)}, nil
 			},
 		},
 		{
