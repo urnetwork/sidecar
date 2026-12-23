@@ -316,7 +316,7 @@ func (self *harnessAgent) deliverThreadsFollowUp(ctx context.Context, text strin
 		defer self.stateLock.Unlock()
 		self.contextNodes = append(self.contextNodes, &harnessContextNode{entry: entry, tokens: self.entryTokens(entry)})
 	}()
-	self.emitDeliveredMessage(NewHarnessPiCustomMessage(harnessThreadsCheckType, text, false, nil, now.UnixMilli()), newMessages)
+	self.emitDeliveredMessage(NewHarnessPiCustomMessage(harnessThreadsCheckType, text, false, nil, now.UnixMilli()).journaledAs(entry, false), newMessages)
 	return true
 }
 

@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -86,5 +87,69 @@ func TestApprovalsDecideIsConfirmOnly(t *testing.T) {
 	}
 	if methods := urApproveMethods(&testUrDaemonTarget{}); len(methods) != 0 {
 		t.Error("a target with no Sidecar serves the approve methods")
+	}
+}
+
+// A target that opens admissions as well.
+type testUrAdmissionTarget struct {
+	testUrApprovalsTarget
+	opened     []sidecar.Id
+	approvalId sidecar.Id
+}
+
+func (self *testUrAdmissionTarget) openDeviceAdmission(ctx context.Context, sidecarId sidecar.Id, memberId sidecar.Id) (sidecar.Id, error) {
+	self.opened = append(self.opened, sidecarId, memberId)
+	return self.approvalId, nil
+}
+
+// approvals.open names the device and the member, answers the item's id, and runs from a confirmed call alone.
+func TestApprovalsOpenIsConfirmOnly(t *testing.T) {
+	target := &testUrAdmissionTarget{approvalId: sidecar.NewId()}
+	sidecarId, memberId := sidecar.NewId(), sidecar.NewId()
+	daemon := startTestControlDaemon(t, target, nil)
+	client, err := sidecar.DialDaemon(context.Background(), daemon.socketPath, &sidecar.DaemonHello{Mode: sidecar.DaemonModeControl, Version: sidecar.Version})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { client.Close() })
+	params := &urOpenAdmissionParams{SidecarId: sidecarId, MemberId: memberId}
+	reply := &urOpenAdmissionReply{}
+	if err := client.Call(context.Background(), urMethodApprovalsOpen, params, false, reply); err == nil || len(target.opened) != 0 {
+		t.Fatalf("an unconfirmed call opened %v: %v", target.opened, err)
+	}
+	if err := client.Call(context.Background(), urMethodApprovalsOpen, params, true, reply); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(target.opened, []sidecar.Id{sidecarId, memberId}) || reply.ApprovalId != target.approvalId {
+		t.Fatalf("opened %v as %v", target.opened, reply.ApprovalId)
+	}
+}
+
+// An admission that takes several admins says how many have signed, in the list and before it asks, and one this
+// device's member signed is not asked for again.
+func TestApproveCountsTheAdminsWhoSigned(t *testing.T) {
+	waits, signed := sidecar.NewId(), sidecar.NewId()
+	number := strings.Repeat("0123456789", 6)
+	target := &testUrApprovalsTarget{items: []*sidecar.SidecarApprovalItem{
+		{
+			ApprovalId: waits, Kind: sidecar.SidecarApprovalAdmission, SafetyNumber: number, SignatureCount: 1, SignaturesNeeded: 2,
+			Decisions: []string{sidecar.SidecarDecisionApprove, sidecar.SidecarDecisionDeny},
+		},
+		{ApprovalId: signed, Kind: sidecar.SidecarApprovalAdmission, SafetyNumber: number, SignatureCount: 1, SignaturesNeeded: 3},
+	}}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, stdout, _ := newTestUrCli(daemon.socketPath)
+	if code := cli.main(context.Background(), []string{"ur", "approve"}); code != urExitOk ||
+		!strings.Contains(stdout.String(), "approve|deny, 1 of 2 admins signed") || !strings.Contains(stdout.String(), "1 of 3 admins signed") {
+		t.Fatalf("the list: exit %d: %s", code, stdout.String())
+	}
+	tty := &testTty{lines: []string{"yes"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	if code := cli.main(context.Background(), []string{"ur", "approve", waits.String()}); code != urExitOk || !strings.Contains(tty.written.String(), "it takes 2 admins, 1 signed so far") {
+		t.Fatalf("before it asks: exit %d: %q", code, tty.written.String())
+	}
+	tty = &testTty{lines: []string{"yes"}}
+	if code := cli.main(context.Background(), []string{"ur", "approve", signed.String()}); code == urExitOk || len(target.decisions) != 1 {
+		t.Fatalf("one signed already: exit %d, %v", code, target.decisions)
 	}
 }

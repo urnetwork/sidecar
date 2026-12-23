@@ -33,6 +33,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
+	"strings"
+	"time"
 
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -50,6 +53,8 @@ const (
 	DaemonMethodDirectoryErase         = "directory.erase"
 	DaemonMethodDirectoryClaims        = "directory.claims"
 	DaemonMethodDirectoryClaimsConfirm = "directory.claims.confirm"
+	// a person's own access request, a Confirm method that ur daemon registers (cli/directory_cmd.go)
+	DaemonMethodDirectoryRequest = "directory.request"
 )
 
 // directory.list's untrusted argument that returns prose.
@@ -57,6 +62,119 @@ const DaemonDirectoryUntrustedInclude = "include"
 
 // A person act whose backend has not landed: nothing was signed.
 var ErrDaemonDirectoryUnbuilt = errors.New("this directory act is not built yet")
+
+// directory.request's params: a person's own request.
+type DaemonDirectoryRequestParams struct {
+	Network string `json:"network,omitempty"`
+	// repo:<id>, worker:<id>, a bare id (a worker when an announced worker has it, else a repo), or sock:<name>. Empty
+	// with SocketToken.
+	Target string `json:"target"`
+	// reader, writer or deposit for a repo; a worker's or a socket's is dial.
+	Role  string   `json:"role,omitempty"`
+	Ports []uint32 `json:"ports,omitempty"`
+	// The grant's life asked, from now; 0 for the approver's default.
+	ForMillis int64  `json:"for_millis,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+	// member or sidecar; a person's own request names its member unless sidecar.
+	Subject string `json:"subject,omitempty"`
+	// What an app names beside them: a socket by its name token, the grant's expiry as a time and not a life, how long
+	// the request itself stands (0 for the default), and the announcement the person acted on.
+	SocketToken        []byte `json:"socket_token,omitempty"`
+	GrantExpiresMillis int64  `json:"grant_expires_millis,omitempty"`
+	LifetimeMillis     int64  `json:"lifetime_millis,omitempty"`
+	AnnouncementId     *Id    `json:"announcement_id,omitempty"`
+}
+
+// directory.request's reply: the request filed, or the approval its filing waits for, with nothing filed.
+type DaemonDirectoryRequestReply struct {
+	*DirectoryRequestFiled
+	ApprovalId *Id `json:"approval_id,omitempty"`
+}
+
+// What the params ask for as the person's own request, a duration counted from now. client lists the workers a bare id is
+// looked for among, and may be nil for any other target.
+func (self *DaemonDirectoryRequestParams) Ask(client *DirectoryClient, now time.Time) (*DirectoryRequestAsk, error) {
+	ask := &DirectoryRequestAsk{Reason: self.Reason, FiledBy: DirectoryFiledByPerson, ForMember: self.Subject != "sidecar"}
+	switch self.Subject {
+	case "", "member", "sidecar":
+	default:
+		return nil, errors.New("--subject is member or sidecar")
+	}
+	if self.GrantExpiresMillis < 0 || self.ForMillis != 0 && self.GrantExpiresMillis != 0 {
+		return nil, errors.New("a request names its grant's life or its expiry, which is not negative")
+	}
+	// past the longest duration a life would wrap into another one
+	if self.LifetimeMillis < 0 || math.MaxInt64/time.Millisecond.Nanoseconds() < self.LifetimeMillis {
+		return nil, errors.New("a request's own life is not one it can stand for")
+	}
+	ask.GrantExpiresMillis = self.GrantExpiresMillis
+	if 0 < self.ForMillis {
+		ask.GrantExpiresMillis = now.UnixMilli() + self.ForMillis
+	}
+	ask.NotAfter = time.Duration(self.LifetimeMillis) * time.Millisecond
+	ask.AnnouncementId = self.AnnouncementId
+	if len(self.SocketToken) != 0 {
+		if self.Target != "" || len(self.Ports) != 0 || self.Role != "" && self.Role != "dial" {
+			return nil, errors.New("a socket's request names its token alone, and its role is dial")
+		}
+		ask.Target = &protocol.RequestTarget{SocketToken: self.SocketToken}
+		ask.Role = uint32(protocol.AclAction_ACL_ACTION_DIAL)
+		// a reach grant's subject is always the spending sidecar
+		ask.ForMember = false
+		return ask, nil
+	}
+	kind, text, _ := strings.Cut(self.Target, ":")
+	if text == "" {
+		kind, text = "", self.Target
+	}
+	if kind == "sock" {
+		return nil, fmt.Errorf("%w: a socket's name token needs the network's socket key, which ur directory does not reach yet; nothing was filed", ErrDaemonDirectoryUnbuilt)
+	}
+	id, err := ParseId(text)
+	if err != nil {
+		return nil, errors.New("the target is repo:<id>, worker:<id>, an id, or sock:<name>")
+	}
+	if kind == "" {
+		kind = "repo"
+		workers, err := client.List(&DirectoryFilter{Kind: DirectoryAnnouncementKindWorker})
+		if err != nil {
+			return nil, err
+		}
+		for _, worker := range workers {
+			if worker.SignerSidecarId == id {
+				kind = "worker"
+			}
+		}
+	}
+	switch kind {
+	case "repo":
+		ask.Target = &protocol.RequestTarget{RepoId: id.Bytes()}
+		switch self.Role {
+		case "", "reader":
+			ask.Role = uint32(protocol.RepoGrantRole_REPO_GRANT_ROLE_READER)
+		case "writer":
+			ask.Role = uint32(protocol.RepoGrantRole_REPO_GRANT_ROLE_WRITER)
+		case "deposit":
+			ask.Role = uint32(protocol.RepoGrantRole_REPO_GRANT_ROLE_DEPOSIT)
+		default:
+			return nil, errors.New("--role is reader, writer or deposit for a repo")
+		}
+		if len(self.Ports) != 0 {
+			return nil, errors.New("--ports names a worker's ports")
+		}
+	case "worker":
+		ask.Target = &protocol.RequestTarget{SidecarId: id.Bytes(), TcpPorts: self.Ports}
+		if self.Role != "" && self.Role != "dial" {
+			return nil, errors.New("a worker's role is dial")
+		}
+		ask.Role = uint32(protocol.AclAction_ACL_ACTION_DIAL)
+		// a reach grant's subject is always the spending sidecar
+		ask.ForMember = false
+	default:
+		return nil, errors.New("the target is repo:<id>, worker:<id>, an id, or sock:<name>")
+	}
+	return ask, nil
+}
 
 // What the directory's methods act through, for the call's Sidecar. A nil List, TaintAncestors or Announce takes the
 // Sidecar's own; a nil Revoke, Decide or Erase refuses with ErrDaemonDirectoryUnbuilt, signing nothing.

@@ -112,21 +112,25 @@ type evsPinRepoAsk struct {
 
 // The repo's pins and counts of reseeds as a request that answers every ref of it asks at them.
 func (self *EvsPinStore) askRepo(repoId Id) (*evsPinRepoAsk, error) {
-	if err := self.load(); err != nil {
+	var asks *evsPinRepoAsk
+	err := self.look(func() []*SidecarStoreCommit {
+		asks = &evsPinRepoAsk{refIdPins: map[Id]*EvsPin{}, refIdReseeds: map[Id]uint64{}}
+		appended := []*SidecarStoreCommit{}
+		if state := self.repoIdRepos[repoId]; state != nil {
+			for refId, pin := range state.refIdPins {
+				asks.refIdPins[refId] = pin.clone()
+				appended = append(appended, pin.appended)
+			}
+		}
+		for key, count := range self.refReseedCounts {
+			if key.repoId == repoId {
+				asks.refIdReseeds[key.refId] = count
+			}
+		}
+		return appended
+	})
+	if err != nil {
 		return nil, err
-	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	asks := &evsPinRepoAsk{refIdPins: map[Id]*EvsPin{}, refIdReseeds: map[Id]uint64{}}
-	if state := self.repoIdRepos[repoId]; state != nil {
-		for refId, pin := range state.refIdPins {
-			asks.refIdPins[refId] = pin.clone()
-		}
-	}
-	for key, count := range self.refReseedCounts {
-		if key.repoId == repoId {
-			asks.refIdReseeds[key.refId] = count
-		}
 	}
 	return asks, nil
 }

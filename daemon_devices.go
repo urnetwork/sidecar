@@ -227,6 +227,24 @@ func daemonDevicesMs(at time.Time) int64 {
 	return at.UnixMilli()
 }
 
+// Devices as a reply carries them.
+func daemonDevicesOf(devices []MemberDevice) []*DaemonDevice {
+	replyDevices := make([]*DaemonDevice, 0, len(devices))
+	for _, device := range devices {
+		replyDevices = append(replyDevices, &DaemonDevice{
+			SidecarId:    device.SidecarId,
+			Name:         device.Name,
+			This:         device.This,
+			ReadOnly:     device.ReadOnly,
+			Ephemeral:    device.Ephemeral,
+			State:        device.State,
+			AdmittedAtMs: daemonDevicesMs(device.AdmittedAt),
+			LastChangeMs: daemonDevicesMs(device.LastChange),
+		})
+	}
+	return replyDevices
+}
+
 // Plan rows as a reply carries them.
 func daemonDeviceRevokeItems(items []DeviceRevokeItem) []*DaemonDeviceRevokeItem {
 	replyItems := make([]*DaemonDeviceRevokeItem, 0, len(items))
@@ -382,20 +400,7 @@ func DaemonDevicesMethods(daemon *Daemon) []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				reply := &DaemonDevicesListReply{Devices: []*DaemonDevice{}}
-				for _, device := range devices {
-					reply.Devices = append(reply.Devices, &DaemonDevice{
-						SidecarId:    device.SidecarId,
-						Name:         device.Name,
-						This:         device.This,
-						ReadOnly:     device.ReadOnly,
-						Ephemeral:    device.Ephemeral,
-						State:        device.State,
-						AdmittedAtMs: daemonDevicesMs(device.AdmittedAt),
-						LastChangeMs: daemonDevicesMs(device.LastChange),
-					})
-				}
-				return reply, nil
+				return &DaemonDevicesListReply{Devices: daemonDevicesOf(devices)}, nil
 			},
 		},
 		{

@@ -247,6 +247,10 @@ type HarnessSettings struct {
 	WorkspaceDesktopByteCount int64
 	WorkspacePhoneByteCount   int64
 	WorkspaceBrowserByteCount int64
+	// How often a workspace on a disk counts what it holds again, and reads its names again when a git command next
+	// ends: 1 hour. Between counts it keeps a running total, so a program writing behind it passes the cap for at most
+	// this long. Non-positive counts again only after a command known to write so.
+	WorkspaceRecountInterval time.Duration
 
 	// Pi's file tools' limits, Pi 1.5.0's defaults (truncate.js, ls.js, grep.js, find.js), which models are trained
 	// on. The most lines read returns at once: 2000. Non-positive returns none.
@@ -286,9 +290,15 @@ type HarnessSettings struct {
 	// tool call deltas folded between them: 30. message_end carries the whole message, so a folded update loses
 	// nothing. Non-positive passes every update.
 	EventRate int
-	// The events a subscriber's queue holds before its oldest delta is folded or, past it, the subscriber is dropped,
-	// so a slow view never holds the loop: 1024. Below 1 holds one.
+	// The events a subscriber's queue holds, so a slow view never holds the loop: 1024. A delta joins the text already
+	// waiting and takes no place of its own. Past the bound the subscriber is told it fell behind and reads the session
+	// from the record. Below 1 holds one.
 	EventSubscriberBufferCount int
+	// The bytes those events hold: 16 MiB, more text than a model writes in many minutes. Non-positive takes the default.
+	EventSubscriberByteCount int64
+	// The most text deltas join into one event: 64 KiB, so appending one copies at most that much. Non-positive takes the
+	// default.
+	EventDeltaRunByteCount int
 	// The minimum time between delivered Work snapshots of one agent.
 	// Default 500 ms gives the two-per-second release limit. Shorter
 	// intervals, including zero, take that minimum.
@@ -300,6 +310,9 @@ type HarnessSettings struct {
 	// §34.8's backstop per run is 32 agents or half the host's logical cores.
 	// An explicitly smaller host capacity applies across runs. Non-positive starts none.
 	AgentConcurrentCount int
+	// How many agents at work a run's shared allowances are set for (DESIGN-THIRD-PASS §53.7): 8. Each one past them adds
+	// a part of each allowance, an eighth. 0 never grows them.
+	RunAllowanceAgentCount int
 	// Per-device limit on extra attached sessions and per-session waiting runs (§34.11).
 	ExtraSessionCount int
 	// Deliver a child's answer between turns unless disabled for this worker.
@@ -347,6 +360,14 @@ type HarnessSettings struct {
 	// The largest event kept whole: 4 MiB. A larger one is kept as a stub naming its type, seq and size. Non-positive
 	// stubs every event.
 	DaemonViewEventMaxByteCount int
+	// The log's bound for each agent until a view of the daemon asks for it, when it is kept for the threads of the app this
+	// Harness runs in (harness_view_watch.go): 4 MiB, an agent no thread watches within it by its current turn alone. Past
+	// it a thread reads the run's record. An event of more than half of it is kept as a stub. Non-positive takes
+	// DaemonViewEventByteCount.
+	ViewEventByteCount int64
+	// The events that stay of an agent because they still hold, such as a job at work, past its current turn: 256. The
+	// oldest go past it, but never one that waits on the person. Non-positive takes 1.
+	ViewStandingEventCount int
 	// What one harness.events reply carries at most: 512 events and 4 MiB, one event always whatever its size. Below 1
 	// carries one.
 	DaemonViewReplyEventCount int
@@ -489,6 +510,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		WorkspaceDesktopByteCount: 1024 * 1024 * 1024,
 		WorkspacePhoneByteCount:   256 * 1024 * 1024,
 		WorkspaceBrowserByteCount: 64 * 1024 * 1024,
+		WorkspaceRecountInterval:  time.Hour,
 
 		ReadLineCount:     2000,
 		OutputByteCount:   50 * 1024,
@@ -508,16 +530,19 @@ func DefaultHarnessSettings() *HarnessSettings {
 
 		EventRate:                  30,
 		EventSubscriberBufferCount: 1024,
+		EventSubscriberByteCount:   16 * 1024 * 1024,
+		EventDeltaRunByteCount:     64 * 1024,
 		WorkEventInterval:          time.Second / 2,
 		WorkEventSuffixByteCount:   16 * 1024 * 1024,
 
-		AgentConcurrentCount: harnessHostBackstop(),
-		ExtraSessionCount:    2,
-		PushChildAnswers:     true,
-		SessionQueueCount:    8,
-		AgentDepthCount:      4,
-		AgentWaitTimeout:     10 * time.Minute,
-		AgentWaitMaxTimeout:  30 * time.Minute,
+		AgentConcurrentCount:   harnessHostBackstop(),
+		RunAllowanceAgentCount: 8,
+		ExtraSessionCount:      2,
+		PushChildAnswers:       true,
+		SessionQueueCount:      8,
+		AgentDepthCount:        4,
+		AgentWaitTimeout:       10 * time.Minute,
+		AgentWaitMaxTimeout:    30 * time.Minute,
 
 		RpcLineByteCount:        16 * 1024 * 1024,
 		RpcReplayEventCount:     4096,
@@ -534,6 +559,8 @@ func DefaultHarnessSettings() *HarnessSettings {
 		DaemonViewEventCount:        4096,
 		DaemonViewEventByteCount:    16 * 1024 * 1024,
 		DaemonViewEventMaxByteCount: 4 * 1024 * 1024,
+		ViewEventByteCount:          4 * 1024 * 1024,
+		ViewStandingEventCount:      256,
 		DaemonViewReplyEventCount:   512,
 		DaemonViewReplyByteCount:    4 * 1024 * 1024,
 		DaemonViewWait:              25 * time.Second,
@@ -579,4 +606,17 @@ func (self *HarnessSettings) longWaitThreshold() time.Duration {
 		return DefaultHarnessSettings().LongWaitThreshold
 	}
 	return self.LongWaitThreshold
+}
+
+// ViewEventByteCount, as a log holds to it.
+func (self *HarnessSettings) viewEventByteCount() int64 {
+	if self.ViewEventByteCount <= 0 {
+		return self.DaemonViewEventByteCount
+	}
+	return self.ViewEventByteCount
+}
+
+// ViewStandingEventCount, as a log holds to it.
+func (self *HarnessSettings) viewStandingCount() int {
+	return max(self.ViewStandingEventCount, 1)
 }

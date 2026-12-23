@@ -100,6 +100,11 @@ type EvsClientArgs struct {
 	Gkm      GkmClient
 	// The evs component's sealed directory.
 	Store SidecarStore
+	// The absolute directory the network's plaintext git repositories sit in on this device (DESIGN §11.11, DESIGN-COMPUTE
+	// §52.2), a mount's and the bundled git's store of a repo being one: "" on a leg with no disk of its own.
+	GitDirectory string
+	// How those repositories are packed and pruned, nil for DefaultGitSettings.
+	Git *GitSettings
 	// Nil: no state verifies, so every read refuses.
 	Config EvsConfigFunction
 	// Waits for Config's log to reach a statement's pin above the state Config gives, within
@@ -204,6 +209,8 @@ type EvsClient struct {
 	repoIdReservedRefs map[Id]*evsReservedRefIds
 	// where M10's index writer joins each write's plan (evs_plan.go), nil until then
 	writeHook EvsWritePlanHook
+	// what reads do once and share (evs_read_shared.go), nil where each works alone
+	sharing evsReadSharing
 	// a guard every plan passes after the inbox refusal (evs_plan.go's SetWriteGuard), nil for none
 	writeGuard EvsWriteGuard
 	// whether the network is in §19.11's format2 gate, from the composition's core state (evs_format_client.go); nil
@@ -286,6 +293,9 @@ func NewEvsClient(args *EvsClientArgs) (*EvsClient, error) {
 	}
 	self.verifier = newEvsVerifier(self)
 	self.subscriber = newEvsSubscriber(self)
+	if newEvsReadSharing != nil {
+		self.sharing = newEvsReadSharing(self)
+	}
 	return self, nil
 }
 

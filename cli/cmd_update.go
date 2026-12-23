@@ -117,6 +117,12 @@ type urUpdateSettings struct {
 	ArchiveEntryCount int
 	// Where a package puts ur: /usr/bin/ur (DESIGN §4.10).
 	PackageBinPath string
+	// Where the URnetwork app's own ur is, which the app's package or bundle updates (§18.4): on Linux beside its
+	// service, /usr/lib/urnetwork/ur, or /usr/local/lib/urnetwork/ur on a system whose /usr is fixed; in a macOS
+	// bundle under the suffix; on Windows beside the program.
+	AppBinPaths     []string
+	AppBundleSuffix string
+	AppProgramName  string
 	// Where the next package is checked in root's folder before its manager installs it: /var/cache/ur (§45.9).
 	PackageCacheDirectory string
 	// The package name and the vendor URnetwork's packages carry (build/all/ur/nfpm.yaml): ur, URnetwork. A package
@@ -189,6 +195,9 @@ func defaultUrUpdateSettings() *urUpdateSettings {
 		ScriptKeptReleaseCount: 2,
 		ArchiveEntryCount:      256,
 		PackageBinPath:         "/usr/bin/ur",
+		AppBinPaths:            []string{"/usr/lib/urnetwork/ur", "/usr/local/lib/urnetwork/ur"},
+		AppBundleSuffix:        "/Contents/Helpers/ur.app/Contents/MacOS/ur",
+		AppProgramName:         "URnetwork.exe",
 		PackageCacheDirectory:  "/var/cache/ur",
 		PackageName:            "ur",
 		PackageVendor:          "URnetwork",
@@ -215,7 +224,7 @@ type urUpdateHost struct {
 	// The system and architecture this ur was built for: runtime's.
 	goos   string
 	goarch string
-	// This build's release version, empty in a build from source: sidecar.Version.
+	// This build's release, empty in a build from source: sidecar.Version as urReleaseName names it.
 	version string
 	// The wall clock.
 	now func() time.Time
@@ -247,7 +256,7 @@ func newUrUpdateHost() *urUpdateHost {
 	return &urUpdateHost{
 		goos:       runtime.GOOS,
 		goarch:     runtime.GOARCH,
-		version:    sidecar.Version,
+		version:    urReleaseName(sidecar.Version),
 		now:        time.Now,
 		euid:       os.Geteuid,
 		executable: os.Executable,

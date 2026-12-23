@@ -943,8 +943,10 @@ unpair  ur login -> top-level client as the next generation -> remove C
     approvals/ runs/ restore/ <component>/   §16's approval ledger, run taint and restore points, and
                     each component's state, under keys derived from R_n, evs's with §11.9's pins and a
                     head reader's read records: one per path read (ref_id, path, entry version, pin at
-                    last read), at most HeadReadRecordCount = 16,384 a network, least recently used out
-                    (owner decision 209)
+                    last read), at most HeadReadRecordCount = 65,536 a network, least recently used out
+                    (owner decision 209; DESIGN-COMPUTE §53.7)
+    log/            durable writes not yet in their files (DESIGN-COMPUTE §53.2): sealed segments, replayed over
+                    the files at a start and cut at a checkpoint, an erase and an orderly close
     search/<repo_id>/<ref_id>/  file class search: the index files this device keeps, as the sealed evs
                     records it fetched, and their derived data (below); never a query, hit or cursor
     search.state    file class search: the search state that is not derived (below)
@@ -1115,7 +1117,7 @@ Absent   no sidecar_id recorded in sidecar.json: create U; R_n is created only a
 | CLI linux | `CGO_ENABLED=0`; files `linux && !android` (GOOS=android satisfies `linux`) | `ur daemon` | socket |
 | CLI windows | `CGO_ENABLED=0` | `ur daemon` | pipe |
 | gomobile | sdk's `sdk_mobile_bind`; the `ios_extension` leg links only §18's forwarding role, `sidecar/device` and the root's forwarding files (D-SDK-20; owner decision 197); gomobile type-checks the macOS slices as GOOS=ios with its `macos` tag, on which desktop files also select, and compiles the archive they link as GOOS=darwin (§18.10's tags; owner decisions 493, 554) | app process, which on Community also runs the storage service for the app's island, with the engines sdk's host injects (5.4; owner decision 816); forwarding in the VPN component (§18), which holds no store | none, or the socket for the macOS app's remote mode (§18.5); forwarding's setup over the device RPC (§18.6) |
-| wasm | `GOOS=js GOARCH=wasm`, `_js.go` files; the page Worker builds `-tags sidecar_http`, leaving out the root's connect-facing files and linking no connect package, its `Id` the root's own twin of operator-core's (owner decisions 251, 276): 5.4's every-leg types and `SidecarApi` carry its identity, keychain, token path (bind, DPoP refresh, exchange) and approval views (§18.10); from M13a ur.io's page Worker builds `-tags sidecar_page`, with the full connect client and, on Community, the storage service for its island (§4.4; owner decisions 794, 816) | extension worker, ur.io pages (owner decisions 26, 76) | none |
+| wasm | `GOOS=js GOARCH=wasm`, `_js.go` files; the page Worker builds `-tags sidecar_http`, leaving out the root's connect-facing files and linking no connect package, its `Id` the root's own twin of operator-core's (owner decisions 251, 276): 5.4's every-leg types and `SidecarApi` carry its identity, keychain, token path (bind, DPoP refresh, exchange) and approval views (§18.10); from M13a ur.io's page Worker builds `-tags sidecar_page`, with the full connect client, package sdk's view controllers and, on Community, the storage service for its island (§4.4, §18.10; owner decisions 794, 816, 1096) | extension worker, ur.io pages (owner decisions 26, 76) | none |
 
 - **Settings, logs, memory.** `DefaultSidecarSettings()` is the only source of defaults (connect/CODESTYLE.md:144, :151). Logs go through `settings.Log` behind `V(n).Enabled()`, never with secrets, content or peer IPs; `SidecarStats` feeds `ur status --stats`, with no telemetry, and on a search indexer counts remote pages served, refusals by code, CPU seconds and queue waits, with no requester, repo or query label (I-13). The host sets the process limit (`sdk.SetMemoryLimit`; 32 MiB in the iOS app) and the sidecar keeps to `MemoryBudgetByteCount`, §16.10's decoded index state (`Search.MemoryByteCount`) and remote search's working sets and cursors included (≤ 8 MiB a computing search; D-CORE-17), and on Community a held store's in-process state within `Storage.MemoryByteCount` (5.4; owner decision 816).
 

@@ -13,7 +13,8 @@
 //	           claims, 6BGU69Q742.group.network.ur and the direct build's 6BGU69Q742.group.com.bringyour.urnetwork
 //	           (QD-345), served as the main socket is: the same peer check, hello and protocol, so it opens nothing
 //	           the main socket does not. ServeAppGroupSockets listens in each container that exists, on macOS only
-//	           (daemon_socket_appgroup_darwin.go), and stops with the daemon
+//	           (daemon_socket_appgroup_darwin.go), and in one an app makes while the daemon runs, since an app
+//	           installed after ur has none until its first start. It stops with the daemon
 //
 // The socket's name: ur for the default instance, else u and the first 7 hex of SHA-256 of the instance's name, so a
 // container path and the name fit sun_path's 104 bytes (§5.9). A path that would not fit is passed over, logged. The
@@ -83,25 +84,56 @@ func DaemonPairMethod(target DaemonPairTarget) *DaemonMethod {
 }
 
 // The app-group socket paths a sandboxed app of this platform pairs through, for instance under home: macOS's, which
-// daemon_socket_appgroup_darwin.go sets, one a container that exists and whose path fits sun_path; none elsewhere.
-var daemonAppGroupSocketPathsOf = func(instance string, home string) []string {
-	return nil
-}
+// daemon_socket_appgroup_darwin.go sets, one a container that exists and whose path fits sun_path; nil elsewhere.
+var daemonAppGroupSocketPathsOf func(instance string, home string) []string
 
 // The app-group socket paths for instance under home (see daemonAppGroupSocketPathsOf).
 func DaemonAppGroupSocketPaths(instance string, home string) []string {
+	if daemonAppGroupSocketPathsOf == nil {
+		return nil
+	}
 	return daemonAppGroupSocketPathsOf(instance, home)
 }
 
 // Listens on each app-group socket of the daemon's instance (DaemonAppGroupSocketPaths), and on
 // SidecarLocalSettings.AppGroupSocketPath where a host sets one, and serves their sessions as Run serves the main
 // socket's, until the daemon closes. A listener that cannot open is logged and passed over: the main socket serves on.
-// Answers the paths it listens on.
+// It looks again each AppGroupLookInterval, where the platform has such containers, for one an app has made since.
+// Answers the paths it listens on now.
 func (self *Daemon) ServeAppGroupSockets() []string {
 	paths := DaemonAppGroupSocketPaths(self.settings.Instance, self.home())
 	if extra := self.settings.Local.AppGroupSocketPath; extra != "" && !slices.Contains(paths, extra) {
 		paths = append(paths, extra)
 	}
+	listening := self.listenAppGroups(paths)
+	if daemonAppGroupSocketPathsOf != nil && 0 < self.settings.Local.AppGroupLookInterval {
+		go self.followAppGroups(paths)
+	}
+	return listening
+}
+
+// Listens in each app-group container that is not among tried, once each, until the daemon closes.
+func (self *Daemon) followAppGroups(tried []string) {
+	for {
+		select {
+		case <-self.ctx.Done():
+			return
+		case <-self.clock.After(self.settings.Local.AppGroupLookInterval):
+		}
+		// both may be ready: past the end it opens nothing
+		if self.ctx.Err() != nil {
+			return
+		}
+		paths := slices.DeleteFunc(DaemonAppGroupSocketPaths(self.settings.Instance, self.home()), func(path string) bool {
+			return slices.Contains(tried, path)
+		})
+		self.listenAppGroups(paths)
+		tried = append(tried, paths...)
+	}
+}
+
+// Listens on each of paths and answers those that opened.
+func (self *Daemon) listenAppGroups(paths []string) []string {
 	listening := []string{}
 	for _, path := range paths {
 		listener, err := listenDaemon(path)

@@ -54,17 +54,10 @@ const evsLocalDaemonRefPrefix = "refs/ur"
 
 // The local tier's plaintext tree in a network's directory, and what each mount keeps there.
 const (
-	evsLocalGitDirectory      = "git"
-	evsLocalBareRepoExtension = ".git"
-	evsLocalHooksExtension    = ".hooks"
+	evsLocalHooksExtension = ".hooks"
 	// core.sharedRepository's value: <state>'s file mode, which git also turns into 0700 directories
 	evsLocalSharedRepository = "0600"
 )
-
-// <state>/net/<network_id>/git: where a network's bare repositories and hooks sit, beside its sealed directories.
-func evsLocalGitTree(state string, networkId Id) string {
-	return filepath.Join(state, filepath.FromSlash(networkDirectoryPath(networkId)), evsLocalGitDirectory)
-}
 
 // Recognizes the bare repository and hooks subtrees by the exact on-disk
 // mount layout. Crash leftovers use the same paths as registered mounts.
@@ -188,7 +181,7 @@ func NewEvsMounts(client *EvsClient, state string, git *EvsGitRunner) (*EvsMount
 	workerCtx, cancelWorkers := context.WithCancel(context.Background())
 	self := &EvsMounts{
 		client:       client,
-		gitTree:      evsLocalGitTree(state, client.NetworkId()),
+		gitTree:      EvsGitDirectory(state, client.NetworkId()),
 		git:          git,
 		repoIdMounts: map[Id]*EvsLocalRepo{},
 		workerCtx:    workerCtx, cancelWorkers: cancelWorkers,
@@ -202,6 +195,27 @@ func NewEvsMounts(client *EvsClient, state string, git *EvsGitRunner) (*EvsMount
 // The network's plaintext git tree.
 func (self *EvsMounts) GitTree() string {
 	return self.gitTree
+}
+
+// The system git as the packer of the network's stores (git_store_directory.go).
+func (self *EvsMounts) gitStorePacker() GitStorePacker {
+	return self.git.packStore
+}
+
+// Whether a mount serves the bare repository at directory, whose sync engine keeps it.
+func (self *EvsMounts) mountedAt(directory string) bool {
+	return slices.ContainsFunc(self.List(), func(mount *EvsLocalRepo) bool { return mount.BareDir == directory })
+}
+
+// Holds the upkeep lock of the mount that serves the bare repository at directory, so nothing of it is written or read
+// by git meanwhile; nothing where none does.
+func (self *EvsMounts) holdMountAt(ctx context.Context, directory string) (func(), error) {
+	for _, mount := range self.List() {
+		if mount.BareDir == directory {
+			return mount.locks.LockUpkeepExclusive(ctx)
+		}
+	}
+	return func() {}, nil
 }
 
 // Reopens every mount the store records.

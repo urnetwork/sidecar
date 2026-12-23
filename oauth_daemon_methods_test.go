@@ -95,6 +95,39 @@ func TestDaemonConnectionsListRefusesWithdrawnConsent(t *testing.T) {
 	}
 }
 
+// connections.statuses answers what the app's own core reads and refuses with its error once the member's consent is
+// gone; connections.services.shown refuses the same way where the device holds no verified policy to read a text from.
+func TestDaemonConnectionsStatusesAnswerAsTheCoreReads(t *testing.T) {
+	read := newTestConnectionStatusRead(t)
+	client := startTestConnectionsDaemon(t, read.core, *read.core.networkId)
+	statuses, err := read.core.ConnectionStatuses(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := json.Marshal(statuses)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw := callTestConnections(t, client, DaemonMethodConnectionsStatuses, &DaemonConnectionsParams{}, false); string(raw) != string(want) {
+		t.Fatalf("connections.statuses answered %s, want %s", raw, want)
+	}
+	refused := func(method string, params any, want error) {
+		t.Helper()
+		var rpcErr *DaemonRpcError
+		raw := json.RawMessage{}
+		if err := client.Call(t.Context(), method, params, false, &raw); !errors.As(err, &rpcErr) || !strings.Contains(rpcErr.Message, want.Error()) {
+			t.Fatalf("%s answered %s, %v, want %v", method, raw, err, want)
+		}
+	}
+	_, shownErr := read.core.ConnectionServicesWithDisclosures(t.Context(), "en")
+	if shownErr == nil {
+		t.Fatal("the fixture's core showed services with no policy")
+	}
+	refused(DaemonMethodConnectionsServicesShown, &DaemonConnectionServicesShownParams{Locale: "en"}, shownErr)
+	read.withdraw()
+	refused(DaemonMethodConnectionsStatuses, &DaemonConnectionsParams{}, ErrConnectionRefused)
+}
+
 // The acts are a person's: an unconfirmed control call of connect, disconnect or the route is refused before its
 // handler runs; confirmed on a Sidecar with no connected services' components, each refuses unavailable and changes
 // nothing; and a Sidecar that is not enrolled answers not_enrolled to a list.

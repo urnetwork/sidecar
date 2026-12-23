@@ -598,6 +598,11 @@ Written against the text as it stands on 2026-12-22, and checked again at the fo
 5. **§34.8, limits row; §35.15, backstops row; Q-PAR-9; Appendix K's K-33.** The backstop of 32 agents a run, or half the logical cores if more, becomes 200 on a desktop (Q-MANY-8). Phones and enclaves keep it. The limits row also gains "an agent waiting for a person holds no place (§53.3)". The run limits in §21.6 (50 searches), §22.4 (60 fetches), §23.4 (200 mail reads) and §25.8 (300 calls) gain "for up to 8 agents, growing with them (§53.7)".
 6. **DESIGN §5.9.** The `net/<network_id>/` tree gains `log/`: "durable writes not yet in their files (DESIGN-COMPUTE §53.2)".
 7. **DESIGN §16.7, "How".** After "exits 0 within 300 ms", add Q-MANY-5's answer.
+8. **Appendix K, the waits register.** One row, for a call's wait at a limit of its device (53.6). harness_wait_register.go is generated from it:
+
+| ID | Wait | Where | What it holds | What goes on meanwhile | Deadline | At the deadline | Cause | Status |
+|---|---|---|---|---|---|---|---|---|
+| K-141 | A network call's turn past a limit of its device: a rate of fetches, searches, service calls or calendar calls, or the 16 windows | §53.6 | the call | the run's other work | half the call's own timeout | refused, with a time to try again that differs for each caller; the refused call uses nothing | host | new: D-MANY-3 |
 
 ### Tests
 

@@ -288,6 +288,13 @@ type SidecarKeychainSettings struct {
 	// the owner sets it, and the same bound as IdleExitTimeout. Zero never locks, which a host running
 	// a daemon that must keep serving with no person present sets on purpose.
 	AutoLockTimeout time.Duration `settings:"zero"`
+	// How much a network's log of durable writes holds before its files are synced and it is cut (DESIGN-COMPUTE
+	// §53.2): 16 MiB, a reading. A larger log syncs each file less often and takes longer to replay at a start.
+	LogCheckpointByteCount int64
+	// When a document kept with its changes beside it is written whole again (state_document.go): once the changes pass
+	// both its own size and 64 KiB, or are 256 files. A start reads every one.
+	DocumentChangeByteCount int64
+	DocumentChangeCount     int
 }
 
 // The daemon's local IPC (§5.8). §5.4 names sockets, idle exit and a request bound without values, so
@@ -298,6 +305,9 @@ type SidecarLocalSettings struct {
 	// One more app-group socket for a sandboxed desktop app (§5.9), served beside the ones the daemon finds in the
 	// app-group containers ur claims on macOS (daemon_pair.go): a host's own container path. Empty: none more.
 	AppGroupSocketPath string
+	// How often a daemon looks for an app-group container made since it started (daemon_pair.go): 1 min, so an app
+	// installed while ur runs finds it soon after its first start. Zero never looks again.
+	AppGroupLookInterval time.Duration `settings:"zero"`
 	// How long an auto-spawned daemon with nothing to serve waits before it exits: 10 min, so a run
 	// of `ur` commands reuses one daemon. Zero never exits. A unit-run daemon and one that mail,
 	// sockets, bridge or an indexer keeps busy never idle out (§5.8).
@@ -1298,8 +1308,13 @@ func DefaultSidecarSettings() *SidecarSettings {
 			PassAttemptCount:      5,
 			PassAttemptInterval:   10 * time.Minute,
 			AutoLockTimeout:       10 * time.Minute,
+
+			LogCheckpointByteCount:  16 * 1024 * 1024,
+			DocumentChangeByteCount: 64 * 1024,
+			DocumentChangeCount:     256,
 		},
 		LocalSettings: &SidecarLocalSettings{
+			AppGroupLookInterval:   time.Minute,
 			IdleExitTimeout:        10 * time.Minute,
 			RequestByteCount:       4 * 1024 * 1024,
 			RequestTimeout:         30 * time.Second,
