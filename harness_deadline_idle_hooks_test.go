@@ -65,7 +65,8 @@ func (self *testIdleRouter) read(t *testing.T, index int) string {
 // A run on a host of its own with this many cores, whose load is always fresh.
 func newTestIdleRun(t *testing.T, router *testIdleRouter, cores int, files map[string]string, spec *HarnessAgentSpec) *testGateRun {
 	t.Helper()
-	run := newTestGateRunWith(t, files, router.harnessScriptedRouter, &HarnessArgs{Router: router}, spec, HarnessToolAgentLaunch)
+	run := newTestGateRunWith(t, files, router.harnessScriptedRouter, &HarnessArgs{Router: router, Settings: testWholeHeadSettings()}, spec, HarnessToolAgentLaunch)
+	run.showRefusals(t)
 	id := NewId()
 	source := HarnessHostSource{Local: true, SidecarId: id, Enclave: true, Allowed: func(context.Context) bool { return true },
 		Sample: func(context.Context) (*HarnessHostSample, error) {
@@ -84,6 +85,38 @@ func newTestIdleRun(t *testing.T, router *testIdleRouter, cores int, files map[s
 	return run
 }
 
+// Says what became of each call of the run and its children, where the test fails and one was refused: a script goes on.
+func (self *testGateRun) showRefusals(t *testing.T) {
+	t.Helper()
+	var lock sync.Mutex
+	var calls []string
+	failed := false
+	subscription := self.agent.Subscribe(func(event *HarnessEvent) {
+		if event.Type != HarnessEventToolExecutionEnd {
+			return
+		}
+		var isError bool
+		var call string
+		event.Decode("isError", &isError)
+		event.Decode("toolCallId", &call)
+		lock.Lock()
+		defer lock.Unlock()
+		if isError {
+			calls, failed = append(calls, fmt.Sprintf("%s %s: %s", event.Agent, call, event.Field("result"))), true
+		} else {
+			calls = append(calls, fmt.Sprintf("%s %s", event.Agent, call))
+		}
+	})
+	t.Cleanup(func() {
+		subscription()
+		lock.Lock()
+		defer lock.Unlock()
+		if t.Failed() && failed {
+			t.Logf("calls, and why some were refused:\n%s", strings.Join(calls, "\n"))
+		}
+	})
+}
+
 // Hears each helper of the agent's as it ends.
 func (self *testGateRun) helped(t *testing.T) <-chan struct{} {
 	t.Helper()
@@ -91,6 +124,11 @@ func (self *testGateRun) helped(t *testing.T) <-chan struct{} {
 	t.Cleanup(func() { SetTestHooks(nil) })
 	SetTestHooks(&TestHooks{Barrier: func(name, key string) {
 		if name == "harness.idle.helped" && key == self.agent.id.String() {
+			if help := self.agent.idleHelp.Load(); help != nil {
+				help.stateLock.Lock()
+				t.Logf("a helper ended: %d whole tests ran, %d failures and %d sets of attempts wait to be told", help.testCount, len(help.failures), len(help.attempts))
+				help.stateLock.Unlock()
+			}
 			helped <- struct{}{}
 		}
 	}})
@@ -128,7 +166,7 @@ func testIdlePlan(t *testing.T, login, notes AgentWorkState) [3]string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return [3]string{"plan", AgentToolWorkPlan, string(plan)}
+	return [3]string{"plan-" + string(login) + "-" + string(notes), AgentToolWorkPlan, string(plan)}
 }
 
 // DUE-21. Once a first-pass step is done and others are open, idle cores run the whole test on a copy of the files. A
@@ -154,8 +192,18 @@ func TestHarnessDeadlineIdleCoresTestTheFirstPass(t *testing.T) {
 			objects = run.git(t, "count-objects")
 		case 3:
 			// the whole test has begun, and holds the only core
-			if _, err := os.ReadFile(held); err != nil {
-				t.Error(err)
+			opened := make(chan error, 1)
+			go func() {
+				_, err := os.ReadFile(held)
+				opened <- err
+			}()
+			select {
+			case err := <-opened:
+				if err != nil {
+					t.Error(err)
+				}
+			case <-time.After(60 * time.Second):
+				t.Error("no idle core ran the whole test")
 			}
 			if now := run.git(t, "count-objects"); now != objects {
 				t.Errorf("the repository held %q before the test began and %q after", objects, now)
@@ -181,10 +229,12 @@ func TestHarnessDeadlineIdleCoresTestTheFirstPass(t *testing.T) {
 		t.Fatalf("delivered %+v", results)
 	}
 	run.checkNoCopies(t)
-	for index, want := range map[int]int{3: 0, 4: 0, 8: 1} {
-		if count := strings.Count(router.read(t, index), told); count != want {
-			t.Errorf("call %d was told %d times of the failed test, want %d", index, count, want)
-		}
+	counts := []int{}
+	for index := range router.made() {
+		counts = append(counts, strings.Count(router.read(t, index), told))
+	}
+	if len(counts) != 9 || counts[3] != 0 || counts[4] != 0 || counts[8] != 1 {
+		t.Errorf("its calls were told %v times of the failed test", counts)
 	}
 	if last := router.read(t, 8); !strings.Contains(last, "test_login.TestLogout") {
 		t.Errorf("the agent was not shown which test failed: %s", last)
@@ -235,8 +285,8 @@ func TestHarnessDeadlineIdleCoresAttemptAWaitingStep(t *testing.T) {
 		for _, change := range [][2]string{{"login.py", testGateFixed}, {"test_login.py", strings.Replace(testGateTests, "login(\"dana\"), 200", "login(\"dana\"), 500", 1)}} {
 			attempt := newHarnessScriptedRouter(t)
 			attempt.script(
-				harnessToolsCall([3]string{"plan", AgentToolWorkPlan, `{"goal":"Fix the login","done":"The tests pass","first_pass":["login"],"deadline":"in 20 minutes"}`},
-					testGateWrite(t, "write", change)),
+				harnessToolsCall([3]string{"plan", AgentToolWorkPlan, testGatePlan(t, false)}, testGateWrite(t, "write", change),
+					[3]string{"done", AgentToolWorkPlan, testGatePlan(t, true)}),
 				harnessTextCall("Done."),
 			)
 			router.attempts = append(router.attempts, attempt)

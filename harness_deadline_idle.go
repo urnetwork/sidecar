@@ -24,8 +24,10 @@ import (
 // A clone of the run's files as they stood, with the names git gives them.
 type harnessIdleCopy struct {
 	directory string
-	tree      string
-	commit    string
+	// The commit it stands on, which the run's repository has too. That one has neither the tree nor the commit below.
+	base   string
+	tree   string
+	commit string
 }
 
 // The competing attempts at one step, which all started from the same files.
@@ -94,7 +96,8 @@ const harnessIdleChangeCommand = `tree=$(set -e
 printf '%%s\n' "$tree"
 g diff --no-ext-diff --no-textconv --no-renames --name-status -z %[1]s "$tree" --`
 
-// Takes an attempt's change into the run's files where they still are what the attempt started from.
+// Takes an attempt's change into the run's files where they still are what the attempt started from. They are read as the
+// copy was, from the commit both repositories have.
 const harnessIdleApplyCommand = `now=$(set -e
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
@@ -483,18 +486,22 @@ func (self *harnessAgent) keepIdleAttempt(ctx context.Context, attempts *harness
 		return "", true
 	}
 	note := fmt.Sprintf("While step %q waited, an attempt at it in a copy of the files passed the run's whole test. ", attempts.step.Id)
-	output, err := self.idleCommand(ctx, harnessAttemptSource, fmt.Sprintf(harnessIdleApplyCommand, attempts.copied.commit, attempts.copied.tree, winner.dir, change))
+	output, err := self.idleCommand(ctx, harnessAttemptSource, fmt.Sprintf(harnessIdleApplyCommand, attempts.copied.base, attempts.copied.tree, winner.dir, change))
 	if err == nil && strings.TrimSpace(output) == "applied" {
 		winner.receipt.Status = "selected"
 		self.followFolder(self.workspace, harnessAttemptSource)
 		return note + "Its change is in the workspace now. Verify the result before you report the step.", true
+	}
+	why := "The files have changed since it started"
+	if err != nil {
+		why = "Its change could not be applied"
 	}
 	diff, err := self.enclaveCheckIn(ctx, winner.dir, harnessCheckoutStart+"g diff --no-ext-diff --no-textconv --no-renames "+attempts.copied.tree+" "+change+" --",
 		false, self.attemptAuthorized)
 	if err != nil || diff.TimedOut || diff.ExitCode == nil || *diff.ExitCode != 0 {
 		return "", true
 	}
-	return note + "The files have changed since it started, so its change is not in the workspace. Take what helps the step.\n" +
+	return note + why + ", so its change is not in the workspace. Take what helps the step.\n" +
 		HarnessUntrustedText("attempt", harnessEvidence(self.harness.settings, diff.Stdout)), true
 }
 
@@ -541,7 +548,7 @@ func (self *harnessAgent) closeIdleAttempts(ctx context.Context, attempts *harne
 // Copies the run's files as they stand, on top of the commit the prompt started with.
 func (self *harnessAgent) copyIdle(ctx context.Context, base string) (*harnessIdleCopy, error) {
 	id := NewId()
-	copied := &harnessIdleCopy{directory: "/tmp/ur-idle-" + hex.EncodeToString(id.Bytes())}
+	copied := &harnessIdleCopy{directory: "/tmp/ur-idle-" + hex.EncodeToString(id.Bytes()), base: base}
 	output, err := self.idleCommand(ctx, harnessAttemptSource, fmt.Sprintf(harnessIdleCopyCommand, copied.directory, base))
 	if err == nil {
 		tree, commit, _ := strings.Cut(output, "\n")
