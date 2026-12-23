@@ -329,6 +329,18 @@ func (self *FakeApi) ClientToken(networkId sidecar.Id, clientId sidecar.Id, side
 	})
 }
 
+// A bearer for a person's own device of networkId, as an app's sign-in leaves one: neither strict_exp nor bound, so it
+// proves no ClientKey. An app mints its daemon's child client under it (§5.8's pairing). Synthetic as ClientToken's is.
+func (self *FakeApi) DeviceToken(networkId sidecar.Id, clientId sidecar.Id) string {
+	return self.mintClientToken(&fakeApiClient{
+		networkId:  networkId,
+		clientId:   clientId,
+		deviceId:   sidecar.NewId(),
+		sessionId:  sidecar.NewId(),
+		createTime: self.clock.Now(),
+	})
+}
+
 // Removes the client, as POST /network/remove-client or the reaper does: none of its tokens authenticates after, at
 // any route or as an exchange's subject (§7.8, §7.10).
 func (self *FakeApi) RemoveClient(clientId sidecar.Id) {
