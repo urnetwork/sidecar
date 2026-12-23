@@ -9,7 +9,8 @@
 //	names    what only listed versions name goes: their kind-1 segments and slots, and decrypted copies of their
 //	         content. Every id or content a held version no listed one names also names stays (Live): the kept head's
 //	         re-cited chunk set, a rename, a copy on another ref, a revert. Kind-5 segments stay the purge's
-//	         (I-EVS-9), and statements and served entry versions are never among what a drop names
+//	         (I-EVS-9), and statements and served entry versions are never among what a drop names. Where the content
+//	         of a held version no listed one is unknown, every content stays, since it may be the one named
 //	when     the caller hands the drop once its window passed by this device's clock, with no committed cancel and
 //	         evs not reporting it refused (SidecarExecutedDrop.Executed); a device offline at the drop applies it when
 //	         it syncs, and a second apply deletes nothing more
@@ -43,7 +44,7 @@ type EvsDropHeldVersion struct {
 	Version   uint64
 	// Its entry version, nil for a removal: the segments its chain names and the slots it names.
 	Entry *protocol.EvsEntryVersion
-	// Its content's SHA-256, zero where this device does not know it: a decrypted copy holding these bytes is its.
+	// Its content's SHA-256, zero where this device does not know it.
 	ContentSha256 [sha256.Size]byte
 }
 
@@ -87,6 +88,7 @@ func EvsExecutedDropOf(repoId Id, refId Id, statement *EvsStatement, body []byte
 	drop := &SidecarExecutedDrop{RepoId: repoId, RefId: refId, DropId: dropId, NotBefore: evsTime(history.GetNotBeforeMs()), Mirror: mirror}
 	liveIds := map[string]bool{}
 	liveContents := map[[sha256.Size]byte]bool{}
+	unknownContent := false
 	for _, version := range held {
 		if version == nil || version.Entry == nil {
 			continue
@@ -117,9 +119,8 @@ func EvsExecutedDropOf(repoId Id, refId Id, statement *EvsStatement, body []byte
 			}
 		}
 		if !covered {
-			if version.ContentSha256 != ([sha256.Size]byte{}) {
-				liveContents[version.ContentSha256] = true
-			}
+			liveContents[version.ContentSha256] = true
+			unknownContent = unknownContent || version.ContentSha256 == [sha256.Size]byte{}
 			continue
 		}
 		drop.Versions = append(drop.Versions, &SidecarDroppedVersion{
@@ -133,7 +134,7 @@ func EvsExecutedDropOf(repoId Id, refId Id, statement *EvsStatement, body []byte
 		case SidecarDropContent:
 			var sum [sha256.Size]byte
 			copy(sum[:], object.Id)
-			return liveContents[sum], nil
+			return unknownContent || liveContents[sum], nil
 		}
 		// a kind this build does not know keeps the object
 		return true, nil

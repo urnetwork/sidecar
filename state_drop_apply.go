@@ -77,7 +77,7 @@ type SidecarDroppedVersion struct {
 	// The path as this device names it. Never logged (I-13).
 	Path    string
 	Version uint64
-	// Its entry version's content_sha256: a decrypted copy holding bytes of this hash is a copy of it.
+	// Its entry version's content_sha256, zero where the drop's reader does not know it.
 	ContentSha256 [sha256.Size]byte
 	// The segments its chain names, by id, and the slots it names.
 	SegmentIds [][]byte
@@ -128,6 +128,33 @@ type SidecarExecutedDrop struct {
 // evs does not report it refused. A drop a hold defers on evs is executed (owner decision 184).
 func (self *SidecarExecutedDrop) Executed(now time.Time) bool {
 	return !self.Cancelled && !self.Refused && !now.Before(self.NotBefore)
+}
+
+// A decrypted copy this device keeps outside evs, as what keeps it knows it.
+type SidecarDropCopy struct {
+	// The file it is a copy of: its evs repo and ref, and its path there.
+	RepoId Id
+	RefId  Id
+	Path   string
+	// The SHA-256 of the bytes it holds.
+	ContentSha256 [sha256.Size]byte
+}
+
+// Whether kept is a copy of a listed version, which a holder deletes: a copy of the same file, holding that version's
+// bytes, which no live version shares. Equal bytes alone are never enough: they may be a person's own work, or another
+// file's. A copy whose file is not known is kept, as is one the drop cannot answer for, an error being Live's.
+func (self *SidecarExecutedDrop) DroppedCopy(ctx context.Context, kept *SidecarDropCopy) (bool, error) {
+	if kept == nil || kept.Path == "" || kept.RepoId != self.RepoId || kept.RefId != self.RefId || kept.ContentSha256 == ([sha256.Size]byte{}) {
+		return false, nil
+	}
+	listed := slices.ContainsFunc(self.Versions, func(version *SidecarDroppedVersion) bool {
+		return version.Path == kept.Path && version.ContentSha256 == kept.ContentSha256
+	})
+	if !listed {
+		return false, nil
+	}
+	live, err := self.Live(ctx, SidecarDropObject{Kind: SidecarDropContent, Id: kept.ContentSha256[:]})
+	return err == nil && !live, err
 }
 
 // Whether a decrypted copy holding bytes of SHA-256 sum is a copy of a listed version whose content no live version
@@ -186,8 +213,8 @@ type SidecarDropApplied struct {
 // version's (D-CORE-19): §16.7's restore points (MCP-M10-01's restore_drop.go, since the root cannot import mcp/), mail
 // and record caches. Registered with Sidecar.AddDropHolder. Safe for concurrent use.
 type SidecarDropHolder interface {
-	// Deletes every copy it keeps of the drop's listed versions whose content no live version shares
-	// (SidecarExecutedDrop.DroppedContent). Called again at a later sync for a drop it applied, so idempotent.
+	// Deletes every copy it keeps of the drop's listed versions (SidecarExecutedDrop.DroppedCopy), and no copy it only
+	// knows the bytes of. Called again at a later sync for a drop it applied, so idempotent.
 	ApplyExecutedDrop(ctx context.Context, drop *SidecarExecutedDrop) error
 }
 

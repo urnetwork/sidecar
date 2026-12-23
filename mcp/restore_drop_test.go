@@ -1,10 +1,11 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind
 
 // MCP-M10-01's restore points under an executed drop (§16.7, §5.9's dropped row; D-CORE-19, D-MCP-8, FI-8), on a real
-// worktree: the holder the points hand a network removes each sealed base copy and each held copy whose bytes only
-// the drop's listed versions hold, in a point open in this process and in one on disk alone, so run_restore's dry run
-// names the path dropped and an apply restores nothing of it, while a copy whose bytes a live version shares stays and
-// restores. Sidecar.ApplyExecutedDrop's reach of its holders is CORE's TestDropDeletesRestorePointCopy.
+// worktree: the holder the points hand a network removes each sealed base copy and each held copy of a listed version,
+// the same file of the same ref holding its bytes, in a point open in this process and in one on disk alone, so
+// run_restore's dry run names the path dropped and an apply restores nothing of it, while a copy whose bytes a live
+// version shares stays and restores, and one of another file, or of no recorded file, stays whatever its bytes.
+// Sidecar.ApplyExecutedDrop's reach of its holders is CORE's TestDropDeletesRestorePointCopy.
 
 package mcp
 
@@ -56,11 +57,29 @@ func (self *testRestoreDropHost) apply(t *testing.T, drop *sidecar.SidecarExecut
 	}
 }
 
-// An executed drop listing versions of contents, those of live a live version shares.
-func testRestoreDrop(contents []string, live []string) *sidecar.SidecarExecutedDrop {
-	drop := &sidecar.SidecarExecutedDrop{RepoId: sidecar.NewId(), RefId: sidecar.NewId(), DropId: sidecar.NewId()}
-	for i, content := range contents {
-		drop.Versions = append(drop.Versions, &sidecar.SidecarDroppedVersion{Path: "src/file", Version: uint64(i + 1), ContentSha256: sha256.Sum256([]byte(content))})
+// The directory of an evs ref a test's worktree is a copy of.
+func testRestoreEvsRoot() *restoreEvsRoot {
+	return &restoreEvsRoot{RepoId: sidecar.NewId(), RefId: sidecar.NewId(), Path: "notes"}
+}
+
+// Records what the point's worktree is a copy of.
+func testRestoreRecordEvs(t *testing.T, point *RestorePoint, evs *restoreEvsRoot) {
+	t.Helper()
+	func() {
+		point.stateLock.Lock()
+		defer point.stateLock.Unlock()
+		point.manifest.Evs = evs
+	}()
+	if err := point.saveManifest(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An executed drop on evs's ref listing one version of each path's content there, those of live a live version shares.
+func testRestoreDrop(evs *restoreEvsRoot, contents map[string]string, live []string) *sidecar.SidecarExecutedDrop {
+	drop := &sidecar.SidecarExecutedDrop{RepoId: evs.RepoId, RefId: evs.RefId, DropId: sidecar.NewId()}
+	for path, content := range contents {
+		drop.Versions = append(drop.Versions, &sidecar.SidecarDroppedVersion{Path: evs.Path + "/" + path, Version: 1, ContentSha256: sha256.Sum256([]byte(content))})
 	}
 	liveSums := [][]byte{}
 	for _, content := range live {
@@ -81,6 +100,8 @@ func TestRestoreDroppedConflict(t *testing.T) {
 	env.write("draft.txt", "a draft only the drop's versions held\n")
 	env.write("shared.txt", "a draft a live version shares\n")
 	point := env.open()
+	evs := testRestoreEvsRoot()
+	testRestoreRecordEvs(t, point, evs)
 	env.hookedWrite("toolu_1", "draft.txt", "edited\n")
 	env.hookedWrite("toolu_2", "shared.txt", "edited too\n")
 	host := &testRestoreDropHost{network: env.network, identity: &sidecar.SidecarIdentity{NetworkId: env.networkId, SidecarId: sidecar.NewId()}}
@@ -129,7 +150,9 @@ func TestRestoreDroppedConflict(t *testing.T) {
 	}
 
 	// the drop executes while the hold is live
-	drop := testRestoreDrop([]string{"a draft only the drop's versions held\n", "a draft a live version shares\n"}, []string{"a draft a live version shares\n"})
+	drop := testRestoreDrop(evs, map[string]string{
+		"draft.txt": "a draft only the drop's versions held\n", "shared.txt": "a draft a live version shares\n",
+	}, []string{"a draft a live version shares\n"})
 	host.apply(t, drop)
 	if present(draftBase.Copy) || !present(sharedBase.Copy) {
 		t.Fatalf("after the drop: the draft's copy %v, the shared one's %v", present(draftBase.Copy), present(sharedBase.Copy))
@@ -178,7 +201,8 @@ func TestRestoreDroppedConflict(t *testing.T) {
 func TestRestoreDropReachesAPointOnDiskAlone(t *testing.T) {
 	env := newRestoreTestEnv(t)
 	env.write("draft.txt", "a draft only the drop's versions held\n")
-	env.open()
+	evs := testRestoreEvsRoot()
+	testRestoreRecordEvs(t, env.open(), evs)
 	env.hookedWrite("toolu_1", "draft.txt", "edited\n")
 	// a restart: a registry holding nothing open
 	env.points = env.newPoints()
@@ -186,7 +210,7 @@ func TestRestoreDropReachesAPointOnDiskAlone(t *testing.T) {
 	if _, err := env.points.AddDropHolder(host); err != nil {
 		t.Fatal(err)
 	}
-	host.apply(t, testRestoreDrop([]string{"a draft only the drop's versions held\n"}, nil))
+	host.apply(t, testRestoreDrop(evs, map[string]string{"draft.txt": "a draft only the drop's versions held\n"}, nil))
 	point := env.open()
 	plan, err := point.Plan(context.Background(), nil)
 	if err != nil {
@@ -206,11 +230,13 @@ func TestRestoreDropKeepsWhatItCannotJudge(t *testing.T) {
 	point := env.open()
 	host := &testRestoreDropHost{network: env.network, identity: &sidecar.SidecarIdentity{NetworkId: env.networkId, SidecarId: sidecar.NewId()}}
 	env.points.AddDropHolder(host)
+	evs := testRestoreEvsRoot()
+	testRestoreRecordEvs(t, point, evs)
 	base, err := point.BaseOf(context.Background(), "draft.txt")
 	if err != nil || base.Copy == "" {
 		t.Fatalf("base %+v %v", base, err)
 	}
-	drop := testRestoreDrop([]string{"a draft only the drop's versions held\n"}, nil)
+	drop := testRestoreDrop(evs, map[string]string{"draft.txt": "a draft only the drop's versions held\n"}, nil)
 	failure := errors.New("the mirror cannot be read")
 	drop.Live = func(ctx context.Context, object sidecar.SidecarDropObject) (bool, error) { return false, failure }
 	host.stateLock.Lock()
@@ -221,5 +247,53 @@ func TestRestoreDropKeepsWhatItCannotJudge(t *testing.T) {
 	}
 	if ok, err := point.copyPresent(base.Copy); err != nil || !ok {
 		t.Errorf("a copy the drop could not judge went: %v %v", ok, err)
+	}
+}
+
+// A point's copies are a person's uncommitted work, so one whose bytes a dropped version held stays unless the point
+// says it is a copy of that very file: with nothing recorded, as every point today, and with another repo, ref or
+// path recorded.
+func TestRestoreDropNeverTakesACopyByItsBytesAlone(t *testing.T) {
+	content := "a draft a dropped version also held\n"
+	evs := testRestoreEvsRoot()
+	drop := testRestoreDrop(evs, map[string]string{"draft.txt": content}, nil)
+	for what, recorded := range map[string]*restoreEvsRoot{
+		"nothing recorded": nil,
+		"another repo":     {RepoId: sidecar.NewId(), RefId: evs.RefId, Path: evs.Path},
+		"another ref":      {RepoId: evs.RepoId, RefId: sidecar.NewId(), Path: evs.Path},
+		"another path":     {RepoId: evs.RepoId, RefId: evs.RefId, Path: "elsewhere"},
+	} {
+		env := newRestoreTestEnv(t)
+		env.write("draft.txt", content)
+		point := env.open()
+		testRestoreRecordEvs(t, point, recorded)
+		env.preToolUse("Write", "toolu_1", map[string]any{"file_path": env.dir + "/draft.txt", "content": "again\n"})
+		host := &testRestoreDropHost{network: env.network, identity: &sidecar.SidecarIdentity{NetworkId: env.networkId, SidecarId: sidecar.NewId()}}
+		if _, err := env.points.AddDropHolder(host); err != nil {
+			t.Fatal(err)
+		}
+		host.apply(t, drop)
+		base, err := point.BaseOf(context.Background(), "draft.txt")
+		if err != nil || base.Copy == "" {
+			t.Fatalf("%s: the base %+v %v", what, base, err)
+		}
+		names := []string{base.Copy}
+		func() {
+			point.stateLock.Lock()
+			defer point.stateLock.Unlock()
+			for _, hold := range point.holds {
+				for _, file := range hold.files {
+					names = append(names, file.copyName)
+				}
+			}
+		}()
+		if len(names) != 2 {
+			t.Fatalf("%s: %d copies", what, len(names))
+		}
+		for _, name := range names {
+			if present, err := point.copyPresent(name); err != nil || !present {
+				t.Errorf("%s: a copy with a dropped version's bytes went: %v", what, err)
+			}
+		}
 	}
 }
