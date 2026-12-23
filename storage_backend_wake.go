@@ -658,7 +658,13 @@ func (self *StorageWakePush) hintSidecars(ctx context.Context, sidecarIds []conn
 	if self.wake == nil || hint == nil || !ValidSidecarHintTopic(hint.Topic) {
 		return nil
 	}
-	for _, sidecarId := range self.router.streamlessSidecars(sidecarIds) {
+	streaming, streamless := self.router.sidecarStreams(sidecarIds)
+	for sidecarId, clientId := range streaming {
+		self.keepGiven(clientId, sidecarId, hint, stillNeeded)
+		// a stream that ended since the look above heard nothing of the hint just kept
+		self.queueWake(clientId, sidecarId, hint, stillNeeded)
+	}
+	for _, sidecarId := range streamless {
 		self.queueWake(Id{}, sidecarId, hint, stillNeeded)
 	}
 	return nil
@@ -797,12 +803,12 @@ func (self *StorageHintRouter) streamlessClients(clientIds []connect.Id) []Id {
 	return streamless
 }
 
-// Those of sidecarIds no open stream serves, each once, in the order named: one no stream has named, or one whose
-// client has none open.
-func (self *StorageHintRouter) streamlessSidecars(sidecarIds []connect.Id) []Id {
+// The client of each of sidecarIds that an open stream serves, and those that none does, each once, in the order named:
+// one no stream has named, or one whose client has none open.
+func (self *StorageHintRouter) sidecarStreams(sidecarIds []connect.Id) (streaming map[Id]Id, streamless []Id) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	streamless := []Id{}
+	streaming, streamless = map[Id]Id{}, []Id{}
 	seen := map[Id]bool{}
 	for _, connectSidecarId := range sidecarIds {
 		sidecarId := Id(connectSidecarId)
@@ -812,12 +818,13 @@ func (self *StorageHintRouter) streamlessSidecars(sidecarIds []connect.Id) []Id 
 		seen[sidecarId] = true
 		if clientId, ok := self.sidecarClientIds[sidecarId]; ok {
 			if client, ok := self.clients[clientId]; ok && 0 < len(client.streams) {
+				streaming[sidecarId] = clientId
 				continue
 			}
 		}
 		streamless = append(streamless, sidecarId)
 	}
-	return streamless
+	return streaming, streamless
 }
 
 // A wake for a store this Sidecar holds: its Send this Sidecar's own SidecarApi.SidecarHint, on its token, its own

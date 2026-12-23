@@ -281,6 +281,36 @@ func TestStorageWakeAsksForWhatALostStreamTook(t *testing.T) {
 	}
 }
 
+// The same for a hint that names the sidecar and not its client, as the wake for a paired device's mail does.
+func TestStorageWakeAsksForWhatALostStreamTookByItsSidecar(t *testing.T) {
+	api := &storageWakeTestApi{}
+	world := storageWakeTestNew(t, api, nil)
+	networkId := sidecar.NewId()
+	phone, closed := storageTestAdmittedPeer(networkId), storageTestAdmittedPeer(networkId)
+	streams := map[*sidecar.StoragePeer]*sidecar.StorageHintStream{}
+	topic := sidecar.PushTopicEvs(sidecar.NewId())
+	for _, peer := range []*sidecar.StoragePeer{phone, closed} {
+		stream, err := world.push.OpenStream(peer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		streams[peer] = stream
+		if err := world.push.HintSidecars(t.Context(), []connect.Id{connect.Id(peer.SidecarId)}, storageTestHint(topic, 5, "")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if stats, _ := world.wake.Stats(); stats.PendingCount != 0 {
+		t.Fatalf("an open stream was woken: %+v", stats)
+	}
+	streams[closed].Close()
+	streams[phone].Lose()
+	world.sendBatch(t, 1)
+	want := sidecar.SidecarHintItem{SidecarId: phone.SidecarId, Topic: topic, Version: "5", Kind: "EVS_HEAD_CHANGED"}
+	if items := api.call(t, 0); len(items) != 1 || *items[0] != want {
+		t.Fatalf("api was asked for %+v, want %+v", items, want)
+	}
+}
+
 // A 429 puts the call's items back and waits its retry_after_ms, the next call carrying the newest version; an item
 // api refuses alone is dropped.
 func TestStorageWakeWaitsRetryAfterOnRateLimit(t *testing.T) {
