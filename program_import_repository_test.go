@@ -6,6 +6,8 @@
 package sidecar_test
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -396,6 +398,47 @@ func TestProgramImportRepositoryOpensPastItsOwnPush(t *testing.T) {
 		if !world.imported.RoomLogged("push 1 of a branch is held", branch) || !world.imported.RoomLogged("a branch moved since the clone fetched it", branch) {
 			t.Fatal("the room's own log does not say what held")
 		}
+	}
+}
+
+// A repository keeps its search index and its LFS objects on refs of their own beside its branches, and any device of
+// it writes them at any time, the room's own too: they close no Git to the room and hold nothing of its history, and
+// its Git still can't push onto one. A ref of files that is neither stays unproved, and the room's log says so.
+func TestProgramImportRepositoryOpensBesideTheIndex(t *testing.T) {
+	ctx := t.Context()
+	world := newTestImportRepositoryWorld(t, &testImportRepositoryArgs{})
+	device, owner := world.enclave.SidecarId, world.person.SidecarId
+	branch, _ := world.push("limits", "Add rate limits")
+	repo := world.enclave.Client.Repo(world.world.RepoId())
+	if _, err := repo.WritePaths(ctx, &sidecar.EvsWritePathsArgs{RefName: sidecar.EvsIndexRefName, Writes: []*sidecar.EvsPathWrite{{
+		Path: "i1/b/20340/w/aa/" + strings.Repeat("aa", 16) + "/0", Content: strings.NewReader("index"),
+		Options: &sidecar.EvsWriteOptions{Reserved: sidecar.EvsReservedIndex},
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.imported.OpensInRoom(ctx, owner, device); err != nil {
+		t.Fatalf("beside the search index: %v", err)
+	}
+	object := []byte("a large file")
+	if _, err := sidecar.NewEvsLfsStore(repo).Put(ctx, sha256.Sum256(object), int64(len(object)), bytes.NewReader(object)); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.imported.PushesInRoom(ctx, world.work, branch+"-next", nil, owner, device); err != nil {
+		t.Fatalf("a new branch beside the search index and an LFS object: %v", err)
+	}
+	for _, name := range [][]byte{sidecar.EvsIndexRefName, sidecar.EvsLfsRefName} {
+		if err := world.imported.PushesInRoom(ctx, world.work, string(name), nil, owner, device); !errors.Is(err, sidecar.ErrHarnessHoldUnavailable) {
+			t.Fatalf("a push onto %s: %v", name, err)
+		}
+	}
+	if _, err := repo.Write(ctx, &sidecar.EvsWriteArgs{RefName: []byte("cards"), Path: "a.md", Content: strings.NewReader("a card"), Size: 6}); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.imported.OpensInRoom(ctx, owner, device); !errors.Is(err, sidecar.ErrHarnessHoldUnavailable) {
+		t.Fatalf("beside a ref of files: %v", err)
+	}
+	if !world.imported.RoomLogged("a ref that is no Git branch", branch) {
+		t.Fatal("the room's own log does not say what held")
 	}
 }
 
