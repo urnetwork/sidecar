@@ -15497,7 +15497,11 @@ The value is "scrubben from audit logs and session logs" (R-HUMAN-3; D-HUMAN-4):
 records   the audit log, the session entries, EVS and transcripts keep the stand-in as the agent wrote it in
           its call, and beside the run an entry that the person answered or declined: who, on which device,
           when, and how each field was filled, typed or picked, a picked one being the run's or saved; never
-          the value, the field's label or its destination. Coverage keeps the counts alone (37.22)
+          the value, the field's label or its destination. Coverage keeps the counts alone (37.22). In a run of
+          ur's own agents it is a session entry off the model's path; in an attached harness's, a `hook_event`
+          entry named `human_input`, source observed, which the daemon seals in the person's vault alone. An
+          answer that isn't kept fills nothing, and a command the person types at their own terminal, which is
+          of no run, has none
 list      for the length of the run, the value's HMAC, length and fingerprint join the run's own list (37.6),
           so an echo in a result, as written or in any form 37.5 decodes, is redacted before the model, the
           record or the screen sees it; an echo transformed past those forms, split or rotated, can still
