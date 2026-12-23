@@ -1010,7 +1010,10 @@ func (self *ComputeDirectSettleJob) Run(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("%s: %w", spec.id, err))
 		}
 		if unread != nil && 0 < openCount {
-			self.settler.alarm(ComputeAlarmDirectSettleUnread, "%d direct calls of %s are due and cannot be asked about here, so they stay held and uncharged until their day ends: %v", openCount, spec.id, unread)
+			if !errors.Is(unread, sidecar.ErrComputePolicyUnconfirmed) {
+				// a process that just started waits for its policy with calls open, which is no fault of a deployment's
+				self.settler.alarm(ComputeAlarmDirectSettleUnread, "%d direct calls of %s are due and cannot be asked about here, so they stay held and uncharged until their day ends: %v", openCount, spec.id, unread)
+			}
 			errs = append(errs, fmt.Errorf("%s: %d direct calls are due and cannot be asked about: %w", spec.id, openCount, unread))
 		}
 		if ctx.Err() != nil {
