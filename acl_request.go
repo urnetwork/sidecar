@@ -380,6 +380,46 @@ func aclRequestSrcNamesNetwork(rule *protocol.AclRequestRule, networkId Id) bool
 	return false
 }
 
+// Whether a requests rule's src names some network but networkId: network:*, or network:<net>, whose atom's row holds
+// that network (acl_compile_atoms.go).
+func (self *AclState) requestSrcNamesAnotherNetwork(rule *protocol.AclRequestRule, networkId []byte) bool {
+	wildcard := aclNetworkWildcardAtom()
+	for _, atomBytes := range rule.GetSrcAtoms() {
+		if bytes.Equal(atomBytes, wildcard.Bytes()) {
+			return true
+		}
+		for _, row := range self.rows.GetAtoms() {
+			if bytes.Equal(row.GetAtom(), atomBytes) &&
+				slices.ContainsFunc(row.GetNetworkIds(), func(named []byte) bool { return !bytes.Equal(named, networkId) }) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Whether the policy could grant dst, resources of this network, to another network that is not known yet: what an
+// invite asks before its code is made (§8.11). Some requests rule must name a network in its src, give every action and
+// cover every destination, as MatchAclRequest asks of the share's grant once a network accepted; ErrAclRequestNoMatch
+// where none does. It is no grant and decides none: the network that accepts may be another than the one a rule names,
+// and the grant is matched again, for it, when the share is activated.
+func MatchAclShareInvite(state *AclState, subject Id, dst []*protocol.AclTarget, allow []protocol.AclAction, now time.Time) error {
+	if state == nil || len(dst) == 0 || len(allow) == 0 {
+		return fmt.Errorf("%w: an empty ask", ErrAclRequestNoMatch)
+	}
+	requester := state.sidecarState(subject)
+	if requester == nil || requester.hardDeny(now.UnixMilli()) != 0 {
+		return fmt.Errorf("%w: a subject that does not stand", ErrAclRequestNoMatch)
+	}
+	networkId := state.view.Genesis().GetNetworkId()
+	for _, rule := range state.rows.GetRequests() {
+		if state.requestSrcNamesAnotherNetwork(rule, networkId) && aclRequestGivesActions(rule, allow) && state.requestCovers(rule, requester, dst) {
+			return nil
+		}
+	}
+	return ErrAclRequestNoMatch
+}
+
 // Whether a requests rule takes the ask: the requester in its src, or for a share its network named by the src, every
 // action among its own, every destination inside one of its targets. A share's outbound half names its network alone,
 // which the src took, so its targets are not asked.
@@ -412,15 +452,25 @@ func (self *AclState) requestTakes(rule *protocol.AclRequestRule, requester *acl
 	if !inSrc {
 		return false
 	}
-	for _, action := range ask.Allow {
+	if !aclRequestGivesActions(rule, ask.Allow) {
+		return false
+	}
+	return shareOutbound || self.requestCovers(rule, requester, ask.Dst)
+}
+
+// Whether every action is among the rule's own.
+func aclRequestGivesActions(rule *protocol.AclRequestRule, actions []protocol.AclAction) bool {
+	for _, action := range actions {
 		if !slices.Contains(rule.GetActions(), uint32(action)) {
 			return false
 		}
 	}
-	if shareOutbound {
-		return true
-	}
-	for _, target := range ask.Dst {
+	return true
+}
+
+// Whether every destination is inside one of the rule's targets, for the requester.
+func (self *AclState) requestCovers(rule *protocol.AclRequestRule, requester *aclSidecarState, dst []*protocol.AclTarget) bool {
+	for _, target := range dst {
 		if !slices.ContainsFunc(rule.GetTargets(), func(ruleTarget *protocol.AclTarget) bool {
 			return self.requestTargetCovers(ruleTarget, target, requester)
 		}) {
