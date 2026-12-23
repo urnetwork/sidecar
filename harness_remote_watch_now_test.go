@@ -11,21 +11,57 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// One who watches another device's session from now on, over a real link. A dialog that waits comes once, and then what was
-// said after it. An approval doesn't cross, so nothing old comes for one. A dialog that was answered before the watch
-// brings nothing back, whether or not its asker has said so yet.
+// Every harness keeps its events from its making on, so the first watch finds a dialog that was raised before anybody asked
+// for them. Nothing here opens the log before the dialog: NewHarness did.
+func TestHarnessWatchFromNowBeforeAnyView(t *testing.T) {
+	world := newHarnessTestWorld(t, newHarnessScriptedRouter(t), nil, nil)
+	agent := world.agent(t, &HarnessAgentSpec{Name: "writer"})
+	log := harnessCollect(t, agent)
+	broker, runId := world.harness.UiBroker(), agent.Run().Id()
+	defer broker.AttachPerson(runId)()
+	retry := HarnessFailureRetry
+	answers := harnessAskAsync(broker, runId, agent.Id(), &HarnessUiRequest{Id: "failed", Method: HarnessUiSelect, Options: []string{retry}})
+	log.until(t, HarnessEventUiRequest)
+	mustEmit(t, world.harness, agent.Id(), NewHarnessAgentStartEvent())
+
+	// the first view of this harness, as a watch from another device begins
+	view := world.harness.viewLog()
+	seq := world.harness.stamper.seqOf(agent.Id())
+	after := view.beginNow(agent.Id(), seq, broker.waitingRelayed(runId))
+	read := view.read(agent.Id(), after, 64, 1<<20)
+	if read.gap || len(read.events) < 2 {
+		t.Fatalf("it begins after %d of %d: gap %t, %d events", after, seq, read.gap, len(read.events))
+	}
+	if request := harnessTestEventOf(t, read.events[0]).UiRequest(); request == nil || request.Id != "failed" {
+		t.Fatalf("it begins with %s", read.events[0])
+	}
+	if err := broker.Respond(&HarnessUiResponse{Id: "failed", Value: &retry}); err != nil {
+		t.Fatal(err)
+	}
+	if answer := harnessAwaitAnswer(t, answers); answer.err != nil {
+		t.Fatal(answer.err)
+	}
+}
+
+// One who watches another device's session from now on, over a real link, the first to look at it. A dialog that waits comes
+// once, and then what was said after it. An approval doesn't cross, so nothing old comes for one. A dialog that was answered
+// before the watch brings nothing back, whether or not its asker has said so yet.
 func TestHarnessWatchFromNowOverSsh(t *testing.T) {
 	devices := newTestSshDevices(t)
 	testHarnessManagementHost(t, devices, false)
 	h := devices.server.target
-	h.viewLog()
+	// as NewHarness makes it (TestHarnessWatchFromNowBeforeAnyView)
+	h.view.Store(newHarnessViewLog(h.settings))
 	agentId, runId := devices.agent.id, devices.agent.run.Id()
 	name := agentId.String()
-	answered, told := make(chan struct{}), make(chan struct{})
+	asked, answered, told := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	h.ui = NewHarnessUiBroker(&HarnessUiBrokerArgs{Emit: func(agentId Id, event *HarnessEvent) error {
 		if event.Type == HarnessEventUiResponse {
 			close(answered)
 			<-told
+		}
+		if event.Type == HarnessEventUiRequest {
+			defer close(asked)
 		}
 		return h.Emit(agentId, event)
 	}})
@@ -76,22 +112,19 @@ func TestHarnessWatchFromNowOverSsh(t *testing.T) {
 	}
 
 	say(NewHarnessAgentStartEvent())
-	say(newHarnessEventOf(HarnessEventApprovalPending, "approvalId", "one"))
-	say(NewHarnessAgentStartEvent())
-	next, end := watch(3)
 	retry := HarnessFailureRetry
 	answers := harnessAskAsync(h.ui, runId, agentId, &HarnessUiRequest{Id: "failed", Method: HarnessUiSelect, Options: []string{retry}})
-	next(4, HarnessEventUiRequest)
+	<-asked
+	say(NewHarnessAgentStartEvent())
+	next, end := watch(1)
+	next(2, HarnessEventUiRequest)
+	next(3, HarnessEventAgentStart)
+	say(NewHarnessAgentStartEvent())
+	next(4, HarnessEventAgentStart)
 	end()
 
+	say(newHarnessEventOf(HarnessEventApprovalPending, "approvalId", "one"))
 	say(NewHarnessAgentStartEvent())
-	next, end = watch(3)
-	next(4, HarnessEventUiRequest)
-	next(5, HarnessEventAgentStart)
-	say(NewHarnessAgentStartEvent())
-	next(6, HarnessEventAgentStart)
-	end()
-
 	if err := h.ui.Respond(&HarnessUiResponse{Id: "failed", Value: &retry}); err != nil {
 		t.Fatal(err)
 	}
