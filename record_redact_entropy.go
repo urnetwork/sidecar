@@ -17,7 +17,7 @@ var redactEntropyRule = &redactRule{
 	keywords: []string{"access", "api", "auth", "key", "credential", "creds", "passwd", "password", "secret", "token"},
 	pattern: "(?i)(?:access|auth|(?-i:[Aa]pi|API)|credential|creds|key|passw(?:or)?d|secret|token)(?:[ \\t\\w.-]{0,20})" +
 		"[\\s'\"]{0,3}(?:=|>|:{1,3}=|\\|\\||:|=>|\\?=|,)[\\x60'\"\\s=]{0,5}([\\w.=-]{10,150}|[a-z0-9][a-z0-9+/]{11,}={0,3})" +
-		redactTokenEnd,
+		redactValueEnd,
 	entropy:     3.5,
 	sentenceEnd: true,
 	allow:       []string{"^[a-zA-Z_.-]+$"},
