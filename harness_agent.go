@@ -603,6 +603,10 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	// the selected model's verified record picks the strength, and the strength the prompt and the tools (harness_strength_prompt.go)
 	strength := self.selectionStrength(resolution)
 	controls := self.selectedSettings(resolution)
+	if start.template.isMeasured() {
+		// how busy the host is decides which command becomes a job, and it must change nothing an arm reads (§41.19)
+		controls.Jobs = HarnessSwitchOff
+	}
 	skillText = self.withThreadGuidance(strength, controls, skillText)
 	toolSet, err := scheduled.toolSet(self.settings.parallelFor(controls), self.tools, strength, controls.TypedTools.enabled(false), profile, toolCeiling, skillText,
 		harnessToolBudget(self.settings, resolution.Entry))
