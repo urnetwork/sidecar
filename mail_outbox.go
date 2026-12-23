@@ -169,6 +169,12 @@ func mailOutboxSendIdOfReader(message io.Reader) (Id, bool) {
 	if !ok {
 		return Id{}, false
 	}
+	return mailOutboxSendIdOfMessageId(messageId)
+}
+
+// The send a Message-ID without its brackets names, as an IndexEntry holds one; false for any other form, that of mail
+// to the network's own addresses alone among them, whose id starts with a digit this base32 has not.
+func mailOutboxSendIdOfMessageId(messageId string) (Id, bool) {
 	local, _, found := strings.Cut(messageId, "@")
 	if !found {
 		return Id{}, false

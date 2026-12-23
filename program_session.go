@@ -123,38 +123,45 @@ func (self *ProgramStore) programRunBinding(ctx context.Context, runId Id) (*pro
 		}
 	}
 
+	// Reads the remaining nodes of this run and, for a local continuation, its signed source run.
 	var binding *programRunBinding
-	deferred := map[[sha256.Size]byte]bool{}
-	if err := self.viewProgramRun(ctx, vaultId, runId, func(log *recordReadLog, root *RecordReadEntry, entries []*RecordReadEntry) error {
-		var err error
-		binding, err = checkedProgramRun(ctx, log, runId, leaf, root, entries, deferred)
-		return err
+	if err := self.viewFetched(ctx, vaultId, func(deferred map[[sha256.Size]byte]bool) error {
+		if err := self.viewProgramRun(ctx, vaultId, runId, func(log *recordReadLog, root *RecordReadEntry, entries []*RecordReadEntry) error {
+			var err error
+			binding, err = checkedProgramRun(ctx, log, runId, leaf, root, entries, deferred)
+			return err
+		}); err != nil {
+			return err
+		}
+		return checkVault()
 	}); err != nil {
-		return nil, err
-	}
-	if err := checkVault(); err != nil {
-		return nil, err
-	}
-	if len(deferred) == 0 {
-		return binding, nil
-	}
-	// Read the remaining nodes of this run and, for a local continuation, its signed source run.
-	if _, err := reader.FetchBodies(ctx, vaultId, func(entry *RecordReadEntry) bool {
-		return deferred[entry.Leaf]
-	}); err != nil {
-		return nil, err
-	}
-	if err := self.viewProgramRun(ctx, vaultId, runId, func(log *recordReadLog, root *RecordReadEntry, entries []*RecordReadEntry) error {
-		var err error
-		binding, err = checkedProgramRun(ctx, log, runId, leaf, root, entries, nil)
-		return err
-	}); err != nil {
-		return nil, err
-	}
-	if err := checkVault(); err != nil {
 		return nil, err
 	}
 	return binding, nil
+}
+
+// Runs view until it names no body of the vault that is still to be read, fetching the ones it names in between. A run
+// that goes on writes while its entries are read, so each view can name bodies the one before it had no entry of.
+func (self *ProgramStore) viewFetched(ctx context.Context, vaultId Id, view func(deferred map[[sha256.Size]byte]bool) error) error {
+	fetched := map[[sha256.Size]byte]bool{}
+	for {
+		deferred := map[[sha256.Size]byte]bool{}
+		if err := view(deferred); err != nil {
+			return err
+		}
+		if len(deferred) == 0 {
+			return nil
+		}
+		for leaf := range deferred {
+			if fetched[leaf] {
+				return fmt.Errorf("%w: a body of its run is not readable here", ErrProgramRunUnavailable)
+			}
+		}
+		if _, err := self.record.Reader().FetchBodies(ctx, vaultId, func(entry *RecordReadEntry) bool { return deferred[entry.Leaf] }); err != nil {
+			return err
+		}
+		fetched = deferred
+	}
 }
 
 // Views the first entry and the other session entries of this locally written run under the reader's locks.
@@ -163,23 +170,67 @@ func (self *ProgramStore) viewProgramRun(ctx context.Context, vaultId Id, runId 
 	return self.viewProgramWriter(ctx, vaultId, self.record.writer.sidecarId, runId, view)
 }
 
+// Where this device's reading of a writer's record stood when a view needed it read to its end.
+type programRecordBehindError struct {
+	complete, forked      bool
+	read, highest, pinned uint64
+}
+
+func (self *programRecordBehindError) Error() string {
+	return fmt.Sprintf("%s: its writer's record is read to entry %d of %d here, pinned at %d, forked %t, the last sync whole %t",
+		ErrProgramRunUnavailable, self.read, self.highest, self.pinned, self.forked, self.complete)
+}
+
+func (self *programRecordBehindError) Unwrap() error { return ErrProgramRunUnavailable }
+
 // QD-2074 also checks a remote parent in this member's authenticated
-// vault. Only that private verifier can select another writer.
+// vault. Only that private verifier can select another writer. Another reader's sync that stopped halfway leaves the
+// record short of its end, so the view syncs it itself, and gives up where that brings it no further.
 func (self *ProgramStore) viewProgramWriter(ctx context.Context, vaultId, writer, runId Id,
 	view func(log *recordReadLog, root *RecordReadEntry, entries []*RecordReadEntry) error) error {
-	result := ErrProgramRunUnavailable
+	var stood programRecordBehindError
+	for tried := false; ; tried = true {
+		err := self.viewProgramWriterOnce(ctx, vaultId, writer, runId, view)
+		var behind *programRecordBehindError
+		if !errors.As(err, &behind) || tried && *behind == stood {
+			return err
+		}
+		stood = *behind
+		if err := self.record.Reader().Sync(ctx, vaultId); err != nil {
+			return err
+		}
+	}
+}
+
+// One view of the run as this device's last sync left its writer's record.
+func (self *ProgramStore) viewProgramWriterOnce(ctx context.Context, vaultId, writer, runId Id,
+	view func(log *recordReadLog, root *RecordReadEntry, entries []*RecordReadEntry) error) error {
+	behind := &programRecordBehindError{}
+	var result error = behind
 	if err := self.record.Reader().viewSynced(ctx, vaultId, nil, func(log *recordReadLog) {
-		if log == nil || !log.complete || log.pins == nil {
+		if log == nil {
 			return
 		}
+		behind.complete = log.complete
 		chain := log.writerChains[writer]
-		if chain == nil || len(chain.forkedLeafs) != 0 {
+		if chain == nil {
 			return
 		}
 		head := programVerifiedHead(log, chain, RecordChainHead{})
-		if head.Seq == 0 || head.Seq != chain.highest() || log.pins.writerHeads[writer] != head {
+		behind.read, behind.highest, behind.forked = head.Seq, chain.highest(), len(chain.forkedLeafs) != 0
+		if log.pins == nil {
 			return
 		}
+		pin, err := self.record.Reader().pinnedHead(log, writer)
+		if err != nil {
+			result = err
+			return
+		}
+		behind.pinned = pin.Seq
+		if !log.complete || behind.forked || head.Seq == 0 || head.Seq != behind.highest || pin != head {
+			return
+		}
+		result = fmt.Errorf("%w: its writer's record holds no whole run of it", ErrProgramRunUnavailable)
 		if root, entries := localProgramRun(log, writer, runId); root != nil {
 			result = view(log, root, entries)
 		}
@@ -364,7 +415,7 @@ func checkedProgramEntries(ctx context.Context, root *RecordReadEntry, body *pro
 		// and a prompt from another agent still names the receiving agent here.
 		if binding != nil && (RecordSource(entry.Header.Header.GetSource()) != RecordSourceObserved ||
 			!bytes.Equal(entry.Header.Header.GetAgentId(), binding.agentId[:])) {
-			return nil, ErrProgramRunUnavailable
+			return nil, fmt.Errorf("%w: an entry of it is not its agent's own", ErrProgramRunUnavailable)
 		}
 		if deferred != nil && entry.State == RecordEntryDeferred {
 			deferred[entry.Leaf] = true
@@ -374,7 +425,7 @@ func checkedProgramEntries(ctx context.Context, root *RecordReadEntry, body *pro
 		if entry.BodyInvalid || proto.Unmarshal(entry.Body, child) != nil ||
 			len(child.GetParentNodeId()) == 0 || len(child.GetParentRunId()) != 0 ||
 			bytes.Equal(child.GetNodeId(), body.GetNodeId()) {
-			return nil, ErrProgramRunUnavailable
+			return nil, fmt.Errorf("%w: a later entry of it does not read as one", ErrProgramRunUnavailable)
 		}
 		if binding == nil || len(deferred) != 0 {
 			// Legacy absence needs no ancestry proof. With missing bodies the
@@ -385,7 +436,7 @@ func checkedProgramEntries(ctx context.Context, root *RecordReadEntry, body *pro
 		parent := nodes[recordIdOf(child.GetParentNodeId())]
 		if (entry.State != RecordEntryLive && entry.State != RecordEntryArchived) ||
 			id == (Id{}) || nodes[id] != nil || parent == nil {
-			return nil, ErrProgramRunUnavailable
+			return nil, fmt.Errorf("%w: an entry of it follows none of its earlier ones", ErrProgramRunUnavailable)
 		}
 		args := &SessionNodeCheckArgs{ParentChainSha256: parent.GetChainSha256()}
 		if same := child.GetSameAs(); len(same) != 0 {
@@ -512,6 +563,15 @@ type HarnessPrograms interface {
 	RecordPromptProgram(ctx context.Context, start *ProgramPromptStart) error
 }
 
+// Captures a prompt for the run it opens, where a Harness's programs can. A program's prompt is redacted before the
+// run journals it, so this is where the redaction list first meets what the person pasted, and its question is the
+// run's (§37.7).
+type harnessPromptCaptures interface {
+	capturePromptProgram(runId Id, text string, fallback string) (*ProgramPromptStart, error)
+}
+
+var _ harnessPromptCaptures = (*ProgramSession)(nil)
+
 // A new session's prompt program as its first prompt starts it.
 type ProgramPromptStart struct {
 	// Private until prepared for the encrypted vault or its sealed retry.
@@ -564,28 +624,55 @@ func NewProgramSession(args *ProgramSessionArgs) (*ProgramSession, error) {
 
 // See HarnessPrograms. The whole text is redacted before any line is taken, so a secret across a cut leaves nothing.
 func (self *ProgramSession) PromptProgramName(text string, fallback string) string {
-	_, name := self.redactedPrompt(text, fallback)
+	_, name := self.redactedPrompt(nil, text, fallback)
 	return name
 }
 
-// Computes both fields from one redaction, before cutting the first line to the name limit.
-func (self *ProgramSession) redactedPrompt(text string, fallback string) (string, string) {
+// Where the redaction list meets the prompt that opens runId.
+func programPromptWhere(runId Id) *RedactWhere {
+	return &RedactWhere{RunId: &runId, Place: programPromptRedactPlace}
+}
+
+// The place of a prompt in the redaction list, as the record's own prompts have it.
+const programPromptRedactPlace = "prompt"
+
+// Computes both fields from one redaction, before cutting the first line to the name limit. where is the run the text
+// opens, nil for none.
+func (self *ProgramSession) redactedPrompt(where *RedactWhere, text string, fallback string) (string, string) {
 	redactor, err := self.redactor()
 	if err != nil || redactor == nil {
 		return "", programPromptLine(fallback, self.settings)
 	}
-	redacted, _ := redactor.RedactKind(RecordKindProgram, []byte(text))
+	redacted, _ := redactor.RedactKindAt(RecordKindProgram, where, []byte(text))
 	prompt := string(redacted)
-	for line := range strings.SplitSeq(prompt, "\n") {
-		if name := programPromptLine(line, self.settings); name != "" {
-			return prompt, name
-		}
+	if name := programPromptName(prompt, self.settings); name != "" {
+		return prompt, name
 	}
 	return prompt, programPromptLine(fallback, self.settings)
 }
 
+// The name a prompt gives its program: its first line with words in it, empty for none.
+func programPromptName(prompt string, settings *ProgramSettings) string {
+	for line := range strings.SplitSeq(prompt, "\n") {
+		if name := programPromptLine(line, settings); name != "" {
+			return name
+		}
+	}
+	return ""
+}
+
 // Freezes a prompt in the member's own vault scope. A failed capture is never retried with a different prompt.
 func (self *ProgramSession) CapturePromptProgram(text string, fallback string) (*ProgramPromptStart, error) {
+	return self.capturePrompt(nil, text, fallback)
+}
+
+// See harnessPromptCaptures.
+func (self *ProgramSession) capturePromptProgram(runId Id, text string, fallback string) (*ProgramPromptStart, error) {
+	return self.capturePrompt(programPromptWhere(runId), text, fallback)
+}
+
+// CapturePromptProgram, for the run in where.
+func (self *ProgramSession) capturePrompt(where *RedactWhere, text string, fallback string) (*ProgramPromptStart, error) {
 	store, err := self.store()
 	if err != nil || store == nil {
 		return nil, ErrProgramVaultUnavailable
@@ -594,7 +681,7 @@ func (self *ProgramSession) CapturePromptProgram(text string, fallback string) (
 	if err != nil {
 		return nil, err
 	}
-	prompt, name := self.redactedPrompt(text, fallback)
+	prompt, name := self.redactedPrompt(where, text, fallback)
 	program := Program{Kind: ProgramKindPrompt, startingPrompt: prompt}
 	if prompt == "" || !program.startingPromptValid(self.settings) {
 		return nil, ErrProgramInvalid
@@ -638,13 +725,18 @@ var _ harnessPromptSessions = (*ProgramSession)(nil)
 // Whether programId is still only the record of a session's first prompt, as the Harness observed it: every session
 // draws a program (§29.5), so its id alone does not make a run unattended (§49.10). Nor does a plan kept in it since,
 // whose Go was the person's word on the plan and not on a program (§34.8). A definition the person has confirmed since,
-// an imported or derived one, and one that cannot be read are programs.
+// an imported or derived one, and one that cannot be read are programs. An id no version was ever recorded for is a
+// session whose prompts could not be recorded, as while the device's writer still spools, since every run of a program
+// starts from its recorded definition.
 func (self *ProgramSession) promptSession(ctx context.Context, programId Id) bool {
 	store, err := self.store()
 	if err != nil || store == nil {
 		return false
 	}
 	versions, err := store.versionPath(ctx, programId)
+	if errors.Is(err, ErrProgramNotFound) {
+		return store.neverRecorded(ctx, programId)
+	}
 	if err != nil {
 		return false
 	}
@@ -674,7 +766,7 @@ func (self *ProgramSession) record(ctx context.Context, start *ProgramPromptStar
 			return ErrProgramInvalid
 		}
 		var prompt string
-		prompt, name = self.redactedPrompt(start.startingPrompt, start.Entry.Name)
+		prompt, name = self.redactedPrompt(programPromptWhere(start.RunId), start.startingPrompt, start.Entry.Name)
 		if prompt != start.startingPrompt {
 			return ErrProgramInvalid
 		}
@@ -726,7 +818,7 @@ func (self *Harness) agentProgram(spec *HarnessAgentSpec, start *harnessAgentSta
 		return harnessProgramCopy(parentProgram), false, nil
 	case spec.Program != nil:
 		return harnessProgramCopy(spec.Program), false, nil
-	case start.continuation != nil || self.programs == nil:
+	case start.continuation != nil || start.driver != nil || self.programs == nil:
 		return nil, false, nil
 	}
 	program := NewId()
@@ -768,7 +860,13 @@ func (self *harnessAgent) promptProgramStart(origin *HarnessOrigin, text string)
 		entry.Budget = &copied
 	}
 	self.stateLock.Unlock()
-	start, err := self.harness.programs.CapturePromptProgram(text, entry.Name)
+	capture := self.harness.programs.CapturePromptProgram
+	if programs, ok := self.harness.programs.(harnessPromptCaptures); ok {
+		capture = func(text string, fallback string) (*ProgramPromptStart, error) {
+			return programs.capturePromptProgram(self.run.Id(), text, fallback)
+		}
+	}
+	start, err := capture(text, entry.Name)
 	if err != nil || start == nil || start.startingPrompt == "" {
 		self.finishPromptProgram(nil)
 		return nil

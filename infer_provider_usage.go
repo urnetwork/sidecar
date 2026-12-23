@@ -7,8 +7,8 @@
 //
 //	responses  input_tokens, all the input, with input_tokens_details' cached_tokens (reads) and cache_write_tokens
 //	           (writes, GPT-5.6's explicit mode) within it; output_tokens with output_tokens_details' reasoning_tokens
-//	           within it. A write's lifetime is the retention the request asked for, which the usage does not name:
-//	           the half that asked for the extended retention says so (InferResponsesUsage.Counts)
+//	           within it. A write's lifetime is the one its breakpoint asked for, which the usage does not name: a
+//	           half says whether all of a request's writes were the longer one's (InferResponsesUsage.Counts)
 //	messages   input_tokens, only the input after the last cache breakpoint, cache_creation_input_tokens (writes) and
 //	           cache_read_input_tokens (reads), the three summed for all the input; cache_creation's
 //	           ephemeral_5m_input_tokens and ephemeral_1h_input_tokens split the writes by lifetime, all at the
@@ -34,9 +34,11 @@ type InferResponsesInputDetails struct {
 	CacheWriteTokens uint64 `json:"cache_write_tokens,omitempty"`
 }
 
-// The counts as the router carries them. longRetention says the request asked for the model's longer lifetime
-// (prompt_cache_retention past the shortest), so every write it reports is a long one; until the second pass no half
-// asks for it (D-CACHE-13), so every half passes false.
+// The counts as the router carries them. longRetention says the request asked for the model's longer lifetime for all
+// it wrote (prompt_cache_retention past the shortest), so every write it reports is a long one. A request in explicit
+// mode may buy the longer lifetime for its head alone (InferCacheForm, D-CACHE-13), and its usage gives one count for
+// the writes of both: a half passes false for it, which prices the head's write as a shorter one, below what the
+// provider bills. The route that first speaks Responses has to settle how its broker learns the split (§50.11).
 func (self *InferResponsesUsage) Counts(longRetention bool) *InferUsage {
 	usage := &InferUsage{InputTokens: self.InputTokens, OutputTokens: self.OutputTokens}
 	if details := self.InputTokensDetails; details != nil {

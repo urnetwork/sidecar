@@ -709,6 +709,35 @@ func TestSupportTaggedWriterKeepsItsOwnOutbox(t *testing.T) {
 	}
 }
 
+// A message of a tagged sidecar's agent, which its sponsor's conversation shows, does not name one of their own devices;
+// a member's own device and another surface keep the place they name.
+func TestSupportNamesATaggedSidecarsPlace(t *testing.T) {
+	net, tag, _ := newTestConfigTagNet(t)
+	delegation := net.delegate(net.owner, "support writer", []Id{tag}, 1, net.timeMs+int64(time.Hour/time.Millisecond))
+	device := net.device("tagged support writer", Id{})
+	if verdict := net.postByDelegation(delegation, bridge.SignedType_SIGNED_SIDECAR_ADMIT,
+		net.agentAdmission(delegation, device, false, delegation.notAfter)); !verdict.Accepted() {
+		t.Fatal(verdict.Refusal)
+	}
+	tagged := newSupportReadingFixtureWithNetwork(t, net, device, time.UnixMilli(net.timeMs))
+	for _, place := range []struct {
+		client       *SupportClient
+		named, shown string
+	}{
+		{client: tagged.client, named: supportWhereDevice, shown: supportWhereTagged},
+		{client: tagged.client, named: "mcp", shown: "mcp"},
+		{client: newSupportReadingFixture(t).client, named: supportWhereDevice, shown: supportWhereDevice},
+	} {
+		owner, err := place.client.captureSupportWriteOwner(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if where := owner.where(place.named); where != place.shown {
+			t.Fatalf("a sender in %q is named %q, not %q", place.named, where, place.shown)
+		}
+	}
+}
+
 // A scope a step holds is tried again on the client's clock, ScopeAttemptCount times in all, and then refused
 // ErrSupportUnavailable; a step that ends between two attempts lets the next answer.
 func TestSupportPageTriesABusyScopeAgain(t *testing.T) {

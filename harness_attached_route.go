@@ -63,7 +63,7 @@ func (self *AttachedHarnessHost) Route(ctx context.Context, relay *AttachedHarne
 		}
 		route := &AttachedHarnessRoute{Session: row.session.Session, Path: row.session.Path, Waiting: row.waiting() > 0}
 		for id, held := range row.tasks {
-			if held.started {
+			if held.inSession() {
 				if route.Active != (AgentThreadId{}) {
 					return nil, errAttachedStale
 				}

@@ -79,7 +79,13 @@ func sshEnclaveFromSettings(file *EnclaveSettingsFile, target RemoteHarnessTarge
 		return nil, ErrEnclaveEvidenceInvalid
 	}
 	result, err := last.AttestationResult()
-	if err != nil || result == nil || result.GetProvider() != file.Provider || result.GetLabel() != file.Label {
+	if err != nil {
+		return nil, ErrEnclaveEvidenceInvalid
+	}
+	// Only a room at Cathedral as offered is recorded with no
+	// attestation, and then with no label either (QD-1632).
+	if result == nil && (file.Provider != EnclaveProviderCathedral || file.Label != "") ||
+		result != nil && (result.GetProvider() != file.Provider || result.GetLabel() != file.Label) {
 		return nil, ErrEnclaveEvidenceInvalid
 	}
 	instance := &sshEnclaveInstance{

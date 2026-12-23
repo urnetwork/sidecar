@@ -7,11 +7,11 @@ package sidecar
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // Owned only by the prompt loop. A failed slice never moves the last
@@ -57,7 +57,13 @@ const harnessCheckoutTests = ` -- ':(glob,icase)**/*_test.go' ':(glob,icase)**/t
 
 // Files that tell a test runner what to run and how, and jest's stand-ins for the packages the tests import. An added one
 // can leave the original tests out, or change what they test.
-var harnessRunnerFile = regexp.MustCompile(`(?i)(?:^|/)(?:\.?pytest\.(?:ini|toml)|tox\.ini|setup\.cfg|pyproject\.toml|go\.(?:mod|work)|(?:gnu)?makefile|\.cargo/config(?:\.toml)?|\.mocharc\..+|(?:ava|cypress|jest|karma|playwright|vitest)\.config\..+|__mocks__/.+)$`)
+var harnessRunnerFile = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)(?:^|/)(?:\.?pytest\.(?:ini|toml)|tox\.ini|setup\.cfg|pyproject\.toml|go\.(?:mod|work)|(?:gnu)?makefile|\.cargo/config(?:\.toml)?|\.mocharc\..+|(?:ava|cypress|jest|karma|playwright|vitest)\.config\..+|__mocks__/.+)$`)
+})
+
+// Those of them the original tests run with as they stood: what the repository's test command does, and what a runner
+// reads to choose its tests. go.mod and go.work are left as the run made them, since the code's own imports need them.
+const harnessCheckoutRunner = ` ':(glob)package.json' ':(glob,icase)**/makefile' ':(glob,icase)**/gnumakefile' ':(glob,icase)**/pytest.ini' ':(glob,icase)**/.pytest.ini' ':(glob,icase)**/pytest.toml' ':(glob,icase)**/.pytest.toml' ':(glob,icase)**/tox.ini' ':(glob,icase)**/setup.cfg' ':(glob,icase)**/pyproject.toml' ':(glob,icase)**/.mocharc.*' ':(glob,icase)**/ava.config.*' ':(glob,icase)**/cypress.config.*' ':(glob,icase)**/jest.config.*' ':(glob,icase)**/karma.config.*' ':(glob,icase)**/playwright.config.*' ':(glob,icase)**/vitest.config.*' ':(glob,icase)**/__mocks__/**'`
 
 // Accept one complete object identifier, never a revision expression.
 func harnessCheckoutOid(raw string) (string, error) {
@@ -85,7 +91,11 @@ func (self *harnessAgent) checkoutCommand(ctx context.Context, command string) (
 	if directory != expected {
 		return "", errHarnessCheckout
 	}
-	out, err := self.enclaveCheck(ctx, harnessCheckoutStart+"[[ $PWD = "+expected+" ]]\n"+command, false)
+	return harnessCheckoutOutput(self.enclaveCheck(ctx, harnessCheckoutStart+"[[ $PWD = "+expected+" ]]\n"+command, false))
+}
+
+// The whole output of one of the harness's own commands, which ended well or failed.
+func harnessCheckoutOutput(out *harnessBashResult, err error) (string, error) {
 	if err != nil {
 		return "", err
 	}
@@ -106,8 +116,13 @@ func (self *harnessAgent) freezeCheckout(ctx context.Context) error {
 	}
 	c := &harnessDeadlineCheckout{}
 	self.delivery.checkout = c
-	raw, err := self.checkoutCommand(ctx, harnessCheckoutSnapshot+`
+	raw, err := self.checkoutCommand(context.WithValue(ctx, harnessOpeningKey{}, true), harnessCheckoutSnapshot+`
 g commit-tree "$(g write-tree)" -p HEAD -m 'Original checks'`)
+	if errors.Is(err, errHarnessBashPrivate) {
+		// an earlier prompt read something private, so this one runs no command of the Harness's own
+		self.delivery.checkout = nil
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -131,9 +146,20 @@ func (self *harnessAgent) checkoutTree(ctx context.Context) (string, error) {
 	return harnessCheckoutOid(raw)
 }
 
+// The prompt's own checks and claims, on the pinned tree.
+func (self *harnessAgent) checkCheckout(ctx context.Context, report string) harnessOutcome {
+	return self.checkPinned(ctx, func() harnessOutcome {
+		checks := self.outcome(ctx, report)
+		if self.spec.Test == "" && len(self.amplifier.commands) == 0 && len(self.amplifier.files) == 0 && !harnessTestClaim.MatchString(report) && checks.status != "failed" {
+			checks = self.testOutcome(ctx, self.repositoryTest)
+		}
+		return checks
+	})
+}
+
 // Pin the tree on both sides of the configured test. A commit references
 // this immutable tree, not the contents of a mutable directory afterward.
-func (self *harnessAgent) checkCheckout(ctx context.Context, report string) harnessOutcome {
+func (self *harnessAgent) checkPinned(ctx context.Context, check func() harnessOutcome) harnessOutcome {
 	c := self.delivery.checkout
 	c.verified = ""
 	failed := harnessOutcome{status: "failed", detail: "The checked files changed while the checks ran. Run them again before delivery."}
@@ -144,10 +170,7 @@ func (self *harnessAgent) checkCheckout(ctx context.Context, report string) harn
 	if self.spec.Test == "" && self.repositoryTest == "" {
 		return harnessOutcome{status: "none", detail: "No configured repository test."}
 	}
-	checks := self.outcome(ctx, report)
-	if self.spec.Test == "" && len(self.amplifier.commands) == 0 && len(self.amplifier.files) == 0 && !harnessTestClaim.MatchString(report) && checks.status != "failed" {
-		checks = self.testOutcome(ctx, self.repositoryTest)
-	}
+	checks := check()
 	if checks.status != "passed" {
 		return checks
 	}
@@ -173,14 +196,8 @@ func (self *harnessAgent) openCheckout(ctx context.Context) error {
 	if c.parent == "" || c.directory != "" {
 		return errHarnessCheckout
 	}
-	id := NewId()
-	dir := "/tmp/ur-later-" + hex.EncodeToString(id[:])
-	command := `mkdir -m 700 -- ` + dir + `
-trap 'rm -rf -- ` + dir + `' EXIT
-g clone -q --no-hardlinks --no-checkout --no-recurse-submodules -- /workspace ` + dir + `
-g -C ` + dir + ` checkout -q --detach ` + c.parent + `
-trap - EXIT`
-	if _, err := self.checkoutCommand(ctx, command); err != nil {
+	dir, err := self.cloneCheckout(ctx, c.parent)
+	if err != nil {
 		return err
 	}
 	c.directory = dir
@@ -289,7 +306,7 @@ func (self *harnessAgent) checkoutSlice(ctx context.Context) bool {
 		return false
 	}
 	// a test the item adds counts beside the originals, so one that could answer for them is offered instead
-	if harnessRunnerFile.MatchString(name) {
+	if harnessRunnerFile().MatchString(name) {
 		return false
 	}
 	if harnessProtectedTest(name) {

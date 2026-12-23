@@ -58,6 +58,8 @@ const (
 	InferRefusedRuleMarks = "marks"
 	// The policy carries no disclosure for the provider.
 	InferRefusedRuleDisclosure = "disclosure"
+	// The model failed the Harness's probe at the provider (§31.4), so no Harness run goes there.
+	InferRefusedRuleProbe = "probe"
 )
 
 // The policy behind a remote selection changed before the catalog or the call could use it.
@@ -128,6 +130,13 @@ type InferAcknowledgmentSet struct {
 // a tagged or cloud sidecar's network's. CTRUST fills it (CTRUST-M12-01, CTRUST-M12-02); which set covers is its rule.
 type InferAcknowledgments interface {
 	Covering(ctx context.Context) (*InferAcknowledgmentSet, error)
+}
+
+// InferAcknowledgments that also give those this sidecar last read, where the store that holds them is away or slow, so
+// a call never waits for the store (§34.10). Versions only rise, so what they cover stays covered; what they lack may
+// have been acknowledged since.
+type inferAcknowledgmentsKept interface {
+	CoveringKept(ctx context.Context) (*InferAcknowledgmentSet, error)
 }
 
 // A run's marks and a gateway binding's (§25.10, §8.9): HARN's run store holds them, CONN adds limited_use, and GW's
@@ -524,6 +533,9 @@ func (self *inferSourceChecker) remoteRefusal(call *InferCall, facts *inferCheck
 	label, operation, uncovered := inferPolicyCovers(facts.policy, call.Entry)
 	if uncovered != "" {
 		return "", "", nil, inferRefused(call, InferRefusedRulePolicy, "%s, so the model is unusable", uncovered)
+	}
+	if probe := facts.policy.HarnessProbe(call.Entry.Provider, call.Entry.Model); probe.Refuses() && call.Request.harnessProbed() {
+		return "", "", nil, inferRefused(call, InferRefusedRuleProbe, "%s, so the Harness does not run on it until a probe passes", probe.Refusal())
 	}
 	if call.Entry.Kind == InferCatalogKindTee && call.Entry.Remote != nil {
 		if reason := inferTeePlaceRefusal(call.Entry.Remote.RegionClaim); reason != "" {

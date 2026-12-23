@@ -313,6 +313,8 @@ type ComputePolicyModel struct {
 	Amplifiers InferAmplifiers `json:"amplifiers,omitzero"`
 	// Token counts from the signed Harness bench, per task type and strength (§50.5).
 	BenchCache []InferBenchCache `json:"bench_cache,omitempty"`
+	// The Harness probe's newest result here (§31.4), nil where nobody probed it. A failure holds Harness runs back.
+	Probe *HarnessProbe `json:"probe,omitempty"`
 }
 
 // One measurement profile (§5.4): the TD's registers or the SNP measurement a provider's image yields, reviewed before
@@ -430,6 +432,8 @@ type ComputePolicyDirectModel struct {
 	Amplifiers InferAmplifiers `json:"amplifiers,omitzero"`
 	// Token counts from the signed Harness bench, per task type and strength (§50.5).
 	BenchCache []InferBenchCache `json:"bench_cache,omitempty"`
+	// The Harness probe's newest result here (§31.4), nil where nobody probed it. A failure holds Harness runs back.
+	Probe *HarnessProbe `json:"probe,omitempty"`
 	// The aliases its gate recorded.
 	Aliases []string `json:"aliases"`
 	// Whether zero retention is required, as engy's provider.zdr (Q-PROV-6).
@@ -1078,6 +1082,9 @@ func (self *ComputePolicy) checkProviders(settings *AttestSettings) error {
 			if model == nil || !inferBenchCacheValid(model.BenchCache) {
 				return computePolicyFormatError("invalid or repeated model cache measurement")
 			}
+			if !harnessProbeRowValid(model.Probe, model.benchMeasured()) || model.Probe != nil && model.Probe.Quantization != "" && !self.word(model.Probe.Quantization, settings) {
+				return computePolicyFormatError("invalid model probe, or a measurement of a model that failed it")
+			}
 			if _, _, valid := inferHarnessStrength(model.HarnessStrength, model.Measured, model.MeasuredOn, model.Frontier, model.LegacyHarness); !valid || !model.HarnessSettings.valid() || model.LegacyHarness != "" && model.HarnessSettings != nil {
 				return computePolicyFormatError("the model has an invalid harness strength or measurement")
 			}
@@ -1259,6 +1266,9 @@ func (self *ComputePolicy) checkDirect(settings *AttestSettings) error {
 			}
 			if model == nil || !inferBenchCacheValid(model.BenchCache) {
 				return computePolicyFormatError("invalid or repeated model cache measurement")
+			}
+			if !harnessProbeRowValid(model.Probe, model.benchMeasured()) || model.Probe != nil && model.Probe.Quantization != "" && !self.word(model.Probe.Quantization, settings) {
+				return computePolicyFormatError("invalid model probe, or a measurement of a model that failed it")
 			}
 			if _, _, valid := inferHarnessStrength(model.HarnessStrength, model.Measured, model.MeasuredOn, model.Frontier, model.LegacyHarness); !valid || !model.HarnessSettings.valid() || model.LegacyHarness != "" && model.HarnessSettings != nil {
 				return computePolicyFormatError("the model has an invalid harness strength or measurement")

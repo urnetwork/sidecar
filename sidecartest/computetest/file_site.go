@@ -67,7 +67,7 @@ const (
 	FakeFileSwapped FakeFileFaultKind = "swapped"
 	// The file, then bytes without end and with no length named.
 	FakeFileEndless FakeFileFaultKind = "endless"
-	// The file, then ByteCount bytes more, all under one true length.
+	// The file, then ByteCount bytes more, all under one true length, or with no length named where Unnamed is set.
 	FakeFilePadded FakeFileFaultKind = "padded"
 	// The file's first At bytes under its whole length, then the connection dropped.
 	FakeFileCut FakeFileFaultKind = "cut"
@@ -129,6 +129,7 @@ type FakeFileFault struct {
 	Status    int
 	At        int64
 	ByteCount int64
+	Unnamed   bool
 	Body      []byte
 	Location  string
 
@@ -579,6 +580,7 @@ func (self *FakeFileSite) serveFile(w http.ResponseWriter, r *http.Request, requ
 	byteCount := int64(len(body))
 	endless := false
 	cut := false
+	unnamed := false
 	if fault != nil {
 		switch fault.Kind {
 		case FakeFileSwapped:
@@ -592,6 +594,7 @@ func (self *FakeFileSite) serveFile(w http.ResponseWriter, r *http.Request, requ
 		case FakeFilePadded:
 			body = append(bytes.Clone(body), bytes.Repeat([]byte("x"), int(fault.ByteCount))...)
 			byteCount = int64(len(body))
+			unnamed = fault.Unnamed
 		case FakeFileShort:
 			body = body[:min(fault.At, int64(len(body)))]
 			byteCount = int64(len(body))
@@ -610,7 +613,7 @@ func (self *FakeFileSite) serveFile(w http.ResponseWriter, r *http.Request, requ
 	for name, value := range file.Header {
 		w.Header().Set(name, value)
 	}
-	if !endless {
+	if !endless && !unnamed {
 		w.Header().Set("Content-Length", strconv.FormatInt(byteCount, 10))
 	}
 	status := file.Status
@@ -621,6 +624,10 @@ func (self *FakeFileSite) serveFile(w http.ResponseWriter, r *http.Request, requ
 	w.WriteHeader(status)
 	if r.Method == http.MethodHead {
 		return
+	}
+	if unnamed {
+		// before the first byte, or the server names the length of a short answer itself
+		http.NewResponseController(w).Flush()
 	}
 	count, err := w.Write(body)
 	self.answered(request, status, int64(count))

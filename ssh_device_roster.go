@@ -63,6 +63,25 @@ func sshDeviceListOrigin(ctx context.Context) (*HarnessOrigin, bool) {
 type sshDeviceProbes struct {
 	stateLock sync.Mutex
 	entries   map[Id]*sshDeviceProbe
+	// why each device last did not answer, so that one cause is told once
+	causes map[Id]string
+}
+
+// Whether device's cause is another than the last one told; no cause forgets it.
+func (self *sshDeviceProbes) newCause(device Id, cause string) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if cause == "" || self.causes[device] == cause {
+		if cause == "" {
+			delete(self.causes, device)
+		}
+		return false
+	}
+	if self.causes == nil {
+		self.causes = map[Id]string{}
+	}
+	self.causes[device] = cause
+	return true
 }
 
 // An observation has no commands, names or credentials. A changed
@@ -209,10 +228,17 @@ func (self *Sidecar) InstallSshRoster(dial, dialEnclave SshDeviceDial, watch fun
 					return err == nil && target.currentScope()
 				}
 				local, conn, err := self.dialDeviceRoster(probe, target, dial)
-				if err != nil {
-					return false
+				if err == nil {
+					_, err = local.openDeviceChannel(probe, conn, target.DeviceId, Id{}, self.SignHarnessAttachOrigin, origin, true)
 				}
-				_, err = local.openDeviceChannel(probe, conn, target.DeviceId, Id{}, self.SignHarnessAttachOrigin, origin, true)
+				cause := ""
+				if err != nil {
+					cause = err.Error()
+				}
+				// the list itself says only that the device does not answer; the cause may quote the other end
+				if probes.newCause(target.DeviceId, cause) && ctx.Err() == nil && self.log != nil {
+					self.log.Infof("[ssh]device %s does not answer: %q", target.DeviceId, cause)
+				}
 				return err == nil && target.currentScope()
 			}
 		}

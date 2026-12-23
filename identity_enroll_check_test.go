@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -73,5 +74,41 @@ func TestEnrollCheckRefusedDuringAnEnrollment(t *testing.T) {
 	}
 	if _, err := world.core.HarnessInstructions(t.Context()); err != nil {
 		t.Fatalf("a read after it: %v", err)
+	}
+}
+
+// Many of a daemon's runs start at once. Each looks which member replica stands while the others do, and none of their
+// reads of the standing instructions is refused for that (DUE-24).
+func TestEnrollChecksLookAtTheReplicaTogether(t *testing.T) {
+	const text = "Read by every run at once."
+	registerTestConfigAclCompiler(t)
+	world, _ := newTestDaemonApprovalSettingsWorld(t, `{"version":1,"instructions":"`+text+`"}`)
+	core := world.core
+	core.memberReplicaLock.RLock()
+	read, err := core.HarnessInstructions(t.Context())
+	core.memberReplicaLock.RUnlock()
+	if err != nil || read.Text != text {
+		t.Fatalf("a read while another looks at the replica: %+v, %v", read, err)
+	}
+
+	var runs sync.WaitGroup
+	for range 16 {
+		runs.Go(func() {
+			for range 50 {
+				if read, err := core.HarnessInstructions(t.Context()); err != nil || read.Text != text {
+					t.Errorf("one of many reads: %+v, %v", read, err)
+					return
+				}
+			}
+		})
+	}
+	runs.Wait()
+
+	// A replica that opens or closes holds the lock alone, and may be waiting for the caller.
+	core.memberReplicaLock.Lock()
+	evs := core.installedDaemonApprovalEvs()
+	core.memberReplicaLock.Unlock()
+	if evs != nil {
+		t.Fatal("the vault's client was given while a replica opened")
 	}
 }

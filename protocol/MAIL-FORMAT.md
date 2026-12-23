@@ -106,6 +106,8 @@ An op changes one key, (`message_id`, `op`, `label`), and `set` says which way. 
 | `spam` | A person's verdict that the message is spam, which `s/model` trains on and which outranks `spam_score`. |
 | `not-spam` | A person's verdict that it is not, as `spam` is. |
 | `archive` | A person's archive (QD-1477): the message leaves the Inbox folder for the Archive folder and is kept. Trash and then spam keep their precedence over it, so an archived message in trash is in Trash and not Archive, and one that is spam in Spam and not Archive. |
+| `reported` | The message's headers were reported to URnetwork's spam controls (§15.9's Mail tools item 3), so no device reports it again. It moves the message to no folder. |
+| `reported-provider` | A report carrying the message was sent to its sender's provider, as `reported` is. |
 
 A reader's folders follow from these, a message's trash op and its `spam_score`: Trash holds what is in trash, and every other folder leaves it out; Spam holds a person's `spam` verdict, else with no verdict a `spam_score` at or past the mailbox's threshold; Sent holds `sent`; Inbox leaves out spam, `sent` and `archive`; Archive holds `archive` that is not spam; a label's folder holds that label. The label is sealed in `f/` like every op, so `archive` adds no field and no value any server sees.
 
@@ -151,6 +153,8 @@ How a score follows from the model, the rules over the sealed results and the pe
 QD-1727 keeps the member's preferences in their own sealed mailbox, including preferences for a group inbox. Entries are ordered by the lowercase canonical address from mailcfg. An absent entry uses the address as its name, includes the inbox in All inboxes and enables notifications. Categories always stay outside All inboxes (Q-UI-7). The format bounds come from the mail component's inbox settings.
 
 The owner's consented devices read the current head before applying a change with a path CAS. After a conflict they read the head again and apply only the requested field changes. The application control path requires confirmation and the MCP and Harness EVS paths refuse the file. Mailbox sharing and audit-reader keys retain their existing EVS scope.
+
+`reports` holds where the member's spam reports go (§15.9's Mail tools item 3, QD-1768): `network_off` turns off those to URnetwork's spam controls, on at first; `provider_on` turns on those to the sender's provider, off at first; and `notice_time_ms` is when the member read what a report sends, 0 for never, before which no device sends one. Absent, it reads as all three zero. It changes as an entry does, only the fields asked for, and a writer keeps it when it changes an entry.
 
 ## `mailcfg`
 

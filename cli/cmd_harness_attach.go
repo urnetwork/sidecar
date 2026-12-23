@@ -24,6 +24,14 @@ type urHarnessAttach struct {
 	view   *urHarnessView
 	name   string
 	handle string
+	// The view of the agent's own session, which carries its files. Opened by the first /open and held until this
+	// terminal leaves. Once a file was asked for, the session is held again whenever the host comes back, so that a save
+	// that waited goes on by itself.
+	files string
+	filed bool
+	// The person's editor calls on this daemon, and the terminal an editor takes.
+	edit   func(context.Context, string, *sidecar.FileEditorCall) (*sidecar.FileEditorAnswer, error)
+	tty    urTty
 	client interface {
 		Call(context.Context, string, any, bool, any) error
 	}
@@ -34,7 +42,12 @@ type urHarnessAttach struct {
 // One bounded request on the original connection. A failed mutation
 // never reopens a session, changes mode or resubmits the instruction.
 func (self *urHarnessAttach) request(ctx context.Context, operation string, body any) (*sidecar.HarnessRemoteReply, error) {
-	p := &sidecar.HarnessRemoteParams{Network: self.view.network, Harness: self.name, View: self.handle, Operation: operation}
+	return self.requestOn(ctx, self.handle, operation, body)
+}
+
+// The same on another view this connection owns, or for a new one where view is empty.
+func (self *urHarnessAttach) requestOn(ctx context.Context, view, operation string, body any) (*sidecar.HarnessRemoteReply, error) {
+	p := &sidecar.HarnessRemoteParams{Network: self.view.network, Harness: self.name, View: view, Operation: operation}
 	if body != nil {
 		data, err := json.Marshal(body)
 		if err != nil {
@@ -125,7 +138,7 @@ func runUrHarnessAttach(ctx context.Context, cli *urCli, options docopt.Opts) er
 	if !raw {
 		view.renderer = sidecar.NewHarnessTerminalRenderer(&sidecar.HarnessTerminalRendererArgs{Out: cli.stdout, Styled: cli.stdoutIsTerminal()})
 	}
-	remote := &urHarnessAttach{view: view, name: "enclave:" + name, client: client}
+	remote := &urHarnessAttach{view: view, name: "enclave:" + name, client: client, edit: cli.fileEditorCall(network)}
 	var result *sidecar.HarnessRemoteReply
 	if device != "" {
 		remote.name, result, err = cli.manageHarnessDevice(ctx, client, tty, network, device)
@@ -150,6 +163,7 @@ func runUrHarnessAttach(ctx context.Context, cli *urCli, options docopt.Opts) er
 	if _, err := remote.request(ctx, "watch", &sidecar.HarnessWatchOptions{Agents: []string{view.agent.Agent}}); err != nil {
 		return err
 	}
+	defer remote.leaveFiles(ctx)
 	view.notice("Attached to remote agent " + view.agent.Agent + ". Its output is untrusted. Type /help for commands.")
 	err = remote.run(ctx, tty)
 	if errors.Is(err, errUrHarnessRunClosed) {
@@ -166,7 +180,8 @@ func (self *urHarnessAttach) run(ctx context.Context, tty urTty) error {
 	if err := self.events(ctx); err != nil {
 		return err
 	}
-	lines := make(chan string)
+	self.tty = tty
+	lines, next := make(chan string), make(chan struct{}, 1)
 	go func() {
 		defer close(lines)
 		for {
@@ -178,6 +193,12 @@ func (self *urHarnessAttach) run(ctx context.Context, tty urTty) error {
 			case <-ctx.Done():
 				return
 			case lines <- line:
+			}
+			// a line may give the terminal to an editor, which then reads it alone
+			select {
+			case <-ctx.Done():
+				return
+			case <-next:
 			}
 		}
 	}()
@@ -195,13 +216,13 @@ func (self *urHarnessAttach) run(ctx context.Context, tty urTty) error {
 			if !ok || strings.TrimSpace(text) == "/quit" {
 				return nil
 			}
-			if self.reconnecting {
+			// a file's card says itself that the host is away
+			if _, opens := urHarnessOpens(text); self.reconnecting && !opens {
 				self.view.notice("Reconnecting. The line was not sent.")
-				continue
-			}
-			if err := self.line(ctx, text); err != nil {
+			} else if err := self.line(ctx, text); err != nil {
 				return err
 			}
+			next <- struct{}{}
 		}
 	}
 }
@@ -212,11 +233,14 @@ func (self *urHarnessAttach) line(ctx context.Context, text string) error {
 	view := self.view
 	trimmed := strings.TrimSpace(text)
 	mode := sidecar.HarnessPromptModePrompt
+	words, opens := urHarnessOpens(trimmed)
 	switch {
 	case trimmed == "":
 		return nil
+	case opens:
+		return self.open(ctx, words)
 	case trimmed == "/help":
-		view.notice("A line prompts the agent, or steers it while it works. /follow <text> queues a follow-up. /abort ends the turn. /answer <choice> answers a retry dialog. /quit leaves the run open.")
+		view.notice("A line prompts the agent, or steers it while it works. /follow <text> queues a follow-up. /abort ends the turn. /answer <choice> answers a retry dialog. /open <path or words> opens a file of the agent's. /quit leaves the run open.")
 		return nil
 	case strings.HasPrefix(trimmed, "/answer "):
 		if view.renderer == nil || view.renderer.Dialog() == nil {
@@ -258,17 +282,27 @@ func (self *urHarnessAttach) events(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	return self.show(ctx, reply)
+}
+
+// Draws what one request brought.
+func (self *urHarnessAttach) show(ctx context.Context, reply *sidecar.HarnessRemoteReply) error {
 	if reply.Reconnecting != self.reconnecting {
 		self.reconnecting = reply.Reconnecting
 		if self.reconnecting {
 			self.view.notice("Reconnecting to the enclave.")
 		} else {
 			self.view.notice("Reattached to the enclave.")
+			if self.filed {
+				self.attachFiles(ctx)
+			}
 		}
 	}
 	for _, raw := range reply.Events {
 		var event sidecar.HarnessEvent
-		if reply.Reconnecting || json.Unmarshal(raw, &event) != nil || event.Enclave != self.name || event.Agent != self.view.agent.Agent || event.Seq <= self.last {
+		if reply.Reconnecting || json.Unmarshal(raw, &event) != nil || event.Enclave != self.name || event.Agent != self.view.agent.Agent || event.Seq == 0 ||
+			// this device's own word that what it showed is redacted comes under the seq it showed last
+			event.Seq < self.last || event.Seq == self.last && event.Type != sidecar.HarnessEventRedaction {
 			return sidecar.ErrHarnessRpcRefused
 		}
 		self.last = event.Seq

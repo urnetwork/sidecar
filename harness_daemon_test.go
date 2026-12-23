@@ -199,6 +199,35 @@ func TestHarnessDaemonThreadAdmission(t *testing.T) {
 	}
 }
 
+// A person's view reads the model the run moved to with the events that tell of its answer. A view under a harness reads
+// no model there.
+func TestHarnessDaemonEventsNameTheRunsModel(t *testing.T) {
+	router := newHarnessScriptedRouter(t, testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh),
+		testInferRemoteEntry("engy", "backup", ComputeLabelA1, InferEffortHigh))
+	world := newHarnessTestWorld(t, router, nil, nil)
+	agent := world.agent(t, &HarnessAgentSpec{})
+	log := harnessCollect(t, agent)
+	router.script(harnessTextCall("Done."))
+	if err := agent.SetModel("engy-backup-high"); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.Prompt(t.Context(), "Name a color.", nil); err != nil {
+		t.Fatal(err)
+	}
+	log.until(t, HarnessEventAgentSettled)
+	method := newTestHarnessDaemonMethods(world, map[int64]bool{11: true})[HarnessDaemonMethodEvents]
+	for pid, want := range map[int64]string{100: "engy-backup-high", 11: ""} {
+		reply := &HarnessEventsReply{}
+		caller := &testHarnessCaller{pid: pid, confirmed: pid == 100}
+		if err := caller.call(method, &HarnessEventsParams{Agent: agent.Id().String()}, reply); err != nil {
+			t.Fatal(err)
+		}
+		if reply.Model != want {
+			t.Errorf("the view of process %d reads the model %q, want %q", pid, reply.Model, want)
+		}
+	}
+}
+
 // A person opening a quiet plan recovers its snapshot and then polls past the
 // empty gap. The next event still follows that cursor.
 func TestHarnessDaemonWorkRecoversEmptyGap(t *testing.T) {
@@ -674,7 +703,7 @@ func TestHarnessDaemonWorkPollUsesPersonView(t *testing.T) {
 	if err := person.call(method, params, empty); err != nil {
 		t.Fatal(err)
 	}
-	const idle = `{"run_activity":{"activity":{"busy":"idle","needs_you":0,"devices_offline":0}},"events":[],"next":0}`
+	const idle = `{"run_activity":{"activity":{"busy":"idle","needs_you":0,"devices_offline":0}},"model":"engy-glm-5.2-high","events":[],"next":0}`
 	if line, err := json.Marshal(empty); err != nil || string(line) != idle {
 		t.Fatalf("the unreported reply changed: %s, %v", line, err)
 	}

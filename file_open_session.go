@@ -83,7 +83,6 @@ func (self *Sidecar) fileSessionFind(ctx context.Context, args FileOpenArgs, que
 	}
 	var shared []*fileNameSet
 	var coverage []string
-	var history *fileHistory
 	if !alone {
 		if shared, coverage, err = fileRepoSets(ctx, FileFindArgs{}, harnessFindRepos(ctx, network, self.clock)); err != nil {
 			return nil, err
@@ -93,13 +92,6 @@ func (self *Sidecar) fileSessionFind(ctx context.Context, args FileOpenArgs, que
 			return nil, err
 		}
 		shared, coverage = append(shared, folders...), append(coverage, partial...)
-		if args.Query != "" {
-			if history = self.fileHistory(ctx); history == nil {
-				coverage = append(coverage, "Session history unavailable")
-			} else {
-				turns = slices.Concat(turns, history.turns)
-			}
-		}
 	}
 	var sets []*fileNameSet
 	if args.Path == "" {
@@ -125,12 +117,20 @@ func (self *Sidecar) fileSessionFind(ctx context.Context, args FileOpenArgs, que
 	for _, set := range sets {
 		set.deny = func(name string) bool { return matcher([]byte(name)) }
 	}
-	result, err := findFileNames(ctx, query, find, self.fileNow(), sets, &fileFindAccess{turns: turns, person: !alone})
-	if err != nil {
-		return nil, err
+	var result *FileFindResult
+	rank := func(said []*fileTurn) error {
+		var err error
+		result, err = findFileNames(ctx, query, find, self.fileNow(), sets, &fileFindAccess{turns: slices.Concat(turns, said), person: !alone})
+		return err
 	}
-	if history != nil && !history.valid() {
-		return nil, ErrSearchCursorExpired
+	if alone || args.Query == "" {
+		if err := rank(nil); err != nil {
+			return nil, err
+		}
+	} else if missing, err := self.rankWithHistory(ctx, rank); err != nil {
+		return nil, err
+	} else if missing != "" {
+		coverage = append(coverage, missing)
 	}
 	for _, match := range result.Files {
 		if matcher([]byte(match.Why)) {
@@ -143,6 +143,10 @@ func (self *Sidecar) fileSessionFind(ctx context.Context, args FileOpenArgs, que
 		}
 	}
 	result.Coverage = coverage
+	if args.Query != "" && !args.NamesOnly && target.agent.run != nil {
+		// the list a person narrows as they type is no find of its own
+		target.agent.run.countFind(ctx, result)
+	}
 	return result, nil
 }
 
@@ -192,7 +196,6 @@ func (self *Sidecar) fileListLocation(agentId, name string) string {
 func (self *Sidecar) fileWriter(ctx context.Context, signer Id, provenance *EvsPushProvenance) string {
 	device := ""
 	if names := agentsHostNames(self); names != nil {
-		// a page's Worker has no config client
 		device = names(signer)
 	}
 	if device == "" {

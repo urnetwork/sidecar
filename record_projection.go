@@ -451,6 +451,9 @@ type RecordQueryRow struct {
 	Tainted    bool
 	Trust      RecordTrust
 	State      RecordEntryState
+	// Who redacted the entry and when, its Body left out; nil in every state but redacted, whose Fields are the
+	// replacement's.
+	Redacted *RecordRedactedView
 	// The body by proto field name; nil for a stub, and for a body this build cannot parse.
 	Fields map[string]any
 	Stub   bool
@@ -611,6 +614,15 @@ func (self *RecordProjection) Query(ctx context.Context, args *RecordQueryArgs) 
 			row.RunId = &id
 			row.AgentLabel = labels[id]
 		}
+		if redacted := entry.Redacted; redacted != nil {
+			row.Redacted = &RecordRedactedView{
+				EntryId: redacted.EntryId, WriterSidecarId: redacted.WriterSidecarId, TimeMillis: redacted.TimeMillis, Source: redacted.Source,
+			}
+			if entry.Body == nil && redacted.Body != nil {
+				// this page's own copy of the entry: a view of it alone
+				entry.Body, row.BodyByteCount = redacted.Body, len(redacted.Body)
+			}
+		}
 		switch {
 		case entry.Body == nil || entry.BodyInvalid || entry.State == RecordEntryErased:
 			row.Stub, row.StubReason = true, RecordStubNoBody
@@ -705,10 +717,14 @@ type RecordCoverageRow struct {
 	LogId Id
 	Log   string
 	// The harness and its version, as the coverage entry names them; withheld from an untrusted row without include.
-	Harness  string
-	Version  string
-	Sources  []string
-	Gaps     []string
+	Harness string
+	Version string
+	Sources []string
+	Gaps    []string
+	// The run's finds and the files opened from it, counted; nil for none.
+	Files *RunFileCounts
+	// What it met of the person's secrets and asked them for, counted; nil for none, and in a team record's row.
+	Private  *RunPrivateCounts
 	FirstSeq uint64
 	LastSeq  uint64
 	// The newest coverage entry is no older than the run's last event (RECORD.md section 4.3's re-open row).
@@ -718,6 +734,8 @@ type RecordCoverageRow struct {
 	// The coverage entry's time, or an open run's last event's.
 	TimeMillis int64
 	Trust      RecordTrust
+	// This sidecar wrote the coverage entry, or an open run's last event, tainted or not.
+	Local bool
 	// The harness and version are withheld.
 	Stub bool
 }
@@ -759,6 +777,8 @@ func (self *RecordProjection) Coverage(ctx context.Context, args *RecordCoverage
 		coverage      *RecordReadEntry
 		lastEvent     int64
 		lastEventSeen bool
+		// the writer of the last event
+		lastWriterId Id
 	}
 	for _, log := range self.coverageLogs(args.Logs) {
 		entries, stale, err := self.entries(ctx, log)
@@ -789,6 +809,7 @@ func (self *RecordProjection) Coverage(ctx context.Context, args *RecordCoverage
 			}
 			if !state.lastEventSeen || state.lastEvent < timeMillis {
 				state.lastEvent, state.lastEventSeen = timeMillis, true
+				state.lastWriterId = recordIdOf(entry.Header.Header.GetWriterSidecarId())
 			}
 		}
 		slices.SortFunc(runIds, func(a Id, b Id) int { return a.Cmp(b) })
@@ -802,8 +823,10 @@ func (self *RecordProjection) Coverage(ctx context.Context, args *RecordCoverage
 				row.Open = true
 				row.TimeMillis = state.lastEvent
 				row.Trust = RecordTrustOwn
+				row.Local = state.lastWriterId == sidecarId
 			} else {
 				entry := state.coverage
+				row.Local = recordIdOf(entry.Header.Header.GetWriterSidecarId()) == sidecarId
 				row.TimeMillis = entry.Header.Header.GetTimeMillis()
 				row.Trust = recordProjectionTrust(auth, sidecarId, entry, log)
 				row.Ended = !state.lastEventSeen || state.lastEvent <= row.TimeMillis
@@ -813,12 +836,14 @@ func (self *RecordProjection) Coverage(ctx context.Context, args *RecordCoverage
 					row.Version = coverage.GetVersion()
 					row.Sources = slices.Clone(coverage.GetSources())
 					row.Gaps = slices.Clone(coverage.GetGaps())
+					row.Files = runFileCountsOf(coverage.GetFiles())
+					row.Private = runPrivateCountsOf(coverage.GetPrivate())
 					row.FirstSeq = coverage.GetFirstSeq()
 					row.LastSeq = coverage.GetLastSeq()
 				}
 				if row.Trust == RecordTrustUntrusted && !args.Untrusted {
 					// the harness's own words: withheld from an untrusted row, its codes and numbers kept
-					row.Harness, row.Version, row.Stub = "", "", true
+					row.Harness, row.Version, row.Private, row.Stub = "", "", nil, true
 				}
 			}
 			switch {

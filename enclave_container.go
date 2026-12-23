@@ -60,6 +60,10 @@ const (
 	EnclaveContainerRoleAgents EnclaveContainerRole = "agents"
 	// The person-only edit container (§12.9).
 	EnclaveContainerRoleEdit EnclaveContainerRole = "edit"
+	// The agents' container of an import while its approved setup runs (§43.9): the same root, limits and user
+	// namespace, with no container socket and no interface but its loopback, where the daemon alone listens
+	// (program_import_room_network.go). It stops before the agents' container starts over its files.
+	EnclaveContainerRoleSetup EnclaveContainerRole = "setup"
 )
 
 // Which runtime runs the containers.
@@ -200,6 +204,12 @@ type EnclaveContainerSettings struct {
 	Edit *EnclaveContainerRoleSettings
 	// The container socket (ENC-M14-14), which only the agents' container takes.
 	Socket *EnclaveContainerSocketSettings
+	// The user and group, in the agents' container's own ids, that a command with a person's private values runs as
+	// (DESIGN-COMPUTE §37.16): 60800, in the range systemd's uid table leaves unused, so no package, person or dynamic
+	// service of the container has it.
+	PrivateUid uint32
+	// The loopback address a setup container's one nameserver listens on, inside the container (§43.9).
+	SetupResolverAddress netip.Addr
 }
 
 // The design's values (§11.10, §12.9): the image's tools at Debian's paths, systemd's container uid ranges, and a /30
@@ -250,7 +260,9 @@ func DefaultEnclaveContainerSettings() *EnclaveContainerSettings {
 			OomScoreAdjust:   500,
 			Devices:          []string{},
 		},
-		Socket: DefaultEnclaveContainerSocketSettings(),
+		Socket:               DefaultEnclaveContainerSocketSettings(),
+		SetupResolverAddress: netip.MustParseAddr("127.83.0.1"),
+		PrivateUid:           60800,
 	}
 }
 
@@ -292,7 +304,7 @@ func (self *EnclaveContainerSocketSettings) check() error {
 // The role's own settings.
 func (self *EnclaveContainerSettings) role(role EnclaveContainerRole) (*EnclaveContainerRoleSettings, error) {
 	switch role {
-	case EnclaveContainerRoleAgents:
+	case EnclaveContainerRoleAgents, EnclaveContainerRoleSetup:
 		if self.Agents != nil {
 			return self.Agents, nil
 		}
@@ -398,6 +410,12 @@ func (self *EnclaveContainerSettings) check() error {
 			}
 		}
 	}
+	if self.PrivateUid == 0 {
+		return fail("private commands as the container's root")
+	}
+	if !self.SetupResolverAddress.Is4() || !self.SetupResolverAddress.IsLoopback() {
+		return fail("a setup's resolver is not on the loopback")
+	}
 	if self.Socket == nil {
 		return fail("no container socket settings")
 	}
@@ -446,8 +464,9 @@ type EnclaveContainerPlan struct {
 	// Its user namespace: UidBase outside is its root.
 	UidBase  uint32
 	UidCount uint32
-	Network  *EnclaveContainerNetwork
-	Mounts   []*EnclaveContainerMount
+	// Nil for a container with no interface but its loopback, which no firewall rule admits: a setup's.
+	Network *EnclaveContainerNetwork
+	Mounts  []*EnclaveContainerMount
 	// The device nodes beyond the runtime's basic set.
 	Devices []string
 	// Its scope and the slice the scope runs in, and the scope's properties as systemd's name=value.
@@ -543,6 +562,14 @@ func NewEnclaveContainerPlan(settings *EnclaveContainerSettings, role EnclaveCon
 		}
 		// the agents' files, which the person edits, owned in the edit container as in the agents' (§12.9)
 		plan.Mounts = append(plan.Mounts, &EnclaveContainerMount{Source: agentsRootPath, Target: enclaveEditAgentsMountPath, Idmap: true})
+	case EnclaveContainerRoleSetup:
+		// the daemon listens in the container's own namespace, which a gVisor sandbox's network stack does not reach
+		if settings.Runtime != EnclaveContainerRuntimeNspawn {
+			return nil, fmt.Errorf("%w: an import's setup runs under %s alone", ErrEnclaveContainerSettings, EnclaveContainerRuntimeNspawn)
+		}
+		plan.Network = nil
+		// the daemon's resolver, which listens inside the container; over TCP where the library can
+		plan.Files[plan.ResolvConfPath] = []byte(fmt.Sprintf("nameserver %s\noptions use-vc\n", settings.SetupResolverAddress))
 	}
 	plan.ScopeProperties = []string{
 		// nspawn and the container's systemd manage the scope's subtree
@@ -735,6 +762,19 @@ type EnclaveContainerSystem interface {
 	NamespacePid(pid int, leaderPid int) (int, bool)
 }
 
+// A container system that can say whether a command begun by Exec still runs, everything it started counted.
+type enclaveContainerExecCounter interface {
+	// Whether none does. An error is no answer.
+	ExecIdle(plan *EnclaveContainerPlan) (bool, error)
+}
+
+// What a system adds to serve a setup container's resolver to programs that ask over UDP alone. One without it serves
+// the resolver over TCP.
+type EnclaveContainerPacketSystem interface {
+	// Opens a datagram socket in the first process's network namespace, as Listen opens a listener.
+	ListenPacket(leaderPid int, network string, address string) (net.PacketConn, error)
+}
+
 // What admits a container's veth (§11.10, IC-8): ENC-M14-11's EnclaveHostFirewall. Safe for concurrent use.
 type EnclaveContainerFirewall interface {
 	// Installs the veth's rules, read back before it returns: the veth's packets taken only from its container's
@@ -756,6 +796,8 @@ type EnclaveContainerArgs struct {
 	System EnclaveContainerSystem
 	// Nil refuses to start (ErrEnclaveContainerNoFirewall), the closed side until ENC-M14-11 lands.
 	Firewall EnclaveContainerFirewall
+	// The incarnation's watch of its offline input, which every command here marks (Exec); nil marks nothing.
+	Input *EnclaveInputWatch
 	// Nil is real time.
 	Clock Clock
 	// Nil is no logging.
@@ -794,6 +836,7 @@ type EnclaveContainer struct {
 	runtime  EnclaveContainerRuntime
 	system   EnclaveContainerSystem
 	firewall EnclaveContainerFirewall
+	input    *EnclaveInputWatch
 	clock    Clock
 	log      Logger
 
@@ -832,15 +875,18 @@ func NewEnclaveContainer(args *EnclaveContainerArgs) (*EnclaveContainer, error) 
 	if log == nil {
 		log = NewNoopLogger()
 	}
-	return &EnclaveContainer{
+	container := &EnclaveContainer{
 		settings: settings,
 		plan:     plan,
 		runtime:  runtime,
 		system:   system,
 		firewall: args.Firewall,
+		input:    args.Input,
 		clock:    clockOrReal(args.Clock),
 		log:      log,
-	}, nil
+	}
+	args.Input.watchContainer(container)
+	return container, nil
 }
 
 // The container's plan, as data.
@@ -877,7 +923,7 @@ func (self *EnclaveContainer) Start(ctx context.Context) error {
 	if self.system == nil {
 		return ErrEnclaveContainerUnsupported
 	}
-	if self.firewall == nil {
+	if self.firewall == nil && self.plan.Network != nil {
 		return ErrEnclaveContainerNoFirewall
 	}
 	if err := self.system.CheckKernel(); err != nil {
@@ -890,9 +936,11 @@ func (self *EnclaveContainer) Start(ctx context.Context) error {
 		self.releaseRoot()
 		return err
 	}
-	if err := self.firewall.AdmitContainer(ctx, self.plan.Network); err != nil {
-		self.releaseRoot()
-		return fmt.Errorf("%w: %w", ErrEnclaveContainerNoFirewall, err)
+	if self.plan.Network != nil {
+		if err := self.firewall.AdmitContainer(ctx, self.plan.Network); err != nil {
+			self.releaseRoot()
+			return fmt.Errorf("%w: %w", ErrEnclaveContainerNoFirewall, err)
+		}
 	}
 	withdraw := func() {
 		// A canceled start still owns the rules it installed before launching the container.
@@ -941,8 +989,10 @@ func (self *EnclaveContainer) Start(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return fail(err)
 	}
-	if err := self.system.ConfigureNetwork(ctx, leaderPid, self.plan.Network); err != nil {
-		return fail(err)
+	if self.plan.Network != nil {
+		if err := self.system.ConfigureNetwork(ctx, leaderPid, self.plan.Network); err != nil {
+			return fail(err)
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return fail(err)
@@ -1011,6 +1061,9 @@ func (self *EnclaveContainer) kill(supervisor EnclaveContainerProcess, superviso
 
 // Removes the veth's rules, logging a failure: the veth is gone with the container, so its rules match nothing.
 func (self *EnclaveContainer) withdraw(ctx context.Context) {
+	if self.plan.Network == nil {
+		return
+	}
 	if err := self.firewall.WithdrawContainer(ctx, self.plan.Network); err != nil {
 		self.log.Warningf("[enclave]the %s container's veth rules stay: %s", self.plan.MachineName, err)
 	}
@@ -1104,7 +1157,24 @@ func (self *EnclaveContainer) Exec(ctx context.Context, spec *EnclaveContainerEx
 	if err != nil {
 		return nil, err
 	}
+	self.input.Mark()
+	// and again once it runs, which may be after the egress moved to none
+	defer self.input.Mark()
 	return self.system.Run(ctx, command)
+}
+
+// Whether no command begun by Exec, nor anything one started, runs in the container now. A container that does not run
+// holds none; one whose system cannot say is not idle.
+func (self *EnclaveContainer) ExecIdle() bool {
+	if _, err := self.runningLeader(); err != nil {
+		return true
+	}
+	counter, ok := self.system.(enclaveContainerExecCounter)
+	if !ok {
+		return false
+	}
+	idle, err := counter.ExecIdle(self.plan)
+	return err == nil && idle
 }
 
 // Opens a listener on the running container's own loopback, in its network namespace, for the gateway (GW C§8.7):
@@ -1114,18 +1184,38 @@ func (self *EnclaveContainer) ListenInNamespace(network string, address string) 
 	if network != "tcp" && network != "tcp4" && network != "tcp6" {
 		return nil, fmt.Errorf("%w: only tcp listens in a container's namespace", ErrEnclaveContainerRefused)
 	}
-	host, _, err := net.SplitHostPort(address)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrEnclaveContainerRefused, err)
-	}
-	if hostAddr, err := netip.ParseAddr(host); err != nil || !hostAddr.IsLoopback() {
-		return nil, fmt.Errorf("%w: a listener in a container's namespace sits on its loopback", ErrEnclaveContainerRefused)
-	}
-	leaderPid, err := self.runningLeader()
+	leaderPid, err := self.loopbackLeader(address)
 	if err != nil {
 		return nil, err
 	}
 	return self.system.Listen(leaderPid, network, address)
+}
+
+// The running container's first process, once address is found to be on a loopback: nothing of the daemon's listens
+// anywhere else in a container.
+func (self *EnclaveContainer) loopbackLeader(address string) (int, error) {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return 0, fmt.Errorf("%w: %w", ErrEnclaveContainerRefused, err)
+	}
+	if hostAddr, err := netip.ParseAddr(host); err != nil || !hostAddr.IsLoopback() {
+		return 0, fmt.Errorf("%w: a listener in a container's namespace sits on its loopback", ErrEnclaveContainerRefused)
+	}
+	return self.runningLeader()
+}
+
+// Takes datagrams on the running setup container's own loopback, as ListenInNamespace takes streams: the resolver's.
+// Refused in every other container, and where the system cannot.
+func (self *EnclaveContainer) ListenPacketInNamespace(network string, address string) (net.PacketConn, error) {
+	system, ok := self.system.(EnclaveContainerPacketSystem)
+	if !ok || self.plan.Role != EnclaveContainerRoleSetup || network != "udp" && network != "udp4" {
+		return nil, fmt.Errorf("%w: only a setup's resolver takes datagrams in a container's namespace", ErrEnclaveContainerRefused)
+	}
+	leaderPid, err := self.loopbackLeader(address)
+	if err != nil {
+		return nil, err
+	}
+	return system.ListenPacket(leaderPid, network, address)
 }
 
 // A descriptor of the running container's root as its processes see it, O_PATH, for the Harness's file tools to

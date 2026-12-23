@@ -164,27 +164,6 @@ func (self *sshRunDaemon) actor(ctx context.Context, call *DaemonCall, chain []P
 	return run, ctx.Err() == nil && slices.Equal(chain, sshProcessChain(self.table, pid, self.depth))
 }
 
-// A successful checked action has an outcome on the same sidecar and
-// agent. There is no acting as the person even with tty confirmation.
-func sshRunApproval(ctx context.Context, core *Sidecar, req *HarnessAuthorizeRequest, tool string, run, agent Id) (*SidecarOutcome, error) {
-	if req == nil {
-		return nil, nil
-	}
-	if core == nil || req.Action == nil || req.Action.Action == nil || req.Kind != SidecarActionTaintedSend || req.Uses != 1 || req.Effect == nil ||
-		req.Action.Action.GetTool() != tool || req.Action.Action.GetKind() != uint32(req.Kind) || run == (Id{}) || agent == (Id{}) {
-		return nil, ErrSshCommandRefused
-	}
-	action, err := NewSidecarAction(req.Action, req.PolicyRisk, req.AgentAskedRisk, &run, &agent)
-	if err != nil {
-		return nil, err
-	}
-	action.Uses, action.Effect = req.Uses, req.Effect
-	if err := core.Authorize(ctx, action, nil); err != nil {
-		return nil, err
-	}
-	return action.Outcome, nil
-}
-
 // Stop before preparing an effect if this process needs the person's
 // independent path. A missing reply or uncertain command is final.
 func (self *sshRunDaemon) handle(ctx context.Context, call *DaemonCall) (any, error) {

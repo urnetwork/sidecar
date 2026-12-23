@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A daemon target whose re-seeds and groups steps a test sets and reads.
@@ -25,6 +26,16 @@ type testUrEvsReseedTarget struct {
 	placedAfterCount []int
 	placed           *sidecar.EvsReseedPlaced
 	placeErr         error
+	// what each network re-seed answers in turn, and the incidents asked
+	networks    []*sidecar.SidecarNetworkReseedResult
+	incidentIds []sidecar.Id
+}
+
+func (self *testUrEvsReseedTarget) reseedNetwork(ctx context.Context, incidentId sidecar.Id, sign bool) (*sidecar.SidecarNetworkReseedResult, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.incidentIds = append(self.incidentIds, incidentId)
+	return self.networks[len(self.incidentIds)-1], nil
 }
 
 func (self *testUrEvsReseedTarget) reseedPlaceRepo(ctx context.Context, repoId sidecar.Id) (*sidecar.EvsReseedPlaced, error) {
@@ -192,5 +203,44 @@ func TestEvsReseedPlaceRunsTheGroupsStepBeforeTheWalk(t *testing.T) {
 	yes()
 	if code := cli.main(context.Background(), []string{"ur", "evs", "reseed", repoId.String()}); code != urExitOk || len(target.placedRepoIds) != steps {
 		t.Fatalf("without --place: exit %d, %d groups steps", code, len(target.placedRepoIds)-steps)
+	}
+}
+
+// A network's re-seed says whom it waits for and exits failed, then names each repo and where the log goes on.
+func TestEvsReseedNetworkWaitsThenGoesOn(t *testing.T) {
+	incidentId, repoId := sidecar.NewId(), sidecar.NewId()
+	target := &testUrEvsReseedTarget{networks: []*sidecar.SidecarNetworkReseedResult{
+		{StorageRecoverDeviceResult: &sidecar.StorageRecoverDeviceResult{Log: &sidecar.ConfigReseedAnswer{}, LogWaiting: true}},
+		{
+			StorageRecoverDeviceResult: &sidecar.StorageRecoverDeviceResult{
+				Log: &sidecar.ConfigReseedAnswer{Written: true},
+				Repos: []*sidecar.StorageRecoverDeviceRepo{{
+					RepoId: repoId, Placed: &sidecar.EvsReseedPlaced{}, Reseeded: &sidecar.EvsReseedResult{SegmentCount: 5},
+				}},
+			},
+			Resumed: &bridge.AuthPin{Version: 42},
+		},
+	}}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+	if code := cli.main(context.Background(), []string{"ur", "evs", "reseed", "--network"}); code == urExitOk || len(target.incidentIds) != 0 {
+		t.Fatalf("no incident: exit %d, asked %v", code, target.incidentIds)
+	}
+	command := []string{"ur", "evs", "reseed", "--network", "--incident=" + incidentId.String()}
+	if code := cli.main(context.Background(), command); code != urExitFailed || !strings.Contains(stdout.String(), "waits for a device of another member") {
+		t.Fatalf("a log that waits: exit %d:\n%s", code, stdout.String())
+	}
+	stdout.Reset()
+	if code := cli.main(context.Background(), command); code != urExitOk {
+		t.Fatalf("a network that is back: exit %d: %s", code, stderr.String())
+	}
+	for _, want := range []string{"the log is back", "repo " + repoId.String() + ": placed afresh", "5 segments sent", "goes on at position 42"} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Errorf("the re-seed does not show %q:\n%s", want, stdout.String())
+		}
+	}
+	if len(target.incidentIds) != 2 || target.incidentIds[1] != incidentId || len(target.args) != 0 {
+		t.Fatalf("asked %v and %d single repos", target.incidentIds, len(target.args))
 	}
 }

@@ -57,6 +57,8 @@ const (
 	ThreadWhatAsk ThreadWhat = 3
 	// the redactor's question about a value it found (§37.7)
 	ThreadWhatRedacted ThreadWhat = 4
+	// a template's finding its agent left for the person, with yes or no (§41.11, §41.18)
+	ThreadWhatFinding ThreadWhat = 5
 
 	// uncommitted changes, staged or not, and untracked files git does not ignore
 	ThreadWhatUncommitted ThreadWhat = 10
@@ -442,6 +444,8 @@ type ThreadSettings struct {
 	ProseParagraphCharCount int
 	// The longest the end check takes at a run's end before it files what it read and lets the run end: 2 minutes.
 	EndCheckTimeout time.Duration
+	// How long after a closed run's work could not be saved its workspace is tried again: 1 minute. None tries once.
+	WorkspaceRetry time.Duration
 	// How long the reads of the threads a run waits on, at its end or before the answer to the person's next message,
 	// wait together for the vault before they go by the threads this device holds (D-PAR-10): 2 s.
 	RunSyncTimeout time.Duration
@@ -449,6 +453,17 @@ type ThreadSettings struct {
 	FinishParallel int
 	// Total buffered archive contents, beyond which Drop refuses without removing anything.
 	ArchiveByteCount int64
+	// What an enclave's answer about a thread's work holds beside the work itself: 64 KiB.
+	ContainerReplyByteCount int64
+	// The most of such a request or answer one line of the link to the enclave carries: 4 MiB, which base64 grows by a
+	// third and which HarnessSettings.RpcLineByteCount must hold.
+	ContainerPartByteCount int
+	// The longest one such request takes, the link's dial included, before the enclave counts as out of reach: 5
+	// minutes.
+	ContainerWorkTimeout time.Duration
+	// The longest a Finish waits, once the merge is published and its thread closed, for the enclave that held the branch
+	// to fetch the merge and look at the repository again: 30 seconds. Its next end check does what it did not.
+	ContainerSettleTimeout time.Duration
 	// The scan's bounds (thread_scan.go).
 	Scan *ThreadScanSettings
 }
@@ -490,9 +505,14 @@ func DefaultThreadSettings() *ThreadSettings {
 		},
 		ProseParagraphCharCount: 4096,
 		EndCheckTimeout:         2 * time.Minute,
+		WorkspaceRetry:          time.Minute,
 		RunSyncTimeout:          2 * time.Second,
 		FinishParallel:          4,
 		ArchiveByteCount:        128 * 1024 * 1024,
+		ContainerReplyByteCount: 64 * 1024,
+		ContainerPartByteCount:  4 * 1024 * 1024,
+		ContainerWorkTimeout:    5 * time.Minute,
+		ContainerSettleTimeout:  30 * time.Second,
 		Scan:                    DefaultThreadScanSettings(),
 	}
 }

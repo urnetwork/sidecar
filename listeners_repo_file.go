@@ -171,3 +171,34 @@ func listenersRepoCreatedBy(repo *protocol.AclRepo, sidecarId Id) bool {
 	}
 	return false
 }
+
+// A walk of a listeners repo for a caller that judges every listed path by its name and reads each file by its named
+// slot (ReadHead), the merge and the viewer: List past the kind's refusal of a generic view
+// (EvsRepo.checkListenersGenericView), which guards a caller that would take a listed entry as a verified slot, and
+// still waiting for signed config to name the repo's kind.
+func (self *EvsRepo) listenersSlotList(ctx context.Context, args *EvsReadArgs) (*EvsListing, error) {
+	if _, err := self.listenersRepoState(); err != nil {
+		return nil, err
+	}
+	return self.list(ctx, args)
+}
+
+// The history of one named slot on main, which a same-id extension and the viewer read for a removal: History past the
+// kind's refusal of a generic view, for a canonical slot on main alone in a listeners repo, as ReadHead reads one
+// (EvsRepo.checkListenersRepoRead).
+func (self *EvsRepo) listenersSlotHistory(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
+	view, err := self.listenersRepoState()
+	if err != nil {
+		return nil, err
+	}
+	if view != nil {
+		refId, err := self.resolveRefId(ctx, args.RefName, args.RefId)
+		if err != nil {
+			return nil, err
+		}
+		if err := self.checkListenersRepoRead(ctx, refId, args); err != nil {
+			return nil, err
+		}
+	}
+	return self.history(ctx, args)
+}

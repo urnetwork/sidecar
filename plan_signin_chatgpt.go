@@ -242,18 +242,29 @@ func (self *PlanSigninBrowser) Wait(ctx context.Context) (*PlanSigninResult, err
 		self.Close()
 		return nil, ErrPlanSigninExpired
 	}
-	select {
-	case redirect := <-self.loopback.Taken():
+	wait := &HarnessWait{Row: "K-87", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsCall, On: "your plan sign-in in the browser",
+		Deadline: self.request.expiresAt}
+	redirect, err := waitForWork(ctx, clock, wait, func(ctx context.Context) (*url.URL, error) {
+		select {
+		case redirect := <-self.loopback.Taken():
+			return redirect, nil
+		case <-self.ended:
+			return nil, ErrPlanSigninSpent
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	})
+	switch {
+	case err == nil:
 		return self.Complete(ctx, redirect.String())
-	case <-self.ended:
+	case errors.Is(err, ErrPlanSigninSpent):
 		return nil, ErrPlanSigninSpent
-	case <-clock.After(remaining):
+	case errors.Is(err, ErrHarnessWaitDeadline):
 		self.Close()
 		return nil, ErrPlanSigninExpired
-	case <-ctx.Done():
-		self.Close()
-		return nil, ctx.Err()
 	}
+	self.Close()
+	return nil, err
 }
 
 // Completes the sign-in with the redirect the company sent the browser to (see the file header's redirect row onward):

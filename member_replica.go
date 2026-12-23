@@ -179,8 +179,8 @@ func (self *Sidecar) MemberReplica() *MemberReplica {
 // A closed app replica still identifies the host as a member. Its components
 // cannot fall back to a previously attached raw EVS client while closing.
 func (self *Sidecar) registeredMemberReplica() *MemberReplica {
-	self.memberReplicaLock.Lock()
-	defer self.memberReplicaLock.Unlock()
+	self.memberReplicaLock.RLock()
+	defer self.memberReplicaLock.RUnlock()
 	replica, _ := self.memberReplica.(*MemberReplica)
 	return replica
 }
@@ -391,6 +391,8 @@ func (self *MemberReplica) open() error {
 		// an app's device may be its network's first, which signs the Genesis at its first use, or its own island's
 		// (§7.9); a store join anchors the replica it opens to the joined store, whose Genesis is its holder's
 		BootstrapFirstOwner: self.running.Paired(),
+		// a full member page signs no network's Genesis but its own browser island's
+		BootstrapOwnIsland: self.pageConfigWrites,
 	})
 	if err != nil {
 		return err
@@ -398,6 +400,7 @@ func (self *MemberReplica) open() error {
 	if err := self.follower.followIdentity(&self.identity); err != nil {
 		return err
 	}
+	self.hostDirectory()
 	return self.bindSearchRequester()
 }
 

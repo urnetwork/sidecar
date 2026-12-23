@@ -1,8 +1,8 @@
 //go:build !sidecar_http && !ios_extension
 
 // The mail SidecarComponent (§5.4, §15.5-§15.7; MAIL-M7-17): MailClient on a Sidecar's client generations, Name()
-// "mail". Each pass, at attach, at each change the client hears of (an enable, the network's status turning mail on)
-// and every CheckInterval:
+// "mail". Each pass, at attach, at each change the client hears of (an enable, the network's status turning mail on, a
+// change of a group this device made) and every CheckInterval:
 //
 //	bind      what the Sidecar holds as it stands (MailBinding): the evs component's EvsClient, with its key client
 //	          and statement poster, the config follower's AclEngine, the zone's row from the DnsClient with the
@@ -130,8 +130,10 @@ type mailComponentRun struct {
 	receiver       *MailReceiver
 	receiverCancel context.CancelFunc
 	receiverClose  func()
-	// the receiver's MTA-STS system publish while it serves one, and when a refused one is tried again
+	// the receiver's MTA-STS system publish while it serves one, the zones it was started for, and when a refused one is
+	// tried again
 	mtaSts          io.Closer
+	mtaStsZones     []string
 	mtaStsRetryTime time.Time
 	// when the member's or/ is next swept for records past their days
 	outcomeSweepTime time.Time
@@ -526,20 +528,6 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 	}
 }
 
-// Closed when the network's config follower moves to another state, which is what an unbound client waits for: a person
-// turns mail on as soon as she is signed in, not a check interval later. Nil while no follower runs.
-func (self *MailClient) configMoved() <-chan struct{} {
-	if self.sidecar == nil {
-		return nil
-	}
-	follower := self.sidecar.ConfigFollower()
-	if follower == nil {
-		return nil
-	}
-	_, moved := follower.state.Get()
-	return moved
-}
-
 // Closed when the Sidecar's store clients are replaced or a storage join ends: mail bound to the store the device left
 // would work on nothing until its next check. Nil without a Sidecar.
 func (self *MailClient) storeMoved() <-chan struct{} {
@@ -795,6 +783,9 @@ func (self *MailClient) bindFromSidecar(ctx context.Context, env *SidecarEnv) bo
 		if err != nil {
 			return false, err
 		}
+		if 0 < len(self.enclaveReceivers(state, binding.IndexerServices)) {
+			return true, nil
+		}
 		return mailIndexerCovers(state, self.sidecarId, binding.IndexerServices)
 	}
 	self.bindWhen(binding, func(current *MailBinding) bool {
@@ -979,16 +970,68 @@ func (self *MailClient) mayReceive(binding *MailBinding) bool {
 	return state.MayListen(AclSidecarSubject(self.sidecarId), AclSocketName{PublicName: aclMailReceiverName}, self.clock.Now()).Allowed
 }
 
+// The alarm a reader raises over one message its ingest wrote (the file header's alarm row): internet mail an
+// undesignated receiver took, or a member scope's deposit from a receiver that is no consented device of the scope's
+// member, the member read through the binding's MailScopeSource (mail_scope.go). A scope the source does not list,
+// and every scope while no source can tell its member, alarms: no state carries TeamScopeRow yet, so in production
+// none is expected, and a scope's route waits on the same source server side.
+func (self *MailClient) judgeReceiver(binding *MailBinding, message *MailMessage) {
+	if binding == nil || message == nil || !message.ReceiverDeposit {
+		return
+	}
+	if storage := self.storageState(); mailCommunityStorage(storage) {
+		// the one receiver is the holder of the store the mailbox is in (D-MAIL-17): a holder not known yet alarms on
+		// nothing, since it cannot tell
+		if storage.HolderId != nil && message.DepositorId != *storage.HolderId {
+			self.raiseReceiverAlarm(SidecarMailReceiverAlarmNotHolder, message.DepositorId, message.RepoId)
+		}
+		if mailCommunityReaderRelist != nil {
+			mailCommunityReaderRelist(self)
+		}
+	}
+	if label, scoped := mailSniScope(self.networkRow().Root, message.Sni); scoped {
+		var acl *AclState
+		if binding.Engine != nil {
+			acl = binding.Engine.State()
+		}
+		memberId := Id{}
+		if scope, ok := mailScopeOf(binding.Scopes, acl, label); ok {
+			memberId = scope.MemberId
+		}
+		if reason := MailScopeReceiver(acl, memberId, message.DepositorId); reason != "" {
+			self.raiseReceiverAlarm(reason, message.DepositorId, message.RepoId)
+		}
+		return
+	}
+	if binding.Config == nil {
+		return
+	}
+	state, err := binding.Config()
+	if err != nil {
+		return
+	}
+	if slices.Contains(self.enclaveReceivers(state, binding.IndexerServices), message.DepositorId) {
+		return
+	}
+	if reason := MailUndesignatedReceiver(state, message.DepositorId, binding.IndexerServices); reason != "" {
+		self.raiseReceiverAlarm(reason, message.DepositorId, message.RepoId)
+	}
+}
+
 // The same signed designation selects the receiver and gates every serve.
 func (self *MailClient) indexerServingGate(binding *MailBinding) *EnclaveIndexerServingGate {
-	settings := DefaultEnclaveSettings()
-	if self.sidecar != nil {
-		settings = self.sidecar.settings.Enclave
-	}
 	return &EnclaveIndexerServingGate{
-		SidecarId: self.sidecarId, State: binding.Config, Services: binding.IndexerServices, Settings: settings,
+		SidecarId: self.sidecarId, State: binding.Config, Services: binding.IndexerServices, Settings: self.enclaveSettings(),
 		MayListen: func() bool { return self.mayReceive(binding) }, Storage: self.storageState,
 	}
+}
+
+// The limits a network's indexer enclave receives under.
+func (self *MailClient) enclaveSettings() *EnclaveSettings {
+	if self.sidecar == nil {
+		return DefaultEnclaveSettings()
+	}
+	return self.sidecar.settings.Enclave
 }
 
 // Whether this device registers a receiver's listener by its own choice at the bound config (MailReceiverEligible):
@@ -1041,6 +1084,9 @@ func (self *MailClient) passReceive(run *mailComponentRun, binding *MailBinding)
 		return
 	}
 	if receiver == nil {
+		// the start waits on the service's answer to its first listen: a status read meanwhile says so, and not why the
+		// pass before this one started none
+		self.setReceiverStatus(run, MailClientReceiverStatus{Running: true, Problem: "its first listen is not answered yet"})
 		var err error
 		receiver, err = self.startReceiver(run, binding)
 		if err != nil {

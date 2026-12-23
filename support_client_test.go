@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -38,12 +39,20 @@ type testSupportService struct {
 	posts       []*testSupportPost
 	attachments []string
 	failNext    int
+	// the status every post is refused with while it is set, and how many were
+	refuseStatus int
+	refusedCount int
 	// the posts whose entry the service makes and whose answer is lost, answered 503
 	loseAnswerNext int
 	nextEntry      int
 	entries        map[string]string
 	events         []*SupportServiceEvent
-	tokens         []string
+	// the one scope the events answer, any where empty
+	eventsScope string
+	// runs as each new entry is taken, before its answer; and what every such answer says beside its id, status and seq
+	onEntry     func()
+	entryAnswer map[string]any
+	tokens      []string
 	// one signal a post taken, for a test of the run loop
 	posted chan struct{}
 }
@@ -116,6 +125,11 @@ func (self *testSupportService) entries_(writer http.ResponseWriter, request *ht
 			http.Error(writer, "unavailable", http.StatusServiceUnavailable)
 			return
 		}
+		if self.refuseStatus != 0 {
+			self.refusedCount += 1
+			http.Error(writer, `{"error":"refused"}`, self.refuseStatus)
+			return
+		}
 		self.posts = append(self.posts, post)
 		entry, replayed := self.entries[post.idempotencyKey]
 		if !replayed {
@@ -128,8 +142,13 @@ func (self *testSupportService) entries_(writer http.ResponseWriter, request *ht
 			http.Error(writer, "unavailable", http.StatusServiceUnavailable)
 			return
 		}
+		if self.onEntry != nil {
+			self.onEntry()
+		}
+		answer := map[string]any{"id": entry, "status": "received", "seq": 1, "replayed": replayed}
+		maps.Copy(answer, self.entryAnswer)
 		writer.WriteHeader(http.StatusCreated)
-		json.NewEncoder(writer).Encode(map[string]any{"id": entry, "status": "received", "seq": 1, "replayed": replayed})
+		json.NewEncoder(writer).Encode(answer)
 		select {
 		case self.posted <- struct{}{}:
 		default:
@@ -161,8 +180,12 @@ func (self *testSupportService) entry(writer http.ResponseWriter, request *http.
 
 func (self *testSupportService) eventStream(writer http.ResponseWriter, request *http.Request) {
 	self.stateLock.Lock()
-	events := slices.Clone(self.events)
+	events, scope := slices.Clone(self.events), self.eventsScope
 	self.stateLock.Unlock()
+	if scope != "" && request.URL.Query().Get("scope") != scope {
+		http.Error(writer, `{"error":"scope_required"}`, http.StatusForbidden)
+		return
+	}
 	cursor := request.URL.Query().Get("cursor")
 	writer.Header().Set("Content-Type", "text/event-stream")
 	for _, event := range events {
@@ -235,10 +258,11 @@ type testSupportHost struct {
 	agentReaders func(scope string, version uint32) (supportReaderPair, error)
 	stateLock    sync.Mutex
 	approved     bool
-	declined     bool
-	requests     []*SidecarAction
-	lookups      map[SidecarActionKind]SidecarEffectLookup
-	drafts       []*RecordDraft
+	// what the gate answers once the person said no, nil while they have not
+	declined error
+	requests []*SidecarAction
+	lookups  map[SidecarActionKind]SidecarEffectLookup
+	drafts   []*RecordDraft
 	// the decisions an approved use spends, each a Signed as stored, which the effect runs under; nil runs it under no
 	// spend, as a standing grant does
 	spendDecisions [][]byte
@@ -269,8 +293,8 @@ func (self *testSupportHost) Authorize(ctx context.Context, action *SidecarActio
 	approved, declined, decisions, spendAction := self.approved, self.declined, self.spendDecisions, self.spendAction
 	self.stateLock.Unlock()
 	switch {
-	case declined:
-		return errors.New("declined")
+	case declined != nil:
+		return declined
 	case !approved:
 		return &ApprovalPendingError{ApprovalId: Id{0x27}}
 	}
@@ -558,6 +582,179 @@ func TestSupportNetworkAndPersonSwitchesOnlyNarrow(t *testing.T) {
 	}
 }
 
+// A person's harness config as two devices of theirs read it.
+type testSupportPerson struct {
+	stateLock sync.Mutex
+	key       *SupportPersonKey
+	err       error
+}
+
+func (self *testSupportPerson) SupportPerson(context.Context) (*SupportPersonKey, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.key == nil || self.err != nil {
+		return nil, self.err
+	}
+	key := *self.key
+	return &key, nil
+}
+
+func (self *testSupportPerson) SetSupportPerson(_ context.Context, key *SupportPersonKey) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.err != nil {
+		return self.err
+	}
+	kept := *key
+	self.key = &kept
+	return nil
+}
+
+func (self *testSupportPerson) setErr(err error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.err = err
+}
+
+// Turning agents off on one device stops the agents of every device of the person's, one whose vault is away since
+// included; a change the vault did not take changed nothing.
+func TestSupportPersonSwitchHoldsOnEveryDevice(t *testing.T) {
+	person := &testSupportPerson{}
+	phone, laptop := newTestSupportWorld(t), newTestSupportWorld(t)
+	for _, world := range []*testSupportWorld{phone, laptop} {
+		sources := *world.client.currentSources().SupportSources
+		sources.Person = person
+		world.client.SetSources(&sources)
+	}
+	if _, err := laptop.send(laptop.harnessArgs("the build failed", testSupportCleanRun("call-1"))); err != nil {
+		t.Fatalf("before the person set anything: %v", err)
+	}
+	if err := phone.client.SetPersonKey(&SupportPersonKey{Agents: false, AgentLogs: true}); err != nil {
+		t.Fatal(err)
+	}
+	refused := func(when string, callId string) {
+		t.Helper()
+		if _, err := laptop.send(laptop.harnessArgs("the build failed", testSupportCleanRun(callId))); SupportRefusalOf(err) != SupportRefusalSupportOff {
+			t.Fatalf("%s: %v", when, err)
+		}
+		if settings, err := laptop.client.PersonSettings(); err != nil || settings.Agents {
+			t.Fatalf("%s the laptop shows %+v, %v", when, settings, err)
+		}
+	}
+	refused("once the phone turned agents off", "call-2")
+	away := errors.New("the vault is away")
+	person.setErr(away)
+	refused("with the vault away", "call-3")
+	if err := phone.client.SetPersonKey(&SupportPersonKey{Agents: true, AgentLogs: true}); !errors.Is(err, away) {
+		t.Fatalf("a change the vault did not take: %v", err)
+	}
+	if key, err := phone.client.PersonKey(); err != nil || key.Agents {
+		t.Fatalf("after it the phone reads %+v, %v", key, err)
+	}
+}
+
+// A vault that does not answer holds up neither the settings nor an agent's message, which go by what this device last
+// read, and it is asked once. What it answers in the end is kept, and the state watch reads again.
+func TestSupportPersonKeyGoesOnWithoutAVaultThatDoesNotAnswer(t *testing.T) {
+	world := newTestSupportWorld(t)
+	world.client.settings.PersonKeyWait, world.client.settings.PersonKeyTimeout = 10*time.Millisecond, time.Minute
+	person := &testSupportSlowPerson{asked: make(chan struct{}, 8), answers: make(chan *SupportPersonKey)}
+	sources := *world.client.currentSources().SupportSources
+	sources.Person = person
+	world.client.SetSources(&sources)
+	select {
+	case <-world.client.stateMarks:
+	default:
+		t.Fatal("the new sources left no mark")
+	}
+	for range 3 {
+		if settings, err := world.client.PersonSettings(); err != nil || !settings.Agents || !settings.AgentLogs {
+			t.Fatalf("the settings while the vault does not answer: %+v, %v", settings, err)
+		}
+	}
+	select {
+	case <-person.asked:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the vault was not asked")
+	}
+	if askedCount := len(person.asked); askedCount != 0 {
+		t.Fatalf("the vault was asked %d times more", askedCount)
+	}
+	person.answers <- &SupportPersonKey{Agents: false, AgentLogs: true}
+	select {
+	case <-world.client.stateMarks:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the late answer left no mark")
+	}
+	// kept here: the vault does not answer this read either
+	if settings, err := world.client.PersonSettings(); err != nil || settings.Agents {
+		t.Fatalf("the settings after the late answer: %+v, %v", settings, err)
+	}
+	if _, err := world.send(world.harnessArgs("the build failed", testSupportCleanRun("call-1"))); SupportRefusalOf(err) != SupportRefusalSupportOff {
+		t.Fatalf("an agent's message after the late answer: %v", err)
+	}
+
+	// what was read before the person's own change here does not undo it: the settings' read and the message's
+	readings := func() []*supportPersonReading {
+		world.client.personReadings.stateLock.Lock()
+		defer world.client.personReadings.stateLock.Unlock()
+		return slices.Collect(maps.Values(world.client.personReadings.lookReading))
+	}()
+	if len(readings) != 2 {
+		t.Fatalf("%d reads are under way", len(readings))
+	}
+	if err := world.client.SetPersonKey(&SupportPersonKey{Agents: true, AgentLogs: false}); err != nil {
+		t.Fatal(err)
+	}
+	for range readings {
+		person.answers <- &SupportPersonKey{Agents: false, AgentLogs: true}
+	}
+	for _, reading := range readings {
+		<-reading.done
+	}
+	if state, err := world.client.loadState(); err != nil || !state.PersonKey.Agents || state.PersonKey.AgentLogs {
+		t.Fatalf("the person's change became %+v, %v", state, err)
+	}
+}
+
+// The person's vault, which answers a read when the test does, or once the read is over.
+type testSupportSlowPerson struct {
+	asked   chan struct{}
+	answers chan *SupportPersonKey
+}
+
+func (self *testSupportSlowPerson) SupportPerson(ctx context.Context) (*SupportPersonKey, error) {
+	self.asked <- struct{}{}
+	select {
+	case key := <-self.answers:
+		return key, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (self *testSupportSlowPerson) SetSupportPerson(context.Context, *SupportPersonKey) error {
+	return nil
+}
+
+// The key as a harness config holds it: a member left out is on, and one of another type refuses the whole key.
+func TestSupportPersonKeyParses(t *testing.T) {
+	for value, want := range map[string]*SupportPersonKey{
+		`{}`:                                    {Agents: true, AgentLogs: true},
+		`{"agents":false}`:                      {Agents: false, AgentLogs: true},
+		`{"agents":true,"agent_logs":false}`:    {Agents: true, AgentLogs: false},
+		`null`:                                  nil,
+		`"off"`:                                 nil,
+		`{"agents":"off"}`:                      nil,
+		`{"agents":false,"support_mail":"yes"}`: nil,
+	} {
+		key, err := parseSupportPersonKey([]byte(value))
+		if (want == nil) != (err != nil) || want != nil && *key != *want {
+			t.Errorf("%s: %+v, %v", value, key, err)
+		}
+	}
+}
+
 // Every case §28.8 sends to kind 27, each with its field 70.
 func TestSupportOutwardMessagesFileKind27(t *testing.T) {
 	cases := []struct {
@@ -645,6 +842,46 @@ func TestSupportOutwardMessagesFileKind27(t *testing.T) {
 		}
 		if c.name == "a file's" && len(world.service.attachments) != 1 {
 			t.Fatalf("%s: %d attachments", c.name, len(world.service.attachments))
+		}
+	}
+}
+
+// A message its person refused, by a denial or by cancelling its request, leaves the outbox with its files and shows in
+// no list, though the gate goes on refusing it; a resumed run's repeat of the call is answered declined and kept nowhere.
+func TestSupportDeclinedMessageLeavesTheOutbox(t *testing.T) {
+	for _, declined := range []error{ErrApprovalDenied, ErrApprovalCancelled} {
+		world := newTestSupportWorld(t)
+		args := world.taintedArgs("the build log is attached", "call-d")
+		args.Logs = true
+		args.Files = []*SupportFile{{Name: "build.log", Data: []byte("step 3 failed\n")}}
+		sent, err := world.send(args)
+		if err != nil || sent.Outcome != SupportOutcomeApprovalPending {
+			t.Fatalf("the message its person is asked about: %+v, %v", sent, err)
+		}
+		if files := world.outboxFiles(sent.ClientRef); len(files) != 3 {
+			t.Fatalf("the waiting message's files: %v", files)
+		}
+
+		world.host.declined = fmt.Errorf("%w: approval %s", declined, sent.ApprovalId)
+		world.pass()
+		if files := world.outboxFiles(sent.ClientRef); len(files) != 0 {
+			t.Fatalf("%v: the outbox keeps %v", declined, files)
+		}
+		if stubs, err := world.client.List(&SupportListArgs{}); err != nil || len(stubs) != 0 {
+			t.Fatalf("%v: the list is %+v, %v", declined, stubs, err)
+		}
+
+		again := world.taintedArgs("the build log is attached", "call-d")
+		repeated, err := world.send(again)
+		if err != nil || repeated.Outcome != SupportOutcomeDeclined || repeated.ClientRef != sent.ClientRef || repeated.ApprovalId != nil {
+			t.Fatalf("%v: the repeated call: %+v, %v", declined, repeated, err)
+		}
+		if outbox := world.outbox(); len(outbox) != 0 {
+			t.Fatalf("%v: after the repeat the outbox lists %+v", declined, outbox)
+		}
+		world.pass()
+		if posts := world.service.snapshot(); len(posts) != 0 {
+			t.Fatalf("%v: %d posts of a refused message", declined, len(posts))
 		}
 	}
 }

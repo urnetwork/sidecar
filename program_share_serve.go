@@ -224,8 +224,9 @@ func (self *ProgramShareServer) run() {
 	}
 }
 
-// Asks for a pass soon: what a device that has just made or revoked a share calls (PROG-M13-15), so its host registers
-// or withdraws without waiting for the interval.
+// Asks for a pass soon: what a device that has just made a share calls (PROG-M13-15), so its host registers without
+// waiting for the interval. A revocation asks for none: each request reads the shares itself, so the revoked link
+// answers 404 at once from the listener, which goes at the next interval's pass.
 func (self *ProgramShareServer) Refresh() {
 	select {
 	case self.refreshes <- struct{}{}:

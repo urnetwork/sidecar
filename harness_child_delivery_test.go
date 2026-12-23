@@ -98,7 +98,7 @@ func TestHarnessChildDeliveryLateAnswers(t *testing.T) {
 		if pending := agent.takeSteering(); len(pending) != 0 {
 			t.Fatal("unexpected steering")
 		}
-		if err := agent.deliverLater(ctx, "approved action"); err != nil {
+		if err := agent.deliverLater(ctx, "approved action", false); err != nil {
 			t.Fatal(err)
 		}
 		origin := HarnessRunOrigin(agent.run.Id(), agent.id, false)

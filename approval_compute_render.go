@@ -148,6 +148,9 @@ type ApprovalComputeRenderArgs struct {
 	// What an import's model costs by this device's own catalog, in words; empty where it lists no such model. The
 	// signed action names the model and no price of it.
 	ImportPrice string
+	// The installed import a kind 22's enclave belongs to, by the name in the person's own vault; empty for any other
+	// enclave, and on a device that can't read it. The signed action never names an import, since the broker reads it.
+	ImportName string
 	// Nil reads DefaultApprovalComputeRenderSettings().
 	Settings *ApprovalComputeRenderSettings
 	// The reason this device's check journaled for the request's ask (§27.6's number), with RunningDevice set where
@@ -267,6 +270,10 @@ func (self *approvalComputeRenderer) section(name string, title string, text str
 func (self *approvalComputeRenderer) scalar(name string, key string, field protoreflect.FieldDescriptor, value protoreflect.Value) string {
 	switch field.Kind() {
 	case protoreflect.StringKind:
+		if key == "DeviceActionFields.title" && self.action.GetKind() == uint32(SidecarActionTaintedSend) &&
+			value.String() == approvalHarnessReviewTitle {
+			return approvalHarnessReviewWords
+		}
 		return self.text(name, value.String())
 	case protoreflect.BytesKind:
 		return hex.EncodeToString(value.Bytes())
@@ -426,7 +433,10 @@ func RenderApprovalRequestCompute(args *ApprovalComputeRenderArgs) *ApprovalRend
 	}
 	renderer.kindChecks(request, args.Disclosures)
 	render.Compute.Auto = SafetyAskCardOf(request, args.AutoReason, args.RunningDevice)
-	render.Meaning = renderer.meaning(args.Detail, args.ImportPrice)
+	render.Meaning = renderer.meaning(args)
+	if request.Request.GetVersion() == approvalRequestVersion3 {
+		render.Meaning = "Approving sends this request. " + render.Meaning
+	}
 	if approvalScheduledScope(action) {
 		render.Meaning = "This action needs your approval under the program’s schedule. " + render.Meaning
 	}
@@ -486,7 +496,8 @@ func (self *approvalComputeRenderer) kindChecks(request *StoredApprovalRequest, 
 		self.withhold(approvalComputeCalendarCardsWithheld)
 	case SidecarActionSupportSend:
 		if 0 < len(action.GetSupport().GetFiles()) {
-			self.withhold("a message's files are shown whole only by the support conversation's card")
+			// the file cards (approval_compute_support_files.go) replace this where the device holds the files
+			self.withhold(approvalComputeSupportFilesWithheld)
 		}
 	case SidecarActionDeliveryReview:
 		if _, err := parseDeliveryReviewAction(action.GetDeviceAction()); err != nil {
@@ -507,8 +518,8 @@ func (self *approvalComputeRenderer) named(path string, otherwise string) string
 }
 
 // What approving the action allows, in words around its daemon-built fields, never from an agent's text (§16.3).
-func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDetail5, importPrice string) string {
-	action := self.action
+func (self *approvalComputeRenderer) meaning(args *ApprovalComputeRenderArgs) string {
+	action, detail := self.action, args.Detail
 	enclave := action.GetEnclave()
 	enclaveName := func() string {
 		if enclave.GetName() != "" {
@@ -558,8 +569,8 @@ func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDet
 		}
 		if fields := detail.GetImport(); fields != nil {
 			model := "This device can't read its model's price"
-			if importPrice != "" {
-				model = "Its model costs " + importPrice
+			if args.ImportPrice != "" {
+				model = "Its model costs " + args.ImportPrice
 			}
 			meaning += fmt.Sprintf(". The import has a monthly budget of %s. Nothing while stopped. %s. %s", approvalComputeUsd(fields.BudgetMonth), model, strings.TrimSuffix(importReach(fields.Egress), "."))
 		}
@@ -589,17 +600,25 @@ func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDet
 		return fmt.Sprintf("Raise %s to %s %s, from %s", whose, approvalComputeUsd(budget.GetAmount()), period,
 			approvalComputeUsd(budget.GetCurrent()))
 	case SidecarActionEnclaveDelete:
-		return fmt.Sprintf("Remove %s (label %s): its running incarnation is revoked and its machine destroyed with everything on it, its settings are erased and its cards retired",
+		meaning := fmt.Sprintf("Remove %s (label %s): its running incarnation is revoked and its machine destroyed with everything on it, its settings are erased and its cards retired",
 			enclaveName(), self.named("enclave.label", "none"))
+		if args.ImportName != "" {
+			meaning += ". It runs your import " + ApprovalUntrustedText(args.ImportName) + ". " + strings.TrimSuffix(importRemovalLine, ".")
+		}
+		return meaning
 	case SidecarActionFetchUnlistedUrl:
 		if approvalScheduledScope(action) {
 			return fmt.Sprintf("Fetch %s at host %s", self.named("url", ""), self.named("url.host", self.named("host", "")))
+		}
+		if words := self.fillWords(); words != "" {
+			// the value is what the person decides about: its host may be one the run may fetch from
+			return fmt.Sprintf("Fetch %s, at host %s. %s", self.named("url", ""), self.named("url.host", self.named("host", "")), words)
 		}
 		return fmt.Sprintf("Fetch %s, at host %s: the agent composed this URL, and it appeared in nothing the run may fetch from",
 			self.named("url", ""), self.named("url.host", self.named("host", "")))
 	case SidecarActionTaintedSend:
 		if action.GetDeviceAction() != nil {
-			return "Send this whole task to an attached session under your plan and the permissions of that device"
+			return "Send this whole task to a connected harness under your plan and the permissions of that device"
 		}
 		return self.sendMeaning()
 	case SidecarActionMailUnsubscribe:
@@ -646,6 +665,21 @@ func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDet
 		return "Give a program schedule standing approval"
 	}
 	return ""
+}
+
+// What a kind-23 request carries of the values the person redacted, each by its kind and where it goes (§37.8's tainted
+// row); empty where its action does not hold the secret rule, which its builder sets on each request that carries one.
+func (self *approvalComputeRenderer) fillWords() string {
+	action := self.action
+	if !slices.Contains(action.GetAuto().GetRules(), approvalComputeAutoRuleSecret) {
+		return ""
+	}
+	kinds := ScrubServiceKinds(action.GetUrl(), nil)
+	if len(kinds) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("It sends the %s value you redacted to %s, its own service: ur puts the value back in place of its marker, for this request alone",
+		strings.Join(kinds, " and "), self.named("url.host", self.named("host", "")))
 }
 
 // Kind 24's sentence: what is sent, by which tool, to whom, and a continuation's or crossing's counts.

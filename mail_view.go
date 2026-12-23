@@ -167,6 +167,20 @@ type mailViewSegment struct {
 	month   MailYearMonth
 	n       uint32
 	content []byte
+	// Each record's bytes, which alias content, so an entry is decoded without walking the records before it: a mail
+	// app reads a whole folder at each of its commands.
+	records [][]byte
+}
+
+// source's segment n of month, holding content.
+func newMailViewSegment(source Id, month MailYearMonth, n uint32, content []byte) *mailViewSegment {
+	self := &mailViewSegment{source: source, month: month, n: n, content: content}
+	// what stands before bytes that do not parse
+	mailSegmentRecords(content, func(index int, record []byte) error {
+		self.records = append(self.records, record)
+		return nil
+	})
+	return self
 }
 
 // A mailbox's list. See the file header.
@@ -694,19 +708,15 @@ func (self *MailView) decode(ctx context.Context, viewMonth *mailViewMonth, key 
 }
 
 // Decodes the exact record of a previously read key. The segment is immutable.
-func mailViewDecodeEntry(segment []byte, key mailViewKey) *protocol.IndexEntry {
-	var entry *protocol.IndexEntry
-	mailSegmentRecords(segment, func(index int, record []byte) error {
-		if index != int(key.record) {
-			return nil
-		}
-		decoded := &protocol.IndexEntry{}
-		if proto.Unmarshal(record, decoded) == nil && bytes.Equal(decoded.GetId(), key.id[:]) && decoded.GetTime() == key.time {
-			entry = decoded
-		}
-		return errMailViewRecordFound
-	})
-	return entry
+func mailViewDecodeEntry(segment *mailViewSegment, key mailViewKey) *protocol.IndexEntry {
+	if len(segment.records) <= int(key.record) {
+		return nil
+	}
+	decoded := &protocol.IndexEntry{}
+	if proto.Unmarshal(segment.records[key.record], decoded) != nil || !bytes.Equal(decoded.GetId(), key.id[:]) || decoded.GetTime() != key.time {
+		return nil
+	}
+	return decoded
 }
 
 // A search can use an entry the list kept. Never fill a cache, touch its eviction order, refresh flags or ask the
@@ -729,7 +739,7 @@ func (self *MailView) retainedEntry(repoId Id, month MailYearMonth, id Id) *prot
 		}
 		for _, segment := range segments {
 			if segment.source == repoId && segment.month == month && segment.n == key.segment {
-				return mailViewDecodeEntry(segment.content, key)
+				return mailViewDecodeEntry(segment, key)
 			}
 		}
 		return nil
@@ -762,15 +772,15 @@ func (self *MailView) retainedEntry(repoId Id, month MailYearMonth, id Id) *prot
 var errMailViewRecordFound = errors.New("mail view: record found")
 
 // A key's segment, kept or read.
-func (self *MailView) segment(ctx context.Context, viewMonth *mailViewMonth, key mailViewKey) ([]byte, error) {
+func (self *MailView) segment(ctx context.Context, viewMonth *mailViewMonth, key mailViewKey) (*mailViewSegment, error) {
 	repoId := viewMonth.sources[key.source]
-	kept := func() []byte {
+	kept := func() *mailViewSegment {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		for index, segment := range self.segments {
 			if segment.source == repoId && segment.month == viewMonth.month && segment.n == key.segment {
 				self.segments = append(append(self.segments[:index:index], self.segments[index+1:]...), segment)
-				return segment.content
+				return segment
 			}
 		}
 		return nil
@@ -783,32 +793,35 @@ func (self *MailView) segment(ctx context.Context, viewMonth *mailViewMonth, key
 		// a group this device cannot read now leaves its message out of the page, as buildMonth does
 		var err error
 		if self.args.Groups == nil {
-			return []byte{}, nil
+			return &mailViewSegment{}, nil
 		}
 		if store, err = self.args.Groups(ctx, repoId); err != nil {
-			return []byte{}, nil
+			return &mailViewSegment{}, nil
 		}
 	}
 	content, _, err := store.Read(ctx, MailIndexPath(viewMonth.month, uint64(key.segment)), mailIndexSegmentReadMaxByteCount)
 	if errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrMailStoreTooLarge) || (err != nil && key.source != 0) {
-		return []byte{}, nil
+		return &mailViewSegment{}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	segment := newMailViewSegment(repoId, viewMonth.month, key.segment, content)
 	if keep := self.args.Settings.CachedSegmentCount; 0 < keep {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.segments = append(self.segments, &mailViewSegment{source: repoId, month: viewMonth.month, n: key.segment, content: content})
+		self.segments = append(self.segments, segment)
 		if keep < len(self.segments) {
 			self.segments = slices.Clone(self.segments[len(self.segments)-keep:])
 		}
 	}
-	return content, nil
+	return segment, nil
 }
 
 // The verified tombstones of one source, brought up to date even for a cached page.
 // A transient read error withholds the page. Memory-only stores without an erasure ref have no tombstones.
+// Away from the store's holder (D-EVS-76) the page is masked by the tombstones this view read before, and is withheld
+// where it never read them or the device has since learned of one it did not read.
 func (self *MailView) readErased(ctx context.Context, repoId Id) (*mailErasedView, error) {
 	store := self.args.Mailbox
 	if repoId != self.args.MailboxId {
@@ -835,6 +848,14 @@ func (self *MailView) readErased(ctx context.Context, repoId Id) (*mailErasedVie
 	}
 	self.stateLock.Unlock()
 	_, err := mask.refresh(ctx, reader.Erasures)
+	if !errors.Is(err, ErrEvsHolderOffline) {
+		return mask, err
+	}
+	if learner, ok := store.(interface{ learnedErasureVersion() (uint64, error) }); ok {
+		if learned, learnErr := learner.learnedErasureVersion(); learnErr == nil && mask.holdsThrough(learned) {
+			return mask, nil
+		}
+	}
 	return mask, err
 }
 

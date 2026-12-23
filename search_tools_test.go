@@ -14,6 +14,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -311,6 +312,62 @@ func TestSearchToolsSignInStubsAndIncludedOutsideMail(t *testing.T) {
 	if !tainted || !included.Status.Tainted || reads != 1 || code.Snippet != fence("a sign-in code from accounts.example (withheld)") ||
 		code.Fields["subject"] != fence("[withheld] is your Example verification code") || search.shows(t, included) {
 		t.Fatalf("an included sign-in hit: %+v, tainted %v, %d reads", code, tainted, reads)
+	}
+}
+
+// An answer screened whole, as MCP's is, that holds outside mail leaves out each document id that the check takes for a
+// secret's value, which nothing vouches for there (QD-2160). Its hits still open by their hit ids, grouped or not, and
+// every other id stays, in this answer and any other. A credential in a hit is refused as ever.
+func TestSearchToolsOutsideMailScreenedWholeIsDelivered(t *testing.T) {
+	search := newTestSignInSearch(t, true)
+	matcher := NewSecretMatcher(nil, nil)
+	credential := NewSecretMatcher([][]byte{[]byte("ferry from Lisbon")}, nil)
+	for _, args := range []*SearchToolArgs{
+		{Query: "lisbon"},
+		{Query: "lisbon", Untrusted: "include"},
+		{Query: "lisbon", Untrusted: "include", GroupBy: "repo"},
+	} {
+		encoded, keys := map[bool][]byte{}, map[string]string{}
+		for _, screened := range []bool{false, true} {
+			result, err := search.tools.Search(t.Context(), &SearchToolEnv{
+				Session: NewId(), ScreenedWhole: screened, Secret: matcher.Matches, Taint: func(context.Context) error { return nil },
+			}, args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			hits := slices.Clone(result.Hits)
+			for _, group := range result.Groups {
+				hits = append(hits, group.Top...)
+			}
+			if len(hits) != 3 {
+				t.Fatalf("%+v found %d of the three letters", *args, len(hits))
+			}
+			for _, hit := range hits {
+				locator := hit.RepoId + " " + hit.Time
+				if !screened {
+					keys[locator] = hit.Doc.Key
+				}
+				want := keys[locator]
+				if screened && matcher.Matches([]byte(`"key":"`+want+`"`)) {
+					want = ""
+				}
+				if hit.Doc.Key != want || keys[locator] == "" || hit.HitId == "" || hit.Open == nil {
+					t.Errorf("%+v, screened whole %t: a hit names its document %q, want %q, its id %q, open %+v", *args, screened, hit.Doc.Key, want, hit.HitId, hit.Open)
+				}
+			}
+			if encoded[screened], err = json.Marshal(result); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if !matcher.Matches(encoded[false]) {
+			t.Errorf("%+v: the check no longer takes a document id for a secret, so this test shows nothing", *args)
+		}
+		if match := matcher.Match(encoded[true]); match != nil {
+			t.Errorf("%+v: an answer with outside mail is refused for %s at %d of %s", *args, match.Class, match.Offset, encoded[true])
+		}
+		if credential.Matches(encoded[true]) != (args.Untrusted == "include") {
+			t.Errorf("%+v: a credential in the note's text was judged wrongly", *args)
+		}
 	}
 }
 

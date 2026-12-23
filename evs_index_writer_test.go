@@ -213,6 +213,49 @@ func TestIndexWriterRefusesIdentityLossAfterView(t *testing.T) {
 	}
 }
 
+// The format2 gate closing while a write is planned, as it does between a notice of core's and the answer it asks
+// for, changes nothing of the plan: the index's files are written as index files, never versioned, which this device
+// itself would ignore at its next write. The next plan carries no index, and an index file alone is refused.
+func TestIndexWriterKeepsOneGateAPlan(t *testing.T) {
+	writer := newEvsTestWriter(t)
+	var closed atomic.Bool
+	writer.test.client.SetFormat2Source(func() bool { return !closed.Load() })
+	fake := testNewIndexRef()
+	indexWriter := testIndexWriterOn(t, writer, fake)
+	// the writer reads its clock once its view is loaded, past its own look at the gate and before its files are planned
+	indexWriter.args.clock = &testIndexWriterViewClock{Clock: writer.test.clock, afterView: func() { closed.Store(true) }}
+	plan := writer.plan(t, false, &EvsPathWrite{Path: "notes/a.txt", Content: strings.NewReader("words about the harbor\n"), Options: &EvsWriteOptions{}})
+	defer plan.closeContents()
+	planned := testIndexPlanned(plan)
+	if !closed.Load() || !plan.indexHooked || len(planned) == 0 {
+		t.Fatalf("the gate closed %t while %d index files were planned", closed.Load(), len(planned))
+	}
+	for path, file := range planned {
+		if file.Versioning != uint32(protocol.EvsVersioning_EVS_VERSIONING_INDEX) {
+			t.Errorf("%s is planned with versioning %d", path, file.Versioning)
+		}
+	}
+
+	next := writer.plan(t, false, &EvsPathWrite{Path: "notes/b.txt", Content: strings.NewReader("other words\n"), Options: &EvsWriteOptions{}})
+	defer next.closeContents()
+	if next.indexHooked || len(testIndexPlanned(next)) != 0 {
+		t.Error("a write planned with the gate closed carried the index")
+	}
+	for path := range planned {
+		writer.server.know(path)
+		alone, err := writer.repo.PlanWrite(t.Context(), &EvsPlanArgs{
+			RefName: EvsMainRefName, RefId: writer.world.refId, Generation: 1,
+			Writes: []*EvsPathWrite{{Path: path, Content: strings.NewReader("a slot"), Options: &EvsWriteOptions{Reserved: EvsReservedIndex}}},
+		})
+		if alone != nil {
+			alone.closeContents()
+		}
+		if !errors.Is(err, ErrEvsFormatUnsupported) {
+			t.Errorf("an index file planned with the gate closed: %v", err)
+		}
+	}
+}
+
 // What the writer leaves out: outside the format2 gate, with the index off by an admin's settings, and a binary
 // creation, the plan carries no index file, and the write is planned as it would be.
 func TestIndexWriterWritesNothingWhereTheIndexDoesNot(t *testing.T) {
@@ -248,6 +291,36 @@ func TestIndexWriterWritesNothingWhereTheIndexDoesNot(t *testing.T) {
 	}
 }
 
+// An editor's draft in the vault is no document, so its checkpoints carry no index file. The vault's other files do.
+func TestIndexWriterLeavesAnEditorsDraftAlone(t *testing.T) {
+	writer := newEvsTestWriter(t)
+	writer.world.config.repo.Kind = protocol.RepoKind_REPO_KIND_VAULT
+	writer.world.autoRefs = true
+	writer.test.client.SetFormat2Source(func() bool { return true })
+	writer.test.client.EnableFormat2Reader()
+	testIndexWriterOn(t, writer, testNewIndexRef())
+	draft := vaultDraftPrefix + "0f3c"
+	plan := func(name, content string) *EvsWritePlan {
+		t.Helper()
+		writer.server.know(name)
+		plan, err := writer.repo.PlanWrite(t.Context(), &EvsPlanArgs{
+			RefName: EvsMainRefName, RefId: writer.world.refId, Generation: 1,
+			Writes: []*EvsPathWrite{{Path: name, Content: strings.NewReader(content)}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(plan.closeContents)
+		return plan
+	}
+	if files := testIndexPlanned(plan("notes/a.txt", "plain words here\n")); len(files) == 0 {
+		t.Fatal("the vault's notes are not indexed")
+	}
+	if files := testIndexPlanned(plan(draft, `{"base":"cGxhaW4=","edited":"d29yZHM="}`)); len(files) != 0 {
+		t.Fatalf("a draft carried %d index files", len(files))
+	}
+}
+
 // 1.2.3's choose on a replaced version: a removal of an indexed text writes its document's tombstone at the removal's
 // version, read from the replaced version's text.
 func TestIndexWriterRemovalWritesItsTombstone(t *testing.T) {
@@ -259,8 +332,15 @@ func TestIndexWriterRemovalWritesItsTombstone(t *testing.T) {
 	testIndexWriterOn(t, writer, testNewIndexRef())
 	plan := writer.plan(t, false, &EvsPathWrite{Path: "notes/gone.txt", Remove: true})
 	planned := testIndexPlanned(plan)
+	// the push before the index kept no names, so this one brings them: the file's folder still stands
+	names := indexNewPaths(false, indexRootNumber)
+	if planned[names.namesManifest()] == nil || planned[names.namesShard(0)] == nil {
+		t.Fatal("a removal left out the names the push before it did not index")
+	}
+	delete(planned, names.namesManifest())
+	delete(planned, names.namesShard(0))
 	if len(planned) != 1 {
-		t.Fatalf("%d index files for a removal", len(planned))
+		t.Fatalf("%d content files for a removal", len(planned))
 	}
 	var removal *EvsPlannedPath
 	for _, path := range plan.Paths {

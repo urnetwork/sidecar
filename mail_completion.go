@@ -1,6 +1,6 @@
 //go:build !ios_extension
 
-// A person's opt-in to complete a send or personal address on approval (QD-2011). Only this live call owns
+// A person's opt-in to complete a send, a personal address or an unsubscribe on approval (QD-2011). Only this live call owns
 // the input. The inbox wakes it, never starts it. A restart leaves the ledger intact and no action to run.
 package sidecar
 
@@ -32,14 +32,21 @@ type mailCompletion struct {
 	sidecarId  Id
 	draft      *MailSendArgs
 	localPart  string
+	message    MailMessageRef
 	pending    func(Id)
 	approvalId Id
 	withdrawn  chan struct{}
 	event      func(SidecarEvent)
 }
 
-// Private to one Send or CreateAlias and the gate it calls.
+// Private to one Send, CreateAlias or Unsubscribe and the gate it calls.
 type mailCompletionKey struct{}
+
+// An effect on one stored message. completes refuses any other client's or message's, and once a person approved it,
+// one whose message or destination has changed since.
+type mailCompletionMessageEffect interface {
+	completes(ctx context.Context, client *MailClient, ref MailMessageRef, approved bool) error
+}
 
 // The current person's call, nil on every ordinary path.
 func mailCompletionOf(ctx context.Context) *mailCompletion {
@@ -245,6 +252,11 @@ func (self *mailCompletion) current(ctx context.Context, action *SidecarAction) 
 			return ErrMailConfigNoGrant
 		}
 		return config.store.Writable(ctx)
+	case mailCompletionMessageEffect:
+		if action.Kind != SidecarActionMailUnsubscribe || self.message == (MailMessageRef{}) {
+			return ErrApprovalRefused
+		}
+		return effect.completes(ctx, client, self.message, self.approvalId != (Id{}))
 	default:
 		return ErrApprovalRefused
 	}
@@ -254,7 +266,7 @@ func (self *mailCompletion) current(ctx context.Context, action *SidecarAction) 
 // The exact action waits in its original gate call. Subscribe before reading the ledger so a decision during
 // filing or pending's callback cannot be lost. Each wake is only a hint to check a verified local row.
 func (self *mailCompletion) authorize(ctx context.Context, gate *ApprovalGate, action *SidecarAction, stored *StoredCanonicalAction) error {
-	request, err := gate.router.fileVersion(ctx, action, stored, false, approvalRequestVersion3)
+	request, err := gate.router.fileVersion(ctx, action, stored, false, approvalRequestVersion3, nil)
 	if err != nil {
 		return err
 	}
@@ -352,7 +364,7 @@ func (self *mailCompletion) report(result *MailSendResult, err error) {
 	self.event(event)
 }
 
-// The final hop to Authorize. Bind the private route to this pointer only after the send or address effect
+// The final hop to Authorize. Bind the private route to this pointer only after the call's effect
 // has been built. The existing host gate, when present, receives the normal call.
 func mailCompletionAction(ctx context.Context, action *SidecarAction) context.Context {
 	completion := mailCompletionOf(ctx)

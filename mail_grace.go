@@ -16,7 +16,8 @@
 //	waiting   MailIngestor.Waiting and MailClient.WaitingMail (mail_grace_waiting.go): the standing deposits read and built as ingest would
 //	          write them, labels, scores and all, from this device's own read, written nowhere and consumed by no one,
 //	          which a list shows beside the mailbox's own (MailWaitingViewEntries, MailViewEntry.Waiting); at most
-//	          WaitingMaxCount, read in ingest's order, the list saying where more stand unread
+//	          WaitingMaxCount, read in ingest's order, the list saying where more stand unread. The client's lists
+//	          and reads take them in (mail_grace_list.go)
 //	sends     the internet recipients of a send answer internet_waits, nothing kept, queued or gated for them, and no
 //	          sent copy is kept, since the hosted outbox and sent copies take no writes (D-SMTP-24); a same-network
 //	          recipient's deposit goes as in any send, a lapse's grace taking it within its room and a chosen
@@ -116,14 +117,46 @@ type MailWaitingList struct {
 // that does not open is passed over. Safe beside a running pass, which it does not wait for.
 func (self *MailIngestor) Waiting(ctx context.Context) (*MailWaitingList, error) {
 	list := &MailWaitingList{Waiting: []*MailWaiting{}}
+	more, err := self.eachWaiting(ctx, func(waiting *MailWaiting, _ BlobSource) error {
+		list.Waiting = append(list.Waiting, waiting)
+		return nil
+	})
+	list.More = more
+	return list, err
+}
+
+// Reads one of the messages Waiting shows: read gets it and what its m/ file would hold, good until read returns.
+// Whether it waits, and read's error.
+func (self *MailIngestor) readWaiting(ctx context.Context, month MailYearMonth, id Id, read func(waiting *MailWaiting, content BlobSource) error) (bool, error) {
+	errRead := errors.New("the waiting message was read")
+	_, err := self.eachWaiting(ctx, func(waiting *MailWaiting, content BlobSource) error {
+		if waiting.Month != month || mailEntryId(waiting.Entry) != id {
+			return nil
+		}
+		if err := read(waiting, content); err != nil {
+			return err
+		}
+		return errRead
+	})
+	if errors.Is(err, errRead) {
+		return true, nil
+	}
+	return false, err
+}
+
+// Calls visit with each message Waiting shows, and what its m/ file would hold, until visit answers an error. Whether
+// more stand past WaitingMaxCount.
+func (self *MailIngestor) eachWaiting(ctx context.Context, visit func(waiting *MailWaiting, content BlobSource) error) (more bool, err error) {
 	if self.authority == nil || !self.authority.Ingests(self.repoId, self.sidecarId) {
-		return list, ErrMailNotIngester
+		return false, ErrMailNotIngester
 	}
 	// the view's own erasures, so a pass running beside it keeps its own
 	erased := newMailErasedView()
 	if _, err := erased.refresh(ctx, self.repo.Erasures); err != nil {
-		return list, err
+		return false, err
 	}
+	// what the filter learned since the last pass counts here too
+	self.scorer.Refresh()
 	reader := &MailIngestor{
 		repoId: self.repoId, sidecarId: self.sidecarId, root: self.root, repo: self.repo, index: self.index,
 		scorer: self.scorer, erased: erased, authority: self.authority, operators: self.operators, args: self.args,
@@ -131,23 +164,20 @@ func (self *MailIngestor) Waiting(ctx context.Context) (*MailWaitingList, error)
 	}
 	depositorIds, err := self.repo.Depositors(ctx)
 	if err != nil {
-		return list, err
+		return false, err
 	}
 	// what settles or stands is no one's count here
 	scratch := &MailIngestPass{}
 	errFull := errors.New("waiting list full")
+	count := 0
 	for _, depositorId := range depositorIds {
-		if list.More {
-			break
-		}
 		if self.authority.DepositorClass(self.repoId, depositorId, nil) == MailDepositorReceipts {
 			continue
 		}
 		afterVersion := uint64(0)
 		for {
 			readErr := self.repo.ReadDeposits(ctx, depositorId, afterVersion, func(deposit *EvsDeposit, body BlobSource) error {
-				if self.settings.WaitingMaxCount <= len(list.Waiting) {
-					list.More = true
+				if self.settings.WaitingMaxCount <= count {
 					return errFull
 				}
 				afterVersion = max(afterVersion, deposit.Version)
@@ -158,25 +188,28 @@ func (self *MailIngestor) Waiting(ctx context.Context) (*MailWaitingList, error)
 				if verdict != mailDepositWrite {
 					return nil
 				}
-				list.Waiting = append(list.Waiting, &MailWaiting{
+				count += 1
+				return visit(&MailWaiting{
 					RepoId: self.repoId, DepositorId: depositorId, Month: prepared.month, Entry: prepared.entry,
 					Label: prepared.label, Untrusted: MailEntryUntrusted(prepared.entry),
-				})
-				return nil
+				}, prepared.content)
 			})
+			if errors.Is(readErr, errFull) {
+				return true, nil
+			}
 			var openError *EvsDepositOpenError
-			if !list.More && errors.As(readErr, &openError) && openError.Deposit != nil && afterVersion < openError.Deposit.Version && ctx.Err() == nil {
+			if errors.As(readErr, &openError) && openError.Deposit != nil && afterVersion < openError.Deposit.Version && ctx.Err() == nil {
 				// one that does not open is passed over, as ingest's read goes on past it
 				afterVersion = openError.Deposit.Version
 				continue
 			}
-			if readErr != nil && !errors.Is(readErr, errFull) {
-				return list, readErr
+			if readErr != nil {
+				return false, readErr
 			}
 			break
 		}
 	}
-	return list, nil
+	return false, nil
 }
 
 // The waiting deposits as a list's entries, each marked Waiting, newest first as a list orders them: shown beside the

@@ -116,6 +116,8 @@ func formatUrSocketStatus(status *sidecar.DaemonSocketStatus) string {
 		state = "draining"
 	case !status.Serving:
 		state = "not serving: the local target refuses"
+	case status.Offline:
+		state = "not reachable: " + sidecar.ErrSocketOffline.Error()
 	}
 	switch status.Kind {
 	case sidecar.DaemonSocketKindDial:
@@ -209,10 +211,18 @@ func runUrSocketRelay(ctx context.Context, cli *urCli, address string) error {
 	hello.Socket = address
 	stream, closeSession, err := cli.openSocketSession(ctx, hello)
 	if err != nil {
-		return err
+		return urSocketOfflineError(err)
 	}
 	defer closeSession()
 	return cli.relaySocket(stream)
+}
+
+// err with what a person does next where the daemon has no connection to the platform, else err.
+func urSocketOfflineError(err error) error {
+	if !errors.Is(err, sidecar.ErrSocketOffline) {
+		return err
+	}
+	return fmt.Errorf("%w: `ur status` shows the hosts it reaches", err)
 }
 
 // A socket session past its status line: the daemon's dial answered ok, or its refusal as §9.9's error.

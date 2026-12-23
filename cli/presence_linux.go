@@ -33,17 +33,13 @@ func urPlatformPresenceProvider(stateDirectory string, ingest *sidecar.SidecarIn
 
 // Every hidraw node whose descriptor is FIDO's, opened.
 func urHidrawDevices(settings *urFidoSettings) ([]urFidoDevice, error) {
-	entries, err := os.ReadDir(urHidrawClassDirectory)
+	names, err := urFidoNodeNames(urHidrawClassDirectory)
 	if err != nil {
 		return nil, err
 	}
 	devices := []urFidoDevice{}
-	for _, entry := range entries {
-		descriptor, err := os.ReadFile(filepath.Join(urHidrawClassDirectory, entry.Name(), "device", "report_descriptor"))
-		if err != nil || !urFidoReportDescriptor(descriptor) {
-			continue
-		}
-		file, err := os.OpenFile(filepath.Join(urHidrawDeviceDirectory, entry.Name()), os.O_RDWR, 0)
+	for _, name := range names {
+		file, err := os.OpenFile(filepath.Join(urHidrawDeviceDirectory, name), os.O_RDWR, 0)
 		if err != nil {
 			continue
 		}

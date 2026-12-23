@@ -3554,6 +3554,7 @@ func (x *MailSpamModel) GetCounts() []uint32 {
 type MailInboxPreferences struct {
 	state         protoimpl.MessageState      `protogen:"open.v1"`
 	Entries       []*MailInboxPreferenceEntry `protobuf:"bytes,1,rep,name=entries,proto3" json:"entries,omitempty"` // strictly ordered by address, one entry per address
+	Reports       *MailReportPreferences      `protobuf:"bytes,2,opt,name=reports,proto3" json:"reports,omitempty"` // the member's spam reports (§15.9's Mail tools item 3)
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3591,6 +3592,13 @@ func (*MailInboxPreferences) Descriptor() ([]byte, []int) {
 func (x *MailInboxPreferences) GetEntries() []*MailInboxPreferenceEntry {
 	if x != nil {
 		return x.Entries
+	}
+	return nil
+}
+
+func (x *MailInboxPreferences) GetReports() *MailReportPreferences {
+	if x != nil {
+		return x.Reports
 	}
 	return nil
 }
@@ -3661,6 +3669,68 @@ func (x *MailInboxPreferenceEntry) GetMuteNotifications() bool {
 		return x.MuteNotifications
 	}
 	return false
+}
+
+// Where a member's spam reports go. The zero message is a member who changed nothing and has not read the notice:
+// reports to URnetwork on, those to the sender's provider off.
+type MailReportPreferences struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	NetworkOff    bool                   `protobuf:"varint,1,opt,name=network_off,json=networkOff,proto3" json:"network_off,omitempty"`
+	ProviderOn    bool                   `protobuf:"varint,2,opt,name=provider_on,json=providerOn,proto3" json:"provider_on,omitempty"`
+	NoticeTimeMs  uint64                 `protobuf:"varint,3,opt,name=notice_time_ms,json=noticeTimeMs,proto3" json:"notice_time_ms,omitempty"` // when the member read the notice, ms since the epoch; 0 for never
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MailReportPreferences) Reset() {
+	*x = MailReportPreferences{}
+	mi := &file_protocol_mail_proto_msgTypes[37]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MailReportPreferences) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MailReportPreferences) ProtoMessage() {}
+
+func (x *MailReportPreferences) ProtoReflect() protoreflect.Message {
+	mi := &file_protocol_mail_proto_msgTypes[37]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MailReportPreferences.ProtoReflect.Descriptor instead.
+func (*MailReportPreferences) Descriptor() ([]byte, []int) {
+	return file_protocol_mail_proto_rawDescGZIP(), []int{37}
+}
+
+func (x *MailReportPreferences) GetNetworkOff() bool {
+	if x != nil {
+		return x.NetworkOff
+	}
+	return false
+}
+
+func (x *MailReportPreferences) GetProviderOn() bool {
+	if x != nil {
+		return x.ProviderOn
+	}
+	return false
+}
+
+func (x *MailReportPreferences) GetNoticeTimeMs() uint64 {
+	if x != nil {
+		return x.NoticeTimeMs
+	}
+	return 0
 }
 
 var File_protocol_mail_proto protoreflect.FileDescriptor
@@ -3925,14 +3995,21 @@ const file_protocol_mail_proto_rawDesc = "" +
 	"\fready_suites\x18\t \x03(\rR\vreadySuites\"A\n" +
 	"\rMailSpamModel\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12\x16\n" +
-	"\x06counts\x18\x02 \x03(\rR\x06counts\"]\n" +
+	"\x06counts\x18\x02 \x03(\rR\x06counts\"\xa1\x01\n" +
 	"\x14MailInboxPreferences\x12E\n" +
-	"\aentries\x18\x01 \x03(\v2+.urnetwork.sidecar.MailInboxPreferenceEntryR\aentries\"\xb0\x01\n" +
+	"\aentries\x18\x01 \x03(\v2+.urnetwork.sidecar.MailInboxPreferenceEntryR\aentries\x12B\n" +
+	"\areports\x18\x02 \x01(\v2(.urnetwork.sidecar.MailReportPreferencesR\areports\"\xb0\x01\n" +
 	"\x18MailInboxPreferenceEntry\x12\x18\n" +
 	"\aaddress\x18\x01 \x01(\tR\aaddress\x12!\n" +
 	"\fdisplay_name\x18\x02 \x01(\tR\vdisplayName\x12(\n" +
 	"\x10exclude_from_all\x18\x03 \x01(\bR\x0eexcludeFromAll\x12-\n" +
-	"\x12mute_notifications\x18\x04 \x01(\bR\x11muteNotifications*\xb0\x01\n" +
+	"\x12mute_notifications\x18\x04 \x01(\bR\x11muteNotifications\"\x7f\n" +
+	"\x15MailReportPreferences\x12\x1f\n" +
+	"\vnetwork_off\x18\x01 \x01(\bR\n" +
+	"networkOff\x12\x1f\n" +
+	"\vprovider_on\x18\x02 \x01(\bR\n" +
+	"providerOn\x12$\n" +
+	"\x0enotice_time_ms\x18\x03 \x01(\x04R\fnoticeTimeMs*\xb0\x01\n" +
 	"\n" +
 	"SpfVerdict\x12\x1b\n" +
 	"\x17SPF_VERDICT_UNSPECIFIED\x10\x00\x12\f\n" +
@@ -4036,7 +4113,7 @@ func file_protocol_mail_proto_rawDescGZIP() []byte {
 }
 
 var file_protocol_mail_proto_enumTypes = make([]protoimpl.EnumInfo, 14)
-var file_protocol_mail_proto_msgTypes = make([]protoimpl.MessageInfo, 37)
+var file_protocol_mail_proto_msgTypes = make([]protoimpl.MessageInfo, 38)
 var file_protocol_mail_proto_goTypes = []any{
 	(SpfVerdict)(0),                  // 0: urnetwork.sidecar.SpfVerdict
 	(DkimVerdict)(0),                 // 1: urnetwork.sidecar.DkimVerdict
@@ -4089,6 +4166,7 @@ var file_protocol_mail_proto_goTypes = []any{
 	(*MailSpamModel)(nil),            // 48: urnetwork.sidecar.MailSpamModel
 	(*MailInboxPreferences)(nil),     // 49: urnetwork.sidecar.MailInboxPreferences
 	(*MailInboxPreferenceEntry)(nil), // 50: urnetwork.sidecar.MailInboxPreferenceEntry
+	(*MailReportPreferences)(nil),    // 51: urnetwork.sidecar.MailReportPreferences
 }
 var file_protocol_mail_proto_depIdxs = []int32{
 	17, // 0: urnetwork.sidecar.MailAuthEvidence.spf:type_name -> urnetwork.sidecar.SpfResult
@@ -4129,11 +4207,12 @@ var file_protocol_mail_proto_depIdxs = []int32{
 	44, // 35: urnetwork.sidecar.MailOutcomeRecord.outcomes:type_name -> urnetwork.sidecar.MailOutcome
 	46, // 36: urnetwork.sidecar.MailOutcomeRecord.recipient_progress:type_name -> urnetwork.sidecar.MailRecipientProgress
 	50, // 37: urnetwork.sidecar.MailInboxPreferences.entries:type_name -> urnetwork.sidecar.MailInboxPreferenceEntry
-	38, // [38:38] is the sub-list for method output_type
-	38, // [38:38] is the sub-list for method input_type
-	38, // [38:38] is the sub-list for extension type_name
-	38, // [38:38] is the sub-list for extension extendee
-	0,  // [0:38] is the sub-list for field type_name
+	51, // 38: urnetwork.sidecar.MailInboxPreferences.reports:type_name -> urnetwork.sidecar.MailReportPreferences
+	39, // [39:39] is the sub-list for method output_type
+	39, // [39:39] is the sub-list for method input_type
+	39, // [39:39] is the sub-list for extension type_name
+	39, // [39:39] is the sub-list for extension extendee
+	0,  // [0:39] is the sub-list for field type_name
 }
 
 func init() { file_protocol_mail_proto_init() }
@@ -4147,7 +4226,7 @@ func file_protocol_mail_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_protocol_mail_proto_rawDesc), len(file_protocol_mail_proto_rawDesc)),
 			NumEnums:      14,
-			NumMessages:   37,
+			NumMessages:   38,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -914,7 +914,9 @@ func (self *harnessSessionJournal) adopt(path []*sessionContinueNode) error {
 			self.runs[node.runId] = sessionRun
 		}
 		untrustedAccounting := node.read.untrustedAccounting || node.itemNode.untrustedAccounting
-		if held, exists := sessionRun.keyNodes[node.key]; exists {
+		// a node a redaction rewrote is taken as it reads now, over what this journal recorded of its first words
+		rewritten := node.read.State == RecordEntryRedacted || node.itemNode.State == RecordEntryRedacted
+		if held, exists := sessionRun.keyNodes[node.key]; exists && (!rewritten || held.journaled.NodeId != nodeId) {
 			if held.journaled.NodeId != nodeId || !bytes.Equal(held.journaled.ChainSha256[:], node.read.Body.GetChainSha256()) {
 				return fmt.Errorf("%w: a held node disagrees with the verified record", ErrSessionContinueRefused)
 			}

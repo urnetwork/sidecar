@@ -1,8 +1,9 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
 
 // The daemon's send methods (QD-853, owner decision 288; §5.8, §14.5, §15.10, §18.5, D-CORE-13, I-7, I-8, I-13):
-// mail.check_send, mail.send_result and mail.send, what a remote-mode app's SidecarMail.CheckSend, GetSendResult and
-// Send call, so a desktop app on ur daemon composes, sends and follows mail as a phone's app does in its own core.
+// mail.check_send, mail.send_result, mail.sends and mail.send, what a remote-mode app's SidecarMail.CheckSend,
+// GetSendResult, Inbox().Sends and Send call, so a desktop app on ur daemon composes, sends and follows mail as a
+// phone's app does in its own core.
 // Each acts on the call's network (§5.8's network rule) through its Sidecar's MailClient:
 //
 //	check_send    the draft's fields in, the root's SmtpSendCheck out as JSON: per recipient domain the mode, the
@@ -14,6 +15,9 @@
 //	              carries, in or/'s MailOutcome names and numbers, and a send no device of the member wrote is
 //	              ErrMailSendUnknown. A plain read too. The default backend is MailClient.SendResult, or/'s record by
 //	              the send_id it names, so a desktop app's daemon follows its phone's sends as its own (§18.5)
+//	sends         a page of the member's sends out, newest first, or with open the ones on their way or needing the
+//	              person: each its send_id, where it stands, its copy in Sent as mail.list shows one, and its outcomes
+//	              as send_result's. A plain read too. The default backend is MailClient.ListSends (mail_send_list.go)
 //	send          the draft's fields in, through MailClient.SubmitSend (mail_send_gate.go): a send to the network's own
 //	              addresses deposits at once, and one naming any outside recipient waits on the daemon's gate as a
 //	              submission waits (§15.10's step 1), answered with the approval it waits on and nothing kept or sent;
@@ -39,6 +43,8 @@ const (
 	DaemonMethodMailCheckSend = "mail.check_send"
 	// A remote-mode app's SidecarMail.GetSendResult.
 	DaemonMethodMailSendResult = "mail.send_result"
+	// A remote-mode app's SidecarMailInbox.Sends.
+	DaemonMethodMailSends = "mail.sends"
 	// A remote-mode app's SidecarMail.Send.
 	DaemonMethodMailSend = "mail.send"
 )
@@ -75,6 +81,29 @@ type DaemonMailSendResultParams struct {
 	SendId *Id `json:"send_id"`
 }
 
+// mail.sends' params: MailSendListArgs, its cursor as a page names one.
+type DaemonMailSendsParams struct {
+	// The call's network, empty for .ur's or the only one (§5.8).
+	Network string `json:"network,omitempty"`
+	// The sends on their way or needing the person alone, in one answer that takes no cursor.
+	Open   bool   `json:"open,omitempty"`
+	Cursor string `json:"cursor,omitempty"`
+	Limit  int    `json:"limit,omitempty"`
+}
+
+// The list args the params name, ErrMailClientInvalid for a cursor no page named.
+func (self *DaemonMailSendsParams) listArgs() (*MailSendListArgs, error) {
+	args := &MailSendListArgs{Open: self.Open, Limit: self.Limit}
+	if self.Cursor != "" {
+		after, err := ParseMailListCursor(self.Cursor)
+		if err != nil {
+			return nil, err
+		}
+		args.After = after
+	}
+	return args, nil
+}
+
 // mail.check_send's reply: SmtpSendCheck, an entry a recipient domain in the order each first appears among the
 // recipients.
 type DaemonMailSendCheckReply struct {
@@ -99,6 +128,25 @@ type DaemonMailDomainCheck struct {
 // among the recipients.
 type DaemonMailSendResultReply struct {
 	Domains []*DaemonMailDomainOutcome `json:"domains"`
+}
+
+// mail.sends' reply: MailSendPage, each send's outcomes as send_result's.
+type DaemonMailSendsReply struct {
+	Sends      []*DaemonMailSendsEntry `json:"sends"`
+	NextCursor string                  `json:"next_cursor,omitempty"`
+	More       bool                    `json:"more,omitempty"`
+	Untold     bool                    `json:"untold,omitempty"`
+	Unreadable int                     `json:"unreadable"`
+}
+
+// One send of it (MailSendEntry).
+type DaemonMailSendsEntry struct {
+	SendId *Id `json:"send_id,omitempty"`
+	// needs_attention, on_its_way, sent or unread; absent where the mailbox keeps no outcome of it.
+	State      string                     `json:"state,omitempty"`
+	TimeMillis uint64                     `json:"time_millis"`
+	Message    *MailInboxMessage          `json:"message,omitempty"`
+	Domains    []*DaemonMailDomainOutcome `json:"domains"`
 }
 
 // One recipient domain's outcome (SmtpDomainOutcome), in or/'s MailOutcome names and numbers.
@@ -143,19 +191,21 @@ type DaemonMailSendRecipient struct {
 	Outcome string `json:"outcome"`
 }
 
-// What the send methods act through, for the call's Sidecar: a nil Check, Result or Send takes the Sidecar's
-// MailClient.CheckSend, SendResult or SubmitSend, and a Sidecar with no network or identity yet answers ErrMailUnbound,
+// What the send methods act through, for the call's Sidecar: a nil Check, Result, List or Send takes the Sidecar's
+// MailClient.CheckSend, SendResult, ListSends or SubmitSend, and a Sidecar with no network or identity yet answers ErrMailUnbound,
 // which an app reads as unavailable.
 type DaemonMailSendBackends struct {
 	// The check of the message a send of args would make (§14.5's Check).
 	Check func(ctx context.Context, sidecar *Sidecar, args *MailSendArgs) (*SmtpSendCheck, error)
 	// The outcomes of the send sendId names, ErrMailSendUnknown for none.
 	Result func(ctx context.Context, sidecar *Sidecar, sendId Id) (*SmtpSendResult, error)
+	// One page of the member's sends and their outcomes.
+	List func(ctx context.Context, sidecar *Sidecar, args *MailSendListArgs) (*MailSendPage, error)
 	// A host's submission of args, *ApprovalPendingError while the gate holds it.
 	Send func(ctx context.Context, sidecar *Sidecar, args *MailSendArgs) (*MailSendResult, error)
 }
 
-// The daemon's send methods over backends: mail.check_send, mail.send_result and mail.send, each on its call's network
+// The daemon's send methods over backends: mail.check_send, mail.send_result, mail.sends and mail.send, each on its call's network
 // and none a Confirm one (the file header). The daemon's composition registers them with RegisterMethod.
 func DaemonMailSendMethods(backends *DaemonMailSendBackends) []*DaemonMethod {
 	if backends == nil {
@@ -187,6 +237,16 @@ func DaemonMailSendMethods(backends *DaemonMailSendBackends) []*DaemonMethod {
 				return nil, err
 			}
 			return client.SendResult(ctx, sendId)
+		}
+	}
+	listOf := backends.List
+	if listOf == nil {
+		listOf = func(ctx context.Context, sidecar *Sidecar, args *MailSendListArgs) (*MailSendPage, error) {
+			client, err := mailOf(sidecar)
+			if err != nil {
+				return nil, err
+			}
+			return client.ListSends(ctx, args)
 		}
 	}
 	sendOf := backends.Send
@@ -257,6 +317,28 @@ func DaemonMailSendMethods(backends *DaemonMailSendBackends) []*DaemonMethod {
 			},
 		},
 		{
+			Name:    DaemonMethodMailSends,
+			Network: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				params := &DaemonMailSendsParams{}
+				if err := decode(call, params); err != nil {
+					return nil, err
+				}
+				args, err := params.listArgs()
+				if err != nil {
+					return nil, err
+				}
+				page, err := listOf(ctx, call.Sidecar, args)
+				if err != nil {
+					return nil, err
+				}
+				if page == nil {
+					return nil, fmt.Errorf("%w: the list answered nothing", ErrMailSendUnavailable)
+				}
+				return newDaemonMailSendsReply(page), nil
+			},
+		},
+		{
 			Name:    DaemonMethodMailSend,
 			Network: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
@@ -304,8 +386,30 @@ func newDaemonMailSendCheckReply(check *SmtpSendCheck) *DaemonMailSendCheckReply
 // result's reply: its bound domains in order, an empty list for none. A time before the epoch reads unknown, as or/
 // keeps none.
 func newDaemonMailSendResultReply(result *SmtpSendResult) *DaemonMailSendResultReply {
-	reply := &DaemonMailSendResultReply{Domains: []*DaemonMailDomainOutcome{}}
-	for _, outcome := range result.Domains {
+	return &DaemonMailSendResultReply{Domains: daemonMailDomainOutcomesOf(result.Domains)}
+}
+
+// page's reply: its sends in order, an empty list for none.
+func newDaemonMailSendsReply(page *MailSendPage) *DaemonMailSendsReply {
+	reply := &DaemonMailSendsReply{
+		Sends: []*DaemonMailSendsEntry{}, NextCursor: page.NextCursor, More: page.More, Untold: page.Untold, Unreadable: page.Unreadable,
+	}
+	for _, send := range page.Sends {
+		if send == nil {
+			continue
+		}
+		reply.Sends = append(reply.Sends, &DaemonMailSendsEntry{
+			SendId: send.SendId, State: send.State, TimeMillis: send.TimeMillis, Message: send.Message,
+			Domains: daemonMailDomainOutcomesOf(send.Domains),
+		})
+	}
+	return reply
+}
+
+// The bound outcomes in order, an empty list for none.
+func daemonMailDomainOutcomesOf(outcomes []*SmtpDomainOutcome) []*DaemonMailDomainOutcome {
+	domains := []*DaemonMailDomainOutcome{}
+	for _, outcome := range outcomes {
 		if outcome == nil {
 			continue
 		}
@@ -313,7 +417,7 @@ func newDaemonMailSendResultReply(result *SmtpSendResult) *DaemonMailSendResultR
 		if !outcome.UpdateTime.IsZero() {
 			updateTimeMillis = max(outcome.UpdateTime.UnixMilli(), 0)
 		}
-		reply.Domains = append(reply.Domains, &DaemonMailDomainOutcome{
+		domains = append(domains, &DaemonMailDomainOutcome{
 			Domain:           outcome.Domain,
 			Mode:             uint32(outcome.Mode),
 			ByteCount:        outcome.ByteCount,
@@ -326,7 +430,7 @@ func newDaemonMailSendResultReply(result *SmtpSendResult) *DaemonMailSendResultR
 			DayLimit:         outcome.DayLimit,
 		})
 	}
-	return reply
+	return domains
 }
 
 // result's reply: the send and each recipient's outcome.

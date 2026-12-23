@@ -24,7 +24,8 @@ func harnessReadHostStatus(read *MemberHarnessConfigRead, id Id) (*HarnessHostSa
 	}
 	raw, ok := read.Key("sample")
 	var sample HarnessHostSample
-	if !ok || jsonv2.Unmarshal(raw, &sample, jsonv2.RejectUnknownMembers(true)) != nil || !sample.valid() || sample.SidecarId != id {
+	// json.Marshal writes a duration as its nanoseconds, which jsonv2 refuses unless it is told.
+	if !ok || jsonv2.Unmarshal(raw, &sample, jsonv2.RejectUnknownMembers(true), json.FormatDurationAsNano(true)) != nil || !sample.valid() || sample.SidecarId != id {
 		return nil, ErrHarnessConfigUnreadable
 	}
 	return &sample, nil

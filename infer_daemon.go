@@ -256,6 +256,8 @@ func daemonInferRun(ctx context.Context, host *daemonInferRunHost, params *Daemo
 		Reasoning: params.Reasoning,
 		Messages:  []*InferMessage{{Role: InferRoleUser, Parts: []*InferPart{{Kind: InferPartText, Text: params.Prompt}}}},
 		RunId:     &runId,
+		// one call a person asked for, run by no Harness
+		outsideHarness: true,
 	}
 	// what the call ran as, for its record: the catalog resolves it as the router does
 	var resolved *InferCall

@@ -444,7 +444,7 @@ jobs:
   code-changed: {needs: works, if: "needs.works.outputs.code == 'true'", steps: []}
   code-same: {needs: works, if: "needs.works.outputs.code != 'true'", steps: []}
   no-output: {needs: breaks, if: "always() && needs.breaks.outputs.code == 'true'", steps: []}
-  reads-output: {needs: works, steps: [{run: "test '${{ needs.works.outputs.code }}' = true"}]}
+  reads-output: {needs: works, steps: [{run: "test '${{ needs.works.outputs.code }}' = true && test -z '${{ github.event.pull_request.title }}'"}]}
 `})
 	runs, err := host.AwaitCi(t.Context(), testGitApp, "work")
 	if err != nil || len(runs) != 1 {
@@ -477,6 +477,36 @@ jobs:
 	}
 }
 
+// A job reads its pull request's title as a value and never as a part of its script, and a push's job reads it empty.
+func TestFakeGitHostCiPullTitle(t *testing.T) {
+	const title = `Mend "$HOME" and $(false)`
+	host := newTestGitHost(t, nil)
+	addTestGitApp(t, host, &FakeGitRepositoryArgs{})
+	host.ScriptCi("", "", FakeGitCiShell(nil))
+	head := addTestGitBranch(t, host, testGitDana, "work", map[string]string{".github/workflows/a.yml": `on: [push, pull_request]
+jobs:
+  one:
+    env:
+      TITLE: ${{ github.event.pull_request.title }}
+    steps:
+      - run: printf '%s has [%s]\n' "$GITHUB_EVENT_NAME" "$TITLE"
+`})
+	if _, err := host.OpenPull(t.Context(), &FakeGitPullArgs{Repository: testGitApp, Author: testGitDana, Title: title, Head: "work"}); err != nil {
+		t.Fatal(err)
+	}
+	runs, err := host.AwaitCi(t.Context(), testGitApp, head)
+	if err != nil || len(runs) != 2 {
+		t.Fatalf("%+v %v", runs, err)
+	}
+	for _, run := range runs {
+		expected := map[string]string{FakeGitCiPush: "push has []\n", FakeGitCiPullRequest: "pull_request has [" + title + "]\n"}[run.Event]
+		if run.Conclusion != FakeGitCiSuccess || run.Jobs[0].Log != expected {
+			t.Errorf("%s: %s %q", run.Event, run.Conclusion, run.Jobs[0].Log)
+		}
+	}
+	checkTestGitHost(t, host)
+}
+
 // A checkout leaves what the forge's does: one commit and no other branch, or with fetch-depth: 0 the whole history, on
 // a pull request at its head. What would change how a step runs and the shell doesn't read is named, never passed over.
 func TestFakeGitHostCiShellReads(t *testing.T) {
@@ -490,10 +520,13 @@ jobs:
   shallow:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      UR_TITLE: ${{ github.event.pull_request.title }}
     steps:
       - id: get
         uses: actions/checkout@v4
       - run: |
+          test "$UR_TITLE" = Work
           test "$(git rev-list --count HEAD)" = 1
           if git rev-parse --verify --quiet origin/main; then exit 1; fi
           test "$GITHUB_REF $GITHUB_REF_NAME" = "refs/pull/1/head 1/head"

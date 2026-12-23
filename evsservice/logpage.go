@@ -386,6 +386,9 @@ func (self *Folder) PageOut(ctx context.Context, request *EvsPageOutRequest) (*E
 			return nil, err
 		}
 		if sidecar.EvsWindowMaxEntryCount < entryCount+1 {
+			// the ref takes no push until a page-out finishes, so what stops it is said whatever the verbosity
+			self.log.Warningf("[evs] page-out of repo %s ref %s stands in the way of its pushes at %d entries: %v",
+				sidecar.EvsKeyId(request.RepoId), sidecar.EvsKeyId(request.RefId), entryCount, reason)
 			return nil, &EvsFoldBehindError{RetryAfter: self.settings.FoldBehindRetryAfter}
 		}
 		if self.log.V(1).Enabled() {
@@ -459,7 +462,7 @@ func (self *Folder) PageOut(ctx context.Context, request *EvsPageOutRequest) (*E
 		return behind(err)
 	}
 	if !request.Deadline.IsZero() && !self.clock.Now().Before(request.Deadline) {
-		return behind(ErrEvsFoldDeferred)
+		return behind(fmt.Errorf("%w: the page is past its deadline", ErrEvsFoldDeferred))
 	}
 	price, err := self.priceTable.Price(WriteOperation{Kind: WriteOperationCreate, ObjectByteCount: int64(len(logPage.Bytes)), Count: 1})
 	if err != nil {
@@ -478,7 +481,7 @@ func (self *Folder) PageOut(ctx context.Context, request *EvsPageOutRequest) (*E
 		return behind(err)
 	}
 	if !ok {
-		return behind(ErrEvsFoldDeferred)
+		return behind(fmt.Errorf("%w: no P2 budget now for the page", ErrEvsFoldDeferred))
 	}
 	defer grant.Close()
 	writeCtx := grant.Context()

@@ -29,12 +29,35 @@ func (self *harnessWorkRank) ahead(other *harnessWorkRank) bool {
 	return self.critical && !other.critical
 }
 
+// Whether the work in hand is the later pass's: the first pass is delivered, the agent is a later step's own, or every
+// step under way is a later one, which a weak model may take first (§42.14).
+func (self *harnessAgent) laterWork(reading HarnessDeadline) bool {
+	if self.spec != nil && self.spec.laterStep || !reading.FirstReady.IsZero() {
+		return true
+	}
+	if reading.Revision == 0 || self.run == nil {
+		return false
+	}
+	plan, _ := self.run.work.deadlinePlan()
+	if plan == nil {
+		return false
+	}
+	first, later := false, false
+	for _, step := range plan.Steps {
+		if step.State == AgentWorkDoing {
+			later = later || step.Pass == AgentWorkLater
+			first = first || step.Pass != AgentWorkLater
+		}
+	}
+	return later && !first
+}
+
 // Slack uses time left less the unsatisfied path. A child inherits the
 // position of its parent's step even when its own first pass is still open.
 func (self *harnessAgent) workRank() *harnessWorkRank {
 	now := self.harness.clock.Now()
 	reading := self.deadlineSnapshot(now)
-	rank := &harnessWorkRank{later: self.spec != nil && self.spec.laterStep || !reading.FirstReady.IsZero(), slack: time.Duration(1<<63 - 1)}
+	rank := &harnessWorkRank{later: self.laterWork(reading), slack: time.Duration(1<<63 - 1)}
 	if self.parent != nil && self.step != nil {
 		plan, _ := self.parent.run.work.deadlinePlan()
 		if plan != nil {
@@ -215,6 +238,72 @@ func (self *harnessAgent) childPass(paths []string, receipt *harnessStepReceipt,
 		}
 	}
 	return later, nil
+}
+
+// A weak model orders its own steps, and a later one it sets to doing starts only in idle capacity, behind the
+// first-pass work that waits for room (§35.6, §42.14). The report waits here, before it holds the plan, and no longer
+// than the step may still start: the report's own check then says why it didn't. The lease admits the start alone,
+// since every call the step makes takes its own.
+func (self *harnessAgent) admitLaterSteps(ctx context.Context, call *HarnessPiToolCall, settings *AgentWorkSettings) error {
+	if call.Name != AgentToolWorkPlan || !self.weakHarness() || self.harness.hostPool() == nil {
+		return nil
+	}
+	report, err := decodeAgentWorkUpdate(call.Name, call.Arguments, settings)
+	if err != nil || report.Plan == nil {
+		return nil
+	}
+	now := self.harness.clock.Now()
+	reading := self.deadlineSnapshot(now)
+	if reading.Revision == 0 {
+		return nil
+	}
+	current, _ := self.run.work.deadlinePlan()
+	started := map[string]bool{}
+	if current != nil {
+		for _, step := range current.Steps {
+			started[step.Id] = step.State == AgentWorkDoing
+		}
+	}
+	starts := false
+	var longest time.Duration
+	for _, step := range report.Plan.Steps {
+		if step.Pass != AgentWorkLater || step.State != AgentWorkDoing || started[step.Id] {
+			continue
+		}
+		if self.canStartStep(step, reading, now) != nil {
+			// the report is refused whatever room there is
+			return nil
+		}
+		starts, longest = true, max(longest, self.correctedDuration(step.Estimate))
+	}
+	if !starts {
+		return nil
+	}
+	waiting, end := context.WithCancel(ctx)
+	defer end()
+	limit := self.watchLaterStart(func(clock HarnessDeadline) time.Time {
+		return clock.laterStartLimit(longest, self.harness.settings.Deadline)
+	}, end)
+	defer limit.close()
+	lease, err := self.localLease(waiting, harnessHostWork{kind: "later step", rank: harnessHostLater, short: true, bounded: true,
+		on: HarnessWait{CallId: call.Id}})
+	lease.close()
+	if err != nil && ctx.Err() == nil && !limit.available() {
+		return nil
+	}
+	return err
+}
+
+// The first instant at which canStartStep refuses a later step that takes duration. Zero where the run has no deadline.
+func (self *HarnessDeadline) laterStartLimit(duration time.Duration, settings HarnessDeadlineSettings) time.Time {
+	if self.Due.IsZero() {
+		return time.Time{}
+	}
+	limit := self.FinalizeAt.Add(-duration)
+	if target := self.firstPassTarget(settings); self.FirstReady.IsZero() && target.Before(limit) {
+		limit = target
+	}
+	return limit.Add(time.Nanosecond)
 }
 
 // Reapply the same parent ceiling at a person change or accepted proposal.

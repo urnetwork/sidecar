@@ -19,6 +19,52 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// The question counts each run and each thread once, however many entries or versions hold the value, and shows a sample of
+// a longer value's places only past the most a sample holds (§37.12's count and any rows; SCRUB-9).
+func TestRedactionPreviewCountsRunsAndThreads(t *testing.T) {
+	settings := DefaultScrubSettings()
+	settings.SamplePlaceCount = 5
+	value := []byte("violet-lantern")
+	first, second, threadId := NewId(), NewId(), NewId()
+	entries := []*RecordReadEntry{}
+	add := func(kind RecordKind, runId []byte, body proto.Message) {
+		data, err := proto.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries = append(entries, &RecordReadEntry{EntryId: NewId(), State: RecordEntryLive, Body: data,
+			Header: &StoredRecordHeader{Header: &protocol.RecordHeader{TimeMillis: int64(len(entries)), Kind: uint32(kind), RunId: runId}}})
+	}
+	blob := &protocol.BlobBody{Content: value}
+	add(RecordKindBlob, first.Bytes(), blob)
+	add(RecordKindBlob, first.Bytes(), blob)
+	add(RecordKindBlob, second.Bytes(), blob)
+	add(RecordKindThread, nil, &protocol.ThreadBody{ThreadId: threadId.Bytes(), Why: string(value)})
+	add(RecordKindThread, nil, &protocol.ThreadBody{ThreadId: threadId.Bytes(), Why: string(value), Title: "again"})
+	look := func() *RedactionPreview {
+		t.Helper()
+		preview := &RedactionPreview{}
+		if err := preview.scanHistory(t.Context(), value, settings, func(_ context.Context, from, limit int) ([]*RecordReadEntry, int, error) {
+			return entries[from:min(len(entries), from+limit)], len(entries), nil
+		}, nil); err != nil {
+			t.Fatal(err)
+		}
+		return preview
+	}
+	preview := look()
+	preview.MemoryCount = 2
+	if found := preview.Found(); found != "Found in 5 places: 2 runs, 2 memory entries, 1 thread." || preview.PlaceCount != 5 || preview.Sample || len(preview.Places) != 0 {
+		t.Errorf("the question says %q of %+v", found, preview)
+	}
+	add(RecordKindBlob, nil, blob)
+	if preview = look(); preview.Found() != "Found in 4 places: 2 runs, 1 thread, 1 other record." || !preview.Sample || len(preview.Places) != settings.SamplePlaceCount {
+		t.Errorf("past a sample the question says %q of %+v", preview.Found(), preview)
+	}
+	if found := (&RedactionPreview{}).Found(); found != "Found in 0 places." {
+		t.Errorf("a string found nowhere reads %q", found)
+	}
+}
+
 // Paged reads see the same value in separate places. A disclosure with a
 // restrictive filter or one before the first match is not a possible copy.
 func TestScrubHistoryPreview(t *testing.T) {
@@ -51,6 +97,9 @@ func TestScrubHistoryPreview(t *testing.T) {
 	}
 	if data, err := json.Marshal(preview); err != nil || bytes.Contains(data, value) {
 		t.Fatal("preview exposed a query")
+	}
+	if found := preview.Found(); found != "Found in 2 places: 1 run, 1 export." {
+		t.Errorf("the question says %q", found)
 	}
 	entries[1].Body = nil
 	entries[2].State = RecordEntryErased
@@ -101,9 +150,10 @@ func TestScrubHistoryCaveats(t *testing.T) {
 	for _, label := range []string{"local", "A1", "A2", "AP", "none"} {
 		entry.SentTo = append(entry.SentTo, RedactionSentTo{Kind: "model", Label: label})
 	}
-	entry.SentTo = append(entry.SentTo, RedactionSentTo{Kind: "push", Provider: "example.test"})
+	entry.SentTo = append(entry.SentTo, RedactionSentTo{Kind: RedactionSentToPush, Provider: "example.test"}, *RedactionSentToOwnModel("claude", NewId(), 7))
 	got := entry.Caveats()
-	if len(got) != 3 || !strings.Contains(got[0].Notice, "platform") || !strings.Contains(got[1].Notice, "logs") || !strings.Contains(got[2].Notice, "clones") || !got[2].Rotate {
+	if len(got) != 4 || !strings.Contains(got[0].Notice, "platform") || !strings.Contains(got[1].Notice, "logs") || !strings.Contains(got[2].Notice, "clones") || !got[2].Rotate ||
+		!strings.Contains(got[3].Notice, "logs") || got[3].Sent.Provider != "Anthropic" || got[3].Sent.Model != "Claude Code" || !got[3].Rotate {
 		t.Fatal("wrong caveats", got)
 	}
 }

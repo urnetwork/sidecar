@@ -330,6 +330,15 @@ func TestEvsQueueHoldsAWriteWhileTheHolderIsAway(t *testing.T) {
 	if writer.postedStatementCount() != posted {
 		t.Fatal("a queued write sent a statement")
 	}
+	// a device that knows it is out neither queues nor reads what waits
+	client.args.Out = func() bool { return true }
+	if result, err := writer.writeWith(t, "notes/c.txt", first, nil); !errors.Is(err, ErrSidecarServiceTokenNoClient) || result != nil {
+		t.Fatalf("a removed device's write: %+v, %v", result, err)
+	}
+	if info, err := writer.repo.ReadHead(ctx, &EvsReadArgs{Path: "notes/a.txt", NoWait: true}, &bytes.Buffer{}); !errors.Is(err, ErrSidecarServiceTokenNoClient) || info != nil {
+		t.Fatalf("a removed device's read of a waiting change: %+v, %v", info, err)
+	}
+	client.args.Out = nil
 
 	// reads: the queued change is the path's newest, from the cache, checked
 	out := &bytes.Buffer{}

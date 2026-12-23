@@ -86,7 +86,7 @@ func (self *RedactionList) threadQuestions() ([]scrubThreadQuestion, error) {
 	questions := []scrubThreadQuestion{}
 	seen := map[Id]bool{}
 	for _, ask := range self.asks {
-		if ask.RunId == nil || !ask.Open() && ask.ThreadId == nil {
+		if ask.RunId == nil || ask.Remote || !ask.Open() && ask.ThreadId == nil {
 			continue
 		}
 		if ask.ThreadId == nil {

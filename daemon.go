@@ -106,6 +106,9 @@ type Daemon struct {
 	cloudCreates     sync.WaitGroup
 	// the last time a session opened or a request arrived, for the idle exit
 	lastActivity time.Time
+	// the instance's keychain, and the method that opens it by a pass (ServeKeychain)
+	keychain             *SidecarInstance
+	keychainUnlockMethod string
 	// raised whenever a session opens or closes or a request arrives, so the idle loop re-reads
 	activity *MonitorValue[uint64]
 	closed   bool
@@ -119,6 +122,10 @@ type Daemon struct {
 	sockets *DaemonSockets
 	// the IMAP server and its listener (mail_imap.go), made on first use: a *DaemonMailImap on the legs that build it
 	mailImap any
+	// git's http front and its listener (evs_local_http_daemon.go), made on first use: a *DaemonGitHttp
+	gitHttp any
+	// git's ssh front and its listener (evs_local_ssh_daemon.go), made on first use: a *DaemonGitSsh
+	gitSsh any
 	// the submission server and its listener (mail_submission.go), made on first use: a *DaemonMailSubmission
 	mailSubmission any
 	// the ring of the attached Sidecars' events, which the events method long-polls (daemon_events.go), made on first
@@ -451,7 +458,8 @@ func (self *Daemon) serve(conn net.Conn) {
 	}
 	self.noteRequest()
 	if handler != nil {
-		stream := &daemonSessionStream{reader: reader, conn: conn}
+		self.reopenKeychain("")
+		stream := &daemonSessionStream{reader: reader, conn: conn, requested: self.noteStreamRequest}
 		if err := handler(self.ctx, hello, stream); err != nil && self.log.V(1).Enabled() {
 			self.log.Infof("[daemon]a %s session ended: %s", hello.Mode, err)
 		}
@@ -461,7 +469,7 @@ func (self *Daemon) serve(conn net.Conn) {
 }
 
 // control and hook: one JSON-RPC request a line, each answered before the next is taken, each under the request
-// timeout. A goroutine of the session reads its lines, at most one ahead of the request being answered, so the end of
+// timeout, a Long method's aside. A goroutine of the session reads its lines, at most one ahead of the request being answered, so the end of
 // the session is seen while a request runs: session.done closes then, which DaemonCall.SessionDone carries to a long
 // poll (daemon_events.go). A session that sent its next line meanwhile is seen to end once that line is taken. A line
 // past the request bound, or one that does not end, closes the session once the requests before it are answered.
@@ -586,4 +594,20 @@ func (self *Daemon) runBounded(handler func(ctx context.Context) (any, error)) (
 	case <-timedOut:
 		return nil, nil, true
 	}
+}
+
+// Runs a Long method's handler to its end, however long that takes. Its context ends once the session's caller is gone,
+// ended closing, so work a person stopped stops on this device too. A Finishes method's has a nil ended, and runs on.
+func (self *Daemon) runForSession(ended <-chan struct{}, handler func(ctx context.Context) (any, error)) (any, error, bool) {
+	ctx, cancel := context.WithCancel(self.ctx)
+	defer cancel()
+	go func() {
+		select {
+		case <-ended:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	result, err := handler(ctx)
+	return result, err, false
 }

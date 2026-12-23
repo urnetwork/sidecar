@@ -190,6 +190,20 @@ func TestServiceSettingsChangeKeepsTheHeadsOtherFields(t *testing.T) {
 				MailStrict: true, RecordCost: protocol.RecordCostMode_RECORD_COST_MODE_ON, RecordRequired: true,
 			},
 		},
+		{
+			change: &ServiceSettingsChange{SelfAdmit: testServiceSettingsBool(false)},
+			want: &protocol.ServiceSettings{
+				WitnessBoundHours: 48, Directory: existing.GetDirectory(), SelfAdmit: protocol.SelfAdmitMode_SELF_ADMIT_MODE_OFF,
+				MailStrict: true, RecordCost: protocol.RecordCostMode_RECORD_COST_MODE_ON, RecordRequired: true,
+			},
+		},
+		{
+			change: &ServiceSettingsChange{SelfAdmit: testServiceSettingsBool(true)},
+			want: &protocol.ServiceSettings{
+				WitnessBoundHours: 48, Directory: existing.GetDirectory(), SelfAdmit: protocol.SelfAdmitMode_SELF_ADMIT_MODE_ON,
+				MailStrict: true, RecordCost: protocol.RecordCostMode_RECORD_COST_MODE_ON, RecordRequired: true,
+			},
+		},
 	}
 	for i, step := range steps {
 		filed, err := configSaveServiceSettings(ctx, heads, sign, step.change)

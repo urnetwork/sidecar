@@ -145,7 +145,7 @@ func ParseEvsRepoObject(repoId Id, objectBytes []byte) (*protocol.EvsRepoObject,
 	if EvsRepoWholeArrival(state) {
 		migrationId, err := IdFromBytes(object.GetMigrationId())
 		awaitingSource := state == protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING &&
-			len(object.GetMigrationGroupForms()) == 0 && object.GetMovedGkmFloor() == 0 &&
+			len(object.GetMigrationGroupForms()) == 0 &&
 			object.GetMigrationWitnessRevision() == 0 && updateSize == 0
 		if err != nil || migrationId == (Id{}) || len(object.GetMigrationSourceGenesis()) != 0 ||
 			object.GetMovedTo() != protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED || len(object.GetDeletionId()) != 0 ||
@@ -349,7 +349,7 @@ func CheckEvsRepoTransition(prior *protocol.EvsRepoObject, next *protocol.EvsRep
 		if !bytes.Equal(prior.GetMigrationSourceCut(), next.GetMigrationSourceCut()) {
 			return refuse("a completion of another source cut")
 		}
-	case from == protocol.EvsRepoState_EVS_REPO_MOVED && to == protocol.EvsRepoState_EVS_REPO_ARRIVING:
+	case from == protocol.EvsRepoState_EVS_REPO_MOVED && (to == protocol.EvsRepoState_EVS_REPO_ARRIVING || to == protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING):
 		if bytes.Equal(prior.GetMigrationId(), next.GetMigrationId()) {
 			return refuse("a move back up under the migration that moved it")
 		}

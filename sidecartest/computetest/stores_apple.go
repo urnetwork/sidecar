@@ -84,6 +84,9 @@ type FakeAppStoreSettings struct {
 	ProGroupId string
 	// The subscriptions App Store Connect lists (stores_catalog.go); empty sells whatever a purchase names.
 	Products []*FakeStoreProduct
+	// Whether a subscription's renewal info says why it ended (expirationIntent), as Apple's does once it has: 1 where
+	// the person turned renewal off, 2 where the charge still failed past its billing grace. Off, no reason is given.
+	NamesExpirationIntent bool
 }
 
 // The defaults, the only place one is set.
@@ -175,6 +178,7 @@ type FakeAppStore struct {
 	apple         *FakeAppStoreSettings
 	seed          string
 	clock         sidecar.Clock
+	bearerClock   sidecar.Clock
 	root          *x509.Certificate
 	intermediate  *x509.Certificate
 	leaf          *x509.Certificate
@@ -220,7 +224,7 @@ func fakeAppleCertificate(seed string, label string, serial int64, subject strin
 	return x509.ParseCertificate(der)
 }
 
-func newFakeAppStore(settings *FakeStoresSettings, seed string, clock sidecar.Clock) (*FakeAppStore, error) {
+func newFakeAppStore(settings *FakeStoresSettings, seed string, clock sidecar.Clock, bearerClock sidecar.Clock) (*FakeAppStore, error) {
 	rootKey, err := fakeP256Key(seed, "apple root")
 	if err != nil {
 		return nil, err
@@ -255,6 +259,7 @@ func newFakeAppStore(settings *FakeStoresSettings, seed string, clock sidecar.Cl
 		apple:            settings.AppStore,
 		seed:             seed,
 		clock:            clock,
+		bearerClock:      bearerClock,
 		root:             root,
 		intermediate:     intermediate,
 		leaf:             leaf,
@@ -466,7 +471,7 @@ func (self *FakeAppStore) transactionClaims(transaction *FakeAppleTransaction, s
 	return claims
 }
 
-// A subscription's renewal claims, signed now.
+// A subscription's renewal claims, signed now. Called with the lock.
 func (self *FakeAppStore) renewalClaims(renewal *fakeAppleRenewal, signedAt time.Time) map[string]any {
 	claims := map[string]any{
 		"originalTransactionId":       renewal.originalTransactionId,
@@ -485,6 +490,14 @@ func (self *FakeAppStore) renewalClaims(renewal *fakeAppleRenewal, signedAt time
 	}
 	if renewal.appAccountToken != "" {
 		claims["appAccountToken"] = renewal.appAccountToken
+	}
+	if latest := self.latestWithLock(renewal.originalTransactionId); latest != nil && self.apple.NamesExpirationIntent {
+		switch {
+		case renewal.autoRenewStatus == 0 && !signedAt.Before(latest.ExpiresDate):
+			claims["expirationIntent"] = 1
+		case renewal.billingRetry && !signedAt.Before(latest.ExpiresDate.Add(self.apple.BillingGrace)):
+			claims["expirationIntent"] = 2
+		}
 	}
 	return claims
 }
@@ -962,7 +975,7 @@ func (self *FakeAppStore) checkBearer(bearer string) error {
 	if claims.Iss != self.issuerId || claims.Aud != "appstoreconnect-v1" || claims.Bid != self.apple.BundleId {
 		return errors.New("computetest: a bearer for another issuer, audience or app")
 	}
-	if claims.Exp <= self.clock.Now().Unix() || self.apple.BearerMaxLife < time.Duration(claims.Exp-claims.Iat)*time.Second {
+	if claims.Exp <= self.bearerClock.Now().Unix() || self.apple.BearerMaxLife < time.Duration(claims.Exp-claims.Iat)*time.Second {
 		return errors.New("computetest: a bearer past its life")
 	}
 	return nil

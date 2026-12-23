@@ -707,8 +707,8 @@ func (self *evsGitExport) apply(ctx context.Context, ref *evsGitExportRef, state
 		},
 		Held:      self.objects.HasGitObject,
 		Committer: self.committer,
-		Import: func(ctx context.Context, signed []byte, push *protocol.EvsPush) (*protocol.EvsImport, error) {
-			return self.repo.client.verifier.verifyImport(signed, self.repo.repoId, push)
+		Import: func(ctx context.Context, signed []byte, statement *EvsStatement) (*protocol.EvsImport, error) {
+			return self.repo.client.verifier.verifyImport(signed, self.repo.repoId, statement)
 		},
 		Parents: self.parents,
 		// the prefix line, with the arguments the sync engine passes, so export judges alike
@@ -1083,11 +1083,12 @@ func (self *evsGitExport) replaySource(ctx context.Context, source *protocol.Evs
 }
 
 // owner decision 81's rule for a new commit's committer: the client's check, else the push's own client alone.
-func (self *evsGitExport) committer(ctx context.Context, committer *EvsGitIdent, push *protocol.EvsPush) error {
-	identityKey, err := self.repo.client.verifier.signerIdentityKey(push)
-	if err != nil {
+func (self *evsGitExport) committer(ctx context.Context, committer *EvsGitIdent, statement *EvsStatement) error {
+	identityKey, judged, err := self.repo.client.verifier.signerIdentityKey(statement)
+	if err != nil || !judged {
 		return err
 	}
+	push := statement.Push
 	clientId, err := IdFromBytes(push.GetClientId())
 	if err != nil {
 		return err

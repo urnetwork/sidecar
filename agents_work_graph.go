@@ -86,6 +86,15 @@ func (self *AgentWorkStep) ownGraph(settings *AgentWorkSettings) error {
 	if self.Estimate < 0 || math.MaxInt/max(1, settings.StepCount) < self.Estimate {
 		return fmt.Errorf("%w: estimate must be a whole number of minutes", ErrAgentToolArguments)
 	}
+	if self.Width < 0 || settings.StepWidth < self.Width {
+		return fmt.Errorf("%w: width must be a whole number of cores up to %d", ErrAgentToolArguments, settings.StepWidth)
+	}
+	if self.Shards && self.Width < 2 {
+		return fmt.Errorf("%w: a step split into shards needs a width of at least 2", ErrAgentToolArguments)
+	}
+	if math.MaxInt/max(1, settings.StepCount)/max(1, self.Width) < self.Estimate {
+		return fmt.Errorf("%w: estimate and width together are too large", ErrAgentToolArguments)
+	}
 	if self.Skeleton && self.Pass == AgentWorkLater {
 		return fmt.Errorf("%w: a skeleton step belongs to the first pass", ErrAgentToolArguments)
 	}
@@ -233,12 +242,13 @@ func (self *AgentWorkPlan) Graph() (*AgentWorkGraph, error) {
 
 // Whether this step needs the graph projection.
 func (self *AgentWorkStep) graphStep() bool {
-	return 0 < len(self.After) || 0 < len(self.Makes) || self.Pass != "" || self.Estimate != 0 || self.Skeleton || self.Agent != nil
+	return 0 < len(self.After) || 0 < len(self.Makes) || self.Pass != "" || self.Estimate != 0 || self.Skeleton || self.Width != 0 || self.Agent != nil
 }
 
 const agentWorkGraphSchema = `"after":{"type":"array","items":{"type":"string"}},` +
 	`"makes":{"type":"array","items":{"type":"string"}},"pass":{"enum":[1,"later"]},` +
 	`"estimate":{"type":"integer","minimum":0},"skeleton":{"type":"boolean"},` +
+	`"width":{"type":"integer","minimum":1},"shards":{"type":"boolean"},` +
 	`"agent":{"type":"object","properties":{"model":{"type":"string"},"instructions":{"type":"string"},` +
 	`"answer_schema":{"type":"object"},"tools":{"type":"array","items":{"type":"string"}},"workspace":{"type":"string","enum":["branch","shared"]}},` +
 	`"required":["model","instructions"],"additionalProperties":false},`

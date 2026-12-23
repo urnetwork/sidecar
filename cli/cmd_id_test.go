@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -31,7 +32,9 @@ type testUrMailClient struct {
 	displayNames []string
 	members      []string
 	enables      int
-	disables     int
+	// the enables that chose this device as the receiver
+	chosen   int
+	disables int
 	// what filed the last enable's statements
 	filed sidecar.EvsFileStatementFunction
 	// an approval every create and remove waits on, while set
@@ -45,6 +48,16 @@ func (self *testUrMailClient) EnableFiledBy(ctx context.Context, fileStatement s
 	self.enables += 1
 	self.filed = fileStatement
 	return &sidecar.MailEnabled{EnabledTime: time.Date(2026, time.November, 14, 9, 0, 0, 0, time.UTC)}, nil
+}
+
+func (self *testUrMailClient) ChooseReceiverFiledBy(ctx context.Context, origin sidecar.SidecarActOrigin, fileStatement sidecar.EvsFileStatementFunction) (*sidecar.MailEnabled, error) {
+	if origin != sidecar.SidecarActConfirmed {
+		return nil, sidecar.ErrMailReceiverChoice
+	}
+	self.stateLock.Lock()
+	self.chosen += 1
+	self.stateLock.Unlock()
+	return self.EnableFiledBy(ctx, fileStatement)
 }
 
 func (self *testUrMailClient) Disable(ctx context.Context) error {
@@ -197,6 +210,37 @@ func TestUrIdGroupCommandsAreConfirmedOnTheTerminal(t *testing.T) {
 	}
 }
 
+// Each group command brings the poster of its person's yes on the network it names, which the daemon's own mail client
+// then files by; a daemon's evs client files nothing.
+func TestUrIdGroupCommandsFileByThePersonsYes(t *testing.T) {
+	target := &testUrMailStatementTarget{testUrMailTarget: testUrMailTarget{client: &testUrMailClient{}}}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, stdout, _ := newTestUrCli(daemon.socketPath)
+	member := sidecar.NewId().String()
+	for index, command := range [][]string{{"group-create", "team"}, {"group-add", "team", member}, {"group-rm", "team", member}} {
+		cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+		network := fmt.Sprintf("acme%d", index)
+		// the plain fake client has no group-rm, which refuses after the poster is asked for
+		if code := cli.main(t.Context(), append(append([]string{"ur", "id"}, command...), "--network="+network)); code != urExitOk && command[0] != "group-rm" {
+			t.Fatalf("%s: exit %d: %s", command[0], code, stdout.String())
+		}
+		if len(target.confirmedOn) != index+1 || target.confirmedOn[index] != network {
+			t.Fatalf("%s brought its yes for %q", command[0], target.confirmedOn)
+		}
+	}
+	mail := &sidecar.MailClient{}
+	statements, err := target.mailStatements("acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filed, ok := urMailClientFiledBy(mail, statements).(*sidecar.MailClientFiledBy); !ok || filed.MailClient != mail {
+		t.Error("the daemon's mail client is not filed by the yes")
+	}
+	if urMailClientFiledBy(mail, nil) != urMailClient(mail) || urMailClientFiledBy(target.client, statements) != urMailClient(target.client) {
+		t.Error("a client with nothing to file by was changed")
+	}
+}
+
 // enable turns mail on through its method, and status prints the receiver's state and §15.6's prompt while it holds.
 func TestUrMailEnableAndStatus(t *testing.T) {
 	approvalId := sidecar.NewId()
@@ -241,9 +285,12 @@ func TestUrMailEnableAndStatus(t *testing.T) {
 type testUrMailStatementTarget struct {
 	testUrMailTarget
 	filedOn []string
+	// the network of each command that brought its person's yes
+	confirmedOn []string
 }
 
 func (self *testUrMailStatementTarget) mailStatements(network string) (sidecar.EvsFileStatementFunction, error) {
+	self.confirmedOn = append(self.confirmedOn, network)
 	return func(ctx context.Context, kind bridge.SignedType, body proto.Message) error {
 		self.filedOn = append(self.filedOn, network)
 		return nil
@@ -264,11 +311,18 @@ func TestUrMailEnableFilesByThePersonsYes(t *testing.T) {
 	cli, _, _ := newTestUrCli(daemon.socketPath)
 	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
 	ctx := context.Background()
-	if code := cli.main(ctx, []string{"ur", "mail", "enable", "--network=acme"}); code != urExitOk || client.enables != 1 || client.filed == nil {
+	if code := cli.main(ctx, []string{"ur", "mail", "enable", "--network=acme"}); code != urExitOk || client.enables != 1 || client.filed == nil || client.chosen != 0 {
 		t.Fatalf("enable: exit %d, %d enables", code, client.enables)
 	}
 	if err := client.filed(ctx, bridge.SignedType_SIGNED_REPO_CREATE, nil); err != nil || !slices.Equal(target.filedOn, []string{"acme"}) {
 		t.Fatalf("the statements went to %q: %v", target.filedOn, err)
+	}
+	// --here chooses this device as the receiver, by the same yes and under its own question
+	client.filed = nil
+	tty := &testTty{lines: []string{"yes"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	if code := cli.main(ctx, []string{"ur", "mail", "enable", "--here", "--network=acme"}); code != urExitOk || client.chosen != 1 || client.filed == nil {
+		t.Fatalf("enable --here: exit %d, %d choices", code, client.chosen)
 	}
 }
 

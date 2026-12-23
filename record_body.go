@@ -25,6 +25,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -98,6 +99,14 @@ type RecordBodySettings struct {
 	ReadObjectCount int
 	// An erasure's entries: 1,024.
 	ErasureEntryCount int
+	// A redaction decision's postings: 1,000.
+	RedactionPostingCount int
+	// A redaction decision's rule, class, place, service or method, and a posting's field, each in bytes: 64.
+	RedactionLabelByteCount int
+	// The decisions, erasures or confirmations one list of a redaction_confirm names: 256.
+	RedactionConfirmCount int
+	// A redaction_confirm's sweeps: 64.
+	RedactionSweepCount int
 	// An inventory's agents: 64.
 	InventoryAgentCount int
 	// An inventory agent's harnesses: 8.
@@ -206,6 +215,10 @@ func DefaultRecordBodySettings() *RecordBodySettings {
 		RestoredCopyCount:         2,
 		ReadObjectCount:           64,
 		ErasureEntryCount:         1024,
+		RedactionPostingCount:     1000,
+		RedactionLabelByteCount:   64,
+		RedactionConfirmCount:     256,
+		RedactionSweepCount:       64,
 		InventoryAgentCount:       64,
 		InventoryHarnessCount:     8,
 		InventoryModelCount:       16,
@@ -363,9 +376,6 @@ func recordBodyLength(value []byte, length int, optional bool) bool {
 // of what it opened. body must be kind's one message (record_kind.go); a Signed kind's body is checked by its own
 // parser (record_hash.go), and a kind without rules here passes.
 func RecordBodyValidate(kind RecordKind, body proto.Message) error {
-	if kind.reservedRedaction() {
-		return recordBodyRule(false, "private redaction publication is unavailable")
-	}
 	settings := DefaultRecordBodySettings()
 	if body == nil {
 		return recordBodyRule(false, "no body")
@@ -437,13 +447,19 @@ func RecordBodyValidate(kind RecordKind, body proto.Message) error {
 		checks := []error{
 			recordBodyRule(recordBodyLength(typed.GetErasureId(), recordIdByteCount, false), "erasure_id of %d bytes", len(typed.GetErasureId())),
 			recordBodyRule(1 <= len(typed.GetEntryIds()) && len(typed.GetEntryIds()) <= settings.ErasureEntryCount, "%d erased entries", len(typed.GetEntryIds())),
-			recordBodyRule(1 <= typed.GetReason() && typed.GetReason() <= 4, "erasure reason %d", typed.GetReason()),
+			recordBodyRule(1 <= typed.GetReason() && typed.GetReason() <= recordErasureReasonRedaction, "erasure reason %d", typed.GetReason()),
 			recordBodyRule((typed.GetReason() == 4) == (len(typed.GetRequestId()) == recordIdByteCount), "request_id of %d bytes for reason %d", len(typed.GetRequestId()), typed.GetReason()),
 		}
 		for _, entryId := range typed.GetEntryIds() {
 			checks = append(checks, recordBodyRule(len(entryId) == recordIdByteCount, "an erased entry id of %d bytes", len(entryId)))
 		}
 		return errors.Join(checks...)
+	case *protocol.RedactionBody:
+		return recordRedactionValidate(settings, typed)
+	case *protocol.RedactedBody:
+		return recordRedactedValidate(typed)
+	case *protocol.RedactionConfirmBody:
+		return recordRedactionConfirmValidate(settings, typed)
 	case *protocol.InventoryBody:
 		checks := []error{recordBodyRule(len(typed.GetAgents()) <= settings.InventoryAgentCount, "%d inventory agents", len(typed.GetAgents()))}
 		for _, agent := range typed.GetAgents() {
@@ -907,12 +923,84 @@ func recordReachSshValidate(settings *RecordBodySettings, body *protocol.ReachRe
 	)
 }
 
+// ErasureBody.reason's value for a redaction's erasure (RECORD.md section 8), RecordErasureReasonRedaction of
+// record_erase.go, which no ios_extension leg links: a format value.
+const recordErasureReasonRedaction uint32 = 5
+
+// Whether ref names one entry of one log and its commitment, each whole.
+func recordContentRefWhole(ref *protocol.ContentRef) bool {
+	return ref != nil && len(ref.GetRepoId()) == recordIdByteCount && len(ref.GetObjectId()) == recordIdByteCount &&
+		len(ref.GetCommitment()) == sha256.Size
+}
+
+// One redaction decision's shape. Whether it follows its predecessor, and its writer may make it, is the list's to
+// judge over the log (scrub_record.go).
+func recordRedactionValidate(settings *RecordBodySettings, body *protocol.RedactionBody) error {
+	checks := []error{
+		recordBodyRule(len(body.GetValueHmac()) == sha256.Size, "a value_hmac of %d bytes", len(body.GetValueHmac())),
+		recordBodyRule(body.GetReplaces() == nil || recordContentRefWhole(body.GetReplaces()), "a replaces that is no whole reference"),
+		recordBodyRule(body.GetEpoch() != 0, "no epoch"),
+		recordBodyRule((body.GetLength() == 0) == (len(body.GetFingerprint()) == 0) && recordBodyLength(body.GetFingerprint(), 8, true),
+			"a fingerprint of %d bytes for a length of %d", len(body.GetFingerprint()), body.GetLength()),
+		recordBodyRule(0 < body.GetFirstSeenMs(), "no first_seen_ms"),
+		recordBodyRule(recordBodyLength(body.GetFirstSeenRunId(), recordIdByteCount, true), "first_seen_run_id of %d bytes", len(body.GetFirstSeenRunId())),
+		recordBodyRule(1 <= body.GetState() && body.GetState() <= 4, "redaction state %d", body.GetState()),
+		recordBodyRule(len(body.GetPostings()) <= settings.RedactionPostingCount, "%d postings", len(body.GetPostings())),
+	}
+	for _, label := range []string{body.GetRule(), body.GetClass(), body.GetFirstSeenPlace(), body.GetService(), body.GetDecidedBy(), body.GetDecidedHow()} {
+		checks = append(checks, recordBodyRule(len(label) <= settings.RedactionLabelByteCount, "a label of %d bytes", len(label)))
+	}
+	for _, posting := range body.GetPostings() {
+		checks = append(checks, recordBodyRule(len(posting.GetEntryId()) == recordIdByteCount && len(posting.GetField()) <= settings.RedactionLabelByteCount,
+			"a posting that names no field of an entry"))
+	}
+	return errors.Join(checks...)
+}
+
+// One replacement's shape: a whole reference, one layer of body bytes that its first entry's kind takes, and the
+// erasure that follows. A kind recordRedactedKind does not name is never replaced.
+func recordRedactedValidate(body *protocol.RedactedBody) error {
+	kind := RecordKind(body.GetOriginalKind())
+	replaced, _ := recordRedactedKind(kind)
+	if err := errors.Join(
+		recordBodyRule(recordContentRefWhole(body.GetOriginal()), "an original that is no whole reference"),
+		recordBodyRule(body.GetFirst() == nil || recordContentRefWhole(body.GetFirst()) && !proto.Equal(body.GetFirst(), body.GetOriginal()),
+			"a first entry that is no whole reference, or the original itself"),
+		recordBodyRule(replaced, "a replacement of kind %s", kind),
+		recordBodyRule(len(body.GetErasureId()) == recordIdByteCount, "erasure_id of %d bytes", len(body.GetErasureId())),
+		recordBodyRule(0 < len(body.GetBody()), "a replacement of no bytes"),
+	); err != nil {
+		return err
+	}
+	return RecordBodyValidateStored(kind, body.GetBody())
+}
+
+// One confirmation's shape: something confirmed, every list within its cap and every id whole.
+func recordRedactionConfirmValidate(settings *RecordBodySettings, body *protocol.RedactionConfirmBody) error {
+	ids := func(name string, ids [][]byte) error {
+		checks := []error{recordBodyRule(len(ids) <= settings.RedactionConfirmCount, "%d %s", len(ids), name)}
+		for _, id := range ids {
+			checks = append(checks, recordBodyRule(len(id) == recordIdByteCount, "%s of %d bytes", name, len(id)))
+		}
+		return errors.Join(checks...)
+	}
+	checks := []error{
+		recordBodyRule(0 < len(body.GetDecisionIds())+len(body.GetErasureIds())+len(body.GetSweeps()), "a confirmation of nothing"),
+		ids("decision_ids", body.GetDecisionIds()),
+		ids("erasure_ids", body.GetErasureIds()),
+		recordBodyRule(len(body.GetSweeps()) <= settings.RedactionSweepCount, "%d sweeps", len(body.GetSweeps())),
+	}
+	for _, sweep := range body.GetSweeps() {
+		checks = append(checks,
+			recordBodyRule(len(sweep.GetDecisionId()) == recordIdByteCount, "a sweep's decision_id of %d bytes", len(sweep.GetDecisionId())),
+			ids("confirm_ids", sweep.GetConfirmIds()), ids("erasure_ids", sweep.GetErasureIds()))
+	}
+	return errors.Join(checks...)
+}
+
 // Parses stored as kind's body and holds it to RecordBodyValidate: the reader's check of an opened body. A Signed kind
 // is parsed and checked by its own parser instead, and passes here.
 func RecordBodyValidateStored(kind RecordKind, stored []byte) error {
-	if kind.reservedRedaction() {
-		return recordBodyRule(false, "private redaction publication is unavailable")
-	}
 	if _, _, signed := kind.NewSignedBody(); signed {
 		return nil
 	}
@@ -1131,6 +1219,8 @@ func recordCoverageValidate(body *protocol.Coverage) error {
 	checks := []error{
 		recordBodyRule(recordBodyLength(body.GetRunId(), recordIdByteCount, true), "run_id of %d bytes", len(body.GetRunId())),
 		recordBodyRule(body.GetFirstSeq() <= body.GetLastSeq(), "first_seq %d past last_seq %d", body.GetFirstSeq(), body.GetLastSeq()),
+		recordBodyRule(runFindCountsValid(body.GetFiles().GetFinds()), "find counts out of order, or of a tier no find has"),
+		recordBodyRule(runPrivateCountsValid(body.GetPrivate()), "private counts out of order, of no kind, or that do not add up"),
 	}
 	for _, source := range body.GetSources() {
 		checks = append(checks, recordBodyRule(RecordCoverageSourceKnown(source), "a coverage source section 6.4 does not name"))
@@ -1251,6 +1341,7 @@ var recordTeamStrippedFields = map[protoreflect.FullName][]protoreflect.Name{
 	"urnetwork.sidecar.PermissionBody":     {"tool_name", "arguments_sha256"},
 	"urnetwork.sidecar.RestoreBody":        {"paths"},
 	"urnetwork.sidecar.SupportMessageBody": {"text", "agent_label", "bundle", "files"},
+	"urnetwork.sidecar.Coverage":           {"private"},
 }
 
 // ContextBody.project, which T leaves empty when the run's repo is private (its comment).
@@ -1298,4 +1389,91 @@ func recordStripTeamFields(message protoreflect.Message, repoPrivate bool) {
 		recordStripTeamFields(value.Message(), repoPrivate)
 		return true
 	})
+}
+
+// AttestationBody.statement: what a person says of the commits.
+type RecordStatement uint32
+
+const (
+	// Never written.
+	RecordStatementUnspecified RecordStatement = 0
+	RecordStatementReviewed    RecordStatement = 1
+	RecordStatementTested      RecordStatement = 2
+	RecordStatementApproved    RecordStatement = 3
+)
+
+// Each statement's word, as a person types it and a reader is shown it.
+var recordStatementNames = map[RecordStatement]string{
+	RecordStatementReviewed: "reviewed",
+	RecordStatementTested:   "tested",
+	RecordStatementApproved: "approved",
+}
+
+// A git object name's lengths in hex: SHA-1's and SHA-256's.
+var recordCommitNameLengths = []int{40, 64}
+
+// Whether text is a full git object name in lowercase hex.
+func recordCommitName(text string) bool {
+	return slices.Contains(recordCommitNameLengths, len(text)) && strings.Trim(text, "0123456789abcdef") == ""
+}
+
+// attestation (section 11): a statement this build names, 1 to 64 full commit names, a repo id of 16 bytes or none
+// and a note within its cap. An sshsig is kept and checked by nothing.
+func recordAttestationValidate(body *protocol.AttestationBody) error {
+	settings := DefaultRecordBodySettings()
+	_, named := recordStatementNames[RecordStatement(body.GetStatement())]
+	checks := []error{
+		recordBodyRule(named, "attestation statement %d", body.GetStatement()),
+		recordBodyRule(1 <= len(body.GetCommits()) && len(body.GetCommits()) <= settings.CommitCount, "%d attested commits", len(body.GetCommits())),
+		recordBodyRule(recordBodyLength(body.GetRepoId(), recordIdByteCount, true), "repo_id of %d bytes", len(body.GetRepoId())),
+		recordBodyRule(len(body.GetNote()) <= settings.AttestationNoteByteCount, "an attestation's note of %d bytes", len(body.GetNote())),
+	}
+	for _, commit := range body.GetCommits() {
+		checks = append(checks, recordBodyRule(recordCommitName(commit), "an attested commit's name of %d bytes", len(commit)))
+	}
+	return errors.Join(checks...)
+}
+
+// The best tier a find's first result can have, its whole path.
+const runFindTierMax = 6
+
+// Orders by tier, and in one tier the finds that are not linked first.
+func compareRunFindCount(a, b RunFindCount) int {
+	linked := func(count RunFindCount) int {
+		if count.Linked {
+			return 1
+		}
+		return 0
+	}
+	return cmp.Or(cmp.Compare(a.Tier, b.Tier), cmp.Compare(linked(a), linked(b)))
+}
+
+// Whether every find is one the writer counts, each tier and linked once, ascending.
+func runFindCountsValid(finds []*protocol.FileFindCount) bool {
+	for index, find := range finds {
+		if find.GetCount() == 0 || runFindTierMax < find.GetTier() {
+			return false
+		}
+		held := RunFindCount{Tier: find.GetTier(), Linked: find.GetLinked()}
+		if 0 < index && 0 <= compareRunFindCount(RunFindCount{Tier: finds[index-1].GetTier(), Linked: finds[index-1].GetLinked()}, held) {
+			return false
+		}
+	}
+	return true
+}
+
+// Whether the counts are ones a run can have: each kind once, by its name, ascending, no more of a kind asked about or
+// decided than were found, and no more of ur's own redacted or stand-ins ended than there were. Nil is a run with none.
+func runPrivateCountsValid(counts *protocol.PrivateCounts) bool {
+	previous, redacted := "", uint64(0)
+	for _, value := range counts.GetValues() {
+		kind, found := value.GetKind(), value.GetFound()
+		if kind <= previous || strings.Trim(kind, "abcdefghijklmnopqrstuvwxyz0123456789-") != "" || found == 0 ||
+			found < value.GetAsked() || found < value.GetRedacted() || found-value.GetRedacted() < value.GetKept() {
+			return false
+		}
+		previous, redacted = kind, redacted+value.GetRedacted()
+	}
+	return counts.GetOwnRedacted() <= redacted && counts.GetInputsAnswered() <= counts.GetInputsAsked() &&
+		counts.GetInputsDeclined() <= counts.GetInputsAsked()-counts.GetInputsAnswered()
 }

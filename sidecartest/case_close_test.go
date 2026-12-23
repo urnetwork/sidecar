@@ -5,6 +5,7 @@ package sidecartest
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -17,6 +18,11 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/connect"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/pushservice"
 )
 
 // A testing.TB's part of a close, kept.
@@ -229,7 +235,7 @@ func TestCaseCloseFailsASourceThatReadNothing(t *testing.T) {
 	}
 }
 
-func TestCaseCloseJudgesNothingOfASkippedCaseAndOnlyLogsAFailedOnes(t *testing.T) {
+func TestCaseCloseJudgesNoSkippedCaseItNeverReadAndOnlyLogsAFailedOnes(t *testing.T) {
 	skipped := &caseRecorder{}
 	NewCaseClose(skipped, "CASE-1", caseTestSettings())
 	skipped.skipped = true
@@ -237,6 +243,14 @@ func TestCaseCloseJudgesNothingOfASkippedCaseAndOnlyLogsAFailedOnes(t *testing.T
 	if len(skipped.errors) != 0 || len(skipped.logs) != 0 {
 		t.Errorf("a skipped case's close said %q and %q", skipped.errors, skipped.logs)
 	}
+	// one that took its steps and closed, and skips to name a part it has not
+	ended := caseCloseOf(t, caseTestSettings(), CaseCheckOnce, func(caseClose *CaseClose) {
+		caseClose.Effects().Did("file version", "notes.txt")
+		caseClose.Effects().Read("file version", func(ctx context.Context) ([]string, error) { return nil, nil })
+		caseClose.TurnOn(CaseCheckOnce)
+		caseClose.reporter.(*caseRecorder).skipped = true
+	})
+	requireCaseErrors(t, "a case that skips once it has closed", ended, "file version notes.txt landed 0 times, want 1")
 	failed := &caseRecorder{}
 	caseClose := NewCaseClose(failed, "CASE-1", caseTestSettings())
 	caseClose.ProbeAfter(CaseCheckLeftovers, "one", func(ctx context.Context) (*CaseReading, error) {
@@ -280,6 +294,18 @@ func TestCaseClosePrivacyFindsACanaryAndOneNoDeviceShowed(t *testing.T) {
 		{"no canary", classes, func(caseClose *CaseClose, capture *PrivacyCapture) {
 			capture.Add(PrivacyClassLog, "api", []byte("a request"))
 		}, []string{"no canaries planted"}},
+		{"no canary, with its reason", &CasePrivacySettings{Classes: classes.Classes, NoCanaryReason: "nobody writes anything"}, func(caseClose *CaseClose, capture *PrivacyCapture) {
+			capture.AddSecret("content key", []byte("a synthetic key of 32 bytes....."))
+			capture.Add(PrivacyClassLog, "api", []byte("a request"))
+		}, nil},
+		{"a key where nobody writes anything", &CasePrivacySettings{Classes: classes.Classes, NoCanaryReason: "nobody writes anything"}, func(caseClose *CaseClose, capture *PrivacyCapture) {
+			capture.AddSecret("content key", []byte("a synthetic key of 32 bytes....."))
+			capture.Add(PrivacyClassLog, "api", []byte("opened with a synthetic key of 32 bytes....."))
+		}, []string{"content key in CC4/log"}},
+		{"a canary where nobody writes anything", &CasePrivacySettings{Classes: classes.Classes, NoCanaryReason: "nobody writes anything"}, func(caseClose *CaseClose, capture *PrivacyCapture) {
+			caseClose.Screens().Showed("phone", "file", capture.CanaryText("file name"))
+			capture.Add(PrivacyClassLog, "api", []byte("a request"))
+		}, []string{"says that it plants no canary, and planted 1 kinds"}},
 		{"a class that held nothing", classes, func(caseClose *CaseClose, capture *PrivacyCapture) {
 			caseClose.Screens().Showed("phone", "file", capture.CanaryText("file name"))
 		}, []string{"looked at no CC4/log"}},
@@ -319,6 +345,122 @@ func TestCaseClosePrivacyFindsAPlantInTheCasesOwnWords(t *testing.T) {
 	}
 }
 
+// What a server is asked and an exchange carries as the world closes is looked through like what came before, and each
+// thing found is found once.
+func TestCaseClosePrivacyScansTheTrafficAWorldClosesWith(t *testing.T) {
+	for _, check := range []struct {
+		name   string
+		before func(capture *PrivacyCapture, canary string)
+		after  func(capture *PrivacyCapture, canary string)
+		wants  []string
+	}{
+		{name: "a clean close", after: func(capture *PrivacyCapture, canary string) {
+			capture.Add(PrivacyClassHandler, "evs", []byte("goodbye"))
+		}},
+		{name: "a canary in a last request", after: func(capture *PrivacyCapture, canary string) {
+			capture.Add(PrivacyClassHandler, "evs", []byte("goodbye "+canary))
+		}, wants: []string{"world as it closed: canary text file name in CC1/handler evs"}},
+		{name: "a last frame that is not sealed", after: func(capture *PrivacyCapture, canary string) {
+			capture.AddFrame(connect.NewId(), connect.NewId(), []byte("no frame at all"))
+		}, wants: []string{"world as it closed: "}},
+		{name: "a canary before the scan", before: func(capture *PrivacyCapture, canary string) {
+			capture.Add(PrivacyClassHandler, "evs", []byte("hello "+canary))
+		}, wants: []string{"world: canary text file name in CC1/handler evs"}},
+		{name: "a frame before the scan that is not sealed", before: func(capture *PrivacyCapture, canary string) {
+			capture.AddFrame(connect.NewId(), connect.NewId(), []byte("no frame at all"))
+		}, wants: []string{"world: "}},
+	} {
+		recorder := caseCloseOf(t, caseTestSettings(), CaseCheckPrivacy, func(caseClose *CaseClose) {
+			capture := NewPrivacyCapture()
+			canary := capture.CanaryText("file name")
+			caseClose.Screens().Showed("phone", "file", canary)
+			capture.Add(PrivacyClassLog, "api", []byte("a request"))
+			if check.before != nil {
+				check.before(capture, canary)
+			}
+			caseClose.ScanPrivacy("world", capture, &CasePrivacySettings{Classes: []PrivacyClass{PrivacyClassLog}})
+			caseClose.reporter.Cleanup(func() {
+				if check.after != nil {
+					check.after(capture, canary)
+				}
+			})
+		})
+		requireCaseErrors(t, check.name, recorder, check.wants...)
+		wantCount := 0
+		if 0 < len(check.wants) {
+			wantCount = 1
+		}
+		if count := strings.Count(recorder.text(), string(PrivacyClassHandler)) + strings.Count(recorder.text(), string(PrivacyClassFrame)); count != wantCount {
+			t.Errorf("%s: found %d times: %s", check.name, count, recorder.text())
+		}
+	}
+}
+
+// A scan whose hook gave it no key has looked for none.
+func TestCaseClosePrivacyNeedsTheKeysItsHookSaw(t *testing.T) {
+	for _, check := range []struct {
+		name   string
+		hooked bool
+		keys   int
+		wants  []string
+	}{
+		{"no hook", false, 0, nil},
+		{"a hook that saw a key", true, 1, nil},
+		{"a hook that saw none", true, 0, []string{"looked at no keys the test hook saw"}},
+	} {
+		recorder := caseCloseOf(t, caseTestSettings(), CaseCheckPrivacy, func(caseClose *CaseClose) {
+			capture := NewPrivacyCapture()
+			caseClose.Screens().Showed("phone", "file", capture.CanaryText("file name"))
+			capture.Add(PrivacyClassLog, "api", []byte("a request"))
+			for range check.keys {
+				capture.AddSecret("content key", []byte("a synthetic key of 32 bytes....."))
+			}
+			caseClose.ScanPrivacy("world", capture, &CasePrivacySettings{Classes: []PrivacyClass{PrivacyClassLog}, KeysHooked: check.hooked})
+		})
+		requireCaseErrors(t, check.name, recorder, check.wants...)
+	}
+}
+
+// What a push service is sent is looked through, and holds a topic class and a version alone.
+func TestCaseClosePrivacyReadsThePushes(t *testing.T) {
+	for _, check := range []struct {
+		name  string
+		class string
+		token string
+		wants []string
+	}{
+		{name: "a wake", class: "mail", token: "a synthetic token"},
+		{name: "a subject in a wake", class: "canary", token: "a synthetic token", wants: []string{"its topic class", "subject in CC4/wake wake apns 0 body"}},
+		{name: "a token that names the person", class: "mail", token: "canary", wants: []string{"subject in CC4/wake wake apns 0 token"}},
+		{name: "a device nothing woke"},
+	} {
+		recorder := caseCloseOf(t, caseTestSettings(), CaseCheckPrivacy, func(caseClose *CaseClose) {
+			capture := NewPrivacyCapture()
+			canary := capture.CanaryText("subject")
+			vendor := NewFakeWakeVendor(pushservice.WakePlatformApns, nil)
+			caseClose.ScanPushes("pushes", capture, []*FakeWakeVendor{vendor})
+			if check.class != "" {
+				class, token := strings.ReplaceAll(check.class, "canary", canary), strings.ReplaceAll(check.token, "canary", canary)
+				vendor.Send(t.Context(), token, &pushservice.WakePayload{TopicClass: class, Version: 7})
+			}
+		})
+		requireCaseErrors(t, check.name, recorder, check.wants...)
+	}
+	recorder := caseCloseOf(t, caseTestSettings(), CaseCheckPrivacy, func(caseClose *CaseClose) {
+		caseClose.ScanPushes("pushes", NewPrivacyCapture(), nil)
+	})
+	requireCaseErrors(t, "no vendor at all", recorder, "looked at no vendors")
+}
+
+func TestCaseClosePrivacyNeedsALogToHoldSomething(t *testing.T) {
+	recorder := caseCloseOf(t, caseTestSettings(), CaseCheckPrivacy, func(caseClose *CaseClose) {
+		caseClose.ScanPrivacyAfter("logs", NewPrivacyCapture(), func(ctx context.Context) ([]*PrivacyItem, error) {
+			return []*PrivacyItem{{Class: PrivacyClassLog, Name: "evs"}}, nil
+		})
+	})
+	requireCaseErrors(t, "an empty log", recorder, "looked at no items that hold something")
+}
+
 func TestCaseClosePrivacyScansWhatWasWrittenAsTheWorldClosed(t *testing.T) {
 	for _, leaks := range []bool{false, true} {
 		recorder := caseCloseOf(t, caseTestSettings(), CaseCheckPrivacy, func(caseClose *CaseClose) {
@@ -338,6 +480,84 @@ func TestCaseClosePrivacyScansWhatWasWrittenAsTheWorldClosed(t *testing.T) {
 			requireCaseErrors(t, "a clean close", recorder)
 		}
 	}
+}
+
+// A device's own store holds sealed objects alone, and only it is looked through: the rest of a device's folder is the
+// person's.
+func TestCaseClosePrivacyReadsAStoreADeviceHeld(t *testing.T) {
+	networkId := sidecar.NewId()
+	sealed, leak := "ur/store/"+networkId.String()+"/log/1", "file name in CC5/store the nas's store leak"
+	// the check's other source, which finds nothing
+	world := func(ctx context.Context) (*CaseReading, error) {
+		reading := NewCaseReading()
+		reading.Looked("items", 1)
+		return reading, nil
+	}
+	for _, check := range []struct {
+		name      string
+		community bool
+		paths     []string
+		wants     []string
+		// the device stops, and its folder goes, before the case turns the check on
+		stopsEarly bool
+	}{
+		{name: "sealed objects alone", community: true, paths: []string{sealed}},
+		{name: "a word of the person's in the store", community: true, paths: []string{sealed, "ur/store/" + networkId.String() + "/leak"}, wants: []string{leak}},
+		{name: "a second store", community: true, paths: []string{"ur/store/" + sidecar.StorageStoreDirectoryName(networkId, make([]byte, 32)) + "/leak"}, wants: []string{leak}},
+		{name: "the person's own files", community: true, paths: []string{sealed, "ur/files/leak", "store/leak"}},
+		{name: "a Community network whose store nobody read", community: true, paths: []string{"ur/files/leak"}, wants: []string{"looked at no CC5/store"}},
+		{name: "a hosted network", paths: []string{"ur/files/leak"}},
+		{name: "a store on a device though the case named none", paths: []string{"ur/store/" + networkId.String() + "/leak"}, wants: []string{leak}},
+		{name: "a device that was gone before the last step", community: true, paths: []string{"ur/store/" + networkId.String() + "/leak"}, wants: []string{leak}, stopsEarly: true},
+		{name: "a device gone before it that the case did not name", paths: []string{"ur/store/" + networkId.String() + "/leak"}, wants: []string{leak}, stopsEarly: true},
+	} {
+		folder := t.TempDir()
+		recorder := caseCloseOf(t, caseTestSettings(), CaseCheckPrivacy, func(caseClose *CaseClose) {
+			capture := NewPrivacyCapture()
+			canary := capture.CanaryText("file name")
+			for _, path := range check.paths {
+				body := "sealed"
+				if filepath.Base(path) == "leak" {
+					body = hex.EncodeToString([]byte(canary))
+				}
+				path = filepath.Join(folder, path)
+				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			noneReason := "every network of the case keeps the hosted store"
+			if check.community {
+				noneReason = ""
+			}
+			caseClose.Probe(CaseCheckPrivacy, "world", world)
+			held := caseClose.HeldStores(capture)
+			if check.stopsEarly {
+				held.Read("the nas", folder)
+				if err := os.RemoveAll(folder); err != nil {
+					t.Fatal(err)
+				}
+			}
+			caseClose.ScanHeldStores("held stores", held, noneReason)
+			if !check.stopsEarly {
+				held.Read("the nas", folder)
+			}
+		})
+		requireCaseErrors(t, check.name, recorder, check.wants...)
+	}
+	unexplained := caseCloseOf(t, caseTestSettings(), CaseCheckPrivacy, func(caseClose *CaseClose) {
+		caseClose.Probe(CaseCheckPrivacy, "world", world)
+		caseClose.LeaveSourceOut(CaseCheckPrivacy, "held stores", " ")
+	})
+	requireCaseErrors(t, "a source left out without a reason", unexplained, "a source is left out by its name and with a reason")
+	gone := caseCloseOf(t, caseTestSettings(), CaseCheckPrivacy, func(caseClose *CaseClose) {
+		held := caseClose.HeldStores(NewPrivacyCapture())
+		caseClose.ScanHeldStores("held stores", held, "every network of the case keeps the hosted store")
+		held.Read("the nas", filepath.Join(t.TempDir(), "gone"))
+	})
+	requireCaseErrors(t, "a folder that is gone", gone, "the folder could not be walked")
 }
 
 func TestPrivacyCredentialPassesInItsOwnServersTrafficAlone(t *testing.T) {
@@ -365,6 +585,26 @@ func TestPrivacyCredentialPassesInItsOwnServersTrafficAlone(t *testing.T) {
 	}
 	if err := NewPrivacyCapture().ExpectCredential("", PrivacyClassHandler, "evs"); err == nil {
 		t.Error("a rule for every secret was taken")
+	}
+}
+
+func TestPrivacyCredentialPassesOnTheRoutesThatTakeItAlone(t *testing.T) {
+	const token = "a synthetic token of 32 bytes...."
+	for request, want := range map[string]int{
+		"POST /tls/cert-order\n":               0,
+		"GET /tls/cert-order/one?wait=1\n":     0,
+		"POST /tls/cert-orders\n":              1,
+		"GET /network/devices?of=/tls/certs\n": 1,
+	} {
+		capture := NewPrivacyCapture()
+		if err := capture.ExpectCredentialAt("service_token", PrivacyClassHandler, "api request head", regexp.MustCompile(`^(GET|POST) /tls/cert-order[/?\n]`)); err != nil {
+			t.Fatal(err)
+		}
+		capture.AddSecret("service_token", []byte(token))
+		capture.Add(PrivacyClassHandler, "api request head", []byte(request+"Authorization: Bearer "+token))
+		if findings := capture.Scan(); len(findings) != want {
+			t.Errorf("%q: %d findings, want %d", request, len(findings), want)
+		}
 	}
 }
 
@@ -577,6 +817,59 @@ func TestCaseCloseMoneyBoundsWhatACauseMayDraw(t *testing.T) {
 	}
 }
 
+// A line and its balance that were both raised by a meter that counted twice agree with one another, and not with what
+// passed.
+func TestCaseCloseMoneyHoldsADrawToWhatPassed(t *testing.T) {
+	for _, check := range []struct {
+		name   string
+		draw   int64
+		passed map[string]int64
+		wants  []string
+	}{
+		{"what passed", 140, map[string]int64{"evs dana": 140}, nil},
+		{"less, which a service lost as it stopped", 120, map[string]int64{"evs dana": 140}, []string{"evs dana drew 120 bytes on the transfer ledger, and 140 were counted for it where they passed"}},
+		{"twice what passed", 280, map[string]int64{"evs dana": 140}, []string{"evs dana drew 280 bytes on the transfer ledger, and 140 were counted for it where they passed"}},
+		{"a meter nothing else counts", 280, nil, nil},
+	} {
+		recorder := caseCloseOf(t, caseTestSettings(), CaseCheckMoney, func(caseClose *CaseClose) {
+			ledger := caseClose.Ledgers().Add("transfer", "bytes", func(ctx context.Context) (*CaseLedgerState, error) {
+				return &CaseLedgerState{
+					Lines:          []*CaseLedgerLine{{Id: "1", Cause: "evs dana", Account: "dana", Amount: -check.draw}},
+					OpeningAmounts: map[string]int64{"dana": 1000}, Amounts: map[string]int64{"dana": 1000 - check.draw},
+					CauseDraws: check.passed,
+				}, nil
+			})
+			ledger.DrawsAtLeast("evs dana", "dana", 100)
+			caseClose.TurnOn(CaseCheckMoney)
+		})
+		requireCaseErrors(t, check.name, recorder, check.wants...)
+	}
+}
+
+func TestCaseCloseMoneyRefusesTwoAccountsOfOneCause(t *testing.T) {
+	for _, check := range []struct {
+		name   string
+		second int64
+		wants  []string
+	}{
+		{"the same again", -30, nil},
+		{"another amount", -60, []string{"the case says two different things of ask on the compute ledger"}},
+	} {
+		recorder := caseCloseOf(t, caseTestSettings(), CaseCheckMoney, func(caseClose *CaseClose) {
+			ledger := caseClose.Ledgers().Add("compute", "nanodollars", func(ctx context.Context) (*CaseLedgerState, error) {
+				return &CaseLedgerState{
+					Lines:          []*CaseLedgerLine{{Id: "1", Cause: "ask", Account: "dana", Amount: -30}},
+					OpeningAmounts: map[string]int64{"dana": 100}, Amounts: map[string]int64{"dana": 70},
+				}, nil
+			})
+			ledger.Moves("ask", "dana", -30)
+			ledger.Moves("ask", "dana", check.second)
+			caseClose.TurnOn(CaseCheckMoney)
+		})
+		requireCaseErrors(t, check.name, recorder, check.wants...)
+	}
+}
+
 func TestCaseCloseMoneyReadsALedgerOnceTheCaseHasClosed(t *testing.T) {
 	for _, check := range []struct {
 		name  string
@@ -614,12 +907,16 @@ func TestCaseCloseRecordTakesOneEntryADeviceWritesOnItsOwnTime(t *testing.T) {
 	verified := func(ctx context.Context) error { return nil }
 	run := &CaseRecordEntry{Kind: "run", Key: "1", Verify: verified}
 	card := &CaseRecordEntry{Kind: "card", Key: "phone", Verify: verified}
+	danas := &CaseRecordEntry{Kind: "card", Key: "phone", Of: "dana", Verify: verified}
+	sams := &CaseRecordEntry{Kind: "card", Key: "laptop", Of: "sam", Verify: verified}
 	for _, check := range []struct {
 		name    string
 		reason  string
 		entries []*CaseRecordEntry
 		wants   []string
 	}{
+		{"one of each person's", "a device writes its card when it is idle", []*CaseRecordEntry{danas, run, sams}, nil},
+		{"two of one person's", "a device writes its card when it is idle", []*CaseRecordEntry{danas, sams, run, sams}, []string{"holds [run 1, card laptop], want [run 1]"}},
 		{"it came", "a device writes its card when it is idle", []*CaseRecordEntry{card, run}, nil},
 		{"it did not", "a device writes its card when it is idle", []*CaseRecordEntry{run}, nil},
 		{"it came twice", "a device writes its card when it is idle", []*CaseRecordEntry{card, run, card}, []string{"holds [run 1, card phone], want [run 1]"}},
@@ -630,6 +927,31 @@ func TestCaseCloseRecordTakesOneEntryADeviceWritesOnItsOwnTime(t *testing.T) {
 			record := caseClose.Records().Add("vault", func(ctx context.Context) ([]*CaseRecordEntry, error) { return check.entries, nil })
 			record.Holds("run", "1")
 			record.MayHold("card", check.reason)
+			caseClose.TurnOn(CaseCheckRecord)
+		})
+		requireCaseErrors(t, check.name, recorder, check.wants...)
+	}
+}
+
+func TestCaseCloseRecordHoldsWhatTheCaseStatesThoughItMayComeOnItsOwnTime(t *testing.T) {
+	verified := func(ctx context.Context) error { return nil }
+	danas := &CaseRecordEntry{Kind: "card", Key: "phone", Of: "dana", Verify: verified}
+	sams := &CaseRecordEntry{Kind: "card", Key: "laptop", Of: "sam", Verify: verified}
+	for _, check := range []struct {
+		name    string
+		entries []*CaseRecordEntry
+		wants   []string
+	}{
+		{"it came", []*CaseRecordEntry{danas}, nil},
+		{"it came beside another person's", []*CaseRecordEntry{sams, danas}, nil},
+		{"it did not", nil, []string{"holds [], want [card phone]"}},
+		{"another person's came instead", []*CaseRecordEntry{sams}, []string{"holds [], want [card phone]"}},
+		{"it came twice", []*CaseRecordEntry{danas, danas}, []string{"holds [card phone, card phone], want [card phone]"}},
+	} {
+		recorder := caseCloseOf(t, caseTestSettings(), CaseCheckRecord, func(caseClose *CaseClose) {
+			record := caseClose.Records().Add("vault", func(ctx context.Context) ([]*CaseRecordEntry, error) { return check.entries, nil })
+			record.MayHold("card", "a device writes its card when it is idle")
+			record.Holds("card", "phone")
 			caseClose.TurnOn(CaseCheckRecord)
 		})
 		requireCaseErrors(t, check.name, recorder, check.wants...)
@@ -723,8 +1045,16 @@ func TestCaseCloseScreenHoldsEveryDeviceToWhatHappened(t *testing.T) {
 	} {
 		recorder := caseCloseOf(t, caseTestSettings(), CaseCheckScreen, func(caseClose *CaseClose) {
 			check.run(caseClose.Screens())
+			for _, device := range []string{"tablet", "laptop", "builder", "tablet"} {
+				caseClose.Screens().Admitted(device)
+			}
 			caseClose.TurnOn(CaseCheckScreen)
 		})
+		// every check asks the laptop or the phone, and none the other two
+		unasked := `"screens: admitted and never asked what they show":"builder, `
+		if logs := strings.Join(recorder.logs, "\n"); !strings.Contains(logs, unasked) || strings.Contains(logs, unasked+"tablet, tablet") {
+			t.Errorf("%s: the receipt does not name the devices nobody asked: %s", check.name, logs)
+		}
 		if check.want == "" {
 			requireCaseErrors(t, check.name, recorder)
 		} else {
@@ -746,6 +1076,21 @@ func TestCaseCloseSurprisesTellsWhatTheCaseCaused(t *testing.T) {
 		{"a watchdog", func(surprises *CaseSurprises) {
 			surprises.LogLine("exchange", "I1221 10:00:00.000000 1 transport.go:1] [peerconn]teardown stalled for 5s at close")
 		}, "watchdog from exchange"},
+		{"a panic a service recovered from", func(surprises *CaseSurprises) {
+			surprises.LogLine("services", `I1221 10:00:00.000000 1 trace.go:188] Unexpected error: {"error":"no rows"}`)
+		}, `error from services: I1221 10:00:00.000000 1 trace.go:188] Unexpected error: {"error":"no rows"}`},
+		{"a daemon that says little", func(surprises *CaseSurprises) { surprises.DaemonLine("daemon", "I ready, and Errors are none") }, ""},
+		{"a daemon's error", func(surprises *CaseSurprises) { surprises.DaemonLine("daemon", "E the store is down") }, "error from daemon: E the store is down"},
+		{"a daemon's error by glog", func(surprises *CaseSurprises) {
+			surprises.DaemonLine("daemon", "E1221 10:00:00.000000 1 run.go:1] the store is down")
+		}, "error from daemon: E1221"},
+		{"a panic a daemon recovered from", func(surprises *CaseSurprises) {
+			surprises.DaemonLine("daemon", `W Unexpected error: {"error":"no rows"}`)
+		}, `error from daemon: W Unexpected error: {"error":"no rows"}`},
+		{"a daemon that ended in a panic", func(surprises *CaseSurprises) { surprises.DaemonLine("daemon", "panic: no rows") }, "error from daemon: panic: no rows"},
+		{"a daemon's watchdog", func(surprises *CaseSurprises) {
+			surprises.DaemonLine("daemon", "W [peerconn]teardown stalled for 5s at close")
+		}, "watchdog from daemon"},
 		{"an alarm", func(surprises *CaseSurprises) { surprises.Alarm("phone", "evs_alarm", "the store lost a pack") }, "alarm from phone: evs_alarm the store lost a pack"},
 		{"an alarm the case caused", func(surprises *CaseSurprises) {
 			surprises.Expect("the case tears a pack", CaseSurpriseAlarm, "evs_alarm", 1, 1)

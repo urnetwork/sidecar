@@ -423,20 +423,25 @@ func (self *CathedralEnclaveProvider) pinnedRoom(imageVersion string) (*computeC
 	if self.args.Policy != nil {
 		policy = self.args.Policy()
 	}
-	if policy != nil && !policy.Current(self.now()) {
+	return cathedralPinnedRoom(policy, self.settings, imageVersion, self.now())
+}
+
+// See pinnedRoom: the host, chip and image of imageVersion that policy pins at now and settings name alike.
+func cathedralPinnedRoom(policy *sidecar.ComputePolicy, settings *CathedralEnclaveProviderSettings, imageVersion string, now time.Time) (*computeCathedralPinnedRoom, error) {
+	if policy != nil && !policy.Current(now) {
 		return nil, fmt.Errorf("%w: the newest verified policy is past its not_after", ErrCathedralRefused)
 	}
 	pins, err := policy.CathedralPins(nil)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrCathedralRefused, err)
 	}
-	registry, digest, ok := strings.Cut(self.settings.RoomImages[imageVersion], "@sha256:")
+	registry, digest, ok := strings.Cut(settings.RoomImages[imageVersion], "@sha256:")
 	switch {
 	case !ok || registry == "":
 		return nil, fmt.Errorf("%w: no room image digest for version %q", ErrCathedralRefused, imageVersion)
-	case pins.DedicatedHost != self.settings.DedicatedHotel:
+	case pins.DedicatedHost != settings.DedicatedHotel:
 		return nil, fmt.Errorf("%w: this deployment's dedicated host is not the policy's", ErrCathedralRefused)
-	case pins.AmdChipId != self.settings.ChipId:
+	case pins.AmdChipId != settings.ChipId:
 		return nil, fmt.Errorf("%w: this deployment's chip is not the policy's", ErrCathedralRefused)
 	case pins.ImageSha256(imageVersion) == "":
 		return nil, fmt.Errorf("%w: the policy pins no room image of version %q", ErrCathedralRefused, imageVersion)

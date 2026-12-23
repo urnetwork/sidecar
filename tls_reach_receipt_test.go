@@ -372,7 +372,6 @@ func TestRecordReachReceiptsNameNoServer(t *testing.T) {
 			Peers:       [][]byte{NewId().Bytes()},
 			StreamCount: 1,
 			ByteCount:   100,
-			Relays:      []RecordReachRelay{{Host: "relay-1.example"}},
 		},
 		{
 			Kind:        RecordReachKindListen,

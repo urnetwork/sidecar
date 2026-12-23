@@ -7,17 +7,21 @@
 //	                                                        without --repo the repo <dir> is mounted for already, or a
 //	                                                        new one named as <dir> is, after the person's yes on
 //	                                                        /dev/tty, --private keeping it out of a team's directory
-//	ur mount share <dir> <member_id>                        files a RepoGrant, or an EvsShare for an owner-bound kind
+//	ur mount share <dir> <member_id> [--write]              after the person's yes, files a RepoGrant for reading, or
+//	                                                        with --write for writing too, or an EvsShare for an
+//	                                                        owner-bound kind
 //	ur git-credential <operation>                           git's credential helper: Basic's user and the mount's
 //	                                                        secret for a host the daemon serves, over its peer-checked
 //	                                                        socket, never a url or an environment variable
 //
 // A mount's work is the daemon's, through its control methods over the network's evs client, which ur daemon's
 // composition builds once a host makes one per network (CORE's): until then the methods refuse, saying so. A new repo is
-// a confirmed call of its own, before the mount: a mount that then fails is run again with the --repo it prints. ur
-// mount share files through the core's statement poster and refuses until it lands. The add prints the ssh host key a
-// client pins; the http front's port and the fingerprint of a self-signed certificate are printed by the listener that
-// serves them (EVS1-M2-37's).
+// a confirmed call of its own, before the mount: a mount that then fails is run again with the --repo it prints. The
+// add and the share open git's http listener (Daemon.GitHttp) and print where it serves the repo, plaintext on this
+// computer alone, with the pin of the certificate another one meets. A listener that cannot open is said and the mount
+// stands: git reaches it as ur:// either way. They open git's ssh listener too (Daemon.GitSsh), for the network's
+// devices whose registered SSH key may use the repo, and print its address and host key once it serves; until a device
+// has such a key the port stays closed, and they say so.
 
 package main
 
@@ -26,6 +30,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"path/filepath"
 	"strings"
 	"time"
@@ -41,6 +46,7 @@ const (
 	urMethodMountAdd      = "evs.mount.add"
 	urMethodMountFind     = "evs.mount.find"
 	urMethodMountCreate   = "evs.mount.create"
+	urMethodMountShare    = "evs.mount.share"
 	urMethodGitCredential = "evs.git.credential"
 )
 
@@ -49,7 +55,7 @@ func init() {
 		name: "mount",
 		usage: strings.Join([]string{
 			"  ur mount add <dir> [--repo=<repo_id>] [--agent=<label>] [--private]",
-			"  ur mount share <dir> <member_id>",
+			"  ur mount share <dir> <member_id> [--write]",
 		}, "\n"),
 		summary: "serve a repo to stock git from a local bare repository, which the daemon keeps in sync with evs",
 		run:     runUrMount,
@@ -133,6 +139,169 @@ func (self *urDaemonNetwork) evsClient() (*sidecar.EvsClient, error) {
 	return urDaemonEvsClient(running)
 }
 
+// A target whose daemon serves its network's mounts over git's http (Daemon.GitHttp).
+type urGitHttpTarget interface {
+	// Opens the listener for the only hosted network's mounts, or answers the one open.
+	serveGitHttp(mounts *sidecar.EvsMounts) (*sidecar.DaemonLocalListenerStatus, error)
+	// The pin of the certificate it serves off loopback.
+	gitHttpFingerprint() (string, error)
+	// Whether a url's host is this daemon's listener.
+	gitHttpAnswers(host string) bool
+}
+
+// A target whose daemon serves its network's mounts over git's ssh (Daemon.GitSsh).
+type urGitSshTarget interface {
+	// Opens the listener for the only hosted network's mounts, or answers the one open.
+	serveGitSsh(mounts *sidecar.EvsMounts) (*sidecar.DaemonGitSshStatus, error)
+}
+
+func (self *urDaemonNetwork) serveGitSsh(mounts *sidecar.EvsMounts) (*sidecar.DaemonGitSshStatus, error) {
+	running, err := self.onlySidecar()
+	if err != nil {
+		return nil, err
+	}
+	return self.daemon.GitSsh().Serve(running, mounts)
+}
+
+func (self *urDaemonNetwork) serveGitHttp(mounts *sidecar.EvsMounts) (*sidecar.DaemonLocalListenerStatus, error) {
+	running, err := self.onlySidecar()
+	if err != nil {
+		return nil, err
+	}
+	return self.daemon.GitHttp().Serve(running, mounts)
+}
+
+func (self *urDaemonNetwork) gitHttpFingerprint() (string, error) {
+	if self.daemon == nil {
+		return "", fmt.Errorf("no sidecar runs: %s", self.noSidecar)
+	}
+	return self.daemon.GitHttp().Fingerprint()
+}
+
+func (self *urDaemonNetwork) gitHttpAnswers(host string) bool {
+	return self.daemon != nil && self.daemon.GitHttp().Answers(host)
+}
+
+// Where git's http serves one mount, in evs.mount.add's and evs.mount.share's replies.
+type urMountHttpReply struct {
+	// The mount's url on this computer, plaintext on loopback; empty while the listener is closed.
+	Url string `json:"url,omitempty"`
+	// Another computer reaches the same port over https, on a certificate pinned by Pin.
+	LanExposed bool   `json:"lan_exposed,omitempty"`
+	Pin        string `json:"pin,omitempty"`
+	// Why it is not served over http, empty for a listener that opened.
+	Problem string `json:"problem,omitempty"`
+}
+
+// Opens git's http for mounts and says where it serves mount, whose clone then asks ur for the credential.
+func urMountHttp(ctx context.Context, target any, mounts *sidecar.EvsMounts, mount *sidecar.EvsLocalRepo) *urMountHttpReply {
+	front, ok := target.(urGitHttpTarget)
+	if !ok {
+		return nil
+	}
+	status, err := front.serveGitHttp(mounts)
+	if err != nil {
+		return &urMountHttpReply{Problem: err.Error()}
+	}
+	_, port, err := net.SplitHostPort(status.Addresses[0])
+	if err != nil {
+		return &urMountHttpReply{Problem: err.Error()}
+	}
+	base := "http://" + net.JoinHostPort("127.0.0.1", port)
+	reply := &urMountHttpReply{Url: base + sidecar.EvsGitHttpPath(mount.RepoId), LanExposed: status.LanExposed}
+	if status.LanExposed {
+		if reply.Pin, err = front.gitHttpFingerprint(); err != nil {
+			reply.Problem = err.Error()
+		}
+	}
+	if err := mount.ConfigureCredential(ctx, base); err != nil {
+		reply.Problem = err.Error()
+	}
+	return reply
+}
+
+// Prints where git's http serves the mount.
+func (self *urMountHttpReply) print(cli *urCli) {
+	if self == nil {
+		return
+	}
+	if self.Url != "" {
+		cli.printf("  over http on this computer it is %s, with ur git-credential as git's credential helper\n", self.Url)
+		if self.LanExposed {
+			cli.printf("  another computer reaches it over https on this one's address and the same port and path; its certificate's pin is %s\n", self.Pin)
+		}
+	}
+	if self.Problem != "" {
+		cli.printf("  git's http is not ready: %s\n", self.Problem)
+	}
+}
+
+// Where git's ssh serves one mount, in evs.mount.add's and evs.mount.share's replies.
+type urMountSshReply struct {
+	// The port and the path of the mount's ssh url; no port while the listener is closed.
+	Port string `json:"port,omitempty"`
+	Path string `json:"path,omitempty"`
+	// Another computer reaches the port; else --listen keeps it on this one.
+	LanExposed bool `json:"lan_exposed,omitempty"`
+	// The host key's known_hosts line.
+	HostKey string `json:"host_key,omitempty"`
+	// No device that may read the repo has registered its SSH key, so the port is closed.
+	NoKey bool `json:"no_key,omitempty"`
+	// Why it is not served over ssh, empty for a listener that opened and for one that waits for a key.
+	Problem string `json:"problem,omitempty"`
+}
+
+// Opens git's ssh for mounts and says where it serves mount.
+func urMountSsh(target any, mounts *sidecar.EvsMounts, mount *sidecar.EvsLocalRepo) *urMountSshReply {
+	front, ok := target.(urGitSshTarget)
+	if !ok {
+		return nil
+	}
+	status, err := front.serveGitSsh(mounts)
+	switch {
+	case errors.Is(err, sidecar.ErrDaemonGitSshNoKey):
+		return &urMountSshReply{NoKey: true}
+	case err != nil:
+		return &urMountSshReply{Problem: err.Error()}
+	}
+	_, port, err := net.SplitHostPort(status.Addresses[0])
+	if err != nil {
+		return &urMountSshReply{Problem: err.Error()}
+	}
+	return &urMountSshReply{Port: port, Path: sidecar.EvsGitHttpPath(mount.RepoId), LanExposed: status.LanExposed, HostKey: status.HostKey}
+}
+
+// Prints where git's ssh serves the mount.
+func (self *urMountSshReply) print(cli *urCli) {
+	switch {
+	case self == nil:
+	case self.Problem != "":
+		cli.printf("  git's ssh is not ready: %s\n", self.Problem)
+	case self.NoKey:
+		cli.printf("  over ssh nothing is served yet: it opens once another device that may read the repo has registered its SSH key\n")
+	default:
+		host, whom := "127.0.0.1", "on this computer alone"
+		if self.LanExposed {
+			host, whom = "<this computer's address>", "for the network's devices whose registered SSH key may use the repo"
+		}
+		cli.printf("  over ssh it is ssh://ur@%s:%s%s, %s\n", host, self.Port, self.Path, whom)
+		cli.printf("  its ssh host key is %s\n", self.HostKey)
+	}
+}
+
+// evs.mount.share's params and reply: the directory's repo is given to a member, a device or a group by its id.
+type urMountShareParams struct {
+	Dir      string `json:"dir"`
+	MemberId string `json:"member_id"`
+	Write    bool   `json:"write,omitempty"`
+}
+
+type urMountShareReply struct {
+	RepoId string            `json:"repo_id"`
+	Http   *urMountHttpReply `json:"http,omitempty"`
+	Ssh    *urMountSshReply  `json:"ssh,omitempty"`
+}
+
 // evs.mount.add's params and reply.
 type urMountAddParams struct {
 	Dir    string `json:"dir"`
@@ -141,10 +310,10 @@ type urMountAddParams struct {
 }
 
 type urMountAddReply struct {
-	RepoId  string `json:"repo_id"`
-	BareDir string `json:"bare_dir"`
-	// The ssh host key's known_hosts line.
-	SshHostKey string `json:"ssh_host_key,omitempty"`
+	RepoId  string            `json:"repo_id"`
+	BareDir string            `json:"bare_dir"`
+	Http    *urMountHttpReply `json:"http,omitempty"`
+	Ssh     *urMountSshReply  `json:"ssh,omitempty"`
 }
 
 // evs.mount.find's and evs.mount.create's params and reply: the directory's repo, none for a directory no mount names.
@@ -157,18 +326,18 @@ type urMountRepoReply struct {
 	RepoId string `json:"repo_id,omitempty"`
 }
 
-// The repo a mount of dir serves already.
-func urMountedRepo(client *sidecar.EvsClient, dir string) (string, error) {
+// The mount that serves dir already, nil for none.
+func urMountOf(client *sidecar.EvsClient, dir string) (*sidecar.EvsMounts, *sidecar.EvsLocalRepo, error) {
 	mounts, err := client.Mounts()
 	if err != nil {
-		return "", err
+		return nil, nil, err
 	}
 	for _, mount := range mounts.List() {
 		if mount.Dir == dir {
-			return mount.RepoId.String(), nil
+			return mounts, mount, nil
 		}
 	}
-	return "", nil
+	return mounts, nil, nil
 }
 
 // evs.git.credential's params and reply: git's credential fields, and Basic's user and password.
@@ -219,11 +388,10 @@ func urMountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err := mount.Sync().ReplayFollowed(ctx); err != nil {
 					return nil, fmt.Errorf("the repo is mounted and its first sync did not finish: %w", err)
 				}
-				reply := &urMountAddReply{RepoId: repoId.String(), BareDir: mount.BareDir}
-				if hostKey, err := mounts.SshHostKey(); err == nil {
-					reply.SshHostKey = sidecar.EvsGitSshHostKeyLine(hostKey)
-				}
-				return reply, nil
+				return &urMountAddReply{
+					RepoId: repoId.String(), BareDir: mount.BareDir,
+					Http: urMountHttp(ctx, target, mounts, mount), Ssh: urMountSsh(target, mounts, mount),
+				}, nil
 			},
 		},
 		{
@@ -240,11 +408,55 @@ func urMountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				repoId, err := urMountedRepo(client, params.Dir)
+				_, mount, err := urMountOf(client, params.Dir)
 				if err != nil {
 					return nil, err
 				}
-				return &urMountRepoReply{RepoId: repoId}, nil
+				if mount == nil {
+					return &urMountRepoReply{}, nil
+				}
+				return &urMountRepoReply{RepoId: mount.RepoId.String()}, nil
+			},
+		},
+		{
+			Name: urMethodMountShare,
+			// it lets others read what the person keeps, so only a person's ur files it
+			Confirm: true,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &urMountShareParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				subject, err := sidecar.ParseId(params.MemberId)
+				if err != nil {
+					return nil, errors.New("a share names its member by an id")
+				}
+				client, err := evs.evsClient()
+				if err != nil {
+					return nil, err
+				}
+				mounts, mount, err := urMountOf(client, params.Dir)
+				if err != nil {
+					return nil, err
+				}
+				if mount == nil {
+					return nil, fmt.Errorf("no repo is mounted for %s: run ur mount add first", params.Dir)
+				}
+				statements, err := urConfirmedStatements(target)
+				if err != nil {
+					return nil, err
+				}
+				role := protocol.RepoGrantRole_REPO_GRANT_ROLE_READER
+				if params.Write {
+					role = protocol.RepoGrantRole_REPO_GRANT_ROLE_WRITER
+				}
+				if err := client.Repo(mount.RepoId).FiledBy(statements).Share(ctx, subject, role); err != nil {
+					return nil, err
+				}
+				return &urMountShareReply{
+					RepoId: mount.RepoId.String(),
+					Http:   urMountHttp(ctx, target, mounts, mount), Ssh: urMountSsh(target, mounts, mount),
+				}, nil
 			},
 		},
 		{
@@ -295,25 +507,20 @@ func urMountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
+				front, ok := target.(urGitHttpTarget)
+				if !ok || !front.gitHttpAnswers(params.Host) {
+					return &urGitCredentialReply{}, nil
+				}
 				return urGitCredentialOf(mounts, params), nil
 			},
 		},
 	}
 }
 
-// Basic's user and the mount's secret for a host the daemon serves and a path naming a mount; nothing for any other
-// (plan-EVS1-git-http-credential). The hosts are the loopback ones until the http front's listener tells this method
-// its other names.
+// Basic's user and the mount's secret for a path naming a mount, over http or https to a host the daemon serves, which
+// the caller has asked its listener; nothing for any other (plan-EVS1-git-http-credential).
 func urGitCredentialOf(mounts *sidecar.EvsMounts, params *urGitCredentialParams) *urGitCredentialReply {
 	if params.Protocol != "http" && params.Protocol != "https" {
-		return &urGitCredentialReply{}
-	}
-	host := params.Host
-	if index := strings.LastIndex(host, ":"); index != -1 && !strings.HasSuffix(host, "]") {
-		host = host[:index]
-	}
-	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
-	if host != "127.0.0.1" && host != "::1" && host != "localhost" {
 		return &urGitCredentialReply{}
 	}
 	first, _, _ := strings.Cut(strings.TrimPrefix(params.Path, "/"), "/")
@@ -337,7 +544,7 @@ func runUrMount(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	}
 	switch {
 	case urOptionBool(options, "share"):
-		return errors.New("ur mount share files a RepoGrant or an EvsShare, which waits on ur's statement poster (CORE-M2-02)")
+		return runUrMountShare(ctx, cli, absolute, options)
 	case urOptionBool(options, "add"):
 		repoId, _ := options.String("--repo")
 		agent, _ := options.String("--agent")
@@ -364,13 +571,41 @@ func runUrMount(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		}
 		cli.printf("repo %s is mounted for %s\n", reply.RepoId, absolute)
 		cli.printf("  the daemon serves it from %s\n", reply.BareDir)
-		if reply.SshHostKey != "" {
-			cli.printf("  over ssh its host key is %s\n", reply.SshHostKey)
-		}
+		reply.Http.print(cli)
+		reply.Ssh.print(cli)
 		cli.printf("  a clone also reaches it as ur://<network>/id:%s\n", reply.RepoId)
 		return nil
 	}
 	return errors.New("ur mount takes add or share")
+}
+
+// Gives the repo mounted for dir to the member once the person says yes on the terminal.
+func runUrMountShare(ctx context.Context, cli *urCli, dir string, options docopt.Opts) error {
+	memberId, _ := options.String("<member_id>")
+	params := &urMountShareParams{Dir: dir, MemberId: memberId, Write: urOptionBool(options, "--write")}
+	if _, err := sidecar.ParseId(memberId); err != nil {
+		return errors.New("ur mount share names its member by an id")
+	}
+	right := "read"
+	if params.Write {
+		right = "read and write"
+	}
+	confirmed, err := confirmOnTty(cli, fmt.Sprintf("Let %s %s the repo mounted for %s, its history included?", memberId, right, dir))
+	if err != nil {
+		return err
+	}
+	if !confirmed {
+		cli.printf("nothing changed\n")
+		return nil
+	}
+	reply := &urMountShareReply{}
+	if err := cli.callDaemon(ctx, urMethodMountShare, params, true, reply); err != nil {
+		return err
+	}
+	cli.printf("%s may %s repo %s\n", memberId, right, reply.RepoId)
+	reply.Http.print(cli)
+	reply.Ssh.print(cli)
+	return nil
 }
 
 // The repo of a mount that names none: the directory's own, or a new one once the person says yes on the terminal, and

@@ -254,6 +254,9 @@ func urProgramRowText(row *sidecar.ProgramListRow) string {
 		} else if !row.Schedule.NextRun.IsZero() {
 			parts = append(parts, "next "+row.Schedule.NextRun.UTC().Format("2006-01-02 15:04Z"))
 		}
+		if last := urProgramOutcomeText(row.Schedule.LastOutcome); last != "" {
+			parts = append(parts, last)
+		}
 	}
 	if row.Favorite {
 		parts = append(parts, "favorite")
@@ -268,6 +271,24 @@ func urProgramRowText(row *sidecar.ProgramListRow) string {
 		parts = append(parts, urProgramStatusText(row.Status))
 	}
 	return sidecar.HarnessSanitizeLine(strings.Join(parts, "  "))
+}
+
+// What a schedule's last run came to where it didn't run to its end, the skipped ones among them, which the list says
+// (DESIGN-COMPUTE §29.10); empty for one that did, that is still going or that never came due.
+func urProgramOutcomeText(outcome string) string {
+	switch outcome {
+	case sidecar.ProgramScheduleSkippedLate:
+		return "last run skipped, its runner was off"
+	case sidecar.ProgramScheduleSkippedBusy:
+		return "last run skipped, the one before was still going"
+	case sidecar.ProgramScheduleSkippedLimit:
+		return "last run skipped, the day's limit was reached"
+	case sidecar.ProgramSchedulePausedTimeout:
+		return "last run stopped, nobody answered in time"
+	case sidecar.ProgramScheduleStopped:
+		return "last run stopped before its end"
+	}
+	return ""
 }
 
 // The busy dot and its word: a pulsing dot while it works, hollow while it waits, a grey one idle, one with a slash
@@ -370,7 +391,11 @@ func urProgramStatusText(status *sidecar.ProgramStatus) string {
 		parts = append(parts, fmt.Sprintf("%d runs running", status.RunsRunning))
 	}
 	if 0 < status.DevicesOffline && status.Busy != sidecar.AgentStateOffline {
-		parts = append(parts, fmt.Sprintf("%d devices offline", status.DevicesOffline))
+		noun := "devices"
+		if status.DevicesOffline == 1 {
+			noun = "device"
+		}
+		parts = append(parts, fmt.Sprintf("%d %s offline", status.DevicesOffline, noun))
 	}
 	if 0 < status.NeedsYou {
 		parts = append(parts, fmt.Sprintf("needs you (%d)", status.NeedsYou))
@@ -517,9 +542,21 @@ func runUrProgramShow(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		}
 		cli.printf("Status: %s\n", sidecar.HarnessSanitizeLine(line))
 	}
+	if 0 < len(page.Unreachable) {
+		names := []string{}
+		for _, place := range page.Unreachable {
+			names = append(names, urProgramPlaceText(place))
+		}
+		cli.printf("Can't reach: %s\n", sidecar.HarnessSanitizeLine(strings.Join(names, ", ")))
+	}
 	if page.Work != nil {
 		for _, line := range urProgramChecklist(page.Work) {
 			cli.printf("%s\n", line)
+		}
+	}
+	if page.Schedule != nil {
+		for _, line := range urProgramResultLines(page.Schedule.LastResult) {
+			cli.printf("%s\n", sidecar.HarnessSanitizeLine(line))
 		}
 	}
 	if page.Program.TemplateOrigin != "" {

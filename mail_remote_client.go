@@ -635,6 +635,10 @@ type mailRemoteAliasEffect struct {
 // See SidecarEffect. A refusal that proves nothing happened answers ErrSidecarEffectNotDone, wrapped; the receiver
 // away leaves the use uncertain, and a retry under the same key creates nothing twice.
 func (self *mailRemoteAliasEffect) Run(ctx context.Context, effectKey []byte) ([]byte, error) {
+	if len(effectKey) == 0 {
+		// a standing grant's use, which keeps no key of the gate's: the receiver takes no act without one
+		effectKey = mailSendStandingEffectKey()
+	}
 	reply, err := self.call.act(ctx, self.name, self.request(effectKey))
 	if err != nil {
 		// a group address's removal that the receiver refused as group_changed removed nothing (deleteAddress checks

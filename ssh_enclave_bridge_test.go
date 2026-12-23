@@ -30,6 +30,9 @@ func TestEnclaveSshBindingManagedGuest(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer binding.Close()
+	if binding.ownCloud {
+		t.Fatal("a provider's guest passes for one in the person's own cloud")
+	}
 	if binding.guest != guest || binding.host.device != joined.SidecarId || !bytes.Equal(binding.host.bootstrap, raw) {
 		t.Fatal("the bridge lost the broker guest's measured identity")
 	}
@@ -69,6 +72,9 @@ func TestEnclaveSshBindingCloudGuest(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer binding.Close()
+	if !binding.ownCloud {
+		t.Fatal("a guest in the person's own cloud waits to be asked for evidence")
+	}
 	if binding.guest != world.guest.guest || !proto.Equal(binding.host.keys, world.answer(t, cloud).GetKeys()) {
 		t.Fatal("the bridge lost the measured cloud host")
 	}

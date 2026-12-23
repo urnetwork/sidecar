@@ -134,6 +134,11 @@ type searchRemoteSearch struct {
 	closed    bool
 	// indexers other searches' mismatches distrusted, for this search's next step to void
 	pendingDistrust []Id
+	// what indexers said matches, by the file a read of it names, until one is opened; and whether the search ended and
+	// is kept for that alone (search_remote_opened.go)
+	verified      map[searchOpenedFile][]searchOpenedClaim
+	verifiedCount int
+	kept          bool
 }
 
 // One download over repos no indexer answers, and its last progress: the bytes it fetches and any metered wait.
@@ -652,18 +657,14 @@ func (self *searchRemoteSearch) plan() []searchRemoteMergeKey {
 		}
 	}
 	for _, leg := range legs {
-		func() {
-			client.stateLock.Lock()
-			defer client.stateLock.Unlock()
-			client.healthWithLock(leg.indexerId).tokens -= 1
-		}()
 		self.legs = append(self.legs, leg)
 		self.ask(leg, 0, nil)
 	}
 	return nil
 }
 
-// The reason a repo with no indexer to ask falls back for: the skip of an eligible indexer, else none.
+// The reason a repo with no indexer to ask falls back for: the skip of an eligible indexer, busy where one is only past
+// RemoteRequesterRate by this device's count, else none.
 func (self *searchRemoteSearch) skipReason(view *searchRemoteOrderView, repoId Id) string {
 	client := self.client
 	client.stateLock.Lock()
@@ -672,6 +673,15 @@ func (self *searchRemoteSearch) skipReason(view *searchRemoteOrderView, repoId I
 	for _, indexerId := range view.eligible[repoId] {
 		if health := client.health[indexerId]; health != nil && now.Before(health.skipUntil) && health.skipReason != "" {
 			return health.skipReason
+		}
+	}
+	for _, indexerId := range view.eligible[repoId] {
+		health := client.health[indexerId]
+		if health == nil || health.dropped || self.repos[repoId].tried[indexerId] || now.Before(health.refusedUntil[repoId]) {
+			continue
+		}
+		if !health.rateAllowsWithLock(now, client.settings.RemoteRequesterRate) {
+			return SearchFallbackBusy
 		}
 	}
 	return SearchFallbackNone
@@ -724,6 +734,9 @@ func (self *searchRemoteSearch) ask(leg *searchRemoteLeg, page uint32, supersede
 				self.post(&searchRemoteLegEvent{leg: leg, page: page, err: errSearchRemoteNoTransport})
 				return
 			}
+			if !client.countRequest(self.ctx, indexerId) {
+				return
+			}
 			answers := make(chan *searchRemoteLegEvent, 1)
 			deadline := client.clock.After(timeout)
 			go func() {
@@ -732,9 +745,11 @@ func (self *searchRemoteSearch) ask(leg *searchRemoteLeg, page uint32, supersede
 			}()
 			select {
 			case event := <-answers:
+				client.requestEnded(indexerId)
 				self.post(event)
 				return
 			case <-deadline:
+				client.requestEnded(indexerId)
 			case <-self.ctx.Done():
 				return
 			}
@@ -823,6 +838,7 @@ func (self *searchRemoteSearch) handle(event *searchRemoteLegEvent) []searchRemo
 	}
 	if !leg.source.void {
 		touched = append(touched, self.merge.add(leg.source, hits)...)
+		self.noteVerified(leg.source, hits)
 	}
 	status := protocol.SearchStatus(reply.GetStatus())
 	if status == protocol.SearchStatus_SEARCH_OK || status == protocol.SearchStatus_SEARCH_PARTIAL {
@@ -1282,6 +1298,7 @@ func (self *searchRemoteSearch) Close() {
 	self.client.stateLock.Lock()
 	delete(self.client.searches, self)
 	self.client.stateLock.Unlock()
+	self.client.keepEnded(self)
 }
 
 // A reply's hit as §5.4's, labelled with its indexer; false for a state this build does not know, which claims nothing.

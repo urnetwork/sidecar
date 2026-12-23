@@ -14,6 +14,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The default test entry's worst case (§9.7): a 128 KiB window at $45 a million input tokens and 32 KiB of output at
@@ -280,6 +282,66 @@ func TestHarnessRunBudgetRefusesCompaction(t *testing.T) {
 	}
 	if len(world.router.made()) != before || world.runBudgets.holds() != 0 {
 		t.Fatal("the refused compaction reached the router or kept a hold")
+	}
+}
+
+// Files the raise of a run to twice its cap, as a device does, keeping what it was asked.
+type harnessRunBudgetRaiser struct {
+	t      *testing.T
+	raises []*HarnessBudgetRaise
+}
+
+// See HarnessBudgetRaiser.
+func (self *harnessRunBudgetRaiser) BudgetRaise(ctx context.Context, raise *HarnessBudgetRaise) (*HarnessAuthorizeRequest, error) {
+	self.raises = append(self.raises, raise)
+	return &HarnessAuthorizeRequest{Kind: SidecarActionComputeBudgetRaise,
+		Action:     testBudgetRaiseStored(self.t, raise.AgentId, approvalComputeBudgetPeriodRun, 2*raise.Budget.RunNanoUsd),
+		PolicyRisk: SidecarRiskNormal, AgentAskedRisk: SidecarRiskNormal, Effect: &harnessTestEffect{}}, nil
+}
+
+// A world whose person has approved every raise its raiser files.
+func newHarnessRunBudgetRaiseWorld(t *testing.T) (*harnessTestWorld, *harnessRunBudgetRaiser) {
+	t.Helper()
+	approvals := newHarnessTestApprovals()
+	gate := &harnessTestGate{approvals: approvals, approvalId: NewId()}
+	approvals.file(gate.approvalId)
+	approvals.decide(gate.approvalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusApproved)
+	raiser := &harnessRunBudgetRaiser{t: t}
+	world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{BudgetRaiser: raiser, Approvals: approvals})
+	gate.runs = world.runs
+	world.harness.gate = gate
+	return world, raiser
+}
+
+// An approved raise of a run lifts the cap this device holds the run to: its calls, what it gives a child and the next
+// raise go by the new cap, while the spec the run was started with keeps its own.
+func TestHarnessRunBudgetRaiseLiftsTheRun(t *testing.T) {
+	world, raiser := newHarnessRunBudgetRaiseWorld(t)
+	capNanoUsd := harnessRunBudgetTestWorstCase + harnessRunBudgetTestCharge/2
+	agent := world.agent(t, &HarnessAgentSpec{Budget: &HarnessBudget{Id: NewId(), RunNanoUsd: capNanoUsd}}).(*harnessAgent)
+	for _, times := range []uint64{2, 4} {
+		if err := agent.raiseBudget(t.Context(), &InferError{Period: "run"}); err != nil {
+			t.Fatal(err)
+		}
+		if room, known := agent.observedRunBudgetRoom(); !known || room != times*capNanoUsd {
+			t.Fatalf("the raised run has room for %d, want %d", room, times*capNanoUsd)
+		}
+	}
+	if len(raiser.raises) != 2 || raiser.raises[0].Budget.RunNanoUsd != capNanoUsd || raiser.raises[1].Budget.RunNanoUsd != 2*capNanoUsd {
+		t.Fatalf("the raises asked start from %+v", raiser.raises)
+	}
+	if child, err := harnessChildBudget(agent, nil); err != nil || child.RunNanoUsd != 4*capNanoUsd {
+		t.Fatalf("a child of the raised run gets %+v: %v", child, err)
+	}
+	log := harnessCollect(t, agent)
+	world.router.script(harnessRunBudgetTextCall("one", harnessRunBudgetTestCharge), harnessRunBudgetTextCall("two", harnessRunBudgetTestCharge))
+	for _, text := range []string{"first", "second"} {
+		if stop, message := harnessRunBudgetPrompt(t, agent, log, text); stop != HarnessStopEnded {
+			t.Fatalf("a call within the raised budget stopped %q: %s", stop, message)
+		}
+	}
+	if agent.spec.Budget.RunNanoUsd != capNanoUsd {
+		t.Fatal("the raise changed the spec the run was started with")
 	}
 }
 

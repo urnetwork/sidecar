@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js
 
 // The CI gate's settings for pytest beside the ones a repository already has.
 package sidecar

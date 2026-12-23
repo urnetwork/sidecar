@@ -3,9 +3,129 @@
 package sidecar
 
 import (
+	"crypto/rand"
+	"errors"
 	"slices"
 	"testing"
 )
+
+// A shared write goes by the person's list: a match they kept goes as written, one not decided or redacted refuses the
+// write, and ur's own formats refuse it always (DESIGN-COMPUTE §37.7's keep row, §37.21's shared row; SCRUB-2, SCRUB-5).
+func TestScanSharedWriteTakesOnlyAKeptValue(t *testing.T) {
+	host, _, _ := testPinSession(t, Id{7})
+	list, err := host.Redactions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, asked := testScrubToken("ghp_", testScrubAlnum, 36, 91), testScrubToken("ghp_", testScrubAlnum, 36, 92)
+	urKey := testScrubToken("urn_", testScrubUpper, 52, 93)
+	redacted := "blue-harbor-4417"
+	if _, err := list.Redact([]byte(redacted)); err != nil {
+		t.Fatal(err)
+	}
+	redactor, err := NewRedactor(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	redactor.SetList(list, host.RedactionsPersonal)
+	redactor.Redact([]byte(kept + " " + asked + " " + urKey))
+	view, err := list.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range view.Entries {
+		if entry.LastCharacters == kept[len(kept)-4:] {
+			if _, err := list.Decide([]*RedactionDecision{{EntryId: entry.Id, Answer: RedactionAnswerKeep}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, step := range []struct {
+		text    string
+		refused bool
+	}{
+		{text: "plain words"},
+		{text: "token " + kept},
+		{text: "token " + asked, refused: true},
+		{text: "token " + kept + " and " + asked, refused: true},
+		{text: "the word is " + redacted, refused: true},
+		{text: "key " + urKey, refused: true},
+	} {
+		matches, err := host.ScanSharedWrite([]byte(step.text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if refused := len(matches) != 0; refused != step.refused {
+			t.Errorf("a shared write of %d bytes is refused %v, want %v", len(step.text), refused, step.refused)
+		}
+	}
+	after, err := list.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after.Entries) != len(view.Entries) {
+		t.Errorf("the scan grew the list from %d entries to %d", len(view.Entries), len(after.Entries))
+	}
+}
+
+// A list that cannot be asked refuses the shared write: without it a value only the person named would pass, since no rule
+// finds one (DESIGN-COMPUTE §37.21's shared row).
+func TestScanSharedWriteRefusesWithoutTheList(t *testing.T) {
+	host, _, _ := testPinSession(t, Id{7})
+	host.networkId = nil
+	if matches, err := host.ScanSharedWrite([]byte("plain words")); !errors.Is(err, ErrSidecarStoreLocked) || matches != nil {
+		t.Fatalf("a shared write with no list to ask answered %d matches and %v", len(matches), err)
+	}
+}
+
+// The list names its runs by their agents, and a name the list redacts or a terminal acts on not at all
+// (DESIGN-COMPUTE §37.7's card and again rows; SCRUB-3).
+func TestRedactionsViewNamesItsRuns(t *testing.T) {
+	host, _, _ := testPinSession(t, Id{8})
+	list, err := host.Redactions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs, err := host.Runs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := "blue-harbor-4417"
+	if _, err := list.Redact([]byte(secret)); err != nil {
+		t.Fatal(err)
+	}
+	value := []byte("token " + testScrubToken("ghp_", testScrubAlnum, 36, 94))
+	want := map[string]string{}
+	for _, name := range []string{"fix-login", "tests-2", "at " + secret, "bell\a", ""} {
+		runId := NewId()
+		if err := runs.Create(t.Context(), &RunFile{RunId: runId, Harness: HarnessRunHarnessName, AgentName: name}); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := list.redactText(value, false, &RedactWhere{RunId: &runId, Place: sessionRedactPlace}, false, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		want[runId.String()] = runId.String()
+		if name == "fix-login" || name == "tests-2" {
+			want[runId.String()] = name
+		}
+	}
+	view, err := host.RedactionsView()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, name := range want {
+		runId, err := ParseId(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := view.RunName(runId); got != name {
+			t.Errorf("run %s reads as %q, want %q", id, got, name)
+		}
+	}
+	if len(view.RunNames) != 2 {
+		t.Errorf("the view names %d runs, want 2", len(view.RunNames))
+	}
+}
 
 // What this device has not read yet, its own runs' entries among it, is read
 // before a person is told how many places hold a value (HUMAN-2, SCRUB-10).

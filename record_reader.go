@@ -92,6 +92,9 @@ const (
 	RecordEntryLive RecordEntryState = "live"
 	// An ERASE named a key of a copy, or an erasure entry named it: the header is kept.
 	RecordEntryErased RecordEntryState = "erased"
+	// A redaction rewrote it: its key is gone or going, and Body is its replacement's, with the markers (DESIGN-COMPUTE
+	// §37.9; record_redacted.go).
+	RecordEntryRedacted RecordEntryState = "redacted"
 	// Past keep_days and erased; after BASE and GC only its push statement and any checkpoint leaf remain.
 	RecordEntryExpired RecordEntryState = "expired"
 	// Past keep_days with archive set (section 8).
@@ -112,9 +115,24 @@ const (
 // which no ios_extension leg links: a format value.
 const recordErasureReasonExpiry uint32 = 2
 
-// Whether the entry's key is gone for good, by a person's erasure or by expiry: the header is all that is left.
+// Whether the entry's own body is gone for good, by a person's erasure, by expiry or by a redaction: the header is all
+// that is left of what its writer signed. A redacted entry's Body is its replacement's.
 func (self RecordEntryState) KeyGone() bool {
-	return self == RecordEntryErased || self == RecordEntryExpired
+	return self == RecordEntryErased || self == RecordEntryExpired || self == RecordEntryRedacted
+}
+
+// Whether Body may hold words to read: a live entry's own, or the replacement of one a redaction rewrote.
+func (self RecordEntryState) worded() bool {
+	return self == RecordEntryLive || self == RecordEntryRedacted
+}
+
+// The body whose words the entry shows now, nil where it shows none: its own, or its replacement's, which for a kind a
+// decision is read from stands beside it (record_redacted.go).
+func (self *RecordReadEntry) wordedBody() []byte {
+	if self.Redacted != nil && self.Redacted.Body != nil {
+		return self.Redacted.Body
+	}
+	return self.Body
 }
 
 // Whether a body-apart entry's body is not held here (deferred, withheld or dropped): its header stands, verified, and
@@ -183,6 +201,10 @@ type RecordReadEntry struct {
 	// What an agent-signed entry's agent signature came to, at version 2 or 3 (RECORD-M6-04, D-RECORD-17); empty for
 	// version 1, whose agent is the writer's word alone.
 	AgentProvenance RecordAgentProvenance
+	// Which replacement a redacted entry is shown by; nil in every other state.
+	Redacted *RecordRedactedView
+	// what a replacement of kind 63 stands for, once this reader took it (record_redacted.go)
+	redacts *recordRedactedRow
 	// The header's tainted: reading its text taints the reader's run first (§16.6, I-9).
 	Flagged bool
 	// The entry's RecordEntry set body_apart (DESIGN-COMPUTE §24.5): its body sits at s/<n>, fetched on demand.
@@ -202,6 +224,11 @@ func (self *RecordReadEntry) clone() *RecordReadEntry {
 	clone.Body = bytes.Clone(self.Body)
 	clone.Salt = bytes.Clone(self.Salt)
 	clone.Sealed = bytes.Clone(self.Sealed)
+	if self.Redacted != nil {
+		redacted := *self.Redacted
+		redacted.Body = bytes.Clone(self.Redacted.Body)
+		clone.Redacted = &redacted
+	}
 	clone.Copies = nil
 	for _, entryCopy := range self.Copies {
 		copied := *entryCopy
@@ -329,7 +356,8 @@ type RecordReaderArgs struct {
 	// A push pin before what the state retains is judged at the state itself, its chain value taken as §11.9's first
 	// pin, as §16.11's repo file row judges a position older than the reader's retention point; false refuses such an
 	// entry. The team directory's reader sets it (RecordEntryArrival.UnretainedAtHead), so a device that starts past
-	// a repo item's push still reads it, and the directory's fold holds each kind to its own rule after.
+	// a repo item's push still reads it, and the directory's fold holds each kind to its own rule after. A sidecar's
+	// own record sets it too: a phone's log restarts at its newest base, and its vault is older than that (HOME-10).
 	UnretainedAtHead bool
 	// The bound an agent subkey's certificate is held to in an agent-signed entry (§5.5); nil is the format's default.
 	AgentSubkeys *SidecarAgentSubkeySettings
@@ -460,6 +488,9 @@ type recordReadLog struct {
 	// lock and with the change: an entry or a copy read, a state, body or erasure change, a stream's ref or pushes, a
 	// stream found wound back. A sync that changes none of them leaves it.
 	searchRevision uint64
+	// A redaction review stopped because a sync was under way (scrub_review.go), under the reader's state lock: the end
+	// of a sync that read nothing new wakes it all the same.
+	reviewStopped bool
 	// where the check histories of every program in the log were last replayed and held, under the reader's state lock
 	// (program_template_health_vault.go)
 	programHealth programHealthProof
@@ -502,6 +533,10 @@ type recordReadLog struct {
 	erasureVersion uint64
 	erasedKeys     map[RecordSlotKey]bool
 	erasedEntryIds map[Id]bool
+	// the replacements read, by the id of the first entry each stands for, and from the first of them every entry by its
+	// id (record_redacted.go)
+	redactedRows map[Id][]*recordRedactedRow
+	entryIds     map[Id]*RecordReadEntry
 	// the erased entries an erasure of reason 2 named: they read expired (record_retention.go)
 	expiredEntryIds map[Id]bool
 	// each stream's ref id and verified pushes, in version order
@@ -923,7 +958,7 @@ func (self *recordReadLog) lockSync(ctx context.Context) error {
 
 // Takes lock once its holder lets it go, or answers ctx's error where ctx ends first; the lock, taken after that, goes
 // back at once. The goroutine waiting for it ends as the holder lets go.
-func recordLockContext(ctx context.Context, lock *sync.Mutex) error {
+func recordLockContext(ctx context.Context, lock sync.Locker) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -1213,7 +1248,9 @@ func (self *RecordReader) readVersionFrom(ctx context.Context, streams RecordStr
 			if self.log.V(1).Enabled() {
 				self.log.Infof("[record]an entry in log %s refused: %s", log.logId, err)
 			}
-			self.raise(SidecarRecordAlarmBadEntry, log.logId, &writerId)
+			if !errors.Is(err, ErrRecordAuthNotRetained) {
+				self.raise(SidecarRecordAlarmBadEntry, log.logId, &writerId)
+			}
 			continue
 		}
 		if self.forVaultMerge || local {
@@ -1519,6 +1556,11 @@ func (self *RecordReader) publishArrival(ctx context.Context, log *recordReadLog
 		if entry.BodyApart {
 			log.noteBodyApartWithLock(streamId, location, entry)
 		}
+		log.noteEntryIdWithLock(entry)
+		if log.redactedRows[entry.EntryId] != nil {
+			// its replacement was read first
+			log.showRedactedWithLock(entry.EntryId)
+		}
 		log.searchChangedWithLock()
 		kept = true
 		return discard
@@ -1546,6 +1588,9 @@ func (self *RecordReader) applyReadEntry(log *recordReadLog, writerId Id, entry 
 	}
 	if entry.Kind() == RecordKindCoverage && entry.Body != nil {
 		self.applyCoverageEntry(log, writerId, entry)
+	}
+	if entry.Kind() == RecordKindRedacted {
+		self.applyRedactedEntry(log, entry)
 	}
 	if self.forVaultMerge {
 		recordClearOpenedBytes(entry)
@@ -1820,6 +1865,13 @@ func (self *RecordReader) openBody(logId Id, writerId Id, entry *RecordReadEntry
 	return self.openBodyWithSink(logId, writerId, entry, fields, sealedBody, slotRows, inThisSlot, nil)
 }
 
+// Whether this reader opens the owner's private redaction entries in logId: the log is its own member's vault, and this
+// sidecar one of their consented devices or their agents' enclave (RECORD.md section 6.4).
+func (self *RecordReader) opensRedactions(logId Id) bool {
+	vaultId, ok := recordThreadVault(self.authNow(), self.sidecarId)
+	return ok && vaultId == logId
+}
+
 // Admission selects the sink. Deferred fetches keep ordinary ownership.
 func (self *RecordReader) openBodyWithSink(logId Id, writerId Id, entry *RecordReadEntry, fields *recordEntryFields, sealedBody BlobSource, slotRows map[uint32][]byte, inThisSlot bool, payloads *recordPayloadSink) error {
 	row, ok := slotRows[fields.keyIndex]
@@ -1832,11 +1884,11 @@ func (self *RecordReader) openBodyWithSink(logId Id, writerId Id, entry *RecordR
 		self.raise(alarm, logId, &writerId)
 		return nil
 	}
-	// Until the owner has authenticated publication, read-back and
-	// purge confirmations, keep only the verified header. In particular
-	// do not materialize a body through the generic blob path.
-	if entry.Kind().reservedRedaction() {
-		return invalid(SidecarRecordAlarmBadEntry)
+	private := entry.Kind().privateRedaction()
+	if private && !self.opensRedactions(logId) {
+		// an audit block's reader, or a tagged sidecar: the header stands, and the body is the owner's devices' alone
+		entry.BodyGeneric = true
+		return nil
 	}
 	key, salt, err := RecordSlotRowSplit(row)
 	if err != nil {
@@ -1885,8 +1937,13 @@ func (self *RecordReader) openBodyWithSink(logId Id, writerId Id, entry *RecordR
 	var body BlobSource = committed
 	var provenance RecordAgentProvenance
 	switch {
-	case version == recordEntryVersion:
-	case recordEntryVersionAgentSigned(version) && recordAgentBodyStreamOpener != nil:
+	case private && version != recordEntryVersion:
+		// no agent signs one, and a later version is no word of a build that knows what it holds
+		clear(salt)
+		entry.Version = version
+		return invalid(SidecarRecordAlarmBadEntry)
+	case version == recordEntryVersion && !private:
+	case !private && recordEntryVersionAgentSigned(version) && recordAgentBodyStreamOpener != nil:
 		// the agent's subkey signed inside the body, as its version says: the kind's message is the
 		// AgentSignedBody's body
 		opened, openErr := recordAgentBodyStreamOpener(&recordAgentBodyOpenArgs{
@@ -1907,7 +1964,20 @@ func (self *RecordReader) openBodyWithSink(logId Id, writerId Id, entry *RecordR
 		}
 		body, provenance = opened.Body, opened.Provenance
 	default:
-		// a version this reader does not know: kept, its header verified, its body shown generically
+		// a version this reader does not know, or a private kind: kept, its header verified, its body shown generically
+		if private {
+			stored, err := RecordStreamBytes(committed)
+			if err != nil {
+				clear(salt)
+				return err
+			}
+			capErr := RecordBodyValidateStored(entry.Kind(), stored)
+			clear(stored)
+			if capErr != nil {
+				clear(salt)
+				return invalid(SidecarRecordAlarmOverCap)
+			}
+		}
 		entry.Version = version
 		entry.Salt = salt
 		entry.BodyGeneric = true
@@ -2118,6 +2188,8 @@ type recordBodySelection struct {
 	selects      func(entry *RecordReadEntry) bool
 	// Takes each body as it opens, the newest entry's first. The reader keeps none: its entry stays deferred.
 	visit func(entry *RecordReadEntry) error
+	// Fetches the newest entry's body first, so a fetch that runs out of time has kept what the person saw last.
+	newest bool
 }
 
 // Fetches the bodies of logId's deferred entries that match selects, nil for every one (DESIGN-COMPUTE §24.5, §24.7):
@@ -2245,7 +2317,7 @@ func (self *RecordReader) fetchBodiesWithLock(ctx context.Context, streams Recor
 		}
 		return pendings
 	}()
-	if selection.visit != nil {
+	if selection.visit != nil || selection.newest {
 		slices.Reverse(pendings)
 	}
 	if binding, ok := streams.(recordBodyReadStreams); ok && 0 < len(pendings) {
@@ -2315,8 +2387,9 @@ func (self *RecordReader) fetchBodiesWithLock(ctx context.Context, streams Recor
 		opened := p.view
 		if self.pinSession != nil && selection.selects != nil {
 			// An external selector can retain its clone. Keep unpublished
-			// bytes private until the enrolled reader accepts this row.
-			opened = &RecordReadEntry{Header: p.view.Header, Version: p.view.Version}
+			// bytes private until the enrolled reader accepts this row: a
+			// second clone, since a visit tells its entries by their ids.
+			opened = p.view.clone()
 		}
 		opened.State = RecordEntryLive
 		fields := &recordEntryFields{keyIndex: p.entryCopy.KeyIndex, version: opened.Version}
@@ -2553,6 +2626,7 @@ func (self *RecordReader) readErasures(ctx context.Context, streams RecordStream
 			}
 		}
 	}
+	log.refreshRedactedWithLock()
 	log.markExpiredWithLock()
 	return nil
 }
@@ -2656,6 +2730,7 @@ func (self *RecordReader) noteErased(logId Id, entryIds []Id, keys []*RecordSlot
 			recordEraseEntryWithLock(entry)
 		}
 	}
+	log.refreshRedactedWithLock()
 	log.markExpiredWithLock()
 }
 
@@ -2689,6 +2764,7 @@ func (self *RecordReader) applyErasureEntry(log *recordReadLog, erasure *RecordR
 			recordEraseEntryWithLock(entry)
 		}
 	}
+	log.refreshRedactedWithLock()
 	log.markExpiredWithLock()
 }
 
@@ -2707,8 +2783,12 @@ func recordClearOpenedBytes(entry *RecordReadEntry) {
 	entry.Sealed = nil
 }
 
-// Drops an entry's body for good: every decrypted copy goes (§16.8's erasure row).
+// Drops an entry's body for good: every decrypted copy goes (§16.8's erasure row). A redacted entry's went as its
+// replacement was read, whose body it is shown by until that one is erased (showRedactedWithLock).
 func recordEraseEntryWithLock(entry *RecordReadEntry) {
+	if entry.State == RecordEntryRedacted {
+		return
+	}
 	recordClearOpenedBytes(entry)
 	entry.BodyBlob = nil
 	if entry.CommittedBlob != nil {

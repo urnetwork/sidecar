@@ -113,8 +113,8 @@ func (self *programImportDraft) filePull(ctx context.Context) {
 			return err
 		}
 		proposal := self.review.proposal
-		branch := &programImportBranch{Repository: proposal.Repository, Branch: proposal.Branch, Commits: make([]EvsGitOid, len(proposal.Commits))}
-		return fileImportPull(ctx, store, importBranchThread(self.runtime.ref, self.execution, branch, tip, store.Settings()), strings.TrimSpace(view.OpenPull))
+		branch := &programImportBranch{Repository: self.store, Branch: proposal.Branch, Commits: make([]EvsGitOid, len(proposal.Commits))}
+		return fileImportPull(ctx, store, importBranchThread(self.runtime.ref, self.execution, branch, tip, store.Settings()), "#"+strings.TrimPrefix(strings.TrimSpace(view.OpenPull), "#"))
 	}()
 	if err != nil {
 		self.runtime.owner.member.log.Warningf("[programs]an import's pull request could not be filed: %v", err)

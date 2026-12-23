@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -72,11 +73,22 @@ type HarnessHoldWriter struct {
 	PushId       Id
 	WriterId     Id
 	AgentId      Id
-	RunId        Id
-	SponsorId    Id
-	Container    bool
-	ReachesOut   bool
-	Private      bool
+	// The agent its push names where that is the writer's card, whose id outlasts the running agent, as a summary's does;
+	// zero where the push names AgentId.
+	CardId     Id
+	RunId      Id
+	SponsorId  Id
+	Container  bool
+	ReachesOut bool
+	Private    bool
+}
+
+// The agent the push's own provenance must name.
+func (self *HarnessHoldWriter) pushAgentId() Id {
+	if self.CardId != (Id{}) {
+		return self.CardId
+	}
+	return self.AgentId
 }
 
 // The enclave daemon's current authenticated view of its sponsor's file
@@ -110,6 +122,8 @@ type HarnessHeldVersion struct {
 	Tainted         bool   `json:"tainted"`
 	ProvenanceKnown bool   `json:"provenance_known"`
 	Attributed      bool   `json:"attributed"`
+	// What it waits for, in the person's words (K-31).
+	Waits string `json:"waits"`
 }
 
 // Version zero denotes no visible file, never an instruction to read head.
@@ -188,7 +202,7 @@ func (self *HarnessHold) writer(ctx context.Context, path HarnessHoldPath, versi
 	}
 	proof, err := self.Writer(ctx, path.RepoId, version.PushId)
 	if err != nil || proof == nil || proof.RepoId != path.RepoId || proof.Path != path.Path || proof.Version != version.Version || proof.PushId != version.PushId || proof.WriterId != version.SignerSidecarId ||
-		proof.AgentId != *provenance.AgentId || proof.RunId == (Id{}) || proof.SponsorId == (Id{}) {
+		proof.AgentId == (Id{}) || proof.pushAgentId() != *provenance.AgentId || proof.RunId == (Id{}) || proof.SponsorId == (Id{}) {
 		return nil
 	}
 	return proof
@@ -207,7 +221,8 @@ func (self *HarnessHold) judge(ctx context.Context, view *HarnessHoldView, path 
 	if known && !provenance.Tainted {
 		return nil
 	}
-	held := &HarnessHeldVersion{PushId: version.PushId, HarnessHoldVersion: key, Ref: key.Ref(), WriterId: version.SignerSidecarId, ProvenanceKnown: known, Tainted: known && provenance.Tainted}
+	waits := heldWaitOn(&HarnessWait{Row: "K-31", Cause: HarnessWaitApproval, Holds: HarnessWaitHoldsCall, On: "your release of this version"}, time.Time{})
+	held := &HarnessHeldVersion{Waits: waits, PushId: version.PushId, HarnessHoldVersion: key, Ref: key.Ref(), WriterId: version.SignerSidecarId, ProvenanceKnown: known, Tainted: known && provenance.Tainted}
 	if proof := self.writer(ctx, path, version); proof != nil {
 		if proof.SponsorId == view.SponsorId && proof.Container && proof.ReachesOut && !proof.Private {
 			return nil

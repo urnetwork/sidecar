@@ -182,7 +182,8 @@ func TestAgentsEnclaveSponsorVaultRevocation(t *testing.T) {
 	}
 }
 
-// A different owner, a different kind, an ordinary tag and the network's indexer have no such stream.
+// A different owner, whichever the kind, an ordinary tag and the network's indexer have no such stream. The sponsor's own
+// mailbox opens as their agent repos do (TestAgentsEnclaveSponsorAgentRepoRights).
 func TestAgentsEnclaveSponsorVaultScope(t *testing.T) {
 	net := newTestEnclaveNet(t)
 	vaultId, runner := net.sponsorVaultRunner(true)
@@ -190,8 +191,8 @@ func TestAgentsEnclaveSponsorVaultScope(t *testing.T) {
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
 		Header: net.header(), RepoId: another.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT,
 	})
-	mailbox := testConfigId("different kind")
-	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+	mailbox := testConfigId("unrelated mailbox")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
 		Header: net.header(), RepoId: mailbox.Bytes(), Kind: protocol.RepoKind_REPO_KIND_MAILBOX,
 	})
 	tag := testConfigId("ordinary vault tag")

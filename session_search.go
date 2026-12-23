@@ -17,6 +17,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -94,6 +96,8 @@ func (self sessionSearchScope) writerAllowed(writer Id) bool {
 type sessionSearchRun struct {
 	size    *SessionRunSize
 	entries []int
+	// Its tool calls, whose links name the files they touched (DESIGN-COMPUTE §39.8).
+	calls []int
 }
 
 // Retains the reader revision and candidate positions, with no copies of session text.
@@ -214,7 +218,20 @@ func (self *SessionStorage) search(ctx context.Context, filter *SessionSearchFil
 		if scope.files != nil {
 			files = scope.files(run.size.AgentId)
 		}
-		matches, seenText, partial, err := sessionSearchMatchFiles(searchCtx, view, normalizer, query, files)
+		var touched []*protocol.FileLink
+		if files != nil {
+			calls, _, err := snapshot.readRun(searchCtx, record, &sessionSearchRun{entries: run.calls}, retention, &remaining)
+			if errors.Is(err, errSessionSearchSnapshot) {
+				incomplete.HistoryUnavailable = true
+				break
+			}
+			if err != nil {
+				incomplete.StoppedEarly = true
+				break
+			}
+			touched = sessionSearchTouched(calls)
+		}
+		matches, seenText, partial, err := sessionSearchMatchFiles(searchCtx, view, normalizer, query, files, touched)
 		if files != nil {
 			run.size.FilePaths = files.resolvedPaths()
 		}
@@ -318,7 +335,8 @@ func sessionSearchCandidates(ctx context.Context, reader *RecordReader, scope se
 			policy.Body = bytes.Clone(entry.Body)
 			snapshot.retention = append(snapshot.retention, &policy)
 		}
-		if kind != RecordKindSessionEntry && kind != RecordKindSessionBlob && kind != RecordKindModelCall && kind != RecordKindContext {
+		touches := kind == RecordKindToolCall && scope.files != nil
+		if kind != RecordKindSessionEntry && kind != RecordKindSessionBlob && kind != RecordKindModelCall && kind != RecordKindContext && !touches {
 			continue
 		}
 		header := entry.Header.Header
@@ -339,6 +357,10 @@ func sessionSearchCandidates(ctx context.Context, reader *RecordReader, scope se
 		if run == nil {
 			run = &sessionSearchRun{}
 			runs[runId] = run
+		}
+		if touches {
+			run.calls = append(run.calls, index)
+			continue
 		}
 		run.entries = append(run.entries, index)
 		if kind == RecordKindSessionEntry || kind == RecordKindSessionBlob {
@@ -484,7 +506,7 @@ func (self sessionSearchSnapshot) readRun(ctx context.Context, reader *RecordRea
 			EntryId: entry.EntryId, Header: entry.Header, State: entry.State,
 			Flagged: entry.Flagged, BodyInvalid: entry.BodyInvalid,
 		}
-		if entry.State == RecordEntryLive && !entry.BodyInvalid && !entry.BodyGeneric &&
+		if entry.State.worded() && !entry.BodyInvalid && !entry.BodyGeneric &&
 			entry.Kind() != RecordKindModelCall && retention.allows(entry) {
 			body, err := sessionSearchBody(entry, remaining)
 			if err != nil {
@@ -531,12 +553,25 @@ func (self sessionSearchMatcher) Write(text []byte) (int, error) {
 
 // Uses the common normalizer and query grammar. Phrases stay within contiguous held text.
 func sessionSearchMatch(ctx context.Context, view *SessionRunView, normalizer *indexNormalizer, query *SearchQuery) (matched, seenText, partial bool, err error) {
-	return sessionSearchMatchFiles(ctx, view, normalizer, query, nil)
+	return sessionSearchMatchFiles(ctx, view, normalizer, query, nil, nil)
+}
+
+// The links of the files that a run's calls touched. A call that does not read names none.
+func sessionSearchTouched(calls []*RecordReadEntry) []*protocol.FileLink {
+	links := []*protocol.FileLink{}
+	for _, call := range calls {
+		body := &protocol.ToolCallBody{}
+		if call.State == RecordEntryLive && !call.Flagged && len(call.Body) != 0 && proto.Unmarshal(call.Body, body) == nil {
+			links = append(links, body.GetLinks()...)
+		}
+	}
+	return links
 }
 
 // The same verified, retained and held items supply both text and
 // folder-relative links. Unavailable parts never contribute names.
-func sessionSearchMatchFiles(ctx context.Context, view *SessionRunView, normalizer *indexNormalizer, query *SearchQuery, files sessionSearchFileMatcher) (matched, seenText, partial bool, err error) {
+func sessionSearchMatchFiles(ctx context.Context, view *SessionRunView, normalizer *indexNormalizer, query *SearchQuery, files sessionSearchFileMatcher,
+	touched []*protocol.FileLink) (matched, seenText, partial bool, err error) {
 	sink := sessionSearchMatcher{ctx: ctx, searchNeedleSink: searchNewNeedleSink(query)}
 	partial = view.unheld
 	readItems := map[Id]bool{}
@@ -588,6 +623,16 @@ func sessionSearchMatchFiles(ctx context.Context, view *SessionRunView, normaliz
 			if err := normalizer.writeField(sink, indexTextField{number: indexFieldBody, text: strings.NewReader(segment)}); err != nil {
 				return false, false, false, err
 			}
+		}
+	}
+	for _, link := range touched {
+		path := files.add(ctx, link)
+		if path == "" {
+			continue
+		}
+		sink.tail = sink.tail[:0]
+		if err := normalizer.writeField(sink, indexTextField{number: indexFieldBody, text: strings.NewReader(path)}); err != nil {
+			return false, false, false, err
 		}
 	}
 	state, err := searchJudge(query, func(term *SearchTerm) (searchTermResult, error) {

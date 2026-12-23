@@ -620,6 +620,33 @@ func TestProgramShareServeRevoked404AtNextRequest(t *testing.T) {
 	}
 }
 
+// A share made on this device asks its share server for a pass at once, where the device runs one: a device that runs
+// other components alone asks for none.
+func TestProgramShareServeRefreshedByTheDevicesOwnShares(t *testing.T) {
+	world := newTestProgramShareWorld(t)
+	asked := func() bool {
+		select {
+		case <-world.server.refreshes:
+			return true
+		default:
+			return false
+		}
+	}
+	(&Sidecar{leg: &sidecarConnectLeg{components: []SidecarComponent{&EvsComponent{}}}}).refreshProgramShares()
+	if asked() {
+		t.Fatal("a device that serves no share asked for a pass")
+	}
+	device := &Sidecar{leg: &sidecarConnectLeg{components: []SidecarComponent{&EvsComponent{}, world.server}}}
+	device.refreshProgramShares()
+	device.refreshProgramShares()
+	if !asked() {
+		t.Fatal("no pass was asked for")
+	}
+	if asked() {
+		t.Error("two shares before one pass asked for two")
+	}
+}
+
 // With no active share no host registers; a share registers its host at the next pass, a second share on it adds no
 // registration, and once neither is active the host is withdrawn. A host only an unknown or malformed share names
 // never registers.

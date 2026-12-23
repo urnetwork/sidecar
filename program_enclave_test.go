@@ -226,6 +226,59 @@ func TestProgramEnclaveEntryRefusals(t *testing.T) {
 	}
 }
 
+// The enclave claims a template's run on its own scheduler and answers with that claim. An input, an untrusted copy, an
+// ordinary program or a binding with no scheduler claims nothing.
+func TestProgramEnclaveTemplateEntry(t *testing.T) {
+	version, _ := testTemplateHealthVersion(t)
+	entry := &programEnclaveEntry{program: version.Program.Id, version: version.EntryId, inputs: map[string]string{}}
+	claim := &programPersonalStart{schedule: version.Program.Template.Selection.ScheduleId, run: NewId()}
+	asked, proved := 0, 0
+	binding := &programEnclaveBinding{personal: func(ctx context.Context, program Id, control func(context.Context) error) (*programPersonalStart, error) {
+		asked++
+		if program != version.Program.Id {
+			return nil, ErrProgramScheduleRefused
+		}
+		return claim, control(ctx)
+	}}
+	control := func(context.Context) error {
+		proved++
+		return nil
+	}
+	result, err := binding.startTemplate(t.Context(), entry, version, control)
+	if err != nil || result.Run != claim.run || !result.startedOf(version.Program) || asked != 1 || proved != 1 {
+		t.Fatalf("the claim answered %+v %v after %d proofs", result, err, proved)
+	}
+	untrusted := *version.Program
+	untrusted.Trusted = false
+	withInput := *entry
+	withInput.inputs = map[string]string{"goal": "all"}
+	for name, start := range map[string]func() error{
+		"input": func() error {
+			_, err := binding.startTemplate(t.Context(), &withInput, version, control)
+			return err
+		},
+		"untrusted": func() error {
+			_, err := binding.startTemplate(t.Context(), entry, &ProgramVersion{Program: &untrusted, EntryId: version.EntryId}, control)
+			return err
+		},
+		"ordinary program": func() error {
+			_, err := binding.startTemplate(t.Context(), entry, &ProgramVersion{Program: testRunProgram(true), EntryId: version.EntryId}, control)
+			return err
+		},
+		"no scheduler": func() error {
+			_, err := (&programEnclaveBinding{}).startTemplate(t.Context(), entry, version, control)
+			return err
+		},
+	} {
+		if err := start(); !errors.Is(err, ErrProgramScheduleRefused) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if asked != 1 {
+		t.Fatalf("a refusal asked for %d claims", asked-1)
+	}
+}
+
 // A verified link with list access alone cannot exercise the operation,
 // and a generic caller never sends a launch, even on the right link.
 func TestProgramEnclaveManagementEntry(t *testing.T) {

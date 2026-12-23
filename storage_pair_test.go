@@ -183,6 +183,8 @@ type islandPairTestIsland struct {
 	clientId  Id
 	key       *bridge.SigningSeamKey
 	engine    *islandPairingEngine
+	// changes the deps an engine starts with, nil for none
+	onDeps func(deps *islandPairingDeps)
 
 	stateLock  sync.Mutex
 	admissions map[Id]islandPairingAdmission
@@ -274,7 +276,11 @@ func (self *islandPairTestIsland) start() {
 	if stopped != nil {
 		stopped.close()
 	}
-	engine := newIslandPairingEngine(self.deps())
+	deps := self.deps()
+	if self.onDeps != nil {
+		self.onDeps(&deps)
+	}
+	engine := newIslandPairingEngine(deps)
 	self.stateLock.Lock()
 	self.engine = engine
 	self.stateLock.Unlock()
@@ -1145,7 +1151,7 @@ func TestStoragePairUnpairHandsOffAndRetries(t *testing.T) {
 	b.offline = false
 	world.clock.advance(30 * time.Second)
 	a.await("the hand-off", func() bool {
-		return a.unpairRecord(sidecarPendingUnpairPrefix, b) == nil && !a.engine.listed(b.sidecarId).HandOffPending
+		return a.unpairRecord(sidecarPendingUnpairPrefix, b) == nil && !a.engine.listed(t.Context(), b.sidecarId).HandOffPending
 	})
 	if listed := a.pairingOf(b); listed.HandOffPending {
 		t.Fatalf("the hand-off landed and still lists pending: %+v", listed)
@@ -1878,6 +1884,41 @@ func TestStoragePairHeldAdmitLeavesNothingUntilFiled(t *testing.T) {
 	delete(authority.sidecars, identity.SidecarId)
 	if _, err := sidecar.holdIslandPairingAdmit(ctx, peerId, peerKey, SidecarActConfirmed, nil); !errors.Is(err, ErrSidecarActNoAuthority) {
 		t.Fatalf("an admission by a device with no member: %v", err)
+	}
+}
+
+// A pairing reads paired once its admission is filed, and the device's next dial asks its own state who is paired. The
+// follower reads the entry from the log on its own time, so filing waits for it.
+func TestStoragePairFiledAdmitIsInTheDevicesStateAtOnce(t *testing.T) {
+	sidecar, authority, deltaApi := newActTestSidecar(t)
+	identity := sidecar.currentIdentity()
+	authority.sidecars[identity.SidecarId] = &AclSidecar{Row: &bridge.SidecarRow{SidecarId: identity.SidecarId.Bytes()}, MemberId: NewId()}
+	world := newTestConfigClientWorld(t)
+	world.publish()
+	client := world.client(nil)
+	world.caughtUp(client)
+	sidecar.configFollower.Store(&SidecarConfigFollower{
+		state: NewMonitorValue(SidecarConfigFollowerStanding), args: &SidecarConfigFollowerArgs{Heads: world.heads}, client: client,
+	})
+	t.Cleanup(func() { sidecar.configFollower.Store((*SidecarConfigFollower)(nil)) })
+
+	held, err := sidecar.holdIslandPairingAdmit(t.Context(), NewId(), bridge.TestSigningKey("pair-test-peer").PublicKey(), SidecarActConfirmed, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the island's log takes the admission, and nothing tells the follower
+	peer := world.net.admitPaired("pair-test-peer")
+	world.publish()
+	if client.Authority().Admission(peer.sidecarId) != nil {
+		t.Fatal("the follower read the entry before the filing answered")
+	}
+	// the post's answer names the entry's position
+	deltaApi.n = world.net.n - 101
+	if err := held.File(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if client.Authority().Admission(peer.sidecarId) == nil {
+		t.Fatalf("filed at %d, the device's own state stands at %d without the peer", world.net.n, client.Pin().GetVersion())
 	}
 }
 

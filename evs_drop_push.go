@@ -88,6 +88,9 @@ type EvsDropHistoryArgs struct {
 	// be empty without it.
 	Now        bool
 	ConfirmNow string
+	// A file erasure's: the note its DROP's sealed metadata carries (evs_file_erase.go). Nil for any other drop, which
+	// carries none.
+	erasureNote []byte
 }
 
 // One committed DROP push of a drop.
@@ -169,6 +172,12 @@ type evsDropClient struct {
 	raised map[string]SidecarDropState
 	// the Sidecar's ApplyExecutedDrop, which a composition sets (evs_drop_apply.go)
 	applier func(ctx context.Context, drop *SidecarExecutedDrop) error
+	// the previews EraseFile may name (evs_file_erase.go)
+	fileErases evsFileErasePreviews
+	// the erasures this device has not finished (evs_file_erase_journal.go)
+	fileEraseJournal *evsFileEraseJournal
+	// each drop read for a file erasure's note, nil for one that carries none (evs_erase_holders.go)
+	dropIdErasures map[Id]*evsFileEraseDrop
 }
 
 // The client's drop state, made on first use.
@@ -255,7 +264,7 @@ func (self *EvsRepo) DropHistory(ctx context.Context, args *EvsDropHistoryArgs) 
 			result.Pushes = append(result.Pushes, batch.committed)
 			continue
 		}
-		pushed, err := self.dropPush(ctx, preview.RefName, batch, args.Now)
+		pushed, err := self.dropPush(ctx, preview.RefName, batch, args)
 		if err != nil {
 			return result, err
 		}
@@ -302,11 +311,12 @@ func evsDropOwnerDevice(state GkmAuthView, repo *protocol.AclRepo, sidecarId Id)
 }
 
 // One batch's DROP push: see the file header's push, retry and index rows.
-func (self *EvsRepo) dropPush(ctx context.Context, refName []byte, batch *EvsDropPreviewBatch, now bool) (*EvsDropPushResult, error) {
-	spec, err := newEvsDropSpec(batch.Lineages, batch.PreviewId, now)
+func (self *EvsRepo) dropPush(ctx context.Context, refName []byte, batch *EvsDropPreviewBatch, args *EvsDropHistoryArgs) (*EvsDropPushResult, error) {
+	spec, err := newEvsDropSpec(batch.Lineages, batch.PreviewId, args.Now)
 	if err != nil {
 		return nil, err
 	}
+	spec.erasureNote = args.erasureNote
 	writes, closeWrites, err := self.dropKeptWrites(ctx, refName, batch.Lineages)
 	if err != nil {
 		return nil, err
@@ -374,7 +384,7 @@ func (self *EvsRepo) dropPush(ctx context.Context, refName []byte, batch *EvsDro
 // Sends one DROP push of spec: its kept heads and rewrites through the write path, or a push of no change.
 func (self *EvsRepo) dropSend(ctx context.Context, refName []byte, spec *evsDropSpec, writes []*EvsPathWrite, rewrites *EvsDropIndexRewrites) (Id, uint64, error) {
 	all := slices.Clone(writes)
-	extras := &evsPushExtras{flags: uint32(protocol.EvsPushFlag_EVS_PUSH_DROP), scope: evsScopeAdmin, drop: spec}
+	extras := &evsPushExtras{flags: uint32(protocol.EvsPushFlag_EVS_PUSH_DROP), scope: evsScopeAdmin, drop: spec, erasureNote: spec.erasureNote}
 	if rewrites != nil && 0 < len(rewrites.Writes) {
 		all = append(all, rewrites.Writes...)
 		extras.indexEpoch = rewrites.IndexEpoch
@@ -436,6 +446,7 @@ func (self *EvsRepo) dropChangeless(ctx context.Context, refName []byte, spec *e
 				return nil, err
 			}
 			plan.Flags, plan.scope, plan.drop = uint32(protocol.EvsPushFlag_EVS_PUSH_DROP), evsScopeAdmin, spec
+			plan.erasureNote = spec.erasureNote
 			return plan, nil
 		}()
 		if err != nil {
@@ -478,6 +489,8 @@ type evsDropSpec struct {
 	// a cancel's target: its drop id and ref version; nil for a drop
 	cancelsDropId  []byte
 	cancelsVersion uint64
+	// a file erasure's note, which each statement's sealed metadata carries; nil for any other drop
+	erasureNote []byte
 
 	stateLock sync.Mutex
 	// each statement's body by its push id, which the committed one's result names

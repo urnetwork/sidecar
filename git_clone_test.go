@@ -32,14 +32,20 @@ func TestGitHookHelperProcess(t *testing.T) {
 // A world with a writer device on stock git and the bundled git's device, whose evs client the bundled git uses.
 func newGitWorld(t *testing.T) (*evsgit.World, *evsgit.Device, *evsgit.Device) {
 	t.Helper()
+	world := evsgit.NewWorld(t, gitTestWorldSettings(t))
+	return world, world.Device("writer", nil), world.Device("bundled", nil)
+}
+
+// The defaults, with this test binary as what the mounts' hooks run.
+func gitTestWorldSettings(t *testing.T) *evsgit.WorldSettings {
+	t.Helper()
 	binary, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 	settings := evsgit.DefaultWorldSettings()
 	settings.HookCommand = []string{binary, "-test.run=^TestGitHookHelperProcess$", "--"}
-	world := evsgit.NewWorld(t, settings)
-	return world, world.Device("writer", nil), world.Device("bundled", nil)
+	return settings
 }
 
 // The world's repo as the bundled git's remote.

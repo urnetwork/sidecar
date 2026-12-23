@@ -606,7 +606,8 @@ func TestEvsSubscriberDiscoversOwnedRefsAcrossCoalescedHints(t *testing.T) {
 		for index, notice := range heard {
 			pushId, err := IdFromBytes(ref.commits[index].parsed.Push.GetPushId())
 			if err != nil || notice.Gap || notice.Version != uint64(index+1) ||
-				notice.PushId != pushId || notice.SignerSidecarId != world.signer.sidecarId {
+				notice.PushId != pushId || notice.SignerSidecarId != world.signer.sidecarId ||
+				notice.SignedAt.UnixMilli() != ref.commits[index].parsed.Push.GetTimeMs() {
 				t.Fatalf("ref %s emitted a different signed receipt: %+v", ref.refId, notice)
 			}
 		}

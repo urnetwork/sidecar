@@ -10,7 +10,9 @@
 //	          passes it, under the member's decision: harness under harness_ok in an untainted run, device or presence
 //	          in a tainted one (owner decisions 74, 75, 142), which the installed gate judges with §16.6's TS1.
 //	          Approvers know version 3 (CanonicalActionVersionKnown, MCP-M6-01), and with no gate installed Authorize
-//	          refuses every action, so nothing passes before one is
+//	          refuses every action, so nothing passes before one is. The use's effect is the endorsement itself: the
+//	          decision's channel and hash, which the request entry then names, so a use a restart left open is
+//	          reconciled from the decision the ledger holds
 //	events    access_request: a pending request for a target this device approves (§16.11's notify row);
 //	          access_decided: the requester's, with its outcome, approved, denied, cancelled or expired (the receipt
 //	          and expire rows; QD-178); directory_erasure: a repo owner's revocation still waiting for the directory's
@@ -23,6 +25,7 @@ package sidecar
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"slices"
@@ -60,20 +63,86 @@ var ErrSidecarEventInvalid = errors.New("an event's fields are not its kind's")
 // An action of another kind or version, or whose stored bytes say otherwise, is refused before any gate sees it.
 func (self *Sidecar) AuthorizeAccessRequest(ctx context.Context, action *StoredCanonicalAction, policyRisk SidecarRisk,
 	agentAskedRisk SidecarRisk, runId *Id, agentId *Id, decision *bridge.Signed) error {
+	_, err := self.endorseAccessRequest(ctx, action, policyRisk, agentAskedRisk, runId, agentId, decision)
+	return err
+}
+
+// AuthorizeAccessRequest, answering what the use came to: done with the endorsement's reference, or why not.
+func (self *Sidecar) endorseAccessRequest(ctx context.Context, action *StoredCanonicalAction, policyRisk SidecarRisk,
+	agentAskedRisk SidecarRisk, runId *Id, agentId *Id, decision *bridge.Signed) (*SidecarOutcome, error) {
 	if action == nil || len(action.Bytes) == 0 {
-		return fmt.Errorf("%w: no access request", ErrSidecarActionInvalid)
+		return nil, fmt.Errorf("%w: no access request", ErrSidecarActionInvalid)
 	}
 	// the gate judges the stored bytes, so they are what is held to the kind
 	stored := &protocol.CanonicalAction{}
 	if err := proto.Unmarshal(action.Bytes, stored); err != nil ||
 		SidecarActionKind(stored.GetKind()) != SidecarActionAccessRequest || stored.GetVersion() != sidecarAccessRequestVersion {
-		return fmt.Errorf("%w: not a version-3 access_request", ErrSidecarActionInvalid)
+		return nil, fmt.Errorf("%w: not a version-3 access_request", ErrSidecarActionInvalid)
 	}
 	sidecarAction, err := NewSidecarAction(&StoredCanonicalAction{Action: stored, Bytes: action.Bytes}, policyRisk, agentAskedRisk, runId, agentId)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return self.Authorize(ctx, sidecarAction, decision)
+	sidecarAction.Effect = sidecarEndorsementEffect{}
+	if err := self.Authorize(ctx, sidecarAction, decision); err != nil {
+		return nil, err
+	}
+	return sidecarAction.Outcome, nil
+}
+
+// How long an endorsement's reference is: the decision's channel, then SHA-256 of its Signed as stored.
+const sidecarEndorsementRefByteCount = 1 + sha256.Size
+
+// An access_request use's effect: the endorsement the request entry names, which nothing outside this device takes.
+type sidecarEndorsementEffect struct{}
+
+// The reference of the decision the use spends; an access_request with none, as under a standing grant, is not done.
+func (self sidecarEndorsementEffect) Run(ctx context.Context, effectKey []byte) ([]byte, error) {
+	reference, err := sidecarEndorsementRef(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, err)
+	}
+	return reference, nil
+}
+
+// The reference of the first decision the spend in ctx holds.
+func sidecarEndorsementRef(ctx context.Context) ([]byte, error) {
+	spend, ok := ApprovalSpendFromContext(ctx)
+	if !ok || len(spend.Decisions) == 0 {
+		return nil, fmt.Errorf("%w: an access request endorsed by no decision", ErrSidecarActionInvalid)
+	}
+	decision, err := ParseStoredApprovalDecision(spend.Decisions[0])
+	if err != nil {
+		return nil, err
+	}
+	digest := sha256.Sum256(spend.Decisions[0])
+	return append([]byte{byte(decision.Decision.GetChannel())}, digest[:]...), nil
+}
+
+// The channel and the decision's hash a finished endorsement's reference names.
+func sidecarEndorsementOf(outcome *SidecarOutcome) (protocol.ApprovalChannel, []byte, bool) {
+	if outcome == nil || outcome.State != ApprovalOutcomeDone || len(outcome.EffectRef) != sidecarEndorsementRefByteCount {
+		return protocol.ApprovalChannel_APPROVAL_CHANNEL_UNSPECIFIED, nil, false
+	}
+	return protocol.ApprovalChannel(outcome.EffectRef[0]), slices.Clone(outcome.EffectRef[1:]), true
+}
+
+// access_request's Lookup: a version-3 endorsement is what the ledger's own decision says, so it is always done, and a
+// Harness grant's is grants', nil for a device that files none.
+func sidecarAccessRequestLookup(grants *AclGrantFiler) SidecarEffectLookup {
+	return func(ctx context.Context, canonical []byte, effectKey []byte) (*SidecarOutcome, error) {
+		action, err := ParseStoredCanonicalAction(canonical)
+		switch {
+		case err != nil:
+		case action.Action.GetVersion() == sidecarAccessRequestVersion:
+			if reference, err := sidecarEndorsementRef(ctx); err == nil {
+				return &SidecarOutcome{State: ApprovalOutcomeDone, EffectRef: reference}, nil
+			}
+		case action.Action.GetVersion() == canonicalActionVersionHarnessGrant && grants != nil:
+			return grants.Lookup(ctx, canonical, effectKey)
+		}
+		return &SidecarOutcome{State: ApprovalOutcomeUncertain}, nil
+	}
 }
 
 // Raises access_request for a pending request a target of this device's waits on (§16.11's notify row).

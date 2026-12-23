@@ -6,6 +6,8 @@ package sidecar
 
 import (
 	"context"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The verified config state and the head its base names, cached on this device, for the config's names; false while
@@ -35,4 +37,30 @@ func (self *Sidecar) computeConfigSidecarNames(ctx context.Context) (map[Id]stri
 		return nil, err
 	}
 	return ConfigNames(table, state.Rows().GetSidecars(), state.TeamScopeLabels())
+}
+
+// See ApprovalDeviceNames.
+func (self *Sidecar) ApprovalDeviceNames(ctx context.Context) (map[Id]string, error) {
+	return self.computeConfigSidecarNames(ctx)
+}
+
+var _ ApprovalDeviceNames = (*Sidecar)(nil)
+
+// The email of each member the config's resolution names, from the verified head this device holds.
+func (self *Sidecar) configMemberEmails() map[Id]string {
+	emails := map[Id]string{}
+	state, head, ok := self.computeConfigHead()
+	if !ok {
+		return emails
+	}
+	resolve := &protocol.ConfigResolution{}
+	if err := aclSaveDecode(head, ConfigHeadResolvePath, resolve); err != nil {
+		return emails
+	}
+	for _, row := range resolve.GetMembers() {
+		if memberId, err := IdFromBytes(row.GetMemberId()); err == nil && state.Member(memberId) != nil {
+			emails[memberId] = row.GetEmail()
+		}
+	}
+	return emails
 }

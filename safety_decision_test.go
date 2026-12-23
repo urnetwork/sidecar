@@ -502,7 +502,7 @@ func TestSafetyDecisionKilledBeforeTheSignatureDecidesOnce(t *testing.T) {
 	stored := world.fetchAction("https://docs.example/h")
 	action := world.action(stored)
 	// the gate's steps up to the signature, as a process killed there left them
-	request, filed, err := world.router.findOrRecord(t.Context(), action, stored, true)
+	request, filed, err := world.router.findOrRecord(t.Context(), action, stored, true, nil)
 	if err != nil || filed {
 		t.Fatalf("the request: %v, filed %t", err, filed)
 	}
@@ -646,7 +646,7 @@ func TestSafetyAutoDecisionBody(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	request, _, err := world.router.findOrRecord(t.Context(), world.action(calendar), calendar, true)
+	request, _, err := world.router.findOrRecord(t.Context(), world.action(calendar), calendar, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

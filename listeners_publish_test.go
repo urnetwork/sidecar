@@ -149,6 +149,7 @@ type testListenersWorld struct {
 	claimErr  error
 	// what the sink's swaps answer, after each is logged
 	sinkErr error
+	log     *testPinLog
 }
 
 // The member a world's device is a device of.
@@ -180,6 +181,7 @@ func newTestListenersWorld(t *testing.T, device *testListenersDevice) *testListe
 		network:   &testListenersNetwork{publishes: true},
 		events:    make(chan *testListenersEvent, 256),
 		claims:    make(chan struct{}, 16),
+		log:       &testPinLog{},
 	}
 	world.files = &testListenersFiles{world: world, results: make(chan error, 16)}
 	store, err := sidecartest.NewFakeStore().Root().Directory("listeners", "listeners")
@@ -203,6 +205,7 @@ func newTestListenersWorld(t *testing.T, device *testListenersDevice) *testListe
 		Files:           world.files,
 		ViewNetwork:     viewNetwork,
 		ViewFiles:       world.viewFiles,
+		Log:             world.log,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -582,19 +585,34 @@ func TestListenersPublishResendsTheSetToAHookThatLostIt(t *testing.T) {
 	world.component.ResendListed()
 	world.sync()
 	refused := 0
-	for drained := false; !drained; {
-		select {
-		case event := <-world.events:
-			if event.kind != "set" || !slices.Equal(event.ports, testListenersTcpPorts(8000)) {
-				t.Fatalf("while the hook refuses: %+v", event)
+	drain := func() {
+		t.Helper()
+		for {
+			select {
+			case event := <-world.events:
+				if event.kind != "set" || !slices.Equal(event.ports, testListenersTcpPorts(8000)) {
+					t.Fatalf("while the hook refuses: %+v", event)
+				}
+				refused += 1
+			default:
+				return
 			}
-			refused += 1
-		default:
-			drained = true
 		}
 	}
-	if counts := world.component.PublishCounts(); refused == 0 || counts.FailedHookCalls != uint64(refused) {
+	drain()
+	world.advanceTo(world.clock.Now().Add(world.settings.HookRetryInterval))
+	if again := world.expect("set"); !slices.Equal(again.ports, testListenersTcpPorts(8000)) {
+		t.Fatalf("the retry while the hook refuses: %+v", again)
+	}
+	refused += 1
+	world.sync()
+	drain()
+	if counts := world.component.PublishCounts(); refused < 2 || counts.FailedHookCalls != uint64(refused) {
 		t.Fatalf("%d refused swaps, counts %+v", refused, counts)
+	}
+	// and the log says so once, not once a retry
+	if said := world.log.count("the hook did not take the listed set"); said != 1 {
+		t.Errorf("%d refused swaps wrote %d warnings", refused, said)
 	}
 	func() {
 		world.stateLock.Lock()

@@ -8,6 +8,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -119,9 +120,38 @@ func (self *EvsRepo) heldFileNames(refId Id, reason string) (*FileNames, error) 
 	return held, nil
 }
 
+// The network's policy moved while a ref's names were read under it, so the reading answers nothing.
+var errFileNamesPolicyMoved = fmt.Errorf("%w: the policy moved during the read", ErrEvsIndexExcluded)
+
 // A live general ref only. The index is never a bypass around a group's
 // mail, an inbox, or the effective-read policy for a protected prefix.
+// A reading that a push or a change of policy passed starts over from the policy and the head that stand then, at
+// most EvsSettings.ReadReplacedRestartCount times. Nothing read before the change is answered.
 func (self *EvsRepo) FileNames(ctx context.Context, refName []byte, git bool) (*FileNames, error) {
+	for restartCount := 0; ; restartCount += 1 {
+		before, err := self.client.verifier.config()
+		if err != nil {
+			return nil, err
+		}
+		auth := slices.Clone(before.Pin().GetChain())
+		names, err := self.readFileNames(ctx, refName, git)
+		if err == nil {
+			after, configErr := self.client.verifier.config()
+			if configErr != nil {
+				return nil, configErr
+			}
+			if !bytes.Equal(auth, after.Pin().GetChain()) {
+				names, err = nil, errFileNamesPolicyMoved
+			}
+		}
+		if !errors.Is(err, errFileNamesPolicyMoved) && !errors.Is(err, errEvsIndexMoved) || self.client.settings.ReadReplacedRestartCount <= restartCount {
+			return names, err
+		}
+	}
+}
+
+// One reading of FileNames, under one policy and one head.
+func (self *EvsRepo) readFileNames(ctx context.Context, refName []byte, git bool) (*FileNames, error) {
 	state, err := self.client.verifier.config()
 	if err != nil {
 		return nil, err
@@ -166,6 +196,9 @@ func (self *EvsRepo) FileNames(ctx context.Context, refName []byte, git bool) (*
 		if err != nil {
 			return nil, err
 		}
+	}
+	if held := self.heldNamesAt(refId, contentHead, store.refId, head, auth); held != nil {
+		return held, nil
 	}
 	view, err := indexLoadView(ctx, &indexViewArgs{store: store, repoId: self.repoId, refId: store.refId, refVersion: head.version, repoKind: row.Kind, companion: git, isAdmin: admin, settings: store.format})
 	if err != nil {
@@ -246,8 +279,11 @@ func (self *EvsRepo) FileNames(ctx context.Context, refName []byte, git bool) (*
 	if err != nil {
 		return nil, err
 	}
-	if len(auth) == 0 || !bytes.Equal(auth, state.Pin().GetChain()) {
+	if len(auth) == 0 {
 		return nil, ErrEvsIndexExcluded
+	}
+	if !bytes.Equal(auth, state.Pin().GetChain()) {
+		return nil, errFileNamesPolicyMoved
 	}
 	if since.complete {
 		self.cacheFileNames(out, contentHead, store.refId, head, auth)
@@ -277,7 +313,9 @@ type FileFindRepo struct {
 	Remote EvsRepoRemote
 	Names  func(context.Context, []byte, bool) (*FileNames, error)
 	// The names this device holds, for a store known to be out of reach. Nil asks the store again.
-	Held  func(context.Context, []byte) (*FileNames, error)
+	Held func(context.Context, []byte) (*FileNames, error)
+	// Whether the repo may be read at all, for the empty name, asked before its names are read and again after, and
+	// whether a name of it may be shown.
 	Allow func(string) bool
 	// Says where the device lacks the ref's names, "on this phone", and notes that a find named the ref. Nil on a
 	// device that keeps every name.
@@ -291,6 +329,20 @@ func fileRepoSets(ctx context.Context, args FileFindArgs, repos []*FileFindRepo)
 	sets := []*fileNameSet{}
 	coverage := []string{}
 	offline := []string{}
+	repos = slices.DeleteFunc(slices.Clone(repos), func(repo *FileFindRepo) bool {
+		return repo.Remote.Url == "" || repo.Names == nil || repo.Allow == nil || !repo.Allow("")
+	})
+	// Asked of every repo before any is read. Reading one can put another away on a full device, and that one is no repo
+	// the person asked for with Search more.
+	notHeld := map[*FileFindRepo]string{}
+	for _, repo := range repos {
+		if repo.Away == nil || args.Path != "" {
+			continue
+		}
+		if where := repo.Away(ctx, nil); where != "" {
+			notHeld[repo] = where
+		}
+	}
 	away, awayWhere := 0, ""
 	selected := false
 	for _, repo := range repos {
@@ -298,9 +350,6 @@ func fileRepoSets(ctx context.Context, args FileFindArgs, repos []*FileFindRepo)
 			return nil, nil, err
 		}
 		remote := repo.Remote.Url
-		if remote == "" || repo.Names == nil || repo.Allow == nil || !repo.Allow("") {
-			continue
-		}
 		var ref []byte
 		prefix := ""
 		if args.Path != "" {
@@ -326,15 +375,10 @@ func fileRepoSets(ctx context.Context, args FileFindArgs, repos []*FileFindRepo)
 			}
 		}
 		selected = true
-		if repo.Away != nil && args.Path == "" {
-			if where := repo.Away(ctx, ref); where != "" {
-				if !args.More {
-					away, awayWhere = away+1, where
-					continue
-				}
-				repo.Searched(ctx, ref)
-			}
-		} else if repo.Searched != nil {
+		if where := notHeld[repo]; where != "" && !args.More {
+			away, awayWhere = away+1, where
+			continue
+		} else if (where != "" || args.Path != "" || repo.Away == nil) && repo.Searched != nil {
 			repo.Searched(ctx, ref)
 		}
 		var snapshot *FileNames
@@ -359,6 +403,11 @@ func fileRepoSets(ctx context.Context, args FileFindArgs, repos []*FileFindRepo)
 			offline = append(offline, remote+" as of "+snapshot.OfflineSince)
 		} else if snapshot.Coverage != "" {
 			coverage = append(coverage, snapshot.Coverage)
+		}
+		if !repo.Allow("") {
+			// the policy changed while the names were read
+			coverage = append(coverage, "A repo was unavailable")
+			continue
 		}
 		under := prefix
 		rows := []*fileCandidate{}
@@ -432,11 +481,11 @@ func harnessFindRepos(ctx context.Context, network harnessDesignNetwork, clock C
 			continue
 		}
 		repo := &FileFindRepo{Remote: remote, Names: reader.FileNames, Allow: func(name string) bool {
-			operation := harnessRepoRead
-			if name == "" {
-				operation = harnessRepoName
+			if name != "" {
+				// the grant is of the whole repo, so it is asked once a reading and not once a name
+				return harnessGuard([]harnessGuardTarget{harnessEvsTarget(ctx, network, id, harnessRepoRead, name)}) == nil
 			}
-			return harnessGuard([]harnessGuardTarget{harnessEvsTarget(ctx, network, id, operation, name)}) == nil && harnessDesignAllow(network, clock.Now(), harnessDesignRepoAccess(id, protocol.AclAction_ACL_ACTION_READ)) == nil
+			return harnessGuard([]harnessGuardTarget{harnessEvsTarget(ctx, network, id, harnessRepoName, name)}) == nil && harnessDesignAllow(network, clock.Now(), harnessDesignRepoAccess(id, protocol.AclAction_ACL_ACTION_READ)) == nil
 		}}
 		if held, ok := reader.(fileNamesHolder); ok {
 			repo.Away, repo.Searched, repo.Held = held.NamesAway, held.NamesSearched, held.HeldFileNames

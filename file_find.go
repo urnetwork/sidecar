@@ -58,14 +58,24 @@ type FileFindSettings struct {
 	PassNameCount int
 	// How long a message waits for the names of a repo it writes out. Zero links none that no tool has read.
 	MentionTimeout time.Duration
+	// How long a find waits for a sync of the person's record under way before it answers without their history. Zero
+	// waits for none.
+	HistoryTimeout time.Duration
+	// How many times a find ranks while the record changes under it, once at least.
+	HistoryTryCount int
+	// Session text a device holds for its finds, as stored, the newest first. Zero looks only in the sessions opened on it.
+	HistoryByteCount int64
 	// Names a first scan indexes between two reports of how far it is. Zero reports none.
 	ProgressNameCount int
 }
 
 // The owner's limits for a new finder.
 func DefaultFileFindSettings() *FileFindSettings {
-	return &FileFindSettings{ResultCount: 20, MaxResultCount: 1000, IgnoredEntryCount: 10000, IgnoreFileByteCount: 64 * 1024, TurnByteCount: 16 * 1024, LinkCount: 256, TranscriptLinkCount: 1024, ExcerptByteCount: 120, RecencyPower: -0.68, FolderRefreshDelay: 250 * time.Millisecond, FolderRescanInterval: 10 * time.Minute, FormerNameCount: 4, ChangedNameCount: 1024, PassNameCount: 16 * 1024, ProgressNameCount: 256, MentionTimeout: 5 * time.Second}
+	return &FileFindSettings{ResultCount: 20, MaxResultCount: 1000, IgnoredEntryCount: 10000, IgnoreFileByteCount: 64 * 1024, TurnByteCount: 16 * 1024, LinkCount: 256, TranscriptLinkCount: 1024, ExcerptByteCount: 120, RecencyPower: -0.68, FolderRefreshDelay: 250 * time.Millisecond, FolderRescanInterval: 10 * time.Minute, FormerNameCount: 4, ChangedNameCount: 1024, PassNameCount: 16 * 1024, ProgressNameCount: 256, MentionTimeout: 5 * time.Second, HistoryTimeout: 2 * time.Second, HistoryTryCount: 4, HistoryByteCount: 32 * 1024 * 1024}
 }
+
+// A find without words or a pattern, or with an option it does not know.
+var errFileFindOptions = errors.New("find needs a pattern or query and valid search options")
 
 // Pattern narrows the query. Untrusted inclusion is only available after
 // the caller has tainted the run.
@@ -104,6 +114,9 @@ type FileFindResult struct {
 	Withheld int      `json:"withheld,omitempty"`
 	Coverage []string `json:"coverage,omitempty"`
 	Private  bool     `json:"private,omitempty"`
+	// For a run's count of its finds: the first result's name tier, and whether a link from history served a result.
+	tier   uint32
+	linked bool
 }
 
 // The matches as a person or an agent reads them, one a line with why it matched. The hidden and ignored ones stand
@@ -971,7 +984,7 @@ func findFileNames(ctx context.Context, args FileFindArgs, settings *FileFindSet
 		(args.Untrusted != "" && args.Untrusted != "include" && args.Untrusted != "exclude" && args.Untrusted != "withhold") ||
 		(args.Untrusted == "include" && !access.untrusted) ||
 		(args.Pattern == "" && strings.TrimSpace(args.Query) == "") {
-		return nil, errors.New("find needs a pattern or query and valid search options")
+		return nil, errFileFindOptions
 	}
 	finder := &fileFinder{args: args, settings: settings, now: now, glob: args.Pattern, limit: args.Limit,
 		patternOnly: strings.TrimSpace(args.Query) == "", person: access.person}
@@ -1000,7 +1013,11 @@ func findFileNames(ctx context.Context, args FileFindArgs, settings *FileFindSet
 		return nil, err
 	}
 	out := &FileFindResult{Files: []*FileFindMatch{}, Hidden: found.hidden, Ignored: found.ignored, Withheld: found.withheld}
-	for _, rank := range found.ranks {
+	for index, rank := range found.ranks {
+		if index == 0 {
+			out.tier = uint32(rank.nameTier)
+		}
+		out.linked = out.linked || rank.history
 		out.Files = append(out.Files, rank.match)
 		out.Private = out.Private || rank.private
 	}

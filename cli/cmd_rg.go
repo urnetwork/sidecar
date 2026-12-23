@@ -34,7 +34,9 @@ func runUrRg(ctx context.Context, cli *urCli, args []string) int {
 		args = args[1:]
 	}
 	params.Args = args
-	result, err := sidecar.RgLocal(ctx, &params.RgArgs)
+	result, err := sidecar.RgLocal(ctx, &params.RgArgs, func(ctx context.Context, params *sidecar.DaemonRgSparseParams, result *sidecar.DaemonRgSparseResult) error {
+		return cli.callDaemon(ctx, sidecar.DaemonMethodRgSparse, params, false, result)
+	})
 	if err == nil && result == nil {
 		result = &sidecar.RgResult{}
 		err = cli.callDaemon(ctx, sidecar.DaemonMethodRg, &params, false, result)

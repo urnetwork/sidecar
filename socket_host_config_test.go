@@ -34,8 +34,18 @@ func TestHostedSocketsFollowVerifiedKeyRotation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer remove()
-	if running.SocketKeyRing() == nil {
-		t.Fatal("a new network's first config supplied no ring")
+	// the ring comes with the policy compiled from the head, which is read after the base stands
+	firstGuard := time.After(configFollowTestTimeout)
+	for {
+		_, changed := running.ConfigFollower().AclFollower().Local()
+		if running.SocketKeyRing() != nil {
+			break
+		}
+		select {
+		case <-changed:
+		case <-firstGuard:
+			t.Fatal("a new network's first config supplied no ring")
+		}
 	}
 	initial := sidecar.NewSocketKeyFile()
 	rotated, err := sidecar.RotateSocketKeyFile(initial, world.net.Clock().Now().UnixMilli())

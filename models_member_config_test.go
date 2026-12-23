@@ -43,6 +43,9 @@ type testMemberConfigVault struct {
 	beforeWrite func()
 	writeCount  int
 	historyErr  error
+	// the versions History gave and the contents ReadHead was asked for, each a round or more of evs
+	versionReads atomic.Int64
+	contentReads atomic.Int64
 }
 
 // The newest version's number, 0 for none.
@@ -79,12 +82,18 @@ func (self *testMemberConfigVault) History(ctx context.Context, args *EvsReadArg
 		history.Versions = append(history.Versions, &EvsHistoryVersion{
 			Version: version.version, PushId: version.pushId, SignerSidecarId: version.signer, Removed: version.removed,
 		})
+		self.versionReads.Add(1)
+		if args.VersionCount == len(history.Versions) {
+			history.Whole = i == 0
+			break
+		}
 	}
 	return history, nil
 }
 
 // One version's content.
 func (self *testMemberConfigVault) ReadHead(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error) {
+	self.contentReads.Add(1)
 	for _, version := range self.versions {
 		if version.version == args.Version && !version.removed {
 			if _, err := out.Write(version.data); err != nil {
@@ -126,6 +135,8 @@ type testMemberConfigAuthority struct {
 	approvalCapable map[Id]bool
 	enclaves        map[Id]bool
 	vaults          map[Id]Id
+	// the log position each device since removed was revoked at
+	removedAt map[Id]uint64
 }
 
 func (self *testMemberConfigAuthority) Member(sidecarId Id) (Id, bool) {
@@ -141,6 +152,11 @@ func (self *testMemberConfigAuthority) Vault(memberId Id) (Id, bool) {
 func (self *testMemberConfigAuthority) ConfigWriter(sidecarId Id, memberId Id) bool {
 	owner, found := self.members[sidecarId]
 	return found && owner == memberId && self.consented[sidecarId] && !self.enclaves[sidecarId]
+}
+
+func (self *testMemberConfigAuthority) FormerConfigWriter(sidecarId Id, memberId Id, authPosition uint64) bool {
+	owner, found := self.members[sidecarId]
+	return found && owner == memberId && !self.consented[sidecarId] && !self.enclaves[sidecarId] && authPosition < self.removedAt[sidecarId]
 }
 
 func (self *testMemberConfigAuthority) ApprovalCapable(sidecarId Id) bool {
@@ -628,6 +644,55 @@ func TestMemberHarnessConfigAuthorityJudgesRows(t *testing.T) {
 	}
 }
 
+// What a device signed before the member removed or lost it is known from what it signed after, and from a compromised
+// device's: only the first is still the member's (FormerConfigWriter). The device's settings end with it all the same.
+func TestMemberHarnessConfigAuthorityFormerWriter(t *testing.T) {
+	net := newTestConfigNet(t)
+	member, first := net.consentedMember("m")
+	judge := func() MemberHarnessConfigAuthority {
+		authority, err := NewMemberHarnessConfigAuthority(net.log.State())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return authority
+	}
+	for _, reason := range []bridge.SidecarRevokeReason{
+		bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED,
+	} {
+		phone := net.device("m phone "+reason.String(), member)
+		net.admitDevice(first, phone, 0)
+		admittedAt := net.n
+		if judge().FormerConfigWriter(phone.sidecarId, member, admittedAt) {
+			t.Fatalf("%s: a standing device is a former one", reason)
+		}
+		net.mustPost(first, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(phone, reason))
+		authority := judge()
+		if authority.ConfigWriter(phone.sidecarId, member) {
+			t.Fatalf("%s: the device's settings outlast it", reason)
+		}
+		for _, c := range []struct {
+			memberId     Id
+			authPosition uint64
+			want         bool
+		}{
+			{memberId: member, authPosition: admittedAt - 1},
+			{memberId: member, authPosition: admittedAt, want: true},
+			{memberId: member, authPosition: net.n},
+			{memberId: net.ownerMemberId, authPosition: admittedAt},
+		} {
+			if got := authority.FormerConfigWriter(phone.sidecarId, c.memberId, c.authPosition); got != c.want {
+				t.Errorf("%s: signed at %d for %s, removed at %d: %v, want %v", reason, c.authPosition, c.memberId, net.n, got, c.want)
+			}
+		}
+		compromise := net.revocation(phone, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE)
+		compromise.SinceN = net.n
+		net.mustPost(first, bridge.SignedType_SIGNED_SIDECAR_REVOKE, compromise)
+		if judge().FormerConfigWriter(phone.sidecarId, member, admittedAt) {
+			t.Errorf("%s: a compromised device's word still counts", reason)
+		}
+	}
+}
+
 // A vault whose histories each wait for an answer, or for their caller to end.
 type testMemberConfigSlowVault struct {
 	*testMemberConfigVault
@@ -648,6 +713,44 @@ func (self *testMemberConfigSlowVault) History(ctx context.Context, args *EvsRea
 		return self.testMemberConfigVault.History(ctx, args)
 	case <-ctx.Done():
 		return nil, ctx.Err()
+	}
+}
+
+// DUE-18. An agent's start reads the file a dozen times. A read asks which version is newest and no more, however many
+// there are and unless it is a new one, and still judges that version's writer each time.
+func TestHarnessConfigReadsOnlyWhatMoved(t *testing.T) {
+	world := newTestMemberConfigWorld(t)
+	text := func(name string) []byte { return []byte(`{"version":1,"models":{"default":"` + name + `"}}`) }
+	for i := range 40 {
+		world.vault.put(world.laptop, text(fmt.Sprintf("model-%d", i+1)))
+	}
+	check := func(what string, version uint64, model string, passedOver []uint64, versionReads, contentReads int64) {
+		t.Helper()
+		world.vault.versionReads.Store(0)
+		world.vault.contentReads.Store(0)
+		read, err := world.store.Read(t.Context())
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		value, _ := read.Key("models", "default")
+		if read.Version != version || string(value) != `"`+model+`"` || !slices.Equal(read.PassedOver, passedOver) {
+			t.Fatalf("%s: version %d, model %s, passed over %v", what, read.Version, value, read.PassedOver)
+		}
+		if versions, contents := world.vault.versionReads.Load(), world.vault.contentReads.Load(); versions != versionReads || contents != contentReads {
+			t.Fatalf("%s: %d versions and %d contents read, want %d and %d", what, versions, contents, versionReads, contentReads)
+		}
+	}
+	check("the first read", 40, "model-40", nil, 1, 1)
+	check("the same file again", 40, "model-40", nil, 1, 0)
+	world.vault.put(world.phone, text("newer"))
+	check("a new version", 41, "newer", nil, 1, 1)
+	world.vault.put(world.enclave, text("forged"))
+	check("a version of an enclave's above it", 41, "newer", []uint64{42}, 1+42, 0)
+	world.authority.consented[world.phone] = false
+	check("its writer revoked", 40, "model-40", []uint64{42, 41}, 1+42, 1)
+	world.vault.put(world.laptop, nil)
+	if read, err := world.store.Read(t.Context()); err != nil || read.Source != MemberHarnessConfigSourceMissing || read.Version != 43 {
+		t.Fatalf("a removed file: %+v, %v", read, err)
 	}
 }
 

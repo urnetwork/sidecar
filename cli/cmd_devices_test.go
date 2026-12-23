@@ -34,6 +34,7 @@ type testUrDevices struct {
 	calls     []*testUrDevicesCall
 	list      *sidecar.DaemonDevicesListReply
 	preview   *sidecar.DaemonDevicesPreviewReply
+	named     *sidecar.DaemonDevicesNameReply
 	revoke    *sidecar.DaemonDevicesRevokeReply
 	proposal  *sidecar.DaemonDevicesProposalReply
 	cosign    *sidecar.DaemonDevicesCosignReply
@@ -51,6 +52,7 @@ func (self *testUrDevices) methods() []*sidecar.DaemonMethod {
 	return []*sidecar.DaemonMethod{
 		method(sidecar.DaemonMethodDevicesList, false, func() any { return self.list }),
 		method(sidecar.DaemonMethodDevicesPreview, false, func() any { return self.preview }),
+		method(sidecar.DaemonMethodDevicesName, true, func() any { return self.named }),
 		method(sidecar.DaemonMethodDevicesRevoke, true, func() any { return self.revoke }),
 		method(sidecar.DaemonMethodDevicesProposal, false, func() any { return self.proposal }),
 		method(sidecar.DaemonMethodDevicesCosign, true, func() any { return self.cosign }),
@@ -119,6 +121,45 @@ func TestDevicesListsEachDevice(t *testing.T) {
 	}
 }
 
+// ur devices name sends the confirmed call only after a yes on the terminal, for a label a device may have, and prints the
+// name the network shows for the device, a later admission's suffix included.
+func TestDevicesNameAsksBeforeItNamesADevice(t *testing.T) {
+	phoneId := sidecar.NewId()
+	devices := &testUrDevices{named: &sidecar.DaemonDevicesNameReply{SidecarId: phoneId, Name: "phone-2"}}
+	daemon := startTestDevicesDaemon(t, devices)
+	for _, c := range []struct {
+		arguments []string
+		answer    string
+		exit      int
+		says      string
+		params    string
+	}{
+		{arguments: []string{phoneId.String(), "phone"}, answer: "n", exit: urExitOk, says: "nothing changed"},
+		{arguments: []string{phoneId.String(), "phone"}, exit: urExitFailed, says: errUrNoTty.Error()},
+		{arguments: []string{phoneId.String(), "Dana's phone"}, answer: "y", exit: urExitFailed, says: sidecar.ErrConfigClientNameInvalid.Error()},
+		{arguments: []string{phoneId.String(), "phone"}, answer: "y", exit: urExitOk, says: phoneId.String() + " is phone-2 now",
+			params: fmt.Sprintf(`{"device":%q,"name":"phone"}`, phoneId)},
+		{arguments: []string{"phone-2", "--clear"}, answer: "y", exit: urExitOk, says: phoneId.String() + " has no name now", params: `{"device":"phone-2"}`},
+	} {
+		before := len(devices.callsOf(sidecar.DaemonMethodDevicesName))
+		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+		cli.openTty = func() (urTty, error) {
+			if c.answer == "" {
+				return nil, errors.New("no terminal")
+			}
+			return &testTty{lines: []string{c.answer}}, nil
+		}
+		code := cli.main(t.Context(), append([]string{"ur", "devices", "name"}, c.arguments...))
+		if said := stdout.String() + stderr.String(); code != c.exit || !strings.Contains(said, c.says) {
+			t.Errorf("ur devices name %q answered %q: exit %d, %q", c.arguments, c.answer, code, said)
+		}
+		calls := devices.callsOf(sidecar.DaemonMethodDevicesName)[before:]
+		if c.params == "" && len(calls) != 0 || c.params != "" && (len(calls) != 1 || !calls[0].confirmed || string(calls[0].params) != c.params) {
+			t.Errorf("ur devices name %q answered %q sent %d calls: %+v", c.arguments, c.answer, len(calls), calls)
+		}
+	}
+}
+
 // D-CORE-13: ur devices revoke signs only after a yes typed on the terminal. With no terminal it refuses and no
 // signing call reaches the daemon, whatever stdin holds; a no changes nothing; a yes sends the confirmed call with the
 // plan the person read and the keys they left selected.
@@ -151,7 +192,8 @@ func TestRevokeNeedsTty(t *testing.T) {
 	// the plan was on the terminal before the question
 	shown := tty.written.String()
 	if !strings.Contains(shown, phoneId.String()) || !strings.Contains(shown, "as lost") || !strings.Contains(shown, keptKeyId+" (presence), entry 8: kept") ||
-		!strings.Contains(shown, goneKeyId+" (presence), entry 8: revoked with the device") || !strings.Contains(shown, "authenticator") {
+		!strings.Contains(shown, goneKeyId+" (presence), entry 8: revoked with the device") || !strings.Contains(shown, "authenticator") ||
+		!strings.Contains(shown, "keeps what it had already downloaded") {
 		t.Errorf("the terminal showed %q", shown)
 	}
 	// a yes
@@ -458,7 +500,7 @@ func TestDevicesSigningMethodsAreConfirmOnly(t *testing.T) {
 	}
 	readers := []string{sidecar.DaemonMethodDevicesList, sidecar.DaemonMethodDevicesPreview, sidecar.DaemonMethodDevicesProposal}
 	signers := []string{
-		sidecar.DaemonMethodDevicesRevoke, sidecar.DaemonMethodDevicesCosign,
+		sidecar.DaemonMethodDevicesName, sidecar.DaemonMethodDevicesRevoke, sidecar.DaemonMethodDevicesCosign,
 		sidecar.DaemonMethodDevicesRevokeBegin, sidecar.DaemonMethodDevicesRevokeFinish,
 		sidecar.DaemonMethodDevicesCosignBegin, sidecar.DaemonMethodDevicesCosignFinish,
 		sidecar.DaemonMethodApprovalsDecideBegin, sidecar.DaemonMethodApprovalsDecideFinish,

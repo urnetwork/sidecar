@@ -500,6 +500,13 @@ func TestPlanModelsInPicker(t *testing.T) {
 		Models: []computetest.FakePlanModel{{Id: "plain", Visible: true, ContextWindow: 8192}, {Id: "unpriced", Visible: true, ContextWindow: 8192}}}); err != nil {
 		t.Fatal(err)
 	}
+	// the signed definition marks the plan's larger model, whose exact id has a capital
+	marked := bytes.Replace(testPlanLine(testPlanIssuerHost(t, fixture.issuer), fixture.issuer.DeviceClientId(), true),
+		[]byte(`"id":"grok"`), []byte(`"id":"grok","model_strengths":[{"model_id":"Larger","frontier":true}]`), 1)
+	var err error
+	if fixture.definitions, err = sidecar.NewPlanDefinitionsForTest(marked, testPlanPolicyVersion); err != nil {
+		t.Fatal(err)
+	}
 	device := fixture.device(nil)
 	router := device.RouterForTest(t, testPlanPolicyVersion, nil)
 	plans := func(view *sidecar.InferPicker) map[string]*sidecar.InferPickerRow {
@@ -522,6 +529,14 @@ func TestPlanModelsInPicker(t *testing.T) {
 	for id, row := range rows {
 		if row.Disabled != offer || row.Connect != sidecar.PlanIdGrok || row.Group != "Your plans" || row.Worker.RefusedBy != "" || row.Rank != 0 {
 			t.Errorf("%s is offered as %+v", id, row)
+		}
+		// and says how strong a harness the model would run in
+		want := sidecar.HarnessStrengthStrong
+		if id == "grok-larger-high" {
+			want = sidecar.HarnessStrengthWeak
+		}
+		if row.Worker.HarnessStrength != want || row.Worker.Measured || row.Worker.Frontier != (want == sidecar.HarnessStrengthWeak) {
+			t.Errorf("%s is offered in a %q harness, frontier %t, want %s", id, row.Worker.HarnessStrength, row.Worker.Frontier, want)
 		}
 	}
 	// the person's own pick stays in sight, greyed with the same reason

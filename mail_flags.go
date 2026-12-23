@@ -48,12 +48,16 @@ const (
 	// keep their precedence over it, so an archived message in trash is in Trash and not Archive, and one that is spam
 	// in Spam and not Archive.
 	MailLabelArchive = "archive"
+	// A person's spam report of the message went to URnetwork's spam controls, or to its sender's provider
+	// (mail_spam_report.go): what keeps every device from sending the same report again. Neither moves a message.
+	MailLabelReported         = "reported"
+	MailLabelReportedProvider = "reported-provider"
 )
 
 // Whether label is one of MAIL-FORMAT.md's labels with a meaning of its own, never a person's own label.
 func mailLabelHasMeaning(label string) bool {
 	switch label {
-	case MailLabelSent, MailLabelSpam, MailLabelNotSpam, MailLabelArchive:
+	case MailLabelSent, MailLabelSpam, MailLabelNotSpam, MailLabelArchive, MailLabelReported, MailLabelReportedProvider:
 		return true
 	}
 	return false
@@ -116,6 +120,9 @@ type MailFlags struct {
 	// The person's verdict: the later of spam and not-spam where both are set, so at most one is true.
 	VerdictSpam    bool
 	VerdictNotSpam bool
+	// The winning spam op's wall ms, when the person said it is spam, which dates their report of it; 0 without
+	// VerdictSpam.
+	SpamTimeMillis uint64
 }
 
 // Whether label is set.
@@ -281,6 +288,9 @@ func (self *mailFlagMerger) flags(messageId Id) *MailFlags {
 	default:
 		flags.VerdictSpam = spam.set
 		flags.VerdictNotSpam = notSpam.set
+	}
+	if flags.VerdictSpam {
+		flags.SpamTimeMillis = MailHlcWallMillis(spam.hlc)
 	}
 	return flags
 }

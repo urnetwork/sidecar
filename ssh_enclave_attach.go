@@ -8,11 +8,15 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net"
 	"time"
 
 	"golang.org/x/crypto/ssh"
 )
+
+// The machine that answered is not the one this device verified.
+var errSshEnclaveHostKey = fmt.Errorf("%w: an enclave's host key is not the one registered for it", ErrSshDeviceKeyRefused)
 
 // Compare the exact Ed25519 wire key, including the SSH algorithm. A
 // certificate or another host with a valid registration is not this key.
@@ -51,12 +55,20 @@ func (self *AclState) allowsSponsorAttach(source, destination AclSubject, enclav
 }
 
 // The caller draws the nonce only after the registered host key has
-// passed. Nothing can open a channel until this verification returns.
+// passed. Nothing can open a channel until this verification returns,
+// at once where §5.4 has no evidence bind the session (sshSessionBound).
 func (self *sshEnclaveInstance) challenge(ctx context.Context, client ssh.Conn, conn net.Conn,
 	verifier *EnclaveVerifier, settings *SshSettings) error {
 	if verifier == nil || settings == nil || settings.EvidenceTimeout <= 0 || ctx.Err() != nil ||
 		conn.SetDeadline(sshTransportDeadline(settings.EvidenceTimeout)) != nil {
 		return ErrEnclaveEvidenceInvalid
+	}
+	bound, err := verifier.sshSessionBound(self)
+	if err != nil {
+		return err
+	}
+	if !bound {
+		return conn.SetDeadline(sshTransportDeadline(settings.SessionIdleTimeout))
 	}
 	verify, cancel := context.WithTimeout(ctx, settings.EvidenceTimeout)
 	defer cancel()

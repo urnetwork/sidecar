@@ -15,12 +15,14 @@
 //	          prefix, Messages and Responses, its parent's whole tool list, held to its own set by the Harness's tool
 //	          gate (modelToolRefusal refuses a call to a tool the agent's set does not hold) and by allowed_tools on
 //	          Responses (InferRequest.allowedTools); on an automatic cache, its own subset in its parent's order, which
-//	          reads its parent's prefix up to its first missing tool (Q-CACHE-4)
+//	          reads its parent's prefix up to its first missing tool (Q-CACHE-4). A tool its parent loaded and sends
+//	          deferred (harness_tools_load_run.go) is in no prefix, so a child leaves it out of its head; one that
+//	          names it declares its own set, since it has no result that refers to it
 //	settings  a run's request settings are fixed at its start: the Harness sets no tool_choice, schema, sampling,
 //	          output cap or reasoning on a turn, and its tools change only at a planned break. A change of effort on
 //	          the same model is a setting change, not a model change: a planned break labeled setting_change
 //	          (harness_strength_dispatch.go). Messages and Responses take it in-band through the journaled model change
-//	          and provider form (D-CACHE-27). No route of this build speaks them yet
+//	          and provider form (D-CACHE-27). A person's plan speaks Responses; no registered seller speaks either yet
 //	model     a change of model for price is taken only where it pays (HarnessModelSwitchCost.PaysOver, D-CACHE-29): the
 //	          input price gap over the run's remaining input, each model's input blended at the run's hit rate as
 //	          §6.6.1's E blends it, must pass the new model's write of the context. A person's switch shows its cache
@@ -69,6 +71,8 @@ type harnessParentHead struct {
 	model         string
 	strength      HarnessStrength
 	tools         *harnessToolSet
+	// the tools of it that its last request sent deferred (harnessToolsLoadState.deferred)
+	deferred []string
 }
 
 // The parent's head as a launch reads it.
@@ -76,7 +80,7 @@ func (self *harnessAgent) parentHead() *harnessParentHead {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return &harnessParentHead{saltLine: self.saltLine, affinityRunId: self.run.AffinityRunId(), model: self.model,
-		strength: self.strength, tools: self.toolSet}
+		strength: self.strength, tools: self.toolSet, deferred: slices.Clone(self.toolsLoad.deferred)}
 }
 
 // The tools an agent's start declares and the tools whose skills its system text carries: its own set for each, or
@@ -104,7 +108,14 @@ func (self *Harness) childHead(parent *harnessParentHead, resolution *InferCatal
 		}
 	}
 	if self.apiForm(resolution).toolsLeadThePrefix() {
-		return &harnessAgentHead{tools: parent.tools, skills: parent.tools}
+		if len(parent.deferred) == 0 {
+			return &harnessAgentHead{tools: parent.tools, skills: parent.tools}
+		}
+		if slices.ContainsFunc(own.names, func(name string) bool { return slices.Contains(parent.deferred, name) }) {
+			return harnessOwnHead(own)
+		}
+		cached := slices.DeleteFunc(slices.Clone(parent.tools.names), func(name string) bool { return slices.Contains(parent.deferred, name) })
+		return &harnessAgentHead{tools: parent.tools.within(cached), skills: parent.tools}
 	}
 	return &harnessAgentHead{tools: own, skills: parent.tools}
 }

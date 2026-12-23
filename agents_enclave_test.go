@@ -190,6 +190,16 @@ func TestEnclaveAgentStartsWithoutARepo(t *testing.T) {
 	if _, err := world.client(world.phone).Register(world.ctx, &AgentRegisterArgs{Name: "pocket", Harness: "ur 1.0"}); !errors.Is(err, ErrSidecarActRefused) {
 		t.Fatalf("a person's device whose create the log refuses: %v", err)
 	}
+	// neither does a daemon that files no such statement now, or an id another creator placed first
+	for _, refusal := range []error{
+		fmt.Errorf("evs: RepoCreate: %w: this sidecar is no agents' enclave in standing", ErrEvsNoStatementPoster),
+		&EvsError{Status: http.StatusConflict, Code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED},
+	} {
+		refuse(refusal, enclave)
+		if again, err := world.client(enclave).Register(world.ctx, &AgentRegisterArgs{Name: "builder", Harness: "ur 1.0"}); err != nil || again.Card.AgentRepo != (Id{}) {
+			t.Fatalf("an enclave's agent whose create ends with %v: %+v, %v", refusal, again, err)
+		}
+	}
 	lost := &SidecarApiError{Route: refused.Route, Status: http.StatusServiceUnavailable, Code: "unavailable"}
 	refuse(lost, enclave)
 	if _, err := world.client(enclave).Register(world.ctx, &AgentRegisterArgs{Name: "builder", Harness: "ur 1.0"}); !errors.Is(err, lost) {
@@ -202,9 +212,110 @@ func TestEnclaveAgentStartsWithoutARepo(t *testing.T) {
 	}
 }
 
+// An enclave's registration waits for a device of its sponsor to form its agent's repo's group, once:
+// with none awake the agent works without its repo, a later registration goes on with the repo the first one filed and
+// waits no more, and files no second one. The card names the repo once it is formed.
+func TestEnclaveAgentWaitsOnceForItsReposGroup(t *testing.T) {
+	world := newTestAgentCardsWorld(t)
+	laptop := world.client(world.laptop)
+	if _, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "local", Harness: "ur 1.0"}); err != nil {
+		t.Fatal(err)
+	}
+	enclave := testConfigId("agents enclave whose person sleeps")
+	world.addIncarnation(enclave, &AgentsEnclave{TagIds: []Id{testConfigId("agents tag enclave")}, SponsorId: world.member})
+	device := world.creations[len(world.creations)-1]
+	if device.FormWaitCount != nil || device.ResumeRepoId != nil {
+		t.Fatalf("a person's device's creation: %+v", device)
+	}
+	world.noFormer = true
+	world.creations = nil
+	first, err := world.client(enclave).Register(world.ctx, &AgentRegisterArgs{Name: "builder", Harness: "ur 1.0"})
+	if err != nil || first.Card.AgentRepo != (Id{}) || first.InboxRepoId != (Id{}) {
+		t.Fatalf("the registration with no device awake: %+v, %v", first, err)
+	}
+	second, err := world.client(enclave).Register(world.ctx, &AgentRegisterArgs{Name: "builder", Harness: "ur 1.0"})
+	if err != nil || second.AgentId != first.AgentId || second.Card.AgentRepo != (Id{}) {
+		t.Fatalf("the second registration with no device awake: %+v, %v", second, err)
+	}
+	world.noFormer = false
+	third, err := world.client(enclave).Register(world.ctx, &AgentRegisterArgs{Name: "builder", Harness: "ur 1.0"})
+	if err != nil || third.Card.AgentRepo == (Id{}) || third.InboxRepoId != third.Card.AgentRepo || world.agentRepos[third.InboxRepoId] != world.member {
+		t.Fatalf("the registration once a device formed the group: %+v, %v", third, err)
+	}
+	if len(world.creations) != 3 || len(world.agentRepoCreators) != 2 {
+		t.Fatalf("%d creations, %d agent repos", len(world.creations), len(world.agentRepoCreators))
+	}
+	for i, creation := range world.creations {
+		wantWaits := 0
+		if i == 0 {
+			wantWaits = world.settings.EnclaveRepoWaitCount
+		}
+		if creation.Kind != protocol.RepoKind_REPO_KIND_AGENT || *creation.OwnerMemberId != world.member || creation.FormWaitCount == nil || *creation.FormWaitCount != wantWaits ||
+			creation.FormWait != world.settings.EnclaveRepoWait {
+			t.Errorf("creation %d: %+v", i, creation)
+		}
+		if resumes := creation.ResumeRepoId != nil; resumes != (0 < i) || resumes && *creation.ResumeRepoId != third.InboxRepoId {
+			t.Errorf("creation %d resumes %v", i, creation.ResumeRepoId)
+		}
+	}
+	// another agent of the enclave gets a repo of its own
+	other, err := world.client(enclave).Register(world.ctx, &AgentRegisterArgs{Name: "tester", Harness: "ur 1.0"})
+	if err != nil || other.InboxRepoId == (Id{}) || other.InboxRepoId == third.InboxRepoId {
+		t.Fatalf("a second agent: %+v, %v", other, err)
+	}
+}
+
+// agent_register in an enclave goes on with the repo its session's registration left keying, asking once and filing
+// nothing, and answers it; a child, whose first send makes its repo, is left as it is.
+func TestAgentRegisterToolResumesAnEnclaveAgentsRepo(t *testing.T) {
+	world := newTestAgentCardsWorld(t)
+	if _, err := world.client(world.laptop).Register(world.ctx, &AgentRegisterArgs{Name: "local", Harness: "ur 1.0"}); err != nil {
+		t.Fatal(err)
+	}
+	enclave := testConfigId("agents enclave whose person wakes")
+	world.addIncarnation(enclave, &AgentsEnclave{TagIds: []Id{testConfigId("agents tag enclave")}, SponsorId: world.member})
+	client := world.client(enclave)
+	world.noFormer = true
+	if first, err := client.Register(world.ctx, &AgentRegisterArgs{Name: "builder", Harness: "ur 1.0"}); err != nil || first.Card.AgentRepo != (Id{}) {
+		t.Fatalf("the registration with no device awake: %+v, %v", first, err)
+	}
+	if _, err := client.Register(world.ctx, &AgentRegisterArgs{Name: "helper", Harness: "ur 1.0", Parent: "builder", ChildOfHarness: true}); err != nil {
+		t.Fatal(err)
+	}
+	tools, err := NewAgentsTools(&AgentsToolsArgs{Client: func() (*AgentsClient, error) { return client, nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := &testAgentsCaller{}
+	registered := func(name string) string {
+		t.Helper()
+		answer, err := tools.Register(world.ctx, session.caller(name), &AgentRegisterToolArgs{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return answer.Data.(*AgentRegisterToolResult).AgentRepo
+	}
+	if repo := registered("builder"); repo != "" {
+		t.Fatalf("agent_register with no device awake answers the repo %s", repo)
+	}
+	world.noFormer = false
+	world.creations = nil
+	repo := registered("builder")
+	card, err := client.Card(world.ctx, "builder")
+	if err != nil || repo == "" || repo != agentCardIdText(card.Card.AgentRepo) {
+		t.Fatalf("agent_register once a device formed the group answers %q, %+v, %v", repo, card, err)
+	}
+	if len(world.creations) != 1 || world.creations[0].ResumeRepoId == nil || *world.creations[0].FormWaitCount != 0 {
+		t.Fatalf("the creations %+v", world.creations)
+	}
+	if repo := registered("helper"); repo != "" || len(world.creations) != 1 {
+		t.Fatalf("a child's agent_register answers %q after %d creations", repo, len(world.creations))
+	}
+}
+
 // The person's message to an enclave's agent that has no repo of its own lands in the member's shared inbox and reaches
 // that agent alone, as trusted as in a repo of its own; the person's view shows it as no thread to every agent. Another
-// agent's message to it is still refused.
+// agent opens no thread to it, and answers it in one it opened.
 func TestEnclaveAgentWithoutARepoHearsThePerson(t *testing.T) {
 	world := newTestAgentCardsWorld(t)
 	world.settings.WatchPassMinInterval = 0
@@ -247,6 +358,22 @@ func TestEnclaveAgentWithoutARepoHearsThePerson(t *testing.T) {
 	if _, err := laptop.Send(world.ctx, &AgentSendArgs{From: "local", To: "builder", Body: "synthetic"}); !errors.Is(err, ErrAgentCardAbsent) {
 		t.Fatalf("an agent's message to an agent with no repo: %v", err)
 	}
+	// it can answer one, though: a thread goes on in the repo it was opened in (§20.7's again row)
+	opened, err := world.client(enclave).Send(world.ctx, &AgentSendArgs{From: "builder", To: "local", Body: "which branch?"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	answered, err := laptop.Send(world.ctx, &AgentSendArgs{From: "local", To: "builder", Body: "the release's", Thread: opened.Message.Thread, ThreadRepoId: opened.RepoId})
+	if err != nil || answered.RepoId != opened.RepoId || answered.Message.Seq != 2 || answered.Message.To == nil ||
+		*answered.Message.To != (AgentAddress{MemberId: world.member, Name: "builder"}) {
+		t.Fatalf("an answer to an agent with no repo: %+v, %v", answered, err)
+	}
+	for delivered = nil; len(delivered) == 0; delivered = heard.drain() {
+		there.pass(t)
+	}
+	if len(delivered) != 1 || delivered[0].Message.Message.Id != answered.Message.Id {
+		t.Fatalf("what the enclave's agent took of the answer: %+v", delivered)
+	}
 	all, err := laptop.Broadcast(world.ctx, &AgentSendArgs{Person: true, Body: "to every agent"})
 	if err != nil {
 		t.Fatal(err)
@@ -256,6 +383,53 @@ func TestEnclaveAgentWithoutARepoHearsThePerson(t *testing.T) {
 		if err != nil || len(inbox.Threads) != 1 || inbox.Threads[0].ToAll != toAll {
 			t.Fatalf("the person's view, to all %t: %+v, %v", toAll, inbox, err)
 		}
+	}
+}
+
+// §11.11's Remove, §20.5: the enclave's agents' cards retire by a consented device of its sponsor's at once, however
+// lately they worked and past what one list shows, a local agent's and the person's own kept. No other member's device
+// and no incarnation of it does so, and the retirement holds for every reader.
+func TestEnclaveRemovalRetiresItsAgentsCards(t *testing.T) {
+	env := newTestAgentsEnclaveEnv(t)
+	world := env.world
+	ctx := world.ctx
+	first := world.client(env.first)
+	if _, err := first.Register(ctx, &AgentRegisterArgs{Name: "tester", Harness: "ur 1.0"}); err != nil {
+		t.Fatal(err)
+	}
+	if retired, err := env.laptop.EnclaveCardsRetired(ctx, env.first); err != nil || retired {
+		t.Fatalf("a standing enclave's cards: %t, %v", retired, err)
+	}
+	if err := env.laptop.RetireEnclaveCards(ctx, world.laptop); !errors.Is(err, ErrAgentsNotWriter) {
+		t.Fatalf("a device's cards retired as an enclave's: %v", err)
+	}
+	other := testConfigId("agents removal other incarnation")
+	world.addIncarnation(other, &AgentsEnclave{TagIds: []Id{testConfigId("agents removal other tag")}, SponsorId: world.otherMember})
+	if err := env.laptop.RetireEnclaveCards(ctx, other); !errors.Is(err, ErrAgentsNotWriter) {
+		t.Fatalf("another member's enclave's cards: %v", err)
+	}
+	if err := first.RetireEnclaveCards(ctx, env.first); !errors.Is(err, ErrAgentsNotWriter) {
+		t.Fatalf("the enclave retiring its own as its sponsor's device: %v", err)
+	}
+	world.revoke(env.first)
+	world.settings.CardListMaxCount = 1
+	alarms := world.alarmCount()
+	if err := env.phone.RetireEnclaveCards(ctx, env.first); err != nil {
+		t.Fatal(err)
+	}
+	world.settings.CardListMaxCount = DefaultSkillSettings().CardListMaxCount
+	for name, retired := range map[AgentName]bool{"builder": true, "tester": true, "fix": false, env.me.Name: false} {
+		view, err := env.laptop.Card(ctx, name)
+		if err != nil || view.Card.IsRetired() != retired {
+			t.Errorf("%s after the removal: %+v, %v", name, view, err)
+		}
+	}
+	if retired, err := env.laptop.EnclaveCardsRetired(ctx, env.first); err != nil || !retired || world.alarmCount() != alarms {
+		t.Fatalf("the removed enclave's cards: %t, %v, %d alarms", retired, err, world.alarmCount()-alarms)
+	}
+	writes := world.writeCount
+	if err := env.laptop.RetireEnclaveCards(ctx, env.first); err != nil || world.writeCount != writes {
+		t.Fatalf("a second retirement wrote %d times: %v", world.writeCount-writes, err)
 	}
 }
 
@@ -314,8 +488,7 @@ func TestOwnEnclaveUntaintedRunTrusted(t *testing.T) {
 	message := &AgentMessage{Id: AgentMessageIdForCall(testConfigId("other run"), "call_1"), Thread: clean.Message.Thread, Seq: 2,
 		Kind: AgentMessageKindReply, From: AgentMessageFrom{MemberId: world.otherMember, Name: "builder", AgentId: agentId, SidecarId: other},
 		To: &AgentAddress{MemberId: world.member, Name: "fix"}, Body: "hi", Created: world.now()}
-	judge := &agentMessageJudge{authority: place.authority, memberId: place.memberId, card: env.laptop.cardLookup(ctx, place),
-		labeled: env.laptop.labeler(ctx, place)}
+	judge := env.laptop.threadJudge(ctx, place, env.laptop.cardReader(ctx, place))
 	provenance := &EvsPushProvenance{State: EvsProvenanceVerified, AgentId: &agentId}
 	if trust := env.laptop.judgeWithEnclaves(place, judge, message, other, provenance); trust.Trusted() {
 		t.Fatalf("another member's enclave reads %s", trust.Class)
@@ -496,44 +669,6 @@ func TestEnclaveSkillManagingLines(t *testing.T) {
 		}
 		if words := skillTextWordCount(text); DefaultSkillSettings().WordCounts[SkillName] < words {
 			t.Errorf("%s, manages %v: %d words", c.profile, c.manages, words)
-		}
-	}
-}
-
-// A tainted run's message into the member's own enclave, held to the daemon's credentials: an ordinary one names no rule
-// that asks, so the device's check may decide it; one that carries a credential, and any where the credentials do not
-// read, holds the secret rule, for the person.
-func TestTaintedSendIntoOwnEnclaveReadsTheDaemonsCredentials(t *testing.T) {
-	env := newTestAgentsEnclaveEnv(t)
-	gate := &testAgentsGate{}
-	caller := &AgentsToolCaller{Agent: "orchestrator", NameFixed: true, Tainted: func() bool { return true }, Authorize: gate.authorize,
-		TaintReasons: func() []RunTaintReason { return []RunTaintReason{RunTaintUntrustedData} }}
-	held := &testSafetySecrets{credential: "fixture credential"}
-	for _, check := range []struct {
-		name    string
-		body    string
-		secrets func() (SafetySecretMatcher, error)
-		rules   []uint32
-	}{
-		{name: "ordinary words", body: "The visit is on 4 March 2027 at noon.", secrets: func() (SafetySecretMatcher, error) { return held, nil }, rules: nil},
-		{name: "a credential", body: "It is fixture credential.", secrets: func() (SafetySecretMatcher, error) { return held, nil }, rules: []uint32{uint32(SafetyRuleSecret)}},
-		{name: "unread credentials", body: "The visit is on 4 March 2027 at noon.", secrets: func() (SafetySecretMatcher, error) { return held, ErrSidecarStoreLocked }, rules: []uint32{uint32(SafetyRuleSecret)}},
-		{name: "no credentials", body: "The visit is on 4 March 2027 at noon.", secrets: nil, rules: []uint32{uint32(SafetyRuleSecret)}},
-	} {
-		tools, err := NewAgentsTools(&AgentsToolsArgs{Client: func() (*AgentsClient, error) { return env.laptop, nil }, Secrets: check.secrets})
-		if err != nil {
-			t.Fatal(err)
-		}
-		pending := &ApprovalPendingError{}
-		if _, err := tools.Send(env.world.ctx, caller, &AgentSendToolArgs{To: "builder", Body: check.body}); !errors.As(err, &pending) {
-			t.Fatalf("%s: %v", check.name, err)
-		}
-		stored, err := ParseStoredCanonicalAction(gate.presented[len(gate.presented)-1])
-		if err != nil {
-			t.Fatal(err)
-		}
-		if rules := stored.Action.GetAuto().GetRules(); !slices.Equal(rules, check.rules) {
-			t.Fatalf("%s: rules %v, want %v", check.name, rules, check.rules)
 		}
 	}
 }

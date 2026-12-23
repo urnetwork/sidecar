@@ -16,6 +16,9 @@
 //	         that governs the action now (spendUnderRule), so a file an agent wrote, or one whose approver was revoked,
 //	         approves nothing. The decision's own not_after bounds its use, not the record, which lasts until a person
 //	         removes it. With no SpendState bound nothing is approved, the closed direction
+//	away     where another device holds the store, the device that wrote a record reads it once, which keeps it in this
+//	         device's cache, so the next message to that recipient goes while the holder is away. No look-up waits for
+//	         the holder: a record this device has not read is none, and the send asks its person at once (HOME-9)
 //	remove   a person removes a record with `ur mail recipients rm` on /dev/tty or in an app (Remove). §15.10 has
 //	         MCP's evs tools refuse rcpt/, which mcp's guard does not do yet (question mail-m9-01-mcp-rcpt-guard): a
 //	         record an agent writes approves nothing, but until that row lands an agent that kept a removed record's
@@ -52,6 +55,20 @@ func (self *MailClient) ApprovedRecipients() *MailApprovedRecipients {
 	return &MailApprovedRecipients{client: self}
 }
 
+// alias in the form a send records it under, its From's, and the network's own address whose mail it is: alias itself,
+// or, for an address at a domain of the person's, the network's of the same local part (mailVerifiedCustomFrom). The
+// domain is not checked here: a send holds its From to the network's verified ones before it reads a record.
+func mailApprovedAlias(row NetworkLabelRow, alias string) (string, MailRecipient, bool) {
+	if own, ok := mailSendOwnRecipient(row, alias); ok {
+		return own.Address(), own, true
+	}
+	own, domain, ok := mailCustomAddress(MailZone{Net: row.Label, Root: row.Root}, alias)
+	if !ok {
+		return "", MailRecipient{}, false
+	}
+	return own.LocalPart + "@" + domain, own, true
+}
+
 // The store of the repo holding alias's mail, the mailbox or group repo its record names.
 func (self *MailApprovedRecipients) store(ctx context.Context, alias string) (mailStore, error) {
 	client := self.client
@@ -63,7 +80,7 @@ func (self *MailApprovedRecipients) store(ctx context.Context, alias string) (ma
 	if binding, _, err := client.bound(); err == nil && binding.Network != nil {
 		row = binding.Network()
 	}
-	recipient, own := mailSendOwnRecipient(row, alias)
+	_, recipient, own := mailApprovedAlias(row, alias)
 	if !own {
 		return nil, ErrMailRecipientApproval
 	}
@@ -93,19 +110,24 @@ func (self *MailApprovedRecipients) ApprovedAll(ctx context.Context, alias strin
 	}
 	state, err := binding.SpendState()
 	if err != nil || state == nil {
+		self.client.log.Infof("[mail]no approval record is read for this send, which asks: this device holds no verified policy: %v", err)
 		return false
 	}
 	store, err := self.store(ctx, alias)
 	if err != nil {
+		self.client.log.Infof("[mail]no approval record is read for this send, which asks: %v", err)
 		return false
 	}
+	store = mailOutboxStore(store)
 	now := self.client.clock.Now()
 	for _, recipient := range recipients {
 		record, _, err := mailRecipientApprovalRead(ctx, store, alias, recipient, self.settings())
-		if err != nil {
-			return false
+		if err == nil {
+			err = mailRecipientApprovalVerify(record, alias, recipient, state, self.client.sidecarId, now)
 		}
-		if err := mailRecipientApprovalVerify(record, alias, recipient, state, self.client.sidecarId, now); err != nil {
+		if err != nil {
+			// a person who approved the recipient before sees this as a second question
+			self.client.log.Infof("[mail]no approval record stands for this send, which asks: %v", err)
 			return false
 		}
 	}
@@ -120,6 +142,7 @@ func (self *MailApprovedRecipients) Record(ctx context.Context, alias string, re
 	stored, err := ParseStoredCanonicalAction(action)
 	if err != nil || stored.Action.GetKind() != uint32(SidecarActionMail) || stored.Action.GetScope() || stored.Action.GetAlias() != alias || len(recipients) == 0 {
 		// A template spends a bounded number of uses in its run. Only a decision on a full message can stand for a pair.
+		self.client.log.Infof("[mail]a send's action approves no recipient from now on: %v", err)
 		return
 	}
 	payload := stored.PayloadSha256()
@@ -138,6 +161,7 @@ func (self *MailApprovedRecipients) Record(ctx context.Context, alias string, re
 		}
 	}
 	if chosen == nil {
+		self.client.log.Infof("[mail]none of the %d decisions of a send approves its recipients from now on", len(decisions))
 		return
 	}
 	store, err := self.store(ctx, alias)
@@ -167,27 +191,38 @@ func (self *MailApprovedRecipients) Record(ctx context.Context, alias string, re
 		if err != nil {
 			continue
 		}
-		path := MailRecipientApprovalPath(alias, recipient)
-		testHookBarrier("mail.approved.record.before", "")
-		_, err = store.Write(ctx, []*mailStoreWrite{{Path: path, Content: content, IfVersion: version}})
-		testHookBarrier("mail.approved.record.after", "")
-		if err != nil && !mailStoreConflictOn(err, path) {
+		if err := mailRecipientApprovalWrite(ctx, store, alias, recipient, content, version, self.settings()); err != nil {
 			self.client.log.Warningf("[mail]an approval record was not written: %v", err)
 		}
 	}
 }
 
+// Writes the record approving recipient for alias over the version read, one written meanwhile standing, and reads it
+// back, which keeps it on this device for a holder that goes away (the file header's away row). A read that fails
+// leaves the record written.
+func mailRecipientApprovalWrite(ctx context.Context, store mailStore, alias string, recipient string, content []byte, version uint64, settings *MailOutboxSettings) error {
+	path := MailRecipientApprovalPath(alias, recipient)
+	testHookBarrier("mail.approved.record.before", "")
+	_, err := store.Write(ctx, []*mailStoreWrite{{Path: path, Content: content, IfVersion: version}})
+	testHookBarrier("mail.approved.record.after", "")
+	if err != nil && !mailStoreConflictOn(err, path) {
+		return err
+	}
+	mailRecipientApprovalRead(ctx, mailOutboxStore(store), alias, recipient, settings)
+	return nil
+}
+
 // Removes the record approving recipient for alias, as `ur mail recipients rm` asks, and says whether one stood. alias
 // and recipient are as a person types them: each is put in the one form a send records it under, the alias this
-// network's address and the recipient with its canonical domain. ErrMailRecipientApproval for an alias that has no mailbox in this
-// network, or a recipient that is no address.
+// network's address or one at the person's own domain, and the recipient with its canonical domain.
+// ErrMailRecipientApproval for an alias that has no mailbox in this network, or a recipient that is no address.
 func (self *MailApprovedRecipients) Remove(ctx context.Context, alias string, recipient string) (bool, error) {
 	client := self.client
 	row := client.networkRow()
 	if binding, _, err := client.bound(); err == nil && binding.Network != nil {
 		row = binding.Network()
 	}
-	from, own := mailSendOwnRecipient(row, strings.TrimSpace(alias))
+	alias, _, own := mailApprovedAlias(row, strings.TrimSpace(alias))
 	if !own {
 		return false, ErrMailRecipientApproval
 	}
@@ -195,7 +230,7 @@ func (self *MailApprovedRecipients) Remove(ctx context.Context, alias string, re
 	if err != nil || len(recipients) != 1 {
 		return false, ErrMailRecipientApproval
 	}
-	alias, recipient = from.Address(), recipients[0]
+	recipient = recipients[0]
 	store, err := self.store(ctx, alias)
 	if err != nil {
 		return false, err

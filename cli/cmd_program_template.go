@@ -17,8 +17,8 @@ import (
 // Registers the gallery, the install and the update's proposal beside other program acts.
 func init() {
 	registerUrProgramSubcommand(&urProgramSubcommand{words: []string{"templates"}, usage: "  ur program templates [--json]", run: runUrProgramTemplates})
-	registerUrProgramSubcommand(&urProgramSubcommand{words: []string{"new"}, usage: "  ur program new --template=<name> --repo=<repo> [--trigger=<trigger>] [--zone=<zone>] [--dry-run] [--json] [--network=<net>]", run: runUrProgramTemplateInstall})
-	registerUrProgramSubcommand(&urProgramSubcommand{words: []string{"update"}, usage: "  ur program update <template> [--repo=<repo>] [--trigger=<trigger>] [--zone=<zone>] [--dry-run] [--json] [--network=<net>]", run: runUrProgramTemplateInstall})
+	registerUrProgramSubcommand(&urProgramSubcommand{words: []string{"new"}, usage: "  ur program new --template=<name> --repo=<repo> [--trigger=<trigger>] [--zone=<zone>] [--code-owner=<name>] [--again] [--dry-run] [--json] [--network=<net>]", run: runUrProgramTemplateInstall})
+	registerUrProgramSubcommand(&urProgramSubcommand{words: []string{"update"}, usage: "  ur program update <template> [--repo=<repo>] [--trigger=<trigger>] [--zone=<zone>] [--code-owner=<name>] [--again] [--dry-run] [--json] [--network=<net>]", run: runUrProgramTemplateInstall})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, func(target urDaemonTarget) []*sidecar.DaemonMethod {
 		if network, ok := target.(*urDaemonNetwork); ok {
 			return sidecar.ProgramTemplateDaemonMethods(network.daemon)
@@ -97,6 +97,11 @@ func urProgramTemplateText(preview *sidecar.ProgramTemplatePreview) string {
 	} else {
 		text.WriteString("Branches stay in EVS. No pull requests.\n")
 	}
+	if preview.CodeOwner != "" {
+		fmt.Fprintf(&text, "Code owner of the CI, check and test settings: %s\n", preview.CodeOwner)
+	} else if preview.Template == "ci-gate" && preview.Hosted {
+		text.WriteString("No code owner for the CI, check and test settings. --code-owner=<name> names one.\n")
+	}
 	if !preview.Actions {
 		text.WriteString("No CI. Checks run in the enclave only.\n")
 	}
@@ -112,7 +117,7 @@ func urProgramTemplateText(preview *sidecar.ProgramTemplatePreview) string {
 
 // Dry runs and refused previews never open a tty. A harness ancestor cannot bypass the daemon's refusal.
 func runUrProgramTemplateInstall(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	request := &sidecar.ProgramTemplateRequest{Template: urOptionString(options, "--template"), Repository: urOptionString(options, "--repo"), Trigger: urOptionString(options, "--trigger"), Zone: urOptionString(options, "--zone"), Network: urOptionString(options, "--network"), Update: urOptionBool(options, "update")}
+	request := &sidecar.ProgramTemplateRequest{Template: urOptionString(options, "--template"), Repository: urOptionString(options, "--repo"), Trigger: urOptionString(options, "--trigger"), Zone: urOptionString(options, "--zone"), CodeOwner: urOptionString(options, "--code-owner"), Network: urOptionString(options, "--network"), Update: urOptionBool(options, "update"), Again: urOptionBool(options, "--again")}
 	if request.Update {
 		request.Template = urOptionString(options, "<template>")
 	}
@@ -153,10 +158,15 @@ func runUrProgramTemplateInstall(ctx context.Context, cli *urCli, options docopt
 	switch {
 	case result.Pending != "":
 		cli.printf("Waiting for approval %s\n", sidecar.HarnessSanitizeLine(result.Pending))
-	case result.Parked:
+	case result.Running:
+		cli.printf("Approved. The first run is on its way: ur program show %s\n", result.Program)
+	case result.Parked && result.Pull == "":
 		cli.printf("First run waiting for review. Nothing pushed.\n")
 	default:
 		cli.printf("Program %s, branch %s\n", result.Program, sidecar.HarnessSanitizeLine(result.Branch))
+		if result.Pull != "" {
+			cli.printf("Pull request #%s\n", sidecar.HarnessSanitizeLine(result.Pull))
+		}
 	}
 	return nil
 }

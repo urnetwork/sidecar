@@ -41,7 +41,7 @@ func (self *harnessAgent) fileLaterList(ctx context.Context) *HarnessThreadView 
 		Where: ThreadWhere{Message: fmt.Sprintf("later/%d", reading.Requested.UnixMilli())},
 	}
 	for _, result := range results {
-		if result.Stage == "tried, not kept" {
+		if result.Stage == "tried, not kept" && result.Branch != "" {
 			thread.Where.Branch = result.Branch
 		}
 	}

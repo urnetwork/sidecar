@@ -25,7 +25,8 @@
 //	            times
 //
 // The store reads the vault at each call, but for a person's look, which the device answers from what it last read while
-// the vault has not moved (evs_look.go). Between calls it keeps which versions it alarmed on, and each file as the
+// the vault has not moved (evs_look.go). Each call asks which version is newest, and fetches its content only where it is
+// not the one last read (contentOf). Between calls it keeps which versions it alarmed on, and each file as the
 // vault last gave it, for ReadKept alone: what a run reads for each prompt and model call, which goes on from that file
 // while the store is away or slow (R-HARN-13, D-PAR-10). Every other read, and every write, is the vault's answer or an
 // error. A key is a path of names, models or compute then disclosures, so `compute.disclosures` is the member disclosures of the member
@@ -81,6 +82,8 @@ var (
 	ErrHarnessConfigUnavailable = errors.New("the harness config cannot be read now")
 	// The store has not answered a read a run goes on without. Nothing was read yet.
 	errHarnessConfigLate = fmt.Errorf("%w: the store has not answered yet", ErrHarnessConfigUnavailable)
+	// The follower or the instance a read began under ended before it did.
+	errHarnessConfigStopped = fmt.Errorf("%w: the network's config stopped standing during the read", ErrHarnessConfigUnavailable)
 	// The member holds no vault to write the file in, or this sidecar is one that reads none. Nothing was written.
 	ErrHarnessConfigNoVault = errors.New("the member holds no vault to keep the harness config in")
 	// The file as it stands does not read, so a change would write over bytes it cannot keep. Nothing was written.
@@ -113,6 +116,10 @@ type MemberHarnessConfigAuthority interface {
 	// Whether the store takes a version a sidecar wrote as the member's config: the sidecar consented for the member,
 	// untagged, with no capability bit 3 (DESIGN-COMPUTE §16.6, IC-23).
 	ConfigWriter(sidecarId Id, memberId Id) bool
+	// Whether the sidecar was the member's ConfigWriter at the authorization log's position its push names and has been
+	// removed or lost since, never compromised. For a record of what exists (cloud/<stack id>.json); the member's
+	// settings end with their writer (QD-1392).
+	FormerConfigWriter(sidecarId Id, memberId Id, authPosition uint64) bool
 	// Whether the sidecar may write the member's config on the person's act: approval-capable (DESIGN §16.6).
 	ApprovalCapable(sidecarId Id) bool
 }
@@ -162,6 +169,11 @@ func (self *memberHarnessConfigStateAuthority) ConfigWriter(sidecarId Id, member
 		return false
 	}
 	return self.acl.ConsentedFor(sidecarId, memberId)
+}
+
+// AclState.ConsentedForBeforeRemoval, which refuses an enclave's row too.
+func (self *memberHarnessConfigStateAuthority) FormerConfigWriter(sidecarId Id, memberId Id, authPosition uint64) bool {
+	return self.acl.ConsentedForBeforeRemoval(sidecarId, memberId, authPosition)
 }
 
 // AclState.ApprovalCapable, refusing an enclave's row as well.
@@ -292,6 +304,16 @@ type memberHarnessConfigKept struct {
 	lateCount int
 	// this sidecar's writes of the file: a read begun before one is not kept over it
 	writeCount int
+	// the version last read whole, nil before one was
+	content *memberHarnessConfigContent
+}
+
+// One version's content. A version never changes, so a read that finds the same one newest again takes its content from
+// here: which version is newest, and whether the store takes it, evs and the config answer anew at each read.
+type memberHarnessConfigContent struct {
+	version EvsHistoryVersion
+	data    []byte
+	object  *harnessJsonObject
 }
 
 // One read of a file under way for ReadKept.
@@ -518,6 +540,29 @@ func (self *MemberHarnessConfig) endReading(file memberHarnessConfigFile, call *
 	close(call.done)
 }
 
+// The content held of version, nil where another is held or this one stands otherwise by now, as once it is dropped.
+func (self *MemberHarnessConfig) contentOf(file memberHarnessConfigFile, version *EvsHistoryVersion) *memberHarnessConfigContent {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	kept := self.keptFiles[file]
+	if kept == nil || kept.content == nil {
+		return nil
+	}
+	held := &kept.content.version
+	if held.Version != version.Version || held.CommitVersion != version.CommitVersion || held.PushId != version.PushId ||
+		held.SignerSidecarId != version.SignerSidecarId || held.State != version.State || !bytes.Equal(held.EntrySha256, version.EntrySha256) {
+		return nil
+	}
+	return kept.content
+}
+
+// Holds the content of the version last read whole.
+func (self *MemberHarnessConfig) holdContent(file memberHarnessConfigFile, content *memberHarnessConfigContent) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.keptOf(file).content = content
+}
+
 // The file's entry, added where there is none. The caller holds stateLock.
 func (self *MemberHarnessConfig) keptOf(file memberHarnessConfigFile) *memberHarnessConfigKept {
 	kept := self.keptFiles[file]
@@ -539,12 +584,24 @@ func (self *MemberHarnessConfig) readAt(ctx context.Context, place *memberHarnes
 func (self *MemberHarnessConfig) readFileAt(ctx context.Context, place *memberHarnessConfigPlace, path string) (*MemberHarnessConfigRead, error) {
 	read := &MemberHarnessConfigRead{Source: MemberHarnessConfigSourceMissing, VaultId: place.vaultId}
 	vault := evsLooked(ctx, place.vault)
-	history, err := vault.History(ctx, &EvsReadArgs{Path: path})
-	if errors.Is(err, ErrEvsPathAbsent) {
-		return read, nil
+	takes := func(version *EvsHistoryVersion) bool {
+		return !version.Ignored && place.authority.ConfigWriter(version.SignerSidecarId, place.memberId)
 	}
-	if err != nil {
-		return nil, err
+	// The newest version alone answers nearly every read. The older ones, a round each, are asked for only where the
+	// store passes that one over.
+	var history *EvsHistory
+	for _, versionCount := range []int{1, 0} {
+		var err error
+		history, err = vault.History(ctx, &EvsReadArgs{Path: path, VersionCount: versionCount})
+		if errors.Is(err, ErrEvsPathAbsent) {
+			return read, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if history.Whole || 0 < len(history.Versions) && takes(history.Versions[0]) {
+			break
+		}
 	}
 	if 0 < len(history.Versions) {
 		read.base = history.Versions[0].Version
@@ -567,6 +624,11 @@ func (self *MemberHarnessConfig) readFileAt(ctx context.Context, place *memberHa
 		if version.Removed {
 			return read, nil
 		}
+		file := memberHarnessConfigFile{memberId: place.memberId, vaultId: place.vaultId, path: path}
+		if content := self.contentOf(file, version); content != nil {
+			read.Source, read.data, read.object = MemberHarnessConfigSourceFile, bytes.Clone(content.data), content.object
+			return read, nil
+		}
 		buffer := &harnessConfigBuffer{maxByteCount: self.settings.ConfigMaxByteCount}
 		if _, err := vault.ReadHead(ctx, &EvsReadArgs{Path: path, Version: version.Version}, buffer); err != nil {
 			if errors.Is(err, errHarnessConfigOversize) {
@@ -579,6 +641,7 @@ func (self *MemberHarnessConfig) readFileAt(ctx context.Context, place *memberHa
 			return readUnreadable(read, fmt.Sprintf("version %d: %v", version.Version, err)), nil
 		}
 		read.Source, read.data, read.object = MemberHarnessConfigSourceFile, buffer.data, object
+		self.holdContent(file, &memberHarnessConfigContent{version: *version, data: bytes.Clone(buffer.data), object: object})
 		return read, nil
 	}
 	if !history.Whole {

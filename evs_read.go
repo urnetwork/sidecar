@@ -225,8 +225,8 @@ type evsReadDropFunction func(*EvsRepo, *evsHttpEndpoint, *EvsVerifiedHead, stri
 // for a caller that will not wait, else the pass again once the holder answers.
 type evsReadOfflineFunction func(ctx context.Context, repo *EvsRepo, refId Id, args *EvsReadArgs, fresh bool, out io.Writer, mailSegment bool, offline *EvsHolderOfflineError) (*EvsFileInfo, error)
 
-// The held store's cache and offline reads, registered by init in evs_read_offline.go. The sidecar_http,
-// sidecar_page and ios_extension builds leave these hooks nil and pass holder errors through unchanged.
+// The held store's cache and offline reads, registered by init in evs_read_offline.go. The sidecar_http and
+// ios_extension builds leave these hooks nil and pass holder errors through unchanged.
 var (
 	evsReadCache       func(repo *EvsRepo) evsReadCacheFunction
 	evsReadOffline     evsReadOfflineFunction
@@ -984,6 +984,7 @@ func (self *EvsRepo) readHeadContent(ctx context.Context, args *EvsReadArgs, out
 		return nil, err
 	}
 	observe := self.searchReadObserver(args)
+	out, opened := self.searchOpenedReader(refId, args, out)
 	fresh := args.Fresh
 	for restartCount := 0; ; restartCount += 1 {
 		// nothing reaches out before a version's content is whole and checked, so a failed pass wrote none of it
@@ -991,6 +992,9 @@ func (self *EvsRepo) readHeadContent(ctx context.Context, args *EvsReadArgs, out
 		if args.Version != 0 || !errors.Is(err, ErrEvsCollected) {
 			if err == nil && info != nil && observe != nil {
 				observe(info)
+			}
+			if err == nil && info != nil && opened != nil {
+				opened(info)
 			}
 			return info, err
 		}

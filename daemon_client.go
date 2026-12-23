@@ -279,11 +279,17 @@ func (self *DaemonClient) Close() error {
 type daemonSessionStream struct {
 	reader *bufio.Reader
 	conn   net.Conn
+	// Told, on the daemon's side, that the session's other end wrote.
+	requested func()
 }
 
 // Reads past the hello, from the buffer it was read through.
 func (self *daemonSessionStream) Read(p []byte) (int, error) {
-	return self.reader.Read(p)
+	count, err := self.reader.Read(p)
+	if 0 < count && self.requested != nil {
+		self.requested()
+	}
+	return count, err
 }
 
 // Writes to the session's connection.

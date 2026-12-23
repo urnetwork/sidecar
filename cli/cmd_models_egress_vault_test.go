@@ -114,7 +114,7 @@ func TestUrModelsSetEgressWritesTheMembersVault(t *testing.T) {
 	// the settings show the choices made and what this device may choose under its standing policy
 	code, out, _ = run("", "settings", network)
 	if code != urExitOk || !strings.Contains(out, "egress default: auto:ca\n") ||
-		!strings.Contains(out, "egress choice device: the company sees this device's own address\n") ||
+		!strings.Contains(out, "egress choice device: the company sees this device's address, through your VPN while it is on\n") ||
 		!strings.Contains(out, "egress choice auto: the company sees an exit's address, the network choosing it\n") {
 		t.Fatalf("ur models settings: %d %q", code, out)
 	}

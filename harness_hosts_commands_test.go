@@ -241,7 +241,7 @@ func TestHarnessHostsCriticalStep(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer lease.completed(false)
-	if work := lease.request.work; !work.waiting || !work.bounded || work.rank != harnessHostFirst {
+	if work := lease.request.work; !work.waiting || !work.bounded || !work.quick || work.rank != harnessHostFirst {
 		t.Fatalf("the person's own step is %+v", work)
 	}
 	pool := world.harness.hosts
@@ -265,6 +265,15 @@ func TestHarnessHostsCriticalStep(t *testing.T) {
 	defer later.completed(false)
 	if work := later.request.work; work.waiting || work.rank != harnessHostLater {
 		t.Fatalf("later work is %+v", work)
+	}
+	call = &HarnessCall{agent: agent, toolName: "read", toolCallId: "read-3", job: &harnessJob{agent: agent, background: true}}
+	job, err := call.toolLease(t.Context(), HarnessToolTierRead, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer job.completed(false)
+	if job.request.work.quick {
+		t.Fatal("a background job counts as a quick call")
 	}
 }
 

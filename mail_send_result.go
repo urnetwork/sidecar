@@ -21,10 +21,12 @@
 //	          creation, no prover host having started it; else ErrMailSendUnknown. A record or entry that could not be
 //	          read leaves the answer untold, its error, never unknown
 //	watch     while mail is on, one goroutine a component run reconciles conflicted copies and reads the member's
-//	          or/ at once, at each queued o/ conflict, at each change its subscription to or/ hears of, at each
-//	          Resync and each SendWatchInterval, and raises mail_send {send_id}
+//	          or/ at once, at each queued o/ conflict, once its subscription to or/ stands and at each change it
+//	          hears of, at each Resync and each SendWatchInterval, and raises mail_send {send_id}
 //	          once for each domain whose outcome differs from its last read of that record, the outcome's time aside,
-//	          as SmtpSender raises one for each outcome it changes; a record that names no send raises none
+//	          as SmtpSender raises one for each outcome it changes; a record that names no send raises none. A read
+//	          or a subscription that is refused, as before the device holds the mailbox's key, is asked for again
+//	          from SendWatchRetryInterval on
 //	last read kept in the component's sealed store within SendWatchStateMaxByteCount, raised first and kept after, so a
 //	          restart raises only what changed since and a crash between repeats an event rather than losing one; a
 //	          record gone from or/ leaves it, and one that could not be read keeps its last read until it can be. It is
@@ -273,52 +275,64 @@ func (self *MailClient) sendResult(ctx context.Context, sendId Id) (*SmtpSendRes
 		return nil, err
 	}
 	for _, effectKey := range outboxKeys {
-		file, err := mailbox.ReadOutbox(ctx, effectKey)
-		switch {
-		case errors.Is(err, ErrSmtpMailboxNotFound), errors.Is(err, ErrMailOutboxFileInvalid):
-			continue
-		case err != nil:
+		message, err := self.outboxSend(ctx, mailbox, memberDeviceKey, effectKey)
+		if err != nil {
 			if unread == nil {
 				unread = err
 			}
 			continue
 		}
-		// the entry's message hashed from the blob it was read into, which goes back once verified: only its
-		// envelope is read on
-		verified, err := verifySmtpOutboxEntry(file, memberDeviceKey)
-		file.Close()
-		if err != nil && !errors.Is(err, ErrSmtpOutboxEntryRefused) {
-			if unread == nil {
-				unread = err
-			}
-			continue
+		if message != nil && message.SendId == sendId {
+			return outboxSendResult(ctx, mailbox, effectKey, message)
 		}
-		if err != nil || verified.Message.SendId != sendId {
-			// an entry no consented device of the member signed names none of the member's sends
-			continue
-		}
-		// a host may have written its outcomes since the records were read, or written them naming no send
-		_, outcomes, err := mailbox.ReadSendOutcomes(ctx, effectKey)
-		switch {
-		case err == nil:
-			return &SmtpSendResult{EffectKey: effectKey, Domains: outcomes}, nil
-		case !errors.Is(err, ErrSmtpMailboxNotFound):
-			return nil, err
-		}
-		result := &SmtpSendResult{EffectKey: bytes.Clone(effectKey), Domains: []*SmtpDomainOutcome{}}
-		for _, recipient := range verified.Message.Recipients {
-			_, domain, ok := SplitSmtpEnvelopeAddress(recipient)
-			if !ok || slices.ContainsFunc(result.Domains, func(outcome *SmtpDomainOutcome) bool { return outcome.Domain == domain }) {
-				continue
-			}
-			result.Domains = append(result.Domains, &SmtpDomainOutcome{Domain: domain, Outcome: SmtpOutcomeQueued, UpdateTime: verified.Message.CreateTime})
-		}
-		return result, nil
 	}
 	if unread != nil {
 		return nil, unread
 	}
 	return nil, ErrMailSendUnknown
+}
+
+// The message of the o/ entry under effectKey, its envelope alone to read on: nil for an entry that is gone, is not of
+// its format, or that no consented device of the member signed, which names none of the member's sends.
+func (self *MailClient) outboxSend(ctx context.Context, mailbox *mailSmtpMailbox, memberDeviceKey func(sidecarId Id) []byte, effectKey []byte) (*SmtpOutboundMessage, error) {
+	file, err := mailbox.ReadOutbox(ctx, effectKey)
+	if errors.Is(err, ErrSmtpMailboxNotFound) || errors.Is(err, ErrMailOutboxFileInvalid) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	// the entry's message hashed from the blob it was read into, which goes back once verified
+	verified, err := verifySmtpOutboxEntry(file, memberDeviceKey)
+	file.Close()
+	if errors.Is(err, ErrSmtpOutboxEntryRefused) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return verified.Message, nil
+}
+
+// The outcomes of the o/ entry under effectKey, whose message outboxSend answered: its or/ record's, which a host may
+// have written since the records were read or written naming no send, else queued at each of its domains.
+func outboxSendResult(ctx context.Context, mailbox *mailSmtpMailbox, effectKey []byte, message *SmtpOutboundMessage) (*SmtpSendResult, error) {
+	_, outcomes, err := mailbox.ReadSendOutcomes(ctx, effectKey)
+	if err == nil {
+		return &SmtpSendResult{EffectKey: effectKey, Domains: outcomes}, nil
+	}
+	if !errors.Is(err, ErrSmtpMailboxNotFound) {
+		return nil, err
+	}
+	result := &SmtpSendResult{EffectKey: bytes.Clone(effectKey), Domains: []*SmtpDomainOutcome{}}
+	for _, recipient := range message.Recipients {
+		_, domain, ok := SplitSmtpEnvelopeAddress(recipient)
+		if !ok || slices.ContainsFunc(result.Domains, func(outcome *SmtpDomainOutcome) bool { return outcome.Domain == domain }) {
+			continue
+		}
+		result.Domains = append(result.Domains, &SmtpDomainOutcome{Domain: domain, Outcome: SmtpOutcomeQueued, UpdateTime: message.CreateTime})
+	}
+	return result, nil
 }
 
 // The send watch on a client (the file header's watch, last read and baseline rows). Safe for concurrent use.
@@ -483,7 +497,8 @@ func (self *MailClient) followSends(run *mailComponentRun) {
 }
 
 // The watch's goroutine for run (the file header's watch row): a read at once, then one at each wake and each
-// SendWatchInterval until run ends, its subscription to the member's or/ following the mailbox each read resolves.
+// SendWatchInterval until run ends, its subscription to the member's or/ following the mailbox each read resolves. A
+// read that failed is made again sooner.
 func (self *MailClient) runSendWatch(run *mailComponentRun, watch *mailSendWatch) {
 	if self.sidecar != nil {
 		remove := self.sidecar.AddEventCallback(watch.onConflict)
@@ -496,9 +511,17 @@ func (self *MailClient) runSendWatch(run *mailComponentRun, watch *mailSendWatch
 			stopFollow()
 		}
 	}()
+	settings := self.outboxSettings()
+	retry := settings.SendWatchRetryInterval
 	for {
-		if _, err := self.passSendWatch(run.ctx); err != nil && run.ctx.Err() == nil && self.log.V(1).Enabled() {
-			self.log.Infof("[mail]the send watch did not read or/: %v", err)
+		wait := settings.SendWatchInterval
+		if _, err := self.passSendWatch(run.ctx); err == nil {
+			retry = settings.SendWatchRetryInterval
+		} else {
+			wait, retry = min(retry, wait), min(2*retry, wait)
+			if run.ctx.Err() == nil && self.log.V(1).Enabled() {
+				self.log.Infof("[mail]the send watch did not read or/: %v", err)
+			}
 		}
 		if mailboxId, err := self.mailboxId(); err == nil && mailboxId != followedRepoId {
 			if stopFollow != nil {
@@ -511,7 +534,7 @@ func (self *MailClient) runSendWatch(run *mailComponentRun, watch *mailSendWatch
 		case <-run.ctx.Done():
 			return
 		case <-watch.wake:
-		case <-self.clock.After(self.outboxSettings().SendWatchInterval):
+		case <-self.clock.After(wait):
 		}
 	}
 }
@@ -534,8 +557,9 @@ func (self *mailEvsClientParts) follow(ctx context.Context, repoId Id, paths []s
 }
 
 // A subscription to mailboxId's or/ whose changes call wake, leased on a goroutine of its own, since a lease may wait
-// on evs; nil where the parts follow nothing, as a test's stand-ins. What it answers ends the subscription and waits
-// for its goroutine.
+// on evs, and asked for again while it is refused; nil where the parts follow nothing, as a test's stand-ins. It calls
+// wake once it stands, for what changed after the last read and before it. What it answers ends the subscription and
+// waits for its goroutine.
 func (self *MailClient) followOutcomes(ctx context.Context, mailboxId Id, wake func()) func() {
 	_, parts, err := self.bound()
 	if err != nil {
@@ -549,15 +573,26 @@ func (self *MailClient) followOutcomes(ctx context.Context, mailboxId Id, wake f
 	ended := make(chan struct{})
 	go func() {
 		defer close(ended)
-		stop, err := follower.follow(followCtx, mailboxId, []string{mailOutcomeFamily}, wake)
-		if err != nil {
-			if followCtx.Err() == nil && self.log.V(1).Enabled() {
-				self.log.Infof("[mail]the send watch follows or/ on its interval alone: %v", err)
+		settings := self.outboxSettings()
+		retry := settings.SendWatchRetryInterval
+		for {
+			stop, err := follower.follow(followCtx, mailboxId, []string{mailOutcomeFamily}, wake)
+			if err == nil {
+				wake()
+				<-followCtx.Done()
+				stop()
+				return
 			}
-			return
+			if followCtx.Err() == nil && self.log.V(1).Enabled() {
+				self.log.Infof("[mail]the send watch follows or/ on its interval alone for now: %v", err)
+			}
+			select {
+			case <-followCtx.Done():
+				return
+			case <-self.clock.After(retry):
+			}
+			retry = min(2*retry, settings.SendWatchInterval)
 		}
-		<-followCtx.Done()
-		stop()
 	}()
 	return func() {
 		cancel()

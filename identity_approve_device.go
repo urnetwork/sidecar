@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // A member's device admits another one of the member's devices by its sidecar id, after the person compares the safety
 // number both show (§5.6's genesis and safety rows; §7.9's join and retire rows): `ur approve device <sidecar_id>`.
@@ -63,8 +63,9 @@ func (self *Sidecar) memberDeviceAdmissionRequest(ctx context.Context, target Id
 	if target == (Id{}) || target == identity.SidecarId {
 		return nil, nil, ErrDeviceAdmissionTarget
 	}
-	if !self.admitsFor(authority, target, memberId, nil) {
-		return nil, nil, ErrSidecarApprovalAuthority
+	admits := self.admitsFor(authority, target, memberId, nil)
+	if !admits && !self.admitsInvitee(authority, memberId) {
+		return nil, nil, self.admissionRefusal(authority, memberId)
 	}
 	if self.StorageMode() == StorageModeIsland {
 		return nil, nil, ErrDeviceAdmissionIsland
@@ -105,7 +106,21 @@ func (self *Sidecar) memberDeviceAdmissionRequest(ctx context.Context, target Id
 	if err != nil {
 		return nil, nil, err
 	}
-	return &SidecarAdmissionRequest{SidecarId: target, MemberId: memberId, IdentityPublicKey: binding.IdentityPublicKey},
+	request := &SidecarAdmissionRequest{SidecarId: target, MemberId: memberId, IdentityPublicKey: binding.IdentityPublicKey}
+	role, invited, err := self.verifiesInviteJoin(authority, record.InviteJoin, binding, memberId)
+	if err != nil {
+		return nil, nil, err
+	}
+	if invited {
+		request.inviteId = &record.InviteJoin.InviteId
+		request.Capabilities = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED)
+		if _, known := sidecarMemberRole(authority, memberId); !known {
+			request.joinsAs = memberInviteSignedRole(role)
+		}
+	} else if !admits {
+		return nil, nil, self.admissionRefusal(authority, memberId)
+	}
+	return request,
 		&DeviceAdmissionPreview{SafetyNumber: number, NetworkId: identity.NetworkId, MemberId: memberId}, nil
 }
 

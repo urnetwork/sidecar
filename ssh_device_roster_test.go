@@ -98,3 +98,21 @@ func TestSshDeviceProbeInterval(t *testing.T) {
 		t.Fatal("the probe was not refreshed at the interval")
 	}
 }
+
+// Why a device does not answer is told once for each device and cause, and again once it has answered in between.
+func TestSshDeviceProbeTellsACauseOnce(t *testing.T) {
+	probes := &sshDeviceProbes{}
+	laptop, phone := NewId(), NewId()
+	for i, step := range []struct {
+		device Id
+		cause  string
+		told   bool
+	}{
+		{laptop, "", false}, {laptop, "no route", true}, {laptop, "no route", false}, {phone, "no route", true},
+		{laptop, "refused", true}, {laptop, "", false}, {laptop, "refused", true}, {phone, "no route", false},
+	} {
+		if told := probes.newCause(step.device, step.cause); told != step.told {
+			t.Errorf("step %d, the cause %q: told %t", i, step.cause, told)
+		}
+	}
+}

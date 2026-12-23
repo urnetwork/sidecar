@@ -7,10 +7,12 @@ package sidecar
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"maps"
 	"math"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -90,6 +92,9 @@ type templateEvalPlan struct {
 	rates   PickerRates
 	worker  PickerPrice
 	mentor  PickerPrice
+	// Set by evaluate: each arm's runs in the tasks' order, and every guest they used.
+	runs [][]templateEvalRun
+	seen map[Id]bool
 }
 
 // The trusted private reader performs grading after the worker has stopped.
@@ -152,7 +157,7 @@ func (self *templateEvalPlan) prepare(cell templateEvalCell, examples []template
 	mined := 0
 	for _, example := range examples {
 		if !example.manual {
-			if !example.merged || !example.failedBefore || !example.passedAfter || mined >= 40 {
+			if !example.merged || !example.failedBefore || !example.passedAfter || mined >= templateEvalMinedTasks {
 				continue
 			}
 			mined++
@@ -197,6 +202,84 @@ func (self ProgramTemplateEvalPreview) due(previous ProgramTemplateEvalPreview, 
 		then.IsZero() || !now.Before(then.AddDate(0, 1, 0))
 }
 
+// A worker that keeps several runs apart at once. Every agent of a batch has stopped before the first is graded, so no
+// hidden test is anywhere near one that still works.
+type templateEvalBatchWorker interface {
+	templateEvalWorker
+	Batch() int
+}
+
+// One finished run of one arm on one task.
+type templateEvalRun struct {
+	snapshot ProgramEvalSnapshot
+	counts   PickerCounts
+}
+
+// Runs every arm on every task the asked times, each from a guest of its own, and answers them by arm, then by task and
+// repetition. seen holds the guests already used.
+func templateEvalRuns(ctx context.Context, worker templateEvalWorker, arms []string, tasks []ProgramEvalTask, repeats int, seen map[Id]bool) ([][]templateEvalRun, error) {
+	batch := 1
+	if wide, ok := worker.(templateEvalBatchWorker); ok {
+		batch = max(wide.Batch(), 1)
+	}
+	count := len(tasks) * repeats
+	runs := make([][]templateEvalRun, len(arms))
+	for i := range runs {
+		runs[i] = make([]templateEvalRun, count)
+	}
+	for first := 0; first < len(arms)*count; first += batch {
+		last := min(first+batch, len(arms)*count)
+		for at := first; at < last; at++ {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			task := tasks[at%count/repeats]
+			snapshot, err := worker.Admit(ctx, task)
+			if err != nil {
+				return nil, err
+			}
+			if snapshot.Admit(task) != nil || seen[snapshot.Guest] {
+				return nil, ErrProgramEvalEvidence
+			}
+			seen[snapshot.Guest] = true
+			runs[at/count][at%count].snapshot = snapshot
+		}
+		working, stop := context.WithCancel(ctx)
+		errs := make([]error, last-first)
+		var work sync.WaitGroup
+		for at := first; at < last; at++ {
+			work.Go(func() {
+				if errs[at-first] = worker.Work(working, runs[at/count][at%count].snapshot, tasks[at%count/repeats].Name, arms[at/count]); errs[at-first] != nil {
+					stop()
+				}
+			})
+		}
+		work.Wait()
+		stop()
+		// the first to fail stopped the others, whose own errors say only that
+		var failed error
+		for _, err := range errs {
+			if err != nil && (failed == nil || errors.Is(failed, context.Canceled)) {
+				failed = err
+			}
+		}
+		if failed != nil {
+			return nil, failed
+		}
+		for at := first; at < last; at++ {
+			run := &runs[at/count][at%count]
+			var err error
+			if run.counts, err = worker.Grade(ctx, run.snapshot); err != nil {
+				return nil, err
+			}
+			if !run.counts.Valid() {
+				return nil, ErrProgramEvalEvidence
+			}
+		}
+	}
+	return runs, nil
+}
+
 // A budget excess has one ordinary kind 21 path. The host also enforces the
 // actual per-call ceilings, which an estimate or a model cannot increase.
 func (self *templateEvalPlan) evaluate(ctx context.Context, worker templateEvalWorker, budget uint64, raise func(context.Context, uint64) error) (*ProgramTemplateEvalReport, error) {
@@ -215,38 +298,21 @@ func (self *templateEvalPlan) evaluate(ctx context.Context, worker templateEvalW
 	for _, task := range self.tasks {
 		report.Tasks = append(report.Tasks, task.Name)
 	}
-	seen := map[Id]bool{}
-	for _, text := range self.arms {
+	self.seen = map[Id]bool{}
+	var err error
+	if self.runs, err = templateEvalRuns(ctx, worker, self.arms, self.tasks, self.preview.Runs, self.seen); err != nil {
+		return nil, err
+	}
+	for i, text := range self.arms {
 		arm := ProgramTemplateEvalArm{Text: text}
-		var runs []PickerCounts
-		for _, task := range self.tasks {
+		var counts []PickerCounts
+		for t := range self.tasks {
 			passes := 0
-			for range self.preview.Runs {
-				if err := ctx.Err(); err != nil {
-					return nil, err
-				}
-				snapshot, err := worker.Admit(ctx, task)
-				if err != nil {
-					return nil, err
-				}
-				if snapshot.Admit(task) != nil || seen[snapshot.Guest] {
-					return nil, ErrProgramEvalEvidence
-				}
-				seen[snapshot.Guest] = true
-				if err := worker.Work(ctx, snapshot, task.Name, text); err != nil {
-					return nil, err
-				}
-				counts, err := worker.Grade(ctx, snapshot)
-				if err != nil {
-					return nil, err
-				}
-				if !counts.Valid() {
-					return nil, ErrProgramEvalEvidence
-				}
-				if counts.Passed {
+			for _, run := range self.runs[i][t*self.preview.Runs : (t+1)*self.preview.Runs] {
+				if run.counts.Passed {
 					passes++
 				}
-				runs = append(runs, counts)
+				counts = append(counts, run.counts)
 			}
 			arm.TaskMeans = append(arm.TaskMeans, float64(passes)/float64(self.preview.Runs))
 			if passes == self.preview.Runs {
@@ -254,9 +320,7 @@ func (self *templateEvalPlan) evaluate(ctx context.Context, worker templateEvalW
 			}
 		}
 		arm.PassAll /= float64(len(self.tasks))
-		var err error
-		arm.Metrics, err = self.rates.Score(self.worker, self.mentor, runs)
-		if err != nil {
+		if arm.Metrics, err = self.rates.Score(self.worker, self.mentor, counts); err != nil {
 			return nil, err
 		}
 		report.Arms = append(report.Arms, arm)

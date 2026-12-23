@@ -1,12 +1,13 @@
 //go:build !ios_extension && !sidecar_http
 
 // human_input, what a run's views and its record keep of a stand-in (DESIGN-COMPUTE §7.6, §37.17, §37.22): that it
-// waits for the person, was answered or was declined, with its label and kind, the call it fills, where the value goes,
-// and once answered the device, the time and how each value was filled. Never the value, its hash or the proof
-// (QD-2000), and never anything a view could answer by: ur's own dialog alone does that.
+// waits for the person, was answered or was declined, the call it fills, and once answered who by, on which device, when
+// and how each value was filled. Never the value, its hash or the proof (QD-2000), never the field's label or where the
+// value goes, which the call itself and ur's own dialog say, and never anything a view could answer by.
 //
 // An answer is on record before its call can use it, and an answer that does not record fills nothing. The entry stands
-// beside the run, off the path the model reads.
+// beside the run, off the path the model reads: a session entry of an agent's run, and a hook_event entry, source
+// observed, in an attached harness's, whose calls wait at the dialog itself (recordHeldHumanInput).
 
 package sidecar
 
@@ -18,6 +19,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The event's type, and its record entry's customType.
@@ -32,7 +35,7 @@ const (
 	HarnessHumanInputDeclined HarnessHumanInputState = "declined"
 )
 
-// How a field was filled (§37.17).
+// How a field was filled (§37.17): typed, or picked from what the person kept.
 const (
 	// The person typed it for this call.
 	HarnessHumanFilledTyped = "typed"
@@ -50,28 +53,29 @@ const (
 	harnessHumanWhyExpired = "expired"
 	// The person answered, and the call was no longer the one they saw, or was refused before it took the answer.
 	harnessHumanWhyChanged = "changed"
+	// The call that waited at the dialog, its run, or the device's own standing to ask ended before the person answered.
+	harnessHumanWhyEnded = "ended"
 )
 
-// One stand-in of the call, by what the person was asked.
+// One stand-in of the call, in the order the person was asked, with how it was filled once it was.
 type HarnessHumanInputField struct {
-	Kind   string `json:"kind,omitempty"`
-	Label  string `json:"label"`
-	Saved  bool   `json:"saved,omitempty"`
 	Filled string `json:"filled,omitempty"`
 }
 
 // What human_input and its record entry carry. The event's envelope and the entry's header name the agent.
 type HarnessHumanInput struct {
-	State       HarnessHumanInputState    `json:"state"`
-	RunId       Id                        `json:"run"`
-	CallId      string                    `json:"call"`
-	ToolName    string                    `json:"tool"`
-	Fields      []*HarnessHumanInputField `json:"fields"`
-	Destination HumanDestination          `json:"destination"`
-	Tainted     bool                      `json:"tainted"`
-	// The device whose dialog asks, and the person's own (§37.15).
-	DeviceId Id        `json:"device"`
-	At       time.Time `json:"at"`
+	State    HarnessHumanInputState    `json:"state"`
+	RunId    Id                        `json:"run"`
+	CallId   string                    `json:"call"`
+	ToolName string                    `json:"tool"`
+	Fields   []*HarnessHumanInputField `json:"fields"`
+	Tainted  bool                      `json:"tainted"`
+	// The person asked, zero where the dialog is bound to no member.
+	MemberId Id `json:"member"`
+	// The device whose dialog asks, and the person's own (§37.15), with what they called it then where that is known.
+	DeviceId   Id        `json:"device"`
+	DeviceName string    `json:"device_name,omitempty"`
+	At         time.Time `json:"at"`
 	// Set for a declined one alone.
 	Why string `json:"why,omitempty"`
 }
@@ -94,12 +98,10 @@ func (self *HarnessEvent) HumanInput() *HarnessHumanInput {
 func newHarnessHumanInput(state HarnessHumanInputState, callId string, request *HumanInputRequest, at time.Time) *HarnessHumanInput {
 	input := &HarnessHumanInput{
 		State: state, RunId: request.RunId, CallId: callId, ToolName: request.Tool, Fields: []*HarnessHumanInputField{},
-		Destination: request.Destination, Tainted: request.Tainted, DeviceId: request.DeviceId, At: at,
+		Tainted: request.Tainted, MemberId: request.MemberId, DeviceId: request.DeviceId, DeviceName: request.DeviceName, At: at,
 	}
-	// the dialog's warning can name where another saved value goes, which is the person's alone
-	input.Destination.Warning = ""
-	for _, field := range request.Fields {
-		input.Fields = append(input.Fields, &HarnessHumanInputField{Kind: field.Kind, Label: field.Label, Saved: field.Saved})
+	for range request.Fields {
+		input.Fields = append(input.Fields, &HarnessHumanInputField{})
 	}
 	return input
 }
@@ -133,13 +135,14 @@ func harnessHumanInputEntry(entry *HarnessPiEntry) bool {
 
 // Records how every stand-in of the call was filled, before the call can use a value. fields are the call's own, afresh
 // what the dialog asked in place of one saved for another destination, and standIns the ones the person was asked for.
-// A caller outside a run's agent has no record here.
-func (self *HarnessCall) humanFilled(ctx context.Context, request *HumanInputRequest, fields []HumanInputField,
+// call is nil for one with no agent of ur's, whose run HumanInputSettings.Record keeps it beside.
+func (self *HumanInput) recordFilled(ctx context.Context, call *HarnessCall, request *HumanInputRequest, fields []HumanInputField,
 	afresh map[HumanInputField]HumanInputField, standIns []HumanInputField) error {
-	if self == nil || self.agent == nil {
-		return nil
+	clock, callId := self.settings.Clock, ""
+	if call != nil && call.agent != nil {
+		clock, callId = call.agent.harness.clock, call.toolCallId
 	}
-	input := newHarnessHumanInput(HarnessHumanInputAnswered, self.toolCallId, request, self.agent.harness.clock.Now())
+	input := newHarnessHumanInput(HarnessHumanInputAnswered, callId, request, clock.Now())
 	input.Fields = []*HarnessHumanInputField{}
 	for _, field := range fields {
 		shown := field
@@ -152,9 +155,54 @@ func (self *HarnessCall) humanFilled(ctx context.Context, request *HumanInputReq
 		} else if slices.Contains(standIns, field) {
 			filled = HarnessHumanFilledTyped
 		}
-		input.Fields = append(input.Fields, &HarnessHumanInputField{Kind: shown.Kind, Label: shown.Label, Saved: shown.Saved, Filled: filled})
+		input.Fields = append(input.Fields, &HarnessHumanInputField{Filled: filled})
 	}
-	return self.agent.recordHumanInput(ctx, input)
+	if call != nil && call.agent != nil {
+		return call.agent.recordHumanInput(ctx, input)
+	}
+	if self.settings.Record == nil || request.Own {
+		return nil
+	}
+	return self.settings.Record(ctx, request.AgentId, input)
+}
+
+// Records that a held call's stand-ins were not filled, as humanDeclined does a parked one's. The caller logs nothing of
+// it, so Record does.
+func (self *HumanInput) recordUnfilled(ctx context.Context, request *HumanInputRequest, why string) {
+	if self.settings.Record == nil || request.Own {
+		return
+	}
+	input := newHarnessHumanInput(HarnessHumanInputDeclined, "", request, self.settings.Clock.Now())
+	input.Why = why
+	// a caller that left was still asked
+	_ = self.settings.Record(context.WithoutCancel(ctx), request.AgentId, input)
+}
+
+// Seals input beside the run it names, an attached harness's: a hook_event entry of the daemon's own, source observed,
+// which the member's vault alone holds. A run whose harness sent no hook may have no file here, and has its entry too.
+func (self *Sidecar) recordHeldHumanInput(ctx context.Context, agentId Id, input *HarnessHumanInput) error {
+	err := func() error {
+		record, err := self.Record()
+		if err != nil {
+			return err
+		}
+		payload, err := json.Marshal(input)
+		if err != nil {
+			return err
+		}
+		runId := input.RunId
+		draft := &RecordDraft{Kind: RecordKindHookEvent, Source: RecordSourceObserved, RunId: &runId, TimeMillis: input.At.UnixMilli(),
+			Body: &protocol.HookEventBody{Event: string(HarnessEventHumanInput), Payload: payload}}
+		if agentId != (Id{}) {
+			draft.AgentId = &agentId
+		}
+		_, err = record.Writer().Append(draft)
+		return err
+	}()
+	if err != nil {
+		self.log.Warningf("[human]a private input was not recorded: %v", err)
+	}
+	return err
 }
 
 // Records that entry's stand-ins were not filled. The call never ran either way, so a record that fails is logged.
@@ -174,36 +222,38 @@ func (self *harnessParkedCalls) humanUnused(ctx context.Context, entry *harnessP
 	}
 }
 
-// One stand-in as a line. The label is the agent's words and the destination is where the value goes.
+// One call's stand-ins as a line, by how many there are and how each was filled.
 func renderHarnessHumanInput(event *HarnessEvent) ([]string, error) {
 	input := event.HumanInput()
 	if input == nil {
 		return nil, ErrHarnessEventInvalid
 	}
-	fields := []string{}
-	for _, field := range input.Fields {
-		text := fmt.Sprintf("%q", field.Label)
-		if field.Kind != "" {
-			text += " (" + field.Kind + ")"
-		}
-		if field.Filled != "" {
-			text += ", " + field.Filled
-		}
-		fields = append(fields, text)
+	tool, asked := HarnessSanitizeLine(input.ToolName), ""
+	if count := len(input.Fields); 1 < count {
+		asked = fmt.Sprintf(" (%d fields)", count)
 	}
-	asked, tool, origin := strings.Join(fields, "; "), HarnessSanitizeLine(input.ToolName), HarnessSanitizeLine(input.Destination.Origin)
 	switch input.State {
 	case HarnessHumanInputWaiting:
 		lines := []string{}
 		if input.Tainted {
 			lines = append(lines, "This run read outside content. Check where this goes.")
 		}
-		return append(lines, fmt.Sprintf("%s waits for your private input: %s, to %s", tool, asked, origin)), nil
+		return append(lines, fmt.Sprintf("%s waits for your private input%s", tool, asked)), nil
 	case HarnessHumanInputAnswered:
-		return []string{fmt.Sprintf("%s was given your private input on device %s at %s: %s, to %s", tool, input.DeviceId,
-			input.At.Format("15:04"), asked, origin)}, nil
+		device := HarnessSanitizeLine(input.DeviceName)
+		if device == "" {
+			device = "device " + input.DeviceId.String()
+		}
+		filled := []string{}
+		for _, field := range input.Fields {
+			if field.Filled != "" {
+				filled = append(filled, HarnessSanitizeLine(field.Filled))
+			}
+		}
+		return []string{fmt.Sprintf("%s was given your private input on %s at %s: %s", tool, device,
+			input.At.Format("15:04"), strings.Join(filled, ", "))}, nil
 	case HarnessHumanInputDeclined:
-		return []string{fmt.Sprintf("%s was given no private input (%s): %s", tool, HarnessSanitizeLine(input.Why), asked)}, nil
+		return []string{fmt.Sprintf("%s was given no private input%s: %s", tool, asked, HarnessSanitizeLine(input.Why))}, nil
 	}
 	return nil, ErrHarnessEventInvalid
 }

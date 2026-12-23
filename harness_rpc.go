@@ -96,6 +96,7 @@ const (
 	HarnessRpcQuestions       = "ur_questions"
 	HarnessRpcThread          = "ur_thread"
 	HarnessRpcModels          = "ur_models"
+	HarnessRpcThreadWork      = "ur_thread_work"
 )
 
 // A response line's type, and the command Pi's response names for a line that did not parse.
@@ -117,7 +118,7 @@ var (
 	}
 	harnessRpcManageCommands = append(slices.Clone(harnessRpcManageAgentCommands),
 		HarnessRpcListAgents, HarnessRpcHosts, HarnessRpcLaunchAgent, HarnessRpcManageSubscribe, HarnessRpcUiResponse, HarnessRpcContinue,
-		HarnessRpcAnswerQuestion, HarnessRpcModels)
+		HarnessRpcAnswerQuestion, HarnessRpcModels, HarnessRpcThreadWork)
 )
 
 var (
@@ -236,7 +237,7 @@ func ParseHarnessRpcCommand(line []byte) (*HarnessRpcCommand, json.RawMessage, e
 		return nil, nil, fmt.Errorf("%w: no type", ErrHarnessRpcMalformed)
 	}
 	switch command.Type {
-	case HarnessRpcLaunchAgent, HarnessRpcContinue, HarnessRpcDeadline, HarnessRpcQuestions, HarnessRpcThread, HarnessRpcModels:
+	case HarnessRpcLaunchAgent, HarnessRpcContinue, HarnessRpcDeadline, HarnessRpcQuestions, HarnessRpcThread, HarnessRpcModels, HarnessRpcThreadWork:
 		// A launch, a continuation or a person's own act cannot inherit Pi's last-value rule for repeated fields.
 		if _, err := CanonicalJson(line); err != nil {
 			return nil, nil, ErrHarnessRpcMalformed

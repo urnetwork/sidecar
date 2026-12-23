@@ -116,22 +116,32 @@ func ComputeAccountReviewInTx(env operator.Env, ctx context.Context, tx operator
 	if err != nil || len(accounts) == 0 {
 		return nil, err
 	}
-	review := &ComputeAccountReview{Account: accounts[0]}
+	stateTime, err := ComputeAccountStateTimeInTx(env, ctx, tx, networkId)
+	if err != nil {
+		return nil, err
+	}
+	return &ComputeAccountReview{Account: accounts[0], StateTime: stateTime}, nil
+}
+
+// When networkId's account entered the state it has, in tx; nil where no change of a state set it, and for a network
+// with none.
+func ComputeAccountStateTimeInTx(env operator.Env, ctx context.Context, tx operator.DbTx, networkId operator.Id) (*time.Time, error) {
 	rows, err := tx.Query(ctx, `SELECT state_time FROM compute_account WHERE network_id = $1`, networkId)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
+	var stateTime *time.Time
 	if rows.Next() {
-		if err := rows.Scan(&review.StateTime); err != nil {
+		if err := rows.Scan(&stateTime); err != nil {
 			return nil, err
 		}
 	}
-	if review.StateTime != nil {
-		stateTime := review.StateTime.UTC()
-		review.StateTime = &stateTime
+	if stateTime != nil {
+		utc := stateTime.UTC()
+		stateTime = &utc
 	}
-	return review, rows.Err()
+	return stateTime, rows.Err()
 }
 
 // Sets networkId's state and floor in tx, its version raised by one and update_time now; where the state changes, its

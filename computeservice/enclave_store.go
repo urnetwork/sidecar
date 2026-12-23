@@ -55,6 +55,10 @@ type EnclaveRecord struct {
 
 	stateSequence int64
 	tryCount      int
+	// a review's alone: this is the enclave's last incarnation, and its network's account is closed
+	accountClosed bool
+	// a launch's alone, written with its row: what its charges name, read by EnclaveChargeRows
+	charge *EnclaveChargeTerms
 }
 
 // The committed billing window and the price pinned when this incarnation was requested.
@@ -350,18 +354,25 @@ func (self *EnclaveStore) accept(ctx context.Context, requested *EnclaveRecord, 
 		if authorization := requested.Authorization; authorization != nil {
 			approvalId, approvalUse, effectKey = &authorization.ApprovalId, &authorization.Use, authorization.EffectKey[:]
 		}
+		var chargeMemberId *sidecar.Id
+		var catalogVersion, priceRead, chargeCost *int64
+		if charge := requested.charge; charge != nil {
+			chargeMemberId, catalogVersion, priceRead, chargeCost = &charge.MemberId, &charge.CatalogVersion, &charge.PriceRead, &charge.CostPerHourNanoUsd
+		}
 		inserted, err := tx.Exec(ctx, `
 			INSERT INTO compute_enclave (enclave_id, incarnation, network_id, sponsor_sidecar_id, shape, provider,
 				role, label, egress_mode, price_per_hour_nano_usd, bootstrap_sha256, approval_id, approval_use,
-				effect_key, state, state_time, create_time, try_count, month_off)
+				effect_key, state, state_time, create_time, try_count, month_off,
+				charge_member_id, charge_catalog_version, charge_price_read, charge_cost_per_hour_nano_usd)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $16, $17, coalesce($18::boolean, (
 				SELECT month_off FROM compute_enclave WHERE enclave_id = $1 AND network_id = $3 ORDER BY incarnation DESC LIMIT 1
-			), false))
+			), false), $19, $20, $21, $22)
 			ON CONFLICT DO NOTHING
 		`, ref.EnclaveId, int64(ref.Incarnation), ref.NetworkId, requested.SponsorSidecarId, requested.ShapeId,
 			int16(provider), int16(requested.Role), string(sidecar.ComputeLabelNone), string(requested.Egress),
 			requested.PricePerHourNanoUsd, requested.BootstrapSha256[:], approvalId, approvalUse, effectKey,
-			int16(enclaveRequested), requested.CreatedTime, requested.tryCount, limits.monthOff)
+			int16(enclaveRequested), requested.CreatedTime, requested.tryCount, limits.monthOff,
+			chargeMemberId, catalogVersion, priceRead, chargeCost)
 		if err != nil {
 			return err
 		}
@@ -587,6 +598,22 @@ func (self *EnclaveStore) withLockedRecord(ctx context.Context, lease *enclaveLe
 		return nil, err
 	}
 	return record, nil
+}
+
+// Moves only a running row's time forward, under its row lock and without the enclave's lease. A row in another state,
+// or one heard from later, stays as it is.
+func (self *EnclaveStore) seen(ctx context.Context, ref EnclaveIncarnation, at time.Time) error {
+	db, err := self.env.Db()
+	if err != nil {
+		return err
+	}
+	return db.Tx(ctx, func(tx operator.DbTx) error {
+		_, err := tx.Exec(ctx, `UPDATE compute_enclave SET last_seen_time = $1
+			WHERE enclave_id = $2 AND incarnation = $3 AND network_id = $4 AND state = $5
+			AND (last_seen_time IS NULL OR last_seen_time < $1)`,
+			at, ref.EnclaveId, int64(ref.Incarnation), ref.NetworkId, int16(enclaveRunning))
+		return err
+	})
 }
 
 // Updates one fenced incarnation. A state change appends its event in the same transaction.

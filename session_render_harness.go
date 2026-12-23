@@ -3,10 +3,9 @@
 // harness-3 renders a request from its journaled Pi v3 entries, their trust and
 // the call's params (DESIGN-COMPUTE §24.6). It adds the meter to the tool
 // result that holds it (§7.4), its cached input with its share of all input
-// (DESIGN-SECOND-PASS.md entry 25 §50.5, Q-CACHE-1). Contexts without a meter
-// render as before. harness-2 renders the same with the meter as it was before
-// the share, `(cached %s)`, for calls recorded before it, and harness-1 replays
-// calls recorded before the meter.
+// (DESIGN-SECOND-PASS.md entry 25 §50.5, Q-CACHE-1). It is the only renderer of
+// the Harness's calls this build holds: a call recorded by an earlier one reads
+// unverifiable (QD-1631).
 //
 //	context   the path from the input node to its root; the newest compaction on it, its summary first, then the
 //	          messages from its firstKeptEntryId on, the rest staying in the tree; system messages on the path up to
@@ -39,14 +38,8 @@ import (
 	"strings"
 )
 
-const (
-	// The id found on calls recorded before the meter.
-	SessionRendererHarness1 = "harness-1"
-	// The id found on calls recorded before the meter showed the run's cached share.
-	SessionRendererHarness2 = "harness-2"
-	// This release's Harness renderer.
-	SessionRendererHarness3 = "harness-3"
-)
+// This release's Harness renderer.
+const SessionRendererHarness3 = "harness-3"
 
 // A verified call carries the origin decision it used for these tool results.
 // It is renderer metadata and never becomes a provider request parameter.
@@ -73,7 +66,7 @@ const (
 	sessionHarnessSectionLast  = "instructions"
 )
 
-// The words a compaction's and a branch's summary open with, which harness-1's goldens pin.
+// The words a compaction's and a branch's summary open with, which the goldens pin.
 const (
 	sessionHarnessCompactionLead = "The conversation before this point was compacted into this summary:\n\n"
 	sessionHarnessBranchLead     = "This conversation came back from a branch, summarized:\n\n"
@@ -86,11 +79,9 @@ var sessionHarnessRequestFields = []string{
 	"binding", "budget",
 }
 
-// Registers this release's renderer of the Harness's calls, and those that replay calls recorded before it.
+// Registers this release's renderer of the Harness's calls, and no earlier one (QD-1631).
 func init() {
 	RegisterSessionRenderer(sessionHarnessRenderer{})
-	RegisterSessionRenderer(sessionHarness2Renderer{})
-	RegisterSessionRenderer(sessionHarness1Renderer{})
 }
 
 // The current request renderer for journaled Pi entries.
@@ -99,24 +90,6 @@ type sessionHarnessRenderer struct{}
 // Returns the renderer id recorded with a newly rendered Harness call.
 func (sessionHarnessRenderer) Id() string {
 	return SessionRendererHarness3
-}
-
-// Replays calls recorded before the meter showed its cached share: the current renderer's rows, the meter without it.
-type sessionHarness2Renderer struct{}
-
-// Returns the identifier those calls were recorded with.
-func (sessionHarness2Renderer) Id() string {
-	return SessionRendererHarness2
-}
-
-// See sessionHarnessRenderer.Context.
-func (sessionHarness2Renderer) Context(path []*SessionRenderNode, systemNodeId *Id, _ func(nodeId Id) (*SessionRenderNode, bool)) (*SessionRenderInput, error) {
-	return sessionHarnessContext(path, systemNodeId, true)
-}
-
-// See sessionHarnessRenderer.Render, the meter without its share.
-func (sessionHarness2Renderer) Render(context *SessionRenderContext) (*InferRequest, error) {
-	return sessionHarnessRender(context, SessionRendererHarness2, false)
 }
 
 // Stamps a Harness journal node's trust on its entry (the file header's trust row): an untrusted node's entry gains
@@ -162,23 +135,18 @@ func sessionHarnessIsSystem(entry *HarnessPiEntry) bool {
 
 // The context of a Harness call (the file header's context row): path is the input node's path, its root first.
 func (sessionHarnessRenderer) Context(path []*SessionRenderNode, systemNodeId *Id, _ func(nodeId Id) (*SessionRenderNode, bool)) (*SessionRenderInput, error) {
-	return sessionHarnessContext(path, systemNodeId, true)
+	return sessionHarnessContext(path, systemNodeId)
 }
 
 // The request (the file header's rows).
 func (sessionHarnessRenderer) Render(context *SessionRenderContext) (*InferRequest, error) {
-	return sessionHarnessRender(context, SessionRendererHarness3, true)
-}
-
-// The request as the renderer of id renders it, its meters with their cached share where meterShare.
-func sessionHarnessRender(context *SessionRenderContext, id string, meterShare bool) (*InferRequest, error) {
 	params := &sessionHarnessCallParams{}
 	request := &params.InferRequest
 	if len(context.Params) != 0 {
 		decoder := json.NewDecoder(bytes.NewReader(context.Params))
 		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(params); err != nil {
-			return nil, fmt.Errorf("%w: params %s does not take: %v", ErrSessionRenderRefused, id, err)
+			return nil, fmt.Errorf("%w: params %s does not take: %v", ErrSessionRenderRefused, SessionRendererHarness3, err)
 		}
 		if request.Messages != nil || request.Tools != nil {
 			return nil, fmt.Errorf("%w: params that hold messages or tools", ErrSessionRenderRefused)
@@ -201,7 +169,7 @@ func sessionHarnessRender(context *SessionRenderContext, id string, meterShare b
 		untrustedResults[id] = true
 	}
 	for _, node := range context.Nodes {
-		message, err := sessionHarnessMessage(node, untrustedResults[node.NodeId], meterShare)
+		message, err := sessionHarnessMessage(node, untrustedResults[node.NodeId])
 		if err != nil {
 			return nil, err
 		}
@@ -345,8 +313,7 @@ func sessionHarnessFence(item *SessionRenderItem, text string) string {
 }
 
 // The message a context node renders to, nil for none. A node is untrusted where its entry says so, or its caller does.
-// A meter shows its cached share where meterShare (harness-3), and not where harness-2 replays a call.
-func sessionHarnessMessage(item *SessionRenderItem, untrustedWriter bool, meterShare bool) (*InferMessage, error) {
+func sessionHarnessMessage(item *SessionRenderItem, untrustedWriter bool) (*InferMessage, error) {
 	entry, err := sessionHarnessEntryOf(item.Item)
 	if err != nil {
 		return nil, err
@@ -441,7 +408,7 @@ func sessionHarnessMessage(item *SessionRenderItem, untrustedWriter bool, meterS
 		}
 		if !untrustedWriter {
 			if meter := message.TurnMeter(); meter != nil {
-				parts = append(parts, &InferPart{Kind: InferPartText, Text: "\n" + meter.text(meterShare)})
+				parts = append(parts, &InferPart{Kind: InferPartText, Text: "\n" + meter.Text()})
 			}
 		}
 		return &InferMessage{Role: InferRoleTool, ToolCallId: message.ToolCallId(), Parts: parts}, nil
@@ -464,23 +431,12 @@ func sessionHarnessMessage(item *SessionRenderItem, untrustedWriter bool, meterS
 	return nil, nil
 }
 
-// Reads older Harness journals using their original context selection rules.
-type sessionHarness1Renderer struct{}
-
-// Returns the identifier stored in legacy Harness journal entries.
-func (sessionHarness1Renderer) Id() string { return SessionRendererHarness1 }
-
-// Selects the legacy Harness input without recognizing the newer packed-work envelope.
-func (sessionHarness1Renderer) Context(path []*SessionRenderNode, systemNodeId *Id, _ func(nodeId Id) (*SessionRenderNode, bool)) (*SessionRenderInput, error) {
-	return sessionHarnessContext(path, systemNodeId, false)
-}
-
 // Selects system entries and context after the last compaction while preserving the original journal nodes.
-func sessionHarnessContext(path []*SessionRenderNode, systemNodeId *Id, packedWork bool) (*SessionRenderInput, error) {
+func sessionHarnessContext(path []*SessionRenderNode, systemNodeId *Id) (*SessionRenderInput, error) {
 	entries := make([]*HarnessPiEntry, 0, len(path))
 	for _, node := range path {
 		item := node.Item
-		if packedWork && sessionHasPackedWorkArguments(item) {
+		if sessionHasPackedWorkArguments(item) {
 			// This copy is only for structural selection. The input below keeps
 			// the original item and part pointers for hash, send and display.
 			restored, err := SessionItemRestore(item, node.Parts, nil)
@@ -534,237 +490,4 @@ func sessionHarnessContext(path []*SessionRenderNode, systemNodeId *Id, packedWo
 		input.Nodes = append(input.Nodes, path[i])
 	}
 	return input, nil
-}
-
-// The request (the file header's rows).
-func (sessionHarness1Renderer) Render(context *SessionRenderContext) (*InferRequest, error) {
-	request := &InferRequest{}
-	if len(context.Params) != 0 {
-		decoder := json.NewDecoder(bytes.NewReader(context.Params))
-		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(request); err != nil {
-			return nil, fmt.Errorf("%w: params harness-1 does not take: %v", ErrSessionRenderRefused, err)
-		}
-		if request.Messages != nil || request.Tools != nil {
-			return nil, fmt.Errorf("%w: params that hold messages or tools", ErrSessionRenderRefused)
-		}
-	}
-	system, tools, err := sessionHarness1System(context.System)
-	if err != nil {
-		return nil, err
-	}
-	if system != "" {
-		request.Messages = append(request.Messages, &InferMessage{Role: InferRoleSystem, Parts: []*InferPart{{Kind: InferPartText, Text: system}}})
-	}
-	request.Tools = tools
-	for _, node := range context.Nodes {
-		message, err := sessionHarness1Message(node)
-		if err != nil {
-			return nil, err
-		}
-		if message != nil {
-			request.Messages = append(request.Messages, message)
-		}
-	}
-	return request, nil
-}
-
-// The system text and the tools of the system messages in force: the first whole, each later one a patch.
-func sessionHarness1System(items []*SessionRenderItem) (string, []*InferTool, error) {
-	sectionTexts := map[string]string{}
-	toolNames := []string{}
-	toolsByName := map[string]*InferTool{}
-	for _, item := range items {
-		entry, err := sessionHarnessEntryOf(item.Item)
-		if err != nil {
-			return "", nil, err
-		}
-		message := entry.Message()
-		if message == nil || message.Role() != HarnessPiRoleSystem {
-			return "", nil, fmt.Errorf("%w: a system node that is no system message", ErrSessionRenderRefused)
-		}
-		if raw := message.Field("sections"); raw != nil {
-			sections := map[string]string{}
-			if err := json.Unmarshal(raw, &sections); err != nil {
-				return "", nil, fmt.Errorf("%w: a system message's sections: %v", ErrSessionRenderRefused, err)
-			}
-			for name, text := range sections {
-				sectionTexts[name] = text
-			}
-		}
-		if raw := message.Field("toolsAdded"); raw != nil {
-			added := []*HarnessPiTool{}
-			if err := json.Unmarshal(raw, &added); err != nil {
-				return "", nil, fmt.Errorf("%w: a system message's tools: %v", ErrSessionRenderRefused, err)
-			}
-			for _, tool := range added {
-				schema, err := sessionHarness1Json(tool.Parameters)
-				if err != nil {
-					return "", nil, err
-				}
-				if _, held := toolsByName[tool.Name]; !held {
-					toolNames = append(toolNames, tool.Name)
-				}
-				toolsByName[tool.Name] = &InferTool{Name: tool.Name, Description: tool.Description, Schema: schema}
-			}
-		}
-	}
-	names := []string{}
-	for name := range sectionTexts {
-		if name != sessionHarnessSectionFirst && name != sessionHarnessSectionLast {
-			names = append(names, name)
-		}
-	}
-	slices.Sort(names)
-	if _, ok := sectionTexts[sessionHarnessSectionFirst]; ok {
-		names = append([]string{sessionHarnessSectionFirst}, names...)
-	}
-	if _, ok := sectionTexts[sessionHarnessSectionLast]; ok {
-		names = append(names, sessionHarnessSectionLast)
-	}
-	texts := []string{}
-	for _, name := range names {
-		if text := sectionTexts[name]; text != "" {
-			texts = append(texts, text)
-		}
-	}
-	var tools []*InferTool
-	for _, name := range toolNames {
-		tools = append(tools, toolsByName[name])
-	}
-	return strings.Join(texts, "\n\n"), tools, nil
-}
-
-// JSON in RFC 8785 form, nil for none; a value that is no JSON kept as written, as a string, as Pi keeps a model's.
-func sessionHarness1Json(value json.RawMessage) (json.RawMessage, error) {
-	if len(value) == 0 {
-		return nil, nil
-	}
-	canonical, err := CanonicalJson(value)
-	if err != nil {
-		quoted, err := json.Marshal(string(value))
-		if err != nil {
-			return nil, err
-		}
-		return quoted, nil
-	}
-	return canonical, nil
-}
-
-// A content block list's parts: its text blocks joined as one text part, then its images, in order. The text is
-// fenced where the node is untrusted.
-func sessionHarness1Parts(blocks []*HarnessPiBlock, item *SessionRenderItem) []*InferPart {
-	texts := []string{}
-	images := []*InferPart{}
-	for _, block := range blocks {
-		switch block.Type() {
-		case HarnessPiBlockText:
-			texts = append(texts, block.Text())
-		case HarnessPiBlockImage:
-			mediaType := block.object.str("mimeType")
-			data := block.object.str("data")
-			decoded, err := base64.StdEncoding.DecodeString(data)
-			if err != nil {
-				// a request hash's form, a part's reference in place of its bytes: kept as written
-				decoded = []byte(data)
-			}
-			images = append(images, &InferPart{Kind: InferPartImage, MediaType: mediaType, Data: decoded})
-		}
-	}
-	parts := []*InferPart{}
-	if text := strings.Join(texts, ""); text != "" || len(images) == 0 {
-		parts = append(parts, &InferPart{Kind: InferPartText, Text: sessionHarness1Fence(item, text)})
-	}
-	return append(parts, images...)
-}
-
-// text as the model reads it from item: between the markers where item is untrusted.
-func sessionHarness1Fence(item *SessionRenderItem, text string) string {
-	if !item.Untrusted {
-		return text
-	}
-	return HarnessUntrustedText(item.Sender, text)
-}
-
-// The message a context node renders to, nil for none. A node is untrusted where its entry says so, or its caller does.
-func sessionHarness1Message(item *SessionRenderItem) (*InferMessage, error) {
-	entry, err := sessionHarnessEntryOf(item.Item)
-	if err != nil {
-		return nil, err
-	}
-	if untrusted, sender := sessionHarnessEntryTrust(entry); untrusted && !item.Untrusted {
-		marked := *item
-		marked.Untrusted, marked.Sender = true, sender
-		item = &marked
-	}
-	userText := func(text string) *InferMessage {
-		return &InferMessage{Role: InferRoleUser, Parts: []*InferPart{{Kind: InferPartText, Text: sessionHarness1Fence(item, text)}}}
-	}
-	switch entry.Type() {
-	case HarnessPiEntryCompaction:
-		summary, _, _, _ := entry.Compaction()
-		return userText(sessionHarnessCompactionLead + summary), nil
-	case HarnessPiEntryBranchSummary:
-		summary := ""
-		json.Unmarshal(entry.Field("summary"), &summary)
-		return userText(sessionHarnessBranchLead + summary), nil
-	case HarnessPiEntryCustomMessage:
-		content := ""
-		json.Unmarshal(entry.Field("content"), &content)
-		return userText(content), nil
-	case HarnessPiEntryMessage:
-	default:
-		// model and effort changes, usage, custom state and links render nothing
-		return nil, nil
-	}
-	message := entry.Message()
-	if message == nil {
-		return nil, fmt.Errorf("%w: a message entry with no message", ErrSessionRenderRefused)
-	}
-	switch message.Role() {
-	case HarnessPiRoleUser:
-		return &InferMessage{Role: InferRoleUser, Parts: sessionHarness1Parts(message.Blocks(), item)}, nil
-	case HarnessPiRoleAssistant:
-		rendered := &InferMessage{Role: InferRoleAssistant}
-		texts, thinking := []string{}, []string{}
-		for _, block := range message.Blocks() {
-			switch block.Type() {
-			case HarnessPiBlockText:
-				texts = append(texts, block.Text())
-			case HarnessPiBlockThinking:
-				thinking = append(thinking, block.Text())
-			case HarnessPiBlockToolCall:
-				toolCall := block.ToolCall()
-				arguments, err := sessionHarness1Json(toolCall.Arguments)
-				if err != nil {
-					return nil, err
-				}
-				rendered.ToolCalls = append(rendered.ToolCalls, &InferToolCall{Id: toolCall.Id, Name: toolCall.Name, Arguments: string(arguments)})
-			}
-		}
-		if text := strings.Join(texts, ""); text != "" {
-			rendered.Parts = []*InferPart{{Kind: InferPartText, Text: text}}
-		}
-		rendered.Reasoning = strings.Join(thinking, "")
-		if len(rendered.Parts) == 0 && rendered.Reasoning == "" && len(rendered.ToolCalls) == 0 {
-			return nil, nil
-		}
-		return rendered, nil
-	case HarnessPiRoleToolResult:
-		return &InferMessage{Role: InferRoleTool, ToolCallId: message.ToolCallId(), Parts: sessionHarness1Parts(message.Blocks(), item)}, nil
-	case HarnessPiRoleCustom:
-		content := ""
-		json.Unmarshal(message.Field("content"), &content)
-		return userText(content), nil
-	case HarnessPiRoleBashExecution:
-		command := ""
-		json.Unmarshal(message.Field("command"), &command)
-		return userText("$ " + command + "\n" + message.Text()), nil
-	case HarnessPiRoleCompactionSummary:
-		return userText(sessionHarnessCompactionLead + message.Text()), nil
-	case HarnessPiRoleBranchSummary:
-		return userText(sessionHarnessBranchLead + message.Text()), nil
-	}
-	// a system message in the context's nodes, or a role this build does not know: nothing
-	return nil, nil
 }

@@ -82,6 +82,7 @@ func (self *aclCompiler) compileComputeBlock(rows *protocol.AclRows) error {
 	if block.Programs != nil {
 		computeRows.ProgramsShare = block.Programs.Share
 	}
+	computeRows.OwnDeviceAttachOff = block.Harness != nil && !block.Harness.OwnDevices
 	for i, budget := range block.Budgets {
 		for _, subject := range budget.Subjects {
 			atomId, err := self.atom(subject)

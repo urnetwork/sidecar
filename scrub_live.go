@@ -7,10 +7,12 @@
 //	fills     each marker the check writes in a run is kept with its value in the run's fills (ScrubRunFills), in
 //	          this process's memory, never journaled or sealed
 //	service   a fill goes only into ur's own call to the value's own service: FillUrl puts a value into a URL over
-//	          https whose host its kind names (ScrubSettings.KindServiceHosts), in an untainted run
+//	          https whose host its kind names (ScrubSettings.KindServiceHosts), in an untainted run, or in a tainted
+//	          one once the person approved the call that sends it
 //	refused   any other destination gets the marker as written, with a line the person sees: "[REDACTED:github-pat:
-//	          1a2b3c4d] kept back from example.com: not its service"; a tainted run fills nothing (failing closed
-//	          where §37.8 asks the person: the card for that is not built)
+//	          1a2b3c4d] kept back from example.com: not its service"
+//	tainted   FilledKinds says which values a call would send, for web_fetch to put the call to the person
+//	          (fetch_tool.go); ScrubServiceKinds names them on the person's card, which holds no value
 //	echo      Unfill turns a filled value in a result back into its marker before the record, an event or the screen
 //	          sees it, and the next call's check does the same for every decoded form
 //	limit     this keeps a value out of what models read; it can't stop a hijacked shell (§37.8's limit row)
@@ -24,6 +26,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -134,16 +137,30 @@ func scrubHostAllowed(host string, hosts []string) bool {
 	return false
 }
 
+// Whether a URL is one a value may be put into for hosts (the file's service row): over https, at its own port, with no
+// account in it, to one of them.
+func scrubUrlAllowed(parsed *url.URL, hosts []string) bool {
+	return parsed.Scheme == "https" && parsed.User == nil && (parsed.Port() == "" || parsed.Port() == "443") &&
+		scrubHostAllowed(parsed.Hostname(), hosts)
+}
+
 // rawUrl with each marker of this run's fills put back where it may go (the file's service row): over https, to a
-// host its kind names (ScrubSettings.KindServiceHosts), in an untainted run; and a line for the person for each
-// marker kept back. A marker this run
+// host its kind names (ScrubSettings.KindServiceHosts), unless withheld says the run is tainted and its person approved
+// no fill of this call; and a line for the person for each marker kept back. A marker this run
 // holds no value for stays as written, with no line: a continued run reads the value again where it lives.
-func (self *ScrubRunFills) FillUrl(rawUrl string, tainted bool) (string, []string) {
+func (self *ScrubRunFills) FillUrl(rawUrl string, withheld bool) (string, []string) {
+	filled, _, refusals := self.fillUrl(rawUrl, withheld)
+	return filled, refusals
+}
+
+// FillUrl, with how many markers it put back.
+func (self *ScrubRunFills) fillUrl(rawUrl string, withheld bool) (string, int, []string) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if len(self.fills) == 0 || !strings.Contains(rawUrl, "[REDACTED:") {
-		return rawUrl, nil
+		return rawUrl, 0, nil
 	}
+	made := 0
 	parsed, err := url.Parse(rawUrl)
 	host := ""
 	if err == nil {
@@ -161,15 +178,58 @@ func (self *ScrubRunFills) FillUrl(rawUrl string, tainted bool) (string, []strin
 			refusals = append(refusals, fmt.Sprintf("%s kept back: the URL names no host", location))
 		case fill.ambiguous:
 			refusals = append(refusals, fmt.Sprintf("%s kept back: this marker is ambiguous", location))
-		case tainted:
-			refusals = append(refusals, fmt.Sprintf("%s kept back from %s: the run is tainted", location, host))
-		case parsed.Scheme != "https" || parsed.User != nil || (parsed.Port() != "" && parsed.Port() != "443") || !scrubHostAllowed(host, fill.hosts):
+		case !scrubUrlAllowed(parsed, fill.hosts):
+			// said before the taint: no approval sends a value anywhere but its own service
 			refusals = append(refusals, fmt.Sprintf("%s kept back from %s: not its service", location, host))
+		case withheld:
+			refusals = append(refusals, fmt.Sprintf("%s kept back from %s: the run is tainted", location, host))
 		default:
 			filled = strings.Replace(filled, location, url.QueryEscape(string(fill.value)), 1)
+			made += 1
 		}
 	}
-	return filled, refusals
+	return filled, made, refusals
+}
+
+// The kinds of the values a call to rawUrl would put back in an untainted run, each once and in order; empty where it
+// would put back none.
+func (self *ScrubRunFills) FilledKinds(rawUrl string) []string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	kinds := []string{}
+	if len(self.fills) == 0 {
+		return kinds
+	}
+	parsed, err := url.Parse(rawUrl)
+	if err != nil {
+		return kinds
+	}
+	for _, location := range redactMarkerPattern.FindAllString(rawUrl, -1) {
+		fill, ok := self.fills[location]
+		if ok && !fill.ambiguous && scrubUrlAllowed(parsed, fill.hosts) && !slices.Contains(kinds, fill.rule) {
+			kinds = append(kinds, fill.rule)
+		}
+	}
+	return kinds
+}
+
+// The kinds of the markers in rawUrl whose own service its host is, each once and in order: what an approver's card
+// names (§37.8's tainted row), since no approver's device holds the values. Nil settings are DefaultScrubSettings.
+func ScrubServiceKinds(rawUrl string, settings *ScrubSettings) []string {
+	if settings == nil {
+		settings = DefaultScrubSettings()
+	}
+	kinds := []string{}
+	parsed, err := url.Parse(rawUrl)
+	if err != nil {
+		return kinds
+	}
+	for _, location := range redactMarkerPattern.FindAllStringSubmatch(rawUrl, -1) {
+		if kind := location[1]; scrubUrlAllowed(parsed, settings.KindServiceHosts[kind]) && !slices.Contains(kinds, kind) {
+			kinds = append(kinds, kind)
+		}
+	}
+	return kinds
 }
 
 // Masks echoes before they reach the cache, links, tool output or model. Use

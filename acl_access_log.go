@@ -2,9 +2,10 @@
 // the log position of the entry that carried it, so a reader judges a signer's repo admin right at a position, and
 // §7.9's cascade finds what P signed. The rows keep:
 //
-//	admins       RepoCreate's signer, then RepoAdmin's adds; a remove stamps the standing row's removed_at and keeps
-//	             it, so the admin's right before the removal is still told (QD-743), and an add of a sidecar that
-//	             stands replaces its standing row
+//	admins       RepoCreate's signer, or for an agents' enclave's agent repo its sponsor's devices, each row signed by
+//	             the enclave (DESIGN-COMPUTE §16.6), then RepoAdmin's adds; a remove stamps the standing row's
+//	             removed_at and keeps it, so the admin's right before the removal is still told (QD-743), and an add
+//	             of a sidecar that stands replaces its standing row
 //	grants       the newest RepoGrant per subject; a later RepoRevoke of the subject takes it out
 //	shares       the newest EvsShare per subject; a RepoRevoke of the subject takes it out too
 //	revokes      config writers' standing RepoRevokes, one per subject, until a config writer's RepoGrant of that
@@ -74,6 +75,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Why a fold could not take a statement over the repos it was given: its repo is not there, or a RepoCreate's
@@ -146,6 +148,14 @@ func FoldAclRepos(repos []*protocol.AclRepo, entries []AclAccessLogEntry) ([]*pr
 				}
 			}
 			repo.Admins = []*protocol.AclRepoAdminRow{{SidecarId: signer, Signer: signer, At: at}}
+			if verdict.AdminSidecarIds != nil {
+				// an enclave's agent repo (DESIGN-COMPUTE §16.6): the sponsor's devices administer it, and their rows'
+				// signer alone says who created it, so no reader of an admin row takes the enclave for one
+				repo.Admins = []*protocol.AclRepoAdminRow{}
+				for _, sidecarId := range verdict.AdminSidecarIds {
+					repo.Admins = append(repo.Admins, &protocol.AclRepoAdminRow{SidecarId: sidecarId.Bytes(), Signer: signer, At: at})
+				}
+			}
 			ownerBound := aclRepoKindOwnerBound(body.GetKind())
 			if body.GetKind() == protocol.RepoKind_REPO_KIND_MAILCFG && (!verdict.ConfigWriter || aclNetworkMailcfgStands(next)) {
 				// a Team scope's own, its creator's member's: a member device's that writes no config heads (QD-1093),
@@ -439,6 +449,56 @@ func (self *AclState) MemberAgentRepo(memberId Id, repoId Id) bool {
 	return repo != nil && !repo.deleted && repo.kind == protocol.RepoKind_REPO_KIND_AGENT && repo.ownerId == memberId && memberId != (Id{})
 }
 
+// The agents' enclave whose RepoCreate made repo, an agent repo (DESIGN-COMPUTE §16.6): the signer of its earliest
+// standing admin row, where row answers an enclave's admission for it. Only such a RepoCreate writes an admin row an
+// enclave signed, since an enclave signs no RepoAdmin. False for a repo a device created.
+func aclAgentRepoEnclave(repo *protocol.AclRepo, row func(sidecarId Id) *bridge.SidecarRow) (Id, bool) {
+	if repo.GetKind() != protocol.RepoKind_REPO_KIND_AGENT {
+		return Id{}, false
+	}
+	createdAt := aclRepoRowCreatedAt(repo)
+	for _, admin := range repo.GetAdmins() {
+		if !AclRepoAdminStands(admin) || admin.GetAt() != createdAt || bytes.Equal(admin.GetSidecarId(), admin.GetSigner()) {
+			continue
+		}
+		if signerId, err := IdFromBytes(admin.GetSigner()); err == nil && configRowEnclave(row(signerId)) {
+			return signerId, true
+		}
+	}
+	return Id{}, false
+}
+
+// The agents' enclave that created repoId, an agent repo that stands: what lets evs take that enclave's own placing and
+// activation of it (§20.5). False for any other repo.
+func (self *AclState) AgentRepoEnclave(repoId Id) (Id, bool) {
+	repo := self.repos[repoId]
+	if repo == nil || repo.deleted {
+		return Id{}, false
+	}
+	return aclAgentRepoEnclave(repo.row, func(sidecarId Id) *bridge.SidecarRow {
+		if sidecar := self.sidecarState(sidecarId); sidecar != nil {
+			return sidecar.facts.Row
+		}
+		return nil
+	})
+}
+
+// The standing agent repo the agents' enclave enclaveId created under labelMac, the first in log order (firstRepoOfKind):
+// what an incarnation goes on with, rather than file a second RepoCreate, when its creation was cut short. False for none.
+func (self *AclState) EnclaveAgentRepo(enclaveId Id, labelMac []byte) (Id, bool) {
+	if len(labelMac) != AgentRepoLabelMacByteCount {
+		return Id{}, false
+	}
+	return self.firstRepoOfKind(protocol.RepoKind_REPO_KIND_AGENT, func(repo *protocol.AclRepo) bool {
+		repoId, err := IdFromBytes(repo.GetRepoId())
+		if err != nil || subtle.ConstantTimeCompare(repo.GetLabelMac(), labelMac) != 1 {
+			return false
+		}
+		creatorId, ok := self.AgentRepoEnclave(repoId)
+		return ok && creatorId == enclaveId
+	})
+}
+
 // Whether repoId is a standing agent repo of memberId's whose RepoCreate filed labelMac, compared in constant time: the
 // check a reader holding K_label makes that a repo is memberId's agent/<name>, labelMac being AgentRepoLabelKey.Mac of
 // that name (DESIGN-COMPUTE §20.7's cross-member check; QD-1434).
@@ -460,6 +520,36 @@ func aclDropRevokes(revokes []*protocol.AclRepoRevokeRow, subject []byte) []*pro
 // reads these rows alone; only RepoAdminAt reads a removed one, for a position before its removal.
 func AclRepoAdminStands(admin *protocol.AclRepoAdminRow) bool {
 	return admin.GetRemovedAt() == 0
+}
+
+// Whether the sidecar's RepoAdmin row in the repo stands and counts now, whether or not the device itself still stands,
+// for what it signed before it left: every standing row, and in the network's admin inbox only one of an untagged
+// device whose member is an Owner or Admin (aclRepoState.administeredBy).
+func (self *AclState) RepoAdminCounts(repoId Id, sidecarId Id) bool {
+	repo := self.repos[repoId]
+	if repo == nil || !repo.admins[sidecarId] {
+		return false
+	}
+	if repo.row.GetInbox() != protocol.RepoInbox_REPO_INBOX_ADMIN {
+		return true
+	}
+	facts := self.view.Sidecar(sidecarId)
+	return facts != nil && len(facts.TagIds) == 0 && self.memberAdmin(facts.MemberId)
+}
+
+// The repo's standing admins, sorted (QD-743's rows that are not removed).
+func aclRepoStandingAdmins(repo *protocol.AclRepo) []Id {
+	adminIds := []Id{}
+	for _, admin := range repo.GetAdmins() {
+		if !AclRepoAdminStands(admin) {
+			continue
+		}
+		if adminId, err := IdFromBytes(admin.GetSidecarId()); err == nil && !slices.Contains(adminIds, adminId) {
+			adminIds = append(adminIds, adminId)
+		}
+	}
+	slices.SortFunc(adminIds, Id.Cmp)
+	return adminIds
 }
 
 // Whether the rows hold the sidecar as the repo's admin at position: an admin row added at or before it and not removed

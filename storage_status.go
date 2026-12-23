@@ -50,6 +50,9 @@ type SidecarStorageState struct {
 	// "": none; chosen (30 days), change (90 days to move Pro stores) or lapse (90 days with mail), the hosted
 	// store read-only meanwhile; paying restores all (§20.7).
 	GraceKind string
+	// Why a lapse began, for the apps to name (DESIGN-UI.md's ST14): payment_failed, on the device of an Owner or of a
+	// Billing admin alone, as api gives it (§20.7); "" for every other reason, one not known and every other device.
+	GraceReason string
 	// When the hosted copies are deleted; else zero.
 	GraceEnd time.Time
 	// The next warning: 7 and 1 days before a chosen downgrade's end, 30, 7 and 1 for a lapse or plan change; else zero.
@@ -70,6 +73,12 @@ type SidecarStorageState struct {
 	FreeBytes int64
 	// The holder is at its cap, refusing pushes that add payload (§20.7's list).
 	Full bool
+	// A held store takes storage format 2, as its holder turned it on, and deletes a versionless path's replaced content
+	// (Format2Purge) and dropped history (Format2Drop); false on a hosted one, whose operator is URnetwork
+	// (storage_format2.go).
+	Format2      bool
+	Format2Purge bool
+	Format2Drop  bool
 	// This device's cache of a Community store another device holds (§11.11).
 	CacheBytes int64
 	// 0: unbounded.
@@ -91,7 +100,21 @@ type SidecarStorageState struct {
 	Paired int
 	// A pairing waits for the person to compare its safety number on both devices.
 	PairingPending bool
+	// The store an export brought back beside the one in use, one of the StorageRestored values below, and when its
+	// export was taken; "" and the zero time for none, and once it is the store in use (storage_restore.go).
+	Restored       string
+	RestoredExport time.Time
 }
+
+// What the store an export brought back waits for, on every leg.
+const (
+	// Its restore stopped part way: importing the same export again goes on.
+	StorageRestoredUnfinished = "unfinished"
+	// The person's 12 words.
+	StorageRestoredWords = "words"
+	// Its log's admission of this device, which the words asked for: Recovery's window in a personal network.
+	StorageRestoredWindow = "window"
+)
 
 // The kinds QuotaLimits.GraceKind holds, on every leg (§20.7).
 const (
@@ -99,6 +122,9 @@ const (
 	StorageGraceKindChosen = "chosen"
 	StorageGraceKindChange = "change"
 )
+
+// The one reason a grace names (GraceReason): the market said a payment failed.
+const StorageGraceReasonPaymentFailed = "payment_failed"
 
 // §5.4's modes.
 const (
@@ -171,6 +197,8 @@ type sidecarStorageDevice struct {
 	recordLock sync.Mutex
 	// the network the store components were last told is open; the run loop's alone
 	openedFor *Id
+	// a test's app stands in for a phone on a build that is none (storage_phone_testhooks.go)
+	phoneHost bool
 	// Island pairing's engine for the open network, typed in storage_pair.go on the legs that have it.
 	pairingLock       sync.Mutex
 	pairingJournal    sync.Mutex
@@ -215,9 +243,19 @@ func (self *Sidecar) StorageStatus() *SidecarStorageState {
 	return state
 }
 
-// The mode and holder this device derives (StorageMode), and the backup switch storage.state keeps.
+// The other device whose network store this device's clients use, nil where they use none or this device's own, whose
+// holding storageJoinHolder judges (storage_join.go). Nil in a build that joins no store.
+var storageStatusHolderInUse func(sidecar *Sidecar) *Id
+
+// The mode and holder this device derives (StorageMode), and the backup switch storage.state keeps. A device the store's
+// log names next holds the store once a person moved it there: until then the holder told is the one in use.
 func (self *Sidecar) storageBaseState() *SidecarStorageState {
 	mode, holderId, holderName := self.storageModeAndHolder()
+	if mode == StorageModeNetwork && holderId != nil && storageStatusHolderInUse != nil {
+		if inUseId := storageStatusHolderInUse(self); inUseId != nil && *inUseId != *holderId {
+			holderId, holderName = inUseId, ""
+		}
+	}
 	state := &SidecarStorageState{Mode: string(mode)}
 	if mode == StorageModeHosted {
 		return state
@@ -230,16 +268,39 @@ func (self *Sidecar) storageBaseState() *SidecarStorageState {
 		}
 	}
 	state.Holder = holderName
+	if holderId != nil {
+		if name := self.storageHolderConfigName(*holderId); name != "" {
+			state.Holder = name
+		}
+	}
 	if record, err := self.storageStateRecord(); err == nil {
 		state.CacheCapBytes = record.cacheByteCount(self.storageSettings())
+		state.Restored, state.RestoredExport = record.restoredStatus()
 	}
-	if mode == StorageModeIsland && sidecarPhoneLeg {
+	if mode == StorageModeIsland && self.storagePhone() {
 		state.Backup = self.storageBackupOn()
+		state.BackupRecovery = state.HolderThis && self.recoveryCodeBound()
 	}
 	if mode == StorageModeIsland && sidecarSettingsLeg == sidecarLegWorker {
 		state.Clearable = true
 	}
 	return state
+}
+
+// The device name the network's config gives the holder, "" while this device does not hold the config's head. The mode
+// names a holder by its id alone, since a route is chosen while the config is still read.
+func (self *Sidecar) storageHolderConfigName(holderId Id) string {
+	if authority, ok := self.authority().(SidecarClientNameAuthority); ok {
+		return authority.ClientNames()[holderId]
+	}
+	return ""
+}
+
+// Whether this host is a phone, whose island may go into its OS backup.
+func (self *Sidecar) storagePhone() bool {
+	self.storage.stateLock.Lock()
+	defer self.storage.stateLock.Unlock()
+	return sidecarPhoneLeg || self.storage.phoneHost
 }
 
 // The interval a queue-only event waits out.

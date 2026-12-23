@@ -14,8 +14,10 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strconv"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -336,5 +338,46 @@ func TestLocalHttpChecksHostAndCaller(t *testing.T) {
 	refusing.ServeHTTP(recorder, request)
 	if recorder.Code != http.StatusUnauthorized {
 		t.Errorf("no authenticator answered %d", recorder.Code)
+	}
+}
+
+// A listener whose accepts a test scripts.
+type testScriptedListener struct {
+	net.Listener
+	results chan daemonLocalAccept
+}
+
+func (self *testScriptedListener) Accept() (net.Conn, error) {
+	result := <-self.results
+	return result.conn, result.err
+}
+
+// An accept that fails for now, as while the process is out of descriptors, ends no local service: the address waits
+// AcceptRetryDelay and serves the next connection. A failure that does not pass reaches the service.
+func TestDaemonLocalListenerOutlivesAnAcceptThatFailsForNow(t *testing.T) {
+	delay := DefaultSidecarSettings().LocalSettings.AcceptRetryDelay
+	clock := newTestEnvelopeClock()
+	clock.firesWaits = true
+	listener := &DaemonLocalListener{
+		service: DaemonLocalGitSsh, clock: clock, acceptRetryDelay: delay,
+		accepted: make(chan daemonLocalAccept), closed: make(chan struct{}),
+	}
+	client, server := net.Pipe()
+	defer client.Close()
+	broken := errors.New("the socket is gone")
+	scripted := &testScriptedListener{results: make(chan daemonLocalAccept, 3)}
+	scripted.results <- daemonLocalAccept{err: &net.OpError{Op: "accept", Err: os.NewSyscallError("accept", syscall.EMFILE)}}
+	scripted.results <- daemonLocalAccept{conn: server}
+	scripted.results <- daemonLocalAccept{err: broken}
+	go listener.acceptFrom(scripted)
+	defer close(listener.closed)
+	clock.awaitWaitCount(1)
+	clock.Advance(delay)
+	accepted := <-listener.accepted
+	if accepted.err != nil || accepted.conn != server {
+		t.Fatalf("after a failure that passed: %+v", accepted)
+	}
+	if accepted := <-listener.accepted; !errors.Is(accepted.err, broken) {
+		t.Fatalf("a failure that does not pass: %+v", accepted)
 	}
 }

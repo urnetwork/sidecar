@@ -54,6 +54,8 @@ type EnrolledDirectInferTestArgs struct {
 	Tee *EnrolledTeeInferTestArgs
 	// A private scripted direct path in place of the shipped one, for a provider API no shipped half speaks yet.
 	DirectPath InferRemotePath
+	// The catalog's answer at each fetch, in place of the broker's own, where a world's broker lists no model.
+	Catalog func(ctx context.Context) (*protocol.InferCatalogAnswer, error)
 	// The router's clock, which times the gaps between a run's calls; nil for Clock.
 	RouterClock Clock
 }
@@ -69,6 +71,7 @@ type EnrolledDirectInferTest struct {
 	device      *Sidecar
 	attest      *ComputeAttest
 	shares      *inferCacheShareBook
+	programs    *inferProgramUsageBook
 }
 
 // Builds a router for the given device without changing its shared components.
@@ -94,8 +97,12 @@ func NewEnrolledDirectInferForTest(args *EnrolledDirectInferTestArgs) (*Enrolled
 		return nil, err
 	}
 	broker := &enrolledDirectInferTestBroker{client: client}
+	fetcher := inferCatalogFetcher(broker)
+	if args.Catalog != nil {
+		fetcher = inferCatalogFetcherForTest(args.Catalog)
+	}
 	catalog, err := newInferRemoteCatalog(&inferRemoteCatalogArgs{
-		Ctx: device.ctx, Fetcher: broker, Policy: args.Policy.PolicyCurrent, PolicyNow: args.Policy.Now,
+		Ctx: device.ctx, Fetcher: fetcher, Policy: args.Policy.PolicyCurrent, PolicyNow: args.Policy.Now,
 		Settings: settings, Clock: clock, Log: device.log,
 	})
 	if err != nil {
@@ -172,12 +179,13 @@ func NewEnrolledDirectInferForTest(args *EnrolledDirectInferTestArgs) (*Enrolled
 	shares := newInferCacheShareBook(settings.CacheShare, device.clock, func() (SidecarStore, error) {
 		return device.LocalStore().Directory(inferCacheShareDirectory, inferCacheShareClass)
 	}, device.log)
+	programs := newSidecarProgramUsageBook(device, settings)
 	routerClock := args.RouterClock
 	if routerClock == nil {
 		routerClock = clock
 	}
 	router, err := newInferRouter(&inferRouterArgs{
-		Settings: settings, Log: device.log, Clock: routerClock, Manifest: args.Manifest, RemoteCatalog: catalog, Usage: shares.count, CacheLonger: device.HarnessCacheLonger,
+		Settings: settings, Log: device.log, Clock: routerClock, Manifest: args.Manifest, RemoteCatalog: catalog, Usage: inferCountUsage(shares, programs), CacheLonger: device.HarnessCacheLonger,
 		RemotePaths: &inferRemotePaths{paths: paths},
 		Checker:     newInferSourceChecker(settings, sources, nil),
 		// as newSidecarInfer's: a balance refusal raises compute_needed on the device
@@ -191,7 +199,7 @@ func NewEnrolledDirectInferForTest(args *EnrolledDirectInferTestArgs) (*Enrolled
 	}
 	return &EnrolledDirectInferTest{
 		Router: router, Broker: client, Disclosures: registry, Acks: acks, Settlements: settlements,
-		device: device, attest: &ComputeAttest{store: args.PolicyStore, gate: args.Policy}, shares: shares,
+		device: device, attest: &ComputeAttest{store: args.PolicyStore, gate: args.Policy}, shares: shares, programs: programs,
 	}, nil
 }
 
@@ -219,7 +227,7 @@ func (self *EnrolledDirectInferTest) InstallOnDevice() error {
 		case computeAttestComponentName:
 			entries[index] = &sidecarComputeEntry{registration: entry.registration, component: self.attest}
 		case computeInferComponentName:
-			entries[index] = &sidecarComputeEntry{registration: entry.registration, component: &sidecarInfer{router: router, shares: self.shares}}
+			entries[index] = &sidecarComputeEntry{registration: entry.registration, component: &sidecarInfer{router: router, shares: self.shares, programs: self.programs}}
 		}
 	}
 	if !device.compute.CompareAndSwap(components, &sidecarComputeComponents{entries: entries}) {

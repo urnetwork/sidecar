@@ -40,6 +40,7 @@ func DefaultFakeUsdcRailSettings(mint string) *FakeUsdcRailSettings {
 // A payment made, by its transaction's signature.
 type fakeUsdcPayment struct {
 	signature string
+	sender    string
 	body      []byte
 	delivered int
 }
@@ -88,7 +89,7 @@ func (self *FakeUsdcRail) Pay(recipient string, reference string, microUsd int64
 	if err != nil {
 		return "", err
 	}
-	self.payments = append(self.payments, &fakeUsdcPayment{signature: signature, body: body})
+	self.payments = append(self.payments, &fakeUsdcPayment{signature: signature, sender: payer, body: body})
 	return signature, nil
 }
 
@@ -125,6 +126,18 @@ func (self *FakeUsdcRail) Deliver(ctx context.Context, client *http.Client, url 
 	defer response.Body.Close()
 	io.Copy(io.Discard, response.Body)
 	return response.StatusCode, nil
+}
+
+// The wallet signature was paid from, "" for a payment the rail never took. Each delivery names it, as Helius does.
+func (self *FakeUsdcRail) Sender(signature string) string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, payment := range self.payments {
+		if payment.signature == signature {
+			return payment.sender
+		}
+	}
+	return ""
 }
 
 // How many times signature's transaction was delivered.

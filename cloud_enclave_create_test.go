@@ -15,6 +15,7 @@ import (
 	"crypto/hpke"
 	cryptorand "crypto/rand"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -49,6 +50,7 @@ type testCloudEnclaveDaemonWorld struct {
 	adapter   *testCloudAdapter
 	minter    *testCloudEnclaveMinter
 	stacks    CloudStackStore
+	files     *EnclaveSettingsStore
 	keyring   *CloudKeyring
 	clock     *testCloudClock
 	takes     *testEnclaveSettingsTakes
@@ -61,6 +63,9 @@ type testCloudEnclaveDaemonWorld struct {
 	server *EnclaveSettingsServer
 	// where set, the VM's evidence answers this nonce in place of its metadata's
 	otherNonce []byte
+	// what the incarnation answers the next calls with, before its settings server hears one
+	refusals []error
+	calls    int
 }
 
 // The world of an enclave of role (the type's comment).
@@ -113,6 +118,8 @@ func newTestCloudEnclaveDaemonWorld(t *testing.T, role protocol.EnclaveRole) *te
 	t.Cleanup(sidecar.InstallGate(&testCloudApprovalGate{world: world.approvals}))
 	world.adapter.vmSidecarId, world.adapter.vmSafety = enrolledId, cloud.enrolled.SafetyNumber
 	world.adapter.enclaveConsole = world.boot
+	// the world's evidence is a TD quote's
+	world.adapter.machineType = "c3-standard-4"
 
 	memberId, vaultId := cloud.admit.device.memberId, testConfigId("the member's vault")
 	vault := newTestEnclaveVault()
@@ -129,6 +136,19 @@ func newTestCloudEnclaveDaemonWorld(t *testing.T, role protocol.EnclaveRole) *te
 				return nil
 			}
 			return vault
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.files, err = NewEnclaveSettingsStore(&EnclaveSettingsStoreArgs{
+		Self:      sidecar.cloudWizardSidecarId,
+		Authority: func() (MemberHarnessConfigAuthority, error) { return authority, nil },
+		Vault: func(repoId Id) MemberHarnessConfigVault {
+			if repoId != vaultId {
+				return nil
+			}
+			return &testCloudEnclaveFiles{testEnclaveVault: vault}
 		},
 	})
 	if err != nil {
@@ -159,7 +179,7 @@ func (self *testCloudEnclaveDaemonWorld) rebuild(t *testing.T) {
 	wizard, err := NewCloudWizard(&CloudWizardArgs{
 		Sidecar: self.admit.sidecar, Adapters: map[string]CloudAdapter{CloudGcp: self.adapter}, Stacks: self.stacks, Keyring: self.keyring,
 		Credentials: NewCloudCredentialStore(self.admit.sidecar.currentCoreSecrets()), Minter: self.minter,
-		Enclaves: self.provider, EnclaveCall: self.call, Now: self.clock.Now, Wait: self.clock.Wait,
+		Enclaves: self.provider, EnclaveFiles: self.files, EnclaveCall: self.call, Now: self.clock.Now, Wait: self.clock.Wait,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -222,6 +242,20 @@ func (self *testCloudEnclaveDaemonWorld) call(ctx context.Context, verified *Clo
 	self.stateLock.Unlock()
 	maker := &SubprotocolPeerIdentity{SidecarId: self.admit.sidecar.currentIdentity().SidecarId, Admission: &AclSidecar{}}
 	return func(ctx context.Context, messageType protocol.MessageType, body []byte) ([]byte, error) {
+		refusal := func() error {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.calls++
+			if len(self.refusals) == 0 {
+				return nil
+			}
+			next := self.refusals[0]
+			self.refusals = self.refusals[1:]
+			return next
+		}()
+		if refusal != nil {
+			return nil, refusal
+		}
 		return server.handle(ctx, &SubprotocolRequest{Peer: maker, MessageType: messageType, Body: body})
 	}, nil
 }
@@ -344,6 +378,10 @@ func TestCloudDaemonCreateEnclaveToAdmissionAndSettings(t *testing.T) {
 				t.Fatalf("%s: an agents' enclave was designated: %d posts", role, len(posts))
 			}
 		}
+		read, err := world.files.Read(t.Context(), *record.EnclaveId)
+		if err != nil || (read.File != nil) != (role == protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS) {
+			t.Fatalf("%s: the member's file: %+v, %v", role, read, err)
+		}
 
 		status := &CloudStackStatus{}
 		if rpcErr := world.rpc.call(t, DaemonModeControl, DaemonMethodCloudStatus, &DaemonCloudStackParams{StackId: record.StackId}, false, status); rpcErr != nil ||
@@ -354,6 +392,45 @@ func TestCloudDaemonCreateEnclaveToAdmissionAndSettings(t *testing.T) {
 			if strings.Contains(path, "/compute") {
 				t.Errorf("%s: the wizard called %s", role, path)
 			}
+		}
+	}
+}
+
+// The incarnation reads its own admission from the network's log after this device has, and refuses the settings until
+// then. The create sent them once and ended as failed, though the same bytes a moment later are taken. They go again now,
+// and are taken once. A refusal of the bytes themselves ends the create at the first answer, and an incarnation that
+// never takes them ends it when the time for them is over.
+func TestCloudEnclaveCreateSendsTheSettingsUntilTheyAreTaken(t *testing.T) {
+	notYet := &SubprotocolError{Code: protocol.ErrorCode_ERR_PERMISSION_DENIED}
+	settings := DefaultCloudEnclaveSettings()
+	never := int(settings.SettingsSendTimeout/settings.SettingsSendInterval) + 1
+	for _, test := range []struct {
+		refusals []error
+		calls    int
+		taken    bool
+	}{
+		{refusals: []error{notYet, errors.New("no session yet"), &SubprotocolError{Code: protocol.ErrorCode_ERR_UNAVAILABLE}}, calls: 4, taken: true},
+		{refusals: []error{notYet, &SubprotocolError{Code: protocol.ErrorCode_ERR_INVALID_ARGUMENT}}, calls: 2},
+		{refusals: slices.Repeat([]error{notYet}, never+1), calls: never},
+	} {
+		world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS)
+		created := &CloudCreateResult{}
+		if rpcErr := world.rpc.call(t, DaemonModeControl, DaemonMethodCloudCreate, testCloudEnclaveCreateParams(CloudKindAgentsEnclave), true, created); rpcErr != nil || created.Pending != "admission" {
+			t.Fatalf("cloud.create: %+v, %+v", created, rpcErr)
+		}
+		world.logAdmission(t, world.posted(t)[0])
+		world.refusals = test.refusals
+		started := world.clock.Now()
+		resumed := &CloudCreateResult{}
+		rpcErr := world.rpc.call(t, DaemonModeControl, DaemonMethodCloudCreate, &DaemonCloudCreateParams{CloudCreateParams: CloudCreateParams{StackId: &created.Record.StackId}}, true, resumed)
+		if (rpcErr == nil) != test.taken || world.calls != test.calls || len(world.takes.seen()) != map[bool]int{false: 0, true: 1}[test.taken] {
+			t.Fatalf("%d calls and %d takes, wanted %d calls and taken %t: %+v", world.calls, len(world.takes.seen()), test.calls, test.taken, rpcErr)
+		}
+		if waited := world.clock.Now().Sub(started); waited != time.Duration(test.calls-1)*settings.SettingsSendInterval {
+			t.Fatalf("%d calls took %s", test.calls, waited)
+		}
+		if test.taken && resumed.Record.Step != CloudStepDesignate {
+			t.Fatalf("the create ended at %+v", resumed.Record)
 		}
 	}
 }

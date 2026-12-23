@@ -5,7 +5,108 @@ package sidecar
 import (
 	"context"
 	"fmt"
+	"slices"
+	"testing"
+	"time"
 )
+
+// Why a container's Finish refuses, for a test beside a real EVS world.
+var (
+	ErrThreadContainerRemoteForTest = errThreadContainerRemote
+	ErrThreadContainerBranchForTest = errThreadContainerBranch
+	ErrThreadContainerPullForTest   = errThreadContainerPull
+)
+
+// The enclave whose agents' container is the folder at root, its Git run by git, and what its end check files there.
+type ContainerThreadsForTest struct {
+	container *testThreadContainer
+	daemon    *Harness
+	store     *ThreadStore
+	enclave   Id
+}
+
+func NewContainerThreadsForTest(root string, git func(ctx context.Context, directory string, args []string) (*GitResult, error)) *ContainerThreadsForTest {
+	self := &ContainerThreadsForTest{container: &testThreadContainer{testHarnessBashContainer: newTestHarnessBashContainer(), root: root, git: git}, enclave: NewId()}
+	self.store, _ = newThreadTestStore(nil)
+	self.daemon = &Harness{clock: RealClock{}, container: self.container}
+	self.daemon.threads = &harnessThreads{harness: self.daemon, store: &testThreadEnclaveStore{ThreadStore: self.store, device: self.enclave}}
+	return self
+}
+
+// Files the scan's finding of what on branch, or answers what became of it: nil where the scan finds none.
+func (self *ContainerThreadsForTest) File(t *testing.T, what ThreadWhat, branch string) *ThreadFiling {
+	t.Helper()
+	scans, err := threadContainerScans(t.Context(), self.container, "/workspace", func(string) []EvsGitOid { return nil }, nil, self.store.Settings(), time.Now().UnixMilli())
+	if err != nil || len(scans) != 1 || scans[0].Unverified != nil {
+		t.Fatalf("the container's scan %+v, %v", scans, err)
+	}
+	for _, finding := range scans[0].Findings {
+		if finding.What == what && finding.Where.Branch == branch {
+			run, agent := NewId(), NewId()
+			finding.Source = ThreadSource{Kind: ThreadSourceRun, RunId: &run, AgentId: &agent, SidecarId: &self.enclave}
+			filed, err := self.store.File(t.Context(), &ThreadFileArgs{Thread: finding, Source: RecordSourceObserved, Container: scans[0].Container})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return filed
+		}
+	}
+	return nil
+}
+
+// Closes version as the person's Finish at commit does.
+func (self *ContainerThreadsForTest) Finished(t *testing.T, version *ThreadVersion, commit EvsGitOid) {
+	t.Helper()
+	decision := &threadDecision{store: self.store, version: version}
+	if _, err := decision.mark(t.Context(), ThreadStateFinished, ThreadEvidenceReachable, "Merged "+commit.String()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Ends the Finish of version, which runner published and Finished closed.
+func (self *ContainerThreadsForTest) Settle(t *testing.T, runner ThreadFinishRunner, version *ThreadVersion) {
+	t.Helper()
+	runner.(threadFinishSettler).settle(t.Context(), version)
+}
+
+// Has the enclave read version's repository again, and returns what is left open there.
+func (self *ContainerThreadsForTest) Look(t *testing.T, version *ThreadVersion) []*ThreadVersion {
+	t.Helper()
+	if err := self.files().look(t.Context(), version.Thread); err != nil {
+		t.Fatal(err)
+	}
+	return self.Open(t)
+}
+
+// The threads that count.
+func (self *ContainerThreadsForTest) Open(t *testing.T) []*ThreadVersion {
+	t.Helper()
+	versions, err := self.store.List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return slices.DeleteFunc(versions, func(version *ThreadVersion) bool { return !version.Thread.State.Counted() })
+}
+
+func (self *ContainerThreadsForTest) files() *threadContainerFiles {
+	return &threadContainerFiles{settings: self.store.Settings(), name: "build1", ask: func(ctx context.Context, request []byte, limit int64) ([]byte, error) {
+		return self.daemon.answerThreadContainerWork(ctx, request)
+	}}
+}
+
+// The person's Finish of version, whose device publishes as client and reaches the origin the container names only
+// where may allows it.
+func (self *ContainerThreadsForTest) Runner(args *GitEvsArgs, client Id, may func(address string) error) ThreadFinishRunner {
+	return newThreadContainerFinish(self.files(), self.store.Settings(), func(ctx context.Context, holder Id, address string) (*GitEvsArgs, Id, error) {
+		if holder != self.enclave {
+			return nil, Id{}, ErrSidecarApprovalAuthority
+		}
+		if err := may(address); err != nil {
+			return nil, Id{}, err
+		}
+		return args, client, nil
+	})
+}
 
 // Exercise the real runner with an isolated EVS client's ephemeral fixture authority.
 func MemberThreadFinishForTest(args *GitEvsArgs, client Id, version *ThreadVersion) ThreadFinishRunner {

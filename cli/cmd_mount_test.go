@@ -18,9 +18,12 @@ type testUrMount struct {
 	made    string
 	// the mount's failure, nil for none
 	addErr error
+	// where git's ssh serves it, nil for a daemon that says nothing of it
+	ssh *urMountSshReply
 
 	created []urMountRepoParams
 	added   []urMountAddParams
+	shared  []urMountShareParams
 }
 
 func (self *testUrMount) start(t *testing.T) *urCli {
@@ -46,7 +49,15 @@ func (self *testUrMount) start(t *testing.T) *urCli {
 			if self.addErr != nil {
 				return nil, self.addErr
 			}
-			return &urMountAddReply{RepoId: params.RepoId, BareDir: "/state/" + params.RepoId}, nil
+			return &urMountAddReply{RepoId: params.RepoId, BareDir: "/state/" + params.RepoId, Http: &urMountHttpReply{Url: "http://127.0.0.1:17000/repo.git"}, Ssh: self.ssh}, nil
+		}},
+		{Name: urMethodMountShare, Confirm: true, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			params := urMountShareParams{}
+			if err := decodeUrParams(call, &params); err != nil {
+				return nil, err
+			}
+			self.shared = append(self.shared, params)
+			return &urMountShareReply{RepoId: self.mounted, Http: &urMountHttpReply{Url: "http://127.0.0.1:17000/repo.git", LanExposed: true, Pin: "sha256//pin"}, Ssh: self.ssh}, nil
 		}},
 	}
 	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
@@ -118,6 +129,42 @@ func TestUrMountAddRefusals(t *testing.T) {
 	}
 }
 
+// ur mount share asks the person who may do what with which folder's repo, files on their yes alone, and says where
+// another computer reaches it and what pins that computer's connection. What names no member's id asks nothing.
+func TestUrMountShareAsksThenShares(t *testing.T) {
+	dir, member := "/home/dana/shared", sidecar.NewId().String()
+	for _, c := range []struct {
+		name      string
+		arguments []string
+		answer    string
+		asked     string
+		shared    []urMountShareParams
+		exit      int
+	}{
+		{name: "to read", arguments: []string{member}, answer: "yes", asked: "Let " + member + " read the repo mounted for " + dir, shared: []urMountShareParams{{Dir: dir, MemberId: member}}},
+		{name: "to write", arguments: []string{member, "--write"}, answer: "yes", asked: "Let " + member + " read and write the repo", shared: []urMountShareParams{{Dir: dir, MemberId: member, Write: true}}},
+		{name: "the person says no", arguments: []string{member}, answer: "n", asked: "Let " + member},
+		{name: "no id", arguments: []string{"erin"}, exit: urExitFailed},
+	} {
+		mount := &testUrMount{mounted: "the-repo"}
+		exit, screen, output := runTestUrStorageJoin(t, mount.start(t), c.answer, append([]string{"mount", "share", dir}, c.arguments...)...)
+		if exit != c.exit || !slices.Equal(mount.shared, c.shared) || !strings.Contains(screen, c.asked) || (c.asked == "") != (screen == "") {
+			t.Fatalf("%s: exit %d, shared %+v, the screen %q: %s", c.name, exit, mount.shared, screen, output)
+		}
+		if served := strings.Contains(output, "http://127.0.0.1:17000/repo.git") && strings.Contains(output, "pin is sha256//pin"); served != (len(c.shared) != 0) {
+			t.Fatalf("%s: %s", c.name, output)
+		}
+	}
+}
+
+// A daemon with no git http of its own, and one whose listener is closed, hand no host a mount's secret.
+func TestUrGitCredentialAnswersOnlyTheDaemonsListener(t *testing.T) {
+	var _ urGitHttpTarget = (*urDaemonNetwork)(nil)
+	if (&urDaemonNetwork{}).gitHttpAnswers("127.0.0.1:17000") {
+		t.Fatal("a daemon that serves no git http answers for a host")
+	}
+}
+
 // A daemon's network whose log stands only once a call has waited for it, as a device's does right after its sign-in.
 type testUrStandingMount struct {
 	urDaemonTarget
@@ -162,5 +209,42 @@ func TestUrConfirmedCommandsHaveAStatementPoster(t *testing.T) {
 	}
 	if _, err := urConfirmedStatements(&urDaemonNetwork{}); err == nil {
 		t.Fatal("a daemon that hosts no network answered a poster")
+	}
+}
+
+// ur mount says where git's ssh serves a repo, for whom and under which host key, or why nothing is served: a closed
+// port shows no host key.
+func TestUrMountSaysWhereGitsSshServes(t *testing.T) {
+	var _ urGitSshTarget = (*urDaemonNetwork)(nil)
+	const hostKey = "ssh-ed25519 AAAAsynthetic"
+	for _, c := range []struct {
+		name  string
+		ssh   *urMountSshReply
+		words []string
+	}{
+		{name: "beyond this computer", ssh: &urMountSshReply{Port: "17001", Path: "/repo.git", LanExposed: true, HostKey: hostKey},
+			words: []string{"ssh://ur@<this computer's address>:17001/repo.git", "devices whose registered SSH key may use the repo", "host key is " + hostKey}},
+		{name: "on loopback", ssh: &urMountSshReply{Port: "17001", Path: "/repo.git", HostKey: hostKey},
+			words: []string{"ssh://ur@127.0.0.1:17001/repo.git", "on this computer alone"}},
+		{name: "no device has a key", ssh: &urMountSshReply{NoKey: true},
+			words: []string{"over ssh nothing is served yet", "registered its SSH key"}},
+		{name: "a port taken", ssh: &urMountSshReply{Problem: "the port is taken"}, words: []string{"git's ssh is not ready: the port is taken"}},
+	} {
+		repoId := sidecar.NewId().String()
+		for _, arguments := range [][]string{{"add", "/home/dana/shared", "--repo=" + repoId}, {"share", "/home/dana/shared", repoId}} {
+			mount := &testUrMount{mounted: repoId, ssh: c.ssh}
+			exit, _, output := runTestUrStorageJoin(t, mount.start(t), "yes", append([]string{"mount"}, arguments...)...)
+			if exit != urExitOk {
+				t.Fatalf("%s, %s: exit %d: %s", c.name, arguments[0], exit, output)
+			}
+			for _, words := range c.words {
+				if !strings.Contains(output, words) {
+					t.Errorf("%s, %s: no %q in %s", c.name, arguments[0], words, output)
+				}
+			}
+			if strings.Contains(output, "host key") != (c.ssh.HostKey != "") {
+				t.Errorf("%s, %s: a host key for a closed port: %s", c.name, arguments[0], output)
+			}
+		}
 	}
 }

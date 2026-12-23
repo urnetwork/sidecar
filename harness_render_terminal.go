@@ -443,6 +443,9 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 	case HarnessEventAttachStatus:
 		self.noteWithLock(prefix, fmt.Sprintf("⇄ %s: %s (%s)", harnessTerminalString(event, "state"),
 			harnessTerminalString(event, "harness"), harnessTerminalString(event, "mode")))
+	case HarnessEventRedaction:
+		// a console draws the run again; what a terminal already printed stays there
+		self.noteWithLock(prefix, "(redacted on this device: what this terminal already printed may still show the text)")
 	case HarnessEventUiRequest:
 		self.uiRequestWithLock(ctx, prefix, event)
 	case HarnessEventUiResponse:

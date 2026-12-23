@@ -5,6 +5,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -76,6 +77,9 @@ func TestIdleExitBlockedByMail(t *testing.T) {
 	if started.daemon.ShouldIdleExit() {
 		t.Fatal("exits before its idle time")
 	}
+	if with := started.daemon.busyWith(); with != "mail" {
+		t.Errorf("the daemon is busy with %q, not mail", with)
+	}
 	clock.Advance(11 * time.Minute)
 	if started.daemon.ShouldIdleExit() {
 		t.Fatal("idles out while mail serves")
@@ -84,6 +88,80 @@ func TestIdleExitBlockedByMail(t *testing.T) {
 	if !started.daemon.ShouldIdleExit() {
 		t.Fatal("stays up with nothing serving")
 	}
+}
+
+// The keychain of a daemon's instance locks ten minutes after the last request on a local socket (owner decision 284),
+// though the daemon's own work read it a minute ago, and not while the daemon is busy. The next request opens it again by
+// the key store, except the one that brings a pass, and except where the person locked it.
+func TestKeychainLocksWithNoLocalRequest(t *testing.T) {
+	instance, instanceClock, opened := autoLockInstance(t)
+	clock := newTokenTestClock()
+	clock.now = instanceClock.now()
+	advance := func(by time.Duration) {
+		instanceClock.advance(by)
+		clock.Advance(by)
+	}
+	busy, log := atomic.Bool{}, &testLineLogger{}
+	started := startTestDaemon(t, func(settings *DaemonSettings) {
+		settings.Clock, settings.Log = clock, log
+		settings.Busy = busy.Load
+	})
+	for _, name := range []string{"synthetic.read", "synthetic.unlock"} {
+		if err := started.daemon.RegisterMethod(&DaemonMethod{Name: name, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+			state, _ := instance.State()
+			return string(state), nil
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	started.daemon.ServeKeychain(instance, "synthetic.unlock")
+	client := dialTestDaemon(t, started, DaemonModeControl)
+	requireAnswer := func(when string, method string, want SidecarInstanceState) {
+		t.Helper()
+		state := ""
+		if err := client.Call(t.Context(), method, nil, false, &state); err != nil || state != string(want) {
+			t.Fatalf("%s %s finds the keychain %q, not %q: %v", when, method, state, want, err)
+		}
+	}
+
+	advance(4 * time.Minute)
+	requireAnswer("after four minutes", "synthetic.read", SidecarInstanceOpen)
+	advance(6 * time.Minute)
+	fireTimer(instanceClock)
+	if remaining := awaitTimer(t, instanceClock); remaining != 4*time.Minute {
+		t.Errorf("six minutes after a request the lock waits %v", remaining)
+	}
+	advance(3 * time.Minute)
+	if _, err := opened.secrets("identity").Get("seed"); err != nil {
+		t.Fatal(err)
+	}
+	advance(1 * time.Minute)
+	fireTimer(instanceClock)
+	awaitState(t, instance, SidecarInstanceLocked)
+	requireAnswer("once it locked itself", "synthetic.unlock", SidecarInstanceLocked)
+	requireAnswer("once it locked itself", "synthetic.read", SidecarInstanceOpen)
+	awaitTimer(t, instanceClock)
+
+	busy.Store(true)
+	advance(10 * time.Minute)
+	fireTimer(instanceClock)
+	if remaining := awaitTimer(t, instanceClock); remaining != 10*time.Minute {
+		t.Errorf("a busy daemon's lock waits %v", remaining)
+	}
+	requireState(t, instance, SidecarInstanceOpen)
+	advance(10 * time.Minute)
+	fireTimer(instanceClock)
+	awaitTimer(t, instanceClock)
+	if told := strings.Count(log.text(), "no auto-lock while the daemon is busy: local service"); told != 1 {
+		t.Errorf("a busy daemon said %d times what keeps its keychain open", told)
+	}
+	busy.Store(false)
+	fireTimer(instanceClock)
+	awaitState(t, instance, SidecarInstanceLocked)
+
+	requireAnswer("once it locked itself again", "synthetic.read", SidecarInstanceOpen)
+	instance.Lock()
+	requireAnswer("once the person locked it", "synthetic.read", SidecarInstanceLocked)
 }
 
 // A device the network stands as an indexer keeps its auto-spawned daemon up, and a retired one does not.

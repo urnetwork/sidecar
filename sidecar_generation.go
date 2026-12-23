@@ -107,7 +107,9 @@ type sidecarGeneration struct {
 	leg               sidecarLegGeneration
 	// closed once the start's post of pending statements has returned (identity_pending.go)
 	pendingDone chan struct{}
-	core        sidecarCoreSync
+	// closed once nothing is left of a bundle's admission to post, or the generation ends (repostBundleAdmission)
+	admissionDone chan struct{}
+	core          sidecarCoreSync
 }
 
 // connect's AuthorizationClosed for this generation's client: a close for unavailability is ignored, and anything
@@ -282,6 +284,7 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 	generation.passCredentialRefusal()
 	// made before the generation is published, so whoever reads the generation can wait on its repost below
 	generation.pendingDone = make(chan struct{})
+	generation.admissionDone = make(chan struct{})
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -298,14 +301,25 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 		generation.leg.start()
 	}
 	// what was pending at the start goes again, the same bytes, on the new generation's token (§5.6's sign row); one
-	// still pending waits for the next start or a caller's PostPendingStatements
+	// still pending waits for the next start or a caller's PostPendingStatements, but for the device's own admission by a
+	// pre-approved key, which goes again until the log answers it (repostBundleAdmission)
 	repostKey := args.identity.SidecarId.String()
+	go func() {
+		defer close(generation.admissionDone)
+		<-generation.pendingDone
+		if repostBundleAdmission != nil {
+			repostBundleAdmission(self, generationCtx)
+		}
+	}()
 	go func() {
 		defer close(generation.pendingDone)
 		testHookBarrier("sidecar.generation.repost.before", repostKey)
 		err := startPendingsErr
 		if err == nil {
 			err = self.postPendingStatements(generationCtx, startPendings)
+		}
+		if resumeBundleStoreJoin != nil {
+			resumeBundleStoreJoin(self)
 		}
 		if err != nil && generationCtx.Err() == nil {
 			self.log.Infof("[identity]pending statements stay pending: %s", err)
@@ -370,6 +384,9 @@ func (self *Sidecar) stopGeneration() {
 	}
 	if generation.pendingDone != nil {
 		<-generation.pendingDone
+	}
+	if generation.admissionDone != nil {
+		<-generation.admissionDone
 	}
 	if generation.leg != nil {
 		generation.leg.closeAndWait()

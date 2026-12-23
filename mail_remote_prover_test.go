@@ -275,6 +275,18 @@ func TestMailRemoteProverReceiverOutboxQueuesTheSend(t *testing.T) {
 	if _, err := device.SendResult(ctx, NewId()); !errors.Is(err, ErrMailSendUnknown) {
 		t.Fatalf("E's send_result of no send: %v", err)
 	}
+	// E lists the receiver's sends as they stand: R's sent copy and R's or/, a page and the open ones alike
+	for _, open := range []bool{false, true} {
+		sends, err := device.ListSends(ctx, &MailSendListArgs{Open: open})
+		if err != nil || len(sends.Sends) != 1 || sends.Untold {
+			t.Fatalf("E's sends, open %t, %+v: %v", open, sends, err)
+		}
+		send := sends.Sends[0]
+		if send.SendId == nil || *send.SendId != result.SendId || send.State != MailSendStateOnItsWay || len(send.Domains) != 2 ||
+			send.Message == nil || send.Message.Subject != "Plans" {
+			t.Errorf("E's send, open %t, %+v", open, send)
+		}
+	}
 	check, err := device.CheckSend(ctx, testMailRemoteProverSend())
 	if err != nil || check == nil {
 		t.Fatalf("E's check_send %+v: %v", check, err)

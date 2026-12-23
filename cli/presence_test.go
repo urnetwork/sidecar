@@ -22,6 +22,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"math/big"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -675,6 +678,34 @@ func TestFidoReportDescriptor(t *testing.T) {
 	keyboard := []byte{0x05, 0x01, 0x09, 0x06, 0xa1, 0x01}
 	if !urFidoReportDescriptor(fido) || urFidoReportDescriptor(keyboard) {
 		t.Error("the FIDO usage page")
+	}
+}
+
+// Of the nodes a kernel lists only FIDO's is a key's, and a kernel with no such list, as a container's, has none: adding
+// a key there says that the host has no authenticator.
+func TestFidoNodesOfAHostWithoutAList(t *testing.T) {
+	directory := t.TempDir()
+	for name, descriptor := range map[string][]byte{"hidraw0": {0x05, 0x01, 0x09, 0x06}, "hidraw1": {0x06, 0xd0, 0xf1, 0x09, 0x01}} {
+		device := filepath.Join(directory, name, "device")
+		if err := os.MkdirAll(device, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(device, "report_descriptor"), descriptor, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if names, err := urFidoNodeNames(directory); err != nil || !slices.Equal(names, []string{"hidraw1"}) {
+		t.Errorf("a keyboard and a key: %q, %v", names, err)
+	}
+	absent := newUrFidoProvider(t.TempDir(), func() ([]urFidoDevice, error) {
+		names, err := urFidoNodeNames(filepath.Join(directory, "absent"))
+		if len(names) != 0 {
+			t.Errorf("no list names %q", names)
+		}
+		return nil, err
+	}, defaultUrFidoSettings(), sidecar.NewNoopLogger())
+	if _, err := absent.Register(t.Context()); !errors.Is(err, sidecar.ErrPresenceUnavailable) {
+		t.Errorf("a host with no list of nodes: %v", err)
 	}
 }
 

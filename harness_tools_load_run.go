@@ -16,6 +16,12 @@
 // declared, and a call to it is refused as any undeclared tool's. After the render, every loaded tool must appear in the
 // request exactly as the patch declared it.
 //
+// Where the model's API defers tools (InferApiForm.defersTools), a loaded tool goes to the provider as a deferred
+// definition, and the tools_load result that accepted it refers to it: the provider reads the definition there, and
+// everything before that result from its cache (§31.6; entry 25 §50.4 rules 1 and 9). Elsewhere the load sends the tool
+// list again once, a planned break. A loaded tool that brings a skill's section, or one declared again, still moves a
+// byte the provider has cached, so its load is a planned break on every API.
+//
 // Reopen keeps the path before a patch whose last system entry did not reach the journal, takes the names the patches
 // declared and the names later tools_load results accepted as requests only, and rebuilds their tools from the current
 // registry under the same checks; the next admission rechecks them again.
@@ -61,12 +67,16 @@ type harnessToolsLoadState struct {
 	declarations map[string]HarnessPiTool
 	// the names calls accepted since the newest patch, in order, declared at the next turn's admission
 	pending []string
+	// the call that accepted each name, whose result refers to the tool where the model's API defers it
+	callIds map[string]string
+	// the tools the last turn's request sent deferred, which its provider's prefix does not hold
+	deferred []string
 }
 
 // The state, owning its lists.
 func (self *harnessToolsLoadState) clone() harnessToolsLoadState {
 	return harnessToolsLoadState{declared: slices.Clone(self.declared), declarations: maps.Clone(self.declarations),
-		pending: slices.Clone(self.pending)}
+		pending: slices.Clone(self.pending), callIds: maps.Clone(self.callIds), deferred: slices.Clone(self.deferred)}
 }
 
 // What a tools_load result's details hold: the names the call accepted, which reopen reads back as requests.
@@ -132,7 +142,7 @@ func (self *harnessToolsLoadTool) Execute(ctx context.Context, callId string, ar
 	if err != nil {
 		return nil, err
 	}
-	accepted, held, err := agent.acceptToolsLoad(ctx, names)
+	accepted, held, err := agent.acceptToolsLoad(ctx, callId, names)
 	if err != nil {
 		return nil, err
 	}
@@ -200,9 +210,9 @@ func (self *harnessAgent) toolsLoadBase(ctx context.Context, toolSet *harnessToo
 		harnessToolBudget(settings, selection.Entry))
 }
 
-// Accepts requested for the next turn, checked whole with the names accepted before it: answers the names this call
-// added and those already declared or pending, or the refusal, with nothing accepted.
-func (self *harnessAgent) acceptToolsLoad(ctx context.Context, requested []string) ([]string, []string, error) {
+// Accepts requested, the names callId's call gave, for the next turn, checked whole with the names accepted before it:
+// answers the names this call added and those already declared or pending, or the refusal, with nothing accepted.
+func (self *harnessAgent) acceptToolsLoad(ctx context.Context, callId string, requested []string) ([]string, []string, error) {
 	if !self.weakHarness() {
 		return nil, nil, errHarnessToolsLoadCaller
 	}
@@ -246,6 +256,12 @@ func (self *harnessAgent) acceptToolsLoad(ctx context.Context, requested []strin
 		return nil, nil, errHarnessToolLoadSnapshot
 	}
 	self.toolsLoad.pending = next
+	if self.toolsLoad.callIds == nil {
+		self.toolsLoad.callIds = map[string]string{}
+	}
+	for _, name := range accepted {
+		self.toolsLoad.callIds[name] = callId
+	}
 	return accepted, held, nil
 }
 
@@ -353,12 +369,16 @@ func (self *harnessAgent) admitToolsLoad(ctx context.Context, selection *InferCa
 			return err
 		}
 	}
+	// a deferred definition joins the context after all the provider has cached; a section, or a tool declared again, not
+	kept := self.harness.apiForm(selection).defersTools() && len(sections) == 0 && len(tools) == len(added)
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.toolSet = next
 	self.leafNodeId = tailId
 	self.systemNodeId = tailId
-	self.noteCacheBreakWithLock(InferCacheBreakToolLoad)
+	if !kept {
+		self.noteCacheBreakWithLock(InferCacheBreakToolLoad)
+	}
 	for _, node := range self.contextNodes {
 		// a compaction branch from before the patch takes the system in force at its node
 		node.needsToolsLoadPatch = true
@@ -391,6 +411,47 @@ func (self *harnessAgent) checkLoadedToolsRendered(request *InferRequest) error 
 		}
 	}
 	return nil
+}
+
+// Sends the tools tools_load declared deferred, where the model's API takes them so: marks each one's definition in
+// request, has the result of the call that accepted it refer to it, and answers their names. A tool whose result is no
+// longer in the context, as after a compaction, stays declared with the others. The marks are for the provider's writer
+// alone, and the record keeps the request without them. What is marked is a copy, since a journal may keep what it
+// rendered.
+func (self *harnessAgent) deferLoadedTools(request *InferRequest, selection *InferCatalogResolution) []string {
+	if !self.harness.apiForm(selection).defersTools() {
+		return nil
+	}
+	state := func() harnessToolsLoadState {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.toolsLoad.clone()
+	}()
+	names := []string{}
+	references := map[int][]inferCacheToolReference{}
+	tools, messages := slices.Clone(request.Tools), slices.Clone(request.Messages)
+	for _, name := range state.declared {
+		callId := state.callIds[name]
+		at := slices.IndexFunc(messages, func(message *InferMessage) bool {
+			return message != nil && message.Role == InferRoleTool && message.ToolCallId == callId
+		})
+		index := slices.IndexFunc(tools, func(tool *InferTool) bool { return tool != nil && tool.Name == name })
+		if callId == "" || at < 0 || index < 0 {
+			continue
+		}
+		tool, deferred := *tools[index], true
+		tool.deferLoading = &deferred
+		tools[index] = &tool
+		references[at] = append(references[at], inferCacheToolReference{afterParts: len(messages[at].Parts), name: name})
+		names = append(names, name)
+	}
+	for at, loaded := range references {
+		message := *messages[at]
+		message.cacheToolReferences = loaded
+		messages[at] = &message
+	}
+	request.Tools, request.Messages = tools, messages
+	return names
 }
 
 // The last system entry the tools_load patch entry starts, and whether entry starts one.
@@ -428,7 +489,7 @@ func harnessCompleteToolsLoadPath(path []*HarnessJournalNode) []*HarnessJournalN
 // What a reopened run's path says tools_load did: the names its patches declared, in order, each with its newest
 // declaration, and the names tools_load results accepted after the newest patch, all requests only.
 func harnessReopenedToolsLoad(path []*HarnessJournalNode) harnessToolsLoadState {
-	state := harnessToolsLoadState{declarations: map[string]HarnessPiTool{}}
+	state := harnessToolsLoadState{declarations: map[string]HarnessPiTool{}, callIds: map[string]string{}}
 	tailId := ""
 	for _, node := range path {
 		entry := node.Entry
@@ -466,6 +527,7 @@ func harnessReopenedToolsLoad(path []*HarnessJournalNode) harnessToolsLoadState 
 			for _, name := range details.Names {
 				if !slices.Contains(state.pending, name) && !slices.Contains(state.declared, name) {
 					state.pending = append(state.pending, name)
+					state.callIds[name] = message.ToolCallId()
 				}
 			}
 		}

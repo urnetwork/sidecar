@@ -41,7 +41,9 @@ import (
 	"net"
 	"net/http"
 	"net/textproto"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -58,8 +60,35 @@ func (self *EvsLocalRepo) HttpPassword() string {
 	return hex.EncodeToString(self.httpSecret)
 }
 
+// The path the http front serves repoId's mount at.
+func EvsGitHttpPath(repoId Id) string {
+	return "/" + evsUrlId(repoId) + evsLocalBareRepoExtension
+}
+
+// Has the mount's working clone ask ur for the credential of the front at base, a url's scheme and host
+// (git-credential-ur, which every package puts beside ur): git gives a helper the path that names the mount only when
+// told to. Nothing for a mount whose directory is no clone.
+func (self *EvsLocalRepo) ConfigureCredential(ctx context.Context, base string) error {
+	if self.Dir == "" {
+		return nil
+	}
+	if _, err := os.Stat(filepath.Join(self.Dir, ".git")); err != nil {
+		return nil
+	}
+	for _, setting := range [][]string{
+		{"config", "--replace-all", "credential." + base + ".helper", "ur"},
+		{"config", "--replace-all", "credential." + base + ".useHttpPath", "true"},
+	} {
+		if _, err := self.git.Run(ctx, self.Dir, setting...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // What the http front serves on.
 type EvsGitHttpFrontArgs struct {
+	// The one network's mounts the front serves. A daemon's serves every network's instead (DaemonGitHttp).
 	Mounts *EvsMounts
 	// The listener of DaemonLocalGitHttp, which decides plaintext or TLS per connection; any net.Listener a test
 	// gives, which the front serves as it comes.
@@ -70,7 +99,8 @@ type EvsGitHttpFrontArgs struct {
 
 // git's http front.
 type EvsGitHttpFront struct {
-	mounts *EvsMounts
+	// the mount of a repo and the registry that holds it, false for none
+	find   func(repoId Id) (*EvsMounts, *EvsLocalRepo, bool)
 	server *http.Server
 	// the listener, when it is the daemon's
 	local *DaemonLocalListener
@@ -81,17 +111,26 @@ func NewEvsGitHttpFront(args *EvsGitHttpFrontArgs) (*EvsGitHttpFront, error) {
 	if args == nil || args.Mounts == nil || args.Listener == nil {
 		return nil, fmt.Errorf("%w: git's http front needs its mounts and a listener", errInvalidSettings)
 	}
-	self := &EvsGitHttpFront{mounts: args.Mounts}
+	find := func(repoId Id) (*EvsMounts, *EvsLocalRepo, bool) {
+		mount, ok := args.Mounts.Get(repoId)
+		return args.Mounts, mount, ok
+	}
+	return newEvsGitHttpFront(find, args.Listener, args.Hosts, args.Mounts.client.settings.RequestTimeout), nil
+}
+
+// The front over the mounts find answers, a request's headers read within headerTimeout.
+func newEvsGitHttpFront(find func(repoId Id) (*EvsMounts, *EvsLocalRepo, bool), listener net.Listener, hosts []string, headerTimeout time.Duration) *EvsGitHttpFront {
+	self := &EvsGitHttpFront{find: find}
 	var handler http.Handler = http.HandlerFunc(self.serveGit)
-	local, isLocal := args.Listener.(*DaemonLocalListener)
+	local, isLocal := listener.(*DaemonLocalListener)
 	if isLocal {
 		self.local = local
-		handler = local.HttpHandler(handler, args.Hosts, self.authenticate)
+		handler = local.HttpHandler(handler, hosts, self.authenticate)
 	} else {
-		handler = evsGitHostChecked(handler, args.Listener, args.Hosts, self.authenticate)
+		handler = evsGitHostChecked(handler, listener, hosts, self.authenticate)
 	}
-	self.server = &http.Server{Handler: handler, ReadHeaderTimeout: args.Mounts.client.settings.RequestTimeout}
-	return self, nil
+	self.server = &http.Server{Handler: handler, ReadHeaderTimeout: headerTimeout}
+	return self
 }
 
 // Serves until Close; a closed listener ends it with nil.
@@ -139,23 +178,23 @@ func evsGitHostChecked(handler http.Handler, listener net.Listener, hosts []stri
 	})
 }
 
-// The mount a request's path names, /<repo_id hex>.git/..., and the path's rest: false for any other.
-func (self *EvsGitHttpFront) mountOf(path string) (*EvsLocalRepo, bool) {
+// The mount a request's path names, /<repo_id hex>.git/..., and the registry that holds it: false for any other.
+func (self *EvsGitHttpFront) mountOf(path string) (*EvsMounts, *EvsLocalRepo, bool) {
 	first, _, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
 	idText, found := strings.CutSuffix(first, evsLocalBareRepoExtension)
 	if !found {
-		return nil, false
+		return nil, nil, false
 	}
 	decoded, err := hex.DecodeString(idText)
 	if err != nil || len(decoded) != 16 || hex.EncodeToString(decoded) != idText {
-		return nil, false
+		return nil, nil, false
 	}
-	return self.mounts.Get(Id(decoded))
+	return self.find(Id(decoded))
 }
 
 // Basic with the user ur and the mount's own secret, compared in constant time (I-17: loopback included).
 func (self *EvsGitHttpFront) authenticate(request *http.Request) bool {
-	mount, ok := self.mountOf(request.URL.Path)
+	_, mount, ok := self.mountOf(request.URL.Path)
 	if !ok {
 		return false
 	}
@@ -171,7 +210,7 @@ func (self *EvsGitHttpFront) authenticate(request *http.Request) bool {
 
 // One request through git http-backend as CGI, its environment built here (see the file header).
 func (self *EvsGitHttpFront) serveGit(writer http.ResponseWriter, request *http.Request) {
-	mount, ok := self.mountOf(request.URL.Path)
+	mounts, mount, ok := self.mountOf(request.URL.Path)
 	if !ok || strings.Contains(request.URL.Path, "..") {
 		http.NotFound(writer, request)
 		return
@@ -183,7 +222,7 @@ func (self *EvsGitHttpFront) serveGit(writer http.ResponseWriter, request *http.
 		"REQUEST_METHOD="+request.Method,
 		"PATH_INFO="+request.URL.Path,
 		"QUERY_STRING="+request.URL.RawQuery,
-		"GIT_PROJECT_ROOT="+self.mounts.gitTree,
+		"GIT_PROJECT_ROOT="+mounts.gitTree,
 		"GIT_HTTP_EXPORT_ALL=1",
 		"REMOTE_USER="+EvsGitHttpUser,
 		"REMOTE_ADDR=127.0.0.1",
@@ -201,13 +240,13 @@ func (self *EvsGitHttpFront) serveGit(writer http.ResponseWriter, request *http.
 		env = append(env, "HTTP_GIT_PROTOCOL="+protocol)
 	}
 	if strings.HasSuffix(request.URL.Path, "/git-receive-pack") || request.URL.Query().Get("service") == daemonGitReceivePack {
-		session, closeSession := self.mounts.OpenReceiveSession(mount, "")
+		session, closeSession := mounts.OpenReceiveSession(mount, "")
 		defer closeSession()
-		env = append(env, self.mounts.ReceiveEnvironment(session)...)
+		env = append(env, mounts.ReceiveEnvironment(session)...)
 	}
 	if err := evsServeCgi(request.Context(), writer, request.Body, git.Path(), []string{"http-backend"}, env, git.home); err != nil {
-		if self.mounts.client.log.V(1).Enabled() {
-			self.mounts.client.log.Infof("[evs]git http-backend: %v", err)
+		if mounts.client.log.V(1).Enabled() {
+			mounts.client.log.Infof("[evs]git http-backend: %v", err)
 		}
 	}
 }

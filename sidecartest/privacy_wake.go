@@ -40,18 +40,21 @@ var wakeTopicClasses = []string{"mail", "team", "evs", "core", "support"}
 // Adds every submission vendor takes to the capture, read at each scan: its body as the vendor's API would have
 // received it, and its token.
 func (self *PrivacyCapture) AddWakeVendor(vendor *FakeWakeVendor) {
-	self.AddSource(func() []*PrivacyItem {
-		items := []*PrivacyItem{}
-		for index, submission := range vendor.Submissions() {
-			name := fmt.Sprintf("wake %s %d", submission.Platform, index)
-			items = append(items,
-				&PrivacyItem{Class: PrivacyClassWake, Name: name + " body", Body: bytes.Clone(submission.Body)},
-				&PrivacyItem{Class: PrivacyClassWake, Name: name + " body strings", Body: wakeBodyStrings(submission.Body)},
-				&PrivacyItem{Class: PrivacyClassWake, Name: name + " token", Body: []byte(submission.Token)},
-			)
-		}
-		return items
-	})
+	self.AddSource(func() []*PrivacyItem { return wakeItems(vendor) })
+}
+
+// Every submission vendor has taken so far, as items a scan reads.
+func wakeItems(vendor *FakeWakeVendor) []*PrivacyItem {
+	items := []*PrivacyItem{}
+	for index, submission := range vendor.Submissions() {
+		name := fmt.Sprintf("wake %s %d", submission.Platform, index)
+		items = append(items,
+			&PrivacyItem{Class: PrivacyClassWake, Name: name + " body", Body: bytes.Clone(submission.Body)},
+			&PrivacyItem{Class: PrivacyClassWake, Name: name + " body strings", Body: wakeBodyStrings(submission.Body)},
+			&PrivacyItem{Class: PrivacyClassWake, Name: name + " token", Body: []byte(submission.Token)},
+		)
+	}
+	return items
 }
 
 // Every string of the JSON in body, names and values, as the vendor reads them: unescaped, one to a line. A value

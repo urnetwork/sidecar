@@ -2,8 +2,9 @@
 // BridgeRules it builds, every repeated field in 12.2.4's order:
 //
 //	addresses  S's live address in the block, and in the previous block while it drains
-//	entries    each block's unassigned /16 and services /24; a /32 link entry for each sidecar S may dial that holds a
-//	           live address; for each subnet route in force S may use, its prefix, or its exposed prefix in the block,
+//	entries    each block's unassigned /16 and services /24; a /32 link entry for each sidecar S may dial, or whose
+//	           listed entries S reaches by the listeners rule (bridge_compile_listeners.go), that holds a live address;
+//	           for each subnet route in force S may use, its prefix, or its exposed prefix in the block,
 //	           its links the advertisers of that identical prefix (D-BRIDGE-8's replicas), a withdrawn one until its
 //	           drain's end; S may use one by a rule of via[its advertiser] whose CIDRs meet its prefix, or by one that
 //	           names no ip: destination and no autogroup:internet and whose subject destinations name the advertiser
@@ -60,7 +61,7 @@ type bridgeCompileReach struct {
 	route []AclReachRule
 	exit  []AclReachRule
 	in    bool
-	// out[X]: whether S may dial X
+	// out[X]: whether S may dial X, or reaches X's listed entries by the listeners rule
 	out bool
 	// via[X]: the rules by which S routes or exits through X
 	viaRoute []AclReachRule
@@ -112,10 +113,11 @@ func (self *bridgeCompiler) reachPass() {
 		reach.dial = self.acl.DialRules(subject, self.selfSubject, self.now)
 		reach.route = self.acl.RouteRules(subject, self.selfSubject, self.now)
 		reach.exit = self.exitRules(self.acl.ExitRules(subject, self.selfSubject, self.now))
-		reach.listener = self.listenerRules(subject)
+		reach.listener = self.listenerRules(subject, self.selfSubject)
 		reach.in = 0 < len(reach.dial)+len(reach.route)+len(reach.exit)+len(reach.listener) || (!self.hasDocument && !reach.tagged)
 		if !self.selfDenied {
-			reach.out = 0 < len(self.acl.DialRules(self.selfSubject, subject, self.now)) || (!self.hasDocument && !self.selfTagged)
+			reach.out = 0 < len(self.acl.DialRules(self.selfSubject, subject, self.now)) || (!self.hasDocument && !self.selfTagged) ||
+				self.reachesListeners(subject)
 			reach.viaRoute = self.acl.RouteRules(self.selfSubject, subject, self.now)
 			reach.viaExit = self.acl.ExitRules(self.selfSubject, subject, self.now)
 		}
@@ -128,7 +130,7 @@ func (self *bridgeCompiler) reachPass() {
 	untagged.Dial = self.reachRows(self.acl.DialRules(other, self.selfSubject, self.now), bridgeCompileRowDial)
 	untagged.Route = self.reachRows(self.acl.RouteRules(other, self.selfSubject, self.now), bridgeCompileRowRoute)
 	untagged.Exit = self.reachRows(self.exitRules(self.acl.ExitRules(other, self.selfSubject, self.now)), bridgeCompileRowExit)
-	untagged.Listener = self.reachRows(self.listenerRules(other), bridgeCompileRowDial)
+	untagged.Listener = self.reachRows(self.listenerRules(other, self.selfSubject), bridgeCompileRowDial)
 	if 0 < len(untagged.Dial)+len(untagged.Route)+len(untagged.Exit)+len(untagged.Listener) {
 		self.untagged = untagged
 	}
@@ -277,6 +279,7 @@ func (self *bridgeCompiler) build() *bridge.BridgeRules {
 			rules.PreviousBlockDrainUntil = self.block.GetDrainUntil()
 		}
 		rules.Addresses = self.addressesOf(self.self)
+		rules.PairedSshAddress = self.pairedSshAddress
 	}
 	rules.Entries = self.entries()
 	rules.Maps = self.maps()
@@ -337,9 +340,10 @@ type bridgeCompileEntry struct {
 	links  []*bridge.BridgeRuleLink
 }
 
-// The sender's table: each block's own entries, a /32 for each sidecar S may dial, and each subnet route in force S may
-// use, by prefix address then length, an entry's links by target then rule id. A route entry that would collide with
-// the table's own, or that the device role would refuse inside a block, is left out and alarms block_conflict.
+// The sender's table: each block's own entries, a /32 for each sidecar S may dial or whose listed entries it reaches,
+// and each subnet route in force S may use, by prefix address then length, an entry's links by target then rule id. A
+// route entry that would collide with the table's own, or that the device role would refuse inside a block, is left out
+// and alarms block_conflict.
 func (self *bridgeCompiler) entries() []*bridge.BridgeRuleEntry {
 	entries := []*bridgeCompileEntry{}
 	find := func(prefix bridgePrefix) *bridgeCompileEntry {
@@ -983,11 +987,7 @@ func bridgeEgressSpecOf(specs []*BridgeLedgerEgress, acl *AclState, sidecarId Id
 	}
 	var held *BridgeLedgerEgress
 	for _, spec := range specs {
-		index, found := acl.atomIndexes[spec.Subject]
-		if !found {
-			continue
-		}
-		if _, holds := slices.BinarySearch(sidecarState.atoms, index); !holds {
+		if !acl.sidecarHoldsEgressSubject(sidecarState, spec.Subject) {
 			continue
 		}
 		if spec.Subject == aclEnclaveTagAtom {

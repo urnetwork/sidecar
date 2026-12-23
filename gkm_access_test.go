@@ -178,6 +178,53 @@ func TestHeldRepoKeysReadWhileSyncWaitsForGkm(t *testing.T) {
 	}
 }
 
+// A caller that asks for a key this device does not hold waits for the repo's flow under way, but no longer than it means
+// to wait: gkm may leave that flow without an answer for as long as it likes.
+func TestARepoKeyNotHeldWaitsNoLongerThanItsCaller(t *testing.T) {
+	world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	agent := world.admitAgent("agent", false)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	called, resume := make(chan struct{}), make(chan struct{})
+	world.store.plantHook(agent.label, "LatestMigrationForm", func() {
+		close(called)
+		<-resume
+	})
+	var work sync.WaitGroup
+	defer func() {
+		close(resume)
+		work.Wait()
+	}()
+	work.Go(func() { _ = agent.client.SyncRepo(ctx, world.repoId) })
+	select {
+	case <-called:
+	case <-ctx.Done():
+		t.Fatal("the sync did not reach GKM")
+	}
+
+	ended, end := context.WithCancel(ctx)
+	end()
+	answers := make(chan error, 2)
+	work.Go(func() {
+		_, err := agent.client.CurrentRepoKey(ended, world.repoId)
+		answers <- err
+	})
+	work.Go(func() {
+		_, err := agent.client.RepoKey(ended, world.repoId, 1)
+		answers <- err
+	})
+	for range 2 {
+		select {
+		case err := <-answers:
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("a key asked for by a caller that gave up: %v", err)
+			}
+		case <-ctx.Done():
+			t.Fatal("a caller that gave up still waits for the sync")
+		}
+	}
+}
+
 // A wrong C_g in the ladder: gkm serves, at gen/2, a validly signed statement that is not generation 3's parent.
 // The generation the delivery opened is held, alarmed as one that does not chain, and never sealed to; the walk
 // opens nothing through the wrong parent and keeps nothing of it.

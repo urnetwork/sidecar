@@ -27,6 +27,7 @@ import (
 	"io/fs"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -395,7 +396,7 @@ func (self *harnessFindTool) Execute(ctx context.Context, callId string, args []
 		turns = workspace.names.heldTurns()
 	}
 	var coverage []string
-	var history *fileHistory
+	var withHistory func(context.Context, func([]*fileTurn) error) (string, error)
 	if strings.HasPrefix(find.Path, "ur://") || find.Everywhere || find.Query != "" && find.Path == "" && self.harness != nil && self.harness.network != nil {
 		remote, missing, err := self.repoNames(ctx, options)
 		if err != nil {
@@ -405,20 +406,23 @@ func (self *harnessFindTool) Execute(ctx context.Context, callId string, args []
 		sets = append(sets, remote...)
 		coverage = missing
 		if network, ok := self.harness.network.(*harnessSidecarNetwork); ok && find.Query != "" {
-			history = network.sidecar.fileHistory(ctx)
-			if history != nil {
-				turns = append(turns, history.turns...)
-			} else {
-				coverage = append(coverage, "Session history unavailable")
-			}
+			withHistory = network.sidecar.rankWithHistory
 		}
 	}
-	found, err := findFileNames(ctx, options, settings, now, sets, &fileFindAccess{turns: turns, untrusted: include})
-	if err != nil {
-		return nil, err
+	var found *FileFindResult
+	rank := func(said []*fileTurn) error {
+		var err error
+		found, err = findFileNames(ctx, options, settings, now, sets, &fileFindAccess{turns: slices.Concat(turns, said), untrusted: include})
+		return err
 	}
-	if history != nil && !history.valid() {
-		return nil, ErrSearchCursorExpired
+	if withHistory == nil {
+		if err := rank(nil); err != nil {
+			return nil, err
+		}
+	} else if missing, err := withHistory(ctx, rank); err != nil {
+		return nil, err
+	} else if missing != "" {
+		coverage = append(coverage, missing)
 	}
 	if found.Private {
 		if call == nil || call.Run() == nil {
@@ -427,6 +431,9 @@ func (self *harnessFindTool) Execute(ctx context.Context, callId string, args []
 		if err := call.Run().Mark(ctx, HarnessMarkPrivate); err != nil {
 			return nil, err
 		}
+	}
+	if call != nil && call.Run() != nil {
+		call.Run().countFind(ctx, found)
 	}
 	results := found.Lines()
 	if len(results) == 0 {

@@ -7,6 +7,8 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/hpke"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -57,6 +59,33 @@ func (self *SshDeviceEndpoint) commandReach(ctx context.Context, login *sshDevic
 type sshCommandHost interface {
 	ready(user, operation string) bool
 	run(ctx context.Context, op *sshOperation, streams *sshCommandStreams) (uint32, error)
+}
+
+// The guest's own private half of a ReaderKey a private command's values are
+// sealed to. A host without one takes no such value.
+type sshPrivateCommandHost interface {
+	privateKey(readerSha256 []byte) (hpke.PrivateKey, error)
+}
+
+// Open the values of one signed private command, for the daemon alone. A
+// failure names no value, and none of them reaches a log or the receipt.
+func (self *SshDeviceEndpoint) openPrivate(op *sshOperation, action [sha256.Size]byte) error {
+	if op.private.count == 0 {
+		return nil
+	}
+	host, ok := self.commands.(sshPrivateCommandHost)
+	if !ok {
+		return sshCommandRefusal("this guest opens no private values")
+	}
+	key, err := host.privateKey(op.private.reader)
+	if err != nil || key == nil {
+		return sshCommandRefusal("the values are sealed to no ReaderKey held here")
+	}
+	op.values, err = openHumanPrivate(self.local.settings, key, op.privateBinding(action), op.private.sealed)
+	if err != nil {
+		return sshCommandRefusal("the private values do not open for this command")
+	}
+	return nil
 }
 
 // The host uses checked streams and changes its own terminal size.
@@ -167,7 +196,7 @@ func (self *SshDeviceEndpoint) serveCommand(ctx context.Context, link *sshDevice
 		return refuse("the request is not the signed operation")
 	}
 	switch scope.Operation {
-	case "exec":
+	case "exec", "private":
 		if !op.readExec(scope.Version, request.Payload) {
 			return refuse("the command's fields can't be read")
 		}
@@ -179,7 +208,7 @@ func (self *SshDeviceEndpoint) serveCommand(ctx context.Context, link *sshDevice
 	default:
 		return refuse("no such operation")
 	}
-	if scope.Version == 2 {
+	if 2 <= scope.Version {
 		if !sshCommandLimit(self.target.settings, op.timeout) {
 			return refuse("its time limit is outside the settings")
 		}
@@ -192,6 +221,11 @@ func (self *SshDeviceEndpoint) serveCommand(ctx context.Context, link *sshDevice
 	}
 	if !matches() || !current() {
 		return refuse("the command is not the signed one")
+	}
+	defer func() { clearHumanPrivate(op.values) }()
+	if err := self.openPrivate(op, action); err != nil {
+		request.Reply(false, nil)
+		return err
 	}
 	publish, err := registry.reserveSsh(scope.Key, action)
 	if err != nil || !current() {

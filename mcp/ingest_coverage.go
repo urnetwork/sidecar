@@ -75,10 +75,28 @@ func (self *Ingest) coverWithLock(ctx context.Context, run *ingestRun, redactor 
 			}
 		}
 	}
+	self.answers.follow(self, run)
+	state.EndedMillis = self.clock.Now().UnixMilli()
+	state.Covered = true
+	if self.sealCoverageWithLock(ctx, run) {
+		// the coverage entry that ends the run: its card is due at once (ingest_runcard.go)
+		self.noteCardEndWithLock(run)
+	} else {
+		self.stopCardWithLock(run)
+	}
+	if self.lifecycle != nil && state.Started {
+		self.lifecycle.RunEnded(ctx, run.networkId, run.runId)
+	}
+}
+
+// Seals a coverage entry of the run as it stands, answering whether it sealed. The run's lock is held.
+func (self *Ingest) sealCoverageWithLock(ctx context.Context, run *ingestRun) bool {
+	state := run.state
 	gaps := []string{}
+	var files *protocol.FileCounts
 	if runs, err := run.network.Runs(); err == nil {
 		if file, err := runs.Get(run.runId); err == nil {
-			gaps = slices.Clone(file.Gaps)
+			gaps, files = slices.Clone(file.Gaps), file.Files.Coverage()
 		}
 	}
 	for i, gap := range gaps {
@@ -97,8 +115,6 @@ func (self *Ingest) coverWithLock(ctx context.Context, run *ingestRun, redactor 
 	slices.Sort(sources)
 	runId := run.runId
 	now := self.clock.Now().UnixMilli()
-	state.EndedMillis = now
-	state.Covered = true
 	run.dirty = true
 	// the range the entry names, before the entry itself extends it
 	firstSeq, lastSeq := state.FirstSeq, state.LastSeq
@@ -111,29 +127,24 @@ func (self *Ingest) coverWithLock(ctx context.Context, run *ingestRun, redactor 
 			Version:  self.server.settings.Version,
 			Sources:  sources,
 			Gaps:     gaps,
+			Files:    files,
+			Private:  ingestPrivateCounts(run),
 			FirstSeq: firstSeq,
 			LastSeq:  lastSeq,
 		},
 	})
-	if covered {
-		// the coverage entry that ends the run: its card is due at once (ingest_runcard.go)
-		self.noteCardEndWithLock(run)
-	} else {
-		self.stopCardWithLock(run)
-	}
 	if runs, err := run.network.Runs(); err == nil {
 		if err := runs.Covered(ctx, run.runId, firstSeq, lastSeq, now); err != nil {
 			self.log.Warningf("[ingest]a run's coverage was not noted: %s", err)
 		}
 	}
-	if self.lifecycle != nil && state.Started {
-		self.lifecycle.RunEnded(ctx, run.networkId, run.runId)
-	}
+	return covered
 }
 
 // Stops every run's timers without covering it: a test's stand-in for a process ending, after which the state on
 // disk is what the next start reads.
 func (self *Ingest) detach() {
+	self.answers.close()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	for _, run := range self.runs {
@@ -154,6 +165,7 @@ func (self *Ingest) detach() {
 // Ends every live run now: what the daemon calls at shutdown, so each run's coverage is sealed rather than left to
 // the next start's downtime gap.
 func (self *Ingest) Close(ctx context.Context) {
+	self.answers.close()
 	self.stopFileWatches()
 	runs := func() []*ingestRun {
 		self.stateLock.Lock()

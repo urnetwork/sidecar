@@ -178,6 +178,9 @@ type MxScript struct {
 	RcptReplies map[string]string
 	// The reply once a whole message is in: 250 by default, a 4xx or 5xx refusing it.
 	MessageReply string
+	// Answers each whole message by what it is, in place of MessageReply, which stands where this gives "". Called by
+	// each connection on its own goroutine.
+	AnswerMessage func(transaction *MxTransaction) string
 	// Ends DATA at a bare-LF dot line too, as receivers open to SMTP smuggling do.
 	LaxDataEnd bool
 	// Without PIPELINING, a command sent ahead of a reply gets 554 and the MX closes, as Postfix
@@ -622,10 +625,15 @@ func (self *mxSmtpSession) finishMessage(message []byte, mode sidecar.SmtpMode) 
 	if self.secure && self.script.MessageReply != "" {
 		reply = self.script.MessageReply
 	}
+	transaction := self.transaction
+	transaction.Message = message
+	transaction.Mode = mode
+	if self.secure && self.script.AnswerMessage != nil {
+		if answer := self.script.AnswerMessage(transaction); answer != "" {
+			reply = answer
+		}
+	}
 	if strings.HasPrefix(reply, "2") {
-		transaction := self.transaction
-		transaction.Message = message
-		transaction.Mode = mode
 		self.record.addTransaction(transaction)
 	}
 	self.reset()

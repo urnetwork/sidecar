@@ -201,7 +201,12 @@ func (self *AgentsClient) Graph(ctx context.Context, args *AgentsGraphArgs) (*Ag
 		if agent.Summaries, err = self.Summaries(ctx, chosen); err != nil {
 			return nil, err
 		}
-		if args.ForModel && slices.ContainsFunc(agent.Summaries, func(summary *AgentsGraphSummary) bool { return !summary.Trusted }) {
+		if args.ForModel {
+			if err := self.holdSummariesFromModel(ctx, place, chosen, agent.Summaries); err != nil {
+				return nil, err
+			}
+		}
+		if args.ForModel && slices.ContainsFunc(agent.Summaries, func(summary *AgentsGraphSummary) bool { return !summary.Trusted && !summary.Withheld }) {
 			switch {
 			case !args.Include:
 				// a version an untrusted writer's run wrote reaches a model only as withheld
@@ -224,6 +229,23 @@ func (self *AgentsClient) Graph(ctx context.Context, args *AgentsGraphArgs) (*Ag
 		graph.Agent = agent
 	}
 	return graph, nil
+}
+
+// Withholds each summary this device holds back from its models (holdFromModel), whatever the caller includes.
+func (self *AgentsClient) holdSummariesFromModel(ctx context.Context, place *agentsPlace, name AgentName, summaries []*AgentsGraphSummary) error {
+	if self.args.ModelRepo == nil {
+		return nil
+	}
+	repo := self.args.ModelRepo(place.agentsRepoId)
+	if repo == nil {
+		return nil
+	}
+	for _, summary := range summaries {
+		if !summary.Trusted && agentsVersionHeld(ctx, repo, AgentSummaryPath(name), summary.Version) {
+			summary.Text, summary.Withheld = "", true
+		}
+	}
+	return ctx.Err()
 }
 
 // The member's enclaves, each with its agents inside it (see the file header's enclaves row).

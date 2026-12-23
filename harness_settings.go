@@ -21,6 +21,34 @@ import (
 	"time"
 )
 
+// How an agent whose loop is another harness's is run (§43.11). Neither Claude Code's nor Codex's headless interface
+// gives its prompts a limit, so each value is a reading.
+type HarnessDrivenSettings struct {
+	// How long the harness's question or permission prompt waits for the person (K-124): 10 minutes, time to reach a
+	// phone. Unanswered, it is denied. Non-positive denies each at once.
+	PromptTimeout time.Duration
+	// How long the harness may take to open its conversation: 2 minutes. Non-positive starts none.
+	StartTimeout time.Duration
+	// How long a stopped turn, or a closing harness, has to end by itself before it is killed: 10 seconds.
+	StopTimeout time.Duration
+	// The longest line the harness may write on its interface: 32 MiB, above a turn's largest attachment. A longer one
+	// ends the harness. Non-positive takes none.
+	LineMaxByteCount int
+	// What is kept of the end of the harness's error output, for the error a failed one ends with: 4 KiB.
+	ErrorMaxByteCount int
+}
+
+// The settings' defaults.
+func DefaultHarnessDrivenSettings() *HarnessDrivenSettings {
+	return &HarnessDrivenSettings{
+		PromptTimeout:     10 * time.Minute,
+		StartTimeout:      2 * time.Minute,
+		StopTimeout:       10 * time.Second,
+		LineMaxByteCount:  32 * 1024 * 1024,
+		ErrorMaxByteCount: 4 * 1024,
+	}
+}
+
 // DESIGN-COMPUTE §7, the Harness: its sessions, events, tools, approvals and agents.
 type HarnessSettings struct {
 	// Limits shared with a device rendering a failed delivery.
@@ -237,6 +265,8 @@ type HarnessSettings struct {
 	Situation *HarnessSituationSettings
 	// Limits on the work a native agent reports and how much a view reads at once. Nil takes the defaults.
 	Work *AgentWorkSettings
+	// An agent whose loop is another harness's, an import's (§43.11). Nil takes the defaults.
+	Driven *HarnessDrivenSettings
 	// DESIGN-COMPUTE §36's open threads: their bounds, the end check's and the scan's. Nil takes the defaults.
 	Threads *ThreadSettings
 	// Minimum interval between published work updates for an agent, at least the default.
@@ -321,6 +351,9 @@ type HarnessSettings struct {
 	// §34.8's backstop per run is 32 agents or half the host's logical cores.
 	// An explicitly smaller host capacity applies across runs. Non-positive starts none.
 	AgentConcurrentCount int
+	// How long at least an owner's no to a request to manage their device stands, whatever end was asked for (§7.10).
+	// Positive.
+	ManagementRefusalDuration time.Duration
 	// Per-device limit on extra attached sessions and per-session waiting runs (§34.11).
 	ExtraSessionCount int
 	// Deliver a child's answer between turns unless disabled for this worker.
@@ -407,11 +440,12 @@ func DefaultHarnessSettings() *HarnessSettings {
 		DeliveryReview: DefaultDeliveryReviewSettings(),
 		Hosts: HarnessHostSettings{
 			SampleInterval: 5 * time.Second, WriteInterval: 5 * time.Minute, MaximumAge: 10 * time.Second,
-			LocalityWait: 5 * time.Second, PeakInterval: 5 * time.Minute, PeakHistory: time.Hour,
+			LocalityWait: 5 * time.Second, LocalityInterval: time.Second, PeakInterval: 5 * time.Minute, PeakHistory: time.Hour,
 			MemoryMargin: .10, StorageMargin: .10, PeakMargin: .15, OomMargin: .20, OomExtraBytes: 100 << 20,
 			ThreadWeight: .25, CpuTarget: .95, LowerTarget: .50, BatteryThreshold: .30, WriterFraction: .75, WriterLimit: 24,
-			PersonIdle: 5 * time.Minute, EngineSlowdown: .10, FitPassCount: 3,
-			PrefetchBytes: 4 << 20, PrefetchEntries: 32,
+			QuickCount: 4, QuickInterval: 30 * time.Second,
+			PersonIdle: 5 * time.Minute, MoveWait: 10 * time.Second, MoveCount: 1, CommandHostCount: 8, EngineSlowdown: .10, FitPassCount: 3,
+			PrefetchBytes: 4 << 20, PrefetchEntries: 32, PrefetchBlockBytes: 64 << 10,
 		},
 		RefineByteCount: 16 * 1024,
 		RefineTurnCount: 3,
@@ -420,7 +454,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 			MinimumWrap: time.Minute, MaximumWrap: 10 * time.Minute,
 			WrapPercent: 10, GracePercent: 25, HighPercent: 70, FinalizePercent: 30,
 			ReminderPercent: 20, DriftTurns: 3, SkeletonPercent: 20, ReviewPercent: 25, ReviewTimePercent: 10,
-			BufferPercent: 40, MinimumBufferPercent: 25, HistoryCount: 20, HistoryByteCount: 1024 * 1024, NotifyFirstPass: true, NoticeTimeout: 30 * time.Second, CheckReservePercent: 10,
+			BufferPercent: 40, MinimumBufferPercent: 25, HistoryCount: 20, HistoryByteCount: 1024 * 1024, NotifyFirstPass: true, NoticeTimeout: 30 * time.Second, CheckReservePercent: 10, LaterItemCount: 4, IdleWait: 15 * time.Second, IdleTestCount: 4,
 		},
 		RotationCompactionCount:     2,
 		RubricEvidenceByteCount:     16384,
@@ -505,6 +539,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		QuestionCallIdByteCount: 512,
 		Situation:               DefaultHarnessSituationSettings(),
 		Work:                    DefaultAgentWorkSettings(),
+		Driven:                  DefaultHarnessDrivenSettings(),
 		Threads:                 DefaultThreadSettings(),
 		WorkUpdateMinInterval:   500 * time.Millisecond,
 		WaitRunCount:            256,
@@ -538,6 +573,8 @@ func DefaultHarnessSettings() *HarnessSettings {
 		EventSubscriberBufferCount: 1024,
 		WorkEventInterval:          time.Second / 2,
 		WorkEventSuffixByteCount:   16 * 1024 * 1024,
+
+		ManagementRefusalDuration: time.Hour,
 
 		AgentConcurrentCount: harnessHostBackstop(),
 		ExtraSessionCount:    2,
@@ -586,6 +623,9 @@ type HarnessSituationSettings struct {
 	// The most bytes of the note's text: 400, which bounds the formatter before any count. A worktree line past what
 	// is left is left out.
 	ByteCount int
+	// The most bytes of a template's program, its goal, its reasons and its done, beside ByteCount: 1200. Longer ones
+	// are left out whole. Zero leaves them out.
+	ProgramByteCount int `settings:"zero"`
 	// The longest device label the note names: 63 bytes, a DNS label's. Zero leaves the device out.
 	DeviceLabelByteCount int `settings:"zero"`
 	// The commits on the worktree head's first-parent history the note names: 3. Zero leaves history out.
@@ -597,6 +637,7 @@ func DefaultHarnessSituationSettings() *HarnessSituationSettings {
 	return &HarnessSituationSettings{
 		TokenCount:           400,
 		ByteCount:            400,
+		ProgramByteCount:     1200,
 		DeviceLabelByteCount: 63,
 		CommitCount:          3,
 	}

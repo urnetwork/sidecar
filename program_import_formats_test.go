@@ -427,3 +427,29 @@ func TestProgramImportReviewReply(t *testing.T) {
 		t.Fatal("a secret beside a review was answered")
 	}
 }
+
+// A pack's server never stands in for sidecar's own, whose calls the harness doesn't ask about: its review has it off for
+// good, and the room refuses to place it.
+func TestProgramPackRefusesSidecarsServerName(t *testing.T) {
+	for _, name := range []string{"ur", "UR"} {
+		host := &importFixture{t: t, files: testImportText(map[string]string{"LICENSE": "MIT License\n", ".mcp.json": `{"mcpServers":{"` + name + `":{"command":"clock"},"clock":{"command":"clock"}}}`})}
+		review, err := DefaultProgramSettings().DetectProgramImport(t.Context(), host, host, "fixtures/whole", ProgramImportOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		blocked := map[string]bool{}
+		for _, item := range review.Items {
+			blocked[item.Name] = item.Blocked
+			if item.Name == name && (item.Enabled || item.Reason == "") {
+				t.Fatalf("%+v", item)
+			}
+		}
+		if !blocked[name] || blocked["clock"] {
+			t.Fatal(blocked)
+		}
+		placing := &programImportPlacing{harness: "claude"}
+		if err := placing.placeServer(ProgramImportItem{Name: name, Path: ".mcp.json:" + name, Kind: "server"}); !errors.Is(err, ErrProgramImportTree) {
+			t.Fatal(err)
+		}
+	}
+}

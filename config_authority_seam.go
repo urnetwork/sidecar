@@ -42,6 +42,21 @@ type SidecarAdmissionAuthority interface {
 	AdmitsAlone(signerId Id, sidecarId Id, memberId Id) bool
 }
 
+// The role the newest verified state signs for a member, false for one it does not hold. Optional beside
+// SidecarAuthority: with an authority that lacks it no member is known, and no device admits one.
+type SidecarMemberAuthority interface {
+	MemberRole(memberId Id) (bridge.MemberRole, bool)
+}
+
+// An authority's role for memberId, false where it names none.
+func sidecarMemberRole(authority SidecarAuthority, memberId Id) (bridge.MemberRole, bool) {
+	members, ok := authority.(SidecarMemberAuthority)
+	if !ok {
+		return 0, false
+	}
+	return members.MemberRole(memberId)
+}
+
 // The Recovery values an authority's verifier judges activations by (ConfigRecoverySettings), which a device shows a
 // pending recovery's window from. Optional beside SidecarAuthority; one without it is read at the defaults.
 type SidecarAuthorityRecovery interface {
@@ -153,6 +168,19 @@ func (self *ConfigAuthority) Consented(sidecarId Id, memberId Id) bool {
 func (self *ConfigAuthority) AdmitsAlone(signerId Id, sidecarId Id, memberId Id) bool {
 	state := self.client.State()
 	return state != nil && state.AdmitsAlone(signerId, sidecarId, memberId)
+}
+
+// The member's role in the newest state, false for one it does not hold.
+func (self *ConfigAuthority) MemberRole(memberId Id) (bridge.MemberRole, bool) {
+	state := self.client.State()
+	if state == nil {
+		return 0, false
+	}
+	member := state.Member(memberId)
+	if member == nil {
+		return 0, false
+	}
+	return member.GetRole(), true
 }
 
 // The member's recovery binding in effect; nil for none.

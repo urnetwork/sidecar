@@ -84,6 +84,8 @@ type threadDecision struct {
 	// a waiting question the person drops, and the threads it was filed as
 	question *harnessQuestionWait
 	asked    []*ThreadVersion
+	// the person's yes or no on a template's finding, which closes its thread and continues no run
+	answer string
 }
 
 // An open thread store belongs to the same member as the agent registry and the daemon call.
@@ -92,7 +94,7 @@ func (self *Harness) threadDecisionStore() (*ThreadStore, error) {
 		switch store := self.threads.store.(type) {
 		case *ThreadStore:
 			return store, nil
-		case *harnessSidecarThreads:
+		case interface{ opened() (*ThreadStore, error) }:
 			return store.opened()
 		}
 	}
@@ -148,6 +150,9 @@ func (self *threadDecision) liveQuestion(request *HarnessQuestionRequest, choice
 // after selection. Only words the person typed on this call are a new trusted prompt.
 func (self *threadDecision) stoppedQuestion(h *Harness, choice *ThreadChoice) error {
 	t := self.version.Thread
+	if t.What == ThreadWhatFinding {
+		return self.findingAnswer(choice)
+	}
 	card := threadProseCard(self.version)
 	if t.What != ThreadWhatAsked && card == nil && len(choice.Answers) != 0 || choice.Practice != "" || choice.Always {
 		return ErrThreadInvalid
@@ -317,8 +322,15 @@ func (self *Harness) threadDecision(ctx context.Context, choice *ThreadChoice) (
 		return decision, decision.leftover(self, choice)
 	}
 	if t.Kind == ThreadKindWork && t.What == ThreadWhatPullRequest {
-		if choice.Verb == ThreadFinish || t.Unverified || v.Pending || t.Where.PullRequest == "" {
+		if choice.Verb == ThreadFinish || t.Unverified || t.Where.PullRequest == "" {
 			return nil, ErrThreadNeedsOwner
+		}
+		if v.Pending {
+			landed, err := store.land(ctx, t.Id, v.EntryId)
+			if err != nil {
+				return nil, err
+			}
+			v, t, decision.version = landed, landed.Thread, landed
 		}
 		if choice.Verb == ThreadRestore {
 			decision.preview.Lines = append(decision.preview.Lines, "Reopen this thread without changing the pull request on its host.")
@@ -475,10 +487,18 @@ func (self *Harness) ApplyThread(ctx context.Context, choice *ThreadChoice, dige
 		return self.threads.work.drops.applyBatch(ctx, decision.batch)
 	}
 	if decision.work != nil {
-		return decision.applyWork(ctx, self, choice)
+		if choice.Verb == ThreadFinish {
+			return self.threads.work.carries.carry(ctx, digest, func(ctx context.Context, tell func(error)) error {
+				return decision.applyWork(ctx, self, choice, tell)
+			})
+		}
+		return decision.applyWork(ctx, self, choice, nil)
 	}
 	if decision.draft != nil {
-		if choice.Verb == ThreadRestore {
+		switch choice.Verb {
+		case ThreadFinish:
+			return decision.draft.finish(ctx, decision.version.Thread)
+		case ThreadRestore:
 			return decision.draft.restore(ctx, decision.version.Thread)
 		}
 		return decision.draft.drop(ctx, decision.version.Thread)
@@ -488,6 +508,10 @@ func (self *Harness) ApplyThread(ctx context.Context, choice *ThreadChoice, dige
 	}
 	if choice.NotOpen {
 		_, err := decision.mark(ctx, ThreadStateDropped, ThreadEvidenceNotOpen, "Dropped: not a question")
+		return err
+	}
+	if decision.answer != "" {
+		_, err := decision.mark(ctx, ThreadStateFinished, ThreadEvidenceAnswer, decision.answer)
 		return err
 	}
 	switch choice.Verb {

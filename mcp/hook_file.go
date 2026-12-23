@@ -5,7 +5,9 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
+	"maps"
 	"path/filepath"
 	"strings"
 
@@ -16,6 +18,28 @@ import (
 // An empty result preserves the ordinary hook acknowledgment.
 type HookFileReply struct {
 	Saves []sidecar.FilePromptSave `json:"saves,omitempty"`
+	// Has the session's next prompt tell Saves again, on the daemon's side alone. A function, since the daemon walks
+	// every other value it answers with.
+	again func()
+}
+
+// Tells the saves again at the next prompt where nobody is left to read this answer: a hook leaves after
+// HookExitTimeout, answered or not, and its session then never read them.
+func (self *HookFileReply) settle(ctx context.Context, left <-chan struct{}) {
+	select {
+	case <-left:
+		self.takeBack()
+	case <-ctx.Done():
+		self.takeBack()
+	default:
+	}
+}
+
+// Counts the saves as not told.
+func (self *HookFileReply) takeBack() {
+	if self.again != nil {
+		self.again()
+	}
 }
 
 // Bound both the complete reply and the escaped text emitted locally.
@@ -113,6 +137,17 @@ func (self *Ingest) filePromptWithLock(run *ingestRun, event *HookEvent, redacto
 	host, ok := run.network.(ingestPromptHost)
 	if !ok {
 		return
+	}
+	before := maps.Clone(run.fileReads)
+	event.fileReply.again = func() {
+		run.runLock.Lock()
+		defer run.runLock.Unlock()
+		for _, save := range event.fileReply.Saves {
+			// a read or a new session since then stands
+			if run.fileReads[save.FileId] == save.Sequence {
+				run.fileReads[save.FileId] = before[save.FileId]
+			}
+		}
 	}
 	for _, save := range host.FilePromptSaves(point.cwd, run.fileReads) {
 		previous, known := run.fileReads[save.FileId]

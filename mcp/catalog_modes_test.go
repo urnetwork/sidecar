@@ -55,7 +55,13 @@ func TestMcpCatalogDocumentIsCurrent(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(current, rendered) {
-		t.Fatal("mcp/catalog.json is stale: run UR_MCP_CATALOG_WRITE=1 go test -run TestMcpCatalogDocumentIsCurrent ./mcp")
+		held, wanted := strings.Split(string(current), "\n"), strings.Split(string(rendered), "\n")
+		at := 0
+		for at < min(len(held), len(wanted)) && held[at] == wanted[at] {
+			at++
+		}
+		t.Fatalf("mcp/catalog.json is stale: run UR_MCP_CATALOG_WRITE=1 go test -run TestMcpCatalogDocumentIsCurrent ./mcp\nfrom line %d it holds\n%s\nwant\n%s", at+1,
+			strings.Join(held[max(0, at-6):min(len(held), at+12)], "\n"), strings.Join(wanted[max(0, at-6):min(len(wanted), at+12)], "\n"))
 	}
 }
 

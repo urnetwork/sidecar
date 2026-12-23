@@ -110,10 +110,14 @@ func inferPickerProvider(provider string) (name string, company string) {
 }
 
 // Why the person can't use the model, in the picker's words (§40.13), or empty where they can: which provider their team
-// leaves out, that the team's floor or their own TEE only does, or how much memory the model needs beside what device has.
+// leaves out, stopped using or has paused after an overrun (§44.6, §44.7), that the team's floor or their own TEE only
+// does, or how much memory the model needs beside what device has.
 // Any other reason stays the router's own.
 func (self *InferModelsEntry) pickerRefusal(device *InferDeviceCapabilities) string {
 	switch {
+	case self.Unavailable == "" && self.Probe.Refuses():
+		// the picker chooses for the Harness, which the router keeps off the pair
+		return "Failed the Harness probe on " + self.Probe.ProbedOn
 	case self.Unavailable == "":
 		return ""
 	case self.RefusedBy == ComputeModelRuleProvider:
@@ -121,6 +125,10 @@ func (self *InferModelsEntry) pickerRefusal(device *InferDeviceCapabilities) str
 		return "Your team doesn't allow " + name
 	case self.RefusedBy == ComputeModelRuleFloor, self.RefusedBy == ComputeModelRuleTeeOnly:
 		return attachedRefusalLabel("", self.RefusedBy)
+	case self.RefusedBy == ComputeModelRuleProviderStopped:
+		return "Your network stopped using " + InferProviderName(self.Provider)
+	case self.RefusedBy == ComputeModelRuleProviderPaused:
+		return InferProviderName(self.Provider) + " is paused for your network"
 	case self.Kind == InferCatalogKindLocal && self.Local != nil && device != nil && 0 < device.MemoryByteCount && device.MemoryByteCount < self.Local.MinMemoryByteCount:
 		gib := func(byteCount int64) string {
 			return strconv.FormatFloat(math.Round(10*float64(byteCount)/inferGibByteCount)/10, 'f', -1, 64)
@@ -159,7 +167,7 @@ func inferPickerMember(entry *InferModelsEntry) (group string, privacy string, p
 
 // Whether the entry is a remote model the person can pick now.
 func (self *InferModelsEntry) pickerRemote() bool {
-	if self == nil || self.Unavailable != "" || self.Attached != nil {
+	if self == nil || self.Unavailable != "" || self.Attached != nil || self.Probe.Refuses() {
 		return false
 	}
 	switch self.Kind {
@@ -200,7 +208,8 @@ func inferPickerCompare(a *InferPickerRow, b *InferPickerRow) int {
 		return order
 	}
 	if a.Tag.Display == "" && b.Tag.Display == "" {
-		return cmp.Compare(a.Id, b.Id)
+		// by the name the person reads: an attached session's id is a digest
+		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.Id, b.Id))
 	}
 	if order := cmp.Compare(a.Tag.Worker.NanoUsdPerPass, b.Tag.Worker.NanoUsdPerPass); order != 0 {
 		return order
@@ -264,6 +273,17 @@ func inferPickerRow(pair PickerCombination, worker *InferModelsEntry, mentor *In
 		row.Disabled, row.Connect = tag.Status, ""
 	}
 	return row
+}
+
+// The plan the row's worker or its mentor runs on, by the name the person knows, or empty for none.
+func (self *InferPickerRow) planName() string {
+	for _, member := range []*InferModelsEntry{self.Worker, self.Mentor} {
+		if member != nil && member.Kind == InferCatalogKindPlan {
+			name, _ := inferPickerProvider(member.Provider)
+			return name
+		}
+	}
+	return ""
 }
 
 // Whether the person may name the row for one run, as ur harness --model does. The picker never runs a combination that
@@ -469,7 +489,7 @@ func BuildInferPicker(listing *InferModelsListing, table *PickerTable, task Pick
 			view.Recommendations = append(view.Recommendations, tee.Id)
 		}
 		if plan != nil && plan != best {
-			plan.Why = "On your plans · " + plan.Price
+			plan.Why = "On your plans · Uses your " + plan.planName() + " plan"
 			view.Recommendations = append(view.Recommendations, plan.Id)
 		}
 	}

@@ -82,7 +82,6 @@ package mcp
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -495,6 +494,7 @@ func mcpEvsStoreOf(state *sidecar.SidecarStorageState) *mcpEvsStoreOut {
 	}
 	store.Reachable = hosted || state.HolderThis || state.HolderReachable
 	if state.GraceKind != "" {
+		// never its reason: the network's billing is its Owner's and Billing admins', no agent's (§20.7)
 		store.Grace = &mcpEvsGraceOut{Kind: state.GraceKind, EndMillis: state.GraceEnd.UnixMilli()}
 	}
 	return store
@@ -1006,12 +1006,15 @@ func mcpEvsWrite(ctx context.Context, call *McpCall, repoId sidecar.Id, path str
 	limitedUse := call.LimitedUse()
 	shared := mcpEvsShared(network.RepoKind(repoId))
 	if shared && !remove {
-		scanner, err := sidecar.NewRedactor(rand.Reader)
-		if err != nil {
-			return nil, errMcpFailed
-		}
-		if 0 < len(scanner.Scan(content)) {
-			return nil, errMcpEvsSecret
+		// a git ref's message reaches everyone the files do
+		for _, text := range [][]byte{content, []byte(message)} {
+			matches, err := network.ScanSharedWrite(text)
+			if err != nil {
+				return nil, errMcpFailed
+			}
+			if 0 < len(matches) {
+				return nil, errMcpEvsSecret
+			}
 		}
 	}
 	if shared && McpAgentConfigPath(call.Session.server.settings.Ingest, path) {

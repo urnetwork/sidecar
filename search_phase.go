@@ -399,13 +399,13 @@ func (self *searchOpenedRef) close() {
 
 // One ref's coverage as the search holds it (§16.10's coverage row).
 func (self *searchOpenedRef) coverage() SearchRepoCoverage {
-	coverage := SearchRepoCoverage{RepoId: self.repoId, RefId: self.refId, State: "searched", All: SearchAllAbsent}
+	coverage := SearchRepoCoverage{RepoId: self.repoId, RefId: self.refId, State: searchCoverageSearched, All: SearchAllAbsent}
 	if self.snap == nil {
 		return coverage
 	}
 	coverage.Uncovered = self.uncovered
 	coverage.PinVersion = self.snap.Pin().Version
-	coverage.IndexedThrough = self.snap.IndexedThrough(self.refId)
+	coverage.IndexedThrough = max(self.snap.IndexedThrough(self.refId), self.scoped.ref.indexedThrough)
 	if fromMs := self.snap.LatestFromMs(); 0 < fromMs {
 		coverage.LatestFrom = time.UnixMilli(fromMs).UTC()
 	}

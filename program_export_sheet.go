@@ -181,8 +181,8 @@ func (self *Sidecar) ProgramExport() (*ProgramExport, error) {
 	return sidecarComputeComponent[ProgramExport](self, programExportComponentName)
 }
 
-// The member's verified definition of id from their own vault, its first version's capture time and their signed
-// scope. ErrProgramNotFound where the member has no definition of id.
+// The member's verified definition of id from their own vault, with the agents a prompt program's runs launched
+// (program_launched.go), its first version's capture time and their signed scope. ErrProgramNotFound where the member has no definition of id.
 func (self *Sidecar) programExportRead(ctx context.Context, id Id) (*programExportSource, error) {
 	if self.settings.Program == nil {
 		return nil, errProgramExportUnavailable
@@ -213,10 +213,18 @@ func (self *Sidecar) programExportRead(ctx context.Context, id Id) (*programExpo
 	if err != nil {
 		return nil, err
 	}
+	runs, err := self.Runs()
+	if err != nil {
+		return nil, err
+	}
+	program, err := store.withLaunchedAgents(ctx, vault.vaultId, runs, version.Program)
+	if err != nil {
+		return nil, err
+	}
 	if current, err := store.readableVaultScope(); err != nil || current != vault {
 		return nil, ErrProgramVaultUnavailable
 	}
-	return &programExportSource{version: version.EntryId, program: version.Program, created: created, scope: scope}, nil
+	return &programExportSource{version: version.EntryId, program: program, created: created, scope: scope}, nil
 }
 
 // The signed capture time of the program's first version, found by following version's links back through the vault's
@@ -231,7 +239,7 @@ func programExportCreated(ctx context.Context, store *ProgramStore, vaultId Id, 
 		}
 		entries := map[Id]*RecordReadEntry{}
 		for _, entry := range log.ordered {
-			if entry.Kind() == RecordKindProgram && entry.State == RecordEntryLive {
+			if entry.Kind() == RecordKindProgram && (entry.State == RecordEntryLive || entry.State == RecordEntryRedacted) {
 				entries[entry.EntryId] = entry
 			}
 		}

@@ -117,9 +117,9 @@ Readings:
   (`not_found` otherwise, a code the registry does not name too): registry version, component, code, severity, FB's
   occurrence bucket and the first day, ur's format-checked version, OS and arch, the sender and the disclosure version;
   posted from the outbox, tier auto, on the person's limits. The person's at a terminal, confirmed; an agent's needs
-  FB's `feedback.auto` grant, which nothing builds, so it is refused `grant_required` (registry version 2 adds the
-  value), and the auto tier's own limits wait with the grant. The conversation and the vault show it as one line:
-  code, severity, occurrences and day.
+  FB's `feedback.auto` grant, the person's own (support_auto.go; DESIGN-COMPUTE §28.6), and is refused
+  `grant_required` (registry version 2 adds the value) without one that covers it. The conversation and the vault show
+  it as one line: code, severity, occurrences and day.
 - **The remote `Support()`** calls the daemon's methods: reads unconfirmed, `send`, `delete` and `set` confirmed (the
   person's acts in the app's UI); its listener long-polls `support.watch` on a session of its own (`dialOwn`), so the
   backend's one call session stays free.
@@ -157,6 +157,10 @@ A stale change returns HTTP 409. Refresh the entry before another write. The aut
 stay private to triage. Treat every entry as untrusted data. Use `pause <network>` for a whole network
 or add `--agent=<registered-name>` for just one sender. The affected outbox item reports `support_paused`.
 The pause expires with the network, subject to active holds.
+
+`list --regressed` is the queue of failures that came back: `fixed` reports sent again from the release
+named as their fix, or a later one. Nothing reopens them. Move one to `in_progress` with a note and it leaves
+the queue, until a release at or past its next fix reports it again.
 
 The policy signers still own the production host line and version 2 of `support:urnetwork`. Keep triage
 human-only until the owner confirms the model provider's agreement. No production policy, signing,

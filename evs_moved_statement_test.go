@@ -386,6 +386,92 @@ func TestEvsMovedSeamComparesNoAuthPins(t *testing.T) {
 	}
 }
 
+// A merged history's pins lie in the source store's log, off this store's chain: a file written there reads, though
+// format 2's rules ask for the repo's lock at the pin, its names list, and its committer's and import's keys are this
+// log's where it gives them and vouched for where it gives none. A push above the boundary is judged at its pin.
+func TestEvsMovedHistoryPinnedInTheSourceLogReads(t *testing.T) {
+	for _, admitted := range []bool{false, true} {
+		world := newEvsTestWorld(t)
+		world.format2Reader = true
+		world.authVersion = 9
+		world.push(&evsTestChange{path: "a.txt", content: []byte("1")})
+		world.push(&evsTestChange{path: "b.txt", content: []byte("2")})
+		admin, source := evsMovedTestAdmin(world), world.signer
+		if !admitted {
+			evsMovedTestUnadmit(world)
+		}
+		world.config.stateLock.Lock()
+		world.config.offChainFrom = 9
+		world.config.stateLock.Unlock()
+		unvouched := world.reader(t, evsTestId("reader with no EvsMoved"))
+		if _, _, err := evsTestRead(t, unvouched, world, "a.txt"); !errors.Is(err, ErrConfigPinOffChain) {
+			t.Fatalf("a history pinned in another log with no EvsMoved: %v", err)
+		}
+		reader := world.reader(t, evsTestId("reader"))
+		evsMovedTestAccept(t, world, admin, reader, 2)
+		for path, want := range map[string]string{"a.txt": "1", "b.txt": "2"} {
+			if content, _, err := evsTestRead(t, reader, world, path); err != nil || string(content) != want {
+				t.Fatalf("%s of the source's log, its signer admitted here %t: %q %v", path, admitted, content, err)
+			}
+		}
+		evsTestRequireNoAlarm(t, "a history pinned in the source's log", reader)
+
+		// what a git replay asks of a statement's signer
+		verifier := reader.client.verifier
+		statement, err := verifier.verifyWalked(t.Context(), world.commits[0].parsed.Bytes, world.repoId, world.refId, 1, reader.client.MovedBoundary(world.repoId, world.refId))
+		if err != nil {
+			t.Fatal(err)
+		}
+		key, judged, err := verifier.signerIdentityKey(statement)
+		if err != nil || judged != admitted || (admitted && !bytes.Equal(key, source.publicKey())) {
+			t.Errorf("the committer's key of the source's log, admitted here %t: %x %t %v", admitted, key, judged, err)
+		}
+		if err := evsDropSignedBy(verifier, statement, world.repoId, false); err != nil {
+			t.Errorf("a DROP of the source's log: %v", err)
+		}
+
+		// above the boundary a pin off this chain is a fork
+		evsMovedTestDestinationWriter(world)
+		world.push(&evsTestChange{path: "c.txt", content: []byte("3")})
+		if _, _, err := evsTestRead(t, reader, world, "c.txt"); !errors.Is(err, ErrConfigPinOffChain) {
+			t.Errorf("a push above the boundary pinned in another log: %v", err)
+		}
+	}
+}
+
+// A run of a merged ref's log is proven in one fold, and a statement put at another version of it refuses the run.
+func TestEvsMovedRunIsVouchedInOneFold(t *testing.T) {
+	world := newEvsTestWorld(t)
+	evsTestPushOthers(world, "f", 70)
+	head, _ := world.head()
+	admin := evsMovedTestAdmin(world)
+	reader := world.reader(t, evsTestId("reader"))
+	reader.client.settings.MovedFoldPageCount = 16
+	boundary := evsMovedTestAccept(t, world, admin, reader, head)
+	verifier := reader.client.verifier
+	if err := verifier.vouchMovedStatement(t.Context(), boundary, 1, world.commits[0].parsed.Sha256); err != nil {
+		t.Fatal(err)
+	}
+	run := map[uint64][sha256.Size]byte{}
+	for version := uint64(20); version <= 40; version++ {
+		run[version] = world.commits[version-1].parsed.Sha256
+	}
+	pages := world.logPageCount
+	if err := verifier.vouchMovedStatements(t.Context(), boundary, run); err != nil {
+		t.Fatalf("a run of the history: %v", err)
+	}
+	if read := world.logPageCount - pages; read != 2 {
+		t.Errorf("a run over two strides read %d pages", read)
+	}
+	run[30] = world.commits[30].parsed.Sha256
+	if err := verifier.vouchMovedStatements(t.Context(), boundary, run); !errors.Is(err, ErrEvsStatementRefused) {
+		t.Errorf("a run with another version's statement: %v", err)
+	}
+	if err := verifier.vouchMovedStatements(t.Context(), boundary, nil); err != nil {
+		t.Errorf("no statement at all: %v", err)
+	}
+}
+
 // A version below the walk, written in the source by a signer this store does not admit: its statement comes alone,
 // with no chain around it, and is taken only once the ref's log, folded to the EvsMoved's C_v, holds its bytes there.
 func TestEvsMovedStatementBelowTheWalkIsVouchedByTheLog(t *testing.T) {

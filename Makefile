@@ -15,7 +15,7 @@ else
 modules := . ../cli $(patsubst %/go.mod,%,$(wildcard ../smtpproof/v*/go.mod)) ../mlsinterop
 endif
 
-.PHONY: check leaktest enclave-files size page-leg-spike ios-extension-leg index-vectors proto metadata stack-test
+.PHONY: check leaktest enclave-files size page-leg-spike ios-extension-leg index-vectors proto metadata release-audit stack-test
 
 # Every module's tests, then again under sidecar_testhooks, then §4.7's rules in check/. -count=1
 # throughout: go test caches on what a test opens, and not on what a go list it runs reads, so a
@@ -63,7 +63,8 @@ size:
 # §18.10's size spike for the sidecar_page leg (check/page_leg_spike_test.go): ur.io's page Worker's main
 # with the full connect client and with a C17-shaped one, unstripped and stripped, each started in Node,
 # and a tool-using turn's linear memory. It needs node and the sibling sdk and connect. With
-# SIDECAR_REGENERATE_PAGE_LEG_SPIKE=1 in the environment it rewrites check/testdata/page_leg_spike.json,
+# SIDECAR_REGENERATE_PAGE_LEG_SPIKE=1 in the environment, and the reason for a new baseline in
+# SIDECAR_PAGE_LEG_SPIKE_REASON, it rewrites check/testdata/page_leg_spike.json,
 # whose figure sets the gate check's settings hold; without it, it measures and logs the drift.
 page-leg-spike:
 	$(GO) test -count=1 -v -timeout $(TEST_TIMEOUT) -tags sidecar_check,sidecar_size -run '^TestPageLegSpike$$' ./check
@@ -99,3 +100,11 @@ metadata:
 		design/source/sections/02-TRUST.md > metadata_list.yml.new
 	test -s metadata_list.yml.new
 	mv metadata_list.yml.new metadata_list.yml
+
+# The audit of every text this release's models read (DESIGN-COMPUTE §42.19): the weak prompt's count against its
+# budget, the digest of each file read and the findings, which go into the release notes and fail nothing. The release
+# keeps the report at RELEASE_AUDIT beside what it builds:
+#
+#	make release-audit RELEASE=v2026.12.22 RELEASE_AUDIT=/path/to/prompt-audit.json
+release-audit:
+	$(GO) run ./sidecartest/cmd/releaseaudit -source . -release "$(RELEASE)" -output "$(RELEASE_AUDIT)"

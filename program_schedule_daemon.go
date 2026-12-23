@@ -115,21 +115,20 @@ func programScheduleMethods(resolve func(context.Context, *DaemonCall, string) (
 
 // Bind a local Harness host to this verified daemon and generation.
 // A control request cannot start a watch or choose its runner.
-func (local *Sidecar) watchProgramSchedules(ctx context.Context, run func(context.Context, *ProgramScheduledStart) error,
-	report func(ProgramScheduleNotice), currentGeneration func() bool, activity func(int64)) error {
-	if local == nil || run == nil || report == nil || currentGeneration == nil || !currentGeneration() {
-		return ErrProgramScheduleRefused
+func (local *Sidecar) programScheduler(run func(context.Context, *ProgramScheduledStart) error, currentGeneration func() bool, activity func(int64)) (*ProgramScheduler, error) {
+	if local == nil || run == nil || currentGeneration == nil || !currentGeneration() {
+		return nil, ErrProgramScheduleRefused
 	}
 	standing, err := local.ProgramStanding()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	identity := local.Identity()
 	if identity == nil {
-		return ErrProgramScheduleRefused
+		return nil, ErrProgramScheduleRefused
 	}
 	device := identity.SidecarId
-	scheduler := &ProgramScheduler{activity: activity,
+	return &ProgramScheduler{activity: activity,
 		Standing: standing, Clock: local.settings.programScheduleClock(), review: local.programStandingReview, runner: local, RunnerId: device, Run: run, Decision: local.programScheduleDecision,
 		Eligible: func(ctx context.Context, id Id) error {
 			if id != device || !currentGeneration() {
@@ -149,6 +148,5 @@ func (local *Sidecar) watchProgramSchedules(ctx context.Context, run func(contex
 			}
 			return ctx.Err()
 		},
-	}
-	return scheduler.Watch(ctx, report)
+	}, nil
 }

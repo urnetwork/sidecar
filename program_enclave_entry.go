@@ -10,6 +10,8 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 )
 
 // The version id and manifest bind the person's reviewed definition.
@@ -98,7 +100,8 @@ func (self *Sidecar) runProgramInEnclave(ctx context.Context, version *ProgramVe
 	lease.host.lock.Lock()
 	defer lease.host.lock.Unlock()
 	session, err := lease.currentWithLock(ctx)
-	if err != nil || !session.enclaveEntry || session.runList || session.runLaunch || !harnessSponsorPerson(session.codec.link) {
+	if err != nil || !session.enclaveEntry || session.runList || session.runLaunch || !harnessSponsorPerson(session.codec.link) ||
+		args.enclaveRunner != (Id{}) && session.target != args.enclaveRunner {
 		return nil, ErrHarnessRpcRefused
 	}
 	current, err := self.ProgramStore()
@@ -122,9 +125,92 @@ func (self *Sidecar) runProgramInEnclave(ctx context.Context, version *ProgramVe
 	}
 	result := &ProgramRunResult{}
 	if !args.enclaveAuthorized(ctx) || response == nil || !response.Success || json.Unmarshal(response.Data, result) != nil || result.Program != entry.program ||
-		result.Agent == (Id{}) || result.Run == (Id{}) || result.Name == "" || result.Model == "" ||
-		(!version.Program.Trusted && !result.Tainted) {
+		!result.startedOf(version.Program) || (!version.Program.Trusted && !result.Tainted) {
 		return nil, ErrHarnessRpcRefused
 	}
 	return result, nil
+}
+
+// Whether an enclave's answer names what it started: an entry agent and its run, or the claim of a template's run under
+// the schedule that installed it, which names no agent.
+func (self *ProgramRunResult) startedOf(program *Program) bool {
+	if self.Run == (Id{}) || self.Name == "" {
+		return false
+	}
+	if template := program.Template; template != nil {
+		return template.Selection != nil && self.Schedule != nil && *self.Schedule == template.Selection.ScheduleId && self.Agent == (Id{})
+	}
+	return self.Schedule == nil && self.Agent != (Id{}) && self.Model != ""
+}
+
+// Runs an installed template now, the person's own act (§41.7, QD-2149): in the enclave its schedule names and nowhere
+// else, over the same attested link and with the same bound version as any program run there. What this device can read
+// of the schedule says first why it cannot run. The enclave decides again from its own copy.
+func (self *Sidecar) runTemplateInEnclave(ctx context.Context, version *ProgramVersion, args *ProgramRunArgs) (*ProgramRunResult, error) {
+	if _, agent := HarnessCallFromContext(ctx); agent || !args.Confirmed {
+		return nil, ErrProgramConfirmationRequired
+	}
+	standing, err := self.ProgramStanding()
+	if err != nil {
+		return nil, err
+	}
+	runner, err := standing.templateRunner(ctx, version, self.settings.programScheduleClock().Now())
+	if err != nil {
+		return nil, err
+	}
+	name, err := self.templateRunnerName(ctx, runner)
+	if err != nil {
+		return nil, err
+	}
+	if args.Enclave != "" && args.Enclave != name {
+		return nil, fmt.Errorf("%w: an installed template runs in enclave %s, which its schedule names", ErrProgramInvalid, name)
+	}
+	bound := *args
+	bound.Enclave, bound.enclaveRunner = name, runner
+	if !bound.enclaveAuthorized(ctx) {
+		return nil, ErrProgramConfirmationRequired
+	}
+	result, err := self.runProgramInEnclave(ctx, version, &bound)
+	switch {
+	case errors.Is(err, ErrRemoteHarnessUnavailable), errors.Is(err, ErrHarnessRpcClosed):
+		return nil, fmt.Errorf("%w: %w", ErrProgramTemplateRunnerUnreachable, err)
+	case errors.Is(err, ErrHarnessRpcRefused):
+		return nil, fmt.Errorf("%w: %w", ErrProgramTemplateRunRefused, err)
+	case err != nil:
+		return nil, err
+	}
+	result.Enclave = name
+	return result, nil
+}
+
+// The enclave whose admitted incarnation is runner, by the name the person gave it. One that is stopped, or has been
+// created again since, has no such incarnation.
+func (self *Sidecar) templateRunnerName(ctx context.Context, runner Id) (string, error) {
+	identity := self.currentIdentity()
+	state, err := self.verifiedConfigState()
+	if err != nil || identity == nil || state.NetworkId() != identity.NetworkId {
+		return "", ErrProgramVaultUnavailable
+	}
+	member, ok := configRowMember(state.SidecarRow(identity.SidecarId))
+	if !ok {
+		return "", ErrProgramVaultUnavailable
+	}
+	component, err := sidecarComputeComponent[remoteHarnessComponent](self, remoteHarnessComponentName)
+	if err != nil {
+		return "", err
+	}
+	host := component.current()
+	if host == nil || host.Enclaves == nil {
+		return "", ErrProgramTemplateRunnerUnreachable
+	}
+	enclaves, err := host.Enclaves(ctx, member)
+	if err != nil {
+		return "", err
+	}
+	for _, enclave := range enclaves {
+		if runner != (Id{}) && enclave.SidecarId == runner && ValidProgramEnclaveTarget(enclave.Name) {
+			return enclave.Name, nil
+		}
+	}
+	return "", ErrProgramTemplateRunnerUnreachable
 }

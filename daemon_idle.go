@@ -6,6 +6,9 @@
 // or a live share the daemon holds itself, or a hosted device the network stands as an indexer (§7.9's IndexerSet). An indexer runs from its unit, which `ur indexer add`
 // installs if absent, and a unit-run daemon never idles out at all.
 //
+// The same rule, and the same local requests, say when the instance's keychain locks itself (ServeKeychain; owner
+// decision 284).
+//
 // uninstall-daemon first retires the device's designations: IndexerSet{retire} for each, which the subject itself
 // may sign (§7.9), confirmed by the person on /dev/tty, never through MCP (D-CORE-13). A retire that cannot land stops
 // the uninstall and says why, since a designation left standing lists a dead indexer. A Community store indexer's
@@ -28,11 +31,20 @@ import (
 
 // Whether something keeps this Sidecar's daemon up: a component that serves, or its device standing as an indexer.
 func (self *Sidecar) Busy() bool {
-	if leg, ok := self.leg.(interface{ componentsActive() bool }); ok && leg.componentsActive() {
-		return true
+	return self.busyWith() != ""
+}
+
+// What keeps this Sidecar's daemon up, a component's name or the indexer's standing, "" for nothing.
+func (self *Sidecar) busyWith() string {
+	if leg, ok := self.leg.(interface{ activeComponentName() string }); ok {
+		if name := leg.activeComponentName(); name != "" {
+			return name
+		}
 	}
-	designations, _ := self.IndexerDesignations()
-	return 0 < len(designations)
+	if designations, _ := self.IndexerDesignations(); 0 < len(designations) {
+		return "indexer"
+	}
+	return ""
 }
 
 // This device holds a Community network's store under its store designation, which goes only with the store's move
@@ -147,17 +159,85 @@ func (self *Daemon) idleAt() (time.Time, bool) {
 	return self.lastActivity.Add(timeout), true
 }
 
+// Has instance, whose keychain every hosted network reads through, lock and open by this daemon's requests (owner decision
+// 284): it locks once no local request came for its AutoLockTimeout, never while the daemon is busy, and the next request
+// opens it again where a key store holds U. unlockMethod is the method that opens it by a pass, and judges that pass
+// itself.
+func (self *Daemon) ServeKeychain(instance *SidecarInstance, unlockMethod string) {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.keychain, self.keychainUnlockMethod = instance, unlockMethod
+	}()
+	// what last held the lock off, told once and not again each timeout; the instance asks from one goroutine
+	heldBy := ""
+	instance.SetAutoLockRule(&SidecarAutoLockRule{
+		LastRequest: func() time.Time {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			return self.lastActivity
+		},
+		Busy: func() bool {
+			with := self.busyWith()
+			if with != "" && with != heldBy {
+				self.log.Infof("[keys]no auto-lock while the daemon is busy: %s", with)
+			}
+			heldBy = with
+			return with != ""
+		},
+	})
+}
+
+// Opens a keychain that locked itself, before a request that reads it runs, and waits for the hosted Sidecars to see it, so
+// the request finds none of them locked.
+func (self *Daemon) reopenKeychain(method string) {
+	keychain, unlockMethod := func() (*SidecarInstance, string) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.keychain, self.keychainUnlockMethod
+	}()
+	if keychain == nil || method != "" && method == unlockMethod || !keychain.Reopen() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(self.ctx, self.settings.Local.RequestTimeout)
+	defer cancel()
+	for _, network := range self.Sidecars() {
+		network.Sidecar.awaitUnlockReconciled(ctx)
+	}
+}
+
+// Notes what a session of another mode asks, an MCP call or a part of a git transfer. The idle loop needs no waking, since
+// the open session holds it.
+func (self *Daemon) noteStreamRequest() {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.lastActivity = self.clock.Now()
+	}()
+	self.reopenKeychain("")
+}
+
 // Whether something keeps the daemon up: a hosted Sidecar's active component or indexer designation, a socket forward
 // or a live share the daemon holds (daemon_socket.go), a storage job the person started (daemon_storage_migrate.go),
 // or the host's own rule.
 func (self *Daemon) busy() bool {
+	return self.busyWith() != ""
+}
+
+// What keeps the daemon busy, in a word of its log, "" for nothing.
+func (self *Daemon) busyWith() string {
 	for _, network := range self.Sidecars() {
-		if network.Sidecar.Busy() {
-			return true
+		if with := network.Sidecar.busyWith(); with != "" {
+			return with
 		}
 	}
-	if self.socketsActive() || self.storageJobsActive() {
-		return true
+	switch {
+	case self.socketsActive():
+		return "socket forward"
+	case self.storageJobsActive():
+		return "storage job"
+	case self.settings.Busy != nil && self.settings.Busy():
+		return "local service"
 	}
-	return self.settings.Busy != nil && self.settings.Busy()
+	return ""
 }

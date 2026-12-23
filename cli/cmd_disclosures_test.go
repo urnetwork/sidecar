@@ -679,3 +679,16 @@ func TestUrStatusNamesNetworkDisclosures(t *testing.T) {
 		t.Errorf("a member's device: %v", got)
 	}
 }
+
+// ur disclosures opens with the staging banner where the daemon says one is due, and shows none otherwise.
+func TestUrDisclosuresShowsTheStagingBanner(t *testing.T) {
+	list := &sidecar.ComputeDisclosureList{Disclosures: []*sidecar.ComputeDisclosureView{{Id: "inference:chutes", Version: 1, Summary: "A summary."}}}
+	released := urDisclosureListLines(list)
+	if slices.Contains(released, urDisclosureStagingText) {
+		t.Fatalf("a released build shows the staging banner: %q", released)
+	}
+	list.Staging = true
+	if staged := urDisclosureListLines(list); !slices.Equal(staged, append([]string{urDisclosureStagingText}, released...)) {
+		t.Fatalf("a staging build shows %q, wanted the banner above %q", staged, released)
+	}
+}

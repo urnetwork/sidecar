@@ -6,7 +6,10 @@
 //
 // One part of the table needs the head: the tag:mail mail indexers' read of mailcfg and deposit to vault and mailbox
 // (owner decision 150), since only the head's tags file holds tag:mail's atom. CompileAcl writes that part as two
-// rules over the repos the log's rows hold, with fixed ids (aclKindRuleId), whenever the tags file holds mail.
+// rules over the repos the log's rows hold, with fixed ids (aclKindRuleId), whenever the tags file holds mail. A base's
+// rules name only the repos that stood at its fold, so AclState reads from them who the mail indexers are and gives the
+// default on every repo of its kinds, one created since the base included (addMailIndexerRights): a member who turns
+// mail on between bases gets mail through the network's indexers at once, as every other kind default reads at once.
 //
 // On every leg, the sidecar_http page Worker's included: root Id, no connect type.
 
@@ -176,6 +179,12 @@ func aclKindDefault(kind protocol.RepoKind) (AclKindDefault, bool) {
 
 // The tag a kind default's mail indexers carry, as a policy and the tags file name it (owner decision 150).
 const aclMailIndexerTag = "mail"
+
+// The tag:mail kind default's two rules, as aclKindRuleId's index.
+const (
+	aclMailIndexerReadRule    uint32 = 0
+	aclMailIndexerDepositRule uint32 = 1
+)
 
 // A kind default rule's id: the first 16 bytes of SHA-256("urnetwork-sidecar-v1/acl-kind-rule" || 0x00 ||
 // u32be(index)), with no table, as an implicit-document rule's is (plan-ACL-atom-and-rule-ids #3). Index 0 is the mail

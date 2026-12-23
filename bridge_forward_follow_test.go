@@ -826,6 +826,71 @@ func TestARestartCompilesWhatTheSinkTookPastItsState(t *testing.T) {
 	}
 }
 
+// A role's names answer under the zones it is given: a label or an alias that changes after the setup is compiled with
+// no entry of the log and no hint, one gone stops answering, the same zones cost no compile, and zones no name can
+// answer under are refused with the ones held standing. A restart over a state compiled under other zones compiles
+// again, and one under the same does not.
+func TestTheForwarderCompilesUnderTheZonesItIsGiven(t *testing.T) {
+	world := newTestForwarderWorld(t)
+	// with a generation awaited, a compile wanted meanwhile runs no sooner than the retry's wait
+	world.rotate(world.recipient())
+	states := [][]string{}
+	world.sink.onState = func(state *bridge.BridgeState) error {
+		states = append(states, state.GetNameZones())
+		return nil
+	}
+	// the start compiles under net.ur.example, and once more with the generation it opens
+	forwarder := world.forwarder()
+	if len(states) == 0 || !slices.Equal(states[len(states)-1], []string{"net.ur.example"}) {
+		t.Fatalf("the first state answers under %v", states)
+	}
+	states = nil
+	give := func(zones ...string) {
+		t.Helper()
+		if err := forwarder.SetNameZones(zones); err != nil {
+			t.Fatal(err)
+		}
+		world.advance(forwarder, world.settings.CompileDelay+world.settings.CompileMinInterval)
+	}
+	labelZone, aliasZone := "a7q2m9x4k1.zone.example", "team-alpha.zone.example"
+	give(labelZone, aliasZone)
+	give(labelZone, aliasZone)
+	give(labelZone)
+	for _, refused := range [][]string{
+		{"zone"}, {"net.zone"}, {".zone.example"}, {"net..example"}, {"Net.zone.example"}, {"net.zone.example."}, {"-net.zone.example"},
+		{"net_1.zone.example"}, {strings.Repeat("a", 64) + ".zone.example"}, {strings.Repeat("a.", 126) + "example"},
+		{labelZone, labelZone}, {"a.zone.example", "b.zone.example", "c.zone.example", "d.zone.example", "e.zone.example"},
+	} {
+		if err := forwarder.SetNameZones(refused); !errors.Is(err, ErrForwarderNameZones) || strings.Contains(err.Error(), "example") {
+			t.Errorf("%q was answered %v", refused, err)
+		}
+	}
+	world.advance(forwarder, world.settings.CompileDelay+world.settings.CompileMinInterval)
+	want := [][]string{{labelZone, aliasZone}, {labelZone}}
+	if !slices.EqualFunc(states, want, slices.Equal[[]string]) {
+		t.Fatalf("the states answer under %v, want %v", states, want)
+	}
+
+	forwarder.Close()
+	if err := forwarder.SetNameZones([]string{aliasZone}); !errors.Is(err, ErrForwarderClosed) {
+		t.Errorf("a closed forwarder took zones: %v", err)
+	}
+	// the world's forwarder starts under net.ur.example, which the kept record's state does not answer
+	states = nil
+	forwarder = world.forwarder()
+	world.advance(forwarder, world.settings.CompileDelay+world.settings.CompileMinInterval)
+	if want := [][]string{{"net.ur.example"}}; !slices.EqualFunc(states, want, slices.Equal[[]string]) {
+		t.Fatalf("after a restart under other zones the states answer under %v, want %v", states, want)
+	}
+	forwarder.Close()
+	states = nil
+	forwarder = world.forwarder()
+	world.advance(forwarder, world.settings.CompileDelay+world.settings.CompileMinInterval)
+	if len(states) != 0 {
+		t.Fatalf("a restart under the same zones compiled again: %v", states)
+	}
+}
+
 // A follow that cannot reach api is retried after FollowRetryInterval, doubling, and raises forward_client_lapsed only
 // when the forwarding client's credential lapsed; the alarm clears at the next follow that reaches api.
 func TestAFailedFollowRetriesAndALapsedClientAlarms(t *testing.T) {

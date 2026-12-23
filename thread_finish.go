@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -23,6 +24,12 @@ type ThreadFinishRunner interface {
 	Publish(ctx context.Context, step ThreadFinishStep, permit *ThreadFinishPermit) (*ThreadFinishEvidence, error)
 }
 
+// A runner whose work lies on another machine of the person's, which hears of the merge once the vault says that the
+// thread is finished: before that, what it then files of the same work would stand beside the person's close.
+type threadFinishSettler interface {
+	settle(ctx context.Context, version *ThreadVersion)
+}
+
 // A verified host write. An open pull waits, and a merged one carries its merge commit.
 type ThreadFinishEvidence struct {
 	Commit      *EvsGitOid
@@ -33,12 +40,20 @@ type ThreadFinishEvidence struct {
 // Runners get no archive keys, journal or choice of approval scope.
 type threadWorkHost struct {
 	// the person's connections to hosts, for a scan; nil for none
-	reader  ThreadRepositoryReader
-	runner  ThreadFinishRunner
-	member  func() ThreadFinishRunner
-	policy  threadFinishPolicies
-	drops   *threadDrops
+	reader ThreadRepositoryReader
+	runner ThreadFinishRunner
+	member func() ThreadFinishRunner
+	policy threadFinishPolicies
+	drops  *threadDrops
+	// the files of the enclave of the person's that writes as holder, nil where none does (thread_container_work.go)
+	container func(ctx context.Context, holder Id) *threadContainerFiles
+	// the merge of a branch such a container holds (thread_finish_container.go)
+	branch  func(files *threadContainerFiles) ThreadFinishRunner
 	approve func(ctx context.Context, action *SidecarAction) error
+	// where a request for the person's approval stands, by the clock of those approvals; nil refuses to wait for one
+	approvals HarnessApprovals
+	clock     Clock
+	carries   threadCarries
 	// cancels a request the person withdrew here, by their own signed cancel; nil where this device takes no approval
 	cancel func(ctx context.Context, approvalId Id) error
 }
@@ -49,7 +64,9 @@ type threadWorkDecision struct {
 	versions map[string]*ThreadVersion
 	runners  map[string]ThreadFinishRunner
 	standing map[string]bool
-	drop     *threadDropDecision
+	// the items whose work an enclave holds
+	held map[string]bool
+	drop *threadDropDecision
 }
 
 // What a sheet says where no session can take the work up: what to open, and on which device (§36.12).
@@ -62,6 +79,14 @@ func (self *threadWorkHost) noSession(v *ThreadVersion) string {
 		device = "the device holding " + v.Thread.Where.Repository
 	}
 	return fmt.Sprintf("Open Claude Code or another harness with sidecar on %s to finish this", device)
+}
+
+// The container that holds v's work, nil for a folder of a device and for a workspace, which EVS holds.
+func (self *threadWorkHost) containerOf(ctx context.Context, v *ThreadVersion) *threadContainerFiles {
+	if self.container == nil || v.Thread.What == ThreadWhatWorkspace || !path.IsAbs(v.Thread.Where.Repository) {
+		return nil
+	}
+	return self.container(ctx, threadHolder(v))
 }
 
 // Neither a question nor an editor draft, job or parked call can become a work command.
@@ -80,7 +105,7 @@ func threadFinishable(t *Thread) bool {
 // Only a vault thread can name the repository. The trusted runner verifies registration and source device.
 func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice, d *threadDecision, versions []*ThreadVersion) error {
 	host := &self.threads.work
-	d.work = &threadWorkDecision{batch: choice.All, versions: map[string]*ThreadVersion{}, runners: map[string]ThreadFinishRunner{}, standing: map[string]bool{}}
+	d.work = &threadWorkDecision{batch: choice.All, versions: map[string]*ThreadVersion{}, runners: map[string]ThreadFinishRunner{}, standing: map[string]bool{}, held: map[string]bool{}}
 	if choice.Verb != ThreadFinish {
 		err := host.previewDrop(ctx, d, choice)
 		if choice.Verb == ThreadDrop && errors.Is(err, ErrThreadReviewChanged) && host.refreshDrop(ctx, d) {
@@ -89,7 +114,7 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 		if err != nil {
 			return err
 		}
-		if choice.Verb == ThreadDrop && d.work.drop != nil && d.version.Thread.Where.PullRequest != "" {
+		if choice.Verb == ThreadDrop && d.work.drop != nil && !d.work.drop.gone && d.version.Thread.Where.PullRequest != "" {
 			return host.previewPullClose(ctx, d, choice, d.work.drop.journal.Receipt.Label.Place)
 		}
 		return nil
@@ -113,8 +138,15 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 		if !threadFinishable(t) || choice.Repository != "" && threadRepositoryKey(choice.Repository) != threadRepositoryKey(t.Where.Repository) {
 			continue
 		}
-		if v.Forked || v.Pending {
+		if v.Forked {
 			return ErrThreadReviewChanged
+		}
+		if v.Pending {
+			landed, err := d.store.land(ctx, t.Id, v.EntryId)
+			if err != nil {
+				return err
+			}
+			v, t = landed, landed.Thread
 		}
 		if v.Flagged {
 			if choice.Always {
@@ -122,9 +154,13 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 			}
 			d.preview.Untrusted = true
 		}
-		practice, err := host.policy.practice(ctx, t.Where.Repository)
-		if err != nil {
-			return err
+		held, practice := host.containerOf(ctx, v), ""
+		if held == nil {
+			// a container's path is one many enclaves have, so no practice is kept under it: the merges tell it
+			var err error
+			if practice, err = host.policy.practice(ctx, t.Where.Repository); err != nil {
+				return err
+			}
 		}
 		if choice.Practice != "" {
 			if choice.All && choice.Repository == "" {
@@ -136,11 +172,37 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 		if t.What == ThreadWhatWorkspace && host.member != nil {
 			runner = host.member()
 		}
+		if held != nil {
+			if choice.Always {
+				// what an enclave holds is always looked at first
+				return ErrSidecarApprovalAuthority
+			}
+			runner = host.branch(held)
+		}
 		if runner == nil {
 			d.preview.Blocked = host.noSession(v)
 			return nil
 		}
 		step, err := runner.Inspect(ctx, v.clone(), practice)
+		if held != nil && errors.Is(err, ErrThreadReviewChanged) {
+			if again := host.lookAgain(ctx, d.store, held, v); again != nil {
+				v, t = again, again.Thread
+				d.preview.Untrusted = d.preview.Untrusted || v.Flagged
+				if !choice.All {
+					d.renew(v)
+				}
+				step, err = runner.Inspect(ctx, v.clone(), practice)
+			}
+		}
+		if held != nil {
+			if blocked := held.finishBlocked(err); blocked != "" {
+				d.preview.Blocked = blocked
+				if errors.Is(err, errThreadContainerPull) {
+					d.preview.Need = "practice"
+				}
+				return nil
+			}
+		}
 		if errors.Is(err, ErrThreadNoSession) {
 			d.preview.Blocked = host.noSession(v)
 			return nil
@@ -165,9 +227,11 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 		if err := GitCheckRefName(GitBranchPrefix + step.Branch); err != nil {
 			return err
 		}
-		covered, err := host.policy.standing(*step)
-		if err != nil {
-			return err
+		covered := false
+		if held == nil {
+			if covered, err = host.policy.standing(*step); err != nil {
+				return err
+			}
 		}
 		if covered && !v.Flagged && !choice.Always {
 			d.work.standing[step.Thread] = true
@@ -188,6 +252,7 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 		previous[key] = *step
 		d.work.versions[step.Thread] = v
 		d.work.runners[step.Thread] = runner
+		d.work.held[step.Thread] = held != nil
 		plan.Items = append(plan.Items, *step)
 	}
 	if len(plan.Items) == 0 {
@@ -215,8 +280,8 @@ func (self *threadDecision) personalFinishPlan() *ThreadFinishPlan {
 	return approval
 }
 
-// One person-originated approval for all steps without standing authority.
-func (self *threadDecision) applyWork(ctx context.Context, h *Harness, choice *ThreadChoice) error {
+// One person-originated approval for all steps without standing authority. tell hears that it waits for one.
+func (self *threadDecision) applyWork(ctx context.Context, h *Harness, choice *ThreadChoice, tell func(error)) error {
 	host := &h.threads.work
 	if choice.Verb != ThreadFinish {
 		if err := host.applyDrop(ctx, self, choice); err != nil {
@@ -244,7 +309,7 @@ func (self *threadDecision) applyWork(ctx context.Context, h *Harness, choice *T
 	}
 	action.Summary = stored.Action.DeviceAction.Title
 	action.Effect = &threadFinishEffect{canonical: bytes.Clone(stored.Bytes), decision: self, host: host}
-	if err := host.approve(ctx, action); err != nil {
+	if err := host.authorize(ctx, action, tell); err != nil {
 		return err
 	}
 	if action.Outcome == nil || action.Outcome.State != ApprovalOutcomeDone {
@@ -283,6 +348,75 @@ func (self *threadFinishEffect) Run(ctx context.Context, effectKey []byte) ([]by
 	return bytes.Clone(effectKey), nil
 }
 
+// How a Finish ended whose use the gate reserved, read from the approved plan and its threads' versions alone, so a
+// restart settles that use with no caller alive (§16.6). finishOne has the vault take a thread's claim before the first
+// effect, so with every thread still as it was reviewed nothing ran. It is done where each claim was followed by the
+// merge or the pull request it was for. Anything between stays uncertain, and the review shows how each thread stands.
+func (self *Harness) threadFinishLookup(ctx context.Context, canonical []byte, effectKey []byte) (*SidecarOutcome, error) {
+	uncertain := &SidecarOutcome{State: ApprovalOutcomeUncertain}
+	stored, err := ParseStoredCanonicalAction(canonical)
+	if err != nil {
+		return uncertain, err
+	}
+	plan, err := readThreadFinishAction(stored.Action.GetDeviceAction())
+	if err != nil {
+		return uncertain, err
+	}
+	store, err := self.threadDecisionStore()
+	if err != nil {
+		return uncertain, err
+	}
+	versions, syncErr, err := store.versions(ctx, nil)
+	if err := errors.Join(err, syncErr); err != nil {
+		return uncertain, err
+	}
+	nexts := map[Id][]*ThreadVersion{}
+	for _, version := range versions {
+		if version.Replaces != nil {
+			nexts[*version.Replaces] = append(nexts[*version.Replaces], version)
+		}
+	}
+	untouched, finished := 0, 0
+	for _, step := range plan.Items {
+		reviewed, err := threadReviewParseId(step.Version)
+		if err != nil {
+			return uncertain, err
+		}
+		claims := nexts[reviewed]
+		if versions[reviewed] != nil && len(claims) == 0 {
+			untouched++
+		}
+		if len(claims) != 1 || claims[0].Thread.State != ThreadStateFinishing {
+			continue
+		}
+		if ends := nexts[claims[0].EntryId]; len(ends) == 1 && threadFinishEnded(ends[0].Thread) {
+			finished++
+		}
+	}
+	switch len(plan.Items) {
+	case finished:
+		return &SidecarOutcome{State: ApprovalOutcomeDone, EffectRef: bytes.Clone(effectKey)}, nil
+	case untouched:
+		if plan.Always {
+			// the standing approval itself is kept before the first claim
+			if kept, err := self.threads.work.policy.standing(plan.Items[0]); err != nil || kept {
+				return uncertain, err
+			}
+		}
+		return &SidecarOutcome{State: ApprovalOutcomeNotDone}, nil
+	}
+	return uncertain, nil
+}
+
+// Whether the version that followed a claim is what a Finish leaves: the work merged, or its pull request open.
+func threadFinishEnded(t *Thread) bool {
+	if t.State == ThreadStateFinishing {
+		return t.What == ThreadWhatPullRequest && t.Where.PullRequest != ""
+	}
+	return t.State == ThreadStateFinished && t.Close != nil && t.Close.By == ThreadCloserPerson &&
+		(t.Close.Evidence == ThreadEvidenceReachable || t.Close.Evidence == ThreadEvidenceMergedPullRequest)
+}
+
 // A bounded worker group. An unsuccessful check stops only that repository.
 func (self *threadDecision) finishRepositories(ctx context.Context, host *threadWorkHost) error {
 	plan := self.preview.Plan
@@ -296,8 +430,16 @@ func (self *threadDecision) finishRepositories(ctx context.Context, host *thread
 			}
 		}
 	}
-	if err := host.policy.remember(ctx, plan); err != nil {
-		return err
+	kept := &ThreadFinishPlan{Always: plan.Always}
+	for _, step := range plan.Items {
+		if !self.work.held[step.Thread] {
+			kept.Items = append(kept.Items, step)
+		}
+	}
+	if len(kept.Items) != 0 {
+		if err := host.policy.remember(ctx, kept); err != nil {
+			return err
+		}
 	}
 	slots := make(chan struct{}, max(1, self.store.Settings().FinishParallel))
 	failures := make(chan error, len(groups))
@@ -347,6 +489,18 @@ func threadFinishPublish(ctx context.Context, runner ThreadFinishRunner, step Th
 	return runner.Publish(ctx, step, permit)
 }
 
+// What the row of a Finish that left its work open says: why, where checks failed, by how many did.
+const (
+	threadFinishStopped = "Finish stopped. Review this work again."
+	threadTestsFail     = "tests fail: "
+)
+
+// Whether the thread's next step says why a Finish left it open.
+func (self *Thread) finishStopped() bool {
+	return self.Kind == ThreadKindWork && self.State == ThreadStateOpen &&
+		(self.Next == threadFinishStopped || strings.HasPrefix(self.Next, threadTestsFail))
+}
+
 // An incomplete check or any failed case keeps the thread counted.
 func threadFinishChecks(ctx context.Context, runner ThreadFinishRunner, step ThreadFinishStep) error {
 	failed, err := runner.Check(ctx, step)
@@ -354,7 +508,7 @@ func threadFinishChecks(ctx context.Context, runner ThreadFinishRunner, step Thr
 		return err
 	}
 	if failed != 0 {
-		return fmt.Errorf("tests fail: %d", failed)
+		return fmt.Errorf("%s%d", threadTestsFail, failed)
 	}
 	return nil
 }
@@ -421,13 +575,17 @@ func (self *threadDecision) finishOne(ctx context.Context, host *threadWorkHost,
 	fail := func(cause error) error {
 		_, err := self.store.changeReviewed(context.WithoutCancel(ctx), v.Thread.Id, &claimed.EntryId, RecordSourceApprover, func(t *Thread) error {
 			t.State = ThreadStateOpen
-			t.Next = "Finish stopped. Review this work again."
-			if strings.HasPrefix(cause.Error(), "tests fail: ") {
+			t.Next = threadFinishStopped
+			if strings.HasPrefix(cause.Error(), threadTestsFail) {
 				t.Next = threadTextCut(cause.Error(), self.store.Settings().NextMaxCharCount)
 			}
 			return nil
 		})
 		return errors.Join(cause, err)
+	}
+	// every device reads the claim before the work's first effect
+	if _, err := self.store.land(ctx, claimed.Thread.Id, claimed.EntryId); err != nil {
+		return fail(err)
 	}
 	// The command hook must also recheck the exact claimed row before each effect.
 	currentClaim := func(ctx context.Context) error {
@@ -505,6 +663,11 @@ func (self *threadDecision) finishOne(ctx context.Context, host *threadWorkHost,
 	if err != nil {
 		return err
 	}
+	if settler, ok := runner.(threadFinishSettler); ok {
+		if landed, err := self.store.land(ctx, finished.Thread.Id, finished.EntryId); err == nil {
+			settler.settle(ctx, landed)
+		}
+	}
 	if err := threadFinishChecks(ctx, runner, step); err != nil {
 		return err
 	}
@@ -519,14 +682,14 @@ func (self *threadDecision) finishOne(ctx context.Context, host *threadWorkHost,
 		// The local append is always pending. Trust only the exact signed
 		// revision read back from the vault after the successful recheck.
 		verified := &threadFinishPredecessor{step: step, version: finished, commit: commit, publication: publication}
-		versions, syncErr, err := self.store.newest(ctx)
-		if err != nil || syncErr != nil {
-			return errors.Join(err, syncErr)
+		landed, err := self.store.land(ctx, finished.Thread.Id, finished.EntryId)
+		if err != nil {
+			return err
 		}
-		if !verified.current(versions) {
+		if !verified.current(map[Id]*ThreadVersion{landed.Thread.Id: landed}) {
 			return ErrThreadReviewChanged
 		}
-		verified.version = versions[finished.Thread.Id]
+		verified.version = landed
 		*last = verified
 	}
 	return nil

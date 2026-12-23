@@ -776,9 +776,13 @@ func (self *socketShares) add(ctx context.Context, params *DaemonShareAddParams)
 		return nil, ErrShareFileChanged
 	}
 	sidecarId := self.backend.sidecarId()
-	label := self.backend.label()
-	if sidecarId == nil || label == "" {
+	if sidecarId == nil {
 		return nil, &SocketCodeError{Err: ErrSocketUnavailable}
+	}
+	// the link names the network, so its label is read before anything is written
+	label, err := self.backend.readLabel(ctx)
+	if err != nil {
+		return nil, err
 	}
 	ledger, err := self.openLedger()
 	if err != nil {

@@ -8,6 +8,7 @@
 //	approvals.requests   the requests and what this device may answer each, with the uses each request names
 //	approvals.request    Confirm: a decision, approve or deny, with the person's uses for a template, none for the
 //	                     count the request names
+//	approvals.file       one file of a waiting message to support, whole, where this device holds it
 //	approvals.cancel     Confirm: a cancel
 //
 // A request this sidecar made itself signs on channel presence, through the daemon's presence prompt, never device
@@ -23,6 +24,11 @@
 // alone, as the cards number them, the rest answered declined. --events on any other kind, on a deny, naming no event
 // or an index past the batch's, is refused before the person is asked, as the daemon refuses it too
 // (ErrApprovalSelected).
+//
+// Files (DESIGN-COMPUTE §28.7, §28.8): a message to URnetwork's support that names files is approved only on the device
+// that holds them, where ur approve <id> prints each text file whole on /dev/tty, line by line and escaped, before it
+// asks. A terminal shows no image, so it approves no message naming one: an app on the device that holds it does, and
+// a deny stands anywhere. The daemon reads each file again and holds it to the hash the request signed.
 
 package main
 
@@ -30,6 +36,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strconv"
 	"strings"
@@ -46,6 +53,7 @@ const urApproveEventsKind = "calendar_write"
 const (
 	urMethodApprovalsRequests = sidecar.DaemonMethodApprovalsRequests
 	urMethodApprovalsRequest  = sidecar.DaemonMethodApprovalsRequest
+	urMethodApprovalsFile     = sidecar.DaemonMethodApprovalsFile
 	urMethodApprovalsCancel   = sidecar.DaemonMethodApprovalsCancel
 )
 
@@ -58,6 +66,8 @@ type urRequestsTarget interface {
 	pendingRequests(ctx context.Context) ([]*sidecar.SidecarRequestItem, error)
 	decideRequest(ctx context.Context, approvalId sidecar.Id, decision *sidecar.SidecarRequestDecision) error
 	cancelApproval(ctx context.Context, approvalId sidecar.Id) error
+	requestFile(ctx context.Context, approvalId sidecar.Id, index int) (*sidecar.SupportFileShown, error)
+	requestUnderHarness(ctx context.Context, call *sidecar.DaemonCall) bool
 }
 
 func (self *urDaemonNetwork) pendingRequests(ctx context.Context) ([]*sidecar.SidecarRequestItem, error) {
@@ -107,8 +117,28 @@ func (self *urDaemonNetwork) cancelApproval(ctx context.Context, approvalId side
 	return approver.Cancel(ctx, approvalId, sidecar.SidecarActConfirmed)
 }
 
+// One file of the message approvalId's request names, read whole and checked on this device.
+func (self *urDaemonNetwork) requestFile(ctx context.Context, approvalId sidecar.Id, index int) (*sidecar.SupportFileShown, error) {
+	running, err := self.onlySidecar()
+	if err != nil {
+		return nil, err
+	}
+	approver, err := running.ApprovalApprover()
+	if err != nil {
+		return nil, err
+	}
+	return approver.File(ctx, approvalId, index)
+}
+
+// Whether call's process has a harness process among its ancestors, true where the daemon cannot name it.
+func (self *urDaemonNetwork) requestUnderHarness(ctx context.Context, call *sidecar.DaemonCall) bool {
+	return self.daemon == nil || sidecar.DaemonSupportUnderHarness(ctx, self.daemon, call)
+}
+
 // The daemon's wire types (daemon_approval_requests.go), by the names ur uses.
 type (
+	urApprovalFileParams   = sidecar.DaemonApprovalFileParams
+	urApprovalFileReply    = sidecar.DaemonApprovalFileReply
 	urRequestItem          = sidecar.DaemonRequestItem
 	urRequestsReply        = sidecar.DaemonRequestsReply
 	urRequestDecideParams  = sidecar.DaemonRequestDecideParams
@@ -122,9 +152,11 @@ func urApproveRequestMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		return nil
 	}
 	return sidecar.DaemonApprovalRequestMethods(&sidecar.DaemonApprovalRequests{
-		Pending: requests.pendingRequests,
-		Decide:  requests.decideRequest,
-		Cancel:  requests.cancelApproval,
+		Pending:      requests.pendingRequests,
+		Decide:       requests.decideRequest,
+		Cancel:       requests.cancelApproval,
+		File:         requests.requestFile,
+		UnderHarness: requests.requestUnderHarness,
 	})
 }
 
@@ -198,6 +230,10 @@ func runUrApproveRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id,
 		if len(item.Decisions) == 0 {
 			return errors.New("this request is not this device's to decide")
 		}
+		if item.Uncounted {
+			// refused before the person is asked, as the daemon refuses it too (ErrApprovalUncounted)
+			return errors.New(urApproveElsewhere(item))
+		}
 		return fmt.Errorf("this device may answer the request only with %s", strings.Join(item.Decisions, " or "))
 	}
 	// what an approval signs: the count the request names, or the person's narrower one (the file's uses paragraph)
@@ -215,12 +251,27 @@ func runUrApproveRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id,
 		}
 	}
 
+	approving := decision == sidecar.SidecarDecisionApprove
+	if approving && item.Files != nil {
+		// refused before the person is asked, since what they were not shown they do not approve
+		if index := slices.IndexFunc(item.Files.Files, func(file *sidecar.SupportFileCard) bool { return file.Type != sidecar.ApprovalFileText }); 0 <= index {
+			return fmt.Errorf("file %d is an image, which a terminal cannot show, so ur approves no message naming it: approve it in an app on the device that holds it, or deny it", index+1)
+		}
+	}
+
 	tty, err := cli.openTty()
 	if err != nil {
 		return fmt.Errorf("%w: %w", errUrNoTty, err)
 	}
 	for _, line := range strings.Split(item.Text, "\n") {
 		fmt.Fprintln(tty, sidecar.ApprovalPrintable(line))
+	}
+	var filesShown []string
+	if approving && item.Files != nil {
+		if filesShown, err = urShowRequestFiles(ctx, cli, tty, approvalId, item.Files.Files); err != nil {
+			tty.Close()
+			return err
+		}
 	}
 	if item.Channel == "presence" {
 		fmt.Fprintln(tty, "This is this sidecar's own request: your presence key signs it, never this device alone.")
@@ -248,12 +299,42 @@ func runUrApproveRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id,
 		cli.printf("nothing changed\n")
 		return nil
 	}
-	params := &urRequestDecideParams{ApprovalId: approvalId, Decision: decision, Uses: uses, Events: events}
+	params := &urRequestDecideParams{ApprovalId: approvalId, Decision: decision, Uses: uses, Events: events, FilesShown: filesShown}
 	if err := cli.callDaemon(ctx, urMethodApprovalsRequest, params, true, nil); err != nil {
 		return err
 	}
 	cli.printf("%s: %s\n", approvalId, decision)
 	return nil
+}
+
+// Prints each text file of a message whole on tty, under a bar as untrusted text is, and answers the hashes of what it
+// printed.
+func urShowRequestFiles(ctx context.Context, cli *urCli, tty io.Writer, approvalId sidecar.Id, files []*sidecar.SupportFileCard) ([]string, error) {
+	shown := []string{}
+	for _, file := range files {
+		reply := &urApprovalFileReply{}
+		if err := cli.callDaemon(ctx, urMethodApprovalsFile, &urApprovalFileParams{ApprovalId: approvalId, Index: file.Index}, false, reply); err != nil {
+			return nil, err
+		}
+		if reply.SupportFileCard == nil || reply.Type != sidecar.ApprovalFileText || reply.Sha256 != file.Sha256 {
+			return nil, fmt.Errorf("file %d did not read as the request names it, so it is not approved here", file.Index+1)
+		}
+		fmt.Fprintf(tty, "file %d of %d, %s, %d bytes, untrusted text, each line after a bar:\n", file.Index+1, len(files),
+			sidecar.ApprovalPrintable(file.Name), reply.Bytes)
+		for _, line := range reply.Lines {
+			fmt.Fprintf(tty, "  | %s\n", sidecar.ApprovalPrintable(line))
+		}
+		shown = append(shown, reply.Sha256)
+	}
+	return shown, nil
+}
+
+// Where item's approval counts, when it does not count from this device.
+func urApproveElsewhere(item *urRequestItem) string {
+	if len(item.Elsewhere) == 0 {
+		return "The network's rules count no approval of this from this device."
+	}
+	return "The network's rules count no approval of this from this device. Approve it on " + sidecar.ApprovalPrintable(strings.Join(item.Elsewhere, ", ")) + "."
 }
 
 // The events --events=<i,...> leaves on for item, ascending and each once (the file's events paragraph): refused on

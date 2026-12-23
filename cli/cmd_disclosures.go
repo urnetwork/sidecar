@@ -155,10 +155,16 @@ func runUrDisclosures(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	return nil
 }
 
-// The list as the terminal shows it: a line an id, its version, what it asks before and, where it asks, its
+// The staging banner as the terminal shows it.
+const urDisclosureStagingText = "staging: this build follows the staging compute policy, which no released build takes"
+
+// The list as the terminal shows it: the staging banner where one is due, then a line an id, its version, what it asks before and, where it asks, its
 // acknowledgment, then "changed" where its lines are marked; its summary indented under it.
 func urDisclosureListLines(list *sidecar.ComputeDisclosureList) []string {
 	lines := []string{}
+	if list.Staging {
+		lines = append(lines, urDisclosureStagingText)
+	}
 	for _, view := range list.Disclosures {
 		if view == nil {
 			continue

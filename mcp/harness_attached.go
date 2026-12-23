@@ -28,7 +28,9 @@ type mcpAttachedKey struct {
 // do and SessionStart can precede initialization of its MCP client.
 type mcpAttachedBindings struct {
 	// Each command is bound to one live relay and one confirmed installation.
-	commands     *attachedSessionCommands
+	commands *attachedSessionCommands
+	// The sessions started here for runs, whose hooks only record them.
+	own          attachedOwnSessions
 	observations map[*sidecar.AttachedHarnessRelay]*attachedObservationQueue
 	watchers     map[<-chan struct{}]*attachedWatchConnection
 	queue        *sidecar.HarnessSessionQueue
@@ -71,6 +73,7 @@ func (self *McpServer) attachHandshake(ctx context.Context, session *McpSession,
 		return
 	}
 	networkId, err := self.daemon.ResolveNetwork(hello, "")
+	self.attached.noteUnselected(session, err)
 	if err != nil {
 		return
 	}
@@ -191,6 +194,9 @@ func (self *McpServer) noteAttached(ctx context.Context, networkId sidecar.Id, h
 		return
 	}
 	key := mcpAttachedKey{network: networkId, process: caller.harness, binary: event.Harness}
+	if self.attached.own.note(attachedOwnKey{network: networkId, binary: event.Harness, session: event.SessionId}, caller.harness, event) {
+		return
+	}
 	hook := &sidecar.AttachedHarnessHook{NetworkId: networkId, Process: key.process, Binary: event.Harness, Session: event.SessionId,
 		Model: event.Model, Permission: event.PermissionMode, End: event.Kind == HookEventSessionEnd,
 		Notification: event.Kind == HookEventNotification && event.Harness == "copilot",

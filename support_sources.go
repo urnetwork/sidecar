@@ -14,6 +14,10 @@
 //	SupportNetworkSource     the compute block's support (§16.4): egress on, persons, auto_only or off, agents and
 //	                         logs; with none, the block's defaults, which only an admin's setting narrows
 //	SupportSecretSource      credentials the scan refuses beyond Sidecar.SecretMatcher's (support_form.go)
+//	SupportPersonSource      the person's switches in their harness config, one key for all of their devices (§28.6);
+//	                         with none, each device keeps its own
+//	SupportAutoSource        the person's grants of automatic reports beside it, and the key their senders are named
+//	                         under (support_auto.go); with none, no automatic report goes
 //
 // Each is set on a SupportClient with SetSources, by its host or a test. Safe for concurrent use as their implementations
 // are.
@@ -181,6 +185,14 @@ type SupportNetworkSource interface {
 	SupportNetwork() (*SupportNetworkSettings, error)
 }
 
+// Where the person's support key stands for all of their devices: their harness config (§28.6).
+type SupportPersonSource interface {
+	// The key as the person last set it on any device of theirs; nil where they set none, or this sidecar reads no vault.
+	SupportPerson(ctx context.Context) (*SupportPersonKey, error)
+	// Sets it for all of them, on the person's own act alone; nothing changed where it answers an error.
+	SetSupportPerson(ctx context.Context, key *SupportPersonKey) error
+}
+
 // What a SupportClient reads beyond its Sidecar. A nil field is a source not built yet, which fails closed as the file
 // header says.
 type SupportSources struct {
@@ -189,6 +201,10 @@ type SupportSources struct {
 	Tokens      SupportTokenSource
 	Network     SupportNetworkSource
 	Secrets     SupportSecretSource
+	// nil keeps the person's switches on this device alone
+	Person SupportPersonSource
+	// The person's grants of automatic reports (support_auto.go); nil holds none and takes none
+	Auto SupportAutoSource
 }
 
 // The host named by the verified policy, empty while the policy names none.

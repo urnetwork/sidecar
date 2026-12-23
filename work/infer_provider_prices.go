@@ -2,8 +2,8 @@
 // catalog read and stored, the remote catalog rebuilt or pruned and published where it changed, and each direct
 // provider's costliest worst case recomputed for the exposure rule. The logic is computeservice's
 // ComputeProviderPricesJob, which sidecar/work may not import, an engine being no client package's to import (§4.4): the
-// process that runs taskworker builds the job over its providers' settings and credentials, the newest verified compute
-// policy and its Postgres, and installs its Run here (InstallComputeProviderPrices). A process that installed none fails
+// process that runs taskworker builds the job over its providers' settings, the newest verified compute policy it
+// follows and its Postgres, with no provider's credentials, and installs its Run here (InstallComputeProviderPrices). A process that installed none fails
 // each run with ErrComputeJobDepsNotInstalled, which waits on server/task's backoff, so nothing is read or published from
 // a process that cannot reach the providers.
 //

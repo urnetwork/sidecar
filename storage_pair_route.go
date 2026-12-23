@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The pairing route, POST /evs/v1/store/pair (§7.9's pair and unpair rows; §9's store socket; STORAGE-814.md section
 // 3): mounted on the island this device holds with StorageRoutePairing and answered by the Sidecar's pairing engine

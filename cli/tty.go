@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/urnetwork/sidecar"
 )
 
 // The longest line read from the terminal: far past any pass a person types, so a stuck input cannot hold memory.
@@ -34,6 +36,15 @@ type urTty interface {
 // A pass from the terminal, prompt first, echo off. Never stdin: with no terminal this fails (errUrNoTty). An empty
 // pass is refused. The caller zeroes what it answers.
 func readPassFromTty(cli *urCli, prompt string) ([]byte, error) {
+	pass, err := readPassOrNoneFromTty(cli, prompt)
+	if err == nil && len(pass) == 0 {
+		return nil, errors.New("no pass was typed")
+	}
+	return pass, err
+}
+
+// readPassFromTty where Enter alone answers that there is no pass yet.
+func readPassOrNoneFromTty(cli *urCli, prompt string) ([]byte, error) {
 	tty, err := cli.openTty()
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errUrNoTty, err)
@@ -43,9 +54,6 @@ func readPassFromTty(cli *urCli, prompt string) ([]byte, error) {
 	fmt.Fprint(tty, "\n")
 	if err != nil {
 		return nil, err
-	}
-	if len(pass) == 0 {
-		return nil, errors.New("no pass was typed")
 	}
 	return pass, nil
 }
@@ -64,6 +72,11 @@ func confirmOnTty(cli *urCli, question string) (bool, error) {
 	}
 	answer = strings.ToLower(strings.TrimSpace(answer))
 	return answer == "y" || answer == "yes", nil
+}
+
+// The person's next line at the terminal, waited for as long as they take.
+func awaitTtyLine(reader *bufio.Reader) ([]byte, error) {
+	return sidecar.AwaitPerson("your answer at the terminal", func() ([]byte, error) { return readTtyLine(reader) })
 }
 
 // One line from reader, at most urTtyMaxLineByteCount bytes, without its line ending.

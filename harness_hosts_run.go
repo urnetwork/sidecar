@@ -52,9 +52,6 @@ func (self *harnessHostReporter) tick() {
 	pool := self.pool
 	now := pool.clock.Now()
 	save := !now.Before(self.nextWrite)
-	if save {
-		self.nextWrite = now.Add(pool.settings.WriteInterval)
-	}
 	// The reporter may outlive multiple connections to the same device.
 	for link := range self.sampled {
 		if link.ctx.Err() != nil {
@@ -69,12 +66,14 @@ func (self *harnessHostReporter) tick() {
 		sample, err := pool.refresh(context.WithValue(self.ctx, harnessSchedulerAgent{}, self.agent), source, false)
 		if sample != nil && source.Allowed(self.ctx) {
 			samples = append(samples, sample.clone())
-			if save {
+			// A read of this machine that fails leaves its write due, and the next report makes it.
+			if save && source.Local {
+				self.nextWrite = now.Add(pool.settings.WriteInterval)
 				self.agent.harness.saveHost(self.ctx, pool, source, sample.clone())
 			}
 		}
 		if err != nil && self.ctx.Err() == nil && self.agent.harness.log != nil {
-			self.agent.harness.log.Warningf("[harness] host report unavailable")
+			self.agent.harness.log.Warningf("[harness] host report unavailable: %v", err)
 		}
 	}
 	slices.SortFunc(samples, func(a, b HarnessHostSample) int { return slices.Compare(a.SidecarId[:], b.SidecarId[:]) })
@@ -230,6 +229,11 @@ func (self *harnessHostReporter) needsHost(source HarnessHostSource) bool {
 		return true
 	}
 	if source.attachment.ctx.Err() != nil {
+		return false
+	}
+	if self.agent.run != nil && self.agent.run.Tainted() {
+		// The host refuses a tainted run's request (QD-2069), and a refused
+		// one would show it as out of reach to every other agent here.
 		return false
 	}
 	if source.launch != nil {

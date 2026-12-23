@@ -33,11 +33,13 @@ func (self *HarnessRemoteSession) Hosts(ctx context.Context) (*HarnessHostSample
 
 // A live personal attachment admits polling through a separate management
 // request. Merely listing devices, reading a run card or opening an agent's
-// restricted transport never establishes a capacity source.
+// restricted transport never establishes a capacity source. A paired
+// device is none either: its Harness keeps a child's records in its own
+// island, where the parent reads nothing (D-ACL-29).
 func (self *Sidecar) attachRemoteHost(host *RemoteHarnessHost, target RemoteHarnessTarget, session *HarnessRemoteSession) func() {
 	if host == nil || host.scheduler == nil || target.writer == (Id{}) || target.CallerId == target.writer || target.scope == nil ||
 		session == nil || session.target != target.writer || session.codec == nil || sshJoinedRun(session.codec.link) != (Id{}) || session.peer != target.CallerId || session.codec.Mode() != HarnessRpcModeSession ||
-		session.codec.Header().Origin.Kind != HarnessOriginPerson || session.runList {
+		session.codec.Header().Origin.Kind != HarnessOriginPerson || session.runList || configRowPaired(target.scope.state.SidecarRow(target.writer)) {
 		return func() {}
 	}
 	component, err := sidecarComputeComponent[sidecarHarness](self, harnessComponentName)

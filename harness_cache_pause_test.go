@@ -288,6 +288,31 @@ func TestHarnessCacheParkedWaitLeavesHead(t *testing.T) {
 	}
 }
 
+// The safety classifier decides in seconds and the person's own wait may follow it. It leaves the run's head to that
+// wait and counts as no gap of the person's, which K-28 to K-59 are timed by (D-CACHE-13).
+func TestHarnessCacheClassifierLeavesHead(t *testing.T) {
+	fixture := newTestHarnessCachePause(t)
+	harness, agent := fixture.harness, fixture.agent
+	agent.stateLock.Lock()
+	head := agent.warmHead
+	agent.stateLock.Unlock()
+	if head == nil {
+		t.Fatal("the fixture's agent holds no head")
+	}
+	wait := safetyDecisionWait(fixture.clock, 20*time.Second)
+	wait.RunId, wait.AgentId = fixture.runId, agent.id
+	if finish := harness.renewWhileWaiting(t.Context(), wait); finish != nil {
+		finish(true)
+		t.Fatal("the classifier's wait took the run's head")
+	}
+	agent.stateLock.Lock()
+	used, gaps := head.used, len(agent.cacheWaits[HarnessWaitApproval])
+	agent.stateLock.Unlock()
+	if used || gaps != 0 {
+		t.Fatalf("the head is used %t after the classifier's wait, with %d gaps of the person's", used, gaps)
+	}
+}
+
 // A run ends with its call parked for the person (Q-PAR-8), and their decision resumes it on the same head. The head is
 // renewed while the call waits, as an approval that holds the agent is, and the run's next call ends the series and
 // keeps the wait's length. A run with nothing parked keeps no head.
@@ -305,12 +330,12 @@ func TestHarnessCacheParkedApproval(t *testing.T) {
 		if parked {
 			harness.parked.agents[agent.id] = map[Id]*harnessParkedCall{entry.view.Id: entry}
 		}
-		waiting := harness.parked.waitsForApproval(agent)
+		cause, until := agent.settledWait()
 		agent.stateLock.Lock()
-		head := agent.keepParkedHeadWithLock(waiting)
+		head := agent.keepParkedHeadWithLock(cause != "")
 		agent.running = false
 		agent.stateLock.Unlock()
-		if waiting != parked || (head != nil) != parked || (agent.warmHead != nil) != parked {
+		if (cause == HarnessWaitApproval) != parked || !until.IsZero() || (head != nil) != parked || (agent.warmHead != nil) != parked {
 			t.Fatalf("parked %t left a head kept %t", parked, head != nil)
 		}
 		if !parked {
@@ -319,7 +344,7 @@ func TestHarnessCacheParkedApproval(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			harness.renewWhileParked(agent, head)
+			harness.renewWhileParked(agent, head, cause, until)
 		}()
 		if err := clock.AwaitTimers(ctx, 1); err != nil {
 			t.Fatal(err)
@@ -348,6 +373,139 @@ func TestHarnessCacheParkedApproval(t *testing.T) {
 		}
 		if clock.TimerCount() != 0 || fixture.world.dispatched() != 1 {
 			t.Fatalf("%d timers and %d calls after the decision", clock.TimerCount(), fixture.world.dispatched())
+		}
+	}
+}
+
+// A job's length is known where the step it belongs to says it. The head is then read at even steps to the job's end, as
+// few times as keep it, without any odds, and not at all where writing it again costs less. The agent's own time for the
+// wait bounds it. That holds for a wait that holds the agent and for a run that ended its turn with the job running.
+func TestHarnessCacheKnownJob(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		minutes  int
+		percent  int
+		timeout  time.Duration
+		renewals int
+		every    time.Duration
+	}{
+		{name: "waiting", minutes: 25, timeout: 30 * time.Minute, renewals: 5, every: 250 * time.Second},
+		{name: "corrected", minutes: 20, percent: 125, timeout: 30 * time.Minute, renewals: 5, every: 250 * time.Second},
+		{name: "bounded", minutes: 180, timeout: 10 * time.Minute, renewals: 2, every: 200 * time.Second},
+		{name: "settled", minutes: 25, renewals: 5, every: 250 * time.Second},
+		{name: "settled for hours", minutes: 180},
+	} {
+		t.Log(test.name)
+		fixture := newTestHarnessCachePause(t)
+		clock, harness, agent := fixture.clock, fixture.harness, fixture.agent
+		// no odds: only the job's own length can buy a renewal
+		fixture.world.policy.policy.Cache = nil
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		agent.lifeCtx, agent.lastStopReason = ctx, HarnessStopEnded
+		agent.controls.DeadlineEstimatePercent = test.percent
+		harness.parked = newHarnessParkedCalls(harness)
+		step := AgentWorkStep{Id: "build", Title: "Build the programme", State: AgentWorkDoing, Estimate: test.minutes}
+		agent.run.work.current = &agentWorkGoal{goal: "Build", steps: []agentWorkStepState{{step: step}}}
+		agent.deadline.started = map[string]harnessDurationSample{step.Id: {Key: agent.durationKey(step), Step: step.Id, Estimate: step.Estimate, Start: clock.Now()}}
+		job := &harnessJob{id: "job", agent: agent}
+		agent.jobs.idJobs = map[string]*harnessJob{job.id: job}
+
+		finish := func() {}
+		if test.timeout != 0 {
+			resumed := harness.renewWhileWaiting(ctx, &HarnessWait{RunId: fixture.runId, AgentId: agent.id, Row: "K-24", Holds: HarnessWaitHoldsAgent,
+				Cause: HarnessWaitJob, On: "requested jobs", Deadline: clock.Now().Add(test.timeout)})
+			if resumed == nil {
+				t.Fatal("the wait took no head")
+			}
+			finish = func() { resumed(true) }
+		} else {
+			cause, until := agent.settledWait()
+			agent.stateLock.Lock()
+			head := agent.keepParkedHeadWithLock(cause != "")
+			agent.running = false
+			agent.stateLock.Unlock()
+			if cause != HarnessWaitJob || head == nil || until.Sub(clock.Now()) != time.Duration(test.minutes)*time.Minute ||
+				(head.quote.pings(until.Sub(head.start)) != 0) != (test.renewals != 0) {
+				t.Fatalf("the settled run waits for %q until %s with a head kept %t", cause, until, head != nil)
+			}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				harness.renewWhileParked(agent, head, cause, until)
+			}()
+			finish = func() {
+				agent.jobs.stateLock.Lock()
+				job.told = true
+				agent.jobs.stateLock.Unlock()
+				agent.stateLock.Lock()
+				agent.clearCacheHeadWithLock()
+				agent.stateLock.Unlock()
+				<-done
+			}
+		}
+		for renewal := range test.renewals {
+			if err := clock.AwaitTimers(ctx, 1); err != nil {
+				t.Fatalf("renewal %d was not timed: %v", renewal+1, err)
+			}
+			clock.Advance(test.every - time.Nanosecond)
+			if sent := fixture.world.dispatched(); sent != renewal {
+				t.Fatalf("%d renewals went out before the time of renewal %d", sent, renewal+1)
+			}
+			clock.Advance(time.Nanosecond)
+			select {
+			case <-fixture.paid:
+			case <-ctx.Done():
+				t.Fatalf("renewal %d did not go out after %s", renewal+1, test.every)
+			}
+		}
+		clock.Advance(test.every)
+		finish()
+		if sent := fixture.world.dispatched(); sent != test.renewals || clock.TimerCount() != 0 {
+			t.Fatalf("%d renewals went out, want %d, with %d timers left", sent, test.renewals, clock.TimerCount())
+		}
+		if gaps := agent.cacheWaits[HarnessWaitJob]; test.renewals != 0 && (len(gaps) != 1 || gaps[0] != time.Duration(test.renewals+1)*test.every) {
+			t.Fatalf("the wait was kept as %v", gaps)
+		}
+	}
+}
+
+// Nothing says how long a job takes where the agent has no step under way, or several, where the step names no estimate,
+// and once the step has run past it.
+func TestHarnessStepDue(t *testing.T) {
+	fixture := newTestHarnessCachePause(t)
+	agent, start := fixture.agent, fixture.clock.Now()
+	step := func(id string, state AgentWorkState, launch *AgentWorkLaunch) agentWorkStepState {
+		return agentWorkStepState{step: AgentWorkStep{Id: id, Title: "Build " + id, State: state, Estimate: 25, Agent: launch}}
+	}
+	sample := harnessDurationSample{Estimate: 25, Start: start}
+	for _, test := range []struct {
+		name    string
+		steps   []agentWorkStepState
+		started []string
+		after   time.Duration
+		due     time.Duration
+	}{
+		{name: "no plan"},
+		{name: "one step", steps: []agentWorkStepState{step("a", AgentWorkDoing, nil), step("b", AgentWorkTodo, nil)}, started: []string{"a"}, due: 25 * time.Minute},
+		{name: "beside a child's", steps: []agentWorkStepState{step("a", AgentWorkDoing, nil), step("b", AgentWorkDoing, &AgentWorkLaunch{})}, started: []string{"a", "b"}, due: 25 * time.Minute},
+		{name: "two steps", steps: []agentWorkStepState{step("a", AgentWorkDoing, nil), step("b", AgentWorkDoing, nil)}, started: []string{"a", "b"}},
+		{name: "no estimate", steps: []agentWorkStepState{step("a", AgentWorkDoing, nil)}},
+		{name: "past it", steps: []agentWorkStepState{step("a", AgentWorkDoing, nil)}, started: []string{"a"}, after: 25 * time.Minute},
+	} {
+		agent.run.work.current, agent.deadline.started = nil, map[string]harnessDurationSample{}
+		if test.steps != nil {
+			agent.run.work.current = &agentWorkGoal{goal: "Build", steps: test.steps}
+		}
+		for _, id := range test.started {
+			agent.deadline.started[id] = sample
+		}
+		want := time.Time{}
+		if test.due != 0 {
+			want = start.Add(test.due)
+		}
+		if due := agent.stepDue(start.Add(test.after)); !due.Equal(want) {
+			t.Errorf("%s: due %s, want %s", test.name, due, want)
 		}
 	}
 }

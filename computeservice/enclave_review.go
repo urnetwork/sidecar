@@ -1,6 +1,7 @@
 // The rooms no request will finish (DESIGN-COMPUTE.md §11.6, §11.11). A device that vanished during a launch leaves an
-// incarnation nobody advances, a provider that accepted a delete may still hold the room, and a running room may be
-// lost while its network goes on paying for it. Each is reviewed here on the broker's own time.
+// incarnation nobody advances, a provider that accepted a delete may still hold the room, a running room may be lost
+// while its network goes on paying for it, and a deleted network leaves nobody to remove its rooms (§9.9's closed). Each
+// is reviewed here on the broker's own time.
 package computeservice
 
 import (
@@ -12,6 +13,7 @@ import (
 	operator "github.com/urnetwork/operator-core"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/model"
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -28,8 +30,9 @@ type enclaveReviewStore interface {
 
 // Reviews a bounded page of rooms and keeps its place for the next pass, going on past a room that fails. An
 // incarnation before running past its state's timeout fails and its room is destroyed, a failed or removed one whose
-// room still stands is destroyed again, and a running room its provider no longer runs fails. Rooms that are stopping
-// have their own, faster pass (ReconcileBalanceStops). Nothing here creates or advances a room.
+// room still stands is destroyed again, a running room its provider no longer runs fails, and the last incarnation of
+// each enclave of a closed account is removed. Rooms that are stopping have their own, faster pass
+// (ReconcileBalanceStops). Nothing here creates or advances a room.
 func (self *EnclaveOrchestrator) ReviewRooms(ctx context.Context) error {
 	store, ok := self.store.(enclaveReviewStore)
 	if !ok {
@@ -67,6 +70,13 @@ func (self *EnclaveOrchestrator) ReviewRooms(ctx context.Context) error {
 
 // A running room is asked about before its lease is taken, so a review never stands in the way of a person's stop.
 func (self *EnclaveOrchestrator) reviewRoom(ctx context.Context, record *EnclaveRecord) error {
+	if record.accountClosed && record.State != enclaveDeleting {
+		_, err := self.Delete(ctx, record.Ref)
+		if errors.Is(err, ErrEnclaveLease) {
+			return nil
+		}
+		return err
+	}
 	if record.State == enclaveRunning {
 		if !self.installation.reachable(ctx) {
 			return ErrEnclaveProvider
@@ -109,18 +119,26 @@ func (self *EnclaveStore) reviewRooms(ctx context.Context, before enclaveReviewT
 	err = db.Db(ctx, func(conn operator.DbConn) error {
 		records = records[:0]
 		rows, err := conn.Query(ctx, `
-			SELECT network_id, enclave_id, incarnation, state, COALESCE(provider_vm_id, '') FROM compute_enclave
-			WHERE removed_time IS NULL AND (enclave_id, incarnation) > ($1, $2) AND (
-				state IN ($3, $4)
+			SELECT network_id, enclave_id, incarnation, state, COALESCE(provider_vm_id, ''), ended FROM (
+				SELECT room.*, EXISTS (
+					SELECT 1 FROM compute_account AS account WHERE account.network_id = room.network_id AND account.state = $9
+				) AND NOT EXISTS (
+					SELECT 1 FROM compute_enclave AS newer
+					WHERE newer.enclave_id = room.enclave_id AND newer.incarnation > room.incarnation
+				) AS ended
+				FROM compute_enclave AS room
+				WHERE room.removed_time IS NULL AND (room.enclave_id, room.incarnation) > ($1, $2)
+			) AS compute_enclave
+			WHERE state IN ($3, $4)
 				OR state = $5 AND NOT vm_gone AND provider_vm_id IS NOT NULL
+				OR ended
 				OR EXISTS (
 					SELECT 1 FROM unnest($6::smallint[], $7::timestamptz[]) AS timed (state, entered)
 					WHERE timed.state = compute_enclave.state AND compute_enclave.state_time <= timed.entered
 				)
-			)
 			ORDER BY enclave_id, incarnation LIMIT $8
 		`, from.EnclaveId, int64(from.Incarnation), int16(enclaveRunning), int16(enclaveDeleting), int16(enclaveFailed),
-			states, times, limit)
+			states, times, limit, int16(model.ComputeAccountStateClosed))
 		if err != nil {
 			return err
 		}
@@ -129,7 +147,7 @@ func (self *EnclaveStore) reviewRooms(ctx context.Context, before enclaveReviewT
 			record := &EnclaveRecord{}
 			var incarnation int64
 			var state int16
-			if err := rows.Scan(&record.Ref.NetworkId, &record.Ref.EnclaveId, &incarnation, &state, &record.VmId); err != nil {
+			if err := rows.Scan(&record.Ref.NetworkId, &record.Ref.EnclaveId, &incarnation, &state, &record.VmId, &record.accountClosed); err != nil {
 				return err
 			}
 			record.Ref.Incarnation, record.State = uint64(incarnation), protocol.EnclaveState(state)

@@ -81,12 +81,26 @@ func TestMailBlockReadsADeliveryNotice(t *testing.T) {
 	}
 }
 
+// A device that both sends mail and keeps Block Wizard's records, which the fixtures hold apart.
+type testMailBlockBounceParts struct {
+	*mailSendTestParts
+	records *mailCodesTestParts
+}
+
+// The records' vault.
+func (self *testMailBlockBounceParts) vault(mailboxId Id, ownerMemberId Id, args *MailVaultArgs) *MailVault {
+	return self.records.vault(mailboxId, ownerMemberId, args)
+}
+
 // The list's server takes the reply and returns it later: the history says the list was not told, and the block holds.
 // A notice that names another message, reports a delay or comes after the reply's window changes nothing.
 func TestMailBlockBounceMarksTheReplyFailed(t *testing.T) {
-	world, _, _ := newMailSendTestWorld(t)
+	world, sends, _ := newMailSendTestWorld(t)
 	ctx, client := t.Context(), world.client
-	testMailSendBindOutbox(world, newTestMailOutboxSigner(world.device), testMailOutboxStanding(AbuseStandingStandard, true))
+	client.partsOverride = &testMailBlockBounceParts{mailSendTestParts: sends, records: &mailCodesTestParts{
+		mailClientTestParts: sends.mailClientTestParts, vaultStore: newMailVaultTestStore(),
+		authority: newMailVaultTestAuthority(world.device, world.member), clock: client.clock,
+	}}
 	now := client.clock.Now().Truncate(time.Millisecond)
 	sender := mailBlockSender{Kind: "list", Value: "news.example.net"}
 	record := &mailBlockDecision{

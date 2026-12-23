@@ -6,6 +6,7 @@ package sidecar
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"testing"
 )
 
@@ -65,6 +66,47 @@ func TestHarnessDeadlineDriftChecksRunAgain(t *testing.T) {
 		agent.deadline.lock.Unlock()
 		if drift != item.drift {
 			t.Errorf("%s: %d turns outside the first pass, not %d", item.name, drift, item.drift)
+		}
+	}
+}
+
+// HIMP-11. A step that names its files in its own words has them in the first pass, though it lists none as made: the
+// repair of a file it names is no drift, and neither is a command over one. Another file still is.
+func TestHarnessDeadlineDriftFilesAStepNames(t *testing.T) {
+	const title = "Make `vendors.csv` from `docs/vendors.md`: columns name, plan, price, in that order."
+	if names := harnessNamedFiles(title + " See ../notes.md or v2 and stop."); !slices.Equal(names, []string{"vendors.csv", "docs/vendors.md"}) {
+		t.Errorf("the step names %q", names)
+	}
+	world, value := newHarnessWorkEventWorld(t, nil)
+	agent := value.(*harnessAgent)
+	agent.startDeadline(&harnessInput{requested: world.clock.Now(), text: "in 40 minutes", origin: HarnessPersonOrigin()})
+	agent.deadline.lock.Lock()
+	agent.deadline.scope = &agentWorkIntent{Done: "It is written.", FirstPass: []string{"work"}}
+	agent.deadline.lock.Unlock()
+	work := &agent.run.work
+	work.stateLock.Lock()
+	work.current = &agentWorkGoal{goal: "vendors", steps: []agentWorkStepState{{step: AgentWorkStep{Id: "work", Title: title, State: AgentWorkDoing}}}}
+	work.stateLock.Unlock()
+	for index, turn := range []struct {
+		tool, arguments string
+		drift           int
+	}{
+		{tool: "read", arguments: `{"path":"docs/vendors.md"}`},
+		{tool: "write", arguments: `{"path":"vendors.csv"}`},
+		{tool: "write", arguments: `{"path":"notes.txt"}`, drift: 1},
+		{tool: "read", arguments: `{"path":"vendors.md"}`, drift: 2},
+		{tool: "bash", arguments: `{"command":"head -1 vendors.csv"}`},
+		{tool: "bash", arguments: `{"command":"ls"}`, drift: 1},
+	} {
+		message := NewHarnessPiAssistantMessage(&HarnessPiAssistant{StopReason: HarnessPiStopToolUse, Usage: &HarnessPiUsage{},
+			Content: []*HarnessPiBlock{NewHarnessPiToolCallBlock(&HarnessPiToolCall{Id: "call", Name: turn.tool, Arguments: json.RawMessage(turn.arguments)})}})
+		agent.observeDeadlineDrift(message, []*HarnessPiMessage{
+			NewHarnessPiToolResultMessage("call", turn.tool, []*HarnessPiBlock{NewHarnessPiTextBlock("output")}, json.RawMessage(`{"exit_code":0}`), false, 1)})
+		agent.deadline.lock.Lock()
+		drift := agent.deadline.drift
+		agent.deadline.lock.Unlock()
+		if drift != turn.drift {
+			t.Errorf("turn %d, %s %s: %d turns outside the first pass, not %d", index+1, turn.tool, turn.arguments, drift, turn.drift)
 		}
 	}
 }

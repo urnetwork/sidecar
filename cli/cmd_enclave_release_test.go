@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -17,6 +18,8 @@ type testUrEnclaveRelease struct {
 	list  sidecar.HarnessReleaseList
 	reads atomic.Int32
 	filed atomic.Bool
+	// Closed once the person has approved the release, nil where they approve at once.
+	approved chan struct{}
 }
 
 // Other networks have no access to the inventory.
@@ -43,7 +46,40 @@ func (self *testUrEnclaveRelease) Release(ctx context.Context, list *sidecar.Har
 		return sidecar.ErrSidecarGateDenied
 	}
 	self.filed.Store(true)
+	if self.approved != nil {
+		select {
+		case <-self.approved:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	return nil
+}
+
+// A person may take longer over the approval than any request to the daemon may take.
+func TestUrEnclaveReleaseWaitsForItsPerson(t *testing.T) {
+	held := &sidecar.HarnessHeldVersion{HarnessHoldVersion: sidecar.HarnessHoldVersion{RepoId: sidecar.NewId(), Path: "notes/plan.md", Version: 3},
+		PushId: sidecar.NewId(), WriterId: sidecar.NewId(), AgentId: sidecar.NewId(), RunId: sidecar.NewId(), Tainted: true, ProvenanceKnown: true, Attributed: true}
+	target := &testUrEnclaveRelease{approved: make(chan struct{})}
+	target.id = sidecar.NewId()
+	held.Ref = held.HarnessHoldVersion.Ref()
+	target.list = sidecar.HarnessReleaseList{Name: "studio", EnclaveId: target.id, GuestId: sidecar.NewId(), Incarnation: 6,
+		Version: 8, Egress: "auto", Held: []*sidecar.HarnessHeldVersion{held}}
+	for _, method := range urEnclaveReleaseMethods(target) {
+		if method.Long != (method.Name == urEnclaveReleaseMethod) {
+			t.Errorf("%s is bounded as no wait for a person is: %t", method.Name, method.Long)
+		}
+	}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, output, stderr := newTestUrCli(daemon.socketPath)
+	cli.settings.CallTimeout = 2 * time.Second
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"y"}}, nil }
+	approving := time.AfterFunc(3*time.Second, func() { close(target.approved) })
+	defer approving.Stop()
+	if code := cli.main(t.Context(), []string{"ur", "enclave", "release", "studio", held.Ref, "--network=work"}); code != urExitOk ||
+		!strings.Contains(output.String(), "Release submitted") {
+		t.Fatalf("a release approved after three seconds ended with %d: %s%s", code, output.String(), stderr.String())
+	}
 }
 
 // A listing, duplicate, wrong ref or declined request must never file.
@@ -89,7 +125,7 @@ func TestUrEnclaveReleaseExplicitRefs(t *testing.T) {
 func TestUrEnclaveHeldMetadata(t *testing.T) {
 	held := &sidecar.HarnessHeldVersion{HarnessHoldVersion: sidecar.HarnessHoldVersion{
 		RepoId: sidecar.NewId(), Path: "draft.md", Version: 7,
-	}}
+	}, Waits: "your release of this version"}
 	held.Ref = held.HarnessHoldVersion.Ref()
 	target := &testUrEnclaveRelease{}
 	target.id = sidecar.NewId()
@@ -108,7 +144,7 @@ func TestUrEnclaveHeldMetadata(t *testing.T) {
 			t.Fatalf("%s returned %d after %d reads, filed %v, %s", verb, code, target.reads.Load(), target.filed.Load(), stderr.String())
 		}
 		if got := output.String(); !strings.Contains(got, held.Ref) || !strings.Contains(got, held.Path) ||
-			!strings.Contains(got, "attribution unavailable") || i != 0 && first != got {
+			!strings.Contains(got, "attribution unavailable  waits for your release of this version") || i != 0 && first != got {
 			t.Fatalf("%s metadata %q, earlier %q", verb, got, first)
 		} else {
 			first = got

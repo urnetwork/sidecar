@@ -30,7 +30,8 @@
 // repo; above the device's pin it waits, at most RemotePinWaitCount a ref, for a replay to reach it; below the ring it
 // is not checked. No read is made for it.
 //
-// Opening a hit (searchRemoteSearch.checkOpened, SearchRemoteClient.CheckOpened): with the read's pin and the path's
+// Opening a hit (searchRemoteSearch.checkOpened, SearchRemoteClient.CheckOpened, and search_remote_opened.go, which
+// calls it for each read of a document an indexer said matches): with the read's pin and the path's
 // version e: a read answering dropped, or a document erased or masked here, takes the row away with no alarm; e equal
 // to the claim's version checks the query in the chunk whose doc_key is the claim's, verified by this device as well
 // where it holds, search_alarm{mismatch} where it does not and the claim said verified; e above the claim's version
@@ -636,7 +637,7 @@ func (self *searchRemoteSearch) checkOpened(hit SearchHit, opened *SearchOpened)
 		self.merge.remove(key)
 		return nil, nil
 	}
-	if self.isClosed() || self.scopeEnded() {
+	if !self.isKept() && (self.isClosed() || self.scopeEnded()) {
 		return nil, ErrSearchCursorExpired
 	}
 	if self.merge.masked != nil && self.merge.masked(key, hit.Version) {

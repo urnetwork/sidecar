@@ -30,7 +30,7 @@ func TestMailBlockSecretOnlyReceiversOpen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, err := mailBlockSeal(writer.sealer, repo, set, readers)
+	data, err := mailBlockSeal(writer.sealer, repo, set, readers, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,6 +72,68 @@ func TestMailBlockSecretOnlyReceiversOpen(t *testing.T) {
 	}
 	if _, err := mailBlockOpen(DefaultMailBlockSettings(), receiver.sealer, receiver.id, repo, mailbox, changed); err == nil {
 		t.Fatal("modified set")
+	}
+}
+
+// Dana's phone and laptop both bring the receivers' set to her decisions. Whichever wrote it, the other sees from the set
+// alone that it holds what it would write, so it writes none, however late the first one's receipt comes. Anything that
+// makes another set does not pass for this one, and a receiver, which holds the block key and the padded tags, cannot
+// use the mark to try which of them are real.
+func TestMailBlockSetSaysToItsOwnersDevicesWhatItHolds(t *testing.T) {
+	ctx := context.Background()
+	world := newTestDeviceSealWorld(t)
+	member, mailbox := NewId(), NewId()
+	phone := world.device(&testDeviceSealDeviceArgs{member: &member, consented: true})
+	laptop := world.device(&testDeviceSealDeviceArgs{member: &member, consented: true})
+	receiver := world.device(nil)
+	repo := world.newRepo(member)
+	key, markKey := bytes.Repeat([]byte{42}, mailBlockKeySize), bytes.Repeat([]byte{7}, mailBlockKeySize)
+	sam, shop := mailBlockSender{Kind: "address", Value: "sam@reader.example"}, mailBlockSender{Kind: "list", Value: "news.shop.example"}
+	// what a device makes the set of
+	digestAt := func(device *testDeviceSealDevice, key []byte, senders ...mailBlockSender) ([]byte, []mailBlockReader) {
+		readers, err := mailBlockReaders(ctx, device.sealer, repo, []Id{receiver.id}, world.clock.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return mailBlockDigest(key, senders, readers), readers
+	}
+	digest, readers := digestAt(phone, key, sam, shop)
+	set, err := newMailBlockSet(DefaultMailBlockSettings(), mailbox, key, 1, []mailBlockSender{sam, shop})
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, err := mailBlockSeal(phone.sealer, repo, set, readers, mailBlockMark(markKey, digest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if same, _ := digestAt(laptop, key, shop, sam); !mailBlockStands(content, markKey, same) {
+		t.Fatal("the laptop does not know the phone's set of the same two blocks, and would write it again")
+	}
+	fewer, _ := digestAt(laptop, key, sam)
+	rotated, _ := digestAt(laptop, bytes.Repeat([]byte{43}, mailBlockKeySize), sam, shop)
+	receiver.newReaderKey()
+	resealed, _ := digestAt(laptop, key, sam, shop)
+	unmarked, err := mailBlockSeal(phone.sealer, repo, set, readers, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, other := range []struct {
+		what    string
+		content []byte
+		markKey []byte
+		digest  []byte
+	}{
+		{"a block taken back", content, markKey, fewer},
+		{"a new block key", content, markKey, rotated},
+		{"a receiver's new key", content, markKey, resealed},
+		{"a receiver that tries the block key as the mark's", content, key, digest},
+		{"a device with no mark key yet", content, nil, digest},
+		{"a set with no mark", unmarked, markKey, digest},
+		{"a file that is no set", []byte("{"), markKey, digest},
+	} {
+		if mailBlockStands(other.content, other.markKey, other.digest) {
+			t.Errorf("%s passed for the set that stands", other.what)
+		}
 	}
 }
 

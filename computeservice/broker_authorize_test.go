@@ -291,6 +291,16 @@ func (self *testDirectLedger) DirectAllowed(ctx context.Context, networkId sidec
 	return true, nil
 }
 
+func (self *testDirectLedger) HeldFor(ctx context.Context, networkId sidecar.Id, opKey sidecar.Id, sidecarId sidecar.Id) (bool, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.err != nil {
+		return false, self.err
+	}
+	hold := self.open[opKey]
+	return hold != nil && hold.NetworkId == networkId && hold.SidecarId == sidecarId, nil
+}
+
 func (self *testDirectLedger) Hold(ctx context.Context, request *ComputeDirectHoldRequest) (*ComputeDirectHoldAnswer, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

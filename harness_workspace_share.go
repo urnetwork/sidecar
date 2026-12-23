@@ -50,6 +50,9 @@ func (self *harnessWorkspaceRef) release() error {
 
 // Implicit sharing requires a fixed read-only ceiling. Writers opt in explicitly.
 func (self *Harness) workspaceFor(ctx context.Context, start *harnessAgentStart, toolSet *harnessToolSet, explicitTools []string) (*harnessWorkspaceRef, error) {
+	if start.files != nil {
+		return start.files.acquire()
+	}
 	if start.parent != nil {
 		// A dynamic profile may obtain more tools later. Only a fixed ceiling
 		// consisting entirely of reads can share implicitly.

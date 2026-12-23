@@ -4,7 +4,8 @@
 // version (§11.9's request row) and verified against its own statement as a head read's is. The walk follows each
 // version's prev_push_id and prev_commit_version: a write replaces the version one below it, so the walk asks for
 // that one by number with commit_version (DESIGN-DETAILS 9.2.4's history) and checks the entry it gets names the push
-// and commit the newer one said it replaced. At most EvsSettings.HistoryVersionCount versions.
+// and commit the newer one said it replaced. At most EvsSettings.HistoryVersionCount versions, or the fewer a caller
+// names (EvsReadArgs.VersionCount).
 //
 // Lives (§11.9's reply row; owner decision 380; QD-888). A creation names no version it replaces, and a removal names
 // only the number one past the path's last, so below each the walk asks by number alone, which evs answers with the
@@ -72,7 +73,7 @@ func (self *EvsRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistor
 }
 
 // History's reading, past the listeners kind's refusal of a generic view, for a caller that has checked the path is a
-// named slot (listeners_merge.go).
+// named slot (listeners_repo_file.go).
 func (self *EvsRepo) history(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
 	refId, err := self.resolveRefId(ctx, args.RefName, args.RefId)
 	if err != nil {
@@ -104,7 +105,11 @@ func (self *EvsRepo) historyAt(ctx context.Context, refId Id, args *EvsReadArgs,
 	var head *EvsVerifiedHead
 	var keys *evsReadKeys
 	var err error
-	for len(history.Versions) < self.client.settings.HistoryVersionCount {
+	limit := self.client.settings.HistoryVersionCount
+	if 0 < args.VersionCount {
+		limit = min(limit, args.VersionCount)
+	}
+	for len(history.Versions) < limit {
 		path := &evsReadPath{path: args.Path, token: token, version: version}
 		if version != 0 {
 			path.commitVersion, path.prevPushId = expectCommit, expectPushId
@@ -189,6 +194,7 @@ func (self *EvsRepo) historyAt(ctx context.Context, refId Id, args *EvsReadArgs,
 				SignerSidecarId: signerId,
 				ClientId:        clientId,
 				Time:            evsTime(verified.Statement.Push.GetTimeMs()),
+				AuthPosition:    verified.Statement.Push.GetAuth().GetVersion(),
 				Removed:         true,
 				Ignored:         ignored,
 				State:           "kept",
@@ -248,6 +254,7 @@ func (self *EvsRepo) historyAt(ctx context.Context, refId Id, args *EvsReadArgs,
 			SignerSidecarId: info.SignerSidecarId,
 			ClientId:        info.ClientId,
 			Time:            info.Time,
+			AuthPosition:    verified.Statement.Push.GetAuth().GetVersion(),
 			Created:         created,
 			Versioning:      entry.GetVersioning(),
 			Ignored:         ignored,

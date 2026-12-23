@@ -126,8 +126,13 @@ func (self *Sidecar) headSealAllowed(groupId Id) error {
 	return self.headSealAllowedAt(groupId, nil)
 }
 
-// Checks the store's sealing status, the optional generation and any stop for this group.
+// Checks a hold, the store's sealing status, the optional generation and any stop for this group. A device held at a
+// feature its release lacks seals nothing until it is updated, as at a fork (DESIGN-COMPUTE §16.6's hold), and no fork is
+// reported for it, so the hold is read here.
 func (self *Sidecar) headSealAllowedAt(groupId Id, generation *uint64) error {
+	if hold := sidecarAuthorityHold(self.authority()); hold != nil {
+		return fmt.Errorf("%w: %w", ErrHeadStop, hold)
+	}
 	statuses := &self.headCheckStatuses
 	statuses.stateLock.Lock()
 	blocked := statuses.sealPaused || statuses.sealNeedsStatus || (generation != nil && *generation != statuses.sealGeneration)

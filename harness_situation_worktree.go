@@ -58,11 +58,15 @@ func (self *Harness) situationNote(ctx context.Context, agentId Id, runId Id, se
 		return ""
 	}
 	agent, err := self.workAgent(agentId, runId)
-	if err != nil || agent.profile != HarnessProfileLocal {
+	if err != nil || agent.profile != HarnessProfileLocal && agent.template == nil {
 		return ""
 	}
 	promptCount := agent.run.PromptCount()
-	worktree := self.situationWorktree(ctx, agentId, runId, &limits)
+	var worktree *harnessSituationWorktree
+	if agent.profile == HarnessProfileLocal {
+		// a checkout in the agents' container is written by untrusted commands, so none of it is trusted text
+		worktree = self.situationWorktree(ctx, agentId, runId, &limits)
+	}
 	snapshot := self.situationSnapshot(ctx, agentId, runId)
 	if snapshot == nil || agent.run.PromptCount() != promptCount {
 		return ""

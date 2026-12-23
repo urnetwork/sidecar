@@ -10566,6 +10566,67 @@
                         "type": "string"
                       }
                     },
+                    "files": {
+                      "type": [
+                        "null",
+                        "object"
+                      ],
+                      "properties": {
+                        "finds": {
+                          "type": [
+                            "null",
+                            "array"
+                          ],
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "tier": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 4294967295
+                              },
+                              "linked": {
+                                "type": "boolean"
+                              },
+                              "count": {
+                                "type": "integer",
+                                "minimum": 0
+                              }
+                            },
+                            "required": [
+                              "tier",
+                              "count"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "opens": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "saves": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "merges": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "conflicts": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "drafts": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "exports": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      },
+                      "additionalProperties": false
+                    },
                     "first_seq": {
                       "type": "integer",
                       "minimum": 0
@@ -11412,6 +11473,9 @@
                     "indexed_through": {
                       "type": "integer",
                       "minimum": 0
+                    },
+                    "uncovered": {
+                      "type": "integer"
                     },
                     "latest_from": {
                       "type": "string"

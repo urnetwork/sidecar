@@ -361,6 +361,22 @@ func TestUrBridgePrintsTheListingAndItsFilings(t *testing.T) {
 	if printed := out.String(); !strings.Contains(printed, "exposed    100.80.3.9:5432, rule cc03") || !strings.Contains(printed, "claimed for this host") {
 		t.Fatalf("the exposure: %s", printed)
 	}
+	// a subnet names its site to the daemon, and a port takes none
+	exposesBefore, _ := daemon.calls()
+	if code := cli.main(context.Background(), []string{"ur", "bridge", "expose", ":5432", "--site=lab"}); code == urExitOk {
+		t.Fatal("a port took a site")
+	}
+	if code := cli.main(context.Background(), []string{"ur", "bridge", "expose", "10.1.0.0/24", "--site=lab"}); code != urExitOk {
+		t.Fatalf("expose with a site: exit %d", code)
+	}
+	exposes, _ := daemon.calls()
+	exposed := &sidecar.DaemonBridgeExposeParams{}
+	if len(exposes) != len(exposesBefore)+1 {
+		t.Fatalf("%d calls for one exposure", len(exposes)-len(exposesBefore))
+	}
+	if err := json.Unmarshal(exposes[len(exposes)-1], exposed); err != nil || exposed.Site != "lab" || len(exposed.Prefixes) != 1 {
+		t.Fatalf("the exposure's params: %+v, %v", exposed, err)
+	}
 	out.Reset()
 	if code := cli.main(context.Background(), []string{"ur", "bridge", "close", "f00d"}); code != urExitOk {
 		t.Fatalf("close: exit %d", code)

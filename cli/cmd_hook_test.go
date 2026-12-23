@@ -496,6 +496,41 @@ func TestHookRequiredExitsTwoWhenTheDaemonCannotTakeIt(t *testing.T) {
 	}
 }
 
+// After `ur update` the hooks are the new release's while the daemon runs the old one until it restarts. It takes their
+// events all the same, so a required hook does not stop the harness and the record misses nothing.
+func TestHookRequiredReachesADaemonOfAnotherVersion(t *testing.T) {
+	directory := shortTestDirectory(t)
+	hookDaemon := startTestHookDaemon(t, directory)
+	const call = `,"tool_name":"Bash","tool_use_id":"t1","tool_input":{"command":"ls"}`
+	for _, test := range []struct {
+		event  string
+		fields string
+	}{
+		{event: "PreToolUse", fields: call}, {event: "PostToolUse", fields: call + `,"tool_response":"a"`}, {event: "Stop"}, {event: "SessionEnd", fields: `,"reason":"exit"`},
+	} {
+		event := test.event
+		cli, _, stderr := newTestHookCli(t, filepath.Join(directory, "s"))
+		dial := cli.dialDaemon
+		cli.dialDaemon = func(ctx context.Context, socketPath string, hello *sidecar.DaemonHello) (*sidecar.DaemonClient, error) {
+			hello.Version = "0.4.3-1"
+			return dial(ctx, socketPath, hello)
+		}
+		payload := `{"session_id":"s1","hook_event_name":"` + event + `"` + test.fields + "}"
+		finished := runTestHook(t.Context(), cli, payload, "claude", "--required")
+		if event == "Stop" {
+			hookDaemon.answerTask(t, finished, "s1", false)
+		}
+		taken := hookDaemon.next(t, finished)
+		if taken.hello.Version != "0.4.3-1" || string(taken.params.Payload) != payload {
+			t.Errorf("%s of another version reached the daemon as %+v %s", event, taken.hello, taken.params.Payload)
+		}
+		close(taken.release)
+		if code := awaitTestHook(t, finished); code != urExitOk || stderr.Len() != 0 {
+			t.Errorf("%s of another version, required: exit %d; stderr %q", event, code, stderr.String())
+		}
+	}
+}
+
 // A required hook stops its harness when it gives up, so it waits for a busy daemon under HookPathTimeout:
 // HookExitTimeout has passed by the time this one starts, and its event is still taken and answered.
 func TestHookRequiredWaitsForABusyDaemon(t *testing.T) {

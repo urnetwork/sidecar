@@ -5,11 +5,13 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -21,12 +23,35 @@ type testUrEnclaveLaunch struct {
 	ask       bool
 	refused   error
 	badAmount bool
-	quotes    atomic.Int32
-	lists     atomic.Int32
+	// How long a launched machine takes to prove itself.
+	bootTime time.Duration
+	// Whether a launch needs a signed-in program's key, the bounds of the relay it comes through, nil for the defaults,
+	// and the relay.
+	needsKey    bool
+	keySettings *sidecar.EnclaveKeyRelaySettings
+	keyRelay    *sidecar.EnclaveKeyRelay
+	quotes      atomic.Int32
+	lists       atomic.Int32
 
 	stateLock    sync.Mutex
 	acknowledged bool
 	launched     *sidecar.EnclaveLaunchReview
+	key          string
+}
+
+// The caller is the person at the synthetic terminal.
+func (self *testUrEnclaveLaunch) enclaveKeyRelay(ctx context.Context, call *sidecar.DaemonCall, network string) (*sidecar.EnclaveKeyRelay, error) {
+	if network != "work" {
+		return nil, sidecar.ErrEnclaveSettingsUnavailable
+	}
+	return self.keyRelay, nil
+}
+
+// The key the last indexer enrolled with, empty for none.
+func (self *testUrEnclaveLaunch) indexerKey() string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.key
 }
 
 // Only the selected network accepts the request.
@@ -87,6 +112,7 @@ func (self *testUrEnclaveLaunch) Plan(ctx context.Context, spec sidecar.EnclaveL
 	if review.ReserveMonth {
 		review.ReserveNanoUsd = 4_320_000_000
 	}
+	review.NeedsKey = self.needsKey
 	if self.badAmount {
 		review.ReserveNanoUsd++
 	}
@@ -95,12 +121,34 @@ func (self *testUrEnclaveLaunch) Plan(ctx context.Context, spec sidecar.EnclaveL
 
 // The acknowledgment must have arrived before the confirmed launch.
 func (self *testUrEnclaveLaunch) Launch(ctx context.Context, spec sidecar.EnclaveLaunchSpec, review sidecar.EnclaveLaunchReview, origin sidecar.SidecarActOrigin) error {
+	select {
+	case <-time.After(self.bootTime):
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	key := &struct {
+		AuthKey string `json:"auth_key"`
+	}{}
+	if review.NeedsKey {
+		// step 7: the admitted incarnation's key, as the provisioner asks for it
+		command, err := sidecar.EnclaveIndexerKeyCommand(review.EnclaveId, nil)
+		if err != nil {
+			return err
+		}
+		body, err := self.keyRelay.RunAdminCommand(ctx, command)
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(body, key); err != nil {
+			return err
+		}
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if origin != sidecar.SidecarActConfirmed || (self.ask && !self.acknowledged) || review.EnclaveId != self.id || self.launched != nil {
 		return errors.New("unexpected launch")
 	}
-	self.launched = &review
+	self.launched, self.key = &review, key.AuthKey
 	return nil
 }
 
@@ -116,8 +164,10 @@ func (self *testUrEnclaveLaunch) result() (*sidecar.EnclaveLaunchReview, bool) {
 func (self *testUrEnclaveLaunch) daemon(t *testing.T) *testUrDaemon {
 	t.Helper()
 	self.id, self.networkId = sidecar.NewId(), sidecar.NewId()
+	self.keyRelay = sidecar.NewEnclaveKeyRelay(sidecar.DefaultSidecarSettings().Clock, self.keySettings)
 	return startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
 		methods := append(urEnclaveLaunchMethods(self), urEnclaveResolveMethods(self)...)
+		methods = append(methods, urEnclaveKeyMethods(self)...)
 		methods = append(methods, &sidecar.DaemonMethod{
 			Name: sidecar.DaemonMethodComputeDisclosureList,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
@@ -342,5 +392,24 @@ func TestUrEnclaveHolderMailboxWarning(t *testing.T) {
 	plan.Revoke = true
 	if notice := urMailIndexerQuestion(plan); strings.Contains(notice, "Trust label") || strings.Contains(notice, "anonymous holder") {
 		t.Fatal(notice)
+	}
+}
+
+// A machine that takes longer to boot and prove itself than a call may take still starts, and ur says so (ATTACH-16).
+func TestUrEnclaveCreateOutlastsTheCallTimeout(t *testing.T) {
+	const callTimeout = 2 * time.Second
+	target := &testUrEnclaveLaunch{bootTime: callTimeout + callTimeout/2}
+	for _, method := range urEnclaveLaunchMethods(target) {
+		if method.Finishes != (method.Name == urEnclaveLaunchMethod) {
+			t.Errorf("%s is seen through: %t", method.Name, method.Finishes)
+		}
+	}
+	daemon := target.daemon(t)
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	cli.settings.CallTimeout = callTimeout
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"y"}}, nil }
+	code := cli.main(t.Context(), []string{"ur", "enclave", "create", "studio", "--provider=cathedral", "--shape=cpu-1", "--network=work"})
+	if launch, _ := target.result(); code != urExitOk || launch == nil || !strings.Contains(stdout.String(), "incarnation 1 started") {
+		t.Fatalf("a slow create: %d, %q, %q", code, stdout.String(), stderr.String())
 	}
 }

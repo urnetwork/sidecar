@@ -108,9 +108,16 @@ func (self *EnclaveSshBinding) StartHarness(ctx context.Context, container *Encl
 		return nil, ErrHarnessContainerUnavailable
 	}
 	serve, cancel := context.WithCancel(ctx)
-	stop, err := role.start(&enclaveHarnessService{ctx: serve, container: container, mark: mark, check: check, read: current, observe: observe})
+	// before the role takes its first run, whose outward acts are refused where no gate stands
+	removeGate, err := self.bridge.owner.installEnclaveAgentsGate(serve)
 	if err != nil {
 		cancel()
+		return nil, err
+	}
+	stop, err := role.start(&enclaveHarnessService{ctx: serve, container: container, measured: true, mark: mark, check: check, read: current, observe: observe})
+	if err != nil {
+		cancel()
+		removeGate()
 		return nil, err
 	}
 	return &EnclaveDaemonService{
@@ -119,8 +126,24 @@ func (self *EnclaveSshBinding) StartHarness(ctx context.Context, container *Encl
 			cancel()
 			stop()
 			harness.Close()
+			removeGate()
 		},
 	}, nil
+}
+
+// TakeOverImportCards is TakeOverCards for an import's enclave (§43.7): the import's agent keeps its name and its threads
+// from one start to the next, which a new incarnation would else register beside its own old card. No former run of it
+// opens again, since a start brings back what the person approved and no conversation.
+func (self *EnclaveSshBinding) TakeOverImportCards(ctx context.Context) error {
+	if self == nil || self.bridge == nil || self.bridge.owner == nil || ctx.Err() != nil {
+		return ErrEnclaveDaemonUnavailable
+	}
+	agents, err := self.bridge.owner.AgentsClient()
+	if err != nil {
+		return err
+	}
+	_, err = agents.TakeOverEnclaveCards(ctx)
+	return err
 }
 
 // Step 8 transfers cards immediately. Waiting for old lease terms must

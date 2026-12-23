@@ -51,7 +51,8 @@ func TestSafetyRuleNumbersAreTheDesigns(t *testing.T) {
 	}
 	if uint32(SafetyRuleOtherMember) != approvalComputeAutoRuleFirst || uint32(SafetyRuleHiddenText) != approvalComputeAutoRuleLast ||
 		uint32(SafetyRulePrivateData) != approvalComputeAutoRulePrivateData || uint32(SafetyRuleAttachment) != approvalComputeAutoRuleAttachment ||
-		uint32(SafetyRuleHarnessRun) != approvalComputeAutoRuleHarnessRun || uint32(SafetyRuleFloor) != approvalComputeAutoRuleFloor {
+		uint32(SafetyRuleHarnessRun) != approvalComputeAutoRuleHarnessRun || uint32(SafetyRuleFloor) != approvalComputeAutoRuleFloor ||
+		uint32(SafetyRuleSecret) != approvalComputeAutoRuleSecret {
 		t.Error("the rules' numbers differ from CACL's checks of field 70")
 	}
 	if safetyAutoBasisTaint != approvalComputeAutoBasisTaint || safetyAutoBasisAlways != approvalComputeAutoBasisAlways {

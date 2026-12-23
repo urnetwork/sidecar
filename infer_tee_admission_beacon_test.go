@@ -377,7 +377,7 @@ func TestInferTeeBeaconAdmissionRefusesRoundExpiredAtHandoff(t *testing.T) {
 // Prepare's wire answer reads as the broker's route gave it: the authority it names, the nonces' lifetime counted from
 // the answer's arrival, and each instance's id, key, nonces and load hint, copied. An authority this device does not
 // take, a zero lifetime and a zero arrival read as none, and a lifetime past what a Duration holds stays after the
-// arrival.
+// arrival. Relayed beacon evidence reads as given, copied.
 func TestInferTeePrepareAnswerOfReadsTheWire(t *testing.T) {
 	if inferTeePrepareAnswerOf(nil, testAttestNow) != nil {
 		t.Fatal("no wire answer read as an answer")
@@ -391,6 +391,7 @@ func TestInferTeePrepareAnswerOfReadsTheWire(t *testing.T) {
 			{InstanceId: "instance-a2", E2EPublicKey: []byte{4}, Nonces: []string{"nonce-3"}},
 		},
 	}
+	relayed := &protocol.InferBeaconEvidence{InstanceId: "instance-a1", Round: 1201, RoundSignature: []byte{5, 6}, Document: []byte("evidence")}
 	answer := inferTeePrepareAnswerOf(wire, testAttestNow)
 	if answer.NonceAuthority != inferTeeNonceAuthorityDevice || !answer.NoncesExpire.Equal(testAttestNow.Add(90*time.Second)) ||
 		len(answer.Beacon) != 0 || len(answer.Instances) != 2 {
@@ -414,6 +415,14 @@ func TestInferTeePrepareAnswerOfReadsTheWire(t *testing.T) {
 	if read := inferTeePrepareAnswerOf(wire, testAttestNow); read.NonceAuthority != inferTeeNonceAuthorityBeacon || len(read.Beacon) != 0 {
 		t.Fatalf("the beacon authority read as %q with %d records", read.NonceAuthority, len(read.Beacon))
 	}
+	wire.BeaconEvidence = []*protocol.InferBeaconEvidence{relayed}
+	read := inferTeePrepareAnswerOf(wire, testAttestNow)
+	relayed.RoundSignature[0], relayed.Document[0] = 0, 0
+	if len(read.Beacon) != 1 || read.Beacon[0].InstanceId != "instance-a1" || read.Beacon[0].Round.Round != 1201 ||
+		!bytes.Equal(read.Beacon[0].Round.Signature, []byte{5, 6}) || string(read.Beacon[0].Document) != "evidence" {
+		t.Fatalf("the beacon evidence read as %+v", read.Beacon)
+	}
+	wire.BeaconEvidence = nil
 	for _, authority := range []protocol.InferNonceAuthority{protocol.InferNonceAuthority_INFER_NONCE_AUTHORITY_UNSPECIFIED, 7} {
 		wire.NonceAuthority = authority
 		if read := inferTeePrepareAnswerOf(wire, testAttestNow); read.NonceAuthority != "" {

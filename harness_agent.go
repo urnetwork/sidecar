@@ -27,6 +27,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -69,6 +70,10 @@ type HarnessAgentSpec struct {
 	SingleAttempt bool
 	// Set only by a native launch, never taken from an agent or user command.
 	attemptDir string
+	// Whether the agent only helps on idle cores, set the same way (harness_deadline_idle.go).
+	helps bool
+	// The clone a later item's child works in, set the same way (harness_deadline_beside.go).
+	itemDir string
 	// auto (the default) hedges only while a person attends the run.
 	Hedge HarnessHedge
 	// Registered at start (§20.5); empty takes the harness config's default.
@@ -192,23 +197,29 @@ type harnessAgent struct {
 	refinement        *InferCatalogResolution
 	refinementStarted bool
 	refinedText       string
+	// The cap a person raised this run to; 0 before a raise.
+	raisedRunNanoUsd  atomic.Uint64
 	restrictedProgram bool
 	deadline          harnessDeadlineState
 	delivery          harnessDelivery
-	reader            *harnessReaderSchema
-	parkedWorkers     sync.WaitGroup
-	paths             []string
-	harness           *Harness
-	id                Id
-	statusCardId      Id
-	name              string
-	spec              *HarnessAgentSpec
-	profile           HarnessProfile
-	run               *HarnessRun
-	workspace         *harnessWorkspace
-	workspaceRef      *harnessWorkspaceRef
-	branches          []harnessChildBranch
-	lastBranches      []harnessChildReport
+	// What helps the open first pass on idle cores, nil where nothing does.
+	idleHelp      atomic.Pointer[harnessIdleHelp]
+	reader        *harnessReaderSchema
+	parkedWorkers sync.WaitGroup
+	paths         []string
+	harness       *Harness
+	id            Id
+	statusCardId  Id
+	name          string
+	spec          *HarnessAgentSpec
+	profile       HarnessProfile
+	run           *HarnessRun
+	workspace     *harnessWorkspace
+	workspaceRef  *harnessWorkspaceRef
+	// What a helper read of the workspace while the agent waited for its model (harness_host_help.go).
+	readAhead    harnessReadAhead
+	branches     []harnessChildBranch
+	lastBranches []harnessChildReport
 	// The files of a reviewed prompt from before the run changed them, which its write tools add to. Nil where the
 	// prompt has no delivery reviewer.
 	reviewBase atomic.Pointer[harnessReviewBase]
@@ -222,6 +233,8 @@ type harnessAgent struct {
 	subscribers      *harnessSubscribers
 	workEvents       harnessWorkEvents
 	maxTurns         int
+	// what works its prompts in place of the Harness's own loop, nil for the loop
+	driver harnessAgentDriver
 	// ends with the agent
 	lifeCtx    context.Context
 	lifeCancel context.CancelFunc
@@ -277,6 +290,8 @@ type harnessAgent struct {
 	paused *harnessPause
 	// Work plan reminders, restored before the agent opens and then owned by its turn loop.
 	workPlanReminder agentWorkPlanReminder
+	// What a mechanical summary says of the run (harness_summary_facts.go), restored and owned the same way.
+	summaryFacts harnessSummaryFacts
 	// Owned by the active prompt, including while it is parked.
 	reviewStart harnessReviewStart
 	reviewer    *harnessDeliveryReviewer
@@ -287,7 +302,10 @@ type harnessAgent struct {
 	// Set by the first enclave prompt and retained for subsequent checks.
 	environmentRead bool
 	repositoryTest  string
-	enclaveDir      string
+	// Set for a template's run alone, before its first prompt: the facts its situation note opens with. The runner
+	// checks its finished work, so the Harness's own check of an answer is off (DESIGN-COMPUTE §41.8).
+	template   *harnessTemplateTask
+	enclaveDir string
 	// Authenticated person messages, protected by stateLock.
 	memory         harnessMemoryPrompt
 	planning       harnessPlanning
@@ -315,6 +333,12 @@ type harnessAgent struct {
 	// the agent that launched this one, nil for a root agent; its depth along that chain, 1 at a root (§7.9)
 	parent *harnessAgent
 	step   *harnessStepReceipt
+	// The plan's step this agent was launched for, nil for any other agent.
+	place *harnessStepPlace
+	// How often the agent was told to stop, and what ends the moves of its
+	// plan's steps that are under way (harness_host_move.go).
+	stopCount int
+	moves     map[*harnessStepPlace]context.CancelFunc
 	// What a later child has written in its parent's folder, for its undo.
 	changes harnessChildChanges
 	depth   int
@@ -346,6 +370,10 @@ type harnessAgent struct {
 	lastStopReason string
 	// The disclosure the last stop named, empty for any other stop.
 	lastDisclosureStop string
+	// The model call's refusal the last stop came from, nil for any other stop.
+	lastFailure *InferError
+	// What the last run's error said, for this device alone.
+	lastError string
 	// A scheduled failed delivery remains failed while the person decides.
 	failedDelivery *HarnessReview
 	// The instant the isolated prompt became idle, under stateLock.
@@ -421,11 +449,22 @@ func (self *Harness) Continue(ctx context.Context, spec *HarnessAgentSpec, conti
 	return agent, nil
 }
 
+// Works a driven agent's prompts (harness_driven.go): one prompt to its end, and whatever came for the agent meanwhile.
+// It settles the run. A driven agent's model and context are its own harness's, so neither is changed from here.
+type harnessAgentDriver interface {
+	prompt(ctx context.Context, agent *harnessAgent, input *harnessInput)
+}
+
+// The agent's loop is another harness's, which keeps its own model and context.
+var ErrHarnessDriven = errors.New("this agent runs in its own harness, which keeps the model and the context it was started with")
+
 // How an agent starts beside its spec: a continuation's rebuilt context, or a launch's parent (harness_launch.go),
 // which the agent is the child of, its depth along the parent chain the Harness holds, the taint and marks it starts
 // with, and its first node, a link back to the parent's run and node, a root, so its context never takes in the
 // parent's (§24.4).
 type harnessAgentStart struct {
+	// What works the agent's prompts in place of the Harness's own loop, nil for the loop (harness_driven.go).
+	driver         harnessAgentDriver
 	review         harnessReviewStart
 	programVersion Id
 	// The plan the program declares, which its entry agent's run starts from, and whether the person approved it: a
@@ -442,13 +481,20 @@ type harnessAgentStart struct {
 	restrictedProgram bool
 	reader            *harnessReaderSchema
 	step              *harnessStepReceipt
+	place             *harnessStepPlace
 	paths             []string
 	workspace         string
-	continuation      *HarnessContinuation
-	parent            *harnessAgent
-	depth             int
-	taintReasons      []RunTaintReason
-	marks             HarnessMark
+	// A later item's own copy of the files on a device, which the agent takes as its workspace.
+	files        *harnessWorkspaceRef
+	continuation *HarnessContinuation
+	parent       *harnessAgent
+	depth        int
+	taintReasons []RunTaintReason
+	marks        HarnessMark
+	// A template's run, whose own checks decide it (program_template_agent.go).
+	template *harnessTemplateTask
+	// Declares no tool, whatever the approval and the spec allow.
+	toolless bool
 	// the child's root link, its parent's run and the node it launched from
 	link *HarnessPiLink
 	// what the child takes from its parent's head, read at the launch (harness_cache_affinity.go)
@@ -502,6 +548,12 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	}
 	ctx = scheduled.modelContext(ctx, spec.Model)
 	toolCeiling := scheduled.ceiling(spec.Tools)
+	if start.toolless {
+		if scheduled == nil {
+			return nil, ErrProgramScheduleRefused
+		}
+		toolCeiling = []string{}
+	}
 	// the enclave profile runs only in an enclave's Harness, outside the agents' container (harness_container.go)
 	profile, err := self.agentProfile(spec.Profile)
 	if err != nil {
@@ -594,7 +646,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	}
 	registration := &HarnessAgentRegistration{AgentId: agentId, RunId: runId, Name: spec.Name,
 		Model: resolution.Name, Profile: profile, Parent: spec.Parent, Program: program, remoteParent: start.remoteParent,
-		fileStatement: spec.fileStatement}
+		scheduled: scheduled != nil && program != nil, fileStatement: spec.fileStatement}
 	var name string
 	if continuation != nil && continuation.reopen != nil {
 		name, err = continuation.reopen.register(ctx, self, registration)
@@ -604,9 +656,17 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if err != nil {
 		return nil, err
 	}
-	runArgs := &HarnessRunArgs{harness: self, RunId: runId, AgentId: agentId, Program: program, AgentName: spec.Name, Runs: self.runs, Gate: self.gate, Approvals: self.approvals,
+	// a prompt program's definition names its agents as they registered, and any other names the agent its caller asked for
+	definedName := spec.Name
+	if newPromptProgram || definedName == "" {
+		definedName = name
+	}
+	runArgs := &HarnessRunArgs{harness: self, RunId: runId, AgentId: agentId, Program: program, AgentName: definedName, Runs: self.runs, Gate: self.gate, Approvals: self.approvals,
 		AutoVerdicts: self.autoVerdicts, Emit: self.Emit, TaintReasons: start.taintReasons, Marks: start.marks,
 		billingAgentId: registration.billingAgentId, AffinityRunId: self.affinityRunIdOf(start, start.parentHead)}
+	if start.parent != nil {
+		runArgs.Launch = &RunLaunch{ParentRunId: start.parent.run.Id(), Name: name, Model: resolution.Name, Profile: string(profile), Tools: toolCeiling}
+	}
 	if spec.Asker != nil {
 		// a subagent starts tainted, whatever its asker's own taint, and its file names who asked (§51.11)
 		runArgs.Asker = spec.Asker.clone()
@@ -641,10 +701,11 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	lifeCtx, lifeCancel := lease.lifetime()
 	lifeCtx = scheduled.modelContext(lifeCtx, spec.Model)
 	agent := &harnessAgent{
+		driver:       start.driver,
 		refinement:   start.refinement,
 		reviewStart:  start.review,
 		reader:       start.reader,
-		enclaveDir:   spec.attemptDir,
+		enclaveDir:   cmp.Or(spec.attemptDir, spec.itemDir),
 		lease:        lease,
 		cacheBurst:   start.cacheBurst,
 		harness:      self,
@@ -668,12 +729,14 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		spends:           harnessRunBudgetBinds(resolution.Entry),
 		controls:         controls,
 		deadlineDefaults: deadlineDefaults,
+		summaryFacts:     harnessSummaryFacts{count: self.skillSettings.SummaryFactCount},
 		idle:             make(chan struct{}),
-		parent:           start.parent, step: start.step, paths: slices.Clone(start.paths),
+		parent:           start.parent, step: start.step, place: start.place, paths: slices.Clone(start.paths),
 		restrictedProgram: start.restrictedProgram,
 		depth:             max(start.depth, 1),
 		filedProgram:      newPromptProgram || start.parent != nil && start.parent.filedProgram,
 	}
+	agent.template = start.template
 	for _, name := range head.tools.names {
 		if _, _, held := toolSet.tool(name); !held {
 			agent.headExtra = append(agent.headExtra, name)
@@ -705,8 +768,11 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		return nil, err
 	}
 	published = true
-	// a restart takes the run up again (harness_reopen.go)
-	self.openRunStarted(agent)
+	if start.driver == nil {
+		// a restart takes the run up again (harness_reopen.go). A driven agent's harness is gone with its process, and
+		// whoever started it starts it again
+		self.openRunStarted(agent)
+	}
 	if err := scheduled.register(agent); err != nil {
 		agent.Close()
 		return nil, err
@@ -806,6 +872,11 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 		}
 	}
 	change.object.set("harnessSource", source)
+	if placement := self.placement(ctx, resolution, continuation); placement != nil {
+		if err := change.object.set(harnessPlacementMember, placement); err != nil {
+			return err
+		}
+	}
 	if self.controls.MeasuredOn != "" {
 		if err := change.object.set("harnessSettings", self.controls); err != nil {
 			return err
@@ -842,13 +913,13 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 // fit on its own leaves no partial system. A journal that cannot check takes them as they are written.
 func (self *harnessAgent) checkSystemEntries(entries []*HarnessPiEntry, continued bool) error {
 	checker, canCheck := self.harness.journal.(interface {
-		checkSystemItem(entry *HarnessPiEntry, continued bool) error
+		checkSystemItem(runId Id, entry *HarnessPiEntry, continued bool) error
 	})
 	if !canCheck {
 		return nil
 	}
 	for _, entry := range entries {
-		if err := checker.checkSystemItem(entry, continued); err != nil {
+		if err := checker.checkSystemItem(self.run.Id(), entry, continued); err != nil {
 			return err
 		}
 		continued = false
@@ -1056,6 +1127,8 @@ type harnessQueued struct {
 	// never ran.
 	decided *harnessCallResult
 	wake    bool
+	// the person's own words, their answer to a question, which start the run's clock again once its time is up
+	person bool
 	// a wake that opens a prompt of its own once no work remains, rather than joining the turn that runs
 	followUp bool
 	// When a steer or follow-up came for a running agent, zero for any other item. The run may have read its queues for
@@ -1261,11 +1334,11 @@ func (self *harnessAgent) startRunWithLock() (context.Context, error) {
 
 // Marks the agent idle once its run settled.
 func (self *harnessAgent) endRun() {
-	waiting := self.harness.parked.waitsForApproval(self)
+	waits, until := self.settledWait()
 	self.stateLock.Lock()
-	if head := self.keepParkedHeadWithLock(waiting); head != nil {
+	if head := self.keepParkedHeadWithLock(waits != ""); head != nil {
 		// before idle closes, which a close of the agent waits for ahead of these workers
-		self.parkedWorkers.Go(func() { self.harness.renewWhileParked(self, head) })
+		self.parkedWorkers.Go(func() { self.harness.renewWhileParked(self, head, waits, until) })
 	}
 	if self.cancelRun != nil {
 		self.cancelRun()
@@ -1294,6 +1367,8 @@ func (self *harnessAgent) endRun() {
 	if self.run != nil && self.run.schedule != nil {
 		var outcome error
 		switch {
+		case self.template.isMeasured():
+			// the evaluation reads why it stopped, and no end of one is the schedule's (§41.19)
 		case stopped == HarnessStopCheckFailed && failed != nil:
 			outcome = self.run.schedule.failedDelivery(self, failed)
 		case stopped == HarnessStopDisclosureRequired && self.parent != nil:
@@ -1409,6 +1484,10 @@ func (self *harnessAgent) Abort() {
 	for _, child := range self.remoteChildren {
 		child.Cancel()
 	}
+	self.stopCount++
+	for _, cancel := range self.moves {
+		cancel()
+	}
 	if self.cancelRun != nil {
 		self.cancelRun()
 	}
@@ -1442,6 +1521,9 @@ func (self *harnessAgent) SetModel(model string) error {
 
 // SetModel, naming who changed the model.
 func (self *harnessAgent) setModel(model string, changedBy string) error {
+	if self.driver != nil {
+		return ErrHarnessDriven
+	}
 	if ProgramPlanModel(model) && (self.programPlans != nil || self.parent != nil) && self.programPlans[self.spec.Name] != model {
 		return ErrProgramPlanChoice
 	}
@@ -1530,6 +1612,9 @@ func (self *harnessAgent) currentModel() string {
 
 // Compacts the context now, while idle.
 func (self *harnessAgent) Compact(ctx context.Context, instructions string) error {
+	if self.driver != nil {
+		return ErrHarnessDriven
+	}
 	if !self.lease.holds() {
 		return ErrSessionClaimUnavailable
 	}
@@ -1590,6 +1675,8 @@ func (self *harnessAgent) closeAgentWhere(still func() bool) bool {
 		return self.idle
 	}()
 	<-idle
+	// a run that ended while children still worked on its later items leaves their copies
+	self.dropLaterItems(self.lifeCtx)
 	self.parkedWorkers.Wait()
 	self.summaries.Wait()
 	self.jobs.workers.Wait()
@@ -1653,6 +1740,7 @@ type harnessInput struct {
 	calendar  *calendarParkedDelivery
 	requested time.Time
 	wake      bool
+	person    bool
 	job       string
 	step      *harnessStepReceipt
 	decisions []HarnessQuestionDecision

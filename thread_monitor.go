@@ -183,7 +183,7 @@ func (self *ThreadMonitor) run() {
 			}
 			ctx, cancel := context.WithTimeout(self.ctx, self.store.Settings().EndCheckTimeout)
 			if err := self.observeSession(ctx, report); err != nil && self.ctx.Err() == nil {
-				self.log.Warningf("[harness]an attached session check could not finish")
+				self.log.Warningf("[harness]a connected harness check could not finish")
 			}
 			cancel()
 		case request := <-self.requests:
@@ -513,9 +513,12 @@ func (self *ThreadMonitor) scan(ctx context.Context, source ThreadSource) error 
 	}
 	counted := map[string]bool{}
 	tips := map[string][]EvsGitOid{}
+	before := map[Id]Id{}
+	device := threadDeviceOf(self.store)
 	for _, version := range versions {
 		thread := version.Thread
-		if !thread.State.Counted() {
+		before[thread.Id] = version.EntryId
+		if !thread.State.Counted() || threadElsewhere(version, device) {
 			continue
 		}
 		counted[thread.Key()] = true
@@ -531,7 +534,11 @@ func (self *ThreadMonitor) scan(ctx context.Context, source ThreadSource) error 
 		if historical != nil {
 			result.backlog(now, counted, historical)
 		}
-		args := &ThreadReconcileArgs{Store: self.store, Scan: result, Source: source}
+		args := &ThreadReconcileArgs{Store: self.store, Scan: result, Source: source, Before: before}
+		if source.Kind == ThreadSourceSession {
+			// a session's scan is its end check, and what its agent filed itself keeps the agent's word (§36.10)
+			args.Found = func(string) bool { return true }
+		}
 		if source.Kind == ThreadSourceFolder {
 			args.FileIf = func(thread *Thread) bool {
 				key := thread.Key()
@@ -543,8 +550,16 @@ func (self *ThreadMonitor) scan(ctx context.Context, source ThreadSource) error 
 				return counted[key] || now.Sub(previous.since) >= settings.FolderStable
 			}
 		}
-		if _, err := ThreadReconcile(ctx, args); err != nil {
+		changed, err := ThreadReconcile(ctx, args)
+		if err != nil {
 			return err
+		}
+		// what this scan itself wrote is no one else's change to the next of its repositories
+		for _, filing := range changed.Filed {
+			before[filing.Version.Thread.Id] = filing.Version.EntryId
+		}
+		for _, version := range append(changed.Closed, changed.Gone...) {
+			before[version.Thread.Id] = version.EntryId
 		}
 	}
 	if source.Kind == ThreadSourceFolder {

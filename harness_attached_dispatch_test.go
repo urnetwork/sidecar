@@ -21,6 +21,7 @@ type testAttachedDispatch struct {
 	sent    *AgentSendResult
 	origins []AttachedTaskOrigin
 	allowed bool
+	world   *testAgentCardsWorld
 }
 
 func newTestAttachedDispatch(t *testing.T) *testAttachedDispatch {
@@ -31,7 +32,7 @@ func newTestAttachedDispatch(t *testing.T) *testAttachedDispatch {
 func testAttachedDispatchFor(t *testing.T, row *attachedSession) *testAttachedDispatch {
 	t.Helper()
 	env := newTestAgentThreadEnv(t)
-	d := &testAttachedDispatch{local: testAttachedVault(t, env.laptop), sender: testAttachedVault(t, env.phone), allowed: true}
+	d := &testAttachedDispatch{local: testAttachedVault(t, env.laptop), sender: testAttachedVault(t, env.phone), allowed: true, world: env.world}
 	// a harness that joins after version 1 is tried as its own release would offer it
 	if !slices.Contains(d.local.paths.Launch, row.Harness) {
 		d.local.paths.Launch = append(d.local.paths.Launch, row.Harness)
@@ -171,6 +172,120 @@ func TestAttachedDispatchReceipt(t *testing.T) {
 	}
 	if d.card(t).Result != "checked" || d.next(t, true) != nil || len(d.origins) != 1 {
 		t.Fatal("turn replayed")
+	}
+}
+
+// The poll of an open session reads each card once, however many tasks wait,
+// and an ended task no more: it read both again for every task the session ever
+// had, each second.
+func TestAttachedInboxReadsOnce(t *testing.T) {
+	d := newTestAttachedDispatch(t)
+	request := *d.sent.Message.Run
+	waiting, err := d.sender.postPerson(t.Context(), "fix", nil, &request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	card, ended, waits := 0, 0, 0
+	unwrapped := d.local.agents.args.Repo
+	d.local.agents.args.Repo = func(repoId Id) AgentsRepoAccess {
+		repo := unwrapped(repoId)
+		if repo == nil {
+			return nil
+		}
+		repo = &testCountedHistoryRepo{AgentsRepoAccess: repo, path: AgentCardPath(d.session.session.Agent), count: &card}
+		repo = &testCountedHistoryRepo{AgentsRepoAccess: repo, path: d.sent.Message.Path(), count: &ended}
+		return &testCountedHistoryRepo{AgentsRepoAccess: repo, path: waiting.Message.Path(), count: &waits}
+	}
+	inbox := func() int {
+		t.Helper()
+		card, ended, waits = 0, 0, 0
+		cards, err := d.session.inbox(t.Context(), d.local)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(cards)
+	}
+	if held := inbox(); held != 2 || card != 1 || ended != 1 || waits != 1 {
+		t.Fatalf("two waiting tasks: %d held, the agent's card read %d times and the tasks %d and %d", held, card, ended, waits)
+	}
+	task := d.next(t, true)
+	if task == nil {
+		t.Fatal("missing delivery")
+	}
+	if err := d.host.Complete(t.Context(), d.relay, "session", "hook", task.Thread, "checked", "done", ""); err != nil {
+		t.Fatal(err)
+	}
+	inbox()
+	held := inbox()
+	if task.Thread == waiting.Message.Thread {
+		// both were sent at one time of the world's clock, and either may come first
+		ended, waits = waits, ended
+	}
+	if held != 1 || card != 1 || ended != 0 || waits != 1 {
+		t.Fatalf("one ended task: %d held, the agent's card read %d times and the tasks %d and %d", held, card, ended, waits)
+	}
+}
+
+// Each run's thread holds a word from its session's agent, whose card confirms the sender. A list of three runs reads that
+// card as often as a list of one: it was read again for every run, by the app every two seconds and by the session's
+// device every second.
+func TestAttachedCardsJudgedByOneRead(t *testing.T) {
+	env := newTestAgentThreadEnv(t)
+	ctx := t.Context()
+	person, host := testAttachedVault(t, env.phone), testAttachedVault(t, env.laptop)
+	send := func() {
+		t.Helper()
+		sent, err := person.postPerson(ctx, "fix", nil, &AgentAttachedRun{Op: "request",
+			Offer: agentCardIdText(env.world.laptop) + "/session", Model: "harness/claude/claude-opus-5-5", Effort: "max", Task: "read"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		thread, err := env.laptop.Thread(ctx, sent.RepoId, sent.Message.Thread)
+		if err != nil {
+			t.Fatal(err)
+		}
+		card, err := host.card(ctx, thread, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := host.reply(ctx, card, &AgentAttachedRun{Op: "queued", Device: "laptop", Label: "project", Place: 1}, AgentMessageId{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// what one list of the runs reads of the agent's card at client, and how many acknowledged runs it shows
+	list := func(client *AgentsClient) (int, int) {
+		t.Helper()
+		count := 0
+		unwrapped := client.args.Repo
+		defer func() { client.args.Repo = unwrapped }()
+		client.args.Repo = func(repoId Id) AgentsRepoAccess {
+			repo := unwrapped(repoId)
+			if repo == nil {
+				return nil
+			}
+			return &testCountedHistoryRepo{AgentsRepoAccess: repo, path: AgentCardPath(env.fix.Name), count: &count}
+		}
+		cards, err := testAttachedVault(t, client).cards(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		shown := 0
+		for _, card := range cards {
+			if card.Acknowledged {
+				shown++
+			}
+		}
+		return count, shown
+	}
+	send()
+	single, shown := list(env.phone)
+	if single == 0 || shown != 1 {
+		t.Fatalf("one run's list reads its agent's card %d times and shows %d runs", single, shown)
+	}
+	send()
+	send()
+	if several, shown := list(env.phone); several != single || shown != 3 {
+		t.Fatalf("three runs' list reads their agent's card %d times, one run's %d, and shows %d runs", several, single, shown)
 	}
 }
 
@@ -348,6 +463,70 @@ func TestAttachedSessionCloseEndsRuns(t *testing.T) {
 			t.Fatalf("the closed session still holds %d runs", len(d.session.tasks))
 		}
 	}
+}
+
+// A laptop that is offline as its session closes still ends the run once it is
+// back, and stops trying when the closed session's offer would have expired.
+func TestAttachedSessionCloseTriesAgain(t *testing.T) {
+	for _, back := range []bool{false, true} {
+		d := newTestAttachedDispatch(t)
+		if d.next(t, true) == nil {
+			t.Fatal("missing delivery")
+		}
+		clock := newHarnessTestClock()
+		clock.now = d.host.clock.Now()
+		d.host.clock = clock
+		refused := 0
+		offline := true
+		repo := d.local.agents.args.Repo
+		d.local.agents.args.Repo = func(repoId Id) AgentsRepoAccess {
+			return &testAttachedOfflineRepo{AgentsRepoAccess: repo(repoId), offline: func() bool {
+				if offline {
+					refused++
+				}
+				return offline
+			}}
+		}
+		if err := d.host.CloseRelay(t.Context(), d.relay); !errors.Is(err, errTestAttachedOffline) {
+			t.Fatalf("a word that did not land was dropped: %v", err)
+		}
+		settings := d.local.agents.settings
+		first := refused
+		clock.Advance(settings.WatchRetryWait)
+		if card := d.card(t); card.finished() || first == 0 || refused == first {
+			t.Fatalf("after %d writes refused at the close and %d in all, the run reads %+v", first, refused, card)
+		}
+		if waiting, err := d.local.agents.outboxList(); err != nil || len(waiting) != 1 {
+			t.Fatalf("the tries left %d messages to send: %v", len(waiting), err)
+		}
+		if !back {
+			clock.Advance(settings.Attached.OfferExpiry)
+		}
+		offline = false
+		clock.Advance(settings.WatchRetryWait)
+		if card := d.card(t); card.finished() != back || back && card.Stopped != "session_closed" {
+			t.Fatalf("with the laptop back in time %t the run reads %+v", back, card)
+		}
+		if len(d.host.ended) != 0 || d.host.endedStop != nil {
+			t.Fatalf("the host still tries for %d runs", len(d.host.ended))
+		}
+	}
+}
+
+// What a device's store answers while it is offline.
+var errTestAttachedOffline = errors.New("offline")
+
+// A device's repo that takes no write while its device is offline.
+type testAttachedOfflineRepo struct {
+	AgentsRepoAccess
+	offline func() bool
+}
+
+func (self *testAttachedOfflineRepo) WritePaths(ctx context.Context, args *EvsWritePathsArgs) (*EvsWritePathsResult, error) {
+	if self.offline() {
+		return nil, errTestAttachedOffline
+	}
+	return self.AgentsRepoAccess.WritePaths(ctx, args)
 }
 
 // An answered prompt lets the run go on, whoever answered it: the asking

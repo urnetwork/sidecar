@@ -5,7 +5,8 @@
 // start of a session whose harness takes context from a hook, once the daemon answers with the open threads of its
 // folder, within Ingest.HookContextTimeout. It fails open: with no daemon it starts one for the next event and exits
 // at once, and a daemon that does not answer in time is passed over, since a lapse taints the run (hook_coverage.go)
-// where a failed hook would stop the person's work.
+// where a failed hook would stop the person's work. After `ur update` it is the new release's hook that calls the old
+// daemon, until that restarts: the daemon takes the event all the same, and hands it no task (daemon_hello.go).
 //
 // Claude Code and Codex may print a verified save summary on UserPromptSubmit, one admitted task reply, or at
 // SessionStart the open threads of the session's folder as added context.

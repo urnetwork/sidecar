@@ -217,6 +217,60 @@ func TestProgramPageMatchesThisDevicesCard(t *testing.T) {
 	}
 }
 
+// Each run this device starts of one agent shares the card its name registered: the page lists every one, latest first,
+// with its own children, and a refined run beside the plain run before it (HIMP-14).
+func TestProgramPageListsEachRunOfOneCard(t *testing.T) {
+	world := newTestProgramListWorld()
+	program := world.program("Release", "release")
+	card := world.card("release", program.Id, world.self, "", AgentStateWaiting, time.Minute, 24*time.Hour)
+	step := world.card("step-docs", program.Id, world.self, "", AgentStateWaiting, time.Minute, 24*time.Hour)
+	step.Parent = "release"
+	world.spend = map[Id]ProgramAgentSpend{card.AgentId: {TodayNanoUsd: 600}}
+	starts := []time.Duration{3 * time.Hour, 2 * time.Hour, time.Hour}
+	runs := []Id{NewId(), NewId(), NewId()}
+	for index, ago := range starts {
+		started := world.now.Add(-ago)
+		charge := &programRunCharge{program: program.Id, model: "local", started: started, completed: started.Add(time.Minute), nanoUsd: uint64(100 * (index + 1)), refined: index == 2}
+		child := *charge
+		child.refined = false
+		entry, helper := NewId(), NewId()
+		world.local = append(world.local,
+			&ProgramLocalAgent{AgentId: entry, cardId: card.AgentId, Name: "release", Program: program.Id, RunId: runs[index], started: started, charge: charge,
+				Measured: &AgentWorkMember{AgentId: entry, RunId: runs[index], ScopeRunId: runs[index], DeviceId: world.self, Reachable: true}},
+			&ProgramLocalAgent{AgentId: helper, cardId: step.AgentId, Name: "step-docs", Program: program.Id, RunId: NewId(), started: started, charge: &child,
+				Measured: &AgentWorkMember{AgentId: helper, RunId: NewId(), ScopeRunId: runs[index], DeviceId: world.self, Reachable: true}})
+	}
+	// the Harness keeps its agents in no order
+	for range 2 {
+		slices.Reverse(world.local)
+		page, err := world.list(t).Show(t.Context(), program.Id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page.Runs) != len(runs) || page.Program.AgentsTotal != 2 {
+			t.Fatalf("three runs of two agents show as %d runs of %d agents", len(page.Runs), page.Program.AgentsTotal)
+		}
+		for index, run := range page.Runs {
+			at := len(runs) - 1 - index
+			if run.RunId != runs[at] || !run.Started.Equal(world.now.Add(-starts[at])) || !slices.Equal(run.Agents, []string{"release", "step-docs"}) {
+				t.Errorf("run %d of the page: %+v", index, run)
+			}
+			// the agent's day is counted on its latest run alone
+			if (run.SpendTodayNanoUsd != nil) != (index == 0) {
+				t.Errorf("run %d shows its agent's day as %v", index, run.SpendTodayNanoUsd)
+			}
+		}
+		if page.Status == nil || page.Status.Run == nil || *page.Status.Run != runs[2] {
+			t.Errorf("the program's status shows another run than its latest: %+v", page.Status)
+		}
+		spend := page.Runs[0].RefinementSpend
+		if spend == nil || spend.RunNanoUsd != 600 || spend.PreviousPlainRunId == nil || *spend.PreviousPlainRunId != runs[1] ||
+			spend.PreviousPlainNanoUsd == nil || *spend.PreviousPlainNanoUsd != 400 {
+			t.Errorf("the refined run's spend: %+v", spend)
+		}
+	}
+}
+
 // Scheduled lists a paused run first, with what it waits on, then by next run; schedules unbuilt are named.
 func TestProgramListScheduledPausedFirst(t *testing.T) {
 	world := newTestProgramListWorld()

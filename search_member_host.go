@@ -25,6 +25,10 @@ type memberSearchHost struct {
 	syncer    *SearchSync
 	// Ends what ties the engine to its client's hints and to this device's own pushes; set with engine.
 	stopWrites func()
+
+	mailSyncLock sync.Mutex
+	// Ends with the read of the mail table that searches started (syncMail); nil where none runs.
+	mailSynced chan struct{}
 }
 
 // Binds the hosted network's existing clients. The cache and queries open on first use, after enrollment.
@@ -118,6 +122,10 @@ func (self *memberSearchHost) open() (*SearchEngine, error) {
 	if err != nil {
 		return nil, err
 	}
+	// the leases of the indexes it follows are kept in the client's rounds (search_member_lease.go)
+	if err := evs.StartSubscriptions(); err != nil {
+		return nil, err
+	}
 	limits := DefaultEvsFormatSettings()
 	format := DefaultIndexFormatSettings()
 	syncer, err := newSearchSync(&searchSyncArgs{cache: cache, settings: settings, format: format, clock: running.clock, log: running.log,
@@ -126,9 +134,12 @@ func (self *memberSearchHost) open() (*SearchEngine, error) {
 		return nil, err
 	}
 	source.syncer, source.policy = syncer, policy
+	source.lease = func(repoId Id, ref *SearchScopeRef) *memberSearchLease {
+		return self.leaseIndex(evs, syncer, repoId, ref.indexId(), ref.Companion)
+	}
 	local := running.searchOf().local
 	engine, err := NewSearchEngine(&SearchEngineArgs{Settings: settings, Cache: cache, Sync: syncer, Policy: policy, Format: format, Scope: source, Gkm: memberSearchKeys{running: running},
-		Scan: source.scan, Members: source.memberSidecars, Join: source, Local: local.layer, Uncovered: source.uncovered, Newer: source.newer,
+		Scan: source.scan, Text: source.text, Tail: source.tail, Members: source.memberSidecars, Join: source, Display: source.display, Local: local.layer, Uncovered: source.uncovered, Newer: source.newer,
 		Dropped: local.drop, Events: running.searchEvents(), Clock: running.clock, Log: running.log})
 	if err != nil {
 		syncer.Close()
@@ -159,7 +170,13 @@ type memberSearchSource struct {
 	policy     *SearchPolicy
 	followLock sync.Mutex
 	followed   map[[2]Id]bool
-	record     *SidecarRecord
+	// Leases a newly followed index; nil keeps none. The leases held are under followLock.
+	lease  func(repoId Id, ref *SearchScopeRef) *memberSearchLease
+	leases map[[2]Id]*memberSearchLease
+	record *SidecarRecord
+	// the flags of the mailbox a share opens to a quick burner (search_member_mail.go), under sharedLock
+	sharedLock sync.Mutex
+	sharedJoin *MailSearchJoin
 }
 
 // Refuses pending, closed, locked, replaced or freshly revoked identities.
@@ -250,6 +267,16 @@ func (self *memberSearchSource) repos(ctx context.Context, mailboxes map[Id]memb
 		rights := acl.EvsAccess(subject, id, AclTokenAudienceEvs, now).Rights
 		repo := &SearchScopeRepo{RepoId: id, Kind: row.Kind, GroupInbox: AclRepoIsInbox(row), Readable: rights.Has(AclEvsRead), DepositOnly: !rights.Has(AclEvsRead) && rights.Has(AclEvsDeposit)}
 		repo.acceptRow = func(row *indexRow) bool { return memberSearchIndexRow(repo, row) }
+		if !repo.Readable && memberSearchConsentPending(acl, self.record.writer.sidecarId, row) {
+			// listed so that the person learns why it is missing, and nothing of it is read
+			repo.ConsentPending = true
+			repo.valid = func() bool {
+				current := self.state()
+				return current != nil && bytes.Equal(current.Pin().Chain, state.Pin().Chain)
+			}
+			repos = append(repos, repo)
+			continue
+		}
 		if !repo.Readable && !repo.DepositOnly {
 			continue
 		}
@@ -322,11 +349,27 @@ func (self *memberSearchSource) repos(ctx context.Context, mailboxes map[Id]memb
 			if !live[key] {
 				self.syncer.Unfollow(key[0], key[1])
 				delete(self.followed, key)
+				if lease := self.leases[key]; lease != nil {
+					lease.end()
+					delete(self.leases, key)
+				}
 			}
 		}
 	}
 	self.followLock.Unlock()
 	return repos, nil
+}
+
+// Whether repo is bound to the member this device was admitted for, who has not consented to the device yet: another
+// member's admin admitted it, and none of the member's own devices has confirmed it (owner decision 126).
+func memberSearchConsentPending(acl *AclState, sidecarId Id, repo *protocol.AclRepo) bool {
+	ownerId, err := IdFromBytes(repo.GetOwnerMemberId())
+	if err != nil || !aclRepoKindOwnerBound(repo.GetKind()) {
+		return false
+	}
+	sidecar := acl.sidecarState(sidecarId)
+	return sidecar != nil && sidecar.memberId == ownerId && !sidecar.tagged && !sidecar.ephemeral && !sidecar.revoked &&
+		!sidecar.hasConsent
 }
 
 // Checks row shape against this verified repo's document class before ranking or opening its text.
@@ -343,6 +386,11 @@ func memberSearchIndexRow(repo *SearchScopeRepo, row *indexRow) bool {
 		return row.docKind == IndexDocFile
 	case protocol.RepoKind_REPO_KIND_VAULT, protocol.RepoKind_REPO_KIND_TEAM_RECORD, protocol.RepoKind_REPO_KIND_RECORD:
 		if row.docKind == IndexDocDerived && indexRunCardLog(repo.Kind) {
+			if repo.Kind == protocol.RepoKind_REPO_KIND_VAULT && row.fields[indexFieldFirstRegistered] == "turn" {
+				run, node, ok := strings.Cut(strings.TrimPrefix(row.locator, "turn/"), "/")
+				return ok && strings.HasPrefix(row.locator, "turn/") && len(run) == 2*len(Id{}) && len(node) == 2*len(Id{}) &&
+					strings.Trim(run+node, "0123456789abcdef") == "" && row.fields[indexFieldFirstRegistered+4] == run
+			}
 			id, ok := strings.CutPrefix(row.locator, indexRunCardPrefix)
 			if !ok || len(id) != 2*len(Id{}) || strings.Trim(id, "0123456789abcdef") != "" ||
 				row.fields[indexFieldFirstRegistered] != RecordKindRun.String() || row.fields[indexFieldFirstRegistered+4] != id {
@@ -524,6 +572,20 @@ func (self *memberSearchSource) refs(repo *SearchScopeRepo, unrestricted bool, l
 		}
 		self.evs.pins.stateLock.Unlock()
 	}
+	if unrestricted && !repo.privateScan && defaultFileRef != "" && !memberSearchRecordKind(repo.Kind) {
+		id, err := EvsRefId(key, []byte(defaultFileRef))
+		if err != nil {
+			return nil, err
+		}
+		if refs[id] == nil {
+			// a repo this device has never read is synced as the others are (§16.10's sync row): no query scans it before,
+			// and the first round's verified head pins it
+			live[[2]Id{repo.RepoId, id}] = true
+			if err := self.follow(repo, &SearchScopeRef{RefId: id, Name: defaultFileRef, Default: true}); err != nil {
+				return nil, err
+			}
+		}
+	}
 	out := make([]*SearchScopeRef, 0, len(refs))
 	for _, r := range refs {
 		if unrestricted && !repo.privateScan && (r.Companion || defaultFileRef != "" && (!memberSearchRecordKind(repo.Kind) || r.Name == defaultFileRef)) {
@@ -546,7 +608,8 @@ func (self *memberSearchSource) refs(repo *SearchScopeRepo, unrestricted bool, l
 	return out, nil
 }
 
-// Follow starts no network work. Rounds run only on a sync trigger. A verified cache manifest chooses index or scan.
+// Follow does no network work itself: a newly followed index is leased and synced in the background, and every later
+// round waits for a sync trigger. A verified cache manifest chooses index or scan.
 func (self *memberSearchSource) follow(repo *SearchScopeRepo, ref *SearchScopeRef) error {
 	indexId := ref.indexId()
 	key := [2]Id{repo.RepoId, indexId}
@@ -576,6 +639,12 @@ func (self *memberSearchSource) follow(repo *SearchScopeRepo, ref *SearchScopeRe
 			self.followed = make(map[[2]Id]bool)
 		}
 		self.followed[key] = nonWriter
+		if self.lease != nil && self.leases[key] == nil && self.policy.KeepsLatest(repo.Kind) {
+			if self.leases == nil {
+				self.leases = map[[2]Id]*memberSearchLease{}
+			}
+			self.leases[key] = self.lease(repo.RepoId, ref)
+		}
 	}
 	self.followLock.Unlock()
 	snapshot, err := self.syncer.Snapshot(repo.RepoId, indexId)
@@ -635,7 +704,34 @@ func (self *memberSearchSource) follow(repo *SearchScopeRepo, ref *SearchScopeRe
 			ref.Unbuilt = false
 		}
 	}
+	if ref.Companion {
+		// one index serves every stream: what it holds of another says nothing of this one
+		ref.indexedThrough = memberStreamIndexedThrough(snapshot.manifest, ref)
+		ref.Unbuilt = ref.indexedThrough == 0
+		ref.heldWhole = !repo.ReceiptRequired
+	}
 	return nil
+}
+
+// The version of a record stream its log's index covers: a horizon's, or the row of the stream's one writer, who
+// alone knows what it left out.
+func memberStreamIndexedThrough(manifest *SearchManifest, ref *SearchScopeRef) uint64 {
+	through := uint64(0)
+	for _, file := range manifest.Files {
+		if file.State != SearchManifestHeld {
+			continue
+		}
+		parsed, ok := indexParsePath(file.Path, true)
+		if !ok {
+			continue
+		}
+		for _, row := range file.Coverage {
+			if row.RefId == ref.RefId && (row.Horizon || string(RecordStreamRefName(Id(parsed.writerSidecarId))) == ref.Name) {
+				through = max(through, row.Version)
+			}
+		}
+	}
+	return through
 }
 
 // How many versions of a file-mode ref past heldVersion, the version its searched index is whole at, this device knows

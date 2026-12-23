@@ -383,9 +383,14 @@ func (self *SessionReader) check(ctx context.Context, view *SessionRunView, opti
 		}
 		args := &SessionNodeCheckArgs{}
 		body := node.Body
+		redacted := node.State == RecordEntryRedacted
 		if parentId := body.GetParentNodeId(); len(parentId) != 0 {
 			parent, ok := view.nodeIds[recordIdOf(parentId)]
 			switch {
+			case redacted || ok && parent.State == RecordEntryRedacted:
+				// a redaction rewrote the node or its parent (DESIGN-COMPUTE §37.9): the chain through it is the one its
+				// writer signed over the words that are gone, which no reader can take again, and no fault
+				args.ParentUnread = true
 			case len(body.GetParentRunId()) != 0:
 				// another run's node: its chain is that run's, read when it is opened
 				args.ParentUnread = true
@@ -409,6 +414,10 @@ func (self *SessionReader) check(ctx context.Context, view *SessionRunView, opti
 				}
 				continue
 			}
+			if (redacted || named.State == RecordEntryRedacted) && !bytes.Equal(named.Body.GetItemSha256(), body.GetItemSha256()) {
+				// one of the two is rewritten and the other not yet
+				continue
+			}
 			args.SameAs = named.Body
 		}
 		if err := SessionNodeCheck(body, args); err != nil {
@@ -430,7 +439,9 @@ func (self *SessionReader) check(ctx context.Context, view *SessionRunView, opti
 			pieces := []*protocol.SessionBlobBody{}
 			for _, blobEntryId := range part.GetBlobEntryIds() {
 				blob := view.Blobs[recordIdOf(blobEntryId)]
-				if blob == nil || blob.Body == nil {
+				if blob == nil || blob.Body == nil ||
+					(redacted || blob.State == RecordEntryRedacted) && !bytes.Equal(blob.Body.GetPartSha256(), part.GetSha256()) {
+					// not held, or rewritten while its node, or another piece, is not yet
 					pieces = nil
 					break
 				}

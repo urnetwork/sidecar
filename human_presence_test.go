@@ -286,6 +286,10 @@ func TestHumanInputRefusalNamesTheDevice(t *testing.T) {
 	}
 	net.registerPresenceKey(net.peer, keys[1])
 	hold()
+	// a private input's record names the device that asked by the same table
+	if name := device.humanInputOwnName(t.Context()); name != "dana-laptop" {
+		t.Fatalf("the device calls itself %q", name)
+	}
 	err := device.humanInputRefusal(t.Context())
 	if !errors.Is(err, ErrHumanInputUnavailable) || err.Error() != ErrHumanInputUnavailable.Error()+", such as dana-phone" {
 		t.Fatalf("with the phone's presence key registered: %v", err)

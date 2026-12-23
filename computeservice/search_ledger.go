@@ -36,6 +36,7 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/controller"
 	"github.com/urnetwork/sidecar/model"
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // One search's hold, as the admission asks for it.
@@ -50,11 +51,15 @@ type ComputeSearchHoldRequest struct {
 	Minute    time.Time
 	SidecarId sidecar.Id
 	AgentId   *sidecar.Id
-	// The member it counts to: an untagged sidecar's; nil for a tagged one.
+	// The member it counts to: an untagged sidecar's, or an agents' enclave's sponsor (§9.4); nil for any other tagged
+	// one.
 	MemberId *sidecar.Id
 	Tagged   bool
-	// The network's policy names budgets of its own, which only CACL's resolver reads (C§16.4).
-	PolicyNamesBudgets bool
+	// An agents' enclave's other incarnations this month, whose spend its own budget counts too; nil for any other
+	// caller.
+	IncarnationIds []sidecar.Id
+	// The network's policy's budget rows that bind the caller (C§16.4).
+	PolicyBudgets []*protocol.AclComputeBudgetRow
 	// The catalog version the request named, which priced it (§9.6).
 	CatalogVersion int64
 	// The authorization's value times the markup, rounded up to the search step (§21.8).
@@ -132,18 +137,6 @@ func (self *envComputeSearchLedger) SearchCount(ctx context.Context, networkId s
 	return model.ComputeSearchOpCountSince(self.env, ctx, networkId, since)
 }
 
-// §16.5's budget lines for a search's subjects, until CACL's resolver gives the policy's (C§16.4).
-func (self *envComputeSearchLedger) budgetLines(tagged bool, policyNamesBudgets bool) controller.ComputeBudgetLines {
-	return func(ctx context.Context, subjects *controller.ComputeBudgetSubjects) ([]*model.ComputeBudgetLine, error) {
-		return model.ComputeDefaultBudgetLines(self.settings, &model.ComputeBudgetCaller{
-			SidecarId:          subjects.SidecarId,
-			AgentId:            subjects.AgentId,
-			Tagged:             tagged,
-			PolicyNamesBudgets: policyNamesBudgets,
-		})
-	}
-}
-
 // See ComputeSearchLedger.
 func (self *envComputeSearchLedger) Hold(ctx context.Context, request *ComputeSearchHoldRequest) (*ComputeSearchHoldAnswer, error) {
 	opKey, start, err := controller.ComputeOpKeyForSearch(self.settings, request.NetworkId, request.RequestId, request.Attempt, request.Minute)
@@ -154,15 +147,16 @@ func (self *envComputeSearchLedger) Hold(ctx context.Context, request *ComputeSe
 		// a key the ledger would not derive for this search: nothing is held under it
 		return nil, errors.New("compute search: the hold's key is not D-BAL-14's for its search")
 	}
-	budgets := self.budgetLines(request.Tagged, request.PolicyNamesBudgets)
-	lines, err := budgets(ctx, &controller.ComputeBudgetSubjects{
-		NetworkId: request.NetworkId, Kind: model.ComputeChargeKindWebSearch, SidecarId: request.SidecarId,
-		AgentId: request.AgentId, MemberId: request.MemberId,
-	})
-	if errors.Is(err, model.ErrComputeBudgetsUnread) {
-		// a policy's own budgets the ledger cannot read yet: refused budget, as every call is (C§16.4)
-		return &ComputeSearchHoldAnswer{OpKey: opKey, Refusal: &ComputeRefusal{Code: ComputeRefusalInsufficientQuota, Reason: string(controller.ComputeRefusalBudget)}}, nil
-	}
+	budgets := computeCountedBudgets(self.settings)
+	lines, err := (&computeCallBudgets{
+		networkId: request.NetworkId,
+		caller: &model.ComputeBudgetCaller{
+			SidecarId: request.SidecarId, AgentId: request.AgentId, Tagged: request.Tagged,
+		},
+		memberId:       request.MemberId,
+		policy:         request.PolicyBudgets,
+		incarnationIds: request.IncarnationIds,
+	}).lines(self.settings)
 	if err != nil {
 		return nil, err
 	}

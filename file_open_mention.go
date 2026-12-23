@@ -335,7 +335,7 @@ func (self *Sidecar) fileRepoMention(ctx context.Context, key fileIdentity, link
 	if err != nil {
 		return nil, err
 	}
-	names, err := repo.FileNames(ctx, []byte(target.ref), target.git)
+	names, err := repo.FileNames(ctx, target.refName(), target.git)
 	if err != nil {
 		return nil, fileEvsEditError(err)
 	}
@@ -375,7 +375,7 @@ func fileRemovedVersions(versions []*EvsHistoryVersion, linked uint64) (*EvsHist
 // The card of a file its repo has no more, with the version its removal ended.
 func (self *Sidecar) fileRemovedMention(ctx context.Context, repo *EvsRepo, target *fileEvsTarget, link *protocol.FileLink, settings *FileEditorSettings) (*FileCard, error) {
 	name := target.remote + "/" + link.GetPath()
-	history, err := repo.History(ctx, &EvsReadArgs{RefName: []byte(target.ref), Path: link.GetPath(), Fresh: true})
+	history, err := repo.History(ctx, &EvsReadArgs{RefName: target.refName(), Path: link.GetPath(), Fresh: true})
 	if err != nil {
 		return nil, fileEvsEditError(err)
 	}
@@ -390,7 +390,7 @@ func (self *Sidecar) fileRemovedMention(ctx context.Context, repo *EvsRepo, targ
 	}
 	card.Version, card.ChangedSeconds, card.Writer = last.Version, last.Time.Unix(), last.SignerSidecarId.String()
 	out := &fileBoundedContent{limit: settings.ReadByteCount}
-	info, err := repo.ReadVersion(ctx, &EvsReadArgs{RefName: []byte(target.ref), Path: link.GetPath(), Version: last.Version, MaxByteCount: int64(settings.ReadByteCount), NoWait: true}, out)
+	info, err := repo.ReadVersion(ctx, &EvsReadArgs{RefName: target.refName(), Path: link.GetPath(), Version: last.Version, MaxByteCount: int64(settings.ReadByteCount), NoWait: true}, out)
 	if err != nil {
 		// A repo need not keep a removed file's content. The card still says when it went.
 		return card, nil

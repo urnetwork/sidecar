@@ -217,6 +217,10 @@ func (self *EvsRepo) buildPushChecked(ctx context.Context, sealed *EvsSealedWrit
 			}
 		}
 		pushPlan.ReuseList = plan.reuse
+	} else if plan.sealedRefName != nil && plan.BaseVersion == 0 {
+		if pushPlan.RefName, err = EvsSealRefName(manifest, plan.RefId, plan.sealedRefName); err != nil {
+			return nil, err
+		}
 	}
 	if plan.AgentId != nil {
 		// the agent's subkey signs this push and its commits inside the sealed metadata, never a field evs reads (§11.5)
@@ -507,7 +511,8 @@ func (self *EvsRepo) postPushBody(
 		_, queued = self.client.cacheHolderOf(selected.endpoint)
 	}
 	unsettled := false
-	err := self.client.retryRefusingNothing(ctx, func() error {
+	// a holder at its cap or its disk's reserve is no wait: the caller hears it at once, as an upload's does
+	err := self.client.retryRefusingNothingExcept(ctx, func() error {
 		reply = &protocol.EvsPushReply{}
 		err := self.client.http.callMessage(ctx, call, reply)
 		if err != nil && queued {
@@ -519,7 +524,7 @@ func (self *EvsRepo) postPushBody(
 			}
 		}
 		return err
-	})
+	}, (*EvsError).noWindowLocalCapacity)
 	if err != nil {
 		if unsettled {
 			return nil, &evsUnsettledPushError{cause: err}

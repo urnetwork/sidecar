@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf16"
 
 	"golang.org/x/net/idna"
@@ -47,7 +48,9 @@ func DefaultMailWebLinkSettings() *MailWebLinkSettings {
 }
 
 // An address runs to the first space, quote or angle bracket.
-var mailWebLinkPattern = regexp.MustCompile(`(?i)\bhttps?://[^\s<>"]+`)
+var mailWebLinkPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)\bhttps?://[^\s<>"]+`)
+})
 
 // What ends a sentence rather than the address in it.
 const mailWebLinkSentenceEnds = ".,;:!?'*_"
@@ -62,7 +65,7 @@ func MailWebLinks(text string, settings *MailWebLinkSettings) []*MailWebLink {
 	}
 	links := []*MailWebLink{}
 	readTo, unitCount := 0, 0
-	for _, found := range mailWebLinkPattern.FindAllStringIndex(text, -1) {
+	for _, found := range mailWebLinkPattern().FindAllStringIndex(text, -1) {
 		if settings.MaxCount <= len(links) {
 			break
 		}

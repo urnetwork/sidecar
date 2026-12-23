@@ -156,6 +156,12 @@ type HeadCheckRefSource interface {
 	CatchUpRef(ctx context.Context, through *protocol.RefHead) (HeadCheckCatchUp, error)
 }
 
+// A ref source that keeps the heads a peer named in an exchange this device took, for an erasure's list of who may still
+// hold a copy (evs_peer_refs.go). It may write to the store. A source without it keeps none.
+type headCheckPeerRefNoter interface {
+	NotePeerRefs(peerSidecarId Id, refs []*protocol.RefHead)
+}
+
 // How this device's newest verified state holds one sidecar, for §6.4's witness and relay rows. The
 // zero value is a sidecar no admission names, which counts for nothing.
 type HeadCheckPeer struct {

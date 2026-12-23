@@ -31,8 +31,8 @@ type RemoteHarnessView struct {
 	Reach string `json:"reach"`
 }
 
-// The expected member's other devices with a live SSH key, from one verified config, in sidecar id order. It
-// probes nothing. A changed enrollment or signed head during the read refuses the whole list
+// The expected member's other devices with a live SSH key, from one verified config, in sidecar id order, and on a
+// Community island the devices it is paired with whose key is known (D-ACL-29). It probes nothing. A changed enrollment or signed head during the read refuses the whole list
 // (ErrMemberTeamScopeRefused), as does a member other than this device's.
 func (self *Sidecar) RemoteHarnessesForMember(ctx context.Context, expectedMemberId Id) ([]*RemoteHarnessView, error) {
 	devices, err := self.remoteHarnessDevices(ctx, expectedMemberId)
@@ -78,7 +78,7 @@ func (self *Sidecar) remoteHarnessDevices(ctx context.Context, expectedMemberId 
 	}
 
 	// Registration expiry advances between entries, even while the replica is offline.
-	devices := remoteHarnessDeviceIds(state, scope.owner.identity.SidecarId, expectedMemberId, self.clock.Now().UnixMilli())
+	devices := remoteHarnessDeviceIds(state, scope.owner.identity.SidecarId, expectedMemberId, self.clock.Now().UnixMilli(), self.PairedSshKeys())
 
 	rows := make([]remoteHarnessDevice, 0, len(devices))
 	for _, id := range slices.SortedFunc(maps.Keys(devices), Id.Cmp) {
@@ -95,8 +95,9 @@ func (self *Sidecar) remoteHarnessDevices(ctx context.Context, expectedMemberId 
 	return rows, nil
 }
 
-// The member's other standing devices with a live SSH key under state, at nowMs or the state's own time past it.
-func remoteHarnessDeviceIds(state *ConfigState, callerId Id, memberId Id, nowMs int64) map[Id]bool {
+// The member's other standing devices with a live SSH key under state, at nowMs or the state's own time past it, and
+// the paired devices of that member whose stated key stands.
+func remoteHarnessDeviceIds(state *ConfigState, callerId Id, memberId Id, nowMs int64, paired []*PairedSshKey) map[Id]bool {
 	nowMs = max(state.TimeMs(), nowMs)
 	devices := map[Id]bool{}
 	for _, key := range state.MemberKeys(memberId) {
@@ -115,6 +116,14 @@ func remoteHarnessDeviceIds(state *ConfigState, callerId Id, memberId Id, nowMs 
 			continue
 		}
 		devices[sidecarId] = true
+	}
+	for _, key := range paired {
+		row := state.SidecarRow(key.SidecarId)
+		rowMemberId, untagged := configRowMember(row)
+		owner, live := sshPairedOwner(state, paired, key.PublicKey, nowMs)
+		if live && owner == key.SidecarId && untagged && rowMemberId == memberId && key.SidecarId != callerId {
+			devices[key.SidecarId] = true
+		}
 	}
 	return devices
 }

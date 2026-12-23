@@ -900,6 +900,41 @@ func TestTunLinuxExitsRollBackAPartialSet(t *testing.T) {
 	}
 }
 
+// An enclave's daemon keeps its transport mark as the exits come off, after a refusal and at the person's word alike,
+// since its firewall passes nothing else of its own out (DESIGN-COMPUTE §11.8).
+func TestTunLinuxExitsKeepTheStandingMark(t *testing.T) {
+	iface, netlink := newTestTunLinuxExits(t)
+	iface.system.settings.StandingMark = iface.system.settings.ExitsMark
+	marks := func() []uint32 {
+		marks := []uint32{}
+		events, _ := netlink.take()
+		for _, event := range events {
+			if event.messageType == 0 {
+				marks = append(marks, event.mark)
+			}
+		}
+		return marks
+	}
+	standing := iface.system.settings.StandingMark
+	netlink.fail = func(n int, messageType uint16) error { return unix.EPERM }
+	if defaultRoute, err := iface.SetExits(true); err == nil || defaultRoute {
+		t.Fatalf("refused: %t %v", defaultRoute, err)
+	}
+	if set := marks(); !slices.Equal(set, []uint32{standing, standing}) {
+		t.Fatalf("a refusal set the marks %v", set)
+	}
+	netlink.fail = nil
+	if defaultRoute, err := iface.SetExits(true); err != nil || !defaultRoute {
+		t.Fatalf("on: %t %v", defaultRoute, err)
+	}
+	if defaultRoute, err := iface.SetExits(false); err != nil || defaultRoute {
+		t.Fatalf("off: %t %v", defaultRoute, err)
+	}
+	if set := marks(); !slices.Equal(set, []uint32{standing, standing}) || iface.exitsMark {
+		t.Fatalf("on and off set the marks %v", set)
+	}
+}
+
 // Where the host routes IPv6 off itself, a refusal of IPv6's half holds the exits as one of IPv4's does (QD-881): what
 // went on of both families comes off, IPv4's first and the mark last, nothing is kicked, and the error says IPv6 would
 // leave outside the exits, so the host's IPv6 never rides today's route while its IPv4 rides the exits.

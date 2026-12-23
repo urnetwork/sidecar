@@ -1,6 +1,6 @@
 // git-remote-ur's and ur mount's cli side (EVS1-M2-38): the git service refuses in git's own protocol while the daemon
-// builds no evs client; git-remote-ur needs git's two arguments; ur mount share refuses until the statement poster
-// lands; and git's credential helper does nothing for store and erase.
+// builds no evs client; git-remote-ur needs git's two arguments; and git's credential helper does nothing for store and
+// erase.
 
 package main
 
@@ -34,19 +34,27 @@ func TestGitRemoteUrNeedsItsArguments(t *testing.T) {
 	}
 }
 
-// ur mount share waits on the statement poster, and git-credential's store and erase do nothing.
-func TestUrMountShareAndCredentialStore(t *testing.T) {
+// git-credential's store and erase do nothing, the secret living in the daemon.
+func TestUrGitCredentialStoresNothing(t *testing.T) {
 	cli := newUrCli()
-	stderr := &bytes.Buffer{}
-	cli.stderr = stderr
+	cli.stderr = &bytes.Buffer{}
 	cli.stdout = &bytes.Buffer{}
-	if code := cli.runCommand(context.Background(), urCommands["mount"], []string{"mount", "share", "/tmp/x", "member"}); code != urExitFailed ||
-		!strings.Contains(stderr.String(), "statement poster") {
-		t.Fatalf("share: %d %s", code, stderr.String())
-	}
 	cli.stdin = strings.NewReader("protocol=http\nhost=127.0.0.1:17000\n\n")
 	if code := cli.runCommand(context.Background(), urCommands["git-credential"], []string{"git-credential", "store"}); code != urExitOk {
 		t.Fatalf("store: %d", code)
+	}
+}
+
+// Git runs the helper "ur" as git-credential-ur, the name every package gives this binary beside ur.
+func TestUrRunsAsGitsCredentialHelper(t *testing.T) {
+	for _, name := range []string{"/usr/local/bin/git-credential-ur", "Git-Credential-Ur.EXE"} {
+		cli, stderr := newUrCli(), &bytes.Buffer{}
+		cli.stderr = stderr
+		cli.stdout = &bytes.Buffer{}
+		cli.stdin = strings.NewReader("protocol=http\nhost=127.0.0.1:17000\n\n")
+		if code := cli.main(context.Background(), []string{name, "store"}); code != urExitOk {
+			t.Errorf("%s store: %d %s", name, code, stderr)
+		}
 	}
 }
 

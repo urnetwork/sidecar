@@ -40,6 +40,10 @@ func addFileFind(catalog *McpCatalog) {
 			if !McpGuardAdmits(mcpEvsTarget(call, id, operation, name)) {
 				return false
 			}
+			if name != "" {
+				// the grant is of the whole repo, so it is asked once a reading and not once a name
+				return true
+			}
 			check, installed := network.Allow(protocol.AclAction_ACL_ACTION_READ, mcpEvsAccess(id, protocol.AclAction_ACL_ACTION_READ)[0].Resource, mcpCallNow(call))
 			return installed && check.Allowed
 		}
@@ -73,6 +77,10 @@ func addFileFind(catalog *McpCatalog) {
 			if err := call.Mark(ctx, "private"); err != nil {
 				return nil, err
 			}
+		}
+		if runs, err := call.Network.Runs(); err == nil {
+			// a session that joined no run has no coverage to count it in
+			_ = runs.CountFind(ctx, call.RunId, out)
 		}
 		if include {
 			for _, file := range out.Files {

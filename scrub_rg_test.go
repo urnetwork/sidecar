@@ -79,3 +79,38 @@ func TestScrubRgEvsDisplay(t *testing.T) {
 		t.Fatal("masked instead of refusing an independently protected credential")
 	}
 }
+
+// HSTR-17. A line of an EVS file that reads as a token shows its marker, and refuses the search where the live check
+// leaves it unmarked. One that holds the daemon's own credential always refuses it, as I-7 has it.
+func TestScrubRgEvsTokenForm(t *testing.T) {
+	token := "ghp_" + strings.Join([]string{"Mv3Kd8Rx5Lq1", "Tz6Wn9Bc2Hf7", "Yp4Js0Ga8Ue3"}, "")
+	network := newHarnessTestNetwork()
+	network.secret, network.credential = token, "orchard-credential"
+	own, err := rgNetworkAccess(t.Context(), network, RealClock{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	world := newRgEvsFixture(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	world.write(t, "settings.txt", "the token is "+token+"\n", false)
+	access := world.access(false)
+	access.Secret, access.Shown = own.Secret, own.Shown
+	access.Redactor = newTestRedactor(t)
+	access.Redactor.SetList(newTestRedactionList(t, nil, 98), func() bool { return true })
+	query := &RgArgs{Args: []string{"-n", "token", "ur://fixture/repo"}}
+	shown, err := access.Search(t.Context(), query)
+	if err != nil || shown.ExitCode != 0 || strings.Contains(shown.Text, token) || !strings.HasPrefix(shown.Text, "ur://fixture/repo/settings.txt:1:the token is [REDACTED:") {
+		t.Fatalf("a token form shows %+v, %v", shown, err)
+	}
+	for _, words := range [][]string{{"-n", "token"}, {"--json", "token"}} {
+		unmarked := &RgArgs{Args: append(words, "ur://fixture/repo")}
+		bare := world.access(false)
+		bare.Secret, bare.Shown = own.Secret, own.Shown
+		if refused, err := bare.Search(t.Context(), unmarked); refused != nil || !errors.Is(err, errHarnessDesignSecret) {
+			t.Fatalf("a token that no check marked shows %+v, %v for %q", refused, err, words)
+		}
+	}
+	world.write(t, "daemon.txt", "a token of the daemon's: "+network.credential+"\n", false)
+	if refused, err := access.Search(t.Context(), query); refused != nil || !errors.Is(err, errHarnessDesignSecret) {
+		t.Fatalf("the daemon's own credential shows %+v, %v", refused, err)
+	}
+}

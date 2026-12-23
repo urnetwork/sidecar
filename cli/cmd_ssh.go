@@ -172,7 +172,11 @@ func (self *urSshTerminal) open(ctx context.Context, name, user, command string)
 	if _, err := io.WriteString(self.tty, prompt.String()); err != nil {
 		return err
 	}
-	answer, err := self.tty.readLine()
+	read := self.tty.readLine
+	if user == "root" {
+		read = func() (string, error) { return sidecar.AwaitRootLogin(self.tty.readLine) }
+	}
+	answer, err := read()
 	if err != nil {
 		return err
 	}
@@ -282,6 +286,27 @@ func (self *urSshTerminal) poll(ctx context.Context, wait time.Duration) error {
 	return err
 }
 
+// A remote command's text without what could move the person's cursor or
+// restyle their terminal. Line breaks and tabs stay.
+func urCommandText(data string) string {
+	return strings.Map(func(r rune) rune {
+		if r != '\n' && r != '\t' && urSearchUnsafeRune(r) {
+			return utf8.RuneError
+		}
+		return r
+	}, data)
+}
+
+// Writes one stream of a remote command whole, or fails.
+func urWriteCommandOutput(out io.Writer, data string) error {
+	data = urCommandText(data)
+	n, err := io.WriteString(out, data)
+	if err == nil && n != len(data) {
+		return io.ErrShortWrite
+	}
+	return err
+}
+
 // Only a positive no-run reply can offer the independent local UI.
 // Loss of a command reply cannot result in a second invocation.
 func urSshRun(ctx context.Context, cli *urCli, client interface {
@@ -298,27 +323,14 @@ func urSshRun(ctx context.Context, cli *urCli, client interface {
 	if result == nil || reply.NeedsTerminal {
 		return true, sidecar.ErrSshCommandRefused
 	}
-	write := func(out io.Writer, data string) error {
-		data = strings.Map(func(r rune) rune {
-			if r != '\n' && r != '\t' && urSearchUnsafeRune(r) {
-				return utf8.RuneError
-			}
-			return r
-		}, data)
-		n, err := io.WriteString(out, data)
-		if err == nil && n != len(data) {
-			return io.ErrShortWrite
-		}
-		return err
-	}
-	if err := write(cli.stdout, result.Stdout); err != nil {
+	if err := urWriteCommandOutput(cli.stdout, result.Stdout); err != nil {
 		return true, err
 	}
-	if err := write(cli.stderr, result.Stderr); err != nil {
+	if err := urWriteCommandOutput(cli.stderr, result.Stderr); err != nil {
 		return true, err
 	}
 	if result.Truncated {
-		if err := write(cli.stderr, "\nCommand output was truncated.\n"); err != nil {
+		if err := urWriteCommandOutput(cli.stderr, "\nCommand output was truncated.\n"); err != nil {
 			return true, err
 		}
 	}

@@ -7,6 +7,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"fmt"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -27,8 +28,17 @@ func sidecarDecideAdmission(ctx context.Context, self *Sidecar, authority Sideca
 	if identity == nil {
 		return ErrSidecarNoIdentity
 	}
-	if !self.admitsFor(authority, request.SidecarId, request.MemberId, request.browser) {
-		return ErrSidecarApprovalAuthority
+	if !self.clientLive() {
+		// api ended this device's client, so a statement it signs now would wait for a post that never lands
+		return fmt.Errorf("%w: the network ended this device's sign-in, so it takes no approval of its own: approve on another of the network's devices",
+			ErrSidecarDevicesPrecondition)
+	}
+	if !self.admitsFor(authority, request.SidecarId, request.MemberId, request.browser) &&
+		(request.inviteId == nil || !self.admitsInvitee(authority, request.MemberId)) {
+		return self.admissionRefusal(authority, request.MemberId)
+	}
+	if request.inviteId != nil {
+		return self.admitInvitedDevice(ctx, request, origin, check)
 	}
 	if request.browser != nil {
 		confirmed, _ := ctx.Value(browserAdmissionConfirmation{}).(*BrowserAdmissionTerms)
@@ -93,6 +103,8 @@ func (self *Sidecar) OpenAdmission(request *SidecarAdmissionRequest) (Id, error)
 		IdentityPublicKey: bytes.Clone(request.IdentityPublicKey),
 		Capabilities:      request.Capabilities,
 		Browser:           request.browser,
+		InviteId:          request.inviteId,
+		JoinsAs:           request.joinsAs,
 		RaisedAtMs:        self.clock.Now().UnixMilli(),
 	})
 	return itemId, self.persistAlarmRecord(record)

@@ -232,6 +232,45 @@ func TestRemoteCatalogTeeRowNamesNoOtherHost(t *testing.T) {
 	}
 }
 
+// A model the broker lists as taking no new work (DESIGN-COMPUTE §4.3's E7) is listed with the reason in the device's
+// own words and refused by it, a reason a newer broker gives refuses it too, and the provider's other model still
+// resolves.
+func TestRemoteCatalogRefusesAModelWithTooFewInstances(t *testing.T) {
+	policy, err := testAttestVerify(t, "policy.json.sig", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const tee = protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE
+	for unavailable, want := range map[protocol.InferCatalogUnavailable]string{
+		protocol.InferCatalogUnavailable_INFER_CATALOG_UNAVAILABLE_UNSPECIFIED:   "",
+		protocol.InferCatalogUnavailable_INFER_CATALOG_UNAVAILABLE_FEW_INSTANCES: "too few of its provider's machines",
+		99: "taking no new work",
+	} {
+		model := testInferCatalogAnswerModel("teetest", "test-model-27b", tee, "A1")
+		model.Unavailable = unavailable
+		answer := &protocol.InferCatalogAnswer{Version: 1, Models: []*protocol.InferCatalogModel{model}}
+		catalog := newTestInferRemoteCatalog(t, &testInferCatalogFetcher{answers: []*protocol.InferCatalogAnswer{answer}}, policy, newTestInferCatalogClock(testAttestNow))
+		entries, err := catalog.Entries(t.Context())
+		if err != nil || len(entries) != 1 {
+			t.Fatalf("%d entries: %v", len(entries), err)
+		}
+		if got := entries[0].Unavailable; got != want && (want == "" || !strings.Contains(got, want)) {
+			t.Errorf("a model marked %s reads %q", unavailable, got)
+		}
+		joined, err := NewInferCatalog(entries, DefaultInferSettings())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = joined.Resolve(entries[0].Name(entries[0].DefaultEffort), "")
+		if want == "" && err != nil {
+			t.Errorf("a model taking new work is refused: %v", err)
+		}
+		if want != "" && (!errors.Is(err, ErrInferModelUnavailable) || !strings.Contains(err.Error(), want)) {
+			t.Errorf("a model marked %s resolves: %v", unavailable, err)
+		}
+	}
+}
+
 // Duplicate or malformed broker TEE rows never expose the raw name through the device fetch diagnostics.
 func TestRemoteCatalogDoesNotEchoMalformedTEENames(t *testing.T) {
 	const provider = "fixtureprivate"

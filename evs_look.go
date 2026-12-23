@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // A person's look at what their own repos hold. Opening the model picker, its task types and its filters stay on the
 // device (DESIGN-COMPUTE §40.17), so a look must tell no service that it happened, and a read tells evs. What is behind
 // the picker's rows stands in the person's repos all the same: their models key and acknowledgments in the vault, each
@@ -12,13 +14,14 @@
 //	current  a held answer answers again only while this client follows the whole of main, its rounds running and its
 //	         lease standing, and knows of nothing newer: main's pin is the one the answer was read at, no hint names a
 //	         later version and no push of this device committed at one. Anything else asks, as every read did
-//	again    a change the subscriber raises on main of a repo looked at repeats the last look then and there. The reads
-//	         that a change makes so come at the change and not when the person looks next
+//	again    a change the subscriber raises on main of a repo looked at repeats the last look of each surface then and
+//	         there. The reads that a change makes so come at the change and not when the person looks next
 //
 // The first look at a repo leases main for it, unless another subscription of the client has. An owner-bound repo that
 // this sidecar does not write is asked at each look, since each of its reads leaves a receipt (§8.19).
 //
-// On every leg, its History and List where the client has them (evs_look_history.go). Safe for concurrent use.
+// On every leg but the iOS extension, which shows no one anything and looks at no repo (evs_read_extension.go). Safe for
+// concurrent use.
 
 package sidecar
 
@@ -38,13 +41,20 @@ type evsLookKey struct{}
 
 // One look, as its context carries it.
 type evsLook struct {
+	// The surface that looks, which has one last look: the picker's is "".
+	surface string
 	// Looks once more, on a context marked as this look is.
 	again func(ctx context.Context)
 }
 
 // ctx for a person's look (see the file header), which again repeats once a repo it read has moved.
 func withEvsLook(ctx context.Context, again func(ctx context.Context)) context.Context {
-	return context.WithValue(ctx, evsLookKey{}, &evsLook{again: again})
+	return withEvsSurfaceLook(ctx, "", again)
+}
+
+// withEvsLook for a surface of its own, whose looks leave the last look of every other to be repeated.
+func withEvsSurfaceLook(ctx context.Context, surface string, again func(ctx context.Context)) context.Context {
+	return context.WithValue(ctx, evsLookKey{}, &evsLook{surface: surface, again: again})
 }
 
 // repo as ctx reads it: through the answers this device holds where ctx is a look and repo a client's repo, else repo.
@@ -103,6 +113,7 @@ type evsLookQuestion struct {
 	newestLife   bool
 	noWait       bool
 	maxByteCount int64
+	versionCount int
 }
 
 // Where a ref's pin stood, the zero value for none.
@@ -146,9 +157,9 @@ type evsLooks struct {
 
 	stateLock   sync.Mutex
 	repoIdLooks map[Id]*evsRepoLooks
-	// the last look that read a repo here, which a change repeats
-	last *evsLook
-	// the changes so far, and whether the last look is being repeated
+	// the last look of each surface that read a repo here, which a change repeats
+	surfaceLooks map[string]*evsLook
+	// the changes so far, and whether the last looks are being repeated
 	changeCount int
 	repeating   bool
 }
@@ -156,7 +167,7 @@ type evsLooks struct {
 // The looks of client, none yet.
 func newEvsLooks(client *EvsClient) *evsLooks {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &evsLooks{client: client, ctx: ctx, cancel: cancel, repoIdLooks: map[Id]*evsRepoLooks{}}
+	return &evsLooks{client: client, ctx: ctx, cancel: cancel, repoIdLooks: map[Id]*evsRepoLooks{}, surfaceLooks: map[string]*evsLook{}}
 }
 
 // Ends what the looks run in the background. A client built without looks, a nil self, has none.
@@ -179,11 +190,12 @@ func (self *evsLooks) answer(ctx context.Context, repo *evsLookedRepo, method st
 		return answer, false, err
 	}
 	question := evsLookQuestion{method: method, path: args.Path, version: args.Version, settings: args.Settings, indexFiles: args.IndexFiles,
-		provenance: args.Provenance, newestLife: args.NewestLife, noWait: args.NoWait, maxByteCount: args.MaxByteCount}
+		provenance: args.Provenance, newestLife: args.NewestLife, noWait: args.NoWait, maxByteCount: args.MaxByteCount,
+		versionCount: args.VersionCount}
 	held := func() *evsLookAnswer {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.last = repo.look
+		self.surfaceLooks[repo.look.surface] = repo.look
 		return looks.questionAnswers[question]
 	}()
 	if held != nil && self.current(repo.repoId, looks.refId, held.pin) {
@@ -299,28 +311,30 @@ func (self *evsLooks) follow(repo *EvsRepo, looks *evsRepoLooks) {
 	}()
 }
 
-// A change on a repo looked at: the last look is repeated, once for the changes that come while it is. It runs on the
-// subscriber's goroutine and does not block.
+// A change on a repo looked at: each surface's last look is repeated, once for the changes that come while they are. It
+// runs on the subscriber's goroutine and does not block.
 func (self *evsLooks) moved() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.changeCount += 1
-	if self.repeating || self.last == nil || self.ctx.Err() != nil {
+	if self.repeating || len(self.surfaceLooks) == 0 || self.ctx.Err() != nil {
 		return
 	}
 	self.repeating = true
 	go self.repeat()
 }
 
-// Repeats the last look until no change came while it did.
+// Repeats the last looks until no change came while it did.
 func (self *evsLooks) repeat() {
 	for {
-		look, changeCount := func() (*evsLook, int) {
+		surfaceLooks, changeCount := func() (map[string]*evsLook, int) {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
-			return self.last, self.changeCount
+			return maps.Clone(self.surfaceLooks), self.changeCount
 		}()
-		look.again(context.WithValue(self.ctx, evsLookKey{}, look))
+		for _, look := range surfaceLooks {
+			look.again(context.WithValue(self.ctx, evsLookKey{}, look))
+		}
 		settled := func() bool {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()

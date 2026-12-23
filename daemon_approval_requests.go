@@ -6,7 +6,9 @@
 //	approvals.list       the authority items waiting, ids and kinds alone
 //	approvals.requests   the requests and what this device may answer each, with the uses each request names
 //	approvals.request    Confirm: a decision, approve or deny, with the person's uses for a template, none for the
-//	                     count the request names
+//	                     count the request names, and each file of a message to support the person was shown
+//	approvals.file       one file of a waiting message to support, whole, where this device holds it: for the person
+//	                     alone, refused to a caller with a harness process among its ancestors (DESIGN-COMPUTE §28.8)
 //	approvals.cancel     Confirm: a cancel
 
 package sidecar
@@ -23,18 +25,21 @@ const (
 	DaemonMethodApprovalsList     = "approvals.list"
 	DaemonMethodApprovalsRequests = "approvals.requests"
 	DaemonMethodApprovalsRequest  = "approvals.request"
+	DaemonMethodApprovalsFile     = "approvals.file"
 	DaemonMethodApprovalsCancel   = "approvals.cancel"
 )
 
 // One item as approvals.list answers it: ids and kinds, never a secret.
 type DaemonApprovalItem struct {
-	ApprovalId   Id       `json:"approval_id"`
-	Kind         string   `json:"kind"`
-	SidecarId    *Id      `json:"sidecar_id,omitempty"`
-	MemberId     *Id      `json:"member_id,omitempty"`
-	Position     uint64   `json:"position,omitempty"`
-	SafetyNumber string   `json:"safety_number,omitempty"`
-	Decisions    []string `json:"decisions"`
+	ApprovalId   Id     `json:"approval_id"`
+	Kind         string `json:"kind"`
+	SidecarId    *Id    `json:"sidecar_id,omitempty"`
+	MemberId     *Id    `json:"member_id,omitempty"`
+	Position     uint64 `json:"position,omitempty"`
+	SafetyNumber string `json:"safety_number,omitempty"`
+	// SidecarApprovalItem's JoinsAs.
+	JoinsAs   string   `json:"joins_as,omitempty"`
+	Decisions []string `json:"decisions"`
 }
 
 // approvals.list's reply.
@@ -57,8 +62,14 @@ type DaemonRequestItem struct {
 	// device or presence, empty where this device signs none
 	Channel   string   `json:"channel,omitempty"`
 	Decisions []string `json:"decisions"`
+	// The network's rules count no approval from this device, which signs a denial alone
+	Uncounted bool `json:"uncounted,omitempty"`
+	// The member's other devices whose approval counts, by name
+	Elsewhere []string `json:"elsewhere,omitempty"`
 	// A calendar write's event count, the indexes its cards number from 0; 0 for every other kind.
 	EventCount int `json:"event_count,omitempty"`
+	// The files a message to support names, as this device can show them; nil for none.
+	Files *SupportFileCards `json:"files,omitempty"`
 }
 
 // approvals.requests' reply.
@@ -74,6 +85,22 @@ type DaemonRequestDecideParams struct {
 	// A calendar write's events left on, by index; absent approves every event as shown, and a list naming none is
 	// refused (cmd_approve_request.go's events paragraph).
 	Events *[]uint32 `json:"events,omitempty"`
+	// Each file of a message to support its person was shown whole, by its hex SHA-256, in order: an approval of such
+	// a message names every one.
+	FilesShown []string `json:"files_shown,omitempty"`
+}
+
+// approvals.file's params: one file of the message a waiting request names, by its index.
+type DaemonApprovalFileParams struct {
+	ApprovalId Id  `json:"approval_id"`
+	Index      int `json:"index"`
+}
+
+// approvals.file's reply: a text file's lines, each escaped, or an image's bytes.
+type DaemonApprovalFileReply struct {
+	*SupportFileCard
+	Lines []string `json:"lines,omitempty"`
+	Image []byte   `json:"image,omitempty"`
 }
 
 // approvals.cancel's params.
@@ -87,7 +114,14 @@ type DaemonApprovalRequests struct {
 	Pending func(ctx context.Context) ([]*SidecarRequestItem, error)
 	Decide  func(ctx context.Context, approvalId Id, decision *SidecarRequestDecision) error
 	Cancel  func(ctx context.Context, approvalId Id) error
+	// One file of a waiting message to support, whole, for the person alone (ApprovalApprover.File).
+	File func(ctx context.Context, approvalId Id, index int) (*SupportFileShown, error)
+	// Whether a call's process has a harness process among its ancestors; nil reads as every caller has.
+	UnderHarness func(ctx context.Context, call *DaemonCall) bool
 }
+
+// A file's content is a run's, unread by any scan where it is an image, so it goes to no process an agent started.
+var ErrDaemonApprovalFilePersonOnly = errors.New("a waiting message's file is shown to its person alone, at a terminal with no harness process among its ancestors")
 
 // A channel's name as ur prints it.
 func daemonApprovalChannelName(channel protocol.ApprovalChannel) string {
@@ -118,6 +152,7 @@ func DaemonApprovalListMethod(pending func() ([]*SidecarApprovalItem, error)) *D
 					MemberId:     item.MemberId,
 					Position:     item.Position,
 					SafetyNumber: item.SafetyNumber,
+					JoinsAs:      item.JoinsAs,
 					Decisions:    item.Decisions,
 				})
 			}
@@ -143,6 +178,8 @@ func DaemonApprovalRequestMethods(requests *DaemonApprovalRequests) []*DaemonMet
 						Refused:   item.Refused,
 						Channel:   daemonApprovalChannelName(item.Channel),
 						Decisions: item.Decisions,
+						Uncounted: item.Uncounted,
+						Elsewhere: item.Elsewhere,
 					}
 					if item.Render != nil {
 						approvalId := item.ApprovalId
@@ -155,6 +192,7 @@ func DaemonApprovalRequestMethods(requests *DaemonApprovalRequests) []*DaemonMet
 					if item.Calendar != nil {
 						replyItem.EventCount = len(item.Calendar.Events)
 					}
+					replyItem.Files = item.Files
 					reply.Items = append(reply.Items, replyItem)
 				}
 				return reply, nil
@@ -168,12 +206,33 @@ func DaemonApprovalRequestMethods(requests *DaemonApprovalRequests) []*DaemonMet
 				if err := decodeDaemonSocketParams(call, params); err != nil || params.Decision == "" {
 					return nil, errors.New("a decision takes an approval id and a decision")
 				}
-				decision := &SidecarRequestDecision{Decision: params.Decision, Uses: params.Uses}
+				decision := &SidecarRequestDecision{Decision: params.Decision, Uses: params.Uses, FilesShown: params.FilesShown}
 				if params.Events != nil {
 					// an empty list stays a list, which the core refuses: it never reads as every event
 					decision.Selected = append([]uint32{}, *params.Events...)
 				}
 				return nil, requests.Decide(ctx, params.ApprovalId, decision)
+			},
+		},
+		{
+			Name: DaemonMethodApprovalsFile,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				// a harness that no run binds yet has no process to find, so its mcp or hook session is refused as one
+				if call.Hello == nil || call.Hello.Mode != DaemonModeControl || requests.UnderHarness == nil || requests.UnderHarness(ctx, call) {
+					return nil, ErrDaemonApprovalFilePersonOnly
+				}
+				params := &DaemonApprovalFileParams{}
+				if err := decodeDaemonSocketParams(call, params); err != nil || params.ApprovalId == (Id{}) {
+					return nil, errors.New("a file takes an approval id and the file's index")
+				}
+				if requests.File == nil {
+					return nil, ErrApprovalFileUnknown
+				}
+				shown, err := requests.File(ctx, params.ApprovalId, params.Index)
+				if err != nil {
+					return nil, err
+				}
+				return &DaemonApprovalFileReply{SupportFileCard: &shown.SupportFileCard, Lines: shown.Lines, Image: shown.Image}, nil
 			},
 		},
 		{

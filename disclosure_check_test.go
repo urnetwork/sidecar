@@ -82,6 +82,24 @@ func TestDisclosureNewVersionGrace(t *testing.T) {
 	}
 }
 
+// While the vault's store is away the acknowledgments last read answer a run's call, and an ordinary check, which may
+// ask or refuse, still fails.
+func TestDisclosureAcksKeptWhileStoreAway(t *testing.T) {
+	world := newTestDisclosureAckWorld(t)
+	if err := world.acks.Ack(t.Context(), testDisclosureConfirmed("inference:engy", 1)); err != nil {
+		t.Fatal(err)
+	}
+	away := storeTransportFailure{error: errors.New("connection refused")}
+	world.config.vault.historyErr = away
+	scope, versions, err := world.check.coveringBy(t.Context(), world.acks.ReadKept)
+	if err != nil || scope != ComputeDisclosureScopePerson || versions["inference:engy"] != 1 {
+		t.Fatalf("as last read: %s, %v, %v", scope, versions, err)
+	}
+	if _, err := world.check.Check(t.Context(), "inference:engy"); !errors.Is(err, away.error) {
+		t.Fatalf("a check with the store away: %v", err)
+	}
+}
+
 // policy, its disclosures copied, so the registry reads it as another policy.
 func testDisclosurePolicyCopy(policy *ComputePolicy) *ComputePolicy {
 	copied := *policy

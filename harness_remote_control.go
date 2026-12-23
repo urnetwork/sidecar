@@ -47,6 +47,8 @@ type HarnessRemoteReply struct {
 	Reading      json.RawMessage           `json:"reading,omitempty"`
 	// What the managed host may run for one type of work, as its own picker shows it.
 	Picker *InferPicker `json:"picker,omitempty"`
+	// Where the person's request to manage another member's device stands.
+	Request *HarnessManagementRequest `json:"request,omitempty"`
 }
 
 // The ordinary root launch has no caller-selected profile, program or
@@ -81,6 +83,9 @@ type HarnessRemoteControl struct {
 	lock          sync.Mutex
 	closed        bool
 	views         map[Id]*harnessRemoteControlView
+	// this device's list of what its person redacted, nil for none, and its watch (harness_remote_shown.go)
+	redactions func() *RedactionList
+	shown      harnessShownWatch
 }
 
 // A view's requested session is independent of its shared management
@@ -102,9 +107,13 @@ type harnessRemoteControlView struct {
 	events    []json.RawMessage
 	byteCount int64
 	overflow  bool
+	// the last seq kept for the surface, by agent
+	agentSeqs map[string]uint64
 	dialogs   map[string]*harnessRemoteDialog
 	// What the watched agents ask the person, by question id, until the host says how each one ended.
 	questions map[Id]*HarnessQuestionRequest
+	// Held while the view's own session is dialed again, and never with lock.
+	resuming sync.Mutex
 }
 
 // Replace every remote dialog id by a local opaque reference. The
@@ -124,6 +133,9 @@ func (self *Sidecar) NewHarnessRemoteControl(ctx context.Context) *HarnessRemote
 	}
 	life, end := context.WithCancel(ctx)
 	result := &HarnessRemoteControl{settings: settings, core: self, owner: life, end: end, views: map[Id]*harnessRemoteControlView{}}
+	if self != nil {
+		result.redactions = self.activeRedactions
+	}
 	context.AfterFunc(ctx, result.Close)
 	return result
 }
@@ -141,6 +153,7 @@ func (self *HarnessRemoteControl) Close() {
 	entries := self.views
 	self.views = nil
 	self.lock.Unlock()
+	self.shown.close()
 	if terminals != nil {
 		terminals.close()
 	}
@@ -158,10 +171,11 @@ func (self *harnessRemoteControlView) close() {
 	}
 	self.closed = true
 	self.events, self.dialogs, self.questions = nil, nil, nil
+	session := self.session
 	self.lock.Unlock()
 	self.stop()
-	if self.session != nil {
-		self.session.Close()
+	if session != nil {
+		session.Close()
 	}
 	if self.link != nil {
 		self.link.Close()
@@ -214,7 +228,7 @@ func (self *harnessRemoteControlView) deliver(channel *HarnessRemoteSession, eve
 	if !ok || self.attached != (Id{}) && self.attached != id {
 		return
 	}
-	settings := self.control.settings
+	settings, list := self.control.settings, self.control.shownList()
 	self.lock.Lock()
 	defer self.lock.Unlock()
 	if self.closed || self.overflow {
@@ -239,17 +253,7 @@ func (self *harnessRemoteControlView) deliver(channel *HarnessRemoteSession, eve
 	if !self.followQuestion(id, event) {
 		return
 	}
-	data, err := event.Json()
-	if err != nil || len(data) > settings.DaemonViewReplyByteCount || len(self.events) >= settings.DaemonViewEventCount ||
-		self.byteCount+int64(len(data)) > settings.DaemonViewEventByteCount || len(self.questions) > settings.DaemonViewEventCount {
-		self.overflow = true
-		self.events = nil
-		self.dialogs = nil
-		self.questions = nil
-		return
-	}
-	self.events = append(self.events, data)
-	self.byteCount += int64(len(data))
+	self.keepWithLock(harnessRemoteShown(list, event))
 }
 
 // Drain only the current view's bounded queue. A lost response closes
@@ -387,6 +391,9 @@ func (self *HarnessRemoteControl) openChecked(ctx context.Context, p *HarnessRem
 			return nil, ErrHarnessRpcRefused
 		}
 		view.attached = row.Id
+		if !joining {
+			self.core.nameFileSession(view.session.targetName, row.Id)
+		}
 		result.Agent = row.Id.String()
 		result.Agents = []HarnessManageAgent{*row}
 	} else {
@@ -422,6 +429,8 @@ func (self *HarnessRemoteControl) Call(ctx context.Context, p *HarnessRemotePara
 		return self.terminalCall(ctx, p)
 	case "register_key_preview", "register_key":
 		return self.deviceKey(ctx, p)
+	case HarnessRemoteRequestManage:
+		return self.requestManage(ctx, p)
 	case "list":
 		var fields map[string]json.RawMessage
 		if harnessRemoteBody(p.Body, &fields) && fields["expected_member_id"] != nil {
@@ -497,13 +506,13 @@ func (self *harnessRemoteControlView) current(ctx context.Context) bool {
 	self.lock.Lock()
 	live := !self.closed && !self.overflow
 	self.lock.Unlock()
-	if !live || self.session != nil && !self.session.allowed(ctx) {
+	if !live {
 		return false
 	}
 	self.link.host.lock.Lock()
-	defer self.link.host.lock.Unlock()
 	_, err := self.link.currentWithLock(ctx)
-	return err == nil
+	self.link.host.lock.Unlock()
+	return err == nil && self.sessionCurrent(ctx)
 }
 
 // Whether the view may act on its host now. Where only its link is down, an
@@ -537,7 +546,7 @@ func (self *harnessRemoteControlView) answered(ctx context.Context) bool {
 	if self.current(ctx) {
 		return true
 	}
-	return self.session == nil && self.down(ctx)
+	return self.heldSession() == nil && self.down(ctx)
 }
 
 // Whether the link of a still authorized, open view is down.
@@ -557,13 +566,20 @@ func (self *harnessRemoteControlView) down(ctx context.Context) bool {
 }
 
 // Expose only the transport status while the same still-authorized
-// caller awaits a fresh dial. A lost session lease is terminal.
+// caller awaits a fresh dial. A lost session lease is terminal. A session
+// whose link was lost is dialed again beside the shared one, so the one the
+// host's absence left behind is let go here: nothing else reads it, and its
+// own end may not have been noticed.
 func (self *harnessRemoteControlView) reconnecting(ctx context.Context) bool {
-	if ctx.Err() != nil || self.session != nil && !self.session.allowed(ctx) {
+	session := self.heldSession()
+	if ctx.Err() != nil || session != nil && !session.allowed(ctx) && !self.cut(ctx, session) {
 		return false
 	}
 	if !self.down(ctx) {
 		return false
+	}
+	if session != nil && self.pack == nil {
+		session.Close()
 	}
 	self.lock.Lock()
 	defer self.lock.Unlock()
@@ -606,7 +622,7 @@ func (self *harnessRemoteControlView) call(ctx context.Context, p *HarnessRemote
 	var err error
 	switch p.Operation {
 	case "manage":
-		if self.session != nil || !harnessRemoteBody(p.Body, &struct{}{}) {
+		if self.heldSession() != nil || !harnessRemoteBody(p.Body, &struct{}{}) {
 			return nil, ErrHarnessRpcRefused
 		}
 		reply.View = self.id.String()
@@ -615,10 +631,11 @@ func (self *harnessRemoteControlView) call(ctx context.Context, p *HarnessRemote
 		var args struct {
 			Session string `json:"session"`
 		}
-		if self.session == nil || !harnessRemoteBody(p.Body, &args) || args.Session != self.session.sessionId.String() {
+		session := self.heldSession()
+		if session == nil || !harnessRemoteBody(p.Body, &args) || args.Session != session.sessionId.String() {
 			return nil, ErrHarnessRpcRefused
 		}
-		row, e := self.session.SessionAgent(ctx)
+		row, e := session.SessionAgent(ctx)
 		if e != nil || row.Id != self.attached || row.Run.String() != args.Session {
 			return nil, ErrHarnessRpcRefused
 		}

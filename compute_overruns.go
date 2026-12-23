@@ -46,6 +46,7 @@ type ComputeProviderStatus struct {
 type ComputeOverrunItem struct {
 	ChargeId       Id                  `json:"charge_id"`
 	AgentId        *Id                 `json:"agent_id,omitempty"`
+	MemberId       *Id                 `json:"member_id,omitempty"`
 	AgentName      *ComputeDisplayName `json:"agent_name,omitempty"`
 	ProviderSlug   string              `json:"provider_slug"`
 	Provider       int16               `json:"provider"`
@@ -55,6 +56,13 @@ type ComputeOverrunItem struct {
 	AmountNanoUsd  int64               `json:"amount_nano_usd"`
 	OverrunNanoUsd int64               `json:"overrun_nano_usd"`
 	SettleTimeMs   int64               `json:"settle_time_ms"`
+}
+
+// Names the call's provider and agent as this device may: another member's agent, whose card it does not read, by its
+// member (§9.13).
+func (self *ComputeOverrunItem) nameBy(names *ComputeLabeler) {
+	self.ProviderSlug = computeProviderSlugs[self.Provider]
+	self.AgentName = names.Agent(self.AgentId, self.MemberId)
 }
 
 // The charge in the words a call's own usage event has (§44.4).
@@ -280,14 +288,17 @@ func (self *ComputeClient) Overruns(ctx context.Context, cursor string) (*Comput
 	// current device's own permissions and carry their trust markers.
 	names := self.labeler(ctx)
 	for _, p := range result.Providers {
+		if device, ok := self.host.(*Sidecar); ok && p.Open {
+			// the person's answer, or that of anyone else who may write the policy, is what its calls wait for once paused
+			device.noteHeldWait(&HarnessWait{Row: "K-129", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsCall, On: "an answer about " + p.Provider})
+		}
 		p.AnsweredByName = nil
 		if p.AnsweredBy != nil {
 			p.AnsweredByName = names.Sidecar(*p.AnsweredBy)
 		}
 	}
 	for _, item := range result.Overruns {
-		item.ProviderSlug = computeProviderSlugs[item.Provider]
-		item.AgentName = names.Agent(item.AgentId, nil)
+		item.nameBy(names)
 	}
 	device, ok := self.host.(*Sidecar)
 	result.CanAnswer = result.CanAnswer && ok && device.mayAnswerOverrun()
@@ -417,7 +428,8 @@ type computeOverrunNotice struct {
 }
 
 // Coalesce duplicate refreshes and throttle accepted providers to one notice
-// per UTC day. The event carries no account, model, agent or charge details.
+// per UTC day, whose first read after a start leaves out the days before it.
+// The event carries no account, model, agent or charge details.
 func (self *ComputeClient) observeOverruns(view *ComputeOverrunsView, networkId Id) {
 	notices := []SidecarEvent{}
 	paused := []string{}
@@ -429,7 +441,7 @@ func (self *ComputeClient) observeOverruns(view *ComputeOverrunsView, networkId 
 			self.overrunNotices = map[string]computeOverrunNotice{}
 		}
 		for _, p := range view.Providers {
-			last := self.overrunNotices[p.Provider]
+			last, known := self.overrunNotices[p.Provider]
 			if p.Revision < last.revision {
 				if slices.Contains(self.pausedProviders, p.Provider) {
 					paused = append(paused, p.Provider)
@@ -452,7 +464,8 @@ func (self *ComputeClient) observeOverruns(view *ComputeOverrunsView, networkId 
 					if p.State == "kept" {
 						day := time.UnixMilli(last.latestMs).UTC().Format(time.DateOnly)
 						if day != last.keptDay && item.SettleTimeMs > p.AnswerTimeMs {
-							notify = true
+							// a device that starts again can't tell what it showed on an earlier day, so it says nothing of one
+							notify = known || day == self.clock.Now().UTC().Format(time.DateOnly)
 							last.keptDay = day
 						}
 					} else if p.Open {

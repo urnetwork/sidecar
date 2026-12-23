@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"net"
+	"strings"
 	"time"
 )
 
@@ -181,6 +182,21 @@ type SmtpProofResult struct {
 	ReplyCodes []uint32
 	// Private to the local mail component. Carries no text, recipient or address.
 	CheckMailRecords bool
+}
+
+// Whether one line of an MX's reply, its code and the text after it, refuses the sender's authentication, so its
+// device looks at its own mail records (D-MAILDNS-9). Only an enhanced status that leads the text and is of the code's
+// class counts: the rest of a line can hold an address.
+func SmtpReplyChecksMailRecords(code string, text string) bool {
+	status, _, _ := strings.Cut(text, " ")
+	if len(code) != 3 || status == "" || status[0] != code[0] {
+		return false
+	}
+	switch status {
+	case "5.7.26", "4.7.27", "5.7.27", "5.7.515":
+		return true
+	}
+	return false
 }
 
 // Where a prover sends what the edge must see beside the stream.

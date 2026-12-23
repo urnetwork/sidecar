@@ -159,6 +159,9 @@ func (self *HarnessAgentRepo) ReadHead(ctx context.Context, args *EvsReadArgs, o
 		return nil, err
 	}
 	current, stillHeld, err := self.selection(ctx, view, args)
+	if errors.Is(err, ErrHarnessHoldUnavailable) {
+		return nil, err // visible has said why
+	}
 	if err != nil {
 		return nil, self.refused(fmt.Errorf("the path was not listed again after the read: %w", err))
 	}

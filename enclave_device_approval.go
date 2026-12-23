@@ -1,7 +1,7 @@
 //go:build !ios_extension && !sidecar_http
 
 // File a personal request on the sponsor's existing approval router.
-// A confirmation in the launch or release UI is never itself a grant.
+// A confirmation in the launch, removal or release UI is never itself a grant.
 // Execution, reservation and signature checks stay with Authorize.
 package sidecar
 
@@ -12,6 +12,20 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
+
+// This device has no approval gate to file an enclave's approval through, so nobody was asked and nothing was made: an app
+// that runs its own core has none (DESIGN-COMPUTE §43.13). It says where the person can do it.
+type enclaveApprovalUnavailableError struct {
+	cause error
+}
+
+func (self *enclaveApprovalUnavailableError) Error() string {
+	return "this app can't ask for this approval itself; do this on your computer, and approve it here"
+}
+
+func (self *enclaveApprovalUnavailableError) Unwrap() error {
+	return self.cause
+}
 
 // One authenticated decision, with no automatic channel or standing
 // substitution. The gate rechecks the complete set before spending it.
@@ -27,6 +41,14 @@ func (self *Sidecar) enclaveDeviceDecision(ctx context.Context, canonical []byte
 		if runId != nil || agentId != nil {
 			return nil, ErrSidecarGateDenied
 		}
+	case SidecarActionEnclaveDelete:
+		// a removal is always the person's own request, for an incarnation the action names
+		if runId != nil || agentId != nil {
+			return nil, ErrSidecarGateDenied
+		}
+		if _, err := enclaveRemovalTarget(stored.Bytes); err != nil {
+			return nil, err
+		}
 	case SidecarActionTaintedSend:
 		if stored.Action.GetTool() != harnessReleaseTool || runId == nil || agentId == nil || !self.RunTainted(*runId) {
 			return nil, ErrSidecarGateDenied
@@ -40,7 +62,7 @@ func (self *Sidecar) enclaveDeviceDecision(ctx context.Context, canonical []byte
 	}
 	gate, err := self.ApprovalGate()
 	if err != nil {
-		return nil, err
+		return nil, &enclaveApprovalUnavailableError{cause: err}
 	}
 	action, err := NewSidecarAction(stored, risk, SidecarRiskNormal, runId, agentId)
 	if err != nil {

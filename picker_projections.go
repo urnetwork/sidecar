@@ -311,8 +311,11 @@ func pickerDetail(tag PickerTag, worker PickerModel, mentor PickerModel) string 
 	current, base := tag.Worker, tag.Reference
 	price := base.NanoUsdPerPass / current.NanoUsdPerPass
 	behavior := current.Behavioral / base.Behavioral
+	// The price factor is a token's price alone. The cost of a finished task falls with waste too, and would call a
+	// multiple price that comes from spending fewer tokens.
+	factor := base.nanoUsdPerToken / current.nanoUsdPerToken
 	line := "More done for what it spends"
-	if price >= behavior {
+	if factor >= behavior {
 		line = "Mostly price"
 	}
 	if worker.Route == "local" && mentor.Id == "" {

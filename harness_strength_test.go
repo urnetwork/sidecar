@@ -35,10 +35,20 @@ var errHarnessStrengthTestJournal = errors.New("planted Harness journal interrup
 // The Sidecar's router with a change made as one call reaches admission, after its context was built and rendered.
 type harnessStrengthTestRouter struct {
 	*harnessSidecarRouter
+	// The API every model speaks; empty leaves each route's own.
+	form InferApiForm
 
 	stateLock       sync.Mutex
 	beforeAdmission func()
 	admissions      int
+}
+
+// The API model speaks.
+func (self *harnessStrengthTestRouter) apiForm(model string, entry *InferCatalogEntry) InferApiForm {
+	if self.form != "" {
+		return self.form
+	}
+	return self.harnessSidecarRouter.apiForm(model, entry)
 }
 
 // Makes the armed change, then admits as the Sidecar's router does.
@@ -81,14 +91,14 @@ func (self *harnessStrengthTestJournal) Journal(ctx context.Context, node *Harne
 
 // Checks a system item as the session journal under it does, so the Harness's check before it writes a system message
 // reaches the session record's real item format here too.
-func (self *harnessStrengthTestJournal) checkSystemItem(entry *HarnessPiEntry, continued bool) error {
+func (self *harnessStrengthTestJournal) checkSystemItem(runId Id, entry *HarnessPiEntry, continued bool) error {
 	checker, ok := self.HarnessContextJournal.(interface {
-		checkSystemItem(entry *HarnessPiEntry, continued bool) error
+		checkSystemItem(runId Id, entry *HarnessPiEntry, continued bool) error
 	})
 	if !ok {
 		return nil
 	}
-	return checker.checkSystemItem(entry, continued)
+	return checker.checkSystemItem(runId, entry, continued)
 }
 
 // The entries of runId's nodes of entryType, in journal order.

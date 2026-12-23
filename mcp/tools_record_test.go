@@ -97,7 +97,13 @@ func (self *fakeMcpRecord) Coverage(ctx context.Context, args *sidecar.RecordCov
 func (self *fakeMcpRecord) Approvals(ctx context.Context, args *sidecar.RecordApprovalArgs) (*sidecar.RecordApprovalPage, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return &sidecar.RecordApprovalPage{Rows: self.approvals}, nil
+	page := &sidecar.RecordApprovalPage{}
+	for _, row := range self.approvals {
+		if args.ApprovalId == nil || row.ApprovalId == *args.ApprovalId {
+			page.Rows = append(page.Rows, row)
+		}
+	}
+	return page, nil
 }
 
 func (self *fakeMcpRecord) Append(ctx context.Context, args *sidecar.RecordAppendArgs) (*sidecar.RecordAppendResult, error) {
@@ -439,7 +445,9 @@ func TestRecordToolsSchemasAtEveryVersion(t *testing.T) {
 	env.record.rows = []*sidecar.RecordQueryRow{testRecordRow(sidecar.RecordTrustOwn, "a note"), testRecordRow(sidecar.RecordTrustUntrusted, "theirs")}
 	runId := sidecar.NewId()
 	env.record.coverage = []*sidecar.RecordCoverageRow{
-		{RunId: runId, LogId: env.record.vault, Log: "vault", Harness: "claude", Version: "2.1", Sources: []string{"hooks"}, Gaps: []string{"downtime:2"}, Ended: true, Trust: sidecar.RecordTrustOwn},
+		{RunId: runId, LogId: env.record.vault, Log: "vault", Harness: "claude", Version: "2.1", Sources: []string{"hooks"}, Gaps: []string{"downtime:2"}, Ended: true, Trust: sidecar.RecordTrustOwn,
+			Files:   &sidecar.RunFileCounts{Finds: []sidecar.RunFindCount{{Tier: 5, Count: 2}, {Tier: 5, Linked: true, Count: 1}}, Saves: 1},
+			Private: &sidecar.RunPrivateCounts{Values: []sidecar.RunValueCount{{Kind: "github-pat", Found: 1, Asked: 1}}, InputsAsked: 1}},
 		{RunId: sidecar.NewId(), LogId: env.record.vault, Log: "vault", Open: true, Trust: sidecar.RecordTrustOwn},
 	}
 	env.record.approvals = []*sidecar.RecordApprovalRow{{
@@ -463,6 +471,9 @@ func TestRecordToolsSchemasAtEveryVersion(t *testing.T) {
 				t.Fatalf("%s %s: %s", version, call.tool, response.Error.Message)
 			}
 			testValidateWire(t, version, response.Result)
+			if bytes.Contains(response.Result, []byte("github-pat")) || bytes.Contains(response.Result, []byte("inputs_asked")) {
+				t.Errorf("%s %s: an agent is told the run's private counts", version, call.tool)
+			}
 			result := testWireResult{}
 			json.Unmarshal(response.Result, &result)
 			var structured any
@@ -489,6 +500,28 @@ func TestRecordQueryPageCutBeforeTheLimit(t *testing.T) {
 	envelope := testRecordToolData(t, env.callTool(conn, "2025-06-18", "record_query", map[string]any{}), out)
 	if envelope.Truncated || len(out.Rows) != 2 || out.NextCursor != "cursor-1" {
 		t.Fatalf("truncated %v, %d rows, next %q", envelope.Truncated, len(out.Rows), out.NextCursor)
+	}
+}
+
+// An agent asks after its request by the id its tool answered, which every outward tool writes with an id's dashes, and
+// by the id approval_status's own row has.
+func TestApprovalStatusTakesTheIdAnOutwardToolAnswered(t *testing.T) {
+	env := newTestRecordToolEnv(t)
+	waitingId := sidecar.NewId()
+	env.record.approvals = []*sidecar.RecordApprovalRow{
+		{ApprovalId: sidecar.NewId(), State: sidecar.ApprovalStatusSpent, Uses: 1, Ledger: true},
+		{ApprovalId: waitingId, State: sidecar.ApprovalStatusPending, Uses: 1, Ledger: true},
+	}
+	conn := env.conn("2025-06-18")
+	for _, asked := range []string{waitingId.String(), mcpRecordHex(waitingId.Bytes())} {
+		out := &mcpApprovalStatusOut{}
+		testRecordToolData(t, env.callTool(conn, "2025-06-18", "approval_status", map[string]any{"approval": asked}), out)
+		if len(out.Rows) != 1 || out.Rows[0].ApprovalId != mcpRecordHex(waitingId.Bytes()) || out.Rows[0].State != "pending" {
+			t.Errorf("approval_status of %s answers %+v", asked, out.Rows)
+		}
+	}
+	for _, bad := range []string{strings.ToUpper(waitingId.String()), waitingId.String()[:35], "the first one"} {
+		wantMcpError(t, env.callTool(conn, "2025-06-18", "approval_status", map[string]any{"approval": bad}), McpCodeInvalidArguments, "32 lowercase hex")
 	}
 }
 

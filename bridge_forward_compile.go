@@ -76,6 +76,8 @@ type forwarderCompiled struct {
 	ForwardDelegationId []byte `json:"forward_delegation_id,omitempty"`
 	// The Community paired reach answers used by this compile.
 	CommunityPairedDigest []byte `json:"community_paired_digest,omitempty"`
+	// The zones its names answer under, none in a record written before a hand-off carried them.
+	NameZones []string `json:"name_zones,omitempty"`
 }
 
 // The stored compile record, nil for none.
@@ -356,13 +358,13 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 		SidecarId:        self.args.SidecarId,
 		DedicatedHarness: bridgeSupportsDedicatedHarness(self.args.Sink),
 		Bindings:         self.bindings.Snapshot(),
-		NameZones:        self.args.NameZones,
+		NameZones:        self.nameZones,
 		Settings:         self.settings.Compile,
 	}
 	if self.args.PublishedNames != nil {
 		local.PublishedNames = self.args.PublishedNames()
 	}
-	pairedDigest, err := self.args.Community.compileLocal(local)
+	pairedDigest, err := self.args.Community.compileLocal(local, state)
 	if err != nil {
 		return self.compileFailed(through, err), 0 < opened
 	}
@@ -414,6 +416,7 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 		LinkTargets:           slices.Clone(compiled.LinkTargets),
 		StateByteCount:        int64(len(stateBytes)),
 		CommunityPairedDigest: pairedDigest,
+		NameZones:             slices.Clone(self.nameZones),
 	}
 	if compiled.Block != nil {
 		record.Block, _ = forwarderMarshal(compiled.Block)
@@ -871,9 +874,28 @@ type forwarderBindingWant struct {
 	identityKey []byte
 }
 
-// The Forwarder's store as the binding cache writes to it: a SidecarStore with no directories.
+// The Forwarder's store as the binding cache writes to it: a SidecarStore with no directories, which keeps the cache's
+// one file under forwarderBindingsName.
 type forwarderBindingStore struct {
 	ForwarderStore
+}
+
+// Reads the forwarding store's file for name.
+func (self forwarderBindingStore) Open(name string) (io.ReadCloser, error) {
+	return self.ForwarderStore.Open(forwarderBindingName(name))
+}
+
+// Writes the forwarding store's file for name.
+func (self forwarderBindingStore) Create(name string) (SidecarStoreWriter, error) {
+	return self.ForwarderStore.Create(forwarderBindingName(name))
+}
+
+// The forwarding store's own name for the binding cache; any other name as it is.
+func forwarderBindingName(name string) string {
+	if name == bridgeBindingCacheName {
+		return forwarderBindingsName
+	}
+	return name
 }
 
 // None: the binding cache keeps one file.

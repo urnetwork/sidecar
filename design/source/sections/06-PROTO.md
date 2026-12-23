@@ -93,6 +93,12 @@ witness  refreshes witnessed_at only when, after reconciliation, the peer is adm
 stops    no consistent witness: alarm at 24 h and, in shared groups, stop sealing new content at
            witness_bound_hours; PROOF OF WITHHOLDING: alarm and stop sealing in shared groups at once, until
            api serves the entries; rotations, Removes and revocations never stop
+           a device that was off or asleep as the 24 h alarm came due, so sees it HeadCheckInterval or more late,
+           compares before it alarms: the alarm waits one HeadCheckInterval, in which it runs a round, once in a lapse,
+           over restarts and sleeps too, so a device open only briefly still alarms, and the stop waits for nothing.
+           Every device keeps these rows whichever store its network uses, a native one on the
+           hosted store as the page Worker and a local store's devices do; while it is offline there, sealing what it
+           queues, its persisted stops judge, and a stops file that does not open stops sealing
 alarms   FORK, PROOF OF WITHHOLDING, UNVERIFIED and the 24 h alarm raise §5.4's head_alarm event (fork,
            withheld, unverified, unwitnessed) with both pins and the peer's sidecar_id; Status() shows
            witnessed_at and each UNVERIFIED pin held; a push reset that lowers a durable topic raises the

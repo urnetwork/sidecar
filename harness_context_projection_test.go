@@ -224,7 +224,7 @@ func TestHarnessContextProjectionShortensAndSummarizesWholeTurns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	message, err := sessionHarness1Message(&SessionRenderItem{Item: item, Untrusted: node.untrusted, Sender: node.sender})
+	message, err := sessionHarnessMessage(&SessionRenderItem{Item: item, Untrusted: node.untrusted, Sender: node.sender}, false)
 	if err != nil || node.untrusted || message.Text() != sessionHarnessBranchLead+HarnessUntrustedText("agent context summary", summary) {
 		t.Fatalf("the summary was not fenced: %v", err)
 	}

@@ -119,6 +119,11 @@ func urEvsRepoMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			},
 		}
 	}
+	// one whose work is as long as the repo's history
+	long := func(method *sidecar.DaemonMethod) *sidecar.DaemonMethod {
+		method.Long = true
+		return method
+	}
 	return []*sidecar.DaemonMethod{
 		method(urMethodEvsLs, false, func(ctx context.Context, params *urEvsRepoParams) ([]string, error) {
 			_, repo, _, err := urEvsRepoOf(evs, params)
@@ -171,7 +176,7 @@ func urEvsRepoMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			}
 			return []string{fmt.Sprintf("repo %s is restored", repoId)}, nil
 		}),
-		method(urMethodEvsImport, false, func(ctx context.Context, params *urEvsRepoParams) ([]string, error) {
+		long(method(urMethodEvsImport, false, func(ctx context.Context, params *urEvsRepoParams) ([]string, error) {
 			_, repo, _, err := urEvsRepoOf(evs, params)
 			if err != nil {
 				return nil, err
@@ -196,8 +201,8 @@ func urEvsRepoMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				lines = append(lines, "  went through helper ref "+string(helper)+", deleted at its end")
 			}
 			return lines, nil
-		}),
-		method(urMethodEvsExport, false, func(ctx context.Context, params *urEvsRepoParams) ([]string, error) {
+		})),
+		long(method(urMethodEvsExport, false, func(ctx context.Context, params *urEvsRepoParams) ([]string, error) {
 			_, repo, _, err := urEvsRepoOf(evs, params)
 			if err != nil {
 				return nil, err
@@ -218,7 +223,7 @@ func urEvsRepoMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				}
 			}
 			return lines, nil
-		}),
+		})),
 		method(urMethodEvsRetry, false, func(ctx context.Context, params *urEvsRepoParams) ([]string, error) {
 			mount, err := urEvsMountOf(evs, params)
 			if err != nil {
@@ -440,7 +445,14 @@ func runUrEvsRepo(ctx context.Context, cli *urCli, options docopt.Opts, part str
 		confirmed = true
 	}
 	reply := &urEvsRepoReply{}
-	if err := cli.callDaemon(ctx, part, params, confirmed, reply); err != nil {
+	var err error
+	switch part {
+	case urMethodEvsImport, urMethodEvsExport:
+		err = cli.awaitDaemon(ctx, part, params, confirmed, reply)
+	default:
+		err = cli.callDaemon(ctx, part, params, confirmed, reply)
+	}
+	if err != nil {
 		return err
 	}
 	for _, line := range reply.Lines {

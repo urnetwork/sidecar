@@ -50,7 +50,7 @@ func (self *testUrAdminSettingsStand) methods() []*sidecar.DaemonMethod {
 	return []*sidecar.DaemonMethod{
 		answer(urMethodAdminSettingsShow, false, func(params *urAdminSettingsParams) any { return self.show }),
 		answer(urMethodAdminSettings, true, func(params *urAdminSettingsParams) any {
-			return &urAdminSettingsReply{Team: true, MailStrict: "off", RecordCost: params.RecordCost, RecordRequired: params.RecordRequired, Carried: self.changeCarried}
+			return &urAdminSettingsReply{Team: true, MailStrict: "off", RecordCost: params.RecordCost, RecordRequired: params.RecordRequired, SelfAdmit: params.SelfAdmit, Carried: self.changeCarried}
 		}),
 		answer(urMethodAdminSettingsFeature, true, func(params *urAdminSettingsParams) any {
 			return &sidecar.AuthFeatureStatus{Name: params.Feature, On: true, Implemented: true, Supported: true, SupportKnown: true}
@@ -115,6 +115,31 @@ func TestUrAdminSettingsSignsOnlyAfterAYes(t *testing.T) {
 	}
 }
 
+// self_admit off is asked by name, goes as its own option, and is printed with who lets in a new device from then on.
+func TestUrAdminSettingsTurnsSelfAdmitOff(t *testing.T) {
+	stand := &testUrAdminSettingsStand{}
+	cli, stdout := testUrAdminSettingsCli(t, stand)
+	tty := &testTty{lines: []string{"yes"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	if code := cli.main(context.Background(), []string{"ur", "admin", "settings", "--self-admit=off"}); code != urExitOk {
+		t.Fatalf("on a yes: exit %d", code)
+	}
+	calls, confirmed, params := stand.recorded()
+	if !slices.Equal(calls, []string{urMethodAdminSettings}) || !confirmed[0] {
+		t.Fatalf("on a yes it sent %v, confirmed %v", calls, confirmed)
+	}
+	sent := &urAdminSettingsParams{}
+	if err := json.Unmarshal(params[0], sent); err != nil || *sent != (urAdminSettingsParams{SelfAdmit: "off"}) {
+		t.Fatalf("it asked %+v: %v", sent, err)
+	}
+	if question := tty.written.String(); !strings.Contains(question, "self_admit off") {
+		t.Errorf("the question: %q", question)
+	}
+	if text := stdout.String(); !strings.Contains(text, "self_admit:      off: only an Owner's or Admin's device lets in a new one") {
+		t.Errorf("it printed:\n%s", text)
+	}
+}
+
 // A value other than on or off refuses as the options parse: nothing is asked or sent.
 func TestUrAdminSettingsRefusesAValueBeforeAsking(t *testing.T) {
 	stand := &testUrAdminSettingsStand{}
@@ -125,6 +150,7 @@ func TestUrAdminSettingsRefusesAValueBeforeAsking(t *testing.T) {
 		{"ur", "admin", "settings", "--record-cost=maybe"},
 		{"ur", "admin", "settings", "--mail-strict=true"},
 		{"ur", "admin", "settings", "--record-required=1"},
+		{"ur", "admin", "settings", "--self-admit=no"},
 	} {
 		if code := cli.main(context.Background(), args); code == urExitOk || asked {
 			t.Fatalf("%v: exit %d, asked %v", args, code, asked)

@@ -3,7 +3,9 @@
 // DESIGN-DETAILS 5.2.4's WriterPublishBase says:
 //
 //	fold     folded_through is the previous base's, or the tip when folding, and always the tip once the tail would
-//	         pass 4,096 entries; a fold saves a head holding the entries in (the previous fold, the tip] as records,
+//	         pass 4,096 entries, or where the network's mail waits for its tag:mail indexers' rules, which a base writes
+//	         over the mail repos its fold holds (configMailIndexersWait), turning mail on publishing one where they wait
+//	         (FoldForMailIndexers); a fold saves a head holding the entries in (the previous fold, the tip] as records,
 //	         BASE entries included
 //	compile  rows = compile(head, L(folded_through)), L the previous base's rows when the fold did not move, else this
 //	         device's state at folded_through, the open proposals and the replay ring with it
@@ -50,6 +52,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -346,6 +349,12 @@ func (self *ConfigWriter) SaveHead(ctx context.Context, edit func(head *ConfigHe
 	return self.publish(ctx, false, edit, nil)
 }
 
+// SaveHead folded through the tip, for an edit that names what the log gained since the newest base's fold, a member who
+// just joined: compile judges a head by the rows at its fold. Answers the base's pin.
+func (self *ConfigWriter) SaveHeadFolded(ctx context.Context, edit func(head *ConfigHead) (*ConfigHead, error)) (*bridge.AuthPin, error) {
+	return self.publish(ctx, true, edit, nil)
+}
+
 // Publishes a base at the tip: folding through it when fold is set or the tail would pass the cap, else keeping the
 // previous base's fold, over the store's current head, a pending one included. Answers the base's pin.
 func (self *ConfigWriter) PublishBase(ctx context.Context, fold bool) (*bridge.AuthPin, error) {
@@ -361,12 +370,26 @@ func (self *ConfigWriter) PublishBase(ctx context.Context, fold bool) (*bridge.A
 // covering generation or for the log, is tried again after BridgeBlockRetryWait, since right after a revocation their
 // gates may not have loaded it yet, which its hint brings. Answers the base's pin.
 func (self *ConfigWriter) SaveBridgeBlock(ctx context.Context) (*bridge.AuthPin, error) {
+	return self.publishWhereNeeded(ctx, &configWriterRequest{blockOnly: true})
+}
+
+// Publishes a base folded through the tip only where the network's mail waits for its tag:mail indexers' rules
+// (configMailIndexersWait), as turning the network's mail on leaves them where the head named tag:mail first
+// (Sidecar.foldForMailIndexers): the fold loop would write them only once a fold is due, and ur daemon's writer runs
+// none. Nil, with nothing saved, where no rule waits. Tried again as SaveBridgeBlock is. Answers the base's pin.
+func (self *ConfigWriter) FoldForMailIndexers(ctx context.Context) (*bridge.AuthPin, error) {
+	return self.publishWhereNeeded(ctx, &configWriterRequest{mailIndexersOnly: true})
+}
+
+// One publish of request, whose first plan answers ErrConfigWriterNothing where nothing needs it, which this answers
+// nil: the tries and waits are SaveBridgeBlock's.
+func (self *ConfigWriter) publishWhereNeeded(ctx context.Context, request *configWriterRequest) (*bridge.AuthPin, error) {
 	var last error
 	for range max(self.settings.BridgeBlockAttemptCount, 1) {
 		pin, err := func() (*bridge.AuthPin, error) {
 			attemptCtx, cancel := context.WithTimeout(ctx, self.settings.PublishTimeout)
 			defer cancel()
-			return self.publishRequest(attemptCtx, &configWriterRequest{blockOnly: true})
+			return self.publishRequest(attemptCtx, request)
 		}()
 		var transient interface{ RefusesNothing() bool }
 		switch {
@@ -430,6 +453,9 @@ type configWriterRequest struct {
 	// the first plan saves a head only where the bridge block step changes it (SaveBridgeBlock), answering
 	// ErrConfigWriterNothing otherwise, whatever the fold would do
 	blockOnly bool
+	// the first plan folds only where the network's mail waits for its indexers' rules (FoldForMailIndexers), answering
+	// ErrConfigWriterNothing otherwise
+	mailIndexersOnly bool
 }
 
 // One publish (DESIGN-DETAILS 5.2.4's WriterPublishBase), planned and signed at each new tip up to PublishAttemptCount
@@ -553,6 +579,14 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 	// A bridge statement unfolded at the tip folds through it, so a filing stays unfolded across a base only when it
 	// lands between this head's writing and the base's acceptance (DESIGN-DETAILS 12.2.3's writer rule)
 	foldedThrough := base.GetFoldedThrough()
+	if !fold {
+		if fold, err = configMailIndexersWait(head, state); err != nil {
+			return nil, err
+		}
+		if request.mailIndexersOnly && !fold {
+			return nil, ErrConfigWriterNothing
+		}
+	}
 	if fold || configTailMax < state.n-foldedThrough || state.Bridge().Len() != 0 {
 		foldedThrough = state.n
 	}
@@ -684,6 +718,29 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 		tipN:          state.n,
 		tipChain:      state.chain,
 	}, nil
+}
+
+// Whether head's tags name the network's mail indexers and a mail repo stands, while the newest base has no rule that
+// names them: tag:mail's kind default compiles over the repos a base folds, so with mail turned on after the fold the
+// indexers would refuse every letter until a fold, which ur daemon's writer runs on no clock. Folded once, the rules
+// stand, and AclState gives the default on each later mail repo (AclState.addMailIndexerRights).
+func configMailIndexersWait(head *ConfigHead, state *ConfigState) (bool, error) {
+	tags := head.File(ConfigHeadTagsPath)
+	if tags == nil {
+		return false, nil
+	}
+	table := &protocol.ConfigAtomTable{}
+	if err := proto.Unmarshal(tags, table); err != nil {
+		return false, fmt.Errorf("the config head's tags: %w", err)
+	}
+	if !slices.ContainsFunc(table.GetAtoms(), func(atom *protocol.ConfigAtomName) bool { return atom.GetName() == aclMailIndexerTag }) {
+		return false, nil
+	}
+	acl, err := state.Acl()
+	if err != nil {
+		return false, err
+	}
+	return acl.mailIndexersUnnamed(), nil
 }
 
 // The bridge ledger's fold through foldedThrough over the head being extended, by args.BridgeFold. With none, the fold
@@ -938,8 +995,8 @@ func (self *ConfigWriter) PendingHead() (uint64, time.Time) {
 
 // POST /network/config/projection (§7.9's base row): a config writer's base with its rows, base 1's genesis and the
 // pushes that walk to its head. Answers the entry's (n, A_n): a new entry, or for a retry of a base api holds, that
-// entry. An ordinary 409 is ErrConfigTipMoved and a 403 is ErrConfigRefused. A moved Store's 409
-// remains a *SidecarApiError, so the writer does not retry it as a moved tip.
+// entry. An ordinary 409 is ErrConfigTipMoved and a 403 is ErrConfigRefused. A moved Store's 409, or that of a log
+// api takes no entry of, remains a *SidecarApiError, so the writer does not retry it as a moved tip.
 func (self *SidecarApi) PostConfigProjection(ctx context.Context, base *ConfigBasePublish) (*bridge.AuthPin, error) {
 	route := sidecarApiConfigBaseRoute
 	if base == nil || len(base.SignedHeader) == 0 || len(base.Rows) == 0 {
@@ -963,7 +1020,7 @@ func (self *SidecarApi) PostConfigProjection(ctx context.Context, base *ConfigBa
 		if errors.As(err, &apiError) {
 			switch apiError.Status {
 			case http.StatusConflict:
-				if !apiError.localStoreMoved() {
+				if !apiError.localStoreMoved() && !self.noteHostedLogStopped(err) {
 					return nil, fmt.Errorf("%w: %w", ErrConfigTipMoved, err)
 				}
 			case http.StatusForbidden:

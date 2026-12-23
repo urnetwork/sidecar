@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // `ur storage export` (D-EVS-79; §11.13.1's export; §11.12's export row; owner decision 816): a store's objects as they
 // are, sealed by their writers, under <dir>/ur-store-<network_id>-<export_id>/, then the object list, then the
@@ -24,11 +24,10 @@
 //	limits    StorageExportSettings, which a holder's service carries in its tuning (StorageServiceTuning.Export), and
 //	          the hold's bound in the backend's settings (StorageBackendSettings.ExportHoldMaxCount)
 //
-// Incomplete: a device whose store another holds reads it through the holder's store routes (GET
-// /evs/v1/store/objects and /store/object/<key>), which list a store as it changes and freeze nothing, and which
-// refuse every caller until the log's consent rows land (evsservice's StoreReader; cacl-m14-01); this build exports
-// only a store this device holds and fails closed otherwise (ErrStorageExportIncomplete; storage-moves, M5). The
-// log's replayed state is held whole, as the log's sequencer holds it (storage-log-sequencer's TEAM-M2-22).
+// A device whose store another holds reads the same snapshot through the holder's store routes (storage_export_remote.go):
+// an Owner's consented device alone. A hosted store, and an island another device holds, have no export here
+// (ErrStorageExportIncomplete). The log's replayed state is held whole, as the log's sequencer holds it
+// (storage-log-sequencer's TEAM-M2-22).
 
 package sidecar
 
@@ -52,9 +51,9 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// A store this build cannot export from here: one another device holds (incomplete; read through its store routes at
-// M5).
-var ErrStorageExportIncomplete = errors.New("storage: exporting a store another device holds is not built")
+// A store this device cannot export from here: a hosted one, another device's island, or one whose holder keeps no
+// snapshot for it.
+var ErrStorageExportIncomplete = errors.New("storage: this device holds no store to export, and reaches no holder that exports it")
 
 // One set of a store's objects that does not change while it is read: a store's snapshot, or an export.
 type StorageExportObjects interface {
@@ -708,20 +707,32 @@ func (self *storageExportCluster) List(ctx context.Context, keyPrefix string, st
 	}
 }
 
-// One store's snapshot as an export reads it: the backend's hold, and the store's Genesis and its log's tip as the hold
-// froze them. Release it once the export is done.
+// A store's frozen objects while an export reads them: the backend's own hold (StorageExportHold), or the one another
+// device's store keeps for this device (storage_export_remote.go).
+type StorageExportFrozen interface {
+	StorageExportObjects
+	// When it was taken, by the holder's clock.
+	Time() time.Time
+	// Ends it.
+	Release()
+}
+
+// One store's snapshot as an export reads it: its frozen objects, and the store's Genesis and its log's tip as they
+// froze. Release it once the export is done.
 type StorageExportSnapshot struct {
-	*StorageExportHold
+	StorageExportFrozen
 	networkId Id
 	genesis   []byte
 	tip       *bridge.AuthPin
+	// the verified state at the tip
+	state *ConfigState
 }
 
 // The snapshot a hold on networkId's store froze: its Genesis's SHA-256 from the log's entry 0, which holds the Signed
 // Genesis as received, and the tip by the log's own reader over the frozen objects, which must replay whole to that
 // tip, as an import replays them (the file header's log). A store with no log has no export. settings nil is the
 // defaults.
-func NewStorageExportSnapshot(ctx context.Context, networkId Id, hold *StorageExportHold, settings *StorageExportSettings) (*StorageExportSnapshot, error) {
+func NewStorageExportSnapshot(ctx context.Context, networkId Id, hold StorageExportFrozen, settings *StorageExportSettings) (*StorageExportSnapshot, error) {
 	genesis, err := hold.Stat(ctx, ConfigEntryKey(networkId, 0))
 	if err != nil {
 		return nil, err
@@ -729,11 +740,11 @@ func NewStorageExportSnapshot(ctx context.Context, networkId Id, hold *StorageEx
 	if genesis == nil {
 		return nil, fmt.Errorf("%w: a store whose log has no Genesis", ErrStorageExportInvalid)
 	}
-	tip, _, err := storageExportLog(ctx, networkId, newStorageExportCluster(hold, settings, hold.Time()))
+	tip, state, err := storageExportLog(ctx, networkId, newStorageExportCluster(hold, settings, hold.Time()))
 	if err != nil {
 		return nil, err
 	}
-	return &StorageExportSnapshot{StorageExportHold: hold, networkId: networkId, genesis: genesis.Sha256, tip: tip}, nil
+	return &StorageExportSnapshot{StorageExportFrozen: hold, networkId: networkId, genesis: genesis.Sha256, tip: tip, state: state}, nil
 }
 
 // The log a set of objects holds for networkId, replayed by the log's own reader under this build's keyless rules:
@@ -787,13 +798,9 @@ func (self *StorageExportSnapshot) Tip() *bridge.AuthPin {
 	return self.tip
 }
 
-// When the hold began, by the holder's clock.
-func (self *StorageExportSnapshot) Time() time.Time {
-	return self.StorageExportHold.Time()
-}
-
-// `ur storage export` and the storage screen's export (a plain act: it changes no store): the store this device holds
-// into folder, its manifest signed by this device's identity key. See the file header.
+// `ur storage export` and the storage screen's export (a plain act: it changes no store): the store this device holds,
+// or on an Owner's consented device the one another holds, into folder, its manifest signed by this device's identity
+// key. See the file header.
 func (self *Sidecar) StorageExport(ctx context.Context, folder StorageFolder, progress func(StorageExportProgress)) (*StorageExportResult, error) {
 	if folder == nil {
 		return nil, errors.New("storage export: a folder is required")
@@ -802,10 +809,15 @@ func (self *Sidecar) StorageExport(ctx context.Context, folder StorageFolder, pr
 	if storage := self.storageComponent(); storage != nil {
 		service = storage.Service()
 	}
+	var snapshot *StorageExportSnapshot
+	var settings *StorageExportSettings
+	var err error
 	if service == nil {
-		return nil, ErrStorageExportIncomplete
+		snapshot, err = self.remoteExportSnapshot(ctx)
+	} else {
+		settings = service.ExportSettings()
+		snapshot, err = service.ExportSnapshot(ctx)
 	}
-	snapshot, err := service.ExportSnapshot(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -817,6 +829,6 @@ func (self *Sidecar) StorageExport(ctx context.Context, folder StorageFolder, pr
 			return self.Sign(StorageExportManifestPurpose, bridge.SignedType_SIGNED_EVS_STORE_MANIFEST, body, nil)
 		},
 		Progress: progress,
-		Settings: service.ExportSettings(),
+		Settings: settings,
 	})
 }

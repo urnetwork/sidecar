@@ -169,6 +169,8 @@ const (
 const (
 	approvalComputeAutoRuleFirst uint32 = 1
 	approvalComputeAutoRuleLast  uint32 = 10
+	// What would leave holds a secret, or carries a value the person redacted (§37.8), which the card names by its kind.
+	approvalComputeAutoRuleSecret uint32 = 9
 )
 
 // The rows, version 5's alone, which canonicalActionKindRows appends: §16.3's field list read per kind (D-CACL-5).

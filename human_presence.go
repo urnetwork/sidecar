@@ -89,7 +89,7 @@ func humanInputDialogAnswer(request *HumanInputRequest, answer *HumanInputAnswer
 		}
 		if len(value) == 0 || len(value) > DefaultHumanInputSettings().ValueByteCount || !utf8.Valid(value) ||
 			(use != "" && use != HumanInputUseRun && use != HumanInputSave) || (field.Kind == "code" && use != "") ||
-			(use == HumanInputSave && !request.CanSave(field)) {
+			(use == HumanInputUseRun && !request.CanUseForRun(field)) || (use == HumanInputSave && !request.CanSave(field)) {
 			return false
 		}
 	}
@@ -129,8 +129,12 @@ func (self *Sidecar) humanInputRefusal(ctx context.Context) error {
 		return ErrHumanInputUnavailable
 	}
 	own := authority.Admission(identity.SidecarId)
+	if own == nil {
+		return ErrHumanInputUnavailable
+	}
 	names, err := self.computeConfigSidecarNames(ctx)
-	if own == nil || err != nil {
+	if err != nil {
+		loggerOrDefault(self.log).Warningf("[human]the devices' names do not read, so a refusal names none: %v", err)
 		return ErrHumanInputUnavailable
 	}
 	devices := self.otherDevices()
@@ -143,6 +147,21 @@ func (self *Sidecar) humanInputRefusal(ctx context.Context) error {
 		return ErrHumanInputUnavailable
 	}
 	return fmt.Errorf("%w, such as %s", ErrHumanInputUnavailable, name)
+}
+
+// What the person calls this device, as the config names it. Empty while the
+// names are not held or do not read, where a record has the id alone.
+func (self *Sidecar) humanInputOwnName(ctx context.Context) string {
+	identity := self.currentIdentity()
+	if identity == nil {
+		return ""
+	}
+	names, err := self.computeConfigSidecarNames(ctx)
+	if err != nil {
+		loggerOrDefault(self.log).Warningf("[human]the devices' names do not read, so a private input's record names none: %v", err)
+		return ""
+	}
+	return names[identity.SidecarId]
 }
 
 // The named device whose presence key the member registered last, empty for

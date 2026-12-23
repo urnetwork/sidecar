@@ -21,6 +21,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 )
 
 // The app's classifier as a SafetyScorer (see the file comment).
@@ -98,27 +99,23 @@ func (self *safetyHostScorer) classify(ctx context.Context, handle int64, batch 
 	if err != nil {
 		return nil, err
 	}
-	type answered struct {
-		logitsJson string
-		err        error
-	}
-	// buffered, so a call given up ends when the host returns
-	result := make(chan answered, 1)
+	var logitsJson string
+	var refused error
+	// closed after both are written, so a call given up ends when the host returns and touches nothing read here
+	answered := make(chan struct{})
 	go func() {
-		logitsJson, err := self.host.Classify(handle, idsJson)
-		result <- answered{logitsJson: logitsJson, err: err}
+		defer close(answered)
+		logitsJson, refused = self.host.Classify(handle, idsJson)
 	}()
-	select {
-	case answer := <-result:
-		if answer.err != nil {
-			return nil, safetyUnavailable("the app's classifier refused: %s", answer.err)
-		}
-		return parseSafetyLogitsJson([]byte(answer.logitsJson), len(batch))
-	case <-self.clock.After(self.settings.DecisionTimeout):
+	switch err := WaitRegistered(ctx, self.clock, safetyDecisionWait(self.clock, self.settings.DecisionTimeout), answered, nil); {
+	case errors.Is(err, ErrHarnessWaitDeadline):
 		return nil, safetyUnavailable("the app's classifier did not answer in %s", self.settings.DecisionTimeout)
-	case <-ctx.Done():
+	case err != nil:
 		return nil, safetyUnavailable("the app's classifier call was cancelled")
+	case refused != nil:
+		return nil, safetyUnavailable("the app's classifier refused: %s", refused)
 	}
+	return parseSafetyLogitsJson([]byte(logitsJson), len(batch))
 }
 
 // See SafetyScorer.

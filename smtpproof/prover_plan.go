@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"strconv"
-	"strings"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -266,15 +265,8 @@ func (self *proverRun) noteReply(command int, reply *smtpReply) {
 		code = 0
 	}
 	self.replyCodes = append(self.replyCodes, uint32(code))
-	// Only a leading enhanced status of the corresponding reply class
-	// wakes the local check. The rest of a line can contain an address.
 	for i, line := range reply.lines {
-		status, _, _ := strings.Cut(line, " ")
-		if i >= len(reply.lineCodes) || len(reply.lineCodes[i]) != 3 || len(status) == 0 || status[0] != reply.lineCodes[i][0] {
-			continue
-		}
-		switch status {
-		case "5.7.26", "4.7.27", "5.7.27", "5.7.515":
+		if i < len(reply.lineCodes) && sidecar.SmtpReplyChecksMailRecords(reply.lineCodes[i], line) {
 			self.checkMailRecords = true
 		}
 	}

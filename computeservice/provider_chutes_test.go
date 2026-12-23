@@ -303,8 +303,8 @@ func TestComputeChutesProviderRelaysOneInstancesEvidence(t *testing.T) {
 	}
 }
 
-// The usage lookup and the catalog read are refused, never answered unknown or empty, and Chutes' payment and balance
-// stay unbuilt here: no payment, the balance not offered.
+// The usage lookup and, until a capture confirms its names, the catalog read are refused, never answered unknown or
+// empty, and Chutes' payment and balance stay unbuilt here: no payment, the balance not offered.
 func TestComputeChutesProviderRefusesItsUnbuiltCalls(t *testing.T) {
 	ctx := context.Background()
 	w := newTestTeeRelay(t)
@@ -313,7 +313,7 @@ func TestComputeChutesProviderRefusesItsUnbuiltCalls(t *testing.T) {
 	if usage, err := provider.Usage(ctx, "served"); err == nil || usage != nil || !errors.Is(err, errComputeChutesProvider) {
 		t.Errorf("the usage lookup answered %v, %v", usage, err)
 	}
-	if catalog, err := provider.Catalog(ctx); err == nil || catalog != nil {
+	if catalog, err := provider.Catalog(ctx); !errors.Is(err, errComputeChutesCatalogUnconfirmed) || catalog != nil {
 		t.Errorf("the catalog read answered %v, %v", catalog, err)
 	}
 	if provider.Payment().Method != ComputeProviderPaymentDirect {

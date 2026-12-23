@@ -113,6 +113,10 @@ type SidecarInstance struct {
 	lastUseMillis        atomic.Int64
 	lastUseElapsedMillis atomic.Int64
 	holdCount            atomic.Int64
+	// What idle means where a daemon serves the instance (SetAutoLockRule). Nil in an app's own.
+	autoLockRule atomic.Pointer[SidecarAutoLockRule]
+	// The instance locked itself, and nobody has opened or locked it since.
+	autoLocked atomic.Bool
 
 	stateLock sync.Mutex
 	// Nil once sidecar.json fails to decode, which holds this instance at Failed.
@@ -716,6 +720,27 @@ func (self *SidecarInstance) removeTreeWithLock(prefix string) error {
 	return nil
 }
 
+// What idle means for a daemon's instance (owner decision 284). The daemon follows its networks, syncs and searches with
+// nobody at it, so its own keychain calls say nothing of the person; the requests on its local sockets do.
+type SidecarAutoLockRule struct {
+	// When the last request came on a local socket.
+	LastRequest func() time.Time
+	// Whether the daemon is busy (§5.8), which keeps the keychain open. Asked with no lock of the instance's held.
+	Busy func() bool
+}
+
+// Has the instance count idle time by rule, in place of its keychain calls. A hold still counts.
+func (self *SidecarInstance) SetAutoLockRule(rule *SidecarAutoLockRule) {
+	self.autoLockRule.Store(rule)
+}
+
+// Opens the keychain again where it locked itself and the key store holds U, as the next local request does (owner
+// decision 284), and answers whether it did. One the person locked waits for the person, and one the pass alone opens
+// waits for the pass.
+func (self *SidecarInstance) Reopen() bool {
+	return self.autoLocked.Load() && self.Unlock(nil) == nil
+}
+
 // Marks a use of the keychain, which is what holds off auto-lock. Costs two atomic stores.
 func (self *SidecarInstance) touch() {
 	now := self.now()
@@ -724,8 +749,8 @@ func (self *SidecarInstance) touch() {
 }
 
 // Keeps auto-lock off until the answer is called: for work that must keep serving with no keychain call
-// to show for it. What counts as busy is core-types-auto-lock.md's to settle. Until then nothing but a
-// keychain call or a hold counts.
+// to show for it. An app's instance counts a keychain call or a hold as use, and a daemon's its requests
+// (SetAutoLockRule) or a hold.
 func (self *SidecarInstance) Hold() func() {
 	self.holdCount.Add(1)
 	var once sync.Once
@@ -741,6 +766,7 @@ func (self *SidecarInstance) Hold() func() {
 func (self *SidecarInstance) Lock() {
 	self.operationLock.Lock()
 	defer self.operationLock.Unlock()
+	self.autoLocked.Store(false)
 	self.lockWithLock()
 }
 
@@ -782,35 +808,53 @@ func (self *SidecarInstance) idleRemaining() time.Duration {
 		return self.settings.AutoLockTimeout
 	}
 	now := self.now()
-	idleMillis := max(now.UnixMilli()-self.lastUseMillis.Load(), now.Sub(self.startedAt).Milliseconds()-self.lastUseElapsedMillis.Load())
+	lastUseMillis, lastUseElapsedMillis := self.lastUseMillis.Load(), self.lastUseElapsedMillis.Load()
+	if rule := self.autoLockRule.Load(); rule != nil {
+		lastRequest := rule.LastRequest()
+		lastUseMillis, lastUseElapsedMillis = lastRequest.UnixMilli(), lastRequest.Sub(self.startedAt).Milliseconds()
+	}
+	idleMillis := max(now.UnixMilli()-lastUseMillis, now.Sub(self.startedAt).Milliseconds()-lastUseElapsedMillis)
 	return max(self.settings.AutoLockTimeout-time.Duration(idleMillis)*time.Millisecond, 0)
 }
 
 // Auto-lock: waits out the idle time while the instance is open, and sleeps on its state otherwise. Each
-// wake either locks, which ends the timer, or finds use, which sets a later one, so this never spins.
+// wake either locks, which ends the timer, or finds use, which sets a later one, so this never spins. A busy daemon is
+// asked again a full timeout later.
 func (self *SidecarInstance) run() {
+	busy := func() bool {
+		rule := self.autoLockRule.Load()
+		return rule != nil && self.idleRemaining() == 0 && rule.Busy()
+	}
 	lockIfIdle := func() {
 		self.operationLock.Lock()
 		defer self.operationLock.Unlock()
 		if self.state.Value() == SidecarInstanceOpen && self.idleRemaining() == 0 {
-			if self.log.V(1).Enabled() {
-				self.log.Infof("[keys]auto-lock after %v idle", self.settings.AutoLockTimeout)
-			}
+			self.log.Infof("[keys]auto-lock after %v idle", self.settings.AutoLockTimeout)
+			// first, so a request that finds it locked opens it again
+			self.autoLocked.Store(true)
 			self.lockWithLock()
 		}
 	}
+	held := false
 	for {
 		state, changed := self.state.Get()
 		var expired <-chan time.Time
 		if state == SidecarInstanceOpen {
-			expired = self.after(self.idleRemaining())
+			remaining := self.idleRemaining()
+			if held {
+				remaining = self.settings.AutoLockTimeout
+			}
+			expired = self.after(remaining)
 		}
 		select {
 		case <-self.ctx.Done():
 			return
 		case <-changed:
+			held = false
 		case <-expired:
-			lockIfIdle()
+			if held = busy(); !held {
+				lockIfIdle()
+			}
 		}
 	}
 }

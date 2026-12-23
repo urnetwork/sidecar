@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -257,6 +258,37 @@ func TestDirectoryDecideApprovalReachesItsRequester(t *testing.T) {
 	// a device that decides nothing for the target, and a read_only one, are refused before anything is journaled
 	if _, err := env.decide(env.requester, filed.RequestId, true); !errors.Is(err, sidecar.ErrDirectoryDecideNotEligible) && !errors.Is(err, sidecar.ErrDirectoryRequestDecided) {
 		t.Fatalf("the requester's own approval answered %v", err)
+	}
+}
+
+// A person who answered a request is asked it no more on that device, though its notice still reads pending until the
+// device's next sync reads the entry back; an admin who has not answered is asked still. A decision that stopped before
+// its entry leaves the request to be answered.
+func TestDirectoryDecideAsksNoMoreOnceAnswered(t *testing.T) {
+	env := newTestDecideEnv(t)
+	second := env.secondApprover()
+	filed := env.mustFile(env.requester, env.ask())
+	statements := env.statements[env.approver.writer.sidecarId]
+	statements.fileErr, statements.fileErrors = errors.New("the api did not answer"), 1
+	if _, err := env.decide(env.approver, filed.RequestId, true); err == nil {
+		t.Fatal("a decision whose statement was not filed came through")
+	}
+	if view := env.request(env.approver, filed.RequestId); view.State != sidecar.DirectoryRequestPending || !view.Decidable {
+		t.Fatalf("the request after a decision that stopped: %+v", view)
+	}
+	decided, err := env.decide(env.approver, filed.RequestId, true)
+	if err != nil || decided.Step < sidecar.DirectoryDecideStepEntry {
+		t.Fatalf("decided %+v, %v", decided, err)
+	}
+	if decided.Finished() {
+		t.Fatal("the notice was written before the entry was read back, so this test shows nothing")
+	}
+	if view := env.request(env.approver, filed.RequestId); view.State != sidecar.DirectoryRequestPending || view.Decidable {
+		t.Fatalf("the request on the device that answered it: %+v", view)
+	}
+	second.mustSync(t)
+	if view := env.request(second, filed.RequestId); !view.Decidable {
+		t.Fatalf("the request on an admin's device that has not answered: %+v", view)
 	}
 }
 
@@ -708,5 +740,81 @@ func TestDirectoryDecideTwoApproverReachRule(t *testing.T) {
 	env.upkeep(env.requester)
 	if len(spent.activated) != 1 {
 		t.Fatal("a reach approval was spent twice")
+	}
+}
+
+// A worker's request whose approval is the grant itself (§8.8): its approvers decide the bridge_forward their rule
+// takes, its end the grant's, over the ports the request names; the endorsement stays the access_request; and the
+// requester's receipt spends that same grant once.
+func TestDirectoryDecideWorkerGrant(t *testing.T) {
+	env := newTestDecideEnv(t)
+	workerWriter := env.world.memberWriter(sidecar.NewId())
+	target := &protocol.RequestTarget{SidecarId: workerWriter.sidecarId.Bytes(), TcpPorts: []uint32{8080}}
+	targetText, err := sidecar.DirectoryNoticeTarget(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.world.directoryFixture.ReachApprovers = map[string]*sidecar.DirectoryApprovers{targetText: {MemberIds: []sidecar.Id{env.approverMember}, Count: 1}}
+	env.world.publish()
+	worker := env.world.device(workerWriter)
+	worker.client.BindWorker(&sidecar.DirectoryWorkerBinding{
+		Host: sidecar.DirectoryWorkerHostDaemon,
+		Services: &testWorkerServices{serving: &sidecar.DirectoryWorkerServing{
+			Services: []*sidecar.DirectoryWorkerService{{Kind: sidecar.DirectoryServiceKindBridgePort, Name: "tcp:8080"}},
+		}},
+		TeamWorkers: func() (bool, bool) { return true, true },
+	})
+	if _, err := worker.client.Worker().Maintain(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	worker.flush(t)
+
+	requesterId, approverId := env.requester.writer.sidecarId, env.approver.writer.sidecarId
+	expiresMillis := env.world.clock.Now().Add(time.Hour).UnixMilli()
+	ruleId := bytes.Repeat([]byte{0x51}, 32)
+	var granted *sidecar.StoredCanonicalAction
+	requesterBinding := env.binding(env.requester)
+	spent := &testReachReceipts{testReceipts: env.receipts[requesterId]}
+	requesterBinding.Sealer, requesterBinding.Opener, requesterBinding.Receipts = testDetailSeal{}, testDetailSeal{}, spent
+	requesterBinding.Grant = func(ctx context.Context, access *sidecar.DirectoryAccess) (*sidecar.StoredCanonicalAction, error) {
+		action, detail, err := sidecar.DirectoryAccessAction(access)
+		if err != nil {
+			return nil, err
+		}
+		granted, err = testDetailSeal{}.SealActionDetail(ctx, &protocol.CanonicalAction{
+			Kind: uint32(sidecar.SidecarActionForward), Version: 4, RuleId: ruleId, Subject: access.Subject.Bytes(),
+			GrantDst: action.GetGrantDst(), GrantAllow: action.GetGrantAllow(), ExpiresMillis: expiresMillis,
+		}, detail)
+		return granted, err
+	}
+	env.requester.client.BindRequests(requesterBinding)
+	reach := &testReachStatements{testStatements: env.statements[approverId], world: env.world, key: env.approver.writer.key, memberId: env.approverMember}
+	ledger, err := sidecar.NewApprovalLedger(env.ledgers[approverId].Root(), sidecar.DefaultSidecarSettings().Mcp, env.world.clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approverBinding := env.binding(env.approver)
+	approverBinding.Journal, approverBinding.Statements, approverBinding.Receipts = ledger, reach, env.receipts[approverId]
+	approverBinding.Sealer, approverBinding.Opener = testDetailSeal{}, testDetailSeal{}
+	env.approver.client.BindRequests(approverBinding)
+
+	env.requester.mustSync(t)
+	ask := env.ask()
+	ask.Target, ask.Role = target, uint32(protocol.AclAction_ACL_ACTION_DIAL)
+	filed := env.mustFile(env.requester, ask)
+	view := env.request(env.approver, filed.RequestId)
+	if granted == nil || !bytes.Equal(view.Request.GetApproval().GetCanonicalAction(), granted.Bytes) || view.Request.GetGrantExpiresMillis() != expiresMillis {
+		t.Fatalf("the approval carries %+v", view.Request)
+	}
+	if decided := env.mustDecide(env.approver, filed.RequestId, true); decided.Ended != sidecar.DirectoryDecideWritten || reach.reachCount != 1 {
+		t.Fatalf("the approval ended %+v after %d signatures", decided, reach.reachCount)
+	}
+	env.upkeep(env.requester)
+	env.upkeep(env.requester)
+	if len(spent.activated) != 1 || len(spent.activated[0]) != 1 {
+		t.Fatalf("the spend took %v", spent.activated)
+	}
+	if view := env.request(env.requester, filed.RequestId); view.State != sidecar.DirectoryRequestApproved {
+		t.Fatalf("the requester reads %s", view.State)
 	}
 }

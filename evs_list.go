@@ -81,7 +81,7 @@ func (self *EvsRepo) List(ctx context.Context, args *EvsReadArgs) (*EvsListing, 
 }
 
 // List's reading, past the listeners kind's refusal of a generic view, for a caller that takes no listed entry as a
-// verified slot (listeners_merge.go).
+// verified slot (listeners_repo_file.go).
 func (self *EvsRepo) list(ctx context.Context, args *EvsReadArgs) (*EvsListing, error) {
 	refId, err := self.resolveRefId(ctx, args.RefName, args.RefId)
 	if err != nil {
@@ -125,8 +125,11 @@ func (self *EvsRepo) list(ctx context.Context, args *EvsReadArgs) (*EvsListing, 
 		return nil, ErrEvsOverlayBase
 	case args.Path == "" && verified.Absent:
 		// a ref no top-level name was written to: an empty root
-		return &EvsListing{RefId: refId, Path: args.Path, HeadVersion: result.head.Version}, nil
+		return &EvsListing{RefId: refId, Path: args.Path, HeadVersion: result.head.Version, headChain: result.head.Chain}, nil
 	case verified.Removal != nil, verified.Absent:
+		if keep != nil && verified.Removal == nil {
+			keep(ctx, result, verified, nil)
+		}
 		return nil, ErrEvsPathAbsent
 	case verified.Entry.GetKind() != uint32(protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY):
 		return nil, fmt.Errorf("%w: a file, which ReadHead reads", ErrEvsTokenInvalid)
@@ -138,7 +141,7 @@ func (self *EvsRepo) list(ctx context.Context, args *EvsReadArgs) (*EvsListing, 
 	if err != nil {
 		return nil, err
 	}
-	listing := &EvsListing{RefId: refId, Path: args.Path, HeadVersion: result.head.Version}
+	listing := &EvsListing{RefId: refId, Path: args.Path, HeadVersion: result.head.Version, headChain: result.head.Chain}
 	cached := &evsListedDirectory{headVersion: result.head.Version, rows: map[string]*evsListedRow{}}
 	for token, row := range opened {
 		cached.rows[string(row.name)] = &evsListedRow{kind: row.kind, epoch: row.epoch, token: token}

@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -139,14 +140,70 @@ func TestTwoDaemonsOneLock(t *testing.T) {
 	second.shutdown()
 }
 
-// A ur of another version is refused with the daemon's version, so a just-upgraded ur restarts the daemon rather
-// than relaying through it.
+// A ur of another version is refused with the daemon's version in every mode but hook, so a just-upgraded ur restarts
+// the daemon rather than relaying through it.
 func TestVersionSkewRefused(t *testing.T) {
 	started := startTestDaemon(t, nil)
-	_, err := DialDaemon(context.Background(), started.socketPath, &DaemonHello{Mode: DaemonModeControl, Version: "another-version"})
-	refusal := &DaemonHelloRefusal{}
-	if !errors.As(err, &refusal) || refusal.Code != DaemonHelloErrorVersionSkew || refusal.Version != testDaemonVersion {
-		t.Fatalf("%v", err)
+	for _, hello := range []*DaemonHello{
+		{Mode: DaemonModeMcp},
+		{Mode: DaemonModeControl},
+		{Mode: DaemonModeGit, Repo: "k7q2m9/repo", Service: daemonGitUploadPack},
+		{Mode: DaemonModeGitHook, Service: daemonGitHookPreReceive},
+		{Mode: DaemonModeSocket, Socket: "k7q2m9:db/primary"},
+		{Mode: DaemonModeHarnessRpc, RpcMode: "manage", RpcHarness: "ur"},
+	} {
+		hello.Version = "another-version"
+		_, err := DialDaemon(context.Background(), started.socketPath, hello)
+		refusal := &DaemonHelloRefusal{}
+		if !errors.As(err, &refusal) || refusal.Code != DaemonHelloErrorVersionSkew || refusal.Version != testDaemonVersion {
+			t.Errorf("mode %s: %v", hello.Mode, err)
+		}
+	}
+}
+
+// Between an update and the daemon's restart the hooks of the new release tell the old daemon their events, and reach
+// nothing else of it: no other method that a hook of the daemon's own version reaches, and none it does not have.
+func TestVersionSkewTakesHookEventsAlone(t *testing.T) {
+	started := startTestDaemon(t, nil)
+	ran := make(chan string, 8)
+	for _, name := range []string{daemonHookMethod, "synthetic.read"} {
+		if err := started.daemon.RegisterMethod(&DaemonMethod{Name: name, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+			ran <- call.Hello.Version + " " + name
+			return "ok", nil
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	call := func(version string, method string) error {
+		t.Helper()
+		client, err := DialDaemon(context.Background(), started.socketPath, &DaemonHello{Mode: DaemonModeHook, Version: version})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer client.Close()
+		return client.Call(context.Background(), method, nil, false, nil)
+	}
+	for _, method := range []string{"synthetic.read", "synthetic.missing"} {
+		var refusal *DaemonRpcError
+		if err := call("another-version", method); !errors.As(err, &refusal) || refusal.Code != DaemonRpcFailedPrecondition {
+			t.Errorf("another version's hook asked for %s: %v", method, err)
+		}
+	}
+	for _, version := range []string{"another-version", testDaemonVersion} {
+		if err := call(version, daemonHookMethod); err != nil {
+			t.Errorf("a hook event of %s: %v", version, err)
+		}
+	}
+	if err := call(testDaemonVersion, "synthetic.read"); err != nil {
+		t.Errorf("the daemon's own version asked for synthetic.read: %v", err)
+	}
+	close(ran)
+	took := []string{}
+	for each := range ran {
+		took = append(took, each)
+	}
+	if want := []string{"another-version " + daemonHookMethod, testDaemonVersion + " " + daemonHookMethod, testDaemonVersion + " synthetic.read"}; !slices.Equal(took, want) {
+		t.Errorf("the daemon ran %q, want %q", took, want)
 	}
 }
 
@@ -364,5 +421,78 @@ func TestRequestTimeoutAnswers(t *testing.T) {
 	rpcErr := &DaemonRpcError{}
 	if !errors.As(err, &rpcErr) || rpcErr.Code != DaemonRpcTimeout {
 		t.Fatalf("%v", err)
+	}
+}
+
+// A Long method's work runs on past the request bound, as an import of a large repository does, and is stopped once its
+// caller is gone, as by a Ctrl-C in ur (STORE-3).
+func TestLongMethodRunsWhileItsCallerWaits(t *testing.T) {
+	clock := newTokenTestClock()
+	started := startTestDaemon(t, func(settings *DaemonSettings) {
+		settings.Clock = clock
+	})
+	entered, release, ended := make(chan struct{}, 2), make(chan struct{}), make(chan error, 2)
+	if err := started.daemon.RegisterMethod(&DaemonMethod{Name: "synthetic.long", Long: true, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+		entered <- struct{}{}
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		ended <- ctx.Err()
+		return true, ctx.Err()
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	call := func(client *DaemonClient) <-chan error {
+		result := make(chan error, 1)
+		go func() { result <- client.Call(context.Background(), "synthetic.long", nil, false, nil) }()
+		<-entered
+		return result
+	}
+	finished := call(dialTestDaemon(t, started, DaemonModeControl))
+	clock.Advance(24 * time.Hour)
+	release <- struct{}{}
+	if err := <-finished; err != nil {
+		t.Fatalf("a day's work was not answered: %v", err)
+	}
+	if err := <-ended; err != nil {
+		t.Fatalf("a day's work was stopped: %v", err)
+	}
+	left := dialTestDaemon(t, started, DaemonModeControl)
+	stopped := call(left)
+	left.Close()
+	if err := <-ended; !errors.Is(err, context.Canceled) {
+		t.Fatalf("the work ran on with no caller: %v", err)
+	}
+	<-stopped
+}
+
+// A Finishes method's work runs on past the request bound and past its caller, as a confirmed launch does once a machine
+// was asked for (ATTACH-16).
+func TestFinishesMethodRunsOnWithoutItsCaller(t *testing.T) {
+	clock := newTokenTestClock()
+	started := startTestDaemon(t, func(settings *DaemonSettings) {
+		settings.Clock = clock
+	})
+	entered, release, ended := make(chan struct{}, 1), make(chan struct{}), make(chan error, 1)
+	if err := started.daemon.RegisterMethod(&DaemonMethod{Name: "synthetic.finishes", Finishes: true, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+		entered <- struct{}{}
+		<-call.SessionDone
+		<-release
+		ended <- ctx.Err()
+		return true, ctx.Err()
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	caller := dialTestDaemon(t, started, DaemonModeControl)
+	left := make(chan error, 1)
+	go func() { left <- caller.Call(context.Background(), "synthetic.finishes", nil, false, nil) }()
+	<-entered
+	clock.Advance(2 * started.daemon.settings.Local.RequestTimeout)
+	caller.Close()
+	<-left
+	release <- struct{}{}
+	if err := <-ended; err != nil {
+		t.Fatalf("the work was stopped: %v", err)
 	}
 }

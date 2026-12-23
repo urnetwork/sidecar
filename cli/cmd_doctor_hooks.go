@@ -26,9 +26,11 @@ type urDoctorSources struct {
 	HookMillis int64 `json:"hook_millis,omitempty"`
 }
 
-// Only this device's trusted rows from the personal log enter the diagnostic.
+// Only the rows this device wrote in the personal log enter the diagnostic. A session no hook has bound is tainted from
+// its first call, so its row reads untrusted, and it is the one the diagnostic looks for: of such a row it takes the
+// source codes and a harness name that ur hooks, and no other word. Reading one taints the caller's runs first.
 func (self *urDoctorActivity) observe(row *sidecar.RecordCoverageRow) {
-	if row == nil || row.Stub || row.Trust != sidecar.RecordTrustOwn {
+	if row == nil || row.Stub || !row.Local {
 		return
 	}
 	if !row.Ended {
@@ -68,12 +70,18 @@ func urDoctorHooksMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	}
 	return []*sidecar.DaemonMethod{{Name: urMethodDoctorHooks, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 		activity := &urDoctorActivity{}
+		pid := urCallPid(call)
 		for _, network := range hosting.hosted() {
 			projection, err := network.Sidecar.RecordProjection()
 			if err != nil {
 				continue
 			}
-			args := &sidecar.RecordCoverageArgs{Logs: []string{sidecar.RecordProjectionLogVault}}
+			args := &sidecar.RecordCoverageArgs{
+				Logs: []string{sidecar.RecordProjectionLogVault},
+				// a caller whose process cannot be read gets no untrusted row
+				Untrusted: 0 < pid,
+				Taint:     func() error { return network.Sidecar.TaintAncestorRuns(ctx, pid) },
+			}
 			for ctx.Err() == nil {
 				page, err := projection.Coverage(ctx, args)
 				if err != nil {

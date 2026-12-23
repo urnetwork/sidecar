@@ -3,13 +3,12 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/docopt/docopt-go"
 
@@ -39,21 +38,9 @@ func init() {
 }
 
 // Use a portable zone name from the device. A missing name calls for an
-// explicit choice. Never interpret a local offset as a portable zone.
+// explicit choice.
 func urProgramScheduleZone(zone string) string {
-	if zone != "" {
-		return zone
-	}
-	if local := time.Local.String(); local != "Local" {
-		return local
-	}
-	path, err := os.Readlink("/etc/localtime")
-	if err == nil {
-		if _, name, ok := strings.Cut(path, "/zoneinfo/"); ok {
-			return name
-		}
-	}
-	return ""
+	return cmp.Or(zone, sidecar.ProgramLocalZone())
 }
 
 // The CLI starts with no preapproved outward scope, and the daemon asks

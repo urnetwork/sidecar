@@ -114,6 +114,9 @@ const (
 // One EvsAccess answer: the rights, and what gave the strongest of them or why there are none.
 type AclEvsAccess struct {
 	Rights AclEvsRights
+	// The deposit among Rights is §16.8's receipt deposit alone, which a reader of an owner-bound repo has by reading it.
+	// Not so for a mail receiver there, which a rule on the repo or tag:mail's kind default gives a deposit too.
+	ReceiptsOnly bool
 	AclDecision
 }
 
@@ -181,6 +184,20 @@ func aclRepoKindAgentRepos(kind protocol.RepoKind) bool {
 // What a run there may do with mail it reads is its Harness's to hold (§7.8's private mark), never this rule's.
 func aclRepoKindEnclaveShared(kind protocol.RepoKind) bool {
 	return aclRepoKindAgentRepos(kind) || kind == protocol.RepoKind_REPO_KIND_SECRET || kind == protocol.RepoKind_REPO_KIND_MAILBOX
+}
+
+// What an agents' enclave holds in a repo of its network's, by the kind defaults of every admitted sidecar: it reads and
+// writes the directory (D-ACL-24), the listeners repo (DESIGN-COMPUTE §26.6) and the Team inbox (DESIGN-COMPUTE §20.4),
+// and deposits in the Team record as a tagged subject (§8.5). It administers none, and any other repo gives it nothing here.
+// Its admission is never read_only or ephemeral (DESIGN-COMPUTE §11.4), the two that narrow these defaults.
+func aclEnclaveNetworkRights(repo *aclRepoState) AclEvsRights {
+	switch {
+	case repo.kind == protocol.RepoKind_REPO_KIND_DIRECTORY, aclRepoKindListeners(repo.kind), AclRepoIsTeamInbox(repo.row):
+		return AclEvsRead | AclEvsWrite
+	case repo.kind == protocol.RepoKind_REPO_KIND_TEAM_RECORD:
+		return AclEvsDeposit
+	}
+	return 0
 }
 
 // The owner-bound kinds, whose readers only the owner's consent adds (§8.5, owner decision 126): vault, mailbox and
@@ -259,6 +276,8 @@ func aclRepoKindTakesGrants(kind protocol.RepoKind) bool {
 type aclEvsAccumulator struct {
 	rights   AclEvsRights
 	decision AclDecision
+	// A rule on the repo or tag:mail's kind default gives a deposit there, as they do to a mail receiver.
+	receives bool
 }
 
 // The rank of a right set: the strongest right it holds.
@@ -350,6 +369,13 @@ func (self *AclState) sidecarEvsAccess(sidecar *aclSidecarState, repoId Id, audi
 				return AclEvsAccess{
 					AclDecision: AclDecision{Allowed: true, Reason: AclReasonKindDefault},
 					Rights:      AclEvsRead,
+				}
+			case aclEnclaveNetworkRights(repo) != 0:
+				// The network's own repos, whose kind defaults name every admitted sidecar and which, like the config's, its row
+				// never reaches below.
+				return AclEvsAccess{
+					AclDecision: AclDecision{Allowed: true, Reason: AclReasonKindDefault},
+					Rights:      aclEnclaveNetworkRights(repo),
 				}
 			case aclRepoKindEnclaveShared(repo.kind) && repo.ownerId == sidecar.memberId && self.sidecarEvsConsented(sidecar, repo):
 				// Its Harness's agents keep their cards, status and messages in its sponsor's agents and agent repos, and its
@@ -465,6 +491,7 @@ func (self *AclState) sidecarEvsAccess(sidecar *aclSidecarState, repoId Id, audi
 	}
 
 	self.addRuleRights(&accumulator, sidecar, repoId, repo, nowMs)
+	self.addMailIndexerRights(&accumulator, sidecar, repo, nowMs)
 	if repo.takesGrants() {
 		self.addAccessLogRights(&accumulator, sidecar, repo, nowMs)
 	}
@@ -484,7 +511,9 @@ func (self *AclState) sidecarEvsAccess(sidecar *aclSidecarState, repoId Id, audi
 	}
 	// the kinds §16.8's receipts go to; a Team scope's own mailcfg, owner-bound by its row, takes no deposit (QD-1107)
 	receiptKind := aclRepoKindOwnerBound(repo.kind)
+	receiptsOnly := false
 	if receiptKind && rights.Has(AclEvsRead) && !rights.Has(AclEvsWrite) {
+		receiptsOnly = !accumulator.receives
 		rights |= AclEvsDeposit
 	}
 	if sidecar.readOnly {
@@ -493,7 +522,7 @@ func (self *AclState) sidecarEvsAccess(sidecar *aclSidecarState, repoId Id, audi
 			rights = 0
 		case receiptKind:
 			// r with the receipt deposit, in a repo it reads and never writes
-			rights = AclEvsRead | AclEvsDeposit
+			rights, receiptsOnly = AclEvsRead|AclEvsDeposit, true
 		default:
 			// r alone: no receipt goes here, and no other deposit is its (QD-1183)
 			rights = AclEvsRead
@@ -503,7 +532,7 @@ func (self *AclState) sidecarEvsAccess(sidecar *aclSidecarState, repoId Id, audi
 		return AclEvsAccess{AclDecision: aclDeny(AclReasonNoGrant)}
 	}
 	accumulator.decision.Allowed = true
-	return AclEvsAccess{Rights: rights, AclDecision: accumulator.decision}
+	return AclEvsAccess{Rights: rights, ReceiptsOnly: receiptsOnly, AclDecision: accumulator.decision}
 }
 
 // EvsAccess on the network's listeners repo (DESIGN-COMPUTE §26.6), the caller having found the sidecar admitted and not
@@ -557,9 +586,21 @@ func (self *AclState) standingRepoAdmin(sidecar *aclSidecarState, repo *aclRepoS
 	case repo.ownerBound():
 		return repo.admins[sidecar.id] && sidecar.memberId == repo.ownerId && repo.consents[sidecar.id] && self.sidecarConsented(sidecar)
 	case aclRepoKindTakesGrants(repo.kind):
-		return repo.admins[sidecar.id]
+		return repo.administeredBy(sidecar)
 	}
 	return false
+}
+
+// Whether the sidecar's standing RepoAdmin row in the repo counts. It does in every repo but the network's admin inbox,
+// whose mail is its Owners' and Admins' alone (§8.5, §15.8, Q-UI-5): there it counts only while the sidecar is an
+// untagged device of one, so a member's change of role ends the way in of the device that made the inbox at that
+// position, as it ends autogroup:admin's reader grant, and waits for no RepoAdmin{remove}.
+func (self *aclRepoState) administeredBy(sidecar *aclSidecarState) bool {
+	if !self.admins[sidecar.id] {
+		return false
+	}
+	return self.row.GetInbox() != protocol.RepoInbox_REPO_INBOX_ADMIN ||
+		sidecar.autogroups&aclAutogroupBit(protocol.AclAutogroup_ACL_AUTOGROUP_ADMIN) != 0
 }
 
 // The position of the sidecar's standing RepoAdmin row in the repo's access log, zero when it holds none, as a
@@ -632,7 +673,9 @@ func (self *AclState) sidecarMarkedMailSend(sidecar *aclSidecarState, nowMs int6
 // adding a deposit alone (QD-1433).
 func (self *AclState) addRuleRights(accumulator *aclEvsAccumulator, sidecar *aclSidecarState, repoId Id, repo *aclRepoState, nowMs int64) {
 	explicit := self.repoRules[repoId]
-	wildcard := aclRepoKindGeneral(repo.kind)
+	// evs:* names every general and record repo but the network's admin inbox, which its Owners and Admins read alone
+	// unless a rule names it outright (§8.5, §15.8)
+	wildcard := aclRepoKindGeneral(repo.kind) && repo.row.GetInbox() != protocol.RepoInbox_REPO_INBOX_ADMIN
 	// only an agent repo takes the rules over its kind
 	var byKind aclBits
 	allowed := AclEvsRights(0)
@@ -671,10 +714,63 @@ func (self *AclState) addRuleRights(accumulator *aclEvsAccumulator, sidecar *acl
 			word &= word - 1
 			rule := &self.rules[w*64+bit]
 			if rule.activeAt(nowMs) {
-				accumulator.add(aclRuleEvsRights(rule)&allowed, aclAllowRule(rule))
+				rights := aclRuleEvsRights(rule) & allowed
+				accumulator.add(rights, aclAllowRule(rule))
+				accumulator.receives = accumulator.receives || rights.Has(AclEvsDeposit)
 			}
 		}
 	}
+}
+
+// §8.5's tag:mail kind default on a repo of its kinds: the read of the network's mailcfg and the deposit into every
+// vault and mailbox (owner decision 150), from the repo's creation on, where the base's two rules name only the repos
+// that stood at its fold. The rules say who the mail indexers are, tag:mail's atom being the config head's alone; a
+// Team scope's own mailcfg stays its member's (QD-1107). After addRuleRights, so a repo a rule names keeps that rule
+// as its decision.
+func (self *AclState) addMailIndexerRights(accumulator *aclEvsAccumulator, sidecar *aclSidecarState, repo *aclRepoState, nowMs int64) {
+	if !self.mailIndexer(sidecar, nowMs) || aclRepoRowScopeMailcfg(repo.row) {
+		return
+	}
+	if kindDefault, known := aclKindDefault(repo.kind); known {
+		accumulator.add(kindDefault.MailIndexers, AclDecision{Reason: AclReasonKindDefault})
+		accumulator.receives = accumulator.receives || kindDefault.MailIndexers.Has(AclEvsDeposit)
+	}
+}
+
+// Whether the sidecar is one of the network's tag:mail mail indexers: a source of a kind rule in force, within §8.6's
+// ceiling.
+func (self *AclState) mailIndexer(sidecar *aclSidecarState, nowMs int64) bool {
+	for w, word := range self.mailIndexerRules {
+		word &= sidecar.srcRules[w]
+		if sidecar.ceilingRules != nil {
+			word &= sidecar.ceilingRules[w]
+		}
+		for word != 0 {
+			bit := bits.TrailingZeros64(word)
+			word &= word - 1
+			if self.rules[w*64+bit].activeAt(nowMs) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Whether a repo of the tag:mail kind default's stands and no rule of the rows names the mail indexers, so whom the
+// default reaches is unknown here (configMailIndexersWait).
+func (self *AclState) mailIndexersUnnamed() bool {
+	if slices.ContainsFunc(self.mailIndexerRules, func(word uint64) bool { return word != 0 }) {
+		return false
+	}
+	for _, repo := range self.repos {
+		if repo.deleted || aclRepoRowScopeMailcfg(repo.row) {
+			continue
+		}
+		if kindDefault, known := aclKindDefault(repo.kind); known && kindDefault.MailIndexers != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // Whether an atom names the sidecar as §8.6's ceiling counts naming: autogroup:ephemeral, or an atom whose
@@ -732,7 +828,7 @@ func (self *AclState) namesSidecar(sidecar *aclSidecarState, subject Id, withinC
 // The rights the repo's folded access log gives: its admins, and its RepoGrants in force that no config
 // writer's standing RepoRevoke overrides (§8.8).
 func (self *AclState) addAccessLogRights(accumulator *aclEvsAccumulator, sidecar *aclSidecarState, repo *aclRepoState, nowMs int64) {
-	if repo.admins[sidecar.id] {
+	if repo.administeredBy(sidecar) {
 		accumulator.add(AclEvsAdmin, AclDecision{Reason: AclReasonRepoAdmin, At: aclStandingAdminAt(repo, sidecar.id)})
 	}
 	if repo.revoked[sidecar.id] {
@@ -831,7 +927,8 @@ func (self *AclState) RepoWriters(repoId Id, now time.Time) []Id {
 }
 
 // The repos a read, write or admin grant naming one of the atoms reads at now, sorted: rules whose src
-// names an atom, and RepoGrants of reader or writer whose subject is one. This is the part of §10.5's
+// names an atom, the tag:mail kind default's among them on a mailcfg created since the base too, and RepoGrants of
+// reader or writer whose subject is one. This is the part of §10.5's
 // reach(d) the rows decide for a Delegation's tags; the config and a team's directory are §10.5's own. A Team
 // scope's own mailcfg, which neither adds to (QD-1107), is never among them.
 func (self *AclState) ReposGrantedToAtoms(atoms []Id, now time.Time) []Id {
@@ -851,10 +948,19 @@ func (self *AclState) ReposGrantedToAtoms(atoms []Id, now time.Time) []Id {
 		uint32(1)<<uint32(protocol.AclAction_ACL_ACTION_ADMIN)
 	for i := range self.rules {
 		rule := &self.rules[i]
-		if rule.actions&readActions == 0 || !rule.activeAt(nowMs) {
+		mailIndexers := self.mailIndexerRules.has(rule.index)
+		if (rule.actions&readActions == 0 && !mailIndexers) || !rule.activeAt(nowMs) {
 			continue
 		}
 		if !slices.ContainsFunc(atomIndexes, rule.hasSrcAtom) {
+			continue
+		}
+		if mailIndexers {
+			for repoId, repo := range self.repos {
+				if repo.kind == protocol.RepoKind_REPO_KIND_MAILCFG && readable(repoId) {
+					granted[repoId] = true
+				}
+			}
 			continue
 		}
 		for _, repoId := range rule.repoTargets {

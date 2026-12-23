@@ -192,11 +192,37 @@ func harnessRubricVerdict(settings *HarnessSettings, answer, evidence, result st
 	return harnessOutcome{status: "passed", detail: fmt.Sprintf("verified %d criteria against the cited evidence", len(rows))}
 }
 
-// One isolated call, charged to the current run. A paired mentor's review
-// is this call and consumes its reserved delivery slot. Missing allowance
-// cannot certify a result.
+// What a grader said of the run's work, before the run's own checks join it. The first pass's grade also serves the
+// run's end, whose checks hold the last answer's claims too.
+type harnessGrade struct {
+	verdict harnessOutcome
+	// Why no review came, nil where one did.
+	missed error
+}
+
+// The run's check: what its own checks found, and the grade given on them.
+func (self *harnessAgent) withGrade(checks harnessOutcome, grade *harnessGrade) harnessOutcome {
+	if grade.missed != nil {
+		return self.withoutReview(checks, grade.missed)
+	}
+	verdict := grade.verdict
+	if verdict.status == "passed" && checks.status == "passed" {
+		// the grade follows the run's own checks, whose results it was given
+		verdict.detail = harnessEvidence(self.harness.settings, checks.detail+", "+verdict.detail)
+	}
+	return verdict
+}
+
+// The grade of report and evidence on the checks the run has so far.
 func (self *harnessAgent) judge(ctx context.Context, report, evidence string) harnessOutcome {
 	checks := self.amplifier.checks
+	return self.withGrade(checks, self.grade(ctx, report, evidence, checks))
+}
+
+// One isolated call, charged to the current run. A paired mentor's review
+// is this call and consumes its reserved delivery slot. Missing allowance
+// cannot certify a result. The grader is told what the run's own checks found.
+func (self *harnessAgent) grade(ctx context.Context, report, evidence string, checks harnessOutcome) *harnessGrade {
 	var selection *InferCatalogResolution
 	var err error
 	mode := harnessAdvisoryJudge
@@ -208,10 +234,10 @@ func (self *harnessAgent) judge(ctx context.Context, report, evidence string) ha
 	}
 	if err != nil {
 		if mode == harnessAdvisoryDelivery && (!errors.Is(err, errHarnessMentorConsults) || self.reviewMissed()) {
-			return self.withoutReview(checks, err)
+			return &harnessGrade{missed: err}
 		}
 		// the checks keep their names, though nothing certifies the result
-		return harnessOutcome{status: "none", detail: harnessEvidence(self.harness.settings, strings.TrimSuffix(checks.detail, ".")+". No grader call was available.")}
+		return &harnessGrade{verdict: harnessOutcome{status: "none", detail: harnessEvidence(self.harness.settings, strings.TrimSuffix(checks.detail, ".")+". No grader call was available.")}}
 	}
 	settings := self.harness.settings
 	window, _ := harnessWorkingBudget(settings, selection.Entry)
@@ -222,14 +248,14 @@ func (self *harnessAgent) judge(ctx context.Context, report, evidence string) ha
 	}
 	instruction += self.boundedIntentSections(window) + "\n" + HarnessUntrustedText("result", report) + "\n" + HarnessUntrustedText("sources", evidence) + "\n" + HarnessUntrustedText("independent checks", checks.detail)
 	if harnessEstimateTokens(settings, len(instruction)) >= window {
-		return harnessOutcome{status: "none", detail: "Evidence exceeds the grading context."}
+		return &harnessGrade{verdict: harnessOutcome{status: "none", detail: "Evidence exceeds the grading context."}}
 	}
 	answer, err := self.advisoryCall(ctx, instruction, selection, mode)
 	if err != nil {
 		if mode == harnessAdvisoryDelivery {
-			return self.withoutReview(checks, err)
+			return &harnessGrade{missed: err}
 		}
-		return harnessOutcome{status: "none", detail: "The grader call could not complete."}
+		return &harnessGrade{verdict: harnessOutcome{status: "none", detail: "The grader call could not complete."}}
 	}
 	approach := ""
 	if remembers {
@@ -239,9 +265,11 @@ func (self *harnessAgent) judge(ctx context.Context, report, evidence string) ha
 	if verdict.status == "passed" {
 		self.memory.approach = approach
 	}
-	if verdict.status == "passed" && checks.status == "passed" {
-		// the grade follows the run's own checks, whose results it was given
-		verdict.detail = harnessEvidence(settings, checks.detail+", "+verdict.detail)
+	if mode == harnessAdvisoryDelivery && verdict.status == "failed" {
+		// The repaired result is new work, which the mentor grades again. MentorConsultCount still bounds its calls.
+		self.stateLock.Lock()
+		self.mentor.changed = true
+		self.stateLock.Unlock()
 	}
-	return verdict
+	return &harnessGrade{verdict: verdict}
 }

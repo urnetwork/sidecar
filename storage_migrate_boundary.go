@@ -20,9 +20,11 @@
 //
 // `ur evs log` marks the boundary from EvsHistoryMovedBelow (evs_history.go).
 //
-// Incomplete: a statement a reply carries alone, with no version (evs_proof.go's statement-alone row, the mirror's
-// coverage and a drop's preview), is judged as any statement is, so one at or below a boundary refuses there until
-// those callers name its version.
+// What is judged at a statement's own pin beside its signature, a version's repo lock, a DROP's signer, a new commit's
+// committer and an import's signer, is left unjudged at or below a boundary (evsStatementState).
+//
+// Incomplete: a statement a path's reply carries alone, with no version (evs_proof.go's statement-alone row), is judged
+// as any statement is, so one at or below a boundary refuses there.
 
 package sidecar
 
@@ -32,6 +34,8 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sync"
 )
 
@@ -119,9 +123,13 @@ func (self *EvsVerifier) verifyWalked(ctx context.Context, statementBytes []byte
 	return self.VerifyStatement(ctx, statementBytes, repoId, refId)
 }
 
-// Checks a standalone statement, proving any moved version's membership in the boundary's chain.
+// Checks a standalone statement, proving any moved version's membership in the boundary's chain. Version 0, one whose
+// place in the ref is not known, is judged at its own pin whatever boundary the ref has.
 func (self *EvsVerifier) verifyAlone(ctx context.Context, statementBytes []byte, repoId Id, refId Id, version uint64) (*EvsStatement, error) {
 	boundary := self.client.MovedBoundary(repoId, refId)
+	if version == 0 {
+		boundary = nil
+	}
 	statement, err := self.verifyWalked(ctx, statementBytes, repoId, refId, version, boundary)
 	if err != nil || boundary == nil || boundary.Version < version {
 		return statement, err
@@ -237,24 +245,35 @@ func (self *EvsVerifier) movedChains(ctx context.Context, boundary *EvsMovedBoun
 	return vouch.stride, vouch.chains, nil
 }
 
-// Proves that the statement whose SHA-256 is statementSha256 is the one boundary's history holds at version: the
-// log's statements between the two kept chains around it fold from the one to the other, and the one at version has
-// that hash. ErrEvsStatementRefused where the history holds another there, ErrEvsChainBroken where the log served
-// now is not the history proven before.
+// Proves one statement at version as vouchMovedStatements proves a run.
 func (self *EvsVerifier) vouchMovedStatement(ctx context.Context, boundary *EvsMovedBoundary, version uint64, statementSha256 [sha256.Size]byte) error {
-	if boundary == nil || version == 0 || boundary.Version < version {
+	return self.vouchMovedStatements(ctx, boundary, map[uint64][sha256.Size]byte{version: statementSha256})
+}
+
+// Proves that each statement whose SHA-256 statementSha256s gives by version is the one boundary's history holds there:
+// the log's statements between the two kept chains around them fold from the one to the other, and the ones at those
+// versions have those hashes. It reads what lies between the first and the last, so a caller gives a run of a log.
+// ErrEvsStatementRefused where the history holds another there, ErrEvsChainBroken where the log served now is not the
+// history proven before.
+func (self *EvsVerifier) vouchMovedStatements(ctx context.Context, boundary *EvsMovedBoundary, statementSha256s map[uint64][sha256.Size]byte) error {
+	if len(statementSha256s) == 0 {
+		return nil
+	}
+	versions := slices.Sorted(maps.Keys(statementSha256s))
+	first, last := versions[0], versions[len(versions)-1]
+	if boundary == nil || first == 0 || boundary.Version < last {
 		return fmt.Errorf("%w: a statement no EvsMoved vouches for", ErrEvsStatementRefused)
 	}
 	stride, chains, err := self.movedChains(ctx, boundary)
 	if err != nil {
 		return err
 	}
-	since := (version - 1) / stride * stride
-	through := min(since+stride, boundary.Version)
-	held := false
+	since := (first - 1) / stride * stride
+	through := min(((last-1)/stride+1)*stride, boundary.Version)
+	heldCount := 0
 	reached, err := self.foldMoved(ctx, boundary.RepoId, boundary.RefId, since, chains[since], through, func(at uint64, sum [sha256.Size]byte, chain [sha256.Size]byte) {
-		if at == version && sum == statementSha256 {
-			held = true
+		if want, asked := statementSha256s[at]; asked && want == sum {
+			heldCount += 1
 		}
 	})
 	if err != nil {
@@ -264,9 +283,9 @@ func (self *EvsVerifier) vouchMovedStatement(ctx context.Context, boundary *EvsM
 		self.client.alarm(boundary.RepoId, boundary.RefId, SidecarEvsAlarmTamper, "", nil)
 		return fmt.Errorf("%w: the moved history served now is not the one its EvsMoved vouched for", ErrEvsChainBroken)
 	}
-	if !held {
+	if heldCount != len(statementSha256s) {
 		self.client.alarm(boundary.RepoId, boundary.RefId, SidecarEvsAlarmTamper, "", nil)
-		return fmt.Errorf("%w: a statement at version %d its EvsMoved's history does not hold", ErrEvsStatementRefused, version)
+		return fmt.Errorf("%w: a statement between versions %d and %d its EvsMoved's history does not hold", ErrEvsStatementRefused, first, last)
 	}
 	return nil
 }

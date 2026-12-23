@@ -164,7 +164,8 @@ type SearchStatusToolArgs struct {
 type SearchToolDoc struct {
 	// file, message, entry, run or announcement.
 	Type string `json:"type"`
-	// The doc_key in hex: opaque, the same on every reader.
+	// The doc_key in hex: opaque, the same on every reader. Empty where SearchToolEnv.ScreenedWhole would refuse the
+	// answer for it.
 	Key string `json:"key"`
 }
 
@@ -461,6 +462,9 @@ type SearchToolEnv struct {
 	// The person's sign_in_mail switch (§16.4's models key), read at most once a call, at the first hit that shows
 	// sign-in mail (the file header's sign-in row): allow shows such a hit whole; nil, or any other answer, withholds.
 	SignInMail func(ctx context.Context) HarnessSignInMail
+	// The whole answer is refused where Secret holds of any of it, as MCP does. Secret takes most document ids for a
+	// token, so a hit leaves out such an id that no proof vouches for (QD-2160).
+	ScreenedWhole bool
 }
 
 // A tool time as RFC 3339 in UTC, "" for zero.
@@ -942,7 +946,11 @@ func (self *SearchTools) Search(ctx context.Context, env *SearchToolEnv, args *S
 	if stream.scopeEnded() {
 		return nil, ErrSearchCursorExpired
 	}
-	result.delivery = self.mcpDelivery(env, stream, result, withheld.hits)
+	if result.delivery = self.mcpDelivery(env, stream, result, withheld.hits); result.delivery == nil && env.ScreenedWhole {
+		if err := searchMcpUnproven(env.Secret, result.Hits, result.Groups); err != nil {
+			return nil, err
+		}
+	}
 	return result, nil
 }
 
@@ -1017,6 +1025,11 @@ func (self *SearchTools) Agents(ctx context.Context, env *SearchToolEnv, args *S
 	}
 	for _, group := range agents.Groups {
 		result.Groups = append(result.Groups, self.toolGroupOf(env.Session, group, reader, env.Fence))
+	}
+	if env.ScreenedWhole {
+		if err := searchMcpUnproven(env.Secret, nil, result.Groups); err != nil {
+			return nil, err
+		}
 	}
 	if err := self.engine.cursors.visit(env.Session, agents.cursor, nil); err != nil {
 		return nil, err

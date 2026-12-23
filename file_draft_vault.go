@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -35,6 +36,20 @@ func (self *Sidecar) personDrafts(settings *FileEditorSettings) (*filePersonDraf
 		return nil, ErrThreadVaultUnavailable
 	}
 	return &filePersonDrafts{sidecar: self, device: writer.sidecarId, vault: vault, settings: settings}, nil
+}
+
+// The drafts of a person who opens a file to edit it. Where they have no
+// vault yet, this device makes it (§11.12): the person's own act is the yes
+// it takes, as it is when ur install turns a harness's recording on.
+func (self *Sidecar) makePersonDrafts(ctx context.Context, settings *FileEditorSettings) (*filePersonDrafts, error) {
+	drafts, err := self.personDrafts(settings)
+	if !errors.Is(err, ErrThreadVaultUnavailable) {
+		return drafts, err
+	}
+	if makeErr := self.FileMemberVaultConfirmed(ctx); makeErr != nil {
+		return nil, fmt.Errorf("%w: %w", err, makeErr)
+	}
+	return self.personDrafts(settings)
 }
 
 // A locked, logged-out, re-enrolled or nonconsenting device cannot use
@@ -78,7 +93,7 @@ func (self *fileBoundedContent) Write(data []byte) (int, error) {
 }
 
 // An opaque lowercase identifier is the entire suffix.
-func fileDraftPath(id Id) string { return "drafts/" + hex.EncodeToString(id[:]) }
+func fileDraftPath(id Id) string { return vaultDraftPrefix + hex.EncodeToString(id[:]) }
 
 // Live checked reads only. A sealed draft still has to match the
 // current file identity before it can be used.

@@ -14,7 +14,8 @@
 //     unknown); then the newest verified state (ComputeAuthState): an admitted, unrevoked sidecar of the token's
 //     network in standing, else 403 scope, 503 while the network's state is not loaded, never an allow; then §16.6's
 //     hold, 503 upgrade_required for a network whose newest base turns on a feature this release does not implement;
-//     then an agents' enclave's incarnation (capability bit 3), 403 scope until the broker reads its spend.
+//     then, for an agents' enclave's incarnation (capability bit 3), a route marked for its own calls
+//     (ComputeRoute.EnclaveCalls) and a sponsor to charge them to, else 403 scope.
 //     A route with no caller (collateral) and one that checks its own credential (an enclave VM's evidence) skip it;
 //  3. §19.11's compute gate: the caller's network not admitted, or a write while `writes: false` holds, or for a
 //     route with no caller the gate not enabled at all, answers 503 with the gate's Retry-After, the engine staying
@@ -115,6 +116,9 @@ type ComputeEngineDeps struct {
 	// direct authorization capacity; and BAL's direct calls, nil taking the ledger over Env (broker_authorize.go).
 	HotkeySigner ComputeHotkeySigner
 	DirectLedger ComputeDirectLedger
+	// Where the beacon's rounds are read (§5.6, broker_beacon.go), used only where the broker's settings turn the beacon
+	// on. nil: drand's relays, from the settings.
+	BeaconRounds ComputeBeaconRoundSource
 	// The optional directly paid account and stop reader. Nil keeps it disabled.
 	DirectUsd *ComputeDirectUsdInstallation
 	// The dispute route's (INFER-M12-06): BAL's disputes, nil taking controller.ComputeDispute over Env
@@ -195,6 +199,8 @@ type ComputeEngine struct {
 	search *ComputeSearchAdmission
 	// the direct path's authorization (broker_authorize.go)
 	direct *computeDirectAuthorize
+	// the beacon's evidence for prepare (broker_beacon.go), nil where the broker's settings keep it off
+	beacon *computeBeaconEvidence
 	// the evidence tunnel (tunnel.go) and the collateral cache (collateral.go)
 	tunnel     *computeTunnel
 	collateral *computeCollateralCache
@@ -280,6 +286,13 @@ func NewComputeEngine(ctx context.Context, host *sidecar.ServiceHost, settings *
 	self.catalog = newComputeCatalogCache(self)
 	if deps.Tee != nil {
 		self.SetCatalogTeeEligibility(self.ChutesUsdcGateUntil)
+	}
+	if broker := settings.Broker; broker != nil && broker.BeaconEnabled {
+		self.beacon, err = newComputeBeaconEvidence(&computeBeaconEvidenceArgs{Settings: broker, Source: deps.BeaconRounds, Clock: self.clock})
+		if err != nil {
+			cancel()
+			return nil, err
+		}
 	}
 	self.search = newComputeSearchAdmission(self)
 	self.direct = newComputeDirectAuthorize(self)
@@ -530,8 +543,8 @@ func (self *ComputeEngine) serveUnrouted(writer http.ResponseWriter, httpRequest
 	request.RefuseCode(ComputeRefusalNotFound)
 }
 
-// Step 2 for a sidecar route: the token, a sidecar's, rev/, the state, the features and no bit-3 caller. false once it
-// has answered the refusal.
+// Step 2 for a sidecar route: the token, a sidecar's, rev/, the state, the features, and for an agents' enclave a route
+// that takes its own calls. false once it has answered the refusal.
 func (self *ComputeEngine) authenticate(request *ComputeRequest) bool {
 	jwt, ok := strings.CutPrefix(request.Http.Header.Get(computeAuthorizationHeader), computeBearerPrefix)
 	if !ok || jwt == "" {
@@ -580,13 +593,21 @@ func (self *ComputeEngine) authenticate(request *ComputeRequest) bool {
 		request.RefuseCode(ComputeRefusalUpgradeRequired)
 		return false
 	}
-	if caller.EnclaveIncarnation && (request.route.Name != ComputeRouteEnclaveGet || self.deps.enclaves == nil) {
-		// an agents' enclave's own call: no area reads its spend as its sponsor's yet, so it takes nothing here
+	if caller.EnclaveIncarnation && !self.takesEnclaveCall(request.route, caller) {
 		request.RefuseCode(ComputeRefusalScope)
 		return false
 	}
 	request.Caller = caller
 	return true
+}
+
+// Whether an agents' enclave's incarnation may call route for itself: one marked for it, and only while the verified
+// state names the sponsor who pays, so no call of an enclave goes unattributed (§9.4). Its own row needs no payer.
+func (self *ComputeEngine) takesEnclaveCall(route *ComputeRoute, caller *ComputeCaller) bool {
+	if route.Name == ComputeRouteEnclaveGet {
+		return self.deps.enclaves != nil
+	}
+	return route.EnclaveCalls && caller.SponsorId != (sidecar.Id{}) && caller.EnclaveTagId != (sidecar.Id{}) && !caller.Community
 }
 
 // Step 3: §19.11's compute gate. false once it has answered the refusal.

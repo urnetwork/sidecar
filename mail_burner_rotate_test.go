@@ -23,19 +23,10 @@ import (
 // The zone the burner world's addresses sit in.
 const testMailRotateZone = "acme.root.example"
 
-// The gate forgets the uses it recorded, as each person's act in production is a use of its own: the next action
-// with the same bytes runs its effect again.
-func (self *mailConfigTestGate) forgetUses() {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.outcomes = map[string]*SidecarOutcome{}
-}
-
-// A burner for site, rotated: what the world's client made, the gate's recorded uses forgotten first, since the test
-// gate keys a use by the action's bytes and a rotation keeps the name its creation was approved for.
+// The rotation of address, over a gate that answers an action it has done before by that use's outcome, as the
+// installed gate does: no rotation here may be the category's creation, or an earlier rotation, by its bytes.
 func testMailRotate(t *testing.T, world *mailBurnerTestWorld, address string, stopNow bool) *MailBurnerRotated {
 	t.Helper()
-	world.gate.forgetUses()
 	rotated, err := world.client.RotateBurner(context.Background(), &MailBurnerRotateArgs{Address: address, StopNow: stopNow})
 	if err != nil {
 		t.Fatal(err)
@@ -129,6 +120,51 @@ func TestMailRotateKeepsTheNameAndTheOldAddressUntilItsEnd(t *testing.T) {
 	}
 }
 
+// Under a gate that answers an action done before by its own outcome, as the installed one does, each act is its own:
+// two sites that share a name get an address each, their login entries apart, a rotation is not the creation of the
+// address it replaces, and a second rotation is not the first. The approver reads the site and the address replaced.
+func TestMailRotateAndCreateAreEachAnActionOfTheirOwn(t *testing.T) {
+	world := newMailBurnerTestWorld(t)
+	ctx := context.Background()
+	labels := []string{}
+	for _, site := range []string{"https://shop.example.org/signup", "https://shop.example.net/signup"} {
+		created, err := world.client.CreateBurner(ctx, &MailBurnerCreateArgs{Site: site})
+		if err != nil || created.Info.Name != "example" || slices.Contains(labels, created.Label) {
+			t.Fatalf("the address for %s: %+v, %v", site, created, err)
+		}
+		labels = append(labels, created.Label)
+		stored, err := ParseStoredCanonicalAction(world.gate.lastAction().Canonical)
+		if err != nil || stored.Action.GetAlias() != "example" || stored.Action.GetHost() != mailBurnerSiteHost(site) || stored.Action.GetPath() != "" {
+			t.Fatalf("the approver reads %v: %v", stored, err)
+		}
+	}
+	entries, err := world.client.VaultEntries(ctx)
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("%d login entries for two sites: %v", len(entries), err)
+	}
+	current := labels[0]
+	for range 2 {
+		rotated := testMailRotate(t, world, "example@"+current+"."+testMailRotateZone, false)
+		if rotated.PreviousLabel != current || slices.Contains(labels, rotated.Label) {
+			t.Fatalf("the rotation of %s: %+v", current, rotated)
+		}
+		path, err := MailBurnerPath(current)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stored, err := ParseStoredCanonicalAction(world.gate.lastAction().Canonical)
+		if err != nil || stored.Action.GetAlias() != "example" || stored.Action.GetPath() != path || len(stored.Action.GetRepoId()) != len(Id{}) {
+			t.Fatalf("the approver reads %v: %v", stored, err)
+		}
+		labels = append(labels, rotated.Label)
+		current = rotated.Label
+	}
+	// a site that names no domain is asked for by its name alone
+	if host := mailBurnerActionHost("my reading club"); host != "" {
+		t.Fatalf("a site with no domain names %q", host)
+	}
+}
+
 // Stop now: the old address answers as a burned one at once, burned in the rotation's own push, and the end's pass
 // has nothing left to burn.
 func TestMailRotateStopNowBurnsTheOldAddressInTheSamePush(t *testing.T) {
@@ -155,7 +191,6 @@ func TestMailRotateStopNowBurnsTheOldAddressInTheSamePush(t *testing.T) {
 		t.Fatalf("the end's pass burned %d again: %v", burned, err)
 	}
 	// the old address rotates no more, and a burned label is no category's current one
-	world.gate.forgetUses()
 	if _, err := world.client.RotateBurner(ctx, &MailBurnerRotateArgs{Address: created.Address}); !errors.Is(err, ErrMailBurnerRotated) {
 		t.Fatalf("a second rotation of an old address: %v", err)
 	}
@@ -163,7 +198,7 @@ func TestMailRotateStopNowBurnsTheOldAddressInTheSamePush(t *testing.T) {
 
 // A lost answer leaves the use uncertain; the same use run again finds its own label rather than drawing a second,
 // the gate's lookup finds it done, and the same rotation asked again answers it as it stands. A key's label made
-// for another use, here the burner's own creation's under the test gate's key, is passed over.
+// for another use, here the burner's own creation's, is passed over.
 func TestMailRotateARetryFindsItsOwnLabel(t *testing.T) {
 	world := newMailBurnerTestWorld(t)
 	ctx := context.Background()
@@ -171,7 +206,7 @@ func TestMailRotateARetryFindsItsOwnLabel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	world.gate.forgetUses()
+	creationKey := mailConfigTestEffectKey(world.gate.lastAction().Canonical)
 	world.configRepo.loseAnswer = errors.New("the answer was lost")
 	if _, err := world.client.RotateBurner(ctx, &MailBurnerRotateArgs{Address: created.Address}); err == nil {
 		t.Fatal("a lost answer answered a rotation")
@@ -193,6 +228,9 @@ func TestMailRotateARetryFindsItsOwnLabel(t *testing.T) {
 	outcome, err := config.Lookup(ctx, action.Canonical, effectKey)
 	if err != nil || outcome.State != ApprovalOutcomeDone {
 		t.Fatalf("the lookup %+v: %v", outcome, err)
+	}
+	if ref, err := effect.Run(ctx, creationKey); !errors.Is(err, ErrSidecarEffectNotDone) || ref != nil {
+		t.Fatalf("a run under the creation's key took its label %q: %v", ref, err)
 	}
 	if current, err := config.Burner(ctx, label); err != nil || current.Predecessor != created.Label {
 		t.Fatalf("the rotation's label %+v: %v", current, err)
@@ -228,7 +266,6 @@ func TestMailRotateABurnedLabelIsNeverReused(t *testing.T) {
 		t.Fatal(err)
 	}
 	config.SetBurnerLabels(func(effectKey []byte) []string { return []string{"otter-4821"} })
-	world.gate.forgetUses()
 	created, err := world.client.CreateBurner(ctx, &MailBurnerCreateArgs{Site: "shop.example.org"})
 	if err != nil || created.Label != "otter-4821" {
 		t.Fatalf("the category %+v: %v", created, err)
@@ -239,7 +276,6 @@ func TestMailRotateABurnedLabelIsNeverReused(t *testing.T) {
 		t.Fatalf("the rotation drew %s", rotated.Label)
 	}
 	config.SetBurnerLabels(func(effectKey []byte) []string { return []string{"heron-0007", "otter-4821", "kite-0042"} })
-	world.gate.forgetUses()
 	if _, err := world.client.RotateBurner(ctx, &MailBurnerRotateArgs{Address: rotated.Address}); !errors.Is(err, ErrMailConfigAddressTaken) {
 		t.Fatalf("a rotation with only used labels to draw: %v", err)
 	}
@@ -261,7 +297,6 @@ func TestMailRotateTwoDevicesLeaveOneSuccessor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	world.gate.forgetUses()
 	config.SetBurnerLabels(func(effectKey []byte) []string { return []string{"kite-0042"} })
 	// the other device's rotation lands between this one's read of the old label and its push
 	var raced *MailBurnerRotation

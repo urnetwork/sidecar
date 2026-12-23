@@ -74,3 +74,41 @@ func TestSupportEraseDeleteNotesTheItemForTheSecondAct(t *testing.T) {
 		t.Fatalf("the deleted items kept: %s", kept)
 	}
 }
+
+// An item the person took back leaves the conversation on every device of theirs, the one they did it on included, where
+// its own event brings no empty item back and asks nothing about a fix.
+func TestSupportDeletedItemLeavesEveryDevice(t *testing.T) {
+	here, other := newTestSupportWorld(t), newTestSupportWorld(t)
+	tell := func(event *SupportServiceEvent) {
+		for _, world := range []*testSupportWorld{here, other} {
+			world.service.addEvent(event)
+			world.pass()
+		}
+	}
+	tell(&SupportServiceEvent{Entry: "100170", Seq: 1, Type: "submitted", Status: "received", Body: "another one"})
+	tell(&SupportServiceEvent{Entry: "100171", Seq: 1, Type: "submitted", Status: "received", Body: "the build failed", Agent: "release-bot"})
+	tell(&SupportServiceEvent{Entry: "100171", Seq: 2, Type: "status", Status: "fixed", FixedIn: "1.4.0", Note: "Repaired."})
+	updates := []*SupportUpdate{}
+	for _, world := range []*testSupportWorld{here, other} {
+		remove := world.client.AddListener(func(update *SupportUpdate) { updates = append(updates, update) })
+		defer remove()
+	}
+	if err := here.client.Delete(t.Context(), "100171"); err != nil {
+		t.Fatal(err)
+	}
+	tell(&SupportServiceEvent{Entry: "100171", Seq: 3, Type: "deleted", Status: "fixed", FixedIn: "1.4.0", Final: true})
+	for name, world := range map[string]*testSupportWorld{"the device it was taken back on": here, "another device": other} {
+		items, err := world.client.List(nil)
+		if err != nil || len(items) != 1 || items[0].Entry != "100170" {
+			t.Fatalf("%s shows %+v, %v", name, items, err)
+		}
+	}
+	if len(updates) != 2 {
+		t.Fatalf("the two devices heard %d updates of the removal", len(updates))
+	}
+	for _, update := range updates {
+		if update.Entry != "100171" || update.Seq != 3 || update.Type != "deleted" || !update.Final {
+			t.Fatalf("a device heard %+v", update)
+		}
+	}
+}

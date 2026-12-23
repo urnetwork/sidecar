@@ -103,7 +103,8 @@ func sendPushDroppedAsForged(
 	frameName := fmt.Sprintf("frame %s to %s", connect.ControlId, clientId)
 	pushCopyCount := func() int {
 		count := 0
-		for _, item := range capture.snapshot() {
+		items, _ := capture.snapshot()
+		for _, item := range items {
 			if item.Class != PrivacyClassFrame || item.Name != frameName {
 				continue
 			}

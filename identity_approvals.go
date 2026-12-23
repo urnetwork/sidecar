@@ -35,6 +35,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -60,6 +61,9 @@ var (
 	ErrSidecarApprovalNotEligible = errors.New("this device may not sign it")
 	// The signature needs k of n, which this device does not gather.
 	ErrSidecarApprovalAuthority = errors.New("this needs more than one counted signer, which this device cannot gather yet")
+	// The network's self_admit is off, so a member's own device lets in none of that member's others. An
+	// ErrSidecarApprovalAuthority too.
+	ErrSidecarAdmissionAdmin error = &sidecarAdmissionAdminError{}
 	// The decision's effect is another task's, not built yet. No kind of this file answers it now: a track whose
 	// kind's effect waits on another task does.
 	ErrSidecarApprovalUnbuilt = errors.New("that decision's effect is not built yet")
@@ -82,6 +86,9 @@ type SidecarApprovalItem struct {
 	// The safety number the person compares before approving an admission or an OwnerConfirm (§5.6's genesis row),
 	// 60 digits; empty where none applies or none is known.
 	SafetyNumber string
+	// The role an approval also signs the device's person in at, as POST /network/member-invite names it, by this
+	// device's invite (§7.5): member, billing_admin or auditor. Empty for a device of one who is a member already.
+	JoinsAs string
 	// What this device may answer it: approve, deny, revoke.
 	Decisions []string
 }
@@ -102,6 +109,10 @@ type SidecarAdmissionRequest struct {
 	IdentityPublicKey []byte
 	// SidecarCapability bits the admission carries: read_only for a page Worker, invited for an invite's first device.
 	Capabilities uint32
+	// The invite this device issued that the device's join verified under (member_invite_join.go), nil for none.
+	inviteId *Id
+	// The role its approval signs the device's member in at, by that invite; 0 for a member the log holds.
+	joinsAs bridge.MemberRole
 }
 
 // What one kind does.
@@ -162,11 +173,16 @@ func (self *Sidecar) approvalCapableAdmission(authority SidecarAuthority) (*AclS
 		return nil, false
 	}
 	own := authority.Admission(identity.SidecarId)
-	if own == nil || own.Row == nil || own.Row.GetRevokedAt() != 0 || 0 < len(own.TagIds) || own.Ephemeral ||
-		own.Row.GetCapabilities()&uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY) != 0 {
+	if !sidecarAdmissionApprovalCapable(own) {
 		return nil, false
 	}
 	return own, true
+}
+
+// Whether a sidecar admitted as admission may sign approvals at all: approvalCapableAdmission's rule, of any device.
+func sidecarAdmissionApprovalCapable(admission *AclSidecar) bool {
+	return admission != nil && admission.Row != nil && admission.Row.GetRevokedAt() == 0 && len(admission.TagIds) == 0 && !admission.Ephemeral &&
+		admission.Row.GetCapabilities()&uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY) == 0
 }
 
 // Whether this device is its member's consented, approval-capable device, the one that signs that member's
@@ -180,12 +196,33 @@ func (self *Sidecar) consentedFor(authority SidecarAuthority, memberId Id) bool 
 	return identity != nil && authority.Consented(identity.SidecarId, memberId)
 }
 
-// Whether this device may sign the admission of memberId's new device sidecarId: the member's consented device, or for
-// another member's an approval-capable device whose one signature the log takes, an admin's (§7.9's SidecarAdmit row). A
-// browser's admission is its own member's alone.
+// Whether each member's own device lets in that member's others: the network's self_admit, on where the authority names
+// no settings.
+func sidecarSelfAdmits(authority SidecarAuthority) bool {
+	proposals, ok := authority.(SidecarAuthorityProposals)
+	return !ok || proposals.Settings().GetSelfAdmit() != uint32(protocol.SelfAdmitMode_SELF_ADMIT_MODE_OFF)
+}
+
+// ErrSidecarAdmissionAdmin, which its caller also reads as the ErrSidecarApprovalAuthority it is a case of.
+type sidecarAdmissionAdminError struct{}
+
+func (self *sidecarAdmissionAdminError) Error() string {
+	return "this network lets in a new device only with an Owner's or an Admin's approval: ask one of them to approve it on their device, by the same number"
+}
+
+func (self *sidecarAdmissionAdminError) Is(target error) bool {
+	return target == ErrSidecarApprovalAuthority
+}
+
+// Whether this device may sign the admission of memberId's new device sidecarId: the member's consented device, whose
+// signature the log takes alone while self_admit is on, or for another member's an approval-capable device whose one
+// signature the log takes, an admin's (§7.9's SidecarAdmit row). With self_admit off a member's own device admits only
+// where it is an admin's too. A browser's admission is its own member's alone.
 func (self *Sidecar) admitsFor(authority SidecarAuthority, sidecarId Id, memberId Id, browser *BrowserAdmissionTerms) bool {
+	identity := self.currentIdentity()
+	admissions, judges := authority.(SidecarAdmissionAuthority)
 	if self.consentedFor(authority, memberId) {
-		return true
+		return sidecarSelfAdmits(authority) || !judges || admissions.AdmitsAlone(identity.SidecarId, sidecarId, memberId)
 	}
 	if browser != nil {
 		return false
@@ -194,14 +231,38 @@ func (self *Sidecar) admitsFor(authority SidecarAuthority, sidecarId Id, memberI
 	if !ok || own.MemberId == memberId {
 		return false
 	}
-	identity := self.currentIdentity()
-	admissions, ok := authority.(SidecarAdmissionAuthority)
-	return ok && identity != nil && admissions.AdmitsAlone(identity.SidecarId, sidecarId, memberId)
+	return judges && admissions.AdmitsAlone(identity.SidecarId, sidecarId, memberId)
+}
+
+// Why admitsFor says no for memberId's device.
+func (self *Sidecar) admissionRefusal(authority SidecarAuthority, memberId Id) error {
+	if self.consentedFor(authority, memberId) && !sidecarSelfAdmits(authority) {
+		return ErrSidecarAdmissionAdmin
+	}
+	return ErrSidecarApprovalAuthority
+}
+
+// Whether this device signs a member's admission (§7.9's MemberAdmit row): an Owner's or Admin's approval-capable one.
+func (self *Sidecar) admitsMembers(authority SidecarAuthority) bool {
+	own, ok := self.approvalCapableAdmission(authority)
+	if !ok {
+		return false
+	}
+	role, known := sidecarMemberRole(authority, own.MemberId)
+	return known && configRoleAdmitsMembers(role)
+}
+
+// Whether this device may let in the first device of a member the log does not hold yet, by an invite of its own: it
+// signs the member's admission and then the device's (member_invite_join.go).
+func (self *Sidecar) admitsInvitee(authority SidecarAuthority, memberId Id) bool {
+	_, known := sidecarMemberRole(authority, memberId)
+	return !known && self.admitsMembers(authority)
 }
 
 // An admission: the member's consented device approves it, or an admin's for another member; anyone may dismiss.
 func sidecarAdmissionEligible(self *Sidecar, authority SidecarAuthority, item *sidecarApprovalRecord) []string {
-	if item.MemberId == nil || item.SidecarId == nil || !self.admitsFor(authority, *item.SidecarId, *item.MemberId, item.Browser) {
+	if item.MemberId == nil || item.SidecarId == nil || !self.admitsFor(authority, *item.SidecarId, *item.MemberId, item.Browser) &&
+		(item.InviteId == nil || !self.admitsInvitee(authority, *item.MemberId)) {
 		return []string{SidecarDecisionDeny}
 	}
 	return []string{SidecarDecisionApprove, SidecarDecisionDeny}
@@ -252,6 +313,8 @@ func (self *sidecarApprovalRecord) admissionRequest() (*SidecarAdmissionRequest,
 		MemberId:          *self.MemberId,
 		IdentityPublicKey: bytes.Clone(self.IdentityPublicKey),
 		Capabilities:      self.Capabilities,
+		inviteId:          self.InviteId,
+		joinsAs:           self.JoinsAs,
 	}, nil
 }
 
@@ -294,15 +357,20 @@ func sidecarIsPageWorker(capabilities uint32) bool {
 
 // Signs one statement as an act of origin's, the presence check where the log covers it.
 func (self *Sidecar) runOneStatement(ctx context.Context, origin SidecarActOrigin, check SidecarPresenceCheck, signedType bridge.SignedType, statement proto.Message) error {
+	_, err := self.runOneStatementPins(ctx, origin, check, signedType, statement)
+	return err
+}
+
+// runOneStatement, answering where the log holds the statement, for a caller that reads its effect next (followAct).
+func (self *Sidecar) runOneStatementPins(ctx context.Context, origin SidecarActOrigin, check SidecarPresenceCheck, signedType bridge.SignedType, statement proto.Message) ([]*bridge.AuthPin, error) {
 	act, err := self.newAct(origin)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := act.Add(signedType, statement); err != nil {
-		return err
+		return nil, err
 	}
-	_, err = act.Run(ctx, check)
-	return err
+	return act.Run(ctx, check)
 }
 
 // approve signs OwnerConfirm{sidecar_id}; revoke is RevokeDevice's, from the alarm's entry; deny dismisses, signing
@@ -400,6 +468,14 @@ func admissionIdentityKeySha256(admission *AclSidecar) ([bridge.SigningKeyHashSi
 	return bridge.SigningKeyHash(admission.IdentityKey), true
 }
 
+// role as POST /network/member-invite names it, "" for none.
+func memberInviteRoleWord(role bridge.MemberRole) string {
+	if role == bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED {
+		return ""
+	}
+	return strings.ToLower(strings.TrimPrefix(role.String(), "MEMBER_ROLE_"))
+}
+
 // What waits for this device's decision: every open item, with the decisions this device may make on it now, the
 // safety number where an approval needs it. ErrSidecarActNoAuthority with no verified state installed.
 func (self *Sidecar) PendingApprovals() ([]*SidecarApprovalItem, error) {
@@ -429,6 +505,7 @@ func (self *Sidecar) PendingApprovals() ([]*SidecarApprovalItem, error) {
 			Position:     item.Position,
 			RaisedAt:     time.UnixMilli(item.RaisedAtMs),
 			SafetyNumber: self.itemSafetyNumber(authority, item),
+			JoinsAs:      memberInviteRoleWord(item.JoinsAs),
 			Decisions:    kind.eligible(self, authority, item),
 		}
 		if item.ProposalId != "" {

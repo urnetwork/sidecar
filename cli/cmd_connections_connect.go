@@ -50,10 +50,12 @@ var (
 // Opens a sign-in page in the system browser, which ur has printed already; a test replaces it.
 var urConnectOpenBrowser = openUrcliBrowser
 
-// A refusal the daemon answered, with what a disconnect did where a token could not be ended.
+// A refusal the daemon answered, with what a disconnect or a leave did where a token could not be ended.
 type urConnectionRefusalError struct {
 	refusal      *sidecar.DaemonConnectionRefusal
 	disconnected *sidecar.ConnectionDisconnected
+	// What a leave that could not end every login came to.
+	left *sidecar.ConnectionLeaving
 }
 
 func (self *urConnectionRefusalError) Error() string {
@@ -79,9 +81,11 @@ func urConnectionRefusalFix(refusal *sidecar.DaemonConnectionRefusal) string {
 	case sidecar.DaemonConnectionCodeUnconfirmed:
 		return "a connection changes only by the person's own confirmation"
 	case sidecar.DaemonConnectionCodeChanged:
-		return "the connection or its calendar links changed since they were shown: run ur disconnect again"
+		return "a connection, a login or a calendar link changed since they were shown: run ur disconnect again"
 	case sidecar.DaemonConnectionCodeNotRevoked:
 		return "a token could not be ended at its provider"
+	case sidecar.DaemonConnectionCodeNoCopy:
+		return "this device holds no copy of a plan's login yet: end it from another of your devices"
 	case sidecar.DaemonConnectionCodeMaxCount:
 		return "the member holds as many connections as the network allows: ur disconnect removes one"
 	case sidecar.DaemonConnectionCodeLabelTaken:
@@ -122,7 +126,7 @@ func callUrConnections(ctx context.Context, cli *urCli, method string, params an
 func urConnectionsAnswer(method string, raw json.RawMessage, result any) error {
 	reply := &sidecar.DaemonConnectionRefusalReply{}
 	if json.Unmarshal(raw, reply) == nil && reply.Refusal != nil && reply.Refusal.Code != "" {
-		return &urConnectionRefusalError{refusal: reply.Refusal, disconnected: reply.Disconnected}
+		return &urConnectionRefusalError{refusal: reply.Refusal, disconnected: reply.Disconnected, left: reply.Left}
 	}
 	if result == nil {
 		return nil

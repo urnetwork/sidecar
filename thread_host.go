@@ -93,6 +93,7 @@ type threadHostAccount struct {
 	Type  string `json:"type"`
 }
 
+// Knows no host yet.
 func newThreadHosts(sidecar *Sidecar) *threadHosts {
 	return &threadHosts{sidecar: sidecar, known: map[string]*threadHost{}}
 }
@@ -159,14 +160,36 @@ func (self *threadHosts) connected(ctx context.Context, component *ServiceCompon
 		}
 		return held, view, err
 	}
+	host, view, err := self.named(ctx, component, narrowed, definition, connection.Label, remote.host, remote.repository)
+	if err != nil || host == nil {
+		return nil, nil, err
+	}
+	// the host must hold what the checkout has from it
+	if held, err := host.holds(ctx, *remote.known); err != nil || !held {
+		return nil, nil, err
+	}
+	account := &threadHostAccount{}
+	if _, err := host.get(ctx, host.api+"/user", nil, account); err != nil && !threadHostRefused(err) {
+		return nil, nil, err
+	}
+	host.Name, host.Login = view.FullName, account.Login
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.known[key] = host
+	return host, view, nil
+}
+
+// The repository a connection sees at one of its hosts under a name, with what the host says of it; nil where it sees
+// none. Nothing but the name says that it is the one the person means.
+func (self *threadHosts) named(ctx context.Context, component *ServiceComponent, narrowed *ServiceNarrowed, definition *ServiceDefinition, label, name, repository string) (*threadHost, *threadHostView, error) {
 	// an API with a host of its own is at its root; one on the forge's own host is under a version
 	bases := []string{""}
-	if narrowed.DefaultApiHost == remote.host {
+	if narrowed.DefaultApiHost == name {
 		bases = []string{threadHostForgejoBase, "/api/v3"}
 	}
 	for _, base := range bases {
 		api := serviceCallScheme + narrowed.DefaultApiHost + base
-		host := &threadHost{component: component, label: connection.Label, api: api, address: api + "/repos/" + remote.repository, Definition: definition, checkRuns: base != threadHostForgejoBase}
+		host := &threadHost{component: component, label: label, api: api, address: api + "/repos/" + repository, Definition: definition, checkRuns: base != threadHostForgejoBase}
 		view := &threadHostView{}
 		if _, err := host.Get(ctx, "", nil, view); err != nil || view.FullName == "" {
 			if err == nil || threadHostRefused(err) {
@@ -174,27 +197,22 @@ func (self *threadHosts) connected(ctx context.Context, component *ServiceCompon
 			}
 			return nil, nil, err
 		}
-		// the host must hold what the checkout has from it
-		commit := struct {
-			Sha string `json:"sha"`
-		}{}
-		if _, err := host.Get(ctx, "/git/commits/"+remote.known.String(), nil, &commit); err != nil || commit.Sha != remote.known.String() {
-			if err == nil || threadHostRefused(err) {
-				return nil, nil, nil
-			}
-			return nil, nil, err
-		}
-		account := &threadHostAccount{}
-		if _, err := host.get(ctx, api+"/user", nil, account); err != nil && !threadHostRefused(err) {
-			return nil, nil, err
-		}
-		host.Name, host.Login = view.FullName, account.Login
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		self.known[key] = host
+		host.Name = view.FullName
 		return host, view, nil
 	}
 	return nil, nil, nil
+}
+
+// Whether the host has the commit in this repository.
+func (self *threadHost) holds(ctx context.Context, commit EvsGitOid) (bool, error) {
+	held := struct {
+		Sha string `json:"sha"`
+	}{}
+	_, err := self.Get(ctx, "/git/commits/"+commit.String(), nil, &held)
+	if threadHostRefused(err) {
+		return false, nil
+	}
+	return err == nil && held.Sha == commit.String(), err
 }
 
 // Whether err is the host's or the policy's answer that this connection does not see something, rather than a host out

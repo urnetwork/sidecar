@@ -4,7 +4,9 @@
 //	ur bridge [--network=<name>]              lists the bridge: addresses, private names, rules and forwards, with
 //	                                          pinned and unpinned counts, what it waits on, a shared block and
 //	                                          carved overlaps (§17.17)
-//	ur bridge expose <ranges>...              advertises this host's subnets, a route; 0.0.0.0/0 alone is its exit
+//	ur bridge expose <ranges>...              advertises this host's subnets, a route; 0.0.0.0/0 alone is its exit;
+//	                                          --site names the site it stands at, and hosts that name one site and
+//	                                          advertise one range stand in for each other (§17.7)
 //	ur bridge expose :<port>[=<ip>:<port>]    maps a port of this host's overlay address, to 127.0.0.1 unless an
 //	                                          address is given; --udp for UDP
 //	ur bridge forward <client>:<port>[:<local ip>]:<local port>
@@ -83,7 +85,7 @@ func init() {
 		name: "bridge",
 		usage: strings.Join(append([]string{
 			"  ur bridge [--network=<name>]",
-			"  ur bridge expose <ranges>... [--udp] [--remap] [--network=<name>]",
+			"  ur bridge expose <ranges>... [--udp] [--remap] [--site=<site>] [--network=<name>]",
 			"  ur bridge forward <spec> [--listen=<ip>] [--udp] [--network=<name>]",
 			"  ur bridge close <id> [--reset] [--network=<name>]",
 			"  ur bridge egress <egress> [--require-default-egress] [--network=<name>]",
@@ -126,6 +128,9 @@ func runUrBridge(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		params, err := parseUrBridgeExpose(ranges, protocol, remap)
 		if err != nil {
 			return err
+		}
+		if params.Site, _ = options.String("--site"); params.Site != "" && 0 < params.Port {
+			return errors.New("--site goes with subnets: a port is this host's alone")
 		}
 		params.Network = network
 		return runUrBridgeExpose(ctx, cli, params)

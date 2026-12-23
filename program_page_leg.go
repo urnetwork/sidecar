@@ -19,6 +19,8 @@
 //	program_import          {review, models?}: that review's program, untrusted (ProgramImport.Import)
 //	program_trust_review    {program}: the instructions the person reads before Trust (ProgramList.TrustReview)
 //	program_trust           {program, version?}: Trust, refused where the program changed since the version read
+//	program_instructions    {program, version, agent?, instructions}: the person's own text for one agent, over the
+//	                        version program_trust_review answered (ProgramList.SetInstructions)
 //	program_schedule_review {program, schedule}: kind 29's sheet (ProgramStanding.Review), held here by a review id
 //	program_schedule        {review}: files kind 29 (ProgramStanding.File); until a person approves it on an
 //	                        approval-capable device the answer is pending with the approval's id and the review stays held
@@ -35,6 +37,7 @@
 //	                        the page names it by; each status is posted to the page as it stands, then again when it
 //	                        changes, at most once per PageStatusMinInterval (below)
 //	program_unsubscribe     {subscription}: ends that subscription
+//	program_featured        {category?}: the release's featured skills for Bot's panel, read only (page_featured.go)
 //
 // The leg's refusals: ur.io runs no schedule and serves no share, since a page does not run in the background (§29.10,
 // §29.11). A schedule naming this page Worker, or any browser's read-only page, as its runner is refused before it is
@@ -103,6 +106,7 @@ const (
 	ProgramPageOpImport         = "program_import"
 	ProgramPageOpTrustReview    = "program_trust_review"
 	ProgramPageOpTrust          = "program_trust"
+	ProgramPageOpInstructions   = "program_instructions"
 	ProgramPageOpScheduleReview = "program_schedule_review"
 	ProgramPageOpSchedule       = "program_schedule"
 	ProgramPageOpShareReview    = "program_share_review"
@@ -112,6 +116,7 @@ const (
 	ProgramPageOpStatus         = "program_status"
 	ProgramPageOpSubscribe      = "program_subscribe"
 	ProgramPageOpUnsubscribe    = "program_unsubscribe"
+	ProgramPageOpFeatured       = "program_featured"
 )
 
 // The kind of the messages a status subscription posts to the page.
@@ -228,6 +233,8 @@ type ProgramPageHostArgs struct {
 	Shares         func() (ProgramPageSharer, error)
 	// Read at each schedule review.
 	Devices func() (*ProgramPageDevices, error)
+	// The release's featured skills in a category, empty for all (Sidecar.pageFeaturedCards).
+	Featured func(ctx context.Context, category string) ([]ProgramImportCard, error)
 	// The page's authorization for its own programs' status (see the file header): nil where this page Worker stands
 	// as one of the member's own admitted devices reading the member's own vault under its consent, an error
 	// otherwise. The page Worker sets it (sdk's programs_js.go); unset, every status operation is refused.
@@ -324,10 +331,11 @@ func (self *Sidecar) ProgramPageHostArgs() *ProgramPageHostArgs {
 			}
 			return shares, nil
 		},
-		Devices: self.programPageDevices,
-		Watch:   self.WatchProgramStatus,
-		Now:     self.settings.ClockOrReal().Now,
-		After:   self.settings.ClockOrReal().After,
+		Devices:  self.programPageDevices,
+		Featured: self.pageFeaturedCards,
+		Watch:    self.WatchProgramStatus,
+		Now:      self.settings.ClockOrReal().Now,
+		After:    self.settings.ClockOrReal().After,
 	}
 	if self.settings != nil {
 		args.Settings = self.settings.Program
@@ -378,9 +386,9 @@ func ProgramPageOperation(op string) bool {
 	switch op {
 	case ProgramPageOpList, ProgramPageOpShow, ProgramPageOpRun, ProgramPageOpStop, ProgramPageOpFavorite,
 		ProgramPageOpExportReview, ProgramPageOpExport, ProgramPageOpImportReview, ProgramPageOpImport,
-		ProgramPageOpTrustReview, ProgramPageOpTrust, ProgramPageOpScheduleReview, ProgramPageOpSchedule,
+		ProgramPageOpTrustReview, ProgramPageOpTrust, ProgramPageOpInstructions, ProgramPageOpScheduleReview, ProgramPageOpSchedule,
 		ProgramPageOpShareReview, ProgramPageOpShare, ProgramPageOpUnshare, ProgramPageOpUnshareAll,
-		ProgramPageOpStatus, ProgramPageOpSubscribe, ProgramPageOpUnsubscribe:
+		ProgramPageOpStatus, ProgramPageOpSubscribe, ProgramPageOpUnsubscribe, ProgramPageOpFeatured:
 		return true
 	}
 	return false
@@ -399,6 +407,7 @@ var programPageFields = map[string][]string{
 	ProgramPageOpImport:         {"review", "models"},
 	ProgramPageOpTrustReview:    {"program"},
 	ProgramPageOpTrust:          {"program", "version"},
+	ProgramPageOpInstructions:   {"program", "version", "agent", "instructions"},
 	ProgramPageOpScheduleReview: {"program", "schedule"},
 	ProgramPageOpSchedule:       {"review"},
 	ProgramPageOpShareReview:    {"program", "history", "goal"},
@@ -408,6 +417,7 @@ var programPageFields = map[string][]string{
 	ProgramPageOpStatus:         {"program"},
 	ProgramPageOpSubscribe:      {"subscription", "program"},
 	ProgramPageOpUnsubscribe:    {"subscription"},
+	ProgramPageOpFeatured:       {"category"},
 }
 
 // A request from the page. Every field is one an operation reads; any other is refused.
@@ -426,9 +436,14 @@ type programPageRequest struct {
 	Version   string                      `json:"version,omitempty"`
 	Schedule  *ProgramPageScheduleRequest `json:"schedule,omitempty"`
 	Goal      string                      `json:"goal,omitempty"`
-	Share     string                      `json:"share,omitempty"`
+	Agent     string                      `json:"agent,omitempty"`
+	// Required for its operation, "" to leave the agent none.
+	Instructions *string `json:"instructions,omitempty"`
+	Share        string  `json:"share,omitempty"`
 	// The page's own id for a status subscription.
 	Subscription string `json:"subscription,omitempty"`
+	// One of the featured categories; empty for all.
+	Category string `json:"category,omitempty"`
 }
 
 // What the person picked on ur.io's schedule sheet (§29.10), which the standing review completes from the program's
@@ -727,6 +742,7 @@ func programPageRefusal(err error) *programPageReply {
 		{err: ErrMemberTeamScopeRefused, code: programPageCodeUnavailable},
 		{err: ErrComputeComponentUnavailable, code: programPageCodeUnavailable},
 		{err: ErrComputePolicyUnread, code: programPageCodeUnavailable},
+		{err: ErrComputePolicyNotCurrent, code: programPageCodeUnavailable},
 		{err: errProgramImportUnavailable, code: programPageCodeUnavailable},
 		{err: context.Canceled, code: programPageCodeCancelled},
 		{err: context.DeadlineExceeded, code: programPageCodeCancelled},
@@ -841,6 +857,16 @@ func (self *ProgramPageHost) operate(ctx context.Context, request *programPageRe
 			read = &version
 		}
 		return list.Trust(ctx, id, read, true)
+	case ProgramPageOpInstructions:
+		id, list, err := self.programAndList(request)
+		if err != nil {
+			return nil, err
+		}
+		version, err := programPageId(request.Version)
+		if err != nil || request.Instructions == nil {
+			return nil, errProgramPageRequest
+		}
+		return list.SetInstructions(ctx, id, &ProgramInstructionsChange{Version: version, Agent: request.Agent, Instructions: *request.Instructions}, true)
 	case ProgramPageOpScheduleReview:
 		return self.scheduleReview(ctx, request)
 	case ProgramPageOpSchedule:
@@ -890,6 +916,8 @@ func (self *ProgramPageHost) operate(ctx context.Context, request *programPageRe
 		return self.subscribe(request)
 	case ProgramPageOpUnsubscribe:
 		return nil, self.unsubscribe(request.Subscription)
+	case ProgramPageOpFeatured:
+		return self.featured(ctx, request.Category)
 	}
 	return nil, errProgramPageRequest
 }

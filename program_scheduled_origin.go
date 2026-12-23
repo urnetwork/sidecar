@@ -8,6 +8,7 @@ package sidecar
 import (
 	"context"
 	"slices"
+	"sync/atomic"
 	"time"
 )
 
@@ -44,6 +45,8 @@ type programScheduledRun struct {
 	tools         []string
 	runNanoUsd    uint64
 	monthNanoUsd  uint64
+	// What a person's yes to an evaluation's one request raised the run's cap to (kind 21), 0 for none.
+	raisedNanoUsd atomic.Uint64
 }
 
 // Copy the checked terms before invoking the host. An approval by itself
@@ -78,7 +81,30 @@ func (self *ProgramScheduledStart) origin() *programScheduledRun {
 			run.disclosures[agent.Name] = *agent
 		}
 	}
+	if card := approval.Template; card != nil && card.Drafts != nil && run.models[templateDraftAgent] == "" {
+		// the drafting model the same approval names, for the evaluation's own sessions (§41.19)
+		run.models[templateDraftAgent] = card.Drafts.Model
+		if card.Drafts.Label == string(ComputeLabelNone) {
+			run.disclosures[templateDraftAgent] = ProgramStandingAgent{Name: templateDraftAgent, Model: card.Drafts.Model, Label: card.Drafts.Label,
+				DisclosureId: card.Drafts.DisclosureId, DisclosureVersion: card.Drafts.DisclosureVersion}
+		}
+	}
 	return run
+}
+
+// The run's cap: the approval's, or what the person raised it to since.
+func (self *programScheduledRun) runCap() uint64 {
+	return max(self.runNanoUsd, self.raisedNanoUsd.Load())
+}
+
+// Takes a raise of the run the person approved. The schedule's month still holds every call.
+func (self *programScheduledRun) raiseRun(capNanoUsd uint64) {
+	for {
+		held := self.raisedNanoUsd.Load()
+		if capNanoUsd <= held || self.raisedNanoUsd.CompareAndSwap(held, capNanoUsd) {
+			return
+		}
+	}
 }
 
 // The run's internal context survives the handoff from a terminal callback
@@ -216,12 +242,12 @@ func (self *programScheduledRun) budgets(chain []*ComputeBudget) []*ComputeBudge
 	found := false
 	for _, budget := range chain {
 		if budget.Name == ComputeBudgetNameRun && budget.SubjectId == self.root && budget.Period == ComputeBudgetPeriodRun {
-			budget.CapNanoUsd = min(budget.CapNanoUsd, self.runNanoUsd)
+			budget.CapNanoUsd = min(budget.CapNanoUsd, self.runCap())
 			found = true
 		}
 	}
 	if !found {
-		chain = append(chain, &ComputeBudget{Name: ComputeBudgetNameRun, SubjectId: self.root, Period: ComputeBudgetPeriodRun, CapNanoUsd: self.runNanoUsd, DeviceCounts: true})
+		chain = append(chain, &ComputeBudget{Name: ComputeBudgetNameRun, SubjectId: self.root, Period: ComputeBudgetPeriodRun, CapNanoUsd: self.runCap(), DeviceCounts: true})
 	}
 	return append(chain, &ComputeBudget{Name: "schedule", SubjectId: self.schedule, Period: ComputeBudgetPeriodMonth, CapNanoUsd: self.monthNanoUsd, DeviceCounts: true})
 }

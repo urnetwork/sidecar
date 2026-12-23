@@ -22,7 +22,7 @@ func (self *EnclaveProvisioner) controlProvider(ctx context.Context, target Encl
 	if err != nil {
 		return "", err
 	}
-	current, b, err := enclaveAdmittedTarget(read.File, self.store.settings)
+	current, b, err := enclaveRemovalSubject(read.File, self.store.settings)
 	if err != nil || target != current || read.Version == 0 || len(read.PassedOver) != 0 || read.WriterSidecarId == (Id{}) {
 		return "", ErrEnclaveSettingsConflict
 	}
@@ -41,8 +41,13 @@ func (self *EnclaveProvisioner) bindLifecycle() {
 	prior := *lifecycle
 	keeper := *prior.Keeper
 	keeper.recordLoss = prior.RecordStop
+	if self.stops != nil {
+		self.stops.Explain(&keeper)
+	}
 	next := keeper.StartNext
 	lifecycle.Keeper = &keeper
+	self.revoke = prior.Revoke
+	lifecycle.finish, lifecycle.revokeEnded = self.finish, self.revokeEnded
 	keeper.StartNext = func(ctx context.Context, target EnclaveLifecycleTarget, makeBeforeBreak bool) error {
 		provider, err := self.controlProvider(ctx, target)
 		if err != nil {
@@ -149,7 +154,18 @@ func (self *EnclaveProvisioner) bindLifecycle() {
 			}
 			return prior.Destroy(ctx, target, key)
 		}
-		_, err = self.client.endRoom(ctx, target.EnclaveId, target.Incarnation, true)
+		if _, err = self.client.endRoom(ctx, target.EnclaveId, target.Incarnation, true); err == nil {
+			return nil
+		}
+		// A launch cut off before its settings were saved left a later room at
+		// the broker, which deletes an enclave by its newest. Never one that
+		// has not ended.
+		view, viewErr := self.client.Get(ctx, target.EnclaveId)
+		if viewErr != nil || view.Incarnation <= target.Incarnation || view.State != protocol.EnclaveState_ENCLAVE_STATE_STOPPED &&
+			view.State != protocol.EnclaveState_ENCLAVE_STATE_FAILED {
+			return err
+		}
+		_, err = self.client.endRoom(ctx, target.EnclaveId, view.Incarnation, true)
 		return err
 	}
 }

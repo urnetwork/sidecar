@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The fake's synthetic token.
@@ -299,8 +300,80 @@ func TestUrcliLoginRefusals(t *testing.T) {
 		t.Fatal("a denied consent ran the command")
 	}
 
-	if _, _, err := urcliLogin(context.Background(), &urCli{}, "https://invite.example/invite#synthetic"); err == nil {
-		t.Fatal("an invite login ran before Team invitations exist")
+}
+
+// A Team invite link whose bearer's secret and whose client-only part a test can look for.
+func newTestUrTeamInvite(t *testing.T) (link string, bearer string, fragment string) {
+	t.Helper()
+	encoding := base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
+	inviteId, inviterId := sidecar.NewId(), sidecar.NewId()
+	bearer = "ur-invite-" + encoding.EncodeToString(inviteId.Bytes()) + "-" + encoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
+	key, err := bridge.SigningKeyFromSeed(bytes.Repeat([]byte{3}, bridge.SigningSeedByteCount))
+	if err != nil {
+		t.Fatal(err)
+	}
+	made, err := sidecar.NewMemberInviteFragment(bytes.Repeat([]byte{1}, 32), &bridge.AuthPin{Version: 2, Chain: bytes.Repeat([]byte{2}, 32)}, inviterId, key.PublicKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, err = sidecar.FormatMemberInvite(bearer, made)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, fragment, _ = strings.Cut(link, "#")
+	return link, bearer, fragment
+}
+
+// ur login --invite opens the approval page with the invite's bearer after the address's #, and never the link's
+// client-only part; a link cut short, or something else, is refused before any browser opens.
+func TestUrcliLoginShowsThePageTheInviteAlone(t *testing.T) {
+	link, bearer, fragment := newTestUrTeamInvite(t)
+	fake := newTestUrcliServer(t)
+	terminal := installTestUrcliEnv(t, fake, true)
+	opened := []string{}
+	previous := newUrcliEnv
+	newUrcliEnv = func(cli *urCli) (*urcliEnv, error) {
+		env, err := previous(cli)
+		if err != nil {
+			return nil, err
+		}
+		open := env.openBrowser
+		env.openBrowser = func(authorizationUrl string) error {
+			opened = append(opened, authorizationUrl)
+			return open(authorizationUrl)
+		}
+		return env, nil
+	}
+	t.Cleanup(func() { newUrcliEnv = previous })
+
+	for name, refused := range map[string]string{"cut at its #": bearer, "an address": "https://invite.example/invite#synthetic"} {
+		if _, _, err := urcliLogin(context.Background(), &urCli{}, refused); err == nil || strings.Contains(err.Error(), bearer) {
+			t.Errorf("a link %s: %v", name, err)
+		}
+	}
+	if len(opened) != 0 {
+		t.Fatalf("a refused link opened %d browsers", len(opened))
+	}
+
+	authKey, drop, err := urcliLogin(context.Background(), &urCli{}, link)
+	if drop != nil {
+		defer drop()
+	}
+	if err != nil || authKey != fake.authKey {
+		t.Fatalf("the invited login: %v", err)
+	}
+	if len(opened) != 1 {
+		t.Fatalf("%d browsers opened", len(opened))
+	}
+	page, err := url.Parse(opened[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Fragment != "invite="+bearer || strings.Contains(page.RawQuery, bearer) {
+		t.Errorf("the page's address does not carry the invite after its # alone")
+	}
+	if strings.Contains(opened[0], fragment) || strings.Contains(terminal.String(), fragment) {
+		t.Error("the link's client-only part left ur")
 	}
 }
 

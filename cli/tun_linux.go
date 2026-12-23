@@ -1106,7 +1106,7 @@ func (self *urTunLinuxInterface) setIpv6ExitsWithLock(host *urTunLinuxExitsHost)
 
 // Takes off what the exits put on, IPv4's first, the rule that sends traffic to the tun first, keeping account of what
 // would not come off, so a later call tries it again; then IPv6's half the same way (clearIpv6ExitsWithLock); and the
-// mark last, once neither family's rule that sends traffic to the tun stands. While such a rule stays, the main table's
+// mark last, back to the settings' StandingMark, once neither family's rule that sends traffic to the tun stands. While such a rule stays, the main table's
 // rule ahead of it stays too, and its default route goes anyway, so a stuck rule finds an empty table and leaves the
 // rest to the main table. The carved IPv4 addresses' throws go once IPv4's rule or default route has: until then a
 // lookup of one still needs its throw. IPv6's go the same way by IPv6's.
@@ -1138,7 +1138,7 @@ func (self *urTunLinuxInterface) clearExitsWithLock() error {
 	}
 	clearErr = errors.Join(clearErr, self.clearIpv6ExitsWithLock())
 	if self.exitsMark && !self.exitsMarkRule && !self.exitsIpv6MarkRule {
-		self.system.setEgressMark(0)
+		self.system.setEgressMark(self.system.settings.StandingMark)
 		self.exitsMark = false
 	}
 	return clearErr

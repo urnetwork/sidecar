@@ -6,6 +6,7 @@ package sidecar
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -75,6 +76,36 @@ func TestFileRemovedVersions(t *testing.T) {
 	}
 	if removed, _ := fileRemovedVersions(versions[1:3], 9); removed != nil {
 		t.Errorf("a path that never lost its file ends at %+v", removed)
+	}
+}
+
+// OPEN-2. A mention's address that names no ref tells when the main ref lost the file, as one that names it does.
+func TestFileRemovedMentionWithoutARefIsMain(t *testing.T) {
+	writer := newEvsTestWriter(t)
+	for _, content := range [][]byte{[]byte("one\n"), []byte("one\ntwo\n"), nil} {
+		if _, err := writer.write(t, "notes/123.md", content); err != nil {
+			t.Fatal(err)
+		}
+	}
+	history, err := writer.repo.History(t.Context(), &EvsReadArgs{Path: "notes/123.md"})
+	if err != nil || len(history.Versions) != 3 || !history.Versions[0].Removed {
+		t.Fatalf("the removed file's history is %+v, %v", history, err)
+	}
+	removal, last := history.Versions[0], history.Versions[1]
+	device := &Sidecar{clock: &testConfigClock{now: removal.Time.Add(time.Minute)}}
+	// The content is over this limit, so the card alone tells of the file.
+	settings := DefaultFileEditorSettings()
+	settings.ReadByteCount = 1
+	link := &protocol.FileLink{Path: "notes/123.md", Version: last.Version}
+	for _, ref := range []string{"", string(EvsMainRefName)} {
+		card, err := device.fileRemovedMention(t.Context(), writer.repo, &fileEvsTarget{ref: ref, remote: "ur://acme/app"}, link, settings)
+		if err != nil {
+			t.Fatalf("the file removed at the ref %q has no card: %v", ref, err)
+		}
+		if card.Path != "ur://acme/app/notes/123.md" || card.Version != last.Version || card.DeletedSeconds != removal.Time.Unix() ||
+			card.ChangedSeconds != last.Time.Unix() || card.Why == "" || card.Preview != "" {
+			t.Errorf("the card of the file removed at the ref %q is %+v", ref, card)
+		}
 	}
 }
 

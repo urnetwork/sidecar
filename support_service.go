@@ -14,7 +14,8 @@
 //	                                       client_ref and the attachment's place (a reading: FB section 9 names none)
 //	GET  /v1/entries?client_ref=<ref>      the entry a client_ref made, the outbox's and kind 27's lookup (Appendix J)
 //	GET  /v1/events?scope=member&cursor=   the member's conversation's events, server-sent, notes' and bodies' text
-//	     &include=note,body                included, a device reading its member's (Appendix J's scope=member)
+//	     &include=note,body                included, a device reading its member's (Appendix J's scope=member); a tagged
+//	                                       sidecar, granted no more than its own items, asks scope=mine
 //	DELETE /v1/entries/{id}                an item's bodies and attachments removed (FB section 10.4; a reading)
 //
 // A 429 carries retry_after; 404 is the same for missing and not-yours; every answer is read within its bound, and no
@@ -99,6 +100,9 @@ type supportEntryAnswer struct {
 	Seq      uint32 `json:"seq"`
 	Replayed bool   `json:"replayed"`
 	FixedIn  string `json:"fixed_in"`
+	// The item is final. The answer to a repeat of an enumerated report may be all that tells this device, since the item
+	// it joins may stand in another member's conversation (FEEDBACK-SYSTEM.md section 8).
+	Final bool `json:"final"`
 }
 
 // One event of the member's conversation as the service sends it (FB section 4, with Appendix J's body and sender).
@@ -113,6 +117,8 @@ type SupportServiceEvent struct {
 	// a note's text as support wrote it, or a message's body, with include
 	Note string `json:"note"`
 	Body string `json:"body"`
+	// an enumerated report's own fields in place of a body, with include
+	Report *SupportReportFields `json:"report"`
 	// support for a note; the person, or an agent's name, for a message
 	By        string      `json:"by"`
 	Agent     string      `json:"agent"`
@@ -313,11 +319,17 @@ func (self *supportService) deleteEntry(ctx context.Context, host string, token 
 	return err
 }
 
-// Reads the member's events from cursor, server-sent, handing each to handle in order, until the stream ends, ctx ends
+// The views of the events a caller reads (§28.10): its member's whole conversation, or the items it sent itself.
+const (
+	supportEventsMember = "member"
+	supportEventsMine   = "mine"
+)
+
+// Reads scope's events from cursor, server-sent, handing each to handle in order, until the stream ends, ctx ends
 // or EventsMaxCount have come; answers the cursor after the last one handled. An event that does not parse ends the
 // read, its cursor not taken, so it is read again.
-func (self *supportService) events(ctx context.Context, host string, token string, cursor string, handle func(event *SupportServiceEvent)) (string, error) {
-	query := url.Values{"scope": {"member"}, "include": {"note,body"}}
+func (self *supportService) events(ctx context.Context, host string, token string, scope string, cursor string, handle func(event *SupportServiceEvent)) (string, error) {
+	query := url.Values{"scope": {scope}, "include": {"note,body"}}
 	if cursor != "" {
 		query.Set("cursor", cursor)
 	}

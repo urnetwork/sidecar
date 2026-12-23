@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // Notes of the writes in progress, so that a restarted store never serves what a power cut could still undo.
 //

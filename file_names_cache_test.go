@@ -71,6 +71,27 @@ func TestFileNamesCacheKeepsTheMostRecentRepos(t *testing.T) {
 	}
 }
 
+// A find lists and reads the index of every repo, and only a read of a file of the person's says they opened the repo.
+func TestFileNamesCacheCountsNoIndexReadAsAnOpening(t *testing.T) {
+	repoId, listedId, refId := NewId(), NewId(), NewId()
+	pins := NewEvsPinStore(newEvsTestStore(t), DefaultEvsSettings())
+	read := func(id Id, path string, ms int64) {
+		t.Helper()
+		if err := pins.RaiseReadRecords(id, []*EvsReadRecord{{RefId: refId, Path: path, EntryVersion: 1, PinVersion: 1, UsedAt: time.UnixMilli(ms)}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read(repoId, "notes/plan.md", 100)
+	for _, id := range []Id{repoId, listedId} {
+		read(id, ".ur-index", 200)
+		read(id, ".ur-index/manifest", 300)
+	}
+	opened, err := pins.openedNames()
+	if err != nil || len(opened) != 1 || opened[fileNamesCacheKey(repoId, refId)] != 100 {
+		t.Fatalf("the repos count as opened at %v, %v", opened, err)
+	}
+}
+
 // A phone and a browser keep 32 MiB of names and say which device lacks the rest. Every other device keeps them all.
 func TestNamesCacheSettings(t *testing.T) {
 	if settings := DefaultEvsSettings(); settings.NamesCacheByteCount != 0 || settings.NamesCacheWhere != "" {
@@ -79,7 +100,7 @@ func TestNamesCacheSettings(t *testing.T) {
 	for where, apply := range map[string]func(*EvsSettings){"on this phone": ApplyMobileEvsSettings, "in this browser": ApplyWorkerEvsSettings} {
 		settings := DefaultEvsSettings()
 		apply(settings)
-		if settings.NamesCacheByteCount != 32*1024*1024 || settings.NamesCacheWhere != where {
+		if settings.NamesCacheByteCount != 32*1024*1024 || settings.NamesCacheWhere != where || DefaultEvsSettings().NamesHeldCount <= settings.NamesHeldCount {
 			t.Fatalf("a device keeps %d bytes of names %q, want 32 MiB %s", settings.NamesCacheByteCount, settings.NamesCacheWhere, where)
 		}
 	}
@@ -129,12 +150,40 @@ func TestFileFindSaysWhatItDidNotSearch(t *testing.T) {
 	}
 }
 
+// Search more asks for the repos that were away when it began. A device with room for two puts one away to read the third,
+// and must not take that one for a repo the person asked for.
+func TestFileFindSearchesMoreOnlyWhatWasAway(t *testing.T) {
+	room, held, searched := 2, []string{"app.md", "docs.md"}, []string{}
+	repos := []*FileFindRepo{}
+	for _, name := range []string{"archive.md", "app.md", "docs.md"} {
+		repos = append(repos, &FileFindRepo{Remote: EvsRepoRemote{Url: (&GitRemoteUrl{Network: "acme", RepoId: NewId()}).String()}, Allow: func(string) bool { return true },
+			Names: func(context.Context, []byte, bool) (*FileNames, error) {
+				if !slices.Contains(held, name) {
+					// the one it read last goes first
+					held = append([]string{name}, held...)[:room]
+				}
+				return &FileNames{Files: []*FileName{{Path: name, Kind: "file"}}}, nil
+			},
+			Away: func(context.Context, []byte) string {
+				if slices.Contains(held, name) {
+					return ""
+				}
+				return "on this phone"
+			},
+			Searched: func(context.Context, []byte) { searched = append(searched, name) }})
+	}
+	out, err := FindRepoFiles(t.Context(), FileFindArgs{Pattern: "*.md", More: true}, repos, time.Unix(0, 0), false)
+	if err != nil || len(out.Files) != 3 || len(out.Coverage) != 0 || !slices.Equal(searched, []string{"archive.md"}) {
+		t.Fatalf("Search more gave %+v after it asked for %v: %v", out, searched, err)
+	}
+}
+
 // Offline, one line says when each repo's names were last known current, and which hosts were not asked. The find waits
 // for the store once, and takes the other repos' names from the device.
 func TestFileFindOfflineLine(t *testing.T) {
 	now := time.Date(2026, 12, 14, 15, 30, 0, 0, time.UTC)
 	repos, asked := []*FileFindRepo{}, 0
-	for _, held := range []struct{ name, since string }{{"notes", "09:10"}, {"app", "14:02"}} {
+	for _, held := range []struct{ name, since string }{{name: "notes", since: "09:10"}, {name: "app", since: "14:02"}} {
 		names := func() (*FileNames, error) {
 			return &FileNames{Files: []*FileName{{Path: "report.md", Kind: "file"}}, Coverage: "offline, last pin 3 (1h28m0s old)", OfflineSince: held.since}, nil
 		}

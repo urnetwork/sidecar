@@ -173,3 +173,35 @@ func TestConfigRowsOfFiveThousandSidecarsStayUnderTheBound(t *testing.T) {
 		t.Errorf("whole keys would be %d bytes, inside the bound the hash is for", wholeKeys)
 	}
 }
+
+// A gate that starts at a base finds the keys of the devices that base folded, in the entries it was handed from before
+// it: it holds no config head and asks api for none. So it takes the base an admin's device signed, and what that
+// device and a Delegation's key sign afterward, as a reader present all along does.
+func TestAGateStartedPastAdmissionsKnowsTheirKeys(t *testing.T) {
+	net, ci, _ := newTestConfigTagNet(t)
+	admin := net.admitAdmin("folded")
+	delegation := net.delegate(net.owner, "folded", []Id{ci}, 4, net.timeMs+60*60*1000)
+	if verdict := net.fold(admin, net.n, net.log.State().Base().GetConfigVersion()+1); !verdict.Accepted() {
+		t.Fatal(verdict.Refusal)
+	}
+	net.admitMember(admin, testConfigId("member after the fold"), bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	agent := net.device("agent after the fold", Id{})
+	verdict := net.postByDelegation(delegation, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.agentAdmission(delegation, agent, true, net.timeMs+60*60*1000))
+	if !verdict.Accepted() {
+		t.Fatal(verdict.Refusal)
+	}
+
+	// each process starts with no key kept
+	settings := testConfigLogSettings()
+	settings.SigningKeys = nil
+	gate, err := RestoreConfigLogRowsOnly(settings, net.log.Retained(), net.rowsOnlySource(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	net.readersAgree([]*ConfigLog{gate})
+	for _, device := range []testConfigDevice{net.owner, admin, agent} {
+		if !bytes.Equal(gate.State().IdentityKey(device.sidecarId), device.publicKey()) {
+			t.Errorf("the gate holds no key of %s", device.sidecarId)
+		}
+	}
+}

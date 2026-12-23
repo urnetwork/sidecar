@@ -46,8 +46,15 @@ func (self *recordComponent) Name() string {
 }
 
 // Starts the generation's push loop, which ends with env.Ctx, and beside it resumes any erasure a kill cut short
-// (record_erase.go).
+// (record_erase.go) and shares the person's redactions with their other devices (scrub_share.go).
 func (self *recordComponent) Attach(env *SidecarEnv) error {
+	if sharing, ok := self.record.sharing.(*scrubShare); ok {
+		self.runs.Add(1)
+		go func() {
+			defer self.runs.Done()
+			sharing.run(env.Ctx)
+		}()
+	}
 	self.runs.Add(2)
 	go func() {
 		defer self.runs.Done()

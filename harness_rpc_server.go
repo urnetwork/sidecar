@@ -75,6 +75,7 @@ func (self *HarnessRpcServer) ServeManage(ctx context.Context, link HarnessAttac
 	defer endThreads()
 	sender := &harnessWatchSender{codec: codec, harness: self.harness, authorize: func(ctx context.Context) bool { return self.mayListAgents(ctx, link, peer) }}
 	defer sender.close()
+	works := &harnessThreadWorkReceiver{server: self, codec: codec, peer: peer}
 	for {
 		command, err := codec.ReadCommand()
 		if _, answered := err.(*HarnessRpcRefusal); answered {
@@ -107,6 +108,12 @@ func (self *HarnessRpcServer) ServeManage(ctx context.Context, link HarnessAttac
 		}
 		if command.Type == HarnessRpcManageSubscribe {
 			if err := sender.subscribe(ctx, command); err != nil {
+				return err
+			}
+			continue
+		}
+		if command.Type == HarnessRpcThreadWork {
+			if err := works.serve(ctx, command); err != nil {
 				return err
 			}
 			continue

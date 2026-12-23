@@ -183,6 +183,11 @@ func (self *listenersDesktopTestAuthority) ConfigWriter(sidecarId Id, memberId I
 	return ok && member == memberId && self.ApprovalCapable(sidecarId)
 }
 
+// No device of the fixture is ever removed.
+func (self *listenersDesktopTestAuthority) FormerConfigWriter(sidecarId Id, memberId Id, authPosition uint64) bool {
+	return false
+}
+
 // Whether the fixture's admitted member can confirm an acknowledgment.
 func (self *listenersDesktopTestAuthority) ApprovalCapable(sidecarId Id) bool {
 	row := self.view.SidecarRow(sidecarId)

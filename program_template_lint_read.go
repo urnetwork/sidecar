@@ -12,16 +12,21 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // The codes a completed run of each ends with. tsc ends with 1 or 2 on an error, by whether it would have emitted.
 var templateLintExits = map[string][]int{"tsc": {0, 1, 2}, "import-linter": {0, 1}, "cargo-deny": {0, 1, 2, 4, 8}, "sarif": {0, 1}}
 
 // "src/user.ts(12,5): error TS2322: Type 'string' is not assignable to type 'number'."
-var templateTscLine = regexp.MustCompile(`^(?:.+\(\d+,\d+\): )?error TS\d+: .+`)
+var templateTscLine = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(?:.+\(\d+,\d+\): )?error TS\d+: .+`)
+})
 
 // The last line of a finished run, "Contracts: 3 kept, 1 broken."
-var templateContractsLine = regexp.MustCompile(`^Contracts: \d+ kept, (\d+) broken\b`)
+var templateContractsLine = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^Contracts: \d+ kept, (\d+) broken\b`)
+})
 
 // Reads one of those tools; false where the reader is another's.
 func templateLintFindings(reader string, data []byte, exit int) ([]string, bool, error) {
@@ -57,7 +62,7 @@ func templateTscFindings(data []byte) ([]string, error) {
 		text := strings.TrimRight(line, "\r\n")
 		switch {
 		case strings.TrimSpace(text) == "":
-		case templateTscLine.MatchString(text):
+		case templateTscLine().MatchString(text):
 			findings = append(findings, text)
 		case !strings.HasPrefix(text, " ") || len(findings) == 0:
 			return nil, errTemplateReport
@@ -75,7 +80,7 @@ func templateContractFindings(data []byte) ([]string, error) {
 		if name, broken := strings.CutSuffix(text, " BROKEN"); broken {
 			findings = append(findings, "broken contract: "+strings.TrimSpace(name))
 		}
-		if match := templateContractsLine.FindStringSubmatch(text); match != nil {
+		if match := templateContractsLine().FindStringSubmatch(text); match != nil {
 			summary = match[1]
 		}
 	}

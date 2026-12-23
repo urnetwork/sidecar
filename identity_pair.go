@@ -103,16 +103,24 @@ func (self *Sidecar) Pair(ctx context.Context, childJwt string) error {
 // The generation the keychain's identity record names now, which a pairing or an enrollment just bound and the run
 // loop moves to; 0 before an identity or while the keychain cannot be read.
 func (self *Sidecar) BoundGeneration() int64 {
+	if identity := self.boundIdentity(); identity != nil {
+		return identity.Generation
+	}
+	return 0
+}
+
+// The identity the keychain names now, which the run loop may not have moved to; nil where BoundGeneration answers 0.
+func (self *Sidecar) boundIdentity() *SidecarIdentity {
 	networkId := self.enrolledNetworkId()
 	if self.instance == nil || networkId == nil || self.isStartingOver(networkId) {
-		return 0
+		return nil
 	}
 	record, err := loadSidecarIdentity(self.instance.secrets(*networkId, sidecarCoreSecretsNamespace))
 	if err != nil {
-		return 0
+		return nil
 	}
 	defer record.keys.erase()
-	return record.identity.Generation
+	return record.identity.clone()
 }
 
 // Pair's work, answering the generation bound.

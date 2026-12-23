@@ -271,21 +271,26 @@ func TestProgramTemplateUpdatesItsOwnFiles(t *testing.T) {
 	config, pins := install(installed, ".golangci.yml"), install(installed, ".ur/guardrails/pins.json")
 	config.Content = strings.ReplaceAll(config.Content, "    - depguard\n", "")
 	pins.Content = strings.ReplaceAll(pins.Content, "2.15.0", "2.14.0")
+	moved := installed.Template.Checks[0]
+	installed.Template.Tools = []ProgramTemplateTool{testTemplatePin(moved, moved.Tool+moved.Version)}
 	installed.Template.Selection.Original = installed.templateOrigin()
 	if config.Content == install(latest, ".golangci.yml").Content || pins.Content == install(latest, ".ur/guardrails/pins.json").Content {
 		t.Fatal("the earlier version writes the same files")
 	}
 	standing := &ProgramStanding{program: *DefaultProgramSettings()}
-	repository := func(files map[string]string) *ProgramTemplateRepository {
+	// the newer release no longer pins the version it moved a tool from
+	repository := func(release *Program, files map[string]string) *ProgramTemplateRepository {
 		held := map[string]string{"go.mod": "module example.test/demo"}
 		maps.Copy(held, files)
 		return &ProgramTemplateRepository{Base: "base", RunnerId: NewId(), Runner: "build1", Zone: "UTC", Model: harnessTestModel, Files: held,
-			ReleaseTool: func(tool, version string) (ProgramSha256, bool) { return sha256.Sum256([]byte(tool + version)), true }}
+			ReleaseTool: func(tool, version string) (ProgramSha256, bool) {
+				return sha256.Sum256([]byte(tool + version)), release == installed || tool != moved.Tool || version != moved.Version
+			}}
 	}
 	plan := func(previous *ProgramVersion, program *Program, files map[string]string) map[string]ProgramTemplateChange {
 		t.Helper()
 		request := &ProgramTemplateRequest{Template: "guardrails", Repository: "acme/service", Update: previous != nil}
-		shown, err := standing.detectTemplate(request, program, repository(files), "acme/service", previous)
+		shown, err := standing.detectTemplate(request, program, repository(program, files), "acme/service", previous)
 		if err != nil {
 			t.Fatal(err)
 		}

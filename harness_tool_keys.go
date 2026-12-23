@@ -16,8 +16,15 @@
 //	          the rest names nothing outside it (harness_host_command.go) and no git, which has its whole repository
 //	launch    agent_launch reads every key, for the child may read all that was written before it. Among its own agent's
 //	          calls it writes every key and so runs in call order, behind the reads whose taint its gate checks. Another
-//	          agent's long read in the workspace they share holds up no launch (§35.13)
+//	          agent's long read in the workspace they share holds up no launch (§35.13). A launch that waits for room on
+//	          its host gives its keys up until there is some (copyLease)
+//	wait      agent_wait reads agent:<id> among its own agent's calls alone: what it waits for may need any key of the
+//	          workspace the two share
+//	enclave   ssh_exec writes enclave:<host>. One that may run in several enclaves (§35.16) is a build or a shard of its
+//	          own, so it only keeps the order of its own agent's calls
 //	none      result_read, skill_read, web_search, web_fetch, compute_balance: nothing the run shares
+//	turn      ask_person, work_plan, work_items, tools_load, context_edit: the turn's own, which run in call order with
+//	          their batch and touch nothing a job or another agent of the workspace does
 //	ur        a weak harness's ur command that only reads touches what its tool does (commandKeys)
 //	unknown   any other tool, unless it names its keys (HarnessToolKeyed), writes every key
 //
@@ -90,6 +97,9 @@ func harnessToolTurnWide(tool HarnessTool) bool {
 
 // The keys one call touches, as the file header says.
 func harnessCallKeys(tool HarnessTool, args []byte) []HarnessToolKey {
+	if harnessToolTurnWide(tool) {
+		return []HarnessToolKey{}
+	}
 	if keyed, ok := tool.(HarnessToolKeyed); ok {
 		if keys := keyed.Keys(args); keys != nil {
 			return keys
@@ -202,7 +212,7 @@ func harnessCallKeys(tool HarnessTool, args []byte) []HarnessToolKey {
 							name = agent.id.String()
 						}
 					}
-					keys = append(keys, HarnessToolKey{Kind: "agent", Name: name})
+					keys = append(keys, HarnessToolKey{Kind: "agent", Name: name, ownCalls: true})
 				}
 				return keys
 			}
@@ -211,15 +221,20 @@ func harnessCallKeys(tool HarnessTool, args []byte) []HarnessToolKey {
 					target.Agent = agent.id.String()
 				}
 			}
-			return []HarnessToolKey{{Kind: "agent", Name: target.Agent, Writes: tool.Name() != "agent_wait"}}
+			waits := tool.Name() == HarnessToolAgentWait
+			return []HarnessToolKey{{Kind: "agent", Name: target.Agent, Writes: !waits, ownCalls: waits}}
 		}
 	case "ssh_exec", "enclave_list", "enclave_create", "enclave_delete", "enclave_start", "enclave_stop":
 		var target struct {
-			Name    string `json:"name"`
-			Host    string `json:"host"`
-			Enclave string `json:"enclave"`
+			Name    string   `json:"name"`
+			Host    string   `json:"host"`
+			Enclave string   `json:"enclave"`
+			OrHosts []string `json:"or_hosts"`
 		}
 		if json.Unmarshal(args, &target) == nil {
+			if tool.Name() == "ssh_exec" && len(target.OrHosts) != 0 {
+				return []HarnessToolKey{{Kind: string(harnessKeyEvery), Writes: true, ownCalls: true}}
+			}
 			if target.Name == "" {
 				target.Name = target.Enclave
 				if tool.Name() == "ssh_exec" {
@@ -424,12 +439,17 @@ type harnessKeyQueue struct {
 
 // One call and the completions that must precede it.
 type harnessKeyClaim struct {
+	queue *harnessKeyQueue
 	// whose call it is, zero where the queue is no workspace's
 	agentId Id
 	keys    []HarnessToolKey
 	callId  string
 	done    chan struct{}
 	earlier []*harnessKeyClaim
+	// The call gave its keys up, and holds none until it claims some again.
+	yielded bool
+	// What the call holds in place of the keys it gave up.
+	later *harnessKeyClaim
 }
 
 // The keys of a call that another agent's calls see.
@@ -452,7 +472,7 @@ func (self *harnessKeyQueue) reserve(keys []HarnessToolKey, callId string) *harn
 
 // Capture the dependencies of an agent's call before any later call may enter.
 func (self *harnessKeyQueue) reserveCall(agentId Id, keys []HarnessToolKey, callId string) *harnessKeyClaim {
-	claim := &harnessKeyClaim{agentId: agentId, keys: keys, callId: callId, done: make(chan struct{})}
+	claim := &harnessKeyClaim{queue: self, agentId: agentId, keys: keys, callId: callId, done: make(chan struct{})}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	for _, earlier := range self.active {
@@ -470,7 +490,10 @@ func (self *harnessKeyClaim) acquire(ctx context.Context, agent *harnessAgent) e
 		key, _ := self.conflict(earlier)
 		wait := &HarnessWait{Row: "K-19", Cause: HarnessWaitKey, Holds: HarnessWaitHoldsCall, RunId: agent.run.Id(),
 			AgentId: agent.id, CallId: self.callId, On: "call " + earlier.callId + " touching " + key.String()}
-		if err := agent.harness.Wait(ctx, wait, earlier.done, nil); err != nil {
+		stop := agent.helpWhileKeyWaits()
+		err := agent.harness.Wait(ctx, wait, earlier.done, nil)
+		stop()
+		if err != nil {
 			return err
 		}
 	}
@@ -512,7 +535,65 @@ func (self *harnessKeyQueue) releaseShown(claim *harnessKeyClaim) func() {
 func (self *harnessKeyQueue) release(claim *harnessKeyClaim) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if !claim.yielded {
+		self.leaveWithLock(claim)
+	}
+}
+
+// End what claim holds now.
+func (self *harnessKeyQueue) leaveWithLock(claim *harnessKeyClaim) {
+	if claim.later != nil {
+		claim = claim.later
+	}
 	index := slices.Index(self.active, claim)
 	self.active = slices.Delete(self.active, index, index+1)
 	close(claim.done)
+}
+
+// Carries a running call's claim to what may give it up on the way.
+type harnessKeyClaimKey struct{}
+
+// ctx for the call that holds claim.
+func harnessKeyClaimContext(ctx context.Context, claim *harnessKeyClaim) context.Context {
+	return context.WithValue(ctx, harnessKeyClaimKey{}, claim)
+}
+
+// The claim of the call of agentId that ctx is for, nil where it is for none.
+func harnessKeyClaimOf(ctx context.Context, agentId Id) *harnessKeyClaim {
+	claim, _ := ctx.Value(harnessKeyClaimKey{}).(*harnessKeyClaim)
+	if claim == nil || claim.agentId != agentId {
+		return nil
+	}
+	return claim
+}
+
+// Give the call's keys up while it waits for room on its host, so the calls behind it go on (K-97). One of them may be
+// what makes the room, as the merge of a finished writer's branch is for the next writer's copy.
+func (self *harnessKeyClaim) yield() error {
+	self.queue.stateLock.Lock()
+	defer self.queue.stateLock.Unlock()
+	if !self.yielded {
+		self.queue.leaveWithLock(self)
+		self.yielded = true
+	}
+	return nil
+}
+
+// Whether the call holds no key now.
+func (self *harnessKeyClaim) isYielded() bool {
+	if self == nil {
+		return false
+	}
+	self.queue.stateLock.Lock()
+	defer self.queue.stateLock.Unlock()
+	return self.yielded
+}
+
+// Claim keys in place of those given up, behind every call that touches them by now.
+func (self *harnessKeyClaim) claimAgain(ctx context.Context, agent *harnessAgent, keys []HarnessToolKey) error {
+	later := self.queue.reserveCall(self.agentId, keys, self.callId)
+	self.queue.stateLock.Lock()
+	self.later, self.yielded = later, false
+	self.queue.stateLock.Unlock()
+	return later.acquire(ctx, agent)
 }

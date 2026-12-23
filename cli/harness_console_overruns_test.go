@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -70,10 +71,10 @@ func testUrOverrunQuestion(revision int64) *sidecar.ComputeOverrunsView {
 			{Provider: "engy", State: "in_use", Revision: 4},
 			{Provider: "saygm", State: "open", Open: true, Revision: revision, StopPreview: &sidecar.ComputeProviderStopPreview{
 				PolicyRevision: strings.Repeat("a", 64),
-				Models:         []string{"saygm-deepseek-r2", "saygm-deepseek-v4.1-flash"},
+				Models:         []string{"saygm-deepseek-r2-high", "saygm-deepseek-v4.1-flash-off"},
 				Moves: []sidecar.ComputeProviderMove{
-					{Model: "saygm-deepseek-r2"},
-					{Model: "saygm-deepseek-v4.1-flash", Destination: &engy},
+					{Model: "saygm-deepseek-r2-high"},
+					{Model: "saygm-deepseek-v4.1-flash-off", Destination: &engy},
 				},
 			}},
 		},
@@ -141,8 +142,8 @@ func TestUrHarnessConsoleAnswersAProviderOverrun(t *testing.T) {
 	// Stop using shows what it moves, and its first row goes back
 	send(down + "\r")
 	show("Stop using SayGM for direct calls on this network?", true)
-	show("saygm-deepseek-r2 stops", true)
-	show("saygm-deepseek-v4.1-flash moves to engy", true)
+	show("saygm-deepseek-r2-high stops", true)
+	show("saygm-deepseek-v4.1-flash-off moves to engy", true)
 	send("\r")
 	show("Keep using SayGM?", true)
 	if len(overruns.answered()) != 0 {
@@ -191,6 +192,41 @@ func TestUrHarnessConsoleAnswersAProviderOverrun(t *testing.T) {
 	show("Needs you", false)
 	if len(overruns.answered()) != 2 {
 		t.Fatalf("answers %+v", overruns.answered())
+	}
+}
+
+// A question longer than the terminal is wide wraps above its choices, all of which show while the region has the rows. In a
+// smaller one, of two rows or more, the row the person is on still shows (DESIGN-COMPUTE §44.5).
+func TestUrHarnessConsoleWrapsAProviderOverrun(t *testing.T) {
+	member := strings.Repeat("a", 36) + "@acme.example"
+	question := testUrOverrunQuestion(7)
+	question.Overruns[0].AgentName.Text = "agent of " + member
+	overruns := &testUrOverruns{}
+	overruns.set(question)
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), overruns.register(t))
+	cli, _, _ := newTestUrCli(daemon.socketPath)
+	transcript := &urHarnessConsoleTranscript{data: make([]byte, 0, 4096)}
+	renderer := sidecar.NewHarnessTerminalRenderer(&sidecar.HarnessTerminalRendererArgs{Settings: sidecar.DefaultHarnessSettings(), Out: transcript})
+	view := &urHarnessView{cli: cli, person: true, renderer: renderer, agent: &sidecar.HarnessAgentReply{Run: "run"}}
+	screen := &urHarnessLiveScreen{view: view, settings: defaultUrHarnessConsoleSettings(), transcript: transcript}
+	screen.refreshPills(t.Context())
+	screen.overrunSnapshot(t.Context(), question)
+	_, subject := screen.overrunPending()
+	screen.open(t.Context(), urHarnessConsoleChoiceId{subject: subject, choice: "Needs you"})
+	screen.input.selection = screen.input.takeover.rows[1].id
+	const asked = "SayGM charged past a budget: $2.00, $1.95 past agent of "
+	for _, size := range []urHarnessConsoleSize{{columns: 80, rows: 24}, {columns: 40, rows: 24}, {columns: 40, rows: 8}, {columns: 40, rows: 7}} {
+		layout := screen.layout(size)
+		first := slices.IndexFunc(layout.rows, func(row string) bool { return strings.HasSuffix(row, "Stop using") && strings.HasPrefix(row, "› ") })
+		if first < 0 {
+			t.Fatalf("%+v: the row the person is on is not shown in %q", size, layout.rows)
+		}
+		if size.rows < 24 {
+			continue
+		}
+		if shown := strings.Join(layout.rows[:first-1], ""); shown != asked+member+"'s daily budget. Keep using SayGM?" || layout.rows[first-1] != "  Keep using" {
+			t.Errorf("%+v: the question reads %q above %q", size, shown, layout.rows[first-1])
+		}
 	}
 }
 

@@ -32,11 +32,11 @@ func TestSocketDialAsksItsOwnPolicyOnACommunityNetwork(t *testing.T) {
 	} {
 		listener := newTestDialListener("worker")
 		fixture := newTestDialFixture(t, listener)
-		answered := []*testDialListener{}
-		if c.listener {
-			answered = append(answered, listener)
+		fixture.service.answers = [][]*testDialListener{{listener}}
+		if !c.listener {
+			// the service refuses a name nobody listens on, and never answers it with no ticket
+			fixture.service.refusals = []*SocketError{{Code: SocketErrorCodeNoListener}}
 		}
-		fixture.service.answers = [][]*testDialListener{answered}
 		sidecarId := testSocketId("dialer sidecar")
 		fixture.dialer.ownPolicy = c.ownPolicy
 		fixture.dialer.sidecarId = sidecarId
@@ -48,8 +48,8 @@ func TestSocketDialAsksItsOwnPolicyOnACommunityNetwork(t *testing.T) {
 		if !errors.Is(err, c.want) || (c.want == nil) != (err == nil) {
 			t.Errorf("%s: %v, want %v", c.name, err, c.want)
 		}
-		if finds := len(fixture.service.findArgs()); (finds == 0) != (c.findCount == 0) {
-			t.Errorf("%s: the dialer asked the service %d times", c.name, finds)
+		if finds := len(fixture.service.findArgs()); finds != c.findCount {
+			t.Errorf("%s: the dialer asked the service %d times, not %d", c.name, finds, c.findCount)
 		}
 	}
 }

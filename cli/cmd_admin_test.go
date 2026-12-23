@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -144,6 +145,17 @@ type testUrAdminMembersTarget struct {
 	plan    *sidecar.MemberRevokePlan
 	signs   []sidecar.Id
 	pending bool
+	// the invites it made the links of, and what making one answers
+	issues   []*sidecar.MemberInviteIssue
+	issueErr error
+}
+
+func (self *testUrAdminMembersTarget) issueMemberInvite(issue *sidecar.MemberInviteIssue) (string, error) {
+	self.issues = append(self.issues, issue)
+	if self.issueErr != nil {
+		return "", self.issueErr
+	}
+	return issue.Bearer + "#synthetic-fragment", nil
 }
 
 func (self *testUrAdminMembersTarget) planMemberRevoke(memberId sidecar.Id) (*sidecar.MemberRevokePlan, error) {
@@ -181,7 +193,7 @@ func TestAdminMembersRemoveDeniesThenSigns(t *testing.T) {
 		t.Fatalf("a no: exit %d, %d runs, %d signs", code, len(*runs), len(target.signs))
 	}
 	shown := tty.written.String()
-	for _, want := range []string{memberId.String(), deviceId.String(), agentId.String(), repoId.String(), "autogroup:admin", "the signed MemberRevoke is the removal"} {
+	for _, want := range []string{memberId.String(), deviceId.String(), agentId.String(), repoId.String(), "autogroup:admin", sidecar.MemberRemovalNotice, "the signed MemberRevoke is the removal"} {
 		if !strings.Contains(shown, want) {
 			t.Errorf("the plan does not show %q:\n%s", want, shown)
 		}
@@ -230,6 +242,35 @@ func TestAdminMembersRemoveDeniesThenSigns(t *testing.T) {
 	}
 }
 
+// INST-9: ur admin members invite prints the link this computer's device made of the bearer, once, and where the device
+// makes none it prints the bearer with why, since the invite stands at api.
+func TestAdminMembersInvitePrintsTheDevicesLink(t *testing.T) {
+	target := &testUrAdminMembersTarget{}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, stdout, _ := newTestUrCli(daemon.socketPath)
+	installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string {
+		return `{"invite_id":"` + sidecar.NewId().String() + `","invite_bearer":"synthetic-bearer","expire_time":"2026-11-22T09:00:00Z"}`
+	})
+	invite := []string{"ur", "admin", "members", "invite", "new.person@example.com", "--role=auditor"}
+	if code := cli.main(context.Background(), invite); code != urExitOk {
+		t.Fatalf("an invite: exit %d: %s", code, stdout.String())
+	}
+	if !strings.Contains(stdout.String(), "shown once: synthetic-bearer#synthetic-fragment\n") || strings.Contains(stdout.String(), "its bearer") {
+		t.Errorf("the link: %s", stdout.String())
+	}
+	if len(target.issues) != 1 || target.issues[0].Bearer != "synthetic-bearer" || target.issues[0].Role != bridge.MemberRole_MEMBER_ROLE_AUDITOR ||
+		!target.issues[0].ExpireTime.Equal(time.Date(2026, time.November, 22, 9, 0, 0, 0, time.UTC)) {
+		t.Errorf("the device made the links of %+v", target.issues)
+	}
+
+	target.issueErr = sidecar.ErrMemberInviteIssuer
+	stdout.Reset()
+	if code := cli.main(context.Background(), invite); code != urExitOk || !strings.Contains(stdout.String(), "for the person alone: synthetic-bearer\n") ||
+		!strings.Contains(stdout.String(), sidecar.ErrMemberInviteIssuer.Error()) {
+		t.Errorf("a device that makes no link: exit %d: %s", code, stdout.String())
+	}
+}
+
 // The act method is a Confirm method: only a confirmed control call runs it; the plan is not.
 func TestAdminMemberMethodsAreConfirmOnly(t *testing.T) {
 	methods := urAdminMemberMethods(&testUrAdminMembersTarget{})
@@ -253,6 +294,11 @@ func TestAdminIdpDomainAndAuditCommandsAreOneTokensCommand(t *testing.T) {
 		switch command.Path {
 		case "/network/idp":
 			return `{"idp_id":"` + sidecar.NewId().String() + `"}`
+		case "/network/sso-required":
+			if strings.Contains(string(command.Body), "true") {
+				return `{"sso_required":true,"changed":true}`
+			}
+			return `{"sso_required":false,"changed":true}`
 		case "/network/domain-add":
 			return `{"domain":{"domain":"corp.example","txt_name":"_urnetwork-challenge.corp.example","txt_value":"challenge-value","verified":false}}`
 		case "/network/domain-verify":
@@ -279,6 +325,8 @@ func TestAdminIdpDomainAndAuditCommandsAreOneTokensCommand(t *testing.T) {
 	}{
 		{args: []string{"ur", "admin", "idp", "add", "--issuer=https://idp.example", "--client-id=synthetic-client"}, method: "POST", path: "/network/idp",
 			body: map[string]any{"issuer": "https://idp.example", "client_id": "synthetic-client", "client_auth": "private_key_jwt"}},
+		{args: []string{"ur", "admin", "idp", "require"}, method: "POST", path: "/network/sso-required", body: map[string]any{"required": true}},
+		{args: []string{"ur", "admin", "idp", "optional", "--device"}, method: "POST", path: "/network/sso-required", body: map[string]any{"required": false}, device: true},
 		{args: []string{"ur", "admin", "domains", "add", "corp.example"}, method: "POST", path: "/network/domain-add", body: map[string]any{"domain": "corp.example"}},
 		{args: []string{"ur", "admin", "domains", "verify", "corp.example", "--device"}, method: "POST", path: "/network/domain-verify", body: map[string]any{"domain": "corp.example"}, device: true},
 		{args: []string{"ur", "admin", "domains", "remove", "corp.example"}, method: "POST", path: "/network/domain-remove", body: map[string]any{"domain": "corp.example"}},
@@ -321,6 +369,8 @@ func TestAdminIdpDomainAndAuditCommandsAreOneTokensCommand(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
+		"the team takes only its IdP's sign-ins from now on",
+		"the team takes its members' other sign-ins again",
 		"publish TXT _urnetwork-challenge.corp.example with the value challenge-value",
 		"corp.example is verified",
 		"removed corp.example",

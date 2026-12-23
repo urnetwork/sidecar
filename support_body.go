@@ -102,6 +102,13 @@ type SupportBodySender struct {
 	Approved string `json:"approved,omitempty"`
 }
 
+// Where an agent runs, as a message names it: a member's own device, or a tagged sidecar that writes in its sponsor's
+// conversation (§28.5).
+const (
+	supportWhereDevice = "this device"
+	supportWhereTagged = "a tagged sidecar"
+)
+
 // Who let a message go (§28.5, §28.8): none for the person's own and a clean run's, else kind 27's decider.
 const (
 	SupportApprovedNone       = "none"

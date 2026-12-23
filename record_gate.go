@@ -64,6 +64,9 @@ var (
 	// The action is a template a decision covers, which only the actions that fall inside it spend (§16.6's multi-use
 	// row): presented as itself, it spends nothing.
 	ErrApprovalTemplateUse = errors.New("a template's approval is spent by the actions that fall inside it, never by the template")
+
+	// The action's request was approved since the caller looked for a decision, so nothing is filed.
+	errApprovalAnswered = errors.New("the action's request was approved meanwhile")
 )
 
 // ACL-M4-02's standing grants as the gate asks them, faked until M4: whether an active approved grant covers the
@@ -260,7 +263,7 @@ func (self *ApprovalGate) Authorize(ctx context.Context, action *SidecarAction, 
 		}
 		found = true
 	} else {
-		approvalId, found, err = self.candidate(stored, action, tainted, now)
+		approvalId, found, err = self.candidate(ctx, stored, action, tainted, now)
 		if err != nil {
 			return err
 		}
@@ -332,11 +335,22 @@ func approvalFiledAction(action *SidecarAction, stored *StoredCanonicalAction, t
 // evidence on it. Answers the approval the action spends, a harness decision on that request's, else
 // *ApprovalPendingError with the request's id. The template's own requests speak as an action's do at step 3: the newest
 // decided one a person denied or cancelled refuses rather than filing again, and one approved since step 3 looked is
-// spent by the action, which falls inside it.
+// spent by the action, which falls inside it. So does the action's own, decided since step 3 looked.
 func (self *ApprovalGate) request(ctx context.Context, action *SidecarAction, stored *StoredCanonicalAction, template *StoredCanonicalAction, tainted bool, now time.Time) (Id, error) {
 	filed, filedStored := approvalFiledAction(action, stored, template)
+	// looked at again once nothing waits, under the filing lock: a person who answered since step 3 looked left no request
+	// waiting, and filing another would ask them again for what they approved
+	answeredId := Id{}
+	answered := func() error {
+		approvalId, found, err := self.candidate(ctx, filedStored, filed, tainted, now)
+		if err == nil && found {
+			answeredId = approvalId
+			err = errApprovalAnswered
+		}
+		return err
+	}
 	if template != nil {
-		approvalId, found, err := self.candidate(template, filed, tainted, now)
+		approvalId, found, err := self.candidate(ctx, template, filed, tainted, now)
 		if err != nil {
 			return Id{}, err
 		}
@@ -346,13 +360,18 @@ func (self *ApprovalGate) request(ctx context.Context, action *SidecarAction, st
 	}
 	scheduled := self.scheduled(ctx, action)
 	if scheduled && !action.readerTarget && !tainted && template == nil {
-		if id, decided, err := self.standingRequest(ctx, action, stored); err != nil || decided {
+		if id, decided, err := self.standingRequest(ctx, action, stored, answered); errors.Is(err, errApprovalAnswered) {
+			return answeredId, nil
+		} else if err != nil || decided {
 			return id, err
 		}
 	}
 	if !scheduled && !action.readerTarget && self.auto != nil && template == nil && approvalAsksAuto(filedStored, tainted) {
 		// DESIGN-COMPUTE §27.9: the device's classifier decides first; an ask files below for the person
-		approvalId, decided, err := self.autoRequest(ctx, filed, filedStored, tainted)
+		approvalId, decided, err := self.autoRequest(ctx, filed, filedStored, tainted, answered)
+		if errors.Is(err, errApprovalAnswered) {
+			return answeredId, nil
+		}
 		if err != nil {
 			return Id{}, err
 		}
@@ -360,7 +379,10 @@ func (self *ApprovalGate) request(ctx context.Context, action *SidecarAction, st
 			return approvalId, nil
 		}
 	}
-	request, err := self.router.findOrFile(ctx, filed, filedStored, tainted)
+	request, err := self.router.findOrFile(ctx, filed, filedStored, tainted, answered)
+	if errors.Is(err, errApprovalAnswered) {
+		return answeredId, nil
+	}
 	if err != nil {
 		return Id{}, err
 	}
@@ -396,10 +418,10 @@ func (self *ApprovalGate) harnessDecision(ctx context.Context, action *SidecarAc
 
 // Step 3 without a decision passed: the approval the inbox holds for this action, run and agent that the spend takes,
 // and false for none, where step 4 files. An approval whose use of this action is reserved comes first, the retry
-// path; then the newest whose decisions approve it, filed tainted first where this run is tainted, so the spend's
-// stale refusal meets only an untainted request the run has no tainted one beside. A newest decided approval that
-// denies or was cancelled refuses.
-func (self *ApprovalGate) candidate(action *StoredCanonicalAction, sidecarAction *SidecarAction, tainted bool, now time.Time) (Id, bool, error) {
+// path, unless what that use did has ended since (SidecarEndedEffect); then the newest whose decisions approve it,
+// filed tainted first where this run is tainted, so the spend's stale refusal meets only an untainted request the run
+// has no tainted one beside. A newest decided approval that denies or was cancelled refuses.
+func (self *ApprovalGate) candidate(ctx context.Context, action *StoredCanonicalAction, sidecarAction *SidecarAction, tainted bool, now time.Time) (Id, bool, error) {
 	candidates := self.inbox.candidates(action, sidecarAction.Detail, sidecarAction.RunId, sidecarAction.AgentId)
 	approved := []Id{}
 	approvedTaintMatch := []Id{}
@@ -418,12 +440,16 @@ func (self *ApprovalGate) candidate(action *StoredCanonicalAction, sidecarAction
 			continue
 		}
 		if state.FindReserve(actionId[:]) != nil {
+			if approvalUseEnded(ctx, sidecarAction.Effect, state.Outcome(actionId[:])) {
+				continue
+			}
 			return approvalId, true, nil
 		}
-		if !candidate.decided {
+		// a person's cancel of a request still waiting is their no as well: it has no decision, and refuses
+		logCancelled := self.inbox.logCancelled(approvalId)
+		if !candidate.decided && !logCancelled {
 			continue
 		}
-		logCancelled := self.inbox.logCancelled(approvalId)
 		taintMatch := candidate.request.Request.GetTainted() == tainted
 		if approvalUsable(state, logCancelled, now) {
 			approved = append(approved, approvalId)
@@ -463,6 +489,12 @@ func (self *ApprovalGate) candidate(action *StoredCanonicalAction, sidecarAction
 	return Id{}, false, nil
 }
 
+// Whether a use is done and what effect filed under it has ended since, so the use speaks for no call made now.
+func approvalUseEnded(ctx context.Context, effect SidecarEffect, outcome *ApprovalOutcome) bool {
+	ended, ok := effect.(SidecarEndedEffect)
+	return ok && outcome != nil && outcome.State == ApprovalOutcomeDone && ended.Ended(ctx, bytes.Clone(outcome.EffectRef), time.UnixMilli(outcome.Millis))
+}
+
 // Whether a request's action is exactly this one, not a template it falls inside.
 func bytesEqualAction(requested *StoredCanonicalAction, action *StoredCanonicalAction) bool {
 	return bytes.Equal(requested.Bytes, action.Bytes)
@@ -476,6 +508,9 @@ type ApprovalGateSources struct {
 	// ACL-M4-02's standing grants, an exposure's standing rules too where it implements ApprovalStandingRules, as
 	// AclEngine does; nil for none.
 	Grants ApprovalStandingGrants
+	// The approvals of requested grants in the network's log (AclGrantActivations), which a requester that reads no vault
+	// takes; nil for none.
+	Activations ApprovalActivations
 	// MCP-M3-10's harness evidence; nil for none.
 	Harness ApprovalHarnessEvidence
 	// SAFE-M13-09's automatic decision (SafetyAutoApprover); nil files every taint-driven request for the person.
@@ -556,6 +591,7 @@ func (self *Sidecar) newApprovalGate(sources *ApprovalGateSources) (*ApprovalGat
 	if err != nil {
 		return nil, err
 	}
+	args.Activations = sources.Activations
 	inbox, err := NewApprovalInbox(args)
 	if err != nil {
 		return nil, err

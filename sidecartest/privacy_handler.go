@@ -11,6 +11,7 @@
 package sidecartest
 
 import (
+	"bufio"
 	"bytes"
 	"fmt"
 	"io"
@@ -37,26 +38,50 @@ func (self *privacyRequest) String() string {
 // CC1 for an HttpEngine: every request and response through handler, recorded under engineName and
 // served unchanged. The calling actor is read from the request's ctx, so a client that serves in
 // process (Net.EngineClient) keeps each actor's requests apart.
+//
+// A handler that takes its connection over, for a WebSocket say, is captured by its messages, each as it passes
+// (privacy_upgrade.go).
 func (self *PrivacyCapture) WrapHandler(engineName string, handler http.Handler) http.Handler {
+	return self.wrapHandler(engineName, handler, func(request *http.Request) privacyUpgradeTake {
+		return self.takeHandlerMessage(engineName)
+	})
+}
+
+// WrapHandler, with what takes the messages of a request whose connection the handler takes over.
+func (self *PrivacyCapture) wrapHandler(engineName string, handler http.Handler, upgradeTake func(request *http.Request) privacyUpgradeTake) http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		requestBody := &bytes.Buffer{}
 		if request.Body != nil {
 			request.Body = &privacyTeeBody{ReadCloser: request.Body, copy: requestBody}
 		}
-		recording := &privacyResponseWriter{ResponseWriter: writer}
+		addRequestHead := func() {
+			requestHead := &bytes.Buffer{}
+			fmt.Fprintf(requestHead, "%s %s\n", request.Method, request.URL.RequestURI())
+			request.Header.Write(requestHead)
+			self.AddItem(&PrivacyItem{Class: PrivacyClassHandler, Name: engineName + " request head", Body: requestHead.Bytes()})
+		}
+		hijacked := false
+		recording := &privacyResponseWriter{ResponseWriter: writer, hijack: func() (net.Conn, *bufio.ReadWriter, error) {
+			conn, readWriter, err := self.hijack(engineName, writer, upgradeTake(request))
+			if err == nil {
+				// now, since the connection may outlive the scan and the handler serves it to its end
+				hijacked = true
+				addRequestHead()
+			}
+			return conn, readWriter, err
+		}}
 		handler.ServeHTTP(recording, request)
 
-		requestHead := &bytes.Buffer{}
-		fmt.Fprintf(requestHead, "%s %s\n", request.Method, request.URL.RequestURI())
-		request.Header.Write(requestHead)
-		responseHead := &bytes.Buffer{}
-		fmt.Fprintf(responseHead, "%d\n", recording.statusCode())
-		recording.Header().Write(responseHead)
 		// heads and bodies apart, so a body that is a compressed stream opens from its start
-		self.AddItem(&PrivacyItem{Class: PrivacyClassHandler, Name: engineName + " request head", Body: requestHead.Bytes()})
+		if !hijacked {
+			addRequestHead()
+			responseHead := &bytes.Buffer{}
+			fmt.Fprintf(responseHead, "%d\n", recording.statusCode())
+			recording.Header().Write(responseHead)
+			self.AddItem(&PrivacyItem{Class: PrivacyClassHandler, Name: engineName + " response head", Body: responseHead.Bytes()})
+			self.AddItem(self.responseItem(engineName+" response body", recording.body.Bytes()))
+		}
 		self.AddItem(&PrivacyItem{Class: PrivacyClassHandler, Name: engineName + " request body", Body: requestBody.Bytes()})
-		self.AddItem(&PrivacyItem{Class: PrivacyClassHandler, Name: engineName + " response head", Body: responseHead.Bytes()})
-		self.AddItem(&PrivacyItem{Class: PrivacyClassHandler, Name: engineName + " response body", Body: recording.body.Bytes()})
 
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -98,8 +123,14 @@ func (self *privacyTeeBody) Read(buffer []byte) (int, error) {
 // A ResponseWriter that keeps a copy of each write and passes it on at once.
 type privacyResponseWriter struct {
 	http.ResponseWriter
+	hijack func() (net.Conn, *bufio.ReadWriter, error)
 	status int
 	body   bytes.Buffer
+}
+
+// Gives a handler the connection, whose bytes the capture then reads as they pass.
+func (self *privacyResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	return self.hijack()
 }
 
 func (self *privacyResponseWriter) WriteHeader(status int) {

@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"errors"
+	"regexp"
 	"slices"
 	"testing"
 	"time"
@@ -181,5 +182,40 @@ func TestABindingCacheSurvivesItsStore(t *testing.T) {
 	empty := NewBridgeBindingCache(7*24*time.Hour, 16)
 	if err := empty.Load(newTestConfigClientStore(), networkId, func(Id) []byte { return nil }); err != nil || len(empty.Snapshot().ClientIds(kept)) != 0 {
 		t.Errorf("an empty store: %v", err)
+	}
+}
+
+// A phone's VPN component keeps its peers' bindings over a restart: the record's name is one its sealed store takes
+// (sdk/device_sidecar_forward_store.go), which refuses the component's bindings.json.
+func TestForwarderBindingCacheKeepsANameTheAppsStoreTakes(t *testing.T) {
+	segment := regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,127}$`)
+	networkId, peer := testConfigId("forward binding network"), testConfigId("forward binding peer")
+	signed, client, identityKey := testBridgeSignedBinding(t, networkId, peer, "peer", "peer client", 1)
+	binding, err := VerifyBridgeBinding(signed, networkId, peer, identityKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{}
+	store := forwarderBindingStore{ForwarderStore: &testForwarderStore{
+		testConfigClientStore: newTestConfigClientStore(),
+		onCreate: func(name string) error {
+			names = append(names, name)
+			if !segment.MatchString(name) {
+				return ErrSidecarStoreName
+			}
+			return nil
+		},
+	}}
+	cache := NewBridgeBindingCache(7*24*time.Hour, 16)
+	cache.Record(binding, time.UnixMilli(testConfigStartMs))
+	if err := cache.Save(store); err != nil {
+		t.Fatalf("the cache was not kept under %q: %v", names, err)
+	}
+	restarted := NewBridgeBindingCache(7*24*time.Hour, 16)
+	if err := restarted.Load(store, networkId, func(Id) []byte { return identityKey }); err != nil {
+		t.Fatal(err)
+	}
+	if current := restarted.Current(peer); current == nil || current.ClientId != client {
+		t.Errorf("after a restart the peer's binding is %+v", current)
 	}
 }

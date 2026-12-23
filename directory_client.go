@@ -126,6 +126,8 @@ type DirectoryClient struct {
 	viewPending bool
 	// when the last sync started, Unix milliseconds; 0 before any
 	lastSyncMillis int64
+	// no loop syncs this client, so what a person asks is synced for first (syncForAsk)
+	syncOnAsk bool
 	// the fold of the directory read now, nil until one is asked for and after a lost read
 	fold *DirectoryFold
 	// the highest version of each repo's item this client wrote, until the copy reads it back
@@ -260,7 +262,8 @@ func (self directoryReaderStreams) ReadErasures(ctx context.Context, repoId Id, 
 }
 
 // The client's part of name, made by build at its first ask and kept: nil when build answers nil, which is asked
-// again at the next call.
+// again at the next call. build runs under the client's stateLock, so it calls nothing of the client's: a build that
+// does goes through composedPart.
 func (self *DirectoryClient) part(name string, build func() any) any {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -272,6 +275,25 @@ func (self *DirectoryClient) part(name string, build func() any) any {
 		self.parts[name] = part
 	}
 	return part
+}
+
+// A part whose build asks the client for its other parts or adds a hook.
+type directoryComposedPart struct {
+	// one build at a time; the client's stateLock is only ever taken under it, never the other way
+	buildLock sync.Mutex
+	// what build answered, nil until it answers one
+	made any
+}
+
+// part for such a build, which part itself cannot run: it builds under the stateLock those calls take.
+func (self *DirectoryClient) composedPart(name string, build func() any) any {
+	composed := self.part(name, func() any { return &directoryComposedPart{} }).(*directoryComposedPart)
+	composed.buildLock.Lock()
+	defer composed.buildLock.Unlock()
+	if composed.made == nil {
+		composed.made = build()
+	}
+	return composed.made
 }
 
 // Adds what a part runs after each sync the loop finished without error, with no lock held.
@@ -484,6 +506,38 @@ func (self *DirectoryClient) ViewSync() {
 		self.viewPending = true
 	}()
 	self.signal()
+}
+
+// Whether each ask syncs first, for a host that runs no loop: an app's, which keeps the directory only as fresh as what
+// the person last asked of it.
+func (self *DirectoryClient) setSyncOnAsk(on bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.syncOnAsk = on
+}
+
+// Syncs and runs the parts' upkeep before a person's ask where no loop does, once a ViewCoalesce for a list and at once
+// for an act (fresh). A sync that fails leaves the ask the copy as it stands.
+func (self *DirectoryClient) syncForAsk(ctx context.Context, fresh bool) {
+	nowMillis := self.clock.Now().UnixMilli()
+	due := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if !self.syncOnAsk || (!fresh && self.lastSyncMillis != 0 && nowMillis < self.lastSyncMillis+self.settings.ViewCoalesce.Milliseconds()) {
+			return false
+		}
+		self.lastSyncMillis = nowMillis
+		self.viewPending = false
+		return true
+	}()
+	if !due {
+		return
+	}
+	if err := self.Sync(ctx); err != nil {
+		self.log.Infof("[directory]the sync before an ask: %s", err)
+		return
+	}
+	self.runSyncHooks(ctx)
 }
 
 // One alarm through the record's sink.

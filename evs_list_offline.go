@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // Lists away from the store's holder (§11.11's offline row; D-EVS-76; QD-1886): on Community a device whose store
 // another device holds lists over evs/store (storage_current_remote.go), and while the holder cannot be reached a List
@@ -6,16 +6,18 @@
 //
 //	keep     a List verified online at the newest head keeps the directory's listing in the cache
 //	         (evs_mirror_cache_listing.go): evs's folded rows as they opened, the head, the erasure ref's pin before it
-//	         was listed, the directory's entry its read record names, and the store whose holder served it
+//	         was listed, the directory's entry its read record names, and the store whose holder served it; and a path
+//	         the ref never wrote is kept as absent, so what a device was told is not there it needs no holder to miss
 //	answer   a List the holder's absence meets answers the directory's cached listing where it is held to this
 //	         device's pins as a cached read is (evs_read_offline.go's cachedPinsMatch): the same store and holder, the
 //	         erasure ref's pin unmoved since it was listed (an ERASE this device has since learned of refuses it), the
 //	         ref's pin at or past its head and not lowered by a reseed, and the directory's read record still naming the
 //	         entry it was listed at; and listed at or past the version this device's own newest push to the ref
 //	         committed at (evsClientEpochs.committedVersion), so it is never stale by this device's own writes while
-//	         the client runs. A directory with no listing of its own, whose parent's listing so held shows no
-//	         such name, is absent, ErrEvsPathAbsent, as of that listing. Anything else answers EVS_HOLDER_OFFLINE at
-//	         once, never waiting: a listing the cache cannot give is the holder's to give
+//	         the client runs. A path kept as absent, or one with no listing of its own whose parent's listing so
+//	         held shows no such name, is absent, ErrEvsPathAbsent, as of the later of the two. Anything else
+//	         answers EVS_HOLDER_OFFLINE at once, never waiting: a listing the cache cannot give is the holder's
+//	         to give
 //	queued   over it lie this device's own waiting changes of the repo and ref for the store it reaches now, by
 //	         evs_queue_read.go's rule (a foreground change's excepted): a name whose path's newest queued change writes
 //	         it is a file row, one it removes is gone, and a waiting write below a name makes that name a directory row.
@@ -62,7 +64,7 @@ func evsCacheBeginList(repo *EvsRepo) evsListCacheFunction {
 		return nil
 	}
 	return func(ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath, rows []*evsCachedListRow) {
-		if verified.Entry == nil || result.head == nil || len(result.paths) != 1 {
+		if verified.Entry == nil && !verified.Absent || result.head == nil || len(result.paths) != 1 {
 			return
 		}
 		if err := client.cacheListing(repo.repoId, result, verified, rows, store, erasurePin, swapped); err != nil {
@@ -81,6 +83,7 @@ func (self *EvsClient) cacheListing(
 		RefId: result.refId.String(), Path: result.paths[0].path, EntryVersion: verified.Entry.GetVersion(),
 		CommitVersion: verified.CommitVersion, HeadVersion: result.head.Version, HeadChain: result.head.Chain,
 		ReseedId: evsCacheReseedOf(result.head), Store: store, Rows: rows, CachedAtMs: now.UnixMilli(),
+		Absent: verified.Entry == nil,
 	}
 	if erasurePin != nil {
 		chain := erasurePin.Chain
@@ -111,6 +114,9 @@ func (self *EvsClient) cacheListing(
 // The answer row and the queued row: see the file header.
 func evsListOfflineCached(ctx context.Context, repo *EvsRepo, refId Id, args *EvsReadArgs, offline *EvsHolderOfflineError) (*EvsListing, error) {
 	client := repo.client
+	if err := client.checkNotOut(); err != nil {
+		return nil, err
+	}
 	endpoint := client.http.endpoint.Load()
 	store, ok := client.cacheReadStoreOf(endpoint)
 	if !ok || store.HolderId != offline.HolderId {
@@ -153,21 +159,21 @@ func evsListOfflineCached(ctx context.Context, repo *EvsRepo, refId Id, args *Ev
 }
 
 // What a List away from the holder starts from: a cached listing held to this device's pins and its rows by name,
-// absent where it is the parent's listing that shows no such name.
+// absent where it is one kept as absent or the parent's listing that shows no such name.
 type evsCachedListingBase struct {
 	listing *evsCachedListing
 	rows    map[string]*EvsListEntry
 	absent  bool
 }
 
-// The directory's cached listing, else its parent's showing no such name (the file header's answer row); nil where
-// neither is held, or held to pins this device no longer holds.
+// The directory's cached listing, else its absence, by the later of the one kept and its parent's listing (the file
+// header's answer row); nil where none is held, or held to pins this device no longer holds.
 func (self *EvsRepo) cachedListingBase(refId Id, path string, store evsCacheStoreRef) (*evsCachedListingBase, error) {
 	listing, err := self.heldListing(refId, path, store)
 	if err != nil {
 		return nil, err
 	}
-	if listing != nil {
+	if listing != nil && !listing.Absent {
 		rows := map[string]*EvsListEntry{}
 		for _, row := range listing.Rows {
 			rows[string(row.Name)] = &EvsListEntry{Name: row.Name, Kind: protocol.EvsEntryKind(row.Kind), CarriedEpoch: row.CarriedEpoch}
@@ -182,8 +188,14 @@ func (self *EvsRepo) cachedListingBase(refId Id, path string, store evsCacheStor
 		parentPath, name = path[:index], path[index+1:]
 	}
 	parent, err := self.heldListing(refId, parentPath, store)
-	if err != nil || parent == nil {
+	if err != nil {
 		return nil, err
+	}
+	if listing != nil && (parent == nil || parent.HeadVersion <= listing.HeadVersion) {
+		return &evsCachedListingBase{listing: listing, rows: map[string]*EvsListEntry{}, absent: true}, nil
+	}
+	if parent == nil {
+		return nil, nil
 	}
 	for _, row := range parent.Rows {
 		if string(row.Name) == name {

@@ -179,6 +179,30 @@ func TestProgramScheduleListShowsAChangedProgramHeld(t *testing.T) {
 	requireRow("approved again", "active", "")
 }
 
+// A runner that is revoked or removed starts nothing again, so its schedule shows as waiting for the person, who approves
+// it for another device. A list of devices that doesn't read says nothing of the runner.
+func TestProgramScheduleListShowsARevokedRunnerHeld(t *testing.T) {
+	w, sheet, _, row := newTestScheduleSheet(t)
+	filed := w.approve(w.review(w.request()))
+	for _, step := range []struct {
+		label     string
+		sidecarId sidecar.Id
+		revokedAt uint64
+		state     string
+	}{
+		{label: "enrolled", sidecarId: w.device.sidecarId, state: "active"},
+		{label: "revoked", sidecarId: w.device.sidecarId, revokedAt: 7, state: "paused"},
+		{label: "removed", sidecarId: sidecar.NewId(), state: "paused"},
+	} {
+		row.SidecarId, row.RevokedAt = step.sidecarId.Bytes(), step.revokedAt
+		rows, err := sheet.List(t.Context())
+		if err != nil || len(rows) != 1 || *rows[0].ScheduleId != filed.ScheduleId || rows[0].State != step.state ||
+			rows[0].Paused != (step.state == "paused") || (rows[0].WaitsOn == "approval") != rows[0].Paused {
+			t.Fatalf("%s: %+v, %v", step.label, rows, err)
+		}
+	}
+}
+
 // Selecting a program is insufficient when the vault holds two active
 // schedules for it. No implicit choice of the most recent is acceptable.
 func TestProgramScheduleOffAmbiguous(t *testing.T) {

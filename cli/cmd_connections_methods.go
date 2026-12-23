@@ -1,8 +1,8 @@
 // ur daemon's connections methods (DESIGN-COMPUTE §15.1, §15.3, §25.5; CONN-M13-10): the root's
 // DaemonConnectionMethods (oauth_daemon_methods.go), which ur connect, ur connections, ur disconnect and a remote-mode
 // app's Connections() call, registered with every other control method, with connections.connect.check,
-// connections.connect, connections.disconnect and connections.egress refused to a caller that has a harness process
-// among its ancestors: a connection is the person's to make, end or reroute, at their own terminal or in an app, never
+// connections.connect, connections.disconnect, connections.leave and connections.egress refused to a caller that has a
+// harness process among its ancestors: a connection is the person's to make, end or reroute, at their own terminal or in an app, never
 // an agent's (§25.5's Who), and the daemon reads the caller's ancestry from the peer's pid, which the caller cannot
 // set. A caller the daemon cannot name is refused too, the closed reading. ur native-host relays none of these.
 
@@ -24,6 +24,7 @@ var urConnectionsGuardedMethods = []string{
 	sidecar.DaemonMethodConnectionsConnectCheck,
 	sidecar.DaemonMethodConnectionsConnect,
 	sidecar.DaemonMethodConnectionsDisconnect,
+	sidecar.DaemonMethodConnectionsLeave,
 	sidecar.DaemonMethodConnectionsEgress,
 }
 

@@ -23,6 +23,7 @@ import (
 	"sync"
 	"testing"
 
+	sevabi "github.com/google/go-sev-guest/abi"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -729,14 +730,20 @@ type testEnclaveGuestTableQuoter struct {
 	stateLock        sync.Mutex
 	provider         string
 	certificateTable []byte
+	// the evidence of every quote; nil for one that is no report, over its report data
+	report []byte
 }
 
 func (self *testEnclaveGuestTableQuoter) Quote(ctx context.Context, reportData [attestReportDataByteCount]byte) (*EnclaveGuestQuote, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	evidence := bytes.Clone(self.report)
+	if evidence == nil {
+		evidence = append([]byte("synthetic-quote:"), reportData[:]...)
+	}
 	return &EnclaveGuestQuote{
 		Provider:         self.provider,
-		Evidence:         append([]byte("synthetic-quote:"), reportData[:]...),
+		Evidence:         evidence,
 		CertificateTable: bytes.Clone(self.certificateTable),
 	}, nil
 }
@@ -836,6 +843,28 @@ func TestEnclaveEvidenceCarriesCertificateTable(t *testing.T) {
 	quoter.set(enclaveGuestProviderSnp, make([]byte, settings.Formats.EvidenceMaxByteCount+1))
 	if answer, err := evidence(); !errors.Is(err, ErrEnclaveGuestQuote) {
 		t.Errorf("a table past the bound: %v, %v", answer, err)
+	}
+}
+
+// The table rides with a report its chip's cloud key signed, which only the table proves, and not with one the chip's own
+// key signed, though the host hands a table with either (QD-1526).
+func TestEnclaveEvidenceCarriesATableForAVlekReportAlone(t *testing.T) {
+	settings := DefaultEnclaveGuestSettings()
+	quoter := &testEnclaveGuestTableQuoter{provider: enclaveGuestProviderSnp}
+	guest, _, end := testEnclaveGuestAtPoll(t, quoter, settings)
+	defer end()
+	world := newTestSnpWorld(t)
+	table := world.table()
+	for index, c := range []struct {
+		signer sevabi.ReportSigner
+		want   []byte
+	}{{signer: sevabi.VcekReportSigner}, {signer: sevabi.VlekReportSigner, want: table}} {
+		world.report.SignerInfo = sevabi.ComposeSignerInfo(sevabi.SignerInfo{SigningKey: c.signer})
+		quoter.report, quoter.certificateTable = world.raw(), table
+		answer, err := guest.Evidence(context.Background(), bytes.Repeat([]byte{byte(index + 1)}, settings.Formats.NonceByteCount))
+		if err != nil || !bytes.Equal(answer.GetEvidence(), quoter.report) || !bytes.Equal(answer.GetCertificateTable(), c.want) {
+			t.Errorf("a report of signer %d: a table of %d bytes, want %d, %v", c.signer, len(answer.GetCertificateTable()), len(c.want), err)
+		}
 	}
 }
 

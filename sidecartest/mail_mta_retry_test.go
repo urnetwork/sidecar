@@ -16,6 +16,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/miekg/dns"
 )
 
 // A policy host in process: what it answers for each domain, or a refusal.
@@ -108,6 +110,35 @@ func (self *testMtaWorld) retryUntil(t *testing.T, id int, until time.Time) *Ret
 		}
 		self.clock.Advance(max(0, next.Sub(self.clock.Now())))
 		self.mta.RunDue(t.Context())
+	}
+}
+
+// An MX host with an address of each family is tried at both, IPv4 first, by a sender that has both, and at one by a
+// sender with IPv4 alone.
+func TestRetryingMtaAddressTypes(t *testing.T) {
+	for _, test := range []struct {
+		types []uint16
+		state RetryingMtaState
+		tried []string
+	}{
+		{types: []uint16{dns.TypeA, dns.TypeAAAA}, state: RetryingMtaDelivered, tried: []string{"192.0.2.31", "2001:db8::31"}},
+		{types: []uint16{dns.TypeA}, state: RetryingMtaQueued, tried: []string{"192.0.2.31"}},
+	} {
+		world := newTestMtaWorld(t, func(settings *RetryingMtaSettings) { settings.AddressTypes = test.types })
+		ipv4, ipv6 := netip.MustParseAddr("192.0.2.31"), netip.MustParseAddr("2001:db8::31")
+		world.addressMxs[ipv6] = world.addMx(t, "mx1", ipv4.String(), nil)
+		// the host answers at its IPv6 address alone
+		delete(world.addressMxs, ipv4)
+		world.setRecord(t, "mx1", "AAAA", ipv6.String())
+		world.setRecord(t, "@", "MX", "10 mx1.shop.example.")
+		mail := world.send(t, "dana@shop.example")
+		tried := []string{}
+		for _, attempt := range mail.Attempts {
+			tried = append(tried, attempt.Address.String())
+		}
+		if mail.State != test.state || !slices.Equal(tried, test.tried) {
+			t.Fatalf("a sender that asks for %v left the message %s after %+v", test.types, mail.State, mail.Attempts)
+		}
 	}
 }
 

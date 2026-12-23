@@ -13,8 +13,12 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // No implicit sponsor or team authority. The host resolves this place from the current verified state.
@@ -64,6 +68,25 @@ func (self *harnessSidecarThreads) archivePlace() (threadArchivePlace, threadArc
 		return place, nil, ErrSidecarApprovalAuthority
 	}
 	return threadArchivePlace{Member: member, Holder: holder, Vault: vault}, evs.Repo(vault), nil
+}
+
+// Has this device erase in its person's vault, which the bundle's end asks of it (expire). Only the vault's creating
+// device is its admin from the start: another files its own admin row as part of the Drop the person confirms, whose
+// sheet says how long the bundle is kept, as RecordEraser.joinAdmins does. Nothing files one unasked at the deadline.
+func (self *harnessSidecarThreads) joinArchiveAdmins(ctx context.Context) error {
+	place, _, err := self.archivePlace()
+	if err != nil {
+		return err
+	}
+	client := self.sidecar.ConfigFollower().Client()
+	if recordEraseAdmin(NewRecordAuthView(client.State()), place.Holder, place.Vault) == nil {
+		return nil
+	}
+	admin := &protocol.RepoAdmin{RepoId: place.Vault.Bytes(), SidecarId: place.Holder.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD}
+	if err := self.sidecar.ConfirmedStatements(nil)(ctx, bridge.SignedType_SIGNED_REPO_ADMIN, admin); err != nil {
+		return fmt.Errorf("make this device an admin of the vault: %w", err)
+	}
+	return recordEraseAdmin(NewRecordAuthView(client.State()), place.Holder, place.Vault)
 }
 
 // Authenticated as associated data, binding the ciphertext to exactly this holder, work and approved inventory.

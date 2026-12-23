@@ -76,6 +76,8 @@ type MailSettings struct {
 	// How often it looks while the Sidecar holds nothing to bind yet: no evs component, or no verified state, which
 	// land without telling mail.
 	UnboundCheckInterval time.Duration
+	// How long turning mail on waits for the first binding on a device that was just enrolled. Nonpositive asks once.
+	EnableBindTimeout time.Duration
 	// The most group repos whose hints the component watches at once (mail_component_group.go). Each watch is a
 	// subscription to its repo's refs, and evs lets a device subscribe to 500 repos (§20.4's evs_repos_per_client), so
 	// groups take at most 64 of them and leave the rest to the config repo, the mailbox and what else the device
@@ -121,6 +123,7 @@ func DefaultMailSettings() *MailSettings {
 		RecordsCheckInterval:        24 * time.Hour,
 		Guided:                      DefaultMailGuidedSettings(),
 		UnboundCheckInterval:        30 * time.Second,
+		EnableBindTimeout:           20 * time.Second,
 		GroupWatchMaxCount:          64,
 		IndexerKeyTimeout:           10 * time.Second,
 	}
@@ -210,6 +213,9 @@ type MailOutboxSettings struct {
 	// to or/ it hears of before it reads or/ again anyway: the component's 5 min CheckInterval, since a change its
 	// subscription to or/ hears of, or a Resync, wakes it at once, and this only bounds one it missed.
 	SendWatchInterval time.Duration
+	// How soon the send watch asks again for a read of or/, or a subscription to it, that was refused, doubling to
+	// SendWatchInterval while it stays refused: 5 s, since a device just admitted waits seconds for its mailbox's key.
+	SendWatchRetryInterval time.Duration
 	// The most bytes of the send watch's last read of or/ kept in the component's sealed store, which a restart reads
 	// back so it raises only what changed since: a record's send and each domain's outcome take some 200 bytes, so 4 MiB
 	// holds about 20,000 records, past a member's 30 days of internet mail. Past it the read is kept on disk for its
@@ -229,6 +235,7 @@ func DefaultMailOutboxSettings() *MailOutboxSettings {
 		OutcomeKeepDuration:        30 * 24 * time.Hour,
 		OutcomeSweepInterval:       24 * time.Hour,
 		SendWatchInterval:          5 * time.Minute,
+		SendWatchRetryInterval:     5 * time.Second,
 		SendWatchStateMaxByteCount: 4 * 1024 * 1024,
 	}
 }
@@ -237,7 +244,8 @@ func DefaultMailOutboxSettings() *MailOutboxSettings {
 func (self *MailOutboxSettings) valid() bool {
 	return self != nil && 0 < self.OutboxSignedMaxByteCount && self.OutboxSignedMaxByteCount < self.OutboxFileMaxByteCount &&
 		0 < self.OutcomeRecordMaxByteCount && 0 < self.ProverRecordMaxByteCount && 0 < self.WriteRetryCount &&
-		0 < self.OutcomeKeepDuration && 0 < self.OutcomeSweepInterval && 0 < self.SendWatchInterval && 0 < self.SendWatchStateMaxByteCount
+		0 < self.OutcomeKeepDuration && 0 < self.OutcomeSweepInterval && 0 < self.SendWatchInterval &&
+		0 < self.SendWatchRetryInterval && 0 < self.SendWatchStateMaxByteCount
 }
 
 // What forwarding is held to (MAIL-M9-04; §15.10's forwarding, owner decision 53). Every value must be positive.

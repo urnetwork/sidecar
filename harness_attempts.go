@@ -145,7 +145,8 @@ func (self *harnessAgent) attemptBudget(ctx context.Context) (int, *HarnessBudge
 	if !known {
 		return 0, nil
 	}
-	room = min(room, self.spec.Budget.RunNanoUsd-min(self.spec.Budget.RunNanoUsd, self.runCharge()))
+	cap := self.runBudgetCap()
+	room = min(room, cap-min(cap, self.runCharge()))
 	cost, ok := self.harness.runBudgets.WorstCase(worker.Entry)
 	if !ok || room < cost {
 		return 0, nil
@@ -242,9 +243,9 @@ func (self *harnessAgent) parallelAttempts(ctx context.Context, task string, mes
 		test = self.repositoryTest
 	}
 	const preflight = `set -eu
-[[ "$PWD" = /workspace && -d .git && ! -L .git ]]
+[[ "$PWD" = /workspace && -d .git && ! -L .git ]] || exit 1
 state=$(git status --porcelain=v1 --untracked-files=all)
-[[ -z "$state" ]]
+[[ -z "$state" ]] || exit 1
 git rev-parse --verify HEAD`
 	if _, ok := self.attemptCommand(ctx, preflight); !ok {
 		return ctx.Err()

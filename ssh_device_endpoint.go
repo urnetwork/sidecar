@@ -30,12 +30,16 @@ type SshDeviceEndpoint struct {
 	enclave  *sshEnclaveInstance
 	commands sshCommandHost
 	quote    func(context.Context, []byte, []byte) (*protocol.EnclaveEvidenceAnswer, error)
-	local    *sshDeviceIdentity
-	flow     SshDeviceFlow
-	target   *Harness
-	editor   remoteHarnessFileReceiver
-	writer   RecordWriter
-	clock    Clock
+	// Whether this enclave takes a session with no evidence asked of it:
+	// one in its person's own cloud, or a room that has no report to give.
+	// The device decides, and a nil or false answer requires the request.
+	unbound func() bool
+	local   *sshDeviceIdentity
+	flow    SshDeviceFlow
+	target  *Harness
+	editor  remoteHarnessFileReceiver
+	writer  RecordWriter
+	clock   Clock
 	// Pacing measures intervals independently of the registry and receipts.
 	pacing Clock
 
@@ -186,15 +190,19 @@ func (self *SshDeviceEndpoint) Serve(ctx context.Context, conn net.Conn) error {
 		return ErrSshDeviceKeyRefused
 	}
 	defer self.release(grant.source.Id)
+	var next ssh.NewChannel
 	if self.enclave != nil {
-		if err := self.sessionEvidence(ctx, conn, server.SessionID(), requests, channels, grant); err != nil {
+		if next, err = self.sessionEvidence(ctx, conn, server.SessionID(), requests, channels, grant); err != nil {
 			return err
 		}
 	}
 	go ssh.DiscardRequests(requests)
-	next, ok := <-channels
-	if !ok {
-		return ErrHarnessRpcRefused
+	if next == nil {
+		offered, ok := <-channels
+		if !ok {
+			return ErrHarnessRpcRefused
+		}
+		next = offered
 	}
 	if next.ChannelType() != "session" || len(next.ExtraData()) != 0 {
 		next.Reject(ssh.Prohibited, "only a Harness session is available")
@@ -284,7 +292,7 @@ func (self *SshDeviceEndpoint) serveRequests(ctx context.Context, link *sshDevic
 		}
 	} else if request.Type == sshHostsRequest || request.Type == sshLaunchRequest {
 		hosts := request.Type == sshHostsRequest
-		if len(grant.requested) != 0 || !request.WantReply || hosts && !sshVerifyHostsProof(request.Payload, grant.identity, expect, header) ||
+		if len(grant.requested) != 0 || grant.paired() || !request.WantReply || hosts && !sshVerifyHostsProof(request.Payload, grant.identity, expect, header) ||
 			!hosts && !sshVerifyLaunchProof(request.Payload, grant.identity, expect, header) ||
 			self.checkFlow(ctx, link.conn, grant) != nil {
 			request.Reply(false, nil)

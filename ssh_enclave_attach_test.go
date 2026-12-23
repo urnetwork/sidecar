@@ -20,11 +20,20 @@ import (
 // that its original provisioning evidence verified.
 func testSshIncarnation(t *testing.T) (*testSshDevices, *testEnclaveVerifyWorld, *sshEnclaveInstance) {
 	t.Helper()
+	return testSshIncarnationIn(t, "")
+}
+
+// testSshIncarnation's, in the person's own cloud where cloud is one.
+func testSshIncarnationIn(t *testing.T, cloud string) (*testSshDevices, *testEnclaveVerifyWorld, *sshEnclaveInstance) {
+	t.Helper()
 	caller := newTestSshDevices(t)
 	network := caller.net
 	device := network.incarnation("attach agents")
 	_, provision := testEnclaveBootstrap(t)
 	provision.NetworkId, provision.SidecarId = network.networkId, network.sponsorDevice.sidecarId
+	if cloud != "" {
+		provision.BrokerUrl, provision.Cloud = "", cloud
+	}
 	bootstrap, err := NewEnclaveBootstrap(provision, DefaultEnclaveFormatSettings())
 	if err != nil {
 		t.Fatal(err)
@@ -40,6 +49,9 @@ func testSshIncarnation(t *testing.T) (*testSshDevices, *testEnclaveVerifyWorld,
 	}
 	world := newTestEnclaveVerifyWorldOf(t, ComputePolicyCpuTdx, bootstrap)
 	world.keys.SshHostPublicKey = public
+	if cloud != "" {
+		world.provider.Id = cloud
+	}
 	world.provider.Schemes = append(world.provider.Schemes, ComputePolicySchemeEnclaveSession)
 	verified, err := world.verifier.Verify(t.Context(), world.args(world.evidence(world.nonce, bootstrap, world.keys, nil)))
 	if err != nil {
@@ -108,6 +120,123 @@ func TestSshEnclaveSessionAdmission(t *testing.T) {
 	}
 }
 
+// §5.4's attach column (QD-1668, QD-1688). A machine in the person's own
+// cloud and a room that gives no report open on the registered host key
+// alone. A room whose reports are available binds each session to one, and
+// a room made before they were opens nothing. Another host key is refused
+// whatever the provider proves.
+func TestSshEnclaveEvidenceFollowsProvider(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		cloud    string
+		room     bool
+		reported bool // the room was provisioned on a report of its own
+		listed   bool // the policy takes the rooms' reports for a session
+		silent   bool // the machine has no report to give
+		foreign  bool // the machine proves another key than its registered one
+		opens    bool
+		quotes   int
+	}{
+		{name: "Google Cloud", cloud: EnclaveProviderGcp, opens: true},
+		{name: "AWS", cloud: EnclaveProviderAws, opens: true},
+		{name: "own cloud with another key", cloud: EnclaveProviderGcp, foreign: true},
+		{name: "a room with no report", room: true, silent: true, opens: true},
+		{name: "a room with another key", room: true, silent: true, foreign: true},
+		{name: "a room that reports", room: true, reported: true, listed: true, opens: true, quotes: 1},
+		{name: "a room that stopped reporting", room: true, reported: true, listed: true, silent: true, quotes: 1},
+		{name: "a room made before reports", room: true, listed: true, quotes: 1},
+		{name: "another provider with no report", silent: true, quotes: 1},
+	} {
+		caller, world, host := testSshIncarnationIn(t, c.cloud)
+		if c.room {
+			world.provider.Id = EnclaveProviderCathedral
+			host.result.Provider = EnclaveProviderCathedral
+			if !c.listed {
+				world.policy.Providers = nil
+			}
+			if !c.reported {
+				host.result = nil
+			}
+		}
+		if c.foreign {
+			caller.server.local.signer = caller.local.signer
+		}
+		quotes, quote := 0, caller.server.quote
+		caller.server.quote = func(ctx context.Context, nonce, exchange []byte) (*protocol.EnclaveEvidenceAnswer, error) {
+			quotes += 1
+			if c.silent {
+				return nil, ErrEnclaveGuestQuote
+			}
+			return quote(ctx, nonce, exchange)
+		}
+		caller.server.unbound = func() bool { return c.cloud != "" || c.room && c.silent }
+		if _, err := host.check(world.verifier.formats); err != nil {
+			t.Fatalf("%s: the provisioning record is refused: %v", c.name, err)
+		}
+		signed := false
+		sign := func(statement *protocol.HarnessAttachOrigin) (*bridge.Signed, error) {
+			signed = true
+			return caller.sign(statement)
+		}
+		ctx, conn, done := caller.connect(t)
+		args, err := caller.local.openAttachChannel(ctx, conn, host.device, Id{}, sign, HarnessPersonOrigin(), false, host, world.verifier)
+		if !c.opens {
+			if err == nil || args != nil || signed || <-done == nil || len(caller.receipts) != 0 || quotes != c.quotes {
+				t.Errorf("%s: opened (%v), signed %t, asked for %d reports", c.name, err, signed, quotes)
+			}
+			continue
+		}
+		if err != nil || !signed || quotes != c.quotes {
+			t.Errorf("%s: %v, signed %t, asked for %d reports", c.name, err, signed, quotes)
+			continue
+		}
+		session, err := newHarnessRemoteEndpoint(ctx, args, HarnessRpcCaller, HarnessRpcModeManage)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, err := session.listAgents(ctx)
+		session.Close()
+		if err != nil || len(rows) != 1 || rows[0].Id != caller.agent.id {
+			t.Errorf("%s: the session lists %+v, %v", c.name, rows, err)
+		}
+		if err := <-done; err != nil || len(caller.receipts) != 2 {
+			t.Errorf("%s: %d receipts, %v", c.name, len(caller.receipts), err)
+		}
+	}
+}
+
+// An enclave that has a report to give opens no channel before it was
+// asked for one, whatever the device that dials it skipped.
+func TestSshEnclaveRefusesUnaskedChannel(t *testing.T) {
+	caller, world, host := testSshIncarnation(t)
+	host.result = nil
+	world.policy.Providers = nil
+	ctx, conn, done := caller.connect(t)
+	args, err := caller.local.openAttachChannel(ctx, conn, host.device, Id{}, caller.sign, HarnessPersonOrigin(), false, host, world.verifier)
+	if err == nil || args != nil || <-done == nil || len(caller.receipts) != 0 {
+		t.Fatalf("a channel nobody asked evidence for opened: %v", err)
+	}
+}
+
+// A record that names one of the person's clouds stands for no machine a
+// broker placed, nor the reverse, so neither skips what the other proves.
+func TestSshEnclaveRecordNamesItsOwnCloud(t *testing.T) {
+	_, world, host := testSshIncarnation(t)
+	host.result.Provider = EnclaveProviderGcp
+	if _, err := host.check(world.verifier.formats); err == nil {
+		t.Fatal("a broker's machine passed for one in the person's own cloud")
+	}
+	_, world, host = testSshIncarnationIn(t, EnclaveProviderGcp)
+	host.result.Provider = EnclaveProviderAws
+	if _, err := host.check(world.verifier.formats); err == nil {
+		t.Fatal("a machine on Google Cloud passed for one on AWS")
+	}
+	host.result = nil
+	if _, err := host.check(world.verifier.formats); err == nil {
+		t.Fatal("a machine on Google Cloud passed for a room")
+	}
+}
+
 // A matching key on a former incarnation cannot authorize the new one.
 func TestSshEnclaveSettingsBindSelectedIncarnation(t *testing.T) {
 	_, world, host := testSshIncarnation(t)
@@ -139,6 +268,11 @@ func TestSshEnclaveSettingsBindSelectedIncarnation(t *testing.T) {
 		func(file *EnclaveSettingsFile) { file.Name = "other" },
 		func(file *EnclaveSettingsFile) { file.Provider = "another" },
 		func(file *EnclaveSettingsFile) {
+			unproven := *last
+			unproven.Attestation = nil
+			file.Label, file.Incarnations = "", []*EnclaveProvisionState{&unproven}
+		},
+		func(file *EnclaveSettingsFile) {
 			file.Incarnations = append(file.Incarnations, &EnclaveProvisionState{Incarnation: host.incarnation + 1})
 		},
 	} {
@@ -147,6 +281,17 @@ func TestSshEnclaveSettingsBindSelectedIncarnation(t *testing.T) {
 		if _, err := sshEnclaveFromSettings(&other, target, world.verifier.formats); err == nil {
 			t.Fatal("stale or substituted settings authorized a connection")
 		}
+	}
+	// a room at Cathedral as offered has no attestation, and then no label
+	room := *last
+	room.Attestation = nil
+	file.Provider, file.Label, file.Incarnations = EnclaveProviderCathedral, "", []*EnclaveProvisionState{&room}
+	if instance, err := sshEnclaveFromSettings(file, target, world.verifier.formats); err != nil || instance.result != nil {
+		t.Fatalf("a room's record: %+v, %v", instance, err)
+	}
+	file.Label = host.result.GetLabel()
+	if _, err := sshEnclaveFromSettings(file, target, world.verifier.formats); err == nil {
+		t.Fatal("a labelled room without its attestation authorized a connection")
 	}
 }
 

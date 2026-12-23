@@ -115,10 +115,17 @@ func (self *ProgramList) Trust(ctx context.Context, id Id, read *Id, confirmed b
 	program := version.Program.clone()
 	program.Trusted = true
 	replaces := version.EntryId
-	if _, err := self.sources.Put(ctx, &ProgramPutArgs{
+	ref, err := self.sources.Put(ctx, &ProgramPutArgs{
 		Program: program, Replaces: &replaces, Source: RecordSourceApprover, Confirmed: true, NoPending: true,
-	}); err != nil {
+	})
+	if err != nil {
 		return nil, err
+	}
+	if self.sources.Land != nil {
+		// a run started right after this answer reads published versions alone, and would still start tainted
+		if err := self.sources.Land(ctx, []*RecordEntryRef{ref}); err != nil {
+			return nil, err
+		}
 	}
 	return &ProgramTrustResult{ProgramId: id, Trusted: true, Changed: true}, nil
 }

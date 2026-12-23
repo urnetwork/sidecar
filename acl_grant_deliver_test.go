@@ -1,0 +1,248 @@
+//go:build !ios_extension
+
+// §16.8's return of a requested grant to a requester that reads no vault: the approver's device files the activation of
+// a tagged or ephemeral sidecar's grant and of nothing else; every verifier takes it from that device; the requester
+// finds the approval it embeds in the log it follows, folded or not; and the requester's poll keeps that approval, so
+// its action spends once.
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// A publish of blog.example asked by requester, which seals nothing, so any device renders it whole.
+func testDeliverPublish(t *testing.T, requester Id) *StoredCanonicalAction {
+	t.Helper()
+	return buildTestAction(t, &protocol.CanonicalAction{
+		Kind: uint32(SidecarActionPublish), Host: aclGrantFileHost, Port: 443,
+		Audience: uint32(protocol.AclAudience_ACL_AUDIENCE_MEMBERS), AppMode: uint32(protocol.AclAppMode_ACL_APP_MODE_HTTP),
+		RuleId: testConfigId("deliver rule").Bytes(), Subject: requester.Bytes(),
+		GrantDst: []string{"dns:" + aclGrantFileHost, "sock:" + aclGrantFileSocket}, GrantAllow: []string{"publish", "listen"},
+	})
+}
+
+// The approver's device posts the GrantActivate of a tagged or unconsented ephemeral requester's grant, the approval it
+// filed embedded as filed, and posts nothing for a denial, for an action that asks no grant or for a device that reads
+// the vault itself; a post whose answer was lost is kept, and one the network refused says so.
+func TestApproverActivatesTheGrantOfARequesterThatReadsNoVault(t *testing.T) {
+	cases := []struct {
+		name      string
+		tagged    bool
+		ephemeral bool
+		consented bool
+		noGrant   bool
+		decision  string
+		answer    string
+		posts     int
+		err       error
+	}{
+		{name: "a tagged requester", tagged: true, ephemeral: true, decision: SidecarDecisionApprove, answer: "ok", posts: 1},
+		{name: "an ephemeral requester no member consented to", ephemeral: true, decision: SidecarDecisionApprove, answer: "ok", posts: 1},
+		{name: "an ephemeral device of the member", ephemeral: true, consented: true, decision: SidecarDecisionApprove},
+		{name: "a device of the member", consented: true, decision: SidecarDecisionApprove},
+		{name: "a denial", tagged: true, decision: SidecarDecisionDeny},
+		{name: "an action that asks no grant", tagged: true, noGrant: true, decision: SidecarDecisionApprove},
+		{name: "a post whose answer was lost", tagged: true, decision: SidecarDecisionApprove, answer: "lost", posts: 1},
+		{name: "a post the network refused", tagged: true, decision: SidecarDecisionApprove, answer: "refused", posts: 1, err: ErrApprovalNotActivated},
+	}
+	for _, c := range cases {
+		world := newTestApproverWorld(t)
+		deltaApi := &testDeltaApi{answers: []string{c.answer}}
+		api, err := newSidecarApi(world.sidecar.settings, deltaApi, world.sidecar.clock.Now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		api.SetByJwt("a-synthetic-client-token-for-the-deliver-tests")
+		world.sidecar.sidecarApi = api
+		requester := &AclSidecar{Row: &bridge.SidecarRow{SidecarId: world.requesterId.Bytes()}, Ephemeral: c.ephemeral}
+		if c.tagged {
+			requester.TagIds = []Id{testConfigId("deliver tag")}
+		} else {
+			requester.MemberId = world.memberId
+		}
+		world.authority.stateLock.Lock()
+		world.authority.sidecars[world.requesterId] = requester
+		if c.consented {
+			world.authority.consents[[2]Id{world.requesterId, world.memberId}] = true
+		}
+		world.authority.stateLock.Unlock()
+		action := testDeliverPublish(t, world.requesterId)
+		if c.noGrant {
+			action = testApproverDnsSet(t, "198.51.100.7")
+		}
+		request := world.put(world.requesterId, action, "")
+
+		err = world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: c.decision}, SidecarActConfirmed, nil)
+		if !errors.Is(err, c.err) || (c.err == nil && err != nil) {
+			t.Errorf("%s: %v, want %v", c.name, err, c.err)
+		}
+		if world.decisionCount() != 1 {
+			t.Errorf("%s: %d decisions filed", c.name, world.decisionCount())
+			continue
+		}
+		posts := deltaApi.postsSoFar()
+		if len(posts) != c.posts {
+			t.Errorf("%s: %d statements posted, want %d", c.name, len(posts), c.posts)
+			continue
+		}
+		for _, post := range posts {
+			signed := &bridge.Signed{}
+			activate := &protocol.GrantActivate{}
+			if err := proto.Unmarshal(post, signed); err != nil {
+				t.Fatal(err)
+			}
+			if err := proto.Unmarshal(signed.GetBody(), activate); err != nil {
+				t.Fatal(err)
+			}
+			grantId := AclGrantId(request.ApprovalId(), action.PayloadSha256())
+			if signed.GetType() != uint32(bridge.SignedType_SIGNED_GRANT_ACTIVATE) || recordIdOf(signed.GetSignerId()) != world.sidecar.currentIdentity().SidecarId ||
+				!bytes.Equal(activate.GetGrantId(), grantId[:]) || !bytes.Equal(activate.GetCanonicalAction(), action.Bytes) || len(activate.GetDecisions()) != 1 {
+				t.Fatalf("%s: posted %v", c.name, activate)
+			}
+			embedded, err := ParseSignedApprovalDecision(activate.GetDecisions()[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(embedded.Bytes, world.lastDecision().Bytes) {
+				t.Errorf("%s: the activation embeds another decision than the one filed", c.name)
+			}
+		}
+	}
+}
+
+// A tagged worker's forward to its sponsor's device, activated by that device under §16.6's own spend check: the log
+// takes it, the worker's reach follows, and the worker reads the sponsor's approval back from the log it follows.
+func TestLogTakesAGrantItsApproverActivates(t *testing.T) {
+	net := newTestSpendNet(t)
+	net.log.settings.AclSpendCheck = NewSpendCheck(nil)
+	worker := net.otherWorker("deliver worker")
+	ruleId := testConfigId("deliver directory rule").Bytes()
+	net.withDirectoryRule(ruleId)
+	grant := testSpendGrantAction(t, ruleId, worker.sidecarId, aclTestDst(net.otherDevice.sidecarId))
+	approvalId := NewId()
+	decision := net.deviceDecision(net.otherDevice, grant, approvalId, net.other, worker.sidecarId)
+	grantId := AclGrantId(approvalId, grant.PayloadSha256())
+	engine := NewAclEngine(worker.sidecarId, nil, nil, nil)
+	if engine.holdsGrant(grantId[:]) || net.log.grantApprovals(grantId[:]) != nil {
+		t.Fatal("a grant held before any state or activation")
+	}
+
+	net.mustPost(net.otherDevice, bridge.SignedType_SIGNED_GRANT_ACTIVATE, testSpendGrantActivate(net.header(), grant, decision))
+	if err := engine.Install(net.acl(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if !engine.holdsGrant(grantId[:]) {
+		t.Error("the worker's engine does not hold the grant its sponsor activated")
+	}
+	if !net.acl().Reach(AclSidecarSubject(worker.sidecarId), AclSidecarSubject(net.otherDevice.sidecarId), time.UnixMilli(net.timeMs)).Allowed {
+		t.Error("the activated grant does not reach")
+	}
+	approvals := net.log.grantApprovals(grantId[:])
+	if len(approvals) != 1 {
+		t.Fatalf("%d approvals in the log, want one", len(approvals))
+	}
+	if read, err := ParseStoredApprovalDecision(approvals[0]); err != nil || !bytes.Equal(read.Bytes, decision.Bytes) {
+		t.Errorf("the approval read back: %v", err)
+	}
+	another := AclGrantId(NewId(), grant.PayloadSha256())
+	if net.log.grantApprovals(another[:]) != nil {
+		t.Error("another grant's approvals answered")
+	}
+}
+
+// Once a base folds the activation, its approvals are read from the records the base's head holds, the same bytes.
+func TestActivationApprovalsOutliveTheirFold(t *testing.T) {
+	net := newTestBridgeGrantNet(t)
+	grantId := net.activate("delivered", net.routeGrantAction(&protocol.CanonicalActionDetail{Cidrs: []string{"192.168.7.0/25"}}, net.timeMs+60*60*1000, nil))
+	kept := net.log.grantApprovals(grantId)
+	if len(kept) != 1 {
+		t.Fatalf("%d approvals in the log, want one", len(kept))
+	}
+	net.foldLedger(net.n, nil)
+	folded := configHeadGrantApprovals(net.grantViewOf(net.log, true).head, grantId)
+	if len(folded) != 1 || !bytes.Equal(folded[0], kept[0]) {
+		t.Errorf("%d approvals in the head's records", len(folded))
+	}
+	if configHeadGrantApprovals(net.grantViewOf(net.log, true).head, testConfigId("no grant").Bytes()) != nil {
+		t.Error("another grant's approvals answered")
+	}
+}
+
+// The approval log of a requester that reads no vault: it files, and reads nothing back.
+type testDepositOnlyLog struct {
+	*testApprovalLog
+}
+
+func (self *testDepositOnlyLog) Decision(ctx context.Context, approvalId Id) (*StoredApprovalDecision, error) {
+	return nil, ErrRecordApprovalUndeliverable
+}
+
+func (self *testDepositOnlyLog) Cancel(ctx context.Context, approvalId Id) ([]byte, error) {
+	return nil, ErrRecordApprovalUndeliverable
+}
+
+// The approvals of the activations a test's log holds, by approval.
+type testActivations map[Id][][]byte
+
+func (self testActivations) ActivationApprovals(ctx context.Context, approvalId Id, action *StoredCanonicalAction) [][]byte {
+	return self[approvalId]
+}
+
+// A requester that reads no vault waits while its network's log holds no activation of its request, keeps no approval
+// there that does not verify, and with the approver's spends its action once.
+func TestPollTakesTheApprovalAnActivationEmbeds(t *testing.T) {
+	world := newTestApprovalWorld(t)
+	world.args.Approvals = &testDepositOnlyLog{testApprovalLog: world.log}
+	stored := world.mailAction("someone@example.com")
+	request := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(stored), nil))
+	expect := func(name string, want ApprovalStatusState) {
+		t.Helper()
+		if err := world.inbox.Poll(t.Context()); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := world.status(request.ApprovalId()); got != want {
+			t.Errorf("%s: status %s, want %s", name, got, want)
+		}
+	}
+	expect("with no activations to read", ApprovalStatusPending)
+	activations := testActivations{}
+	world.args.Activations = activations
+	expect("before the activation", ApprovalStatusPending)
+
+	forged := &bridge.Signed{}
+	if err := proto.Unmarshal(world.approve(request), forged); err != nil {
+		t.Fatal(err)
+	}
+	forged.Signature[0] ^= 1
+	forgedBytes, err := proto.Marshal(forged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	activations[request.ApprovalId()] = [][]byte{forgedBytes}
+	expect("with an approval that does not verify", ApprovalStatusPending)
+
+	activations[request.ApprovalId()] = [][]byte{world.approve(request)}
+	expect("with the approver's approval", ApprovalStatusApproved)
+	for range 2 {
+		action := world.action(stored)
+		if err := world.gate.Authorize(t.Context(), action, nil); err != nil {
+			t.Fatal(err)
+		}
+		if action.Outcome == nil || action.Outcome.State != ApprovalOutcomeDone {
+			t.Errorf("the outcome: %+v", action.Outcome)
+		}
+	}
+	if world.effect.runCount != 1 {
+		t.Errorf("the effect ran %d times", world.effect.runCount)
+	}
+}

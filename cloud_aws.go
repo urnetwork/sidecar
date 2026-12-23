@@ -17,13 +17,17 @@
 // cloud.sign_in_end takes the Return to the app link, which EndSignIn checks by the stack's first session and its
 // DescribeStacks before the wizard keeps the credential; the next create finds the stack by its name and its tag. A
 // sign-in for an existing stack (cloud.sign_in_begin with its id) opens the stack's outputs page in the console, where
-// the person takes Return to the app again. The adapter never creates a stack itself: its CreateStack refuses.
+// the person takes Return to the app again; on a device the stack does not trust yet it opens the quick-create link of
+// that device's own small stack instead (cloud_aws_device.go). The adapter never creates a stack itself: its CreateStack
+// refuses.
 //
-// What this build does not do yet: an enclave's stack, whose bootstrap bundle B and nonce the device makes (§11.7's
-// step 2, cloud-enclave-provider) and whose evidence the engine does not verify yet (cloud-attest), so create refuses
-// an enclave kind CLOUD_EVIDENCE; a lapsed invite's stack update, which the person approves in the console (question
-// storage-plan-cloud-restarts), so a lapsed invite answers CLOUD_ENROLL; and the typed 12-digit account number, which
-// waits on M8's check of alias ARNs for Roles Anywhere.
+// A VM whose invite lapsed gets a new one in its user data while it is stopped (cloud_aws_restart.go).
+//
+// An enclave's link carries beside those the bootstrap bundle B and the nonce the device made for it (§11.7's step 2),
+// which the wizard has only once it can verify the machine's evidence; without them create refuses CLOUD_EVIDENCE.
+//
+// What this build does not do yet: the typed 12-digit account number, which waits on M8's check of alias ARNs for Roles
+// Anywhere.
 
 package sidecar
 
@@ -120,6 +124,9 @@ type CloudAwsSettings struct {
 	// publishes with its images filled in (cloud-images, T72). No default, so a link is refused until a release sets
 	// it, and no link names a template the release did not publish.
 	TemplateUrl string
+	// The url of the release's device template (cloud_aws_device.json) in the same bucket, https, which a further device's
+	// sign-in opens. No default either: until a release sets it, a device the stack does not trust is refused.
+	DeviceTemplateUrl string
 	// The app link the template's ReturnToApp output starts with, its outputs in the fragment alone; it must equal
 	// the template's (TestCloudAwsReturnUrlMatchesTemplate).
 	ReturnUrl string
@@ -141,6 +148,10 @@ type CloudAwsSettings struct {
 	LeafBackdate time.Duration
 	// How long before its expiration a held session is replaced by a new one.
 	SessionRenewBefore time.Duration
+	// The pause between two reads of a VM's state while it stops for new user data.
+	StopPollInterval time.Duration
+	// The longest a VM may take to stop for new user data before the write is given up.
+	StopWaitTimeout time.Duration
 	// The release's dated price table (question storage-plan-cloud-prices, QD-1541), which each promoted release
 	// publishes and lists in its sums; the zero table, undated and empty, as in every build no release has set one in,
 	// shows no price.
@@ -162,6 +173,8 @@ func DefaultCloudAwsSettings() *CloudAwsSettings {
 		ConsoleOutputByteCount: 64 * 1024,
 		LeafBackdate:           5 * time.Minute,
 		SessionRenewBefore:     time.Minute,
+		StopPollInterval:       5 * time.Second,
+		StopWaitTimeout:        5 * time.Minute,
 		SevSnpFeePercent:       10,
 	}
 }
@@ -207,15 +220,20 @@ type CloudAwsAdapterArgs struct {
 	Client *http.Client
 	// The time the signatures and sessions read; nil is the system's.
 	Now func() time.Time
+	// The wait between two reads of a stopping VM's state; nil waits real time.
+	Wait func(ctx context.Context, delay time.Duration) error
 	// Nil is DefaultCloudSettings.
 	Settings *CloudSettings
 }
 
-// A setup sign-in's state on AWS: the stack it is for.
+// A setup sign-in's state on AWS: the stack it is for, and for a further device's sign-in the profile and role the
+// member's record says that stack has, "" where the sign-in opened the stack's own page.
 type cloudAwsSignInState struct {
-	stackId   Id
-	stackName string
-	region    string
+	stackId    Id
+	stackName  string
+	region     string
+	profileArn string
+	roleArn    string
 }
 
 // The AWS adapter (the file's comment). Safe for concurrent use.
@@ -224,6 +242,7 @@ type cloudAwsAdapter struct {
 	config *cloudAwsConfig
 	client *http.Client
 	now    func() time.Time
+	wait   func(ctx context.Context, delay time.Duration) error
 	// how long a console's create stays pending here: the engine's sign-in lifetime
 	signInLifetime time.Duration
 
@@ -255,8 +274,12 @@ func NewCloudAwsAdapter(args *CloudAwsAdapterArgs) (CloudAdapter, error) {
 	if now == nil {
 		now = RealClock{}.Now
 	}
+	wait := args.Wait
+	if wait == nil {
+		wait = cloudAwsWait
+	}
 	return &cloudAwsAdapter{
-		args: args, config: config, client: client, now: now, signInLifetime: settings.SignInLifetime,
+		args: args, config: config, client: client, now: now, wait: wait, signInLifetime: settings.SignInLifetime,
 		sessions: map[Id]*cloudAwsCredentials{}, consoleCreates: map[Id]time.Time{},
 	}, nil
 }
@@ -275,7 +298,14 @@ func (self *Sidecar) NewCloudAwsAdapterOn(hardware CloudSigningKeyStore) (CloudA
 	}
 	return NewCloudAwsAdapter(&CloudAwsAdapterArgs{
 		Keyring: keyring, Credentials: NewCloudCredentialStore(secrets), Client: cloudTestClient(settings.awsTransport),
-		Now: self.clock.Now, Settings: settings,
+		Now: self.clock.Now, Settings: settings, Wait: func(ctx context.Context, delay time.Duration) error {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-self.clock.After(delay):
+				return nil
+			}
+		},
 	})
 }
 
@@ -341,15 +371,14 @@ func (self *cloudAwsAdapter) CreateStack(ctx context.Context, args *CloudCreateA
 	return nil, cloudRefusal(CloudCodeSignIn, "an AWS stack is made in the person's own console from its quick-create link")
 }
 
-// The quick-create link for the stack args name, carrying the invite and this device's CA certificate (§11.7's step 3
-// on AWS), as a sign-in whose Return to the app EndSignIn takes.
+// The quick-create link for the stack args name, carrying the invite, this device's CA certificate and an enclave's B
+// and nonce (§11.7's step 3 on AWS), as a sign-in whose Return to the app EndSignIn takes.
 func (self *cloudAwsAdapter) BeginConsoleCreate(ctx context.Context, args *CloudCreateArgs) (*CloudSignInStart, error) {
 	if args == nil || args.Plan == nil || args.Identity == nil || args.StackId == (Id{}) {
 		return nil, cloudRefusal(CloudCodeInvalid, "a console create names its stack, plan and identity")
 	}
-	if cloudAwsKindIsEnclave(args.Plan.Kind) {
-		// §11.7's step 2: B and the nonce are cloud-enclave-provider's to make, and the evidence cloud-attest's to check
-		return nil, cloudRefusal(CloudCodeEvidence, "this build makes no AWS enclave's bootstrap bundle")
+	if cloudAwsKindIsEnclave(args.Plan.Kind) && (len(args.Bootstrap) == 0 || len(args.Nonce) != cloudAwsNonceByteCount) {
+		return nil, cloudRefusal(CloudCodeEvidence, "an enclave needs its bootstrap bundle and the device's nonce")
 	}
 	deviceCa, err := x509.ParseCertificate(args.Identity.CaCertificateDer)
 	if err != nil {
@@ -357,7 +386,7 @@ func (self *cloudAwsAdapter) BeginConsoleCreate(ctx context.Context, args *Cloud
 	}
 	link, err := cloudAwsQuickCreateLink(self.config, &cloudAwsLinkValues{
 		stackId: args.StackId, region: args.Plan.Region, kind: args.Plan.Kind, shape: args.Plan.Shape,
-		dataDiskGiB: args.Plan.DataDiskGiB, invite: args.Invite, deviceCa: deviceCa,
+		dataDiskGiB: args.Plan.DataDiskGiB, bootstrap: args.Bootstrap, nonce: args.Nonce, invite: args.Invite, deviceCa: deviceCa,
 	})
 	if err != nil {
 		return nil, cloudAwsRefusal(err)
@@ -370,11 +399,15 @@ func (self *cloudAwsAdapter) BeginConsoleCreate(ctx context.Context, args *Cloud
 	return start, nil
 }
 
-// A sign-in for an existing stack: its outputs page in the console, whose Return to the app EndSignIn takes. A new
+// A sign-in for an existing stack: its outputs page in the console, whose Return to the app EndSignIn takes, or, where
+// the member's record of the stack does not list this device, that device's own stack (cloud_aws_device.go). A new
 // stack's sign-in is its quick-create link, which create opens, so one with no stack is refused.
 func (self *cloudAwsAdapter) BeginSignIn(ctx context.Context, args *CloudSignInBeginArgs) (*CloudSignInStart, error) {
 	if args == nil || args.StackId == (Id{}) {
 		return nil, cloudRefusal(CloudCodeInvalid, "AWS's setup is the stack's quick-create link, which cloud.create opens")
+	}
+	if args.record != nil && args.record.Resources != nil {
+		return self.beginDeviceSignIn(args.record)
 	}
 	stackName := cloudAwsStackName(args.StackId)
 	link, err := cloudAwsOutputsLink(self.config, stackName, args.Region)
@@ -399,6 +432,9 @@ func (self *cloudAwsAdapter) EndSignIn(ctx context.Context, start *CloudSignInSt
 	}
 	if identities.region != state.region {
 		return nil, cloudRefusal(CloudCodeSignIn, "the Return to the app link names another region")
+	}
+	if state.profileArn != "" && (identities.profileArn != state.profileArn || identities.roleArn != state.roleArn) {
+		return nil, cloudRefusal(CloudCodeSignIn, "the Return to the app link names another stack's profile or role")
 	}
 	if scope := start.scope; scope != nil && scope.account != "" && identities.account != scope.account {
 		return nil, cloudRefusal(CloudCodeSignIn, "the Return to the app link names another account")
@@ -591,6 +627,20 @@ func (self *cloudAwsAdapter) Stop(ctx context.Context, stack *CloudStackResource
 	return cloudAwsRefusal(cloudAwsInstanceAct(ctx, self.client, self.config, session, stack.Region, "StopInstances", instanceId, self.now()))
 }
 
+// Terminates the stack's VM alone, its data volume and the stack's identities kept: what an enclave whose evidence was
+// refused loses (D-ENC-19). A VM already gone counts as deleted.
+func (self *cloudAwsAdapter) DeleteVm(ctx context.Context, stack *CloudStackResources) error {
+	session, instanceId, err := self.resourceSession(ctx, stack, cloudAwsNameInstance)
+	if err != nil {
+		return err
+	}
+	err = cloudAwsInstanceAct(ctx, self.client, self.config, session, stack.Region, "TerminateInstances", instanceId, self.now())
+	if cloudAwsIsNotFound(err) {
+		return nil
+	}
+	return cloudAwsRefusal(err)
+}
+
 // Moves the stopped VM to machineType and grows its data volume to dataDiskGiB (0: unchanged), under the role's
 // ec2:Attribute/InstanceType condition; with that condition off the role takes no resize, which is then a stack update
 // in the console.
@@ -709,7 +759,7 @@ func (self *cloudAwsAdapter) AddIdentity(ctx context.Context, stack *CloudStackR
 	if err != nil {
 		return err
 	}
-	name := cloudAwsStackName(stack.StackId) + "-" + identity.CertificateSha256[:16]
+	name := cloudAwsDeviceStackName(stack.StackId, identity.CertificateSha256)
 	anchor, err := cloudAwsCreateTrustAnchor(ctx, self.client, self.config, session, stack.Region, name, stack.StackId, identity.CaCertificateDer, self.now())
 	if err != nil {
 		return cloudAwsRefusal(err)

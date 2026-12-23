@@ -39,7 +39,7 @@ data: {"type":"response.completed","sequence_number":2,"response":{"id":"one","m
 	if err != nil {
 		t.Fatal(err)
 	}
-	rendered, err := sessionHarnessMessage(&SessionRenderItem{Item: journal}, false, true)
+	rendered, err := sessionHarnessMessage(&SessionRenderItem{Item: journal}, false)
 	if err != nil || rendered == nil || rendered.Text() != "yes" || rendered.Reasoning != "" {
 		t.Fatalf("assistant replay %v", err)
 	}

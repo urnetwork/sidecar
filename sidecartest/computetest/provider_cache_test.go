@@ -309,6 +309,21 @@ func TestFakePrefixCacheResponsesInstructionsAndUsage(t *testing.T) {
 		usage.InputTokenCount != usage.ReadTokenCount+usage.WriteTokenCount+usage.FreshTokenCount() {
 		t.Fatalf("instructions billed uncached: %+v", usage)
 	}
+	// where they are billed as other input, they lead it in the prefix: the same ones are read, others move all after them
+	settings.InstructionsUncached = false
+	older, err := NewFakePrefixCache(settings, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, instructions := range []string{"one", "one", "another set of instructions"} {
+		read, err := older.Observe(key, body(instructions))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if read.UncachedInstructionTokenCount != 0 || (0 < read.ReadTokenCount) != (i == 1) {
+			t.Fatalf("call %d with instructions in its prefix: %+v", i+1, read)
+		}
+	}
 	encoded, err := FakePrefixCacheUsageJson(FakePrefixCacheResponses, usage, 7, 3)
 	if err != nil {
 		t.Fatal(err)
@@ -414,6 +429,43 @@ func TestFakePrefixCacheReadsABlockWhoseMarkerCameFirst(t *testing.T) {
 		}
 		if first.WriteTokenCount == 0 || second.ReadTokenCount != first.WriteTokenCount {
 			t.Fatalf("the next call read %d tokens of the %d written by a block sent as {%.40s", second.ReadTokenCount, first.WriteTokenCount, marked)
+		}
+	}
+}
+
+// With DeferredOutsidePrefix, a deferred tool costs nothing until a result refers to it, and the call that loads it reads
+// everything before that result; without it the listed definition moves the whole prefix.
+func TestFakePrefixCacheDeferredTools(t *testing.T) {
+	const first = `{"type":"text","text":"load it"MARK}`
+	const loaded = `{"type":"text","text":"load it"},{"type":"tool_result","tool_use_id":"c","content":[{"type":"tool_reference","tool_name":"report"}]MARK}`
+	body := func(deferred string, content string) []byte {
+		content = strings.Replace(content, "MARK", `,"cache_control":{"type":"ephemeral"}`, 1)
+		return []byte(`{"model":"m","tools":[{"name":"read"}` + deferred + `],"system":[{"type":"text","text":"` + strings.Repeat("the head. ", 500) +
+			`"}],"messages":[{"role":"user","content":[` + content + `]}]}`)
+	}
+	const report = `,{"name":"report","defer_loading":true}`
+	for _, outside := range []bool{true, false} {
+		settings := DefaultFakePrefixCacheSettings(FakePrefixCacheMessages)
+		settings.DeferredOutsidePrefix = outside
+		cache, err := NewFakePrefixCache(settings, sidecartest.NewFakeClock(sidecartest.DefaultClockStart()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		key := FakePrefixCacheKey{Account: "k_p"}
+		wrote, err := cache.Observe(key, body("", first))
+		if err != nil || wrote.WriteTokenCount == 0 {
+			t.Fatalf("the first call: %+v %v", wrote, err)
+		}
+		listed, err := cache.Observe(key, body(report, first))
+		if err != nil || outside != (listed.InputTokenCount == wrote.InputTokenCount && listed.ReadTokenCount == wrote.WriteTokenCount) {
+			t.Fatalf("outside %t, a listed tool: %+v %v", outside, listed, err)
+		}
+		if !outside {
+			continue
+		}
+		load, err := cache.Observe(key, body(report, loaded))
+		if err != nil || load.ReadTokenCount != wrote.WriteTokenCount || load.WriteTokenCount < int64(len(report)-1)/4 {
+			t.Fatalf("the load: %+v %v", load, err)
 		}
 	}
 }

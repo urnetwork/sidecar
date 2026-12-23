@@ -537,12 +537,18 @@ func (self *MailClient) raiseListedAlarm(sidecarId Id) {
 // smtp/25/mx shows no other device of the network, whose mail repos move only by the wizard's migration; then Enable,
 // making the mail repos here though GET /mail/status reads mail enabled. On Pro and Team it is Enable.
 func (self *MailClient) ChooseReceiverHere(ctx context.Context, origin SidecarActOrigin) (*MailEnabled, error) {
+	return self.ChooseReceiverFiledBy(ctx, origin, nil)
+}
+
+// ChooseReceiverHere, its statements filed by fileStatement, which `ur mail enable --here` brings after its person's yes
+// as EnableFiledBy's does.
+func (self *MailClient) ChooseReceiverFiledBy(ctx context.Context, origin SidecarActOrigin, fileStatement EvsFileStatementFunction) (*MailEnabled, error) {
 	if origin != SidecarActConfirmed {
 		return nil, fmt.Errorf("%w: %w", ErrMailReceiverChoice, ErrStorageRefused)
 	}
 	storage := self.storageState()
 	if !mailCommunityStorage(storage) {
-		return self.Enable(ctx)
+		return self.EnableFiledBy(ctx, fileStatement)
 	}
 	if !storage.HolderThis {
 		return nil, fmt.Errorf("%w: this device does not hold its store", ErrMailReceiverChoice)
@@ -557,5 +563,5 @@ func (self *MailClient) ChooseReceiverHere(ctx context.Context, origin SidecarAc
 	if 0 < len(mailCommunityOthers(listing.Listeners, self.sidecarId)) {
 		return nil, fmt.Errorf("%w: another device of the network receives; move the mail repos through the wizard", ErrMailReceiverChoice)
 	}
-	return self.enable(ctx, true, nil)
+	return self.enable(ctx, true, fileStatement)
 }

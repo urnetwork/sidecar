@@ -353,6 +353,17 @@ func TestHarnessReadsAModelsApiFromItsRoute(t *testing.T) {
 	if head := harness.childHead(parent, messages, HarnessStrengthStrong, own); head.tools != parent.tools {
 		t.Error("a child on Messages does not list its parent's tools")
 	}
+	// a tool its parent sends deferred is in no prefix: a child without it lists the rest, one that names it its own
+	parent.deferred = []string{"write"}
+	parent.tools.tools, parent.tools.specs = make([]HarnessTool, 2), make([]*HarnessToolSpec, 2)
+	if head := harness.childHead(parent, messages, HarnessStrengthStrong, own); !slices.Equal(head.tools.names, []string{"read"}) || head.skills != parent.tools {
+		t.Errorf("a child on Messages lists %v beside a tool its parent sends deferred", head.tools.names)
+	}
+	writer := &harnessToolSet{names: []string{"write"}}
+	if head := harness.childHead(parent, messages, HarnessStrengthStrong, writer); head.tools != writer {
+		t.Error("a child that names a deferred tool does not declare it")
+	}
+	parent.deferred = nil
 	chat := entry("engy", "chat-id", ComputeLabelNone)
 	if head := harness.childHead(parent, chat, HarnessStrengthStrong, own); head.tools != own || head.skills != parent.tools {
 		t.Error("a child on Chat Completions does not keep its own tools under its parent's head")

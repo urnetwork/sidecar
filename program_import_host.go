@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 )
@@ -160,7 +161,20 @@ func (self *ProgramSettings) GetPack(ctx context.Context, reference *ProgramImpo
 	if offer.ModelPrice.Model != reference.Fields.Model || !proto.Equal(review.Reference.detail(), reference.detail()) {
 		return nil, ErrProgramImportChanged
 	}
-	state, err := self.GetProgramImport(ctx, &reviewedImportGate{ProgramImportGate: self.ImportHost, shown: offer}, self.ImportHost, review.Reference)
+	host, ok := self.ImportHost.(programImportSetupHost)
+	if !ok {
+		return self.getReviewedPack(ctx, review.Reference, offer)
+	}
+	track := &programImportSetupTrack{}
+	ended := host.followImportSetup(review.Reference, offer, track, false)
+	state, err := self.getReviewedPack(context.WithValue(ctx, programImportTrackKey{}, track), review.Reference, offer)
+	ended(ctx, state, err)
+	return state, err
+}
+
+// The approval, the four phases and the signed record of one reviewed Get.
+func (self *ProgramSettings) getReviewedPack(ctx context.Context, reference *ProgramImportReference, offer ProgramImportOffer) (*ProgramImportProgress, error) {
+	state, err := self.GetProgramImport(ctx, &reviewedImportGate{ProgramImportGate: self.ImportHost, shown: offer}, self.ImportHost, reference)
 	if err != nil {
 		return state, err
 	}
@@ -175,8 +189,44 @@ func (self *ProgramSettings) GetPack(ctx context.Context, reference *ProgramImpo
 	return state, nil
 }
 
-// The installed list, optionally narrowed to one name, never reads from another member's network.
+// The installed list, optionally narrowed to one name, never reads from another member's network. Where an import moved
+// under the read, all of it is read again: nothing was shown or done yet, and each read is whole, so what the person gets
+// is one moment's. An act never reads again (ControlPack).
 func (self *ProgramSettings) InstalledPacks(ctx context.Context, name string) ([]*ProgramImportProgress, error) {
+	var clock Clock
+	if self != nil {
+		if host, ok := self.ImportHost.(programImportLiveHost); ok {
+			clock = host.importClock()
+		}
+	}
+	var items []*ProgramImportProgress
+	err := self.readImport(ctx, clock, func() (err error) {
+		items, err = self.installedPacks(ctx, name)
+		return err
+	})
+	return items, err
+}
+
+// Calls read, and again where an import moved under it, as often and as long as the settings let it. read takes every
+// look of its own from the start and changes nothing an earlier call did not. A nil clock reads once.
+func (self *ProgramSettings) readImport(ctx context.Context, clock Clock, read func() error) error {
+	var began time.Time
+	if clock != nil {
+		began = clock.Now()
+	}
+	for try := 1; ; try++ {
+		err := read()
+		if err == nil || !errors.As(err, new(*programImportMovedError)) || ctx.Err() != nil || clock == nil || self == nil ||
+			self.ImportReadTryMaxCount <= try || self.ImportReadRetryWindow <= clock.Now().Sub(began) {
+			return err
+		}
+		if self.importReread != nil {
+			self.importReread(err)
+		}
+	}
+}
+
+func (self *ProgramSettings) installedPacks(ctx context.Context, name string) ([]*ProgramImportProgress, error) {
 	items, err := self.savedPacks(ctx, name)
 	if err != nil {
 		return nil, err
@@ -206,12 +256,20 @@ type programImportRemovedHost interface {
 	removedImport(ctx context.Context, name string) (*ProgramImportReference, error)
 }
 
-// What the person reads by name: the installation, or once it is removed, the record that says so (§43.16). The
-// unnamed list stays the installed ones, and every act keeps reading InstalledPacks, so a removed row has no controls.
+// What the person reads: the installed imports, each with its setup's log, and the setups under way or failed (§43.9). By
+// name, once an import is removed, the record that says so (§43.16). Every act on an installed import keeps reading
+// InstalledPacks, so a removed row has no controls and a failed setup its Retry alone.
 func (self *ProgramSettings) ShownPacks(ctx context.Context, name string) ([]*ProgramImportProgress, error) {
 	rows, err := self.InstalledPacks(ctx, name)
-	if name == "" || !errors.Is(err, ErrProgramNotFound) {
-		return rows, err
+	if err != nil && (name == "" || !errors.Is(err, ErrProgramNotFound)) {
+		return nil, err
+	}
+	rows, setupErr := self.withImportSetups(ctx, name, rows)
+	if setupErr != nil {
+		return nil, setupErr
+	}
+	if err == nil || 0 < len(rows) {
+		return rows, nil
 	}
 	host, ok := self.ImportHost.(programImportRemovedHost)
 	if !ok {

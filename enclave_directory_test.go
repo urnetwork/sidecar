@@ -18,6 +18,9 @@ type testEnclaveDirectory struct {
 	*testEnclaveVault
 	listing *EvsListing
 	head    uint64
+	// How often the directory was listed, and what a push does between a listing and the reads after it.
+	lists  int
+	pushed func()
 }
 
 // A fresh read of the dedicated directory on main.
@@ -25,7 +28,12 @@ func (self *testEnclaveDirectory) List(ctx context.Context, args *EvsReadArgs) (
 	if args.Path != "enclaves" || !args.Fresh || args.RefId != nil || args.RefName != nil {
 		return nil, errors.New("wrong enclave directory read")
 	}
-	return self.listing, nil
+	self.lists++
+	listing := *self.listing
+	if self.pushed != nil {
+		self.pushed()
+	}
+	return &listing, nil
 }
 
 // The selected version and its writer still come from the vault.
@@ -115,6 +123,35 @@ func TestEnclaveDirectoryRequiresOneHeadAndTheMemberDevice(t *testing.T) {
 		if id, err := refused.ResolveName(ctx, "studio"); id != (Id{}) || err == nil || errors.Is(err, ErrEnclaveNameMissing) {
 			t.Fatalf("a different device %s: %s, %v", device, id, err)
 		}
+	}
+}
+
+// A push that lands while a lookup reads the directory moves its head: the lookup reads it again and answers from what
+// the push left, and one under which every reading moved is refused.
+func TestEnclaveDirectoryReadsAgainPastAPush(t *testing.T) {
+	ctx := context.Background()
+	world := newTestEnclaveStoreWorld()
+	store, directory := testEnclaveDirectoryStore(t, world, world.phone)
+	first, second := testConfigId("stopped"), testConfigId("new")
+	directory.save(t, world.phone, first, "studio")
+	directory.pushed = func() {
+		directory.pushed = nil
+		directory.put(EnclaveSettingsPath(first), world.laptop, nil)
+		directory.save(t, world.laptop, second, "studio")
+		directory.head++
+		directory.listing.HeadVersion++
+	}
+	if id, err := store.ResolveName(ctx, "studio"); err != nil || id != second || directory.lists != 2 {
+		t.Fatalf("one push: %s after %d listings, %v", id, directory.lists, err)
+	}
+	directory.lists = 0
+	directory.pushed = func() {
+		directory.head++
+		directory.listing.HeadVersion++
+	}
+	if id, err := store.ResolveName(ctx, "studio"); id != (Id{}) || !errors.Is(err, ErrEnclaveSettingsConflict) ||
+		directory.lists != store.settings.SettingsWalkMaxCount {
+		t.Fatalf("a push under every reading: %s after %d listings, %v", id, directory.lists, err)
 	}
 }
 

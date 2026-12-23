@@ -18,7 +18,8 @@
 //	            client public key, its answer confirming admin_refused, strict_exp and forward_only: api answers a
 //	            repeat for the same key with F again, so a resume mints no second F
 //	6 hand off  Pending, the key set, F's id, token and strict_exp, the config repo and group, the Signed Delegation
-//	            and the position that carried it
+//	            and the position that carried it, and the zones the component's names answer under (§12.9), none before
+//	            the network's label is known: the witness carries them as they change
 //
 // A repeat with the record's key_set_id resumes after the steps done, and always mints and hands off again, since the
 // record keeps no token; one with another key set starts over, and its Delegation supersedes the earlier one where it
@@ -132,6 +133,13 @@ type ForwardingSetupConfig interface {
 
 var _ ForwardingSetupConfig = (*ConfigClient)(nil)
 
+// A config that tells of each entry it applies, as ConfigClient does.
+type forwardingEntries interface {
+	AddEntryCallback(callback SidecarAuthorityEntryFunction) func()
+}
+
+var _ forwardingEntries = (*ConfigClient)(nil)
+
 // What a host gives the setup beyond the sidecar itself.
 type ForwardingSetupSources struct {
 	// The network's verified config.
@@ -180,18 +188,47 @@ type forwardingSetupRecord struct {
 }
 
 // Installs forwarding's setup over sources, replacing any before; the answer removes it, if it is still installed.
-// With none installed every setup is refused.
+// With none installed every setup is refused. The callbacks hear of it, and of each entry of a Community network's log
+// that sources' config applies.
 func (self *Sidecar) InstallForwardingSetup(sources *ForwardingSetupSources) func() {
 	setup := &sidecarForwardingSetup{sources: sources, settings: DefaultForwardingSetupSettings()}
 	if sources != nil && sources.Settings != nil {
 		setup.settings = sources.Settings
 	}
 	self.forwardingSetup.Store(setup)
+	removeEntries := func() {}
+	if sources != nil {
+		if log, ok := sources.Config.(forwardingEntries); ok {
+			removeEntries = log.AddEntryCallback(func(*SidecarAuthorityEntry) {
+				if mode := self.PairedBridgeStorageMode(); mode == StorageModeIsland || mode == StorageModeNetwork {
+					self.forwardingChanged()
+				}
+			})
+		}
+	}
+	self.forwardingChanged()
 	var once sync.Once
 	return func() {
 		once.Do(func() {
+			removeEntries()
 			self.forwardingSetup.CompareAndSwap(setup, &sidecarForwardingSetup{})
 		})
+	}
+}
+
+// Calls callback, which must not block, each time the app's VPN component may lack something this role holds: a setup
+// was installed, or a Community network's log applied an entry, which no server tells the component of (§18.6's
+// community row). On hosted api tells it. Until the answer is called.
+func (self *Sidecar) AddForwardingCallback(callback func()) func() {
+	callbackId := self.forwardingCallbacks.Add(callback)
+	return func() {
+		self.forwardingCallbacks.Remove(callbackId)
+	}
+}
+
+func (self *Sidecar) forwardingChanged() {
+	for _, callback := range self.forwardingCallbacks.Get() {
+		callback()
 	}
 }
 
@@ -537,6 +574,7 @@ func (self *Sidecar) SetUpForwarding(ctx context.Context, networkId Id, keys *br
 		ConfigGroupId:    repoKey.GroupId().Bytes(),
 		SignedDelegation: bytes.Clone(record.SignedDelegation),
 		DelegationAt:     &bridge.AuthPin{Version: record.DelegationAtN, Chain: bytes.Clone(record.DelegationAtChain)},
+		NameZones:        self.PrivateNameZones(),
 	}
 	record.Generation, record.CompletedMs = identity.Generation, self.clock.Now().UnixMilli()
 	if err := self.advanceForwardingSetup(setup, record, 6); err != nil {
@@ -692,6 +730,8 @@ type ForwardingWitness struct {
 	Fork      bool
 	// Why a setup is due, which an app's run reads beside the hint.
 	SetupDue ForwardingSetupReason
+	// The zones the component's names answer under (PrivateNameZones), empty before the network's label is known.
+	NameZones []string
 }
 
 // The witness hint for networkId's VPN component (§18.6's witness row).
@@ -704,7 +744,7 @@ func (self *Sidecar) ForwardingWitness(networkId Id) (*ForwardingWitness, error)
 	if state == nil {
 		return nil, fmt.Errorf("%w: no verified state", ErrForwardingSetupUnavailable)
 	}
-	witness := &ForwardingWitness{Pin: proto.Clone(state.Pin()).(*bridge.AuthPin)}
+	witness := &ForwardingWitness{Pin: proto.Clone(state.Pin()).(*bridge.AuthPin), NameZones: self.PrivateNameZones()}
 	self.headCheckStatuses.stateLock.Lock()
 	headCheck := self.headCheckStatuses.status
 	self.headCheckStatuses.stateLock.Unlock()

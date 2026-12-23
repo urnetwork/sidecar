@@ -55,3 +55,56 @@ func TestMailReceiverStatusOfAReplacedGenerationDoesNotStand(t *testing.T) {
 		t.Fatalf("after the replaced generation's stop, a receiver %t and the status %+v", next.receiver != nil, status)
 	}
 }
+
+// While the service has not answered the first listen, the status says that the receiver starts and what it waits on.
+// It once kept saying "mail is off", from the pass before mail was turned on.
+func TestMailReceiverStatusWhileItsFirstListenWaits(t *testing.T) {
+	world := newMailClientTestWorld(t)
+	receivers := newMailReceiverTestWorld(t, nil)
+	world.client.componentSeams = &mailComponentSeams{
+		mayReceive: func() bool { return true },
+		factory: func(args *mailReceiverFactoryArgs) (*MailReceiver, func(), error) {
+			return receivers.newReceiver(nil), func() {}, nil
+		},
+	}
+	status := func() MailClientReceiverStatus {
+		world.client.stateLock.Lock()
+		defer world.client.stateLock.Unlock()
+		return world.client.receiverStatus
+	}
+	var waiting MailClientReceiverStatus
+	receivers.listenAnswers = []func() (MailReceiverListener, error){
+		func() (MailReceiverListener, error) {
+			waiting = status()
+			return receivers.listener, nil
+		},
+	}
+	binding, _, err := world.client.bound()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	run := &mailComponentRun{ctx: ctx, cancel: cancel}
+	func() {
+		world.client.stateLock.Lock()
+		defer world.client.stateLock.Unlock()
+		world.client.componentRun = run
+	}()
+	t.Cleanup(func() {
+		cancel()
+		world.client.stopRun(run)
+	})
+	world.client.passReceive(run, binding)
+	if off := status(); off.Running || off.Problem != "mail is off" {
+		t.Fatalf("before mail is on, the status is %+v", off)
+	}
+	world.enable()
+	world.client.passReceive(run, binding)
+	receivers.publisher.awaitCount(1)
+	if !waiting.Running || waiting.Listening || waiting.Problem != "its first listen is not answered yet" {
+		t.Errorf("while the first listen waited, the status was %+v", waiting)
+	}
+	if after := status(); !after.Running || after.Problem == waiting.Problem {
+		t.Errorf("after the first listen, the status is %+v", after)
+	}
+}

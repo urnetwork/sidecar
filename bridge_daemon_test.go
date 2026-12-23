@@ -611,7 +611,7 @@ func TestBridgeEgressAndBlockFileEachForm(t *testing.T) {
 func TestBridgeExposeFilesARouteOrAMap(t *testing.T) {
 	world := newTestDaemonBridges(t)
 	origin := &BridgeFileOrigin{Act: SidecarActUnconfirmed}
-	reply, err := world.bridges.Expose(context.Background(), world.networkId, nil, origin, &DaemonBridgeExposeParams{Prefixes: []string{"10.1.2.3/24", "192.168.0.0/16"}})
+	reply, err := world.bridges.Expose(context.Background(), world.networkId, nil, origin, &DaemonBridgeExposeParams{Prefixes: []string{"10.1.2.3/24", "192.168.0.0/16"}, Site: "lab"})
 	if err != nil || reply.RuleId != "0102" {
 		t.Fatalf("a route: %+v, %v", reply, err)
 	}
@@ -633,6 +633,7 @@ func TestBridgeExposeFilesARouteOrAMap(t *testing.T) {
 		"a route's target":    {Prefixes: []string{"10.0.0.0/8"}, Target: "10.0.0.1"},
 		"a map's name":        {Port: 80, Target: "localhost"},
 		"a map's protocol":    {Port: 80, Protocol: "sctp"},
+		"a map's site":        {Port: 80, Site: "lab"},
 	} {
 		if _, err := world.bridges.Expose(context.Background(), world.networkId, nil, origin, params); !errors.Is(err, ErrDaemonBridgeParams) {
 			t.Fatalf("%s: %v", name, err)
@@ -640,7 +641,8 @@ func TestBridgeExposeFilesARouteOrAMap(t *testing.T) {
 	}
 	world.backend.set(func() {
 		routes, maps := world.backend.routes, world.backend.maps
-		if len(routes) != 2 || len(routes[0].Prefixes) != 2 || routes[0].Prefixes[0] != netip.MustParsePrefix("10.1.2.0/24") || routes[0].Exit || !routes[1].Exit {
+		if len(routes) != 2 || len(routes[0].Prefixes) != 2 || routes[0].Prefixes[0] != netip.MustParsePrefix("10.1.2.0/24") || routes[0].Exit || !routes[1].Exit ||
+			string(routes[0].SiteId) != "lab" || routes[1].SiteId != nil {
 			t.Fatalf("routes: %+v", routes)
 		}
 		if len(maps) != 2 || maps[0].Protocol != bridgeProtocolTcp || maps[0].FirstPort != 5432 || maps[0].Target != netip.MustParseAddr("10.0.0.7") || maps[0].TargetPort != 15432 {

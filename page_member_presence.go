@@ -298,6 +298,13 @@ func (self *PageApprovalChannel) presenceSession(id string) *pagePresenceSession
 	return self.session
 }
 
+// Whether one of the page's operations holds its one presence session.
+func (self *PageApprovalChannel) presenceRunning() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.session != nil
+}
+
 // The browser host and its state for this page: unavailable without one.
 func (self *PageApprovalChannel) presenceState() (pagePresenceHost, string) {
 	self.stateLock.Lock()

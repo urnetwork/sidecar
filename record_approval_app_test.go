@@ -571,6 +571,38 @@ func TestNonCapablePhoneLeasesNothing(t *testing.T) {
 	}
 }
 
+// The approver world's log over a record whose member may have no vault yet: it counts the asks for one.
+type testApproverVaultLog struct {
+	*testApproverLog
+	asks int
+}
+
+func (self *testApproverVaultLog) AskVault() bool {
+	self.asks += 1
+	return true
+}
+
+// Each resync of a phone that decides its member's requests has the vault they go to made; a device that decides none
+// asks for none.
+func TestPhoneAsksForTheVaultItsRequestsWaitFor(t *testing.T) {
+	world := newTestApproverWorld(t)
+	phone, _, _ := newTestApprovalPhone(t, world, newTestApprovalPhoneLeaser())
+	log := &testApproverVaultLog{testApproverLog: world.log}
+	defer world.sidecar.InstallApproverLog(log)()
+	if _, err := phone.Resync(t.Context()); err != nil || log.asks != 1 {
+		t.Fatalf("the consented phone asked %d times, %v", log.asks, err)
+	}
+	identity := world.sidecar.currentIdentity()
+	func() {
+		world.authority.stateLock.Lock()
+		defer world.authority.stateLock.Unlock()
+		world.authority.sidecars[identity.SidecarId].Row.Capabilities = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY)
+	}()
+	if _, err := phone.Resync(t.Context()); err != nil || log.asks != 1 {
+		t.Fatalf("a read_only device asked %d times, %v", log.asks-1, err)
+	}
+}
+
 // A whole-vault lease an older release left standing at evs is dropped at the phone's next renew, never renewed, while
 // its own notice lease standing from an earlier process is taken again; the inbox prefixes the host names are leased
 // beside the notices, and the team record, a log that is no vault, whole.

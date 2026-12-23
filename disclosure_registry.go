@@ -538,6 +538,8 @@ type ComputeDisclosureList struct {
 	// policy_unavailable where the device holds no verified policy, and then no disclosure is listed: never an empty
 	// list in its place.
 	Unavailable string `json:"unavailable,omitempty"`
+	// Whether the apps show the staging banner (§5.4): a staging build's device holds a staging policy still in force.
+	Staging bool `json:"staging,omitempty"`
 }
 
 // The name the registry's component registers under.
@@ -629,11 +631,15 @@ func (self *Sidecar) ComputeDisclosures(ctx context.Context, locale string) (*Co
 }
 
 // The list the component answers: the registry's, with each view's acknowledgment and mark (disclosure_check.go), its
-// texts and its coverage read from one policy.
+// texts and its coverage read from one policy, and whether a staging banner is due.
 func (self *computeDisclosureComponent) list(ctx context.Context, locale string) (*ComputeDisclosureList, error) {
 	snapshot, err := self.registry.current()
 	if err != nil {
 		return nil, err
 	}
-	return self.withAcks(ctx, self.registry.listOf(snapshot, locale), snapshot.disclosures), nil
+	list := self.registry.listOf(snapshot, locale)
+	if gate, err := self.sidecar.ComputePolicyGate(); err == nil && gate != nil {
+		list.Staging = gate.Staging()
+	}
+	return self.withAcks(ctx, list, snapshot.disclosures), nil
 }

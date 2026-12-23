@@ -147,7 +147,7 @@ type GkmRepoAdminView interface {
 
 // §10.6's GroupForm signer rule at a state: a standing writable sidecar without capability bit 3 and, in an
 // owner-bound repo, the owner's consented device; outside owner-bound kinds, one of the repo's admins, its access log's
-// RepoAdmins (owner decision 8), a device of a network admin, a member whose role is Owner or Admin, or a device a
+// RepoAdmins (owner decision 8) but for the network's admin inbox, a device of a network admin, a member whose role is Owner or Admin, or a device a
 // state answering GkmRepoAdminView names. ErrGkmNotWriter for a signer the rule refuses. The rows hold no deletion's
 // effect on these, so a repo re-seeded as deleted is re-formed by the devices that formed it.
 func GkmFormSignerAllowed(view GkmAuthView, repoId Id, signerId Id) error {
@@ -180,9 +180,13 @@ func GkmFormSignerAllowed(view GkmAuthView, repoId Id, signerId Id) error {
 		}
 		return nil
 	}
-	for _, admin := range repo.GetAdmins() {
-		if AclRepoAdminStands(admin) && bytes.Equal(admin.GetSidecarId(), signerId.Bytes()) {
-			return nil
+	// the network's admin inbox is its Owners' and Admins' alone, whose devices the next rule names: an admin row that
+	// outlived its member's role forms nothing (§15.8)
+	if repo.GetInbox() != protocol.RepoInbox_REPO_INBOX_ADMIN {
+		for _, admin := range repo.GetAdmins() {
+			if AclRepoAdminStands(admin) && bytes.Equal(admin.GetSidecarId(), signerId.Bytes()) {
+				return nil
+			}
 		}
 	}
 	if memberId, err := IdFromBytes(row.GetMemberId()); err == nil {
@@ -627,8 +631,10 @@ func (self *gkmGroupManager) reformInFlow(ctx context.Context, args *GkmReformAr
 		// a group this device pins whose form stands at gkm was re-formed by an earlier call, or finished by a sync
 		// (QD-1143): the groups step run again, or its second call after such a sync, drafts no second re-form
 		if pins, err := client.repoPins(self.repoId); err == nil {
+			// a repo evs has just made again is one gkm goes on answering 404 for, for as long as it keeps an answer it
+			// gave another device before: no form stands, and the POST below has gkm read the repo's place again
 			signed, err := client.serviceForm(ctx, self.repoId, Id{})
-			if err != nil {
+			if err != nil && !(args.Reseed && IsGkmStatus(err, http.StatusNotFound)) {
 				return Id{}, err
 			}
 			if signed != nil {

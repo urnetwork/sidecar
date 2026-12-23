@@ -5,8 +5,8 @@
 // on the root's fakes. api's local_store marker turns the feed on; a narrowing waits for the role's next run while the
 // Pro twin's applies with none, and the Pro twin takes no page; a forged page is refused whole, and a forged statement
 // that chains is the judge's to refuse; the gkm handed opens only what verifies; a head is replayed from the role's
-// recording through the same evs read, and a tampered answer withholds it; unsigned paired answers stay closed;
-// and the hand-off of a long log streams (the working-set probe, in a child process of its own).
+// recording through the same evs read, and a tampered answer withholds it; the paired devices' answers are
+// bridge_forward_paired_test.go's; and the hand-off of a long log streams (the working-set probe, in a child process of its own).
 
 package sidecar
 
@@ -15,7 +15,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -59,12 +58,16 @@ type testForwarderCommunity struct {
 func newTestForwarderCommunity(t *testing.T, world *testForwarderWorld, api ConfigProjectionReader) *testForwarderCommunity {
 	t.Helper()
 	genesisChain := bridge.GenesisChain(world.net.signedGenesis)
-	pending := &bridge.Pending{NetworkId: world.net.networkId.Bytes(), GenesisSha256: genesisChain[:]}
+	hostKeySha256 := bridge.SigningKeyHash(world.host.publicKey())
+	pending := &bridge.Pending{
+		NetworkId: world.net.networkId.Bytes(), GenesisSha256: genesisChain[:], SidecarId: world.host.sidecarId.Bytes(), IdentityKeySha256: hostKeySha256[:],
+	}
 	feed, err := NewForwarderCommunity(&ForwarderCommunityArgs{
 		NetworkId:    world.net.networkId,
 		Pending:      pending,
 		ConfigRepoId: world.net.configRepoId(),
 		Store:        world.forwardStore,
+		Clock:        world.clock,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -271,7 +274,7 @@ func TestForwarderCommunityProTwinRefusesPagesAndFollowsApi(t *testing.T) {
 	}
 
 	page := testForwarderCommunityWholePage(t, world)
-	page.Paired = [][]byte{(&ForwarderCommunityPairedFrame{SidecarId: world.peer.sidecarId, Answered: true, Address: "10.64.0.9", Routes: []string{"192.0.2.0/24"}}).Marshal()}
+	page.Paired = [][]byte{(&ForwarderCommunityPairedFrame{SidecarId: world.peer.sidecarId}).Marshal()}
 	if _, err := community.feed.TakeFor(forwarder, page); !errors.Is(err, ErrForwarderCommunityRefused) {
 		t.Fatalf("a Pro component took a role's page: %v", err)
 	}
@@ -279,7 +282,7 @@ func TestForwarderCommunityProTwinRefusesPagesAndFollowsApi(t *testing.T) {
 		t.Fatalf("a Pro component's store holds %v", names)
 	}
 	local := &BridgeCompileLocal{}
-	if _, err := community.feed.compileLocal(local); err != nil {
+	if _, err := community.feed.compileLocal(local, net.log.State()); err != nil {
 		t.Fatal(err)
 	}
 	if local.Community || local.PairedPeers != nil {
@@ -364,7 +367,7 @@ func TestForwarderCommunityRefusesAForgedPageWhole(t *testing.T) {
 		mixed.Heads = [][]byte{begin, last.Marshal()}
 		refuse("a later frame contradicts the first", &mixed)
 	}
-	twice := (&ForwarderCommunityPairedFrame{SidecarId: world.peer.sidecarId, Answered: true, Address: "10.64.0.9"}).Marshal()
+	twice := (&ForwarderCommunityPairedFrame{SidecarId: world.peer.sidecarId}).Marshal()
 	refuse("a paired device twice", &ForwarderCommunityPage{Paired: [][]byte{twice, twice}})
 	if forwarder.Status().Tip != nil || world.stateCount() != 0 {
 		t.Fatalf("a refused page reached the Forwarder: %+v", forwarder.Status())
@@ -1175,66 +1178,6 @@ func TestForwarderCommunityGkmHandsOnlyTheRequestedRecipient(t *testing.T) {
 	}
 }
 
-// A live pairing's socket proof does not accompany the frame handed over the device RPC.
-func TestForwarderCommunityRefusesUnsignedPairedReachAcrossTheDeviceChannel(t *testing.T) {
-	world := newTestForwarderWorld(t)
-	community := newTestForwarderCommunity(t, world, &testForwarderLocalStoreApi{})
-	community.run()
-	peer := world.peer.sidecarId
-	hostBits, err := CommunityBridgeAddress(world.net.networkId, peer, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	address := bridgePairedAddr(CommunityBridgeBlock(world.net.networkId).GetAddress() | hostBits).String()
-	frame := (&ForwarderCommunityPairedFrame{SidecarId: peer, Answered: true, Address: address, Routes: []string{"192.0.2.0/24"}}).Marshal()
-	page := &ForwarderCommunityPage{Paired: [][]byte{frame}}
-	if err := community.send(context.Background(), page); !errors.Is(err, ErrForwarderCommunityRefused) {
-		t.Fatalf("unsigned paired reach: %v", err)
-	}
-	if err := community.feed.Take(&ForwarderCommunityPage{Paired: [][]byte{nil}}, nil); err != nil {
-		t.Fatal(err)
-	}
-	if peers := community.feed.PairedPeers(); len(peers) != 0 {
-		t.Fatalf("unexpected paired routes: %v", peers)
-	}
-}
-
-// A restart must recompile at the same pin if an older build installed an unsigned paired snapshot.
-func TestForwarderCommunityRecompilesHistoricalPairedRoutesAtTheSamePin(t *testing.T) {
-	world := newTestForwarderWorld(t)
-	api := &testForwarderLocalStoreApi{}
-	community := newTestForwarderCommunity(t, world, api)
-	community.run()
-	before := community.forwarder.Status()
-	community.forwarder.Close()
-	records := community.feed.records
-	compiled, err := records.compiled()
-	if err != nil || compiled == nil {
-		t.Fatalf("missing initial compile: %v", err)
-	}
-	frame := (&ForwarderCommunityPairedFrame{SidecarId: world.peer.sidecarId, Answered: true, Address: "10.64.0.9"}).Marshal()
-	legacy := append(binary.AppendUvarint(nil, uint64(len(frame))), frame...)
-	if err := records.write(forwarderCommunityPairedName, legacy); err != nil {
-		t.Fatal(err)
-	}
-	compiled.CommunityPairedDigest = forwarderCommunityPairedDigest(true, legacy)
-	data, err := json.Marshal(compiled)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := records.write(forwarderCompiledName, data); err != nil {
-		t.Fatal(err)
-	}
-
-	restarted := newTestForwarderCommunity(t, world, api)
-	if peers := restarted.feed.PairedPeers(); len(peers) != 0 {
-		t.Fatalf("unsigned reach restored: %v", peers)
-	}
-	if status := restarted.forwarder.Status(); status.CompileCount != 1 || !proto.Equal(status.CompiledPin, before.CompiledPin) {
-		t.Fatalf("restart did not recompile the withdrawal: %+v", status)
-	}
-}
-
 // The settings refuse what the feed cannot run by, each a settings field (QD-702).
 func TestForwarderCommunitySettingsRefuseWhatCannotRun(t *testing.T) {
 	if err := DefaultForwarderCommunitySettings().Validate(); err != nil {
@@ -1245,6 +1188,7 @@ func TestForwarderCommunitySettingsRefuseWhatCannotRun(t *testing.T) {
 		"no head bound":      func(settings *ForwarderCommunitySettings) { settings.HeadMaxByteCount = 0 },
 		"no gkm bound":       func(settings *ForwarderCommunitySettings) { settings.GkmMaxCount = 0 },
 		"no paired bound":    func(settings *ForwarderCommunitySettings) { settings.PairedMaxCount = 0 },
+		"no paired bytes":    func(settings *ForwarderCommunitySettings) { settings.PairedMaxByteCount = 0 },
 	} {
 		settings := DefaultForwarderCommunitySettings()
 		change(settings)

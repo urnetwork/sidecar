@@ -128,8 +128,11 @@ func NewHarnessPiToolCallBlock(toolCall *HarnessPiToolCall) *HarnessPiBlock {
 	return block
 }
 
-// The block's type.
+// The block's type; empty for a null in a damaged message's content, which holds nothing any reader knows.
 func (self *HarnessPiBlock) Type() string {
+	if self == nil {
+		return ""
+	}
 	return self.object.str("type")
 }
 

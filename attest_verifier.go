@@ -70,6 +70,8 @@ const (
 	// The GPUs: one missing, a count other than the profile's, a token that does not verify, a claim that fails,
 	// a revoked serial, or no GPU verifier on this build.
 	AttestCheckGpu = "gpu"
+	// A cloud enclave's release (§11.3): its signed files absent or refused, or a measurement they do not hold.
+	AttestCheckRelease = "release"
 )
 
 // One check that refused.
@@ -154,6 +156,19 @@ type AttestEvidence struct {
 	Chutes *AttestChutesEvidence
 	// The GPUs' evidence, where the provider gave it outside a wrapper; Chutes' comes from its signed body.
 	Gpus *AttestGpuEvidence
+	// ur-enclave-v1 in the person's own cloud: what checks the CPU's evidence in the CPU verifiers' place, holding it to
+	// the signed release too. Nil for all other evidence, and Google Cloud's SEV-SNP is refused without it.
+	cloud attestCloudVerifier
+}
+
+// What a cloud enclave's CPU evidence is checked by, for one incarnation (cloud_enclave_release.go): each method takes
+// what the CPU's own verifier takes, runs that verifier among its checks and answers its claims. An interface, so that a
+// build without the cloud wizard links none of it.
+type attestCloudVerifier interface {
+	verifyTdx(ctx context.Context, args *attestTdxArgs) (*AttestTdxClaims, error)
+	verifySnp(ctx context.Context, args *attestSnpArgs) (*AttestSnpClaims, error)
+	// The custodian that vouches for the machine under §4.3.1's own-cloud row, nil for none.
+	custody(pass *AttestPass, policy *ComputePolicy) *inferTeeCustody
 }
 
 // What the device expects of one piece of evidence: the inputs the scheme binds, every one the device's own.
@@ -444,7 +459,11 @@ func (self *AttestVerifier) Verify(ctx context.Context, evidence *AttestEvidence
 	tcb := ""
 	switch evidence.Cpu {
 	case ComputePolicyCpuTdx:
-		claims, err := attestVerifyTdx(ctx, &attestTdxArgs{
+		verify := attestVerifyTdx
+		if evidence.cloud != nil {
+			verify = evidence.cloud.verifyTdx
+		}
+		claims, err := verify(ctx, &attestTdxArgs{
 			Quote:    evidence.Quote,
 			Policy:   policy,
 			Provider: provider,
@@ -469,13 +488,18 @@ func (self *AttestVerifier) Verify(ctx context.Context, evidence *AttestEvidence
 			evidenceSha256 = claims.EvidenceSha256
 		}
 	case ComputePolicyCpuSnp:
-		if provider.Id == EnclaveProviderGcp && scheme == AttestSchemeEnclave {
-			// A plain answer cannot carry the Shielded VM quote and release checked by VerifyCloudEnclaveEvidence.
-			// A format refusal still lets the caller try the image's TDX form (QD-2043).
+		verify := attestVerifySnp
+		switch {
+		case evidence.cloud != nil:
+			verify = evidence.cloud.verifySnp
+		case provider.Id == EnclaveProviderGcp && scheme == AttestSchemeEnclave:
+			// The report covers Google's firmware alone: without the release and the Shielded VM's quote, which
+			// VerifyCloudEnclaveEvidence checks, nothing measures what booted. A format refusal still lets the caller
+			// try the image's TDX form (QD-2043).
 			refusal.add(AttestTeeCheckFormat, errors.New("Google SEV-SNP needs the Shielded VM quote alongside the report"))
 			return nil, refusal
 		}
-		claims, err := attestVerifySnp(ctx, &attestSnpArgs{
+		claims, err := verify(ctx, &attestSnpArgs{
 			Enclave:          binding.oneUse,
 			Report:           evidence.Quote,
 			CertificateTable: evidence.CertificateTable,
@@ -542,7 +566,7 @@ func (self *AttestVerifier) Verify(ctx context.Context, evidence *AttestEvidence
 	pass.Result = &protocol.AttestationResult{
 		Holder:          inferTeeAnonymous,
 		Provider:        provider.Id,
-		Label:           string(provider.Label),
+		Label:           string(attestCpuLabel(provider, evidence.Cpu)),
 		Scheme:          string(scheme),
 		Cpu:             evidence.Cpu,
 		ProfileId:       profile.Id,
@@ -557,8 +581,17 @@ func (self *AttestVerifier) Verify(ctx context.Context, evidence *AttestEvidence
 		Verifier:        verifierName,
 		ProviderModelId: binding.providerModelId,
 	}
-	if self.custody != nil {
-		if proof := self.custody(pass, policy); proof.valid(pass, policy, now) {
+	custody := self.custody
+	if evidence.cloud != nil {
+		custody = evidence.cloud.custody
+	}
+	if custody != nil {
+		if proof := custody(pass, policy); proof.valid(pass, policy, now) {
+			// D-TEE-6: a custodian in an excluded place is refused by the rule, for an enclave as for inference
+			if reason := proof.refusal(); reason != "" {
+				refusal.add(AttestTeeCheckPolicy, inferTeePlaceError(reason))
+				return nil, refusal
+			}
 			pass.custody = proof
 			pass.Result.Holder = inferTeeCustodian
 			pass.Result.Custodian = proof.name + ", " + proof.place
@@ -574,6 +607,15 @@ func (self *AttestVerifier) Verify(ctx context.Context, evidence *AttestEvidence
 	}
 	self.passes.keep(pass, true)
 	return pass, nil
+}
+
+// The label provider's row gives evidence of cpu: the row's, except that A1 on Google Cloud is TDX's alone, whose
+// registers measure the boot chain; on SEV-SNP Google's vTPM vouches for it, so the label is AP (§11.3's Label row).
+func attestCpuLabel(provider *ComputePolicyProvider, cpu string) ComputeLabel {
+	if provider.Id == EnclaveProviderGcp && cpu == ComputePolicyCpuSnp && provider.Label == ComputeLabelA1 {
+		return ComputeLabelAp
+	}
+	return provider.Label
 }
 
 // The nonce the evidence must answer: the device's own, or a verified beacon round's for chutes-e2e-v1 alone (whose

@@ -279,6 +279,26 @@ func TestSecretMatcherSkipsShortCredentials(t *testing.T) {
 	}
 }
 
+// A text that only reads as a token holds no credential of the daemon's, and one of its credentials is found in it.
+func TestSecretMatcherTellsCredentialsFromTokenForms(t *testing.T) {
+	credential := []byte("a synthetic credential of the daemon")
+	matcher := NewSecretMatcher([][]byte{credential}, nil)
+	token := testSecretMatchToken
+	for text, holds := range map[string]bool{
+		"nothing": false, "the token is " + token: false, token + " " + string(credential): true, "in hex " + hex.EncodeToString(credential): true,
+	} {
+		if held := matcher.MatchesCredential([]byte(text)); held != holds {
+			t.Errorf("%q holds a credential: %t", text, held)
+		}
+	}
+	if !matcher.Matches([]byte(token)) {
+		t.Error("the matcher does not find a token form")
+	}
+	if (*SecretMatcher)(nil).MatchesCredential(credential) {
+		t.Error("no matcher finds a credential")
+	}
+}
+
 // The redactor's token forms match with no credential at all, and name their rule; PII is no credential.
 func TestSecretMatcherFindsTokenForms(t *testing.T) {
 	var none *SecretMatcher

@@ -50,6 +50,11 @@ var (
 	ErrMemberPlanNoState = errors.New("no verified log to plan from")
 )
 
+// What becomes of a removed member's connected services, which nobody but the member ends at the provider (DESIGN-COMPUTE
+// §25.7's Leave and removal row, QD-1629): what an admin reads before removing somebody, in the app and in ur alike.
+const MemberRemovalNotice = "Connected services: the member loses the network's copy of their sign-ins. Google and Microsoft are not told. " +
+	"Unused sign-ins lapse at Google after six months and at Microsoft after 90 days."
+
 // What a MemberRevoke does, at one state.
 type MemberRevokePlan struct {
 	// The state the plan was read at.

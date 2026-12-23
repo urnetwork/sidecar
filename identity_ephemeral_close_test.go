@@ -1,0 +1,99 @@
+//go:build !sidecar_http && !js
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// testEnrollApi for an ephemeral auth key: the mint answers its close capability, and the close route keeps what it got.
+type testEphemeralApi struct {
+	*testEnrollApi
+	capability string
+
+	closes  []string
+	bearers []string
+}
+
+func (self *testEphemeralApi) RoundTrip(request *http.Request) (*http.Response, error) {
+	if request.URL.Path == "/sidecar/close" {
+		body, err := io.ReadAll(request.Body)
+		if err != nil {
+			return nil, err
+		}
+		request.Body.Close()
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.closes = append(self.closes, request.Header.Get("Content-Type")+" "+string(body))
+		self.bearers = append(self.bearers, request.Header.Get("Authorization"))
+		return &http.Response{StatusCode: http.StatusNoContent, Header: http.Header{}, Body: http.NoBody}, nil
+	}
+	response, err := self.testEnrollApi.RoundTrip(request)
+	if err != nil || request.URL.Path != "/network/enroll" || response.StatusCode != http.StatusOK {
+		return response, err
+	}
+	defer response.Body.Close()
+	answer := map[string]any{}
+	if err := json.NewDecoder(response.Body).Decode(&answer); err != nil {
+		return nil, err
+	}
+	answer["close"] = self.capability
+	body, err := json.Marshal(answer)
+	if err != nil {
+		return nil, err
+	}
+	response.Body = io.NopCloser(bytes.NewReader(body))
+	return response, nil
+}
+
+func (self *testEphemeralApi) closed() ([]string, []string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.closes), slices.Clone(self.bearers)
+}
+
+// START-3: an ephemeral sidecar's end gives its client back at once, with the capability alone and once. One whose state
+// outlives it keeps its client, whatever key it came from, and neither says the capability in its log.
+func TestEphemeralSidecarEndsItsClient(t *testing.T) {
+	const capability = "synthetic-close-capability"
+	for _, ephemeral := range []bool{true, false} {
+		world := newTestEnrollWorld(t)
+		api := &testEphemeralApi{testEnrollApi: world.api, capability: capability}
+		world.sidecar.sidecarApi.setTransport(api)
+		if err := world.sidecar.Enroll(t.Context(), &SidecarEnrollCredential{AuthKey: testAuthKeyBearer(), Ephemeral: ephemeral}); err != nil {
+			t.Fatal(err)
+		}
+		awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+		if closes, _ := api.closed(); len(closes) != 0 {
+			t.Errorf("ephemeral %t: the client was ended while its sidecar ran", ephemeral)
+		}
+		if err := world.sidecar.CloseAndWait(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if closes, _ := api.closed(); len(closes) != 0 {
+			t.Errorf("ephemeral %t: closing the sidecar ended its client before its host said so", ephemeral)
+		}
+		for range 2 {
+			if err := world.sidecar.EndEphemeralClient(context.Background()); err != nil {
+				t.Fatalf("ephemeral %t: %v", ephemeral, err)
+			}
+		}
+		want := []string{}
+		if ephemeral {
+			want = append(want, "text/plain "+capability)
+		}
+		if closes, bearers := api.closed(); !slices.Equal(closes, want) || strings.Join(bearers, "") != "" {
+			t.Errorf("ephemeral %t: %d requests ended the client, want %d, with the bearers %q", ephemeral, len(closes), len(want), bearers)
+		}
+		if strings.Contains(world.log.text(), capability) {
+			t.Errorf("ephemeral %t: the log holds the close capability", ephemeral)
+		}
+	}
+}

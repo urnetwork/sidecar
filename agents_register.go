@@ -20,9 +20,12 @@
 //	          (QD-1434), created when this agent_id's card names none, and the card rewritten to name it: one repo per
 //	          durable agent_id, never per session (§20.14). A child agent_launch started in its
 //	          parent's Harness gets none until its first agent_send (SKILL-M11-04), its card naming its parent, so
-//	          its messages meanwhile land in its nearest ancestor's repo (AgentsClient.AgentRepo); a tagged sidecar,
-//	          which no RepoCreate of the kind takes, is left without one until the enclaves feature's evs_member
-//	          (CACL-M14-01)
+//	          its messages meanwhile land in its nearest ancestor's repo (AgentsClient.AgentRepo). An agents' enclave
+//	          creates its agents' repos too, its sponsor's, whose group a device of the sponsor forms (§16.6): the
+//	          registration that files one waits for that, EnclaveRepoWait as many as EnclaveRepoWaitCount times, and
+//	          with no device awake the agent works without its repo, which a later registration, agent_register or
+//	          send goes on with.
+//	          Any other tagged sidecar, which no RepoCreate of the kind takes, is left without one
 //
 // §20.5's step 4, the leases on agents:inbox/ and agent/<name>:inbox/, is SKILL-M11-05's (delivery).
 //
@@ -58,8 +61,11 @@ type AgentRegisterArgs struct {
 	// The session's program (DESIGN-COMPUTE §29.5), which the card names; zero for none, as an external harness's
 	// agent through the gateway or MCP has.
 	Program Id
+	// A schedule of Program's started the session. Its agent then has a card, a repo and budgets of its own: a name that
+	// stands for another program's agent is taken, though this sidecar gave it.
+	Scheduled bool
 	// Files the RepoCreates of the member's agents repo and the agent's own (EvsCreateRepoArgs.FileStatement): what a
-	// person's confirmed command brings. Nil leaves them to the evs client's poster, which a daemon's has none of.
+	// person's confirmed command brings. Nil leaves them to the evs client, a daemon's filing these two alone unasked.
 	FileStatement EvsFileStatementFunction
 }
 
@@ -156,7 +162,7 @@ func (self *AgentsClient) Register(ctx context.Context, args *AgentRegisterArgs)
 	if err != nil {
 		return nil, err
 	}
-	registration, err := self.claimName(ctx, place, base, func(name AgentName, agentId Id) *AgentCard {
+	registration, err := self.claimName(ctx, place, base, args.Scheduled, func(name AgentName, agentId Id) *AgentCard {
 		return &AgentCard{
 			Name: name, AgentId: agentId, SidecarId: place.sidecarId, Host: args.Host, Harness: args.Harness,
 			Model: args.Model, Started: self.clock.Now(), Parent: parent, Program: args.Program,
@@ -173,8 +179,9 @@ func (self *AgentsClient) Register(ctx context.Context, args *AgentRegisterArgs)
 	registration.AgentsRepoId = place.agentsRepoId
 	registration.InboxRepoId = registration.Card.AgentRepo
 	if registration.InboxRepoId == (Id{}) {
-		// a child with no repo yet: its nearest ancestor's, where one stands; none leaves it zero
-		if repoId, err := self.AgentRepo(ctx, registration.Name); err == nil {
+		// a child with no repo yet: its nearest ancestor's, where one stands; none leaves it zero. Its own card, which
+		// this registration wrote or read, names none
+		if repoId, err := self.AgentRepo(ctx, registration.Card.Parent); err == nil {
 			registration.InboxRepoId = repoId
 		}
 	}
@@ -182,8 +189,9 @@ func (self *AgentsClient) Register(ctx context.Context, args *AgentRegisterArgs)
 }
 
 // Step 2: the first of base, base-2, ... up to NameSuffixMax that is free or this agent's own, its card written by
-// newCard for a name and the agent_id this sidecar keeps for it. The person's me is skipped.
-func (self *AgentsClient) claimName(ctx context.Context, place *agentsPlace, base AgentName,
+// newCard for a name and the agent_id this sidecar keeps for it. The person's me is skipped. scheduled is
+// AgentRegisterArgs.Scheduled.
+func (self *AgentsClient) claimName(ctx context.Context, place *agentsPlace, base AgentName, scheduled bool,
 	newCard func(name AgentName, agentId Id) *AgentCard) (*AgentRegistration, error) {
 	for suffix := 1; suffix <= max(self.settings.NameSuffixMax, 1); suffix += 1 {
 		name := base
@@ -193,7 +201,7 @@ func (self *AgentsClient) claimName(ctx context.Context, place *agentsPlace, bas
 		if name == AgentNameMe {
 			continue
 		}
-		registration, taken, err := self.claimOne(ctx, place, name, newCard)
+		registration, taken, err := self.claimOne(ctx, place, name, scheduled, newCard)
 		if err != nil {
 			return nil, err
 		}
@@ -206,7 +214,7 @@ func (self *AgentsClient) claimName(ctx context.Context, place *agentsPlace, bas
 
 // One candidate name: the registration where it is free or this agent's own, else taken. A write another landed
 // before reads the path again, up to CardWriteAttemptCount tries in all, then takes the name as taken.
-func (self *AgentsClient) claimOne(ctx context.Context, place *agentsPlace, name AgentName,
+func (self *AgentsClient) claimOne(ctx context.Context, place *agentsPlace, name AgentName, scheduled bool,
 	newCard func(name AgentName, agentId Id) *AgentCard) (*AgentRegistration, bool, error) {
 	agentId, err := self.args.AgentId(string(name))
 	if err != nil {
@@ -222,6 +230,9 @@ func (self *AgentsClient) claimOne(ctx context.Context, place *agentsPlace, name
 		created := true
 		switch standing := read.Card; {
 		case standing == nil:
+		case scheduled && standing.AgentId == agentId && standing.Program != card.Program && !standing.IsRetired():
+			// two programs whose definitions name an agent alike would take turns on one card
+			return nil, true, nil
 		case standing.AgentId == agentId && standing.SidecarId == place.sidecarId:
 			// The repo and start belong to the durable agent. A new registration
 			// must not inherit a previous session's program from the same label.
@@ -248,14 +259,36 @@ func (self *AgentsClient) claimOne(ctx context.Context, place *agentsPlace, name
 	return nil, true, nil
 }
 
+// Goes on with the repo of name, an agent of this enclave that no parent started and whose registration found no device of
+// its sponsor awake (§16.6): asked once, since that registration waited. Nothing for any other agent, whose own step
+// makes its repo.
+func (self *AgentsClient) resumeEnclaveRepo(ctx context.Context, name AgentName) error {
+	place, err := self.placeWithRepo()
+	if err != nil {
+		return err
+	}
+	if !agentsOwnEnclave(place.authority, place.memberId, place.sidecarId) {
+		return nil
+	}
+	read, err := self.ownCard(ctx, place, name)
+	if err != nil {
+		return err
+	}
+	card := read.Card
+	if card.AgentRepo != (Id{}) || card.Parent != "" {
+		return nil
+	}
+	return self.ensureAgentRepo(ctx, place, &AgentRegistration{Name: card.Name, AgentId: card.AgentId, Card: card, CardVersion: read.Newest}, nil)
+}
+
 // Step 3: the agent's own repo, created and named on its card, where this sidecar may create one: an untagged consented
 // device of the member, or an incarnation of the member's own agents' enclave, which makes its agents' repos as the
-// member's device it is (§11.4, CO-43; agents_enclave.go), its agent left with none while the network's log refuses the
-// create. Any other tagged sidecar's agent is left with none.
+// member's device it is (§11.4, §16.6, CO-43; agents_enclave.go), its agent left with none while the network's log
+// refuses the create or no device has formed the repo's group. Any other tagged sidecar's agent is left with none.
 func (self *AgentsClient) ensureAgentRepo(ctx context.Context, place *agentsPlace, registration *AgentRegistration,
 	statements EvsFileStatementFunction) error {
-	if self.args.CreateRepo == nil || (!place.authority.UntaggedConsented(place.sidecarId, place.memberId) &&
-		!agentsOwnEnclave(place.authority, place.memberId, place.sidecarId)) {
+	enclave := !place.authority.UntaggedConsented(place.sidecarId, place.memberId)
+	if self.args.CreateRepo == nil || enclave && !agentsOwnEnclave(place.authority, place.memberId, place.sidecarId) {
 		return nil
 	}
 	labelMac, err := self.agentRepoLabelMac(ctx, registration.Name)
@@ -263,10 +296,20 @@ func (self *AgentsClient) ensureAgentRepo(ctx context.Context, place *agentsPlac
 		return fmt.Errorf("agents: %s's agent repo label: %w", registration.Name, err)
 	}
 	memberId := place.memberId
-	repoId, err := self.args.CreateRepo(ctx, &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_AGENT, OwnerMemberId: &memberId, LabelMac: labelMac, FileStatement: statements})
-	if configStatementRefused(err) && !place.authority.UntaggedConsented(place.sidecarId, place.memberId) {
-		// the network's log takes no agent repo from an enclave yet (AclState.checkRepoCreate), so its agent works
-		// without one, as any other tagged sidecar's does, and asks again at its next registration or send
+	create := &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_AGENT, OwnerMemberId: &memberId, LabelMac: labelMac, FileStatement: statements}
+	if enclave {
+		waitCount := self.settings.EnclaveRepoWaitCount
+		if filedRepoId, found := place.authority.EnclaveAgentRepo(place.sidecarId, labelMac); found {
+			// the repo an earlier registration made and left keying, whose wait is over: asked once, never filed again
+			create.ResumeRepoId, waitCount = &filedRepoId, 0
+		}
+		create.FormWait, create.FormWaitCount = self.settings.EnclaveRepoWait, &waitCount
+	}
+	repoId, err := self.args.CreateRepo(ctx, create)
+	if enclave && (configStatementRefused(err) || errors.Is(err, ErrEvsRepoKeying) || errors.Is(err, ErrEvsNoStatementPoster) || IsEvsRepoPlaced(err)) {
+		// the network's log refuses the create (AclState.checkRepoCreate), or this daemon does not file it
+		// (Sidecar.fileEnclaveAgentRepo), no device of the sponsor is awake to form the group, or another creator holds
+		// the id: the agent works without a repo and asks again at its next registration or send
 		return nil
 	}
 	if err != nil {

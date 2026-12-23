@@ -32,6 +32,38 @@ type ComputePeriod struct {
 	Market  string `json:"market"`
 	StartMs int64  `json:"start_ms"`
 	EndMs   int64  `json:"end_ms"`
+	// The sidecar whose app reported a store's purchase (§48.6), answered to a member who may buy alone; nil for
+	// Stripe's, and where no app has reported it.
+	StoreSidecarId *Id `json:"store_sidecar_id,omitempty"`
+	// That sidecar's name in the network's config as this device verified it, never the server's; empty where the
+	// config names it nowhere.
+	StoreDevice string `json:"store_device,omitempty"`
+}
+
+// Where a plan a store sold is changed, "Change Compute Pro in the App Store on Dana's iPhone" (§48.6), or without the
+// device where this one can't name it; empty for a plan no store sold.
+func (self *ComputePeriod) StoreChangeLine() string {
+	if self == nil {
+		return ""
+	}
+	store := ""
+	switch self.Market {
+	case "app_store":
+		store = "the App Store"
+	case "google_play":
+		store = "Google Play"
+	default:
+		return ""
+	}
+	plan := "your subscription"
+	if tier, ok := ParseComputeTier(self.Tier); ok {
+		plan = tier.Name()
+	}
+	line := "Change " + plan + " in " + store
+	if self.StoreDevice != "" {
+		line += " on " + self.StoreDevice
+	}
+	return line
 }
 
 // Pay as you go's public figures without Stripe's references.
@@ -157,6 +189,10 @@ func (self *ComputeTiers) Upsell(action ComputeAction) *ComputeUpsell {
 		return answer
 	}
 	canBuyCredits, canLink := action.sells()
+	if action.Distribution != "" && !self.SalesOpen {
+		// the build says where credits may be sold, never that they are on sale
+		canBuyCredits = false
+	}
 	current := ""
 	if self.Period != nil && self.Period.State != "ended" {
 		current = self.Period.Tier

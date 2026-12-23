@@ -70,6 +70,9 @@ type SearchEngineArgs struct {
 	// This host's local layer of a ref (search_local_layer.go) past heldVersion, the version of the ref the searched index
 	// is whole at; nil where it keeps none.
 	Local func(repoId Id, refId Id, heldVersion uint64) *SearchLocalLayer
+	// This host's layer of a content ref that shares its repo's index, past indexedThrough, the version the index covers
+	// (search_member_record.go); nil where it holds nothing there. Never a fetch.
+	Tail func(ctx context.Context, repoId Id, refId Id, indexedThrough uint64) (*SearchLocalLayer, error)
 	// How many versions of a file-mode ref past heldVersion this host knows of and holds in neither the index nor the
 	// local layer, which coverage reports not yet searchable. Nil knows of none.
 	Uncovered func(repoId Id, refId Id, heldVersion uint64) int
@@ -209,6 +212,7 @@ func (self *SearchEngine) open(ctx context.Context, session Id, request *SearchR
 	}
 	// one wait for the syncs this search starts beside (search_sync_wait.go)
 	ctx = withSearchSyncWait(ctx, self.clock, self.args.Settings.RecordSyncWaitTimeout)
+	self.refreshMail(ctx, request.Repos)
 	repos, err := self.args.Scope.Repos(ctx)
 	if err != nil {
 		return nil, "", err
@@ -505,48 +509,64 @@ func (self *searchEngineStream) open(ctx context.Context, scoped []*searchScoped
 		exclude := func(reason string) {
 			self.excluded = append(self.excluded, SearchExclusion{RepoId: repoId, RefId: &refId, Reason: reason})
 		}
-		fallback := func(reason string) error {
+		// whether a scan of what this host holds answers the ref, or a refusal of one does
+		scan := func(state string) (bool, error) {
 			if entry.repo.ReceiptRequired && errors.Is(engine.args.Sync.lastError(repoId, indexId), errSearchSyncReceipt) {
 				exclude(SearchExcludedReceipt)
-				return nil
+				return true, nil
 			}
 			if (searchBreadthOf(self.request) == SearchBreadthRepo || entry.repo.privateScan) && engine.args.Scan != nil {
 				view, err := engine.args.Scan(ctx, repoId, refId)
 				if errors.Is(err, errSearchSyncReceipt) {
 					exclude(SearchExcludedReceipt)
-					return nil
+					return true, nil
 				}
 				if err != nil {
-					return err
+					return false, err
 				}
 				if view != nil && view.Source != nil && view.RefKey != nil {
 					if view.RefKey.RepoId() != repoId || view.RefKey.checkHeld() != nil {
-						return ErrSearchCacheKey
+						return false, ErrSearchCacheKey
 					}
 					indexRef, err := EvsRefId(view.RefKey, EvsIndexRefName)
 					if err != nil {
-						return err
+						return false, err
 					}
 					if refId == indexRef {
 						exclude(SearchExcludedNoIndex)
-						return nil
+						return true, nil
 					}
 					if view.valid != nil {
 						self.validScope = append(self.validScope, view.valid)
 					}
-					self.scans = append(self.scans, &searchEngineScan{view: view, scope: entry, reason: reason,
+					self.scans = append(self.scans, &searchEngineScan{view: view, scope: entry, reason: state,
 						since: searchSearchableSinceSeconds(nowMs, entry.repo.SearchableAge)})
-					return nil
+					return true, nil
 				}
 			}
-			exclude(reason)
-			return nil
+			return false, nil
+		}
+		fallback := func(reason string) error {
+			scanned, err := scan(reason)
+			if err == nil && !scanned {
+				exclude(reason)
+			}
+			return err
 		}
 		if entry.scanReason != "" {
 			if err := fallback(entry.scanReason); err != nil {
 				return err
 			}
 			continue
+		}
+		if entry.ref.heldWhole && searchBreadthOf(self.request) == SearchBreadthRepo {
+			scanned, err := scan(searchCoverageSearched)
+			if err != nil {
+				return err
+			}
+			if scanned {
+				continue
+			}
 		}
 		snapshot, err := engine.args.Sync.Snapshot(repoId, indexId)
 		switch {
@@ -599,6 +619,10 @@ func (self *searchEngineStream) open(ctx context.Context, scoped []*searchScoped
 		if engine.args.Local != nil {
 			opened.local = engine.args.Local(repoId, refId, snapshot.Pin().Version)
 		}
+		if err := opened.joinTail(ctx, companion); err != nil {
+			snapshot.Release()
+			return err
+		}
 		var newer func(path string, version uint64) bool
 		if !companion {
 			if engine.args.Uncovered != nil {
@@ -641,6 +665,20 @@ func (self *searchEngineStream) open(ctx context.Context, scoped []*searchScoped
 		self.refs = append(self.refs, opened)
 		engine.args.Cache.MarkSearched(repoId, indexId, SearchCachePartition{})
 	}
+	return nil
+}
+
+// Reads beside a shared index what this host holds past it of the content ref, counting what the layer had no room for.
+func (self *searchOpenedRef) joinTail(ctx context.Context, companion bool) error {
+	tail := self.engine.args.Tail
+	if !companion || tail == nil {
+		return nil
+	}
+	layer, err := tail(ctx, self.repoId, self.refId, self.scoped.ref.indexedThrough)
+	if err != nil || layer == nil {
+		return err
+	}
+	self.local, self.uncovered = layer, layer.Uncovered()
 	return nil
 }
 

@@ -134,6 +134,52 @@ func (self HarnessPlanMove) moveIntent(intent *agentWorkIntent, from, before Age
 	return nil
 }
 
+// Puts the items that rank places in its order, each in a place one of them already had. The others, whose rank is
+// negative, stay where they are.
+func harnessRanked[T any](items []T, rank func(T) int) []T {
+	ranked := slices.Clone(items)
+	var places []int
+	var moving []T
+	for i, item := range items {
+		if rank(item) >= 0 {
+			places, moving = append(places, i), append(moving, item)
+		}
+	}
+	slices.SortStableFunc(moving, func(a, b T) int { return rank(a) - rank(b) })
+	for i, place := range places {
+		ranked[place] = moving[i]
+	}
+	return ranked
+}
+
+// Puts later items in the order that ranked names them. A name the agreed items lack adds nothing, and an item keeps
+// its own kind, so a new order grants nothing (§35.6).
+func harnessRankLater(later, ranked []agentWorkLaterItem) []agentWorkLaterItem {
+	return harnessRanked(later, func(item agentWorkLaterItem) int {
+		return slices.IndexFunc(ranked, func(other agentWorkLaterItem) bool { return strings.EqualFold(other.Text, item.Text) })
+	})
+}
+
+// Keeps the order the person or the mentor gave the later items in a report that lists the same ones, whose agent may
+// not know of it.
+func (self *agentWorkGoal) keepMoved(plan *AgentWorkPlan, intent *agentWorkIntent) (*AgentWorkPlan, *agentWorkIntent) {
+	if !self.moved && !self.ranked {
+		return plan, intent
+	}
+	kept := *plan
+	kept.Steps = harnessRanked(plan.Steps, func(step AgentWorkStep) int {
+		if step.Pass != AgentWorkLater {
+			return -1
+		}
+		return slices.IndexFunc(self.steps, func(row agentWorkStepState) bool { return row.step.Id == step.Id && row.step.Pass == AgentWorkLater })
+	})
+	if intent != nil && self.intent != nil {
+		intent = intent.clone()
+		intent.Later = harnessRankLater(intent.Later, self.intent.Later)
+	}
+	return &kept, intent
+}
+
 // Called only on an isolated staged copy or during replay. The step owns
 // all item counts and launch metadata across the move.
 func (self *agentWorkRun) applyPlanMove(move HarnessPlanMove, at time.Time, scope *agentWorkIntent) error {
@@ -195,6 +241,7 @@ func (self *agentWorkRun) applyPlanMove(move HarnessPlanMove, at time.Time, scop
 		at = self.observedAt
 	}
 	goal.steps, goal.intent, goal.updatedAt = steps, intent, at
+	goal.moved = goal.moved || !move.MoveBack
 	self.observedAt = at
 	self.revision++
 	return nil
@@ -262,54 +309,53 @@ func (self *harnessAgent) restoredSteer() string {
 	return "Your person moved steps back into the first pass. Keep them there. Step ids follow.\n" + string(ids)
 }
 
-// Serialize a personal edit with the ordinary native work receipts. Keep
-// the private entry off the model's active leaf. A failed write leaves the
-// previous work and its authorization intact.
-func (self *harnessAgent) movePlan(ctx context.Context, move HarnessPlanMove) error {
+// Takes the next agreed later item off the order, once a move under way is done, passing over those that wait. What is
+// taken keeps its place, which names its result.
+func (self *harnessAgent) takeLater(waits func(agentWorkLaterItem) bool) (agentWorkLaterItem, int) {
 	work, state := &self.run.work, &self.deadline
 	work.writeLock.Lock()
 	defer work.writeLock.Unlock()
-	at := self.harness.clock.Now()
 	state.lock.Lock()
-	clock := state.current
-	clock.phaseAt(at, self.harness.settings.Deadline)
-	if clock.Revision != move.Revision || state.scope == nil || state.moving || state.checking || !clock.FirstReady.IsZero() ||
-		clock.Phase == "stop" || clock.Phase == "Overdue" || clock.Phase == "wrap-up" {
-		state.lock.Unlock()
-		return errHarnessPlanMove
+	defer state.lock.Unlock()
+	if state.scope == nil {
+		return agentWorkLaterItem{}, 0
 	}
-	state.moving = true
-	scope := state.scope.clone()
-	state.lock.Unlock()
-	defer func() {
-		state.lock.Lock()
-		state.moving = false
-		state.lock.Unlock()
-	}()
-	settings := self.harness.workSettings()
-	staged := self.run.stageWorkWithLock(&HarnessPiToolCall{}, settings)
-	if err := staged.work.applyPlanMove(move, at, scope); err != nil {
-		return err
+	position := slices.IndexFunc(state.scope.Later[state.laterTaken:], func(item agentWorkLaterItem) bool { return !waits(item) })
+	if position < 0 {
+		return agentWorkLaterItem{}, 0
 	}
-	data, err := json.Marshal(move)
-	if err != nil {
-		return err
-	}
-	self.stateLock.Lock()
-	leaf := self.leafNodeId
-	self.stateLock.Unlock()
-	entry := NewHarnessPiCustomEntry(NewHarnessPiEntryId(), leaf, at, harnessPlanMoveEntry, data)
-	if err := self.appendJournalNode(ctx, entry, nil, false, "", nil); err != nil {
-		return err
-	}
-	if !work.commitWorkWithLock(&staged.work, settings) {
-		return errHarnessPlanMove
-	}
+	index := self.placeLaterWithLock(position, agentWorkLaterItem{})
+	return state.scope.Later[index-1], index
+}
+
+// One change to the order of the plan: the entry it is replayed from, when the clock permits it, and what it does to a
+// staged copy of the plan and of the agreed scope.
+type harnessPlanChange struct {
+	entry   string
+	data    any
+	permits func(clock HarnessDeadline, checking bool) bool
+	apply   func(work *agentWorkRun, at time.Time, scope *agentWorkIntent) error
+	// Runs with the clock's lock held once the change is recorded.
+	settled func(state *harnessDeadlineState, at time.Time)
+}
+
+// Applies the person's own edit of the plan.
+func (self *harnessAgent) movePlan(ctx context.Context, move HarnessPlanMove) error {
 	var back *HarnessPlanCut
-	state.lock.Lock()
-	if state.current.Requested.Equal(clock.Requested) {
-		state.scope = scope
-		if move.MoveBack {
+	err := self.changePlan(ctx, harnessPlanChange{
+		entry: harnessPlanMoveEntry,
+		data:  move,
+		// once the first pass is delivered the person still orders what is left, but nothing goes back into it (Q-DUE-6)
+		permits: func(clock HarnessDeadline, checking bool) bool {
+			return clock.Revision == move.Revision && !checking && (clock.FirstReady.IsZero() || !move.MoveBack)
+		},
+		apply: func(work *agentWorkRun, at time.Time, scope *agentWorkIntent) error {
+			return work.applyPlanMove(move, at, scope)
+		},
+		settled: func(state *harnessDeadlineState, at time.Time) {
+			if !move.MoveBack {
+				return
+			}
 			state.cuts = slices.DeleteFunc(state.cuts, func(cut HarnessPlanCut) bool {
 				if cut.Step != move.Step {
 					return false
@@ -318,6 +364,66 @@ func (self *harnessAgent) movePlan(ctx context.Context, move HarnessPlanMove) er
 				return true
 			})
 			state.restored = append(state.restored, move.Step)
+		},
+	})
+	if back != nil {
+		self.emitClockEvent(newHarnessEventOf(HarnessEventPlanCut, "cut", *back))
+	}
+	return err
+}
+
+// Serialize a change with the ordinary native work receipts. Keep the
+// private entry off the model's active leaf. A failed write leaves the
+// previous work and its authorization intact.
+func (self *harnessAgent) changePlan(ctx context.Context, change harnessPlanChange) error {
+	work, state := &self.run.work, &self.deadline
+	work.writeLock.Lock()
+	defer work.writeLock.Unlock()
+	at := self.harness.clock.Now()
+	state.lock.Lock()
+	clock := state.current
+	clock.phaseAt(at, self.harness.settings.Deadline)
+	if state.scope == nil || state.moving || !change.permits(clock, state.checking) ||
+		clock.Phase == "stop" || clock.Phase == "Overdue" || clock.Phase == "wrap-up" {
+		state.lock.Unlock()
+		return errHarnessPlanMove
+	}
+	state.moving = true
+	scope := state.scope.clone()
+	taken := slices.Clone(scope.Later[:state.laterTaken])
+	state.lock.Unlock()
+	defer func() {
+		state.lock.Lock()
+		state.moving = false
+		state.lock.Unlock()
+	}()
+	settings := self.harness.workSettings()
+	staged := self.run.stageWorkWithLock(&HarnessPiToolCall{}, settings)
+	if err := change.apply(&staged.work, at, scope); err != nil {
+		return err
+	}
+	if len(scope.Later) < len(taken) || !slices.Equal(scope.Later[:len(taken)], taken) {
+		return errHarnessPlanMove
+	}
+	data, err := json.Marshal(change.data)
+	if err != nil {
+		return err
+	}
+	self.stateLock.Lock()
+	leaf := self.leafNodeId
+	self.stateLock.Unlock()
+	entry := NewHarnessPiCustomEntry(NewHarnessPiEntryId(), leaf, at, change.entry, data)
+	if err := self.appendJournalNode(ctx, entry, nil, false, "", nil); err != nil {
+		return err
+	}
+	if !work.commitWorkWithLock(&staged.work, settings) {
+		return errHarnessPlanMove
+	}
+	state.lock.Lock()
+	if state.current.Requested.Equal(clock.Requested) {
+		state.scope = scope
+		if change.settled != nil {
+			change.settled(state, at)
 		}
 		reading := state.current
 		reading.FirstCount = len(scope.FirstPass)
@@ -326,9 +432,6 @@ func (self *harnessAgent) movePlan(ctx context.Context, move HarnessPlanMove) er
 		state.reviewNeeded = true
 	}
 	state.lock.Unlock()
-	if back != nil {
-		self.emitClockEvent(newHarnessEventOf(HarnessEventPlanCut, "cut", *back))
-	}
 	self.acceptDeadlinePlan(at)
 	self.workChanged()
 	return self.journalDeadlines(ctx)

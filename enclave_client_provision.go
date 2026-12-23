@@ -8,9 +8,11 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"google.golang.org/protobuf/proto"
@@ -58,8 +60,76 @@ func (self *EnclaveClient) effectView(ctx context.Context, id Id, key []byte) (*
 	return parseEnclaveView(id, raw)
 }
 
+// Whether the broker gave no answer at all: it could not be reached, or what it said was lost.
+func enclaveUnanswered(ctx context.Context, err error) bool {
+	return ctx.Err() == nil && (errors.Is(err, errEnclaveReadTransport) || errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, errComputeServiceCredentials))
+}
+
+// Whether err says nothing of the enclave: the broker gave no answer, or could not answer now. The same read may be
+// made again within its step's own bound. Every other answer, a refusal above all, is final.
+func enclaveAskAgain(ctx context.Context, err error) bool {
+	var refusal *ComputeServiceError
+	return enclaveUnanswered(ctx, err) || ctx.Err() == nil && errors.As(err, &refusal) && refusal.Code == "unavailable"
+}
+
+// Asks for the room of request until the broker answers, no longer than settings.EvidencePollTimeout. One effect key is
+// one room, however often it is asked for. Any answer is final here, one that the broker is unavailable too: that is
+// what it says while the enclave's last room still stands, and a start is not to wait for that room's end unasked.
+func (self *EnclaveClient) askRoom(ctx context.Context, request *protocol.EnclaveCreateRequest, effectKey string, start bool, clock Clock, settings *EnclaveSettings) (view *protocol.EnclaveView, err error) {
+	err = enclaveAsk(ctx, clock, settings.EvidencePollTimeout, settings.ReadinessPollInterval, enclaveUnanswered, func() (err error) {
+		view, err = self.launchRoom(ctx, request, effectKey, start)
+		return err
+	})
+	return view, err
+}
+
+// Makes ask again while again says so of its error, no more often than pause and no longer than limit. Only for an ask
+// that may arrive twice.
+func enclaveAsk(ctx context.Context, clock Clock, limit time.Duration, pause time.Duration, again func(context.Context, error) bool, ask func() error) error {
+	end := clock.Now().Add(limit)
+	for {
+		err := ask()
+		if err == nil || !again(ctx, err) || !clock.Now().Before(end) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-clock.After(pause):
+		}
+	}
+}
+
+// The keys of a room that may take minutes to boot. The broker takes one
+// nonce for a room and holds an ask for it only as long as a load balancer
+// lets an answer take, so the device asks for the same one until the room
+// answers or the broker, whose AttestingTimeout ends the room, refuses. A
+// broker that does neither is left after its time and one more ask, and one
+// that could not be reached for a while is asked on: a lost answer is not a
+// room that failed to prove itself.
+func (self *EnclaveClient) awaitRoomKeys(ctx context.Context, id Id, nonce []byte, clock Clock, settings *EnclaveSettings) (*protocol.EnclaveEvidenceAnswer, error) {
+	start := clock.Now()
+	for {
+		asked := clock.Now()
+		answer, err := self.roomKeys(ctx, id, nonce)
+		if !errors.Is(err, ErrEnclaveEvidencePending) && !enclaveAskAgain(ctx, err) || settings.AttestingTimeout+settings.EvidencePollTimeout <= clock.Now().Sub(start) {
+			return answer, err
+		}
+		// a broker that held the ask is asked again at once, and any other no more often than this
+		if pause := settings.ReadinessPollInterval - clock.Now().Sub(asked); 0 < pause {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-clock.After(pause):
+			}
+		}
+	}
+}
+
 // Step 5 carries the whole identity only in the boot relay. A room
 // providing no TEE has a separate, strictly key-only response shape.
+// ErrEnclaveEvidencePending while the room has given none.
 func (self *EnclaveClient) roomKeys(ctx context.Context, id Id, nonce []byte) (*protocol.EnclaveEvidenceAnswer, error) {
 	if id == (Id{}) || CheckEnclaveEvidenceRequest(&protocol.EnclaveEvidenceRequest{Nonce: nonce}, self.formats) != nil {
 		return nil, ErrComputeServiceRequest
@@ -67,6 +137,9 @@ func (self *EnclaveClient) roomKeys(ctx context.Context, id Id, nonce []byte) (*
 	raw, err := self.send(ctx, enclaveEvidenceRoute, http.MethodGet, enclaveViewPath+EvsKeyId(id)+enclaveEvidenceTail, url.Values{enclaveNonceQuery: []string{hex.EncodeToString(nonce)}}, "", nil, self.settings.EvidenceAnswerMaxByteCount)
 	if err != nil {
 		return nil, err
+	}
+	if len(raw) == 0 {
+		return nil, ErrEnclaveEvidencePending
 	}
 	answer := &protocol.EnclaveEvidenceAnswer{}
 	if !enclaveReadCanonical(raw, answer) || !enclaveProvisionIdentity(answer) || !enclaveRoomAnswer(answer, true) {
@@ -109,6 +182,76 @@ func (self *EnclaveClient) provision(ctx context.Context, id Id, msg *protocol.E
 	return view, nil
 }
 
+// Hands a room its sealed bundle. The broker takes one for a room, so it is never sent twice: where the answer was lost
+// the broker's own row, which matches checks, says whether the bundle arrived.
+func (self *EnclaveClient) handBundle(ctx context.Context, id Id, msg *protocol.EnclaveProvisionRequest, matches func(*protocol.EnclaveView) bool, clock Clock, settings *EnclaveSettings) error {
+	view, sent := self.provision(ctx, id, msg)
+	if sent != nil {
+		if !enclaveAskAgain(ctx, sent) {
+			return sent
+		}
+		if err := enclaveAsk(ctx, clock, settings.EvidencePollTimeout, settings.ReadinessPollInterval, enclaveAskAgain, func() (err error) {
+			view, err = self.Get(ctx, id)
+			return err
+		}); err != nil {
+			return err
+		}
+	}
+	switch {
+	case !matches(view):
+		return ErrEnclaveLaunchChanged
+	case view.State == protocol.EnclaveState_ENCLAVE_STATE_PROVISIONED:
+		return nil
+	case sent != nil && view.State == protocol.EnclaveState_ENCLAVE_STATE_JOINING:
+		// taken, and the guest has gone on since
+		return nil
+	case sent != nil && view.State == protocol.EnclaveState_ENCLAVE_STATE_ATTESTING:
+		return sent
+	}
+	return ErrEnclaveLaunchChanged
+}
+
+// Reports that the enclave is ready until the broker's own row says that it runs, each time only where current still
+// holds. The broker counts one report and refuses the next, so the row alone tells a lost answer from a refused report.
+// Answers whether the enclave may run, and so be charged, whatever the error.
+func (self *EnclaveClient) reportReady(ctx context.Context, id Id, msg *protocol.EnclaveProvisionRequest, matches func(*protocol.EnclaveView) bool,
+	current func(context.Context) error, clock Clock, settings *EnclaveSettings) (reported bool, err error) {
+	for {
+		if err := current(ctx); err != nil {
+			return reported, err
+		}
+		reported = true
+		view, sent := self.provision(ctx, id, msg)
+		if sent == nil {
+			if !matches(view) || view.State != protocol.EnclaveState_ENCLAVE_STATE_RUNNING {
+				return true, ErrEnclaveLaunchChanged
+			}
+			return true, nil
+		}
+		view, err := self.Get(ctx, id)
+		switch {
+		case err != nil:
+			if !enclaveAskAgain(ctx, err) {
+				return true, err
+			}
+		case !matches(view):
+			return true, ErrEnclaveLaunchChanged
+		case view.State == protocol.EnclaveState_ENCLAVE_STATE_RUNNING:
+			return true, nil
+		case view.State != protocol.EnclaveState_ENCLAVE_STATE_JOINING:
+			return true, ErrEnclaveLaunchChanged
+		case !enclaveAskAgain(ctx, sent):
+			// refused, and the row does not run: nothing is charged
+			return false, sent
+		}
+		select {
+		case <-ctx.Done():
+			return true, ctx.Err()
+		case <-clock.After(settings.ReadinessPollInterval):
+		}
+	}
+}
+
 // The authenticated caller proves the operation separately. Never send
 // a run, person, or reason in the URL or body.
 func (self *EnclaveClient) endRoom(ctx context.Context, id Id, incarnation uint64, remove bool) (*protocol.EnclaveView, error) {
@@ -147,6 +290,9 @@ func (self *EnclaveClient) provisionHost(device *Sidecar) error {
 	}
 	source, controls, err := self.settings.Provision(device)
 	if err != nil {
+		return err
+	}
+	if source, err = programImportRoomsAround(device, source); err != nil {
 		return err
 	}
 	remove, err := device.InstallEnclaveProvisioner(source, controls)

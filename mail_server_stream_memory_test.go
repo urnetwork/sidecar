@@ -135,7 +135,21 @@ func TestMailSubmissionDataWorkingSetStaysUnder4MiB(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer server.Close()
-	session := &mailSubmissionSession{server: server, account: account, mailTaken: true, recipients: []string{"someone@outside.example"}}
+	credential, err := NewMailLocalCredential(&testMailSecrets{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, err := NewMailLocalCredentialSecret(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := credential.Install(secret.Verifier); err != nil {
+		t.Fatal(err)
+	}
+	session := &mailSubmissionSession{
+		server: server, account: account, signIn: &MailLocalSignIn{credential: credential, verifier: secret.Verifier},
+		mailTaken: true, recipients: []string{"someone@outside.example"},
+	}
 	message := newTestMailStreamMessage(testMailStreamByteCount)
 
 	var dataErr error

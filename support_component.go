@@ -19,7 +19,12 @@ const supportStoreName = "support"
 
 // Registers the support client, which every Sidecar on a compute leg then constructs.
 func init() {
-	registerComputeComponent(supportComponentName, newSidecarSupportClient, func(client *SupportClient) { client.Close() })
+	registerComputeComponent(supportComponentName, newSidecarSupportClient, func(client *SupportClient) {
+		client.Close()
+		if client.stopNotices != nil {
+			client.stopNotices()
+		}
+	})
 }
 
 // The client on sidecar: its local store's support directory, read at each use since a Sidecar enrolls after it starts,
@@ -35,19 +40,29 @@ func newSidecarSupportClient(sidecar *Sidecar) (*SupportClient, error) {
 		Store: func() (SidecarStore, error) {
 			return sidecar.LocalStore().Directory(supportStoreName, supportStoreName)
 		},
-		Clock:      sidecar.settings.Clock,
+		Clock: sidecar.settings.Clock,
+		// nil, so the client's own transport, but where a test stands a workspace in (support_component_testhooks.go)
+		HttpClient: supportServiceClient(),
 		BundleHost: &SupportLogBundleHost{Version: Version},
 		Sources: &SupportSources{
 			Policy: policy,
 			// CTRUST's acknowledgments of support:urnetwork (disclosure_check.go)
 			Disclosures: &computeDisclosureSupportSource{sidecar: sidecar},
 			Network:     &computeNetworkSupportSource{sidecar: sidecar},
+			// the person's switches, one key for all of their devices (support_sources_person.go)
+			Person: &memberSupportPersonSource{sidecar: sidecar},
+			// their grants of automatic reports, beside them (support_sources_auto.go)
+			Auto: &memberSupportAutoSource{sidecar: sidecar},
 			// the feedback audience's token from this Sidecar's exchange, for the line's host (SUP-M13-08)
 			Tokens: newSidecarSupportTokenSource(sidecar, policy),
 		},
 	})
 	if err != nil {
 		return nil, err
+	}
+	if client.settings.ServiceEnabled {
+		// what support did to an agent's item, in the agent's inbox (agents_support.go)
+		client.stopNotices = SupportNotices(sidecar.AgentsClient, client, client.settings.NoticeQueueMaxCount)
 	}
 	// listed as AddComponent lists one, without its wake, as the compute client's is: the client constructs before the
 	// run loop's first pass, which attaches every listed component (compute_sidecar.go). With the release's switch off

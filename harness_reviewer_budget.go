@@ -70,7 +70,7 @@ func (self *harnessAgent) reserveReviewAfter(selection *InferCatalogResolution, 
 	reserve.worst = worst
 	reserve.budgets = self.runBudgetChain()
 	subject := self.run.agentForBilling(self.id)
-	if limits := self.spec.Budget; limits != nil {
+	if limits := self.currentBudget(); limits != nil {
 		if limits.RunNanoUsd > 0 && limits.RunNanoUsd-min(self.runCharge(), limits.RunNanoUsd) < uint64(2-reserve.checks)*worst {
 			return nil, ErrBudgetExceeded
 		}

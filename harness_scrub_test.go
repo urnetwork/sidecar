@@ -15,8 +15,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // A Harness with the person's list: the model reads only markers for what the list redacts, across a prompt, a tool
@@ -91,6 +95,58 @@ func TestHarnessLiveCheckModelSeesOnlyMarkers(t *testing.T) {
 	}
 }
 
+// The session journal seals a prompt and a tool's result before any model reads them, so it meets most new values
+// first. The question it opens is still the run's, which its card and its thread need, and a second run's meeting joins
+// it (DESIGN-COMPUTE §37.7; SCRUB-3).
+func TestHarnessScrubAsksInTheRunThatMetTheValue(t *testing.T) {
+	pasted := testScrubToken("ghp_", testScrubAlnum, 36, 81)
+	read := testScrubToken("ghp_", testScrubAlnum, 36, 82)
+	router := newHarnessScriptedRouter(t)
+	tools := map[string]*HarnessToolSpec{"lookup": harnessLoopTool("lookup", "", HarnessToolTierRead,
+		func(ctx context.Context, args []byte) (*HarnessToolResult, error) {
+			return &HarnessToolResult{Text: "found " + read, Trust: HarnessToolTrusted}, nil
+		})}
+	world := newHarnessRecordTestWorld(t, router, tools)
+	list := newTestRedactionList(t, nil, 80)
+	world.sessions.redactor.SetList(list, func() bool { return true })
+	check, err := NewScrubLiveCheck(func() *RedactionList { return list }, nil, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.harness.liveCheck = check
+	runIds := []Id{}
+	for _, name := range []string{"fix-login", "tests-2"} {
+		router.script(harnessToolsCall([3]string{"call_1", "lookup", `{"q":"status"}`}), harnessTextCall("Done."))
+		agent := world.agent(t, &HarnessAgentSpec{Name: name})
+		log := harnessCollect(t, agent)
+		if err := agent.Prompt(context.Background(), "Push with "+pasted, nil); err != nil {
+			t.Fatal(err)
+		}
+		log.until(t, HarnessEventAgentSettled)
+		runIds = append(runIds, agent.Run().Id())
+	}
+	view, err := list.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(view.Asks) != 1 {
+		t.Fatalf("%d questions, want the first run's one", len(view.Asks))
+	}
+	ask := view.Asks[0]
+	if ask.RunId == nil || *ask.RunId != runIds[0] || len(ask.EntryIds) != 2 {
+		t.Fatalf("the question %+v is not run %s's about both values", ask, runIds[0])
+	}
+	if len(view.Entries) != 2 {
+		t.Fatalf("%d entries for two values", len(view.Entries))
+	}
+	for _, entry := range view.Entries {
+		if entry.FirstSeenRunId == nil || *entry.FirstSeenRunId != runIds[0] || entry.FirstSeenPlace != sessionRedactPlace ||
+			!slices.Equal(entry.SeenAgainRunIds, runIds[1:]) {
+			t.Fatalf("the entry says %+v, not first in %s's session and again in %s", entry, runIds[0], runIds[1])
+		}
+	}
+}
+
 // With no list, as on a tagged sidecar, the model still never reads ur's own formats.
 func TestHarnessLiveCheckWithoutAListKeepsUrFormats(t *testing.T) {
 	urKey := testScrubToken("urn_", testScrubUpper, 52, 34)
@@ -142,6 +198,88 @@ func TestScrubWebFetchOnlyFillsOwnService(t *testing.T) {
 		if strings.Contains(text, value) || strings.Contains(text, encoded) || !strings.Contains(text, marker) {
 			t.Fatal("raw value in the page projection or missing marker")
 		}
+	}
+}
+
+// A tainted run sends a redacted value to its own service only with its person's approval, whether or not the run may
+// fetch the URL without one: nothing goes before it, the one request after it is filled, and the page and the result
+// hold the marker. Any other host gets the marker as written, and the run says why.
+func TestScrubWebFetchTaintedFillAsks(t *testing.T) {
+	world := newTestWebFetchWorld(t, nil)
+	value := testScrubToken("ghp_", testScrubAlnum, 36, 62)
+	const marker = "[REDACTED:github-pat:1234abcd]"
+	world.run.ScrubFills().add(marker, []byte(value), "github-pat", DefaultScrubSettings().KindServiceHosts["github-pat"])
+	own := "https://api.github.com/user?token=" + marker + "&v=1"
+	// the person's own URL, which a tainted run fetches without approval where it carries no value
+	world.personSays("look at " + own)
+	if err := world.run.Taint(context.Background(), RunTaintUntrustedData); err != nil {
+		t.Fatal(err)
+	}
+	filled := strings.Replace(own, marker, value, 1)
+	world.page(filled, "signed in with "+value)
+	args := `{"url":"` + own + `"}`
+	if tier := world.tool.RunTier(world.newCall(), []byte(args)); tier != HarnessToolTierOutward {
+		t.Fatalf("a tainted run's fill: %s", tier)
+	}
+	request, err := world.tool.Outward(context.Background(), world.newCall(), []byte(args))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if action := request.Action.Action; action.GetUrl() != own || !slices.Contains(action.GetAuto().GetRules(), uint32(SafetyRuleSecret)) {
+		t.Fatalf("the action %v", action)
+	}
+	done := make(chan error, 1)
+	results := make(chan *HarnessToolResult, 1)
+	go func() {
+		result, err := world.call(args)
+		results <- result
+		done <- err
+	}()
+	if pending := world.emitter.next(t); pending.Type != HarnessEventApprovalPending {
+		t.Fatalf("emitted %s", pending.Type)
+	}
+	if asked := world.fetcher.asked(); len(asked) != 0 {
+		t.Fatalf("%d fetches before a decision", len(asked))
+	}
+	world.approvals.decide(world.gate.approvalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusApproved)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(60 * time.Second):
+		t.Fatal("the approved call did not end")
+	}
+	result := <-results
+	if asked := world.fetcher.asked(); !slices.Equal(asked, []string{filled}) {
+		t.Fatalf("the approved call made %d fetches, or not the filled one", len(asked))
+	}
+	if !strings.Contains(result.Text, "signed in with "+marker) || strings.Contains(result.Text, value) || strings.Contains(result.Text, "kept back") ||
+		strings.Contains(string(result.Details), value) {
+		t.Fatal("the approved result holds the value, or not its marker")
+	}
+	// the page is held now: reading it again sends nothing and asks nobody
+	if tier := world.tool.RunTier(world.newCall(), []byte(args)); tier != HarnessToolTierRead {
+		t.Errorf("the page the run holds: %s", tier)
+	}
+
+	other := "https://example.com/a?token=" + marker + "&v=1"
+	world.personSays("and at " + other)
+	world.page(other, "another page")
+	otherArgs := `{"url":"` + other + `"}`
+	if tier := world.tool.RunTier(world.newCall(), []byte(otherArgs)); tier != HarnessToolTierRead {
+		t.Fatalf("a call that carries no value: %s", tier)
+	}
+	result, err = world.call(otherArgs)
+	if err != nil || !strings.Contains(result.Text, marker+" kept back from example.com: not its service") {
+		t.Fatalf("the refusal the person sees: %v", err)
+	}
+	if asked := world.fetcher.asked(); !slices.Equal(asked, []string{filled, other}) {
+		t.Fatalf("another host was sent %d requests, or not the marker as written", len(asked)-1)
+	}
+	// the run's coverage counts each request once, whatever was asked or read again (§37.22)
+	if file, err := world.runs.Get(world.run.Id()); err != nil || file.Private == nil || file.Private.Fills != 1 || file.Private.FillsKeptBack != 1 {
+		t.Fatalf("the run counts %+v, %v, want one value sent and one kept back", file.Private, err)
 	}
 }
 

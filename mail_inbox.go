@@ -31,9 +31,8 @@
 //	         that one. This device's running ingestor scores with the s/model it read until it is made again, as after
 //	         another device's teach
 //
-// On a Community device whose store holds no mail repos, read, unread and flags are the receiver's through remote
-// mail where this device is paired with it, and MAIL_ON_RECEIVER where it is not (mail_remote.go); a selection through
-// remote mail is storage-mail-remote-apps', refused until then.
+// On a Community device whose store holds no mail repos, select, read, unread and flags are the receiver's through
+// remote mail where this device is paired with it, and MAIL_ON_RECEIVER where it is not (mail_remote.go).
 //
 // No MCP tool or hook flags mail (Q-MAILCAL-4): ur daemon's method for the flags is a Confirm one, whose confirmation
 // a same-user process can still forge, owner decision 47's disclosed residual. Nothing here logs an address, a subject
@@ -109,18 +108,6 @@ func ParseMailFolder(word string, label string) (MailFolder, error) {
 		return 0, fmt.Errorf("%w: a label folder names its label, and no other does", ErrMailClientInvalid)
 	}
 	return folder, nil
-}
-
-// A message as a list names it.
-type MailMessageRef struct {
-	// Its IndexEntry's month, a group message's own for a group message.
-	Month MailYearMonth
-	Id    Id
-}
-
-// <yyyymm>/<message id>, the id mail_list and the apps name a message by.
-func (self MailMessageRef) String() string {
-	return self.Month.String() + "/" + self.Id.String()
 }
 
 // The message an id names, <yyyymm>/<message id>; ErrMailClientInvalid for anything else.
@@ -206,7 +193,10 @@ type MailInboxMessage struct {
 	Archived bool `json:"archived"`
 	// The labels set: sent, spam, not-spam, archive and the person's own, sorted.
 	Labels []string `json:"labels"`
-	Spam   bool     `json:"spam"`
+	// The person's report of it as spam was sent, to URnetwork's spam controls or its sender's provider (B20,
+	// mail_spam_report.go).
+	Reported bool `json:"reported,omitempty"`
+	Spam     bool `json:"spam"`
 	// Why it is spam (MailInboxSpamReason...), "" for a message that is not.
 	SpamReason string `json:"spam_reason,omitempty"`
 	// spam_score, parts per thousand: how sure the filter was.
@@ -219,6 +209,12 @@ type MailInboxMessage struct {
 	TlsLabel string `json:"tls_label"`
 	// A sign-in code ingest found in it, "" for none.
 	Code string `json:"code,omitempty"`
+	// A sent copy's send, which SendResult takes: what became of it at each recipient domain (B12). nil for received
+	// mail, and for a copy that names no internet send (mail_send_list.go).
+	SendId *Id `json:"send_id,omitempty"`
+	// It waits in a mailbox a plan's end made read-only, to be filed once the network pays or the mail moves
+	// (mail_grace_list.go): read as any other, and no flag of it can be set yet.
+	Waiting bool `json:"waiting,omitempty"`
 }
 
 // One page as ListSelected answers it.
@@ -423,12 +419,19 @@ func mailInboxMessageOf(viewEntry *MailViewEntry, root string, kinds map[string]
 		Flagged:         flags.Flagged,
 		Trash:           flags.Trash,
 		Archived:        flags.HasLabel(MailLabelArchive),
-		Labels:          append([]string{}, flags.Labels...),
+		Labels:          mailInboxLabels(flags),
+		Reported:        flags.HasLabel(MailLabelReported) || flags.HasLabel(MailLabelReportedProvider),
 		Spam:            viewEntry.Spam,
 		SpamScore:       entry.GetSpamScore(),
 		Trust:           string(MailTrustMember),
 		TlsLabel:        mailLabelName(entry.GetTlsLabel()),
 		Code:            entry.GetOneTimeCode(),
+		Waiting:         viewEntry.Waiting,
+	}
+	if flags.HasLabel(MailLabelSent) {
+		if sendId, ok := mailOutboxSendIdOfMessageId(entry.GetMessageId()); ok {
+			message.SendId = &sendId
+		}
 	}
 	if label, reverseAlias := mailInboxBurnerOf(root, entry.GetAddress()); label != "" {
 		message.BurnerLabel = label
@@ -461,6 +464,17 @@ func mailInboxMessageOf(viewEntry *MailViewEntry, root string, kinds map[string]
 	return message
 }
 
+// The labels a message's reader is shown: every one set but the reports' own, which Reported says.
+func mailInboxLabels(flags *MailFlags) []string {
+	labels := []string{}
+	for _, label := range flags.Labels {
+		if label != MailLabelReported && label != MailLabelReportedProvider {
+			labels = append(labels, label)
+		}
+	}
+	return labels
+}
+
 // One page of a folder of the messages selection takes (the file header's select row): args' folder, label, cursor
 // and limit, the page's next cursor resuming where the scan stopped.
 func (self *MailClient) ListSelected(ctx context.Context, selection *MailInboxSelect, args *MailListArgs) (*MailInboxPage, error) {
@@ -468,8 +482,7 @@ func (self *MailClient) ListSelected(ctx context.Context, selection *MailInboxSe
 		if err != nil {
 			return nil, err
 		}
-		// the apps' selections through remote mail are storage-mail-remote-apps'; until then, refused unread
-		return nil, fmt.Errorf("%w: a selection through remote mail", ErrMailRemoteRefused)
+		return remote.listSelected(ctx, selection, args)
 	}
 	if selection == nil {
 		selection = &MailInboxSelect{}
@@ -552,9 +565,10 @@ func (self *MailClient) ListSelected(ctx context.Context, selection *MailInboxSe
 		return label != "" && labels[label]
 	}
 	page := &MailInboxPage{Messages: []*MailInboxMessage{}}
+	pages := self.listPages(ctx, view)
 	scanned := 0
 	for {
-		listed, err := view.List(ctx, scan)
+		listed, err := pages.List(ctx, scan)
 		if err != nil {
 			return nil, err
 		}
@@ -596,7 +610,7 @@ func (self *MailClient) ReadMessage(ctx context.Context, ref MailMessageRef) (*M
 		return nil, err
 	}
 	root := self.inboxRoot()
-	message := mailInboxMessageOf(&MailViewEntry{RepoId: read.RepoId, Entry: read.Entry, Flags: read.Flags, Spam: read.Spam}, root, self.inboxAddressKinds(ctx))
+	message := mailInboxMessageOf(&MailViewEntry{RepoId: read.RepoId, Entry: read.Entry, Flags: read.Flags, Spam: read.Spam, Waiting: read.Waiting}, root, self.inboxAddressKinds(ctx))
 	result := &MailInboxRead{
 		MailInboxMessage: *message,
 		Headers:          []*MailInboxHeader{},
@@ -858,6 +872,43 @@ func (self *MailClient) SetMessageFlags(ctx context.Context, refs []MailMessageR
 		result.Taught += 1
 	}
 	return result, nil
+}
+
+// Remote mail's list_selected request (mail_remote_wire.go), here beside MailInboxSelect, which the page Worker's leg
+// lacks: list's, its address unused, and the selection.
+type mailRemoteListSelectedRequest struct {
+	mailRemoteListRequest
+	Addresses    []string `json:"addresses,omitempty"`
+	BurnerLabels []string `json:"burner_labels,omitempty"`
+	Inboxes      bool     `json:"inboxes,omitempty"`
+}
+
+// The selection the request names.
+func (self *mailRemoteListSelectedRequest) selection() *MailInboxSelect {
+	return &MailInboxSelect{Addresses: self.Addresses, BurnerLabels: self.BurnerLabels, Inboxes: self.Inboxes}
+}
+
+// One page as ListSelected answers it, through the receiver, kept as each page this device reads is.
+func (self *mailRemoteCall) listSelected(ctx context.Context, selection *MailInboxSelect, args *MailListArgs) (*MailInboxPage, error) {
+	request := &mailRemoteListSelectedRequest{mailRemoteListRequest: *mailRemoteListRequestOf("", args)}
+	if selection != nil {
+		request.Addresses, request.BurnerLabels, request.Inboxes = selection.Addresses, selection.BurnerLabels, selection.Inboxes
+	}
+	reply, err := self.read(ctx, MailRemoteCallListSelected, request, "")
+	if err != nil {
+		return nil, err
+	}
+	page := &MailInboxPage{}
+	if err := mailRemoteReplyInto(reply, page); err != nil {
+		return nil, err
+	}
+	if slices.Contains(page.Messages, nil) {
+		return nil, fmt.Errorf("%w: an empty message", ErrMailRemoteRefused)
+	}
+	if page.Messages == nil {
+		page.Messages = []*MailInboxMessage{}
+	}
+	return page, nil
 }
 
 // One message as ReadMessage answers it, through the receiver: its JSON, the text from the body.

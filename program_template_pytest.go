@@ -9,13 +9,18 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // A section's header in an INI file, and its lines "key = value" at the margin.
 // A value that goes on over lines is indented.
 var (
-	templateIniSection = regexp.MustCompile(`^\[([^\]]+)\]\s*(?:[#;].*)?$`)
-	templateIniKey     = regexp.MustCompile(`^([^\s#;\[=:][^=:]*?)\s*[=:]\s*(.*?)\s*$`)
+	templateIniSection = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^\[([^\]]+)\]\s*(?:[#;].*)?$`)
+	})
+	templateIniKey = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^([^\s#;\[=:][^=:]*?)\s*[=:]\s*(.*?)\s*$`)
+	})
 )
 
 // The release's pytest.toml, or its settings for the file pytest reads in this
@@ -63,21 +68,21 @@ func templateMergeIni(before, after string) (string, bool) {
 	lines := strings.Split(before, "\n")
 	at, within, held := -1, false, map[string]string{}
 	for i, line := range lines {
-		if section := templateIniSection.FindStringSubmatch(line); section != nil {
+		if section := templateIniSection().FindStringSubmatch(line); section != nil {
 			if within = "["+section[1]+"]" == header; within {
 				if 0 <= at {
 					return "", false
 				}
 				at = i
 			}
-		} else if key := templateIniKey.FindStringSubmatch(line); within && key != nil {
+		} else if key := templateIniKey().FindStringSubmatch(line); within && key != nil {
 			held[key[1]] = key[2]
 		}
 	}
 	var missing []string
 	for line := range strings.Lines(settings) {
 		line = strings.TrimSuffix(line, "\n")
-		key := templateIniKey.FindStringSubmatch(line)
+		key := templateIniKey().FindStringSubmatch(line)
 		if key == nil {
 			return "", false
 		}

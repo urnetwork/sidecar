@@ -91,6 +91,24 @@ func (self *Sidecar) networkLabelKeptRow() (NetworkLabelRow, bool) {
 	return rows[0], true
 }
 
+// Calls callback, which must not block, each time PrivateNameZones may read differently: the network's label landed, or
+// its alias was chosen, changed or released. Until the answer is called.
+func (self *Sidecar) AddNameZonesCallback(callback func()) func() {
+	callbackId := self.dns.nameZonesCallbacks.Add(callback)
+	return func() {
+		self.dns.nameZonesCallbacks.Remove(callbackId)
+	}
+}
+
+// Has the daemon's bridge compile under the zones as they now read, and tells the callbacks, by which an app's sidecar
+// role hands them to its VPN component (§18.6).
+func (self *Sidecar) nameZonesChanged() {
+	self.bridgeComponent().RefreshNameZones()
+	for _, callback := range self.dns.nameZonesCallbacks.Get() {
+		callback()
+	}
+}
+
 // The zones the network's private names answer under (§12.9), from the row its label table keeps: <label>.<root>, then
 // <alias>.<root> where it has chosen an alias. A retiring alias gives none. Empty before the label is known.
 func (self *Sidecar) PrivateNameZones() []string {

@@ -159,6 +159,25 @@ func TestFakeClockRefusesToMoveBack(t *testing.T) {
 	NewFakeClock(DefaultClockStart()).Advance(-1 * time.Second)
 }
 
+// A test's ticker and its own jump move the clock at once. The shorter move ends last here, and the clock stays where
+// the longer one took it, or a timer that reads the clock as it fires would find its time not yet come.
+func TestFakeClockStaysWhereTheLongestOfTwoMovesTookIt(t *testing.T) {
+	start := DefaultClockStart()
+	clock := NewFakeClock(start)
+	clock.AfterFunc(time.Second, func() {
+		jumped := make(chan struct{})
+		go func() {
+			defer close(jumped)
+			clock.Advance(10 * time.Second)
+		}()
+		<-jumped
+	})
+	clock.Advance(2 * time.Second)
+	if got := clock.Now().Sub(start); got != 11*time.Second {
+		t.Errorf("the clock stands %s after its start, want 11s", got)
+	}
+}
+
 func TestFakeClockAwaitTimersSeesAWaiterArrive(t *testing.T) {
 	clock := NewFakeClock(DefaultClockStart())
 	woke := make(chan struct{})

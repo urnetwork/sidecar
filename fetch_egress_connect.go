@@ -269,6 +269,7 @@ func (self *sidecarEgressConnectLinks) OpenLink(ctx context.Context, args *Sidec
 	multiClient := connect.NewRemoteUserNatMultiClient(linkCtx, generator, receive, connectprotocol.ProvideMode_Public,
 		sidecarEgressMultiClientSettings(self.log))
 	link := &sidecarEgressConnectLink{
+		ctx:         linkCtx,
 		source:      connect.SourceId(sourceClientId),
 		multiClient: multiClient,
 		cancel:      cancel,
@@ -291,6 +292,8 @@ type sidecarEgressExitState struct {
 
 // One auto link: a multi client of one window client.
 type sidecarEgressConnectLink struct {
+	// ends with the link's Close and with the generation it was minted under
+	ctx           context.Context
 	source        connect.TransferPath
 	multiClient   *connect.RemoteUserNatMultiClient
 	cancel        context.CancelFunc
@@ -341,6 +344,11 @@ func (self *sidecarEgressConnectLink) SendPacket(source connect.TransferPath, pr
 func (self *sidecarEgressConnectLink) Exit() (Id, string, bool, <-chan struct{}) {
 	state, changed := self.exit.Get()
 	return state.clientId, state.country, state.known, changed
+}
+
+// Closed once the link has ended: by its Close, or with the client generation it was minted under.
+func (self *sidecarEgressConnectLink) Done() <-chan struct{} {
+	return self.ctx.Done()
 }
 
 // See SidecarEgressLink: the multi client, joined, and its generator with it.

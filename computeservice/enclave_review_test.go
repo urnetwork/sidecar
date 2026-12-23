@@ -86,6 +86,41 @@ func TestEnclaveReviewFinishesARemoval(t *testing.T) {
 	}
 }
 
+// A deleted network's enclave is removed whether it runs, where its room goes too, or its person had stopped it.
+func TestEnclaveReviewRemovesAClosedAccountsRooms(t *testing.T) {
+	for _, stopped := range []bool{false, true} {
+		orchestrator, store, provider, _, _, request := newTestEnclaveLifecycle(t)
+		orchestrator.reviewCursor = new(atomic.Pointer[EnclaveIncarnation])
+		orchestrator.admitted = func(context.Context, EnclaveIncarnation) bool { return true }
+		record, err := orchestrator.Create(t.Context(), request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := enclaveRunning
+		if stopped {
+			record, err = orchestrator.Stop(t.Context(), record.Ref)
+			want = enclaveStopped
+		} else {
+			record = testEnclaveAdvanceMilestones(t, orchestrator, record, enclaveRunning)
+		}
+		if err != nil || record.State != want {
+			t.Fatalf("the enclave did not come to %v: %+v, %v", want, record, err)
+		}
+		if err := orchestrator.ReviewRooms(t.Context()); err != nil || store.record.State != want {
+			t.Fatalf("the review changed an open account's enclave: %+v, %v", store.record, err)
+		}
+		store.accountClosed = true
+		for range 2 {
+			if err := orchestrator.ReviewRooms(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if removed := store.record; removed.State != enclaveDeleted || !removed.VmGone || removed.RemovedTime.IsZero() || provider.deleteCount != 1 {
+				t.Fatalf("a deleted network's %v enclave stands: %+v, %d deletes", want, removed, provider.deleteCount)
+			}
+		}
+	}
+}
+
 // A stop keeps a room that ran until its incarnation has revoked itself, so the next start finds it revoked.
 func TestEnclaveStopWaitsForTheRevocation(t *testing.T) {
 	orchestrator, _, provider, _, clock, request := newTestEnclaveLifecycle(t)

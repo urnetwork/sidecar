@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 
 	"google.golang.org/protobuf/proto"
 
@@ -211,6 +212,17 @@ func (self *evsMirrorRun) copyMigrationVersion(ctx context.Context, log *evsMigr
 					return err
 				}
 				if !knownErased || erased[0] != 1 {
+					consumed, err := self.migrationConsumed(ctx, log, head, content, statement.Version, object.Id)
+					if err != nil {
+						return err
+					}
+					if consumed {
+						// the arrival leaves the slot out as it does one an ERASE took
+						if err := aclPrefixWriteStoreFile(store.store, evsMigrationErasedName(object.Id), []byte{1}); err != nil {
+							return err
+						}
+						continue
+					}
 					name, _ := key.Name()
 					return fmt.Errorf("%w: version %d is missing %s", ErrEvsReseedMirrorPartial, statement.Version, name)
 				}
@@ -234,6 +246,7 @@ func (self *evsMirrorRun) copyMigrationVersion(ctx context.Context, log *evsMigr
 }
 
 var errEvsMigrationSegmentNeeded = errors.New("evs: a checked version still needs the segment")
+var errEvsMigrationSlotNeeded = errors.New("evs: a checked version still needs the slot")
 
 // A missing segment can be omitted only when every reference is a versionless locator and every path has a later
 // checked change. The changes and latest-version lookups stream from sealed state, including pushes in parts.
@@ -271,7 +284,59 @@ func evsMigrationReplaced(content *evsPushContent, version uint64, segmentId []b
 	return found && err == nil, err
 }
 
-// The sealed absence record for a slot the erasure ref removed.
+// Whether later CONSUMEs of the same ref, through the verified head, removed every entry this version made under a slot:
+// a deposit's reader took it, and evs deleted the slot with it (§11.12's deposits rows), as each letter a mailbox ever
+// received leaves behind. This proof needs the ref's records in either format.
+func (self *evsMirrorRun) migrationConsumed(ctx context.Context, log *evsMigrationLog, head *EvsVerifiedHead, content *evsPushContent, version uint64, slotId []byte) (bool, error) {
+	if err := self.indexMigrationRecords(ctx, log, head); err != nil {
+		return false, err
+	}
+	return evsMigrationConsumed(content, version, slotId, log.newest, func(version uint64) (bool, error) {
+		statement, err := log.checked(version)
+		if err != nil {
+			return false, err
+		}
+		return statement.Statement.Push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_CONSUME) != 0, nil
+	})
+}
+
+// migrationConsumed over one version's changes: newest gives a path's newest change, and consumes says whether a
+// version is a CONSUME. A slot no entry names, or one an entry still needs, is missing.
+func evsMigrationConsumed(content *evsPushContent, version uint64, slotId []byte, newest func(string) (uint64, error), consumes func(uint64) (bool, error)) (bool, error) {
+	found := false
+	err := content.EachChange(func(change *EvsCheckedChange) error {
+		if !change.WritesEntry() {
+			return nil
+		}
+		entry := &protocol.EvsEntryVersion{}
+		if err := proto.Unmarshal(change.EntryVersion, entry); err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(entry.GetSlotIds(), func(id []byte) bool { return bytes.Equal(id, slotId) }) {
+			return nil
+		}
+		later, err := newest(change.TokenPath.KeyString())
+		if err != nil {
+			return err
+		}
+		if later <= version {
+			return errEvsMigrationSlotNeeded
+		}
+		if consumed, err := consumes(later); err != nil {
+			return err
+		} else if !consumed {
+			return errEvsMigrationSlotNeeded
+		}
+		found = true
+		return nil
+	})
+	if errors.Is(err, errEvsMigrationSlotNeeded) {
+		return false, nil
+	}
+	return found && err == nil, err
+}
+
+// The sealed absence record for a slot the erasure ref or a CONSUME removed.
 func evsMigrationErasedName(slotId []byte) string {
 	return "replay/erased/" + hex.EncodeToString(slotId)
 }

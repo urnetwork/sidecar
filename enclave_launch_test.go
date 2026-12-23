@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"slices"
@@ -210,10 +211,37 @@ func TestEnclaveLaunchLimitRefusal(t *testing.T) {
 	}
 }
 
+// A provider with no machine for the start leaves nothing pending, and the refusal says so with what to do next
+// (ATTACH-16, QD-1698).
+func TestEnclaveLaunchCapacityRefusal(t *testing.T) {
+	const says = "the provider has no machine open to a new enclave, so nothing started; try again later or choose another provider"
+	refused := enclaveRefusal(enclaveCreateRoute, http.StatusServiceUnavailable, []byte(`{"code":"capacity"}`), DefaultInferSettings().ComputeServiceRefusalWordMaxByteCount)
+	if refused == nil {
+		t.Fatal("the refusal was not read")
+	}
+	err := enclaveLimitRefused(refused, time.Date(2031, time.January, 31, 22, 30, 0, 0, time.UTC))
+	var capacity *EnclaveCapacityError
+	if !errors.As(err, &capacity) || err.Error() != says || !errors.Is(err, refused) {
+		t.Fatalf("the refusal reads as %v", err)
+	}
+	test := newTestEnclaveLaunch(t, true)
+	test.outcomes, test.runErr = true, err
+	spec := EnclaveLaunchSpec{Provider: EnclaveProviderCathedral, Name: "studio", Role: "agents", Shape: "cpu-2"}
+	review, err := test.launch.Plan(t.Context(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := test.launch.Launch(t.Context(), spec, *review, SidecarActConfirmed); err == nil || errors.Is(err, ErrEnclaveLaunchPending) || !strings.Contains(err.Error(), says) {
+		t.Errorf("the launch answered %v", err)
+	}
+}
+
 // A launch and an import's Get both say what stopped a start that never happened, and are pending only where the effect
 // isn't known, with what kept it from being known (IMP-4).
 func TestEnclaveLaunchOutcome(t *testing.T) {
 	stopped := errors.Join(ErrSidecarEffectNotDone, ErrProgramImportChanged)
+	unproven := &EnclaveUnprovenStartError{Try: 1, TryMaxCount: 3, cause: ErrEnclaveEvidenceInvalid}
+	spent := &EnclaveUnprovenStartError{Try: 3, TryMaxCount: 3, cause: ErrEnclaveEvidenceInvalid}
 	for _, c := range []struct {
 		outcome *SidecarOutcome
 		want    error
@@ -224,6 +252,10 @@ func TestEnclaveLaunchOutcome(t *testing.T) {
 		{outcome: &SidecarOutcome{State: ApprovalOutcomeNotDone}, want: ErrEnclaveLaunchPending, says: ErrEnclaveLaunchPending.Error()},
 		{outcome: &SidecarOutcome{State: ApprovalOutcomeUncertain, Err: ErrComputeServiceAnswer}, want: ErrEnclaveLaunchPending,
 			says: ErrEnclaveLaunchPending.Error() + ": " + ErrComputeServiceAnswer.Error()},
+		{outcome: &SidecarOutcome{State: ApprovalOutcomeUncertain, Err: unproven}, want: ErrEnclaveEvidenceInvalid,
+			says: "the new machine did not prove that it runs this enclave, so it was destroyed and nothing is running (try 1 of 3); start the enclave again"},
+		{outcome: &SidecarOutcome{State: ApprovalOutcomeUncertain, Err: spent}, want: ErrEnclaveEvidenceInvalid,
+			says: "the new machine did not prove that it runs this enclave, so it was destroyed and nothing is running (try 3 of 3); remove the enclave and create a new one"},
 		{want: ErrEnclaveLaunchPending, says: ErrEnclaveLaunchPending.Error()},
 	} {
 		err := enclaveLaunchOutcome(c.outcome)
@@ -412,6 +444,18 @@ func TestEnclaveLaunchStartRechecksStoppedIncarnation(t *testing.T) {
 	if err := test.launch.Launch(t.Context(), spec, *review, SidecarActConfirmed); !errors.Is(err, ErrEnclaveLaunchChanged) || test.request != nil {
 		t.Fatal("raced start", err)
 	}
+	// a new review follows the room a cut off launch left at the broker, by its number, and nothing below the settings'
+	if raised, err := test.launch.Plan(t.Context(), spec); err != nil || raised.Incarnation != review.Incarnation+1 {
+		t.Fatal("a start after a room the settings never named", raised, err)
+	}
+	for _, stopped := range []uint64{0, ^uint64(0)} {
+		kept := test.quote.StoppedIncarnation
+		test.quote.StoppedIncarnation = stopped
+		if refused, err := test.launch.Plan(t.Context(), spec); !errors.Is(err, ErrEnclaveLaunchChanged) {
+			t.Fatal("a start after incarnation", stopped, refused, err)
+		}
+		test.quote.StoppedIncarnation = kept
+	}
 	test.quote.StoppedIncarnation--
 	if err := test.launch.Launch(t.Context(), spec, *review, SidecarActConfirmed); err != nil {
 		t.Fatal(err)
@@ -419,6 +463,53 @@ func TestEnclaveLaunchStartRechecksStoppedIncarnation(t *testing.T) {
 	stored, err := ParseStoredCanonicalAction(test.request)
 	if err != nil || stored.Action.GetEnclave().GetReserveMonth() != 2 || stored.Action.GetEnclave().GetReserveNanoUsd() != 0 {
 		t.Fatal("opt-out did not reach kind 19", err)
+	}
+}
+
+// A direct ends with the incarnation its approval named (§11.8): the start that follows is reviewed and signed at auto,
+// and the write that claims its incarnation takes the direct and its key out of the settings, so the new machine leaves
+// by URnetwork's network until its sponsor approves another direct. A row before it still holds the enclave.
+func TestEnclaveLaunchStartEndsADirect(t *testing.T) {
+	test := newTestEnclaveLaunch(t, false)
+	file, _, _ := testEnclaveSettingsFile(t, EnclaveStepRunning)
+	key := sha256.Sum256([]byte("the direct's approval"))
+	file.Provider, file.Label = EnclaveProviderCathedral, ""
+	file.Egress, file.EgressOffEffectKey = string(EnclaveEgressDirect), hex.EncodeToString(key[:])
+	data, err := MarshalEnclaveSettingsFile(file, DefaultEnclaveSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	test.vault.save(t, test.net.sponsorDevice.sidecarId, file.EnclaveId, file.Name)
+	test.vault.put(EnclaveSettingsPath(file.EnclaveId), test.net.sponsorDevice.sidecarId, data)
+	test.quote.StoppedIncarnation = file.Incarnations[0].Incarnation
+	spec := EnclaveLaunchSpec{Name: file.Name, StartId: file.EnclaveId}
+	review, err := test.launch.Plan(t.Context(), spec)
+	if err != nil || review.Egress != string(EnclaveEgressAuto) || review.Incarnation != test.quote.StoppedIncarnation+1 {
+		t.Fatalf("the start of a direct enclave: %+v, %v", review, err)
+	}
+	if err := test.launch.Launch(t.Context(), spec, *review, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := ParseStoredCanonicalAction(test.request)
+	if err != nil || stored.Action.GetEgressMode() != uint32(bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO) {
+		t.Fatalf("the signed start: %v, %v", stored, err)
+	}
+
+	// what both provisioners write with the next incarnation's name
+	file.endDirect()
+	if _, err := MarshalEnclaveSettingsFile(file, DefaultEnclaveSettings()); err != nil {
+		t.Fatal(err)
+	}
+	if file.Egress != string(EnclaveEgressAuto) || file.EgressOffEffectKey != "" {
+		t.Fatalf("the settings of the next incarnation: %s, %q", file.Egress, file.EgressOffEffectKey)
+	}
+	next := NewId()
+	if state := enclaveEgressStateIn(nil, file.EnclaveId, next, file); state.Mode != EnclaveEgressAuto {
+		t.Errorf("the next incarnation leaves by %s", state.Mode)
+	}
+	none := []*BridgeLedgerEgress{{Subject: EnclaveIdTagAtom(file.EnclaveId), Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE}}
+	if state := enclaveEgressStateIn(none, file.EnclaveId, next, file); state.Mode != EnclaveEgressNone {
+		t.Errorf("the next incarnation leaves by %s under its sponsor's none", state.Mode)
 	}
 }
 

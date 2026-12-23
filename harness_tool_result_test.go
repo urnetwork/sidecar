@@ -204,3 +204,30 @@ func TestHarnessResultCapLongOutputReadsBack(t *testing.T) {
 		t.Fatalf("an unknown id answered %+v", refused)
 	}
 }
+
+// A call the harness refuses before its tool sees it says why in the record, for the bench to count, and a call that ran
+// says nothing.
+func TestHarnessRefusedCallIsMarkedInTheRecord(t *testing.T) {
+	scripted := newHarnessScriptedRouter(t)
+	tools := &harnessAffinityTestTools{}
+	world := newHarnessTestWorld(t, scripted, tools.specs(), nil)
+	agent := world.agent(t, &HarnessAgentSpec{Name: "worker", Tools: []string{"alpha", "beta"}})
+	scripted.script(harnessToolsCall([3]string{"ran", "alpha", `{}`}, [3]string{"lacked", "gamma", `{}`}, [3]string{"unfit", "beta", `[]`}), harnessTextCall("done"))
+	harnessPromptIdle(t, agent, "Use the tools.")
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	marks := map[string]string{}
+	func() {
+		world.journal.stateLock.Lock()
+		defer world.journal.stateLock.Unlock()
+		for _, node := range world.journal.runNodes[agent.(*harnessAgent).run.Id()] {
+			if message := node.Entry.Message(); message != nil && message.Role() == HarnessPiRoleToolResult {
+				marks[message.ToolCallId()] = message.RefusedCall()
+			}
+		}
+	}()
+	if len(marks) != 3 || marks["ran"] != "" || marks["lacked"] != HarnessRefusedCallTool || marks["unfit"] != HarnessRefusedCallArguments {
+		t.Errorf("the results are marked %q", marks)
+	}
+}

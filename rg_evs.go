@@ -44,8 +44,12 @@ type RgAccess struct {
 	Repos    []*RgRepo
 	Taint    func(context.Context) error
 	Mark     func(context.Context, HarnessMark) error
-	Secret   func([]byte) bool
-	Now      time.Time
+	// What refuses the whole result, as it was read.
+	Secret func([]byte) bool
+	// What refuses it as the live check leaves it, nil where Secret already finds every token form. The check marks only
+	// ur's own forms where the person keeps no redaction list, and a token it leaves is shown to nobody.
+	Shown func([]byte) bool
+	Now   time.Time
 	// The caller is an app on a phone, as its host says: a phone's read budget on whatever system the app was built for.
 	Mobile bool
 }
@@ -111,6 +115,10 @@ type rgEvsRef struct {
 	query      *SearchQuery
 	candidates *rgIndexCandidates
 	withheld   int
+	// The search's own arguments, which say how a file's text is read.
+	args *rgArgs
+	// The facts of files a flag asked for (versionsOf).
+	versions map[string]*RgFileVersion
 }
 
 // Directory handles borrow immutable verified rows from the invocation.
@@ -217,13 +225,14 @@ func (self *rgEvsRef) open(ctx context.Context, args *rgArgs, query *SearchQuery
 	self.negative = args.Mode == rgArgsModeFilesWithoutMatch
 	self.include = args.IncludeUntrusted
 	self.query = query
+	self.args = args
 	if self.filesOnly {
 		source, ok := self.repo.Reader.(rgNamesSource)
 		if !ok {
 			return errors.New("rg: names index unavailable")
 		}
 		id, version, coverage, err := source.RgFileNames(ctx, self.ref, self.repo.Remote.RefMode == "git", func(name, kind string, version uint64, untrusted, ignored bool) {
-			if ignored && !args.NoIgnore {
+			if ignored && !args.NoIgnore && !args.choosesIgnores() {
 				return
 			}
 
@@ -302,6 +311,19 @@ func (self *rgEvsRef) list(ctx context.Context, dir string) error {
 		return &rgWalkSourceError{cause: ErrSearchCursorExpired}
 	}
 	self.listed[dir] = nil
+	versions := map[string]*RgFileVersion{}
+	if self.args != nil && self.args.FollowLinks {
+		// a listing does not tell a link from a file
+		names := []string{}
+		for _, child := range listing.Entries {
+			if child != nil && child.Kind == protocol.EvsEntryKind_EVS_ENTRY_FILE && rgEvsPathAllowed(string(child.Name)) {
+				names = append(names, path.Join(dir, string(child.Name)))
+			}
+		}
+		if versions, err = self.versionsOf(ctx, names); err != nil {
+			return err
+		}
+	}
 	for _, child := range listing.Entries {
 		if child == nil || !utf8.Valid(child.Name) {
 			continue
@@ -315,6 +337,9 @@ func (self *rgEvsRef) list(ctx context.Context, dir string) error {
 		case protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY:
 			mode = fs.ModeDir
 		case protocol.EvsEntryKind_EVS_ENTRY_FILE:
+			if version := versions[path.Join(dir, base)]; version != nil && version.Link {
+				mode = fs.ModeSymlink
+			}
 		default:
 			continue
 		}
@@ -377,7 +402,7 @@ func (self *rgEvsDirectory) readFileCounted(ctx context.Context, name string, li
 		return rgWalkRead{}, err
 	}
 	full := path.Join(self.dir, name)
-	if _, ok := ref.names[full]; ref.filesOnly || !ok {
+	if _, ok := ref.names[full]; ref.filesOnly && !ref.args.choosesIgnores() || !ok {
 		return rgWalkRead{}, fs.ErrNotExist
 	}
 	if limit <= 0 {
@@ -413,7 +438,7 @@ func (self *rgEvsDirectory) readFileCounted(ctx context.Context, name string, li
 		if !ref.include {
 			matched := false
 			if ref.query.regex != nil {
-				data, err := harnessRgDecodeText(sink.buffer.Bytes())
+				data, err := ref.args.searchText(sink.buffer.Bytes())
 				if err != nil {
 					return read, errRgWalkWithheld
 				}
@@ -463,6 +488,11 @@ func (self *rgEvsDirectory) probeEntry(ctx context.Context, entry rgWalkEntry) e
 // Only a git ref root introduces a git ignore scope.
 func (self *rgEvsDirectory) gitRoot() bool {
 	return self.dir == "." && self.ref.repo.Remote.RefMode == "git"
+}
+
+// Globs over a ref count from its root: its displayed names begin with its address, whose slashes no glob means.
+func (self *rgEvsDirectory) globsFromRoot() bool {
+	return true
 }
 
 // A listing borrows its ref state and holds no descriptor.

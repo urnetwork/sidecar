@@ -10,6 +10,7 @@ package mcp
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -98,6 +99,15 @@ func (self *fakeMcpToolNetwork) SecretMatcher() (*sidecar.SecretMatcher, error) 
 		return nil, self.matcherErr
 	}
 	return sidecar.NewSecretMatcher(self.credentials, nil), nil
+}
+
+// The rules alone, as a network with no person's list.
+func (self *fakeMcpToolNetwork) ScanSharedWrite(text []byte) ([]sidecar.RedactMatch, error) {
+	redactor, err := sidecar.NewRedactor(rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	return redactor.Scan(text), nil
 }
 
 // See mcpMailSwitchNetwork: what the test set, on by default.

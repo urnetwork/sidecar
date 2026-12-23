@@ -266,6 +266,8 @@ func fakeSmtpDotStuffed(message []byte) []byte {
 type fakeSmtpReply struct {
 	code  string
 	lines []string
+	// a line of it refuses the sender's authentication
+	checksMailRecords bool
 }
 
 // Reads one whole reply, which may run over several lines and records.
@@ -286,6 +288,7 @@ func readFakeSmtpReply(reader *bufio.Reader) (*fakeSmtpReply, error) {
 			text = line[4:]
 		}
 		reply.lines = append(reply.lines, text)
+		reply.checksMailRecords = reply.checksMailRecords || sidecar.SmtpReplyChecksMailRecords(reply.code, text)
 		if len(line) == 3 || line[3] == ' ' {
 			return reply, nil
 		}
@@ -309,6 +312,8 @@ type fakeSmtpProverRun struct {
 	// every reply code read inside TLS, and each RCPT's by the recipient's position, 0 for none read
 	replyCodes     []uint32
 	recipientCodes []uint32
+	// a reply inside TLS refused the sender's authentication
+	checkMailRecords bool
 }
 
 func (self *FakeSmtpProver) SendSmtp(ctx context.Context, conn net.Conn, job *sidecar.SmtpProofJob, channel sidecar.SmtpProofChannel) (*sidecar.SmtpProofResult, error) {
@@ -343,6 +348,7 @@ func (self *FakeSmtpProver) SendSmtp(ctx context.Context, conn net.Conn, job *si
 	}
 	if result != nil {
 		result.ReplyCodes = slices.Clone(run.replyCodes)
+		result.CheckMailRecords = run.checkMailRecords
 		if slices.ContainsFunc(run.recipientCodes, func(code uint32) bool { return code != 0 }) {
 			result.RecipientReplyCodes = slices.Clone(run.recipientCodes)
 		}
@@ -680,6 +686,7 @@ func (self *fakeSmtpProverRun) reply() (*fakeSmtpReply, error) {
 	if code, err := strconv.ParseUint(reply.code, 10, 32); err == nil {
 		self.replyCodes = append(self.replyCodes, uint32(code))
 	}
+	self.checkMailRecords = self.checkMailRecords || reply.checksMailRecords
 	func() {
 		self.prover.stateLock.Lock()
 		defer self.prover.stateLock.Unlock()

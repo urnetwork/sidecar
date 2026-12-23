@@ -6,7 +6,8 @@
 //
 //	proposed    no link, or none that writes: the person's add sheet or an .ics file (calendar_proposal.go)
 //	waiting     selected and not sent yet, within the use's time
-//	written     written: its uid, by which the card opens the event in the person's calendar app (QD-1662: no Undo)
+//	written     written: its uid, by which the card opens the event in the person's calendar app (QD-1662: no Undo), and
+//	            who approved it: the member and the device whose signed decision came first, or that device's own check
 //	declined    the approval left it out
 //	uncertain   its answer was lost and the provider could not settle it: the approval's id and the event's index in
 //	            it, which the person's Applied or Not applied names (CalendarComponent.Reconcile, ur calendar
@@ -27,6 +28,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The Calendar event, reserved to the journaled-result publisher.
@@ -65,24 +68,64 @@ type calendarProposalNotice struct {
 	ResultSeq uint64            `json:"result_seq"`
 	// written's uid; empty otherwise.
 	Uid string `json:"uid,omitempty"`
+	// written's approver, the member and the device that signed, whose names the app reads from its directory. Empty
+	// otherwise, and from a daemon that names none.
+	Approver       string `json:"approver,omitempty"`
+	ApproverDevice string `json:"approver_device,omitempty"`
+	// Whether that device's check approved it, and no person did (DESIGN-COMPUTE.md §27.9).
+	Automatic bool `json:"automatic,omitempty"`
 	// uncertain's approval and the event's index in its action; empty otherwise.
 	ApprovalId    string `json:"approval_id,omitempty"`
 	ApprovalIndex *int   `json:"approval_index,omitempty"`
 }
 
+// Who approved a written event, from the decision that came first.
+type calendarCardApprover struct {
+	member    Id
+	device    Id
+	automatic bool
+}
+
+// The approver the first kept decision of an approval names; nil where none reads.
+func calendarCardApproverOf(state *ApprovalLedgerState) *calendarCardApprover {
+	kept, _ := approvalKeptDecisions(state)
+	if len(kept) == 0 {
+		return nil
+	}
+	decision := kept[0].decision
+	return &calendarCardApprover{
+		member: recordIdOf(decision.Decision.GetApproverMemberId()), device: recordIdOf(decision.Signed.GetSignerId()),
+		automatic: protocol.ApprovalChannel(decision.Decision.GetChannel()) == protocol.ApprovalChannel_APPROVAL_CHANNEL_AUTO,
+	}
+}
+
+// Whether the notice's approver is whole, or left out whole.
+func (self calendarProposalNotice) approverValid() bool {
+	if self.Approver == "" && self.ApproverDevice == "" {
+		return !self.Automatic
+	}
+	for _, text := range []string{self.Approver, self.ApproverDevice} {
+		if id, err := ParseId(text); err != nil || id.String() != text {
+			return false
+		}
+	}
+	return true
+}
+
 // Returns the closed card's formatted dates where its state's members hold and both dates are canonical and in order.
 func (self calendarProposalNotice) dates() (string, string, bool) {
-	plain := self.Uid == "" && self.ApprovalId == "" && self.ApprovalIndex == nil
+	unapproved := self.Approver == "" && self.ApproverDevice == "" && !self.Automatic
+	plain := self.Uid == "" && self.ApprovalId == "" && self.ApprovalIndex == nil && unapproved
 	switch {
 	case self.State == calendarCardProposed && (self.Reason == CalendarCodeNoLink || self.Reason == CalendarCodeReadOnlyLink) && plain:
 	case self.State == CalendarStateDeclined && self.Reason == CalendarCodeDeclined && plain:
 	case self.State == calendarCardWaiting && self.Reason == "" && plain:
-	case self.State == calendarCardWritten && self.Reason == "" && self.ApprovalId == "" && self.ApprovalIndex == nil:
+	case self.State == calendarCardWritten && self.Reason == "" && self.ApprovalId == "" && self.ApprovalIndex == nil && self.approverValid():
 		// an addition's uid is always one the daemon made
 		if _, ok := CalendarEventUidDigits(self.Uid); !ok {
 			return "", "", false
 		}
-	case self.State == CalendarStateUncertain && self.Reason == CalendarCodeUncertain && self.Uid == "" &&
+	case self.State == CalendarStateUncertain && self.Reason == CalendarCodeUncertain && self.Uid == "" && unapproved &&
 		self.ApprovalIndex != nil && 0 <= *self.ApprovalIndex:
 		if approvalId, err := ParseId(self.ApprovalId); err != nil || approvalId.String() != self.ApprovalId {
 			return "", "", false
@@ -228,21 +271,21 @@ func (self *calendarNativeWriteEffect) attemptFor(state *ApprovalLedgerState, re
 // Reads a native Add's saved use and Calendar receipts. The gate's key locates the use, while the decisions and
 // receipts determine its answer. Reading the use can neither run its effect nor open a calendar link.
 func (self *CalendarTools) verifiedCalendarWriteAnswers(sidecar *Sidecar, env *CalendarToolEnv, stored *StoredCanonicalAction,
-	outcome *SidecarOutcome, effect *calendarNativeWriteEffect) (*CalendarWriteAnswers, Id) {
+	outcome *SidecarOutcome, effect *calendarNativeWriteEffect) (*CalendarWriteAnswers, Id, *calendarCardApprover) {
 	if effect == nil || outcome == nil || len(outcome.effectKey) != recordHashByteCount {
-		return nil, Id{}
+		return nil, Id{}, nil
 	}
 	core, err := sidecar.CalendarTools()
 	if err != nil || core != self {
-		return nil, Id{}
+		return nil, Id{}, nil
 	}
 	gate, err := sidecar.ApprovalGate()
 	if err != nil || gate != effect.gate {
-		return nil, Id{}
+		return nil, Id{}, nil
 	}
 	ledger, err := effect.component.ledger()
 	if err != nil || ledger != gate.args.Ledger {
-		return nil, Id{}
+		return nil, Id{}, nil
 	}
 	for _, candidate := range gate.Inbox().candidates(stored, nil, &env.RunId, &env.AgentId) {
 		request := candidate.request
@@ -255,23 +298,23 @@ func (self *CalendarTools) verifiedCalendarWriteAnswers(sidecar *Sidecar, env *C
 		}
 		state, err := ledger.State(approvalId)
 		if err != nil || !bytes.Equal(state.Request, request.Bytes) {
-			return nil, Id{}
+			return nil, Id{}, nil
 		}
 		reserve, recorded := state.FindReserve(actionId[:]), state.Outcome(actionId[:])
 		payload := stored.PayloadSha256()
 		if reserve == nil || !bytes.Equal(reserve.EffectKey, key[:]) || !bytes.Equal(reserve.PayloadSha256, payload[:]) ||
 			(len(reserve.Canonical) != 0 && !bytes.Equal(reserve.Canonical, stored.Bytes)) ||
 			recorded == nil || recorded.State != outcome.State {
-			return nil, Id{}
+			return nil, Id{}, nil
 		}
 		attempt := effect.attemptFor(state, recorded, key[:])
 		answers := effect.component.calendarAnswersFromLedger(stored, request, state, reserve, recorded, attempt)
 		if answers == nil {
-			return nil, Id{}
+			return nil, Id{}, nil
 		}
-		return answers, approvalId
+		return answers, approvalId, calendarCardApproverOf(state)
 	}
-	return nil, Id{}
+	return nil, Id{}, nil
 }
 
 // The rows the recorded outcome follows. Decisions and receipts written later belong to a different observation.
@@ -360,9 +403,9 @@ func (self *CalendarComponent) calendarAnswersFromLedger(stored *StoredCanonical
 }
 
 // Projects what the approved batch came to for each addition (see the file header), from the component's matching
-// per-event answers, the action's times and the approval's id.
+// per-event answers, the action's times, the approval's id and who approved it.
 func calendarDeclinesOf(core *CalendarTools, stored *StoredCanonicalAction, live []*calendarWriteItem,
-	answers *CalendarWriteAnswers, approvalId Id) *calendarProposalProjection {
+	answers *CalendarWriteAnswers, approvalId Id, approver *calendarCardApprover) *calendarProposalProjection {
 	events := stored.Action.GetCalendarEvents()
 	if answers == nil || len(answers.Events) != len(events) || len(live) != len(events) {
 		return nil
@@ -387,6 +430,9 @@ func calendarDeclinesOf(core *CalendarTools, stored *StoredCanonicalAction, live
 			notice.State = calendarCardWaiting
 		case string(CalendarReceiptDone):
 			notice.State, notice.Uid = calendarCardWritten, answer.Uid
+			if approver != nil {
+				notice.Approver, notice.ApproverDevice, notice.Automatic = approver.member.String(), approver.device.String(), approver.automatic
+			}
 		case string(CalendarReceiptUncertain), string(CalendarReceiptSending):
 			notice.State, notice.Reason = CalendarStateUncertain, CalendarCodeUncertain
 			notice.ApprovalId, notice.ApprovalIndex = approvalId.String(), new(i)
@@ -440,6 +486,10 @@ func (self *harnessAgent) emitCalendarNotices(proposals *calendarProposalProject
 		if current != nil && !current() {
 			return
 		}
+		if notice.State == calendarCardProposed {
+			noteHeldWaitTo(self.harness.log, self.harness.clock, &HarnessWait{Row: "K-72", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsCall,
+				On: "you to add a proposed event", RunId: self.run.Id(), AgentId: self.id})
+		}
 		notice.ResultSeq = resultSeq
 		event := newHarnessEventOf(harnessEventCalendarProposal, "card", notice)
 		if len(event.Field("card")) > proposals.core.settings.ProposalNoticeMaxByteCount {
@@ -479,7 +529,14 @@ func renderCalendarProposalNotice(event *HarnessEvent) ([]string, error) {
 	case calendarCardWaiting:
 		return []string{"Calendar event waiting to be written " + from + " to " + to}, nil
 	case calendarCardWritten:
-		return []string{"Calendar event written " + from + " to " + to + ": open it in your calendar app"}, nil
+		approved := ""
+		switch {
+		case notice.Automatic:
+			approved = ", " + HarnessAutomaticDecisionNote
+		case notice.Approver != "":
+			approved = ", approved by " + notice.Approver + " on " + notice.ApproverDevice
+		}
+		return []string{"Calendar event written " + from + " to " + to + approved + ": open it in your calendar app"}, nil
 	case CalendarStateUncertain:
 		return []string{"Calendar event uncertain " + from + " to " + to + ": check your calendar, then answer with " +
 			"ur calendar reconcile " + notice.ApprovalId + " " + strconv.Itoa(*notice.ApprovalIndex) + " --applied, or --send to send it again"}, nil

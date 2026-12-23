@@ -53,7 +53,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"golang.org/x/net/idna"
@@ -369,17 +368,19 @@ func (self *FetchClient) get(ctx context.Context, rawUrl string, open FetchSessi
 		self.log.Infof("[fetch]refused: the device's rate")
 		return nil, &FetchError{Code: FetchCodeRateLimited, Message: "past this device's fetches a window", RetryAfter: retryAfter}
 	}
-	fetchCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	var timedOut atomic.Bool
-	stop := self.clock.AfterFunc(self.settings.FetchTimeout, func() {
-		timedOut.Store(true)
-		cancel()
+	wait := &HarnessWait{Row: "K-68", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall,
+		On: "the page at " + target.Hostname(), Deadline: self.clock.Now().Add(self.settings.FetchTimeout)}
+	return waitForWork(ctx, self.clock, wait, func(fetchCtx context.Context) (*FetchedPage, error) {
+		return self.getWithin(fetchCtx, ctx, rawUrl, target, open, owned)
 	})
-	defer stop()
-	session, err := open(fetchCtx)
+}
+
+// The fetch within ctx, which ends at the fetch's time cap or with its caller's own.
+func (self *FetchClient) getWithin(ctx context.Context, callerCtx context.Context, rawUrl string, target *url.URL, open FetchSessionOpener, owned bool) (*FetchedPage, error) {
+	timedOut := func() bool { return ctx.Err() != nil && callerCtx.Err() == nil }
+	session, err := open(ctx)
 	if err != nil {
-		if timedOut.Load() && ctx.Err() == nil {
+		if timedOut() {
 			return nil, fetchRefusal(FetchCodeTimeout, err, "the session did not open within %s", self.settings.FetchTimeout)
 		}
 		return nil, err
@@ -390,8 +391,8 @@ func (self *FetchClient) get(ctx context.Context, rawUrl string, open FetchSessi
 	if owned {
 		defer session.Close()
 	}
-	state := &fetchState{session: session, language: self.AcceptLanguage(), timedOut: timedOut.Load}
-	page, err := self.fetchPage(fetchCtx, ctx, target, state)
+	state := &fetchState{session: session, language: self.AcceptLanguage(), timedOut: timedOut}
+	page, err := self.fetchPage(ctx, callerCtx, target, state)
 	if err != nil {
 		if state.sent {
 			err = fetchSentRefusal(err)

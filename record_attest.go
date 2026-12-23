@@ -1,5 +1,8 @@
-// RECORD.md section 11's attestation, on every leg (Q-RECORD-7; owner decision 453): a person's signed statement,
-// reviewed, tested or approved, about commits they name.
+//go:build !ios_extension
+
+// RECORD.md section 11's attestation, on every leg but the iOS extension, which forwards alone (Q-RECORD-7; owner
+// decision 453): a person's signed statement, reviewed, tested or approved, about commits they name. Its body's rules
+// stand with every other body's, in record_body.go, which each reader of a record holds a stored one to.
 //
 //	who      a person, by a command confirmed on /dev/tty or in an app's UI, on a member's own device: a tagged
 //	         sidecar files none, no MCP tool reaches it, and a caller with a harness process among its ancestors is
@@ -21,31 +24,9 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
-
-// AttestationBody.statement: what a person says of the commits.
-type RecordStatement uint32
-
-const (
-	// Never written.
-	RecordStatementUnspecified RecordStatement = 0
-	RecordStatementReviewed    RecordStatement = 1
-	RecordStatementTested      RecordStatement = 2
-	RecordStatementApproved    RecordStatement = 3
-)
-
-// Each statement's word, as a person types it and a reader is shown it.
-var recordStatementNames = map[RecordStatement]string{
-	RecordStatementReviewed: "reviewed",
-	RecordStatementTested:   "tested",
-	RecordStatementApproved: "approved",
-}
-
-// A git object name's lengths in hex: SHA-1's and SHA-256's.
-var recordCommitNameLengths = []int{40, 64}
 
 var (
 	// The request names no statement, no commit, a commit that is not a full object name, or text past its cap.
@@ -89,28 +70,6 @@ type RecordAttestArgs struct {
 	Confirmed bool
 	// The calling process has a harness process among its ancestors, or its ancestry could not be read.
 	HarnessAncestor bool
-}
-
-// Whether text is a full git object name in lowercase hex.
-func recordCommitName(text string) bool {
-	return slices.Contains(recordCommitNameLengths, len(text)) && strings.Trim(text, "0123456789abcdef") == ""
-}
-
-// attestation (section 11): a statement this build names, 1 to 64 full commit names, a repo id of 16 bytes or none
-// and a note within its cap. An sshsig is kept and checked by nothing.
-func recordAttestationValidate(body *protocol.AttestationBody) error {
-	settings := DefaultRecordBodySettings()
-	_, named := recordStatementNames[RecordStatement(body.GetStatement())]
-	checks := []error{
-		recordBodyRule(named, "attestation statement %d", body.GetStatement()),
-		recordBodyRule(1 <= len(body.GetCommits()) && len(body.GetCommits()) <= settings.CommitCount, "%d attested commits", len(body.GetCommits())),
-		recordBodyRule(recordBodyLength(body.GetRepoId(), recordIdByteCount, true), "repo_id of %d bytes", len(body.GetRepoId())),
-		recordBodyRule(len(body.GetNote()) <= settings.AttestationNoteByteCount, "an attestation's note of %d bytes", len(body.GetNote())),
-	}
-	for _, commit := range body.GetCommits() {
-		checks = append(checks, recordBodyRule(recordCommitName(commit), "an attested commit's name of %d bytes", len(commit)))
-	}
-	return errors.Join(checks...)
 }
 
 // Files a person's statement and answers its entries as Append does: the vault's, then in a team the team record's and

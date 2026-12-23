@@ -90,9 +90,9 @@ func (self *HarnessHostPool) attach(source HarnessHostSource) (func(), error) {
 		self.links = map[Id][]HarnessHostSource{}
 	}
 	var stop []context.CancelFunc
-	if source.run != (Id{}) && len(self.links[id]) > 0 {
+	if (source.run != (Id{}) || source.commands) && len(self.links[id]) > 0 {
 		// The person's session stays the host's active link, with the work
-		// placed over it. The child's link takes over once it closes.
+		// placed over it. The run's own link takes over once it closes.
 		self.links[id] = slices.Insert(self.links[id], 0, source)
 	} else {
 		self.links[id] = append(self.links[id], source)

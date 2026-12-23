@@ -87,7 +87,7 @@ func (self *Sidecar) fileCard(ctx context.Context, agentId, name, why string, se
 // Paths resolve exactly. A folder's children are newest first. A word
 // query returns no more than the configured number of complete cards.
 func (self *Sidecar) FileCards(ctx context.Context, args FileOpenArgs) (*FileCardResult, error) {
-	return self.fileCards(ctx, args, false)
+	return self.fileCards(ctx, self.fileHostArgs(args), false)
 }
 
 // FileCards, or with alone only what the session's workspace holds, for a person on another device (§39.18).
@@ -110,10 +110,16 @@ func (self *Sidecar) fileCards(ctx context.Context, args FileOpenArgs, alone boo
 			return nil, errHarnessDesignNotAllowed
 		}
 		host, err := self.fileSession(args.Host)
+		if err == nil {
+			result, err = (&fileRemoteTarget{owner: self, host: host, settings: settings}).cards(ctx, args)
+		}
+		if args.Path != "" && errors.Is(err, ErrFileHostAway) {
+			return fileAwayCard(args.Host, args.Path)
+		}
 		if err != nil {
 			return nil, err
 		}
-		return (&fileRemoteTarget{owner: self, host: host, settings: settings}).cards(ctx, args)
+		return result, nil
 	}
 	query := FileFindArgs{Query: args.Query, Limit: settings.CardCount}
 	if args.NamesOnly {
@@ -217,10 +223,12 @@ type FileFolderEventSource func(SidecarStore, string, string, *FileFindSettings,
 
 // An enrolled device's active editor handles.
 type fileEditors struct {
-	nativeFolder   FileFolderEventSource
-	watchFolder    func(string, func(string)) (func(), error)
-	hosts          map[string]*fileSessionHost
-	hostDevices    map[string]Id
+	nativeFolder FileFolderEventSource
+	watchFolder  func(string, func(string)) (func(), error)
+	hosts        map[string]*fileSessionHost
+	hostDevices  map[string]Id
+	// The host of each agent the person attached to elsewhere, kept past its link.
+	hostAgents     map[Id]string
 	draftClaims    fileDraftClaims
 	recoveryOnce   sync.Once
 	recoveryWake   func()
@@ -308,6 +316,7 @@ func (self *Sidecar) FileOpen(ctx context.Context, args FileOpenArgs) (*FileEdit
 		return nil, errHarnessDesignNotAllowed
 	}
 	settings := DefaultFileEditorSettings()
+	args = self.fileHostArgs(args)
 	route := fileSaveRoute{Host: args.Host, AgentId: args.AgentId}
 	target, err := self.fileRouteTarget(route, args.Path, settings)
 	if err != nil {
@@ -332,7 +341,7 @@ func (self *Sidecar) FileOpen(ctx context.Context, args FileOpenArgs) (*FileEdit
 		result.ReadOnly = revision.viewOnly
 	}
 	if result.ReadOnly == "" {
-		vault, err := self.personDrafts(settings)
+		vault, err := self.makePersonDrafts(ctx, settings)
 		if err != nil {
 			return nil, err
 		}

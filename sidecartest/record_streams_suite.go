@@ -10,7 +10,7 @@
 // A vault merge's refs (D-RECORD-16; sidecar.RecordMergeStreams): a merge ref taking its own depositor's deposits,
 // create-only, apart from the deposit refs, and its CONSUME; a merge stream taking its own ingester's pushes apart from
 // the streams, its EvsMoved, signed by a repo admin over its head, closing it once and for good. A world whose views do
-// not hold merge refs passes these cases unrun, as RECORD-M3-12's binding does until it holds them.
+// not hold merge refs passes these cases unrun.
 
 package sidecartest
 
@@ -107,8 +107,8 @@ func recordStreamsSuiteMerge(world RecordStreamsWorld, sidecarId sidecar.Id) (si
 }
 
 // A merge ref (ur/<sidecar_id>/merge/<migration_id>): deposits by its own rw depositor alone, create-only by deposit
-// id, listed by MergeRefs and never among the deposit refs, read in version order and gone once consumed, a CONSUME
-// of what is gone answering PATH_CONFLICT.
+// id, listed to that depositor by MergeRefs and never among the deposit refs, read in version order and gone once
+// consumed, a CONSUME of what is gone answering PATH_CONFLICT.
 func caseRecordStreamsMergeRef(ctx context.Context, world RecordStreamsWorld, repoId sidecar.Id) error {
 	driverId := sidecar.NewId()
 	depositorId := sidecar.NewId()
@@ -149,8 +149,7 @@ func caseRecordStreamsMergeRef(ctx context.Context, world RecordStreamsWorld, re
 			return err
 		}
 	}
-	readerMerge, _ := recordStreamsSuiteMerge(world, readerId)
-	heads, err := readerMerge.MergeRefs(ctx, repoId)
+	heads, err := merge.MergeRefs(ctx, repoId)
 	if err != nil {
 		return err
 	}
@@ -299,8 +298,16 @@ func caseRecordStreamsMergeStreamCloses(ctx context.Context, world RecordStreams
 	if err != nil {
 		return err
 	}
-	if len(heads) != 1 || !bytes.Equal(heads[0].Moved, statement) {
-		return errors.New("a closed merge stream does not name its EvsMoved")
+	if len(heads) != 1 || !bytes.Equal(heads[0].Moved, statement) || heads[0].Version != head.Version || !bytes.Equal(heads[0].Chain, head.Chain) {
+		return errors.New("a closed merge stream does not name its EvsMoved and the head that names")
+	}
+	closed, err := otherMerge.ReadMerged(ctx, repoId, driver.SidecarId, migrationId, 0)
+	if err != nil {
+		return err
+	}
+	defer sidecar.CloseRecordStreamVersions(closed)
+	if len(closed) != 1 || closed[0].Version != head.Version || !bytes.Equal(closed[0].Chain, head.Chain) || len(closed[0].Entries) != 2 {
+		return errors.New("a closed merge stream did not read back to the head its EvsMoved names")
 	}
 	late := recordStreamsSuitePush(world, driver.SidecarId, "e/0/0/3")
 	return wantRecordStreamRefusal("a push after the close", errOf(merge.AppendMerged(ctx, repoId, migrationId, late)), protocol.EvsRefusalCode_EVS_REFUSAL_REF_MODE)

@@ -21,7 +21,7 @@ import (
 )
 
 // DESIGN-COMPUTE §27, automatic approvals: the tokenizer and classifier, scores, always-ask rules, limits and the
-// digest.
+// history of automatic decisions.
 type SafetySettings struct {
 	// §27.6's windows. The most tokens the model reads at once, its two special tokens included, so 510 of text: 512,
 	// the exported models' maximum input (question compute-plan-safe-window-specials, QD-1373). A format limit the
@@ -125,9 +125,6 @@ type SafetySettings struct {
 	// other text.
 	CopiedSpanMinCharCount int
 
-	// §27.9's digest. The local hour its notification comes at unless the person picks another: 18.
-	DigestHour int
-
 	// §27.10's modes. How long reading the person's approvals key and acknowledgment from the member's vault may take at
 	// a decision: 10 seconds, a vault read on a slow link. Past it the decision asks, not_acknowledged.
 	ModeReadTimeout time.Duration
@@ -193,7 +190,6 @@ func DefaultSafetySettings() *SafetySettings {
 		KnownDestinationDays:               90,
 		AmountRuleNanoUsd:                  1000 * 1000 * 1000,
 		CopiedSpanMinCharCount:             32,
-		DigestHour:                         18,
 		ModeReadTimeout:                    10 * time.Second,
 		HistoryMaxCount:                    200,
 		ScoreQueueMaxCount:                 256,

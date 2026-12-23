@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The network store another device holds, as this device's clients reach it (STORAGE-814 T43; D-ARCH-5, D-EVS-74;
 // §11.13.1's socket and caller rows, §9.9): every endpoint of its handle, evs, gkm and the log, is one RoundTripper
@@ -19,7 +19,7 @@
 //	          naming the holder, its config device name and since when (EVS_HOLDER_OFFLINE; D-SDK-37, D-EVS-76),
 //	          whichever client asked: the evs, gkm and log clients hand a transport's error on as it came. Since is
 //	          the first failure after the holder's last answer. A caller's own cancellation is no failure of the
-//	          holder's
+//	          holder's. A request on a stream the holder fell silent on (RST_PEER_TIMEOUT) asks by one dial more
 //	status    §5.4's HolderReachable reads true once the holder answered a dial and until one fails, each change
 //	          raising the storage event (StorageChanged)
 //	          and StoreBytes, CapBytes, DiskBytes, FreeBytes and Full read as the holder last reported them
@@ -235,6 +235,38 @@ type storageRemoteStore struct {
 	announcing   bool
 	// what the holder last reported of the store, and its reading (storage_holder_status.go)
 	report storageHolderReport
+	// the store's format 2 as the holder's newest answer said it, nil before one (storage_format2.go)
+	heldFormat2 *StorageFormat2
+}
+
+// The store's format 2 as the holder's newest answer said it, known once one answered.
+func (self *storageRemoteStore) format2() (format2 StorageFormat2, known bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.heldFormat2 == nil {
+		return StorageFormat2{}, false
+	}
+	return *self.heldFormat2, true
+}
+
+// Takes what one of the holder's answers says of format 2, raising the storage event where it moved. An answer the
+// service refused before it judged this device says nothing.
+func (self *storageRemoteStore) noteFormat2(response *http.Response) {
+	values := response.Header.Values(StorageFormat2Header)
+	if len(values) == 0 && http.StatusBadRequest <= response.StatusCode {
+		return
+	}
+	format2 := parseStorageFormat2Header(values)
+	changed := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		before := self.heldFormat2
+		self.heldFormat2 = &format2
+		return before == nil && format2.On || before != nil && *before != format2
+	}()
+	if changed {
+		self.announce()
+	}
 }
 
 // A store dialing holder, through dial where a test gives one and else through sidecar's socket.
@@ -326,6 +358,18 @@ func (self *storageRemoteStore) setName(name string) {
 	self.name = name
 }
 
+// The holder's device name as the network's config has it now, else as the newest ref carried it.
+func (self *storageRemoteStore) holderName() string {
+	if sidecar := self.sidecar.Value(); sidecar != nil {
+		if name := sidecar.storageHolderConfigName(self.holder.SidecarId); name != "" {
+			return name
+		}
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.name
+}
+
 // Whether close was called.
 func (self *storageRemoteStore) isClosed() bool {
 	self.stateLock.Lock()
@@ -371,6 +415,7 @@ func (self *storageRemoteStore) noteAnswered() {
 // client hands its caller.
 func (self *storageRemoteStore) noteFailed(err error) *EvsHolderOfflineError {
 	now := self.clock.Now()
+	name := self.holderName()
 	offline, changed := func() (*EvsHolderOfflineError, bool) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -381,7 +426,7 @@ func (self *storageRemoteStore) noteFailed(err error) *EvsHolderOfflineError {
 		self.answered = false
 		return &EvsHolderOfflineError{
 			HolderId: self.holder.SidecarId,
-			Holder:   self.name,
+			Holder:   name,
 			Since:    self.offlineSince,
 			Err:      err,
 		}, changed
@@ -390,6 +435,25 @@ func (self *storageRemoteStore) noteFailed(err error) *EvsHolderOfflineError {
 		self.announce()
 	}
 	return offline
+}
+
+// What a request that got no answer hands its caller. A holder that is switched off sends no end of its streams: a request
+// on one open since before ends as the holder's silence does, which alone does not tell an absent holder from a stream the
+// holder gave up. One dial asks, and its failure is the answer; a holder that takes it leaves the request's own error.
+func (self *storageRemoteStore) unanswered(ctx context.Context, err error) error {
+	var ended *SocketCodeError
+	if errors.Is(err, ErrEvsHolderOffline) || !errors.As(err, &ended) || ended.ResetCode != protocol.StreamResetCode_RST_PEER_TIMEOUT {
+		return err
+	}
+	conn, dialErr := self.dial(ctx, protocol.StoreOpenKind_STORE_OPEN_HTTP)
+	if dialErr == nil {
+		conn.Close()
+		return err
+	}
+	if !errors.Is(dialErr, ErrEvsHolderOffline) {
+		return err
+	}
+	return dialErr
 }
 
 // Raises the storage event for a change of the holder's reachability, on a goroutine of its own and never on the
@@ -424,6 +488,11 @@ func (self *storageRemoteStore) announce() {
 			}
 			if sidecar := self.sidecar.Value(); sidecar != nil {
 				sidecar.StorageChanged()
+				if _, silentFor := sidecar.silentStoreBeforeUpgrade(); silentFor != nil {
+					// the plan names the hosted store, so the one this device uses may have moved there
+					sidecar.storageJoin().signal(false)
+					sidecar.startStorageJoin()
+				}
 			}
 		}
 	}()
@@ -434,6 +503,20 @@ func (self *storageRemoteStore) reachable() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.answered && !self.closed
+}
+
+// How long the holder has not answered, none for one not dialed yet; nil while it answers, or once the store is closed.
+func (self *storageRemoteStore) silentFor() *time.Duration {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.answered || self.closed {
+		return nil
+	}
+	silentFor := time.Duration(0)
+	if !self.offlineSince.IsZero() {
+		silentFor = max(0, self.clock.Now().Sub(self.offlineSince))
+	}
+	return &silentFor
 }
 
 // RetryStoreHolder's: the link redials at once where it is offline, and its hints stream's wait ends. Where the link
@@ -512,13 +595,22 @@ var _ StorageHintSource = (*storageRemoteTransport)(nil)
 // See http.RoundTripper: one request over an evs/store stream to the holder, stripped of every token.
 func (self *storageRemoteTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	if owner := storageReadOwner(request.Context()); owner != nil {
-		return owner.roundTrip(self.transport, request, true)
+		response, err := owner.roundTrip(self.transport, request, true)
+		if err != nil {
+			return nil, self.store.unanswered(request.Context(), err)
+		}
+		self.store.noteFormat2(response)
+		return response, nil
 	}
 	response, err := self.transport.RoundTrip(request)
-	if err == nil && storageAnswerMayBeFull(request, response) {
+	if err != nil {
+		return nil, self.store.unanswered(request.Context(), err)
+	}
+	self.store.noteFormat2(response)
+	if storageAnswerMayBeFull(request, response) {
 		self.store.askReport()
 	}
-	return response, err
+	return response, nil
 }
 
 // Closes the idle streams.

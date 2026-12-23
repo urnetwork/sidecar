@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"path"
 	"slices"
 	"strings"
@@ -25,6 +26,47 @@ const sshEffectRequest = "effect@ur.io"
 
 // No proof, changed authority or unresolved prior consumption.
 var ErrSshCommandRefused = errors.New("enclave SSH command refused")
+
+// A refusal whose reason the person reads: the enclave they named and
+// the proof it failed (DESIGN-COMPUTE 12.6). Every other refusal stays
+// the constant one, which tells its caller nothing of the target.
+type sshEnclaveRefusedError struct {
+	name  string
+	proof string
+	cause error
+}
+
+func (self *sshEnclaveRefusedError) Error() string {
+	return fmt.Sprintf("%v: enclave %s: %s", ErrSshCommandRefused, self.name, self.proof)
+}
+
+func (self *sshEnclaveRefusedError) Unwrap() []error {
+	return []error{ErrSshCommandRefused, self.cause}
+}
+
+// Names the enclave where err is a proof it failed, and is err elsewhere.
+func sshEnclaveRefusal(name string, err error) error {
+	refused := &sshEnclaveRefusedError{name: strings.TrimPrefix(name, "enclave:"), cause: err}
+	switch {
+	case errors.Is(err, errSshEnclaveHostKey):
+		refused.proof = "its host key is not the one registered for it"
+	case errors.Is(err, ErrEnclaveEvidenceInvalid), errors.Is(err, ErrEnclaveEvidenceRefused):
+		refused.proof = "it gave no valid evidence for this session"
+	default:
+		return err
+	}
+	return refused
+}
+
+// What a caller outside this package may read of err: the named refusal,
+// or the constant one.
+func sshEnclaveRefusalOf(err error, constant error) error {
+	var refused *sshEnclaveRefusedError
+	if errors.As(err, &refused) {
+		return refused
+	}
+	return constant
+}
 
 // The fields committed in the second signature. The transient digest
 // binds a user even on lookup, which never carries executable bytes.
@@ -59,8 +101,42 @@ type sshRunExecFields struct {
 	Timeout uint32
 }
 
+// A private command beside the agents' container (§37.16). Every origin
+// commits to its reach and limit. The values are sealed to one ReaderKey
+// of the incarnation, or absent with their key and count.
+type sshPrivateExecFields struct {
+	Command string
+	Egress  string
+	Dials   bool
+	Timeout uint32
+	Reader  []byte
+	Sealed  []byte
+	Count   uint32
+}
+
+// What the values of a private command are sealed to, and how many they
+// are. The values themselves are never a part of the signed operation.
+type sshPrivateValues struct {
+	reader []byte
+	sealed []byte
+	count  uint32
+}
+
+// All three together, or none.
+func (self *sshPrivateValues) valid(settings *SshSettings) bool {
+	if self.count == 0 {
+		return len(self.reader) == 0 && len(self.sealed) == 0
+	}
+	return len(self.reader) == sha256.Size && len(self.sealed) != 0 && len(self.sealed) <= humanPrivateSealedMax(settings) &&
+		uint64(self.count) <= uint64(max(0, settings.ExecPrivateMaxByteCount))
+}
+
 // Keep the version 1 representation unchanged for a human request.
 func (self *sshOperation) execBody() []byte {
+	if self.operation == "private" {
+		return ssh.Marshal(sshPrivateExecFields{Command: self.exec.Command, Egress: string(self.egress), Dials: self.dials, Timeout: self.timeout,
+			Reader: self.private.reader, Sealed: self.private.sealed, Count: self.private.count})
+	}
 	if self.egress == "" {
 		return ssh.Marshal(self.exec)
 	}
@@ -82,14 +158,26 @@ func (self *sshOperation) readExec(version uint32, raw []byte) bool {
 		}
 		self.exec = sshExecFields{Command: v.Command, Cwd: v.Cwd, Stdin: v.Stdin}
 		self.egress, self.dials, self.timeout = EnclaveEgressMode(v.Egress), v.Dials, v.Timeout
+	case 3:
+		var v sshPrivateExecFields
+		if self.operation != "private" || ssh.Unmarshal(raw, &v) != nil || v.Egress == "" || v.Timeout == 0 {
+			return false
+		}
+		self.exec = sshExecFields{Command: v.Command}
+		self.egress, self.dials, self.timeout = EnclaveEgressMode(v.Egress), v.Dials, v.Timeout
+		self.private = sshPrivateValues{reader: v.Reader, sealed: v.Sealed, count: v.Count}
 	default:
 		return false
 	}
 	return bytes.Equal(raw, self.execBody())
 }
 
-// No version downgrade for a command sent by a run.
+// No version downgrade for a command sent by a run. A private command has
+// a version of its own, which an older guest refuses.
 func sshOperationVersion(origin *HarnessOrigin, operation string) uint32 {
+	if operation == "private" {
+		return 3
+	}
 	if operation == "exec" && sshLaunchRun(origin) {
 		return 2
 	}
@@ -119,6 +207,16 @@ type sshOperation struct {
 	key       []byte
 	exec      sshExecFields
 	shell     sshShellSize
+	private   sshPrivateValues
+	// The opened values, held only by the guest between its check and the
+	// end of the command.
+	values [][]byte
+}
+
+// An executable's bytes stay within the settings and hold no zero.
+func sshCommandTextValid(settings *SshSettings, command string) bool {
+	return command != "" && strings.IndexByte(command, 0) < 0 && utf8.ValidString(command) &&
+		0 < settings.ExecCommandMaxByteCount && len(command) <= settings.ExecCommandMaxByteCount
 }
 
 // Only exact nonzero effect keys are accepted.
@@ -134,11 +232,14 @@ func (self *sshOperation) scope(settings *SshSettings, origin *HarnessOrigin) ([
 		return nil, ErrSshCommandRefused
 	}
 	version := sshOperationVersion(origin, self.operation)
-	if version == 2 {
+	if 2 <= version {
 		if self.timeout == 0 || !slices.Contains(EnclaveEgressModes, self.egress) {
 			return nil, ErrSshCommandRefused
 		}
 	} else if self.egress != "" || self.dials || self.timeout != 0 {
+		return nil, ErrSshCommandRefused
+	}
+	if self.operation != "private" && (self.private.count != 0 || len(self.private.reader) != 0 || len(self.private.sealed) != 0) {
 		return nil, ErrSshCommandRefused
 	}
 	fields := self.exec
@@ -146,10 +247,16 @@ func (self *sshOperation) scope(settings *SshSettings, origin *HarnessOrigin) ([
 	var body []byte
 	switch self.operation {
 	case "exec":
-		if self.shell != (sshShellSize{}) || fields.Command == "" || strings.IndexByte(fields.Command, 0) >= 0 || !utf8.ValidString(fields.Command) ||
+		if self.shell != (sshShellSize{}) || !sshCommandTextValid(settings, fields.Command) ||
 			fields.Cwd != "" && (!path.IsAbs(fields.Cwd) || path.Clean(fields.Cwd) != fields.Cwd || strings.IndexByte(fields.Cwd, 0) >= 0 || !utf8.ValidString(fields.Cwd)) ||
-			settings.ExecCommandMaxByteCount <= 0 || len(fields.Command) > settings.ExecCommandMaxByteCount || len(fields.Cwd) > settings.ExecPathMaxByteCount ||
+			len(fields.Cwd) > settings.ExecPathMaxByteCount ||
 			len(fields.Stdin) > settings.ExecInputMaxByteCount {
+			return nil, ErrSshCommandRefused
+		}
+		body = self.execBody()
+	case "private":
+		if self.user != "agent" || self.shell != (sshShellSize{}) || !sshCommandTextValid(settings, fields.Command) || fields.Cwd != "" || len(fields.Stdin) != 0 ||
+			!self.private.valid(settings) {
 			return nil, ErrSshCommandRefused
 		}
 		body = self.execBody()
@@ -217,6 +324,18 @@ func sshEffectSameOrigin(first, second *HarnessOrigin) bool {
 	return first.Kind == HarnessOriginPerson || sshSameLaunchRun(first, second)
 }
 
+// The closed list of purposes.
+func sshEffectOperation(operation string) bool {
+	return operation == "exec" || operation == "private" || operation == "shell" || operation == "lookup"
+}
+
+// The canonical statement of what the values of one private command are
+// sealed for. Both sides derive it from their own checked session.
+func (self *sshOperation) privateBinding(action [sha256.Size]byte) *humanPrivateBinding {
+	return &humanPrivateBinding{Action: action[:], Command: self.exec.Command, Egress: string(self.egress), Dials: self.dials,
+		Timeout: self.timeout, Count: self.private.count, Reader: self.private.reader}
+}
+
 // A purpose never stands on its own. Verify a second signature over
 // exactly the same member device, enclave, incarnation, and origin.
 func sshCheckEffectProof(raw, identity []byte, expect *HarnessAttachExpect, first *HarnessAttachHeader) (*sshEffectScope, error) {
@@ -225,7 +344,7 @@ func sshCheckEffectProof(raw, identity []byte, expect *HarnessAttachExpect, firs
 	signed := &bridge.Signed{}
 	if first == nil || expect == nil || first.SidecarId != expect.SidecarId || first.Mode != HarnessAttachModeCarried || expect.EnclaveId == (Id{}) || expect.Incarnation == 0 || len(expect.ExchangeHash) == 0 ||
 		ssh.Unmarshal(raw, &wire) != nil || ssh.Unmarshal(wire.Scope, &scope) != nil || scope.Version != sshOperationVersion(first.Origin, scope.Operation) ||
-		!sshEffectKeyValid(scope.Key) || !sshEffectKeyValid(scope.Digest) || scope.Operation != "exec" && scope.Operation != "shell" && scope.Operation != "lookup" ||
+		!sshEffectKeyValid(scope.Key) || !sshEffectKeyValid(scope.Digest) || !sshEffectOperation(scope.Operation) ||
 		proto.Unmarshal(wire.Proof, signed) != nil {
 		return nil, ErrSshCommandRefused
 	}

@@ -17,6 +17,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The instance's bounded table contains no mutable pointers to the sheet
@@ -495,6 +496,22 @@ func (self *ProgramSchedules) changed(ctx context.Context, store *ProgramStore, 
 	return err == nil && start.Verdict == ProgramStandingChanged
 }
 
+// Whether runner is a device of the network's no longer, so that it starts nothing again. The approval names its runner,
+// so another device takes the schedule over only once the person approves it there (§29.10). A device list that doesn't
+// read leaves the row as its signed state says.
+func (self *ProgramSchedules) runnerGone(runner Id) bool {
+	if self.devices == nil {
+		return false
+	}
+	devices, err := self.devices()
+	if err != nil || devices == nil || devices.Devices == nil || len(devices.Devices.Rows) == 0 {
+		return false
+	}
+	return !slices.ContainsFunc(devices.Devices.Rows, func(row *bridge.SidecarRow) bool {
+		return bytes.Equal(row.GetSidecarId(), runner[:]) && row.GetRevokedAt() == 0
+	})
+}
+
 // Read T14's status directly from the selected member's verified history.
 // An off schedule stays on its program for history but has no next run.
 func (self *ProgramSchedules) List(ctx context.Context) ([]*ProgramListSchedule, error) {
@@ -521,6 +538,7 @@ func (self *ProgramSchedules) List(ctx context.Context) ([]*ProgramListSchedule,
 		scheduleId := recordIdOf(body.GetScheduleId())
 		row := &ProgramListSchedule{ProgramId: id, ScheduleId: &scheduleId, Trigger: body.GetTrigger(), Zone: body.GetZone(),
 			Runner: recordIdOf(body.GetRunnerSidecarId()).String(), LastOutcome: body.GetLastOutcome(),
+			LastResult:     view.history.templateResult(head, &self.standing.program),
 			CatchUpMinutes: body.GetCatchUpMinutes(), PauseLimitMinutes: body.GetPauseLimitMinutes()}
 		switch body.GetState() {
 		case programScheduleStateOff:
@@ -540,11 +558,11 @@ func (self *ProgramSchedules) List(ctx context.Context) ([]*ProgramListSchedule,
 			}
 			times := trigger.occurrences(time.UnixMilli(activation.writtenMillis), time.UnixMilli(body.GetLastTimeMillis()), now)
 			row.NextRun = times.next
-			if !times.due.IsZero() && !now.After(times.due.Add(time.Duration(body.GetCatchUpMinutes())*time.Minute)) {
+			if !times.due.IsZero() && !now.After(times.due.Add(max(time.Duration(body.GetCatchUpMinutes())*time.Minute, self.standing.program.ScheduleStartGrace))) {
 				row.NextRun = times.due
 			}
-			// The runner refuses this start until the person approves the program as it is now.
-			if self.changed(ctx, store, recordIdOf(activation.body.GetApprovalId())) {
+			// The runner refuses this start until the person approves the program as it is now, and a revoked one starts none.
+			if self.runnerGone(recordIdOf(body.GetRunnerSidecarId())) || self.changed(ctx, store, recordIdOf(activation.body.GetApprovalId())) {
 				row.State = "paused"
 				row.Paused = true
 				row.WaitsOn = programScheduleWaitsOnApproval

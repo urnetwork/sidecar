@@ -3,6 +3,7 @@ package evsservice
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -110,6 +111,69 @@ func TestMigrateTakesAnArrivingReposHistoryWithTheReseedGateShut(t *testing.T) {
 	requireRefusal(t, fixture.call(fixture.token(fixture.adminId, "admin"), http.MethodGet, "", nil), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING)
 	if fixture.head().Version() != 1 {
 		t.Fatalf("head at %d", fixture.head().Version())
+	}
+}
+
+// A held store's gates: what a device's store answers of format-2 history, over the fixture's file.
+type migrateHeldGates struct {
+	sidecar.ServiceGates
+}
+
+func (self *migrateHeldGates) TakesFormat2History() bool { return true }
+
+// A repo written at format 2 moves whole into a held store whose person has not turned format 2 on: its versionless
+// content's uploads and its history are taken, while a new format-2 push there, and an upload of one, are refused, and
+// the hosted store, outside its gate, takes none of it.
+func TestMigrateTakesFormat2HistoryIntoAHeldStoreWithFormat2Off(t *testing.T) {
+	history, firstId, secondId := reseedFormat2Overwrite(t)
+	pushIdOf := func(statementBytes []byte) sidecar.Id {
+		statement, err := sidecar.ParseEvsStatementFormat2(statementBytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sidecar.Id(statement.Push.GetPushId())
+	}
+	for _, held := range []bool{false, true} {
+		fixture := newMigrateFixture(t)
+		fixture.engine.deps.Format2Rules = nil
+		if held {
+			fixture.engine.host.Gates = &migrateHeldGates{ServiceGates: fixture.engine.host.Gates}
+		}
+		fixture.arriving()
+		admin := fixture.token(fixture.adminId, "admin")
+		upload := func(segment []byte, pushId sidecar.Id) *httptest.ResponseRecorder {
+			t.Helper()
+			segmentId := sha256.Sum256(segment)
+			path := "/segments/" + hex.EncodeToString(segmentId[:]) + "?push=" + sidecar.EvsKeyId(pushId)
+			return fixture.requestOn(fixture.engine, http.MethodPut, path, admin, segment)
+		}
+		for index, segmentId := range [][32]byte{firstId, secondId} {
+			body := &protocol.EvsReseedRequest{Statement: history.statements[index], Payload: reseedFormat2Payload(t, history.records[index])}
+			uploaded := upload(history.segments[segmentId], pushIdOf(history.statements[index]))
+			if !held {
+				requireRefusal(t, uploaded, http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_VERSIONING)
+				requireRefusal(t, fixture.migrate(body), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_VERSIONING)
+				break
+			}
+			if uploaded.Code != http.StatusOK {
+				t.Fatalf("version %d's content: %d", index+1, uploaded.Code)
+			}
+			fixture.requireCommitted(fixture.migrate(body), uint64(index+1))
+		}
+		if !held {
+			continue
+		}
+		fixture.awaitStepEights()
+		if fixture.repoObject().GetFormat() != sidecar.EvsRepoFormat2 {
+			t.Fatal("the repo's format did not come with its history")
+		}
+		// the repo at rest: what is new follows the person's choice
+		fixture.putRepoObject(&protocol.EvsRepoObject{State: protocol.EvsRepoState_EVS_REPO_ACTIVE})
+		next := fixture.plan()
+		next.PushId = testId("a push after the move")
+		requireRefusal(t, upload(reseedTestKind5Bytes(next, "new"), next.PushId), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_VERSIONING)
+		fixture.createVersionless(next, "new")
+		requireRefusal(t, fixture.post(fixture.token(fixture.check.signerId), fixture.bodyFormat2(next)), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_VERSIONING)
 	}
 }
 

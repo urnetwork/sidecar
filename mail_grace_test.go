@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -112,6 +113,89 @@ func TestMailGraceShowsWaitingDeposits(t *testing.T) {
 		if !proto.Equal(entry, shown[id].Entry) {
 			t.Fatalf("%s: the row written is not the row shown:\n%v\n%v", id, entry, shown[id].Entry)
 		}
+	}
+}
+
+// In a lapse the member's lists hold the waiting messages among the mailbox's own, newest first, each page taking up
+// where the last ended, and a read opens one from its deposit. Nothing is written for it. Outside the grace the lists
+// hold the mailbox's own alone.
+func TestMailGraceListsAndReadsWaitingMail(t *testing.T) {
+	ctx := context.Background()
+	older, newer := testMailInboxEntry(1, testMailIngestRecipient, 0), testMailInboxEntry(2, testMailIngestRecipient, 0)
+	older.Time, newer.Time = testMailIngestReceiveMillis-1000, testMailIngestReceiveMillis+1000
+	world, _ := newTestMailInboxWorld(t, older, newer)
+	received := world.ingest.depositMessage(testMailIngestMessage("Rehearsal", "at seven, bring the score"))
+	receivedId := MailMessageRef{Month: MailYearMonthOf(testMailIngestReceiveMillis), Id: received.id}.String()
+	lapse := &MailGrace{Kind: StorageGraceKindLapse, End: time.UnixMilli(1796601600000).UTC(), Hosted: true}
+	grace := lapse
+	run := &mailComponentRun{ctx: ctx, cancel: func() {}, ingestor: world.ingest.ingestor(func(args *MailIngestArgs) { args.Waits = func() bool { return true } })}
+	world.client.stateLock.Lock()
+	world.client.componentRun = run
+	world.client.binding.Grace = func() *MailGrace { return grace }
+	world.client.stateLock.Unlock()
+	pathCount := len(world.ingest.store.paths())
+
+	want := []string{testMailInboxIdOf(2), receivedId, testMailInboxIdOf(1)}
+	for _, limit := range []int{1, 2, 3, 10} {
+		ids := []string{}
+		args := &MailListArgs{Folder: MailFolderInbox, Limit: limit}
+		for {
+			page, err := world.client.ListSelected(ctx, &MailInboxSelect{Inboxes: true}, args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, message := range page.Messages {
+				if message.Waiting != (message.Id == receivedId) {
+					t.Fatalf("message %+v", message)
+				}
+			}
+			ids = append(ids, testMailInboxIds(page.Messages)...)
+			if page.NextCursor == "" || len(want) < len(ids) {
+				break
+			}
+			after, err := ParseMailListCursor(page.NextCursor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			args.After = after
+		}
+		if !slices.Equal(ids, want) {
+			t.Fatalf("pages of %d list %v, want %v", limit, ids, want)
+		}
+	}
+	for folder, count := range map[MailFolder]int{MailFolderAll: 3, MailFolderSpam: 0, MailFolderTrash: 0, MailFolderSent: 0} {
+		page, err := world.client.List(ctx, &MailListArgs{Folder: folder})
+		if err != nil || len(page.Entries) != count {
+			t.Fatalf("folder %v: %+v, %v", folder, page, err)
+		}
+	}
+	byAddress, err := world.client.ListAddress(ctx, testMailIngestRecipient, nil)
+	if err != nil || len(byAddress.Entries) != 3 {
+		t.Fatalf("the address's mail: %+v, %v", byAddress, err)
+	}
+
+	ref, err := ParseMailMessageRef(receivedId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, err := world.client.ReadMessage(ctx, ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if read.Subject != "Rehearsal" || !strings.Contains(read.Text, "at seven, bring the score") || read.Trust != string(MailTrustUntrusted) || !read.Waiting {
+		t.Fatalf("the waiting message reads %+v", read)
+	}
+	if _, err := world.client.ReadMessage(ctx, MailMessageRef{Month: ref.Month, Id: testMailId(9)}); !errors.Is(err, ErrMailViewEntryAbsent) {
+		t.Fatalf("a message no one sent: %v", err)
+	}
+	if paths := world.ingest.store.paths(); len(paths) != pathCount || len(world.ingest.repo.consumes) != 0 {
+		t.Fatalf("a read of waiting mail wrote: %v, consumed %v", paths, world.ingest.repo.consumes)
+	}
+
+	grace = nil
+	page, err := world.client.List(ctx, &MailListArgs{Folder: MailFolderInbox})
+	if err != nil || len(page.Entries) != 2 {
+		t.Fatalf("outside the grace: %+v, %v", page, err)
 	}
 }
 

@@ -25,7 +25,7 @@ type programImportOwner struct {
 // A runtime copy deliberately lacks every personal capability.
 func (self *Sidecar) ProgramPacks() (*ProgramSettings, error) {
 	if self == nil || self.instance == nil || self.settings == nil || self.settings.Program == nil ||
-		self.settings.Program.importWrites != nil {
+		self.settings.Program.importWrites != nil || self.ProgramImportWrites() != nil {
 		return nil, ErrProgramImportUnavailable
 	}
 	network := self.knownNetworkId()
@@ -52,6 +52,11 @@ func (self *Sidecar) ProgramPacks() (*ProgramSettings, error) {
 	owner := &programImportOwner{member: self, store: store, scope: scope, networkId: *network, deviceId: store.record.writer.sidecarId, settings: &settings, provider: provider, live: live}
 	settings.ImportHost = owner
 	settings.importStore = owner
+	settings.importReread = func(err error) {
+		if self.log != nil {
+			self.log.Infof("[import] an import's page is read again: %v", err)
+		}
+	}
 	if err := owner.readable(context.Background()); err != nil {
 		return nil, err
 	}

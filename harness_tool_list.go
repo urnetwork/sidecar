@@ -109,19 +109,23 @@ func (self *harnessListTool) Execute(ctx context.Context, callId string, raw []b
 	}
 	settings := DefaultSkillSettings()
 	var agents []*AgentRead
-	if !args.Live && harnessListHasWriter(list, targets) {
-		client, err := self.sidecar.AgentsClient()
-		if err != nil {
-			return nil, err
-		}
+	if harnessListHasWriter(list, targets) {
 		// Retain the verified writer for matching. No record is
 		// exposed directly. The projection below applies the text rule.
-		read, err := client.ReadAgents(ctx, nil)
-		if err != nil {
+		client, err := self.sidecar.AgentsClient()
+		var read *AgentsRead
+		if err == nil {
+			read, err = client.ReadAgents(ctx, nil)
+		}
+		// A live list takes only a host's version from its cards, and
+		// answers without one where they cannot be read.
+		if err != nil && !args.Live {
 			return nil, err
 		}
-		settings = client.settings
-		agents = read.Agents
+		if err == nil {
+			settings = client.settings
+			agents = read.Agents
+		}
 	}
 	result, err := harnessListModel(ctx, list, targets, agents, settings, clockOrReal(self.sidecar.clock).Now(), include, func(ctx context.Context) error {
 		return call.Run().Taint(ctx, RunTaintUntrustedData)
@@ -231,7 +235,12 @@ rows:
 			writer = target.EnclaveId
 		}
 		name := agentStubText(row.Name, settings)
-		label := agentStubText(row.Kind, settings) + " " + name + " (" + agentStubText(row.State, settings) + ", " + agentStubText(row.Reach, settings) + ")"
+		label := agentStubText(row.Kind, settings) + " " + name + " (" + agentStubText(row.State, settings) + ", " + agentStubText(row.Reach, settings) + "), harness " + harnessListVersion(cards[target.writer], settings)
+		if row.available() {
+			label += ", link up"
+		} else {
+			label += ", no link"
+		}
 		if !appendBlock(HarnessUntrustedText("Harness "+writer.String(), label)) {
 			break
 		}
@@ -282,6 +291,22 @@ rows:
 		result.Text = "No remote Harnesses are listed."
 	}
 	return result, nil
+}
+
+// The Harness its host runs, ur, with the version the newest of its agents' cards names. A host whose cards were not
+// read shows none.
+func harnessListVersion(reads []*AgentRead, settings *SkillSettings) string {
+	name := HarnessRunHarnessName
+	var newest time.Time
+	for _, read := range reads {
+		card := read.Card.Card
+		version, ok := strings.CutPrefix(card.Harness, HarnessRunHarnessName+" ")
+		if !ok || card.Started.Before(newest) {
+			continue
+		}
+		name, newest = HarnessRunHarnessName+" "+agentStubText(version, settings), card.Started
+	}
+	return name
 }
 
 // Management observations are identifiers only. Never copy an

@@ -804,6 +804,7 @@ func TestHarnessCalendarDeclinedCardFollowsJournaledResult(t *testing.T) {
 	var savedReceipts []*CalendarReceipt
 	var nativeOutcome *SidecarOutcome
 	var effectRan bool
+	var approver *calendarCardApprover
 	authorize := func(ctx context.Context, request *HarnessAuthorizeRequest) (*SidecarOutcome, error) {
 		if request.Kind != SidecarActionCalendarWrite {
 			t.Fatalf("the Calendar gate received kind %d", request.Kind)
@@ -821,6 +822,9 @@ func TestHarnessCalendarDeclinedCardFollowsJournaledResult(t *testing.T) {
 			approval.log.putDecision(approvalId, decision)
 			if err := approval.inbox.Poll(ctx); err != nil {
 				t.Fatal(err)
+			}
+			if approver = calendarCardApproverOf(approval.state(approvalId)); approver == nil {
+				t.Fatal("the approval's first decision names no approver")
 			}
 			actionId := stored.ActionId(approvalId)
 			key, payload := ApprovalEffectKey(approvalId, actionId), stored.PayloadSha256()
@@ -990,9 +994,11 @@ func TestHarnessCalendarDeclinedCardFollowsJournaledResult(t *testing.T) {
 		t.Fatalf("expected three cards after the result, got %d results and %d cards", len(ends), len(cards))
 	}
 	wants := []string{
-		fmt.Sprintf(`{"state":"written","reason":"","index":1,"start":"2026-12-04T09:00:00Z","end":"2026-12-04T10:00:00Z","all_day":false,"result_seq":%d,"uid":"%s"}`, ends[0].Seq, actions[0].Event.Uid),
+		fmt.Sprintf(`{"state":"written","reason":"","index":1,"start":"2026-12-04T09:00:00Z","end":"2026-12-04T10:00:00Z","all_day":false,"result_seq":%d,"uid":"%s","approver":"%s","approver_device":"%s"}`,
+			ends[0].Seq, actions[0].Event.Uid, approver.member, approver.device),
 		fmt.Sprintf(`{"state":"declined","reason":"declined","index":2,"start":"2026-12-04T10:00:00Z","end":"2026-12-04T11:00:00Z","all_day":false,"result_seq":%d}`, ends[0].Seq),
-		fmt.Sprintf(`{"state":"written","reason":"","index":4,"start":"2026-12-04T12:00:00Z","end":"2026-12-04T13:00:00Z","all_day":false,"result_seq":%d,"uid":"%s"}`, ends[0].Seq, actions[3].Event.Uid),
+		fmt.Sprintf(`{"state":"written","reason":"","index":4,"start":"2026-12-04T12:00:00Z","end":"2026-12-04T13:00:00Z","all_day":false,"result_seq":%d,"uid":"%s","approver":"%s","approver_device":"%s"}`,
+			ends[0].Seq, actions[3].Event.Uid, approver.member, approver.device),
 	}
 	for i, want := range wants {
 		if string(cards[i].Field("card")) != want {
@@ -1331,13 +1337,15 @@ func TestCalendarEventCardStates(t *testing.T) {
 		t.Fatal(err)
 	}
 	approvalId := NewId()
-	projection := calendarDeclinesOf(nil, stored, live, answers, approvalId)
+	approver := &calendarCardApprover{member: NewId(), device: NewId()}
+	projection := calendarDeclinesOf(nil, stored, live, answers, approvalId, approver)
 	if projection == nil || !slices.Equal(testCalendarNoticeStates(projection.notices),
 		[]string{"written 1", "waiting 2", "declined 3", "uncertain 4", "uncertain 5"}) {
 		t.Fatalf("the notices: %+v", projection)
 	}
 	notices := projection.notices
-	if notices[0].Uid != actions[0].Event.Uid || notices[3].ApprovalId != approvalId.String() || *notices[3].ApprovalIndex != 3 ||
+	if notices[0].Uid != actions[0].Event.Uid || notices[0].Approver != approver.member.String() ||
+		notices[0].ApproverDevice != approver.device.String() || notices[0].Automatic || notices[1].Approver != "" || notices[3].ApprovalId != approvalId.String() || *notices[3].ApprovalIndex != 3 ||
 		*notices[4].ApprovalIndex != 4 || notices[1].Uid != "" || notices[2].ApprovalId != "" {
 		t.Fatalf("the notices' members: %+v", notices)
 	}
@@ -1349,7 +1357,8 @@ func TestCalendarEventCardStates(t *testing.T) {
 		return renderCalendarProposalNotice(event)
 	}
 	wants := []string{
-		"Calendar event written 2026-12-04T09:00:00Z to 2026-12-04T10:00:00Z: open it in your calendar app",
+		"Calendar event written 2026-12-04T09:00:00Z to 2026-12-04T10:00:00Z, approved by " + approver.member.String() + " on " +
+			approver.device.String() + ": open it in your calendar app",
 		"Calendar event waiting to be written 2026-12-04T10:00:00Z to 2026-12-04T11:00:00Z",
 		"Declined calendar event 2026-12-04T11:00:00Z to 2026-12-04T12:00:00Z",
 		"Calendar event uncertain 2026-12-04T12:00:00Z to 2026-12-04T13:00:00Z: check your calendar, then answer with " +
@@ -1360,8 +1369,23 @@ func TestCalendarEventCardStates(t *testing.T) {
 			t.Errorf("notice %d rendered as %q, %v", i, lines, err)
 		}
 	}
+	automatic := notices[0]
+	automatic.Automatic = true
+	unnamed := notices[0]
+	unnamed.Approver, unnamed.ApproverDevice = "", ""
+	for want, notice := range map[string]calendarProposalNotice{", approved automatically by this device's check: open": automatic, "10:00:00Z: open": unnamed} {
+		if lines, err := render(notice); err != nil || len(lines) != 1 || !strings.Contains(lines[0], want) {
+			t.Errorf("the notice of %q rendered as %q, %v", want, lines, err)
+		}
+	}
 	for _, broken := range []func(notice *calendarProposalNotice){
 		func(notice *calendarProposalNotice) { *notice = notices[0]; notice.Uid = "" },
+		func(notice *calendarProposalNotice) { *notice = notices[0]; notice.ApproverDevice = "" },
+		func(notice *calendarProposalNotice) { *notice = unnamed; notice.Automatic = true },
+		func(notice *calendarProposalNotice) {
+			*notice = notices[1]
+			notice.Approver, notice.ApproverDevice = notices[0].Approver, notices[0].ApproverDevice
+		},
 		func(notice *calendarProposalNotice) {
 			*notice = notices[0]
 			notice.Uid = "someone-else@calendar.example"

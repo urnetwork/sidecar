@@ -7,6 +7,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 )
 
@@ -99,24 +100,13 @@ func (self *Sidecar) retryFileThread(ctx context.Context, vault *filePersonDraft
 	if err != nil {
 		return err
 	}
-	target, err := self.fileRouteTarget(route, path, vault.settings)
+	session, store, err := self.fileDraftSession(ctx, vault, local, route, id, path)
 	if err != nil {
 		return err
 	}
-	current, err := target.read(ctx, path)
-	if err != nil {
-		return err
-	}
-	if current.token == "" || current.viewOnly != "" {
-		return ErrFileEditorReadOnly
-	}
-	checkpoint := &fileDraftCheckpoint{vault: local, clock: self.clock}
-	base, edit, waiting, err := checkpoint.resume(ctx, id, current.link, path, vault.settings, false)
-	if err != nil || !waiting || checkpoint.version != version {
+	if !session.waiting || store.checkpoint.version != version {
 		return ErrFileDraftChanged
 	}
-	store := &fileOpenStore{sidecar: self, fileOpenTarget: target, checkpoint: checkpoint, route: route}
-	session := &fileEditorSession{settings: vault.settings, store: store, base: base, mine: edit, waiting: true}
 	result, err := session.retry(ctx)
 	if err != nil {
 		return err
@@ -124,9 +114,84 @@ func (self *Sidecar) retryFileThread(ctx context.Context, vault *filePersonDraft
 	store.sessionAgent().emitFile(result.File())
 	if result.State == "conflict" {
 		// A subsequent explicit save must resolve the crossing changes.
-		return store.draft(ctx, base, edit, false)
+		return store.draft(ctx, session.base, session.mine, false)
 	}
 	return nil
+}
+
+// The editor's session over a draft that the vault holds, with its file read and checked anew.
+func (self *Sidecar) fileDraftSession(ctx context.Context, vault *filePersonDrafts, local fileDraftVault, route fileSaveRoute, id Id, path string) (*fileEditorSession, *fileOpenStore, error) {
+	target, err := self.fileRouteTarget(route, path, vault.settings)
+	if err != nil {
+		return nil, nil, err
+	}
+	current, err := target.read(ctx, path)
+	if err != nil {
+		return nil, nil, err
+	}
+	if current.token == "" || current.viewOnly != "" {
+		return nil, nil, ErrFileEditorReadOnly
+	}
+	checkpoint := &fileDraftCheckpoint{vault: local, clock: self.clock}
+	base, edit, waiting, err := checkpoint.resume(ctx, id, current.link, path, vault.settings, false)
+	if err != nil {
+		return nil, nil, ErrFileDraftChanged
+	}
+	store := &fileOpenStore{sidecar: self, fileOpenTarget: target, checkpoint: checkpoint, route: route}
+	return &fileEditorSession{settings: vault.settings, store: store, base: base, mine: edit, waiting: waiting}, store, nil
+}
+
+// Whether an editor that is open on this device holds the draft.
+func (self *fileEditors) editing(id Id) (bool, error) {
+	self.stateLock.Lock()
+	handles := make([]*fileOpenSession, 0, len(self.sessions))
+	for _, handle := range self.sessions {
+		handles = append(handles, handle)
+	}
+	self.stateLock.Unlock()
+	for _, handle := range handles {
+		if err := handle.session.begin(); err != nil {
+			return false, err
+		}
+		held := handle.store.checkpoint != nil && handle.store.checkpoint.id == id
+		handle.session.end()
+		if held {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// Saves a draft as the person left it, their Finish in the review (§39.16). Changes that crossed it merge by the
+// editor's own check, and where the person has to choose, or has the draft open here, it is finished in the editor.
+func (self *Sidecar) finishFileDraft(ctx context.Context, id Id, path string) error {
+	open, err := self.editors().editing(id)
+	if err != nil {
+		return err
+	}
+	if open {
+		return ErrThreadNeedsOwner
+	}
+	vault, err := self.personDrafts(DefaultFileEditorSettings())
+	if err != nil {
+		return err
+	}
+	local, err := vault.local()
+	if err != nil {
+		return err
+	}
+	session, store, err := self.fileDraftSession(ctx, vault, local, fileSaveRoute{}, id, path)
+	if err != nil {
+		return err
+	}
+	result, err := session.finish(ctx)
+	if result != nil {
+		store.sessionAgent().emitFile(result.File())
+	}
+	if err == nil && result.State == "conflict" {
+		return fmt.Errorf("%s changed while you edited: %w", fileDraftName(path), ErrThreadNeedsOwner)
+	}
+	return err
 }
 
 // Retry only this enrolled device's requests. The thread's flags, kind,

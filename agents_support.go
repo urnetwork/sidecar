@@ -10,9 +10,11 @@
 // Harness takes it when the run reopens, as it takes any thread's message (agents_deliver.go), and a wake for it counts
 // support as one sender (Q-SUP-11).
 //
-// SupportNotices writes one for each agent an update names whose run is not open here, off the support client's
-// listener goroutine through a queue of its own, so the support loop never waits on a write. It is dark with the rest
-// of the support skill: a Sidecar's support client exists only while SupportSettings.ServiceEnabled is on.
+// SupportNotices writes one for each agent an update names, off the support client's listener goroutine through a queue
+// of its own, so the support loop never waits on a write. An agent whose run is open on this device takes it the same
+// way, from its inbox: the member's other devices write that path too, not knowing where its run is, so a delivery
+// beside the inbox would wake it a second time. A Sidecar's support component starts it (support_component.go), dark
+// with the rest of the support skill while SupportSettings.ServiceEnabled is off.
 //
 // On the compute legs. Safe for concurrent use.
 
@@ -100,11 +102,24 @@ func (self *AgentsClient) sameSupportNotice(first *agentMessageFirst, message *A
 		*standing.Support == *message.Support
 }
 
-// The support client's updates written as notices for the agents they name whose run is not open here (see the file
-// header): runOpen nil writes one for each. The answer stops it, waiting for a write in flight.
-func (self *AgentsClient) SupportNotices(support *SupportClient, runOpen func(name AgentName) bool) func() {
+// Whether update tells an agent something it did not do itself: what support did to its item. The service answers the
+// customer's own message, follow-up, file and removal of an item with an event as well, and an agent woken by its own
+// message, or by its person taking the item back, would spend a turn on nothing. The fix check comes with the event that
+// fixed the item, whose notice says so already under the same id.
+func supportNoticeUpdate(update *SupportUpdate) bool {
+	switch update.Type {
+	case "submitted", "followup", "attachment", "deleted", SupportUpdateFixCheck:
+		return false
+	}
+	return update.Entry != ""
+}
+
+// The support client's updates written as notices for the agents they name (see the file header). agents is read at each
+// write, since a Sidecar has its agents only once its network does; an agent with no card, as a run that never
+// registered, gets none. The answer stops it, waiting for a write in flight.
+func SupportNotices(agents func() (*AgentsClient, error), support *SupportClient, queueMaxCount int) func() {
 	ctx, cancel := context.WithCancel(context.Background())
-	queue := make(chan *SupportUpdate, max(self.settings.OutboxMaxCount, 1))
+	queue := make(chan *SupportUpdate, max(queueMaxCount, 1))
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -113,17 +128,23 @@ func (self *AgentsClient) SupportNotices(support *SupportClient, runOpen func(na
 			case <-ctx.Done():
 				return
 			case update := <-queue:
+				client, err := agents()
+				if err != nil || client == nil {
+					// a device without the member's agents writes for none of them; the conversation keeps the update
+					continue
+				}
 				for _, agent := range update.Agents {
-					name, err := ParseAgentName(agent, self.settings)
-					if err != nil || (runOpen != nil && runOpen(name)) {
-						continue
+					if name, err := ParseAgentName(agent, client.settings); err == nil {
+						client.WriteSupportNotice(ctx, name, update)
 					}
-					self.WriteSupportNotice(ctx, name, update)
 				}
 			}
 		}
 	}()
 	remove := support.AddListener(func(update *SupportUpdate) {
+		if !supportNoticeUpdate(update) || len(update.Agents) == 0 {
+			return
+		}
 		copied := *update
 		select {
 		case queue <- &copied:

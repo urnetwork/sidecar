@@ -310,7 +310,8 @@ func TestProgramEditorRegistrationMovesTheConfig(t *testing.T) {
 	}
 	before := world.fixture.scope
 	world.harness.skill = &testProgramEditorSkill{HarnessSkill: world.harness.skill, register: func() {
-		testConsentRowsRepo(world.fixture.net, world.fixture.net.owner, "program editor agent", protocol.RepoKind_REPO_KIND_AGENT)
+		// the fixture's config has no agent repos turned on, and a repo of any kind moves it
+		testConsentRowsRepo(world.fixture.net, world.fixture.net.owner, "program editor agent", protocol.RepoKind_REPO_KIND_GENERAL)
 	}}
 	preview := world.proposal(t)
 	if before.Current() {

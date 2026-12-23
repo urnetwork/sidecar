@@ -6,7 +6,9 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
+	"io"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -96,4 +98,50 @@ func (self *EvsRepo) searchReadObserver(args *EvsReadArgs) func(*EvsFileInfo) {
 			self.client.log.Warningf("[evs] could not retain a verified name for search")
 		}
 	}
+}
+
+// A read's writer and, where an indexer said the file holds a search's words, what to call once the read has shown it
+// (search_remote_opened.go). A sink that admits a read before its body, a search's own, opens no hit.
+func (self *EvsRepo) searchOpenedReader(refId Id, args *EvsReadArgs, out io.Writer) (io.Writer, func(*EvsFileInfo)) {
+	check := self.client.openedCheck.Load()
+	if check == nil || out == nil {
+		return out, nil
+	}
+	if _, early := out.(interface {
+		admitEvsContent(context.Context, *EvsFileInfo) error
+	}); early {
+		return out, nil
+	}
+	maxByteCount, wanted := check.wants(self.repoId, refId, args.Path)
+	if !wanted {
+		return out, nil
+	}
+	copied := &evsOpenedCopy{out: out, maxByteCount: maxByteCount}
+	return copied, func(info *EvsFileInfo) {
+		if !copied.over {
+			check.opened(info, self.repoId, args.Version != 0, copied.content.Bytes())
+		}
+	}
+}
+
+// Writes through to out and keeps a copy of at most maxByteCount bytes. A longer file keeps none.
+type evsOpenedCopy struct {
+	out          io.Writer
+	maxByteCount int
+	content      bytes.Buffer
+	over         bool
+}
+
+// Passes p on, and keeps a copy of what was written until that would exceed maxByteCount, when it drops the copy.
+func (self *evsOpenedCopy) Write(p []byte) (int, error) {
+	n, err := self.out.Write(p)
+	switch {
+	case self.over:
+	case self.maxByteCount-self.content.Len() < n:
+		self.over = true
+		self.content = bytes.Buffer{}
+	default:
+		self.content.Write(p[:n])
+	}
+	return n, err
 }

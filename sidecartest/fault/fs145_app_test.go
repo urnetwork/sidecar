@@ -104,7 +104,16 @@ func (self *fs145Client) Resume(ctx context.Context, stackId sidecar.Id) (<-chan
 	return self.follow(stackId, &sidecar.CloudCreateParams{StackId: &stackId}), nil
 }
 
-// Runs request and then follows the stack to its end, telling each step once.
+// See Fs145App.
+func (self *fs145Client) Update(ctx context.Context, stackId sidecar.Id) (<-chan *Fs145AppResource, error) {
+	params := &sidecar.DaemonCloudStackParams{StackId: stackId}
+	if err := self.call(ctx, sidecar.DaemonMethodCloudUpdate, params, true, &sidecar.CloudCreateResult{}); err != nil {
+		return nil, err
+	}
+	return self.follow(stackId, nil), nil
+}
+
+// Runs request, where there is one, and then follows the stack to its end, telling each step once.
 func (self *fs145Client) follow(stackId sidecar.Id, request *sidecar.CloudCreateParams) <-chan *Fs145AppResource {
 	told := make(chan *Fs145AppResource, len(fs145ClientSteps)+1)
 	self.following.Add(1)
@@ -154,14 +163,17 @@ func fs145ClientFailed(stackId sidecar.Id, step string, err error) *Fs145AppReso
 
 // The status as the machine's card.
 func fs145ClientResource(status *sidecar.CloudStackStatus) *Fs145AppResource {
-	resource := &Fs145AppResource{StackId: status.StackId, State: fs145AppRunning, Label: string(status.Label), Holder: status.Holder}
+	resource := &Fs145AppResource{StackId: status.StackId, State: fs145AppRunning, Label: string(status.Label), Holder: status.Holder, UpdateOffered: status.Update}
 	if done := slices.Index(fs145ClientSteps, status.Record.Step); done < len(fs145ClientSteps)-1 {
 		resource.State, resource.Step = fs145AppCreating, fs145ClientSteps[done+1]
 	} else if status.Vm != nil {
 		resource.State = status.Vm.State
 	}
 	if status.Code != "" {
-		resource.State, resource.Code, resource.Message = fs145AppFailed, status.Code, status.Message
+		resource.Code, resource.Message = status.Code, status.Message
+		if resource.State == fs145AppCreating || status.Vm == nil {
+			resource.State = fs145AppFailed
+		}
 	}
 	return resource
 }
@@ -173,6 +185,11 @@ func (self *fs145Client) Resource(ctx context.Context, stackId sidecar.Id) (*Fs1
 		return nil, err
 	}
 	return fs145ClientResource(status), nil
+}
+
+// See Fs145App.
+func (self *fs145Client) Stop(ctx context.Context, stackId sidecar.Id) error {
+	return self.call(ctx, sidecar.DaemonMethodCloudStop, &sidecar.DaemonCloudStackParams{StackId: stackId}, true, nil)
 }
 
 // See Fs145App.
@@ -192,6 +209,10 @@ func TestFs145AppLabels(t *testing.T) {
 
 func TestFs145AppRefusals(t *testing.T) {
 	fsCloudRun(t, "ENC-6 refusals", func(net *Net) *Schedule { return Fs145AppRefusals(net, newFs145Client(t), true) })
+}
+
+func TestFs145AppUpdate(t *testing.T) {
+	fsCloudRun(t, "ENC-6 image update", func(net *Net) *Schedule { return Fs145AppUpdate(net, newFs145Client(t), true) })
 }
 
 func TestFs145AppStore(t *testing.T) {

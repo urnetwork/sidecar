@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -218,5 +219,116 @@ func TestUrHarnessConsoleKeepsPromptOutOfAnswers(t *testing.T) {
 	var answer sidecar.HarnessRespondUiParams
 	if len(calls) != 1 || json.Unmarshal(calls[0].params, &answer) != nil || answer.Response == nil || answer.Response.Value == nil || *answer.Response.Value != "answer" || screen.input.frame.draft != "keep my draft" {
 		t.Fatalf("answer and draft not isolated: %v", calls)
+	}
+}
+
+// A console's output as the person sees it so far, to wait for what it shows.
+type testUrHarnessShownScreen struct {
+	stateLock sync.Mutex
+	text      strings.Builder
+	written   chan struct{}
+}
+
+// Keeps what the console writes and wakes await.
+func (self *testUrHarnessShownScreen) Write(b []byte) (int, error) {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.text.Write(b)
+	}()
+	select {
+	case self.written <- struct{}{}:
+	default:
+	}
+	return len(b), nil
+}
+
+// Waits until the console has shown text.
+func (self *testUrHarnessShownScreen) await(t *testing.T, text string) {
+	t.Helper()
+	deadline := time.After(urTestTimeout)
+	for {
+		shown := func() string {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			return self.text.String()
+		}()
+		if strings.Contains(shown, text) {
+			return
+		}
+		select {
+		case <-self.written:
+		case <-deadline:
+			t.Fatalf("the console never showed %q:\n%s", text, shown)
+		}
+	}
+}
+
+// A person who opens an approval before its request stands in the log is given the answers once it does, without opening
+// it again: the run's event comes first (DESIGN-UI CN6).
+func TestUrHarnessConsoleApprovalReadAgain(t *testing.T) {
+	fake := newTestUrHarnessDaemon()
+	approvalId := sidecar.NewId()
+	var lists atomic.Int32
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		fake.register(daemon)
+		for name, answer := range map[string]func() any{
+			urMethodApprovalsRequests: func() any {
+				if lists.Add(1) == 1 {
+					return &urRequestsReply{Items: []*urRequestItem{}}
+				}
+				return &urRequestsReply{Items: []*urRequestItem{{ApprovalId: &approvalId, Kind: "evs_write", Uses: 1, Channel: "presence",
+					Decisions: []string{sidecar.SidecarDecisionApprove, sidecar.SidecarDecisionDeny}}}}
+			},
+			urMethodApprovalsRequest: func() any { return nil },
+		} {
+			if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: name, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				fake.record(name, call)
+				return answer(), nil
+			}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	pending, err := sidecar.NewHarnessApprovalPendingEvent(&sidecar.HarnessApprovalPending{ApprovalId: approvalId, Kind: "evs_write",
+		Text: "Write notes/plan.md", Evidence: []string{"device"}}).Json()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake.queue(1, false, string(pending))
+	cli, _, _ := newTestUrCli(daemon.socketPath)
+	cli.updateHost = &urUpdateHost{version: "unversioned"}
+	screen := &testUrHarnessShownScreen{written: make(chan struct{}, 1)}
+	input := make(chan []byte)
+	ended := make(chan error, 1)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		ended <- cli.runHarnessConsole(ctx, &urHarnessConsoleTerminal{output: screen}, urHarnessConsoleSize{columns: 132, rows: 24}, urHarnessConsoleArgs{}, input)
+	}()
+	press := func(keys string) {
+		t.Helper()
+		select {
+		case input <- []byte(keys):
+		case err := <-ended:
+			t.Fatalf("the console ended: %v", err)
+		}
+	}
+	screen.await(t, "[Needs you 1]")
+	press("\x1b[B" + strings.Repeat("\x1b[C", 5) + "\r")
+	screen.await(t, "or with ur approve "+approvalId.String())
+	screen.await(t, "› Deny")
+	press("\x1b[B\r")
+	call := fake.await(t, urMethodApprovalsRequest)
+	var answer urRequestDecideParams
+	if !call.confirmed || json.Unmarshal(call.params, &answer) != nil || answer.ApprovalId != approvalId || answer.Decision != sidecar.SidecarDecisionApprove {
+		t.Fatalf("Enter on Approve sent %+v", call)
+	}
+	close(input)
+	if err := <-ended; err != nil {
+		t.Fatal(err)
+	}
+	if lists.Load() != 2 {
+		t.Fatalf("the request was asked for %d times, want again only until it was read", lists.Load())
 	}
 }

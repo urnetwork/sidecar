@@ -44,12 +44,15 @@ func (self *SocketComponent) followSocketConfig() {
 
 // Selects the ACL installation only when its local config matches the standing
 // client's verified base. A new base or a refusal withdraws old key paths and
-// rechecks live streams. Subscribing before the reads preserves concurrent updates.
+// rechecks live streams: a refusal's against nothing, which ends them, and a new
+// base's against its rows until its local detail is read (installSocketConfig).
+// Subscribing before the reads preserves concurrent updates.
 func (self *SocketComponent) refreshSocketConfig() (stateChanged, localChanged, grantsChanged <-chan struct{}) {
 	self.configLock.Lock()
 	defer self.configLock.Unlock()
 	var engine *AclEngine
 	var install *aclEngineInstall
+	var rows *AclState
 	if follower := self.host.ConfigFollower(); follower != nil {
 		state, changed := follower.state.Get()
 		stateChanged = changed
@@ -66,29 +69,74 @@ func (self *SocketComponent) refreshSocketConfig() (stateChanged, localChanged, 
 				if compiled != nil && current != nil && local != nil && compiled.local == local && current.local == local &&
 					verified != nil && bytes.Equal(verified.Base().GetConfigHeadSha256(), compiled.headSha256[:]) {
 					install = current
+				} else if current != nil {
+					rows = current.state
 				}
 			}
 		}
 	}
-	if install != self.configInstall {
-		self.configInstall = install
-		var ring *SocketKeyRing
-		var policy SocketPolicy
-		if install != nil {
-			ring = install.local.socketKeyRing
-			policy = NewSocketEnginePolicy(engine)
-		}
-		self.SetPolicy(policy)
-		self.registrar.update(func(state *socketRegistrarState) bool {
-			if state.ring == ring {
-				return false
-			}
-			state.setRing(ring)
-			return true
-		})
-		self.PolicyChanged()
-	}
+	self.installSocketConfig(engine, install, rows)
 	return
+}
+
+// Installs what refreshSocketConfig selected, under configLock: an installation whose local detail is read; or, with
+// none, the rows a standing follower's engine holds while the newest base's detail is still read; or neither, a refusal.
+//
+// Every save of the network's config makes a new base, whose rows stand at once and whose detail this device reads a
+// moment later. In that moment nothing new opens, and the streams already open are judged by the rows: one the rows no
+// longer allow ends at once, and the others wait for the detail, at most ListenDetailTimeout from the first base that
+// left them waiting. So a save ends the streams it takes a grant from and leaves every other as it was (D-SOCK-14).
+func (self *SocketComponent) installSocketConfig(engine *AclEngine, install *aclEngineInstall, rows *AclState) {
+	if install == nil && rows != nil && (self.configInstall != nil || self.configRows != nil) {
+		if rows == self.configRows {
+			return
+		}
+		if self.configRows == nil {
+			self.installSocketPolicy(nil, nil)
+			self.stopConfigDetail = ClockAfterFuncAtAsync(self.clock, self.clock.Now().Add(self.settings.ListenDetailTimeout), self.endSocketDetailWait)
+		}
+		self.configInstall = nil
+		self.configRows = rows
+		self.recheckListeners(&socketRowsPolicy{state: rows})
+		return
+	}
+	if install == self.configInstall && self.configRows == nil {
+		return
+	}
+	if self.stopConfigDetail != nil {
+		self.stopConfigDetail()
+		self.stopConfigDetail = nil
+	}
+	self.configInstall = install
+	self.configRows = nil
+	if install != nil {
+		self.installSocketPolicy(NewSocketEnginePolicy(engine), install.local.socketKeyRing)
+	} else {
+		self.installSocketPolicy(nil, nil)
+	}
+	self.PolicyChanged()
+}
+
+// Puts the policy new streams are admitted by and the ring names are blinded under in place, nil for none.
+func (self *SocketComponent) installSocketPolicy(policy SocketPolicy, ring *SocketKeyRing) {
+	self.SetPolicy(policy)
+	self.registrar.update(func(state *socketRegistrarState) bool {
+		if state.ring == ring {
+			return false
+		}
+		state.setRing(ring)
+		return true
+	})
+}
+
+// The detail of the newest base did not come in time, so nothing says any more what the open streams stand on.
+func (self *SocketComponent) endSocketDetailWait() {
+	self.configLock.Lock()
+	defer self.configLock.Unlock()
+	if self.configRows == nil || self.registrar.ctx.Err() != nil {
+		return
+	}
+	self.installSocketConfig(nil, nil, nil)
 }
 
 // Obtains the immutable canonical label on first use. A qualified call that

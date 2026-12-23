@@ -37,7 +37,7 @@ type SearchScopeRepo struct {
 	RepoId     Id
 	Kind       protocol.RepoKind
 	GroupInbox bool
-	// This sidecar reads it: a repo it does not read is never listed.
+	// This sidecar reads it: a repo it does not read is never listed, but a ConsentPending one.
 	Readable bool
 	// Whether this verified host view still stands when a page or hit reference is opened.
 	valid func() bool
@@ -90,6 +90,11 @@ type SearchScopeRef struct {
 	// The index is off, or not built yet (owner decision 156).
 	IndexOff bool
 	Unbuilt  bool
+	// This host holds the ref's documents themselves, whole as of its last read (a record stream): a search of the repo
+	// itself scans them, and its index, at best as new, is a wider search's.
+	heldWhole bool
+	// The version of this content ref that its shared index covers.
+	indexedThrough uint64
 	// A previously verified local pin must still match when a result page or hit is used.
 	valid func() bool
 }
@@ -141,8 +146,8 @@ func searchResolveScope(repos []*SearchScopeRepo, request *SearchRequest) ([]*se
 		if request.allowRepo != nil && !request.allowRepo(repo.RepoId) {
 			continue
 		}
-		if !repo.Readable && !repo.DepositOnly {
-			// a repo this sidecar cannot read is never listed
+		if !repo.Readable && !repo.DepositOnly && !repo.ConsentPending {
+			// a repo this sidecar cannot read is never listed, but its own member's while it waits for consent
 			continue
 		}
 		if _, ok := named[repo.RepoId]; breadth == SearchBreadthRepo && !ok {
@@ -158,11 +163,11 @@ func searchResolveScope(repos []*SearchScopeRepo, request *SearchRequest) ([]*se
 			continue
 		}
 		switch {
-		case !repo.Readable:
-			excluded = append(excluded, SearchExclusion{RepoId: repo.RepoId, Reason: SearchExcludedDepositOnly})
-			continue
 		case repo.ConsentPending:
 			excluded = append(excluded, SearchExclusion{RepoId: repo.RepoId, Reason: SearchExcludedConsentPending})
+			continue
+		case !repo.Readable:
+			excluded = append(excluded, SearchExclusion{RepoId: repo.RepoId, Reason: SearchExcludedDepositOnly})
 			continue
 		}
 		if repo.receiptSkipped {

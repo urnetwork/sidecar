@@ -118,6 +118,13 @@ type HarnessLaunchSpec struct {
 	// Internal only, set by the parent after creating an enclave copy.
 	attemptDir  string
 	attemptTest string
+	// Internal only, the plan's step this launch is of.
+	place *harnessStepPlace
+	// Internal only, an attempt that may take only what the first pass leaves of the hosts and of the budget.
+	helps bool
+	// Internal only, a later item's own copy of the run's checkpoint: its clone's folder, or a device's files.
+	itemDir   string
+	itemFiles *harnessWorkspaceRef
 	// A closed answer schema from the parent. Empty requests ordinary text.
 	AnswerSchema json.RawMessage
 	Intent       json.RawMessage
@@ -254,7 +261,7 @@ func (self *Harness) agentByIdOrName(name string) (*harnessAgent, error) {
 // hold (harness_run_budget.go); the parent's budget's id carried, so the child's spending counts against it. A parent
 // with no budget leaves the child's as asked.
 func harnessChildBudget(parent *harnessAgent, asked *HarnessBudget) (*HarnessBudget, error) {
-	parentBudget := parent.spec.Budget
+	parentBudget := parent.currentBudget()
 	if parentBudget == nil {
 		return asked, nil
 	}
@@ -447,10 +454,15 @@ func (self *Harness) launchStep(ctx context.Context, parentId Id, spec *HarnessL
 		tools = harnessParentOrder(parentHead.tools.names, spec.Tools)
 	}
 	// the child takes its parent's program and no other: a launch names none (§29.5)
-	childSpec := &HarnessAgentSpec{laterStep: later, attemptDir: spec.attemptDir, Test: spec.attemptTest, Deadline: spec.Deadline, Hedge: spec.Hedge, Name: spec.Name, Model: spec.Model, Profile: parent.profile, Tools: tools,
+	paths := info.Paths
+	if spec.itemDir != "" || spec.itemFiles != nil {
+		// nobody else writes in its copy, so there is no sibling to coordinate with
+		paths = nil
+	}
+	childSpec := &HarnessAgentSpec{laterStep: later || spec.helps, helps: spec.helps, itemDir: spec.itemDir, attemptDir: spec.attemptDir, Test: spec.attemptTest, Deadline: spec.Deadline, Hedge: spec.Hedge, Name: spec.Name, Model: spec.Model, Profile: parent.profile, Tools: tools,
 		Parent: &parent.id, Budget: budget, MaxTurnCount: spec.MaxTurnCount, Program: parent.spec.Program}
 	child, err := self.startAgent(ctx, childSpec, &harnessAgentStart{
-		reader: reader, step: step, paths: info.Paths, workspace: spec.Workspace, parent: parent, depth: depth, taintReasons: taintReasons, marks: marks,
+		reader: reader, step: step, place: spec.place, paths: paths, workspace: spec.Workspace, files: spec.itemFiles, parent: parent, depth: depth, taintReasons: taintReasons, marks: marks,
 		link:       &HarnessPiLink{To: "parent", AgentId: parent.id, RunId: parent.run.Id(), Place: HarnessLaunchWhereLocal, NodeId: leaf},
 		parentHead: parentHead,
 	})
@@ -471,16 +483,29 @@ func (self *Harness) launchStep(ctx context.Context, parentId Id, spec *HarnessL
 	// the parent's tree names the child; the child's context never takes in the parent's
 	parentLink := NewHarnessPiLinkEntry(NewHarnessPiEntryId(), leaf, self.clock.Now(), &HarnessPiLink{To: "child",
 		AgentId: child.id, RunId: child.run.Id(), Place: HarnessLaunchWhereLocal})
-	if err := parent.journalWith(ctx, parentLink, nil, false, ""); err != nil {
+	if err := parent.journalChild(ctx, parentLink, spec); err != nil {
 		child.Close()
 		return nil, err
 	}
 	parent.emit(NewHarnessAgentSpawnedEvent(child.link()))
+	if spec.itemDir != "" && child.workspaceRef != parent.workspaceRef {
+		// its file tools start where its commands do
+		child.enterFolder(spec.itemDir)
+	}
 	if err := parent.startChildPrompt(ctx, spec, child, info, parentTainted); err != nil {
 		child.Close()
 		return nil, err
 	}
 	return child, nil
+}
+
+// Names a launched child in the tree. A step that moves and an attempt on idle
+// cores start beside the parent's turn, whose path goes on from its own last node.
+func (self *harnessAgent) journalChild(ctx context.Context, entry *HarnessPiEntry, spec *HarnessLaunchSpec) error {
+	if spec.helps || spec.place != nil && len(spec.place.left) != 0 {
+		return self.appendJournalNode(ctx, entry, nil, false, "", nil)
+	}
+	return self.journalWith(ctx, entry, nil, false, "")
 }
 
 // The child as agent_spawned and agent_exited name it.

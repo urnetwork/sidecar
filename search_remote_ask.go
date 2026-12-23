@@ -133,13 +133,21 @@ type SearchRemoteClientArgs struct {
 	Events func(event SidecarEvent)
 	// An indexer's config device name, for "verified by <device>". Nil names it by its sidecar_id.
 	DeviceName func(sidecarId Id) string
+	// The email the config holds of an indexer's member, which the notice of another member's names the person by. Nil,
+	// or "" for a member it does not resolve, leaves the member's id alone.
+	MemberName func(memberId Id) string
 	// The device's own index of a ref: its pin, whether it is a companion, and its ring of replayed versions (the sync
 	// engine's manifest). Nil holds none, so no fold rests on a pin and no pin is checked.
 	OwnIndex func(repoId Id, refId Id) (SearchSyncPin, bool, []SearchSyncPinPair, bool)
 	// Whether this device's ERASE, erasure-set masks or read checks hide a version of a document. Nil hides none.
 	Masked func(repoId Id, refId Id, docKey [16]byte, version uint64) bool
-	Clock  Clock
-	Log    Logger
+	// A document's doc_key on a ref, by its name and chunk, under the repo's K_ref. Nil checks no opened hit.
+	DocKey func(repoId Id, refId Id, name []byte, chunk uint32) ([16]byte, error)
+	// Registers what a lock of this device must drop from memory; the answer takes it off, and is nil while the device
+	// is locked. Nil keeps nothing of a search past its end.
+	Keep  func(drop func()) (remove func())
+	Clock Clock
+	Log   Logger
 }
 
 // One network's remote search requester on an app host. See the file header.
@@ -156,7 +164,10 @@ type SearchRemoteClient struct {
 	// the open searches this device holds at each indexer, oldest first
 	open     map[Id][]*searchRemoteOpen
 	searches map[*searchRemoteSearch]bool
-	closed   bool
+	// the last searches that ended, oldest first, and what takes each off the device's lock (search_remote_opened.go)
+	ended       []*searchRemoteSearch
+	endedRemove map[*searchRemoteSearch]func()
+	closed      bool
 }
 
 // One open search at an indexer, and whether this device still wants it.
@@ -180,6 +191,7 @@ func NewSearchRemoteClient(args *SearchRemoteClientArgs) (*SearchRemoteClient, e
 	return &SearchRemoteClient{
 		args: *args, settings: settings, wire: args.Wire, clock: clockOrReal(args.Clock), log: loggerOrDefault(args.Log),
 		health: map[Id]*searchRemoteHealth{}, open: map[Id][]*searchRemoteOpen{}, searches: map[*searchRemoteSearch]bool{},
+		endedRemove: map[*searchRemoteSearch]func(){},
 	}, nil
 }
 
@@ -331,6 +343,7 @@ func (self *SearchRemoteClient) Close() {
 	for _, search := range searches {
 		search.Close()
 	}
+	self.forgetEnded(nil)
 }
 
 // One search (SidecarSearchEngine): the local engine's alone unless it is "search more" with remote on or own; else a
@@ -390,6 +403,7 @@ func (self *SearchRemoteClient) DropCache(repoId *Id) error {
 			search.Close()
 		}
 	}
+	self.forgetEnded(repoId)
 	if dropper, ok := self.args.Local.(SidecarSearchCacheDropper); ok {
 		return dropper.DropCache(repoId)
 	}
@@ -426,6 +440,9 @@ func (self *SearchRemoteClient) Indexers() []SearchIndexer {
 		indexer := SearchIndexer{SidecarId: indexerId, Name: self.deviceName(indexerId), Own: searchRemoteOwn(state, indexerId, selfId), State: "unknown"}
 		if memberId, ok := searchRemoteNoticeMember(state, indexerId); ok {
 			indexer.MemberId = &memberId
+			if self.args.MemberName != nil {
+				indexer.Member = self.args.MemberName(memberId)
+			}
 		}
 		func() {
 			self.stateLock.Lock()

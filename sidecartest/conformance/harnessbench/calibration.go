@@ -49,14 +49,41 @@ type SettingReport struct {
 	Minutes             float64
 }
 
+// What set the budget of a size's runs (§42.11).
+type BudgetSource string
+
+const (
+	// The passing runs of the calibration round spent more than the tier allows.
+	BudgetSourceCalibrated BudgetSource = "calibrated"
+	// The tier holds: the passing runs stayed under it, or none passed.
+	BudgetSourceTier BudgetSource = "tier"
+	// A local model's runs are bounded by time alone.
+	BudgetSourceTime BudgetSource = "time"
+)
+
+// The limit of a model's runs of one task size, and how it was set: the calibration round's passing runs, the percentile
+// of what they spent, and the tier it is never below.
+type SizeBudget struct {
+	Size                string        `json:"size"`
+	SetBy               BudgetSource  `json:"set_by"`
+	BudgetNanoUsd       uint64        `json:"budget_nano_usd,omitempty"`
+	TierNanoUsd         uint64        `json:"tier_nano_usd,omitempty"`
+	PassingRuns         int           `json:"passing_runs"`
+	PassingSpendNanoUsd uint64        `json:"passing_spend_nano_usd,omitempty"`
+	PassingSpendPercent int           `json:"passing_spend_percent,omitempty"`
+	Duration            time.Duration `json:"duration,omitempty"`
+}
+
 // The result for these exact pins and this default strength. Only a complete calibration may change
 // the paired runner's task budgets. A missing passing sample retains the original size floor.
 type ModelCalibration struct {
-	Provenance      Provenance
-	Strength        Strength
-	Effort          string
-	Efforts         []SettingReport
-	Budgets         SettingReport
+	Provenance Provenance
+	Strength   Strength
+	Effort     string
+	Efforts    []SettingReport
+	Budgets    SettingReport
+	// Each size's limit from here on, small first.
+	Sizes           []SizeBudget
 	settings        scoreSettings
 	pins            Provenance
 	selectedEffort  string
@@ -235,18 +262,30 @@ func CalibrateModel(ctx context.Context, pins Provenance, strength Strength, sup
 	if err != nil {
 		return nil, err
 	}
-	if pins.Billing != BillingLocal {
-		for size, samples := range passing {
+	for _, size := range []taskSize{taskSizeSmall, taskSizeMedium, taskSizeLarge} {
+		samples := passing[size]
+		tier := result.settings.TaskTiers[size]
+		budget := SizeBudget{Size: string(size), PassingRuns: len(samples), SetBy: BudgetSourceTime, Duration: tier.localDuration}
+		if pins.Billing != BillingLocal {
+			budget.SetBy, budget.Duration, budget.TierNanoUsd = BudgetSourceTier, 0, tier.budgetNanoUsd
+		}
+		if pins.Billing != BillingLocal && len(samples) != 0 {
 			slices.Sort(samples)
 			value := samples[(len(samples)*config.PassingPercentile-1)/100]
 			const dollar = uint64(1_000_000_000)
 			if value > math.MaxUint64-(dollar-1) {
 				return nil, errors.New("calibration price overflows the next dollar")
 			}
-			tier := result.settings.TaskTiers[size]
-			tier.budgetNanoUsd = max(tier.budgetNanoUsd, (value+dollar-1)/dollar*dollar)
-			result.settings.TaskTiers[size] = tier
+			budget.PassingSpendNanoUsd, budget.PassingSpendPercent = value, config.PassingPercentile
+			if rounded := (value + dollar - 1) / dollar * dollar; tier.budgetNanoUsd < rounded {
+				tier.budgetNanoUsd, budget.SetBy = rounded, BudgetSourceCalibrated
+				result.settings.TaskTiers[size] = tier
+			}
 		}
+		if pins.Billing != BillingLocal {
+			budget.BudgetNanoUsd = tier.budgetNanoUsd
+		}
+		result.Sizes = append(result.Sizes, budget)
 	}
 	result.runIds, result.profiles = seen, profiles
 	return result, nil
@@ -260,6 +299,17 @@ func (self *ModelCalibration) Limit(taskId string) (RunLimit, bool) {
 		}
 	}
 	return RunLimit{}, false
+}
+
+// The model's budgets by size, as its tag cells take them (§42.11).
+func (self *ModelCalibration) TagBudgets() map[string]int64 {
+	budgets := map[string]int64{}
+	for _, size := range self.Sizes {
+		if size.BudgetNanoUsd != 0 && size.BudgetNanoUsd <= math.MaxInt64 {
+			budgets[size.Size] = int64(size.BudgetNanoUsd)
+		}
+	}
+	return budgets
 }
 
 // The paired runner uses the same calibrated limit on both arms, never limits named by incoming evidence.

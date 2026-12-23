@@ -194,6 +194,7 @@ func (self *MailClient) beginBlockBatch(ctx context.Context, only Id, spamOnly, 
 		if only != (Id{}) {
 			return nil, ErrMailBlockChoice
 		}
+		self.sidecar.noteHeldWait(&HarnessWait{Row: "K-132", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsCall, On: "your Done"})
 		return mailBlockBatchOf(records, true, false), nil
 	}
 	messages, own, ref, err := self.scanBlockMessages(ctx, only)
@@ -329,7 +330,7 @@ func (self *MailClient) finishBlockBatch(ctx context.Context, review string) (*M
 			}
 		}
 	}
-	if err := self.publishMailBlocks(ctx, book); err != nil {
+	if err := self.publishMailChoice(ctx, book); err != nil {
 		return batch, err
 	}
 	self.changedMailBlocks()
@@ -354,7 +355,7 @@ func (self *MailClient) Unblock(ctx context.Context, key string) error {
 	if mailbox, err := self.mailboxId(); err == nil {
 		self.blockCounts(mailbox, self.clock.Now(), 1, 0)
 	}
-	return self.publishMailBlocks(ctx, book)
+	return self.publishMailChoice(ctx, book)
 }
 
 // Wakes the mail component after a choice or a relevant repo change.

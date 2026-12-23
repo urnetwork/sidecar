@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"testing"
 
@@ -311,5 +312,46 @@ func TestMigrateWholeWitnessPlacementReservesTheDestinationBeforeIntake(t *testi
 		http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
 	if repo := fixture.repoObject(legacy); repo.GetState() != protocol.EvsRepoState_EVS_REPO_ARRIVING {
 		t.Fatalf("a late whole placement moved the ordinary reservation: %v", repo)
+	}
+}
+
+// A store that moved away comes back whole into its own tombstone (QD-1559), under another migration alone, once its
+// frees have left nothing of the earlier copy, and keeps the generation floor it moved with.
+func TestMigrateWholeWitnessPlacementReturnsToItsTombstone(t *testing.T) {
+	fixture := newEvsFixture(t)
+	repoId, admin, away, back := testId("returning repo"), testId("returning admin"), testId("the move away"), testId("the move back")
+	token := fixture.token(admin, repoScope(repoId, "admin"))
+	path := "/evs/v1/repos/" + sidecar.EvsKeyId(repoId) + "?migration=whole-"
+	place := func(migrationId sidecar.Id) *httptest.ResponseRecorder {
+		return fixture.serve(http.MethodPut, path+sidecar.EvsKeyId(migrationId), token, nil)
+	}
+	fixture.activeRepo(repoId, admin)
+	fixture.moveOut(repoId, admin, away, protocol.EvsStoreMode_EVS_STORE_ISLAND)
+
+	left := HeadKey(repoId, testId("a ref"))
+	cluster := fixture.rawCluster("meta-1")
+	if _, err := cluster.PutIfNoneMatch(t.Context(), left, []byte("the earlier copy's head"), nil); err != nil {
+		t.Fatal(err)
+	}
+	requireRefusal(t, place(back), http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY)
+	if err := cluster.Delete(t.Context(), left); err != nil {
+		t.Fatal(err)
+	}
+	requireRefusal(t, place(away), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+	// by another admin of the repo than the device that created it, which alone resumes an ordinary create
+	mover := testId("the move back's driver")
+	token = fixture.token(mover, repoScope(repoId, "admin"))
+	fixture.auth.grant(mover, repoId, sidecar.AclEvsAdmin)
+	requireRefusal(t, fixture.serve(http.MethodPut, "/evs/v1/repos/"+sidecar.EvsKeyId(repoId), token, nil),
+		http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+	for range 2 {
+		if result := place(back); result.Code != http.StatusOK {
+			t.Fatalf("the return: %d %s", result.Code, refusalOf(t, result).GetCode())
+		}
+	}
+	repo := fixture.repoObject(repoId)
+	if repo.GetState() != protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING || !bytes.Equal(repo.GetMigrationId(), back.Bytes()) ||
+		repo.GetMovedTo() != protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED || sidecar.EvsRepoOpenArrival(repo) {
+		t.Fatalf("the tombstone turned %v", repo)
 	}
 }

@@ -85,6 +85,10 @@ type ComputeRoute struct {
 	Admission bool
 	// Leaves no service log line: its counts go to metrics alone (§14.2's Logs row, §21.5).
 	NoLog bool
+	// An agents' enclave's incarnation may call it for itself, as its sponsor's spend (§9.4, §11.4): what an agent
+	// there needs to run remote models, search and ask its person for a larger budget, and its own row. Every other
+	// route refuses one, scope: it funds, creates, stops and reads no enclave, and approves nothing.
+	EnclaveCalls bool
 	// The registered handler, nil for a route no area has built yet.
 	handler ComputeHandler
 }

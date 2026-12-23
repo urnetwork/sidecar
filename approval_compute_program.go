@@ -75,14 +75,21 @@ var approvalHarnessLabels = []string{
 	"When busy", "Directory", "Read only", "Run", "Permissions", "Route review",
 }
 
+// The title every reviewed task's action stores, a part of its signed bytes: approvals signed over these words exist, so
+// they stay as they are. A person reads approvalHarnessReviewWords in their place (DESIGN-MCP.md §51.13).
+const approvalHarnessReviewTitle = "Task for an attached session"
+
+// What a card shows for approvalHarnessReviewTitle.
+const approvalHarnessReviewWords = "Task for a connected harness"
+
 // Check the device-only kind-24 variant. Rule 17 is mandatory, including
 // when the classifier would otherwise accept the run. No ordinary agent
 // send can stand in for this action or supply a second recipient.
 func approvalHarnessReviewCheck(action *protocol.CanonicalAction) error {
-	invalid := fmt.Errorf("%w: incomplete attached session review", ErrCanonicalActionInvalid)
+	invalid := fmt.Errorf("%w: incomplete connected harness review", ErrCanonicalActionInvalid)
 	auto, device := action.GetAuto(), action.GetDeviceAction()
 	if auto.GetBasis() != approvalComputeAutoBasisTaint || !slices.Contains(auto.GetRules(), approvalComputeAutoRuleHarnessRun) ||
-		device.GetTitle() != "Task for an attached session" || len(device.GetTaintReasons()) == 0 ||
+		device.GetTitle() != approvalHarnessReviewTitle || len(device.GetTaintReasons()) == 0 ||
 		!utf8.Valid(device.GetBody()) || len(bytes.TrimSpace(device.GetBody())) == 0 || bytes.IndexByte(device.GetBody(), 0) >= 0 ||
 		len(device.GetLines()) != len(approvalHarnessLabels) {
 		return invalid
@@ -135,7 +142,7 @@ func approvalHarnessReviewCheck(action *protocol.CanonicalAction) error {
 // Count the stored fields before protobuf can merge two different reviews.
 // The only repeated values of DeviceActionFields are lines and taint reasons.
 func approvalHarnessReviewStored(stored []byte) error {
-	invalid := fmt.Errorf("%w: ambiguous stored attached session review", ErrCanonicalActionInvalid)
+	invalid := fmt.Errorf("%w: ambiguous stored connected harness review", ErrCanonicalActionInvalid)
 	seen := map[protowire.Number]bool{}
 	for len(stored) > 0 {
 		number, kind, tag := protowire.ConsumeTag(stored)

@@ -90,6 +90,14 @@ func (self *Sidecar) fileTarget(agentId, name string, settings *FileEditorSettin
 	return nil, errHarnessDesignNotAllowed
 }
 
+// The ref the store reads and writes: nil for an address without one, which is the main ref. An empty name is no ref.
+func (self *fileEvsTarget) refName() []byte {
+	if self.ref == "" {
+		return nil
+	}
+	return []byte(self.ref)
+}
+
 // Check the action and the path as the corresponding file operation would.
 func (self *fileEvsTarget) authorize(ctx context.Context, name string, write bool) (*EvsRepo, string, error) {
 	relative, ok := strings.CutPrefix(name, self.remote+"/")
@@ -146,7 +154,7 @@ func (self *fileEvsTarget) read(ctx context.Context, name string) (*fileEditorVe
 	if err != nil {
 		return nil, err
 	}
-	ref := []byte(self.ref)
+	ref := self.refName()
 	names, err := repo.FileNames(ctx, ref, self.git)
 	if err != nil {
 		return nil, fileEvsEditError(err)
@@ -165,6 +173,7 @@ func (self *fileEvsTarget) read(ctx context.Context, name string) (*fileEditorVe
 			return held, nil
 		}
 		out := &fileBoundedContent{limit: self.settings.ReadByteCount}
+		out.buffer.Grow(int(file.Size))
 		info, err := repo.ReadHead(ctx, &EvsReadArgs{RefName: ref, Path: relative, Fresh: true, MaxByteCount: int64(self.settings.ReadByteCount), NoWait: true, Provenance: true}, out)
 		if err != nil {
 			return nil, fileEvsEditError(err)
@@ -210,7 +219,7 @@ func (self *fileEvsTarget) save(ctx context.Context, base *fileEditorVersion, co
 		version := base.link.Version
 		write.IfBaseVersion = &version
 	}
-	result, err := repo.WritePaths(ctx, &EvsWritePathsArgs{RefName: []byte(self.ref), Writes: []*EvsPathWrite{write}})
+	result, err := repo.WritePaths(ctx, &EvsWritePathsArgs{RefName: self.refName(), Writes: []*EvsPathWrite{write}})
 	if err != nil {
 		return nil, fileEvsEditError(err)
 	}

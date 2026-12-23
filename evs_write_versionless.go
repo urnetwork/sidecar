@@ -60,9 +60,13 @@ func (self *EvsClient) SetVersioningRules(rules func(repoId Id, filePath string,
 // The versioning of the version write makes over what the plan read of its path: EvsVersioningFor's answer for these
 // options (evs_plan.go's evsWriteVersioning).
 func (self *EvsWriteOptions) writeVersioning(repo *EvsRepo, plan *EvsWritePlan, write *EvsPathWrite, verified *EvsVerifiedPath) (uint32, error) {
-	admitted := repo.client.Format2Admitted()
+	admitted := plan.admitsFormat2(repo.client)
 	if self.Versioning == EvsVersioningOff && !admitted {
 		return 0, fmt.Errorf("%w: versioning off is format 2's, outside this network's gate", ErrEvsFormatUnsupported)
+	}
+	if self.reservedIndex() && self.Versioning != EvsVersioningOn && !admitted {
+		// never written versioned: every reader ignores such a version, and its writer refuses the path from then on
+		return 0, fmt.Errorf("%w: an index file is format 2's, outside this network's gate", ErrEvsFormatUnsupported)
 	}
 	state, err := repo.client.verifier.config()
 	if err != nil {

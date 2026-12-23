@@ -296,11 +296,11 @@ func urcliDevicePoll(ctx context.Context, env *urcliDeviceEnv, metadata *urcliDe
 }
 
 // ur login --device's ur-cli: an auth key of at most 5 minutes for the daemon, minted under a token the device grant
-// got, and drop, which erases the token and its DPoP key. --invite joins a Team's network, TEAM-M6-04's, and refuses
-// until then, as PKCE's login does.
+// got, and drop, which erases the token and its DPoP key. A Team's invite is accepted on the approval page of PKCE's
+// login alone (§7.5), so --invite is refused here.
 func urcliDeviceLogin(ctx context.Context, cli *urCli, invite string) (authKey string, drop func(), err error) {
 	if invite != "" {
-		return "", nil, errors.New("ur login --invite joins a Team, which is not built yet")
+		return "", nil, errors.New("--invite is accepted in this computer's browser: run ur login --invite without --device")
 	}
 	env, err := newUrcliDeviceEnv(cli)
 	if err != nil {

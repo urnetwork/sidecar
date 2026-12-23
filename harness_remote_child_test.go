@@ -115,6 +115,14 @@ func TestHarnessRemoteChildSettlement(t *testing.T) {
 	for _, cancelled := range []bool{false, true} {
 		_, cancel := context.WithCancel(t.Context())
 		child := &HarnessRemoteChild{cancel: cancel, done: make(chan struct{})}
+		// Without a scheduler's step nobody listens.
+		child.reportHeld()
+		held := 0
+		child.onHeld(func() { held++ })
+		child.reportHeld()
+		if held != 1 {
+			t.Fatal("the host's report was lost")
+		}
 		count := 0
 		callback := func() {
 			select {

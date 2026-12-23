@@ -172,6 +172,8 @@ type ProgramLocalAgent struct {
 	// The id its card and spend go by, which registering its name gave: the Harness's own id for it is new each run.
 	// Zero where it registered none.
 	cardId Id
+	// When its run started, zero before its first prompt.
+	started time.Time
 	// Zero for an agent of no program.
 	Program Id
 	Model   string
@@ -207,6 +209,8 @@ type ProgramListSchedule struct {
 	// Zero where the schedule has no next run.
 	NextRun     time.Time `json:"next_run"`
 	LastOutcome string    `json:"last_outcome,omitempty"`
+	// What a template's last finished run came to (§41.8), nil for any other program.
+	LastResult *ProgramTemplateRunResult `json:"last_result,omitempty"`
 	// A run waits on WaitsOn, an approval or a raise, and lists first.
 	Paused  bool   `json:"paused"`
 	WaitsOn string `json:"waits_on,omitempty"`
@@ -396,6 +400,8 @@ type ProgramPage struct {
 	// failed and blocked items; nil where the agents' cards were not read, or no plan is readable.
 	Status *ProgramStatus     `json:"status,omitempty"`
 	Work   *AgentWorkSnapshot `json:"work,omitempty"`
+	// The devices its status counts as offline, for the page to name.
+	Unreachable []ProgramListPlace `json:"unreachable,omitempty"`
 }
 
 // An agent Stop could not reach from this device.
@@ -566,13 +572,27 @@ type programLiveAgent struct {
 	check      *AgentStatusCheck
 	measured   *AgentWorkMember
 	local      *ProgramLocalAgent
+	// An earlier run on this device of an agent whose card tells of a later one.
+	earlier bool
 }
 
 // Merges cards and this device's agents by the id each registered, this device's Harness deciding whether its own
-// agents run.
+// agents run. Each run started here of one agent shares the card its name registered: the card stands for the latest of
+// them, and each other is a run of its own.
 func (self *ProgramList) liveAgents(read *programListRead) []*programLiveAgent {
 	agents := []*programLiveAgent{}
 	byId := map[Id]*programLiveAgent{}
+	latest := map[Id]*ProgramLocalAgent{}
+	for _, local := range read.local {
+		if local == nil {
+			continue
+		}
+		held := latest[local.registeredId()]
+		if held == nil || local.Running && !held.Running ||
+			local.Running == held.Running && 0 < cmp.Or(local.started.Compare(held.started), local.RunId.Cmp(held.RunId)) {
+			latest[local.registeredId()] = local
+		}
+	}
 	for _, card := range read.agents {
 		if card == nil {
 			continue
@@ -592,11 +612,16 @@ func (self *ProgramList) liveAgents(read *programListRead) []*programLiveAgent {
 		if local == nil {
 			continue
 		}
-		cardId := local.cardId
-		if cardId == (Id{}) {
-			cardId = local.AgentId
+		row := &programLiveAgent{
+			name: local.Name, agentId: local.AgentId, program: local.Program, model: local.Model, running: local.Running,
+			place: self.placeOf(self.sources.SidecarId, "", false), runId: local.RunId, started: local.started, local: local, measured: local.Measured,
 		}
-		if agent, ok := byId[cardId]; ok && agent.place.Kind == ProgramPlaceThisDevice {
+		if agent, ok := byId[local.registeredId()]; ok && agent.place.Kind == ProgramPlaceThisDevice {
+			if latest[local.registeredId()] != local {
+				row.parent, row.earlier = agent.parent, true
+				agents = append(agents, row)
+				continue
+			}
 			// this device's Harness knows its own agents' state, run and measure, and its own program for each
 			agent.running, agent.program = local.Running && !agent.retired, local.Program
 			agent.local, agent.measured = local, local.Measured
@@ -607,14 +632,23 @@ func (self *ProgramList) liveAgents(read *programListRead) []*programLiveAgent {
 				}
 				agent.runId = local.RunId
 			}
+			if !local.started.IsZero() {
+				// the card keeps the time its name was first registered
+				agent.started = local.started
+			}
 			continue
 		}
-		agents = append(agents, &programLiveAgent{
-			name: local.Name, agentId: local.AgentId, program: local.Program, model: local.Model, running: local.Running,
-			place: self.placeOf(self.sources.SidecarId, "", false), runId: local.RunId, local: local, measured: local.Measured,
-		})
+		agents = append(agents, row)
 	}
 	return agents
+}
+
+// The id its card goes by, the Harness's own where it registered none.
+func (self *ProgramLocalAgent) registeredId() Id {
+	if self.cardId != (Id{}) {
+		return self.cardId
+	}
+	return self.AgentId
 }
 
 // A card's status reads as running: working, waiting or blocked, and younger than StatusStaleAfter.
@@ -660,7 +694,7 @@ func (self *ProgramList) row(read *programListRead, version *ProgramVersion, age
 		if agent.program != program.Id {
 			continue
 		}
-		if !agent.retired {
+		if !agent.retired && (!agent.earlier || agent.running) {
 			standing += 1
 		}
 		if !agent.started.IsZero() && (row.LastRun == nil || row.LastRun.Before(agent.started)) {
@@ -1014,7 +1048,8 @@ func programRunsOf(read *programListRead, agents []*programLiveAgent, owner bool
 			charge = &total
 		}
 		var today, window *int64
-		if read.spend != nil {
+		if read.spend != nil && !root.earlier {
+			// an agent's day is counted once, on its latest run
 			today, window = new(int64), new(int64)
 		}
 		seen := map[string]bool{}
@@ -1022,7 +1057,8 @@ func programRunsOf(read *programListRead, agents []*programLiveAgent, owner bool
 		for 0 < len(queue) {
 			agent := queue[0]
 			queue = queue[1:]
-			if seen[agent.name] {
+			if seen[agent.name] || agent.measured != nil && root.measured != nil && agent.measured.ScopeRunId != root.measured.ScopeRunId {
+				// listed already, or launched by another run of this entry agent
 				continue
 			}
 			seen[agent.name] = true

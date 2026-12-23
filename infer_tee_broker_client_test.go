@@ -183,6 +183,42 @@ func TestTeeBrokerClientPreparesUnderTheCatalogVersion(t *testing.T) {
 	if err := proto.Unmarshal(broker.seen()[1].body, sent); err != nil || len(sent.GetAgentId()) != 0 {
 		t.Fatalf("a call without an agent named %x", sent.GetAgentId())
 	}
+	if sent.GetNonceAuthority() != protocol.InferNonceAuthority_INFER_NONCE_AUTHORITY_UNSPECIFIED {
+		t.Fatalf("a prepare that asks for no evidence named the authority %s", sent.GetNonceAuthority())
+	}
+}
+
+// A prepare that asks for the broker's beacon evidence says so on the wire, and reads an answer as large as the
+// evidence a device takes, past the bound of every other compute answer; the one that asks for none does not.
+func TestTeeBrokerClientAsksForBeaconEvidence(t *testing.T) {
+	clock := newTestEnvelopeClock()
+	settings := DefaultInferSettings()
+	document := bytes.Repeat([]byte{7}, settings.ComputeServiceAnswerMaxByteCount+1)
+	broker := newTestComputeBroker(t, func(index int, request *testComputeRequest, writer http.ResponseWriter) {
+		testComputeAnswer(writer, &protocol.InferPrepareAnswer{
+			NonceLifetimeMs: 1000,
+			NonceAuthority:  protocol.InferNonceAuthority_INFER_NONCE_AUTHORITY_BEACON,
+			BeaconEvidence:  []*protocol.InferBeaconEvidence{{InstanceId: "instance-1", Round: 9, RoundSignature: []byte{1}, Document: document}},
+		}, clock.Now())
+	})
+	client := newTestTeeBrokerClient(t, broker, &testComputeCredentials{tokens: []string{"token-1"}}, nil, clock)
+	request := &inferTeePrepareRequest{Name: "chutes-synth-27b-off", RequestId: Id{0x51}, PolicyVersion: 3, NonceAuthority: inferTeeNonceAuthorityBeacon}
+	answer, err := client.Prepare(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if answer.NonceAuthority != inferTeeNonceAuthorityBeacon || len(answer.Beacon) != 1 || !bytes.Equal(answer.Beacon[0].Document, document) {
+		t.Fatalf("prepare answered %d records under %q", len(answer.Beacon), answer.NonceAuthority)
+	}
+	sent := &protocol.InferPrepareRequest{}
+	if err := proto.Unmarshal(broker.seen()[0].body, sent); err != nil ||
+		sent.GetNonceAuthority() != protocol.InferNonceAuthority_INFER_NONCE_AUTHORITY_BEACON {
+		t.Fatalf("prepare asked %v: %v", sent, err)
+	}
+	request.NonceAuthority = inferTeeNonceAuthorityDevice
+	if _, err := client.Prepare(context.Background(), request); err == nil {
+		t.Fatal("a prepare that asked for no evidence read an answer past the compute answer's bound")
+	}
 }
 
 // A buffered call's invoke is one request carrying the call's header in Ur-Compute-Infer, unpadded base64url of its

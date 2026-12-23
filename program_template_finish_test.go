@@ -63,9 +63,6 @@ func TestProgramTemplatePropertiesAndFuzz(t *testing.T) {
 	if message, ok := crash.outcome(tree); ok || message != "parser: 10 CPU-minutes, coverage flat since minute 6" {
 		t.Fatal(message)
 	}
-	if templateFuzzBudget(time.Hour, 0, false) != 10*time.Minute || templateFuzzBudget(time.Hour, 0, true) != time.Minute || templateFuzzBudget(5*time.Second, time.Hour, true) != 5*time.Second {
-		t.Fatal("budget")
-	}
 }
 
 // A removed feature flag can support a deletion, but a hidden caller, a

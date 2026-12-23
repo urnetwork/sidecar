@@ -95,8 +95,46 @@ func TestThreadWorkspaceRefusalKeepsTheOnlyCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	world.agent.Close()
-	if got, err := os.ReadFile(path); err != nil || string(got) != "only copy" {
-		t.Fatalf("unsent workspace %q: %v", got, err)
+	for _, ended := range []string{"agent", "Harness"} {
+		if got, err := os.ReadFile(path); err != nil || string(got) != "only copy" {
+			t.Fatalf("unsent workspace after its %s closed %q: %v", ended, got, err)
+		}
+		world.world.harness.Close()
+	}
+}
+
+// A workspace that could not be saved at its run's end, as while the store is out of reach, is tried again until it can
+// be, then removed.
+func TestThreadWorkspaceSavedOnceTheStoreAnswers(t *testing.T) {
+	world := newHarnessThreadTestWorld(t, true)
+	threads := world.world.harness.threads
+	folder := world.agent.(*harnessAgent).workspace.HostPath()
+	world.agent.Close()
+	if _, err := os.Stat(world.clone); err != nil {
+		t.Fatalf("the unsaved workspace: %v", err)
+	}
+	// its work reaches the remote, so the next attempt finds nothing unsaved
+	threadTestGit(t, world.clone, "checkout", "-q", "main")
+	threadTestGit(t, world.clone, "merge", "-q", "--ff-only", "fix-cache")
+	threadTestGit(t, world.clone, "push", "-q", "origin", "main", "fix-cache")
+	world.world.clock.Advance(threads.store.Settings().WorkspaceRetry)
+	threads.kept.Wait()
+	if _, err := os.Stat(folder); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the saved workspace still stands: %v", err)
+	}
+}
+
+// Work that no attempt can save, a stash, stays where it is and is not tried again.
+func TestThreadWorkspaceWithAStashIsNotTriedAgain(t *testing.T) {
+	world := newHarnessThreadTestWorld(t, true)
+	threadTestWrite(t, world.clone, "cache.txt", "stashed\n")
+	threadTestGit(t, world.clone, "stash", "-q")
+	world.agent.Close()
+	if _, err := os.Stat(world.clone); err != nil {
+		t.Fatalf("the workspace that holds a stash: %v", err)
+	}
+	if world.world.harness.threads.keptCtx != nil {
+		t.Fatal("the Harness tries to save the stash again")
 	}
 }
 

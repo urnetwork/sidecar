@@ -118,11 +118,12 @@ const (
 )
 
 // The send calls (STORAGE-814.md T77), each a route under MailRemoteRoutePrefix beside send: identifiers, format values
-// both ends share. None is cached: a send's mode, check and result are asked as they stand, and the rest are acts.
+// both ends share. None is cached: a send's mode, check, result and list are asked as they stand, and the rest are acts.
 const (
 	MailRemoteCallSendMode     = "send_mode"
 	MailRemoteCallCheckSend    = "check_send"
 	MailRemoteCallSendResult   = "send_result"
+	MailRemoteCallSends        = "sends"
 	MailRemoteCallFileSent     = "file_sent"
 	MailRemoteCallOutcomes     = "outcomes"
 	MailRemoteCallFileOutcomes = "file_outcomes"
@@ -132,7 +133,7 @@ const (
 // Whether call is one of the send calls.
 func mailRemoteSendCallKnown(call string) bool {
 	switch call {
-	case MailRemoteCallSendMode, MailRemoteCallCheckSend, MailRemoteCallSendResult, MailRemoteCallFileSent, MailRemoteCallOutcomes,
+	case MailRemoteCallSendMode, MailRemoteCallCheckSend, MailRemoteCallSendResult, MailRemoteCallSends, MailRemoteCallFileSent, MailRemoteCallOutcomes,
 		MailRemoteCallFileOutcomes, MailRemoteCallFileDsn:
 		return true
 	}

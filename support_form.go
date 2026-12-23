@@ -48,8 +48,8 @@ const (
 	SupportRefusalNoHost SupportRefusal = "no_host"
 	// A person's message the scan warned on, which the person has not confirmed.
 	SupportRefusalSecretWarned SupportRefusal = "secret_warned"
-	// An agent's enumerated report, which needs FB section 5's feedback.auto grant, a person's per network or per agent,
-	// that nothing builds yet (FB's G3): refused until it is (support_report.go).
+	// An agent's enumerated report without FB section 5's feedback.auto grant that covers it, the person's for the
+	// network or for that agent (support_auto.go).
 	SupportRefusalGrantRequired SupportRefusal = "grant_required"
 	// A review's rating outside 1 to 5, or a rating or worked on a message of another kind (§51.24).
 	SupportRefusalRating SupportRefusal = "rating_refused"
@@ -238,13 +238,6 @@ func supportFileTypeOf(head []byte, text bool) (uint32, bool) {
 		return supportFileTypeText, true
 	}
 	return 0, false
-}
-
-// A file type's word, as a body and a card name it.
-var supportFileTypeNames = map[uint32]string{
-	supportFileTypeText: "text",
-	supportFileTypePng:  "png",
-	supportFileTypeJpeg: "jpeg",
 }
 
 // Additional secrets a host supplies to the scan. Sidecar.SecretMatcher reads

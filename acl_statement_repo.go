@@ -8,7 +8,10 @@
 //	                that member's Team scope's own, owner-bound to it: a device that writes no config heads always
 //	                (QD-1093), a config writer once the network's stands (QD-1108; aclNetworkMailcfgStands); vault,
 //	                mailbox and secret, and the agent_repos feature's agents and agent (DESIGN-COMPUTE §20.4): a
-//	                consented device of the owner, its member; directory: a config writer, once per network, and at
+//	                consented device of the owner, its member, and for an agent repo an agents' enclave too, while
+//	                it reads its sponsor's vault, the repo its sponsor's and administered by the sponsor's devices
+//	                alone, one standing for each label of an incarnation's (DESIGN-COMPUTE §16.6); directory: a
+//	                config writer, once per network, and at
 //	                api alone the team tier (AclStatementNeedsTeamTier); listeners, the listeners feature's
 //	                (DESIGN-COMPUTE §26.6): a config writer, once per network, deleted or not, in a personal network
 //	                as in a Team, only past the base that turns the feature on (configAclListenersFeature), which
@@ -161,7 +164,7 @@ func (self *AclState) statementRepo(repoIdBytes []byte) (*aclRepoState, error) {
 
 // Whether the signer counts as the repo's admin at position: in its admins and standing, and in the directory, where
 // every config writer is one too, consented; in an owner-bound repo, a Team scope's own mailcfg included (QD-1107), a
-// consented device of the owner (§8.8).
+// consented device of the owner (§8.8); in the network's admin inbox a device of an Owner or Admin (administeredBy).
 func (self *AclState) repoAdminSigner(repo *aclRepoState, signer *aclSidecarState, position uint64) bool {
 	switch {
 	case repo.kind == protocol.RepoKind_REPO_KIND_DIRECTORY:
@@ -174,7 +177,7 @@ func (self *AclState) repoAdminSigner(repo *aclRepoState, signer *aclSidecarStat
 	case repo.kind == protocol.RepoKind_REPO_KIND_CONFIG:
 		return false
 	}
-	return repo.admins[signer.id] && !signer.readOnly
+	return repo.administeredBy(signer) && !signer.readOnly
 }
 
 // Whether a rule in force gives the sidecar admin on the repo or on evs:*, within §8.6's ceiling: what lets a tagged
@@ -285,7 +288,7 @@ func aclRepoLabelMacFits(kind protocol.RepoKind, labelMac []byte) bool {
 
 // RepoCreate: who may create this kind and inbox role, becoming its admin.
 func (self *AclState) checkRepoCreate(statement *AclStatement, create *protocol.RepoCreate) (*AclStatementVerdict, error) {
-	signer, err := self.statementSigner(statement)
+	signer, err := self.repoCreateSigner(statement, create.GetKind())
 	if err != nil {
 		return nil, err
 	}
@@ -348,8 +351,19 @@ func (self *AclState) checkRepoCreate(statement *AclStatement, create *protocol.
 	case protocol.RepoKind_REPO_KIND_VAULT, protocol.RepoKind_REPO_KIND_MAILBOX, protocol.RepoKind_REPO_KIND_SECRET,
 		protocol.RepoKind_REPO_KIND_AGENTS, protocol.RepoKind_REPO_KIND_AGENT:
 		// an agents or agent repo is its creator's member's, as a mailbox is (DESIGN-COMPUTE §20.4): the member's first
-		// agents repo in log order is its agents repo (AclState.AgentsRepo). A tagged creator's agent repo, a cloud
-		// agent's or an enclave's, waits for the enclaves feature's evs_member (CACL-M14-01)
+		// agents repo in log order is its agents repo (AclState.AgentsRepo). An agents' enclave creates its own agents'
+		// repos too, bound to its sponsor, whose devices administer them (§16.6's evs_member; D-CACL-7)
+		if kind == protocol.RepoKind_REPO_KIND_AGENT && configRowEnclave(signer.facts.Row) {
+			if !self.bindEnclaveAgentRepo(verdict, signer) {
+				return nil, fmt.Errorf("%w: no device of the enclave's sponsor administers the repo", ErrConfigAuthority)
+			}
+			// one standing repo for each agent it runs: two sends at once, or a daemon restarted before it read its own
+			// entry back, file a second RepoCreate, which would leave the sponsor a repo no card names
+			if standingId, found := self.EnclaveAgentRepo(signer.id, create.GetLabelMac()); found {
+				return nil, fmt.Errorf("%w: the enclave's agent has its repo %s", ErrConfigRule, standingId)
+			}
+			return verdict, nil
+		}
 		if signer.class != AclSubjectClassMemberDevice || !self.consentedSignerAt(signer, signer.memberId, statement.N) {
 			return nil, fmt.Errorf("%w: only a consented device of its owner creates a %s repo", ErrConfigAuthority, kind)
 		}
@@ -377,6 +391,38 @@ func (self *AclState) checkRepoCreate(statement *AclStatement, create *protocol.
 		return nil, fmt.Errorf("%w: a RepoCreate of kind %d", ErrConfigRule, kind)
 	}
 	return verdict, nil
+}
+
+// A RepoCreate's signer: statementSigner's, and for an agent repo an agents' enclave too (DESIGN-COMPUTE §16.6, §20.5;
+// D-CACL-7), the one access-log statement its row signs. It signs one while it reads and writes its sponsor's repos
+// itself: inside its signed interval, standing, and admitted by a device of its sponsor whose consent still counts.
+func (self *AclState) repoCreateSigner(statement *AclStatement, kind protocol.RepoKind) (*aclSidecarState, error) {
+	if kind != protocol.RepoKind_REPO_KIND_AGENT || len(statement.Signers) != 1 || statement.Signers[0].Kind != ConfigSignerSidecar {
+		return self.statementSigner(statement)
+	}
+	sidecar := self.sidecarState(statement.Signers[0].SidecarId)
+	if sidecar == nil || !configRowEnclave(sidecar.facts.Row) {
+		return self.statementSigner(statement)
+	}
+	if !sidecar.holdsSponsorVault(statement.TimeMs) {
+		return nil, fmt.Errorf("%w: an enclave creates an agent repo only while its sponsor's admission stands", ErrConfigAuthority)
+	}
+	return sidecar, nil
+}
+
+// Binds an enclave's agent repo to its sponsor: the owner, the owner's consented devices, and as admins those of them
+// whose admission is config_signer's (§16.6). A suspended one is among them, its acts waiting for its Unsuspend as
+// every admin's do. False where there is none. The check and its re-application over a base both ask it.
+func (self *AclState) bindEnclaveAgentRepo(verdict *AclStatementVerdict, enclave *aclSidecarState) bool {
+	verdict.MemberId = enclave.memberId
+	verdict.ConsentedSidecarIds = self.consentedSidecarIds(enclave.memberId)
+	verdict.AdminSidecarIds = []Id{}
+	for _, sidecarId := range verdict.ConsentedSidecarIds {
+		if aclConfigSignerAdmission(self.sidecarState(sidecarId)) {
+			verdict.AdminSidecarIds = append(verdict.AdminSidecarIds, sidecarId)
+		}
+	}
+	return enclave.memberId != (Id{}) && 0 < len(verdict.AdminSidecarIds)
 }
 
 // RepoAdmin{repo_id, sidecar_id, add | remove}.

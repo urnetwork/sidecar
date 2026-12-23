@@ -441,7 +441,7 @@ func (self *harnessBareContainer) Exec(ctx context.Context, spec *EnclaveContain
 	process := &testHarnessBashProcess{exited: make(chan struct{})}
 	switch {
 	case len(self.commands) == 1:
-		fmt.Fprint(spec.Stdout, "Linux\nLayout\ngo.mod\nTools\n")
+		fmt.Fprint(spec.Stdout, "go\nLinux\nLayout\ngo.mod\nTools\n")
 	case !slices.Contains(spec.Argv, "-n"):
 		fmt.Fprint(spec.Stderr, "/bin/bash: line 1: go: command not found")
 		process.exit(harnessExitNotFound)
@@ -451,7 +451,8 @@ func (self *harnessBareContainer) Exec(ctx context.Context, spec *EnclaveContain
 }
 
 // HSTR-10. A test whose program the enclave lacks shows nothing of the work, so the run ends once, not checked, and says
-// why. A report that claims the tests passed is still sent back.
+// why. A report that claims the tests passed is still sent back, and once it claims nothing, a run that started no command
+// has nothing to check.
 func TestHarnessAmplifierTestProgramMissing(t *testing.T) {
 	for _, claims := range []bool{false, true} {
 		router := newHarnessScriptedRouter(t)
@@ -477,7 +478,11 @@ func TestHarnessAmplifierTestProgramMissing(t *testing.T) {
 				event.Decode("checkDetail", &detail)
 			}
 		}
-		if check != "none" || detail != "the tests could not run: go is not installed" {
+		want := "the tests could not run: go is not installed"
+		if claims {
+			want = "no independently checkable result"
+		}
+		if check != "none" || detail != want {
 			t.Errorf("claimed %t: the run ended %q, %q", claims, check, detail)
 		}
 	}

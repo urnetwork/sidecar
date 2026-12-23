@@ -46,24 +46,35 @@ var redactRules = []*redactRule{
 		keywords: []string{"-----begin"},
 		pattern:  "(?i)-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----[\\s\\S-]{64,}?KEY(?: BLOCK)?-----",
 	},
-	// one a payload cut before its END: the header and the base64 that follows it
+	// one a payload cut before its END: the header and the base64 that follows it. It stops at the five hyphens of an
+	// END line, which it takes, since what follows a whole block is not the key's.
 	{
 		id:       "private-key",
 		keywords: []string{"-----begin"},
-		pattern:  "(?i)-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----[A-Za-z0-9+/=\\s:,-]{16,}",
+		pattern: "(?i)-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----(?:-{0,4}[A-Za-z0-9+/=\\s:,]){16,}" +
+			"(?:-----END[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----)?",
 	},
-	// §16.7's JWTs, gitleaks' jwt
+	// §16.7's JWTs, gitleaks' jwt, whose value takes a backslash before a slash alone: in JSON text any other opens an
+	// escape after the token, such as the line break before the next word, and the token with that word would be a new
+	// value of the list
 	{
 		id:       "jwt",
 		keywords: []string{"ey"},
-		pattern:  "\\b(ey[a-zA-Z0-9]{17,}\\.ey[a-zA-Z0-9\\/\\\\_-]{17,}\\.(?:[a-zA-Z0-9\\/\\\\_-]{10,}={0,2})?)" + redactTokenEnd,
-		entropy:  3,
+		pattern: "\\b(ey[a-zA-Z0-9]{17,}\\.ey(?:[a-zA-Z0-9/_-]|\\\\/){17,}\\.(?:(?:[a-zA-Z0-9/_-]|\\\\/){10,}={0,2})?)" +
+			"(?:[\\x60'\"\\s;\\\\]|$)",
+		entropy: 3,
 	},
 	// URnetwork's auth key with any client-only #bundle, whole (§7.8): ur-authkey-<id>-<secret>[#<bundle>]
 	{
 		id:       "ur-authkey",
 		keywords: []string{"ur-authkey-"},
 		pattern:  "ur-authkey-[A-Za-z0-9_#-]+",
+	},
+	// A Team invite's link with its client-only part, or its bearer alone (§7.5): ur-invite-<id>-<secret>[#<fragment>]
+	{
+		id:       "ur-invite",
+		keywords: []string{"ur-invite-"},
+		pattern:  "ur-invite-[a-z2-7]{26}-[A-Za-z0-9_#-]+",
 	},
 	// URnetwork's API key (§7.8)
 	{

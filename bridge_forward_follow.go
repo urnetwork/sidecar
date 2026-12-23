@@ -28,7 +28,7 @@
 //	groups                        the config repo's groups a re-form led the Forwarder through, 16 bytes each, the
 //	                              last the one it lists generations in; absent before one (bridge_forward_keys.go)
 //	compiled                      the newest compile the sink took (bridge_forward_compile.go)
-//	bindings.json                 the binding cache (bridge_compile_local.go)
+//	bindings                      the binding cache (bridge_compile_local.go), whose bindings.json is no name here
 //
 // A page's rows are held whole as api answers them, and a head's files whole as its reader answers them, but for its
 // signing keys, which go one at a time to keys/: streaming both through the store is the review phase's
@@ -64,6 +64,7 @@ const (
 	forwarderGenerationPrefix = "gen/"
 	forwarderPoisonedPrefix   = "poisoned/"
 	forwarderCompiledName     = "compiled"
+	forwarderBindingsName     = "bindings"
 	// the signing keys its compiles have used, one a key named by its hash in hex (Forwarder.signingKeys)
 	forwarderSigningKeyPrefix = "keys/"
 	// the digits a position, a version or a generation is written in, so names sort in number order
@@ -481,8 +482,7 @@ func (self *Forwarder) follow() error {
 	// Also compare the role's paired reach answers with those the last compile used. They can change at the same pin.
 	pairedChanged := false
 	if self.compiled != nil {
-		community, data, err := self.args.Community.pairedSnapshot()
-		digest := forwarderCommunityPairedDigest(community, data)
+		digest, err := self.args.Community.pairedDigest()
 		pairedChanged = err == nil && !bytes.Equal(self.compiled.CommunityPairedDigest, digest)
 	}
 	// The ledger can first discover a sealed address's generation after the compile's GKM lookup. When

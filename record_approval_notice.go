@@ -498,6 +498,12 @@ func (self *RecordApprovals) approvalPhoneLogs() ([]ApprovalPhoneLog, error) {
 	return logs, nil
 }
 
+// Asks the push loop for the author's vault where no device has made it, and says whether it is still to be made: see
+// record_approval_app.go's phone row.
+func (self *RecordApprovals) AskVault() bool {
+	return self.writer.askVault()
+}
+
 // A phone's check of vaultId's notices against its requests (record_approval_notice.go's phone row):
 // ErrApprovalNoticeUnbound while the record has made no notices part or bound no vault.
 func (self *RecordApprovals) CheckNotices(ctx context.Context, vaultId Id) (*ApprovalNoticesChecked, error) {

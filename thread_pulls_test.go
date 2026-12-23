@@ -198,6 +198,55 @@ func TestThreadPullRequestClosedUnmergedStaysUntilConfirmed(t *testing.T) {
 	}
 }
 
+// What the person dropped stays dropped while its branch stands unmoved, with its pull request on the host or without.
+// Another pull request of the branch is not what they dropped, and opens a thread.
+func TestThreadDroppedStaysUntilAnotherPullRequest(t *testing.T) {
+	fixture := newThreadPullsWorld(t)
+	tip := fixture.oid(fixture.branch("export", fixture.clock.Now()))
+	fixture.git("push", "-q", "-u", "origin", "export")
+	main := fixture.oid(fixture.git("rev-parse", "main"))
+	host := &ThreadRemoteSnapshot{DefaultBranch: "main", Heads: map[string]EvsGitOid{"main": main, "export": tip}}
+	counted := func() []*Thread {
+		t.Helper()
+		fixture.scan()
+		versions, err := fixture.store.List(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		open := []*Thread{}
+		for _, version := range versions {
+			if version.Thread.State.Counted() {
+				open = append(open, version.Thread)
+			}
+		}
+		return open
+	}
+	for _, pull := range []string{"", "#7", "#8"} {
+		// the last drop is the one that counts
+		fixture.clock.Advance(time.Minute)
+		if pull != "" {
+			host.PullRequests = []ThreadPullRequest{{Id: pull, Branch: "export", Tip: tip, WaitsOn: ThreadWaitsOnReviewer}}
+			fixture.snapshot = host
+		}
+		open := counted()
+		if len(open) != 1 || open[0].Where.PullRequest != pull {
+			t.Fatalf("the branch with pull request %q left %+v", pull, open)
+		}
+		drop := &ThreadClose{By: ThreadCloserPerson, Evidence: ThreadEvidenceDropped, AtMillis: 1}
+		if _, err := fixture.store.Close(context.Background(), open[0].Id, ThreadStateDropped, drop, RecordSourceApprover); err != nil {
+			t.Fatal(err)
+		}
+		if again := counted(); len(again) != 0 {
+			t.Fatalf("dropped with pull request %q, and back unmoved: %+v", pull, again[0])
+		}
+		// out of the host's reach the scan sees the branch alone
+		fixture.snapshot = nil
+		if again := counted(); len(again) != 0 {
+			t.Fatalf("dropped with pull request %q, and back as its branch: %+v", pull, again[0])
+		}
+	}
+}
+
 // A branch that was pushed, proposed and refused between two scans was never a pull request here, and its thread still
 // says who closed it.
 func TestThreadBranchWhosePullRequestWasClosedBetweenScans(t *testing.T) {

@@ -309,9 +309,10 @@ func TestFakeUsdcRailDeliversOnePaymentTwice(t *testing.T) {
 			Account string `json:"account"`
 		} `json:"accountData"`
 		TokenTransfers []struct {
-			Mint          string  `json:"mint"`
-			ToUserAccount string  `json:"toUserAccount"`
-			TokenAmount   float64 `json:"tokenAmount"`
+			Mint            string  `json:"mint"`
+			FromUserAccount string  `json:"fromUserAccount"`
+			ToUserAccount   string  `json:"toUserAccount"`
+			TokenAmount     float64 `json:"tokenAmount"`
 		} `json:"tokenTransfers"`
 	}{}
 	connect.AssertEqual(t, json.Unmarshal(bodies[0], &transactions), nil)
@@ -319,6 +320,9 @@ func TestFakeUsdcRailDeliversOnePaymentTwice(t *testing.T) {
 	connect.AssertEqual(t, transactions[0].AccountData[2].Account, "synthetic-reference")
 	connect.AssertEqual(t, transactions[0].TokenTransfers[0].TokenAmount, 25.0)
 	connect.AssertEqual(t, transactions[0].TokenTransfers[0].ToUserAccount, "synthetic-recipient")
+	connect.AssertNotEqual(t, rail.Sender(signature), "")
+	connect.AssertEqual(t, transactions[0].TokenTransfers[0].FromUserAccount, rail.Sender(signature))
+	connect.AssertEqual(t, rail.Sender("unknown"), "")
 	if _, err := rail.Pay("", "", 1); !errors.Is(err, ErrFakeStoreState) {
 		t.Fatalf("a payment to no one: %v", err)
 	}

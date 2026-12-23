@@ -273,6 +273,43 @@ func (self *harnessAgent) observeDeadlineSteps(ctx context.Context) error {
 	return nil
 }
 
+// When the one step the agent itself has under way should end: its estimate from the step's start, corrected as the
+// forecast's is. Zero where it has no such step or several, where the step names no estimate, and once it has run past
+// it: nothing then says how long the agent's wait on its work lasts.
+func (self *harnessAgent) stepDue(now time.Time) time.Time {
+	if self.run == nil {
+		return time.Time{}
+	}
+	plan, _ := self.run.work.deadlinePlan()
+	if plan == nil {
+		return time.Time{}
+	}
+	doing := []string{}
+	for _, step := range plan.Steps {
+		if step.State == AgentWorkDoing && step.Agent == nil {
+			doing = append(doing, step.Id)
+		}
+	}
+	if len(doing) != 1 {
+		return time.Time{}
+	}
+	sample, started := func() (harnessDurationSample, bool) {
+		self.deadline.lock.Lock()
+		defer self.deadline.lock.Unlock()
+		sample, started := self.deadline.started[doing[0]]
+		return sample, started
+	}()
+	if !started {
+		return time.Time{}
+	}
+	percent := self.harness.durations.correction(sample.Key, self.harness.settings.Deadline.HistoryCount, self.controls.DeadlineEstimatePercent)
+	due := sample.Start.Add(harnessCorrectedMinutes(sample.Estimate, percent))
+	if !due.After(now) {
+		return time.Time{}
+	}
+	return due
+}
+
 // A clone preserves the model's original graph for the plan and its checks.
 func (self *harnessAgent) correctedPath(plan *AgentWorkPlan) time.Duration {
 	if plan == nil || len(plan.Steps) == 0 {

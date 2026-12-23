@@ -92,6 +92,15 @@ type SupportSettings struct {
 	// Messages waiting in the outbox: 10 an agent and 50 the device (§28.14), past which a send is support_queue_full.
 	OutboxAgentMaxCount  int
 	OutboxDeviceMaxCount int
+	// The updates that wait to be written into the inboxes of the agents they name (§28.9, agents_support.go): 256,
+	// SkillSettings.OutboxMaxCount, past which the inbox's own outbox would hold no more.
+	NoticeQueueMaxCount int
+	// How long one read or change of the person's switches in their vault may take, and how long a caller waits for a
+	// read before it goes on with what this device last read (support_person_key.go).
+	PersonKeyTimeout time.Duration
+	PersonKeyWait    time.Duration
+	// The updates kept for a watch between its calls (support_updates.go).
+	WatchUpdateMaxCount int
 	// One bundle a network every 5 minutes, the server's rule today (§28.14).
 	BundleMinInterval time.Duration
 	// The outbox's retries: after 1 minute, then twice as long each time up to an hour, for 7 days, FB's retry window,
@@ -128,9 +137,11 @@ type SupportSettings struct {
 	BundleDocumentMaxByteCount int64
 	// The times a page of the person's conversation or their read mark (support_reading.go), or a Send or the outbox's
 	// pass (support_state.go's write owner), takes its store's scope (support_sent_bundle.go) before it answers
-	// ErrSupportUnavailable: 4. A scope refuses at once, without waiting, while an enrollment, keychain or document
-	// step holds one of its locks. A captured operation keeps that owner, and each later check of it, a write's rename
-	// among them, takes the same count of tries for a lock held; a non-positive count takes one attempt.
+	// ErrSupportUnavailable: 40, a second in all, since a client generation's start takes these locks one after another
+	// and its writes may each wait for a slow disk. A scope refuses at once, without waiting, while an enrollment,
+	// keychain or document step holds one of its locks. A captured operation keeps that owner, and each later check of
+	// it, a write's rename among them, takes the same count of tries for a lock held; a non-positive count takes one
+	// attempt.
 	ScopeAttemptCount int
 	// The wait between two such attempts, on the client's clock: 25 ms, past a keychain or document write's sync. Zero
 	// tries again at once, for a host whose clock moves only when a test moves it.
@@ -138,6 +149,24 @@ type SupportSettings struct {
 	// The items a page of the person's conversation holds when its caller names no count (AN-46): 50, a screen's
 	// scroll or two.
 	PageItemCount int
+
+	// Automatic reports (support_auto.go; FEEDBACK-SYSTEM.md sections 5, 8 and 11). How long a person's grant of them
+	// stands where they name no other time, 30 days, and the longest it can, 90 days.
+	AutoGrantDefaultPeriod time.Duration
+	AutoGrantMaxPeriod     time.Duration
+	// The least time between two reports of one code by one sender: a day, FB section 10.4's roll-up of occurrences.
+	AutoRepeatInterval time.Duration
+	// The new codes a day one sender reports, 5, and the network as this device counts it, 20: FB section 11's, which
+	// the service counts across the network's devices.
+	AutoAgentDayMaxCount   int
+	AutoNetworkDayMaxCount int
+	// The automatic reports that wait in the outbox, 100, the oldest dropped past it, beside the messages' own bounds.
+	AutoOutboxMaxCount int
+	// The service's refusals in a row after which a sender's automatic reports stop until ur starts again: 3.
+	AutoRefusalMaxCount int
+	// How long the device remembers a code it reported under another version of ur's: 90 days, past which a report of
+	// it counts as new.
+	AutoReportRetention time.Duration
 }
 
 // The release embeds one immutable manifest. Parse it once even when the
@@ -193,6 +222,10 @@ func DefaultSupportSettings() *SupportSettings {
 		PersonDayMaxCount:        50,
 		OutboxAgentMaxCount:      10,
 		OutboxDeviceMaxCount:     50,
+		NoticeQueueMaxCount:      256,
+		PersonKeyTimeout:         15 * time.Second,
+		PersonKeyWait:            2 * time.Second,
+		WatchUpdateMaxCount:      256,
 		BundleMinInterval:        5 * time.Minute,
 		RetryFirstInterval:       1 * time.Minute,
 		RetryMaxInterval:         1 * time.Hour,
@@ -210,8 +243,16 @@ func DefaultSupportSettings() *SupportSettings {
 		ExportMaxByteCount:       40 * 1024 * 1024,
 		// sixteen times BundleMaxByteCount
 		BundleDocumentMaxByteCount: 16 * 4 * 1024 * 1024,
-		ScopeAttemptCount:          4,
+		ScopeAttemptCount:          40,
 		ScopeRetryInterval:         25 * time.Millisecond,
 		PageItemCount:              50,
+		AutoGrantDefaultPeriod:     30 * 24 * time.Hour,
+		AutoGrantMaxPeriod:         90 * 24 * time.Hour,
+		AutoRepeatInterval:         24 * time.Hour,
+		AutoAgentDayMaxCount:       5,
+		AutoNetworkDayMaxCount:     20,
+		AutoOutboxMaxCount:         100,
+		AutoRefusalMaxCount:        3,
+		AutoReportRetention:        90 * 24 * time.Hour,
 	}
 }

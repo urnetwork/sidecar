@@ -5,7 +5,11 @@
 
 package sidecar
 
-import "time"
+import (
+	"context"
+	"net"
+	"time"
+)
 
 // A receiver's settings.
 type MailReceiveSettings struct {
@@ -66,6 +70,9 @@ type MailDirectSettings struct {
 	EhloNameMaxByteCount int
 	// The TLS handshake's bound, from STARTTLS's 220.
 	HandshakeTimeout time.Duration
+	// Binds an address the network's Admin gave this indexer, at TCP 25. Nil, the default and every host's: this
+	// machine's own interfaces. A test, whose machine holds no public address, names the internet it stands in for.
+	Listen func(ctx context.Context, network string, address string) (net.Listener, error)
 }
 
 // The one default.

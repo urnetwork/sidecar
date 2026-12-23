@@ -114,7 +114,7 @@ func (self *ApprovalGate) spendOnce(ctx context.Context, action *SidecarAction, 
 			return nil, err
 		}
 		filed, filedStored := approvalFiledAction(action, stored, template)
-		request, err := self.router.findOrFile(ctx, filed, filedStored, true)
+		request, err := self.router.findOrFile(ctx, filed, filedStored, true, nil)
 		if err != nil {
 			return nil, err
 		}
