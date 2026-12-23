@@ -6,9 +6,8 @@
 //	bind    once the app's member replica stands. Each replica has an evs client of its own, so the part is bound again
 //	        with each, over the leases the last one left
 //	resync  at the open, which after a wake is the resync that reads what woke the app; at each hint; at each entry of
-//	        the network's log, since one makes the vault whose notices the part leases and another admits this device; at
-//	        the end of a join to another store; ApprovalPhoneRetryWait after a lease evs did not give; and every
-//	        ApprovalPhoneResyncInterval
+//	        the network's log, since one makes the vault whose notices the part leases and another admits this device;
+//	        ApprovalPhoneRetryWait after a lease evs did not give; and every ApprovalPhoneResyncInterval
 //	end     the part closes with the app and releases nothing, so evs goes on hinting the closed app and the wake sender
 //	        wakes it
 //
@@ -152,11 +151,8 @@ func (self *Sidecar) followApprovalNotices(ctx context.Context, replica *MemberR
 	}()
 	retryWait := settings.ApprovalPhoneRetryWait
 	for {
-		// taken before the look, so that a file client that comes to stand after it wakes the loop
-		_, moved := self.WatchMemberReplica()
 		wait := settings.ApprovalPhoneResyncInterval
-		// nil until the network admits this device, whose entry cues the next pass, and while a join moves the app to
-		// another store, whose end may follow the last entry by itself
+		// nil until the network admits this device, whose entry cues the next pass
 		if evs := replica.Evs(); evs != nil {
 			owed := true
 			var err error
@@ -181,7 +177,6 @@ func (self *Sidecar) followApprovalNotices(ctx context.Context, replica *MemberR
 		}
 		select {
 		case <-cue:
-		case <-moved:
 		case <-self.clock.After(wait):
 		case <-replica.Done():
 			return
