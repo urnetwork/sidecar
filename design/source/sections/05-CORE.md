@@ -673,7 +673,8 @@ func (self *Sidecar) AddComponent(component SidecarComponent) (func(), error)
 ```text
 genesis  before the owner's first untagged device signs it (§7.9), tagged and ephemeral enrollments
          get no_genesis; a ur login device without an invite's or auth key's anchor shows a safety
-         number over the genesis and its identity key for the admitter to compare (§2.8 EX5); a
+         number over the genesis and its identity key for the admitter to compare (§2.8 EX5; not
+         built yet, 2026-12-23: ur login prints no number); a
          code-only recovered device, which has no admitter, passes §7.9's recovery anchor in this
          order before any commit, wrap, sealed write or further statement:
            1 it takes the config group's RK_g from its config RecoveryWrap once admitted (signers),
@@ -1051,10 +1052,11 @@ delete    at once, on an ERASE or CLOSURE hint (§11.12, §16.8): every cached v
           except a dropped bucket held as above; every file of a repo this sidecar no longer reads (a removal,
           a generation not wrapped to it, a revoked EvsShare or grant) or that is deleted, shredded or has its
           index turned off; ur search sync --evict; Locked drops the decoded state and open cursors
-dropped   applying an executed drop (its window passed with no cancel, evs not reporting it refused; §11.7)
-          deletes what only listed versions name wherever this device holds it: segments, inline records and
-          slot copies in its sealed mirror, any copy in this cache, and every decrypted local copy of a listed
-          version, §16.7's restore points (file class restore) of the same file of the same repo and ref included,
+dropped   applying an executed drop (its window passed with no cancel, and evs reports it done; §11.11)
+          deletes what only listed versions name wherever this device holds it: segments and slot copies in its
+          sealed mirror (never an inline record, which is part of a signed push record, §11.11; a full mirror
+          keeps all of them until a re-seed can do without them, §11.13), any copy in this cache, and every
+          decrypted local copy of a listed version, §16.7's restore points (file class restore) of the same file of the same repo and ref included,
           keeping statements, served entry versions and every id named by a version no executed drop lists (the
           kept head's re-cited chunk set, renames, copies on other refs, reverts), as §11.11's Drops paragraph and §11.13's job do; a device
           offline at the drop deletes when it syncs (owner decisions 173, 183; D-CORE-19). Not wired yet
