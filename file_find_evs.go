@@ -8,6 +8,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -119,9 +120,38 @@ func (self *EvsRepo) heldFileNames(refId Id, reason string) (*FileNames, error) 
 	return held, nil
 }
 
+// The network's policy moved while a ref's names were read under it, so the reading answers nothing.
+var errFileNamesPolicyMoved = fmt.Errorf("%w: the policy moved during the read", ErrEvsIndexExcluded)
+
 // A live general ref only. The index is never a bypass around a group's
 // mail, an inbox, or the effective-read policy for a protected prefix.
+// A reading that a push or a change of policy passed starts over from the policy and the head that stand then, at
+// most EvsSettings.ReadReplacedRestartCount times. Nothing read before the change is answered.
 func (self *EvsRepo) FileNames(ctx context.Context, refName []byte, git bool) (*FileNames, error) {
+	for restartCount := 0; ; restartCount += 1 {
+		before, err := self.client.verifier.config()
+		if err != nil {
+			return nil, err
+		}
+		auth := slices.Clone(before.Pin().GetChain())
+		names, err := self.readFileNames(ctx, refName, git)
+		if err == nil {
+			after, configErr := self.client.verifier.config()
+			if configErr != nil {
+				return nil, configErr
+			}
+			if !bytes.Equal(auth, after.Pin().GetChain()) {
+				names, err = nil, errFileNamesPolicyMoved
+			}
+		}
+		if !errors.Is(err, errFileNamesPolicyMoved) && !errors.Is(err, errEvsIndexMoved) || self.client.settings.ReadReplacedRestartCount <= restartCount {
+			return names, err
+		}
+	}
+}
+
+// One reading of FileNames, under one policy and one head.
+func (self *EvsRepo) readFileNames(ctx context.Context, refName []byte, git bool) (*FileNames, error) {
 	state, err := self.client.verifier.config()
 	if err != nil {
 		return nil, err
@@ -246,8 +276,11 @@ func (self *EvsRepo) FileNames(ctx context.Context, refName []byte, git bool) (*
 	if err != nil {
 		return nil, err
 	}
-	if len(auth) == 0 || !bytes.Equal(auth, state.Pin().GetChain()) {
+	if len(auth) == 0 {
 		return nil, ErrEvsIndexExcluded
+	}
+	if !bytes.Equal(auth, state.Pin().GetChain()) {
+		return nil, errFileNamesPolicyMoved
 	}
 	if since.complete {
 		self.cacheFileNames(out, contentHead, store.refId, head, auth)
