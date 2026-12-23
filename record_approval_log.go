@@ -399,8 +399,9 @@ func (self *RecordApprovals) approvalLogs() ([]Id, error) {
 }
 
 // The requests waiting in the logs this approver's device reads, each with no decision or cancel and not past its
-// not_after, in read order, the vault's first. A request this device will not render is listed refused. None waits for
-// a member with no vault yet, since a request has nowhere to go before.
+// not_after, in read order, the vault's first. A request this device will not render is listed refused. A request its
+// device filed again, the answer to its first filing lost, is one: the same bytes by the same writer in one log. None
+// waits for a member with no vault yet, since a request has nowhere to go before.
 func (self *RecordApprovals) Pending(ctx context.Context) ([]*RecordPendingApproval, error) {
 	logIds, err := self.approvalLogs()
 	if errors.Is(err, errRecordNoVault) {
@@ -434,6 +435,7 @@ func (self *RecordApprovals) pendingIn(ctx context.Context, logId Id) ([]*Record
 		}
 	}
 	pending := []*RecordPendingApproval{}
+	approvalIdItems := map[Id]*RecordPendingApproval{}
 	for _, entry := range entries {
 		if entry.Kind() != RecordKindApproval || entry.Body == nil {
 			continue
@@ -455,8 +457,15 @@ func (self *RecordApprovals) pendingIn(ctx context.Context, logId Id) ([]*Record
 		}
 		if !bytes.Equal(entry.Header.Header.GetActionId(), request.Request.GetActionId()) {
 			item.Refused = fmt.Errorf("%w: the entry's action_id is not its request's", ErrRecordStoredInvalid)
+		} else if first := approvalIdItems[request.ApprovalId()]; first != nil && first.WriterSidecarId == item.WriterSidecarId &&
+			bytes.Equal(first.Request.Bytes, request.Bytes) {
+			first.Flagged = first.Flagged || item.Flagged
+			continue
 		} else {
 			item.Request = request
+			if first == nil {
+				approvalIdItems[request.ApprovalId()] = item
+			}
 		}
 		pending = append(pending, item)
 	}

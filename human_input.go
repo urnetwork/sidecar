@@ -58,6 +58,12 @@ type HumanInputRequest struct {
 	// What the run calls the asking agent, for the dialog's own words alone (§37.15); empty where no agent asks. The
 	// authorization binds AgentId and never this, so the signed fields stay QD-2000's.
 	AgentName string `json:"-"`
+	// The person typed the command at their own terminal: it is of no run, so nothing of it is recorded or counted
+	// (§37.17). HumanBash alone sets it, by who called.
+	Own bool `json:"-"`
+	// The domain of ur's own list the destination's host can be taken for, empty for none (§37.15). The dialog's warning
+	// says it, which the person's proof covers.
+	Resembles string `json:"-"`
 	// The person asked, for the run's record alone (§37.17). Unsigned here: the proof's own body binds them.
 	MemberId Id `json:"-"`
 	// What the person calls the device that asks, for the run's record alone (§37.17); empty where the config's names
@@ -468,6 +474,9 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 	}()
 	// what saved and held values are bound to, before the dialog's own warning joins the destination it shows
 	bound := request.Destination
+	if request.Resembles != "" {
+		request.Destination.Warning = strings.TrimSpace(request.Destination.Warning + " This host is not " + request.Resembles + ", which it resembles. Check it carefully.")
+	}
 	afresh, err := self.askAfresh(ctx, &request, fields)
 	if err != nil {
 		return nil, err
@@ -522,10 +531,11 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 	} else {
 		prompt := request
 		prompt.Fields = slices.Clone(request.Fields)
-		self.count(ctx, &prompt, func(tally *RunPrivateTally, callId string) { tally.ask(callId, uint64(len(prompt.Fields))) })
+		self.count(ctx, &prompt, func(tally *RunPrivateTally, callId string) { tally.hold(callId, uint64(len(prompt.Fields))) })
 		cancelled := false
 		defer func() {
-			self.count(ctx, &prompt, func(tally *RunPrivateTally, callId string) { tally.settle(callId, ok) })
+			// last, since a run that ended has its coverage written again, over every entry of its own
+			defer self.count(ctx, &prompt, func(tally *RunPrivateTally, callId string) { tally.settle(callId, ok) })
 			switch {
 			case ok:
 			case !self.settings.Clock.Now().Before(deadline):
@@ -536,6 +546,9 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 				self.recordUnfilled(ctx, &request, harnessHumanWhyDeclined)
 			case answer != nil:
 				self.recordUnfilled(ctx, &request, harnessHumanWhyChanged)
+			default:
+				// the device lost its standing or its key with the request open
+				self.recordUnfilled(ctx, &request, harnessHumanWhyEnded)
 			}
 		}()
 		answer, err = self.settings.Host.Prompt(wait, &prompt)
@@ -561,6 +574,8 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 		return nil, err
 	}
 	if self.recordFilled(wait, call, &request, fields, afresh, standIns) != nil {
+		// nor may an answer that is not on record fill a later call of the run
+		self.dropHeld(run, bound, standIns)
 		return nil, ErrHumanInputUnavailable
 	}
 	if pending != nil {
@@ -572,7 +587,7 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 
 // Counts something of a held call's one dialog, which its request names.
 func (self *HumanInput) count(ctx context.Context, request *HumanInputRequest, count func(tally *RunPrivateTally, callId string)) {
-	if self.settings.Count == nil {
+	if self.settings.Count == nil || request.Own {
 		return
 	}
 	callId := request.RequestId.String()
@@ -636,6 +651,16 @@ func (self *HumanInput) recordAnswer(ctx context.Context, run *humanInputRun, re
 		}
 	}
 	return nil
+}
+
+// Erases what the run holds for standIns at bound.
+func (self *HumanInput) dropHeld(run *humanInputRun, bound HumanDestination, standIns []HumanInputField) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, field := range standIns {
+		key := humanInputKey{field: field, destination: bound}
+		run.eraseWithLock(key, run.held[key])
+	}
 }
 
 // A call can echo an earlier secret even when it asked for none itself.

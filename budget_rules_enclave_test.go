@@ -8,7 +8,8 @@ import (
 )
 
 // An agents' enclave's calls are its sponsor's spend, so the budgets that bind its sponsor bind them, but for a budget
-// of each device's own: an enclave holds no subject by its tags, so none of those is its own.
+// of each device's own, which is the sponsor's devices'. The enclave's own is a tagged subject's: one written for every
+// tagged sidecar, for enclaves or for this one binds it, and one for another tag does not.
 func TestAclEnclaveHoldsItsSponsorsBudgets(t *testing.T) {
 	team := newTestAclEnclaveTeam(t)
 	team.world.setPolicy(t, `{"tagOwners": {"tag:printer": ["autogroup:admin"]}, "compute": {"budgets": [
@@ -17,6 +18,8 @@ func TestAclEnclaveHoldsItsSponsorsBudgets(t *testing.T) {
 		{"subjects": ["autogroup:member"], "per": "network", "day_usd": 3},
 		{"subjects": ["user:builder@example.com"], "per": "subject", "day_usd": 4},
 		{"subjects": ["autogroup:tagged"], "per": "subject", "day_usd": 5},
+		{"subjects": ["tag:enclave"], "per": "subject", "day_usd": 7},
+		{"subjects": ["tag:printer"], "per": "subject", "day_usd": 8},
 		{"subjects": ["user:billing@example.com"], "per": "member", "day_usd": 6}]}}`)
 	state := team.state(t)
 	usd := func(subject AclSubject) []uint64 {
@@ -27,7 +30,7 @@ func TestAclEnclaveHoldsItsSponsorsBudgets(t *testing.T) {
 		slices.Sort(amounts)
 		return amounts
 	}
-	if got := usd(AclSidecarSubject(team.incarnation)); !slices.Equal(got, []uint64{1, 2, 3}) {
+	if got := usd(AclSidecarSubject(team.incarnation)); !slices.Equal(got, []uint64{1, 2, 3, 5, 7}) {
 		t.Errorf("the enclave is bound by the budgets %v", got)
 	}
 	if got := usd(AclSidecarSubject(team.laptop)); !slices.Equal(got, []uint64{1, 2, 3, 4}) {

@@ -156,8 +156,7 @@ func (self *envComputeSearchLedger) Hold(ctx context.Context, request *ComputeSe
 		memberId:       request.MemberId,
 		policy:         request.PolicyBudgets,
 		incarnationIds: request.IncarnationIds,
-		counted:        budgets,
-	}).lines(self.env, ctx, self.settings)
+	}).lines(self.settings)
 	if err != nil {
 		return nil, err
 	}

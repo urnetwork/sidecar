@@ -43,6 +43,8 @@ type DirectoryAuthTestNetwork struct {
 	Tagged Id
 	// Tagged, its sponsor the member who left.
 	Orphan Id
+	// The member's agents' enclave, which its row names beside its tag.
+	Enclave Id
 
 	DirectoryId   Id
 	GeneralRepoId Id
@@ -138,6 +140,9 @@ func NewDirectoryAuthTestNetwork(t testing.TB) *DirectoryAuthTestNetwork {
 	}
 	self.Tagged = addTagged("directory tagged", member)
 	self.Orphan = addTagged("directory orphan", leftMember)
+	self.Enclave = addTagged("directory enclave", member)
+	enclaveRow := rows.Sidecars[len(rows.Sidecars)-1]
+	enclaveRow.MemberId, enclaveRow.Capabilities = member.Bytes(), uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE)
 	if verdict := net.pushBase(net.owner, rows, net.n, state.Base().GetConfigVersion()+1, state.threshold); !verdict.Accepted() {
 		t.Fatal(verdict.Refusal)
 	}
@@ -208,6 +213,7 @@ func TestDirectoryAuthSignerStandingTable(t *testing.T) {
 		{name: "a device its member confirmed", sidecarId: network.Confirmed, want: DirectoryStandingStanding},
 		{name: "a tagged sidecar", sidecarId: network.Tagged, want: DirectoryStandingStanding},
 		{name: "a tagged sidecar whose sponsor left", sidecarId: network.Orphan, want: DirectoryStandingStanding},
+		{name: "a member's agents' enclave", sidecarId: network.Enclave, want: DirectoryStandingStanding},
 		{name: "never admitted", sidecarId: testConfigId("directory stranger"), want: DirectoryStandingUnadmitted},
 		{name: "revoked", sidecarId: network.Revoked, want: DirectoryStandingRevoked},
 		{name: "its member removed", sidecarId: network.LeftDevice, want: DirectoryStandingRevoked},
@@ -423,6 +429,9 @@ func TestDirectoryAuthMembersSponsorsAndMasks(t *testing.T) {
 	}
 	if who, ok := DirectoryWhoMember(view, network.Tagged); !ok || who != network.MemberId {
 		t.Errorf("who of the tagged sidecar: %s %v", who, ok)
+	}
+	if who, ok := DirectoryWhoMember(view, network.Enclave); !ok || who != network.MemberId {
+		t.Errorf("an enclave announces for %s, %t; want its sponsor", who, ok)
 	}
 	if _, ok := DirectoryWhoMember(view, network.Orphan); ok {
 		t.Error("who of an orphan is not autogroup:admin")

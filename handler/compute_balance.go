@@ -38,12 +38,15 @@ func init() {
 
 // GET /compute/balance's answer.
 type ComputeBalanceAnswer struct {
-	AvailableNanoUsd int64                      `json:"available_nano_usd"`
-	HeldNanoUsd      int64                      `json:"held_nano_usd"`
-	BalanceNanoUsd   int64                      `json:"balance_nano_usd"`
-	PromoNanoUsd     int64                      `json:"promo_nano_usd"`
-	State            string                     `json:"state"`
-	Version          int64                      `json:"version"`
+	AvailableNanoUsd int64  `json:"available_nano_usd"`
+	HeldNanoUsd      int64  `json:"held_nano_usd"`
+	BalanceNanoUsd   int64  `json:"balance_nano_usd"`
+	PromoNanoUsd     int64  `json:"promo_nano_usd"`
+	State            string `json:"state"`
+	Version          int64  `json:"version"`
+	// When the account entered its state, Unix milliseconds: what a device sets an enclave's stop against (§11.11);
+	// absent where no change of a state set it.
+	StateTimeMs      *int64                     `json:"state_time_ms,omitempty"`
 	AutoRenew        *ComputeAutoRenewBody      `json:"auto_renew"`
 	MayBuy           bool                       `json:"may_buy"`
 	SalesOpen        bool                       `json:"sales_open"`
@@ -99,6 +102,10 @@ func ComputeBalanceAnswerOf(balance *controller.ComputeBalanceState, autoRenew *
 	}
 	if !balance.UpdateTime.IsZero() {
 		answer.UpdateTimeMs = balance.UpdateTime.UnixMilli()
+	}
+	if balance.StateTime != nil {
+		stateTimeMs := balance.StateTime.UnixMilli()
+		answer.StateTimeMs = &stateTimeMs
 	}
 	if balance.StorageDeleteTime != nil {
 		deleteTimeMs := balance.StorageDeleteTime.UnixMilli()

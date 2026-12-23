@@ -446,6 +446,9 @@ type EvsWritePlan struct {
 	// evsGitPushExtras)
 	blobs     EvsGitBlobSource
 	gitExtras *evsGitPushExtras
+	// The ref's name for the head to seal where this push makes the ref (payload section 15), nil for a stream every
+	// reader derives the name of.
+	sealedRefName []byte
 	// an overlay's base, the creating push's or the head's, and the entries of other refs the push cites
 	overlayBase *protocol.EvsOverlay
 	// a git-mode plan's effective base version: its own base plus each version its overlay chain names (DESIGN-DETAILS

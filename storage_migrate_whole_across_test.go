@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -300,6 +301,57 @@ func TestTheHoldersStoreServesUntilItsLogIsReleased(t *testing.T) {
 	}
 	if !device.sidecar.givesHeldStore() {
 		t.Fatal("the store this device left is not given")
+	}
+}
+
+// A device that uses another's store offers the move at the pass that reads the log naming it, with no limits answer
+// between, and takes the offer back at the pass that reads the old holder named again.
+func TestANamedDeviceOffersTheStoresMoveAsItReadsTheLog(t *testing.T) {
+	world := newStorageJoinTestWorld(t)
+	log := world.net
+	next := log.device("next holder", log.ownerMemberId)
+	log.admitDevice(log.owner, next, 0)
+	world.store.publish(log)
+	device := newStorageJoinTestDevice(t, log.networkId, next)
+	component := newTestStorageComponent(t, device.sidecar, false)
+	device.sidecar.leg = &sidecarConnectLeg{sidecar: device.sidecar, components: []SidecarComponent{component}}
+	device.ownIsland(log)
+	device.holders.serve(world.holder.sidecarId, world.store)
+	device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(log)))
+	if status := device.pass(); status.Joined == nil {
+		t.Fatalf("the test store did not join: %+v", status)
+	}
+	offered := func() []*SidecarMigration {
+		t.Helper()
+		migrations, err := device.sidecar.StorageMigrations().List()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.DeleteFunc(migrations, func(migration *SidecarMigration) bool { return migration.Reason != SidecarMigrationStoreMoved })
+	}
+	designate := func(named testConfigDevice, from testConfigDevice) {
+		t.Helper()
+		log.mustPost(log.owner, bridge.SignedType_SIGNED_INDEXER_SET, log.storeIndexerSet(named))
+		left := log.storeIndexerSet(from)
+		left.Store, left.Retire = false, true
+		log.mustPost(log.owner, bridge.SignedType_SIGNED_INDEXER_SET, left)
+		world.store.publish(log)
+		// what the device's follower reads next
+		device.ownIsland(log)
+	}
+	if moves := offered(); len(moves) != 0 {
+		t.Fatalf("a device the log does not name offers %+v", moves[0])
+	}
+	designate(next, world.holder)
+	device.pass()
+	moves := offered()
+	if len(moves) != 1 || moves[0].State != SidecarMigrationPending || storageMigrateHolder(moves[0].Destinations[0]) != next.sidecarId {
+		t.Fatalf("the device the log names offers %+v", moves)
+	}
+	designate(world.holder, next)
+	device.pass()
+	if moves := offered(); len(moves) != 0 {
+		t.Fatalf("the offer stands with the old holder named again: %+v", moves[0])
 	}
 }
 

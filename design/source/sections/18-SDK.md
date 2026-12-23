@@ -334,7 +334,8 @@ func (self *SidecarEvs) EraseFile(repoId *Id, previewId *Id, confirmPath string,
 	callback SidecarFileErasedCallback)
 	// what the person typed, as typed: refused EVS_ERASE_CONFIRM unless both are the preview's, and EVS_ERASE_STALE
 	// where the file changed since, nothing erased; answers the erasure's SidecarErasure; EVS_ERASE_UNFINISHED: the
-	// file is removed and its versions stand, erasing the path again finishing it
+	// file is removed and its versions stand, this device going on by itself while the app runs its Sidecar, and
+	// erasing the path again at once
 // Storage (owner decision 816; D-SDK-33, D-SDK-34): a Community network's store is local, held by this device (its
 // island) or by the store indexer (the network store, §11.13.1); a Pro or Team network's is hosted. A remote-mode
 // Sidecar calls §5.8's storage method for each call below, so a desktop app shows and drives its daemon's, the

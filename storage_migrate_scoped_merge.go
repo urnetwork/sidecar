@@ -130,6 +130,7 @@ func (self *Sidecar) ScopedStorageMigrationAccess(authority StorageMigrationMerg
 					return repoIds[0], repoIds[1], nil
 				}
 			}
+			access.MergeVault = self.storageMigrationVaultMerge(old, target, sourceGenesis)
 			access.SourceNames = func(ctx context.Context) (map[Id]string, error) {
 				state, err := old.Refresh(ctx)
 				if err != nil {

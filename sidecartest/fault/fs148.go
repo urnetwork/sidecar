@@ -267,7 +267,7 @@ func fs148Fields(object []byte) (map[string]json.RawMessage, []string, error) {
 }
 
 // from asks to's reach form and takes its derived address and i, the routes and the token paths to's policy opens
-// to it, and no other field.
+// to it, signed for it as it stands, and no other field.
 func (self *fs148PairWorld) reaches(from string, to string, routes []string, sockets []string) func(context.Context, *Net) error {
 	return func(ctx context.Context, net *Net) error {
 		reach, err := self.islands[from].Pairing().Reach(ctx, self.islands[to].SidecarId())
@@ -298,8 +298,22 @@ func (self *fs148PairWorld) reaches(from string, to string, routes []string, soc
 			return fmt.Errorf("the reach form's answer holds %v: %v", fields, err)
 		}
 		reachFields, fields, err := fs148Fields(answer["reach"])
-		if err != nil || !slices.Equal(fields, []string{"address", "derivation", "routes", "sockets"}) {
+		if err != nil || !slices.Equal(fields, []string{"address", "derivation", "routes", "signed", "sockets"}) {
 			return fmt.Errorf("the reach answer holds %v: %v", fields, err)
+		}
+		// the signed part states the same answer, from to for from alone, and no socket
+		var signedBytes []byte
+		if err := json.Unmarshal(reachFields["signed"], &signedBytes); err != nil {
+			return err
+		}
+		signed, stated := &bridge.Signed{}, &bridge.PairedReach{}
+		if err := errors.Join(proto.Unmarshal(signedBytes, signed), proto.Unmarshal(signed.GetBody(), stated)); err != nil {
+			return err
+		}
+		if signed.GetType() != uint32(bridge.SignedType_SIGNED_PAIRED_REACH) || stated.GetAddress() != address || stated.GetDerivation() != 0 ||
+			!slices.Equal(stated.GetRoutes(), routes) || !bytes.Equal(stated.GetSidecarId(), self.islands[to].SidecarId().Bytes()) ||
+			!bytes.Equal(stated.GetPeerSidecarId(), self.islands[from].SidecarId().Bytes()) {
+			return fmt.Errorf("%s signed another answer to %s: %v", to, from, stated)
 		}
 		socketObjects := []json.RawMessage{}
 		if err := json.Unmarshal(reachFields["sockets"], &socketObjects); err != nil {
