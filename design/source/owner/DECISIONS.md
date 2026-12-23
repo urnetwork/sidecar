@@ -7215,3 +7215,10 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Cost: the unlocked keys stay in the phone's memory for up to 5 minutes more. A test on a real phone, before the release, confirms that a paused app sends nothing.
     - Not taken: closing at once, as Android did, after which each return began from an empty screen and waited up to 3 seconds.
     - Raised by: the phone apps' shell, 2026-12-22.
+
+1098. **Does a desktop computer's sidecar run while the URnetwork app is closed?**
+    - Statement: asked “On Windows, Linux and Mac, should the app offer a switch to keep the sidecar running in the background? As built, it keeps running after the app closes only while it has work, then stops until the app is opened again. So a scheduled program or arriving mail waits until then, unless the person has set up `ur` themselves.”, the owner answered “A switch, off at first (Recommended)”.
+    - Answer: Settings on Windows, on Linux and in the Mac app that ur.io gives out has "Keep running in the background". It is off at first. On, the app's `ur daemon` starts when the person signs in to the computer and does not end when idle, as after `ur install-daemon`. It outlives an update of the app and goes with the app's package. A unit that the person installed from their own `ur` is shown and left alone. The App Store's app, a Flatpak and an AppImage carry no `ur` that stays in place, so they do not show it. Where a person first schedules a program, the page may point to it. Amends nothing: 5.8's units stay the person's own.
+    - Cost: a process of the person's that runs whenever they are signed in, which is why it is theirs to turn on.
+    - Not taken: always on once the app is installed; and no switch, `ur install-daemon` in a terminal staying the only way.
+    - Raised by: the desktop apps' daemon, 2026-12-23.
