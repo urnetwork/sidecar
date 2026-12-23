@@ -7416,9 +7416,9 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1148. **What does a person need to start and to use the product?**
     - Statement: told that Burner, Bot and Storage can't be set up from our apps alone, the owner wrote: “we need to fix this so that the product is fully usable from any app - android, ios, mmm/ur.io /app, windows, linux, ur cli” (2026-12-23).
     - Answer: Any one of these. The first setup works from each, ur.io in the browser included, and nobody is sent to another app for it.
-    - Reading (the lead's, not the owner's words): on the free Community plan the network's storage lives on its own devices (owner decision 816), so a phone and a browser hold it too, and that is part of the same release. It amends owner decision 816's answer 17, which put the apps' part at M8 and the browser's at M13a.
+    - Reading (the lead's, not the owner's words): on the free Community plan the network's storage lives on its own devices (owner decision 816), so a phone and a browser hold it too, and that is part of the same release. It amends owner decision 816's answer 17, which put the apps' part at M8 and the browser's at M13a. In the same release an export can be brought back (§11.13.1), and `ur` reads and writes mail, shows a login's password, joins a Team by its invite, lists the devices that wait and stops a site's charge.
     - Cost: a phone's or a browser's store is there only while the app or the page is open, and a browser may clear its own.
-    - Not built (2026-12-23). Today only a computer where the person ran `ur login` can start a network.
+    - Not built (2026-12-23). Today only a computer where the person ran `ur login` can start a network. §18.17 lists what else is still missing, app by app.
 
 1149. **Where do `ur`'s releases and updates live?**
     - Statement: “We need to add the sidecar/cli/ur to the build/all/run.sh and publish signed updates to the sidecar repo in factury/release . THe `ur update` should check the releases on the sidecar repo” (2026-12-23). Asked which keys should sign them, the owner chose “The app releases' keys” the same day.
@@ -7426,4 +7426,5 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - It amends owner decisions 264 and 820, by which the signed sums and the pointer to the newest release are on ur.io.
     - Keys: the ones with which factury/release already signs the apps' releases. `ur update` installs only what they have signed. A person confirms each release on the Mac that holds them. The same keys sign the statement that names the cloud images. It amends owner decisions 264 and 820, 821's answer 6 and 822, whose two offline keys were never made.
     - Cost: one person with that Mac can release alone, where the two offline keys would have taken two people.
+    - Open: the old release key was also to certify the key that signs the compute policy (DESIGN-COMPUTE.md §5.4). The owner was asked about `ur`'s releases, so that certificate still needs an offline key, which doesn't exist yet. Whether it stays that way is a separate question.
     - Not built (2026-12-23), except that the full build on this release's branch already makes `ur`. Until its design is written, §§4.10 and 4.12 and DESIGN-COMPUTE.md §45 describe the way it was.
