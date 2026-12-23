@@ -356,7 +356,8 @@ type RecordReaderArgs struct {
 	// A push pin before what the state retains is judged at the state itself, its chain value taken as §11.9's first
 	// pin, as §16.11's repo file row judges a position older than the reader's retention point; false refuses such an
 	// entry. The team directory's reader sets it (RecordEntryArrival.UnretainedAtHead), so a device that starts past
-	// a repo item's push still reads it, and the directory's fold holds each kind to its own rule after.
+	// a repo item's push still reads it, and the directory's fold holds each kind to its own rule after. A sidecar's
+	// own record sets it too: a phone's log restarts at its newest base, and its vault is older than that (HOME-10).
 	UnretainedAtHead bool
 	// The bound an agent subkey's certificate is held to in an agent-signed entry (§5.5); nil is the format's default.
 	AgentSubkeys *SidecarAgentSubkeySettings
@@ -1247,7 +1248,9 @@ func (self *RecordReader) readVersionFrom(ctx context.Context, streams RecordStr
 			if self.log.V(1).Enabled() {
 				self.log.Infof("[record]an entry in log %s refused: %s", log.logId, err)
 			}
-			self.raise(SidecarRecordAlarmBadEntry, log.logId, &writerId)
+			if !errors.Is(err, ErrRecordAuthNotRetained) {
+				self.raise(SidecarRecordAlarmBadEntry, log.logId, &writerId)
+			}
 			continue
 		}
 		if self.forVaultMerge || local {

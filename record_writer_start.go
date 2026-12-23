@@ -228,6 +228,8 @@ func newSidecarRecord(args *SidecarRecordArgs, newReader recordReaderFactory) (*
 		Settings:     args.Settings,
 		Log:          args.Log,
 		AgentSubkeys: args.AgentSubkeys,
+		// a restarted phone or a new device holds no state from before its log's base (HOME-10)
+		UnretainedAtHead: true,
 	})
 	if err != nil {
 		return nil, err
