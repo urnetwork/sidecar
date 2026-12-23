@@ -116,6 +116,7 @@ type gatedBudget struct {
 
 	stateLock   sync.Mutex
 	closed      bool
+	tryCount    int
 	opened      chan struct{}
 	waiting     chan struct{}
 	waitingOnce sync.Once
@@ -140,7 +141,19 @@ func (self *gatedBudget) isClosed() bool {
 	return self.closed
 }
 
+// How often a caller asked without waiting.
+func (self *gatedBudget) tries() int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.tryCount
+}
+
 func (self *gatedBudget) TryAcquireP2(ctx context.Context, clusterId string, work *sidecar.WriteP2Work) (sidecar.WriteGrant, bool, error) {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.tryCount += 1
+	}()
 	if self.isClosed() {
 		return nil, false, nil
 	}
@@ -565,7 +578,8 @@ func TestPageOutWhoseFoldMeets412s(t *testing.T) {
 
 // DUE-18, step 5: a page-out the budget refuses is finished off the reply path, its writes queued in the budget where
 // they are demand a share is made for. The next commit then drops the page's entries with no budget of its own, and a
-// commit that finds no page of its window written ahead asks again.
+// commit that finds no page of its window written ahead asks again. While the page is written off the reply path, a
+// commit folds nothing beside it.
 func TestAPageOutTheBudgetRefusesIsFinishedOffTheReplyPath(t *testing.T) {
 	world := newEvsWorld(t)
 	files := []sidecar.EvsTokenPath{worldPath("a"), worldPath("b"), worldPath("c")}
@@ -591,6 +605,11 @@ func TestAPageOutTheBudgetRefusesIsFinishedOffTheReplyPath(t *testing.T) {
 			t.Fatalf("a page went out without budget: the window starts at %d", EvsHeadWindowFirstVersion(world.head.Head))
 		}
 		awaitClosed(t, budget.waiting, "the page-out's wait in P2's queue")
+		tries := budget.tries()
+		push()
+		if start := EvsHeadWindowFirstVersion(world.head.Head); start != first || budget.tries() != tries {
+			t.Fatalf("a commit beside the page-out off the reply path: the window starts at %d, %d writes asked for", start, budget.tries()-tries)
+		}
 		budget.open()
 		awaitClosed(t, finished, "the page-out off the reply path")
 		if _, err := world.cluster.Head(world.ctx, LogPageKey(world.repoId, world.refId, EvsLogPageOf(pageLast))); err != nil {
@@ -636,7 +655,10 @@ func TestFoldsBlockedUntilTheWindowReaches255ThenReleased(t *testing.T) {
 	if len(lines) != 1 || !strings.Contains(lines[0], sidecar.EvsKeyId(world.repoId)) || !strings.Contains(lines[0], "no P2 budget now") {
 		t.Fatalf("the refusal's log is %q", lines)
 	}
+	// the page the process was writing off the reply path, which the pushes leave to it, first
+	_, finished := world.folder.BackgroundFolds()
 	budget.open()
+	awaitClosed(t, finished, "the page-out off the reply path")
 	for _, want := range []struct {
 		first      uint64
 		entryCount int
