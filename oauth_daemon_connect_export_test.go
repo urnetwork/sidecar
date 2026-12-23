@@ -23,8 +23,25 @@ func (self *ConnectDeviceForTest) Daemon(t *testing.T) *ConnectDaemonForTest {
 			return &connectComponent{connector: self.Connector, client: self.Client, authorizer: &connectAuthorizerHolder{}}, nil
 		}, nil),
 	}))
+	return startTestConnectDaemon(t, core, DaemonConnectionMethods())
+}
+
+// The device behind a daemon that serves DaemonPlanMethods, its plans' sign-ins and ends being end's (TestSignin).
+func (self *PlanDeviceForTest) Daemon(t *testing.T, end *PlanEnd) *ConnectDaemonForTest {
+	t.Helper()
+	core := testComputeSidecar()
+	core.compute.Store(newSidecarComputeComponents(core, []*sidecarComputeRegistration{
+		newSidecarComputeRegistration(planComponentName, func(*Sidecar) (*sidecarPlans, error) {
+			return &sidecarPlans{store: self.Plans, end: end}, nil
+		}, nil),
+	}))
+	return startTestConnectDaemon(t, core, DaemonPlanMethods())
+}
+
+func startTestConnectDaemon(t *testing.T, core *Sidecar, methods []*DaemonMethod) *ConnectDaemonForTest {
+	t.Helper()
 	started := startTestDaemon(t, nil)
-	for _, method := range DaemonConnectionMethods() {
+	for _, method := range methods {
 		if err := started.daemon.RegisterMethod(method); err != nil {
 			t.Fatal(err)
 		}
