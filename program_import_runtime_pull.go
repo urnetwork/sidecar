@@ -139,7 +139,7 @@ func (self *programImportDraft) awaitTap(ctx context.Context, deliver func(ctx c
 	if err != nil {
 		return
 	}
-	if _, err := self.runtime.approved(ctx, gate, self.request); err != nil {
+	if _, err := self.runtime.approved(ctx, gate, self.request, true); err != nil {
 		return
 	}
 	if err := deliver(ctx, self); err != nil && ctx.Err() == nil && self.completed.Load() == nil {

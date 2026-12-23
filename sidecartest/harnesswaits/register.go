@@ -29,8 +29,8 @@ const laterEngine = "§6.5, the browser's own engine, held until after version 1
 // through Harness.Wait, each with the sections its code lives in. A row both named by the code and listed fails as
 // stale, so the list only shrinks.
 var RowsAwaitingCode = map[string]string{
-	"K-14": laterEngine, "K-15": laterEngine, "K-101": "§37.9", "K-116": "§41.12", "K-117": "§41.17", "K-118": "§41.12",
-	"K-124": "§43.11, §7.12",
+	"K-14": laterEngine, "K-15": laterEngine, "K-101": "§37.9", "K-116": "§41.12", "K-117": "§41.17",
+	"K-118": "§41.12",
 }
 
 // Row is one row of Appendix K, or of a decided amendment to it, its cells as the design writes them.
