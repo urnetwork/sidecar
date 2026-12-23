@@ -36,6 +36,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -157,6 +158,8 @@ type inferRouter struct {
 	// sees each call's usage, nil for none
 	usage         func(call *InferCall, usage *InferUsage)
 	computeNeeded func(action string)
+	// whose budget every call is charged to in an import's enclave, nil elsewhere (program_import_billing.go)
+	importBillingAgentId atomic.Pointer[Id]
 
 	stateLock   sync.Mutex
 	localEngine InferLocalEngine
@@ -455,6 +458,11 @@ func (self *inferRouter) prepareSelection(ctx context.Context, request *InferReq
 	}
 	if request == nil {
 		return nil, newInferError(InferErrorModelRefused, "no request")
+	}
+	if agentId := self.importBillingAgentId.Load(); agentId != nil {
+		billed := *request
+		billed.billingAgentId = agentId
+		request = &billed
 	}
 	if refused := inferHarnessModelRefusal(request.Model); refused != nil {
 		return nil, refused
