@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Files the raise it is asked for, for a person who approved it, and keeps what it was asked.
@@ -26,6 +27,14 @@ func (self *templateEvalTestRaiser) BudgetRaise(ctx context.Context, raise *Harn
 	self.asked = append(self.asked, raise)
 	return &HarnessAuthorizeRequest{Kind: SidecarActionComputeBudgetRaise, Action: testBudgetRaiseStored(self.t, raise.AgentId, approvalComputeBudgetPeriodRun, raise.amountNanoUsd),
 		PolicyRisk: SidecarRiskNormal, AgentAskedRisk: SidecarRiskNormal, Effect: &harnessTestEffect{}}, nil
+}
+
+// A gate that spends every approval on an effect the broker didn't take.
+type templateEvalTestUndoneGate struct{}
+
+func (self *templateEvalTestUndoneGate) Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
+	action.Outcome = &SidecarOutcome{State: ApprovalOutcomeUncertain, Err: errors.New("the broker is away")}
+	return nil
 }
 
 // The agents of a claimed run of the eval suite, with calls scripted for the model and a person whose answer to a
@@ -237,5 +246,16 @@ func TestProgramTemplateEvalRaise(t *testing.T) {
 	}
 	if _, run, _, _ := agents.Room(); run != 10*worst {
 		t.Fatalf("after a no, %d of the run", run)
+	}
+	// a yes that the broker didn't take is no refusal of the person's
+	ctx, agents, _, _, _ = newTemplateEvalAgentTest(t, ApprovalStatusApproved)
+	agents.writer.run.gate = &templateEvalTestUndoneGate{}
+	err := agents.Raise(ctx, 60*worst, "Measure AGENTS.md: 324 runs.")
+	if errors.Is(err, ErrHarnessApprovalRefused) || !errors.Is(err, ErrProgramScheduledStopped) || templateStopWords(err) != "the raise you approved didn't go through; nothing was measured" ||
+		!strings.Contains(templateEvalCauses(err), "the broker is away") {
+		t.Fatalf("a raise that the broker didn't take reads as %v: %s", err, templateEvalCauses(err))
+	}
+	if _, run, _, _ := agents.Room(); run != 10*worst {
+		t.Fatalf("after it, %d of the run", run)
 	}
 }
