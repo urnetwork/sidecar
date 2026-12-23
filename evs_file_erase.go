@@ -308,7 +308,9 @@ func (self *EvsRepo) fileEraseTarget(ctx context.Context, refName []byte, path s
 			return nil, err
 		}
 	} else {
-		if !self.client.Format2Admitted() {
+		if admitted, err := self.fileEraseFormat2(ctx); err != nil {
+			return nil, err
+		} else if !admitted {
 			return nil, fmt.Errorf("%w: this repo keeps every version until its network's storage format is updated", ErrEvsFileEraseUnsupported)
 		}
 		walk, err := self.dropWalk(ctx, refName, path)
@@ -408,7 +410,9 @@ func (self *EvsRepo) PreviewFileErase(ctx context.Context, args *EvsFileErasePre
 		}
 		preview.FreedBytes, preview.SealedBytes = dry.FreedBytes, dry.InlineBytes+dry.PackedBytes
 		self.client.forgetDropPreview(dry)
-	} else if self.client.Format2Admitted() {
+	} else if admitted, err := self.fileEraseFormat2(ctx); err != nil {
+		return nil, err
+	} else if admitted {
 		if _, err := self.fileEraseChunkCount(target); err != nil {
 			return nil, err
 		}
@@ -539,13 +543,23 @@ func (self *EvsRepo) fileEraseRemove(ctx context.Context, target *evsFileEraseTa
 	return removed.Version, nil
 }
 
+// Whether the network's storage takes format 2, which an erasure waits to know: a device just back online does not yet,
+// and an erasure that took that for a closed gate would refuse the person or leave the index's copy standing.
+func (self *EvsRepo) fileEraseFormat2(ctx context.Context) (bool, error) {
+	return self.client.awaitFormat2Admitted(ctx, self.client.settings.FileEraseGateWaitTimeout)
+}
+
 // The keys route: see the file header.
 func (self *EvsRepo) fileEraseKeys(ctx context.Context, target *evsFileEraseTarget, erasureId Id, note *evsFileEraseNote) (*EvsFileErased, error) {
 	erased := &EvsFileErased{ErasureId: erasureId, Route: EvsFileEraseKeys, State: SidecarErasureDone}
 	var index *mailEraseIndex
 	documents := []*IndexCutDocument{}
 	role := IndexResumeEraser
-	if self.client.Format2Admitted() {
+	admitted, err := self.fileEraseFormat2(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if admitted {
 		chunkCount, err := self.fileEraseChunkCount(target)
 		if err != nil {
 			return nil, err
