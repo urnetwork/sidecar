@@ -786,6 +786,16 @@ const (
 	RecordModelCallRouteKey = "key"
 )
 
+// What every slug of a person's own provider key ends in, and no other provider's or plan's may (DESIGN-THIRD-PASS
+// §56.5).
+const providerKeySlugSuffix = "key"
+
+// Whether slug is one only a person's own provider key may have. It stands here because every leg reads bodies, and not
+// every leg has the keys' own files.
+func ProviderKeySlug(slug string) bool {
+	return strings.HasSuffix(slug, providerKeySlugSuffix)
+}
+
 // model_call (RECORD.md section 12, DESIGN-COMPUTE §6.8, D-INFER-4): model, provider and request id within their bytes;
 // a route, where there is one, of local, tee, direct, plan or key; an attestation only on the TEE route; and the platform field at
 // evidence 4, attested, only on the TEE route with the attestation set and naming the profile it verified, else at

@@ -29,8 +29,6 @@ const (
 )
 
 const (
-	// What every key's slug ends in, and no other provider's or plan's may (§56.5).
-	providerKeySlugSuffix = "key"
 	// The family of a key's disclosure (§56.9), followed by the provider's id.
 	providerKeyDisclosurePrefix = "key:"
 	// Anthropic's version of the API, which its reference has every request name.
@@ -151,11 +149,6 @@ func (self *ProviderKeyDefinition) Slug(label string) string {
 // address, so that a list never has to name what a member called it.
 func (self *ProviderKeyDefinition) RuleSlug() string {
 	return self.Id + providerKeySlugSuffix
-}
-
-// Whether slug is one only a person's own key may have.
-func ProviderKeySlug(slug string) bool {
-	return strings.HasSuffix(slug, providerKeySlugSuffix)
 }
 
 // Whether label names an address (§56.2): a lowercase letter, then letters and digits, at most the settings' bytes, and
