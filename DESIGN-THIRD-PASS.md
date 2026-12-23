@@ -17,12 +17,12 @@ This file holds design changes that land after [DESIGN-SECOND-PASS.md](DESIGN-SE
 
 **What the fold left open:**
 
-- *Not built, or not yet joined.* DESIGN-COMPUTE.md's 52.10 and 53.12 list each part. The largest are `ur jj` with its bench, a redaction that reaches the git store, and the log under the record and the session journal.
+- *Not built, or not yet joined.* DESIGN-COMPUTE.md's 52.10 and 53.12 list each part. The largest are `ur jj` with its bench, the executed drop's applier, and the log under the record and the session journal.
 - *Two edits not made.* Entry 2's "one fetch of a ref at a time on a device, its result shared", for §13.4, was not built, so §13.4 does not say it. Its text for DESIGN.md §16.7, when a hook answers, goes in with the code that does it.
 - *Tests with no entry in INTEGRATION.md.* MANY-1 (200 agents, one log), MANY-3 (one slow disk write) and MANY-12 (closed runs freed) have tests on branches not yet joined. MANY-13 (200 agents on one desktop for 10 minutes, no call failing for a device limit, shared waits under 100 ms at p95, text still streaming; on a machine of its own) has no test.
 - *The owner's decision list.* CO-180 to CO-185 are not yet entered as numbered owner decisions in design/source/owner/DECISIONS.md. The next records fold does that, as it did for CO-133 to CO-140.
 - *The recommended answers.* The owner accepted them together on 2026-12-23: "Accept the default/recommended answer to all questions until i say otherwise" (CO-185). They were not answered one by one, so DESIGN-COMPUTE.md marks each "taken under CO-185".
-- *One change of the design at the fold.* This file had an executed drop erase from the shared git store. A drop is made only on file-mode refs, which the store does not hold, so §52.2 and JJ-4 name redaction instead.
+- *One change of the design at the fold.* This file had an executed drop erase from the shared git store. A drop is made only on file-mode refs, which the store does not hold, so §52.2 and JJ-4 say that the store is left alone. A redaction leaves git history alone too (§37.10).
 
 ## 1. jj beside git, and one packed store per repo (CO-180)
 

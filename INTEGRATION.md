@@ -2077,7 +2077,7 @@ parentheses.
 | [JJ-1](#jj-1) | Five agents, one history | P0 | third pass, on M13a | package tests |
 | [JJ-2](#jj-2) | A shared store hides no taint | P0 | third pass, on M13a | package tests |
 | [JJ-3](#jj-3) | A prune never breaks a borrower | P0 | third pass, on M13a | package tests |
-| [JJ-4](#jj-4) | An erase reaches the one store | P0 | third pass, on M13a | package tests |
+| [JJ-4](#jj-4) | An executed drop leaves the git store alone | P0 | third pass, on M13a | package tests |
 | [JJ-5](#jj-5) | Stock jj's round trip | P0 | third pass, on M13a | T2 (real jj, each supported release the host holds) |
 | [JJ-6](#jj-6) | The committer rule, in jj | P1 | third pass, on M13a | T2 (real jj) |
 | [JJ-7](#jj-7) | Shared refs stay protected | P1 | third pass, on M13a | T2 (real jj) |
@@ -22616,13 +22616,13 @@ model that caches by itself.
 
 <a id="jj-4"></a>
 
-##### JJ-4. An erase reaches the one store
+##### JJ-4. An executed drop leaves the git store alone
 
 *P0 · third pass, on M13a · package tests · from CO-181, D-JJ-1*
 
-**It holds when** — Once content is erased from a repo's history on the device, as a redaction would, no pack and no loose object holds it, in the repo's store or in a worktree that borrows it. An erase stopped at any step is finished by the next. The same content pushed anew is kept. The tests call the erase themselves: no redaction reaches the store yet, and an executed DROP never touches it (DESIGN-COMPUTE §52.2).
+**It holds when** — A drop is executed on a device whose store and worktrees hold live history with the same bytes. Every object is still there and every worktree still reads it: a drop is made on a file-mode ref, and the store holds none (DESIGN-COMPUTE §52.2).
 
-*In* git_store_test.go: `TestStoreEraseStopsAnywhere`, `TestStoreErasedContentPushedAnewIsKept`.
+*In* git_store_test.go: `TestExecutedDropLeavesGitAlone`.
 
 <a id="jj-5"></a>
 

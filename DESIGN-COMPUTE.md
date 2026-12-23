@@ -6663,7 +6663,7 @@ Compute adds the following checks.
 | Linux updates (CO-105) | INTEGRATION.md's UPD-1 to UPD-13, in Linux containers: a script install updated by one preview, one yes and one rename, harness entries and units untouched; both signatures or nothing; the floor, a replayed statement and an expired one; the self-test, a cut-off update and `--rollback`; `.deb`, `.rpm` and `.pkg.tar.zst` through their managers, no package file written by `ur`; a snap, Homebrew, a cloud VM, macOS and Windows named; key statements; the daily check, its words and turning it off; a check that names no one; a wrong clock named and every download stopped at its size; and no agent, no root and `--yes` only with `sudo -n` |
 | Google AI plans (CO-108) | INTEGRATION.md's GPLAN-1 to GPLAN-10, against a fake Antigravity speaking ACP and a fake Google sign-in page, and before each release a live test account: connecting on a computer, and from a phone in the enclave by the sign-in relay; runs from every device, their prompts sent to the asker; no Google login read or held, no model turn and no gateway; only the person's own devices; the limits' shares and the ask at a spent limit; a Team's policy and where calls leave; a scheduled program; the disclosure first; and each pinned release's conformance run, the least version and the read-only fallback |
 | Frontier labs (CO-112) | INTEGRATION.md's FL-1 to FL-10, with recorded harnesses, fixture homes and a fake of each lab's settings page: TEE only and a Team's floor and provider list refusing runs sent to attached sessions, on the asking device and in the session's daemon, a queued run among them; MCP's results given under the floor only to a session on the gateway; an agent's message to support asking under it; `ur install`'s line, with one name and in the checklist's preview; each lab's training line, the conformance run's reading of the labs' pages, and a changed default asking again with grace 0; and Where your words go's rows on the site |
-| jj and the device's git store (CO-180, CO-181) | INTEGRATION.md's JJ-1 to JJ-12: many worktrees of one repo adding little beyond one packed history, on every path `ur git` has; a shared store that hides no taint; a prune that never breaks a borrower; an erase reaching every pack; packs written with no system git read by stock git; and stock jj's clone, push, amend and fetch at each supported release, its unnamed work listed by the scan |
+| jj and the device's git store (CO-180, CO-181) | INTEGRATION.md's JJ-1 to JJ-12: many worktrees of one repo adding little beyond one packed history, on every path `ur git` has; a shared store that hides no taint; a prune that never breaks a borrower; an executed drop leaving the store alone; packs written with no system git read by stock git; and stock jj's clone, push, amend and fetch at each supported release, its unnamed work listed by the scan |
 | Many agents (CO-182, CO-183) | INTEGRATION.md's MANY-2 and MANY-4 to MANY-11, and MANY-14: a power cut at every step of the shared log; one download for many readers with each one's trust its own; a push of one's own always seen; bursts that wait and refusals that cost nothing; one token refresh; and costs counted, not timed, for writes, `status` and checkouts. MANY-1, MANY-3 and MANY-12 are on branches not yet joined, and MANY-13, 200 agents for 10 minutes, isn't written |
 | Long sessions (CO-184) | INTEGRATION.md's LONG-1 to LONG-4: a slow view losing no text, each piece of text costing its own size, a thread read a page at a time from this device or EVS, and erased text leaving every copy |
 | Where TEE work runs (CO-113) | INTEGRATION.md's TEE-1 to TEE-14: one instance per run, the faster of two drawn, and at most about 2 in N runs on any instance; the holder in every label, and the custody evidence that names a custodian; runs with the `private` mark on custodians by default, and every enclave offer naming its holder and what it could read; Any verified seller at the cheapest equivalent seller, its prices checked against the seller's own; Cheapest by, never past its deadline; §5.3's CPU and GPU floors; the places sidecar never pays for; streams shaped in sidecar's enclaves; and no surface saying it doesn't matter who or where |
@@ -14917,6 +14917,10 @@ AP        AP is a TEE label, but its platform could read what it served (§23.5)
 other     each other way the text left in the clear is named the same way: "Pushed to github.com/acme/app on
           Dec 4", "In a message to support on Dec 3", "In a page fetched from example.com on Dec 2", "Synced
           by Copilot CLI to your GitHub account"
+git       a redaction never rewrites git history (taken under CO-185, 2026-12-23): a rewritten commit loses its
+          signature and breaks every clone. A commit that holds the value keeps it, in EVS, on each device and
+          in each clone, so the result names git history as a place that keeps it, and says to change the
+          value where it is used. `ur redact` does not say this yet
 token     for a token each caveat adds "Rotate it.", and a push to a public remote "Rotate it now.", since a
           public push is found in seconds and rewritten history stays in clones; with nothing to name, the
           result says "It never left your devices in the clear."
@@ -14969,7 +14973,8 @@ forms     the exact string and every form 37.5 decodes, the ways a value reappea
           output (Q-SCRUB-8)
 count     it shows how many places hold it, "Found in 14 places: 9 runs, 2 memory entries, 1 thread, 2
           exports", asks once, then redacts them all, with no hold (Q-SCRUB-9)
-files     files in EVS that hold it are listed apart, never rewritten, since they are the person's work: "Also
+files     files in EVS that hold it, and commits (37.10), are listed apart, never rewritten, since they are the
+          person's work: "Also
           in ur://acme/app/.env", and a file whose name holds it, "Also in a file's name in ur://acme/ops",
           never renamed for the person (§39.9); exports written before are named from their `disclosure`
           entries, "Exported
@@ -22010,7 +22015,7 @@ files      a checkout copies a file that another worktree of the repo already ha
 cap        a workspace's cap counts its own bytes alone. The stores count once, against the device's cache cap
            (DESIGN §11.11)
 upkeep     every 5 minutes while connected, under the store's lock. Commands that point a ref at the store share
-           that lock, a prune and an erase take it alone, and commands that only read take none. A command waits
+           that lock, a prune takes it alone, and commands that only read take none. A command waits
            up to 2 minutes for it
 ```
 
@@ -22054,15 +22059,13 @@ gone       a worktree that is no longer there stays registered for 30 days. An a
            forgotten at once, but for the last one of a store no mount serves, which waits the 30 days too
            (Q-JJ-10). The emptied store stays as a small bare directory
 checked    every pack is read back before a loose object or an older pack goes
-erase      a redaction (§37) that takes content out of a repo's history here rewrites the packs that hold it,
-           once, and takes the loose copies in the store and in every registered worktree. It is remembered with
-           its time, so an older copy a worktree brings back later goes too, while the same content pushed anew is
-           kept. A container's store is not reached; it goes with its container
-drop       an executed DROP never touches the store. A drop is made only on a file-mode ref (DESIGN §11.7), which
-           the store does not hold, and matching git's objects by their bytes could erase live work
+drop       an executed DROP leaves the store alone, also where live history has the same bytes. A drop is made
+           only on a file-mode ref (DESIGN §11.7), which the store does not hold
+redact     a redaction (§37) leaves it alone too: it never rewrites git history, and its result is to
+           say so (§37.10)
 ```
 
-**Not wired yet (2026-12-23).** No redaction calls the erase: §37.9's places do not name a device's git stores yet, so only tests run it. And outside the tests nothing gives the evs client its drop applier, so on a real device an executed drop removes nothing yet from the mirror or the read cache, which is older than the store. The change that wires it, and that takes the store out of the applier's reach, is being built. Until it lands the applier's code still asks the store to erase by the dropped bytes (52.10).
+**Being changed (2026-12-23).** The first build erased a dropped content from the store by its bytes. That code is being removed. And outside the tests nothing gave the evs client its drop applier, so on a real device an executed drop removed nothing from the mirror or the read cache, which is older than the store; the change that wires it is being built (52.10).
 
 **What the store does not hold back.** A program with a shell on the device, as the same OS user, can open the store with stock git and read any object by its oid with no taint. Before the store it could read another worktree's `.git` the same way. The Harness's own agents have no shell and a container has its own store, so this is an attached agent's reach. A mount's git server answers any object of its bare repository by oid, which now takes in what `ur git` worktrees fetched. Appendix I lists both.
 
@@ -22176,7 +22179,7 @@ The owner decided Q-JJ-1 and Q-JJ-2. The rest are taken with the answer recommen
 
 **Q-JJ-5.** Does stock jj keep snapshotting untracked files? *Options:* (a) yes for people, whose choice of jj it is, while in an agents' enclave `ur jj setup` sets `snapshot.auto-track` to `none()`, so agents add files by name; (b) off everywhere; (c) on everywhere. *Answer:* (a), as built. In the test, `jj status` alone put a new untracked secret file in the store. *Decider:* owner, taken under CO-185.
 
-**Q-JJ-6.** Do clones made by stock git or jj borrow the store too? *Options:* (a) yes, those `ur mount add` makes, under the same OS user; (b) no. *Answer:* (a), not built yet: today `ur mount add --jj` makes a full copy, and nothing else in `ur mount add` clones. Before such a clone may borrow, an erase must leave alone what jj's operation log still names, and the store needs a call that registers a clone stock git made. A plain `git clone ur://…` stays a full copy either way, since a remote helper can't change how git stores it. *Decider:* peer review, taken under CO-185.
+**Q-JJ-6.** Do clones made by stock git or jj borrow the store too? *Options:* (a) yes, those `ur mount add` makes, under the same OS user; (b) no. *Answer:* (a), not built yet: today `ur mount add --jj` makes a full copy, and nothing else in `ur mount add` clones. The store first needs a call that registers a clone stock git made. A plain `git clone ur://…` stays a full copy either way, since a remote helper can't change how git stores it. *Decider:* peer review, taken under CO-185.
 
 **Q-JJ-7.** Does `ur git` gain `worktree add`, `list` and `remove`? *Options:* (a) yes; (b) no, since each clone shares the store anyway. *Answer:* (a), as built, in stock git's own layout, so each git reads the other's. Agents reach for `git worktree add` on their own (§36.4). A linked worktree shares its repository's untrusted mark. *Decider:* owner, taken under CO-185.
 
@@ -22201,7 +22204,6 @@ The owner decided Q-JJ-1 and Q-JJ-2. The rest are taken with the answer recommen
 
 Parts A and B were built on 2026-12-22 and 2026-12-23. These are not done:
 
-- A redaction that reaches the store (52.2), which needs §37.9 to name a device's git stores among its places. Until then only tests erase from it.
 - An executed drop's applier in the running daemon, over the mirror, the read cache and the restore points of the same file, and never the store. A version known only from a mirror also carries no content hash to match a copy by.
 - `ur mount add --jj` clones that borrow the store (Q-JJ-6), the mirror's measurement (Q-JJ-9), and a store in the page Worker (GIT-M13-08).
 - The enclave image with jj in it: the pin is in the repository, and no image has been built with it. The release pipeline has to supply the archive.
@@ -24822,7 +24824,7 @@ CO-39 asks that the design fully support the use cases. Each owner statement's u
 | CO-139 | the owner's answers on the retention reserve: each question decided, all nine as recommended; e.g. Sam on Pro keeps 20 GB hosted on credits and sees its 0.99 credits reserved, as a compute plan's would be | §48.11 → §48.21, §48.22 → T7, ST3; TIER-23 to TIER-29 | supported |
 | CO-140 | credits last a year from the last credit added; e.g. Sam buys 20 credits, gets mail at 30 and 7 days before their year is up, adds $5, and the year starts again; a year with nothing added, his free balance lapses, his enclave's reserved month and his storage reserve kept | §48.7 → `compute_account.credit_expire_time` (§9.4) → T7, T65; TIER-30 | supported |
 | CO-180 | jj evaluated, and stock jj supported beside git; e.g. Dana runs `ur jj setup` in her jj clone of `ur://acme/app`, pushes with `jj git push -c @`, amends and pushes again, and her unnamed change shows as open work | §52.3 → DESIGN §11.11's `git-remote-ur` → §52.5's scan → §36.13's Drop and Restore; JJ-5 to JJ-8 | supported on a desktop; `ur jj` itself waits for a bench (§52.4) |
-| CO-181 | `ur git` keeps a repo's history once; e.g. five agents clone one repo and the device holds its history packed once, each agent adding its own files | §13.4 → §52.2's store and its admission → §34.8's child worktrees; JJ-1 to JJ-4, JJ-9 to JJ-12 | supported; no redaction reaches the store yet (§52.2) |
+| CO-181 | `ur git` keeps a repo's history once; e.g. five agents clone one repo and the device holds its history packed once, each agent adding its own files | §13.4 → §52.2's store and its admission → §34.8's child worktrees; JJ-1 to JJ-4, JJ-9 to JJ-12 | supported |
 | CO-182 | the tools do shared work once and wait instead of failing; e.g. ten agents read one file and it is downloaded once, and a burst of thirty fetches all succeed | §53.2 to §53.6; MANY-2, MANY-4 to MANY-11 | supported in part: the log for tool calls, and 53.3's queues, are not yet joined (§53.12) |
 | CO-183 | 200 agents at work on one desktop, all in one run if the person's work asks for it | §53.7 → §34.8's backstop → §35.15's admission; MANY-14 | supported in part: the counts are built and no 200-agent test exists (§53.12) |
 | CO-184 | a long thread stays quick, its older text read from the session in EVS and not held in memory; e.g. Dana opens a week-old run on her phone, sees its newest end at once, and scrolls back a page at a time | §7.6's delivery → §24.5's copy → §24.6's pages → the app's thread; LONG-1 to LONG-4 | supported |
