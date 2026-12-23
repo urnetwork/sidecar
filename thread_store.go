@@ -696,9 +696,9 @@ func threadNewPull(dropped *Thread, filing *Thread) bool {
 
 // What a filing adds to the counted thread it meets, and whether that is a change worth a version: the agent's words
 // over a finding's; a finding's state (its tip, count, paths and what it is) over an earlier one's, with the title and
-// next step the scan gives it where no agent wrote them; a found mark cleared once the agent files it; seen refreshed
-// once a day. A pull request and its branch being one thread, a finding of the branch alone leaves the pull request and
-// whom it waits on as the host last said.
+// next step the scan gives it where no agent wrote them, though what a Finish that stopped says stands until the work
+// moves (§36.14); a found mark cleared once the agent files it; seen refreshed once a day. A pull request and its branch
+// being one thread, a finding of the branch alone leaves the pull request and whom it waits on as the host last said.
 func threadMergeFiling(held *Thread, filing *Thread, agent bool, nowMillis int64, settings *ThreadSettings) (*Thread, bool) {
 	merged := held.Clone()
 	changed := false
@@ -727,7 +727,7 @@ func threadMergeFiling(held *Thread, filing *Thread, agent bool, nowMillis int64
 		if merged.Title == "" || own {
 			set(&merged.Title, filing.Title)
 		}
-		if merged.Next == "" || own {
+		if merged.Next == "" || own && !(merged.finishStopped() && merged.sameStateAs(filing)) {
 			set(&merged.Next, filing.Next)
 		}
 	}

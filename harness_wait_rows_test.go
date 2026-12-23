@@ -13,7 +13,7 @@ import (
 )
 
 // Runs wait as a tool's call of a run, ends it at its deadline, and answers the row the run showed and wait's error.
-func testCallWait(t *testing.T, length time.Duration, wait func(ctx context.Context, clock Clock) error) (*HarnessWaitRecord, error) {
+func testCallWait(t *testing.T, row string, length time.Duration, wait func(ctx context.Context, clock Clock) error) (*HarnessWaitRecord, error) {
 	t.Helper()
 	var clock Clock
 	var waitErr error
@@ -31,7 +31,7 @@ func testCallWait(t *testing.T, length time.Duration, wait func(ctx context.Cont
 	harnessPromptIdle(t, agent, "read it")
 	ofCall := func(events []*HarnessEvent, phase string) *HarnessWaitRecord {
 		for _, event := range events {
-			if record := event.Wait(); record != nil && record.Phase == phase && record.CallId == "first" {
+			if record := event.Wait(); record != nil && record.Phase == phase && record.CallId == "first" && record.Row == row {
 				return record
 			}
 		}
@@ -47,7 +47,8 @@ func testCallWait(t *testing.T, length time.Duration, wait func(ctx context.Cont
 // A device's part that waits in a run's call shows the wait on that run by its row, and its own default runs at the
 // deadline: a calendar's settling read goes on, a rate limit's pause ends, and an enclave's start stays pending.
 func TestHarnessWaitRowsOfACall(t *testing.T) {
-	pause := time.Minute
+	// shorter than a call runs before it becomes a job (K-21)
+	pause := DefaultHarnessSettings().JobForegroundLimit / 2
 	for row, test := range map[string]struct {
 		wait func(ctx context.Context, clock Clock) error
 		err  error
@@ -70,8 +71,8 @@ func TestHarnessWaitRowsOfACall(t *testing.T) {
 		}, err: ErrEnclaveLaunchPending},
 	} {
 		t.Run(row, func(t *testing.T) {
-			record, err := testCallWait(t, pause, test.wait)
-			if record == nil || record.Row != row || record.Ended != HarnessWaitDeadline {
+			record, err := testCallWait(t, row, pause, test.wait)
+			if record == nil || record.Ended != HarnessWaitDeadline {
 				t.Fatalf("the run showed %+v", record)
 			}
 			if !errors.Is(err, test.err) {

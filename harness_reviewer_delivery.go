@@ -41,6 +41,10 @@ func (self *harnessAgent) reviewChoice(ctx context.Context) (*harnessReviewChoic
 	if self.spec.attemptDir != "" {
 		return nil, nil
 	}
+	// Nor does an evaluation's: the hidden tests grade it (§41.19).
+	if self.template.isMeasured() {
+		return nil, nil
+	}
 	if appointment := self.reviewStart.standing; appointment != nil {
 		return appointment.choice(ctx)
 	}

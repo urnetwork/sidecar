@@ -67,6 +67,8 @@ type harnessRunEnd struct {
 	stopReason   string
 	aborted      bool
 	errorMessage string
+	// The model call's refusal that ended it, nil for any other end.
+	failure *InferError
 }
 
 // Runs one prompt to its end, on its own goroutine, and marks the agent idle. It works only while it holds one of the
@@ -303,7 +305,7 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.lastTypedPassed = typed
-		self.lastStopReason, self.lastDisclosureStop = end.stopReason, ""
+		self.lastStopReason, self.lastDisclosureStop, self.lastFailure = end.stopReason, "", end.failure
 		if end.stopReason == HarnessStopDisclosureRequired {
 			self.lastDisclosureStop = end.errorMessage
 		}

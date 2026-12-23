@@ -286,13 +286,15 @@ func TestCloudEnclaveGoogleReleaseRefusals(t *testing.T) {
 	}
 }
 
-// own's image as the policy pins it on Google Cloud's SEV-SNP machines: Google's endorsement, and vTPM PCRs with the
-// binding one among them.
-func testShieldedProfile(own *ComputePolicyProfile) *ComputePolicyProfile {
+// The policy's provider lists SEV-SNP and pins own's image on Google Cloud's machines of it too: Google's endorsement,
+// and vTPM PCRs with the binding one among them. What it returns undoes that.
+func testPinShielded(provider *ComputePolicyProvider, own *ComputePolicyProfile) func() {
+	profiles, cpus := provider.Profiles, provider.Cpus
 	shielded := *own
 	shielded.Id, shielded.Cpu, shielded.Endorsement = own.Id+"-amd", ComputePolicyCpuSnp, ComputePolicyEndorsementGce
 	shielded.Replayed = []*ComputePolicyReplayed{{Register: "pcr15", Events: []string{strings.Repeat("31", 32)}}}
-	return &shielded
+	provider.Profiles, provider.Cpus = append(slices.Clone(profiles), &shielded), append(slices.Clone(cpus), ComputePolicyCpuSnp)
+	return func() { provider.Profiles, provider.Cpus = profiles, cpus }
 }
 
 // B is made for an image the policy pins on Google Cloud's SEV-SNP machines alone only where this device reads signed

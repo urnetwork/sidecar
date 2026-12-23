@@ -13,7 +13,8 @@
 //	           is checked against the very fields the person approved for the stack
 //	admit      the verified sidecar admitted with bit 4, beside bit 3 for an agents' enclave (Admit); once the newest
 //	           verified state admits it, the settings sealed to its P go over the overlay (SealSettings, SendSettings),
-//	           an agents' enclave's written to the member's vault before them (cloud_enclave_settings.go);
+//	           an agents' enclave's written to the member's vault before them (cloud_enclave_settings.go), and again
+//	           while the incarnation has not read its own admission yet (sendSettings);
 //	           create answers pending "admission" while the admission waits for the log or for an Owner's or Admin's
 //	           cosign
 //	designate  the indexer enclave designated at network scope for the record's services, with store where the person
@@ -294,11 +295,54 @@ func (self *cloudCreateRun) enclaveAdmit(ctx context.Context, record *CloudStack
 			return "", err
 		}
 	}
-	call, err := wizard.enclaveCall(ctx, run.verified)
-	if err != nil {
-		return "", err
+	return "", self.sendSettings(ctx, run)
+}
+
+// Sends run's sealed settings until the incarnation takes them. It follows the network's log on its own and refuses this
+// device until it has read its own admission there, moments after this device did. The same bytes go each time, which it
+// takes once (QD-1543). A refusal of the bytes themselves, or an answer that is not theirs, ends the step.
+func (self *cloudCreateRun) sendSettings(ctx context.Context, run *cloudEnclaveRun) error {
+	wizard := self.wizard
+	settings := wizard.args.Enclaves.settings
+	until := wizard.args.Now().Add(settings.SettingsSendTimeout)
+	for {
+		call, err := wizard.enclaveCall(ctx, run.verified)
+		if err != nil {
+			return err
+		}
+		var unanswered error
+		err = wizard.args.Enclaves.SendSettings(ctx, run.sealed, func(ctx context.Context, messageType protocol.MessageType, body []byte) ([]byte, error) {
+			answer, err := call(ctx, messageType, body)
+			unanswered = err
+			return answer, err
+		})
+		if err == nil || unanswered == nil || cloudEnclaveSettingsRefused(unanswered) || !wizard.args.Now().Before(until) {
+			return err
+		}
+		if wizard.args.Wait(ctx, settings.SettingsSendInterval) != nil {
+			return err
+		}
 	}
-	return "", provider.SendSettings(ctx, run.sealed, call)
+}
+
+// The answer to a call came from another sidecar than the one it was for.
+var errCloudEnclaveOtherSidecar = errors.New("the answer came from another sidecar than the enclave's")
+
+// Whether a call's error says that the incarnation takes these settings at no later time either.
+func cloudEnclaveSettingsRefused(err error) bool {
+	if errors.Is(err, errCloudEnclaveOtherSidecar) {
+		return true
+	}
+	var refused *SubprotocolError
+	if !errors.As(err, &refused) {
+		return false
+	}
+	switch refused.Code {
+	case protocol.ErrorCode_ERR_INVALID_ARGUMENT, protocol.ErrorCode_ERR_FAILED_PRECONDITION, protocol.ErrorCode_ERR_TOO_LARGE,
+		protocol.ErrorCode_ERR_VERSION, protocol.ErrorCode_ERR_UNIMPLEMENTED:
+		return true
+	}
+	return false
 }
 
 // The designate step of an enclave kind: the indexer enclave at network scope for the record's services, with store
@@ -372,7 +416,7 @@ func (self *Sidecar) cloudEnclaveCall(verified *CloudEnclaveVerified) (CloudEncl
 			return nil, err
 		}
 		if peer, ok := subprotocol.PeerIdentity(clientId); !ok || peer.SidecarId != sidecarId {
-			return nil, errors.New("the answer came from another sidecar than the enclave's")
+			return nil, errCloudEnclaveOtherSidecar
 		}
 		return answer, nil
 	}, nil

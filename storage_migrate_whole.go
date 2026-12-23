@@ -115,6 +115,17 @@ func (self *SidecarMigration) wholeRefusal() error {
 	return nil
 }
 
+// Why the store's holder does not run migration for the device that drives it: a store moves to another device by that
+// one's own hand alone. Nil for a move the holder runs, whole or not.
+func (self *SidecarMigration) heldRefusal() error {
+	if self.Whole && slices.ContainsFunc(self.Destinations, func(destination StorageStoreRef) bool {
+		return storageWholeAcrossStores(self.Source, destination)
+	}) {
+		return errStorageWholeNotHolder
+	}
+	return self.wholeRefusal()
+}
+
 // Opens a whole move's run.
 func (self *StorageMigrationEngine) newWholeRun(ctx context.Context, migration *SidecarMigration) (*storageMigrationRun, error) {
 	if err := migration.wholeRefusal(); err != nil {

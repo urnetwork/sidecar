@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -269,7 +270,7 @@ func TestRedactionWaitsForNoRemovedDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 	laptop.redact("violet key")
-	testShareSettle(3, laptop)
+	testShareSettle(4, laptop)
 	progress := laptop.progress()
 	if progress.Done || len(progress.WaitingFor) != 1 || progress.WaitingFor[0].SidecarId != away.sidecarId || progress.PlaceCount != 1 {
 		t.Fatalf("with a device away: %+v", progress)
@@ -429,13 +430,13 @@ func TestRedactionRewriteDropsLaterReasoning(t *testing.T) {
 		lines(runId, 1, reasoning), lines(runId, 2, `{"text":"the violet key"}`), lines(runId, 3, reasoning), lines(otherId, 1, reasoning),
 	} {
 		refs = append(refs, laptop.write(draft)...)
-		world.clock.Advance(1000)
+		world.clock.Advance(time.Second)
 	}
 	if err := laptop.list.JoinKeysForTest(laptop.list); err != nil {
 		t.Fatal(err)
 	}
 	laptop.redact("violet key")
-	testShareSettle(3, laptop)
+	testShareSettle(4, laptop)
 	for index, ref := range refs {
 		entry := laptop.shown(ref.EntryId)
 		body := &protocol.TranscriptBody{}
@@ -543,6 +544,9 @@ func TestRedactionWaitsForAnEnclave(t *testing.T) {
 		device.record.Bind(device.tap, func() sidecar.RecordAuthView {
 			return sidecar.ScrubEnclaveAuthForTest(world.auth.Tip(), world.memberId, world.vaultId, enclave.sidecarId)
 		})
+		if err := device.record.PrepareDirectWrites(t.Context()); err != nil {
+			t.Fatal(err)
+		}
 	}
 	enclave.share = sidecar.NewScrubShareForTest(enclave.record, nil, func() error { return nil })
 	note := laptop.write(testRecordNote(nil, "the door takes "+value))[0]
