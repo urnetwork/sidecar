@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"testing"
@@ -23,9 +24,10 @@ func TestSshCommandRouteWaitsForABusyScope(t *testing.T) {
 	} {
 		core.settings.Ssh.ScopeBusyTimeout = time.Millisecond
 		lock.Lock()
-		if busy, err := core.sshCommandScope(t.Context(), net.ownerMemberId); err == nil || busy != nil {
+		// only a wait that ran out answers with the deadline
+		if busy, err := core.sshCommandScope(t.Context(), net.ownerMemberId); busy != nil || !errors.Is(err, context.DeadlineExceeded) {
 			lock.Unlock()
-			t.Fatalf("with the %s lock held a route got a scope, %v", name, err)
+			t.Fatalf("with the %s lock held a route did not wait for its scope: %v", name, err)
 		}
 		core.settings.Ssh.ScopeBusyTimeout = time.Hour
 		type answer struct {
