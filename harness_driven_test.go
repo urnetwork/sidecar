@@ -702,3 +702,13 @@ func TestHarnessDrivenQuestionsRefused(t *testing.T) {
 		}
 	}
 }
+
+// A limit reads as a person says it.
+func TestHarnessDrivenTimeWords(t *testing.T) {
+	for limit, want := range map[time.Duration]string{time.Minute: "1 minute", 10 * time.Minute: "10 minutes", time.Hour: "60 minutes",
+		time.Second: "1 second", 20 * time.Second: "20 seconds", 90 * time.Second: "90 seconds", 1500 * time.Millisecond: "1.5s", 0: "0s"} {
+		if got := harnessDrivenTime(limit); got != want {
+			t.Errorf("%v reads %q, want %q", limit, got, want)
+		}
+	}
+}
