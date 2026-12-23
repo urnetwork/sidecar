@@ -43,6 +43,8 @@ var (
 	ErrHarnessAgentRunning = errors.New("the agent is running: steer or follow up instead")
 	// The agent was closed.
 	ErrHarnessAgentClosed = errors.New("the agent is closed")
+	// The agent has had no prompt, so it has no run, and no run card.
+	ErrHarnessNotPrompted = errors.New("the agent has not started a prompt")
 	// The Harness was closed.
 	ErrHarnessClosed = errors.New("the harness is closed")
 	// The spec asks what this Harness does not run: a profile it does not serve, no model.
