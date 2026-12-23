@@ -138,20 +138,20 @@ func TestHarnessDeadlineLaterItemSettlesOnce(t *testing.T) {
 		}
 		device.world.journal.stateLock.Unlock()
 		if err := agent.settleLaterItems(ctx); !errors.Is(err, broken) {
-			t.Fatalf("kept %t: the item settled with %v", kept, err)
+			t.Errorf("kept %t: the item settled with %v", kept, err)
 		}
 		if left := len(agent.delivery.ended); (left == 0) != kept || agent.deadline.laterTaken != 1-left {
-			t.Fatalf("kept %t: %d items are left and %d taken", kept, left, agent.deadline.laterTaken)
+			t.Errorf("kept %t: %d items are left and %d taken", kept, left, agent.deadline.laterTaken)
 		}
 		if err := agent.leaveLaterItems(ctx); (err == nil) != kept {
-			t.Fatalf("kept %t: the run's end answered %v", kept, err)
+			t.Errorf("kept %t: the run's end answered %v", kept, err)
 		}
 		_, _, err := agent.workspace.ReadFile("index.json", agent.workspace.CapByteCount())
 		if (err == nil) != kept || len(agent.delivery.results) != 0 || len(agent.delivery.ended) != 0 {
-			t.Fatalf("kept %t: the delivery's file is %v, and the results are %+v", kept, err, agent.delivery.results)
+			t.Errorf("kept %t: the delivery's file is %v, and the results are %+v", kept, err, agent.delivery.results)
 		}
 		if item.copied.files.workspace.usable() == nil {
-			t.Fatalf("kept %t: the item's copy is still there", kept)
+			t.Errorf("kept %t: the item's copy is still there", kept)
 		}
 	}
 }
