@@ -875,11 +875,11 @@ func TestMcpEnclaveFollowsAnIncarnationStartedBesideIt(t *testing.T) {
 	// and a replacement, of the enclave it leaves behind
 	agent := newTestMcpEnclaveScene(t)
 	predecessor := agent.agentEnclave()
+	successor := agent.successor()
 	if _, err := agent.orchestrator.Stop(t.Context(), predecessor); err != nil {
 		t.Fatal(err)
 	}
 	predecessor, _ = agent.restart(predecessor)
-	successor := agent.successor()
 	agent.requireLive(predecessor, successor)
 	if _, err := agent.broker.Replaced(t.Context(), successor.NetworkId, successor.EnclaveId); err != nil {
 		t.Fatal(err)
