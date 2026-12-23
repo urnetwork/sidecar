@@ -171,6 +171,8 @@ type urBridgeWireArgs struct {
 	Rows      sidecar.ConfigRowsSource
 	RepoKeyAt func(generation uint64) *sidecar.EvsRepoKey
 	AclLocal  func() *sidecar.AclLocalPolicy
+	// Closed once AclLocal answers another policy.
+	AclLocalChanged func() <-chan struct{}
 	// Takes the subnet routes in force each compile answers, for the follower's acl engine (owner decision 575). Nil
 	// for none.
 	ServedRoutes func(servedRoutes *sidecar.AclServedRoutes)
@@ -282,6 +284,7 @@ func newUrBridgeWire(ctx context.Context, args *urBridgeWireArgs) (*urBridgeWire
 		Rows:            args.Rows,
 		RepoKeyAt:       args.RepoKeyAt,
 		AclLocal:        args.AclLocal,
+		AclLocalChanged: args.AclLocalChanged,
 		ModelExitIds:    args.Sidecar.ModelExitIds,
 		ServedRoutes:    args.ServedRoutes,
 		DaemonListeners: args.DaemonListeners,
