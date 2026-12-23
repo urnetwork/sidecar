@@ -52,8 +52,8 @@ func TestInboxesLosingDevicesTellsWhoGoesOnReading(t *testing.T) {
 		ownId Id
 		want  map[Id]string
 	}{
-		{"the owner", net.owner.sidecarId, map[Id]string{adminInbox: inboxKeysHere, alone: InboxKeysNobody, shared: InboxKeysOthers}},
-		{"the group's other reader", first.sidecarId, map[Id]string{adminInbox: InboxKeysOthers, alone: InboxKeysNobody, shared: inboxKeysHere}},
+		{name: "the owner", ownId: net.owner.sidecarId, want: map[Id]string{adminInbox: inboxKeysHere, alone: InboxKeysNobody, shared: InboxKeysOthers}},
+		{name: "the group's other reader", ownId: first.sidecarId, want: map[Id]string{adminInbox: InboxKeysOthers, alone: InboxKeysNobody, shared: inboxKeysHere}},
 	} {
 		got := map[Id]string{}
 		for _, inbox := range state.inboxesLosingDevices(leaving, nil, seen.ownId) {
