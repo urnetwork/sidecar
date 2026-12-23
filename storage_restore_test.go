@@ -442,6 +442,7 @@ func TestTheWordsTakeTheRestoredStoreIntoUse(t *testing.T) {
 	// the words again are for this store's own log now, which admitted the phone. Its follower cannot stand before the
 	// words give it the store's keys, so the log is the joining one: on to the anchor, for which this fixture has no
 	// groups, and no longer an answer that the statement waits
+	phone.sidecar.setAuthority(nil)
 	defer phone.sidecar.InstallRecovery(&SidecarRecoveryArgs{JoiningAuthority: func() SidecarAuthority {
 		return &storageJoinRecoveryStore{sidecar: phone.sidecar, log: verified.log}
 	}})()

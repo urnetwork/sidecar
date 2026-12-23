@@ -159,11 +159,11 @@ func TestStorageComponentOpensTheIslandAtUnlock(t *testing.T) {
 	}
 	// a store still open here is not the holder's once another device holds the one in use
 	nasId := NewId()
-	sidecar.setStorageHolderSource(func() (*Id, string, bool) { return &nasId, "nas", true })
+	setTestStorageMode(t, sidecar, StorageModeNetwork, nasId)
 	if given := sidecar.StorageStatus(); component.Service() != service || given.HolderThis || given.CapBytes != 0 || given.DiskBytes != 0 || given.HolderReachable {
 		t.Errorf("the nas's store, never dialed, reads as %+v", given)
 	}
-	sidecar.setStorageHolderSource(nil)
+	setTestStorageMode(t, sidecar, StorageModeIsland, thisId)
 
 	component.Locked()
 	if component.Service() != nil {

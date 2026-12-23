@@ -880,7 +880,7 @@ func TestStorageMigrateLeavesAnUnkeyedRepoOut(t *testing.T) {
 	for _, alone := range []bool{false, true} {
 		test := newStorageClashTest(t)
 		unkeyed := []*SidecarMigrationRepo{
-			test.sourceRepo("listeners", protocol.RepoKind_REPO_KIND_LISTENERS, "", 0),
+			test.sourceRepo("letters", protocol.RepoKind_REPO_KIND_GENERAL, "letters", 0),
 			test.sourceRepo("drafts", protocol.RepoKind_REPO_KIND_GENERAL, "drafts", 0),
 		}
 		var notes *SidecarMigrationRepo
