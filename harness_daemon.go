@@ -238,6 +238,7 @@ type harnessDaemonSource struct {
 	presence     func(*Sidecar) SidecarPresenceCheck
 	askLink      func() harnessLinkAsk
 	linkRecord   func(*Sidecar) (RecordWriter, error)
+	lostNetwork  func(context.Context, *DaemonCall) *Id
 	harness      func(call *DaemonCall) (*Harness, error)
 	underHarness func(ctx context.Context, call *DaemonCall) bool
 }
@@ -251,10 +252,15 @@ func HarnessDaemonMethods(hosted ...func() []DaemonNetwork) []*DaemonMethod {
 // device-key confirmation. No provider means no presence evidence.
 // Its own unlock stands before a link to another device.
 func (self *Daemon) HarnessMethods() []*DaemonMethod {
+	return harnessDaemonMethods(self.harnessSource())
+}
+
+func (self *Daemon) harnessSource() *harnessDaemonSource {
 	source := harnessDaemonSourceOver(self.Sidecars)
 	source.presence = self.PresencePrompt
 	source.askLink = self.deviceLinkAsk
-	return harnessDaemonMethods(source)
+	source.lostNetwork = programDaemonLostNetwork(self)
+	return source
 }
 
 // Hosted networks remain the source of the independent ancestor check.
@@ -440,6 +446,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 	}
 	remote := newHarnessDaemonRemote(person, source.presence, source.hosted)
 	remote.askLink = source.askLink
+	remote.lostNetwork = source.lostNetwork
 	if source.linkRecord != nil {
 		remote.linkRecord = source.linkRecord
 	}

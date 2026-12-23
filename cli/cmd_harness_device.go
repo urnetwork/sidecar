@@ -54,7 +54,7 @@ func urHarnessLinkReason(reason string) string {
 // Lets the system ask for the person's password on this terminal while a call waits, where nothing else could.
 var urHarnessUnlockOnTerminal = urUnlockOnTerminal
 
-// err, with words for a link that ur daemon refused.
+// err, with words for a link, or a listing of the person's devices, that ur daemon refused.
 func urHarnessLinkError(err error) error {
 	refused := (*sidecar.DaemonRpcError)(nil)
 	if !errors.As(err, &refused) {
@@ -87,7 +87,7 @@ func (self *urCli) deviceHarnessCall(ctx context.Context, client urHarnessDevice
 	}
 	call, cancel := context.WithTimeout(ctx, self.settings.CallTimeout)
 	defer cancel()
-	return client.Call(call, sidecar.HarnessDaemonMethodDeviceRead, params, false, out)
+	return urHarnessLinkError(client.Call(call, sidecar.HarnessDaemonMethodDeviceRead, params, false, out))
 }
 
 // The display must identify the requested name or exact id.
