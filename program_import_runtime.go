@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"strings"
 )
 
@@ -61,12 +62,21 @@ func (self *programImportOwner) runtimeSettings(ctx context.Context, ref *Progra
 		return nil, ErrProgramImportChanged
 	}
 	state, err := self.importState(ctx, version.EntryId)
+	if errors.As(err, new(*programImportMovedError)) {
+		return nil, err
+	}
 	if err != nil || state == nil {
 		return nil, ErrProgramImportUnavailable
 	}
 	runtime.binding = state.binding
 	active, err := runtime.verified(ctx)
-	if err != nil || active.binding != runtime.binding {
+	if err == nil {
+		err = state.moved(active)
+	}
+	if errors.As(err, new(*programImportMovedError)) {
+		return nil, err
+	}
+	if err != nil {
 		return nil, ErrProgramImportChanged
 	}
 	settings, err := self.settings.ImportRuntimeSettings(ctx, runtime.ref, self.networkId, runtime, self.importClock())
@@ -78,7 +88,12 @@ func (self *programImportOwner) runtimeSettings(ctx context.Context, ref *Progra
 
 // Re-read on both sides of registration. A failed or replaced instance
 // cannot use any earlier callback even if its transport remains alive.
+// An import that only moved under those reads, as each page read beside a Get's last step can find it, is read again.
 func (self *programImportOwner) bindImportRuntime(ctx context.Context, ref *ProgramImportReference) error {
+	return self.settings.readImport(ctx, self.importClock(), func() error { return self.bindImportRuntimeOnce(ctx, ref) })
+}
+
+func (self *programImportOwner) bindImportRuntimeOnce(ctx context.Context, ref *ProgramImportReference) error {
 	settings, err := self.runtimeSettings(ctx, ref)
 	if err != nil {
 		return err
@@ -113,6 +128,9 @@ func (self *programImportRuntime) verified(ctx context.Context) (*programImportS
 		return nil, ErrProgramImportChanged
 	}
 	state, err := owner.importState(ctx, b.EntryId)
+	if errors.As(err, new(*programImportMovedError)) {
+		return nil, err
+	}
 	if err != nil || state == nil || state.uncertain || state.binding.Revision == (Id{}) ||
 		state.binding.Phase != "ready" && state.binding.Phase != "running" {
 		return nil, ErrProgramImportUnavailable
@@ -126,9 +144,14 @@ func (self *programImportRuntime) verified(ctx context.Context) (*programImportS
 		return nil, err
 	}
 	current, err := owner.importState(ctx, b.EntryId)
-	if err != nil || current == nil || current.uncertain || current.binding != b || current.runId != state.runId ||
-		current.session != state.session || owner.current(ctx) != nil {
+	if err != nil {
+		return nil, importMoved("its last look", err)
+	}
+	if current == nil || current.uncertain || owner.current(ctx) != nil {
 		return nil, ErrProgramImportChanged
+	}
+	if err := state.moved(current); err != nil {
+		return nil, err
 	}
 	return current, nil
 }

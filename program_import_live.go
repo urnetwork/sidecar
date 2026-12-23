@@ -283,6 +283,14 @@ func (self *programImportMovedError) Unwrap() []error {
 	return []error{ErrProgramImportChanged, self.err}
 }
 
+// What moved between two looks of one import, nil where they agree.
+func (self *programImportState) moved(after *programImportState) error {
+	if after.binding != self.binding || after.runId != self.runId || after.session != self.session {
+		return importMoved(importReportMoved(self.report, after.report), nil)
+	}
+	return nil
+}
+
 // What two reads of an import's enclave say of it that differs, each a list of the same statements in the same order.
 func importReportMoved(before, after []string) string {
 	for i, statement := range before {
