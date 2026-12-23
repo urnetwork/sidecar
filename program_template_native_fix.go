@@ -22,16 +22,21 @@ func (self *programTemplateNativeRun) Fix(ctx context.Context, request ProgramTe
 		}
 	}
 	err := self.agent.attempt(ctx, &request)
-	if left, turns, ok := self.agent.spent(); ok {
-		// a call no budget binds holds nothing in the ledger, and spent nothing
-		self.usedNanoUsd, self.usedTurns = self.access.start.Approval.RunBudget.Amount-min(left, self.access.start.Approval.RunBudget.Amount), turns
-	} else {
-		self.usedTurns = turns
-	}
+	self.measure()
 	if err != nil {
 		return nil, err
 	}
 	return self.sandbox.readTree(ctx, "tree")
+}
+
+// Reads what the run's agent and its reviewer have spent.
+func (self *programTemplateNativeRun) measure() {
+	left, turns, ok := self.agent.spent()
+	self.usedTurns = turns
+	if budget := self.access.start.Approval.RunBudget.Amount; ok {
+		// a call no budget binds holds nothing in the ledger, and spent nothing
+		self.usedNanoUsd = budget - min(left, budget)
+	}
 }
 
 // Lays the checkout out in the container, the program's own open branch where the run takes one up, and prepares the

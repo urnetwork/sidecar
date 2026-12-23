@@ -361,8 +361,10 @@ func (self *storageComponent) applyRestrictedSessions() {
 }
 
 // Whether this device holds a store its network uses, and whether it is the network store: the current one, or after an
-// upgrade the local one its clients use until the move to the hosted store completes. An app host's role answers
-// errStorageAppHostNetworkStore where the network store would be its own.
+// upgrade the local one its clients use until the move to the hosted store completes. A store another device holds
+// moves into this one from the move's own start, never by its designation alone, and one that left goes on answering
+// where it went (storage_migrate_whole_across.go). An app host's role answers errStorageAppHostNetworkStore where the
+// network store would be its own.
 func (self *storageComponent) holds() (hold bool, network bool, err error) {
 	record, err := self.sidecar.storageStateRecord()
 	if err != nil {
@@ -375,16 +377,26 @@ func (self *storageComponent) holds() (hold bool, network bool, err error) {
 		(mode != StorageModeNetwork || identity == nil || !volume.indexerHolds(identity.NetworkId)) {
 		return false, false, nil
 	}
-	if mode == StorageModeHosted {
+	inUse := self.sidecar.storageKeptInUse(record)
+	arriving := record.arrivingAt(identity)
+	if arriving != nil {
+		inUse = StorageStoreRef(*arriving)
+	}
+	switch {
+	case mode == StorageModeHosted:
 		// An upgrade names the hosted store at once, but this device's own store serves until its move completes
-		// (D-EVS-80), and one a move down is bringing the network's store into stays open to its end.
-		inUse := self.sidecar.storageKeptInUse(record)
-		if arriving := record.StoreArriving; arriving != nil && identity != nil && arriving.HolderId != nil && *arriving.HolderId == identity.SidecarId {
-			inUse = StorageStoreRef(*arriving)
-		}
+		// (D-EVS-80), and one a move is bringing the network's store into stays open to its end.
 		if identity == nil || inUse.HolderId == nil || *inUse.HolderId != identity.SidecarId {
 			return false, false, nil
 		}
+		mode, holderId = inUse.Mode, inUse.HolderId
+	case mode == StorageModeNetwork && identity != nil && inUse.Mode == StorageModeNetwork && inUse.HolderId != nil:
+		if *inUse.HolderId != identity.SidecarId {
+			// another device's store, which its log may name this device to take over
+			return record.StoreLeft, record.StoreLeft, nil
+		}
+		holderId = inUse.HolderId
+	case mode == StorageModeNetwork && arriving != nil:
 		mode, holderId = inUse.Mode, inUse.HolderId
 	}
 	switch mode {
@@ -403,11 +415,15 @@ func (self *storageComponent) holds() (hold bool, network bool, err error) {
 	}
 }
 
-// The Genesis digest naming the directory of the store this device's clients use, nil for store/<network_id>/.
+// The Genesis digest naming the directory of the store this device's clients use, or of the one arriving here, nil for
+// store/<network_id>/.
 func (self *storageComponent) currentDirectoryGenesis() []byte {
 	record, err := self.sidecar.storageStateRecord()
 	if err != nil {
 		return nil
+	}
+	if arriving := record.arrivingAt(self.sidecar.currentIdentity()); arriving != nil {
+		return record.storeDirectoryGenesis(arriving.GenesisSha256)
 	}
 	return record.storeDirectoryGenesis(self.sidecar.storageKeptInUse(record).GenesisSha256)
 }
@@ -460,6 +476,7 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 		Clock:            self.sidecar.clock,
 		Limits:           self.sidecar,
 		verifyPairedJoin: self.sidecar.verifyStoragePairedJoin,
+		released:         func() { self.sidecar.storageJoin().signal(false) },
 		NetworkStore: func(state *ConfigState) bool {
 			return network
 		},

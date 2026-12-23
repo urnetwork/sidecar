@@ -77,5 +77,18 @@ func TestProgramTemplateReviewDispatch(t *testing.T) {
 		if opens != before+1 {
 			t.Fatal("personal request missed member")
 		}
+		// only a report is asked for by its rule
+		named, reads := request, before+1
+		named.Rule = "AGENTS.md#Testing"
+		if method.Name == DaemonMethodProgramTemplateReport {
+			reads++
+		}
+		if submit(DaemonModeControl, named, edit); opens != reads {
+			t.Fatalf("%s with a rule opened the member %d times", method.Name, opens-before)
+		}
+		named.Rule = "AGENTS.md\nTesting"
+		if submit(DaemonModeControl, named, edit); opens != reads {
+			t.Fatal("a rule of two lines opened the member")
+		}
 	}
 }

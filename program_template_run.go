@@ -44,6 +44,8 @@ type ProgramTemplateFixRequest struct {
 	Turns            int
 	// Where the fixer leaves its last words, which say why it left a finding and decide nothing.
 	Reply *ProgramTemplateFixReply
+	// The reviewer's model where Failure is what it found in work the checks passed, "" for the checks' own (§49.8).
+	Reviewer string
 }
 
 // The schedule owner rechecks the active approval, runner, release, base,
@@ -80,6 +82,10 @@ type templateRun struct {
 	start map[string]string
 	// What the one pull request still takes, nil for a new one's.
 	room *templateRunRoom
+	// The default branch's own tree, whichever branch the run starts from, nil for the guard's base.
+	main map[string]string
+	// The outward action the finished work would lead to, as its reviewer reads it, nil for none (§49.5).
+	preview func() string
 	// The findings the person said to suppress (§41.11).
 	answers []templateAnsweredFinding
 	// The day of the run, as the quarantine counts them (§41.15), "" for one that counts none.
@@ -132,6 +138,8 @@ type templateRunResult struct {
 	flaky []templateFlakyTest
 	// What proved each new test of the mutation template's.
 	mutants []ProgramTemplateMutantTest
+	// The independent review's last verdict on work every check passed, nil where none judged it (§49.6).
+	review *HarnessReview
 }
 
 // The approved schedule alone cannot raise the runner's live budget.
@@ -219,7 +227,7 @@ func (self *templateRun) startRow(ctx context.Context, tree map[string]string, c
 		return nil, 0, err
 	}
 	pin := self.pins[check.Tool+"@"+check.Version]
-	env := map[string]string{"DO_NOT_TRACK": "1", "CI": "true", "GOTOOLCHAIN": "local", "GOTELEMETRY": "off", "CARGO_NET_OFFLINE": "true", "UV_OFFLINE": "1", "NEXT_TELEMETRY_DISABLED": "1", "PIP_DISABLE_PIP_VERSION_CHECK": "1", "HF_HUB_DISABLE_TELEMETRY": "1", "OTEL_SDK_DISABLED": "true"}
+	env := templateCheckEnvironment()
 	checkCtx, cancel := context.WithTimeout(ctx, time.Duration(check.Seconds)*time.Second+more)
 	defer cancel()
 	output, exit, err := self.work.CheckTree(checkCtx, self.guard.checked(tree, check), check, pin, env)
@@ -510,7 +518,7 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 			refusal = templateLostTest(base, candidate)
 		}
 		if refusal != nil {
-			request.Failure = refusal.Error()
+			request.Failure, request.Reviewer = refusal.Error(), ""
 			result.refusals = append(result.refusals, request.Failure)
 			if len(result.refusals) >= 2 {
 				// The run's end names both refused attempts (§41.11).
@@ -586,9 +594,13 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 			}
 			crashes := self.crashEvidence(tree, candidate, witness)
 			var evidence ProgramTemplateFinishEvidence
-			// a sweep's evidence and a fixed crash's are all the runner's own
 			if self.template.Id != "dead-code" && (len(crashes) == 0 || len(crashes) != fixed || proposal != "") {
 				if evidence, err = self.work.FinishEvidence(ctx, maps.Clone(self.guard.base), maps.Clone(tree)); err != nil {
+					return result, err
+				}
+			} else if own, ok := self.work.(templateOwnEvidence); ok {
+				// a sweep's evidence and a fixed crash's are all the runner's own
+				if err := own.ownEvidence(ctx, self.guard.base, tree); err != nil {
 					return result, err
 				}
 			}
@@ -631,14 +643,31 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 			}
 		}
 		if len(failures) != 0 {
-			request.Failure = strings.Join(failures, "\n")
+			request.Failure, request.Reviewer = strings.Join(failures, "\n"), ""
 			result.failures = append(result.failures, request.Failure)
 			result.failed = templateFailedChecks(self.checks, counted, paused)
 			result.checks = templateRunChecks(self.checks, found, counted, paused)
 			continue
 		}
-		if _, _, err := self.meter(ctx); err != nil {
+		if request.RemainingNanoUsd, request.Turns, err = self.meter(ctx); err != nil {
 			return result, err
+		}
+		counts := templateRunChecks(self.checks, found, counted, paused)
+		again := result.review == nil && attempt < 3 && (len(open) != 0 || proposal != "")
+		given := request
+		if given.Failure == "" {
+			// every finding had its person's yes, and no agent was asked
+			given.Failure = strings.Join(findings[:min(len(findings), room.findings)], "\n")
+		}
+		if result.review, err = self.judged(ctx, tree, counts, result.reply, given, !again); err != nil {
+			return result, err
+		}
+		if result.review.failed() && again {
+			// one more attempt, with the reasons, among the run's three (§49.8)
+			request.Failure, request.Reviewer = result.review.reasons(), result.review.Model
+			result.failures = append(result.failures, templateReviewFailed)
+			result.failed, result.checks = "", counts
+			continue
 		}
 		if err := result.markFixed(self.checks, found, counted, skipped); err != nil {
 			return nil, err
@@ -676,7 +705,7 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		if result.score = score; self.template.Id == "mutation" && score != nil {
 			result.written = map[string]string{templateScorePath: score.text()}
 		}
-		result.checks = templateRunChecks(self.checks, found, counted, paused)
+		result.checks = counts
 		return result, nil
 	}
 	// What the checks counted on the last work, never what the agent said of it.

@@ -85,5 +85,8 @@ func (self *EnclaveContainer) ExecPrivate(ctx context.Context, spec *EnclaveCont
 	}
 	command := &EnclaveContainerPrivateCommand{EnclaveContainerPrivate: *spec, LeaderPid: leaderPid, Uid: self.settings.PrivateUid, CgroupPath: self.plan.ExecCgroupPath}
 	command.Env = env
+	// as Exec marks its commands
+	self.input.Mark()
+	defer self.input.Mark()
 	return self.system.(EnclaveContainerPrivateSystem).RunPrivate(ctx, self.plan, command)
 }

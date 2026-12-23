@@ -172,9 +172,8 @@ func TestCloudEnclaveUpdateRefusals(t *testing.T) {
 		t.Fatalf("a cloud that moves no VM updated: %v", err)
 	}
 	wizard.args.Adapters[CloudGcp] = world.adapter
-	amd, profiles := *newest, world.verify.provider.Profiles
-	amd.Id, amd.Cpu = newest.Id+"-amd", ComputePolicyCpuSnp
-	world.verify.provider.Profiles = append(slices.Clone(profiles), &amd)
+	profiles := world.verify.provider.Profiles
+	world.verify.provider.Profiles = append(slices.Clone(profiles), testShieldedProfile(newest))
 	if _, err := wizard.Update(t.Context(), stackId); CloudErrorCode(err) != CloudCodeEvidence || !strings.Contains(err.Error(), "no signed measurements") {
 		t.Fatalf("an SEV-SNP machine was updated with no release source: %v", err)
 	}
@@ -320,6 +319,9 @@ func TestCloudEnclaveUpdateCutOffAtTheDiskTakesTheNextNumber(t *testing.T) {
 // Deleting a stack whose update is under way takes both its VMs, once neither incarnation is admitted.
 func TestCloudEnclaveDeleteDuringAnUpdateTakesBothVms(t *testing.T) {
 	world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS)
+	t.Cleanup(world.admit.sidecar.InstallAuthority(&testCloudEnclaveAdmissions{
+		testCloudEnclaveAuthority: &testCloudEnclaveAuthority{testActAuthority: newTestActAuthority(), net: world.admit.net},
+	}))
 	first := world.finished(t, CloudKindAgentsEnclave)
 	world.releaseImage()
 	world.adapter.signIn()

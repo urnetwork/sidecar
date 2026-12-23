@@ -49,6 +49,8 @@ const (
 	ProgramTemplateNoteOwner = "owner"
 	// A change the checks themselves need, for a pull request of its own.
 	ProgramTemplateNoteChanges = "changes"
+	// A rule, a task or a draft the eval suite was asked for and didn't measure.
+	ProgramTemplateNoteUnmeasured = "unmeasured"
 )
 
 // One check's line in the result, by the linter's name where one tool runs several.
@@ -92,6 +94,8 @@ type ProgramTemplateRunResult struct {
 	// The same two for its "Changes checks:" pull request, which no fix depends on (§41.11).
 	Changes      *ProgramTemplateRunDelivery `json:"changes,omitempty"`
 	ChangesEnded *ProgramTemplateEndedPull   `json:"changes_ended,omitempty"`
+	// The eval suite's newest report on each rule, this run's and the earlier ones' that still stand (§41.19).
+	Reports []ProgramTemplateEvalRef `json:"reports,omitempty"`
 	// What a first run or an update installed in a repository on a git host, nil for any other run (§41.29).
 	Install *ProgramTemplateInstallRecord `json:"install,omitempty"`
 }
@@ -276,6 +280,10 @@ func templateRunOutcome(name string, run *templateRunResult, err error) *Program
 		}
 	case err == nil && run != nil:
 		result.State, result.Words = ProgramTemplateRunPassed, fmt.Sprintf("%s: %d fixed, %d left; checks pass", name, run.fixed, run.left)
+		if run.review.failed() {
+			// the person's to send or to leave (§49.8)
+			result.State = ProgramTemplateRunHeld
+		}
 	case run != nil && len(run.refusals) >= 2:
 		result.State, result.Words = ProgramTemplateRunRefused, name+": two changes refused; nothing was pushed"
 	case run != nil && run.ended && run.failed != "":
@@ -287,6 +295,9 @@ func templateRunOutcome(name string, run *templateRunResult, err error) *Program
 	}
 	if run != nil && err == nil && run.proposed != 0 {
 		result.Words = fmt.Sprintf("%s: %d properties added; checks pass", name, run.proposed)
+	}
+	if run != nil && err == nil && run.tree != nil && run.review.failed() {
+		result.Words = name + ": " + templateReviewFailed + strings.TrimPrefix(result.Words, name)
 	}
 	for _, note := range result.Notes {
 		// a quiet target's own account, and a crash that didn't come back, never "no bugs" (§41.17)
@@ -338,6 +349,10 @@ func (self *ProgramTemplateRunResult) encode(settings *ProgramSettings) ([]byte,
 		result.Checks[i].Name = templateResultText(result.Checks[i].Name, limit)
 	}
 	result.Notes = slices.Clone(self.Notes[:min(len(self.Notes), most)])
+	result.Reports = slices.Clone(self.Reports[:min(len(self.Reports), most)])
+	for i := range result.Reports {
+		result.Reports[i].Words = templateResultText(result.Reports[i].Words, limit)
+	}
 	result.Delivery, result.Changes = self.Delivery.clone(), self.Changes.clone()
 	delivered := slices.DeleteFunc([]*ProgramTemplateRunDelivery{result.Delivery, result.Changes}, func(delivery *ProgramTemplateRunDelivery) bool { return delivery == nil })
 	for _, delivery := range delivered {
@@ -365,6 +380,9 @@ func (self *ProgramTemplateRunResult) encode(settings *ProgramSettings) ([]byte,
 		if len(result.Notes) == 0 {
 			result.Notes = nil
 		}
+		if len(result.Reports) == 0 {
+			result.Reports = nil
+		}
 		raw, err := programCanonicalJson(&result)
 		if err != nil {
 			return nil, err
@@ -375,6 +393,7 @@ func (self *ProgramTemplateRunResult) encode(settings *ProgramSettings) ([]byte,
 		// the branch and the pull request are what the next run goes on from, so they stay, without the tools' words
 		texts := false
 		for _, delivery := range delivered {
+			texts = texts || delivery.Review != nil && delivery.Review.cut(limit)
 			for i := range delivery.Findings {
 				texts = texts || delivery.Findings[i].Text != ""
 				delivery.Findings[i].Text = ""
@@ -390,6 +409,9 @@ func (self *ProgramTemplateRunResult) encode(settings *ProgramSettings) ([]byte,
 			result.Checks = result.Checks[:len(result.Checks)-1]
 		case len(result.Refusals) != 0:
 			result.Refusals = result.Refusals[:len(result.Refusals)-1]
+		case len(result.Reports) != 0:
+			// a rule whose report fell out is measured again
+			result.Reports = result.Reports[:len(result.Reports)-1]
 		default:
 			return nil, ErrProgramInvalid
 		}
@@ -401,6 +423,7 @@ func (self *ProgramTemplateRunResult) clone() ProgramTemplateRunResult {
 	result := *self
 	result.Checks, result.Notes = slices.Clone(self.Checks), slices.Clone(self.Notes)
 	result.Refusals, result.Failures = slices.Clone(self.Refusals), slices.Clone(self.Failures)
+	result.Reports = slices.Clone(self.Reports)
 	if self.Score != nil {
 		score := *self.Score
 		result.Score = &score
@@ -443,7 +466,12 @@ func programTemplateRunResult(raw []byte, settings *ProgramSettings) *ProgramTem
 		return nil
 	}
 	for _, note := range result.Notes {
-		if note.Text == "" || !slices.Contains([]string{ProgramTemplateNoteQuestion, ProgramTemplateNoteFlaky, ProgramTemplateNoteQuiet, ProgramTemplateNoteOwner, ProgramTemplateNoteChanges}, note.Kind) {
+		if note.Text == "" || !slices.Contains([]string{ProgramTemplateNoteQuestion, ProgramTemplateNoteFlaky, ProgramTemplateNoteQuiet, ProgramTemplateNoteOwner, ProgramTemplateNoteChanges, ProgramTemplateNoteUnmeasured}, note.Kind) {
+			return nil
+		}
+	}
+	for i := range result.Reports {
+		if !result.Reports[i].valid() {
 			return nil
 		}
 	}

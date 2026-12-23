@@ -403,7 +403,7 @@ func TestThreadContainerEndCheck(t *testing.T) {
 	threadTestGit(t, work, "checkout", "-q", "-b", "second")
 	threadTestGit(t, work, "commit", "-q", "--allow-empty", "-m", "more")
 	native := world.agent.(*harnessAgent)
-	native.harness.container, native.profile, native.enclaveDir = container, HarnessProfileEnclave, harnessAttemptSource
+	native.harness.container, native.profile = container, HarnessProfileEnclave
 
 	world.router.script(harnessTextCall("Nothing to run."))
 	log := harnessCollect(t, world.agent)
@@ -419,7 +419,7 @@ func TestThreadContainerEndCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	const plan = `{"goal":"Fix the cache","done":"Record what is left","first_pass":["file"],"deadline":"in an hour","steps":[{"id":"file","title":"File the branch","state":"doing"}]}`
-	filing := `{"threads":[{"kind":"work","title":"fix-cache waits for its review","why":"the task asked for the fix alone","next":"merge it","where":{"repository":"api","branch":"fix-cache"}}]}`
+	filing := `{"threads":[{"kind":"work","title":"fix-cache waits for its review","why":"the task asked for the fix alone","next":"merge it","where":{"repository":"/workspace/api","branch":"fix-cache"}}]}`
 	world.router.script(
 		harnessTextCall("The cache is fixed."),
 		harnessToolsCall([3]string{"plan", AgentToolWorkPlan, plan}, [3]string{"call_1", HarnessToolThreadFile, filing}),

@@ -18,7 +18,7 @@ import (
 func testBudgetLineNames(lines []*ComputeBudgetLine) []string {
 	names := []string{}
 	for _, line := range lines {
-		names = append(names, operator.Id(line.SubjectId).String()+":"+line.Budget+":"+string(line.Period))
+		names = append(names, operator.Id(line.SubjectId).String()+":"+line.Budget+":"+line.Period.String())
 	}
 	return names
 }

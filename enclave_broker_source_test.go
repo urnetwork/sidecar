@@ -484,8 +484,8 @@ func TestEnclaveRemovalDecisionTakesNoRun(t *testing.T) {
 			t.Errorf("a run's removal: %v", err)
 		}
 	}
-	// the person's own passes to the approval gate, which this device has none of
-	if decision, err := test.Decide(t.Context(), plan.Bytes); decision != nil || !errors.Is(err, ErrApprovalNoState) {
+	// the person's own passes to the approval gate, which this device has none of, and it says where to go
+	if decision, err := test.Decide(t.Context(), plan.Bytes); decision != nil || !errors.Is(err, ErrApprovalNoState) || !strings.Contains(err.Error(), "on your computer") {
 		t.Errorf("the person's removal: %v", err)
 	}
 }

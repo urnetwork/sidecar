@@ -85,6 +85,7 @@ func (self *ProgramScheduler) templateDelivery(ctx context.Context, start *Progr
 	if start.changes.refused = refused; proposed != nil && proposed.Repository == card.Repository {
 		start.changes.prior = proposed.clone()
 	}
+	start.reports = view.history.templateReports(view.history.heads[start.Approval.Schedule.ScheduleId], settings)
 	host := func() templatePublishHost {
 		return newTemplatePublishHost(templatePullHostArgs{member: self.runner,
 			owner:   ProgramTemplateOwner{MemberId: scope.memberId, VaultId: scope.vaultId, DeviceId: self.RunnerId},
@@ -117,6 +118,7 @@ func (self *templateDelivery) begin(ctx context.Context, run *templateRun, work 
 		}
 		run.start, run.guard.base = taken, taken
 	}
+	run.preview = self.preview
 	room := templateRunRoom{}
 	room.findings, room.lines = self.room()
 	run.room = &room
@@ -147,6 +149,9 @@ func (self *templateDelivery) retained(ctx context.Context, run *templateRun, re
 		maps.Copy(tree, result.written)
 	}
 	self.words.left, self.words.summary = result.left, result.reply
+	if result.tree != nil {
+		self.review = result.review
+	}
 	for _, check := range outcome.Checks {
 		line := check.Name + ": " + check.State
 		if check.Left != 0 {

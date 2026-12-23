@@ -8,7 +8,7 @@ import (
 )
 
 // An agents' enclave's calls are its sponsor's spend, so the budgets that bind its sponsor bind them, but for a budget
-// of each device's own, which is the enclave's only by its own tags. The sponsor's own device holds none by those tags.
+// of each device's own: an enclave holds no subject by its tags, so none of those is its own.
 func TestAclEnclaveHoldsItsSponsorsBudgets(t *testing.T) {
 	team := newTestAclEnclaveTeam(t)
 	team.world.setPolicy(t, `{"tagOwners": {"tag:printer": ["autogroup:admin"]}, "compute": {"budgets": [
@@ -27,7 +27,7 @@ func TestAclEnclaveHoldsItsSponsorsBudgets(t *testing.T) {
 		slices.Sort(amounts)
 		return amounts
 	}
-	if got := usd(AclSidecarSubject(team.incarnation)); !slices.Equal(got, []uint64{1, 2, 3, 5}) {
+	if got := usd(AclSidecarSubject(team.incarnation)); !slices.Equal(got, []uint64{1, 2, 3}) {
 		t.Errorf("the enclave is bound by the budgets %v", got)
 	}
 	if got := usd(AclSidecarSubject(team.laptop)); !slices.Equal(got, []uint64{1, 2, 3, 4}) {

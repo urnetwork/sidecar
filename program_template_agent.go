@@ -38,6 +38,14 @@ type harnessTemplateTask struct {
 	done    string
 	// The turns the runner's meter has left for this attempt.
 	turns atomic.Int64
+	// An evaluation's agent (program_template_eval_agent.go), and the room its commands run in, nil for one without a tool.
+	measured bool
+	room     *programTemplateRoom
+}
+
+// Whether an evaluation reads the agent's end, and nothing of the run's own judges it.
+func (self *harnessTemplateTask) isMeasured() bool {
+	return self != nil && self.measured
 }
 
 // See the file header. One caller at a time.
@@ -169,10 +177,21 @@ func (self *programTemplateAgent) settled() (string, string) {
 	agent := self.agent
 	agent.stateLock.Lock()
 	defer agent.stateLock.Unlock()
+	reason := templateStopReasonWithLock(agent)
 	if agent.lastMessage == nil {
-		return "", agent.lastStopReason
+		return "", reason
 	}
-	return agent.lastMessage.Text(), agent.lastStopReason
+	return agent.lastMessage.Text(), reason
+}
+
+// Why an agent's last prompt ended, a call refused by a run's or a month's budget named apart from any other failure.
+// The caller holds the agent's lock.
+func templateStopReasonWithLock(agent *harnessAgent) string {
+	if failure := agent.lastFailure; agent.lastStopReason == HarnessStopError && failure != nil &&
+		failure.Code == InferErrorInsufficientQuota && failure.Reason == InferQuotaReasonBudget {
+		return string(InferErrorInsufficientQuota)
+	}
+	return agent.lastStopReason
 }
 
 // What the run's budget has left and the turns the agent took, for the runner's meter: the budget is the device's own
@@ -183,6 +202,7 @@ func (self *programTemplateAgent) spent() (uint64, int, bool) {
 	}
 	agent := self.agent
 	room, ok := agent.observedRunBudgetRoom()
+	room += self.reviewHeld()
 	agent.stateLock.Lock()
 	defer agent.stateLock.Unlock()
 	return room, int(agent.meter.turns), ok
@@ -192,6 +212,10 @@ func (self *programTemplateAgent) spent() (uint64, int, bool) {
 func (self *programTemplateAgent) close() {
 	if self != nil && self.agent != nil {
 		self.agent.Close()
+		if !self.agent.Running() {
+			// what the run's review didn't use (§49.12)
+			self.agent.closeDeliveryReview()
+		}
 	}
 }
 
@@ -204,6 +228,10 @@ func templateAgentStop(reason string) error {
 		return &templateRunStop{text: "stopped at its turn limit; nothing was pushed", err: ErrProgramScheduledStopped}
 	case string(InferErrorInsufficientQuota), HarnessStopCost:
 		return &templateRunStop{text: "stopped at its budget; nothing was pushed", err: ErrProgramScheduledStopped}
+	case HarnessStopCheckFailed:
+		// the runner reads the checks, so only the review ends a prompt with this: before its first call, with no room for
+		// the reviewer's hold or no model to give it (§49.12)
+		return &templateRunStop{text: "its independent review can't run; nothing was pushed", err: ErrProgramScheduledStopped}
 	case HarnessStopLoop, HarnessStopNoProgress:
 		return &templateRunStop{text: "stopped without progress; nothing was pushed", err: ErrProgramScheduledStopped}
 	}
@@ -241,11 +269,14 @@ func templateAgentInstructions(request *ProgramTemplateFixRequest, checks []Prog
 
 // One attempt's prompt: the Harness's own words around the checks' exact output, or the refusal, as untrusted text.
 func templateAttemptPrompt(request *ProgramTemplateFixRequest) string {
-	lead := "The checks found these in the repository. Fix them in the current folder."
+	lead, source := "The checks found these in the repository. Fix them in the current folder.", "the checks"
 	if request.Attempt > 1 {
 		lead = "Your change didn't pass. Go on from it in the current folder."
 	}
-	return lead + "\n" + HarnessUntrustedText("the checks", request.Failure) +
+	if request.Reviewer != "" {
+		lead, source = "The checks pass on your change, and the independent reviewer found issues in it. Recheck the task, and go on from your change in the current folder.", "reviewer "+request.Reviewer
+	}
+	return lead + "\n" + HarnessUntrustedText(source, request.Failure) +
 		"\nTo leave a finding that is wrong or needs a person's decision, change nothing for it and give it a line of your reply: " +
 		"its rule, its file and line, a colon, and why. For example, SA4006 api/user.go:42: the value is read by reflection."
 }

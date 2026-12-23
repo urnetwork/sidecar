@@ -325,7 +325,7 @@ func (self *HarnessHostPool) forecast(plan *AgentWorkPlan, enclave, places bool)
 		} else {
 			take.commands = places && free && host.source.Enclave && host.source.commands
 		}
-		cores := sample.cores(self.settings) * sample.target(self.settings)
+		cores := sample.cores(self.settings) * sample.target(host.source.classSettings(self.settings))
 		if cores > 0 && (take.steps || take.commands) {
 			take.cores = int(math.Ceil(min(cores, float64(wanted))))
 			capacity = append(capacity, take)
@@ -409,7 +409,7 @@ func (self *HarnessHostPool) enclaveSaving(plan *AgentWorkPlan) (*harnessEnclave
 		if host == nil || !host.reachable || now.Sub(host.sample.At) > self.settings.MaximumAge {
 			continue
 		}
-		cores := int(math.Ceil(host.sample.cores(self.settings) * host.sample.target(self.settings)))
+		cores := int(math.Ceil(host.sample.cores(self.settings) * host.sample.target(host.source.classSettings(self.settings))))
 		hosts = append(hosts, harnessForecastHost{cores: cores, commands: true})
 		largest = max(largest, cores)
 		saving.cores = max(saving.cores, host.sample.Physical)

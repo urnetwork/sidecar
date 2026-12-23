@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // An export read back in (D-EVS-79, D-EVS-81; §11.13.1's export and lost holder paragraphs; HOME-6, START-5): a person
 // whose devices and store are gone signs in on a new device, which founds an island of its own at its first use, and
