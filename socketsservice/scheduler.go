@@ -6,7 +6,7 @@
 // move a pick.
 //
 // The clamp bounds est and nothing else. A pick never refuses or delays a ticket for it, so a dialer
-// is held only by step 1's est < max_streams, its bucket (§9.10) and the listener's admission (D-SOCK-5;
+// is held only by step 1's reported_inflight < max_streams, its bucket (§9.10) and the listener's admission (D-SOCK-5;
 // meta review CC-06). Nothing here caps names, listeners or streams (owner decision 66).
 //
 // The store samples: a group above §9.7's 64 listeners comes here as its random 64 (ZRANDMEMBER runs
@@ -259,7 +259,9 @@ func PickSocketListeners(candidates []*SocketCandidate, request *SocketPickReque
 			continue
 		}
 		matched = true
-		if SocketEstimate(candidate, request.NowMillis, settings) < candidate.MaxStreams {
+		// the listener's own report alone: tickets are not streams, and counting them here would hold a listener with
+		// many dialers to about MaxStreams new streams between two of its reports
+		if candidate.ReportedInflight < candidate.MaxStreams {
 			roomyCandidates = append(roomyCandidates, candidate)
 			if !shunned(candidate) {
 				pickCandidates = append(pickCandidates, candidate)
