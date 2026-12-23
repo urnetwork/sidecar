@@ -285,6 +285,9 @@ type SidecarRecord struct {
 	// the reach receipts (record_reach.go, which no ios_extension leg links), made at the first Reach: held as any, so
 	// this file, which the forwarding leg links, names none of their types
 	reach any
+	// what pushes this device's streams' index files (record_index.go, which no ios_extension leg links), bound with
+	// the member replica: held as any, as reach is
+	indexing any
 }
 
 // The verifiable log (RECORD-M6-05): its monitor runs at each of the reader's syncs.
@@ -642,6 +645,8 @@ type recordWriter struct {
 	spoolTaint  func(id SpoolRecordId, record *SpoolRecord) error
 	spoolOther  func(id SpoolRecordId, record *SpoolRecord) error
 	commitHooks []func(logId Id)
+	// called after each push into this writer's own stream of a log, with its entries' headers (record_index.go)
+	pushed      func(logId Id, headers []*StoredRecordHeader)
 	adoptedLogs map[Id]bool
 	// keeps each committed deposit until it is consumed (record_mirror.go), the batch a source it reads during the
 	// call alone (owner decision 815); nil keeps none
@@ -794,6 +799,20 @@ func (self *recordWriter) addCommitHook(hook func(logId Id)) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.commitHooks = append(self.commitHooks, hook)
+}
+
+// Sets what hears of each push into this writer's own streams, with no lock held; nil hears none.
+func (self *recordWriter) setPushedHook(pushed func(logId Id, headers []*StoredRecordHeader)) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.pushed = pushed
+}
+
+// What hears of each push into this writer's own streams, nil for nobody.
+func (self *recordWriter) pushedHook() func(logId Id, headers []*StoredRecordHeader) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.pushed
 }
 
 // Wakes the push loop without waiting.

@@ -65,13 +65,30 @@
         "licence": "Apache-2.0",
         "command": [
           "cosmic-ray",
-          "exec"
+          "dump",
+          "ur-session.sqlite"
         ],
-        "reader": "mutation",
-        "config": [],
+        "reader": "cosmic-ray",
+        "config": [
+          "cosmic-ray.toml"
+        ],
         "whole": false,
         "seconds": 600,
-        "holds": false
+        "holds": false,
+        "setup": [
+          [
+            "cosmic-ray",
+            "init",
+            "cosmic-ray.toml",
+            "ur-session.sqlite"
+          ],
+          [
+            "cosmic-ray",
+            "exec",
+            "cosmic-ray.toml",
+            "ur-session.sqlite"
+          ]
+        ]
       },
       {
         "language": "Rust",
@@ -117,6 +134,12 @@
         "path": "stryker.config.json",
         "strategy": "beside",
         "content": "{\n  \"checkers\": [\n    \"typescript\"\n  ],\n  \"incremental\": true,\n  \"incrementalFile\": \".ur/mutation/stryker-incremental.json\",\n  \"thresholds\": {\n    \"high\": 100,\n    \"low\": 100,\n    \"break\": 100\n  }\n}\n"
+      },
+      {
+        "language": "Python",
+        "path": "cosmic-ray.toml",
+        "strategy": "beside",
+        "content": "[cosmic-ray]\nmodule-path = \".\"\ntimeout = 60.0\nexcluded-modules = [\"**/test_*.py\", \"**/*_test.py\", \"**/tests/**\", \"**/conftest.py\", \"**/.venv/**\"]\ntest-command = \"uv run --locked pytest -x -q\"\n\n[cosmic-ray.distributor]\nname = \"local\"\n\n# A pull request mutates only the lines it changes. Its check fills in the branch.\n[cosmic-ray.filters.git-filter]\nbranch = \"main\"\n"
       },
       {
         "language": "Rust",

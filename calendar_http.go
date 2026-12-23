@@ -625,6 +625,12 @@ func (self *calendarHttpBody) Close() error {
 	return err
 }
 
+// The wait for a calendar provider's answer to one request, at most RequestTimeout.
+func calendarAnswerWait(clock Clock, settings *CalendarSettings) *HarnessWait {
+	return &HarnessWait{Row: "K-69", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall, On: "the calendar's answer",
+		Deadline: clock.Now().Add(settings.RequestTimeout)}
+}
+
 // Sends request through the session (see the file header) and answers a 2xx response, or with conditional a 304 too,
 // its body capped at maxByteCount and read within RequestTimeout; every other answer is a *CalendarError. A redirect
 // within the scope is followed, its body sent again; the credential goes only to a host that takes it.
@@ -666,6 +672,7 @@ func (self *CalendarHttp) send(request *http.Request, maxByteCount int, conditio
 		body = read
 	}
 	extra, _ := parent.Value(calendarHttpHeaderKey{}).(http.Header)
+	answerBy := self.transport.clock.Now().Add(settings.RequestTimeout)
 	target := request.URL
 	for redirects := 0; ; redirects += 1 {
 		outgoing, err := http.NewRequestWithContext(ctx, request.Method, target.String(), bytes.NewReader(body))
@@ -698,10 +705,17 @@ func (self *CalendarHttp) send(request *http.Request, maxByteCount int, conditio
 				append(append([]byte(self.username), ':'), self.password...)))
 		}
 		self.stateLock.Unlock()
-		response, err := self.session.Do(outgoing)
+		wait := calendarAnswerWait(clockOrReal(self.transport.clock), settings)
+		wait.Deadline = answerBy
+		response, err := waitForWork(ctx, self.transport.clock, wait, func(answerCtx context.Context) (*http.Response, error) {
+			// the request keeps ctx, by which its body is read once the wait is over
+			stop := context.AfterFunc(answerCtx, cancel)
+			defer stop()
+			return self.session.Do(outgoing)
+		})
 		if err != nil {
 			end()
-			if timedOut() {
+			if timedOut() || errors.Is(err, ErrHarnessWaitDeadline) && parent.Err() == nil {
 				return nil, calendarRefusal(CalendarCodeTimeout, err)
 			}
 			return nil, calendarErrorOf(err)
