@@ -126,6 +126,9 @@ func TestEnclaveIndexerQuoteRefusesWhatItCannotFinish(t *testing.T) {
 		"no way to a key":   {change: func(test *testEnclaveIndexerSource) { test.indexerKeys = nil }, want: ErrEnclaveIndexerUnavailable, launch: true},
 		"a Community store": {change: func(test *testEnclaveIndexerSource) { test.plan = storageTierCommunity }, want: ErrEnclaveIndexerUnavailable},
 		"an unknown plan":   {change: func(test *testEnclaveIndexerSource) { test.plan = "" }, want: ErrEnclaveIndexerUnavailable},
+		"a plan api did not answer": {change: func(test *testEnclaveIndexerSource) {
+			test.tier = func(context.Context) (string, error) { return "", errors.New("api is away") }
+		}, want: ErrEnclaveIndexerUnavailable},
 		"unread mail config": {change: func(test *testEnclaveIndexerSource) {
 			repoId := testConfigId("unread mailcfg")
 			test.net.mustPost(test.net.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
