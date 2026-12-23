@@ -69,6 +69,12 @@ func TestProgramOfRunRecoversPromptAncestry(t *testing.T) {
 	}
 }
 
+// A child on another device is admitted by its parent's run, which goes on as it is read there.
+func TestProgramRunOpensWhileItWrites(t *testing.T) {
+	world := newTestSessionJournalWorld(t, nil, nil)
+	sidecar.CheckProgramRunOpensWhileItWritesForTest(t, world.record, world.journal, testOpenProgramStore(t, world.record))
+}
+
 // A signed local child can share the program without being the system-root agent.
 func TestProgramOfRunDistinguishesChildBinding(t *testing.T) {
 	world := newTestSessionJournalWorld(t, nil, nil)
