@@ -141,8 +141,10 @@ type testRecordStreamsTap struct {
 	down            bool
 	stalled         bool
 	loseNextOutcome bool
-	pushes          []*sidecar.RecordStreamPush
-	deposits        []*sidecar.RecordStreamDeposit
+	// repos that take no push while evs answers all else, each log's push being its own
+	refusedRepoIds map[sidecar.Id]bool
+	pushes         []*sidecar.RecordStreamPush
+	deposits       []*sidecar.RecordStreamDeposit
 }
 
 var errTestRecordEvsDown = errors.New("evs unreachable")
@@ -157,6 +159,21 @@ func (self *testRecordStreamsTap) setDown(down bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.down = down
+}
+
+func (self *testRecordStreamsTap) refusesRepo(repoId sidecar.Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.refusedRepoIds[repoId]
+}
+
+func (self *testRecordStreamsTap) setRepoRefused(repoId sidecar.Id, refused bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.refusedRepoIds == nil {
+		self.refusedRepoIds = map[sidecar.Id]bool{}
+	}
+	self.refusedRepoIds[repoId] = refused
 }
 
 func (self *testRecordStreamsTap) isStalled() bool {
@@ -185,7 +202,7 @@ func (self *testRecordStreamsTap) Append(ctx context.Context, repoId sidecar.Id,
 		defer self.stateLock.Unlock()
 		self.pushes = append(self.pushes, push)
 	}()
-	if self.isDown() {
+	if self.isDown() || self.refusesRepo(repoId) {
 		return nil, errTestRecordEvsDown
 	}
 	commit, err := self.RecordStreams.Append(ctx, repoId, push)
