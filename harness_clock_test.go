@@ -46,6 +46,10 @@ func (self *harnessTestClock) Now() time.Time {
 func (self *harnessTestClock) arm(at time.Time, fire func(at time.Time)) *harnessTestTimer {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	return self.armWithLock(at, fire)
+}
+
+func (self *harnessTestClock) armWithLock(at time.Time, fire func(at time.Time)) *harnessTestTimer {
 	self.timerSeq += 1
 	timer := &harnessTestTimer{at: at, seq: self.timerSeq, fire: fire}
 	self.timers = append(self.timers, timer)
@@ -74,16 +78,48 @@ func (self *harnessTestClock) AfterFunc(timeout time.Duration, function func()) 
 	timer := self.arm(self.Now().Add(timeout), func(at time.Time) {
 		function()
 	})
-	return func() bool {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		index := slices.Index(self.timers, timer)
-		if index < 0 {
-			return false
-		}
-		self.timers = slices.Delete(self.timers, index, index+1)
-		return true
+	return func() bool { return self.disarm(timer) }
+}
+
+// See ClockAt: an Advance as the wait is set never sets it late.
+func (self *harnessTestClock) AfterAt(at time.Time) <-chan time.Time {
+	fired := make(chan time.Time, 1)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if !self.now.Before(at) {
+		fired <- self.now
+		return fired
 	}
+	self.armWithLock(at, func(at time.Time) {
+		fired <- at
+	})
+	return fired
+}
+
+// See ClockAt.
+func (self *harnessTestClock) AfterFuncAt(at time.Time, function func()) (stop func() bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if !self.now.Before(at) {
+		go function()
+		return func() bool { return false }
+	}
+	timer := self.armWithLock(at, func(at time.Time) {
+		function()
+	})
+	return func() bool { return self.disarm(timer) }
+}
+
+// Takes timer off, false once it has fired.
+func (self *harnessTestClock) disarm(timer *harnessTestTimer) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	index := slices.Index(self.timers, timer)
+	if index < 0 {
+		return false
+	}
+	self.timers = slices.Delete(self.timers, index, index+1)
+	return true
 }
 
 // Moves the clock forward by, firing each timer it passes in time order on this goroutine.
