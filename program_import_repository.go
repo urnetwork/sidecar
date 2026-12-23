@@ -123,7 +123,8 @@ func (self *programImportOwner) importDevices(ctx context.Context, run ProgramIm
 }
 
 // See programImportRepository. A repository's main is its default branch (§11.11), and a name only a daemon writes is
-// protected whoever asks. What its host protects is read with the pull request.
+// protected whoever asks, as is every ur/ name but the import's own ur/<import>/ (§43.12). What its host protects is
+// read with the pull request.
 func (self *programImportStoreRepository) protection(ctx context.Context, ref string) (*programImportProtection, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -132,7 +133,8 @@ func (self *programImportStoreRepository) protection(ctx context.Context, ref st
 		return nil, errProgramPullParked
 	}
 	_, owned := EvsOwnedRefOwner([]byte(ref))
-	reserved := owned || strings.HasPrefix(ref, evsOwnedRefPrefix) ||
+	own := self.agentName != "" && strings.HasPrefix(ref, evsOwnedRefPrefix+self.agentName+"/")
+	reserved := owned || strings.HasPrefix(ref, evsOwnedRefPrefix) && !own ||
 		slices.ContainsFunc(evsGitReservedBranchNames, func(name []byte) bool { return string(name) == ref })
 	return &programImportProtection{NetworkId: self.network, RepoId: self.repoId, Ref: ref, Default: string(EvsMainRefName), Protected: reserved}, nil
 }

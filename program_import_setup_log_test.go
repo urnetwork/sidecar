@@ -22,9 +22,18 @@ type importSetupFixture struct {
 	seen  []string
 }
 
+// A device with an identity, its network and the network's local store.
+func newImportTestMember(t *testing.T) *Sidecar {
+	t.Helper()
+	member, instance, _ := newIdentityTestSidecar(t)
+	networkId := member.Identity().NetworkId
+	member.instance, member.networkId = instance, &networkId
+	return member
+}
+
 func newImportSetupFixture(t *testing.T) *importSetupFixture {
 	t.Helper()
-	member, _, _ := newIdentityTestSidecar(t)
+	member := newImportTestMember(t)
 	network := member.knownNetworkId()
 	return &importSetupFixture{
 		importRunnerFixture: &importRunnerFixture{importFixture: testImportFixture(t)},
@@ -43,6 +52,13 @@ func (self *importSetupFixture) importSetups(ctx context.Context, name string) (
 }
 func (self *importSetupFixture) installedSetup(ctx context.Context, reference *ProgramImportReference) ([]ProgramImportLogLine, []ProgramImportUsage) {
 	return self.owner.installedSetup(ctx, reference)
+}
+
+// Hands the phases this fixture, whose Setup looks at the page, in the embedded one's place.
+func (self *importSetupFixture) CreateImport(ctx context.Context, action *StoredCanonicalAction, run func(context.Context, Id, *StoredCanonicalAction, ProgramImportEnclave) error) error {
+	return self.importRunnerFixture.CreateImport(ctx, action, func(ctx context.Context, id Id, action *StoredCanonicalAction, _ ProgramImportEnclave) error {
+		return run(ctx, id, action, self)
+	})
 }
 
 // The page as another reader sees it while the phase runs.

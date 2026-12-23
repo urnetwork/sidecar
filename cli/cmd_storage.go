@@ -365,6 +365,20 @@ func urStorageWhereLines(state *sidecar.DaemonStorageState) []string {
 	}
 }
 
+// The window after which a network's hosted copies are deleted, whatever store it writes to meanwhile (§20.7); none
+// where none runs.
+func urStorageGraceLines(state *sidecar.DaemonStorageState) []string {
+	if state.GraceKind == "" || state.GraceEndMs == 0 {
+		return nil
+	}
+	grace := state.GraceKind
+	if state.GraceReason == sidecar.StorageGraceReasonPaymentFailed {
+		grace += ", the payment didn't go through"
+	}
+	return []string{fmt.Sprintf("grace:      %s, the hosted copies deleted at %s", grace,
+		time.UnixMilli(state.GraceEndMs).UTC().Format(time.RFC3339))}
+}
+
 // What ur storage status prints.
 func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 	if state == nil {
@@ -372,7 +386,7 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 	}
 	lines := append(urStorageWhereLines(state), "mode:       "+state.Mode)
 	if state.Mode == "hosted" {
-		return lines
+		return append(lines, urStorageGraceLines(state)...)
 	}
 	holder := urStorageHolderText(state)
 	if state.HolderId != nil {
@@ -419,14 +433,7 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 	if state.Clearable {
 		lines = append(lines, "note:       this browser may clear this island with its site data")
 	}
-	if state.GraceKind != "" && state.GraceEndMs != 0 {
-		grace := state.GraceKind
-		if state.GraceReason == sidecar.StorageGraceReasonPaymentFailed {
-			grace += ", the payment didn't go through"
-		}
-		lines = append(lines, fmt.Sprintf("grace:      %s, the hosted copies deleted at %s", grace,
-			time.UnixMilli(state.GraceEndMs).UTC().Format(time.RFC3339)))
-	}
+	lines = append(lines, urStorageGraceLines(state)...)
 	if 0 < state.Migrations || 0 < state.MigrationBytes {
 		// the bar's state: what waits and how much (FS-141), never the queue
 		migrations := fmt.Sprintf("migrations: %d", state.Migrations)

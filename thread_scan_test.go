@@ -557,3 +557,42 @@ func TestThreadReconcileLeavesWhatChangedSinceTheScanBegan(t *testing.T) {
 		t.Fatalf("the next scan closed %d threads", len(result.Closed))
 	}
 }
+
+// What a Finish that stopped says of the work stands through later scans of the same work, and gives way to the scan's
+// next step once the work moves.
+func TestThreadScanKeepsWhyAFinishStopped(t *testing.T) {
+	ctx := t.Context()
+	fixture := newThreadTestFixture(t)
+	store, _ := newThreadTestStore(nil)
+	source := ThreadSource{Kind: ThreadSourceFolder, Folder: fixture.work}
+	scan := func() *Thread {
+		t.Helper()
+		result, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: fixture.work})
+		if err != nil || result.Unverified != nil {
+			t.Fatalf("%+v, %v", result, err)
+		}
+		if _, err := ThreadReconcile(ctx, &ThreadReconcileArgs{Store: store, Scan: result, Source: source}); err != nil {
+			t.Fatal(err)
+		}
+		counted, _ := threadTestState(t, store)
+		return counted["unpushed:unpushed"]
+	}
+	row := scan()
+	for _, stopped := range []string{threadTestsFail + "2", threadFinishStopped} {
+		found := scan().Next
+		if _, err := store.Change(ctx, row.Id, RecordSourceApprover, func(thread *Thread) error { thread.Next = stopped; return nil }); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if next := scan().Next; next != stopped {
+				t.Fatalf("a scan of the same work replaced %q by %q", stopped, next)
+			}
+		}
+		// one more commit on the branch alone, which is checked out nowhere
+		moved := strings.TrimSpace(threadTestGit(t, fixture.work, "commit-tree", "unpushed^{tree}", "-p", "unpushed", "-m", "Moved"))
+		threadTestGit(t, fixture.work, "update-ref", "refs/heads/unpushed", moved)
+		if next := scan().Next; next == stopped || next != found {
+			t.Fatalf("the moved work still says %q, where a scan says %q", next, found)
+		}
+	}
+}

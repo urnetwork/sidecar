@@ -13,6 +13,7 @@ import (
 // The dialog's Submit approves the whole call, so one with a stand-in asks for no kind 24 of its own, in any run. Every
 // other command of such a run still does.
 func TestHarnessSshPrivateTier(t *testing.T) {
+	tool := &harnessSshExec{harness: newHarnessTestWorld(t, newHarnessScriptedRouter(t), nil, nil).harness}
 	call := &HarnessCall{toolName: "ssh_exec", agent: &harnessAgent{lifeCtx: t.Context()}, run: &HarnessRun{scheduleRestricted: true}}
 	for _, test := range []struct {
 		args string
@@ -23,7 +24,7 @@ func TestHarnessSshPrivateTier(t *testing.T) {
 		{args: `{"host":"build1","command":"login"}`, tier: HarnessToolTierOutward},
 		{args: `{"host":"build1","command":"login","stdin":"⟦ask:password:Registry⟧"}`, tier: HarnessToolTierOutward},
 	} {
-		if tier := new(harnessSshExec).RunTier(call, []byte(test.args)); tier != test.tier {
+		if tier := tool.RunTier(call, []byte(test.args)); tier != test.tier {
 			t.Errorf("%s is %s, want %s", test.args, tier, test.tier)
 		}
 	}

@@ -907,12 +907,16 @@ func TestCaseCloseRecordTakesOneEntryADeviceWritesOnItsOwnTime(t *testing.T) {
 	verified := func(ctx context.Context) error { return nil }
 	run := &CaseRecordEntry{Kind: "run", Key: "1", Verify: verified}
 	card := &CaseRecordEntry{Kind: "card", Key: "phone", Verify: verified}
+	danas := &CaseRecordEntry{Kind: "card", Key: "phone", Of: "dana", Verify: verified}
+	sams := &CaseRecordEntry{Kind: "card", Key: "laptop", Of: "sam", Verify: verified}
 	for _, check := range []struct {
 		name    string
 		reason  string
 		entries []*CaseRecordEntry
 		wants   []string
 	}{
+		{"one of each person's", "a device writes its card when it is idle", []*CaseRecordEntry{danas, run, sams}, nil},
+		{"two of one person's", "a device writes its card when it is idle", []*CaseRecordEntry{danas, sams, run, sams}, []string{"holds [run 1, card laptop], want [run 1]"}},
 		{"it came", "a device writes its card when it is idle", []*CaseRecordEntry{card, run}, nil},
 		{"it did not", "a device writes its card when it is idle", []*CaseRecordEntry{run}, nil},
 		{"it came twice", "a device writes its card when it is idle", []*CaseRecordEntry{card, run, card}, []string{"holds [run 1, card phone], want [run 1]"}},
@@ -923,6 +927,31 @@ func TestCaseCloseRecordTakesOneEntryADeviceWritesOnItsOwnTime(t *testing.T) {
 			record := caseClose.Records().Add("vault", func(ctx context.Context) ([]*CaseRecordEntry, error) { return check.entries, nil })
 			record.Holds("run", "1")
 			record.MayHold("card", check.reason)
+			caseClose.TurnOn(CaseCheckRecord)
+		})
+		requireCaseErrors(t, check.name, recorder, check.wants...)
+	}
+}
+
+func TestCaseCloseRecordHoldsWhatTheCaseStatesThoughItMayComeOnItsOwnTime(t *testing.T) {
+	verified := func(ctx context.Context) error { return nil }
+	danas := &CaseRecordEntry{Kind: "card", Key: "phone", Of: "dana", Verify: verified}
+	sams := &CaseRecordEntry{Kind: "card", Key: "laptop", Of: "sam", Verify: verified}
+	for _, check := range []struct {
+		name    string
+		entries []*CaseRecordEntry
+		wants   []string
+	}{
+		{"it came", []*CaseRecordEntry{danas}, nil},
+		{"it came beside another person's", []*CaseRecordEntry{sams, danas}, nil},
+		{"it did not", nil, []string{"holds [], want [card phone]"}},
+		{"another person's came instead", []*CaseRecordEntry{sams}, []string{"holds [], want [card phone]"}},
+		{"it came twice", []*CaseRecordEntry{danas, danas}, []string{"holds [card phone, card phone], want [card phone]"}},
+	} {
+		recorder := caseCloseOf(t, caseTestSettings(), CaseCheckRecord, func(caseClose *CaseClose) {
+			record := caseClose.Records().Add("vault", func(ctx context.Context) ([]*CaseRecordEntry, error) { return check.entries, nil })
+			record.MayHold("card", "a device writes its card when it is idle")
+			record.Holds("card", "phone")
 			caseClose.TurnOn(CaseCheckRecord)
 		})
 		requireCaseErrors(t, check.name, recorder, check.wants...)
