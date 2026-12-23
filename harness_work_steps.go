@@ -275,7 +275,7 @@ func (self *harnessAgent) launchWorkStep(ctx context.Context, receipt *harnessSt
 	if self.separatesStep(step) {
 		return self.launchLaterItem(ctx, receipt, step, specification)
 	}
-	place := &harnessStepPlace{receipt: receipt, step: step, spec: specification}
+	place := self.newStepPlace(receipt, step, specification)
 	if placed, err := self.placeStep(ctx, place); placed {
 		return err
 	}
