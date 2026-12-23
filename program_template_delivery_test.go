@@ -565,6 +565,14 @@ func TestTemplateDeliveryKeepsSecrets(t *testing.T) {
 	world := newTemplateTestDelivery(t)
 	world.advance(t, map[string]string{"old.md": "old synthetic-credential\n"})
 	finding := templateTestFinding("api/user.go:1")
+	started := func() *templateDelivery {
+		t.Helper()
+		delivery := world.run()
+		if _, held, err := delivery.start(t.Context(), world.files, func(string) bool { return false }); err != nil || held != nil {
+			t.Fatalf("the run starts with %+v, %v", held, err)
+		}
+		return delivery
+	}
 	for name, file := range map[string][2]string{
 		"a changed file":     {"api/user.go", "one\ntoken = synthetic-credential\n"},
 		"a new file":         {"api/new.go", "token = synthetic-credential\n"},
@@ -572,14 +580,14 @@ func TestTemplateDeliveryKeepsSecrets(t *testing.T) {
 	} {
 		candidate := maps.Clone(world.files)
 		candidate[file[0]] = file[1]
-		if kept, err := world.run().keep(t.Context(), candidate, []ProgramTemplateDeliveredFinding{finding}); !errors.Is(err, errTemplateSecret) || kept != nil ||
+		if kept, err := started().keep(t.Context(), candidate, []ProgramTemplateDeliveredFinding{finding}); !errors.Is(err, errTemplateSecret) || kept != nil ||
 			!strings.Contains(err.Error(), file[0]) || strings.Contains(err.Error(), "synthetic-credential") {
 			t.Errorf("%s with a secret is kept as %+v, %v", name, kept, err)
 		}
 	}
 	candidate := maps.Clone(world.files)
 	candidate["old.md"] = "new line\nold synthetic-credential\n"
-	delivery := world.run()
+	delivery := started()
 	delivery.words.summary = "I read synthetic-credential."
 	kept, err := delivery.keep(t.Context(), candidate, []ProgramTemplateDeliveredFinding{finding})
 	if err != nil {
@@ -597,7 +605,7 @@ func TestTemplateDeliveryKeepsSecrets(t *testing.T) {
 		"none":   nil,
 		"locked": func() (SafetySecretMatcher, error) { return nil, ErrSidecarStoreLocked },
 	} {
-		delivery := world.run()
+		delivery := started()
 		delivery.secrets = secrets
 		if kept, err := delivery.keep(t.Context(), candidate, []ProgramTemplateDeliveredFinding{finding}); err == nil {
 			t.Errorf("%s: kept %+v", name, kept)
