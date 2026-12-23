@@ -14,8 +14,9 @@
 //	when     the caller hands the drop once its window passed by this device's clock, with no committed cancel and
 //	         evs not reporting it refused (SidecarExecutedDrop.Executed); a device offline at the drop applies it when
 //	         it syncs, and a second apply deletes nothing more
-//	seam     the client holds no Sidecar: SetDropApplier names the Sidecar's ApplyExecutedDrop, which a composition
-//	         sets; with none set nothing is deleted (ErrEvsDropApplierMissing), failing safe
+//	seam     the client holds no Sidecar: BindEvsFormat2 names its host's ApplyExecutedDrop where both are one enrolled
+//	         device, as every app's member replica and ur daemon bind theirs. A client no such host is bound to deletes
+//	         nothing (ErrEvsDropApplierMissing), nor does one whose host enrolled anew or closed, and the drop waits
 //
 // On every leg but ios_extension. Package-level functions are safe for concurrent use.
 
@@ -54,6 +55,27 @@ func (self *EvsClient) SetDropApplier(apply func(ctx context.Context, drop *Side
 	drops.stateLock.Lock()
 	defer drops.stateLock.Unlock()
 	drops.applier = apply
+}
+
+// Makes this host what client hands an executed drop to, where nothing is yet.
+func (self *Sidecar) bindDropApplier(client *EvsClient) {
+	drops := client.dropClient()
+	drops.stateLock.Lock()
+	defer drops.stateLock.Unlock()
+	if drops.applier != nil {
+		return
+	}
+	drops.applier = func(ctx context.Context, drop *SidecarExecutedDrop) error {
+		if self.ctx != nil && self.ctx.Err() != nil {
+			return ErrSidecarClosed
+		}
+		// asked again at each drop: a host that enrolled anew holds another device's copies
+		if !self.matchesEvsIdentity(client) {
+			return fmt.Errorf("%w: its host is another device", ErrEvsDropApplierMissing)
+		}
+		_, err := self.ApplyExecutedDrop(ctx, drop)
+		return err
+	}
 }
 
 // Hands an executed drop to the applier the composition set, ErrEvsDropApplierMissing with none.

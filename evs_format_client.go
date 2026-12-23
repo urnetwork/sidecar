@@ -62,7 +62,8 @@ func (self *EvsClient) Format2Admitted() bool {
 }
 
 // Installs the verifying reader and binds rollout to this enrolled host's current, signed membership. The first
-// matching host binding also owns the attached client's approval lookups. The server enforces each format-2 write.
+// matching host binding also owns the attached client's approval lookups, and applies the executed drops the client
+// reads (evs_drop_apply.go). The server enforces each format-2 write.
 func (self *Sidecar) BindEvsFormat2(client *EvsClient) {
 	client.EnableFormat2Reader()
 	matchingIdentity := self.matchesEvsIdentity(client)
@@ -74,6 +75,9 @@ func (self *Sidecar) BindEvsFormat2(client *EvsClient) {
 		client.effectLookupSidecar = self
 	}
 	client.stateLock.Unlock()
+	if matchingIdentity {
+		self.bindDropApplier(client)
+	}
 
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
