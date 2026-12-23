@@ -454,6 +454,9 @@ func (self *Sidecar) FileLeave(id string) error {
 	if err := editor.session.begin(); err != nil {
 		return err
 	}
+	if err := self.recordOwedExport(editor); err != nil {
+		self.log.Warningf("[file]a copy the person shared or exported is not in their record")
+	}
 	// A closed handle stays busy. Late requests which already looked it up
 	// must not reach the store after the session is gone.
 	if editor.session.mine != nil {

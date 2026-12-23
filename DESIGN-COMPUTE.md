@@ -17263,6 +17263,10 @@ who       the person's own acts, in the app's UI or the console, never an agent'
           or a download, and the file's version and hash, never its content (RECORD.md section 6.4); a sheet
           the person closed records nothing as exported, and a browser names no target, so ur.io's entry
           holds its kind alone
+owed      a copy that left is owed to the record until the record has it: where the entry can't be written, no
+          further copy leaves that editor before it is, and leaving the editor tries once more; a browser says
+          nothing of a download, so ur.io records one just before it starts, and one it can't record doesn't
+          start
 staging   where a platform shares only a file, the app writes it to its own cache folder, 0600, and deletes it
           once the share sheet closes, or at the app's next start
 ```
