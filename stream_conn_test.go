@@ -186,15 +186,18 @@ func TestSubprotocolStreamResetReachesBothEnds(t *testing.T) {
 // A read and a write that wait as their dispatcher's context ends, with no Close yet, end with the reset Close gives.
 // Before, each looked again without a pause until the Close came, which in a browser's page could then never run.
 func TestSubprotocolStreamEndsWithItsDispatchersContext(t *testing.T) {
-	_, a, b := newTestStreamSides(t, func(settings *SidecarProtocolSettings) {
-		settings.StreamInitialWindowByteCount = 16 * 1024
-	})
+	_, a, b := newTestStreamSides(t, nil)
 	incomings := testStreamAccepting(t, a, testStreamTarget)
 	reading, _ := testStreamOpen(t, b, a, incomings, nil)
 	writing, _ := testStreamOpen(t, b, a, incomings, nil)
 	// the peer reads none of it, so the window is spent and the next write waits
-	if n, err := writing.Write(make([]byte, 16*1024)); n != 16*1024 || err != nil {
-		t.Fatalf("a window's worth: %d B, %v", n, err)
+	room := func() int {
+		writing.stateLock.Lock()
+		defer writing.stateLock.Unlock()
+		return int(writing.state.sendMaxOffset - writing.state.sentOffset)
+	}()
+	if n, err := writing.Write(make([]byte, room)); n != room || err != nil {
+		t.Fatalf("a window's worth: %d B of %d, %v", n, room, err)
 	}
 	ended := make(chan testStreamWriteResult, 2)
 	go func() {
