@@ -14673,7 +14673,9 @@ enclave   commits the uncommitted files the sheet listed, only while they are by
 again     before the merge the device reads the pushed branch back from EVS: it is the reviewed tip, or one
           commit of the reviewed files on it, else nothing is merged and the thread says to look again
 origin    the container's own config names it, so it is taken only where it is a listed general repository in EVS
-          that this device and that enclave may both read and write
+          that this device and that enclave may both read and write. The enclave's Git names the network by its
+          id and the device's list by its label: the repository's id must match, and an address by id only
+          where it is the id of this device's own network
 tainted   the branch comes from a container an agent shares, so its merge is published as untrusted data as the
           branch is, and no standing approval covers it
 refused   with the reason on the sheet: an enclave that can't be reached or was stopped, an origin outside EVS,
@@ -19613,7 +19615,9 @@ push       one ref, created only where the host has none of that name; no force,
 draft      through a host whose API has GitHub's form, the one with a draft flag this version reads; another host
            gives the fetch. One already open from this branch at this head is the delivery; one somebody closed,
            or opened, from it waits for the person
-fetch      `git fetch ur://<network>/id:<repo id> refs/heads/<branch>`, with every branch, delivered or not
+fetch      `git fetch ur://<network>/id:<repo id> refs/heads/<branch>`, with every branch, delivered or not: the
+           import's push answers it, and the branch's row in Left open has it for the person as "Get the branch",
+           at the terminal and in the row the apps read
 ```
 
 **Writes outside its branches** (Q-IMP-3, CO-101, item 4; D-IMP-10). In the first version, any other write an import makes, an EVS write outside `ur/<import>/`, a mail send, a calendar or service write, parks for the person whatever tier it would otherwise have, so its work lands only as its own branches and pull requests (K-126; IC-39).
