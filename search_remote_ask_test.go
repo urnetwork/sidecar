@@ -788,7 +788,7 @@ func TestALaterPageWaitsForTheRequesterRate(t *testing.T) {
 	// the indexer counts by a clock of its own, and refuses a page that comes sooner
 	server.clock.advance(perRequest)
 	fixture.clock.advance(perRequest)
-	if got := <-page; got.err != nil || len(got.hits) == 0 || got.progress.FallbackReason != SearchFallbackNone {
+	if got := <-page; got.err != nil || len(got.hits) == 0 || got.progress.Remote != SearchRemoteStateAnswered {
 		t.Errorf("the page that waited has %d hits: %+v, %v", len(got.hits), got.progress, got.err)
 	}
 	if calls := fixture.transport.callsNow(); len(calls) != rate.Burst+1 || calls[rate.Burst].request.GetPage() != 1 {
