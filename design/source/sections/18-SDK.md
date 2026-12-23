@@ -1330,7 +1330,7 @@ control     a remote-mode Sidecar forwards Search, GetStatus and SetPolicy over 
             answer refused
 ```
 
-**Paired mail (v1, QD-1684, QD-1995).** The vendor's evs wake carries no sender, subject, count or message id. On wake the app calls `GetMail().Inbox().Wake` to poll the receiver for changes once and read the unread count (§18.5). It can notify only from a fresh inbox result. A later successful call, including an online `mail.place`, cannot make an earlier cached count fresh.
+**Paired mail (v1, QD-1684, QD-1995).** The vendor's evs wake carries no sender, subject, count or message id. On wake the app calls `GetMail().Inbox().Wake` to poll the receiver for changes once and read the unread count (§18.5). A push may open the app itself, so the call first waits for the mail to be bound, within `WakeTimeout` (HOME-9). It can notify only from a fresh inbox result. A later successful call, including an online `mail.place`, cannot make an earlier cached count fresh.
 
 **Wake pushes (owner decisions 17, 88; D-SDK-16).** Apps call `SetPushToken` at every launch, posting `{platform, token}` to `POST /sidecar/push-token`; the server keeps one per client in `sidecar_push_token`, with a revision that each change raises, projected as `tok` below in revision order (step 0, WK5). The queue and the sentinels aside, every key below sits in the client's slot `{scp_<C>}`, and no command spans two slots:
 
