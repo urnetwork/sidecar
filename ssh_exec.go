@@ -40,6 +40,10 @@ type SshExecResult struct {
 	ExitCode  uint32 `json:"exit_code"`
 	Truncated bool   `json:"truncated"`
 	TimedOut  bool   `json:"timed_out,omitempty"`
+	// The enclave the scheduler chose, for a command that may run in several.
+	Host string `json:"host,omitempty"`
+	// The output is of the setup before the command, which then did not run.
+	SetupFailed bool `json:"setup_failed,omitempty"`
 }
 
 // The command and effective bound as the review card shows them.
@@ -89,12 +93,16 @@ type SshExecTool struct {
 	request    *StoredCanonicalAction
 	tool       string
 	// The name the Harness's call gave, for its failures. Empty at the other entry points.
-	host     string
+	host string
+	// The call may run in several enclaves, so its answer names this one.
+	placed   bool
 	progress func()
 	lock     sync.Mutex
 	started  atomic.Bool
-	read     atomic.Bool
-	result   *SshExecResult
+	// The guest confirmed that it runs the command.
+	begun  atomic.Bool
+	read   atomic.Bool
+	result *SshExecResult
 }
 
 // File and admission state must refer to precisely the same boot.
@@ -262,9 +270,8 @@ func (self *SshExecTool) current(ctx context.Context) bool {
 	self.lock.Lock()
 	defer self.lock.Unlock()
 	file := self.tools.current(ctx)
-	if file == nil || file.Tainted != self.run.Tainted || file.Scheduled != self.run.Scheduled || !slices.Equal(file.TaintReasons, self.run.TaintReasons) ||
-		file.NativeHarness != self.run.NativeHarness || file.Harness != self.run.Harness || !slices.Equal(file.Marks, self.run.Marks) || !slices.Equal(file.Gaps, self.run.Gaps) ||
-		self.tools.commandMatcher(&self.op) == nil {
+	begun := self.request == nil && self.begun.Load()
+	if !sshExecSameRun(self.run, file, begun) || self.tools.commandMatcher(&self.op) == nil {
 		return false
 	}
 	if self.request != nil && len(self.request.Action.GetAuto().GetRules()) == 0 && !self.nativeCommand() {
@@ -277,7 +284,19 @@ func (self *SshExecTool) current(ctx context.Context) bool {
 	view, err := self.route.reach(ctx)
 	return err == nil && view.guest == self.reach.guest && view.sponsor == self.reach.sponsor && view.mode == self.op.egress && view.dials == self.op.dials &&
 		self.samePin(view) && proto.Equal(view.enclave, self.reach.enclave) &&
-		sshExecOutward(file, view) == (self.request != nil)
+		(begun || sshExecOutward(file, view) == (self.request != nil))
+}
+
+// Whether the run is still what the command was prepared for. What the run
+// reads while a command that needed no approval runs is not in that command:
+// a long one goes on beside other calls as a job, and its reply taints the
+// run anyway. Until the guest confirmed its start, anything read stops it.
+func sshExecSameRun(prepared, now *RunFile, begun bool) bool {
+	if now == nil || now.Scheduled != prepared.Scheduled || now.NativeHarness != prepared.NativeHarness || now.Harness != prepared.Harness {
+		return false
+	}
+	return begun && (now.Tainted || !prepared.Tainted) || now.Tainted == prepared.Tainted && slices.Equal(now.TaintReasons, prepared.TaintReasons) &&
+		slices.Equal(now.Marks, prepared.Marks) && slices.Equal(now.Gaps, prepared.Gaps)
 }
 
 // An approval still being asked is for one configuration, and any later one ends it. A command that needs none, or that
@@ -360,9 +379,8 @@ func (self *SshExecTool) invoke(ctx context.Context, key []byte) error {
 		}
 	}
 	output := &sshExecOutput{limit: settings.ExecStreamMaxByteCount, progress: progress}
-	var begun atomic.Bool
 	client.onStart = func() {
-		begun.Store(true)
+		self.begun.Store(true)
 		progress()
 	}
 	client.onOutput = output.append
@@ -374,9 +392,9 @@ func (self *SshExecTool) invoke(ctx context.Context, key []byte) error {
 	}
 	if invokeErr != nil && core.log != nil {
 		// the run is told no more than that the enclave did not confirm it, or that it was refused
-		core.log.Infof("[ssh]enclave %s gave no result of a command, begun %t: %v", self.route.target.EnclaveId, begun.Load(), invokeErr)
+		core.log.Infof("[ssh]enclave %s gave no result of a command, begun %t: %v", self.route.target.EnclaveId, self.begun.Load(), invokeErr)
 	}
-	if invokeErr != nil && !begun.Load() {
+	if invokeErr != nil && !self.begun.Load() {
 		return errSshCommandUnconfirmed
 	}
 	if invokeErr != nil || !client.current() {
@@ -411,6 +429,29 @@ func (self *SshExecTool) Finish(ctx context.Context, outcome *SidecarOutcome) (*
 	self.lock.Unlock()
 	if result == nil || !self.current(ctx) {
 		return nil, ErrSshCommandRefused
+	}
+	return sshExecRelease(ctx, result, self.tools.taint, self.tools.current, self.route.current)
+}
+
+// Run a setup the Harness sends before a command it placed. One that ends
+// well answers nothing: its streams are dropped unread, so nothing untrusted
+// enters the run. Any other end is released as Finish releases a reply.
+func (self *SshExecTool) finishSetup(ctx context.Context) (*SshExecResult, error) {
+	if self.request != nil || !self.read.CompareAndSwap(false, true) {
+		return nil, ErrSshCommandRefused
+	}
+	if err := self.invoke(ctx, self.op.key); err != nil {
+		return nil, err
+	}
+	self.lock.Lock()
+	result := self.result
+	self.result = nil
+	self.lock.Unlock()
+	if result == nil || !self.current(ctx) {
+		return nil, ErrSshCommandRefused
+	}
+	if result.ExitCode == 0 && !result.TimedOut {
+		return nil, nil
 	}
 	return sshExecRelease(ctx, result, self.tools.taint, self.tools.current, self.route.current)
 }

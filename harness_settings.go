@@ -407,11 +407,11 @@ func DefaultHarnessSettings() *HarnessSettings {
 		DeliveryReview: DefaultDeliveryReviewSettings(),
 		Hosts: HarnessHostSettings{
 			SampleInterval: 5 * time.Second, WriteInterval: 5 * time.Minute, MaximumAge: 10 * time.Second,
-			LocalityWait: 5 * time.Second, PeakInterval: 5 * time.Minute, PeakHistory: time.Hour,
+			LocalityWait: 5 * time.Second, LocalityInterval: time.Second, PeakInterval: 5 * time.Minute, PeakHistory: time.Hour,
 			MemoryMargin: .10, StorageMargin: .10, PeakMargin: .15, OomMargin: .20, OomExtraBytes: 100 << 20,
 			ThreadWeight: .25, CpuTarget: .95, LowerTarget: .50, BatteryThreshold: .30, WriterFraction: .75, WriterLimit: 24,
 			QuickCount: 4, QuickInterval: 30 * time.Second,
-			PersonIdle: 5 * time.Minute, MoveWait: 10 * time.Second, MoveCount: 1, EngineSlowdown: .10, FitPassCount: 3,
+			PersonIdle: 5 * time.Minute, MoveWait: 10 * time.Second, MoveCount: 1, CommandHostCount: 8, EngineSlowdown: .10, FitPassCount: 3,
 			PrefetchBytes: 4 << 20, PrefetchEntries: 32,
 		},
 		RefineByteCount: 16 * 1024,
