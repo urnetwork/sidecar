@@ -352,7 +352,10 @@ accounts for an `accounts` endpoint the issuer accepts any URnetwork account, an
          with network_name and ur_client_id, the client that signed in; the issuer checks the publish grant
          for (host, port) as for members
 charge   where the grant's visitor_pays is ask or required, consent adds accept_charge, a checkbox under
-         ask and a condition of entry under required (owner decisions 812, 813); consenting, the token
+         ask and a condition of entry under required (owner decisions 812, 813); in a team every role
+         may consent, and an Owner, Admin or Billing admin can turn that off for the team, which also
+         ends the grants already given (owner decision 1145; the switch is not built, 2026-12-23);
+         consenting, the token
          response carries a TlsChargeGrant, a JWS under the chg- key set: {grant_id, the visitor's user,
          network and client, the endpoint's network, host and port, the visitor's /64 or /32 at consent,
          iat, exp 30 d}, renewed at each sign-in and stored as tls-5's row; GET /oauth/charge-grants lists a

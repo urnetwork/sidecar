@@ -673,7 +673,8 @@ func (self *Sidecar) AddComponent(component SidecarComponent) (func(), error)
 ```text
 genesis  before the owner's first untagged device signs it (§7.9), tagged and ephemeral enrollments
          get no_genesis; a ur login device without an invite's or auth key's anchor shows a safety
-         number over the genesis and its identity key for the admitter to compare (§2.8 EX5); a
+         number over the genesis and its identity key for the admitter to compare (§2.8 EX5; not
+         built yet, 2026-12-23: ur login prints no number); a
          code-only recovered device, which has no admitter, passes §7.9's recovery anchor in this
          order before any commit, wrap, sealed write or further statement:
            1 it takes the config group's RK_g from its config RecoveryWrap once admitted (signers),

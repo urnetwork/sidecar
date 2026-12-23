@@ -3752,7 +3752,7 @@ STATUS = STATUS.replace(_S934, "network in place, 934, and on 2026-12-04 with ow
 
 
 # Preserve the designer's allocation through 934 and the reserved interval above 822.
-INDEX_INTRO += ' Decisions 935 to 1144 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.'
+INDEX_INTRO += ' Decisions 935 to 1146 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.'
 for _i, (_n, _question, _answer) in enumerate(INDEX):
     if _n == 57:
         INDEX[_i] = (_n, _question, "Bare `ur` speaks MCP when stdin is not a terminal. CO-61 to CO-63 supersede the original terminal help behavior. A terminal opens the console. Use `ur --help` for help.")
@@ -3947,7 +3947,9 @@ INDEX += [
     (1141, 'What about the copies of those requests in Slack?', "The owner sets that Slack channel to delete its messages after 12 months too. URnetwork's server can't delete them there."),
     (1142, 'Which device has a session, and may it go on without a network?', "On the person's own device it goes on while the store doesn't answer; what would act outside waits, but for what they approve there and then. An idle session is given up after a minute. Taken as recommended; not built."),
     (1143, "What does ur.io's privacy page say about the Services form?", 'A section of its own, “Services requests”, approved word for word. It goes live together with the deletion after 12 months.'),
-    (1144, 'In a team, may people open the Bot sessions of their own other devices?', 'Yes, and admins can turn it off. It holds for a person\'s own approved devices alone. Not built.'),
+    (1144, 'In a team, may people open the Bot sessions of their own other devices?', 'Yes, and admins can turn it off. It holds for a person\'s own approved devices and their own cloud computers, never a colleague\'s. Not built.'),
+    (1145, 'In a team, who may let the team pay for data at other people\'s sites?', 'Everyone, and the team can turn it off. Off also ends the permissions already given. The switch is not built.'),
+    (1146, 'May agents on a phone clone from and push to GitHub and other git hosts?', 'Yes, with the person\'s own SSH keys, never an access token. Git\'s default name and address are the network\'s name and `git@<you>.ur.network`. Not built.'),
 ]
 _i = [r[0] for r in INDEX].index(197)
 INDEX[_i] = (197, INDEX[_i][1], INDEX[_i][2] + ' Refined by @@OD:1097@@: one the person leaves is paused for 5 minutes, then closes.')
@@ -3996,7 +3998,7 @@ DATES.update({
     1099: '2026-12-23',
     1100: '2026-12-23',
     1101: '2026-12-23',
-    **{_n: '2026-12-23' for _n in range(1120, 1129)}, 1136: '2026-12-23', 1137: '2026-12-23', 1138: '2026-12-23', 1139: '2026-12-23', 1140: '2026-12-23', 1141: '2026-12-23', 1142: '2026-12-23', 1143: '2026-12-23', 1144: '2026-12-23',
+    **{_n: '2026-12-23' for _n in range(1120, 1129)}, 1136: '2026-12-23', 1137: '2026-12-23', 1138: '2026-12-23', 1139: '2026-12-23', 1140: '2026-12-23', 1141: '2026-12-23', 1142: '2026-12-23', 1143: '2026-12-23', 1144: '2026-12-23', 1145: '2026-12-23', 1146: '2026-12-23',
 })
 DECISION_SOURCES = {
     **{_n: 'DESIGN-COMPUTE.md' for _n in range(935, 1024)},

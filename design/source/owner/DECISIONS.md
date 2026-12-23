@@ -7377,8 +7377,21 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - No lawyer has read it (2026-12-23). Not live yet.
 
 1144. **In a team, may people open the Bot sessions of their own other devices?**
-    - Statement: asked whether people in a team may, for example, read and continue on the phone what runs on their computer, the owner chose “Yes, admins can turn it off” (2026-12-23).
-    - Answer: Yes, for a person's own approved devices alone. A rule in the team's access policy allows it, and admins can remove it. DESIGN-COMPUTE.md §7.10 has the rule's form, which is the build's design.
+    - Statement: asked whether people in a team may, for example, read and continue on the phone what runs on their computer, the owner chose “Yes, admins can turn it off” (2026-12-23). Asked the same day whether that also covers sessions on the cloud computers a person runs their agents on, they chose “Yes, same rule and switch”.
+    - Answer: Yes, for a person's own approved devices and their own cloud computers alone, never a colleague's. A rule in the team's access policy allows it, and admins can remove it. DESIGN-COMPUTE.md §7.10 has the rule's form, which is the build's design.
     - It amends QD-1417 and QD-2006, by which any access policy switched the person's own devices off, and no admin could switch them on again.
     - Cost: a team whose policy is older than the rule stays off until an admin adds it.
     - Not built (2026-12-23).
+
+1145. **In a team, who may let the team pay for data at other people's sites?**
+    - Statement: asked which people in a team may agree that the team pays for the data of a site that asks its visitors to pay, the owner chose “Everyone, team can turn it off” (2026-12-23).
+    - Answer: Every role may. One switch for the team, which an Owner, Admin or Billing admin sets, turns it off for all. Turning it off also ends the permissions already given.
+    - It amends owner decisions 812 and 813, which don't say who may agree in a team.
+    - The switch is not built (2026-12-23). Until then every role may, and nobody can turn it off.
+
+1146. **May agents on a phone clone from and push to GitHub and other git hosts, and whose name does git use?**
+    - Statement: “Is it possible for the mobile appharness to clone a git repo, make a commit, and push using the bundled tools? also can we prompt the user to set git@\<you>.ur.network and \<your network name> as the default git credentials, and have a settings section to edit the git credentials and other tool credentials?” Asked then whether agents on a phone should also reach GitHub and other git hosts: “The user should be able to add their ssh keys as the access to github and others. I want to avoid access tokens” (2026-12-23).
+    - Answer: Yes, over SSH, with keys the person adds, and never with an access token. The app asks the person once for git's name and address, with the network's name and `git@<you>.ur.network` filled in. A section of the settings edits these and the other tools' sign-ins.
+    - It amends Q-GIT-2 (QD-1305), which kept the local Harness to repositories stored in URnetwork.
+    - Cost: a key on a git host usually opens everything its owner can reach there, so the design has to hold an agent to the repositories the person allows.
+    - Not built, and its design isn't written yet (2026-12-23). Until then the app's git reaches repositories stored in URnetwork alone.
