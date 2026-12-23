@@ -723,22 +723,10 @@ func (self *SidecarConfigFollower) receiveNotice(notice PushNotice) {
 // The start: the anchor, the client on it, the anchored head, then standing. A refusal stops here for the follower's
 // life; anything else is asked again until the follower closes.
 func (self *SidecarConfigFollower) run(networkId Id, sidecarId Id) {
-	anchor, err := self.anchorWithRetry(networkId)
+	client, anchor, err := self.startClientWithRetry(networkId)
 	if err != nil {
 		if errors.Is(err, ErrSidecarConfigRefused) {
 			self.refuse(err)
-		}
-		return
-	}
-	release, err := self.sidecar.awaitWorkItem(self.ctx)
-	if err != nil {
-		return
-	}
-	client, err := self.startClient(networkId, anchor)
-	release()
-	if err != nil {
-		if self.ctx.Err() == nil {
-			self.refuse(fmt.Errorf("%w: the client did not start: %w", ErrSidecarConfigRefused, err))
 		}
 		return
 	}
@@ -761,7 +749,7 @@ func (self *SidecarConfigFollower) run(networkId Id, sidecarId Id) {
 			return
 		}
 	}
-	release, err = self.sidecar.awaitWorkItem(self.ctx)
+	release, err := self.sidecar.awaitWorkItem(self.ctx)
 	if err != nil {
 		if removeRecord != nil {
 			removeRecord()
@@ -770,6 +758,51 @@ func (self *SidecarConfigFollower) run(networkId Id, sidecarId Id) {
 	}
 	defer release()
 	self.stand(networkId, sidecarId, client, anchor, removeRecord)
+}
+
+// The anchor and the client started on it. A store that does not answer yet is no refusal of its log: a device that
+// starts again with its anchor kept is here before its own store has opened, so both are asked again at a doubling
+// interval, and at once when the store in use changes or opens. The follower's error once it has ended.
+func (self *SidecarConfigFollower) startClientWithRetry(networkId Id) (*ConfigClient, *SidecarAnchor, error) {
+	storeChanged := make(chan struct{}, 1)
+	defer self.sidecar.AddStoreListener(func(*StorageStoreHandle) {
+		select {
+		case storeChanged <- struct{}{}:
+		default:
+		}
+	})()
+	wait := self.settings.AnchorRetryInterval
+	for {
+		anchor, err := self.anchorWithRetry(networkId)
+		if err != nil {
+			return nil, nil, err
+		}
+		release, err := self.sidecar.awaitWorkItem(self.ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		client, err := self.startClient(networkId, anchor)
+		release()
+		if err == nil {
+			return client, anchor, nil
+		}
+		if ctxErr := self.ctx.Err(); ctxErr != nil {
+			return nil, nil, ctxErr
+		}
+		if !errors.Is(err, ErrStorageStoreUnreachable) {
+			return nil, nil, fmt.Errorf("%w: the client did not start: %w", ErrSidecarConfigRefused, err)
+		}
+		self.moveTo(SidecarConfigFollowerCatchingUp, fmt.Sprintf("waiting for the store of the log: %v", err))
+		next := min(2*wait, self.settings.AnchorRetryMaxInterval)
+		select {
+		case <-self.ctx.Done():
+			return nil, nil, self.ctx.Err()
+		case <-self.clock.After(wait):
+		case <-storeChanged:
+			next = self.settings.AnchorRetryInterval
+		}
+		wait = next
+	}
 }
 
 // The member record's binding, asked again each AnchorRetryInterval until it binds: its remove, and false once the
