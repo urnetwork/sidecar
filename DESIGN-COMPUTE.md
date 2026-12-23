@@ -8591,6 +8591,7 @@ Without a tainted read first ("add lunch Friday at noon"), the add is W and goes
 | Code | When | The model is told |
 |---|---|---|
 | `no_link`, `read_only_link` | no link, or none that writes | to ask the person to add one (the app's calendar settings, or `ur calendar link set`); the events are offered as proposals |
+| `link_not_here_yet` | the member has the link, and none of their other devices has sealed its secret to this one yet (23.6), as on a device or a browser admitted minutes ago | that the calendar is linked and can be read here once another of the person's devices has been online for a few minutes, so there is no link to add |
 | `link_rejected` | a refresh answered `invalid_grant`, or a `401` came back with a fresh token (23.6) | that the person must set the link again |
 | `not_organizer` | a change to an event someone else organizes (Google's `forbiddenForNonOrganizer`) | that only its organizer can change it |
 | `scope_required` | a write to a recurring event that names neither `occurrence` nor `series: true` (23.8) | to name the occurrence, or the series where the person means the whole of it |

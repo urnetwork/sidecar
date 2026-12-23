@@ -290,6 +290,10 @@ func (self *calendarToolCall) close() {
 // calendar's own egress.
 func calendarToolOpen(ctx context.Context, links CalendarToolLinks, transport *CalendarTransport, entry *CalendarLinkEntry, ask func(ctx context.Context, request *HarnessUiRequest) (*HarnessUiResponse, error)) (*calendarToolCall, error) {
 	opened, err := links.Open(ctx, entry.RepoId)
+	if errors.Is(err, ErrDeviceSealNoEntry) {
+		// the link stands, and the store has asked the member's other devices for its secret
+		return nil, calendarRefusal(CalendarCodeLinkNotHereYet, err)
+	}
 	if err != nil {
 		return nil, calendarRefusal(CalendarCodeNoLink, err)
 	}
