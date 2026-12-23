@@ -964,8 +964,12 @@ type GkmSettings struct {
 	RotateBatchSize int
 	// How many staging requests of one rotation run at once: 4.
 	RotateBatchConcurrency int
-	// How many times one staging request is sent while gkm answers some delivery with no result: 3.
+	// How many times one staging request is sent while gkm answers some delivery with no result, or sheds it: 3.
 	RotateStageSendCount int
+	// The wait before a delivery gkm shed goes again, or a group's creation it shed naming no wait. A delivery's own
+	// status can't name one, so this is the Retry-After of gkm's write budget (§11.13), 5 s, by when its next shares
+	// are given out. Non-positive sends it again at once.
+	ShedRetryWait time.Duration
 	// How many times a claim whose answer was lost is sent again with the same bytes, each after gen/ showed
 	// nothing there: 3.
 	RotateClaimSendCount int
@@ -984,7 +988,8 @@ type GkmSettings struct {
 	// How many times one run of the pending engine commits again after losing an epoch to another's commit (KF6), or
 	// after gkm refused a header a newer generation outran, which it then took (QD-956): 4.
 	PendingPassCount int
-	// How many times a commit, or a group's creation, whose answer was lost is sent again with the same bytes: 3.
+	// How many times a commit, or a group's creation, whose answer was lost is sent again with the same bytes: 3. A
+	// creation gkm shed counts too.
 	CommitSendCount int
 	// KF1: how many group ids a creation draws while each is another repo's at the owner marker: 4. Ids are 16
 	// random bytes, so a second draw means a squatter.
@@ -1061,6 +1066,7 @@ func DefaultGkmSettings() *GkmSettings {
 		RotateBatchSize:              256,
 		RotateBatchConcurrency:       4,
 		RotateStageSendCount:         3,
+		ShedRetryWait:                5 * time.Second,
 		RotateClaimSendCount:         3,
 		RotatePassCount:              4,
 		RotateDraftMaxAge:            5 * time.Minute,
