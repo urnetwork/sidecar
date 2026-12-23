@@ -59,8 +59,20 @@ func (self *Sidecar) ScopedStorageMigrationAccess(authority StorageMigrationMerg
 				if err != nil {
 					return nil, err
 				}
-				return storageMigrationReposFrom(state, target.driver.expected.SidecarId, self.clock.Now())
+				repos, err := storageMigrationReposFrom(state, target.driver.expected.SidecarId, self.clock.Now())
+				if err != nil {
+					return nil, err
+				}
+				names, err := target.repoNames(ctx, state)
+				if err != nil {
+					return nil, err
+				}
+				for _, repo := range repos {
+					repo.Name = names[repo.RepoId]
+				}
+				return repos, nil
 			},
+			Rename: self.storageMigrationRename(destinationGenesis),
 		}
 		groups := &StorageMigrateGkmCarryArgs{
 			Destination: target.Gkm, SourceGenesis: sourceGenesis, DestinationGenesis: destinationGenesis,
@@ -96,6 +108,13 @@ func (self *Sidecar) ScopedStorageMigrationAccess(authority StorageMigrationMerg
 					return nil, err
 				}
 				return StorageMigrateReadmitList(from, to), nil
+			}
+			access.SourceNames = func(ctx context.Context) (map[Id]string, error) {
+				state, err := old.Refresh(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return old.repoNames(ctx, state)
 			}
 			access.CreateRepo = func(ctx context.Context, migrationId Id, repoId Id) error {
 				return authority.CreateRepo(ctx, old, target, migrationId, repoId)

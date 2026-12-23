@@ -216,6 +216,8 @@ sealed_messages:
   ConfigFold: "a config head's fold/<d>/<i> file, which evs holds as ciphertext (§7.9, plan-TEAM-config-head-format)"
   ConfigNameTable: "a config head's names file, which evs holds as ciphertext (§7.7, §7.9)"
   ConfigName: "inside a config head's names file, which evs holds as ciphertext (§7.7, §7.9)"
+  ConfigAuthKeyName: "inside a config head's names file, which evs holds as ciphertext (§7.5, §7.9)"
+  ConfigRepoName: "inside a config head's names file, which evs holds as ciphertext (§7.9, §11.12)"
   ConfigAtomTable: "a config head's tags or groups file, which evs holds as ciphertext (§7.9, plan-ACL-atom-and-rule-ids)"
   ConfigAtomName: "inside a config head's tags or groups file, which evs holds as ciphertext (§7.9)"
   ConfigRuleTable: "a config head's rules file, which evs holds as ciphertext (§7.9, plan-ACL-atom-and-rule-ids)"

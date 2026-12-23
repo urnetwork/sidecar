@@ -360,8 +360,13 @@ func (self *storageMigrationRun) classifyRepo(ctx context.Context, ref StorageSt
 		return nil
 	}
 	if !storageMigrateGroupInboxRow(row, repo.RepoId) {
+		if self.mergeAccess != nil && repo.Name != "" && repo.Kind == protocol.RepoKind_REPO_KIND_UNSPECIFIED && row != nil && aclRepoRowStands(row) {
+			// a name meets another of its kind alone
+			repo.Kind = row.GetKind()
+		}
 		return nil
 	}
+	repo.Name = ""
 	if self.engine.args.MailConfig == nil {
 		return fmt.Errorf("%w: group inbox %s needs a verified mailcfg address", ErrStorageMigrationIncomplete, repo.RepoId)
 	}
@@ -744,7 +749,12 @@ func (self *storageMigrationRun) detect(ctx context.Context) error {
 			case !singleton && repo.Name != "" && held.named[storageMigrateNameKey(repo)] != nil:
 				with = held.named[storageMigrateNameKey(repo)]
 				clash.Reason = SidecarMigrationClashName
-				keepBoth := self.engine.args.Rename != nil && label != ""
+				keepBoth := label != "" && (self.engine.args.Rename != nil || self.mergeAccess != nil && self.mergeAccess.Rename != nil)
+				if hasMerge && self.mergeAccess != nil {
+					if hasMerge, err = self.mergesFilesAlone(ctx, repo.RepoId); err != nil {
+						return errors.Join(errStorageMigrateRetryPending, err)
+					}
+				}
 				clash.Choices = storageMigrateChoices(keepBoth, hasMerge)
 				if keepBoth {
 					clash.KeepBothName = StorageMigrateKeepBothName(repo.Name, label)
@@ -782,10 +792,23 @@ func (self *storageMigrationRun) mergeOffered(kind protocol.RepoKind) bool {
 // there takes it by is that log's alone, so the source goes once the destination answers with it (checkMerged).
 func storageMigrateMergesAcross(kind protocol.RepoKind) bool {
 	switch kind {
-	case protocol.RepoKind_REPO_KIND_MAILCFG, protocol.RepoKind_REPO_KIND_MAILBOX:
+	case protocol.RepoKind_REPO_KIND_MAILCFG, protocol.RepoKind_REPO_KIND_MAILBOX, protocol.RepoKind_REPO_KIND_GENERAL:
 		return true
 	}
 	return false
+}
+
+// Whether every ref of a source's repo holds files, whose merge a store of another log takes from this device. A git
+// ref's runs through the device's own mounts of the store it uses, which a migration's clients have none of, so a
+// repo with one keeps both or stays.
+func (self *storageMigrationRun) mergesFilesAlone(ctx context.Context, repoId Id) (bool, error) {
+	listing, err := self.source.Repo(repoId).ListRefs(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	return !slices.ContainsFunc(listing.Refs, func(head *protocol.EvsHeadSummary) bool {
+		return !head.GetDeleted() && head.GetVersion() != 0 && head.GetRefMode() != protocol.EvsRefMode_EVS_REF_FILE
+	}), nil
 }
 
 // A clash's choices in §18's order: keep-both, merge, skip.

@@ -1148,6 +1148,115 @@ func TestStorageMigrateClashMergesBetweenTwoLogs(t *testing.T) {
 	}
 }
 
+// Two logs' configs each name a repo "notes": the two meet as a clash by kind and name, a third of that name in another
+// kind meets nothing, and every repo that moves takes its name along in one signing, the kept one its device's.
+func TestStorageMigrateClashByNameBetweenTwoLogs(t *testing.T) {
+	test := newStorageClashTest(t)
+	general, record := protocol.RepoKind_REPO_KIND_GENERAL, protocol.RepoKind_REPO_KIND_RECORD
+	notes := test.sourceRepo("notes", general, "", 10)
+	photos := test.sourceRepo("photos", general, "", 10)
+	ledger := test.sourceRepo("ledger", record, "", 10)
+	unnamed := test.sourceRepo("unnamed", general, "", 10)
+	code := test.sourceRepo("code", general, "", 10)
+	held := test.heldRepo("notes", general, "notes")
+	test.heldRepo("ledger", general, "ledger")
+	test.heldRepo("unnamed", general, "")
+	test.heldRepo("code", general, "code")
+	storageClashTestInboxRows(test)
+	for _, repo := range slices.Concat(test.repos, test.held) {
+		repo.Kind = protocol.RepoKind_REPO_KIND_UNSPECIFIED
+	}
+	sourceNames := map[Id]string{notes.RepoId: "notes", photos.RepoId: "photos", ledger.RepoId: "ledger", code.RepoId: "code"}
+	test.source.evs = http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		reply := &protocol.EvsRefsReply{Format: 1, All: true}
+		if strings.Contains(request.URL.Path, evsUrlId(code.RepoId)) {
+			refId := evsTestId("code main")
+			reply.Refs = append(reply.Refs, &protocol.EvsHeadSummary{RefId: refId.Bytes(), Version: 1, RefMode: protocol.EvsRefMode_EVS_REF_GIT})
+		}
+		body, _ := proto.Marshal(reply)
+		writer.WriteHeader(http.StatusOK)
+		writer.Write(body)
+	})
+	merged := func(context.Context, *StorageMergeArgs) (*StorageMergeResult, error) {
+		return &StorageMergeResult{}, nil
+	}
+	test.merges = NewStorageMergeRegistry()
+	test.merges.Register(general, merged)
+	signed := []map[Id]string{}
+	var refusal error
+	rename := func(ctx context.Context, names map[Id]string) error {
+		if refusal != nil {
+			return refusal
+		}
+		signed = append(signed, maps.Clone(names))
+		return nil
+	}
+	runOf := func(rename func(context.Context, map[Id]string) error) *storageMigrationRun {
+		repos := []*SidecarMigrationRepo{}
+		for _, repo := range test.repos {
+			repos = append(repos, &SidecarMigrationRepo{RepoId: repo.RepoId, Admin: true})
+		}
+		return &storageMigrationRun{engine: test.engine(), source: test.sourceClient, destination: test.destinationClient,
+			migration: &SidecarMigration{MigrationId: test.migrationId, Repos: repos,
+				Source: StorageStoreRef{Mode: StorageModeIsland, Name: "Pixel"}, Destination: &StorageStoreRef{Mode: StorageModeNetwork}},
+			mergeAccess: &StorageMigrationMergeAccess{
+				Repos:       func(ctx context.Context) ([]*SidecarMigrationRepo, error) { return test.held, nil },
+				SourceNames: func(ctx context.Context) (map[Id]string, error) { return sourceNames, nil },
+				Rename:      rename,
+			}}
+	}
+	run := runOf(rename)
+	if err := errors.Join(run.readSourceNames(t.Context()), run.detect(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	keepBoth, merge, skip := SidecarMigrationKeepBoth, SidecarMigrationMerge, SidecarMigrationSkip
+	clash := storageClashTestClashOf(t, run.migration, notes)
+	if clash.Reason != SidecarMigrationClashName || *clash.WithRepoId != held.RepoId || clash.KeepBothName != "notes (Pixel)" ||
+		!slices.Equal(clash.Choices, []SidecarMigrationResolution{keepBoth, merge, skip}) {
+		t.Fatalf("the two repos named notes: %+v", clash)
+	}
+	// a git ref merges through a device's own mounts alone
+	if clash := storageClashTestClashOf(t, run.migration, code); !slices.Equal(clash.Choices, []SidecarMigrationResolution{keepBoth, skip}) {
+		t.Fatalf("a git repo's choices: %v", clash.Choices)
+	}
+	if len(run.migration.Clashes) != 2 {
+		t.Fatalf("the clashes: %+v", run.migration.Clashes)
+	}
+	run.migration.clashOfRepo(notes.RepoId).Choice = keepBoth
+	run.migration.clashOfRepo(code.RepoId).Choice = skip
+
+	refusal = errors.New("the network takes one base a minute")
+	if err := run.carryNames(t.Context()); !errors.Is(err, errStorageMigrateRetryPending) || run.migration.NamesCarried {
+		t.Fatalf("a signing that did not land: %v, carried %t", err, run.migration.NamesCarried)
+	}
+	refusal = nil
+	for range 2 {
+		if err := run.carryNames(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := map[Id]string{notes.RepoId: "notes (Pixel)", photos.RepoId: "photos", ledger.RepoId: "ledger"}
+	if len(signed) != 1 || !maps.Equal(signed[0], want) {
+		t.Fatalf("the names signed: %v, not once %v", signed, want)
+	}
+	// keep both's own step names its repo through the same seam
+	if err := run.rename(t.Context(), run.migration.repo(notes.RepoId)); err != nil || len(signed) != 2 || !maps.Equal(signed[1], map[Id]string{notes.RepoId: "notes (Pixel)"}) {
+		t.Fatalf("the kept repo's rename: %v, %v", signed, err)
+	}
+
+	// a device that may not sign the destination's settings is offered no keep both, and moves its repos unnamed
+	member := runOf(nil)
+	if err := errors.Join(member.readSourceNames(t.Context()), member.detect(t.Context()), member.carryNames(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	if clash := storageClashTestClashOf(t, member.migration, notes); !slices.Equal(clash.Choices, []SidecarMigrationResolution{merge, skip}) || clash.KeepBothName != "" {
+		t.Fatalf("a member's choices: %+v", clash)
+	}
+	if unnamedRepo := run.migration.repo(unnamed.RepoId); unnamedRepo.Name != "" || run.migration.clashOfRepo(unnamed.RepoId) != nil {
+		t.Fatalf("a repo without a name: %+v", unnamedRepo)
+	}
+}
+
 func TestStorageMigrateClashDetectionKeepsStartedArrivals(t *testing.T) {
 	repo := &SidecarMigrationRepo{Step: SidecarMigrationStepVerified, BoundaryFiled: true, ActivationDigest: evsTestBytes("arrival", 32)}
 	cut := evsTestId("source cut")

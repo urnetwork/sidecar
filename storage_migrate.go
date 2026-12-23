@@ -299,6 +299,8 @@ type SidecarMigration struct {
 	// The merge's re-admission list, derived while both verified policies were still available.
 	Readmit            []*StorageMigrateReadmit `json:"readmit,omitempty"`
 	AdmissionsPrepared bool                     `json:"admissions_prepared,omitempty"`
+	// Whether a merge's names were signed into the destination's config (storage_migrate_names.go).
+	NamesCarried bool `json:"names_carried,omitempty"`
 	// The clashes are detected and recorded: nothing moves before.
 	Detected bool `json:"detected,omitempty"`
 	// An export's date where the source is one (an import's), which keep both's name gives: "(export 20 Nov)".
@@ -463,6 +465,12 @@ type StorageMigrationMergeAccess struct {
 	// Brings this device's own keys of a repo the destination has to the destination's client, which a merge into that
 	// repo reads and writes by. Nil where the client holds them already.
 	TargetKeys func(ctx context.Context, repoId Id) error
+	// The display names the source's config gives its repos (config_repo_names.go); the destination's come with Repos.
+	// Nil where no names are read, so no two repos meet by name.
+	SourceNames func(ctx context.Context) (map[Id]string, error)
+	// Names repos in the destination's config, one base for them all, as the act the person confirmed by starting the
+	// merge. Nil where this device may not, which offers no keep both and leaves the source's names behind.
+	Rename func(ctx context.Context, names map[Id]string) error
 	// Releases the store clients if this access opened them for the migration.
 	Close func()
 }
@@ -492,9 +500,8 @@ type StorageMigrationEngineArgs struct {
 	// Called after each record is written, outside every lock, nil for none: a Sidecar's StorageChanged, so the bar's
 	// fields (FillStorageStatus) raise a storage event as a migration moves.
 	Changed func()
-	// Keep both's rename. Nil offers no keep both: no route writes a repo's display name yet (repo/'s sealed_name
-	// has no writer, and the wizard's names are this device's), so a Sidecar's own engine offers merge and skip
-	// alone until one does (incomplete).
+	// Keep both's rename for a move within one log, where two repos never meet by name: a Sidecar's own engine wires
+	// none. A merge names repos through its access (StorageMigrationMergeAccess.Rename).
 	Rename StorageMigrationRenameFunction
 	// The merges by kind, nil for the process's (RegisterStorageMerge; storage_migrate_merge.go).
 	Merges *StorageMergeRegistry
@@ -1558,6 +1565,9 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 			}
 			return err
 		}
+		if err := self.readSourceNames(ctx); err != nil {
+			return errors.Join(errStorageMigrateRetryPending, err)
+		}
 		if err := self.save(); err != nil {
 			return err
 		}
@@ -1622,6 +1632,9 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 				return errors.Join(errStorageMigrateRetryPending, err)
 			}
 		}
+	}
+	if err := self.carryNames(ctx); err != nil {
+		return err
 	}
 	for _, repo := range migration.Repos {
 		if repo.Finished() || self.mergeAccess != nil && repo.canDeliverWithoutSource() {
