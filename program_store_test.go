@@ -788,6 +788,9 @@ func TestProgramStoreRechecksAuditedHeadBeforeSigning(t *testing.T) {
 	if err != nil || head.Seq != ref.Seq {
 		t.Fatalf("the journal must end at the version: %+v, %v", head, err)
 	}
+	if err := record.Land(t.Context(), []*sidecar.RecordEntryRef{ref}); err != nil {
+		t.Fatal(err)
+	}
 	if version, err := store.Get(t.Context(), program.Id); err != nil || version.EntryId != ref.EntryId || !version.Program.Favorite {
 		t.Fatalf("the edit does not read back: %+v, %v", version, err)
 	}
