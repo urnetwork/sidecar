@@ -1277,6 +1277,28 @@ func TestStorageMigrateClashByNameBetweenTwoLogs(t *testing.T) {
 		t.Fatalf("the kept repo's rename: %v, %v", signed, err)
 	}
 
+	// into a store an export brought back, that store's repo is the one named for the export and the other keeps its name
+	restored := runOf(rename)
+	restored.migration.DestinationExportMillis = time.Date(2026, time.November, 20, 15, 4, 5, 0, time.UTC).UnixMilli()
+	if err := errors.Join(restored.readSourceNames(t.Context()), restored.detect(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	if clash := storageClashTestClashOf(t, restored.migration, notes); clash.KeepBothName != "notes (export 20 Nov)" || !clash.KeepBothHeld {
+		t.Fatalf("beside an export's copy: %+v", clash)
+	}
+	restored.migration.clashOfRepo(notes.RepoId).Choice = keepBoth
+	restored.migration.clashOfRepo(code.RepoId).Choice = skip
+	signed = nil
+	if err := errors.Join(restored.carryNames(t.Context()), restored.rename(t.Context(), restored.migration.repo(notes.RepoId))); err != nil {
+		t.Fatal(err)
+	}
+	both := map[Id]string{notes.RepoId: "notes", held.RepoId: "notes (export 20 Nov)"}
+	carried := map[Id]string{photos.RepoId: "photos", ledger.RepoId: "ledger"}
+	maps.Copy(carried, both)
+	if len(signed) != 2 || !maps.Equal(signed[0], carried) || !maps.Equal(signed[1], both) {
+		t.Fatalf("the names signed beside an export's copy: %v", signed)
+	}
+
 	// a device that may not sign the destination's settings is offered no keep both, and moves its repos unnamed
 	member := runOf(nil)
 	if err := errors.Join(member.readSourceNames(t.Context()), member.detect(t.Context()), member.carryNames(t.Context())); err != nil {

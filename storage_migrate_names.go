@@ -6,7 +6,8 @@
 //	read      the source's as the inventory is made, so the wizard names each repo, the destination's as clashes are
 //	          detected. A repo without a name meets another by its id alone
 //	carry     once every clash is answered, one base of the destination's names every repo that moves: as its source
-//	          named it, or as keep both does, "notes (Pixel)". Only a device that may sign the destination's settings
+//	          named it, or as keep both does, "notes (Pixel)". Into a store an export brought back it is that
+//	          store's own repo which takes the second name, "notes (export 20 Nov)". Only a device that may sign the destination's settings
 //	          names one, so any other is offered no keep both and the names it cannot carry stay with the source
 //
 // A name is text for a person and changes who may read nothing (config_repo_names.go).
@@ -17,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"unicode/utf8"
 )
 
@@ -94,6 +96,15 @@ func storageMigrateKeptName(name string, label string) string {
 	}
 }
 
+// The names keep both signs into the destination's config: the source's repo under the kept name, or under its own with
+// the kept name on the destination's (KeepBothHeld).
+func (self *SidecarMigrationClash) keptNames() map[Id]string {
+	if self.KeepBothHeld && self.WithRepoId != nil {
+		return map[Id]string{self.RepoId: self.Name, *self.WithRepoId: self.KeepBothName}
+	}
+	return map[Id]string{self.RepoId: self.KeepBothName}
+}
+
 // Gives each repo of a merge the name its source's config does.
 func (self *storageMigrationRun) readSourceNames(ctx context.Context) error {
 	if self.mergeAccess == nil || self.mergeAccess.SourceNames == nil {
@@ -127,7 +138,7 @@ func (self *storageMigrationRun) carryNames(ctx context.Context) error {
 			names[repo.RepoId] = repo.Name
 		case storageMigrateRouteKeepBoth:
 			if clash := migration.clashOfRepo(repo.RepoId); clash != nil && clash.KeepBothName != "" {
-				names[repo.RepoId] = clash.KeepBothName
+				maps.Copy(names, clash.keptNames())
 			}
 		}
 	}

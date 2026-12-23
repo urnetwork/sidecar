@@ -671,10 +671,11 @@ func (self *RecordEvsStreams) append(ctx context.Context, key recordStreamKey, p
 			files = append(files, &EvsStreamFile{Path: body.Path, Content: NewBlobReader(body.Body), Size: body.Body.Size()})
 		}
 		args := &EvsStreamPushArgs{
-			RefName: key.refName(),
-			PushId:  push.PushId,
-			Files:   files,
-			AuthPin: push.AuthPin,
+			RefName:     key.refName(),
+			SealRefName: key.migrationId != (Id{}),
+			PushId:      push.PushId,
+			Files:       files,
+			AuthPin:     push.AuthPin,
 		}
 		if !slotless {
 			args.SlotId = push.SlotId
