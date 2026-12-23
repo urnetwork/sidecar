@@ -100,8 +100,8 @@ type StorageRecoveryRecord struct {
 	ExportId      Id     `json:"export_id"`
 	GenesisSha256 []byte `json:"genesis_sha256"`
 	// The export's log tip (n, C_n): the restore's floor, which devices' retained runs must carry the log to or past.
-	FloorVersion uint64 `json:"floor_version"`
-	FloorChain   []byte `json:"floor_chain"`
+	FloorVersion uint64               `json:"floor_version"`
+	FloorChain   []byte               `json:"floor_chain"`
 	Phase        StorageRecoveryPhase `json:"phase"`
 	// The objects the restore's runs wrote, summed over them.
 	WrittenCount int64 `json:"written_count"`
@@ -541,4 +541,3 @@ func storageRecoverRepoOrder(repoIds []Id, configRepoId *Id) []Id {
 	}
 	return ordered
 }
-
