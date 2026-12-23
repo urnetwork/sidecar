@@ -346,17 +346,37 @@ func (self *MailClient) publishMailBlocks(ctx context.Context, book *mailBlockBo
 
 // Publishes what the person has just chosen on this device. A device that joined a moment ago, in a network whose store is
 // on a device, holds the designation of that store but not yet the key that opens it, which another of her devices hands
-// it: her choice waits for it here, and does not come back to her as refused.
+// it: her choice waits for it here, and does not come back to her as refused. So it does while another of her devices,
+// which publishes the same decision in its own pass, makes the set's repo.
 func (self *MailClient) publishMailChoice(ctx context.Context, book *mailBlockBook) error {
 	return awaitMailReceivers(ctx, self.clock, self.settings.Vault.blockSettings(), func() error { return self.publishMailBlocks(ctx, book) })
 }
 
-// Runs publish until it knows the receivers, every ReceiverCheckInterval and for ReceiverTimeout at most.
+// The set's repo was refused as it was created. Its id stands in the receipt, which all of her devices read, so the first
+// to create it is the one that does.
+var errMailBlockRepoTaken = errors.New("mail: the block set's repo was refused, as it is where another device made it first")
+
+// The answer to creating the set's repo: a refusal of the statement as errMailBlockRepoTaken with its cause.
+func mailBlockRepoCreated(err error) error {
+	if errors.Is(err, ErrSidecarActRefused) || errors.Is(err, ErrConfigRefused) {
+		return fmt.Errorf("%w: %w", errMailBlockRepoTaken, err)
+	}
+	return err
+}
+
+// Whether another of her devices may be making the set's repo this moment: it took the id, or the repo stands in the
+// network's state and its group, key or activation has not reached this device.
+func mailBlockRepoForming(err error) bool {
+	return errors.Is(err, errMailBlockRepoTaken) || connectionRepoUnsettled(err)
+}
+
+// Runs publish until it knows the receivers and no other device is making the set's repo, every ReceiverCheckInterval and
+// for ReceiverTimeout at most. What still stands in the way then is the answer.
 func awaitMailReceivers(ctx context.Context, clock Clock, settings *MailBlockSettings, publish func() error) error {
 	timeout := clock.After(settings.ReceiverTimeout)
 	for {
 		err := publish()
-		if !errors.Is(err, errMailReceiversUnknown) {
+		if !errors.Is(err, errMailReceiversUnknown) && !mailBlockRepoForming(err) {
 			return err
 		}
 		select {
@@ -424,7 +444,8 @@ func (self *MailClient) publishMailBlocksOnce(ctx context.Context, book *mailBlo
 	}
 	repo := publication.Repo
 	if state.repos[repo] == nil {
-		if _, err := binding.Evs.CreateRepo(ctx, &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_SECRET, OwnerMemberId: &owner, Confirmed: true, proposedRepoId: &repo}); err != nil {
+		_, err := binding.Evs.CreateRepo(ctx, &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_SECRET, OwnerMemberId: &owner, Confirmed: true, proposedRepoId: &repo})
+		if err := mailBlockRepoCreated(err); err != nil {
 			return err
 		}
 		state = binding.Engine.State()
