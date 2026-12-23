@@ -488,6 +488,9 @@ type RecordPushSource struct {
 // A push as one record read gave it: its statement, and its changes so far, by part.
 type recordPush struct {
 	statement *sidecar.EvsStatement
+	// the repo and ref its record names
+	repoId sidecar.Id
+	refId  sidecar.Id
 	// a one-part push's changes, all of them
 	changes []*EvsCommittedChange
 	// a sealed push's parts, and the changes of those read
@@ -575,12 +578,17 @@ func (self *RecordPushSource) ChangesAt(ctx context.Context, version uint64, ent
 	return changes, nil
 }
 
-// The changes on tokenPath or on a prefix holding it.
+// The changes on tokenPath or on a prefix holding it, of changes in strictly ascending token path order, as a push's
+// are checked to be.
 func touching(changes []*EvsCommittedChange, tokenPath sidecar.EvsTokenPath) []*EvsCommittedChange {
 	touched := []*EvsCommittedChange{}
-	for _, change := range changes {
-		if tokenPath.HasPrefix(change.TokenPath) {
-			touched = append(touched, change)
+	for length := range len(tokenPath) + 1 {
+		// a prefix sorts before every longer one
+		index, ok := slices.BinarySearchFunc(changes, tokenPath[:length], func(change *EvsCommittedChange, prefix sidecar.EvsTokenPath) int {
+			return change.TokenPath.Compare(prefix)
+		})
+		if ok {
+			touched = append(touched, changes[index])
 		}
 	}
 	return touched
@@ -603,6 +611,11 @@ func sealPartHolding(parts []*sidecar.EvsSealPart, tokenPath sidecar.EvsTokenPat
 
 // The window entry's record, checked to be the push the entry names and of this repo and ref.
 func (self *RecordPushSource) readPush(ctx context.Context, entry *sidecar.EvsWindowEntry) (*recordPush, error) {
+	clusterId := self.cluster.ClusterId()
+	if push := self.cache.checkedPush(clusterId, entry.Place); push != nil && push.repoId == self.repoId && push.refId == self.refId &&
+		entry.Names(sidecar.Id(push.statement.Push.GetPushId()), push.statement.Sha256) {
+		return push, nil
+	}
 	record, err := self.readRecord(ctx, entry.Place)
 	if err != nil {
 		return nil, err
@@ -624,7 +637,11 @@ func (self *RecordPushSource) readPush(ctx context.Context, entry *sidecar.EvsWi
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrEvsStatementMismatch, err)
 		}
-		return &recordPush{statement: statement, changes: committedChanges(checked.Changes), drop: checked.Drop}, nil
+		push := &recordPush{
+			statement: statement, repoId: self.repoId, refId: self.refId, changes: committedChanges(checked.Changes), drop: checked.Drop,
+		}
+		self.cache.keepCheckedPush(clusterId, entry.Place, push)
+		return push, nil
 	case protocol.EvsBatchRecordType_EVS_BATCH_SEAL:
 		statementBytes, parts, err := sidecar.ParseEvsSealRecordBody(record.Body)
 		if err != nil {
