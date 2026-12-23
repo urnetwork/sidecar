@@ -7387,7 +7387,9 @@ A name is `[a-z0-9][a-z0-9-]{0,47}`, unique among the member's agents in the net
 1 the Harness takes the name from the launch (ur harness --agent, an app, the parent agent's agent_launch),
   else the harness config's default, else derives one from the task's first words
 2 it creates cards/<name>.json with a create-only write; a path that exists with a different agent_id is
-  taken, so it tries <name>-2, -3 ... and the agent learns the name it got
+  taken, so it tries <name>-2, -3 ... and the agent learns the name it got. For an agent that a schedule
+  starts, a name standing for another program's agent is taken too, though this sidecar gave it: two programs
+  whose definitions name an agent alike, as every shipped template does, share no card, repo or budget
 3 it creates the agent repo agent/<name> if this agent_id has none (in an enclave as its sponsor's repo, by §16.6's
   rule, the agent starting without one while no device of theirs is up), unless agent_launch started it in its
   parent's Harness: such a child, most of them short-lived, gets one at its first agent_send, its card's

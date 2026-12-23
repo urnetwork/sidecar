@@ -646,7 +646,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	}
 	registration := &HarnessAgentRegistration{AgentId: agentId, RunId: runId, Name: spec.Name,
 		Model: resolution.Name, Profile: profile, Parent: spec.Parent, Program: program, remoteParent: start.remoteParent,
-		fileStatement: spec.fileStatement}
+		scheduled: scheduled != nil && program != nil, fileStatement: spec.fileStatement}
 	var name string
 	if continuation != nil && continuation.reopen != nil {
 		name, err = continuation.reopen.register(ctx, self, registration)

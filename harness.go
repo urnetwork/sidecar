@@ -72,6 +72,8 @@ type HarnessAgentRegistration struct {
 	billingAgentId *Id
 	// The agent's program (DESIGN-COMPUTE §29.5), which its card names; nil for none.
 	Program *Id
+	// A schedule of that program started the agent.
+	scheduled bool
 	// The status card authenticated by the native registration, when present.
 	statusCardId Id
 	// The spec's, for the agent's own repos.
