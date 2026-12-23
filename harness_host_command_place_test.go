@@ -185,6 +185,26 @@ func TestHarnessHostsCommandLeavesOutSleepingHosts(t *testing.T) {
 	}
 }
 
+// An enclave whose report never comes holds a command up no longer than the
+// time between two reports.
+func TestHarnessHostsCommandLeavesOutSilentHosts(t *testing.T) {
+	world := newTestCommandWorld(t, .1, .1)
+	asked := make(chan struct{})
+	world.hosts[0].source.Sample = func(ctx context.Context) (*HarnessHostSample, error) {
+		close(asked)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	command := world.place(t, false)
+	<-asked
+	world.world.clock.Advance(world.world.harness.hosts.settings.SampleInterval)
+	placed := <-command
+	if placed.err != nil || placed.host != "build2" {
+		t.Fatalf("the command went to %q, %v", placed.host, placed.err)
+	}
+	placed.lease.close()
+}
+
 // A run that read something untrusted or private spreads no command, and
 // asks no enclave for its capacity.
 func TestHarnessHostsCommandStaysOnceTainted(t *testing.T) {
