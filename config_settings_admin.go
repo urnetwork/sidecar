@@ -36,9 +36,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// This device may not sign a ServiceSettings: it is no Owner's or Admin's standing, untagged sidecar. Nothing was signed.
-var ErrServiceSettingsSigner = errors.New("only an Owner's or Admin's standing device signs ServiceSettings")
-
 // What ur admin settings changes among the Settings fields: a nil field keeps the head's value.
 type ServiceSettingsChange struct {
 	MailStrict     *bool

@@ -122,6 +122,7 @@ config_projection_local_extents.go
 config_projection_values.go
 config_read_only.go
 config_records.go
+config_records_in_force.go
 config_recovery.go
 config_recovery_veto.go
 config_replay.go

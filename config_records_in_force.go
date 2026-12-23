@@ -18,6 +18,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -40,6 +41,9 @@ type ConfigLeftOutRecord struct {
 	SignerId Id  `json:"signer_id"`
 	MemberId *Id `json:"member_id,omitempty"`
 }
+
+// This device may not sign a ServiceSettings: it is no Owner's or Admin's standing, untagged sidecar. Nothing was signed.
+var ErrServiceSettingsSigner = errors.New("only an Owner's or Admin's standing device signs ServiceSettings")
 
 // Whether sidecarId may sign a head's record at state, as every reader judges one a head first holds
 // (configHeadRecordSignedByRole): an untagged sidecar standing at the state's time, of a member whose role allow takes.
@@ -64,15 +68,19 @@ type configRefusedRecord struct {
 	path   string
 	signed *bridge.Signed
 	err    error
+	// what a save answers a device that may not sign the record
+	refusal error
 }
 
 // The ServiceSettings and VersioningRules of head that readers would refuse in a base that lands on state
-// (CheckConfigBase): each one the newest base's head does not hold, whose signer may not sign it there. A state that
-// opened no head knows no carried record, and judges none.
+// (CheckConfigBase): each one the newest base's head does not hold, whose signer may not sign it there. At a state that
+// opened no head no record can be told from one it carries, so it is refused, to be tried again: a writer stands on
+// none after base 1, since its client publishes only states whose every base's head it opened, a base whose head it
+// can't read being withheld, and hands a joining device's rows-only states to the key client alone (ConfigClient.State).
 func configHeadRecordsRefused(state *ConfigState, head *ConfigHead) ([]*configRefusedRecord, error) {
 	refused := []*configRefusedRecord{}
 	if !state.headSettingsKnown {
-		return refused, nil
+		return nil, fmt.Errorf("%w: the newest base's config head is not open on this device yet, try again", ErrConfigHeadUnavailable)
 	}
 	_, settingsSigned, err := head.ServiceSettings()
 	if err != nil {
@@ -88,11 +96,12 @@ func configHeadRecordsRefused(state *ConfigState, head *ConfigHead) ([]*configRe
 		signedType bridge.SignedType
 		held       []byte
 		allow      func(role bridge.MemberRole) bool
+		refusal    error
 	}{
 		{path: ConfigHeadServiceSettingsPath, signed: settingsSigned, signedType: bridge.SignedType_SIGNED_SERVICE_SETTINGS,
-			held: state.headSettingsRecordSha256, allow: configAdminSignerRole},
+			held: state.headSettingsRecordSha256, allow: configAdminSignerRole, refusal: ErrServiceSettingsSigner},
 		{path: ConfigHeadVersioningRulesPath, signed: versioningSigned, signedType: bridge.SignedType_SIGNED_VERSIONING_RULES,
-			held: state.headVersioningRulesRecordSha256, allow: configVersioningRulesSignerRole},
+			held: state.headVersioningRulesRecordSha256, allow: configVersioningRulesSignerRole, refusal: ErrVersioningRulesSigner},
 	} {
 		if record.signed == nil || configHeadRecordCarried(record.held, head.recordSha256(record.path)) {
 			continue
@@ -100,20 +109,31 @@ func configHeadRecordsRefused(state *ConfigState, head *ConfigHead) ([]*configRe
 		if err := configHeadRecordSignedByRole(state, record.signed, record.signedType, record.allow); err != nil {
 			refused = append(refused, &configRefusedRecord{
 				path: record.path, signed: record.signed, err: fmt.Errorf("%w: %s: %w", ErrConfigHeadMismatch, record.path, err),
+				refusal: record.refusal,
 			})
 		}
 	}
 	return refused, nil
 }
 
-// The head an edit starts from: head, version's, with each record readers would refuse for its signer as the newest
-// base's head holds it, and the records so left out.
-func (self *ConfigWriter) headInForce(ctx context.Context, state *ConfigState, head *ConfigHead, version uint64) (*ConfigHead, []*ConfigLeftOutRecord, error) {
-	refused, err := configHeadRecordsRefused(state, head)
-	if err != nil || len(refused) == 0 {
-		return head, nil, err
+// What a save tells the person whose device, sidecarId, signed a record among refused and pushed it while they could
+// still sign it, nil for none.
+func configOwnRecordRefused(refused []*configRefusedRecord, sidecarId Id) error {
+	for _, record := range refused {
+		if signerId, err := configBaseSigner(record.signed); err == nil && signerId == sidecarId {
+			return fmt.Errorf("%w, so nothing was saved: %w", ErrConfigWriterRoleChanged, record.refusal)
+		}
 	}
-	heads := self.args.Client.args.Heads
+	return nil
+}
+
+// The head an edit starts from: head, version's, with each record of refused, those readers would refuse at state, as
+// the newest base's head holds it, read through heads, and the records so left out.
+func configHeadInForce(ctx context.Context, heads ConfigHeadReader, state *ConfigState, head *ConfigHead, version uint64,
+	refused []*configRefusedRecord) (*ConfigHead, []*ConfigLeftOutRecord, error) {
+	if len(refused) == 0 {
+		return head, nil, nil
+	}
 	if heads == nil {
 		return nil, nil, fmt.Errorf("%w: no config head reader", ErrConfigHeadUnavailable)
 	}

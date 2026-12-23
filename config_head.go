@@ -879,8 +879,8 @@ func CheckConfigHeadWriter(state *ConfigState, sidecarId Id) error {
 	return nil
 }
 
-// ErrAclPolicyRole's kind, its text the person's own: also an ErrConfigWriterNotWriter, which every caller of a policy save already answers as a
-// device that sets no rule.
+// ErrAclPolicyRole's kind, its text the person's own: also an ErrConfigWriterNotWriter, which every caller of a policy
+// save already answers as a device that sets no rule.
 type aclPolicyRoleError struct{}
 
 // See error.
@@ -905,8 +905,8 @@ func aclPolicyRole(role bridge.MemberRole) bool {
 
 // Whether the sidecar may save the network's access policy at state, or a record that stands for one of its blocks: one
 // whose member's role changes it, else ErrAclPolicyRole for a standing device of a member, and a config writer
-// (CheckConfigHeadWriter), else ErrConfigWriterNotWriter. This device's own refusal, before it plans or signs: a reader judges a base's signer by
-// IsConfigWriter alone, so a base an IT admin's device signed stands.
+// (CheckConfigHeadWriter), else ErrConfigWriterNotWriter. This device's own refusal, before it plans or signs: a reader
+// judges a base's signer by IsConfigWriter alone, so a base an IT admin's device signed stands.
 func CheckAclPolicyWriter(state *ConfigState, sidecarId Id) error {
 	// before base 1 the genesis owner's device alone writes heads (IsConfigWriter)
 	if row, standing := state.standingSidecar(sidecarId, state.TimeMs()); standing && state.Base() != nil {

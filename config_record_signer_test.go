@@ -10,6 +10,7 @@ package sidecar_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -17,6 +18,7 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // The four saves of a record on the hosted device of an IT admin and of a Network admin: each lands or is refused with
@@ -205,9 +207,21 @@ func TestAnEditStartsFromTheRecordsInForce(t *testing.T) {
 	inForce(second)
 }
 
-// The person whose save left another device's record out is told which and whose it was, and the change audit names it
-// under the head that left it out, after a restart too; a save with nothing to leave out tells of none.
-func TestASaveNamesTheRecordItLeftOut(t *testing.T) {
+// A network with an IT admin, and in the config repo a head no base names yet, which holds settings with self_admit off
+// that the IT admin's device signed, as a changed build pushes one.
+type testLeftOutWorld struct {
+	*configFollowWorld
+	network *sidecartest.AdmissionNet
+	// the hosted Owner's device
+	running    *sidecar.Sidecar
+	client     *sidecar.ConfigClient
+	itDevice   *sidecartest.AdmissionDevice
+	itMemberId sidecar.Id
+	pushed     uint64
+}
+
+func newTestLeftOutWorld(t *testing.T) *testLeftOutWorld {
+	t.Helper()
 	world := newTestCarryFollowWorld(t)
 	network := world.networks[0]
 	owner := network.Owner()
@@ -246,7 +260,21 @@ func TestASaveNamesTheRecordItLeftOut(t *testing.T) {
 	if err := ref.CommitConfigHead(world.ctx, push); err != nil {
 		t.Fatal(err)
 	}
+	return &testLeftOutWorld{configFollowWorld: world, network: network, running: running, client: client, itDevice: itDevice,
+		itMemberId: itMemberId, pushed: push.Version}
+}
 
+// Whether records are the IT admin's settings alone.
+func (self *testLeftOutWorld) names(records []*sidecar.ConfigLeftOutRecord) bool {
+	return len(records) == 1 && records[0].Record == sidecar.ConfigHeadServiceSettingsPath && records[0].ConfigVersion == self.pushed &&
+		records[0].SignerId == self.itDevice.SidecarId && records[0].MemberId != nil && *records[0].MemberId == self.itMemberId
+}
+
+// The person whose save left another device's record out is told which and whose it was, and the change audit names it
+// under the head that left it out, after a restart too; a save with nothing to leave out tells of none.
+func TestASaveNamesTheRecordItLeftOut(t *testing.T) {
+	world := newTestLeftOutWorld(t)
+	network, running, client := world.network, world.running, world.client
 	ctx, cancel := context.WithTimeout(world.ctx, configFollowTestTimeout)
 	defer cancel()
 	save := func() []*sidecar.ConfigLeftOutRecord {
@@ -263,8 +291,7 @@ func TestASaveNamesTheRecordItLeftOut(t *testing.T) {
 	}
 	names := func(when string, records []*sidecar.ConfigLeftOutRecord) {
 		t.Helper()
-		if len(records) != 1 || records[0].Record != sidecar.ConfigHeadServiceSettingsPath || records[0].ConfigVersion != push.Version ||
-			records[0].SignerId != itDevice.SidecarId || records[0].MemberId == nil || *records[0].MemberId != itMemberId {
+		if !world.names(records) {
 			t.Fatalf("%s: %d records left out: %+v", when, len(records), records)
 		}
 	}
@@ -276,7 +303,7 @@ func TestASaveNamesTheRecordItLeftOut(t *testing.T) {
 		}
 		found := false
 		for _, entry := range entries {
-			if entry.ConfigVersion == push.Version+1 {
+			if entry.ConfigVersion == world.pushed+1 {
 				names(when, entry.LeftOut)
 				found = true
 			} else if len(entry.LeftOut) != 0 {
@@ -284,7 +311,7 @@ func TestASaveNamesTheRecordItLeftOut(t *testing.T) {
 			}
 		}
 		if !found {
-			t.Errorf("%s: no entry names head %d", when, push.Version+1)
+			t.Errorf("%s: no entry names head %d", when, world.pushed+1)
 		}
 	}
 	leftOut := save()
@@ -302,4 +329,140 @@ func TestASaveNamesTheRecordItLeftOut(t *testing.T) {
 	running = world.instance.Sidecar(network.NetworkId())
 	world.standing(running, network)
 	audit("the change audit after a restart", running)
+}
+
+// A base publisher that calls before ahead of the first base it hands on, as an entry of another device lands between
+// a writer's plan and its base.
+type testRecordSignerPublisher struct {
+	publisher sidecar.ConfigBasePublisher
+	before    func()
+}
+
+func (self *testRecordSignerPublisher) PublishConfigBase(ctx context.Context, base *sidecar.ConfigBasePublish) (*bridge.AuthPin, error) {
+	if before := self.before; before != nil {
+		self.before = nil
+		before()
+	}
+	return self.publisher.PublishConfigBase(ctx, base)
+}
+
+// The owner makes every admin a member, but those of itAdmins an IT admin.
+func (self *testAclSaveWorld) demote(itAdmins ...testWriterDevice) {
+	self.t.Helper()
+	adminSet := &protocol.AdminSet{Header: self.header(), Owners: [][]byte{self.owner.memberId.Bytes()}}
+	for _, device := range itAdmins {
+		adminSet.ItAdmins = append(adminSet.ItAdmins, device.memberId.Bytes())
+	}
+	statement := self.statement(self.owner, bridge.SignedType_SIGNED_ADMIN_SET, adminSet)
+	if _, err := self.api.AppendStatement(self.ctx, self.networkId, statement); err != nil {
+		self.t.Fatal(err)
+	}
+}
+
+// The signer's role is taken after their save pushed its head and before its base lands: the save tells them so and
+// publishes no base, which every reader would refuse, no reader stops, and the next base leaves the record out.
+func TestARoleTakenDuringASaveStopsNoReader(t *testing.T) {
+	// its ServiceSettings records are the test's own, so the network holds no feature a fresh record would clear
+	sidecar.WithAuthFeaturesImplementedForTest(t, 0, nil)
+	for _, c := range []struct {
+		role       bridge.MemberRole
+		path       string
+		signedType bridge.SignedType
+		record     proto.Message
+		// whether the signer is an IT admin afterwards, who still writes config heads, or a member
+		itAdmin bool
+		refusal []error
+		text    string
+	}{
+		{role: bridge.MemberRole_MEMBER_ROLE_ADMIN, path: sidecar.ConfigHeadServiceSettingsPath,
+			signedType: bridge.SignedType_SIGNED_SERVICE_SETTINGS, record: &protocol.ServiceSettings{MailStrict: true}, itAdmin: true,
+			refusal: []error{sidecar.ErrConfigWriterRoleChanged, sidecar.ErrServiceSettingsSigner},
+			text:    "your role changed while this was being saved, so nothing was saved"},
+		{role: bridge.MemberRole_MEMBER_ROLE_NETWORK_ADMIN, path: sidecar.ConfigHeadVersioningRulesPath,
+			signedType: bridge.SignedType_SIGNED_VERSIONING_RULES, record: sidecar.ConfigPlatformVersioningRules(), itAdmin: true,
+			refusal: []error{sidecar.ErrConfigWriterRoleChanged, sidecar.ErrVersioningRulesSigner},
+			text:    "your role changed while this was being saved, so nothing was saved"},
+		{role: bridge.MemberRole_MEMBER_ROLE_ADMIN, path: sidecar.ConfigHeadServiceSettingsPath,
+			signedType: bridge.SignedType_SIGNED_SERVICE_SETTINGS, record: &protocol.ServiceSettings{MailStrict: true},
+			refusal: []error{sidecar.ErrConfigWriterNotWriter}, text: "look whether the change is in force"},
+	} {
+		world := newTestAclSaveWorld(t)
+		device := world.roleDevices()[c.role]
+		follower := world.testWriterWorld.client()
+		world.caughtUp(follower)
+		publisher := &testRecordSignerPublisher{publisher: world.publisher(), before: func() {
+			if c.itAdmin {
+				world.demote(device)
+			} else {
+				world.demote()
+			}
+		}}
+		writer := world.writer(device, follower, publisher, 0.5, nil)
+		signed := world.statement(device, c.signedType, c.record)
+		_, version := world.head()
+		_, err := writer.SaveHead(world.ctx, func(head *sidecar.ConfigHead) (*sidecar.ConfigHead, error) {
+			return head.WithFile(c.path, signed)
+		})
+		if err == nil || !strings.Contains(err.Error(), c.text) {
+			t.Errorf("%s's save answers %v", c.role, err)
+		}
+		for _, refusal := range c.refusal {
+			if !errors.Is(err, refusal) {
+				t.Errorf("%s's save answers %v, which is no %v", c.role, err, refusal)
+			}
+		}
+		if _, after := world.head(); after != version+1 {
+			t.Errorf("%s's save moved the head from %d to %d", c.role, version, after)
+		}
+		world.caughtUp(world.client)
+		world.caughtUp(follower)
+		if _, err := world.ownerWriter.PublishBase(world.ctx, true); err != nil {
+			t.Errorf("the owner's fold over %s's head: %v", c.role, err)
+		}
+		for _, client := range []*sidecar.ConfigClient{world.client, follower} {
+			state := world.caughtUp(client)
+			settings, settingsKnown := state.HeadSettings()
+			rules, rulesKnown := state.VersioningRules()
+			if !settingsKnown || settings != nil || !rulesKnown || rules != nil {
+				t.Errorf("%s's record is in force: %v, %v", c.role, settings, rules)
+			}
+		}
+	}
+}
+
+// An Admin's settings pushed with no base yet, which the owner's fold carries, and the Admin is made an IT admin before
+// that fold lands: the fold plans anew without them, lands, and stops no reader.
+func TestAFoldLeavesOutARecordWhoseSignerLosesTheRole(t *testing.T) {
+	// its ServiceSettings records are the test's own, so the network holds no feature a fresh record would clear
+	sidecar.WithAuthFeaturesImplementedForTest(t, 0, nil)
+	world := newTestAclSaveWorld(t)
+	device := world.roleDevices()[bridge.MemberRole_MEMBER_ROLE_ADMIN]
+	ref := world.heads.For(device.sidecarId, device.key)
+	head, version, _, err := ref.CurrentConfigHead(world.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed := world.statement(device, bridge.SignedType_SIGNED_SERVICE_SETTINGS, &protocol.ServiceSettings{MailStrict: true})
+	if head, err = head.WithFile(sidecar.ConfigHeadServiceSettingsPath, signed); err != nil {
+		t.Fatal(err)
+	}
+	push, err := ref.PrepareConfigHead(world.ctx, head, version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ref.CommitConfigHead(world.ctx, push); err != nil {
+		t.Fatal(err)
+	}
+	follower := world.testWriterWorld.client()
+	world.caughtUp(follower)
+	publisher := &testRecordSignerPublisher{publisher: world.publisher(), before: func() { world.demote(device) }}
+	writer := world.writer(world.owner, follower, publisher, 0.5, nil)
+	if _, err := writer.PublishBase(world.ctx, true); err != nil {
+		t.Errorf("the owner's fold: %v", err)
+	}
+	for _, client := range []*sidecar.ConfigClient{world.client, follower} {
+		if settings, known := world.caughtUp(client).HeadSettings(); !known || settings != nil {
+			t.Errorf("the settings are in force: %v (known %t)", settings, known)
+		}
+	}
 }

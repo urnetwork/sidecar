@@ -601,6 +601,8 @@ func TestAJoiningDevicesFullPassForkStopsItsRowsOnlyPass(t *testing.T) {
 	owner := testWaitAppliedClient(world, world.reader(), world.heads, nil, nil)
 	world.caughtUp(owner)
 	writer := world.writer(world.owner, owner, world.publisher(), 0, nil)
+	// a writer of this build pushes no record that readers refuse
+	writer.AskNoRecordSignerForTest()
 	stranger := testWriterDeviceOf("never admitted", testWriterId("never admitted member"))
 	settings := world.statement(stranger, bridge.SignedType_SIGNED_SERVICE_SETTINGS, &protocol.ServiceSettings{MailStrict: true})
 	saveCtx, cancel := context.WithTimeout(world.ctx, sidecar.ScaledForTest(30*time.Second))
