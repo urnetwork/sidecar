@@ -144,6 +144,17 @@ func (self *MailClient) serveRemote(ctx context.Context, call string, body []byt
 			return nil, nil, err
 		}
 		return mailRemoteServeJson(wire, nil)
+	case MailRemoteCallListSelected:
+		request := &mailRemoteListSelectedRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil || request.Address != "" {
+			return nil, nil, ErrMailClientInvalid
+		}
+		// this device's own ListSelected: its burners' chains and its member's All inboxes selection
+		page, err := self.ListSelected(ctx, request.selection(), request.args())
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(page, nil)
 	case MailRemoteCallRead:
 		request := &mailRemoteMessageRequest{}
 		if err := mailRemoteUnjsonRequest(body, request); err != nil {
