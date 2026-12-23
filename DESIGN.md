@@ -5519,7 +5519,9 @@ unpair  ur login -> top-level client as the next generation -> remove C
                     api's retention point on, or on Community from its store holder's, for a site loss
                     (§19.10) or a lost holder. One directory a store: once the log goes on in another
                     store (§11.13.1's whole moves) it is kept in that store's too, so a restart there
-                    still holds the store to the pin this device had
+                    still holds the store to the pin this device had. A device that joined the log at its
+                    holder goes on in the hosted store on that join's genesis and head, its enrollment's
+                    naming the island it had before
     approvals/ runs/ restore/ <component>/   §16's approval ledger, run taint and restore points, and
                     each component's state, under keys derived from R_n, evs's with §11.9's pins and a
                     head reader's read records: one per path read (ref_id, path, entry version, pin at
