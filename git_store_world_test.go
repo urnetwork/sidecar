@@ -501,6 +501,46 @@ func TestMountUpkeepKeepsItsBorrowers(t *testing.T) {
 	}
 }
 
+// A mount whose packs are few, but as large as a clone's, has them joined by its next look: the default count of packs
+// is never passed here.
+func TestMountJoinsLargePacks(t *testing.T) {
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := evsgit.DefaultWorldSettings()
+	settings.HookCommand = []string{binary, "-test.run=^TestGitHookHelperProcess$", "--"}
+	settings.Git = sidecar.DefaultGitSettings()
+	settings.Git.StoreJoinByteCount = 1
+	world := evsgit.NewWorld(t, settings)
+	quick := sidecar.DefaultEvsSettings()
+	quick.GcMinInterval, quick.SyncResyncInterval = time.Nanosecond, 20*time.Millisecond
+	writer, reader := world.Device("writer", nil), world.Device("reader", &evsgit.DeviceSettings{Client: quick})
+	dir, tip := writer.Clone(), ""
+	for at := range 4 {
+		tip = writer.Commit(dir, fmt.Sprintf("commit %d", at), map[string]*string{"file.txt": evsgit.Text(fmt.Sprintf("version %d\n", at))})
+		if out, ok := writer.Push(dir, "origin", "HEAD:refs/heads/main"); !ok {
+			t.Fatalf("the push: %s", out)
+		}
+		if err := reader.Replay("main"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for deadline := time.Now().Add(time.Minute); ; {
+		held := gitStock(t, reader.Mount.BareDir, "count-objects", "-v")
+		if strings.Contains(held, "\npacks: 1\n") {
+			break
+		}
+		if deadline.Before(time.Now()) {
+			t.Fatalf("the packs were never joined:\n%s", held)
+		}
+	}
+	gitStock(t, reader.Mount.BareDir, "fsck", "--full", "--strict", "--no-dangling")
+	if count := strings.TrimSpace(gitStock(t, reader.Mount.BareDir, "rev-list", "--count", tip)); count != "4" {
+		t.Fatalf("%s commits stand", count)
+	}
+}
+
 // A path with every link in it followed.
 func gitWorldRealPath(t *testing.T, name string) string {
 	t.Helper()
