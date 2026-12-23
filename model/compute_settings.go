@@ -95,6 +95,17 @@ type ComputeLedgerSettings struct {
 	// it stopped: 500. A reading: §14.5 names no figure.
 	AutoRenewBatchCount int
 
+	// §48.6's other plans (compute_other_plan.go): the least time a plan's next bill is moved by, an hour, under which
+	// two stores' clocks and a purchase's minutes are let go; the rows one run works on, 100; the waits after a store
+	// that failed, from a minute, doubling to an hour; after how many failures a person is asked to end the other plan
+	// themselves, 4, about a quarter of an hour; and after how many URnetwork is told, 8. Readings: the design names none.
+	OtherPlanMoveMinTime      time.Duration
+	OtherPlanBatchCount       int
+	OtherPlanRetryInterval    time.Duration
+	OtherPlanRetryMaxInterval time.Duration
+	OtherPlanAskTryCount      int32
+	OtherPlanAlarmTryCount    int32
+
 	// §9.11's promotion codes: each lot at most $10; lapsing PromoLapse (30 days) after redemption; one code a
 	// network in PromoNetworkInterval (30 days); after PromoFailureDayMaxCount (5) failed codes in a UTC day, a
 	// network's attempts answer rate_limited until the next.
@@ -501,6 +512,13 @@ func DefaultComputeLedgerSettings() *ComputeLedgerSettings {
 		ThresholdRetryIntervals:    []time.Duration{1 * time.Hour, 6 * time.Hour},
 		ThresholdFailureMaxCount:   3,
 		AutoRenewBatchCount:        500,
+
+		OtherPlanMoveMinTime:      1 * time.Hour,
+		OtherPlanBatchCount:       100,
+		OtherPlanRetryInterval:    1 * time.Minute,
+		OtherPlanRetryMaxInterval: 1 * time.Hour,
+		OtherPlanAskTryCount:      4,
+		OtherPlanAlarmTryCount:    8,
 
 		PromoMaxNanoUsd:                usd(10),
 		PromoLapse:                     30 * day,
