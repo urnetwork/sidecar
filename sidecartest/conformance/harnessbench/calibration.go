@@ -180,6 +180,30 @@ func calibrationEfforts(supported []string) ([]string, error) {
 	return levels, nil
 }
 
+// The effort of the best goodput among those whose success rate is within the paired margin of the best one's, in points.
+// A tie stays with the lower effort. An effort more than the margin behind is out however cheap it is.
+func bestEffort(efforts []SettingReport, goodputs []*big.Rat, settings scoreSettings) string {
+	top := big.NewRat(0, 1)
+	rates := make([]*big.Rat, len(efforts))
+	for i, report := range efforts {
+		rates[i] = big.NewRat(100*int64(report.Passed), int64(report.Runs))
+		if rates[i].Cmp(top) > 0 {
+			top = rates[i]
+		}
+	}
+	margin := big.NewRat(int64(-settings.MinPairedScorePercentagePoints), 1)
+	best, effort := (*big.Rat)(nil), ""
+	for i, report := range efforts {
+		if new(big.Rat).Sub(top, rates[i]).Cmp(margin) > 0 {
+			continue
+		}
+		if best == nil || goodputs[i].Cmp(best) > 0 {
+			best, effort = goodputs[i], report.Value
+		}
+	}
+	return effort
+}
+
 // Runs one sweep on a fixed third of the canonical task list, then one full budget round at the winning
 // effort. Record-derived spend and time cover all runs. Comparisons of other settings follow this step.
 func CalibrateModel(ctx context.Context, pins Provenance, strength Strength, supported []string, run CalibrationRunner) (*ModelCalibration, error) {
@@ -244,18 +268,11 @@ func CalibrateModel(ctx context.Context, pins Provenance, strength Strength, sup
 		bestPassCount = max(bestPassCount, report.Passed)
 		goodputs = append(goodputs, goodput)
 	}
-	var best *big.Rat
-	for i, report := range result.Efforts {
-		if 100*(bestPassCount-report.Passed) > -result.settings.MinPairedScorePercentagePoints*report.Runs {
-			continue
-		}
-		if best == nil || goodputs[i].Cmp(best) > 0 {
-			best = goodputs[i]
-			result.Effort = report.Value
-		}
-	}
 	if len(efforts) > 0 && bestPassCount == 0 {
 		return nil, errors.New("no effort solved a calibration task")
+	}
+	if len(efforts) > 0 {
+		result.Effort = bestEffort(result.Efforts, goodputs, result.settings)
 	}
 	result.selectedEffort = result.Effort
 	result.Budgets, _, err = measure(result.Effort, true)

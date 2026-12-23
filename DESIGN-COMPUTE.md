@@ -2920,9 +2920,9 @@ work_plan may mark each step's pass, 1 or later: steps marked 1 are delivered as
 pass, and once they are past due no later step starts until they are; later steps are kept only where
 the checks still pass. In the run's last part no new step starts, and at the deadline later steps stop.
 When you finish, the Harness runs the check the opening note names, and a failure comes back once. File
-what you leave open, a question or unmerged work, with thread_file, and say why. If the task or the
-environment is broken, say so with report_problem. When the task is done, reply without calling a tool,
-and say what you produced and where.
+what you leave open, a question or unmerged work, with thread_file, and say why. If the task or
+environment is broken, use report_problem when available. Otherwise explain it in your result.
+When the task is done, reply without calling a tool, and say what you produced and where.
 ```
 
 **The meter** (Q-HARN-28). At both strengths, after each turn that called a tool, the Harness adds one line to the turn's last tool result, which the model reads before its next request:
@@ -19042,7 +19042,7 @@ Its description is short: "Runs one sidecar command, as the CLI would, and retur
 
 ### 42.8 The weak harness's prompt budget
 
-A weak harness's own prompt, the text before the sidecar skill's core, holds at most 300 words (Q-HSTR-22). Its text as this section sets it has 293. With it go the descriptions of the tools up front, `ur`'s about 40 words. Freehand found a heavy prompt and tool set put back cost 2.5 to 3.8 points at 53% to 68% more spend, and a heavy prompt alone made a model refuse a harmless task 10 times out of 10 (42.4).
+A weak harness's own prompt, the text before the sidecar skill's core, holds at most 300 words (Q-HSTR-22). Its text as this section sets it has 298. With it go the descriptions of the tools up front, `ur`'s about 40 words. Freehand found a heavy prompt and tool set put back cost 2.5 to 3.8 points at 53% to 68% more spend, and a heavy prompt alone made a model refuse a harmless task 10 times out of 10 (42.4).
 
 ```text
 counted     the prompt's words, as the Harness renders it for a model; the skill's core, the person's own
@@ -19070,9 +19070,9 @@ work_plan may mark each step's pass, 1 or later: steps marked 1 are delivered as
 pass, and once they are past due no later step starts until they are; later steps are kept only where
 the checks still pass. In the run's last part no new step starts, and at the deadline later steps stop.
 When you finish, the Harness runs the check the opening note names, and a failure comes back once. File
-what you leave open, a question or unmerged work, with thread_file, and say why. If the task or the
-environment is broken, say so with report_problem. When the task is done, reply without calling a tool,
-and say what you produced and where.
+what you leave open, a question or unmerged work, with thread_file, and say why. If the task or
+environment is broken, use report_problem when available. Otherwise explain it in your result.
+When the task is done, reply without calling a tool, and say what you produced and where.
 ```
 
 **The check, up front.** At both strengths, the note that opens each new prompt (§33.8) also says what the Harness will check when the run ends, and that a failure comes back once: "When you finish, the Harness runs `go test ./...` in the repository and parses the files you wrote; a failure comes back once." Where nothing can be checked, it says so. A model told the check in advance aims at it, and the post pairs every check with criteria stated before the work.
@@ -19176,7 +19176,8 @@ The strong harness's prompt gains a paragraph, beside §34.12's, §35.8's and §
 ```text
 The line after your tool results shows every limit that can end this run: its turns of the cap, its
 budget, its deadline, and its turns without progress once they count. The budget and time shown are
-the run's to use. If the task or the environment is broken, say so with report_problem.
+the run's to use. If the task or environment is broken, use report_problem when available.
+Otherwise explain it in your result.
 ```
 
 The weak harness's prompt says the same within its budget (42.8). The early stops are backstops in a weak harness: the no-progress limit comes from the bench's traces at the 99th percentile, at least 30 turns, and the run's budget is its only cost stop. Hard limits stay hard: the broker's budgets (§16.4), 32 agents a run and depth 4 (§34.8), the 1,000-turn backstop and the stop at the deadline (§35.9). Each is shown, and none is hidden.
@@ -19356,8 +19357,8 @@ harness-audit   over the Harness's code: its loop and its limits, tools and thei
                 agents_*.go and the Harness's settings), against the newest frontier model the catalog serves
                 and the baseline
 prompt-audit    over every text a model reads: both strengths' prompts and paragraphs, the reminders, the
-                skills (skill/*/SKILL.md) and the tool descriptions, `ur`'s among them; it also checks the
-                weak harness's prompt against its budget (42.8)
+                skills (skill/*/SKILL.md) and the tool descriptions, `ur`'s and those of `ur`'s MCP server
+                among them; it also checks the weak harness's prompt against its budget (42.8)
 findings        each finding is a hypothesis, never an edit by itself: the search's proposers may draft the
                 edit it suggests (§31.14.1), and it becomes a bench comparison, the component on and off,
                 paired, decided by 42.9's rule; the release notes list the findings and what the bench decided;
