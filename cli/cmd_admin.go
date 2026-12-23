@@ -47,6 +47,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -182,6 +183,12 @@ func init() {
 // Runs one Team command with an admin token got for it alone, by PKCE or with device the device grant, and answers
 // the command's body. The token and its DPoP key are dropped before this returns. Tests replace it.
 var urAdminRunCommand = func(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, device bool) ([]byte, error) {
+	return urAdminRunCommandBeside(ctx, cli, command, nil, device)
+}
+
+// urAdminRunCommand with beside as headers of the request that runs the command. The person's consent and the token bind
+// the command alone and show none of beside, so api must check it against the command.
+func urAdminRunCommandBeside(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, beside http.Header, device bool) ([]byte, error) {
 	if device {
 		env, err := newUrcliDeviceEnv(cli)
 		if err != nil {
@@ -192,6 +199,7 @@ var urAdminRunCommand = func(ctx context.Context, cli *urCli, command *sidecar.A
 			return nil, err
 		}
 		defer grant.erase()
+		grant.beside = beside
 		return urcliRunCommand(ctx, env.urcliEnv, grant)
 	}
 	env, err := newUrcliEnv(cli)
@@ -203,6 +211,7 @@ var urAdminRunCommand = func(ctx context.Context, cli *urCli, command *sidecar.A
 		return nil, err
 	}
 	defer grant.erase()
+	grant.beside = beside
 	return urcliRunCommand(ctx, env, grant)
 }
 

@@ -79,6 +79,7 @@ type computePrivateTiers struct {
 	Paygo       *ComputePaygoBody             `json:"paygo"`
 	MayBuy      bool                          `json:"may_buy"`
 	Requests    []*sidecar.ComputePlanRequest `json:"requests,omitempty"`
+	OwnerSignIn bool                          `json:"owner_sign_in,omitempty"`
 }
 
 // The mount supplies the same catalog reader for both surfaces.
@@ -194,7 +195,8 @@ func ComputePrivateTiersOf(env operator.Env, ctx context.Context, caller *Comput
 		SalesOpen: controller.ComputeSalesOpen(env, ctx, caller.NetworkId),
 		Plans:     public.Plans, PriceList: prices,
 		NetworkPlan: computeNetworkPlanOf(caller), MayBuy: caller.MayBuy(),
-		Paygo: ComputePaygoBodyOf(ledger, paygo),
+		Paygo:       ComputePaygoBodyOf(ledger, paygo),
+		OwnerSignIn: caller.Credential == ComputeApiCredentialSidecar && (caller.Community || caller.LocalLog),
 	}
 	level := model.ComputeTierLevel(0)
 	if row != nil && row.State != model.ComputeTierStateEnded {
