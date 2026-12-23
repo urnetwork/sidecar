@@ -27,7 +27,6 @@ import (
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
-	"github.com/urnetwork/sidecar/sidecartest/shieldedvtpm"
 )
 
 // A cloud incarnation: B of gcp made by a maker device, P's seed and public key, and the sidecar it enrolled as.
@@ -640,7 +639,7 @@ type testEnclaveGuestCloudWorld struct {
 	metadata       *testEnclaveCloudMetadata
 	firewallSystem *testEnclaveFirewallSystem
 	quoter         *testEnclaveGuestQuoter
-	vtpm           *shieldedvtpm.Vtpm
+	vtpm           ShieldedVtpmForTest
 	google         *testGceVtpm
 	guest          *EnclaveGuestCloud
 	served         chan *EnclaveSettingsServer
@@ -814,7 +813,7 @@ func TestEnclaveGuestCloudBootsToJoin(t *testing.T) {
 			t.Fatal(err)
 		}
 		if cloud == EnclaveProviderGcp {
-			if extends := world.vtpm.Extends(); len(extends) != 1 || extends[0] != (shieldedvtpm.Extend{Pcr: 15, Digest: sha256.Sum256(keysSha256[:])}) {
+			if extends := world.vtpm.GuestExtends(); len(extends) != 1 || extends[0] != (ShieldedVtpmExtendForTest{Pcr: 15, Digest: sha256.Sum256(keysSha256[:])}) {
 				t.Fatalf("Google SEV-SNP binding after two quotes: %+v", extends)
 			}
 			// the console's quote is what the device's own check takes; its certificate names the person's project and VM,
@@ -975,8 +974,8 @@ func TestEnclaveGuestCloudGcpBindingBeforeEnrollment(t *testing.T) {
 			t.Fatalf("%s: second boot: %v", refused.name, err)
 		}
 		if refused.commandCount != 0 && commandCount != refused.commandCount || world.vtpm.CommandCount() != commandCount ||
-			len(world.vtpm.Extends()) != refused.extendCount || len(world.console) != 0 || world.credential != nil {
-			t.Fatalf("%s: commands %d, extensions %d, console %d, enrolled %t", refused.name, world.vtpm.CommandCount(), len(world.vtpm.Extends()),
+			len(world.vtpm.GuestExtends()) != refused.extendCount || len(world.console) != 0 || world.credential != nil {
+			t.Fatalf("%s: commands %d, extensions %d, console %d, enrolled %t", refused.name, world.vtpm.CommandCount(), len(world.vtpm.GuestExtends()),
 				len(world.console), world.credential != nil)
 		}
 	}

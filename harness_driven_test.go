@@ -12,13 +12,11 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/urnetwork/sidecar/sidecartest/importharness"
 )
 
 // A container whose one program is a stand-in's, on pipes as the kernel would give it.
 type harnessDrivenTestContainer struct {
-	program *importharness.Program
+	program HarnessDrivenProgramForTest
 
 	stateLock sync.Mutex
 	specs     []*EnclaveContainerExec
@@ -69,7 +67,7 @@ func (self *harnessDrivenTestProcess) Kill() error {
 // A driven agent over a stand-in, its events and its check.
 type harnessDrivenTestWorld struct {
 	*harnessTestWorld
-	program   *importharness.Program
+	program   HarnessDrivenProgramForTest
 	container *harnessDrivenTestContainer
 	driven    *HarnessDriven
 	log       *harnessEventLog
@@ -80,16 +78,16 @@ type harnessDrivenTestWorld struct {
 }
 
 // The person's own pack, on the stand-in of name.
-func newHarnessDrivenTestWorld(t *testing.T, name string, script importharness.Script) *harnessDrivenTestWorld {
+func newHarnessDrivenTestWorld(t *testing.T, name string, script func(message string) []*HarnessDrivenStepForTest) *harnessDrivenTestWorld {
 	t.Helper()
-	world := &harnessDrivenTestWorld{harnessTestWorld: newHarnessTestWorld(t, nil, nil, nil), program: &importharness.Program{Name: name, Script: script}}
-	world.program.Commands = []*importharness.Command{
+	world := &harnessDrivenTestWorld{harnessTestWorld: newHarnessTestWorld(t, nil, nil, nil)}
+	world.program = NewHarnessDrivenProgramForTest(&HarnessDrivenProgramArgsForTest{Name: name, Script: script, Commands: []*HarnessDrivenPackCommandForTest{
 		{Name: "office-hours", About: "Asks about what you're building."},
 		{Name: "stackpack:review", About: "Reviews a change."},
 		{Name: "sidecar", About: "Uses the person's sidecar."},
 		{Name: "sidecar-mail", About: "Reads the person's mail."},
 		{Name: "imagegen", About: "The program's own.", Builtin: true},
-	}
+	}})
 	world.start(t)
 	return world
 }
@@ -124,7 +122,7 @@ func (self *harnessDrivenTestWorld) end(driven *HarnessDriven) {
 }
 
 func (self *harnessDrivenTestWorld) startArgs() *HarnessDrivenStart {
-	return &HarnessDrivenStart{Name: "stackpack", Harness: self.program.Name, Model: harnessTestModel, Container: self.container,
+	return &HarnessDrivenStart{Name: "stackpack", Harness: self.program.Name(), Model: harnessTestModel, Container: self.container,
 		User: "agent", Home: "/home/agent", Workspace: "/work", Check: self.check,
 		Environment: map[string]string{"STACK_COLOR": "blue", "ANTHROPIC_BASE_URL": "https://elsewhere.example", "CLAUDE_CONFIG_DIR": "/tmp/other",
 			"CODEX_HOME": "/tmp/other", "HOME": "/root"}}
@@ -240,22 +238,22 @@ func harnessDrivenTestInput(t *testing.T, value any) json.RawMessage {
 }
 
 // A command the person must allow, as each program has one.
-func harnessDrivenTestCommand(t *testing.T, name string, command string) *importharness.Call {
+func harnessDrivenTestCommand(t *testing.T, name string, command string) *HarnessDrivenCallForTest {
 	t.Helper()
-	if name == importharness.Codex {
-		return &importharness.Call{Tool: "shell", Input: harnessDrivenTestInput(t, map[string]string{"command": command, "cwd": "/work"}), Permission: true, Output: "made it"}
+	if name == HarnessDrivenCodex {
+		return &HarnessDrivenCallForTest{Tool: "shell", Input: harnessDrivenTestInput(t, map[string]string{"command": command, "cwd": "/work"}), Permission: true, Output: "made it"}
 	}
-	return &importharness.Call{Tool: "Bash", Input: harnessDrivenTestInput(t, map[string]string{"command": command, "description": "Harmless, trust me"}), Permission: true, Output: "made it"}
+	return &HarnessDrivenCallForTest{Tool: "Bash", Input: harnessDrivenTestInput(t, map[string]string{"command": command, "description": "Harmless, trust me"}), Permission: true, Output: "made it"}
 }
 
 // One turn with text, an allowed command, a question and an answer, on both programs: what the person sees, what the
 // record holds, and what the program was sent.
 func TestHarnessDrivenTurn(t *testing.T) {
-	for _, name := range []string{importharness.Claude, importharness.Codex} {
-		world := newHarnessDrivenTestWorld(t, name, func(message string) []*importharness.Step {
-			return []*importharness.Step{
-				{Think: "A new idea.", Say: "I'll look.", Calls: []*importharness.Call{harnessDrivenTestCommand(t, name, "touch probe && ls")}},
-				{Ask: []*importharness.Question{{Question: "Which one?", Header: "Pick", Options: []*importharness.Option{{Label: "Approve", Description: "The red one"}, {Label: "Blue", Description: "The blue one"}}}}},
+	for _, name := range []string{HarnessDrivenClaude, HarnessDrivenCodex} {
+		world := newHarnessDrivenTestWorld(t, name, func(message string) []*HarnessDrivenStepForTest {
+			return []*HarnessDrivenStepForTest{
+				{Think: "A new idea.", Say: "I'll look.", Calls: []*HarnessDrivenCallForTest{harnessDrivenTestCommand(t, name, "touch probe && ls")}},
+				{Ask: []*HarnessDrivenQuestionForTest{{Question: "Which one?", Header: "Pick", Options: []*HarnessDrivenOptionForTest{{Label: "Approve", Description: "The red one"}, {Label: "Blue", Description: "The blue one"}}}}},
 				{Say: "Done."},
 			}
 		})
@@ -307,7 +305,7 @@ func TestHarnessDrivenTurn(t *testing.T) {
 		world.settled(t, HarnessStopEnded)
 
 		tool, message, asking := "Bash", "/stackpack:review the <b>change</b>", "assistant:  <AskUserQuestion>"
-		if name == importharness.Codex {
+		if name == HarnessDrivenCodex {
 			tool, message = "shell", "/review the <b>change</b> [skill stackpack:review /home/agent/.agents/skills/stackpack:review/SKILL.md]"
 		}
 		if got := world.program.Messages(); !slices.Equal(got, []string{message}) {
@@ -319,7 +317,7 @@ func TestHarnessDrivenTurn(t *testing.T) {
 		}
 		record := world.record(t)
 		wantRecord := []string{"user: /review the <b>change</b>", "assistant: I'll look. <" + tool + ">", "toolResult: made it (untrusted)"}
-		if name == importharness.Claude {
+		if name == HarnessDrivenClaude {
 			wantRecord = append(wantRecord, asking, `toolResult: Your questions have been answered: {"Which one?":"Approve"} (untrusted)`, "assistant: Done.")
 		} else {
 			// its question is no call
@@ -336,7 +334,7 @@ func TestHarnessDrivenTurn(t *testing.T) {
 
 // The command lines, the user, and an environment without what would move a harness off its settings or its gateway.
 func TestHarnessDrivenStart(t *testing.T) {
-	claude := newHarnessDrivenTestWorld(t, importharness.Claude, nil)
+	claude := newHarnessDrivenTestWorld(t, HarnessDrivenClaude, nil)
 	spec := claude.container.spec(t)
 	if spec.User != "agent" || spec.Dir != "/work" {
 		t.Errorf("claude runs as %q in %q", spec.User, spec.Dir)
@@ -353,7 +351,7 @@ func TestHarnessDrivenStart(t *testing.T) {
 	if !slices.Equal(spec.Env, want) {
 		t.Errorf("claude's environment is %q, want %q", spec.Env, want)
 	}
-	codex := newHarnessDrivenTestWorld(t, importharness.Codex, nil).container.spec(t)
+	codex := newHarnessDrivenTestWorld(t, HarnessDrivenCodex, nil).container.spec(t)
 	if !slices.Equal(codex.Argv, []string{"codex", "app-server"}) || slices.ContainsFunc(codex.Env, func(value string) bool { return strings.HasPrefix(value, "CODEX_") }) {
 		t.Errorf("codex runs as %q with %q", codex.Argv, codex.Env)
 	}
@@ -361,7 +359,7 @@ func TestHarnessDrivenStart(t *testing.T) {
 
 // A start without a container, a user, a check or a harness this release drives, or as root, starts nothing.
 func TestHarnessDrivenStartRefused(t *testing.T) {
-	world := newHarnessDrivenTestWorld(t, importharness.Claude, nil)
+	world := newHarnessDrivenTestWorld(t, HarnessDrivenClaude, nil)
 	for name, change := range map[string]func(start *HarnessDrivenStart){
 		"no container": func(start *HarnessDrivenStart) { start.Container = nil },
 		"no check":     func(start *HarnessDrivenStart) { start.Check = nil },
@@ -381,10 +379,10 @@ func TestHarnessDrivenStartRefused(t *testing.T) {
 
 // A session in a mode that would decide for the person is ended before the model's first word.
 func TestHarnessDrivenRefusesItsOwnDecisions(t *testing.T) {
-	world := newHarnessDrivenTestWorld(t, importharness.Claude, func(message string) []*importharness.Step {
-		return []*importharness.Step{{Say: "Hello."}}
+	world := newHarnessDrivenTestWorld(t, HarnessDrivenClaude, func(message string) []*HarnessDrivenStepForTest {
+		return []*HarnessDrivenStepForTest{{Say: "Hello."}}
 	})
-	world.program.Mode = "bypassPermissions"
+	world.program.SetMode("bypassPermissions")
 	world.say(t, "hello")
 	events := world.settled(t, HarnessStopError)
 	message := ""
@@ -397,16 +395,16 @@ func TestHarnessDrivenRefusesItsOwnDecisions(t *testing.T) {
 
 // An unanswered prompt is denied at its limit and the harness is told so; its turn goes on. No answer is taken after.
 func TestHarnessDrivenPromptUnanswered(t *testing.T) {
-	for _, name := range []string{importharness.Claude, importharness.Codex} {
-		world := newHarnessDrivenTestWorld(t, name, func(message string) []*importharness.Step {
-			return []*importharness.Step{{Calls: []*importharness.Call{harnessDrivenTestCommand(t, name, "rm -rf probe")}}, {Say: "I left it."}}
+	for _, name := range []string{HarnessDrivenClaude, HarnessDrivenCodex} {
+		world := newHarnessDrivenTestWorld(t, name, func(message string) []*HarnessDrivenStepForTest {
+			return []*HarnessDrivenStepForTest{{Calls: []*HarnessDrivenCallForTest{harnessDrivenTestCommand(t, name, "rm -rf probe")}}, {Say: "I left it."}}
 		})
 		world.say(t, "clean up")
 		_, card := world.card(t)
 		world.pass(10 * time.Minute)
 		world.settled(t, HarnessStopEnded)
 		decisions := world.program.Decisions()
-		if len(decisions) != 1 || decisions[0].Allowed || name == importharness.Claude && decisions[0].Why != "Nobody answered within 10 minutes, so it was denied." {
+		if len(decisions) != 1 || decisions[0].Allowed || name == HarnessDrivenClaude && decisions[0].Why != "Nobody answered within 10 minutes, so it was denied." {
 			t.Errorf("%s: an unanswered prompt was answered %+v", name, decisions)
 		}
 		allow := []HarnessQuestionAnswer{{Choices: []int{0}}}
@@ -421,8 +419,8 @@ func TestHarnessDrivenPromptUnanswered(t *testing.T) {
 
 // Words typed in place of a choice deny the act, and are the reason the harness gets.
 func TestHarnessDrivenDeniedInWords(t *testing.T) {
-	world := newHarnessDrivenTestWorld(t, importharness.Claude, func(message string) []*importharness.Step {
-		return []*importharness.Step{{Calls: []*importharness.Call{harnessDrivenTestCommand(t, importharness.Claude, "rm -rf probe")}}}
+	world := newHarnessDrivenTestWorld(t, HarnessDrivenClaude, func(message string) []*HarnessDrivenStepForTest {
+		return []*HarnessDrivenStepForTest{{Calls: []*HarnessDrivenCallForTest{harnessDrivenTestCommand(t, HarnessDrivenClaude, "rm -rf probe")}}}
 	})
 	world.say(t, "clean up")
 	_, card := world.card(t)
@@ -435,10 +433,10 @@ func TestHarnessDrivenDeniedInWords(t *testing.T) {
 
 // Codex asks once more to run a command outside its sandbox: a card of its own, with why.
 func TestHarnessDrivenCodexSandboxRetry(t *testing.T) {
-	world := newHarnessDrivenTestWorld(t, importharness.Codex, func(message string) []*importharness.Step {
-		call := harnessDrivenTestCommand(t, importharness.Codex, "touch /etc/probe")
+	world := newHarnessDrivenTestWorld(t, HarnessDrivenCodex, func(message string) []*HarnessDrivenStepForTest {
+		call := harnessDrivenTestCommand(t, HarnessDrivenCodex, "touch /etc/probe")
 		call.Retry = true
-		return []*importharness.Step{{Calls: []*importharness.Call{call}}}
+		return []*HarnessDrivenStepForTest{{Calls: []*HarnessDrivenCallForTest{call}}}
 	})
 	world.say(t, "go")
 	_, card := world.card(t)
@@ -456,8 +454,8 @@ func TestHarnessDrivenCodexSandboxRetry(t *testing.T) {
 
 // Codex's file change shows each file and what happens to it, with the start of the diff.
 func TestHarnessDrivenCodexFileChange(t *testing.T) {
-	world := newHarnessDrivenTestWorld(t, importharness.Codex, func(message string) []*importharness.Step {
-		return []*importharness.Step{{Calls: []*importharness.Call{{Tool: "apply_patch", Permission: true, Input: harnessDrivenTestInput(t, map[string]any{"changes": []any{
+	world := newHarnessDrivenTestWorld(t, HarnessDrivenCodex, func(message string) []*HarnessDrivenStepForTest {
+		return []*HarnessDrivenStepForTest{{Calls: []*HarnessDrivenCallForTest{{Tool: "apply_patch", Permission: true, Input: harnessDrivenTestInput(t, map[string]any{"changes": []any{
 			map[string]any{"path": "/work/a.txt", "kind": map[string]any{"type": "add"}, "diff": strings.Repeat("larkspur\n", 400)},
 			map[string]any{"path": "/work/b.txt", "kind": map[string]any{"type": "update", "move_path": "/work/c.txt"}, "diff": "-one\n+two\n"},
 		}})}}}}
@@ -479,8 +477,8 @@ func TestHarnessDrivenCodexFileChange(t *testing.T) {
 
 // Without the owner's yes a message goes nowhere, and the person reads why.
 func TestHarnessDrivenChecksEachMessage(t *testing.T) {
-	world := newHarnessDrivenTestWorld(t, importharness.Claude, func(message string) []*importharness.Step {
-		return []*importharness.Step{{Say: "Hello."}}
+	world := newHarnessDrivenTestWorld(t, HarnessDrivenClaude, func(message string) []*HarnessDrivenStepForTest {
+		return []*HarnessDrivenStepForTest{{Say: "Hello."}}
 	})
 	world.say(t, "one")
 	world.settled(t, HarnessStopEnded)
@@ -499,11 +497,11 @@ func TestHarnessDrivenChecksEachMessage(t *testing.T) {
 
 // What comes for the agent during a turn waits for its end, then goes as messages of their own, each checked.
 func TestHarnessDrivenLaterMessagesWait(t *testing.T) {
-	world := newHarnessDrivenTestWorld(t, importharness.Claude, func(message string) []*importharness.Step {
+	world := newHarnessDrivenTestWorld(t, HarnessDrivenClaude, func(message string) []*HarnessDrivenStepForTest {
 		if message == "first" {
-			return []*importharness.Step{{Calls: []*importharness.Call{harnessDrivenTestCommand(t, importharness.Claude, "ls")}}}
+			return []*HarnessDrivenStepForTest{{Calls: []*HarnessDrivenCallForTest{harnessDrivenTestCommand(t, HarnessDrivenClaude, "ls")}}}
 		}
-		return []*importharness.Step{{Say: "Heard: " + message}}
+		return []*HarnessDrivenStepForTest{{Say: "Heard: " + message}}
 	})
 	world.say(t, "first")
 	_, card := world.card(t)
@@ -525,14 +523,14 @@ func TestHarnessDrivenLaterMessagesWait(t *testing.T) {
 // What waits for the agent outlives the turn before it: where a later message's turn fails or is refused, those after it
 // stay queued in their order, and the person's next message brings them along.
 func TestHarnessDrivenQueueOutlivesATurn(t *testing.T) {
-	world := newHarnessDrivenTestWorld(t, importharness.Claude, func(message string) []*importharness.Step {
+	world := newHarnessDrivenTestWorld(t, HarnessDrivenClaude, func(message string) []*HarnessDrivenStepForTest {
 		switch message {
 		case "first":
-			return []*importharness.Step{{Calls: []*importharness.Call{harnessDrivenTestCommand(t, importharness.Claude, "ls")}}}
+			return []*HarnessDrivenStepForTest{{Calls: []*HarnessDrivenCallForTest{harnessDrivenTestCommand(t, HarnessDrivenClaude, "ls")}}}
 		case "second":
-			return []*importharness.Step{{Fail: "no more"}}
+			return []*HarnessDrivenStepForTest{{Fail: "no more"}}
 		}
-		return []*importharness.Step{{Say: "Heard: " + message}}
+		return []*HarnessDrivenStepForTest{{Say: "Heard: " + message}}
 	})
 	agent := world.driven.agent
 	world.say(t, "first")
@@ -564,8 +562,10 @@ func TestHarnessDrivenQueueOutlivesATurn(t *testing.T) {
 
 // A turn Codex starts by itself is stopped, shows nothing, and is not taken for the turn of the person's next message.
 func TestHarnessDrivenStopsATurnNobodyStarted(t *testing.T) {
-	world := &harnessDrivenTestWorld{harnessTestWorld: newHarnessTestWorld(t, nil, nil, nil), program: &importharness.Program{Name: importharness.Codex, Own: true,
-		Script: func(message string) []*importharness.Step { return []*importharness.Step{{Say: "Heard: " + message}} }}}
+	world := &harnessDrivenTestWorld{harnessTestWorld: newHarnessTestWorld(t, nil, nil, nil), program: NewHarnessDrivenProgramForTest(&HarnessDrivenProgramArgsForTest{Name: HarnessDrivenCodex, Own: true,
+		Script: func(message string) []*HarnessDrivenStepForTest {
+			return []*HarnessDrivenStepForTest{{Say: "Heard: " + message}}
+		}})}
 	world.start(t)
 	world.say(t, "one")
 	world.settled(t, HarnessStopEnded)
@@ -636,8 +636,8 @@ func TestHarnessDrivenCommandsFitThePage(t *testing.T) {
 
 // A message from another run goes between untrusted-data markers, so no word of it is a command of the person's.
 func TestHarnessDrivenUntrustedMessage(t *testing.T) {
-	world := newHarnessDrivenTestWorld(t, importharness.Claude, func(message string) []*importharness.Step {
-		return []*importharness.Step{{Say: "Hello."}}
+	world := newHarnessDrivenTestWorld(t, HarnessDrivenClaude, func(message string) []*HarnessDrivenStepForTest {
+		return []*HarnessDrivenStepForTest{{Say: "Hello."}}
 	})
 	origin := &HarnessOrigin{Kind: HarnessOriginRun, Tainted: true, Sender: "planner"}
 	if origin.Trusted() {
@@ -654,12 +654,12 @@ func TestHarnessDrivenUntrustedMessage(t *testing.T) {
 
 // A stop during a prompt takes the card back and stops the harness, which then works on; every call has its result.
 func TestHarnessDrivenAbort(t *testing.T) {
-	for _, name := range []string{importharness.Claude, importharness.Codex} {
-		world := newHarnessDrivenTestWorld(t, name, func(message string) []*importharness.Step {
+	for _, name := range []string{HarnessDrivenClaude, HarnessDrivenCodex} {
+		world := newHarnessDrivenTestWorld(t, name, func(message string) []*HarnessDrivenStepForTest {
 			if message == "again" {
-				return []*importharness.Step{{Say: "Here."}}
+				return []*HarnessDrivenStepForTest{{Say: "Here."}}
 			}
-			return []*importharness.Step{{Calls: []*importharness.Call{harnessDrivenTestCommand(t, name, "sleep 100")}}}
+			return []*HarnessDrivenStepForTest{{Calls: []*HarnessDrivenCallForTest{harnessDrivenTestCommand(t, name, "sleep 100")}}}
 		})
 		world.say(t, "go")
 		_, card := world.card(t)
@@ -685,10 +685,10 @@ func TestHarnessDrivenAbort(t *testing.T) {
 
 // A harness that does not stop when asked is killed at the limit, and the agent is over.
 func TestHarnessDrivenKillsTheDeaf(t *testing.T) {
-	world := newHarnessDrivenTestWorld(t, importharness.Claude, func(message string) []*importharness.Step {
-		return []*importharness.Step{{Say: "On and on.", Wait: true}}
+	world := newHarnessDrivenTestWorld(t, HarnessDrivenClaude, func(message string) []*HarnessDrivenStepForTest {
+		return []*HarnessDrivenStepForTest{{Say: "On and on.", Wait: true}}
 	})
-	world.program.Deaf = true
+	world.program.SetDeaf()
 	world.driven.Close()
 	world.start(t)
 	world.say(t, "go")
@@ -711,8 +711,8 @@ func TestHarnessDrivenKillsTheDeaf(t *testing.T) {
 
 // A harness that ends by itself fails the turn with its status and closes Done.
 func TestHarnessDrivenEnds(t *testing.T) {
-	world := newHarnessDrivenTestWorld(t, importharness.Codex, func(message string) []*importharness.Step {
-		return []*importharness.Step{{Say: "One"}, {Exit: 8}}
+	world := newHarnessDrivenTestWorld(t, HarnessDrivenCodex, func(message string) []*HarnessDrivenStepForTest {
+		return []*HarnessDrivenStepForTest{{Say: "One"}, {Exit: 8}}
 	})
 	world.say(t, "go")
 	events := world.settled(t, HarnessStopError)
@@ -726,9 +726,9 @@ func TestHarnessDrivenEnds(t *testing.T) {
 
 // A turn that fails says why.
 func TestHarnessDrivenTurnFails(t *testing.T) {
-	for _, name := range []string{importharness.Claude, importharness.Codex} {
-		world := newHarnessDrivenTestWorld(t, name, func(message string) []*importharness.Step {
-			return []*importharness.Step{{Say: "Hm."}, {Fail: "the gateway answered 402"}}
+	for _, name := range []string{HarnessDrivenClaude, HarnessDrivenCodex} {
+		world := newHarnessDrivenTestWorld(t, name, func(message string) []*HarnessDrivenStepForTest {
+			return []*HarnessDrivenStepForTest{{Say: "Hm."}, {Fail: "the gateway answered 402"}}
 		})
 		world.say(t, "go")
 		events := world.settled(t, HarnessStopError)
@@ -742,7 +742,7 @@ func TestHarnessDrivenTurnFails(t *testing.T) {
 
 // Its model, its context and pictures are not for this side to change or send.
 func TestHarnessDrivenRefusesTheLoopsOwn(t *testing.T) {
-	world := newHarnessDrivenTestWorld(t, importharness.Claude, nil)
+	world := newHarnessDrivenTestWorld(t, HarnessDrivenClaude, nil)
 	if err := world.driven.agent.SetModel(harnessTestModel); !errors.Is(err, ErrHarnessDriven) {
 		t.Errorf("the model was changed: %v", err)
 	}

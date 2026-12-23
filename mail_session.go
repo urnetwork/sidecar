@@ -29,7 +29,12 @@
 //	          and a 451 would be retried for days; GET /mail/status's storage_full, read at most each StatusInterval,
 //	          true in a chosen downgrade's grace for the hosted mail repos (mail_grace.go), or on Community the
 //	          holder's cap (StoreFull), which alone answers once the mail repos are that store's (StoreOwnsFull), 452 4.2.2; past mail_inbound_recipients 452 4.5.3; a repo past mail_inbound_repos_per_message 452 4.5.3
-//	          (QD-208), a group counting once; mailcfg not synced, or a lookup that failed, 451 4.3.0, never 550
+//	          (QD-208), a group counting once; mailcfg not synced, or a lookup that failed, 451 4.3.0, never 550.
+//	          The sender's server gives up at a 550, so a name is refused as unknown only on what was read after the
+//	          letter's MAIL, which nobody can have written to a name before it was made: a mailcfg Sync, and for a
+//	          customer's domain a status. A stranger's guess starts no read of its own. It waits for the interval's
+//	          next one (MailConfigSettings.MissRefreshInterval, StatusInterval), at most once a letter, well inside
+//	          the 5 min a sender gives a RCPT (RFC 5321 §4.5.3.2.3); a read that fails is 451 4.3.0
 //	data      DATA and BDAT stream into the spool (mail_spool.go) ChunkByteCount at a time, hashed as they arrive. At
 //	          the last byte one of the receiver's check slots takes the message (MailAuthSlots), whose 30 s start then,
 //	          and the evidence is sealed (MailEvidenceBuilder); then one deposit a repo (mail_deposit.go)
@@ -58,6 +63,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/emersion/go-smtp"
@@ -179,6 +185,10 @@ type MailSessionServer struct {
 	status     *MailNetworkStatus
 	statusTime time.Time
 	statusErr  error
+	// the number of the read status comes from, by statusReadCount
+	statusRead uint64
+	// the reads begun, which a letter notes with no wait for one under way
+	statusReadCount atomic.Uint64
 }
 
 // A server of sessions over args. Any spool a crash left is swept first.
@@ -258,6 +268,10 @@ func (self *MailSessionServer) networkStatus(ctx context.Context) (*MailNetworkS
 	// One shared read per interval, even when multiple listeners begin new transactions together.
 	self.statusLock.Lock()
 	defer self.statusLock.Unlock()
+	return self.networkStatusWithLock(ctx)
+}
+
+func (self *MailSessionServer) networkStatusWithLock(ctx context.Context) (*MailNetworkStatus, error) {
 	if err := ctx.Err(); err != nil {
 		return self.status, err
 	}
@@ -265,17 +279,55 @@ func (self *MailSessionServer) networkStatus(ctx context.Context) (*MailNetworkS
 	if !self.statusTime.IsZero() && now.Sub(self.statusTime) < self.settings.StatusInterval {
 		return self.status, self.statusErr
 	}
+	read := self.statusReadCount.Add(1)
 	status, err := self.args.Status(ctx)
 	if err == nil && status == nil {
 		err = ErrMailUnbound
 	}
 	if err == nil {
-		self.status = status
+		self.status, self.statusRead = status, read
 	}
 	if ctx.Err() == nil {
 		self.statusTime, self.statusErr = now, err
 	}
 	return self.status, err
+}
+
+// The status for a refusal that lasts: one read after mark was noted, for which it waits until the interval's next
+// read is due. An error, that read's or ctx's, says nothing about a domain.
+func (self *MailSessionServer) networkStatusSince(ctx context.Context, mark *mailSessionMark) (*MailNetworkStatus, error) {
+	for {
+		status, wait, err := func() (*MailNetworkStatus, time.Duration, error) {
+			self.statusLock.Lock()
+			defer self.statusLock.Unlock()
+			status, err := self.networkStatusWithLock(ctx)
+			if err != nil || mark.statusReadCount < self.statusRead {
+				return status, 0, err
+			}
+			return nil, self.settings.StatusInterval - self.clock.Now().Sub(self.statusTime), nil
+		}()
+		if err != nil || status != nil {
+			return status, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-self.clock.After(wait):
+		}
+	}
+}
+
+// What had been read when a letter began, its MAIL: a read begun later is as new as the letter.
+type mailSessionMark struct {
+	statusReadCount uint64
+	configSyncCount uint64
+}
+
+func (self *MailSessionServer) mark() *mailSessionMark {
+	if self.args.Status == nil || self.args.mailConfig == nil {
+		return &mailSessionMark{}
+	}
+	return &mailSessionMark{statusReadCount: self.statusReadCount.Load(), configSyncCount: self.args.mailConfig.syncCount()}
 }
 
 // A failed refresh preserves the last storage pressure reading. EVS still enforces its deposit limit. On Community the
@@ -293,8 +345,9 @@ func (self *MailSessionServer) storageFull(ctx context.Context) bool {
 }
 
 // Resolves customer aliases through the same signed record and policy as the network's own alias. The envelope
-// keeps the customer's address so the strict-chain check and sealed evidence use the domain the sender selected.
-func (self *MailSessionServer) resolve(ctx context.Context, address string) (*MailSessionRecipient, error) {
+// keeps the customer's address so the strict-chain check and sealed evidence use the domain the sender selected. A
+// recipient is unknown only by what was read after mark, the letter's (the file header's rcpt row).
+func (self *MailSessionServer) resolve(ctx context.Context, address string, mark *mailSessionMark) (*MailSessionRecipient, error) {
 	config := self.args.mailConfig
 	if config == nil {
 		return self.args.Resolve(ctx, address)
@@ -314,22 +367,33 @@ func (self *MailSessionServer) resolve(ctx context.Context, address string) (*Ma
 		if err != nil {
 			return nil, err
 		}
-		verified := status.VerifiedDomains
-		if verified == nil {
-			// An older API only reports the verified domains that have a strict MX host.
-			verified = status.StrictDomains
-		}
-		if !slices.Contains(verified, domain) {
-			return &MailSessionRecipient{}, nil
+		if !mailStatusVerifies(status, domain) {
+			// the status may be older than the domain's verification
+			if status, err = self.networkStatusSince(ctx, mark); err != nil {
+				return nil, err
+			}
+			if !mailStatusVerifies(status, domain) {
+				return &MailSessionRecipient{}, nil
+			}
 		}
 		recipient = custom
 		envelope = custom.LocalPart + "@" + domain
 	}
-	lookup, err := config.Resolve(ctx, recipient)
+	lookup, err := config.resolveSince(ctx, recipient, mark.configSyncCount)
 	if err != nil {
 		return nil, err
 	}
 	return &MailSessionRecipient{Known: lookup.Known, Address: envelope, RepoId: lookup.MailboxRepoId}, nil
+}
+
+// Whether the status names domain as one the network verified.
+func mailStatusVerifies(status *MailNetworkStatus, domain string) bool {
+	verified := status.VerifiedDomains
+	if verified == nil {
+		// An older API only reports the verified domains that have a strict MX host.
+		verified = status.StrictDomains
+	}
+	return slices.Contains(verified, domain)
 }
 
 // The replies a session gives. Fixed texts: nothing a lookup said reaches a sender.
@@ -440,9 +504,11 @@ type MailSession struct {
 
 // One transaction: MAIL taken, its reverse path and options, and the recipients by repo in the order first named.
 type mailSessionTransaction struct {
-	blocks         *mailBlockSet
-	mailTaken      bool
-	mailFrom       string
+	blocks    *mailBlockSet
+	mailTaken bool
+	mailFrom  string
+	// what had been read when the letter began, for a refusal that lasts
+	mark           *mailSessionMark
 	requireTls     bool
 	smtpUtf8       bool
 	targets        []*MailDepositTarget
@@ -475,7 +541,7 @@ func (self *MailSession) Logout() error {
 // A transaction begins: the reverse path and REQUIRETLS kept for the trailer, SMTPUTF8 for the checks.
 func (self *MailSession) Mail(from string, options *smtp.MailOptions) error {
 	self.stopMailTimer()
-	transaction := mailSessionTransaction{mailTaken: true, mailFrom: from}
+	transaction := mailSessionTransaction{mailTaken: true, mailFrom: from, mark: self.server.mark()}
 	if options != nil {
 		transaction.requireTls = options.RequireTLS
 		transaction.smtpUtf8 = options.UTF8
@@ -489,10 +555,10 @@ func (self *MailSession) Mail(from string, options *smtp.MailOptions) error {
 // See the file header's bare and rcpt rows. The two checks before the bare form's mapping read no address, so the
 // bare form meets them as the full address does.
 func (self *MailSession) Rcpt(to string, options *smtp.RcptOptions) error {
-	mailTaken, recipientCount := func() (bool, int) {
+	mailTaken, recipientCount, mark := func() (bool, int, *mailSessionMark) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return self.transaction.mailTaken, self.transaction.recipientCount
+		return self.transaction.mailTaken, self.transaction.recipientCount, self.transaction.mark
 	}()
 	if !mailTaken {
 		return mailSessionReplyNoTransaction
@@ -511,7 +577,7 @@ func (self *MailSession) Rcpt(to string, options *smtp.RcptOptions) error {
 		}
 		address = MailSmtpBarePostmaster + "@" + domain
 	}
-	recipient, err := self.server.resolve(self.ctx, address)
+	recipient, err := self.server.resolve(self.ctx, address, mark)
 	if err != nil {
 		return mailSessionReplyTryLater
 	}

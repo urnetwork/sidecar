@@ -137,7 +137,7 @@ func newMailRemoteTestPair(t *testing.T) *mailRemoteTestPair {
 		IdentityPublicKey: []byte("the paired device's identity key"),
 		Class:             StoragePeerPaired,
 	}
-	pair.handler = pair.receiver.client.remoteHandler(pair.judge)
+	pair.handler = pair.receiver.client.remoteHandler(pair.judge, nil)
 	binding, _, err := pair.paired.client.bound()
 	if err != nil {
 		t.Fatal(err)

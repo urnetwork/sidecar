@@ -40,6 +40,7 @@ var (
 	errMailImapNotSupported = &imap.Error{Type: imap.StatusResponseTypeNo, Code: imap.ResponseCodeCannot, Text: "Folders follow the mailbox; mail arrives only by deposit"}
 	errMailImapNoFolder     = &imap.Error{Type: imap.StatusResponseTypeNo, Code: imap.ResponseCodeNonExistent, Text: "No such folder"}
 	errMailImapUnavailable  = &imap.Error{Type: imap.StatusResponseTypeNo, Code: imap.ResponseCodeUnavailable, Text: "The mailbox cannot be read now"}
+	errMailImapSomeUnread   = &imap.Error{Type: imap.StatusResponseTypeNo, Code: imap.ResponseCodeUnavailable, Text: "Some of the messages cannot be read now, try again"}
 	errMailImapFlagRefused  = &imap.Error{Type: imap.StatusResponseTypeNo, Code: imap.ResponseCodeCannot, Text: "Only \\Seen, \\Flagged and \\Deleted are kept, and nothing here erases"}
 	errMailImapReadOnly     = &imap.Error{Type: imap.StatusResponseTypeNo, Code: imap.ResponseCodeCannot, Text: "The folder was opened read-only"}
 	errMailImapReplaced     = &imap.Error{Type: imap.StatusResponseTypeNo, Code: imap.ResponseCodeAuthenticationFailed, Text: "The mail credential was replaced; sign in with the new one"}
@@ -625,7 +626,9 @@ func (self *mailImapSession) markSeenWithLock(messages []*MailImapMessage, optio
 }
 
 // See imapserver.Session. A message whose bytes cannot be read, its keys gone among the reasons, is left out of the
-// answer rather than answered from anything kept (§2.18).
+// answer rather than answered from anything kept (§2.18). Where it is lost for good the answer ends OK, so no program
+// asks for it for ever (mailImapBodyLost); where a later read may give it the answer ends NO after the messages that
+// were read, since a program takes one an OK leaves out as gone (RFC 9051 §6.4.5).
 func (self *mailImapSession) Fetch(w *imapserver.FetchWriter, numSet imap.NumSet, options *imap.FetchOptions) error {
 	self.commandLock.Lock()
 	defer self.commandLock.Unlock()
@@ -660,6 +663,7 @@ func (self *mailImapSession) Fetch(w *imapserver.FetchWriter, numSet imap.NumSet
 		bodies = newMailImapBodies(self.server, store, messages)
 		defer bodies.Close()
 	}
+	unread := false
 	for index, message := range messages {
 		if changed := seen[message.Uid]; changed != nil {
 			message = changed
@@ -672,6 +676,7 @@ func (self *mailImapSession) Fetch(w *imapserver.FetchWriter, numSet imap.NumSet
 			}
 			var err error
 			if raw, err = bodies.Take(index); err != nil {
+				unread = unread || !mailImapBodyLost(message.Key.RepoId != bodies.store.mailboxId, err)
 				continue
 			}
 		}
@@ -683,7 +688,26 @@ func (self *mailImapSession) Fetch(w *imapserver.FetchWriter, numSet imap.NumSet
 			return err
 		}
 	}
+	if unread {
+		return errMailImapSomeUnread
+	}
 	return nil
+}
+
+// Whether err, a body's, stands however often the message is asked for: it was purged, removed or its key erased, it is
+// past the bound, what is stored of it is no message's bytes, or it is a group's whose repo this device reads no more.
+// Any other error, a store away, an object the store misses for now or a key still on its way, may be gone at the next
+// read.
+func mailImapBodyLost(ofGroup bool, err error) bool {
+	for _, lost := range []error{
+		ErrMailImapMessagePurged, ErrMailStoreTooLarge, ErrEvsPathAbsent, ErrEvsErased,
+		ErrEvsSealInvalid, ErrEvsRecordInvalid, ErrEvsSegmentInvalid, ErrEvsEntryRefused,
+	} {
+		if errors.Is(err, lost) {
+			return true
+		}
+	}
+	return ofGroup && evsScopeRefused(err)
 }
 
 // The bodies one FETCH answers, small ones read together and a few reads ahead of the one it writes
