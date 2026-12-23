@@ -19887,6 +19887,8 @@ The person talks to an import as a remote harness, by its name (§7.10; CO-48), 
 ```text
 trailers   the Harness removes AI-attribution trailers from each commit on the branch, `Co-Authored-By:`
            lines naming an AI tool or model and "Generated with …" lines, and from the pull request's body;
+           a name with a model's after it, as "Claude Opus 4.5", goes by the harness's word and the address
+           that harness signs its credit with, together, so a person of that name keeps theirs;
            the branch is the import's own and not yet pushed to the host, so no one else's history changes;
            gstack's `/gstack-ship`, for one, adds a `Co-Authored-By: Claude` line
 tap        every run in an import is tainted, so the pull request waits for one tap, kind 26

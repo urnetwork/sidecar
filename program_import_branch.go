@@ -78,8 +78,13 @@ func (self *programImportBranch) fetch() (string, error) {
 	return command, nil
 }
 
+// The address each harness of an import credits itself at, by the word its trailer's name starts with: such a trailer also
+// names the model, "Claude Opus 4.5" for one, which no list here could keep up with.
+var importHarnessCredits = map[string]string{"claude": "noreply@anthropic.com", "codex": "noreply@openai.com", "openai": "noreply@openai.com",
+	"chatgpt": "noreply@openai.com", "gpt": "noreply@openai.com"}
+
 // A mail address is never sufficient by itself to classify a human name
-// as a tool. Signed additional model names are matched as whole names.
+// as a tool, nor a name's first word. Signed additional model names are matched as whole names.
 func importAttribution(line string, models []string) bool {
 	text := strings.ToLower(strings.TrimSpace(line))
 	if strings.HasPrefix(strings.TrimSpace(strings.TrimPrefix(text, "🤖")), "generated with ") {
@@ -89,8 +94,13 @@ func importAttribution(line string, models []string) bool {
 	if !found {
 		return false
 	}
-	author, _, _ = strings.Cut(author, "<")
+	author, address, _ := strings.Cut(author, "<")
 	author = strings.TrimSpace(author)
+	address, _, _ = strings.Cut(address, ">")
+	tool, _, _ := strings.Cut(strings.ReplaceAll(author, "-", " "), " ")
+	if credit := importHarnessCredits[tool]; credit != "" && strings.TrimSpace(address) == credit {
+		return true
+	}
 	switch author {
 	case "claude", "claude code", "chatgpt", "codex", "openai codex", "github copilot", "copilot", "gemini", "gemini cli", "grok", "cursor":
 		return true
