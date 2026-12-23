@@ -374,7 +374,7 @@ func (self *HarnessRemoteControl) openChecked(ctx context.Context, p *HarnessRem
 	if session != (Id{}) {
 		if pack != nil {
 			result.PackTarget = name
-			view.session, err = self.core.openRemoteHarnessChecked(life, pack.source, pack.target, session, pack.current)
+			view.session, err = pack.open(life, session)
 		} else {
 			view.session, err = self.core.AttachRemoteHarness(life, harness, session)
 		}
@@ -736,7 +736,7 @@ func (self *harnessRemoteControlView) call(ctx context.Context, p *HarnessRemote
 	if err != nil {
 		return nil, err
 	}
-	if !self.answered(ctx) || self.pack != nil && len(reply.Events) != 0 && !self.currentPackSession(ctx) {
+	if !self.answered(ctx) || self.pack != nil && len(reply.Events)+len(reply.Questions) != 0 && !self.currentPackSession(ctx) {
 		return nil, ErrHarnessRpcRefused
 	}
 	return reply, nil
