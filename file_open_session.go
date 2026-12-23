@@ -196,7 +196,6 @@ func (self *Sidecar) fileListLocation(agentId, name string) string {
 func (self *Sidecar) fileWriter(ctx context.Context, signer Id, provenance *EvsPushProvenance) string {
 	device := ""
 	if names := agentsHostNames(self); names != nil {
-		// a page's Worker has no config client
 		device = names(signer)
 	}
 	if device == "" {

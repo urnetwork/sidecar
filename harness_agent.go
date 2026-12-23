@@ -856,6 +856,11 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 		}
 	}
 	change.object.set("harnessSource", source)
+	if placement := self.placement(ctx, resolution, continuation); placement != nil {
+		if err := change.object.set(harnessPlacementMember, placement); err != nil {
+			return err
+		}
+	}
 	if self.controls.MeasuredOn != "" {
 		if err := change.object.set("harnessSettings", self.controls); err != nil {
 			return err

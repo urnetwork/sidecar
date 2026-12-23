@@ -235,7 +235,7 @@ func TestCaseCloseFailsASourceThatReadNothing(t *testing.T) {
 	}
 }
 
-func TestCaseCloseJudgesNothingOfASkippedCaseAndOnlyLogsAFailedOnes(t *testing.T) {
+func TestCaseCloseJudgesNoSkippedCaseItNeverReadAndOnlyLogsAFailedOnes(t *testing.T) {
 	skipped := &caseRecorder{}
 	NewCaseClose(skipped, "CASE-1", caseTestSettings())
 	skipped.skipped = true
@@ -243,6 +243,14 @@ func TestCaseCloseJudgesNothingOfASkippedCaseAndOnlyLogsAFailedOnes(t *testing.T
 	if len(skipped.errors) != 0 || len(skipped.logs) != 0 {
 		t.Errorf("a skipped case's close said %q and %q", skipped.errors, skipped.logs)
 	}
+	// one that took its steps and closed, and skips to name a part it has not
+	ended := caseCloseOf(t, caseTestSettings(), CaseCheckOnce, func(caseClose *CaseClose) {
+		caseClose.Effects().Did("file version", "notes.txt")
+		caseClose.Effects().Read("file version", func(ctx context.Context) ([]string, error) { return nil, nil })
+		caseClose.TurnOn(CaseCheckOnce)
+		caseClose.reporter.(*caseRecorder).skipped = true
+	})
+	requireCaseErrors(t, "a case that skips once it has closed", ended, "file version notes.txt landed 0 times, want 1")
 	failed := &caseRecorder{}
 	caseClose := NewCaseClose(failed, "CASE-1", caseTestSettings())
 	caseClose.ProbeAfter(CaseCheckLeftovers, "one", func(ctx context.Context) (*CaseReading, error) {
@@ -801,14 +809,14 @@ func TestCaseCloseMoneyBoundsWhatACauseMayDraw(t *testing.T) {
 // passed.
 func TestCaseCloseMoneyHoldsADrawToWhatPassed(t *testing.T) {
 	for _, check := range []struct {
-		name  string
-		draw  int64
-		most  map[string]int64
-		wants []string
+		name   string
+		draw   int64
+		passed map[string]int64
+		wants  []string
 	}{
 		{"what passed", 140, map[string]int64{"evs dana": 140}, nil},
-		{"less, where a service died with some of it", 120, map[string]int64{"evs dana": 140}, nil},
-		{"twice what passed", 280, map[string]int64{"evs dana": 140}, []string{"evs dana drew 280 bytes on the transfer ledger, and only 140 were counted for it where they passed"}},
+		{"less, which a service lost as it stopped", 120, map[string]int64{"evs dana": 140}, []string{"evs dana drew 120 bytes on the transfer ledger, and 140 were counted for it where they passed"}},
+		{"twice what passed", 280, map[string]int64{"evs dana": 140}, []string{"evs dana drew 280 bytes on the transfer ledger, and 140 were counted for it where they passed"}},
 		{"a meter nothing else counts", 280, nil, nil},
 	} {
 		recorder := caseCloseOf(t, caseTestSettings(), CaseCheckMoney, func(caseClose *CaseClose) {
@@ -816,7 +824,7 @@ func TestCaseCloseMoneyHoldsADrawToWhatPassed(t *testing.T) {
 				return &CaseLedgerState{
 					Lines:          []*CaseLedgerLine{{Id: "1", Cause: "evs dana", Account: "dana", Amount: -check.draw}},
 					OpeningAmounts: map[string]int64{"dana": 1000}, Amounts: map[string]int64{"dana": 1000 - check.draw},
-					CauseMostDraws: check.most,
+					CauseDraws: check.passed,
 				}, nil
 			})
 			ledger.DrawsAtLeast("evs dana", "dana", 100)
@@ -996,8 +1004,16 @@ func TestCaseCloseScreenHoldsEveryDeviceToWhatHappened(t *testing.T) {
 	} {
 		recorder := caseCloseOf(t, caseTestSettings(), CaseCheckScreen, func(caseClose *CaseClose) {
 			check.run(caseClose.Screens())
+			for _, device := range []string{"tablet", "laptop", "builder", "tablet"} {
+				caseClose.Screens().Admitted(device)
+			}
 			caseClose.TurnOn(CaseCheckScreen)
 		})
+		// every check asks the laptop or the phone, and none the other two
+		unasked := `"screens: admitted and never asked what they show":"builder, `
+		if logs := strings.Join(recorder.logs, "\n"); !strings.Contains(logs, unasked) || strings.Contains(logs, unasked+"tablet, tablet") {
+			t.Errorf("%s: the receipt does not name the devices nobody asked: %s", check.name, logs)
+		}
 		if check.want == "" {
 			requireCaseErrors(t, check.name, recorder)
 		} else {
