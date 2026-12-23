@@ -202,6 +202,14 @@ func (self *CalendarGraphClient) refusal(response *http.Response) *CalendarError
 
 // Sends one request to target with body as JSON where set; the answer decoded into into where set.
 func (self *CalendarGraphClient) exchange(ctx context.Context, method string, target *url.URL, body any, into any) error {
+	_, err := waitForWork(ctx, nil, calendarAnswerWait(RealClock{}, self.settings), func(callCtx context.Context) (struct{}, error) {
+		return struct{}{}, self.exchangeWithin(callCtx, ctx, method, target, body, into)
+	})
+	return err
+}
+
+// The exchange within callCtx, which ends at the request's time or with ctx, its caller's.
+func (self *CalendarGraphClient) exchangeWithin(callCtx context.Context, ctx context.Context, method string, target *url.URL, body any, into any) error {
 	var reader io.Reader
 	if body != nil {
 		data, err := json.Marshal(body)
@@ -210,8 +218,6 @@ func (self *CalendarGraphClient) exchange(ctx context.Context, method string, ta
 		}
 		reader = bytes.NewReader(data)
 	}
-	callCtx, cancel := context.WithTimeout(ctx, self.settings.RequestTimeout)
-	defer cancel()
 	request, err := http.NewRequestWithContext(callCtx, method, target.String(), reader)
 	if err != nil {
 		return calendarRefusal(CalendarCodeUnreachable, err)

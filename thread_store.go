@@ -374,6 +374,14 @@ func threadNewestVersions(versions map[Id]*ThreadVersion) map[Id]*ThreadVersion 
 			newest[version.Thread.Id] = version
 			continue
 		}
+		// Two devices that filed the same thing under one id each wrote a first version. That is one filing, whatever
+		// followed either, and no fork.
+		if held.Replaces == nil || version.Replaces == nil {
+			if held.Replaces == nil && (version.Replaces != nil || held.TimeMillis < version.TimeMillis || held.TimeMillis == version.TimeMillis && held.EntryId.Cmp(version.EntryId) < 0) {
+				newest[version.Thread.Id] = version
+			}
+			continue
+		}
 		later := version
 		if version.TimeMillis < held.TimeMillis || (version.TimeMillis == held.TimeMillis && version.EntryId.Cmp(held.EntryId) < 0) {
 			later = held
@@ -877,7 +885,8 @@ func (self *threadRecordLog) readForReport(ctx context.Context, settings *Thread
 	versions := map[Id]*ThreadVersion{}
 	for _, entry := range entries {
 		required := reportRun != nil && (entry.Header == nil || bytes.Equal(entry.Header.Header.GetRunId(), reportRun[:]))
-		if entry.Header == nil || entry.Body == nil || entry.BodyInvalid || entry.State.KeyGone() {
+		// a version a redaction rewrote stands, with its markers (record_redacted.go)
+		if entry.Header == nil || entry.Body == nil || entry.BodyInvalid || entry.State.KeyGone() && entry.State != RecordEntryRedacted {
 			if required {
 				return nil, nil, ErrThreadVaultUnavailable
 			}

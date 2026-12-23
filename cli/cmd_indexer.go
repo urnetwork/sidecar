@@ -17,8 +17,10 @@
 // Owner's device's: the island becomes the network store in place, and every other device finds it by the listeners
 // list and joins it after the person compares the safety number. Without --services it keeps the services a standing
 // network designation of this device runs, else holds the store alone. Pro and Team, a tier not known yet, an app or a
-// browser, and a store indexer already standing, whose store moves only by `ur storage migrate`, are refused before
-// anything is signed; rm refuses the store indexer's network designation for the same reason. The daemon also serves
+// browser are refused before anything is signed. Where another device is the store indexer this names the host that takes
+// its store over, an Owner's own device alone: the same act ends the old designation's store, and the store moves once
+// the person starts the move this host then lists (`ur storage migrate`); rm refuses the store indexer's network
+// designation, whose store goes only by a move. The daemon also serves
 // storage.designate (DaemonStorageDesignateMethods), an app's SetStoreIndexer, which may name another daemon this
 // device's island admits, or the network's indexer enclave.
 
@@ -254,7 +256,7 @@ func runUrIndexer(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	question := fmt.Sprintf("designate this device as the %s indexer for %s?", urIndexerScopeName(scope), strings.Join(names, ", "))
 	if store {
 		question = "designate this device as the network's store indexer, holding the network store on this host's disk " +
-			"for every device the store admits"
+			"for every device the store admits, and taking it over from the device that holds it now, if any"
 		if 0 < len(names) {
 			question += ", and its indexer for " + strings.Join(names, ", ")
 		} else {
@@ -278,7 +280,8 @@ func runUrIndexer(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return fmt.Errorf("designated, and the daemon's unit did not install: %w", err)
 	}
 	if store {
-		cli.printf("this device is the network's store indexer: each other device joins its store once its person compares the safety number\n")
+		cli.printf("this device is the network's store indexer: each other device joins its store once its person compares the safety number\n" +
+			"a store another device holds stays there until you start its move here: ur storage migrate\n")
 		return nil
 	}
 	cli.printf("this device is the %s indexer\n", urIndexerScopeName(scope))

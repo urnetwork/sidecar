@@ -18,10 +18,11 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// The hex digits of the stack's id in the name of an agents' enclave the person did not name.
+// The hex digits of the stack's id in the name of an agents' enclave the person did not name: its last, which are drawn.
+// Its first are the time it was made, the same for every stack of one minute.
 const cloudEnclaveNameDigitCount = 8
 
-// The name of a new stack's enclave: the person's, else its cloud's with the start of the stack's id. Refused before
+// The name of a new stack's enclave: the person's, else its cloud's with the end of the stack's id. Refused before
 // anything is made where it is no single word, another enclave of the member has it, or the plan is no agents' enclave's.
 func (self *CloudWizard) enclaveName(ctx context.Context, plan *CloudPlan, stackId Id, name string) (string, error) {
 	if plan.Kind != CloudKindAgentsEnclave {
@@ -34,7 +35,8 @@ func (self *CloudWizard) enclaveName(ctx context.Context, plan *CloudPlan, stack
 		return "", cloudRefusal(CloudCodeNotOffered, "this device keeps no enclave's settings")
 	}
 	if name == "" {
-		name = plan.Cloud + "-" + hex.EncodeToString(stackId[:])[:cloudEnclaveNameDigitCount]
+		digits := hex.EncodeToString(stackId[:])
+		name = plan.Cloud + "-" + digits[len(digits)-cloudEnclaveNameDigitCount:]
 	}
 	if !enclaveLaunchWord(name) {
 		return "", cloudRefusal(CloudCodeInvalid, "an enclave's name is one word")

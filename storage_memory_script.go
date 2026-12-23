@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // StorageMemory's scripts. It runs no Lua: each script's Go twin (host_redis.go's RedisTwin) runs in its place, under
 // the memory's lock for the whole run, which is what atomic on its slot means, reaching only the keys its call

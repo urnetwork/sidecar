@@ -25,10 +25,12 @@ import (
 const mailBlockFile = "block.json"
 const mailBlockPurpose = "mail/block.json"
 
-// An authenticated ciphertext and a separately sealed content key for each receiver.
+// An authenticated ciphertext and a separately sealed content key for each receiver. Mark says to the owner's devices, and
+// to nobody else, what the set was made of (mailBlockMark).
 type mailBlockEnvelope struct {
 	Readers DeviceSealedSecret `json:"readers"`
 	Data    []byte             `json:"data"`
+	Mark    []byte             `json:"mark,omitempty"`
 }
 
 // A padded set can exceed 128 KiB. Seal its one random content key to
@@ -81,8 +83,22 @@ func mailBlockReaders(ctx context.Context, sealer *DeviceSealer, repo Id, receiv
 	return readers, nil
 }
 
-// Binds the padded set to this repo and its current receivers.
-func mailBlockSeal(sealer *DeviceSealer, repo Id, set *mailBlockSet, readers []mailBlockReader) ([]byte, error) {
+// The mark a set carries of the digest it was made of, under the receipt's MarkKey. A receiver holds the block key, and
+// so could try the digest itself on the padded tags and learn how many are real; it never holds this key.
+func mailBlockMark(markKey []byte, digest []byte) []byte {
+	mark := hmac.New(sha256.New, markKey)
+	mark.Write(digest)
+	return mark.Sum(nil)
+}
+
+// Whether the standing file holds the set of digest, whichever of the owner's devices wrote it.
+func mailBlockStands(content []byte, markKey []byte, digest []byte) bool {
+	var sealed mailBlockEnvelope
+	return len(markKey) == mailBlockKeySize && json.Unmarshal(content, &sealed) == nil && hmac.Equal(sealed.Mark, mailBlockMark(markKey, digest))
+}
+
+// Binds the padded set to this repo and its current receivers, with its mark.
+func mailBlockSeal(sealer *DeviceSealer, repo Id, set *mailBlockSet, readers []mailBlockReader, mark []byte) ([]byte, error) {
 	if !set.valid() {
 		return nil, errMailBlockInvalid
 	}
@@ -103,6 +119,7 @@ func mailBlockSeal(sealer *DeviceSealer, repo Id, set *mailBlockSet, readers []m
 	sealed := mailBlockEnvelope{
 		Readers: DeviceSealedSecret{Purpose: mailBlockPurpose, Platform: DeviceSealPlatformAny},
 		Data:    box.Seal(nil, nil, content, repo[:]),
+		Mark:    mark,
 	}
 	for _, target := range readers {
 		reader := target.key
@@ -158,7 +175,9 @@ type mailBlockPublication struct {
 	Digest    []byte `json:"digest"`
 	KeyDigest []byte `json:"key_digest"`
 	Version   uint64 `json:"version"`
-	version   uint64
+	// the key of the marks on the repo's sets, which only the owner's devices hold
+	MarkKey []byte `json:"mark_key,omitempty"`
+	version uint64
 }
 
 // The mailbox's private receipt for the one receiver repo.
@@ -411,14 +430,28 @@ func (self *MailClient) publishMailBlocksOnce(ctx context.Context, book *mailBlo
 		return err
 	}
 	digest := mailBlockDigest(key, senders, readers)
+	// Whether the set that stands is the one this device would write. The set itself says so, by its mark: the receipt
+	// is written after it, in another repo, so a device that went by the receipt alone took a set whose receipt was on
+	// its way, or had lost to another write, for an old one, and wrote it again. Two devices then kept each other
+	// writing, and Done ran out of tries between them.
+	stands := func() bool { return previous != nil && mailBlockStands(previous.Content, publication.MarkKey, digest) }
+	// The receipt of the set that stands at version.
+	receipt := func(version uint64) error {
+		if publication.Version == version && hmac.Equal(publication.Digest, digest) {
+			return nil
+		}
+		publication.KeyDigest, publication.Digest = keyDigest[:], digest
+		publication.Receivers, publication.Version = devices, version
+		return publication.save(ctx, book.vault)
+	}
+	if stands() {
+		return receipt(previous.Version)
+	}
 	write := &deviceSealWrite{Path: mailBlockFile, Versionless: true}
 	var head *evsSecretWriteHead
 	if previous != nil {
 		head = &previous.head
 		write.IfVersion = previous.Version
-		if hmac.Equal(publication.Digest, digest) && publication.Version == previous.Version {
-			return nil
-		}
 	}
 	// The decisions as they stand now that the set's version is read. A choice finished before this is in them, and one
 	// finished after it is published by a write that follows this one or makes it lose, so no set drops a new block.
@@ -427,12 +460,24 @@ func (self *MailClient) publishMailBlocksOnce(ctx context.Context, book *mailBlo
 	}
 	senders = book.blocks()
 	digest = mailBlockDigest(key, senders, readers)
+	if stands() {
+		return receipt(previous.Version)
+	}
+	if len(publication.MarkKey) != mailBlockKeySize {
+		publication.MarkKey = make([]byte, mailBlockKeySize)
+		if _, err := rand.Read(publication.MarkKey); err != nil {
+			return err
+		}
+		if err := publication.save(ctx, book.vault); err != nil {
+			return err
+		}
+	}
 	version := write.IfVersion + 1
 	set, err := newMailBlockSet(self.settings.Vault.blockSettings(), mailbox, key, version, senders)
 	if err != nil {
 		return err
 	}
-	write.Content, err = mailBlockSeal(sealer, repo, set, readers)
+	write.Content, err = mailBlockSeal(sealer, repo, set, readers, mailBlockMark(publication.MarkKey, digest))
 	if err != nil {
 		return err
 	}
@@ -447,11 +492,11 @@ func (self *MailClient) publishMailBlocksOnce(ctx context.Context, book *mailBlo
 			return err
 		}
 	}
-	publication.KeyDigest = keyDigest[:]
-	publication.Digest = digest
-	publication.Receivers = devices
-	publication.Version = version
-	return publication.save(ctx, book.vault)
+	if slices.ContainsFunc(devices, func(device Id) bool { return device != self.sidecarId }) {
+		// each of the others refuses by the set it has until it loads this one
+		self.sidecar.noteHeldWait(&HarnessWait{Row: "K-135", Cause: HarnessWaitDevice, Holds: HarnessWaitHoldsCall, On: "a receiver to load the newest blocks"})
+	}
+	return receipt(version)
 }
 
 // Trusted state supplies the repo and mailbox owners. The envelope cannot

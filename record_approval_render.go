@@ -464,7 +464,16 @@ func (self *ApprovalRender) Text() string {
 	lines = append(lines, state)
 	if self.Summary != "" || self.Preview != "" {
 		lines = append(lines, "untrusted text the agent wrote, which is not the action:")
-		if self.Summary != "" {
+		var pull []string
+		if self.Kind == SidecarActionServiceWrite {
+			pull = programPullCardLines(self.Summary)
+		}
+		if 0 < len(pull) {
+			lines = append(lines, "  summary: "+pull[0])
+			for _, line := range pull[1:] {
+				lines = append(lines, "  "+line)
+			}
+		} else if self.Summary != "" {
 			lines = append(lines, "  summary: "+self.Summary)
 		}
 		if self.Preview != "" {

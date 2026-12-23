@@ -39,6 +39,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"time"
@@ -278,12 +279,18 @@ func (self *EnclaveAdmitter) proposeAdmission(ctx context.Context, args *Enclave
 	}
 	proposalId := act.proposalId(0)
 	notAfter := time.UnixMilli(act.statements[0].notAfterMs)
+	waiting, err := HoldWait(&HarnessWait{Row: "K-46", Cause: HarnessWaitApproval, Holds: HarnessWaitHoldsCall,
+		On:       fmt.Sprintf("an Owner's, Admin's or IT admin's device cosigns proposal %s", hex.EncodeToString(proposalId)),
+		Deadline: notAfter}, clockOrReal(self.args.Sidecar.clock).Now())
+	if err != nil {
+		return nil, err
+	}
 	admission := &EnclaveAdmission{
 		ProposalId: proposalId,
 		NotAfter:   notAfter,
-		Waiting: fmt.Sprintf("self_admit is off: enclave %s's incarnation %s is admitted once an Owner's, Admin's or IT admin's device cosigns proposal %s, before %s",
-			hex.EncodeToString(place.enclaveId.Bytes()), hex.EncodeToString(args.SidecarId.Bytes()), hex.EncodeToString(proposalId),
-			notAfter.UTC().Format(time.RFC3339)),
+		Waiting: fmt.Sprintf("self_admit is off: enclave %s's incarnation %s is admitted once %s, before %s",
+			hex.EncodeToString(place.enclaveId.Bytes()), hex.EncodeToString(args.SidecarId.Bytes()), waiting.On,
+			waiting.Deadline.UTC().Format(time.RFC3339)),
 	}
 	if _, err := act.Run(ctx, args.Check); err != nil {
 		if errors.Is(err, ErrSidecarActPending) {
@@ -297,19 +304,27 @@ func (self *EnclaveAdmitter) proposeAdmission(ctx context.Context, args *Enclave
 // The admin command MintAuthKey runs: one use, AuthKeyDuration, untagged for agents and tagged with the enclave's two
 // tags for the indexer.
 func (self *EnclaveAdmitter) authKeyCommand(place *enclaveAdmitPlace) (*AdminCommand, error) {
-	body := struct {
-		DurationSeconds int64    `json:"duration_seconds"`
-		MaxUses         int      `json:"max_uses"`
-		Tags            []string `json:"tags,omitempty"`
-	}{
-		DurationSeconds: int64(max(self.settings.AuthKeyDuration, 0) / time.Second),
-		MaxUses:         1,
-	}
 	if place.bootstrap.GetRole() == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER {
-		allTag, ownTag := EnclaveTagAtom(), EnclaveIdTagAtom(place.enclaveId)
-		body.Tags = []string{hex.EncodeToString(allTag[:]), hex.EncodeToString(ownTag[:])}
+		return enclaveAuthKeyCommand(self.settings, &place.enclaveId)
 	}
-	data, err := json.Marshal(body)
+	return enclaveAuthKeyCommand(self.settings, nil)
+}
+
+// What the command asks of POST /network/auth-keys.
+type enclaveAuthKeyRequest struct {
+	DurationSeconds int64    `json:"duration_seconds"`
+	MaxUses         int      `json:"max_uses"`
+	Tags            []string `json:"tags,omitempty"`
+}
+
+// authKeyCommand's command: tagged for the indexer enclave indexerId names, untagged for nil.
+func enclaveAuthKeyCommand(settings *EnclaveSettings, indexerId *Id) (*AdminCommand, error) {
+	request := &enclaveAuthKeyRequest{DurationSeconds: int64(max(settings.AuthKeyDuration, 0) / time.Second), MaxUses: 1}
+	if indexerId != nil {
+		allTag, ownTag := EnclaveTagAtom(), EnclaveIdTagAtom(*indexerId)
+		request.Tags = []string{hex.EncodeToString(allTag[:]), hex.EncodeToString(ownTag[:])}
+	}
+	data, err := json.Marshal(request)
 	if err != nil {
 		return nil, err
 	}
@@ -318,6 +333,40 @@ func (self *EnclaveAdmitter) authKeyCommand(place *enclaveAdmitPlace) (*AdminCom
 		return nil, err
 	}
 	return command, nil
+}
+
+// What command asks, where it is one an incarnation's key is made by: a single use, for a whole number of seconds.
+func enclaveAuthKeyRequestOf(command *AdminCommand) (*enclaveAuthKeyRequest, error) {
+	if command == nil || command.Method != enclaveAuthKeyMethod || command.Path != enclaveAuthKeyPath {
+		return nil, fmt.Errorf("%w: an enclave's launch runs no other admin command", ErrSidecarGateDenied)
+	}
+	request := &enclaveAuthKeyRequest{}
+	if err := jsonv2.Unmarshal(command.Body, request, jsonv2.RejectUnknownMembers(true)); err != nil {
+		return nil, ErrEnclaveAuthKey
+	}
+	if lifetime := request.lifetime(); request.MaxUses != 1 || lifetime <= 0 || lifetime/time.Second != time.Duration(request.DurationSeconds) {
+		return nil, ErrEnclaveAuthKey
+	}
+	return request, nil
+}
+
+// How long the key asked for lives.
+func (self *enclaveAuthKeyRequest) lifetime() time.Duration {
+	return time.Duration(self.DurationSeconds) * time.Second
+}
+
+// The own tag of the indexer enclave the key is asked for, false for one with any tags but an indexer's two.
+func (self *enclaveAuthKeyRequest) indexerTagId() (Id, bool) {
+	allTag := EnclaveTagAtom()
+	if len(self.Tags) != 2 || self.Tags[0] != hex.EncodeToString(allTag[:]) {
+		return Id{}, false
+	}
+	data, err := hex.DecodeString(self.Tags[1])
+	if err != nil || hex.EncodeToString(data) != self.Tags[1] {
+		return Id{}, false
+	}
+	tagId, err := IdFromBytes(data)
+	return tagId, err == nil && tagId != (Id{}) && tagId != allTag
 }
 
 // api's answer to POST /network/auth-keys, as model.CreateAuthKeyResult writes it.

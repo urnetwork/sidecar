@@ -21,31 +21,15 @@ const CauseOutside = "outside"
 // Causes are the causes a run's wait may have (§34.5).
 var Causes = []string{"person", "approval", "job", "agent", "provider", "store", "session", "device", "key", "host"}
 
+// Why no code names the rows of the browser's own engine (K-14, K-15): the owner holds that feature until after version 1
+// (CO-145), so nothing of it waits.
+const laterEngine = "§6.5, the browser's own engine, held until after version 1"
+
 // RowsAwaitingCode are the rows of Appendix K a run's work waits on whose waits the code makes its own way, not yet
 // through Harness.Wait, each with the sections its code lives in. A row both named by the code and listed fails as
 // stale, so the list only shrinks.
 var RowsAwaitingCode = map[string]string{
-	"K-2": "§5.7", "K-3": "§6.3", "K-4": "§5.3, §6.6",
-	"K-9": "§6.6", "K-11": "§6.5",
-	"K-12": "§6.5", "K-14": "§6.5", "K-15": "§6.5", "K-16": "§6.5",
-	"K-27": "§7.7, §24.5, §34.10",
-	"K-31": "§7.8, §20.4",
-	"K-34": "§7.10, §20.9",
-	"K-36": "§7.12", "K-37": "§7.12, §46.9", "K-39": "§7.12",
-	"K-41": "§6.4, §7.12, §15.1", "K-42": "§8.5", "K-43": "§8.5", "K-44": "§11.6, §11.7", "K-45": "§11.7",
-	"K-46": "§11.4", "K-47": "§24.7", "K-48": "§11.3, §11.7", "K-49": "§12.8, §16.5", "K-50": "§12.5",
-	"K-51": "§15.1, §38, §43.17, §45.12 and the sections they name", "K-52": "§16.6", "K-53": "§16.6",
-	"K-60": "§27.4, §27.5", "K-61": "§20.7", "K-62": "§20.7", "K-63": "§20.7", "K-64": "§20.8",
-	"K-66": "§21.5", "K-67": "§21.9", "K-68": "§22.4", "K-69": "§23.7", "K-70": "§23.9", "K-71": "§23.9",
-	"K-72": "§23.8, §23.11", "K-73": "§25.5", "K-75": "§25.6", "K-76": "§25.7, §30.6",
-	"K-77": "§25.8, §23.7", "K-78": "§25.8", "K-79": "§26.6", "K-80": "§26.7", "K-82": "§28.14",
-	"K-83": "§29.10, §29.11, §36.12, §41.7, §16.3", "K-84": "§29.10", "K-85": "§29.10",
-	"K-87": "§30.5, §46.6", "K-88": "§30.8", "K-90": "§30.9, §46.10",
-	"K-94": "§34.8", "K-96": "§33.11, §35.11", "K-99": "§36.13", "K-101": "§37.9",
-	"K-116": "§41.12", "K-117": "§41.17", "K-118": "§41.12", "K-119": "§41.13",
-	"K-122": "§43.7, §43.9", "K-123": "§43.7, §11.6", "K-124": "§43.11, §7.12", "K-125": "§43.12, §16.3",
-	"K-126": "§43.11, §43.12, §7.8", "K-127": "§43.14", "K-129": "§44.5, §44.7", "K-130": "§46.9", "K-131": "§46.7",
-	"K-132": "DESIGN §15.9.2", "K-133": "DESIGN §15.9.2, §15.10", "K-135": "DESIGN §15.9.2",
+	"K-14": laterEngine, "K-15": laterEngine,
 }
 
 // Row is one row of Appendix K, or of a decided amendment to it, its cells as the design writes them.
@@ -193,9 +177,9 @@ func (self *Row) NoDeadline() bool {
 	return strings.HasPrefix(self.Deadline, "none")
 }
 
-// A deadline cell that is another event's end and not a time: a response's end, a local fsync, a free slot. No clock
-// predicts one, so a wait of its row may carry no time.
-var eventDeadlinePattern = regexp.MustCompile(`\bend\b|\bfsync\b|\bown limits\b|^room on |'s call$|^a direct call's `)
+// A deadline cell that is another event's end and not a time: a response's end, a local fsync, a fetch, a free slot. No
+// clock predicts one, so a wait of its row may carry no time.
+var eventDeadlinePattern = regexp.MustCompile(`\bend\b|\bfsync\b|\bown limits\b|^room on |'s call$|'s fetch$|^a direct call's `)
 
 // EventDeadline answers whether the row's deadline is another event's end.
 func (self *Row) EventDeadline() bool {
@@ -205,7 +189,7 @@ func (self *Row) EventDeadline() bool {
 // What a row's holds cell calls the four things a wait can hold (§34.5).
 var heldWords = map[string]string{
 	"call": "call", "calls": "call", "retry": "call", "job": "call", "action": "call", "request": "call", "command": "call",
-	"agent": "agent", "agents": "agent", "parent": "agent", "child": "agent",
+	"agent": "agent", "agents": "agent", "parent": "agent", "child": "agent", "turn": "agent",
 	"delivery": "agent", "run": "run", "runs": "run", "session": "session", "save": "session",
 }
 
@@ -213,17 +197,21 @@ var heldWords = map[string]string{
 var heldWordPattern = regexp.MustCompile(`[a-z]+`)
 
 // Allows answers whether the row's holds cell names what a wait holds: call, agent, run or session. A row that holds
-// nothing still names the call it runs in, the least a wait can.
+// nothing, or a thing that is none of the four (a message, a restart, a held version), names a call, the least a wait
+// can hold. What the cell says it never holds is no part of it.
 func (self *Row) Allows(holds string) bool {
 	if holds == "call" && strings.HasPrefix(self.Holds, "nothing") {
 		return true
 	}
-	for _, word := range heldWordPattern.FindAllString(self.Holds, -1) {
+	cell, _, _ := strings.Cut(self.Holds, ", never ")
+	named := false
+	for _, word := range heldWordPattern.FindAllString(cell, -1) {
 		if heldWords[word] == holds {
 			return true
 		}
+		named = named || heldWords[word] != ""
 	}
-	return false
+	return !named && holds == "call"
 }
 
 // RowFindings names each row that has no deadline and does not say why (R-PAR-6).
@@ -368,6 +356,8 @@ func readCall(at string, literal *ast.CompositeLit) *Call {
 		case "Deadline":
 			call.HasDeadline = true
 		case "Default":
+			// one the code computes can't be read here, and Harness.Wait refuses any but the row's own
+			call.Default = "words the code computes"
 			if literal, ok := field.Value.(*ast.BasicLit); ok {
 				call.Default, _ = strconv.Unquote(literal.Value)
 			}

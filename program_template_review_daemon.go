@@ -15,9 +15,11 @@ const (
 
 // The session chooses the vault. The request carries no membership or runner proof.
 type ProgramTemplateReviewParams struct {
-	Network   string                       `json:"network,omitempty"`
-	ProgramId *Id                          `json:"program_id,omitempty"`
-	Change    *ProgramTemplateCheckRequest `json:"change,omitempty"`
+	Network   string `json:"network,omitempty"`
+	ProgramId *Id    `json:"program_id,omitempty"`
+	// The rule a report is asked for by, "" for the one that asks something of the person.
+	Rule   string                       `json:"rule,omitempty"`
+	Change *ProgramTemplateCheckRequest `json:"change,omitempty"`
 }
 
 // Reject mixed read and write shapes before opening a vault or resolving
@@ -34,7 +36,8 @@ func programTemplateReviewMethods(underHarness func(context.Context, *DaemonCall
 				return nil, ErrProgramPersonAct
 			}
 			edit := name == DaemonMethodProgramTemplateFinding || name == DaemonMethodProgramTemplateResume
-			if edit != (params.Change != nil) || edit == (params.ProgramId != nil) || params.ProgramId != nil && *params.ProgramId == (Id{}) {
+			if edit != (params.Change != nil) || edit == (params.ProgramId != nil) || params.ProgramId != nil && *params.ProgramId == (Id{}) ||
+				params.Rule != "" && (name != DaemonMethodProgramTemplateReport || !programPlainText(params.Rule, false)) {
 				return nil, ErrProgramInvalid
 			}
 			if edit && !call.Confirmed {
@@ -48,7 +51,7 @@ func programTemplateReviewMethods(underHarness func(context.Context, *DaemonCall
 			case DaemonMethodProgramTemplateChecks:
 				return service.TemplateChecks(ctx, *params.ProgramId)
 			case DaemonMethodProgramTemplateReport:
-				return service.TemplateReport(ctx, *params.ProgramId)
+				return service.TemplateRuleReport(ctx, *params.ProgramId, params.Rule)
 			case DaemonMethodProgramTemplateFinding:
 				err = service.TemplateFinding(ctx, params.Change, call.Confirmed)
 			case DaemonMethodProgramTemplateResume:
