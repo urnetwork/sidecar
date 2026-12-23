@@ -190,6 +190,11 @@ func TestUrStorageStatusPrintsTheState(t *testing.T) {
 		hosted[1] != "mode:       hosted" {
 		t.Errorf("hosted: %q", hosted)
 	}
+	// a plan that began while a device still holds the store: the move that waits is told there too
+	upgraded := urStorageStatusLines(&sidecar.DaemonStorageState{Mode: "hosted", Migrations: 1, Migration: "pending", MigrationBytes: 2 << 10})
+	if len(upgraded) != 3 || upgraded[2] != "migrations: 1, the newest pending; 2 KiB of local content waits to move" {
+		t.Errorf("hosted with a store still to move: %q", upgraded)
+	}
 }
 
 // FS-131 through ur storage cap: a no sends nothing, a yes sends one confirmed call with the size, none lifts the cap.
