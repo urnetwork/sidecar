@@ -145,3 +145,29 @@ func TestConfigRepoNameRefusals(t *testing.T) {
 		t.Errorf("a member's device named a repo: %v", err)
 	}
 }
+
+// What a name a person types may mean: the repos the config names, less one the network's log does not hold, whose row
+// a config may keep.
+func TestStandingRepoNames(t *testing.T) {
+	world := newTestImplicitTagPreviewWorld(t, "standing repo names", testImplicitTagPreviewTags(t))
+	running := testImplicitTagPreviewSidecar(world, world.net.owner)
+	acl, err := running.authority().(*ConfigAuthority).client.State().Acl()
+	if err != nil || len(acl.RepoIds()) == 0 {
+		t.Fatalf("the world's repos: %v", err)
+	}
+	standing, gone := acl.RepoIds()[0], testConfigId("a repo that is gone")
+	if names := running.StandingRepoNames(); len(names) != 0 {
+		t.Errorf("a config that names nothing names %v", names)
+	}
+	head, err := world.head.withRepoNames(map[Id]string{standing: "notes", gone: "notes"}, DefaultConfigRepoNameSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.advanceHead(head)
+	if names, ok := running.RepoNames(); !ok || len(names) != 2 {
+		t.Fatalf("the config names %v, %t", names, ok)
+	}
+	if names := running.StandingRepoNames(); len(names) != 1 || names[standing] != "notes" {
+		t.Errorf("the repos that stand are named %v", names)
+	}
+}

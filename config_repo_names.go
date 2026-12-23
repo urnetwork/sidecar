@@ -127,6 +127,28 @@ func (self *Sidecar) RepoNames() (map[Id]string, bool) {
 	return names, err == nil
 }
 
+// RepoNames less the repos the network's log no longer holds or holds deleted, whose rows a config may keep: what a name
+// typed by a person may mean. Empty before this device holds a verified head.
+func (self *Sidecar) StandingRepoNames() map[Id]string {
+	names, ok := self.RepoNames()
+	if !ok {
+		return map[Id]string{}
+	}
+	authority, ok := self.authority().(*ConfigAuthority)
+	if !ok {
+		return map[Id]string{}
+	}
+	state := authority.client.State()
+	maps.DeleteFunc(names, func(repoId Id, _ string) bool {
+		if state == nil {
+			return true
+		}
+		row := state.Repo(repoId)
+		return row == nil || !aclRepoRowStands(row)
+	})
+	return names
+}
+
 // Names repos for everyone who reads the network's config, or removes a repo's name for an empty one: a person's
 // confirmed act on an Owner's or Admin's device, done once the base naming the head is published. The names go into
 // the encrypted head alone. ErrSidecarActMode for any other origin, ErrConfigRepoNameInvalid, a repo the network's log
