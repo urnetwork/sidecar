@@ -7408,6 +7408,10 @@ UI-47, CO-77, CO-89, CO-108*
 A developer opens ur.io/cli and reads how sidecar gets more from their AI, its one number labeled projected until the
 bench measures it, then follows a box to the docs.
 
+The page holds back its number, "Zero waits", "No work left behind" and "Secrets stay secret", each by a switch of its
+own, until they are proven (DESIGN-UI.md D-UI-105). This test turns the switches on, and also checks that a point whose
+switch is off doesn't show.
+
 **Who:** a visitor's browser, ur.io from the stack, the stack release's projections file, the bench's published
 results (none, then one).
 
