@@ -5937,8 +5937,9 @@ stops    no consistent witness: alarm at 24 h and, in shared groups, stop sealin
            witness_bound_hours; PROOF OF WITHHOLDING: alarm and stop sealing in shared groups at once, until
            api serves the entries; rotations, Removes and revocations never stop
            a device that was off or asleep as the 24 h alarm came due, so sees it HeadCheckInterval or more late,
-           compares before it alarms: the alarm waits one HeadCheckInterval, in which it runs a round, and the stop
-           waits for nothing. Every device keeps these rows whichever store its network uses, a native one on the
+           compares before it alarms: the alarm waits one HeadCheckInterval, in which it runs a round, once in a lapse,
+           over restarts and sleeps too, so a device open only briefly still alarms, and the stop waits for nothing.
+           Every device keeps these rows whichever store its network uses, a native one on the
            hosted store as the page Worker and a local store's devices do; while it is offline there, sealing what it
            queues, its persisted stops judge, and a stops file that does not open stops sealing
 alarms   FORK, PROOF OF WITHHOLDING, UNVERIFIED and the 24 h alarm raise §5.4's head_alarm event (fork,
@@ -15169,9 +15170,15 @@ deletes   on alone deletes nothing: the purge counts what it would delete and a 
           question names each deletion as for good
 off       `ur storage format2 off` refuses new format-2 pushes and stops both deletions; what is written stays
           readable, since nothing lowers a repo's format (11.6)
-kept      in the holder's storage.state, in force at once with no restart. It is that holder's alone: a store that
-          moves to another device starts there with format 2 off until that device's person turns it on, and its
-          format-2 repos stay readable meanwhile
+kept      in the holder's storage.state, in force at once with no restart, one made while the store opens included. It
+          is that holder's alone, and that store's: a store that moves to another device starts there with format 2
+          off until that device's person turns it on, and a choice made for a device's island does not reach the
+          network's store it holds later, nor the other way. Off is taken as long as the store is open here, a move
+          away from it included, so a deletion can always be stopped
+history   a repo at format 2 comes into a held store whole with format 2 off there too: a move, a merge and a recovery
+          bring its history and its kind-5 uploads past the gate, which judges only new pushes, and it stays readable
+          at format 2. Into the hosted store it comes only once §19.11's gate admits the network, else 409 VERSIONING
+          (11.13's re-seed row), so `ur storage format2 on` says that such a repo can move there only then
 devices   every answer the holder's service gives a device its store admits carries X-Urnetwork-Store-Format2: `off`,
           or `on` with `purge` and `drop` after it. A device writes format 2 to a held store from the first such
           answer on, never on api's gates, and writes format 1 before one, after `off`, and to a holder of a release
