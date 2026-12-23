@@ -364,6 +364,10 @@ type SidecarRecordSettings struct {
 	// or exit sends it at once: 5 min, the slower pace owner decision 172 sets companion pushes (RECORD.md
 	// section 5.3's deposits row).
 	DepositInterval time.Duration
+	// The longest wait between two attempts at a log while a person's answer to an approval, a decision or a cancel,
+	// has not reached evs: 15 s, in place of DepositInterval's bound on the doubling, since whoever asked waits for it
+	// and the device goes on showing the request until it lands (plan-RECORD-small-readings#1).
+	AnswerRetryInterval time.Duration
 	// The most one deposit batch carries, unless one entry alone passes it: 1 MiB (section 5.4).
 	DepositByteCount int
 	// A reader holds an opened body in RecordReadEntry.Body up to this; past it the body stays in
@@ -545,6 +549,7 @@ func defaultSidecarRecordSettings() *SidecarRecordSettings {
 		TeamRecordKeepDays:         400,
 		TeamRecordSearchableDays:   90,
 		DepositInterval:            5 * time.Minute,
+		AnswerRetryInterval:        15 * time.Second,
 		DepositByteCount:           1024 * 1024,
 		ReadBodyByteCount:          1024 * 1024,
 		ReadBodyWholeByteCount:     2 * 1024 * 1024,

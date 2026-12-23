@@ -95,6 +95,9 @@ type recordLogQueue struct {
 	firstRidingMillis int64
 	// the newest seq of an entry that sends at once: a batch is due while a seq at or below it waits
 	flushThroughSeq uint64
+	// the newest seq of a person's answer, a decision or a cancel: while one at or below it is not in evs yet, the log
+	// goes again within AnswerRetryInterval
+	answerThroughSeq uint64
 	// the log's held bodies may leave now, in a push of their own where no entry waits to carry them
 	bodiesReleased bool
 	// the plan outstanding, nil for none
@@ -160,6 +163,34 @@ func (self *recordLogQueue) flushWaitingWithLock() bool {
 		}
 	}
 	return false
+}
+
+// Whether a person's answer has not reached evs: it waits for a plan, or is in the one outstanding.
+func (self *recordLogQueue) answerWaitingWithLock() bool {
+	for _, seqEntries := range []map[uint64]*RecordSealedEntry{self.waitingSeqEntries, self.planSeqEntries} {
+		for seq := range seqEntries {
+			if seq <= self.answerThroughSeq {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Marks an entry of kind at seq as one that sends at once, and as a person's answer where it is one.
+func (self *recordLogQueue) markKindWithLock(kind RecordKind, seq uint64) {
+	if recordKindSendsAtOnce(kind) {
+		self.flushThroughSeq = max(self.flushThroughSeq, seq)
+	}
+	if recordKindAnswers(kind) {
+		self.answerThroughSeq = max(self.answerThroughSeq, seq)
+	}
+}
+
+// Forgets the attempts that failed, so that the log goes at once.
+func (self *recordLogQueue) clearBackoffWithLock() {
+	self.attemptCount = 0
+	self.nextAttemptMillis = 0
 }
 
 // The bytes the waiting entries take, as a deposit batch would carry them.
@@ -229,8 +260,10 @@ func (self *recordWriter) enqueueRiding(route *recordRoute, sealed *RecordSealed
 			queue.firstWaitingMillis = nowMillis
 		}
 		queue.waitingSeqEntries[sealed.Seq] = sealed
-		if recordKindSendsAtOnce(kind) {
-			queue.flushThroughSeq = max(queue.flushThroughSeq, sealed.Seq)
+		queue.markKindWithLock(kind, sealed.Seq)
+		if recordKindAnswers(kind) {
+			// a person answered now, and the wait is that of attempts before it
+			queue.clearBackoffWithLock()
 		}
 	}()
 	self.signal()
@@ -243,6 +276,11 @@ func recordKindSendsAtOnce(kind RecordKind) bool {
 		return true
 	}
 	return false
+}
+
+// Whether an entry is an approver's answer to a request, which the requester waits for.
+func recordKindAnswers(kind RecordKind) bool {
+	return kind == RecordKindApprovalDecision || kind == RecordKindApprovalCancel
 }
 
 // The entries a stream push carries at most.
@@ -663,21 +701,28 @@ func (self *recordWriter) adopt(ctx context.Context, logId Id) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.adoptedLogs[logId] = true
+	// the stream answers again: what is queued next does not wait out the attempts that failed before
+	self.queueWithLock(logId).clearBackoffWithLock()
 	return nil
 }
 
-// Schedules the next attempt at logId: PushCoalesce, doubling to DepositInterval (their comments).
+// Schedules the next attempt at logId: PushCoalesce, doubling to DepositInterval (their comments), or to
+// AnswerRetryInterval while a person's answer waits.
 func (self *recordWriter) backoff(logId Id) {
 	nowMillis := self.clock.Now().UnixMilli()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	queue := self.queueWithLock(logId)
 	queue.attemptCount += 1
+	limit := self.settings.DepositInterval
+	if queue.answerWaitingWithLock() && 0 < self.settings.AnswerRetryInterval {
+		limit = min(limit, self.settings.AnswerRetryInterval)
+	}
 	delay := self.settings.PushCoalesce
-	for i := 1; i < queue.attemptCount && delay < self.settings.DepositInterval; i += 1 {
+	for i := 1; i < queue.attemptCount && delay < limit; i += 1 {
 		delay *= 2
 	}
-	delay = min(delay, self.settings.DepositInterval)
+	delay = min(delay, limit)
 	queue.nextAttemptMillis = nowMillis + delay.Milliseconds()
 }
 
@@ -1115,8 +1160,7 @@ func (self *recordWriter) finishCommittedPlan(plan *recordPushPlan) error {
 			queue.planSeqEntries = map[uint64]*RecordSealedEntry{}
 			queue.plan = nil
 		}
-		queue.attemptCount = 0
-		queue.nextAttemptMillis = 0
+		queue.clearBackoffWithLock()
 		return slices.Clone(self.commitHooks)
 	}()
 	for _, hook := range hooks {
