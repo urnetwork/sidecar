@@ -1646,7 +1646,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 **The list** (the only TTL table; I-18):
 
 ```yaml
-# metadata_list.yml v90; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
+# metadata_list.yml v91; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # §7.9, §10, §11). v6 adds to v5 (2026-11-04) connect-1's ShareCert, api-6's push-token slot sentinels, api-7's
 # {acl_}q, cascade signers, recovery bindings, restored bindings' recovery windows and orphaned networks, api-13's
 # per-eraser closure counters, evs-1's secret kind and orphans, evs-3's creation block, fence time, deleted flag
@@ -2054,7 +2054,9 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # v89, updated 2026-12-19 for mail policy hosts and check history (QD-2239 and QD-2243).
 # The existing dns-1 row covers policy MX names and withdrawal time, and up to 30 days of check results.
 # The admin event rules and the separate 90-day duties for departed domains stay in force.
-# v90, updated 2026-12-23 for owner decision 1149. `ur`'s releases are on the sidecar repository, so ext-17, GitHub,
+# v90, updated 2026-12-23 for the spend view's window, 30 days in place of 7 (DESIGN-COMPUTE.md §9.13). What compute-3
+# holds, and for how long, is unchanged.
+# v91, updated 2026-12-23 for owner decision 1149. `ur`'s releases are on the sidecar repository, so ext-17, GitHub,
 # also sees `ur update`'s daily read, and ext-11, Cloudflare in front of ur.io, no longer does.
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
@@ -2828,7 +2830,7 @@ compute-3:
   service: compute (the broker) and taskworker (compute_settle, compute_rollup_day); api (the charges, statement and spend routes)
   store: compute_charge (daily partitions), compute_charge_lot, compute_charge_day, compute_charge_total, compute_charge_pruned, compute_account and compute_abuse_hold (MG-C1); Redis {cmp_<network_id>}:a (an operator's hold's projection)
   sees: "per charge: kind, subject ids, the member it counts to, model or shape (served id, and the declared id when different), units, amount, cost and what URnetwork absorbed of it (DESIGN-COMPUTE §9.7), and what of a direct call's amount ran past its budget reservation and the limiting budget's category and period when known, times; daily and monthly totals, a day's by sidecar, member, agent, model or shape, provider and enclave; lifetime totals by kind, member, model or shape, provider and enclave, with no day, sidecar or agent; per kind, the sums of day rows dropped past 400 days; and the network's first charge day (§9.13); per network, its account: the settled balance, its state (§9.9), the floor settlement may reach, the indexer enclave's reserve (§9.9) and any override of its search cap (§9.11); per network, an operator's suspension of its compute (DESIGN-COMPUTE §17.2): its reason class, when it was placed and resumed, and the staff members' opaque reviewer ids; the broker's projection of it, the version and class alone"
-  why: statements, the spend view's totals and last 7 UTC days, refunds and the balance the states read (DESIGN-COMPUTE §9.4, §9.9, §9.13)
+  why: statements, the spend view's totals and last 30 UTC days, refunds and the balance the states read (DESIGN-COMPUTE §9.4, §9.9, §9.13)
   ttl: "as compute-1; the account for the network's life, and a deleted network's closed account with its lifetime totals and pruned sums until its last day row goes. Keep the first charge day with the account. A live hold preserves these rows and the days. With no open operation or unbooked settlement, compute_rollup_day prunes the account, totals and sums in the same transaction as the last day, at most 400 days and a day after deletion (QD-1700)"
   owner: DESIGN-COMPUTE §14.6 (§9.4, §9.13)
 compute-4:
@@ -34104,7 +34106,7 @@ Every statement in sidecar/design/PLAN.md (381 lines), traced to the sections th
 
 ## Appendix G. Server-visible metadata list
 
-§2.8 holds `metadata_list.yml` (v90, updated 2026-12-23 for [owner decision 1149](#od-1149). `ur`'s releases are on the sidecar repository, so ext-17, GitHub,
+§2.8 holds `metadata_list.yml` (v91, updated 2026-12-23 for [owner decision 1149](#od-1149). `ur`'s releases are on the sidecar repository, so ext-17, GitHub,
 # also sees `ur update`'s daily read, and ext-11, Cloudflare in front of ur.io, no longer does.
 # Each row gives service, store), the list the product promises: URnetwork's servers never receive plaintext content or keys, in any mode, and see only the values it names (D-TRUST-4), with two bounded exceptions, the platform report listener and the support conversation (§2.8). This appendix no longer copies it, so the two cannot drift. The list has 121 rows, 5 of them withdrawn: connect-1 to connect-5, api-1 to api-15 and api-17, sock-1 to sock-5, evs-1 to evs-30, gkm-1 to gkm-10, tls-1 to tls-5, cert-1 and cert-2, dns-1 and dns-2, smtp-1 to smtp-7, mx-1 to mx-4, ops-1 to ops-3, ext-1 to ext-17, compute-1 to compute-12 and support-1 to support-3; api-12, evs-20, gkm-3, ext-2 and ext-9 are withdrawn and keep their ids, so citations resolve.
 
