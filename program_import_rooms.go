@@ -145,19 +145,30 @@ func (self *ProgramImportRooms) wrappedProvisionSource() EnclaveProvisionSource 
 	return self.EnclaveProvisionSource
 }
 
-// Opens a stream to the import's daemon, for this person's device and enclave alone.
+// Opens a stream to the import's daemon, for this person's device and enclave alone. The source answers the client the
+// incarnation enrolled as, which is not its Sidecar's id: the client's Hello says whose it is.
 func (self *ProgramImportRooms) openRoom(ctx context.Context, target EnclaveLifecycleTarget) (net.Conn, error) {
-	dispatcher, peerId, err := self.RoomPeer(ctx, target)
+	dispatcher, clientId, err := self.RoomPeer(ctx, target)
 	if err != nil {
 		return nil, err
 	}
 	identity := self.args.Device.Identity()
 	state, stateErr := self.args.Device.verifiedConfigState()
-	if dispatcher == nil || peerId != target.SidecarId || identity == nil || stateErr != nil ||
-		!modelEnclavePair(state, identity.SidecarId, peerId, self.args.clock.Now()) {
+	if dispatcher == nil || identity == nil || stateErr != nil || !modelEnclavePair(state, identity.SidecarId, target.SidecarId, self.args.clock.Now()) {
 		return nil, ErrProgramImportUnavailable
 	}
-	return dispatcher.OpenStream(ctx, peerId, &StreamOpenRequest{Target: programImportRoomTarget, EndsWithSession: true})
+	peer, err := (&subprotocolSocketOpener{subprotocol: dispatcher}).verify(ctx, clientId)
+	if err != nil {
+		return nil, err
+	}
+	if peer == nil || peer.Restricted || peer.Admission == nil || peer.SidecarId != target.SidecarId {
+		return nil, ErrProgramImportUnavailable
+	}
+	stream, err := dispatcher.OpenStream(ctx, clientId, &StreamOpenRequest{Target: programImportRoomTarget, EndsWithSession: true})
+	if err != nil {
+		return nil, err
+	}
+	return stream, nil
 }
 
 func (self *ProgramImportRooms) keeperCard(ctx context.Context, enclaveId Id) (*EnclaveKeeperCard, error) {
