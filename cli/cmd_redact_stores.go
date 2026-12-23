@@ -15,9 +15,6 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-// The most files one harness asks about one by one: 12, past which one question names them all, each listed above it.
-const urRedactionStoreQuestionCount = 12
-
 // What a store is, in the words of the sentence it stands in.
 var urRedactionStoreWords = map[string]string{
 	sidecar.RedactionStoreTranscript:    "session transcript",
@@ -40,6 +37,7 @@ var urRedactionStoreReasons = map[string]string{
 	sidecar.RedactionStoreReasonLinked:     "it is linked from another place",
 	sidecar.RedactionStoreReasonSize:       "it is too large",
 	sidecar.RedactionStoreReasonPermission: "ur may not replace it",
+	sidecar.RedactionStoreReasonSealed:     "after you answered it came to stand in a model's reasoning, which its provider sealed, so that session may not resume once it is masked",
 }
 
 // A store as the person reads it: whose it is, what it is, and where.
@@ -71,6 +69,13 @@ func urRedactionStoreLine(store *sidecar.RedactionStore) string {
 		}
 		return fmt.Sprintf("Waiting: %s is in use. It will be rewritten once its session ends.", line)
 	case sidecar.RedactionStoreRefused:
+		switch store.Reason {
+		case sidecar.RedactionStoreReasonGone:
+			return fmt.Sprintf("Not changed: %s was moved or removed before it could be rewritten. If it was moved, it still holds it: run %s to look again.",
+				line, urRedactionStoresCommand(store.EntryIds))
+		case sidecar.RedactionStoreReasonSealed:
+			return fmt.Sprintf("Not changed: %s still holds it, and %s. To answer for that, run %s.", line, urRedactionStoreReasons[store.Reason], urRedactionStoresCommand(store.EntryIds))
+		}
 		return fmt.Sprintf("Not changed: %s still holds it, and %s.", line, urRedactionStoreReasons[store.Reason])
 	default:
 		line = fmt.Sprintf("Also in %s: %s.", line, urRedactionPlaces(store.Count))
@@ -93,9 +98,11 @@ func urRedactionStores(ctx context.Context, cli *urCli, network string, entryIds
 	if view == nil {
 		return nil
 	}
-	for !view.Checked && (0 < view.Remaining || view.Stores == nil) {
+	for looks := 0; !view.Checked && (0 < view.Remaining || view.Stores == nil); looks += 1 {
 		next := &sidecar.RedactionStoresView{}
-		cli.printf("Looking through the harnesses' own files on this device.\n")
+		if looks == 0 {
+			cli.printf("Looking through the harnesses' own files on this device.\n")
+		}
 		if err := cli.callDaemon(ctx, sidecar.RedactionsDaemonMethodStores, &sidecar.RedactionsStoresParams{Network: network, EntryIds: entryIds}, false, next); err != nil {
 			return err
 		}
@@ -126,9 +133,10 @@ func urRedactionStores(ctx context.Context, cli *urCli, network string, entryIds
 		cli.printf("Some of the harnesses' files could not be read, so more may hold it.\n")
 	}
 	accepted := []string{}
+	questionCount := sidecar.DefaultScrubStoreSettings().QuestionCount
 	for _, name := range names {
 		stores := offered[name]
-		if urRedactionStoreQuestionCount < len(stores) {
+		if questionCount < len(stores) {
 			confirmed, err := confirmOnTty(cli, fmt.Sprintf("Redact there too, in all %d of %s's files above?", len(stores), name))
 			if err != nil {
 				return err
