@@ -401,16 +401,6 @@ func TestEvsDropHistoryRemovedBoundaryAndItsCancel(t *testing.T) {
 		NotBeforeMs: pushed.NotBefore.UnixMilli(), State: protocol.EvsDropState_EVS_DROP_PENDING,
 	}}
 	server.stateLock.Unlock()
-	cancelled, err := writer.repo.CancelDrop(context.Background(), &EvsCancelDropArgs{DropId: pushed.DropId})
-	if err != nil {
-		t.Fatal(err)
-	}
-	drops = capture.drops(t)
-	cancel := drops[len(drops)-1].Drop.History
-	if cancel.GetAction() != 2 || !bytes.Equal(cancel.GetCancelsDropId(), pushed.DropId.Bytes()) || cancel.GetCancelsVersion() != pushed.Version ||
-		cancel.GetNotBeforeMs() != 0 || cancelled.DropVersion != pushed.Version || len(drops[len(drops)-1].Changes) != 0 {
-		t.Fatalf("the cancel's body %v", cancel)
-	}
 	// within the margin of the window's end: refused here, nothing sent
 	server.stateLock.Lock()
 	server.drops[0].NotBeforeMs = writer.test.client.clock.Now().Add(30 * time.Second).UnixMilli()
@@ -421,6 +411,19 @@ func TestEvsDropHistoryRemovedBoundaryAndItsCancel(t *testing.T) {
 	}
 	if len(capture.drops(t)) != sent {
 		t.Fatalf("a late cancel sent")
+	}
+	server.stateLock.Lock()
+	server.drops[0].NotBeforeMs = pushed.NotBefore.UnixMilli()
+	server.stateLock.Unlock()
+	cancelled, err := writer.repo.CancelDrop(context.Background(), &EvsCancelDropArgs{DropId: pushed.DropId})
+	if err != nil {
+		t.Fatal(err)
+	}
+	drops = capture.drops(t)
+	cancel := drops[len(drops)-1].Drop.History
+	if cancel.GetAction() != 2 || !bytes.Equal(cancel.GetCancelsDropId(), pushed.DropId.Bytes()) || cancel.GetCancelsVersion() != pushed.Version ||
+		cancel.GetNotBeforeMs() != 0 || cancelled.DropVersion != pushed.Version || len(drops[len(drops)-1].Changes) != 0 {
+		t.Fatalf("the cancel's body %v", cancel)
 	}
 }
 
