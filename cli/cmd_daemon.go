@@ -734,6 +734,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	autoSpawned, _ := options.Bool("--auto-spawned")
 	ephemeral, _ := options.Bool("--ephemeral")
 	log := newUrStderrLogger(cli.stderr)
+	defer sidecar.SetProcessLogger(log)()
 	// a cloud VM's first start, its options checked before anything starts (cloud_boot.go)
 	cloudBoot, err := urCloudBootProvider(options, os.Geteuid(), cloudBootSerialWrite)
 	if err != nil {
