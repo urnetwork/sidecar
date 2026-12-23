@@ -676,41 +676,6 @@ func (self *SidecarInstance) createKeychainWithLock(networkId Id) (*keychain, er
 	return opened, nil
 }
 
-// The person confirmed re-enrollment as a new device after a loss of U (D-CORE-15). Only Lost allows
-// this: a Locked or Failed store deletes nothing. Everything under the lost U goes, and so does the
-// old instance id, so no item of the old key store can be read as this one's. Identity is recorded until
-// the last step, so a kill here is still a loss, and the person confirms again.
-func (self *SidecarInstance) ConfirmNewDevice() error {
-	self.operationLock.Lock()
-	defer self.operationLock.Unlock()
-	if self.state.Value() != SidecarInstanceLost {
-		return errNothingLost
-	}
-	if err := self.removeTreeWithLock(networkTreeName + "/"); err != nil {
-		return err
-	}
-	self.forgetWrap(unlockWrapPath)
-	if err := self.backend.Remove(unlockWrapPath); err != nil {
-		return err
-	}
-	if err := self.backend.SyncDirectory(unlockWrapPath); err != nil {
-		return err
-	}
-	instanceId := NewId()
-	err := self.editDocumentWithLock(func(document *sidecarStateDocument) error {
-		document.InstanceId = instanceId
-		document.MachineIdHash = stateMachineIdHash(instanceId, self.machineId)
-		document.NetworkRecords = []SidecarNetworkRecord{}
-		document.PassAttemptMillis = nil
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	self.state.Set(SidecarInstanceLocked)
-	return nil
-}
-
 // Retains a lost network after the trusted host checked the person's confirmation, for the person whose it is. Use the
 // Sidecar's StartOverAsNewDevice entry for its lifecycle and confirmation checks.
 func (self *SidecarInstance) ConfirmNewNetworkDevice(networkId Id, signIn SidecarSignIn) error {
