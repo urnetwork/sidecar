@@ -9,8 +9,8 @@
 //	          network store's would be listed: at a start, a foreground and a tier change, and every
 //	          Storage.Device.ListenersListInterval. The island's own log there is nothing to join, and neither is none
 //	first     while api holds no log, the listeners list says whether the network has a network store. That one moves up
-//	          first, since merges move islands alone, so this island's own whole move is offered only where none is
-//	          listed (proposeStoreUpgrade). A list that fails says nothing, and holds nothing back
+//	          first, since merges move islands alone, so this island's own whole move is offered only once a list named
+//	          none (proposeStoreUpgrade). A list that fails says nothing, and holds nothing back
 //	read      the whole log is verified as a listed store's is (storage_join_verify.go), under the Genesis api served,
 //	          which names this network. api's word for it is no more than a listing's: the candidate waits for the
 //	          person
@@ -102,12 +102,13 @@ func (self *Sidecar) storageJoinHostedList(ctx context.Context, settings *Sideca
 	return self.storageJoinDecide(ctx, kept, false, networkEntries, islandEntries, now, settings, device)
 }
 
-// Whether the last list named a network store of another device's, live or not.
-func (self *Sidecar) storageJoinNetworkListed() bool {
+// Whether this device's island may be the network's first store to move up: a list ran, and the last named no network
+// store of another device's, live or not.
+func (self *Sidecar) storageJoinIslandFirst() bool {
 	join := self.storageJoin()
 	join.stateLock.Lock()
 	defer join.stateLock.Unlock()
-	return join.networkEntries != 0
+	return join.lists != 0 && join.networkEntries == 0
 }
 
 // The hosted log as api serves it, verified. Nil where it is the log of own, and nil and true where api holds none.
