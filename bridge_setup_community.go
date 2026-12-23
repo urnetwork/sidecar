@@ -43,6 +43,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -182,6 +183,7 @@ func (self *Sidecar) HandForwardingCommunity(ctx context.Context, networkId Id, 
 		run.incomplete("tier")
 		return result, fmt.Errorf("%w: %w", ErrForwardingCommunityIncomplete, err)
 	}
+	causes := []string{}
 	for _, part := range []struct {
 		name string
 		hand func(ctx context.Context, handle *StorageStoreHandle) error
@@ -197,10 +199,11 @@ func (self *Sidecar) HandForwardingCommunity(ctx context.Context, networkId Id, 
 		}
 		if err := part.hand(ctx, handle); err != nil {
 			run.incomplete(part.name)
+			causes = append(causes, fmt.Sprintf("%s: %v", part.name, err))
 		}
 	}
 	if 0 < len(result.Incomplete) {
-		return result, fmt.Errorf("%w: %v", ErrForwardingCommunityIncomplete, result.Incomplete)
+		return result, fmt.Errorf("%w: %v: %s", ErrForwardingCommunityIncomplete, result.Incomplete, strings.Join(causes, "; "))
 	}
 	return result, nil
 }
@@ -887,13 +890,19 @@ func forwardingCommunityHandPaired(ctx context.Context, peers []PairedPeer, sett
 	leftCount := max(0, len(peers)-settings.PairedMaxCount)
 	peers = peers[:len(peers)-leftCount]
 	// asked at once, so one device that is off costs the run its own bound alone
-	signed := make([][]byte, len(peers))
+	signed, refusals := make([][]byte, len(peers)), make([]error, len(peers))
 	answers := sync.WaitGroup{}
 	for i, peer := range peers {
 		answers.Go(func() {
 			askCtx, cancel := context.WithTimeout(ctx, settings.PairedReachTimeout)
 			defer cancel()
-			if answer, err := reach(askCtx, peer.SidecarId); err == nil && answer != nil {
+			answer, err := reach(askCtx, peer.SidecarId)
+			switch {
+			case err != nil:
+				refusals[i] = err
+			case answer == nil || len(answer.Signed) == 0:
+				refusals[i] = errors.New("its answer is not signed")
+			default:
 				signed[i] = answer.Signed
 			}
 		})
@@ -921,8 +930,12 @@ func forwardingCommunityHandPaired(ctx context.Context, peers []PairedPeer, sett
 	if err := send(ctx, page, answeredCount); err != nil {
 		return err
 	}
-	if silentCount != 0 || leftCount != 0 {
-		return fmt.Errorf("%d paired devices did not answer and %d did not fit", silentCount, leftCount)
+	if silentCount != 0 {
+		first := slices.IndexFunc(refusals, func(err error) bool { return err != nil })
+		return fmt.Errorf("%d paired devices did not answer and %d did not fit, first %s: %w", silentCount, leftCount, peers[first].SidecarId, refusals[first])
+	}
+	if leftCount != 0 {
+		return fmt.Errorf("%d paired devices did not fit", leftCount)
 	}
 	return nil
 }
