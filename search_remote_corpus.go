@@ -426,7 +426,7 @@ func (self *searchEngineRemoteView) openRef(ctx context.Context, ask searchRemot
 		probe: searchProbeOf(snapshot.Versions()), keys: keys, searchableSinceSeconds: searchSearchableSinceSeconds(nowMs, repo.SearchableAge),
 	}
 	if engine.args.Local != nil {
-		opened.local = engine.args.Local(repo.RepoId, ref.RefId, snapshot.Pin().Version)
+		opened.local = engine.args.Local(repo.RepoId, ref.RefId, ref.coveredVersion(snapshot.Pin()))
 	}
 	if err := opened.joinTail(ctx, companion); err != nil {
 		snapshot.Release()

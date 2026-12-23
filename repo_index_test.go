@@ -3,6 +3,7 @@
 package sidecar_test
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -217,5 +218,113 @@ func repoIndexCheckNames(t *testing.T, names map[string]*sidecar.FileName, pushC
 	}
 	if len(missing) != 0 {
 		t.Errorf("%d of %d files have no name, the first %s", len(missing), pushCount*fileCount, missing[0])
+	}
+}
+
+// `ur evs index rebuild` (§11.14's settings and rebuild rows): a device that reads a git repo builds ur/index whole from
+// every branch, though no push was ever indexed, and what was removed or moved since is not in it. A find then says
+// nothing is left to index.
+func TestIndexRebuildOfAGitRepo(t *testing.T) {
+	world, writer, index, push := newRepoIndexWorld(t, false)
+	index.Deafen()
+	kept, moved, gone := "# Roasting\n\nRest the beans a day.\n", "Pour the darker roast second.\n", "An old price list.\n"
+	push(map[string]*string{"docs/roasting.md": &kept, "docs/pour.md": &moved, "prices.txt": &gone})
+	push(map[string]*string{"docs/pour.md": nil, "docs/pouring.md": &moved, "prices.txt": nil})
+	paths := []string{"README.md", "docs/roasting.md", "docs/pour.md", "docs/pouring.md", "prices.txt"}
+	if horizon, live := index.Indexed(t, sidecar.EvsMainRefName, true, paths...); horizon != 0 || len(live) != 0 {
+		t.Fatalf("before the rebuild ur/index reaches %d and holds %v", horizon, live)
+	}
+
+	result, err := index.Repo().IndexRebuild(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Version == 0 || result.Skipped != "" || result.EntryCount != 3 {
+		t.Fatalf("the rebuild wrote %d documents at version %d, skipped %q", result.EntryCount, result.Version, result.Skipped)
+	}
+	horizon, live := index.Indexed(t, sidecar.EvsMainRefName, true, paths...)
+	if horizon != 3 || !slices.Equal(live, []string{"README.md", "docs/roasting.md", "docs/pouring.md"}) {
+		t.Fatalf("after the rebuild ur/index reaches %d and holds %v", horizon, live)
+	}
+	names, found := repoIndexNames(t, writer, world.RepoId(), true)
+	if found.Coverage != "" || names["docs/pouring.md"] == nil || names["docs/pour.md"] != nil || names["prices.txt"] != nil {
+		t.Fatalf("a find after the rebuild: %q, %v", found.Coverage, slices.Sorted(maps.Keys(names)))
+	}
+	status, err := index.Repo().IndexStatus(t.Context(), &sidecar.EvsIndexStatusArgs{Coverage: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	covered := []*sidecar.EvsIndexCoverage{}
+	for _, root := range status.Roots {
+		covered = append(covered, root.Coverage...)
+	}
+	if len(covered) != 1 || covered[0].Through != 3 || covered[0].IndexedThrough != 3 || covered[0].UnindexedCount != 0 {
+		t.Fatalf("the status after the rebuild says %+v", covered)
+	}
+	// asked for by the branch's name or as the companion it is the same index, and no other ref has one here
+	for _, args := range []*sidecar.EvsIndexRebuildArgs{{RefName: sidecar.EvsMainRefName}, {Companion: true}} {
+		again, err := index.Repo().IndexRebuild(t.Context(), args)
+		if err != nil || again.RefId != result.RefId || again.EntryCount != 3 {
+			t.Fatalf("the rebuild asked with %+v: %+v, %v", args, again, err)
+		}
+	}
+}
+
+// The same of a repo of plain folders, whose main keeps its own index: files pushed by a device that wrote none are
+// found by their words after it, and ur/index, which covers git refs alone, has nothing to build. Outside the format 2
+// gate nothing is written.
+func TestIndexRebuildOfPlainFolders(t *testing.T) {
+	settings := gitTestWorldSettings(t)
+	settings.Format2 = true
+	world := evsgit.NewWorld(t, settings)
+	writer := world.Device("writer", nil)
+	index := sidecar.NewRepoIndexForTest(t, writer.Client, writer.SidecarId, world.RepoId(), true)
+	for _, writes := range [][]*sidecar.EvsPathWrite{
+		{{Path: "notes/rest.md", Content: strings.NewReader("Rest the beans a day.\n")}, {Path: "prices.txt", Content: strings.NewReader("An old price list.\n")}},
+		{{Path: "prices.txt", Remove: true}},
+	} {
+		if _, err := index.Repo().WritePaths(t.Context(), &sidecar.EvsWritePathsArgs{Writes: writes}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	admitted := false
+	writer.Client.SetFormat2Source(func() bool { return admitted })
+	if _, err := index.Repo().IndexRebuild(t.Context(), nil); !errors.Is(err, sidecar.ErrEvsFormatUnsupported) {
+		t.Fatalf("a rebuild outside the format 2 gate: %v", err)
+	}
+	admitted = true
+	result, err := index.Repo().IndexRebuild(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, live := index.Indexed(t, sidecar.EvsMainRefName, false, "notes/rest.md", "prices.txt"); result.Version == 0 || !slices.Equal(live, []string{"notes/rest.md"}) {
+		t.Fatalf("the rebuild at version %d left %v", result.Version, live)
+	}
+	if _, err := index.Repo().IndexRebuild(t.Context(), &sidecar.EvsIndexRebuildArgs{Companion: true}); !errors.Is(err, sidecar.ErrEvsIndexNoRef) {
+		t.Fatalf("a rebuild of ur/index of plain folders: %v", err)
+	}
+}
+
+// A git push's documents are searchable on the device that made it from its commit on (§11.14's companion row, "its own
+// device searches the journal meanwhile"): each changed file, a tombstone for each file that went, nothing the push left
+// alone, and none of it once the index a search holds covers the push.
+func TestRepoIndexKeepsAGitPushsDocumentsForLocalSearches(t *testing.T) {
+	_, _, index, push := newRepoIndexWorld(t, false)
+	kept, first, second := "Rest the beans a day.\n", "Pour the darker roast second.\n", "Pour the darker roast first.\n"
+	push(map[string]*string{"rest.md": &kept, "pour.md": &first, "old.md": &first})
+	local := index.KeepLocal()
+	push(map[string]*string{"pour.md": &second, "old.md": nil})
+	if held := local(t, sidecar.EvsMainRefName, 0, "README.md", "rest.md", "pour.md", "old.md"); !slices.Equal(held, []string{"pour.md", "-old.md"}) {
+		t.Fatalf("the push's documents: %v", held)
+	}
+	if err := index.Companion(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, live := index.Indexed(t, sidecar.EvsMainRefName, true, "rest.md", "pour.md", "old.md"); !slices.Equal(live, []string{"rest.md", "pour.md"}) {
+		t.Fatalf("ur/index holds %v", live)
+	}
+	// the first push came before both of these
+	if held := local(t, sidecar.EvsMainRefName, 3, "pour.md", "old.md"); held != nil {
+		t.Fatalf("past version 3: %v", held)
 	}
 }

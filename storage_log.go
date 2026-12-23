@@ -752,6 +752,11 @@ func (self *ConfigSequencer) Tip(ctx context.Context, id Id) (*bridge.AuthPin, e
 	if err := self.readable(ctx, network); err != nil {
 		return nil, err
 	}
+	return self.storedTip(ctx, id)
+}
+
+// Tip's read, for a caller that holds the network.
+func (self *ConfigSequencer) storedTip(ctx context.Context, id Id) (*bridge.AuthPin, error) {
 	var last uint64
 	if err := self.walkPositions(ctx, id, 0, func(n uint64) (bool, error) {
 		last = n
@@ -1246,7 +1251,8 @@ func (self *ConfigSequencer) AppendTickSpaced(ctx context.Context, id Id, tick *
 }
 
 // The page after a position includes the Genesis on a first read and every
-// base's rows. Pages never return a tip beyond the entries they contain.
+// base's rows. Pages never return a tip beyond the entries they contain, or
+// beyond the position asked where they contain none.
 func (self *ConfigSequencer) Read(ctx context.Context, id Id, after uint64) (*ConfigProjection, error) {
 	return self.read(ctx, id, after, true, nil)
 }
@@ -1260,9 +1266,10 @@ func (self *ConfigSequencer) ReadEntries(ctx context.Context, id Id, after uint6
 // order until the page's entry or byte limit, a hidden or just-pruned entry,
 // or the end. authorize, when set, first judges the caller against the
 // caught-up state. A base's rows the store no longer holds are left out. The
-// tip is the last entry's; with nothing past after it is the entry there, as a
-// holder's route names it (planRead), and none where the log ends before it, so
-// a caller tells a log it holds whole from one that lacks what it holds.
+// tip is the last entry's; with nothing past after it is the entry there, or,
+// where the log ends before it, the store's own newest, as a holder's route
+// names them (planRead), so a caller tells a log it holds whole from one that
+// lacks what it holds, which was rolled back (§7.9's restore row).
 func (self *ConfigSequencer) read(ctx context.Context, id Id, after uint64, withRows bool, authorize func(*ConfigState) error) (*ConfigProjection, error) {
 	network, err := self.acquire(ctx, id)
 	if err != nil {
@@ -1342,6 +1349,8 @@ func (self *ConfigSequencer) read(ctx context.Context, id Id, after uint64, with
 		}
 		if err == nil {
 			projection.Tip = held.pin
+		} else if projection.Tip, err = self.storedTip(ctx, id); err != nil {
+			return nil, err
 		}
 	}
 	return projection, nil

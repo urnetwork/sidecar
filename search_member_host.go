@@ -25,6 +25,8 @@ type memberSearchHost struct {
 	syncer    *SearchSync
 	// Ends what ties the engine to its client's hints and to this device's own pushes; set with engine.
 	stopWrites func()
+	// Filled when a round found a git-mode ref, whose index is another ref (learnGit); nil hears of none.
+	learned chan struct{}
 
 	mailSyncLock sync.Mutex
 	// Ends with the read of the mail table that searches started (syncMail); nil where none runs.
@@ -38,7 +40,7 @@ func (self *Sidecar) BindMemberSearch(ctx context.Context, clients func() (*EvsC
 	if clients == nil {
 		return
 	}
-	host := &memberSearchHost{running: self, ctx: ctx, clients: clients}
+	host := &memberSearchHost{running: self, ctx: ctx, clients: clients, learned: make(chan struct{}, 1)}
 	search := self.searchOf()
 	search.stateLock.Lock()
 	search.member = host
@@ -180,6 +182,9 @@ type memberSearchSource struct {
 	policy     *SearchPolicy
 	followLock sync.Mutex
 	followed   map[[2]Id]bool
+	// The git-mode refs a round found, whose text is searched through ur/index: a ref's mode never changes, and a restart
+	// learns it again. Under followLock.
+	git map[[2]Id]bool
 	// Leases a newly followed index; nil keeps none. The leases held are under followLock.
 	lease  func(repoId Id, ref *SearchScopeRef) *memberSearchLease
 	leases map[[2]Id]*memberSearchLease
@@ -476,13 +481,43 @@ func memberSearchCompanion(kind protocol.RepoKind) bool {
 	return indexRunCardLog(kind) || kind == protocol.RepoKind_REPO_KIND_RECORD
 }
 
-// Returns the physical cache ref of a verified stream. Other content refs have their own index.
+// Notes that a round found a git-mode ref, and has the scope looked at again.
+func (self *memberSearchSource) learnGit(repo, ref Id) {
+	learned := func() bool {
+		self.followLock.Lock()
+		defer self.followLock.Unlock()
+		key := [2]Id{repo, ref}
+		if self.git[key] {
+			return false
+		}
+		if self.git == nil {
+			self.git = map[[2]Id]bool{}
+		}
+		self.git[key] = true
+		return true
+	}()
+	if learned {
+		select {
+		case self.host.learned <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// Whether a round found the ref in git mode.
+func (self *memberSearchSource) isGit(repo, ref Id) bool {
+	self.followLock.Lock()
+	defer self.followLock.Unlock()
+	return self.git[[2]Id{repo, ref}]
+}
+
+// Returns the physical cache ref of a verified stream or git-mode ref. Other content refs have their own index.
 func (self *memberSearchSource) indexId(repo, ref Id) Id {
 	state := self.state()
 	if state == nil || state.Repo(repo) == nil {
 		return Id{}
 	}
-	if !memberSearchCompanion(state.Repo(repo).GetKind()) {
+	if !memberSearchCompanion(state.Repo(repo).GetKind()) && !self.isGit(repo, ref) {
 		return ref
 	}
 	key, err := self.refKey(repo)
@@ -512,7 +547,8 @@ func (self *memberSearchSource) refs(repo *SearchScopeRepo, unrestricted bool, l
 			return
 		}
 		ref := &SearchScopeRef{RefId: id, Name: name, Default: def, Unbuilt: true}
-		if memberSearchCompanion(repo.Kind) {
+		ref.git = self.isGit(repo.RepoId, id)
+		if memberSearchCompanion(repo.Kind) || ref.git {
 			ref.Companion = true
 			ref.indexRef, err = EvsRefId(key, EvsIndexRefName)
 			if err != nil {
@@ -686,6 +722,8 @@ func (self *memberSearchSource) follow(repo *SearchScopeRepo, ref *SearchScopeRe
 	local := self.host.running.searchOf().local
 	if !ref.Companion {
 		local.cover(repo.RepoId, indexId, held.Version)
+	} else if ref.git {
+		local.cover(repo.RepoId, ref.RefId, memberStreamIndexedThrough(snapshot.manifest, ref))
 	}
 	// a page and a hit stand while the ref stays where the search found it
 	opened := *pin
@@ -719,7 +757,7 @@ func (self *memberSearchSource) follow(repo *SearchScopeRepo, ref *SearchScopeRe
 		// one index serves every stream: what it holds of another says nothing of this one
 		ref.indexedThrough = memberStreamIndexedThrough(snapshot.manifest, ref)
 		ref.Unbuilt = ref.indexedThrough == 0
-		ref.heldWhole = !repo.ReceiptRequired
+		ref.heldWhole = !ref.git && !repo.ReceiptRequired
 	}
 	return nil
 }
@@ -745,7 +783,7 @@ func memberStreamIndexedThrough(manifest *SearchManifest, ref *SearchScopeRef) u
 	return through
 }
 
-// How many versions of a file-mode ref past heldVersion, the version its searched index is whole at, this device knows
+// How many versions of a file-mode or git-mode ref past heldVersion, the version its searched index is whole at, this device knows
 // of and cannot search: through its pin, which its own reads and pushes move, or the newest hint, less its own pushes
 // the local layer holds (§16.10's coverage row; owner decision 450). A record log's streams are counted by none: their
 // index's rows name what they cover, and an entry no index takes would read as a change still to come.
@@ -799,6 +837,7 @@ func (self *memberSearchHost) run() {
 		case <-self.ctx.Done():
 			return
 		case <-wake:
+		case <-self.learned:
 		case <-foregroundChange:
 			foreground, changed := self.running.SearchForeground()
 			foregroundChange = changed
