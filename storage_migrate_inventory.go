@@ -109,6 +109,11 @@ func storageMigrateUnkeyed(err error) bool {
 	return IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING)
 }
 
+// Whether a count's answer says that the store holds nothing of a vault: none listed, or it never got its first key.
+func storageMigrateHoldsNone(objectCount int64, err error) bool {
+	return err == nil && objectCount == 0 || storageMigrateUnkeyed(err)
+}
+
 // The objects a store holds of repoId, and their bytes.
 func storageMigrateCountObjects(ctx context.Context, client *EvsClient, repoId Id) (int64, int64, error) {
 	objectCount, byteCount := int64(0), int64(0)
@@ -138,7 +143,7 @@ func (self *StorageMigrationEngine) countRepos(ctx context.Context, source Stora
 	for _, repo := range repos {
 		copied := repo.clone()
 		objectCount, byteCount, err := storageMigrateCountObjects(countCtx, client, repo.RepoId)
-		if leaveEmptyVaults && repo.Vault && (err == nil && objectCount == 0 || storageMigrateUnkeyed(err)) {
+		if leaveEmptyVaults && repo.Vault && storageMigrateHoldsNone(objectCount, err) {
 			continue
 		}
 		if err != nil {

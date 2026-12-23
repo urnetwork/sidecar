@@ -308,6 +308,27 @@ func TestStorageMoveCountsItsReposAsItIsRecorded(t *testing.T) {
 	}
 }
 
+// A vault holds nothing where the store lists no object of it or says it never got a key; any other refusal says no such
+// thing, so a sign-out's review and a merge name that vault.
+func TestAVaultWithNoKeyHoldsNothing(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		objectCount int64
+		err         error
+		none        bool
+	}{
+		{name: "nothing listed", none: true},
+		{name: "an object", objectCount: 1},
+		{name: "no key yet", err: &EvsError{Code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING}, none: true},
+		{name: "not found", err: &EvsError{Code: protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND}},
+		{name: "no answer", err: ErrStorageStoreUnreachable},
+	} {
+		if have := storageMigrateHoldsNone(test.objectCount, test.err); have != test.none {
+			t.Errorf("%s: holds nothing: %t", test.name, have)
+		}
+	}
+}
+
 // An island's merge leaves out a vault its source holds nothing of, and records nothing where that was all; one the
 // source refuses to list, a vault with anything in it, any other empty repo and a whole move's empty vault stay.
 func TestStorageMoveLeavesAnEmptyVaultOut(t *testing.T) {

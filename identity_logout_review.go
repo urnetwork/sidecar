@@ -146,8 +146,9 @@ func (self *Sidecar) logoutInboxes(state *ConfigState, sidecarId Id) []*InboxKey
 	return inboxes
 }
 
-// Whether this device's store in use lists no object of a vault, so no statement of any of its refs either. False
-// where the store does not answer that, so the review names the vault.
+// Whether this device's store in use holds nothing of a vault: it lists no object, so no statement of any of its refs
+// either, or the vault an app has just made has no key yet. False where the store does not answer that, so the review
+// names the vault.
 func (self *Sidecar) logoutVaultEmpty(vaultId Id) bool {
 	client := self.EvsClient()
 	if client == nil {
@@ -160,7 +161,7 @@ func (self *Sidecar) logoutVaultEmpty(vaultId Id) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	objectCount, _, err := storageMigrateCountObjects(ctx, client, vaultId)
-	return err == nil && objectCount == 0
+	return storageMigrateHoldsNone(objectCount, err)
 }
 
 // The repos whose only copy sidecarId holds: with the current store here, every repo of the network but a vault that
