@@ -1035,6 +1035,21 @@ func TestCaseCloseSurprisesTellsWhatTheCaseCaused(t *testing.T) {
 		{"a watchdog", func(surprises *CaseSurprises) {
 			surprises.LogLine("exchange", "I1221 10:00:00.000000 1 transport.go:1] [peerconn]teardown stalled for 5s at close")
 		}, "watchdog from exchange"},
+		{"a panic a service recovered from", func(surprises *CaseSurprises) {
+			surprises.LogLine("services", `I1221 10:00:00.000000 1 trace.go:188] Unexpected error: {"error":"no rows"}`)
+		}, `error from services: I1221 10:00:00.000000 1 trace.go:188] Unexpected error: {"error":"no rows"}`},
+		{"a daemon that says little", func(surprises *CaseSurprises) { surprises.DaemonLine("daemon", "I ready, and Errors are none") }, ""},
+		{"a daemon's error", func(surprises *CaseSurprises) { surprises.DaemonLine("daemon", "E the store is down") }, "error from daemon: E the store is down"},
+		{"a daemon's error by glog", func(surprises *CaseSurprises) {
+			surprises.DaemonLine("daemon", "E1221 10:00:00.000000 1 run.go:1] the store is down")
+		}, "error from daemon: E1221"},
+		{"a panic a daemon recovered from", func(surprises *CaseSurprises) {
+			surprises.DaemonLine("daemon", `W Unexpected error: {"error":"no rows"}`)
+		}, `error from daemon: W Unexpected error: {"error":"no rows"}`},
+		{"a daemon that ended in a panic", func(surprises *CaseSurprises) { surprises.DaemonLine("daemon", "panic: no rows") }, "error from daemon: panic: no rows"},
+		{"a daemon's watchdog", func(surprises *CaseSurprises) {
+			surprises.DaemonLine("daemon", "W [peerconn]teardown stalled for 5s at close")
+		}, "watchdog from daemon"},
 		{"an alarm", func(surprises *CaseSurprises) { surprises.Alarm("phone", "evs_alarm", "the store lost a pack") }, "alarm from phone: evs_alarm the store lost a pack"},
 		{"an alarm the case caused", func(surprises *CaseSurprises) {
 			surprises.Expect("the case tears a pack", CaseSurpriseAlarm, "evs_alarm", 1, 1)
