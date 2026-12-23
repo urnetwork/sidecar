@@ -351,6 +351,19 @@ func (self *storageComponent) reconcile() {
 	self.sidecar.islandPairings().syncListen()
 }
 
+// The island's log stands, which names the devices this one is paired with. A start opens the store before that, reads
+// no pairing and lists nothing, and the next limits answer is a refresh interval away: until then a peer that unpaired
+// this device while its app was closed could not tell it, and its app would show it paired. The listing asks the
+// platform, so it is made off the follower's goroutine.
+func (self *storageComponent) followerStanding() {
+	self.stateLock.Lock()
+	open := !self.closed && self.networkId != nil && self.service != nil
+	self.stateLock.Unlock()
+	if open {
+		go self.sidecar.islandPairings().syncListen()
+	}
+}
+
 // Sets D-PROTO-25's restricted sessions by the mode: on for Community's island and network modes, off for hosted,
 // which every unknown mode reads as (StorageMode). Nothing where the Sidecar has no switch.
 func (self *storageComponent) applyRestrictedSessions() {
