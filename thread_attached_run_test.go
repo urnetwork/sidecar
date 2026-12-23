@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -326,6 +327,10 @@ func newThreadAttachedCheckout(t *testing.T, change string) (*Harness, *ThreadSt
 	if change == "folder" {
 		source = ThreadSource{Kind: ThreadSourceFolder, Folder: root}
 	}
+	if change == "run" {
+		run, agent := NewId(), NewId()
+		source = ThreadSource{Kind: ThreadSourceRun, RunId: &run, AgentId: &agent, SidecarId: &target.Device, Harness: "ur"}
+	}
 	thread := &Thread{Kind: ThreadKindWork, What: ThreadWhatUnmerged, Title: "work", Source: source, OpenedMillis: store.Now().UnixMilli() - 1,
 		Where: ThreadWhere{Repository: root, Branch: "work", Oid: &oid}}
 	if change == "save changes" {
@@ -352,6 +357,42 @@ func TestThreadAttachedFinishFolder(t *testing.T) {
 }
 
 // A fresh session still has to complete the approved command sequence.
+func TestThreadAttachedFinishOfARunsBranch(t *testing.T) {
+	checkThreadAttachedFinish(t, "run")
+}
+
+// A run's work with no folder of this device behind it has no session to go to.
+func TestThreadAttachedTargetOfARun(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, agent, device, other := NewId(), NewId(), NewId(), NewId()
+	oid, err := evsGitOidDecodeHex([]byte(strings.Repeat("a", 40)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name       string
+		repository string
+		holder     Id
+		err        error
+	}{
+		{name: "a folder of this device", repository: root, holder: device},
+		{name: "a folder that is gone", repository: filepath.Join(root, "gone"), holder: device, err: ErrThreadNoSession},
+		{name: "a repository in EVS", repository: "ur://home/app", holder: device, err: ErrThreadNoSession},
+		{name: "another device's folder", repository: root, holder: other, err: ErrThreadNoSession},
+	} {
+		target, err := threadAttachedTarget(&ThreadVersion{EntryId: NewId(), WriterSidecarId: device, Thread: &Thread{Id: NewId(), Kind: ThreadKindWork,
+			What: ThreadWhatUnmerged, State: ThreadStateOpen, Title: "work",
+			Source: ThreadSource{Kind: ThreadSourceRun, RunId: &run, AgentId: &agent, SidecarId: &test.holder, Harness: "ur"},
+			Where:  ThreadWhere{Repository: test.repository, Branch: "work", Oid: &oid}}})
+		if !errors.Is(err, test.err) || err == nil && (target.Repository != root || target.Session != "" || target.Harness != "" || target.Device != device) {
+			t.Errorf("%s: %+v, %v", test.name, target, err)
+		}
+	}
+}
+
 func TestThreadAttachedFinishFreshSession(t *testing.T) {
 	checkThreadAttachedFinish(t, "fresh")
 }
@@ -481,7 +522,7 @@ func checkThreadAttachedFinish(t *testing.T, name string) {
 		t.Fatal("missing guarded execution", getErr, *approvals, driver.starts, driver.stops, err)
 	}
 	switch name {
-	case "single", "batch", "folder", "fresh", "drifted", "save changes":
+	case "single", "batch", "folder", "run", "fresh", "drifted", "save changes":
 		if err != nil || final.Thread.State != ThreadStateFinished || driver.pushes != 1 || driver.checksRun != 2 ||
 			(driver.approvals == 0) != (name == "batch") || len(driver.commands) != len(step.Commands()) {
 			t.Fatal("unverified finish", driver.pushes, driver.checksRun, driver.approvals, err)
