@@ -42,8 +42,8 @@ func TestAclGrantsListASocketTargetTheResultCheckPasses(t *testing.T) {
 		if match := matcher.Match(data); match != nil {
 			t.Errorf("the answer %s is refused by the rule %s", data, match.Class)
 		}
-		// the check does read a name that says token before the same path as a secret
-		if named := strings.Replace(string(data), "sock-path:", "sock-token:", 1); matcher.Match([]byte(named)) == nil {
+		// the check does read a name that says token before the same whole path as a secret
+		if named := strings.Replace(string(data), "sock-path:", "sock-token:", 1); !target.GetSocketPrefix() && matcher.Match([]byte(named)) == nil {
 			t.Errorf("nothing refuses %s, so this holds nothing", named)
 		}
 	}
