@@ -26,6 +26,7 @@ type templateAgentTestContainer struct {
 	tree      map[string]string
 	commands  []string
 	folders   []string
+	entered   [][]string
 }
 
 // Advertise the fixed workspace layout, so the environment is inventoried as on an enclave.
@@ -52,6 +53,7 @@ func (self *templateAgentTestContainer) Exec(ctx context.Context, spec *EnclaveC
 	if command != harnessEnvironmentProbe && !slices.Contains(spec.Argv, "-n") {
 		self.commands = append(self.commands, command)
 		self.folders = append(self.folders, spec.Dir)
+		self.entered = append(self.entered, slices.Clone(spec.Argv))
 	}
 	process.exit(0)
 	return process, nil
@@ -219,6 +221,21 @@ func TestProgramTemplateAgentTurns(t *testing.T) {
 		t.Fatalf("a run of one turn came to %+v, error %v", result, err)
 	}
 	if outcome := templateRunOutcome("Guardrails", result, err); outcome.State != ProgramTemplateRunStopped || outcome.Words != "Guardrails: stopped at its turn limit; nothing was pushed" {
+		t.Fatalf("its result is %+v", outcome)
+	}
+}
+
+// A call the run's budget has no room for is never sent, and the run says which limit stopped it.
+func TestProgramTemplateAgentBudget(t *testing.T) {
+	first := harnessToolsCall([3]string{"call-1", harnessToolBash, `{"command":"suppress"}`})
+	first.events[len(first.events)-2].Usage.ChargeNanoUsd = harnessRunBudgetTestCharge
+	ctx, run, work, world := newTemplateAgentTest(t, first, harnessTextCall("Done."))
+	work.agent.origin.runNanoUsd = harnessRunBudgetTestWorstCase + harnessRunBudgetTestCharge/2
+	result, err := run.run(ctx)
+	if !errors.Is(err, ErrProgramScheduledStopped) || result.tree != nil || len(world.router.made()) != 1 {
+		t.Fatalf("a run without room for a second call came to %+v after %d calls, error %v", result, len(world.router.made()), err)
+	}
+	if outcome := templateRunOutcome("Guardrails", result, err); outcome.State != ProgramTemplateRunStopped || outcome.Words != "Guardrails: stopped at its budget; nothing was pushed" {
 		t.Fatalf("its result is %+v", outcome)
 	}
 }

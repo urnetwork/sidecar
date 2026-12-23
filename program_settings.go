@@ -102,6 +102,7 @@ type ProgramSettings struct {
 	// no value, so a program that asks an input cannot run.
 	RunInputMaxByteCount int
 	// Bounds of the branch and pull request a template's run delivers (§41.12).
+	TemplateEval     *ProgramTemplateEvalSettings
 	TemplateDelivery *ProgramTemplateDeliverySettings
 	// Age a program can appear in Recent. Zero disables Recent.
 	RecentWindow time.Duration
@@ -297,6 +298,7 @@ func DefaultProgramSettings() *ProgramSettings {
 		FinishQueueMaxCount:        256,
 		FinishPendingMaxCount:      64,
 
+		TemplateEval:     DefaultProgramTemplateEvalSettings(),
 		TemplateDelivery: DefaultProgramTemplateDeliverySettings(),
 
 		TemplateResultMaxByteCount:        32 * 1024,

@@ -227,7 +227,7 @@ func (self *templateRun) startRow(ctx context.Context, tree map[string]string, c
 		return nil, 0, err
 	}
 	pin := self.pins[check.Tool+"@"+check.Version]
-	env := map[string]string{"DO_NOT_TRACK": "1", "CI": "true", "GOTOOLCHAIN": "local", "GOTELEMETRY": "off", "CARGO_NET_OFFLINE": "true", "UV_OFFLINE": "1", "NEXT_TELEMETRY_DISABLED": "1", "PIP_DISABLE_PIP_VERSION_CHECK": "1", "HF_HUB_DISABLE_TELEMETRY": "1", "OTEL_SDK_DISABLED": "true"}
+	env := templateCheckEnvironment()
 	checkCtx, cancel := context.WithTimeout(ctx, time.Duration(check.Seconds)*time.Second+more)
 	defer cancel()
 	output, exit, err := self.work.CheckTree(checkCtx, self.guard.checked(tree, check), check, pin, env)
