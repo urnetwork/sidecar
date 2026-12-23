@@ -8,7 +8,9 @@
 // period ended are ended and renewed from the balance where it covers them, and those that end within the warning and
 // that available can't cover owe their notice once (controller.ComputeEnclaveReserveRenewRun). Renewing a month from
 // the balance is auto-renew's kind of work, so it rides this job's minute rather than a job of its own; a failure there
-// is logged and leaves the months to the next pass, never holding back a top-up.
+// is logged and leaves the months to the next pass, never holding back a top-up. So do the plans bought where another
+// store billed one already (§48.6; controller.ComputeOtherPlanRun): the other's renewal turned off, and the network's
+// plan's next bill moved past its paid days, what a store failed tried again after a wait.
 
 package work
 
@@ -42,6 +44,13 @@ func ComputeAutoRenewTask(ctx context.Context, settings *model.ComputeLedgerSett
 		}
 		if err != nil {
 			computeJobLog().Infof("[compute_auto_renew] months: %v", err)
+		}
+		others, err := controller.ComputeOtherPlanRun(operator.GlobalEnv(), ctx, settings)
+		if others != nil {
+			computeJobLog().Infof("[compute_auto_renew] other plans: %d due, %d stopped, %d moved, %d failed", others.DueCount, others.StoppedCount, others.MovedCount, others.FailedCount)
+		}
+		if err != nil {
+			computeJobLog().Infof("[compute_auto_renew] other plans: %v", err)
 		}
 	}
 	result, err := controller.ComputeAutoRenewRun(operator.GlobalEnv(), ctx, settings, cursor)

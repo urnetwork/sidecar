@@ -71,9 +71,11 @@ func (self *Harness) workspaceArgs() *harnessWorkspaceArgs {
 	host := self.appHost()
 	if host == nil {
 		return &harnessWorkspaceArgs{Clock: self.clock, Parent: self.workspaceParent, CapByteCount: self.workspaceCap,
-			volume: harnessVolumeObserver{rate: &self.workspaceRate, parent: self.workspaceParent, clock: self.clock}}
+			RecountInterval: self.settings.WorkspaceRecountInterval,
+			volume:          harnessVolumeObserver{rate: &self.workspaceRate, parent: self.workspaceParent, clock: self.clock}}
 	}
-	args := &harnessWorkspaceArgs{Clock: self.clock, Parent: host.WorkspaceDirectory(), CapByteCount: harnessLegWorkspaceByteCount(self.settings)}
+	args := &harnessWorkspaceArgs{Clock: self.clock, Parent: host.WorkspaceDirectory(), CapByteCount: harnessLegWorkspaceByteCount(self.settings),
+		RecountInterval: self.settings.WorkspaceRecountInterval}
 	if args.Parent == "" {
 		args.Parent = self.workspaceParent
 	}

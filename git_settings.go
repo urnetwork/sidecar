@@ -115,6 +115,10 @@ type GitSettings struct {
 	// The most merge bases one merge folds into a virtual base: 64. git folds any number; a history with more is
 	// refused rather than merged at unbounded cost.
 	MergeBaseCount int
+	// How many more commits a walk reads once every one left is older than each it found on one side alone, for
+	// commits whose clocks were behind (git_history_walk.go): 5, git's SLOP. More finds what a slower clock hid, at
+	// one object read each.
+	HistorySlopCount int
 
 	// GIT-M13-07's tool and ur git (§13.6). The most of a command's text, stdout and stderr together, the git tool and
 	// git.run return: 256 KiB, the cut said at its end.
@@ -131,22 +135,80 @@ type GitSettings struct {
 	// The device's packed store (§52.2; git_store.go). The largest pack index read whole: 64 MiB, some two million
 	// objects; a larger one is searched on disk.
 	PackIndexCacheByteCount int64
+	// A clone of every path leaves history's file contents to their first read, but for a repo kept offline: false, and
+	// true on a phone (Q-JJ-8).
+	CloneLazy bool
+	// The most objects of a pack an upkeep lists to join it or prune it: 16 million. A larger one is left as it stands,
+	// as one with a .keep is.
+	PackObjectCount int64
 	// The resolved objects one command keeps for the deltas that follow: 64 MiB, and 16 MiB on a phone. Non-positive
 	// keeps none.
 	PackCacheByteCount int64
 	// The longest delta chain a read follows: 4,095, the longest git writes.
 	PackReadChainCount int
-	// Our own packing. The earlier objects each is tried against: 10, git's default, and 4 on a phone; non-positive
-	// writes every object whole.
+	// Our own packing. The earlier objects each is tried against: 4, whose packs are at most a tenth larger than those
+	// of git's 10 and take half the time to find; non-positive writes every object whole.
 	PackTryCount int
 	// The longest chain it writes: 50, git's default.
 	PackChainCount int
-	// The most content the tries hold at once: 64 MiB, and 16 MiB on a phone.
+	// The most memory the tries hold at once, all workers together, an object counted twice for the index or the deltas
+	// made of it: 64 MiB, and 16 MiB on a phone and in a page. An object over a quarter of it is written whole, streamed.
 	PackWindowByteCount int64
-	// The largest object a delta is tried for: 16 MiB, and 4 MiB on a phone. A larger one is written whole, streamed.
+	// The largest object a delta is tried for: 16 MiB, and 4 MiB on a phone and in a page. A larger one is written
+	// whole, streamed.
 	PackDeltaObjectByteCount int64
+	// The most processors a fetch's packing takes, each a part of the objects of at least so many bytes: 4, and 16 MiB;
+	// 1 on a phone and in a page.
+	PackWorkerCount   int
+	PackPartByteCount int64
 	// zlib's level in a pack: 6, git's default.
 	PackCompressionLevel int
+	// What a command adds to the store of fewer objects than this stays loose there: 100, git's unpackLimit; more are
+	// written as a pack. Non-positive packs everything.
+	StoreLooseObjectCount int
+	// The bytes of objects a fetch spools to a file, undeflated, before it packs them: 256 MiB, and 64 MiB on a phone.
+	StoreSpoolByteCount int64
+	// The files of promised blobs a table keeps before a fetch joins them: 16; and the most bytes one is read whole
+	// where its file system reads no other way: 64 MiB. Non-positive never joins, and reads none whole.
+	PromisedFileCount     int
+	PromisedFileByteCount int64
+	// The worktrees of a repo whose files a checkout shares blocks with where the file system can: 4; and the smallest
+	// file it asks for: 4 KiB, a block, under which nothing is saved. Non-positive counts share with none.
+	StoreCloneSourceCount int
+	StoreCloneByteCount   int64
+	// How long a command waits for another's hold on the store, asking again each interval: 2 minutes, and 20 ms.
+	StoreLockTimeout      time.Duration
+	StoreLockPollInterval time.Duration
+	// How long after the pack directory's own time a listing of it is trusted: 2 seconds, the coarsest time a file
+	// system keeps.
+	StoreRefreshMargin time.Duration
+	// The loose objects and their bytes past which a store packs them: 2,000, and 64 MiB; and the packs past which it
+	// joins the small ones: 50. Non-positive never does.
+	StoreLoosePackCount     int
+	StoreLoosePackByteCount int64
+	StorePackCount          int
+	// The least bytes of a pack that is joined with others as large whatever their number: 4 MiB, and 1 MiB on a phone.
+	// A clone of more than one spool leaves such packs, each with a whole copy of what the others hold too, while what
+	// a small fetch brings waits for StorePackCount, so it is not written again and again. Non-positive joins none so.
+	StoreJoinByteCount int64
+	// The commit-graph is written again once packs newer than it hold an object for each so many commits it names: 4,
+	// so many small fetches do not each read the history to write it. A walk reads a commit it lacks as an object.
+	StoreGraphCommitCount int64
+	// How often a connected device looks at its stores for what is due: 5 minutes; non-positive never does.
+	StoreUpkeepInterval time.Duration
+	// The largest delta a store's upkeep reads whole where the system git packed it, a file past FileByteCount that a
+	// mount took: 512 MiB, git's core.bigFileThreshold, past which it makes none. A file that stands whole is streamed
+	// at any size. What is no more than FileByteCount holds the upkeep to that limit too, as a container's store is.
+	StoreObjectByteCount int64
+	// How long an object no root reaches stays after it was written: 14 days, git's; and the time between two looks for
+	// such objects: 1 day.
+	StorePruneAge      time.Duration
+	StorePruneInterval time.Duration
+	// How long the objects of a worktree whose directory is gone stay, and a store none registers with: 30 days
+	// (Q-JJ-10).
+	StoreForgetAge time.Duration
+	// The most commits a registration walks to leave out tips another reaches: 100,000.
+	StoreTipWalkCount int
 }
 
 // The component's defaults, the only place one is set.
@@ -186,6 +248,7 @@ func DefaultGitSettings() *GitSettings {
 		MergeMarkerLengthStep: 2,
 		MergeHistogramCount:   64,
 		MergeBaseCount:        64,
+		HistorySlopCount:      5,
 
 		OutputByteCount:          256 * 1024,
 		UnsupportedNameCount:     256,
@@ -194,20 +257,53 @@ func DefaultGitSettings() *GitSettings {
 		ReflogByteCount: 16 * 1024 * 1024,
 
 		PackIndexCacheByteCount:  64 * 1024 * 1024,
+		PackObjectCount:          16 * 1000 * 1000,
 		PackCacheByteCount:       64 * 1024 * 1024,
 		PackReadChainCount:       4095,
-		PackTryCount:             10,
+		PackTryCount:             4,
 		PackChainCount:           50,
 		PackWindowByteCount:      64 * 1024 * 1024,
 		PackDeltaObjectByteCount: 16 * 1024 * 1024,
+		PackWorkerCount:          4,
+		PackPartByteCount:        16 * 1024 * 1024,
 		PackCompressionLevel:     6,
+		StoreLooseObjectCount:    100,
+		StoreSpoolByteCount:      256 * 1024 * 1024,
+		PromisedFileCount:        16,
+		PromisedFileByteCount:    64 * 1024 * 1024,
+		StoreCloneSourceCount:    4,
+		StoreCloneByteCount:      4 * 1024,
+		StoreLockTimeout:         2 * time.Minute,
+		StoreLockPollInterval:    20 * time.Millisecond,
+		StoreRefreshMargin:       2 * time.Second,
+		StoreLoosePackCount:      2000,
+		StoreLoosePackByteCount:  64 * 1024 * 1024,
+		StorePackCount:           50,
+		StoreJoinByteCount:       4 * 1024 * 1024,
+		StoreGraphCommitCount:    4,
+		StoreUpkeepInterval:      5 * time.Minute,
+		StoreObjectByteCount:     512 * 1024 * 1024,
+		StorePruneAge:            14 * 24 * time.Hour,
+		StorePruneInterval:       24 * time.Hour,
+		StoreForgetAge:           30 * 24 * time.Hour,
+		StoreTipWalkCount:        100000,
 	}
 	if runtime.GOOS == "ios" || runtime.GOOS == "android" {
-		// a phone packs in less memory (§52.2's packing row)
-		settings.PackCacheByteCount = 16 * 1024 * 1024
-		settings.PackTryCount = 4
-		settings.PackWindowByteCount = 16 * 1024 * 1024
-		settings.PackDeltaObjectByteCount = 4 * 1024 * 1024
+		// a phone keeps file contents once they are read (Q-JJ-8)
+		settings.CloneLazy = true
+	}
+	if runtime.GOOS == "ios" || runtime.GOOS == "android" || runtime.GOOS == "js" {
+		settings.packLight()
 	}
 	return settings
+}
+
+// Packs in the memory of a phone or a page's Worker, on one processor (§52.2's packing row).
+func (self *GitSettings) packLight() {
+	self.PackCacheByteCount = 16 * 1024 * 1024
+	self.PackWindowByteCount = 16 * 1024 * 1024
+	self.PackDeltaObjectByteCount = 4 * 1024 * 1024
+	self.PackWorkerCount = 1
+	self.StoreSpoolByteCount = 64 * 1024 * 1024
+	self.StoreJoinByteCount = 1024 * 1024
 }

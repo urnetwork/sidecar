@@ -151,6 +151,9 @@ func threadEvidenceOf(thread *Thread, scan *ThreadScanResult) (ThreadState, *Thr
 			if thread.What == ThreadWhatUnpushed && where.Branch == scan.DefaultBranch {
 				return evidence(ThreadEvidencePushed, "pushed")
 			}
+			if thread.What == ThreadWhatUnpushed && scan.Changes != nil {
+				return cleared("its commits are listed as jj changes")
+			}
 			return 0, nil
 		}
 		// the branch is gone: its tip decides
@@ -179,12 +182,48 @@ func threadEvidenceOf(thread *Thread, scan *ThreadScanResult) (ThreadState, *Thr
 		case !read && where.Worktree != "" && where.Worktree != scan.Repository:
 			return cleared("the worktree was removed")
 		}
+	case ThreadWhatChange:
+		return threadChangeEvidenceOf(thread, scan)
 	case ThreadWhatStash:
 		if where.Oid != nil && !scan.Stashes[*where.Oid] {
 			return cleared("the stash was applied or dropped")
 		}
 	}
 	return 0, nil
+}
+
+// threadEvidenceOf for a jj repository's work: a change by the refs that reach its commit now, a workspace's files by
+// whether jj has recorded them.
+func threadChangeEvidenceOf(thread *Thread, scan *ThreadScanResult) (ThreadState, *ThreadClose) {
+	where := &thread.Where
+	if scan.Changes == nil || scan.Changes[where.Message] {
+		return 0, nil
+	}
+	evidence, text := ThreadEvidenceCleared, "rewritten or abandoned in jj"
+	switch {
+	case where.Message != "":
+		if where.Oid == nil {
+			break
+		}
+		switch tip := scan.Tips[*where.Oid]; {
+		case tip.InDefault:
+			evidence, text = ThreadEvidenceReachable, "merged into "+scan.DefaultBranch
+		case tip.Pushed:
+			evidence, text = ThreadEvidencePushed, "pushed"
+		}
+	case where.Worktree == "":
+		text = "the changes are listed one by one"
+	default:
+		clean, read := scan.Worktrees[where.Worktree]
+		if read && !clean {
+			return 0, nil
+		}
+		text = "jj recorded the files"
+		if !read {
+			text = "the workspace was removed"
+		}
+	}
+	return ThreadStateFinished, &ThreadClose{By: ThreadCloserEvidence, Evidence: evidence, Text: text}
 }
 
 // The store's clock's time, for a close's.

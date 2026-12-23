@@ -36,10 +36,12 @@ func TestFileFindFolderBoundary(t *testing.T) {
 	parent := t.TempDir()
 	home := filepath.Join(parent, "home")
 	work := filepath.Join(home, "work")
-	if err := os.MkdirAll(filepath.Join(work, ".git"), 0700); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{".git", ".jj"} {
+		if err := os.MkdirAll(filepath.Join(work, name), 0700); err != nil {
+			t.Fatal(err)
+		}
 	}
-	for _, denied := range []string{home, parent, filepath.Join(work, ".git"), "relative"} {
+	for _, denied := range []string{home, parent, filepath.Join(work, ".git"), filepath.Join(work, ".jj"), "relative"} {
 		if _, err := fileFolderPath(denied, home); err == nil {
 			t.Fatalf("accepted %q", denied)
 		}
@@ -51,6 +53,47 @@ func TestFileFindFolderBoundary(t *testing.T) {
 		if _, err := fileFolderPath(link, home); err == nil {
 			t.Fatal("accepted a link")
 		}
+	}
+}
+
+// A jj workspace with no git beside it is indexed as a folder: by its ignore files, its own directory left out
+// (DESIGN-THIRD-PASS.md 52.5).
+func TestFileFindFolderJjWorkspace(t *testing.T) {
+	folder := t.TempDir()
+	for name, body := range map[string]string{
+		".jj/repo/store/type": "git", ".jj/.gitignore": "/*\n", ".gitignore": "*.log\n", "notes.md": "notes", "build.log": "built",
+	} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(folder, name)), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(folder, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := os.OpenRoot(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	workspace := &harnessWorkspace{root: root}
+	if err := workspace.rescanNames("."); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := workspace.names.snapshot().candidates(".", DefaultFileFindSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ignored := map[string]bool{}
+	for _, row := range rows {
+		ignored[row.file.Path] = row.file.Ignored
+	}
+	if len(ignored) != 3 || ignored["notes.md"] || !ignored["build.log"] || ignored[".gitignore"] {
+		t.Fatalf("indexed %v", ignored)
+	}
+	batch := &fileFolderBatch{pending: make(chan struct{}, 1)}
+	batch.changed(".jj/repo/op_heads/heads/lock")
+	if dir := batch.take(); dir != "." {
+		t.Fatalf("jj's own files changed under %q", dir)
 	}
 }
 

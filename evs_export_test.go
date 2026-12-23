@@ -958,14 +958,14 @@ func TestExportUnchangedByReplayerOptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	evsTestReplay(t, repo, lazy.Objects(), &evsGitReplayOptions{resume: map[Id]*EvsGitReplayState{}, deferBlob: lazy.promisorTable().record}, EvsMainRefName, 0)
+	evsTestReplay(t, repo, lazy.Objects(), &evsGitReplayOptions{resume: map[Id]*EvsGitReplayState{}, deferBlob: lazy.promises.record}, EvsMainRefName, 0)
 	for _, oid := range exportOids {
 		wantKind, wantContent := exportObject(oid)
 		if wantKind == evsGitBlobKind {
 			if lazy.Objects().Local(oid) || !lazy.Objects().Promised(oid) {
 				t.Fatalf("blob %x held %v, promised %v", oid[:], lazy.Objects().Local(oid), lazy.Objects().Promised(oid))
 			}
-			locator, err := lazy.promisorTable().read(oid)
+			locator, err := lazy.promises.read(oid)
 			if err != nil || locator == nil || locator.Version == 0 || locator.Size != uint64(len(wantContent)) {
 				t.Fatalf("blob %x's locator %+v, %v", oid[:], locator, err)
 			}

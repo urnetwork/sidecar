@@ -465,10 +465,10 @@ func threadSessionRepositories(ctx context.Context, folder string) ([]string, er
 		if resolved, err := threadMonitorFolder(directory); err != nil || resolved != directory {
 			return nil, nil
 		}
-		if _, err := os.Lstat(filepath.Join(directory, ".git")); err == nil {
-			return []string{directory}, nil
-		} else if !os.IsNotExist(err) {
+		if held, err := threadHoldsRepository(directory); err != nil {
 			return nil, err
+		} else if held {
+			return []string{directory}, nil
 		}
 	}
 	return nil, nil

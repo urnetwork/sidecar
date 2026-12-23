@@ -41,6 +41,9 @@ type HarnessRemoteReply struct {
 	Agents       []HarnessManageAgent     `json:"agents,omitempty"`
 	List         *RemoteHarnessList       `json:"list,omitempty"`
 	Events       []json.RawMessage        `json:"events,omitempty"`
+	// of a watch: the seq that each agent's events come after. One asked from 0 that starts past 0 has earlier events which
+	// the other harness no longer keeps. An agent whose start is not known is not in it.
+	Starts map[string]uint64 `json:"starts,omitempty"`
 }
 
 // The ordinary root launch has no caller-selected profile, program or
@@ -516,6 +519,9 @@ func (self *harnessRemoteControlView) answer(ctx context.Context, answer *Harnes
 // abort. The management transport independently checks its role.
 func (self *harnessRemoteControlView) call(ctx context.Context, p *HarnessRemoteParams) (*HarnessRemoteReply, error) {
 	if !self.current(ctx) {
+		if self.link.missed() {
+			return nil, ErrHarnessRemoteMissed
+		}
 		if p.Operation == "events" && harnessRemoteBody(p.Body, &struct{}{}) && self.reconnecting(ctx) {
 			return &HarnessRemoteReply{Reconnecting: true}, nil
 		}
@@ -589,7 +595,7 @@ func (self *harnessRemoteControlView) call(ctx context.Context, p *HarnessRemote
 			}
 			options.Agents = []string{self.attached.String()}
 		}
-		err = self.link.watchLink(ctx, &options, self.deliver)
+		reply.Starts, err = self.link.watchLink(ctx, &options, self.deliver)
 	case "events":
 		if !harnessRemoteBody(p.Body, &struct{}{}) {
 			return nil, ErrHarnessRpcRefused

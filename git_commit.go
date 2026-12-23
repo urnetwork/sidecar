@@ -182,17 +182,11 @@ func (self *GitRepository) pushed(ctx context.Context, commit EvsGitOid) (bool, 
 	if err != nil {
 		return false, err
 	}
-	walker := newGitPushSource(self.objects)
-	for _, ref := range tracked {
-		reached, err := walker.reachedBy(ctx, commit, []EvsGitOid{ref.Oid})
-		if err != nil {
-			return false, err
-		}
-		if reached {
-			return true, nil
-		}
+	tips := make([]EvsGitOid, len(tracked))
+	for i, ref := range tracked {
+		tips[i] = ref.Oid
 	}
-	return false, nil
+	return newGitPushSource(self.objects).reachedBy(ctx, commit, tips)
 }
 
 // What an amend carries from the commit it replaces.

@@ -1,8 +1,11 @@
 //go:build !ios_extension && !sidecar_http
 
 // The verified local member scope an app's Team read publishes under (the sdk's SidecarTeam.MembersForMemberWithApi;
-// AN-86 of the Android needs), over the member replica an app opens or over ur daemon's own config follower, which
-// opens none: CaptureMemberTeamScope pins this device's committed enrollment (its network row, the
+// AN-86 of the Android needs), over the member replica an app opens. ur daemon opens none, so CaptureMemberTeamScope
+// refuses there; the daemon's team.read and member.review.* methods take the scope over the daemon's own config follower,
+// by the name captureDaemonMemberTeamScope, and nothing else does: opening an agent on another device, a device's
+// management, an enclave's tools and a program's export stay refused without a replica. A capture pins this device's
+// committed enrollment (its network row, the
 // opened keychain and the hash of its signed identity record, whose inner binding it verifies again), the standing
 // config client with its log and state, and the installed ConfigAuthority, and refuses unless the expected member is
 // the signed, consented member this device's admission names, an admission with no deadline and no revocation (a
@@ -59,8 +62,29 @@ type MemberTeamScope struct {
 	authorityEpoch  uint64
 }
 
-// Verifies that the expected member owns the active local enrollment.
+// Reads the member scope one named owner gives: a review that reads its scope again keeps the form it opened with.
+type memberTeamScopeCapture func(ctx context.Context, expectedMemberId Id) (*MemberTeamScope, error)
+
+// Verifies that the expected member owns the active local enrollment of this app's member replica. A Sidecar with no
+// replica is refused.
 func (self *Sidecar) CaptureMemberTeamScope(ctx context.Context, expectedMemberId Id) (*MemberTeamScope, error) {
+	return self.captureMemberTeamScopeFrom(ctx, expectedMemberId, func(owner connectionStatusOwner) *SidecarConfigFollower {
+		if owner.replica == nil {
+			return nil
+		}
+		return owner.replica.follower
+	})
+}
+
+// CaptureMemberTeamScope for ur daemon's own team.read and member.review.* methods, which check the person's own
+// control session first: where no replica is registered, the verified config is the daemon's own follower's.
+func (self *Sidecar) captureDaemonMemberTeamScope(ctx context.Context, expectedMemberId Id) (*MemberTeamScope, error) {
+	return self.captureMemberTeamScopeFrom(ctx, expectedMemberId, self.memberTeamFollower)
+}
+
+// The expected member's scope over the follower that followerOf names for the active owner, refused where it names none.
+func (self *Sidecar) captureMemberTeamScopeFrom(ctx context.Context, expectedMemberId Id,
+	followerOf func(owner connectionStatusOwner) *SidecarConfigFollower) (*MemberTeamScope, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -74,7 +98,7 @@ func (self *Sidecar) CaptureMemberTeamScope(ctx context.Context, expectedMemberI
 	if err != nil {
 		return nil, ErrMemberTeamScopeRefused
 	}
-	follower := self.memberTeamFollower(owner)
+	follower := followerOf(owner)
 	if follower == nil {
 		return nil, ErrMemberTeamScopeRefused
 	}

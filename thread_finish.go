@@ -117,12 +117,13 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 			runner = host.member()
 		}
 		if runner == nil {
-			d.preview.Blocked = ErrThreadNoSession.Error()
+			d.preview.block(ThreadBlockedNoSession, "", ErrThreadNoSession.Error())
 			return nil
 		}
 		step, err := runner.Inspect(ctx, v.clone(), practice)
 		if errors.Is(err, ErrThreadNoSession) {
-			d.preview.Blocked = fmt.Sprintf("Open Claude Code or another harness with sidecar on the device holding %s to finish this", t.Where.Repository)
+			d.preview.block(ThreadBlockedOpenHarness, t.Where.Repository,
+				fmt.Sprintf("Open Claude Code or another harness with sidecar on the device holding %s to finish this", t.Where.Repository))
 			return nil
 		}
 		if err != nil {
@@ -136,7 +137,7 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 		}
 		if step.Practice == "" {
 			d.preview.Need = "practice"
-			d.preview.Blocked = fmt.Sprintf("Merge into %s and push, or open a pull request?", step.Target)
+			d.preview.block(ThreadBlockedPractice, step.Target, fmt.Sprintf("Merge into %s and push, or open a pull request?", step.Target))
 			return nil
 		}
 		if err := GitCheckRefName(GitBranchPrefix + step.Target); err != nil {
@@ -151,7 +152,7 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 		}
 		if covered && !v.Flagged && !choice.Always {
 			d.work.standing[step.Thread] = true
-			d.preview.Lines = append(d.preview.Lines, step.Repository+" — Finish without asking")
+			d.preview.note(ThreadNote{Id: ThreadNoteStanding, Text: step.Repository}, step.Repository+" — Finish without asking")
 		}
 		key := threadRepositoryKey(step.Repository)
 		prior, found := previous[key]

@@ -353,7 +353,10 @@ func (self *harnessAgent) restoreWorkProgress() {
 // A view attaching later reads current state through the subscription handoff.
 func (self *harnessAgent) workObserved() bool {
 	harness := self.harness
-	if harness.observer != nil || harness.view.Load() != nil || harness.subscribers.hasListeners() {
+	if harness.observer != nil || harness.subscribers.hasListeners() {
+		return true
+	}
+	if view := harness.view.Load(); view != nil && view.watches(self.id) {
 		return true
 	}
 	for agent := self; agent != nil; agent = agent.parent {

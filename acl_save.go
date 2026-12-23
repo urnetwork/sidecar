@@ -18,6 +18,8 @@
 //	          new or changed resolve row with the member's role and devices, and the rules added and removed
 //	sign      AclSave, only from a person's confirmation (D-CORE-13), and only while the writer's head still holds the
 //	          policy and tables the preview was made on. A native confirmation binds the exact ref version and chain.
+//	who       an Owner's, an Admin's or a Network admin's config writer (§7.5's roles table; CheckAclPolicyWriter), asked
+//	          before a plan and again at the save; an IT admin's runs the tests and reads the change audit
 //
 // A rollback is a save of an older source: a new head at the next config_version, never a lower one (I-16). The change
 // audit is the config repo's signed head history, which AclLog lists from the verified log (QD-555).
@@ -736,8 +738,8 @@ func aclSavePreview(input *AclSaveInput, rows *protocol.AclRows, previousResolve
 }
 
 // Hands a planned head to the writer, which saves it and publishes its base: refused while a test fails, so the head
-// in force stays (D-ACL-9), and while the writer's head no longer holds what the plan stood on (ErrAclSaveStale).
-// Answers the base's pin.
+// in force stays (D-ACL-9), on a device whose member does not change the policy (CheckAclPolicyWriter), and while the
+// writer's head no longer holds what the plan stood on (ErrAclSaveStale). Answers the base's pin.
 func AclSave(ctx context.Context, writer *ConfigWriter, plan *AclSavePlan) (*bridge.AuthPin, error) {
 	if writer == nil || plan == nil || plan.PreviewOnly {
 		return nil, ErrAclSaveUnconfirmed
@@ -749,6 +751,9 @@ func AclSave(ctx context.Context, writer *ConfigWriter, plan *AclSavePlan) (*bri
 		state := writer.args.Client.State()
 		if state == nil || !proto.Equal(plan.basePin, state.Pin()) {
 			return nil, fmt.Errorf("%w: the signed network state changed", ErrAclSaveStale)
+		}
+		if err := CheckAclPolicyWriter(state, writer.args.SidecarId); err != nil {
+			return nil, err
 		}
 		for _, path := range aclSaveBasePaths {
 			if !head.sameFile(plan.BaseHead, path) {
@@ -816,7 +821,8 @@ func (self *ConfigClient) aclPolicyWriter() *ConfigWriter {
 	return self.ConfirmedWriter()
 }
 
-// This network's config writer, its verified state and its current head: what a save plans on.
+// This network's config writer, its verified state and its current head: what a save plans on, on a device whose member
+// may save the policy (CheckAclPolicyWriter).
 func (self *Sidecar) aclSaveContext(ctx context.Context, allowPreviewOnly bool) (*ConfigWriter, *ConfigState, *ConfigHeadTip, error) {
 	authority, ok := self.authority().(*ConfigAuthority)
 	if !ok {
@@ -841,8 +847,8 @@ func (self *Sidecar) aclSaveContext(ctx context.Context, allowPreviewOnly bool) 
 	if state == nil {
 		return nil, nil, nil, ErrAgentPlanNoState
 	}
-	if err := CheckConfigHeadWriter(state, sidecarId); err != nil {
-		return nil, nil, nil, fmt.Errorf("%w: %w", ErrConfigWriterNotWriter, err)
+	if err := CheckAclPolicyWriter(state, sidecarId); err != nil {
+		return nil, nil, nil, err
 	}
 	var tip *ConfigHeadTip
 	var err error

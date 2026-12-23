@@ -11,6 +11,9 @@
 //	          the checkout's first byte always follows the taint
 //	sparse    with a prefix, every blob is deferred to the promisor and only the prefix's are fetched, by the checkout;
 //	          the worktree is lazy from then on (git_sparse.go)
+//	lazy      so is a clone of every path where GitSettings.CloneLazy says so, as on a phone: the checkout fetches what
+//	          it writes, and history's contents are fetched when first read. A repo the person keeps offline is
+//	          fetched whole (DESIGN-COMPUTE §52.2, Q-JJ-8)
 //	empty     a branch evs does not hold yet leaves HEAD on it, unborn, as stock git clones an empty repository
 //	failure   a clone that fails removes what it made, as stock git's does, but never a taint it took
 //
@@ -84,6 +87,7 @@ func GitClone(ctx context.Context, args *GitCloneArgs) (*GitRepository, *GitClon
 	}
 	result, err := repository.cloneInto(ctx, branch, args.Evs)
 	if err != nil {
+		repository.Close()
 		gitRemoveAll(args.FileSystem, ".")
 		return nil, nil, err
 	}
@@ -94,6 +98,22 @@ func GitClone(ctx context.Context, args *GitCloneArgs) (*GitRepository, *GitClon
 func (self *GitRepository) cloneInto(ctx context.Context, branch string, evsArgs *GitEvsArgs) (*GitCloneResult, error) {
 	if err := self.Connect(evsArgs); err != nil {
 		return nil, err
+	}
+	if self.settings.CloneLazy && !self.state.Lazy {
+		remote, err := ParseGitRemoteUrl(self.state.Remote)
+		if err != nil {
+			return nil, err
+		}
+		kept, err := evsArgs.Evs.CacheKeptOffline(remote.RepoId)
+		if err != nil {
+			return nil, err
+		}
+		if !kept {
+			self.state.Lazy = true
+			if err := self.saveState(); err != nil {
+				return nil, err
+			}
+		}
 	}
 	fetched, err := self.Fetch(ctx, []string{branch})
 	if err != nil {

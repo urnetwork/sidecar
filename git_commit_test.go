@@ -159,7 +159,7 @@ func TestAmendRefusedAfterPush(t *testing.T) {
 		t: t, dir: worktree, fileSystem: fileSystem, settings: sidecar.DefaultGitSettings(),
 		committer: &sidecar.GitCommitter{ClientId: bundled.ClientId, Name: "bundled"},
 		connect: func(ctx context.Context, remote *sidecar.GitRemoteUrl) (*sidecar.GitEvsArgs, error) {
-			return &sidecar.GitEvsArgs{Evs: bundled.Client, Taint: func(ctx context.Context) error { return nil }}, nil
+			return &sidecar.GitEvsArgs{Evs: bundled.Client, Directory: worktree, Taint: func(ctx context.Context) error { return nil }}, nil
 		},
 	}
 	porcelain.write("b.txt", "b\n")

@@ -2,11 +2,14 @@
 
 // The worktree's object database (DESIGN-COMPUTE §13.4's workspace row, D-GIT-1; GIT-M13-01): git's own loose objects
 // under .git/objects/xx/, each zlib-deflated `<kind> <size>\0<content>` named by the SHA-1 of what it deflates, which
-// stock git reads as its own. Packs appear only in transfer (§13.4), so the store writes none and reads none.
+// stock git reads as its own. Its pushed history it borrows from the device's store for its repo, loose and packed
+// (git_store.go; §52.2), so a worktree writes no pack; one with no store to borrow keeps every object itself.
 //
 //	write    streamed through zlib into a temporary file in .git/objects, hashed as it goes, then renamed to its name
 //	         once its oid is known; an object the store holds already is not written again. A blob is held to
 //	         GitSettings.FileByteCount, a tree, commit or tag to ObjectByteCount, before a byte is written
+//	borrowed what the store holds is read only once admitted (git_admission.go): the worktree's refs reach it, or the
+//	         run is tainted first. Presence there is no more than that
 //	read     the header held to ObjectHeaderByteCount and its kind's limit, exactly its size inflated and nothing after
 //	         it, and its oid recomputed: a loose object that is not its oid, or holds trailing bytes, is refused, as
 //	         git's unpack_loose_rest refuses one
@@ -36,9 +39,12 @@ import (
 	"hash"
 	"io"
 	"io/fs"
+	"math"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // The directory the store keeps under .git.
@@ -47,6 +53,47 @@ const gitObjectsDirectory = ".git/objects"
 // A loose object that does not read: not deflated, a header that is not git's, a size it does not hold, trailing
 // bytes, or bytes that do not hash to its name.
 var ErrGitObjectCorrupt = errors.New("git: a loose object that does not read as its oid")
+
+// Deflates one object as a loose one is, its bytes gathered before they go to a file: the compressor hands them on 240
+// at a time, and takes over a megabyte that the next object uses again.
+type gitDeflater struct {
+	compressor *zlib.Writer
+	buffered   *bufio.Writer
+}
+
+// The deflaters no object is using.
+var gitDeflaters = sync.Pool{New: func() any {
+	// the level is one zlib has
+	compressor, _ := zlib.NewWriterLevel(io.Discard, zlib.BestSpeed)
+	return &gitDeflater{compressor: compressor, buffered: bufio.NewWriterSize(io.Discard, 64*1024)}
+}}
+
+// A deflater into out, which holds all of it once Close answers. One not closed is not used again.
+func gitDeflateTo(out io.Writer) *gitDeflater {
+	self := gitDeflaters.Get().(*gitDeflater)
+	self.buffered.Reset(out)
+	self.compressor.Reset(self.buffered)
+	return self
+}
+
+// See io.Writer.
+func (self *gitDeflater) Write(p []byte) (int, error) {
+	return self.compressor.Write(p)
+}
+
+// Writes the rest out and gives the deflater back.
+func (self *gitDeflater) Close() error {
+	if err := self.compressor.Close(); err != nil {
+		return err
+	}
+	if err := self.buffered.Flush(); err != nil {
+		return err
+	}
+	// it keeps no file a caller closed
+	self.buffered.Reset(io.Discard)
+	gitDeflaters.Put(self)
+	return nil
+}
 
 // What a store asks about blobs it does not hold yet: GIT-M13-02's promisor, nil for a store that holds every object.
 type gitPromisor interface {
@@ -62,6 +109,14 @@ type GitObjectStore struct {
 	fileSystem GitFileSystem
 	settings   *GitSettings
 	promisor   gitPromisor
+	// Whether an object is durable before it stands under its name, as the device's store has it.
+	durable bool
+	// The device's store the worktree borrows from and what of it this command may read, both nil for a worktree that
+	// keeps every object itself (git_borrow.go).
+	lent      *GitStore
+	admission *gitAdmission
+	// The commits the store's commit-graph named to this command's walks, which proves nothing of them (git_commit_graph.go).
+	graphNamed map[EvsGitOid]bool
 }
 
 // A store over the objects of the worktree on fileSystem.
@@ -83,23 +138,78 @@ func (self *GitObjectStore) kindLimit(kind string) int64 {
 	return self.settings.ObjectByteCount
 }
 
-// Whether the store holds oid as a loose object, not counting a promise.
+// The same loose objects with no limit to a blob's size: for moving and packing what a git with no such limit wrote.
+func (self *GitObjectStore) unlimited() *GitObjectStore {
+	settings := *self.settings
+	settings.FileByteCount = math.MaxInt64
+	return &GitObjectStore{fileSystem: self.fileSystem, settings: &settings, durable: self.durable}
+}
+
+// Whether the worktree holds oid itself, as a loose object, not counting a promise or what it borrows.
 func (self *GitObjectStore) Local(oid EvsGitOid) bool {
 	_, err := self.fileSystem.Lstat(gitObjectName(oid))
 	return err == nil
 }
 
-// Whether the store holds oid, as a loose object or by a promise (EvsGitObjectSink).
-func (self *GitObjectStore) HasGitObject(oid EvsGitOid) bool {
-	if self.Local(oid) {
-		return true
+// Whether the device's store holds oid, for a worktree that borrows one: nothing of who may read it.
+func (self *GitObjectStore) borrowed(oid EvsGitOid) bool {
+	if self.lent == nil {
+		return false
 	}
-	return self.promisor != nil && self.promisor.promised(oid)
+	held, err := self.lent.has(oid)
+	return err == nil && held
+}
+
+// Whether oid's bytes are on this device for this store to read: its own, or borrowed.
+func (self *GitObjectStore) here(oid EvsGitOid) bool {
+	return self.Local(oid) || self.borrowed(oid)
+}
+
+// Whether the store can answer oid: its own, borrowed or promised (EvsGitObjectSink). A replay asks gitReplayObjects
+// instead, for which what is merely borrowed is not held.
+func (self *GitObjectStore) HasGitObject(oid EvsGitOid) bool {
+	return self.here(oid) || self.promisor != nil && self.promisor.promised(oid)
 }
 
 // Whether oid is promised and not held.
 func (self *GitObjectStore) Promised(oid EvsGitOid) bool {
-	return self.promisor != nil && !self.Local(oid) && self.promisor.promised(oid)
+	return self.promisor != nil && !self.here(oid) && self.promisor.promised(oid)
+}
+
+// Admits an oid a person or an agent named, or a ref is to be set to, before anything is answered of it: nothing for
+// the worktree's own objects and those its refs reach, else the run's taint (git_admission.go).
+func (self *GitObjectStore) Admit(ctx context.Context, oid EvsGitOid) error {
+	if self.Local(oid) {
+		return nil
+	}
+	kind := evsGitBlobKind
+	if self.borrowed(oid) {
+		var err error
+		if kind, err = self.lent.kind(ctx, oid); err != nil {
+			return err
+		}
+	} else if self.promisor == nil || !self.promisor.promised(oid) {
+		return ErrEvsGitObjectMissing
+	}
+	if self.lent == nil {
+		return nil
+	}
+	return self.admission.admit(ctx, oid, kind)
+}
+
+// Whether oid is the worktree's own or its refs reach it, nothing tainted.
+func (self *GitObjectStore) Reached(ctx context.Context, oid EvsGitOid) (bool, error) {
+	if self.lent == nil || self.Local(oid) {
+		return true, nil
+	}
+	kind, err := self.lent.kind(ctx, oid)
+	if errors.Is(err, ErrEvsGitObjectMissing) {
+		kind, err = evsGitBlobKind, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return self.admission.reaches(ctx, oid, kind)
 }
 
 // Nothing: a loose object is readable once written (EvsGitObjectSink).
@@ -140,11 +250,7 @@ func (self *GitObjectStore) WriteGitObjectFrom(kind string, content io.Reader, s
 			self.fileSystem.Remove(temp)
 		}
 	}()
-	compressor, err := zlib.NewWriterLevel(file, zlib.BestSpeed)
-	if err != nil {
-		file.Close()
-		return EvsGitOid{}, err
-	}
+	compressor := gitDeflateTo(file)
 	objectHash := newEvsGitObjectHash(kind, size)
 	header := fmt.Appendf(nil, "%s %d\x00", kind, size)
 	if _, err := compressor.Write(header); err != nil {
@@ -164,12 +270,25 @@ func (self *GitObjectStore) WriteGitObjectFrom(kind string, content io.Reader, s
 		file.Close()
 		return EvsGitOid{}, err
 	}
+	if self.durable {
+		if err := file.Sync(); err != nil {
+			file.Close()
+			return EvsGitOid{}, err
+		}
+	}
 	if err := file.Close(); err != nil {
 		return EvsGitOid{}, err
 	}
 	oid := EvsGitOid(objectHash.Sum(nil))
 	if self.Local(oid) {
 		return oid, nil
+	}
+	if self.lent != nil {
+		if self.admission.known(oid) && self.borrowed(oid) {
+			// the store holds it, and what this worktree registers there keeps it
+			return oid, nil
+		}
+		self.admission.add(oid)
 	}
 	name := gitObjectName(oid)
 	if err := self.fileSystem.MkdirAll(path.Dir(name), 0o755); err != nil {
@@ -236,16 +355,57 @@ func (self *gitObjectReader) Close() error {
 	return self.file.Close()
 }
 
-// The object's kind, its size and its content to read: see the file header's read row. A blob the store does not
-// hold but holds a promise of is fetched first (GIT-M13-02); any other missing object is ErrEvsGitObjectMissing.
+// The object's kind, its size and its content to read: see the file header's read row. The worktree's own object goes
+// first, then the one it borrows, admitted before anything of it is answered, then a promised blob, fetched; any other
+// is ErrEvsGitObjectMissing.
 func (self *GitObjectStore) OpenGitObject(ctx context.Context, oid EvsGitOid) (string, int64, io.ReadCloser, error) {
-	file, err := self.fileSystem.Open(gitObjectName(oid))
-	if errors.Is(err, fs.ErrNotExist) && self.promisor != nil && self.promisor.promised(oid) {
-		if err := self.promisor.fetch(ctx, self, []EvsGitOid{oid}); err != nil {
+	kind, size, content, err := self.openHere(ctx, oid)
+	if !errors.Is(err, ErrEvsGitObjectMissing) || self.promisor == nil || !self.promisor.promised(oid) {
+		return kind, size, content, err
+	}
+	if self.lent != nil {
+		// a promise in the store's table is no more this worktree's than an object there is
+		if err := self.admission.admit(ctx, oid, evsGitBlobKind); err != nil {
 			return "", 0, nil, err
 		}
-		file, err = self.fileSystem.Open(gitObjectName(oid))
 	}
+	if err := self.promisor.fetch(ctx, self, []EvsGitOid{oid}); err != nil {
+		return "", 0, nil, err
+	}
+	return self.openHere(ctx, oid)
+}
+
+// The object from the worktree's own or the store it borrows, admitted; ErrEvsGitObjectMissing for neither.
+func (self *GitObjectStore) openHere(ctx context.Context, oid EvsGitOid) (string, int64, io.ReadCloser, error) {
+	kind, size, content, err := self.openLoose(oid)
+	if self.lent == nil {
+		return kind, size, content, err
+	}
+	if errors.Is(err, ErrEvsGitObjectMissing) {
+		if kind, size, content, err = self.lent.open(ctx, oid); err != nil {
+			return "", 0, nil, err
+		}
+		if err := self.admission.admit(ctx, oid, kind); err != nil {
+			content.Close()
+			return "", 0, nil, err
+		}
+	}
+	if err != nil || kind == evsGitBlobKind {
+		return kind, size, content, err
+	}
+	// what a commit, tree or tag names is admitted with it
+	defer content.Close()
+	buffer := bytes.NewBuffer(make([]byte, 0, size))
+	if _, err := io.Copy(buffer, content); err != nil {
+		return "", 0, nil, err
+	}
+	self.admission.names(kind, buffer.Bytes())
+	return kind, size, io.NopCloser(bytes.NewReader(buffer.Bytes())), nil
+}
+
+// The worktree's own object, its header read: ErrEvsGitObjectMissing for none.
+func (self *GitObjectStore) openLoose(oid EvsGitOid) (string, int64, io.ReadCloser, error) {
+	file, err := self.fileSystem.Open(gitObjectName(oid))
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", 0, nil, ErrEvsGitObjectMissing
 	}
@@ -316,7 +476,12 @@ func (self *GitObjectStore) ReadGitObject(ctx context.Context, oid EvsGitOid) (s
 // refuses a diff's base on each check as it did reading it whole; any other failure, the file system's, a fetch's or
 // out's, as it is. out may hold the bytes of a blob that then fails its check, which the caller drops.
 func (self *GitObjectStore) CopyBlob(ctx context.Context, oid EvsGitOid, out io.Writer) (int64, error) {
-	kind, size, reader, err := self.OpenGitObject(ctx, oid)
+	return gitCopyBlob(out, func() (string, int64, io.ReadCloser, error) { return self.OpenGitObject(ctx, oid) })
+}
+
+// CopyBlob over what open answers.
+func gitCopyBlob(out io.Writer, open func() (string, int64, io.ReadCloser, error)) (int64, error) {
+	kind, size, reader, err := open()
 	if err != nil {
 		return 0, gitBlobCheckFailed(err)
 	}
@@ -429,6 +594,45 @@ func (self *GitObjectStore) FetchPromised(ctx context.Context, oids []EvsGitOid)
 		return nil
 	}
 	return self.promisor.fetch(ctx, self, wanted)
+}
+
+// The objects here, its own and borrowed, that begin with prefix's first digitCount hexadecimal digits, two at least, up
+// to limit of each.
+func (self *GitObjectStore) candidates(prefix EvsGitOid, digitCount int, limit int) ([]EvsGitOid, error) {
+	oids, err := self.prefixed(prefix, digitCount, limit)
+	if err != nil || self.lent == nil {
+		return oids, err
+	}
+	borrowed, err := self.lent.prefixed(prefix, digitCount, limit)
+	if err != nil {
+		return nil, err
+	}
+	for _, oid := range borrowed {
+		if !slices.Contains(oids, oid) {
+			oids = append(oids, oid)
+		}
+	}
+	return oids, nil
+}
+
+// The loose objects here that begin with prefix's first digitCount hexadecimal digits, two at least, up to limit.
+func (self *GitObjectStore) prefixed(prefix EvsGitOid, digitCount int, limit int) ([]EvsGitOid, error) {
+	oids := []EvsGitOid{}
+	directory := hex.EncodeToString(prefix[:1])
+	entries, err := self.fileSystem.ReadDir(gitObjectsDirectory + "/" + directory)
+	if errors.Is(err, fs.ErrNotExist) {
+		return oids, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range entries {
+		oid, err := evsGitOidDecodeHex([]byte(directory + entry.Name()))
+		if err == nil && gitOidHasPrefix(oid, prefix, digitCount) && len(oids) < limit {
+			oids = append(oids, oid)
+		}
+	}
+	return oids, nil
 }
 
 // The SHA-1 of a blob's bytes as git hashes them.

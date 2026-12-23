@@ -61,13 +61,18 @@ func (self *SafetyApprovalSettingsReview) View() SafetyApprovalSettingsReviewVie
 // Reads the expected member's native vault for a proposed mode change.
 // Auto includes the current signed disclosure. Ask can be reviewed independently of the compute policy.
 func (self *Sidecar) ReviewSafetyApprovalSettings(ctx context.Context, expectedNetworkId, expectedMemberId Id, mode, locale string) (*SafetyApprovalSettingsReview, error) {
+	return self.reviewSafetyApprovalSettingsFrom(ctx, self.replicaSafetyApprovalSource(), expectedNetworkId, expectedMemberId, mode, locale)
+}
+
+// ReviewSafetyApprovalSettings over source: an app's own member replica, or what ur daemon's own review names.
+func (self *Sidecar) reviewSafetyApprovalSettingsFrom(ctx context.Context, source safetyApprovalSource, expectedNetworkId, expectedMemberId Id,
+	mode, locale string) (*SafetyApprovalSettingsReview, error) {
 	if expectedNetworkId == (Id{}) || expectedMemberId == (Id{}) || (mode != safetyApprovalModeAsk && mode != safetyApprovalModeAuto) {
 		return nil, fmt.Errorf("%w: network and member IDs and an ask or auto mode are required", ErrHarnessConfigEdit)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	source := self.safetyApprovalSourceHere()
 	scope, err := source.take()
 	if err != nil {
 		return nil, err
@@ -141,10 +146,16 @@ type safetyApprovalSource struct {
 	check   func(safetyApprovalScope) error
 }
 
-// An app's own replica where this Sidecar runs one, else the daemon's follower and its EVS component.
+// An app's own member replica, refused where this Sidecar runs none.
+func (self *Sidecar) replicaSafetyApprovalSource() safetyApprovalSource {
+	return safetyApprovalSource{take: self.safetyApprovalScope, check: self.checkSafetyApprovalScope}
+}
+
+// An app's own replica where this Sidecar runs one, else the daemon's follower and its EVS component. Only the daemon's
+// own reads and its member.review.auto_approvals name it.
 func (self *Sidecar) safetyApprovalSourceHere() safetyApprovalSource {
 	if self.MemberReplica() != nil {
-		return safetyApprovalSource{take: self.safetyApprovalScope, check: self.checkSafetyApprovalScope}
+		return self.replicaSafetyApprovalSource()
 	}
 	return safetyApprovalSource{
 		take:    self.daemonSafetyApprovalScope,

@@ -23,6 +23,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/urnetwork/sidecar"
 )
 
@@ -151,14 +153,47 @@ func (self *testUrComputer) kill(signal syscall.Signal) {
 	}
 }
 
-// Waits until count processes of this computer's run.
+// Waits for the processes of this computer's past count to end. At least count run: a start answers once its daemon does.
 func (self *testUrComputer) awaitProcessCount(count int) {
 	self.t.Helper()
-	for end := time.Now().Add(urTestTimeout); len(self.pids()) != count; time.Sleep(5 * time.Millisecond) {
-		if end.Before(time.Now()) {
-			self.t.Fatalf("%d processes run, not %d", len(self.pids()), count)
+	end := time.Now().Add(urTestTimeout)
+	for {
+		pids := self.pids()
+		if len(pids) == count {
+			return
+		}
+		remaining := int(time.Until(end).Milliseconds())
+		if len(pids) < count || remaining <= 0 {
+			self.t.Fatalf("%d processes run, not %d", len(pids), count)
+		}
+		if err := awaitProcessEnd(pids, remaining); err != nil {
+			self.t.Fatal(err)
 		}
 	}
+}
+
+// Waits until one of pids has ended, for at most timeoutMilliseconds.
+func awaitProcessEnd(pids []int, timeoutMilliseconds int) error {
+	fds := []unix.PollFd{}
+	defer func() {
+		for _, fd := range fds {
+			unix.Close(int(fd.Fd))
+		}
+	}()
+	for _, pid := range pids {
+		fd, err := unix.PidfdOpen(pid, 0)
+		if errors.Is(err, unix.ESRCH) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		fds = append(fds, unix.PollFd{Fd: int32(fd), Events: unix.POLLIN})
+	}
+	if _, err := unix.Poll(fds, timeoutMilliseconds); err != nil && !errors.Is(err, unix.EINTR) {
+		return err
+	}
+	return nil
 }
 
 const (
@@ -288,11 +323,12 @@ func TestAppDaemonThroughTheAppsUpdate(t *testing.T) {
 		t.Fatal(err)
 	}
 	computer.install(testAppPath)
-	// twenty looks at the path, and the idle timeout twice over
-	time.Sleep(time.Second)
+	// the daemon looks at the path at each of these calls too
+	for range 20 {
+		computer.mustAppDaemon(path, testAppNewVersion, "look", testAppNewVersion,
+			urAppDaemonAnswer{Result: urAppDaemonOtherVersion, UrVersion: testAppNewVersion, DaemonVersion: testAppOldVersion, Restart: true})
+	}
 	computer.awaitProcessCount(1)
-	computer.mustAppDaemon(path, testAppNewVersion, "look", testAppNewVersion,
-		urAppDaemonAnswer{Result: urAppDaemonOtherVersion, UrVersion: testAppNewVersion, DaemonVersion: testAppOldVersion, Restart: true})
 	session.Close()
 	computer.awaitProcessCount(0)
 	computer.mustAppDaemon(path, testAppNewVersion, "start", testAppNewVersion, urAppDaemonAnswer{Result: urAppDaemonRunning, UrVersion: testAppNewVersion})

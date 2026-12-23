@@ -7,7 +7,8 @@
 // It also answers SidecarAuthorityCatchUp (a follow now), SidecarIndexerAuthority (§7.9's IndexerSet) and
 // SidecarAuthorityProposals, DESIGN-DETAILS 5.7's PendingProposal and Settings, which CORE-M3-03's acts watch a k-of-n
 // proposal and read self_admit by. The last is an interface beside SidecarAuthority rather than two more methods on it,
-// so CORE's other implementers, its tests' fakes, keep compiling; an authority without it holds no proposal.
+// so CORE's other implementers, its tests' fakes, keep compiling; an authority without it holds no proposal. So is
+// SidecarAdmissionAuthority, which says who may admit a new device (owner decision 110).
 //
 // Every answer is a copy the caller may keep. Before the client reads its first state, every answer is empty and the
 // pin is (0, A_0). Safe for concurrent use.
@@ -63,6 +64,7 @@ var (
 	_ SidecarIndexerAuthority   = (*ConfigAuthority)(nil)
 	_ SidecarAuthorityProposals = (*ConfigAuthority)(nil)
 	_ SidecarAuthorityRecovery  = (*ConfigAuthority)(nil)
+	_ SidecarAdmissionAuthority = (*ConfigAuthority)(nil)
 )
 
 // The authority over this client's verified state, which a host installs with Sidecar.InstallAuthority.
@@ -245,6 +247,24 @@ func (self *ConfigAuthority) PendingProposal(proposalId []byte) *bridge.Proposal
 		return nil
 	}
 	return proto.Clone(proposal.row).(*bridge.ProposalRow)
+}
+
+// What signerId's signature is worth on an admission of sidecarId under memberId; nothing before the first read.
+func (self *ConfigAuthority) AdmissionSigning(signerId Id, sidecarId Id, memberId Id) SidecarAdmissionSigning {
+	state := self.client.State()
+	if state == nil {
+		return SidecarAdmissionSigning{}
+	}
+	return state.AdmissionSigning(signerId, sidecarId, memberId)
+}
+
+// The admissions that wait for further signers, oldest first.
+func (self *ConfigAuthority) AdmissionProposals() []*SidecarAdmissionProposal {
+	state := self.client.State()
+	if state == nil {
+		return nil
+	}
+	return state.AdmissionProposals()
 }
 
 // The Recovery values this client's log judges activations by.

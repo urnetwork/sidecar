@@ -80,7 +80,7 @@ func (self *ConnectionClient) UseHere(ctx context.Context, args *ConnectionUseHe
 	}
 	// no refresh slot: an Android phone keeps no refresh token to serialize, and a tool's call that holds the slot may
 	// be waiting on this very act (askHere)
-	access, err := self.androidToken(ctx, &ConnectionTokenArgs{RepoId: args.RepoId}, entry, definition, android, true, true)
+	access, err := self.androidToken(ctx, &ConnectionTokenArgs{RepoId: args.RepoId}, entry, definition, android, true)
 	if err != nil {
 		return nil, err
 	}
@@ -90,16 +90,16 @@ func (self *ConnectionClient) UseHere(ctx context.Context, args *ConnectionUseHe
 
 // An Android phone's token of a Google connection (see the file header): one held while it is good, else
 // AuthorizationClient's, the account's sub read from userinfo at this process's first token. interactive is the
-// person's act (UseHere), which may show Google's consent; a tool's call is not, and where Google would show it, or the
-// phone holds no such account, it asks the person in a run they are attached to, else answers connect_on_device.
-func (self *ConnectionClient) androidToken(ctx context.Context, args *ConnectionTokenArgs, entry *ConnectionEntry, definition *ServiceDefinition, client *ServiceDefinitionClient, forceRefresh bool, interactive bool) (*ConnectionAccess, error) {
+// person's act (UseHere), which asks anew and may show Google's consent; a tool's call is not, and where Google would
+// show it, or the phone holds no such account, it asks the person in a run they are attached to, else answers
+// connect_on_device.
+func (self *ConnectionClient) androidToken(ctx context.Context, args *ConnectionTokenArgs, entry *ConnectionEntry, definition *ServiceDefinition, client *ServiceDefinitionClient, interactive bool) (*ConnectionAccess, error) {
 	connection := entry.Connection
 	key := connectionHeldKey{repoId: entry.RepoId, clientId: client.ClientId}
-	if forceRefresh {
+	if interactive {
 		self.dropKey(key)
 	} else if held := self.heldToken(key); held != nil {
-		return &ConnectionAccess{RepoId: entry.RepoId, Connection: connection, Definition: definition, ClientId: client.ClientId,
-			ExpiresAt: held.expiresAt, accessToken: held.accessToken}, nil
+		return newConnectionAccess(entry.RepoId, connection, definition, client.ClientId, held, false), nil
 	}
 	authorizer := self.connector.authorizer()
 	if authorizer == nil {
@@ -172,6 +172,5 @@ func (self *ConnectionClient) androidToken(ctx context.Context, args *Connection
 		return nil, serviceRefusal(ServiceCodeFeatureMissing, nil, "AuthorizationClient granted none of the connection's features on this phone")
 	}
 	held := self.hold(key, authorization.AccessToken, authorization.ExpiresIn)
-	return &ConnectionAccess{RepoId: entry.RepoId, Connection: connection, Definition: definition, ClientId: client.ClientId,
-		ExpiresAt: held.expiresAt, Fresh: true, accessToken: held.accessToken}, nil
+	return newConnectionAccess(entry.RepoId, connection, definition, client.ClientId, held, true), nil
 }

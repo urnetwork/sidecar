@@ -699,7 +699,7 @@ func TestConformanceDesignRowsParseSection229(t *testing.T) {
 			t.Errorf("MTAs' peers read as %q", row.peers)
 		}
 	}
-	want := []string{"git", "git-lfs", "Restore", "File clusters", "Local backend", "Clouds", "OS backups", "MTAs", "ZK preamble", "ACME", "DNS", "Browsers", "Memory, size", "Index determinism"}
+	want := []string{"git", "jj", "git-lfs", "Restore", "File clusters", "Local backend", "Clouds", "OS backups", "MTAs", "ZK preamble", "ACME", "DNS", "Browsers", "Memory, size", "Index determinism"}
 	if !slices.Equal(names, want) {
 		t.Errorf("§22.9's rows read as %v, want %v", names, want)
 	}

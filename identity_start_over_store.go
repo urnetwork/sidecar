@@ -150,7 +150,7 @@ func (self *SidecarInstance) writeStartOverDocumentWithLock(document *sidecarSta
 	}
 	if err := self.backend.SyncDirectory(stateJsonPath); err != nil {
 		self.setDocument(nil)
-		self.lockWithLock()
+		self.lockWithLock(false)
 		return self.settle(SidecarInstanceFailed, fmt.Errorf("%w: %w", ErrSidecarStartOverCommitPending, err))
 	}
 	self.setDocument(document)

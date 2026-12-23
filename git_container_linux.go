@@ -59,5 +59,5 @@ func runGitContainerWorker(args []string) error {
 		return errGitPipe
 	}
 	defer closeFiles()
-	return serveGitPipe(files, os.Stdin, os.Stdout)
+	return serveGitPipe(files, gitContainerStores(gitContainerStoreRoot), os.Stdin, os.Stdout)
 }

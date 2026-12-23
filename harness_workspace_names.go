@@ -31,6 +31,12 @@ type workspaceNames struct {
 	deviceId  Id
 }
 
+// Whether a workspace's index holds name. A repository's own files are never in it (§39.5): git's, which no index
+// anywhere holds, and jj's, whose directory may be the whole repository.
+func workspaceNameIndexed(name string) bool {
+	return indexNameAllowed(name) && !strings.Contains("/"+name+"/", "/"+threadJjName+"/")
+}
+
 // A write through the workspace boundary or one observed by its watcher.
 func (self *workspaceNames) put(name string, data []byte, now time.Time) {
 	self.publishFile(name, data, now, nil)
@@ -38,7 +44,7 @@ func (self *workspaceNames) put(name string, data []byte, now time.Time) {
 
 // A native write also records the file's device and file-system identity.
 func (self *workspaceNames) publishFile(name string, data []byte, now time.Time, info fs.FileInfo) {
-	if !indexNameAllowed(name) {
+	if !workspaceNameIndexed(name) {
 		return
 	}
 	candidate := workspaceFileCandidate(name, data, now, info)

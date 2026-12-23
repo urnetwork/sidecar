@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // WorkJoin (DESIGN-THIRD-PASS §53.4, R-MANY-2): identical work runs once for everyone waiting, a caller that gives up
 // ends only its own wait, and the next call after an answer works again. The counts are of work done, and every wait on
 // another goroutine is for a state of the join.
@@ -246,6 +248,230 @@ func TestWorkJoinWorkContext(t *testing.T) {
 	})
 	if value != "first" || err != nil {
 		t.Errorf("got %q and %v", value, err)
+	}
+}
+
+// evsTestClock with timers: advance calls each function whose time has come.
+type evsTestTimerClock struct {
+	*evsTestClock
+
+	timersLock sync.Mutex
+	timers     map[*evsTestTimer]bool
+}
+
+type evsTestTimer struct {
+	at       time.Time
+	function func()
+}
+
+func newEvsTestTimerClock() *evsTestTimerClock {
+	return &evsTestTimerClock{evsTestClock: newEvsTestClock(), timers: map[*evsTestTimer]bool{}}
+}
+
+func (self *evsTestTimerClock) AfterFunc(timeout time.Duration, function func()) func() bool {
+	if timeout <= 0 {
+		function()
+		return func() bool { return false }
+	}
+	timer := &evsTestTimer{at: self.Now().Add(timeout), function: function}
+	self.timersLock.Lock()
+	defer self.timersLock.Unlock()
+	self.timers[timer] = true
+	return func() bool {
+		self.timersLock.Lock()
+		defer self.timersLock.Unlock()
+		waits := self.timers[timer]
+		delete(self.timers, timer)
+		return waits
+	}
+}
+
+func (self *evsTestTimerClock) advance(by time.Duration) {
+	self.evsTestClock.advance(by)
+	now, due := self.Now(), []func(){}
+	func() {
+		self.timersLock.Lock()
+		defer self.timersLock.Unlock()
+		for timer := range self.timers {
+			if !timer.at.After(now) {
+				delete(self.timers, timer)
+				due = append(due, timer.function)
+			}
+		}
+	}()
+	for _, function := range due {
+		function()
+	}
+}
+
+// Waits until count timers run.
+func (self *evsTestTimerClock) awaitTimers(t *testing.T, count int) {
+	t.Helper()
+	deadline := time.After(ScaledForTest(10 * time.Second))
+	for {
+		running := func() int {
+			self.timersLock.Lock()
+			defer self.timersLock.Unlock()
+			return len(self.timers)
+		}()
+		if running == count {
+			return
+		}
+		select {
+		case <-deadline:
+			t.Fatalf("%d timers run, wanted %d", running, count)
+		default:
+		}
+		runtime.Gosched()
+	}
+}
+
+// Work heard of within the timeout is joined and waited for, however long it takes. Once it has been silent for that
+// long the callers that joined it do it themselves, later callers join theirs, and its own caller still has its answer.
+func TestWorkJoinWithinLeavesSilentWork(t *testing.T) {
+	clock := newEvsTestTimerClock()
+	join := NewWorkJoinWithin[string, string](clock, time.Second, func(err error) bool { return false })
+	hears := make(chan func(), 1)
+	first, own := make(chan string), make(chan string)
+	workCtxs := make(chan context.Context, 1)
+	starter := startWorkJoinCaller(t.Context(), join, "a", func(ctx context.Context) (string, error) {
+		hears <- workHeard(ctx)
+		workCtxs <- ctx
+		return <-first, nil
+	})
+	hear, workCtx := <-hears, <-workCtxs
+	begun := make(chan struct{}, 2)
+	ownWork := func(ctx context.Context) (string, error) {
+		begun <- struct{}{}
+		return <-own, nil
+	}
+	clock.advance(time.Second - 1)
+	joiner := startWorkJoinCaller(t.Context(), join, "a", ownWork)
+	awaitWorkJoinCallers(t, join, "a", 2)
+	clock.awaitTimers(t, 1)
+	// heard of just in time, twice: the joiner waits on, for its whole timeout from then
+	for range 2 {
+		hear()
+		clock.advance(time.Second - 1)
+		clock.awaitTimers(t, 1)
+		if count := join.callerCount("a"); count != 2 {
+			t.Fatalf("%d callers of work that is heard of", count)
+		}
+	}
+	clock.advance(1)
+	<-begun
+	later := startWorkJoinCaller(t.Context(), join, "a", ownWork)
+	awaitWorkJoinCallers(t, join, "a", 2)
+	if workCtx.Err() != nil {
+		t.Error("the work was canceled while its own caller waits")
+	}
+	own <- "own"
+	for name, answers := range map[string]chan *testWorkJoinAnswer{"joiner": joiner, "later": later} {
+		if answer := <-answers; answer.value != "own" || answer.err != nil || answer.first != (name == "joiner") {
+			t.Errorf("the %s got %+v", name, answer)
+		}
+	}
+	first <- "first"
+	if answer := <-starter; answer.value != "first" || answer.err != nil || !answer.first {
+		t.Errorf("the first caller got %+v", answer)
+	}
+	// silent since before the call: not joined at all
+	starter = startWorkJoinCaller(t.Context(), join, "a", func(ctx context.Context) (string, error) { return <-first, nil })
+	awaitWorkJoinCallers(t, join, "a", 1)
+	clock.advance(time.Second)
+	next := startWorkJoinCaller(t.Context(), join, "a", ownWork)
+	own <- "own"
+	if answer := <-next; answer.value != "own" || !answer.first {
+		t.Errorf("a call after the silence got %+v", answer)
+	}
+	first <- "first"
+	<-starter
+	clock.awaitTimers(t, 0)
+	if count := join.callerCount("a"); count != 0 {
+		t.Errorf("%d callers after the answers", count)
+	}
+}
+
+// The caller that began the work gives up: its ended context ends its own wait alone, and the others still get the
+// answer of the same work.
+func TestWorkJoinWithinOutlivesItsFirstCaller(t *testing.T) {
+	join := NewWorkJoinWithin[string, string](newEvsTestTimerClock(), time.Second, func(err error) bool { return false })
+	answers := make(chan string)
+	workCtxs := make(chan context.Context, 2)
+	work := func(ctx context.Context) (string, error) {
+		workCtxs <- ctx
+		select {
+		case answer := <-answers:
+			return answer, nil
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
+	ctx, giveUp := context.WithCancel(t.Context())
+	first := startWorkJoinCaller(ctx, join, "a", work)
+	workCtx := <-workCtxs
+	joiner := startWorkJoinCaller(t.Context(), join, "a", work)
+	awaitWorkJoinCallers(t, join, "a", 2)
+	giveUp()
+	if answer := <-first; !errors.Is(answer.err, context.Canceled) {
+		t.Errorf("the first caller got %+v", answer)
+	}
+	if count := join.callerCount("a"); count != 1 || workCtx.Err() != nil {
+		t.Fatalf("after the first caller left: %d callers, the work's context %v", count, workCtx.Err())
+	}
+	answers <- "same"
+	if answer := <-joiner; answer.value != "same" || answer.err != nil || answer.first {
+		t.Errorf("the joiner got %+v", answer)
+	}
+	if len(workCtxs) != 0 {
+		t.Error("the work was done twice")
+	}
+}
+
+// A failure is every waiting caller's only where sharesError names it. Of any other each does the work itself, with its
+// own context's values, once: its own failure is its answer.
+func TestWorkJoinWithinTakesNoOthersFailure(t *testing.T) {
+	judged, failed := errors.New("judged"), errors.New("failed")
+	for _, shared := range []bool{false, true} {
+		join := NewWorkJoinWithin[string, string](newEvsTestTimerClock(), time.Second, func(err error) bool { return errors.Is(err, judged) })
+		failure := failed
+		if shared {
+			failure = judged
+		}
+		held := make(chan struct{})
+		count := atomic.Int64{}
+		work := func(ctx context.Context) (string, error) {
+			count.Add(1)
+			name, _ := ctx.Value(testWorkJoinValue{}).(string)
+			switch name {
+			case "first":
+				<-held
+				return "", failure
+			case "fails too":
+				return "", errors.New("own failure")
+			}
+			return name, nil
+		}
+		names := []string{"first", "joiner", "fails too"}
+		callers := []chan *testWorkJoinAnswer{}
+		for index, name := range names {
+			callers = append(callers, startWorkJoinCaller(context.WithValue(t.Context(), testWorkJoinValue{}, name), join, "a", work))
+			awaitWorkJoinCallers(t, join, "a", index+1)
+		}
+		close(held)
+		first, joiner, fails := <-callers[0], <-callers[1], <-callers[2]
+		if !errors.Is(first.err, failure) {
+			t.Errorf("shared %t: the first caller got %+v", shared, first)
+		}
+		if shared {
+			if !errors.Is(joiner.err, judged) || !errors.Is(fails.err, judged) || count.Load() != 1 {
+				t.Errorf("a shared failure: %+v and %+v after %d runs", joiner, fails, count.Load())
+			}
+			continue
+		}
+		if joiner.value != "joiner" || joiner.err != nil || fails.err == nil || errors.Is(fails.err, failed) || count.Load() != 3 {
+			t.Errorf("another's failure: %+v and %+v after %d runs", joiner, fails, count.Load())
+		}
 	}
 }
 

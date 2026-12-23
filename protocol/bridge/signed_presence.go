@@ -20,10 +20,12 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math/bits"
 	"slices"
+	"strings"
 )
 
 // §16.6's webauthn-es256 profile. The authenticator data is the rp id's SHA-256, a flags byte, then a 4-byte counter
@@ -38,21 +40,86 @@ const (
 	webAuthnAuthenticatorDataMinSize      = sha256.Size + 1 + 4
 )
 
+// One certificate that signs released builds of the Android app.
+type androidReleaseCertificate struct {
+	// Where a build signed by it ships.
+	channel string
+	// The certificate's SHA-256, as apksigner and assetlinks.json print it.
+	sha256 string
+}
+
+// ANDROID'S RELEASE CERTIFICATES, the one place they are named (QD-073, answered 2026-12-23). Each signs builds people install, so each is an origin a presence key's assertion may come from. All five are in the assetlinks.json
+// that ur.io publishes, which a passkey for ur.io needs too; the GitHub and Solana ones were read from the published APKs
+// of 2026.12.22 as well.
+//
+// The published assetlinks.json lists more than these: three that sign no published APK, which count as debug keys.
+// Those stay out, as does Play's upload key, since Google signs again before the store serves a build. An entry lets
+// any app signed by that certificate answer for a presence key, so a retired certificate is taken out again.
+//
+// Ethos (2F:D8:AF:11:..., in the test's list) has shipped no build since 2026-09-04: add it when that build ships again.
+//
+// Every verifier (api, evs, gkm and the devices) reads the table it was built with, so a new entry reaches them before
+// the app that needs it.
+var androidReleaseCertificates = []androidReleaseCertificate{
+	{
+		channel: "Google Play, the key Google signs with",
+		sha256:  "4B:B1:1E:A6:5A:B6:A6:84:D4:F0:F7:6B:A2:85:26:69:65:D6:36:2B:62:33:F8:58:A4:63:F9:03:EB:4E:B1:7C",
+	},
+	{
+		channel: "Google Play, upgraded key, RSA",
+		sha256:  "14:40:32:06:53:BE:D2:EE:65:A4:8D:84:A5:58:FA:78:DE:65:C1:12:DA:F0:BC:E8:4D:3D:75:00:1A:32:27:F9",
+	},
+	{
+		channel: "Google Play, upgraded key, ML-DSA",
+		sha256:  "12:8F:C9:CF:48:CF:C3:38:25:5D:B7:0A:5F:8E:0D:75:99:44:DC:14:F1:77:51:24:8E:86:94:28:4A:5E:56:8B",
+	},
+	{
+		channel: "GitHub and F-Droid",
+		sha256:  "77:78:38:77:01:94:47:C1:F1:6C:EA:6F:AF:D8:27:46:DF:57:F4:F4:82:30:4E:08:0F:9C:C6:08:CF:B2:E0:97",
+	},
+	{
+		channel: "Solana dApp Store",
+		sha256:  "BD:F9:03:A2:71:80:2A:E8:50:14:03:C5:AA:E2:0E:D4:A9:77:39:F7:AF:B9:A4:AD:76:56:53:25:DC:A5:14:2A",
+	},
+}
+
+const (
+	// What iOS and macOS passkeys, Windows Hello through the platform WebAuthn API and a FIDO key over CTAP2, whose
+	// client data ur writes, report.
+	webAuthnWebOrigin = "https://ur.io"
+	// What Android reports before the unpadded base64url SHA-256 of the app's current signing certificate.
+	webAuthnAndroidOriginPrefix = "android:apk-key-hash:"
+)
+
 // §16.6's "profile's per-platform list" (QD-073): the client data's origin of every webauthn-es256 assertion, a
 // KeyRegister's own proof or a countersignature, equals one of these byte for byte, with no subdomain, prefix or
-// wildcard. https://ur.io is what iOS and macOS passkeys, Windows Hello through the platform WebAuthn API and a FIDO key
-// over CTAP2, whose client data ur writes, report. Android's entry is android:apk-key-hash: and the unpadded base64url
-// SHA-256 of the one certificate that signs released builds, which the owner supplies and which lands with M8's Android
-// host. Until then every Android passkey is refused, and a debug-signed build always is, since the origin is what tells
-// it from a release.
+// wildcard. A debug-signed Android build is always refused, since the origin is what tells it from a release.
 //
 // A release changes these values, so tests verify against testdata/signed/origins.json's fixture origins instead.
-var webAuthnOrigins = [...]string{"https://ur.io"}
+var webAuthnOrigins = webAuthnOriginsOf(androidReleaseCertificates)
+
+// The web's origin, then each certificate's. A fingerprint that is no SHA-256 adds none, so a typing error refuses.
+func webAuthnOriginsOf(certificates []androidReleaseCertificate) []string {
+	origins := []string{webAuthnWebOrigin}
+	for _, certificate := range certificates {
+		hash, err := hex.DecodeString(strings.ReplaceAll(certificate.sha256, ":", ""))
+		if err != nil || len(hash) != sha256.Size {
+			continue
+		}
+		origins = append(origins, webAuthnAndroidOriginPrefix+base64.RawURLEncoding.EncodeToString(hash))
+	}
+	return origins
+}
 
 // A native host must recognize the current release origin before asking
 // for a new credential. The complete verifier checks the returned bytes.
 func WebAuthnOriginAllowed(origin string) bool {
-	return slices.Contains(webAuthnOrigins[:], origin)
+	return slices.Contains(webAuthnOrigins, origin)
+}
+
+// Android's part of the table, for the app's own check of the build it runs in.
+func WebAuthnAndroidOrigins() []string {
+	return slices.Clone(webAuthnOrigins[1:])
 }
 
 // §7.9's act: m is 1 to 65,535, so its deepest leaf has 16 hashes to the root.
@@ -120,7 +187,7 @@ func PresenceActPath(statementDigests [][sha256.Size]byte, actIndex uint32) ([][
 // access control the key was created with, which no verifier can see (§16.6). For SignedKeyAlgWebAuthnEs256 the rp id
 // hash, client data type and origin come from this file's table.
 func VerifyPresenceCountersign(signed *Signed, purpose string, keyAlg SignedKeyAlg, publicKey []byte) error {
-	return verifyPresenceCountersign(signed, purpose, keyAlg, publicKey, webAuthnOrigins[:])
+	return verifyPresenceCountersign(signed, purpose, keyAlg, publicKey, webAuthnOrigins)
 }
 
 // VerifyPresenceCountersign's checks with origins in place of webAuthnOrigins. Only tests pass another list, the
@@ -229,7 +296,7 @@ func checkWebAuthnAssertion(evidence *WebAuthnEvidence, message []byte, origins 
 // caller holds equal to the registered public key, is what binds an attestation to its registration. The root's
 // VerifyPresenceAttestation calls this, so the origin table stays here, with one reader.
 func CheckWebAuthnRegistrationClientData(clientDataJson []byte) error {
-	return checkWebAuthnRegistrationClientData(clientDataJson, webAuthnOrigins[:])
+	return checkWebAuthnRegistrationClientData(clientDataJson, webAuthnOrigins)
 }
 
 // CheckWebAuthnRegistrationClientData's checks with origins in place of webAuthnOrigins. Only tests pass another list,

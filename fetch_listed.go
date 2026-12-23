@@ -241,16 +241,19 @@ func (self *FetchRunUrls) syncWithLock(list *fetchRunList, inputs []string, inpu
 
 // How a fetch of rawUrl by view's run stands now, counting nothing (see FetchListing and the file header).
 func (self *FetchRunUrls) Decide(view FetchRunView, rawUrl string) FetchListing {
-	return self.decide(view, rawUrl, false)
+	listing, _ := self.decide(view, rawUrl, false)
+	return listing
 }
 
-// Decide, counting a counted fetch against the turn: what a fetch that goes takes.
-func (self *FetchRunUrls) Take(view FetchRunView, rawUrl string) FetchListing {
+// Decide, counting a counted fetch against the turn: what a fetch that goes takes, and what gives it back within the
+// turn, once, for a fetch refused after all.
+func (self *FetchRunUrls) Take(view FetchRunView, rawUrl string) (FetchListing, func()) {
 	return self.decide(view, rawUrl, true)
 }
 
 // Decide or Take.
-func (self *FetchRunUrls) decide(view FetchRunView, rawUrl string, take bool) FetchListing {
+func (self *FetchRunUrls) decide(view FetchRunView, rawUrl string, take bool) (FetchListing, func()) {
+	nothing := func() {}
 	tainted := view.Tainted()
 	inputs, inputsKnown := view.PersonInputs()
 	texts, textsKnown := view.TrustedTexts()
@@ -260,21 +263,30 @@ func (self *FetchRunUrls) decide(view FetchRunView, rawUrl string, take bool) Fe
 	list := self.listWithLock(view.RunId())
 	self.syncWithLock(list, inputs, inputsKnown, texts, textsKnown)
 	if !tainted {
-		return FetchListingUntainted
+		return FetchListingUntainted, nothing
 	}
 	if !ok {
-		return FetchListingOutward
+		return FetchListingOutward, nothing
 	}
 	if list.personUrls.has(normalized) {
-		return FetchListingPerson
+		return FetchListingPerson, nothing
 	}
 	if (list.searchUrls.has(normalized) || list.lastPageUrls.has(normalized)) && list.turnCount < self.settings.TaintedTurnFetchMaxCount {
-		if take {
-			list.turnCount += 1
+		if !take {
+			return FetchListingCounted, nothing
 		}
-		return FetchListingCounted
+		list.turnCount += 1
+		inputCount := list.personInputCount
+		return FetchListingCounted, sync.OnceFunc(func() {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			// a turn that began since counts its own
+			if list.personInputCount == inputCount && 0 < list.turnCount {
+				list.turnCount -= 1
+			}
+		})
 	}
-	return FetchListingOutward
+	return FetchListingOutward, nothing
 }
 
 // Whether rawUrl appears in any of runId's sources: the person's input, what it read of trusted provenance, its

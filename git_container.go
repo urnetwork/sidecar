@@ -58,7 +58,7 @@ func gitContainerCaller(call *DaemonCall) bool {
 // The same exact remote, read grant and ordinary-repo guard apply to
 // both entry points. The caller cannot choose an inbox, service repo,
 // another network or an unlisted repo by editing its local Git state.
-func (self *gitContainerTool) remote(ctx context.Context, call *HarnessCall, owner *Sidecar, hold *HarnessHold, remote *GitRemoteUrl) (*GitEvsArgs, error) {
+func (self *gitContainerTool) remote(ctx context.Context, call *HarnessCall, owner *Sidecar, hold *HarnessHold, dir string, remote *GitRemoteUrl) (*GitEvsArgs, error) {
 	if remote == nil || owner == nil || remote.RepoId == (Id{}) {
 		return nil, errGitToolRepoUnlisted
 	}
@@ -97,7 +97,7 @@ func (self *gitContainerTool) remote(ctx context.Context, call *HarnessCall, own
 	if err := guard.prepare(ctx); err != nil || guard.importWrites != nil && guard.view.DeviceId != identity.SidecarId {
 		return nil, ErrHarnessHoldUnavailable
 	}
-	return &GitEvsArgs{Evs: client, container: guard, Taint: func(ctx context.Context) error {
+	return &GitEvsArgs{Evs: client, container: guard, Directory: dir, Temporary: true, Taint: func(ctx context.Context) error {
 		// Both entrances persisted the caller's taint before starting the
 		// worker. Every lazy read still needs a current authorization.
 		return guard.current(ctx, false)
@@ -131,7 +131,7 @@ func gitContainerExchange(ctx context.Context, role HarnessContainer, spec *Encl
 		process.Kill()
 	})
 	defer stop()
-	files := &gitPipeFS{ctx: ctx, in: replies, out: send, fileCount: settings.FileCount}
+	files := &gitPipeFS{ctx: ctx, in: replies, out: send, fileCount: settings.FileCount, storeRoot: gitContainerStoreRoot}
 	result := run(files)
 	finish := files.send(&gitPipeFrame{Op: "finish"})
 	send.Close()
@@ -241,7 +241,7 @@ func (self *gitContainerTool) run(ctx context.Context, call *HarnessCall, params
 		args := &GitRunArgs{FileSystem: files, Dir: dir, Settings: self.settings, Args: parsed.Args,
 			Committer: &GitCommitter{ClientId: identity.ClientId, Name: name}, AgentId: agent, RunTainted: true,
 			Connect: func(ctx context.Context, remote *GitRemoteUrl) (*GitEvsArgs, error) {
-				return self.remote(ctx, call, network.sidecar, hold, remote)
+				return self.remote(ctx, call, network.sidecar, hold, dir, remote)
 			}}
 		args.observedBranch = func(repository *GitRepository, _ *GitCommitResult, push *GitPushResult) {
 			if repository == nil || push == nil || push.UpToDate || push.PushId == (Id{}) || push.NewTip == nil {

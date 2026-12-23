@@ -51,27 +51,37 @@ func (self *harnessWatchSender) subscribe(ctx context.Context, cmd *HarnessRpcCo
 		return refuse()
 	}
 	next := map[Id]uint64{}
+	backlogs := map[Id][]harnessEventJournalRead{}
+	started := &harnessWatchStarted{Starts: map[string]uint64{}}
 	for _, row := range rows.Agents {
 		name := row.Id.String()
 		if len(opts.Agents) > 0 && !slices.Contains(opts.Agents, name) {
 			continue
 		}
 		seq := self.harness.stamper.seqOf(row.Id)
-		view.open(row.Id, seq)
 		if after, specified := opts.From[name]; specified {
-			if after > seq || view.read(row.Id, after, 1, self.codec.settings.RpcLineByteCount).gap {
+			start, ok := view.beginWatch(row.Id, seq, after)
+			if !ok {
 				return refuse()
 			}
-			seq = after
+			next[row.Id], started.Starts[name] = start.next, start.after
+			if 0 < len(start.backlog) {
+				backlogs[row.Id] = start.backlog
+			}
+			continue
 		}
-		next[row.Id] = seq
+		view.open(row.Id, seq)
+		next[row.Id], started.Starts[name] = seq, seq
 	}
 	if len(opts.Agents) > 0 && len(opts.Agents) != len(next) {
 		return refuse()
 	}
-	for name := range opts.From {
+	for name, after := range opts.From {
 		id, _ := harnessWatchId(name)
-		if _, open := next[id]; !open {
+		// A watch of every agent keeps its place in one that closed since, and nothing is sent for one it has all of. The
+		// caller may read it as long as it may read any, which is asked again here. Else one that closed, one of another
+		// harness and one that never was get the same answer.
+		if _, open := next[id]; !open && !(self.allowed(ctx) && view.endedAt(id, after)) {
 			return refuse()
 		}
 	}
@@ -80,7 +90,7 @@ func (self *harnessWatchSender) subscribe(ctx context.Context, cmd *HarnessRpcCo
 	}
 	life, cancel := context.WithCancel(ctx)
 	self.cancel, self.options = cancel, opts
-	reply, err := NewHarnessRpcSuccess(cmd.Id, cmd.Type, nil)
+	reply, err := NewHarnessRpcSuccess(cmd.Id, cmd.Type, started)
 	if err != nil {
 		return err
 	}
@@ -106,14 +116,15 @@ func (self *harnessWatchSender) subscribe(ctx context.Context, cmd *HarnessRpcCo
 		}
 		return err
 	}
-	go self.tail(life, view, next, attached)
+	go self.tail(life, view, next, backlogs, attached)
 	return nil
 }
 
 // A gap is a failed subscription, never silently resumed at newer data.
 // The journal wake is sampled before enumerating agents to include a
 // newly launched root even when the initial roster was empty.
-func (self *harnessWatchSender) tail(ctx context.Context, view *harnessViewLog, next map[Id]uint64, attached map[Id]func()) {
+// What was kept as the watch began goes first, whatever the journal has dropped since.
+func (self *harnessWatchSender) tail(ctx context.Context, view *harnessViewLog, next map[Id]uint64, backlogs map[Id][]harnessEventJournalRead, attached map[Id]func()) {
 	defer self.codec.Close()
 	defer func() {
 		for _, detach := range attached {
@@ -122,7 +133,7 @@ func (self *harnessWatchSender) tail(ctx context.Context, view *harnessViewLog, 
 	}()
 	for self.allowed(ctx) {
 		view.stateLock.Lock()
-		changed := view.changed
+		changed := view.changedWithLock()
 		view.stateLock.Unlock()
 		rows, err := self.harness.manageListAgents()
 		if err != nil {
@@ -148,7 +159,14 @@ func (self *harnessWatchSender) tail(ctx context.Context, view *harnessViewLog, 
 			}
 		}
 		for id, after := range next {
-			read := view.read(id, after, max(1, self.codec.settings.DaemonViewReplyEventCount), self.codec.settings.DaemonViewReplyByteCount)
+			var read *harnessViewRead
+			if backlog, ok := backlogs[id]; ok {
+				delete(backlogs, id)
+				read = &harnessViewRead{events: harnessEventJournalEncode(backlog), next: after}
+				after = 0
+			} else {
+				read = view.read(id, after, max(1, self.codec.settings.DaemonViewReplyEventCount), self.codec.settings.DaemonViewReplyByteCount)
+			}
 			if read.gap {
 				return
 			}

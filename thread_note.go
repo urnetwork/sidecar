@@ -1,0 +1,107 @@
+//go:build !ios_extension && !sidecar_http
+
+// What a Finish, Drop or Restore preview says beyond its plan, its losses and its answers, as facts an app puts in the
+// person's own words (DESIGN-UI.md's T36 and T37). Lines says the same in English for the terminal.
+package sidecar
+
+import (
+	"fmt"
+	"time"
+)
+
+const (
+	// the run goes on with Text
+	ThreadNoteContinue = "continue_run"
+	// a question's default, Text, is in effect already
+	ThreadNoteDefaultStands = "default_stands"
+	// the question is dropped and its run does not go on; it can be restored for Count days
+	ThreadNoteQuestionDropped = "question_dropped"
+	// the problem is marked fixed for the Count runs that reported it
+	ThreadNoteFixed = "fixed"
+	// it is open again
+	ThreadNoteReopened = "reopened"
+	// it is open again, and its pull request stays as it is on its host
+	ThreadNoteReopenedPull = "reopened_pull"
+	// only the thread is dropped, no branch or file; it can be restored for Count days
+	ThreadNotePullDropped = "pull_dropped"
+	// the pull request stays open and is closed on its host
+	ThreadNotePullOpen = "pull_open"
+	// the pull request, Text, stays open
+	ThreadNotePullLeft = "pull_left"
+	// closing the pull request, Text, is asked separately after the drop, and a restore cannot reopen it
+	ThreadNotePullCloses = "pull_closes"
+	// the drop waits for the device Text, whose own review comes first
+	ThreadNoteDropWaits = "drop_waits"
+	// everything but ignored files is archived first, for Count days, and only the device Text can restore it
+	ThreadNoteArchived = "archived"
+	// it is restored on the device Text, over no other work
+	ThreadNoteRestores = "restores"
+	// the archive takes Count bytes
+	ThreadNoteArchiveBytes = "archive_bytes"
+	// the repository, Text, finishes without asking
+	ThreadNoteStanding = "standing"
+)
+
+// Why a preview cannot be confirmed as it stands.
+const (
+	// no answer is chosen or typed yet
+	ThreadBlockedAnswer = "answer"
+	// its run is not open here
+	ThreadBlockedNoSession = "no_session"
+	// its run is not open here, or is at work
+	ThreadBlockedRunBusy = "run_busy"
+	// no harness with sidecar is open on the device that holds the repository, Text
+	ThreadBlockedOpenHarness = "open_harness"
+	// merge into the branch Text, or open a pull request
+	ThreadBlockedPractice = "practice"
+)
+
+// One fact of a preview. Text is a name or words of others, never a sentence of ours.
+type ThreadNote struct {
+	Id    string `json:"id"`
+	Text  string `json:"text,omitempty"`
+	Count int64  `json:"count,omitempty"`
+}
+
+// Why a preview waits, and what for.
+type ThreadBlock struct {
+	Id   string `json:"id"`
+	Text string `json:"text,omitempty"`
+}
+
+// The whole days a dropped thread is kept, for a note.
+func threadKeptDays(kept time.Duration) int64 {
+	return int64(kept / (24 * time.Hour))
+}
+
+// Says a fact once for the apps and once for the terminal.
+func (self *ThreadPreview) note(note ThreadNote, lines ...string) {
+	self.Notes = append(self.Notes, note)
+	self.Lines = append(self.Lines, lines...)
+}
+
+// Holds the preview until what blocks it is settled.
+func (self *ThreadPreview) block(id string, text string, words string) {
+	self.BlockedBy = &ThreadBlock{Id: id, Text: text}
+	self.Blocked = words
+}
+
+// See ThreadNoteFixed.
+func (self *ThreadPreview) noteFixed(runCount int) {
+	self.note(ThreadNote{Id: ThreadNoteFixed, Count: int64(runCount)}, fmt.Sprintf("Mark fixed for %d reporting runs", runCount))
+}
+
+// A changed file's state by name, for ThreadDropFile.Change. "ignored" is the other one: a file that no archive keeps.
+func threadDropChange(state string) string {
+	switch state {
+	case "Untracked":
+		return "untracked"
+	case "Staged":
+		return "staged"
+	case "Unstaged":
+		return "unstaged"
+	case "Staged and unstaged":
+		return "staged_unstaged"
+	}
+	return ""
+}

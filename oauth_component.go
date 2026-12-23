@@ -23,9 +23,12 @@
 //	            (oauth_action.go), decided before anything leaves
 //
 // rates  AgentCallMaxCount an AgentCallWindow per agent, DeviceCallMaxCount a DeviceCallWindow on this device,
-//        RunCallMaxCount a run and TaintedRunReadMaxCount reads a tainted run, counted in this process as a request is
+//        RunCallMaxCount a run and TaintedRunReadMaxCount reads a tainted run. A run's are its agents' together, and
+//        only the first grows with them (harness_run_allowance.go). They are counted in this process as a request is
 //        about to leave: a restart counts anew, as fetch's and the calendar's do. The counts of the last
-//        CallRunKeptMaxCount runs are kept
+//        CallRunKeptMaxCount runs are kept. A call past the device's rate waits its turn, at most half of CallTimeout,
+//        and one a limit of the device refuses, there or among the egress's windows, counts in none (device_limit.go;
+//        DESIGN-THIRD-PASS §53.6)
 //
 // The taint and the marks are the caller's to write (ServiceToolEnv): a Harness run's own, and MCP's run as its session
 // taints it, MCP counting as tainted for every write and send whatever that run read (CountsTainted). A caller that
@@ -38,6 +41,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"time"
@@ -162,6 +166,8 @@ type ServiceToolEnv struct {
 	readerTarget   func(*ServiceCall) bool
 	AgentId        Id
 	RunId          Id
+	// Where the run's calls count, and by how much its allowances have grown; the zero value is the run's own.
+	Allowance RunAllowance
 	// Whether the run reads tainted now. Required.
 	Tainted func() bool
 	// The run's taint reasons, field 48's; nil for none read.
@@ -223,18 +229,25 @@ type serviceRunCalls struct {
 type serviceRates struct {
 	settings *OauthSettings
 	clock    Clock
+	// this device's calls, DeviceCallMaxCount a DeviceCallWindow, past which a call waits its turn
+	device *DeviceLimit
 
 	stateLock sync.Mutex
 	// each agent's calls within AgentCallWindow, oldest first
 	agentIdTimes map[Id][]time.Time
-	// this device's within DeviceCallWindow, oldest first
-	deviceTimes []time.Time
-	runIdCalls  map[Id]*serviceRunCalls
+	runIdCalls   map[Id]*serviceRunCalls
 }
 
 // Rates with nothing counted.
 func newServiceRates(settings *OauthSettings, clock Clock) *serviceRates {
-	return &serviceRates{settings: settings, clock: clock, agentIdTimes: map[Id][]time.Time{}, runIdCalls: map[Id]*serviceRunCalls{}}
+	return &serviceRates{
+		settings: settings,
+		clock:    clock,
+		device: NewDeviceLimit(&DeviceLimitArgs{On: fmt.Sprintf("%d service calls a %s", settings.DeviceCallMaxCount, settings.DeviceCallWindow),
+			MaxCount: settings.DeviceCallMaxCount, Window: settings.DeviceCallWindow, Settings: settings.DeviceLimit, Clock: clock}),
+		agentIdTimes: map[Id][]time.Time{},
+		runIdCalls:   map[Id]*serviceRunCalls{},
+	}
 }
 
 // The times within window before now, oldest first.
@@ -246,9 +259,10 @@ func serviceTimesWithin(times []time.Time, window time.Duration, now time.Time) 
 	return times[cut:]
 }
 
-// rate_limited, with when to retry, where a call of agentId's runId, a tainted run's read or not, is past a rate; else
-// takes one of each where take is set.
-func (self *serviceRates) take(agentId Id, runId Id, taintedRead bool, take bool) error {
+// rate_limited, with when to retry, where a call of agentId's run, a tainted run's read or not, is past a rate of its
+// agents' or the agent's; else counts it in each where count is set, answering what takes the count back.
+func (self *serviceRates) take(agentId Id, allowance RunAllowance, taintedRead bool, count bool) (func(), error) {
+	runId := allowance.RunId
 	now := self.clock.Now()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -261,7 +275,6 @@ func (self *serviceRates) take(agentId Id, runId Id, taintedRead bool, take bool
 			self.agentIdTimes[id] = kept
 		}
 	}
-	self.deviceTimes = serviceTimesWithin(self.deviceTimes, self.settings.DeviceCallWindow, now)
 	limited := func(reason string, retry time.Duration) error {
 		return &ServiceToolError{Code: ServiceCodeRateLimited, Reason: reason, RetryAfter: retry,
 			cause: serviceRefusal(ServiceCodeRateLimited, nil, "%s", reason)}
@@ -272,17 +285,16 @@ func (self *serviceRates) take(agentId Id, runId Id, taintedRead bool, take bool
 	}
 	agentTimes := self.agentIdTimes[agentId]
 	switch {
-	case self.settings.RunCallMaxCount <= run.calls:
-		return limited("past the calls a run may make", 0)
+	case allowance.MaxCount(self.settings.RunCallMaxCount) <= run.calls:
+		return nil, limited("past the calls a run may make", 0)
 	case taintedRead && self.settings.TaintedRunReadMaxCount <= run.taintedReads:
-		return limited("past the reads a run that has read untrusted content may make", 0)
+		// however many agents are at work: it limits what a hijacked run can take
+		return nil, limited("past the reads a run that has read untrusted content may make", 0)
 	case self.settings.AgentCallMaxCount <= len(agentTimes):
-		return limited("past the calls an agent may make a window", agentTimes[0].Add(self.settings.AgentCallWindow).Sub(now))
-	case self.settings.DeviceCallMaxCount <= len(self.deviceTimes):
-		return limited("past the calls this device may make a window", self.deviceTimes[0].Add(self.settings.DeviceCallWindow).Sub(now))
+		return nil, limited("past the calls an agent may make a window", agentTimes[0].Add(self.settings.AgentCallWindow).Sub(now))
 	}
-	if !take {
-		return nil
+	if !count {
+		return func() {}, nil
 	}
 	if self.runIdCalls[runId] == nil {
 		if self.settings.CallRunKeptMaxCount <= len(self.runIdCalls) {
@@ -303,8 +315,15 @@ func (self *serviceRates) take(agentId Id, runId Id, taintedRead bool, take bool
 		run.taintedReads += 1
 	}
 	self.agentIdTimes[agentId] = append(agentTimes, now)
-	self.deviceTimes = append(self.deviceTimes, now)
-	return nil
+	return sync.OnceFunc(func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		run.calls -= 1
+		if taintedRead {
+			run.taintedReads -= 1
+		}
+		self.agentIdTimes[agentId] = withoutTime(self.agentIdTimes[agentId], now)
+	}), nil
 }
 
 // Registers the component, which every Sidecar on a compute leg then constructs; its close removes kind 26's Lookup.

@@ -65,7 +65,7 @@ trap 'exit 1' HUP INT TERM
 staged="$work/inputs"
 mkdir -m 0700 "$staged"
 cp "$input/artifacts.sha256" "$staged/artifacts.sha256"
-for artifact in ur rust-toolchain.tar linux-image-ur-enclave.deb guest.packages.lock container.packages.lock; do
+for artifact in ur rust-toolchain.tar jj.tar.gz linux-image-ur-enclave.deb guest.packages.lock container.packages.lock; do
     cp "$input/$artifact" "$staged/$artifact"
     test -s "$staged/$artifact"
     if ! awk -v name="$artifact" 'length($1) == 64 && $1 ~ /^[[:xdigit:]]+$/ && substr($0, 67) == name { count++ } END { exit count != 1 }' "$staged/artifacts.sha256"; then
@@ -73,9 +73,12 @@ for artifact in ur rust-toolchain.tar linux-image-ur-enclave.deb guest.packages.
         exit 1
     fi
 done
-test "$(wc -l < "$staged/artifacts.sha256")" -eq 5
+test "$(wc -l < "$staged/artifacts.sha256")" -eq 6
 chmod 0400 "$staged"/*
 (cd "$staged" && sha256sum --check --strict artifacts.sha256)
+# jj's own release archive, held to this recipe's pin whatever the input directory says of it.
+printf '%s  jj.tar.gz\n' "$(sed -n 's/^sha256=//p' "$recipe/jj.lock")" > "$work/jj.sha256"
+(cd "$staged" && sha256sum --check --strict "$work/jj.sha256")
 
 # Validate the entire exact-version closure and require every named package to be in it.
 for role in container guest; do
@@ -118,6 +121,14 @@ for tool in cargo rustc rustdoc; do
     test -x "$container/opt/rust-toolchain/bin/$tool"
     ln -s "/opt/rust-toolchain/bin/$tool" "$container/usr/local/bin/$tool"
 done
+# Stock jj beside the system git (DESIGN-THIRD-PASS.md 52.3): its archive's one program, and its license.
+mkdir -p "$container/usr/share/doc/jj"
+tar --extract --gzip --to-stdout --file "$staged/jj.tar.gz" ./jj > "$container/usr/local/bin/jj"
+tar --extract --gzip --to-stdout --file "$staged/jj.tar.gz" ./LICENSE > "$container/usr/share/doc/jj/LICENSE"
+test -s "$container/usr/local/bin/jj"
+test -s "$container/usr/share/doc/jj/LICENSE"
+chmod 0755 "$container/usr/local/bin/jj"
+chmod 0644 "$container/usr/share/doc/jj/LICENSE"
 (cd "$work/container" && mkosi build)
 
 guest="$work/guest/mkosi.extra"

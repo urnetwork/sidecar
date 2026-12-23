@@ -61,7 +61,8 @@ func (self *searchSyncWait) remaining() time.Duration {
 }
 
 // Bounds one wait by what is left (RecordReader.viewSynced's bound): the context it ends with, and the release, which
-// takes the time the wait used from what is left.
+// takes the time the wait used from what is left. The search gives its slot up as it waits, and has one again once
+// released, unless ctx ended first (searchAdmission).
 func (self *searchSyncWait) bound(ctx context.Context) (context.Context, func()) {
 	waitCtx, cancel := context.WithCancel(ctx)
 	left := self.remaining()
@@ -71,11 +72,17 @@ func (self *searchSyncWait) bound(ctx context.Context) (context.Context, func())
 	}
 	started := self.clock.Now()
 	stop := self.clock.AfterFunc(left, cancel)
+	admission := searchAdmissionOf(ctx)
+	admission.yield()
 	return waitCtx, func() {
 		stop()
 		cancel()
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		self.left -= self.clock.Now().Sub(started)
+		func() {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.left -= self.clock.Now().Sub(started)
+		}()
+		// where ctx ended, whoever goes on holds again or stops at ctx
+		admission.hold(ctx)
 	}
 }

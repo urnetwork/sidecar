@@ -294,17 +294,15 @@ func (self *threadMemberFinish) Publish(ctx context.Context, s ThreadFinishStep,
 	}
 	source := newGitPushSource(snap.git.objects)
 	states := map[Id]*EvsGitReplayState{snap.branch.RefId: snap.branch, snap.target.RefId: snap.target}
-	state, err := newGitReplaySourceState(ctx, source, states)
-	if err != nil {
-		return nil, err
-	}
+	state := newGitReplaySourceState(source, states)
 	committer := &GitCommitter{ClientId: snap.client, Name: "Harness"}
 	tip := *snap.branch.Tip
 	if snap.updated {
-		tip, err = snap.git.writeMergeCommit(snap.tree, []EvsGitOid{tip, *snap.target.Tip}, "Update "+s.Branch, committer)
+		updated, err := snap.git.writeMergeCommit(snap.tree, []EvsGitOid{tip, *snap.target.Tip}, "Update "+s.Branch, committer)
 		if err != nil {
 			return nil, err
 		}
+		tip = updated
 	}
 	merged, err := snap.git.writeMergeCommit(snap.tree, []EvsGitOid{*snap.target.Tip, tip}, "Finish "+s.Branch, committer)
 	if err != nil {

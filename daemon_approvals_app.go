@@ -53,6 +53,11 @@ type DaemonApprovalsAppItem struct {
 	EntryId    Id  `json:"entry_id"`
 	// The requesting sidecar; nil for a request shown refused.
 	SidecarId *Id `json:"sidecar_id,omitempty"`
+	// The run and the agent that ask; nil for one no agent asked.
+	RunId   *Id `json:"run_id,omitempty"`
+	AgentId *Id `json:"agent_id,omitempty"`
+	// Filed in a run that read content from outside (TS1).
+	Tainted bool `json:"tainted,omitempty"`
 	// The action's kind as record.proto names it.
 	Kind string `json:"kind,omitempty"`
 	// A multi-use template.
@@ -114,6 +119,14 @@ func daemonApprovalsAppChannel(item *SidecarRequestItem) string {
 	return approvalChannelName(item.Channel)
 }
 
+// id for the app, nil where the item names none.
+func daemonApprovalsAppId(id Id) *Id {
+	if id == (Id{}) {
+		return nil
+	}
+	return &id
+}
+
 // The request methods a remote-mode app calls, each on its call's network's Sidecar as the remote-mode row decides. The
 // daemon's composition registers them with RegisterMethod.
 func DaemonApprovalsAppMethods() []*DaemonMethod {
@@ -148,6 +161,9 @@ func DaemonApprovalsAppMethods() []*DaemonMethod {
 						requesterId := item.Render.RequesterSidecarId
 						replyItem.ApprovalId = &approvalId
 						replyItem.SidecarId = &requesterId
+						replyItem.RunId = daemonApprovalsAppId(item.Render.RunId)
+						replyItem.AgentId = daemonApprovalsAppId(item.Render.AgentId)
+						replyItem.Tainted = item.Render.Tainted
 						replyItem.Kind = item.Render.KindName
 						if item.ReviewBinding != "" && item.Render.Kind == SidecarActionDeliveryReview && replyItem.Channel == "device" {
 							run := item.Render.RunId

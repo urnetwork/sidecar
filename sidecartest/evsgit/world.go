@@ -81,6 +81,8 @@ type WorldSettings struct {
 	TokenLifetime time.Duration
 	// How long before the world's start its receipt key took effect, so every receipt it signs is current: 48 h.
 	ReceiptKeyAge time.Duration
+	// Each device's git settings, its stores' upkeep among them; nil takes the defaults.
+	Git *sidecar.GitSettings
 	// The clock every device, T2's engine and every commit's dates read, kept at real time plus what Jump moved it
 	// (FollowRealTime); nil runs on real time, which nothing moves.
 	Clock *FollowingClock
@@ -628,10 +630,14 @@ func (self *World) MemberDevice(label string, settings *DeviceSettings, clientId
 	if evsUrl == "" {
 		evsUrl = "https://evs.example"
 	}
+	directory := shortDirectory(t)
 	client, err := sidecar.NewEvsClient(&sidecar.EvsClientArgs{
 		NetworkId: self.networkId,
-		EvsUrl:    evsUrl,
-		Transport: self,
+		// as ur daemon's composition gives it: the device's plaintext repositories, its mounts' and the bundled git's
+		GitDirectory: sidecar.EvsGitDirectory(filepath.Join(directory, "state"), self.networkId),
+		Git:          self.settings.Git,
+		EvsUrl:       evsUrl,
+		Transport:    self,
 		ServiceToken: func(ctx context.Context, resource string, scopes []string) (string, error) {
 			connectSidecarId := connect.Id(sidecarId)
 			return self.issue(&sidecar.Principal{
@@ -667,7 +673,6 @@ func (self *World) MemberDevice(label string, settings *DeviceSettings, clientId
 		self.stateLock.Unlock()
 		return device
 	}
-	directory := shortDirectory(t)
 	device.directory = directory
 	home := filepath.Join(directory, "home")
 	if err := os.MkdirAll(home, 0o700); err != nil {

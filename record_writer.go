@@ -277,6 +277,9 @@ type SidecarRecord struct {
 	// the reach receipts (record_reach.go, which no ios_extension leg links), made at the first Reach: held as any, so
 	// this file, which the forwarding leg links, names none of their types
 	reach any
+	// session text's pages and this device's copy of it (session_page.go, which no ios_extension leg links), made at the
+	// first use: held as any, as reach is
+	sessionPages any
 }
 
 // The verifiable log (RECORD-M6-05): its monitor runs at each of the reader's syncs.
@@ -629,7 +632,10 @@ type recordWriter struct {
 	spoolTaint  func(id SpoolRecordId, record *SpoolRecord) error
 	spoolOther  func(id SpoolRecordId, record *SpoolRecord) error
 	commitHooks []func(logId Id)
-	adoptedLogs map[Id]bool
+	// takes the entries a push carried, still sealed, as it commits and before the journal lets them go: this device's
+	// copy of session text (session_page.go). Nil for none.
+	committedEntries func(logId Id, entries []*RecordSealedEntry)
+	adoptedLogs      map[Id]bool
 	// keeps each committed deposit until it is consumed (record_mirror.go), the batch a source it reads during the
 	// call alone (owner decision 815); nil keeps none
 	depositKeeper func(logId Id, commit *RecordStreamCommit, batch BlobSource) error

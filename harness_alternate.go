@@ -74,21 +74,21 @@ func (self *Sidecar) rememberAlternate(ctx context.Context, model, name string) 
 // Distinguish a one-time retry from an edit to the person's model settings.
 func (self *harnessAgent) pickProvider(ctx context.Context, names []string) (bool, *harnessRunEnd) {
 	model := self.currentModel()
-	choose := func(title string, options []string) string {
+	choose := func(title string, options []string, purpose HarnessUiPurpose, facts *HarnessUiFacts) string {
 		if len(options) == 0 {
 			return ""
 		}
-		answer, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{Method: HarnessUiSelect, Title: title, Options: options})
+		answer, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{Method: HarnessUiSelect, Title: title, Options: options, Purpose: purpose, Facts: facts})
 		if err != nil || answer.Cancelled || answer.Value == nil || !slices.Contains(options, *answer.Value) {
 			return ""
 		}
 		return *answer.Value
 	}
-	name := choose(HarnessFailureAnotherProvider, names)
+	name := choose(HarnessFailureAnotherProvider, names, HarnessUiPurposeProvider, &HarnessUiFacts{Model: model})
 	if name == "" {
 		return false, nil
 	}
-	switch choose("Use "+name+" for "+model+"?", []string{"once", "always"}) {
+	switch choose("Use "+name+" for "+model+"?", []string{"once", "always"}, HarnessUiPurposeProviderScope, &HarnessUiFacts{Model: model, Provider: name}) {
 	case "once":
 	case "always":
 		router, ok := self.harness.router.(*harnessSidecarRouter)

@@ -3,6 +3,9 @@
 //
 //	ur mount add <dir> --repo=<repo_id> [--agent=<label>]   mounts the repo for stock git, the daemon serving it from a
 //	                                                        plain bare repository, its committer set in <dir>'s clone
+//	  --jj                                                  makes that clone too, a new one at <dir> with jj beside git
+//	                                                        in it (DESIGN-THIRD-PASS.md 52.3), as ur jj setup sets one
+//	                                                        up. It is a full copy: it borrows no store yet (52.2)
 //	ur mount share <dir> <member_id>                        files a RepoGrant, or an EvsShare for an owner-bound kind
 //	ur git-credential <operation>                           git's credential helper: Basic's user and the mount's
 //	                                                        secret for a host the daemon serves, over its peer-checked
@@ -22,6 +25,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -40,7 +44,7 @@ func init() {
 	registerUrCommand(&urCommand{
 		name: "mount",
 		usage: strings.Join([]string{
-			"  ur mount add <dir> --repo=<repo_id> [--agent=<label>]",
+			"  ur mount add <dir> --repo=<repo_id> [--agent=<label>] [--jj]",
 			"  ur mount share <dir> <member_id>",
 		}, "\n"),
 		summary: "serve a repo to stock git from a local bare repository, which the daemon keeps in sync with evs",
@@ -77,6 +81,8 @@ type urMountAddParams struct {
 	Dir    string `json:"dir"`
 	RepoId string `json:"repo_id"`
 	Agent  string `json:"agent,omitempty"`
+	// The directory is to be a jj clone, so a repo jj does not check out is refused.
+	Jj bool `json:"jj,omitempty"`
 }
 
 type urMountAddReply struct {
@@ -133,6 +139,11 @@ func urMountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				}
 				if err := mount.Sync().ReplayFollowed(ctx); err != nil {
 					return nil, fmt.Errorf("the repo is mounted and its first sync did not finish: %w", err)
+				}
+				if params.Jj {
+					if err := mount.CheckJj(ctx); err != nil {
+						return nil, err
+					}
 				}
 				reply := &urMountAddReply{RepoId: repoId.String(), BareDir: mount.BareDir}
 				if hostKey, err := mounts.SshHostKey(); err == nil {
@@ -202,8 +213,12 @@ func runUrMount(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	case urOptionBool(options, "add"):
 		repoId, _ := options.String("--repo")
 		agent, _ := options.String("--agent")
+		params := &urMountAddParams{Dir: absolute, RepoId: repoId, Agent: agent, Jj: urOptionBool(options, "--jj")}
+		if params.Jj {
+			return cli.mountAddJj(ctx, params)
+		}
 		reply := &urMountAddReply{}
-		if err := cli.callDaemon(ctx, urMethodMountAdd, &urMountAddParams{Dir: absolute, RepoId: repoId, Agent: agent}, false, reply); err != nil {
+		if err := cli.callDaemon(ctx, urMethodMountAdd, params, false, reply); err != nil {
 			return err
 		}
 		cli.printf("repo %s is mounted for %s\n", reply.RepoId, absolute)
@@ -215,6 +230,44 @@ func runUrMount(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return nil
 	}
 	return errors.New("ur mount takes add or share")
+}
+
+// ur mount add --jj: the repo mounted, cloned through ur:// by the person's jj, and set up as ur jj setup does.
+func (self *urCli) mountAddJj(ctx context.Context, params *urMountAddParams) error {
+	if entries, err := os.ReadDir(params.Dir); err == nil && 0 < len(entries) {
+		return fmt.Errorf("%s holds files, and --jj makes a new clone: name a new directory, or run ur jj setup in a jj repository you have", params.Dir)
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	jj, err := self.openJj(ctx)
+	if err != nil {
+		return err
+	}
+	reply := &urMountAddReply{}
+	if err := self.callDaemon(ctx, urMethodMountAdd, params, false, reply); err != nil {
+		return err
+	}
+	identity := &urJjIdentityReply{}
+	if err := self.callDaemon(ctx, sidecar.DaemonMethodJjIdentity, &urJjIdentityParams{RepoId: reply.RepoId, Agent: params.Agent}, false, identity); err != nil {
+		return err
+	}
+	repoId, err := sidecar.ParseId(reply.RepoId)
+	if err != nil {
+		return err
+	}
+	// the network by its id, which no relabeling moves
+	remote := &sidecar.GitRemoteUrl{Network: identity.NetworkId.String(), RepoId: repoId}
+	result, err := jj.Clone(ctx, remote.String(), params.Dir, identity.committer(self.container))
+	if err != nil {
+		return err
+	}
+	// again, now that the clone stands: the git beside jj takes the same committer
+	if err := self.callDaemon(ctx, urMethodMountAdd, params, false, reply); err != nil {
+		return err
+	}
+	self.printf("repo %s is mounted for %s\n", reply.RepoId, params.Dir)
+	self.printJjSetup(result, identity)
+	return nil
 }
 
 // ur git-credential get: git's credential fields on stdin, Basic's user and password on stdout for a mount the daemon

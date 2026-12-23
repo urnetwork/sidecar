@@ -57,7 +57,7 @@ const (
 // Who calls a route, as the mount verified it. The zero value is no one: every right refuses.
 type ComputeApiCaller struct {
 	Credential ComputeApiCredential
-	// A signed-in network login from the web setup page, never a client or API key.
+	// A signed-in network login on the web, never a client or API key.
 	WebSignedIn bool
 	NetworkId   operator.Id
 	// The calling sidecar; nil for the network's credential.
@@ -80,6 +80,8 @@ type ComputeApiCaller struct {
 	Community bool
 	// The verified network subscription is shared by a Team.
 	Team bool
+	// The person has no sign-in. Read only for the routes that open Stripe Checkout, which refuse them.
+	Guest bool
 	// Bound only for the invoice request, after verifying the current membership.
 	CryptoInvoice func(asset string, quantity int64) (*sidecar.ComputeInvoice, error)
 	// The current personal owner authenticated with their own sign-in, which authorizes their Community spend view.

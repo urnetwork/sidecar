@@ -96,6 +96,8 @@ type GitDiffSettings struct {
 	// object by: 4.
 	AbbrevLength   int
 	ShortOidLength int
+	// The most objects of the worktree and of its store a prefix is looked for among, each: 64. Non-positive names none.
+	ShortOidCandidateCount int
 	// The columns --stat fits its lines to: 80, git's width with no terminal; never fewer than 16 for the name and the
 	// graph together past the count and the framing; and when they do not fit, the graph's share of them, 3 eighths,
 	// and its least columns, 6.
@@ -136,6 +138,7 @@ func DefaultGitDiffSettings() *GitDiffSettings {
 		HunkHeaderByteCount:             128,
 		AbbrevLength:                    7,
 		ShortOidLength:                  4,
+		ShortOidCandidateCount:          64,
 		StatWidth:                       80,
 		StatFitMinWidth:                 16,
 		StatGraphEighths:                3,

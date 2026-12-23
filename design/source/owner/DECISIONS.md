@@ -7215,3 +7215,102 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Cost: the unlocked keys stay in the phone's memory for up to 5 minutes more. A test on a real phone, before the release, confirms that a paused app sends nothing.
     - Not taken: closing at once, as Android did, after which each return began from an empty screen and waited up to 3 seconds.
     - Raised by: the phone apps' shell, 2026-12-22.
+
+1098. **Does a desktop computer's sidecar run while the URnetwork app is closed?**
+    - Statement: asked “On Windows, Linux and Mac, should the app offer a switch to keep the sidecar running in the background? As built, it keeps running after the app closes only while it has work, then stops until the app is opened again. So a scheduled program or arriving mail waits until then, unless the person has set up `ur` themselves.”, the owner answered “A switch, off at first (Recommended)”.
+    - Answer: Settings on Windows, on Linux and in the Mac app that ur.io gives out has "Keep running in the background". It is off at first. On, the app's `ur daemon` starts when the person signs in to the computer and does not end when idle, as after `ur install-daemon`. It outlives an update of the app and goes with the app's package. A unit that the person installed from their own `ur` is shown and left alone. The App Store's app, a Flatpak and an AppImage carry no `ur` that stays in place, so they do not show it. Where a person first schedules a program, the page may point to it. Amends nothing: 5.8's units stay the person's own.
+    - Cost: a process of the person's that runs whenever they are signed in, which is why it is theirs to turn on.
+    - Not taken: always on once the app is installed; and no switch, `ur install-daemon` in a terminal staying the only way.
+    - Raised by: the desktop apps' daemon, 2026-12-23.
+
+1099. **Does a send or a new address in a desktop app finish by itself once it is approved?**
+    - Statement: asked “Three things work on the phones but not in the Windows, Linux and Mac apps, because those apps reach the sidecar through the separate `ur` program and the design limits these to a device that runs the sidecar itself: finishing a send by itself once it's approved, comparing cloud regions and enclave offers, and setting up another device as the mail store. Should the desktop apps do them too?”, the owner answered “Yes, all three (Recommended)”. This entry is the first of the three.
+    - Answer: Yes, with the same choice, “Send when approved”, off at first. `ur daemon` holds the action for the app, under the rules a phone holds it under (QD-2011, QD-2025): one exact message or address in bounded memory, `ApprovalRequest` version 3, one use, no template, agent or run, and the exact action and the live gate checked at filing and again at the spend. The app sends the choice with each request, so the daemon acts on no remembered yes. The action belongs to the app's session that asked: it ends when that app closes, and at a restart, a sign-out or a lock. Its approval completes nothing that another app or a `ur` command asked for. The daemon gets no way to approve. An app or a daemon from before this keeps the second press. Amends QD-2011's and QD-2025's limit to a device that runs the sidecar in the app's own process.
+    - Cost: the daemon holds the text of a waiting message in memory until it is decided, the app closes or it expires. A person who closes the app before the approval presses Send again.
+    - Not taken: keeping a waiting send after its app closed, which would send mail whose result nobody sees, and twice if the person had pressed Send again.
+    - Raised by: the desktop apps' daemon calls, 2026-12-23.
+
+1100. **Can a desktop app compare cloud regions and enclave offers?**
+    - Statement: asked with owner decision 1099’s question, the owner answered “Yes, all three (Recommended)”. This entry is the second of the three.
+    - Answer: Yes. `ur daemon` runs on the person's own device, so its round trips are that device's, and it holds the cloud credentials the wizard uses. It makes CL5's region comparison and T67's own-cloud offers with the checks a phone makes (QD-2178, QD-2195), and only when the person asks in the app: never at startup, on a list, in the background or for an agent. A missing or stale proof still answers no rows. Amends QD-2178's and QD-2195's limit to an app that runs the sidecar in its own process.
+    - Cost: none. The cloud sees one connection to each region from this device, as it does for a phone, once the person asked.
+    - On T67: the person's own tap on Start an enclave, on Retry or on Refresh asks, and each tap compares once. A sheet that comes back after a payment or as the app starts again compares nothing, and says so with Refresh. Settled the same day as the recommended answer, under the owner's standing word to take those.
+    - Not taken: kept measurements, which would age, and measuring before the person asks.
+    - Raised by: the desktop apps' daemon calls, 2026-12-23.
+
+1101. **Can a desktop app set up another device as the mail store?**
+    - Statement: asked with owner decision 1099’s question, the owner answered “Yes, all three (Recommended)”. This entry is the third of the three.
+    - Answer: Yes. B8 offers it on a desktop as on a phone (QD-2037, QD-2039). `ur daemon` checks the Owner, the island, the pairing, the receiver's own answer, the signer's rules and the quorum, asks the receiver again at confirmation, and answers the bytes of the one designation to sign. The app's presence key signs them, and the daemon signs nothing before that evidence. An agent, a hook, MCP and a harness process are refused. Amends QD-2037's and QD-2039's limit to a device that runs the sidecar in the app's own process.
+    - Cost: none. The receiver learns no more than it does from a phone.
+    - Not taken: one confirmed call that names a device, which would sign without the person's presence over what is signed.
+    - Raised by: the desktop apps' daemon calls, 2026-12-23.
+
+1120. **Where does an app open the view controller of a sidecar screen?**
+    - Statement: on 2026-12-22 the owner said “Also use common go view controllers in the sdk for all views. All complex view controllers should be in go”, and “All view perfomrance testing can be done in the sdk against the view controllers”. On 2026-12-23, asked whether a sidecar screen's controller may open from the Sidecar object instead of from `ViewControllerManager`, as the connect repo's CODESTYLE.md said, the owner answered “Yes, from the Sidecar (Recommended)”.
+    - Answer: From the Sidecar, as in `sidecar.OpenMemoryViewController`. `ViewControllerManager` belongs to a device, and the desktop apps and ur.io have a Sidecar and no device. A controller that also shows without a Sidecar opens from the Api. The logic of every sidecar screen is in these controllers, one for all the apps, and each has its performance tests beside it in package sdk. CODESTYLE.md says so since 2026-12-23. With entry 1096, which says where they run on ur.io.
+    - Cost: none to a person. About 45 controllers were already written this way.
+    - Not taken: opening them from `ViewControllerManager`, which leaves the desktop apps and ur.io without these screens.
+    - Raised by: the apps' screens, 2026-12-23.
+
+1121. **How does an app show a long session?**
+    - Statement: on 2026-12-22 the owner said “Review the performance of the bot harness for long session text and make sure that it is real time. Older session text can be loaded from the session in evs, it does not need to be stored in memory”.
+    - Answer: The thread's controller holds a window of the session with a bound in bytes, and reads older text from the session's record in EVS a page at a time as the person scrolls. New text shows as it arrives, however long the session is. The memory a session takes does not grow with its text: only an index of about 22 bytes an entry does (DESIGN-COMPUTE.md §7.6).
+    - Cost: scrolling far back reads from the store, so with the holder away only what the cache has can be read.
+    - Not taken: the whole session in the app's memory, as the first Android screens held it.
+    - Raised by: the owner, 2026-12-22.
+
+1122. **What does a phone say of moving its storage, and of its backup?**
+    - Statement: asked in one question on 2026-12-23 whether five small things in Team, Bridge and Storage may differ from DESIGN-UI.md, the owner answered “Yes, all five (Recommended)”. One of them: the phone no longer says that its data is in the device's backup, because on Android that is not true today. Another was a phone's words for a move of its storage. The words were asked again the same day, since no computer can see or move what a phone stores: “This phone can't move its storage yet. It stays on this phone.” The owner answered “Yes, use that sentence (Recommended)”.
+    - Answer: Until phones can move their own storage, a phone has no Move button and says that sentence. A phone says nothing of a backup, and shows no switch for one, until its app can put the island in the system's backup and the system has confirmed it. Until then its storage screen reads “Your data lives on your devices.” Amends entry 816's answer 16 as to when a phone shows the switch and says the longer sentence. The backup itself stays the design.
+    - Cost: a person who loses a phone that holds its own storage loses that storage, unless they exported it.
+    - Not taken: sending the person to a computer, and the longer sentence on a phone whose backup leaves the storage out.
+    - Raised by: the phone apps' storage screens, 2026-12-23.
+
+1123. **Which price does an app show for a Team's seats?**
+    - Statement: one of the five things of entry 1122's first question: Team seats show the store's own price, and no buy button until the product exists in the store. The owner answered “Yes, all five (Recommended)”.
+    - Answer: The price the store gives, in the person's currency, never one written in the app. Until the store has the product the row says “Coming soon”, with no price and no button. What a seat costs, entry 922's and 929's, does not change.
+    - Cost: a Team cannot be bought in an app until its product is in that app's store. ur.io sells it.
+    - Not taken: “$10 a month” written in the app, which is wrong wherever a store's price differs.
+    - Raised by: the phone apps' Team screens, 2026-12-23.
+
+1124. **Can a person refuse a device that waits for approval?**
+    - Statement: one of the five things of entry 1122's first question: no Refuse button for a waiting device yet, because nothing behind it can refuse, and the request says so in one line. The owner answered “Yes, all five (Recommended)”.
+    - Answer: Not yet. The request has Approve alone and says that a device nobody approves gets no access. Refuse comes when the core has an act for it.
+    - Cost: a device the person does not know stays in the list, without access.
+    - Not taken: a Refuse button that only hides the request.
+    - Raised by: the phone apps' Team screens, 2026-12-23.
+
+1125. **How does a device judge a record entry whose pin is older than the states it holds?**
+    - Statement: the owner was not asked this one by itself. It takes the recommended answer under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-185), and they can change it.
+    - Question: an entry's right to be in a log is judged at an earlier position of the config log: its push's pin or, in an ingester's stream, the position its policy_version names. A device holds the states from its retention point on (§7.9), so a new device, and one that starts again, can't look an older position up.
+    - Answer: every check that needs no old state stays: the signature under the writer's own key, the signer being the writer, the right log, the writer's chain, a statement on a chain that reaches the verified head, and no compromise revocation that reaches the entry's position. The right at that position is read from the rows of the state held now. Where the rows say no, the entry is refused with its alarm, as today. Where they say yes and the writer still holds the right, it is shown as any other. Where they say yes and the right has ended since, or where they can't say, the entry still counts as judged in full, for starting things too, on any one of three grounds. (a) A standing device took it in: it lies in another device's stream as an ingested deposit, that device stands today, and no compromise reaches the position at which it took the entry in. The reader learns that it was a deposit from that device's own signed bytes, never from the depositor's. (b) This device judged it before: the entry lies at or below the writer's last judged {seq, leaf}, which the device keeps sealed and apart from the last one it read. (c) A standing device gives its word: when a device ends, another device of the member that judged its entries while it held the state writes that writer's last judged {seq, leaf} into its own `membership` entry, and the entries up to that leaf count as judged while the writer of the word stands. With none of the three, the entry is shown marked “not checked”: mostly those of a phone that no standing device had read before it was removed. A marked entry may stop, cancel or hide something. It never starts, allows or answers anything, and deletes nothing for good. A redaction at such a pin is refused. A compromise with a position beats each ground. A deposit at such a pin is taken if the rows say yes and its depositor holds the right today. Otherwise it stands, unconsumed. It extends entries 706 and 712 to the record, within entry 722's limit: what no right excuses is refused at any pin.
+    - Conditions: (1) a marked ERASE, CUT, CLOSURE or cancel hides and removes nothing from storage, neither at once nor in a BASE this device writes later; what it hides is counted and named, and a person can show it again. (2) The mark must stay rare: how many entries bear it is measured on a new device, and the apps show it once for a device or a run, not on every line. Paired devices play no part, since they hold no right on any repo and write nothing into a vault (D-ACL-29). (3) Ground (b) rests on this device's own record, sealed and bound to the network, the member and the log; one that is missing or doesn't open means not judged. (4) Before anything uses the rows, at least 200 generated logs show that they agree with the old states or are stricter. No sync is silent: the entries shown, not checked and refused are counted for each writer. A merged vault's mark, a new optional field of the entry, comes when that merge is wired in.
+    - The word of ground (c): a new optional field of MembershipBody (RECORD.md 6.4). A device writes it only from its own judgment, never from another's word and never over a marked entry. Where the leaf is not on that writer's chain, or two standing devices contradict each other, the word counts for nothing and an alarm names both. For devices replaced earlier it is written once for each device and network, and not by a device that is itself only days old.
+    - Cost: accepted, inside a suspension lifted later, inside an older deletion of the vault that a later one replaced, and while a sponsor was changed away and back, the rows read as they did around it. A wrong yes there helps nobody, because the right today is needed as well. Also accepted: a standing device in an attacker's hands, with the key of a device already removed, can vouch for false entries of the removed one until it is revoked as compromised from a position before its word (§2.10).
+    - Changed the same day: the first form had the rows alone, which would have marked every entry of a phone the person has replaced and of an agent that has ended.
+    - Not built (2026-12-23). Until then the code refuses such an entry in a stream, with an alarm, and does not show it. A deposit at such a pin is refused and also consumed, so it is lost once its depositor prunes it. The deposit's part is built first.
+    - Not taken: refusing them, as the code does today, which hides a person's own older entries from their new device; and keeping every state back to the oldest pin in use, which no fold bounds (entry 706).
+    - Raised by the build (the tp-log track), 2026-12-23.
+
+1126. **Who lets a Team member's first device in?**
+    - Statement: the owner was not asked this one by itself. It takes the recommended answer under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-185), and they can change it.
+    - Answer: Only the device that wrote the invite, because only it can check the invite's proof (§7.5's join MAC). If that device is lost, the person is invited again. Someone who comes through an identity provider gets an invite to their verified address from the admin who admits them. A person with no confirmed device and no recovery key left can't have a new device confirmed: they are removed and invited again, and their old vault and mailbox can't be opened any more.
+    - Reason: a first device admitted without the proof never counts as the person's own (§8.5), so they would have no vault or mailbox of their own; and a server that names a stranger's device as the newcomer's would be believed.
+    - Cost: the inviting device has to be at hand. The server needs a new route that hands the proof over.
+    - Not built (2026-12-23). Until then nothing signs a new member in, and an admin's device could still admit a first device without the proof.
+    - Raised by: the Team screens' plan (the team-access track), 2026-12-23.
+
+1127. **How many changes of a Team's admins can wait at once?**
+    - Statement: the owner was not asked this one by itself. It takes the recommended answer under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-185), and they can change it.
+    - Answer: One in our apps and `ur`. It can be withdrawn, ends by itself after 3 days, and a newer one replaces it; our core signs only the newest. The apps never ask for the approval of more admins than all but one.
+    - Reason: two open changes can contradict each other, and a threshold of all admins locks the Team out as soon as one is lost.
+    - Cost: another build can still sign an older change until it ends. A withdrawal that every reader honors needs a format change. With two admins one signature is enough, so a thief with one admin's device can act first; a third admin or a recovery key is the remedy.
+    - Not built (2026-12-23). Nothing outside tests signs a change of the admins yet.
+    - Raised by: the Team screens' plan (the team-access track), 2026-12-23.
+
+1128. **Who confirms a public name's routes and invited accounts?**
+    - Statement: the owner was not asked this one by itself. It takes the recommended answer under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-185), and they can change it.
+    - Answer: Whoever may change the access policy, an Owner, an Admin or a Network admin. An IT admin no longer can. It changes QD-1508 and QD-1711, which let any device that writes the network's config do it.
+    - Reason: routes and invites open a service to people outside the network, which is a change of who may reach what (§7.5's roles table).
+    - Built in the core on 2026-12-23, as the device's own check: other devices don't check the signer's role yet (§8.8).
+    - Raised by: the Team screens' plan (the team-access track), 2026-12-23.
