@@ -612,6 +612,21 @@ func (self *SidecarInstance) PassAttemptWait() time.Duration {
 	return time.Duration(ends[len(ends)-self.settings.PassAttemptCount]-now) * time.Millisecond
 }
 
+// Holds a typed recovery code to want, the SHA-256 of the key it must derive, under the pass's limit and on its count: a
+// try is on the disk before the code is compared, and only a right one clears it. refusal is a wrong code's answer. A
+// word off the list or a failed checksum never comes here: ParseRecoveryCode refuses those, and they use no try.
+func (self *SidecarInstance) checkRecoveryCode(keySha256 []byte, want []byte, refusal error) error {
+	self.operationLock.Lock()
+	defer self.operationLock.Unlock()
+	if err := self.countPassAttemptWithLock(); err != nil {
+		return err
+	}
+	if !bytes.Equal(keySha256, want) {
+		return refusal
+	}
+	return self.clearPassAttemptsWithLock()
+}
+
 // Clears the attempts once a pass opened U.
 func (self *SidecarInstance) clearPassAttemptsWithLock() error {
 	return self.editDocumentWithLock(func(document *sidecarStateDocument) error {

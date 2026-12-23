@@ -1165,9 +1165,40 @@ func TestRecoveryMembershipHintUsesExplicitMemberClaim(t *testing.T) {
 	}
 }
 
+// A wrong code counts, on the disk before it is compared, whether the member's binding or a recovery under way refuses
+// it. Past five the right one is refused too, until the interval has passed, and a right one clears the count.
+func TestRecoveryCodeTriesAreLimited(t *testing.T) {
+	world := newRecoverTestWorld(t, false)
+	attempts := func() int { return len(world.sidecar.instance.currentDocument().PassAttemptMillis) }
+	try := func(words string, want error) {
+		t.Helper()
+		if _, err := world.sidecar.RecoverWithCode(world.ctx, recoverTestCode(t, words), SidecarActConfirmed); !errors.Is(err, want) {
+			t.Fatalf("got %v, want %v", err, want)
+		}
+	}
+	wrong := recoverTestWords(t, 0x11)
+	try(wrong, ErrSidecarRecoveryUnbound)
+	if attempts() != 1 {
+		t.Fatalf("%d tries after a wrong code", attempts())
+	}
+	world.mustRecover(SidecarRecoveryPending)
+	if attempts() != 0 {
+		t.Fatalf("%d tries after the right code", attempts())
+	}
+	for range 5 {
+		try(wrong, ErrSidecarRecoveryOtherCode)
+	}
+	try(wrong, ErrSidecarPassLimited)
+	try(world.words, ErrSidecarPassLimited)
+	if attempts() != 5 {
+		t.Fatalf("%d tries", attempts())
+	}
+}
+
 // What a recovery refuses keeps nothing: no statement, no record, no gate. Origins other than the person's
 // confirmation; a code that is not M's binding in effect, another member's or one a rebind retired; a device admitted
-// already by its member's laptop; no authority, no recovery seams, no judge; and api's refusal at the tip.
+// already by its member's laptop; no authority, no recovery seams, no judge; and api's refusal at the tip. A wrong code's
+// count is all that stays (TestRecoveryCodeTriesAreLimited).
 func TestRecoveryRefusalsKeepNothing(t *testing.T) {
 	keepsNothing := func(world *recoverTestWorld, context string) {
 		t.Helper()

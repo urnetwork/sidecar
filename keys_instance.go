@@ -30,8 +30,9 @@ var (
 	ErrSidecarKeystoreLost = errors.New("keystore lost")
 	// A pass that opens nothing. The pass approves nothing: it only opens U (§5.9).
 	ErrSidecarPassRefused = errors.New("pass refused")
-	// Past §5.4's attempts in its interval, whether or not this pass was right.
-	ErrSidecarPassLimited = errors.New("too many pass attempts")
+	// Past §5.4's attempts in its interval, of the pass and of a recovery code together, whether or not this one was
+	// right.
+	ErrSidecarPassLimited = errors.New("too many wrong attempts")
 )
 
 // A confirmation of a new device with no loss to confirm, which changes nothing: only a loss may go

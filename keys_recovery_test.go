@@ -98,6 +98,18 @@ func TestRecoveryCodeRefusesBadEntry(t *testing.T) {
 	}
 }
 
+// The first word off the list is named by its place, so a person knows which to look at again.
+func TestRecoveryCodeNamesTheWordByItsPlace(t *testing.T) {
+	_, err := ParseRecoveryCode("legal winner thank year wave sausagez worth useful legal winner thank yelow")
+	wordErr := (*RecoveryCodeWordError)(nil)
+	if !errors.As(err, &wordErr) || wordErr.Position != 6 || !errors.Is(err, ErrRecoveryCodeWords) || strings.Contains(err.Error(), "sausagez") {
+		t.Fatal(err)
+	}
+	if _, err := ParseRecoveryCode("legal winner"); !errors.Is(err, ErrRecoveryCodeWords) || errors.As(err, &wordErr) {
+		t.Fatalf("a short entry: %v", err)
+	}
+}
+
 // One vector of testdata/recovery/vectors.json.
 type recoveryVector struct {
 	Entropy          string `json:"entropy"`

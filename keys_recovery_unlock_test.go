@@ -89,6 +89,28 @@ func recoveryUnlockTestSidecar(instance *SidecarInstance, networkId Id) *Sidecar
 	return local
 }
 
+// before is all the backend held, and since then only one try of the code or the pass was counted.
+func requireOneTryCounted(t *testing.T, before map[string][]byte, backend SidecarStoreBackend) {
+	t.Helper()
+	document, err := decodeStateDocument(readBackend(t, backend, stateJsonPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(document.PassAttemptMillis) != 1 {
+		t.Fatalf("%d tries counted", len(document.PassAttemptMillis))
+	}
+	document.PassAttemptMillis = nil
+	uncounted := maps.Clone(before)
+	if uncounted[stateJsonPath], err = document.encode(); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(uncounted[stateJsonPath], before[stateJsonPath]) {
+		t.Fatal("the try changed more of sidecar.json than its count")
+	}
+	uncounted[stateJsonPath] = readBackend(t, backend, stateJsonPath)
+	requireSameBackend(t, uncounted, backend)
+}
+
 func requireRecoveryUnlockIdentity(t *testing.T, instance *SidecarInstance, want SidecarNetworkRecord) {
 	t.Helper()
 	if records := instance.Networks(); len(records) != 1 || records[0] != want {
@@ -220,13 +242,15 @@ func TestUnlockWithRecoveryCodeRefusesWithoutWrites(t *testing.T) {
 		name     string
 		want     error
 		keepItem bool
+		// the code was tried, so the try counts and nothing else changes
+		tried bool
 	}{
 		{name: "words", want: ErrRecoveryCodeWords},
 		{name: "checksum", want: ErrRecoveryCodeChecksum},
-		{name: "other network code", want: ErrRecoveryCopyKey},
+		{name: "other network code", want: ErrRecoveryCopyKey, tried: true},
 		{name: "no recovery copy", want: ErrRecoveryCopyAbsent},
 		{name: "missing keychain wrap", want: ErrSidecarKeystoreLost},
-		{name: "mismatched identity", want: ErrSidecarStoreFailed},
+		{name: "mismatched identity", want: ErrSidecarStoreFailed, tried: true},
 		{name: "another recorded network", want: ErrSidecarRecoveryUnlockUnavailable},
 		{name: "another unrecorded network", want: ErrSidecarRecoveryUnlockUnavailable},
 		{name: "unrelated instance name", want: ErrSidecarRecoveryUnlockUnavailable},
@@ -238,13 +262,13 @@ func TestUnlockWithRecoveryCodeRefusesWithoutWrites(t *testing.T) {
 		{name: "failed", want: ErrSidecarStoreFailed},
 		{name: "revoked", want: ErrSidecarRecoveryUnlockUnavailable},
 	} {
-		requireRecoveryUnlockRefusalWritesNothing(t, test.name, test.want, test.keepItem)
+		requireRecoveryUnlockRefusalWritesNothing(t, test.name, test.want, test.keepItem, test.tried)
 	}
 }
 
 // One case of TestUnlockWithRecoveryCodeRefusesWithoutWrites, named in each of its failures: the attempt answers want
-// and changes no file and no key store item, and the words reach no error or log.
-func requireRecoveryUnlockRefusalWritesNothing(t *testing.T, name string, want error, keepItem bool) {
+// and changes no file, a tried code's count apart, and no key store item, and the words reach no error or log.
+func requireRecoveryUnlockRefusalWritesNothing(t *testing.T, name string, want error, keepItem bool, tried bool) {
 	backend := NewSidecarMemoryBackend()
 	keyStore := newFakeKeyStore()
 	first := newInstanceOn(t, backend, keyStore)
@@ -328,6 +352,10 @@ func requireRecoveryUnlockRefusalWritesNothing(t *testing.T, name string, want e
 		!maps.EqualFunc(items, keyStore.snapshot(), bytes.Equal) {
 		t.Fatalf("%s: the refused recovery changed the key store", name)
 	}
+	if tried {
+		requireOneTryCounted(t, before, backend)
+		return
+	}
 	requireSameBackend(t, before, backend)
 }
 
@@ -339,7 +367,7 @@ func TestUnlockWithRecoveryCodeRefusesMismatchedSignedBinding(t *testing.T) {
 }
 
 // One case of TestUnlockWithRecoveryCodeRefusesMismatchedSignedBinding, named in each of its failures: a saved binding
-// that differs from the recovered identity in mismatch fails the store and writes nothing.
+// that differs from the recovered identity in mismatch fails the store and writes nothing but the try's count.
 func requireRecoveryUnlockRefusesMismatchedBinding(t *testing.T, mismatch string) {
 	backend := NewSidecarMemoryBackend()
 	keyStore := newFakeKeyStore()
@@ -411,13 +439,83 @@ func requireRecoveryUnlockRefusesMismatchedBinding(t *testing.T, mismatch string
 		t.Fatalf("%s: recovery returned %v, want store failure", mismatch, err)
 	}
 	requireState(t, local.instance, SidecarInstanceLost)
-	if recording.tempCount != 0 {
-		t.Fatalf("%s: the refused recovery started a file write", mismatch)
+	if recording.tempCount != 1 {
+		t.Fatalf("%s: the refused recovery started %d file writes", mismatch, recording.tempCount)
 	}
 	if len(keyStore.snapshot()) != 0 || keyStore.writeCount != writes || keyStore.deleteCount != deletes {
 		t.Fatalf("%s: the refused recovery changed the key store", mismatch)
 	}
+	requireOneTryCounted(t, before, backend)
+}
+
+// A wrong code counts like a wrong pass, on the disk before it is tried and on one count with the pass: past five the
+// right one is refused too, also after a restart, until the interval has passed. A typing mistake is no try.
+func TestRecoveryCodeTriesAreLimitedAndPersisted(t *testing.T) {
+	backend, keyStore := NewSidecarMemoryBackend(), newFakeKeyStore()
+	settings := cheapKeychainSettings()
+	settings.KeychainSettings.AutoLockTimeout = 0
+	clock := newTestClock()
+	first := openTestInstance(t, backend, keyStore, settings, clock)
+	if err := first.Unlock(nil); err != nil {
+		t.Fatal(err)
+	}
+	record, words := recordRecoveryUnlockTestNetwork(t, first, testNetworkId, 0x10)
+	first.Close()
+	keyStore.lose()
+	open := func() *Sidecar {
+		return recoveryUnlockTestSidecar(openTestInstance(t, backend, keyStore, settings, clock), record.NetworkId)
+	}
+
+	local := open()
+	before := backendSnapshot(t, backend)
+	for _, mistyped := range []string{"", words + " yellow", "x" + words, strings.Repeat("abandon ", recoveryCodeWordCount)} {
+		if err := local.UnlockWithRecoveryCode(mistyped, testRecoveryMemberId); !errors.Is(err, ErrRecoveryCodeWords) && !errors.Is(err, ErrRecoveryCodeChecksum) {
+			t.Fatal(err)
+		}
+	}
 	requireSameBackend(t, before, backend)
+
+	wrong := recoveryUnlockTestWords(t, 0x50)
+	for range 3 {
+		requireError(t, local.UnlockWithRecoveryCode(wrong, testRecoveryMemberId), ErrRecoveryCopyKey)
+		clock.advance(time.Second)
+	}
+	local.instance.Close()
+	local = open()
+	for range 2 {
+		requireError(t, local.UnlockWithRecoveryCode(wrong, testRecoveryMemberId), ErrRecoveryCopyKey)
+		clock.advance(time.Second)
+	}
+	requireError(t, local.UnlockWithRecoveryCode(words, testRecoveryMemberId), ErrSidecarPassLimited)
+	requireState(t, local.instance, SidecarInstanceLost)
+	// the pass has none left either
+	requireError(t, local.instance.countPassAttemptWithLock(), ErrSidecarPassLimited)
+
+	clock.advance(10*time.Minute - 5*time.Second)
+	if err := local.UnlockWithRecoveryCode(words, testRecoveryMemberId); err != nil {
+		t.Fatal(err)
+	}
+	requireRecoveryUnlockIdentity(t, local.instance, record)
+	if attempts := local.instance.currentDocument().PassAttemptMillis; len(attempts) != 0 {
+		t.Fatalf("the right code left %d tries", len(attempts))
+	}
+}
+
+// If the count cannot reach the disk, the code is not tried.
+func TestARecoveryCodeThatCannotBeCountedIsRefused(t *testing.T) {
+	world := newCrashWorld(t)
+	first := world.open(world.keyStore())
+	if err := first.Unlock(nil); err != nil {
+		t.Fatal(err)
+	}
+	record, words := recordRecoveryUnlockTestNetwork(t, first, testNetworkId, 0x10)
+	first.Close()
+	clear(world.keyStoreItems)
+	local := recoveryUnlockTestSidecar(world.open(world.keyStore()), record.NetworkId)
+	defer local.instance.Close()
+	world.dieAtNextStep()
+	requireError(t, local.UnlockWithRecoveryCode(words, testRecoveryMemberId), errKilled)
+	requireState(t, local.instance, SidecarInstanceLost)
 }
 
 // Stores a valid near-limit unlock wrap and rewraps the authenticated fixture roots at that generation.
