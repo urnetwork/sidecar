@@ -334,6 +334,18 @@ func (self *programTemplateRun) FinishEvidence(ctx context.Context, base, candid
 	return evidence, nil
 }
 
+// See templateOwnEvidence. The pair is held as FinishEvidence holds it, and the enclave is asked nothing.
+func (self *programTemplateRun) ownEvidence(ctx context.Context, base, candidate map[string]string) error {
+	if !self.witnessed {
+		return ErrProgramStandingNotCovered
+	}
+	if err := self.pair(ctx, base, candidate); err != nil {
+		return err
+	}
+	self.finished = true
+	return nil
+}
+
 // After a successful observation the original program entry is no longer
 // the head. Require its precise signed successor, never a general newer tip.
 func (self *programTemplateRun) Retain(ctx context.Context, scope ProgramTemplateRunScope, review *ProgramTemplateRunReview) error {

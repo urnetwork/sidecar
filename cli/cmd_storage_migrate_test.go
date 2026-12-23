@@ -483,6 +483,23 @@ func TestUrStorageMigrateImportAsksFirst(t *testing.T) {
 		!strings.Contains(stdout.String(), "checked whole: "+filepath.Join(dir, "urnetwork-export")+", network "+networkId.String()+", 2 repos, 7 objects") {
 		t.Errorf("tty %q, stdout %q", tty.written.String(), stdout.String())
 	}
+
+	// a store that came back says what opens it, and giving it up asks first too
+	migrations.imported = &sidecar.DaemonStorageImportReply{
+		Import: &sidecar.DaemonStorageImportCheck{Directory: "urnetwork-export", NetworkId: networkId}, Restored: sidecar.StorageRestoredWords,
+	}
+	cli, stdout, _, _ = newTestMigrateUrCli(daemon.socketPath, "y")
+	if code := cli.main(context.Background(), []string{"ur", "storage", "import", dir}); code != urExitOk || !strings.Contains(stdout.String(), "ur login --recover") {
+		t.Fatalf("a store brought back: exit %d, %q", code, stdout.String())
+	}
+	migrations.imported = &sidecar.DaemonStorageImportReply{}
+	cli, stdout, _, _ = newTestMigrateUrCli(daemon.socketPath, "y")
+	if code := cli.main(context.Background(), []string{"ur", "storage", "import", "--give-up"}); code != urExitOk || !strings.Contains(stdout.String(), "deleted") {
+		t.Fatalf("giving it up: exit %d, %q", code, stdout.String())
+	}
+	if calls := migrations.taken(); testUrParams(t, calls[len(calls)-1])["give_up"] != true {
+		t.Fatalf("giving it up asked %+v", calls[len(calls)-1])
+	}
 }
 
 // FS-141's CLI part: the extension's native host relays storage.migrations and storage.export, the bar's wizard list and

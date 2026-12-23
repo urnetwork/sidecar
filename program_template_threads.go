@@ -191,6 +191,9 @@ func (self *ProgramTemplateRunDelivery) thread() *Thread {
 	if tip, err := evsGitOidDecodeHex([]byte(self.Head)); err == nil {
 		thread.Where.Oid = &tip
 	}
+	if self.unpassed() != nil {
+		thread.Why = "Didn't pass its independent review"
+	}
 	if self.Pull == "" {
 		if self.Kept != "" {
 			thread.Where.Branch = self.Kept

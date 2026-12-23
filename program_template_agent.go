@@ -191,6 +191,7 @@ func (self *programTemplateAgent) spent() (uint64, int, bool) {
 	}
 	agent := self.agent
 	room, ok := agent.observedRunBudgetRoom()
+	room += self.reviewHeld()
 	agent.stateLock.Lock()
 	defer agent.stateLock.Unlock()
 	return room, int(agent.meter.turns), ok
@@ -200,6 +201,10 @@ func (self *programTemplateAgent) spent() (uint64, int, bool) {
 func (self *programTemplateAgent) close() {
 	if self != nil && self.agent != nil {
 		self.agent.Close()
+		if !self.agent.Running() {
+			// what the run's review didn't use (§49.12)
+			self.agent.closeDeliveryReview()
+		}
 	}
 }
 
@@ -212,6 +217,10 @@ func templateAgentStop(reason string) error {
 		return &templateRunStop{text: "stopped at its turn limit; nothing was pushed", err: ErrProgramScheduledStopped}
 	case string(InferErrorInsufficientQuota), HarnessStopCost:
 		return &templateRunStop{text: "stopped at its budget; nothing was pushed", err: ErrProgramScheduledStopped}
+	case HarnessStopCheckFailed:
+		// the runner reads the checks, so only the review ends a prompt with this: before its first call, with no room for
+		// the reviewer's hold or no model to give it (§49.12)
+		return &templateRunStop{text: "its independent review can't run; nothing was pushed", err: ErrProgramScheduledStopped}
 	case HarnessStopLoop, HarnessStopNoProgress:
 		return &templateRunStop{text: "stopped without progress; nothing was pushed", err: ErrProgramScheduledStopped}
 	}
@@ -249,11 +258,14 @@ func templateAgentInstructions(request *ProgramTemplateFixRequest, checks []Prog
 
 // One attempt's prompt: the Harness's own words around the checks' exact output, or the refusal, as untrusted text.
 func templateAttemptPrompt(request *ProgramTemplateFixRequest) string {
-	lead := "The checks found these in the repository. Fix them in the current folder."
+	lead, source := "The checks found these in the repository. Fix them in the current folder.", "the checks"
 	if request.Attempt > 1 {
 		lead = "Your change didn't pass. Go on from it in the current folder."
 	}
-	return lead + "\n" + HarnessUntrustedText("the checks", request.Failure) +
+	if request.Reviewer != "" {
+		lead, source = "The checks pass on your change, and the independent reviewer found issues in it. Recheck the task, and go on from your change in the current folder.", "reviewer "+request.Reviewer
+	}
+	return lead + "\n" + HarnessUntrustedText(source, request.Failure) +
 		"\nTo leave a finding that is wrong or needs a person's decision, change nothing for it and give it a line of your reply: " +
 		"its rule, its file and line, a colon, and why. For example, SA4006 api/user.go:42: the value is read by reflection."
 }

@@ -465,7 +465,7 @@ func (self RemoteHarnessTarget) standing() bool {
 	if self.EnclaveId != (Id{}) {
 		return remoteHarnessEnclaveAdmitted(state, self.writer, self.EnclaveId, self.MemberId, nowMs)
 	}
-	return remoteHarnessDeviceIds(state, self.CallerId, self.MemberId, nowMs)[self.DeviceId]
+	return remoteHarnessDeviceIds(state, self.CallerId, self.MemberId, nowMs, self.scope.host.PairedSshKeys())[self.DeviceId]
 }
 
 // Whether state admits the sidecar as an incarnation of the member's own

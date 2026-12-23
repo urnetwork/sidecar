@@ -249,9 +249,7 @@ func TestCloudEnclaveRestartKeepsTheVmsImage(t *testing.T) {
 		t.Fatalf("B %v, %v", parsed, err)
 	}
 	// this device could not check what the image shows on Google's SEV-SNP machines, which the stack's is by its type
-	amd := *own
-	amd.Id, amd.Cpu = own.Id+"-amd", ComputePolicyCpuSnp
-	world.verify.provider.Profiles = []*ComputePolicyProfile{own, &amd}
+	world.verify.provider.Profiles = []*ComputePolicyProfile{own, testShieldedProfile(own)}
 	if _, err := world.currentWizard().Restart(t.Context(), first.StackId); CloudErrorCode(err) != CloudCodeEvidence ||
 		!strings.Contains(err.Error(), "no signed measurements") {
 		t.Fatalf("an SEV-SNP machine started with no release source: %v", err)

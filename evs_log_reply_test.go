@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"testing"
+	"testing/iotest"
 
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
@@ -286,12 +287,12 @@ func TestEvsLogReplyCutShortKeepsItsCause(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client := newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		writer.Header().Set("Content-Length", strconv.Itoa(len(wire)))
-		if _, err := writer.Write(wire[:len(wire)-2]); err != nil {
-			t.Error(err)
-		}
-	}), newEvsTestStore(t)).client
+	client := newEvsTestClient(t, nil, newEvsTestStore(t)).client
+	client.http.transport = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		// as net/http reads a connection that closed before the length its answer stated
+		body := io.MultiReader(bytes.NewReader(wire[:len(wire)-2]), iotest.ErrReader(io.ErrUnexpectedEOF))
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, ContentLength: int64(len(wire)), Body: io.NopCloser(body), Request: request}, nil
+	})
 	page, gap, err := client.http.logPage(t.Context(), NewId(), NewId(), 1, evsLogPageLimits{})
 	failure := storeTransportFailure{}
 	if page != nil || gap || !errors.Is(err, ErrEvsReplyInvalid) || !errors.As(err, &failure) || !errors.Is(err, io.ErrUnexpectedEOF) {

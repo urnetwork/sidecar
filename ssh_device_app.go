@@ -136,7 +136,7 @@ func (self *sshDeviceIdentity) appSshAuthorized(target Id, route *AppSshRoute) b
 		return false
 	}
 	source, destination := AclSidecarSubject(self.device), AclSidecarSubject(target)
-	member := acl.harnessDeviceMember(destination, at)
+	member, _ := acl.harnessAttachMember(destination, at)
 	now := time.UnixMilli(at)
 	return member != (Id{}) && bytes.Equal(member.Bytes(), route.Link.GetTargetMemberId()) &&
 		(acl.AllowsDeviceHarnessAttach(source, destination, "agent", now) || acl.requestedHarnessGrant(source, destination, now, nil) != nil) &&

@@ -102,7 +102,7 @@ func TestStorageWholeAdoptRefusalsAreOnlyDefiniteAnswers(t *testing.T) {
 	}
 }
 
-// An upgrade's move is due only on the device that holds the store in use and founded its log.
+// An upgrade's move is due only on the device that holds the store in use, and founded its log or hands back api's own.
 func TestStorageMoveUpgradeProposal(t *testing.T) {
 	net := newTestConfigNet(t)
 	other := net.device("a second device", net.ownerMemberId)
@@ -129,13 +129,57 @@ func TestStorageMoveUpgradeProposal(t *testing.T) {
 	if storageMoveUpgradeProposal(thisId, StorageStoreRef{Mode: StorageModeNetwork, HolderId: &otherId, GenesisSha256: bytes.Clone(genesis)}, true, state) != nil {
 		t.Error("a move of a store another device holds")
 	}
-	if storageMoveUpgradeProposal(otherId, StorageStoreRef{Mode: StorageModeNetwork, HolderId: &otherId, GenesisSha256: bytes.Clone(genesis)}, true, state) != nil {
-		t.Error("a move by a device that did not found the log")
+	none, renewed := &ConfigProjection{}, &ConfigProjection{SignedGenesis: net.log.signedGenesis, Tip: state.Pin()}
+	if !storageMoveUpgradeTaken(thisId, true, none, state) || storageMoveUpgradeTaken(otherId, true, none, state) {
+		t.Error("an empty api takes the log from its founder alone")
+	}
+	if !storageMoveUpgradeTaken(otherId, true, renewed, state) || storageMoveUpgradeTaken(otherId, false, renewed, state) {
+		t.Error("api takes its own log back from any Owner's device alone")
+	}
+	fork := &ConfigProjection{SignedGenesis: renewed.SignedGenesis, Tip: aclTestEnginePin(state.Pin().GetVersion(), "a fork")}
+	if storageMoveUpgradeTaken(thisId, true, fork, state) || storageMoveUpgradeTaken(thisId, true, &ConfigProjection{SignedGenesis: []byte("another log"), Tip: state.Pin()}, state) {
+		t.Error("a log api holds another way was moved up whole")
 	}
 	if storageMoveUpgradeProposal(thisId, StorageStoreRef{Mode: StorageModeHosted}, true, state) != nil {
 		t.Error("a move of the hosted store")
 	}
 	if storageMoveUpgradeProposal(thisId, StorageStoreRef{Mode: StorageModeIsland, HolderId: &thisId, GenesisSha256: bytes.Repeat([]byte{7}, 32)}, true, state) != nil {
 		t.Error("a move under another log")
+	}
+}
+
+// A move down is due only on the device whose store the tier names while its clients use the hosted store.
+func TestStorageMoveDowngradeProposal(t *testing.T) {
+	net := newTestConfigNet(t)
+	state := net.log.State()
+	thisId, otherId := net.owner.sidecarId, NewId()
+	hosted := StorageStoreRef{Mode: StorageModeHosted, GenesisSha256: bytes.Clone(state.genesisChain[:])}
+	for _, mode := range []StorageMode{StorageModeIsland, StorageModeNetwork} {
+		current := StorageStoreRef{Mode: mode, HolderId: &thisId}
+		proposal := storageMoveDowngradeProposal(thisId, current, hosted, true, state)
+		if proposal == nil || proposal.Reason != SidecarMigrationDowngrade || !storageRefHosted(proposal.Source) || len(proposal.Destinations) != 1 ||
+			proposal.Destinations[0].Mode != mode || storageMigrateHolder(proposal.Destinations[0]) != thisId {
+			t.Fatalf("the move down to a held %s: %+v", mode, proposal)
+		}
+		if err := storageWholeBuilt(proposal.Source, proposal.Destinations[0]); err != nil {
+			t.Fatalf("the proposed move down has no run: %v", err)
+		}
+	}
+	island := StorageStoreRef{Mode: StorageModeIsland, HolderId: &thisId}
+	other := StorageStoreRef{Mode: StorageModeNetwork, HolderId: &otherId}
+	for name, proposal := range map[string]*StorageMigrationProposal{
+		"before the store in use was read":    storageMoveDowngradeProposal(thisId, island, hosted, false, state),
+		"to another device's network store":   storageMoveDowngradeProposal(thisId, other, hosted, true, state),
+		"while the tier names the hosted one": storageMoveDowngradeProposal(thisId, hosted, hosted, true, state),
+		"once the island is in use":           storageMoveDowngradeProposal(thisId, island, island, true, state),
+		"under another log": storageMoveDowngradeProposal(thisId, island,
+			StorageStoreRef{Mode: StorageModeHosted, GenesisSha256: bytes.Repeat([]byte{7}, 32)}, true, state),
+	} {
+		if proposal != nil {
+			t.Errorf("a move down %s: %+v", name, proposal)
+		}
+	}
+	if storageWholeBuilt(hosted, StorageStoreRef{Mode: StorageModeIsland, GenesisSha256: hosted.GenesisSha256}) == nil {
+		t.Error("a move down to no named holder has a run")
 	}
 }

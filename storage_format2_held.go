@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The two sides of a held store's format 2 (storage_format2.go) on the legs that hold or dial one: the person's act on
 // the holder, and what this device knows of the store it uses.

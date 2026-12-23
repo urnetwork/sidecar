@@ -45,6 +45,9 @@ type HarnessHostSettings struct {
 	ThreadWeight float64
 	// Fractional load above which new work waits. Must be positive.
 	CpuTarget float64
+	// CpuTarget by class of host, where the bench measured one (DESIGN-COMPUTE
+	// §35.21). Each must be positive. A class with none has CpuTarget.
+	ClassCpuTargets map[HarnessHostClass]float64
 	// Fractional load for a warm or unplugged host. Must be positive.
 	LowerTarget float64
 	// Charge fraction below which work moves away. Zero disables.
@@ -158,6 +161,46 @@ func (self HarnessHostSample) valid() bool {
 // Count a second thread as a fraction of the physical core.
 func (self HarnessHostSample) cores(settings HarnessHostSettings) float64 {
 	return float64(self.Physical) + float64(self.Logical-self.Physical)*min(1, max(0, settings.ThreadWeight))
+}
+
+// The classes of host the bench measures a CPU target for.
+type HarnessHostClass string
+
+const (
+	// A person's desktop, laptop or server.
+	HarnessHostDesktop HarnessHostClass = "desktop"
+	HarnessHostPhone   HarnessHostClass = "phone"
+	HarnessHostEnclave HarnessHostClass = "enclave"
+)
+
+// Every class, in a fixed order.
+func HarnessHostClasses() []HarnessHostClass {
+	return []HarnessHostClass{HarnessHostDesktop, HarnessHostPhone, HarnessHostEnclave}
+}
+
+// The settings with the CPU target of this host's class. The transport of a
+// person's other device does not say whether it is a phone, so the lower of
+// the two targets holds there. That device admits by its own class again.
+func (self HarnessHostSource) classSettings(settings HarnessHostSettings) HarnessHostSettings {
+	classes := []HarnessHostClass{HarnessHostDesktop}
+	switch {
+	case self.Enclave:
+		classes[0] = HarnessHostEnclave
+	case !self.Local:
+		classes = append(classes, HarnessHostPhone)
+	case self.Phone:
+		classes[0] = HarnessHostPhone
+	}
+	target := 1.
+	for _, class := range classes {
+		measured, ok := settings.ClassCpuTargets[class]
+		if !ok {
+			measured = settings.CpuTarget
+		}
+		target = min(target, measured)
+	}
+	settings.CpuTarget = target
+	return settings
 }
 
 // Low charge or heat reduces new admissions without throttling work already running.
@@ -283,6 +326,11 @@ func NewHarnessHostPool(settings HarnessHostSettings, clock Clock, sources ...Ha
 		settings.QuickCount < 0 || settings.QuickCount > 0 && settings.QuickInterval <= 0 ||
 		settings.MoveCount < 0 || settings.MoveCount > 0 && settings.MoveWait <= 0 || settings.CommandHostCount < 0 || settings.LocalityInterval < 0 {
 		return nil, errors.New("invalid host capacity settings")
+	}
+	for class, target := range settings.ClassCpuTargets {
+		if !slices.Contains(HarnessHostClasses(), class) || !(0 < target && target <= 1) {
+			return nil, errors.New("invalid CPU target of a class of host")
+		}
 	}
 	pool := &HarnessHostPool{settings: settings, clock: clockOrReal(clock), sources: map[Id]HarnessHostSource{}, hosts: map[Id]*harnessHost{}, changed: make(chan struct{})}
 	local := false

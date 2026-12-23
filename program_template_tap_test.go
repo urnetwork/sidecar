@@ -47,7 +47,7 @@ func TestTemplateTapWaitsOnTheSchedulesClock(t *testing.T) {
 			began, asked := time.Date(2026, 12, 14, 6, 0, 0, 0, time.UTC), world.clock.Now()
 			clock := &templateTapClock{templateTestClock: &templateTestClock{now: began}}
 			host := &templatePullHost{args: templatePullHostArgs{pauseLimit: pause, clock: clock}}
-			if err := host.answered(t.Context(), world.gate, request.ApprovalId()); !errors.Is(err, one.want) || one.want == nil && err != nil {
+			if err := host.answered(t.Context(), world.gate, request.ApprovalId(), began.Add(pause)); !errors.Is(err, one.want) || one.want == nil && err != nil {
 				t.Fatalf("the wait ended with %v, want %v", err, one.want)
 			}
 			if waited := clock.Now().Sub(began); waited != pause || !world.clock.Now().Equal(asked) {

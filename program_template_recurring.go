@@ -417,6 +417,7 @@ func (self *ProgramSettings) runTemplateWorkspace(ctx context.Context, start *Pr
 	run.evidence = run.cell.Measurement()
 	// the default branch's own tree, whichever branch the run starts from
 	main := maps.Clone(run.guard.base)
+	run.main = main
 	if start.delivery != nil {
 		held, err := start.delivery.begin(ctx, run, work)
 		if err != nil {
