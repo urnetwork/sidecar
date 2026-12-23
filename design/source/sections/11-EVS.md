@@ -42,7 +42,7 @@ Keys come from §10, identity from §5, push from §6, tokens, the projection an
 | R-EVS-30 | A migration bar in every app whenever a device holds local content outside its network's current store, never for queued writes alone, opens a wizard that shows what moves, asks about each clash (keep both, merge or skip; a singleton merge or skip) and moves resumably, freeing the source only once the destination has verified every object | owner decision 816 |
 | R-EVS-31 | At an upgrade to hosted storage the wizard moves local stores into the hosted store. Only in §20.7's uncharged market grace does the following clock apply. Hosted content turns read-only and stays readable while the wizard moves it down, 30 days after a chosen downgrade, warned of 7 days and 1 day ahead, and 90 after a lapsed payment, warned of 30, 7 and 1 days ahead, a lapse's grace still accepting mail deposits up to the storage limit the network had while paying, then is deleted; paying at any point restores everything, the log returning to api, and a site loss keeps the grace. Use QD-1933 for the local Pro transition and the suspension clock alone for storage on credits. | owner decision 816, amended by CO-139 and QD-1898 |
 | R-EVS-32 | Deliveries to a Community network go only to an online receiver, senders retrying; nothing waits on URnetwork's servers | owner decision 816 |
-| R-EVS-33 | The storage screen says plainly that Community data lives only on the person's devices, and in a phone's encrypted OS backup while that is on, and which device holds it, and offers an encrypted export restorable through the wizard; a phone's island rides its iCloud or Google backup, sealed objects only, unless switched off; no other automatic backups | owner decision 816 |
+| R-EVS-33 | The storage screen says plainly that Community data lives only on the person's devices, and in a phone's encrypted OS backup while that is on and holds the island (owner decision 1122), and which device holds it, and offers an encrypted export restorable through the wizard; a phone's island rides its iCloud or Google backup, sealed objects only, unless switched off; no other automatic backups | owner decision 816 |
 
 ### 11.3 What exists today
 
@@ -3243,7 +3243,9 @@ backup    a phone's island rides its iCloud or Google backup, its sealed objects
           keychain backup or §10.8's recovery binding, the restored objects staying unreadable without either, as
           the storage screen says; the backup holds encrypted copies with Apple or Google and nothing on
           URnetwork's servers, and the storage screen reads "Your data lives on your devices, and in your phone's
-          encrypted backup with Apple or Google if backup is on"
+          encrypted backup with Apple or Google if backup is on". No app does this yet, and Android's own backup
+          leaves the storage out, so until an app has put the island there and the system has confirmed it the
+          screen reads "Your data lives on your devices." and shows no switch (owner decision 1122)
 designate an Owner designates the store indexer from one of their devices, the designating device, by an IndexerSet
           with store (§7.9's Indexers paragraph) in that device's island's config; that island seeds the network
           store, moving whole to the indexer as the network store's first migration (moves, below), and every other
