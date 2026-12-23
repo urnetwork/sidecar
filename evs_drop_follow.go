@@ -71,6 +71,7 @@ type evsDropsFollowed struct {
 	Repos map[string]*evsRepoDropsFollowed `json:"repos"`
 }
 
+// How far one repo's drops are followed, as the record keeps it.
 type evsRepoDropsFollowed struct {
 	// When its drops are asked for next, by this device's clock.
 	NextMs int64 `json:"next_ms"`
