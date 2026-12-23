@@ -245,13 +245,14 @@ func (self *harnessHostLease) generated(usage *InferUsage, last time.Time) {
 	self.pool.changedWithLock()
 }
 
-// Measure the parent tree before copying. Any failure releases the
-// reservation with the new workspace's ordinary rollback path.
+// Measure the parent tree before copying, counted anew, since a copy past
+// the reservation fails. Any failure releases the reservation with the new
+// workspace's ordinary rollback path.
 func (self *harnessAgent) admitParentBranches(ctx context.Context, parent *harnessAgent) error {
 	if self.harness.hosts == nil {
 		return self.copyParentBranches(ctx, parent)
 	}
-	size, err := parent.workspace.Usage()
+	size, err := parent.workspace.Recount()
 	if err != nil {
 		return err
 	}

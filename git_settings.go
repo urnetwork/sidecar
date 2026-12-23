@@ -115,6 +115,10 @@ type GitSettings struct {
 	// The most merge bases one merge folds into a virtual base: 64. git folds any number; a history with more is
 	// refused rather than merged at unbounded cost.
 	MergeBaseCount int
+	// How many more commits a walk reads once every one left is older than each it found on one side alone, for
+	// commits whose clocks were behind (git_history_walk.go): 5, git's SLOP. More finds what a slower clock hid, at
+	// one object read each.
+	HistorySlopCount int
 
 	// GIT-M13-07's tool and ur git (§13.6). The most of a command's text, stdout and stderr together, the git tool and
 	// git.run return: 256 KiB, the cut said at its end.
@@ -186,6 +190,7 @@ func DefaultGitSettings() *GitSettings {
 		MergeMarkerLengthStep: 2,
 		MergeHistogramCount:   64,
 		MergeBaseCount:        64,
+		HistorySlopCount:      5,
 
 		OutputByteCount:          256 * 1024,
 		UnsupportedNameCount:     256,
