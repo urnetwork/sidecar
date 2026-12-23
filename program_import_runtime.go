@@ -79,7 +79,7 @@ func (self *programImportOwner) runtimeSettings(ctx context.Context, ref *Progra
 	if err != nil {
 		return nil, ErrProgramImportChanged
 	}
-	settings, err := self.settings.ImportRuntimeSettings(ctx, runtime.ref, self.networkId, runtime, self.importClock())
+	settings, err := self.settings.ImportRuntimeSettings(ctx, runtime.ref, self.networkId, self.deviceId, runtime, self.importClock())
 	if err != nil || settings.importWrites().entryId != runtime.binding.EntryId {
 		return nil, ErrProgramImportChanged
 	}

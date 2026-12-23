@@ -686,7 +686,19 @@ func (self *ConfigState) enclaveSearchSeat(acl *AclState, indexer, searcher, rep
 		return false
 	}
 	requester, ok := self.standingSidecar(searcher, nowMs)
-	if !ok || !configRowMemberDevice(requester) || acl.Suspended(searcher) || acl.Suspended(repo.ownerId) {
+	if !ok || !configRowMemberDevice(requester) || acl.Suspended(searcher) {
+		return false
+	}
+	access := acl.EvsAccess(AclSidecarSubject(searcher), repoId, AclTokenAudienceEvs, time.UnixMilli(nowMs))
+	return access.Allowed && access.Rights.Has(AclEvsRead) && self.enclaveMailboxSeat(acl, indexer, repoId, nowMs)
+}
+
+// Whether the running indexer enclave indexer holds the owner's own live seat in the mailbox repoId, whoever searches
+// it: what the enclave may keep an index of.
+func (self *ConfigState) enclaveMailboxSeat(acl *AclState, indexer, repoId Id, nowMs int64) bool {
+	nowMs = max(nowMs, self.timeMs)
+	repo := acl.repos[repoId]
+	if repo == nil || repo.kind != protocol.RepoKind_REPO_KIND_MAILBOX || repo.ownerId == (Id{}) || acl.Suspended(repo.ownerId) {
 		return false
 	}
 	row, ok := self.standingSidecar(indexer, nowMs)
@@ -694,12 +706,9 @@ func (self *ConfigState) enclaveSearchSeat(acl *AclState, indexer, searcher, rep
 	if !ok || !enclave || admission.Agents || row.GetNotAfter() <= nowMs {
 		return false
 	}
-	now := time.UnixMilli(nowMs)
-	for _, device := range []Id{searcher, indexer} {
-		access := acl.EvsAccess(AclSidecarSubject(device), repoId, AclTokenAudienceEvs, now)
-		if !access.Allowed || !access.Rights.Has(AclEvsRead) {
-			return false
-		}
+	access := acl.EvsAccess(AclSidecarSubject(indexer), repoId, AclTokenAudienceEvs, time.UnixMilli(nowMs))
+	if !access.Allowed || !access.Rights.Has(AclEvsRead) {
+		return false
 	}
 	for _, seat := range repo.shares {
 		if self.currentEnclaveSearchShare(acl, seat, indexer, repo.ownerId, nowMs, row.GetNotAfter()) {

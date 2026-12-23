@@ -861,6 +861,9 @@ func TestProgramImportRoomsRuntime(t *testing.T) {
 	if bound == nil || bound.host == nil || bound.name != "sketch" || bound.entryId != entryId || bound.programId != programId || bound.enclaveId != world.target.EnclaveId {
 		t.Fatalf("%+v", bound)
 	}
+	if bound.owner == nil || !bound.owner(world.claim.agentId) {
+		t.Fatal("the room does not know which devices are its person's")
+	}
 	run, err := bound.host.CurrentImportRun(world.ctx)
 	if err != nil || *run != host.run {
 		t.Fatal(run, err)

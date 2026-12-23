@@ -14,6 +14,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -262,6 +263,10 @@ type evsTestWorld struct {
 	// each slot a push the stand-in committed introduced, by its 16-byte id, until an ERASE names it: what a read
 	// naming its id is served, a record-class repo's records being keyed by them
 	slots map[string][]byte
+
+	// the type it serves a whole push's record under, a push record's own where unset: a store the repo was re-seeded
+	// into keeps it under EVS_BATCH_RESEED
+	pushRecordType protocol.EvsBatchRecordType
 }
 
 // One token path a request showed evs, by the epoch it named it in, with the current epoch then.
@@ -1301,7 +1306,7 @@ func (self *evsTestWorld) pushRecordWithLock(pushId []byte, version uint64, part
 	}
 	// the batch record as its place holds it
 	record := &EvsBatchRecord{
-		Type: protocol.EvsBatchRecordType_EVS_BATCH_PUSH, RepoId: self.repoId, RefId: self.refId, PushId: Id(pushId),
+		Type: cmp.Or(self.pushRecordType, protocol.EvsBatchRecordType_EVS_BATCH_PUSH), RepoId: self.repoId, RefId: self.refId, PushId: Id(pushId),
 		SignerSidecarId: Id(commit.parsed.Push.GetSignerSidecarId()), TimeMs: commit.parsed.Push.GetTimeMs(),
 		Body: evsJoinItems([][]byte{commit.statement, commit.built.Payload}),
 	}

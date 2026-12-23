@@ -338,3 +338,31 @@ func TestTemplateRunLeavesADeclinedUpdate(t *testing.T) {
 		t.Fatalf("its thread is %+v", thread)
 	}
 }
+
+// A run's workspace, and the objects its delivery reads.
+type templateTestWorkspace struct {
+	*programTemplateRun
+	objects *templateObjects
+}
+
+func (self *templateTestWorkspace) deliveryObjects(*ProgramTemplateDeliverySettings) *templateObjects {
+	return self.objects
+}
+
+// A run whose checkout has no objects, as a personal repository's has none, starts from the default branch. One that has
+// them reads its open branch under the run's own guard.
+func TestTemplateRunBeginsWithoutObjects(t *testing.T) {
+	world := newTemplateTestDelivery(t)
+	for name, objects := range map[string]*templateObjects{"none": nil, "some": world.repository.reader()} {
+		run := &templateRun{settings: DefaultProgramSettings(), guard: templateGuard{base: maps.Clone(world.files)}}
+		delivery := world.run()
+		delivery.host, delivery.connection = nil, Id{}
+		held, err := delivery.begin(t.Context(), run, &templateTestWorkspace{programTemplateRun: &programTemplateRun{guard: &run.guard}, objects: objects})
+		if err != nil || held != nil || run.start != nil || run.room == nil || run.leaves == nil || delivery.objects != objects {
+			t.Fatalf("with %s the run begins as %+v, %v", name, held, err)
+		}
+		if objects != nil && objects.guard != &run.guard {
+			t.Fatal("its open branch is read under another guard")
+		}
+	}
+}

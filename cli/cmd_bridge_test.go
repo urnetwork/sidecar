@@ -418,4 +418,18 @@ func TestUrBridgeEgressRequiresDefaultEgress(t *testing.T) {
 	if !strings.Contains(out.String(), "required   default egress stays on") {
 		t.Fatalf("printed:\n%s", out.String())
 	}
+
+	// an admin requires it of a member's device, which the question and the answer name
+	tty = &testTty{lines: []string{"yes"}}
+	if code := cli.main(context.Background(), []string{"ur", "bridge", "egress", "exit1", "--require-default-egress", "--device=laptop"}); code != urExitOk {
+		t.Fatalf("another device's: exit %d", code)
+	}
+	calls, _ = daemon.calls()
+	named := &sidecar.DaemonBridgeEgressParams{}
+	if err := json.Unmarshal(calls[len(calls)-1], named); err != nil || len(calls) != 2 || named.Device != "laptop" || egress.Device != "" {
+		t.Fatalf("egress params: %+v after %+v, %v", named, egress, err)
+	}
+	if !strings.Contains(out.String(), "device     laptop\n") || !strings.Contains(tty.written.String(), "Set laptop's default route to exit1, and require") {
+		t.Fatalf("asked:\n%s\nprinted:\n%s", tty.written.String(), out.String())
+	}
 }

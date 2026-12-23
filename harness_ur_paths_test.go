@@ -44,6 +44,10 @@ func TestHarnessUrEvsUsesAdmittedRemote(t *testing.T) {
 	if stored := repo.files["today.md"]; stored == nil || string(stored.content) != "Today’s plan" || len(repo.writes) != 1 || *repo.writes[0].Writes[0].IfBaseVersion != 0 {
 		t.Fatal("the native path, body or expected base version changed")
 	}
+	// the same repo by its network's id, which another device may have shown
+	if call, err := resolve("evs write " + EvsRepoIdUrl(network.Identity(), id) + "/notes/other.md"); err != nil || call.spec.Name != HarnessToolEvsWrite {
+		t.Fatalf("the repo's address by the network's id: %v", err)
+	}
 	network.refused[protocol.AclAction_ACL_ACTION_READ] = map[Id]bool{id: true}
 	if _, err := resolve(line); err == nil {
 		t.Fatal("matched a remote without a current grant")

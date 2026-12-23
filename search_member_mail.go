@@ -148,6 +148,13 @@ func (self *memberSearchSource) servedMail(repo Id) func() bool {
 	return func() bool { return self.mailJoin() == join && join.names(repo) }
 }
 
+// Whether this device keeps the index of repo's mail: the member's mail names it, where a message that lands during a
+// round ends no more than the table's age does; or this is the network's indexer enclave, which has no table of flags,
+// and the mailbox's owner let it in (DESIGN-COMPUTE 11.10).
+func (self *memberSearchSource) syncsMail(state *ConfigState, acl *AclState, repo Id, now time.Time) bool {
+	return self.servedMail(repo) != nil || state.enclaveMailboxSeat(acl, self.record.writer.sidecarId, repo, now.UnixMilli())
+}
+
 // Search joins only the current bound member's flags and reads them from RAM.
 func (self *memberSearchSource) MailFlags(ctx context.Context, repo Id, month MailYearMonth, message Id) (*SearchMailFlags, bool, error) {
 	join := self.mailJoin()

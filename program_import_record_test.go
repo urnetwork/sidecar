@@ -245,7 +245,8 @@ func CheckImportRuntimeFixture(t *testing.T, store *ProgramStore, ref *ProgramIm
 		t.Fatal(err)
 	}
 	gate, host := testImportWrites()
-	runtime, err := member.ImportRuntimeSettings(t.Context(), ref, gate.networkId, host, gate.clock)
+	ownerId := NewId()
+	runtime, err := member.ImportRuntimeSettings(t.Context(), ref, gate.networkId, ownerId, host, gate.clock)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +264,10 @@ func CheckImportRuntimeFixture(t *testing.T, store *ProgramStore, ref *ProgramIm
 		scope.enclaveId.String() != ref.Enclave || sc.ProgramImportWrites() != scope {
 		t.Fatal("lost the verified import runtime")
 	}
-	if _, err := runtime.ImportRuntimeSettings(t.Context(), ref, gate.networkId, host, gate.clock); err == nil {
+	if !scope.owner(ownerId) || scope.owner(NewId()) {
+		t.Fatal("the runtime does not know its person's device")
+	}
+	if _, err := runtime.ImportRuntimeSettings(t.Context(), ref, gate.networkId, ownerId, host, gate.clock); err == nil {
 		t.Fatal("allowed a second import on the same runtime")
 	}
 }

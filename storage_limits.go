@@ -15,7 +15,7 @@
 // Community for every such rule.
 // The store indexer, a standing IndexerSet's store designation in the verified config (ConfigState.StoreIndexer), makes
 // the mode network only once this device's join to it verifies, which storage-network-store answers from M5 through
-// setStorageHolderSource; until a source is set, a Community network reads island.
+// setStorageHolderSource; until a source is set, as the storage component opens, a Community network reads island.
 
 package sidecar
 

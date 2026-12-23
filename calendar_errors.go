@@ -47,6 +47,8 @@ const (
 	CalendarCodeRateLimited        CalendarErrorCode = "rate_limited"
 	CalendarCodeTooLarge           CalendarErrorCode = "too_large"
 	CalendarCodeInvalidEvent       CalendarErrorCode = "invalid_event"
+	// A link the person has, whose secret none of their other devices has sealed to this one yet: it is minutes old here.
+	CalendarCodeLinkNotHereYet CalendarErrorCode = "link_not_here_yet"
 	// A google or microsoft link's connection answers as its own tools do on a device where it is not yet usable
 	// (§25.13's On each device row, §25.7): §25's codes, beside §23.11's.
 	CalendarCodeConnectOnDevice CalendarErrorCode = "connect_on_device"
@@ -75,6 +77,7 @@ var calendarErrorTexts = map[CalendarErrorCode]string{
 	CalendarCodeRateLimited:        "too many calendar calls: wait and try again",
 	CalendarCodeTooLarge:           "the calendar's answer was past what a call reads: narrow the window",
 	CalendarCodeInvalidEvent:       "the provider refused the event, or a field is past what the approval card shows whole: shorten it",
+	CalendarCodeLinkNotHereYet:     "the calendar is linked, but this device was only just added and cannot open the link yet: another of the person's devices passes it on within minutes of being online, and then the calendar can be read here; there is no link to add",
 	// §25's text for both (25.7): the person makes the connection usable here, which no agent can do
 	CalendarCodeConnectOnDevice: "the calendar's connection is not usable on this device yet: the person must make it usable here once (Use on this device in the app, or ur connect <label> --here)",
 	CalendarCodeAccountMismatch: "the calendar's connection signed in on this device as another account: the person must make it usable here once with its own account (Use on this device in the app, or ur connect <label> --here)",
