@@ -216,7 +216,7 @@ func (self *mailBlockPublication) save(ctx context.Context, vault *MailVault) er
 // The serving devices for this member at the current verified policy and storage state.
 func (self *MailClient) blockReceivers(binding *MailBinding, state *AclState, member Id) ([]Id, error) {
 	if binding.Config == nil {
-		return nil, ErrMailUnbound
+		return nil, fmt.Errorf("%w: no config is bound yet", ErrMailUnbound)
 	}
 	config, err := binding.Config()
 	if err != nil {
@@ -224,7 +224,7 @@ func (self *MailClient) blockReceivers(binding *MailBinding, state *AclState, me
 	}
 	selected, known := MailDesignatedReceivers(config, binding.IndexerServices)
 	if !known {
-		return nil, ErrMailUnbound
+		return nil, fmt.Errorf("%w: the mail indexers are not all known yet", ErrMailUnbound)
 	}
 	network := mailNetworkIndexers(config, selected)
 	storage := self.storageState()
@@ -266,7 +266,7 @@ func mailBlockDeparture(previous, current []Id) bool {
 func mailBlockShares(ctx context.Context, binding *MailBinding, state *AclState, member, repo Id, devices []Id) error {
 	row := state.repos[repo]
 	if row == nil || row.kind != protocol.RepoKind_REPO_KIND_SECRET || row.deleted || row.ownerId != member || binding.FileStatement == nil {
-		return ErrMailUnbound
+		return fmt.Errorf("%w: the block set's repo does not stand yet", ErrMailUnbound)
 	}
 	shared := map[Id]bool{}
 	for _, share := range row.shares {
@@ -366,7 +366,7 @@ func (self *MailClient) publishMailBlocksOnce(ctx context.Context, book *mailBlo
 		return err
 	}
 	if binding.Evs == nil || !binding.Evs.Format2Admitted() {
-		return ErrMailUnbound
+		return fmt.Errorf("%w: evs does not admit format 2 yet", ErrMailUnbound)
 	}
 	owner := book.vault.ownerMemberId
 	devices, err := self.blockReceivers(binding, state, owner)
@@ -380,7 +380,7 @@ func (self *MailClient) publishMailBlocksOnce(ctx context.Context, book *mailBlo
 		}
 		state = binding.Engine.State()
 		if state == nil {
-			return ErrMailUnbound
+			return fmt.Errorf("%w: no network state is verified yet", ErrMailUnbound)
 		}
 	}
 	if err := mailBlockShares(ctx, binding, state, owner, repo, devices); err != nil {
