@@ -5,6 +5,8 @@
 //
 //	idle       an import with no turn and nobody attached for its idle stop is stopped, its person's own standing choice,
 //	           which their Get approved
+//	spent      an import whose month's spend reached its budget is stopped, in a turn or between two: its machine draws on
+//	           the budget while it only runs, and a turn asks only as it starts and before each call it pays for
 //	started    an import whose enclave runs with nothing in it yet, because a keeper, another device or a run its person
 //	           said yes to started it, gets its snapshot back, as a wake on this device does
 //	linked     an import whose link to this device ended, as this device restarts, gets a new one, without which it
@@ -191,10 +193,10 @@ func (self *programImportOwner) keepImport(ctx context.Context, receipt *Program
 			return false, err
 		}
 	}
-	if !observed.idleFor(receipt.Reference) {
-		return false, nil
+	if observed.idleFor(receipt.Reference) {
+		return false, self.stopIdleImport(checkCtx, state.binding)
 	}
-	return false, self.stopIdleImport(checkCtx, state.binding)
+	return false, self.stopSpentImport(checkCtx, state.binding, receipt)
 }
 
 // Whether its harness ended in an enclave that still runs, the one failure the device itself stops an import for. One
@@ -229,6 +231,18 @@ func (self *programImportOwner) stopIdleImport(ctx context.Context, b programImp
 	return self.stopImportWhile(ctx, b, func(receipt *ProgramImportProgress) bool {
 		facts, err := self.importFacts(ctx, receipt, self.importClock().Now().UTC().Format("2006-01"))
 		return err == nil && facts.target.Incarnation == b.Incarnation && facts.observation.idleFor(receipt.Reference)
+	})
+}
+
+// Stops an import whose month's spend has reached its budget, unless its person raised that meanwhile.
+func (self *programImportOwner) stopSpentImport(ctx context.Context, b programImportBinding, receipt *ProgramImportProgress) error {
+	_, budget, err := self.importBudget(ctx, receipt)
+	if err != nil || !budget.reached() {
+		return err
+	}
+	return self.stopImportWhile(ctx, b, func(receipt *ProgramImportProgress) bool {
+		_, budget, err := self.importBudget(ctx, receipt)
+		return err == nil && budget.reached()
 	})
 }
 
