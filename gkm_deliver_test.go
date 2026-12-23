@@ -126,6 +126,50 @@ func TestALateDeliveryIsSignedAtOrPastTheClaimsPin(t *testing.T) {
 	}
 }
 
+// A late delivery is signed at its deliverer's state, which may lie past the recipient's. For the config repo's key,
+// without which the recipient's log cannot go on, the state its follower read rows-only opens it, and the device signs
+// nothing at that state.
+func TestAStandingDeviceTakesAConfigKeyDeliveredPastItsState(t *testing.T) {
+	world := newGkmFlowWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	world.holdAll()
+	a := world.flows[world.a]
+	agent := world.admit("agent", sidecar.NewId())
+	world.grant(false, agent)
+	late := world.flow(agent)
+	world.stateFor()
+	if _, err := a.client.RotateRepo(world.ctx, world.repoId); err != nil {
+		t.Fatal(err)
+	}
+	// the rotation reached no ReaderKey of the agent's, and the log went on before anybody answered its ask
+	for _, path := range world.store.wrapPaths(world.groupId, 2) {
+		delete(world.store.pathWraps, path)
+	}
+	ahead := world.stateFor(agent)
+	if err := a.client.DeliverLate(world.ctx, world.repoId, gkmHintRecipient(agent)); err != nil {
+		t.Fatal(err)
+	}
+	if count := len(world.deliveriesTo(ahead, 2, agent)); count != 1 {
+		t.Fatalf("%d late deliveries", count)
+	}
+	holdsNewest := func() bool {
+		key, _, found, err := late.client.TestHeldGeneration(world.repoId, 2)
+		return err == nil && found && key != nil
+	}
+	late.client.SyncRepo(world.ctx, world.repoId)
+	if holdsNewest() {
+		t.Fatal("a delivery signed past the device's state opened with nothing to judge it at")
+	}
+
+	writes := world.store.writeCallCount("agent")
+	late.client.AuthUnconfirmed(ahead, world.repoId)
+	if err := late.client.SyncRepo(world.ctx, world.repoId); err != nil || !holdsNewest() {
+		t.Fatalf("the late config key at the state ahead: %v", err)
+	}
+	if count := world.store.writeCallCount("agent"); count != writes {
+		t.Errorf("the device sent gkm %d writes at a state it has not verified", count-writes)
+	}
+}
+
 // R6's recipient half: nothing is delivered to a sidecar that is no holder at the deliverer's state, to one whose
 // ReaderKey has lapsed or was not signed by its admitted key, or of a generation the deliverer holds as poisoned.
 func TestALateDeliveryReachesOnlyAHolderAtAKeyItPublished(t *testing.T) {
