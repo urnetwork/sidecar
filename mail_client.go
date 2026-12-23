@@ -515,6 +515,15 @@ func (self *MailClient) bindWhen(binding *MailBinding, accept func(*MailBinding)
 	}
 }
 
+// Has the component look now at what this device's own act changed in the group repos, landed whole or in part. evs
+// hints no device of its own push, and the group a device just made is its to ingest, so with no look before
+// CheckInterval nobody would read the group's first letters until then.
+func (self *MailClient) lookAgain() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.notifyWithLock()
+}
+
 // Wakes whoever waits on a change.
 func (self *MailClient) notifyWithLock() {
 	close(self.changed)
@@ -1250,6 +1259,7 @@ func (self *MailClient) createGroup(ctx context.Context, args *MailCreateGroupAr
 	if err != nil {
 		return nil, err
 	}
+	defer self.lookAgain()
 	return repos.FiledBy(fileStatement).CreateGroup(ctx, config, args)
 }
 
@@ -1280,6 +1290,7 @@ func (self *MailClient) addGroupMember(ctx context.Context, group string, expect
 	if err != nil {
 		return err
 	}
+	defer self.lookAgain()
 	return repos.FiledBy(fileStatement).addGroupMember(ctx, config, group, expectedGroupRepoId, memberId)
 }
 
