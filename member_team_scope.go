@@ -311,8 +311,8 @@ func (self *MemberTeamScope) withCurrentEnrollment(use func() error) error {
 		return ErrMemberTeamScopeRefused
 	}
 	defer host.stateLock.Unlock()
-	registered, _ := host.memberReplica.(*MemberReplica)
-	if host.closed || host.networkId == nil || *host.networkId != identity.NetworkId || registered != self.owner.replica ||
+	registered, known := host.registeredMemberReplicaWithLock()
+	if !known || host.closed || host.networkId == nil || *host.networkId != identity.NetworkId || registered != self.owner.replica ||
 		!connectionStatusIdentityMatches(host.identity, identity) || host.endedGeneration >= identity.Generation ||
 		host.generation != self.generation || self.owner.ended() {
 		return ErrMemberTeamScopeRefused

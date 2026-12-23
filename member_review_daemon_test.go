@@ -461,3 +461,41 @@ func TestDaemonTeamReadScopeOverTheDaemonsFollower(t *testing.T) {
 		t.Fatalf("the daemon's own member scope: %v, %v", reply, err)
 	}
 }
+
+// Registered where a member replica stands, and no replica.
+type testNoMemberReplica struct{}
+
+func (self testNoMemberReplica) Close() {}
+
+// The daemon's own follower stands for a member only where no replica is registered: a value that is no replica is
+// refused, and so is a scope that was captured before one was registered.
+func TestMemberTeamScopeRefusesAnotherReplicaForNone(t *testing.T) {
+	core, replica, net, _ := newTestMemberTeamScope(t)
+	testHostAsDaemon(t, core)
+	scope, err := core.CaptureMemberTeamScope(t.Context(), net.ownerMemberId)
+	if err != nil || !scope.Current() {
+		t.Fatalf("the daemon's own follower gave no member scope: %v", err)
+	}
+	for name, registered := range map[string]interface{ Close() }{
+		"a value that is no replica": testNoMemberReplica{}, "a nil replica": (*MemberReplica)(nil), "a later replica": replica,
+	} {
+		core.memberReplica = registered
+		if scope.Current() {
+			t.Errorf("%s left the scope current", name)
+		}
+	}
+	for name, registered := range map[string]interface{ Close() }{
+		"a value that is no replica": testNoMemberReplica{}, "a nil replica": (*MemberReplica)(nil)} {
+		core.memberReplica = registered
+		if _, err := core.connectionStatusOwner(); !errors.Is(err, ErrConnectionRefused) {
+			t.Errorf("%s has an owner: %v", name, err)
+		}
+		if captured, err := core.CaptureMemberTeamScope(t.Context(), net.ownerMemberId); captured != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
+			t.Errorf("%s gave a scope: %v", name, err)
+		}
+	}
+	core.memberReplica = nil
+	if !scope.Current() {
+		t.Error("the scope ended with no replica registered")
+	}
+}

@@ -67,7 +67,10 @@ func (self *Sidecar) connectionStatusOwner() (connectionStatusOwner, error) {
 		return connectionStatusOwner{}, ErrConnectionRefused
 	}
 
-	replica, _ := self.memberReplica.(*MemberReplica)
+	replica, known := self.registeredMemberReplicaWithLock()
+	if !known {
+		return connectionStatusOwner{}, ErrConnectionRefused
+	}
 	owner := connectionStatusOwner{identity: identity, replica: replica}
 	if replica != nil {
 		if replica.ctx.Err() != nil {
@@ -81,4 +84,14 @@ func (self *Sidecar) connectionStatusOwner() (connectionStatusOwner, error) {
 		owner.generation = generation
 	}
 	return owner, nil
+}
+
+// The registered member replica, nil where there is none. A registered value that is no replica is not known, so a
+// caller never takes it for none. The caller holds memberReplicaLock.
+func (self *Sidecar) registeredMemberReplicaWithLock() (*MemberReplica, bool) {
+	if self.memberReplica == nil {
+		return nil, true
+	}
+	replica, _ := self.memberReplica.(*MemberReplica)
+	return replica, replica != nil
 }
