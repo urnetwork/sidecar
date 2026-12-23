@@ -725,21 +725,20 @@ mark{background:rgba(237,143,255,.28);color:var(--ink);border-radius:3px;padding
     <div class="grab"></div>
     <h3>Rotate Shopping's address</h3>
     <div class="flab">New address</div>
-    <div class="inp" style="justify-content:space-between;gap:8px"><span class="mono" style="font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">shop@birch-2216.ravenwood.ur.network</span><svg class="i" style="color:var(--ink-2);flex:0 0 auto"><use href="#i-rotate"/></svg></div>
-    <div class="muted small" style="margin:7px 2px 0">A new label; the name before the @ stays.</div>
+    <div class="muted small" style="margin:7px 2px 0">Burner draws a new label; the name before the @ stays. You see the new address when it is made.</div>
     <div class="flab">The old address</div>
     <div class="opt on" style="margin-top:0"><span class="radio"></span><div class="m"><div class="ot">Keeps receiving for 30 days</div><div class="od">Mail to it still lands here while you update your sites; then it's burned.</div></div></div>
     <div class="opt"><span class="radio"></span><div class="m"><div class="ot">Stops now</div><div class="od">Burned at once: senders hear there's no such address.</div></div></div>
     <ul class="ticks" style="margin-top:10px">
       <li class="ok"><svg class="i"><use href="#i-check"/></svg>Mail already here stays in Shopping's inbox</li>
-      <li class="ok"><svg class="i"><use href="#i-check"/></svg>The old address goes into Shopping's notes, dated Nov 25, 2026</li>
+      <li class="ok"><svg class="i"><use href="#i-check"/></svg>The old address stays under the new one, as an earlier address, dated Nov 25, 2026</li>
       <li class="wn"><svg class="i"><use href="#i-warn"/></svg>Change it at juniperprint.com and northmarket.com: both send mail here</li>
     </ul>
     <div class="btns"><div class="btn">Rotate address</div><div class="btn q">Cancel</div></div>
   </div>
   <i class="home"></i>
 </div></div>
-<figcaption><b><span class="id">B13</span>Rotate the address</b>A new address for the category, the name before the @ kept and the label redrawn. The mail already in its inbox stays. The old address keeps receiving for 30 days while sites are updated, or stops now, and goes into the notes with the date.<span class="src">UI-6 · DESIGN §15.9 (labels, burn: never reissued) · see Q-UI-33</span></figcaption>
+<figcaption><b><span class="id">B13</span>Rotate the address</b>A new address for the category, the name before the @ kept and the label redrawn. The mail already in its inbox stays. The old address keeps receiving for 30 days while sites are updated, or stops now, and stands under the new one as an earlier address, with its dates. The new address shows on the receipt, since it is drawn during the act (D-UI-21).<span class="src">UI-6 · DESIGN §15.9 (labels, burn: never reissued) · see Q-UI-33</span></figcaption>
 </figure>
 
 <!-- B14 category inbox -->
@@ -815,7 +814,6 @@ mark{background:rgba(237,143,255,.28);color:var(--ink);border-radius:3px;padding
     <div class="inp">Receipts</div>
     <div class="card" style="margin-top:14px;background:var(--card-2)">
       <div class="row" style="min-height:50px"><div class="m"><div class="t">Show in All inboxes</div></div><span class="sw on"></span></div>
-      <div class="row" style="min-height:50px"><div class="m"><div class="t">Notify me</div></div><span class="sw on"></span></div>
     </div>
     <div class="btns"><div class="btn">Create inbox</div></div>
   </div>
@@ -987,17 +985,9 @@ mark{background:rgba(237,143,255,.28);color:var(--ink);border-radius:3px;padding
     <p class="intro">These run on mail-indexer as mail arrives, so they work while Burner is closed. Categories keep to their own sites and skip them.</p>
     <div class="lbl">Unsubscribe</div>
     <div class="card"><div class="row"><div class="m"><div class="t">One-tap unsubscribe</div><div class="d wrap">On mail from lists, sent through your network so the list never sees your device</div></div><span class="sw on"></span></div></div>
-    <div class="lbl">Spam</div>
-    <div class="card">
-      <div class="row"><div class="m"><div class="t">Detect spam with a model</div><div class="d wrap">Beside the sender checks and your own spam filter</div></div><span class="sw on"></span></div>
-      <div class="row"><span class="ic g"><svg class="i"><use href="#i-shield"/></svg></span><div class="m"><div class="t mono" style="font-size:13.5px">chutes-qwen3.8-27b-tee-high</div><div class="d">TEE · about $0.40 a month at your volume</div></div><span class="cv"><svg class="i"><use href="#i-chevd"/></svg></span></div>
-      <div class="row"><div class="m"><div class="t">Report spam automatically</div><div class="d wrap">When the model is sure; you can undo any report</div></div><span class="sw on"></span></div>
-      <div class="row"><span class="chk on"><svg class="i"><use href="#i-check"/></svg></span><div class="m"><div class="t">URnetwork's spam controls</div><div class="d wrap">For spam sent through URnetwork</div></div></div>
-      <div class="row"><span class="chk"></span><div class="m"><div class="t">The sender's provider</div><div class="d wrap">An abuse report with the message, which shows them your address</div></div></div>
-    </div>
     <div class="lbl">Calendar</div>
     <div class="card">
-      <div class="row"><div class="m"><div class="t">Add events from mail</div><div class="d wrap">To your linked calendar</div></div><span class="v" style="color:var(--ink)">Automatically</span><svg class="i" style="width:15px;height:15px;color:var(--muted)"><use href="#i-chevd"/></svg></div>
+      <div class="row"><div class="m"><div class="t">Add events from mail</div><div class="d wrap">To your linked calendar</div></div><span class="v" style="color:var(--ink)">Automatically</span><svg class="i" style="width:15px;height:15px;color:var(--muted)"><use href="#i-chev"/></svg></div>
       <div class="row"><span class="ic b"><svg class="i"><use href="#i-clock"/></svg></span><div class="m"><div class="t">Sam (Google Calendar)</div><div class="d">Linked in Settings · Calendars</div></div></div>
     </div>
     <div class="disc"><svg class="i"><use href="#i-info"/></svg><span>Your device's check approves each event; one with other people on it always asks you first. The model you pick reads your mail as it arrives: this one inside a TEE. A model outside a TEE shows its provider's disclosure before you can pick it. <a>Read more</a></span></div>
@@ -1043,7 +1033,7 @@ mark{background:rgba(237,143,255,.28);color:var(--ink);border-radius:3px;padding
   </div>
   <nav class="tabs" data-on="burner"></nav><i class="home"></i>
 </div></div>
-<figcaption><b><span class="id">B20</span>Spam</b>Each message says why it's here: the model and how sure it was, a failed sender check, or the person's own filter, and whether it was reported. An unsure call says "maybe" and offers Not spam, which also teaches the filter.<span class="src">UI-12 · DESIGN §15.9 (sealed SPF, DKIM and DMARC results, a per-mailbox filter, user verdicts) · see Q-UI-42, Q-UI-43</span></figcaption>
+<figcaption><b><span class="id">B20</span>Spam</b>Each message says why it's here: the model and how sure it was, a failed sender check, or the person's own filter. Every message offers Not spam, which also teaches the filter, except where the person's own verdict put it here; whether one was reported shows once the sdk can report (D-UI-23).<span class="src">UI-12 · DESIGN §15.9 (sealed SPF, DKIM and DMARC results, a per-mailbox filter, user verdicts) · see Q-UI-42, Q-UI-43</span></figcaption>
 </figure>
 
 </div>
@@ -1373,7 +1363,7 @@ FAIL  3 of 20 runs</pre><div class="more">Show 14 more lines</div></div>
   <div class="comp"><span class="plus"><svg class="i"><use href="#i-plus"/></svg></span><span class="in">Reply to limiter-fix</span><span class="go"><svg class="i"><use href="#i-up"/></svg></span></div>
   <nav class="tabs" data-on="bot"></nav><i class="home"></i>
 </div></div>
-<figcaption><b><span class="id">T1</span>The bot: a CLI for a phone</b>A run reads like a terminal: the prompt, the agent's words, then each tool call as a card (output for bash, a diff for edit), collapsed past a few lines. Approvals appear in line. Each answer carries its model's badge, and the cost so far shows under the run. A fifth pill, the session, names the current session with how much of the context it uses, and opens the session screen (T9); slash commands, /compact among them, sit above the input.<span class="src">UI-1 · COMPUTE §7.6 (events), §7.11 (terminal renderer), §7.8 (approvals), §15.4 (bot tab)</span></figcaption>
+<figcaption><b><span class="id">T1</span>The bot: a CLI for a phone</b>A run reads like a terminal: the prompt, the agent's words, then each tool call as a card (output for bash, a diff for edit), collapsed past a few lines. Approvals appear in line. Each answer carries its model's badge, and the cost so far shows under the run. A fifth pill, the session, names the current session with how much of the context it uses, and opens the session screen (T9). In the apps the session stands on a line of its own above the other pills, and the slash commands, /compact among them, show once the input starts with "/" (D-UI-25).<span class="src">UI-1 · COMPUTE §7.6 (events), §7.11 (terminal renderer), §7.8 (approvals), §15.4 (bot tab)</span></figcaption>
 </figure>
 
 <!-- T2 harnesses -->
@@ -2152,16 +2142,16 @@ FAIL  3 of 20 runs</pre></div>
     <div class="daysep">Nov 18</div>
     <div class="bub me">Burner didn't get my bank's code until I opened the app.
       <div class="att"><span class="thumb"><svg class="i"><use href="#i-image"/></svg></span><span><svg class="i"><use href="#i-file"/></svg>phone logs · 2.1 MB</span></div></div>
-    <div class="itm r">#482019<span class="chip g">Fixed in 2.31</span></div>
     <div class="who">URnetwork support</div>
     <div class="bub them">Thanks, Sam. Your network had no indexer that hour, so the bank's retry landed while Burner was closed. 2.31 now suggests an indexer when you add a Banking category.</div>
+    <div class="itm">#482019<span class="chip g">Fixed in 2.31</span></div>
     <div class="daysep">Nov 22</div>
     <div class="who r">limiter-fix · build1 <span class="tier">sent by agent · approved by you</span></div>
     <div class="bub agent"><span class="mono" style="font-size:13px">ur harness rpc</span> drops the stream after 10 minutes idle on build1. Bundle attached.
       <div class="att"><span><svg class="i"><use href="#i-file"/></svg>support bundle · 340 KB</span></div></div>
-    <div class="itm r">#482377<span class="chip a">In progress</span></div>
     <div class="who">URnetwork support</div>
     <div class="bub them">Reproduced it. A keepalive fix is in review; we'll post here when it ships.</div>
+    <div class="itm">#482377<span class="chip a">In progress</span></div>
     <div class="daysep">Today</div>
     <div class="bub me">Can I export my categories to another password manager?</div>
     <div class="itm r">#482511<span class="chip b">Received</span></div>
@@ -2170,7 +2160,7 @@ FAIL  3 of 20 runs</pre></div>
   <div class="comp"><span class="plus"><svg class="i"><use href="#i-clip"/></svg></span><span class="in">Write to support</span><span class="go"><svg class="i"><use href="#i-up"/></svg></span></div>
   <nav class="tabs" data-on="support"></nav><i class="home"></i>
 </div></div>
-<figcaption><b><span class="id">S1</span>The conversation</b>The person's messages and their agents' sit on the right, each agent's under its name with how it was sent; support's replies on the left. Each item carries its number and status: Received, In progress, Fixed in a version, or Not planned. The disclosure line stays above the composer, saying who reads what is sent: the support team, a person who runs and reviews support every day and is copied on every message, and an AI agent that helps sort and answer.<span class="src">COMPUTE §28.5 (the conversation, tiers), §28.13 (the disclosure), §15.4 · FEEDBACK-SYSTEM.md §6 (statuses) · the person and the AI agent: mmm/outbound/PLAN.md Q-OB-21</span></figcaption>
+<figcaption><b><span class="id">S1</span>The conversation</b>The person's messages and their agents' sit on the right, each agent's under its name with how it was sent; support's replies on the left. Each item has one line, under its last message, with its number and status: Received, In progress, Fixed in a version, or Not planned (UI-114). A conversation shorter than its page stands at the bottom, by the message field. The disclosure line stays above the composer, saying who reads what is sent: the support team, a person who runs and reviews support every day and is copied on every message, and an AI agent that helps sort and answer.<span class="src">COMPUTE §28.5 (the conversation, tiers), §28.13 (the disclosure), §15.4 · FEEDBACK-SYSTEM.md §6 (statuses) · the person and the AI agent: mmm/outbound/PLAN.md Q-OB-21</span></figcaption>
 </figure>
 
 <!-- S2 attach -->
@@ -2778,7 +2768,7 @@ FAIL  3 of 20 runs</pre></div>
     <p class="intro">Every way in ends the same way: an admin's device signs the admission into acme's configuration, so no server can add anyone. Each person takes a seat: 2 are free.</p>
     <div class="lbl">People</div>
     <div class="card">
-      <div class="row"><span class="ic b"><svg class="i"><use href="#i-mail"/></svg></span><div class="m"><div class="t">Invite by email</div><div class="d wrap">Choose their role; the link lasts up to 30 days</div></div><span class="cv"><svg class="i"><use href="#i-chev"/></svg></span></div>
+      <div class="row"><span class="ic b"><svg class="i"><use href="#i-mail"/></svg></span><div class="m"><div class="t">Invite someone</div><div class="d wrap">Choose their role; you send them the link, which lasts up to 30 days</div></div><span class="cv"><svg class="i"><use href="#i-chev"/></svg></span></div>
       <div class="row"><span class="ic b"><svg class="i"><use href="#i-id"/></svg></span><div class="m"><div class="t">Sign in with Okta</div><div class="d wrap">Anyone at acme.com who signs in waits here for an admin</div></div><span class="cv"><svg class="i"><use href="#i-chev"/></svg></span></div>
     </div>
     <div class="lbl">Devices</div>
@@ -2796,7 +2786,7 @@ FAIL  3 of 20 runs</pre></div>
   </div>
   <nav class="tabs" data-on="account"></nav><i class="home"></i>
 </div></div>
-<figcaption><b><span class="id">TM2</span>Every way in</b>All the ways to adopt people, devices and clients, in one list: email invitations and the team's identity provider for people; approval, QR codes and MDM for devices; auth keys and OAuth clients for servers and CI; and enclaves, which join under their sponsor.<span class="src">UI-3 · DESIGN §7.5 (invitations), §7.6 (SSO, JIT), §7.7 (approval), §7.8 (auth keys, QR, MDM, OAuth clients) · COMPUTE §11.7</span></figcaption>
+<figcaption><b><span class="id">TM2</span>Every way in</b>All the ways to adopt people, devices and clients, in one list: invitations, which the app gives the person to send, and the team's identity provider for people; approval, QR codes and MDM for devices; auth keys and OAuth clients for servers and CI; and enclaves, which join under their sponsor.<span class="src">UI-3 · DESIGN §7.5 (invitations), §7.6 (SSO, JIT), §7.7 (approval), §7.8 (auth keys, QR, MDM, OAuth clients) · COMPUTE §11.7</span></figcaption>
 </figure>
 
 <!-- TM3 waiting -->
@@ -3721,18 +3711,18 @@ document.querySelectorAll(".cn-choices").forEach(function(group) {
 (function() {
   const samples = [
     {"id": "B1", "title": "inboxes and categories", "by": "account", "search": "mailbox or category", "examples": ["Inbox", "Travel", "Receipts", "Subscriptions"], "note": "Pin indexer, mail checks and any pending outbox above the list.", "groups": ["Work", "Personal", "Home"], "name": "Burner home"},
-    {"id": "B3", "title": "messages across inboxes", "by": "inbox", "search": "subject or sender", "examples": ["Train tickets", "Quarterly update", "Design review"], "note": "Keep the original inbox beside every subject.", "groups": ["Work", "Personal", "Shopping"], "name": "All inboxes"},
-    {"id": "B4", "title": "messages", "by": "folder", "search": "subject or sender", "examples": ["Trip details", "Invoice ready", "Walking route"], "note": "Keep unread state and the reply address visible.", "groups": ["Inbox", "Sent", "Archive"], "name": "One inbox"},
+    {"id": "B3", "title": "messages across inboxes", "by": "day", "search": "subject or sender", "examples": ["Train tickets", "Quarterly update", "Design review"], "note": "Keep the original inbox beside every subject.", "groups": ["Today", "Yesterday", "Earlier"], "name": "All inboxes"},
+    {"id": "B4", "title": "messages", "by": "day", "search": "subject or sender", "examples": ["Trip details", "Invoice ready", "Walking route"], "note": "Keep unread state and the reply address visible.", "groups": ["Today", "Yesterday", "Earlier"], "name": "One inbox"},
     {"id": "B5", "title": "search hits", "by": "inbox", "search": "matched words", "examples": ["Workshop receipt", "Ticket confirmation", "Travel request"], "note": "Keep snippets and filters with the current query.", "groups": ["Work", "Personal", "Shopping"], "name": "Search"},
-    {"id": "B6", "title": "sites in this category", "by": "last use", "search": "site name", "examples": ["shop.example", "library.example", "news.example"], "note": "Keep this address and its earlier rotations. Hide passwords until revealed.", "groups": ["Current", "Earlier access", "Archived"], "name": "A category"},
+    {"id": "B6", "title": "sites in this category", "by": "last change", "search": "site name", "examples": ["shop.example", "library.example", "news.example"], "note": "Keep this address and its earlier rotations. Hide passwords until revealed.", "groups": ["This month", "This year", "Earlier"], "name": "A category"},
     {"id": "B8", "title": "matching credentials", "by": "site", "search": "site or account", "examples": ["Workspace", "Reading list", "Design library"], "note": "Offer the new category first. No secret appears in a row.", "groups": ["shop.example", "work.example", "news.example"], "name": "Password manager"},
     {"id": "B10", "title": "eligible indexers", "by": "host type", "search": "host or region", "examples": ["Home NAS", "Office desktop", "Mail enclave"], "note": "Keep machine cost and reserve with the selected option.", "groups": ["This device", "Your cloud", "Provider"], "name": "Indexer setup"},
     {"id": "B11", "title": "covered inboxes", "by": "domain", "search": "inbox", "examples": ["Help", "Accounts", "Travel"], "note": "Keep the keeper and current sync state above the list.", "groups": ["shop.example", "work.example", "news.example"], "name": "Indexer status"},
     {"id": "B12", "title": "message attachments", "by": "file type", "search": "file name", "examples": ["travel.pdf", "notes.txt", "agenda.ics"], "note": "Keep the receiver label and sender checks with the message.", "groups": ["Documents", "Images", "Other"], "name": "A message"},
-    {"id": "B14", "title": "messages after rotations", "by": "address", "search": "sender or subject", "examples": ["Booking change", "New departure time", "Ticket receipt"], "note": "Retain every address group through a rotation.", "groups": ["Current", "Earlier address", "Oldest address"], "name": "A category's inbox"},
-    {"id": "B15", "title": "eligible members", "by": "team", "search": "member", "examples": ["Sam Rivera", "Jo Wells", "Maya Ali"], "note": "A personal network shows only its owner and Create a team.", "groups": ["Engineering", "Design", "Editorial"], "name": "New group"},
+    {"id": "B14", "title": "messages after rotations", "by": "day", "search": "sender or subject", "examples": ["Booking change", "New departure time", "Ticket receipt"], "note": "Head each address only once the category has rotated.", "groups": ["Today", "Yesterday", "Earlier"], "name": "A category's inbox"},
+    {"id": "B15", "title": "eligible members", "by": "role", "search": "member", "examples": ["Sam Rivera", "Jo Wells", "Maya Ali"], "note": "A personal network shows only its owner and Create a team.", "groups": ["Owner", "Editor", "Member"], "name": "New group"},
     {"id": "B16", "title": "group members and messages", "by": "sender", "search": "member or subject", "examples": ["Jo Wells", "Sam Rivera", "Maya Ali"], "note": "Keep management controls separate from message selection.", "groups": ["Sam Rivera", "Maya Ali", "Jo Wells"], "name": "A group"},
-    {"id": "B17", "title": "people to add", "by": "team", "search": "member", "examples": ["Maya Ali", "Jo Wells", "Sam Rivera"], "note": "An invitation must join the team before selection.", "groups": ["Engineering", "Design", "Editorial"], "name": "Add people"},
+    {"id": "B17", "title": "people to add", "by": "role", "search": "member", "examples": ["Maya Ali", "Jo Wells", "Sam Rivera"], "note": "An invitation must join the team before selection.", "groups": ["Owner", "Editor", "Member"], "name": "Add people"},
     {"id": "B18", "title": "tools by inbox", "by": "account", "search": "inbox or group", "examples": ["Work", "Home", "Mailing lists"], "note": "Keep the sender count per eligible personal inbox.", "groups": ["Work", "Personal", "Home"], "name": "Mail tools"},
     {"id": "B19", "title": "events in a message", "by": "date", "search": "event", "examples": ["Planning session", "Design review", "Team call"], "note": "Keep the one-click action separate from every event.", "groups": ["Today", "Yesterday", "Earlier"], "name": "Unsubscribe and events"},
     {"id": "B20", "title": "spam messages", "by": "reason", "search": "sender or reason", "examples": ["Unverified sender", "Unusual link", "Failed sender check"], "note": "Keep the review action and reason alongside each result.", "groups": ["Suspicious links", "Address mismatch", "Unknown sender"], "name": "Spam"},
@@ -3743,7 +3733,7 @@ document.querySelectorAll(".cn-choices").forEach(function(group) {
     {"id": "T2", "title": "harnesses and active agents", "by": "host", "search": "device or agent", "examples": ["Sam’s phone", "Studio desktop", "Build enclave"], "note": "Show busy state and resource use beside the host.", "groups": ["Sam’s laptop", "Studio desktop", "Home NAS"], "name": "Harnesses"},
     {"id": "T3", "title": "eligible machine offers", "by": "region", "search": "provider or shape", "examples": ["Frankfurt", "Ohio", "Montréal"], "note": "Keep price order, location claims and evidence.", "groups": ["Europe", "North America", "Asia Pacific"], "name": "Create remote harness"},
     {"id": "T4", "title": "eligible models", "by": "task", "search": "model or provider", "examples": ["Qwen", "Gemma", "Grok"], "note": "Keep at most three recommended rows above the catalog.", "groups": ["Files and data", "Hard bugs", "Big builds"], "name": "The picker"},
-    {"id": "T5", "title": "agent feed entries", "by": "harness", "search": "agent or message", "examples": ["Build helper", "Release reviewer", "Inbox helper"], "note": "Preserve chronological order. Strip and feed open T8.", "groups": ["Studio desktop", "Build machine", "Sam’s laptop"], "name": "The agents' feed"},
+    {"id": "T5", "title": "agent feed entries", "by": "time", "search": "agent or message", "examples": ["Build helper", "Release reviewer", "Inbox helper"], "note": "Waiting approvals first, then time order. A host is a filter with its count.", "groups": ["Needs you", "Today", "Yesterday"], "name": "The agents' feed"},
     {"id": "T6", "title": "agent matches", "by": "host", "search": "agent or task", "examples": ["Release reviewer", "Build helper", "Inbox helper"], "note": "Keep the active recipient visible when refining the name.", "groups": ["Sam’s laptop", "Studio desktop", "Home NAS"], "name": "@mention"},
     {"id": "T7", "title": "balance activity", "by": "day", "search": "charge or date", "examples": ["Private model", "Storage reserve", "Enclave hour"], "note": "Separate personal and Team balances and mark reserved amounts.", "groups": ["Today", "Yesterday", "Earlier"], "name": "Compute balance"},
     {"id": "T8", "title": "local runs and child agents", "by": "session", "search": "run or child agent", "examples": ["Review notes", "Check release", "Read updates"], "note": "Local runs open T1 once it can switch sessions.", "groups": ["This session", "Design review", "Build checks"], "name": "An agent"},
@@ -3806,7 +3796,7 @@ document.querySelectorAll(".cn-choices").forEach(function(group) {
     {"id": "A1", "title": "networks", "by": "account", "search": "network", "examples": ["Personal", "Design team", "Workshop"], "note": "Pin the active network.", "groups": ["Work", "Personal", "Home"], "name": "Account"},
     {"id": "A2", "title": "ranking rows", "by": "category", "search": "public name", "examples": ["Ravenwood", "Meadow", "Juniper"], "note": "Preserve rank and the current tab.", "groups": ["Writing", "Software", "Organization"], "name": "Leaderboard"},
     {"id": "A3", "title": "available networks", "by": "account", "search": "network", "examples": ["Home", "Editorial", "Design team"], "note": "Keep the active role by the current network.", "groups": ["Work", "Personal", "Home"], "name": "Account in a team network"},
-    {"id": "A5", "title": "connected sites", "by": "permission", "search": "site", "examples": ["wiki.example", "work.example", "news.example"], "note": "Keep billable access and device names visible.", "groups": ["Files", "Messages", "Network"], "name": "Connected apps"},
+    {"id": "A5", "title": "connected sites", "by": "charge", "search": "site", "examples": ["wiki.example", "work.example", "news.example"], "note": "Keep billable access and device names visible.", "groups": ["May charge you", "Sign-in only", "Ended"], "name": "Connected apps"},
     {"id": "A6", "title": "harness grants", "by": "plan", "search": "harness", "examples": ["Sam’s laptop", "Studio desktop", "Local agent"], "note": "Keep the three plan rows fixed and new grants off.", "groups": ["Personal", "Work", "Team"], "name": "Plans"},
     {"id": "TM1", "title": "members and devices", "by": "role", "search": "member or device", "examples": ["Sam Rivera", "Jo Wells", "Maya Ali"], "note": "Keep pending admissions visible to their reviewers.", "groups": ["Owner", "Editor", "Member"], "name": "Team"},
     {"id": "TM2", "title": "invitees", "by": "role", "search": "address", "examples": ["sam@example.test", "jo@example.test", "maya@example.test"], "note": "Keep the selected role with each invitation.", "groups": ["Owner", "Editor", "Member"], "name": "Add to the team"},
@@ -9486,7 +9476,7 @@ Write these changes to 3 harnesses’ files and import 2 featured skills? [y/N]<
 <div class="ex-rail"><span>Block Wizard</span><span>URnetwork</span></div>
 <div class="ex-view">
 <h3>Review senders</h3>
-<div class="ex-row"><span>3 of 12</span><b>Close</b></div>
+<div class="ex-row"><span>3 of 12</span><b>Later · Close</b></div>
 <div class="ex-track" aria-hidden="true"><i class="done"></i><i class="done"></i><i class="active"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i></div>
 <div class="ex-chunk">
 <h4>Shop Daily</h4>
@@ -9496,16 +9486,16 @@ Write these changes to 3 harnesses’ files and import 2 featured skills? [y/N]<
 <div class="ex-row"><span>Newest<small>A sale for Friday</small></span></div>
 <div class="ex-row"><span>Yesterday<small>The weekend edit</small></span></div>
 <div class="ex-row"><span>Monday<small>New this week</small></span></div>
-<p>You haven’t opened one since August.</p>
-<p>In Spam 12 times.</p>
+<p>You don’t open these.</p>
+<p>Some went to Spam.</p>
 <h4>Unsubscribes, then blocks</h4>
 <small>This verified list supports one-click unsubscribe.</small>
 </div>
-<div class="ex-ops"><span>Keep</span><span class="ex-main">Unsubscribe and block</span><span class="ex-link">Later</span><span class="ex-link">Back</span></div>
+<div class="ex-ops"><span>Keep</span><span class="ex-main">Unsubscribe and block</span></div>
 </div>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
-<figcaption><small>B23 · UI-53 · CO-110 · DESIGN §15.9.2</small><strong id="block-wizard-list-title">A verified list</strong>A swipe right keeps. Left matches the main action. Keep all choices available without swiping. Exclude contacts, correspondents, codes, receipts and bills.</figcaption>
+<figcaption><small>B23 · UI-53 · CO-110 · DESIGN §15.9.2</small><strong id="block-wizard-list-title">A verified list</strong>Back and Later are in the bar. The reasons carry no date or count until the core sends them. A swipe right keeps. Left matches the main action. Keep all choices available without swiping. Exclude contacts, correspondents, codes, receipts and bills.</figcaption>
 </figure>
 <figure class="ex-sheet" id="block-wizard-block" aria-labelledby="block-wizard-block-title">
 <div class="ex-art">
@@ -9513,7 +9503,7 @@ Write these changes to 3 harnesses’ files and import 2 featured skills? [y/N]<
 <div class="ex-rail"><span>Block Wizard</span><span>URnetwork</span></div>
 <div class="ex-view">
 <h3>Review senders</h3>
-<div class="ex-row"><span>3 of 12</span><b>Close</b></div>
+<div class="ex-row"><span>3 of 12</span><b>Later · Close</b></div>
 <div class="ex-track" aria-hidden="true"><i class="done"></i><i class="done"></i><i class="active"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i></div>
 <div class="ex-chunk">
 <h4>Weekend prizes</h4>
@@ -9523,16 +9513,16 @@ Write these changes to 3 harnesses’ files and import 2 featured skills? [y/N]<
 <div class="ex-row"><span>Newest<small>A sale for Friday</small></span></div>
 <div class="ex-row"><span>Yesterday<small>The weekend edit</small></span></div>
 <div class="ex-row"><span>Monday<small>New this week</small></span></div>
-<p>You haven’t opened one since August.</p>
-<p>In Spam 12 times.</p>
+<p>You don’t open these.</p>
+<p>Some went to Spam.</p>
 <h4>Blocks only</h4>
 <small>No verified one-click unsubscribe method.</small>
 </div>
-<div class="ex-ops"><span>Keep</span><span class="ex-main">Block</span><span class="ex-link">Later</span><span class="ex-link">Back</span></div>
+<div class="ex-ops"><span>Keep</span><span class="ex-main">Block</span></div>
 </div>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
-<figcaption><small>B23 · UI-53 · CO-110 · DESIGN §15.9.2</small><strong id="block-wizard-block-title">Spam · block only</strong>A swipe right keeps. Left matches the main action. Keep all choices available without swiping. Exclude contacts, correspondents, codes, receipts and bills.</figcaption>
+<figcaption><small>B23 · UI-53 · CO-110 · DESIGN §15.9.2</small><strong id="block-wizard-block-title">Spam · block only</strong>Back and Later are in the bar. The reasons carry no date or count until the core sends them. A swipe right keeps. Left matches the main action. Keep all choices available without swiping. Exclude contacts, correspondents, codes, receipts and bills.</figcaption>
 </figure>
 <figure class="ex-sheet" id="block-wizard-resume" aria-labelledby="block-wizard-resume-title">
 <div class="ex-art">
@@ -9821,7 +9811,7 @@ Write these changes to 2 harnesses’ files? [y/N]</pre>
 </header>
 <div class="ex-shell">
 <nav class="ex-choices" aria-label="Machine holders">
-<a href="#seller-pick"><b>T4</b>Any verified seller</a>
+<a href="#seller-pick"><b>T48</b>Any verified seller</a>
 <a href="#seller-badge"><b>T1</b>The answering seller</a>
 <a href="#seller-offers"><b>T3</b>Offers in price order</a>
 <a href="#seller-later"><b>T18</b>Cheapest by a deadline</a>
@@ -9848,7 +9838,7 @@ Write these changes to 2 harnesses’ files? [y/N]</pre>
 </div>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
-<figcaption><small>T4 · CO-113 · COMPUTE §§4.3.1 and 6.6.1</small><strong id="seller-pick-title">Any verified seller</strong>Start this choice off. It applies only when multiple sellers are independently verified and allowed by the policy for the chosen model.</figcaption>
+<figcaption><small>T48 · CO-113 · COMPUTE §§4.3.1 and 6.6.1</small><strong id="seller-pick-title">Any verified seller</strong>A setting of one model, on its own page and not in the picker (D-UI-35). Start this choice off. It applies only when multiple sellers are independently verified and allowed by the policy for the chosen model.</figcaption>
 </figure>
 <figure class="ex-sheet" id="seller-badge" aria-labelledby="seller-badge-title">
 <div class="ex-art">
@@ -10138,27 +10128,22 @@ Write these changes to 2 harnesses’ files? [y/N]</pre>
 <div class="ex-view">
 <h3>Compute plans</h3>
 <p>This model needs compute.</p>
-<div class="ex-row"><span>Community<small>Local</small></span><b>Current</b></div>
-<div class="ex-row"><span>Pro<small>Local computing</small></span><b>$5 / month</b></div>
+<p>Each includes Pro and your mail enclave all month.</p>
 <div class="ex-chunk">
 <h4>Compute Mini</h4>
-<p>$14.99 per month · Includes Pro</p>
-<p>Your mail enclave all month</p>
+<p>$14.99 per month</p>
 <p>5 compute credits more each month</p>
 </div>
 <div class="ex-chunk ex-selected">
 <h4>Compute Pro</h4>
-<p>$29.99 per month · Includes Pro</p>
-<p>Your mail enclave all month</p>
+<p>$29.99 per month</p>
 <p>15 compute credits more each month</p>
 </div>
 <div class="ex-chunk">
 <h4>Compute Ultra</h4>
-<p>$99.99 per month · Includes Pro</p>
-<p>Your mail enclave all month</p>
+<p>$99.99 per month</p>
 <p>70 compute credits more each month</p>
 </div>
-<div class="ex-row"><span>Team<small>3 seats · one balance</small></span><b>$10 / month</b></div>
 <div class="ex-ops"><a class="ex-link" href="#plans-compare">Compare plans</a><a class="ex-link" href="#plans-use">What credits buy</a></div>
 
 <div class="ex-row"><span>Selected</span><b>Compute Pro</b></div>
@@ -10176,27 +10161,22 @@ Write these changes to 2 harnesses’ files? [y/N]</pre>
 <div class="ex-view">
 <h3>Compute plans</h3>
 <p>Your mail enclave runs on compute.</p>
-<div class="ex-row"><span>Community<small>Local</small></span><b>Current</b></div>
-<div class="ex-row"><span>Pro<small>Local computing</small></span><b>$5 / month</b></div>
+<p>Each includes Pro and your mail enclave all month.</p>
 <div class="ex-chunk ex-selected">
 <h4>Compute Mini</h4>
-<p>$14.99 per month · Includes Pro</p>
-<p>Your mail enclave all month</p>
+<p>$14.99 per month</p>
 <p>5 compute credits more each month</p>
 </div>
 <div class="ex-chunk">
 <h4>Compute Pro</h4>
-<p>$29.99 per month · Includes Pro</p>
-<p>Your mail enclave all month</p>
+<p>$29.99 per month</p>
 <p>15 compute credits more each month</p>
 </div>
 <div class="ex-chunk">
 <h4>Compute Ultra</h4>
-<p>$99.99 per month · Includes Pro</p>
-<p>Your mail enclave all month</p>
+<p>$99.99 per month</p>
 <p>70 compute credits more each month</p>
 </div>
-<div class="ex-row"><span>Team<small>3 seats · one balance</small></span><b>$10 / month</b></div>
 <div class="ex-ops"><a class="ex-link" href="#plans-compare">Compare plans</a><a class="ex-link" href="#plans-use">What credits buy</a></div>
 
 <div class="ex-row"><span>Selected</span><b>Compute Mini</b></div>
@@ -10213,39 +10193,30 @@ Write these changes to 2 harnesses’ files? [y/N]</pre>
 <div class="ex-rail"><span>‹  Compute</span><span>URnetwork</span></div>
 <div class="ex-view">
 <h3>Compute plans</h3>
-<p>Compute Mini includes Pro.</p>
-<div class="ex-row"><span>Community<small>Local</small></span><b>Free</b></div>
-<div class="ex-row"><span>Pro<small>Local computing</small></span><b>Current</b></div>
+<p>Each includes Pro and your mail enclave all month.</p>
 <div class="ex-chunk ex-selected">
 <h4>Compute Mini</h4>
-<p>$14.99 per month · Includes Pro</p>
-<p>Your mail enclave all month</p>
+<p>$14.99 per month</p>
 <p>5 compute credits more each month</p>
 </div>
 <div class="ex-chunk">
 <h4>Compute Pro</h4>
-<p>$29.99 per month · Includes Pro</p>
-<p>Your mail enclave all month</p>
+<p>$29.99 per month</p>
 <p>15 compute credits more each month</p>
 </div>
 <div class="ex-chunk">
 <h4>Compute Ultra</h4>
-<p>$99.99 per month · Includes Pro</p>
-<p>Your mail enclave all month</p>
+<p>$99.99 per month</p>
 <p>70 compute credits more each month</p>
 </div>
-<div class="ex-row"><span>Team<small>3 seats · one balance</small></span><b>$10 / month</b></div>
 <div class="ex-ops"><a class="ex-link" href="#plans-compare">Compare plans</a><a class="ex-link" href="#plans-use">What credits buy</a></div>
-<div class="ex-chunk ex-warn">
-<p>Your Pro renews in the App Store on Jan 3. Compute Mini includes Pro, so you can cancel it there.</p>
-</div>
 <div class="ex-row"><span>Selected</span><b>Compute Mini</b></div>
 <div class="ex-ops"><span class="ex-main">Continue</span><span>Not now</span></div>
 <div class="ex-ops"><a class="ex-link" href="#plans-card">Or add credits, $5 at a time</a></div>
 </div>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
-<figcaption><small>T63 · UI-54 · CO-118 · COMPUTE §48</small><strong id="plans-renew-title">Pro renewed elsewhere</strong>The originating action sets the selection. Continue opens the applicable store or Stripe Checkout. Show Add credits only where this device can buy them.</figcaption>
+<figcaption><small>T63 · UI-54 · CO-118 · COMPUTE §48</small><strong id="plans-renew-title">Pro renewed elsewhere</strong>Before paying, nothing is said about the Pro that renews in another store. T7 says it once the payment is credited (COMPUTE §48.6). The originating action sets the selection. Continue opens the applicable store or Stripe Checkout. Show Add credits only where this device can buy them.</figcaption>
 </figure>
 <figure class="ex-sheet" id="plans-compare" aria-labelledby="plans-compare-title">
 <div class="ex-art">
@@ -10315,7 +10286,7 @@ Write these changes to 2 harnesses’ files? [y/N]</pre>
 </div>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
-<figcaption><small>T64 · UI-54 · CO-118 · COMPUTE §48</small><strong id="plans-upgrade-title">Compute Mini is spent</strong>Only the seller of the current plan may upgrade it. A different store shows instructions with no checkout.</figcaption>
+<figcaption><small>T64 · UI-54 · CO-118 · COMPUTE §48</small><strong id="plans-upgrade-title">Compute Mini is spent</strong>The next plan is sold here too. One line says what happens to the plan the other store bills, and changing it there is the second choice (COMPUTE §48.6).</figcaption>
 </figure>
 <figure class="ex-sheet" id="plans-elsewhere" aria-labelledby="plans-elsewhere-title">
 <div class="ex-art">
@@ -10334,12 +10305,13 @@ Write these changes to 2 harnesses’ files? [y/N]</pre>
 <p>$29.99 · 15 credits</p>
 </div></div>
 </div>
-<p>Change Compute Pro in the App Store on Dana’s iPhone.</p>
-<div class="ex-ops"><span>Not now</span></div>
+<p>Compute Mini’s days until Jan 3 are added to this plan. After you buy, end its renewal in the App Store.</p>
+<div class="ex-ops"><span class="ex-main">Upgrade</span><span>Not now</span></div>
+<p>Or change Compute Pro in the App Store.</p>
 </div>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
-<figcaption><small>T64 · UI-54 · CO-118 · COMPUTE §48</small><strong id="plans-elsewhere-title">Upgrade in another store</strong>Only the seller of the current plan may upgrade it. A different store shows instructions with no checkout.</figcaption>
+<figcaption><small>T64 · UI-54 · CO-118 · COMPUTE §48</small><strong id="plans-elsewhere-title">Upgrade in another store</strong>The next plan is sold here too. One line says what happens to the plan the other store bills, and changing it there is the second choice (COMPUTE §48.6).</figcaption>
 </figure>
 <figure class="ex-sheet" id="plans-card" aria-labelledby="plans-card-title">
 <div class="ex-art">
@@ -10406,7 +10378,7 @@ Write these changes to 2 harnesses’ files? [y/N]</pre>
 <div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
 <div class="ex-rail"><span>‹  Compute</span><span>URnetwork</span></div>
 <div class="ex-view">
-<h3>Sent to Ana and Dee</h3>
+<h3>Sent to your network’s Owners and Billing admins</h3>
 <p>They can review the request in Needs you.</p>
 </div>
 <div class="ex-home" aria-hidden="true"></div>
@@ -11412,11 +11384,11 @@ Choose a network to offer a session.</pre>
 <div class="ex-view">
 <h3>Support</h3>
 <p>Support conversations aren’t available on this network yet.</p>
-<div class="ex-ops"><span>Back</span></div>
+<div class="ex-ops"><a class="ex-link">Rate URnetwork</a></div>
 </div>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
-<figcaption><small>S1 · Entry 30 · QD-1707, QD-1716, QD-1720, QD-1722</small><strong id="accounts-devices-unavailable-title">Service unavailable</strong>Name the missing service rather than showing an empty conversation, a successful setup or a working send.</figcaption>
+<figcaption><small>S1 · Entry 30 · QD-1707, QD-1716, QD-1720, QD-1722</small><strong id="accounts-devices-unavailable-title">Service unavailable</strong>Rate URnetwork is a text link here, not a button (UI-114). Name the missing service rather than showing an empty conversation, a successful setup or a working send.</figcaption>
 </figure>
 <figure class="ex-sheet" id="accounts-devices-person" aria-labelledby="accounts-devices-person-title">
 <div class="ex-art">
@@ -13121,7 +13093,7 @@ scan → brief · message</code>
 <a href="#pairing-bridge"><b>BR2</b>In Bridge</a>
 <a href="#pairing-team"><b>A4</b>Before creating a Team</a>
 <a href="#pairing-bot"><b>T2</b>A paired computer in Bot</a>
-<a href="#pairing-runs"><b>T9</b>Runs by device</a>
+<a href="#pairing-runs"><b>T9</b>Runs with a paired device</a>
 <a href="#pairing-tray"><b>D2</b>Desktop paired mark</a>
 </nav>
 <div aria-live="polite">
@@ -14956,7 +14928,7 @@ Tagged · CI · waiting</pre>
 </div>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
-<figcaption><small>T31 · UI-26 · UI-31 · COMPUTE §§26 and 31</small><strong id="menu-and-checks-amplifiers-title">What is enabled</strong>Use this same view on the agent and program. Show an “In our tests” figure only where that combination has measured evidence.</figcaption>
+<figcaption><small>T31 · UI-26 · UI-31 · COMPUTE §§26 and 31</small><strong id="menu-and-checks-amplifiers-title">What is enabled</strong>Use this same view on the agent’s card and the program’s own page. Show an “In our tests” figure only where that combination has measured evidence.</figcaption>
 </figure>
 <figure class="ex-sheet" id="menu-and-checks-result" aria-labelledby="menu-and-checks-result-title">
 <div class="ex-art">
