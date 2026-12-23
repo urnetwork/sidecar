@@ -650,8 +650,12 @@ func TestProgramImportRoomsRestoreWithoutGrant(t *testing.T) {
 	world.room.Close()
 	world.start(2)
 	world.grantError = ErrHarnessConfigUnavailable
-	if _, err := world.rooms.importRestore(world.ctx, world.target, snapshot); err == nil || len(world.driver.starts) != 1 || len(world.grants) != 1 {
+	_, err := world.rooms.importRestore(world.ctx, world.target, snapshot)
+	if err == nil || len(world.driver.starts) != 1 || len(world.grants) != 1 {
 		t.Fatal(err, len(world.driver.starts), world.grants)
+	}
+	if failure := importRestoreFailure(err); failure != "start" {
+		t.Fatalf("shown as a failed %s: %v", failure, err)
 	}
 }
 
@@ -677,7 +681,7 @@ func TestProgramImportRoomsRestoreEnds(t *testing.T) {
 	<-entered
 	settings := DefaultProgramImportRoomsSettings()
 	clock.Advance(settings.ReachTimeout + settings.StepTimeout)
-	if err := <-answers; !errors.Is(err, ErrHarnessWaitDeadline) || !errors.Is(err, ErrProgramImportUnavailable) {
+	if err := <-answers; !errors.Is(err, ErrHarnessWaitDeadline) || !errors.Is(err, ErrProgramImportUnavailable) || importRestoreFailure(err) != "start" {
 		t.Fatalf("a restore its room never answered: %v", err)
 	}
 }
@@ -690,7 +694,7 @@ func TestProgramImportRoomsTamperedSnapshot(t *testing.T) {
 	world.vault.files[key][len(world.vault.files[key])/2] ^= 1
 	world.room.Close()
 	world.start(2)
-	if _, err := world.rooms.importRestore(world.ctx, world.target, snapshot); !errors.Is(err, ErrProgramImportSnapshot) {
+	if _, err := world.rooms.importRestore(world.ctx, world.target, snapshot); !errors.Is(err, ErrProgramImportSnapshot) || importRestoreFailure(err) != "snapshot" {
 		t.Fatal(err)
 	}
 	if entries, err := os.ReadDir(world.layer); err != nil || len(entries) != 0 || len(world.driver.starts) != 1 {
@@ -698,6 +702,25 @@ func TestProgramImportRoomsTamperedSnapshot(t *testing.T) {
 	}
 	if seen, err := world.rooms.importObservation(world.ctx, world.target, "2026-12"); err != nil || seen.restored || seen.agent.Name != "" {
 		t.Fatalf("%+v %v", seen, err)
+	}
+}
+
+// A snapshot whose files are not those the seal was made of starts nothing, and is what the page names.
+func TestProgramImportRoomsOtherSeal(t *testing.T) {
+	world := newImportRoomsTestWorld(t)
+	snapshot, _ := world.get()
+	record, err := world.rooms.record(world.target.EnclaveId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record.Seal = ProgramSha256{1}.String()
+	if err := world.rooms.save(record); err != nil {
+		t.Fatal(err)
+	}
+	world.room.Close()
+	world.start(2)
+	if _, err := world.rooms.importRestore(world.ctx, world.target, snapshot); importRestoreFailure(err) != "snapshot" || len(world.driver.starts) != 1 {
+		t.Fatal(err, len(world.driver.starts))
 	}
 }
 
