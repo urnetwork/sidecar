@@ -915,7 +915,7 @@ func (self *harnessSessionJournal) adoptNodes(path []*sessionContinueNode) error
 			if held.node.untrustedAccounting != untrustedAccounting {
 				updated := *held.node
 				updated.untrustedAccounting = untrustedAccounting
-				replaced := &harnessSessionNode{node: &updated, journaled: held.journaled}
+				replaced := &harnessSessionNode{node: &updated, journaled: held.journaled, textSha256: held.textSha256}
 				replaced.shape.Store(held.shape.Load())
 				sessionRun.keyNodes[node.key] = replaced
 				sessionRun.replaced = true

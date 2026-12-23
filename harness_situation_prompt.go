@@ -225,7 +225,7 @@ func (self *harnessAgent) situationRequest(ctx context.Context, selection *Infer
 	var request *InferRequest
 	var err error
 	if journal, ok := self.harness.journal.(*harnessSessionJournal); ok && journal != nil {
-		request, _, err = journal.render(args, nil)
+		request, _, err = journal.render(ctx, args, nil)
 	} else {
 		request, err = self.harness.journal.Render(ctx, args)
 	}

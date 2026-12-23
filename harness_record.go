@@ -73,6 +73,8 @@ type harnessSessionNode struct {
 	depth int
 	// its place in a context, nil before its first render (harness_record_render.go)
 	shape atomic.Pointer[harnessNodeShape]
+	// the hash of its text, where the text was released to the session (harness_record_release.go), nil where it is held
+	textSha256 *[sha256.Size]byte
 }
 
 // One run's nodes, by key, and its last call's context.
@@ -88,6 +90,7 @@ type harnessSessionRun struct {
 	// the last call's render, under its own lock, and whether a node it holds was replaced since
 	render   harnessRunRender
 	replaced bool
+	release  harnessTextRelease
 }
 
 // The Harness's context journal over CTXH's session journal and harness-3.
@@ -96,6 +99,8 @@ type harnessSessionJournal struct {
 	renderer SessionRenderer
 	// told of each node once it is journaled, nil for none
 	recorder *harnessRecorder
+	// reads released text back, nil for none, which releases none
+	reader harnessNodeReader
 
 	stateLock sync.Mutex
 	runs      map[Id]*harnessSessionRun
@@ -193,7 +198,7 @@ func (self *harnessSessionJournal) journalCopy(ctx context.Context, node *Harnes
 	return self.journal(context.WithValue(ctx, harnessTurnAppendKey{}, (*harnessTurnReceipt)(nil)), node, false)
 }
 
-// The nodes of the path from key to its root, root first, as this journal holds them.
+// The nodes of the path from key to its root, root first, as this journal holds them, a released one without its text.
 func (self *harnessSessionJournal) branchPath(runId Id, key string) ([]*HarnessJournalNode, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -370,6 +375,9 @@ func harnessRenderNodes(path []*harnessSessionNode, recorded bool) ([]*SessionRe
 // recorded, the journal's item and parts, for the request's hash, a mail tool's result as its reference, which names
 // the hash of the text the model read in the text's place, as a rebuild reads it (§24.9; QD-1631).
 func harnessRenderNode(node *harnessSessionNode, recorded bool) (*SessionRenderNode, error) {
+	if node.textSha256 != nil {
+		return nil, fmt.Errorf("%w: node %s", errHarnessTextAway, node.node.Entry.Id())
+	}
 	renderNode := &SessionRenderNode{NodeId: node.journaled.NodeId, Type: SessionNodeTypeOfPi(node.node.Entry.Type())}
 	if node.node.fileEdit != nil {
 		renderNode.Type = SessionNodeFileEdit
@@ -423,7 +431,7 @@ func (self *harnessSessionJournal) renderTurn(ctx context.Context, args *Harness
 			return nil, err
 		}
 	}
-	request, recorded, err := self.render(args, receipt)
+	request, recorded, err := self.render(ctx, args, receipt)
 	if err != nil {
 		return nil, err
 	}
@@ -453,7 +461,7 @@ func (self *harnessRenderSnapshot) recordedContext() *protocol.CallContext {
 
 // Captures the native render and recorded context independently of the run's last-call cache.
 func (self *harnessSessionJournal) renderSnapshot(args *HarnessRenderArgs) (*harnessRenderSnapshot, error) {
-	request, recorded, err := self.render(args, nil)
+	request, recorded, err := self.render(context.Background(), args, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -1351,6 +1359,23 @@ func (self *harnessSidecarRunReader) Nodes(ctx context.Context, runId Id) ([]*Ha
 	return nodes, err
 }
 
+// See harnessNodeReader: this build's session read asks the network first, so no text is released on its word.
+func (self *harnessSidecarRunReader) keepsLocal() bool {
+	return false
+}
+
+// See harnessNodeReader.
+func (self *harnessSidecarRunReader) readNodes(ctx context.Context, runId Id, nodeIds []Id, local bool) (map[Id]*harnessReadNode, error) {
+	if local {
+		return nil, nil
+	}
+	nodes, err := self.Nodes(ctx, runId)
+	if err != nil {
+		return nil, err
+	}
+	return harnessReadNodesOf(nodes, nodeIds), nil
+}
+
 // Nodes, with what the same read holds of the recorder's state.
 func (self *harnessSidecarRunReader) recordedRun(ctx context.Context, runId Id) ([]*HarnessJournalNode, *harnessRecordedRun, error) {
 	record, err := self.sidecar.Record()
@@ -1475,6 +1500,7 @@ func installHarnessSessionSources(sidecar *Sidecar, sources *HarnessSources) err
 			return router.Catalog(ctx)
 		},
 	}, journal)
+	journal.reader = &harnessSidecarRunReader{sidecar: sidecar}
 	sources.Journal = journal
 	return nil
 }

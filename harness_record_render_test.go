@@ -30,6 +30,9 @@ type harnessRenderTestSession struct {
 	leaf    string
 	// the count of calls checked
 	calls int
+	// holds the whole text of every node, where the journal releases it; nil where the journal holds it itself
+	whole  *harnessSessionJournal
+	reader *harnessTestNodeReader
 }
 
 func newHarnessRenderTestSession(t *testing.T) *harnessRenderTestSession {
@@ -56,6 +59,7 @@ func (self *harnessRenderTestSession) add(t *testing.T, build func(id string, pa
 	if err := self.journal.Journal(t.Context(), node); err != nil {
 		t.Fatal(err)
 	}
+	self.keepWhole()
 	self.leaf = entry.Id()
 	return entry
 }
@@ -79,19 +83,23 @@ func (self *harnessRenderTestSession) args() *HarnessRenderArgs {
 func (self *harnessRenderTestSession) check(t *testing.T, args *HarnessRenderArgs) *InferRequest {
 	t.Helper()
 	self.calls += 1
+	reference := self.journal
+	if self.whole != nil {
+		reference = self.whole
+	}
 	path, system := func() ([]*harnessSessionNode, *harnessSessionNode) {
-		self.journal.stateLock.Lock()
-		defer self.journal.stateLock.Unlock()
-		path, err := self.journal.pathWithLock(args.RunId, args.InputNodeId)
+		reference.stateLock.Lock()
+		defer reference.stateLock.Unlock()
+		path, err := reference.pathWithLock(args.RunId, args.InputNodeId)
 		if err != nil {
 			t.Fatal(err)
 		}
-		system, _ := self.journal.nodeWithLock(args.RunId, args.SystemNodeId)
+		system, _ := reference.nodeWithLock(args.RunId, args.SystemNodeId)
 		return path, system
 	}()
 	wantReceipt, receipt := &harnessTurnReceipt{runId: args.RunId, agentId: *args.AgentId}, &harnessTurnReceipt{runId: args.RunId, agentId: *args.AgentId}
 	want, wantCall, wantErr := self.journal.renderWhole(path, system, args, wantReceipt)
-	request, call, err := self.journal.render(args, receipt)
+	request, call, err := self.journal.render(context.Background(), args, receipt)
 	if (wantErr == nil) != (err == nil) || err != nil && !errors.Is(err, ErrSessionRenderRefused) {
 		t.Fatalf("call %d of %d nodes: the whole path answered %v and the run's render %v", self.calls, len(path), wantErr, err)
 	}
@@ -360,7 +368,7 @@ func TestHarnessRenderReadsOnlyWhatIsNew(t *testing.T) {
 		first = next
 	}
 	marks := len(state.recorded.marks)
-	if retry, _, err := session.journal.render(args(), nil); err != nil || retry.Messages[len(retry.Messages)-1] != first.Messages[len(first.Messages)-1] ||
+	if retry, _, err := session.journal.render(t.Context(), args(), nil); err != nil || retry.Messages[len(retry.Messages)-1] != first.Messages[len(first.Messages)-1] ||
 		len(state.recorded.marks) != marks {
 		t.Fatalf("a retry rendered again: %v", err)
 	}
@@ -397,7 +405,7 @@ func TestHarnessRunsRenderAtOnce(t *testing.T) {
 				}
 				session.leaf = entry.Id()
 				agentId := session.agentId
-				request, _, err := world.journal.render(&HarnessRenderArgs{RunId: session.runId, InputNodeId: session.leaf, SystemNodeId: session.system,
+				request, _, err := world.journal.render(t.Context(), &HarnessRenderArgs{RunId: session.runId, InputNodeId: session.leaf, SystemNodeId: session.system,
 					Model: harnessTestModel, AgentId: &agentId}, nil)
 				if err != nil || request.Messages[len(request.Messages)-1].Text() != fmt.Sprint(i) {
 					t.Errorf("a render beside a held one: %v", err)
@@ -410,9 +418,27 @@ func TestHarnessRunsRenderAtOnce(t *testing.T) {
 	held.renderLock.Unlock()
 }
 
+// A benchmark session's text, made again each time it is read, so none of it is held.
+type harnessBenchmarkNodeReader struct {
+	builds map[Id]func() *harnessReadNode
+}
+
+func (self *harnessBenchmarkNodeReader) keepsLocal() bool {
+	return true
+}
+
+func (self *harnessBenchmarkNodeReader) readNodes(ctx context.Context, runId Id, nodeIds []Id, local bool) (map[Id]*harnessReadNode, error) {
+	read := map[Id]*harnessReadNode{}
+	for _, nodeId := range nodeIds {
+		read[nodeId] = self.builds[nodeId]()
+	}
+	return read, nil
+}
+
 // A session of nodeCount nodes as a render reads them, put in the journal's memory with no record: a system message,
-// then turns of a call and its result, compacted where compacted so the context holds its last 200 nodes.
-func harnessRenderBenchmarkSession(b *testing.B, nodeCount int, compacted bool) (*harnessSessionJournal, *HarnessRenderArgs, func()) {
+// then turns of a call and its result, compacted where compacted so the context holds its last 200 nodes, its text
+// released to reader where it is not nil.
+func harnessRenderBenchmarkSession(b *testing.B, nodeCount int, compacted bool, reader *harnessBenchmarkNodeReader) (*harnessSessionJournal, *HarnessRenderArgs, func()) {
 	b.Helper()
 	journal := newHarnessSessionJournal(func() (harnessSessionStore, error) { return nil, ErrHarnessJournalUnwired })
 	runId, agentId := NewId(), NewId()
@@ -434,6 +460,15 @@ func harnessRenderBenchmarkSession(b *testing.B, nodeCount int, compacted bool) 
 			journaled: &SessionJournaled{Key: entry.Id(), NodeId: NewId(), Item: item, Entry: &RecordEntryRef{Seq: uint64(len(keys) + 1)}}}
 		if message := entry.Message(); message != nil && message.Role() == HarnessPiRoleToolResult {
 			node.node.Tool = &HarnessJournalTool{Name: "read", BuiltIn: true}
+		}
+		if reader != nil {
+			id, parentId := entry.Id(), args.InputNodeId
+			reader.builds[node.journaled.NodeId] = func() *harnessReadNode {
+				entry := build(id, parentId)
+				encoded, _ := entry.Json()
+				item, _ := CanonicalJson(encoded)
+				return &harnessReadNode{entry: entry, item: item}
+			}
 		}
 		sessionRun.keyNodes[entry.Id()] = node
 		args.InputNodeId = entry.Id()
@@ -474,9 +509,16 @@ func harnessRenderBenchmarkSession(b *testing.B, nodeCount int, compacted bool) 
 
 // The cost of a call one turn after the last, as the whole path renders it, under the journal's lock as it was, or as
 // the run's last render goes on.
-func harnessRenderBenchmark(b *testing.B, nodeCount int, compacted bool, whole bool) {
+func harnessRenderBenchmark(b *testing.B, nodeCount int, compacted bool, whole bool, released bool) {
 	before := harnessRenderHeldBytes()
-	journal, args, addTurn := harnessRenderBenchmarkSession(b, nodeCount, compacted)
+	var reader *harnessBenchmarkNodeReader
+	if released {
+		reader = &harnessBenchmarkNodeReader{builds: map[Id]func() *harnessReadNode{}}
+	}
+	journal, args, addTurn := harnessRenderBenchmarkSession(b, nodeCount, compacted, reader)
+	if released {
+		journal.reader = reader
+	}
 	call := func() {
 		if whole {
 			journal.stateLock.Lock()
@@ -491,11 +533,20 @@ func harnessRenderBenchmark(b *testing.B, nodeCount int, compacted bool, whole b
 			}
 			return
 		}
-		if _, _, err := journal.render(args, nil); err != nil {
+		if _, _, err := journal.render(b.Context(), args, nil); err != nil {
 			b.Fatal(err)
 		}
 	}
 	call()
+	settle := func() {
+		journal.stateLock.Lock()
+		done := journal.runs[args.RunId].release.done
+		journal.stateLock.Unlock()
+		if done != nil {
+			<-done
+		}
+	}
+	settle()
 	b.ReportAllocs()
 	b.ResetTimer()
 	for range b.N {
@@ -505,6 +556,10 @@ func harnessRenderBenchmark(b *testing.B, nodeCount int, compacted bool, whole b
 		call()
 	}
 	b.StopTimer()
+	settle()
+	if released {
+		reader.builds = nil
+	}
 	b.ReportMetric(float64(harnessRenderHeldBytes()-before), "held-B")
 	runtime.KeepAlive(journal)
 }
@@ -517,13 +572,14 @@ func harnessRenderHeldBytes() int64 {
 	return int64(stats.HeapAlloc)
 }
 
-// One call at 100, 5,000 and 50,000 nodes, as it was and as it is, with and without a compaction. Run with -benchtime=20x, so the session stays near its size.
+// One call at 100, 5,000 and 50,000 nodes, as it was, as it is, and as it is once the session's own copy answers released
+// text, with and without a compaction. Run with -benchtime=20x, so the session stays near its size.
 func BenchmarkHarnessRender(b *testing.B) {
 	for _, nodeCount := range []int{100, 5_000, 50_000} {
 		for _, compacted := range []bool{true, false} {
-			for _, kind := range []string{"before", "after"} {
+			for _, kind := range []string{"before", "after", "released"} {
 				b.Run(fmt.Sprintf("nodes=%d/compacted=%t/%s", nodeCount, compacted, kind), func(b *testing.B) {
-					harnessRenderBenchmark(b, nodeCount, compacted, kind == "before")
+					harnessRenderBenchmark(b, nodeCount, compacted, kind == "before", kind == "released")
 				})
 			}
 		}

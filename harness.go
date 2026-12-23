@@ -116,6 +116,9 @@ type HarnessJournalNode struct {
 	// The verified run writer's sequence. Vault delivery can arrive in a
 	// different order. Meter restore uses this order independently of context.
 	recordSequence uint64
+	// The entry's text was released to the session: it names its calls and results, and holds no words
+	// (harness_record_release.go).
+	released bool
 }
 
 // The tool a journaled tool result came from, as the record's exceptions read it (§24.9): its name, whether it is built

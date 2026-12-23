@@ -260,7 +260,7 @@ func (self *testHarnessAssistantAppendWorld) prepareAppend(t *testing.T) *testHa
 			t.Fatal("the original input and system are not on the same path")
 		}
 	}()
-	request, recorded, err := self.journal.render(&args, nil)
+	request, recorded, err := self.journal.render(context.Background(), &args, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

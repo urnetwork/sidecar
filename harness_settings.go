@@ -328,6 +328,10 @@ type HarnessSettings struct {
 	// The entries of one run that may wait for the disk (§53.3): 64, past a turn's largest batch of tool results. Its
 	// next entry then waits, and no other run's does. Below 1 takes one at a time.
 	RecordQueueEntryCount int
+	// The least text of an answer or a tool's result, in bytes, that an open run lets go once no call carries it, to be
+	// read back from its session (harness_record_release.go): 1 KiB, about what a node takes without it. Non-positive
+	// lets none go.
+	ReleasedTextByteCount int
 
 	// §7.11's terminal renderer (HARN-M11-09). The last lines of a tool's output its card shows: 6. Non-positive
 	// shows none.
@@ -530,6 +534,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		ManageLinkReconnectMax:  60 * time.Second,
 
 		RecordQueueEntryCount: 64,
+		ReleasedTextByteCount: 1024,
 
 		TerminalToolOutputLineCount: 6,
 		TerminalThinkingLineCount:   3,

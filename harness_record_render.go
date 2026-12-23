@@ -11,6 +11,7 @@
 //	hash      goes on from the last call's, whose messages stand before the new ones
 //	restart   a compaction or another branch chooses the context again, keeping each message both hold. A change of the
 //	          system message hashes the context's messages again
+//	released  the text of a node no call carried is read back where the context holds it again (harness_record_release.go)
 //	whole     any other renderer, and a node whose recorded form stands elsewhere than its live one, render the whole
 //	          path, twice
 //
@@ -21,6 +22,7 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -46,6 +48,8 @@ type harnessNodeShape struct {
 	previousModel string
 	nextModel     string
 	toolResult    bool
+	// a model's answer
+	answer bool
 	// the recorded form is the live one
 	same bool
 	// the recorded form with its parts put back is the live one
@@ -89,6 +93,7 @@ func (self *harnessSessionNode) shapeOf() (*harnessNodeShape, error) {
 	shape := newHarnessNodeShape(entry)
 	if message := self.node.Entry.Message(); message != nil {
 		shape.toolResult = message.Role() == HarnessPiRoleToolResult
+		shape.answer = message.Role() == HarnessPiRoleAssistant
 	}
 	journaled := self.journaled
 	if canonical, err := CanonicalJson(live.Item); err == nil {
@@ -370,10 +375,13 @@ type harnessRunRender struct {
 	// the requests as sent and as recorded
 	sent     harnessRequestHash
 	recorded harnessRequestHash
+	// the run's paths render whole, so its text stays (harness_record_release.go)
+	whole bool
 }
 
-// Takes path, whose first shared nodes are the last call's, and renders what its context holds past it.
-func (self *harnessRunRender) take(path []*harnessSessionNode, shared int) error {
+// Takes path, whose first shared nodes are the last call's, and renders what its context holds past it. hold puts back
+// the text of the nodes at the path's places it is given.
+func (self *harnessRunRender) take(path []*harnessSessionNode, shared int, hold func(at []int) error) error {
 	goesOn := 0 < shared && shared == len(self.path)
 	from, compactionAt := 0, self.compactionAt
 	if goesOn {
@@ -392,6 +400,9 @@ func (self *harnessRunRender) take(path []*harnessSessionNode, shared int) error
 		}
 		self.truncate(kept)
 		self.contextAt = contextAt
+	}
+	if err := hold(self.contextAt[len(self.rendered):]); err != nil {
+		return err
 	}
 	return self.renderContext()
 }
@@ -565,23 +576,23 @@ func (self *harnessRunRender) sentSha256(request *InferRequest, recordedSha256 [
 	})
 }
 
-// The path from the input node to its root, root first, and how many of its first nodes are held's, whose memory it takes
-// over.
+// The path from the input node to its root, root first, how many of its first nodes are held's, whose memory it takes
+// over, and held's nodes past them.
 func (self *harnessSessionJournal) extendPathWithLock(sessionRun *harnessSessionRun, runId Id, held []*harnessSessionNode,
-	inputKey string) ([]*harnessSessionNode, int, error) {
+	inputKey string) ([]*harnessSessionNode, int, []*harnessSessionNode, error) {
 	added := []*harnessSessionNode{}
 	shared := 0
 	for key := inputKey; key != ""; {
 		node, ok := self.nodeWithLock(runId, key)
 		if !ok {
-			return nil, 0, fmt.Errorf("%w: node %s is not journaled here", ErrSessionRenderRefused, key)
+			return nil, 0, nil, fmt.Errorf("%w: node %s is not journaled here", ErrSessionRenderRefused, key)
 		}
 		if 0 < node.depth && node.depth <= len(held) && held[node.depth-1] == node {
 			shared = node.depth
 			break
 		}
 		if len(sessionRun.keyNodes)+len(sessionRun.inherited) <= len(added) {
-			return nil, 0, fmt.Errorf("%w: the session tree loops", ErrSessionRenderRefused)
+			return nil, 0, nil, fmt.Errorf("%w: the session tree loops", ErrSessionRenderRefused)
 		}
 		added = append(added, node)
 		key, _ = node.node.Entry.ParentId()
@@ -593,12 +604,13 @@ func (self *harnessSessionJournal) extendPathWithLock(sessionRun *harnessSession
 			node.depth = depth
 		}
 	}
-	return append(held[:shared], added...), shared, nil
+	left := slices.Clone(held[shared:])
+	return append(held[:shared], added...), shared, left, nil
 }
 
 // Renders the live request and its recorded context, taking the optional receipt's native path from the same view. A
 // held run renders one call at a time, and no other run waits for it.
-func (self *harnessSessionJournal) render(args *HarnessRenderArgs, receipt *harnessTurnReceipt) (*InferRequest, *protocol.CallContext, error) {
+func (self *harnessSessionJournal) render(ctx context.Context, args *HarnessRenderArgs, receipt *harnessTurnReceipt) (*InferRequest, *protocol.CallContext, error) {
 	sessionRun := func() *harnessSessionRun {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -610,26 +622,27 @@ func (self *harnessSessionJournal) render(args *HarnessRenderArgs, receipt *harn
 	state := &sessionRun.render
 	state.renderLock.Lock()
 	defer state.renderLock.Unlock()
-	systemAt := -1
-	path, shared, system, err := func() ([]*harnessSessionNode, int, *harnessSessionNode, error) {
+	systemAt, startedOver := -1, false
+	path, shared, left, system, err := func() ([]*harnessSessionNode, int, []*harnessSessionNode, *harnessSessionNode, error) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		if sessionRun.replaced {
 			sessionRun.replaced = false
 			state.path = nil
 		}
-		path, shared, err := self.extendPathWithLock(sessionRun, args.RunId, state.path, args.InputNodeId)
+		startedOver = len(state.path) == 0
+		path, shared, left, err := self.extendPathWithLock(sessionRun, args.RunId, state.path, args.InputNodeId)
 		if err != nil {
-			return nil, 0, nil, err
+			return nil, 0, nil, nil, err
 		}
 		system, ok := self.nodeWithLock(args.RunId, args.SystemNodeId)
 		if !ok {
-			return nil, 0, nil, fmt.Errorf("%w: the call's system node is not journaled here", ErrSessionRenderRefused)
+			return nil, 0, nil, nil, fmt.Errorf("%w: the call's system node is not journaled here", ErrSessionRenderRefused)
 		}
 		if at := system.depth - 1; 0 <= at && at < len(path) && path[at] == system {
 			systemAt = at
 		}
-		return path, shared, system, nil
+		return path, shared, left, system, nil
 	}()
 	if err != nil {
 		state.path = nil
@@ -638,25 +651,46 @@ func (self *harnessSessionJournal) render(args *HarnessRenderArgs, receipt *harn
 	if len(path) == 0 {
 		return nil, nil, fmt.Errorf("%w: a call with no input node", ErrSessionRenderRefused)
 	}
-	request, call, err := self.renderState(state, path, shared, systemAt, args, receipt)
+	compactionAt := state.compactionAt
+	request, call, err := self.renderState(state, path, shared, systemAt, args, receipt, func(at []int) error {
+		return self.restorePath(ctx, sessionRun, path, at)
+	})
 	if err != nil {
 		// the next call reads the path again
 		state.path = nil
 	}
 	if errors.Is(err, errHarnessRenderWhole) {
+		state.whole = true
+		every := make([]int, len(path))
+		for i := range every {
+			every[i] = i
+		}
+		if err := self.restorePath(ctx, sessionRun, path, every); err != nil {
+			return nil, nil, err
+		}
 		return self.renderWhole(path, system, args, receipt)
 	}
-	return request, call, err
+	if err != nil {
+		return nil, nil, err
+	}
+	if !startedOver && state.compactionAt != compactionAt && 0 <= state.compactionAt {
+		// a compaction on the path leaves out nodes before it
+		left = append(left, path[:state.compactionAt]...)
+	}
+	if startedOver || len(left) != 0 {
+		self.releaseLeft(args.RunId, sessionRun, left, startedOver)
+	}
+	return request, call, nil
 }
 
 // The request and its recorded context from the run's last render and what path adds to it, its system message in force
 // at systemAt.
 func (self *harnessSessionJournal) renderState(state *harnessRunRender, path []*harnessSessionNode, shared int, systemAt int,
-	args *HarnessRenderArgs, receipt *harnessTurnReceipt) (*InferRequest, *protocol.CallContext, error) {
+	args *HarnessRenderArgs, receipt *harnessTurnReceipt, hold func(at []int) error) (*InferRequest, *protocol.CallContext, error) {
 	if _, ok := self.renderer.(sessionHarnessRenderer); !ok {
 		return nil, nil, errHarnessRenderWhole
 	}
-	if err := state.take(path, shared); err != nil {
+	if err := state.take(path, shared, hold); err != nil {
 		return nil, nil, err
 	}
 	if systemAt < 0 || !path[systemAt].shape.Load().system {
