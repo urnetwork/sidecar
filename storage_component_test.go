@@ -749,20 +749,13 @@ func TestStorageComponentCountsAnAppsIsland(t *testing.T) {
 	if service == nil {
 		t.Fatal("the app's island did not open")
 	}
-	deadline := time.Now().Add(sidecarTestTimeout)
-	for {
+	awaitTestState(t, "the count of the app's island's files", func() bool {
 		status, err := service.Status()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if status.StoreCounted {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the app's island never counts its files: %+v", status)
-		}
-		time.Sleep(time.Millisecond)
-	}
+		return status.StoreCounted
+	})
 }
 
 // The jobs stop with the app role's generation when the app leaves the foreground and go on with the next one.
@@ -773,19 +766,11 @@ func TestStorageComponentPausesAnAppsJobsWithTheApp(t *testing.T) {
 	component := &storageComponent{sidecar: local, appHost: true, service: &StorageService{tasks: tasks}}
 	awaitInUse := func(want bool, when string) {
 		t.Helper()
-		deadline := time.Now().Add(sidecarTestTimeout)
-		for {
+		awaitTestState(t, fmt.Sprintf("%s the jobs may run: %t", when, want), func() bool {
 			tasks.stateLock.Lock()
-			inUse := tasks.inUse
-			tasks.stateLock.Unlock()
-			if inUse == want {
-				return
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("%s the jobs may run: %t", when, inUse)
-			}
-			time.Sleep(time.Millisecond)
-		}
+			defer tasks.stateLock.Unlock()
+			return tasks.inUse == want
+		})
 	}
 	generationCtx, endGeneration := context.WithCancel(t.Context())
 	defer endGeneration()
@@ -800,13 +785,7 @@ func TestStorageComponentPausesAnAppsJobsWithTheApp(t *testing.T) {
 	awaitInUse(false, "with the app in the background past its grace")
 
 	local.SetForeground(true)
-	deadline := time.Now().Add(sidecarTestTimeout)
-	for local.ForegroundPaused() {
-		if time.Now().After(deadline) {
-			t.Fatal("the app came back and stays paused")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	awaitTestState(t, "the end of the pause, with the app back", func() bool { return !local.ForegroundPaused() })
 	nextCtx, endNext := context.WithCancel(t.Context())
 	defer endNext()
 	if err := component.Attach(&SidecarEnv{Ctx: nextCtx, SidecarApi: local.sidecarApi}); err != nil {

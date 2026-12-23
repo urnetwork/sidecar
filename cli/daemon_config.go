@@ -232,6 +232,7 @@ func newUrBridgeBuild(args *urBridgeBuildArgs) urBridgeBuildFunction {
 			Rows:             follower.Rows(),
 			RepoKeyAt:        follower.RepoKeyAt,
 			AclLocal:         follower.AclLocal,
+			AclLocalChanged:  follower.AclLocalChanged,
 			ServedRoutes:     installRoutes,
 			AclReachRefusals: routeRefusals,
 			StateDirectory:   args.StateDirectory,

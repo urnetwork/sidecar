@@ -651,13 +651,11 @@ print(int(time.time() - wall), int(time.monotonic() - monotonic), int(time.clock
 	// a look at a time, until the server had begun to wait
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	look := time.NewTicker(50 * time.Millisecond)
-	defer look.Stop()
 	for waiting := true; waiting; {
 		select {
 		case <-server.Exited():
 			waiting = false
-		case <-look.C:
+		default:
 			if err := on.Elapse(0); err != nil {
 				t.Fatal(err)
 			}

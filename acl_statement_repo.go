@@ -3,7 +3,7 @@
 //
 //	RepoCreate      general or record: a member device that is not read_only, or a tagged or ephemeral sidecar
 //	                under a rule giving it admin on evs:* or that repo, within §8.6's ceiling; team_record: a
-//	                config writer; mailcfg: a config writer while no network mailcfg stands, whose mailcfg is the
+//	                config writer, one live a network (owner decision 303), and at api alone the team tier; mailcfg: a config writer while no network mailcfg stands, whose mailcfg is the
 //	                network's and names no owner, else a consented device of the signer's member, whose mailcfg is
 //	                that member's Team scope's own, owner-bound to it: a device that writes no config heads always
 //	                (QD-1093), a config writer once the network's stands (QD-1108; aclNetworkMailcfgStands); vault,
@@ -218,7 +218,7 @@ func (self *AclState) consentedSidecarIds(memberId Id) []Id {
 }
 
 // Whether api alone must refuse a statement outside the team tier (§8.8; §20.5's NetworkTierOf): a RepoCreate of the
-// directory, one per team network, which readers, who know no tier, do not judge. signed is the Signed as received;
+// directory or of the team record, a team network's own, which readers, who know no tier, do not judge. signed is the Signed as received;
 // anything else, a malformed one included, is false, and the log's own check judges it.
 func AclStatementNeedsTeamTier(signed []byte) bool {
 	message := &bridge.Signed{}
@@ -229,7 +229,18 @@ func AclStatementNeedsTeamTier(signed []byte) bool {
 	if err != nil {
 		return false
 	}
-	return body.(*protocol.RepoCreate).GetKind() == protocol.RepoKind_REPO_KIND_DIRECTORY
+	kind := body.(*protocol.RepoCreate).GetKind()
+	return kind == protocol.RepoKind_REPO_KIND_DIRECTORY || kind == protocol.RepoKind_REPO_KIND_TEAM_RECORD
+}
+
+// Whether a team record other than repoId is live: neither deleted nor shredded.
+func (self *AclState) teamRecordStands(repoId Id) bool {
+	for id, repo := range self.repos {
+		if repo.kind == protocol.RepoKind_REPO_KIND_TEAM_RECORD && !repo.deleted && id != repoId {
+			return true
+		}
+	}
+	return false
 }
 
 // Whether a signed inbox role is defined for a repo's kind: group and admin, the mail inboxes, and team, the agent_repos
@@ -334,6 +345,10 @@ func (self *AclState) checkRepoCreate(statement *AclStatement, create *protocol.
 	case protocol.RepoKind_REPO_KIND_TEAM_RECORD:
 		if !signer.configWriter {
 			return nil, fmt.Errorf("%w: only a config writer creates a %s repo", ErrConfigAuthority, kind)
+		}
+		// one live in a network (owner decision 303); a deleted one leaves room for the next
+		if self.teamRecordStands(repoId) {
+			return nil, fmt.Errorf("%w: a second live team record in one network", ErrConfigRule)
 		}
 	case protocol.RepoKind_REPO_KIND_MAILCFG:
 		// a config writer's while no network mailcfg stands is the network's and names no owner; any other, a member
@@ -601,6 +616,9 @@ func (self *AclState) checkRepoRestore(statement *AclStatement, restore *protoco
 	}
 	if !self.repoAdminSigner(repo, signer, statement.N) {
 		return nil, fmt.Errorf("%w: only a repo admin restores a repo", ErrConfigAuthority)
+	}
+	if repo.kind == protocol.RepoKind_REPO_KIND_TEAM_RECORD && self.teamRecordStands(Id(restore.GetRepoId())) {
+		return nil, fmt.Errorf("%w: a RepoRestore of a team record while another is live", ErrConfigRule)
 	}
 	return &AclStatementVerdict{Signer: signer.id}, nil
 }

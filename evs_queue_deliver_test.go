@@ -299,7 +299,8 @@ func TestEvsQueueKeepsADepositItsCallerRanOutOfTimeFor(t *testing.T) {
 		{name: "before anything was sent", silent: http.MethodPut},
 		{name: "once it may have landed", silent: http.MethodPost},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		func() {
+			defer nameTestCase(t, tc.name)()
 			writer := newEvsQueueTestWriter(t)
 			client := writer.test.client
 			repoId := writer.world.repoId
@@ -329,7 +330,7 @@ func TestEvsQueueKeepsADepositItsCallerRanOutOfTimeFor(t *testing.T) {
 			if waiting, err := client.QueueWaiting(true); err != nil || len(waiting) != 1 || waiting[0].QueueId != result.Queued.QueueId {
 				t.Fatalf("what waits for the holder: %d changes, %v", len(waiting), err)
 			}
-		})
+		}()
 	}
 }
 

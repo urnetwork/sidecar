@@ -14,6 +14,7 @@ type recordSyncOnce struct {
 	ended     bool
 }
 
+// Where a context holds its recordSyncOnce.
 type recordSyncOnceKey struct{}
 
 // A context whose syncs read each log from the store once until end, which the caller calls when its check is over.

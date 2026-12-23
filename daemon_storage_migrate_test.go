@@ -413,7 +413,7 @@ func TestDaemonStorageMigrateLeavesOutARepo(t *testing.T) {
 	for _, pick := range []struct {
 		choice    SidecarMigrationResolution
 		byteCount int64
-	}{{SidecarMigrationSkip, 10}, {SidecarMigrationRetry, 110}, {SidecarMigrationSkip, 10}} {
+	}{{choice: SidecarMigrationSkip, byteCount: 10}, {choice: SidecarMigrationRetry, byteCount: 110}, {choice: SidecarMigrationSkip, byteCount: 10}} {
 		reply := callDaemonStorageMigrateReply(t, migrate, sidecar, &DaemonStorageMigrateParams{
 			Migration: test.migrationId.String(), Clash: films.RepoId.String(), Choice: string(pick.choice),
 		})
@@ -539,5 +539,26 @@ func TestDaemonStorageMigrateRetireRefusesAStoreDesignation(t *testing.T) {
 	defer removeAuthority()
 	if _, err := unverified.HoldsStoreDesignation(); !errors.Is(err, ErrSidecarActNoAuthority) {
 		t.Errorf("no verified state: %v", err)
+	}
+}
+
+// A repo a whole move stopped at is offered what its run offers beside try again and leave it, and one the move joins the
+// admins of by itself is shown as this device's to move, and that its start joins them.
+func TestDaemonStorageMigrateOffersToJoinARepo(t *testing.T) {
+	general, record, vault, driverId := NewId(), NewId(), NewId(), NewId()
+	wire := newDaemonStorageMigration(&StorageMigrationJobState{Migration: &SidecarMigration{
+		MigrationId: NewId(), State: SidecarMigrationClashed, Whole: true,
+		Repos: []*SidecarMigrationRepo{{RepoId: general, Joins: true}, {RepoId: record}, {RepoId: vault, Joins: true, Own: true}},
+		Clashes: []*SidecarMigrationClash{
+			{RepoId: general, Reason: SidecarMigrationClashNoAdmin, Name: "Photos", Choices: []SidecarMigrationResolution{SidecarMigrationTake}},
+			{RepoId: record, Reason: SidecarMigrationClashNoAdmin},
+		},
+	}}, &driverId)
+	if len(wire.Clashes) != 2 || wire.Clashes[0].Name != "Photos" || wire.Clashes[0].Clash != general.String() || !wire.Clashes[0].Open ||
+		!slices.Equal(wire.Clashes[0].Choices, []string{"retry", "skip", "take"}) || !slices.Equal(wire.Clashes[1].Choices, []string{"retry", "skip"}) {
+		t.Fatalf("the clashes: %+v, %+v", wire.Clashes[0], wire.Clashes[1])
+	}
+	if wire.Repos[0].Admin || wire.Repos[1].Admin || !wire.Repos[2].Admin || wire.Repos[0].JoinsAdmins || wire.Repos[1].JoinsAdmins || !wire.Repos[2].JoinsAdmins {
+		t.Fatalf("which repos this device moves: %+v, %+v, %+v", wire.Repos[0], wire.Repos[1], wire.Repos[2])
 	}
 }

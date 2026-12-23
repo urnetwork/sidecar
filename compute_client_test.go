@@ -307,21 +307,10 @@ func requireTestRecentComputeRefusal(t *testing.T, encoded string, err error, co
 	}
 }
 
-// Names the table case a test failed in. Defer the returned func at the top of the case: it runs even when the case
-// stops the test with t.Fatal, so a failure says which case it came from.
-func testComputeCase(t *testing.T, name string) func() {
-	failedBefore := t.Failed()
-	return func() {
-		if !failedBefore && t.Failed() {
-			t.Logf("the failure above is in the case %q", name)
-		}
-	}
-}
-
 func TestComputeSpendRecentWindow(t *testing.T) {
 	for _, by := range []ComputeSpendBy{ComputeSpendByMember, ComputeSpendByAgent} {
 		func() {
-			defer testComputeCase(t, string(by))()
+			defer nameTestCase(t, string(by))()
 			days := make([]*ComputeSpendFigures, 30)
 			for i := range days {
 				days[i] = &ComputeSpendFigures{}
@@ -369,7 +358,7 @@ func TestComputeSpendRecentWindow(t *testing.T) {
 func TestComputeSpendRecentNegotiatesOlderServer(t *testing.T) {
 	for _, width := range []int{7, 30, 14} {
 		func() {
-			defer testComputeCase(t, strconv.Itoa(width))()
+			defer nameTestCase(t, strconv.Itoa(width))()
 			answer := testRecentComputeSpendBody(t, ComputeSpendByMember, width)
 			transport := testComputeApi(map[string]func(*http.Request, []byte) (int, string){
 				computeSpendRoute: func(request *http.Request, body []byte) (int, string) {
@@ -444,7 +433,7 @@ func TestComputeSpendRecentRefusalsAndMalformedReplies(t *testing.T) {
 		{name: "repeated total", status: http.StatusOK, body: strings.Replace(withLine, `"total":`, `"total":{},"total":`, 1), calls: 1},
 	} {
 		func() {
-			defer testComputeCase(t, c.name)()
+			defer nameTestCase(t, c.name)()
 			transport := answerWith(c.status, c.body)
 			client, _, _ := newTestRecentComputeClient(t, transport)
 			encoded, err := client.SpendRecentJSON(t.Context(), ComputeSpendByMember)
@@ -478,7 +467,7 @@ func TestComputeSpendRecentRefusalsAndMalformedReplies(t *testing.T) {
 	}
 	for _, retryAfter := range []string{"1", "0", "invalid"} {
 		func() {
-			defer testComputeCase(t, "retry header "+retryAfter)()
+			defer nameTestCase(t, "retry header "+retryAfter)()
 			transport := &scriptedApiTransport{answer: func(request *http.Request, body []byte) (*http.Response, error) {
 				header := http.Header{}
 				header.Set("Retry-After", retryAfter)
@@ -501,7 +490,7 @@ func TestComputeSpendRecentRefusalsAndMalformedReplies(t *testing.T) {
 func TestComputeSpendRecentScopeAndCancellation(t *testing.T) {
 	for _, change := range []string{"cancel", "replace bearer", "bearer ABA", "replace in-memory generation", "late success"} {
 		func() {
-			defer testComputeCase(t, change)()
+			defer nameTestCase(t, change)()
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			var host *testComputeHost
@@ -544,7 +533,7 @@ func TestComputeSpendRecentScopeAndCancellation(t *testing.T) {
 		}()
 	}
 	func() {
-		defer testComputeCase(t, "a bearer for another member is never sent")()
+		defer nameTestCase(t, "a bearer for another member is never sent")()
 		transport := answerWith(http.StatusOK, testRecentComputeSpendBody(t, ComputeSpendByMember, 30))
 		client, host, _ := newTestRecentComputeClient(t, transport)
 		host.api.SetByJwt(testClientJwt(fmt.Sprintf(`{"network_id":%q,"client_id":%q}`, host.networkId, NewId())))
@@ -577,7 +566,7 @@ func newTestRecentComputeSidecar(t *testing.T) (*Sidecar, *sidecarIdentityKeys) 
 func TestComputeSpendRecentUsesCommittedIdentity(t *testing.T) {
 	for _, phase := range []string{"stable binding", "before transport", "before legacy retry", "before successful reply", "while naming the reply"} {
 		func() {
-			defer testComputeCase(t, phase)()
+			defer nameTestCase(t, phase)()
 			core, keys := newTestRecentComputeSidecar(t)
 			instance := core.instance
 			identity := core.Identity()

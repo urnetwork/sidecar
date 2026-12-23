@@ -405,7 +405,7 @@ func TestDaemonComputeSpendUsesTheBoundWindow(t *testing.T) {
 		{name: "consent refused", mode: DaemonModeControl, by: ComputeSpendByNone, days: 0},
 	} {
 		func() {
-			defer testComputeCase(t, scenario.name)()
+			defer nameTestCase(t, scenario.name)()
 			core, _ := newTestRecentComputeSidecar(t)
 			identity := core.Identity()
 			token := testRecentComputeToken(identity)

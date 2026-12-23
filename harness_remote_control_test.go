@@ -253,6 +253,20 @@ func TestHarnessRemoteControlLinkFollowsConfig(t *testing.T) {
 	}
 }
 
+// Ends a link as something is written to it.
+type testRemoteControlCut struct {
+	cut func() error
+}
+
+func (self *testRemoteControlCut) write(*enclaveStreamWrite) (int, error) {
+	self.cut()
+	return 0, ErrHarnessRpcClosed
+}
+
+func (self *testRemoteControlCut) finish() error {
+	return nil
+}
+
 // DUE-19 to DUE-25. What a person does on a host whose link is down dials it
 // first, or says that the host can't be reached and nothing was sent, and an
 // answer the host gave stands when the link ends after it. A lost right
@@ -299,7 +313,7 @@ func TestHarnessRemoteControlActsOnEndedLink(t *testing.T) {
 
 	// While the host can't be dialed an act says so, and that nothing was sent; once it can, the act goes there.
 	view.link.host.lock.Lock()
-	open := view.link.host.open
+	ended, open := view.link.host.link, view.link.host.open
 	view.link.host.open = func(context.Context, string) (*HarnessRemoteSession, error) { return nil, errors.New("no route to it") }
 	view.link.host.lock.Unlock()
 	command := `{"agent":"` + reply.Agent + `","mode":"` + HarnessRpcPrompt + `","text":"Go on."}`
@@ -308,6 +322,20 @@ func TestHarnessRemoteControlActsOnEndedLink(t *testing.T) {
 			t.Fatalf("%s on a host that can't be dialed: %v", operation, err)
 		}
 	}
+	// so does one whose link ended after the view found it up, which dials it itself, while an act that failed any other
+	// way may have reached the host
+	agentId, _ := harnessWatchId(reply.Agent)
+	if err := view.link.Command(t.Context(), agentId, HarnessRpcPrompt, "Go on."); err == nil || errors.Is(err, ErrHarnessRemoteReconnecting) ||
+		!errors.Is(view.unsent(t.Context(), err), ErrHarnessRemoteReconnecting) {
+		t.Fatalf("an act whose own dial failed: %v", err)
+	}
+	var unsent *harnessRemoteUnsent
+	if _, err := ended.ManageAgent(t.Context(), agentId, HarnessRpcPrompt, "Go on."); !errors.As(err, &unsent) {
+		t.Fatalf("an act on a link that had ended: %v", err)
+	}
+	if lost := errors.New("the link ended before its answer"); view.unsent(t.Context(), lost) != lost {
+		t.Fatal("an act that may have been sent reads as unsent")
+	}
 	view.link.host.lock.Lock()
 	view.link.host.open = open
 	view.link.host.lock.Unlock()
@@ -315,12 +343,36 @@ func TestHarnessRemoteControlActsOnEndedLink(t *testing.T) {
 		t.Fatalf("an act once the host is back: %v after %d dials", err, count.Load())
 	}
 
+	// A link that ends as a prompt begins, or while it asks the host which run its agent has, carried none of it either.
+	live := func() *HarnessRemoteSession {
+		view.link.host.lock.Lock()
+		defer view.link.host.lock.Unlock()
+		return view.link.host.link
+	}
+	began := live()
+	began.codec.Close()
+	if _, err := began.ManageAgent(t.Context(), agentId, HarnessRpcPrompt, "Go on."); !errors.Is(err, ErrHarnessRpcRefused) ||
+		!errors.Is(view.unsent(t.Context(), err), ErrHarnessRemoteReconnecting) {
+		t.Fatalf("a prompt whose link had just ended: %v", err)
+	}
+	if _, err := act("manage", `{}`); err != nil || count.Load() != 5 {
+		t.Fatalf("an act after that: %v after %d dials", err, count.Load())
+	}
+	asked := live().codec
+	asked.link.(*sshDeviceLink).transmit = &testRemoteControlCut{cut: asked.Close}
+	if _, err := act("command", command); !errors.Is(err, ErrHarnessRemoteReconnecting) || count.Load() != 5 {
+		t.Fatalf("a prompt whose link ended as it asked for the agent's run: %v after %d dials", err, count.Load())
+	}
+	if _, err := act("manage", `{}`); err != nil || count.Load() != 6 {
+		t.Fatalf("an act after that: %v after %d dials", err, count.Load())
+	}
+
 	end()
 	devices.local.active = func() bool { return false }
 	if view.answered(t.Context()) {
 		t.Fatal("an answer was given after the right to it ended")
 	}
-	if _, err := act("launch", launch); !errors.Is(err, ErrHarnessRpcRefused) || count.Load() != 4 || len(host.harness.Agents()) != 1 {
+	if _, err := act("launch", launch); !errors.Is(err, ErrHarnessRpcRefused) || count.Load() != 6 || len(host.harness.Agents()) != 1 {
 		t.Fatalf("a launch without the right to it: %v after %d dials", err, count.Load())
 	}
 }

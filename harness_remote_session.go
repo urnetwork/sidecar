@@ -249,7 +249,7 @@ func (self *HarnessRemoteSession) callStream(ctx context.Context, cmd *HarnessRp
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-self.closed:
-		return nil, ErrHarnessRpcClosed
+		return nil, &harnessRemoteUnsent{err: ErrHarnessRpcClosed}
 	case self.busy <- struct{}{}:
 		defer func() { <-self.busy }()
 	}
@@ -260,7 +260,11 @@ func (self *HarnessRemoteSession) callStream(ctx context.Context, cmd *HarnessRp
 		return nil, ErrHarnessRpcRefused
 	}
 	if err := self.refusal(ctx, self.codec.Mode()); err != nil {
+		ended := self.down()
 		self.fail(err)
+		if ended {
+			return nil, &harnessRemoteUnsent{err: ErrHarnessRpcRefused}
+		}
 		return nil, ErrHarnessRpcRefused
 	}
 	stop := context.AfterFunc(ctx, func() { self.Close() })
@@ -270,6 +274,10 @@ func (self *HarnessRemoteSession) callStream(ctx context.Context, cmd *HarnessRp
 			// The screen hears only that it was refused, and this device's own log why.
 			if link, ok := self.codec.link.(*sshDeviceLink); ok && link.grant.local.core != nil && link.grant.local.core.log != nil {
 				link.grant.local.core.log.Warningf("[harness]a person's text for an agent on another device was not sent: %v", err)
+			}
+			var unsent *harnessRemoteUnsent
+			if errors.As(err, &unsent) {
+				return nil, &harnessRemoteUnsent{err: ErrHarnessRpcRefused}
 			}
 			return nil, ErrHarnessRpcRefused
 		}

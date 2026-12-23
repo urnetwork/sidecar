@@ -342,7 +342,7 @@ func TestMailSpamReportNamesTheProvider(t *testing.T) {
 	}{
 		{name: "the sender's own domain alone", clauses: []string{"spf=pass smtp.mailfrom=sender.example", "dkim=pass header.d=mail.sender.example header.s=s1"}, from: "sender.example"},
 		{name: "a sending service", clauses: []string{"dkim=pass header.d=sender.example header.s=s1", "dkim=pass header.d=out.mailer.example header.s=s2"}, from: "sender.example", provider: "mailer.example"},
-		{name: "a public mailbox provider", clauses: []string{"dkim=pass header.d=gmail.com header.s=s1"}, from: "gmail.com", provider: "gmail.com"},
+		{name: "a public mailbox provider", clauses: []string{"dkim=pass header.d=" + mailBlockGmailDomain + " header.s=s1"}, from: mailBlockGmailDomain, provider: mailBlockGmailDomain},
 		{name: "a signature that failed", clauses: []string{"dkim=fail header.d=out.mailer.example header.s=s2"}, from: "sender.example"},
 		{name: "a quoted signer", clauses: []string{`dkim=pass header.d="out.mailer.example" header.s=s2`}, from: "sender.example"},
 		{name: "a network's signature", clauses: []string{"dkim=pass header.d=globex.root.example header.s=s1"}, from: "globex.root.example", carried: true},

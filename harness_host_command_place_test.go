@@ -123,7 +123,7 @@ func (self *testCommandWorld) place(t *testing.T, short bool) chan testCommandPl
 // Wait until the command waits on that row, at the scripted time.
 func (self *testCommandWorld) awaitWait(t *testing.T, row string) {
 	t.Helper()
-	testMoveUntil(t, "the command waits on "+row, func() bool {
+	awaitTestState(t, "the command waits on "+row, func() bool {
 		for _, wait := range self.world.harness.RunWaits(self.agent.run.Id()).Open {
 			if wait.Row == row {
 				return true
@@ -246,7 +246,7 @@ func TestHarnessHostsCommandOutlastsLostReports(t *testing.T) {
 	world.lost[0], world.lost[1] = 1, 1
 	pool.stateLock.Unlock()
 	world.world.clock.Advance(pool.settings.SampleInterval)
-	testMoveUntil(t, "the enclaves are asked again", func() bool {
+	awaitTestState(t, "the enclaves are asked again", func() bool {
 		pool.stateLock.Lock()
 		defer pool.stateLock.Unlock()
 		return len(placed) != 0 || world.lost[0]+world.lost[1] == 0 && world.gave[0] > 0 && world.gave[1] > 0
@@ -294,7 +294,8 @@ func TestHarnessHostsCommandStaysOnceTainted(t *testing.T) {
 		},
 		"private": func(world *testCommandWorld) error { return world.agent.run.Mark(world.ctx, harnessMarkAll) },
 	} {
-		t.Run(name, func(t *testing.T) {
+		func() {
+			defer nameTestCase(t, name)()
 			world := newTestCommandWorld(t, 1, .1)
 			if err := mark(world); err != nil {
 				t.Fatal(err)
@@ -305,7 +306,7 @@ func TestHarnessHostsCommandStaysOnceTainted(t *testing.T) {
 			if links := len(world.world.harness.hosts.links); links != 0 {
 				t.Fatalf("%d enclaves were asked", links)
 			}
-		})
+		}()
 	}
 }
 
@@ -438,7 +439,7 @@ func TestHarnessCommandSetup(t *testing.T) {
 		t.Fatal("the second command did not wait for the first one's setup", err)
 	}
 	end()
-	testMoveUntil(t, "the ended agent's setups are forgotten", func() bool {
+	awaitTestState(t, "the ended agent's setups are forgotten", func() bool {
 		hosts.stateLock.Lock()
 		defer hosts.stateLock.Unlock()
 		return len(hosts.setups) == 0 && len(hosts.roots) == 0

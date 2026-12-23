@@ -116,7 +116,10 @@ func TestAnExportComesInBesideTheNetworksStore(t *testing.T) {
 // a second time. The device that holds the network's store keeps it open beside.
 func TestAnImportedStoreBecomesItsMovesSource(t *testing.T) {
 	for _, holds := range []bool{false, true} {
-		t.Run(fmt.Sprintf("holder=%t", holds), func(t *testing.T) { testImportedStoreIsItsMovesSource(t, holds) })
+		func() {
+			defer nameTestCase(t, fmt.Sprintf("holder=%t", holds))()
+			testImportedStoreIsItsMovesSource(t, holds)
+		}()
 	}
 }
 
@@ -140,6 +143,9 @@ func testImportedStoreIsItsMovesSource(t *testing.T, holds bool) {
 		Repos: []*SidecarMigrationRepo{{RepoId: NewId(), Admin: true}}, SourceExportMillis: record.StoreRestored.ExportTimeMs,
 	}); err != nil {
 		t.Fatal(err)
+	}
+	if err := phone.sidecar.StorageRestoreGiveUp(t.Context(), SidecarActConfirmed); !errors.Is(err, ErrStorageRestoreInUse) {
+		t.Fatalf("giving up a store right behind its move's record: %v", err)
 	}
 
 	expect := func(step string) {

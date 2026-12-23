@@ -153,7 +153,8 @@ func TestCheckNoneModelGoesOnWithAcknowledgmentsLastRead(t *testing.T) {
 		{name: "acknowledged since on another device", held: 2, calls: 1},
 		{name: "not covered as last read, the store away", err: errors.New("the store is away")},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		func() {
+			defer nameTestCase(t, test.name)()
 			world := newTestInferCheckWorld(t, func(world *testInferCheckWorld) {
 				world.asker.attached[runId] = true
 				world.asker.answer = func(ask *InferDisclosureAsk) (bool, error) {
@@ -178,7 +179,7 @@ func TestCheckNoneModelGoesOnWithAcknowledgmentsLastRead(t *testing.T) {
 			if got := len(world.direct.called()); got != test.calls {
 				t.Errorf("%d calls reached the provider, want %d", got, test.calls)
 			}
-		})
+		}()
 	}
 }
 

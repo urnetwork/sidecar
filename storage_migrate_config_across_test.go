@@ -147,4 +147,7 @@ func TestStorageMigrateSettingsSignThroughTheConfigWriter(t *testing.T) {
 	if again, err := ref.prepared[0].withDeviceNames([]*StorageConfigName{{ClientId: names[0].ClientId, Name: "tablet"}}); err != nil || again != ref.prepared[0] {
 		t.Fatalf("a device the config names was named again: %v", err)
 	}
+	if _, err := ref.prepared[0].withDeviceNames([]*StorageConfigName{{ClientId: testConfigId("another phone"), Name: "phone"}}); !errors.Is(err, ErrAclSaveStale) {
+		t.Fatalf("a name another device took meanwhile: %v", err)
+	}
 }

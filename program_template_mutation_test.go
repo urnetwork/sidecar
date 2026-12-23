@@ -59,7 +59,8 @@ func TestProgramTemplateMutantTests(t *testing.T) {
 		{name: "equivalent", template: "mutation", tests: []string{"limit"}, mutant: equivalent, want: "mutant test failed its filters"},
 		{name: "another template", template: "guardrails", tests: []string{"limit"}, mutant: proof, want: "new test /limit did not fail on the base"},
 	} {
-		t.Run(row.name, func(t *testing.T) {
+		func() {
+			defer nameTestCase(t, row.name)()
 			run, work := testTemplateRepair("clean")
 			run.template.Id, run.approval.Template.Id, run.approval.Template.Prefix = row.template, row.template, "ur/"+row.template+"/"
 			run.work = &templateTestMutantWork{templateTestRunWork: work, tests: row.tests, mutants: []ProgramTemplateMutantTest{row.mutant}}
@@ -75,6 +76,6 @@ func TestProgramTemplateMutantTests(t *testing.T) {
 			if err != nil || result.fixed != 1 || !maps.Equal(result.tree, map[string]string{"api/user.go": "fixed", ".golangci.yml": "errcheck: on", "api/user_test.go": "limit"}) {
 				t.Fatalf("%+v: %v", result, err)
 			}
-		})
+		}()
 	}
 }

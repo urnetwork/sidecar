@@ -26,6 +26,13 @@
 // run the rows-only pass and keep the full check from base 1. Once the keychain takes a config generation the follower
 // wakes at once (GkmConfigJoiner.RepoKeyHeld's channel) for the full pass.
 //
+// A device that stands meets the same where the config's key changed while it had no ReaderKey at gkm, a computer off
+// for longer than its ReaderKey lives or one whose site was lost: the late delivery of the newer key is signed at a
+// state past its own (§10.9), and the base that would take it there names a head under that key. So the pages after its
+// pin are applied rows-only on a log of their own (followAhead), kept nowhere, whose newest state goes to
+// Joiner.AuthUnconfirmed as above. The log it stands on stays as it is, and judges each of those heads in full once the
+// keychain has the key.
+//
 // It neither signs nor posts (C-01): CORE-M2-02's acts do, and read back what landed through State and WaitFor. After
 // each applied entry it calls GkmClient.AuthAdvanced and every AddEntryCallback once, in log order, with the entry's
 // verdict, so CORE-M2-03's alarms and ACL's AclFollower need no second follower. A fork stops the log: the client
@@ -324,6 +331,9 @@ type ConfigClient struct {
 	starting atomic.Pointer[ConfigLog]
 	// a joining device's rows-only log (the file header's rows-only pass), nil outside one and once a base is confirmed
 	unconfirmed atomic.Pointer[ConfigLog]
+	// the rows-only log of a device that stands and lacks a later base's config key (followAhead), nil outside that; under
+	// followLock
+	ahead *ConfigLog
 	// the fork a start met, nil until one does (QD-1209): held beside the logs, since a start publishes nothing, the
 	// first only, and set by the follower alone (holdStartFork)
 	startFork atomic.Pointer[ConfigForkError]
@@ -342,6 +352,8 @@ type ConfigClient struct {
 	floor *bridge.AuthPin
 	// the authlog/ the next follow keeps the log in from then on, nil for none (keepIn)
 	nextStore SidecarStore
+	// the authlog/ the log was kept in before, whose copy goes once the new one holds it: nil for none, under followLock
+	leftStore SidecarStore
 	// what stopped the last follow, nil once one ends well
 	followErr error
 	// the newest position a team hint named
@@ -806,8 +818,21 @@ func (self *ConfigClient) takeNextStore() {
 		return store
 	}()
 	if store != nil {
-		self.args.Store, self.saveDue = store, true
+		self.leftStore, self.args.Store, self.saveDue = self.args.Store, store, true
 	}
+}
+
+// Removes the copy of the log in the authlog/ it was kept in before, once the new one holds it, so a store that comes
+// back there never starts a restart from a position this device is long past. Under followLock.
+func (self *ConfigClient) dropLeftStore() {
+	if self.leftStore == nil || self.saveDue || !configClientKeepsLogOf(self.args.Store, self.args.GenesisChain) {
+		// a save with no log to stand on yet writes nothing
+		return
+	}
+	if err := self.leftStore.Remove(configClientFileName); err != nil && !errors.Is(err, ErrSidecarStoreAbsent) {
+		self.log.Warningf("[config]the log's copy beside the store it left stays: %v", err)
+	}
+	self.leftStore = nil
 }
 
 // The channel the follow just armed for a joining device's config key, cleared, so a fired one wakes one wait alone;
@@ -840,6 +865,7 @@ func (self *ConfigClient) follow(ctx context.Context) error {
 		}
 	}
 	err := self.followPages(ctx)
+	self.dropLeftStore()
 	if err == nil && self.saveDue {
 		// nothing new was applied and kept since: the follower tries again at its retry interval
 		err = saveErr
@@ -863,7 +889,42 @@ func (self *ConfigClient) followPages(ctx context.Context) error {
 	if self.joining() {
 		return self.followJoining(ctx)
 	}
-	return self.followConfirmed(ctx)
+	err := self.followConfirmed(ctx)
+	if !errors.Is(err, ErrGkmKeyMissing) {
+		self.ahead = nil
+		return err
+	}
+	if aheadErr := self.followAhead(ctx); aheadErr != nil {
+		self.log.Infof("[config]%s the state a newer config key comes at was not reached: %v", self.args.NetworkId, aheadErr)
+	}
+	return err
+}
+
+// The rows-only pass of a device that stands and lacks the key of a later base's head (the file header), under
+// followLock. The next key the keychain takes wakes the follower, whose confirmed follow then goes on. A fork found here
+// stops the client as one a start meets does, since a full reader would refuse it too.
+func (self *ConfigClient) followAhead(ctx context.Context) error {
+	configRepoId, known := self.configRepoId()
+	if !known || self.args.Joiner == nil {
+		return nil
+	}
+	_, taken := self.args.Joiner.RepoKeyHeld(configRepoId)
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.configKeyWait = taken
+	}()
+	_, err := self.followRowsOnly(ctx, self.ahead, func(log *ConfigLog) error {
+		self.ahead = log
+		self.args.Joiner.AuthUnconfirmed(log.State(), configRepoId)
+		return nil
+	})
+	if log := self.ahead; log != nil {
+		if fork := log.Fork(); fork != nil {
+			self.startFork.CompareAndSwap(nil, fork)
+		}
+	}
+	return err
 }
 
 // Pages of entries after the confirmed log's pin until api has no more, the first starting that log, under followLock.
@@ -1112,53 +1173,62 @@ func (self *ConfigClient) confirm(ctx context.Context) error {
 // Each page's newest state goes to Joiner.AuthUnconfirmed and its pin becomes the floor, kept in authlog/; a fork stops
 // it, as a full reader's would.
 func (self *ConfigClient) followUnconfirmed(ctx context.Context, configRepoId Id) error {
+	last, err := self.followRowsOnly(ctx, self.unconfirmed.Load(), func(log *ConfigLog) error {
+		return self.publishUnconfirmed(log, configRepoId)
+	})
+	if last != nil {
+		self.checkWithheld(last)
+	}
+	return err
+}
+
+// Pages after log's pin, applied rows-only, publish hearing of the log after each: a log nil or behind api's retention
+// point is started afresh. Answers the page that ended the pass, nil where none did, and with it publish's last error.
+func (self *ConfigClient) followRowsOnly(ctx context.Context, log *ConfigLog, publish func(log *ConfigLog) error) (*ConfigProjection, error) {
 	for range max(self.settings.MaxPagesPerFollow, 1) {
-		log := self.unconfirmed.Load()
 		after := uint64(0)
 		if log != nil {
 			after = log.Pin().GetVersion()
 		}
 		projection, err := self.readProjection(ctx, after)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		first, err := configProjectionFirst(projection)
 		if err != nil {
-			return projection.finish(err)
+			return nil, projection.finish(err)
 		}
 		if log == nil || (0 < first && log.Pin().GetVersion()+1 < first) {
 			// the first page, or one past the log's next position once api's retention point passed its pin
 			started, last, err := self.start(ctx, log, projection, true)
 			if err = projection.finish(err); err != nil {
-				return err
+				return nil, err
 			}
 			if started == nil {
-				return nil
+				return nil, nil
 			}
-			saveErr := self.publishUnconfirmed(started, configRepoId)
+			log = started
+			saveErr := publish(log)
 			if !last.More {
-				self.checkWithheld(last)
-				return saveErr
+				return last, saveErr
 			}
 			continue
 		}
 		if projection.entryCount() == 0 {
-			self.checkWithheld(projection)
-			return projection.finish(nil)
+			return projection, projection.finish(nil)
 		}
 		_, err = log.applyRun(projection, self.pageRowsSource(ctx, projection))
 		err = projection.finish(err)
-		saveErr := self.publishUnconfirmed(log, configRepoId)
+		saveErr := publish(log)
 		if err != nil {
 			self.onApplyError(log, err)
-			return err
+			return nil, err
 		}
 		if !projection.More {
-			self.checkWithheld(projection)
-			return saveErr
+			return projection, saveErr
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 // Keeps a joining device's rows-only log (QD-817): its pin becomes the floor no later start lands below, the log is kept

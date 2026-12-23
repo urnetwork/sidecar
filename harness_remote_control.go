@@ -590,6 +590,17 @@ func (self *harnessRemoteControlView) reconnecting(ctx context.Context) bool {
 	return true
 }
 
+// What an act that failed answers. A link can end after acts found it up: where the act then could not dial it again, or
+// met its end before anything was written to it, on a view that may still act, nothing was sent. Any other error stands,
+// since the host may have the act.
+func (self *harnessRemoteControlView) unsent(ctx context.Context, err error) error {
+	var unsent *harnessRemoteUnsent
+	if errors.As(err, &unsent) && self.reconnecting(ctx) {
+		return ErrHarnessRemoteReconnecting
+	}
+	return err
+}
+
 // Consume one current UI reference. Only the matching verified request
 // can be answered; neither native ids nor a caller-supplied agent qualify.
 func (self *harnessRemoteControlView) answer(ctx context.Context, answer *HarnessUiResponse) error {
@@ -739,7 +750,7 @@ func (self *harnessRemoteControlView) call(ctx context.Context, p *HarnessRemote
 		return nil, ErrHarnessRpcRefused
 	}
 	if err != nil {
-		return nil, err
+		return nil, self.unsent(ctx, err)
 	}
 	if !self.answered(ctx) || self.pack != nil && len(reply.Events)+len(reply.Questions) != 0 && !self.currentPackSession(ctx) {
 		return nil, ErrHarnessRpcRefused

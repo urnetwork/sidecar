@@ -222,7 +222,8 @@ func TestAnIslandJoinsNoHostedLogOnApisWord(t *testing.T) {
 			t.Fatalf("the store in use is %+v", inUse)
 		}
 	}
-	t.Run("a tip it does not reach", func(t *testing.T) {
+	func() {
+		defer nameTestCase(t, "a tip it does not reach")()
 		served := newStorageJoinTestStore(world.net)
 		served.publishThrough(world.net, uint64(len(world.net.entries)-1))
 		served.tip = &sidecarConfigPinReply{N: world.net.log.Pin().GetVersion(), Chain: world.net.log.Pin().GetChain()}
@@ -231,15 +232,17 @@ func TestAnIslandJoinsNoHostedLogOnApisWord(t *testing.T) {
 			t.Fatalf("%+v", status)
 		}
 		stays(t, device)
-	})
-	t.Run("another network's", func(t *testing.T) {
+	}()
+	func() {
+		defer nameTestCase(t, "another network's")()
 		device := open(t, island, newStorageJoinTestStore(newStorageJoinTestNet(t, "another network", "designating device")))
 		if status := device.pass(); len(status.Candidates) != 0 || !strings.Contains(status.ListError, "another network") {
 			t.Fatalf("%+v", status)
 		}
 		stays(t, device)
-	})
-	t.Run("declined", func(t *testing.T) {
+	}()
+	func() {
+		defer nameTestCase(t, "declined")()
 		device := open(t, island, newStorageJoinTestStore(world.net))
 		if status := device.pass(); status.Stage != StorageJoinCompare {
 			t.Fatalf("%+v", status)
@@ -255,8 +258,9 @@ func TestAnIslandJoinsNoHostedLogOnApisWord(t *testing.T) {
 		if status := device.pass(); len(status.Candidates) != 0 {
 			t.Fatalf("after the plan ended: %+v", status)
 		}
-	})
-	t.Run("paired", func(t *testing.T) {
+	}()
+	func() {
+		defer nameTestCase(t, "paired")()
 		paired := newStorageJoinTestNet(t, "joined network", "joining phone")
 		designating := world.net.owner
 		designating.memberId = paired.ownerMemberId
@@ -265,7 +269,7 @@ func TestAnIslandJoinsNoHostedLogOnApisWord(t *testing.T) {
 		if status := device.pass(); status.Joined == nil || status.Joined.ConfirmedBy != StorageJoinConfirmedPaired || !storageRefHosted(device.inUse()) {
 			t.Fatalf("%+v", status)
 		}
-	})
+	}()
 }
 
 // An engine that records and reaches no store.

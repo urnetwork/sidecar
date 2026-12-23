@@ -64,7 +64,8 @@ type StorageMergeSettings struct {
 	// both policies with their standardized copies and the merged one, so a policy at the ACL parse's own 4 MiB
 	// (AclPolicySettings.SourceMaxByteCount) would pass §11.15's working set.
 	ConfigPolicyMaxByteCount int64
-	// 160: the most bytes of a review item's label, the wizard's line.
+	// 4 KiB: the most bytes of a review item's label, the wizard's line, which shows a tag's owners and a rule whole;
+	// settings with a longer one are not offered.
 	ConfigLabelMaxByteCount int
 	// The mail merge's (mail_merge.go).
 	Mail *MailMergeSettings
@@ -76,7 +77,7 @@ func DefaultStorageMergeSettings() *StorageMergeSettings {
 		RecordMaxByteCount:       64 * 1024,
 		ConfigItemMaxCount:       1000,
 		ConfigPolicyMaxByteCount: 512 * 1024,
-		ConfigLabelMaxByteCount:  160,
+		ConfigLabelMaxByteCount:  4 * 1024,
 		Mail:                     DefaultMailMergeSettings(),
 	}
 }

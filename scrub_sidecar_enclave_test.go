@@ -31,7 +31,8 @@ func TestRedactionsApplyOnThePersonsDevicesAndTheirAgentsEnclave(t *testing.T) {
 		"their agents' enclave":            {device: agents.sidecarId, applies: true, follows: true},
 		"the enclave of the network's own": {device: indexer.sidecarId},
 	} {
-		t.Run(name, func(t *testing.T) {
+		func() {
+			defer nameTestCase(t, name)()
 			host, _, _ := testPinSession(t, Id{7})
 			list, err := host.Redactions()
 			if err != nil {
@@ -67,6 +68,6 @@ func TestRedactionsApplyOnThePersonsDevicesAndTheirAgentsEnclave(t *testing.T) {
 			if _, _, err := host.programHistoryList(); (err == nil) != want.personal {
 				t.Errorf("the list for editing a program from history: %v", err)
 			}
-		})
+		}()
 	}
 }

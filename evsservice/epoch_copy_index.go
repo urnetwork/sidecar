@@ -10,8 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"slices"
 
 	"golang.org/x/crypto/chacha20poly1305"
@@ -275,7 +273,7 @@ func (self *copyMoveIndex) position(epoch uint64, path sidecar.EvsTokenPath) (in
 	return int64(binary.BigEndian.Uint64(row[sha256.Size:])), exists, err
 }
 
-func (self *copyMoveIndex) point(file *os.File, slots int64, slot int64) (row [sha256.Size + 8]byte, exists bool, err error) {
+func (self *copyMoveIndex) point(file spoolFile, slots int64, slot int64) (row [sha256.Size + 8]byte, exists bool, err error) {
 	var sealed [copyMovePointSize]byte
 	if _, err = file.ReadAt(sealed[:], slot*copyMovePointSize); err != nil {
 		return row, false, err
@@ -293,7 +291,7 @@ func (self *copyMoveIndex) point(file *os.File, slots int64, slot int64) (row [s
 	return row, err == nil, err
 }
 
-func (self *copyMoveIndex) find(file *os.File, slots int64, key [sha256.Size]byte) (row [sha256.Size + 8]byte, slot int64, exists bool, err error) {
+func (self *copyMoveIndex) find(file spoolFile, slots int64, key [sha256.Size]byte) (row [sha256.Size + 8]byte, slot int64, exists bool, err error) {
 	slot = int64(binary.BigEndian.Uint64(key[:8]) % uint64(slots))
 	for range slots {
 		row, exists, err = self.point(file, slots, slot)
@@ -328,7 +326,7 @@ func (self *copyMoveIndex) put(ctx context.Context, epoch uint64, path sidecar.E
 }
 
 func (self *copyMoveIndex) grow(ctx context.Context) error {
-	next, err := newEvacuateSpool(filepath.Dir(self.points.file.Name()))
+	next, err := newEvacuateSpool(self.points.directory)
 	if err != nil {
 		return err
 	}

@@ -322,7 +322,7 @@ func (self *Sidecar) openStorageMigrationClients(
 		return nil, err
 	}
 	if recovery != nil {
-		if err := recovery.open(ctx, gkm); err != nil {
+		if err := recovery.open(ctx, config, gkm, evsArgs); err != nil {
 			config.Close()
 			return nil, err
 		}

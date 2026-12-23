@@ -8,6 +8,7 @@
 //	tree    the checkout an agent works in and an install's files are read back from
 //	check   a copy of one tree for one check, gone with it, so nothing a check writes is a change of the repository's
 //	room    one measured agent's own tree, home and scratch (program_template_eval_room.go)
+//	seed    the home every such room gets a copy of
 //
 // The daemon decides which command runs, with which environment and in which copy. What comes back is bytes: the check's
 // report and its exit code, read outside the container.
@@ -41,9 +42,11 @@ type programTemplateSandbox struct {
 	closed     bool
 	checks     int
 
-	// guards rooms, and the making of the directory where rooms are opened at the same time
+	// guards rooms and seeded, and the making of the directory where rooms are opened at the same time
 	roomLock sync.Mutex
 	rooms    int
+	// Whether the rooms' home is taken (program_template_eval_room.go).
+	seeded bool
 }
 
 // What one program in the container is started with.
@@ -86,7 +89,8 @@ func (self *programTemplateSandbox) exec(ctx context.Context, command *programTe
 	}
 	timeout := self.settings.TemplateInstallTimeout
 	if deadline, ok := ctx.Deadline(); ok {
-		timeout = time.Until(deadline)
+		// a context's deadline is the machine's own time
+		timeout = deadline.Sub(RealClock{}.Now())
 	}
 	env := []string{"PATH=" + path.Join(self.root, "bin") + ":" + self.searchPath, "HOME=" + path.Join(self.root, "home"), "TMPDIR=" + path.Join(self.root, "tmp")}
 	for _, name := range slices.Sorted(maps.Keys(command.env)) {

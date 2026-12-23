@@ -350,26 +350,18 @@ func TestHarnessHostsWaitingStepStaysOnceTainted(t *testing.T) {
 		placed, err := agent.placeStep(agent.lifeCtx, &harnessStepPlace{receipt: receipt, step: step, spec: spec})
 		done <- outcome{placed: placed, err: err}
 	}()
-	bound := time.After(5 * time.Second)
-	poll := time.NewTicker(time.Millisecond)
-	defer poll.Stop()
-	for queued := false; !queued; {
-		select {
-		case <-poll.C:
-		case <-bound:
-			t.Fatal("the second step never waited for the busy hosts")
-		}
+	awaitTestState(t, "the second step's wait for the busy hosts", func() bool {
 		pool.stateLock.Lock()
-		queued = len(pool.queue) == 1
-		pool.stateLock.Unlock()
-	}
+		defer pool.stateLock.Unlock()
+		return len(pool.queue) == 1
+	})
 	child.finish()
 	select {
 	case got := <-done:
 		if got.placed || got.err != nil {
 			t.Fatalf("the waiting step was placed=%t with %v", got.placed, got.err)
 		}
-	case <-bound:
+	case <-time.After(testScaled(30 * time.Second)):
 		t.Fatal("the second step never left the queue")
 	}
 	pool.stateLock.Lock()

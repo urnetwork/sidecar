@@ -38,7 +38,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -111,17 +110,19 @@ func placesEqual(a *protocol.EvsPlace, b *protocol.EvsPlace) bool {
 
 // The run's spool: kept records' bytes in a local file, appended and read back by offset.
 type evacuateSpool struct {
-	file      *os.File
+	file spoolFile
+	// where the file was made
+	directory string
 	byteCount int64
 }
 
 // A new spool file in directory, the system's temporary directory when empty.
 func newEvacuateSpool(directory string) (*evacuateSpool, error) {
-	file, err := os.CreateTemp(directory, "evs-evacuate-*.spool")
+	file, err := openSpoolFile(directory)
 	if err != nil {
 		return nil, err
 	}
-	return &evacuateSpool{file: file}, nil
+	return &evacuateSpool{file: file, directory: directory}, nil
 }
 
 // Appends recordBytes and gives where they start.
@@ -146,7 +147,6 @@ func (self *evacuateSpool) read(offset int64, byteCount int) ([]byte, error) {
 // Closes and removes the file.
 func (self *evacuateSpool) close() {
 	self.file.Close()
-	os.Remove(self.file.Name())
 }
 
 // The repo as repo/ and hold/ show it now, each cached at most 5 s (§11.13's skip row), hold/ read last and held to

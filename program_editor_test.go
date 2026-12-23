@@ -295,7 +295,10 @@ func (self *testProgramEditorSkill) Register(ctx context.Context, registration *
 // while the person decides. The review stands under the newest head, and ends with the enrollment it was read under.
 func TestProgramEditorRegistrationMovesTheConfig(t *testing.T) {
 	for _, ended := range []bool{false, true} {
-		t.Run(fmt.Sprintf("ended=%t", ended), func(t *testing.T) { testProgramEditorConfigMoves(t, ended) })
+		func() {
+			defer nameTestCase(t, fmt.Sprintf("ended=%t", ended))()
+			testProgramEditorConfigMoves(t, ended)
+		}()
 	}
 }
 

@@ -23,7 +23,7 @@ func (self *templateEvalProofGuest) EvalTree(ctx context.Context, commit string)
 	return map[string]string{"api/a.go": "one"}, ctx.Err()
 }
 
-func (self *templateEvalProofGuest) EvalCheck(ctx context.Context, tree map[string]string, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) ([]byte, int, error) {
+func (self *templateEvalProofGuest) EvalCheck(ctx context.Context, modes templateEvalModes, tree map[string]string, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) ([]byte, int, error) {
 	return []byte("{}"), 0, ctx.Err()
 }
 
@@ -89,7 +89,7 @@ func TestProgramTemplateEvalProofAge(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		_, _, err = work.EvalCheck(ctx, tree, run.checks[1], run.pins["suite@1"], templateCheckEnvironment())
+		_, _, err = work.EvalCheck(ctx, templateEvalModes{commit: "base"}, tree, run.checks[1], run.pins["suite@1"], templateCheckEnvironment())
 		return err
 	}
 	proved := func(what string, want int, refused bool, step func() error) {

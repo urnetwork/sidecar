@@ -176,7 +176,7 @@ func TestPrivateCreateOnAnAdminDeviceFilesTheDirectoryFirst(t *testing.T) {
 		t.Fatalf("filed %v, accepted %v", creator.postedKinds(), creator.accepted)
 	}
 	directories := testTeamDirectories(team.log.State())
-	if len(directories) != 1 || !teamDirectoryCreatedBy(directories[0], team.adminB.sidecarId) {
+	if len(directories) != 1 || !teamRepoCreatedBy(directories[0], team.adminB.sidecarId) {
 		t.Fatalf("directories %v", directories)
 	}
 	directoryId := Id(directories[0].GetRepoId())
