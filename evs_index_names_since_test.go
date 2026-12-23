@@ -116,7 +116,8 @@ func TestFileNamesOfARefWithoutAPartition(t *testing.T) {
 func TestFileNamesAreHeldWhileTheRefStands(t *testing.T) {
 	writer := newEvsTestWriter(t)
 	settings := writer.test.client.settings
-	read := func(want ...string) *FileName {
+	// The answer's own array, made anew by each reading of the index. Its rows can also come from the pushes read before.
+	read := func(want ...string) **FileName {
 		t.Helper()
 		names, err := writer.repo.FileNames(t.Context(), nil, false)
 		if err != nil {
@@ -132,7 +133,7 @@ func TestFileNamesAreHeldWhileTheRefStands(t *testing.T) {
 		}
 		// a caller's own answer
 		names.Coverage = "changed"
-		return names.Files[0]
+		return &names.Files[0]
 	}
 	if _, err := writer.write(t, "one.md", []byte("one")); err != nil {
 		t.Fatal(err)
