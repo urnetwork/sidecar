@@ -96,6 +96,27 @@ func TestHarnessWatchBacklogOutlivesTheLog(t *testing.T) {
 	}
 }
 
+// A backlog is sent a reply's worth at a time, in order and each event once, however large one of them is.
+func TestHarnessWatchBacklogInPieces(t *testing.T) {
+	view, agentId, add, seqNow := testWatchLog(t, 16)
+	add(10)
+	start, ok := view.beginWatch(agentId, seqNow(), 0)
+	if !ok || len(start.backlog) != 10 {
+		t.Fatalf("began at %+v", start)
+	}
+	for _, limit := range []struct{ events, bytes, pieces int }{{3, 1 << 20, 4}, {512, 1, 10}, {512, 1 << 20, 1}} {
+		seqs, pieceCount := []uint64{}, 0
+		for rest := slices.Clone(start.backlog); 0 < len(rest); pieceCount += 1 {
+			var taken []harnessEventJournalRead
+			taken, rest = harnessEventJournalTake(rest, limit.events, limit.bytes)
+			seqs = append(seqs, testWatchSeqs(t, harnessEventJournalEncode(taken))...)
+		}
+		if pieceCount != limit.pieces || !slices.Equal(seqs, []uint64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}) {
+			t.Errorf("%+v: %v in %d pieces", limit, seqs, pieceCount)
+		}
+	}
+}
+
 // The start another device says is taken only for what was asked, and an earlier version's silence as no gap.
 func TestHarnessWatchStartsOfReply(t *testing.T) {
 	a, b := NewId().String(), NewId().String()

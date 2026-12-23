@@ -192,7 +192,9 @@ func harnessRemoteBody(body json.RawMessage, dst any) bool {
 }
 
 // The event is already filtered to the person and this target. A bound
-// overflow ends the view's useful lifetime instead of concealing a gap.
+// overflow ends the view's useful lifetime instead of concealing a gap. A
+// watch from 0 can bring all that the other side keeps of an agent at once,
+// so a view holds twice that and has room for what is said meanwhile.
 func (self *harnessRemoteControlView) deliver(channel *HarnessRemoteSession, event *HarnessEvent) {
 	if event == nil || event.Enclave != self.name {
 		return
@@ -224,8 +226,8 @@ func (self *harnessRemoteControlView) deliver(channel *HarnessRemoteSession, eve
 		event = clean
 	}
 	data, err := event.Json()
-	if err != nil || len(data) > settings.DaemonViewReplyByteCount || len(self.events) >= settings.DaemonViewEventCount ||
-		self.byteCount+int64(len(data)) > settings.DaemonViewEventByteCount {
+	if err != nil || len(data) > settings.DaemonViewReplyByteCount || len(self.events) >= 2*settings.DaemonViewEventCount ||
+		self.byteCount+int64(len(data)) > 2*settings.DaemonViewEventByteCount {
 		self.overflow = true
 		self.events = nil
 		self.dialogs = nil
