@@ -20,9 +20,10 @@ type supportAutoConfig struct {
 	Grants []*SupportAutoGrant `json:"grants"`
 }
 
-// Reads and writes the person's grants where every device and agents' enclave of theirs reads them, their harness config
-// in their vault, as memberSupportPersonSource does their support key: each change one signed version of the file, made
-// on their confirmed act on an approval-capable device. A sidecar with no vault to read holds none and takes none.
+// Reads and writes the person's grants where every device of theirs reads them, their harness config in their vault, as
+// memberSupportPersonSource does their support key: each change one signed version of the file, made on their confirmed
+// act on an approval-capable device. A sidecar with no vault to read holds none and takes none, and an agents' enclave,
+// which reads its person's config for their other settings, takes no grant from it (DESIGN-COMPUTE §28.6).
 type memberSupportAutoSource struct {
 	sidecar *Sidecar
 }
@@ -32,23 +33,18 @@ var _ SupportAutoSource = (*memberSupportAutoSource)(nil)
 // See SupportAutoSource: the vault's answer or an error, never the file as this device last held it, so a grant ended on
 // another device lets nothing more go from here.
 func (self *memberSupportAutoSource) SupportAutoGrants(ctx context.Context) ([]*SupportAutoGrant, error) {
-	read, err := self.read(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return supportAutoGrantsOf(read)
-}
-
-// The person's config: this member's, or on an agents' enclave its sponsor's.
-func (self *memberSupportAutoSource) read(ctx context.Context) (*MemberHarnessConfigRead, error) {
-	if source := self.sidecar.enclaveInferenceSponsor(); source != nil {
-		return source.sponsorConfig(ctx)
+	if self.sidecar.enclaveInferenceSponsor() != nil {
+		return nil, nil
 	}
 	config, err := self.sidecar.MemberHarnessConfig()
 	if err != nil {
 		return nil, err
 	}
-	return config.Read(ctx)
+	read, err := config.Read(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return supportAutoGrantsOf(read)
 }
 
 // See SupportAutoSource. The caller holds the person's confirmation: the app's own settings or /dev/tty.

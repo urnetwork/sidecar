@@ -550,6 +550,32 @@ func TestSupportAutomaticGrantsInTheHarnessConfig(t *testing.T) {
 	}
 }
 
+// An agents' enclave's container, whose daemon reads its person's harness config.
+type testSupportEnclaveContainer struct {
+	HarnessContainer
+	config *MemberHarnessConfig
+}
+
+func (self *testSupportEnclaveContainer) sponsorConfig(ctx context.Context) (*MemberHarnessConfigRead, error) {
+	return self.config.Read(ctx)
+}
+
+// An agents' enclave reads its person's support key and takes no grant from the same file, so nothing it runs reports
+// by itself.
+func TestSupportAutomaticGrantsAreNoEnclaves(t *testing.T) {
+	world := newTestMemberConfigWorld(t)
+	world.vault.put(world.phone, []byte(`{"version":1,"support":{"agents":true,"agent_logs":false},"support_auto":{"grants":[{"granted":10,"expires":20}]}}`))
+	settings := DefaultSidecarSettings()
+	settings.Harness.container = &testSupportEnclaveContainer{config: world.store}
+	enclave := &Sidecar{settings: settings}
+	if key, err := (&memberSupportPersonSource{sidecar: enclave}).SupportPerson(t.Context()); err != nil || key == nil || !key.Agents {
+		t.Fatalf("the enclave's read of the support key: %+v, %v", key, err)
+	}
+	if grants, err := (&memberSupportAutoSource{sidecar: enclave}).SupportAutoGrants(t.Context()); err != nil || len(grants) != 0 {
+		t.Fatalf("the enclave took %d grants, %v", len(grants), err)
+	}
+}
+
 // A sender's reference: QD-2080's form, the same on every device of the network, and another for another network, agent
 // or class.
 func TestSupportAgentRef(t *testing.T) {
