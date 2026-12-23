@@ -255,6 +255,10 @@ func TestDaemonTeamReadWaitAnswersAMovedHead(t *testing.T) {
 	net.consentedMember("a member admitted during the wait")
 	scope.client.position.Set(scope.log.Pin().GetVersion())
 	answered := <-moving
+	if errors.Is(answered.err, ErrMemberTeamScopeRefused) {
+		// the wait read the config while the admission held it, and the admission is over now
+		answered = <-wait(chain, time.Hour.Milliseconds())
+	}
 	reply, ok := answered.value.(*daemonTeamReadReply)
 	if !ok || answered.err != nil || reply.Chain == chain {
 		t.Fatalf("a moved head answered %#v, %v", answered.value, answered.err)
