@@ -570,6 +570,47 @@ func TestEnclaveEgressSponsorFiles(t *testing.T) {
 	}
 }
 
+// QD-1704, on a signed log whose policy names neither tag: a running enclave leaves as the sponsor's row for its own tag
+// says, then as the network's for tag:enclave does, and by itself once both are gone. Another enclave of the same
+// sponsor takes the network's row alone.
+func TestEnclaveEgressRowsReachItsIncarnation(t *testing.T) {
+	auto, none := bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE
+	net := newTestEnclaveNet(t)
+	enclaveId := testConfigId("egress enclave")
+	incarnation, other := net.incarnation("egress incarnation"), net.incarnation("another incarnation")
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(incarnation, net.member, enclaveId))
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(other, net.member, testConfigId("another enclave")))
+	own, network := EnclaveIdTagAtom(enclaveId), EnclaveTagAtom()
+	for _, step := range []struct {
+		signer  testConfigDevice
+		subject Id
+		mode    bridge.BridgeEgressMode
+		// the modes the two enclaves then leave by
+		want, others bridge.BridgeEgressMode
+	}{
+		{signer: net.sponsorDevice, subject: own, mode: none, want: none, others: auto},
+		{signer: net.sponsorDevice, subject: own, mode: auto, want: auto, others: auto},
+		{signer: net.owner, subject: network, mode: none, want: none, others: none},
+		{signer: net.owner, subject: network, mode: auto, want: auto, others: auto},
+	} {
+		net.mustPost(step.signer, bridge.SignedType_SIGNED_BRIDGE_EGRESS, net.bridgeEgress(step.subject, step.mode, nil))
+		acl, err := net.log.State().Acl()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mode := acl.EgressMode(AclSidecarSubject(incarnation.sidecarId)); mode != step.want {
+			t.Errorf("%s for %s: the enclave leaves by %s, want %s", step.mode, step.subject, mode, step.want)
+		}
+		if mode := acl.EgressMode(AclSidecarSubject(other.sidecarId)); mode != step.others {
+			t.Errorf("%s for %s: the other enclave leaves by %s, want %s", step.mode, step.subject, mode, step.others)
+		}
+		specs := []*BridgeLedgerEgress{{Subject: step.subject, Mode: step.mode}}
+		if spec := bridgeEgressSpecOf(specs, acl, incarnation.sidecarId); spec != specs[0] {
+			t.Errorf("%s for %s: the compile takes %+v", step.mode, step.subject, spec)
+		}
+	}
+}
+
 // QD-1704: an enclave holds tag:enclave and its own tag, and the network's row for the first goes before the sponsor's
 // for the second whichever atom sorts first, for the mode and for the exits the bridge compile takes; the sidecar's own
 // row goes before both, and the sponsor's applies where the network has none.
