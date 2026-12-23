@@ -14027,22 +14027,23 @@ spread    work past one host's capacity spreads to another: preparing many works
 profile   a host takes only work its profile runs: commands, builds and test shards go to hosts with a shell,
           the person's enclaves; the person's own devices take the Harness's own work (35.1), since CO-6
           stands (CO-71: "Keep CO-6 as is")
-commands  a command, build or test shard goes to another enclave only from an agent on the person's own untagged
-          device, over the route it already has (12.4, QD-2110): ssh_exec may name in or_hosts the other
-          enclaves of the person's the command may run in, up to 8, a setting, and the scheduler sends it to
-          the one with room, host, which holds its data, first, waiting up to 5 s for it and reading each of
-          them every second meanwhile, a setting; a command whose timeout is at most 30 s is short and runs at
-          once wherever there is room; setup, a command of the agent's own, runs before
-          the first command in one of the others, to bring the workspace and its caches there, once for each
-          text on each enclave in an agent's tree, after which that enclave holds the data too; a setup that
-          fails is the call's answer, and the command doesn't run; the answer names the enclave it ran in. Each
-          enclave named must admit the command as one sent there directly, or it is left out: one that is
-          asleep or gives no report within 5 s, not the person's, whose provider's disclosure isn't
-          acknowledged, or for which the command would file kind 24. A run that is tainted, holds private data or was started by a schedule spreads
-          none: its command runs on host, since a tainted run reads no host's capacity (QD-2069); so shards
-          that run at once each have an agent of their own. An enclave's own agent runs its commands where it
-          is: one enclave reaches another only by a rule naming both (Q-HARN-9), and an enclave's shell takes
-          no run's command from a tagged source (QD-2115)
+commands  a command, build or test shard goes to another enclave only from an agent on the person's own
+          untagged device, over the route it already has (12.4, QD-2110): ssh_exec may name in or_hosts the
+          other enclaves of the person's the command may run in, up to 8, a setting, and the scheduler sends
+          it to the one with room, host, which holds its data, first, waiting up to 5 s for it and reading
+          each of them when the command is ready and every second meanwhile, a setting; a command whose
+          timeout is at most 30 s is short and runs at once wherever there is room; setup, a command of the
+          agent's own, runs before the first command in one of the others, to bring the workspace and its
+          caches there, once for each text on each enclave in an agent's tree, after which that enclave
+          holds the data too; a setup that fails is the call's answer, and the command doesn't run; the
+          answer names the enclave it ran in. Each enclave named must admit the command as one sent there
+          directly, or it is left out: one that is asleep or gives no report within 5 s, not the person's,
+          whose provider's disclosure isn't acknowledged, or for which the command would file kind 24. A run
+          that is tainted, holds private data or was started by a schedule spreads none: its command runs on
+          host, since a tainted run reads no host's capacity (QD-2069); so shards that run at once each have
+          an agent of their own. An enclave's own agent runs its commands where it is: one enclave reaches
+          another only by a rule naming both (Q-HARN-9), and an enclave's shell takes no run's command from
+          a tagged source (QD-2115)
 power     a device on battery below 30%, or thermally throttled, sends its CPU-heavy work to the person's
           other hosts where they have room (35.19)
 gates     the scheduler never places work across a gate the agent didn't cross: work that would file kind 24,
