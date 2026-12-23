@@ -15553,8 +15553,9 @@ delete    at the end of an uncharged grace, after the warnings and rechecks in �
 ```
 who       a device whose clients use an island of its own and whose own log is another than the export's. An export of
           the log the device uses is a copy of the store in use and is refused, checked whole; so is any export on a
-          device that uses another device's store or the hosted one. Restoring a network's store there while one of its
-          devices lives, and merging an export into a store with a log of its own, are not built
+          device that uses the hosted store. One that uses the network's store, its own or another device's, brings the
+          export into that store instead (below). Restoring a network's store in its own place while one of its
+          devices lives is not built
 import    the person's confirmed act, a daemon call's or the app's (storage.import): the export checked whole, held to
           its own Genesis, then restored whole into store/<network_id>-<g8>/ of 5.9's store directory, g8 the first 8
           hex characters of its Genesis's SHA-256. storage.state names the restore before the first object, so a kill
@@ -15577,6 +15578,27 @@ anchor    the next RecoverWithCode checks the store's Genesis against the words'
           what remains
 give up   until the switch, `ur storage import --give-up` or the storage screen deletes the restored copy, its files
           first and storage.state's row last, with the words' unfinished statement. The export is never touched
+```
+
+**An export read into the network's store** (D-EVS-79, D-EVS-81; DESIGN-UI ST16). A device whose clients use the network's store, its own or another device's, has a log and repos its other devices share, so an old store does not take that one's place: `ur storage import <dir>`, or the storage screen's import, restores it beside, the 12 words open it, and what it holds moves into the store in use with the wizard:
+
+```
+import    as above, into a directory of its own. Refused while another move of this device's is not done, since one held
+          store at a time is a move's source, and for a store this device already keeps or moves from. The hosted store
+          takes no store of another log, whose repos' release api has no route to verify
+words     typed while the imported store waits for them, they go to its log alone: the statement, the 72 h window and
+          the ticks are those above, and the recovery's record is the imported store's own, beside its keys. The store
+          in use, its log and this device's standing there never change, and no act there waits
+open      once the imported log admits this device, the storage status says words again. Typed again, they take that
+          log's config key from the member's recovery wrap, check its Genesis against the words' genesis_sig before any
+          key is kept (the anchor row), and then take each repo's key by its wrap. A failure stops this import for good
+          and raises no alarm of the network's, whose log is not the one that failed; giving it up is what remains
+admin     the device names itself, in the imported log alone, an admin of each repo that log lets it (§7.9), as a move
+          asks of its driver. A repo of another member's stays that member's, and the wizard says so
+move      the import is recorded as a move from the restored store, its reason `import`, which the person starts and
+          answers as any (11.12): keep both names the copy that comes in by the export's date. From then on the store
+          is that move's source and waits for no words
+give up   until the move is recorded, as above, with the keys and the recovery's record the words left
 ```
 
 **The storage wire** ([owner decision 816](#od-816); D-EVS-79). What a Community store's holder and the network's devices exchange, and what a store keeps beside its objects or an export beside its copies, is `sidecar/protocol/storage.proto`. Only devices and a holder's keyless storage service, on the person's own device or in the person's own cloud account, read it, so no server reads a field of it: a local store's status route is its own, an export is the person's files, the migrate/ record lives in a held store, and the stream header rides `evs/store` end to end (§9.9). Its numbers and names are the storage plan's (QD-1580), the manifest's shape QD-1553's and the rest the readings QD-1714 approved, and every one freezes with store format 1 at M2 (D-PHASE-7). It has no oneof and no map, so a value has one deterministic encoding; EVS-FORMAT.md's store chapter gives the fixed layouts beside it, §9.9's StoreOpen header and an export's object list. The migration routes' bodies, which the hosted services answer too, are evs.proto's, as 11.12's Migration rows write them.
