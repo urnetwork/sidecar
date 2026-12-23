@@ -45,7 +45,7 @@ type MailDraftSettings struct {
 	MaxByteCount int
 	// The longest the drafts wait to hear of erasures: 3 s. Offline there is no answer, and they are shown.
 	ErasedTimeout time.Duration
-	// The most files one message takes: 50. And the most bytes of them together: 35 MiB, which base64 makes 48, under
+	// The most files one message takes: 50. And the most bytes of them together: 35 MB, which base64 makes 48, under
 	// the 50 a message comes to at most (MailSendSettings.MessageMaxByteCount).
 	FileMaxCount      int
 	FilesMaxByteCount int64
@@ -53,7 +53,7 @@ type MailDraftSettings struct {
 
 // The one default.
 func DefaultMailDraftSettings() *MailDraftSettings {
-	return &MailDraftSettings{MaxCount: 200, MaxByteCount: 4 * 1024 * 1024, ErasedTimeout: 3 * time.Second, FileMaxCount: 50, FilesMaxByteCount: 35 * 1024 * 1024}
+	return &MailDraftSettings{MaxCount: 200, MaxByteCount: 4 * 1024 * 1024, ErasedTimeout: 3 * time.Second, FileMaxCount: 50, FilesMaxByteCount: 35 * 1000 * 1000}
 }
 
 func (self *MailDraftSettings) valid() bool {
