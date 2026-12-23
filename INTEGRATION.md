@@ -6527,9 +6527,10 @@ A person creates an enclave, checks it is what it says, works in it over SSH and
 - Running time is charged by the second, once, and a removal leaves no key, disk or charge. The repo keeps all that
   the agent pushed.
 
-**Also:** the disclosure at a create on Cathedral names Cathedral's exec channel, and no command ever runs over it. The
-create is approved and the phone dies: another device finishes. A production device refuses the development provider's
-evidence. Two people create at once.
+**Also:** before a create on Cathedral, the disclosure says that URnetwork's account key and Cathedral can run commands
+inside. No command of a person's or an agent's ever runs over that access, Cathedral's exec channel: they go over the
+room's own SSH. The create is approved and the phone dies: another device finishes. A production device refuses the
+development provider's evidence. Two people create at once.
 
 *Uses* sdk: `Enclaves` (Create, List, Egress, Start, Stop), `OpenSsh`, `NewHarness` (Attach), `GetApprovals`,
 `AckDisclosure`; CLI: `ur enclave create`, `ur enclave ls`, `ur enclave ssh`, `ur enclave attach`,
