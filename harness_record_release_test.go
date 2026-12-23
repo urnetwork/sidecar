@@ -147,10 +147,10 @@ func TestHarnessReleasedRenderIsTheWholePaths(t *testing.T) {
 		random := rand.New(rand.NewPCG(seed, 531))
 		session, reader := newHarnessReleaseTestSession(t)
 		type point struct{ leaf, system string }
-		points := []point{{session.leaf, session.system}}
+		points := []point{{leaf: session.leaf, system: session.system}}
 		for i := range 50 {
 			session.addRandom(t, random)
-			points = append(points, point{session.leaf, session.system})
+			points = append(points, point{leaf: session.leaf, system: session.system})
 			session.check(t, session.args())
 			released := session.released(t)
 			releasedCount = max(releasedCount, len(released))
