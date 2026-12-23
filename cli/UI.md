@@ -244,6 +244,7 @@ copy lands.
 
 ```text
 ur id create <name> [--network=<net>]                  <name>@<net>.<root>, into this member's mailbox
+ur id admin-create [--network=<net>]                   the network's admin@, postmaster@ and abuse@
 ur id group-create <name> [--private] [--network=<net>]
 ur id group-add <group> <member_id> [--network=<net>]
 ur id group-rm <group> <member_id> [--network=<net>]  the member out of the group's record, its reader grant revoked
@@ -254,6 +255,10 @@ ur id rm <name> [--network=<net>]
 - `create` and `rm` are outward actions (I-8): each passes §5.4's gate first. While a person's decision is awaited the
   command prints `ur approve <id>` for another approval-capable device and exits 1; it runs once it is run again
   after the approval.
+- `admin-create` asks on /dev/tty first, then waits for `ur approve` as `create` does. It is the owner's on a personal
+  network, into their mailbox, and an owner's or admin's in a Team, into one inbox that every owner and admin reads. Run
+  again it finishes one cut short, moves a personal network's to its Team, and ends the way in of a device whose person
+  is an admin no longer.
 - `group-create`, `group-add` and `group-rm` ask on /dev/tty first. A group's repo stores each message once. The
   signed creation marks the inbox and grants deposit to the devices that may run the network's receiver: a Team's
   mail indexers, or on a personal network the member's devices (QD-1177). Members join with `group-add` (§16.11), and
