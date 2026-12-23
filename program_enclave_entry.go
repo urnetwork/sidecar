@@ -158,7 +158,7 @@ func (self *Sidecar) runTemplateInEnclave(ctx context.Context, version *ProgramV
 	if err != nil {
 		return nil, err
 	}
-	name, err := self.templateRunnerName(ctx, runner)
+	name, err := self.templateRunnerLabel(ctx, runner)
 	if err != nil {
 		return nil, err
 	}
@@ -185,7 +185,7 @@ func (self *Sidecar) runTemplateInEnclave(ctx context.Context, version *ProgramV
 
 // The enclave whose admitted incarnation is runner, by the name the person gave it. One that is stopped, or has been
 // created again since, has no such incarnation.
-func (self *Sidecar) templateRunnerName(ctx context.Context, runner Id) (string, error) {
+func (self *Sidecar) templateRunnerLabel(ctx context.Context, runner Id) (string, error) {
 	identity := self.currentIdentity()
 	state, err := self.verifiedConfigState()
 	if err != nil || identity == nil || state.NetworkId() != identity.NetworkId {

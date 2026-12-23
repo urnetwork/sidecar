@@ -5,7 +5,7 @@ package sidecar
 import "context"
 
 // The name the enclave was admitted with, as the spend view labels it; empty where this device can't read one.
-func (self *Sidecar) templateRunnerName(ctx context.Context, runner Id) string {
+func (self *Sidecar) templateRunnerLabel(ctx context.Context, runner Id) string {
 	sources := newComputeLabelSources(self, computeLabelSourcesRegistrations)
 	if sources.Enclaves == nil {
 		return ""
