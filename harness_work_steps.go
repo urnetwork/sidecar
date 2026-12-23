@@ -199,7 +199,7 @@ func (self *harnessAgent) startReadySteps(ctx context.Context) error {
 	goal, ready := self.run.work.readyChildren(weak)
 	if self.harness.hostPool() != nil && !weak && len(ready) > 1 {
 		if plan, _ := self.run.work.deadlinePlan(); plan != nil {
-			if forecast, err := self.harness.hostPool().forecast(plan, self.profile == HarnessProfileEnclave); err == nil {
+			if forecast, err := self.forecast(plan); err == nil {
 				slices.SortStableFunc(ready, func(a, b AgentWorkStep) int {
 					return slices.Index(forecast.Order, a.Id) - slices.Index(forecast.Order, b.Id)
 				})

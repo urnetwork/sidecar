@@ -32,13 +32,15 @@ type templateFixture struct {
 	snapshot     sidecar.ProgramTemplateRepository
 	files        map[string]string
 	onChanges    func()
-	opens        int
-	checks       int
-	tamper       bool
-	repin        bool
-	broken       bool
-	extra        bool
-	delivery     *sidecar.ProgramTemplateDelivery
+	// What each next opening of the workspace answers first.
+	refuse   []error
+	opens    int
+	checks   int
+	tamper   bool
+	repin    bool
+	broken   bool
+	extra    bool
+	delivery *sidecar.ProgramTemplateDelivery
 }
 
 // Returns the member's immutable tree.
@@ -53,6 +55,11 @@ func (self *templateFixture) TemplateRepository(ctx context.Context, repository,
 func (self *templateFixture) TemplateWorkspace(ctx context.Context, runner sidecar.Id, repository, base string, entry sidecar.Id) (sidecar.ProgramTemplateWorkspace, error) {
 	if runner != self.snapshot.RunnerId || base != self.snapshot.Base || entry == (sidecar.Id{}) {
 		return nil, sidecar.ErrProgramInvalid
+	}
+	if 0 < len(self.refuse) {
+		err := self.refuse[0]
+		self.refuse = self.refuse[1:]
+		return nil, err
 	}
 	self.entry = entry
 	self.opens++

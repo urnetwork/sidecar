@@ -49,11 +49,11 @@ func (self *osTty) readSecretLine(prompt string) ([]byte, error) {
 	if _, err := io.WriteString(self, prompt); err != nil {
 		return nil, err
 	}
-	return readTtyLine(self.reader)
+	return awaitTtyLine(self.reader)
 }
 
 func (self *osTty) readLine() (string, error) {
-	line, err := readTtyLine(self.reader)
+	line, err := awaitTtyLine(self.reader)
 	return string(line), err
 }
 

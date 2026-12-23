@@ -126,7 +126,9 @@ func TestEnclaveAuthorityHoldsAnApprovalToItsLaunch(t *testing.T) {
 	world.refuses("another enclave", caller, world.approved(1, func(fields *protocol.EnclaveFields) { fields.EnclaveId = sidecar.NewEnclaveId().Bytes() }))
 	world.refuses("another incarnation", caller, world.approved(1, func(fields *protocol.EnclaveFields) { fields.Incarnation = 2 }))
 	world.refuses("another shape", caller, world.approved(1, func(fields *protocol.EnclaveFields) { fields.Shape = "cpu-4" }))
-	world.refuses("another provider", caller, world.approved(1, func(fields *protocol.EnclaveFields) { fields.Provider = "engy" }))
+	world.refuses("another provider", caller, world.approved(1, func(fields *protocol.EnclaveFields) {
+		fields.Provider, fields.Label = "engy", string(sidecar.ComputeLabelNone)
+	}))
 	world.refuses("an attested machine", caller, world.approved(1, func(fields *protocol.EnclaveFields) { fields.Label = "AP" }))
 	undecided := world.approved(1, nil)
 	undecided.Launch.Decisions = nil

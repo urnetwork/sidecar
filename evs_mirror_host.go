@@ -54,6 +54,44 @@ const (
 	EvsMirrorGone
 )
 
+// The fate at state of the mirror sidecarId keeps of repoId, which its designations cover no longer (sidecar_mirrors.go's
+// table). now is what a deletion's window is measured to.
+func evsMirrorFateAt(state *ConfigState, sidecarId Id, repoId Id, services EvsMirrorServicesFunction, holdsStore bool, now time.Time) EvsMirrorFate {
+	acl, err := state.Acl()
+	row := state.SidecarRow(sidecarId)
+	if err != nil || row == nil || row.GetRevokedAt() != 0 || row.GetParkedAt() != 0 || acl.Suspended(sidecarId) {
+		return EvsMirrorPaused
+	}
+	repo := acl.Repo(repoId)
+	if repo == nil {
+		return EvsMirrorPaused
+	}
+	if !aclRepoRowStands(repo) {
+		deletion := repo.GetDeletion()
+		if deletion.GetNow() || DefaultAclAccessLogSettings().RepoRestoreWindow < now.Sub(time.UnixMilli(deletion.GetDeletedTimeMs())) {
+			return EvsMirrorGone
+		}
+		return EvsMirrorPaused
+	}
+	if !slices.Contains(state.RepoReaders(repoId), sidecarId) {
+		return EvsMirrorGone
+	}
+	unreadable := slices.ContainsFunc(state.Indexers(), func(indexer ConfigIndexer) bool {
+		if indexer.SidecarId != sidecarId {
+			return false
+		}
+		if services == nil {
+			return true
+		}
+		_, opened := services(indexer)
+		return !opened
+	})
+	if unreadable && !holdsStore {
+		return EvsMirrorPaused
+	}
+	return EvsMirrorEnded
+}
+
 // What the newest verified state asks of this device's mirrors.
 type EvsMirrorHostPlan struct {
 	// The repos to keep full mirrors of.
