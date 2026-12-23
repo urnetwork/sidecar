@@ -5517,7 +5517,9 @@ unpair  ur login -> top-level client as the next generation -> remove C
                     generation keeps each verified GenRotate's Signed bytes beside its RK_g (§10.5)
     authlog/        §7.9's retained log, as its retain row says: on a member device, every entry from
                     api's retention point on, or on Community from its store holder's, for a site loss
-                    (§19.10) or a lost holder
+                    (§19.10) or a lost holder. One directory a store: once the log goes on in another
+                    store (§11.13.1's whole moves) it is kept in that store's too, so a restart there
+                    still holds the store to the pin this device had
     approvals/ runs/ restore/ <component>/   §16's approval ledger, run taint and restore points, and
                     each component's state, under keys derived from R_n, evs's with §11.9's pins and a
                     head reader's read records: one per path read (ref_id, path, entry version, pin at
