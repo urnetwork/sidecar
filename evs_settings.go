@@ -432,6 +432,9 @@ type EvsSettings struct {
 	// cuts, 256, both as mail's erasures read them (MailEraseSettings).
 	FileEraseTextGrowthFactor int
 	FileEraseDocumentMaxCount int
+	// How long a file erasure waits to know which storage format its network admits, which a device just back online does
+	// not yet: 30 s.
+	FileEraseGateWaitTimeout time.Duration
 	// Between tries of a file erasure this device has not finished (evs_file_erase_journal.go), a CUT's that a ref's full
 	// erasure set made wait among them: 10 min, doubling after each that fails to 6 h, so one that keeps failing files
 	// at most four of a day's dry runs. 0 runs none by itself.
@@ -649,6 +652,7 @@ func DefaultEvsSettings() *EvsSettings {
 		FileErasePreviewKeepCount:      16,
 		FileEraseTextGrowthFactor:      4,
 		FileEraseDocumentMaxCount:      256,
+		FileEraseGateWaitTimeout:       30 * time.Second,
 		FileEraseRetryInterval:         10 * time.Minute,
 		FileEraseRetryMaxWait:          6 * time.Hour,
 		HolderStatementCount:           512,
