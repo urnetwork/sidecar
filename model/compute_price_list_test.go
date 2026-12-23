@@ -146,6 +146,10 @@ func TestComputePriceListFollowsTheTable(t *testing.T) {
 			t.Errorf("row %d: %s/%s, want %s (%s)", i, got.Provider, got.Model, row.model, row.name)
 			continue
 		}
+		// the design's own names, but for the one whose id says more: "Gemma 4 31B IT Heretic"
+		if got.Name != row.name && got.Name != strings.Replace(row.name, "31B Heretic", "31B IT Heretic", 1) {
+			t.Errorf("%s is shown as %q, want %q", got.Model, got.Name, row.name)
+		}
 		if got.InputNanoUsd != row.input || got.CachedNanoUsd != row.cached || got.BlendedInputNanoUsd != row.blended ||
 			got.OutputNanoUsd != row.output {
 			t.Errorf("%s: input %d cached %d blended %d output %d, want %d %d %d %d", row.name, got.InputNanoUsd,
