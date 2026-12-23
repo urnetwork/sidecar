@@ -240,4 +240,5 @@ type HarnessWorkItemsParams struct {
 	State   AgentWorkState `json:"state,omitempty"`
 	Search  string         `json:"search,omitempty"`
 	Cursor  string         `json:"cursor,omitempty"`
+	Cells   int            `json:"cells,omitempty"`
 }
