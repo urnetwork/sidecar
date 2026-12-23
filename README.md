@@ -7,10 +7,7 @@
 - **Zero lock-in.** Mix and match any model and coordinate across machines, including private inference in verified hardware.
 - **Zero extra charge for privacy.** End-to-end encryption tools built in: file storage, email, private models.
 - **Instant results.** Continuously deploy and support users, from your own machines to a public HTTPS name.
-- **Full audit trail.** Every action is logged in your encrypted storage for review and compliance.
-- **Zero waits.** Maximum parallel scheduler keeps deliveries on time.
-- **No work left behind.** Open questions and unmerged work stay in view until you finish or drop them.
-- **Secrets stay secret.** Sensitive info you type goes straight to the tool, never to the model, and is redacted from your locally encrypted history.
+- **Full audit trail.** Runs, changes and approvals are logged in your encrypted storage for review and compliance.
 
 *36× is projected, not yet measured: how much finished work you get for what you spend and how long it takes, against Opus 5.5 working alone in sidecar, for Gemma 4 26B, local and free on a 48 GB desktop, reviewed by GPT-6 Luna on a ChatGPT plan, at prices of Dec 8, mostly from price ([how tags are made](DESIGN-COMPUTE.md#40-the-model-picker-recommended-combinations-and-their-n-tags)).*
 
