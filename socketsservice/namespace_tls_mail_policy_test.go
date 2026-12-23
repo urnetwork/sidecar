@@ -39,6 +39,21 @@ func TestTlsListenReceiverPolicyNames(t *testing.T) {
 	if !slices.Equal(registration.CertifiedNames, []string{host}) || len(registration.AcmeNames) != 0 {
 		t.Fatalf("receiver kept %v, claims %v", registration.CertifiedNames, registration.AcmeNames)
 	}
+	// the network's alias has its policy host, for the receiver whose certificate names the alias's pair and no other
+	scene.facts.CustomCertified = []*socketsservice.TlsListenCustomName{
+		{SidecarId: scene.sidecarId, Owner: socketsservice.TlsListenCustomNameAnyOwner, Name: "ravenwood.root.example", NotAfter: valid},
+		{SidecarId: scene.sidecarId, Owner: socketsservice.TlsListenCustomNameAnyOwner, Name: "late.root.example", NotAfter: now},
+		{SidecarId: testSocketId(), Owner: socketsservice.TlsListenCustomNameAnyOwner, Name: "other.root.example", NotAfter: valid},
+	}
+	registration.CertifiedNames = []string{
+		"mta-sts.ravenwood.root.example", "ravenwood.root.example", "web.ravenwood.root.example", "mta-sts.late.root.example", "mta-sts.other.root.example",
+	}
+	if err := scene.validate(); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(registration.CertifiedNames, []string{"mta-sts.ravenwood.root.example"}) {
+		t.Fatalf("receiver kept %v of its alias's names", registration.CertifiedNames)
+	}
 	scene.check.Listen = &socketsservice.SocketGateVerdict{}
 	if err := scene.validate(); err == nil {
 		t.Fatal("former receiver retained system publication")

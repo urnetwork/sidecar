@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -92,5 +93,61 @@ func TestProgramScheduleRunnerActiveThroughSkip(t *testing.T) {
 	claim.writer = NewId()
 	if history.running(skip, skip.writer, run) {
 		t.Fatal("accepted another writer's claim")
+	}
+}
+
+// A person's Run on the runner's chain: a claim at the old time under its own run id, and an end that leaves the time.
+func testProgramPersonalChain() (*programScheduleCatalog, *programScheduleVersion, *programScheduleVersion, *programScheduleVersion) {
+	catalog, _, _, last := testProgramRunnerChain()
+	claim := &programScheduleVersion{entryId: NewId(), writer: last.writer, enclaveWriter: true, writtenMillis: 300, body: proto.Clone(last.body).(*protocol.ProgramScheduleBody)}
+	claim.body.Replaces = last.entryId.Bytes()
+	claim.body.LastOutcome = ProgramScheduleRunning
+	claim.body.LastRunId = programPersonalRunId(claim.body).Bytes()
+	done := &programScheduleVersion{entryId: NewId(), writer: last.writer, enclaveWriter: true, writtenMillis: 301, body: proto.Clone(claim.body).(*protocol.ProgramScheduleBody)}
+	done.body.Replaces = claim.entryId.Bytes()
+	done.body.LastOutcome = ProgramScheduleCompleted
+	catalog.versions = append(catalog.versions, done, claim)
+	return catalog, last, claim, done
+}
+
+// Whoever replays the history knows a person's Run by its run id (QD-2149). A claim that merely leaves the time alone,
+// one made for another entry and one beside a run still going refuse the history, and so does an end that moves the
+// trigger's clock.
+func TestProgramScheduleRunnerPersonalClaim(t *testing.T) {
+	catalog, _, claim, done := testProgramPersonalChain()
+	history, err := catalog.history()
+	if err != nil || history.heads[recordIdOf(done.body.GetScheduleId())] != done || !history.running(claim, claim.writer, recordIdOf(claim.body.GetLastRunId())) {
+		t.Fatal("the person's Run did not replay", err)
+	}
+	if count, busy, err := history.usage(recordIdOf(done.body.GetProgramId()), time.UnixMilli(302)); err != nil || busy || count != 2 {
+		t.Fatalf("the day counts %d runs, busy %t, %v", count, busy, err)
+	}
+	for name, change := range map[string]func(last, claim, done *programScheduleVersion){
+		"unchanged time alone": func(last, claim, done *programScheduleVersion) {
+			claim.body.LastRunId = NewId().Bytes()
+			done.body.LastRunId = claim.body.GetLastRunId()
+		},
+		"another entry's run": func(last, claim, done *programScheduleVersion) {
+			other := proto.Clone(claim.body).(*protocol.ProgramScheduleBody)
+			other.Replaces = NewId().Bytes()
+			claim.body.LastRunId = programPersonalRunId(other).Bytes()
+			done.body.LastRunId = claim.body.GetLastRunId()
+		},
+		"beside another run": func(last, claim, done *programScheduleVersion) {
+			last.body.LastOutcome = ProgramScheduleSkippedBusy
+			for _, row := range []*programScheduleVersion{last, claim, done} {
+				row.body.LastTimeMillis = 250
+			}
+		},
+		"another writer": func(last, claim, done *programScheduleVersion) { claim.writer = NewId() },
+		"an end that moves the clock": func(last, claim, done *programScheduleVersion) {
+			done.body.LastTimeMillis++
+		},
+	} {
+		catalog, last, claim, done := testProgramPersonalChain()
+		change(last, claim, done)
+		if _, err := catalog.history(); !errors.Is(err, ErrProgramStandingHistoryUnproved) {
+			t.Errorf("%s accepted, error %v", name, err)
+		}
 	}
 }

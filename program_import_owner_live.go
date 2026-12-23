@@ -458,6 +458,15 @@ func (self *programImportLiveRegistry) claim(b programImportBinding, action stri
 	return self.programIdControls[b.ProgramId].claim(b, action)
 }
 
+// Takes host's proposal back where it is still the one that waits, so the import's next one can.
+func (self *programImportLiveRegistry) dropPull(programId Id, host programPullHost) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if control := self.programIdControls[programId]; control != nil && control.pull != nil && control.service == host {
+		control.pull, control.service, control.revision = nil, nil, NewId()
+	}
+}
+
 // The registry lock protects the revision and pending reviews together.
 func (self *programImportControl) claim(b programImportBinding, action string) error {
 	if self == nil || self.pending || b.Revision != self.revision {
@@ -712,9 +721,9 @@ func (self *programImportOwner) startImport(ctx context.Context, b programImport
 		if err := self.live.claim(b, "start"); err != nil {
 			return err
 		}
-		next, err = facts.lifecycle.Start(ctx, facts.target, SidecarActConfirmed)
+		next, err = self.startByPerson(ctx, facts)
 		if err != nil {
-			if enclaveStartRefused(err) {
+			if enclaveStartRefused(err) || self.startsStill(ctx, facts) {
 				self.live.release(b)
 			}
 			return err
@@ -856,6 +865,25 @@ func (self *programImportOwner) confirmImportPull(ctx context.Context, b program
 		return ErrProgramImportChanged
 	}
 	defer self.live.mutation.Unlock()
+	return self.confirmPull(ctx, b, proposal)
+}
+
+// Delivers draft, whose card its person approved, if it is still what waits. A press on the import's page may hold the
+// turn for the same decision, and delivers it then: nothing is left to do here after that.
+func (self *programImportOwner) deliverImportPull(ctx context.Context, draft *programImportDraft) error {
+	if err := self.live.mutation.Lock(ctx); err != nil {
+		return err
+	}
+	defer self.live.mutation.Unlock()
+	state, err := self.importState(ctx, draft.execution.EntryId)
+	if err != nil || state.pull == nil || state.service != programPullHost(draft) {
+		return ErrProgramImportChanged
+	}
+	return self.confirmPull(ctx, state.binding, state.pull.proposal)
+}
+
+// Under the turn.
+func (self *programImportOwner) confirmPull(ctx context.Context, b programImportBinding, proposal programPullProposal) error {
 	state, err := self.importState(ctx, b.EntryId)
 	if err != nil || state.binding != b || state.pull == nil || state.service == nil || proposal.Run != state.runId {
 		return ErrProgramImportChanged

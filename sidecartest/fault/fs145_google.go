@@ -51,6 +51,7 @@ func fs145OfferGoogleSnp(world *fs145World, policy *sidecar.ComputePolicy, setti
 	}
 }
 
+// See fs145OfferGoogleSnp, whose errors it answers.
 func fs145GoogleSnp(world *fs145World, policy *sidecar.ComputePolicy, settings *sidecartest.CloudWorldSettings) error {
 	tee := world.tee.tee
 	gce, err := tee.NewGce(nil)
@@ -181,8 +182,10 @@ func Tee10MilanCustodian(net *Net, restartAt int) *Schedule {
 // INTEGRATION.md SCOPE-4, step 1, on Google Cloud's SEV-SNP machine (scope4.go has its TDX one and AWS's): her device
 // holds a signed policy and never got a freshness ticket, which her own cloud does not ask for, and her enclave there is
 // made and admitted by the machine's report, its vTPM and the signed release. A machine whose firmware Google did not
-// endorse and one that booted another image are refused, and once the policy's own end passed none is made at all. Her
-// daemon restarts before the checkpoint restartAt counts from 0, and never for one past them.
+// endorse and one that booted another image are refused. Restarted, an enclave is the next incarnation, whose vTPM starts
+// anew and binds the new keys, and one that comes up on another image is refused. Once the policy's own end passed none
+// is made or restarted at all. Her daemon restarts before the checkpoint restartAt counts from 0, the last in the middle
+// of the enclave's restart, and never for one past them.
 func Scope4GoogleSnpPolicy(net *Net, restartAt int) *Schedule {
 	policy := &scope4Policy{}
 	world := &fs145World{fsCloudWorld: newFsCloudWorld(), refused: map[sidecar.Id]bool{}}
@@ -207,12 +210,15 @@ func Scope4GoogleSnpPolicy(net *Net, restartAt int) *Schedule {
 		fs145Refused(world, sidecar.CloudGcp, "firmware not endorsed", fs145Fault{vector: computetest.FakeTeeFaultMeasurement, check: sidecar.AttestTeeCheckCollateral}),
 		restart(1),
 		fs145Refused(world, sidecar.CloudGcp, "wrong image", fs145Fault{image: true, check: sidecar.AttestTeeCheckReplay}),
+		scope4Restarted(world, sidecar.CloudGcp, sidecar.CloudKindIndexerEnclave, "indexer", func() bool { return restartAt == 3 }),
+		scope4RestartRefused(world, sidecar.CloudGcp, "agents", fs145Fault{image: true, check: sidecar.AttestTeeCheckReplay}),
 		fs145AskedVendors(world),
 		policy.refused(world, sidecar.ComputeRemoteLapseTicketUnavailable),
 		policy.expire(world),
 		restart(2),
 		policy.refused(world, sidecar.ComputeRemoteLapsePolicyExpired),
 		scope4Expired(world, sidecar.CloudGcp, sidecar.CloudKindAgentsEnclave, "late"),
+		scope4RestartExpired(world, sidecar.CloudGcp, sidecar.CloudKindIndexerEnclave, "indexer"),
 		fs145Teardown(world),
 	}, Check: []Invariant{FI(35), fs145Deletes(world)}, Tiers: []Tier{TierT2, TierT3}}
 }

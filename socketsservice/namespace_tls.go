@@ -1189,13 +1189,21 @@ func (self *TlsNamespaceHooks) validateSystemPublish(check *SocketListenCheck, s
 		// @ rides the network's pair, which mta-sts.<net>.<root> does too
 		return tlsListenRefused("no unexpired certificate for the network's pair")
 	}
-	// QD-2239 permits an exact policy certificate on this receiver only. A wildcard alias, another
-	// publisher's leaf or a TLS-ALPN claim can never turn into a system host. The issuer shortens this
-	// deadline at departure. The receiver already subtracts CertifiedMargin from the physical leaf.
+	// QD-2239 permits an exact policy certificate on this receiver only. Another publisher's leaf or a
+	// TLS-ALPN claim can never turn into a system host. The issuer shortens this deadline at departure.
+	// The receiver already subtracts CertifiedMargin from the physical leaf. The network's own alias has
+	// one system host, mta-sts.<alias>.<root>, once this receiver's certificate names the alias's pair:
+	// its policy is served there as the label's is (§15.5), and tlsedge's Find asks for it by that name.
 	names := map[string]bool{}
 	for _, row := range facts.CustomCertified {
-		if row == nil || row.Owner != tlsNamespaceSystemHost || row.SidecarId != sidecarId ||
-			!now.Before(row.NotAfter) {
+		if row == nil || row.SidecarId != sidecarId || !now.Before(row.NotAfter) {
+			continue
+		}
+		if row.Owner == TlsListenCustomNameAnyOwner {
+			names[tlsNamespaceSystemHost+"."+row.Name] = true
+			continue
+		}
+		if row.Owner != tlsNamespaceSystemHost {
 			continue
 		}
 		domain, ok := strings.CutPrefix(row.Name, tlsNamespaceSystemHost+".")

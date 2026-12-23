@@ -845,6 +845,22 @@ func (self *ApprovalWorld) Approve(ctx context.Context, approvalId sidecar.Id, u
 	return self.Deliver(ctx, approvalId, decision)
 }
 
+// The phone's decision denying the request filed under approvalId, delivered through the log, and the inbox polled.
+func (self *ApprovalWorld) Deny(ctx context.Context, approvalId sidecar.Id) error {
+	request := self.log.Request(approvalId)
+	if request == nil {
+		return fmt.Errorf("no request filed under approval %s", approvalId)
+	}
+	denial := self.decisionOf(request, 0, time.UnixMilli(request.Request.GetNotAfterMillis()), self.Phone.MemberId,
+		protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, self.State().Pin())
+	denial.Decision = uint32(protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY)
+	decision, err := approvalWorldSigned(self.Phone, bridge.SignedType_SIGNED_APPROVAL_DECISION, denial)
+	if err != nil {
+		return err
+	}
+	return self.Deliver(ctx, approvalId, decision)
+}
+
 // decision, a Signed as stored, delivered as the first decision in approvalId's log, and the inbox polled.
 func (self *ApprovalWorld) Deliver(ctx context.Context, approvalId sidecar.Id, decision []byte) error {
 	parsed, err := sidecar.ParseStoredApprovalDecision(decision)

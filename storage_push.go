@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // A held store's ServiceHost.Push (§11.13.1's hints row, D-EVS-74; §6.8's local stores, D-PROTO-24): a Community
 // store belongs to no owning service, so its holder sends its own hints, the topics, kinds and bytes hosted evs and

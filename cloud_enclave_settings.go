@@ -13,14 +13,16 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 
 	"google.golang.org/protobuf/proto"
 )
 
-// The hex digits of the stack's id in the name of an agents' enclave the person did not name.
+// The hex digits of the stack's id in the name of an agents' enclave the person did not name: its last, which are drawn.
+// Its first are the time it was made, the same for every stack of one minute.
 const cloudEnclaveNameDigitCount = 8
 
-// The name of a new stack's enclave: the person's, else its cloud's with the start of the stack's id. Refused before
+// The name of a new stack's enclave: the person's, else its cloud's with the end of the stack's id. Refused before
 // anything is made where it is no single word, another enclave of the member has it, or the plan is no agents' enclave's.
 func (self *CloudWizard) enclaveName(ctx context.Context, plan *CloudPlan, stackId Id, name string) (string, error) {
 	if plan.Kind != CloudKindAgentsEnclave {
@@ -33,7 +35,8 @@ func (self *CloudWizard) enclaveName(ctx context.Context, plan *CloudPlan, stack
 		return "", cloudRefusal(CloudCodeNotOffered, "this device keeps no enclave's settings")
 	}
 	if name == "" {
-		name = plan.Cloud + "-" + hex.EncodeToString(stackId[:])[:cloudEnclaveNameDigitCount]
+		digits := hex.EncodeToString(stackId[:])
+		name = plan.Cloud + "-" + digits[len(digits)-cloudEnclaveNameDigitCount:]
 	}
 	if !enclaveLaunchWord(name) {
 		return "", cloudRefusal(CloudCodeInvalid, "an enclave's name is one word")
@@ -70,10 +73,15 @@ func (self *cloudCreateRun) enclaveSettings(ctx context.Context, record *CloudSt
 	}
 	if read.File != nil {
 		// written by a pass whose sealing or sending failed: the incarnation takes that very file
-		if last := cloudEnclaveIncarnation(read.File, record); last == nil || *last.SidecarId != verified.SidecarId {
+		if last := cloudEnclaveIncarnation(read.File, record); last != nil && *last.SidecarId == verified.SidecarId {
+			return MarshalEnclaveSettingsFile(read.File, store.settings)
+		}
+		// a restart's incarnation joins the ones before it, and everything else the member set there stays
+		if record.Prior == nil || (0 < len(read.File.Incarnations) &&
+			record.incarnation() <= read.File.Incarnations[len(read.File.Incarnations)-1].Incarnation) {
 			return nil, ErrEnclaveSettingsConflict
 		}
-		return MarshalEnclaveSettingsFile(read.File, store.settings)
+		file = read.File
 	}
 	incarnation := &EnclaveProvisionState{
 		Incarnation: verified.Enclave.Bootstrap.GetIncarnation(), Step: EnclaveStepAdmitted, Tries: 1, EffectKey: self.effectKey,
@@ -90,8 +98,15 @@ func (self *cloudCreateRun) enclaveSettings(ctx context.Context, record *CloudSt
 	if err != nil {
 		return nil, fmt.Errorf("%w: the verified chip", ErrCloudEnclaveInvalid)
 	}
-	file.Label, file.Egress = verified.Enclave.Result.GetLabel(), string(EnclaveEgressAuto)
-	file.Incarnations = []*EnclaveProvisionState{incarnation}
+	// a resize since the last incarnation shows here
+	file.Shape, file.Label = record.Shape, verified.Enclave.Result.GetLabel()
+	if file.Egress == "" {
+		file.Egress = string(EnclaveEgressAuto)
+	}
+	file.Incarnations = append(file.Incarnations, incarnation)
+	if over := len(file.Incarnations) - max(store.settings.SettingsIncarnationMaxCount, 1); 0 < over {
+		file.Incarnations = slices.Clone(file.Incarnations[over:])
+	}
 	file.AddChipId(chipId, store.settings)
 	data, err := MarshalEnclaveSettingsFile(file, store.settings)
 	if err != nil {

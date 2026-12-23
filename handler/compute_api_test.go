@@ -172,6 +172,7 @@ func TestComputeApiFrameChecksRightsBeforeHandlers(t *testing.T) {
 		{label: "an unconsented device's spend view", method: http.MethodGet, path: "/compute/spend", caller: unconsented, code: ComputeApiRefusalConsentedDeviceRequired},
 		{label: "a tagged sidecar's charges", method: http.MethodGet, path: "/compute/charges", caller: taggedMember, code: ComputeApiRefusalMayNotSee},
 		{label: "an agent's balance", method: http.MethodGet, path: "/compute/balance", caller: agent, code: ComputeApiRefusalCredentialRefused},
+		{label: "an enclave's balance", method: http.MethodGet, path: "/compute/balance", caller: enclave, code: ComputeApiRefusalMayNotSee},
 		{label: "a Member's refund", method: http.MethodPost, path: "/compute/refund", caller: testComputeMemberDevice(bridge.MemberRole_MEMBER_ROLE_MEMBER), code: ComputeApiRefusalRoleRequired},
 		{label: "an Admin's refund", method: http.MethodPost, path: "/compute/refund", caller: testComputeMemberDevice(bridge.MemberRole_MEMBER_ROLE_ADMIN), code: ComputeApiRefusalRoleRequired},
 		{label: "a Member's acceptance", method: http.MethodPost, path: "/compute/terms", caller: testComputeMemberDevice(bridge.MemberRole_MEMBER_ROLE_MEMBER), code: ComputeApiRefusalRoleRequired},

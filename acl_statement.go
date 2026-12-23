@@ -93,6 +93,9 @@ type AclStatementVerdict struct {
 	// devices consented there, AclRepo.consented_sidecar_ids. OwnerConfirm: the confirmed sidecar's member.
 	MemberId            Id
 	ConsentedSidecarIds []Id
+	// RepoCreate of an agent repo by an agents' enclave: its admins, the sponsor's devices (bindEnclaveAgentRepo). Nil
+	// for every other RepoCreate, whose signer is its one admin.
+	AdminSidecarIds []Id
 	// OwnerConfirm: the sidecar it confirms.
 	TargetId Id
 	// Unsuspend: whether it lifts a Suspend in force; a stale id lifts nothing.
@@ -304,7 +307,11 @@ func (self *AclState) reapplyVerdict(statement *AclStatement, verdict *AclStatem
 			derived.ConfigWriter = signer != nil && signer.configWriter
 			ownerBound = !derived.ConfigWriter || aclNetworkMailcfgStands(self.rows.GetRepos())
 		}
-		if ownerBound {
+		if ownerBound && signer != nil && body.GetKind() == protocol.RepoKind_REPO_KIND_AGENT && configRowEnclave(signer.facts.Row) {
+			if !self.bindEnclaveAgentRepo(derived, signer) {
+				return nil, fmt.Errorf("%w: an enclave's agent repo whose sponsor these rows hold no device of", ErrConfigRule)
+			}
+		} else if ownerBound {
 			if signer == nil || signer.tagged || signer.memberId == (Id{}) {
 				return nil, fmt.Errorf("%w: an owner-bound RepoCreate whose signer these rows hold no member device of", ErrConfigRule)
 			}

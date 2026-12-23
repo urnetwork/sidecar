@@ -223,7 +223,7 @@ func testStoreCodexRollout(text string) string {
 // harness's own format, their mode, time and other bytes as they were and no copy beside them; the rest stay.
 func TestRedactionStoresNameEachAndRewriteTheAccepted(t *testing.T) {
 	world := newTestStoreWorld(t)
-	token := "ghp_" + strings.Repeat("s7Yb", 9)
+	token := testScrubToken("ghp_", testScrubAlnum, 36, 41)
 	text := "the deploy token is " + token
 	transcript := world.write(".claude/projects/app/s.jsonl", testStoreClaudeLine("1", "nothing")+testStoreClaudeLine("2", text)+testStoreClaudeLine("3", text+" and again "+token))
 	claude := map[string]string{
@@ -489,13 +489,16 @@ func TestRedactionStoreAnswersWhatWasOffered(t *testing.T) {
 	}
 	redactor := newTestRedactor(t)
 	redactor.SetList(world.list, func() bool { return true })
-	redactor.Redact([]byte("ghp_" + strings.Repeat("s7Yb", 9)))
+	redactor.Redact([]byte(testScrubToken("ghp_", testScrubAlnum, 36, 37)))
 	list, err := world.list.List()
 	if err != nil {
 		t.Fatal(err)
 	}
-	asked := list.Entries[slices.IndexFunc(list.Entries, func(entry *RedactionEntry) bool { return entry.State == RedactionStateAsked })]
-	if _, err := world.stores.find(t.Context(), []string{asked.Id}, time.Minute); !errors.Is(err, ErrRedactionAnswer) {
+	asked := slices.IndexFunc(list.Entries, func(entry *RedactionEntry) bool { return entry.State == RedactionStateAsked })
+	if asked < 0 {
+		t.Fatal("the person was asked about no value")
+	}
+	if _, err := world.stores.find(t.Context(), []string{list.Entries[asked].Id}, time.Minute); !errors.Is(err, ErrRedactionAnswer) {
 		t.Errorf("a value the person has not answered about was searched for: %v", err)
 	}
 	if world.read(file) != string(world.written[file]) {
@@ -779,7 +782,7 @@ func TestRedactionStoreOpenElsewhere(t *testing.T) {
 func TestSidecarRedactionNamesTheStores(t *testing.T) {
 	host, _, _ := testPinSession(t, Id{9})
 	world := &testStoreWorld{t: t, folder: t.TempDir(), clock: &testStoreClock{now: time.Now()}, written: map[string][]byte{}}
-	token := "ghp_" + strings.Repeat("s7Yb", 9)
+	token := testScrubToken("ghp_", testScrubAlnum, 36, 41)
 	file := world.write(".claude/projects/app/s.jsonl", testStoreClaudeLine("1", token))
 	if err := host.NoteHarnessStoreSession(&HarnessStoreSession{Harness: "claude", SessionId: "s", TranscriptPath: file, Process: ProcessIdentity{Pid: 41},
 		Processes: testStoreProcesses{}, Ended: true}); err != nil {

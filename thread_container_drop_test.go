@@ -496,3 +496,34 @@ func TestThreadContainerWorkIsTheThreadsOwn(t *testing.T) {
 		}
 	}
 }
+
+// A container's Git reaches a repository by the network's id alone, and the person's device lists the same one by the
+// network's label. A Finish takes both, and no other network's and no other repository's address.
+func TestThreadContainerOriginIsTheListedRepository(t *testing.T) {
+	network, repo := NewId(), NewId()
+	address := func(name string, id Id) string { return (&GitRemoteUrl{Network: name, RepoId: id}).String() }
+	for _, variant := range []struct {
+		name    string
+		origin  string
+		listed  string
+		network Id
+		want    bool
+	}{
+		{name: "the network's id, listed by its label", origin: address(network.String(), repo), listed: address("dana", repo), network: network, want: true},
+		{name: "the label itself", origin: address("dana", repo), listed: address("dana", repo), network: network, want: true},
+		{name: "a network with no label", origin: address(network.String(), repo), listed: address(network.String(), repo), network: network, want: true},
+		{name: "another label", origin: address("mallory", repo), listed: address("dana", repo), network: network},
+		{name: "another network's id", origin: address(NewId().String(), repo), listed: address("dana", repo), network: network},
+		{name: "another repository", origin: address(network.String(), NewId()), listed: address("dana", repo), network: network},
+		{name: "no listed address", origin: address(network.String(), repo), network: network},
+		{name: "a device of no network", origin: address(Id{}.String(), repo), listed: address("dana", repo)},
+	} {
+		remote, err := ParseGitRemoteUrl(variant.origin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if taken := threadContainerOriginListed(remote, variant.listed, variant.network); taken != variant.want {
+			t.Errorf("%s: taken %t", variant.name, taken)
+		}
+	}
+}
