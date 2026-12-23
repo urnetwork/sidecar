@@ -97,25 +97,26 @@ func TestPrivacyChunksFindInEachItemOfARepeatedBody(t *testing.T) {
 	if len(bodies) != 1 {
 		t.Errorf("one body given %d times is held %d times", len(engines), len(bodies))
 	}
-	sources := func(capture *PrivacyCapture) []string {
-		found := []string{}
+	found := func(capture *PrivacyCapture) (findings []PrivacyFinding, sources []string) {
 		for _, finding := range capture.Scan() {
-			if finding.Offset != 7000 || finding.Needle != "statement key" {
-				t.Errorf("found %s", finding)
+			findings = append(findings, *finding)
+			// random bytes may open as a view too, in which the key is found once more
+			if finding.View == "" && finding.Offset == 7000 && finding.Needle == "statement key" {
+				sources = append(sources, finding.Source)
 			}
-			found = append(found, finding.Source)
 		}
-		return found
+		return findings, sources
 	}
-	want := []string{}
+	wantSources := []string{}
 	for _, engine := range engines {
-		want = append(want, engine+" response body")
+		wantSources = append(wantSources, engine+" response body")
 	}
-	if got := sources(whole); !slices.Equal(got, want) {
-		t.Errorf("whole bodies: found in %v, want %v", got, want)
+	want, sources := found(whole)
+	if !slices.Equal(sources, wantSources) {
+		t.Errorf("whole bodies: the key is found in %v, want %v", sources, wantSources)
 	}
-	if got := sources(chunked); !slices.Equal(got, want) {
-		t.Errorf("chunked bodies: found in %v, want %v", got, want)
+	if got, _ := found(chunked); !slices.Equal(got, want) {
+		t.Errorf("chunked bodies: found %v, whole ones %v", got, want)
 	}
 }
 
