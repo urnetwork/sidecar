@@ -207,6 +207,42 @@ func TestRemoteHarnessListIsReadAgainUnderALaterConfiguration(t *testing.T) {
 	}
 }
 
+// A clock whose first reading runs what the test plans.
+type hookedTestClock struct {
+	fixedClock
+	first func()
+}
+
+// The fixed time, after what the test planned.
+func (self *hookedTestClock) Now() time.Time {
+	if first := self.first; first != nil {
+		self.first = nil
+		first()
+	}
+	return self.fixedClock.Now()
+}
+
+// IMP-13. This device's other work takes the enrollment's lock while its
+// devices are read. The read answers that it met a lock and not that the
+// person is refused, so the list waits for the lock and is read again.
+func TestRemoteHarnessListTellsABusyCheckFromARefusal(t *testing.T) {
+	core, net := testRemoteHarnessController(t)
+	net.registerRemoteHarnessKey(net.admitRemoteHarnessDevice("desktop"), "desktop", bridge.KeyPurpose_KEY_PURPOSE_SSH)
+	core.clock = &hookedTestClock{fixedClock: core.clock.(fixedClock), first: core.enrollLock.Lock}
+	rows, err := core.RemoteHarnessesForMember(t.Context(), net.member)
+	core.enrollLock.Unlock()
+	var busy *memberTeamScopeBusy
+	if rows != nil || !errors.As(err, &busy) || !errors.Is(err, ErrMemberTeamScopeRefused) {
+		t.Fatalf("a read whose last check met a held lock: %+v, %v", rows, err)
+	}
+	if err := busy.wait(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := core.RemoteHarnessList(t.Context()); err != nil || len(list.Harnesses) != 1 {
+		t.Fatalf("the list once the lock is free: %+v, %v", list, err)
+	}
+}
+
 // Bind a member's existing session to an in-process link. Detaching the
 // verified host invalidates its registration before another operation.
 func TestRemoteHarnessesAttachDevice(t *testing.T) {
