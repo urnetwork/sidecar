@@ -186,17 +186,35 @@ func (self *MailClient) removeDraft(draftId Id) error {
 	return nil
 }
 
-// Takes the files of drafts that are not kept, which an app left behind as it closed, and none of a draft that this run
+// Takes the files that no kept draft names, which an app left behind as it closed, and none of a draft that this run
 // attached to.
 func (self *MailClient) sweepDraftFiles(drafts []*MailDraft) error {
 	files, err := self.store.List(mailDraftFilePrefix)
 	if err != nil {
 		return err
 	}
+	kept, err := self.store.List(mailDraftPrefix)
+	if err != nil {
+		return err
+	}
+	// one that does not read says of no file that it is not its own
+	unread := map[Id]bool{}
+	for _, file := range kept {
+		if draftId, err := ParseId(strings.TrimPrefix(file.Name, mailDraftPrefix)); err == nil {
+			unread[draftId] = true
+		}
+	}
+	named := map[string]bool{}
+	for _, draft := range drafts {
+		delete(unread, draft.Id)
+		for _, file := range draft.Files {
+			named[mailDraftFileName(draft.Id, file.Id)] = true
+		}
+	}
 	for _, file := range files {
 		idText, _, _ := strings.Cut(strings.TrimPrefix(file.Name, mailDraftFilePrefix), "/")
 		draftId, err := ParseId(idText)
-		if err != nil || slices.ContainsFunc(drafts, func(draft *MailDraft) bool { return draft.Id == draftId }) {
+		if err != nil || named[file.Name] || unread[draftId] {
 			continue
 		}
 		attached := func() bool {

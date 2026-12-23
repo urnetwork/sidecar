@@ -31,6 +31,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // The methods.
@@ -42,6 +43,10 @@ const (
 	// A remote-mode app's SidecarMail.Send.
 	DaemonMethodMailSend = "mail.send"
 )
+
+// The longest one mail.send with files takes: 20 min, all that a message takes (MailSendSettings.MessageMaxByteCount)
+// over a line of about 350 kbit/s.
+const daemonMailSendFilesTimeout = 20 * time.Minute
 
 // mail.check_send's and mail.send's params: a draft's fields, as MailSendArgs holds them, and the call's network.
 type DaemonMailDraftParams struct {
@@ -274,6 +279,13 @@ func DaemonMailSendMethods(backends *DaemonMailSendBackends) []*DaemonMethod {
 				args, err := draftOf(call)
 				if err != nil {
 					return nil, err
+				}
+				if 0 < len(args.Files) {
+					// its files take as long as the line does, which the request's own bound is not for
+					defer daemonPersonWait(ctx)()
+					var cancel context.CancelFunc
+					ctx, cancel = context.WithTimeout(ctx, daemonMailSendFilesTimeout)
+					defer cancel()
 				}
 				result, err := sendOf(ctx, call.Sidecar, args)
 				var pending *ApprovalPendingError
