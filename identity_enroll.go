@@ -99,7 +99,7 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 		if credential.ChildJwt != "" || credential.AuthKey != "" || credential.Bundle != nil {
 			return fmt.Errorf("%w: a child enrollment takes its mint alone", ErrSidecarApiArgs)
 		}
-		return self.enrollChild(ctx, credential)
+		return self.enrollChild(ctx, credential, invite)
 	}
 	if credential.ChildJwt != "" {
 		return ErrSidecarEnrollChild

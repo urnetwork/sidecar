@@ -432,6 +432,11 @@ func (self *urDaemonNetwork) enroll(ctx context.Context, credential *sidecar.Sid
 // §5.8's pair (CORE-M8-02): the child's token goes to the hosted Sidecar of its network, else the unenrolled one, which
 // then joins the registry under that network, as an enrollment's does. The reply names no token.
 func (self *urDaemonNetwork) PairChild(ctx context.Context, childJwt string) (*sidecar.DaemonPairReply, error) {
+	return self.PairChildJoining(ctx, childJwt, "")
+}
+
+// PairChild for a person whose app accepted the invite link invite, empty for none (sidecar.DaemonPairJoinTarget).
+func (self *urDaemonNetwork) PairChildJoining(ctx context.Context, childJwt string, invite string) (*sidecar.DaemonPairReply, error) {
 	self.enrollLock.Lock()
 	defer self.enrollLock.Unlock()
 	if self.daemon == nil {
@@ -449,7 +454,7 @@ func (self *urDaemonNetwork) PairChild(ctx context.Context, childJwt string) (*s
 			return nil, err
 		}
 	}
-	if err := target.Pair(ctx, childJwt); err != nil {
+	if err := target.PairJoining(ctx, childJwt, invite); err != nil {
 		return nil, err
 	}
 	if !hosted {

@@ -4,8 +4,10 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -361,12 +363,119 @@ func TestSidecarJwtMemberReadsTheMembership(t *testing.T) {
 	}
 }
 
+// The device enrolled as memberId's by inviter's link: its first binding carried the join, which verifies under the link's
+// secret, nothing of the link was sent but the invite's id, and the device's anchor is the link's.
+func requireTestJoined(t *testing.T, world *testEnrollWorld, inviter *testInviteJoin, memberId Id) {
+	t.Helper()
+	fragment := inviter.invite.Fragment()
+	identity := world.sidecar.currentIdentity()
+	bind := &sidecarBindWire{}
+	func() {
+		world.api.stateLock.Lock()
+		defer world.api.stateLock.Unlock()
+		for index, path := range world.api.paths {
+			if path == "/sidecar/bind" {
+				if err := json.Unmarshal(world.api.bodies[index], bind); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}()
+	if bind.InviteJoin == nil || bind.InviteJoin.InviteId != inviter.invite.InviteId() {
+		t.Fatalf("the binding went with join %+v", bind.InviteJoin)
+	}
+	if err := VerifyMemberInviteJoin(fragment, &MemberInviteJoin{
+		NetworkId: world.api.networkId, InviteId: inviter.invite.InviteId(), SidecarId: identity.SidecarId, IdentityPublicKey: identity.IdentityPublicKey, MemberId: memberId,
+	}, bind.InviteJoin.Mac); err != nil {
+		t.Errorf("the join as posted: %v", err)
+	}
+	sent := world.api.everythingSent()
+	_, secretText, _ := strings.Cut(inviter.link, memberInviteFragmentSeparator)
+	for name, secret := range map[string]string{"the bearer": inviter.invite.Bearer(), "the link's client-only part": secretText, "the join secret": string(fragment.JoinSecret)} {
+		if strings.Contains(sent, secret) {
+			t.Errorf("%s was sent", name)
+		}
+	}
+	anchor, err := world.sidecar.Anchor()
+	if err != nil || !bytes.Equal(anchor.GenesisSha256, fragment.GenesisSha256) {
+		t.Errorf("the device's anchor is not the link's: %v", err)
+	}
+}
+
+// An app's device joins by its invite as a child of its own client, and a paired daemon by the one its app brings: the
+// same join, anchor and secrets as with an auth key. A bind that got no answer goes again with the same join.
+func TestChildAndPairedDevicesJoinByAnInvite(t *testing.T) {
+	inviter := newTestInviteJoin(t, bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	memberId, parentId := NewId(), NewId()
+	childToken := func(world *testEnrollWorld, clientId Id, member bool) string {
+		marks := `"strict_exp":true,"admin_refused":true`
+		if member {
+			marks += fmt.Sprintf(`,"member_id":%q`, memberId)
+		}
+		return testPairChildTokenMarked(world.api.networkId, clientId, marks)
+	}
+	credential := func(world *testEnrollWorld, clientId Id, member bool) *SidecarEnrollCredential {
+		return &SidecarEnrollCredential{Invite: inviter.link, ParentClientId: parentId,
+			MintChild: func(ctx context.Context, clientPublicKey []byte) (*SidecarAuthClientResult, error) {
+				return &SidecarAuthClientResult{ByClientJwt: childToken(world, clientId, member), ClientId: clientId, AdminRefused: true, StrictExp: true}, nil
+			}}
+	}
+
+	world := newTestEnrollWorld(t)
+	if err := world.sidecar.Enroll(t.Context(), credential(world, NewId(), false)); !errors.Is(err, ErrMemberInviteJoinRefused) {
+		t.Errorf("an app signed in to no Team: %v", err)
+	}
+	if paths := world.api.requestedPaths(); slices.Contains(paths, "/sidecar/bind") {
+		t.Fatalf("a device that joined nothing was bound: %v", paths)
+	}
+	func() {
+		world.api.stateLock.Lock()
+		defer world.api.stateLock.Unlock()
+		world.api.loseBindReply = true
+	}()
+	clientId := NewId()
+	if err := world.sidecar.Enroll(t.Context(), credential(world, clientId, true)); err == nil {
+		t.Fatal("an enrollment whose bind got no answer succeeded")
+	}
+	if err := world.sidecar.Enroll(t.Context(), credential(world, clientId, true)); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+	requireTestJoined(t, world, inviter, memberId)
+	joins := map[string]bool{}
+	func() {
+		world.api.stateLock.Lock()
+		defer world.api.stateLock.Unlock()
+		for index, path := range world.api.paths {
+			if path == "/sidecar/bind" {
+				joins[string(world.api.bodies[index])] = true
+			}
+		}
+	}()
+	if len(joins) != 1 {
+		t.Errorf("the binding went again as %d different requests", len(joins))
+	}
+	if err := world.sidecar.Enroll(t.Context(), credential(world, NewId(), true)); !errors.Is(err, ErrMemberInviteEnrollment) {
+		t.Errorf("an enrolled device joins again: %v", err)
+	}
+
+	paired := newTestEnrollWorld(t)
+	if err := paired.sidecar.PairJoining(t.Context(), childToken(paired, NewId(), true), inviter.link); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, paired.sidecar, atStatus(SidecarStateOffline, 1))
+	requireTestJoined(t, paired, inviter, memberId)
+	// a sidecar that holds the network keeps its admission, whatever its app brings
+	if err := paired.sidecar.PairJoining(t.Context(), childToken(paired, NewId(), true), inviter.link); err != nil {
+		t.Errorf("a paired device pairs again: %v", err)
+	}
+}
+
 // The enrollment sends the join beside the binding and neither the bearer nor the join secret, records the link's
 // genesis as its anchor, and refuses, before anything is sent, a link cut short or a credential an invite does not go
 // with.
 func TestEnrollJoinsByItsInvite(t *testing.T) {
 	inviter := newTestInviteJoin(t, bridge.MemberRole_MEMBER_ROLE_MEMBER)
-	fragment := inviter.invite.Fragment()
 
 	world := newTestEnrollWorld(t)
 	setMember := func(memberId *Id) {
@@ -416,38 +525,7 @@ func TestEnrollJoinsByItsInvite(t *testing.T) {
 		t.Fatal(err)
 	}
 	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
-	identity := world.sidecar.currentIdentity()
-	bind := &sidecarBindWire{}
-	func() {
-		world.api.stateLock.Lock()
-		defer world.api.stateLock.Unlock()
-		for index, path := range world.api.paths {
-			if path == "/sidecar/bind" {
-				if err := json.Unmarshal(world.api.bodies[index], bind); err != nil {
-					t.Fatal(err)
-				}
-			}
-		}
-	}()
-	if bind.InviteJoin == nil || bind.InviteJoin.InviteId != inviter.invite.InviteId() {
-		t.Fatalf("the binding went with join %+v", bind.InviteJoin)
-	}
-	if err := VerifyMemberInviteJoin(fragment, &MemberInviteJoin{
-		NetworkId: world.api.networkId, InviteId: inviter.invite.InviteId(), SidecarId: identity.SidecarId, IdentityPublicKey: identity.IdentityPublicKey, MemberId: memberId,
-	}, bind.InviteJoin.Mac); err != nil {
-		t.Errorf("the join as posted: %v", err)
-	}
-	sent := world.api.everythingSent()
-	_, secretText, _ := strings.Cut(inviter.link, memberInviteFragmentSeparator)
-	for name, secret := range map[string]string{"the bearer": inviter.invite.Bearer(), "the link's client-only part": secretText, "the join secret": string(fragment.JoinSecret)} {
-		if strings.Contains(sent, secret) {
-			t.Errorf("%s was sent", name)
-		}
-	}
-	anchor, err := world.sidecar.Anchor()
-	if err != nil || !bytes.Equal(anchor.GenesisSha256, fragment.GenesisSha256) {
-		t.Errorf("the device's anchor is not the link's: %v", err)
-	}
+	requireTestJoined(t, world, inviter, memberId)
 }
 
 // Api's answer of a join is read whole or not at all.
