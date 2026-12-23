@@ -447,6 +447,10 @@ type mailRemoteBurnerEffect struct {
 // burner limit among them, read as ErrMailBurnerLimit. The receiver away leaves the use uncertain, and a retry under
 // the same key draws the same labels, so it makes no second burner.
 func (self *mailRemoteBurnerEffect) Run(ctx context.Context, effectKey []byte) ([]byte, error) {
+	if len(effectKey) == 0 {
+		// a standing grant's use, which keeps no key of the gate's: the receiver takes no act without one
+		effectKey = mailSendStandingEffectKey()
+	}
 	reply, err := self.call.act(ctx, MailRemoteCallBurnerCreate, &mailRemoteBurnerCreateRequest{Site: self.site, EffectKey: effectKey})
 	if err != nil {
 		switch {
