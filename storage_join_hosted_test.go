@@ -140,6 +140,13 @@ func TestAnIslandJoinsTheHostedLogOfAnotherStore(t *testing.T) {
 		t.Fatalf("confirmed and not admitted: %+v", status)
 	}
 	stays("before the admission")
+	// its own store still serves it, open on its disk
+	component := newTestStorageComponent(t, device.sidecar, false)
+	device.sidecar.leg = &sidecarConnectLeg{sidecar: device.sidecar, components: []SidecarComponent{component}}
+	component.Opened(&SidecarStoreEnv{NetworkId: world.net.networkId, Log: device.sidecar.log})
+	if component.Service() == nil {
+		t.Fatal("the island is not open before the join")
+	}
 
 	world.net.admitDevice(world.net.owner, joiner, 0)
 	hosted.publish(world.net)
@@ -159,6 +166,11 @@ func TestAnIslandJoinsTheHostedLogOfAnotherStore(t *testing.T) {
 	if merge.Whole || merge.Reason != SidecarMigrationUpgrade || merge.State != SidecarMigrationPending || len(merge.Repos) != 1 || merge.Repos[0].RepoId != repoId ||
 		!bytes.Equal(merge.Source.GenesisSha256, islandGenesis) || len(merge.Destinations) != 1 || !storageMoveSameRef(merge.Destinations[0], inUse) {
 		t.Fatalf("the island's merge: %+v", merge)
+	}
+	// the plan's mode did not move, the store in use did: the island closes and opens again as the merge's source,
+	// where the merge finds the key service whose writes it freezes
+	if component.Service() != nil || component.heldSource(device.sidecar, merge.Source) == nil {
+		t.Fatal("the island the device left is not open as its merge's source")
 	}
 
 	// it joined once: no further look, and a restart follows the hosted log from the pin the join verified
