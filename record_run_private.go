@@ -13,6 +13,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -177,6 +178,29 @@ func (self *RunPrivateTally) ask(callId string, count uint64) {
 	self.InputsAsked += count
 }
 
+// Counts the stand-ins of a call that its caller holds open as asked, for as long as this process lives.
+func (self *RunPrivateTally) hold(callId string, count uint64) {
+	self.ask(callId, count)
+	storeId := self.storeId
+	at := slices.IndexFunc(self.Waiting, func(wait RunPrivateWait) bool { return wait.CallId == callId })
+	self.Waiting[at].HeldBy = &storeId
+}
+
+// Counts as declined every held call whose process ended with its dialog open: its caller went with it, and nobody can
+// answer it any more.
+func (self *RunPrivateTally) endLost(storeId Id) {
+	if self == nil {
+		return
+	}
+	self.Waiting = slices.DeleteFunc(self.Waiting, func(wait RunPrivateWait) bool {
+		lost := wait.HeldBy != nil && *wait.HeldBy != storeId
+		if lost {
+			self.InputsDeclined += wait.Count
+		}
+		return lost
+	})
+}
+
 // Counts what became of the call's stand-ins. A call that waited for no one had none asked.
 func (self *RunPrivateTally) settle(callId string, answered bool) {
 	at := slices.IndexFunc(self.Waiting, func(wait RunPrivateWait) bool { return wait.CallId == callId })
@@ -197,6 +221,43 @@ func (self *RunStore) CountPrivate(ctx context.Context, runId Id, count func(tal
 		if run.Private == nil {
 			run.Private = &RunPrivateTally{}
 		}
+		run.Private.storeId = self.storeId
+		run.Private.endLost(self.storeId)
 		count(run.Private)
 	})
+}
+
+// The run's file with its tally as this process knows it.
+func (self *RunStore) counted(runId Id) (*RunFile, error) {
+	run, err := self.Get(runId)
+	if err == nil {
+		run.Private.endLost(self.storeId)
+	}
+	return run, err
+}
+
+// Has counted called after each count of a held call, until the answer is called.
+func (self *RunStore) onCounted(counted func(runId Id)) (remove func()) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	id := self.countedNext
+	self.countedNext += 1
+	self.countedCallbacks[id] = counted
+	return func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		delete(self.countedCallbacks, id)
+	}
+}
+
+// Tells every onCounted callback of runId.
+func (self *RunStore) tellCounted(runId Id) {
+	callbacks := func() []func(runId Id) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return slices.Collect(maps.Values(self.countedCallbacks))
+	}()
+	for _, counted := range callbacks {
+		counted(runId)
+	}
 }

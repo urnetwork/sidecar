@@ -10,7 +10,8 @@
 //	format 2   §11.6's format 2 for the store's network, and v1's purge and drop modes: off and observe until the person
 //	           who holds the store, its operator, turns them on (SetStorageFormat2, kept in storage.state), as an
 //	           operator's edit does the hosted file's; SetFormat2 moves them while the store is open, and the engines,
-//	           which ask on each request, follow at once
+//	           which ask on each request, follow at once. History a migration or a recovery brings is taken either way
+//	           (TakesFormat2History)
 //	reseed     on while an inbound migration runs into the store (BeginInbound): a migration's destination takes the
 //	           source's history through evs's and gkm's re-seed mode, for repos placed arriving under its id
 //	           (§11.13.1's copy row; §11.12's Migration), and nothing else turns it on, since a holder's site loss is
@@ -118,6 +119,13 @@ func (self *StorageGates) Format2() Format2Gate {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.format2
+}
+
+var _ Format2HistoryGates = (*StorageGates)(nil)
+
+// A held store takes format-2 history with its format 2 off too.
+func (self *StorageGates) TakesFormat2History() bool {
+	return true
 }
 
 // Moves format 2 and its modes for the store's network, for every request and job that asks from now on. Answers

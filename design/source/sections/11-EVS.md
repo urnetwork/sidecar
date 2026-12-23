@@ -1984,6 +1984,9 @@ import      ur evs import <dir> [<ref>]: a repo admin's daemon fetches <dir>'s h
 who       a device's own registered SSH key alone (KeyRegister, purpose ssh; DESIGN-COMPUTE.md §12.5), live, of a
           standing sidecar; a member's sshsig key signs commits and opens nothing here. The verified config is asked
           at the handshake and again as each command starts
+ends      the config is asked again of what runs at each entry the daemon's follower applies, and each
+          Local.GitSshRecheckInterval, 1 min, for a right that ends by its time: a revoked device's connection
+          closes, and a command its key may no longer run, a push held open included, ends and starts no hook
 fetch     git-upload-pack: a device the config lets read the repo now, whoever's it is; this device must read it still
 push      git-receive-pack: this device signs the push as its own, so only a member device of this device's own
           member, neither ephemeral nor paired, and both must be writers. Another person's device writes from its own
@@ -1991,7 +1994,9 @@ push      git-receive-pack: this device signs the push as its own, so only a mem
 opens     once a mount names a directory and another device could fetch it with a registered key: until then the port
           stays closed, `ur mount` says why, and the daemon opens it as its follower applies the first such key
 wire      ML-KEM-768 with X25519 alone (OpenSSH 9.9 and later); a handshake ends within the evs request timeout, and
-          at most Local.GitSshConnCount connections, 32, stand at once
+          at most Local.GitSshConnCount connections, 32, stand at once, each with at most
+          Local.GitSshSessionCount sessions, 10. An accept that fails for now, as while the daemon is out of
+          descriptors, waits Local.AcceptRetryDelay, 100 ms, at every local service, and ends none
 ```
 
 **Refs (D-EVS-28):**
@@ -3423,9 +3428,15 @@ deletes   on alone deletes nothing: the purge counts what it would delete and a 
           question names each deletion as for good
 off       `ur storage format2 off` refuses new format-2 pushes and stops both deletions; what is written stays
           readable, since nothing lowers a repo's format (11.6)
-kept      in the holder's storage.state, in force at once with no restart. It is that holder's alone: a store that
-          moves to another device starts there with format 2 off until that device's person turns it on, and its
-          format-2 repos stay readable meanwhile
+kept      in the holder's storage.state, in force at once with no restart, one made while the store opens included. It
+          is that holder's alone, and that store's: a store that moves to another device starts there with format 2
+          off until that device's person turns it on, and a choice made for a device's island does not reach the
+          network's store it holds later, nor the other way. Off is taken as long as the store is open here, a move
+          away from it included, so a deletion can always be stopped
+history   a repo at format 2 comes into a held store whole with format 2 off there too: a move, a merge and a recovery
+          bring its history and its kind-5 uploads past the gate, which judges only new pushes, and it stays readable
+          at format 2. Into the hosted store it comes only once §19.11's gate admits the network, else 409 VERSIONING
+          (11.13's re-seed row), so `ur storage format2 on` says that such a repo can move there only then
 devices   every answer the holder's service gives a device its store admits carries X-Urnetwork-Store-Format2: `off`,
           or `on` with `purge` and `drop` after it. A device writes format 2 to a held store from the first such
           answer on, never on api's gates, and writes format 1 before one, after `off`, and to a holder of a release

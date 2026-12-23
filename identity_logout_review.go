@@ -6,8 +6,9 @@
 //
 // The review names every repo whose only copy goes with the device: each one of a Community store this device holds,
 // and each one an earlier store of this device still waits to move out of. The config repo, the directory and the
-// listeners are the network's own bookkeeping, which a new store writes again, so the review leaves them out. It also
-// counts the changes this device has not sent yet. The act names the review it confirms and is refused where the
+// listeners are the network's own bookkeeping, which a new store writes again, so the review leaves them out, and so it
+// does a vault this device's store holds nothing of: an app makes its member's vault by itself. It also counts the
+// changes this device has not sent yet. The act names the review it confirms and is refused where the
 // device would lose something else by then, so nobody confirms a loss they were not shown.
 
 package sidecar
@@ -85,7 +86,7 @@ func (self *Sidecar) ReviewLogout() (*SidecarLogoutReview, error) {
 	status := self.StorageStatus()
 	review := &SidecarLogoutReview{
 		NetworkId: identity.NetworkId, SidecarId: identity.SidecarId, Queued: status.Queued,
-		OnlyCopies: logoutOnlyCopies(identity.SidecarId, status, kinds, migrations),
+		OnlyCopies: logoutOnlyCopies(identity.SidecarId, status, kinds, migrations, self.logoutVaultEmpty),
 	}
 	review.ReviewSha256 = review.digest(identity.Generation)
 	return review, nil
@@ -107,12 +108,33 @@ func (self *Sidecar) LogoutReviewed(ctx context.Context, args *SidecarLogoutArgs
 	return self.Logout(ctx)
 }
 
-// The repos whose only copy sidecarId holds: with the current store here, every repo of the network, and whatever the
-// current store is, each repo a store here has not moved out. migrations are oldest first, so a later move decides.
-func logoutOnlyCopies(sidecarId Id, status *SidecarStorageState, kinds map[Id]protocol.RepoKind, migrations []*SidecarMigration) []SidecarLogoutRepo {
+// Whether this device's store in use lists no object of a vault, so no statement of any of its refs either. False
+// where the store does not answer that, so the review names the vault.
+func (self *Sidecar) logoutVaultEmpty(vaultId Id) bool {
+	client := self.EvsClient()
+	if client == nil {
+		return false
+	}
+	timeout := self.settings.Storage.Migrate.ProposalCountTimeout
+	if timeout <= 0 {
+		timeout = DefaultSidecarStorageSettings().Migrate.ProposalCountTimeout
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	objectCount, _, err := storageMigrateCountObjects(ctx, client, vaultId)
+	return err == nil && objectCount == 0
+}
+
+// The repos whose only copy sidecarId holds: with the current store here, every repo of the network but a vault that
+// holds nothing by vaultEmpty, and whatever the current store is, each repo a store here has not moved out. migrations
+// are oldest first, so a later move decides.
+func logoutOnlyCopies(sidecarId Id, status *SidecarStorageState, kinds map[Id]protocol.RepoKind, migrations []*SidecarMigration, vaultEmpty func(vaultId Id) bool) []SidecarLogoutRepo {
 	only := map[Id]protocol.RepoKind{}
 	if status.HolderThis {
 		for repoId, kind := range kinds {
+			if kind == protocol.RepoKind_REPO_KIND_VAULT && vaultEmpty(repoId) {
+				continue
+			}
 			only[repoId] = kind
 		}
 	}

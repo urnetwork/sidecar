@@ -177,7 +177,7 @@ func urStorageFormat2Question(params *sidecar.DaemonStorageFormat2Params) string
 	if params.Format2 != sidecar.DaemonStorageFormat2On {
 		return "Turn off storage format 2 for the store this device holds? What is written stays readable, what needs format 2 is refused from now on, and nothing more is deleted under it."
 	}
-	question := "Turn on storage format 2 for the store this device holds? A repo changes to it at the first write that needs it and never changes back, and a device with an older ur then can't read that repo until it is updated."
+	question := "Turn on storage format 2 for the store this device holds? A repo changes to it at the first write that needs it and never changes back, a device with an older ur then can't read that repo until it is updated, and it can move to URnetwork's hosted storage only once that takes format 2 for your network."
 	if params.Purge {
 		question += " Content replaced on a path whose versioning is off is deleted for good about a minute later."
 	}

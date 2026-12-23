@@ -23,6 +23,9 @@
 // which takes the next number and deletes the VM the cut off one made. Stop, start and resize wait for the update, and
 // a delete takes both VMs.
 //
+// An update also takes over from a restart that cannot end because the policy stopped pinning the VM's image: the VM
+// that restart left, which has the data disk, is then the one the update gives up.
+//
 // Google Cloud alone moves. On AWS the design has the person approve a stack update in their console, and it is not
 // built: CloudFormation has no console link that fills an update in, a volume attachment is not replaced while the
 // volume is in use, and the kept role may neither attach nor detach one. A plain indexer's update, which has no
@@ -90,21 +93,21 @@ func (self *CloudWizard) prepareUpdate(ctx context.Context, read *CloudStackRead
 	if record.Resources == nil || (record.Prior == nil && (record.Step != CloudStepDesignate || record.SidecarId == nil)) {
 		return nil, cloudRefusal(CloudCodeInvalid, "the enclave was never finished: go on with its create, or delete the stack and create it again")
 	}
-	if record.Prior != nil && !record.updating() {
-		return nil, cloudRefusal(CloudCodeConflict, "the enclave's restart is under way: go on with it first")
-	}
-	if record.updating() && record.Step == CloudStepNone && record.InviteCount == 0 {
+	if record.updating() && record.awaitsNext() && self.requestStands(ctx, record, adapter) {
 		return read, nil
 	}
 	if err := self.checkHoldsNoStore(record); err != nil {
 		return nil, err
 	}
-	if record.Prior == nil {
+	if !record.updating() {
 		newest, err := self.args.Enclaves.onNewestImage(record.Bootstrap)
 		if err != nil {
 			return nil, cloudBootstrapRefusal(err)
 		}
-		if newest {
+		switch {
+		case record.Prior != nil && (newest || record.Step == CloudStepAdmit):
+			return nil, cloudRefusal(CloudCodeConflict, "the enclave's restart is under way: go on with it first")
+		case newest:
 			return nil, cloudRefusal(CloudCodeInvalid, "the enclave runs the newest image already")
 		}
 	}
@@ -119,7 +122,7 @@ func (self *CloudWizard) prepareUpdate(ctx context.Context, read *CloudStackRead
 		return nil, cloudBootstrapRefusal(err)
 	}
 	next := nextCloudIncarnation(record, bootstrap, nonce)
-	if record.Prior == nil {
+	if !record.updating() {
 		next.Prior.Resources = cloneCloudStackResources(record.Resources)
 	}
 	return self.writeNext(ctx, read, next)
@@ -147,9 +150,13 @@ func (self *CloudEnclaveProvider) onNewestImage(bootstrapBytes []byte) (bool, er
 }
 
 // Whether this device may offer the person the move of record's enclave: one it made and finished, on a cloud whose
-// adapter moves VMs, that runs an older image than the policy's newest. What it cannot tell it does not offer.
+// adapter moves VMs, whose image is older than the policy's newest. A restart under way that Update would take over from
+// is such a one too. What it cannot tell it does not offer.
 func (self *CloudWizard) updateOffered(record *CloudStackRecord, adapter CloudAdapter) bool {
-	if _, ok := adapter.(CloudVmMover); !ok || !self.enclaveSteps(record) || record.Prior != nil || record.Step != CloudStepDesignate {
+	if _, ok := adapter.(CloudVmMover); !ok || !self.enclaveSteps(record) || record.updating() {
+		return false
+	}
+	if record.Prior == nil && record.Step != CloudStepDesignate || record.Prior != nil && record.Step == CloudStepAdmit {
 		return false
 	}
 	selfId, err := self.network.cloudWizardSidecarId()
@@ -176,6 +183,9 @@ func (self *cloudCreateRun) makeNextVm(ctx context.Context, record *CloudStackRe
 	if err != nil {
 		return err
 	}
+	if err := self.wizard.checkHoldsNoStore(record); err != nil {
+		return err
+	}
 	if err := mover.MoveReady(record.Prior.Resources); err != nil {
 		return err
 	}
@@ -194,7 +204,7 @@ func (self *cloudCreateRun) makeNextVm(ctx context.Context, record *CloudStackRe
 			return err
 		}
 	}
-	if err := self.retire(ctx, record, record.Prior.SidecarId); err != nil {
+	if err := self.wizard.retire(ctx, record, record.Prior.SidecarId); err != nil {
 		return err
 	}
 	if self.invite == nil || !self.wizard.args.Now().Before(self.invite.expiresAt) {
@@ -219,6 +229,9 @@ func (self *cloudCreateRun) takeDataDisk(ctx context.Context, record *CloudStack
 		return err
 	}
 	if !record.Prior.Taken {
+		if err := self.wizard.checkHoldsNoStore(record); err != nil {
+			return err
+		}
 		if err := mover.MoveReady(record.Prior.Resources); err != nil {
 			return err
 		}
@@ -233,7 +246,7 @@ func (self *cloudCreateRun) takeDataDisk(ctx context.Context, record *CloudStack
 
 // The end of the incarnation an update replaced: revoked, then its VM deleted.
 func (self *cloudCreateRun) endPriorVm(ctx context.Context, record *CloudStackRecord) error {
-	if err := self.retire(ctx, record, *record.SidecarId); err != nil {
+	if err := self.wizard.retire(ctx, record, *record.SidecarId); err != nil {
 		return err
 	}
 	return deleteCloudVm(ctx, self.adapter, record.Prior.Resources)

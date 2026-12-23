@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js
 
 // SCRUB-13 and SCRUB-14 on a sealed local fixture. No remote index,
 // push, authority change or Team delivery participates.

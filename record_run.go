@@ -239,12 +239,17 @@ type RunPrivateTally struct {
 	ValuesInLogs   uint64 `json:"values_in_logs,omitempty"`
 	// The calls that wait for the person now, so that one shown again after a restart is not asked twice.
 	Waiting []RunPrivateWait `json:"waiting,omitempty"`
+	// The store that counts now, which only RunStore.CountPrivate sets.
+	storeId Id
 }
 
 // One call's stand-ins, still with the person.
 type RunPrivateWait struct {
 	CallId string `json:"call"`
 	Count  uint64 `json:"count"`
+	// Set for a call that its caller holds open, as an attached harness does: the run store of the process it waits
+	// in. No later process takes it up, so once that one ended it was never answered.
+	HeldBy *Id `json:"held_by,omitempty"`
 }
 
 // A copy that shares no wait with the original; nil for nil.
@@ -322,6 +327,11 @@ type RunStore struct {
 	untrustedTaintRunIdCounts map[Id]int
 	// runs flagged in this process, set before their file is written: never cleared
 	autoFlaggedRunIds map[Id]bool
+	// names this store, as one process has it, in the private inputs it counts as waiting (record_run_private.go)
+	storeId Id
+	// told of each held call's count, by registration; called with no lock held
+	countedCallbacks map[int]func(runId Id)
+	countedNext      int
 }
 
 // A run store over the network's local store (Sidecar.LocalStore).
@@ -340,6 +350,8 @@ func NewRunStore(localStore SidecarStore, settings *SidecarMcpSettings, clock Cl
 		witnessedRunIds:           map[Id]bool{},
 		untrustedTaintRunIdCounts: map[Id]int{},
 		autoFlaggedRunIds:         map[Id]bool{},
+		storeId:                   NewId(),
+		countedCallbacks:          map[int]func(runId Id){},
 	}, nil
 }
 

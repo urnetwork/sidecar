@@ -267,21 +267,11 @@ func TestDelegationSeedsNeverLeaveTheDevice(t *testing.T) {
 	}
 	// the Owner owns the key's tag, as the log asks of a Delegation's signer
 	tagId := sidecar.NewId()
-	_, rowsBytes, _, _ := owner.BaseOne()
-	rows := &bridge.ProjectionRows{}
-	if err := proto.Unmarshal(rowsBytes, rows); err != nil {
-		t.Fatal(err)
-	}
-	rows.Acl, err = proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.AclRows{
-		Atoms: []*protocol.AclAtom{{Atom: tagId.Bytes(), TagOwnerMemberIds: [][]byte{owner.OwnerMemberId().Bytes()}}},
-	})
+	rows, err := owner.TagOwnerRows(tagId)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rowsBytes, err = (proto.MarshalOptions{Deterministic: true}).Marshal(rows); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := owner.PostFold(laptop.Api, rowsBytes); err != nil {
+	if _, err := owner.PostFold(laptop.Api, rows); err != nil {
 		t.Fatal(err)
 	}
 	notAfter := owner.Clock().Now().Add(time.Hour).UnixMilli()

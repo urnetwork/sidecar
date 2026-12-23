@@ -809,6 +809,7 @@ func (self *Sidecar) storageJoinPass(ctx context.Context) time.Duration {
 	}
 	self.storageJoinRestore()
 	self.leaveHeldStore(ctx)
+	self.offerStoreTake(ctx)
 	self.storageJoinObserve()
 	self.storageJoinKeep()
 	if wait, waits := self.storageJoinServe(ctx, settings, device); waits {

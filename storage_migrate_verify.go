@@ -140,16 +140,8 @@ func (self *storageMigrationRun) activate(ctx context.Context, repo *SidecarMigr
 			return storageMigrateSourceReleaseError(err)
 		}
 	}
-	if self.mergeAccess != nil && !migration.AdmissionsPrepared {
-		readmit, err := self.mergeAccess.Readmit(ctx)
-		if err != nil {
-			return err
-		}
-		migration.Readmit = cloneStorageMigrateReadmit(readmit)
-		migration.AdmissionsPrepared = true
-		if err := self.save(); err != nil {
-			return err
-		}
+	if err := self.prepareReadmit(ctx); err != nil {
+		return err
 	}
 	destination := self.destination.Repo(repo.RepoId)
 	if self.mergeAccess == nil {
@@ -192,6 +184,20 @@ func (self *storageMigrationRun) activate(ctx context.Context, repo *SidecarMigr
 		return self.migrateMismatch(ctx, repo, "activation")
 	}
 	return destination.callMergeActivation(ctx, http.MethodPost, migration.MigrationId, repo.ActivationDigest)
+}
+
+// Lists, once for a merge, the sidecars only its source admits.
+func (self *storageMigrationRun) prepareReadmit(ctx context.Context) error {
+	if self.mergeAccess == nil || self.migration.AdmissionsPrepared {
+		return nil
+	}
+	readmit, err := self.mergeAccess.Readmit(ctx)
+	if err != nil {
+		return err
+	}
+	self.migration.Readmit = cloneStorageMigrateReadmit(readmit)
+	self.migration.AdmissionsPrepared = true
+	return self.save()
 }
 
 // Signs the stopped source's exact refs once their heads agree with the verified mirror, then binds their
@@ -298,7 +304,13 @@ func (self *storageMigrationRun) free(ctx context.Context, repo *SidecarMigratio
 	if err := self.barrier(ctx, StorageMigrateBarrierFree, repo.RepoId); err != nil {
 		return err
 	}
-	if self.mergeAccess != nil {
+	switch {
+	case self.mergeAccess == nil:
+	case self.routeOf(repo) == storageMigrateRouteMerge:
+		if err := self.checkMerged(ctx, repo); err != nil {
+			return errors.Join(errStorageMigrateSourcePending, err)
+		}
+	default:
 		if err := self.destination.Repo(repo.RepoId).checkMergeActivation(ctx, self.migration.MigrationId, repo.ActivationDigest); err != nil {
 			return err
 		}
@@ -308,6 +320,42 @@ func (self *storageMigrationRun) free(ctx context.Context, repo *SidecarMigratio
 		return storageMigrateSourceReleaseError(err)
 	}
 	return err
+}
+
+// Whether the destination, on a log of its own, still answers with what repo merged into there: its log names that repo,
+// standing and of repo's kind, and every ref of it reads fresh as a history that holds this device's own pushes and
+// the heads it pinned as it merged, which a store put back to an earlier state does not.
+func (self *storageMigrationRun) checkMerged(ctx context.Context, repo *SidecarMigrationRepo) error {
+	targetId := storageMigrateMergeTarget(repo, self.migration.clashOfRepo(repo.RepoId))
+	if targetId == repo.RepoId || self.mergeAccess.Repos == nil {
+		return fmt.Errorf("%w: a merge into no other repo of the destination's log", ErrStorageMigrationIncomplete)
+	}
+	// refreshes the destination's log
+	if _, err := self.mergeAccess.Repos(ctx); err != nil {
+		return err
+	}
+	row, err := storageMigrateRepoRow(*self.migration.Destination, self.destination, &SidecarMigrationRepo{RepoId: targetId})
+	if err != nil {
+		return err
+	}
+	if row == nil || !aclRepoRowStands(row) || row.GetKind() != repo.Kind {
+		return fmt.Errorf("%w: the destination's log no longer names the repo %s merged into", ErrStorageMigrateMismatch, repo.RepoId)
+	}
+	target := self.destination.Repo(targetId)
+	listing, err := target.ListRefs(ctx, nil)
+	if err != nil {
+		return err
+	}
+	for _, ref := range listing.Refs {
+		refId, err := IdFromBytes(ref.GetRefId())
+		if err != nil {
+			return ErrEvsReplyInvalid
+		}
+		if _, err := target.readHeadSummary(ctx, refId, true); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Keeps a changed or temporarily unreachable cut pending. Other refusals keep their original status.

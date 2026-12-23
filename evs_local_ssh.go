@@ -8,12 +8,14 @@
 //	who       public keys only: no password, no keyboard-interactive; an authorized key maps to the sidecar or an
 //	          isolated agent (§5.5), through the host's lookup, which for a daemon is the network's registered device
 //	          keys (evs_local_ssh_daemon.go); no lookup refuses every key. The lookup is asked again as each command
-//	          starts, so a key that lost its right on an open connection runs nothing more
+//	          starts, and by Recheck of what runs: a key that lost its right on an open connection runs nothing more,
+//	          and a command it began, a push held open above all, ends
 //	wire      post-quantum key exchange alone, ML-KEM-768 with X25519 (OpenSSH 9.9 and later); a handshake that does
 //	          not end within its bound closes, and so does a connection past the most the front holds at once
-//	what      one session channel, one exec of `git-upload-pack '<repo>'` or `git-receive-pack '<repo>'`, the repo
+//	what      session channels, each one exec of `git-upload-pack '<repo>'` or `git-receive-pack '<repo>'`, the repo
 //	          /<repo_id hex>.git or <repo_id hex>.git, run on the mount's bare repository with the channel as its stdio,
-//	          receive-pack behind the mount's hooks with a receive session; its exit status sent back
+//	          receive-pack behind the mount's hooks with a receive session; its exit status sent back; a session past
+//	          the most a connection holds at once is refused
 //
 // Nothing else is served: no shell, no pty, no forwarding, no subsystem, and no environment a client sends.
 //
@@ -102,13 +104,34 @@ type EvsGitSshFront struct {
 	// the mount of a repo and the registry that holds it, false for none
 	find   func(repoId Id) (*EvsMounts, *EvsLocalRepo, bool)
 	config *ssh.ServerConfig
-	// how long a handshake may take, and the most connections at once, zero for no bound
-	handshakeTimeout time.Duration
-	connMaxCount     int
+	bounds evsGitSshBounds
 
 	stateLock sync.Mutex
 	closed    bool
-	conns     map[net.Conn]bool
+	conns     map[net.Conn]*evsGitSshConn
+}
+
+// What a front holds of its clients.
+type evsGitSshBounds struct {
+	// how long a handshake may take
+	handshakeTimeout time.Duration
+	// the most connections at once, and the most sessions each holds at once; zero for no bound
+	connMaxCount    int
+	sessionMaxCount int
+}
+
+// One connection, under the front's stateLock: the key it proved, nil until its handshake ends, and what it runs.
+type evsGitSshConn struct {
+	key      ssh.PublicKey
+	sessions map[*evsGitSshSession]bool
+}
+
+// One session's command as Recheck finds it: nothing until its exec arrives.
+type evsGitSshSession struct {
+	service string
+	repoId  Id
+	// ends the command
+	cancel context.CancelFunc
 }
 
 // The front over args; Serve runs it.
@@ -120,15 +143,15 @@ func NewEvsGitSshFront(args *EvsGitSshFrontArgs) (*EvsGitSshFront, error) {
 		mount, ok := args.Mounts.Get(repoId)
 		return args.Mounts, mount, ok
 	}
-	return newEvsGitSshFront(args, find, args.Mounts.client.settings.RequestTimeout, 0), nil
+	return newEvsGitSshFront(args, find, evsGitSshBounds{handshakeTimeout: args.Mounts.client.settings.RequestTimeout}), nil
 }
 
 // The permission that carries an authenticated connection's key, in its wire form.
 const evsGitSshKeyExtension = "ur-key"
 
 // The front over the mounts find answers.
-func newEvsGitSshFront(args *EvsGitSshFrontArgs, find func(repoId Id) (*EvsMounts, *EvsLocalRepo, bool), handshakeTimeout time.Duration, connMaxCount int) *EvsGitSshFront {
-	self := &EvsGitSshFront{args: args, find: find, handshakeTimeout: handshakeTimeout, connMaxCount: connMaxCount, conns: map[net.Conn]bool{}}
+func newEvsGitSshFront(args *EvsGitSshFrontArgs, find func(repoId Id) (*EvsMounts, *EvsLocalRepo, bool), bounds evsGitSshBounds) *EvsGitSshFront {
+	self := &EvsGitSshFront{args: args, find: find, bounds: bounds, conns: map[net.Conn]*evsGitSshConn{}}
 	self.config = &ssh.ServerConfig{
 		Config: ssh.Config{KeyExchanges: []string{ssh.KeyExchangeMLKEM768X25519}},
 		PublicKeyCallback: func(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
@@ -177,7 +200,7 @@ func (self *EvsGitSshFront) Close() error {
 	self.stateLock.Lock()
 	self.closed = true
 	conns := self.conns
-	self.conns = map[net.Conn]bool{}
+	self.conns = map[net.Conn]*evsGitSshConn{}
 	self.stateLock.Unlock()
 	for conn := range conns {
 		conn.Close()
@@ -192,11 +215,97 @@ func (self *EvsGitSshFront) track(conn net.Conn) (tracked bool, closed bool) {
 	if self.closed {
 		return false, true
 	}
-	if 0 < self.connMaxCount && self.connMaxCount <= len(self.conns) {
+	if 0 < self.bounds.connMaxCount && self.bounds.connMaxCount <= len(self.conns) {
 		return false, false
 	}
-	self.conns[conn] = true
+	self.conns[conn] = &evsGitSshConn{sessions: map[*evsGitSshSession]bool{}}
 	return true, false
+}
+
+// Asks again whether each connection's key is authorized and may run what it runs, as after a change of the rights: a
+// key that no longer is loses its connection, and a command it may not run any more ends, with nothing it had not
+// finished sending taken.
+func (self *EvsGitSshFront) Recheck(ctx context.Context) {
+	type running struct {
+		conn     net.Conn
+		key      ssh.PublicKey
+		sessions []evsGitSshSession
+	}
+	held := func() []running {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		held := []running{}
+		for conn, state := range self.conns {
+			if state.key == nil {
+				// still in its handshake, which asks for itself
+				continue
+			}
+			entry := running{conn: conn, key: state.key}
+			for session := range state.sessions {
+				entry.sessions = append(entry.sessions, *session)
+			}
+			held = append(held, entry)
+		}
+		return held
+	}()
+	for _, entry := range held {
+		authorized := false
+		if self.args.AuthorizedKey != nil {
+			_, authorized = self.args.AuthorizedKey(entry.key)
+		}
+		for _, session := range entry.sessions {
+			if session.cancel != nil && (!authorized || self.refused(ctx, entry.key, session.service, session.repoId)) {
+				session.cancel()
+			}
+		}
+		if !authorized {
+			entry.conn.Close()
+		}
+	}
+}
+
+// Whether key may not run service on the repo now.
+func (self *EvsGitSshFront) refused(ctx context.Context, key ssh.PublicKey, service string, repoId Id) bool {
+	return self.args.Allowed != nil && self.args.Allowed(ctx, key, service, repoId) != nil
+}
+
+// Keeps the key conn proved, for Recheck.
+func (self *EvsGitSshFront) authenticated(conn net.Conn, key ssh.PublicKey) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if held := self.conns[conn]; held != nil {
+		held.key = key
+	}
+}
+
+// Takes a session of conn, nil past the most a connection holds or once the front forgot it. endSession gives it back.
+func (self *EvsGitSshFront) openSession(conn net.Conn) *evsGitSshSession {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	held := self.conns[conn]
+	if held == nil || 0 < self.bounds.sessionMaxCount && self.bounds.sessionMaxCount <= len(held.sessions) {
+		return nil
+	}
+	session := &evsGitSshSession{}
+	held.sessions[session] = true
+	return session
+}
+
+// Gives session back.
+func (self *EvsGitSshFront) endSession(conn net.Conn, session *evsGitSshSession) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if held := self.conns[conn]; held != nil {
+		delete(held.sessions, session)
+	}
+}
+
+// Names the command session runs, for Recheck, before its right is asked, so a right that ends meanwhile is seen by one
+// of the two.
+func (self *EvsGitSshFront) startCommand(session *evsGitSshSession, service string, repoId Id, cancel context.CancelFunc) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	session.service, session.repoId, session.cancel = service, repoId, cancel
 }
 
 // Forgets and closes conn.
@@ -210,7 +319,7 @@ func (self *EvsGitSshFront) untrack(conn net.Conn) {
 // One connection: its handshake, then each session channel; every other channel type is refused.
 func (self *EvsGitSshFront) serveConn(ctx context.Context, conn net.Conn) {
 	// a deadline of the transport's own clock, as the http front's header timeout is
-	if err := conn.SetDeadline(RealClock{}.Now().Add(self.handshakeTimeout)); err != nil {
+	if err := conn.SetDeadline(RealClock{}.Now().Add(self.bounds.handshakeTimeout)); err != nil {
 		return
 	}
 	serverConn, channels, requests, err := ssh.NewServerConn(conn, self.config)
@@ -227,16 +336,26 @@ func (self *EvsGitSshFront) serveConn(ctx context.Context, conn net.Conn) {
 	if err != nil {
 		return
 	}
+	self.authenticated(conn, key)
 	for newChannel := range channels {
 		if newChannel.ChannelType() != "session" {
 			newChannel.Reject(ssh.UnknownChannelType, "only git's session")
 			continue
 		}
-		channel, channelRequests, err := newChannel.Accept()
-		if err != nil {
+		session := self.openSession(conn)
+		if session == nil {
+			newChannel.Reject(ssh.ResourceShortage, "too many sessions on this connection")
 			continue
 		}
-		go self.serveSession(ctx, channel, channelRequests, key, agent)
+		channel, channelRequests, err := newChannel.Accept()
+		if err != nil {
+			self.endSession(conn, session)
+			continue
+		}
+		go func() {
+			defer self.endSession(conn, session)
+			self.serveSession(ctx, session, channel, channelRequests, key, agent)
+		}()
 	}
 }
 
@@ -246,7 +365,7 @@ type evsSshExitStatus struct {
 }
 
 // One session: its one exec of git-upload-pack or git-receive-pack; anything else refused.
-func (self *EvsGitSshFront) serveSession(ctx context.Context, channel ssh.Channel, requests <-chan *ssh.Request, key ssh.PublicKey, agent string) {
+func (self *EvsGitSshFront) serveSession(ctx context.Context, session *evsGitSshSession, channel ssh.Channel, requests <-chan *ssh.Request, key ssh.PublicKey, agent string) {
 	defer channel.Close()
 	for request := range requests {
 		if request.Type != "exec" {
@@ -260,9 +379,12 @@ func (self *EvsGitSshFront) serveSession(ctx context.Context, channel ssh.Channe
 			return
 		}
 		service, mounts, mount, ok := self.commandOf(payload.Command)
-		if ok && self.args.Allowed != nil {
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		if ok {
+			self.startCommand(session, service, mount.RepoId, cancel)
 			// one answer for a repo that is not mounted and one this key may not run service on
-			ok = self.args.Allowed(ctx, key, service, mount.RepoId) == nil
+			ok = !self.refused(ctx, key, service, mount.RepoId)
 		}
 		// a refusal is taken and exits 1, since ssh shows no reason for a command the server does not take
 		request.Reply(true, nil)
@@ -307,6 +429,9 @@ func (self *EvsGitSshFront) runService(ctx context.Context, channel ssh.Channel,
 	if service == daemonGitReceivePack {
 		session, closeSession := mounts.OpenReceiveSession(mount, agent)
 		defer closeSession()
+		// a push ended here starts no hook more, though receive-pack's child may outlive it
+		stop := context.AfterFunc(ctx, closeSession)
+		defer stop()
 		env = append(env, mounts.ReceiveEnvironment(session)...)
 	}
 	// The ssh owner still has to send exit-status before it closes the channel.
