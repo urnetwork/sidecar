@@ -558,7 +558,12 @@ func (self *urCli) connectDaemon(ctx context.Context, hello *sidecar.DaemonHello
 // Calls a control method of the instance's daemon, spawning one when none answers. confirmed says the person
 // confirmed it on /dev/tty (D-CORE-13).
 func (self *urCli) callDaemon(ctx context.Context, method string, params any, confirmed bool, result any, spawnArgs ...string) error {
-	callCtx, cancel := context.WithTimeout(ctx, self.settings.CallTimeout)
+	return self.callDaemonWithin(ctx, self.settings.CallTimeout, method, params, confirmed, result, spawnArgs...)
+}
+
+// callDaemon for a method that waits on the person or on another service, for at most timeout.
+func (self *urCli) callDaemonWithin(ctx context.Context, timeout time.Duration, method string, params any, confirmed bool, result any, spawnArgs ...string) error {
+	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	client, err := self.connectDaemon(callCtx, self.hello(sidecar.DaemonModeControl), spawnArgs)
 	if err != nil {
