@@ -174,6 +174,24 @@ type SessionPartRange struct {
 	WholeUnread bool `json:"whole_unread,omitempty"`
 }
 
+// The names of the daemon's two methods over these reads (session_page_daemon.go), here so that every build of the sdk has them.
+const (
+	HarnessDaemonMethodSessionPage = "harness.session_page"
+	HarnessDaemonMethodSessionPart = "harness.session_part"
+)
+
+// harness.session_page's params: the network, and what to read.
+type HarnessSessionPageParams struct {
+	Network string `json:"network,omitempty"`
+	SessionPageArgs
+}
+
+// harness.session_part's params: the network, and the range.
+type HarnessSessionPartParams struct {
+	Network string `json:"network,omitempty"`
+	SessionPartArgs
+}
+
 // A run's session entries as the record's reader holds them, by writer in seq order, kept as entries come so that a
 // page never walks the log. Guarded by the reader's stateLock.
 type sessionRunIndex struct {
