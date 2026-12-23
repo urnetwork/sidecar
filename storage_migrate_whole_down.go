@@ -13,8 +13,11 @@
 //	          store, which continues it. Before that api stops its log at that tip for good (POST
 //	          /network/config/release): it appends nothing until the log is handed back, whatever the network pays. A
 //	          store that sequences the log already, a kill having come before the record of it, reads nothing again
-//	back      a store that holds another log, a claim another migration holds, or a run that does not verify opens the
-//	          config repo again and leaves the hosted store as it was
+//	          before api is asked to stop, this device's store judges the run it is to write and writes nothing
+//	          (CheckRunBack), so api never stops for a store that then refuses the log
+//	back      a store that holds another log or does not take this one, a claim another migration holds, or a run that
+//	          does not verify opens the config repo again and leaves the hosted store as it was. Once api has stopped,
+//	          nothing gives it back: the move only goes on
 //	paid      the plan is asked for again under the claim. One that came back leaves the hosted store as it is; from
 //	          there the store is recorded as arriving, and a payment later lets the move end, after which the store
 //	          moves up again past api's own tip (storage_migrate_upgrade.go)
@@ -93,6 +96,7 @@ func openStorageWholeDown(ctx context.Context, sidecar *Sidecar, source StorageS
 	whole.log = sidecar.sidecarApi
 	access.Source, access.Destination = whole.from, whole.to
 	access.Repos, access.HandOver, access.Arrive = sidecar.storageWholeRepos, whole.handOver, whole.arrive
+	access.Administer = sidecar.administerWholeRepo
 	return access, nil
 }
 
@@ -196,9 +200,9 @@ func (self *Sidecar) storageMovesDownTo(destination StorageStoreRef) error {
 	return nil
 }
 
-// Has api stop the hosted log at the tip read answers, and answers that run; nil where this device's store sequences the
+// Has release stop the hosted log at the tip read answers, and answers that run; nil where this device's store sequences the
 // log already. A Pro network's log goes on up to its stop, so it is read again where it moved past a refused tip.
-func storageWholeStop(ctx context.Context, log storageLogReleaser, read func() (*ConfigAdoptedRun, error)) (*ConfigAdoptedRun, error) {
+func storageWholeStop(ctx context.Context, release func(ctx context.Context, run *ConfigAdoptedRun) (*bridge.AuthPin, error), read func() (*ConfigAdoptedRun, error)) (*ConfigAdoptedRun, error) {
 	var last *bridge.AuthPin
 	var refused error
 	for {
@@ -210,7 +214,7 @@ func storageWholeStop(ctx context.Context, log storageLogReleaser, read func() (
 		if refused != nil && equalConfigAdoptionPin(tip, last) {
 			return nil, errors.Join(errStorageWholeNotReleased, refused)
 		}
-		released, err := log.PostConfigRelease(ctx, tip)
+		released, err := release(ctx, run)
 		switch {
 		case configAdoptRefused(err):
 			last, refused = tip, err
@@ -227,13 +231,22 @@ func storageWholeStop(ctx context.Context, log storageLogReleaser, read func() (
 
 // Reads and verifies the hosted log, has api stop it at the tip read, and writes it here.
 func (self *storageWholeDown) takeLog(ctx context.Context, migrationId Id, configRepoId Id) error {
-	run, err := storageWholeStop(ctx, self.log, func() (*ConfigAdoptedRun, error) {
+	run, err := storageWholeStop(ctx, self.askRelease, func() (*ConfigAdoptedRun, error) {
 		return self.readRun(ctx, migrationId, configRepoId)
 	})
 	if err != nil || run == nil {
 		return err
 	}
-	return self.service.ConfigSequencer().TakeRunBack(ctx, self.service.networkId, run, storageMigrateHolder(self.source))
+	return self.writeReleased(ctx, run)
+}
+
+// Writes the run its source has stopped at the end of. No failure gives the store back, since the source sequences the
+// log no longer.
+func (self *storageWholeDown) writeReleased(ctx context.Context, run *ConfigAdoptedRun) error {
+	if err := self.service.ConfigSequencer().TakeRunBack(ctx, self.service.networkId, run, storageMigrateHolder(self.source)); err != nil {
+		return errors.Join(errStorageMigrateRetryPending, err)
+	}
+	return nil
 }
 
 // The source's log to the newest entry this device has verified, read whole and verified from its Genesis with the
@@ -278,6 +291,17 @@ func (self *storageWholeDown) readRun(ctx context.Context, migrationId Id, confi
 	return run, nil
 }
 
+// Asks the log's source to stop at the end of run, once this device's store has judged the run and takes it.
+func (self *storageWholeDown) askRelease(ctx context.Context, run *ConfigAdoptedRun) (*bridge.AuthPin, error) {
+	if err := self.service.ConfigSequencer().CheckRunBack(ctx, self.service.networkId, run, storageMigrateHolder(self.source)); err != nil {
+		if configRunNotTaken(err) {
+			return nil, errors.Join(errStorageWholeNotTaken, err)
+		}
+		return nil, err
+	}
+	return self.log.PostConfigRelease(ctx, run.Tip())
+}
+
 // What a whole move asks of its source's log, api's or a holder's: its pages, and its stop at tip for this device's
 // store, which the same call again answers alike.
 type storageLogReleaser interface {
@@ -291,11 +315,18 @@ var errStorageWholeNotReleased = errors.New("storage: the store's log was not re
 // The hosted log's run does not verify, or is another than the one this device had verified.
 var errStorageWholeRunInvalid = errors.New("storage: the hosted log does not verify as this device knows it")
 
-// Whether a log's taking failed for good, with nothing of it written here: the store keeps another log, or the run is
-// not one it may continue.
+// This device's store does not take the log, asked before the log's source stops for it.
+var errStorageWholeNotTaken = errors.New("storage: this device's store does not take the log")
+
+// Whether a log's taking failed for good, with nothing of it written here and its source sequencing it still: the store
+// keeps another log, or the run is not one it may continue.
 func storageWholeRunRefused(err error) bool {
+	if errors.Is(err, errStorageMigrateRetryPending) {
+		return false
+	}
 	return errors.Is(err, errStorageWholeKeepsOther) || errors.Is(err, errStorageWholeRunInvalid) ||
-		errors.Is(err, errStorageWholeNotReleased) || errors.Is(err, ErrConfigAdoptDisagrees) || configLogMoved(err)
+		errors.Is(err, errStorageWholeNotReleased) || errors.Is(err, errStorageWholeNotTaken) || errors.Is(err, ErrConfigAdoptDisagrees) ||
+		configLogMoved(err)
 }
 
 // The config repo opens again at the hosted store and the move closes, nothing of the store having left it.
