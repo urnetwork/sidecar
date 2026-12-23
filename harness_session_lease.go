@@ -42,6 +42,17 @@ func (self *harnessSessionClaims) acquire(ctx context.Context, runId Id) (*harne
 		return nil, ErrHarnessClosed
 	}
 	vault, err := self.openCurrent()
+	if err != nil && self.makeVault != nil {
+		makeCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		if self.owner != nil {
+			unwatch := context.AfterFunc(self.owner, cancel)
+			defer unwatch()
+		}
+		if self.makeVault(makeCtx) == nil {
+			vault, err = self.openCurrent()
+		}
+	}
 	if err != nil {
 		return nil, err
 	}

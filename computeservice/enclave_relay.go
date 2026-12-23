@@ -30,8 +30,11 @@ type enclaveTransit struct {
 	bootstrapHash                    [sha256.Size]byte
 	bootstrap, nonce, answer, sealed []byte
 	offered, verified, polling       bool
-	changed                          chan struct{}
-	stop                             func() bool
+	// when its sponsor first asked, and whether the answer went to the sponsor
+	asked   time.Time
+	taken   bool
+	changed chan struct{}
+	stop    func() bool
 }
 
 // Enforce §14.6's upper bound independently of any longer VM startup
@@ -146,7 +149,7 @@ func (self *EnclaveBroker) exchange(req *ComputeRequest, id sidecar.Id) {
 	}
 	r.lock.Lock()
 	if r.rooms[room.ref] != room || (len(post.Nonce) != 0 || len(post.Answer) != 0) &&
-		(!room.offered || room.verified || len(room.answer) != 0 || len(post.Answer) == 0 || !bytes.Equal(post.Nonce, room.nonce)) {
+		(!room.offered || room.taken || len(room.answer) != 0 || len(post.Answer) == 0 || !bytes.Equal(post.Nonce, room.nonce)) {
 		r.lock.Unlock()
 		req.RefuseCode(ComputeRefusalInvalid)
 		return
@@ -163,7 +166,7 @@ func (self *EnclaveBroker) exchange(req *ComputeRequest, id sidecar.Id) {
 // Claim a bundle once, and enter joining before releasing it.
 func (self *EnclaveBroker) poll(req *ComputeRequest, room *enclaveTransit) {
 	r := &self.relay
-	timeout := self.rooms.clock.After(self.rooms.settings.Enclave.ReadinessPollTimeout)
+	timeout := self.rooms.clock.After(self.rooms.settings.Enclave.EvidencePollTimeout)
 	for {
 		r.lock.Lock()
 		if r.rooms[room.ref] != room {
@@ -216,8 +219,11 @@ func (self *EnclaveBroker) poll(req *ComputeRequest, room *enclaveTransit) {
 // §14.6 compute-5's fixed maximum time in transit.
 const enclaveRelayLifetime = 10 * time.Minute
 
-// Hold one sponsor nonce, not a queue of requests. Re-read current
-// scope, token revocation and incarnation before releasing opaque bytes.
+// Hold one sponsor nonce, not a queue of requests. A room may take minutes
+// to boot, longer than one answer may take on its way, so each ask is held
+// for EvidencePollTimeout and then answered empty, and the sponsor asks for
+// the same nonce again. Re-read current scope, token revocation and
+// incarnation before releasing opaque bytes.
 func (self *EnclaveBroker) evidence(req *ComputeRequest, row *EnclaveRecord) {
 	raw, ok := strings.CutPrefix(req.Http.URL.RawQuery, "nonce=")
 	nonce, err := hex.DecodeString(raw)
@@ -233,15 +239,25 @@ func (self *EnclaveBroker) evidence(req *ComputeRequest, row *EnclaveRecord) {
 	r := &self.relay
 	r.lock.Lock()
 	room := r.rooms[row.Ref]
-	if room == nil || room.bootstrapHash != row.BootstrapSha256 || room.nonce != nil {
+	if room == nil || room.bootstrapHash != row.BootstrapSha256 || room.nonce != nil && !bytes.Equal(room.nonce, nonce) {
 		r.lock.Unlock()
 		req.RefuseCode(ComputeRefusalScope)
 		return
 	}
-	room.nonce = nonce
-	room.signal()
-	timeout := self.rooms.clock.After(self.rooms.settings.Enclave.AttestingTimeout)
+	if room.nonce == nil {
+		room.nonce, room.asked = nonce, self.rooms.clock.Now()
+		room.signal()
+	}
+	hold := self.rooms.settings.Enclave.EvidencePollTimeout
+	remaining := room.asked.Add(self.rooms.settings.Enclave.AttestingTimeout).Sub(self.rooms.clock.Now())
+	timeout := self.rooms.clock.After(min(hold, remaining))
 	for len(room.answer) == 0 {
+		if room.taken {
+			// another ask for the nonce had the one answer
+			r.lock.Unlock()
+			req.RefuseCode(ComputeRefusalScope)
+			return
+		}
 		changed := room.changed
 		r.lock.Unlock()
 		select {
@@ -249,19 +265,24 @@ func (self *EnclaveBroker) evidence(req *ComputeRequest, row *EnclaveRecord) {
 			req.Unavailable()
 			return
 		case <-timeout:
-			self.unanswered(req, row)
+			if remaining <= hold {
+				self.unanswered(req, row, room)
+				return
+			}
+			req.write(http.StatusOK, computeContentTypeProtobuf, nil, nil)
 			return
 		case <-changed:
 		}
 		r.lock.Lock()
 		if r.rooms[row.Ref] != room {
 			r.lock.Unlock()
-			self.unanswered(req, row)
+			self.unanswered(req, row, room)
 			return
 		}
 	}
 	answer := room.answer
-	room.answer = nil
+	room.answer, room.taken = nil, true
+	room.signal()
 	r.lock.Unlock()
 	defer clear(answer)
 	current, err := self.records.latestEnclave(req.Ctx, row.Ref.NetworkId, row.Ref.EnclaveId)
@@ -289,7 +310,16 @@ func (self *EnclaveBroker) evidence(req *ComputeRequest, row *EnclaveRecord) {
 // A room that never answered its sponsor can't be verified anymore, so it
 // ends as failed before the sponsor hears of it. The sponsor's own stop, which
 // follows, would leave a room that never booted as an ordinary stopped one.
-func (self *EnclaveBroker) unanswered(req *ComputeRequest, row *EnclaveRecord) {
+func (self *EnclaveBroker) unanswered(req *ComputeRequest, row *EnclaveRecord, room *enclaveTransit) {
+	r := &self.relay
+	r.lock.Lock()
+	taken := room.taken
+	r.lock.Unlock()
+	if taken {
+		// the room did answer, another ask of its sponsor's for the same nonce
+		req.RefuseCode(ComputeRefusalScope)
+		return
+	}
 	// One that already ended keeps its state, and one that can't end now is
 	// left to the sponsor's stop and to its state's timeout.
 	_, _ = self.rooms.Transition(req.Ctx, row.Ref, enclaveFailed)
@@ -313,7 +343,19 @@ func (self *EnclaveBroker) provision(req *ComputeRequest, row *EnclaveRecord) {
 		return
 	}
 	if report := body.Ready; report != nil {
-		if row.State != enclaveJoining || report.Role != row.Role ||
+		// a born incarnation has no device to provision it, so its own report joins it (enclave_mcp_agent.go)
+		born, err := self.rooms.bornReport(req.Ctx, req.Caller, row.Ref)
+		if err != nil {
+			req.Unavailable()
+			return
+		}
+		// a running incarnation's report counts again only while it ends a replacement
+		replacing, err := self.rooms.replacing(req.Ctx, row.Ref)
+		if err != nil {
+			req.Unavailable()
+			return
+		}
+		if row.State != enclaveJoining && !born && !(replacing && row.State == enclaveRunning) || report.Role != row.Role ||
 			row.Role == protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS && (report.MailReceiverUp || report.SearchUp) ||
 			row.Role == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER && (report.HostKeyVerified || report.HarnessServing || report.CardsTakenOver) {
 			req.RefuseCode(ComputeRefusalInvalid)
@@ -325,6 +367,19 @@ func (self *EnclaveBroker) provision(req *ComputeRequest, row *EnclaveRecord) {
 		if err != nil || updated == nil || updated.State != enclaveRunning {
 			req.RefuseCode(ComputeRefusalScope)
 			return
+		}
+		if born {
+			// no sealed bundle ends a born room's relay
+			self.relay.close(row.Ref)
+		}
+		if replacing {
+			if err := self.rooms.agentReports.replaced(req.Ctx, row.Ref); err != nil {
+				// the successor runs beside the one it replaces, and both are charged until the replacement ends. The
+				// refusal has the running incarnation report it again, which finishes it
+				req.engine.log.Warningf("[compute] an MCP enclave's replacement needs another report: %v", err)
+				req.Unavailable()
+				return
+			}
 		}
 		req.Reply(self.view(updated))
 		return

@@ -54,6 +54,8 @@ type harnessCallResult struct {
 	durationMs  *int64
 	// whether the tool is built into sidecar, whose keep: false the record honors (§24.9)
 	builtIn bool
+	// why the call never reached its tool, HarnessRefusedCallTool or HarnessRefusedCallArguments, empty where it did
+	refused string
 	// the tool's record stub, SRCH's web search stub, which the journal keeps for a built-in's keep: false result
 	searchStub []byte
 	// Live notices from this Harness's own Calendar Add.
@@ -112,6 +114,16 @@ func (self *harnessAgent) toolActivity(call *HarnessCall, activity harnessToolAc
 	})
 }
 
+// A built-in the Harness itself calls for an agent whose set does not declare it, such as the git that saves a weak
+// child's branch. No model call's context carries one.
+type harnessOwnTool struct {
+	tool HarnessTool
+	spec *HarnessToolSpec
+}
+
+// The context key of a *harnessOwnTool.
+type harnessOwnToolKey struct{}
+
 // Runs one call: the tool found in the agent's set, the call built, the hooks told if it runs long.
 func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolCall *HarnessPiToolCall, args []byte, job *harnessJob) *harnessCallResult {
 	result := &harnessCallResult{toolCall: toolCall, keep: true}
@@ -121,6 +133,9 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 		return result
 	}
 	tool, spec, ok := self.toolSet.tool(toolCall.Name)
+	if own, given := ctx.Value(harnessOwnToolKey{}).(*harnessOwnTool); !ok && given && own.spec.Name == toolCall.Name {
+		tool, spec, ok = own.tool, own.spec, true
+	}
 	if !ok {
 		result.text = fmt.Sprintf("Tool %s not found", toolCall.Name)
 		result.isError = true
@@ -276,7 +291,7 @@ func (self *harnessAgent) newLoopCall(run *HarnessRun, toolCall *HarnessPiToolCa
 func (self *harnessAgent) modelToolRefusal(ctx context.Context, admission *harnessToolAdmission, call *HarnessPiToolCall) *harnessCallResult {
 	limit := self.harness.settings.ToolRefusalByteCount
 	if self.run != nil && self.run.schedule != nil && !slices.Contains(self.spec.Tools, call.Name) {
-		return &harnessCallResult{toolCall: call, text: "This tool is outside the approved schedule.", keep: true, isError: true}
+		return &harnessCallResult{toolCall: call, text: "This tool is outside the approved schedule.", keep: true, isError: true, refused: HarnessRefusedCallTool}
 	}
 	_, spec, allowed := self.toolSet.tool(call.Name)
 	if admission != nil && allowed {
@@ -285,11 +300,11 @@ func (self *harnessAgent) modelToolRefusal(ctx context.Context, admission *harne
 			if issue == "" {
 				return nil
 			}
-			return &harnessCallResult{toolCall: call, text: harnessBoundToolRefusal(issue, limit), keep: true, isError: true, builtIn: spec.BuiltIn}
+			return &harnessCallResult{toolCall: call, text: harnessBoundToolRefusal(issue, limit), keep: true, isError: true, builtIn: spec.BuiltIn, refused: HarnessRefusedCallArguments}
 		}
 	}
 	issue := self.modelToolChoices(ctx, admission, call.Name)
-	return &harnessCallResult{toolCall: call, text: harnessBoundToolRefusal(issue, limit), keep: true, isError: true}
+	return &harnessCallResult{toolCall: call, text: harnessBoundToolRefusal(issue, limit), keep: true, isError: true, refused: HarnessRefusedCallTool}
 }
 
 // Names only tools from the registry and the current offered set. Weak can suggest loading a known tool when
@@ -353,7 +368,7 @@ func (self *harnessAgent) batchKeys(ctx context.Context, toolCalls []*HarnessPiT
 		if err == nil {
 			keys[index] = self.commandKeys(ctx, tool, spec, args)
 		} else {
-			refusals[index] = &harnessCallResult{toolCall: toolCall, text: errHarnessAgentArguments.Error(), isError: true, keep: true}
+			refusals[index] = &harnessCallResult{toolCall: toolCall, text: errHarnessAgentArguments.Error(), isError: true, keep: true, refused: HarnessRefusedCallArguments}
 		}
 	}
 	return keys
@@ -420,7 +435,9 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 			// the recovered question was admitted before its record was written
 			continue
 		}
-		results[index] = self.modelToolRefusal(ctx, admission, toolCall)
+		if results[index] = self.modelToolRefusal(ctx, admission, toolCall); results[index] == nil {
+			results[index] = self.template.refuse(toolCall)
+		}
 	}
 	meterFor := func(index int) func() *HarnessTurnMeter {
 		if index == len(toolCalls)-1 {
@@ -613,6 +630,9 @@ func (self *harnessAgent) journalToolResult(ctx context.Context, result *harness
 		}
 		if cut != nil {
 			message.object.set(harnessResultCapMember, cut)
+		}
+		if result.refused != "" {
+			message.object.set(harnessRefusedCallMember, result.refused)
 		}
 		if result.commandTool != "" {
 			message.object.set("commandTool", result.commandTool)

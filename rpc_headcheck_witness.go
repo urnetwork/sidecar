@@ -40,6 +40,14 @@ func (self *HeadStopState) WitnessedAt() time.Time {
 	return self.witnessedAt
 }
 
+// When peerId last ended an exchange with this device, consistent or not, since this process started; false for none.
+func (self *HeadStopState) PeerSeenAt(peerId Id) (time.Time, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	at, ok := self.peerIdSeenAt[peerId]
+	return at, ok
+}
+
 // The auth pin the newest consistent witness compared, the state witnessed_at names; nil while none has
 // been. A copy.
 func (self *HeadStopState) WitnessedPin() *bridge.AuthPin {
@@ -88,6 +96,7 @@ func (self *HeadStopState) witness(peerId Id, message headCheckMessage, forked b
 	state := func() headCheckState {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		self.peerIdSeenAt[peerId] = self.env.Clock.Now()
 		return self.state
 	}()
 	witness := headCheckWitnessFor(state, mine, peerId, message, forked)
@@ -114,6 +123,7 @@ func (self *HeadStopState) witness(peerId Id, message headCheckMessage, forked b
 			self.witnessedAt = witness.at
 			self.witnessPin = headCheckPinCopy(witness.pin)
 			self.unwitnessedAlarmed = false
+			self.unwitnessedWake = time.Time{}
 			changed = true
 		}
 		if heldPin != nil && self.clearRevocationsWithLock(heldPin) {
@@ -133,20 +143,38 @@ func (self *HeadStopState) witness(peerId Id, message headCheckMessage, forked b
 	return witness
 }
 
-// The run loop's part for witnessed_at: the 24 h alarm, once per lapse, re-armed by the next witness.
-// Answers its alarm, if due, and its next deadline, zero for none.
-func (self *HeadStopState) witnessTickWithLock(now time.Time, myPinBytes []byte) ([]SidecarEvent, time.Time) {
+// The run loop's part for witnessed_at: the 24 h alarm, once per lapse, re-armed by the next witness. A device that was
+// off or asleep as it came due, so sees it a HeadCheckInterval or more late, compares before it alarms: the alarm waits
+// one HeadCheckInterval, in which a round runs, and a witness then ends the lapse. A lapse has one such wait, kept over
+// a restart and a sleep, so a phone that never stays open for an interval still alarms at its next start past the wait.
+// SealAllowed never waits.
+// Answers its alarm, if due, its next deadline, zero for none, and whether it began a wait, which the caller persists.
+func (self *HeadStopState) witnessTickWithLock(now time.Time, myPinBytes []byte) (alarms []SidecarEvent, next time.Time, waits bool) {
 	if self.unwitnessedAlarmed {
-		return nil, time.Time{}
+		return nil, time.Time{}, false
 	}
+	interval := self.env.Settings.HeadCheckInterval
 	alarmAt := self.lastWitnessWithLock().Add(HeadCheckUnwitnessedAlarmTimeout)
+	switch {
+	case self.unwitnessedWake.IsZero():
+		if 0 < interval && !now.Before(alarmAt.Add(interval)) {
+			self.unwitnessedWake = now.Add(interval)
+			return nil, self.unwitnessedWake, true
+		}
+	case now.Add(interval).Before(self.unwitnessedWake):
+		// the clock went back since the wait began: it is never longer than one interval from now
+		self.unwitnessedWake = now.Add(interval)
+		return nil, self.unwitnessedWake, true
+	case alarmAt.Before(self.unwitnessedWake):
+		alarmAt = self.unwitnessedWake
+	}
 	if now.Before(alarmAt) {
-		return nil, alarmAt
+		return nil, alarmAt, false
 	}
 	self.unwitnessedAlarmed = true
 	var witnessPinBytes []byte
 	if self.witnessPin != nil {
 		witnessPinBytes = headCheckEvidence(self.witnessPin)
 	}
-	return []SidecarEvent{headStopAlarm(SidecarHeadAlarmUnwitnessed, nil, myPinBytes, witnessPinBytes)}, time.Time{}
+	return []SidecarEvent{headStopAlarm(SidecarHeadAlarmUnwitnessed, nil, myPinBytes, witnessPinBytes)}, time.Time{}, false
 }

@@ -36,6 +36,8 @@ func (self *ProgramStanding) templateActivation(ctx context.Context, scheduleId,
 	if err != nil {
 		return nil, err
 	}
+	// the approved enclave proves the same activation from its own admission to the member's vault
+	store.scheduleReader = record.writer.sidecarId
 	vault, err := store.readableVault()
 	if err != nil {
 		return nil, err
@@ -97,8 +99,11 @@ func (self *ProgramStanding) templateActivation(ctx context.Context, scheduleId,
 	if selected.DraftChange || grant.Template.DraftChange || selected.ScheduleId != scheduleId || selected.Schedule != grant.Schedule.Trigger || selected.Zone != grant.Schedule.Zone {
 		return nil, ErrProgramStandingNotCovered
 	}
-	request := &ProgramTemplateRequest{DraftModel: selected.DraftModel, Template: grant.Template.Id, Repository: selected.Repository, Trigger: selected.Schedule, Zone: selected.Zone, Update: selected.Update, PreviewSha256: selected.PreviewSha256}
-	preview, _, _, err := self.planTemplate(ctx, request, start)
+	request := &ProgramTemplateRequest{DraftModel: selected.DraftModel, Template: grant.Template.Id, Repository: selected.Repository, Trigger: selected.Schedule, Zone: selected.Zone, CodeOwner: selected.CodeOwner, Update: selected.Update, PreviewSha256: selected.PreviewSha256}
+	// The approval names one commit, model and enclave. A push to main, another recommendation or a new enclave since
+	// is none of its choices, so the preview is rebuilt from what the person read.
+	approved := &programTemplateApproved{Base: selected.Base, Model: selected.Model, RunnerId: runnerId, Runner: grant.Schedule.RunnerName}
+	preview, _, _, err := self.planTemplate(approved.bind(ctx), request, start)
 	if err != nil {
 		return nil, err
 	}

@@ -226,32 +226,31 @@ func (self *GatewayFronts) Drain(ctx context.Context) int {
 		}
 		return self.drainBy.Sub(now)
 	}()
-	var deadline <-chan time.Time
-	if 0 < left {
-		deadline = self.clock.After(left)
+	running := func() (int, <-chan struct{}) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.running + self.preparing, self.runningChanged
 	}
-	for {
-		running, changed := func() (int, chan struct{}) {
+	count, changed := running()
+	if count == 0 || left <= 0 {
+		return count
+	}
+	wait := &HarnessWait{Row: "K-43", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall, On: "the calls in flight", Deadline: now.Add(left)}
+	wait.again = func() <-chan struct{} {
+		if count, changed := running(); count != 0 {
+			return changed
+		}
+		return nil
+	}
+	if err := WaitRegistered(ctx, self.clock, wait, changed, func() error { return nil }); err != nil {
+		func() {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
-			return self.running + self.preparing, self.runningChanged
+			self.drainBy = now
 		}()
-		if running == 0 || deadline == nil {
-			return running
-		}
-		select {
-		case <-changed:
-		case <-deadline:
-			return running
-		case <-ctx.Done():
-			func() {
-				self.stateLock.Lock()
-				defer self.stateLock.Unlock()
-				self.drainBy = now
-			}()
-			return running
-		}
 	}
+	count, _ = running()
+	return count
 }
 
 // Ends every call still running: the daemon's end, after Drain.
@@ -401,6 +400,8 @@ type gatewayPreparedCall struct {
 	idempotencyKey string
 	// the network's reasoning key, nil where it gives none; cleared when the call ends
 	key []byte
+	// Whether the request repeats a call still in flight, which it joined.
+	joined bool
 	// the answer SRCH's filter gave in place of a model call, nil for a call; set alone, nothing else read
 	answered *GatewayHostedSearchAnswer
 }
@@ -453,12 +454,22 @@ func (self *GatewayFronts) serve(writer http.ResponseWriter, request *http.Reque
 		writer.Write(prepared.answered.Bytes())
 		return
 	}
-	delivered := answer.follow(request.Context(), writer, &gatewayFollow{
+	follow := &gatewayFollow{
 		clock:          self.clock,
 		keepalive:      self.settings.KeepaliveInterval,
 		keepaliveFrame: front.keepaliveFrame(),
 		written:        self.followWritten,
-	})
+	}
+	delivered := false
+	if prepared.joined {
+		// a repeat's answer is another call's, which it waits for to that call's end
+		wait := &HarnessWait{Row: "K-42", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall, On: "the same request, already in flight"}
+		delivered, _ = waitForWork(request.Context(), self.clock, wait, func(ctx context.Context) (bool, error) {
+			return answer.follow(ctx, writer, follow), nil
+		})
+	} else {
+		delivered = answer.follow(request.Context(), writer, follow)
+	}
 	if call != nil {
 		call.followed(delivered)
 	}
@@ -600,6 +611,7 @@ func (self *GatewayFronts) answer(ctx context.Context, prepared *gatewayPrepared
 	if joined {
 		// the same operation: nothing new is recorded or charged
 		clear(prepared.key)
+		prepared.joined = !entry.isEnded()
 		return entry.answer, entry, nil
 	}
 	answer, refusal := self.dispatch(ctx, prepared, entry)

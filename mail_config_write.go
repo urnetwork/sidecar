@@ -41,6 +41,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -88,8 +89,11 @@ var ErrMailConfigGroupChanged = errors.New("mail config: the selected group chan
 
 // What CreateBurnerRecord creates.
 type MailCreateBurnerArgs struct {
-	// The action's alias, which an approver sees: the local part the burner is made for.
+	// The action's alias, which an approver sees: the local part the burner is made for, which its record keeps.
 	Alias string
+	// The host of the site it is made for, which an approver sees too, empty for a site that names none: two sites
+	// that share a local part are two actions, each with its own label.
+	SiteHost string
 	// The owner's mailbox.
 	MailboxRepoId Id
 	// Whether it has its own selector and records (§15.9).
@@ -219,6 +223,23 @@ type mailConfigCreateAddressEffect struct {
 	config  *MailConfig
 	name    *mailConfigName
 	address *protocol.MailAddress
+}
+
+var _ SidecarEndedEffect = (*mailConfigCreateAddressEffect)(nil)
+
+// Whether the record a use created stands no more: its path was removed since, or holds a later life. The address asked
+// for again is then a new creation, which a person decides again, and never the outcome of the first, which would answer
+// done with nothing standing. A path that does not read now says nothing.
+func (self *mailConfigCreateAddressEffect) Ended(ctx context.Context, effectRef []byte, doneAt time.Time) bool {
+	version, _, ok := parseMailConfigEffectRef(effectRef)
+	if !ok {
+		return false
+	}
+	replay, err := self.config.replay(ctx, self.name, nil)
+	if err != nil || !replay.everStood {
+		return false
+	}
+	return !replay.standing || replay.lifeVersion != version
 }
 
 // Creates the record under effectKey: see createRecord.
@@ -549,8 +570,9 @@ func (self *MailConfig) CreateBurnerRecord(ctx context.Context, args *MailCreate
 		State:    protocol.MailBurnerState_MAIL_BURNER_LIVE,
 		Replying: args.Replying,
 		Created:  uint64(self.clock.Now().UnixMilli()),
+		Name:     args.Alias,
 	}
-	canonical := &protocol.CanonicalAction{Kind: uint32(SidecarActionAliasCreate), Alias: args.Alias}
+	canonical := &protocol.CanonicalAction{Kind: uint32(SidecarActionAliasCreate), Alias: args.Alias, Host: args.SiteHost}
 	outcome, err := self.authorize(ctx, canonical, &mailConfigCreateBurnerEffect{config: self, burner: burner}, &args.Action)
 	if err != nil {
 		return nil, err

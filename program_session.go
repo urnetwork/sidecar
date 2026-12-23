@@ -594,12 +594,20 @@ func (self *ProgramSession) redactedPrompt(where *RedactWhere, text string, fall
 	}
 	redacted, _ := redactor.RedactKindAt(RecordKindProgram, where, []byte(text))
 	prompt := string(redacted)
-	for line := range strings.SplitSeq(prompt, "\n") {
-		if name := programPromptLine(line, self.settings); name != "" {
-			return prompt, name
-		}
+	if name := programPromptName(prompt, self.settings); name != "" {
+		return prompt, name
 	}
 	return prompt, programPromptLine(fallback, self.settings)
+}
+
+// The name a prompt gives its program: its first line with words in it, empty for none.
+func programPromptName(prompt string, settings *ProgramSettings) string {
+	for line := range strings.SplitSeq(prompt, "\n") {
+		if name := programPromptLine(line, settings); name != "" {
+			return name
+		}
+	}
+	return ""
 }
 
 // Freezes a prompt in the member's own vault scope. A failed capture is never retried with a different prompt.
@@ -666,13 +674,18 @@ var _ harnessPromptSessions = (*ProgramSession)(nil)
 // Whether programId is still only the record of a session's first prompt, as the Harness observed it: every session
 // draws a program (§29.5), so its id alone does not make a run unattended (§49.10). Nor does a plan kept in it since,
 // whose Go was the person's word on the plan and not on a program (§34.8). A definition the person has confirmed since,
-// an imported or derived one, and one that cannot be read are programs.
+// an imported or derived one, and one that cannot be read are programs. An id no version was ever recorded for is a
+// session whose prompts could not be recorded, as while the device's writer still spools, since every run of a program
+// starts from its recorded definition.
 func (self *ProgramSession) promptSession(ctx context.Context, programId Id) bool {
 	store, err := self.store()
 	if err != nil || store == nil {
 		return false
 	}
 	versions, err := store.versionPath(ctx, programId)
+	if errors.Is(err, ErrProgramNotFound) {
+		return store.neverRecorded(ctx, programId)
+	}
 	if err != nil {
 		return false
 	}
@@ -754,7 +767,7 @@ func (self *Harness) agentProgram(spec *HarnessAgentSpec, start *harnessAgentSta
 		return harnessProgramCopy(parentProgram), false, nil
 	case spec.Program != nil:
 		return harnessProgramCopy(spec.Program), false, nil
-	case start.continuation != nil || self.programs == nil:
+	case start.continuation != nil || start.driver != nil || self.programs == nil:
 		return nil, false, nil
 	}
 	program := NewId()

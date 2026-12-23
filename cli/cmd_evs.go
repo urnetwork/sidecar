@@ -4,7 +4,8 @@
 // import, export, retry and status, are EVS1-M2-38's (cmd_evs_repo.go), reseed EVSB-M2-20's (evs_reseed.go, the name
 // its plan entry gives it), versioning and ls -l EVS2-M10-16's (cmd_evs_versioning.go), rules and repair EVS1-M6-05's
 // (cmd_evs_rules.go, cmd_evs_repair.go), lfs window EVS2-M10-28's (cmd_evs_lfs.go), index SEARCH-M10-15's
-// (cmd_evs_index.go), and EVS2's add the rest.
+// (cmd_evs_index.go), erase and erasures §11.12's file and holders rows' (cmd_evs_erase.go), name §11.12's display
+// names' (cmd_evs_name.go), and EVS2's add the rest.
 
 package main
 
@@ -27,6 +28,10 @@ func init() {
 			"  ur evs ls <repo_id> [-l] [--ref=<ref>]... [<path>...]",
 			"  ur evs versioning <repo_id> (on|off) [--ref=<ref>]... <path>...",
 			"  ur evs log <repo_id> [--ref=<ref>]... <path>...",
+			"  ur evs erase <repo_id> <path>... [--ref=<ref>]... [--dry-run]",
+			"  ur evs erasures <repo_id> [--json]",
+			"  ur evs name [<repo_id>]",
+			"  ur evs name <repo_id> (<name>|--clear)",
 			"  ur evs delete <repo_id>",
 			"  ur evs restore <repo_id>",
 			"  ur evs import <repo_id> <dir> [<ref>] [--target=<ref>] [--cut=<oid>]... [--force]",
@@ -47,7 +52,7 @@ func init() {
 			"  ur evs index <repo_id> window <days> [--ref=<ref>]...",
 			"  ur evs index <repo_id> (status|rebuild) [--ref=<ref>]... [--companion]",
 		}, "\n"),
-		summary: "a repo in evs: its files, history, life, imports and exports; rekey; each file's versioning, and its lock; a mount's open work; its re-seed after a site loss; its prefix write rules and their repairs; its git-lfs prune window; its search index's settings, status and rebuild",
+		summary: "a repo in evs: its files, history, life, imports and exports; rekey; each file's versioning, and its lock; a mount's open work; its re-seed after a site loss; its prefix write rules and their repairs; its git-lfs prune window; its search index's settings, status and rebuild; one file erased for good, and the devices that may still hold a copy of what was erased; the name a person knows a repo by",
 		run:     runUrEvs,
 	})
 }
@@ -70,6 +75,12 @@ func runUrEvs(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return runUrEvsRepo(ctx, cli, options, urMethodEvsLs)
 	case urOptionBool(options, "log"):
 		return runUrEvsRepo(ctx, cli, options, urMethodEvsLog)
+	case urOptionBool(options, "erase"):
+		return runUrEvsErase(ctx, cli, options)
+	case urOptionBool(options, "erasures"):
+		return runUrEvsErasures(ctx, cli, options)
+	case urOptionBool(options, "name"):
+		return runUrEvsName(ctx, cli, options)
 	case urOptionBool(options, "delete"):
 		return runUrEvsRepo(ctx, cli, options, urMethodEvsDelete)
 	case urOptionBool(options, "restore"):
@@ -91,5 +102,5 @@ func runUrEvs(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	case urOptionBool(options, "lfs"):
 		return runUrEvsLfs(ctx, cli, options)
 	}
-	return errors.New("ur evs takes rekey, lock, unlock, ls, versioning, log, delete, restore, import, export, retry, status, reseed, rules, repair, lfs or index")
+	return errors.New("ur evs takes rekey, lock, unlock, ls, versioning, log, erase, erasures, name, delete, restore, import, export, retry, status, reseed, rules, repair, lfs or index")
 }

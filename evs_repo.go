@@ -362,6 +362,8 @@ type EvsDepositArgs struct {
 	// ErrEvsNotHolder where the store's holder is another device, as a Community mail receiver's deposit is, whose 250
 	// must mean durable where the mailbox is.
 	RequireHolder bool
+	// The deposit commits at the store's holder now or is refused, never queued: a move's, whose source is freed next.
+	Committed bool
 	// the write queue's own delivery (evs_queue_deliver.go), which never queues again
 	queued bool
 }

@@ -13,6 +13,8 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+
+	"golang.org/x/net/publicsuffix"
 )
 
 // One pass over the daemon's canonical JSON. An inserted value cannot
@@ -56,8 +58,12 @@ func (self *ServiceComponent) humanBody(ctx context.Context, call *ServiceCall, 
 	if env == nil {
 		return nil, nil, nil
 	}
+	harnessCall, _ := HarnessCallFromContext(ctx)
 	if !arguments.human {
-		return nil, arguments.input.echoesForRun(env.RunId), nil
+		echoes := arguments.input.echoesForRun(env.RunId)
+		harnessCall.givenPrivate(echoes)
+		arguments.given = echoes
+		return nil, echoes, nil
 	}
 	if arguments.input == nil || target.Scheme != "https" || target.Hostname() != call.Host || target.User != nil || target.Port() != "" && target.Port() != "443" || !call.HasBody {
 		return nil, nil, ErrHumanInputUnavailable
@@ -67,7 +73,7 @@ func (self *ServiceComponent) humanBody(ctx context.Context, call *ServiceCall, 
 		return nil, nil, ErrHumanInputField
 	}
 	destination := humanServiceDestination(call.Host, call.RepoId)
-	request := HumanInputRequest{RunId: env.RunId, AgentId: env.AgentId, Tool: "service_call", Tainted: env.CountsTainted || env.Tainted(), Destination: destination, Call: call.Method + " " + target.String() + "\n" + call.Body}
+	request := HumanInputRequest{RunId: env.RunId, AgentId: env.AgentId, Tool: "service_call", Tainted: env.CountsTainted || env.Tainted(), Destination: destination, Resembles: self.humanLookalike(call.Host), Call: call.Method + " " + target.String() + "\n" + call.Body}
 	values, err := arguments.input.resolve(ctx, request, fields)
 	if err != nil {
 		if parked := (*harnessParkedError)(nil); errors.As(err, &parked) {
@@ -78,6 +84,8 @@ func (self *ServiceComponent) humanBody(ctx context.Context, call *ServiceCall, 
 		return nil, nil, err
 	}
 	defer values.close()
+	harnessCall.givenPrivate(values)
+	arguments.given = &humanValues{echoes: values.echoes}
 	if !request.Tainted && env.Tainted() {
 		return nil, nil, ErrHumanInputDeclined
 	}
@@ -114,6 +122,45 @@ func (self *serviceAnswer) maskHuman(values *humanValues) {
 			self.body = clean
 		}
 	}
+}
+
+// Letters a reader takes for others, each read as one of them.
+var humanLookalikeLetters = strings.NewReplacer("rn", "m", "vv", "w", "cl", "d", "0", "o", "1", "l", "i", "l", "5", "s", "-", "")
+
+// The domain of a service ur lists that host can be taken for, empty for none: host is under no listed service's domain,
+// and its own reads the same once its letters are, or it holds the listed one before its real end. A service the person
+// connected by a definition of their own can have such a host, and so can an instance they named.
+func (self *ServiceComponent) humanLookalike(host string) string {
+	if self.definitions == nil {
+		return ""
+	}
+	source, err := self.definitions()
+	if err != nil || source == nil {
+		return ""
+	}
+	listed, err := source.ServiceDefinitions()
+	if err != nil {
+		return ""
+	}
+	domain, err := publicsuffix.EffectiveTLDPlusOne(dnsAsciiLower(host))
+	if err != nil {
+		return ""
+	}
+	resembles := ""
+	for _, definition := range listed.List() {
+		for _, known := range definition.Hosts {
+			real, err := publicsuffix.EffectiveTLDPlusOne(dnsAsciiLower(known))
+			switch {
+			case err != nil:
+			case real == domain:
+				return ""
+			case resembles == "" && (humanLookalikeLetters.Replace(real) == humanLookalikeLetters.Replace(domain) ||
+				strings.Contains("."+dnsAsciiLower(host), "."+real+".")):
+				resembles = real
+			}
+		}
+	}
+	return resembles
 }
 
 // Construct an identical binding and warning for the send and for a

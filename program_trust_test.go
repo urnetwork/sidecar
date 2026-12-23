@@ -61,6 +61,12 @@ func TestProgramImportUntrustedUntilTrust(t *testing.T) {
 
 	tagged := false
 	list := world.list(t, &tagged)
+	// a run started right after the answer reads what has landed
+	landed := 0
+	list.sources.Land = func(ctx context.Context, refs []*RecordEntryRef) error {
+		landed += len(refs)
+		return nil
+	}
 	review, err := list.TrustReview(context.Background(), result.ProgramId)
 	if err != nil {
 		t.Fatal(err)
@@ -71,8 +77,8 @@ func TestProgramImportUntrustedUntilTrust(t *testing.T) {
 		t.Fatalf("the instructions to read: %+v", review)
 	}
 	trusted, err := list.Trust(context.Background(), result.ProgramId, &review.Version, true)
-	if err != nil || !trusted.Trusted || !trusted.Changed {
-		t.Fatalf("trust: %+v, %v", trusted, err)
+	if err != nil || !trusted.Trusted || !trusted.Changed || landed != 1 {
+		t.Fatalf("trust: %+v with %d versions landed, %v", trusted, landed, err)
 	}
 	put := world.store.puts[len(world.store.puts)-1]
 	if put.Source != RecordSourceApprover || !put.Confirmed || put.Replaces == nil || *put.Replaces != review.Version ||
@@ -99,7 +105,7 @@ func TestProgramImportUntrustedUntilTrust(t *testing.T) {
 	// trusting a trusted program writes nothing
 	puts := world.store.putCount()
 	if again, err := list.Trust(context.Background(), result.ProgramId, nil, true); err != nil || again.Changed || !again.Trusted ||
-		world.store.putCount() != puts {
+		world.store.putCount() != puts || landed != 1 {
 		t.Fatalf("trust again: %+v, %v", again, err)
 	}
 }

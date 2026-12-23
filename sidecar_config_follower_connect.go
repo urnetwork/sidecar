@@ -14,7 +14,7 @@ func (self *Sidecar) attachConfigFollower(follower *SidecarConfigFollower) (func
 	}
 	if follower.args.HeadCheckClients != nil && !page && self.PageConnect() == nil {
 		witness = newPageWitness(follower.ctx, self, newPageWitnessSources(self), DefaultPageWitnessSettings())
-		witness.localOnly = true
+		witness.native = true
 		witness.installSealingGuard()
 	}
 	removeFollower, err := self.AddComponent(follower)
@@ -39,7 +39,7 @@ func (self *Sidecar) attachConfigFollower(follower *SidecarConfigFollower) (func
 	}, nil
 }
 
-// The native Community host uses the same store-bound witness as the page Worker's connect leg.
+// A native host uses the same store-bound witness as the page Worker's connect leg, for every store.
 type nativeStoreHeadCheck struct {
 	witness *pageWitness
 }

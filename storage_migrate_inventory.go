@@ -4,7 +4,8 @@
 // /evs/v1/repos/<id>/objects, paged by ?after=, one page held at a time), the destination's room, the admin check the
 // Repos function answers with a device that can where this one cannot, a vault's history counted apart, and the time
 // estimate at SidecarStorageMigrateSettings.EstimateByteRate. The inventory asks the person's review when the
-// destination lacks the room, a repo no admin here can move, or a vault's history is among the repos.
+// destination lacks the room, a repo no admin here can move, or a vault's history is among the repos. A move a
+// designation, a join or a store move records counts its repos before anyone starts it (countRepos), for the bar.
 //
 // The room (question storage-plan-wizard-hosted-room, QD-1581): the Room function's answer, -1 when it cannot tell,
 // which asks no review on its own. A Sidecar's own engine reads, with no I/O (storageMigrationRoom):
@@ -59,12 +60,7 @@ func (self *storageMigrationRun) inventory(ctx context.Context) error {
 			migration.ByteCount += repo.ByteCount
 			continue
 		}
-		objectCount, byteCount := int64(0), int64(0)
-		err := storageMigrateListObjects(ctx, self.source, repo.RepoId, func(object *protocol.EvsListedObject) error {
-			objectCount += 1
-			byteCount += int64(object.GetByteCount())
-			return nil
-		})
+		objectCount, byteCount, err := storageMigrateCountObjects(ctx, self.source, repo.RepoId)
 		if err != nil {
 			return err
 		}
@@ -92,6 +88,49 @@ func (self *storageMigrationRun) inventory(ctx context.Context) error {
 	}
 	migration.Estimate = time.Duration(migration.ByteCount/rate+1) * time.Second
 	return nil
+}
+
+// The objects a store holds of repoId, and their bytes.
+func storageMigrateCountObjects(ctx context.Context, client *EvsClient, repoId Id) (int64, int64, error) {
+	objectCount, byteCount := int64(0), int64(0)
+	err := storageMigrateListObjects(ctx, client, repoId, func(object *protocol.EvsListedObject) error {
+		objectCount += 1
+		byteCount += int64(object.GetByteCount())
+		return nil
+	})
+	return objectCount, byteCount, err
+}
+
+// Copies of repos with what source holds of each, for a proposal's record. A repo the source refuses to list, one
+// deleted there among them, stays at 0; a source that does not answer in time is an error. With leaveEmptyVaults a
+// vault the source says holds nothing is left out (StorageMigrationProposal.LeaveEmptyVaults).
+func (self *StorageMigrationEngine) countRepos(ctx context.Context, source StorageStoreRef, repos []*SidecarMigrationRepo, leaveEmptyVaults bool) ([]*SidecarMigrationRepo, error) {
+	timeout := self.settings.ProposalCountTimeout
+	if timeout <= 0 {
+		timeout = DefaultSidecarStorageSettings().Migrate.ProposalCountTimeout
+	}
+	countCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	client, err := self.args.Client(countCtx, source)
+	if err != nil {
+		return nil, err
+	}
+	counted := make([]*SidecarMigrationRepo, 0, len(repos))
+	for _, repo := range repos {
+		copied := repo.clone()
+		objectCount, byteCount, err := storageMigrateCountObjects(countCtx, client, repo.RepoId)
+		if err != nil {
+			if _, refused := EvsErrorOf(err); !refused {
+				return nil, err
+			}
+			objectCount, byteCount = 0, 0
+		} else if leaveEmptyVaults && repo.Vault && objectCount == 0 {
+			continue
+		}
+		copied.ObjectCount, copied.ByteCount = objectCount, byteCount
+		counted = append(counted, copied)
+	}
+	return counted, nil
 }
 
 // Visits every object the store lists for repoId, a page at a time, in key order.

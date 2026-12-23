@@ -224,25 +224,49 @@ func (self *testMcpEnclaveScene) launch(ref EnclaveIncarnation) *EnclaveLaunchRe
 	return request
 }
 
-// The MCP enclave of the scene's network, which has no person, running.
+// The MCP enclave of the scene's network, which has no person, born of an agent's call and running.
 func (self *testMcpEnclaveScene) agentEnclave() EnclaveIncarnation {
 	self.t.Helper()
-	ref := EnclaveIncarnation{NetworkId: self.request.NetworkId, EnclaveId: sidecar.NewEnclaveId(), Incarnation: 1}
-	self.accounts.ready(ref.NetworkId, true)
-	args := self.launchArgs()
-	args.Launch = self.launch(ref)
-	if _, err := self.broker.Create(self.t.Context(), args); err != nil {
+	self.accounts.ready(self.request.NetworkId, true)
+	status, err := self.broker.Create(self.t.Context(), self.birthArgs(sidecar.NewId().String()))
+	if err != nil {
 		self.t.Fatal(err)
 	}
-	self.run(ref)
-	return ref
+	self.run(status.Record.Ref)
+	return status.Record.Ref
 }
 
-// A successor's launch in the scene's network, of a new enclave.
-func (self *testMcpEnclaveScene) successorLaunch() (EnclaveIncarnation, *EnclaveLaunchRequest) {
+// A device's launch in the scene's network, of a new enclave.
+func (self *testMcpEnclaveScene) deviceLaunch() (EnclaveIncarnation, *EnclaveLaunchRequest) {
 	self.t.Helper()
 	ref := EnclaveIncarnation{NetworkId: self.request.NetworkId, EnclaveId: sidecar.NewEnclaveId(), Incarnation: 1}
 	return ref, self.launch(ref)
+}
+
+// The MCP enclave the scene's network's row names, as the broker authenticates its running incarnation: the network's
+// ordinary first device, which no agents' enclave is.
+func (self *testMcpEnclaveScene) runningCaller() *ComputeCaller {
+	self.t.Helper()
+	row, err := self.mcpStore.Read(self.t.Context(), self.request.NetworkId)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return &ComputeCaller{
+		NetworkId: row.NetworkId, SidecarId: row.SidecarId, MemberId: sidecar.NewId(), Consented: true,
+	}
+}
+
+// A successor's launch in the scene's network, of a new enclave, as the running incarnation asks for it: its own B,
+// and no approval.
+func (self *testMcpEnclaveScene) successorLaunch() (EnclaveIncarnation, *EnclaveLaunchRequest) {
+	self.t.Helper()
+	sponsor := self.runningCaller().SidecarId
+	ref := EnclaveIncarnation{NetworkId: self.request.NetworkId, EnclaveId: sidecar.NewEnclaveId(), Incarnation: 1}
+	return ref, &EnclaveLaunchRequest{
+		NetworkId: ref.NetworkId, SidecarId: sponsor, Role: self.request.Role,
+		PricePerHourNanoUsd: self.request.PricePerHourNanoUsd, Shape: self.request.Shape,
+		Spec: testEnclaveLaunchSpec(self.t, ref, sponsor, self.request.Role, self.orchestrator.settings.Enclave.Formats),
+	}
 }
 
 // A person's MCP enclave running in a network of its own.
@@ -263,7 +287,7 @@ func (self *testMcpEnclaveScene) personEnclave() EnclaveIncarnation {
 func (self *testMcpEnclaveScene) successor() EnclaveIncarnation {
 	self.t.Helper()
 	ref, launch := self.successorLaunch()
-	if _, err := self.broker.Successor(self.t.Context(), ref.NetworkId, launch, launch.SidecarId); err != nil {
+	if _, err := self.broker.Successor(self.t.Context(), self.runningCaller(), launch, sidecar.NewId()); err != nil {
 		self.t.Fatal(err)
 	}
 	return ref
@@ -620,8 +644,9 @@ func TestMcpEnclaveMakeBeforeBreak(t *testing.T) {
 	predecessor := scene.agentEnclave()
 
 	successorRef, launch := scene.successorLaunch()
-	successorSidecarId := launch.SidecarId
-	if _, err := scene.broker.Successor(t.Context(), networkId, launch, successorSidecarId); err != nil {
+	successorSidecarId := sidecar.NewId()
+	caller := scene.runningCaller()
+	if _, err := scene.broker.Successor(t.Context(), caller, launch, successorSidecarId); err != nil {
 		t.Fatal(err)
 	}
 	if record, _ := scene.orchestrator.Read(t.Context(), predecessor); record.State != enclaveRunning {
@@ -644,7 +669,7 @@ func TestMcpEnclaveMakeBeforeBreak(t *testing.T) {
 	if _, err := scene.broker.PersonAttached(t.Context(), networkId); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := scene.broker.Successor(t.Context(), networkId, launch, successorSidecarId); !errors.Is(err, ErrMcpEnclaveNotAgentOnly) {
+	if _, err := scene.broker.Successor(t.Context(), caller, launch, successorSidecarId); !errors.Is(err, ErrMcpEnclaveNotAgentOnly) {
 		t.Fatalf("a replacement after a person attached answered %v", err)
 	}
 }
@@ -849,11 +874,11 @@ func TestMcpEnclaveFollowsAnIncarnationStartedBesideIt(t *testing.T) {
 	// and a replacement, of the enclave it leaves behind
 	agent := newTestMcpEnclaveScene(t)
 	predecessor := agent.agentEnclave()
+	successor := agent.successor()
 	if _, err := agent.orchestrator.Stop(t.Context(), predecessor); err != nil {
 		t.Fatal(err)
 	}
 	predecessor, _ = agent.restart(predecessor)
-	successor := agent.successor()
 	agent.requireLive(predecessor, successor)
 	if _, err := agent.broker.Replaced(t.Context(), successor.NetworkId, successor.EnclaveId); err != nil {
 		t.Fatal(err)
@@ -894,16 +919,16 @@ func TestMcpEnclaveSuccessorThatEndedIsReplaced(t *testing.T) {
 		"its room refused": func(scene *testMcpEnclaveScene, ref EnclaveIncarnation, launch *EnclaveLaunchRequest) error {
 			scene.provider.createErr = ErrCathedralRefused
 			defer func() { scene.provider.createErr = nil }()
-			_, err := scene.broker.Successor(t.Context(), ref.NetworkId, launch, launch.SidecarId)
+			_, err := scene.broker.Successor(t.Context(), scene.runningCaller(), launch, sidecar.NewId())
 			return err
 		},
 		"its launch refused": func(scene *testMcpEnclaveScene, ref EnclaveIncarnation, launch *EnclaveLaunchRequest) error {
 			launch.PricePerHourNanoUsd = 0
-			_, err := scene.broker.Successor(t.Context(), ref.NetworkId, launch, launch.SidecarId)
+			_, err := scene.broker.Successor(t.Context(), scene.runningCaller(), launch, sidecar.NewId())
 			return err
 		},
 		"its room failed": func(scene *testMcpEnclaveScene, ref EnclaveIncarnation, launch *EnclaveLaunchRequest) error {
-			if _, err := scene.broker.Successor(t.Context(), ref.NetworkId, launch, launch.SidecarId); err != nil {
+			if _, err := scene.broker.Successor(t.Context(), scene.runningCaller(), launch, sidecar.NewId()); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := scene.orchestrator.Transition(t.Context(), ref, enclaveFailed); err != nil {
@@ -924,8 +949,8 @@ func TestMcpEnclaveSuccessorThatEndedIsReplaced(t *testing.T) {
 			t.Fatalf("%s: the row names %+v, %v", label, row, err)
 		}
 		// one that starts keeps its place
-		other, otherLaunch := scene.successorLaunch()
-		if _, err := scene.broker.Successor(t.Context(), other.NetworkId, otherLaunch, otherLaunch.SidecarId); !errors.Is(err, ErrMcpEnclaveExists) {
+		_, otherLaunch := scene.successorLaunch()
+		if _, err := scene.broker.Successor(t.Context(), scene.runningCaller(), otherLaunch, sidecar.NewId()); !errors.Is(err, ErrMcpEnclaveExists) {
 			t.Fatalf("%s: a second successor beside one that starts: %v", label, err)
 		}
 		scene.requireLive(running, next)
@@ -946,7 +971,7 @@ func TestMcpEnclaveReplacementRemovesItsPredecessor(t *testing.T) {
 		t.Fatalf("a replacement beside a held lease: %+v, %v", row, err)
 	}
 	next, launch := scene.successorLaunch()
-	if _, err := scene.broker.Successor(t.Context(), networkId, launch, launch.SidecarId); !errors.Is(err, ErrEnclaveLease) {
+	if _, err := scene.broker.Successor(t.Context(), scene.runningCaller(), launch, sidecar.NewId()); !errors.Is(err, ErrEnclaveLease) {
 		t.Fatalf("a successor before the last replacement ended: %v", err)
 	}
 	release()
@@ -1056,7 +1081,7 @@ func TestMcpEnclaveDeleteFreesARefusedLaunch(t *testing.T) {
 	if err := scene.broker.Delete(t.Context(), networkId); err != nil {
 		t.Fatal(err)
 	}
-	ref, launch := scene.successorLaunch()
+	ref, launch := scene.deviceLaunch()
 	args.Launch = launch
 	if _, err := scene.broker.Create(t.Context(), args); err != nil {
 		t.Fatalf("a create after the delete: %v", err)
@@ -1083,8 +1108,8 @@ func TestMcpEnclaveLaunchThatLostItsPlaceEnds(t *testing.T) {
 	scene.requireLive()
 
 	lost, other := scene.launchArgs(), scene.launchArgs()
-	_, lost.Launch = scene.successorLaunch()
-	kept, launch := scene.successorLaunch()
+	_, lost.Launch = scene.deviceLaunch()
+	kept, launch := scene.deviceLaunch()
 	other.Launch = launch
 	launcher.beforeCreate = func() {
 		err := scene.broker.Delete(t.Context(), networkId)
@@ -1106,8 +1131,8 @@ func TestMcpEnclaveLaunchThatLostItsPlaceEnds(t *testing.T) {
 	running := scene.agentEnclave()
 	var next EnclaveIncarnation
 	launcher.beforeCreate = func() { next = scene.successor() }
-	late, launch := scene.successorLaunch()
-	if _, err := scene.broker.Successor(t.Context(), late.NetworkId, launch, launch.SidecarId); !errors.Is(err, ErrMcpEnclaveExists) {
+	_, launch = scene.successorLaunch()
+	if _, err := scene.broker.Successor(t.Context(), scene.runningCaller(), launch, sidecar.NewId()); !errors.Is(err, ErrMcpEnclaveExists) {
 		t.Fatalf("a successor whose place went to another: %v", err)
 	}
 	scene.requireLive(running, next)

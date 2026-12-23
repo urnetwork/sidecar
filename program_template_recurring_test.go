@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js
 
 // The ordinary program launcher must never bypass the scoped template
 // checks or expose a finding from a paused rule.
@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -44,6 +45,90 @@ func TestProgramTemplateVaultNoGenericLaunch(t *testing.T) {
 	start := &ProgramScheduledStart{Version: version, Approval: &ProgramStandingApproval{Template: version.Program.templateApproval()}}
 	if (&ProgramScheduler{}).runTemplateChecks(t.Context(), start) == nil {
 		t.Fatal("copied template approval launched")
+	}
+}
+
+// Records what a Run hands its enclave launcher.
+type testTemplateLauncher struct {
+	runs  int
+	other int
+}
+
+func (self *testTemplateLauncher) runProgramInEnclave(context.Context, *ProgramVersion, *ProgramRunArgs) (*ProgramRunResult, error) {
+	self.other++
+	return nil, ErrProgramRunNotBuilt
+}
+
+func (self *testTemplateLauncher) runTemplateInEnclave(_ context.Context, version *ProgramVersion, _ *ProgramRunArgs) (*ProgramRunResult, error) {
+	self.runs++
+	return &ProgramRunResult{Program: version.Program.Id}, nil
+}
+
+// Only a person's plain Run reaches the template's own route. A schedule, a receiving host, an input and a deadline
+// are still refused, and none of them falls through to an ordinary program's (QD-2149).
+func TestProgramTemplatePersonalRoute(t *testing.T) {
+	version, _ := testTemplateHealthVersion(t)
+	launcher := &testTemplateLauncher{}
+	run, err := NewProgramRun(&ProgramRunSources{
+		enclave: launcher,
+		Program: func(context.Context, Id) (*ProgramVersion, error) { return version, nil },
+		Harness: func() (*Harness, error) {
+			t.Error("a template reached this device's Harness")
+			return nil, ErrProgramRunNotBuilt
+		},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := &ProgramRunArgs{Program: version.Program.Id, Confirmed: true}
+	if result, err := run.Start(t.Context(), args); err != nil || result.Program != version.Program.Id || launcher.runs != 1 {
+		t.Fatalf("the person's Run came to %+v %v", result, err)
+	}
+	if _, err := run.Start(t.Context(), &ProgramRunArgs{Program: version.Program.Id}); !errors.Is(err, ErrProgramConfirmationRequired) {
+		t.Fatalf("ran unconfirmed: %v", err)
+	}
+	for name, refused := range map[string]*ProgramRunArgs{
+		"input":    {Program: version.Program.Id, Confirmed: true, Inputs: map[string]string{"goal": "all"}},
+		"deadline": {Program: version.Program.Id, Confirmed: true, Deadline: time.UnixMilli(1)},
+		"receiver": {Program: version.Program.Id, Confirmed: true, recheck: func(context.Context) error { return nil }},
+	} {
+		if _, err := run.Start(t.Context(), refused); !errors.Is(err, ErrProgramTemplateUnavailable) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	scheduled := context.WithValue(t.Context(), approvalScheduleContextKey{}, &programScheduledRun{})
+	if _, err := run.Start(scheduled, args); !errors.Is(err, ErrProgramTemplateUnavailable) {
+		t.Errorf("a schedule: %v", err)
+	}
+	if launcher.runs != 1 || launcher.other != 0 {
+		t.Fatalf("%d template routes, %d ordinary ones", launcher.runs, launcher.other)
+	}
+}
+
+// The enclave's answer names the claim under the template's own schedule and no agent, and an ordinary program's names
+// its agent and no schedule.
+func TestProgramTemplateRunAnswer(t *testing.T) {
+	version, _ := testTemplateHealthVersion(t)
+	template := version.Program
+	schedule, other := template.Template.Selection.ScheduleId, NewId()
+	ordinary := testRunProgram(true)
+	for _, c := range []struct {
+		program *Program
+		result  ProgramRunResult
+		started bool
+	}{
+		{program: template, result: ProgramRunResult{Name: "Guardrails", Run: NewId(), Schedule: &schedule}, started: true},
+		{program: template, result: ProgramRunResult{Name: "Guardrails", Run: NewId()}},
+		{program: template, result: ProgramRunResult{Name: "Guardrails", Run: NewId(), Schedule: &other}},
+		{program: template, result: ProgramRunResult{Name: "Guardrails", Schedule: &schedule}},
+		{program: template, result: ProgramRunResult{Name: "Guardrails", Run: NewId(), Schedule: &schedule, Agent: NewId()}},
+		{program: ordinary, result: ProgramRunResult{Name: "lead", Run: NewId(), Agent: NewId(), Model: "example-model"}, started: true},
+		{program: ordinary, result: ProgramRunResult{Name: "lead", Run: NewId(), Agent: NewId(), Model: "example-model", Schedule: &schedule}},
+		{program: ordinary, result: ProgramRunResult{Name: "lead", Run: NewId(), Model: "example-model"}},
+	} {
+		if started := c.result.startedOf(c.program); started != c.started {
+			t.Errorf("%s: %+v reads as started %t", c.program.Name, c.result, started)
+		}
 	}
 }
 
@@ -131,6 +216,12 @@ func TestProgramTemplateRecurringChecks(t *testing.T) {
 			t.Errorf("accepted %s", name)
 		}
 	}
+	// the suite is no check of the install's preview, so the run says which build its release has none of
+	missing := *repo
+	missing.ReleaseTool = func(tool, version string) (ProgramSha256, bool) { return ProgramSha256{1}, tool != suite.Tool }
+	if _, err := service.recurringChecks(ctx, program, &missing, card); !errors.Is(err, ErrProgramTemplateUnavailable) || !strings.HasSuffix(err.Error(), "pins no build of "+suite.Tool+"@"+suite.Version) {
+		t.Errorf("a suite without a pin: %v", err)
+	}
 	card.Drafts = &ProgramTemplateDraftQuote{}
 	if _, err := service.recurringChecks(ctx, program, repo, card); !errors.Is(err, ErrProgramStandingNotCovered) {
 		t.Fatal("draft scope changed", err)
@@ -161,7 +252,7 @@ func TestProgramTemplateRecurringSuites(t *testing.T) {
 		{template: "mutation", files: []string{"go.mod", "package.json", "pyproject.toml", "Cargo.toml"}, suites: []string{"Go", "Vitest", "cargo-nextest", "pytest"}, added: 4},
 		{template: "properties", files: []string{"go.mod", "build.gradle.kts"}, suites: []string{"Kotest", "rapid"}},
 		{template: "ci-gate", files: []string{"go.mod"}, suites: []string{"Go"}},
-		{template: "dead-code", files: []string{"go.mod", "build.gradle.kts"}, suites: []string{"Go", "Gradle"}, added: 2, unsupported: []string{"Kotlin"}},
+		{template: "dead-code", files: []string{"go.mod", "build.gradle.kts"}, suites: []string{"Go", "Gradle"}, added: 2},
 		{template: "guardrails", files: []string{"Package.swift", "build.gradle.kts"}, suites: []string{"Gradle", "Swift"}, added: 2},
 	} {
 		preview := &ProgramTemplatePreview{}
@@ -210,10 +301,50 @@ func TestProgramTemplateRunDeadline(t *testing.T) {
 			t.Fatalf("a run from %s with the window's end %s ends %s, want %s: %v", at, test.start, deadline, test.deadline, err)
 		}
 	}
+	// the eval suite's hundreds of runs take the settings' longer time, or a person's own longer default
+	evals := &ProgramVersion{Program: &Program{Template: &ProgramTemplate{Id: "evals"}}}
+	for _, test := range []struct{ own, want time.Duration }{{own: 40 * time.Minute, want: 12 * time.Hour}, {own: 20 * time.Hour, want: 20 * time.Hour}} {
+		harness := DefaultHarnessSettings()
+		harness.Deadline.Default = test.own
+		scheduler := &ProgramScheduler{Clock: testTemplateMoment{at: at}, runner: &Sidecar{settings: &SidecarSettings{Harness: harness}}, Standing: &ProgramStanding{program: *DefaultProgramSettings()}}
+		if deadline, err := scheduler.templateDeadline(t.Context(), &ProgramScheduledStart{Version: evals}); err != nil || !deadline.Equal(at.Add(test.want)) {
+			t.Fatalf("an evaluation ends %s, want %s after %s: %v", deadline, test.want, at, err)
+		}
+	}
 	for _, template := range readTemplateRelease(templateRelease) {
 		trigger, err := ParseProgramTrigger(template.Template.Trigger, "Etc/UTC", DefaultProgramSettings())
 		if err != nil || trigger.Window() != 0 {
 			t.Fatalf("%s runs %q: %v", template.Template.Id, template.Template.Trigger, err)
 		}
+	}
+}
+
+// A sweep is held to the formatters its repository uses, whose findings are never the sweep's own (DESIGN-COMPUTE 41.18).
+func TestProgramTemplateSweepFormatters(t *testing.T) {
+	repository := &ProgramTemplateRepository{Files: map[string]string{"go.mod": "", "package.json": "{}", ".prettierrc": "{}", "pyproject.toml": "", "Package.swift": ""},
+		ReleaseTool: func(tool, version string) (ProgramSha256, bool) { return ProgramSha256{1}, true }}
+	preview := &ProgramTemplatePreview{}
+	preview.detectChecks(releaseTemplate("dead-code").Template, repository)
+	own := len(preview.Checks)
+	preview.addSuite(repository)
+	suites := len(preview.suites)
+	preview.addFormatters(repository)
+	var formatters []string
+	for _, check := range preview.Checks[own+suites:] {
+		formatters = append(formatters, check.Tool)
+		if !preview.suites[templateCheckName(check)] || strings.Contains(strings.Join(check.Command, " "), ".ur/guardrails/") {
+			t.Errorf("%s would find things of its own or write another template's file: %v", check.Tool, check.Command)
+		}
+	}
+	if got := strings.Join(formatters, " "); got != "gofumpt Prettier Ruff SwiftFormat" {
+		t.Errorf("the formatters are %q", got)
+	}
+	for _, check := range preview.Checks[:own] {
+		if preview.suites[templateCheckName(check)] {
+			t.Errorf("%s finds nothing of its own", templateCheckName(check))
+		}
+	}
+	if len(preview.MissingPins) != 0 {
+		t.Errorf("no pins for %v", preview.MissingPins)
 	}
 }

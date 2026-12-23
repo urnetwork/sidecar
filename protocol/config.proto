@@ -337,6 +337,7 @@ message ConfigFold {
 message ConfigNameTable {
   repeated ConfigName names = 1;
   repeated ConfigAuthKeyName auth_keys = 2;  // each named auth key (QD-1763), in auth_key_id order
+  repeated ConfigRepoName repos = 3;         // each repo's display name (§11.12), in repo_id order
 }
 
 message ConfigName {
@@ -347,6 +348,12 @@ message ConfigName {
 // What the network's admins call one of its auth keys, which no server stores or sees.
 message ConfigAuthKeyName {
   bytes  auth_key_id = 1;              // 16 B, api's network_auth_key id
+  string name = 2;                     // text a person typed, never an authorization input
+}
+
+// What the network's admins call one of its repos. A policy names a repo by its label (ConfigLabelTable), never by this.
+message ConfigRepoName {
+  bytes  repo_id = 1;                  // 16 B
   string name = 2;                     // text a person typed, never an authorization input
 }
 

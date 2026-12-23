@@ -43,7 +43,9 @@
 package sidecar
 
 import (
+	"bytes"
 	"cmp"
+	"crypto/sha256"
 	"fmt"
 	"maps"
 	"net/netip"
@@ -62,6 +64,11 @@ type BridgePairedPeer struct {
 	Derivation int
 	// The subnet routes the answer names, each an IPv4 prefix as text.
 	Routes []string
+	// The forwarding Delegation in force in that device's own island and its key's hash, as it signed them, under which
+	// this host takes its VPN component's links; both empty for none. A VPN component's compile is handed none, since no
+	// paired device's link ends at one.
+	ForwardDelegationId []byte
+	ForwardKeySha256    []byte
 }
 
 // Why a prefix of a paired device's answer is not routed.
@@ -286,7 +293,8 @@ func bridgePairedValue(prefix netip.Prefix) bridgePrefix {
 
 // Whether two reach answers would give the compiler the same input.
 func sameBridgePairedPeer(a, b *BridgePairedPeer) bool {
-	return a.SidecarId == b.SidecarId && a.Address == b.Address && a.Derivation == b.Derivation && slices.Equal(a.Routes, b.Routes)
+	return a.SidecarId == b.SidecarId && a.Address == b.Address && a.Derivation == b.Derivation && slices.Equal(a.Routes, b.Routes) &&
+		bytes.Equal(a.ForwardDelegationId, b.ForwardDelegationId) && bytes.Equal(a.ForwardKeySha256, b.ForwardKeySha256)
 }
 
 // The answers a host handed, each once, in sidecar order: an id handed twice with two answers is ambiguous, so its
@@ -444,6 +452,9 @@ func (self *BridgeLedger) withPairedAddresses(claims []Id, addresses []*BridgeLe
 // where it is routed, the compile's ledger holds.
 type bridgeCompilePaired struct {
 	routes []bridgePrefix
+	// the forwarding key its links' delegations may be signed by, both empty for none (pairedForwardingKey)
+	forwardDelegationId []byte
+	forwardKeySha256    []byte
 }
 
 // The alarms of one paired answer, by reason, each naming the device and no prefix or address (I-13).
@@ -517,9 +528,35 @@ func (self *bridgeCompiler) checkPairedReach() []*BridgeLedgerAddress {
 		self.reachOf(route.SidecarId).paired = paired
 		if route.Address.IsValid() {
 			held = append(held, &BridgeLedgerAddress{SidecarId: route.SidecarId, HostBits: bridgePairedBits(route.Address) & 0xffff})
+			paired.forwardDelegationId, paired.forwardKeySha256 = self.pairedForwardingKey(route.SidecarId, candidates)
 		}
 	}
 	return held
+}
+
+// The forwarding key a routed paired device states, nil for none: one this island's own Delegations name, live or ended,
+// by its id or its key, is never taken from a statement, and one that two paired devices state is neither's.
+func (self *bridgeCompiler) pairedForwardingKey(sidecarId Id, candidates []bridgePairedCandidate) (delegationId []byte, keySha256 []byte) {
+	for _, candidate := range candidates {
+		if candidate.peer.SidecarId == sidecarId {
+			delegationId, keySha256 = candidate.peer.ForwardDelegationId, candidate.peer.ForwardKeySha256
+		}
+	}
+	if len(delegationId) != sha256.Size || len(keySha256) != bridge.SigningKeyHashSize {
+		return nil, nil
+	}
+	for _, candidate := range candidates {
+		if candidate.peer.SidecarId != sidecarId &&
+			(bytes.Equal(candidate.peer.ForwardDelegationId, delegationId) || bytes.Equal(candidate.peer.ForwardKeySha256, keySha256)) {
+			return nil, nil
+		}
+	}
+	for _, row := range self.state.delegations {
+		if bytes.Equal(row.GetDelegationId(), delegationId) || bytes.Equal(row.GetPubkeySha256(), keySha256) {
+			return nil, nil
+		}
+	}
+	return bytes.Clone(delegationId), bytes.Clone(keySha256)
 }
 
 // The alarms of one paired answer: its refusal, its meeting, and its dropped prefixes by reason, with their count.

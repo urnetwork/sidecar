@@ -479,6 +479,95 @@ func TestEvsIngestKeepsACursor(t *testing.T) {
 	}
 }
 
+// An ingester that comes back to more deposits than one CONSUME's statement can name, and than one read may ask for,
+// consumes them together. Every reader of the ref then goes on: the ingester, another device whose cursor holds them
+// all from before, and a device that never read the ref each find the one deposit it left and the one that came after.
+func TestEvsConsumeOfManyDepositsLeavesTheRefReadable(t *testing.T) {
+	world := newDepositWorld(t)
+	depositor := world.device(world.depositor, true, NewFakeStore().Root()).Repo(world.repoId)
+	owner := world.device(world.owner, false, NewFakeStore().Root()).Repo(world.repoId)
+	other := world.device(world.owner, false, NewFakeStore().Root()).Repo(world.repoId)
+	deposit := func(body string) *sidecar.EvsDepositResult {
+		t.Helper()
+		result, err := depositor.Deposit(world.ctx, &sidecar.EvsDepositArgs{Body: strings.NewReader(body), Size: int64(len(body))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	const leftIndex = 9
+	depositCount := sidecar.DefaultEvsFormatSettings().ReadMaxPathCount + 6
+	entryIds := []sidecar.EvsToken{}
+	for index := range depositCount {
+		entryIds = append(entryIds, deposit(fmt.Sprintf("message %d", index)).EntryId)
+	}
+	for _, reader := range []*sidecar.EvsRepo{owner, other} {
+		if read := world.standing(reader); !slices.Equal(read, entryIds) {
+			t.Fatalf("%d deposits stand, not %d", len(read), len(entryIds))
+		}
+	}
+	left := entryIds[leftIndex]
+	consumed, err := owner.Consume(world.ctx, &sidecar.EvsConsumeArgs{
+		DepositRefId: sidecar.EvsDepositRefId(world.repoId, world.depositor.SidecarId),
+		EntryIds:     slices.DeleteFunc(slices.Clone(entryIds), func(entryId sidecar.EvsToken) bool { return entryId == left }),
+		// the version of the last deposit before the one it left
+		ConsumedThrough: leftIndex,
+	})
+	if err != nil || consumed.PushId == (sidecar.Id{}) || world.slotCount() != 1 {
+		t.Fatalf("the CONSUME of %d deposits: %+v, %d slots left: %v", depositCount-1, consumed, world.slotCount(), err)
+	}
+	want := []sidecar.EvsToken{left, deposit("one more").EntryId}
+	fresh := world.device(world.owner, false, NewFakeStore().Root()).Repo(world.repoId)
+	for _, reader := range []struct {
+		name string
+		repo *sidecar.EvsRepo
+	}{{name: "the ingester", repo: owner}, {name: "a device that knew them all", repo: other}, {name: "a device that never read the ref", repo: fresh}} {
+		if read := world.standing(reader.repo); !slices.Equal(read, want) {
+			t.Errorf("%s finds %d deposits standing, not the two left", reader.name, len(read))
+		}
+	}
+}
+
+// Two devices of a member read the same mailbox. One consumes a deposit after the other listed it and before the other
+// opens it: the other reads past it, and tells nobody that a deposit does not open.
+func TestEvsReadDepositsPassesOneConsumedMeanwhile(t *testing.T) {
+	world := newDepositWorld(t)
+	depositor := world.device(world.depositor, true, NewFakeStore().Root()).Repo(world.repoId)
+	owner := world.device(world.owner, false, NewFakeStore().Root()).Repo(world.repoId)
+	other := world.device(world.owner, false, NewFakeStore().Root()).Repo(world.repoId)
+	entryIds := []sidecar.EvsToken{}
+	for index := range 3 {
+		body := fmt.Sprintf("message %d", index)
+		result, err := depositor.Deposit(world.ctx, &sidecar.EvsDepositArgs{Body: strings.NewReader(body), Size: int64(len(body))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		entryIds = append(entryIds, result.EntryId)
+	}
+	read := []sidecar.EvsToken{}
+	if err := other.ReadDeposits(world.ctx, world.depositor.SidecarId, 0, func(deposit *sidecar.EvsDeposit, body io.Reader) error {
+		read = append(read, deposit.EntryId)
+		if _, err := io.Copy(io.Discard, body); err != nil || 1 < len(read) {
+			return err
+		}
+		if stand := world.standing(owner); !slices.Equal(stand, entryIds) {
+			return fmt.Errorf("%d deposits stand for the owner", len(stand))
+		}
+		_, err := owner.Consume(world.ctx, &sidecar.EvsConsumeArgs{
+			DepositRefId: sidecar.EvsDepositRefId(world.repoId, world.depositor.SidecarId), EntryIds: entryIds[:2], ConsumedThrough: 2,
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if want := []sidecar.EvsToken{entryIds[0], entryIds[2]}; !slices.Equal(read, want) {
+		t.Fatalf("the other device read %d deposits, not the first and the last", len(read))
+	}
+	if stand := world.standing(other); !slices.Equal(stand, entryIds[2:]) {
+		t.Fatalf("%d deposits stand after", len(stand))
+	}
+}
+
 // A CONSUME evs commits whose answer a crash loses: the device kept its statement in its journal, and the same device
 // restarted sends it again unchanged at its next read, which evs answers as the commit it made; the deposits it named
 // stand no more and the journal is gone.

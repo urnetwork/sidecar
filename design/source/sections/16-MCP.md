@@ -244,9 +244,9 @@ refused from MCP   every evs tool, search tool and ur://evs resource on repos of
                    request, so no RepoGrant, EvsShare or ApprovalDecision on another sidecar's request,
                    announcing, revoking or marking a repo private, changing the claims setting, a worker's
                    announcement or ServiceSettings.directory, and erasing directory items; DROP pushes and their
-                   cancels (§11.7; D-MCP-32); every evs tool, search tool and ur://evs resource on a mailbox's and
-                   a group inbox's mail families (m/, r/, i/, f/), so mail reaches an agent only through mail_list
-                   and mail_read (owner decision 756); writes and deletes under inbox/ in agent and agents
+                   cancels (§11.7; D-MCP-32); a file's erasure and its preview (§11.12's file row); every evs tool,
+                   search tool and ur://evs resource on a mailbox's and a group inbox's mail families (m/, r/, i/,
+                   f/), so mail reaches an agent only through mail_list and mail_read (owner decision 756); writes and deletes under inbox/ in agent and agents
                    repos and the Team inbox, by the evs tools and git at every entry point (owner decision 744);
                    every storage act, a cap, an import, an export, a migration with its clash answers, an
                    island's pairing or unpairing and a store indexer's designation, which only evs_repos' store
@@ -1188,6 +1188,24 @@ message Coverage {                          // at run end, or after 10 min idle 
   uint64 first_seq = 6; uint64 last_seq = 7;
   repeated SeqRange bodies_dropped = 8;     // DESIGN-COMPUTE.md §24.5, §24.10: the writer's seqs in this log
                                             // whose session bodies its spool dropped, gap spool_drop, ascending
+  FileCounts files = 9;                     // DESIGN-COMPUTE.md §39.21; absent for none
+  PrivateCounts private = 10;               // V: DESIGN-COMPUTE.md §37.22; absent for none
+}
+message FileCounts {                        // counts alone, never a path, a word of a find or a file's text
+  repeated FileFindCount finds = 1;         // each tier and linked once, ascending
+  uint64 opens = 2; uint64 saves = 3; uint64 merges = 4; uint64 conflicts = 5; uint64 drafts = 6; uint64 exports = 7;
+}
+message FileFindCount { uint32 tier = 1; bool linked = 2; uint64 count = 3; }   // tier 0 to 6 (§39.7)
+message PrivateCounts {                     // counts and rules' names alone, never a value, its hash, a label or a
+                                            // destination
+  repeated PrivateValueCount values = 1;    // each kind once, ascending
+  uint64 own_redacted = 2;                  // of the redacted ones, those of ur's formats and private keys
+  uint64 fills = 3; uint64 fills_kept_back = 4;
+  uint64 inputs_asked = 5; uint64 inputs_answered = 6; uint64 inputs_declined = 7;
+  uint64 values_in_logs = 8;                // always 0; another number is a fault of ur's
+}
+message PrivateValueCount {                 // the different values of one kind, as they stood at the entry
+  string kind = 1; uint64 found = 2; uint64 asked = 3; uint64 redacted = 4; uint64 kept = 5;
 }
 message SeqRange { uint64 first = 1; uint64 last = 2; }   // first <= last, from 1
 message RetentionPolicy {                   // Signed (purpose record-entry) by the log's admin

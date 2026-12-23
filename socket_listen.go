@@ -1251,6 +1251,9 @@ func (self *SocketComponent) listenProgramSharePublish(ctx context.Context, host
 // name, which takes no other, store is listenStore's, the one way to evs/store, and programShare is
 // listenProgramSharePublish's, the one way to a programs- host.
 func (self *SocketComponent) listenAs(ctx context.Context, address *SocketAddress, settings *SocketListenSettings, allowShare bool, systemPublish bool, store *socketStoreListen, programShare *socketProgramShareListen) (*SocketListener, error) {
+	if err := self.checkNotStoreDialOnly(); err != nil {
+		return nil, err
+	}
 	if settings == nil {
 		settings = &SocketListenSettings{}
 	}

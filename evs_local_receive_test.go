@@ -233,7 +233,7 @@ func TestEvsLocalReceiveSiblingIsNonFastForward(t *testing.T) {
 	dir := receiver.clone()
 	receiver.commit(dir, map[string]string{"a.txt": "sibling\n"})
 	out, ok := receiver.push(dir, "origin", "HEAD:refs/heads/main")
-	if ok || !strings.Contains(out, "non-fast-forward") {
+	if ok || !strings.Contains(out, "non-fast-forward") || !strings.Contains(out, "git pull, then push again") {
 		t.Fatalf("a sibling push: %v %s", ok, out)
 	}
 	if statuses, _ := receiver.mount.receiver.JournalStatus(); len(statuses) != 0 {

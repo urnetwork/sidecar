@@ -77,6 +77,14 @@ type ThreadScanSettings struct {
 	TempFolders []string
 	// Folders a repository search never enters: dependency and build folders.
 	SkipFolderNames []string
+	// Folders a repository search never enters, by their whole path: none.
+	SkipFolders []string
+	// The folders of an enclave's container a search from its root never enters: the system's own.
+	ContainerSkipFolders []string
+	// The most repositories one search of an enclave's container scans: 256. The rest are filed as one, unverified.
+	RepositoryCount int
+	// The most bytes an enclave's container answers for all its repositories: 16 MiB.
+	ContainerAnswerByteCount int64
 }
 
 // The scan's defaults.
@@ -96,6 +104,10 @@ func DefaultThreadScanSettings() *ThreadScanSettings {
 		BranchCount:         2000,
 		TempFolders:         []string{"/tmp", "/private/tmp", "/var/tmp", "/var/folders", "/private/var/folders"},
 		SkipFolderNames:     []string{"node_modules", "vendor", "target", "build", "dist", "Pods", "__pycache__", "venv"},
+		ContainerSkipFolders: []string{"/bin", "/boot", "/dev", "/etc", "/lib", "/lib64", "/opt", "/proc", "/run", "/sbin", "/sys", "/tmp",
+			"/usr", "/var"},
+		RepositoryCount:          256,
+		ContainerAnswerByteCount: 16 * 1024 * 1024,
 	}
 }
 
@@ -190,6 +202,8 @@ type ThreadScanResult struct {
 	commitTimes map[EvsGitOid]int64
 	// The repository's folder: its main worktree's, as threads name it.
 	Repository string
+	// Whether that is a folder of an enclave's container (thread_scan_container.go).
+	Container bool
 	// The default branch, "" where none could be named.
 	DefaultBranch string
 	// Each finding as a work thread, open, with its where, title and next step; the caller sets its source.
@@ -1589,8 +1603,8 @@ func (self *threadScan) stashes() ([]threadStash, error) {
 	return stashes, nil
 }
 
-// The repositories in folder, depth folders down at most, past hidden folders and SkipFolderNames: each folder holding
-// `.git`, whose own folders are not searched further. Links are never followed.
+// The repositories in folder, depth folders down at most, past hidden folders, SkipFolderNames and SkipFolders: each
+// folder holding `.git`, whose own folders are not searched further. Links are never followed.
 func ThreadFindRepositories(ctx context.Context, folder string, depth int, settings *ThreadScanSettings) ([]string, error) {
 	found := []string{}
 	var walk func(directory string, level int) error
@@ -1615,7 +1629,11 @@ func ThreadFindRepositories(ctx context.Context, folder string, depth int, setti
 			if !entry.IsDir() || strings.HasPrefix(name, ".") || slices.Contains(settings.SkipFolderNames, name) {
 				continue
 			}
-			if err := walk(filepath.Join(directory, name), level+1); err != nil {
+			folder := filepath.Join(directory, name)
+			if slices.Contains(settings.SkipFolders, folder) {
+				continue
+			}
+			if err := walk(folder, level+1); err != nil {
 				return err
 			}
 		}

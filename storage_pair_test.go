@@ -183,6 +183,8 @@ type islandPairTestIsland struct {
 	clientId  Id
 	key       *bridge.SigningSeamKey
 	engine    *islandPairingEngine
+	// changes the deps an engine starts with, nil for none
+	onDeps func(deps *islandPairingDeps)
 
 	stateLock  sync.Mutex
 	admissions map[Id]islandPairingAdmission
@@ -274,7 +276,11 @@ func (self *islandPairTestIsland) start() {
 	if stopped != nil {
 		stopped.close()
 	}
-	engine := newIslandPairingEngine(self.deps())
+	deps := self.deps()
+	if self.onDeps != nil {
+		self.onDeps(&deps)
+	}
+	engine := newIslandPairingEngine(deps)
 	self.stateLock.Lock()
 	self.engine = engine
 	self.stateLock.Unlock()

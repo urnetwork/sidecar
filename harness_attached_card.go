@@ -36,6 +36,7 @@ type attachedCard struct {
 	Acknowledged bool            `json:"acknowledged"`
 	Position     int             `json:"position,omitempty"`
 	Reason       string          `json:"reason,omitempty"`
+	NewSession   bool            `json:"new_session,omitempty"`
 	AfterTurn    bool            `json:"after_turn,omitempty"`
 	Tool         string          `json:"tool,omitempty"`
 	LastWords    string          `json:"last_words,omitempty"`
@@ -45,14 +46,17 @@ type attachedCard struct {
 	Stoppable    bool            `json:"stoppable"`
 	Steer        string          `json:"steer,omitempty"`
 	SwitchTo     string          `json:"switch_to,omitempty"`
-	opening      *AgentMessageRead
-	hostId       Id
-	relayed      bool
-	started      bool
-	withdrawing  bool
-	stopId       AgentMessageId
-	receipt      AgentMessageId
-	latest       uint64
+	// What the run request or the run waits on that nobody here can end: the session's own next turn, its device's
+	// return, or the person at that device.
+	Waits       string `json:"waits,omitempty"`
+	opening     *AgentMessageRead
+	hostId      Id
+	relayed     bool
+	started     bool
+	withdrawing bool
+	stopId      AgentMessageId
+	receipt     AgentMessageId
+	latest      uint64
 }
 
 // Why a run ended whose session closed under it.
@@ -61,6 +65,21 @@ const attachedSessionClosed = "session_closed"
 // Any terminal response removes every interactive control.
 func (self *attachedCard) finished() bool {
 	return self.State == "failed" || self.State == "finished" || self.State == "stopped"
+}
+
+// What the card waits on now, "" while it waits on nothing of the three.
+func (self *attachedCard) waitsOn(now time.Time, awayAfter time.Duration) string {
+	sent := time.UnixMilli(self.SentMs)
+	switch {
+	case self.finished() || self.withdrawing:
+	case self.Prompt != nil && !self.Prompt.Relayed:
+		return heldWaitOn(&HarnessWait{Row: "K-39", Cause: HarnessWaitSession, Holds: HarnessWaitHoldsRun, On: "an answer at " + self.Device}, now)
+	case !self.Acknowledged && !now.Before(sent.Add(awayAfter)):
+		return heldWaitOn(&HarnessWait{Row: "K-37", Cause: HarnessWaitDevice, Holds: HarnessWaitHoldsCall, On: self.Device + ", which is away"}, sent)
+	case self.AfterTurn && !self.started:
+		return heldWaitOn(&HarnessWait{Row: "K-36", Cause: HarnessWaitSession, Holds: HarnessWaitHoldsCall, On: "the session's next turn"}, sent)
+	}
+	return ""
 }
 
 // Authorization also requires the same current local identity as the original sender.
@@ -172,10 +191,14 @@ func (self *attachedVault) card(ctx context.Context, thread *AgentThreadRead, of
 				return nil, errAttachedStale
 			}
 			card.State, card.started, card.Reason = "started", true, run.Path
-			card.Stoppable = local && !card.withdrawing && (binary == "claude" || binary == "gemini" || binary == "codex" && run.Path == "app-server")
+			if run.Path == AttachedNewSessionPath {
+				// the session is the run's own, so its card says why it has one
+				card.NewSession, card.Reason = true, run.Reason
+			}
+			card.Stoppable = local && !card.withdrawing && (card.NewSession || binary == "claude" || binary == "gemini" || binary == "codex" && run.Path == "app-server")
 			if local && !card.withdrawing {
 				card.Steer = "after_turn"
-				if run.Path == "app-server" || run.Path == "mod" {
+				if run.Path == "app-server" || run.Path == "mod" || card.NewSession && binary == "codex" {
 					card.Steer = "immediate"
 				}
 			}
@@ -244,6 +267,7 @@ func (self *attachedVault) card(ctx context.Context, thread *AgentThreadRead, of
 	} else if card.Prompt != nil && now.UnixMilli() >= card.Prompt.DeadlineMs {
 		card.Prompt.Relayed = false
 	}
+	card.Waits = card.waitsOn(now, self.agents.settings.Attached.AwayAfter)
 	return card, nil
 }
 

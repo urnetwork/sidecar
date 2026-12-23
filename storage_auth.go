@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // A held store's ServiceHost.Authenticator and the revocation reader its engines take (§11.13.1's caller row,
 // D-EVS-74; §8.12): api mints nothing for a local store, so the holder judges each caller by its stream's binding

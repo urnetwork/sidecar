@@ -186,6 +186,8 @@ type HarnessBudgetRaise struct {
 	Period string
 	// The signed registration for day and month budgets.
 	billingAgentId *Id
+	// The cap to ask for, zero for the settings' multiple of the one that ran out.
+	amountNanoUsd uint64
 }
 
 // Kind 21's builder (BAL's, on CACL's version-5 rules): the compute_budget_raise action for the person to approve, its
@@ -482,6 +484,8 @@ type Harness struct {
 	hostsLock sync.Mutex
 	hosts     *HarnessHostPool
 	openHosts func(current *HarnessHostPool) *HarnessHostPool
+	// The enclaves its agents' commands may run in.
+	commandHosts harnessCommandHosts
 	// Writes of this device's status to the vault, joined at Close.
 	hostSaves sync.WaitGroup
 	// Writers' copies on their way out (freeCopy), joined at Close.
@@ -541,6 +545,10 @@ type Harness struct {
 	host atomic.Pointer[harnessHostSlot]
 	// the check before every model call (DESIGN-COMPUTE §37.8; harness_scrub.go)
 	liveCheck *ScrubLiveCheck
+	// the list whose redactions the views follow (harness_shown.go)
+	shown harnessShownWatch
+	// the list whose answers write an idle run's coverage again (harness_private_counts.go)
+	answers harnessShownWatch
 	// the events a view reads after the fact, nil until a view first asks (harness_view_log.go)
 	view atomic.Pointer[harnessViewLog]
 	// held across one emission: never stateLock
@@ -781,6 +789,8 @@ func (self *Harness) publishEventByOrigin(agentId Id, event *HarnessEvent, calen
 			}
 		}
 	}
+	// the observer had the event as written: the record masks its own copy as it seals
+	published = self.shownEvent(published)
 	if view := self.view.Load(); view != nil {
 		// The retained view's cursor follows the Harness's own stamps.
 		retained := *published
@@ -874,4 +884,6 @@ func (self *Harness) Close() {
 	self.hostSaves.Wait()
 	self.tokens.close()
 	self.subscribers.close()
+	self.shown.close()
+	self.answers.close()
 }
