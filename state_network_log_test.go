@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -763,7 +764,16 @@ func TestNetworkLogCheckpointsPastItsBound(t *testing.T) {
 		}
 		maps.Copy(want, files)
 	}
-	// ends the log, and so waits out a checkpoint under way
+	// the checkpoint the bound started runs on its own goroutine, which a guest of one thread, js/wasm, reaches only
+	// once this one yields: the disk under test never waits
+	log := func() *networkLog {
+		instance.stateLock.Lock()
+		defer instance.stateLock.Unlock()
+		return instance.networkIdKeychains[testNetworkId].log
+	}()
+	for log.isCheckpointing.Load() {
+		runtime.Gosched()
+	}
 	instance.Lock()
 	disk.stateLock.Lock()
 	cutCount := 0
