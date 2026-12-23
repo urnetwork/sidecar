@@ -234,10 +234,10 @@ type EvsCheckedPathTail struct {
 // of filling TailMoves with an item header for every move. All other record checks are unchanged.
 func EvsCheckMappedRecordPayload(statement *EvsStatement, payload []byte, format2 bool) (*EvsCheckedPayload, *EvsCheckedPathTail, error) {
 	tail := &EvsCheckedPathTail{epoch: statement.Push.GetPathEpoch()}
-	checked, err := evsCheckPayloadOf(statement, payload, format2, true, func(section []byte) error {
+	checked, err := evsCheckPayloadOf(statement, payload, &evsPayloadCheck{format2: format2, stored: true, checkTail: func(section []byte) error {
 		tail.section = section
 		return tail.Walk(nil)
-	})
+	}})
 	if err != nil {
 		return nil, nil, err
 	}
