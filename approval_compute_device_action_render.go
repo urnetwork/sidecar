@@ -50,8 +50,8 @@ const (
 	ProgramSharePieceGoal  uint32 = 2
 )
 
-// Who signs in to a share's graph and file (QD-1511's audience): anyone with a URnetwork account, or the team's
-// members under its `team` setting (§29.12).
+// Who signs in to a share's graph and file (QD-1511's audience): anyone with a URnetwork account, or the network's
+// members (§29.12).
 const (
 	ProgramShareAudienceAnyone uint32 = 1
 	ProgramShareAudienceTeam   uint32 = 2
@@ -241,7 +241,7 @@ type ProgramShareApproval struct {
 	Goal  string `json:"goal"`
 	// Whether the share carries the program's history.
 	History bool `json:"history"`
-	// The description anyone with the link sees, the person's text.
+	// The person's text. Anyone with the link sees it, as they see the name.
 	Description string `json:"description"`
 	// What the share holds, each category's count, by category.
 	Counts []*ProgramShareCount `json:"counts"`
@@ -913,10 +913,12 @@ func (self *ProgramShareApproval) Lines() []string {
 		"Holds: "+programActionJoin(counts),
 		fmt.Sprintf("Shown as [removed]: %d", self.Removed),
 	)
+	// what the page shows before a sign-in (program_share_serve.go's /<id>), then who may sign in
+	lines = append(lines, "Anyone with the link sees the name, the description, the number of agents, when it was shared and the network's name")
 	if self.Audience == ProgramShareAudienceTeam {
-		lines = append(lines, "Anyone with the link sees the description; the team's members, signed in, see the graph and the file")
+		lines = append(lines, "Only the network's members, signed in, see the graph and the file")
 	} else {
-		lines = append(lines, "Anyone with the link sees the description; anyone signed in with a URnetwork account sees the graph and the file")
+		lines = append(lines, "Anyone signed in with a URnetwork account sees the graph and the file")
 	}
 	return append(lines, "Link: "+self.Link, "File SHA-256: "+self.AgentxSha256.String())
 }

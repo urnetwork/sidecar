@@ -390,10 +390,10 @@ func programShareServedOf(mode protocol.ProgramsShareMode, share *protocol.Progr
 }
 
 // The audience share's graph and file serve under mode (program_team.go's ProgramShareAudience). Kind 60 names no
-// audience of its own yet, so every share reads as one that asked the team: members, never wider than a share asked
-// (the file header's audience row).
+// audience of its own yet, so every share reads as one that asked the team, which is what its card said: members, never
+// wider than a share asked (the file header's audience row).
 func programShareServedAudience(mode protocol.ProgramsShareMode, share *protocol.ProgramShareBody) (protocol.AclAudience, error) {
-	return ProgramShareAudience(mode, ProgramShareAudienceTeam)
+	return ProgramShareAudience(mode, programShareAudience)
 }
 
 // One host's view of served, the newest ProgramSettings.ShareServeMaxCount by creation, ties by id.
