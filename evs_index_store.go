@@ -48,6 +48,8 @@ type indexFileVersion struct {
 	commitVersion uint64
 	// The plaintext's SHA-256, from the entry version (§11.7's content_sha256).
 	contentSha256 [sha256.Size]byte
+	// The git blob the sealed fields name, zero for none.
+	gitOid EvsGitOid
 	// The plaintext's length, pad included.
 	byteCount int
 	// The push's signer and signed time_ms.
