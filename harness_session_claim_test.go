@@ -395,6 +395,58 @@ func TestSessionClaimOfflineHolder(t *testing.T) {
 	}
 }
 
+// A renewal that a busy device's store did not answer in time is asked again within the claim's term, so the run goes on.
+// Where no answer comes at all, the lease ends with that term.
+func TestSessionClaimAsksAgainForAnUnansweredRenewal(t *testing.T) {
+	runId := NewId()
+	writer, claims, _ := testSessionClaimPair(t, runId)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	clock, settings := claims.clock.(*harnessTestClock), claims.settings
+	lease, err := claims.acquire(ctx, runId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.release()
+	onPush := func(hook func(*EvsStatement)) {
+		writer.server.stateLock.Lock()
+		defer writer.server.stateLock.Unlock()
+		writer.server.onPush = hook
+	}
+	defer onPush(nil)
+	tooLate := func(*EvsStatement) { clock.Advance(settings.SessionClaimTimeout) }
+	version := lease.version
+
+	// the store applies the renewal, and its answer comes too late
+	onPush(tooLate)
+	asksAgain := clock.Now().Add(settings.SessionClaimRenewAfter + 2*settings.SessionClaimTimeout)
+	clock.Advance(settings.SessionClaimRenewAfter)
+	awaitSessionExpiryTimer(t, ctx, clock, asksAgain)
+	if !lease.live() || !lease.admitsWork() {
+		t.Fatal("a renewal the store did not answer in time ended a run whose claim still stood")
+	}
+	onPush(nil)
+	clock.Advance(settings.SessionClaimTimeout)
+	if renewed := awaitSessionClaimRenewal(t, ctx, lease, version); renewed != version+2 {
+		t.Fatalf("the store holds version %d, not the unanswered renewal's %d and one more", renewed, version+1)
+	}
+
+	// no answer comes in time any more
+	onPush(tooLate)
+	asksAgain = clock.Now().Add(settings.SessionClaimRenewAfter + 2*settings.SessionClaimTimeout)
+	clock.Advance(settings.SessionClaimRenewAfter)
+	awaitSessionExpiryTimer(t, ctx, clock, asksAgain)
+	clock.Advance(settings.SessionClaimDuration)
+	select {
+	case <-lease.done:
+	case <-ctx.Done():
+		t.Fatal("a lease nothing renewed outlived its term")
+	}
+	if lease.live() {
+		t.Fatal("a lease nothing renewed still speaks for the session")
+	}
+}
+
 // Another device that still reaches the holder may take the session after the full term. The device that was away keeps
 // its run until the holder answers it, then loses it and leaves the successor's claim alone (QD-2094).
 func TestSessionClaimTakenWhileHolderAway(t *testing.T) {
