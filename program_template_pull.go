@@ -84,6 +84,11 @@ func (self *templatePullHost) State(ctx context.Context) (*templateHostState, er
 	if err != nil {
 		return nil, err
 	}
+	return self.open(ctx, component)
+}
+
+// State over the person's connected services.
+func (self *templatePullHost) open(ctx context.Context, component *ServiceComponent) (*templateHostState, error) {
 	store, err := component.store()
 	if err != nil {
 		return nil, err

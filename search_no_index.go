@@ -156,9 +156,9 @@ func searchNoIndexScan(ctx context.Context, args *searchScanArgs) (*searchScanRe
 			return false, ErrSearchCacheArgs
 		}
 		result.position = position
-		documents := []*SearchScanDocument{document}
+		documents := []*SearchScanDocument{}
 		if document != nil {
-			documents = append(documents, document.Folded...)
+			documents = append(append(documents, document), document.Folded...)
 		}
 		for _, document := range documents {
 			if args.admit != nil && !args.admit(document) {

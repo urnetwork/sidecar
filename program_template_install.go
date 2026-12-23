@@ -119,7 +119,7 @@ func (self *ProgramStanding) InstallTemplate(ctx context.Context, request *Progr
 	}
 	selected := &ProgramTemplateSelection{
 		DraftModel: request.DraftModel, Repository: preview.Repository, Base: preview.Base, Zone: preview.Zone, Schedule: preview.Trigger, Model: preview.Model,
-		PreviewSha256: preview.PreviewSha256, ScheduleId: NewId(), Update: request.Update,
+		PreviewSha256: preview.PreviewSha256, ScheduleId: NewId(), Update: request.Update, CodeOwner: preview.CodeOwner,
 	}
 	selected.Files = preview.installPaths()
 	versions, err := store.List(ctx)
