@@ -157,6 +157,9 @@ type ComputePolicy struct {
 	Tags *PickerResults `json:"tags,omitempty"`
 	// The withdrawals each device matches on its own, even after expiry (§43.14).
 	FeaturedDelistings json.RawMessage `json:"featured_delistings,omitempty"`
+	// The providers no person's own key may be used with, which count even after expiry (provider_key_policy.go); nil
+	// turns none off.
+	ProviderKeys json.RawMessage `json:"provider_keys,omitempty"`
 	// Per provider, chip identities a custody registry vouches for: a match labels the instance A2.
 	Custody []*ComputePolicyCustody `json:"custody"`
 	// Refused whatever else passes.
@@ -946,6 +949,7 @@ func (self *ComputePolicy) check(settings *AttestSettings) error {
 		self.checkCustody,
 		self.checkRevoked,
 		self.checkFeaturedDelistings,
+		self.checkProviderKeys,
 	}
 	for _, check := range checks {
 		if err := check(settings); err != nil {
