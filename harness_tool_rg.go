@@ -66,6 +66,8 @@ type harnessRgSettings struct {
 	readByteCount int64
 	// How a sparse worktree's unfetched files are asked for; nil searches the files on disk alone.
 	sparse *rgSparseSettings
+	// The times one call searches where what it searches moves under it, the first among them.
+	attemptCount int
 }
 
 // Limits for the opt-in workspace search. The Harness still owns its per-file and result byte settings.
@@ -80,6 +82,7 @@ func defaultHarnessRgSettings() harnessRgSettings {
 		},
 		readByteCount: 64 * 1024 * 1024,
 		sparse:        defaultRgSparseSettings(),
+		attemptCount:  3,
 	}
 }
 
@@ -561,11 +564,23 @@ func harnessRgQuietResult(text string, stop string) *HarnessToolResult {
 // Apply the live check before a rendered line, diagnostic or file name
 // reaches a tool event. An expanded marker still counts against the cap.
 func (self *harnessRgTool) Execute(ctx context.Context, _ string, input []byte, _ func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
-	result, err := self.searchInput(ctx, input)
+	result, err := self.settled(ctx, func() (*HarnessToolResult, error) { return self.searchInput(ctx, input) })
 	if err != nil {
 		return nil, err
 	}
 	return self.projectResult(ctx, result)
+}
+
+// A push, or a signed change of the network's configuration, that lands while a search runs ends it before any of it is
+// shown: half of what it found would tell of another state. It starts over at the new one, attemptCount times in all.
+func (self *harnessRgTool) settled(ctx context.Context, search func() (*HarnessToolResult, error)) (*HarnessToolResult, error) {
+	for attempt := 1; ; attempt += 1 {
+		result, err := search()
+		if attempt < self.search.attemptCount && errors.Is(err, ErrSearchCursorExpired) && ctx.Err() == nil {
+			continue
+		}
+		return result, err
+	}
 }
 
 // Direct terminal paths have no network. A network result must use its

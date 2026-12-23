@@ -210,6 +210,9 @@ type EvsSettings struct {
 	// The checked provenances of pushes a client keeps in memory, by ref and statement, so that opening many files of
 	// one push reads its record once: 1,024.
 	ProvenanceCacheCount int
+	// The checked file versions a client keeps in memory, each ref's at its newest head searched, so that the searches
+	// of one run ask evs once which files an index still speaks for: 65,536.
+	FileVersionCacheCount int
 	// The pushes past a ref's names partition a find reads, the newest first, and a writer folds in: 256. Zero reads
 	// none, so a ref any writer without the partition pushed to reads "indexing".
 	NamePushCount int
@@ -541,6 +544,7 @@ func DefaultEvsSettings() *EvsSettings {
 		ReadEpochCount:           8,
 		ListingCacheCount:        256,
 		ProvenanceCacheCount:     1024,
+		FileVersionCacheCount:    65536,
 		NamePushCount:            256,
 		NameChangeCount:          4096,
 		NamesHeldCount:           250_000,

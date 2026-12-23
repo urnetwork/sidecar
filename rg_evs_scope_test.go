@@ -7,6 +7,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -165,6 +166,62 @@ func TestRgEvsVerifiedReaderMoves(t *testing.T) {
 	if err := root.usable(t.Context()); err == nil {
 		t.Fatal("old pin remained usable")
 	}
+}
+
+// What lands while a search runs starts it over, so the agent gets one state whole and no error: the new head's lines
+// after a push, the same lines after a change of the network's configuration. One that never holds still ends in the
+// error that says to search again.
+func TestRgEvsStartsOverWhereTheStateMoves(t *testing.T) {
+	world := newRgEvsFixture(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	world.write(t, "first.txt", "one\n", false)
+	listing, err := world.repo.List(t.Context(), &EvsReadArgs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	access := world.access(false)
+	// what lands as the search comes to the first file, and whether it lands again each time
+	var move func()
+	again := false
+	access.Repos[0].Allow = func(_ string, name string) bool {
+		if name == "first.txt" && move != nil {
+			landing := move
+			if !again {
+				move = nil
+			}
+			landing()
+		}
+		return true
+	}
+	names := []string{"first.txt"}
+	push := func() {
+		names = append(names, fmt.Sprintf("later-%02d.txt", len(names)))
+		world.write(t, names[len(names)-1], "one\n", false)
+		if _, err := world.repo.readHeadAlone(t.Context(), listing.RefId, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	search := func() (*RgResult, error) {
+		return access.Search(t.Context(), &RgArgs{Args: []string{"-n", "one", "ur://fixture/repo"}})
+	}
+	check := func(what string) {
+		t.Helper()
+		result, err := search()
+		want := ""
+		for _, name := range names {
+			want += "ur://fixture/repo/" + name + ":1:one\n"
+		}
+		if err != nil || result.Text != want || result.ExitCode != 0 || move != nil {
+			t.Fatalf("a search that %s crossed printed %+v, wanted %q: %v", what, result, want, err)
+		}
+	}
+	move = push
+	check("a push")
+	again, move = true, push
+	if result, err := search(); !errors.Is(err, ErrSearchCursorExpired) || len(names) < 2+defaultHarnessRgSettings().attemptCount {
+		t.Fatalf("a search whose repo never held still through %d pushes printed %+v: %v", len(names), result, err)
+	}
+	again, move = false, func() { world.writer.world.config.setPin(2) }
+	check("a change of the configuration")
 }
 
 // Once the old name is removed, the next invocation must see exactly
@@ -347,5 +404,79 @@ func TestRgEvsVerifiedVersionsComeTogether(t *testing.T) {
 	}
 	if counted.count != 0 {
 		t.Errorf("%d requests for files read with the first", counted.count)
+	}
+
+	// the next search at that head asks evs for none of them, whichever file it comes to first
+	headOf := func(version uint64) *evsFileVersionHead {
+		pin, found, err := world.reader.client.pins.Pin(world.repo.repoId, listing.RefId)
+		if err != nil || !found || pin.Version != version {
+			t.Fatalf("the pin is %+v, not version %d: %v", pin, version, err)
+		}
+		return &evsFileVersionHead{repoId: world.repo.repoId, refId: listing.RefId, version: version, chain: pin.Chain}
+	}
+	search := func(version uint64, needsTrust bool, excluded string) int {
+		t.Helper()
+		next := *candidates
+		next.version, next.head, next.verdicts = version, headOf(version), nil
+		counted.count = 0
+		for _, name := range names {
+			info, ruledOut := next.excludes(t.Context(), name, needsTrust)
+			if ruledOut != (name == excluded) || needsTrust && ruledOut && (info == nil || info.Version != written.Version || info.Provenance == nil) {
+				t.Errorf("at version %d %s excluded %t with %+v", version, name, ruledOut, info)
+			}
+		}
+		return counted.count
+	}
+	if first, second := search(listing.HeadVersion, false, "c.txt"), search(listing.HeadVersion, false, "c.txt"); first == 0 || second != 0 {
+		t.Errorf("the first search at a head made %d requests, the second %d", first, second)
+	}
+	// one that must know who wrote a file asks once more, and then no more
+	if first, second := search(listing.HeadVersion, true, "c.txt"), search(listing.HeadVersion, true, "c.txt"); first == 0 || second != 0 {
+		t.Errorf("the first search for each file's writer made %d requests, the second %d", first, second)
+	}
+	// a push moves the head: every file is asked about again, and the one it changed is ruled out no more
+	world.write(t, "c.txt", "alpha\n", false)
+	moved, err := world.repo.List(t.Context(), &EvsReadArgs{Fresh: true})
+	if err != nil || moved.HeadVersion <= listing.HeadVersion {
+		t.Fatalf("the head after a push: %+v, %v", moved, err)
+	}
+	if first, second := search(moved.HeadVersion, false, ""), search(moved.HeadVersion, false, ""); first == 0 || second != 0 {
+		t.Errorf("the first search after the push made %d requests, the second %d", first, second)
+	}
+}
+
+// The versions kept of a ref are its newest head's, and a new ref's come before another's past the bound.
+func TestEvsFileVersionCacheKeepsTheNewestHead(t *testing.T) {
+	cache := newEvsFileVersionCache()
+	repoId, refId, otherId := NewId(), NewId(), NewId()
+	head := func(refId Id, version uint64) evsFileVersionHead {
+		return evsFileVersionHead{repoId: repoId, refId: refId, version: version, chain: [32]byte{byte(version)}}
+	}
+	held := func(head evsFileVersionHead, path string) bool {
+		_, ok := cache.get(head, path)
+		return ok
+	}
+	cache.put(head(refId, 4), "a", evsFileVersion{file: true, version: 2}, 2)
+	cache.put(head(refId, 3), "b", evsFileVersion{file: true, version: 1}, 2)
+	if !held(head(refId, 4), "a") || held(head(refId, 3), "b") || held(head(refId, 3), "a") {
+		t.Error("an older head's answer took a newer one's place")
+	}
+	forked := head(refId, 4)
+	forked.chain[0] += 1
+	if held(forked, "a") {
+		t.Error("an answer held for another history of the same version")
+	}
+	cache.put(head(refId, 5), "a", evsFileVersion{file: true, version: 5}, 2)
+	if version, ok := cache.get(head(refId, 5), "a"); !ok || version.version != 5 || held(head(refId, 4), "a") || cache.count != 1 {
+		t.Errorf("after the head moved the cache holds %+v of %d", version, cache.count)
+	}
+	cache.put(head(refId, 5), "b", evsFileVersion{}, 2)
+	cache.put(head(refId, 5), "c", evsFileVersion{}, 2)
+	if held(head(refId, 5), "c") || !held(head(refId, 5), "b") || cache.count != 2 {
+		t.Errorf("past the bound the cache holds %d", cache.count)
+	}
+	cache.put(head(otherId, 1), "a", evsFileVersion{}, 2)
+	if !held(head(otherId, 1), "a") || held(head(refId, 5), "a") || cache.count != 1 {
+		t.Errorf("another ref's answer found no room among %d", cache.count)
 	}
 }
