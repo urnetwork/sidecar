@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // Recovery by the member's code into a Community network's store (§10.8's Recovery, D-TEAM-37, D-SOCK-17; owner
 // decision 816). A member's new device founds an island of its own at its first use, whose log binds no code, so the

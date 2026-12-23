@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // A held store's ServiceHost.Metrics (§11.13.1's reading row: §19's metrics reach no local store): an in-memory
 // registry per store, which evs and gkm declare and write as they do on a hosted host, and which the holder reads back

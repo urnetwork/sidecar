@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The network store another device holds, as this device's clients reach it (STORAGE-814 T43; D-ARCH-5, D-EVS-74;
 // §11.13.1's socket and caller rows, §9.9): every endpoint of its handle, evs, gkm and the log, is one RoundTripper

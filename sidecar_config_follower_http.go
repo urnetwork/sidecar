@@ -32,6 +32,11 @@ func (self *Sidecar) firstUseMakesGenesis() bool {
 	return !self.Paired()
 }
 
+// This leg holds no island, so no first use makes its Genesis.
+func (self *Sidecar) StorageIslandFirstUse() bool {
+	return false
+}
+
 // This leg holds no island.
 func (self *Sidecar) holdsOwnIsland() bool {
 	return false
