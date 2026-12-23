@@ -1,3 +1,5 @@
+//go:build !ios_extension && !sidecar_http
+
 // The hook commands ur installs into a harness, as they are told from anyone else's (§16.7).
 package sidecar
 

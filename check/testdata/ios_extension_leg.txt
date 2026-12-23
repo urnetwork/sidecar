@@ -248,7 +248,6 @@ gkm_verify_delivery.go
 gkm_verify_rotation.go
 gkm_welcome_watch.go
 gkm_yield.go
-harness_wait_outside_off.go
 id.go
 identity_act.go
 identity_act_stale.go
@@ -476,3 +475,4 @@ tls_attestation.go
 tls_identifier.go
 tls_key.go
 tls_self_signed.go
+wait_outside_off.go
