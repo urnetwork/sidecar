@@ -24,10 +24,12 @@
 // sync engine runs it, through EvsGitCheckUpdate with the same arguments and EvsGitCheckPrefixTrees once the
 // version's objects stand (DESIGN-DETAILS 8.2.7, 16.2.6): a breach stops the ref, alarmed prefix_rule and reported with
 // that reason; a set export cannot read, pending or a later release's, ends the export with EVS_PREFIX_RULE, since
-// export cannot wait. Export keeps no tainted token paths, so a re-creating push's are not judged here. Provenance goes in refs/notes/ur (evs_export_notes.go). ur/index and ur/lfs are
-// derived or stores, never exported, and .ur-index/ files are left out of every file-mode tree. A format-2 repo's
-// collected or dropped versions (M10's) refuse. A history diff that does not apply fails its version's check, in
-// export, the bundled git's fetch and the local tier's sync alike (owner decision 815).
+// export cannot wait. Export keeps no tainted token paths, so a re-creating push's are not judged here. Provenance goes
+// in refs/notes/ur (evs_export_notes.go). ur/index and ur/lfs are derived or stores, never exported, and .ur-index/
+// files and a mailbox's saved logins (evs_export_logins.go) are left out of every file-mode tree; a mailbox's git-mode
+// ref, which no app makes, is refused. A format-2 repo's collected or dropped versions (M10's) refuse. A history diff
+// that does not apply fails its version's check, in export, the bundled git's fetch and the local tier's sync alike
+// (owner decision 815).
 //
 // A file-mode version whose key a committed ERASE destroyed exports as its stub and the export goes on (§11.12's
 // retention row; evs_export_file.go, evs_export_format2.go). A git-mode version's blob so erased exports as that stub
@@ -137,6 +139,10 @@ func (self *EvsRepo) exportRef(ctx context.Context, export *evsGitExport, refId 
 		}
 		switch protocol.EvsRefMode(head.Head.GetRefMode()) {
 		case protocol.EvsRefMode_EVS_REF_GIT:
+			if err := self.checkMailboxGit(); err != nil {
+				done()
+				return nil, nil, fmt.Errorf("%w: a mailbox's ref in git mode (%w)", ErrEvsExport, err)
+			}
 			export.reading(done)
 			return export.exportGitRef(ctx, head, refName, gitRef)
 		case protocol.EvsRefMode_EVS_REF_FILE:
@@ -1160,6 +1166,12 @@ func (self *evsGitExport) parents(ctx context.Context, oid EvsGitOid) ([]EvsGitO
 // opened.
 func (self *evsGitExport) historyBlobs(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement, git *protocol.EvsGitUpdate) error {
 	blobs := git.GetBlobs()
+	if 0 < len(blobs) {
+		// they name no path, so nothing says which are a mailbox's logins (mail_vault_gate.go)
+		if err := self.repo.checkMailVaultPath(ctx, ""); err != nil {
+			return err
+		}
+	}
 	for start := 0; start < len(blobs); {
 		segment := blobs[start].GetRecords()[0].GetSegment()
 		end := start
