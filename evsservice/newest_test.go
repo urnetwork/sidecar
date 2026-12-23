@@ -689,6 +689,43 @@ func TestRecordPushSourcePassesOverPushesOfOtherPaths(t *testing.T) {
 	}
 }
 
+// A read shows a version from the push the look for it checked, and checks the record itself where that isn't the push
+// its window names, of its repo and ref.
+func TestReadPushesTakeTheCheckedPush(t *testing.T) {
+	world := newEvsWorld(t)
+	world.push(&worldChange{path: worldPath("d"), directory: true, version: 1, names: []sidecar.EvsToken{worldToken("a")}}, &worldChange{path: worldPath("d", "a"), version: 1})
+	world.push(&worldChange{path: worldPath("e"), version: 1})
+	window, _ := EvsHeadWindow(CloneEvsHead(world.head.Head))
+	settings := *world.settings
+	records := NewRecordCache(&settings)
+	pushesOf := func(repoId sidecar.Id, head *protocol.EvsHead) *readPushes {
+		return newReadPushes(&EvsEngine{records: records}, world.ctx, world.cluster, repoId, world.refId, head)
+	}
+	fresh, err := pushesOf(world.repoId, world.head.Head).at(1)
+	if err != nil || len(fresh.payload.Changes) != 2 {
+		t.Fatalf("a push no one checked: %+v, %v", fresh, err)
+	}
+	if _, err := NewRecordPushSource(records, nil, world.cluster, world.repoId, world.refId).ChangesAt(world.ctx, 1, window[0], worldPath("d", "a")); err != nil {
+		t.Fatal(err)
+	}
+	checked := records.checkedPush(world.cluster.ClusterId(), window[0].Place)
+	if checked == nil {
+		t.Fatal("the look kept no push")
+	}
+	taken, err := pushesOf(world.repoId, world.head.Head).at(1)
+	if err != nil || taken.statement != checked.statement || len(taken.payload.Changes) != 2 || taken.payload != checked.payload {
+		t.Errorf("a read checked the push again: %+v, %v", taken, err)
+	}
+	for index, change := range taken.payload.Changes {
+		if !change.TokenPath.Equal(fresh.payload.Changes[index].TokenPath) || !bytes.Equal(change.Leaf, fresh.payload.Changes[index].Leaf) {
+			t.Errorf("change %d is another's", index)
+		}
+	}
+	if _, err := pushesOf(sidecar.NewId(), world.head.Head).at(1); !errors.Is(err, ErrEvsStatementMismatch) {
+		t.Errorf("another repo's push was taken: %v", err)
+	}
+}
+
 // The changes on a path or on what holds it, found by their order as a look at every one finds them.
 func TestTouchingFindsAPathAndItsPrefixes(t *testing.T) {
 	paths := []sidecar.EvsTokenPath{{}}

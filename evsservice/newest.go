@@ -491,8 +491,9 @@ type recordPush struct {
 	// the repo and ref its record names
 	repoId sidecar.Id
 	refId  sidecar.Id
-	// a one-part push's changes, all of them
+	// a one-part push's changes, all of them, and its payload as checked, which a read's proofs are made of
 	changes []*EvsCommittedChange
+	payload *sidecar.EvsCheckedPayload
 	// a sealed push's parts, and the changes of those read
 	sealParts   []*sidecar.EvsSealPart
 	partChanges map[int][]*EvsCommittedChange
@@ -506,9 +507,12 @@ type recordPush struct {
 
 // About the bytes a checked one-part push takes beside its record's, which its entry versions and source paths point into.
 func (self *recordPush) byteCount() int64 {
-	// a change's struct, its pointer, its digest and the headers of its slices
-	const changeByteCount = 256
+	// a change's two structs and its message, their pointers, its digests and the headers of its slices
+	const changeByteCount = 512
 	byteCount := int64(len(self.changes)) * changeByteCount
+	if self.payload != nil {
+		byteCount += int64(len(self.payload.NewObjects)+len(self.payload.ReuseList)+len(self.payload.SlotBodies)+len(self.payload.Erased)) * changeByteCount / 2
+	}
 	for _, change := range self.changes {
 		byteCount += int64(len(change.TokenPath)) * sidecar.EvsTokenByteCount
 	}
@@ -653,7 +657,8 @@ func (self *RecordPushSource) readPush(ctx context.Context, entry *sidecar.EvsWi
 			return nil, fmt.Errorf("%w: %v", ErrEvsStatementMismatch, err)
 		}
 		push := &recordPush{
-			statement: statement, repoId: self.repoId, refId: self.refId, changes: committedChanges(checked.Changes), drop: checked.Drop,
+			statement: statement, repoId: self.repoId, refId: self.refId, changes: committedChanges(checked.Changes), payload: checked,
+			drop: checked.Drop,
 		}
 		self.cache.keepCheckedPush(clusterId, entry.Place, push)
 		self.cache.keepChangedPaths(clusterId, entry.Place, push)

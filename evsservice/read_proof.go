@@ -140,9 +140,14 @@ func (self *readPushes) at(version uint64) (*readPush, error) {
 }
 
 // The push's record at its entry's place: its statement and, for a one-part push, its checked changes, or for a seal
-// its parts.
+// its parts. A one-part push this process holds checked, as the look for the path's newest left it, is not checked again.
 func (self *readPushes) readRecord(push *readPush) error {
 	if push.recordRead {
+		return nil
+	}
+	if checked := self.engine.records.checkedPush(self.cluster.ClusterId(), push.entry.Place); checked != nil && checked.repoId == self.repoId && checked.refId == self.refId &&
+		push.entry.Names(sidecar.Id(checked.statement.Push.GetPushId()), checked.statement.Sha256) {
+		push.statement, push.payload, push.recordRead = checked.statement, checked.payload, true
 		return nil
 	}
 	record, err := self.engine.readRecordAt(self.ctx, self.cluster, self.repoId, self.refId, push.entry.Place)
