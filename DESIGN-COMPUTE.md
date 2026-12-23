@@ -14919,8 +14919,8 @@ other     each other way the text left in the clear is named the same way: "Push
           by Copilot CLI to your GitHub account"
 git       a redaction never rewrites git history (taken under CO-185, 2026-12-23): a rewritten commit loses its
           signature and breaks every clone. A commit that holds the value keeps it, in EVS, on each device and
-          in each clone, so the result names git history as a place that keeps it, and says to change the
-          value where it is used. `ur redact` does not say this yet
+          in each clone. So every result says: "Commits aren't changed. If this text is in one, change the
+          password or key." No history is searched for it. `ur redact` and the apps don't say it yet
 token     for a token each caveat adds "Rotate it.", and a push to a public remote "Rotate it now.", since a
           public push is found in seconds and rewritten history stays in clones; with nothing to name, the
           result says "It never left your devices in the clear."
@@ -14973,13 +14973,14 @@ forms     the exact string and every form 37.5 decodes, the ways a value reappea
           output (Q-SCRUB-8)
 count     it shows how many places hold it, "Found in 14 places: 9 runs, 2 memory entries, 1 thread, 2
           exports", asks once, then redacts them all, with no hold (Q-SCRUB-9)
-files     files in EVS that hold it, and commits (37.10), are listed apart, never rewritten, since they are the
-          person's work: "Also
+files     files in EVS that hold it are listed apart, never rewritten, since they are the person's work: "Also
           in ur://acme/app/.env", and a file whose name holds it, "Also in a file's name in ur://acme/ops",
           never renamed for the person (§39.9); exports written before are named from their `disclosure`
           entries, "Exported
           to run-12.jsonl on Dec 4: that file still holds it", as are disclosure packets and shared programs
           already sent
+commits   the result ends with 37.10's sentence: "Commits aren't changed. If this text is in one, change the
+          password or key."
 list      the string joins the list as redact, by its HMAC, length and fingerprint, so it is redacted at
           ingest from then on, and 37.9 runs
 ```
