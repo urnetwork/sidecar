@@ -79,6 +79,11 @@ type EvsReadArgs struct {
 	// History: walks the newest life alone, ending at its creation with no read below it, as Lookup under a
 	// base_version of 0 does (evs_lookup.go); else History walks every life (evs_history.go).
 	NewestLife bool
+	// History: the most versions one answer lists, 0 for EvsSettings.HistoryVersionCount, which bounds it either way.
+	VersionCount int
+	// History: goes on where the walk of this earlier answer for the same path ended at its bound (EvsHistory.More), the
+	// first version held to what the last one listed says it replaced, as within one walk. Version is not read.
+	After *EvsHistory
 	// ReadHead and ReadVersion: the most of the file the caller takes, 0 for any size. A version whose sealed size is
 	// past it is refused with ErrEvsReadTooLarge once its fields open, before a record of its chain is fetched or read,
 	// so a caller bounded to far less never has a 2 GiB file read (the evs_read tools; owner decision 815).
@@ -226,8 +231,15 @@ type EvsHistory struct {
 	// version bound, below a creation whose number names a removal evs did not show, where evs answered nothing below
 	// a removal or below a version naming the one it replaced, where a descending answer skipped a required
 	// predecessor, at an answer that did not descend, at an overlay's
-	// base, or with BelowUnknown.
+	// base, or with BelowUnknown. An answer that goes on after another judges the path from its head on.
 	Whole bool
+	// where the walk goes on below the last version, nil where it did not end at its bound
+	next *evsHistoryStep
+}
+
+// Whether the walk ended at its bound, so History can go on after this answer.
+func (self *EvsHistory) More() bool {
+	return self.next != nil
 }
 
 // One version of a path.
@@ -238,6 +250,9 @@ type EvsHistoryVersion struct {
 	SignerSidecarId Id
 	ClientId        Id
 	Time            time.Time
+	// The authorization pin its push was signed at, which never falls along a ref (§11.8's fence), so no version below
+	// this one was signed at a later one. 0 at or below a moved boundary, where another log numbers the pins.
+	AuthVersion uint64
 	// The removal that ended the path at this version, if it is one.
 	Removed bool
 	// A creation, which names no version it replaces and starts a life of the path: the first version, or one made
