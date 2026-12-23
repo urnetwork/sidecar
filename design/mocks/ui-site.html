@@ -1482,9 +1482,9 @@ irm https://ur.io/app/uninstall.ps1 | iex</pre>
       <p class="s-lead">Not a promise to look away: the parts of URnetwork that carry your mail never hold a key that opens it.</p>
       <div class="fgrid">
         <div class="fc"><span class="fic lime"><svg class="i"><use href="#i-lock"/></svg></span><h3>Fully encrypted</h3><p>Every message is sealed on your device before it's stored, and it stays sealed wherever it's kept. Our servers never hold a key that opens it.</p></div>
-        <div class="fc"><span class="fic blue"><svg class="i"><use href="#i-server"/></svg></span><h3>Your device is the mail server</h3><p>The sender's connection ends on your phone, your computer or your own secure enclave, never on our servers. Your device checks the sender, files the message and seals it.</p></div>
+        <div class="fc"><span class="fic blue"><svg class="i"><use href="#i-server"/></svg></span><h3>Your device is the mail server</h3><p>The sender's encrypted session ends on your phone, your computer or your own secure enclave, never on our servers. Our edge passes it on and sees the sending server, your network's name, the time and the size. Your device checks the sender, files the message and seals it.</p></div>
         <div class="fc"><span class="fic yel"><svg class="i"><use href="#i-search"/></svg></span><h3>Full search</h3><p>Search every inbox and category at once, typos and partial words included. Recent mail answers on your phone; older mail is searched on your indexer and the answer comes back sealed to you.</p></div>
-        <div class="fc"><span class="fic mag"><svg class="i"><use href="#i-key"/></svg></span><h3>A password manager, built in</h3><p>Each category has its own address and inbox, and keeps a password, a passkey and a one-time code for each site that uses it. Make Burner your password manager to fill them anywhere. Rotate a password, or the address itself, in one tap; the old one stays in the notes with its date, and the mail stays in the inbox.</p></div>
+        <div class="fc"><span class="fic mag"><svg class="i"><use href="#i-key"/></svg></span><h3>A password manager, built in</h3><p>Each category has its own address and inbox, and keeps a password, a passkey and a one-time code for each site that uses it. On Android, Burner fills them in once you turn that on. On iPhone and iPad you copy passwords and codes from the app. Rotate a password and the old one stays in the notes with its date. Rotate the address and a new one takes over, while the old one goes on receiving until it ends.</p></div>
       </div>
     </div>
     <div class="s-sec">
@@ -1492,7 +1492,7 @@ irm https://ur.io/app/uninstall.ps1 | iex</pre>
       <p class="s-lead">The same internet mail everyone uses, with the decryption moved to your side of the line.</p>
       <div class="flow">
         <div class="node"><div class="k">Sender</div><b>Their mail server</b><span>Sends to your ur.network address over TLS, as to any address.</span></div>
-        <div class="node edge"><div class="k">URnetwork</div><b>The mail edge</b><span>Sees which host the mail is for and sealed bytes. Holds no key and keeps no message.</span></div>
+        <div class="node edge"><div class="k">URnetwork</div><b>The mail edge</b><span>Passes sealed bytes on. Sees the sending server, your network's name, the time and the size. Holds no key and keeps no message.</span></div>
         <div class="node you"><div class="k">You</div><b>Your device or indexer</b><span>The TLS session ends here. It checks the sender, files the message and seals it to you.</span></div>
         <div class="node you"><div class="k">You</div><b>Your phone and computers</b><span>Read, search and reply. Every stored copy stays sealed.</span></div>
       </div>
