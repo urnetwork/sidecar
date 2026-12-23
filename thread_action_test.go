@@ -439,14 +439,16 @@ func TestThreadReviewPutsJjWorkAway(t *testing.T) {
 	for _, step := range []struct {
 		verb  string
 		line  string
+		note  ThreadNote
 		state ThreadState
 	}{
-		{verb: ThreadDrop, line: "Drop only this thread. The work stays in jj. Restore the thread within 30 days.", state: ThreadStateDropped},
-		{verb: ThreadRestore, line: "Reopen this thread", state: ThreadStateOpen},
+		{verb: ThreadDrop, line: "Drop only this thread. The work stays in jj. Restore the thread within 30 days.", note: ThreadNote{Id: ThreadNoteChangeDropped, Count: 30}, state: ThreadStateDropped},
+		{verb: ThreadRestore, line: "Reopen this thread", note: ThreadNote{Id: ThreadNoteReopened}, state: ThreadStateOpen},
 	} {
 		choice := &ThreadChoice{Verb: step.verb, Id: threadReviewId(filed.Thread.Id)}
 		preview, err := h.PreviewThread(t.Context(), choice)
-		if err != nil || !slices.Contains(preview.Lines, step.line) {
+		// the note is what an app says it by: with none, an app can't show the review and never lets it be confirmed
+		if err != nil || !slices.Contains(preview.Lines, step.line) || !slices.Contains(preview.Notes, step.note) {
 			t.Fatalf("the preview is %+v, %v", preview, err)
 		}
 		if err := h.ApplyThread(t.Context(), choice, preview.Digest, SidecarActConfirmed); err != nil {
