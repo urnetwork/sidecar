@@ -1953,7 +1953,8 @@ new commit  one that no ref of this repo's local mirror reaches
 committer   a new commit's email is <client_id>@ur.invalid, where §5's binding log maps client_id to this
             sidecar_id (any generation); the name is the agent label, free-form; author fields stay free
 set by      ur mount add, ur mount share and git-remote-ur write committer.name and committer.email into
-            the clone's config (git >= 2.22, within §22.9's matrix); a refusal prints both
+            the clone's config (git >= 2.22, within §22.9's matrix); a refusal prints both; ur jj setup writes jj's
+            two, user.name and user.email, into a jj repository's own config (DESIGN-COMPUTE §52.3)
 import      ur evs import <dir> [<ref>]: a repo admin's daemon fetches <dir>'s history into the bare
             repository and publishes it itself, not through the hook, as ordinary updates cut at commits of its
             tip's first-parent line (11.8), each with an EvsImport a repo admin's device signs over that push's
@@ -2056,7 +2057,7 @@ index     after each git push commits, the daemon journals the index entries of 
           decision 172; 11.14); a ref DELETE journals a ref tombstone
 ```
 
-The bare repository hides `refs/ur/` (`transfer.hideRefs`), where the daemon keeps each ref's tip as evs holds it, and runs no automatic gc: the daemon runs `git gc` itself, at most daily (DESIGN-DETAILS.md section 8).
+The bare repository hides `refs/ur/` (`transfer.hideRefs`), where the daemon keeps each ref's tip as evs holds it, and runs no automatic gc. It is also the device's one store of its repo's pushed history, which every `ur git` worktree of that repo on the device borrows (DESIGN-COMPUTE §52.2). So the daemon packs and prunes it itself, at most daily, and never with `git gc`, which would drop what a borrowing worktree still reaches (DESIGN-DETAILS.md section 8).
 
 **Git and versionless content (owner decisions 141, 162).** Git-mode refs hold no versionless version (11.7). A repo's git-mode refs keep their search index on its `ur/index` file-mode ref, written by companion pushes after git pushes commit (11.14). Export skips `ur/index` and `ur/lfs`, so git history stays exact. From v1, git-lfs carries large files:
 
