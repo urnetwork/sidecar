@@ -7254,7 +7254,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 
 1121. **How does an app show a long session?**
     - Statement: on 2026-12-22 the owner said “Review the performance of the bot harness for long session text and make sure that it is real time. Older session text can be loaded from the session in evs, it does not need to be stored in memory”.
-    - Answer: The thread's controller holds a window of the session with a bound in bytes, and reads older text from the session's record in EVS a page at a time as the person scrolls. New text shows as it arrives, however long the session is. The memory a session takes does not grow with its length.
+    - Answer: The thread's controller holds a window of the session with a bound in bytes, and reads older text from the session's record in EVS a page at a time as the person scrolls. New text shows as it arrives, however long the session is. The memory a session takes does not grow with its text: only an index of about 22 bytes an entry does (DESIGN-COMPUTE.md §7.6).
     - Cost: scrolling far back reads from the store, so with the holder away only what the cache has can be read.
     - Not taken: the whole session in the app's memory, as the first Android screens held it.
     - Raised by: the owner, 2026-12-22.
