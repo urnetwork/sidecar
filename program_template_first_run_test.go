@@ -1,0 +1,267 @@
+//go:build !ios_extension && !sidecar_http
+
+// A template's first run, which its approval starts (DESIGN-COMPUTE §41.7, §41.29): on the real signed vault and kind
+// 29's own effect, with a synthetic workspace in the enclave's place.
+package sidecar_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar"
+)
+
+// One approved template whose schedule is filed and whose install nobody has done.
+type templateFirstRun struct {
+	world    *testStandingWorld
+	standing *sidecar.ProgramStanding
+	host     *templateFixture
+	request  *sidecar.ProgramTemplateRequest
+	schedule sidecar.Id
+	program  sidecar.Id
+	release  string
+}
+
+// Files the approval on the member's device, which starts nothing itself.
+func newTemplateFirstRun(t *testing.T) *templateFirstRun {
+	t.Helper()
+	world, standing, host, request := templateService(t)
+	host.snapshot.RunnerId = world.device.sidecarId
+	preview, err := standing.PreviewTemplate(t.Context(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.PreviewSha256 = preview.PreviewSha256
+	pending, err := standing.InstallTemplate(t.Context(), request, true)
+	if err != nil || pending.Pending == "" {
+		t.Fatalf("the unapproved install answered %+v %v", pending, err)
+	}
+	card := world.gate.presented[0]
+	if err := sidecar.FileApprovedTemplateForTest(t.Context(), standing, world.gate.approvalId, card); err == nil {
+		t.Fatal("a schedule was filed before its approval")
+	}
+	world.gate.approved = true
+	if err := sidecar.FileApprovedTemplateForTest(t.Context(), standing, world.gate.approvalId, card); err != nil {
+		t.Fatal(err)
+	}
+	if err := sidecar.FileApprovedTemplateForTest(t.Context(), standing, world.gate.approvalId, card); err != nil {
+		t.Fatal(err)
+	}
+	if entries := world.schedules(pending.Schedule); len(entries) != 1 || host.opens != 0 {
+		t.Fatalf("the approval filed %d entries and opened %d workspaces", len(entries), host.opens)
+	}
+	return &templateFirstRun{world: world, standing: standing, host: host, request: request, schedule: pending.Schedule, program: pending.Program, release: preview.Sha256}
+}
+
+// The enclave's scheduler after a start of its daemon.
+func (self *templateFirstRun) scheduler() *sidecar.ProgramScheduler {
+	return &sidecar.ProgramScheduler{Standing: self.standing, Clock: self.world.records.clock, RunnerId: self.world.device.sidecarId,
+		Eligible: func(ctx context.Context, id sidecar.Id) error { return ctx.Err() },
+		Decision: func(ctx context.Context, id sidecar.Id) ([]byte, error) {
+			return self.world.gate.decided[id], ctx.Err()
+		},
+		Run: func(ctx context.Context, start *sidecar.ProgramScheduledStart) error {
+			return sidecar.ErrProgramTemplateUnavailable
+		}}
+}
+
+// The outcomes on the signed schedule, oldest first.
+func (self *templateFirstRun) outcomes() []string {
+	outcomes := []string{}
+	for _, body := range self.world.schedules(self.schedule) {
+		outcomes = append(outcomes, body.GetLastOutcome())
+	}
+	return outcomes
+}
+
+// Holds the outcomes to want.
+func (self *templateFirstRun) check(t *testing.T, want ...string) {
+	t.Helper()
+	found := self.outcomes()
+	if len(found) != len(want) {
+		t.Fatalf("the schedule holds %q, not %q", found, want)
+	}
+	for i := range want {
+		if found[i] != want[i] {
+			t.Fatalf("the schedule holds %q, not %q", found, want)
+		}
+	}
+}
+
+// The approval alone starts the install: once, under one signed claim, whose end is the proof every device reads. The
+// trigger's own occurrences stay as they were.
+func TestProgramTemplateFirstRunOnce(t *testing.T) {
+	run := newTemplateFirstRun(t)
+	ctx := t.Context()
+	if branch, err := sidecar.TemplateInstalledForTest(ctx, run.standing, run.program, run.schedule, run.release); err != nil || branch != "" {
+		t.Fatalf("installed before the run: %q %v", branch, err)
+	}
+	result, err := sidecar.InstallTemplateForTest(ctx, run.scheduler(), run.schedule)
+	if err != nil || result == nil || result.Outcome != sidecar.ProgramScheduleCompleted || run.host.deliveries != 1 {
+		t.Fatalf("the first run ended %+v %v after %d deliveries", result, err, run.host.deliveries)
+	}
+	run.check(t, "", sidecar.ProgramScheduleRunning, sidecar.ProgramScheduleCompleted)
+	if again, err := sidecar.InstallTemplateForTest(ctx, run.scheduler(), run.schedule); again != nil || err != nil || run.host.opens != 1 {
+		t.Fatalf("a restart ran it again: %+v %v, %d workspaces", again, err, run.host.opens)
+	}
+	if outcome, branch, err := sidecar.TemplateInstallForTest(ctx, run.standing, run.schedule, run.host.entry); err != nil ||
+		outcome != sidecar.ProgramScheduleCompleted || branch != "ur/guardrails/install" {
+		t.Fatalf("the record reads %q %q %v", outcome, branch, err)
+	}
+	if branch, err := sidecar.TemplateInstalledForTest(ctx, run.standing, run.program, run.schedule, run.release); err != nil || branch != "ur/guardrails/install" {
+		t.Fatalf("installed after the run: %q %v", branch, err)
+	}
+	for _, other := range []func() (string, error){
+		func() (string, error) {
+			return sidecar.TemplateInstalledForTest(ctx, run.standing, run.program, run.schedule, "another release")
+		},
+		func() (string, error) {
+			return sidecar.TemplateInstalledForTest(ctx, run.standing, sidecar.NewId(), run.schedule, run.release)
+		},
+	} {
+		if branch, err := other(); err != nil || branch != "" {
+			t.Fatalf("another install's proof: %q %v", branch, err)
+		}
+	}
+	// nothing of the trigger's is due yet, and the first run took none of its occurrences
+	due, err := run.scheduler().RunDue(ctx, run.schedule)
+	if err != nil || due == nil || due.Outcome != "" || !run.world.records.clock.Now().Before(due.Next) || 7*24*time.Hour < due.Next.Sub(run.world.records.clock.Now()) {
+		t.Fatalf("the weekly occurrence after the first run: %+v %v", due, err)
+	}
+}
+
+// A daemon that stops in the middle leaves its claim, and its next start takes that same claim up again.
+func TestProgramTemplateFirstRunAfterRestart(t *testing.T) {
+	run := newTemplateFirstRun(t)
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	run.host.onChanges = stop
+	if result, err := sidecar.InstallTemplateForTest(ctx, run.scheduler(), run.schedule); result != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("the stopped daemon answered %+v %v", result, err)
+	}
+	run.check(t, "", sidecar.ProgramScheduleRunning)
+	run.host.onChanges = nil
+	result, err := sidecar.InstallTemplateForTest(t.Context(), run.scheduler(), run.schedule)
+	if err != nil || result == nil || result.Outcome != sidecar.ProgramScheduleCompleted || run.host.deliveries != 1 {
+		t.Fatalf("the next start answered %+v %v after %d deliveries", result, err, run.host.deliveries)
+	}
+	run.check(t, "", sidecar.ProgramScheduleRunning, sidecar.ProgramScheduleCompleted)
+	bodies := run.world.schedules(run.schedule)
+	if string(bodies[1].GetLastRunId()) != string(result.RunId[:]) || string(bodies[2].GetLastRunId()) != string(result.RunId[:]) {
+		t.Fatal("the next start made a second claim")
+	}
+}
+
+// A host out of reach is tried again within the settings' tries, under the one claim. Any other refusal ends the
+// install at once, and nothing tries it again under that approval.
+func TestProgramTemplateFirstRunTries(t *testing.T) {
+	run := newTemplateFirstRun(t)
+	run.host.refuse = []error{sidecar.TemplatePassingForTest(), sidecar.TemplatePassingForTest()}
+	advance := func(count int) chan error {
+		ended := make(chan error, 1)
+		go func() {
+			for range count {
+				at := run.world.records.clock.Now().Add(sidecar.DefaultProgramSettings().ScheduleReadRetryInterval)
+				if err := run.world.records.clock.AwaitDeadline(t.Context(), at); err != nil {
+					ended <- err
+					return
+				}
+				run.world.records.clock.AdvanceTo(at)
+			}
+			ended <- nil
+		}()
+		return ended
+	}
+	ended := advance(2)
+	result, err := sidecar.InstallTemplateForTest(t.Context(), run.scheduler(), run.schedule)
+	if err != nil || result == nil || result.Outcome != sidecar.ProgramScheduleCompleted || run.host.opens != 1 {
+		t.Fatalf("the third try ended %+v %v", result, err)
+	}
+	if err := <-ended; err != nil {
+		t.Fatal(err)
+	}
+	run.check(t, "", sidecar.ProgramScheduleRunning, sidecar.ProgramScheduleCompleted)
+
+	refused := newTemplateFirstRun(t)
+	refused.host.refuse = []error{sidecar.ErrProgramInvalid}
+	result, err = sidecar.InstallTemplateForTest(t.Context(), refused.scheduler(), refused.schedule)
+	if !errors.Is(err, sidecar.ErrProgramInvalid) || result == nil || result.Outcome != sidecar.ProgramScheduleStopped {
+		t.Fatalf("the refused install ended %+v %v", result, err)
+	}
+	if again, err := sidecar.InstallTemplateForTest(t.Context(), refused.scheduler(), refused.schedule); again != nil || err != nil || refused.host.opens != 0 {
+		t.Fatalf("a refused install was tried again: %+v %v", again, err)
+	}
+	refused.check(t, "", sidecar.ProgramScheduleRunning, sidecar.ProgramScheduleStopped)
+}
+
+// An approval taken back before the enclave reads it starts nothing.
+func TestProgramTemplateFirstRunNeedsApproval(t *testing.T) {
+	run := newTemplateFirstRun(t)
+	clear(run.world.gate.decided)
+	if result, err := sidecar.InstallTemplateForTest(t.Context(), run.scheduler(), run.schedule); result != nil || err == nil || run.host.opens != 0 {
+		t.Fatalf("an install with no approval to show: %+v %v", result, err)
+	}
+	run.check(t, "")
+}
+
+// An update's first run on the enclave reads the person's history as the runner they approved. The enclave is no device
+// of theirs, so a plan that reads as a member's device finds no vault there and stops every update (TMPL-17).
+func TestProgramTemplateUpdatesOnAnEnclave(t *testing.T) {
+	world, standing, host, request := templateService(t)
+	ctx := t.Context()
+	preview, err := standing.PreviewTemplate(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.PreviewSha256 = preview.PreviewSha256
+	world.gate.approved = true
+	initial, err := standing.InstallTemplate(ctx, request, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the definition as an earlier release saved it
+	version, err := world.store.Get(ctx, initial.Program)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := version.Program
+	old.Template.Version, old.Template.Checks[0].Version, old.Template.Selection.Original = "0.9", "previous", ""
+	digest, err := sidecar.ProgramManifestSha256(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old.Template.Selection.Original = sidecar.ProgramSha256(digest).String()
+	world.put(old, &version.EntryId, sidecar.RecordSourceApprover)
+
+	host.snapshot.RunnerId = world.device.sidecarId
+	world.gate.approvalId, world.gate.approved = sidecar.NewId(), false
+	request.Update, request.PreviewSha256 = true, ""
+	if preview, err = standing.PreviewTemplate(ctx, request); err != nil || preview.Previous != "0.9" || !preview.CanInstall {
+		t.Fatalf("the update's preview: %+v %v", preview, err)
+	}
+	request.PreviewSha256 = preview.PreviewSha256
+	pending, err := standing.InstallTemplate(ctx, request, true)
+	if err != nil || pending.Pending == "" {
+		t.Fatalf("the unapproved update answered %+v %v", pending, err)
+	}
+	world.gate.approved = true
+	if err := sidecar.FileApprovedTemplateForTest(ctx, standing, world.gate.approvalId, world.gate.presented[len(world.gate.presented)-1]); err != nil {
+		t.Fatal(err)
+	}
+	world.schedules(pending.Schedule)
+	entries, _ := world.record.Reader().EntriesOfKinds(world.records.vaultId, 0, sidecar.RecordKindProgramSchedule)
+
+	world.record.Bind(world.device.tap, func() sidecar.RecordAuthView {
+		return sidecar.TemplateEnclaveAuthForTest(world.records.auth.Tip(), world.records.memberId, world.records.vaultId, world.device.sidecarId)
+	})
+	if _, err := world.store.Get(ctx, pending.Program); !errors.Is(err, sidecar.ErrProgramVaultUnavailable) {
+		t.Fatalf("the enclave reads the person's vault as a device of theirs: %v", err)
+	}
+	opens := host.opens
+	result, err := standing.ResumeTemplate(ctx, pending.Schedule, entries[len(entries)-1].EntryId)
+	if err != nil || result.Branch != "ur/guardrails/update" || result.Program != initial.Program || host.opens != opens+1 {
+		t.Fatalf("the update on the enclave came to %+v after %d workspaces: %v", result, host.opens-opens, err)
+	}
+}

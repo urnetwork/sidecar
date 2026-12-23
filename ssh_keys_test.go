@@ -359,7 +359,8 @@ func TestSshKeySigningDuringRegistration(t *testing.T) {
 }
 
 // DUE-21 and DUE-24. A check of a member's scope holds the enrollment for a moment, and a link that opens meanwhile
-// reads and uses its key once the check is done.
+// reads and uses its key once the check is done. The use counts as a check too, so a run that reads its instructions
+// during it waits and is not refused.
 func TestSshKeySigningWaitsOutACheck(t *testing.T) {
 	device, _, _, _ := newTestSshRegistration(t)
 	keys := testSshComponent(t, device)
@@ -374,9 +375,9 @@ func TestSshKeySigningWaitsOutACheck(t *testing.T) {
 		device.enrollLock.Lock()
 		used := make(chan error, 1)
 		go func() { used <- use() }()
-		// The use holds the signing lock while it waits for the check.
-		for keys.signingLock.TryLock() {
-			keys.signingLock.Unlock()
+		// The use holds the checks' own lock while it waits for this one.
+		for device.enrollCheckLock.TryLock() {
+			device.enrollCheckLock.Unlock()
 			select {
 			case err := <-used:
 				device.enrollLock.Unlock()

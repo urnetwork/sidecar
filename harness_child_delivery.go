@@ -106,6 +106,14 @@ func (self *harnessAgent) tellParent(cut bool) error {
 	if self.spec.attemptDir != "" {
 		return nil
 	}
+	// Nor does an evaluation's writer hear of the runs beside it: the evaluation reads each one itself (§41.19).
+	if self.template.isMeasured() {
+		return nil
+	}
+	// The step goes on at another host, whose answer is the one it gets.
+	if !self.place.settle() {
+		return nil
+	}
 	if parent == nil || (!self.harness.settings.PushChildAnswers || !parent.controls.PushChildAnswers.enabled(true)) && self.step == nil {
 		return nil
 	}

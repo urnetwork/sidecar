@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -75,19 +76,32 @@ func TestStorageMoveIslandMergeProposal(t *testing.T) {
 	thisId, holderId := NewId(), NewId()
 	islandGenesis, storeGenesis := bytes.Repeat([]byte{1}, 32), bytes.Repeat([]byte{2}, 32)
 	island := StorageStoreRef{Mode: StorageModeIsland, HolderId: &thisId, GenesisSha256: bytes.Clone(islandGenesis)}
-	proposal := storageMoveIslandMergeProposal(thisId, island, true, islandGenesis, holderId, storeGenesis)
+	network := func(holderId Id, genesisSha256 []byte) StorageStoreRef {
+		return StorageStoreRef{Mode: StorageModeNetwork, HolderId: &holderId, GenesisSha256: genesisSha256}
+	}
+	proposal := storageMoveIslandMergeProposal(thisId, island, true, islandGenesis, network(holderId, storeGenesis))
 	if proposal == nil || proposal.Reason != SidecarMigrationDesignated || !bytes.Equal(proposal.Source.GenesisSha256, islandGenesis) ||
 		storageMigrateHolder(proposal.Destinations[0]) != holderId || proposal.Destinations[0].Mode != StorageModeNetwork ||
 		!bytes.Equal(proposal.Destinations[0].GenesisSha256, storeGenesis) {
 		t.Fatalf("the island's merge: %+v", proposal)
 	}
+	// the store an export brought back to this device is an island of its own under another Genesis
+	restored := StorageStoreRef{Mode: StorageModeIsland, HolderId: &thisId, GenesisSha256: storeGenesis}
+	if proposal := storageMoveIslandMergeProposal(thisId, island, true, islandGenesis, restored); proposal == nil ||
+		!storageMoveSameRef(proposal.Destinations[0], restored) || storageMigrateCheckHolders(proposal.Source, proposal.Destinations[0]) != nil {
+		t.Fatalf("the merge into the restored store: %+v", proposal)
+	}
+	if err := storageMigrateCheckHolders(island, StorageStoreRef{Mode: StorageModeIsland, HolderId: &thisId}); !errors.Is(err, ErrStorageMigrationIncomplete) {
+		t.Fatalf("a merge into an island whose Genesis nobody read: %v", err)
+	}
 	for name, proposal := range map[string]*StorageMigrationProposal{
-		"the island's own store": storageMoveIslandMergeProposal(thisId, island, true, islandGenesis, holderId, islandGenesis),
-		"an unknown Genesis":     storageMoveIslandMergeProposal(thisId, island, true, nil, holderId, storeGenesis),
-		"another island":         storageMoveIslandMergeProposal(NewId(), island, true, islandGenesis, holderId, storeGenesis),
-		"this device's store":    storageMoveIslandMergeProposal(thisId, island, true, islandGenesis, thisId, storeGenesis),
-		"no store read":          storageMoveIslandMergeProposal(thisId, island, false, islandGenesis, holderId, storeGenesis),
-		"a network store in use": storageMoveIslandMergeProposal(thisId, StorageStoreRef{Mode: StorageModeNetwork, HolderId: &thisId}, true, islandGenesis, holderId, storeGenesis),
+		"another's island":       storageMoveIslandMergeProposal(thisId, island, true, islandGenesis, StorageStoreRef{Mode: StorageModeIsland, HolderId: &holderId, GenesisSha256: storeGenesis}),
+		"the island's own store": storageMoveIslandMergeProposal(thisId, island, true, islandGenesis, network(holderId, islandGenesis)),
+		"an unknown Genesis":     storageMoveIslandMergeProposal(thisId, island, true, nil, network(holderId, storeGenesis)),
+		"another island":         storageMoveIslandMergeProposal(NewId(), island, true, islandGenesis, network(holderId, storeGenesis)),
+		"this device's store":    storageMoveIslandMergeProposal(thisId, island, true, islandGenesis, network(thisId, storeGenesis)),
+		"no store read":          storageMoveIslandMergeProposal(thisId, island, false, islandGenesis, network(holderId, storeGenesis)),
+		"a network store in use": storageMoveIslandMergeProposal(thisId, StorageStoreRef{Mode: StorageModeNetwork, HolderId: &thisId}, true, islandGenesis, network(holderId, storeGenesis)),
 	} {
 		if proposal != nil {
 			t.Errorf("%s: %+v", name, proposal)
@@ -291,6 +305,89 @@ func TestStorageMoveCountsItsReposAsItIsRecorded(t *testing.T) {
 	engine.FillStorageStatus(state)
 	if state.MigrationBytes != 512 || state.Migrations != 1 {
 		t.Fatalf("the bar's bytes: %+v", state)
+	}
+}
+
+// An island's merge leaves out a vault its source holds nothing of, and records nothing where that was all; one the
+// source refuses to list, a vault with anything in it, any other empty repo and a whole move's empty vault stay.
+func TestStorageMoveLeavesAnEmptyVaultOut(t *testing.T) {
+	test := newStorageClashTest(t)
+	notes := test.sourceRepo("notes", protocol.RepoKind_REPO_KIND_GENERAL, "notes", 512)
+	unused := test.sourceRepo("unused", protocol.RepoKind_REPO_KIND_GENERAL, "unused", 0)
+	empty := test.sourceRepo("empty", protocol.RepoKind_REPO_KIND_VAULT, "empty", 0)
+	full := test.sourceRepo("full", protocol.RepoKind_REPO_KIND_VAULT, "full", 64)
+	listeners := test.sourceRepo("listeners", protocol.RepoKind_REPO_KIND_LISTENERS, "listeners", 64)
+	refused := test.sourceRepo("refused", protocol.RepoKind_REPO_KIND_VAULT, "refused", 64)
+	unkeyed := test.sourceRepo("unkeyed", protocol.RepoKind_REPO_KIND_VAULT, "unkeyed", 0)
+	test.sourceClient = newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if strings.Contains(request.URL.Path, evsUrlId(unkeyed.RepoId)) {
+			evsTestRefuse(writer, &evsTestRefusal{
+				status: http.StatusConflict, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING},
+			})
+			return
+		}
+		if strings.Contains(request.URL.Path, evsUrlId(refused.RepoId)) {
+			evsTestRefuse(writer, &evsTestRefusal{
+				status: http.StatusNotFound, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND},
+			})
+			return
+		}
+		test.source.ServeHTTP(writer, request)
+	}), newEvsTestStore(t)).client
+	thisId, engine := test.pixel, test.engine()
+	propose := func(whole bool, repos ...*SidecarMigrationRepo) []Id {
+		t.Helper()
+		holderId, genesis, destination := NewId(), bytes.Repeat([]byte{1}, 32), bytes.Repeat([]byte{2}, 32)
+		if whole {
+			destination = genesis
+		}
+		proposal := &StorageMigrationProposal{
+			Reason:           SidecarMigrationDesignated,
+			Source:           StorageStoreRef{Mode: StorageModeIsland, HolderId: &thisId, GenesisSha256: genesis},
+			Destinations:     []StorageStoreRef{{Mode: StorageModeNetwork, HolderId: &holderId, GenesisSha256: destination}},
+			Count:            true,
+			LeaveEmptyVaults: true,
+		}
+		for _, repo := range repos {
+			copied := repo.clone()
+			copied.Vault = copied.Kind == protocol.RepoKind_REPO_KIND_VAULT
+			proposal.Repos = append(proposal.Repos, copied)
+		}
+		recorded, err := storageMoveProposeOnce(t.Context(), engine, proposal, whole)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if recorded == nil {
+			return nil
+		}
+		repoIds := []Id{}
+		for _, repo := range recorded.Repos {
+			repoIds = append(repoIds, repo.RepoId)
+		}
+		return repoIds
+	}
+	if have, want := propose(false, notes, unused, empty, full, refused, unkeyed), []Id{notes.RepoId, unused.RepoId, full.RepoId, refused.RepoId}; !slices.Equal(have, want) {
+		t.Errorf("an island's merge names %v, not %v", have, want)
+	}
+	before, err := engine.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if have := propose(false, empty, unkeyed); have != nil {
+		t.Errorf("a merge of an empty vault alone names %v", have)
+	}
+	if after, err := engine.List(); err != nil || len(after) != len(before) {
+		t.Errorf("a merge of nothing was recorded: %d moves, %v", len(after), err)
+	}
+	// the list of what each device listens on goes with what else moves, and is no move of its own
+	if have := propose(false, empty, listeners); have != nil {
+		t.Errorf("a merge of an empty vault and the listeners' list names %v", have)
+	}
+	if after, err := engine.List(); err != nil || len(after) != len(before) {
+		t.Errorf("a merge of the listeners' list alone was recorded: %d moves, %v", len(after), err)
+	}
+	if have := propose(true, empty); !slices.Equal(have, []Id{empty.RepoId}) {
+		t.Errorf("a whole move names %v, not the store's empty vault", have)
 	}
 }
 

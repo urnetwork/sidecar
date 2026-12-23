@@ -56,6 +56,14 @@ func (self AttachedPath) operation() string {
 		return "agentStop"
 	case "gemini/hook":
 		return "AfterAgent"
+	case "codex/new-session":
+		return "thread/start"
+	case "claude/new-session":
+		return "claude -p"
+	case "agy/new-session":
+		return "agy -p"
+	case "gemini/new-session":
+		return "gemini -p"
 	}
 	return ""
 }

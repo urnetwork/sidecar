@@ -144,6 +144,9 @@ type urSettings struct {
 	// How long one of ur harness's harness.events calls asks the daemon to wait for an event: the daemon's own cap,
 	// HarnessSettings.DaemonViewWait's 25 s, under CallTimeout (cmd_harness.go). Non-positive polls without waiting.
 	HarnessEventsWait time.Duration
+	// How long ur harness request asks to manage another member's device where it names no --for: 1 h, a requested
+	// grant's own default (§8.6). Positive.
+	HarnessRequestDuration time.Duration
 	// How far ur calendar reads where it names no --to: 7 days from its start, a week's agenda, well inside
 	// calendar_list's 92-day window. Positive.
 	CalendarListWindow time.Duration
@@ -192,6 +195,7 @@ func defaultUrSettings() *urSettings {
 		SearchPageCount:            64,
 		// the daemon's own cap on a harness.events wait, so the two have one default
 		HarnessEventsWait:         sidecar.DefaultHarnessSettings().DaemonViewWait,
+		HarnessRequestDuration:    1 * time.Hour,
 		CalendarListWindow:        7 * 24 * time.Hour,
 		StorageExportPollInterval: 1 * time.Second,
 		StorageJoinListCount:      15,
@@ -308,7 +312,9 @@ func newUrCli() *urCli {
 	}
 	if urContainerSocketPath != "" {
 		cli.container = true
-		cli.socketPath = func(string) (string, error) { return urContainerSocketPath, nil }
+		cli.socketPath = func(string) (string, error) {
+			return urEnclaveImageSocketPath(urEnclaveControlPath, urContainerSocketPath), nil
+		}
 		cli.spawnDaemon = func([]string) error { return sidecar.ErrEnclaveContainerCaller }
 	}
 	cli.openSocketSession = cli.socketSession
@@ -477,8 +483,8 @@ func parseUrCommandUsage(parser *docopt.Parser, usage string, args []string) (do
 // Reports a command's error after its view has returned and released its terminal.
 func (self *urCli) commandExit(name string, err error) int {
 	if err != nil {
-		// a credential never reaches an error's text: errors carry codes, and RedactAuthKey covers a key
-		reason := sidecar.RedactAuthKey(err.Error())
+		// a credential never reaches an error's text: errors carry codes, and RedactCredentials covers a key or an invite
+		reason := sidecar.RedactCredentials(err.Error())
 		// a command whose exit code is part of its contract names it (ur record verify's 2)
 		code := urExitFailed
 		var exit *urExitError

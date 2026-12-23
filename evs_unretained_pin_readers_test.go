@@ -133,7 +133,7 @@ func TestEvsGitKeysOfAPushPinnedBeforeTwoBases(t *testing.T) {
 	retained := newEvsTestRetainedWorld(t)
 	written := retained.net.log.Pin()
 	writerSigner := &evsTestSigner{sidecarId: retained.writer.sidecarId, privateKey: retained.writer.key}
-	push := evsTestRetainedStatement(t, retained, "git push", retained.repoId, written, writerSigner).Push
+	push := evsTestRetainedStatement(t, retained, "git push", retained.repoId, written, writerSigner)
 	importOf := func(signer *evsTestSigner) []byte {
 		body, err := proto.Marshal(&protocol.EvsImport{RepoId: retained.repoId.Bytes(), RefId: retained.world.refId.Bytes(), Count: 1})
 		if err != nil {
@@ -155,12 +155,12 @@ func TestEvsGitKeysOfAPushPinnedBeforeTwoBases(t *testing.T) {
 	}
 
 	retained.foldPast(t, written)
-	if key, err := verifier.signerIdentityKey(push); err != nil || !bytes.Equal(key, retained.writer.publicKey()) {
+	if key, judged, err := verifier.signerIdentityKey(push); err != nil || !judged || !bytes.Equal(key, retained.writer.publicKey()) {
 		t.Errorf("the committer's key: %x %v", key, err)
 	}
 	stranger := newEvsTestSigner("stranger")
-	strangers := evsTestRetainedStatement(t, retained, "a stranger's push", retained.repoId, written, stranger).Push
-	if _, err := verifier.signerIdentityKey(strangers); !errors.Is(err, ErrConfigSignerNotAdmitted) {
+	strangers := evsTestRetainedStatement(t, retained, "a stranger's push", retained.repoId, written, stranger)
+	if _, _, err := verifier.signerIdentityKey(strangers); !errors.Is(err, ErrConfigSignerNotAdmitted) {
 		t.Errorf("a stranger's committer key: %v", err)
 	}
 	if _, err := verifier.verifyImport(importOf(writerSigner), retained.repoId, push); err != nil {

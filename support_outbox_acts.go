@@ -243,7 +243,12 @@ func (self *SupportClient) Resend(ctx context.Context, clientRef string) (*Suppo
 			if err := owner.current(ctx); err != nil {
 				return nil, err
 			}
-			if approvalId, err = self.authorize(ctx, item); err != nil {
+			approvalId, err = self.authorize(ctx, item)
+			if supportDeclined(err) {
+				result.Outcome = SupportOutcomeDeclined
+				return result, nil
+			}
+			if err != nil {
 				return nil, err
 			}
 		}

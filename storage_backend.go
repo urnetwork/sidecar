@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // A local store's backend (§11.13.1's backend row, D-EVS-72; owner decision 816): objects kept as files in one directory,
 // behind the same Blobs interface that hosted evs has over the file clusters. A Community holder's storage service runs
@@ -927,6 +927,17 @@ func (self *StorageBackend) HoldExport(ctx context.Context) (*StorageExportHold,
 	return &StorageExportHold{backend: self, hold: hold}, nil
 }
 
+// Takes the export hold of the store whose service filled host, for the evs engine that hands a store out to the device
+// exporting it (§11.12's store row): HoldExport on the store's backend. ErrStorageStoreUnreachable for any other host.
+func StorageHostHoldExport(ctx context.Context, host *ServiceHost) (*StorageExportHold, error) {
+	if host != nil {
+		if store, ok := host.Blobs.(*storageBlobStore); ok && store != nil {
+			return store.backend.HoldExport(ctx)
+		}
+	}
+	return nil, ErrStorageStoreUnreachable
+}
+
 // Makes holdStampMs no earlier than the stamp of any object that stands, once a process: one pass over every object's
 // header, a page of CountPageCount at a time, writes going on between its pages. A write of this process raises
 // holdStampMs before it lands (holdBefore), so what the pass does not meet is bounded too, and from the pass's end on
@@ -1051,8 +1062,8 @@ func (self *StorageExportHold) open(ctx context.Context, key string, visit func(
 	})
 }
 
-// The snapshot's objects under keyPrefix after the key after, in key order, from a page of at most limit of the
-// store's keys: the objects, the key the next page starts after, and whether more may follow. A page may hold fewer
+// The snapshot's objects under keyPrefix after the key after, in key order, at most limit, from a page of the store's
+// keys: the objects, the key the next page starts after, and whether more may follow. A page may hold fewer
 // than limit objects, or none, while more follow.
 func (self *StorageExportHold) List(ctx context.Context, keyPrefix string, after string, limit int) (objects []*StorageObject, next string, more bool, err error) {
 	if limit <= 0 {
@@ -1134,6 +1145,11 @@ func (self *StorageExportHold) List(ctx context.Context, keyPrefix string, after
 		if err := takeAside(asideKeys[index]); err != nil {
 			return nil, "", false, err
 		}
+	}
+	if limit < len(objects) {
+		// the objects kept aside stand beside the page's keys: what does not fit starts the next page
+		objects = objects[:limit]
+		next, more = objects[limit-1].Key, true
 	}
 	return objects, next, more, nil
 }

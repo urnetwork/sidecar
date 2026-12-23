@@ -513,8 +513,13 @@ type MailRemoteWakeRead struct {
 // The paired device's side of the receiver's wake (the file header's woken row): asks the receiver for changes once,
 // as the mail view's poll does every MailRemoteSettings.PollInterval, within ctx and the remote CallTimeout. A local
 // place asks nothing and reads Remote false. An unpaired place answers *MailOnReceiverError, and a receiver away
-// *EvsHolderOfflineError naming it, so the app composes nothing from a cache it could not refresh.
+// *EvsHolderOfflineError naming it, so the app composes nothing from a cache it could not refresh. A push may open the
+// app itself, so a client not bound yet is waited for, within ctx and EnableBindTimeout; one that stays so answers
+// ErrMailUnbound.
 func (self *MailClient) WakeRemote(ctx context.Context) (*MailRemoteWakeRead, error) {
+	if err := self.awaitBound(ctx); errors.Is(err, ErrMailUnbound) || ctx.Err() != nil {
+		return nil, err
+	}
 	_, moved, remote, err := self.askRemoteChanges(ctx)
 	if err != nil {
 		return nil, err

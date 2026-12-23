@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The locks that put a store's requests in order (§11.13.1's backend row). A write has its key to itself, and reads of a
 // key share it. A list shares with every read, waits for the writes under its scope, and holds back new ones. One process

@@ -39,7 +39,13 @@ var testEnclaveFields = map[protoreflect.Name][]string{
 	"EnclaveEvidenceAnswer": {
 		"1 evidence bytes", "2 gpu_evidence repeated bytes", "3 keys EnclavePublicKeys", "4 setup_statement Signed",
 		"5 event_log bytes", "6 certificate_table bytes", "7 identity_public_key bytes",
+		"8 vtpm_quote EnclaveVtpmQuote",
 	},
+	"EnclaveVtpmQuote": {
+		"1 ak_certificate bytes", "2 ak_chain repeated bytes", "3 attest bytes", "4 signature bytes",
+		"5 pcrs repeated EnclaveVtpmPcr",
+	},
+	"EnclaveVtpmPcr": {"1 index uint32", "2 value bytes"},
 	"EnclaveProvisionBundle": {
 		"1 auth_key string", "2 genesis_sha256 bytes", "3 head AuthPin", "4 enclave_settings bytes",
 		"5 harness_config bytes", "6 sidecar_id bytes",
@@ -48,10 +54,10 @@ var testEnclaveFields = map[protoreflect.Name][]string{
 		"1 enclave_id bytes", "2 incarnation uint64", "3 bootstrap_sha256 bytes", "4 payload_root_sha256 bytes",
 		"5 keys_sha256 bytes", "6 evidence_sha256 bytes", "7 ssh_keys_sha256 bytes",
 	},
-	"EnclaveEvidenceRequest": {"1 nonce bytes"},
+	"EnclaveEvidenceRequest": {"1 nonce bytes", "2 offline_input bool"},
 	"EnclaveEvidenceResult": {
 		"1 answer EnclaveEvidenceAnswer", "2 bootstrap bytes", "3 mail_receiver_up bool", "4 search_up bool",
-		"5 harness_serving bool", "6 cards_taken_over bool",
+		"5 harness_serving bool", "6 cards_taken_over bool", "7 offline_input EnclaveOfflineInput",
 	},
 	"EnclaveSettingsRequest":  {"1 sealed_bundle bytes"},
 	"EnclaveSettingsResult":   {"1 sealed_bundle_sha256 bytes"},
@@ -61,6 +67,8 @@ var testEnclaveFields = map[protoreflect.Name][]string{
 	"EnclaveList":             {"1 enclaves repeated EnclaveView"},
 	"EnclaveProvisionRequest": {"1 incarnation uint64", "2 bootstrap_sha256 bytes", "3 sealed_bundle bytes", "4 ready EnclaveReadyReport"},
 	"EnclaveReadyReport":      {"1 role EnclaveRole", "2 host_key_verified bool", "3 harness_serving bool", "4 cards_taken_over bool", "5 mail_receiver_up bool", "6 search_up bool"},
+	"EnclaveCatalogSection":   {"1 shapes repeated EnclaveCatalogShape"},
+	"EnclaveCatalogShape":     {"1 provider string", "2 shape_id string", "3 cpu string", "4 label string", "5 hour_nano_usd int64", "6 region_claim string"},
 }
 
 // Each enum's values in declaration order, zero unspecified.
@@ -77,6 +85,7 @@ var testEnclaveValues = map[protoreflect.Name][]string{
 		"3 ENCLAVE_STOP_CAUSE_BALANCE", "4 ENCLAVE_STOP_CAUSE_LOSS", "5 ENCLAVE_STOP_CAUSE_KEEPER",
 		"6 ENCLAVE_STOP_CAUSE_AGE",
 	},
+	"EnclaveOfflineInput": {"0 ENCLAVE_OFFLINE_INPUT_UNSPECIFIED", "1 ENCLAVE_OFFLINE_INPUT_NONE", "2 ENCLAVE_OFFLINE_INPUT_TAKEN"},
 }
 
 // A field as listed: number, name, then its message's or enum's name or its kind, "repeated " first for a list.

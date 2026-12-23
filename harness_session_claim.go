@@ -18,6 +18,10 @@ import (
 var (
 	ErrSessionClaimUnavailable = errors.New("session claim unavailable")
 	ErrSessionClaimHeld        = errors.New("session already held")
+
+	// The device that holds the store gave no answer, so it neither confirmed the claim nor refused it. It grants
+	// nothing to a harness that asks for a claim, and takes nothing from one that has it (harness_session_lease.go).
+	errSessionClaimStoreAway = fmt.Errorf("%w: the store's holder is away", ErrSessionClaimUnavailable)
 )
 
 // The holder's verified device identity. A claimant may show this error to
@@ -61,6 +65,9 @@ type sessionClaimVault struct {
 	enrollment *Id
 	swapped    <-chan struct{}
 	admitted   func(write bool) bool
+	// Closed as this device next loses or regains its link to the device that holds the store. Nil, as its answer is,
+	// where no other device holds it.
+	holderMoved func() <-chan struct{}
 	// Only a verified external session uses the attached namespace. The
 	// binding is rechecked independently of this vault's own authority.
 	attached func(context.Context) bool
@@ -90,7 +97,7 @@ func (self *Sidecar) sessionClaimVault() (*sessionClaimVault, error) {
 	device := record.writer.sidecarId
 	vault := &sessionClaimVault{
 		repo: client.Repo(vaultId), device: device, enrollment: enrollment,
-		swapped: client.http.endpointSwapped(),
+		swapped: client.http.endpointSwapped(), holderMoved: client.holderChanged,
 		admitted: func(write bool) bool {
 			if self.recordEnrollment() != enrollment || self.EvsClient() != client {
 				return false
@@ -110,6 +117,22 @@ func (self *Sidecar) sessionClaimVault() (*sessionClaimVault, error) {
 	return vault, nil
 }
 
+// Makes this device's member's vault for the first session they start, where no device of theirs has one: §11.12's first
+// device with something to write, as a browser that is the first device of an island of its own. The session's claim is
+// written there before the run's first entry, so the record's push loop, which makes a vault for an entry that waits,
+// would never be asked. ErrSessionClaimUnavailable where a vault stands, and a refusal where this device files none by
+// itself (record_vault.go), as a daemon nobody confirmed anything to.
+func (self *Sidecar) makeSessionVault(ctx context.Context) error {
+	record, err := self.Record()
+	if err != nil {
+		return err
+	}
+	if _, err := record.SessionReader().VaultId(); !errors.Is(err, errRecordNoVault) {
+		return ErrSessionClaimUnavailable
+	}
+	return self.fileMemberVault(ctx)
+}
+
 // Revalidates the original writer or reader and its store selection.
 func (self *sessionClaimVault) current(write bool) bool {
 	select {
@@ -125,23 +148,47 @@ func (self *sessionClaimVault) current(write bool) bool {
 		identity.NetworkId == self.repo.Client().NetworkId() && self.admitted(write)
 }
 
+// The next change of the link to the store's holder.
+func (self *sessionClaimVault) moved() <-chan struct{} {
+	if self.holderMoved == nil {
+		return nil
+	}
+	return self.holderMoved()
+}
+
+// What a read or a write that failed with err says of the claim. Only another device's silence says nothing: a store
+// URnetwork hosts and one this device holds are answerable at once, and any answer of a holder's, a refusal too, counts.
+func (self *sessionClaimVault) failure(ctx context.Context, endpoint *evsHttpEndpoint, err error) error {
+	if _, ok := self.repo.Client().cacheHolderOf(endpoint); ok && (ctx.Err() != nil || harnessStoreAway(err)) {
+		return errSessionClaimStoreAway
+	}
+	return ErrSessionClaimUnavailable
+}
+
 // Reads one fresh verified version. Unknown fields, duplicate fields and
 // noncanonical encodings are refused rather than treating the file as absent.
 func (self *sessionClaimVault) read(ctx context.Context, runId Id, settings *HarnessSettings) (*sessionClaim, uint64, error) {
-	ctx, _ = self.repo.Client().http.withQueueEndpoint(ctx)
+	ctx, endpoint := self.repo.Client().http.withQueueEndpoint(ctx)
 	if runId == (Id{}) || !self.current(false) || settings.SessionClaimByteCount <= 0 {
 		return nil, 0, ErrSessionClaimUnavailable
 	}
 	buffer := &approvalNoticeBuffer{limit: settings.SessionClaimByteCount}
 	info, err := self.repo.ReadHead(ctx, &EvsReadArgs{Path: self.path(runId), Fresh: true, NoWait: true, MaxByteCount: int64(settings.SessionClaimByteCount)}, buffer)
-	if ctx.Err() != nil || !self.current(false) {
+	if !self.current(false) {
 		return nil, 0, ErrSessionClaimUnavailable
 	}
-	if errors.Is(err, ErrEvsPathAbsent) {
+	if ctx.Err() == nil && errors.Is(err, ErrEvsPathAbsent) {
 		return nil, 0, nil
 	}
+	if ctx.Err() != nil || err != nil {
+		return nil, 0, self.failure(ctx, endpoint, err)
+	}
+	if info != nil && info.Offline != nil {
+		// this device's copy, which can't say who holds the session now
+		return nil, 0, errSessionClaimStoreAway
+	}
 	var claim sessionClaim
-	if err != nil || info == nil || info.Version == 0 || info.Offline != nil || info.IgnoredAbove != 0 || info.RuleState != "" || info.Drop != nil || len(buffer.data) > settings.SessionClaimByteCount ||
+	if info == nil || info.Version == 0 || info.IgnoredAbove != 0 || info.RuleState != "" || info.Drop != nil || len(buffer.data) > settings.SessionClaimByteCount ||
 		json.Unmarshal(buffer.data, &claim) != nil || claim.Format != 1 || claim.RunId != runId ||
 		claim.Holder == (Id{}) || claim.Holder != info.SignerSidecarId || claim.LeaseId == (Id{}) ||
 		claim.DurationMillis <= 0 || claim.DurationMillis > settings.SessionClaimMaxDuration.Milliseconds() {
@@ -157,7 +204,7 @@ func (self *sessionClaimVault) read(ctx context.Context, runId Id, settings *Har
 // Each attempt and each response belong to the selected store. A later
 // enrollment, a write refusal, and an ambiguous result grant no rights.
 func (self *sessionClaimVault) write(ctx context.Context, claim sessionClaim, version uint64, settings *HarnessSettings) (uint64, error) {
-	ctx, _ = self.repo.Client().http.withQueueEndpoint(ctx)
+	ctx, endpoint := self.repo.Client().http.withQueueEndpoint(ctx)
 	data, err := json.Marshal(&claim)
 	if err != nil || len(data) > settings.SessionClaimByteCount || !self.current(true) ||
 		claim.Holder != self.device || !claim.Released && self.attached != nil && !self.attached(ctx) || ctx.Err() != nil {
@@ -171,8 +218,13 @@ func (self *sessionClaimVault) write(ctx context.Context, claim sessionClaim, ve
 		Path: self.path(claim.RunId), Content: bytes.NewReader(data), IfVersion: &version,
 		Options: &EvsWriteOptions{Versioning: versioning},
 	}}})
-	if err != nil || result == nil || len(result.PathVersions) != 1 || result.PathVersions[0] <= version ||
-		ctx.Err() != nil || !self.current(true) {
+	if !self.current(true) {
+		return 0, ErrSessionClaimUnavailable
+	}
+	if ctx.Err() != nil || err != nil {
+		return 0, self.failure(ctx, endpoint, err)
+	}
+	if result == nil || len(result.PathVersions) != 1 || result.PathVersions[0] <= version {
 		return 0, ErrSessionClaimUnavailable
 	}
 	return result.PathVersions[0], nil
@@ -181,10 +233,13 @@ func (self *sessionClaimVault) write(ctx context.Context, claim sessionClaim, ve
 // The taker never compares its wall clock to a different device's clock.
 // Only successive fresh reads of an unchanged version for a full local term
 // can establish expiry. Forgetting an observation merely starts a new wait.
+// While the store's holder is away no harness can renew, so the time before
+// it came back counts for nothing.
 type sessionClaimObservation struct {
 	attached   bool
 	enrollment *Id
 	swapped    <-chan struct{}
+	moved      <-chan struct{}
 	vaultId    Id
 	version    uint64
 	claim      sessionClaim
@@ -193,7 +248,10 @@ type sessionClaimObservation struct {
 
 // A single harness shares its observation history with its session views.
 type harnessSessionClaims struct {
-	open     func() (*sessionClaimVault, error)
+	open func() (*sessionClaimVault, error)
+	// Makes the member's vault where no device of theirs has yet, for the first session they start. Nil makes none.
+	makeVault func(ctx context.Context) error
+
 	clock    Clock
 	settings *HarnessSettings
 	owner    context.Context // The native Sidecar's lifetime, when installed on one.
@@ -263,6 +321,7 @@ func (self *harnessSessionClaims) stopping() bool {
 
 // Reads a fresh claim, remembering only an uninterrupted version.
 func (self *harnessSessionClaims) observe(ctx context.Context, vault *sessionClaimVault, runId Id) (Id, uint64, error) {
+	moved := vault.moved()
 	claim, version, err := vault.read(ctx, runId, self.settings)
 	if err != nil {
 		self.stateLock.Lock()
@@ -278,7 +337,13 @@ func (self *harnessSessionClaims) observe(ctx context.Context, vault *sessionCla
 		return Id{}, version, nil
 	}
 	seen, ok := self.observations[runId]
-	if ok && seen.attached == (vault.attached != nil) && seen.enrollment == vault.enrollment && seen.swapped == vault.swapped && seen.vaultId == vault.repo.RepoId() &&
+	interrupted := false
+	select {
+	case <-seen.moved:
+		interrupted = true
+	default:
+	}
+	if ok && !interrupted && seen.attached == (vault.attached != nil) && seen.enrollment == vault.enrollment && seen.swapped == vault.swapped && seen.vaultId == vault.repo.RepoId() &&
 		seen.version == version && seen.claim == *claim && !now.Before(seen.since) {
 		if now.Sub(seen.since) >= time.Duration(claim.DurationMillis)*time.Millisecond {
 			return Id{}, version, nil
@@ -297,7 +362,7 @@ func (self *harnessSessionClaims) observe(ctx context.Context, vault *sessionCla
 			delete(self.observations, oldest)
 		}
 		self.observations[runId] = sessionClaimObservation{
-			attached: vault.attached != nil, enrollment: vault.enrollment, swapped: vault.swapped, vaultId: vault.repo.RepoId(),
+			attached: vault.attached != nil, enrollment: vault.enrollment, swapped: vault.swapped, moved: moved, vaultId: vault.repo.RepoId(),
 			version: version, claim: *claim, since: now,
 		}
 	}

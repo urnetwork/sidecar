@@ -5,6 +5,10 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
+	"errors"
+	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +17,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Prepare a completed personal install through the sealed approval callback.
@@ -282,4 +287,70 @@ func InstallImportFixture(t *testing.T, store *ProgramStore) (Id, *ProgramImport
 		t.Fatalf("missing approved Get %v", err)
 	}
 	return state.programId, state.Reference
+}
+
+// What a sharer says of an import is the share's alone: checked as any description is, never in the stored program or its
+// file, and refused for a program that has its own, beside a piece or history, or where nothing scans it (43.5).
+func TestProgramShareDescribesAnImport(t *testing.T) {
+	program, settings := testProgramImportDefinition(t)
+	before, err := settings.ExportImportReference(program.Import)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := &ProgramShareArgs{ProgramId: program.Id, Description: "Folds our sheets."}
+	described, err := args.described(program, settings)
+	if err != nil || described.Description != "Folds our sheets." || program.Description != "" {
+		t.Fatalf("the shared definition is %+v, the stored one says %q: %v", described, program.Description, err)
+	}
+	var file bytes.Buffer
+	if err := encodeAgentxPreparedDefinitionTo(&file, described, time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC), nil, settings, nil); err != nil || !bytes.Equal(file.Bytes(), before) {
+		t.Fatalf("the file changed with the description: %v", err)
+	}
+	if plain, err := (&ProgramShareArgs{ProgramId: program.Id}).described(program, settings); err != nil || plain != program {
+		t.Errorf("with none typed the definition is %+v, %v", plain, err)
+	}
+	for name, text := range map[string]string{"too long": strings.Repeat("a", settings.DescriptionMaxCharCount+1), "a control character": "Folds\x1b[2K"} {
+		if _, err := (&ProgramShareArgs{Description: text}).described(program, settings); !errors.Is(err, ErrProgramInvalid) {
+			t.Errorf("%s was taken: %v", name, err)
+		}
+	}
+	other := &Program{Id: NewId(), Kind: ProgramKindPrompt, Name: "Weekly report"}
+	if _, err := args.described(other, settings); !errors.Is(err, ErrProgramInvalid) {
+		t.Errorf("another program was described on its share: %v", err)
+	}
+
+	shares, err := NewProgramShares(&ProgramSharesArgs{
+		Record: func() (*SidecarRecord, error) { return nil, ErrProgramVaultUnavailable },
+		Authorize: func(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
+			return ErrProgramVaultUnavailable
+		},
+		Source: func(ctx context.Context, programId Id, daemon bool) (*ProgramShareSource, error) {
+			t.Error("a description was dropped for the plain source")
+			return nil, ErrProgramNotFound
+		},
+		Policy: func() (protocol.ProgramsShareMode, error) {
+			return protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_ANYONE, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := shares.Review(t.Context(), args, true); !errors.Is(err, errProgramShareDescription) {
+		t.Errorf("a description was reviewed where nothing scans it: %v", err)
+	}
+	asked := []*ProgramShareArgs{}
+	shares.reviewed = func(ctx context.Context, args *ProgramShareArgs) (*ProgramShareSource, error) {
+		asked = append(asked, args)
+		return &ProgramShareSource{Program: described, Host: "programs-xzc4wjqf", Zone: "net.example", Write: func(ctx context.Context, output io.Writer) error {
+			_, err := output.Write(before)
+			return err
+		}}, nil
+	}
+	sheet, err := shares.Review(t.Context(), args, true)
+	if err != nil || sheet.Description != "Folds our sheets." || !slices.Contains(sheet.Lines, "Description: Folds our sheets.") || len(asked) != 1 || asked[0].Description != args.Description {
+		t.Errorf("the sheet is %+v, %v", sheet, err)
+	}
+	if _, err := shares.Review(t.Context(), &ProgramShareArgs{ProgramId: program.Id, Description: "Folds.", History: true}, true); !errors.Is(err, errProgramShareDescription) {
+		t.Errorf("a description was taken beside history: %v", err)
+	}
 }

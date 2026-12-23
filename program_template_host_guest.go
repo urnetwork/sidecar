@@ -73,7 +73,7 @@ func (self *programTemplateGuest) Tool(ctx context.Context, tool, version string
 		if stream != nil {
 			_ = stream.Close()
 		}
-		return nil, empty, ErrProgramTemplateUnavailable
+		return nil, empty, templateRefused(err)
 	}
 	data, readErr := io.ReadAll(io.LimitReader(stream, limit+1))
 	closeErr := stream.Close()
@@ -113,7 +113,9 @@ func (self *programTemplateGuest) ready() bool {
 func (self *programTemplateGuest) command(ctx context.Context, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) error {
 	_, bounded := ctx.Deadline()
 	if !bounded || !self.ready() || pin == (ProgramSha256{}) || pin != self.verified[check.Tool+"@"+check.Version] ||
-		!slices.ContainsFunc(self.checks, func(allowed ProgramTemplateCheck) bool { return reflect.DeepEqual(check, allowed) }) {
+		!slices.ContainsFunc(self.checks, func(allowed ProgramTemplateCheck) bool {
+			return reflect.DeepEqual(check, allowed) || allowed.step() && templateStepOf(allowed, check)
+		}) {
 		return ErrProgramStandingNotCovered
 	}
 	want := map[string]string{"DO_NOT_TRACK": "1", "CI": "true", "GOTOOLCHAIN": "local", "GOTELEMETRY": "off", "CARGO_NET_OFFLINE": "true", "UV_OFFLINE": "1", "NEXT_TELEMETRY_DISABLED": "1"}
@@ -146,5 +148,6 @@ func (self *programTemplateGuest) output(ctx context.Context, data []byte, exit 
 func templateGuestCheck(check ProgramTemplateCheck) ProgramTemplateCheck {
 	check.Command = slices.Clone(check.Command)
 	check.Config = slices.Clone(check.Config)
+	check.Setup = cloneTemplateSetup(check.Setup)
 	return check
 }

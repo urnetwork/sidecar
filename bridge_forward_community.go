@@ -26,8 +26,12 @@
 //	          evs code path, so the chain from C_0 to the C_v the base names, each push's signature under the
 //	          anchor's keys and every record and segment are checked here as they are against evs, and a request the
 //	          frames do not answer withholds the head
-//	paired    the pairing route authenticates answers on its stream. A forwarded frame has no proof the VPN
-//	          component can verify against its own anchor; it accepts only an empty paired set.
+//	paired    the devices this island is paired with, each with the reach it answered the role, signed by that device
+//	          for this one (pairing_statement.go), since the stream that proved an answer to the role proves nothing
+//	          here. A page carries the whole set, so a device it does not name is paired no more; one that did not
+//	          answer keeps its last answer. Each compile checks every answer again at its verified state, under the
+//	          key this island's row of the device names, for the pairing of the two: an answer that does not check
+//	          routes nothing. No socket name, token or key of the paired device comes with it
 //	between   between the role's runs the Forwarder keeps its last verified state: a narrowing signed on another
 //	          device applies at the role's next run, which owner decision 816 accepts for Community, while a revocation
 //	          cuts off at once through api's removal of the revoked device's clients (§7.10; identity_remove_api.go)
@@ -134,9 +138,13 @@ type ForwarderCommunitySettings struct {
 	// The most gkm statements the feed holds, and their bytes: 4,096 and 4 MiB.
 	GkmMaxCount     int
 	GkmMaxByteCount int64
-	// The most paired devices, and the most routes one answer may name: 64 and 256.
+	// The most paired devices, the most routes one answer may name, and the most bytes the kept answers take: 64, 256
+	// and 2 MiB.
 	PairedMaxCount      int
 	PairedRouteMaxCount int
+	PairedMaxByteCount  int64
+	// How far ahead of this device's clock a paired answer may be issued: 10 min.
+	PairedIssuedSkew time.Duration
 }
 
 // The defaults, a fresh value each call.
@@ -153,6 +161,8 @@ func DefaultForwarderCommunitySettings() *ForwarderCommunitySettings {
 		GkmMaxByteCount:                  4 * 1024 * 1024,
 		PairedMaxCount:                   64,
 		PairedRouteMaxCount:              256,
+		PairedMaxByteCount:               2 * 1024 * 1024,
+		PairedIssuedSkew:                 10 * time.Minute,
 	}
 }
 
@@ -163,7 +173,7 @@ func (self *ForwarderCommunitySettings) Validate() error {
 		return fmt.Errorf("%w: a forwarder community's page bounds", errInvalidSettings)
 	case self.HeadMaxByteCount <= 0 || self.HeadExchangeMaxCount <= 0 || self.HeadKeepCount <= 0 || self.RequestMaxByteCount <= 0:
 		return fmt.Errorf("%w: a forwarder community's head bounds", errInvalidSettings)
-	case self.GkmMaxCount <= 0 || self.GkmMaxByteCount <= 0 || self.PairedMaxCount <= 0 || self.PairedRouteMaxCount < 0:
+	case self.GkmMaxCount <= 0 || self.GkmMaxByteCount <= 0 || self.PairedMaxCount <= 0 || self.PairedRouteMaxCount < 0 || self.PairedMaxByteCount <= 0 || self.PairedIssuedSkew < 0:
 		return fmt.Errorf("%w: a forwarder community's gkm or paired bounds", errInvalidSettings)
 	}
 	return nil
@@ -185,7 +195,8 @@ type ForwarderCommunityPage struct {
 	// The group serving any carried GenRotates on this page. An index hint only.
 	// The Forwarder verifies the signed forms and each carried statement itself.
 	GkmGroup []byte
-	// The paired snapshot. A single empty frame clears legacy snapshots. Nonempty reach answers require a transferable proof.
+	// The whole paired set (ForwarderCommunityPairedFrame), nil where the page says nothing of it. One empty frame says
+	// that no device is paired.
 	Paired [][]byte
 }
 
@@ -366,41 +377,32 @@ func ParseForwarderCommunityHeadFrame(data []byte) (*ForwarderCommunityHeadFrame
 
 // One paired device's reach answer (the file's paired row), as proto bytes:
 //
-//	1 sidecar_id  bytes    the paired device, 16 bytes; absent in the one frame that says no device is paired
-//	2 answered    bool     whether it answered this run; one that did not keeps its last answer
-//	3 address     string   the answer's derived address, dotted
-//	4 derivation  uint64   the i it names
-//	5 routes      string   each subnet route the answer names, repeated
+//	1 sidecar_id   bytes    the paired device, 16 bytes; absent in the one frame that says no device is paired
+//	6 signed_reach bytes    the Signed PairedReach it answered with, verbatim; absent where it did not answer this run,
+//	                        which keeps its last answer
+//
+// 2 to 5 carried an answer in the clear, which nothing here could check. They are passed over as unknown fields are.
 type ForwarderCommunityPairedFrame struct {
-	SidecarId  Id
-	Answered   bool
-	Address    string
-	Derivation int
-	Routes     []string
+	SidecarId   Id
+	SignedReach []byte
 }
+
+// The field numbers of a paired frame.
+const (
+	forwarderCommunityPairedFieldSidecarId   = 1
+	forwarderCommunityPairedFieldSignedReach = 6
+)
 
 // The frame as proto bytes.
 func (self *ForwarderCommunityPairedFrame) Marshal() []byte {
 	data := []byte{}
 	if self.SidecarId != (Id{}) {
-		data = protowire.AppendTag(data, 1, protowire.BytesType)
+		data = protowire.AppendTag(data, forwarderCommunityPairedFieldSidecarId, protowire.BytesType)
 		data = protowire.AppendBytes(data, self.SidecarId.Bytes())
 	}
-	if self.Answered {
-		data = protowire.AppendTag(data, 2, protowire.VarintType)
-		data = protowire.AppendVarint(data, 1)
-	}
-	if self.Address != "" {
-		data = protowire.AppendTag(data, 3, protowire.BytesType)
-		data = protowire.AppendString(data, self.Address)
-	}
-	if self.Derivation != 0 {
-		data = protowire.AppendTag(data, 4, protowire.VarintType)
-		data = protowire.AppendVarint(data, uint64(self.Derivation))
-	}
-	for _, route := range self.Routes {
-		data = protowire.AppendTag(data, 5, protowire.BytesType)
-		data = protowire.AppendString(data, route)
+	if 0 < len(self.SignedReach) {
+		data = protowire.AppendTag(data, forwarderCommunityPairedFieldSignedReach, protowire.BytesType)
+		data = protowire.AppendBytes(data, self.SignedReach)
 	}
 	return data
 }
@@ -410,29 +412,14 @@ func ParseForwarderCommunityPairedFrame(data []byte) (*ForwarderCommunityPairedF
 	frame := &ForwarderCommunityPairedFrame{}
 	err := forwarderCommunityFields(data, func(number protowire.Number, value uint64, bytesValue []byte) error {
 		switch number {
-		case 1:
+		case forwarderCommunityPairedFieldSidecarId:
 			sidecarId, err := IdFromBytes(bytesValue)
 			if err != nil {
 				return err
 			}
 			frame.SidecarId = sidecarId
-		case 2:
-			frame.Answered = value != 0
-		case 3:
-			if 64 < len(bytesValue) {
-				return errors.New("an address past 64 bytes")
-			}
-			frame.Address = string(bytesValue)
-		case 4:
-			if 1<<16 < value {
-				return errors.New("a derivation past any block")
-			}
-			frame.Derivation = int(value)
-		case 5:
-			if 64 < len(bytesValue) {
-				return errors.New("a route past 64 bytes")
-			}
-			frame.Routes = append(frame.Routes, string(bytesValue))
+		case forwarderCommunityPairedFieldSignedReach:
+			frame.SignedReach = bytes.Clone(bytesValue)
 		}
 		return nil
 	})
@@ -528,7 +515,9 @@ type ForwarderCommunityArgs struct {
 	Store ForwarderStore
 	// Nil is DefaultForwarderCommunitySettings.
 	Settings *ForwarderCommunitySettings
-	Log      Logger
+	// Nil is RealClock.
+	Clock Clock
+	Log   Logger
 }
 
 // The feed (the file's comment): what one network's sidecar role handed its VPN component, and the readers its
@@ -701,9 +690,6 @@ func (self *ForwarderCommunity) Take(page *ForwarderCommunityPage, tip *bridge.A
 	if page == nil || page.Empty() {
 		return nil
 	}
-	if len(page.Paired) > 1 || (len(page.Paired) == 1 && len(page.Paired[0]) != 0) {
-		return fmt.Errorf("%w: a paired reach answer has no independently verifiable proof", ErrForwarderCommunityRefused)
-	}
 	if len(page.Entries) > self.settings.PendingEntryMaxCount || len(page.Rows) > len(page.Entries) ||
 		len(page.Gkm) > self.settings.GkmMaxCount || len(page.Heads)-1 > self.settings.HeadExchangeMaxCount {
 		return fmt.Errorf("%w: too many records in a page", ErrForwarderCommunityRefused)
@@ -754,6 +740,10 @@ func (self *ForwarderCommunity) Take(page *ForwarderCommunityPage, tip *bridge.A
 	if err := self.checkHeadFrames(heads); err != nil {
 		return err
 	}
+	paired, err := self.checkPaired(page.Paired)
+	if err != nil {
+		return err
+	}
 	forms, err := self.prepareGkm(gkm)
 	if err != nil {
 		return err
@@ -782,6 +772,11 @@ func (self *ForwarderCommunity) Take(page *ForwarderCommunityPage, tip *bridge.A
 	}
 	for _, frame := range heads {
 		if err := self.keepHeadFrame(frame); err != nil {
+			return err
+		}
+	}
+	if len(page.Paired) != 0 {
+		if err := self.keepPaired(paired); err != nil {
 			return err
 		}
 	}
@@ -1263,19 +1258,19 @@ func (self *ForwarderCommunity) keepGkm(checked []*forwarderCommunityGkm, formsB
 	return nil
 }
 
-// Packs length-prefixed statements in one allocation after checking the complete record against its limit.
+// Packs length-prefixed items in one allocation after checking the complete record against its limit.
 func forwarderCommunityEncodeList(items [][]byte, limit int64) ([]byte, error) {
 	left := limit
 	for _, item := range items {
 		size := int64(len(item))
 		prefix := int64(protowire.SizeVarint(uint64(size)))
 		if left-size < prefix {
-			return nil, fmt.Errorf("%w: the GroupForms exceed their byte bound", ErrForwarderCommunityRefused)
+			return nil, fmt.Errorf("%w: the record exceeds its byte bound", ErrForwarderCommunityRefused)
 		}
 		left -= size + prefix
 	}
 	if uint64(limit-left) > uint64(^uint(0)>>1) {
-		return nil, fmt.Errorf("%w: the GroupForms cannot fit in memory", ErrForwarderCommunityRefused)
+		return nil, fmt.Errorf("%w: the record cannot fit in memory", ErrForwarderCommunityRefused)
 	}
 	data := make([]byte, 0, int(limit-left))
 	for _, item := range items {
@@ -1285,18 +1280,184 @@ func forwarderCommunityEncodeList(items [][]byte, limit int64) ([]byte, error) {
 	return data, nil
 }
 
-// Only an empty paired set is independently verified on the current device RPC.
-// Older sealed snapshots may contain unsigned routes; the compiler must ignore them.
-func (self *ForwarderCommunity) pairedSnapshot() (bool, []byte, error) {
+// The parties of a paired device's statement for this component's sidecar: this side from the anchor, which holds the
+// sidecar's id and its identity key's hash, and the peer under the key hash given.
+func (self *ForwarderCommunity) pairedParties(peerId Id, peerKeySha256 [bridge.SigningKeyHashSize]byte) (*pairedStatementParties, error) {
+	pending := self.args.Pending
+	sidecarId, err := IdFromBytes(pending.GetSidecarId())
+	if err != nil || len(pending.GetIdentityKeySha256()) != bridge.SigningKeyHashSize {
+		return nil, fmt.Errorf("%w: the anchor names no sidecar key to check a paired answer for", ErrForwarderCommunityRefused)
+	}
+	return &pairedStatementParties{
+		networkId:       self.args.NetworkId,
+		signerId:        peerId,
+		signerKeySha256: peerKeySha256,
+		peerId:          sidecarId,
+		peerKeySha256:   [bridge.SigningKeyHashSize]byte(pending.GetIdentityKeySha256()),
+	}, nil
+}
+
+// A handed paired snapshot, parsed: each paired device once, and each answer signed under the key it carries, for this
+// component's sidecar and pairing with it. Whether this island admits that key's device is the compile's to say, at
+// its verified state (pairedPeers).
+func (self *ForwarderCommunity) checkPaired(data [][]byte) ([]*ForwarderCommunityPairedFrame, error) {
+	if len(data) == 1 && len(data[0]) == 0 {
+		return nil, nil
+	}
+	if self.settings.PairedMaxCount < len(data) {
+		return nil, fmt.Errorf("%w: %d paired devices, past %d", ErrForwarderCommunityRefused, len(data), self.settings.PairedMaxCount)
+	}
+	frames := make([]*ForwarderCommunityPairedFrame, 0, len(data))
+	named := map[Id]bool{}
+	for _, item := range data {
+		frame, err := ParseForwarderCommunityPairedFrame(item)
+		if err != nil {
+			return nil, err
+		}
+		if frame.SidecarId == (Id{}) || named[frame.SidecarId] {
+			return nil, fmt.Errorf("%w: a paired frame that names no device, or one twice", ErrForwarderCommunityRefused)
+		}
+		named[frame.SidecarId] = true
+		if 0 < len(frame.SignedReach) {
+			reach, err := self.carriedReach(frame)
+			if err != nil {
+				return nil, fmt.Errorf("%w: %w", ErrForwarderCommunityRefused, err)
+			}
+			ahead := clockOrReal(self.args.Clock).Now().Add(self.settings.PairedIssuedSkew).UnixMilli()
+			if self.settings.PairedRouteMaxCount < len(reach.GetRoutes()) || ahead < reach.GetIssuedMs() {
+				// that device's own fault, a clock far ahead among them, whose answer would stand over every later one:
+				// it reads as a device that did not answer, and the others' answers are taken
+				self.log.Warningf("[forward]%s a paired device's answer was passed over: %d routes, issued at %d", self.args.NetworkId, len(reach.GetRoutes()), reach.GetIssuedMs())
+				frame.SignedReach = nil
+			}
+		}
+		frames = append(frames, frame)
+	}
+	return frames, nil
+}
+
+// The answer of a frame, checked under the key its Signed carries.
+func (self *ForwarderCommunity) carriedReach(frame *ForwarderCommunityPairedFrame) (*bridge.PairedReach, error) {
+	signed := &bridge.Signed{}
+	if err := proto.Unmarshal(frame.SignedReach, signed); err != nil || len(signed.GetPublicKey()) == 0 {
+		return nil, fmt.Errorf("%w: it carries no key", ErrPairedStatementRefused)
+	}
+	parties, err := self.pairedParties(frame.SidecarId, bridge.SigningKeyHash(signed.GetPublicKey()))
+	if err != nil {
+		return nil, err
+	}
+	return parties.reach(frame.SignedReach)
+}
+
+// The kept paired snapshot's frames, in the order handed. Records of a build that kept answers in the clear hold no
+// signed one and read as devices that never answered.
+func (self *ForwarderCommunity) readPaired() ([]*ForwarderCommunityPairedFrame, error) {
+	data, err := self.records.read(forwarderCommunityPairedName)
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	frames := []*ForwarderCommunityPairedFrame{}
+	for 0 < len(data) {
+		size, n := binary.Uvarint(data)
+		if n <= 0 || uint64(len(data)-n) < size || self.settings.PairedMaxCount <= len(frames) {
+			return nil, fmt.Errorf("%w: the paired record", ErrForwarderCommunityRefused)
+		}
+		frame, err := ParseForwarderCommunityPairedFrame(data[n : n+int(size)])
+		if err != nil {
+			return nil, err
+		}
+		frames = append(frames, frame)
+		data = data[n+int(size):]
+	}
+	return frames, nil
+}
+
+// Keeps a checked snapshot in place of the last: a device it does not name is paired no more, one that did not answer
+// keeps its last answer, and of two answers of one device the later issued stands, so a page can take none back.
+func (self *ForwarderCommunity) keepPaired(frames []*ForwarderCommunityPairedFrame) error {
+	kept, err := self.readPaired()
+	if err != nil {
+		// a record that does not read holds nothing worth keeping: the snapshot handed replaces it
+		kept = nil
+	}
+	last := map[Id]*ForwarderCommunityPairedFrame{}
+	for _, frame := range kept {
+		last[frame.SidecarId] = frame
+	}
+	items := make([][]byte, 0, len(frames))
+	for _, frame := range frames {
+		if held := last[frame.SidecarId]; held != nil && 0 < len(held.SignedReach) {
+			if heldReach, err := self.carriedReach(held); err == nil {
+				reach, err := self.carriedReach(frame)
+				if err != nil || reach.GetIssuedMs() < heldReach.GetIssuedMs() {
+					frame = held
+				}
+			}
+		}
+		items = append(items, frame.Marshal())
+	}
+	data, err := forwarderCommunityEncodeList(items, self.settings.PairedMaxByteCount)
+	if err != nil {
+		return err
+	}
+	if held, err := self.records.read(forwarderCommunityPairedName); err == nil && bytes.Equal(held, data) {
+		return nil
+	}
+	return self.records.write(forwarderCommunityPairedName, data)
+}
+
+// The paired answers the compile reads: whether the feed is on, the devices' signed answers, and the bytes their
+// digest is of, nil for none.
+func (self *ForwarderCommunity) pairedSnapshot() (bool, []*ForwarderCommunityPairedFrame, []byte, error) {
 	if self == nil {
-		return false, nil, nil
+		return false, nil, nil, nil
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if err := self.loadWithLock(); err != nil {
-		return false, nil, err
+		return false, nil, nil, err
 	}
-	return self.mode == forwarderCommunityModeOn, nil, nil
+	if self.mode != forwarderCommunityModeOn {
+		return false, nil, nil, nil
+	}
+	kept, err := self.readPaired()
+	if errors.Is(err, ErrForwarderCommunityRefused) {
+		// a record that does not read names no device: the closed direction, until the role hands the set again
+		self.log.Warningf("[forward]%s the paired answers kept were left out: %v", self.args.NetworkId, err)
+		return true, nil, nil, nil
+	}
+	if err != nil {
+		return true, nil, nil, err
+	}
+	frames := slices.DeleteFunc(kept, func(frame *ForwarderCommunityPairedFrame) bool { return len(frame.SignedReach) == 0 })
+	var data []byte
+	for _, frame := range frames {
+		item := frame.compiled()
+		data = append(binary.AppendUvarint(data, uint64(len(item))), item...)
+	}
+	return true, frames, data, nil
+}
+
+// What a compile reads of a kept answer: the device, the key that signed and what the answer states but for its time
+// of issue, which every run of the role's moves. An answer that states the same again compiles nothing. One that does
+// not parse is taken as it is, so another in its place compiles.
+func (self *ForwarderCommunityPairedFrame) compiled() []byte {
+	signed, reach := &bridge.Signed{}, &bridge.PairedReach{}
+	if proto.Unmarshal(self.SignedReach, signed) != nil || proto.Unmarshal(signed.GetBody(), reach) != nil {
+		return self.Marshal()
+	}
+	reach.IssuedMs = 0
+	// a VPN component takes no paired device's links, so it reads no forwarding key (pairedPeers)
+	reach.ForwardDelegationId, reach.ForwardKeySha256 = nil, nil
+	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(reach)
+	if err != nil {
+		return self.Marshal()
+	}
+	key := bridge.SigningKeyHash(signed.GetPublicKey())
+	return slices.Concat(self.SidecarId.Bytes(), key[:], body)
 }
 
 // Hashes the paired input. An empty Community set has a digest so records written before this field recompile once.
@@ -1308,19 +1469,47 @@ func forwarderCommunityPairedDigest(community bool, data []byte) []byte {
 	return digest[:]
 }
 
-// The RPC currently carries no transferable proof of a paired device's reach.
-func (self *ForwarderCommunity) PairedPeers() []*BridgePairedPeer {
-	return nil
+// The digest of the paired answers a compile would read now.
+func (self *ForwarderCommunity) pairedDigest() ([]byte, error) {
+	community, _, data, err := self.pairedSnapshot()
+	return forwarderCommunityPairedDigest(community, data), err
 }
 
-// Selects the verified tier for the VPN compile and omits unverified paired routes.
-func (self *ForwarderCommunity) compileLocal(local *BridgeCompileLocal) ([]byte, error) {
-	community, data, err := self.pairedSnapshot()
+// The paired devices' answers that check at state: each signed by the identity key state's row of that device names, for
+// this sidecar and for the pairing of the two. One that does not is left out, so its device is routed nowhere. The
+// compile then holds the rest to the row's bit 5, the derived block and this island's own routes, as a daemon's are
+// (bridge_community_paired.go).
+func (self *ForwarderCommunity) pairedPeers(frames []*ForwarderCommunityPairedFrame, state *ConfigState) []*BridgePairedPeer {
+	peers := make([]*BridgePairedPeer, 0, len(frames))
+	for _, frame := range frames {
+		row := state.SidecarRow(frame.SidecarId)
+		if row == nil || len(row.GetIdentityKeySha256()) != bridge.SigningKeyHashSize {
+			continue
+		}
+		parties, err := self.pairedParties(frame.SidecarId, [bridge.SigningKeyHashSize]byte(row.GetIdentityKeySha256()))
+		if err == nil {
+			var reach *bridge.PairedReach
+			if reach, err = parties.reach(frame.SignedReach); err == nil {
+				peers = append(peers, &BridgePairedPeer{
+					SidecarId: frame.SidecarId, Address: reach.GetAddress(), Derivation: int(reach.GetDerivation()), Routes: slices.Clone(reach.GetRoutes()),
+				})
+			}
+		}
+		if err != nil {
+			self.log.Warningf("[forward]%s a paired device's answer was left out: %v", self.args.NetworkId, err)
+		}
+	}
+	return peers
+}
+
+// Selects the verified tier for the VPN compile, with the paired devices' answers that check at state.
+func (self *ForwarderCommunity) compileLocal(local *BridgeCompileLocal, state *ConfigState) ([]byte, error) {
+	community, frames, data, err := self.pairedSnapshot()
 	if err != nil || !community {
 		return nil, err
 	}
 	local.Community = true
-	local.PairedPeers = nil
+	local.PairedPeers = self.pairedPeers(frames, state)
 	return forwarderCommunityPairedDigest(community, data), nil
 }
 

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,6 +20,13 @@ import (
 func testSessionClaimPair(t *testing.T, runId Id) (*evsTestWriter, *harnessSessionClaims, *harnessSessionClaims) {
 	t.Helper()
 	writer := newEvsTestWriter(t)
+	one, two := testSessionClaimPairOn(t, writer, runId)
+	return writer, one, two
+}
+
+// The writer's device and another of its member's, each with a clock of its own, over the writer's store.
+func testSessionClaimPairOn(t *testing.T, writer *evsTestWriter, runId Id) (*harnessSessionClaims, *harnessSessionClaims) {
+	t.Helper()
 	writer.server.know(sessionClaimPath(runId))
 	writer.world.config.repo.Kind = protocol.RepoKind_REPO_KIND_VAULT
 	second := newEvsTestSigner("another authorized device")
@@ -47,7 +55,7 @@ func testSessionClaimPair(t *testing.T, runId Id) (*evsTestWriter, *harnessSessi
 	}
 	one, two := claims(writer.test.client), claims(test.client)
 	two.clock.(*harnessTestClock).Advance(12 * time.Hour)
-	return writer, one, two
+	return one, two
 }
 
 // What EVS stores may expose a signer, but never these content fields.
@@ -316,16 +324,40 @@ func TestSessionClaimStaleWritesAndInterruptedObservation(t *testing.T) {
 	}
 }
 
-// A direct claim on a Community holder must never enter the write queue
-// and a disconnected holder must cancel work at the failed renewal.
+// Goes through renewals the absent holder gives no answer to, past the lease's term, and checks that each left the
+// lease as it was. The clock must stand at the lease's last renewal.
+func testSessionClaimHolderAway(t *testing.T, ctx context.Context, lease *harnessSessionLease, renewals int) {
+	t.Helper()
+	settings, clock := lease.claims.settings, lease.claims.clock.(*harnessTestClock)
+	awaitSessionExpiryTimer(t, ctx, clock, clock.Now().Add(settings.SessionClaimRenewAfter))
+	for range renewals {
+		clock.Advance(settings.SessionClaimRenewAfter)
+		awaitSessionExpiryTimer(t, ctx, clock, clock.Now().Add(settings.SessionClaimRenewAfter))
+		if !lease.live() || !lease.holds() || !lease.verify(ctx) || lease.ctx.Err() != nil {
+			t.Fatal("the absent holder ended the lease")
+		}
+	}
+}
+
+// Waits for the version the lease holds to rise past version, and answers the new one.
+func awaitSessionClaimRenewal(t *testing.T, ctx context.Context, lease *harnessSessionLease, version uint64) uint64 {
+	t.Helper()
+	clock := lease.claims.clock.(*harnessTestClock)
+	awaitSessionExpiryTimer(t, ctx, clock, clock.Now().Add(lease.claims.settings.SessionClaimDuration))
+	lease.stateLock.Lock()
+	defer lease.stateLock.Unlock()
+	if lease.version <= version || lease.away {
+		t.Fatalf("the claim was not renewed: version %d after %d, away %t", lease.version, version, lease.away)
+	}
+	return lease.version
+}
+
+// On Community a run's claim outlives its term while the device that holds the store is away, and is renewed once it
+// answers. Neither the claim nor a new one enters the write queue, and no run is admitted meanwhile (QD-2094).
 func TestSessionClaimOfflineHolder(t *testing.T) {
 	writer := newEvsQueueTestWriter(t)
 	runId := NewId()
-	writer.server.know(sessionClaimPath(runId))
-	writer.world.config.repo.Kind = protocol.RepoKind_REPO_KIND_VAULT
-	vault := &sessionClaimVault{repo: writer.repo, device: writer.world.signer.sidecarId, swapped: writer.test.client.http.endpointSwapped(), admitted: func(bool) bool { return true }}
-	clock := newHarnessTestClock()
-	claims := &harnessSessionClaims{settings: DefaultHarnessSettings(), clock: clock, open: func() (*sessionClaimVault, error) { return vault, nil }}
+	claims, second := testSessionClaimPairOn(t, writer.evsTestWriter, runId)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	lease, err := claims.acquire(ctx, runId)
@@ -333,25 +365,121 @@ func TestSessionClaimOfflineHolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer lease.release()
-	if err := clock.AwaitTimers(ctx, 2); err != nil {
-		t.Fatal(err)
-	}
+	version := lease.version
 	writer.holder.goAway()
-	clock.Advance(claims.settings.SessionClaimRenewAfter)
-	select {
-	case <-lease.done:
-	case <-ctx.Done():
-		t.Fatal("renewal did not stop after lost connectivity")
-	}
-	if lease.live() {
-		t.Fatal("a disconnected holder may not remain active")
-	}
-	if _, err := claims.acquire(ctx, runId); err == nil {
-		t.Fatal("a disconnected claim succeeded")
+	testSessionClaimHolderAway(t, ctx, lease, 6)
+	if _, err := claims.acquire(ctx, NewId()); !errors.Is(err, errSessionClaimStoreAway) || !errors.Is(err, ErrSessionClaimUnavailable) {
+		t.Fatal("a claim was admitted while the holder is away", err)
 	}
 	if waiting, err := writer.test.client.QueueWaiting(true); err != nil || len(waiting) != 0 {
 		t.Fatal("a claim went into the offline queue", err)
 	}
+	clock := claims.clock.(*harnessTestClock)
+	writer.holder.comeBack()
+	clock.Advance(claims.settings.SessionClaimRenewAfter)
+	version = awaitSessionClaimRenewal(t, ctx, lease, version)
+
+	// a renewal the holder applied, whose answer was lost with the link
+	writer.holder.dropAfterApplying(1)
+	testSessionClaimHolderAway(t, ctx, lease, 4)
+	writer.holder.comeBack()
+	clock.Advance(claims.settings.SessionClaimRenewAfter)
+	if renewed := awaitSessionClaimRenewal(t, ctx, lease, version); renewed != version+2 {
+		t.Fatalf("the store holds version %d, not the lost renewal's %d and one more", renewed, version+1)
+	}
+
+	// answered again, another device is refused by name
+	var held *SessionClaimHeldError
+	if _, err := second.acquire(ctx, runId); !errors.As(err, &held) || held.Holder != writer.world.signer.sidecarId {
+		t.Fatal("another device was not refused", err)
+	}
+}
+
+// Another device that still reaches the holder may take the session after the full term. The device that was away keeps
+// its run until the holder answers it, then loses it and leaves the successor's claim alone (QD-2094).
+func TestSessionClaimTakenWhileHolderAway(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	runId := NewId()
+	claims, second := testSessionClaimPairOn(t, writer.evsTestWriter, runId)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	lease, err := claims.acquire(ctx, runId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.release()
+	writer.holder.goAway()
+	if _, err := second.acquire(ctx, runId); !errors.Is(err, ErrSessionClaimHeld) {
+		t.Fatal("the session was taken at once", err)
+	}
+	testSessionClaimHolderAway(t, ctx, lease, 3)
+	second.clock.(*harnessTestClock).Advance(second.settings.SessionClaimDuration)
+	successor, err := second.acquire(ctx, runId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer successor.release()
+	testSessionClaimHolderAway(t, ctx, lease, 1)
+	writer.holder.comeBack()
+	claims.clock.(*harnessTestClock).Advance(claims.settings.SessionClaimRenewAfter)
+	select {
+	case <-lease.done:
+	case <-ctx.Done():
+		t.Fatal("a run another device took went on")
+	}
+	lease.release()
+	if lease.live() || lease.verify(ctx) || !successor.verify(ctx) {
+		t.Fatal("the lost lease still speaks for the session, or displaced its successor")
+	}
+}
+
+// A lease asks again as the link to the holder returns, before its next renewal is due, and a device that waits for the
+// session to lapse counts nothing from before the link moved: the run that sat out the absence is renewed first.
+func TestSessionClaimRenewsAsHolderReturns(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	runId := NewId()
+	claims, second := testSessionClaimPairOn(t, writer.evsTestWriter, runId)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	// the link of each device, whose channel closes at its next move
+	var stateLock sync.Mutex
+	links := []chan struct{}{make(chan struct{}), make(chan struct{})}
+	for i, claims := range []*harnessSessionClaims{claims, second} {
+		vault, _ := claims.open()
+		vault.holderMoved = func() <-chan struct{} {
+			stateLock.Lock()
+			defer stateLock.Unlock()
+			return links[i]
+		}
+	}
+	move := func() {
+		stateLock.Lock()
+		defer stateLock.Unlock()
+		for i, link := range links {
+			close(link)
+			links[i] = make(chan struct{})
+		}
+	}
+	lease, err := claims.acquire(ctx, runId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.release()
+	version := lease.version
+	if _, err := second.acquire(ctx, runId); !errors.Is(err, ErrSessionClaimHeld) {
+		t.Fatal(err)
+	}
+	writer.holder.goAway()
+	move()
+	testSessionClaimHolderAway(t, ctx, lease, 3)
+	otherClock := second.clock.(*harnessTestClock)
+	otherClock.Advance(second.settings.SessionClaimDuration)
+	writer.holder.comeBack()
+	if _, err := second.acquire(ctx, runId); !errors.Is(err, ErrSessionClaimHeld) {
+		t.Fatal("the holder's absence counted toward the session's term", err)
+	}
+	move()
+	awaitSessionClaimRenewal(t, ctx, lease, version)
 }
 
 // An unavailable owner-bound vault must stop admission before a new run.
@@ -362,6 +490,43 @@ func TestSessionClaimNewAgentRequiresVerifiedVault(t *testing.T) {
 	agent, err := world.harness.NewAgent(t.Context(), &HarnessAgentSpec{Name: "unverified", Model: harnessTestModel})
 	if agent != nil || !errors.Is(err, ErrSessionClaimUnavailable) || len(world.harness.Agents()) != 0 {
 		t.Fatal("agent started without its verified vault", err)
+	}
+}
+
+// The first session of a member no device of whose has made a vault: the device that starts it makes the vault once and
+// claims the session there. One that may make none starts nothing.
+func TestSessionClaimMakesTheFirstVault(t *testing.T) {
+	runId, nextRunId := NewId(), NewId()
+	writer, claims, _ := testSessionClaimPair(t, runId)
+	writer.server.know(sessionClaimPath(nextRunId))
+	open, stands, asked := claims.open, false, 0
+	claims.open = func() (*sessionClaimVault, error) {
+		if !stands {
+			return nil, ErrSessionClaimUnavailable
+		}
+		return open()
+	}
+	claims.makeVault = func(ctx context.Context) error {
+		asked++
+		return ErrRecordVaultNotCreator
+	}
+	if lease, err := claims.acquire(t.Context(), runId); lease != nil || !errors.Is(err, ErrSessionClaimUnavailable) || asked != 1 {
+		t.Fatalf("a device that makes no vault claimed %v after asking %d times: %v", lease, asked, err)
+	}
+	claims.makeVault = func(ctx context.Context) error {
+		asked++
+		stands = true
+		return nil
+	}
+	for _, runId := range []Id{runId, nextRunId} {
+		lease, err := claims.acquire(t.Context(), runId)
+		if err != nil || lease == nil {
+			t.Fatalf("the first session of a member with no vault: %v", err)
+		}
+		defer lease.release()
+	}
+	if asked != 2 {
+		t.Fatalf("the vault was asked for %d times, not once for the first session", asked-1)
 	}
 }
 

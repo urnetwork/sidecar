@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -227,6 +228,7 @@ var (
 	}
 	harnessThreadWhatNames = map[ThreadWhat]string{
 		ThreadWhatAsked: "asked", ThreadWhatProse: "last message", ThreadWhatAsk: "ask", ThreadWhatRedacted: "redacted",
+		ThreadWhatFinding:     "finding",
 		ThreadWhatUncommitted: "uncommitted", ThreadWhatUnpushed: "unpushed", ThreadWhatUnmerged: "unmerged",
 		ThreadWhatWorktree: "worktree", ThreadWhatStash: "stash", ThreadWhatPullRequest: "pull request",
 		ThreadWhatUnreadable: "unreadable", ThreadWhatLaterList: "later list", ThreadWhatParkedCall: "parked call",
@@ -394,6 +396,15 @@ func (self *harnessThreadFileTool) Execute(ctx context.Context, callId string, a
 	}
 	built := []*Thread{}
 	for _, filing := range filings {
+		if where := filing.Where; where != nil && call.Profile() == HarnessProfileEnclave && where.Repository != "" &&
+			!strings.Contains(where.Repository, "://") && !path.IsAbs(where.Repository) {
+			held, err := harnessWorkspacePath(where.Repository)
+			if err != nil {
+				return nil, fmt.Errorf("%w: %v", ErrThreadInvalid, err)
+			}
+			// the container's own path, as its scan names it
+			where.Repository = path.Join(threadContainerFolder(call.enclaveDir), held)
+		}
 		thread, err := harnessThreadOfFiling(filing, source, call.Workspace(), settings)
 		if err != nil {
 			return nil, err

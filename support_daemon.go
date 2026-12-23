@@ -37,6 +37,10 @@ const (
 	DaemonMethodSupportAgentReport  = "support.agent_report"
 	DaemonMethodSupportResend       = "support.resend"
 	DaemonMethodSupportDiscard      = "support.discard"
+	// automatic reports, each the person's alone: the grants, their change, and what would go (support_auto.go)
+	DaemonMethodSupportAuto        = "support.auto"
+	DaemonMethodSupportAutoSet     = "support.auto_set"
+	DaemonMethodSupportAutoPreview = "support.auto_preview"
 )
 
 // The control methods of the record's erasure.
@@ -78,8 +82,12 @@ type DaemonSupportParams struct {
 	// each file ur names, by its absolute path, which the daemon reads: the person's where they name it, a harness
 	// process's beneath its run's worktree
 	Paths []string `json:"paths,omitempty"`
-	// report: one of the support log's codes, component.code
+	// report and auto_preview: one of the support log's codes, component.code
 	Code string `json:"code,omitempty"`
+	// auto_set: on or off, one agent by its name on this device or none for the network, and the days, 0 the default
+	Auto  string `json:"auto,omitempty"`
+	Agent string `json:"agent,omitempty"`
+	Days  int    `json:"days,omitempty"`
 	// a person's message the scan warned on, which the person confirmed
 	SecretConfirmed bool   `json:"secret_confirmed,omitempty"`
 	Agents          string `json:"agents,omitempty"`
@@ -219,6 +227,14 @@ func DaemonSupportConversationMethods() []*DaemonMethod {
 		}
 		client, err := daemonSupportClient(call)
 		return params, client, err
+	}
+	// decode's, for the person's own call alone: a control session's, as a harness that no run binds yet has no process
+	// underHarness finds
+	personOf := func(ctx context.Context, call *DaemonCall) (*DaemonSupportParams, *SupportClient, error) {
+		if call.Hello == nil || call.Hello.Mode != DaemonModeControl || underHarness(ctx, call) {
+			return nil, nil, ErrDaemonSupportPersonOnly
+		}
+		return decode(call)
 	}
 	readingParams := func(ctx context.Context, call *DaemonCall) (*DaemonSupportParams, error) {
 		if call.Hello == nil || call.Hello.Mode != DaemonModeControl || underHarness(ctx, call) {
@@ -464,7 +480,7 @@ func DaemonSupportConversationMethods() []*DaemonMethod {
 			Name:    DaemonMethodSupportAgentReport,
 			Network: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
-				// a harness's process: an agent's report, which needs FB's feedback.auto grant
+				// a harness's process: an agent's report, which needs the person's grant (support_auto.go)
 				return report(ctx, call, SupportSurfaceCliHarness)
 			},
 		},
@@ -639,6 +655,48 @@ func DaemonSupportConversationMethods() []*DaemonMethod {
 					}
 				}
 				return key, client.SetPersonKey(key)
+			},
+		},
+		{
+			Name:    DaemonMethodSupportAuto,
+			Network: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				_, client, err := personOf(ctx, call)
+				if err != nil {
+					return nil, err
+				}
+				return client.AutomaticReports(ctx)
+			},
+		},
+		{
+			Name:    DaemonMethodSupportAutoSet,
+			Network: true,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				params, client, err := personOf(ctx, call)
+				if err != nil {
+					return nil, err
+				}
+				args := &SupportAutoSetArgs{Agent: params.Agent, Days: params.Days}
+				switch params.Auto {
+				case "on":
+					args.On = true
+				case "off":
+				default:
+					return nil, errors.New("automatic reports are turned on or off")
+				}
+				return client.SetAutomaticReports(ctx, args)
+			},
+		},
+		{
+			Name:    DaemonMethodSupportAutoPreview,
+			Network: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				params, client, err := personOf(ctx, call)
+				if err != nil {
+					return nil, err
+				}
+				return client.PreviewAutomaticReports(ctx, params.Code)
 			},
 		},
 	}

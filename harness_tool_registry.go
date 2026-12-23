@@ -55,6 +55,10 @@ const (
 	HarnessProfileEnclave HarnessProfile = "enclave"
 )
 
+// The name the opt-in workspace search is exposed under (harness_tool_rg.go), on every leg that has a Harness, since a
+// helper's rules name it where the tool itself does not build.
+const HarnessToolRg = "rg"
+
 // One tool's registration.
 type HarnessToolSpec struct {
 	Name string
@@ -68,6 +72,9 @@ type HarnessToolSpec struct {
 	// Whether only a weak agent declares it (§7.4's tools_load and context_edit): a strong set leaves it out, whether
 	// the spec names it or the profile's whole set is taken.
 	WeakOnly bool
+	// Whether one agent's own configuration gave it the tool, as its pairing gives mentor_ask: no registry serves it and
+	// no ceiling names it, so a load keeps it as that agent holds it.
+	OfAgent bool
 	// Builds the tool for one Harness. An error leaves the tool out of that Harness, logged.
 	New func(harness *Harness) (HarnessTool, error)
 }

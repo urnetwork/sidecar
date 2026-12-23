@@ -54,9 +54,15 @@ func checkLicences(id string, template map[string]any) {
 			panic(fmt.Sprintf("%s: %s has no recorded licence", id, row["tool"]))
 		}
 		words := []string{row["tool"].(string)}
-		for _, word := range row["command"].([]any) {
-			tool, _, _ := strings.Cut(filepath.Base(word.(string)), "@")
-			words = append(words, tool)
+		commands := []any{row["command"]}
+		if setup, ok := row["setup"].([]any); ok {
+			commands = append(commands, setup...)
+		}
+		for _, command := range commands {
+			for _, word := range command.([]any) {
+				tool, _, _ := strings.Cut(filepath.Base(word.(string)), "@")
+				words = append(words, tool)
+			}
 		}
 		for _, tool := range refused {
 			if slices.ContainsFunc(words, func(word string) bool { return strings.EqualFold(word, tool.Tool) }) {
@@ -83,6 +89,15 @@ func pack(id string) entry {
 		files["install/"+file["path"].(string)] = []byte(file["content"].(string))
 		delete(file, "content")
 	}
+	if _, ok := files["install/manifest.json"]; ok {
+		panic(id + ": install/manifest.json is the tool pins'")
+	}
+	// The verified checksum of each tool's release artifact, recorded as the version is cut (§41.21). A version without
+	// them installs nowhere, and its preview names the tools that miss theirs.
+	if tools, ok := template["tools"].([]any); ok && len(tools) != 0 {
+		files["install/manifest.json"] = encode(tools)
+	}
+	delete(template, "tools")
 	names := []string{"fixer"}
 	if id == "evals" {
 		names = append(names, "runner")

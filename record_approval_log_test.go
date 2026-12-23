@@ -172,6 +172,44 @@ func TestRecordApprovalsRoundTripInAPersonalNetwork(t *testing.T) {
 	}
 }
 
+// A requester that lost the answer to its filing files the same request again (ApprovalRouter.fileToLog). The approver is
+// shown one request and answers it; two rows of one id are none an app can answer.
+func TestRecordApprovalsListARequestFiledTwiceOnce(t *testing.T) {
+	world := newTestRecordWorld(t)
+	requester := world.device(true)
+	approver := world.device(true)
+	requesterRecord := requester.open()
+	approverRecord := approver.open()
+	file := func(request *sidecar.StoredApprovalRequest) {
+		t.Helper()
+		if ref, err := requesterRecord.Approvals().FileRequest(request); err != nil || ref.LogId != world.vaultId {
+			t.Fatalf("filing: %+v, %v", ref, err)
+		}
+	}
+	first := testRecordParsedRequest(t, world.approvalRequest(requester, testRecordDnsSet(t, "198.51.100.7").Bytes, "set app.example", nil))
+	second := testRecordParsedRequest(t, world.approvalRequest(requester, testRecordDnsSet(t, "198.51.100.8").Bytes, "set app.example", nil))
+	for _, request := range []*sidecar.StoredApprovalRequest{first, first, second} {
+		file(request)
+	}
+	if err := requesterRecord.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := approverRecord.Approvals().Pending(t.Context())
+	if err != nil || len(pending) != 2 || pending[0].Request == nil || pending[1].Request == nil ||
+		pending[0].Request.ApprovalId() != first.ApprovalId() || pending[1].Request.ApprovalId() != second.ApprovalId() {
+		t.Fatalf("one request filed twice beside another: %d pending, %v", len(pending), err)
+	}
+	if _, err := approverRecord.Approvals().FileDecision(t.Context(), world.vaultId, approver.decide(pending[0].Request), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := approverRecord.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := approverRecord.Approvals().Pending(t.Context()); err != nil || len(pending) != 1 || pending[0].Request.ApprovalId() != second.ApprovalId() {
+		t.Errorf("after its decision: %d pending, %v", len(pending), err)
+	}
+}
+
 // A member's first recorded session makes their vault, so their other devices read it while it runs and not only after
 // some later act of theirs happens to need the vault.
 func TestRecordWriterMakesTheVaultARunWaitsFor(t *testing.T) {

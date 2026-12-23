@@ -66,6 +66,8 @@ allowlist  a strict_exp bearer reaches only:
                answers only the client of the sidecar scim_signer names (7.6; owner decision 321)
              POST /sidecar/cloud-invite requires 7.8's additional checks and a fresh ClientKey DPoP proof.
                It cannot mint a tagged or pre-approved key or grant admission (QD-2030).
+             GET /hello, as every caller does: it reads no credential, and connect's client strategy asks it
+               with the token of the request it goes beside
            every other route answers 403 "A sidecar token cannot call this route." (403, so the sdk does not
            sign out): no payment, purchase, redemption, rename, account, stats, provider or extender route;
            TestSidecarTokenRoutes runs §22.7's S1-S10 and an approval cancel with the allowlist on, so a
@@ -168,7 +170,40 @@ invite    ur-invite-<invite_id>-<secret>[#<base64url(fragment)>]                
             sidecar_id || identity key's hash || member_id), over the joining device's request; a join that is
             ephemeral or read_only is refused; the admitting device sets SIDECAR_CAPABILITY_INVITED on the
             admission only after this MAC verifies (7.9's record bytes; §8.5)
-  redact    redaction treats the whole string as an auth key's bundle (7.8)
+  redact    redaction treats the whole string as an auth key's bundle (7.8): the redactor and the scrub have a rule for
+            it, always applied, and ur's own log and errors cover it
+  issue     an Owner's or Admin's approval-capable device makes the fragment for the bearer api answered, and keeps
+            the join secret and the invite's role under member-invite/<invite_id> in its keychain until it admits a
+            device by the invite, or 30 days past the invite's end; no other device can make the link, and it makes each once. ur admin
+            members invite prints it once, made by the computer's own daemon, and an app's Team screen gets it from
+            its core or its daemon. Where that device makes none, the invite stands at api and its bearer is given
+            alone, which joins in an app, and ur says why
+  accept    ur login --invite, or ur setup --invite, refuses a link with no fragment and opens the browser sign-in at
+            <the authorization address>#invite=<bearer>: the bearer alone, after the #, so no request line, server
+            log or Referer holds it; a person who signs in there by a full-page redirect comes back to it, the tab
+            keeping it with the pending sign-in meanwhile. The page offers it only beside ur-cli's own sign-in command and only after a
+            sign-in as fresh as that command needs, and on the person's yes posts it to
+            /network/member-invite-accept with the person's own sign-in, never an admin token, takes it out of the
+            address, and switches to the Team for this one consent; the browser stays signed in where it was. A no
+            joins nothing, and a refusal is shown and signs in nowhere; so is a join that waits for a seat (20.9),
+            after which the person signs the device in with ur login, from the Team, and an admin lets it in
+  join      the daemon takes its anchor from the fragment (5.6), so another genesis is refused, and posts the
+            invite's id and the join MAC beside its first binding (5.15). A sign-in that is no Team member's, a
+            device already enrolled, an ephemeral one, an ephemeral key's client and any credential but an auth key
+            are refused. api takes a join only from a lasting, untagged client of the member who accepted that invite,
+            or showed it last, so one person's invite, and the role it names, joins no other's device
+  admit     api names the device to the Team's Owners and Admins (5.15). Only the inviting device holds the join
+            secret, so it alone verifies the MAC and asks its person, with the new device's safety number, whatever
+            self_admit says; the approval signs a MemberAdmit for a member the log does not hold, then the
+            SidecarAdmit with SIDECAR_CAPABILITY_INVITED, and erases the join secret. The item names the role the
+            approval signs. The device and its member are read from api again before anything is signed, so a person
+            removed since is not admitted; the invite is kept as that one device's before the signature, so after a
+            lost answer or a crash no other device joins by it, and the secret goes once the log shows the device. A
+            MAC that does not verify asks nobody. The MemberAdmit carries billing_admin, auditor or member as
+            invited, and member for an AdminSet role, which the Owners sign apart (7.9)
+  again     an accepted invite is spent at api, which keeps its id with the membership (api-3) and gives the person who
+            accepted it the same answer again while they are a member, changing nothing: a sign-in that broke off after
+            it is run again with the same link. A new invite's page goes on for one who is a member already
 ```
 
 ### 7.6 SSO, domains, JIT, SCIM

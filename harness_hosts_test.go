@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -91,6 +92,16 @@ func TestHarnessHostsOvertakenRead(t *testing.T) {
 	}
 }
 
+// DUE-20. Many rounds of shards leave a host's simulated time as short to
+// search as one, so an agent's largest plan costs its device little.
+func TestHarnessHostsPlanManyRounds(t *testing.T) {
+	host := newHarnessScheduleHost(harnessForecastHost{cores: 1, commands: true})
+	item := &harnessScheduleStep{commands: true, step: AgentWorkStep{Id: "tests", Estimate: 1, Width: DefaultAgentWorkSettings().StepWidth, Shards: true}}
+	if end := harnessSchedulePlace([]*harnessScheduleHost{host}, item, 0); end != item.step.Width || len(host.line) != 2 {
+		t.Fatalf("%d rounds on one core ended at %d with %d times kept", item.step.Width, end, len(host.line))
+	}
+}
+
 // Admission waits are observed by advancing the actual wait helper's
 // timer. A fixture guard is not a substitute for acquiring a slot.
 func testHarnessHostWork(id Id, kind string) harnessHostWork {
@@ -150,6 +161,67 @@ func TestHarnessHostsHeadroomAndAdmission(t *testing.T) {
 	peak, _ = h.hosts.hosts[id].history["large"].demand(clock.Now(), h.hosts.settings)
 	if peak != 0 {
 		t.Fatal("peak outlived history")
+	}
+}
+
+// D-DUE-21. Each class of host takes work up to the target measured for it.
+// A person's other device may be a phone, so the lower of the two holds there.
+func TestHarnessHostsClassTarget(t *testing.T) {
+	clock := newHarnessTestClock()
+	fits := func(targets map[HarnessHostClass]float64) map[string]string {
+		t.Helper()
+		settings := DefaultHarnessSettings().Hosts
+		settings.ClassCpuTargets = targets
+		names := map[Id]string{{1}: "desktop", {2}: "other device", {3}: "enclave"}
+		sources := []HarnessHostSource{}
+		for id := range names {
+			sample := testHarnessHostSample(clock, id)
+			sample.Load = .70
+			sources = append(sources, HarnessHostSource{SidecarId: id, Local: id == Id{1}, Phone: id == Id{2}, Enclave: id == Id{3},
+				Allowed: func(context.Context) bool { return true }, Sample: func(context.Context) (*HarnessHostSample, error) { return &sample, nil }})
+		}
+		pool, err := NewHarnessHostPool(settings, clock, sources...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		held := map[string]string{}
+		for _, source := range sources {
+			if _, err := pool.refresh(t.Context(), source, false); err != nil {
+				t.Fatal(err)
+			}
+			if err := pool.measure(source.SidecarId, "job", 1<<20, .2, false); err != nil {
+				t.Fatal(err)
+			}
+			work := testHarnessHostWork(source.SidecarId, "job")
+			held[names[source.SidecarId]] = pool.fitWithLock(pool.hosts[source.SidecarId], work, work.targets[0], clock.Now()).resource
+		}
+		return held
+	}
+	for _, test := range []struct {
+		targets map[HarnessHostClass]float64
+		held    []string
+	}{
+		{nil, nil},
+		{map[HarnessHostClass]float64{HarnessHostEnclave: .50}, []string{"enclave"}},
+		{map[HarnessHostClass]float64{HarnessHostPhone: .60}, []string{"other device"}},
+		{map[HarnessHostClass]float64{HarnessHostDesktop: .60, HarnessHostPhone: .90, HarnessHostEnclave: 1}, []string{"desktop", "other device"}},
+	} {
+		for name, resource := range fits(test.targets) {
+			want := ""
+			if slices.Contains(test.held, name) {
+				want = "CPU"
+			}
+			if resource != want {
+				t.Errorf("at %v the %s holds work for %q, want %q", test.targets, name, resource, want)
+			}
+		}
+	}
+	for _, targets := range []map[HarnessHostClass]float64{{HarnessHostDesktop: 0}, {HarnessHostPhone: 1.01}, {"watch": .5}} {
+		settings := DefaultHarnessSettings().Hosts
+		settings.ClassCpuTargets = targets
+		if _, err := NewHarnessHostPool(settings, clock); err == nil {
+			t.Errorf("took the targets %v", targets)
+		}
 	}
 }
 
@@ -353,9 +425,10 @@ func TestHarnessHostsBatteryHeatAndLocalEngine(t *testing.T) {
 	host.sample.Thermal = "fair"
 	check("CPU")
 	host.sample.Load = .2
-	work.rank = harnessHostHelp
 	host.sample.Thermal = "serious"
-	check("thermal")
+	for _, work.rank = range []harnessHostRank{harnessHostWider, harnessHostHelp} {
+		check("thermal")
+	}
 	work.rank = harnessHostFirst
 	check("")
 	host.sample.Thermal = "critical"
@@ -374,21 +447,80 @@ func TestHarnessHostsPlanBounds(t *testing.T) {
 		{Id: "a", Estimate: 8}, {Id: "b", Estimate: 7}, {Id: "c", Estimate: 6}, {Id: "d", Estimate: 5},
 		{Id: "check", Estimate: 3, After: []string{"a", "b", "c", "d"}},
 	}}
-	single, err := harnessSimulatePlan(plan, 1, 3)
+	single, err := harnessSimulatePlan(plan, []int{1}, 3)
 	if err != nil || single.Minutes != 29 || single.Order[0] != "a" {
 		t.Fatalf("serial schedule %+v, %v", single, err)
 	}
-	two, err := harnessSimulatePlan(plan, 2, 3)
+	two, err := harnessSimulatePlan(plan, []int{1, 1}, 3)
 	if err != nil || two.Minutes != 16 || two.Floor != 15 || two.Ceiling != 26 || two.Order[len(two.Order)-1] != "check" {
 		t.Fatalf("two-core schedule %+v, %v", two, err)
 	}
-	four, err := harnessSimulatePlan(plan, 4, 3)
+	four, err := harnessSimulatePlan(plan, []int{4}, 3)
 	if err != nil || four.Minutes != 11 || four.Floor != 11 {
 		t.Fatalf("four-core schedule %+v, %v", four, err)
 	}
 	plan.Steps[0].After = []string{"check"}
-	if _, err := harnessSimulatePlan(plan, 2, 3); err == nil {
+	if _, err := harnessSimulatePlan(plan, []int{2}, 3); err == nil {
 		t.Fatal("scheduled a cycle")
+	}
+}
+
+// DUE-20. Builds that each fill a host run one after another on one host and
+// at once on three, and a suite's shards spread over every host's cores. A
+// wide step that isn't split sits on one host, longer on a smaller one.
+func TestHarnessHostsPlanWidth(t *testing.T) {
+	plan := &AgentWorkPlan{Goal: "ship", Steps: []AgentWorkStep{
+		{Id: "build-a", Estimate: 10, Width: 16}, {Id: "build-b", Estimate: 10, Width: 16}, {Id: "build-c", Estimate: 10, Width: 16},
+		{Id: "tests", Estimate: 20, Width: 48, Shards: true, After: []string{"build-a", "build-b", "build-c"}},
+	}}
+	check := func(hosts []int, minutes int) {
+		t.Helper()
+		forecast, err := harnessSimulatePlan(plan, hosts, 3)
+		if err != nil || forecast.Minutes != minutes || forecast.Minutes < forecast.Floor || forecast.Ceiling < forecast.Minutes {
+			t.Fatalf("on %v wanted %d minutes, got %+v, %v", hosts, minutes, forecast, err)
+		}
+	}
+	// 3 builds of 10 and 3 rounds of 20, then 1 build and 1 round.
+	check([]int{16}, 90)
+	check([]int{16, 16, 16}, 30)
+	// 48 cores in one machine take the same as three of 16.
+	check([]int{48}, 30)
+	// Without its shards the suite fits no more than one host at a time.
+	plan.Steps[3].Shards = false
+	check([]int{16, 16, 16}, 70)
+	// One long step keeps a build that needs all four cores waiting, unless it
+	// can have a smaller host to itself.
+	plan.Steps = []AgentWorkStep{{Id: "wide", Estimate: 10, Width: 4}, {Id: "small", Estimate: 10}, {Id: "long", Estimate: 25}}
+	check([]int{4}, 35)
+	check([]int{4, 1}, 25)
+}
+
+// DUE-20. A plan's step says how wide it is, and only within the bounds.
+func TestAgentWorkStepWidth(t *testing.T) {
+	settings := DefaultAgentWorkSettings()
+	declare := func(fields string) (*AgentWorkPlan, error) {
+		update, err := decodeAgentWorkUpdate(AgentToolWorkPlan, []byte(`{"goal":"Ship it","steps":[{"id":"tests","title":"Run the tests","state":"todo","estimate":20`+fields+`}]}`), settings)
+		if err != nil {
+			return nil, err
+		}
+		return update.Plan, nil
+	}
+	plan, err := declare(`,"width":48,"shards":true`)
+	if err != nil || plan.Steps[0].Width != 48 || !plan.Steps[0].Shards {
+		t.Fatalf("a sharded step was read as %+v, %v", plan, err)
+	}
+	raw, err := encodeProgramDeclaredWork(plan, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, _, err := decodeProgramDeclaredWork(raw, settings)
+	if err != nil || kept.Steps[0].Width != 48 || !kept.Steps[0].Shards {
+		t.Fatalf("a program kept the sharded step as %+v, %v", kept, err)
+	}
+	for _, fields := range []string{`,"width":-1`, `,"width":4097`, `,"shards":true`, `,"width":1,"shards":true`, `,"width":1.5`} {
+		if _, err := declare(fields); !errors.Is(err, ErrAgentToolArguments) {
+			t.Errorf("a step with %s was taken: %v", fields, err)
+		}
 	}
 }
 
@@ -673,6 +805,116 @@ func TestHarnessHostsPreemptMeasuredLoad(t *testing.T) {
 	}
 }
 
+// DUE-13. The first pass's quick calls keep a short queue of their own: a few
+// start at once on cores a long job of the first pass keeps busy, and none waits
+// behind that job in the queue. Later calls, long ones, and quick ones beside
+// another program's load wait as before, and later work still gives its cores up.
+func TestHarnessHostsQuickCalls(t *testing.T) {
+	clock := newHarnessTestClock()
+	sample := testHarnessHostSample(clock, Id{1})
+	h := testHarnessHostPool(t, clock, &sample)
+	pool, id := h.hosts, sample.SidecarId
+	observe := func(load float64) {
+		t.Helper()
+		clock.Advance(pool.settings.SampleInterval)
+		sample.At, sample.Load = clock.Now(), load
+		if _, err := pool.refresh(t.Context(), pool.sources[id], false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for kind, cores := range map[string]float64{"build": sample.cores(pool.settings), "grep": sample.cores(pool.settings), "read": .1} {
+		if err := pool.measure(id, kind, 1<<20, cores, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	try := func(work harnessHostWork) *harnessHostLease {
+		t.Helper()
+		answer, err := h.tryHost(t.Context(), pool, &harnessHostRequest{work: work})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if answer.lease == nil && !answer.behind && !strings.HasSuffix(answer.on, ": CPU") {
+			t.Fatalf("a call waits on %q, want the CPU", answer.on)
+		}
+		return answer.lease
+	}
+	quick := testHarnessHostWork(id, "read")
+	quick.short, quick.bounded, quick.quick = true, true, true
+	plain, later := quick, quick
+	plain.quick, later.rank = false, harnessHostLater
+
+	// the queue: a long job that has room stands before other work and not before a quick call
+	job := testHarnessHostWork(id, "build")
+	pool.queue = []*harnessHostRequest{{work: job}}
+	if try(plain) != nil {
+		t.Fatal("a call went before one that asked first")
+	}
+	read := try(quick)
+	if read == nil {
+		t.Fatal("a quick call waits behind a long job in the queue")
+	}
+	read.close()
+	pool.queue = nil
+
+	// the cores
+	observe(1)
+	if try(quick) != nil {
+		t.Fatal("a quick call took the cores another program holds")
+	}
+	observe(.1)
+	build := try(job)
+	if build == nil {
+		t.Fatal("an idle host has no room for the job")
+	}
+	defer build.close()
+	observe(1)
+	if try(plain) != nil || try(later) != nil {
+		t.Fatal("a call that is not the first pass's quick kind started over the target")
+	}
+	fill := func() []*harnessHostLease {
+		t.Helper()
+		var reads []*harnessHostLease
+		for range pool.settings.QuickCount {
+			read := try(quick)
+			if read == nil {
+				t.Fatalf("quick call %d waits behind a long job", len(reads)+1)
+			}
+			reads = append(reads, read)
+		}
+		if try(quick) != nil {
+			t.Fatalf("more than %d quick calls started over the target", pool.settings.QuickCount)
+		}
+		return reads
+	}
+	reads := fill()
+	// one that outlives its time is a long job, and holds no quick call up either
+	clock.Advance(pool.settings.QuickInterval)
+	observe(1)
+	reads = append(reads, fill()...)
+	if build.interrupted() {
+		t.Fatal("a quick call stopped a job of the first pass")
+	}
+	for _, read := range reads {
+		read.close()
+	}
+	build.close()
+
+	// a later search: the call starts at once, and the search gives its cores back
+	observe(.1)
+	later.kind, later.restartable = "grep", true
+	search := try(later)
+	if search == nil {
+		t.Fatal("an idle host has no room for the search")
+	}
+	defer search.close()
+	observe(1)
+	read = try(quick)
+	if read == nil || !search.interrupted() {
+		t.Fatalf("beside a later search the quick call started %t and stopped it %t", read != nil, search.interrupted())
+	}
+	read.close()
+}
+
 // DUE-21. Even a first pass cannot preempt a writer or discard work
 // that will not resolve the shortage.
 func TestHarnessHostsPreemptionLimits(t *testing.T) {
@@ -807,7 +1049,7 @@ func TestHarnessHostsForecastAdmittedBuilders(t *testing.T) {
 	plan := &AgentWorkPlan{Goal: "build", Steps: []AgentWorkStep{{Id: "src", Estimate: 6}, {Id: "docs", Estimate: 5}, {Id: "test", Estimate: 3, After: []string{"src", "docs"}}}}
 	check := func(cores, minutes int) {
 		t.Helper()
-		forecast, err := h.hosts.forecast(plan, true)
+		forecast, err := h.hosts.forecast(plan, true, false)
 		if err != nil || forecast.Cores != cores || forecast.Minutes != minutes {
 			t.Fatalf("wanted %d cores over %d minutes, got %+v, %v", cores, minutes, forecast, err)
 		}

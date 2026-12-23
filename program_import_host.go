@@ -160,7 +160,20 @@ func (self *ProgramSettings) GetPack(ctx context.Context, reference *ProgramImpo
 	if offer.ModelPrice.Model != reference.Fields.Model || !proto.Equal(review.Reference.detail(), reference.detail()) {
 		return nil, ErrProgramImportChanged
 	}
-	state, err := self.GetProgramImport(ctx, &reviewedImportGate{ProgramImportGate: self.ImportHost, shown: offer}, self.ImportHost, review.Reference)
+	host, ok := self.ImportHost.(programImportSetupHost)
+	if !ok {
+		return self.getReviewedPack(ctx, review.Reference, offer)
+	}
+	track := &programImportSetupTrack{}
+	ended := host.followImportSetup(review.Reference, offer, track, false)
+	state, err := self.getReviewedPack(context.WithValue(ctx, programImportTrackKey{}, track), review.Reference, offer)
+	ended(ctx, state, err)
+	return state, err
+}
+
+// The approval, the four phases and the signed record of one reviewed Get.
+func (self *ProgramSettings) getReviewedPack(ctx context.Context, reference *ProgramImportReference, offer ProgramImportOffer) (*ProgramImportProgress, error) {
+	state, err := self.GetProgramImport(ctx, &reviewedImportGate{ProgramImportGate: self.ImportHost, shown: offer}, self.ImportHost, reference)
 	if err != nil {
 		return state, err
 	}
@@ -184,7 +197,7 @@ func (self *ProgramSettings) InstalledPacks(ctx context.Context, name string) ([
 	host, ok := self.ImportHost.(programImportLiveHost)
 	for i, item := range items {
 		if ok && !(item.Phase == "unavailable" && item.Seal == (ProgramSha256{})) {
-			live, _, err := self.livePack(ctx, host, item)
+			live, err := self.shownPack(ctx, host, item)
 			if err != nil {
 				return nil, err
 			}
@@ -206,12 +219,20 @@ type programImportRemovedHost interface {
 	removedImport(ctx context.Context, name string) (*ProgramImportReference, error)
 }
 
-// What the person reads by name: the installation, or once it is removed, the record that says so (§43.16). The
-// unnamed list stays the installed ones, and every act keeps reading InstalledPacks, so a removed row has no controls.
+// What the person reads: the installed imports, each with its setup's log, and the setups under way or failed (§43.9). By
+// name, once an import is removed, the record that says so (§43.16). Every act on an installed import keeps reading
+// InstalledPacks, so a removed row has no controls and a failed setup its Retry alone.
 func (self *ProgramSettings) ShownPacks(ctx context.Context, name string) ([]*ProgramImportProgress, error) {
 	rows, err := self.InstalledPacks(ctx, name)
-	if name == "" || !errors.Is(err, ErrProgramNotFound) {
-		return rows, err
+	if err != nil && (name == "" || !errors.Is(err, ErrProgramNotFound)) {
+		return nil, err
+	}
+	rows, setupErr := self.withImportSetups(ctx, name, rows)
+	if setupErr != nil {
+		return nil, setupErr
+	}
+	if err == nil || 0 < len(rows) {
+		return rows, nil
 	}
 	host, ok := self.ImportHost.(programImportRemovedHost)
 	if !ok {

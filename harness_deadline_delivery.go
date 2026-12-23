@@ -54,7 +54,9 @@ type harnessDelivery struct {
 	beside []*harnessLaterItem
 	ended  []*harnessLaterItem
 	// The steps of the items that were tried and not kept.
-	dropped  map[string]bool
+	dropped map[string]bool
+	// What idle cores did for the open first pass, while no turn of it is under way.
+	idle     harnessIdleCounts
 	results  []HarnessPassResult
 	notified bool
 	// What the last partial delivery held, by digest.
@@ -506,7 +508,7 @@ func (self *harnessAgent) nextLater(ctx context.Context) (*harnessQueued, error)
 			if step.Pass != AgentWorkLater || step.State.finished() || step.Agent != nil || !item.isStep(step) {
 				continue
 			}
-			if self.canStartStep(step, reading, at) != nil {
+			if self.canStartStep(step, reading, at) != nil || d.needsDropped(step) {
 				continue
 			}
 			if err := self.openLaterWorkspace(ctx); err != nil {
@@ -868,6 +870,12 @@ func (self *harnessAgent) settleLater(ctx context.Context, checks harnessOutcome
 			result.Detail = keepErr.Error()
 		}
 	}
+	return self.recordLater(ctx, result)
+}
+
+// Records what a later item came to, and says so.
+func (self *harnessAgent) recordLater(ctx context.Context, result HarnessPassResult) error {
+	d := &self.delivery
 	if d.dropped == nil {
 		d.dropped = map[string]bool{}
 	}

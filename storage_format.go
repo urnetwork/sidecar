@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // A local store's layout on disk, store format 1 (§11.13.1's backend and layout rows, D-EVS-72; owner decision 816). It
 // freezes with evs's format 1 at M2 (D-PHASE-7): a Community network's store is its only copy, so no later release may

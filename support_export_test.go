@@ -203,7 +203,8 @@ func TestSupportReportIsTheEnumeratedSchema(t *testing.T) {
 	}
 }
 
-// An agent's report needs FB's feedback.auto grant, which nothing builds: refused grant_required, nothing queued. The
+// An agent's report needs FB's feedback.auto grant, which this world's person gave none of: refused grant_required,
+// nothing queued. The
 // network's support narrows the person's too, and the disclosure holds.
 func TestSupportReportRefusals(t *testing.T) {
 	world := newTestSupportWorld(t)
