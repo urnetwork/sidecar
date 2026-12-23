@@ -122,11 +122,27 @@ func (self *ProgramStanding) InstallTemplate(ctx context.Context, request *Progr
 		PreviewSha256: preview.PreviewSha256, ScheduleId: NewId(), Update: request.Update, CodeOwner: preview.CodeOwner,
 	}
 	selected.Files = preview.installPaths()
+	versions, err := store.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	saved, again, err := self.templateSaved(ctx, versions, request, preview, previous)
+	if err != nil {
+		return nil, err
+	}
+	if previous != nil {
+		selected.From = &previous.EntryId
+	}
 	program.Id = NewId()
 	program.Trusted = true
 	program.Template.Selection = selected
 	var replaces *Id
-	if previous != nil {
+	if again != nil {
+		program.Id = again.version.Program.Id
+		replaces = &again.version.EntryId
+		selected.ScheduleId, selected.After = again.version.Program.Template.Selection.ScheduleId, again.after
+		program.Favorite = again.version.Program.Favorite
+	} else if previous != nil {
 		program.Id = previous.Program.Id
 		replaces = &previous.EntryId
 		selected.ScheduleId = previous.Program.Template.Selection.ScheduleId
@@ -142,22 +158,6 @@ func (self *ProgramStanding) InstallTemplate(ctx context.Context, request *Progr
 	// Refuse an unsupported model before saving even the draft.
 	if _, err := self.models.StandingModel(selected.Model); err != nil {
 		return nil, err
-	}
-	versions, err := store.List(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var saved *ProgramVersion
-	for _, version := range versions {
-		installed := version.Program.Template
-		if installed == nil || installed.Id != program.Template.Id || installed.Selection == nil || installed.Selection.Repository != preview.Repository {
-			continue
-		}
-		if installed.Selection.PreviewSha256 == selected.PreviewSha256 && version.Program.Trusted && version.Program.matchesTemplateOrigin() {
-			saved = version
-		} else if previous == nil || previous.EntryId != version.EntryId {
-			return nil, ErrProgramVersionConflict
-		}
 	}
 	if saved == nil {
 		ref, err := store.Put(ctx, &ProgramPutArgs{Program: program, Replaces: replaces, Source: RecordSourceApprover, Confirmed: true, NoPending: true})

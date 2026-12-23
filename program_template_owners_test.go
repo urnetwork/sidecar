@@ -39,10 +39,10 @@ func TestTemplateOwnersMergeTakesNoPathFromItsOwner(t *testing.T) {
 }
 
 // An owner is one account or team, never an email address, a second word or a line of its own.
-func TestTemplateOwnerName(t *testing.T) {
+func TestTemplateCodeOwnerName(t *testing.T) {
 	for name, want := range map[string]bool{"@dana": true, "@acme/build": true, "@acme/build.tools-2": true, "@octo_corp": true,
 		"dana": false, "@": false, "@acme/": false, "@acme/a/b": false, "dana@example.org": false, "@dana @cleo": false, "@dana\n* @cleo": false, "@-dana": false} {
-		if got := templateOwnerName().MatchString(name); got != want {
+		if got := templateCodeOwnerName().MatchString(name); got != want {
 			t.Errorf("%q is an owner: %t, want %t", name, got, want)
 		}
 	}

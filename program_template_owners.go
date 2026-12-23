@@ -19,7 +19,7 @@ var templateOwnersPaths = []string{".github/CODEOWNERS", "CODEOWNERS", "docs/COD
 const templateOwnersNote = "# The CI gate asks this owner to review what decides whether a check passes."
 
 // An account or a team as a host names it. An email address is none: the file is as public as the repository.
-var templateOwnerName = sync.OnceValue(func() *regexp.Regexp {
+var templateCodeOwnerName = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`^@[A-Za-z0-9][A-Za-z0-9_-]{0,99}(?:/[A-Za-z0-9][A-Za-z0-9._-]{0,99})?$`)
 })
 
@@ -28,7 +28,7 @@ func (preview *ProgramTemplatePreview) addOwner(files map[string]string, was str
 	if preview.CodeOwner == "" {
 		return nil
 	}
-	if preview.Template != "ci-gate" || !preview.Hosted || !templateOwnerName().MatchString(preview.CodeOwner) {
+	if preview.Template != "ci-gate" || !preview.Hosted || !templateCodeOwnerName().MatchString(preview.CodeOwner) {
 		return fmt.Errorf("%w: a code owner is an account or a team, such as @acme/build, for the CI gate of a repository on a git host", ErrProgramInvalid)
 	}
 	change := ProgramTemplateChange{Path: templateOwnersPaths[0], Action: "new"}
