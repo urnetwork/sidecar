@@ -434,6 +434,9 @@ func (self *EvsRepo) cachedPinsMatchWithLock(refId Id, cached *evsCachedVersion,
 	}
 	if record != nil {
 		current := state.reads[evsReadKey{refId: refId, path: cached.path}]
+		if record.EntryVersion == 0 {
+			return current == nil || current.EntryVersion == 0
+		}
 		if current == nil || current.EntryVersion != record.EntryVersion || current.CommitVersion != record.CommitVersion {
 			return false
 		}
