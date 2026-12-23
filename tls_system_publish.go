@@ -210,9 +210,10 @@ func (self *TlsComponent) serveSystemPublishAs(ctx context.Context, host string,
 	if policy, ok := handler.(*MailMtaStsHandler); ok && name == tlsSystemPublishName && policy.custom != nil &&
 		policy.custom.manager == self.manager && policy.custom.dns.networkId == parts.NetworkId {
 		custom = policy.custom
-		if socket, ok := registration.(*SocketListener); ok {
-			update = socket.updateTls
-		}
+	}
+	// what lists the policy's name under each alias too
+	if socket, ok := registration.(*SocketListener); ok && name == tlsSystemPublishName {
+		update = socket.updateTls
 	}
 	front, err := NewTlsFront(self.ctx, &TlsFrontArgs{
 		Settings:  frontSettings,
