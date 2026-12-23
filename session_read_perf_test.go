@@ -80,6 +80,11 @@ func testSessionPerfHeap() uint64 {
 	return stats.HeapAlloc
 }
 
+// What the heap grew by, or shrank by as other garbage went.
+func testSessionPerfKiB(before uint64, after uint64) int64 {
+	return (int64(after) - int64(before)) / 1024
+}
+
 // Showing a run by opening it whole: the bodies read before the first line, the time, and what stays in memory after the
 // view itself is let go.
 func TestSessionReadPerfOpenWhole(t *testing.T) {
@@ -114,7 +119,7 @@ func TestSessionReadPerfOpenWhole(t *testing.T) {
 		after := testSessionPerfHeap()
 		t.Logf("entries=%d: header sync %v, open %v, body reads %d, held with the view %d KiB, held after it %d KiB", entryCount,
 			synced.Round(time.Microsecond), opened.Round(time.Microsecond), streams.reads(),
-			(withView-min(before, withView))/1024, (after-min(before, after))/1024)
+			testSessionPerfKiB(before, withView), testSessionPerfKiB(before, after))
 		runtime.KeepAlive(record)
 	}
 }
@@ -129,7 +134,7 @@ func TestSessionReadPerfPages(t *testing.T) {
 		streams := &testSessionCountingStreams{RecordStreams: device.tap.RecordStreams}
 		device.tap.RecordStreams = streams
 		record := device.open()
-		_, store := testSessionPageStore(t)
+		files, store := testSessionPageStore(t)
 		record.KeepSessionText(store, nil)
 		if err := record.Reader().Sync(t.Context(), world.world.vaultId); err != nil {
 			t.Fatal(err)
@@ -164,9 +169,22 @@ func TestSessionReadPerfPages(t *testing.T) {
 		}
 		page = nil
 		afterAll := testSessionPerfHeap()
-		t.Logf("entries=%d: newest page %v with %d body reads, again from this device %v with %d, slowest older page %v, held after the first page %d KiB, after all %d KiB",
+		copied := int64(0)
+		entries, err := store.List("copy/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range entries {
+			copied += entry.ByteCount
+		}
+		t.Logf("entries=%d: newest page %v with %d body reads, again from this device %v with %d, slowest older page %v, held after the first page %d KiB, after all %d KiB, of which the copy's files %d KiB",
 			entryCount, fetched.Round(time.Microsecond), fetchReads, again.Round(time.Microsecond), againReads, slowest.Round(time.Microsecond),
-			(afterFirst-min(before, afterFirst))/1024, (afterAll-min(before, afterAll))/1024)
+			testSessionPerfKiB(before, afterFirst), testSessionPerfKiB(before, afterAll), copied/1024)
+		// what a device keeps on disk is in the test's store, and is no memory of the read's
+		if held := testSessionPerfKiB(before, afterAll) - copied/1024; 4*1024 < held {
+			t.Errorf("entries=%d: %d KiB stay in memory after paging through the run", entryCount, held)
+		}
+		runtime.KeepAlive(files)
 		runtime.KeepAlive(record)
 	}
 }
