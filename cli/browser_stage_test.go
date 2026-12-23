@@ -202,7 +202,7 @@ func TestStagedBrowserMemberServices(t *testing.T) {
 	t.Cleanup(func() { stop(); <-done })
 
 	code := sidecar.NewId().String()
-	sessionClaims, _ := json.Marshal(map[string]any{"network_id": network, "exp": time.Now().Add(time.Hour).Unix(), "nonce": sidecar.NewId()})
+	sessionClaims, _ := json.Marshal(map[string]any{"network_id": network, "user_id": member, "exp": time.Now().Add(time.Hour).Unix(), "nonce": sidecar.NewId()})
 	session := "eyJhbGciOiJIUzI1NiJ9." + base64.RawURLEncoding.EncodeToString(sessionClaims) + "." + base64.RawURLEncoding.EncodeToString(sidecar.NewId().Bytes())
 	var lock sync.Mutex
 	var codeUsed bool
