@@ -165,6 +165,7 @@ func (self *sidecarHttpGeneration) reportVersions() {
 	self.report(true, false)
 }
 
+// Tells the generation of a change of online. Only a poll's word counts once a poll has spoken.
 func (self *sidecarHttpGeneration) report(online bool, byPoll bool) {
 	self.reportLock.Lock()
 	defer self.reportLock.Unlock()
