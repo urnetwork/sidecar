@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"regexp"
 	"slices"
@@ -236,9 +237,13 @@ func (self *harnessAgent) touchedText(names []string) string {
 	return "\n" + HarnessUntrustedText("files touched", harnessEvidence(self.harness.settings, strings.Join(names, "\n")))
 }
 
-// Reads one file the run wrote as it stands and parses it where this build knows its type.
+// Reads one file the run wrote as it stands and parses it where this build knows its type. A file the run has since moved
+// or deleted has nothing to parse, and the report's check answers for one the report still names.
 func harnessFileFinding(workspace *harnessWorkspace, name string) harnessCheckFinding {
 	data, _, err := workspace.ReadFile(name, workspace.CapByteCount())
+	if errors.Is(err, fs.ErrNotExist) {
+		return harnessCheckFinding{}
+	}
 	known := false
 	if err == nil {
 		known, err = harnessParseFile(name, data)
