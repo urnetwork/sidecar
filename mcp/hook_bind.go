@@ -513,6 +513,34 @@ func (self *RunBinder) RunForPid(ctx context.Context, network McpNetwork, pid in
 	return nil, nil
 }
 
+// The agent whose installed relay is open under the caller's harness, as the label `ur install` gave it: the one label
+// the relays of the nearest ancestor that is a harness's process carry. Empty where none is open or two differ. It
+// attributes a command an agent's shell runs and grants nothing (owner decision 47).
+func (self *RunBinder) AgentForPid(pid int) string {
+	labels := map[sidecar.ProcessIdentity]map[string]bool{}
+	for _, session := range self.server.Sessions() {
+		harness, agent := session.caller.harness, session.Agent()
+		if !harness.Known() || agent == nil {
+			continue
+		}
+		if labels[harness] == nil {
+			labels[harness] = map[string]bool{}
+		}
+		labels[harness][agent.Label] = true
+	}
+	for _, ancestor := range self.callerProcessOfPid(pid).ancestors {
+		if len(labels[ancestor]) == 1 {
+			for label := range labels[ancestor] {
+				return label
+			}
+		}
+		if len(labels[ancestor]) != 0 {
+			return ""
+		}
+	}
+	return ""
+}
+
 // A taint taken while a network is Locked, as the spool keeps it: the session and the hook's ancestry, which a replay
 // resolves to runs once the files read again, beside the run the record names where the index knew it.
 type hookSpooledTaint struct {
