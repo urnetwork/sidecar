@@ -22,18 +22,13 @@ package computeservice
 
 import (
 	"context"
-	"errors"
 	"time"
 
-	operator "github.com/urnetwork/operator-core"
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/controller"
 	"github.com/urnetwork/sidecar/model"
 	"github.com/urnetwork/sidecar/protocol"
 )
-
-// An enclave's other incarnations' spend could not be read, so nothing is held for it.
-var errComputeBudgetsUncounted = errors.New("compute budgets: the projection that counts an enclave's incarnations does not stand")
 
 // The lines a rebuild counts every operation and booked day of a network by, and a settlement whose hold is gone counts
 // its charge by: every budget's, whatever the network's policy caps.
@@ -72,8 +67,6 @@ type computeCallBudgets struct {
 	policy []*protocol.AclComputeBudgetRow
 	// An agents' enclave's other incarnations this month (computeEnclaveIncarnationIds), nil for any other caller.
 	incarnationIds []sidecar.Id
-	// What a rebuild before the read counts by.
-	counted controller.ComputeBudgetLines
 }
 
 // Every line the call counts to, each once, at the cap the defaults and the policy give it.
@@ -117,42 +110,21 @@ func (self *computeCallBudgets) capped(ledger *model.ComputeLedgerSettings) ([]*
 	return lines, nil
 }
 
-// The lines the call's hold is checked against, an enclave's own less what its other incarnations count this day and
-// month. Their counters are read only from a projection that stands: a lost or marked one is rebuilt first, and one
-// that cannot be is an error, never an unspent budget.
-func (self *computeCallBudgets) lines(env operator.Env, ctx context.Context, ledger *model.ComputeLedgerSettings) ([]*model.ComputeBudgetLine, error) {
+// The lines the call's hold is checked against: an enclave's own names its other incarnations beside it, whose counters
+// the hold's script reads as it checks the cap. So two of its incarnations calling at once share one room, and a raise a
+// person approved is the whole enclave's cap for the period, never what one incarnation may add to the others' spend.
+func (self *computeCallBudgets) lines(ledger *model.ComputeLedgerSettings) ([]*model.ComputeBudgetLine, error) {
 	lines, err := self.capped(ledger)
-	if err != nil || len(self.incarnationIds) == 0 {
-		return lines, err
-	}
-	clock, err := env.Clock()
 	if err != nil {
 		return nil, err
 	}
-	read := func() (*model.ComputeBudgetCounted, bool, error) {
-		return model.ComputeProjectionBudgetCounted(env, ctx, ledger, self.networkId, self.incarnationIds, model.ComputeBudgetTagged, clock.Now())
+	if len(self.incarnationIds) == 0 {
+		return lines, nil
 	}
-	counted, found, err := read()
-	if err == nil && !found {
-		if _, err = controller.ComputeRebuild(env, ctx, ledger, self.networkId, self.counted); err == nil {
-			counted, found, err = read()
-		}
-	}
-	if err != nil {
-		return nil, err
-	}
-	if !found {
-		return nil, errComputeBudgetsUncounted
-	}
+	beside := &model.ComputeBudgetBeside{SubjectIds: self.incarnationIds}
 	for _, line := range lines {
-		if line.Budget != model.ComputeBudgetTagged {
-			continue
-		}
-		switch line.Period {
-		case model.ComputeBudgetPeriodDay:
-			line.CapNanoUsd = max(0, line.CapNanoUsd-counted.DayNanoUsd)
-		case model.ComputeBudgetPeriodMonth:
-			line.CapNanoUsd = max(0, line.CapNanoUsd-counted.MonthNanoUsd)
+		if line.Budget == model.ComputeBudgetTagged {
+			line.Beside = beside
 		}
 	}
 	return lines, nil

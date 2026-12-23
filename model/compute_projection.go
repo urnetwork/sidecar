@@ -30,7 +30,8 @@
 //
 // Budgets (§16.4): each hold names its ComputeBudgetLines, a subject, a budget, a period and a cap. The broker resolves
 // them (computeservice's budget_lines.go): ComputeDefaultBudgetLines gives §16.5's defaults by sidecar and agent
-// from settings, and a network whose policy names budgets the ledger cannot read is refused budget.
+// from settings, ComputePolicyCountedLines the lines a network's policy caps. A line may name other subjects beside its
+// own (Beside), whose counters a hold's script reads with it.
 //
 // Each function takes the Env first (owner decision 594) and reaches Redis only through it. Safe for concurrent use:
 // the scripts are the serialization, one network's at a time.
@@ -45,6 +46,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	operator "github.com/urnetwork/operator-core"
@@ -112,6 +114,23 @@ type ComputeBudgetLine struct {
 	Period ComputeBudgetPeriod
 	// What the subject may be charged in the period, in nano-USD.
 	CapNanoUsd int64
+	// Other subjects whose budgets of this name and period count against the cap beside the line's own, as an agents'
+	// enclave's other incarnations do (§9.4); nil for none.
+	Beside *ComputeBudgetBeside
+}
+
+// The subjects beside a line's own (ComputeBudgetLine.Beside). A hold reads what they count in the script that checks
+// the cap, raised or not, so two calls at once share one room. Only the line's own subject is reserved and charged.
+type ComputeBudgetBeside struct {
+	SubjectIds []operator.Id
+}
+
+// Nil-safe: the subjects beside the line's own.
+func (self *ComputeBudgetBeside) subjectIds() []operator.Id {
+	if self == nil {
+		return nil
+	}
+	return self.SubjectIds
 }
 
 // The default budgets' names (§16.5).
@@ -272,7 +291,8 @@ func computeSubjectsOnce(subjectIds []operator.Id) []operator.Id {
 	return once
 }
 
-// A line's ARGV, subject, budget, period letter and cap, checked.
+// A line's ARGV, subject, budget, period letter and cap, checked: the cap with the subjects beside it, where the line
+// names any (cmp_lines).
 func computeLineArgs(settings *ComputeLedgerSettings, line *ComputeBudgetLine) ([]string, error) {
 	if !computeBudgetNameValid(settings, line.Budget) {
 		return nil, fmt.Errorf("%w: the budget name %q", ErrComputeProjectionArgs, line.Budget)
@@ -284,10 +304,20 @@ func computeLineArgs(settings *ComputeLedgerSettings, line *ComputeBudgetLine) (
 	if err := computeProjectionAmount("a budget's cap", line.CapNanoUsd); err != nil {
 		return nil, err
 	}
-	return []string{hex.EncodeToString(line.SubjectId[:]), line.Budget, letter, strconv.FormatInt(line.CapNanoUsd, 10)}, nil
+	capArg := strconv.FormatInt(line.CapNanoUsd, 10)
+	besides := []string{}
+	for _, subjectId := range computeSubjectsOnce(line.Beside.subjectIds()) {
+		if subjectId != line.SubjectId {
+			besides = append(besides, hex.EncodeToString(subjectId[:]))
+		}
+	}
+	if 0 < len(besides) {
+		capArg += "|" + strings.Join(besides, ",")
+	}
+	return []string{hex.EncodeToString(line.SubjectId[:]), line.Budget, letter, capArg}, nil
 }
 
-// The lines' ARGV, their count first, and their subjects.
+// The lines' ARGV, their count first, and every subject whose counters their check reads.
 func computeLinesArgs(settings *ComputeLedgerSettings, lines []*ComputeBudgetLine) ([]string, []operator.Id, error) {
 	if settings.ProjectionHoldMaxLineCount < len(lines) {
 		return nil, nil, fmt.Errorf("%w: %d budget lines, past %d", ErrComputeProjectionArgs, len(lines), settings.ProjectionHoldMaxLineCount)
@@ -301,6 +331,7 @@ func computeLinesArgs(settings *ComputeLedgerSettings, lines []*ComputeBudgetLin
 		}
 		args = append(args, lineArgs...)
 		subjectIds = append(subjectIds, line.SubjectId)
+		subjectIds = append(subjectIds, line.Beside.subjectIds()...)
 	}
 	return args, subjectIds, nil
 }
@@ -1066,67 +1097,4 @@ func ComputeProjectionRead(env operator.Env, ctx context.Context, networkId oper
 		projection.State = ComputeAccountState(state)
 	}
 	return projection, nil
-}
-
-// What several subjects' budgets of one name count in the UTC day and month at falls in, together: their charges and
-// their open calls' reservations.
-type ComputeBudgetCounted struct {
-	DayNanoUsd   int64
-	MonthNanoUsd int64
-}
-
-// Reads what subjectIds' budgets named budget count together at now, in one step with whether the projection stands:
-// found is false where it is absent or marked, whose counters say nothing until a rebuild. What an agents' enclave's own
-// budget counts beside the incarnation that calls (§9.4).
-func ComputeProjectionBudgetCounted(env operator.Env, ctx context.Context, settings *ComputeLedgerSettings, networkId operator.Id, subjectIds []operator.Id, budget string, now time.Time) (counted *ComputeBudgetCounted, found bool, err error) {
-	if !computeBudgetNameValid(settings, budget) {
-		return nil, false, fmt.Errorf("%w: the budget name %q", ErrComputeProjectionArgs, budget)
-	}
-	day, err := ComputeBudgetPeriodField(ComputeBudgetPeriodDay, now)
-	if err != nil {
-		return nil, false, err
-	}
-	month, err := ComputeBudgetPeriodField(ComputeBudgetPeriodMonth, now)
-	if err != nil {
-		return nil, false, err
-	}
-	redis, err := computeProjectionRedis(env)
-	if err != nil {
-		return nil, false, err
-	}
-	projectionKey := ComputeProjectionKey(networkId)
-	keys := []string{projectionKey}
-	for _, subjectId := range computeSubjectsOnce(subjectIds) {
-		keys = append(keys, computeBudgetKeyOf(projectionKey, subjectId))
-	}
-	reply, err := redis.RunScript(ctx, computeProjectionBudgetReadScript, keys, []string{budget, day, month})
-	if err != nil {
-		return nil, false, err
-	}
-	values, err := computeReplyStrings(reply)
-	if err != nil {
-		return nil, false, err
-	}
-	if len(values) != 2+4*(len(keys)-1) {
-		return nil, false, fmt.Errorf("%w: a budget read answers 4 values a subject", ErrComputeProjectionReply)
-	}
-	if values[0] == "" || values[1] != "" {
-		return nil, false, nil
-	}
-	counted = &ComputeBudgetCounted{}
-	for i, value := range values[2:] {
-		if value == "" {
-			continue
-		}
-		amount, err := strconv.ParseInt(value, 10, 64)
-		if err != nil {
-			return nil, false, fmt.Errorf("%w: %q", ErrComputeProjectionReply, value)
-		}
-		if i%4 < 2 {
-			counted.DayNanoUsd += amount
-		} else {
-			counted.MonthNanoUsd += amount
-		}
-	}
-	return counted, true, nil
 }

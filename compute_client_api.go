@@ -319,6 +319,9 @@ type ComputeBalance struct {
 	CreditExpireTime *time.Time `json:"credit_expire_time,omitempty"`
 	// The hosted content deadline, only on a suspended billing contact's device (§48.11).
 	StorageDeleteTime *time.Time `json:"storage_delete_time,omitempty"`
+	// When the account entered State, by the broker's clock; zero where the answer names none. Only this client's own
+	// reading of an enclave's stop takes it (§11.11), so no surface answers it.
+	stateTime time.Time
 }
 
 // One enclave's next month that the balance can't reserve yet: "mail-indexer's next month needs $4.32".
@@ -660,13 +663,15 @@ func computeChargeKindValid(kind ComputeChargeKind) bool {
 
 // GET /compute/balance's body, every required field a pointer, so an absent one is told from a zero.
 type computeBalanceAnswer struct {
-	StorageReserve   *ComputeStorageReserve  `json:"storage_reserve"`
-	AvailableNanoUsd *int64                  `json:"available_nano_usd"`
-	HeldNanoUsd      *int64                  `json:"held_nano_usd"`
-	BalanceNanoUsd   *int64                  `json:"balance_nano_usd"`
-	PromoNanoUsd     int64                   `json:"promo_nano_usd"`
-	State            *ComputeAccountState    `json:"state"`
-	Version          *uint64                 `json:"version"`
+	StorageReserve   *ComputeStorageReserve `json:"storage_reserve"`
+	AvailableNanoUsd *int64                 `json:"available_nano_usd"`
+	HeldNanoUsd      *int64                 `json:"held_nano_usd"`
+	BalanceNanoUsd   *int64                 `json:"balance_nano_usd"`
+	PromoNanoUsd     int64                  `json:"promo_nano_usd"`
+	State            *ComputeAccountState   `json:"state"`
+	Version          *uint64                `json:"version"`
+	// Absent where no change of a state set it.
+	StateTimeMs      *int64                  `json:"state_time_ms"`
 	AutoRenew        *computeAutoRenewAnswer `json:"auto_renew"`
 	MayBuy           *bool                   `json:"may_buy"`
 	SalesOpen        *bool                   `json:"sales_open"`
@@ -797,6 +802,9 @@ func (self *SidecarApi) ComputeBalance(ctx context.Context) (*ComputeBalance, er
 	if answer.IndexerDaysLeft != nil && *answer.IndexerDaysLeft < 0 {
 		return nil, computeReplyError(computeBalanceRoute, "a negative count of the indexer's days")
 	}
+	if answer.StateTimeMs != nil && *answer.StateTimeMs <= 0 {
+		return nil, computeReplyError(computeBalanceRoute, "a state's time that is no time")
+	}
 	if answer.CreditExpireTimeMs != nil && *answer.CreditExpireTimeMs <= 0 {
 		return nil, computeReplyError(computeBalanceRoute, "a credit expiry that is no time")
 	}
@@ -839,6 +847,9 @@ func (self *SidecarApi) ComputeBalance(ctx context.Context) (*ComputeBalance, er
 	}
 	if balance.AtRiskEnclaveIds == nil {
 		balance.AtRiskEnclaveIds = []Id{}
+	}
+	if answer.StateTimeMs != nil {
+		balance.stateTime = computeTimeOf(*answer.StateTimeMs)
 	}
 	if answer.CreditExpireTimeMs != nil {
 		expire := computeTimeOf(*answer.CreditExpireTimeMs)
