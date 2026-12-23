@@ -74,7 +74,13 @@ type harnessSessionNode struct {
 // One run's nodes, by key, and its last call's context.
 type harnessSessionRun struct {
 	keyNodes map[string]*harnessSessionNode
-	call     *protocol.CallContext
+	// the nodes of other runs its path goes on into, where it continues one (harness_run_forget.go)
+	inherited map[string]*harnessSessionNode
+	// journaled here and not closed since
+	open bool
+	// continuations now starting from its adopted nodes
+	adoptionCount int
+	call          *protocol.CallContext
 }
 
 // The Harness's context journal over CTXH's session journal and harness-3.
@@ -121,12 +127,12 @@ func (self *harnessSessionJournal) sessionNodeOf(store harnessSessionStore, node
 	if !ok {
 		return nil, nil, fmt.Errorf("%w: a continuation's root names no node", ErrSessionNodeRefused)
 	}
-	parentNodeId, chain, ok := store.Node(*node.ParentRunId, parentKey)
-	if held, adopted := self.heldNode(*node.ParentRunId, parentKey); !ok && adopted {
-		// a run another device journaled, whose path a continuation took in (session_continue.go)
-		parentNodeId, chain, ok = held.journaled.NodeId, held.journaled.ChainSha256, true
-	}
-	if !ok {
+	var parentNodeId Id
+	var chain [sha256.Size]byte
+	if held, ok := self.heldNode(*node.ParentRunId, parentKey); ok {
+		// an open run's, or one whose path a continuation took in (session_continue.go)
+		parentNodeId, chain = held.journaled.NodeId, held.journaled.ChainSha256
+	} else if parentNodeId, chain, ok = store.Node(*node.ParentRunId, parentKey); !ok {
 		return nil, nil, fmt.Errorf("%w: the continued run's node is not journaled here", ErrSessionNodeRefused)
 	}
 	// the root is the continuation's own: its parent named by the other run's node, never by its key in this run
@@ -239,10 +245,10 @@ func (self *harnessSessionJournal) journal(ctx context.Context, node *HarnessJou
 	committedModelChange := func() *HarnessPiEntry {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		sessionRun, ok := self.runs[node.RunId]
-		if !ok {
-			sessionRun = &harnessSessionRun{keyNodes: map[string]*harnessSessionNode{}}
-			self.runs[node.RunId] = sessionRun
+		sessionRun := self.runWithLock(node.RunId)
+		sessionRun.open = true
+		if node.ParentRunId != nil {
+			self.inheritWithLock(sessionRun, node)
 		}
 		sessionRun.keyNodes[node.Entry.Id()] = &harnessSessionNode{node: node, journaled: journaled[0], native: native}
 		if self.recorder != nil && record {
@@ -289,19 +295,17 @@ func harnessModelChangeAfterAppend(run *harnessSessionRun, entry *HarnessPiEntry
 	return nil
 }
 
-// The node of key in run, crossing into another run this journal holds where a continuation's root names one.
+// The node of key on the run's paths: its own, or one of a run it continues.
 func (self *harnessSessionJournal) nodeWithLock(runId Id, key string) (*harnessSessionNode, bool) {
-	if sessionRun, ok := self.runs[runId]; ok {
-		if node, ok := sessionRun.keyNodes[key]; ok {
-			return node, true
-		}
+	sessionRun, ok := self.runs[runId]
+	if !ok {
+		return nil, false
 	}
-	for _, sessionRun := range self.runs {
-		if node, ok := sessionRun.keyNodes[key]; ok {
-			return node, true
-		}
+	if node, ok := sessionRun.keyNodes[key]; ok {
+		return node, true
 	}
-	return nil, false
+	node, ok := sessionRun.inherited[key]
+	return node, ok
 }
 
 // The path from the input node to its root, root first, as this journal holds it.
@@ -683,13 +687,6 @@ func (self *harnessSessionJournal) TurnEnd(ctx context.Context, runId Id) error 
 		return err
 	}
 	return store.TurnEnd(ctx, runId)
-}
-
-// Forgets a closed run's nodes.
-func (self *harnessSessionJournal) forget(runId Id) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	delete(self.runs, runId)
 }
 
 // What a recorder writes through.
@@ -1133,7 +1130,7 @@ func (self *harnessSessionJournal) Reopened(ctx context.Context, runId Id, nodes
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrHarnessJournalUnwired, err)
 	}
-	sessionRun := &harnessSessionRun{keyNodes: map[string]*harnessSessionNode{}}
+	keyNodes := map[string]*harnessSessionNode{}
 	checkQuestionStop, _ := ctx.Value(harnessQuestionReopenKey{}).(harnessQuestionReopenCheck)
 	for _, node := range nodes {
 		key := node.Entry.Id()
@@ -1183,11 +1180,12 @@ func (self *harnessSessionJournal) Reopened(ctx context.Context, runId Id, nodes
 				return err
 			}
 		}
-		sessionRun.keyNodes[key] = &harnessSessionNode{node: node, journaled: journaled}
+		keyNodes[key] = &harnessSessionNode{node: node, journaled: journaled}
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.runs[runId] = sessionRun
+	sessionRun := self.runWithLock(runId)
+	sessionRun.keyNodes, sessionRun.open, sessionRun.call = keyNodes, true, nil
 	return nil
 }
 
@@ -1282,20 +1280,30 @@ func harnessRecordedSessionNode(body, held *protocol.SessionEntryBody, entry *Ha
 
 // The run's nodes in the vault's read order; an error where one is not held, so the run is not reopened on less.
 func (self *harnessSidecarRunReader) Nodes(ctx context.Context, runId Id) ([]*HarnessJournalNode, error) {
+	nodes, _, err := self.recordedRun(ctx, runId)
+	return nodes, err
+}
+
+// Nodes, with what the same read holds of the recorder's state.
+func (self *harnessSidecarRunReader) recordedRun(ctx context.Context, runId Id) ([]*HarnessJournalNode, *harnessRecordedRun, error) {
 	record, err := self.sidecar.Record()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	reader := record.SessionReader()
 	vaultId, err := reader.VaultId()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	view, err := reader.Open(ctx, vaultId, runId)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return harnessNodesFromSessionView(view, record.writer.sidecarId)
+	nodes, err := harnessNodesFromSessionView(view, record.writer.sidecarId)
+	if err != nil {
+		return nil, nil, err
+	}
+	return nodes, newHarnessRecordedRun(view, record.writer.sidecarId), nil
 }
 
 // Reads live entries and keeps their original verified archive forms for the

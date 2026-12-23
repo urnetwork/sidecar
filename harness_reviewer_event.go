@@ -41,7 +41,7 @@ func (self *harnessDeliveryReviewer) record(ctx context.Context, result *Harness
 	if err != nil {
 		marks = harnessMarkAll
 	}
-	if err := agent.harness.journal.Journal(ctx, &HarnessJournalNode{
+	if err := agent.appendNode(ctx, &HarnessJournalNode{
 		RunId: agent.run.Id(), AgentId: agent.id, Entry: entry, Tainted: agent.run.Tainted(), Marks: marks,
 	}); err != nil {
 		return ErrHarnessReviewUnavailable
