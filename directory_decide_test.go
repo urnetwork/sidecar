@@ -292,6 +292,29 @@ func TestDirectoryDecideAsksNoMoreOnceAnswered(t *testing.T) {
 	}
 }
 
+// A person decides in an app and puts the phone away. The app runs no loop, so the one act reads its entry back and
+// rewrites the notice, and the requester reads the answer with nothing more asked of that phone. A read that fails then
+// leaves the notice to the app's next ask.
+func TestDirectoryDecideInAnAppEndsTheNotice(t *testing.T) {
+	env := newTestDecideEnv(t)
+	sidecar.SetDirectorySyncOnAsk(env.approver.client)
+	for _, approve := range []bool{true, false} {
+		filed := env.mustFile(env.requester, env.ask())
+		decided, err := env.decide(env.approver, filed.RequestId, approve)
+		if err != nil || !decided.Finished() || decided.Ended != sidecar.DirectoryDecideWritten {
+			t.Fatalf("approve %t: decided %+v, %v", approve, decided, err)
+		}
+		env.requester.mustSync(t)
+		want := sidecar.DirectoryRequestDenied
+		if approve {
+			want = sidecar.DirectoryRequestApproved
+		}
+		if view := env.request(env.requester, filed.RequestId); view.State != want {
+			t.Fatalf("approve %t: the requester reads its request as %s", approve, view.State)
+		}
+	}
+}
+
 // A kill after the RepoGrant is signed and journaled, before it is filed and before the entry: the resume files the
 // same bytes, signs nothing again, appends the entry and rewrites the notice. A kill after the entry, before the
 // rewrite: the resume rewrites alone.

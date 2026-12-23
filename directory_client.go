@@ -516,6 +516,12 @@ func (self *DirectoryClient) setSyncOnAsk(on bool) {
 	self.syncOnAsk = on
 }
 
+func (self *DirectoryClient) syncsOnAsk() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.syncOnAsk
+}
+
 // Syncs and runs the parts' upkeep before a person's ask where no loop does, once a ViewCoalesce for a list and at once
 // for an act (fresh). A sync that fails leaves the ask the copy as it stands.
 func (self *DirectoryClient) syncForAsk(ctx context.Context, fresh bool) {
