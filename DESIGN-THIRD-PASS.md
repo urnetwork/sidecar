@@ -256,8 +256,8 @@ A skill is opened when its text reached the model in that run.
 requests   for each of the 13 area skills, four things a person would ask for that need it, and two
            near misses that sound close and don't. "Let my phone see the site I'm running" needs
            sidecar-network or sidecar-publish; "explain what a VPN is" needs neither
-writers    someone who hasn't read the descriptions writes them; they stay in the bench's private
-           repository, with their expected skills
+writers    someone who hasn't read the descriptions writes them; they are in this
+           repository, in `bench/openings/`, with their expected skills (amended, see below)
 setup      a fresh home, the release's own `ur install`, fakes behind the tools; nothing in the
            request names a skill or a sidecar tool
 runs       3 for each request, on six pairs: Claude Code and Codex, each with a small and a large
@@ -270,6 +270,7 @@ goal       on the judging half, opened in at least 80% of runs that need it and 
            misses, over all pairs
 ```
 
+- **Amended 2026-12-23 ([owner decision 1137](DESIGN.md#od-1137)).** This part first said that the requests stay in the bench's private repository. The owner keeps all of the bench's tasks in this repository instead, in the open: “if so the repo needs to be public. I prefer we just keep them at sidecar/bench”. The rewriting half is in `bench/openings/rewrite/` and the judging half in `bench/openings/judge/`. Whoever rewrites a description, a model included, still doesn't read the judging half. If one did, new requests are written first.
 - **The goal is set from the paper:** its tuned skills averaged 85%, and its weakest model reached about 64%. A skill has 36 judging runs, enough to find one that is mostly ignored, not to rank two good ones.
 - **A miss is reported and fixed, and holds no release** (Q-SKO-5).
 - **Two texts make a model open a skill,** and both are checked and changed together: the front matter's `description`, and the "Read … for …" line the core skill gives for it.

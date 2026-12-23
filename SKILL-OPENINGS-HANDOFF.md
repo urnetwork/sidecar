@@ -29,7 +29,7 @@ A model decides for itself whether to open a skill. Today we measure whether a s
 |---|---|
 | One detector: a run's transcript and a skill's name in; *opened*, *not opened* or *not known* out. The eval suite and the bench share it, so it belongs in the root package, which the bench already imports | new, beside `program_template_eval.go` |
 | Its fixtures: one recorded transcript per harness release with an opening, a failed read, another skill's opening, and none | `testdata/` |
-| The check: requests, the six pairs, the stop rule, the two halves and the report | new, in `sidecartest/conformance/harnessbench/`. The requests go in the bench's private repository, not here |
+| The check: requests, the six pairs, the stop rule, the two halves and the report | new, in `sidecartest/conformance/harnessbench/`. The requests go in `bench/openings/`, in this repository. **Amended 2026-12-23 ([owner decision 1137](DESIGN.md#od-1137)):** this note first said the bench's private repository, not here |
 | Better descriptions, where the check shows a miss. There are two texts per skill, and both change together | the front matter in `skill/<name>/SKILL.md`, and `WhenToRead` in `skill_set.go:96-139`, which `skill_text.go:149` prints in the core skill. The goldens are in `testdata/skill/` |
 
 **Step 2. Openings in every measurement**
