@@ -14077,15 +14077,17 @@ commands  a command, build or test shard goes to another enclave only from an ag
           doesn't run; one that failed, or whose end was never confirmed, runs again before the next command
           there, as does any after the device's daemon restarts; commands that need one setup at once take turns
           at it, which shows as a wait with cause host (K-97); the answer names the enclave it ran in. Each
-          enclave named must admit the command as one sent there directly, or it is left out: one that is asleep
-          or gives no report within 5 s, not the person's, whose provider's disclosure isn't acknowledged, or for
-          which the command would file kind 24. A run that is tainted, holds private data or was started by a
-          schedule spreads none: its command runs on host, since a tainted run reads no host's capacity
-          (QD-2069); one whose run reads something private or untrusted while it waits stops waiting, and where
-          it now needs the person it isn't sent, the agent told to call again, which asks; so shards that run at
-          once each have an agent of their own. An enclave's own agent runs its commands where it is: one enclave
-          reaches another only by a rule naming both (Q-HARN-9), and an enclave's shell takes no run's command
-          from a tagged source (QD-2115)
+          enclave named must admit the command as one sent there directly, or it is left out: one that is not the
+          person's, whose provider's disclosure isn't acknowledged, or for which the command would file kind 24.
+          One that is asleep or gives no report within 5 s is given nothing until it reports; a command that
+          waits goes on asking each of them, takes one that wakes, and where none answers asks them all once more
+          before it runs on host. A run that is tainted, holds private data or was started by a schedule spreads
+          none: its command runs on host, since a tainted run reads no host's capacity (QD-2069); one whose run
+          reads something private or untrusted while it waits stops waiting, and where it now needs the person it
+          isn't sent, the agent told to call again, which asks; so shards that run at once each have an agent of
+          their own. An enclave's own agent runs its commands where it is: one enclave reaches another only by a
+          rule naming both (Q-HARN-9), and an enclave's shell takes no run's command from a tagged source
+          (QD-2115)
 power     a device on battery below 30%, or thermally throttled, sends its CPU-heavy work to the person's
           other hosts where they have room (35.19)
 gates     the scheduler never places work across a gate the agent didn't cross: work that would file kind 24,

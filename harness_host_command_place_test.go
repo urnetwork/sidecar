@@ -20,13 +20,16 @@ type testCommandWorld struct {
 	hosts  []harnessCommandHost
 	loads  []float64
 	asleep []bool
+	// How many of an enclave's next reports get lost, and how many it gave.
+	lost, gave []int
 }
 
 // The first enclave holds the data. The others need the setup.
 func newTestCommandWorld(t *testing.T, loads ...float64) *testCommandWorld {
 	t.Helper()
 	world, value := newHarnessWorkEventWorld(t, nil)
-	self := &testCommandWorld{world: world, agent: value.(*harnessAgent), loads: loads, asleep: make([]bool, len(loads))}
+	self := &testCommandWorld{world: world, agent: value.(*harnessAgent), loads: loads, asleep: make([]bool, len(loads)),
+		lost: make([]int, len(loads)), gave: make([]int, len(loads))}
 	local := testHarnessHostSample(world.clock, Id{9})
 	world.harness.hosts = testHarnessHostPool(t, world.clock, &local).hosts
 	device := world.harness.hosts.sources[local.SidecarId]
@@ -57,6 +60,12 @@ func newTestCommandWorld(t *testing.T, loads ...float64) *testCommandWorld {
 				if self.asleep[i] {
 					return nil, errors.New("asleep")
 				}
+				if self.lost[i] > 0 {
+					self.lost[i]--
+					self.gave[i] = 0
+					return nil, errors.New("lost")
+				}
+				self.gave[i]++
 				if self.agent.run.Tainted() {
 					return nil, errors.New("a tainted run is refused here")
 				}
@@ -81,12 +90,12 @@ func (self *testCommandWorld) load(i int, load float64) {
 	self.loads[i] = load
 }
 
-// The enclave gives no more reports.
-func (self *testCommandWorld) sleep(i int) {
+// The enclave gives no more reports, until it wakes.
+func (self *testCommandWorld) sleep(i int, asleep bool) {
 	pool := self.world.harness.hosts
 	pool.stateLock.Lock()
 	defer pool.stateLock.Unlock()
-	self.asleep[i] = true
+	self.asleep[i] = asleep
 }
 
 // Where one command went.
@@ -197,7 +206,7 @@ func TestHarnessHostsCommandLeavesOutSleepingHosts(t *testing.T) {
 		t.Fatalf("the command went to %q, %v", placed.host, placed.err)
 	}
 	placed.lease.close()
-	world.sleep(0)
+	world.sleep(0, true)
 	world.world.clock.Advance(2 * time.Second)
 	if placed = <-world.place(t, false); placed.err != nil || placed.host != "build2" {
 		t.Fatalf("the command went to the sleeping %q, %v", placed.host, placed.err)
@@ -208,6 +217,52 @@ func TestHarnessHostsCommandLeavesOutSleepingHosts(t *testing.T) {
 	if placed := <-world.place(t, false); placed.err != nil || placed.lease != nil || placed.host != "" {
 		t.Fatalf("the command went to %q, %v", placed.host, placed.err)
 	}
+}
+
+// An enclave that was asleep when the command came takes it once it wakes with
+// room, while the others are still full.
+func TestHarnessHostsCommandTakesAHostThatWakes(t *testing.T) {
+	world := newTestCommandWorld(t, 1, .1)
+	world.asleep[1] = true
+	placed := world.place(t, false)
+	world.awaitWait(t, "K-97")
+	world.sleep(1, false)
+	world.world.clock.Advance(world.world.harness.hosts.settings.SampleInterval)
+	result := <-placed
+	if result.err != nil || result.host != "build2" {
+		t.Fatalf("the command went to %q, %v", result.host, result.err)
+	}
+	result.lease.close()
+}
+
+// One lost report of every enclave does not send a waiting command to the full
+// one it names. It asks them again, and waits for those that answer.
+func TestHarnessHostsCommandOutlastsLostReports(t *testing.T) {
+	world := newTestCommandWorld(t, 1, 1)
+	placed := world.place(t, false)
+	world.awaitWait(t, "K-97")
+	pool := world.world.harness.hosts
+	pool.stateLock.Lock()
+	world.lost[0], world.lost[1] = 1, 1
+	pool.stateLock.Unlock()
+	world.world.clock.Advance(pool.settings.SampleInterval)
+	testMoveUntil(t, "the enclaves are asked again", func() bool {
+		pool.stateLock.Lock()
+		defer pool.stateLock.Unlock()
+		return len(placed) != 0 || world.lost[0]+world.lost[1] == 0 && world.gave[0] > 0 && world.gave[1] > 0
+	})
+	if len(placed) != 0 {
+		result := <-placed
+		t.Fatalf("after one lost report the command went to %q, %v", result.host, result.err)
+	}
+	world.awaitWait(t, "K-97")
+	world.load(1, .1)
+	world.world.clock.Advance(pool.settings.SampleInterval)
+	result := <-placed
+	if result.err != nil || result.host != "build2" {
+		t.Fatalf("the command went to %q, %v", result.host, result.err)
+	}
+	result.lease.close()
 }
 
 // An enclave whose report never comes holds a command up no longer than the
