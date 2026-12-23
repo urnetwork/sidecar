@@ -383,13 +383,17 @@ func TestComputeCallBudgetsCountAnEnclavesIncarnations(t *testing.T) {
 		own := map[model.ComputeBudgetPeriod]int64{}
 		for _, line := range lines {
 			if line.Budget != model.ComputeBudgetTagged {
-				if len(line.BesideIds) != 0 {
+				if line.Beside != nil {
 					t.Errorf("%s: the line %+v counts the enclave's other incarnations", c.name, line)
 				}
 				continue
 			}
 			own[line.Period] = line.CapNanoUsd
-			if line.SubjectId != enclaveId || !slices.Equal(line.BesideIds, c.incarnationIds) {
+			counted := []sidecar.Id{}
+			if line.Beside != nil {
+				counted = line.Beside.SubjectIds
+			}
+			if line.SubjectId != enclaveId || !slices.Equal(counted, c.incarnationIds) {
 				t.Errorf("%s: the line %+v", c.name, line)
 			}
 		}

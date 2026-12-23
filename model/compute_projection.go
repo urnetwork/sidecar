@@ -31,7 +31,7 @@
 // Budgets (§16.4): each hold names its ComputeBudgetLines, a subject, a budget, a period and a cap. The broker resolves
 // them (computeservice's budget_lines.go): ComputeDefaultBudgetLines gives §16.5's defaults by sidecar and agent
 // from settings, ComputePolicyCountedLines the lines a network's policy caps. A line may name other subjects beside its
-// own (BesideIds), whose counters a hold's script reads with it.
+// own (Beside), whose counters a hold's script reads with it.
 //
 // Each function takes the Env first (owner decision 594) and reaches Redis only through it. Safe for concurrent use:
 // the scripts are the serialization, one network's at a time.
@@ -115,9 +115,22 @@ type ComputeBudgetLine struct {
 	// What the subject may be charged in the period, in nano-USD.
 	CapNanoUsd int64
 	// Other subjects whose budgets of this name and period count against the cap beside the line's own, as an agents'
-	// enclave's other incarnations do (§9.4). A hold reads what they count in the script that checks the cap, raised or
-	// not, so two calls at once share one room. Only the line's own subject is reserved and charged.
-	BesideIds []operator.Id
+	// enclave's other incarnations do (§9.4); nil for none.
+	Beside *ComputeBudgetBeside
+}
+
+// The subjects beside a line's own (ComputeBudgetLine.Beside). A hold reads what they count in the script that checks
+// the cap, raised or not, so two calls at once share one room. Only the line's own subject is reserved and charged.
+type ComputeBudgetBeside struct {
+	SubjectIds []operator.Id
+}
+
+// Nil-safe: the subjects beside the line's own.
+func (self *ComputeBudgetBeside) subjectIds() []operator.Id {
+	if self == nil {
+		return nil
+	}
+	return self.SubjectIds
 }
 
 // The default budgets' names (§16.5).
@@ -293,7 +306,7 @@ func computeLineArgs(settings *ComputeLedgerSettings, line *ComputeBudgetLine) (
 	}
 	capArg := strconv.FormatInt(line.CapNanoUsd, 10)
 	besides := []string{}
-	for _, subjectId := range computeSubjectsOnce(line.BesideIds) {
+	for _, subjectId := range computeSubjectsOnce(line.Beside.subjectIds()) {
 		if subjectId != line.SubjectId {
 			besides = append(besides, hex.EncodeToString(subjectId[:]))
 		}
@@ -318,7 +331,7 @@ func computeLinesArgs(settings *ComputeLedgerSettings, lines []*ComputeBudgetLin
 		}
 		args = append(args, lineArgs...)
 		subjectIds = append(subjectIds, line.SubjectId)
-		subjectIds = append(subjectIds, line.BesideIds...)
+		subjectIds = append(subjectIds, line.Beside.subjectIds()...)
 	}
 	return args, subjectIds, nil
 }

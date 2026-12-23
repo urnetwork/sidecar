@@ -118,9 +118,13 @@ func (self *computeCallBudgets) lines(ledger *model.ComputeLedgerSettings) ([]*m
 	if err != nil {
 		return nil, err
 	}
+	if len(self.incarnationIds) == 0 {
+		return lines, nil
+	}
+	beside := &model.ComputeBudgetBeside{SubjectIds: self.incarnationIds}
 	for _, line := range lines {
 		if line.Budget == model.ComputeBudgetTagged {
-			line.BesideIds = self.incarnationIds
+			line.Beside = beside
 		}
 	}
 	return lines, nil

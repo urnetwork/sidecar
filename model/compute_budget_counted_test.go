@@ -71,7 +71,7 @@ func TestComputeProjectionHoldReadsTheSubjectsBesideALine(t *testing.T) {
 	settings := DefaultComputeLedgerSettings()
 	networkId, own, first, second := operator.Id(sidecar.NewId()), operator.Id(sidecar.NewId()), operator.Id(sidecar.NewId()), operator.Id(sidecar.NewId())
 	lines := []*ComputeBudgetLine{
-		{SubjectId: own, Budget: ComputeBudgetTagged, Period: ComputeBudgetPeriodDay, CapNanoUsd: 5, BesideIds: []operator.Id{first, own, second, first}},
+		{SubjectId: own, Budget: ComputeBudgetTagged, Period: ComputeBudgetPeriodDay, CapNanoUsd: 5, Beside: &ComputeBudgetBeside{SubjectIds: []operator.Id{first, own, second, first}}},
 		{SubjectId: networkId, Budget: ComputeBudgetNetwork, Period: ComputeBudgetPeriodMonth, CapNanoUsd: 7},
 	}
 	projectionKey := ComputeProjectionKey(networkId)
