@@ -1166,14 +1166,16 @@ As with the screens, the owner's standing answer takes the form that was recomme
 
 **Links that open the app at a section** (D-UI-107)
 
-| Section | The address to share | ur.io's own button on Android | The app's own scheme on iPhone, iPad and Mac |
+| Section | The address to share | The app's own scheme on Android, for ur.io's button | The app's own scheme on iPhone, iPad and Mac |
 |---|---|---|---|
-| Burner | `https://ur.io/app/burner` | `https://ur.io/c?open=burner` | `urnetwork://open/burner` |
-| Bot | `https://ur.io/app/bot` | `https://ur.io/c?open=bot` | `urnetwork://open/bot` |
-| Support | `https://ur.io/app/support` | `https://ur.io/c?open=support` | `urnetwork://open/support` |
-| Account | `https://ur.io/app/account` | `https://ur.io/c?open=account` | `urnetwork://open/account` |
+| Burner | `https://ur.io/app/burner` | `ur://open/burner` | `urnetwork://open/burner` |
+| Bot | `https://ur.io/app/bot` | `ur://open/bot` | `urnetwork://open/bot` |
+| Support | `https://ur.io/app/support` | `ur://open/support` | `urnetwork://open/support` |
+| Account | `https://ur.io/app/account` | `ur://open/account` | `urnetwork://open/account` |
 
-- An app claims exactly these addresses, and the same under a language (`/de/app/burner`), never all of `/app/`: the CLI's release files, the payment sheet and pages that end a sign-in are under it.
+- An app claims exactly these addresses, and the same under a language (`/de/app/burner`), never all of `/app/`: the CLI's release files, the payment sheet and pages that end a sign-in are under it. Besides them the Android app claims `/c`, and exactly that. Released versions claim everything that begins with `/c`, so a tap on `/cli`, `/changelog` or `/checkout` can open the app in place of the page until they are updated.
+- ur.io's button on Android names the app and goes to Google Play where it isn't installed. Its link never has a query: released apps take a name they don't know for a location and cover the screen with "Connect to …". It is never shown or shared.
+- ur.io's `assetlinks.json` lets Android 15 and later open the app only for `/c` and the four addresses above, plain and under the languages. That is written, not published, and could not be tried.
 - Only the section counts. An app ignores everything after the address, shows nothing from it and doesn't log it. Nobody adds an id, a mail address or a code to these links.
 - Someone who is signed out signs in first, and the section opens then. On a network without a sidecar, Burner and Bot lead to Connect, without an error.
 - An iPhone keeps a link to ur.io that is tapped on ur.io itself in Safari. So the button there leads to the section's phone page, whose "Already have it?" link uses the app's own scheme. From mail, messages and other sites the shared address opens the app. This is from Apple's documentation, and nobody has tried it on a device.
