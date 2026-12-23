@@ -106,7 +106,7 @@ type DaemonWebSearchBackends struct {
 // process's runs, the newest first; none for a pid outside every harness. Each file's Tainted is the store's reading
 // now. An error where pid or its ancestry, or the runs, do not read.
 func webSearchAncestorRunsOn(ctx context.Context, runs *RunStore, table ProcessTable, ingest *SidecarIngestSettings, pid int) ([]*RunFile, error) {
-	ancestors, err := ProcessAncestors(table, pid, ingest.AncestorDepthCount)
+	ancestors, err := toldProcessAncestors(table, pid, ingest.AncestorDepthCount)
 	if err != nil {
 		return nil, err
 	}

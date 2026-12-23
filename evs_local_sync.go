@@ -349,6 +349,11 @@ func (self *EvsGitSyncEngine) Replay(ctx context.Context, refId Id) error {
 // pin, or from the mount's own state above it (evsWalkTrail).
 func (self *EvsGitSyncEngine) replayWithSlot(ctx context.Context, refId Id, upTo uint64, replaying map[Id]bool) (*EvsGitRef, error) {
 	ctx, _ = self.client.http.withQueueEndpoint(ctx)
+	// each time, and not at the mount alone: a repo mounted before its kind was known gives nothing until it is, and a
+	// mailbox nothing at all
+	if err := self.repo.checkMailboxGit(); err != nil {
+		return nil, err
+	}
 	if err := self.checkJournalSource(ctx, refId); err != nil {
 		return nil, err
 	}

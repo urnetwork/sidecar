@@ -132,6 +132,11 @@ type Daemon struct {
 	presenceProvider PresenceProvider
 	// the acts a remote-mode app's calls hold between them (daemon_approvals.go), made on first use
 	presenceActs *daemonPresenceActs
+	// the computer's own unlock, which the daemon asks for before a login's secret leaves it (person_unlock.go); nil
+	// for none
+	personUnlock PersonUnlock
+	// its prompts, one at a time for every method that asks; made on first use
+	unlockDesk *personUnlockDesk
 }
 
 // Takes the instance's lock and listens on its socket or pipe. ErrDaemonRunning when another daemon holds the lock.
@@ -560,6 +565,15 @@ func (self *Daemon) serveRpc(reader *bufio.Reader, conn net.Conn, session *daemo
 			answering = 0
 		}()
 		if response == nil {
+			continue
+		}
+		if response.unlocked != nil {
+			// past the writer and the encoder, whose buffers are kept for later replies
+			_, err := conn.Write(response.unlocked)
+			clear(response.unlocked)
+			if err != nil {
+				return
+			}
 			continue
 		}
 		encoded, err := json.Marshal(response)

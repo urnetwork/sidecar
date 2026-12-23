@@ -324,7 +324,7 @@ out['od_link_date_fragments'] = [doc[max(0, m.start() - 60):m.end() + 20] for m 
 # ---------------------------------------------------------------- 15. owner record: Q- ids each decision names are not open
 decs = (design / 'owner' / 'DECISIONS.md').read_text()
 # The build's folds start at 901. The owner's release-key amendment occupies 822.
-RESERVED = set(range(823, 901)) | set(range(1102, 1120))
+RESERVED = set(range(823, 901)) | set(range(1103, 1120))
 entries = {}
 entry_numbers = []
 for m in re.finditer(r'^(\d{1,4})\. \*\*(.*?)\*\*', decs, re.M):
@@ -654,6 +654,7 @@ LATE_DATES.update({
     1099: '2026-12-23',
     1100: '2026-12-23',
     1101: '2026-12-23',
+    1102: '2026-12-23',
     **{_n: '2026-12-23' for _n in range(1120, 1125)},
 })
 idx_rows = re.findall(r'^\| <a id="od-(\d+)"></a>\1 \| (2026-11-(?:0[34569]|1[0123456789]|2[0123456789]|30)|2026-12-(?:0[1-9]|1[0-6]|2[23])) \|', doc, re.M)
