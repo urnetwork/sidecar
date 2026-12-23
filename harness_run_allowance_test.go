@@ -103,10 +103,12 @@ func TestRunAllowanceCountsAgentsAtWork(t *testing.T) {
 func TestRunAllowanceTaintedReadsNeverGrow(t *testing.T) {
 	settings := DefaultOauthSettings()
 	for _, agentCount := range []int{1, 200} {
-		rates := newServiceRates(settings, newHarnessTestClock())
+		clock := newHarnessTestClock()
+		rates := newServiceRates(settings, clock)
 		allowance := RunAllowance{RunId: NewId(), AgentCount: agentCount, BaseAgentCount: 8}
 		take := func(tainted bool) error {
-			// an agent of its own each, so no agent's rate is met
+			// a window apart, so no agent's rate is met
+			clock.Advance(settings.AgentCallWindow)
 			_, err := rates.take(NewId(), allowance, tainted, true)
 			return err
 		}
