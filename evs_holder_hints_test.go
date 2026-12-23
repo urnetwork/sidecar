@@ -50,16 +50,18 @@ func TestPageReplicaHearsItsStoresKeyHints(t *testing.T) {
 		return remove
 	}
 
-	connectSettings := *DefaultSidecarSettings().Connect
-	connectSettings.Platform = nil
-	device.settings.Connect = &connectSettings
+	device.settings.Connect = DefaultSidecarSettings().Connect
 	remove := attach()
 	if storeHints() != nil {
 		t.Fatal("a native member's follower keeps a second hints stream")
 	}
 	remove()
 
-	connectSettings.Platform = &pageConnectPlatform{}
+	if err := ApplyPageConnect(device.settings, &testPageCarrier{}, &testPageFetch{}); err != nil {
+		t.Fatal(err)
+	}
+	// the page's Worker puts its own platform before the page's (its TLS group gate)
+	device.settings.Connect.Platform = nil
 	remove = attach()
 	component := storeHints()
 	if component == nil {
