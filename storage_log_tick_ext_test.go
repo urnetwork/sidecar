@@ -5,9 +5,12 @@
 package sidecar_test
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -34,7 +37,7 @@ func newStorageLogTickTestWorld(t *testing.T) *storageLogTickTestWorld {
 	self.log = sidecartest.NewConfigLogSuiteWorldFor(t.Context(), nil, self.networkId, sidecar.NewId(), sidecar.NewId())
 	self.clock = self.log.Clock()
 	self.osClock = newStorageTestOsClock(self.clock)
-	self.service = self.open(t, &storageServiceTestEngines{})
+	self.openLog()
 	if err := self.log.Start(sidecartest.ConfigSequencerAdmission{Core: self.service.ConfigSequencer()}); err != nil {
 		t.Fatal(err)
 	}
@@ -52,6 +55,42 @@ func newStorageLogTickTestWorld(t *testing.T) *storageLogTickTestWorld {
 		SealedBody: []byte("a test's recovery binding"),
 	}))
 	return self
+}
+
+// Opens the store and waits until it has armed its log's open proposals. A run's max time and the wait before its rerun
+// are on the clock the test holds, so a clock moved hours on during that run cuts it off, and the rerun it is given a
+// minute on never comes. A person's clock moves on by itself (TestAHoldersResumeThatWasCutOffRunsAgain).
+func (self *storageLogTickTestWorld) openLog() {
+	self.t.Helper()
+	self.service = self.open(self.t, &storageServiceTestEngines{})
+	self.awaitRuns("the opened store did not arm its log's proposals", func(tasks *sidecar.StorageTasks) bool {
+		return !slices.Contains(tasks.Running(), sidecar.StorageLogTickResumeTaskName) &&
+			!slices.ContainsFunc(tasks.PendingRequests(), func(request *sidecar.TaskRequest) bool {
+				return request.Name == sidecar.StorageLogTickResumeTaskName
+			})
+	})
+}
+
+// How long a wait for the store's runs lasts at most, in real time: none of them waits for more than this machine.
+const storageLogTickTestWait = 2 * time.Minute
+
+// Waits, by the ends of the store's runs, until done.
+func (self *storageLogTickTestWorld) awaitRuns(failure string, done func(tasks *sidecar.StorageTasks) bool) {
+	self.t.Helper()
+	ctx, cancel := context.WithTimeout(self.t.Context(), storageLogTickTestWait)
+	defer cancel()
+	tasks := self.service.Host().Tasks.(*sidecar.StorageTasks)
+	for {
+		_, changed := tasks.EndedRunCount()
+		if done(tasks) {
+			return
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			self.t.Fatalf("%s; running %v, waiting %v", failure, tasks.Running(), tasks.PendingRequests())
+		}
+	}
 }
 
 // Lands a signed statement in the held log.
@@ -112,24 +151,17 @@ func (self *storageLogTickTestWorld) state() *sidecar.ConfigState {
 }
 
 // Waits, by the ends of the store's runs, until the proposal closed.
-func (self *storageLogTickTestWorld) awaitClosed(proposalId [sha256.Size]byte) *sidecar.ConfigRecoveryWindow {
+func (self *storageLogTickTestWorld) awaitClosed(proposalId [sha256.Size]byte) (closed *sidecar.ConfigRecoveryWindow) {
 	self.t.Helper()
-	tasks := self.service.Host().Tasks.(*sidecar.StorageTasks)
-	for {
-		_, changed := tasks.EndedRunCount()
+	self.awaitRuns("no run activated the proposal", func(*sidecar.StorageTasks) bool {
 		window, held := self.state().RecoveryWindow(proposalId[:])
 		if !held {
 			self.t.Fatal("the log lost the proposal")
 		}
-		if window.ClosedAt != 0 {
-			return window
-		}
-		select {
-		case <-changed:
-		case <-self.t.Context().Done():
-			self.t.Fatal("no run activated the proposal")
-		}
-	}
+		closed = window
+		return window.ClosedAt != 0
+	})
+	return closed
 }
 
 // A lone owner's proposal by the recovery key activates at the holder once its 72 h window ran, by the timer its
@@ -156,7 +188,7 @@ func TestAHoldersLogActivatesARecoveryOnceItsWindowRan(t *testing.T) {
 				t.Fatal(err)
 			}
 			world.clock.Advance(test.away)
-			world.service = world.open(t, &storageServiceTestEngines{})
+			world.openLog()
 		}
 		if left := 72*time.Hour - test.runs - test.away; 0 < left {
 			world.clock.Advance(left)
@@ -168,6 +200,44 @@ func TestAHoldersLogActivatesARecoveryOnceItsWindowRan(t *testing.T) {
 		if row := world.state().SidecarRow(sidecarId); row.GetAdmittedAt() != window.ClosedAt || row.GetLiveSince() != window.ClosedAt {
 			t.Errorf("%s: the new device's row is %v, activated at %d", test.name, row, window.ClosedAt)
 		}
+	}
+}
+
+// A holder that opens past the window's end and whose resume is cut off by its max time, on a machine that hangs say,
+// still activates the recovery: the queue runs the resume again after its backoff.
+func TestAHoldersResumeThatWasCutOffRunsAgain(t *testing.T) {
+	world := newStorageLogTickTestWorld(t)
+	proposalId, sidecarId := world.propose()
+	if err := world.service.Close(); err != nil {
+		t.Fatal(err)
+	}
+	world.clock.Advance(80 * time.Hour)
+	reached, release := make(chan struct{}), make(chan struct{})
+	held := sync.Once{}
+	sidecar.SetTestHooks(&sidecar.TestHooks{Barrier: func(name string, key string) {
+		if name == "storage_tasks.run.before" && key == sidecar.StorageLogTickResumeTaskName {
+			held.Do(func() {
+				close(reached)
+				<-release
+			})
+		}
+	}})
+	defer sidecar.SetTestHooks(nil)
+	world.service = world.open(t, &storageServiceTestEngines{})
+	<-reached
+	world.clock.Advance(sidecar.DefaultStorageLogTickSettings().MaxTime)
+	close(release)
+	world.awaitRuns("the resume was not cut off", func(tasks *sidecar.StorageTasks) bool {
+		return slices.ContainsFunc(tasks.PendingRequests(), func(request *sidecar.TaskRequest) bool {
+			return request.Name == sidecar.StorageLogTickResumeTaskName
+		})
+	})
+	if window, held := world.state().RecoveryWindow(proposalId[:]); !held || window.ClosedAt != 0 {
+		t.Fatalf("the window closed with no resume: %+v", window)
+	}
+	world.clock.Advance(sidecar.DefaultStorageTasksSettings().RetryMinTimeout)
+	if window := world.awaitClosed(proposalId); window.Closed != sidecar.ConfigProposalActivated || window.SidecarId == nil || *window.SidecarId != sidecarId {
+		t.Errorf("the window closed as %+v", window)
 	}
 }
 
