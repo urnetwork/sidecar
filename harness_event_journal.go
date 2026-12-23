@@ -10,6 +10,7 @@ package sidecar
 
 import (
 	"encoding/json"
+	"slices"
 	"sort"
 )
 
@@ -34,7 +35,9 @@ func (self *harnessEventJournalEntry) byteCount() int64 {
 
 // The retained suffix of a stream. The owner serializes reads and writes.
 type harnessEventJournal struct {
-	// The last sequence before the journal started, and the newest sequence observed.
+	// The last sequence that is not kept, which was before the journal started or was dropped since, and the newest
+	// observed. Between the two nothing is missing: a sequence that never came, such as one that another device kept to
+	// itself, is no loss.
 	base uint64
 	seq  uint64
 	// Oldest first.
@@ -90,6 +93,7 @@ func (self *harnessEventJournal) trim(eventCount int, byteCount int64) {
 // Drops the oldest entry kept, which must be there, releasing what it held.
 func (self *harnessEventJournal) dropOldest() {
 	self.byteCount -= self.events[0].byteCount()
+	self.base = max(self.base, self.events[0].seq)
 	clear(self.events[:1])
 	self.events = self.events[1:]
 }
@@ -114,6 +118,25 @@ type harnessEventJournalRead struct {
 	delta *harnessDeltaRun
 }
 
+// The bytes it holds.
+func (self *harnessEventJournalRead) byteCount() int {
+	if self.delta != nil {
+		return int(self.delta.byteCount())
+	}
+	return len(self.json)
+}
+
+// Takes the oldest of reads within eventCount and byteCount, always one, and lets go of them there.
+func harnessEventJournalTake(reads []harnessEventJournalRead, eventCount int, byteCount int) (taken []harnessEventJournalRead, rest []harnessEventJournalRead) {
+	count, total := 0, 0
+	for ; count < len(reads) && (count == 0 || count < eventCount && total+reads[count].byteCount() <= byteCount); count++ {
+		total += reads[count].byteCount()
+	}
+	taken = slices.Clone(reads[:count])
+	clear(reads[:count])
+	return taken, reads[count:]
+}
+
 // Reads after the requested sequence, limited to one page with its first event always included. The caller reads
 // the encoded bytes without changing them. Gap reports any history lost between the cursor and the retained suffix.
 func (self *harnessEventJournal) read(after uint64, eventCount int, byteCount int) (events []json.RawMessage, next uint64, gap bool) {
@@ -123,10 +146,7 @@ func (self *harnessEventJournal) read(after uint64, eventCount int, byteCount in
 
 // The seq before the oldest event kept, from which on nothing is missing.
 func (self *harnessEventJournal) oldestAfter() uint64 {
-	if len(self.events) == 0 {
-		return max(self.base, self.seq)
-	}
-	return max(self.base, self.events[0].first-1)
+	return self.base
 }
 
 // Read's work under the owner's lock: joined text is copied and not yet encoded, so the lock is held no longer than that.
@@ -138,11 +158,10 @@ func (self *harnessEventJournal) collect(after uint64, eventCount int, byteCount
 	for i := start; i < len(self.events); i++ {
 		event := &self.events[i]
 		read := harnessEventJournalRead{json: event.json}
-		size := len(event.json)
 		if event.run != nil {
 			read.delta = event.run.since(after)
-			size = int(read.delta.byteCount())
 		}
+		size := read.byteCount()
 		if len(reads) > 0 && (eventCount <= len(reads) || byteCount < total+size) {
 			break
 		}

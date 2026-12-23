@@ -236,8 +236,13 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, selected string, 
 				target.writer = enclave.SidecarId
 			}
 			targets[target.Name] = target
+			sidecarId := ""
+			if target.writer != (Id{}) {
+				sidecarId = target.writer.String()
+			}
 			list.Harnesses = append(list.Harnesses, &RemoteHarnessListEntry{RemoteHarnessView: RemoteHarnessView{
 				Id: target.Name, Name: enclave.Name, Kind: "enclave", State: enclave.State, Reach: RemoteHarnessReachUnknown,
+				SidecarId: sidecarId,
 			}})
 		}
 	}

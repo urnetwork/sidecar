@@ -120,30 +120,46 @@ func harnessViewWorkOf(agent *harnessAgent, opened *harnessViewStart) json.RawMe
 // The agent's events past after, at once where there are some, else after the first or after wait. ErrHarnessAgentUnknown
 // for an agent the log does not hold.
 func (self *Harness) ViewEvents(ctx context.Context, agentId Id, after uint64, wait time.Duration) (*HarnessViewEvents, error) {
+	read, err := self.threadLog().await(ctx, self.clock, agentId, after, wait, nil)
+	if err != nil {
+		return nil, err
+	}
+	events := harnessViewEventsOf(read)
+	if agent, ok := self.Agent(agentId); ok {
+		events.Pending = self.UiBroker().Pending(agent.Run().Id())
+		events.Questions = self.PendingQuestions(agentId, agent.Run().Id())
+	}
+	return events, nil
+}
+
+func harnessViewEventsOf(read *harnessViewRead) *HarnessViewEvents {
+	events := &HarnessViewEvents{Events: read.events, Next: read.next, Gap: read.gap, Closed: read.closed}
+	if read.gap && len(read.events) == 0 {
+		events.Next, events.Closed = read.resumeAfter, read.resumeClosed
+	}
+	return events
+}
+
+// One reply's worth of the agent's events past after, at once where there are some, a gap, a close or isOver says so, else
+// after the first or after wait. ErrHarnessAgentUnknown for an agent the log does not hold.
+func (self *harnessViewLog) await(
+	ctx context.Context, clock Clock, agentId Id, after uint64, wait time.Duration, isOver func() bool,
+) (*harnessViewRead, error) {
 	settings := self.settings
-	view := self.threadLog()
 	timeout := make(chan struct{})
 	if wait = min(wait, settings.DaemonViewWait); 0 < wait {
-		stop := self.clock.AfterFunc(wait, func() { close(timeout) })
+		stop := clockOrReal(clock).AfterFunc(wait, func() { close(timeout) })
 		defer stop()
 	} else {
 		close(timeout)
 	}
 	for expired := false; ; {
-		read := view.read(agentId, after, max(1, settings.DaemonViewReplyEventCount), settings.DaemonViewReplyByteCount)
+		read := self.read(agentId, after, max(1, settings.DaemonViewReplyEventCount), settings.DaemonViewReplyByteCount)
 		if !read.known {
 			return nil, fmt.Errorf("%w: %s", ErrHarnessAgentUnknown, agentId)
 		}
-		if 0 < len(read.events) || read.gap || read.closed || expired {
-			events := &HarnessViewEvents{Events: read.events, Next: read.next, Gap: read.gap, Closed: read.closed}
-			if read.gap && len(read.events) == 0 {
-				events.Next, events.Closed = read.resumeAfter, read.resumeClosed
-			}
-			if agent, ok := self.Agent(agentId); ok {
-				events.Pending = self.UiBroker().Pending(agent.Run().Id())
-				events.Questions = self.PendingQuestions(agentId, agent.Run().Id())
-			}
-			return events, nil
+		if 0 < len(read.events) || read.gap || read.closed || expired || isOver != nil && isOver() {
+			return read, nil
 		}
 		select {
 		case <-read.changed:
