@@ -15745,7 +15745,8 @@ files     every other index file is versionless, versioning 2 (11.7), whatever t
           (owner decision 159), and a repo lock does not refuse 2 (owner decision 168)
 never     config, mailcfg and secret repos; .ur-index/ paths and index files; binaries' text, their names being
           in the names partition (DESIGN-COMPUTE.md §39.5); a mailbox's i/, r/, vault/, o/, forward, ra/, f/ and
-          s/model (only m/ messages are mail documents); deposits before their ingest; an index covers only
+          s/model (only m/ messages are mail documents); a vault's drafts/, an editor's unsaved text, encoded
+          and rewritten every few seconds (DESIGN-COMPUTE.md §39.16); deposits before their ingest; an index covers only
           documents every reader of its ref can open, so a mailbox's never covers vault/
 head      no single index head exists: the listing of <root> at a ref version is the index's state, each file's
           plaintext SHA-256 in its entry version (11.7's content_sha256), its buckets' and all's manifests naming
