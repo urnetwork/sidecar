@@ -11,7 +11,6 @@
 //	packing   by the daemon's writer, at the end of the command that passed a threshold: nothing else runs for a container
 //	keeping   nothing is pruned, since this host cannot look at the worktrees that borrow it. The store goes with the
 //	          container
-//	erase     an executed drop does not reach into a container; the container's files are its agents' own
 
 package sidecar
 
