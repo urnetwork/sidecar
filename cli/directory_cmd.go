@@ -58,7 +58,7 @@ const (
 	urMethodDirectoryRunsKeep = "directory.runs.keep"
 	urMethodDirectoryWorker   = "directory.worker"
 	urMethodDirectoryWithdraw = "directory.withdraw"
-	urMethodDirectoryRequest  = "directory.request"
+	urMethodDirectoryRequest  = sidecar.DaemonMethodDirectoryRequest
 	urMethodDirectoryRequests = "directory.requests"
 	urMethodDirectoryCancel   = "directory.cancel"
 )
@@ -146,20 +146,11 @@ type urDirectoryIdParams struct {
 	Id      sidecar.Id `json:"id"`
 }
 
-// directory.request's params: a person's own request.
-type urDirectoryRequestParams struct {
-	Network string `json:"network,omitempty"`
-	// repo:<id>, worker:<id>, a bare id (a worker when an announced worker has it, else a repo), or sock:<name>.
-	Target string `json:"target"`
-	// reader, writer or deposit for a repo; a worker's is dial.
-	Role  string   `json:"role,omitempty"`
-	Ports []uint32 `json:"ports,omitempty"`
-	// The grant's life asked, from now; 0 for the approver's default.
-	ForMillis int64  `json:"for_millis,omitempty"`
-	Reason    string `json:"reason,omitempty"`
-	// member or sidecar; a person's own request names its member unless sidecar.
-	Subject string `json:"subject,omitempty"`
-}
+// directory.request's params and reply, which an app sends and reads too.
+type (
+	urDirectoryRequestParams = sidecar.DaemonDirectoryRequestParams
+	urDirectoryRequestReply  = sidecar.DaemonDirectoryRequestReply
+)
 
 // directory.requests's params.
 type urDirectoryRequestsParams struct {
@@ -340,11 +331,19 @@ func urDirectoryCommandMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				ask, err := urDirectoryRequestAsk(client, params, time.Now())
+				ask, err := params.Ask(client, time.Now())
 				if err != nil {
 					return nil, err
 				}
-				return client.Request(ctx, ask)
+				filed, err := client.Request(ctx, ask)
+				var pending *sidecar.ApprovalPendingError
+				if errors.As(err, &pending) {
+					return &urDirectoryRequestReply{ApprovalId: &pending.ApprovalId}, nil
+				}
+				if err != nil {
+					return nil, err
+				}
+				return &urDirectoryRequestReply{DirectoryRequestFiled: filed}, nil
 			},
 		},
 		{
@@ -483,71 +482,6 @@ func urDirectoryRequestItemOf(view *sidecar.DirectoryRequestView) *urDirectoryRe
 		item.Target = "sock:" + view.NoticePath
 	}
 	return item
-}
-
-// A person's own request from params: its target resolved against the folded directory, a worker when an announced
-// worker has the id and else a repo, unless params name which.
-func urDirectoryRequestAsk(client *sidecar.DirectoryClient, params *urDirectoryRequestParams, now time.Time) (*sidecar.DirectoryRequestAsk, error) {
-	ask := &sidecar.DirectoryRequestAsk{Reason: params.Reason, FiledBy: sidecar.DirectoryFiledByPerson, ForMember: params.Subject != "sidecar"}
-	switch params.Subject {
-	case "", "member", "sidecar":
-	default:
-		return nil, errors.New("--subject is member or sidecar")
-	}
-	if 0 < params.ForMillis {
-		ask.GrantExpiresMillis = now.UnixMilli() + params.ForMillis
-	}
-	kind, text, _ := strings.Cut(params.Target, ":")
-	if text == "" {
-		kind, text = "", params.Target
-	}
-	if kind == "sock" {
-		return nil, fmt.Errorf("%w: a socket's name token needs the network's socket key, which ur directory does not reach yet; nothing was filed", sidecar.ErrDaemonDirectoryUnbuilt)
-	}
-	id, err := sidecar.ParseId(text)
-	if err != nil {
-		return nil, errors.New("the target is repo:<id>, worker:<id>, an id, or sock:<name>")
-	}
-	if kind == "" {
-		kind = "repo"
-		workers, err := client.List(&sidecar.DirectoryFilter{Kind: sidecar.DirectoryAnnouncementKindWorker})
-		if err != nil {
-			return nil, err
-		}
-		for _, worker := range workers {
-			if worker.SignerSidecarId == id {
-				kind = "worker"
-			}
-		}
-	}
-	switch kind {
-	case "repo":
-		ask.Target = &protocol.RequestTarget{RepoId: id.Bytes()}
-		switch params.Role {
-		case "", "reader":
-			ask.Role = uint32(protocol.RepoGrantRole_REPO_GRANT_ROLE_READER)
-		case "writer":
-			ask.Role = uint32(protocol.RepoGrantRole_REPO_GRANT_ROLE_WRITER)
-		case "deposit":
-			ask.Role = uint32(protocol.RepoGrantRole_REPO_GRANT_ROLE_DEPOSIT)
-		default:
-			return nil, errors.New("--role is reader, writer or deposit for a repo")
-		}
-		if len(params.Ports) != 0 {
-			return nil, errors.New("--ports names a worker's ports")
-		}
-	case "worker":
-		ask.Target = &protocol.RequestTarget{SidecarId: id.Bytes(), TcpPorts: params.Ports}
-		if params.Role != "" && params.Role != "dial" {
-			return nil, errors.New("a worker's role is dial")
-		}
-		ask.Role = uint32(protocol.AclAction_ACL_ACTION_DIAL)
-		// a reach grant's subject is always the spending sidecar
-		ask.ForMember = false
-	default:
-		return nil, errors.New("the target is repo:<id>, worker:<id>, an id, or sock:<name>")
-	}
-	return ask, nil
 }
 
 // The network option, "" for the daemon's rule.
@@ -1042,10 +976,16 @@ func runUrDirectoryRequest(ctx context.Context, cli *urCli, options docopt.Opts)
 	if err != nil {
 		return err
 	}
-	filed := &sidecar.DirectoryRequestFiled{}
+	filed := &urDirectoryRequestReply{}
 	question := fmt.Sprintf("File a request for access to %s, signed as your own?", params.Target)
 	if err := urDirectoryConfirmedCall(ctx, cli, urMethodDirectoryRequest, params, question, filed); err != nil {
 		return err
+	}
+	if filed.ApprovalId != nil {
+		return &sidecar.ApprovalPendingError{ApprovalId: *filed.ApprovalId}
+	}
+	if filed.DirectoryRequestFiled == nil {
+		return errors.New("the daemon named no request")
 	}
 	cli.printf("request %s: pending until %s\n", filed.RequestId, time.UnixMilli(filed.NotAfterMillis).UTC().Format(time.RFC3339))
 	if !filed.NoticeWritten {
