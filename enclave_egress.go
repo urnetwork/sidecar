@@ -75,6 +75,9 @@ type EnclaveEgressSettings struct {
 	// How long after auto's link failed to open, or ended with its client generation, the next is opened: 2 s
 	// (enclave_egress_window.go).
 	AutoOpenInterval time.Duration
+	// How long the sponsor's device waits for an incarnation's word on its offline input before it counts as none given:
+	// 15 s (enclave_egress_device.go).
+	InputReportTimeout time.Duration
 	// Where the kernel's settings live, the tun's forwarding among them, which a container's replies through the tun
 	// need (enclave_egress_linux.go).
 	ProcSysPath string
@@ -83,12 +86,13 @@ type EnclaveEgressSettings struct {
 // The design's values.
 func DefaultEnclaveEgressSettings() *EnclaveEgressSettings {
 	return &EnclaveEgressSettings{
-		ApplyTimeout:     60 * time.Second,
-		FollowInterval:   30 * time.Second,
-		RetryInterval:    5 * time.Second,
-		ReadTimeout:      30 * time.Second,
-		AutoOpenInterval: 2 * time.Second,
-		ProcSysPath:      "/proc/sys",
+		ApplyTimeout:       60 * time.Second,
+		FollowInterval:     30 * time.Second,
+		RetryInterval:      5 * time.Second,
+		ReadTimeout:        30 * time.Second,
+		AutoOpenInterval:   2 * time.Second,
+		InputReportTimeout: 15 * time.Second,
+		ProcSysPath:        "/proc/sys",
 	}
 }
 
