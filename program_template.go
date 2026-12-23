@@ -99,6 +99,7 @@ type ProgramTemplateSelection struct {
 	Zone          string   `json:"zone"`
 	Schedule      string   `json:"schedule"`
 	Model         string   `json:"model"`
+	CodeOwner     string   `json:"code_owner,omitempty"`
 	Files         []string `json:"files"`
 	PreviewSha256 string   `json:"preview_sha256"`
 	Update        bool     `json:"update"`
@@ -185,6 +186,9 @@ func (self *Program) templateBytes(settings *ProgramSettings) ([]byte, error) {
 			return nil, ErrProgramInvalid
 		}
 		if choice.DraftModel != "" && (template.Id != "evals" || !programTemplateDraftChoice(choice.DraftModel, DefaultProgramActionSettings())) {
+			return nil, ErrProgramInvalid
+		}
+		if choice.CodeOwner != "" && (template.Id != "ci-gate" || !templateOwnerName().MatchString(choice.CodeOwner)) {
 			return nil, ErrProgramInvalid
 		}
 		if choice.ScheduleId == (Id{}) || !templatePath(choice.Repository) || template.Sha256 == "" || choice.Base == "" || !programPlainText(choice.Base, false) || choice.Model == "" || !programPlainText(choice.Model, false) ||

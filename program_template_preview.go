@@ -35,6 +35,8 @@ type ProgramTemplateRequest struct {
 	Repository    string `json:"repository,omitempty"`
 	Trigger       string `json:"trigger,omitempty"`
 	Zone          string `json:"zone,omitempty"`
+	// Whom the CI gate's CODEOWNERS lines name, such as @acme/build. Empty adds none, or keeps an update's.
+	CodeOwner     string `json:"code_owner,omitempty"`
 	Update        bool   `json:"update,omitempty"`
 	PreviewSha256 string `json:"preview_sha256,omitempty"`
 }
@@ -110,6 +112,7 @@ type ProgramTemplatePreview struct {
 	Sha256          string                             `json:"sha256"`
 	Repository      string                             `json:"repository"`
 	Base            string                             `json:"base"`
+	CodeOwner       string                             `json:"code_owner,omitempty"`
 	Languages       []string                           `json:"languages"`
 	Unsupported     []string                           `json:"unsupported"`
 	Checks          []ProgramTemplateCheck             `json:"checks"`
@@ -631,11 +634,14 @@ func (self *ProgramStanding) detectTemplate(request *ProgramTemplateRequest, pro
 		Template: template.Id, Name: program.Name, Version: template.Version, Sha256: template.Sha256, Task: template.Task, Repository: repository, Base: snapshot.Base,
 		Trigger: cmp.Or(request.Trigger, template.Trigger), Zone: cmp.Or(request.Zone, snapshot.Zone), Model: snapshot.Model, RunnerId: snapshot.RunnerId, Runner: snapshot.Runner,
 		RunNanoUsd: min(template.RunNanoUsd, ceilings.RunNanoUsd), MonthNanoUsd: min(template.MonthNanoUsd, ceilings.MonthNanoUsd),
-		CreatePriceNanoUsd: snapshot.CreatePriceNanoUsd, Hosted: snapshot.Hosted, Actions: snapshot.Hosted && snapshot.Actions, Prefix: template.Prefix,
+		CodeOwner: request.CodeOwner, CreatePriceNanoUsd: snapshot.CreatePriceNanoUsd, Hosted: snapshot.Hosted, Actions: snapshot.Hosted && snapshot.Actions, Prefix: template.Prefix,
 		Instructions: "Goal\n" + template.Goal + "\nWhy\n" + template.Why + "\nDone\n" + template.Done + "\n", Baseline: ".ur/" + template.Id + "/baseline.json",
 	}
+	codeOwner := ""
 	if previous != nil {
 		prior := previous.Program.Template
+		codeOwner = prior.Selection.CodeOwner
+		preview.CodeOwner = cmp.Or(request.CodeOwner, codeOwner)
 		preview.Previous = prior.Version
 		preview.PreviousEntryId = &previous.EntryId
 		preview.Trigger = cmp.Or(request.Trigger, prior.Selection.Schedule)
@@ -724,6 +730,9 @@ func (self *ProgramStanding) detectTemplate(request *ProgramTemplateRequest, pro
 				}
 			}
 			preview.Files = append(preview.Files, change)
+		}
+		if err := preview.addOwner(snapshot.Files, codeOwner, self.program.TemplateMaxByteCount); err != nil {
+			return nil, err
 		}
 		if measured != nil {
 			if change := templateLineChange(snapshot.Files, measured.Line); change != nil && measured.LineAllowed() {

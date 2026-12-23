@@ -20,6 +20,7 @@ import (
 	"errors"
 	"io"
 	"maps"
+	"path"
 	"slices"
 	"strings"
 )
@@ -199,6 +200,10 @@ func templateOfferNames(tree *programTemplateTree) ([]string, error) {
 	names := []string{}
 	for _, name := range tree.names() {
 		key := strings.ToLower(name)
+		if path.Base(key) == "codeowners" && tree.entries[name].CanonMode == EvsGitModeSymlink {
+			// a gate says so when it is asked to name an owner there
+			continue
+		}
 		if written[key] && tree.entries[name].CanonMode == EvsGitModeSymlink {
 			return nil, templateRefusal(nil, "%s is a link in the repository, which a template doesn't write.", name)
 		}
