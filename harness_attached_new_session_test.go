@@ -107,6 +107,8 @@ type testAttachedBeside struct {
 	*testAttachedDispatch
 	starter     *testAttachedStarter
 	notes, site string
+	// what every run sent asks for, before its test changes it
+	request AgentAttachedRun
 }
 
 func newTestAttachedBeside(t *testing.T) *testAttachedBeside {
@@ -119,7 +121,7 @@ func newTestAttachedBeside(t *testing.T) *testAttachedBeside {
 		}
 		return resolved
 	}
-	beside := &testAttachedBeside{testAttachedDispatch: d, notes: folder(), site: folder(),
+	beside := &testAttachedBeside{testAttachedDispatch: d, request: *d.sent.Message.Run, notes: folder(), site: folder(),
 		starter: &testAttachedStarter{ability: AttachedSessionAbility{Start: true, Prompt: true, ReadOnly: true}}}
 	for _, path := range d.local.paths.Paths {
 		if path.Binary == "claude" && path.Path == AttachedNewSessionPath {
@@ -138,7 +140,7 @@ func newTestAttachedBeside(t *testing.T) *testAttachedBeside {
 // Sends a run while the session is busy, and lets the host see it.
 func (self *testAttachedBeside) send(t *testing.T, change func(*AgentAttachedRun)) *AgentSendResult {
 	t.Helper()
-	request := *self.sent.Message.Run
+	request := self.request
 	request.WhenBusy = "auto"
 	change(&request)
 	sent, err := self.sender.postPerson(t.Context(), "fix", nil, &request)

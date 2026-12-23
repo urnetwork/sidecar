@@ -240,6 +240,9 @@ func TestProgramImportRepositoryOpensDraft(t *testing.T) {
 		t.Fatalf("%v %v", files, err)
 	}
 	// the store's branch is the reviewed one, the person's to fetch and to read
+	if err := world.person.Replay(branch); err != nil {
+		t.Fatal(err)
+	}
 	world.person.MustGit(world.folder, "fetch", "-q", "origin", "refs/heads/"+branch)
 	if log := world.person.MustGit(world.folder, "log", "--format=%H %an <%ce>", "main..FETCH_HEAD"); !strings.HasPrefix(log, head+" ") ||
 		strings.Count(log, " aide <"+world.person.Email()+">") != 2 {
@@ -312,7 +315,7 @@ func TestProgramImportRepositoryOwnBranchAlone(t *testing.T) {
 	if _, err := world.imported.Branch(ctx, branch, sidecar.EvsGitOid{1}); err == nil {
 		t.Fatal("a tip the store does not hold")
 	}
-	for _, name := range []string{"main", "ur/index", "ur/lfs", "erasure"} {
+	for _, name := range []string{"main", "ur/index", "ur/lfs", "erasure", "ur/another/limits", "ur/" + sidecar.NewId().String() + "/limits"} {
 		if !world.imported.Protected(ctx, name) {
 			t.Fatalf("%s is open to an import", name)
 		}

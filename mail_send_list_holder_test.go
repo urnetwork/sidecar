@@ -20,22 +20,21 @@ func TestMailListSendsTellsItsOwnQueueWhileTheHolderIsAway(t *testing.T) {
 	}
 }
 
-func TestMailListSendsShowsTheQueuedCopyWhileTheHolderIsAway(t *testing.T) {
+// A page of Sent is withheld as the Sent folder's own list is: the copies it erased since are told by the holder alone.
+func TestMailListSendsWithholdsAPageOfSentWhileTheHolderIsAway(t *testing.T) {
 	world := newMailSentHolderWorld(t)
 	// the person looked at their sends while the holder was there
 	if page, err := world.client.ListSends(t.Context(), nil); err != nil || len(page.Sends) != 0 || page.Untold {
 		t.Fatalf("before any send %+v, %v", page, err)
 	}
 	sent, _, _ := world.queue()
-	page, err := world.client.ListSends(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
+	if _, err := world.client.List(t.Context(), &MailListArgs{Folder: MailFolderSent}); !SmtpMailboxHolderAway(err) {
+		t.Fatalf("the Sent folder away from its holder: %v", err)
 	}
-	found := false
-	for _, send := range page.Sends {
-		found = found || send.SendId != nil && *send.SendId == sent.SendId && send.State == MailSendStateOnItsWay
+	if page, err := world.client.ListSends(t.Context(), nil); !SmtpMailboxHolderAway(err) {
+		t.Errorf("a page of sends away from the holder: %+v, %v", page, err)
 	}
-	if !found {
-		t.Errorf("the sent copy waiting for its holder is not among %+v", page.Sends)
+	if open, err := world.client.ListSends(t.Context(), &MailSendListArgs{Open: true}); err != nil || len(open.Sends) != 1 || *open.Sends[0].SendId != sent.SendId {
+		t.Errorf("its open sends: %+v, %v", open, err)
 	}
 }

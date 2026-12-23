@@ -74,6 +74,11 @@ func (self *memberSupportAutoSource) SupportAutoAgent(name string) (Id, error) {
 	return agentId, nil
 }
 
+// See SupportAutoSource: AgentRevoke's tombstone in keychain.ur, an error while that cannot be read.
+func (self *memberSupportAutoSource) SupportAutoAgentRevoked(agentId Id) (bool, error) {
+	return self.sidecar.agentRevoked(agentId)
+}
+
 // See SupportAutoSource.
 func (self *memberSupportAutoSource) SupportAutoSelf() (Id, error) {
 	identity := self.sidecar.Identity()

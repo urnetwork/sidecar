@@ -120,7 +120,7 @@ type programImportSetupHost interface {
 
 // The digest a Retry of exactly this failed setup carries.
 func (self *programImportSetupView) review() (ProgramSha256, error) {
-	raw, err := programCanonicalJson(struct {
+	raw, err := programImportCanonicalJson(struct {
 		Action    string
 		Revision  Id
 		Reference *ProgramImportReference
