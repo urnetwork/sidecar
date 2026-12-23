@@ -177,7 +177,7 @@ func (self *serviceGitRemote) refs(ctx context.Context) (*serviceGitRefs, error)
 			return nil, refreshErr
 		}
 		defer again.Clear()
-		if err := self.component.sameCall(judgment, again, arguments); err != nil {
+		if err := self.component.sameCall(ctx, judgment, again, arguments); err != nil {
 			return nil, err
 		}
 		answer, _, err = self.send(ctx, judgment, again, request)

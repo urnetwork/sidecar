@@ -287,9 +287,32 @@ type serviceJudgment struct {
 	call       *ServiceCall
 }
 
+// The network's policy as the newest head has it. Every statement moves the head a moment before its policy is installed
+// here, another program's new repo among them, and that moment is no answer about a call: this waits it out, within
+// ConnectionReadMovedTimeout. A device that has no policy, or no head, is refused at once.
+func (self *ServiceComponent) settledPolicy(ctx context.Context) (*ComputePolicyView, error) {
+	end := self.clock.Now().Add(self.settings.ConnectionReadMovedTimeout)
+	for settled := self.policyInstalling == nil; ; {
+		view, err := self.policy()
+		if !errors.Is(err, ErrComputePolicyUnread) || settled || !self.clock.Now().Before(end) {
+			return view, err
+		}
+		if !self.policyInstalling() {
+			// installed since the read, or refused for another reason: one more read tells
+			settled = true
+			continue
+		}
+		select {
+		case <-self.clock.After(self.settings.ConnectionReadMovedInterval):
+		case <-ctx.Done():
+			return view, err
+		}
+	}
+}
+
 // The network's policy for service_call, refused while it is unread, off, or its generic is.
-func (self *ServiceComponent) connectPolicy(generic bool) (*ComputePolicyView, *ComputeConnectPolicy, error) {
-	view, err := self.policy()
+func (self *ServiceComponent) connectPolicy(ctx context.Context, generic bool) (*ComputePolicyView, *ComputeConnectPolicy, error) {
+	view, err := self.settledPolicy(ctx)
 	if err != nil || view == nil {
 		return nil, nil, serviceRefusal(ServiceCodeRefused, err, "the network's compute policy is not read on this device yet")
 	}
@@ -315,7 +338,7 @@ func serviceConnectionByLabel(entries []*ConnectionEntry, label string) *Connect
 
 // The call arguments make, judged by everything that is read now (see the file header), sending and marking nothing.
 func (self *ServiceComponent) judge(ctx context.Context, arguments *serviceCallArguments) (*serviceJudgment, error) {
-	view, connect, err := self.connectPolicy(true)
+	view, connect, err := self.connectPolicy(ctx, true)
 	if err != nil {
 		return nil, err
 	}
@@ -436,7 +459,7 @@ func (self *ServiceComponent) token(ctx context.Context, judgment *serviceJudgme
 	if err != nil {
 		return nil, err
 	}
-	if err := self.sameCall(judgment, access, arguments); err != nil {
+	if err := self.sameCall(ctx, judgment, access, arguments); err != nil {
 		access.Clear()
 		return nil, err
 	}
@@ -445,8 +468,8 @@ func (self *ServiceComponent) token(ctx context.Context, judgment *serviceJudgme
 
 // Holds the call judged before to the connection and definition of access, judged again: the same call, under the same
 // model rule, disclosure and mask, so what the run was marked for and the answer is masked by are what the call reads.
-func (self *ServiceComponent) sameCall(judgment *serviceJudgment, access *ConnectionAccess, arguments *serviceCallArguments) error {
-	view, connect, err := self.connectPolicy(true)
+func (self *ServiceComponent) sameCall(ctx context.Context, judgment *serviceJudgment, access *ConnectionAccess, arguments *serviceCallArguments) error {
+	view, connect, err := self.connectPolicy(ctx, true)
 	if err != nil {
 		return err
 	}
@@ -682,7 +705,7 @@ func (self *ServiceComponent) exchange(ctx context.Context, judgment *serviceJud
 		return nil, nil, false, err
 	}
 	defer again.Clear()
-	if err := self.sameCall(judgment, again, arguments); err != nil {
+	if err := self.sameCall(ctx, judgment, again, arguments); err != nil {
 		return nil, nil, false, err
 	}
 	mask, err = self.mask(access, again)

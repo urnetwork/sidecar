@@ -205,6 +205,35 @@ func TestProgramTemplateEvalMeasuredAgent(t *testing.T) {
 	}
 }
 
+// A store that is behind for a moment keeps no agent from its task, and one that stays behind ends the evaluation.
+func TestProgramTemplateEvalStartsAgain(t *testing.T) {
+	ctx, agents, _, world, _ := newTemplateEvalAgentTest(t, ApprovalStatusApproved, harnessTextCall("Nothing to do."))
+	if err := agents.open(ctx); err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	behind := func(count int) {
+		asked = 0
+		world.harness.sessionClaims = &harnessSessionClaims{clock: world.clock, settings: world.harness.settings, open: func() (*sessionClaimVault, error) {
+			if asked += 1; asked == count {
+				world.harness.sessionClaims = nil
+			}
+			return nil, ErrSessionClaimUnavailable
+		}}
+	}
+	behind(2)
+	attempt, err := agents.Work(ctx, templateEvalTestRoom(0), "AGENTS.md", "", "Handle the error")
+	if err != nil || attempt.output != "Nothing to do." || asked != 2 {
+		t.Fatalf("after %d refusals the attempt is %+v: %v", asked, attempt, err)
+	}
+	most := agents.settings.templateEval().RunStartMaxCount
+	behind(most + 1)
+	if attempt, err := agents.Work(ctx, templateEvalTestRoom(1), "AGENTS.md", "", "Handle the error"); attempt != nil || !errors.Is(err, ErrSessionClaimUnavailable) || asked != most {
+		t.Fatalf("a store that stays behind was asked %d times: %+v, %v", asked, attempt, err)
+	}
+	world.harness.sessionClaims = nil
+}
+
 // An agent that spent its own cap is graded as it stands. A model that refuses the call ends the evaluation.
 func TestProgramTemplateEvalMeasuredAgentStops(t *testing.T) {
 	first := harnessToolsCall([3]string{"call-1", harnessToolBash, `{"command":"fix"}`})
