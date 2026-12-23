@@ -294,6 +294,18 @@ func TestCaseClosePrivacyFindsACanaryAndOneNoDeviceShowed(t *testing.T) {
 		{"no canary", classes, func(caseClose *CaseClose, capture *PrivacyCapture) {
 			capture.Add(PrivacyClassLog, "api", []byte("a request"))
 		}, []string{"no canaries planted"}},
+		{"no canary, with its reason", &CasePrivacySettings{Classes: classes.Classes, NoCanaryReason: "nobody writes anything"}, func(caseClose *CaseClose, capture *PrivacyCapture) {
+			capture.AddSecret("content key", []byte("a synthetic key of 32 bytes....."))
+			capture.Add(PrivacyClassLog, "api", []byte("a request"))
+		}, nil},
+		{"a key where nobody writes anything", &CasePrivacySettings{Classes: classes.Classes, NoCanaryReason: "nobody writes anything"}, func(caseClose *CaseClose, capture *PrivacyCapture) {
+			capture.AddSecret("content key", []byte("a synthetic key of 32 bytes....."))
+			capture.Add(PrivacyClassLog, "api", []byte("opened with a synthetic key of 32 bytes....."))
+		}, []string{"content key in CC4/log"}},
+		{"a canary where nobody writes anything", &CasePrivacySettings{Classes: classes.Classes, NoCanaryReason: "nobody writes anything"}, func(caseClose *CaseClose, capture *PrivacyCapture) {
+			caseClose.Screens().Showed("phone", "file", capture.CanaryText("file name"))
+			capture.Add(PrivacyClassLog, "api", []byte("a request"))
+		}, []string{"says that it plants no canary, and planted 1 kinds"}},
 		{"a class that held nothing", classes, func(caseClose *CaseClose, capture *PrivacyCapture) {
 			caseClose.Screens().Showed("phone", "file", capture.CanaryText("file name"))
 		}, []string{"looked at no CC4/log"}},
