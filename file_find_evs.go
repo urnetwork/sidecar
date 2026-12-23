@@ -1,6 +1,7 @@
 //go:build !ios_extension && !sidecar_http
 
-// A find reads a ref head, its manifest and the shards the manifest names.
+// A find reads a ref head, its manifest and the shards the manifest names, and for a git-mode ref the headers that say
+// what of it ur/index holds.
 // No content listing or file body is read. The authorization and path guard
 // are those of the caller, both before selection and at delivery.
 package sidecar
@@ -10,7 +11,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,6 +30,17 @@ type FileNames struct {
 	Coverage    string
 	// When this device last knew the names were current, as its person reads it. Empty while the ref's holder answers.
 	OfflineSince string
+
+	// A git ref's pushes that its index has not folded in yet, and the files whose last names they took away. Where they
+	// made names too, one may be such a file's new name, which only the index says.
+	unfolded *evsNamesSince
+	leaving  map[Id]bool
+}
+
+// Whether a file that no name has now, known by its id and by the path it had, may stand under another: a push that the
+// index has yet to fold in took its name away and made others.
+func (self *FileNames) mayHaveMoved(fileId Id, path string) bool {
+	return self.unfolded != nil && len(self.unfolded.created) != 0 && (self.leaving[fileId] || self.unfolded.gone(path))
 }
 
 // The manifest points directly to the shard paths. Feed those files alone
@@ -74,8 +89,81 @@ func (self *fileNamesStore) List(ctx context.Context, version uint64) (*indexLis
 			}
 			listing.files = append(listing.files, versions...)
 		}
+		if self.companion && 0 < self.repo.client.settings.NameCoverageBucketCount {
+			rows, err := self.coverageFiles(ctx, head)
+			if err != nil {
+				return nil, err
+			}
+			listing.files = append(listing.files, rows...)
+		}
 	}
 	return listing, nil
+}
+
+// The files whose headers say how much of a git-mode ref ur/index holds: each writer's newest slot in the newest
+// buckets (EvsSettings.NameCoverageBucketCount), since a companion push says the horizon again. A file-mode ref's names commit with its pushes and need none.
+// Each level of the directories is one read, however many writers a repo has.
+func (self *fileNamesStore) coverageFiles(ctx context.Context, head *indexRefHead) ([]*indexFileVersion, error) {
+	root := indexNewPaths(self.companion, indexRootNumber).root + "/b"
+	buckets, err := self.children(ctx, head, []string{root})
+	if err != nil {
+		return nil, err
+	}
+	startDays := []uint32{}
+	for _, bucket := range buckets {
+		if startDay, err := strconv.ParseUint(strings.TrimPrefix(bucket, root+"/"), 10, 32); err == nil {
+			startDays = append(startDays, uint32(startDay))
+		}
+	}
+	slices.Sort(startDays)
+	directories := []string{}
+	for _, startDay := range startDays[max(0, len(startDays)-self.repo.client.settings.NameCoverageBucketCount):] {
+		directories = append(directories, indexNewPaths(self.companion, indexRootNumber).bucket(startDay)+"/w")
+	}
+	// the writers' first digits, the writers, then their slots
+	for range 3 {
+		if directories, err = self.children(ctx, head, directories); err != nil {
+			return nil, err
+		}
+	}
+	newest := map[string]*indexFileVersion{}
+	for batch := range slices.Chunk(directories, DefaultEvsFormatSettings().ReadMaxPathCount) {
+		versions, held, err := self.fileVersions(ctx, self.refId, batch)
+		if err != nil {
+			return nil, err
+		}
+		if held.version != head.version || held.chain != head.chain {
+			return nil, errEvsIndexMoved
+		}
+		for _, file := range versions {
+			parsed, ok := indexParsePath(file.path, self.companion)
+			if !ok || parsed.kind != indexPathSlot {
+				continue
+			}
+			writer := path.Dir(file.path)
+			if held := newest[writer]; held == nil || held.commitVersion < file.commitVersion {
+				newest[writer] = file
+			}
+		}
+	}
+	return slices.Collect(maps.Values(newest)), nil
+}
+
+// The paths in directories at head, sorted; none of a directory that is not there.
+func (self *fileNamesStore) children(ctx context.Context, head *indexRefHead, directories []string) ([]string, error) {
+	children := []string{}
+	for batch := range slices.Chunk(directories, DefaultEvsFormatSettings().ReadMaxPathCount) {
+		listed, held, err := self.childPaths(ctx, self.refId, batch)
+		if err != nil {
+			return nil, err
+		}
+		if held.version != head.version || held.chain != head.chain {
+			return nil, errEvsIndexMoved
+		}
+		children = append(children, listed...)
+	}
+	slices.Sort(children)
+	return children, nil
 }
 
 // Only names from effective, verified reads under this exact pin and policy
@@ -259,6 +347,9 @@ func (self *EvsRepo) readFileNames(ctx context.Context, refName []byte, git bool
 			out.Coverage = fmt.Sprintf("indexing, names through version %d and the newest pushes since", after)
 		}
 	}
+	if git {
+		out.unfolded, out.leaving = since, map[Id]bool{}
+	}
 	held := out.Files
 	out.Files = nil
 	for docKey, file := range names {
@@ -274,6 +365,9 @@ func (self *EvsRepo) readFileNames(ctx context.Context, refName []byte, git bool
 		current := changed[file.Path]
 		switch {
 		case since.gone(file.Path):
+			if git {
+				out.leaving[file.FileId] = true
+			}
 		case current == nil || current.Version <= file.Version:
 			delete(changed, file.Path)
 			out.Files = append(out.Files, file)

@@ -860,10 +860,15 @@ func (self *evsGitPublishUpdate) publishOnce(ctx context.Context, baseVersion ui
 		}
 		plan.gitExtras.signedImport = signedImport
 	}
-	var beforePost func(attempt *evsPushAttempt) error
+	signedTimeMs := int64(0)
+	beforePost := func(attempt *evsPushAttempt) error {
+		signedTimeMs = attempt.built.Statement.Push.GetTimeMs()
+		return nil
+	}
 	if onAttempt := self.args.OnAttempt; onAttempt != nil {
 		beforePost = func(attempt *evsPushAttempt) error {
 			push := attempt.built.Statement.Push
+			signedTimeMs = push.GetTimeMs()
 			baseChain, _ := EvsChainFromBytes(push.GetBaseChain())
 			if push.GetBaseVersion() == 0 {
 				baseChain = EvsChainStart(repo.repoId, self.refId)
@@ -878,6 +883,13 @@ func (self *evsGitPublishUpdate) publishOnce(ctx context.Context, baseVersion ui
 	pushId, reply, err := repo.sendSealedNoting(ctx, sealed, rebuilds, func(pushId Id) { self.pushIds[pushId] = true }, beforePost)
 	if err != nil {
 		return nil, err
+	}
+	if plan.RefKind == protocol.EvsRefKind_EVS_REF_SHARED && !self.tagRef && self.base == nil {
+		// its index files follow in a push of their own (repo_index.go), which this one never waits for or fails with
+		repo.client.noteGitPublished(ctx, &evsGitPublished{
+			repoId: repo.repoId, refId: self.refId, version: reply.GetVersion(), signedTimeMs: signedTimeMs, plan: plan, changes: self.changes,
+			source: self.objects, deletesRef: self.flags&uint32(protocol.EvsPushFlag_EVS_PUSH_DELETE) != 0,
+		})
 	}
 	return &EvsGitPublishResult{
 		PushId: pushId, Version: reply.GetVersion(), Shape: git.GetShape(), Flags: self.flags, Commits: self.commitOids,
