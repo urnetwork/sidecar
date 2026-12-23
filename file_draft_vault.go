@@ -121,17 +121,17 @@ func (self *filePersonDrafts) load(ctx context.Context, id Id) ([]byte, uint64, 
 
 // The direct path write commits exactly this version, with no queued
 // substitute that could race a newer checkpoint from another device.
-func (self *filePersonDrafts) replace(ctx context.Context, id Id, version uint64, data []byte) (uint64, error) {
+func (self *filePersonDrafts) replace(ctx context.Context, id Id, version uint64, data BlobSource) (uint64, error) {
 	repo, err := self.repo()
 	if err != nil {
 		return 0, err
 	}
-	if id == (Id{}) || len(data) > self.settings.DraftByteCount || version == 0 && data == nil {
+	if id == (Id{}) || data != nil && int64(self.settings.DraftByteCount) < data.Size() || version == 0 && data == nil {
 		return 0, ErrFileDraftChanged
 	}
 	write := &EvsPathWrite{Path: fileDraftPath(id), IfBaseVersion: &version, Remove: data == nil}
 	if data != nil {
-		write.Content = bytes.NewReader(data)
+		write.Content = data
 	}
 	result, err := repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{write}})
 	if err != nil {
