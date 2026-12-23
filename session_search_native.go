@@ -46,13 +46,6 @@ func (self *Sidecar) searchSessions(ctx context.Context, filter *SessionSearchFi
 	return result, err
 }
 
-// Checks that the current network and identity still own this record.
-func (self *Sidecar) sessionSearchDeviceMatches(network *Id, device Id) bool {
-	current := self.knownNetworkId()
-	identity := self.Identity()
-	return network != nil && current != nil && *current == *network && identity != nil && identity.SidecarId == device
-}
-
 // Checks held text in the selected runs under the session settings' budgets.
 func (self *SessionStorage) Search(ctx context.Context, filter *SessionSearchFilter) (*SessionSearchResult, error) {
 	result, _, err := self.search(ctx, filter, nil)
