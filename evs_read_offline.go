@@ -11,7 +11,8 @@
 //	         none read at a head a reseed lowered the ref's pin below, and none of a repo under prefix rules, whose
 //	         version is the rules' walk. Its chain's objects come from the cache and the mirror's own families, and it
 //	         is reconstructed and checked as an online read is, the receipt gate first, so nothing but the holder's
-//	         answer is taken on trust. EvsFileInfo.Offline names the holder and when the version was fetched. A Fresh
+//	         answer is taken on trust. A mail body is held to the erasures it was checked against as it was kept
+//	         (mail_read_erasure.go's cachedMailBodyChecked). EvsFileInfo.Offline names the holder and when the version was fetched. A Fresh
 //	         read asks for the holder's head, which no cache answers
 //	no wait  a caller that asks not to wait (EvsReadArgs.NoWait), an MCP tool among them, gets EVS_HOLDER_OFFLINE
 //	         naming the holder at once for content the cache lacks
@@ -314,9 +315,12 @@ func (self *EvsRepo) readCached(ctx context.Context, refId Id, args *EvsReadArgs
 	if err == nil {
 		defer content.Close()
 		err = self.checkMailRead(ctx, result, verified, content)
+		if errors.Is(err, ErrEvsHolderOffline) && cachedMailBodyChecked(args.Path) {
+			err = nil
+		}
 	}
 	if errors.Is(err, ErrEvsHolderOffline) {
-		// past the cache: the receipt gate's deposit, a mail read's erasures, a versionless version's gone row
+		// past the cache: the receipt gate's deposit, a raw mail segment's erasures, a versionless version's gone row
 		return nil, false, nil
 	}
 	if err != nil {
@@ -421,11 +425,12 @@ func (self *EvsRepo) cachedPinsMatchWithLock(refId Id, cached *evsCachedVersion,
 	if state == nil {
 		return false
 	}
-	if pin := state.refIdPins[EvsErasureRefId(self.repoId)]; pin != nil {
+	// a pin at version 0 says what no pin does, that nothing is erased: the first mail read of a repo leaves one
+	if pin := state.refIdPins[EvsErasureRefId(self.repoId)]; pin != nil && 0 < pin.Version {
 		if cached.erasureVersion != pin.Version || cached.erasureChain == nil || *cached.erasureChain != pin.Chain {
 			return false
 		}
-	} else if cached.erasureVersion != 0 || cached.erasureChain != nil {
+	} else if cached.erasureVersion != 0 {
 		return false
 	}
 	pin := state.refIdPins[refId]
@@ -434,6 +439,9 @@ func (self *EvsRepo) cachedPinsMatchWithLock(refId Id, cached *evsCachedVersion,
 	}
 	if record != nil {
 		current := state.reads[evsReadKey{refId: refId, path: cached.path}]
+		if record.EntryVersion == 0 {
+			return current == nil || current.EntryVersion == 0
+		}
 		if current == nil || current.EntryVersion != record.EntryVersion || current.CommitVersion != record.CommitVersion {
 			return false
 		}

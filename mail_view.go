@@ -820,6 +820,8 @@ func (self *MailView) segment(ctx context.Context, viewMonth *mailViewMonth, key
 
 // The verified tombstones of one source, brought up to date even for a cached page.
 // A transient read error withholds the page. Memory-only stores without an erasure ref have no tombstones.
+// Away from the store's holder (D-EVS-76) the page is masked by the tombstones this view read before, and is withheld
+// where it never read them or the device has since learned of one it did not read.
 func (self *MailView) readErased(ctx context.Context, repoId Id) (*mailErasedView, error) {
 	store := self.args.Mailbox
 	if repoId != self.args.MailboxId {
@@ -846,6 +848,14 @@ func (self *MailView) readErased(ctx context.Context, repoId Id) (*mailErasedVie
 	}
 	self.stateLock.Unlock()
 	_, err := mask.refresh(ctx, reader.Erasures)
+	if !errors.Is(err, ErrEvsHolderOffline) {
+		return mask, err
+	}
+	if learner, ok := store.(interface{ learnedErasureVersion() (uint64, error) }); ok {
+		if learned, learnErr := learner.learnedErasureVersion(); learnErr == nil && mask.holdsThrough(learned) {
+			return mask, nil
+		}
+	}
 	return mask, err
 }
 
