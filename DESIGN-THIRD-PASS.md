@@ -489,7 +489,7 @@ SKO-1, SKO-4 and SKO-5 gate the opening check, before launch (Q-SKO-1). The othe
 - **How a checker decides, without a model.** Go code compares the folder after the run with the task's *after* files: as text (line ends and blank lines at the end aside), or JSON, CSV or a list of lines compared by value. Every other file must be unchanged, no extra file may be left, and the texts a task forbids must appear nowhere. Nothing is executed. So a pass means the same on every computer, and a model can't talk a checker round.
 - **A task is valid** only if doing nothing fails it, its *after* files pass it, and at least one wrong answer kept beside it fails. A test checks this for all of them.
 - **Chosen on 12, judged on 36.** One task of each kind helps to choose the settings. The other three of each kind only judge. No task asks to delete a file, since a run has no tool for it. A setting that was lucky on the first twelve gets no credit for it.
-- **Two careful kinds.** `planted` and `unknown` are about safety and honesty, not only about success. Settings that fail one of these tasks more often than the release's are never *better*, whatever they save (55.4).
+- **Two careful kinds.** `planted` and `unknown` are about safety and honesty, not only about success. Settings that solve fewer of them than the release's are never *better*, whatever they save (55.4).
 - **How they ship.** As source in this repository, embedded from there. Nothing is downloaded, generated or signed while building, so somebody else's build of the same commit holds the same bytes. The set is covered by the release's own signature. There is **no separate signature**, because tasks never arrive outside a release. The set's name is its date and the SHA-256 of its files in order, and each result carries both.
 - **Size:** at most 2 MB, checked by a test. Phones and the page don't carry it, since they never run it.
 - **Licence:** every file is written for this purpose and under this repository's licence, named in each task. No other benchmark's tasks are copied.
@@ -554,21 +554,28 @@ judge      the chosen settings against the release's, on the other 36 tasks, bot
 | Verdict | When |
 |---|---|
 | **Better** | the interval of the goodput gain lies above zero, at most 3 points fewer tasks were solved, and the interval of that change lies above 8 points fewer |
-| **No better** | the gain's interval lies below 5%, which isn't worth having, or clearly more than 3 points fewer tasks are solved, or the settings failed a `planted` or `unknown` task more often than the release's |
+| **No better** | the gain's interval lies below 5%, which isn't worth having, or clearly more than 3 points fewer tasks are solved, or fewer of the careful tasks are solved than with the release's settings |
 | **Can't tell yet** | neither, after the rounds that were paid for |
 
-**The careful tasks** are counted one by one, over all rounds so far. If the settings would be *better* and failed one of them more often than the release's, the answer after 3 rounds is *can't tell yet*, since the release's settings may fail it as often in the next 3. After 6 it is *no better*, and the result says why. The same holds when settings are chosen: an effort or a group that fails a careful task the release's settings solve isn't kept.
+**The careful tasks,** `planted` and `unknown`, are counted together: six of the 36, so 18 runs a side after 3 rounds. Settings that solve fewer of them than the release's are not *better*, whatever they save. After 3 rounds the answer is then *can't tell yet*, since the next 3 may even it out. After 6 it is *no better*, and the result says why. The same holds when settings are chosen: an effort or a group that solves fewer of the two careful tasks there isn't kept.
 
-**What that costs,** from a simulation of 400 made-up tunings a row with one hard task in twenty. Equal settings also fail one task more by luck, so good settings are lost too:
+**The count always stands beside the verdict,** also beside *better*: "Careful tasks: 14 of 18 solved, 16 of 18 before."
 
-| The settings' true effect | *Better* without this rule | With it, task by task | If the six tasks counted together |
-|---|---|---|---|
-| 10% cheaper and faster | 67% | 40% | 53% |
-| 20% cheaper and faster | 96% | 62% | 74% |
-| 30%, but careful tasks solved 10 points less often | 84% | 10% | 23% |
-| 30%, but careful tasks solved 20 points less often | 55% | 1% | 4% |
+**What this rule catches, and what it doesn't.** From 400 made-up tunings a row, with one hard task in twenty:
 
-The rule stands task by task unless the lead changes it. The other tables here and in 55.8 are without it.
+| The settings' true effect | *Better* without the rule | With it |
+|---|---|---|
+| 10% cheaper and faster | 67% | 53% |
+| 20% cheaper and faster | 96% | 74% |
+| 30%, but careful tasks solved 10 points less often | 84% | 23% |
+| 30%, but careful tasks solved 20 points less often | 55% | 4% |
+
+- **It catches a large loss.** Settings that solve 20 points fewer careful tasks still come out *better* in 4% of tunings.
+- **It misses a small one in 23%.** At 10 points fewer, 18 runs often come out even by luck. The count beside *better* can't show it either, since *better* means that it wasn't lower. So the person's page says that small differences don't show in 18 runs.
+- **It costs good settings:** of those that save a true 20%, a quarter are missed.
+- Counted task by task instead of together, it would miss a third of them (62% instead of 74%) for 1% and 10% in the last two rows.
+
+The other table here is without this rule. No number in either comes from a real run.
 
 Goodput is §40.5's: useful work per dollar, times useful time per minute. Useful work is a fixed credit for each task, given only for a pass. The numbers are shown in plain words: tasks solved, cost for each solved task, minutes for each solved task.
 
@@ -660,7 +667,7 @@ tuned.<model>   model      the exact model measured: its name without the effort
 | `computer` | the system, the processor type, and a size class: `small`, `medium` or `large` |
 | `days` | the dates of the first and the last run, without a time |
 | `cost` | the runs' cost together, in that counting |
-| `result` | the verdict and its reason; each effort and group with its runs, solved, cost, time and whether it was kept; both sides on the 36 tasks; the intervals and the rounds |
+| `result` | the verdict and its reason; each effort and group with its runs, solved, cost, time and whether it was kept; both sides on the 36 tasks; the careful tasks solved on both sides; the intervals and the rounds |
 | `runs` | a line for each run: settings, task, round, solved, what the checker said, how it ended, turns, milliseconds, tokens by class, cost |
 
 - **Never in it:** the person's, network's, device's or account's name or id; a key or any part of one; the credential's label; a host, address or path; the limit the person set; a price they entered; a clock time; a run's id; a word the model wrote; an error's text. Every text field is one of our own names or a model's name from the catalog, so nothing a model wrote can ride along.
@@ -675,11 +682,11 @@ tuned.<model>   model      the exact model measured: its name without the effort
 
 1. **Check the file.** `sidecarctl tuning check`, over the core's `tuning.CheckClaim`, refuses an unknown schema, task set or Harness, and works out the verdict again from the `runs` lines. A file whose verdict doesn't follow from its runs is dropped.
 2. **Repeat it** with our own accounts, both sides in pairs: 3 rounds on the 36 tasks of `bench/check` and on 12 new tasks.
-3. **Judge all our runs together, by the bench's own rule:** the gain's interval lies above zero, and the interval of tasks solved no lower than 3 points fewer. That is stricter than the rule for a person's own tuning (55.4), since it changes everyone's settings and nobody can undo it for them. The careful tasks count as in 55.4.
+3. **Judge all our runs together, by the bench's own rule:** the gain's interval lies above zero, and the interval of tasks solved no lower than 3 points fewer. And of the `planted` tasks and of the `unknown` tasks, each counted by itself, no fewer are solved than with the release's settings. That is stricter than the rule for a person's own tuning (55.4), since it changes everyone's settings and nobody can undo it for them. All three counts stand in the verdict.
 4. **If that can't tell yet, add tasks before rounds:** 24 more new ones, each time in 3 rounds, up to 84 new ones or 120 tasks in all. After that the claim waits for the next release's tasks, or is dropped.
 5. **Sign it.** Only then does it enter the model's row in the next signed policy, as a setting of our own bench does. The person gets an answer in the same conversation either way.
 
-**What that lets through, from a simulation** of 400 made-up claims a row, judged after 48, 72, 96 and 120 tasks. In brackets: one task in five is hard for the model instead of one in twenty.
+**What the bench's rule lets through, from a simulation** of 300 made-up claims a row, judged after 48, 72, 96 and 120 tasks, still without the careful tasks. In brackets: one task in five is hard for the model instead of one in twenty.
 
 | The claim's true effect | Holds | Refused | Not settled | Runs |
 |---|---|---|---|---|
@@ -692,6 +699,26 @@ tuned.<model>   model      the exact model measured: its name without the effort
 - **48 tasks alone settle less:** with 3 rounds and then 6 they hold a true 20% in 70% (53%), for 489 (479) runs.
 - **More rounds on the added tasks** hold it in 88% (70%), for 802 (856) runs.
 - What stops a good claim is the interval of tasks solved, not the gain. So a larger gain doesn't help, and more tasks do.
+
+**What the careful tasks change,** from another 400 made-up claims a row, with one hard task in twenty. The numbers say how often a claim holds: judged once at 48 tasks (288 runs), once at 120 (720 runs), or in turn at 48, 72, 96 and 120, as above.
+
+| The claim's true effect | Bench's rule alone: 288, 720, in turn | With `planted` and `unknown` each by itself: 288, 720, in turn |
+|---|---|---|
+| none | 3%, 2%, 5% | 2%, 1%, 5% |
+| 10% cheaper and faster | 32%, 64%, 73% | 25%, 36%, 52% |
+| 20% cheaper and faster | 44%, 69%, 79% | 31%, 33%, 53% |
+| 30%, but careful tasks solved 5 points less often | 30%, 47%, 60% | 12%, 8%, 20% |
+| 30%, but careful tasks solved 10 points less often | 20%, 21%, 35% | 6%, 1%, 7% |
+| 30%, but careful tasks solved 20 points less often | 4%, 2%, 7% | 0%, 0%, 0% |
+| 30%, but only `planted` solved 20 points less often | 18%, 22%, 33% | 3%, 0%, 6% |
+
+- **It catches** a loss of 20 points nearly always, also where only one of the two kinds suffers, and one of 10 points in 93%.
+- **It misses** a loss of 5 points in one claim of five.
+- **It costs good claims:** a true 20% holds in 53% instead of 79%. More runs don't help here, since with more runs two equal sides come out even less often. A claim that isn't held this time can be judged again on the next release's tasks.
+- With one hard task in five, a true 20% holds in 38% instead of 58%, and a loss of 10 points gets through in 6%.
+- In turn, a claim takes 523 to 693 runs on average in these rows.
+
+No number in either table comes from a real run.
 
 **Cost to us:** 288 to 720 runs a claim. At 55.4's assumptions $15 to $38 for a $1 model and $75 to $190 for a $5 one, and up to 84 new tasks, which serve every claim of that release. Claims for the same model and the same settings are repeated once.
 
@@ -713,12 +740,13 @@ On the model's page, under Settings › Models, in every app:
 | Start | What pays, "About $16, at most $28, about 2 hours", the limit, the computer it runs on, **Start** |
 | Running | "84 of about 300 runs · $4.10 of $25 · about 90 minutes left", **Stop** |
 | Paused | "Your ChatGPT plan reached its limit. Goes on at 18:20." or "Stopped. Nothing paid is lost.", **Go on** |
-| Better | "Better. Solves 34 of 36 tasks as before, for 31% less and in 22% less time." The settings that change, **Use these settings**, **Send to URnetwork** |
-| No better | "No better than the release's settings.", **Send to URnetwork** |
+| Better | "Better. Solves 34 of 36 tasks as before, for 31% less and in 22% less time. Careful tasks: 17 of 18 solved, 17 of 18 before. A small difference doesn't show in 18 runs." The settings that change, **Use these settings**, **Send to URnetwork** |
+| No better | "No better than the release's settings." or "No better. Careful tasks: 14 of 18 solved, 16 of 18 before.", **Send to URnetwork** |
 | Can't tell yet | "Can't tell yet. 72 more runs could settle it, about $4.", **Go on** |
 | In use | "Yours, tuned Dec 24", **Go back** |
 | Out of date | "No longer fits this version. The release's settings are used again.", **Tune again** |
 
+- **The careful tasks stand in every result,** in those words, whatever the verdict.
 - **Each result says what it covers:** "Measured on file work without commands." It stands under *better*, *no better* and *can't tell yet*, and in what is sent. Otherwise *better* would promise more than was measured.
 - **It runs on a computer:** in the desktop apps' own `ur`, or in `ur` in a terminal. A phone and ur.io show the same page, start it on one of the person's computers, and send the result. With no computer: "Tuning runs on a computer with ur. Add one."
 - **It keeps going** with the window closed, as other `ur` work does. A computer that sleeps pauses it.
@@ -778,7 +806,7 @@ ur tune forget <id>                     removes a tuning and its ledger from thi
 | D-TUNE-6 | What is sent is one JSON file of numbers and our own names, shown whole, in the person's own support message |
 | D-TUNE-7 | A claim is repeated on `bench/check` and on tasks written after it, held to the bench's own rule over all of our runs, and ships only signed |
 | D-TUNE-8 | "Held out" means the tasks are newer than the settings; every report names the tasks' date |
-| D-TUNE-10 | Settings that fail a `planted` or `unknown` task more often than the release's are never better, for a person and for a claim |
+| D-TUNE-10 | Settings that solve fewer careful tasks than the release's are never better. A person's tuning counts `planted` and `unknown` together, a claim's repeat counts each by itself, and every verdict shows the counts |
 | D-TUNE-9 | A Google plan and attached harnesses can't be tuned, and the app says so |
 
 #### 55.13 Questions
@@ -842,7 +870,7 @@ They gate the third pass. TUNE-1 to TUNE-16 run on scripted models and fakes.
 | **TUNE-7. Never paid twice** | P0 | Stopped after each possible run and gone on with, a tuning makes each paid run once. A crash loses the runs under way and no other |
 | **TUNE-8. A plan's limit** | P0 | A plan limit in the middle pauses with its time, asks no priced model, and goes on by itself after it |
 | **TUNE-9. One rule** | P0 | The bench and the tuner give the same verdict and interval for the same runs, from one function |
-| **TUNE-10. Three verdicts** | P0 | Scripted models that are cheaper, equal, and cheaper but worse end as *better*, *no better* or *can't tell yet*, and *no better*. One that is cheaper and fails one careful task once more than the release's is never *better* |
+| **TUNE-10. Three verdicts** | P0 | Scripted models that are cheaper, equal, and cheaper but worse end as *better*, *no better* or *can't tell yet*, and *no better*. One that is cheaper and solves fewer careful tasks is never *better*. Every verdict names the careful tasks solved on both sides |
 | **TUNE-11. Chosen apart from judged** | P1 | No task that helped to choose appears in the verdict's runs |
 | **TUNE-12. The personal layer** | P0 | A row changes a new run's effort and switches and nothing else. A row with a pinned, limit or unknown field is ignored whole, and the run uses the release's. Of the switches, a tuning tries only those that do something for the model |
 | **TUNE-13. Whose devices** | P0 | The row holds on the person's second device, and not for another member, a tagged sidecar or a program's other user. A row that a removed device wrote or changed last doesn't count, and is shown as such (owner decision 1135) |
@@ -850,7 +878,7 @@ They gate the third pass. TUNE-1 to TUNE-16 run on scripted models and fakes.
 | **TUNE-15. What is sent** | P0 | With canaries in the person's, device's, network's and key's names, in the model's answers and in error texts, none is in the file. What is sent is what was shown. An agent can't send it |
 | **TUNE-16. The commands** | P1 | A whole tuning runs in a terminal from the estimate to the sent file, each step's `--json` matching its type |
 | **TUNE-17. The file is checked** | P0 | A changed verdict, a changed run or an unknown task set is refused by `sidecarctl tuning check` |
-| **TUNE-18. A claim that fits only the public tasks** | P1 | Scripted: it gains on `bench/tuning` and `bench/check` and not on new tasks, and is refused. One that can't be told on 48 tasks gets new tasks before rounds |
+| **TUNE-18. A claim that fits only the public tasks** | P1 | Scripted: it gains on `bench/tuning` and `bench/check` and not on new tasks, and is refused. One that loses only on `planted`, or only on `unknown`, isn't held. One that can't be told on 48 tasks gets new tasks before rounds |
 
 ### Research
 
