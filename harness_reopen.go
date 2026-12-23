@@ -16,6 +16,7 @@
 //	          an older run with unsalted system text records a salt in a new system message patch before it can call
 //	claim     a daemon that crashed, or an app its system ended, finds its own session claim still standing, which
 //	          lapses once its term has passed with no renewal (§7.10, QD-1759): the runs it holds are tried again then.
+//	          A run whose claim cannot be read yet is tried again too.
 //	          A run another device holds is not waited for
 //	inbox     a reopened agent's messages its runs have not taken wait in its inbox (§20.7's where agents wait row);
 //	          taking them is SKILL's delivery into the Harness (AgentsClient.Untaken), which installs through
@@ -383,40 +384,43 @@ func (self *Harness) openRunClosed(agent *harnessAgent) {
 // Takes up each run the registry holds that this Harness has not open, as the file header says: the agents it reopened,
 // and the first error among those it could not, which stay registered.
 func (self *Harness) Reopen(ctx context.Context) ([]HarnessAgent, error) {
-	reopened, _, err := self.reopenRegistered(ctx)
+	reopened, _, _, err := self.reopenRegistered(ctx)
 	return reopened, err
 }
 
-// Takes up the registered runs, and again after each term of a session claim while this device's own earlier claim
-// holds one of them (the file header's claim row). Once it waits, a claim it cannot read is asked for again as well,
-// so a lost connection does not end the wait. The error is the last pass's, or ctx's.
+// Takes up the registered runs, and again while a run may yet be taken up: after each term of a session claim where this
+// device's own earlier claim holds one, and sooner where a claim could not be read (the file header's claim row). That
+// is a first pass before the device has read its network's log, as a page's is as it opens, or a lost connection. The
+// error is the last pass's, or ctx's.
 func (self *Harness) reopenAsClaimsLapse(ctx context.Context) error {
-	waiting := false
 	for {
-		_, claimed, err := self.reopenRegistered(ctx)
-		waiting = claimed || waiting && errors.Is(err, ErrSessionClaimUnavailable)
-		if !waiting {
+		_, claimed, unread, err := self.reopenRegistered(ctx)
+		wait := self.settings.SessionClaimDuration
+		if unread {
+			wait = self.settings.SessionClaimTimeout
+		} else if !claimed {
 			return err
 		}
 		select {
-		case <-self.clock.After(self.settings.SessionClaimDuration):
+		case <-self.clock.After(wait):
 		case <-ctx.Done():
 			return ctx.Err()
 		}
 	}
 }
 
-// One pass of Reopen, and whether a run was refused for this device's own earlier claim.
-func (self *Harness) reopenRegistered(ctx context.Context) ([]HarnessAgent, bool, error) {
+// One pass of Reopen, whether a run was refused for this device's own earlier claim, and whether one's claim could not be
+// read.
+func (self *Harness) reopenRegistered(ctx context.Context) ([]HarnessAgent, bool, bool, error) {
 	if self.openRuns == nil || self.runReader == nil {
-		return nil, false, nil
+		return nil, false, false, nil
 	}
 	runs, err := self.openRuns.List()
 	if err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	reopened := []HarnessAgent{}
-	claimed := false
+	claimed, unread := false, false
 	var firstErr error
 	for _, run := range runs {
 		agent, err := func() (*harnessAgent, error) {
@@ -431,6 +435,9 @@ func (self *Harness) reopenRegistered(ctx context.Context) ([]HarnessAgent, bool
 			if self.sessionClaims.heldByThisDevice(err) {
 				claimed = true
 				self.log.Infof("[harness]a run is reopened once its session's claim lapses")
+			} else if errors.Is(err, ErrSessionClaimUnavailable) {
+				unread = true
+				self.log.Infof("[harness]a run is reopened once its session's claim can be read")
 			} else {
 				self.log.Warningf("[harness]a run was not reopened")
 			}
@@ -450,7 +457,7 @@ func (self *Harness) reopenRegistered(ctx context.Context) ([]HarnessAgent, bool
 			}
 		}
 	}
-	return reopened, claimed, firstErr
+	return reopened, claimed, unread, firstErr
 }
 
 // One run reopened under its agent and run: its nodes read back and restored, its downtime counted.
