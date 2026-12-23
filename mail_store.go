@@ -485,6 +485,11 @@ func (self *mailEvsStore) Erasures(ctx context.Context, afterVersion uint64) ([]
 	return self.repo.ReadErasures(ctx, afterVersion)
 }
 
+// Every erasure this device knows of, as its cache keeps them while the holder is away (offline), or offline itself.
+func (self *mailEvsStore) cachedErasures(offline *EvsHolderOfflineError) ([]*EvsErasure, error) {
+	return self.repo.cachedErasures(offline)
+}
+
 // The erasure ref's version this device last verified, 0 where it learned of no ERASE: the evidence the offline cache
 // holds a read against (evs_read_offline.go). It asks no server.
 func (self *mailEvsStore) learnedErasureVersion() (uint64, error) {
