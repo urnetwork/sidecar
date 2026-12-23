@@ -29,6 +29,7 @@ type AgentAttachedRun struct {
 	WhenBusy   string             `json:"when_busy,omitempty"`
 	Dir        string             `json:"dir,omitempty"`
 	ReadOnly   bool               `json:"read_only,omitempty"`
+	Program    string             `json:"program,omitempty"`
 	Device     string             `json:"device,omitempty"`
 	Label      string             `json:"label,omitempty"`
 	Place      int                `json:"place,omitempty"`
@@ -54,11 +55,11 @@ func (self *AgentAttachedRun) accepts(field string) bool {
 	}
 	switch self.Op {
 	case "request":
-		return slices.Contains([]string{"model", "effort", "task", "offer", "refs", "when_busy", "dir", "read_only"}, field)
+		return slices.Contains([]string{"model", "effort", "task", "offer", "refs", "when_busy", "dir", "read_only", "program"}, field)
 	case "queued":
 		return field == "device" || field == "label" || field == "place" || field == "reason"
 	case "started":
-		return field == "path"
+		return field == "path" || field == "reason"
 	case "progress":
 		return field == "state" || field == "tool" || field == "text" || field == "notice"
 	case "prompt":
@@ -97,6 +98,11 @@ func (self *AgentAttachedRun) valid(settings *SkillSettings) bool {
 				return false
 			}
 		}
+		if self.Program != "" {
+			if _, err := parseAgentCardId(self.Program, "program", false); err != nil {
+				return false
+			}
+		}
 		sidecar, session, ok := strings.Cut(self.Offer, "/")
 		_, err := parseAgentCardId(sidecar, "offer", false)
 		return ok && err == nil && word(session) && !strings.Contains(session, "/") && word(self.Model) && word(self.Effort) &&
@@ -107,7 +113,8 @@ func (self *AgentAttachedRun) valid(settings *SkillSettings) bool {
 		return word(self.Device) && word(self.Label) && 1 <= self.Place && self.Place <= settings.Attached.QueueMaxCount &&
 			(self.Reason == "" || word(self.Reason))
 	case "started":
-		return word(self.Path)
+		// why a new session took the run, given for that alone (§34.11)
+		return word(self.Path) && (self.Reason == "") == (self.Path != AttachedNewSessionPath) && (self.Reason == "" || word(self.Reason))
 	case "progress":
 		return (self.State == "working" || self.State == "waiting") && (self.Tool == "" || word(self.Tool)) &&
 			slices.Contains([]string{"", "cannot stop", "after the turn", "starts after the next turn"}, self.Notice)
@@ -157,7 +164,7 @@ func parseAttachedRun(data []byte, settings *SkillSettings) (*AgentAttachedRun, 
 		return nil, invalid
 	}
 	for name, value := range members {
-		if !run.accepts(name) || value.Kind() == 'n' || (name == "when_busy" && run.WhenBusy == "") {
+		if !run.accepts(name) || value.Kind() == 'n' || name == "when_busy" && run.WhenBusy == "" || name == "program" && run.Program == "" {
 			return nil, invalid
 		}
 	}

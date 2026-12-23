@@ -3123,6 +3123,14 @@ endpoint   the enclave's SSH server, outside the agents' container, verifies the
            (§11.10), never starting it in the container
 ```
 
+**One session at this device's terminal.** `ur harness rpc [--session <id>|--new]` run on the device itself is relayed by its daemon to the Harness of the network named, under these rules:
+
+- **Whose lines.** Only what the person types at the terminal, with no harness process among `ur`'s ancestors. Piped lines, and lines under a harness, are an unknown run's: the handshake is refused with the reason, as the management mode refuses them, so a program on the device drives no session of the person's.
+- **Which session.** `--session` takes the id of an open session's run, never a name or an agent's id. With `--new`, or with neither, a session opens on the default model with the open threads of the folder the command ran in. It closes with the link if nothing was asked of it; once something was, it stays open for `--session` to reach again.
+- **What it shows.** The same as the link shows another device: `get_messages` answers the recorded user and assistant text with secrets and personal data taken out, `get_tree` answers a run's nodes without their text, and events come without approvals, payments, input dialogs or attestations. None of those can be answered here.
+- **What it does.** `prompt` starts a run, and while one goes on it is refused unless `streamingBehavior` says `steer` or `followUp`. `set_model` takes Pi's `provider` and `modelId`, the catalog name being the two joined. `compact` answers when it is done, and an abort sent meanwhile still reaches it. `switch_session` takes an open session's id as its `sessionPath`; `fork` takes a node of `get_tree` as its `entryId`; `fork` and `clone` start a new session under §24.7's rules. After each of the three the link's later commands reach the session it moved to, and events are asked for anew.
+- **What it refuses.** A member a command does not take here, `images` among them, fails the command and is named, so nothing asked for is left out in silence. The session goes on after a failed command.
+
 Approvals an enclave's agent needs reach the person's approval-capable devices through DESIGN §16.6's channel, never through the attach link, so an attacher cannot approve by sending an RPC line. A Claude Code or Codex session in an enclave has no RPC mode: the person reaches it through a terminal (`ur enclave ssh`), and its runs are recorded by `ur install` inside the enclave, as on any machine. An import's harness is the exception: its enclave's Harness drives it through the harness's documented headless interface, `claude -p` with stream-json in and out and a permission-prompt tool, or Codex's app-server, as a harness agent whose events it renders as its own, so the person talks to an import by its name from any surface, a terminal staying open to them through `ur enclave ssh` (§43.11).
 
 **Own devices as remote harnesses** (CO-48). The person's own devices show up as remote harnesses just as enclaves do, with nothing special added: each untagged device of theirs that runs `ur daemon` answers this attach on its overlay address, `ur harness rpc` in both modes and no other exec, its daemon's SSH endpoint joining the exec to the daemon's Harness as an enclave's server does, under the same `who` rule and origin checks; a shell there, `ur ssh serve`, stays Later (Q-SSH-1). Every app lists the person's remote harnesses, enclaves and devices, through one standard view controller in the sdk (`RemoteHarnesses()`, §15.3): the list, each harness's state and agents and whether this device may reach it, and its attach, which every app's screen binds and whose screens DESIGN-UI.md defines. ur.io's page Worker uses the same one, attaching over C4 (Q-HARN-13). On a Community network with no store indexer ([owner decision 816](DESIGN.md#od-816)), a device attaches to the harnesses its own island admits, the enclaves it admitted among them, and to the harness of a device paired with it (DESIGN §7.9's pairing; the decision's answer 19): pairing has each island admit the other device in its own config, so the paired device's daemon takes the attach as any admitted device's, under the `who` rule of its own island's policy, the receiving island's, and the attacher reads the run's earlier turns over the link (`get_messages`, `get_tree`), its own vault holding none of them. Between unpaired islands the device stays unadmitted, and the one session they hold carries the listeners ask and its dials alone, refusing an attach that only api's client list would vouch for (DESIGN §8's D-ACL-28, §6.4's D-PROTO-25). So `RemoteHarnesses()` lists a paired device's harness as reachable while it is online and an unpaired device's as not reachable, with pairing and a store indexer as the ways to reach it, until a store indexer joins them in one store, which retires the pairings. An approval a remote harness's agent needs reaches the person's approval-capable devices as above, ur.io's among them (CO-48).
@@ -3228,6 +3236,8 @@ record     each command enters the receiving run's record with its origin, and e
 **Both sides.** The link carries control and the live view: prompts, steering, aborts, state, and every event, which the person's devices show under the enclave. Threads carry the work: the agent reports back in the prompt's thread with `agent_send` when it is done, blocked or unsure, and the report reaches its addressee whether the link is up or the phone asleep (CF-10). A prompt that carried the person's request (`reply_to`, the member's `me`) is answered to the person's side of the thread (§20.7), so the report shows on each of the person's devices without waking the asking bot, which learns that the work ended from the agent's stub (state, exit), which does not taint, and reads the report only when the person asks; any other report wakes its asker. A remote child given no thread reports to its parent, opening one in the parent's inbox, and an agent prompted with no thread and no parent reports to its member's `me`. The sidecar skill teaches each side its part (§20.9): the local profile to manage, the enclave profile to be managed. A prompt from a run counts toward its receiver's wakes (§20.7), so two agents cannot drive each other without end. Nothing here adds to what a server sees: the link is connect's Required-mode ciphertext over the overlay (§12), and threads are EVS ciphertext (IC-2).
 
 **Another member's enclave.** Its agents' status, summaries and conversations are its sponsor's owner-bound record (owner decision 126), so another member manages it only with the sponsor's consent: a requested `ssh` grant naming that member, which the sponsor's consented device approves (`autogroup:dst-owner`, DESIGN §8.8) and the enclave's SSH server checks (§12.5); an admin's rule alone admits no one. Since CO-43 the enclave also holds everything its sponsor's devices hold, so such a grant never reaches `root` (§12.5), and what another member's command has a run read of the sponsor's goes back to that member only by the sponsor's kind 24 (7.8). With it, the other member lists, prompts, steers, waits on and stops the enclave's agents but never launches one, and its prompts, steers and stops spend the sponsor's budget, since the enclave's agents run on it; their reports back to that member's agents are kind 24 from the enclave's runs (7.8) (Q-HARN-9).
+
+**Asking another member.** The person asks with `ur harness request --device=<device>`, confirmed on /dev/tty, or in an app, and the request is QD-2084's: one device or agents' enclave by its sidecar id, one end, `ssh` alone. Its owner gives them the id, which `ur harness register-key` shows on it, since nothing lists another member's devices. The end is `--for` from now, an hour by default as any requested grant's (DESIGN §8.6). A request that stands is gone on with whatever end is named again, so its owner is asked once. The person reads where it stands, in the same words in each place: `waiting`; `approved`, the network not having taken the grant in yet; `granted`, until its end; `refused`, which stands until the end first asked for, so no one is asked again and again until they give in; `no_rule`, where the network's rules let nobody ask this from here, or not for so long; or `none`. An owner's approval becomes the grant when the person who asked next looks, which is one more act of theirs and never an agent's: a call from a run, a harness's process or an unconfirmed connection is refused, and the web app's worker has no such operation. A grant the owner takes back reads `none`, and asking again needs a new approval. Once granted, management opens by the name `device:<id>` (`SidecarHarness.Manage`).
 
 **What a tainted run pays.** A managing agent that has read a remote answer is tainted, so its next prompt into an enclave that reaches the internet waits for approval (kind 24), which the device's safety classifier gives first in auto mode for the member's own enclave (§27.4): in such an enclave the receiver's taint stops nothing its `bash` sends. The design spends that wait only where the bot has read: `harness_list`'s stubs and the person's view of events do not taint; reports on the person's requests go to the person's side of the thread, not into the bot's context (Both sides, above); the person's own prompts, typed in the app or `ur harness`, never wait; and an enclave whose egress is `none`, and that no rule lets dial another device's services (7.8, §26.7), takes a tainted run's prompt without approval, as untrusted input. A bot that reads remote answers for the person still asks at its next such prompt, which 7.16 counts as a risk. An enclave whose egress is `none` sends nothing to the internet itself, but it writes into the network; its runs that took the prompt are tainted, so their own sends onward pass kind 24 in a Harness that sits outside its agents' container (§11.10), and the daemon marks the enclave, so an `egress_change` (DESIGN kind 5) that later moves it off `none` shows that it took tainted input there (§16.3's field 49). What its runs write waits behind 7.8's hold before an enclave that reaches the internet reads it.
 
@@ -3407,7 +3417,7 @@ A tainted run’s request and steer are outward kind 24 under rule 17. Count MCP
 
 ```text
 request  {"op":"request", "model", "effort", "task" (markdown, at most 32 KiB), "offer", "refs"?, "when_busy"?,
-         "dir"?, "read_only"?}: §7.10's prompt; when_busy is auto, new_session or queue, auto by default; dir is
+         "dir"?, "read_only"?, "program"?}: §7.10's prompt; when_busy is auto, new_session or queue, auto by default; dir is
          the folder the run works in, the session's own by default; read_only sends it in the harness's
          read-only mode where it has one (§34.11)
 queued   the session is busy, a turn in progress or a run ahead of it, and the run starts no new session
@@ -3431,16 +3441,16 @@ refused  the reason in words: not one of the person's own devices, no such offer
 
 | Operation | Members and meaning |
 |---|---|
-| `request` | `model`, `effort`, `task`, `offer`, optional `refs` inside the request, and optional `when_busy`, `dir` and `read_only`. |
+| `request` | `model`, `effort`, `task`, `offer`, optional `refs` inside the request, and optional `when_busy`, `dir` and `read_only`. A person's own request may name the `program` it is work of, a 32-hex id, which decides only whether the run queues behind that program's work (§34.11). An agent's request leaves it out: its card says it. |
 | `queued` | `device`, `label`, `place`, optional `reason`. Show why the run queued under §34.11. Omit `reason` where its sender chose Queue. |
-| `started` | `path`. Show why that delivery was chosen under §34.11. |
+| `started` | `path`, and with the path `new-session` alone the required `reason`. Show why that delivery was chosen under §34.11. |
 | `progress` | `state` (working or waiting), optional `tool`, `text` and `notice` (cannot stop, after the turn, starts after the next turn). Keep tool output out of progress. |
 | `prompt` | `tool`, `text` and `at` (relay or session). |
 | `answer` | `prompt` and `decision` (allow or deny) for that one prompt. |
 | `steer` | `mode` (steer or follow_up) and `text`. |
 | `stop` | No other member. Withdraw before start or stop where the harness supports it. |
 | `result` | `text`, `stop_reason` and optional `limit`. Close the thread. |
-| `refused` | `code` and `reason`. |
+| `refused` | `code` and `reason`. `no_folder`: the device has no folder `dir` names. `no_new_session`: the open session can't take the run as asked, and no session of its own could start (§34.11). |
 
 A run arriving while the person is using the session goes as its sender picks, `when_busy` (§34.11, Q-PAR-1; CO-68): New session, Queue, or Auto, the default, which starts a new session only for separate work, not a follow-up of the session's current work, that works in another folder or is sent read-only. At most 2 extra sessions that sidecar started run at a time per device, and a new session starts only where the harness documents a way. A run that queues waits until the session is idle, as the owner decided (Q-HARN-18): "The run queues and starts when the session finishes its current work." The card says which and why, with one tap to switch; a queued run shows waiting, with the device and session named, and may be withdrawn at any time before it starts. The device tells the session is idle by what the harness reports: Codex's `thread/status/changed`, Claude Code's Notification hook's `idle_prompt`, and every harness's end-of-turn hook. Runs from runs count toward §20.7's wakes, at most 20 an hour and 5 for one asking device, so two agents cannot keep a session busy for each other.
 
@@ -5788,9 +5798,10 @@ By inference, this is about one person's full time from M12 and one and a half f
 | Command | Does |
 |---|---|
 | `ur harness [--agent <name>] [--model <name>] [--task <type>] [--enclave <name>] [--json]` | a Harness in the terminal, or attached to an enclave's (§7.11); `--model` takes a model or a combination id, a worker with its mentor or fallback (§40.7), and `--task` the run's task type, else the console's For row, which starts on the type last chosen on this device (§40.6) |
-| `ur harness rpc [--session <id>\|--new]` | Pi's RPC on stdio; what attach runs over SSH (§7.10) |
+| `ur harness rpc [--session <id>\|--new]` | Pi's RPC on stdio for one session, an open one by its id or, with `--new` or neither, a new one; on this device only for what its person types at the terminal; what attach runs over SSH (§7.10) |
 | `ur harness rpc --manage` | the whole Harness on stdio: Pi's prompt, steer, follow_up, abort, get_state and get_messages, each naming its agent, and `ur_list_agents`, `ur_launch_agent`, `ur_subscribe`, `ui_response`, `ur_deadline`, `ur_questions`, `ur_answer_question` and `ur_continue`; what management runs over SSH, which the enclave's SSH server joins to the Harness outside the agents' container (§7.10) |
 | `ur harness ls [--enclave <name>] [--live] [--json]` | the person's Harnesses, this device's and each enclave's, with each agent's model, state and newest summary (`harness_list`, §7.10); summaries printed as `ur agents` prints prose (DESIGN §16.11) |
+| `ur harness request --device=<device> [--for=<duration> \| --status]` | asks another member to let this person manage the agents on that device, or says where the request stands and, once granted, lists its agents by id and state (§7.10); read from /dev/tty and refused to a caller with a harness process among its ancestors; exits 1 until it is granted |
 | `ur harness export <run>` | the run as Pi JSONL v3, every node and part: `ur record export --run <id> --bodies` under RECORD.md section 9's rules, confirmed on /dev/tty or in an app and recorded as a `disclosure` entry first (§24.6) |
 | `ur harness runs [--agent <a>] [--size]` | a member's runs with their sizes, per agent and per enclave, blobs apart (§24.10) |
 | `ur harness show <run> [--call <n>]` | a run's tree, or one call's rebuilt context, printed only to a terminal and otherwise as stubs, first tainting each run its process ancestry binds (§24.6) |
@@ -5947,6 +5958,7 @@ func (self *SidecarHarness) Manage(harness string) error                       /
 func (self *SidecarHarness) Launch(harness string, specJson string) (string, error) // ur_launch_agent
 func (self *SidecarHarness) Watch(harness string, optionsJson string) error   // ur_subscribe's agents, level
 func (self *SidecarHarness) Unmanage(harness string)                           // closes the management link
+func (self *SidecarHarness) RequestManagement(device string, expiresMillis int64) (string, error) // asks another member (§7.10): JSON device, state, expires_ms, approval_id; 0 only reads
 func (self *SidecarHarness) AddListener(listener SidecarHarnessListener) Sub       // OnEvent(json)
 func (self *SidecarHarness) RespondUi(requestId string, responseJson string) error // declines a disclosure, never acknowledges one (§2.8)
 func (self *SidecarHarness) Runs(filterJson string) (string, error)            // runs, their sizes and trees (§24.10)
@@ -13235,6 +13247,35 @@ told      the card says which happened and why, with one tap to switch, "Start n
           in another folder"; a new session's progress, steer and stop are its path's (§7.12)
 record    the new session is recorded as any session of that harness is, through its hooks and transcript
           (§24.8), its first entry naming the run's thread
+```
+
+**How a second session runs.** What the choices above leave open, each read the narrow way:
+
+```text
+where     in the folder the run works in, dir or else the busy session's own, its links resolved; sidecar makes
+          no checkout for it; a dir the device doesn't have refuses the run, no_folder
+apart     a run the open session can't take as its sender asked, to only read where that session may write, or
+          to work in another folder, never enters it: with that session idle too, it gets a session of its own,
+          and where none can start it is refused, no_new_session, not run some other way
+widening  the harness itself says which folder and which permission mode it opened; anything but the busy
+          session's own mode, or its read-only mode, is closed before a word of the run is handed over, and so
+          is a session whose busy one narrowed meanwhile; a busy session whose mode isn't known starts none
+waiting   a run held back by the limit alone starts when an extra session ends; one its sender queued, which the
+          open session can't take, starts once that session is idle and the device has a place
+program   a run's program is what the sending agent's card says, or for the person the request's program member;
+          it decides only what queues
+prompts   relayed to the device that asked; one nobody answers in time is denied and the run told, since the
+          session has no terminal to leave it at (K-124)
+record    the session's own start hook binds its record, and the run's entry is sealed there before the run's
+          text is handed over; a harness whose hooks report no session start, Codex and Grok today, therefore
+          starts none, and its runs queue
+once      an open that fails has sent nothing and refuses the run; a hand-over whose outcome is unknown ends it,
+          delivery_unknown, and is never repeated
+ends      with the run, or with the open session it was started beside; it is offered to nobody and takes no
+          other run
+release   a path of its own, new-session, in the delivery manifest, one row a harness version, closed until a
+          live run of that version passes; Codex, Claude Code, Antigravity and Gemini CLI have rows, all open
+          now, and Copilot CLI and Grok have none
 ```
 
 ### 34.12 Seen, measured and taught
