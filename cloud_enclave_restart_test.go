@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -46,6 +48,20 @@ func (self *testCloudEnclaveDaemonWorld) admitted(t *testing.T, stackId Id) *Clo
 		self.admit.net.mustPost(self.admit.device, bridge.SignedType_SIGNED_INDEXER_SET, designation)
 	}
 	return finished.Record
+}
+
+// The stack's record names machineType from here on.
+func (self *testCloudEnclaveDaemonWorld) onMachine(t *testing.T, stackId Id, machineType string) {
+	t.Helper()
+	read, err := self.stacks.Read(t.Context(), stackId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := cloneCloudStackRecord(read.Record)
+	record.MachineType = machineType
+	if _, err := self.stacks.Write(t.Context(), read, record); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // The VM's next boot enrolls as another sidecar, which label names.
@@ -87,6 +103,17 @@ func TestCloudEnclaveRestartIsTheNextIncarnation(t *testing.T) {
 		world := newTestCloudEnclaveDaemonWorld(t, role)
 		first := world.finished(t, kind)
 		posted, invites := len(world.posted(t)), world.minter.count()
+		if kind == CloudKindAgentsEnclave {
+			// its sponsor approved a direct for the incarnation that runs
+			read, err := world.files.Read(t.Context(), *first.EnclaveId)
+			if err != nil || read.File == nil {
+				t.Fatalf("the member's file %+v, %v", read, err)
+			}
+			read.File.Egress, read.File.EgressOffEffectKey = string(EnclaveEgressDirect), strings.Repeat("5e", 32)
+			if _, err := world.files.Write(t.Context(), read, read.File); err != nil {
+				t.Fatal(err)
+			}
+		}
 
 		world.enrollNext(t, "second "+kind)
 		restarted, err := world.currentWizard().Restart(t.Context(), first.StackId)
@@ -144,6 +171,9 @@ func TestCloudEnclaveRestartIsTheNextIncarnation(t *testing.T) {
 		if last := read.File.Incarnations[1]; last.Incarnation != 2 || last.Step != EnclaveStepRunning || *last.SidecarId != world.enrolled.SidecarId ||
 			read.File.Name != first.Name {
 			t.Fatalf("the member's file's last incarnation %+v", last)
+		}
+		if read.File.Egress != string(EnclaveEgressAuto) || read.File.EgressOffEffectKey != "" {
+			t.Fatalf("the direct outlived its incarnation: %s, %q", read.File.Egress, read.File.EgressOffEffectKey)
 		}
 	}
 }
@@ -248,13 +278,15 @@ func TestCloudEnclaveRestartKeepsTheVmsImage(t *testing.T) {
 	if parsed, err := ParseEnclaveBootstrap(bootstrap, DefaultEnclaveFormatSettings()); err != nil || parsed.GetImageVersion() != own.GuestVersion || parsed.GetIncarnation() != 2 {
 		t.Fatalf("B %v, %v", parsed, err)
 	}
-	// this device could not check what the image shows on Google's SEV-SNP machines, which the stack's is by its type
+	// this device could not check what the image shows on Google's SEV-SNP machines
 	unpin := testPinShielded(world.verify.provider, own)
+	world.onMachine(t, first.StackId, "n2d-standard-2")
 	if _, err := world.currentWizard().Restart(t.Context(), first.StackId); CloudErrorCode(err) != CloudCodeEvidence ||
 		!strings.Contains(err.Error(), "no signed measurements") {
 		t.Fatalf("an SEV-SNP machine started with no release source: %v", err)
 	}
 	unpin()
+	world.onMachine(t, first.StackId, first.MachineType)
 	world.verify.provider.Profiles = []*ComputePolicyProfile{&newer}
 	if _, err := world.currentWizard().Restart(t.Context(), first.StackId); CloudErrorCode(err) != CloudCodeEvidence ||
 		!strings.Contains(err.Error(), "no longer pins the image") {
@@ -294,6 +326,235 @@ func TestCloudEnclaveRestartInterruptedAfterEvidenceTakesTheNextNumber(t *testin
 	finished := world.admitted(t, first.StackId)
 	if finished.Incarnation != 3 || finished.Prior != nil {
 		t.Fatalf("the enclave after two restarts: %+v", finished)
+	}
+}
+
+// The decision verdict on the request a next incarnation waits for, taken by the inbox.
+func (self *testCloudEnclaveDaemonWorld) decide(t *testing.T, waiting *CloudCreateResult, verdict protocol.ApprovalVerdict) {
+	t.Helper()
+	request := self.approvals.pendingRequest(&ApprovalPendingError{ApprovalId: *waiting.Record.ApprovalId})
+	uses := uint32(0)
+	if verdict == protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE {
+		uses = 1
+	}
+	if _, err := self.approvals.inbox.Receive(t.Context(), self.approvals.decision(request, self.approvals.spend.phone,
+		protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, verdict, uses)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Every request waits for a decision from now on, where the world's gate takes each as approved.
+func (self *testCloudEnclaveDaemonWorld) askPerson(t *testing.T) {
+	t.Helper()
+	t.Cleanup(self.admit.sidecar.InstallGate(self.approvals.gate))
+}
+
+// The record the vault holds of the stack.
+func (self *testCloudEnclaveDaemonWorld) stackRecord(t *testing.T, stackId Id) *CloudStackRecord {
+	t.Helper()
+	read, err := self.stacks.Read(t.Context(), stackId)
+	if err != nil || read.Record == nil {
+		t.Fatalf("the stack's record: %+v, %v", read, err)
+	}
+	return read.Record
+}
+
+// A request waits for the person while its machine is resized: no decision on it can start the enclave any more, so
+// going on with it says to ask again, and asking again names the new machine under the next number.
+func TestCloudEnclaveRestartAsksAnewOnceItsMachineChanged(t *testing.T) {
+	world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS)
+	first := world.finished(t, CloudKindAgentsEnclave)
+	world.askPerson(t)
+	wizard := world.currentWizard()
+	waiting, err := wizard.Restart(t.Context(), first.StackId)
+	if err != nil || waiting.Pending != "approval" {
+		t.Fatalf("the restart: %+v, %v", waiting, err)
+	}
+	if _, err := wizard.Resize(t.Context(), first.StackId, "cpu-4", 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := wizard.Create(t.Context(), &CloudCreateParams{StackId: &first.StackId}); CloudErrorCode(err) != CloudCodeConflict ||
+		!strings.Contains(err.Error(), "ask again") {
+		t.Fatalf("a request for another machine went on: %v", err)
+	}
+	again, err := wizard.Restart(t.Context(), first.StackId)
+	if err != nil || again.Pending != "approval" || *again.Record.ApprovalId == *waiting.Record.ApprovalId || again.Record.Incarnation != 3 ||
+		again.Record.Prior.SidecarId != *first.SidecarId {
+		t.Fatalf("the restart asked again: %+v, %v", again, err)
+	}
+	action, err := ParseStoredCanonicalAction(again.Record.EnclaveAction)
+	if err != nil || action.Action.GetEnclave().GetShape() != "cpu-4" || action.Action.GetEnclave().GetIncarnation() != 3 {
+		t.Fatalf("the second request: %v, %v", action, err)
+	}
+	if world.adapter.count("restart") != 0 {
+		t.Fatal("a restart no one approved reached the VM")
+	}
+}
+
+// A request the person withdraws is no approval and no obstacle: the record goes back to the incarnation that runs, and
+// the next restart asks again.
+func TestCloudEnclaveRestartWithdrawnLeavesTheEnclaveRunning(t *testing.T) {
+	world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS)
+	first := world.finished(t, CloudKindAgentsEnclave)
+	world.askPerson(t)
+	wizard := world.currentWizard()
+	waiting, err := wizard.Restart(t.Context(), first.StackId)
+	if err != nil || waiting.Pending != "approval" {
+		t.Fatalf("the restart: %+v, %v", waiting, err)
+	}
+	world.decide(t, waiting, protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE)
+	approvalId := *waiting.Record.ApprovalId
+	cancel, err := proto.Marshal(world.approvals.signedCancel(world.approvals.spend.phone, approvalId))
+	if err != nil {
+		t.Fatal(err)
+	}
+	func() {
+		world.approvals.log.stateLock.Lock()
+		defer world.approvals.log.stateLock.Unlock()
+		world.approvals.log.approvalIdCancels[approvalId] = cancel
+	}()
+	if err := world.approvals.inbox.Poll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	withdrawn, err := wizard.Create(t.Context(), &CloudCreateParams{StackId: &first.StackId})
+	if CloudErrorCode(err) != CloudCodeDenied || !strings.Contains(err.Error(), "withdrawn") || withdrawn == nil ||
+		!cloudStackRecordsEqual(withdrawn.Record, first) {
+		t.Fatalf("the withdrawn restart: %+v, %v", withdrawn, err)
+	}
+	if next, err := wizard.Restart(t.Context(), first.StackId); err != nil || next.Pending != "approval" || *next.Record.ApprovalId == approvalId {
+		t.Fatalf("the next restart: %+v, %v", next, err)
+	}
+	if world.adapter.count("restart") != 0 {
+		t.Fatal("a withdrawn restart reached the VM")
+	}
+}
+
+// The network whose store comes to holderId's sidecar once it was asked about clearCount times.
+type testCloudStoreArrives struct {
+	cloudWizardNetwork
+	holderId   Id
+	clearCount int
+}
+
+// Whether the sidecar is the holder by now.
+func (self *testCloudStoreArrives) cloudKeepsStore(sidecarId Id) (bool, error) {
+	self.clearCount -= 1
+	return self.clearCount < 0 && sidecarId == self.holderId, nil
+}
+
+// The store moves to the enclave while the person decides on its restart. The restart finds it there before anything is
+// revoked or stopped, since nothing could admit the next incarnation, and the record goes back to the one that runs.
+func TestCloudEnclaveRestartFindsAStoreThatCameMeanwhile(t *testing.T) {
+	world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER)
+	first := world.finished(t, CloudKindIndexerEnclave)
+	posted := len(world.posted(t))
+	wizard := world.currentWizard()
+	wizard.network = &testCloudStoreArrives{cloudWizardNetwork: wizard.network, holderId: *first.SidecarId, clearCount: 1}
+	refused, err := wizard.Restart(t.Context(), first.StackId)
+	if CloudErrorCode(err) != CloudCodeHoldsStore || refused == nil || !cloudStackRecordsEqual(refused.Record, first) {
+		t.Fatalf("the restart of the store's new holder: %+v, %v", refused, err)
+	}
+	world.runsAs(t, first, 2)
+	if len(world.posted(t)) != posted || world.adapter.count("restart")+world.adapter.count("stop") != 0 {
+		t.Fatal("the store's holder was revoked or its VM stopped")
+	}
+}
+
+// The person's stop ends the incarnation with its VM: revoked first, and by one revocation however often it is asked. The
+// store's holder is not stopped, since no later start could be admitted, and nor is an enclave whose revocation the log
+// wants more for than the confirmed act.
+func TestCloudEnclaveStopEndsTheIncarnation(t *testing.T) {
+	world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER)
+	first := world.finished(t, CloudKindIndexerEnclave)
+	posted := len(world.posted(t))
+	wizard := world.currentWizard()
+	network := wizard.network
+	wizard.network = &testCloudStoreKeeper{cloudWizardNetwork: network, holderId: *first.SidecarId}
+	if err := wizard.Stop(t.Context(), first.StackId); CloudErrorCode(err) != CloudCodeHoldsStore {
+		t.Fatalf("the store's holder stopped: %v", err)
+	}
+	world.runsAs(t, first, 2)
+	if len(world.posted(t)) != posted {
+		t.Fatal("the store's holder was revoked")
+	}
+	wizard.network = network
+
+	world.adapter.stateLock.Lock()
+	world.adapter.failOnce["stop"] = cloudRefusal(CloudCodeRefused, "a synthetic refusal of the stop")
+	world.adapter.stateLock.Unlock()
+	if err := wizard.Stop(t.Context(), first.StackId); CloudErrorCode(err) != CloudCodeRefused {
+		t.Fatalf("the stop the cloud refused: %v", err)
+	}
+	// revoked before the cloud was asked
+	world.logRevocation(t, posted, *first.SidecarId)
+	if err := wizard.Stop(t.Context(), first.StackId); err != nil {
+		t.Fatal(err)
+	}
+	if state, disk := world.adapter.vmState(first.Resources); state != "stopped" || !disk || len(world.posted(t)) != posted+1 {
+		t.Fatalf("the stopped VM is %q, its disk %t, after %d posts", state, disk, len(world.posted(t))-posted)
+	}
+
+	// its start is the next incarnation, which revokes nothing more
+	world.enrollNext(t, "second")
+	if err := wizard.start(t.Context(), first.StackId, nil); err != nil {
+		t.Fatal(err)
+	}
+	started := world.admitted(t, first.StackId)
+	if started.Incarnation != 2 || len(world.posted(t)) != posted+2 {
+		t.Fatalf("the enclave after its stop and start: %+v, %d posts", started, len(world.posted(t))-posted)
+	}
+}
+
+// The person gives the store up with the enclave that holds it: "delete the store too" ends its incarnation, which nothing
+// else of theirs could, and then deletes its VM. Without those words nothing is revoked or deleted.
+func TestCloudEnclaveDeleteWithItsStoreEndsTheIncarnation(t *testing.T) {
+	world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER)
+	first := world.finished(t, CloudKindIndexerEnclave)
+	posted := len(world.posted(t))
+	wizard := world.currentWizard()
+	wizard.network = &testCloudStoreKeeper{cloudWizardNetwork: wizard.network, holderId: *first.SidecarId}
+	if err := wizard.Delete(t.Context(), first.StackId, false); CloudErrorCode(err) != CloudCodeHoldsStore {
+		t.Fatalf("the store's holder was deleted without a word on the store: %v", err)
+	}
+	if len(world.posted(t)) != posted || world.adapter.count("delete") != 0 {
+		t.Fatal("a refused delete revoked or deleted the enclave")
+	}
+	if err := wizard.Delete(t.Context(), first.StackId, true); err != nil || len(world.adapter.stacks) != 0 {
+		t.Fatalf("the delete with the store: %v, %d stacks", err, len(world.adapter.stacks))
+	}
+	world.logRevocation(t, posted, *first.SidecarId)
+}
+
+// A restart cut off after its admission left an incarnation admitted that the record no longer names. The delete finds it
+// by the enclave and asks for its revocation, rather than leave a device admitted that has no record.
+func TestCloudEnclaveDeleteFindsAnIncarnationTheRecordForgot(t *testing.T) {
+	world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS)
+	t.Cleanup(world.admit.sidecar.InstallAuthority(&testCloudEnclaveAdmissions{
+		testCloudEnclaveAuthority: &testCloudEnclaveAuthority{testActAuthority: newTestActAuthority(), net: world.admit.net},
+	}))
+	first := world.finished(t, CloudKindAgentsEnclave)
+	posted := len(world.posted(t))
+	world.enrollNext(t, "second")
+	secondId := world.enrolled.SidecarId
+	if restarted, err := world.currentWizard().Restart(t.Context(), first.StackId); err != nil || restarted.Pending != "admission" {
+		t.Fatalf("the restart: %+v, %v", restarted, err)
+	}
+	world.logRevocation(t, posted, *first.SidecarId)
+	world.logAdmission(t, world.posted(t)[posted+1])
+	world.rebuild(t)
+	world.askPerson(t)
+	if again, err := world.currentWizard().Restart(t.Context(), first.StackId); err != nil || again.Pending != "approval" ||
+		slices.Contains(again.Record.sidecarIds(), secondId) {
+		t.Fatalf("the second restart: %+v, %v", again, err)
+	}
+	if err := world.currentWizard().Delete(t.Context(), first.StackId, false); CloudErrorCode(err) != CloudCodeRevokeFirst || world.adapter.count("delete") != 0 {
+		t.Fatalf("the stack of an admitted incarnation was deleted: %v", err)
+	}
+	world.admit.net.mustPost(world.admit.device, bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{
+		Header: world.admit.net.header(), SidecarId: secondId.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED,
+	})
+	if err := world.currentWizard().Delete(t.Context(), first.StackId, false); err != nil || len(world.adapter.stacks) != 0 {
+		t.Fatalf("the delete once none stands: %v, %d stacks", err, len(world.adapter.stacks))
 	}
 }
 

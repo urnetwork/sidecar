@@ -22,6 +22,23 @@ type sshCommandRoute struct {
 	lock   sync.Mutex
 }
 
+// The member's scope a route is pinned to. This device's own work may hold
+// what the capture reads for a moment, as following a new repo does. That
+// says nothing of the enclave, so it is waited out as in each later check.
+func (self *Sidecar) sshCommandScope(ctx context.Context, memberId Id) (*MemberTeamScope, error) {
+	settings := DefaultSshSettings()
+	if held := self.settings; held != nil && held.Ssh != nil {
+		settings = held.Ssh
+	}
+	ctx, cancel := context.WithTimeout(ctx, settings.ScopeBusyTimeout)
+	defer cancel()
+	scope, err := self.captureSettledMemberTeamScope(ctx, memberId)
+	if err != nil && self.log != nil {
+		self.log.Infof("[ssh]no route for a command: %v", err)
+	}
+	return scope, err
+}
+
 // Verify both registered keys and the current measured role before
 // showing even a read-only preview. Neither a dial nor a probe occurs.
 func (self *Sidecar) resolveSshCommand(ctx context.Context, name, user string) (*sshCommandRoute, error) {
@@ -49,7 +66,7 @@ func (self *Sidecar) resolveSshCommand(ctx context.Context, name, user string) (
 	if err != nil || place == nil || place.sidecarId != local.device {
 		return nil, ErrSshCommandRefused
 	}
-	scope, err := self.CaptureMemberTeamScope(ctx, place.memberId)
+	scope, err := self.sshCommandScope(ctx, place.memberId)
 	if err != nil || scope == nil || scope.owner.identity.SidecarId != local.device || scope.state.NetworkId() != local.network {
 		return nil, ErrSshCommandRefused
 	}

@@ -24,6 +24,8 @@ type MailBlockSettings struct {
 	ReferenceMaxCount int
 	// Maximum encoded bytes in one mailbox choice.
 	DecisionMaxByteCount int
+	// Choices read at a time.
+	DecisionReadCount int
 	// Longest bracketed List-Id value, in bytes.
 	ListIdMaxByteCount int
 	// Most blocked identities the owner can publish.
@@ -63,7 +65,7 @@ type MailBlockSettings struct {
 func DefaultMailBlockSettings() *MailBlockSettings {
 	return &MailBlockSettings{
 		BatchSize: 12, ScanDays: 60, UnblockDays: 90, DomainSenderMinCount: 3, MessageMinCount: 3, SubjectMaxCount: 3, ReferenceMaxCount: 20,
-		DecisionMaxByteCount: 256 * 1024, ListIdMaxByteCount: 255, SenderMaxCount: 5000, TagMinCount: 64, TagMaxCount: 8192,
+		DecisionMaxByteCount: 256 * 1024, DecisionReadCount: 16, ListIdMaxByteCount: 255, SenderMaxCount: 5000, TagMinCount: 64, TagMaxCount: 8192,
 		FileMaxByteCount: 4 * 1024 * 1024, CountsMaxByteCount: 1024, NoticeMaxByteCount: 256 * 1024, NoticePartMaxCount: 8,
 		ClaimTimeout: 10 * time.Minute, PostTimeout: 48 * time.Hour,
 		ReplyTimeout: 7 * 24 * time.Hour, RetryInterval: time.Minute, PostRetryIntervals: []time.Duration{time.Minute, 10 * time.Minute, time.Hour, 6 * time.Hour}, ExitAttemptMaxCount: 3,
@@ -82,7 +84,7 @@ func (self *MailVaultSettings) blockSettings() *MailBlockSettings {
 // Refuse a schedule incapable of advancing or a set that could never be decoded.
 func (self *MailBlockSettings) valid() bool {
 	if self == nil || self.BatchSize <= 0 || self.ScanDays <= 0 || self.UnblockDays < 0 || self.DomainSenderMinCount <= 0 || self.MessageMinCount <= 0 ||
-		self.SubjectMaxCount < 0 || self.ReferenceMaxCount <= 0 || self.DecisionMaxByteCount <= 0 || self.ListIdMaxByteCount <= 0 || self.SenderMaxCount <= 0 ||
+		self.SubjectMaxCount < 0 || self.ReferenceMaxCount <= 0 || self.DecisionMaxByteCount <= 0 || self.DecisionReadCount <= 0 || self.ListIdMaxByteCount <= 0 || self.SenderMaxCount <= 0 ||
 		self.TagMinCount <= 0 || self.TagMinCount&(self.TagMinCount-1) != 0 || self.TagMaxCount < self.TagMinCount || self.TagMaxCount&(self.TagMaxCount-1) != 0 ||
 		self.SenderMaxCount > self.TagMaxCount || self.FileMaxByteCount <= 0 || self.TagMaxCount > self.FileMaxByteCount/mailBlockTagSize || self.CountsMaxByteCount <= 0 ||
 		self.NoticeMaxByteCount <= 0 || self.NoticePartMaxCount <= 0 ||

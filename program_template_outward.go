@@ -176,7 +176,11 @@ func templateShellCommands(line string, depth int) [][]string {
 			finish()
 			i += templateShellDocuments(letters[i+1:], documents)
 			documents = nil
-		case strings.HasPrefix(string(letters[i:min(i+3, len(letters))]), "<<") && !strings.HasPrefix(string(letters[i:min(i+3, len(letters))]), "<<<"):
+		case string(letters[i:min(i+3, len(letters))]) == "<<<":
+			// a word of its own as input
+			end()
+			i += 2
+		case string(letters[i:min(i+2, len(letters))]) == "<<":
 			end()
 			name, size := templateShellDocument(letters[i+2:])
 			documents = append(documents, name)

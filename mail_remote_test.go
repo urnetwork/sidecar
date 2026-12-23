@@ -340,3 +340,22 @@ func TestMailRemoteUnpairEndsAtOnce(t *testing.T) {
 		t.Fatalf("R answered E after the unpairing: %v", err)
 	}
 }
+
+// The list of paired devices marks the one that receives the network's mail, also while it is away, and no other. A
+// device that runs no mail marks none.
+func TestIslandPairingReceiverIsTheMailsPlace(t *testing.T) {
+	pair := newMailRemoteTestPair(t)
+	phone := &Sidecar{}
+	if phone.islandPairingReceiver(t.Context(), pair.receiver.device) {
+		t.Fatal("a device that runs no mail names a receiver")
+	}
+	phone.mail.Store(pair.paired.client)
+	for _, online := range []bool{true, false} {
+		pair.link.stateLock.Lock()
+		pair.link.online = online
+		pair.link.stateLock.Unlock()
+		if !phone.islandPairingReceiver(t.Context(), pair.receiver.device) || phone.islandPairingReceiver(t.Context(), pair.paired.device) {
+			t.Fatalf("the paired receiver is not marked as it alone (online: %t)", online)
+		}
+	}
+}

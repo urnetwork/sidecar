@@ -57,6 +57,8 @@ type recordIndexLog struct {
 	// An entry of this device's stream may wait for its documents.
 	owed  bool
 	dueAt time.Time
+	// A push since the last build began asked for one at once.
+	pressed bool
 	// The last build that ended, for the interval between two.
 	builtAt time.Time
 	// The runs whose first entry this process has seen commit.
@@ -76,6 +78,8 @@ type recordIndexHost struct {
 
 	stateLock sync.Mutex
 	logs      map[Id]*recordIndexLog
+	// Whether the start's look has found the logs this device writes.
+	begun bool
 }
 
 // A host over args, whose work Run does.
@@ -89,6 +93,9 @@ func newRecordIndexHost(args *recordIndexArgs) (*recordIndexHost, error) {
 	if settings == nil {
 		settings = DefaultRecordIndexSettings()
 	}
+	if settings.RunCount <= 0 || settings.LookInterval <= 0 {
+		return nil, errInvalidSettings
+	}
 	host := &recordIndexHost{args: &copied, settings: settings, wake: make(chan struct{}, 1), done: make(chan struct{}), logs: map[Id]*recordIndexLog{}}
 	host.build = host.buildStream
 	return host, nil
@@ -97,9 +104,12 @@ func newRecordIndexHost(args *recordIndexArgs) (*recordIndexHost, error) {
 // Builds what is due until ctx ends.
 func (self *recordIndexHost) Run(ctx context.Context) {
 	defer close(self.done)
-	self.begin()
 	for ctx.Err() == nil {
+		lookAt := self.begin()
 		next := self.step(ctx)
+		if !lookAt.IsZero() && (next.IsZero() || lookAt.Before(next)) {
+			next = lookAt
+		}
 		var timer <-chan time.Time
 		if !next.IsZero() {
 			timer = ClockAfterAt(self.args.clock, next)
@@ -112,18 +122,35 @@ func (self *recordIndexHost) Run(ctx context.Context) {
 	}
 }
 
-// The logs this device writes its own stream in at a start, each owed a build once the interval has passed.
-func (self *recordIndexHost) begin() {
-	auth, writer := self.args.auth(), self.args.record.writer.sidecarId
-	logIds := self.args.record.ingestedLogs(auth)
-	dueAt := self.args.clock.Now().Add(self.args.interval)
+// Owes each log this device writes its own stream in a build once the interval has passed, once a start, and answers
+// when to look again: the record is bound before the network's state can be read, and until then no log is known. The
+// zero time once it looked.
+func (self *recordIndexHost) begin() time.Time {
+	begun := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.begun
+	}()
+	if begun {
+		return time.Time{}
+	}
+	now := self.args.clock.Now()
+	auth := self.args.auth()
+	if auth.Pin() == nil {
+		return now.Add(self.settings.LookInterval)
+	}
+	writer := self.args.record.writer.sidecarId
+	logIds := recordDirectLogs(auth, writer)
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	self.begun = true
 	for _, logId := range logIds {
+		// a log already here had a push, whose build takes in the whole stream
 		if auth.Writes(logId, writer) && self.logs[logId] == nil {
-			self.logs[logId] = &recordIndexLog{owed: true, dueAt: dueAt, runIds: map[Id]bool{}}
+			self.logs[logId] = &recordIndexLog{owed: true, dueAt: now.Add(self.args.interval), runIds: map[Id]bool{}}
 		}
 	}
+	return time.Time{}
 }
 
 // Hears a push into this device's stream of logId, on the goroutine that pushed.
@@ -138,7 +165,9 @@ func (self *recordIndexHost) pushed(logId Id, headers []*StoredRecordHeader) {
 			self.logs[logId] = log
 		}
 		dueAt := now
-		if !self.beginsOrEndsWithLock(log, headers) && !log.builtAt.IsZero() {
+		if self.beginsOrEndsWithLock(log, headers) {
+			log.pressed = true
+		} else if !log.builtAt.IsZero() {
 			dueAt = log.builtAt.Add(self.args.interval)
 		}
 		if !log.owed || dueAt.Before(log.dueAt) {
@@ -243,8 +272,11 @@ func (self *recordIndexHost) settle(ctx context.Context, logId Id) error {
 		now := self.args.clock.Now()
 		log.builtAt = now
 		if owed || log.owed {
-			// what waits, and what a push brought while the build ran, unless that is due sooner
-			if log.owed = true; !now.Before(log.dueAt) {
+			// what waits, and what a push brought while the build ran, unless that is due sooner; a run that began or
+			// ended meanwhile is due now
+			if log.owed = true; log.pressed {
+				log.dueAt = now
+			} else if !now.Before(log.dueAt) {
 				log.dueAt = now.Add(self.args.interval)
 			}
 		}
@@ -253,7 +285,8 @@ func (self *recordIndexHost) settle(ctx context.Context, logId Id) error {
 		func() {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
-			self.logs[logId].owed = false
+			log := self.logs[logId]
+			log.owed, log.pressed = false, false
 		}()
 		done, more, err := self.build(ctx, logId)
 		if err != nil || !more {
@@ -286,6 +319,10 @@ func (self *recordIndexHost) buildStream(ctx context.Context, logId Id) (done bo
 	}
 	if err := record.reader.Sync(ctx, logId); err != nil {
 		return false, false, err
+	}
+	if self.args.admits != nil && !self.args.admits(logId, kind) {
+		// the read brought a redaction made on another of the person's devices
+		return false, false, nil
 	}
 	stream := self.stream(logId)
 	if stream == nil {

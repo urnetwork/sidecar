@@ -578,15 +578,20 @@ func storageMigrateNameKey(repo *SidecarMigrationRepo) string {
 func storageMigrateSourceLabel(migration *SidecarMigration) string {
 	switch {
 	case migration.Reason == SidecarMigrationImport:
-		if migration.SourceExportMillis <= 0 {
-			return ""
-		}
-		at := time.UnixMilli(migration.SourceExportMillis).UTC()
-		return fmt.Sprintf("export %d %s", at.Day(), at.Format("Jan"))
+		return storageMigrateExportLabel(migration.SourceExportMillis)
 	case migration.Source.Mode == StorageModeHosted:
 		return "hosted"
 	}
 	return strings.TrimSpace(migration.Source.Name)
+}
+
+// An export as a copy of its repos is named, by the day it was made: "export 20 Nov", "" for no export.
+func storageMigrateExportLabel(exportMillis int64) string {
+	if exportMillis <= 0 {
+		return ""
+	}
+	at := time.UnixMilli(exportMillis).UTC()
+	return fmt.Sprintf("export %d %s", at.Day(), at.Format("Jan"))
 }
 
 // Keep both's display name: the repo's, the source's name in parentheses after it (§11.12): "notes (Pixel)".
@@ -758,6 +763,9 @@ func (self *storageMigrationRun) detect(ctx context.Context) error {
 				clash.Choices = storageMigrateChoices(keepBoth, hasMerge)
 				if keepBoth {
 					clash.KeepBothName = storageMigrateKeptName(repo.Name, label)
+					if exported := storageMigrateExportLabel(migration.DestinationExportMillis); exported != "" && self.mergeAccess != nil {
+						clash.KeepBothName, clash.KeepBothHeld = storageMigrateKeptName(with.Name, exported), true
+					}
 				}
 			default:
 				continue
@@ -779,10 +787,23 @@ func (self *storageMigrationRun) detect(ctx context.Context) error {
 	return nil
 }
 
-// Whether a clash of kind offers merge: a registered merge, and for the config a config writer's seam to sign through
+// The merge of kind, nil for none: a vault's between two logs the one bound to the clients this migration opened, since
+// a merge a host registered is bound to one log's; any other the engine's.
+func (self *storageMigrationRun) mergeOf(kind protocol.RepoKind) StorageMergeFunc {
+	if kind == protocol.RepoKind_REPO_KIND_VAULT && self.mergeAccess != nil {
+		return self.mergeAccess.MergeVault
+	}
+	return self.engine.merges().Lookup(kind)
+}
+
+// Whether a clash of kind offers merge: a registered merge, for a store of another log that log's own repos, which the
+// source is freed by (checkMerged), and for the config a config writer's seam to sign through
 // (storage_migrate_merge_config.go), so an engine with none never offers a merge it would refuse.
 func (self *storageMigrationRun) mergeOffered(kind protocol.RepoKind) bool {
-	if self.engine.merges().Lookup(kind) == nil || self.mergeAccess != nil && !storageMigrateMergesAcross(kind) {
+	if self.mergeOf(kind) == nil {
+		return false
+	}
+	if self.mergeAccess != nil && (self.mergeAccess.Repos == nil || !storageMigrateMergesAcross(kind)) {
 		return false
 	}
 	return kind != protocol.RepoKind_REPO_KIND_CONFIG || self.configSeam() != nil
@@ -793,7 +814,7 @@ func (self *storageMigrationRun) mergeOffered(kind protocol.RepoKind) bool {
 func storageMigrateMergesAcross(kind protocol.RepoKind) bool {
 	switch kind {
 	case protocol.RepoKind_REPO_KIND_MAILCFG, protocol.RepoKind_REPO_KIND_MAILBOX, protocol.RepoKind_REPO_KIND_GENERAL,
-		protocol.RepoKind_REPO_KIND_CONFIG:
+		protocol.RepoKind_REPO_KIND_CONFIG, protocol.RepoKind_REPO_KIND_VAULT:
 		return true
 	}
 	return false

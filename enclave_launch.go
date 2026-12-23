@@ -302,7 +302,7 @@ func (self *EnclaveLauncher) resolve(ctx context.Context, spec EnclaveLaunchSpec
 		if last.Incarnation == ^uint64(0) {
 			return nil, ErrEnclaveSettingsInvalid
 		}
-		review.Shape, review.Role, review.Egress = file.Shape, file.Role, file.Egress
+		review.Shape, review.Role, review.Egress = file.Shape, file.Role, enclaveEgressAtStart(file.Egress)
 		review.Provider, review.Label = file.Provider, file.Label
 		review.Incarnation, review.Keeper = last.Incarnation+1, file.Keeper != nil
 	}

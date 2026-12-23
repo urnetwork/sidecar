@@ -163,7 +163,7 @@ func (self *AclState) statementRepo(repoIdBytes []byte) (*aclRepoState, error) {
 
 // Whether the signer counts as the repo's admin at position: in its admins and standing, and in the directory, where
 // every config writer is one too, consented; in an owner-bound repo, a Team scope's own mailcfg included (QD-1107), a
-// consented device of the owner (§8.8).
+// consented device of the owner (§8.8); in the network's admin inbox a device of an Owner or Admin (administeredBy).
 func (self *AclState) repoAdminSigner(repo *aclRepoState, signer *aclSidecarState, position uint64) bool {
 	switch {
 	case repo.kind == protocol.RepoKind_REPO_KIND_DIRECTORY:
@@ -176,7 +176,7 @@ func (self *AclState) repoAdminSigner(repo *aclRepoState, signer *aclSidecarStat
 	case repo.kind == protocol.RepoKind_REPO_KIND_CONFIG:
 		return false
 	}
-	return repo.admins[signer.id] && !signer.readOnly
+	return repo.administeredBy(signer) && !signer.readOnly
 }
 
 // Whether a rule in force gives the sidecar admin on the repo or on evs:*, within §8.6's ceiling: what lets a tagged

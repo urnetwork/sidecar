@@ -305,7 +305,9 @@ func TestSidecarApiSendsAMailReportsHeadersAlone(t *testing.T) {
 		t.Errorf("the body %s: %v", body, err)
 	}
 	for name, block := range map[string]string{
-		"a body": string(headers) + "Buy now", "no blank line": "From: eve@globex.root.example\r\n", "no field": "\r\n\r\n", "nothing": "",
+		"a body": string(headers) + "Buy now", "text past a bare blank line": "From: eve@globex.root.example\n\nBuy now\r\n\r\n",
+		"text past a mixed blank line":          "From: eve@globex.root.example\n\r\nBuy now\r\n\r\n",
+		"text past a CRLF and a bare line feed": "From: eve@globex.root.example\r\n\nBuy now\r\n\r\n", "no blank line": "From: eve@globex.root.example\r\n", "no field": "\r\n\r\n", "nothing": "",
 	} {
 		refusing := answerWith(200, `{"received":true}`)
 		if err := newTestSidecarApi(t, refusing).AbuseMailReport(context.Background(), []byte(block)); !errors.Is(err, ErrSidecarApiArgs) || len(refusing.requests) != 0 {

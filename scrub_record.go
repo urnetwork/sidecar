@@ -339,6 +339,8 @@ func (self scrubHistory) rewriteMessage(kind RecordKind, message proto.Message) 
 	if transcript, ok := message.(*protocol.TranscriptBody); ok {
 		lines = transcript.Lines
 	}
+	program, _ := message.(*protocol.ProgramBody)
+	program = proto.CloneOf(program)
 	count, err := self.projectHistoryMessage(message.ProtoReflect())
 	if err != nil {
 		return err
@@ -387,6 +389,8 @@ func (self scrubHistory) rewriteMessage(kind RecordKind, message proto.Message) 
 		body.Title = threadTextCut(body.Title, threads.TitleMaxCharCount)
 		body.Why = threadTextCut(body.Why, threads.WhyMaxCharCount)
 		body.Next = threadTextCut(body.Next, threads.NextMaxCharCount)
+	case *protocol.ProgramBody:
+		err = programBodyMasked(program, body)
 	}
 	return err
 }

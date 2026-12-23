@@ -444,7 +444,7 @@ jobs:
   code-changed: {needs: works, if: "needs.works.outputs.code == 'true'", steps: []}
   code-same: {needs: works, if: "needs.works.outputs.code != 'true'", steps: []}
   no-output: {needs: breaks, if: "always() && needs.breaks.outputs.code == 'true'", steps: []}
-  reads-output: {needs: works, steps: [{run: "test '${{ needs.works.outputs.code }}' = true"}]}
+  reads-output: {needs: works, steps: [{run: "test '${{ needs.works.outputs.code }}' = true && test -z '${{ github.event.pull_request.title }}'"}]}
 `})
 	runs, err := host.AwaitCi(t.Context(), testGitApp, "work")
 	if err != nil || len(runs) != 1 {
@@ -520,10 +520,13 @@ jobs:
   shallow:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      UR_TITLE: ${{ github.event.pull_request.title }}
     steps:
       - id: get
         uses: actions/checkout@v4
       - run: |
+          test "$UR_TITLE" = Work
           test "$(git rev-list --count HEAD)" = 1
           if git rev-parse --verify --quiet origin/main; then exit 1; fi
           test "$GITHUB_REF $GITHUB_REF_NAME" = "refs/pull/1/head 1/head"

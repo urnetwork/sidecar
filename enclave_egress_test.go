@@ -150,13 +150,22 @@ func TestEnclaveEgressModes(t *testing.T) {
 		"its own row":                      {specs: []*BridgeLedgerEgress{{Subject: EnclaveTagAtom(), Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE}, {Subject: incarnationId, Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, ExitSidecarIds: []Id{exitId}}}, want: EnclaveEgressState{Mode: EnclaveEgressExits, Exit: "sidecar:" + hex.EncodeToString(exitId.Bytes())}},
 		"direct":                           {specs: []*BridgeLedgerEgress{{Subject: EnclaveIdTagAtom(enclaveId), Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE}}, file: direct, want: EnclaveEgressState{Mode: EnclaveEgressDirect}},
 		"direct required":                  {specs: []*BridgeLedgerEgress{{Subject: EnclaveTagAtom(), Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, ExitTagId: exitTag.Bytes(), RequireDefaultEgress: true}}, file: direct, want: EnclaveEgressState{Mode: EnclaveEgressExits, Exit: "tag:" + hex.EncodeToString(exitTag.Bytes()), RequireDefaultEgress: true}},
-		"direct unkeyed":                   {file: &EnclaveSettingsFile{Egress: string(EnclaveEgressDirect), EgressOffEffectKey: "not a key"}, want: EnclaveEgressState{Mode: EnclaveEgressAuto}},
-		"made with none":                   {file: &EnclaveSettingsFile{Egress: string(EnclaveEgressNone)}, want: EnclaveEgressState{Mode: EnclaveEgressNone}},
-		"made with auto":                   {file: &EnclaveSettingsFile{Egress: string(EnclaveEgressAuto)}, want: EnclaveEgressState{Mode: EnclaveEgressAuto}},
-		"exits no row names":               {file: &EnclaveSettingsFile{Egress: "tag:homes"}, want: EnclaveEgressState{Mode: EnclaveEgressNone}},
-		"a row over the file's none":       {specs: []*BridgeLedgerEgress{{Subject: EnclaveIdTagAtom(enclaveId), Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, ExitSidecarIds: []Id{exitId}}}, file: &EnclaveSettingsFile{Egress: string(EnclaveEgressNone)}, want: EnclaveEgressState{Mode: EnclaveEgressExits, Exit: "sidecar:" + hex.EncodeToString(exitId.Bytes())}},
+		// what goes before the sponsor's own choice holds the enclave whatever its sponsor's direct says, each of the two rows
+		"direct under the network's exits":        {specs: []*BridgeLedgerEgress{{Subject: EnclaveTagAtom(), Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, ExitTagId: exitTag.Bytes()}}, file: direct, want: EnclaveEgressState{Mode: EnclaveEgressDirect}},
+		"direct under the network's none":         {specs: []*BridgeLedgerEgress{{Subject: EnclaveTagAtom(), Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE}}, file: direct, want: EnclaveEgressState{Mode: EnclaveEgressNone}},
+		"direct under exits that do not read yet": {specs: []*BridgeLedgerEgress{{Subject: EnclaveTagAtom(), Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS}}, file: direct, want: EnclaveEgressState{Mode: EnclaveEgressNone}},
+		"direct under its own row's none":         {specs: []*BridgeLedgerEgress{{Subject: incarnationId, Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE}}, file: direct, want: EnclaveEgressState{Mode: EnclaveEgressNone}},
+		"direct, its own row before the network's none": {specs: []*BridgeLedgerEgress{{Subject: EnclaveTagAtom(), Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE}, {Subject: incarnationId, Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, ExitSidecarIds: []Id{exitId}}}, file: direct,
+			want: EnclaveEgressState{Mode: EnclaveEgressExits, Exit: "sidecar:" + hex.EncodeToString(exitId.Bytes())}},
+		"direct, its own row before the network's requirement": {specs: []*BridgeLedgerEgress{{Subject: EnclaveTagAtom(), Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, ExitTagId: exitTag.Bytes(), RequireDefaultEgress: true}, {Subject: incarnationId, Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, ExitSidecarIds: []Id{exitId}}}, file: direct,
+			want: EnclaveEgressState{Mode: EnclaveEgressExits, Exit: "sidecar:" + hex.EncodeToString(exitId.Bytes()), RequireDefaultEgress: true}},
+		"direct unkeyed":             {file: &EnclaveSettingsFile{Egress: string(EnclaveEgressDirect), EgressOffEffectKey: "not a key"}, want: EnclaveEgressState{Mode: EnclaveEgressAuto}},
+		"made with none":             {file: &EnclaveSettingsFile{Egress: string(EnclaveEgressNone)}, want: EnclaveEgressState{Mode: EnclaveEgressNone}},
+		"made with auto":             {file: &EnclaveSettingsFile{Egress: string(EnclaveEgressAuto)}, want: EnclaveEgressState{Mode: EnclaveEgressAuto}},
+		"exits no row names":         {file: &EnclaveSettingsFile{Egress: "tag:homes"}, want: EnclaveEgressState{Mode: EnclaveEgressNone}},
+		"a row over the file's none": {specs: []*BridgeLedgerEgress{{Subject: EnclaveIdTagAtom(enclaveId), Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, ExitSidecarIds: []Id{exitId}}}, file: &EnclaveSettingsFile{Egress: string(EnclaveEgressNone)}, want: EnclaveEgressState{Mode: EnclaveEgressExits, Exit: "sidecar:" + hex.EncodeToString(exitId.Bytes())}},
 	} {
-		state := EnclaveEgressStateOf(enclaveEgressSpecOf(c.specs, enclaveId, incarnationId), c.file)
+		state := enclaveEgressStateIn(c.specs, enclaveId, incarnationId, c.file)
 		if *state != c.want {
 			t.Errorf("%s: %+v, want %+v", name, state, c.want)
 		}
@@ -576,6 +585,47 @@ func TestEnclaveEgressSponsorFiles(t *testing.T) {
 	}
 	if mode := BridgeRowsEgressMode(rows, tag); mode != bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE {
 		t.Errorf("the enclave's tag's mode: %s", mode)
+	}
+}
+
+// QD-1704, on a signed log whose policy names neither tag: a running enclave leaves as the sponsor's row for its own tag
+// says, then as the network's for tag:enclave does, and by itself once both are gone. Another enclave of the same
+// sponsor takes the network's row alone.
+func TestEnclaveEgressRowsReachItsIncarnation(t *testing.T) {
+	auto, none := bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE
+	net := newTestEnclaveNet(t)
+	enclaveId := testConfigId("egress enclave")
+	incarnation, other := net.incarnation("egress incarnation"), net.incarnation("another incarnation")
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(incarnation, net.member, enclaveId))
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(other, net.member, testConfigId("another enclave")))
+	own, network := EnclaveIdTagAtom(enclaveId), EnclaveTagAtom()
+	for _, step := range []struct {
+		signer  testConfigDevice
+		subject Id
+		mode    bridge.BridgeEgressMode
+		// the modes the two enclaves then leave by
+		want, others bridge.BridgeEgressMode
+	}{
+		{signer: net.sponsorDevice, subject: own, mode: none, want: none, others: auto},
+		{signer: net.sponsorDevice, subject: own, mode: auto, want: auto, others: auto},
+		{signer: net.owner, subject: network, mode: none, want: none, others: none},
+		{signer: net.owner, subject: network, mode: auto, want: auto, others: auto},
+	} {
+		net.mustPost(step.signer, bridge.SignedType_SIGNED_BRIDGE_EGRESS, net.bridgeEgress(step.subject, step.mode, nil))
+		acl, err := net.log.State().Acl()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mode := acl.EgressMode(AclSidecarSubject(incarnation.sidecarId)); mode != step.want {
+			t.Errorf("%s for %s: the enclave leaves by %s, want %s", step.mode, step.subject, mode, step.want)
+		}
+		if mode := acl.EgressMode(AclSidecarSubject(other.sidecarId)); mode != step.others {
+			t.Errorf("%s for %s: the other enclave leaves by %s, want %s", step.mode, step.subject, mode, step.others)
+		}
+		specs := []*BridgeLedgerEgress{{Subject: step.subject, Mode: step.mode}}
+		if spec := bridgeEgressSpecOf(specs, acl, incarnation.sidecarId); spec != specs[0] {
+			t.Errorf("%s for %s: the compile takes %+v", step.mode, step.subject, spec)
+		}
 	}
 }
 

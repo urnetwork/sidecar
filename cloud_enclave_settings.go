@@ -100,6 +100,8 @@ func (self *cloudCreateRun) enclaveSettings(ctx context.Context, record *CloudSt
 	}
 	// a resize since the last incarnation shows here
 	file.Shape, file.Label = record.Shape, verified.Enclave.Result.GetLabel()
+	// a direct's approval named the incarnation before this one (§11.8)
+	file.endDirect()
 	if file.Egress == "" {
 		file.Egress = string(EnclaveEgressAuto)
 	}

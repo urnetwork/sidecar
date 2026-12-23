@@ -12,7 +12,9 @@
 //	          standing sidecar, never a member's sshsig key, which authenticates nothing. A fetch needs a device that may
 //	          read the repo now. A push is signed by this device as its own, so it needs a member device of this device's
 //	          own member, and both may write: no other person's key ever has this device sign. This device itself must
-//	          read the repo still. The config is asked again as each command starts
+//	          read the repo still. The config is asked again as each command starts, and of what runs at each entry the
+//	          follower applies and each Local.GitSshRecheckInterval, for a right that ends by its time: a revoked
+//	          device's push held open ends, and its connection closes
 //	ends      with the daemon; a network's mounts leave with its evs client
 //
 // Desktop legs only. Safe for concurrent use.
@@ -42,8 +44,9 @@ type daemonGitSshRights interface {
 	allowed(ctx context.Context, running *Sidecar, key ssh.PublicKey, service string, repoId Id) error
 	// Whether another device of running's network could fetch one of repoIds with its registered key.
 	expected(running *Sidecar, repoIds []Id) bool
-	// Calls changed after each entry running's config applies; the answer removes it, nil while no config stands.
-	follow(running *Sidecar, changed func()) func()
+	// Calls changed once it follows running's config, and after each entry it applies, a later config in its place
+	// included, and each time a right may have ended, until ctx ends.
+	follow(ctx context.Context, running *Sidecar, changed func())
 }
 
 // The daemon's git ssh front and its listener: see the file header.
@@ -58,9 +61,10 @@ type DaemonGitSsh struct {
 
 	stateLock sync.Mutex
 	listener  *DaemonLocalListener
+	front     *EvsGitSshFront
 	hostKey   ssh.Signer
-	// the Sidecars whose config a goroutine follows for a first key
-	followed map[*Sidecar]bool
+	// the mounts whose network's config a goroutine follows
+	followed map[*EvsMounts]bool
 	// closed once the listener opened
 	opened chan struct{}
 }
@@ -79,7 +83,10 @@ func (self *Daemon) GitSsh() *DaemonGitSsh {
 	if held, ok := self.gitSsh.(*DaemonGitSsh); ok {
 		return held
 	}
-	held := &DaemonGitSsh{daemon: self, ctx: self.ctx, rights: daemonGitSshConfigRights{}, followed: map[*Sidecar]bool{}, opened: make(chan struct{})}
+	held := &DaemonGitSsh{
+		daemon: self, ctx: self.ctx, rights: daemonGitSshConfigRights{recheckInterval: self.settings.Local.GitSshRecheckInterval},
+		followed: map[*EvsMounts]bool{}, opened: make(chan struct{}),
+	}
 	self.gitSsh = held
 	return held
 }
@@ -92,14 +99,13 @@ func (self *DaemonGitSsh) Serve(running *Sidecar, mounts *EvsMounts) (*DaemonGit
 	self.startLock.Lock()
 	defer self.startLock.Unlock()
 	self.keep(running, mounts)
+	self.followKeys(running, mounts)
 	if status := self.status(); status != nil {
 		return status, nil
 	}
 	if !self.anyMount() {
 		return nil, ErrDaemonGitSshNoMount
 	}
-	// followed before the keys are read, so one registered in between opens the port
-	self.followKeys(running, mounts)
 	if !slices.ContainsFunc(self.standing(), func(network daemonGitNetwork) bool {
 		return self.rights.expected(network.running, network.repoIds())
 	}) {
@@ -118,7 +124,11 @@ func (self *DaemonGitSsh) Serve(running *Sidecar, mounts *EvsMounts) (*DaemonGit
 	}, func(repoId Id) (*EvsMounts, *EvsLocalRepo, bool) {
 		network, mount, ok := self.mountOf(repoId)
 		return network.mounts, mount, ok
-	}, mounts.client.settings.RequestTimeout, self.daemon.settings.Local.GitSshConnCount)
+	}, evsGitSshBounds{
+		handshakeTimeout: mounts.client.settings.RequestTimeout,
+		connMaxCount:     self.daemon.settings.Local.GitSshConnCount,
+		sessionMaxCount:  self.daemon.settings.Local.GitSshSessionCount,
+	})
 	context.AfterFunc(self.ctx, func() {
 		front.Close()
 	})
@@ -126,7 +136,7 @@ func (self *DaemonGitSsh) Serve(running *Sidecar, mounts *EvsMounts) (*DaemonGit
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.listener, self.hostKey = listener, hostKey
+		self.listener, self.front, self.hostKey = listener, front, hostKey
 		close(self.opened)
 	}()
 	return self.status(), nil
@@ -142,50 +152,54 @@ func (self *DaemonGitSsh) status() *DaemonGitSshStatus {
 	return &DaemonGitSshStatus{DaemonLocalListenerStatus: self.listener.status(), HostKey: EvsGitSshHostKeyLine(self.hostKey)}
 }
 
-// Tries Serve again after each entry running's config applies, until the front is open or the network's evs client
-// closes. Once per Sidecar at a time.
+// Follows running's config for as long as mounts' evs client stands: each change opens the front if it can open now, and
+// has an open one ask again what its connections may still run. Once per registry of mounts.
 func (self *DaemonGitSsh) followKeys(running *Sidecar, mounts *EvsMounts) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.followed[running] {
+	if self.followed[mounts] || self.ctx.Err() != nil || mounts.workerCtx.Err() != nil {
 		return
 	}
+	self.followed[mounts] = true
+	ctx, cancel := context.WithCancel(self.ctx)
+	stop := context.AfterFunc(mounts.workerCtx, cancel)
 	changed := make(chan struct{}, 1)
-	remove := self.rights.follow(running, func() {
+	go self.rights.follow(ctx, running, func() {
 		select {
 		case changed <- struct{}{}:
 		default:
 		}
 	})
-	if remove == nil {
-		return
-	}
-	self.followed[running] = true
 	go func() {
 		defer func() {
-			remove()
+			stop()
+			cancel()
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
-			delete(self.followed, running)
+			delete(self.followed, mounts)
 		}()
 		for {
 			select {
-			case <-self.ctx.Done():
-				return
-			case <-mounts.workerCtx.Done():
+			case <-ctx.Done():
 				return
 			case <-changed:
 			}
-			_, err := self.Serve(running, mounts)
-			if err == nil {
-				return
+			if front := self.openFront(); front != nil {
+				front.Recheck(ctx)
+				continue
 			}
-			if !errors.Is(err, ErrDaemonGitSshNoKey) && !errors.Is(err, ErrDaemonGitSshNoMount) {
+			if _, err := self.Serve(running, mounts); err != nil && !errors.Is(err, ErrDaemonGitSshNoKey) && !errors.Is(err, ErrDaemonGitSshNoMount) {
 				self.daemon.log.Warningf("[git]ssh did not open: %v", err)
-				return
 			}
 		}
 	}()
+}
+
+// The open front, nil while the port is closed.
+func (self *DaemonGitSsh) openFront() *EvsGitSshFront {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.front
 }
 
 // The sidecar, an empty label, for a key that may fetch one of the mounts now.
@@ -210,7 +224,10 @@ func (self *DaemonGitSsh) allowed(ctx context.Context, key ssh.PublicKey, servic
 }
 
 // The rights a Sidecar's verified config gives its network's registered device keys.
-type daemonGitSshConfigRights struct{}
+type daemonGitSshConfigRights struct {
+	// how often a right may be found to have ended by its time alone, with no entry
+	recheckInterval time.Duration
+}
 
 // The registry of running's verified config and running's own device; false while none stands.
 func (self daemonGitSshConfigRights) registry(running *Sidecar) (*SshKeyRegistry, Id, bool) {
@@ -240,12 +257,34 @@ func (self daemonGitSshConfigRights) expected(running *Sidecar, repoIds []Id) bo
 }
 
 // See daemonGitSshRights.
-func (self daemonGitSshConfigRights) follow(running *Sidecar, changed func()) func() {
-	registry, _, ok := self.registry(running)
-	if !ok {
-		return nil
+func (self daemonGitSshConfigRights) follow(ctx context.Context, running *Sidecar, changed func()) {
+	var authority SidecarAuthority
+	remove := func() {}
+	defer func() { remove() }()
+	for ctx.Err() == nil {
+		// read before the authority, which a follower's change replaces
+		var followerChanged <-chan struct{}
+		if follower := running.ConfigFollower(); follower != nil {
+			_, followerChanged = follower.state.Get()
+		}
+		if current := running.authority(); current != authority {
+			remove()
+			authority, remove = current, func() {}
+			if authority != nil {
+				remove = authority.AddEntryCallback(func(*SidecarAuthorityEntry) { changed() })
+			}
+		}
+		changed()
+		var recheck <-chan time.Time
+		if 0 < self.recheckInterval {
+			recheck = running.clock.After(self.recheckInterval)
+		}
+		select {
+		case <-ctx.Done():
+		case <-followerChanged:
+		case <-recheck:
+		}
 	}
-	return registry.client.AddEntryCallback(func(*SidecarAuthorityEntry) { changed() })
 }
 
 // Whether the device that registered key may run service, git-upload-pack or git-receive-pack, on the mount host holds

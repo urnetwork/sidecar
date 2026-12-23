@@ -31,11 +31,20 @@ import (
 
 // Whether something keeps this Sidecar's daemon up: a component that serves, or its device standing as an indexer.
 func (self *Sidecar) Busy() bool {
-	if leg, ok := self.leg.(interface{ componentsActive() bool }); ok && leg.componentsActive() {
-		return true
+	return self.busyWith() != ""
+}
+
+// What keeps this Sidecar's daemon up, a component's name or the indexer's standing, "" for nothing.
+func (self *Sidecar) busyWith() string {
+	if leg, ok := self.leg.(interface{ activeComponentName() string }); ok {
+		if name := leg.activeComponentName(); name != "" {
+			return name
+		}
 	}
-	designations, _ := self.IndexerDesignations()
-	return 0 < len(designations)
+	if designations, _ := self.IndexerDesignations(); 0 < len(designations) {
+		return "indexer"
+	}
+	return ""
 }
 
 // This device holds a Community network's store under its store designation, which goes only with the store's move
@@ -160,13 +169,22 @@ func (self *Daemon) ServeKeychain(instance *SidecarInstance, unlockMethod string
 		defer self.stateLock.Unlock()
 		self.keychain, self.keychainUnlockMethod = instance, unlockMethod
 	}()
+	// what last held the lock off, told once and not again each timeout; the instance asks from one goroutine
+	heldBy := ""
 	instance.SetAutoLockRule(&SidecarAutoLockRule{
 		LastRequest: func() time.Time {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
 			return self.lastActivity
 		},
-		Busy: self.busy,
+		Busy: func() bool {
+			with := self.busyWith()
+			if with != "" && with != heldBy {
+				self.log.Infof("[keys]no auto-lock while the daemon is busy: %s", with)
+			}
+			heldBy = with
+			return with != ""
+		},
 	})
 }
 
@@ -203,13 +221,23 @@ func (self *Daemon) noteStreamRequest() {
 // or a live share the daemon holds (daemon_socket.go), a storage job the person started (daemon_storage_migrate.go),
 // or the host's own rule.
 func (self *Daemon) busy() bool {
+	return self.busyWith() != ""
+}
+
+// What keeps the daemon busy, in a word of its log, "" for nothing.
+func (self *Daemon) busyWith() string {
 	for _, network := range self.Sidecars() {
-		if network.Sidecar.Busy() {
-			return true
+		if with := network.Sidecar.busyWith(); with != "" {
+			return with
 		}
 	}
-	if self.socketsActive() || self.storageJobsActive() {
-		return true
+	switch {
+	case self.socketsActive():
+		return "socket forward"
+	case self.storageJobsActive():
+		return "storage job"
+	case self.settings.Busy != nil && self.settings.Busy():
+		return "local service"
 	}
-	return self.settings.Busy != nil && self.settings.Busy()
+	return ""
 }
