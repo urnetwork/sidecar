@@ -752,6 +752,9 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	settings.Connect.StorageEngines = urStorageEngines
 	// every network's fetches send the host's locale as their Accept-Language (cmd_fetch.go)
 	urFetchSetHostLanguage(settings, cli.getenv)
+	// a person's rooms on Cathedral, once the signed policy pins one; no_enclave_provider until then (DESIGN-COMPUTE
+	// §11.7's "The device's source")
+	settings.Enclave.Client.Provision = sidecar.EnclaveBrokerProvision
 	urlsErr := cli.serviceUrls(settings)
 	if urlsErr == nil {
 		// a proxy ur cannot use runs no Sidecar, rather than a direct one
