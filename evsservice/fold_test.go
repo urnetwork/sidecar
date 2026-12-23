@@ -791,15 +791,19 @@ func epochFoldIntervals(t *testing.T, pathCount int, declares bool) int {
 	})
 	// the process's first report, which the governor's first step reads
 	budget.account.tick(budget.ctx)
-	queued := func() bool {
+	entry := func() *writeBudgetP2Waiter {
 		budget.account.stateLock.Lock()
 		defer budget.account.stateLock.Unlock()
-		return 0 < len(budget.account.p2.waiters)
+		if len(budget.account.p2.waiters) == 0 {
+			return nil
+		}
+		return budget.account.p2.waiters[0]
 	}
 	for intervals := 1; intervals <= 4*pathCount; intervals += 1 {
+		waiting := entry()
 		budget.interval(0)
-		if queued() {
-			// the entry it waits for was not funded
+		if entry() == waiting {
+			// not funded, so the fold stands where it was
 			continue
 		}
 		// the interval's share is spent once the fold waits again or has ended
