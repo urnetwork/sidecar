@@ -2478,7 +2478,7 @@ FS-77  §11,18 an ios32 and an Android surrogate cell and a page Worker, each ho
               an ERASE: the deleted message is in no search until all is fetched again
               (DESIGN-DETAILS.md section 7); the search stays within §18.4's budgets, all
               encrypted on disk and one 64 KiB frame decrypted at a time; the page Worker
-              keeps all within 128 MiB a network, two ur.io tabs relaying to the Web Lock's
+              keeps all within 128 MiB a person, their two ur.io tabs relaying to the Web Lock's
               holder, and the quick burner keeps its buckets in memory only; an erasure hint
               drops the erased document from every cached block before the next search; the
               page Worker's conditions come from the key-origin frame, so a
