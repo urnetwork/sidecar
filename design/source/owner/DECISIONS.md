@@ -1445,6 +1445,7 @@ The design-records track for §4 folded the answers below on 2026-11-16, each ci
     - Cost: only promoted releases install through `install.sh`; a fresh install cannot tell an older signed pair from the newest, so ur.io could roll a new install back to an older signed release, which §4.10 states.
     - Not taken: (2) stopping each release until the holders upload a signature, which also holds the apps' releases; (3) signing in the run with an online key on the build host, neither offline nor two-person.
     - Raised by the build (plan-REPO; the build's ledger, QD-017).
+    - Amended by owner decision 1149 (2026-12-23): signed releases are published on the sidecar repository, and `ur update` looks there.
 
 265. **A copy of the `ur` command sketch, cli/UI.md, goes to `sidecar/design/UI.md`, and its spellings replace the build's own (the recommendation, accepted with the build's owner items in bulk on 2026-11-06).**
     - Question: DESIGN.md cites cli/UI.md for `ur`'s commands, and the file sits at `urnetwork/cli/UI.md`, outside every git repository, on no path the build can read.
@@ -5669,6 +5670,7 @@ The owner stated a decision on 2026-12-01, unasked, in the conversation of owner
     - Cost: mmm's 301 for recurd.dev and the apex's redirect name the new target; mmm moves the page, the hosts list and the release tree, and `install.sh` and `ur-promote.zsh` name the new tree. The record log's origin changes before any record is signed under the old one, so nothing migrates.
     - Not taken: ur.io/recurd, and DESIGN-UI.md's ur.io/bot, for recurd.dev; ur.io for the root; ur.io/sidecar/, which the owner corrected to ur.io/app/; keeping ur.io/recurd/, which would mean a migration once records are signed under it; for the signed-out page, "Install page first" and "Two pages".
     - Raised by the owner (2026-12-01), unasked, the first statement; the second answers the fold's question, the third corrects it, and the fourth answers its second question. It amends owner decision 15's ur.io/recurd and its target for recurd.dev, 223's page, DESIGN-UI.md's ur.io/bot of 2026-11-27, and RECORD.md's log origin.
+    - Its release tree on ur.io is amended by owner decision 1149 (2026-12-23).
 
 ## The owner's answers of 2026-12-03 on the NSA's advisory: double signatures, and what else rests on a 256-bit curve
 
@@ -7409,3 +7411,17 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: One key, sealed to each of the person's devices, so they add it at a host once.
     - Cost: a lost device had the key, and only the git host can end that. The person then makes a new key and removes the old one at each host. One key for each device would confine the loss to that device.
     - Not built (2026-12-23).
+
+1148. **What does a person need to start and to use the product?**
+    - Statement: told that Burner, Bot and Storage can't be set up from our apps alone, the owner wrote: “we need to fix this so that the product is fully usable from any app - android, ios, mmm/ur.io /app, windows, linux, ur cli” (2026-12-23).
+    - Answer: Any one of these. The first setup works from each, ur.io in the browser included, and nobody is sent to another app for it.
+    - Reading (the lead's, not the owner's words): on the free Community plan the network's storage lives on its own devices (owner decision 816), so a phone and a browser hold it too, and that is part of the same release. It amends owner decision 816's answer 17, which put the apps' part at M8 and the browser's at M13a.
+    - Cost: a phone's or a browser's store is there only while the app or the page is open, and a browser may clear its own.
+    - Not built (2026-12-23). Today only a computer where the person ran `ur login` can start a network.
+
+1149. **Where do `ur`'s releases and updates live?**
+    - Statement: “We need to add the sidecar/cli/ur to the build/all/run.sh and publish signed updates to the sidecar repo in factury/release . THe `ur update` should check the releases on the sidecar repo” (2026-12-23).
+    - Answer: `ur` is built in the full build with the apps. factury/release publishes its signed releases on the sidecar repository, and `ur update` looks for them there.
+    - It amends owner decisions 264 and 820, by which the signed sums and the pointer to the newest release are on ur.io.
+    - Open: which keys sign them, the two offline keys of owner decisions 821 and 822 or the keys that sign the apps' updates. The owner is being asked.
+    - Not built (2026-12-23), except that the full build on this release's branch already makes `ur`. Until its design is written, §§4.10 and 4.12 and DESIGN-COMPUTE.md §45 describe the way it was.

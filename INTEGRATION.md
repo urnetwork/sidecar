@@ -3424,9 +3424,10 @@ sent and received (10.1).
 
 ##### START-1. A person starts on their phone
 
-*P0 · M2; the app at M8 · stack (hosted, island) · from F1, S1, UI-1, PLAN-team*
+*P0 · M2; the app at M8 · stack (hosted, island) · from F1, S1, UI-1, PLAN-team, D1148*
 
-A new person installs the app, names a network, and their phone becomes its first device, holding the only keys.
+A new person installs the app, names a network, and their phone becomes its first device, holding the only keys. The same
+has to work from every app, ur.io in the browser included (owner decision 1148).
 
 **Who:** dana, with a new phone and no account.
 
