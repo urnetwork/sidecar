@@ -1,6 +1,6 @@
 # Design addendum: changes for the third pass
 
-This file holds design changes that land after [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md)'s entries. **None of it governs the current build or the second pass.** Entries follow that file's rules ("How to read an entry", "Folding an entry in"), with the test gate "third pass". IDs continue the same series after DESIGN-MCP.md's: CO-180 follows its CO-179, and DESIGN-COMPUTE.md §52 follows its §51.
+This file holds design changes that land after [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md)'s entries. **None of it governs the current build or the second pass, with one exception:** entry 3's opening check runs before launch (CO-186). Entries follow that file's rules ("How to read an entry", "Folding an entry in"), with the test gate "third pass". IDs continue the same series after DESIGN-MCP.md's: CO-180 follows its CO-179, and DESIGN-COMPUTE.md §52 follows its §51.
 
 ## Entries
 
@@ -8,7 +8,7 @@ This file holds design changes that land after [DESIGN-SECOND-PASS.md](DESIGN-SE
 |---|---|---|---|---|
 | 1 | [jj beside git, and one packed store per repo](#1-jj-beside-git-and-one-packed-store-per-repo-co-180) | CO-180, CO-181 | 2026-12-22 | DESIGN-COMPUTE.md: a new §52, and edits to §2.4, §7.5, §11.5, §13, §15.1, §34.8, §36.7 and §39.5; DESIGN.md §11.11 and §22.9; the `sidecar-git` skill |
 | 2 | [The bundled tools under many agents](#2-the-bundled-tools-under-many-agents-co-182) | CO-182, CO-183 | 2026-12-22 | DESIGN-COMPUTE.md: a new §53, and edits to §7.5, §12.4, §13.4, §21.6, §22.4, §23.4, §25.8, §34.8, §34.17, §35.15 and Appendix K; DESIGN.md §5.9 and §16.7 |
-| 3 | [Skills: opened, and helping](#3-skills-opened-and-helping-co-184) | CO-184, CO-185 | 2026-12-23 | DESIGN-COMPUTE.md: a new §54, and edits to §18, §18.1, §20.9, §31.4, §31.10, §31.14.1 and §41.19; DESIGN.md §16.7; DESIGN-UI.md T51 and T53; INTEGRATION.md's TMPL-15 and HIMP-7. For the implementer: [SKILL-OPENINGS-HANDOFF.md](SKILL-OPENINGS-HANDOFF.md) |
+| 3 | [Skills: opened, and helping](#3-skills-opened-and-helping-co-184) | CO-184, CO-185, CO-186 | 2026-12-23 | DESIGN-COMPUTE.md: a new §54, and edits to §18, §18.1, §20.9, §31.4, §31.10, §31.14.1 and §41.19; DESIGN.md §16.7; DESIGN-UI.md T51 and T53; INTEGRATION.md's TMPL-15 and HIMP-7. For the implementer: [SKILL-OPENINGS-HANDOFF.md](SKILL-OPENINGS-HANDOFF.md) |
 
 ## 1. jj beside git, and one packed store per repo (CO-180)
 
@@ -634,7 +634,9 @@ All gate the third pass. "Counted" tests count operations, so a busy machine can
 
 > CO-185: "go ahead and then commit to the sidecar branch, and write a handoff for the implementer" (2026-12-23), answering "Do you want me to write this up as entry 3 in DESIGN-THIRD-PASS.md and add the paper with notes to factury's research papers…?"
 
-**Status.** Drafted 2026-12-23. No code is changed. All six questions are open, each with a recommended answer. The implementer's note is [SKILL-OPENINGS-HANDOFF.md](SKILL-OPENINGS-HANDOFF.md).
+> CO-186: "agree" (2026-12-23), answering "should step 1, the opening check on our own skills, run before launch? I recommend yes."
+
+**Status.** Drafted 2026-12-23. No code is changed. CO-186 decides Q-SKO-1: part B, with 54.2's detector, is built and run before launch. The rest waits for the third pass. The other five questions are open, each with a recommended answer. The implementer's note is [SKILL-OPENINGS-HANDOFF.md](SKILL-OPENINGS-HANDOFF.md).
 
 ### Summary
 
@@ -643,7 +645,7 @@ All gate the third pass. "Counted" tests count operations, so a busy machine can
 | Part | What | Recommended |
 |---|---|---|
 | A | **Count openings** wherever a skill is measured, and never judge the text of a skill nobody opened | Yes, first |
-| B | **An opening check on the skills we ship**, asked for in a person's words | Yes, before launch (Q-SKO-1) |
+| B | **An opening check on the skills we ship**, asked for in a person's words | **Decided:** before launch (Q-SKO-1, CO-186) |
 | C | **Drafts that learn from failed runs**, with their commands run before they are measured | Yes (Q-SKO-2) |
 | D | **A first skill for a library**, "Teach your agents this library", where none exists | Yes, after A and C (Q-SKO-3) |
 
@@ -798,7 +800,7 @@ Today evals improve a skill that exists. This writes the first one, for a librar
 
 #### 54.9 Questions
 
-- **Q-SKO-1. When does the opening check run on our own skills?** *Options:* (a) before launch, B alone; (b) in the third pass, with the rest. *Recommended:* (a). These skills ship at launch, the check changes no product code, and a fix is a change of wording. Like entries 10 and 17, it would be a named exception to the rule that later passes wait. *Decider:* owner.
+- **Q-SKO-1. When does the opening check run on our own skills?** *Options:* (a) before launch, B alone; (b) in the third pass, with the rest. *Answer:* (a). These skills ship at launch, the check changes no product code, and a fix is a change of wording. Like entries 10 and 17, it is a named exception to the rule that later passes wait. *Decider:* owner, decided 2026-12-23 (CO-186).
 - **Q-SKO-2. May a drafting model see which practice runs failed?** *Options:* (a) yes: pass or fail, opened or not, and whether a limit was hit, never the tests; (b) no, as D-HIMP-5 has it. *Recommended:* (a). It is what the paper's gain rests on, and the measuring tasks stay unseen. *Decider:* owner, since it refines Q-HIMP-5.
 - **Q-SKO-3. Is "Teach your agents this library" built?** *Options:* (a) yes, after A and C work; (b) no. *Recommended:* (a). It is the part a person would notice, and small models gain most. *Decider:* owner.
 - **Q-SKO-4. Below what rate is a skill *rarely opened*?** *Options:* half; a third; three quarters. *Recommended:* half. Below it, most of the measurement is of runs the skill never touched. It is a setting, and the first runs may move it.
@@ -817,7 +819,7 @@ Today evals improve a skill that exists. This writes the first one, for a librar
 
 #### 54.11 Order
 
-1. **The opening check** (54.4), if Q-SKO-1 is (a). It needs only 54.2's detection.
+1. **The opening check** (54.4), before launch (Q-SKO-1). It needs only 54.2's detection.
 2. **Openings in the eval suite and the bench** (54.3), with the worker that places a skill.
 3. **Drafts from failures** (54.5).
 4. **A first skill for a library** (54.6).
@@ -837,7 +839,7 @@ Written against the text as it stands on 2026-12-23, and checked again at the fo
 
 ### Tests
 
-All gate the third pass, except SKO-4 and SKO-5 if Q-SKO-1 is (a).
+SKO-1, SKO-4 and SKO-5 gate the opening check, before launch (Q-SKO-1). The others gate the third pass.
 
 | Test | Priority | It holds when |
 |---|---|---|

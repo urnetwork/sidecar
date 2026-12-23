@@ -8,12 +8,12 @@ A model decides for itself whether to open a skill. Today we measure whether a s
 
 | Step | What | Design | Waits for |
 |---|---|---|---|
-| 1 | Detect an opening, and run the opening check on our own 14 skills | §54.2, §54.4 | Q-SKO-1: before launch, or the third pass |
+| 1 | Detect an opening, and run the opening check on our own 14 skills | §54.2, §54.4 | nothing: **start now**, it runs before launch |
 | 2 | Openings in the eval suite and the bench, with the verdict *rarely opened* | §54.3 | the third pass |
 | 3 | Drafts that see which practice runs failed, and whose commands are run first | §54.5 | the third pass, and Q-SKO-2 |
 | 4 | A first skill for a library the person names | §54.6 | steps 2 and 3, and Q-SKO-3 |
 
-**The owner hasn't answered the questions yet.** Until Q-SKO-1 is answered, step 1 waits for the third pass like the rest. Don't start steps 3 or 4 on the recommendation alone: step 3 refines Q-HIMP-5, which the owner decided.
+**Only step 1 is approved.** The owner decided Q-SKO-1 on 2026-12-23 (CO-186): the opening check runs before launch. Build it on the recommended answers to Q-SKO-5 (a missed goal is fixed and holds no release) and Q-SKO-6 (the six pairs), which are still open. Run one pair first and report what it cost before running the other five: all six are estimated at about $177. Don't start steps 3 or 4 on the recommendation alone: step 3 refines Q-HIMP-5, which the owner decided.
 
 ## Read first
 
@@ -79,6 +79,6 @@ The Claude Code and Codex rows start from acumen's detector (`src/acumen/runner.
 
 ## Done when
 
-- SKO-1 to SKO-9 in entry 3 pass. SKO-4 and SKO-5 gate step 1; SKO-1 to SKO-3 and SKO-9 gate step 2; SKO-6 and SKO-7 gate step 3; SKO-8 gates step 4.
+- SKO-1 to SKO-9 in entry 3 pass. SKO-1, SKO-4 and SKO-5 gate step 1; SKO-2, SKO-3 and SKO-9 gate step 2; SKO-6 and SKO-7 gate step 3; SKO-8 gates step 4.
 - Step 1 has also run once for real, and its report gives each skill's rate on each pair and what the first pair cost. No rate has been measured yet, so nobody knows how our skills do today.
 - Every skill that missed the goal has a new description, judged on the requests its writer didn't see.
