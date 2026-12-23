@@ -558,6 +558,33 @@ func TestProgramImportRoomsRestore(t *testing.T) {
 	}
 }
 
+// A room that never answers holds the message that woke its import no longer than the room and a step may take (K-123).
+func TestProgramImportRoomsRestoreEnds(t *testing.T) {
+	world := newImportRoomsTestWorld(t)
+	snapshot, _ := world.get()
+	world.room.Close()
+	world.start(2)
+	clock := newHarnessTestClock()
+	world.rooms.args.clock = clock
+	entered := make(chan struct{})
+	world.rooms.args.open = func(ctx context.Context, target EnclaveLifecycleTarget) (net.Conn, error) {
+		close(entered)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	answers := make(chan error, 1)
+	go func() {
+		_, err := world.rooms.importRestore(world.ctx, world.target, snapshot)
+		answers <- err
+	}()
+	<-entered
+	settings := DefaultProgramImportRoomsSettings()
+	clock.Advance(settings.ReachTimeout + settings.StepTimeout)
+	if err := <-answers; !errors.Is(err, ErrHarnessWaitDeadline) || !errors.Is(err, ErrProgramImportUnavailable) {
+		t.Fatalf("a restore its room never answered: %v", err)
+	}
+}
+
 // A snapshot that is not the one installed is not unpacked, and starts nothing.
 func TestProgramImportRoomsTamperedSnapshot(t *testing.T) {
 	world := newImportRoomsTestWorld(t)

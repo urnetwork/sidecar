@@ -321,7 +321,8 @@ func (self *harnessParkedCalls) withdrawLater(entry *harnessParkedCall) {
 // also has its withdrawal timer, which covers rechecking keys and jobs.
 type harnessParkedDeadlineKey struct{}
 
-// Marks the wait for a stopped command to end, which begins as the run's limit is reached and has a bound of its own.
+// Marks a wait with a bound of its own that the run's limit leaves be: for a stopped command to end, which begins as the
+// limit is reached, and for a started enclave to have its import's files back.
 type harnessPastRunLimitKey struct{}
 
 // Apply the run limit to cancellable waits. A parked approval can extend
