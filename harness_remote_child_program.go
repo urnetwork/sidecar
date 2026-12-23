@@ -22,6 +22,15 @@ func childPromptVersion(version *ProgramVersion, program, peer Id, name AgentNam
 		p.Agents[0].Spec.Name == p.Entry && p.startingPrompt != ""
 }
 
+// The same records as an agents' enclave reads them. It is no device of its
+// sponsor's, whom the personal view asks for, and reads their vault by its
+// admission, as its schedules do (programEnclaveBinding.store).
+func (self *ProgramStore) admittedReads() *ProgramStore {
+	reads := *self
+	reads.scheduleReader = self.record.writer.sidecarId
+	return &reads
+}
+
 // Authenticate the original root and every selected session entry
 // against that writer's sealed history. The definition must follow
 // this run's own native system root, excluding subsequent invocations.
@@ -114,6 +123,9 @@ func (self *Harness) childProgram(ctx context.Context, offer *harnessChildOffer,
 	store, err := session.store()
 	if err != nil || store == nil {
 		return nil, ErrHarnessRpcRefused
+	}
+	if self.profile() == HarnessProfileEnclave {
+		store = store.admittedReads()
 	}
 	version, err := store.Get(ctx, id)
 	if err != nil {
