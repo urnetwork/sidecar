@@ -172,6 +172,24 @@ func (self *mailSentHolderWorld) requireDelivered(result *MailSendResult, signed
 	}
 }
 
+// The person's Sent shows a message that waits for the holder, beside what the desktop had verified, and opens it.
+func TestMailSentShowsACopyThatWaits(t *testing.T) {
+	world := newMailSentHolderWorld(t)
+	sent := &MailListArgs{Folder: MailFolderSent}
+	if page, err := world.client.List(t.Context(), sent); err != nil || len(page.Entries) != 0 {
+		t.Fatalf("Sent with the holder there: %+v, %v", page, err)
+	}
+	result, _, _ := world.queue()
+	page, err := world.client.List(t.Context(), sent)
+	if err != nil || len(page.Entries) != 1 || !bytes.Equal(page.Entries[0].Entry.GetId(), result.SendId.Bytes()) {
+		t.Fatalf("Sent away from the holder: %+v, %v", page, err)
+	}
+	message, err := world.client.Read(t.Context(), &MailReadArgs{Month: world.month, Id: result.SendId})
+	if err != nil || !strings.Contains(message.Text, "Eight works.") {
+		t.Fatalf("the waiting message opened: %+v, %v", message, err)
+	}
+}
+
 // A clean delivery takes one push and the next watch pass drops the sealed retry.
 func TestMailSentCopyAndEnvelopeReachHolderTogether(t *testing.T) {
 	world := newMailSentHolderWorld(t)
