@@ -1,7 +1,7 @@
 //go:build !ios_extension && !sidecar_http
 
 // File a personal request on the sponsor's existing approval router.
-// A confirmation in the launch or release UI is never itself a grant.
+// A confirmation in the launch, removal or release UI is never itself a grant.
 // Execution, reservation and signature checks stay with Authorize.
 package sidecar
 
@@ -26,6 +26,14 @@ func (self *Sidecar) enclaveDeviceDecision(ctx context.Context, canonical []byte
 	case SidecarActionEnclaveCreate:
 		if runId != nil || agentId != nil {
 			return nil, ErrSidecarGateDenied
+		}
+	case SidecarActionEnclaveDelete:
+		// a removal is always the person's own request, for an incarnation the action names
+		if runId != nil || agentId != nil {
+			return nil, ErrSidecarGateDenied
+		}
+		if _, err := enclaveRemovalTarget(stored.Bytes); err != nil {
+			return nil, err
 		}
 	case SidecarActionTaintedSend:
 		if stored.Action.GetTool() != harnessReleaseTool || runId == nil || agentId == nil || !self.RunTainted(*runId) {

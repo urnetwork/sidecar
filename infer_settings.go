@@ -340,6 +340,9 @@ type InferSettings struct {
 	// Each model's cached share on this device (entry 25 §50.13; infer_cache_share.go): the days a share covers and the
 	// models a day counts, DefaultInferCacheShareSettings' values. Nil reads those defaults.
 	CacheShare *InferCacheShareSettings
+	// The runs whose counts this device keeps to estimate the next one's price. Nil reads
+	// DefaultInferProgramUsageSettings.
+	ProgramUsage *InferProgramUsageSettings
 	// The provider limits and Gemini write transition, nil for the provider defaults.
 	CacheForm *InferCacheFormSettings
 	// The minimum shared head and maximum wait before starting concurrent calls.
@@ -457,6 +460,7 @@ func DefaultInferSettings() *InferSettings {
 		DisputeAnswerMaxByteCount:      4 * 1024,
 		Tee:                            DefaultInferTeeSettings(),
 		CacheShare:                     DefaultInferCacheShareSettings(),
+		ProgramUsage:                   DefaultInferProgramUsageSettings(),
 		CacheForm:                      DefaultInferCacheFormSettings(),
 		CacheFanout:                    DefaultInferCacheFanoutSettings(),
 		LocalDefaults: []*InferLocalDefault{

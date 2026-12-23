@@ -1092,6 +1092,10 @@ func (self *harnessAgent) prepareTurnCall(ctx context.Context) (*harnessTurnCall
 	// lists more (harness_cache_affinity.go). The effort stays in the model's name, measured or not: a field the render
 	// did not hash would part the request from its receipt, and the record would lose the call (§24.6)
 	self.bindRequest(request)
+	deferred := self.deferLoadedTools(request, resolution)
+	self.stateLock.Lock()
+	self.toolsLoad.deferred = deferred
+	self.stateLock.Unlock()
 	return &harnessTurnCall{request: request, selection: resolution, receipt: receipt}, nil, nil
 }
 
