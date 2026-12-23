@@ -568,13 +568,19 @@ func (self *MailClient) loadMailBlocks(ctx context.Context, state *AclState) {
 	}
 	store := deviceSealSidecarStore{sidecar: self.sidecar}
 	for _, source := range mailBlockSources(state, self.sidecarId, self.clock.Now()) {
-		file, err := store.readFile(ctx, source.repo, mailBlockFile, self.settings.Vault.blockSettings().FileMaxByteCount)
-		if err != nil || file == nil {
-			continue
-		}
-		set, err := mailBlockOpen(self.settings.Vault.blockSettings(), sealer, self.sidecarId, source.repo, source.mailbox, file.Content)
-		if err == nil {
-			_ = self.blocks.install(set)
+		err := func() error {
+			file, err := store.readFile(ctx, source.repo, mailBlockFile, self.settings.Vault.blockSettings().FileMaxByteCount)
+			if err != nil || file == nil {
+				return err
+			}
+			set, err := mailBlockOpen(self.settings.Vault.blockSettings(), sealer, self.sidecarId, source.repo, source.mailbox, file.Content)
+			if err != nil {
+				return err
+			}
+			return self.blocks.install(set)
+		}()
+		if ctx.Err() == nil && self.blocks.takeLoad(source.repo, err) {
+			self.log.Warningf("[mail]block set %s: the newest one is not loaded: %v", source.repo, err)
 		}
 	}
 }
