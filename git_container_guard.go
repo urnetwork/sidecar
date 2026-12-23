@@ -141,12 +141,13 @@ func (self *gitContainerGuard) current(ctx context.Context, write bool) error {
 		current, err := self.importWrites.current(ctx)
 		if err != nil || current != self.execution || self.view == nil ||
 			current.EnclaveId != self.view.EnclaveId || current.Incarnation != self.view.Incarnation || current.MemberId != self.view.SponsorId {
+			self.refuse("the import's run is not confirmed by its person's device")
 			return ErrProgramImportHeld
 		}
 	}
 	view, err := self.hold.view(ctx)
 	if err != nil || !self.view.matches(view) || self.authorize == nil || self.authorize(ctx, write) != nil {
-		return ErrHarnessHoldUnavailable
+		return self.refuse("the enclave's settings or its access to the repository changed")
 	}
 	return ctx.Err()
 }
