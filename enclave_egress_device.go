@@ -8,18 +8,23 @@
 //	           kind 20 for direct) as it does for every egress change
 //	an exit    a sidecar id, a device's private name or its overlay address, as `ur bridge egress` takes them, or
 //	           tag:<id>; a name that resolves to none is refused, never guessed
-//	the input  reported as unknown: no call yet carries an enclave's own word on whether it took untrusted input while its
-//	           internet was off, and a missing report is never a clean one (QD-1991). So a move off none is refused with
-//	           that reason, and every other move is open
+//	the input  asked of the running incarnation itself, over this device's own session with it, for every choice but
+//	           none: what it took while its internet was off (EVIDENCE's offline_input). An incarnation that does not
+//	           answer, that is not the one the settings name or that gives no report leaves it unknown, and an unknown
+//	           input is never a clean one (QD-1991): a move off none is then refused, and every other move stays open
 //
 // Safe for concurrent use.
 
 package sidecar
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
 	"fmt"
 	"strings"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -27,48 +32,65 @@ import (
 // The prefix of a choice that names an exit tag.
 const enclaveEgressTagPrefix = "tag:"
 
+// What NewEnclaveDeviceEgress takes.
+type EnclaveDeviceEgressArgs struct {
+	Device *Sidecar
+	// The broker's own view of an enclave.
+	View func(ctx context.Context, enclaveId Id) (*protocol.EnclaveView, error)
+	// The running dispatcher and the client target's incarnation enrolled as, once a Hello proved it is that one
+	// (EnclaveProvisionSource.RoomPeer). Nil asks no incarnation, whose input is then unknown.
+	Peer func(ctx context.Context, target EnclaveLifecycleTarget) (*Subprotocol, Id, error)
+	// Nil is DefaultEnclaveEgressSettings.
+	Settings *EnclaveEgressSettings
+}
+
 // See the file header.
 type EnclaveDeviceEgress struct {
-	device *Sidecar
-	egress *EnclaveEgress
-	filer  *BridgeFiler
-	view   func(ctx context.Context, enclaveId Id) (*protocol.EnclaveView, error)
+	args     *EnclaveDeviceEgressArgs
+	settings *EnclaveEgressSettings
+	egress   *EnclaveEgress
+	filer    *BridgeFiler
+	store    EnclaveEgressSettingsStore
 }
 
 var _ EnclaveEgressHost = (*EnclaveDeviceEgress)(nil)
 
-// The egress host of device's enclaves, view the broker's own view of one. It refuses a device that follows no config
-// yet: a source is then made without one, and made again once it does.
-func NewEnclaveDeviceEgress(device *Sidecar, view func(ctx context.Context, enclaveId Id) (*protocol.EnclaveView, error)) (*EnclaveDeviceEgress, error) {
-	if device == nil {
+// The egress host of args.Device's enclaves. It refuses a device that follows no config yet: a source is then made
+// without one, and made again once it does.
+func NewEnclaveDeviceEgress(args *EnclaveDeviceEgressArgs) (*EnclaveDeviceEgress, error) {
+	if args == nil || args.Device == nil {
 		return nil, ErrEnclaveSettingsUnavailable
 	}
-	follower := device.ConfigFollower()
+	follower := args.Device.ConfigFollower()
 	if follower == nil || follower.Client() == nil {
 		return nil, fmt.Errorf("%w: this device follows no config yet", ErrEnclaveSettingsUnavailable)
 	}
 	filer, err := NewBridgeFiler(&BridgeFilerArgs{
-		Sidecar: device, Config: follower.Client(), Heads: follower.Heads(), AclLocal: follower.AclLocal,
+		Sidecar: args.Device, Config: follower.Client(), Heads: follower.Heads(), AclLocal: follower.AclLocal,
 	})
 	if err != nil {
 		return nil, err
 	}
-	store, err := device.EnclaveSettingsStore()
+	store, err := args.Device.EnclaveSettingsStore()
 	if err != nil {
 		return nil, err
 	}
-	return newEnclaveDeviceEgress(device, filer, store, view)
+	return newEnclaveDeviceEgress(args, filer, store)
 }
 
-func newEnclaveDeviceEgress(device *Sidecar, filer *BridgeFiler, store EnclaveEgressSettingsStore, view func(ctx context.Context, enclaveId Id) (*protocol.EnclaveView, error)) (*EnclaveDeviceEgress, error) {
-	if view == nil {
+func newEnclaveDeviceEgress(args *EnclaveDeviceEgressArgs, filer *BridgeFiler, store EnclaveEgressSettingsStore) (*EnclaveDeviceEgress, error) {
+	if args.View == nil {
 		return nil, ErrEnclaveSettingsUnavailable
 	}
-	egress, err := NewEnclaveEgress(&EnclaveEgressArgs{Gate: device, Filer: filer, Settings: store})
+	egress, err := NewEnclaveEgress(&EnclaveEgressArgs{Gate: args.Device, Filer: filer, Settings: store})
 	if err != nil {
 		return nil, err
 	}
-	return &EnclaveDeviceEgress{device: device, egress: egress, filer: filer, view: view}, nil
+	self := &EnclaveDeviceEgress{args: args, settings: args.Settings, egress: egress, filer: filer, store: store}
+	if self.settings == nil {
+		self.settings = DefaultEnclaveEgressSettings()
+	}
+	return self, nil
 }
 
 // See EnclaveEgressHost.
@@ -78,7 +100,7 @@ func (self *EnclaveDeviceEgress) DeviceEgress() *EnclaveEgress {
 
 // See EnclaveEgressHost and the file header.
 func (self *EnclaveDeviceEgress) ObserveEnclaveEgress(ctx context.Context, target EnclaveLifecycleTarget, choice string) (*EnclaveEgressObservation, error) {
-	identity := self.device.currentIdentity()
+	identity := self.args.Device.currentIdentity()
 	if identity == nil {
 		return nil, ErrSidecarNoIdentity
 	}
@@ -103,10 +125,64 @@ func (self *EnclaveDeviceEgress) ObserveEnclaveEgress(ctx context.Context, targe
 		}
 		facts.ExitSidecarId = exitId
 	}
-	view, err := self.view(ctx, target.EnclaveId)
+	view, err := self.args.View(ctx, target.EnclaveId)
 	if err != nil {
 		return nil, err
 	}
 	facts.View = view
+	if EnclaveEgressMode(choice) != EnclaveEgressNone {
+		switch self.offlineInput(ctx, target) {
+		case protocol.EnclaveOfflineInput_ENCLAVE_OFFLINE_INPUT_NONE:
+			facts.InputKnown = true
+		case protocol.EnclaveOfflineInput_ENCLAVE_OFFLINE_INPUT_TAKEN:
+			facts.InputKnown, facts.TookTainted = true, true
+		}
+	}
 	return facts, ctx.Err()
+}
+
+// The word of target's running incarnation on its offline input, no report where none that holds came. The session it
+// comes over proves the sidecar the config admitted as that incarnation, and the bootstrap beside it the boot this
+// member's settings hold for it.
+func (self *EnclaveDeviceEgress) offlineInput(ctx context.Context, target EnclaveLifecycleTarget) protocol.EnclaveOfflineInput {
+	const none = protocol.EnclaveOfflineInput_ENCLAVE_OFFLINE_INPUT_UNSPECIFIED
+	if self.args.Peer == nil {
+		return none
+	}
+	ctx, cancel := context.WithTimeout(ctx, self.settings.InputReportTimeout)
+	defer cancel()
+	read, err := self.store.Read(ctx, target.EnclaveId)
+	if err != nil || read == nil || read.File == nil {
+		return none
+	}
+	incarnation := read.File.Incarnation(target.Incarnation)
+	if incarnation == nil || len(incarnation.Bootstrap) == 0 {
+		return none
+	}
+	link, clientId, err := self.args.Peer(ctx, target)
+	if err != nil || link == nil || clientId == (Id{}) {
+		return none
+	}
+	peer, ok := link.PeerIdentity(clientId)
+	if !ok || peer == nil || peer.SidecarId != target.SidecarId {
+		return none
+	}
+	nonce := make([]byte, DefaultEnclaveFormatSettings().NonceByteCount)
+	if _, err := rand.Read(nonce); err != nil {
+		return none
+	}
+	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.EnclaveEvidenceRequest{Nonce: nonce, OfflineInput: true})
+	if err != nil {
+		return none
+	}
+	raw, err := link.Call(ctx, clientId, protocol.MessageType_EVIDENCE, body, nil)
+	if err != nil {
+		return none
+	}
+	result := &protocol.EnclaveEvidenceResult{}
+	after, ok := link.PeerIdentity(clientId)
+	if !ok || !samePeerIdentity(peer, after) || !enclaveReadCanonical(raw, result) || !bytes.Equal(result.GetBootstrap(), incarnation.Bootstrap) {
+		return none
+	}
+	return result.GetOfflineInput()
 }
