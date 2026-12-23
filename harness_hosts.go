@@ -363,6 +363,14 @@ func (self *HarnessHostPool) refresh(ctx context.Context, source HarnessHostSour
 	self.stateLock.Lock()
 	version := self.pressureVersion
 	self.stateLock.Unlock()
+	asker, _ := ctx.Value(harnessSchedulerAgent{}).(*harnessAgent)
+	// Another host refuses the request of a tainted run (QD-2069).
+	barred := func() bool {
+		return source.attachment != nil && asker != nil && asker.run != nil && asker.run.Tainted()
+	}
+	if barred() {
+		return nil, errors.New("a tainted run asks no other host")
+	}
 	var sample *HarnessHostSample
 	var err error
 	if ctx.Err() == nil && source.Allowed(ctx) {
@@ -386,6 +394,12 @@ func (self *HarnessHostPool) refresh(ctx context.Context, source HarnessHostSour
 			return nil, errors.New("stale host sample")
 		}
 		return &newer, nil
+	}
+	if !ok && (ctx.Err() != nil || barred()) {
+		// The asker gave up, or was refused for what its run read meanwhile.
+		// Neither says that the host is out of reach to anyone else.
+		self.stateLock.Unlock()
+		return nil, errors.New("the asker's read of the host ended")
 	}
 	host.reachable = ok
 	var stop []context.CancelFunc

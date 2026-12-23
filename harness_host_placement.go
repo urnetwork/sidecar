@@ -58,6 +58,9 @@ type harnessHostWork struct {
 	// Takes room that is free now or none. It never waits, and nothing is
 	// stopped to make room for it.
 	optional bool
+	// Asked at each look at the hosts, outside the scheduler's lock. Work that
+	// may no longer go to any of them stops waiting. Nil always may.
+	allowed func() bool
 	// The daemon's own call, whose memory its caps bound, so it needs no
 	// measured peak to run beside other work.
 	bounded bool
@@ -559,6 +562,9 @@ func (self *Harness) tryHost(ctx context.Context, pool *HarnessHostPool, request
 	if err := ctx.Err(); err != nil {
 		return harnessHostAnswer{}, err
 	}
+	if work.allowed != nil && !work.allowed() {
+		return harnessHostAnswer{}, errHarnessNoHost
+	}
 	sources := pool.sourceSnapshot()
 	for _, target := range work.targets {
 		source, ok := sources[target.id]
@@ -569,7 +575,7 @@ func (self *Harness) tryHost(ctx context.Context, pool *HarnessHostPool, request
 				_, _ = pool.refresh(ctx, source, false)
 			}
 		}
-		if ok && !source.Allowed(ctx) {
+		if ok && !source.Allowed(ctx) && ctx.Err() == nil {
 			pool.stateLock.Lock()
 			if current := pool.activeHostWithLock(source); current != nil && current.reachable {
 				current.reachable = false
