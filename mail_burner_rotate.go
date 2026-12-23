@@ -68,6 +68,9 @@ func (self *MailClient) RotateBurner(ctx context.Context, args *MailBurnerRotate
 	if args == nil {
 		return nil, fmt.Errorf("%w: no address", ErrMailBurnerInvalid)
 	}
+	if err := self.awaitSeat(ctx, mailSeatMailbox); err != nil {
+		return nil, err
+	}
 	label, err := self.burnerLabelOf(args.Address)
 	if err != nil {
 		return nil, err

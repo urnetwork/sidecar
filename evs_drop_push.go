@@ -170,6 +170,8 @@ type evsDropClient struct {
 	// drop (evs_drop_verify.go)
 	bodies *evsDropBodies
 	raised map[string]SidecarDropState
+	// what this device last committed about a drop, by its id, until evs's table says it (evs_drop_word.go)
+	dropIdWords map[Id]*evsDropWord
 	// the Sidecar's ApplyExecutedDrop, which a composition sets (evs_drop_apply.go)
 	applier func(ctx context.Context, drop *SidecarExecutedDrop) error
 	// the previews EraseFile may name (evs_file_erase.go)
@@ -317,6 +319,10 @@ func (self *EvsRepo) dropPush(ctx context.Context, refName []byte, batch *EvsDro
 		return nil, err
 	}
 	spec.erasureNote = args.erasureNote
+	refId, err := self.resolveRefId(ctx, refName, nil)
+	if err != nil {
+		return nil, err
+	}
 	writes, closeWrites, err := self.dropKeptWrites(ctx, refName, batch.Lineages)
 	if err != nil {
 		return nil, err
@@ -365,6 +371,10 @@ func (self *EvsRepo) dropPush(ctx context.Context, refName []byte, batch *EvsDro
 			for _, lineage := range batch.Lineages {
 				result.Paths = append(result.Paths, lineage.Path)
 			}
+			self.keepDropWord(&protocol.EvsDropStatus{
+				DropId: dropId.Bytes(), RefId: refId.Bytes(), PushId: pushId.Bytes(), Version: version, NotBeforeMs: body.GetNotBeforeMs(),
+				State: protocol.EvsDropState_EVS_DROP_PENDING, PreviewId: bytes.Clone(batch.PreviewId),
+			})
 			return result, nil
 		case rewritten && !rebuilt && (IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_INDEX_EPOCH) || errors.Is(err, errEvsDropRewritesMoved)):
 			// rebuilt and signed again once under the same confirmation (§11.14's drop row)

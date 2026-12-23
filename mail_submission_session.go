@@ -285,6 +285,9 @@ func (self *MailClient) CheckSubmitRecipient(ctx context.Context, recipient stri
 	if !own {
 		return nil
 	}
+	if err := self.awaitSeat(ctx, mailSeatConfig); err != nil {
+		return err
+	}
 	config, err := self.syncedConfig(ctx)
 	if err != nil {
 		return err

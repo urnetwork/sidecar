@@ -164,6 +164,9 @@ func (self *MailClient) SetSpamReportPreference(ctx context.Context, update *Mai
 	if update == nil || update.ToNetwork == nil && update.ToProvider == nil && !update.NoticeSeen {
 		return fmt.Errorf("%w: provide a report setting to change", ErrMailClientInvalid)
 	}
+	if err := self.awaitSeat(ctx, mailSeatMailbox); err != nil {
+		return err
+	}
 	if err := self.spamReportHere(ctx); err != nil {
 		return err
 	}
