@@ -15493,10 +15493,10 @@ repos     every repo the held log names is listed again at the start and once mo
           made meanwhile is left behind. The mover first joins, by its own RepoAdmin{add} in the held log, the admins
           of each repo bound to its own member (§15.7), such as the vault another device of theirs made: the start
           the person confirmed is that act's yes, and it reads and writes those already. That comes before the
-          review, since only an admin may list what the review counts (§11.8), so one of these left out at the review
-          stays in its source with the mover among its admins. Any other one it may not
-          read and administer is a clash before the log leaves. Its admin grants the right, the person answers that
-          this device joins its admins and moves it, or leaves it behind by name. The second answer is offered only
+          review, since only an admin may list what the review counts (§11.12's list row), so one of these left out
+          at the review stays in its source with the mover among its admins. Any other one it may not read and
+          administer is a clash before the log leaves. Its admin grants the right, the person answers that this
+          device joins its admins and moves it, or leaves it behind by name. The second answer is offered only
           where the held log would take the statement (§8.8's RepoAdmin row: a config writer's), names what it does,
           and is recorded before it is filed. A log that refuses either statement leaves the clash open with its
           reason, and nothing moved. The mover stays an admin afterwards, as the log that goes on says
