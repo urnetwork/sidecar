@@ -286,9 +286,15 @@ type HarnessSettings struct {
 	// tool call deltas folded between them: 30. message_end carries the whole message, so a folded update loses
 	// nothing. Non-positive passes every update.
 	EventRate int
-	// The events a subscriber's queue holds before its oldest delta is folded or, past it, the subscriber is dropped,
-	// so a slow view never holds the loop: 1024. Below 1 holds one.
+	// The events a subscriber's queue holds, so a slow view never holds the loop: 1024. A delta joins the text already
+	// waiting and takes no place of its own. Past the bound the subscriber is told it fell behind and reads the session
+	// from the record. Below 1 holds one.
 	EventSubscriberBufferCount int
+	// The bytes those events hold: 16 MiB, more text than a model writes in many minutes. Non-positive takes the default.
+	EventSubscriberByteCount int64
+	// The most text deltas join into one event: 64 KiB, so appending one copies at most that much. Non-positive takes the
+	// default.
+	EventDeltaRunByteCount int
 	// The minimum time between delivered Work snapshots of one agent.
 	// Default 500 ms gives the two-per-second release limit. Shorter
 	// intervals, including zero, take that minimum.
@@ -347,6 +353,14 @@ type HarnessSettings struct {
 	// The largest event kept whole: 4 MiB. A larger one is kept as a stub naming its type, seq and size. Non-positive
 	// stubs every event.
 	DaemonViewEventMaxByteCount int
+	// The log's bound for each agent until a view of the daemon asks for it, when it is kept for the threads of the app this
+	// Harness runs in (harness_view_watch.go): 4 MiB, an agent no thread watches within it by its current turn alone. Past
+	// it a thread reads the run's record. An event of more than half of it is kept as a stub. Non-positive takes
+	// DaemonViewEventByteCount.
+	ViewEventByteCount int64
+	// The events that stay of an agent because they still hold, such as a job at work, past its current turn: 256. The
+	// oldest go past it, but never one that waits on the person. Non-positive takes 1.
+	ViewStandingEventCount int
 	// What one harness.events reply carries at most: 512 events and 4 MiB, one event always whatever its size. Below 1
 	// carries one.
 	DaemonViewReplyEventCount int
@@ -508,6 +522,8 @@ func DefaultHarnessSettings() *HarnessSettings {
 
 		EventRate:                  30,
 		EventSubscriberBufferCount: 1024,
+		EventSubscriberByteCount:   16 * 1024 * 1024,
+		EventDeltaRunByteCount:     64 * 1024,
 		WorkEventInterval:          time.Second / 2,
 		WorkEventSuffixByteCount:   16 * 1024 * 1024,
 
@@ -534,6 +550,8 @@ func DefaultHarnessSettings() *HarnessSettings {
 		DaemonViewEventCount:        4096,
 		DaemonViewEventByteCount:    16 * 1024 * 1024,
 		DaemonViewEventMaxByteCount: 4 * 1024 * 1024,
+		ViewEventByteCount:          4 * 1024 * 1024,
+		ViewStandingEventCount:      256,
 		DaemonViewReplyEventCount:   512,
 		DaemonViewReplyByteCount:    4 * 1024 * 1024,
 		DaemonViewWait:              25 * time.Second,
@@ -579,4 +597,17 @@ func (self *HarnessSettings) longWaitThreshold() time.Duration {
 		return DefaultHarnessSettings().LongWaitThreshold
 	}
 	return self.LongWaitThreshold
+}
+
+// ViewEventByteCount, as a log holds to it.
+func (self *HarnessSettings) viewEventByteCount() int64 {
+	if self.ViewEventByteCount <= 0 {
+		return self.DaemonViewEventByteCount
+	}
+	return self.ViewEventByteCount
+}
+
+// ViewStandingEventCount, as a log holds to it.
+func (self *HarnessSettings) viewStandingCount() int {
+	return max(self.ViewStandingEventCount, 1)
 }

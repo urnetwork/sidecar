@@ -145,6 +145,9 @@ type HarnessEventsParams struct {
 	// How long to wait for an event past After where none is there yet, in milliseconds, at most DaemonViewWait.
 	// Zero or less answers at once.
 	WaitMs int64 `json:"wait_ms,omitempty"`
+	// Opens a thread: the reply's thread says where it starts, with no events yet. A daemon older than this refuses the
+	// member, as it does any it does not know, and still answers an ordinary read.
+	Thread bool `json:"thread,omitempty"`
 }
 
 // harness.events' reply.
@@ -166,6 +169,8 @@ type HarnessEventsReply struct {
 	Activity *AgentWorkActivity `json:"activity,omitempty"`
 	// A paced time-only refresh for the person's caught-up view.
 	WorkEstimate *HarnessWorkEstimateSample `json:"work_estimate,omitempty"`
+	// Where a thread starts, for the call that opens one.
+	Thread *HarnessViewStart `json:"thread,omitempty"`
 }
 
 // The estimate and the exact run, report and progress cursor sampled with it.
@@ -643,6 +648,17 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 						// the person's view watches the run for the life of its session, so the run may ask them
 						defer view.attachSession(harness.UiBroker(), call.SessionDone, agent.Run().Id())()
 					}
+				}
+				if params.Thread {
+					agent, ok := harness.openAgent(agentId)
+					if !ok {
+						return nil, fmt.Errorf("%w: %s", ErrHarnessAgentUnknown, agentId)
+					}
+					start := harnessViewStartOf(agent, view.threadStart(agentId, harness.stamper.seqOf(agentId)))
+					if !personView {
+						start.Standing = harnessDaemonWithholdWork(start.Standing)
+					}
+					return &HarnessEventsReply{Events: []json.RawMessage{}, Next: start.After, Thread: start}, nil
 				}
 				settings := harness.settings
 				wait := time.Duration(params.WaitMs) * time.Millisecond

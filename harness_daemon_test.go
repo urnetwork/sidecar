@@ -285,7 +285,7 @@ func TestHarnessDaemonWorkCloseRecoversUnobservedTerminal(t *testing.T) {
 	world, agent := newHarnessWorkEventWorld(t, nil)
 	harnessWorkPrompt(t, world, agent, [3]string{"plan", AgentToolWorkPlan, `{"goal":"Review entries","steps":[
 		{"id":"read","title":"Read entries","state":"done"},{"id":"review","title":"Review entries","state":"todo"}]}`})
-	if world.harness.view.Load() != nil || world.clock.TimerCount() != 0 {
+	if world.harness.view.Load().keepsAll || world.clock.TimerCount() != 0 {
 		t.Fatal("the quiet run already had a view or pending work event")
 	}
 	agentId, runId := agent.Id(), agent.Run().Id()
