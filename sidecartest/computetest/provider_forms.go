@@ -152,6 +152,11 @@ func (self *fakeProviderChatFrames) start() [][]byte {
 	return nil
 }
 
+// An open model's reasoning, in the field the engines that serve one write it in.
+func (self *fakeProviderChatFrames) reasoning(delta string) [][]byte {
+	return [][]byte{self.chunk(map[string]any{"reasoning_content": delta}, nil, nil, nil)}
+}
+
 func (self *fakeProviderChatFrames) text(delta string) [][]byte {
 	return [][]byte{self.chunk(map[string]any{"content": delta}, nil, nil, nil)}
 }

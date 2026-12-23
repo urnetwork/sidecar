@@ -6,15 +6,13 @@
 //	report  registry, component, code and severity, from the support log's registry; occurrences, FB's buckets
 //	        (1, 2-9, 10-99, 100+), and first_seen_day, from this process's ring, which must hold the code
 //	client  ur's version, format-checked, the OS and arch; the harness and its version where one runs here
-//	sender  the person, or the agent's registered name and where it runs (§28.10's agent_ref)
+//	sender  the person, or an agent's opaque reference (support_auto_ref.go), never the name its free-text messages carry
 //
 // posted like any message from the outbox under its client_ref, tier auto, with its support:urnetwork version. The
-// person's report, at a terminal no run binds and confirmed on /dev/tty, goes on the person's limits. An agent's
-// needs FB section 5's feedback.auto grant, a person's per network or per agent with an expiry, which nothing builds
-// yet (FB's G3): until it is built an agent's report is refused grant_required, failing closed, and the auto tier's
-// own limits (FB section 11: 5 new fingerprints a day per agent, 20 per network) wait with it, as does its sender,
-// which FB section 3 as amended keeps opaque on the auto tier, keyed under a network-held secret, never the agent's
-// name that its free-text messages carry. Safe for concurrent use.
+// person's report, at a terminal no run binds and confirmed on /dev/tty, goes on the person's limits. An agent's, and
+// sidecar's own of a failure, needs FB section 5's feedback.auto grant, a person's per network or per agent with an
+// expiry, off until they turn it on: support_auto.go holds the grant, the auto tier's own limits and sidecar's own
+// reports. An agent's with no grant is refused grant_required. Safe for concurrent use.
 
 package sidecar
 
@@ -99,26 +97,21 @@ func (self *SupportClient) Report(ctx context.Context, args *SupportReportArgs) 
 	}
 	sendArgs := &SupportSendArgs{Surface: args.Surface, Sender: args.Sender}
 	sources := self.currentSources()
+	if !person {
+		// the grant, and the auto tier's own limits
+		return self.reportAsAgent(ctx, owner, sources, args)
+	}
 
 	// network: on, persons and auto_only each carry enumerated reports
-	network := defaultSupportNetworkSettings()
-	if sources.Network != nil {
-		read, err := sources.Network.SupportNetwork()
-		if err != nil {
-			return nil, fmt.Errorf("support: the network's settings: %w", err)
-		}
-		network = read
+	network, err := sources.networkSettings()
+	if err != nil {
+		return nil, err
 	}
 	switch {
 	case network.Paused:
 		return nil, self.refuse(sendArgs, supportRefused(SupportRefusalPaused))
 	case network.Egress == SupportEgressOff:
 		return nil, self.refuse(sendArgs, supportRefused(SupportRefusalSupportOff))
-	}
-
-	// the grant: an agent's report needs feedback.auto, which nothing builds yet
-	if !person {
-		return nil, self.refuse(sendArgs, supportRefused(SupportRefusalGrantRequired))
 	}
 
 	// disclosure, grace 0
@@ -134,25 +127,9 @@ func (self *SupportClient) Report(ctx context.Context, args *SupportReportArgs) 
 	}
 
 	// the code, which the ring must hold
-	code, ok := supportLogCodeNamed(args.Code)
+	failure, ok := self.reportedCode(args.Code)
 	if !ok {
 		return nil, self.refuse(sendArgs, supportRefused(SupportRefusalNotFound))
-	}
-	count, first := self.log.Occurrences(code)
-	if count == 0 {
-		return nil, self.refuse(sendArgs, supportRefused(SupportRefusalNotFound))
-	}
-	component, name, severity, _ := supportLogRegistry.code(code)
-	host := args.Host
-	if host == nil {
-		host = &SupportLogBundleHost{}
-	}
-	version := ""
-	if host.Version != "" {
-		version = "invalid"
-		if supportLogVersionValid(host.Version, self.settings) {
-			version = host.Version
-		}
 	}
 
 	// limits, then the outbox
@@ -165,27 +142,9 @@ func (self *SupportClient) Report(ctx context.Context, args *SupportReportArgs) 
 	if refusal := self.limitRefusal(state, "", false); refusal != nil {
 		return nil, self.refuse(sendArgs, refusal)
 	}
-	clientRef, err := newSupportClientRef()
+	body, err := self.reportBody(failure, args.Host, &SupportBodySender{Person: true}, disclosureVersion)
 	if err != nil {
 		return nil, err
-	}
-	countBuckets := supportLogRegistry.countBuckets
-	body := &SupportReportBody{
-		V:         supportBodyVersion,
-		Product:   SupportProductUrnetwork,
-		ClientRef: supportClientRefText(clientRef),
-		Tier:      SupportTierAuto,
-		Report: &SupportReportFields{
-			Registry:     supportLogRegistry.version,
-			Component:    component,
-			Code:         name,
-			Severity:     supportLogSeverityNames[severity],
-			Occurrences:  supportLogBucketLabel(countBuckets, supportLogBucketIndex(countBuckets, uint64(count))),
-			FirstSeenDay: time.Unix(first, 0).UTC().Format(time.DateOnly),
-		},
-		Client:     &SupportReportClient{Version: version, Os: runtime.GOOS, Arch: runtime.GOARCH},
-		Sender:     &SupportBodySender{Person: true},
-		Disclosure: disclosureVersion,
 	}
 	encoded, err := json.Marshal(body)
 	if err != nil {
@@ -208,14 +167,81 @@ func (self *SupportClient) Report(ctx context.Context, args *SupportReportArgs) 
 	return &SupportSendResult{Outcome: SupportOutcomeQueued, ClientRef: body.ClientRef}, nil
 }
 
+// The registry's code named name, as the ring holds it: how often, and when first and last. False for a name that is no
+// code's, and for a code the ring does not hold.
+func (self *SupportClient) reportedCode(name string) (*supportLogFailure, bool) {
+	code, ok := supportLogCodeNamed(name)
+	if !ok {
+		return nil, false
+	}
+	count, first := self.log.Occurrences(code)
+	if count == 0 {
+		return nil, false
+	}
+	return &supportLogFailure{code: code, count: count, first: first, last: self.clock.Now().Unix()}, true
+}
+
+// One report of failure as it leaves, under a client_ref of its own: every field from the registry, the ring's counts,
+// the host's release and platform, and sender, which holds no text of anyone's.
+func (self *SupportClient) reportBody(failure *supportLogFailure, host *SupportLogBundleHost, sender *SupportBodySender, disclosureVersion uint32) (*SupportReportBody, error) {
+	component, name, severity, ok := supportLogRegistry.code(failure.code)
+	if !ok {
+		return nil, supportRefused(SupportRefusalNotFound)
+	}
+	clientRef, err := newSupportClientRef()
+	if err != nil {
+		return nil, err
+	}
+	version := ""
+	if host != nil && host.Version != "" {
+		version = "invalid"
+		if supportLogVersionValid(host.Version, self.settings) {
+			version = host.Version
+		}
+	}
+	countBuckets := supportLogRegistry.countBuckets
+	return &SupportReportBody{
+		V:         supportBodyVersion,
+		Product:   SupportProductUrnetwork,
+		ClientRef: supportClientRefText(clientRef),
+		Tier:      SupportTierAuto,
+		Report: &SupportReportFields{
+			Registry:     supportLogRegistry.version,
+			Component:    component,
+			Code:         name,
+			Severity:     supportLogSeverityNames[severity],
+			Occurrences:  supportLogBucketLabel(countBuckets, supportLogBucketIndex(countBuckets, uint64(failure.count))),
+			FirstSeenDay: time.Unix(failure.first, 0).UTC().Format(time.DateOnly),
+		},
+		Client:     &SupportReportClient{Version: version, Os: runtime.GOOS, Arch: runtime.GOARCH},
+		Sender:     sender,
+		Disclosure: disclosureVersion,
+	}, nil
+}
+
 // What a person reads of an enumerated report in the conversation and the vault, from its body: its code, severity,
 // occurrences and first day; "" for a body that is no report.
 func supportReportSummary(encoded []byte) string {
 	body := &SupportReportBody{}
-	if err := json.Unmarshal(encoded, body); err != nil || body.Report == nil {
+	if err := json.Unmarshal(encoded, body); err != nil {
 		return ""
 	}
-	report := body.Report
-	return fmt.Sprintf("enumerated report %s.%s (%s): %s occurrences since %s", report.Component, report.Code, report.Severity,
-		report.Occurrences, report.FirstSeenDay)
+	return body.Report.summary()
+}
+
+// What a person reads of a report's fields; "" for none.
+func (self *SupportReportFields) summary() string {
+	if self == nil {
+		return ""
+	}
+	return fmt.Sprintf("enumerated report %s.%s (%s): %s occurrences since %s", self.Component, self.Code, self.Severity,
+		self.Occurrences, self.FirstSeenDay)
+}
+
+// What a person reads of the message an event brings: its text, or what its enumerated report says.
+func (self *SupportServiceEvent) message() string {
+	if self.Body == "" {
+		return self.Report.summary()
+	}
+	return self.Body
 }

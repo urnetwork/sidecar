@@ -285,7 +285,7 @@ func (self *threadContainerRepository) result(tips []EvsGitOid, settings *Thread
 		2*len(self.Worktrees)+len(self.Branches)+len(self.Stashes) < len(self.Findings) {
 		return nil, errThreadContainerAnswer
 	}
-	result := &ThreadScanResult{Repository: self.Repository, DefaultBranch: self.DefaultBranch, Branches: map[string]EvsGitOid{},
+	result := &ThreadScanResult{Repository: self.Repository, Container: true, DefaultBranch: self.DefaultBranch, Branches: map[string]EvsGitOid{},
 		Merged: map[string]*ThreadClose{}, ClosedPulls: map[string]*ThreadClose{}, closedHeads: map[string]*threadClosedHead{},
 		Stashes: map[EvsGitOid]bool{}, Worktrees: map[string]bool{}, Tips: map[EvsGitOid]ThreadTipState{}}
 	merged := func(held *threadContainerMerged) (*ThreadClose, error) {

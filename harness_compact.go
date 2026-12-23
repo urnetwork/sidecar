@@ -398,6 +398,7 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 	// on the agent's own affinity, so the fork goes where the agent's calls went and reads their prefix
 	// (harness_cache_affinity.go, D-CACHE-22)
 	self.bindRequest(rendered)
+	self.deferLoadedTools(rendered, selection)
 	if beside != nil {
 		rendered.cacheFollows, rendered.cacheWait = beside, self.waitForCache
 		if router := self.harness.turnRouter(); router != nil {
