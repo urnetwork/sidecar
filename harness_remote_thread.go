@@ -93,6 +93,10 @@ func (self *HarnessRemoteSession) managedRow(ctx context.Context, agent Id) (*Ha
 	}
 	response, err := self.exchange(ctx, cmd)
 	if err != nil {
+		if self.down() {
+			// the text comes after this answer, so none of it was sent
+			return nil, &harnessRemoteUnsent{err: err}
+		}
 		return nil, err
 	}
 	var row HarnessManageAgent
@@ -137,10 +141,6 @@ func (self *HarnessRemoteSession) publishManagement(ctx context.Context, cmd *Ha
 	if address == nil {
 		row, err := self.managedRow(ctx, agent)
 		if err != nil {
-			if self.down() {
-				// the link ended while it was asked, before the text went anywhere
-				err = &harnessRemoteUnsent{err: err}
-			}
 			return refused("the agent's name and run there", err)
 		}
 		to, err := client.managementAddress(ctx, link.grant.target, row.Name)

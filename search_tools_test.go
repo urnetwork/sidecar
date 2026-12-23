@@ -14,6 +14,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -238,6 +239,42 @@ func TestSearchToolsSearchForTheCodeNeverReturnsIt(t *testing.T) {
 	result, err := tools.Search(t.Context(), &SearchToolEnv{Session: NewId(), ExcludeMail: true}, &SearchToolArgs{Query: "Lisbon"})
 	if err != nil || len(result.Hits) != 0 {
 		t.Fatalf("mail-off search included a message: %v", err)
+	}
+}
+
+// A search that ends before its call has answered, as when a repo's index goes off meanwhile, is begun anew, so often as
+// the settings say. One whose cursor was given out is not.
+func TestSearchToolsBeginAnewWhereANewSearchEnded(t *testing.T) {
+	world := newTestEngineWorld(t, func(settings *SidecarSearchSettings) { settings.PageHitCount = 1 },
+		testEngineDocument(t, "doc", 1, 1, "notes/a.md", "harbor a"), testEngineDocument(t, "doc", 2, 1, "notes/b.md", "harbor b"))
+	settings := DefaultSearchToolSettings()
+	settings.RestartCount = 1
+	tools, err := NewSearchTools(world.engine, evsTestId("network"), testTrustReader, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	endCount := 0
+	env := &SearchToolEnv{Session: evsTestId("session"), Report: func(*SearchToolProgress) {
+		if 0 < endCount {
+			endCount -= 1
+			world.sync.sync.EndRepo(world.sync.repoId)
+		}
+	}}
+	endCount = 1
+	if result, err := tools.Search(t.Context(), env, &SearchToolArgs{Query: "harbor"}); err != nil || len(result.Hits) != 2 || endCount != 0 {
+		t.Fatalf("a search that ended once answered %+v, %v", result, err)
+	}
+	endCount = 2
+	if result, err := tools.Search(t.Context(), env, &SearchToolArgs{Query: "harbor"}); !errors.Is(err, ErrSearchCursorExpired) || endCount != 0 {
+		t.Fatalf("a search that ended as often as it began answered %+v, %v", result, err)
+	}
+	first, err := tools.Search(t.Context(), env, &SearchToolArgs{Query: "harbor", Limit: 1})
+	if err != nil || first.Status.NextCursor == "" {
+		t.Fatalf("the first page is %+v, %v", first, err)
+	}
+	world.sync.sync.EndRepo(world.sync.repoId)
+	if result, err := tools.Search(t.Context(), env, &SearchToolArgs{Cursor: first.Status.NextCursor, Limit: 1}); !errors.Is(err, ErrSearchCursorExpired) {
+		t.Fatalf("a cursor whose search ended answered %+v, %v", result, err)
 	}
 }
 

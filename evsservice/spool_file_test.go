@@ -54,7 +54,7 @@ func TestMemorySpoolFileIsAFile(t *testing.T) {
 	}
 }
 
-// Every spool of evs works on it: a run's records, a path map's authenticated part and an epoch copy's index.
+// A run's records are appended and read back in memory, one of them across two pages.
 func TestEvacuateSpoolRunsInMemory(t *testing.T) {
 	spool := &evacuateSpool{file: &memorySpoolFile{}}
 	first, second := bytes.Repeat([]byte{1}, memorySpoolPageByteCount-3), bytes.Repeat([]byte{2}, 9)

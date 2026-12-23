@@ -590,8 +590,9 @@ func (self *harnessRemoteControlView) reconnecting(ctx context.Context) bool {
 	return true
 }
 
-// What an act that failed answers. A link can end after acts found it up: where the act was not sent for that, on a view
-// that may still act, it says so. Any other error stands, since the host may have the act.
+// What an act that failed answers. A link can end after acts found it up: where the act then could not dial it again, or
+// met its end before anything was written to it, on a view that may still act, nothing was sent. Any other error stands,
+// since the host may have the act.
 func (self *harnessRemoteControlView) unsent(ctx context.Context, err error) error {
 	var unsent *harnessRemoteUnsent
 	if errors.As(err, &unsent) && self.reconnecting(ctx) {

@@ -262,6 +262,8 @@ type testBridgeComponentWorld struct {
 	pairing   BridgePairingSource
 	// the zones a component built after it is set names devices under, nil for none
 	nameZones func() []string
+	// the rules' ports and prefixes a component built after it is set reads, nil for no source of them
+	aclLocal *MonitorValue[*AclLocalPolicy]
 }
 
 func newTestBridgeComponentWorld(t *testing.T) *testBridgeComponentWorld {
@@ -296,7 +298,7 @@ func (self *testBridgeComponentWorld) component() *BridgeComponent {
 // component, reading heads from heads and logging to log.
 func (self *testBridgeComponentWorld) componentOver(heads ConfigHeadReader, log Logger) *BridgeComponent {
 	self.t.Helper()
-	component, err := NewBridgeComponent(context.Background(), &BridgeComponentArgs{
+	args := &BridgeComponentArgs{
 		NetworkId: self.net.networkId,
 		Identity: func() *SidecarIdentity {
 			return &SidecarIdentity{NetworkId: self.net.networkId, SidecarId: self.host.sidecarId, IdentityPublicKey: self.host.publicKey()}
@@ -332,7 +334,15 @@ func (self *testBridgeComponentWorld) componentOver(heads ConfigHeadReader, log 
 				return func() { self.events.add("provider closed") }, nil
 			},
 		},
-	})
+	}
+	if self.aclLocal != nil {
+		args.AclLocal = self.aclLocal.Value
+		args.AclLocalChanged = func() <-chan struct{} {
+			_, changed := self.aclLocal.Get()
+			return changed
+		}
+	}
+	component, err := NewBridgeComponent(context.Background(), args)
 	if err != nil {
 		self.t.Fatal(err)
 	}

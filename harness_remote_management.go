@@ -363,8 +363,8 @@ func (self *HarnessManagement) dialedWithLock(ctx context.Context) (*HarnessRemo
 	return self.currentWithLock(ctx)
 }
 
-// Why an act was not sent where its link is down: it could not be dialed, or ended before the act went out. An act that
-// fails any other way may have reached the host.
+// Why an act was not sent: its link could not be dialed, or ended before the act was written to it. An act that fails any
+// other way may have reached the host.
 type harnessRemoteUnsent struct {
 	err error
 }

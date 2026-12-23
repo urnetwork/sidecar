@@ -249,7 +249,7 @@ func (self *HarnessRemoteSession) callStream(ctx context.Context, cmd *HarnessRp
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-self.closed:
-		return nil, &harnessRemoteUnsent{err: ErrHarnessRpcClosed}
+		return nil, ErrHarnessRpcClosed
 	case self.busy <- struct{}{}:
 		defer func() { <-self.busy }()
 	}
@@ -260,7 +260,6 @@ func (self *HarnessRemoteSession) callStream(ctx context.Context, cmd *HarnessRp
 		return nil, ErrHarnessRpcRefused
 	}
 	if err := self.refusal(ctx, self.codec.Mode()); err != nil {
-		// read before fail, which ends the link itself
 		ended := self.down()
 		self.fail(err)
 		if ended {
