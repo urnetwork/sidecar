@@ -20,6 +20,11 @@ import (
 
 var errProgramExportUnavailable = errors.New("program export unavailable")
 
+// The person's vault holds the record of what leaves before any of it does (§16.8), so a record that did not land, such
+// as one evs had no writes left for, keeps the whole file here. A refusal's words are all that the copy out of staging
+// carries, and these say why and what to do.
+const errProgramExportRecord = agentxRefusal("your vault did not take the record of what was to leave, so nothing left; try again")
+
 // Limits on one frozen definition, independent of the archive's history allowance.
 type programExportSettings struct {
 	// Retained text and quoted fields before and after replacement. Zero disables review.
@@ -191,7 +196,7 @@ func (self *programExportSink) Write(data []byte) (int, error) {
 	}
 	if self.receipt != nil {
 		if err := self.receipt.record(self.ctx); err != nil {
-			return 0, err
+			return 0, errProgramExportRecord
 		}
 		self.receipt = nil
 		if !self.review.current(self.ctx) {
