@@ -209,6 +209,9 @@ func (self *MailClient) blockWork(ctx context.Context, book *mailBlockBook, reco
 		ref, err = ParseMailMessageRef(current.Refs[0])
 		if err == nil {
 			_, err = self.requestUnsubscribe(ctx, ref, &MailUnsubscribeArgs{Confirmed: true}, book, current)
+			if current.State == "approval" && self.unsubscribeAnswered(ctx, err) {
+				_, err = self.requestUnsubscribe(ctx, ref, &MailUnsubscribeArgs{Confirmed: true}, book, current)
+			}
 		}
 		// The effect persisted this attempt under the claim, including an
 		// interrupted response. No second approval is spent on its retries.
@@ -242,6 +245,30 @@ func (self *MailClient) blockWork(ctx context.Context, book *mailBlockBook, reco
 	current.Claim = Id{}
 	current.ClaimUntil = 0
 	return book.save(ctx, []*mailBlockDecision{current}, true)
+}
+
+// What a gate that files requests answers of one, the Sidecar's among them: its log asked first while the request waits.
+type mailBlockApprovals interface {
+	ApprovalStatus(ctx context.Context, approvalId Id) (*ApprovalStatus, error)
+}
+
+// Whether the person has answered the request that err waits on. The gate reads its requests' log only now and then, so
+// a job that found no answer there would leave a whole RetryInterval after her yes.
+func (self *MailClient) unsubscribeAnswered(ctx context.Context, err error) bool {
+	var pending *ApprovalPendingError
+	if !errors.As(err, &pending) {
+		return false
+	}
+	binding, _, err := self.bound()
+	if err != nil {
+		return false
+	}
+	approvals, ok := binding.Gate.(mailBlockApprovals)
+	if !ok {
+		return false
+	}
+	status, err := approvals.ApprovalStatus(ctx, pending.ApprovalId)
+	return err == nil && status.State != ApprovalStatusPending
 }
 
 // Applies only explicit verdicts to at most the twenty references saved with the card. One device trains a decision,

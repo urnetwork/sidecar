@@ -384,7 +384,12 @@ func TestMailBlockApprovalWaitsWithoutDelayingTheBlock(t *testing.T) {
 	if !asked.due(client.sidecarId, retry) || asked.due(other, retry) || asked.due(other, lapse.Add(-time.Millisecond)) || !asked.due(other, lapse) {
 		t.Fatalf("the job that waits for her yes is not its own device's: %+v", asked)
 	}
-	world.gate.pending = false
+	clock.now = clock.now.Add(time.Minute)
+	if job := advance(); job.State != "approval" || len(list.taken()) != 0 {
+		t.Fatalf("still waiting %+v", job)
+	}
+	// Her yes stands in the request's log, which the gate has not read yet: the next try asks it, and leaves on it.
+	world.gate.answered = true
 	clock.now = clock.now.Add(time.Minute)
 	if job := advance(); job.State != "unsubscribed" || job.FirstAttempt != clock.Now().UnixMilli() || len(list.taken()) != 1 || !blocked() {
 		t.Fatalf("approved %+v", job)
