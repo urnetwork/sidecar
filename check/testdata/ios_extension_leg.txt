@@ -301,6 +301,7 @@ mls_secrettree.go
 mls_treekem.go
 mls_treemath.go
 monitor.go
+pairing_statement.go
 protocol/acl.pb.go
 protocol/attest.pb.go
 protocol/config.pb.go
@@ -357,6 +358,7 @@ record_receipt.go
 record_redact.go
 record_redact_entropy.go
 record_redact_rules.go
+record_redacted.go
 record_route.go
 record_run.go
 record_seal.go
@@ -404,6 +406,7 @@ scrub_history_reads.go
 scrub_list.go
 scrub_live.go
 scrub_match.go
+scrub_progress.go
 scrub_rules.go
 scrub_settings.go
 scrub_sidecar_off.go

@@ -172,9 +172,8 @@ func TestCloudEnclaveUpdateRefusals(t *testing.T) {
 		t.Fatalf("a cloud that moves no VM updated: %v", err)
 	}
 	wizard.args.Adapters[CloudGcp] = world.adapter
-	amd, profiles := *newest, world.verify.provider.Profiles
-	amd.Id, amd.Cpu = newest.Id+"-amd", ComputePolicyCpuSnp
-	world.verify.provider.Profiles = append(slices.Clone(profiles), &amd)
+	profiles := world.verify.provider.Profiles
+	world.verify.provider.Profiles = append(slices.Clone(profiles), testShieldedProfile(newest))
 	if _, err := wizard.Update(t.Context(), stackId); CloudErrorCode(err) != CloudCodeEvidence || !strings.Contains(err.Error(), "no signed measurements") {
 		t.Fatalf("an SEV-SNP machine was updated with no release source: %v", err)
 	}

@@ -357,8 +357,8 @@ type SidecarEffectHolder interface {
 
 // An effect whose result a person may end, as bridge_close withdraws an exposure's rule. A use answers a call of the
 // same action again with its outcome (AU4) only while what it filed stands: a call after its end is a new act, which
-// takes a decision of its own. An exposure is one; a forward's action, sealed afresh once its grant is withdrawn, is
-// another act by its bytes.
+// takes a decision of its own. An exposure is one, and a mail address, whose record may be removed and asked for again;
+// a forward's action, sealed afresh once its grant is withdrawn, is another act by its bytes.
 type SidecarEndedEffect interface {
 	SidecarEffect
 	// Whether what a use filed by doneAt, by the reference it answered, has ended since. False where it cannot say.
