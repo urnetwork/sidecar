@@ -184,6 +184,9 @@ type DeviceSealRecordKind struct {
 	// The record in content, every DeviceSealedSecret it holds reachable for change through SealedSecrets. An error
 	// refuses the record, which the keeper then leaves alone.
 	Parse func(content []byte) (DeviceSealRecord, error)
+	// Fewer devices than the seal's own rule lets have the record's values, by a sealer whose host refuses the others:
+	// a person's own provider key goes to no enclave (provider_key_seal.go). Nil for the seal's own rule.
+	Scope func(base *DeviceSealer) *DeviceSealer
 }
 
 // One record a kind parsed.
@@ -577,13 +580,23 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 	}
 	// Eligibility to enumerate a repo never authorizes an answer. Read
 	// the current admission again under the parsed record's own scope.
-	if plan || me.Platform == DeviceSealPlatformPage {
-		if plan {
+	scoped := kind.Scope != nil
+	if scoped || plan || me.Platform == DeviceSealPlatformPage {
+		switch {
+		case scoped:
+			sealer = kind.Scope(self.sealer)
+		case plan:
 			sealer = planSealer(ctx, self.sealer)
-		} else {
+		default:
 			sealer = servicePageSealer(self.sealer)
 		}
 		fresh, owner, err := sealer.member(repoId)
+		if scoped && errors.Is(err, ErrDeviceSealRefused) {
+			// a device the kind leaves out holds none of its values and asks for none
+			result.Held = [][]byte{}
+			result.heldKnown = true
+			return result, nil
+		}
 		if err != nil {
 			return result, err
 		}
@@ -825,8 +838,8 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 		result.AsksRemoved += 1
 	}
 	// the record goes where it changed for itself, or rides on the asks' push with what was dropped
-	// A revoked plan copy is removed even when no device is asking.
-	if changed || (0 < dropped && (plan || 0 < len(writes))) {
+	// A revoked plan copy is removed even when no device is asking, and a scoped record's with it.
+	if changed || (0 < dropped && (plan || scoped || 0 < len(writes))) {
 		marshaled, err := record.Marshal()
 		if err != nil {
 			return result, err
@@ -845,7 +858,7 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 		}
 		return result, recipientsErr
 	}
-	if plan {
+	if plan || scoped {
 		for _, device := range result.Sealed {
 			if held, err := sealer.host.consented(device, ownerId); err != nil || !held {
 				return result, ErrDeviceSealRefused
