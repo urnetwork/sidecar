@@ -22,6 +22,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -31,6 +32,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // GitHub's one way to mark a draft ready, which its REST API has no form of.
@@ -496,21 +499,22 @@ func (self *templatePullHost) Deliver(ctx context.Context, args *templateDeliver
 	if err != nil {
 		return nil, err
 	}
+	// one pause for both questions, on the schedule's clock
+	ends := clockOrReal(self.args.clock).Now().Add(self.args.pauseLimit)
+	if args.review != nil {
+		if err := self.overReview(ctx, gate, args, stored, ends, member.Authorize); err != nil {
+			return nil, err
+		}
+	}
 	action, err := templatePersonalAction(stored, self.args.run, summary)
 	if err != nil {
 		return nil, err
 	}
-	request, err := gate.Router().FindOrFile(ctx, action)
+	request, err := self.ask(ctx, gate, action)
 	if err != nil {
 		return nil, err
 	}
-	if request.Action == nil || !request.Request.GetTainted() || request.Request.GetUses() != 1 || !bytes.Equal(request.Action.Bytes, action.Canonical) ||
-		request.Request.GetSummary() != summary || !bytes.Equal(request.Request.GetRequesterSidecarId(), self.args.owner.DeviceId.Bytes()) ||
-		!bytes.Equal(request.Request.GetRunId(), self.args.run.Bytes()) {
-		return nil, errProgramPullParked
-	}
 	id := request.ApprovalId()
-	member.emitEvent(SidecarEvent{Kind: SidecarEventApprovalPending, ApprovalId: &id})
 	bound := pull.proposal.clone()
 	bound.Request = id
 	review, err := bound.review(ctx, pull, secrets)
@@ -528,7 +532,7 @@ func (self *templatePullHost) Deliver(ctx context.Context, args *templateDeliver
 		}
 		return id.Bytes(), nil
 	}
-	if err := self.answered(ctx, gate, id); err != nil {
+	if err := self.answered(ctx, gate, id, ends); err != nil {
 		return nil, err
 	}
 	status, err := gate.Inbox().Status(id)
@@ -566,8 +570,63 @@ func templatePersonalAction(stored *StoredCanonicalAction, run Id, summary strin
 	return action, nil
 }
 
-// Waits for the person's yes, at most the pause limit and the request's own life (K-86).
-func (self *templatePullHost) answered(ctx context.Context, gate *ApprovalGate, id Id) error {
+// Files the request the person answers, exactly as this run made it.
+func (self *templatePullHost) ask(ctx context.Context, gate *ApprovalGate, action *SidecarAction) (*StoredApprovalRequest, error) {
+	request, err := gate.Router().FindOrFile(ctx, action)
+	if err != nil {
+		return nil, err
+	}
+	if request.Action == nil || !request.Request.GetTainted() || request.Request.GetUses() != 1 || !bytes.Equal(request.Action.Bytes, action.Canonical) ||
+		request.Request.GetSummary() != action.Summary || !bytes.Equal(request.Request.GetRequesterSidecarId(), self.args.owner.DeviceId.Bytes()) ||
+		!bytes.Equal(request.Request.GetRunId(), self.args.run.Bytes()) {
+		return nil, errProgramPullParked
+	}
+	id := request.ApprovalId()
+	if self.args.member != nil {
+		self.args.member.emitEvent(SidecarEvent{Kind: SidecarEventApprovalPending, ApprovalId: &id})
+	}
+	return request, nil
+}
+
+// The person's "Send anyway" on work that didn't pass its review (kind 31, §49.8), which no standing approval and no
+// agent answers. It releases this one action and nothing of its own: the tap for the push comes after it.
+func (self *templatePullHost) overReview(ctx context.Context, gate *ApprovalGate, args *templateDeliverArgs, stored *StoredCanonicalAction, ends time.Time,
+	authorize func(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error) error {
+	now := gate.args.Clock.Now()
+	// the pause as the approval's own clock counts it
+	deadline := now.Add(ends.Sub(clockOrReal(self.args.clock).Now()))
+	held := &HarnessAuthorizeRequest{Kind: SidecarActionKind(stored.Action.GetKind()), Action: stored, Effect: &harnessReviewEffect{}}
+	preview := fmt.Sprintf("%s. Push %s, against %s: %s", args.line, args.proposal.Branch, args.proposal.Target, strings.Join(args.proposal.Files, ", "))
+	review, err := newHarnessReviewAction(self.args.run, held, args.proposal.Title, preview, args.review, now, deadline)
+	if err != nil {
+		return err
+	}
+	asked := review.request()
+	action, err := templatePersonalAction(asked.Action, self.args.run, asked.Summary)
+	if err != nil {
+		return err
+	}
+	request, err := self.ask(ctx, gate, action)
+	if err != nil {
+		return err
+	}
+	id := request.ApprovalId()
+	if err := self.answered(ctx, gate, id, ends); err != nil {
+		return err
+	}
+	action.Effect = asked.Effect
+	action.mayReserve = func(approvalId Id) bool { return approvalId == id && ctx.Err() == nil }
+	if err := authorize(ctx, action, nil); err != nil {
+		return err
+	}
+	if !review.released(action.Outcome, held, self.args.run, gate.args.Clock.Now()) {
+		return errProgramPullParked
+	}
+	return nil
+}
+
+// Waits for the person's yes, at most until ends on the schedule's clock and the request's own life (K-86).
+func (self *templatePullHost) answered(ctx context.Context, gate *ApprovalGate, id Id, ends time.Time) error {
 	changed := make(chan struct{}, 1)
 	remove := gate.Inbox().AddUpdateCallback(func(updated Id) {
 		if id == updated {
@@ -583,7 +642,7 @@ func (self *templatePullHost) answered(ctx context.Context, gate *ApprovalGate, 
 		return err
 	}
 	clock, paused := clockOrReal(self.args.clock), make(chan struct{})
-	stop := ClockAfterFuncAt(clock, clock.Now().Add(self.args.pauseLimit), sync.OnceFunc(func() { close(paused) }))
+	stop := ClockAfterFuncAt(clock, ends, sync.OnceFunc(func() { close(paused) }))
 	defer stop()
 	expired := gate.args.Clock.After(status.NotAfter.Sub(gate.args.Clock.Now()))
 	for {
