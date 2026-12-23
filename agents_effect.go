@@ -49,8 +49,8 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The ur commands that file kind 24 for a message, as field 45 names them; the tools are AgentToolSend and
-// AgentToolBroadcast.
+// The ur commands that file kind 24 for a message, as field 45 names them; the tools are AgentToolSend,
+// AgentToolBroadcast and, to an agent of another Harness, HarnessToolAgentPrompt.
 const (
 	AgentTaintedSendToolUrSend      = "ur agents send"
 	AgentTaintedSendToolUrBroadcast = "ur agents broadcast"
@@ -59,7 +59,7 @@ const (
 
 // Every tool field 45 names for the message form, whose uses agentMessageEffectLookup reads.
 func agentTaintedSendTools() []string {
-	return []string{AgentToolSend, AgentToolBroadcast, AgentTaintedSendToolUrSend, AgentTaintedSendToolUrBroadcast,
+	return []string{AgentToolSend, AgentToolBroadcast, HarnessToolAgentPrompt, AgentTaintedSendToolUrSend, AgentTaintedSendToolUrBroadcast,
 		AgentTaintedSendToolUrReply}
 }
 
