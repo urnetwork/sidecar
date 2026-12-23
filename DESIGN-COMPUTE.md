@@ -14180,7 +14180,8 @@ move      a plan's step under way moves once a call of it has waited for its dev
           from its instructions, having written nothing; the other host's room is reserved first, taken from
           nobody, and the step here stops before the next starts, so it never runs twice at once; with no room
           elsewhere it stays and waits, and where the other host refuses it after all it runs on the device
-          that launched it
+          that launched it; a step on another device stops as its link closes, for which the next start waits;
+          once its run is told to stop it moves no more, and one on its way starts nowhere
 once      a step moves at most once, a setting, never back to the host it left, and once the run has read
           anything untrusted or private only home to the device that launched it; an agent the person wrote
           to stays, as does a child an agent launched on a host by name, and an enclave keeps its work
