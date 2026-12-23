@@ -14092,7 +14092,9 @@ drops      a drop's job pauses while repo/ shows deleted, resumes at a restore a
 place     PUT /evs/v1/repos/<id>?migration=<migration_id> (admin, destination): places the repo arriving, with the
           kind and owner the source's repo/ gives, its id kept, in a merge only once the driver has filed its
           RepoCreate in the destination's log (§7.9's merge row); a moved tombstone, a repo moving back up within
-          a grace, turns back to arriving by If-Match, and the whole history copies (QD-1559)
+          a grace, turns back to arriving by If-Match, and the whole history copies (QD-1559); a whole move's
+          returning repo does so once a listing finds nothing left of its earlier copy, answering 429 BUSY until its
+          frees are done, and keeps the generation floor it moved with
 take      POST /evs/v1/repos/<id>/migrate (admin, destination) EvsMigrateRequest: one push, part, seal, slot or
           EvsMoved a call, as /reseed takes EvsReseedRequest (11.13's re-seed row), only while repo/ is arriving
           under that migration; 11.13.1's copy row gives the order and the mode; its body is EvsReseedRequest's
