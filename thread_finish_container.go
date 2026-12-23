@@ -174,10 +174,16 @@ func (self *threadContainerBranch) publish(ctx context.Context, v *ThreadVersion
 	return nil
 }
 
-// Lets the container see the merge, so its next scan doesn't name the branch again. An enclave whose agents may not
-// read the merge keeps its refs, and the thread's own close stands (ThreadStore.File).
-func (self *threadContainerBranch) settle(ctx context.Context, v *ThreadVersion) {
-	self.files.work(ctx, threadContainerFetch, v.Thread, nil)
+// Lets the container see the merge and has the enclave look at the repository again, so the threads of other work the
+// merge holds, or of a branch the commit moved, are as they stand now and not as the last run left them. An enclave whose
+// agents may not read the merge keeps its refs, and the thread's own close stands (ThreadStore.File). Either may fail: the
+// merge is published, and the enclave's next end check looks too.
+func (self *threadContainerBranch) settle(ctx context.Context, v *ThreadVersion, settings *ThreadSettings) {
+	ctx, cancel := context.WithTimeout(ctx, settings.ContainerSettleTimeout)
+	defer cancel()
+	if _, err := self.files.work(ctx, threadContainerFetch, v.Thread, nil); err == nil {
+		self.files.look(ctx, v.Thread)
+	}
 }
 
 // Why a Finish of this container's work can't start now, in the person's words; "" where err is another's to say.

@@ -64,7 +64,9 @@ type programExportReview struct {
 }
 
 // Require this device's signed member admission and the member's own readable vault. A keychain write or another check
-// that holds a lock this one reads is waited out for ReviewCheckTimeout, since the person may already have approved.
+// that holds a lock this one reads is waited out for ReviewCheckTimeout, since the person may already have approved. For
+// the same reason a review outlives the configuration it was read under: any statement of the network moves the head
+// while the person decides, so what counts is that the enrollment, the admission and the vault stand under the newest.
 // The controller must also authorize its local caller and verify the selected record revision.
 func (self *programExportReview) current(ctx context.Context) bool {
 	scope := self.scope
@@ -75,7 +77,16 @@ func (self *programExportReview) current(ctx context.Context) bool {
 	host := scope.host
 	settled, _, end := serviceCallContext(ctx, self.settings.ReviewCheckTimeout, host.settings.ClockOrReal())
 	defer end()
-	if !scope.SettledCurrent(settled) || recordLockContext(settled, &host.stateLock) != nil {
+	state := scope.state
+	if !scope.SettledCurrent(settled) {
+		if settled.Err() != nil {
+			return false
+		}
+		if state = scope.standing(); state == nil {
+			return false
+		}
+	}
+	if recordLockContext(settled, &host.stateLock) != nil {
 		return false
 	}
 	live := host.generation == scope.generation && host.lifecycle.generation == scope.generation.generation &&
@@ -86,13 +97,17 @@ func (self *programExportReview) current(ctx context.Context) bool {
 	}
 	now := scope.host.settings.ClockOrReal().Now()
 	deviceId := scope.owner.identity.SidecarId
-	auth := newConfigRecordAuth(scope.state, now)
+	auth := newConfigRecordAuth(state, now)
 	memberId, ok := auth.Member(deviceId)
-	if !ok || configRowEnclave(scope.state.SidecarRow(deviceId)) || !now.Before(self.expires) {
+	if !ok || configRowEnclave(state.SidecarRow(deviceId)) || !now.Before(self.expires) {
 		return false
 	}
 	vaultId, ok := auth.Vault(memberId)
-	return ok && auth.Consented(vaultId, deviceId) && auth.Reads(vaultId, deviceId)
+	if !ok || !auth.Consented(vaultId, deviceId) || !auth.Reads(vaultId, deviceId) {
+		return false
+	}
+	reviewed, ok := newConfigRecordAuth(scope.state, now).Vault(memberId)
+	return ok && reviewed == vaultId
 }
 
 // Freeze the exact definition the person will be offered. No scratch or output is opened by review.

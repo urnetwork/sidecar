@@ -14,6 +14,7 @@ import (
 	"math/rand/v2"
 	"mime/quotedprintable"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -319,6 +320,47 @@ func TestPrefilterStaysSparseOverManyPatterns(t *testing.T) {
 		}
 		if probeCount/16 < passed {
 			t.Errorf("a prefilter of %d patterns passes %d of %d offsets that hold none", count, passed, probeCount)
+		}
+	}
+}
+
+// A scan of many items at once says what a scan of one after another says, in the items' order.
+func TestScanOfManyItemsKeepsTheirOrder(t *testing.T) {
+	source := rand.NewChaCha8([32]byte{0x31})
+	random := rand.New(source)
+	secret := make([]byte, 32)
+	source.Read(secret)
+	items, want := []*PrivacyItem{}, []string{}
+	for index := range 500 {
+		item := &PrivacyItem{Class: PrivacyClassObject, Name: fmt.Sprintf("object %03d", index), Body: make([]byte, random.IntN(4096))}
+		source.Read(item.Body)
+		if index%7 == 0 {
+			item.Body = append(item.Body, secret...)
+			want = append(want, item.Name)
+		}
+		items = append(items, item)
+	}
+	var alone []*PrivacyFinding
+	for _, concurrency := range []int{1, 0, 8} {
+		settings := DefaultPrivacyCaptureSettings()
+		settings.ScanItemConcurrency = concurrency
+		capture := NewPrivacyCaptureWithSettings(settings)
+		capture.AddSecret("a key", secret)
+		report := capture.ScanItems(items)
+		if alone == nil {
+			alone = report.Findings
+		}
+		if !slices.EqualFunc(report.Findings, alone, func(a, b *PrivacyFinding) bool { return *a == *b }) {
+			t.Errorf("%d at once found %v, one after another %v", concurrency, report.Findings, alone)
+		}
+		// random bytes may open as an encoding that shows the key a second time
+		found := []string{}
+		for _, finding := range report.Findings {
+			found = append(found, finding.Source)
+		}
+		found = slices.Compact(found)
+		if !slices.Equal(found, want) || report.ClassItemCounts[PrivacyClassObject] != len(items) {
+			t.Errorf("%d at once: found %q of %d items, want %q", concurrency, found, report.ClassItemCounts[PrivacyClassObject], want)
 		}
 	}
 }

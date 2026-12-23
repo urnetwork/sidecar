@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/model"
 )
 
@@ -59,6 +60,48 @@ func TestComputeEnclaveReservePeriodStartsAtTheInterval(t *testing.T) {
 	}
 	if settings.MonthReserveTime != 30*24*time.Hour || settings.MonthReserveWarning != 3*24*time.Hour || settings.IndexerGraceTime != 72*time.Hour {
 		t.Errorf("the month's settings: %v, %v, %v", settings.MonthReserveTime, settings.MonthReserveWarning, settings.IndexerGraceTime)
+	}
+}
+
+// A month ended in the interval it began in opens again: the same month, what its charges drew kept and what its
+// unbooked intervals still owe left in it, so the balance gives only what the end returned, and what a dearer price adds.
+func TestComputeEnclaveReserveAgainTakesWhatTheEndReturned(t *testing.T) {
+	start := time.Date(2026, 12, 17, 19, 30, 0, 0, time.UTC)
+	end, stopped := start.Add(30*24*time.Hour), start.Add(10*time.Minute)
+	month := func(amount int64, renew bool) *model.ComputeReserve {
+		enclaveId := sidecar.NewId()
+		return &model.ComputeReserve{
+			ReserveId: sidecar.NewId(), Kind: model.ComputeReserveKindEnclaveMonth, EnclaveId: &enclaveId, PeriodStart: start,
+			PeriodEnd: &end, AmountNanoUsd: amount, Source: model.ComputeReserveSourcePerson, Renew: renew,
+		}
+	}
+	for _, c := range []struct {
+		label                        string
+		drawn, returned, asked, want int64
+	}{
+		{label: "nothing booked yet", drawn: 0, returned: 4_319_000_000, asked: 4_320_000_000, want: 4_319_000_000},
+		{label: "its last interval booked", drawn: 1_000_000, returned: 4_319_000_000, asked: 4_320_000_000, want: 4_319_000_000},
+		{label: "a dearer price", drawn: 1_000_000, returned: 4_319_000_000, asked: 8_640_000_000, want: 8_639_000_000},
+		{label: "a price under what it paid", drawn: 1_000_000, returned: 4_319_000_000, asked: 500_000, want: 0},
+	} {
+		ended, asked := month(4_320_000_000, false), month(c.asked, true)
+		ended.DrawnNanoUsd, ended.ReturnedNanoUsd, ended.EndTime = c.drawn, &c.returned, &stopped
+		again, need, err := computeEnclaveReserveAgain(ended, asked)
+		if err != nil || need != c.want {
+			t.Errorf("%s: the balance gives %d, %v, want %d", c.label, need, err, c.want)
+			continue
+		}
+		if again.ReserveId != ended.ReserveId || again.EndTime != nil || again.ReturnedNanoUsd != nil || !again.Renew ||
+			again.DrawnNanoUsd != c.drawn || again.LeftNanoUsd() != ended.LeftNanoUsd()+need || again.Check() != nil {
+			t.Errorf("%s: the month opened again is %+v", c.label, again)
+		}
+		if ended.EndTime == nil || ended.ReturnedNanoUsd == nil {
+			t.Errorf("%s: the ended month was changed: %+v", c.label, ended)
+		}
+	}
+	open := month(4_320_000_000, true)
+	if _, _, err := computeEnclaveReserveAgain(open, month(4_320_000_000, true)); !errors.Is(err, ErrComputeEnclaveReserveArgs) {
+		t.Errorf("an open month was opened again: %v", err)
 	}
 }
 

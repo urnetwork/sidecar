@@ -1360,3 +1360,49 @@ func TestStandingApprovalWritesSupportLogCodes(t *testing.T) {
 		t.Errorf("the codes written %v, want %v", codes, want)
 	}
 }
+
+// A schedule for an agents' enclave of the person's comes after their agents repo, which the enclave's agents register
+// in and can't make (DESIGN-COMPUTE §20.4, §29.10). One for a device of theirs needs none before its first agent.
+func TestProgramStandingOpensAgentsRepo(t *testing.T) {
+	away := errors.New("the store is away")
+	for _, test := range []struct {
+		name    string
+		enclave bool
+		answer  error
+		calls   int
+		filed   bool
+	}{
+		{name: "a device", calls: 0, filed: true},
+		{name: "an enclave", enclave: true, calls: 1, filed: true},
+		{name: "a network without agent repos", enclave: true, answer: sidecar.ErrAgentReposOff, calls: 1, filed: true},
+		{name: "a store that is away", enclave: true, answer: away, calls: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			world := newTestStandingWorld(t)
+			calls := 0
+			sidecar.ProgramAgentsRepoForTest(world.standing, func(context.Context) error {
+				calls++
+				return test.answer
+			})
+			request := world.request()
+			if test.enclave {
+				request.RunnerSidecarId = sidecar.NewId()
+				world.record.Bind(world.device.tap, func() sidecar.RecordAuthView {
+					return sidecar.TemplateEnclaveAuthForTest(world.records.auth.Tip(), world.records.memberId, world.records.vaultId, request.RunnerSidecarId)
+				})
+				if err := world.record.PrepareDirectWrites(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			review := world.review(request)
+			world.gate.approved = true
+			_, err := world.standing.File(t.Context(), review)
+			if calls != test.calls || (err == nil) != test.filed || err != nil && (!errors.Is(err, away) || !errors.Is(err, sidecar.ErrSidecarEffectNotDone)) {
+				t.Fatalf("the filing asked for the repo %d times and answered %v", calls, err)
+			}
+			if versions := len(world.schedules(review.Approval.Schedule.ScheduleId)); (versions == 1) != test.filed {
+				t.Fatalf("the vault holds %d versions of the schedule", versions)
+			}
+		})
+	}
+}
