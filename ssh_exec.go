@@ -98,7 +98,10 @@ type SshExecTool struct {
 	placed   bool
 	progress func()
 	lock     sync.Mutex
-	started  atomic.Bool
+	// The person's Submit in ur's private dialog approved this very call
+	// (DESIGN-COMPUTE §37.15), so it needs no kind 24 of its own.
+	submitted bool
+	started   atomic.Bool
 	// The guest confirmed that it runs the command.
 	begun  atomic.Bool
 	read   atomic.Bool
@@ -270,7 +273,7 @@ func (self *SshExecTool) current(ctx context.Context) bool {
 	self.lock.Lock()
 	defer self.lock.Unlock()
 	file := self.tools.current(ctx)
-	begun := self.request == nil && self.begun.Load()
+	begun := self.request == nil && !self.submitted && self.begun.Load()
 	if !sshExecSameRun(self.run, file, begun) || self.tools.commandMatcher(&self.op) == nil {
 		return false
 	}
@@ -284,7 +287,7 @@ func (self *SshExecTool) current(ctx context.Context) bool {
 	view, err := self.route.reach(ctx)
 	return err == nil && view.guest == self.reach.guest && view.sponsor == self.reach.sponsor && view.mode == self.op.egress && view.dials == self.op.dials &&
 		self.samePin(view) && proto.Equal(view.enclave, self.reach.enclave) &&
-		(begun || sshExecOutward(file, view) == (self.request != nil))
+		(self.submitted || begun || sshExecOutward(file, view) == (self.request != nil))
 }
 
 // Whether the run is still what the command was prepared for. What the run
@@ -312,6 +315,27 @@ func (self *SshExecTool) Approval() *HarnessAuthorizeRequest {
 		return nil
 	}
 	return &HarnessAuthorizeRequest{Kind: SidecarActionTaintedSend, Action: self.request, Uses: 1, PolicyRisk: SidecarRiskNormal, AgentAskedRisk: SidecarRiskNormal, Effect: self}
+}
+
+// A successful checked action has an outcome on the same sidecar and
+// agent. There is no acting as the person even with tty confirmation.
+func sshRunApproval(ctx context.Context, core *Sidecar, req *HarnessAuthorizeRequest, tool string, run, agent Id) (*SidecarOutcome, error) {
+	if req == nil {
+		return nil, nil
+	}
+	if core == nil || req.Action == nil || req.Action.Action == nil || req.Kind != SidecarActionTaintedSend || req.Uses != 1 || req.Effect == nil ||
+		req.Action.Action.GetTool() != tool || req.Action.Action.GetKind() != uint32(req.Kind) || run == (Id{}) || agent == (Id{}) {
+		return nil, ErrSshCommandRefused
+	}
+	action, err := NewSidecarAction(req.Action, req.PolicyRisk, req.AgentAskedRisk, &run, &agent)
+	if err != nil {
+		return nil, err
+	}
+	action.Uses, action.Effect = req.Uses, req.Effect
+	if err := core.Authorize(ctx, action, nil); err != nil {
+		return nil, err
+	}
+	return action.Outcome, nil
 }
 
 // Require the actual one-use gate to supply this command's unique key.
@@ -343,21 +367,30 @@ func (self *SshExecTool) Run(ctx context.Context, key []byte) ([]byte, error) {
 	return self.route.target.writer.Bytes(), nil
 }
 
+// One command on a reviewed route, with the exact authority that holds
+// for its whole length. A person's has no run and no agent.
+type sshCommandCall struct {
+	core     *Sidecar
+	route    *sshCommandRoute
+	op       sshOperation
+	origin   *HarnessOrigin
+	run      Id
+	agent    Id
+	current  func(context.Context) bool
+	progress func()
+	// Set once the guest confirmed that it runs the command. Nil where nobody asks.
+	begun *atomic.Bool
+}
+
 // Bound the caller's wait, including allowance for the guest's final
 // stop and stream drain. Only a verified reply can report a timeout.
-func (self *SshExecTool) invoke(ctx context.Context, key []byte) error {
-	if !self.started.CompareAndSwap(false, true) {
-		return ErrSshCommandRefused
-	}
-	if !self.current(ctx) {
-		return ErrSidecarEffectNotDone
-	}
-	core := self.tools.core
+func (self *sshCommandCall) do(ctx context.Context) (*SshExecResult, error) {
+	core := self.core
 	settings := core.settings.Ssh
 	timeout := time.Duration(self.op.timeout) * time.Second
 	cleanup := core.settings.Harness.BashStopTimeout
 	if cleanup <= 0 || cleanup > time.Duration(math.MaxInt64)-timeout || settings.ExecStreamMaxByteCount <= 0 {
-		return ErrSidecarEffectNotDone
+		return nil, ErrSidecarEffectNotDone
 	}
 	clock := clockOrReal(core.clock)
 	deadline := clock.Now().Add(timeout + cleanup)
@@ -365,22 +398,25 @@ func (self *SshExecTool) invoke(ctx context.Context, key []byte) error {
 	defer cancel()
 	owner := &Harness{clock: clock}
 	wait := &HarnessWait{Row: "K-22", Cause: HarnessWaitJob, Holds: HarnessWaitHoldsCall,
-		On: "the guest to finish or confirm the stopped command", Deadline: deadline, RunId: self.tools.run, AgentId: self.tools.agent}
+		On: "the guest to finish or confirm the stopped command", Deadline: deadline, RunId: self.run, AgentId: self.agent}
 	if call, ok := HarnessCallFromContext(ctx); ok && call.agent != nil {
 		owner = call.agent.harness
 		wait.CallId = call.ToolCallId()
 	}
-	client := &sshCommandClient{op: self.op, settings: settings, origin: HarnessRunOrigin(self.tools.run, self.tools.agent, self.run.Tainted),
+	client := &sshCommandClient{op: self.op, settings: settings, origin: self.origin,
 		current: func() bool { return life.Err() == nil && clock.Now().Before(deadline) && self.current(life) }}
-	client.op.key = bytes.Clone(key)
 	progress := func() {
 		if self.progress != nil && life.Err() == nil {
 			self.progress()
 		}
 	}
 	output := &sshExecOutput{limit: settings.ExecStreamMaxByteCount, progress: progress}
+	begun := self.begun
+	if begun == nil {
+		begun = &atomic.Bool{}
+	}
 	client.onStart = func() {
-		self.begun.Store(true)
+		begun.Store(true)
 		progress()
 	}
 	client.onOutput = output.append
@@ -388,21 +424,39 @@ func (self *SshExecTool) invoke(ctx context.Context, key []byte) error {
 	var invokeErr error
 	go func() { defer close(done); invokeErr = self.route.invoke(life, client) }()
 	if err := owner.Wait(ctx, wait, done, nil); err != nil {
-		return err
+		return nil, err
 	}
 	if invokeErr != nil && core.log != nil {
 		// the run is told no more than that the enclave did not confirm it, or that it was refused
-		core.log.Infof("[ssh]enclave %s gave no result of a command, begun %t: %v", self.route.target.EnclaveId, self.begun.Load(), invokeErr)
+		core.log.Infof("[ssh]enclave %s gave no result of a command, begun %t: %v", self.route.target.EnclaveId, begun.Load(), invokeErr)
 	}
-	if invokeErr != nil && !self.begun.Load() {
-		return errSshCommandUnconfirmed
+	if invokeErr != nil && !begun.Load() {
+		return nil, errSshCommandUnconfirmed
 	}
 	if invokeErr != nil || !client.current() {
+		return nil, ErrSshCommandRefused
+	}
+	return &SshExecResult{Stdout: output.stdout.String(), Stderr: output.stderr.String(), ExitCode: client.exit,
+		Truncated: output.truncated, TimedOut: client.timedOut}, nil
+}
+
+// One dispatch of this call under the key its gate reserved.
+func (self *SshExecTool) invoke(ctx context.Context, key []byte) error {
+	if !self.started.CompareAndSwap(false, true) {
 		return ErrSshCommandRefused
 	}
+	if !self.current(ctx) {
+		return ErrSidecarEffectNotDone
+	}
+	call := &sshCommandCall{core: self.tools.core, route: self.route, op: self.op, run: self.tools.run, agent: self.tools.agent,
+		origin: HarnessRunOrigin(self.tools.run, self.tools.agent, self.run.Tainted), current: self.current, progress: self.progress, begun: &self.begun}
+	call.op.key = bytes.Clone(key)
+	result, err := call.do(ctx)
+	if err != nil {
+		return err
+	}
 	self.lock.Lock()
-	self.result = &SshExecResult{Stdout: output.stdout.String(), Stderr: output.stderr.String(), ExitCode: client.exit,
-		Truncated: output.truncated, TimedOut: client.timedOut}
+	self.result = result
 	self.lock.Unlock()
 	return nil
 }

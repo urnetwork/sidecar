@@ -71,7 +71,7 @@ func urPrepareInstallGateway(ctx context.Context, cli *urCli, args *mcp.HarnessI
 		return nil, nil, errors.New("--gateway writes the person's own files, since a project's settings ignore providers: run it without --project")
 	}
 	if cli.container {
-		return urContainerGatewayInstall(ctx, cli.callDaemon, args, network, dryRun)
+		return urContainerGatewayInstall(ctx, cli.callDaemon, args, network, makeDefault, dryRun)
 	}
 	install := &urGatewayInstall{network: network}
 	settings := &sidecar.InferModelsSettings{}

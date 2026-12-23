@@ -125,6 +125,9 @@ func (self *attachedObservation) run(ctx context.Context) {
 		case "claude", "grok":
 			self.bindModels(ctx)
 		}
+		if starter := self.commands.starter(ctx, &self.bindings.own, relay, hook); starter != nil {
+			hook.Starter = starter
+		}
 	}
 	if ctx.Err() == nil && self.queue.ctx.Err() == nil && relay.Current() {
 		self.host.Observe(ctx, relay, hook)
