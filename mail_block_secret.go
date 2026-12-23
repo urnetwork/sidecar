@@ -233,6 +233,9 @@ func (self *mailBlockPublication) save(ctx context.Context, vault *MailVault) er
 	return nil
 }
 
+// The device cannot tell yet which devices receive the mailbox's mail.
+var errMailReceiversUnknown = fmt.Errorf("%w: the mail indexers are not all known yet", ErrMailUnbound)
+
 // The serving devices for this member at the current verified policy and storage state.
 func (self *MailClient) blockReceivers(binding *MailBinding, state *AclState, member Id) ([]Id, error) {
 	if binding.Config == nil {
@@ -244,7 +247,7 @@ func (self *MailClient) blockReceivers(binding *MailBinding, state *AclState, me
 	}
 	selected, known := MailDesignatedReceivers(config, binding.IndexerServices)
 	if !known {
-		return nil, fmt.Errorf("%w: the mail indexers are not all known yet", ErrMailUnbound)
+		return nil, errMailReceiversUnknown
 	}
 	network := mailNetworkIndexers(config, selected)
 	storage := self.storageState()
@@ -338,6 +341,31 @@ func mailBlockDigest(key []byte, senders []mailBlockSender, readers []mailBlockR
 // two may write at once: the one that lost takes the decisions and the set as the other left them and goes again.
 func (self *MailClient) publishMailBlocks(ctx context.Context, book *mailBlockBook) error {
 	return publishMailBlockBook(ctx, book, func(book *mailBlockBook) error { return self.publishMailBlocksOnce(ctx, book) })
+}
+
+// Publishes what the person has just chosen on this device. A device that joined a moment ago, in a network whose store is
+// on a device, holds the designation of that store but not yet the key that opens it, which another of her devices hands
+// it: her choice waits for it here, and does not come back to her as refused.
+func (self *MailClient) publishMailChoice(ctx context.Context, book *mailBlockBook) error {
+	return awaitMailReceivers(ctx, self.clock, self.settings.Vault.blockSettings(), func() error { return self.publishMailBlocks(ctx, book) })
+}
+
+// Runs publish until it knows the receivers, every ReceiverCheckInterval and for ReceiverTimeout at most.
+func awaitMailReceivers(ctx context.Context, clock Clock, settings *MailBlockSettings, publish func() error) error {
+	timeout := clock.After(settings.ReceiverTimeout)
+	for {
+		err := publish()
+		if !errors.Is(err, errMailReceiversUnknown) {
+			return err
+		}
+		select {
+		case <-clock.After(settings.ReceiverCheckInterval):
+		case <-timeout:
+			return err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 }
 
 // Runs publish, and again with the decisions read anew after each write that lost, up to the vault's WriteRetryCount.
