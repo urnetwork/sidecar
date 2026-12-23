@@ -373,3 +373,28 @@ func TestSmtpOutboxUnconsentedHostTakesNothing(t *testing.T) {
 		t.Errorf("pass %+v, %v", pass, err)
 	}
 }
+
+// An automatic unsubscribe reply whose end passed while every host was off is never sent, however soon a host that comes
+// back reads it: its decision tells the person that it failed (BW-9, D-BW-9). The same message without an end goes.
+func TestSmtpOutboxSendsNothingPastItsEnd(t *testing.T) {
+	world := newTestSenderWorld(t, &testSenderOptions{noProver: true})
+	member := &testOutboxMember{devices: map[sidecar.Id][]byte{}}
+	host := world.addHost(member, 1024*1024, nil)
+	phone := newTestOutboxDevice()
+	member.admit(phone)
+	ended := world.message([]string{"bob@" + testTlsDomain}, nil, "leave\r\n")
+	ended.SendBefore = ended.CreateTime.Add(time.Hour)
+	world.queue(phone, ended)
+	world.tls.clock.Advance(time.Hour)
+	if pass, err := host.runner.RunOnce(context.Background()); err != nil || pass.Sent != 0 || pass.Left != 1 || pass.Refused != 0 {
+		t.Fatalf("a pass past the entry's end: %+v, %v", pass, err)
+	}
+	if outcomes, err := world.mailbox.ReadOutcomes(context.Background(), ended.EffectKey); len(outcomes) != 0 {
+		t.Errorf("the ended entry has outcomes %+v, %v", outcomes, err)
+	}
+	waiting := world.message([]string{"bob@" + testTlsDomain}, nil, "hello\r\n")
+	world.queue(phone, waiting)
+	if pass, err := host.runner.RunOnce(context.Background()); err != nil || pass.Sent != 1 || pass.Left != 1 {
+		t.Fatalf("a pass over a message with no end: %+v, %v", pass, err)
+	}
+}

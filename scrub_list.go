@@ -170,6 +170,8 @@ type RedactionEntry struct {
 	// a scan of earlier history met it there as written, so a rule that redacted it at first sight redacts more than
 	// what comes
 	InHistory bool `json:"in_history,omitempty"`
+	// when a scan last met a redacted value there, until a version of this device's says so to the others
+	HistoryMs int64 `json:"history_ms,omitempty"`
 }
 
 // Whether the entry's card recommends Redact: a vendor format's, and ur's own (§37.7's choices row).
@@ -257,8 +259,14 @@ type RedactionPreview struct {
 	Listed RedactionState `json:"listed,omitempty"`
 	// true when every local body in the current vault could be checked
 	PlacesCounted bool `json:"places_counted"`
-	PlaceCount    int  `json:"place_count,omitempty"`
-	RunCount      int  `json:"run_count,omitempty"`
+	// the record's entries that hold it
+	PlaceCount int `json:"place_count,omitempty"`
+	// Where it stands, as the question counts it (Found): each run that holds it, however often, each of the person's
+	// memory's notes and each thread, then each entry that is of neither.
+	RunCount    int `json:"run_count,omitempty"`
+	MemoryCount int `json:"memory_count,omitempty"`
+	ThreadCount int `json:"thread_count,omitempty"`
+	OtherCount  int `json:"other_count,omitempty"`
 	// A sample of matching places, never the matched text.
 	Places []RedactionPlace `json:"places,omitempty"`
 	// Prior disclosures whose export filters include a matching entry, or whose packet names one.

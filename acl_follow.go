@@ -411,9 +411,13 @@ func (self *AclFollower) ack(position aclAckPosition) {
 }
 
 // The head reader: reads each newly wanted config head, compiles its local policy, and installs the source's newest
-// state with it. A head that does not read or compile is asked again at the next base.
+// state with it. A head that could not be read is asked again after HeadRetryMinInterval, twice as long each time to
+// HeadRetryMaxInterval, while it is the one wanted: a device that starts asks before its store or its link answers, and
+// a quiet network has no next base to ask at. A head whose policy does not compile reads no better a second time.
 func (self *AclFollower) readHeads() {
 	read := [sha256.Size]byte{}
+	// the head the last read could not reach, and how long the next failure of it waits
+	unread, retryInterval := [sha256.Size]byte{}, self.settings.HeadRetryMinInterval
 	for {
 		wanted, changed := self.wantedHead.Get()
 		if wanted != read && wanted != ([sha256.Size]byte{}) {
@@ -421,19 +425,43 @@ func (self *AclFollower) readHeads() {
 			if err != nil {
 				return
 			}
-			wanted, _ = self.wantedHead.Get()
+			wanted, changed = self.wantedHead.Get()
 			if wanted == read || wanted == ([sha256.Size]byte{}) {
 				release()
 				continue
 			}
+			again := wanted == unread
+			if !again {
+				unread, retryInterval = [sha256.Size]byte{}, self.settings.HeadRetryMinInterval
+			}
 			read = wanted
-			if local, err := self.compileLocalHead(wanted, true); err != nil {
-				self.log.Warningf("[acl]a config head's local policy did not compile, ports stay closed for its new rules: %v", err)
-			} else {
+			local, err := self.compileLocalHead(wanted, true)
+			unavailable := errors.Is(err, ErrConfigHeadUnavailable)
+			switch {
+			case err == nil:
 				self.local.Store(local)
 				self.apply()
+			case unavailable && again:
+				if self.log.V(1).Enabled() {
+					self.log.Infof("[acl]a config head still could not be read: %v", err)
+				}
+			case unavailable:
+				self.log.Warningf("[acl]a config head could not be read, ports stay closed for its new rules until it is: %v", err)
+			default:
+				self.log.Warningf("[acl]a config head's local policy did not compile, ports stay closed for its new rules: %v", err)
 			}
 			release()
+			if !unavailable || retryInterval <= 0 {
+				continue
+			}
+			unread, read = wanted, [sha256.Size]byte{}
+			select {
+			case <-self.ctx.Done():
+				return
+			case <-changed:
+			case <-self.clock.After(retryInterval):
+			}
+			retryInterval = max(retryInterval, min(2*retryInterval, self.settings.HeadRetryMaxInterval))
 			continue
 		}
 		select {

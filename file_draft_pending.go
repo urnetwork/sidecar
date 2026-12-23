@@ -208,7 +208,7 @@ func (self *filePendingDrafts) publish(ctx context.Context, id Id, active *fileD
 			target = newFileIdentity()
 			body.Id = hex.EncodeToString(target[:])
 			body.Waiting = false
-			data, encodeErr := json.Marshal(&body)
+			data, encodeErr := body.encode()
 			if encodeErr != nil {
 				return encodeErr
 			}

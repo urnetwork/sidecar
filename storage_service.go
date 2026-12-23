@@ -493,12 +493,14 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 		copied := *tuning.Sequencer
 		sequencerSettings = &copied
 	}
+	// the store judges a grant's activation as api does (§16.6)
+	sequencerSettings.Verifier = ConfigLogSettingsWithSpendCheck(sequencerSettings.Verifier)
 	sequencerSettings.Clock = self.clock
 	if self.settings.logClock != nil {
 		sequencerSettings.Clock = self.settings.logClock
 	}
 	sequencerSettings.Control = self.backend
-	self.sequencer = NewConfigSequencer(cluster, sequencerSettings, &ConfigSequencerHooks{Landed: self.logLanded})
+	self.sequencer = NewConfigSequencer(cluster, sequencerSettings, &ConfigSequencerHooks{Landed: self.logLanded, Took: self.logLanded})
 	tickSettings := tuning.LogTick
 	if tickSettings == nil {
 		tickSettings = DefaultStorageLogTickSettings()

@@ -196,6 +196,8 @@ type ProgramStandingReview struct {
 	timing programTimingProof
 	// A retry may spend only the request previously returned as pending.
 	pending Id
+	// Filed by the device itself once the approval came, so over no schedule the person took back meanwhile (§41.7).
+	unattended bool
 	// Eligible for a confirmed narrowing against a verified active head.
 	previous *ProgramStandingApproval
 	// For a held app review, refuse a changed predecessor even at the
@@ -281,6 +283,8 @@ type ProgramStanding struct {
 	authorize        func(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error
 	models           ProgramStandingModels
 	templateReviewer func(context.Context, string) (*HarnessReviewerPreview, error)
+	// Makes the person's agents repo where there is none, nil off a Sidecar. See openAgentsRepo.
+	agentsRepo func(ctx context.Context) error
 	// SupportLogOrNone's, never nil
 	supportLog SupportLogWriter
 	settings   ProgramStandingSettings
@@ -376,6 +380,13 @@ func newSidecarProgramStanding(sidecar *Sidecar) (*ProgramStanding, error) {
 			return sidecar.programReviewersAt(ctx, program, entryId, store)
 		}
 		return sidecar.ProgramReviewers(ctx, program, entryId)
+	}
+	standing.agentsRepo = func(ctx context.Context) error {
+		agents, err := sidecar.AgentsClient()
+		if err != nil {
+			return err
+		}
+		return agents.OpenRepo(ctx)
 	}
 	standing.schedules.app = sidecar
 	standing.filings = newProgramTemplateFilings(sidecar, standing)
@@ -823,7 +834,7 @@ func (self *ProgramStanding) File(ctx context.Context, review *ProgramStandingRe
 	}
 	// the person's own act, so the request's words are the daemon's title, never an agent's
 	action.Summary = programStandingTitle(review.Approval)
-	action.Effect = &programStandingEffect{timing: review.timing, draftChange: review.draftChange, pending: review.pending, selection: review.selection, standing: self, canonical: bytes.Clone(checked.Bytes)}
+	action.Effect = &programStandingEffect{timing: review.timing, draftChange: review.draftChange, pending: review.pending, unattended: review.unattended, selection: review.selection, standing: self, canonical: bytes.Clone(checked.Bytes)}
 	if err := self.authorize(ctx, action, nil); err != nil {
 		if pending := (*ApprovalPendingError)(nil); errors.As(err, &pending) {
 			self.supportLog.Event(SupportLogCodeProgramsStandingPending, SupportLogFieldRequest(pending.ApprovalId.Bytes()))
@@ -848,6 +859,7 @@ func (self *ProgramStanding) File(ctx context.Context, review *ProgramStandingRe
 type programStandingEffect struct {
 	timing      programTimingProof
 	pending     Id
+	unattended  bool
 	selection   *programScheduleSelection
 	standing    *ProgramStanding
 	canonical   []byte
@@ -875,12 +887,29 @@ func (self *programStandingEffect) Run(ctx context.Context, effectKey []byte) ([
 			return nil, errors.Join(ErrSidecarEffectNotDone, ErrProgramVersionConflict)
 		}
 	}
-	return self.standing.writeSchedule(ctx, spend.ApprovalId, spend.Action, effectKey, self.selection, self.timing)
+	return self.standing.writeSchedule(ctx, spend.ApprovalId, spend.Action, effectKey, self)
+}
+
+// Makes the person's agents repo before an agents' enclave of theirs is given a schedule. Each run registers its agents
+// there, and only a device of theirs makes it (§20.4), so the program of a person who never had an agent would stop at
+// its first one. A network without agent repos goes on as before.
+func (self *ProgramStanding) openAgentsRepo(ctx context.Context, record *SidecarRecord, runner Id) error {
+	if self.agentsRepo == nil {
+		return nil
+	}
+	if _, _, enclave := recordProgramRunnerVault(record.writer.auth(), runner); !enclave {
+		return nil
+	}
+	if err := self.agentsRepo(ctx); err != nil && !errors.Is(err, ErrAgentReposOff) {
+		return err
+	}
+	return nil
 }
 
 // Writes the schedule's kind-59 version for the approval approvalId names, once per effect key: the version already
 // written where its header's action_id is the use's, else, where the history still lets the approval stand, a new one.
-func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, canonical []byte, effectKey []byte, selection *programScheduleSelection, timing programTimingProof) ([]byte, error) {
+// reviewed is what the review held of the schedule.
+func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, canonical []byte, effectKey []byte, reviewed *programStandingEffect) ([]byte, error) {
 	approval, err := ParseProgramScheduleAction(canonical, &self.actions)
 	if err != nil {
 		return nil, errors.Join(ErrSidecarEffectNotDone, err)
@@ -892,6 +921,9 @@ func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, c
 	record, store, err := self.open()
 	if err != nil {
 		return nil, self.logReadFailure(approvalId, err)
+	}
+	if err := self.openAgentsRepo(ctx, record, approval.Schedule.RunnerSidecarId); err != nil {
+		return nil, errors.Join(ErrSidecarEffectNotDone, err)
 	}
 	write := func() ([]*RecordEntryRef, error) {
 		record.programWriteLock.Lock()
@@ -930,13 +962,16 @@ func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, c
 			self.supportLog.Event(SupportLogCodeProgramsStandingEffectHeld, SupportLogFieldRequest(approvalId.Bytes()))
 			return nil, err
 		}
-		if selection != nil {
+		if reviewed.unattended && previous.withdrawn() {
+			return nil, errors.Join(ErrSidecarEffectNotDone, ErrProgramStandingNotCovered)
+		}
+		if reviewed.selection != nil {
 			selected, _, err := catalog.selectProgram(schedule.ProgramId, record.writer.sidecarId, vaultId)
-			if err != nil || selected != *selection {
+			if err != nil || selected != *reviewed.selection {
 				return nil, errors.Join(ErrSidecarEffectNotDone, ErrProgramVersionConflict)
 			}
 		}
-		if current, err := self.reviewTiming(ctx, approval); err != nil || current != timing {
+		if current, err := self.reviewTiming(ctx, approval); err != nil || current != reviewed.timing {
 			return nil, errors.Join(ErrSidecarEffectNotDone, ErrProgramStandingNotCovered)
 		}
 		// no narrowing: a new approval starts from the scope the person approved
@@ -1013,6 +1048,12 @@ type programScheduleVersion struct {
 	body     *protocol.ProgramScheduleBody
 	leaf     [sha256.Size]byte
 	actionId []byte
+}
+
+// Whether the person took back some of what was approved, by turning the schedule off or narrowing it. Only an act of
+// theirs starts it again (§29.10). nil is a schedule that never was.
+func (self *programScheduleVersion) withdrawn() bool {
+	return self != nil && (self.body.GetState() != programScheduleStateActive || len(self.body.GetNarrowedScopeJson()) != 0)
 }
 
 // The writer's unpushed kind-59 versions in the vault and the verified journal links to

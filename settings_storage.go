@@ -158,6 +158,9 @@ type SidecarStoragePairingSettings struct {
 	// come to the position its admission is read at. One asked the moment the pairing ends would else be told of no
 	// route and no name.
 	ReachPolicyWait time.Duration
+	// 5 s: how long a pairing whose admission the island's log just took waits for this device's own state to hold it
+	// before it reads paired. A dial made in between would know of no pairing with the peer.
+	FiledAdmissionWait time.Duration
 }
 
 // Store migrations' settings (storage-migrate-engine).
@@ -238,6 +241,7 @@ func DefaultSidecarStorageSettings() *SidecarStorageSettings {
 
 			PairedSshKeyKeepInterval: 6 * time.Hour,
 			ReachPolicyWait:          2 * time.Second,
+			FiledAdmissionWait:       5 * time.Second,
 		},
 		Migrate: &SidecarStorageMigrateSettings{
 			CopyRoundCount:            3,

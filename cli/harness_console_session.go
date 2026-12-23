@@ -20,6 +20,8 @@ type urHarnessConsoleSettings struct {
 	escapeTimeout time.Duration
 	// A failed review cannot be displayed as zero. Space reconnect attempts while a daemon restarts.
 	threadRetry time.Duration
+	// How long an approval's takeover waits before it asks again for a request it could not read. Nonpositive never asks again.
+	approvalRetry time.Duration
 	// How often the providers' overrun questions are read again: where none is open, and while one is, so an answer
 	// given on another device closes it here.
 	overrunRefresh     time.Duration
@@ -35,6 +37,7 @@ func defaultUrHarnessConsoleSettings() urHarnessConsoleSettings {
 	return urHarnessConsoleSettings{
 		escapeTimeout:      40 * time.Millisecond,
 		threadRetry:        5 * time.Second,
+		approvalRetry:      time.Second,
 		overrunRefresh:     60 * time.Second,
 		overrunOpenRefresh: 5 * time.Second,
 		humanRetry:         5 * time.Second,

@@ -44,6 +44,11 @@ func FileApprovedTemplateForTest(ctx context.Context, standing *ProgramStanding,
 	return standing.fileApproved(ctx, approvalId, canonical, approval)
 }
 
+// Has open be how standing makes the person's agents repo.
+func ProgramAgentsRepoForTest(standing *ProgramStanding, open func(context.Context) error) {
+	standing.agentsRepo = open
+}
+
 // The tip of a member's log at which runner is an enclave of the member's agents, which reads and writes their vault, and
 // no device of theirs. What it says of an earlier pin stays.
 type templateEnclaveAuth struct {
@@ -71,7 +76,59 @@ func (self *templateEnclaveAuth) Consented(repoId Id, sidecarId Id) bool {
 	return sidecarId != self.runner && self.RecordAuthView.Consented(repoId, sidecarId)
 }
 
+// See RecordAuthView.
+func (self *templateEnclaveAuth) Reads(repoId Id, sidecarId Id) bool {
+	return repoId == self.vault && sidecarId == self.runner || self.RecordAuthView.Reads(repoId, sidecarId)
+}
+
+// See RecordAuthView.
+func (self *templateEnclaveAuth) Writes(repoId Id, sidecarId Id) bool {
+	return repoId == self.vault && sidecarId == self.runner || self.RecordAuthView.Writes(repoId, sidecarId)
+}
+
 // The member and vault the enclave's runs are recorded for.
 func (self *templateEnclaveAuth) programRunnerVault(runner Id) (Id, Id, bool) {
 	return self.member, self.vault, runner == self.runner
+}
+
+// The host of an install whose person answers as a test says, one answer a try. It opens pull request 8 after them.
+type TemplateInstallAnswersForTest struct {
+	templateInstallPublishHost
+	Answers []error
+	// How often the person was asked.
+	Asked int
+	// Runs as the pull request opens. Nil is nothing.
+	Opened func()
+}
+
+// See templatePublishHost.
+func (self *TemplateInstallAnswersForTest) Deliver(ctx context.Context, args *templateDeliverArgs) (*templateDelivered, error) {
+	self.Asked++
+	if len(self.Answers) != 0 {
+		err := self.Answers[0]
+		self.Answers = self.Answers[1:]
+		return nil, err
+	}
+	if self.Opened != nil {
+		self.Opened()
+	}
+	return &templateDelivered{Pull: "8", Request: NewId()}, ctx.Err()
+}
+
+// See templatePublishHost.
+func (self *TemplateInstallAnswersForTest) Checks(ctx context.Context, head string) (int, bool, bool, error) {
+	return 1, false, true, ctx.Err()
+}
+
+// The person's no to a pull request.
+func TemplateDeclinedForTest() error {
+	return errTemplateDeclined
+}
+
+// Has the install that ctx claims be one on a git host, whose branch the person is asked about once it is closed.
+func ParkTemplateInstallForTest(ctx context.Context, branch string, answers *TemplateInstallAnswersForTest) {
+	if claim, _ := ctx.Value(programTemplateInstallKey{}).(*programTemplateInstallClaim); claim != nil {
+		claim.delivered = &programTemplateHostedInstall{host: answers, settings: DefaultProgramTemplateDeliverySettings(), claim: claim, args: &templateDeliverArgs{},
+			record: ProgramTemplateInstallRecord{Entry: claim.entry, Branch: branch, Parked: true}}
+	}
 }

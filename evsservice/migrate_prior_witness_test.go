@@ -338,6 +338,12 @@ func TestMigrateWholeWitnessPlacementReturnsToItsTombstone(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireRefusal(t, place(away), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+	// by another admin of the repo than the device that created it, which alone resumes an ordinary create
+	mover := testId("the move back's driver")
+	token = fixture.token(mover, repoScope(repoId, "admin"))
+	fixture.auth.grant(mover, repoId, sidecar.AclEvsAdmin)
+	requireRefusal(t, fixture.serve(http.MethodPut, "/evs/v1/repos/"+sidecar.EvsKeyId(repoId), token, nil),
+		http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
 	for range 2 {
 		if result := place(back); result.Code != http.StatusOK {
 			t.Fatalf("the return: %d %s", result.Code, refusalOf(t, result).GetCode())

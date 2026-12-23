@@ -126,7 +126,9 @@ func (self *storageComponent) syncSource() {
 	}()
 	if !kept {
 		self.closeSourceService(service)
+		return
 	}
+	self.followApp()
 }
 
 // The network this component is open for, the source open now, and whether none may open at the directory
@@ -176,9 +178,6 @@ func (self *storageComponent) openSourceService(networkId Id, ref StorageStoreRe
 	})
 	if err != nil {
 		return nil, err
-	}
-	if self.appHost {
-		service.SetAppOpen(true)
 	}
 	return service, nil
 }
@@ -267,9 +266,11 @@ func (self *storageComponent) heldSource(sidecar *Sidecar, source StorageStoreRe
 // The service open as ref's source, nil where ref names another store or none is open. An imported store is one from
 // its restore on, for the words that open it and the count its move is recorded with (storage_restore_merge.go).
 func (self *storageComponent) sourceService(ref StorageStoreRef) *StorageService {
+	// read now, since an app opens its stores before it has read who the device is
+	identity := self.sidecar.currentIdentity()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.restored.source != nil && storageMoveSameRef(*self.restored.source, ref) {
+	if self.restored.imported != nil && identity != nil && storageMoveSameRef(*storageImportedRef(identity.SidecarId, self.restored.imported), ref) {
 		return self.restored.service
 	}
 	if self.source.service == nil || !storageMoveSameRef(self.source.ref, ref) {

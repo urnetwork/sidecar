@@ -127,6 +127,9 @@ func (self *EvsRepo) list(ctx context.Context, args *EvsReadArgs) (*EvsListing, 
 		// a ref no top-level name was written to: an empty root
 		return &EvsListing{RefId: refId, Path: args.Path, HeadVersion: result.head.Version, headChain: result.head.Chain}, nil
 	case verified.Removal != nil, verified.Absent:
+		if keep != nil && verified.Removal == nil {
+			keep(ctx, result, verified, nil)
+		}
 		return nil, ErrEvsPathAbsent
 	case verified.Entry.GetKind() != uint32(protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY):
 		return nil, fmt.Errorf("%w: a file, which ReadHead reads", ErrEvsTokenInvalid)

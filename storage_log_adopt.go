@@ -1023,7 +1023,13 @@ func (self *ConfigSequencer) writeRun(ctx context.Context, id Id, run *ConfigAdo
 			return err
 		}
 	}
-	return self.checkpointWrite(ctx, network, ConfigSequencerCheckpoint{Committed: tip})
+	if err := self.checkpointWrite(ctx, network, ConfigSequencerCheckpoint{Committed: tip}); err != nil {
+		return err
+	}
+	if self.hooks.Took != nil {
+		self.hooks.Took(ctx, id, tip, network.log.State(), run.entries[len(run.entries)-1].bytes)
+	}
+	return nil
 }
 
 // Creates the run's objects past what the store holds: each base's rows

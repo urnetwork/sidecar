@@ -37,6 +37,15 @@ func InferTeePlaceExcluded(claim string) bool {
 	return inferTeePlaceRefusal(claim) != ""
 }
 
+// The refusal of evidence whose verified custodian no paid host may be, in the rule's own words, which name no place and
+// may be shown to the person.
+type inferTeePlaceError string
+
+// The rule.
+func (self inferTeePlaceError) Error() string {
+	return string(self)
+}
+
 // A verified name never overrides a prohibited place. The independent
 // licence and entity checks come from the current gate, never the member's
 // location or anything a model or caller put into a prompt.

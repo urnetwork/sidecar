@@ -277,6 +277,33 @@ func bridgePairedAddress(networkId Id, peer *BridgePairedPeer) (uint32, error) {
 	return ipv4, nil
 }
 
+// The host bits a Community device with no claim of its own states to the devices it is paired with, and their i: the
+// first derivation its ledger leaves free, which a claim would file now (§17.4); a nil ledger holds nothing.
+// ErrBridgeAddressNotDerived where the ledger holds the device's address, or a claim of it that waits for its body.
+func bridgePairedUnclaimed(networkId Id, sidecarId Id, ledger *BridgeLedger) (uint32, int, error) {
+	if ledger != nil {
+		if ledger.Address(sidecarId) != nil {
+			return 0, 0, fmt.Errorf("%w: the ledger holds the device's address", ErrBridgeAddressNotDerived)
+		}
+		for _, entry := range ledger.Entries() {
+			if entry.Disposition == BridgeDispositionPending && entry.Statement.SignedType == bridge.SignedType_SIGNED_BRIDGE_ADDRESS &&
+				entry.Statement.Subject == sidecarId {
+				return 0, 0, fmt.Errorf("%w: the device's claim waits for its body", ErrBridgeAddressNotDerived)
+			}
+		}
+	}
+	for i := range CommunityBridgeDerivationCount {
+		hostBits, err := CommunityBridgeAddress(networkId, sidecarId, i)
+		if err != nil {
+			return 0, 0, err
+		}
+		if ledger == nil || !ledger.HostBitsTaken(hostBits) {
+			return hostBits, i, nil
+		}
+	}
+	return 0, 0, fmt.Errorf("%w: every derivation of the device is taken", ErrBridgeAddressNotDerived)
+}
+
 // A paired route as text, as a prefix: canonical IPv4 alone.
 func bridgePairedPrefix(text string) (netip.Prefix, bridgePrefix, bool) {
 	prefix, err := netip.ParsePrefix(text)
@@ -483,6 +510,7 @@ func (self *bridgeCompiler) pairedPass() {
 			claims = append(claims, reach.sidecarId)
 		}
 	}
+	self.pairedSshAddress = self.pairedUnclaimedAddress()
 	var addresses []*BridgeLedgerAddress
 	if self.local.Community && len(self.local.PairedPeers) != 0 && !self.selfDenied {
 		addresses = self.checkPairedReach()
@@ -490,6 +518,23 @@ func (self *bridgeCompiler) pairedPass() {
 	if len(claims) != 0 || len(addresses) != 0 {
 		self.ledger = self.ledger.withPairedAddresses(claims, addresses)
 	}
+}
+
+// The address this device states to the devices it is paired with while it has claimed none, where its hook answers
+// device SSH alone (BridgeRules.paired_ssh_address): 0 with an address of its own, with no paired device standing,
+// outside the network's derived block, whose addresses are the only ones an answer states, and for a sink that does not
+// say it reads the private Harness fields, as an app's VPN component, which serves no session: it would refuse the rules.
+func (self *bridgeCompiler) pairedUnclaimedAddress() uint32 {
+	derived, _ := bridgePrefixOf(CommunityBridgeBlock(self.state.NetworkId()))
+	if !self.local.DedicatedHarness || !self.local.Community || self.selfDenied || len(self.blocks) == 0 || self.blocks[0] != derived ||
+		!slices.ContainsFunc(self.reach, func(reach *bridgeCompileReach) bool { return configRowPaired(reach.row) }) {
+		return 0
+	}
+	hostBits, _, err := bridgePairedUnclaimed(self.state.NetworkId(), self.self, self.ledger)
+	if err != nil {
+		return 0
+	}
+	return bridgeCompileInBlock(derived, hostBits)
 }
 
 // Whether this device must take a bit-5 peer's link information from island reach.

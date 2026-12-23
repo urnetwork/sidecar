@@ -170,21 +170,64 @@ func (self *ProgramStore) viewProgramRun(ctx context.Context, vaultId Id, runId 
 	return self.viewProgramWriter(ctx, vaultId, self.record.writer.sidecarId, runId, view)
 }
 
+// Where this device's reading of a writer's record stood when a view needed it read to its end.
+type programRecordBehindError struct {
+	complete, forked      bool
+	read, highest, pinned uint64
+}
+
+func (self *programRecordBehindError) Error() string {
+	return fmt.Sprintf("%s: its writer's record is read to entry %d of %d here, pinned at %d, forked %t, the last sync whole %t",
+		ErrProgramRunUnavailable, self.read, self.highest, self.pinned, self.forked, self.complete)
+}
+
+func (self *programRecordBehindError) Unwrap() error { return ErrProgramRunUnavailable }
+
 // QD-2074 also checks a remote parent in this member's authenticated
-// vault. Only that private verifier can select another writer.
+// vault. Only that private verifier can select another writer. Another reader's sync that stopped halfway leaves the
+// record short of its end, so the view syncs it itself, and gives up where that brings it no further.
 func (self *ProgramStore) viewProgramWriter(ctx context.Context, vaultId, writer, runId Id,
 	view func(log *recordReadLog, root *RecordReadEntry, entries []*RecordReadEntry) error) error {
-	result := fmt.Errorf("%w: its writer's record is not read to its end here", ErrProgramRunUnavailable)
+	var stood programRecordBehindError
+	for tried := false; ; tried = true {
+		err := self.viewProgramWriterOnce(ctx, vaultId, writer, runId, view)
+		var behind *programRecordBehindError
+		if !errors.As(err, &behind) || tried && *behind == stood {
+			return err
+		}
+		stood = *behind
+		if err := self.record.Reader().Sync(ctx, vaultId); err != nil {
+			return err
+		}
+	}
+}
+
+// One view of the run as this device's last sync left its writer's record.
+func (self *ProgramStore) viewProgramWriterOnce(ctx context.Context, vaultId, writer, runId Id,
+	view func(log *recordReadLog, root *RecordReadEntry, entries []*RecordReadEntry) error) error {
+	behind := &programRecordBehindError{}
+	var result error = behind
 	if err := self.record.Reader().viewSynced(ctx, vaultId, nil, func(log *recordReadLog) {
-		if log == nil || !log.complete || log.pins == nil {
+		if log == nil {
 			return
 		}
+		behind.complete = log.complete
 		chain := log.writerChains[writer]
-		if chain == nil || len(chain.forkedLeafs) != 0 {
+		if chain == nil {
 			return
 		}
 		head := programVerifiedHead(log, chain, RecordChainHead{})
-		if head.Seq == 0 || head.Seq != chain.highest() || log.pins.writerHeads[writer] != head {
+		behind.read, behind.highest, behind.forked = head.Seq, chain.highest(), len(chain.forkedLeafs) != 0
+		if log.pins == nil {
+			return
+		}
+		pin, err := self.record.Reader().pinnedHead(log, writer)
+		if err != nil {
+			result = err
+			return
+		}
+		behind.pinned = pin.Seq
+		if !log.complete || behind.forked || head.Seq == 0 || head.Seq != behind.highest || pin != head {
 			return
 		}
 		result = fmt.Errorf("%w: its writer's record holds no whole run of it", ErrProgramRunUnavailable)

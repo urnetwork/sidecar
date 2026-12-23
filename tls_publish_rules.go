@@ -202,6 +202,9 @@ type tlsSignInBackend interface {
 	mayEditRules() bool
 	// Sidecar.SaveTlsBlock: the base's pin, nil where the edit changes nothing.
 	saveTlsBlock(ctx context.Context, edit func(source []byte) ([]byte, error), origin SidecarActOrigin) (*bridge.AuthPin, error)
+	// Waits until until holds of the local policy, as the policy a save changed is compiled after the save returns:
+	// bounded, and with no error where it ends first, since what was saved stands either way.
+	awaitLocal(ctx context.Context, until func(local *AclLocalPolicy) bool)
 	now() time.Time
 }
 
@@ -333,10 +336,27 @@ func tlsSaveSignInRules(ctx context.Context, backend tlsSignInBackend, name stri
 		return TlsSignInRulesNotConfigWriter, nil
 	case err != nil:
 		return "", err
-	case pin == nil:
+	}
+	// The answer waits for this device to compile what it saved. The person's next step reads the rules from there: a
+	// publish or a re-file asks for open_routes by them, and asked by the table before this one it would open nothing.
+	backend.awaitLocal(ctx, tlsSignInRulesCompiled(name, routes, setRoutes, invites, setInvites))
+	if pin == nil {
 		return TlsSignInRulesUnchanged, nil
 	}
 	return TlsSignInRulesSaved, nil
+}
+
+// Whether a local policy holds the routes and invites given for name, each where it is set: the routes as
+// TlsEndpointRules answers them, the invites in any order.
+func tlsSignInRulesCompiled(name string, routes []AclTlsRoute, setRoutes bool, invites []string, setInvites bool) func(local *AclLocalPolicy) bool {
+	saved := &AclLocalPolicy{Tls: &AclTlsBlock{Endpoints: []AclTlsEndpoint{{Name: name, Routes: routes, Invites: invites}}}}
+	want := saved.TlsEndpointRules(name)
+	slices.Sort(want.Invites)
+	return func(local *AclLocalPolicy) bool {
+		rules := local.TlsEndpointRules(name)
+		slices.Sort(rules.Invites)
+		return (!setRoutes || slices.Equal(rules.Routes, want.Routes)) && (!setInvites || slices.Equal(rules.Invites, want.Invites))
+	}
 }
 
 // Sets name's route table to routes, as SetTlsRoutes does, through backend.
@@ -526,6 +546,31 @@ func (self *sidecarTlsSignInBackend) mayEditRules() bool {
 // See tlsSignInBackend: Sidecar.SaveTlsBlock's save, in the network named alone where one is.
 func (self *sidecarTlsSignInBackend) saveTlsBlock(ctx context.Context, edit func(source []byte) ([]byte, error), origin SidecarActOrigin) (*bridge.AuthPin, error) {
 	return self.sidecar.saveTlsBlockIn(ctx, self.networkId, edit, origin)
+}
+
+// See tlsSignInBackend: the acl follower's policy as it installs one after another, for RulesCompileTimeout.
+func (self *sidecarTlsSignInBackend) awaitLocal(ctx context.Context, until func(local *AclLocalPolicy) bool) {
+	var aclFollower *AclFollower
+	if follower := self.sidecar.ConfigFollower(); follower != nil {
+		aclFollower = follower.AclFollower()
+	}
+	if aclFollower == nil {
+		return
+	}
+	end := self.sidecar.clock.After(self.sidecar.settings.Tls.RulesCompileTimeout)
+	for {
+		local, changed := aclFollower.Local()
+		if until(local) {
+			return
+		}
+		select {
+		case <-changed:
+		case <-end:
+			return
+		case <-ctx.Done():
+			return
+		}
+	}
 }
 
 // See tlsSignInBackend.

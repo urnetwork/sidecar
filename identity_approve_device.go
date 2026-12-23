@@ -2,6 +2,7 @@
 
 // A member's device admits another one of the member's devices by its sidecar id, after the person compares the safety
 // number both show (§5.6's genesis and safety rows; §7.9's join and retire rows): `ur approve device <sidecar_id>`.
+// It reads the log to its tip first, so a laptop that comes back after weeks admits nobody by the log as it was.
 //
 // It is how the store's device lets in one that found the network store by the listeners list (storage_join.go), a
 // device paired with it included, whose full admission replaces its reach-only one, and how a hosted network's device
@@ -46,6 +47,13 @@ func (self *Sidecar) deviceAdmissionRequest(ctx context.Context, target Id) (*Si
 	}
 	if identity := self.currentIdentity(); identity != nil && target == identity.SidecarId {
 		return nil, nil, ErrDeviceAdmissionTarget
+	}
+	// a device that was away may be held or removed by now, which it learns from the log before it signs into it; where
+	// the log is out of reach the statement finds that out itself
+	if catchUp, ok := authority.(SidecarAuthorityCatchUp); ok {
+		if err := catchUp.CatchUp(ctx); err != nil && self.log.V(1).Enabled() {
+			self.log.Infof("[identity]the log was not read before a device's admission: %s", err)
+		}
 	}
 	own, ok := self.approvalCapableAdmission(authority)
 	if !ok {

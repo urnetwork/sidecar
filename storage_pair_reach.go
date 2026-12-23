@@ -60,9 +60,11 @@ var ErrPairReachNoAddress = errors.New("pair reach: this device has no derived a
 // askerId use, and the blinded names it listens on that the policy lets askerId dial.
 var pairReachPolicyFor func(sidecar *Sidecar, askerId Id) (routes []string, sockets []*PairReachSocket)
 
-// The device's verified live claim, or its first derivation when it has no claim.
+// The device's verified live claim, or the derivation a claim would file now where it has none
+// (bridgePairedUnclaimed), at which its hook answers device SSH alone.
 func pairReachAddress(networkId Id, sidecarId Id, view *bridgeFileView) (string, int, error) {
 	block := CommunityBridgeBlock(networkId)
+	var ledger *BridgeLedger
 	if view != nil {
 		if held := view.ledger.Address(sidecarId); held != nil {
 			prefix := view.block.GetIpv4Prefix()
@@ -76,18 +78,13 @@ func pairReachAddress(networkId Id, sidecarId Id, view *bridgeFileView) (string,
 			}
 			return bridgeAddressOf(ipv4).String(), i, nil
 		}
-		for _, entry := range view.ledger.Entries() {
-			if entry.Disposition == BridgeDispositionPending && entry.Statement.SignedType == bridge.SignedType_SIGNED_BRIDGE_ADDRESS &&
-				entry.Statement.Subject == sidecarId {
-				return "", 0, ErrPairReachNoAddress
-			}
-		}
+		ledger = view.ledger
 	}
-	hostBits, err := CommunityBridgeAddress(networkId, sidecarId, 0)
+	hostBits, i, err := bridgePairedUnclaimed(networkId, sidecarId, ledger)
 	if err != nil {
-		return "", 0, err
+		return "", 0, fmt.Errorf("%w: %w", ErrPairReachNoAddress, err)
 	}
-	return bridgeAddressOf(block.GetAddress() | hostBits).String(), 0, nil
+	return bridgeAddressOf(block.GetAddress() | hostBits).String(), i, nil
 }
 
 // The reach answer for askerId, a device this island is paired with.

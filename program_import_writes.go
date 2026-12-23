@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -335,4 +336,26 @@ func (self *ProgramImportWrites) pushFor(ctx context.Context, active ProgramImpo
 		return ctx.Err()
 	}
 	return check, check()
+}
+
+// Whether an import's agent made the push on one of devices, as its container's Git pushes always are: tainted, naming
+// the agent, and of no commits from outside the network.
+func programImportPushed(statement *EvsStatement, provenance *EvsPushProvenance, devices []Id, agentId Id) bool {
+	if statement == nil || statement.Push == nil || provenance == nil || provenance.Refused || provenance.Imported || !provenance.Tainted ||
+		provenance.AgentId == nil || *provenance.AgentId != agentId || agentId == (Id{}) {
+		return false
+	}
+	signer, err := IdFromBytes(statement.Push.GetSignerSidecarId())
+	return err == nil && slices.Contains(devices, signer)
+}
+
+// The devices an enclave has run as, from its sponsor's signed settings.
+func enclaveIncarnationDevices(file *EnclaveSettingsFile) []Id {
+	devices := []Id{}
+	for _, incarnation := range file.Incarnations {
+		if incarnation != nil && incarnation.SidecarId != nil {
+			devices = append(devices, *incarnation.SidecarId)
+		}
+	}
+	return devices
 }

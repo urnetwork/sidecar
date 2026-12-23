@@ -673,8 +673,12 @@ func (self *templateEvaluation) afford(ctx context.Context, due []templateEvalRu
 		rules = fmt.Sprintf("%d rules", fits)
 	}
 	power := templateMinimumEffect(self.cell, tasks, self.pilot(&due[0]))
-	text := fmt.Sprintf("Measure %s: %d tasks, %d arms and %d runs of each, %d runs in all, about %s. Smallest detectable effect: %d points.", rules, len(tasks), arms, self.cell.Runs,
-		fits*len(tasks)*arms*self.cell.Runs, templateEvalDollars(each*uint64(fits)), power.points)
+	effect := fmt.Sprintf("%d points", power.points)
+	if 100 < power.points {
+		effect = "over 100 points, more than a rule can have"
+	}
+	text := fmt.Sprintf("Measure %s: %d tasks, %d arms and %d runs of each, %d runs in all, about %s. Smallest detectable effect: %s.", rules, len(tasks), arms, self.cell.Runs,
+		fits*len(tasks)*arms*self.cell.Runs, templateEvalDollars(each*uint64(fits)), effect)
 	if self.drafts != nil && 4 <= len(tasks) {
 		text += fmt.Sprintf(" %s of it is up to two drafts of each, by %s.", templateEvalDollars(self.drafts.ExtraNanoUsd*uint64(fits)), self.drafts.Model)
 	}

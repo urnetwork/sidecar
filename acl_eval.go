@@ -521,6 +521,19 @@ func (self *AclState) resourceDecision(subject AclSubject, nowMs int64, action p
 	return aclDeny(AclReasonNoGrant)
 }
 
+// resourceDecision for what a sidecar created and left standing: its removal alone denies nothing.
+func (self *AclState) creatorDecision(creatorSidecarId Id, nowMs int64, action protocol.AclAction, match func(rule *aclRule) bool) AclDecision {
+	subject := AclSidecarSubject(creatorSidecarId)
+	resolved := self.resolve(&subject, nowMs)
+	if resolved.deny != 0 && resolved.deny != AclReasonRevoked {
+		return aclDeny(resolved.deny)
+	}
+	if rule := self.findResourceRule(&resolved, nowMs, action, match); rule != nil {
+		return aclAllowRule(rule)
+	}
+	return aclDeny(AclReasonNoGrant)
+}
+
 // Whether the subject may dial an application socket by its token path, as sockets checks a Find (§9.10).
 func (self *AclState) MayDialSocket(subject AclSubject, nameToken []byte, now time.Time) AclDecision {
 	return self.resourceDecision(subject, now.UnixMilli(), protocol.AclAction_ACL_ACTION_DIAL, func(rule *aclRule) bool {

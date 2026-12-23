@@ -243,12 +243,59 @@ func TestProgramPackReadAgain(t *testing.T) {
 	}
 }
 
+// The device's own proofs of an import read again where it only moved between two looks, and never where it is refused. A
+// page read beside a Get's last proof replaces the import's revision, which the Get took for changed files.
+func TestProgramImportProofReadAgain(t *testing.T) {
+	_, live := testImportLive(t, nil)
+	before := live.active
+	before.runId = NewId()
+	after := before
+	if err := before.moved(&after); err != nil {
+		t.Fatal(err)
+	}
+	for name, move := range map[string]func(*programImportState){
+		"revision": func(state *programImportState) { state.binding.Revision = NewId() },
+		"phase":    func(state *programImportState) { state.binding.Phase = "running" },
+		"run":      func(state *programImportState) { state.runId = NewId() },
+		"session":  func(state *programImportState) { state.session = NewId() },
+	} {
+		after := before
+		move(&after)
+		moved := before.moved(&after)
+		if !errors.As(moved, new(*programImportMovedError)) || !errors.Is(moved, ErrProgramImportChanged) {
+			t.Fatalf("%s: %v", name, moved)
+		}
+		settings, reads := &ProgramSettings{ImportReadTryMaxCount: 3, ImportReadRetryWindow: time.Second}, 0
+		err := settings.readImport(t.Context(), importLiveClock{}, func() error {
+			if reads++; reads == 1 {
+				return errors.Join(moved, ErrProgramImportUnavailable)
+			}
+			return nil
+		})
+		if err != nil || reads != 2 {
+			t.Fatalf("%s: %d reads, %v", name, reads, err)
+		}
+	}
+	for _, refusal := range []error{ErrProgramImportChanged, ErrProgramImportBudget} {
+		settings, reads := &ProgramSettings{ImportReadTryMaxCount: 3, ImportReadRetryWindow: time.Second}, 0
+		if err := settings.readImport(t.Context(), importLiveClock{}, func() error { reads++; return refusal }); !errors.Is(err, refusal) || reads != 1 {
+			t.Fatalf("%d reads, %v", reads, err)
+		}
+	}
+}
+
 func TestProgramPackLiveSeal(t *testing.T) {
 	s, f := testImportLive(t, nil)
 	list, err := s.InstalledPacks(t.Context(), "")
 	if err != nil || !list[0].Live.Talk || list[0].Live.TalkSession != f.active.session.String() || list[0].Live.TalkReview == nil {
 		t.Fatal(err)
 	}
+	// ready, and no turn starts before a device answers its enclave
+	f.active.unlinked = true
+	if list, err = s.InstalledPacks(t.Context(), ""); err != nil || list[0].Phase != "ready" || list[0].Live.Talk || list[0].Live.TalkReview != nil {
+		t.Fatal(list, err)
+	}
+	f.active.unlinked = false
 	f.config["agent/config"] = []byte("changed")
 	list, err = s.InstalledPacks(t.Context(), "")
 	if err != nil || list[0].Live.Talk || list[0].Live.TalkSession != "" || list[0].Live.TalkReview != nil {

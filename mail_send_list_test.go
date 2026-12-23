@@ -46,6 +46,27 @@ func testMailSendsBySubject(t *testing.T, client *MailClient, args *MailSendList
 	return page, sends
 }
 
+// What a mail app wrote and handed to this device is among the sends as a draft's is, whatever Message-ID the app gave
+// it: its copy with what became of it at each domain, and while it is open among the open ones.
+func TestMailListSendsShowsAMailAppsOwn(t *testing.T) {
+	world := newMailSendResultTestWorld(t)
+	submitted, err := world.client.SubmitMessage(t.Context(), &MailSubmitArgs{
+		Message:    []byte("From: " + testMailSendFrom + "\r\nTo: someone@outside.example\r\nSubject: Dinner\r\nMessage-ID: <client-1@laptop.example>\r\n\r\nEight works.\r\n"),
+		Recipients: []string{"someone@outside.example"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.writeOutcomes(submitted.EffectKey, &SmtpDomainOutcome{Domain: "outside.example", Outcome: SmtpOutcomeRefused, ReplyCode: 550, UpdateTime: time.UnixMilli(testMailIngestPushMillis)})
+	for _, args := range []*MailSendListArgs{nil, {Open: true}} {
+		_, sends := testMailSendsBySubject(t, world.client, args)
+		if send := sends["Dinner"]; len(sends) != 1 || send == nil || send.SendId == nil || *send.SendId != submitted.SendId ||
+			send.State != MailSendStateAttention || len(send.Domains) != 1 || send.Domains[0].ReplyCode != 550 {
+			t.Errorf("with %+v the sends are %+v", args, sends)
+		}
+	}
+}
+
 func TestMailListSendsShowsWhatBecameOfEachCopy(t *testing.T) {
 	world := newMailSendResultTestWorld(t)
 	ctx := context.Background()

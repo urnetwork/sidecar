@@ -18,6 +18,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -205,6 +206,18 @@ func (self *templatePullHost) Pull(ctx context.Context, number string) (*templat
 		Closed: page.State != "open" || page.MergedAt != nil, Merged: page.MergedAt != nil}, nil
 }
 
+// Whether a commit status is red, and whether it is still open. GitHub names it state, Forgejo status, and a host may
+// send both. One in words this build doesn't know is open, so it never marks a draft ready.
+func templateCiStatus(state string) (bool, bool) {
+	switch state {
+	case "success", "skipped":
+		return false, false
+	case "failure", "error":
+		return true, false
+	}
+	return false, true
+}
+
 // See templatePublishHost.
 func (self *templatePullHost) Checks(ctx context.Context, head string) (int, bool, bool, error) {
 	if self.host == nil {
@@ -222,12 +235,11 @@ func (self *templatePullHost) Checks(ctx context.Context, head string) (int, boo
 	}
 	for _, status := range statuses.Statuses {
 		count++
-		switch status.State + status.Status {
-		case "failure", "error":
+		red, open := templateCiStatus(cmp.Or(status.State, status.Status))
+		if red {
 			failed++
-		case "pending":
-			going = true
 		}
+		going = going || open
 	}
 	if !self.host.checkRuns {
 		return failed, going, count != 0, nil
@@ -469,21 +481,16 @@ func templatePullOfSummary(summary string) (*programPullProposal, error) {
 
 // See templatePublishHost.
 func (self *templatePullHost) Deliver(ctx context.Context, args *templateDeliverArgs) (*templateDelivered, error) {
-	if self.host == nil || self.remote == nil {
-		return nil, errTemplateNoHost
-	}
-	member := self.args.member
-	secrets, err := member.SecretMatcher()
+	approvals, err := self.approvals()
 	if err != nil {
 		return nil, err
 	}
-	gate, err := member.ApprovalGate()
-	if err != nil {
-		return nil, err
-	}
-	if gate == nil || gate.args.SidecarId != self.args.owner.DeviceId || member.authorizePolicy(SidecarActionServiceWrite) != nil {
-		return nil, errTemplateNoHost
-	}
+	return self.deliver(ctx, args, approvals)
+}
+
+// Deliver under the approvals it asks.
+func (self *templatePullHost) deliver(ctx context.Context, args *templateDeliverArgs, approvals *templatePullApprovals) (*templateDelivered, error) {
+	gate, secrets := approvals.gate, approvals.secrets
 	pull := &templatePull{host: self, args: args, proposal: args.proposal.clone(), clock: gate.args.Clock}
 	if _, err := self.readyEffect(ctx, templateReadyNode); err == nil {
 		pull.proposal.Ready = true
@@ -495,10 +502,14 @@ func (self *templatePullHost) Deliver(ctx context.Context, args *templateDeliver
 	if SafetySecretHolds(summary, secrets) || SafetySecretHolds(args.difference, secrets) {
 		return nil, errProgramPullParked
 	}
+	delivered, request, err := self.asked(ctx, gate, pull, summary)
+	if err != nil || delivered != nil {
+		return delivered, err
+	}
 	// the request's id is the ledger's to give, and the review binds it
 	staged := pull.proposal.clone()
 	staged.Request = NewId()
-	first, err := staged.review(ctx, pull, secrets)
+	first, err := pull.review(ctx, staged, secrets, request != nil)
 	if err != nil {
 		return nil, errors.Join(errTemplateNoHost, err)
 	}
@@ -509,7 +520,7 @@ func (self *templatePullHost) Deliver(ctx context.Context, args *templateDeliver
 	// one pause for both questions, on the schedule's clock
 	ends := clockOrReal(self.args.clock).Now().Add(self.args.pauseLimit)
 	if args.review != nil {
-		if err := self.overReview(ctx, gate, args, stored, ends, member.Authorize); err != nil {
+		if err := self.overReview(ctx, gate, args, stored, ends, approvals.authorize); err != nil {
 			return nil, err
 		}
 	}
@@ -517,14 +528,16 @@ func (self *templatePullHost) Deliver(ctx context.Context, args *templateDeliver
 	if err != nil {
 		return nil, err
 	}
-	request, err := self.ask(ctx, gate, action)
-	if err != nil {
-		return nil, err
+	begun := request != nil
+	if !begun {
+		if request, err = self.ask(ctx, gate, action); err != nil {
+			return nil, err
+		}
 	}
 	id := request.ApprovalId()
 	bound := pull.proposal.clone()
 	bound.Request = id
-	review, err := bound.review(ctx, pull, secrets)
+	review, err := pull.review(ctx, bound, secrets, begun)
 	if err != nil || !bytes.Equal(review.action, first.action) || !bytes.Equal(review.proposal.Action[:], request.Request.GetActionId()) {
 		return nil, errors.Join(errProgramPullParked, err)
 	}
@@ -549,7 +562,7 @@ func (self *templatePullHost) Deliver(ctx context.Context, args *templateDeliver
 	effect.expires = status.NotAfter
 	action.Effect = effect
 	action.mayReserve = func(approvalId Id) bool { return approvalId == id && ctx.Err() == nil }
-	if err := member.Authorize(ctx, action, nil); err != nil {
+	if err := approvals.authorize(ctx, action, nil); err != nil {
 		return nil, err
 	}
 	if action.Outcome == nil || action.Outcome.State != ApprovalOutcomeDone || action.Outcome.Err != nil || !effect.consumed.Load() {
@@ -657,9 +670,10 @@ func (self *templatePullHost) answered(ctx context.Context, gate *ApprovalGate, 
 			return err
 		}
 		switch status.State {
-		case ApprovalStatusApproved:
+		case ApprovalStatusApproved, ApprovalStatusUncertain:
+			// an uncertain use is this request's own, which its next try completes
 			return ctx.Err()
-		case ApprovalStatusDenied:
+		case ApprovalStatusDenied, ApprovalStatusCancelled:
 			return errTemplateDeclined
 		case ApprovalStatusPending:
 		case ApprovalStatusExpired:
