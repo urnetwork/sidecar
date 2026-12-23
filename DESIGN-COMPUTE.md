@@ -19919,7 +19919,7 @@ host       the person's connection whose service's signed rules list the push, `
            means, and a person's own unsigned definition never counts. The repository is one the remotes of the
            person's checkout name, else the binding's `owner/name`; the host's default branch must hold the commit
            the branch starts from, so another repository of the same name is never written; the draft goes to that
-           default branch
+           default branch, whose name must be one that means nothing else in a path or a shell, else only the fetch
 stage      commits that lost a trailer replace the branch in the store, from the person's device, tainted and in
            the import's agent's name, only while it is where the review read it; their committer is that device,
            as for any commit a device writes, and their author stays
