@@ -224,6 +224,8 @@ type HarnessSettings struct {
 	// §34.5's wait helper: the most runs whose waits the Harness keeps for their meters and cards, 256, the run first
 	// seen dropped first once none of its waits is open. Below 1 keeps one.
 	WaitRunCount int
+	// How often a run no one attends looks whether the person confirmed their model settings, at least a second. 30 s.
+	SettingsPollInterval time.Duration
 	// A completed wait longer than this appears in the run result. Non-positive uses the default.
 	LongWaitThreshold time.Duration
 	// §34.6's parked calls (D-PAR-2): whether a call that needs the person parks, answering at once while the agent
@@ -515,6 +517,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		Threads:                 DefaultThreadSettings(),
 		WorkUpdateMinInterval:   500 * time.Millisecond,
 		WaitRunCount:            256,
+		SettingsPollInterval:    30 * time.Second,
 		LongWaitThreshold:       2 * time.Minute,
 		ParkCalls:               true,
 		ParkedCallTimeout:       24 * time.Hour,

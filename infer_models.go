@@ -477,6 +477,13 @@ type InferModelsSettings struct {
 	Unreadable bool     `json:"unreadable,omitempty"`
 	Reason     string   `json:"reason,omitempty"`
 	Warnings   []string `json:"warnings,omitempty"`
+	// Every model waits until the person confirms these settings, shown at the strictest of what was read
+	// (HarnessModelsKeyRead.ToConfirm).
+	ToConfirm bool `json:"to_confirm,omitempty"`
+	// The devices whose settings aren't used since they count no longer, and the settings of this page that the person
+	// hasn't confirmed since (models_member_unconfirmed.go).
+	PassedOver  []*MemberHarnessConfigPassedOver  `json:"passed_over,omitempty"`
+	Unconfirmed []*MemberHarnessConfigUnconfirmed `json:"unconfirmed,omitempty"`
 }
 
 // The settings key holds, with read's verdict where it was read.
@@ -498,6 +505,13 @@ func InferModelsSettingsOf(key *HarnessModelsKey, read *HarnessModelsKeyRead) *I
 	if read != nil && read.Config != nil {
 		settings.CacheLonger = harnessCacheLongerMode(read.Config)
 		settings.CacheLongerLine = HarnessCacheLongerLine
+		settings.PassedOver = read.Config.PassedOverDevices
+		for _, entry := range read.Config.Unconfirmed {
+			path := strings.Split(entry.Name, ".")
+			if path[0] == harnessModelsKeyName || path[0] == "harness" {
+				settings.Unconfirmed = append(settings.Unconfirmed, entry)
+			}
+		}
 	}
 	if 0 < len(key.Agents) {
 		settings.Agents = map[string]string{}
@@ -506,7 +520,7 @@ func InferModelsSettingsOf(key *HarnessModelsKey, read *HarnessModelsKeyRead) *I
 		}
 	}
 	if read != nil {
-		settings.Unreadable = read.Unreadable
+		settings.Unreadable, settings.ToConfirm = read.Unreadable, read.ToConfirm
 		settings.Reason = read.Reason
 		settings.Warnings = read.Warnings
 	}
@@ -699,6 +713,27 @@ func (self *Sidecar) InferModelsSettings(ctx context.Context) (*InferModelsSetti
 	return settings, nil
 }
 
+// The settings the change says a value for, which are answered by it though the value is the one that counts already.
+func (self *InferModelsChange) answers() []string {
+	names := []string{}
+	for _, field := range []struct {
+		name  string
+		isSet bool
+	}{
+		{name: harnessModelsFieldAnySeller, isSet: self.AnySeller != nil},
+		{name: harnessModelsFieldResidency, isSet: self.Residency != nil},
+		{name: harnessModelsFieldTeeOnly, isSet: self.TeeOnly != nil},
+		{name: harnessModelsFieldSignInMail, isSet: self.SignInMail != nil},
+		{name: harnessModelsFieldMcpMail, isSet: self.McpMail != nil},
+		{name: harnessModelsFieldAllow, isSet: self.Allow != nil},
+	} {
+		if field.isSet {
+			names = append(names, harnessModelsKeyName+"."+field.name)
+		}
+	}
+	return names
+}
+
 // Changes the person's models key by change: their own act, confirmed on /dev/tty or in an app's UI, which the
 // callers vouch for (ur daemon's models.set, a Confirm method refused under a harness; an app's SetSettings), written
 // through CACL's writer (Sidecar.SetModelsKey) and never from a run, a tool or MCP. Answers the key as written.
@@ -728,7 +763,7 @@ func (self *Sidecar) InferSetModels(ctx context.Context, change *InferModelsChan
 		}
 		apply = checked
 	}
-	written, err := self.SetModelsKey(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, apply)
+	written, err := self.SetModelsKey(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed, Answers: change.answers()}, apply)
 	if err != nil {
 		return nil, err
 	}

@@ -104,6 +104,12 @@ type urRecordLogHidden struct {
 	ShownCount int `json:"shown_count,omitempty"`
 }
 
+// One device's deposits that stand in the log, since this device can't judge them, in record.log.status's reply.
+type urRecordLogStanding struct {
+	DepositorSidecarId sidecar.Id `json:"depositor_sidecar_id"`
+	DepositCount       int        `json:"deposit_count"`
+}
+
 // record.log.status's reply: ids, sizes and public keys, never the log key.
 type urRecordLogStatusReply struct {
 	LogId             sidecar.Id                  `json:"log_id"`
@@ -124,6 +130,7 @@ type urRecordLogStatusReply struct {
 	Findings          []string                    `json:"findings,omitempty"`
 	Unshown           []*urRecordLogUnshown       `json:"unshown,omitempty"`
 	Hidden            []*urRecordLogHidden        `json:"hidden,omitempty"`
+	Standing          []*urRecordLogStanding      `json:"standing,omitempty"`
 }
 
 // What the log methods act on: a daemon target that runs a Sidecar's record.
@@ -217,6 +224,9 @@ func (self *urDaemonNetwork) recordLogStatus(ctx context.Context, log string) (*
 	}
 	for _, count := range record.Reader().HiddenCounts(logId) {
 		reply.Hidden = append(reply.Hidden, &urRecordLogHidden{EraserSidecarId: count.EraserSidecarId, EntryCount: len(count.EntryIds), ShownCount: len(count.ShownEntryIds)})
+	}
+	for _, standing := range record.Ingester().StandingDeposits(logId) {
+		reply.Standing = append(reply.Standing, &urRecordLogStanding{DepositorSidecarId: standing.DepositorSidecarId, DepositCount: standing.DepositCount})
 	}
 	return reply, nil
 }
@@ -423,5 +433,8 @@ func printUrRecordLogStatus(cli *urCli, reply *urRecordLogStatusReply) {
 		if 0 < hidden.ShownCount {
 			cli.printf("%d entries were erased by %s, which this device could not check: something acts on them, so they stay shown\n", hidden.ShownCount, hidden.EraserSidecarId)
 		}
+	}
+	for _, standing := range reply.Standing {
+		cli.printf("%d batches from %s wait to be added: this device could not check them, and nothing is lost\n", standing.DepositCount, standing.DepositorSidecarId)
 	}
 }

@@ -47,6 +47,9 @@ type HarnessMemory struct {
 	// The version below which nobody read the memory's history, 0 where it was read to its end: older notes may stand
 	// there, which the person reads with HarnessMemoryBelow. The file's own say, never the stored memory's.
 	OlderBelow uint64 `json:"older_below,omitempty"`
+	// The devices whose notes aren't used since they count no longer, for a line of the page each: they are still in the
+	// history. The file's own say too.
+	PassedOver []*MemberHarnessConfigPassedOver `json:"passed_over,omitempty"`
 }
 
 // The person may edit preference text, undo a note, clear all or switch
@@ -106,7 +109,7 @@ func harnessReadMemory(read *MemberHarnessConfigRead) (*HarnessMemory, error) {
 			return nil, errHarnessMemoryInvalid
 		}
 	}
-	memory.Vault, memory.Version, memory.OlderBelow = read.VaultId, read.Version, read.OlderBelow
+	memory.Vault, memory.Version, memory.OlderBelow, memory.PassedOver = read.VaultId, read.Version, read.OlderBelow, read.PassedOverDevices
 	for _, entry := range memory.Entries {
 		if entry.Id == (Id{}) || entry.Run == (Id{}) || entry.Source == "" || strings.TrimSpace(entry.Text) == "" {
 			return nil, errHarnessMemoryInvalid
@@ -246,7 +249,7 @@ func (self *harnessMemoryStore) update(ctx context.Context, change func(*Harness
 				return nil, err
 			}
 		}
-		memory.Vault, memory.Version, memory.OlderBelow = Id{}, 0, 0
+		memory.Vault, memory.Version, memory.OlderBelow, memory.PassedOver = Id{}, 0, 0, nil
 		encoded, err := json.Marshal(memory)
 		if err != nil {
 			return nil, err

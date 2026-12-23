@@ -1,0 +1,312 @@
+//go:build !js && !ios_extension && !sidecar_http
+
+// What a removal still has to save (identity_revoke_answer.go): kept before anything is signed, so that a crash after
+// the signing still writes it, as the person was shown it; dropped with a removal that was refused; and good for that
+// removal alone.
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// The removal of the member's laptop by its phone, whose plan showed the laptop's settings.
+type testRevokeAnswerWorld struct {
+	*revokeTestWorld
+	member *testMemberConfigWorld
+	place  *memberHarnessConfigPlace
+	planId Id
+}
+
+func newTestRevokeAnswerWorld(t *testing.T, before string, shown string) *testRevokeAnswerWorld {
+	t.Helper()
+	world := &testRevokeAnswerWorld{revokeTestWorld: newRevokeTestWorld(t), member: newTestMemberConfigWorld(t)}
+	world.member.vault.put(world.member.phone, []byte(before))
+	world.member.vault.put(world.member.laptop, []byte(shown))
+	var err error
+	if world.place, _, err = world.member.store.place(); err != nil {
+		t.Fatal(err)
+	}
+	carry, err := world.member.store.readCarry(t.Context(), world.place, MemberHarnessConfigPath, world.member.laptop)
+	if err != nil || carry == nil {
+		t.Fatalf("nothing to ask the person: %v", err)
+	}
+	world.admit(world.member.laptop, world.memberId, 7)
+	world.planId = world.preview(t)
+	world.sidecar.showRevokeFiles(world.sidecar.revokePreview(world.planId), &deviceRevokeFiles{config: carry})
+	return world
+}
+
+func (self *testRevokeAnswerWorld) preview(t *testing.T) Id {
+	t.Helper()
+	plan, err := self.sidecar.PreviewDeviceRevoke(t.Context(), self.member.laptop, DeviceRevokeLost, time.Time{}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return plan.PlanId
+}
+
+// The answers as a process that started anew finds them, writing through the phone's store.
+func (self *testRevokeAnswerWorld) restarted() *deviceRevokeAnswers {
+	answers := self.sidecar.revokeAnswers()
+	answers.write = func(ctx context.Context, files *deviceRevokeFiles) *DeviceRevokeKept {
+		kept := &DeviceRevokeKept{Memory: files.memory == nil}
+		_, err := self.member.store.updateFileAt(ctx, self.place, MemberHarnessConfigPath, files.config.change(&kept.SetAgain), nil)
+		kept.Config = err == nil
+		return kept
+	}
+	return answers
+}
+
+// The log's next entry is the statement that the phone's answer belongs to, or another where statementId is one: it
+// removes the laptop, and the phone's state holds it.
+func (self *testRevokeAnswerWorld) land(t *testing.T, statementId []byte) {
+	t.Helper()
+	if statementId == nil {
+		answer, err := self.sidecar.revokeAnswers().read(self.member.laptop)
+		if err != nil || answer == nil || len(answer.StatementId) == 0 {
+			t.Fatalf("the answer: %+v, %v", answer, err)
+		}
+		statementId = answer.StatementId
+	}
+	entry := self.apply(nil)
+	self.authority.edit(func() { self.authority.statements[entry.Pin.GetVersion()] = statementId })
+	self.editRow(self.member.laptop, func(row *bridge.SidecarRow) { row.RevokedAt = entry.Pin.GetVersion() })
+	self.member.authority.consented[self.member.laptop] = false
+}
+
+func (self *testRevokeAnswerWorld) saving(t *testing.T) []Id {
+	t.Helper()
+	deviceIds, err := self.sidecar.DeviceRevokesSaving()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return deviceIds
+}
+
+// The phone stops between signing and writing, and the laptop wrote once more between the page and the signing. What was
+// shown is written after the start, once.
+func TestRevokeKeepsWhatWasShownOverACrash(t *testing.T) {
+	world := newTestRevokeAnswerWorld(t, `{"version":1,"approvals":{"mode":"ask"}}`, `{"version":1,"approvals":{"mode":"ask"},"models":{"tee_only":true}}`)
+	world.member.vault.put(world.member.laptop, []byte(`{"version":1,"approvals":{"mode":"auto"},"models":{"mcp_mail":false}}`))
+	revocation, err := world.sidecar.RevokeDeviceKeeping(t.Context(), world.planId, nil, SidecarActConfirmed, nil)
+	if err != nil || revocation.Entry == nil {
+		t.Fatalf("the removal: %+v, %v", revocation, err)
+	}
+	if kept := revocation.Kept; kept == nil || !kept.Saving || kept.Config {
+		t.Fatalf("before the state holds the removal: %+v", kept)
+	}
+	if saving := world.saving(t); !slices.Equal(saving, []Id{world.member.laptop}) {
+		t.Fatalf("still being saved: %v", saving)
+	}
+
+	answers := world.restarted()
+	if kept, isOpen, err := answers.settle(t.Context(), world.member.laptop); err != nil || !isOpen || !kept.Saving {
+		t.Fatalf("the removal isn't in the state yet: %+v, %t, %v", kept, isOpen, err)
+	}
+	world.land(t, nil)
+	kept, isOpen, err := answers.settle(t.Context(), world.member.laptop)
+	if err != nil || isOpen || !kept.Config || kept.Saving {
+		t.Fatalf("after the start: %+v, %t, %v", kept, isOpen, err)
+	}
+	read, err := world.member.store.readFileAt(t.Context(), world.place, MemberHarnessConfigPath)
+	if err != nil || read.WriterSidecarId != world.member.phone {
+		t.Fatalf("written by %s, %v", read.WriterSidecarId, err)
+	}
+	if value, _ := read.Key("models", "tee_only"); string(value) != "true" {
+		t.Errorf("tee_only is %s", value)
+	}
+	if value, _ := read.file().Key("models", "mcp_mail"); value != nil {
+		t.Errorf("mcp_mail, which the person was not shown, is %s", value)
+	}
+	if saving := world.saving(t); len(saving) != 0 {
+		t.Errorf("still being saved: %v", saving)
+	}
+	if kept, isOpen, err := answers.settle(t.Context(), world.member.laptop); kept != nil || isOpen || err != nil {
+		t.Errorf("a second time: %+v, %t, %v", kept, isOpen, err)
+	}
+}
+
+// A write that fails is tried again, and says so until then.
+func TestRevokeKeepsTheAnswerUntilItIsWritten(t *testing.T) {
+	world := newTestRevokeAnswerWorld(t, `{"version":1}`, `{"version":1,"models":{"tee_only":true}}`)
+	if _, err := world.sidecar.RevokeDeviceKeeping(t.Context(), world.planId, nil, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	world.land(t, nil)
+	answers := world.restarted()
+	write := answers.write
+	answers.write = func(ctx context.Context, files *deviceRevokeFiles) *DeviceRevokeKept {
+		return &DeviceRevokeKept{Memory: true}
+	}
+	if kept, isOpen, err := answers.settle(t.Context(), world.member.laptop); err != nil || !isOpen || !kept.Saving {
+		t.Fatalf("a write that failed: %+v, %t, %v", kept, isOpen, err)
+	}
+	answers.write = write
+	if kept, isOpen, err := answers.settle(t.Context(), world.member.laptop); err != nil || isOpen || !kept.Config {
+		t.Fatalf("the next one: %+v, %t, %v", kept, isOpen, err)
+	}
+}
+
+// This device's word on what the laptop wrote is still being saved until the record holds it, and the settings are
+// written once meanwhile.
+func TestRevokeSaysUntilTheWordIsGiven(t *testing.T) {
+	world := newTestRevokeAnswerWorld(t, `{"version":1}`, `{"version":1,"models":{"tee_only":true}}`)
+	answers := world.restarted()
+	writes, isGiven := 0, false
+	write := answers.write
+	answers.write = func(ctx context.Context, files *deviceRevokeFiles) *DeviceRevokeKept {
+		writes += 1
+		return write(ctx, files)
+	}
+	answers.wordGiven = func(deviceId Id) bool { return isGiven && deviceId == world.member.laptop }
+	shown := world.sidecar.shownRevokeFiles(world.sidecar.revokePreview(world.planId))
+	if err := answers.keep(&deviceRevokeAnswer{SidecarId: world.member.laptop, After: world.n, UntilMillis: world.clock.Now().Add(time.Hour).UnixMilli(),
+		StatementId: []byte("the statement"),
+		Word:        true, Config: newDeviceRevokeAnswerFile(shown.config)}); err != nil {
+		t.Fatal(err)
+	}
+	world.land(t, nil)
+	if kept, isOpen, err := answers.settle(t.Context(), world.member.laptop); err != nil || !isOpen || kept.Saving || !kept.Config {
+		t.Fatalf("before the word: %+v, %t, %v", kept, isOpen, err)
+	}
+	if kept, isOpen, err := answers.settle(t.Context(), world.member.laptop); err != nil || !isOpen || kept != nil {
+		t.Fatalf("still before the word: %+v, %t, %v", kept, isOpen, err)
+	}
+	isGiven = true
+	if _, isOpen, err := answers.settle(t.Context(), world.member.laptop); err != nil || isOpen || writes != 1 || len(world.saving(t)) != 0 {
+		t.Fatalf("after the word: open %t, written %d times, %v", isOpen, writes, err)
+	}
+}
+
+// A removal the log refuses leaves no answer behind, and a removal without one drops the answer of the one before.
+func TestRevokeDropsTheAnswerWithItsRemoval(t *testing.T) {
+	world := newTestRevokeAnswerWorld(t, `{"version":1}`, `{"version":1,"models":{"tee_only":true}}`)
+	world.deltaApi.answers = []string{"refused"}
+	revocation, err := world.sidecar.RevokeDeviceKeeping(t.Context(), world.planId, nil, SidecarActConfirmed, nil)
+	if refused := (*DeviceRevokeError)(nil); !errors.As(err, &refused) || refused.Code != DeviceRevokeCodeRefused || revocation == nil || revocation.Kept.Saving {
+		t.Fatalf("a refused removal: %+v, %v", revocation, err)
+	}
+	if saving := world.saving(t); len(saving) != 0 {
+		t.Errorf("after a refused removal: %v", saving)
+	}
+
+	world = newTestRevokeAnswerWorld(t, `{"version":1}`, `{"version":1,"models":{"tee_only":true}}`)
+	world.deltaApi.answers = []string{"lost"}
+	if _, err := world.sidecar.RevokeDeviceKeeping(t.Context(), world.planId, nil, SidecarActConfirmed, nil); !errors.Is(err, ErrSidecarActPending) {
+		t.Fatalf("a removal whose answer was lost: %v", err)
+	}
+	if saving := world.saving(t); len(saving) != 1 {
+		t.Fatalf("beside a removal that may still land: %v", saving)
+	}
+	if _, err := world.sidecar.RevokeDevicePlan(t.Context(), world.preview(t), nil, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	if saving := world.saving(t); len(saving) != 0 {
+		t.Errorf("after a removal that keeps nothing: %v", saving)
+	}
+}
+
+// The authority with one proposal pending, or none.
+type testRevokePendingAuthority struct {
+	*revokeTestAuthority
+	pending []byte
+}
+
+func (self *testRevokePendingAuthority) PendingProposal(proposalId []byte) *bridge.ProposalRow {
+	if self.pending == nil || !bytes.Equal(self.pending, proposalId) {
+		return nil
+	}
+	return &bridge.ProposalRow{ProposalId: bytes.Clone(proposalId)}
+}
+
+func (self *testRevokePendingAuthority) Settings() *bridge.ProjectionSettings {
+	return &bridge.ProjectionSettings{}
+}
+
+// The answer is good for the removal it was given with, by its statement: not for another one of the same device, however
+// alike the two are.
+func TestRevokeAnswerIsGoodForItsRemovalAlone(t *testing.T) {
+	own, another := []byte("the statement the person confirmed"), []byte("the same device removed by another one")
+	for _, c := range []struct {
+		label    string
+		wait     time.Duration
+		proposed []byte
+		removed  bool
+		// what the entry that removed the device carries
+		carries []byte
+		after   uint64
+		want    deviceRevokeStanding
+	}{
+		{label: "not removed yet", want: deviceRevokeWaits},
+		{label: "never removed", wait: time.Hour, want: deviceRevokeOver},
+		{label: "its proposal pends", wait: time.Hour, proposed: own, want: deviceRevokeWaits},
+		{label: "another proposal pends", wait: time.Hour, proposed: another, want: deviceRevokeOver},
+		{label: "by its statement", removed: true, carries: own, want: deviceRevokeLanded},
+		{label: "by its statement, seen long after", wait: time.Hour, removed: true, carries: own, want: deviceRevokeLanded},
+		{label: "by another one", removed: true, carries: another, want: deviceRevokeOther},
+		{label: "by another one while its proposal pends", proposed: own, removed: true, carries: another, want: deviceRevokeOther},
+		{label: "by one this device can't name", removed: true, want: deviceRevokeOther},
+		{label: "before it was signed", removed: true, carries: own, after: 1, want: deviceRevokeOther},
+	} {
+		world := newRevokeTestWorld(t)
+		answer := &deviceRevokeAnswer{SidecarId: world.otherId, After: world.n + c.after, UntilMillis: world.clock.Now().Add(10 * time.Minute).UnixMilli(), StatementId: own}
+		world.clock.advance(c.wait)
+		entry := world.apply(nil)
+		world.authority.edit(func() { world.authority.statements[entry.Pin.GetVersion()] = c.carries })
+		if c.removed {
+			world.editRow(world.otherId, func(row *bridge.SidecarRow) { row.RevokedAt = entry.Pin.GetVersion() })
+		}
+		if standing := answer.standing(&testRevokePendingAuthority{revokeTestAuthority: world.authority, pending: c.proposed}); standing != c.want {
+			t.Errorf("%s: %d", c.label, standing)
+		}
+	}
+}
+
+// The phone's proposal lapses while it is away and another device removes the laptop meanwhile: nothing is written, the
+// phone says so for 30 days, over a restart too, and a later answer of the person's takes the note's place.
+func TestRevokeAnswerIsNotWrittenForAnotherRemoval(t *testing.T) {
+	world := newTestRevokeAnswerWorld(t, `{"version":1}`, `{"version":1,"models":{"tee_only":true}}`)
+	if _, err := world.sidecar.RevokeDeviceKeeping(t.Context(), world.planId, nil, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	world.land(t, []byte("the removal another device signed"))
+	answers := world.restarted()
+	write := answers.write
+	answers.write = func(ctx context.Context, files *deviceRevokeFiles) *DeviceRevokeKept {
+		t.Error("an answer about another removal was written")
+		return write(ctx, files)
+	}
+	kept, isOpen, err := answers.settle(t.Context(), world.member.laptop)
+	if err != nil || isOpen || kept == nil || kept.Config || kept.Saving || !kept.Memory {
+		t.Fatalf("another removal: %+v, %t, %v", kept, isOpen, err)
+	}
+	notKept := func() []Id {
+		deviceIds, err := world.sidecar.DeviceRevokesNotKept()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return deviceIds
+	}
+	if saving := world.saving(t); len(saving) != 0 || !slices.Equal(notKept(), []Id{world.member.laptop}) {
+		t.Fatalf("saving %v, not kept %v", saving, notKept())
+	}
+	if note, err := answers.read(world.member.laptop); err != nil || note.Config != nil || note.Memory != nil {
+		t.Errorf("the note keeps the text: %+v, %v", note, err)
+	}
+	world.clock.advance(deviceRevokeNotKeptAge - time.Minute)
+	if world.sidecar.settleRevokeAnswers(t.Context()) || len(notKept()) != 1 {
+		t.Errorf("before its 30 days: %v", notKept())
+	}
+	world.clock.advance(time.Minute)
+	if world.sidecar.settleRevokeAnswers(t.Context()) || len(notKept()) != 0 {
+		t.Errorf("after its 30 days: %v", notKept())
+	}
+}

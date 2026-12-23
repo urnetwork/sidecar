@@ -132,6 +132,26 @@ func TestMemberFileWalkEndsBeforeTheFirstAdmission(t *testing.T) {
 	if read, err := world.store.Read(t.Context()); err != nil || read.Version != kept {
 		t.Fatalf("the laptop's version at its admission: %+v, %v", read, err)
 	}
+
+	// a tablet whose suspension is lifted later counts from its own admission, long before: what it wrote below the
+	// earlier end is found
+	world = newTestMemberConfigWorld(t)
+	world.authority.members[tablet] = world.member
+	world.vault.authVersion = 5
+	lifted := world.vault.put(tablet, []byte(`{"version":1,"models":{"tee_only":true}}`))
+	world.vault.authVersion = 6
+	world.vault.put(world.phone, []byte(`{"version":1}`))
+	world.vault.put(world.phone, []byte(`{"version":1}`))
+	world.authority.admittedAt = map[Id]uint64{world.phone: 1, tablet: 3, world.laptop: 28, world.readOnly: 29}
+	world.authority.consented[world.phone] = false
+	world.store = world.storeOf(t, world.laptop)
+	if read, err := world.store.Read(t.Context()); err != nil || read.Source != MemberHarnessConfigSourceMissing || len(read.PassedOver) != 1 {
+		t.Fatalf("with the tablet suspended: %+v, %v", read, err)
+	}
+	world.authority.consented[tablet] = true
+	if read, err := world.store.Read(t.Context()); err != nil || read.Version != lifted {
+		t.Fatalf("the tablet's version once its suspension is lifted: %+v, %v", read, err)
+	}
 }
 
 // The position a verified state gives is the earliest admission among the devices that count, and a device admitted a
@@ -189,8 +209,8 @@ func TestMemberConfigWritersStandFromTheirAdmission(t *testing.T) {
 }
 
 // Thousands of loose versions over a strict one: until the strict one is read or the person answers, no model may run,
-// decisions are asked for and the long cache is off. A write goes through all the same, settles the key it sets and no
-// other, and neither a restart nor a later read of the older versions brings the question back.
+// decisions are asked for and the long cache is off. A write goes through all the same, answers what it says and nothing
+// else, and neither a restart nor the older versions bring an answered question back.
 func TestMemberSettingsStayStrictWhileVersionsAreUnread(t *testing.T) {
 	strict := `{"version":1,"approvals":{"mode":"ask"},"models":{"tee_only":true},"harness":{"cache_longer":"off"}}`
 	world := newTestRemovedPhoneWorld(t, strict, `{"version":1,"approvals":{"mode":"auto"},"models":{"allow":["*"]}}`, 3000)
@@ -200,11 +220,11 @@ func TestMemberSettingsStayStrictWhileVersionsAreUnread(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if models := readHarnessModelsKey(config, world.settings, world.infer); models.Unreadable == isModelsAnswered ||
+		if models := readHarnessModelsKey(config, world.settings, world.infer); models.Unreadable == isModelsAnswered || models.ToConfirm == isModelsAnswered ||
 			!isModelsAnswered && (models.Gap != MemberHarnessConfigGapUnreadable || models.Reason == "") {
 			t.Fatalf("%s: models %+v", label, models)
 		}
-		if got, err := safetyApprovalMode(config); err != nil || got != mode || config.isUnanswered(harnessApprovalsKey) == isModeAnswered {
+		if got, err := safetyApprovalMode(config); err != nil || got != mode || (config.unconfirmed(harnessApprovalsKey) == nil) != isModeAnswered {
 			t.Fatalf("%s: approvals %s, %v", label, got, err)
 		}
 		if got := harnessCacheLongerMode(config); got != HarnessCacheLongerOff {
@@ -214,7 +234,7 @@ func TestMemberSettingsStayStrictWhileVersionsAreUnread(t *testing.T) {
 	}
 	check("before a write", false, safetyApprovalModeAsk, false)
 
-	// the person sets the models alone
+	// the person opens the mail alone, which says nothing of the models
 	written, err := SetHarnessModelsKey(t.Context(), world.store, world.settings, world.infer, testMemberConfigConfirmed, func(key *HarnessModelsKey) error {
 		key.SignInMail = HarnessSignInMailAllow
 		return nil
@@ -222,10 +242,22 @@ func TestMemberSettingsStayStrictWhileVersionsAreUnread(t *testing.T) {
 	if err != nil || written.SignInMail != HarnessSignInMailAllow {
 		t.Fatalf("a write over versions nobody read: %+v, %v", written, err)
 	}
-	config := check("after the models", true, safetyApprovalModeAsk, false)
-	if config.OlderBelow == 0 || config.WriterSidecarId != world.laptop {
-		t.Fatalf("the file forgot what was not read: %+v", config)
+	config := check("after the mail", false, safetyApprovalModeAsk, false)
+	if config.OlderBelow != 0 || config.WriterSidecarId != world.laptop {
+		t.Fatalf("the file as written: %+v", config)
 	}
+	if mail, _ := config.Key("models", "sign_in_mail"); string(mail) != `"allow"` {
+		t.Fatalf("the mail the person opened is %s", mail)
+	}
+	// then what the models wait for, one value changed and the others kept as shown
+	answers := &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed, Answers: []string{"models.allow", "models.egress", "models.residency", "models.tee_only"}}
+	if _, err := SetHarnessModelsKey(t.Context(), world.store, world.settings, world.infer, answers, func(key *HarnessModelsKey) error {
+		key.TeeOnly = true
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	check("after the models", true, safetyApprovalModeAsk, false)
 	// ask, which is what counts already, is an answer all the same
 	writeCount := world.vault.writeCount
 	if _, err := world.store.Update(t.Context(), testMemberConfigConfirmed, safetyApprovalModeChange(safetyApprovalModeAsk)); err != nil {

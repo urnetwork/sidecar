@@ -373,6 +373,8 @@ func urProgramWaitText(hint *sidecar.AgentStatusWait) string {
 		kind = "harness prompt"
 	case sidecar.AgentWorkAttentionPlanLimit:
 		kind = "plan limit"
+	case sidecar.AgentWorkAttentionSettings:
+		kind = "model settings to confirm"
 	default:
 		return ""
 	}

@@ -15,22 +15,21 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-const (
-	harnessApprovalsKey        = "approvals"
-	safetyApprovalModeAuto     = "auto"
-	safetyApprovalModeAsk      = "ask"
-	safetyApprovalDisclosureId = "approvals:auto"
-)
+const safetyApprovalDisclosureId = "approvals:auto"
 
 // The member's stored preference and disclosure status. Readiness for automatic decisions also depends on the
 // device's runtime and the network's policy.
 type SafetyApprovalSettings struct {
-	// The stored preference, or auto when the member's config holds no approvals key.
+	// The preference that counts, auto where the member's config holds no approvals key.
 	Preference string `json:"mode"`
 	// The version of approvals:auto in the currently verified policy.
 	DisclosureVersion uint32 `json:"disclosure_version"`
 	// The member's config acknowledges that exact version.
 	Acknowledged bool `json:"acknowledged"`
+	// The devices whose settings aren't used since they count no longer, which the page says in one line each, and the
+	// question about this one while the person hasn't answered it.
+	PassedOver  []*MemberHarnessConfigPassedOver `json:"passed_over,omitempty"`
+	Unconfirmed *MemberHarnessConfigUnconfirmed  `json:"unconfirmed,omitempty"`
 
 	// The member whose config this is, for auto_ok's check that it decides under that member's settings alone.
 	memberId Id
@@ -349,7 +348,7 @@ func safetyApprovalModeChange(mode string) MemberHarnessConfigChange {
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrHarnessConfigUnreadable, err)
 		}
-		if previous == mode && !config.isUnanswered(harnessApprovalsKey) {
+		if previous == mode && config.unconfirmed(harnessApprovalsKey) == nil {
 			return nil, nil
 		}
 		return []*MemberHarnessConfigEdit{{
@@ -547,7 +546,7 @@ func readSafetyApprovalSettings(config *MemberHarnessConfigRead, version uint32)
 	}
 	return &SafetyApprovalSettings{
 		Preference: preference, DisclosureVersion: version,
-		Acknowledged: safetyApprovalAcknowledged(config, version),
+		Acknowledged: safetyApprovalAcknowledged(config, version), PassedOver: config.PassedOverDevices, Unconfirmed: config.unconfirmed(harnessApprovalsKey),
 	}, nil
 }
 
@@ -557,12 +556,11 @@ func safetyApprovalAcknowledged(config *MemberHarnessConfigRead, version uint32)
 	return ack.Gap == "" && ack.Versions[safetyApprovalDisclosureId] == version
 }
 
-// Returns the stored preference, or its default where the key is absent: auto, and ask where an older version nobody
-// read may hold one.
+// Returns the preference that counts, auto where there is none, and ask where the file doesn't read.
 func safetyApprovalMode(config *MemberHarnessConfigRead) (string, error) {
 	raw, present := config.Key(harnessApprovalsKey)
 	if !present {
-		if config.isUnanswered(harnessApprovalsKey) {
+		if config.Source == MemberHarnessConfigSourceUnreadable {
 			return safetyApprovalModeAsk, nil
 		}
 		return safetyApprovalModeAuto, nil
@@ -576,21 +574,6 @@ func SafetyApprovalModeOf(settingsJson string) (string, error) {
 	mode, err := parseSafetyApprovalMode([]byte(settingsJson))
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrHarnessConfigEdit, err)
-	}
-	return mode, nil
-}
-
-// Parses exactly one switch in the format shared by the vault and the SDK.
-func parseSafetyApprovalMode(raw []byte) (string, error) {
-	object, err := parseHarnessJsonObject(raw, 0, len(raw))
-	if err != nil || len(object.members) != 1 || object.members[0].key != "mode" {
-		return "", errors.New("approvals needs one mode")
-	}
-	field := object.members[0]
-	var mode string
-	if err := json.Unmarshal(raw[field.valueStart:field.valueEnd], &mode); err != nil ||
-		(mode != safetyApprovalModeAsk && mode != safetyApprovalModeAuto) {
-		return "", errors.New("approvals mode must be ask or auto")
 	}
 	return mode, nil
 }

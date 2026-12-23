@@ -549,6 +549,32 @@ func (self *ConfigLog) keptEntry(n uint64) *configKeptEntry {
 	return self.kept[n-self.keptFrom]
 }
 
+// Whether entry n is the statement of that id, or a cosign or the activation of the proposal of that id. An entry this
+// log retains no more is known by the replay ring, which names a statement's position and not what a cosign completed.
+func (self *ConfigLog) entryCarries(n uint64, statementId [sha256.Size]byte) bool {
+	kept := self.keptEntry(n)
+	if kept == nil {
+		pin, found := self.FindStatement(statementId)
+		return found && pin.GetVersion() == n
+	}
+	if slices.ContainsFunc(kept.activations, func(activation configActivation) bool { return activation.proposalId == statementId }) {
+		return true
+	}
+	if kept.entry.GetKind() != bridge.AuthEntryKindStatement {
+		return false
+	}
+	signedType, id := configEntryStatementId(kept.entry)
+	if id == statementId {
+		return true
+	}
+	if signedType != bridge.SignedType_SIGNED_AUTHORITY_COSIGN {
+		return false
+	}
+	signed, cosign := &bridge.Signed{}, &protocol.AuthorityCosign{}
+	return proto.Unmarshal(kept.entry.GetBody(), signed) == nil && proto.Unmarshal(signed.GetBody(), cosign) == nil &&
+		bytes.Equal(cosign.GetProposalId(), statementId[:])
+}
+
 // Stops the log at a fork, logs it and returns its evidence.
 func (self *ConfigLog) stopAtFork(fork *ConfigForkError) error {
 	func() {

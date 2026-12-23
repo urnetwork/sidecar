@@ -404,9 +404,12 @@ order       per deposit ref, in version order (§11.12); per entry, no outcome h
             since_n at or before it (§7.10), and no log entry after it ending the right more than 10 min before that
             push's time_ms; a merged vault's entry, whose right its source's log judged, at no pin (D-RECORD-16); any
             failure: consume unrecorded, alarm. Only a judgement consumes, a pin off this chain being one: a deposit
-            whose pin this state has not reached waits, and one whose pin or a later position the ingester no longer
-            retains, or whose state did not read, stands with record_alarm deposit_unjudged, once a depositor, since
-            its CONSUME would lose it for good. It is judged before it opens, so a standing deposit is not fetched.
+            whose pin this state has not reached waits. At a pin the ingester no longer retains its state's rows
+            answer (record_auth_past.go): a depositor that could deposit there and still may today has its deposit
+            taken in, a receipt-only one its receipts. A deposit the rows leave open, one at a position no longer
+            retained, or one whose state did not read stands with record_alarm deposit_unjudged, once a depositor, and
+            counted in ur record log status, since its CONSUME would lose it for good. It is judged before it opens,
+            so a standing deposit is not fetched.
             A vault's merge, which closes its source, ends on a state that did not read, to run again; it refuses
             while the source holds a deposit at a pin or position no longer retained, naming its device, and once that
             device holds no right there goes on, each device's standing deposits counted and alarmed
@@ -487,18 +490,22 @@ verify      per entry, in stream order, on every reader:
             leave no row, and a position inside one reads as the rows around it do: a Suspend since lifted, a deletion
             of the vault that a later one replaced, and a sponsor set away and back. Nothing vouches in a chain cut
             from below, whose head does not reach from seq 1
-  word      once a device of member M is removed, each other consented device of M's writes one membership entry of
-            that removal, event 2, with judged_heads: for each writer with no right in the vault any more and an entry
-            the removed device wrote or took in, the {seq, leaf} up to which this device judged the writer's whole
-            chain itself, never on another's word nor over an entry not judged. Once a writer; of a device removed
-            before this device was admitted, once this device is JudgedWordAge (14 days) old. The entry names the
-            revocation's auth_position and no statement, and readers show one a removal. A reader takes such a head
+  word      once a device of member M is removed, each other consented device of M's writes one membership entry of that
+            removal, event 2, with judged_heads: for each writer with no right in the vault any more and an entry the
+            removed device wrote or took in, the {seq, leaf} up to which this device judged the writer's whole chain
+            itself, never on another's word nor over an entry not judged. Once a writer; of a device removed before this
+            device was admitted, once this device is JudgedWordAge (14 days) old. The device that signs the removal
+            reads the vault to its end first, for at most 5 s, so that it judges what the removed device wrote while
+            that one stands. Before it signs it seals on itself that its word is owed, with the notes and settings the
+            person keeps (identity_revoke_answer.go), so a restart in between leads to both. That is bound to the id of
+            the statement or proposal it signs: where another removal lands first, nothing kept is written and the
+            person is told. The entry names the revocation's auth_position and no statement, and readers show one a removal. A reader takes such a head
             while the entry's own writer is a device of the vault's owner that writes there, as judging every entry of
             that chain at or below it, and neither pins nor keeps that as its own judgement. A leaf that is not on the
             chain, or two devices' heads that name other leaves at one seq, make every head named on that chain count
             for nothing, alarmed chain_fork, naming the writer and the device; a seq the whole log does not hold makes
-            that head alone count for nothing, alarmed chain_gap. A compromise revocation refuses what it reaches
-            before any head is asked. A build from before the field reads the entry as any removal's
+            that head alone count for nothing, alarmed chain_gap. A compromise revocation refuses what it reaches before
+            any head is asked. A build from before the field reads the entry as any removal's
   stops     an entry that is not judged may stop a thing and never starts one, and it stops that thing alone. A
             schedule, a share and a program hold while the newest version of their line is unchecked, whatever that
             version says: they stay in their lists as off_unchecked, with the device that wrote it, until the person's
