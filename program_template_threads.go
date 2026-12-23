@@ -121,6 +121,11 @@ func (self *templateAskedFinding) id(schedule Id) Id {
 	return templateThreadId(schedule, "suppress", self.Rule, self.File, string(self.Digest))
 }
 
+// The id of a sweep's question to the code's owner, which outlives a move of its line in the same way (§41.18).
+func (self *templateAskedFinding) ownerId(schedule Id) Id {
+	return templateThreadId(schedule, "owner", self.Rule, self.File, string(self.Digest))
+}
+
 // The threads the newest result leaves open, the first of each id.
 func (self *templateThreadRuns) wanted(settings *ThreadSettings) []*Thread {
 	threads := []*Thread{}
@@ -161,8 +166,11 @@ func (self *templateThreadRuns) wanted(settings *ThreadSettings) []*Thread {
 					Where: ThreadWhere{Repository: self.repository, Message: asked.Rule + " " + note.Place, Paths: []string{asked.File}, Fingerprint: asked.Digest}})
 			}
 		case ProgramTemplateNoteOwner:
-			add(templateThreadId(self.schedule, "owner", note.Rule, note.Place), &Thread{Kind: ThreadKindQuestion, What: ThreadWhatFinding, Title: note.Text, Why: why,
-				Where: ThreadWhere{Repository: self.repository, Message: note.Rule + " " + note.Place}})
+			id, where := templateThreadId(self.schedule, "owner", note.Rule, note.Place), ThreadWhere{Repository: self.repository, Message: note.Rule + " " + note.Place}
+			if asked, ok := note.asked(); ok {
+				id, where.Paths, where.Fingerprint = asked.ownerId(self.schedule), []string{asked.File}, asked.Digest
+			}
+			add(id, &Thread{Kind: ThreadKindQuestion, What: ThreadWhatFinding, Title: note.Text, Why: why, Where: where})
 		case ProgramTemplateNoteFlaky:
 			add(templateThreadId(self.schedule, "flaky", note.Rule, note.Place), &Thread{Kind: ThreadKindProblem, Title: note.Text, Why: why, Next: harnessProblemContinues,
 				Where: ThreadWhere{Message: program}})

@@ -18189,6 +18189,8 @@ the owner's word the answer in the thread the finding was filed in, by a person 
 
 A name keeps its place, whatever its signal, where something outside the code can enter it: a linker directive, an exported or preserved symbol, or its name in a string of a source file. A name others can import goes only where the language's API check read the finished work against the base commit, which today is cargo-semver-checks alone; in the other languages it is asked of its owner. A finding whose fix is in a manifest or lockfile is asked too, since the program changes neither (41.11). A codemod's rewrite deletes nothing and needs no signal; its proof is its own second run.
 
+The owner's word is a "Yes" to a question that ends "Remove it?", signed by their own device in the thread the finding was filed in, for that finder, that file and a line that still reads as it did. It is a signal and nothing more: the name still keeps its place where something outside the code can enter it or others can import it, and the deletion still waits for the pull request's review. A yes to "Is it still used?" lets nothing go. A deletion's pull request names its outside signal beside the finding.
+
 Each finding asked of the owner is a note in the result with its question (41.8), counts neither as fixed nor as a failure, and is left out of the check's action rate (41.13), which would otherwise pause a check for being careful. The rules are measured again on the finished work: an agent that deletes something it wasn't given fails the run. The formatters the repository uses run beside the suite, as Guardrails' rows for them, and a file they would change fails it as well.
 
 ### 41.19 An eval suite for rules and skills

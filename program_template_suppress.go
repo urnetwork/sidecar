@@ -9,6 +9,9 @@
 //	          on that line. A tool, a rule or a line it has no form for stays a finding
 //	still     the line's text must be the one the person was asked about, wherever it stands by now
 //	after     it goes in after the agent's own work was reviewed without it, and the guard then allows that one line
+//
+// A sweep's question to the code's owner, "Remove it?", is answered in the same way (§41.18). Its yes writes nothing: it
+// is the outside signal that lets the agent delete that one name, while its line still reads as it did.
 package sidecar
 
 import (
@@ -40,6 +43,8 @@ type templateAnsweredFinding struct {
 	templateAskedFinding
 	Reason string
 	Thread Id
+	// The question a sweep asked the code's owner, "" for one that asked for a suppression.
+	Owner string
 }
 
 // A yes made into its one edit. Above, After is a line of its own before the finding's; else it takes the line's place.
@@ -87,6 +92,10 @@ func templateAnswers(versions map[Id]*ThreadVersion, approved map[Id]bool, sched
 			continue
 		}
 		asked := thread.askedFinding()
+		if asked != nil && asked.ownerId(schedule) == id && strings.HasSuffix(thread.Title, templateRemoveQuestion) {
+			answers = append(answers, templateAnsweredFinding{templateAskedFinding: *asked, Thread: id, Owner: thread.Title})
+			continue
+		}
 		if asked == nil || asked.id(schedule) != id {
 			continue
 		}
@@ -227,7 +236,7 @@ func (self *templateRun) answered(reports []*templateMachineReport, skipped map[
 			}
 			digest := templateLineDigest(lines[line-1])
 			for _, answer := range self.answers {
-				if answer.Rule != rule || answer.File != file || fmt.Sprintf("%x", answer.Digest) != digest || used[place+" "+rule] {
+				if answer.Owner != "" || answer.Rule != rule || answer.File != file || fmt.Sprintf("%x", answer.Digest) != digest || used[place+" "+rule] {
 					continue
 				}
 				reason := templateSuppressReason(answer.Reason)

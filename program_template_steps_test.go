@@ -611,8 +611,12 @@ func TestProgramTemplateSweepSignals(t *testing.T) {
 		objects bool
 		asked   int
 		want    string
+		// The names their owner said may go, in the thread that asked.
+		owned []string
 	}{
 		{name: "both signals", drops: []string{"legacyCart", "oldTotal"}, objects: true, asked: 1},
+		{name: "the owner's word too", drops: []string{"legacyCart", "oldTotal", "unusedTotal"}, objects: true, asked: 1, owned: []string{"unusedTotal"}},
+		{name: "a word on a linker's name", drops: []string{"legacyCart", "oldTotal", "runtimeHook"}, objects: true, asked: 3, want: "leave in place and ask the owner", owned: []string{"runtimeHook"}},
 		{name: "one with no signal too", drops: []string{"legacyCart", "oldTotal", "unusedTotal"}, objects: true, asked: 3, want: "leave in place and ask the owner"},
 		{name: "a linker's name too", drops: []string{"legacyCart", "oldTotal", "runtimeHook"}, objects: true, asked: 3, want: "leave in place and ask the owner"},
 		{name: "no history", drops: []string{"oldTotal"}, asked: 1},
@@ -621,6 +625,11 @@ func TestProgramTemplateSweepSignals(t *testing.T) {
 		run.commit = commit
 		if row.objects {
 			run.objects = repository.history().read
+		}
+		for _, name := range row.owned {
+			item := &templateSweepItem{symbol: name}
+			digest := sha256.Sum256([]byte("func " + name + "() {}"))
+			run.answers = append(run.answers, templateAnsweredFinding{templateAskedFinding: templateAskedFinding{Rule: "deadcode", File: "cart/cart.go", Line: 1, Digest: digest[:]}, Thread: NewId(), Owner: item.question("deadcode")})
 		}
 		work.check = func(tree map[string]string, check ProgramTemplateCheck) string { return finder(tree) }
 		work.fix = func(request ProgramTemplateFixRequest) map[string]string {
@@ -632,8 +641,8 @@ func TestProgramTemplateSweepSignals(t *testing.T) {
 		if len(work.requests) != row.asked {
 			t.Fatalf("%s: the agent was asked %d times: %v", row.name, len(work.requests), err)
 		}
-		failure := work.requests[0].Failure
-		if strings.Contains(failure, "legacyCart") != row.objects || !strings.Contains(failure, "it is marked deprecated") || strings.Contains(failure, "unusedTotal") || strings.Contains(failure, "runtimeHook") || strings.Contains(failure, "byName") {
+		failure, said := work.requests[0].Failure, slices.Contains(row.owned, "unusedTotal")
+		if strings.Contains(failure, "legacyCart") != row.objects || !strings.Contains(failure, "it is marked deprecated") || strings.Contains(failure, "unusedTotal") != said || strings.Contains(failure, "its owner said so") != said || strings.Contains(failure, "runtimeHook") || strings.Contains(failure, "byName") {
 			t.Errorf("%s: the agent read %q", row.name, failure)
 		}
 		if row.objects && !strings.Contains(failure, "the flag legacy_cart was removed on 2023-11-24 in "+commit[:12]) {
@@ -664,8 +673,8 @@ func TestProgramTemplateSweepSignals(t *testing.T) {
 		text := strings.Join(owners, "\n")
 		for _, want := range []string{"cart/cart.go:5 deadcode finds no use of unusedTotal, and nothing outside the code says it is gone. Remove it?",
 			"runtimeHook, but a linker directive enters it. Is it still used?", "byName, but its name is in a string at cart/names.go. Is it still used?"} {
-			if !strings.Contains(text, want) {
-				t.Errorf("%s: %q isn't asked:\n%s", row.name, want, text)
+			if strings.Contains(text, want) == (said && strings.Contains(want, "unusedTotal")) {
+				t.Errorf("%s: %q is asked wrongly:\n%s", row.name, want, text)
 			}
 		}
 		if len(result.observations) != len(row.drops) {
