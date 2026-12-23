@@ -110,24 +110,22 @@ func TestAppDaemonStartsThePersonsUnit(t *testing.T) {
 		{name: "a unit that fails", installed: true, unitErr: errors.New("no user bus"), spawns: 1},
 		{name: "a unit whose program is gone", installed: true, spawns: 1},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			world := newTestAppDaemonWorld(t)
-			world.unitStarts, world.unitErr = c.unitStarts, c.unitErr
-			if c.installed {
-				world.installUnit()
-			}
-			answer, err := world.appDaemon().start(t.Context())
-			if err != nil || answer.Result != urAppDaemonRunning || world.spawns != c.spawns {
-				t.Fatalf("%+v, %v, after %d spawns", answer, err, world.spawns)
-			}
-			want := [][]string{{"systemctl", "--user", "start", "ur@default.service"}}
-			if !c.installed {
-				want = nil
-			}
-			if !slices.EqualFunc(world.commands, want, slices.Equal) {
-				t.Fatalf("the unit's commands: %v", world.commands)
-			}
-		})
+		world := newTestAppDaemonWorld(t)
+		world.unitStarts, world.unitErr = c.unitStarts, c.unitErr
+		if c.installed {
+			world.installUnit()
+		}
+		answer, err := world.appDaemon().start(t.Context())
+		if err != nil || answer.Result != urAppDaemonRunning || world.spawns != c.spawns {
+			t.Fatalf("%s: %+v, %v, after %d spawns", c.name, answer, err, world.spawns)
+		}
+		want := [][]string{{"systemctl", "--user", "start", "ur@default.service"}}
+		if !c.installed {
+			want = nil
+		}
+		if !slices.EqualFunc(world.commands, want, slices.Equal) {
+			t.Fatalf("%s: the unit's commands: %v", c.name, world.commands)
+		}
 	}
 }
 
@@ -163,20 +161,18 @@ func TestAppDaemonOffersARestart(t *testing.T) {
 		{name: "another ur's unit", last: &urDaemonRelease{Version: testAppOldVersion, Path: "/usr/bin/ur", Unit: true, Restarts: true}},
 		{name: "this ur's unit", last: &urDaemonRelease{Version: testAppOldVersion, Path: path, Unit: true, Restarts: true}, offers: true},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			world := newTestAppDaemonWorld(t)
-			world.dialErr = &sidecar.DaemonHelloRefusal{Code: sidecar.DaemonHelloErrorVersionSkew, Version: testAppOldVersion}
-			if c.last != nil {
-				directory, _ := world.cli.stateDirectory("default")
-				if err := writeUrDaemonRelease(directory, c.last); err != nil {
-					t.Fatal(err)
-				}
+		world := newTestAppDaemonWorld(t)
+		world.dialErr = &sidecar.DaemonHelloRefusal{Code: sidecar.DaemonHelloErrorVersionSkew, Version: testAppOldVersion}
+		if c.last != nil {
+			directory, _ := world.cli.stateDirectory("default")
+			if err := writeUrDaemonRelease(directory, c.last); err != nil {
+				t.Fatal(err)
 			}
-			answer, err := world.appDaemon().look(t.Context())
-			if err != nil || answer.Result != urAppDaemonOtherVersion || answer.DaemonVersion != testAppOldVersion || answer.Restart != c.offers {
-				t.Fatalf("%+v, %v", answer, err)
-			}
-		})
+		}
+		answer, err := world.appDaemon().look(t.Context())
+		if err != nil || answer.Result != urAppDaemonOtherVersion || answer.DaemonVersion != testAppOldVersion || answer.Restart != c.offers {
+			t.Fatalf("%s: %+v, %v", c.name, answer, err)
+		}
 	}
 }
 

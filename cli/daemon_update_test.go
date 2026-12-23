@@ -222,7 +222,7 @@ func TestUpdateDaemonJobBySystem(t *testing.T) {
 	if job := newUrDaemonUpdate(cli, args); job == nil || job.daily || job.stablePath != "" {
 		t.Fatalf("a macOS script install's job: %+v", job)
 	}
-	bundled := filepath.Join(world.root, "URnetwork.app", "Contents", "Helpers", "ur.app", "Contents", "MacOS", "ur")
+	bundled := filepath.Join(world.root, "Applications/URnetwork.app"+world.settings.AppBundleSuffix)
 	if err := os.MkdirAll(filepath.Dir(bundled), 0o755); err != nil {
 		t.Fatal(err)
 	}
