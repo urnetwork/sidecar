@@ -1,54 +1,69 @@
 //go:build sidecar_testhooks && !ios_extension && !sidecar_http
 
-// What the test worlds outside this package read of a runner's sealed reports (DESIGN-COMPUTE §41.19). The whole report
-// on a hosted repository's rule stays on the runner that measured it, where no shipped surface shows it. Only the
-// sidecar_testhooks build has this.
+// The eval suite's seam for the test worlds outside this package (DESIGN-COMPUTE §41.19): the product's own plan and
+// statistics over the runs a world scripts, as the evidence an enclave's report reader answers with. The product's
+// own runs mine their tasks and start by themselves (program_template_eval_run.go); this one states a plan's facts for a
+// world that shows a report alone. Only the sidecar_testhooks build has it, so no shipped build can be given a report
+// from here.
 
 package sidecar
 
 import (
-	"crypto/sha256"
-	"io"
+	"context"
 )
 
-// The report that ref names, as device keeps it, read as a member's device reads one it can reach: held to the record's
-// digest, with each verdict computed again from the runs. ErrSidecarStoreAbsent where device keeps no such report.
-func ProgramTemplateKeptReportForTest(device *Sidecar, program Id, ref *ProgramTemplateEvalRef) (*ProgramTemplateReportView, error) {
-	store, err := device.LocalStore().Directory("template-branches", "template-branches")
-	if err != nil {
-		return nil, err
-	}
-	entries, err := store.List("")
-	if err != nil {
-		return nil, err
-	}
-	for _, entry := range entries {
-		raw, err := programTemplateKeptText(store, entry.Name)
-		if err != nil {
-			return nil, err
-		}
-		if ProgramSha256(sha256.Sum256(raw)) != ref.Sha256 {
-			continue
-		}
-		scope := ProgramTemplateReadScope{ProgramId: program, EntryId: NewId()}
-		evidence, err := ref.evidence(raw, scope, DefaultProgramSettings())
-		if err != nil {
-			return nil, err
-		}
-		snapshot, err := evidence.snapshot(scope)
-		if err != nil {
-			return nil, err
-		}
-		return snapshot.view(&ProgramVersion{EntryId: scope.EntryId, Program: &Program{Id: program, Kind: ProgramKindTemplate, Template: &ProgramTemplate{Id: "evals"}}})
-	}
-	return nil, ErrSidecarStoreAbsent
+// One pull request of the repository's history, and what its detectors proved of it.
+type ProgramTemplateEvalExampleForTest struct {
+	Task         ProgramEvalTask
+	Merged       bool
+	FailedBefore bool
+	PassedAfter  bool
 }
 
-func programTemplateKeptText(store SidecarStore, name string) ([]byte, error) {
-	reader, err := store.Open(name)
+// What the worker of an evaluation does with one run: an isolated checkout, the agent's work and the grade.
+type ProgramTemplateEvalWorkerForTest = templateEvalWorker
+
+// One rule's evaluation, as its preview states it before a run.
+type ProgramTemplateEvalForTest struct {
+	Scope ProgramTemplateReadScope
+	Path  string
+	// No rule, "", then the rule and its rewordings.
+	Arms       []string
+	Examples   []ProgramTemplateEvalExampleForTest
+	Family     string
+	Model      string
+	CliVersion string
+	Settings   ProgramSha256
+	Runs       int
+	// How far a task's mean moves in a verified pilot of the same cell. Zero is no pilot.
+	PilotDeviation float64
+	Margin         float64
+	RunNanoUsd     uint64
+	BudgetNanoUsd  uint64
+	Rates          PickerRates
+	Price          PickerPrice
+	// Asks the person once for a budget the plan passes.
+	Raise func(ctx context.Context, nanoUsd uint64) error
+}
+
+// Plans the evaluation and runs it with worker.
+func (self *ProgramTemplateEvalForTest) Evaluate(ctx context.Context, worker ProgramTemplateEvalWorkerForTest) (*ProgramTemplateReportEvidence, error) {
+	cell := templateEvalCell{Family: self.Family, Model: self.Model, CliVersion: self.CliVersion, Settings: self.Settings, Runs: self.Runs}
+	var pilot *templateEvalPilot
+	if self.PilotDeviation != 0 {
+		pilot = &templateEvalPilot{cell: cell, verified: true, taskDeviation: self.PilotDeviation}
+	}
+	var examples []templateEvalExample
+	for _, example := range self.Examples {
+		examples = append(examples, templateEvalExample{task: example.Task, merged: example.Merged, failedBefore: example.FailedBefore, passedAfter: example.PassedAfter})
+	}
+	plan := &templateEvalPlan{preview: ProgramTemplateEvalPreview{Path: self.Path}, arms: self.Arms, rates: self.Rates, worker: self.Price}
+	if err := plan.prepare(cell, examples, pilot, self.Margin, self.RunNanoUsd); err != nil {
+		return nil, err
+	}
+	report, err := plan.evaluate(ctx, worker, self.BudgetNanoUsd, self.Raise)
 	if err != nil {
 		return nil, err
 	}
-	defer reader.Close()
-	return io.ReadAll(reader)
+	return &ProgramTemplateReportEvidence{Scope: self.Scope, Preview: plan.preview, Tasks: plan.tasks, Arms: plan.arms, Report: report}, nil
 }
