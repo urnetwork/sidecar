@@ -7,6 +7,8 @@ import (
 	"slices"
 	"testing"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -53,6 +55,42 @@ func TestSessionSearchFilesBounded(t *testing.T) {
 	access.repos[scope] = map[Id]string{one: "ur://n/private/now"}
 	if add() != "ur://n/private/now" {
 		t.Fatal("current repo spelling missing")
+	}
+}
+
+// A session is found by a file its tools touched and no one named: the link stands in the call's own entry, not in the
+// session's text (T9, DESIGN-COMPUTE §39.10). A call whose entry is flagged or gone names nothing.
+func TestSessionSearchMatchesTheFilesACallTouched(t *testing.T) {
+	agent, file, scope := NewId(), NewId(), fileScope{where: 1, repoId: NewId(), refId: NewId()}
+	access := &sessionSearchAccess{secret: func([]byte) bool { return false }, repos: map[fileScope]map[Id]string{scope: {file: "ur://n/id:1/finance/2026-q3.md"}}}
+	link := &protocol.FileLink{Where: 1, Kind: 3, Who: 2, AgentId: agent.Bytes(), RepoId: scope.repoId.Bytes(), RefId: scope.refId.Bytes(), FileId: file.Bytes(), Path: "finance/2026-q3.md", Written: "finance/2026-q3.md"}
+	body, err := proto.Marshal(&protocol.ToolCallBody{ToolName: HarnessToolEvsWrite, Links: []*protocol.FileLink{link}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	normalizer, err := indexNewNormalizer(indexLinkedTables())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		query string
+		call  *RecordReadEntry
+		found bool
+	}{
+		{query: "2026-q3", call: &RecordReadEntry{State: RecordEntryLive, Body: body}, found: true},
+		{query: "2026-q4", call: &RecordReadEntry{State: RecordEntryLive, Body: body}},
+		{query: "2026-q3", call: &RecordReadEntry{State: RecordEntryLive, Body: body, Flagged: true}},
+		{query: "2026-q3", call: &RecordReadEntry{State: RecordEntryErased}},
+	} {
+		query, err := searchParseQuery(c.query, normalizer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files := &sessionSearchFiles{limit: 1, agent: &agent, access: access}
+		matched, _, _, err := sessionSearchMatchFiles(t.Context(), &SessionRunView{}, normalizer, query, files, sessionSearchTouched([]*RecordReadEntry{c.call}))
+		if err != nil || matched != c.found {
+			t.Errorf("a search of %q over a call in state %v, flagged %t, found %t: %v", c.query, c.call.State, c.call.Flagged, matched, err)
+		}
 	}
 }
 

@@ -79,7 +79,7 @@ func TestNamesCacheSettings(t *testing.T) {
 	for where, apply := range map[string]func(*EvsSettings){"on this phone": ApplyMobileEvsSettings, "in this browser": ApplyWorkerEvsSettings} {
 		settings := DefaultEvsSettings()
 		apply(settings)
-		if settings.NamesCacheByteCount != 32*1024*1024 || settings.NamesCacheWhere != where {
+		if settings.NamesCacheByteCount != 32*1024*1024 || settings.NamesCacheWhere != where || DefaultEvsSettings().NamesHeldCount <= settings.NamesHeldCount {
 			t.Fatalf("a device keeps %d bytes of names %q, want 32 MiB %s", settings.NamesCacheByteCount, settings.NamesCacheWhere, where)
 		}
 	}
