@@ -126,7 +126,9 @@ func (self *storageComponent) syncSource() {
 	}()
 	if !kept {
 		self.closeSourceService(service)
+		return
 	}
+	self.followApp()
 }
 
 // The network this component is open for, the source open now, and whether none may open at the directory
@@ -176,9 +178,6 @@ func (self *storageComponent) openSourceService(networkId Id, ref StorageStoreRe
 	})
 	if err != nil {
 		return nil, err
-	}
-	if self.appHost {
-		service.SetAppOpen(true)
 	}
 	return service, nil
 }
