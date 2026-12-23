@@ -69,3 +69,52 @@ func TestPrivacyChunksHoldOnceWhatAServerRepeats(t *testing.T) {
 		t.Errorf("the scan of the chunked bodies found the key %d times, of the whole ones %d, in 49 answers that hold it", len(got), len(want))
 	}
 }
+
+// A body given again is held once and read once, and each item that gave it has its findings, under its own name.
+func TestPrivacyChunksFindInEachItemOfARepeatedBody(t *testing.T) {
+	whole, chunked := NewPrivacyCapture(), NewPrivacyCapture()
+	chunked.HoldChunks()
+	secret, answer := make([]byte, 64), make([]byte, 20000)
+	for _, random := range [][]byte{secret, answer} {
+		if _, err := rand.Read(random); err != nil {
+			t.Fatal(err)
+		}
+	}
+	copy(answer[7000:], secret)
+	whole.AddSecret("statement key", secret)
+	chunked.AddSecret("statement key", secret)
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(answer) })
+	engines := []string{"evs", "evs", "relay", "evs"}
+	for _, engine := range engines {
+		whole.WrapHandler(engine, chunked.WrapHandler(engine, handler)).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/read", nil))
+	}
+	bodies := map[*privacyChunkedBody]int{}
+	for _, item := range chunked.items {
+		if item.chunked != nil && item.chunked.byteCount == len(answer) {
+			bodies[item.chunked]++
+		}
+	}
+	if len(bodies) != 1 {
+		t.Errorf("one body given %d times is held %d times", len(engines), len(bodies))
+	}
+	sources := func(capture *PrivacyCapture) []string {
+		found := []string{}
+		for _, finding := range capture.Scan() {
+			if finding.Offset != 7000 || finding.Needle != "statement key" {
+				t.Errorf("found %s", finding)
+			}
+			found = append(found, finding.Source)
+		}
+		return found
+	}
+	want := []string{}
+	for _, engine := range engines {
+		want = append(want, engine+" response body")
+	}
+	if got := sources(whole); !slices.Equal(got, want) {
+		t.Errorf("whole bodies: found in %v, want %v", got, want)
+	}
+	if got := sources(chunked); !slices.Equal(got, want) {
+		t.Errorf("chunked bodies: found in %v, want %v", got, want)
+	}
+}
