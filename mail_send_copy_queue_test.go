@@ -176,8 +176,11 @@ func (self *mailSentHolderWorld) requireDelivered(result *MailSendResult, signed
 func TestMailSentShowsACopyThatWaits(t *testing.T) {
 	world := newMailSentHolderWorld(t)
 	sent := &MailListArgs{Folder: MailFolderSent}
-	if page, err := world.client.List(t.Context(), sent); err != nil || len(page.Entries) != 0 {
-		t.Fatalf("Sent with the holder there: %+v, %v", page, err)
+	// the desktop's mail is open while the holder is there, which also reads what was erased
+	for args, count := range map[*MailListArgs]int{{Folder: MailFolderInbox}: 1, sent: 0} {
+		if page, err := world.client.List(t.Context(), args); err != nil || len(page.Entries) != count {
+			t.Fatalf("folder %v with the holder there: %+v, %v", args.Folder, page, err)
+		}
 	}
 	result, _, _ := world.queue()
 	page, err := world.client.List(t.Context(), sent)
