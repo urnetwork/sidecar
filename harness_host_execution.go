@@ -510,19 +510,25 @@ func (self *harnessAgent) takeMarks(ctx context.Context, from *harnessAgent) err
 	if err != nil {
 		marks = harnessMarkAll
 	}
-	// a mark the run already has was taken, and a crossing decided, when it got it
+	// The crossing of a mark the run already has was decided when it got it. A
+	// write that failed then leaves the mark in memory alone.
+	held := HarnessMark(0)
 	if own, err := self.run.Marks(); err == nil {
-		marks &^= own
+		held = marks & own
 	}
-	if marks != 0 {
-		if err := self.run.Mark(ctx, marks); err != nil {
-			return err
-		}
+	if err := self.run.persistMarks(ctx, held); err != nil {
+		return err
 	}
-	if from.run.Tainted() && !self.run.Tainted() {
-		return self.run.Taint(ctx, RunTaintUntrustedData)
+	if err := self.run.Mark(ctx, marks&^held); err != nil {
+		return err
 	}
-	return nil
+	if !from.run.Tainted() {
+		return nil
+	}
+	if file, err := self.run.runs.Get(self.run.Id()); err == nil && file != nil && file.Tainted {
+		return nil
+	}
+	return self.run.Taint(ctx, RunTaintUntrustedData)
 }
 
 // What the kernel did to a call's own processes. The container reports it
