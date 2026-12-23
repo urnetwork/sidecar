@@ -9,7 +9,8 @@
 //	          I/O: the holder itself while the network store in use is its own, until a move's handoff ends its
 //	          holding (storage-moves); for another device's network store in use, the store indexer that store's log
 //	          designates once this device's verified state is that log, and otherwise its holder, a retire or a
-//	          revocation ending the designation and never the holding; this device, where the verified log of its own
+//	          revocation ending the designation and never the holding; whom the hosted store's log designates, while a
+//	          plan that ended leaves that store in use until its move home; this device, where the verified log of its own
 //	          island designates it, the island becoming the network store in place (an Owner's `ur indexer add
 //	          --store` on the daemon itself); and the holder a verified join named, which storage.join keeps beside
 //	          storage.state, so a restart uses that store again with no second comparison. An island whose own log
@@ -659,7 +660,7 @@ func (self *Sidecar) storageJoinHolder() (*Id, string, bool) {
 		return nil, "", false
 	}
 	thisId := identity.SidecarId
-	inUse, initialized := self.storageJoinInUse()
+	inUse, initialized, provisional := self.storageJoinTracked()
 	if !initialized {
 		// the store in use the record keeps, which the first read takes
 		if record, err := self.storageStateRecord(); err == nil && record.StoreInUse != nil {
@@ -694,6 +695,13 @@ func (self *Sidecar) storageJoinHolder() (*Id, string, bool) {
 	if state != nil && ownStore && (!initialized || storageJoinStateOf(state, inUse)) {
 		if indexer, ok := state.StoreIndexer(); ok && indexer.SidecarId == thisId {
 			return answer(thisId)
+		}
+	}
+	// the hosted store, which a plan that ended leaves in use until its move home: whom its log designates holds the
+	// network's store again. One taken for want of a known mode says nothing of where this device's log is
+	if state != nil && initialized && !provisional && storageRefHosted(inUse) && len(inUse.GenesisSha256) == sha256.Size && storageJoinStateOf(state, inUse) {
+		if indexer, ok := state.StoreIndexer(); ok {
+			return answer(indexer.SidecarId)
 		}
 	}
 	// a join that verified, or the one storage.join kept, until InUse moves to it
