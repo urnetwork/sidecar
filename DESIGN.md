@@ -15383,7 +15383,8 @@ source    once a device joins the network's store, no client uses the island it 
           directory opens as the store in use
 keys      the migration's clients of a source this device holds start from the generations and pins of the device's
           own keychain, one way, never its MLS state, and only for the same group; nothing the person cannot already
-          read becomes readable
+          read becomes readable. Where the destination is the store this device uses, its clients start so from the
+          config repo's keys, since after a recovery by the words no other device may live to deliver them
 fence     a merge reads its source's ladder with the source's GKM writes stopped, so no generation is added between
           the read and the cut. A store another device holds cannot be stopped so, and a merge from it is refused
 create    before it places a repo, a merge files the repo's RepoCreate in the destination's log under the same id, by
