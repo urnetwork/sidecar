@@ -99,14 +99,14 @@ type FakeGitCiStep struct {
 // One job a script decides.
 type FakeGitCiJob struct {
 	Repository string
-	// The event, the branch and commit it runs on, and for a pull request its number and its title then.
+	// The event, the branch and commit it runs on, and for a pull request its number.
 	Event  string
 	Branch string
 	Commit string
 	Pull   int
-	Title  string
-	// The branch the pull request is against.
-	Base string
+	// The branch the pull request is against, and its title as the job started.
+	Base      string
+	PullTitle string
 	// The workflow file's path and name, and the job's id and shown name.
 	Workflow     string
 	WorkflowName string
@@ -366,8 +366,6 @@ type fakeGitCiTrigger struct {
 	// a push's commit before, or a pull request's base; empty for none
 	before string
 	pull   int
-	// the pull request's title when the event happened
-	title string
 }
 
 // One run as it stands (CiRuns).
@@ -596,15 +594,14 @@ var fakeGitCiCompares = regexp.MustCompile(`^([A-Za-z0-9_.-]+)\s*(==|!=)\s*'([^'
 // What a need is asked for.
 var fakeGitCiNeed = regexp.MustCompile(`^needs\.([A-Za-z0-9_-]+)\.(?:result|outputs\.([A-Za-z0-9_-]+))$`)
 
-// What name reads in the job: github.event_name, github.event.pull_request.title, empty for another event,
-// needs.<job>.result or needs.<job>.outputs.<name>, a job that didn't pass having no outputs. False for any other, a job
-// it doesn't need, and an output that job's script never gave.
+// What name reads in the job: github.event_name, github.event.pull_request.title, which is empty where the event has no
+// pull request, needs.<job>.result or needs.<job>.outputs.<name>, a job that didn't pass having no outputs. False for any other, a job it doesn't need, and an output that job's script never gave.
 func (self *FakeGitCiJob) value(name string) (string, bool) {
 	switch name {
 	case "github.event_name":
 		return self.Event, true
 	case "github.event.pull_request.title":
-		return self.Title, true
+		return self.PullTitle, true
 	}
 	need := fakeGitCiNeed.FindStringSubmatch(name)
 	if need == nil {
@@ -736,7 +733,7 @@ func (self *FakeGitHost) runJob(repository *fakeGitRepository, run *fakeGitCiRun
 	named := run.file.Jobs[id]
 	defer close(state.done)
 	job := &FakeGitCiJob{
-		Event: run.trigger.event, Branch: run.trigger.branch, Commit: run.trigger.commit, Pull: run.trigger.pull, Title: run.trigger.title,
+		Event: run.trigger.event, Branch: run.trigger.branch, Commit: run.trigger.commit, Pull: run.trigger.pull,
 		Workflow: run.run.Workflow, WorkflowName: run.run.Name, Job: id, Name: state.check.job.Name, If: named.If.Value, Steps: named.Steps,
 		Needs: map[string]string{}, NeedOutputs: map[string]map[string]string{}, Attempt: state.check.job.Attempt, host: self, repository: repository, since: run.trigger.before, Env: maps.Clone(run.file.Env),
 		Other: map[string]any{},
@@ -751,7 +748,8 @@ func (self *FakeGitHost) runJob(repository *fakeGitRepository, run *fakeGitCiRun
 	maps.Copy(job.Env, named.Env)
 	job.Repository = self.fullNameOf(repository)
 	if job.Pull != 0 {
-		job.Base = self.pullView(repository, self.pullNumbered(repository, job.Pull)).Base
+		pull := self.pullView(repository, self.pullNumbered(repository, job.Pull))
+		job.Base, job.PullTitle = pull.Base, pull.Title
 	}
 	standing := &fakeGitCiStanding{job: job, passed: true}
 	for _, need := range fakeGitCiStrings(&named.Needs) {

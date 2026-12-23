@@ -13,7 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -58,15 +57,6 @@ func (self *fakeMcpNetwork) NoteHarnessStoreSession(session *sidecar.HarnessStor
 		return nil
 	}
 	return self.stores.NoteHarnessStoreSession(session)
-}
-
-// Opens a transcript at the revision the test's stores say, as Sidecar.OpenHarnessTranscript does.
-func (self *fakeMcpNetwork) OpenHarnessTranscript(name string) (*os.File, uint64, error) {
-	if self.stores == nil {
-		file, err := os.Open(name)
-		return file, 0, err
-	}
-	return self.stores.OpenHarnessTranscript(name)
 }
 
 // The network's served set, as Sidecar.SessionServedHashes builds it: over the network's store, so a restart reads it.

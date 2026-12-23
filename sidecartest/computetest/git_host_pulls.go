@@ -396,7 +396,7 @@ func (self *FakeGitHost) loseBase(ctx context.Context, repository *fakeGitReposi
 // Starts what a pull request's own event starts; action is opened, synchronize or reopened.
 func (self *FakeGitHost) startPullCi(ctx context.Context, repository *fakeGitRepository, view *FakeGitPull, action string) error {
 	return self.startCi(ctx, repository, &fakeGitCiTrigger{
-		event: FakeGitCiPullRequest, action: action, branch: view.Head, commit: view.HeadCommit, before: view.BaseCommit, pull: view.Number, title: view.Title,
+		event: FakeGitCiPullRequest, action: action, branch: view.Head, commit: view.HeadCommit, before: view.BaseCommit, pull: view.Number,
 	})
 }
 
