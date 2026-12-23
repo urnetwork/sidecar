@@ -1,5 +1,5 @@
 # infer owns identifiers 24000–24999. Bump version when adding definitions.
-version: 2
+version: 3
 
 enums:
   # why §6.6's TEE path (infer_tee_path.go) refused a call: the class of the step that refused it, never its text
@@ -60,9 +60,11 @@ codes:
   - {code: tee_refused, number: 24000, severity: degraded, fields: [tee_refusal]}
   # an instance answered at capacity, and the call moved to another the selection verified
   - {code: tee_instance_busy, number: 24001, severity: info, fields: []}
-  # every instance the call was sent to answered at capacity: the count of them
+  # no instance the call was sent to took it, and some answered at capacity: the count of those
   - {code: tee_capacity, number: 24002, severity: degraded, fields: [count]}
   # the answer sealed no usage for the device to compare with the charge
   - {code: tee_usage_unsealed, number: 24003, severity: degraded, fields: []}
   # the call's charge went unchecked
   - {code: tee_charge_unchecked, number: 24004, severity: degraded, fields: [tee_charge]}
+  # the provider no longer had the instance the call was sent to
+  - {code: tee_instance_gone, number: 24005, severity: info, fields: []}

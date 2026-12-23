@@ -59,6 +59,22 @@ func InferTeePairsForTest(device *Sidecar) ([]*InferTeePairForTest, error) {
 	return pairs, nil
 }
 
+// Whether device's TEE path holds an admission fetched ahead of runId's next call.
+func InferTeeAheadForTest(device *Sidecar, runId Id) (bool, error) {
+	path, err := inferTeePathForTest(device)
+	if err != nil {
+		return false, err
+	}
+	path.pins.stateLock.Lock()
+	defer path.pins.stateLock.Unlock()
+	for key, pin := range path.pins.pins {
+		if key.runId == runId && pin.ahead != nil {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // The time to the first token the device measured of one instance, and the prompt band it was measured in, from 0 for
 // the shortest.
 type InferTeeFirstTokenForTest struct {
