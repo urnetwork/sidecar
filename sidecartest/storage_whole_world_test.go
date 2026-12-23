@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/evsservice"
+	"github.com/urnetwork/sidecar/gkmservice"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -261,6 +263,58 @@ func testWholeMoveGoesOnFromEveryKill(t *testing.T, down bool) {
 				t.Fatalf("the clients switched %d times, the log handed over %t", world.switched, migration.LogHandedOver)
 			}
 		})
+	}
+}
+
+// A store that moved away comes back whole into the tombstone it left (§11.13.1's again row), once its frees are done:
+// the history it left with and what the other store took since, at the one that held it first.
+func TestStorageWholeMoveComesBackIntoItsTombstone(t *testing.T) {
+	world := newWholeWorld(t)
+	engine := world.wholeEngine(nil)
+	world.proposeWhole(engine)
+	migration, err := engine.Start(world.ctx, world.migrationId, sidecar.Id{}, sidecar.SidecarActConfirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths := migrateWorldPaths()
+	world.checkMoved(migration, paths)
+
+	home, away := world.source, world.destination
+	world.clock.Advance(time.Minute)
+	outcome, err := evsservice.RunShred(world.ctx, home.host.ServiceHost(), &evsservice.EvsShredDeps{
+		ShredGroup: func(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, final bool) error {
+			// the world's gkm keeps no real group, so its objects go here, the forms staying as in gkm's first pass
+			infos, _, err := cluster.List(ctx, "gkm/", "", 1000)
+			for _, info := range infos {
+				if err == nil && info.Key != gkmservice.GkmFormKey(repoId, 1) {
+					err = home.cluster.Delete(ctx, info.Key)
+				}
+			}
+			return err
+		},
+	}, evsservice.EvsShredArgs(world.repoId, world.migrationId, false))
+	if err != nil || outcome != evsservice.EvsShredFirstPassDone {
+		t.Fatalf("the moved repo's frees: %v, %v", outcome, err)
+	}
+	world.useStore(away)
+	writer := world.device("w", nil)
+	for _, path := range []string{"ledger/c", "ledger/d"} {
+		paths[path] = bytes.Repeat([]byte("written to the other store; "), 20000)
+		if _, err := writer.write(path, paths[path]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	world.source, world.destination, world.down = away, home, true
+	world.migrationId, world.held, world.verified = sidecar.NewId(), nil, map[sidecar.Id]bool{}
+	engine = world.wholeEngine(nil)
+	world.proposeWhole(engine)
+	migration, err = engine.Start(world.ctx, world.migrationId, world.holderId, sidecar.SidecarActConfirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.checkMoved(migration, paths)
+	if world.switched != 2 {
+		t.Fatalf("the clients switched %d times", world.switched)
 	}
 }
 
