@@ -135,6 +135,34 @@ func TestUrRedactNamesWhereItWent(t *testing.T) {
 	}
 }
 
+// Each redaction's own line says how far it came across the person's devices, and what it dropped; the general line stands
+// only while no device has said so (DESIGN-COMPUTE §37.9's confirms and result rows; SCRUB-4).
+func TestUrRedactionsSayHowFarEachCame(t *testing.T) {
+	waits := &sidecar.RedactionEntry{Id: strings.Repeat("ab", 32), Rule: "redact", Class: sidecar.ScrubClassRedact, State: sidecar.RedactionStateRedact}
+	done := &sidecar.RedactionEntry{Id: strings.Repeat("cd", 32), Rule: "github-pat", Class: sidecar.ScrubClassVendor, State: sidecar.RedactionStateRedact}
+	away := sidecar.NewId()
+	view := &sidecar.RedactionListView{Entries: []*sidecar.RedactionEntry{waits, done}, HistoryRewritePending: true}
+	cli, stdout, _ := newTestUrCli("")
+	printUrRedactions(cli, view)
+	if !strings.Contains(stdout.String(), "Earlier history has not been rewritten.") {
+		t.Errorf("nothing says that history is not rewritten: %s", stdout)
+	}
+	view.Progress = map[string]*sidecar.RedactionProgress{
+		waits.Id: {PlaceCount: 2, DeviceCount: 3, WaitingFor: []sidecar.RedactionHolder{{SidecarId: sidecar.NewId(), Name: "dana-\x1bphone"}, {SidecarId: away}}},
+		done.Id:  {Done: true, PlaceCount: 14, DeviceCount: 3, ReasoningCount: 1},
+	}
+	cli, stdout, _ = newTestUrCli("")
+	printUrRedactions(cli, view)
+	for _, want := range []string{"Redacting: waits for dana-", ", " + away.String()[:8] + ".", "Redacted from 14 places on 3 devices. A model provider's encrypted reasoning was dropped from 1 place"} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Errorf("the list does not say %q: %s", want, stdout)
+		}
+	}
+	if strings.Contains(stdout.String(), "has not been rewritten") || strings.Contains(stdout.String(), "\x1b") {
+		t.Errorf("the list says more than it knows, or passes a control byte: %s", stdout)
+	}
+}
+
 // A question and a value met again name their runs by their agents, and a run with no name by its id (SCRUB-3).
 func TestUrRedactionsNamesRuns(t *testing.T) {
 	first, again, unnamed := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
