@@ -1320,10 +1320,30 @@ func (self *EvsWorld) roundTrip(device *EvsWorldDevice, request *http.Request) (
 			return self.serveDuplicates(device, request, body, pushId, duplicates)
 		}
 	}
-	if self.net.Barriers().CurrentActor() == "" {
-		// a helper goroutine of the device's: its own goroutine waits for it holding the baton, so it is served here
-		return self.serveHelper(device, request, body)
+	if self.net.Barriers().CurrentActor() != "" {
+		return self.serveAction(device, request, body, pushId, isPush)
 	}
+	if evsWorldReads(request) {
+		// a read that callers may share runs on a goroutine of its own, which goes on for the Action that waits for it
+		var response *http.Response
+		var err error
+		if self.net.Barriers().Continue(request.Context(), func() {
+			response, err = self.serveAction(device, request, body, pushId, isPush)
+		}) {
+			return response, err
+		}
+	}
+	// a helper goroutine of the device's: its own goroutine waits for it holding the baton, so it is served here
+	return self.serveHelper(device, request, body)
+}
+
+// Whether request asks for a ref's head and paths.
+func evsWorldReads(request *http.Request) bool {
+	return request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/read")
+}
+
+// One request of the device's Action, sent to its live instances in turn as the lb does.
+func (self *EvsWorld) serveAction(device *EvsWorldDevice, request *http.Request, body []byte, pushId sidecar.Id, isPush bool) (*http.Response, error) {
 	tried := []string{}
 	var last *httptest.ResponseRecorder
 	for try := 0; try < max(1, self.settings.LbTries); try += 1 {
@@ -1364,16 +1384,23 @@ func (self *EvsWorld) roundTrip(device *EvsWorldDevice, request *http.Request) (
 		answer := evsWorldAnswerOf("lb", last)
 		self.noteAnswer(pushId, answer)
 	}
-	if request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/read") && last.Code == http.StatusOK {
-		// what evs served the device, for FI-15's read clause (TEST-M2-04); a reply that does not parse is the client's
-		// to refuse, and records nothing
-		if reads, err := LedgerReadsOf(device.Name, tried[len(tried)-1], self.RepoId, last.Body.Bytes()); err == nil {
-			for _, read := range evsWorldNewestReads(body, reads) {
-				LedgerOf(self.net).RecordRead(read)
-			}
-		}
-	}
+	self.recordReads(device, tried[len(tried)-1], request, body, last)
 	return last.Result(), nil
+}
+
+// Records what evs served the device in answer to request, for FI-15's read clause (TEST-M2-04). A reply that does not
+// parse is the client's to refuse, and records nothing.
+func (self *EvsWorld) recordReads(device *EvsWorldDevice, instance string, request *http.Request, body []byte, answer *httptest.ResponseRecorder) {
+	if !evsWorldReads(request) || answer.Code != http.StatusOK {
+		return
+	}
+	reads, err := LedgerReadsOf(device.Name, instance, self.RepoId, answer.Body.Bytes())
+	if err != nil {
+		return
+	}
+	for _, read := range evsWorldNewestReads(body, reads) {
+		LedgerOf(self.net).RecordRead(read)
+	}
 }
 
 // A request from a goroutine of the device's own, a segment upload or a part, while the device's actor holds the
@@ -1407,6 +1434,7 @@ func (self *EvsWorld) serveHelper(device *EvsWorldDevice, request *http.Request,
 		if recorder.Code == http.StatusServiceUnavailable && try+1 < max(1, self.settings.LbTries) {
 			continue
 		}
+		self.recordReads(device, tried[len(tried)-1], request, body, recorder)
 		return recorder.Result(), nil
 	}
 	return nil, fmt.Errorf("evs world lb: no instance answered a helper's request (tried %v)", tried)
