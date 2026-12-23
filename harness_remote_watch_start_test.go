@@ -73,8 +73,8 @@ func TestHarnessWatchBeginsAtTheOldestKept(t *testing.T) {
 	}
 }
 
-// A watch from now on begins with what still waits on the person, and past the last event where nothing does or the log has
-// let go of it.
+// A watch from now on begins with the oldest dialog that still waits on the person, and past the last event where none does
+// or the log has let go of it.
 func TestHarnessWatchFromNowHasWhatWaits(t *testing.T) {
 	view, agentId, _, _ := testWatchLog(t, 16)
 	seq := uint64(0)
@@ -83,26 +83,29 @@ func TestHarnessWatchFromNowHasWhatWaits(t *testing.T) {
 		event.Agent, event.Seq = agentId.String(), seq
 		view.add(agentId, event)
 	}
-	check := func(what string, want uint64) {
+	one, two := &HarnessUiRequest{Id: "one", Method: HarnessUiConfirm}, &HarnessUiRequest{Id: "two", Method: HarnessUiConfirm}
+	check := func(what string, want uint64, requests ...*HarnessUiRequest) {
 		t.Helper()
-		if after := view.beginNow(agentId, seq); after != want {
+		if after := view.beginNow(agentId, seq, requests); after != want {
 			t.Errorf("%s: it begins after %d of %d, want %d", what, after, seq, want)
 		}
 	}
 	say(NewHarnessAgentStartEvent())
 	say(NewHarnessAgentStartEvent())
 	check("nothing waits", 2)
-	say(newHarnessEventOf(HarnessEventApprovalPending, "approvalId", "one"))
+	check("one is about to be said", 2, one)
+	say(NewHarnessUiRequestEvent(one))
 	say(NewHarnessAgentStartEvent())
-	say(newHarnessEventOf(HarnessEventApprovalPending, "approvalId", "two"))
-	check("two approvals wait", 2)
-	say(newHarnessEventOf(HarnessEventApprovalResolved, "approvalId", "one"))
-	check("the second waits still", 4)
+	say(NewHarnessUiRequestEvent(two))
+	check("two wait", 2, one, two)
+	check("the first is answered, and not said to be", 4, two)
+	say(NewHarnessUiResponseEvent(&HarnessUiResponse{Id: "one", Cancelled: true}))
+	check("the first is said to be answered", 4, one, two)
 	for range 16 {
 		say(NewHarnessAgentStartEvent())
 	}
-	check("it is gone from the log", seq)
-	if after := view.beginNow(NewId(), 40); after != 40 {
+	check("it is gone from the log", seq, two)
+	if after := view.beginNow(NewId(), 40, []*HarnessUiRequest{two}); after != 40 {
 		t.Errorf("an agent whose events were not kept begins after %d", after)
 	}
 }
