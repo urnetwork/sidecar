@@ -145,6 +145,9 @@ type RemoteHarnessListEntry struct {
 type RemoteHarnessList struct {
 	Harnesses []*RemoteHarnessListEntry `json:"harnesses"`
 	NotBuilt  []string                  `json:"not_built"`
+	// Which setting of the network keeps all of the member's devices apart, a RemoteHarnessDeniedBy id, "" for none.
+	// Before a network turns on enclaves no device can register its key there, so none is listed and this alone says why.
+	DevicesDeniedBy string `json:"devices_denied_by,omitempty"`
 }
 
 // Resolve the current signed member without accepting one from a remote
@@ -202,6 +205,9 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, capture memberTea
 	}
 	host := component.current()
 	list := &RemoteHarnessList{Harnesses: make([]*RemoteHarnessListEntry, 0, len(rows)), NotBuilt: []string{}}
+	if acl, err := state.Acl(); err == nil {
+		list.DevicesDeniedBy = acl.deviceHarnessDeniedBy()
+	}
 	targets := map[string]RemoteHarnessTarget{}
 	// All copies from this discovery check the same pinned enrollment.
 	owner := RemoteHarnessTarget{NetworkId: identity.NetworkId, MemberId: member, CallerId: identity.SidecarId, scope: scope, scopeLock: new(sync.Mutex)}

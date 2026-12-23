@@ -19,6 +19,12 @@ import (
 // that withholds untrusted fields.
 const urHarnessListMethod = "harness.list"
 
+// Which setting of the network keeps the member's devices apart, for a terminal.
+var urHarnessDeniedWords = map[string]string{
+	sidecar.RemoteHarnessDeniedByFeature: "this network has not turned on enclaves, which its devices need to reach each other's agents",
+	sidecar.RemoteHarnessDeniedByPolicy:  "this network's access rules keep your devices apart",
+}
+
 // A blank enclave name selects the entire verified roster. A nonblank
 // selection must match exactly, before any live read.
 type urHarnessListRequest struct {
@@ -123,6 +129,9 @@ func runUrHarnessList(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	}
 	if len(result.Harnesses) == 0 {
 		cli.printf("No remote harnesses.\n")
+	}
+	if words := urHarnessDeniedWords[result.DevicesDeniedBy]; words != "" {
+		cli.printf("Your other devices can't be opened from here: %s.\n", words)
 	}
 	for _, row := range result.Harnesses {
 		label := "local view"

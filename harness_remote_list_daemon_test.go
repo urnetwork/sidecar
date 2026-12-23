@@ -41,7 +41,10 @@ func newTestDaemonDevicesWorldOn(t *testing.T, net *testEnclaveNet) *testDaemonD
 	core.settings = DefaultSidecarSettings()
 	core.networkId = &net.networkId
 	world := &testDaemonDevicesWorld{core: core, net: net, desktop: net.admitRemoteHarnessDevice("desktop"), answers: true}
-	world.key = net.registerRemoteHarnessKey(world.desktop, "desktop ssh", bridge.KeyPurpose_KEY_PURPOSE_SSH)
+	if net.log.State().AuthFeatureOn(AuthFeatureEnclaves) {
+		// a key's registration is refused before that
+		world.key = net.registerRemoteHarnessKey(world.desktop, "desktop ssh", bridge.KeyPurpose_KEY_PURPOSE_SSH)
+	}
 	open := func(context.Context, RemoteHarnessTarget) (*HarnessRemoteSessionArgs, error) {
 		world.opened += 1
 		return nil, ErrRemoteHarnessUnavailable
@@ -102,6 +105,24 @@ func (self *testDaemonDevicesWorld) read(t *testing.T, client *DaemonClient, ope
 	err := client.Call(t.Context(), HarnessDaemonMethodDeviceRead,
 		&HarnessRemoteParams{Network: self.net.networkId.String(), Operation: operation, Body: body}, false, list)
 	return list, err
+}
+
+// Gives the network an access policy, as the state the daemon reads has it.
+func (self *testDaemonDevicesWorld) setAccessPolicy(t *testing.T) {
+	t.Helper()
+	state, err := self.core.verifiedConfigState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	acl, err := state.Acl()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := aclRowsCopy(acl.rows)
+	rows.HasDocument = true
+	if state.acl, err = NewAclState(rows, state); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func requireTestDaemonRefusal(t *testing.T, err error, expected error) {
@@ -238,18 +259,35 @@ func TestDaemonListingOpensNoLink(t *testing.T) {
 	}
 }
 
-// A row says which of the network's settings keeps a member's devices apart, by an id a page can say.
+// A list says which of the network's settings keeps the member's devices apart, by an id a page can say. Before a network
+// turns on enclaves none of them can be listed, and an empty list alone would read as "you have no other device".
 func TestDaemonListingSaysWhatDeniesADevice(t *testing.T) {
-	// a network that never had the enclaves feature
 	net := newTestConfigNet(t)
 	member, device := net.consentedMember("sponsor")
-	world := newTestDaemonDevicesWorldOn(t, &testEnclaveNet{testConfigNet: net, member: member, sponsorDevice: device})
-	client := dialTestDaemon(t, world.started, DaemonModeControl)
-	list, err := world.list(t, client, "", true)
-	if err != nil || len(list.Harnesses) != 1 {
-		t.Fatalf("the devices: %+v, %v", list, err)
+	early := newTestDaemonDevicesWorldOn(t, &testEnclaveNet{testConfigNet: net, member: member, sponsorDevice: device})
+	client := dialTestDaemon(t, early.started, DaemonModeControl)
+	list, err := early.list(t, client, "", true)
+	if err != nil || len(list.Harnesses) != 0 || list.DevicesDeniedBy != RemoteHarnessDeniedByFeature {
+		t.Fatalf("the devices before enclaves: %+v, %v", list, err)
 	}
-	if row := list.Harnesses[0]; row.Reach != "denied" || row.DeniedBy != RemoteHarnessDeniedByFeature || len(row.Agents) != 0 {
+
+	world := newTestDaemonDevicesWorld(t)
+	client = dialTestDaemon(t, world.started, DaemonModeControl)
+	if list, err = world.list(t, client, "", true); err != nil || len(list.Harnesses) != 1 || list.DevicesDeniedBy != "" {
+		t.Fatalf("the devices with enclaves: %+v, %v", list, err)
+	}
+	if row := list.Harnesses[0]; row.Reach != "allowed" || row.DeniedBy != "" {
+		t.Errorf("a device no setting keeps apart: %+v", row)
+	}
+	world.setAccessPolicy(t)
+	list, err = world.list(t, client, "", true)
+	if err != nil || len(list.Harnesses) != 1 || list.DevicesDeniedBy != RemoteHarnessDeniedByPolicy {
+		t.Fatalf("the devices with an access policy: %+v, %v", list, err)
+	}
+	if row := list.Harnesses[0]; row.Reach != "denied" || row.DeniedBy != RemoteHarnessDeniedByPolicy || len(row.Agents) != 0 {
 		t.Errorf("the device: %+v", row)
+	}
+	if early.opened+world.opened != 0 {
+		t.Errorf("%d links were opened", early.opened+world.opened)
 	}
 }

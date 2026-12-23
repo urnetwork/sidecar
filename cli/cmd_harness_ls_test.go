@@ -16,6 +16,8 @@ import (
 type testUrHarnessListTarget struct {
 	testUrDaemonTarget
 	requests chan urHarnessListRequest
+	// an empty list, and what keeps the devices out of it
+	devicesDeniedBy string
 }
 
 // Include untrusted display text and one local agent without opening a link.
@@ -24,6 +26,9 @@ func (self *testUrHarnessListTarget) harnessList(ctx context.Context, call *side
 	case self.requests <- *request:
 	case <-ctx.Done():
 		return nil, ctx.Err()
+	}
+	if self.devicesDeniedBy != "" {
+		return &sidecar.RemoteHarnessList{Harnesses: []*sidecar.RemoteHarnessListEntry{}, NotBuilt: []string{}, DevicesDeniedBy: self.devicesDeniedBy}, nil
 	}
 	return &sidecar.RemoteHarnessList{Harnesses: []*sidecar.RemoteHarnessListEntry{{
 		RemoteHarnessView: sidecar.RemoteHarnessView{Id: "enclave:studio", Name: "studio", Kind: "enclave", State: "running", Reach: "allowed"},
@@ -54,6 +59,22 @@ func TestUrHarnessListCurrentAndLive(t *testing.T) {
 	var result sidecar.RemoteHarnessList
 	if json.Unmarshal(stdout.Bytes(), &result) != nil || len(result.Harnesses) != 1 || !result.Harnesses[0].Live || len(result.Harnesses[0].Agents) != 1 || result.Harnesses[0].Agents[0].Name != "work\x1b[2J" {
 		t.Fatal(stdout.String())
+	}
+}
+
+// An empty list says which setting of the network keeps the member's devices out of it, where one does.
+func TestUrHarnessListSaysWhatKeepsDevicesApart(t *testing.T) {
+	for _, deniedBy := range []string{sidecar.RemoteHarnessDeniedByFeature, sidecar.RemoteHarnessDeniedByPolicy, "a later reason"} {
+		target := &testUrHarnessListTarget{requests: make(chan urHarnessListRequest, 1), devicesDeniedBy: deniedBy}
+		cli, stdout, stderr := newTestUrCli(startTestControlDaemon(t, target, nil).socketPath)
+		if code := cli.main(t.Context(), []string{"ur", "harness", "ls", "--live"}); code != urExitOk {
+			t.Fatal(code, stderr.String())
+		}
+		words := urHarnessDeniedWords[deniedBy]
+		if says := strings.Contains(stdout.String(), "can't be opened from here"); says != (words != "") || says != (deniedBy != "a later reason") ||
+			!strings.Contains(stdout.String(), words) {
+			t.Errorf("%s: %q", deniedBy, stdout.String())
+		}
 	}
 }
 
