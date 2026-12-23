@@ -1,10 +1,11 @@
 //go:build !ios_extension
 
-// This device's own pushes to file-mode refs, searchable here from the moment they commit (§11.14's coverage row;
-// §16.10's phase 1 and coverage rows; §5.9's holds row; FI-18). A push's index entries ride it, but a search reads only
-// the cache, which a sync round brings to the push at most once a Search.HintCoalesce (owner decision 450). The writer
-// held the text, so its entries join the search's local layer at once: a version pushed here supersedes the index's
-// older one, a removal or a rename masks the old name, and coverage counts none of these pushes as not yet searchable.
+// This device's own pushes to file-mode refs, and its git pushes, searchable here from the moment they commit (§11.14's
+// coverage and companion rows; §16.10's phase 1 and coverage rows; §5.9's holds row; FI-18). A file-mode push's index
+// entries ride it and a git push's follow in its companion push, but a search reads only the cache, which a sync round
+// brings to either at most once a Search.HintCoalesce (owner decision 450). The writer held the text, so its entries
+// join the search's local layer at once: a version pushed here supersedes the index's older one, a removal or a rename
+// masks the old name, and coverage counts none of these pushes as not yet searchable.
 //
 // Held in memory alone, by push, until the index a search reads holds the push itself, so nothing derived from the
 // text outlives the process or a round. A push whose entries the index writer left out, or that the memory bound no
@@ -19,7 +20,8 @@ import (
 	"sync"
 )
 
-// One push of this device that a file-mode ref took, with the entries the index holds for it.
+// One push of this device that a file-mode or git-mode ref took, with the entries the index holds for it, or for a git
+// push will hold once its companion push lands.
 type searchLocalWrite struct {
 	repoId Id
 	refId  Id
