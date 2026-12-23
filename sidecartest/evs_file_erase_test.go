@@ -12,7 +12,8 @@
 //	again    the same path refuses as erased, and a run cut off after the removal is finished by the same act
 //	carried  a run cut off before the ERASE is carried on by the device's next start, at once, one that failed once its
 //	         wait is over, and one whose file was written again since by nobody until the person erases it again; a
-//	         removal that never landed leaves the file as it was
+//	         removal that never landed leaves the file as it was; and an erasure another admin's device ended meanwhile
+//	         is answered as erased
 //	refuse   a device that administers nothing, a wrong path or word, and a write that landed since the preview change
 //	         nothing
 
@@ -471,5 +472,35 @@ func TestEvsFileEraseWhoseRemovalNeverLandedLeavesTheFileEndToEnd(t *testing.T) 
 	world.requireReads("after the tries", path, []byte("secret"))
 	if erasures, err := w.repo.Erasures(world.ctx); err != nil || len(erasures) != 0 {
 		t.Fatalf("the erasures %v: %v", erasures, err)
+	}
+}
+
+// Another admin's device ends the same erasure while this one's ERASE is lost: the file is erased, and nothing is left to
+// carry on.
+func TestEvsFileEraseThatAnotherDeviceEndedReadsErasedEndToEnd(t *testing.T) {
+	world := newFileEraseWorld(t)
+	w, second := world.format2Device("w"), world.format2Device("w")
+	path := "team/secret.txt"
+	if _, err := w.write(path, []byte("secret")); err != nil {
+		t.Fatal(err)
+	}
+	world.setIntercept(func(device *epochDevice, request *http.Request) error {
+		if device != w || !fileEraseIsErase(request) {
+			return nil
+		}
+		if _, err := second.eraseFile(path); err != nil && !errors.Is(err, sidecar.ErrEvsFileErased) {
+			t.Errorf("the second device: %v", err)
+		}
+		return errors.New("the ERASE was not sent")
+	})
+	if _, err := w.eraseFile(path); !errors.Is(err, sidecar.ErrEvsFileErased) || errors.Is(err, sidecar.ErrEvsFileEraseUnfinished) {
+		t.Fatalf("a file another device erased: %v", err)
+	}
+	world.setIntercept(nil)
+	if next, err := w.client.ResumeFileErasures(world.ctx); err != nil || !next.IsZero() {
+		t.Fatalf("what is left: due %s, %v", next, err)
+	}
+	if listed := w.onlyErasure(); listed.State != sidecar.SidecarErasureDone {
+		t.Fatalf("the erasure %+v", listed)
 	}
 }
