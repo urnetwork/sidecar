@@ -46,8 +46,7 @@ type providerKeyClient struct {
 
 // A client of endpoint over open.
 func newProviderKeyClient(settings *ProviderKeySettings, endpoint *providerKeyEndpoint, open func(ctx context.Context) (ServiceEgressDialSession, error)) *providerKeyClient {
-	roots, _ := providerKeySystemRoots()
-	return &providerKeyClient{settings: settings, endpoint: endpoint, open: open, roots: roots}
+	return &providerKeyClient{settings: settings, endpoint: endpoint, open: open, roots: providerKeySystemRoots()}
 }
 
 // One request.

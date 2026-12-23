@@ -269,6 +269,8 @@ type testProviderKeyDeviceArgs struct {
 	defaults []*ProviderKeyModel
 	settings *ProviderKeySettings
 	suffixes []string
+	// whether a provider's key may be used; nil for every one
+	admit func(ctx context.Context, definition *ProviderKeyDefinition) error
 	// an enclave's incarnation
 	enclave bool
 }
@@ -309,6 +311,12 @@ func newTestProviderKeyDevice(t testing.TB, world *testDeviceSealWorld, args *te
 		PrivateSuffixes: func(ctx context.Context) ([]string, error) { return args.suffixes, nil },
 		Defaults:        func(source *ProviderKeySource) []*ProviderKeyModel { return args.defaults },
 		Poke:            func() { device.pokes += 1 },
+		Admit: func(ctx context.Context, definition *ProviderKeyDefinition) error {
+			if args.admit == nil {
+				return nil
+			}
+			return args.admit(ctx, definition)
+		},
 	}
 	if args.net != nil {
 		storeArgs.Egress, storeArgs.Roots = args.net.egress, args.net.roots

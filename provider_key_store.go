@@ -8,7 +8,8 @@
 //     devices connecting at once may leave, every device takes the same one, and Remove takes both.
 //   - Save: a key the person typed, on their own device that is not read_only, by an act they confirmed (Confirmed),
 //     which only an app's own field and ur's prompt on a terminal give, never a tool, a gateway caller or a program.
-//     The caller has shown the disclosure and run the free check. A key for a provider that has one replaces it in the
+//     The caller has shown the disclosure and run the free check: the person's yes is held again here (Admit), and a
+//     provider a verified policy took away is refused. A key for a provider that has one replaces it in the
 //     same push: a new generation, sealed to this device and to every device that held the last.
 //   - SetChoices and ConfirmChoices: the limit and the models, by a confirmed act.
 //   - CheckTyped and CheckSaved: the free check (provider_key_check.go).
@@ -70,6 +71,8 @@ var (
 	ErrProviderKeyTypeAgain = errors.New("this key was typed on a device you removed. Enter a key again")
 	// The provider doesn't take the key.
 	ErrProviderKeyRefused = errors.New("key_refused: the provider doesn't take this key")
+	// A store that knows neither the policy nor the person's yes.
+	ErrProviderKeyUnadmitted = errors.New("whether a provider key may be used here isn't known")
 	// A network outside format 2's gate, where the files cannot be versionless.
 	errProviderKeyVersionless = errors.New("a provider key is versionless, which this network's evs does not take yet")
 )
@@ -87,6 +90,9 @@ type providerKeyStoreArgs struct {
 	PrivateSuffixes func(ctx context.Context) ([]string, error)
 	// What a source's key has before the person chose anything; nil for the limit alone.
 	Defaults func(source *ProviderKeySource) []*ProviderKeyModel
+	// Whether a key of the provider may be used here at all: no verified policy took the provider away, and the person
+	// said yes to its disclosure. Nil refuses every key.
+	Admit func(ctx context.Context, definition *ProviderKeyDefinition) error
 	// Opens the window one request of slug's key leaves by, exit being the one the key keeps, nil for none.
 	Egress func(ctx context.Context, slug string, exit *ServiceExit) (ServiceEgressDialSession, error)
 	// Nil for the platform's certificate authorities.
@@ -109,6 +115,7 @@ type ProviderKeyStore struct {
 	serviceHosts    []string
 	privateSuffixes func(ctx context.Context) ([]string, error)
 	defaults        func(source *ProviderKeySource) []*ProviderKeyModel
+	admit           func(ctx context.Context, definition *ProviderKeyDefinition) error
 	egress          func(ctx context.Context, slug string, exit *ServiceExit) (ServiceEgressDialSession, error)
 	roots           *x509.CertPool
 	clock           Clock
@@ -138,6 +145,7 @@ func newProviderKeyStore(args *providerKeyStoreArgs) (*ProviderKeyStore, error) 
 		serviceHosts:    slices.Clone(args.ServiceHosts),
 		privateSuffixes: args.PrivateSuffixes,
 		defaults:        args.Defaults,
+		admit:           args.Admit,
 		egress:          args.Egress,
 		roots:           args.Roots,
 		clock:           clockOrReal(args.Clock),
@@ -154,6 +162,9 @@ func newProviderKeyStore(args *providerKeyStoreArgs) (*ProviderKeyStore, error) 
 	}
 	if store.defaults == nil {
 		store.defaults = func(source *ProviderKeySource) []*ProviderKeyModel { return nil }
+	}
+	if store.admit == nil {
+		store.admit = func(ctx context.Context, definition *ProviderKeyDefinition) error { return ErrProviderKeyUnadmitted }
 	}
 	if store.egress == nil {
 		store.egress = func(ctx context.Context, slug string, exit *ServiceExit) (ServiceEgressDialSession, error) {
@@ -523,6 +534,9 @@ func (self *ProviderKeyStore) Save(ctx context.Context, args *ProviderKeySaveArg
 	}
 	defer clear(key)
 	testHookSecret(providerKeySecretKind, key)
+	if err := self.admit(ctx, ProviderKeyDefinitionOf(source.Provider)); err != nil {
+		return nil, err
+	}
 	var choices *ProviderKeyChoices
 	if args.Choices != nil {
 		if choices, err = self.chosen(args.Choices); err != nil {
@@ -980,6 +994,7 @@ func newSidecarProviderKeyStore(sidecar *Sidecar) (*ProviderKeyStore, error) {
 		Repos:           &connectionSidecarRepos{deviceSealSidecarStore: deviceSealSidecarStore{sidecar: sidecar}},
 		ServiceHosts:    providerKeyServiceHosts(sidecar.settings),
 		PrivateSuffixes: (&sidecarEgressSidecarNetwork{sidecar: sidecar}).PrivateSuffixes,
+		Admit:           sidecar.providerKeyAdmit,
 		Egress:          sidecar.providerKeyEgress,
 		Clock:           sidecar.clock,
 		Log:             sidecar.log,

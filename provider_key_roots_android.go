@@ -15,9 +15,9 @@ import (
 // Android 14's updatable list first, then the system image's. Each holds one PEM file per authority.
 var providerKeyRootDirectories = []string{"/apex/com.android.conscrypt/cacerts", "/system/etc/security/cacerts"}
 
-// The first directory that holds any authority, and true. Where neither does, nil for the platform's pool, and false,
-// which the address's disclosure then says.
-func providerKeySystemRoots() (*x509.CertPool, bool) {
+// The authorities of the first directory that holds any. Where neither does, none: no connection is made then, since the
+// platform's pool would hold added ones too, which the disclosure says Android's doesn't.
+func providerKeySystemRoots() *x509.CertPool {
 	for _, directory := range providerKeyRootDirectories {
 		paths, err := filepath.Glob(filepath.Join(directory, "*"))
 		if err != nil {
@@ -31,8 +31,8 @@ func providerKeySystemRoots() (*x509.CertPool, bool) {
 			}
 		}
 		if found {
-			return pool, true
+			return pool
 		}
 	}
-	return nil, false
+	return x509.NewCertPool()
 }

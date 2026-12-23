@@ -149,12 +149,10 @@ type InferModelsListing struct {
 	Search []InferModelsSearchEntry `json:"search,omitempty"`
 }
 
-// The summary line of the disclosure id in policy, its first locale's, English: empty where there is none.
+// The summary line of the disclosure id in policy, its first locale's, English: empty where there is none. A key's is this
+// build's or the policy's newer one, and needs no policy.
 func inferDisclosureLine(policy *ComputePolicy, id string) string {
-	if policy == nil {
-		return ""
-	}
-	disclosure := policy.Disclosure(id)
+	disclosure := computeDisclosureEntryOf(policy, id)
 	if disclosure == nil || len(disclosure.Locales) == 0 {
 		return ""
 	}

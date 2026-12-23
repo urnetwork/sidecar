@@ -128,7 +128,8 @@ func (self *providerKeyClient) get(ctx context.Context, request *providerKeyRequ
 }
 
 // Checks what the person typed, before anything is saved, with every written rule of Save held first: a key that looks
-// like another provider's, or an address that isn't taken, is never sent. args.Check is not read.
+// like another provider's, an address that isn't taken, or a key whose disclosure the person has not said yes to is
+// never sent. args.Check is not read.
 func (self *ProviderKeyStore) CheckTyped(ctx context.Context, args *ProviderKeySaveArgs) (*ProviderKeyChecked, error) {
 	if args == nil || !args.Confirmed {
 		return nil, ErrProviderKeyUnconfirmed
@@ -143,6 +144,9 @@ func (self *ProviderKeyStore) CheckTyped(ctx context.Context, args *ProviderKeyS
 	testHookSecret(providerKeySecretKind, key)
 	held := self.hold(nil, key)
 	defer held.Clear()
+	if err := self.admit(ctx, ProviderKeyDefinitionOf(source.Provider)); err != nil {
+		return nil, err
+	}
 	return self.client(source, nil).check(ctx, self.clock, held.Key())
 }
 
@@ -156,6 +160,9 @@ func (self *ProviderKeyStore) CheckSaved(ctx context.Context, repoId Id) (*Provi
 	}
 	defer opened.Clear()
 	entry := opened.Entry
+	if err := self.admit(ctx, ProviderKeyDefinitionOf(entry.Source.Provider)); err != nil {
+		return nil, err
+	}
 	checked, err := self.client(entry.Source, entry.record.Exit).check(ctx, self.clock, opened.Key())
 	var keepErr error
 	if err == nil {

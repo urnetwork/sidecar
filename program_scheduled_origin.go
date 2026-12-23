@@ -121,7 +121,7 @@ func (self *programScheduledRun) modelDisclosure(model string) (ProgramStandingA
 // version of the selected model. There is no unattended grace or prompt.
 func (self *programScheduledRun) disclosure(ctx context.Context, current *ComputeDisclosure) (*ComputeDisclosureVerdict, bool) {
 	switch current.Id.Family {
-	case ComputeDisclosureFamilyInference, ComputeDisclosureFamilyHarness, ComputeDisclosureFamilyPlan:
+	case ComputeDisclosureFamilyInference, ComputeDisclosureFamilyHarness, ComputeDisclosureFamilyPlan, ComputeDisclosureFamilyKey:
 	default:
 		return nil, false
 	}
