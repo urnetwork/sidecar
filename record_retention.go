@@ -627,12 +627,14 @@ func (self recordArchiveObserver) due(logId Id, archive bool, hold func(entry *R
 			return
 		}
 		for _, entry := range log.ordered {
-			class := entry.Kind().Class()
+			// a replacement is kept as long as what it stands for
+			kind, pushTimeMillis := log.retainedAsWithLock(entry)
+			class := kind.Class()
 			policy := policies[class]
 			if class == RecordClassLog || policy == nil || policy.Archive != archive || entry.State.KeyGone() || entry.State == RecordEntryLost {
 				continue
 			}
-			if !self.settings.past(entry.PushTimeMillis, policy.KeepDays, now) {
+			if !self.settings.past(pushTimeMillis, policy.KeepDays, now) {
 				continue
 			}
 			if hold == nil {
@@ -964,7 +966,7 @@ func (self *RecordRetention) rebase(ctx context.Context, logId Id) (int, error) 
 type recordRetentionBasePaths map[Id]map[string]struct{}
 
 // The paths of logId's erased entries' copies, by stream, that a base pass removes; log-class entries and those pending
-// names are left out.
+// names are left out, and a redacted entry, whose header holds the place its replacement is shown in.
 func (self *RecordReader) retentionBasePaths(logId Id, pending map[Id]bool) recordRetentionBasePaths {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -974,7 +976,7 @@ func (self *RecordReader) retentionBasePaths(logId Id, pending map[Id]bool) reco
 	}
 	streams := recordRetentionBasePaths{}
 	for _, entry := range log.ordered {
-		if !entry.State.KeyGone() || entry.Kind().Class() == RecordClassLog || pending[entry.EntryId] {
+		if !entry.State.KeyGone() || entry.State == RecordEntryRedacted || entry.Kind().Class() == RecordClassLog || pending[entry.EntryId] {
 			continue
 		}
 		for _, entryCopy := range entry.Copies {

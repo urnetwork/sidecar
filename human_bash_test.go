@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js
 
 // A synthetic enclave channel. It reads descriptor streams without
 // launching a command or opening a local or remote shell.
@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -83,7 +84,90 @@ func TestHumanBash(t *testing.T) {
 	}
 	channel.executed = ""
 	channel.changed = true
-	if _, err := input.bash(t.Context(), channel, "", request); !errors.Is(err, ErrHumanInputEnclave) || channel.executed != "" {
-		t.Fatal("incarnation changed")
+	if _, err := input.bash(t.Context(), channel, "", request); err != error(errHumanEnclaveMoved) || channel.executed != "" {
+		t.Fatalf("the incarnation changed after the person answered: %v", err)
+	}
+}
+
+// A session that ends as a test says: refused before or after the dialog, or with its output cut or stopped.
+type testHumanEnclaveEnd struct {
+	*testHumanEnclave
+	beginErr  error
+	runErr    error
+	stdout    string
+	stderr    string
+	truncated bool
+	timedOut  bool
+}
+
+func (self *testHumanEnclaveEnd) Begin(ctx context.Context, request HumanInputRequest, enclave string) (HumanEnclaveSession, error) {
+	return self, self.beginErr
+}
+
+func (self *testHumanEnclaveEnd) Run(ctx context.Context, command string, descriptors []io.Reader) ([]byte, []byte, int, error) {
+	return []byte(self.stdout), []byte(self.stderr), 124, self.runErr
+}
+
+func (self *testHumanEnclaveEnd) Outcome() (bool, bool) { return self.truncated, self.timedOut }
+
+// A reason of ur's own reaches the caller, and any other cause reads as the
+// ordinary refusal, so no remote or internal text does.
+func TestHumanBashReasons(t *testing.T) {
+	host := &testHumanHost{text: "synthetic plum"}
+	input := newTestHuman(t, host)
+	request := HumanInputRequest{RunId: NewId(), Tool: "bash", Tainted: true, Call: "read < ⟦ask:password:Demo⟧"}
+	defer input.EndRun(request.RunId)
+	channel := &testHumanEnclave{destination: HumanDestination{EnclaveId: NewId(), IncarnationId: NewId(), Origin: "demo", Provider: "synthetic", Label: "A1", Egress: "none"}}
+	owed := &DisclosureRequiredError{Id: "enclave:synthetic"}
+	for _, test := range []struct {
+		err  error
+		want string
+	}{
+		{err: errHumanEnclaveSeveral, want: errHumanEnclaveSeveral.Error()},
+		{err: fmt.Errorf("inner: %w", errHumanEnclaveAway), want: errHumanEnclaveAway.Error()},
+		{err: owed, want: owed.Error()},
+		{err: errors.New("remote text"), want: ErrHumanInputEnclave.Error()},
+	} {
+		if _, err := input.bash(t.Context(), &testHumanEnclaveEnd{testHumanEnclave: channel, beginErr: test.err}, "", request); err == nil || err.Error() != test.want || host.calls != 0 {
+			t.Fatalf("before the dialog: %v, %d dialogs", err, host.calls)
+		}
+	}
+	if !errors.Is(errHumanEnclaveSeveral, ErrHumanInputEnclave) {
+		t.Fatal("a reason is no refusal to run elsewhere")
+	}
+	if _, err := input.bash(t.Context(), &testHumanEnclaveEnd{testHumanEnclave: channel, runErr: errors.New("remote text")}, "", request); err == nil || err.Error() != ErrHumanInputEnclave.Error() {
+		t.Fatal(err)
+	}
+	// a command that started is never told as one that did not run
+	if _, err := input.bash(t.Context(), &testHumanEnclaveEnd{testHumanEnclave: channel, runErr: ErrHumanBashLost}, "", request); err != ErrHumanBashLost {
+		t.Fatal(err)
+	}
+}
+
+// Output cut at ur's limit, or by the command's, can end in half a value, which no filter knows.
+// The cut's end goes, whatever form the value stood in.
+func TestHumanBashCutOutput(t *testing.T) {
+	host := &testHumanHost{text: "synthetic plum with a long tail"}
+	input := newTestHuman(t, host)
+	request := HumanInputRequest{RunId: NewId(), Tool: "bash", Tainted: true, Call: "read < ⟦ask:password:Demo⟧"}
+	defer input.EndRun(request.RunId)
+	channel := &testHumanEnclave{destination: HumanDestination{EnclaveId: NewId(), IncarnationId: NewId(), Origin: "demo", Provider: "synthetic", Label: "A1", Egress: "none"}}
+	lines := strings.Repeat("ordinary line\n", 100)
+	half := host.text[:len(host.text)-1]
+	end := &testHumanEnclaveEnd{testHumanEnclave: channel, stdout: lines + half}
+	out, err := input.bash(t.Context(), end, "", request)
+	if err != nil || out.Stdout != lines+half || out.Truncated || out.TimedOut {
+		t.Fatalf("whole output changed: %+v, %v", out, err)
+	}
+	for _, cut := range []struct{ truncated, timedOut bool }{{truncated: true}, {timedOut: true}, {truncated: true, timedOut: true}} {
+		end.truncated, end.timedOut = cut.truncated, cut.timedOut
+		out, err = input.bash(t.Context(), end, "", request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out.Truncated != cut.truncated || out.TimedOut != cut.timedOut || out.ExitCode != 124 || strings.Contains(out.Stdout, "synthetic") ||
+			!strings.HasPrefix(lines, out.Stdout) || len(out.Stdout) != len(lines)+len(half)-humanEchoEncodedByteCount*len(host.text) {
+			t.Fatalf("a cut value was shown: %+v", out)
+		}
 	}
 }

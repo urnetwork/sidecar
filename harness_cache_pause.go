@@ -171,10 +171,14 @@ func (self *harnessCacheHead) chances(now time.Time, gaps []time.Duration) infer
 // A parked call's approval holds nobody while its run goes on, so its wait
 // leaves the head to the run, whose end hands it to renewWhileParked.
 func (self *Harness) renewWhileWaiting(ctx context.Context, wait *HarnessWait) func(bool) {
-	if wait.RunId == (Id{}) || wait.AgentId == (Id{}) || wait.Row != "K-24" && wait.Row != "K-18" && wait.Row != "K-95" && wait.Cause != HarnessWaitApproval {
+	if wait.RunId == (Id{}) || wait.AgentId == (Id{}) || wait.Row != "K-24" && wait.Row != "K-18" && wait.Row != "K-95" && wait.Row != "K-96" && wait.Cause != HarnessWaitApproval {
 		return nil
 	}
 	if wait.Cause == HarnessWaitApproval && ctx.Value(harnessParkedDeadlineKey{}) != nil {
+		return nil
+	}
+	if wait.Row == "K-60" {
+		// the safety classifier's decision takes seconds, and the person's wait that may follow needs the head
 		return nil
 	}
 	current, _ := self.Agent(wait.AgentId)

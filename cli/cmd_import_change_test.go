@@ -158,6 +158,12 @@ func TestUrImportShowRemovedAndPulled(t *testing.T) {
 					progress.Phase = "failed"
 					progress.Live = &sidecar.ProgramImportLive{SetupStep: "snapshot", Log: "The snapshot could not be verified."}
 				}
+				if input == "unfinished" {
+					// a setup that failed: no enclave and no month, with its log
+					progress.Phase = "failed"
+					progress.Live = &sidecar.ProgramImportLive{SetupStep: "setup", Log: "The approved setup did not finish."}
+					progress.SetupLog = []sidecar.ProgramImportLogLine{{Phase: "fetch", Text: "Checked 3 files."}, {Phase: "setup", Text: "Reached registry.example: 43 bytes.\u202e"}}
+				}
 				return []*sidecar.ProgramImportProgress{progress}
 			},
 			sidecar.DaemonMethodPackWarning: func(input string) any {
@@ -165,7 +171,7 @@ func TestUrImportShowRemovedAndPulled(t *testing.T) {
 					t.Error("asked for a removed import's warning")
 				}
 				notice := &sidecar.ProgramImportNotice{Withdrawal: sidecar.ProgramFeaturedDelisting{Name: input, Date: "2026-12-03",
-					Reason: "a security problem in the version you have", Advice: "Remove it."}, Commit: commit}
+					Reason: "a security problem in the version you have", Advice: "Remove it."}, Commit: commit, Waits: "you to remove, update or keep it"}
 				if input == "fixed" {
 					notice.Update = strings.Repeat("b", 40)
 				}
@@ -190,10 +196,11 @@ func TestUrImportShowRemovedAndPulled(t *testing.T) {
 		has  []string
 		lack []string
 	}{
-		"gone":    {has: []string{"gone  removed  claude  model  " + commit + "\n"}, lack: []string{"this month", "pulled from"}},
-		"pulled":  {has: []string{"pulled was pulled from Featured skills on 2026-12-03: a security problem in the version you have.  Remove it.\n", "this month"}, lack: []string{"later release"}},
-		"fixed":   {has: []string{"Remove it.  A later release features " + strings.Repeat("b", 40) + ", which ur import update fixed shows.\n"}},
-		"refused": {has: []string{"refused  failed  ", "this month\nsnapshot: The snapshot could not be verified.\n"}},
+		"gone":       {has: []string{"gone  removed  claude  model  " + commit + "\n"}, lack: []string{"this month", "pulled from"}},
+		"pulled":     {has: []string{"pulled was pulled from Featured skills on 2026-12-03: a security problem in the version you have.  Remove it.  The warning waits for you to remove, update or keep it.\n", "this month"}, lack: []string{"later release"}},
+		"fixed":      {has: []string{"Remove it.  A later release features " + strings.Repeat("b", 40) + ", which ur import update fixed shows.  The warning waits for you to remove, update or keep it.\n"}},
+		"refused":    {has: []string{"refused  failed  ", "this month\nsnapshot: The snapshot could not be verified.\n"}},
+		"unfinished": {has: []string{"unfinished  failed  ", "\nsetup: The approved setup did not finish.\n", "\nfetch: Checked 3 files.\nsetup: Reached registry.example: 43 bytes."}, lack: []string{"\u202e"}},
 	} {
 		stdout.Reset()
 		if code := cli.main(t.Context(), []string{"ur", "import", "show", name}); code != urExitOk {

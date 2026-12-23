@@ -128,7 +128,9 @@ func (self *RedactionPreview) scanHistory(ctx context.Context, value []byte, set
 		if entry.Kind().privateRedaction() {
 			return
 		}
-		if entry.Body == nil || entry.BodyInvalid || entry.BodyGeneric {
+		// what a redaction wrote may still hold another value
+		body := entry.wordedBody()
+		if body == nil || entry.BodyInvalid || entry.BodyGeneric {
 			complete = false
 			return
 		}
@@ -146,7 +148,7 @@ func (self *RedactionPreview) scanHistory(ctx context.Context, value []byte, set
 				}
 			}
 		}
-		_, count, err := projection.projectHistoryFields(entry.Kind(), entry.Body)
+		_, count, err := projection.projectHistoryFields(entry.Kind(), body)
 		if err != nil {
 			complete = false
 			return
@@ -182,7 +184,7 @@ func (self *RedactionPreview) scanHistory(ctx context.Context, value []byte, set
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if entry.State.KeyGone() {
+			if entry.State.KeyGone() && entry.Redacted == nil {
 				continue
 			}
 			if apart != nil && entry.State == RecordEntryDeferred {
@@ -199,7 +201,7 @@ func (self *RedactionPreview) scanHistory(ctx context.Context, value []byte, set
 				return err
 			}
 			delete(deferred, entry.EntryId)
-			if !entry.State.KeyGone() {
+			if !entry.State.KeyGone() || entry.Redacted != nil {
 				scan(entry)
 			}
 			return nil

@@ -202,6 +202,9 @@ type EvsClient struct {
 	// The pushes past each ref's names partition that a find read, by evsRefKey (evs_index_names_since.go): a map of no
 	// type, since the extension's legs build no names.
 	namesSince sync.Map
+	// The names a find read last of each ref, by evsRefKey, within EvsSettings.NamesHeldCount (file_names_cache.go):
+	// of no type for the same reason. namesCacheLock serializes its writers.
+	namesHeld sync.Map
 
 	stateLock sync.Mutex
 	// the newest ref version a hint named, per repo and ref, which sends the next read past evs's head cache
@@ -251,6 +254,9 @@ type EvsClient struct {
 	// the drop engine's state on the legs that drop, an *evsDropClient made on first use (evs_drop_push.go): the
 	// completed dry runs DropHistory may name, the DROP index hook, and the checked DROP bodies this device keeps
 	drops any
+	// what peers named in HeadCheck, an *evsPeerRefs made on first use on the legs that list an erasure's holders
+	// (evs_peer_refs.go)
+	peerRefs any
 }
 
 // A creating push's 412 GATE_CLOSED as the sender keeps it for its ref: the refused statement's auth pin and
@@ -441,6 +447,11 @@ type EvsCreateRepoArgs struct {
 	// Files this create's statements in place of EvsClientArgs.FileStatement, nil for the client's own: a daemon's
 	// client files nothing by itself, and a command a person confirmed brings Sidecar.ConfirmedStatements.
 	FileStatement EvsFileStatementFunction
+	// How many times a creator that forms no group itself waits for a device to form this one, in place of
+	// EvsSettings.GroupFormWaitCount; nil for that. Zero asks once.
+	FormWaitCount *int
+	// How long each of those waits is, in place of EvsSettings.GroupFormWait; zero for that.
+	FormWait time.Duration
 }
 
 // What files the create's statements: its own, or the client's, and for an agents or an agent repo what the client files
@@ -523,7 +534,14 @@ func (self *EvsClient) CreateRepo(ctx context.Context, args *EvsCreateRepoArgs) 
 	if self.holdsNoLeaf() {
 		// QD-638: a member device forms the group of a repo this sidecar creates, and wraps generation 1 to it;
 		// activation waits for that wrap, as KF1's waits for its deliveries
-		if err := self.awaitFirstGeneration(ctx, repoId); err != nil {
+		wait, waitCount := self.settings.GroupFormWait, self.settings.GroupFormWaitCount
+		if 0 < args.FormWait {
+			wait = args.FormWait
+		}
+		if args.FormWaitCount != nil {
+			waitCount = *args.FormWaitCount
+		}
+		if err := self.awaitFirstGeneration(ctx, repoId, wait, waitCount); err != nil {
 			return repo, err
 		}
 	} else {
@@ -532,7 +550,7 @@ func (self *EvsClient) CreateRepo(ctx context.Context, args *EvsCreateRepoArgs) 
 			return nil, fmt.Errorf("evs: the repo's group: %w", err)
 		}
 	}
-	if err := repo.callLifecycle(ctx, evsActivateCall(repoId)); err != nil {
+	if err := repo.callLifecycle(ctx, self.creatorCall(evsActivateCall(repoId))); err != nil {
 		return nil, err
 	}
 	if self.args.RepoCreated != nil {
@@ -599,7 +617,7 @@ func (self *EvsClient) placeRepo(ctx context.Context, args *EvsCreateRepoArgs) (
 // Places a repo whose RepoCreate is filed. The place call is the first to need the admin scope that entry gives its
 // filer, which api's gate may not hold yet, as STATEMENT_MISSING says evs's does not.
 func (self *EvsClient) placeFiledRepo(ctx context.Context, repoId Id) error {
-	return self.Repo(repoId).callFreshAdmin(ctx, evsPlaceCall(repoId), func(err error) bool {
+	return self.Repo(repoId).callFreshAdmin(ctx, self.creatorCall(evsPlaceCall(repoId)), func(err error) bool {
 		return errors.Is(err, errEvsNoServiceToken) && sidecarServiceTokenRefusalOf(err).scopeRefused
 	})
 }
@@ -654,40 +672,60 @@ func evsActivateCall(repoId Id) *evsCall {
 	}
 }
 
-// Whether this sidecar holds no leaf at its verified state, a tagged or an ephemeral one, so a member device forms
-// the groups of the repos it creates (QD-638). False with no state, whose CreateGroup refuses for such a sidecar.
-func (self *EvsClient) holdsNoLeaf() bool {
-	if client, ok := self.args.Gkm.(interface{ KeyDeliveryOnly() bool }); ok && client.KeyDeliveryOnly() {
-		return false
+// The placing or the activation as this sidecar asks it: an agents' enclave administers no repo, so it places and
+// activates the agent repo it created with its write right, which evs takes from that creator alone (DESIGN-COMPUTE
+// §16.6). Every other creator is its repo's admin.
+func (self *EvsClient) creatorCall(call *evsCall) *evsCall {
+	if configRowEnclave(self.selfRow()) {
+		call.role = evsScopeWrite
 	}
+	return call
+}
+
+// This sidecar's row at its verified state, nil without one.
+func (self *EvsClient) selfRow() *bridge.SidecarRow {
 	if self.args.Config == nil || self.args.Identity == nil {
-		return false
+		return nil
 	}
 	state := self.args.Config()
 	identity := self.args.Identity()
 	if state == nil || identity == nil {
+		return nil
+	}
+	return state.SidecarRow(identity.SidecarId)
+}
+
+// Whether this sidecar holds no leaf at its verified state, a tagged or an ephemeral one, so a member device forms
+// the groups of the repos it creates (QD-638). In KeyDelivery mode a tagged one forms its own, and an agents' enclave,
+// which signs no GroupForm, still waits for a device. False with no state, whose CreateGroup refuses for such a
+// sidecar.
+func (self *EvsClient) holdsNoLeaf() bool {
+	row := self.selfRow()
+	if configRowEnclave(row) {
+		return true
+	}
+	if client, ok := self.args.Gkm.(interface{ KeyDeliveryOnly() bool }); ok && client.KeyDeliveryOnly() {
 		return false
 	}
-	row := state.SidecarRow(identity.SidecarId)
 	return row != nil && (0 < len(row.GetTagIds()) || row.GetEphemeral())
 }
 
 // Waits for this sidecar's generation 1 of repoId, the wrap the member device that forms the group stages to it:
-// asked again after GroupFormWait, at most GroupFormWaitCount times, then ErrEvsRepoKeying with what gkm answered, the
+// asked again after each wait, at most waitCount times, then ErrEvsRepoKeying with what gkm answered, the
 // repo left keying for a CreateRepo with ResumeRepoId.
-func (self *EvsClient) awaitFirstGeneration(ctx context.Context, repoId Id) error {
+func (self *EvsClient) awaitFirstGeneration(ctx context.Context, repoId Id, wait time.Duration, waitCount int) error {
 	for waits := 0; ; waits += 1 {
 		key, err := self.args.Gkm.CurrentRepoKey(ctx, repoId)
 		if err == nil && key != nil {
 			return nil
 		}
-		if self.settings.GroupFormWaitCount <= waits {
+		if waitCount <= waits {
 			return fmt.Errorf("%w: repo %s: %w", ErrEvsRepoKeying, repoId, err)
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-self.clock.After(self.settings.GroupFormWait):
+		case <-self.clock.After(wait):
 		}
 	}
 }

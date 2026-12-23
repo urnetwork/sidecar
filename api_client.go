@@ -162,6 +162,32 @@ type SidecarApi struct {
 	transport http.RoundTripper
 	// the sockets service token the /socket/* routes present, nil for none yet (api_routes_socket.go)
 	socketsToken *sidecarApiServiceToken
+	// api refused an entry with local_store: its log of the network takes none until it is handed back
+	// (storage_log_handback.go)
+	logStopped bool
+}
+
+// Whether api refused an entry since the log was last handed back.
+func (self *SidecarApi) hostedLogStopped() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.logStopped
+}
+
+func (self *SidecarApi) setHostedLogStopped(stopped bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.logStopped = stopped
+}
+
+// Keeps that api's log takes no entry, where an append's error says so, and answers whether it did.
+func (self *SidecarApi) noteHostedLogStopped(err error) bool {
+	refused := &SidecarApiError{}
+	if !errors.As(err, &refused) || !refused.localStore() {
+		return false
+	}
+	self.setHostedLogStopped(true)
+	return true
 }
 
 // A service token this api exchanged, and for whom: the sockets token its /socket/* routes keep

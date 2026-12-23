@@ -298,8 +298,13 @@ func (self *fs148PairWorld) reaches(from string, to string, routes []string, soc
 			return fmt.Errorf("the reach form's answer holds %v: %v", fields, err)
 		}
 		reachFields, fields, err := fs148Fields(answer["reach"])
-		if err != nil || !slices.Equal(fields, []string{"address", "derivation", "routes", "sockets"}) {
+		if err != nil || !slices.Equal(fields, []string{"address", "derivation", "routes", "signed", "sockets"}) {
 			return fmt.Errorf("the reach answer holds %v: %v", fields, err)
+		}
+		// the harness's islands sign no reach, as an older device does not: the field is there and states nothing (a real
+		// Sidecar's signed part is storage_pair_reach_test.go's)
+		if string(reachFields["signed"]) != "null" {
+			return fmt.Errorf("the reach answer of an island that signs none states %s", reachFields["signed"])
 		}
 		socketObjects := []json.RawMessage{}
 		if err := json.Unmarshal(reachFields["sockets"], &socketObjects); err != nil {

@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // EdgeClientPool (§6.10.1, §13.6; TLS-M5-11): the K connect clients an edge process runs in urnetwork-edge, which
 // tlsedge, mxedge and smtpedge share. Each is a platform client on the credential its host's ServiceClientSource
@@ -55,6 +55,9 @@ type EdgeClientPoolSettings struct {
 	AuthRetryInterval time.Duration
 	// How long Close waits for each client to end: 10 s.
 	CloseTimeout time.Duration
+	// How long a closing pool's clients may still reach the api to report the contracts they close, which bill the
+	// bytes they relayed: 5 s, as a Sidecar's (SidecarConnectSettings.CloseReportTimeout).
+	CloseReportTimeout time.Duration
 	// The version each client reports.
 	AppVersion string
 	// §6.6's bounds for each dispatcher.
@@ -74,6 +77,7 @@ func DefaultEdgeClientPoolSettings() *EdgeClientPoolSettings {
 		MemoryBudgetByteCount:     192 * 1024 * 1024,
 		AuthRetryInterval:         5 * time.Second,
 		CloseTimeout:              10 * time.Second,
+		CloseReportTimeout:        5 * time.Second,
 		Protocol:                  DefaultSidecarProtocolSettings(),
 		ClientSettings:            connect.DefaultClientSettings(),
 		ClientStrategySettings:    connect.DefaultClientStrategySettings(),
@@ -130,6 +134,9 @@ type EdgeClientPool struct {
 	clients         []*edgePoolClient
 	clientIdClients map[Id]*edgePoolClient
 
+	// ends the strategy the clients share, and the context it lives by (closeReportContext)
+	closeStrategy func()
+
 	loopGroup sync.WaitGroup
 	closeOnce sync.Once
 }
@@ -161,7 +168,7 @@ func NewEdgeClientPool(ctx context.Context, args *EdgeClientPoolArgs) (*EdgeClie
 	if settings == nil {
 		settings = DefaultEdgeClientPoolSettings()
 	}
-	if settings.ClientCount < 1 || settings.MemoryBudgetByteCount < 1 || settings.AuthRetryInterval <= 0 || settings.CloseTimeout <= 0 ||
+	if settings.ClientCount < 1 || settings.MemoryBudgetByteCount < 1 || settings.AuthRetryInterval <= 0 || settings.CloseTimeout <= 0 || settings.CloseReportTimeout <= 0 ||
 		settings.Protocol == nil || settings.ClientSettings == nil || settings.ClientStrategySettings == nil || settings.PlatformTransportSettings == nil {
 		return nil, fmt.Errorf("%w: settings", ErrEdgeClientPool)
 	}
@@ -195,7 +202,13 @@ func NewEdgeClientPool(ctx context.Context, args *EdgeClientPoolArgs) (*EdgeClie
 		clientIdClients: map[Id]*edgePoolClient{},
 	}
 	// the platform transports' TLS under ServiceKeyExchange (service_tls_connect.go)
-	strategy := connect.NewClientStrategy(cancelCtx, ServicePlatformClientStrategySettings(settings.ClientStrategySettings, settings.ServiceKeyExchange))
+	// It outlives the pool's own end by CloseReportTimeout at most, for the reports of the contracts the clients close.
+	strategyCtx, strategyCancel := closeReportContext(cancelCtx, settings.CloseReportTimeout)
+	strategy := connect.NewClientStrategy(strategyCtx, ServicePlatformClientStrategySettings(settings.ClientStrategySettings, settings.ServiceKeyExchange))
+	self.closeStrategy = func() {
+		strategy.Close()
+		strategyCancel()
+	}
 	budget := NewSubprotocolBudget(settings.Protocol, settings.MemoryBudgetByteCount)
 	for index := range settings.ClientCount {
 		client, err := self.openClient(index, platform, strategy, budget, inbound)
@@ -461,5 +474,6 @@ func (self *EdgeClientPool) Close() {
 		for _, client := range self.clients {
 			self.closeClient(client)
 		}
+		self.closeStrategy()
 	})
 }

@@ -100,8 +100,8 @@ func (self *testBridgeFileAuthority) Pin() *bridge.AuthPin {
 // POST /network/config/delta onto the net: each post sequenced and judged there, answered with its entry, or 403 for a
 // statement the log refused, and a statement the log holds answered with its entry again (§7.9's retry identity). A
 // scripted answer "dropped" is a post that never applied and whose answer was lost, "lost" one that applied and whose
-// answer was lost, and "refused" one api refused unsequenced. POST /network/auth-client goes to authClient, which
-// answers a status and a body; nil refuses every mint.
+// answer was lost, "refused" one api refused unsequenced, and "moved" one refused as the tip moved. POST
+// /network/auth-client goes to authClient, which answers a status and a body; nil refuses every mint.
 type testBridgeFileApi struct {
 	stateLock sync.Mutex
 	net       *testConfigNet
@@ -150,6 +150,8 @@ func (self *testBridgeFileApi) RoundTrip(request *http.Request) (*http.Response,
 	switch answer {
 	case "dropped":
 		return nil, errors.New("the post was lost")
+	case "moved":
+		return respond(http.StatusConflict, map[string]any{"error": "The tip moved past the statement's pin.", "code": "config_moved"}), nil
 	case "refused":
 		return respond(http.StatusForbidden, map[string]any{"error": "The statement fails at the tip.", "code": "config_refused"}), nil
 	}
@@ -951,6 +953,27 @@ func TestBridgeExposeRefusesASubnetWiderThanAnyPrivateRange(t *testing.T) {
 	}
 }
 
+// A map over the port the daemon keeps for device attach would answer nobody, so it is refused by that port with nobody
+// asked, alone or inside a range, while the same port over UDP and the port beside it go on.
+func TestBridgeExposeRefusesTheDaemonsOwnPort(t *testing.T) {
+	world := newTestBridgeFileWorld(t, false)
+	ctx := context.Background()
+	world.filer.settings.DeviceSshPort = 22
+	for _, request := range []*BridgeMapRequest{{FirstPort: 22}, {FirstPort: 20, LastPort: 25}, {FirstPort: 22, TargetPort: 2022}} {
+		if _, err := world.filer.ExposeMap(ctx, world.confirmed(), request); !errors.Is(err, ErrBridgeFileRefused) || !strings.Contains(err.Error(), "port 22 of this device's address is its daemon's own") {
+			t.Errorf("the refusal of %d to %d: %v", request.FirstPort, request.LastPort, err)
+		}
+	}
+	if world.api.postCount() != 0 || len(world.gate.seen()) != 0 {
+		t.Errorf("the refusals posted %d and asked %d times", world.api.postCount(), len(world.gate.seen()))
+	}
+	for _, request := range []*BridgeMapRequest{{FirstPort: 2222, TargetPort: 22}, {FirstPort: 22, Protocol: bridgeProtocolUdp}} {
+		if _, err := world.filer.ExposeMap(ctx, world.confirmed(), request); err != nil {
+			t.Errorf("port %d over protocol %d: %v", request.FirstPort, request.Protocol, err)
+		}
+	}
+}
+
 // Ranges nobody in the network may approve are refused by their own names, an exit's as all of IPv4, with nothing posted
 // and no entry written.
 func TestBridgeExposeNamesTheRangeNoRuleTakes(t *testing.T) {
@@ -1311,6 +1334,67 @@ func TestBridgeSetEgressFilesUnderTheGate(t *testing.T) {
 	}
 	if routes := world.records.routes(t); len(routes) != 0 {
 		t.Errorf("%d route entries for egress changes", len(routes))
+	}
+}
+
+// A change's use speaks for the same change asked again only while its egress stands: none asked after auto took its
+// place, or an exit asked after another, is a new change, or the gate would answer done from the first one's outcome
+// and leave the subject as open as it is.
+func TestBridgeEgressUseEndsWithItsMode(t *testing.T) {
+	world := newTestBridgeFileWorld(t, false)
+	ctx := context.Background()
+	exits := func(require bool, exitIds ...Id) *BridgeEgressRequest {
+		return &BridgeEgressRequest{Subject: world.hostId, Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, ExitSidecarIds: exitIds, RequireDefaultEgress: require}
+	}
+	requests := []*BridgeEgressRequest{
+		{Subject: world.hostId, Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE},
+		{Subject: world.hostId, Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO},
+		exits(false, world.laptop.sidecarId),
+		exits(true, world.laptop.sidecarId),
+		exits(false, world.net.owner.sidecarId),
+		{Subject: world.hostId, Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, ExitTagId: testConfigId("exit tag")},
+	}
+	for i, request := range requests {
+		if _, err := world.filer.SetEgress(ctx, world.confirmed(), request); err != nil {
+			t.Fatalf("request %d: %v", i, err)
+		}
+		for j, other := range requests {
+			effect := &bridgeEgressEffect{filer: world.filer, origin: world.confirmed(), request: other}
+			if ended := effect.Ended(ctx, nil, time.Time{}); ended != (i != j) {
+				t.Errorf("with request %d in force, request %d has ended: %t", i, j, ended)
+			}
+		}
+	}
+
+	// a change this device's config does not hold yet has not ended, so its command run again asks nobody a second time;
+	// one it held and lost has, and so has one that can land no more
+	call := world.lastGateCall()
+	outcome, err := world.filer.LookupEgress(ctx, call.canonical, call.effectKey)
+	if err != nil || outcome.State != ApprovalOutcomeDone {
+		t.Fatalf("the last change: %+v, %v", outcome, err)
+	}
+	last := &bridgeEgressEffect{filer: world.filer, origin: world.confirmed(), request: requests[len(requests)-1]}
+	// a change asked for the first time: the fake gate answers a use it has seen by its first run
+	if _, err := world.filer.SetEgress(ctx, world.confirmed(), exits(true, world.net.owner.sidecarId)); err != nil {
+		t.Fatal(err)
+	}
+	now := time.UnixMilli(world.net.log.State().TimeMs())
+	kept := world.filer.settings.StandingMarkerKeepTimeout
+	unseen := sha256.Sum256([]byte("a statement on its way"))
+	for _, c := range []struct {
+		name   string
+		ref    []byte
+		doneAt time.Time
+		want   bool
+	}{
+		{name: "held and replaced", ref: outcome.EffectRef, doneAt: now, want: true},
+		{name: "not seen yet", ref: unseen[:], doneAt: now},
+		{name: "never seen in time", ref: unseen[:], doneAt: now.Add(-kept - time.Second), want: true},
+		{name: "naming no statement", doneAt: now},
+	} {
+		if ended := last.Ended(ctx, c.ref, c.doneAt); ended != c.want {
+			t.Errorf("a change %s has ended: %t", c.name, ended)
+		}
 	}
 }
 

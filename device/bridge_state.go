@@ -65,15 +65,20 @@ func (self *bridgeEgressHook) ResolveEgress(flow *connect.EgressFlow) connect.Eg
 	state := self.state.Load()
 	denied := connect.EgressDecision{Verdict: connect.EgressVerdictDeny, PolicyGeneration: state.generation}
 	if self.bridge.localReach.Load().refusesFlow(self.profile, state, flow) {
+		self.noteSshRefusal(state, flow, true)
 		return denied
 	}
 	testHookBarrier("bridge_local_reach.resolve.before", "")
 	var reachEvent BridgeReachEvent
 	decision := self.BridgeEgressPolicy.resolveEgress(state, flow, &reachEvent)
 	if self.bridge.localReach.Load().refusesFlow(self.profile, state, flow) {
+		self.noteSshRefusal(state, flow, true)
 		return denied
 	}
 	self.noteEgressReach(&reachEvent)
+	if decision.Verdict != connect.EgressVerdictLocalTcp {
+		self.noteSshRefusal(state, flow, false)
+	}
 	return decision
 }
 

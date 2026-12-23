@@ -59,7 +59,8 @@ type GkmServiceSettings struct {
 	// creator's activation ends right after KF1's deliveries, and no repo/ yet, which evs writes right after place/. A
 	// write judged against either after the change would be refused for the rest of RepoCacheTtl: a LATE delivery right
 	// after the activation 409 as keying ("a keying repo takes only its creation's deliveries"), which its deliverer
-	// drops until the recipient asks again, a LateAskInterval later. Its default 0, so the window does not occur: each
+	// drops until the recipient asks again, a LateAskInterval later. A repo a migration is bringing stays cached no
+	// longer: its driver delivers the keys right after the activation, and a 403 there fails the move. Its default 0, so the window does not occur: each
 	// write to a repo in its creation reads repo/ as it issues, a creation's few. At most RepoCacheTtl; non-positive
 	// caches neither.
 	RepoKeyingCacheTtl time.Duration
@@ -97,6 +98,8 @@ type GkmServiceSettings struct {
 	StatementMaxByteCount int64
 	// How many keys one LIST page asks for.
 	ListPageCount int
+	// How many objects one page of GET .../migrate names, each read whole for its hash.
+	MigratePageCount int
 
 	// How long Drain waits for requests in flight before it returns. Non-positive returns at once.
 	DrainTimeout time.Duration
@@ -264,6 +267,7 @@ func DefaultGkmServiceSettings() *GkmServiceSettings {
 		ObjectMaxByteCount:      4 * 1024 * 1024,
 		StatementMaxByteCount:   16 * 1024,
 		ListPageCount:           1000,
+		MigratePageCount:        100,
 
 		DrainTimeout:          30 * time.Second,
 		UnavailableRetryAfter: 1 * time.Second,
@@ -374,6 +378,7 @@ func (self *GkmServiceSettings) Validate() error {
 		{name: "ObjectMaxByteCount", value: self.ObjectMaxByteCount},
 		{name: "StatementMaxByteCount", value: self.StatementMaxByteCount},
 		{name: "ListPageCount", value: int64(self.ListPageCount)},
+		{name: "MigratePageCount", value: int64(self.MigratePageCount)},
 		{name: "StoreProbeTimeout", value: int64(self.StoreProbeTimeout)},
 		{name: "HintQueueCount", value: int64(self.HintQueueCount)},
 		{name: "HintWorkerCount", value: int64(self.HintWorkerCount)},

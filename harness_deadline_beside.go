@@ -48,6 +48,9 @@ const harnessLaterItemIntro = "Work only in the current folder, a copy of the ru
 // Why an item that may pass alone isn't kept.
 const harnessLaterConflict = "It conflicts with a later item that was kept since it started."
 
+// Why nothing of an item's files is kept, not even aside.
+const harnessLaterPrivate = "Its agent read something private that this run may not take, so none of its files were read."
+
 // Whether a step is the agreed item, by its title or its id.
 func (self agentWorkLaterItem) isStep(step AgentWorkStep) bool {
 	return strings.EqualFold(step.Title, self.Text) || step.Id == self.Text
@@ -83,6 +86,24 @@ func (self *harnessAgent) separatesStep(step AgentWorkStep) bool {
 	return err == nil && !cloned
 }
 
+// Whether the agreed list only offers the step's item. An offer is the person's to take, so no child starts on it.
+func (self *harnessAgent) offersLaterStep(step AgentWorkStep) bool {
+	if step.Pass != AgentWorkLater {
+		return false
+	}
+	state := &self.deadline
+	state.lock.Lock()
+	defer state.lock.Unlock()
+	return state.scope != nil && slices.ContainsFunc(state.scope.Later, func(item agentWorkLaterItem) bool {
+		return item.Kind == agentWorkIntentOffer && item.isStep(step)
+	})
+}
+
+// Whether a step builds on an item that was only tried, and so is in no checkpoint at all.
+func (self *harnessDelivery) needsDropped(step AgentWorkStep) bool {
+	return slices.ContainsFunc(step.After, func(id string) bool { return self.dropped[id] })
+}
+
 // Whether an unfinished step builds on an item that is still open or waits to be kept, and so is in no checkpoint yet.
 func (self *harnessDelivery) awaitsLater(step AgentWorkStep) bool {
 	needed := func(item *harnessLaterItem) bool { return slices.Contains(step.After, item.step.Id) }
@@ -107,7 +128,7 @@ func (self *harnessAgent) holdsLaterStep(step AgentWorkStep) bool {
 // Starts a later step's child in a copy of its own. Its first command and its file tools already reach only that copy.
 func (self *harnessAgent) launchLaterItem(ctx context.Context, receipt *harnessStepReceipt, step AgentWorkStep, spec *HarnessLaunchSpec) error {
 	d := &self.delivery
-	if slices.ContainsFunc(step.After, func(id string) bool { return d.dropped[id] }) {
+	if d.needsDropped(step) {
 		return errors.New("it builds on a later item that was not kept")
 	}
 	item := &harnessLaterItem{item: agentWorkLaterItem{Text: step.Title, Why: step.Note, Kind: agentWorkIntentDo}, step: step, launch: receipt.Launch}
@@ -120,6 +141,14 @@ func (self *harnessAgent) launchLaterItem(ctx context.Context, receipt *harnessS
 	separate := *spec
 	separate.Workspace = "branch"
 	separate.Instructions = harnessLaterItemIntro + spec.Instructions
+	self.stateLock.Lock()
+	_, _, plans := self.toolSet.tool(AgentToolWorkPlan)
+	self.stateLock.Unlock()
+	if plans && len(spec.Tools) != 0 && !slices.Contains(spec.Tools, AgentToolWorkPlan) {
+		// an item writes under the same rule as any run (QD-2024): one held to a plan before its first write needs the
+		// tool that makes it
+		separate.Tools = append(slices.Clone(spec.Tools), AgentToolWorkPlan)
+	}
 	var err error
 	if d.checkout != nil {
 		item.copied.directory, item.copied.commit, err = self.cloneLater(ctx)
@@ -164,18 +193,30 @@ func (self *harnessDelivery) endLaterItem(receipt *harnessStepReceipt) {
 func (self *harnessAgent) settleLaterItems(ctx context.Context) error {
 	d := &self.delivery
 	for len(d.ended) > 0 && d.checkpoint != "" && d.laterActive == 0 {
-		if err := self.settleLaterItem(ctx, d.ended[0]); err != nil {
+		settled, err := self.settleLaterItem(ctx, d.ended[0])
+		if settled {
+			d.ended = d.ended[1:]
+		}
+		if err != nil {
 			return err
 		}
-		d.ended = d.ended[1:]
 	}
 	return nil
 }
 
+// Takes the marks and the taint of an item's child, before any of its files is read under this run's own. In an agents'
+// enclave a child that never used the container has nothing in its copy.
+func (self *harnessAgent) takeLaterMarks(ctx context.Context, item *harnessLaterItem) error {
+	if self.delivery.checkout != nil && !slices.Contains(item.child.run.TaintReasons(), harnessContainerTaint) {
+		return nil
+	}
+	return self.takeMarks(ctx, item.child)
+}
+
 // Merges one item onto the current checkpoint and checks it there. An item that stopped early or conflicts with one
-// kept since it started is only tried, and its branch holds its files as its child left them. An error leaves the item
-// where it was, for the end of the run to put aside.
-func (self *harnessAgent) settleLaterItem(ctx context.Context, item *harnessLaterItem) error {
+// kept since it started is only tried, and its branch holds its files as its child left them. It answers whether the
+// item is settled: an error before that leaves it where it was, for the end of the run to put aside.
+func (self *harnessAgent) settleLaterItem(ctx context.Context, item *harnessLaterItem) (bool, error) {
 	d, state := &self.delivery, &self.deadline
 	// its copy is the turn's alone from here on
 	item.child.closeAgent()
@@ -197,11 +238,17 @@ func (self *harnessAgent) settleLaterItem(ctx context.Context, item *harnessLate
 	}()
 	d.checks, d.report, d.laterStep = self.amplifier.checks, "", item.step
 	checks := harnessOutcome{status: "failed", detail: "The item stopped before the checks could finish."}
-	merged := false
-	if item.done && self.deadlineSnapshot(self.harness.clock.Now()).Phase != "stop" {
+	private, merged := self.takeLaterMarks(ctx, item), false
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if private != nil && !errors.Is(private, ErrConnectionPrivateContainer) {
+		return false, private
+	}
+	if private == nil && item.done && self.deadlineSnapshot(self.harness.clock.Now()).Phase != "stop" {
 		var err error
 		if merged, err = self.openMerged(ctx, &item.copied); err != nil {
-			return err
+			return false, err
 		}
 		if merged {
 			checks = self.checkMerged(ctx)
@@ -209,21 +256,28 @@ func (self *harnessAgent) settleLaterItem(ctx context.Context, item *harnessLate
 			checks.detail = harnessLaterConflict
 		}
 		if err := ctx.Err(); err != nil {
-			return err
+			return false, err
 		}
 	}
 	slice := merged && checks.status == "passed" && (d.checkout == nil || self.checkoutSlice(ctx))
 	d.laterActive = self.placeLater(item.item)
-	settle := func() error { return self.settleLater(ctx, checks, slice) }
-	if !merged {
-		settle = func() error { return self.settleTried(ctx, &item.copied, checks) }
+	checkpoint := d.checkpoint
+	var err error
+	switch {
+	case private != nil:
+		err = self.recordLater(ctx, HarnessPassResult{At: self.harness.clock.Now(), Stage: "tried, not kept", Index: d.laterActive, Checks: "failed", Detail: harnessLaterPrivate})
+	case merged:
+		err = self.settleLater(ctx, checks, slice)
+	default:
+		err = self.settleTried(ctx, &item.copied, checks)
 	}
-	if err := settle(); err != nil {
+	if err != nil && d.checkpoint == checkpoint {
 		self.returnLater()
-		return err
+		return false, err
 	}
+	// what the delivery already holds is never tried again, whatever failed after it was kept
 	self.removeLaterCopy(ctx, &item.copied)
-	return nil
+	return true, err
 }
 
 // Keeps a copy aside as it stands, on a tried branch from where it started.
@@ -378,7 +432,12 @@ func (self *harnessAgent) leaveLaterItems(ctx context.Context) error {
 	failures := []error{}
 	for _, item := range items {
 		item.done = false
-		failures = append(failures, self.settleLaterItem(ctx, item))
+		settled, err := self.settleLaterItem(ctx, item)
+		if !settled {
+			// no turn comes back to it
+			self.removeLaterCopy(ctx, &item.copied)
+		}
+		failures = append(failures, err)
 	}
 	return errors.Join(failures...)
 }

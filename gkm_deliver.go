@@ -1344,8 +1344,9 @@ func (self *GkmGroupClient) heldRepoIds() ([]Id, error) {
 // A Delegation's dwraps (§10.5): the device that signed a Delegation writes, for each repo it holds whose key the
 // Delegation's reach holds, one LATE DelegationWrap of the newest generation to the Delegation's reader key, so its
 // agents read at once. Each is a late delivery under its checks, and a repo this device may not deliver for is
-// passed over: another holder answers its wrap-pending. For a forwarding Delegation the reach is the config alone,
-// and its sidecar calls this once GkmApi.UploadDelegationKey has stored the key's object (DESIGN-DETAILS 4.2.6's S3
+// passed over: another holder answers its wrap-pending. So is a repo of another log, which this device holds keys of
+// since before it joined this one, as a phone does of the island it had. For a forwarding Delegation the reach is the
+// config alone, and its sidecar calls this once GkmApi.UploadDelegationKey has stored the key's object (DESIGN-DETAILS 4.2.6's S3
 // and S4), at a newer one's supersession as at its first.
 func (self *GkmGroupClient) DeliverDelegationWraps(ctx context.Context, delegationId []byte) error {
 	if len(delegationId) != gkmDelegationIdByteCount {
@@ -1355,9 +1356,17 @@ func (self *GkmGroupClient) DeliverDelegationWraps(ctx context.Context, delegati
 	if err != nil {
 		return err
 	}
+	state, err := self.currentState()
+	if err != nil {
+		return err
+	}
 	recipient := "d:" + hex.EncodeToString(delegationId)
 	errs := []error{}
 	for _, repoId := range repoIds {
+		if state.Repo(repoId) == nil {
+			// another log's
+			continue
+		}
 		manager := self.manager(repoId)
 		err := func() error {
 			manager.flowLock.Lock()

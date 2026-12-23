@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"sync"
@@ -24,12 +25,33 @@ type testUrEnclaveLaunch struct {
 	badAmount bool
 	// How long a launched machine takes to prove itself.
 	bootTime time.Duration
-	quotes   atomic.Int32
-	lists    atomic.Int32
+	// Whether a launch needs a signed-in program's key, the bounds of the relay it comes through, nil for the defaults,
+	// and the relay.
+	needsKey    bool
+	keySettings *sidecar.EnclaveKeyRelaySettings
+	keyRelay    *sidecar.EnclaveKeyRelay
+	quotes      atomic.Int32
+	lists       atomic.Int32
 
 	stateLock    sync.Mutex
 	acknowledged bool
 	launched     *sidecar.EnclaveLaunchReview
+	key          string
+}
+
+// The caller is the person at the synthetic terminal.
+func (self *testUrEnclaveLaunch) enclaveKeyRelay(ctx context.Context, call *sidecar.DaemonCall, network string) (*sidecar.EnclaveKeyRelay, error) {
+	if network != "work" {
+		return nil, sidecar.ErrEnclaveSettingsUnavailable
+	}
+	return self.keyRelay, nil
+}
+
+// The key the last indexer enrolled with, empty for none.
+func (self *testUrEnclaveLaunch) indexerKey() string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.key
 }
 
 // Only the selected network accepts the request.
@@ -90,6 +112,7 @@ func (self *testUrEnclaveLaunch) Plan(ctx context.Context, spec sidecar.EnclaveL
 	if review.ReserveMonth {
 		review.ReserveNanoUsd = 4_320_000_000
 	}
+	review.NeedsKey = self.needsKey
 	if self.badAmount {
 		review.ReserveNanoUsd++
 	}
@@ -103,12 +126,29 @@ func (self *testUrEnclaveLaunch) Launch(ctx context.Context, spec sidecar.Enclav
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+	key := &struct {
+		AuthKey string `json:"auth_key"`
+	}{}
+	if review.NeedsKey {
+		// step 7: the admitted incarnation's key, as the provisioner asks for it
+		command, err := sidecar.EnclaveIndexerKeyCommand(review.EnclaveId, nil)
+		if err != nil {
+			return err
+		}
+		body, err := self.keyRelay.RunAdminCommand(ctx, command)
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(body, key); err != nil {
+			return err
+		}
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if origin != sidecar.SidecarActConfirmed || (self.ask && !self.acknowledged) || review.EnclaveId != self.id || self.launched != nil {
 		return errors.New("unexpected launch")
 	}
-	self.launched = &review
+	self.launched, self.key = &review, key.AuthKey
 	return nil
 }
 
@@ -124,8 +164,10 @@ func (self *testUrEnclaveLaunch) result() (*sidecar.EnclaveLaunchReview, bool) {
 func (self *testUrEnclaveLaunch) daemon(t *testing.T) *testUrDaemon {
 	t.Helper()
 	self.id, self.networkId = sidecar.NewId(), sidecar.NewId()
+	self.keyRelay = sidecar.NewEnclaveKeyRelay(sidecar.DefaultSidecarSettings().Clock, self.keySettings)
 	return startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
 		methods := append(urEnclaveLaunchMethods(self), urEnclaveResolveMethods(self)...)
+		methods = append(methods, urEnclaveKeyMethods(self)...)
 		methods = append(methods, &sidecar.DaemonMethod{
 			Name: sidecar.DaemonMethodComputeDisclosureList,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {

@@ -8,7 +8,10 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"os"
 	"path"
+	"path/filepath"
+	"strconv"
 )
 
 // State belongs to one pipe, and never survives its closure.
@@ -164,4 +167,29 @@ func (self *gitPipeWorker) apply(request, reply *gitPipeFrame) error {
 		}
 	}
 	return errGitPipe
+}
+
+// Serves one worktree of the container whose root is root, "/" in the container itself, to the daemon's Git porcelain. A
+// clone's folder is made first.
+func serveGitContainerFolder(root string, dir string, create string, in io.Reader, out io.Writer) error {
+	dir, err := gitContainerDir(dir, &GitParsedArgs{})
+	if err != nil {
+		return errGitPipe
+	}
+	made, err := strconv.ParseBool(create)
+	if err != nil {
+		return errGitPipe
+	}
+	folder := filepath.Join(root, dir)
+	if made {
+		if err := os.MkdirAll(folder, 0o755); err != nil {
+			return errGitPipe
+		}
+	}
+	files, closeFiles, err := NewGitOsFileSystem(folder, nil)
+	if err != nil {
+		return errGitPipe
+	}
+	defer closeFiles()
+	return serveGitPipe(files, in, out)
 }

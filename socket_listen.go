@@ -910,14 +910,20 @@ func (self *SocketComponent) removeListener(listener *SocketListener) {
 // Re-derives every live stream's grant against the policy as it stands now (D-SOCK-14): the host calls this once a
 // newer verified state is installed, so a config change that drops a grant resets its streams.
 func (self *SocketComponent) PolicyChanged() {
-	policy, listeners := func() (SocketPolicy, []*SocketListener) {
+	_, policy, _ := self.current()
+	self.recheckListeners(policy)
+}
+
+// Holds every live listener and its streams to policy, nil for none.
+func (self *SocketComponent) recheckListeners(policy SocketPolicy) {
+	listeners := func() []*SocketListener {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		listeners := make([]*SocketListener, 0, len(self.listeners))
 		for listener := range self.listeners {
 			listeners = append(listeners, listener)
 		}
-		return self.policy, listeners
+		return listeners
 	}()
 	for _, listener := range listeners {
 		listener.recheck(policy)
@@ -1251,6 +1257,9 @@ func (self *SocketComponent) listenProgramSharePublish(ctx context.Context, host
 // name, which takes no other, store is listenStore's, the one way to evs/store, and programShare is
 // listenProgramSharePublish's, the one way to a programs- host.
 func (self *SocketComponent) listenAs(ctx context.Context, address *SocketAddress, settings *SocketListenSettings, allowShare bool, systemPublish bool, store *socketStoreListen, programShare *socketProgramShareListen) (*SocketListener, error) {
+	if err := self.checkNotStoreDialOnly(); err != nil {
+		return nil, err
+	}
 	if settings == nil {
 		settings = &SocketListenSettings{}
 	}

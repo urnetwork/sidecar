@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // What the holder of a store another device holds reports of it (§11.13.1's status row, GET /evs/v1/store/status; §5.4's
 // StoreBytes, CapBytes, DiskBytes, FreeBytes and Full): how a device that refused nothing itself says "Storage full on
@@ -139,6 +139,9 @@ func (self *storageRemoteStore) takeReport(status *SessionStoreStatus, err error
 func (self *storageRemoteStore) fillReport(state *SidecarStorageState) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if held := self.heldFormat2; held != nil && !self.closed {
+		state.Format2, state.Format2Purge, state.Format2Drop = held.On, held.Purge, held.Drop
+	}
 	last := self.report.last
 	if last == nil || self.closed {
 		return

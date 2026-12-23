@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -102,6 +104,9 @@ func TestMcpEnclaveBornReportIsBound(t *testing.T) {
 		"a read-only caller": func(scene *testMcpEnclaveScene, caller *ComputeCaller, report *EnclaveReadinessReport) {
 			caller.ReadOnly = true
 		},
+		"an agents' enclave's incarnation": func(scene *testMcpEnclaveScene, caller *ComputeCaller, report *EnclaveReadinessReport) {
+			caller.EnclaveIncarnation = true
+		},
 		"a person at the account": func(scene *testMcpEnclaveScene, caller *ComputeCaller, report *EnclaveReadinessReport) {
 			scene.accounts.ready(scene.request.NetworkId, false)
 		},
@@ -141,8 +146,13 @@ func TestMcpEnclaveADevicesLaunchDoesNotReportItself(t *testing.T) {
 		}
 		testEnclaveAdvanceMilestones(t, scene.orchestrator, status.Record, enclaveJoining)
 		_, report := testEnclaveReadiness(status.Record)
-		if _, err := scene.orchestrator.Ready(t.Context(), scene.runningCaller(), report); !errors.Is(err, ErrEnclaveInvalid) {
+		own := scene.runningCaller()
+		if _, err := scene.orchestrator.Ready(t.Context(), own, report); !errors.Is(err, ErrEnclaveConflict) {
 			t.Fatalf("agent-only %v: its own report answered %v", agentOnly, err)
+		}
+		own.EnclaveIncarnation = true
+		if _, err := scene.orchestrator.Ready(t.Context(), own, report); !errors.Is(err, ErrEnclaveInvalid) {
+			t.Fatalf("agent-only %v: an agents' enclave's own report answered %v", agentOnly, err)
 		}
 		scene.requireState("its own report", status.Record.Ref, enclaveJoining)
 	}
@@ -167,11 +177,17 @@ func TestMcpEnclaveReportsItsSuccessor(t *testing.T) {
 	_, report := testEnclaveReadiness(record)
 	own := *caller
 	own.SidecarId = successorSidecarId
-	if _, err := scene.orchestrator.Ready(t.Context(), &own, report); !errors.Is(err, ErrEnclaveInvalid) {
+	if _, err := scene.orchestrator.Ready(t.Context(), &own, report); !errors.Is(err, ErrEnclaveConflict) {
 		t.Fatalf("the successor's own report answered %v", err)
 	}
-	if kind, err := scene.broker.agentReport(t.Context(), caller, ref); err != nil || kind != enclaveAgentReportSuccessor {
-		t.Fatalf("the running incarnation's report is %v, %v", kind, err)
+	for _, c := range []struct {
+		ref       EnclaveIncarnation
+		replacing bool
+	}{{ref: ref, replacing: true}, {ref: running}, {ref: EnclaveIncarnation{NetworkId: ref.NetworkId, EnclaveId: ref.EnclaveId, Incarnation: 2}},
+		{ref: EnclaveIncarnation{NetworkId: sidecar.NewId(), EnclaveId: ref.EnclaveId, Incarnation: 1}}} {
+		if replacing, err := scene.broker.replacing(t.Context(), c.ref); err != nil || replacing != c.replacing {
+			t.Fatalf("%+v replaces another: %v, %v", c.ref, replacing, err)
+		}
 	}
 	if _, err := scene.orchestrator.Ready(t.Context(), caller, report); err != nil {
 		t.Fatal(err)
@@ -183,6 +199,96 @@ func TestMcpEnclaveReportsItsSuccessor(t *testing.T) {
 	if row := scene.mcpStore.rows[ref.NetworkId]; row.EnclaveId != ref.EnclaveId || row.SidecarId != successorSidecarId {
 		t.Fatalf("the row names %+v after %+v", row, running)
 	}
+}
+
+// §51.6: the report that ends a replacement answers for it. While the predecessor cannot be removed, as beside its
+// interval meter's lease, or after a person attached, the answer is no success, and the running incarnation's repeat
+// finishes it. A repeat once ended the replacement never, and the network ran and paid for both.
+func TestMcpEnclaveSuccessorsReportEndsTheReplacement(t *testing.T) {
+	for _, attached := range []bool{false, true} {
+		scene, _ := newTestMcpEnclaveAgentScene(t)
+		authority := &testEnclaveBrokerAuthority{permitted: true}
+		broker, err := NewEnclaveBroker(scene.orchestrator, authority)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fixture := testEnclaveBrokerFixture(t, broker)
+		authority.caller, authority.network = fixture.sidecarId, fixture.networkId
+		scene.request.NetworkId = fixture.networkId
+		predecessor := scene.agentEnclave()
+		scene.mcpStore.rows[fixture.networkId].SidecarId = fixture.sidecarId
+		successor := scene.successor()
+		record, err := scene.orchestrator.Read(t.Context(), successor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		testEnclaveAdvanceMilestones(t, scene.orchestrator, record, enclaveJoining)
+		if attached {
+			if _, err := scene.broker.PersonAttached(t.Context(), fixture.networkId); err != nil {
+				t.Fatal(err)
+			}
+			scene.accounts.ready(fixture.networkId, false)
+		}
+		report := func() *httptest.ResponseRecorder {
+			return fixture.serve(http.MethodPost, "/v1/enclaves/"+sidecar.EvsKeyId(successor.EnclaveId)+"/provision", fixture.token(),
+				testEnclaveRouteBytes(t, &protocol.EnclaveProvisionRequest{Incarnation: 1, BootstrapSha256: record.BootstrapSha256[:],
+					Ready: &protocol.EnclaveReadyReport{Role: record.Role, HostKeyVerified: true, HarnessServing: true, CardsTakenOver: true}}), nil)
+		}
+		release := scene.holdLease(predecessor.EnclaveId)
+		requireComputeRefusal(t, report(), http.StatusServiceUnavailable, ComputeRefusalUnavailable)
+		scene.requireLive(predecessor, successor)
+		release()
+		if answer := report(); answer.Code != http.StatusOK {
+			t.Fatalf("attached %v: the repeat answered %d (%s)", attached, answer.Code, computeRefusalCodeOf(answer))
+		}
+		scene.requireLive(successor)
+		if row := scene.mcpStore.rows[fixture.networkId]; row.EnclaveId != successor.EnclaveId || row.PredecessorEnclaveId != (sidecar.Id{}) {
+			t.Fatalf("attached %v: the row after the replacement %+v", attached, row)
+		}
+		// nothing is left to end, so a running incarnation's report counts no more
+		requireComputeRefusal(t, report(), http.StatusBadRequest, ComputeRefusalInvalid)
+	}
+}
+
+// §51.6, R-ENC-11: an enclave a device launched holds none of its account's authority, in a network with no person
+// either. Its own call once launched a successor no one had signed for.
+func TestMcpEnclaveADevicesLaunchAuthorizesNoSuccessor(t *testing.T) {
+	scene, _ := newTestMcpEnclaveAgentScene(t)
+	scene.accounts.ready(scene.request.NetworkId, true)
+	status, err := scene.broker.Create(t.Context(), scene.launchArgs())
+	if err != nil {
+		t.Fatal(err)
+	}
+	scene.run(status.Record.Ref)
+	ref, launch := scene.successorLaunch()
+	if _, err := scene.broker.Successor(t.Context(), scene.runningCaller(), launch, sidecar.NewId()); !errors.Is(err, ErrMcpEnclaveInvalid) {
+		t.Fatalf("its successor: %v", err)
+	}
+	if record, err := scene.orchestrator.Read(t.Context(), ref); !errors.Is(err, ErrEnclaveNotFound) {
+		t.Fatalf("the successor's room %+v, %v", record, err)
+	}
+	scene.requireLive(status.Record.Ref)
+}
+
+// A repeated call names the same successor whole: its room joins as the sidecar the first call named, and the row
+// would once have followed a repeat's other one.
+func TestMcpEnclaveSuccessorKeepsItsSidecar(t *testing.T) {
+	scene, _ := newTestMcpEnclaveAgentScene(t)
+	running := scene.agentEnclave()
+	ref, launch := scene.successorLaunch()
+	caller, sidecarId := scene.runningCaller(), sidecar.NewId()
+	for range 2 {
+		if record, err := scene.broker.Successor(t.Context(), caller, launch, sidecarId); err != nil || record.Ref != ref {
+			t.Fatalf("the successor: %+v, %v", record, err)
+		}
+	}
+	if _, err := scene.broker.Successor(t.Context(), caller, launch, sidecar.NewId()); !errors.Is(err, ErrMcpEnclaveInvalid) {
+		t.Fatalf("the same successor as another sidecar: %v", err)
+	}
+	if row := scene.mcpStore.rows[ref.NetworkId]; row.SuccessorEnclaveId != ref.EnclaveId || row.SuccessorSidecarId != sidecarId {
+		t.Fatalf("the row names %+v", row)
+	}
+	scene.requireLive(running, ref)
 }
 
 // §51.6: a successor is launched by the running incarnation alone, on the exact bytes of its call, and by no approval,
@@ -205,6 +311,15 @@ func TestMcpEnclaveSuccessorIsTheRunningIncarnationsCall(t *testing.T) {
 			launch.Authorization = &EnclaveAuthorization{ApprovalId: sidecar.NewId()}
 			testPrepareEnclaveApproval(scene.t, launch)
 		},
+		"an agents' enclave's incarnation": func(scene *testMcpEnclaveScene, caller *ComputeCaller, launch *EnclaveLaunchRequest) {
+			caller.EnclaveIncarnation = true
+		},
+		"an admission with no consent": func(scene *testMcpEnclaveScene, caller *ComputeCaller, launch *EnclaveLaunchRequest) {
+			caller.Consented = false
+		},
+		"another member's charge": func(scene *testMcpEnclaveScene, caller *ComputeCaller, launch *EnclaveLaunchRequest) {
+			launch.Charge = &EnclaveChargeTerms{MemberId: sidecar.NewId(), CatalogVersion: 1, PriceRead: 1, CostPerHourNanoUsd: 1}
+		},
 		"a keeper": func(scene *testMcpEnclaveScene, caller *ComputeCaller, launch *EnclaveLaunchRequest) {
 			launch.Kept = true
 		},
@@ -221,6 +336,21 @@ func TestMcpEnclaveSuccessorIsTheRunningIncarnationsCall(t *testing.T) {
 			if _, err := scene.broker.Stop(scene.t.Context(), launch.NetworkId); err != nil {
 				scene.t.Fatal(err)
 			}
+		},
+		"the device that restarted it": func(scene *testMcpEnclaveScene, caller *ComputeCaller, launch *EnclaveLaunchRequest) {
+			running := scene.mcpStore.rows[launch.NetworkId].ref()
+			if _, err := scene.orchestrator.Stop(scene.t.Context(), running); err != nil {
+				scene.t.Fatal(err)
+			}
+			_, deviceId := scene.restart(running)
+			// the row names the incarnation the device signed for by that device
+			if status, err := scene.broker.Status(scene.t.Context(), launch.NetworkId); err != nil || status.Row.Incarnation != 2 ||
+				status.Row.SidecarId != deviceId {
+				scene.t.Fatalf("the row of the restarted enclave: %+v, %v", status, err)
+			}
+			ref := EnclaveIncarnation{NetworkId: launch.NetworkId, EnclaveId: launch.Spec.EnclaveId, Incarnation: 1}
+			caller.SidecarId, launch.SidecarId = deviceId, deviceId
+			launch.Spec = testEnclaveLaunchSpec(scene.t, ref, deviceId, launch.Role, scene.orchestrator.settings.Enclave.Formats)
 		},
 		"a person at the account": func(scene *testMcpEnclaveScene, caller *ComputeCaller, launch *EnclaveLaunchRequest) {
 			scene.accounts.ready(launch.NetworkId, false)

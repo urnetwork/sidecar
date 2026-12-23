@@ -120,6 +120,8 @@ type HarnessLaunchSpec struct {
 	attemptTest string
 	// Internal only, the plan's step this launch is of.
 	place *harnessStepPlace
+	// Internal only, an attempt that may take only what the first pass leaves of the hosts and of the budget.
+	helps bool
 	// Internal only, a later item's own copy of the run's checkpoint: its clone's folder, or a device's files.
 	itemDir   string
 	itemFiles *harnessWorkspaceRef
@@ -457,7 +459,7 @@ func (self *Harness) launchStep(ctx context.Context, parentId Id, spec *HarnessL
 		// nobody else writes in its copy, so there is no sibling to coordinate with
 		paths = nil
 	}
-	childSpec := &HarnessAgentSpec{laterStep: later, itemDir: spec.itemDir, attemptDir: spec.attemptDir, Test: spec.attemptTest, Deadline: spec.Deadline, Hedge: spec.Hedge, Name: spec.Name, Model: spec.Model, Profile: parent.profile, Tools: tools,
+	childSpec := &HarnessAgentSpec{laterStep: later || spec.helps, helps: spec.helps, itemDir: spec.itemDir, attemptDir: spec.attemptDir, Test: spec.attemptTest, Deadline: spec.Deadline, Hedge: spec.Hedge, Name: spec.Name, Model: spec.Model, Profile: parent.profile, Tools: tools,
 		Parent: &parent.id, Budget: budget, MaxTurnCount: spec.MaxTurnCount, Program: parent.spec.Program}
 	child, err := self.startAgent(ctx, childSpec, &harnessAgentStart{
 		reader: reader, step: step, place: spec.place, paths: paths, workspace: spec.Workspace, files: spec.itemFiles, parent: parent, depth: depth, taintReasons: taintReasons, marks: marks,
@@ -497,10 +499,10 @@ func (self *Harness) launchStep(ctx context.Context, parentId Id, spec *HarnessL
 	return child, nil
 }
 
-// Names a launched child in the tree. A step that moves starts beside the
-// parent's turn, whose path goes on from its own last node.
+// Names a launched child in the tree. A step that moves and an attempt on idle
+// cores start beside the parent's turn, whose path goes on from its own last node.
 func (self *harnessAgent) journalChild(ctx context.Context, entry *HarnessPiEntry, spec *HarnessLaunchSpec) error {
-	if spec.place != nil && len(spec.place.left) != 0 {
+	if spec.helps || spec.place != nil && len(spec.place.left) != 0 {
 		return self.appendJournalNode(ctx, entry, nil, false, "", nil)
 	}
 	return self.journalWith(ctx, entry, nil, false, "")

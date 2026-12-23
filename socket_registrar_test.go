@@ -1124,6 +1124,7 @@ func TestDefaultSocketSettingsMatchDesign(t *testing.T) {
 		ListenPositionWait:      2 * time.Second,
 		TicketKeyOverlap:        60 * time.Second,
 		ListenGrantLandTimeout:  30 * time.Second,
+		ListenDetailTimeout:     30 * time.Second,
 		ReceiverMaxStreams:      16,
 	}
 	got := *DefaultSidecarSettings().Sockets

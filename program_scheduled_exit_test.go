@@ -107,6 +107,43 @@ func TestScheduledApprovedDisclosureCoversItsRunsOnly(t *testing.T) {
 	}
 }
 
+// A schedule's approval names its agent's model and that provider's disclosure. The alternate the person named for the
+// model serves their other runs, and a run of the schedule neither moves nor hedges to it (§29.10, D-PAR-8).
+func TestScheduledRunTakesNoAlternate(t *testing.T) {
+	world := newTestAlternateWorld(t)
+	run, request := testScheduledDisclosureAgent(t, world, 2)
+	const alternate = "saygm-glm-5.2-off"
+	world.acks.acknowledge("inference:saygm", 1)
+	world.key.read.Key.Alternates = map[string][]string{request.Model: {alternate}}
+	primary, err := world.router.brokerCatalog(t.Context()).Resolve(request.Model, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if route := world.router.nextAlternate(t.Context(), primary, nil); route == nil || route.Name != alternate {
+		t.Fatalf("a run of no schedule has the alternate %+v", route)
+	}
+	ctx := run.modelContext(t.Context(), request.Model)
+	if err := world.router.Check(ctx, request); err != nil {
+		t.Fatal("the scheduled model itself", err)
+	}
+	if route := world.router.nextAlternate(ctx, primary, nil); route != nil {
+		t.Fatalf("a scheduled run may move to %s", route.Name)
+	}
+	moved := *request
+	moved.alternate = &inferAlternate{name: alternate}
+	events, err := world.router.Infer(ctx, &moved)
+	if events != nil {
+		t.Fatal("a scheduled call reached the alternate")
+	}
+	if refused := testInferErrorOf(t, err, InferErrorDisclosureRequired); refused.DisclosureId != "inference:saygm" ||
+		refused.Reason != InferDisclosureReasonUnacknowledged {
+		t.Fatalf("the move was refused as %+v, want for the disclosure the schedule's approval does not name", refused)
+	}
+	if world.dispatched() != 0 || len(world.asker.asked()) != 0 {
+		t.Fatal("a refused move reached a provider or a person")
+	}
+}
+
 // A helper cannot lend its newer disclosure to the first agent or
 // hide a change in the first agent's own signed row during revalidation.
 func TestScheduledDisclosureSameModel(t *testing.T) {

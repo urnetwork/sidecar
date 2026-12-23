@@ -84,9 +84,10 @@ func (self *recordEvsBodyReads) close() {
 
 // ReadBody, from the walk the fetch holds where that gives the body.
 func (self *recordEvsBodyReads) ReadBody(ctx context.Context, repoId Id, writerSidecarId Id, version uint64, path string) (*Blob, error) {
-	if held, segments := self.take(recordStreamKey{repoId: repoId, writerSidecarId: writerSidecarId}, version); held != nil {
+	key := recordStreamKey{repoId: repoId, writerSidecarId: writerSidecarId}
+	if held, segments := self.take(key, version); held != nil {
 		body := &recordStreamBodyRead{version: version, path: path, held: held, segments: segments}
-		err := self.readBody(ctx, repoId, writerSidecarId, body)
+		err := self.readBody(ctx, key, body)
 		if err == nil {
 			self.hold(body.walk, body.segments)
 			return body.content, nil
@@ -98,7 +99,7 @@ func (self *recordEvsBodyReads) ReadBody(ctx context.Context, repoId Id, writerS
 		}
 	}
 	body := &recordStreamBodyRead{version: version, path: path}
-	if err := self.readBody(ctx, repoId, writerSidecarId, body); err != nil {
+	if err := self.readBody(ctx, key, body); err != nil {
 		body.segments.close()
 		return nil, err
 	}

@@ -20,9 +20,11 @@ type EnclaveTools struct {
 	place      *enclaveSettingsPlace
 	scope      *MemberTeamScope
 	run, agent Id
-	live       func(context.Context) bool
-	taint      func(context.Context, RunTaintReason) error
-	lock       sync.Mutex
+	// What a create would save the asking agent's plan, in the agent's words.
+	proposal string
+	live     func(context.Context) bool
+	taint    func(context.Context, RunTaintReason) error
+	lock     sync.Mutex
 }
 
 // Pin the same untagged member and device for the lifetime of one
@@ -208,7 +210,7 @@ func (self *EnclaveTools) Cards(ctx context.Context, name string) ([]*EnclaveToo
 		}
 		file := read.File
 		card := &EnclaveSummary{EnclaveId: file.EnclaveId, Name: file.Name, Role: "agents", Shape: file.Shape, Provider: file.Provider,
-			Label: file.Label, Egress: file.Egress, State: "unavailable"}
+			Label: file.Label, Egress: file.cardEgress(self.core.enclaveCardAcl()), State: "unavailable"}
 		if file.Provider == EnclaveProviderCathedral {
 			card.Label = ""
 		}

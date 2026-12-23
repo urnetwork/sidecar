@@ -107,13 +107,17 @@ func urEnclaveSummaryLines(card *sidecar.EnclaveSummary) []string {
 	if card.Keeper != nil {
 		keeper = card.Keeper.String()
 	}
-	return []string{
+	lines := []string{
 		fmt.Sprintf("%s (%s), incarnation %d, %s", value(card.Name), card.EnclaveId, card.Incarnation, state),
 		fmt.Sprintf("  Role %s, address %s, private name %s", value(card.Role), value(card.Address), value(card.PrivateName)),
 		fmt.Sprintf("  Shape %s, provider %s, %s", value(card.Shape), value(card.Provider), protection),
 		fmt.Sprintf("  Price %s, egress %s, keeper %s", price, value(card.Egress), keeper),
 		"  Disclosure " + value(card.Disclosure),
 	}
+	for _, on := range card.Waits {
+		lines = append(lines, "  Waits for "+value(on))
+	}
+	return lines
 }
 
 // A show must name exactly one saved enclave, even if its provider is down.

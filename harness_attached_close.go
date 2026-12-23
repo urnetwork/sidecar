@@ -37,9 +37,16 @@ func (self *AttachedHarnessHost) closeIneligible(ctx context.Context, vault *att
 	}
 	var failed error
 	for _, held := range row.tasks {
-		if held.started {
+		if held.extra != nil && held.extra.ending != nil {
+			// it ended before the policy did, and its thread is still to say how
+			continue
+		}
+		switch {
+		case held.started && held.extra != nil && held.extra.session != nil:
+			self.endWithLock(ctx, row, held, attachedPolicyEnding(cause))
+		case held.started:
 			failed = errors.Join(failed, self.endRefused(ctx, vault, row, held, cause))
-			if row.codex != nil && row.session.Path == "app-server" {
+			if held.extra == nil && row.codex != nil && row.session.Path == "app-server" {
 				row.codex.leaving = true
 			}
 		}

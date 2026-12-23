@@ -202,6 +202,8 @@ type BridgeEgressPolicy struct {
 	// does not bind, which §17.9's verify row alarms on
 	principalVerifiedCount atomic.Uint64
 	principalMismatchCount atomic.Uint64
+	// why the last delegation presented did not check, for the host's own log (noteSshRefusal); nil before one
+	principalRefusal atomic.Pointer[string]
 
 	// which forwarding Delegation's key admitted a principal (bridge_principal.go)
 	forwardPrincipals bridgeForwardPrincipals
@@ -285,8 +287,12 @@ func (self *BridgeEgressPolicy) FriendsAndFamilyEgress() bool {
 // connect.EgressHook: decides one flow by the published state. See the file's comment.
 func (self *BridgeEgressPolicy) ResolveEgress(flow *connect.EgressFlow) connect.EgressDecision {
 	var reachEvent BridgeReachEvent
-	decision := self.resolveEgress(self.state.Load(), flow, &reachEvent)
+	state := self.state.Load()
+	decision := self.resolveEgress(state, flow, &reachEvent)
 	self.noteEgressReach(&reachEvent)
+	if decision.Verdict != connect.EgressVerdictLocalTcp {
+		self.noteSshRefusal(state, flow, false)
+	}
 	return decision
 }
 

@@ -148,7 +148,7 @@ func ProgramCommunityReaders(devices *ProgramCommunityDevices) []*ProgramCommuni
 		reader := &ProgramCommunityReader{SidecarId: sidecarId, Holder: holder}
 		if configRowEnclave(row) {
 			admission, ok := ConfigRowEnclaveAdmission(row)
-			if !ok || !admission.Agents || admission.MemberId != memberId || row.GetCapabilities() != configCapabilityEnclave ||
+			if !ok || !admission.Agents || admission.MemberId != memberId || !configRowAgentsShape(row) ||
 				!bytes.Equal(row.GetSponsor(), memberId[:]) || devices.EnclaveVault == nil || !devices.EnclaveVault(sidecarId, memberId) {
 				continue
 			}

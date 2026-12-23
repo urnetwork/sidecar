@@ -851,8 +851,8 @@ func (self *AttestCollateralClient) Get(ctx context.Context, ref *AttestCollater
 	var cacheItem *AttestCollateralItem
 	if self.cacheBase == nil {
 		cacheErr = attestCollateralRefusal(ref, AttestCollateralCheckUnavailable, "no cache")
-	} else if answer, err := self.fetchCache(ctx, ref); err != nil {
-		cacheErr = attestCollateralRefusal(ref, AttestCollateralCheckUnavailable, "the cache gave none: %s", err)
+	} else if answer, err := self.fetched(ctx, ref, self.fetchCache); err != nil {
+		cacheErr = attestCollateralRefusal(ref, AttestCollateralCheckUnavailable, "the cache gave none: %w", err)
 	} else if cacheItem, err = self.verify(ctx, ref, answer, policy, now); err != nil {
 		cacheErr = err
 		cacheItem = nil
@@ -863,8 +863,8 @@ func (self *AttestCollateralClient) Get(ctx context.Context, ref *AttestCollater
 	if cacheItem == nil || self.current(cacheItem, policy, now) != nil || self.wantsOwn(cacheItem, now) {
 		if self.egress == nil {
 			ownErr = attestCollateralRefusal(ref, AttestCollateralCheckUnavailable, "no egress of its own")
-		} else if answer, err := self.fetchOwn(ctx, ref); err != nil {
-			ownErr = attestCollateralRefusal(ref, AttestCollateralCheckUnavailable, "its own fetch gave none: %s", err)
+		} else if answer, err := self.fetched(ctx, ref, self.fetchOwn); err != nil {
+			ownErr = attestCollateralRefusal(ref, AttestCollateralCheckUnavailable, "its own fetch gave none: %w", err)
 		} else if ownItem, err := self.verify(ctx, ref, answer, policy, now); err != nil {
 			ownErr = err
 		} else {
@@ -872,8 +872,9 @@ func (self *AttestCollateralClient) Get(ctx context.Context, ref *AttestCollater
 		}
 	}
 	if len(candidates) == 0 {
-		// the cache's copy that arrived and failed says more than an egress that gave nothing
-		if AttestCollateralCheckOf(cacheErr) != AttestCollateralCheckUnavailable || ownErr == nil {
+		// the cache's copy that arrived and failed says more than an egress that gave nothing, and so does a cache that
+		// gave none where the device has no egress
+		if AttestCollateralCheckOf(cacheErr) != AttestCollateralCheckUnavailable || ownErr == nil || self.cacheBase != nil && self.egress == nil {
 			return nil, cacheErr
 		}
 		return nil, ownErr
@@ -1011,8 +1012,6 @@ func (self *AttestCollateralClient) verify(ctx context.Context, ref *AttestColla
 // The cache's copy: GET <broker>/v1/collateral/<vendor>/<item>?<query> with no credential, the route taking none, and
 // none of the cache's own time read.
 func (self *AttestCollateralClient) fetchCache(ctx context.Context, ref *AttestCollateralRef) (*attestCollateralAnswer, error) {
-	ctx, cancel := self.bounded(ctx)
-	defer cancel()
 	target := *self.cacheBase
 	target.Path = ref.Path()
 	target.RawQuery = ref.RawQuery()
@@ -1032,8 +1031,6 @@ func (self *AttestCollateralClient) fetchCache(ctx context.Context, ref *AttestC
 
 // The device's own copy, through its auto egress.
 func (self *AttestCollateralClient) fetchOwn(ctx context.Context, ref *AttestCollateralRef) (*attestCollateralAnswer, error) {
-	ctx, cancel := self.bounded(ctx)
-	defer cancel()
 	request, err := ref.VendorRequest(self.settings)
 	if err != nil {
 		return nil, err
@@ -1064,14 +1061,12 @@ func (self *AttestCollateralClient) gceEndorsement(ctx context.Context, cpu stri
 	if err != nil {
 		return refuse(err)
 	}
-	ctx, cancel := self.bounded(ctx)
-	defer cancel()
 	request, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		return refuse(errors.New("the settings' location is no url"))
 	}
 	var endorsement []byte
-	err = self.exchangeVendor(ctx, request, func(response *http.Response) error {
+	read := func(response *http.Response) error {
 		if response.StatusCode != http.StatusOK {
 			return fmt.Errorf("status %d", response.StatusCode)
 		}
@@ -1085,8 +1080,10 @@ func (self *AttestCollateralClient) gceEndorsement(ctx context.Context, cpu stri
 		}
 		endorsement = body
 		return nil
-	})
-	if err != nil {
+	}
+	if _, err := waitForWork(ctx, self.clock, self.recordsWait(), func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, self.exchangeVendor(ctx, request, read)
+	}); err != nil {
 		return refuse(err)
 	}
 	return endorsement, nil
@@ -1168,12 +1165,22 @@ func (self *AttestCollateralClient) answer(ref *AttestCollateralRef, response *h
 	return &attestCollateralAnswer{body: body, header: header, fromCache: fromCache}, nil
 }
 
-// ctx bounded by CollateralFetchTimeout, where it is positive.
-func (self *AttestCollateralClient) bounded(ctx context.Context) (context.Context, context.CancelFunc) {
-	if self.settings.CollateralFetchTimeout <= 0 {
-		return context.WithCancel(ctx)
+// The verification's call waits for the maker's records at most CollateralFetchTimeout (K-2).
+func (self *AttestCollateralClient) recordsWait() *HarnessWait {
+	timeout := self.settings.CollateralFetchTimeout
+	if timeout <= 0 {
+		timeout = DefaultAttestSettings().CollateralFetchTimeout
 	}
-	return context.WithTimeout(ctx, self.settings.CollateralFetchTimeout)
+	return &HarnessWait{Row: "K-2", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall,
+		On: "the maker's records of the TEE's hardware", Deadline: self.clock.Now().Add(timeout)}
+}
+
+// One fetch's answer, waited for as the maker's records are.
+func (self *AttestCollateralClient) fetched(ctx context.Context, ref *AttestCollateralRef,
+	fetch func(ctx context.Context, ref *AttestCollateralRef) (*attestCollateralAnswer, error)) (*attestCollateralAnswer, error) {
+	return waitForWork(ctx, self.clock, self.recordsWait(), func(ctx context.Context) (*attestCollateralAnswer, error) {
+		return fetch(ctx, ref)
+	})
 }
 
 // Whether cert's SHA-256 is one of hashes, lowercase hex.
@@ -1437,7 +1444,7 @@ func attestVerifyIntelRootCaCrl(ctx context.Context, client *AttestCollateralCli
 	}
 	identity, err := client.Get(ctx, identityRef, policy)
 	if err != nil {
-		return nil, attestCollateralRefusal(ref, AttestCollateralCheckRoot, "no verified root to check it under: %s", err)
+		return nil, attestCollateralRefusal(ref, AttestCollateralCheckRoot, "no verified root to check it under: %w", err)
 	}
 	root := identity.Chain[len(identity.Chain)-1]
 	crl, err := attestVerifyCrl(ref, answer.body, root)
@@ -1503,7 +1510,7 @@ func attestVerifyAmdVcek(ctx context.Context, client *AttestCollateralClient, re
 	}
 	chain, err := client.Get(ctx, chainRef, policy)
 	if err != nil {
-		return nil, attestCollateralRefusal(ref, AttestCollateralCheckRoot, "no verified ASK to check it under: %s", err)
+		return nil, attestCollateralRefusal(ref, AttestCollateralCheckRoot, "no verified ASK to check it under: %w", err)
 	}
 	vcek, err := x509.ParseCertificate(answer.body)
 	if err != nil {
@@ -1583,7 +1590,7 @@ func attestVerifyAmdCrl(chainItem string) func(ctx context.Context, client *Atte
 		}
 		chain, err := client.Get(ctx, chainRef, policy)
 		if err != nil {
-			return nil, attestCollateralRefusal(ref, AttestCollateralCheckRoot, "no verified ARK to check it under: %s", err)
+			return nil, attestCollateralRefusal(ref, AttestCollateralCheckRoot, "no verified ARK to check it under: %w", err)
 		}
 		ark := chain.Certificates[len(chain.Certificates)-1]
 		crl, err := attestVerifyCrl(ref, answer.body, ark)
