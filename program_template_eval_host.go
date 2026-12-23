@@ -14,6 +14,7 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"sync"
 	"time"
 )
 
@@ -24,58 +25,106 @@ var (
 	_ programTemplateDraftProvider = (*programTemplateNative)(nil)
 )
 
-// What the evaluation read last of the repository's history.
+// One commit of the repository's history as an evaluation read it. Nothing changes it.
 type programTemplateEvalTree struct {
-	at    string
-	modes *programTemplateTree
-	texts map[string]string
+	at        string
+	modes     *programTemplateTree
+	texts     map[string]string
+	byteCount int64
 }
 
-// Reads a commit of the default branch once for the calls that follow each other on it.
-func (self *programTemplateNativeRun) evalAt(ctx context.Context, commit string) error {
+// The commits an evaluation read last, the newest at the end: together no more than one tree may hold, or the last
+// alone. A task's base commit is read by every run on it. Safe for concurrent use.
+type programTemplateEvalTrees struct {
+	stateLock sync.Mutex
+	held      []*programTemplateEvalTree
+}
+
+// The commit's tree, by read where it is not held. Those that ask at the same time wait for one reading.
+func (self *programTemplateEvalTrees) at(commit string, maxByteCount int64, read func() (*programTemplateEvalTree, error)) (*programTemplateEvalTree, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if i := slices.IndexFunc(self.held, func(tree *programTemplateEvalTree) bool { return tree.at == commit }); 0 <= i {
+		tree := self.held[i]
+		self.held = append(slices.Delete(self.held, i, i+1), tree)
+		return tree, nil
+	}
+	tree, err := read()
+	if err != nil {
+		return nil, err
+	}
+	self.held = append(self.held, tree)
+	total := int64(0)
+	for i := len(self.held) - 1; 0 <= i; i-- {
+		if total += self.held[i].byteCount; maxByteCount < total && i < len(self.held)-1 {
+			self.held = slices.Delete(self.held, 0, i+1)
+			break
+		}
+	}
+	return tree, nil
+}
+
+// The commit read last, nil before the first.
+func (self *programTemplateEvalTrees) last() *programTemplateEvalTree {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if len(self.held) == 0 {
+		return nil
+	}
+	return self.held[len(self.held)-1]
+}
+
+// Reads a commit of the default branch once for the runs on it.
+func (self *programTemplateNativeRun) evalAt(ctx context.Context, commit string) (*programTemplateEvalTree, error) {
 	if self.closed || self.sandbox == nil || commit == "" {
-		return ErrProgramStandingNotCovered
+		return nil, ErrProgramStandingNotCovered
 	}
-	if self.evals.at == commit {
-		return ctx.Err()
-	}
-	tree, err := self.native.repositories.tree(ctx, self.place, commit)
-	if err != nil {
-		return err
-	}
-	texts, err := self.native.repositories.texts(ctx, self.place, tree, tree.names())
-	if err != nil {
-		return err
-	}
-	self.evals = programTemplateEvalTree{at: commit, modes: tree, texts: texts}
-	return nil
+	tree, err := self.evals.at(commit, self.sandbox.settings.TemplateTreeMaxByteCount, func() (*programTemplateEvalTree, error) {
+		tree, err := self.native.repositories.tree(ctx, self.place, commit)
+		if err != nil {
+			return nil, err
+		}
+		texts, err := self.native.repositories.texts(ctx, self.place, tree, tree.names())
+		if err != nil {
+			return nil, err
+		}
+		read := &programTemplateEvalTree{at: commit, modes: tree, texts: texts}
+		for name, text := range texts {
+			read.byteCount += int64(len(name) + len(text))
+		}
+		return read, nil
+	})
+	return tree, cmp.Or(err, ctx.Err())
 }
 
 // See templateEvalRooms.
 func (self *programTemplateNativeRun) EvalTree(ctx context.Context, commit string) (map[string]string, error) {
-	if err := self.evalAt(ctx, commit); err != nil {
+	tree, err := self.evalAt(ctx, commit)
+	if err != nil {
 		return nil, err
 	}
-	return maps.Clone(self.evals.texts), nil
+	return maps.Clone(tree.texts), nil
 }
 
 // See templateEvalRooms.
 func (self *programTemplateNativeRun) EvalCheck(ctx context.Context, tree map[string]string, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) ([]byte, int, error) {
-	if self.closed || self.sandbox == nil || self.tree == nil || self.evals.modes == nil {
+	read := self.evals.last()
+	if self.closed || self.sandbox == nil || self.tree == nil || read == nil {
 		return nil, 0, ErrProgramStandingNotCovered
 	}
 	base := self.tree
-	self.tree = self.evals.modes
+	self.tree = read.modes
 	defer func() { self.tree = base }()
 	return self.check(ctx, tree, check, pin, env)
 }
 
 // See templateEvalRooms. The checkout's home, which a room gets a copy of, holds what the suites fetched and built.
 func (self *programTemplateNativeRun) EvalRoom(ctx context.Context, guest Id, slot int, commit string, env map[string]string) (*programTemplateRoom, error) {
-	if err := self.evalAt(ctx, commit); err != nil {
+	tree, err := self.evalAt(ctx, commit)
+	if err != nil {
 		return nil, err
 	}
-	return self.sandbox.openRoom(ctx, guest, slot, self.evals.texts, self.evals.modes, env)
+	return self.sandbox.openRoom(ctx, guest, slot, tree.texts, tree.modes, env)
 }
 
 // See templateEvalRooms.
@@ -116,8 +165,10 @@ func (self *programTemplateNativeRun) EvalKeep(ctx context.Context, files map[st
 }
 
 // The run's authority for a step inside the enclave's rooms, proved at most ProofMaxAge ago. The age counts from before
-// the proof was read. The calls come one at a time.
+// the proof was read. Those that ask at the same time wait for one proof.
 func (self *programTemplateRun) evalProved(ctx context.Context) error {
+	self.proofLock.Lock()
+	defer self.proofLock.Unlock()
 	now := clockOrReal(self.clock).Now()
 	if age := now.Sub(self.proved); !self.closed && !self.proved.IsZero() && 0 <= age && age < self.settings.templateEval().ProofMaxAge {
 		return ctx.Err()

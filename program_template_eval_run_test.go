@@ -45,6 +45,14 @@ func (self *templateEvalTestRooms) EvalCheck(ctx context.Context, tree map[strin
 		self.t.Errorf("a check ran as %+v", check)
 	}
 	self.checks++
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		// the hidden tests are laid out where no agent's room is left
+		if len(self.trees) != 0 {
+			self.t.Errorf("a suite ran with %d rooms open", len(self.trees))
+		}
+	}()
 	exit, output := 0, strings.Builder{}
 	for name, passed := range templateEvalTestSuites(tree) {
 		name, action := strings.ReplaceAll(name, "/", "."), "pass"

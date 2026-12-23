@@ -9,6 +9,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"sync"
 	"time"
 )
 
@@ -166,6 +167,7 @@ type programTemplateRun struct {
 	attempts int
 	// When an evaluation's authority was last proved, on the scheduler's clock (program_template_eval_host.go).
 	clock     Clock
+	proofLock sync.Mutex
 	proved    time.Time
 	witnessed bool
 	finished  bool
