@@ -70,6 +70,9 @@ func (self *harnessAgent) rankWork(work *harnessHostWork) {
 	if rank.later && work.rank < harnessHostLater {
 		work.rank = harnessHostLater
 	}
+	if self.spec != nil && self.spec.helps {
+		work.rank = harnessHostHelp
+	}
 }
 
 // Admits one call to the device's own model, whichever part of the agent makes it: a turn, the review of its result, a
