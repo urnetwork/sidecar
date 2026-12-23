@@ -3071,7 +3071,7 @@ The events are Pi's, so a component that renders a Pi or PiG session renders the
 
 **Delivery.** The sdk passes each event as a JSON string to a gomobile listener (`SidecarHarnessListener.OnEvent(json)`); the CLI renders them (7.11) or prints them raw with `ur harness --json`; RPC mode writes them as JSON lines (7.10). Text deltas are batched to at most 30 events a second per agent, so a phone's UI thread is not flooded; `message_end` carries the whole message, so a dropped update loses nothing. A tool result whose `details` carry `keep: false` (web search, §21.6) is held in memory only and never written to the app's own storage.
 
-**ur.io's dialogs (settled for the build, 2026-12-22).** The bot tab draws an agent's waiting dialogs from the agent itself (`harness_agents` lists them), never from an event's words, so a page that reloads shows them again. `select`, `confirm` and `input` are answered with `harness_respond_ui` to the agent that asked and no other. A continuation's confirmation stays with the apps' native review, and the page's own Harness has no `connect` handler, so both are refused there. A `disclosure` card shows §2.8's whole text, read with `disclosure_list` from the newest verified policy in the page's language; "I have read this" sends `disclosure_ack` with the digest of exactly the text shown, and a text that moved since answers `changed`, records nothing and is shown anew. A `ui_response` still only declines one. The page acknowledges as any of the member's approval-capable devices does ([owner decision 794](DESIGN.md#od-794)), and a Worker that takes the network over is never sent an acknowledgment again.
+**ur.io's dialogs (settled for the build, 2026-12-22).** The bot tab draws an agent's waiting dialogs from the agent itself (`harness_agents` lists them), never from an event's words, so a page that reloads shows them again. `select`, `confirm` and `input` are answered with `harness_respond_ui` to the agent that asked and no other. A continuation's confirmation stays with the apps' native review, and the page's own Harness has no `connect` handler, so both are refused there. A `disclosure` card shows §2.8's whole text, read with `disclosure_list` from the newest verified policy in the page's language; "I have read this" sends `disclosure_ack` with the digest of exactly the text shown, and a text that moved since answers `changed`, records nothing and is shown anew; a version newer than the one they acknowledged or opened is marked as changed. A `ui_response` still only declines one. The page acknowledges as any of the member's approval-capable devices does ([owner decision 794](DESIGN.md#od-794)), and a Worker that takes the network over is never sent an acknowledgment again.
 
 ### 7.7 Sessions and the record
 
@@ -15628,11 +15628,16 @@ value     goes from the frame to its own Worker's Sidecar and nowhere else: neve
 submit    takes this browser's own presence key (DESIGN §16.7), whose ceremony runs in the top-level page on the
           person's click, as every ceremony of the page's does; what it signs binds the request and how each
           value may be kept, never a value or a digest of one
+retry     as at the console, a ceremony that fails, runs out or is dismissed sends nothing and declines nothing: the
+          fields are cleared, the dialog says that nothing was sent and asks again, until the call expires
+cancel    the dialog's own Cancel alone declines, while a ceremony is under way too, which then signs nothing. The
+          page's Cancel beside its passkey button ends that ceremony, never the call
 ready     only while the page stands as the member's own approval-capable device and this browser holds a live
           presence key; otherwise the call is refused at once and names a device that can answer. The bot tab
           offers to set the key up
-ends      with the page's admission, its sign-out, its Worker or the frame: the fields are cleared, and the call
-          reads declined
+ends      with the page's admission, its sign-out, its Worker or the frame: the fields are cleared, what the page's
+          runs held for reuse is erased, and the call reads declined, its record saying `ended` (§37.17), since the
+          person declined nothing
 ```
 
 ### 37.16 Filling, and `ur bash`
