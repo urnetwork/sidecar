@@ -117,7 +117,7 @@ func TestHarnessLaterChildUndoesUnfinishedWork(t *testing.T) {
 			}
 		}
 		world.journal.stateLock.Unlock()
-		if want := "ur/" + child.run.Id().String() + "/tried/1"; late != slices.Equal(branches, []string{want}) {
+		if want := "ur/" + threadReviewId(child.run.Id()) + "/tried/1"; late != slices.Equal(branches, []string{want}) {
 			t.Fatalf("late %t kept the branches %v", late, branches)
 		}
 		if sample.copy {

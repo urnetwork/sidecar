@@ -7,6 +7,7 @@ package sidecar
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -247,6 +248,12 @@ func (self *harnessAgent) outputFiles() (map[string][]byte, error) {
 	return files, nil
 }
 
+// One of the run's own branches. The compact run id leaves the ur/<sidecar id> namespace to the devices' own refs (§36.7).
+func (self *harnessAgent) passBranch(name string) string {
+	id := self.run.Id()
+	return "ur/" + hex.EncodeToString(id[:]) + "/" + name
+}
+
 // Record a private native checkpoint in the same durable session that stores
 // the run on EVS. The separate leaf never becomes part of a model request.
 func (self *harnessAgent) checkpointOutputs(ctx context.Context, branch string, files map[string][]byte) (string, error) {
@@ -315,7 +322,7 @@ func (self *harnessAgent) checkFirstPass(ctx context.Context, report string) err
 	if err != nil {
 		return err
 	}
-	branch := fmt.Sprintf("ur/%s/first", self.run.Id())
+	branch := self.passBranch("first")
 	if d.notified {
 		branch += fmt.Sprintf("-%d", reading.Revision)
 	}
@@ -444,7 +451,7 @@ func (self *harnessAgent) deliverPartial(ctx context.Context) error {
 	}
 	if 0 < len(files) {
 		result.Checks = "passed"
-		result.Branch = fmt.Sprintf("ur/%s/partial-%d", self.run.Id(), reading.Revision)
+		result.Branch = self.passBranch(fmt.Sprintf("partial-%d", reading.Revision))
 		// The steps passed alone, not merged and checked together, so this names no commit of the checkout.
 		checkpoint, err := self.journalOutputs(ctx, harnessCheckedFiles{Branch: result.Branch, Files: files})
 		if err != nil {
@@ -829,13 +836,13 @@ func (self *harnessAgent) settleLater(ctx context.Context, checks harnessOutcome
 		// object references unique without overwriting an earlier branch.
 		ordinal = int(self.deadlineSnapshot(self.harness.clock.Now()).Revision) + d.laterActive
 	}
-	branch := fmt.Sprintf("ur/%s/tried/%d", self.run.Id(), ordinal)
+	branch := self.passBranch(fmt.Sprintf("tried/%d", ordinal))
 	if d.checkout != nil && checks.status == "passed" {
 		if !slice || self.deadlineSnapshot(self.harness.clock.Now()).Phase == "stop" {
 			checks.status = "failed"
 			result.Detail = "Offer this change separately. It needs a single verified slice before the limit."
 		} else {
-			branch = fmt.Sprintf("ur/%s/later/%d", self.run.Id(), ordinal)
+			branch = self.passBranch(fmt.Sprintf("later/%d", ordinal))
 		}
 	}
 	checkpoint, err := self.checkpointOutputs(ctx, branch, files)

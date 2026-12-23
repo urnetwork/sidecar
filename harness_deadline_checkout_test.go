@@ -121,7 +121,7 @@ func TestHarnessDeadlineCheckoutOriginalGate(t *testing.T) {
 		t.Fatalf("stable tree refused %+v", checks)
 	}
 	c := agent.delivery.checkout
-	branch := "ur/" + agent.run.Id().String() + "/first"
+	branch := agent.passBranch("first")
 	if _, err := agent.checkpointOutputs(ctx, branch, nil); err != nil || c.candidate != strings.Repeat("e", 40) {
 		t.Fatalf("branch %q, commit %q: %v", branch, c.candidate, err)
 	}
