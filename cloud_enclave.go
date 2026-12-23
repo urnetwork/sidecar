@@ -647,8 +647,7 @@ func (self *CloudEnclaveProvider) NewBootstrap(args *CloudEnclaveBootstrapArgs) 
 		return nil, nil, fmt.Errorf("%w: %w", ErrCloudEnclaveInvalid, err)
 	}
 	if image.ShieldedVm && self.settings.Release == nil {
-		// Google's SEV-SNP machines alone run it, and their evidence passes only beside the release's signed measurements
-		return nil, nil, cloudRefusal(CloudCodeEvidence, "this device has no signed measurements of the enclave image on Google Cloud's AMD machines, which their evidence is checked by")
+		return nil, nil, cloudReleaseSourceRefusal()
 	}
 	nonce, err := self.args.Verifier.Nonce()
 	if err != nil {

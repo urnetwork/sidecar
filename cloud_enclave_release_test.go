@@ -308,6 +308,26 @@ func TestCloudEnclaveShieldedImageNeedsRelease(t *testing.T) {
 	if _, _, err := world.provider.NewBootstrap(args); err != nil {
 		t.Fatalf("an image pinned on TDX too: %v", err)
 	}
+
+	// that image still boots on no SEV-SNP machine here, so none is made for it
+	run := &cloudCreateRun{wizard: &CloudWizard{args: &CloudWizardArgs{Enclaves: world.provider}}}
+	record := func(machineType string) *CloudStackRecord {
+		return &CloudStackRecord{Cloud: CloudGcp, Kind: CloudKindAgentsEnclave, MachineType: machineType}
+	}
+	amd := record("n2d-standard-2")
+	if err := run.makeEnclaveBootstrap(amd); CloudErrorCode(err) != CloudCodeEvidence || amd.Bootstrap != nil || amd.EnclaveId != nil {
+		t.Fatalf("an SEV-SNP machine with no release source: %+v, %v", amd, err)
+	}
+	intel := record("c3-standard-4")
+	if err := run.makeEnclaveBootstrap(intel); err != nil || intel.Bootstrap == nil {
+		t.Fatalf("a TDX machine with no release source: %+v, %v", intel, err)
+	}
+	world.settings.Release = func(ctx context.Context, version string) (*CloudReleaseFiles, *CloudReleaseKeys, error) {
+		return world.release.files, world.release.keys, nil
+	}
+	if err := run.makeEnclaveBootstrap(amd); err != nil || amd.Bootstrap == nil {
+		t.Fatalf("an SEV-SNP machine with a release source: %+v, %v", amd, err)
+	}
 }
 
 // The Shielded VM form is Google Cloud's alone, and is a profile of SEV-SNP that takes Google's endorsement and replays

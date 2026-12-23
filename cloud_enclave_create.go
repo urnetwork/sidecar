@@ -112,6 +112,9 @@ func (self *cloudCreateRun) makeEnclaveBootstrap(record *CloudStackRecord) error
 	if !cloudEnclaveKind(record.Kind) || self.wizard.args.Enclaves == nil || record.EnclaveId != nil {
 		return nil
 	}
+	if err := self.wizard.args.Enclaves.checkMachine(record.Cloud, record.MachineType); err != nil {
+		return err
+	}
 	enclaveId := NewEnclaveId()
 	bootstrap, nonce, err := self.wizard.args.Enclaves.NewBootstrap(&CloudEnclaveBootstrapArgs{
 		Cloud: record.Cloud, Role: cloudEnclaveRole(record.Kind), EnclaveId: enclaveId,

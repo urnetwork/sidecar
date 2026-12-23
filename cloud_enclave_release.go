@@ -27,6 +27,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -76,6 +77,28 @@ func (self *CloudEnclaveProvider) releaseOf(args *CloudEnclaveVerifyArgs, bootst
 		provider: self, cloud: bootstrap.GetCloud(), machineType: args.MachineType, region: args.Region, version: bootstrap.GetImageVersion(),
 		answer: answer, nonce: args.Nonce, bootstrapSha256: bootstrapSha256[:],
 	}
+}
+
+// Google's SEV-SNP machines' evidence passes only beside a release's signed measurements, and this device reads none.
+func cloudReleaseSourceRefusal() error {
+	return cloudRefusal(CloudCodeEvidence, "this device has no signed measurements of the enclave image on Google Cloud's AMD machines, which their evidence is checked by")
+}
+
+// Refuses, before anything is made, an enclave on a Google Cloud SEV-SNP machine that the policy pins an image for on a
+// device with no release source. What the policy pins nothing for is NewBootstrap's and the evidence's to refuse.
+func (self *CloudEnclaveProvider) checkMachine(cloud string, machineType string) error {
+	if self.settings.Release != nil || cloud != EnclaveProviderGcp || CloudEnclaveMachine(cloud, machineType) != "sev-snp" {
+		return nil
+	}
+	policy, err := self.args.Policy()
+	if err != nil {
+		return nil
+	}
+	rules, err := NewEnclaveProviderRules(policy, cloud, self.clock.Now())
+	if err != nil || !slices.ContainsFunc(rules.Images, func(image *EnclaveImage) bool { return slices.Contains(image.Cpus, ComputePolicyCpuSnp) }) {
+		return nil
+	}
+	return cloudReleaseSourceRefusal()
 }
 
 // See attestCloudVerifier.
