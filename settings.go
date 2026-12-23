@@ -298,6 +298,9 @@ type SidecarLocalSettings struct {
 	// One more app-group socket for a sandboxed desktop app (§5.9), served beside the ones the daemon finds in the
 	// app-group containers ur claims on macOS (daemon_pair.go): a host's own container path. Empty: none more.
 	AppGroupSocketPath string
+	// How often a daemon looks for an app-group container made since it started (daemon_pair.go): 1 min, so an app
+	// installed while ur runs finds it soon after its first start. Zero never looks again.
+	AppGroupLookInterval time.Duration `settings:"zero"`
 	// How long an auto-spawned daemon with nothing to serve waits before it exits: 10 min, so a run
 	// of `ur` commands reuses one daemon. Zero never exits. A unit-run daemon and one that mail,
 	// sockets, bridge or an indexer keeps busy never idle out (§5.8).
@@ -1300,6 +1303,7 @@ func DefaultSidecarSettings() *SidecarSettings {
 			AutoLockTimeout:       10 * time.Minute,
 		},
 		LocalSettings: &SidecarLocalSettings{
+			AppGroupLookInterval:   time.Minute,
 			IdleExitTimeout:        10 * time.Minute,
 			RequestByteCount:       4 * 1024 * 1024,
 			RequestTimeout:         30 * time.Second,
