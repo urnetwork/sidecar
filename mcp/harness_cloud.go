@@ -44,7 +44,7 @@ import (
 const harnessCloudKeyPrefix = "ur-authkey-"
 
 // The flag `ur connect` takes a key file by.
-const HarnessCloudKeyFileFlag = "--token-file"
+const HarnessCloudKeyFileFlag = sidecar.HarnessCloudKeyFileFlag
 
 // An auth key's prefix is in the environment, so `ur` enrolls nothing. Names no variable and no value.
 var ErrHarnessCloudKeyEnvironment = errors.New("an auth key is in the environment: ur takes a key from a file or its own argument, never from the environment")

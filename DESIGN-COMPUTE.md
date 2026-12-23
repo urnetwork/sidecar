@@ -19832,12 +19832,12 @@ A change to any sealed file after Get, by the pack or anything else, stops the h
 
 **Why the pack's setup runs before `ur install`.** A pack's setup, when it's on, writes its own hooks and settings; `ur install` then writes sidecar's beside them and seals all of them, so the hash the person's Get approved covers the pack as it will run (IC-38).
 
-**Trust, written on purpose, inside the container alone.** Run headless, each harness decides for itself whether to load a folder's hooks, settings and MCP servers (43.4). So `ur install` writes the trust each harness keeps, for the import's workspace and the pack's hooks, and only in the import's container:
+**Trust, written on purpose, inside the container alone.** Run headless, each harness decides for itself whether to load a folder's hooks, settings and MCP servers (43.4). So `ur install` writes the trust each harness keeps, for the import's workspace, sidecar's hooks and the pack's, and only in the import's container. Sidecar's hooks come first, each once and as `ur install` wrote it, and a setup whose install left none of them fails, since such an import would have neither gate nor record:
 
 | Harness | Its trust, as written |
 |---|---|
 | `claude` | the workspace's accepted trust dialog, `hasTrustDialogAccepted`, under its path in `~/.claude.json`; and the hooks that are on, sidecar's and the pack's, from its plugins or its setup, in Claude Code's managed settings with `allowManagedHooksOnly`, so no other hook runs, a plugin's hooks that are off among them |
-| `codex` | the workspace's `trust_level = "trusted"`, and a `trusted_hash` under `[hooks.state]` for each of the pack's hooks, in the user's `config.toml`, since a repo can't trust its own hooks |
+| `codex` | the workspace's `trust_level = "trusted"`, and a `trusted_hash` under `[hooks.state]` for each hook that is on, sidecar's and the pack's, by its place and hash in the user's `hooks.json`, in the user's `config.toml`, since a repo can't trust its own hooks and Codex skips every hook nobody trusted, sidecar's among them. A plugin's hooks that are on run from the user's `hooks.json`, since the plugin's own copy has no trust |
 | `grok` | `--trust` on the harness agent's command line |
 | `copilot` | `--trust-folder` on the harness agent's command line |
 | `agy` | `trustedWorkspaces` in its settings file, where its first-launch prompt keeps the answer, since it documents no flag |
