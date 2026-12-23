@@ -19,7 +19,8 @@ func vaultCountedCode(code SupportLogCode) bool {
 	switch code {
 	case SupportLogCodeEvsSyncStarted, SupportLogCodeEvsCaughtUp, SupportLogCodeEvsBehind, SupportLogCodeEvsConflictRetried,
 		SupportLogCodeGkmGroupJoined, SupportLogCodeGkmRekeyed, SupportLogCodeGkmWelcomeLate, SupportLogCodeGkmDeliveryRefused,
-		SupportLogCodeConfigBaseApplied, SupportLogCodeConfigWithheld, SupportLogCodeRecordJournalAppended, SupportLogCodeDirectoryRefreshed:
+		SupportLogCodeConfigBaseApplied, SupportLogCodeConfigWithheld, SupportLogCodeConfigRolledBack, SupportLogCodeRecordJournalAppended,
+		SupportLogCodeDirectoryRefreshed:
 		return true
 	}
 	return false
@@ -88,6 +89,11 @@ func (self vaultSupport) configBase() {
 // The end of the projection fell short of a previously known position.
 func (self vaultSupport) configWithheld() {
 	SupportLogOrNone(self.log).Event(SupportLogCodeConfigWithheld, SupportLogFieldCount(1))
+}
+
+// The holder's log ends below the pin this device held.
+func (self vaultSupport) configRolledBack() {
+	SupportLogOrNone(self.log).Event(SupportLogCodeConfigRolledBack, SupportLogFieldCount(1))
 }
 
 // Distinguish an upgrade hold from a fork, keeping their evidence private.

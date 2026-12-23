@@ -473,6 +473,9 @@ type EvsSettings struct {
 	// A cancel is refused on this device within DropCancelMargin of its drop's not_before_ms, 60 s, as evs refuses one
 	// (§11.7's action row; owner decision 183).
 	DropCancelMargin time.Duration
+	// A drop or cancel this device committed is listed as committed for DropWordKeepDuration, 26 h, where evs's drop table
+	// does not say it yet: evs appends it after its reply, and evacuation within 26 h where that is lost (§11.13's who row).
+	DropWordKeepDuration time.Duration
 	// The checked DROP bodies a device keeps sealed on storage, 4 MiB a client, least recently used out, which a read
 	// names in held_drops so evs sends none of them again (DESIGN-DETAILS 10.2.2's DropBodyKeepByteCount, 10.2.3).
 	DropBodyKeepByteCount int64
@@ -686,6 +689,7 @@ func DefaultEvsSettings() *EvsSettings {
 		DropNamesCount:                 1024,
 		DropPreviewKeepCount:           16,
 		DropCancelMargin:               60 * time.Second,
+		DropWordKeepDuration:           26 * time.Hour,
 		DropBodyKeepByteCount:          4 * 1024 * 1024,
 		DropBodyReadCount:              4,
 		StatusPathCount:                5,

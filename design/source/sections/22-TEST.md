@@ -3617,8 +3617,9 @@ FS-140 §6,7   HeadCheck with a holder that lies (owner decision 816; a modified
               device, both report FORK with both A_{n+1}, refresh no witnessed_at and raise
               head_alarm; H withholding D's entries past HeadCheckFetchTimeout: D's proof
               request to P verifies, PROOF OF WITHHOLDING, and D stops sealing at once; H
-              serving D a log below D's pin: refused as a rollback; FS-17's relay and proven
-              cases with H in api's place; twin: an honest H's devices witness each other at
+              serving D a log below D's pin: refused as a rollback, with one rollback head_alarm
+              once H still names that tip a minute on, whether D kept its log or its pin alone;
+              FS-17's relay and proven cases with H in api's place; twin: an honest H's devices witness each other at
               one pin; an island's device, its own holder, compares no other device's log
 FS-141 §18    the migration bar, the sync status and the wizard (owner decision 816), on a     R-TEST-13   T2+T3  M2-out;
               fake clock, through Storage() and kind storage events in the gomobile, C-ABI and             +T4    network

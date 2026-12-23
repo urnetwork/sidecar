@@ -199,7 +199,9 @@ type SidecarEvent struct { // AddEventCallback, `ur status`, the sdk listener (�
 	                             // (24 h without a consistent witness; 1 h for a revocation it signed), or
 	                             // rollback: a push reset presenting a durable topic below the version this
 	                             // client holds (§6.8; owner decision 300), SidecarId nil and Evidence the
-	                             // two TopicVersions as protobuf bytes, the held one first
+	                             // two TopicVersions as protobuf bytes, the held one first; or an authorization
+	                             // log whose holder names a tip below this device's pin (§6.4, §7.9's restore
+	                             // row), SidecarId nil and Evidence the two AuthPins, this device's first
 	Evidence    [2][]byte        // head_alarm: my pin and the peer's or api's (on Community the store holder's,
 	                             // owner decision 816), as §6.5 encodes them (AuthPin,
 	                             // GroupHead, GenHead or RefHead); recovery_rebind at a void: the AuthPins
@@ -342,6 +344,8 @@ type SidecarSettings struct { // validate refuses every number that is not posit
 	Ingest                *SidecarIngestSettings       // §16.7
 	Record                *SidecarRecordSettings       // §16.8
 	Search                *SidecarSearchSettings       // §16.10; 5.9's index cache; §11.14's remote search
+	RepoIndex             *RepoIndexSettings           // the index files of the general repos this device writes
+	                             // (below; §11.14)
 	Directory             *SidecarDirectorySettings    // §16.11
 	Storage               *SidecarStorageSettings      // Community's storage service and cache (below; owner
 	                             // decision 816)
@@ -429,6 +433,30 @@ type SidecarSearchSettings struct { // §16.10's limits, 5.9's cache and §11.14
 	                                        // decision 294)
 	CompanionInterval      time.Duration    // 5 min on every host: the companion push's cadence (§11.14); 1 min once
 	                                        // D-TEST-11's M2 run fixes 1 KiB blocks; no server signal carries it
+	CompanionLogCount       int             // 4,096: the versions of a git ref past what ur/index holds that one
+	                                        // companion push looks through; a ref further behind is a backfill's
+	CompanionBuildByteCount int             // 8 MiB of entries one companion push carries, the rest the next one's
+	CompanionNamesByteCount int64           // 32 MiB: the names partition a device that may not merge reads, §18.4's
+	                                        // cap; past it the names are left to a device that may
+	CompanionMissedCount    int             // 64: a device that may not merge indexes this many of its own pushes
+	                                        // whose journal was lost, from the ref's log; more are a backfill's
+	CompanionJournalWait    time.Duration   // 30 s: a push of this device that no journal unit holds is left this
+	                                        // long to the process still journaling it (these five are readings)
+}
+
+type RepoIndexSettings struct { // the index host of a device that writes general repos: each git push's companion push
+	// after it, and the upkeep, backfills and roll-ups, of its repos' indexes (§11.14); every value a reading
+	TickInterval time.Duration // 1 min: how often upkeep looks whether a hint named one of its repos
+	LookInterval time.Duration // 1 h: how often a repo is looked at though no hint named it
+	StartWait    time.Duration // 1 min: upkeep begins this long after the device starts; zero begins at once
+	MoveTimeout  time.Duration // 10 s: how long a committed git push looks for the files it moved, whose contents a
+	                           // sparse clone may have to fetch; past it a moved file that also changed is a new one
+	Schedule     *IndexerSearchSettings // TickInterval 1 min; IndexerGrace 24 h, §11.14's day past a bucket's expiry
+	Backfill     *IndexBackfillSettings // BackfillAge 10 min (§11.14's coverage row) and AttemptCount 8; a push of a
+	                           // git ref's backfill looks through BuildVersionCount 4,096 versions and stops at the
+	                           // end of the push that passes BuildChangeCount 4,096 changed paths; NamesVersionCount
+	                           // 128: a file-mode ref's names manifest is written again this many versions on, though
+	                           // no name changed
 }
 
 type SidecarRate struct { // Count per Interval, bursting to Burst

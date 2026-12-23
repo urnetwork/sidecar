@@ -39,6 +39,11 @@ func NewRepoIndexForTest(t *testing.T, client *EvsClient, sidecarId Id, repoId I
 	return &RepoIndexForTest{host: host, client: client, repoId: repoId}
 }
 
+// The repo as the host's device reads it.
+func (self *RepoIndexForTest) Repo() *EvsRepo {
+	return self.client.Repo(self.repoId)
+}
+
 // Forgets the pushes from now on, as a device whose process ended before it journaled them.
 func (self *RepoIndexForTest) Deafen() {
 	self.client.setGitPublished(nil)
@@ -146,4 +151,43 @@ func (self *RepoIndexForTest) InstallWriter(t *testing.T) {
 		t.Fatal(err)
 	}
 	writer.Install()
+}
+
+// Keeps each push's documents from now on, as this device's own searches read them (searchLocalWrites), and answers
+// what they hold of a git ref past version.
+func (self *RepoIndexForTest) KeepLocal() func(t *testing.T, refName []byte, version uint64, paths ...string) []string {
+	local := newSearchLocalWrites()
+	self.host.args.committed = local.commit
+	return func(t *testing.T, refName []byte, version uint64, paths ...string) []string {
+		t.Helper()
+		build, err := self.host.open(t.Context(), self.repoId, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer build.close()
+		refId, err := build.repo.RefIdOf(t.Context(), refName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		layer := local.layer(self.repoId, refId, version)
+		if layer == nil {
+			return nil
+		}
+		held := []string{}
+		for _, path := range paths {
+			key, err := indexDocKey(build.refKey, refId, []byte(path), 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if entry := layer.entries[key]; entry != nil && entry.kind == indexEntryFull {
+				if entry.row.locator != path || len(entry.keys) == 0 {
+					t.Fatalf("%s is held with %d keys as %q", path, len(entry.keys), entry.row.locator)
+				}
+				held = append(held, path)
+			} else if entry != nil && entry.kind == indexEntryTombstone {
+				held = append(held, "-"+path)
+			}
+		}
+		return held
+	}
 }

@@ -127,6 +127,9 @@ func (self *MailClient) CreateBurner(ctx context.Context, args *MailBurnerCreate
 	if site == "" || settings.SiteMaxByteCount < len(site) || !utf8.ValidString(site) || strings.ContainsAny(site, "\x00\r\n") {
 		return nil, fmt.Errorf("%w: a site out of shape", ErrMailBurnerInvalid)
 	}
+	if err := self.awaitSeat(ctx, mailSeatMailbox); err != nil {
+		return nil, err
+	}
 	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
 		if err != nil {
 			return nil, err
@@ -330,6 +333,9 @@ func (self *MailClient) burnerLabelOf(addressOrLabel string) (string, error) {
 // selectors on this device retire (mail_burner_reply.go); one that does not retire now is logged, naming no label,
 // and the component's next pass retires it.
 func (self *MailClient) Burn(ctx context.Context, addressOrLabel string) error {
+	if err := self.awaitSeat(ctx, mailSeatConfig); err != nil {
+		return err
+	}
 	label, err := self.burnerLabelOf(addressOrLabel)
 	if err != nil {
 		return err
@@ -384,6 +390,9 @@ func (self *MailClient) burnVaultEntries(ctx context.Context, label string) erro
 // Pauses a burner, or resumes it with paused false (the file header's burn row): receivers answer a paused label as
 // a burned one, until it is resumed.
 func (self *MailClient) PauseBurner(ctx context.Context, addressOrLabel string, paused bool) error {
+	if err := self.awaitSeat(ctx, mailSeatConfig); err != nil {
+		return err
+	}
 	label, err := self.burnerLabelOf(addressOrLabel)
 	if err != nil {
 		return err

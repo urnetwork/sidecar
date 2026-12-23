@@ -28,7 +28,8 @@
 //	           the table's drop id. Else the body comes from the bodies this device checked and keeps
 //	           (evs_drop_state.go); a drop whose body this device cannot read is listed with no names. Each state evs
 //	           reports raises history_drop once (EVS2-M10-22): pending, cancelled, executing, done (a held or
-//	           observed drop reads done) and refused
+//	           observed drop reads done) and refused. A drop or cancel this device committed is listed at once,
+//	           before the table has it (evs_drop_word.go)
 //
 // On every leg but ios_extension. Safe for concurrent use.
 
@@ -432,7 +433,7 @@ func (self *EvsRepo) Drops(ctx context.Context, args *EvsDropsArgs) ([]*EvsDrop,
 		}
 		return head, headErr
 	}
-	for _, status := range reply.GetDrops() {
+	for _, status := range self.withDropWords(reply.GetDrops()) {
 		drop := &EvsDrop{Status: status}
 		drops = append(drops, drop)
 		if bytes.Equal(status.GetRefId(), refId.Bytes()) && 0 < len(args.KnownPaths) {

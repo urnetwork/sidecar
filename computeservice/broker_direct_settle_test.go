@@ -600,20 +600,20 @@ func TestDirectSettleJobSkipsWhatItCannotReach(t *testing.T) {
 }
 
 // A process that can ask no provider.
-type testUnreadProviders struct{}
+type testUnreadProviders struct{ err error }
 
 var errTestUnreadProvider = errors.New("this process holds no signer")
 
 func (self *testUnreadProviders) Reachable(ctx context.Context, id ComputeProviderId) (ComputeProvider, error) {
-	return nil, errTestUnreadProvider
+	return nil, self.err
 }
 
 // A process that cannot ask the provider about a due call says so at each run, charges nobody and stops no new call,
 // since the provider failed no lookup. The call outlives its hash by nonce, so a process that can ask still settles
-// it, and one nobody asks about is released when its day ends.
+// it, and one nobody asks about is released when its day ends. A process still waiting for its policy pages nobody.
 func TestDirectSettleJobSaysWhatItCannotAsk(t *testing.T) {
 	world := newTestSettleWorld(t, nil)
-	unread := world.jobOver(&testUnreadProviders{})
+	unread := world.jobOver(&testUnreadProviders{err: errTestUnreadProvider})
 	if err := unread.Run(t.Context()); err != nil {
 		t.Fatalf("with no call open: %v", err)
 	}
@@ -623,7 +623,12 @@ func TestDirectSettleJobSaysWhatItCannotAsk(t *testing.T) {
 		t.Fatalf("with no call due: %v", err)
 	}
 	world.fixture.clock.Advance(world.settings.Broker.DirectProviderWindow + world.settings.Broker.DirectUnknownGrace)
-	if err := unread.Run(t.Context()); !errors.Is(err, errTestUnreadProvider) || !strings.Contains(err.Error(), "engy: 2 direct calls are due") {
+	const alarmed = "2 direct calls of engy are due and cannot be asked about here"
+	waiting := world.jobOver(&testUnreadProviders{err: sidecar.ErrComputePolicyUnconfirmed})
+	if err := waiting.Run(t.Context()); !errors.Is(err, sidecar.ErrComputePolicyUnconfirmed) || strings.Contains(world.logger.text(), alarmed) {
+		t.Fatalf("two calls due before the policy is confirmed: %v", err)
+	}
+	if err := unread.Run(t.Context()); !errors.Is(err, errTestUnreadProvider) || !strings.Contains(world.logger.text(), alarmed) {
 		t.Fatalf("two calls due at a provider it cannot ask: %v", err)
 	}
 	if _, inFlight := world.where(asked.GetNonce()); !inFlight {

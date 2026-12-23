@@ -17044,7 +17044,10 @@ dates     a date in the words, "yesterday", "last week" or "on Dec 3", is read b
 list      one ranked list, by rank or by time, capped, with the count of the rest and a hint to narrow, never
           a next page; each path in the form `open`, `read` and `find` take
 coverage  what wasn't searched is said, as `search`'s coverage says it: partitions the device doesn't hold, a
-          host offline, a folder still indexing
+          host offline, a folder still indexing; a git-mode ref counts as covered to the horizon that the newest
+          slots of ur/index name for it (DESIGN §11.14's coverage row), its later versions read from the ref's
+          own log within the find's bounds, and past those said to be indexing; branches other than overlays,
+          but no tag, inbox or repo with prefix rules, have names on ur/index
 order     names answer at once, and history's results join as they come, within 39.21's targets
 ```
 
