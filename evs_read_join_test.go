@@ -438,6 +438,22 @@ func TestEvsADroppedVersionIsNeverShared(t *testing.T) {
 	gone("once it is kept")
 }
 
+// A version a DROP waits to take is still read, and nothing of its content is kept for a later read.
+func TestEvsAVersionWaitingForItsDropIsNotKept(t *testing.T) {
+	drops := newEvsTestDropReadWorld(t, false)
+	reader := drops.reader
+	repo := reader.client.Repo(drops.writer.world.repoId)
+	for range 2 {
+		read, info, err := evsTestSharedRead(t.Context(), repo, &EvsReadArgs{Path: "notes/plan.md", Version: 5})
+		if err != nil || len(read) == 0 || info.Drop == nil {
+			t.Fatalf("a version waiting for its DROP: %d bytes, %+v, %v", len(read), info, err)
+		}
+		if held := reader.shares().kept.heldByteCount(); held != 0 {
+			t.Fatalf("%d bytes kept of it", held)
+		}
+	}
+}
+
 // What is kept goes when the device locks and when the client closes, and a download that either overtakes keeps
 // nothing.
 func TestEvsKeptFilesGoWithALockAndAClose(t *testing.T) {
