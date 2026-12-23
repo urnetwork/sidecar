@@ -285,6 +285,7 @@ func (self *programImportEffect) Run(ctx context.Context, key []byte) ([]byte, e
 	self.lease = lease
 	self.effectKey = enclaveWireKey(key)
 	a.progress.rollback = lease.rollback
+	a.progress.track.enter(programImportStepStart)
 	if err = owner.current(ctx); err != nil {
 		return nil, errors.Join(ErrSidecarEffectNotDone, err)
 	}

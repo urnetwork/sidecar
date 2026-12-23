@@ -1093,6 +1093,34 @@ func TestHarnessDeadlineWithdrawsOnlyReplacement(t *testing.T) {
 	}
 }
 
+// A wall clock set back while the timer counts makes the timer end before the clock reads the deadline. The call still
+// ends at the deadline.
+func TestHarnessDeadlineOutlastsAClockSetBack(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	agent.startDeadline(&harnessInput{requested: world.clock.Now()})
+	expired := make(chan struct{})
+	timer := agent.watchLater(func() { close(expired) })
+	defer timer.close()
+	due := agent.deadlineSnapshot(world.clock.Now()).Due
+	world.clock.Advance(due.Add(-time.Millisecond).Sub(world.clock.Now()))
+	agent.deadline.lock.Lock()
+	timer.stop()
+	agent.deadline.lock.Unlock()
+	timer.expire()
+	select {
+	case <-expired:
+		t.Fatal("the call ended before the clock read the deadline")
+	default:
+	}
+	world.clock.Advance(time.Millisecond)
+	select {
+	case <-expired:
+	case <-t.Context().Done():
+		t.Fatal("the call went on past the deadline")
+	}
+}
+
 // Extensions move pending timers. Advancing the clock past a bound never
 // lets a late change or key release revive an already-expired call.
 func TestHarnessDeadlineRechecksAfterKeyWait(t *testing.T) {

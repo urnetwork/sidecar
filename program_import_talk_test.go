@@ -97,6 +97,9 @@ func TestImportActionFields(t *testing.T) {
 	for _, suffix := range []string{
 		`"action":"raise","amount_nano_usd":19}`,
 		`"action":"stop","network":"paired"}`,
+		`"action":"wake"}`,
+		`"action":"retry"}`,
+		`"action":"setup"}`,
 	} {
 		if !importRequestFields([]byte(base+suffix), true) {
 			t.Fatal("valid fields refused", suffix)
@@ -108,6 +111,8 @@ func TestImportActionFields(t *testing.T) {
 		`"action":"raise","amount_nano_usd":9223372036854775808}`,
 		`"action":"raise","amount_nano_usd":19,"agent_id":"other"}`,
 		`"action":"stop","amount_nano_usd":0}`,
+		`"action":"setup","amount_nano_usd":19}`,
+		`"action":"start"}`,
 		`"action":"retry","action":"stop"}`,
 		`"session":"one","session":"two"}`,
 		`"session":"one","view":"previous"}`,

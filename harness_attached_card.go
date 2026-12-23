@@ -36,6 +36,7 @@ type attachedCard struct {
 	Acknowledged bool            `json:"acknowledged"`
 	Position     int             `json:"position,omitempty"`
 	Reason       string          `json:"reason,omitempty"`
+	NewSession   bool            `json:"new_session,omitempty"`
 	AfterTurn    bool            `json:"after_turn,omitempty"`
 	Tool         string          `json:"tool,omitempty"`
 	LastWords    string          `json:"last_words,omitempty"`
@@ -172,10 +173,14 @@ func (self *attachedVault) card(ctx context.Context, thread *AgentThreadRead, of
 				return nil, errAttachedStale
 			}
 			card.State, card.started, card.Reason = "started", true, run.Path
-			card.Stoppable = local && !card.withdrawing && (binary == "claude" || binary == "gemini" || binary == "codex" && run.Path == "app-server")
+			if run.Path == AttachedNewSessionPath {
+				// the session is the run's own, so its card says why it has one
+				card.NewSession, card.Reason = true, run.Reason
+			}
+			card.Stoppable = local && !card.withdrawing && (card.NewSession || binary == "claude" || binary == "gemini" || binary == "codex" && run.Path == "app-server")
 			if local && !card.withdrawing {
 				card.Steer = "after_turn"
-				if run.Path == "app-server" || run.Path == "mod" {
+				if run.Path == "app-server" || run.Path == "mod" || card.NewSession && binary == "codex" {
 					card.Steer = "immediate"
 				}
 			}
