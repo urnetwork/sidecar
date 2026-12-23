@@ -8,7 +8,9 @@
 //	          available, the open holds left out, covers it whole; otherwise nothing moves and the answer says so,
 //	          which the device turns into the upsell sheet (§48.15), the start going on without a month only if the
 //	          person turns it off (ComputeEnclaveReserveMonth). One open month an enclave: a second ask answers the open
-//	          one, so nothing is reserved twice
+//	          one, so nothing is reserved twice. One month a period too: an ask in the interval a month began in, after
+//	          that month ended, opens the same month again, a stop and a start within one interval being one month, and
+//	          takes from the balance only what the end returned (computeEnclaveReserveAgain)
 //	draw      compute_settle's booking of an enclave_run or enclave_disk charge of that enclave, whose interval started
 //	          within the month's period, draws the month (computeEnclaveReserveBookInTx): only that enclave's charges,
 //	          whatever their incarnation (§11.4), so a restart keeps drawing it and a move to a pricier seller or shape
@@ -244,17 +246,31 @@ func computeEnclaveReserveFundInTx(
 		return err
 	}
 	answer.AvailableNanoUsd = available
-	if available < answer.NeedNanoUsd {
-		answer.Unfunded = true
-		return nil
-	}
 	enclaveId := request.EnclaveId
 	reserve := &model.ComputeReserve{
 		ReserveId: sidecar.NewId(), Kind: model.ComputeReserveKindEnclaveMonth, EnclaveId: &enclaveId,
 		PeriodStart: start, NetworkId: request.NetworkId, PeriodEnd: &end, AmountNanoUsd: answer.NeedNanoUsd,
 		Source: request.Source, Renew: request.Renew,
 	}
-	if err := model.ComputeEnclaveReserveInsertInTx(env, ctx, tx, reserve); err != nil {
+	ended, err := model.ComputeEnclaveReserveStartingInTx(ctx, tx, request.NetworkId, enclaveId, start)
+	if err != nil {
+		return err
+	}
+	if ended != nil {
+		if reserve, answer.NeedNanoUsd, err = computeEnclaveReserveAgain(ended, reserve); err != nil {
+			return err
+		}
+	}
+	if available < answer.NeedNanoUsd {
+		answer.Unfunded = true
+		return nil
+	}
+	if ended != nil {
+		err = model.ComputeEnclaveReserveReopenInTx(ctx, tx, reserve)
+	} else {
+		err = model.ComputeEnclaveReserveInsertInTx(env, ctx, tx, reserve)
+	}
+	if err != nil {
 		return err
 	}
 	// settled does not move: the version alone, so the projection takes the month out of what it admits on
@@ -264,6 +280,24 @@ func computeEnclaveReserveFundInTx(
 	answer.Reserve = reserve
 	answer.Made = true
 	return nil
+}
+
+// The month asked, whose period ended already began: ended again as asked, at asked's price, period's end, source and
+// renewal, keeping what its charges drew and with nothing returned; and what the balance gives for it, beyond what
+// ended paid and still owes its unbooked intervals. An ended that is still open is refused.
+func computeEnclaveReserveAgain(ended *model.ComputeReserve, asked *model.ComputeReserve) (*model.ComputeReserve, int64, error) {
+	if ended.EndTime == nil {
+		return nil, 0, fmt.Errorf("%w: month %s is open", ErrComputeEnclaveReserveArgs, ended.ReserveId)
+	}
+	kept := ended.DrawnNanoUsd + ended.LeftNanoUsd()
+	again := *ended
+	again.AmountNanoUsd = max(asked.AmountNanoUsd, kept)
+	again.PeriodEnd = asked.PeriodEnd
+	again.ReturnedNanoUsd = nil
+	again.EndTime = nil
+	again.Source = asked.Source
+	again.Renew = asked.Renew
+	return &again, again.AmountNanoUsd - kept, nil
 }
 
 // What ending a month came to.
