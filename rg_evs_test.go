@@ -194,6 +194,47 @@ func TestRgEvsRequiredRunsNeverLoseMatches(t *testing.T) {
 	}
 }
 
+// grep -i and rg's byte patterns rule files out by the index as rg -i does, and never one that matches.
+func TestRgEvsByteClassesNarrow(t *testing.T) {
+	normalizer, err := indexNewNormalizer(indexLinkedTables())
+	if err != nil {
+		t.Fatal(err)
+	}
+	keysOf := func(text string) indexKeySet {
+		folded, err := normalizer.normalize([]byte(text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return indexTrigrams(folded)
+	}
+	gnu, err := rgCompileGnuPatterns(t.Context(), []string{"parse_loud"}, rgGnuPatternOptions{IgnoreCase: true}, defaultRgPatternSettings(), defaultRgGnuSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	expressions := []*rgCompiledPatterns{{expression: gnu.expression, program: gnu}}
+	for _, pattern := range []string{"(?i-u)parse_loud", "(?-u)[p]arse_[l-m]oud|(?-u)PARSE_LOUD"} {
+		compiled, err := rgCompilePatterns(t.Context(), &rgArgs{Patterns: []string{pattern}}, defaultRgPatternSettings())
+		if err != nil {
+			t.Fatal(err)
+		}
+		expressions = append(expressions, compiled)
+	}
+	for index, compiled := range expressions {
+		query, err := rgIndexQuery(normalizer, compiled)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if query.Empty() || rgIndexMayMatch(query, keysOf("fn parse_quiet() {}")) {
+			t.Fatalf("pattern %d rules nothing out", index)
+		}
+		for _, text := range []string{"fn parse_loud() {}", "FN PARSE_LOUD() {}"} {
+			if !rgIndexMayMatch(query, keysOf(text)) {
+				t.Fatalf("pattern %d rules out %q, which matches", index, text)
+			}
+		}
+	}
+}
+
 // A native network receives the two aliases by default. A hosted grep
 // preserves GNU formatting and a single pin without a checkout.
 func TestRgEvsGnuAlias(t *testing.T) {
