@@ -106,7 +106,17 @@ func TestConfigLogHandedToApiIsTakenBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	api := sidecartest.NewConfigLogFixtureSequencer(clock, blobs(), &sidecartest.ConfigLogMemoryControl{}, nil)
+	// as api's, its verifier runs the spend check, and finds the keys its rows name by hash for each network apart
+	apiSettings := sidecar.DefaultConfigSequencerSettings()
+	apiSettings.Clock = clock
+	apiSettings.Verifier = sidecar.ConfigLogSettingsWithSpendCheck(apiSettings.Verifier)
+	apiSettings.SigningKeyFetcher = func(sidecar.Id) sidecar.SigningKeyFetcher { return nil }
+	apiBlobs := blobs()
+	api := sidecar.NewConfigSequencer(apiBlobs, apiSettings, nil)
+	handed, err = api.VerifyConfigHandoff(fixture.Projection.SignedGenesis, fixture.Projection.Entries, fixture.Projection.Rows, fixture.Pushes)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := api.WriteRun(ctx, id, handed); err != nil {
 		t.Fatal(err)
 	}
@@ -151,15 +161,26 @@ func TestConfigLogHandedToApiIsTakenBack(t *testing.T) {
 	if err != nil || past.Pin != nil || len(past.Entries) != 1 {
 		t.Fatalf("what follows api's tip: %+v, %v", past, err)
 	}
-	var continued *sidecar.ConfigAdoptedRun
-	if err := api.WithNetwork(ctx, id, func(log *sidecar.ConfigLog) error {
-		continued, err = log.VerifyContinuation(past.Entries, past.Rows, nil)
-		return err
-	}); err != nil {
-		t.Fatal(err)
+	continuation := func(verifier *sidecar.ConfigSequencer) (continued *sidecar.ConfigAdoptedRun) {
+		t.Helper()
+		if err := verifier.WithNetwork(ctx, id, func(log *sidecar.ConfigLog) (err error) {
+			continued, err = log.VerifyContinuation(past.Entries, past.Rows, nil)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return continued
 	}
-	if err := api.WriteRun(ctx, id, continued); err != nil {
-		t.Fatal(err)
+	// a run verified under other settings, whose spend check may be another, is not this sequencer's to write
+	otherSettings := *apiSettings
+	otherSettings.Verifier = sidecar.ConfigLogSettingsWithSpendCheck(nil)
+	if err := api.WriteRun(ctx, id, continuation(sidecar.NewConfigSequencer(apiBlobs, &otherSettings, nil))); !errors.Is(err, sidecar.ErrConfigAdoptDisagrees) {
+		t.Fatalf("a run verified under other settings: %v", err)
+	}
+	for _, verifier := range []*sidecar.ConfigSequencer{api, api.Unread()} {
+		if err := api.WriteRun(ctx, id, continuation(verifier)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := back.ContinueMoved(ctx, id); err != nil {
 		t.Fatal(err)
