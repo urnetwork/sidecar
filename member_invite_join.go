@@ -44,6 +44,8 @@ const (
 var (
 	// Only an Owner's or Admin's standing device issues an invite: it is the one that admits the invitee's first.
 	ErrMemberInviteIssuer = errors.New("only an Owner's or Admin's device issues an invite")
+	// A link is made once: a second one would take the place of the first's join secret, role and device.
+	ErrMemberInviteIssued = errors.New("this invite's link was made already: invite the person again")
 	// A link with no client-only part, which a device can neither check the network by nor prove its invite with.
 	ErrMemberInviteNoFragment = errors.New("the invite link is cut short: its part after # is missing")
 	// An enrollment that an invite does not go with: it admits a new device of a new member alone.
@@ -152,6 +154,11 @@ func (self *Sidecar) IssueMemberInvite(issue *MemberInviteIssue) (string, error)
 	defer fragment.Erase()
 	if err := self.dropEndedMemberInvites(secrets); err != nil {
 		return "", err
+	}
+	if issued, err := self.keepsMemberInvite(inviteId); err != nil {
+		return "", err
+	} else if issued {
+		return "", ErrMemberInviteIssued
 	}
 	kept := &keptMemberInvite{inviteId: inviteId, expireTime: issue.ExpireTime, role: issue.Role, joinSecret: fragment.JoinSecret}
 	if err := kept.put(secrets); err != nil {
