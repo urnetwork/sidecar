@@ -10813,8 +10813,8 @@ Field 70's basis is `taint` for a tainted run's plain message, and `always` wher
 
 ```text
 checked     each file is read whole and held to the action's signed name, size, type and SHA-256 at every listing, at
-            every read, as the approval is signed, and again before the message leaves. One that differs takes no
-            approval, or once approved is not sent and shows as not sent
+            every read, as the approval is signed, again before the message leaves, and each again as it leaves. One
+            that differs takes no approval, or once approved is not sent and the message shows as not sent
 shown       an approval names every file its surface showed whole, by SHA-256 in the message's order. The device
             refuses one that names fewer or others, so a surface that shows no file approves none
 an app      shows a text file in the card's text and draws an image, reading it whole (ReadFile)
