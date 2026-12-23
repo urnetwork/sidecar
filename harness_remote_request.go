@@ -71,6 +71,9 @@ type harnessManagementFiled struct {
 
 // What a request is judged by, so its rules are tested without a network.
 type harnessManagementSource struct {
+	// Holds one ask at a time: two at once would each find no request and ask
+	// the owner twice.
+	turn chan struct{}
 	// The end of the grant that stands for the target now, 0 for none.
 	granted func() int64
 	// Whether the network took in the grant of that id, standing or over.
@@ -104,9 +107,6 @@ func (self *Sidecar) AskHarnessManagement(ctx context.Context, target Id, expire
 	if err != nil {
 		return nil, err
 	}
-	// two asks at once would each find none and ask the owner twice
-	component.askLock.Lock()
-	defer component.askLock.Unlock()
 	settings := self.settings.Harness
 	if settings == nil {
 		settings = DefaultHarnessSettings()
@@ -124,6 +124,7 @@ func (self *Sidecar) AskHarnessManagement(ctx context.Context, target Id, expire
 		return acl, time.UnixMilli(at)
 	}
 	source := &harnessManagementSource{
+		turn: component.askTurn,
 		granted: func() int64 {
 			acl, at := rules()
 			return acl.harnessGrantEnd(acl.requestedHarnessGrant(AclSidecarSubject(local.device), AclSidecarSubject(target), at, nil))
@@ -176,6 +177,12 @@ func harnessManagementNewest(requests []*StoredApprovalRequest, device, target I
 
 // The rules of the file's header, over the request that stands.
 func (self *harnessManagementSource) stand(ctx context.Context, expires time.Time) (*HarnessManagementRequest, error) {
+	select {
+	case self.turn <- struct{}{}:
+		defer func() { <-self.turn }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	if until := self.granted(); 0 < until {
 		return &HarnessManagementRequest{State: HarnessManagementGranted, ExpiresMs: until}, nil
 	}

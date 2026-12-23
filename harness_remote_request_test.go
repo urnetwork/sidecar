@@ -28,6 +28,7 @@ type testHarnessManagementOwner struct {
 func newTestHarnessManagementOwner() *testHarnessManagementOwner {
 	owner := &testHarnessManagementOwner{status: ApprovalStatusPending}
 	owner.source = &harnessManagementSource{
+		turn:    make(chan struct{}, 1),
 		granted: func() int64 { return owner.until },
 		landed:  func([]byte) bool { return owner.landed },
 		filed:   func() *harnessManagementFiled { return owner.filed },
@@ -132,6 +133,28 @@ func TestHarnessManagementRequestRefused(t *testing.T) {
 	owner.answer = ErrHarnessRpcRefused
 	if result, err := owner.source.stand(t.Context(), expires); !errors.Is(err, ErrHarnessRpcRefused) || result != nil {
 		t.Fatalf("a failed request reads %+v, %v", result, err)
+	}
+}
+
+// While one ask is read and filed a second waits for it, and looks for the
+// request only then.
+func TestHarnessManagementAsksInTurn(t *testing.T) {
+	owner := newTestHarnessManagementOwner()
+	owner.answer = &ApprovalPendingError{ApprovalId: testConfigId("approval")}
+	expires := time.UnixMilli(1_800_000_000_000)
+	owner.source.turn <- struct{}{}
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+	if result, err := owner.source.stand(gone, expires); !errors.Is(err, context.Canceled) || len(owner.expires) != 0 {
+		t.Fatalf("an ask beside another reads %+v, %v after %d requests", result, err, len(owner.expires))
+	}
+	<-owner.source.turn
+	for range 2 {
+		result, err := owner.source.stand(t.Context(), expires)
+		if err != nil || result.State != HarnessManagementWaiting || len(owner.expires) != 1 {
+			t.Fatalf("the request reads %+v, %v after %d requests", result, err, len(owner.expires))
+		}
+		owner.filed = &harnessManagementFiled{approvalId: testConfigId("approval"), expiresMs: expires.UnixMilli()}
 	}
 }
 
