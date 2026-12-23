@@ -602,7 +602,7 @@ Written against the text as it stands on 2026-12-22, and checked again at the fo
 
 | ID | Wait | Where | What it holds | What goes on meanwhile | Deadline | At the deadline | Cause | Status |
 |---|---|---|---|---|---|---|---|---|
-| K-141 | A network call's turn past a limit of its device: a rate of fetches, searches, service calls or calendar calls, or the 16 windows | §53.6 | the call | the run's other work | half the call's own timeout | refused, with a time to try again that differs for each caller; the refused call uses nothing | host | new: D-MANY-3 |
+| K-143 | A network call's turn past a limit of its device: a rate of fetches, searches, service calls or calendar calls, or the 16 windows | §53.6 | the call | the run's other work | half the call's own timeout | refused, with a time to try again that differs for each caller; the refused call uses nothing | host | new: D-MANY-3 |
 
 ### Tests
 
