@@ -209,6 +209,13 @@ func (self programPullProposal) review(ctx context.Context, host programPullHost
 	if view == nil || view.Pushed || view.Sent {
 		return nil, errProgramPullParked
 	}
+	return self.freeze(view, secrets)
+}
+
+// Binds the proposal to its request's action and to the exact send the view allows. The proposal's own form was checked,
+// by a review or by whoever built it.
+func (self programPullProposal) freeze(view *programPullView, secrets SafetySecretMatcher) (*programPullReview, error) {
+	self = self.clone()
 	stored, err := self.canonical(view, secrets)
 	if err != nil {
 		return nil, err

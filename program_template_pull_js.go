@@ -19,6 +19,7 @@ type templatePullHostArgs struct {
 	prefix     string
 	base       string
 	pauseLimit time.Duration
+	clock      Clock
 	settings   *ThreadSettings
 	current    func(ctx context.Context) error
 }

@@ -45,6 +45,17 @@ func (self *harnessAgent) localLease(ctx context.Context, work harnessHostWork) 
 	if len(work.targets) == 0 {
 		return nil, errors.New("no active local host")
 	}
+	self.rankWork(&work)
+	lease, err := self.harness.reserveHost(ctx, work)
+	if err != nil {
+		return nil, err
+	}
+	lease.startObservation()
+	return lease, nil
+}
+
+// Name the agent the work is for, and rank it as that agent's own.
+func (self *harnessAgent) rankWork(work *harnessHostWork) {
 	if work.on.RunId == (Id{}) {
 		work.on.RunId = self.run.Id()
 	}
@@ -62,12 +73,6 @@ func (self *harnessAgent) localLease(ctx context.Context, work harnessHostWork) 
 	if self.spec != nil && self.spec.helps {
 		work.rank = harnessHostHelp
 	}
-	lease, err := self.harness.reserveHost(ctx, work)
-	if err != nil {
-		return nil, err
-	}
-	lease.startObservation()
-	return lease, nil
 }
 
 // Admits one call to the device's own model, whichever part of the agent makes it: a turn, the review of its result, a
@@ -199,9 +204,13 @@ func (self *harnessHostLease) completed(oom bool) {
 		return
 	}
 	if !self.shared {
-		// Another call's allocations are not this one's. A run that ended
-		// alone and never showed measured its kind too, as next to nothing.
-		self.peak = max(1, self.peak, heap-self.initialHeap)
+		// Another call's allocations are not this one's, and this process's
+		// are not another host's. A run that ended alone and never showed
+		// measured its kind too, as next to nothing.
+		self.peak = max(1, self.peak)
+		if self.host.source.Local {
+			self.peak = max(self.peak, heap-self.initialHeap)
+		}
 	}
 	peak := self.peak
 	cpu := self.cpuSum / float64(max(1, self.cpuSamples))
@@ -268,6 +277,9 @@ func (self *HarnessCall) executeOnHost(ctx context.Context, tool HarnessTool, ar
 	started := false
 	for {
 		lease, err := self.toolLease(ctx, self.tier, args)
+		if placer, ok := tool.(harnessHostPlacer); ok {
+			lease, err = placer.place(ctx, self, args)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -282,7 +294,11 @@ func (self *HarnessCall) executeOnHost(ctx context.Context, tool HarnessTool, ar
 		result, err := func() (*HarnessToolResult, error) {
 			execution := ctx
 			if lease != nil {
-				execution = lease.ctx
+				if lease.host.source.Local {
+					// A command placed on another host has no known way to be
+					// repeated, so losing that host's reports never stops it.
+					execution = lease.ctx
+				}
 				defer func() {
 					peak, oom := self.memoryKill.take()
 					lease.observeKill(peak, oom)

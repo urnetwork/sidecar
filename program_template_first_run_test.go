@@ -18,6 +18,7 @@ type templateFirstRun struct {
 	world    *testStandingWorld
 	standing *sidecar.ProgramStanding
 	host     *templateFixture
+	request  *sidecar.ProgramTemplateRequest
 	schedule sidecar.Id
 	program  sidecar.Id
 	release  string
@@ -51,7 +52,7 @@ func newTemplateFirstRun(t *testing.T) *templateFirstRun {
 	if entries := world.schedules(pending.Schedule); len(entries) != 1 || host.opens != 0 {
 		t.Fatalf("the approval filed %d entries and opened %d workspaces", len(entries), host.opens)
 	}
-	return &templateFirstRun{world: world, standing: standing, host: host, schedule: pending.Schedule, program: pending.Program, release: preview.Sha256}
+	return &templateFirstRun{world: world, standing: standing, host: host, request: request, schedule: pending.Schedule, program: pending.Program, release: preview.Sha256}
 }
 
 // The enclave's scheduler after a start of its daemon.

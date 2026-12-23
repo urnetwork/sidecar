@@ -24,28 +24,32 @@ func (self *programTemplateNativeGuest) TemplateObject(ctx context.Context, chec
 	if self.closed || self.sandbox == nil || checkout != self.checkout {
 		return "", nil, ErrProgramStandingNotCovered
 	}
-	return self.native.repositories.object(ctx, self.repoId, oid)
+	return self.native.repositories.object(ctx, self.place, oid)
 }
 
-// Keeps the Harness's commit on the template's branch in the member's own repository.
+// Keeps the Harness's commit on the template's branch: in the member's own repository, or for one on a git host sealed on
+// this runner, since nothing reaches the host before the person's answer.
 func (self *programTemplateNativeGuest) KeepTemplateBranch(ctx context.Context, checkout ProgramTemplateCheckout, branch *ProgramTemplateBranch) error {
 	if self.closed || self.sandbox == nil || checkout != self.checkout || branch == nil || !templateBranchOf(checkout.Template, branch.Name) {
 		return ErrProgramStandingNotCovered
 	}
-	return self.native.repositories.keep(ctx, self.repoId, branch)
+	return self.native.repositories.keep(ctx, self.place, branch)
 }
 
 // Moves the branch from Old to Head, whose new objects the pack holds. A branch already at Head is a repeat and stays.
-func (self *programTemplateRepositories) keep(ctx context.Context, repoId Id, branch *ProgramTemplateBranch) error {
+func (self *programTemplateRepositories) keep(ctx context.Context, place programTemplatePlace, branch *ProgramTemplateBranch) error {
 	head, err := evsGitOidDecodeHex([]byte(branch.Head))
 	if err != nil || !templateOwnBranch(branch.Name) {
 		return ErrProgramInvalid
 	}
-	repository, release, err := self.open(ctx, repoId)
+	repository, release, err := self.open(ctx, place)
 	if err != nil {
 		return err
 	}
 	defer release()
+	if place.host != nil {
+		return repository.keepHosted(ctx, branch, head)
+	}
 	tip, err := repository.fetch(ctx, branch.Name)
 	if err != nil {
 		return err

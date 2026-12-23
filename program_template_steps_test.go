@@ -357,6 +357,61 @@ func TestProgramTemplateFuzzRun(t *testing.T) {
 	}
 }
 
+// A worker whose replays of a crash never end.
+type templateTestHungReplays struct {
+	*templateTestSteps
+	clock *harnessTestClock
+	limit time.Duration
+}
+
+func (self *templateTestHungReplays) CheckTree(ctx context.Context, tree map[string]string, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) ([]byte, int, error) {
+	if check.Reader == templateFuzzReader && check.Command[5] != "" {
+		self.clock.Advance(self.limit)
+		<-ctx.Done()
+		return nil, 0, ctx.Err()
+	}
+	return self.templateTestSteps.CheckTree(ctx, tree, check, pin, env)
+}
+
+// The replays of a crash on its fix have the row's own time and three times the target's budget (K-117). Past that the
+// crash is flaky: the person reads its hit count, nothing counts as its fix, and the agent isn't asked again.
+func TestProgramTemplateFuzzReplaysThatNeverEnd(t *testing.T) {
+	base := map[string]string{"go.mod": "module acme.example/api\n", "parse/parse.go": "package parse // broken\n",
+		"parse/parse_test.go": "package parse\nfunc FuzzParse(f *testing.F) {}\n"}
+	run, work := newTemplateTestSteps("properties", "Go", base, "rapid", "go fuzz")
+	run.settings.TemplateFuzzTargetTimeout = 10 * time.Second
+	work.check = func(tree map[string]string, check ProgramTemplateCheck) string {
+		if check.Whole {
+			return templateSuiteOutput("TestParse")
+		}
+		return "ur-fuzz from 0\nur-fuzz hit 5838cdfa " + base64.StdEncoding.EncodeToString([]byte("go test fuzz v1\nstring(\"(\")\n")) + "\n" +
+			strings.Repeat("ur-fuzz replay fail\n", 3) + "ur-fuzz end 40\n"
+	}
+	work.fix = func(request ProgramTemplateFixRequest) map[string]string {
+		tree := maps.Clone(base)
+		tree["parse/parse.go"] = "package parse // fixed\n"
+		return tree
+	}
+	limit := 30 * time.Second
+	for _, check := range run.checks {
+		if check.Reader == templateFuzzReader {
+			limit += time.Duration(check.Seconds) * time.Second
+		}
+	}
+	clock := newHarnessTestClock()
+	run.clock, run.work = clock, &templateTestHungReplays{templateTestSteps: work, clock: clock, limit: limit}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+	defer cancel()
+	result, err := run.run(ctx)
+	if err != nil || result.tree != nil || result.fixed != 0 || result.left != 1 || len(result.observations) != 0 || len(work.requests) != 1 {
+		t.Fatalf("%+v after %d requests: %v", result, len(work.requests), err)
+	}
+	if len(result.notes) != 1 || result.notes[0].Kind != ProgramTemplateNoteFlaky ||
+		result.notes[0].Text != fmt.Sprintf("Flaky crash in parse/FuzzParse: not replayed on a fix in %s, 1 hits", limit) {
+		t.Fatalf("the person reads %+v", result.notes)
+	}
+}
+
 // With nothing found the agent is asked for properties where a shape has none, and only one that catches a seeded fault
 // and discards little counts. A repository with no such place asks no agent.
 func TestProgramTemplateProposesProperties(t *testing.T) {
@@ -556,8 +611,12 @@ func TestProgramTemplateSweepSignals(t *testing.T) {
 		objects bool
 		asked   int
 		want    string
+		// The names their owner said may go, in the thread that asked.
+		owned []string
 	}{
 		{name: "both signals", drops: []string{"legacyCart", "oldTotal"}, objects: true, asked: 1},
+		{name: "the owner's word too", drops: []string{"legacyCart", "oldTotal", "unusedTotal"}, objects: true, asked: 1, owned: []string{"unusedTotal"}},
+		{name: "a word on a linker's name", drops: []string{"legacyCart", "oldTotal", "runtimeHook"}, objects: true, asked: 3, want: "leave in place and ask the owner", owned: []string{"runtimeHook"}},
 		{name: "one with no signal too", drops: []string{"legacyCart", "oldTotal", "unusedTotal"}, objects: true, asked: 3, want: "leave in place and ask the owner"},
 		{name: "a linker's name too", drops: []string{"legacyCart", "oldTotal", "runtimeHook"}, objects: true, asked: 3, want: "leave in place and ask the owner"},
 		{name: "no history", drops: []string{"oldTotal"}, asked: 1},
@@ -566,6 +625,11 @@ func TestProgramTemplateSweepSignals(t *testing.T) {
 		run.commit = commit
 		if row.objects {
 			run.objects = repository.history().read
+		}
+		for _, name := range row.owned {
+			item := &templateSweepItem{symbol: name}
+			digest := sha256.Sum256([]byte("func " + name + "() {}"))
+			run.answers = append(run.answers, templateAnsweredFinding{templateAskedFinding: templateAskedFinding{Rule: "deadcode", File: "cart/cart.go", Line: 1, Digest: digest[:]}, Thread: NewId(), Owner: item.question("deadcode")})
 		}
 		work.check = func(tree map[string]string, check ProgramTemplateCheck) string { return finder(tree) }
 		work.fix = func(request ProgramTemplateFixRequest) map[string]string {
@@ -577,8 +641,8 @@ func TestProgramTemplateSweepSignals(t *testing.T) {
 		if len(work.requests) != row.asked {
 			t.Fatalf("%s: the agent was asked %d times: %v", row.name, len(work.requests), err)
 		}
-		failure := work.requests[0].Failure
-		if strings.Contains(failure, "legacyCart") != row.objects || !strings.Contains(failure, "it is marked deprecated") || strings.Contains(failure, "unusedTotal") || strings.Contains(failure, "runtimeHook") || strings.Contains(failure, "byName") {
+		failure, said := work.requests[0].Failure, slices.Contains(row.owned, "unusedTotal")
+		if strings.Contains(failure, "legacyCart") != row.objects || !strings.Contains(failure, "it is marked deprecated") || strings.Contains(failure, "unusedTotal") != said || strings.Contains(failure, "its owner said so") != said || strings.Contains(failure, "runtimeHook") || strings.Contains(failure, "byName") {
 			t.Errorf("%s: the agent read %q", row.name, failure)
 		}
 		if row.objects && !strings.Contains(failure, "the flag legacy_cart was removed on 2023-11-24 in "+commit[:12]) {
@@ -593,6 +657,12 @@ func TestProgramTemplateSweepSignals(t *testing.T) {
 		if err != nil || result.fixed != len(row.drops) || result.left != len(names)-len(row.drops) {
 			t.Fatalf("%s: %+v: %v", row.name, result, err)
 		}
+		// the pull request names what says each is gone
+		for _, delivered := range result.delivered {
+			if line := delivered.line(); delivered.Signal == "" || !strings.Contains(line, "; outside signal: `"+delivered.Signal+"`") {
+				t.Errorf("%s: a deletion is delivered as %q", row.name, line)
+			}
+		}
 		var owners []string
 		for _, note := range result.notes {
 			if note.Kind != ProgramTemplateNoteOwner {
@@ -603,8 +673,8 @@ func TestProgramTemplateSweepSignals(t *testing.T) {
 		text := strings.Join(owners, "\n")
 		for _, want := range []string{"cart/cart.go:5 deadcode finds no use of unusedTotal, and nothing outside the code says it is gone. Remove it?",
 			"runtimeHook, but a linker directive enters it. Is it still used?", "byName, but its name is in a string at cart/names.go. Is it still used?"} {
-			if !strings.Contains(text, want) {
-				t.Errorf("%s: %q isn't asked:\n%s", row.name, want, text)
+			if strings.Contains(text, want) == (said && strings.Contains(want, "unusedTotal")) {
+				t.Errorf("%s: %q is asked wrongly:\n%s", row.name, want, text)
 			}
 		}
 		if len(result.observations) != len(row.drops) {

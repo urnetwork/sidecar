@@ -308,28 +308,28 @@ func TestProgramTemplateRepositories(t *testing.T) {
 	write("go.mod", "module example\n")
 	repositories := newProgramTemplateRepositories(func() *EvsClient { return writer.test.client }, testTemplateNativeSettings(t))
 	defer repositories.Close()
-	first, err := repositories.tree(ctx, writer.world.repoId, "")
+	first, err := repositories.tree(ctx, programTemplatePlace{repoId: writer.world.repoId}, "")
 	if err != nil || !slices.Equal(first.names(), []string{"go.mod"}) {
 		t.Fatalf("main holds %+v %v", first, err)
 	}
 	write("dir/b.go", "package b\n")
-	now, err := repositories.tree(ctx, writer.world.repoId, "")
+	now, err := repositories.tree(ctx, programTemplatePlace{repoId: writer.world.repoId}, "")
 	if err != nil || !slices.Equal(now.names(), []string{"dir/b.go", "go.mod"}) || now.base == first.base {
 		t.Fatalf("the moved main holds %+v %v", now, err)
 	}
-	approved, err := repositories.tree(ctx, writer.world.repoId, first.base)
+	approved, err := repositories.tree(ctx, programTemplatePlace{repoId: writer.world.repoId}, first.base)
 	if err != nil || approved.base != first.base || !slices.Equal(approved.names(), first.names()) {
 		t.Fatalf("the approved commit holds %+v %v", approved, err)
 	}
-	texts, err := repositories.texts(ctx, writer.world.repoId, now, now.names())
+	texts, err := repositories.texts(ctx, programTemplatePlace{repoId: writer.world.repoId}, now, now.names())
 	if err != nil || !maps.Equal(texts, map[string]string{"go.mod": "module example\n", "dir/b.go": "package b\n"}) {
 		t.Fatalf("the texts read %v %v", texts, err)
 	}
-	if _, err := repositories.tree(ctx, writer.world.repoId, strings.Repeat("1", 40)); err == nil {
+	if _, err := repositories.tree(ctx, programTemplatePlace{repoId: writer.world.repoId}, strings.Repeat("1", 40)); err == nil {
 		t.Fatal("a commit main never held was read")
 	}
 	for _, branch := range []string{"main", "ur/guardrails", "guardrails/install", "ur/../main", "ur/" + writer.world.signer.sidecarId.String() + "/x"} {
-		if _, err := repositories.publish(ctx, &programTemplatePublish{Repository: writer.world.repoId, Branch: branch, Base: now.base, Files: map[string]string{"a": "b"}, Message: "x"}); !errors.Is(err, ErrProgramInvalid) {
+		if _, err := repositories.publish(ctx, &programTemplatePublish{Place: programTemplatePlace{repoId: writer.world.repoId}, Branch: branch, Base: now.base, Files: map[string]string{"a": "b"}, Message: "x"}); !errors.Is(err, ErrProgramInvalid) {
 			t.Errorf("branch %q was written: %v", branch, err)
 		}
 	}

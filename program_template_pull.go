@@ -28,6 +28,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -50,8 +51,9 @@ type templatePullHostArgs struct {
 	repository string
 	prefix     string
 	base       string
-	// How long the person has, the schedule's pause limit (K-86).
+	// How long the person has, the schedule's pause limit (K-86), on the schedule's clock.
 	pauseLimit time.Duration
+	clock      Clock
 	settings   *ThreadSettings
 	// Rechecks the run's own authority.
 	current func(ctx context.Context) error
@@ -82,6 +84,11 @@ func (self *templatePullHost) State(ctx context.Context) (*templateHostState, er
 	if err != nil {
 		return nil, err
 	}
+	return self.open(ctx, component)
+}
+
+// State over the person's connected services.
+func (self *templatePullHost) open(ctx context.Context, component *ServiceComponent) (*templateHostState, error) {
 	store, err := component.store()
 	if err != nil {
 		return nil, err
@@ -571,16 +578,14 @@ func (self *templatePullHost) answered(ctx context.Context, gate *ApprovalGate, 
 		}
 	})
 	defer remove()
-	clock := gate.args.Clock
 	status, err := gate.Inbox().Status(id)
 	if err != nil {
 		return err
 	}
-	until := clock.Now().Add(self.args.pauseLimit)
-	if status.NotAfter.Before(until) {
-		until = status.NotAfter
-	}
-	expired := clock.After(until.Sub(clock.Now()))
+	clock, paused := clockOrReal(self.args.clock), make(chan struct{})
+	stop := ClockAfterFuncAt(clock, clock.Now().Add(self.args.pauseLimit), sync.OnceFunc(func() { close(paused) }))
+	defer stop()
+	expired := gate.args.Clock.After(status.NotAfter.Sub(gate.args.Clock.Now()))
 	for {
 		if status, err = gate.Inbox().Status(id); err != nil {
 			return err
@@ -599,6 +604,8 @@ func (self *templatePullHost) answered(ctx context.Context, gate *ApprovalGate, 
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-paused:
+			return errTemplateUnanswered
 		case <-expired:
 			return errTemplateUnanswered
 		case <-changed:
@@ -640,6 +647,13 @@ func (self *templatePullHost) Ready(ctx context.Context, delivery *ProgramTempla
 		proposal.Pull != "" && proposal.Pull != delivery.Pull || self.args.current(ctx) != nil {
 		return errTemplateNoHost
 	}
+	action := ApprovalActionId(id, request.Action.Bytes)
+	used := ApprovalEffectKey(id, action)
+	return self.mark(ctx, delivery, sha256.Sum256(slices.Concat([]byte("ur template ready\x00"), used[:], []byte(delivery.Head))))
+}
+
+// Marks the draft of delivery's head ready once, under key, where CI passes there now.
+func (self *templatePullHost) mark(ctx context.Context, delivery *ProgramTemplateRunDelivery, key [sha256.Size]byte) error {
 	page, err := self.page(ctx, delivery.Pull)
 	if err != nil {
 		return err
@@ -657,9 +671,6 @@ func (self *templatePullHost) Ready(ctx context.Context, delivery *ProgramTempla
 	if err != nil {
 		return err
 	}
-	action := ApprovalActionId(id, request.Action.Bytes)
-	used := ApprovalEffectKey(id, action)
-	key := sha256.Sum256(slices.Concat([]byte("ur template ready\x00"), used[:], []byte(delivery.Head)))
 	if _, err := effect.Run(ctx, key[:]); err != nil {
 		return err
 	}
