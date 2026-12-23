@@ -73,6 +73,18 @@ func defaultCurveUses() map[string]curveUse {
 			row: "presence",
 			why: "a FIDO authenticator's presence key, a P-256 point",
 		},
+		"cli/cmd_signup.go ed25519": {
+			question: "CO-148",
+			why:      "an agent's own wallet key, which signs api's sign-in message and so rests on Ed25519 alone: §2.6's chains row names URnetwork's wallets and no agent's",
+		},
+		"cli/cmd_signup_wallet.go ed25519": {
+			question: "CO-148",
+			why:      "an agent's own wallet key, made and kept here, the only credential of the network it signed up: §2.6's chains row names URnetwork's wallets and no agent's",
+		},
+		"client_key_listing.go ed25519": {
+			row: "session",
+			why: "the client's ClientKey, whose listing at the platform it waits for: connect's own ClientKey proof, on which nothing rests alone",
+		},
 		"cloud_aws_link.go p-256": {
 			row: "stack-device",
 			why: "refuses a stack's device CA unless its key is P-256, the device key's curve (QD-1540)",
@@ -92,6 +104,10 @@ func defaultCurveUses() map[string]curveUse {
 		"computeservice/provider_engy.go ed25519": {
 			row: "vendors",
 			why: "engy's receipt keys, the provider's own",
+		},
+		"computeservice/provider_form_testhooks.go ed25519": {
+			row: "vendors",
+			why: "a stand-in provider's receipt key, in a file only the test hooks' tag builds",
 		},
 		"config_admin_command.go ed25519": {
 			row: "tokens",
@@ -124,6 +140,10 @@ func defaultCurveUses() map[string]curveUse {
 		"device/bridge_rules.go ed25519": {
 			row: "session",
 			why: "a bridge rule's ClientKey's size: connect's own ClientKey proof, on which nothing rests alone",
+		},
+		"enclave_broker_source.go ed25519": {
+			row: "ssh-host",
+			why: "the ssh-ed25519 host key an enclave's SSH server proves in a handshake that opens no session: an SSH host key, for which §2.6's SSH row (a member's sshsig key) is no row",
 		},
 		"enclave_daemon.go ed25519": {
 			row: "ssh-host",
@@ -180,6 +200,10 @@ func defaultCurveUses() map[string]curveUse {
 		"infer_provider_engy.go ed25519": {
 			row: "vendors",
 			why: "an engy receipt's signature, the provider's own",
+		},
+		"infer_provider_form_testhooks.go ed25519": {
+			row: "vendors",
+			why: "a stand-in provider's receipt key, in a file only the test hooks' tag builds",
 		},
 		"infer_tee_seller.go ed25519": {
 			row: curveUseRestsOnNothing,
