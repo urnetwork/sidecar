@@ -203,6 +203,25 @@ func (self *fileOpenStore) finish(ctx context.Context, dropped bool) error {
 	return nil
 }
 
+// The person took the file's other version. Their own text stays the open
+// draft it is, which no later edit in this editor may write over.
+func (self *fileOpenStore) keep() {
+	if self.checkpoint != nil {
+		self.checkpoint = &fileDraftCheckpoint{vault: self.checkpoint.vault, clock: self.checkpoint.clock}
+	}
+}
+
+// Record a save that got through without an answer. Where somebody else
+// wrote the same text, it is their version, and the person's is taken as it.
+func (self *fileOpenStore) settle(ctx context.Context, base, saved *fileEditorVersion) error {
+	if saved.writer != "" && saved.writer != fileWriterPerson {
+		return nil
+	}
+	told, err := self.sidecar.recordFileChange(ctx, self.sessionAgent(), base, saved)
+	saved.told = told
+	return err
+}
+
 // Record the committed bytes only after the host's compare-and-swap.
 func (self *fileOpenStore) save(ctx context.Context, base *fileEditorVersion, edit []byte) (*fileEditorVersion, error) {
 	saved, err := self.fileOpenTarget.save(ctx, base, edit)
@@ -371,7 +390,7 @@ func (self *Sidecar) FileOpen(ctx context.Context, args FileOpenArgs) (*FileEdit
 			if waiting && backing.reconnectSave(ctx, vault) != nil {
 				waiting = false
 			}
-			session.base, session.mine, session.waiting = base, edit, waiting
+			session.resume(base, edit, waiting)
 			result = session.result("draft", base, edit)
 			result.DraftId = hex.EncodeToString(id[:])
 			result.EditByteCount = settings.EditByteCount
