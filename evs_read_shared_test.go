@@ -130,10 +130,23 @@ func evsTestRequireReads(t *testing.T, when string, counts map[evsTestReadKind]i
 	}
 }
 
+// A transport that gives a request whose context has ended no answer, as net/http does.
+type evsTestEndingTransport struct {
+	next http.RoundTripper
+}
+
+func (self *evsTestEndingTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	response, err := self.next.RoundTrip(request)
+	if ended := request.Context().Err(); ended != nil {
+		return nil, ended
+	}
+	return response, err
+}
+
 // Sends a client's requests through a counter in front of handler.
 func (self *evsTestClient) countReads(handler http.Handler) *evsTestReadCounts {
 	counts := newEvsTestReadCounts(handler)
-	self.client.args.Transport = &evsTestTransport{handler: counts}
+	self.client.args.Transport = &evsTestEndingTransport{next: &evsTestTransport{handler: counts}}
 	self.client.http.transport = wrapSidecarApiTransport(self.client.args.Transport)
 	return counts
 }
