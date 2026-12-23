@@ -374,7 +374,15 @@ func (self *gkmGroupManager) syncEpochsInFlow(ctx context.Context, state GkmAuth
 		if err != nil {
 			return err
 		}
-		if len(standing.GetEpochs()) == 0 {
+		stands := 0 < len(standing.GetEpochs())
+		if !stands {
+			// a move's source or destination holds the repo in part, which is no rollback
+			stands, err = client.pinnedEpochStands(ctx, self.repoId, pins)
+			if err != nil {
+				return err
+			}
+		}
+		if !stands {
 			return client.pinForked(self.repoId, pins, HeadForkGroup, pins.groupHead(), nil, nil, true, "gkm serves no epoch at or past the one this device adopted")
 		}
 	}
