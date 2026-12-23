@@ -803,6 +803,9 @@ func (self *Harness) publishEventByOrigin(agentId Id, event *HarnessEvent, calen
 		return self.agents[agentId]
 	}()
 	if agent != nil {
+		sourced := *published
+		sourced.source = agent
+		published = &sourced
 		agent.subscribers.deliver(published)
 		// a launched child's events reach its ancestors' subscribers too, nested under its agent_spawned (§7.9)
 		for ancestor := agent.parent; ancestor != nil; ancestor = ancestor.parent {

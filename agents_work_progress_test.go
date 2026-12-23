@@ -985,6 +985,7 @@ func TestHarnessMeasuredProgressGoesOnWhileACallIsParked(t *testing.T) {
 	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{held.Name: held, AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan]},
 		&HarnessArgs{Gate: approval.gate, Approvals: approval.approvals})
 	approval.gate.runs = world.runs
+	t.Cleanup(func() { world.clock.Advance(time.Second) })
 	agent := world.agent(t, nil).(*harnessAgent)
 	log := harnessCollect(t, agent)
 	world.router.script(harnessToolsCall([3]string{"plan", AgentToolWorkPlan,
