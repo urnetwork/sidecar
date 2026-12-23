@@ -18816,7 +18816,8 @@ again       a runner that stops in the middle takes the install up again and doe
             not asked again: a no stays a no, and a yes is spent once, also where the connection was lost in the middle
             of it. A pull request that the install opened is its own whatever the person did with it meanwhile, merged,
             closed, its branch deleted or a commit added: it is found by its words and its commit, and none of it is
-            pushed again
+            pushed again. A request for one whose answer was lost and that the host doesn't show may still have
+            arrived, so it is not sent again: the install ends without a pull request
 ready       both drafts are marked ready where CI passes within `CiWaitTimeout`, as a run's is (41.12), and else stay
             drafts for the person, since no later run takes an install's pull request up
 record      the runner's signed end holds the branch, the findings and the pull request's number. The commit and the
