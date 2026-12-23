@@ -222,7 +222,14 @@ func (self *ProgramImportRoom) checkPayment(ctx context.Context) error {
 	if host == nil {
 		return ErrProgramImportUnavailable
 	}
-	return host.ask(ctx, programImportAskCheck, struct{}{}, nil)
+	if err := host.ask(ctx, programImportAskCheck, struct{}{}, nil); err != nil {
+		return err
+	}
+	// a turn begins, however short: the idle time starts anew once it is over
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.busy = true
+	return nil
 }
 
 // Binds the write scope to the owner's link for as long as the link stands.

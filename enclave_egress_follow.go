@@ -40,6 +40,8 @@ type EnclaveEgressFollowerArgs struct {
 	File func(ctx context.Context) (*EnclaveSettingsFile, error)
 	// What applies the mode.
 	Plan *EnclaveEgressPlan
+	// The agents' role's watch of its offline input, told of every move that ends at none; nil for the indexer's.
+	Input *EnclaveInputWatch
 	// Nil is real time.
 	Clock Clock
 	// Nil is no logging.
@@ -115,8 +117,11 @@ func (self *EnclaveEgressFollower) Pass(ctx context.Context) error {
 	case err != nil:
 		self.closeEgress(ctx)
 	case !self.args.Plan.Stands(state):
+		closed := self.args.Input.closing()
 		// the plan closes by itself where a step fails
-		err = self.args.Plan.Apply(ctx, state)
+		if err = self.args.Plan.Apply(ctx, state); err != nil || state.Mode == EnclaveEgressNone {
+			closed()
+		}
 	}
 	changed := func() bool {
 		self.stateLock.Lock()
@@ -148,6 +153,7 @@ func (self *EnclaveEgressFollower) closeEgress(ctx context.Context) {
 	if self.args.Plan.Stands(none) {
 		return
 	}
+	defer self.args.Input.closing()()
 	if err := self.args.Plan.Apply(ctx, none); err != nil && !errors.Is(err, context.Canceled) {
 		self.log.Errorf("[enclave]the egress did not close cleanly: %v", err)
 	}

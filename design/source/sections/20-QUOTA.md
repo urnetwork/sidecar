@@ -461,7 +461,12 @@ note     §16.8's erasure entry, a new record, waits until the network is below 
 // Retry-After, or stream quota. QuotaLimits also carries `enforced`, enforce_sidecar_limits's state,
 // which local pre-checks follow (20.5, owner decision 520), and the hosted stored_byte_count already
 // visible to api-13, so the migration wizard can show the room left (§11.13.1, QD-1581). During a grace
-// on uncharged copies, grace_kind and grace_end_time give the Owners' devices the kind and days left.
+// on uncharged copies, grace_kind and grace_end_time give the Owners' devices the kind and days left. In a lapse
+// that a failed payment began (D-QUOTA-18's payment_failed or billing_retry_exhausted), the body also carries
+// grace_reason: payment_failed beside these fields, so DESIGN-UI's ST14 can name the payment. It is the network's
+// billing, so api gives it only where the caller's person may read GET /subscription/details: an untagged,
+// lasting device bound to an active sidecar, of the network's Owner or a Billing admin. Every other caller,
+// reason and kind reads no field, an unread role included; agents never see it, since the MCP server leaves it out.
 // Hosted reserves and suspension apply independently (20.7). Only suspension starts a deletion clock
 // for storage on credits.
 type QuotaRefusal struct {
@@ -728,7 +733,9 @@ network_sidecar_limit(network_id, limit_key, limit_value, reason)        until l
 network_quota_state(network_id, stored_byte_count, storage_over,         until its network is deleted
   spent_time, grace_kind varchar(8) NULL, grace_end_time NULL,           grace fields only until the
   grace_change_time NULL, grace_warned_lead_days NULL,                   applicable grace ends
-  grace_warned_time NULL)
+  grace_warned_time NULL, grace_reason varchar(16) NULL)
+  grace_reason is payment_failed in a lapse whose market said so,
+  written with the kind and NULL for every other reason (20.7).
   Market falls use NetworkDowngradeTime. The 60-second spent pass
   starts a provisional 90 days and the hourly pass shortens this
   to 30 only for a chosen downgrade (QD-1549, D-QUOTA-18).

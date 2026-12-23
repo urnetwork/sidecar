@@ -503,6 +503,20 @@ func (self *enclaveContainerLinuxSystem) PrepareExecCgroup(plan *EnclaveContaine
 	return nil
 }
 
+// The kernel's own count of the Exec cgroup and every cgroup beneath it: cgroup.events' populated line.
+func (self *enclaveContainerLinuxSystem) ExecIdle(plan *EnclaveContainerPlan) (bool, error) {
+	events, err := os.ReadFile(filepath.Join(plan.ExecCgroupPath, "cgroup.events"))
+	if err != nil {
+		return false, err
+	}
+	for line := range strings.Lines(string(events)) {
+		if populated, ok := strings.CutPrefix(strings.TrimSpace(line), "populated "); ok {
+			return populated == "0", nil
+		}
+	}
+	return false, fmt.Errorf("%w: a cgroup with no populated line", ErrEnclaveContainerState)
+}
+
 // Writes one kernel setting of the calling thread's network namespace.
 func enclaveContainerWriteSysctl(name string, value string) error {
 	return os.WriteFile(filepath.Join("/proc/sys", filepath.FromSlash(name)), []byte(value), 0)

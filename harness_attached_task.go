@@ -40,7 +40,8 @@ type AttachedTaskProgress struct {
 	*HarnessSubagentProgress
 	// The run's place in its session's queue, from 1; 0 once it left the queue.
 	Position int
-	// Why a run waits, failed or was cut short, as its session's daemon says it.
+	// Why a run waits, started in a session of its own, failed or was cut short,
+	// as its session's daemon says it.
 	Reason string
 }
 
@@ -139,8 +140,12 @@ func (self *attachedCard) progress() *AttachedTaskProgress {
 	case "queued":
 		progress.State, progress.Position = AttachedTaskQueued, self.Position
 	case "started":
-		// the card's reason is the path the run started by, which tells its asker nothing
-		progress.Message, progress.Reason = self.LastWords, ""
+		// the card's reason is the path the run started by, which tells its asker
+		// nothing, or why it has a session of its own
+		progress.Message = self.LastWords
+		if !self.NewSession {
+			progress.Reason = ""
+		}
 	case "waiting":
 		progress.State, progress.Message, progress.Reason = HarnessSubagentWaiting, self.LastWords, ""
 		progress.Prompt = &HarnessSubagentPrompt{At: AttachedTaskPromptAtHarness}

@@ -759,7 +759,7 @@ func (self *Harness) agentProgram(spec *HarnessAgentSpec, start *harnessAgentSta
 		return harnessProgramCopy(parentProgram), false, nil
 	case spec.Program != nil:
 		return harnessProgramCopy(spec.Program), false, nil
-	case start.continuation != nil || self.programs == nil:
+	case start.continuation != nil || start.driver != nil || self.programs == nil:
 		return nil, false, nil
 	}
 	program := NewId()

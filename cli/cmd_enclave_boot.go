@@ -104,6 +104,7 @@ func runUrEnclaveBoot(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		return fmt.Errorf("%w: the managed boot has no authenticated lifecycle reader", sidecar.ErrEnclaveDaemonUnavailable)
 	}
 	log := newUrStderrLogger(cli.stderr)
+	defer sidecar.SetProcessLogger(log)()
 	if err := sidecar.EnclaveGuestHarden(); err != nil {
 		return err
 	}

@@ -458,6 +458,17 @@ func (self *AgentsClient) cardsRead(ctx context.Context, place *agentsPlace, inc
 
 // The names cards/ holds, sorted: each file <name>.json whose name is one, at most CardListMaxCount.
 func (self *AgentsClient) cardNames(ctx context.Context, place *agentsPlace) ([]AgentName, error) {
+	names, err := self.allCardNames(ctx, place)
+	if err != nil {
+		return nil, err
+	}
+	names = names[:min(len(names), max(self.settings.CardListMaxCount, 1))]
+	slices.Sort(names)
+	return names, nil
+}
+
+// Every name cards/ holds, in the listing's order.
+func (self *AgentsClient) allCardNames(ctx context.Context, place *agentsPlace) ([]AgentName, error) {
 	listing, err := place.agentsRepo.List(ctx, &EvsReadArgs{Path: agentCardDirectory})
 	if errors.Is(err, ErrEvsPathAbsent) {
 		return nil, nil
@@ -476,11 +487,7 @@ func (self *AgentsClient) cardNames(ctx context.Context, place *agentsPlace) ([]
 			continue
 		}
 		names = append(names, name)
-		if self.settings.CardListMaxCount <= len(names) {
-			break
-		}
 	}
-	slices.Sort(names)
 	return names, nil
 }
 
@@ -563,6 +570,24 @@ func (self *AgentsClient) Retire(ctx context.Context, name AgentName) (*AgentCar
 	if err != nil {
 		return nil, err
 	}
+	return self.retireAt(ctx, place, name, func(read *AgentCardRead) error {
+		if agentCardWriter(place.authority, place.memberId, read.Card, place.sidecarId) {
+			return nil
+		}
+		idle, err := self.idle(ctx, place, read)
+		if err != nil {
+			return err
+		}
+		if !idle || !place.authority.UntaggedConsented(place.sidecarId, place.memberId) {
+			return fmt.Errorf("%w: %s", ErrAgentsNotWriter, name)
+		}
+		return nil
+	})
+}
+
+// Retires the card at name in place, setting retired and nothing else, where may passes the card as it reads now, asked
+// again after each write another landed before.
+func (self *AgentsClient) retireAt(ctx context.Context, place *agentsPlace, name AgentName, may func(read *AgentCardRead) error) (*AgentCardView, error) {
 	for range max(self.settings.CardWriteAttemptCount, 1) {
 		read, err := self.readCard(ctx, place, name)
 		if err != nil {
@@ -574,15 +599,8 @@ func (self *AgentsClient) Retire(ctx context.Context, name AgentName) (*AgentCar
 		if read.Card.IsRetired() {
 			return self.view(read), nil
 		}
-		ownWriter := agentCardWriter(place.authority, place.memberId, read.Card, place.sidecarId)
-		if !ownWriter {
-			idle, err := self.idle(ctx, place, read)
-			if err != nil {
-				return nil, err
-			}
-			if !idle || !place.authority.UntaggedConsented(place.sidecarId, place.memberId) {
-				return nil, fmt.Errorf("%w: %s", ErrAgentsNotWriter, name)
-			}
+		if err := may(read); err != nil {
+			return nil, err
 		}
 		retired := *read.Card
 		retired.Retired = self.clock.Now()

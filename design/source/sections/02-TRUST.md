@@ -601,6 +601,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # references and bundles. Preserve authorized holds. Restore under restore_hold and reconcile surviving
 # authority before lifting any hold. Physical copies need independent evidence of timely expiry (§21).
 # api-13 distinguishes uncharged grace starts and warnings from storage on credits (QD-1549, QD-1933).
+# It also keeps that a failed payment began a lapse's grace, payment_failed, and no other reason (§20.7).
 # v86, updated 2026-12-18 for entry 29 (QD-1703). This entry distinguishes the three Cathedral room launch fields from the broker’s first reply.
 # The create request carries the bootstrap and its hash. Only the hash belongs in compute-4.
 # v87, updated 2026-12-19 for balance stops (QD-2225, QD-2226). The two private compute-4 fields keep the existing lifecycle retention.
