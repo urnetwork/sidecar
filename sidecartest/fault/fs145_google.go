@@ -51,6 +51,7 @@ func fs145OfferGoogleSnp(world *fs145World, policy *sidecar.ComputePolicy, setti
 	}
 }
 
+// See fs145OfferGoogleSnp, whose errors it answers.
 func fs145GoogleSnp(world *fs145World, policy *sidecar.ComputePolicy, settings *sidecartest.CloudWorldSettings) error {
 	tee := world.tee.tee
 	gce, err := tee.NewGce(nil)
