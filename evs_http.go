@@ -13,8 +13,9 @@
 // depositor's head, as EvsRefusalReply carries them. A 502 or 504 whose body is not an evs refusal is the lb's
 // answer, no answer from evs at all, so its outcome is unknown (QD-758): the lb answers a streamed segment PUT whose
 // upstream died so, since it cannot send a body it has begun streaming to another block. A read retries a 429 or a
-// 503 that refuses nothing, after retry_after_ms, and an answer lost with its connection (storeAnswerLost), after
-// ReadRetryWait, so a clone or a fetch goes on over a network that drops; a store it never reached it reports at once.
+// 503 that refuses nothing, after retry_after_ms, and hosted evs's answer lost with its connection (storeAnswerLost),
+// after ReadRetryWait, so a clone or a fetch goes on over a network that drops; a store it never reached it reports at
+// once, and what a holder's link lost is the link's to tell (storage_current_remote.go).
 // Nothing else retries here, since a push's retries are the push sender's, under its one push id, and the uploads',
 // each with its same bytes (§11.8's retry id row).
 //
@@ -707,7 +708,7 @@ func (self *evsHttp) send(ctx context.Context, call *evsCall) (*evsHttpResponse,
 		if err == nil {
 			return response, nil
 		}
-		if call.retry && storeAnswerLost(err) && attempt < self.settings.ReadRetryCount {
+		if call.retry && storeAnswerLost(err) && attempt < self.settings.ReadRetryCount && !self.currentEndpoint().peerAuthenticated {
 			select {
 			case <-ctx.Done():
 				return nil, ctx.Err()
