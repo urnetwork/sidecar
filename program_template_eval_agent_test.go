@@ -253,6 +253,9 @@ func TestProgramTemplateEvalRaise(t *testing.T) {
 	}
 	// a yes that the broker didn't take is no refusal of the person's
 	ctx, agents, _, _, _ = newTemplateEvalAgentTest(t, ApprovalStatusApproved)
+	if err := agents.open(ctx); err != nil {
+		t.Fatal(err)
+	}
 	agents.writer.run.gate = &templateEvalTestUndoneGate{}
 	err := agents.Raise(ctx, 60*worst, "Measure AGENTS.md: 324 runs.")
 	if errors.Is(err, ErrHarnessApprovalRefused) || !errors.Is(err, ErrProgramScheduledStopped) || templateStopWords(err) != "the raise you approved didn't go through; nothing was measured" ||
