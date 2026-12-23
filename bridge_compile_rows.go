@@ -279,6 +279,7 @@ func (self *bridgeCompiler) build() *bridge.BridgeRules {
 			rules.PreviousBlockDrainUntil = self.block.GetDrainUntil()
 		}
 		rules.Addresses = self.addressesOf(self.self)
+		rules.PairedSshAddress = self.pairedSshAddress
 	}
 	rules.Entries = self.entries()
 	rules.Maps = self.maps()

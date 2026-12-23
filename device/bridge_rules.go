@@ -303,6 +303,16 @@ func checkBridgeRulesAddresses(rules *bridge.BridgeRules, blocks *bridgeRulesBlo
 		}
 		seen[address] = true
 	}
+	if address := rules.GetPairedSshAddress(); address != 0 {
+		parsed := bridgeRuleAddr(address)
+		block, ok := blocks.blockOf(netip.PrefixFrom(parsed, 32))
+		if !ok || bridgeServicePrefix(block).Contains(parsed) || byte(address) == 0 || byte(address) == 255 {
+			return bridgeRulesFault("paired_ssh_address", "no host address of a block")
+		}
+		if len(seen) != 0 {
+			return bridgeRulesFault("paired_ssh_address", "beside an address of the host's own")
+		}
+	}
 	return nil
 }
 
