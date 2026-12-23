@@ -41,6 +41,10 @@ type templateFixture struct {
 	broken   bool
 	extra    bool
 	delivery *sidecar.ProgramTemplateDelivery
+	// hears each opening's context, which holds the claim of an install the enclave does
+	opened func(ctx context.Context)
+	// how many of the next readings of the vault fail
+	away int
 }
 
 // Returns the member's immutable tree.
@@ -63,6 +67,9 @@ func (self *templateFixture) TemplateWorkspace(ctx context.Context, runner sidec
 	}
 	self.entry = entry
 	self.opens++
+	if self.opened != nil {
+		self.opened(ctx)
+	}
 	return self, nil
 }
 
@@ -195,7 +202,13 @@ func templateServiceOn(t *testing.T, world *testStandingWorld) (*sidecar.Program
 	}}
 	settings := sidecar.DefaultProgramSettings()
 	settings.TemplateHost = host
-	standing, err := sidecar.NewProgramStanding(&sidecar.ProgramStandingArgs{Record: func() (*sidecar.SidecarRecord, error) { return world.record, nil }, Authorize: world.gate.authorize, Models: testStandingModels{}, Program: settings})
+	standing, err := sidecar.NewProgramStanding(&sidecar.ProgramStandingArgs{Record: func() (*sidecar.SidecarRecord, error) {
+		if 0 < host.away {
+			host.away--
+			return nil, sidecar.ErrProgramVaultUnavailable
+		}
+		return world.record, nil
+	}, Authorize: world.gate.authorize, Models: testStandingModels{}, Program: settings})
 	if err != nil {
 		t.Fatal(err)
 	}
