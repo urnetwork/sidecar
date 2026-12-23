@@ -405,6 +405,25 @@ func (self *MailClient) publishMailChoice(ctx context.Context, book *mailBlockBo
 	return awaitMailReceivers(ctx, self.clock, self.settings.Vault.blockSettings(), func() error { return self.publishMailBlocks(ctx, book) })
 }
 
+// A choice is kept, and no receiver hears of it before the store takes a block set. On Community the person who holds the
+// store turns the format on in its storage settings, and the next pass of any of her devices publishes the choice.
+var ErrMailBlockFormat = errors.New("mail: blocking needs storage format 2, which this network's store does not take yet")
+
+// Nil where the store takes a block set, a versionless file and so of storage format 2; ErrMailBlockFormat where it says
+// it does not, and ErrMailUnbound while this device has not heard.
+func mailBlockStoreTakes(evs *EvsClient) error {
+	if evs == nil {
+		return ErrMailUnbound
+	}
+	if evs.Format2Admitted() {
+		return nil
+	}
+	if admitted, known := evs.Format2Gate(); known && !admitted {
+		return ErrMailBlockFormat
+	}
+	return fmt.Errorf("%w: evs does not admit format 2 yet", ErrMailUnbound)
+}
+
 // The set's repo was refused as it was created. Its id stands in the receipt, which all of her devices read, so the first
 // to create it is the one that does.
 var errMailBlockRepoTaken = errors.New("mail: the block set's repo was refused, as it is where another device made it first")
@@ -487,8 +506,8 @@ func (self *MailClient) publishMailBlocksOnce(ctx context.Context, book *mailBlo
 	if err != nil {
 		return err
 	}
-	if binding.Evs == nil || !binding.Evs.Format2Admitted() {
-		return fmt.Errorf("%w: evs does not admit format 2 yet", ErrMailUnbound)
+	if err := mailBlockStoreTakes(binding.Evs); err != nil {
+		return err
 	}
 	owner := book.vault.ownerMemberId
 	devices, err := self.blockReceivers(binding, state, owner)
