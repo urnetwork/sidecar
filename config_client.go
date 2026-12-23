@@ -322,6 +322,8 @@ type ConfigClient struct {
 	// the fork a start met, nil until one does (QD-1209): held beside the logs, since a start publishes nothing, the
 	// first only, and set by the follower alone (holdStartFork)
 	startFork atomic.Pointer[ConfigForkError]
+	// the base this client refused and stopped at, kept across restarts; written by the follower
+	refusedBase atomic.Pointer[configRefusedBase]
 	// the Genesis this client trusts, once a start or the store read it: whose config repo a joining device's key client
 	// is asked about
 	genesis atomic.Pointer[bridge.Genesis]
@@ -541,8 +543,8 @@ func (self *ConfigClient) UnconfirmedPin() *bridge.AuthPin {
 // The fork that stopped the log, nil while it follows: a joining device's rows-only log forks it as the confirmed log
 // does, since what a rows-only verifier refuses as a fork every full reader refuses too, and so does a fork a start met,
 // which no log holds (QD-1209). A hold answers here as a fork does, and so does a re-derivation's wait while it lasts
-// (§16.6), so every path that acts on the log stops for both. Safe for concurrent use: each log's fork is read under
-// that log's lock.
+// (§16.6), and the refusal of a base an earlier run kept, until this one meets that base again: every path that acts on
+// the log stops for all of them. Safe for concurrent use: each log's fork is read under that log's lock.
 func (self *ConfigClient) Fork() *ConfigForkError {
 	for _, log := range []*ConfigLog{self.configLog.Load(), self.unconfirmed.Load()} {
 		if log == nil {
@@ -552,11 +554,17 @@ func (self *ConfigClient) Fork() *ConfigForkError {
 			return fork
 		}
 	}
-	return self.startFork.Load()
+	if fork := self.startFork.Load(); fork != nil {
+		return fork
+	}
+	if refused := self.refusedBase.Load(); refused != nil {
+		return refused.fork()
+	}
+	return nil
 }
 
-// The stop the follows apply nothing past: a log's fork or hold, or the one a start met; never a re-derivation's wait,
-// through which the log follows on to the base that ends it. Safe for concurrent use.
+// The stop the follows apply nothing past: a log's fork or hold, or the one a start met; never a re-derivation's wait
+// or a refusal an earlier run kept, through which the log follows on to the base that ends it. Safe for concurrent use.
 func (self *ConfigClient) stop() *ConfigForkError {
 	for _, log := range []*ConfigLog{self.configLog.Load(), self.unconfirmed.Load()} {
 		if log == nil {
@@ -738,6 +746,10 @@ func (self *ConfigClient) follow(ctx context.Context) error {
 	defer self.noteStopped()
 	if fork := self.stop(); fork != nil {
 		self.uncover()
+		if self.saveDue {
+			// what a restart needs to stop here again
+			self.saveDue = self.save(nil, 0) != nil
+		}
 		return fork
 	}
 	var saveErr error
@@ -1355,6 +1367,11 @@ func (self *ConfigClient) start(ctx context.Context, log *ConfigLog, projection 
 	if err := started.checkFloor(floor); err != nil {
 		return nil, nil, refused(err)
 	}
+	if fork := self.startsPastRefusal(started); fork != nil {
+		self.onApplyError(started, fork)
+		self.startFork.CompareAndSwap(nil, fork)
+		return nil, nil, fork
+	}
 	if atBase && !rowsOnly {
 		func() {
 			self.stateLock.Lock()
@@ -1501,7 +1518,8 @@ func (self *ConfigClient) onApplyError(log *ConfigLog, err error) {
 	}
 	remote := &bridge.AuthPin{Version: fork.N, Chain: bytes.Clone(fork.RemoteChain[:])}
 	localBytes, remoteBytes := configPinBytes(local), configPinBytes(remote)
-	self.emit(SidecarEvent{Kind: SidecarEventHeadAlarm, HeadAlarm: SidecarHeadAlarmFork, Evidence: [2][]byte{localBytes, remoteBytes}})
+	self.emit(SidecarEvent{Kind: SidecarEventHeadAlarm, HeadAlarm: SidecarHeadAlarmFork, SidecarId: fork.BaseSignerId,
+		Evidence: [2][]byte{localBytes, remoteBytes}})
 	if self.args.ReportFork != nil {
 		self.args.ReportFork(HeadFork{Kind: HeadForkAuth, Local: localBytes, Remote: remoteBytes})
 	}

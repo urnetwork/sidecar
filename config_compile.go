@@ -186,22 +186,18 @@ func CompileProjectionRows(head *ConfigHead, rows *ConfigCompileRows) ([]byte, e
 		return nil, fmt.Errorf("config compile: service_settings: %w", err)
 	}
 
-	projection := &bridge.ProjectionRows{Acl: aclBytes, Settings: ConfigProjectionSettings(settings)}
+	projection, err := configLogPart(rows)
+	if err != nil {
+		return nil, err
+	}
+	projection.Acl, projection.Settings = aclBytes, ConfigProjectionSettings(settings)
 	var sortErr error
-	projection.Members = configSortRows(rows.Members, (*bridge.MemberRow).GetMemberId, "members", &sortErr)
-	projection.Sidecars = configSortRows(rows.Sidecars, (*bridge.SidecarRow).GetSidecarId, "sidecars", &sortErr)
-	projection.Delegations = configSortRows(rows.Delegations, (*bridge.DelegationRow).GetDelegationId, "delegations", &sortErr)
-	projection.RegisteredKeys = configSortRows(rows.RegisteredKeys, (*bridge.KeyRow).GetKeyId, "registered_keys", &sortErr)
 	heldScopes := configSortRows(rows.TeamScopes, func(row *bridge.TeamScopeRow) []byte { return []byte(row.GetLabel()) }, "team_scopes", &sortErr)
 	for _, scope := range heldScopes {
 		if err := configCheckTeamScope(scope); err != nil {
 			return nil, err
 		}
 	}
-	projection.Proposals = configSortRows(rows.Proposals, (*bridge.ProposalRow).GetProposalId, "proposals", &sortErr)
-	projection.Indexers = configSortRows(rows.Indexers, configIndexerRowKey, "indexers", &sortErr)
-	projection.Ring = configSortRows(rows.Ring, configRingRowKey, "ring", &sortErr)
-	projection.TagClaims = configSortRows(rows.TagClaims, (*bridge.TagClaimRow).GetTagId, "tag_claims", &sortErr)
 	if sortErr != nil {
 		return nil, sortErr
 	}

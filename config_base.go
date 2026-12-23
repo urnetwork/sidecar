@@ -160,6 +160,7 @@ func (self ConfigNoRowsSource) CheckHead(check *ConfigHeadCheck) (*ConfigHeadFac
 func (self *ConfigLog) baseFork(kept *configKeptEntry, format string, a ...any) error {
 	return self.stopAtFork(&ConfigForkError{
 		N: kept.n, RemoteChain: kept.chain, Entry: bytes.Clone(kept.entryBytes), Reason: "base: " + fmt.Sprintf(format, a...),
+		RefusedBase: true, BaseSignerId: kept.baseSignerId,
 	})
 }
 
@@ -206,6 +207,7 @@ func (self *ConfigLog) applyBase(state *ConfigState, kept *configKeptEntry, rows
 	if _, err := bridge.VerifyBaseKeylessDigest(kept.entry, state.IdentityKey(signerId), rowsDigest[:], rowsByteCount, previousHeader); err != nil {
 		return nil, self.baseFork(kept, "%v", err)
 	}
+	kept.baseSignerId = &signerId
 	// a feature this release lacks holds the log here, and one the rows clear withholds the base (§16.6), before the
 	// head's compile, which a release lacking the feature cannot match
 	if indexed == nil {
@@ -222,7 +224,14 @@ func (self *ConfigLog) applyBase(state *ConfigState, kept *configKeptEntry, rows
 	}
 
 	facts := &ConfigHeadFacts{}
-	if !self.rowsOnly {
+	if self.rowsOnly {
+		// an indexed replay of this device's own store keeps no earlier rows to compare with
+		if !self.indexedReplay {
+			if err := self.checkBaseLogPart(state, header, rows); err != nil {
+				return nil, self.baseFork(kept, "%v", err)
+			}
+		}
+	} else {
 		from := uint64(1)
 		if state.base != nil {
 			from = state.base.header.GetFoldedThrough() + 1
@@ -248,6 +257,10 @@ func (self *ConfigLog) applyBase(state *ConfigState, kept *configKeptEntry, rows
 			return nil, err
 		}
 		if err != nil {
+			// the head's compile compares the rows whole; where the log's own part is what was forged, the stop says so
+			if partErr := configCheckLogPart(rows, compileRows); partErr != nil {
+				return nil, self.baseFork(kept, "%v", partErr)
+			}
 			return nil, self.baseFork(kept, "config head: %v", err)
 		}
 		if facts == nil {
@@ -278,6 +291,9 @@ func (self *ConfigLog) applyBase(state *ConfigState, kept *configKeptEntry, rows
 	if err := self.reapplyTail(next, header.GetFoldedThrough(), kept.n, bits, true); err != nil {
 		return nil, self.baseFork(kept, "%v", err)
 	}
+	if err := configCheckBaseThreshold(state, next.state); err != nil {
+		return nil, self.baseFork(kept, "%v", err)
+	}
 	// the base's own shrinks, which this reader present at n-1 computes again and holds the base to (QD-746)
 	if err := configApplyBaseShrinks(state, next, header); err != nil {
 		return nil, self.baseFork(kept, "%v", err)
@@ -292,6 +308,16 @@ func (self *ConfigLog) applyBase(state *ConfigState, kept *configKeptEntry, rows
 	}
 	self.retainBase(result, rows, private)
 	return result, nil
+}
+
+// Refuses, at a reader that opens no head, a base whose rows hold another log part than this log at the base's fold
+// (configCheckLogPart).
+func (self *ConfigLog) checkBaseLogPart(state *ConfigState, header *bridge.ProjectionHeader, rows []byte) error {
+	held, err := self.foldRows(state, header)
+	if err != nil {
+		return fmt.Errorf("the rows at folded_through %d: %w", header.GetFoldedThrough(), err)
+	}
+	return configCheckLogPart(rows, held)
 }
 
 // A base entry's Signed and its header, of the one type a base carries.

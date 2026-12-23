@@ -100,8 +100,10 @@ config_authkey.go
 config_authority.go
 config_authority_seam.go
 config_base.go
+config_base_log_part.go
 config_cascade.go
 config_client.go
+config_client_refused.go
 config_client_store.go
 config_client_store_json.go
 config_client_store_read.go
@@ -250,6 +252,7 @@ gkm_yield.go
 id.go
 identity_act.go
 identity_act_stale.go
+identity_act_stop.go
 identity_admission.go
 identity_alarms.go
 identity_anchor.go
