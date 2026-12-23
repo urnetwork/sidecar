@@ -356,6 +356,13 @@ func (self *ConfigWriter) SaveHeadFolded(ctx context.Context, edit func(head *Co
 	return self.publish(ctx, true, edit, nil)
 }
 
+// Publishes the base that resumes a re-seeded log at its next position (§7.9's site loss row; Sidecar.ReseedNetwork).
+// api ends the network's re-seed mode only at that base, so one is due though the log ends at a base with nothing after
+// it, as a network at rest leaves it: folded through the tip, it always has something to say. Answers the base's pin.
+func (self *ConfigWriter) PublishResumeBase(ctx context.Context) (*bridge.AuthPin, error) {
+	return self.publish(ctx, true, nil, nil)
+}
+
 // Publishes a base at the tip: folding through it when fold is set or the tail would pass the cap, else keeping the
 // previous base's fold, over the store's current head, a pending one included. Answers the base's pin.
 func (self *ConfigWriter) PublishBase(ctx context.Context, fold bool) (*bridge.AuthPin, error) {

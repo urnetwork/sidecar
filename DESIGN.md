@@ -10818,7 +10818,8 @@ readerkey  every reader, leaves included, keeps a current ReaderKey at gkm/rk/<s
            where gkm serves it none though one went up, as after its log moved to a new store (§7.9), whose
            gkm starts with none of its devices' records, the device sends its ReaderKey again in that same
            upkeep, and a full set of KeyPackages (10.6). A device whose clients take another store checks at
-           once, trying again as for an upload until that store answers, and acks its groups there anew
+           once, trying again as for an upload until that store answers, and acks its groups there anew. So
+           does a device that follows a re-formed group (10.8), whose site loss took the ReaderKeys too
 covered    a covered agent reads R through its Delegation's wrap and holds no ReaderWrap there; it holds a key
            in its own right only where a grant names it
 dwraps     the device that signs a Delegation, an admin's or for a forwarding one its sidecar's (§18.6), writes

@@ -108,7 +108,7 @@ func (self *Sidecar) ReseedNetwork(ctx context.Context, args *SidecarNetworkRese
 			result.ResumeErr = errors.New("this device writes no config")
 			return result, nil
 		}
-		result.Resumed, result.ResumeErr = writer.PublishBase(ctx, false)
+		result.Resumed, result.ResumeErr = writer.PublishResumeBase(ctx)
 	}
 	return result, nil
 }
