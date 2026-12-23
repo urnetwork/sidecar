@@ -218,27 +218,58 @@ func (self *testSessionSearchLateFault) ReadAt(data []byte, offset int64) (int, 
 	return 0, ErrBlobClosed
 }
 
+// Searches, on the test's own clock, a run whose one held body takes the given time to read and then fails.
+func testSessionSearchReadTaking(t *testing.T, settings *SessionSettings, take time.Duration) (*SessionSearchResult, error) {
+	t.Helper()
+	storage, log := testSessionHoldStorage()
+	storage.settings = settings
+	storage.record.writer.clock = clockOrReal(nil)
+	finish, cancel := context.WithTimeout(t.Context(), take)
+	defer cancel()
+	source := &testSessionSearchLateFault{finish: finish.Done()}
+	log.ordered = []*RecordReadEntry{{
+		EntryId: NewId(), State: RecordEntryLive, BodyBlob: source,
+		Header: &StoredRecordHeader{Header: &protocol.RecordHeader{
+			Kind: uint32(RecordKindSessionEntry), RunId: NewId().Bytes(), WriterSidecarId: storage.record.writer.sidecarId.Bytes(),
+		}},
+	}}
+	log.complete = true
+	result, err := storage.Search(t.Context(), &SessionSearchFilter{Query: "held"})
+	if !source.read {
+		t.Fatal("the search read no body")
+	}
+	return result, err
+}
+
 // The search's own deadline expires during a read. Advance only the
 // synctest clock, leaving the caller's context live.
 func TestSessionSearchHeldBodyDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		storage, log := testSessionHoldStorage()
-		storage.settings = DefaultSessionSettings()
-		storage.settings.SearchTimeout = time.Second
-		storage.record.writer.clock = clockOrReal(nil)
-		finish, cancel := context.WithTimeout(t.Context(), time.Minute)
-		defer cancel()
-		source := &testSessionSearchLateFault{finish: finish.Done()}
-		log.ordered = []*RecordReadEntry{{
-			EntryId: NewId(), State: RecordEntryLive, BodyBlob: source,
-			Header: &StoredRecordHeader{Header: &protocol.RecordHeader{
-				Kind: uint32(RecordKindSessionEntry), RunId: NewId().Bytes(), WriterSidecarId: storage.record.writer.sidecarId.Bytes(),
-			}},
-		}}
-		log.complete = true
-		result, err := storage.Search(t.Context(), &SessionSearchFilter{Query: "held"})
-		if err != nil || !source.read || len(result.Runs) != 0 || result.Incomplete == nil || !result.Incomplete.StoppedEarly {
+		settings := DefaultSessionSettings()
+		settings.SearchTimeout = time.Second
+		result, err := testSessionSearchReadTaking(t, settings, time.Minute)
+		if err != nil || len(result.Runs) != 0 || result.Incomplete == nil || !result.Incomplete.StoppedEarly {
 			t.Fatalf("deadline returned %+v, error %v", result, err)
+		}
+	})
+}
+
+// The usual limit, half a second: a millisecond before it the search is still at work and answers with the read's
+// failure, and a millisecond after it has stopped early.
+func TestSessionSearchStopsAtItsUsualLimit(t *testing.T) {
+	limit := DefaultSessionSettings().SearchTimeout
+	if limit != 500*time.Millisecond {
+		t.Fatalf("a search has %v", limit)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		if result, err := testSessionSearchReadTaking(t, DefaultSessionSettings(), limit-time.Millisecond); !errors.Is(err, ErrBlobClosed) {
+			t.Fatalf("a read that failed before the limit returned %+v, error %v", result, err)
+		}
+	})
+	synctest.Test(t, func(t *testing.T) {
+		result, err := testSessionSearchReadTaking(t, DefaultSessionSettings(), limit+time.Millisecond)
+		if err != nil || len(result.Runs) != 0 || result.Incomplete == nil || !result.Incomplete.StoppedEarly {
+			t.Fatalf("a read past the limit returned %+v, error %v", result, err)
 		}
 	})
 }
