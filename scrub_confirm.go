@@ -167,11 +167,16 @@ func (self *scrubConfirms) covered(value *scrubShareValue, ids []Id) bool {
 	return false
 }
 
+// Whether a whole scan for value ended since its last round began.
+func (self *scrubConfirms) swept(value *scrubShareValue) bool {
+	return slices.ContainsFunc(value.redactIds, func(id Id) bool { return len(self.sweeps[id]) != 0 })
+}
+
 // How far value's redaction came among holders.
 func (self *scrubConfirms) progress(value *scrubShareValue, holders []scrubHolder) *RedactionProgress {
 	progress := &RedactionProgress{DeviceCount: len(holders)}
 	owed := map[Id]bool{}
-	for _, decisionId := range value.redactIds {
+	for _, decisionId := range slices.Concat(value.pastIds, value.redactIds) {
 		for _, sweep := range self.sweeps[decisionId] {
 			progress.PlaceCount = max(progress.PlaceCount, sweep.placeCount)
 			progress.ReasoningCount = max(progress.ReasoningCount, sweep.reasoningCount)

@@ -170,6 +170,8 @@ type RedactionEntry struct {
 	// a scan of earlier history met it there as written, so a rule that redacted it at first sight redacts more than
 	// what comes
 	InHistory bool `json:"in_history,omitempty"`
+	// when a scan last met a redacted value there, until a version of this device's says so to the others
+	HistoryMs int64 `json:"history_ms,omitempty"`
 }
 
 // Whether the entry's card recommends Redact: a vendor format's, and ur's own (§37.7's choices row).

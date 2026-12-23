@@ -8,6 +8,7 @@ package sidecar_test
 
 import (
 	"bytes"
+	"encoding/base64"
 	"errors"
 	mathrand "math/rand/v2"
 	"strings"
@@ -127,6 +128,14 @@ func testShareToken(seed byte) string {
 		token.WriteByte(letters[random.IntN(len(letters))])
 	}
 	return token.String()
+}
+
+// A made-up block of a private key's form, which holds no key.
+func testSharePrivateKey(seed byte) string {
+	body := make([]byte, 240)
+	mathrand.NewChaCha8([32]byte{seed, 0x3c}).Read(body)
+	kind := "OPENSSH PRIVATE" + " KEY"
+	return "-----BEGIN " + kind + "-----\n" + base64.StdEncoding.EncodeToString(body) + "\n-----END " + kind + "-----\n"
 }
 
 // SCRUB-5: a value the person kept on one device is asked about on no other, and nothing of it reaches the vault but its
