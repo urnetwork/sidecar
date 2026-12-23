@@ -229,6 +229,8 @@ type harnessAgent struct {
 	subscribers      *harnessSubscribers
 	workEvents       harnessWorkEvents
 	maxTurns         int
+	// what works its prompts in place of the Harness's own loop, nil for the loop
+	driver harnessAgentDriver
 	// ends with the agent
 	lifeCtx    context.Context
 	lifeCancel context.CancelFunc
@@ -432,11 +434,22 @@ func (self *Harness) Continue(ctx context.Context, spec *HarnessAgentSpec, conti
 	return agent, nil
 }
 
+// Works a driven agent's prompts (harness_driven.go): one prompt to its end, and whatever came for the agent meanwhile.
+// It settles the run. A driven agent's model and context are its own harness's, so neither is changed from here.
+type harnessAgentDriver interface {
+	prompt(ctx context.Context, agent *harnessAgent, input *harnessInput)
+}
+
+// The agent's loop is another harness's, which keeps its own model and context.
+var ErrHarnessDriven = errors.New("this agent runs in its own harness, which keeps the model and the context it was started with")
+
 // How an agent starts beside its spec: a continuation's rebuilt context, or a launch's parent (harness_launch.go),
 // which the agent is the child of, its depth along the parent chain the Harness holds, the taint and marks it starts
 // with, and its first node, a link back to the parent's run and node, a root, so its context never takes in the
 // parent's (§24.4).
 type harnessAgentStart struct {
+	// What works the agent's prompts in place of the Harness's own loop, nil for the loop (harness_driven.go).
+	driver         harnessAgentDriver
 	review         harnessReviewStart
 	programVersion Id
 	// The plan the program declares, which its entry agent's run starts from, and whether the person approved it: a
@@ -663,6 +676,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	lifeCtx, lifeCancel := lease.lifetime()
 	lifeCtx = scheduled.modelContext(lifeCtx, spec.Model)
 	agent := &harnessAgent{
+		driver:       start.driver,
 		refinement:   start.refinement,
 		reviewStart:  start.review,
 		reader:       start.reader,
@@ -728,8 +742,11 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		return nil, err
 	}
 	published = true
-	// a restart takes the run up again (harness_reopen.go)
-	self.openRunStarted(agent)
+	if start.driver == nil {
+		// a restart takes the run up again (harness_reopen.go). A driven agent's harness is gone with its process, and
+		// whoever started it starts it again
+		self.openRunStarted(agent)
+	}
 	if err := scheduled.register(agent); err != nil {
 		agent.Close()
 		return nil, err
@@ -1465,6 +1482,9 @@ func (self *harnessAgent) SetModel(model string) error {
 
 // SetModel, naming who changed the model.
 func (self *harnessAgent) setModel(model string, changedBy string) error {
+	if self.driver != nil {
+		return ErrHarnessDriven
+	}
 	if ProgramPlanModel(model) && (self.programPlans != nil || self.parent != nil) && self.programPlans[self.spec.Name] != model {
 		return ErrProgramPlanChoice
 	}
@@ -1553,6 +1573,9 @@ func (self *harnessAgent) currentModel() string {
 
 // Compacts the context now, while idle.
 func (self *harnessAgent) Compact(ctx context.Context, instructions string) error {
+	if self.driver != nil {
+		return ErrHarnessDriven
+	}
 	if !self.lease.holds() {
 		return ErrSessionClaimUnavailable
 	}

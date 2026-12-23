@@ -76,6 +76,10 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	defer self.endRun()
 	// a run can end before its prompt is journaled
 	defer self.leaveInbox(ctx, []*harnessQueued{{origin: input.origin, text: input.text, wake: true, inbox: input.inbox}})
+	if self.driver != nil {
+		self.driver.prompt(ctx, self, input)
+		return
+	}
 	if !input.wake {
 		// the items of the prompt before end with it, on its own clock
 		if err := self.leaveLaterItems(ctx); err != nil {
