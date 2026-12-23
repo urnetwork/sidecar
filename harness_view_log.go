@@ -36,6 +36,7 @@ import (
 	"container/heap"
 	"encoding/json"
 	"fmt"
+	"math"
 	"slices"
 	"sync"
 	"time"
@@ -246,6 +247,34 @@ func (self *harnessViewLog) open(agentId Id, seq uint64) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.ringWithLock(agentId, seq)
+}
+
+// Where a watch of an agent begins, and the events it had until then.
+type harnessWatchStart struct {
+	// the seq it begins after
+	after uint64
+	// the events past after that were kept as it began, for a watch from the oldest; empty for any other
+	backlog []harnessEventJournalRead
+	// the seq to read on from
+	next uint64
+}
+
+// Begins a watch of the agent past after, seq being the agent's now, and keeps its events from then on. From 0 it begins at
+// the oldest event kept, which is taken in the same step with all that follow it, so that none is dropped before the
+// watch reads them. ok is false where the agent has not reached another after, or an event past it is gone.
+func (self *harnessViewLog) beginWatch(agentId Id, seq uint64, after uint64) (start *harnessWatchStart, ok bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	journal := &self.ringWithLock(agentId, seq).journal
+	if after == 0 {
+		start = &harnessWatchStart{after: journal.oldestAfter()}
+		start.backlog, start.next, _ = journal.collect(start.after, math.MaxInt, math.MaxInt)
+		return start, true
+	}
+	if seq < after || after < journal.oldestAfter() {
+		return nil, false
+	}
+	return &harnessWatchStart{after: after, next: after}, true
 }
 
 // Keeps every agent's events from now on.
