@@ -443,7 +443,10 @@ verify      per entry, in stream order, on every reader:
             pin, so a member removed before ingest keeps what it filed while admitted; the ingester judged the
             deposit's own pin (section 5.4) and is trusted for that one judgment; no compromise revocation of the
             writer from a since_n at or before that position (§7.10); a merged vault's history at no pin (D-RECORD-16);
-            any failure: ignore and alarm
+            any failure: ignore and alarm. A position from before the reader's own log, which restarts at its newest
+            base on a phone and starts there on a new device (§7.9), is judged at the state it holds, as §16.11's repo
+            file row does: a writer with that right today reads as ever, and one without it is not judged, hidden and
+            alarmed about no one, as evs and mail take such a pin (QD-1178, QD-1196)
   4 chain   per writer, across every stream of the log once this sync has read them all, since two ingesters can
             split one writer's entries: seq is the pinned head's + 1 and prev_sha256 its leaf, then pin (I-16); a
             leaf already held is a copy, shown once with every copy's location kept (section 5.4); a seq at or below

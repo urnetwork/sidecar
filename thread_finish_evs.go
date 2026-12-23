@@ -373,8 +373,12 @@ func (self *threadMemberFinish) Publish(ctx context.Context, s ThreadFinishStep,
 	if err != nil || pushed == nil || after.Passed != pushed.Version || *after.Tip != merged {
 		return nil, errors.Join(err, ErrThreadReviewChanged)
 	}
-	if self.container != nil {
-		self.container.settle(ctx, self.version)
-	}
 	return &ThreadFinishEvidence{Merged: true, Commit: &merged}, nil
+}
+
+// See threadFinishSettler.
+func (self *threadMemberFinish) settle(ctx context.Context, version *ThreadVersion) {
+	if self.container != nil {
+		self.container.settle(ctx, version, self.settings)
+	}
 }

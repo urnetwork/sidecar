@@ -530,6 +530,10 @@ func (self *ProgramStanding) planTemplate(ctx context.Context, request *ProgramT
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	if preview.Model == "" {
+		// no model is chosen for a person, and the program's own refusal of a nameless one is no words for them
+		return nil, nil, nil, templateRefusal(ErrInferPickRequired, "Pick a model first. This template's agent works with it.")
+	}
 	if preview.Proposal && !previous.Program.matchesTemplateOrigin() {
 		kept := slices.DeleteFunc(preview.Changes, func(change ProgramTemplateChange) bool { return change.Action == "update" })
 		preview.Changes = append(templateProposal(installed, previous.Program, program), kept...)
@@ -672,7 +676,8 @@ func (self *ProgramStanding) detectTemplate(request *ProgramTemplateRequest, pro
 		written := map[string]string{}
 		if previous != nil {
 			prior := &ProgramTemplatePreview{Template: template.Id, Name: previous.Program.Name, Actions: preview.Actions, Baseline: preview.Baseline}
-			priorOptions := prior.detectChecks(previous.Program.Template, snapshot)
+			// its own pins are in its signed definition, where this release no longer carries the tools it moved
+			priorOptions := prior.detectChecks(previous.Program.Template, snapshot.withInstalledPins(previous.Program.Template, self.program.TemplateToolPlatform))
 			prior.addFinders(snapshot)
 			priorFiles, err := prior.writtenFiles(previous.Program.Template, snapshot.Files, priorOptions)
 			if err != nil {

@@ -110,6 +110,9 @@ type EvsSettings struct {
 	ImportHelperCount int
 	// How deep one helper ref may nest inside another: 8 (QD-604).
 	ImportHelperDepth int
+	// How long an import waits to know whether the network stores git-lfs objects, which a device does not while it comes
+	// back online: 1 min.
+	ImportGateWaitTimeout time.Duration
 	// The most of a segment a read fetches whole: 256 KiB (§11.9's rounds row); a larger one is read by
 	// 64 KiB-aligned ranges.
 	SegmentWholeByteCount int64
@@ -209,6 +212,9 @@ type EvsSettings struct {
 	NamePushCount int
 	// The paths those pushes change, at most, in one reading: 4,096.
 	NameChangeCount int
+	// The names a client keeps decoded in memory, over all its refs, so that a find reads a ref's partition again only
+	// once the ref or its index moved: 250,000, a phone's or a browser's 20,000. A ref of more is read at every find.
+	NamesHeldCount int
 	// A writer raises evs_alarm epoch_overdue this long past a due's due_by_ms: 1 h (§11.6's alarm row).
 	EpochOverdueAfter time.Duration
 	// And raises it again for the same ref and due generation at most this often: 24 h (DESIGN-DETAILS 9.2.8).
@@ -497,6 +503,7 @@ func DefaultEvsSettings() *EvsSettings {
 		ImportStepPartCount:      960,
 		ImportStepPostTime:       20 * time.Minute,
 		ImportStepUploadTime:     18 * time.Hour,
+		ImportGateWaitTimeout:    1 * time.Minute,
 		ImportHelperCount:        64,
 		ImportHelperDepth:        8,
 		SegmentWholeByteCount:    256 * 1024,
@@ -532,6 +539,7 @@ func DefaultEvsSettings() *EvsSettings {
 		ListingCacheCount:        256,
 		NamePushCount:            256,
 		NameChangeCount:          4096,
+		NamesHeldCount:           250_000,
 		EpochOverdueAfter:        time.Hour,
 		ReadEpochRoundCount:      8,
 
@@ -668,4 +676,5 @@ func ApplyMobileEvsSettings(settings *EvsSettings) {
 func ApplyNamesCacheEvsSettings(settings *EvsSettings, where string) {
 	settings.NamesCacheByteCount = 32 * 1024 * 1024
 	settings.NamesCacheWhere = where
+	settings.NamesHeldCount = 20_000
 }

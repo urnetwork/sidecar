@@ -36,7 +36,7 @@ Keys come from §10, identity from §5, push from §6, tokens, the projection an
 | R-EVS-24 | The index's cost per commit stays bounded for code and large-file repos, binaries skipped, within R-EVS-19 | owner decisions 140, 156 |
 | R-EVS-25 | A designated indexer answers its network's app hosts' searches over repos both read, from the partitions and text it holds, in fixed-size messages, fetching nothing for them; a network has none by default | owner decisions 175-178 |
 | R-EVS-26 | A repo admin can drop a path's history on a file-mode ref in v1: a signed action held 7 days for any repo admin to cancel, deleting only content that the dropped versions alone name, keeping every statement, hash and the head, and deferred silently under a hold | owner decisions 173, 183, 184 |
-| R-EVS-27 | In local mode on Community and Pro, every current EVS repo and object, control repos, deposits, gkm's deliveries and the authorization log included, lives only on the network's own devices: with no store indexer each device's island, whose storage only it sees, two islands paired by a safety number the person confirms on both reaching each other's services but never each other's store, else the store indexer's network store, which retires the pairings, which every device reaches end to end with the same protocol, checks and search; the store indexer may be a cloud VM in the person's own GCP or AWS account, or the network's indexer enclave on a volume that outlives its incarnations, a cloud enclave's persistent disk or a provider's once one qualifies; the local store gives URnetwork no policy or membership graph. Count any retained hosted copies separately under §20.7. | owner decisions 816, 817, amended by CO-125 and CO-139 |
+| R-EVS-27 | In local mode on Community and Pro, every current EVS repo and object, control repos, deposits, gkm's deliveries and the authorization log included, lives only on the network's own devices: with no store indexer each device's island, whose storage only it sees, two islands paired by a safety number the person confirms on both reaching each other's services but never each other's store, else the store indexer's network store, which retires the pairings, which every device reaches end to end with the same protocol, checks and search; the store indexer may be a cloud VM in the person's own GCP or AWS account, or the network's indexer enclave on a volume that outlives its incarnations, a cloud enclave's persistent disk or a provider's once one qualifies; the local store gives URnetwork no policy or membership graph, on Pro as on Community, so there the devices alone enforce access and api and the gates check only that both ends are the network's clients (the owner, 2026-12-22; Q-ACL-12). Count any retained hosted copies separately under §20.7. | owner decisions 816, 817, amended by CO-125 and CO-139 |
 | R-EVS-28 | A held store is unbounded unless its device caps it; a device's cache holds 2 GiB by default on phones and browsers and is unbounded on desktops, evicting least-recently-used clean content, never a queued write; all per device, in the app's storage settings | owner decision 816 |
 | R-EVS-29 | Away from its holder a device works from its cache and queues its writes, delivering them when the holder is back, conflicts resolving with today's version checks; a quiet sync status, never the bar, counts what waits | owner decision 816 |
 | R-EVS-30 | A migration bar in every app whenever a device holds local content outside its network's current store, never for queued writes alone, opens a wizard that shows what moves, asks about each clash (keep both, merge or skip; a singleton merge or skip) and moves resumably, freeing the source only once the destination has verified every object | owner decision 816 |
@@ -2530,7 +2530,10 @@ cut       POST /evs/v1/repos/<id>/move (admin, source) {migration_id, to: moving
           route's 409 MOVED names (QD-1714)
 store     on a local store only, for an Owner's consented device: GET /evs/v1/store/objects?after=<key>, a page of up
           to 1,000 of the store's object keys with their sizes and SHA-256, and GET /evs/v1/store/object/<key>, one
-          object's bytes as stored, by which a device whose store another holds exports it (11.13.1's export);
+          object's bytes as stored, by which a device whose store another holds exports it (11.13.1's export).
+          That device is one whose signature counts as the Owner's (16.6's config_signer), so no read_only device,
+          paired device or agents' enclave, and it signs no export unless the snapshot's log holds the newest
+          position it had verified before it asked;
           ?snapshot=new on the list has the holder take one consistent snapshot for that device and name it in
           Evs-Store-Snapshot, with the time it was taken in Evs-Store-Snapshot-Time, and every later page and
           object read names it, ?snapshot=<id>. A store keeps one snapshot at a time, its holder's own export's
@@ -3153,15 +3156,18 @@ status    `ur status` reports each repo's coverage: full when every ref is mirro
           and slots are complete, erasures are applied and a hash check ran within 7 days, the check streaming each
           segment and map part through its hash, never reading one whole (owner decision 815); otherwise partial,
           naming what is missing; an unmirrored record-class repo is named, as is a network no indexer mirrors, and
-          each indexer is listed with its services and the newest sign of it this device holds (§3.6)
+          each indexer is listed with its services and the newest sign of it this device holds (§3.6): the last
+          HeadCheck exchange, or the time in the last statement it signed, never the time that statement was read
 erasure   immediate on the server; on each mirror, which applies each ERASE push before its next sync (11.12)
 upkeep    `ur`'s daemon keeps the mirrors its designations ask for, a sync at once when a repo joins the plan, soon after
           a change its lease brings and at least every 20 min, and a hash check after the first sync and every 5 days;
           a personal network's one designation, network scope, covers its owner's repos too (§7.9). The device that
           holds the network's store keeps no mirror of it, so its designation covers nothing (11.11's cache row). A
-          mirror no designation asks for any longer is synced no more: it goes once evs answers a head at or above
-          each ref it holds, so the last copy of what evs lost stays, and at once when the device reads the repo no
-          longer or its deletion passed the restore window (5.9's delete row); while the device is suspended or
+          mirror no designation asks for any longer is synced no more: it goes once evs answers a later head of each
+          ref it holds, or the same one with the same chain, so the last copy of what evs lost or replaced stays, and
+          at once when the device reads the repo no longer or its deletion passed the restore window (5.9's delete
+          row), but never while the repo is mounted there, which reads the same objects, and then once it is not
+          mounted any more; while the device is suspended or
           parked, cannot open the designation, or the state holds the repo no longer, nothing is deleted
 re-seed   by §19.10's runbook (POST .../reseed): config first, then groups, then per repo, placed afresh (11.8), the
           ERASE pushes devices hold first, then statements, payloads, parts, segments and pack contents past the

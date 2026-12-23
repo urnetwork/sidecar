@@ -107,13 +107,16 @@ func (self *Sidecar) memberDeviceAdmissionRequest(ctx context.Context, target Id
 		return nil, nil, err
 	}
 	request := &SidecarAdmissionRequest{SidecarId: target, MemberId: memberId, IdentityPublicKey: binding.IdentityPublicKey}
-	invited, err := self.verifiesInviteJoin(authority, record.InviteJoin, binding, memberId)
+	role, invited, err := self.verifiesInviteJoin(authority, record.InviteJoin, binding, memberId)
 	if err != nil {
 		return nil, nil, err
 	}
 	if invited {
 		request.inviteId = &record.InviteJoin.InviteId
 		request.Capabilities = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED)
+		if _, known := sidecarMemberRole(authority, memberId); !known {
+			request.joinsAs = memberInviteSignedRole(role)
+		}
 	} else if !admits {
 		return nil, nil, self.admissionRefusal(authority, memberId)
 	}

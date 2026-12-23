@@ -92,6 +92,16 @@ func TestHarnessHostsOvertakenRead(t *testing.T) {
 	}
 }
 
+// DUE-20. Many rounds of shards leave a host's simulated time as short to
+// search as one, so an agent's largest plan costs its device little.
+func TestHarnessHostsPlanManyRounds(t *testing.T) {
+	host := newHarnessScheduleHost(harnessForecastHost{cores: 1, commands: true})
+	item := &harnessScheduleStep{commands: true, step: AgentWorkStep{Id: "tests", Estimate: 1, Width: DefaultAgentWorkSettings().StepWidth, Shards: true}}
+	if end := harnessSchedulePlace([]*harnessScheduleHost{host}, item, 0); end != item.step.Width || len(host.line) != 2 {
+		t.Fatalf("%d rounds on one core ended at %d with %d times kept", item.step.Width, end, len(host.line))
+	}
+}
+
 // Admission waits are observed by advancing the actual wait helper's
 // timer. A fixture guard is not a substitute for acquiring a slot.
 func testHarnessHostWork(id Id, kind string) harnessHostWork {
@@ -415,9 +425,10 @@ func TestHarnessHostsBatteryHeatAndLocalEngine(t *testing.T) {
 	host.sample.Thermal = "fair"
 	check("CPU")
 	host.sample.Load = .2
-	work.rank = harnessHostHelp
 	host.sample.Thermal = "serious"
-	check("thermal")
+	for _, work.rank = range []harnessHostRank{harnessHostWider, harnessHostHelp} {
+		check("thermal")
+	}
 	work.rank = harnessHostFirst
 	check("")
 	host.sample.Thermal = "critical"

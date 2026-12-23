@@ -217,6 +217,7 @@ func TestHumanInputCountsAHeldCall(t *testing.T) {
 	request := HumanInputRequest{RunId: runId, Tool: "service_call", Destination: HumanDestination{Origin: "https://demo.example:443"}}
 	pair := []HumanInputField{{Kind: "text", Label: "Account"}, {Kind: "password", Label: "Password"}}
 	ctx, leave := context.WithCancel(t.Context())
+	defer leave()
 	for i, step := range []struct {
 		ctx      context.Context
 		fields   []HumanInputField

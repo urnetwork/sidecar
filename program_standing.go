@@ -893,7 +893,7 @@ func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, c
 	if err != nil {
 		return nil, self.logReadFailure(approvalId, err)
 	}
-	refs, err := func() ([]*RecordEntryRef, error) {
+	write := func() ([]*RecordEntryRef, error) {
 		record.programWriteLock.Lock()
 		defer record.programWriteLock.Unlock()
 		vaultId, ok := recordProgramVault(record.writer.auth(), record.writer.sidecarId)
@@ -964,6 +964,9 @@ func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, c
 			Kind: RecordKindProgramSchedule, Source: RecordSourceApprover, NoSession: true, Body: body, LogId: &vaultId,
 			ActionId: bytes.Clone(actionId[:]),
 		}, &catalog.head, &vaultId)
+		if errors.Is(err, errRecordHeadChanged) {
+			return nil, errors.Join(errProgramScheduleMoved, err)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -973,7 +976,13 @@ func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, c
 		self.supportLog.Event(SupportLogCodeProgramsStandingScheduleWritten, SupportLogFieldRequest(approvalId.Bytes()),
 			SupportLogFieldEntry(refs[0].EntryId.Bytes()))
 		return refs, nil
-	}()
+	}
+	// another entry, such as the enclave's own for a first run that just ended, may come between the read and the write
+	var refs []*RecordEntryRef
+	err = programScheduleSettle(ctx, func() (err error) {
+		refs, err = write()
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}

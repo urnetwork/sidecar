@@ -43,12 +43,13 @@ func (self *mailBlockDecision) due(device Id, now time.Time) bool {
 
 // When device may take the job up, in unix milliseconds. While the person has not answered, the job stays with the device
 // that asked her: her yes is to that device's request, so another that took the job up would ask her once more, and
-// nothing would leave on the yes she gave.
+// nothing would leave on the yes she gave. None takes it up before her Done, by its own clock: one whose clock is far
+// behind the deciding device's would lose the claim to it again at once, and she would be asked twice.
 func (self *mailBlockDecision) freeOn(device Id) int64 {
 	if self.State == "approval" && self.Claim == device {
 		return self.NextTry
 	}
-	return max(self.NextTry, self.ClaimUntil)
+	return max(self.NextTry, self.ClaimUntil, self.Finished)
 }
 
 // Reserves the job at the authoritative holder for ten minutes.
@@ -288,6 +289,7 @@ func (self *MailClient) trainBlock(ctx context.Context, book *mailBlockBook, rec
 }
 
 // Refreshes receiver state and processes due jobs, returning the next wake interval.
+// Barrier mail.block.pass.before, keyed by this device's sidecar, sits before the decisions are read.
 func (self *MailClient) passMailBlocks(run *mailComponentRun) time.Duration {
 	if self.sidecar == nil {
 		return 0
@@ -308,6 +310,7 @@ func (self *MailClient) passMailBlocks(run *mailComponentRun) time.Duration {
 		}
 		self.loadMailBlocks(run.ctx, state)
 	}
+	testHookBarrier("mail.block.pass.before", self.sidecarId.String())
 	book, err := self.blockBook(run.ctx)
 	if err != nil || len(book.decisions) == 0 {
 		return wait
@@ -349,7 +352,16 @@ func (self *MailClient) passMailBlocks(run *mailComponentRun) time.Duration {
 			}
 		}
 	}
-	return wait
+	return mailBlockWait(wait, now, self.clock.Now())
+}
+
+// The wait a pass asks for once it ends at ended, of the wait it worked out from its start at began, zero for none: a
+// server that kept a request waiting, or a phone asleep in the middle of one, puts no due job off.
+func mailBlockWait(wait time.Duration, began time.Time, ended time.Time) time.Duration {
+	if wait <= 0 {
+		return 0
+	}
+	return max(time.Millisecond, wait-ended.Sub(began))
 }
 
 // B19 and the wizard apply the same score-independent proof. Show the

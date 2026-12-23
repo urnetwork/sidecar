@@ -154,6 +154,10 @@ type SidecarStoragePairingSettings struct {
 	// 6 h: how old the kept time of a paired device's SSH key may be before the same key, stated again, is written
 	// again. Each reach exchange states it, and a keychain write for each would be one a paired device every refresh.
 	PairedSshKeyKeepInterval time.Duration
+	// 2 s, ListenPositionWait's default: how long a paired device's ask of this one's reach waits for the policy to
+	// come to the position its admission is read at. One asked the moment the pairing ends would else be told of no
+	// route and no name.
+	ReachPolicyWait time.Duration
 }
 
 // Store migrations' settings (storage-migrate-engine).
@@ -233,6 +237,7 @@ func DefaultSidecarStorageSettings() *SidecarStorageSettings {
 			PairedSshKeyMaxAge:  24 * time.Hour,
 
 			PairedSshKeyKeepInterval: 6 * time.Hour,
+			ReachPolicyWait:          2 * time.Second,
 		},
 		Migrate: &SidecarStorageMigrateSettings{
 			CopyRoundCount:            3,

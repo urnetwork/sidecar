@@ -48,12 +48,12 @@ var _ programImportPullHost = (*programImportDraft)(nil)
 // See ProgramImportBranchHost. A push has already committed locally. Absent a request, connection or
 // signed endpoint, return only the independently reconstructed fetch line.
 func (self *programImportRuntime) ImportBranchPushed(ctx context.Context, execution ProgramImportExecution, repoId Id, name string, tip EvsGitOid) string {
-	current, err := self.CurrentImportRun(ctx)
-	if err != nil || *current != execution || !strings.HasPrefix(name, "ur/"+self.ref.Name+"/") {
+	state, err := self.verified(ctx)
+	if err != nil {
 		return ""
 	}
-	state, err := self.verified(ctx)
-	if err != nil || state.runId != execution.RunId {
+	current, err := state.execution(self.owner.networkId, true)
+	if err != nil || *current != execution || !strings.HasPrefix(name, "ur/"+self.ref.Name+"/") {
 		return ""
 	}
 	repo, err := self.repository(ctx, repoId)
@@ -147,13 +147,18 @@ func (self *programImportDraft) awaitTap(ctx context.Context, deliver func(ctx c
 	}
 }
 
-// Reject an old run or newly protected destination before every effect.
+// Reject an old run or newly protected destination before every effect. The run may be at rest: its person decides when
+// they come to the card.
 func (self *programImportDraft) current(ctx context.Context) error {
 	protection, err := self.repo.protection(ctx, self.branch)
 	if err != nil || protection.blocked(self.execution.NetworkId, self.repoId, self.branch) {
 		return errProgramPullParked
 	}
-	active, err := self.runtime.CurrentImportRun(ctx)
+	state, err := self.runtime.verified(ctx)
+	if err != nil {
+		return errProgramPullParked
+	}
+	active, err := state.execution(self.runtime.owner.networkId, false)
 	if err != nil || *active != self.execution {
 		return errProgramPullParked
 	}
@@ -277,7 +282,7 @@ func (self *programImportOwner) authorizeImportPull(ctx context.Context, binding
 	}
 	current := func(ctx context.Context) error {
 		state, err := self.importState(ctx, binding.EntryId)
-		if err != nil || state == nil || state.binding != binding || draft.current(ctx) != nil {
+		if err != nil || state == nil || !state.binding.sameStart(binding) || state.service != host || draft.current(ctx) != nil {
 			return errProgramPullParked
 		}
 		return ctx.Err()

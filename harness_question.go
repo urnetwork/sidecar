@@ -612,7 +612,7 @@ func (self *harnessQuestions) deliverAnswer(ctx context.Context, agent *harnessA
 	if answer.Source == HarnessQuestionTimeout {
 		prefix = "[sidecar] Question timed out. Decided for you: "
 	}
-	if err := agent.deliverLater(ctx, prefix+strings.Join(lines, "\n"), answer.Decisions...); err != nil && ctx.Err() == nil {
+	if err := agent.deliverLater(ctx, prefix+strings.Join(lines, "\n"), answer.Source == HarnessQuestionPerson, answer.Decisions...); err != nil && ctx.Err() == nil {
 		self.harness.log.Warningf("[harness]could not deliver the question's answer: %v", err)
 	}
 }

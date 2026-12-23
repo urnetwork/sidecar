@@ -151,7 +151,8 @@ func (self *ConnectionLeave) planLogins(ctx context.Context) ([]*PlanEndPlan, er
 // the plan's order. ErrConnectionDisconnectChanged, with nothing done, where a connection, a plan login or a calendar link
 // stands that the confirmation did not list; ErrConnectionNotRevoked or ErrPlanNotRevoked, beside what came of each, where a
 // token was not ended and the person did not go on anyway, and ErrPlanEndNoCopy where another of the person's devices has
-// to end a plan's login, every other one gone on with.
+// to end a plan's login, every other one gone on with. A plan login made after the act began stands, and answers
+// ErrConnectionDisconnectChanged beside what came of the rest.
 func (self *ConnectionLeave) Leave(ctx context.Context, args *ConnectionLeaveArgs) (*ConnectionLeaving, error) {
 	if args == nil {
 		return nil, ErrConnectRefused
@@ -217,7 +218,7 @@ func (self *ConnectionLeave) Leave(ctx context.Context, args *ConnectionLeaveArg
 	if self.plans != nil {
 		end, err := self.plans()
 		if err == nil {
-			leaving.Plans, err = end.Leave(ctx, args.Origin, args.Anyway)
+			leaving.Plans, err = end.Leave(ctx, args.Origin, args.RepoIds, args.Anyway)
 		}
 		if err != nil {
 			notRevoked = append(notRevoked, err)

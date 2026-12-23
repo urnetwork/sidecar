@@ -359,7 +359,7 @@ func (self *GkmGroupClient) syncNewReaderRepos(ctx context.Context, before GkmAu
 			continue
 		}
 		self.hintWork(ctx, "sync", repoId, func() { self.logFlowError("reader grant", self.SyncRepo(ctx, repoId)) })
-		if _, ok := GkmEnclaveAgentRepoFormers(state, repoId); ok {
+		if agentRepo, ok := GkmEnclaveAgentRepoAt(state, repoId, now); ok && 0 < len(agentRepo.FormerIds) {
 			enclaveCreated = true
 		}
 	}

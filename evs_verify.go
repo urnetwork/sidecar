@@ -297,14 +297,26 @@ func EvsRepoKindRecordClass(kind protocol.RepoKind) bool {
 }
 
 // Whether sidecarId is one of the repo's admins in state: its access log's RepoAdmins that stand, and for the config
-// repo its writers.
+// repo its writers. In the network's admin inbox a row counts only while it names an untagged device of an Owner or
+// Admin, as aclRepoState.administeredBy has it (§15.8), so one that outlived its member's role erases, drops, moves and
+// re-seeds nothing.
 func evsRepoAdmin(state GkmAuthView, repo *protocol.AclRepo, sidecarId Id) bool {
-	for _, admin := range repo.GetAdmins() {
-		if AclRepoAdminStands(admin) && bytes.Equal(admin.GetSidecarId(), sidecarId.Bytes()) {
-			return true
-		}
+	standing := slices.ContainsFunc(repo.GetAdmins(), func(admin *protocol.AclRepoAdminRow) bool {
+		return AclRepoAdminStands(admin) && bytes.Equal(admin.GetSidecarId(), sidecarId.Bytes())
+	})
+	if !standing || repo.GetInbox() != protocol.RepoInbox_REPO_INBOX_ADMIN {
+		return standing
 	}
-	return false
+	row := state.SidecarRow(sidecarId)
+	if row == nil || len(row.GetTagIds()) != 0 {
+		return false
+	}
+	memberId, err := IdFromBytes(row.GetMemberId())
+	if err != nil {
+		return false
+	}
+	member := state.Member(memberId)
+	return member != nil && aclRoleAutogroups(member.GetRole())&aclAutogroupBit(protocol.AclAutogroup_ACL_AUTOGROUP_ADMIN) != 0
 }
 
 // Checks whether sidecarId is one of repoId's standing admins in state, as re-seed and unpinned moved statements require.
@@ -487,6 +499,32 @@ func evsUnjudgedSignerKey(newest GkmAuthView, signerId Id, pin *bridge.AuthPin) 
 	return identityKey, nil
 }
 
+// The state a verified statement is judged in: its own auth pin's in newest's log. Unjudged, newest itself, for a pin
+// before what newest retains (QD-1178) and for a merged ref's statement at or below its EvsMoved, whose pin lies in the
+// source store's log (storage_migrate_boundary.go).
+func evsStatementState(newest GkmAuthView, statement *EvsStatement) (state GkmAuthView, unjudged bool, err error) {
+	if statement.movedUnjudged {
+		return newest, true, nil
+	}
+	state, err = newest.At(statement.Push.GetAuth())
+	switch {
+	case errors.Is(err, ErrGkmAuthNotRetained):
+		return newest, true, nil
+	case err != nil:
+		return nil, false, fmt.Errorf("%w: its authorization pin: %w", ErrEvsStatementRefused, err)
+	}
+	return state, false, nil
+}
+
+// The identity key signerId had at the pin of a statement that evsStatementState judged unjudged. A merged ref's signer
+// has this log's key, and none where this log does not admit it: the EvsMoved's signer vouches for what it signed.
+func evsStatementUnjudgedKey(newest GkmAuthView, statement *EvsStatement, signerId Id) ([]byte, error) {
+	if statement.movedUnjudged {
+		return newest.IdentityKey(signerId), nil
+	}
+	return evsUnjudgedSignerKey(newest, signerId, statement.Push.GetAuth())
+}
+
 // evsUnjudgedSignerKey for a gate that takes a statement pinned before what its state retains as a reader does: evs's
 // re-seed (evsservice/reseed.go), whose gate state is a *ConfigState, so the same rows give the same key and the same
 // refusal on both sides.
@@ -513,14 +551,9 @@ func (self *EvsVerifier) verifyPayloadRefRulesWalked(statement *EvsStatement, re
 	if err != nil {
 		return err
 	}
-	var state GkmAuthView
-	unjudged := statement.movedUnjudged
-	if !unjudged {
-		state, err = newest.At(push.GetAuth())
-		unjudged = errors.Is(err, ErrGkmAuthNotRetained)
-		if err != nil && !unjudged {
-			return fmt.Errorf("%w: its authorization pin: %w", ErrEvsStatementRefused, err)
-		}
+	state, unjudged, err := evsStatementState(newest, statement)
+	if err != nil {
+		return err
 	}
 	signerId, err := IdFromBytes(push.GetSignerSidecarId())
 	if err != nil {

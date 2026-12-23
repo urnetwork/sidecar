@@ -31,6 +31,7 @@ func TestMeasureHostTarget(t *testing.T) {
 		"a lower target is about as fast":   {[][]HostTargetRun{testHostTargetRuns(.95, 10, 95, 0), testHostTargetRuns(.80, 10.4, 80, 0), testHostTargetRuns(.50, 20, 50, 0)}, .80},
 		"a full host is slower":             {[][]HostTargetRun{testHostTargetRuns(1, 14, 100, 0), testHostTargetRuns(.85, 10, 84, 0)}, .85},
 		"a faster target delivers less":     {[][]HostTargetRun{testHostTargetRuns(.95, 8, 95, 2), testHostTargetRuns(.80, 10, 80, 0)}, .80},
+		"every first pass is late":          {[][]HostTargetRun{testHostTargetRuns(.80, 20, 80, 10), testHostTargetRuns(.90, 10, 90, 10), testHostTargetRuns(.95, 10, 95, 10)}, .90},
 		"no run came near the lower target": {[][]HostTargetRun{testHostTargetRuns(.70, 10, 40, 0), testHostTargetRuns(.95, 10, 95, 0)}, .95},
 		"no run came near either":           {[][]HostTargetRun{testHostTargetRuns(.70, 10, 40, 0), testHostTargetRuns(.95, 10, 40, 0)}, 0},
 		"one target alone":                  {[][]HostTargetRun{testHostTargetRuns(.95, 10, 95, 0)}, 0},

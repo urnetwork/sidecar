@@ -477,8 +477,10 @@ type templatePublishHost interface {
 type templateDeliverArgs struct {
 	proposal programPullProposal
 	// The line the tap shows.
-	line   string
-	branch ProgramTemplateBranch
+	line string
+	// What a parked install changes that its preview didn't list, which the tap shows too. "" for nothing.
+	difference string
+	branch     ProgramTemplateBranch
 	// The branch's pack, for the push.
 	pack *EvsGitPackWriter
 	// The failed review the person must send it over before the tap itself (§49.8), nil for none.
@@ -585,7 +587,10 @@ func (self *templateDelivery) start(ctx context.Context, files map[string]string
 				prior.State = ProgramTemplateDeliveryReady
 			}
 			self.checks(ctx, prior)
-			self.ready(ctx, prior)
+			if prior.Base == self.base {
+				self.ready(ctx, prior)
+			}
+			// a draft behind the default branch stays one until CI passes on its update, since no mark is ever taken back
 			self.prior = prior
 		}
 	} else if self.state != nil {

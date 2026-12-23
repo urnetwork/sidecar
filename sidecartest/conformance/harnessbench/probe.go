@@ -15,8 +15,8 @@
 //	               send back, and the check does not apply (Q-HSTR-19)
 //	timing         the time to the first token by effort and prompt size, which no pair fails
 //
-// A turn the provider breaks twice fails its check. A provider without room, a refusal of the caller or a lost connection
-// gives no verdict: the probe ends with its error and signs nothing. The probe itself holds no route, key or account: the
+// A turn the provider breaks twice fails its check. A provider without room, a refusal of the caller, a lost connection
+// or a long argument cut at the probe's own output limit gives no verdict: the probe ends with its error and signs nothing. The probe itself holds no route, key or account: the
 // bench's host gives it a transport.
 
 package harnessbench
@@ -49,7 +49,8 @@ type ProbeSettings struct {
 	TimingPromptTokens []int64
 	// The bytes one token of a timed prompt is taken for. The provider's own count is used where it reports one.
 	TokenByteCount int
-	// The most tokens one answer may hold. The model's own maximum bounds it too.
+	// The most tokens one answer may hold, its reasoning among them. The model's own maximum bounds it too. A long
+	// argument that needs more gives no verdict, so a model that reasons at length needs a higher limit.
 	MaxOutputTokens int
 	// The time one turn may take before the probe ends without a verdict.
 	TurnTimeout time.Duration
@@ -213,6 +214,8 @@ type probeAnswer struct {
 	text      string
 	reasoning string
 	calls     []*sidecar.InferToolCall
+	// Whether it reached the probe's own output limit, by the provider's count.
+	cut bool
 }
 
 // Runs the probe. An error is no verdict: nothing of it may be signed, and the pair stays as it was.
@@ -313,6 +316,7 @@ func (self *probeRun) send(ctx context.Context, transport ProbeTransport, effort
 			answer.calls = append(answer.calls, event.ToolCall)
 		case sidecar.InferEventUsage:
 			tokens = int64(event.Usage.InputTokens)
+			answer.cut = uint64(self.settings.MaxOutputTokens) <= event.Usage.OutputTokens
 		case sidecar.InferEventError:
 			// the stream ends here, and its channel is read to its close
 			if err == nil {
@@ -459,7 +463,13 @@ func (self *probeRun) longArgument(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if broken || !answer.called("write_note", string(want)) {
+	whole := !broken && answer.called("write_note", string(want))
+	if !whole && !broken && answer.cut {
+		// the probe asked for no more than this, so what is missing says nothing of the pair
+		return fmt.Errorf("harness probe: %s at %s reached the probe's limit of %d output tokens before its argument of %d bytes ended (MaxOutputTokens)",
+			self.args.Model, self.args.Serving.Provider, self.settings.MaxOutputTokens, len(content))
+	}
+	if !whole {
 		self.fail(sidecar.HarnessProbeLongArgument, "an argument of %d bytes did not come back whole", len(content))
 	}
 	return nil

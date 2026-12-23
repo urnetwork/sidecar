@@ -66,6 +66,8 @@ type ProgramTemplateDeliverySettings struct {
 	UnpushedMaxCount int
 	// Files that a parked install's request names beside its title, of those its preview didn't list.
 	UnlistedMaxCount int
+	// Bytes of what those files change that the request shows.
+	DifferenceMaxByteCount int
 	// How long a run waits for the repository's CI on its draft before the draft is left for the next run (K-116).
 	CiWaitTimeout time.Duration
 	// How often it looks.
@@ -77,16 +79,17 @@ type ProgramTemplateDeliverySettings struct {
 // The limits §41.12, §41.15 and K-116 name.
 func DefaultProgramTemplateDeliverySettings() *ProgramTemplateDeliverySettings {
 	return &ProgramTemplateDeliverySettings{
-		FindingMaxCount:     20,
-		LineMaxCount:        400,
-		SummaryMaxCharCount: 500,
-		ObjectMaxByteCount:  32 * 1024 * 1024,
-		PackMaxByteCount:    32 * 1024 * 1024,
-		UnpushedMaxCount:    12,
-		UnlistedMaxCount:    5,
-		CiWaitTimeout:       6 * time.Hour,
-		CiPollInterval:      time.Minute,
-		QuarantineTimeout:   14 * 24 * time.Hour,
+		FindingMaxCount:        20,
+		LineMaxCount:           400,
+		SummaryMaxCharCount:    500,
+		ObjectMaxByteCount:     32 * 1024 * 1024,
+		PackMaxByteCount:       32 * 1024 * 1024,
+		UnpushedMaxCount:       12,
+		UnlistedMaxCount:       5,
+		DifferenceMaxByteCount: 2 * 1024,
+		CiWaitTimeout:          6 * time.Hour,
+		CiPollInterval:         time.Minute,
+		QuarantineTimeout:      14 * 24 * time.Hour,
 	}
 }
 

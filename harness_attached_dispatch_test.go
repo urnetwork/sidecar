@@ -21,6 +21,7 @@ type testAttachedDispatch struct {
 	sent    *AgentSendResult
 	origins []AttachedTaskOrigin
 	allowed bool
+	world   *testAgentCardsWorld
 }
 
 func newTestAttachedDispatch(t *testing.T) *testAttachedDispatch {
@@ -31,7 +32,7 @@ func newTestAttachedDispatch(t *testing.T) *testAttachedDispatch {
 func testAttachedDispatchFor(t *testing.T, row *attachedSession) *testAttachedDispatch {
 	t.Helper()
 	env := newTestAgentThreadEnv(t)
-	d := &testAttachedDispatch{local: testAttachedVault(t, env.laptop), sender: testAttachedVault(t, env.phone), allowed: true}
+	d := &testAttachedDispatch{local: testAttachedVault(t, env.laptop), sender: testAttachedVault(t, env.phone), allowed: true, world: env.world}
 	// a harness that joins after version 1 is tried as its own release would offer it
 	if !slices.Contains(d.local.paths.Launch, row.Harness) {
 		d.local.paths.Launch = append(d.local.paths.Launch, row.Harness)

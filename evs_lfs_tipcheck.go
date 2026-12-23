@@ -22,7 +22,8 @@
 //
 // The check and the git push are two commits ordered by the journal, never merged: git-mode refs commit only on TIP.
 // Ordinary pushes write no touch, since their objects were just uploaded and read as fresh. `ur evs import` first
-// uploads, through the store, each object the imported tip requires that <dir>'s own git-lfs store holds.
+// uploads, through the store, each object the imported tip requires that <dir>'s own git-lfs store holds, and refuses to
+// go on where neither store holds one.
 //
 // The check runs while the network is in §19.11's format2 gate (EvsClient.Format2Admitted), which git-lfs's store
 // rides: outside it a push is published as before M10. The plaintext paths it prints go to the pushing client's own
@@ -191,10 +192,12 @@ func (self *EvsGitReceiver) lfsTipCheck(ctx context.Context, old *EvsGitOid, new
 }
 
 // An import's uploads (§11.11's import row): each object the imported tip requires that dir's own git-lfs store holds,
-// stored or touched before the first push, so the tip check refuses only what neither store holds.
+// stored or touched before the first push. An object neither store holds refuses the import by its name, as the tip check
+// refuses a push. An import is run once and its source is then put away, so it waits to know the gate.
 func (self *evsImporter) uploadLfs(ctx context.Context, dir string, tip EvsGitOid) error {
-	if !self.repo.client.Format2Admitted() {
-		return nil
+	admitted, err := self.repo.client.awaitFormat2Admitted(ctx, self.settings.ImportGateWaitTimeout)
+	if err != nil || !admitted {
+		return err
 	}
 	required, err := EvsLfsRequired(ctx, &EvsLfsGitRepo{Git: self.mount.git, Dir: self.mount.BareDir, Settings: self.settings}, tip)
 	if err != nil {
@@ -205,8 +208,10 @@ func (self *evsImporter) uploadLfs(ctx context.Context, dir string, tip EvsGitOi
 	}
 	objectsDirs := []string{filepath.Join(dir, ".git", "lfs", "objects"), filepath.Join(dir, "lfs", "objects")}
 	store := NewEvsLfsStore(self.repo)
+	elsewhere := []*EvsLfsRequirement{}
 	for _, requirement := range required {
 		text := requirement.Oid.String()
+		held := false
 		for _, objectsDir := range objectsDirs {
 			path := filepath.Join(objectsDir, text[0:2], text[2:4], text)
 			if _, err := os.Stat(path); err != nil {
@@ -215,8 +220,34 @@ func (self *evsImporter) uploadLfs(ctx context.Context, dir string, tip EvsGitOi
 			if _, err := store.UploadFile(ctx, requirement.Oid, requirement.Size, path); err != nil {
 				return err
 			}
+			held = true
 			break
 		}
+		if !held {
+			elsewhere = append(elsewhere, requirement)
+		}
+	}
+	if len(elsewhere) == 0 {
+		return nil
+	}
+	oids := make([]EvsLfsOid, 0, len(elsewhere))
+	for _, requirement := range elsewhere {
+		oids = append(oids, requirement.Oid)
+	}
+	newest, err := store.Newest(ctx, oids, true)
+	if err != nil {
+		return err
+	}
+	missing := []string{}
+	for _, object := range newest {
+		if !object.Present() {
+			missing = append(missing, object.Oid.String())
+		}
+	}
+	if 0 < len(missing) {
+		// oids alone: an error may reach a log, where no path is named (I-13)
+		return fmt.Errorf("%w: neither the source nor the network's store holds %d of them: %s", ErrEvsLfsObjectsMissing,
+			len(missing), strings.Join(missing[:min(len(missing), self.settings.LfsMissingShownCount)], " "))
 	}
 	return nil
 }
