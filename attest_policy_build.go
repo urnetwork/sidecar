@@ -26,8 +26,9 @@
 // CheckSignable, naming the provider, until a sitting sets ComputePolicyBuildSettings.TeeTransportSignable once the
 // oldest release in use reads it (QD-1794): a release from before its reader refuses a whole policy carrying it. A
 // profile taking its firmware measurement from a launch endorsement (QD-1538) is held the same way, until
-// CloudEndorsementSignable. A model row's community_build mark (QD-1882) is held the same way, until
-// CommunityBuildSignable, and so are the strengths of a plan's models, until PlanModelStrengthsSignable.
+// CloudEndorsementSignable. A model row's community_build mark (QD-1882) and its probe (§31.4) are
+// held the same way, until CommunityBuildSignable and HarnessProbeSignable, and so are the strengths of a plan's models,
+// until PlanModelStrengthsSignable.
 //
 // The canonical form, the bytes the holders sign: the policy as encoding/json writes ComputePolicy, its members in the
 // format's order, every list written [] where it is empty since the format refuses null, no HTML escaping, indented
@@ -94,6 +95,9 @@ var (
 	// A model row carries community_build while CommunityBuildSignable is off: a release from before the mark's reader
 	// refuses the whole policy (QD-1882, with QD-1794's rule).
 	errComputePolicyBuildCommunity = errors.New("community build signing is disabled")
+	// A model row carries a probe while HarnessProbeSignable is off, since a release from before its reader refuses the
+	// whole policy (QD-1794's rule), or a failed probe would leave by anything but a later one (§31.4).
+	errComputePolicyBuildProbe = errors.New("the model's probe does not sign")
 	// A plan carries model_strengths while PlanModelStrengthsSignable is off: a release from before the rows' reader refuses the
 	// whole plans line and lists no plan.
 	errComputePolicyBuildPlanStrengths = errors.New("plan model strength signing is disabled")
@@ -149,6 +153,10 @@ type ComputePolicyBuildSettings struct {
 	// one, naming the model, for the same reason as TeeTransportSignable. A sitting turns it on once the release that
 	// reads the mark is the oldest one in use. It holds staging and production alike.
 	CommunityBuildSignable bool
+	// Whether Build and CheckSignable take a model row that carries a Harness probe's result (§31.4): false, so both
+	// refuse one, naming the model, for the same reason as TeeTransportSignable. A sitting turns it on once the release
+	// that reads the probe is the oldest one in use. It holds staging and production alike.
+	HarnessProbeSignable bool
 	// Off for staging and production until every supported release reads
 	// featured_delistings. An empty line still requires the new reader.
 	FeaturedDelistingsSignable bool
@@ -175,6 +183,7 @@ func DefaultComputePolicyBuildSettings() *ComputePolicyBuildSettings {
 		CacheSignable:              false,
 		CloudEndorsementSignable:   false,
 		CommunityBuildSignable:     false,
+		HarnessProbeSignable:       false,
 		FeaturedDelistingsSignable: false,
 		PlanModelStrengthsSignable: false,
 		EnclavesSignable:           false,
@@ -272,6 +281,9 @@ type ComputePolicyModelChange struct {
 	// Replacing a model pin requires measurements for that pin. No count
 	// from its predecessor follows it onto a different model.
 	BenchCache []InferBenchCache `json:"bench_cache,omitempty"`
+	// The model's newest Harness probe there (§31.4). A failure drops what was measured, and stays until a probe of that
+	// day or later replaces it. Omission keeps a pass on the same pin and a failure on any.
+	Probe *HarnessProbe `json:"probe,omitempty"`
 }
 
 // A catalog model of a TEE provider, by its model part.
@@ -529,6 +541,9 @@ func (self *ComputePolicyBuilder) Build(args *ComputePolicyBuildArgs) (*ComputeP
 		return nil, err
 	}
 	if err := self.checkCommunityBuild(parsed); err != nil {
+		return nil, err
+	}
+	if err := self.checkHarnessProbes(parsed); err != nil {
 		return nil, err
 	}
 	if err := self.checkFeaturedReaders(parsed); err != nil {
@@ -842,6 +857,10 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 		if change.CommunityBuild != nil {
 			entry.CommunityBuild = *change.CommunityBuild
 		}
+		entry.Probe = change.Probe.clone()
+		if entry.Probe.Refuses() && entry.benchMeasured() {
+			return nil, refuse("model %s of %s failed its probe, so nothing the bench measured of it can be signed beside it", change.Model, change.Provider)
+		}
 		if entry.HarnessSettings != nil {
 			note("model %s of %s: harness settings measured %s", entry.Model, provider.Id, entry.HarnessSettings.MeasuredOn)
 		}
@@ -851,39 +870,54 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 		}
 		if index := slices.IndexFunc(provider.Models, func(held *ComputePolicyModel) bool { return held.Model == change.Model }); 0 <= index {
 			note("model %s of %s: its provider id %s, was %s", change.Model, provider.Id, change.ProviderModelId, provider.Models[index].ProviderModelId)
-			if provider.Models[index].ProviderModelId == change.ProviderModelId && (change.Weights == "" || change.Weights == provider.Models[index].Weights) {
+			held := provider.Models[index]
+			if change.Probe.Refuses() || change.Probe != nil && held.Probe != nil && change.Probe.Quantization != held.Probe.Quantization {
+				// a pair that fails is not measured, and one the provider serves another way is measured again (§31.4)
+				unmeasured := *held
+				unmeasured.clearBench()
+				held = &unmeasured
+			}
+			if entry.Probe == nil && held.Probe.Refuses() {
+				entry.Probe = held.Probe.clone()
+			}
+			if held.ProviderModelId == change.ProviderModelId && (change.Weights == "" || change.Weights == held.Weights) {
 				if change.BenchTasks == "" && change.BenchScore == nil {
-					entry.BenchTasks = provider.Models[index].BenchTasks
-					entry.BenchScore = provider.Models[index].BenchScore
+					entry.BenchTasks = held.BenchTasks
+					entry.BenchScore = held.BenchScore
 				}
 				// A cache-only update on the same provider pin preserves the signed strength.
 				if change.HarnessStrength == "" && !change.Measured && change.MeasuredOn == "" && !change.Frontier {
-					held := provider.Models[index]
 					entry.HarnessStrength = held.HarnessStrength
 					entry.LegacyHarness = held.LegacyHarness
 					entry.Measured, entry.MeasuredOn, entry.Frontier = held.Measured, held.MeasuredOn, held.Frontier
 				}
 				if change.HarnessSettings == nil {
-					entry.HarnessSettings = provider.Models[index].HarnessSettings.clone()
+					entry.HarnessSettings = held.HarnessSettings.clone()
 				}
 				if change.Amplifiers == nil {
-					entry.Amplifiers = provider.Models[index].Amplifiers
+					entry.Amplifiers = held.Amplifiers
 				}
 				if entry.Family == "" {
-					entry.Family = provider.Models[index].Family
+					entry.Family = held.Family
 				}
 				if change.Weights == "" {
-					entry.Weights = provider.Models[index].Weights
+					entry.Weights = held.Weights
 				}
 				if change.BenchCache == nil {
-					entry.BenchCache = slices.Clone(provider.Models[index].BenchCache)
+					entry.BenchCache = slices.Clone(held.BenchCache)
 				}
 				if change.CommunityBuild == nil {
-					entry.CommunityBuild = provider.Models[index].CommunityBuild
+					entry.CommunityBuild = held.CommunityBuild
+				}
+				if change.Probe == nil {
+					entry.Probe = held.Probe.clone()
 				}
 			}
 			if entry.CommunityBuild != provider.Models[index].CommunityBuild {
 				note("model %s of %s: community build %t", entry.Model, provider.Id, entry.CommunityBuild)
+			}
+			if entry.Probe.Refuses() {
+				note("model %s of %s: %s", entry.Model, provider.Id, entry.Probe.Refusal())
 			}
 			provider.Models[index] = entry
 		} else {
@@ -945,6 +979,10 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 	if err := computePolicyCheckLabelMoves(policy, previous, changes); err != nil {
 		return nil, err
 	}
+	if err := computePolicyCheckProbeMoves(policy, previous); err != nil {
+		return nil, err
+	}
+	notes = append(notes, computePolicyFailedProbesDropped(policy, previous)...)
 	return notes, nil
 }
 
@@ -1292,6 +1330,9 @@ func (self *ComputePolicyBuilder) CheckSignable(document []byte) (*ComputePolicy
 		return nil, err
 	}
 	if err := self.checkCommunityBuild(policy); err != nil {
+		return nil, err
+	}
+	if err := self.checkHarnessProbes(policy); err != nil {
 		return nil, err
 	}
 	if err := self.checkFeaturedReaders(policy); err != nil {

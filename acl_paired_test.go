@@ -158,6 +158,109 @@ func TestPairedDeviceIsForReachAlone(t *testing.T) {
 	net.everyVerifierAgrees()
 }
 
+// The implicit document's rows, as base 1 carries them on a network that has saved none, and an application socket's
+// token path under their world's key.
+func testImplicitAclRows(t *testing.T) (rows *protocol.AclRows, tokenPath []byte) {
+	t.Helper()
+	world := newAclCompileWorld("paired implicit")
+	rows, err := CompileAcl(world.input())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rows, world.tokenPath(t, "app/home")
+}
+
+// With no document the implicit allow-all is one rule of every action, of which a paired device takes the dial and the
+// route and nothing else (D-ACL-29's "or with no document I-10's disclosed allow-all"): what it dials, a service among
+// it, is what the member's own device dials, while it sends, publishes, listens, reads and administers nothing by the
+// same rule; an activated grant that mixes gives it nothing; and an unpairing or a store indexer's designation ends it.
+func TestPairedDeviceTakesTheImplicitReachAlone(t *testing.T) {
+	net := newTestConfigNet(t)
+	own := net.device("owner laptop", net.ownerMemberId)
+	net.admitDevice(net.owner, own, 0)
+	paired := net.admitPaired("paired phone")
+	now := time.UnixMilli(net.timeMs)
+	ownerSubject, ownSubject, pairedSubject := AclSidecarSubject(net.owner.sidecarId), AclSidecarSubject(own.sidecarId), AclSidecarSubject(paired.sidecarId)
+	rows, socket := testImplicitAclRows(t)
+	// the owner's device serves a subnet route that the implicit allow-all takes
+	routed := &bridge.BridgeRouteRow{RouteId: slices.Repeat(testConfigId("a served route").Bytes(), 2), Advertiser: net.owner.sidecarId.Bytes()}
+	for _, rule := range rows.GetRules() {
+		if slices.Contains(rule.GetActions(), uint32(protocol.AclAction_ACL_ACTION_ROUTE)) {
+			routed.RouteRuleIds = append(routed.RouteRuleIds, rule.GetRuleId())
+		}
+	}
+	rows.Bridge = testConfigMarshal(t, &bridge.BridgeRows{Routes: []*bridge.BridgeRouteRow{routed}})
+	type reach struct{ dial, route, socket bool }
+	reachOf := func(acl *AclState, subject AclSubject) reach {
+		return reach{
+			dial:   acl.MayDial(subject, ownerSubject, now).Allowed && 0 < len(acl.DialRules(subject, ownerSubject, now)),
+			route:  0 < len(acl.RouteRules(subject, ownerSubject, now)),
+			socket: acl.MayDialSocket(subject, socket, now).Allowed,
+		}
+	}
+	configRepoId := testConfigId("config repo")
+	other := func(acl *AclState, subject AclSubject) []bool {
+		return []bool{
+			acl.MaySend(subject, now).Allowed,
+			acl.MayPublish(subject, "www.example", now).Allowed,
+			acl.MayListen(subject, AclSocketName{NameToken: socket}, now).Allowed,
+			acl.EvsAccess(subject, configRepoId, AclTokenAudienceEvs, now).Allowed,
+			acl.ComputeAllows(subject, AclComputeTarget{Subject: ownerSubject}, protocol.AclAction_ACL_ACTION_SSH, now).Allowed,
+		}
+	}
+	acl, err := NewAclState(rows, net.log.State())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if acl.HasDocument() {
+		t.Fatal("the implicit rows read as a document's")
+	}
+	if got, want := reachOf(acl, pairedSubject), reachOf(acl, ownSubject); got != want || !got.dial || !got.route || !got.socket {
+		t.Errorf("with no document a paired device reaches %+v, the member's own device %+v", got, want)
+	}
+	if got := other(acl, ownSubject); !slices.Contains(got, true) {
+		t.Errorf("the member's own device takes nothing beside its reach: %v", got)
+	}
+	if got := other(acl, pairedSubject); slices.Contains(got, true) {
+		t.Errorf("a paired device takes more than reach: send, publish, listen, config, ssh %v", got)
+	}
+
+	// the same mix as a document's rule, or as an activated grant's, gives it nothing
+	requestId := testConfigId("mixed request").Bytes()
+	for name, change := range map[string]func(rows *protocol.AclRows){
+		"a document's rule": func(rows *protocol.AclRows) { rows.HasDocument = true },
+		"an activated grant": func(rows *protocol.AclRows) {
+			rows.HasDocument = false
+			rows.Rules[0].SourceRuleId = requestId
+			rows.Requests = []*protocol.AclRequestRule{{RuleId: requestId}}
+		},
+	} {
+		rows := testPairedAclRows()
+		rows.Rules = rows.Rules[:1]
+		rows.Rules[0].Actions = append(rows.Rules[0].Actions, uint32(protocol.AclAction_ACL_ACTION_SEND))
+		rows.Rules[0].Targets = append(rows.Rules[0].Targets, &protocol.AclTarget{MailSend: true})
+		change(rows)
+		mixed, err := NewAclState(rows, net.log.State())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !mixed.MayDial(ownSubject, ownerSubject, now).Allowed {
+			t.Errorf("%s that mixes gives the member's own device no dial", name)
+		}
+		if mixed.MayDial(pairedSubject, ownerSubject, now).Allowed || mixed.MaySend(pairedSubject, now).Allowed {
+			t.Errorf("%s that mixes reach and a send gives a paired device either", name)
+		}
+	}
+
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(paired, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED))
+	if acl, err = NewAclState(rows, net.log.State()); err != nil {
+		t.Fatal(err)
+	}
+	if got := reachOf(acl, pairedSubject); got != (reach{}) {
+		t.Errorf("an unpaired device reaches %+v", got)
+	}
+}
+
 // A bit-5 device is no member device at any reader that asks for one (QD-1865; D-TEAM-41's reach alone), beside a full
 // device of the same member and signer for which each reader holds: it writes and administers nothing in the directory,
 // standing there as a device never consented does, and decides no owner-bound request; and an Unsuspend and a park's

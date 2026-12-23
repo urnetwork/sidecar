@@ -12,6 +12,10 @@
 //	            differ in what the evidence binds beside it, MRCONFIGID or HOST_DATA = SHA-256(B), or the setup
 //	            session's secret s, which a first-form check holds to zeros and to nothing, so their evidence fails
 //	            there
+//	shielded    the first form on Google Cloud's SEV-SNP machines in the person's own project (§11.3, §11.7; QD-1667,
+//	            QD-2043): Google's firmware taken by its launch endorsement, and the image measured into the VM's vTPM,
+//	            whose PCRs the profile replays, PCR 15 last with H. It is taken for gcp alone; the CPU's evidence passes
+//	            only beside the vTPM's quote and the signed release (cloud_enclave_release.go)
 //	first form  the owner's simplification of 2026-12-02 (QD-1634, S-TRUST-1; QD-1665): the core verifier alone, so a
 //	            profile naming any other form is held (ErrEnclaveFormHeld) until a provider needs one, and the provider
 //	            sets no launch data
@@ -35,6 +39,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -52,6 +58,9 @@ const (
 	EnclaveFormNone EnclaveForm = ""
 	// The first: URnetwork's ur-enclave image, measured at launch, B bound through the report data alone.
 	EnclaveFormImage EnclaveForm = "image"
+	// The first on a Google Cloud SEV-SNP Shielded VM: a profile that takes Google's launch endorsement and replays vTPM
+	// PCRs, PCR 15 and at least one other, and nothing else.
+	EnclaveFormShieldedVm EnclaveForm = "shielded_vm"
 	// The second: the provider's image checks B against the launch data, MRCONFIGID or HOST_DATA. A profile cannot
 	// say it; the evidence's launch registers do.
 	EnclaveFormLaunchData EnclaveForm = "launch_data"
@@ -83,6 +92,9 @@ type EnclaveImage struct {
 	// The CPU types it is measured for, in the provider's order, and the profiles that pin it.
 	Cpus       []string
 	ProfileIds []string
+	// Whether every profile that pins it is EnclaveFormShieldedVm's, so no evidence of it passes without the release's
+	// signed measurements.
+	ShieldedVm bool
 }
 
 // One provider's rules, read from the newest verified policy at one instant. Read-only once made.
@@ -104,16 +116,46 @@ type EnclaveProviderRules struct {
 	HeldVersions      []string
 }
 
-// The form profile names (see the file header): register for a replayed register, none where it pins no payload root
-// hash, else image. Launch data and setup over SSH are never read from a profile.
+// The form profile names (see the file header): none where it pins no payload root hash, shielded_vm for an endorsed
+// SEV-SNP profile replaying vTPM PCRs with the binding one, register for any other replayed register, else image. Launch
+// data and setup over SSH are never read from a profile.
 func EnclaveProfileForm(profile *ComputePolicyProfile) EnclaveForm {
 	switch {
 	case profile == nil || profile.PayloadRootSha256 == "":
 		return EnclaveFormNone
+	case enclaveProfileShieldedVm(profile):
+		return EnclaveFormShieldedVm
 	case 0 < len(profile.Replayed):
 		return EnclaveFormRegister
 	}
 	return EnclaveFormImage
+}
+
+// Whether profile is a Google Cloud SEV-SNP Shielded VM's: Google's endorsement in place of its MEASUREMENT, and vTPM
+// PCRs alone replayed, the one the guest binds H in and at least one other. The running system extends the binding PCR, so
+// a profile that replays it alone would take any image that writes the same events there.
+func enclaveProfileShieldedVm(profile *ComputePolicyProfile) bool {
+	if profile.Cpu != ComputePolicyCpuSnp || profile.Endorsement != ComputePolicyEndorsementGce {
+		return false
+	}
+	bound, measured := false, false
+	for _, replayed := range profile.Replayed {
+		if replayed == nil || !strings.HasPrefix(replayed.Register, "pcr") {
+			return false
+		}
+		if replayed.Register == "pcr"+strconv.Itoa(attestGceVtpmBindingPcr) {
+			bound = true
+		} else {
+			measured = true
+		}
+	}
+	return bound && measured
+}
+
+// Whether this build verifies an enclave of form on providerId: the first form everywhere, and its Shielded VM kind on
+// Google Cloud alone; every other form is held.
+func enclaveFormTaken(providerId string, form EnclaveForm) bool {
+	return form == EnclaveFormImage || form == EnclaveFormShieldedVm && providerId == EnclaveProviderGcp
 }
 
 // The rules of providerId under policy at now: an unattested provider's whatever the policy says, else its entry's,
@@ -147,11 +189,11 @@ func enclaveEntryRules(policy *ComputePolicy, providerId string, now time.Time) 
 		if profile == nil || policy.ProfileRevoked(profile.Id) || !now.Before(time.UnixMilli(profile.ExpiresMs)) {
 			continue
 		}
-		switch EnclaveProfileForm(profile) {
-		case EnclaveFormNone:
+		form := EnclaveProfileForm(profile)
+		if form == EnclaveFormNone {
 			continue
-		case EnclaveFormImage:
-		default:
+		}
+		if !enclaveFormTaken(providerId, form) {
 			rules.HeldProfileIds = append(rules.HeldProfileIds, profile.Id)
 			if !slices.Contains(rules.HeldVersions, profile.GuestVersion) {
 				rules.HeldVersions = append(rules.HeldVersions, profile.GuestVersion)
@@ -165,7 +207,7 @@ func enclaveEntryRules(policy *ComputePolicy, providerId string, now time.Time) 
 		}
 		image := images[profile.GuestVersion]
 		if image == nil {
-			image = &EnclaveImage{Version: profile.GuestVersion, PayloadRootSha256: root}
+			image = &EnclaveImage{Version: profile.GuestVersion, PayloadRootSha256: root, ShieldedVm: true}
 			images[profile.GuestVersion] = image
 			rules.Images = append(rules.Images, image)
 		} else if !bytes.Equal(image.PayloadRootSha256, root) && !slices.Contains(rules.AmbiguousVersions, image.Version) {
@@ -175,6 +217,7 @@ func enclaveEntryRules(policy *ComputePolicy, providerId string, now time.Time) 
 			image.Cpus = append(image.Cpus, profile.Cpu)
 		}
 		image.ProfileIds = append(image.ProfileIds, profile.Id)
+		image.ShieldedVm = image.ShieldedVm && form == EnclaveFormShieldedVm
 	}
 	// an image of two roots is none: B could name either and the policy settles neither
 	rules.Images = slices.DeleteFunc(rules.Images, func(image *EnclaveImage) bool {
@@ -185,6 +228,13 @@ func enclaveEntryRules(policy *ComputePolicy, providerId string, now time.Time) 
 		image.Cpus = slices.DeleteFunc(slices.Clone(entry.Cpus), func(cpu string) bool { return !slices.Contains(image.Cpus, cpu) })
 	}
 	return rules, nil
+}
+
+// The current first-form images measured for cpu, the policy's newest first; any for an empty cpu.
+func (self *EnclaveProviderRules) ImagesFor(cpu string) []*EnclaveImage {
+	return slices.DeleteFunc(slices.Clone(self.Images), func(image *EnclaveImage) bool {
+		return cpu != "" && !slices.Contains(image.Cpus, cpu)
+	})
 }
 
 // The current first-form image of version, which B names (step 2): refused for an unattested provider, a version no
@@ -221,9 +271,9 @@ func (self *EnclaveProviderRules) CheckProfile(profile *ComputePolicyProfile, bo
 	if self.Entry == nil || !slices.Contains(self.Entry.Profiles, profile) {
 		return fmt.Errorf("%w: profile %s is not provider %s's", ErrEnclaveProviderRefused, profile.Id, self.ProviderId)
 	}
-	switch form := EnclaveProfileForm(profile); form {
-	case EnclaveFormImage:
-	case EnclaveFormNone:
+	switch form := EnclaveProfileForm(profile); {
+	case enclaveFormTaken(self.ProviderId, form):
+	case form == EnclaveFormNone:
 		return fmt.Errorf("%w: profile %s pins no payload root hash, so it is no enclave image's", ErrEnclaveProviderRefused, profile.Id)
 	default:
 		return fmt.Errorf("%w: %w: profile %s names EPC-1's %s form", ErrEnclaveProviderRefused, ErrEnclaveFormHeld, profile.Id, form)

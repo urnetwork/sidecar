@@ -176,6 +176,73 @@ func TestProgramPackFailedRetry(t *testing.T) {
 	}
 }
 
+// An import whose enclave says something else at the second look of its page's first moves reads.
+type importMovingFixture struct {
+	*importLiveFixture
+	moves, looks int
+	// How many reads of the installed list find it changed as it was read, as one published meanwhile leaves it.
+	lists int
+}
+
+func (self *importMovingFixture) ListImports(ctx context.Context) ([]*ProgramImportProgress, error) {
+	if 0 < self.lists {
+		self.lists--
+		return nil, importMoved("the person's imports", nil)
+	}
+	return self.importLiveFixture.ListImports(ctx)
+}
+
+func (self *importMovingFixture) importState(ctx context.Context, entry Id) (*programImportState, error) {
+	state, err := self.importLiveFixture.importState(ctx, entry)
+	state.report = []string{"its enclave is starting: false", "1 of its calls hold a charge"}
+	if self.looks++; self.looks%2 == 0 && 0 < self.moves {
+		self.moves--
+		state.binding.Revision, state.report = NewId(), []string{"its enclave is starting: false", "0 of its calls hold a charge"}
+	}
+	return state, err
+}
+
+// A page whose import changes under the read is read again, and says what changed where it never stands still (§43.13).
+func TestProgramPackReadAgain(t *testing.T) {
+	const changed = "The import changed while its page was read (1 of its calls hold a charge, then 0 of its calls hold a charge). Read it again."
+	for name, test := range map[string]struct {
+		moves, lists, looks, again, tries int
+		window                            time.Duration
+		reads                             bool
+	}{
+		"still":          {looks: 2, tries: 3, window: time.Second, reads: true},
+		"moves once":     {moves: 1, looks: 4, again: 1, tries: 3, window: time.Second, reads: true},
+		"list and entry": {moves: 1, lists: 1, looks: 4, again: 2, tries: 3, window: time.Second, reads: true},
+		"always moves":   {moves: 99, looks: 6, again: 2, tries: 3, window: time.Second},
+		"read once":      {moves: 1, looks: 2, window: time.Second},
+		"no time to go":  {moves: 1, looks: 2, tries: 3},
+	} {
+		settings, live := testImportLive(t, nil)
+		host, rereads := &importMovingFixture{importLiveFixture: live, moves: test.moves, lists: test.lists}, 0
+		settings.ImportHost, settings.ImportReadTryMaxCount, settings.ImportReadRetryWindow = host, test.tries, test.window
+		settings.importReread = func(err error) { rereads++ }
+		rows, err := settings.InstalledPacks(t.Context(), "")
+		if host.looks != test.looks || rereads != test.again {
+			t.Errorf("%s: %d looks and %d reads again", name, host.looks, rereads)
+		}
+		if test.reads && (err != nil || len(rows) != 1 || rows[0].Phase != "ready" || !rows[0].Live.Talk) {
+			t.Errorf("%s: %+v, %v", name, rows, err)
+		}
+		if !test.reads && (!errors.Is(err, ErrProgramImportChanged) || err.Error() != changed || rows != nil) {
+			t.Errorf("%s: %+v, %v", name, rows, err)
+		}
+	}
+
+	// an act is held to the page the person read, and never looks again
+	settings, live := testImportLive(t, nil)
+	request := testImportAction(t, settings, "stop")
+	host := &importMovingFixture{importLiveFixture: live, moves: 1}
+	settings.ImportHost = host
+	if _, err := settings.ControlPack(t.Context(), request, true); !errors.Is(err, ErrProgramImportChanged) || host.looks != 2 || live.applied != 0 {
+		t.Fatalf("a stop on an import that moved: %v, %d looks, %d done", err, host.looks, live.applied)
+	}
+}
+
 func TestProgramPackLiveSeal(t *testing.T) {
 	s, f := testImportLive(t, nil)
 	list, err := s.InstalledPacks(t.Context(), "")

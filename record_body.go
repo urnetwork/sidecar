@@ -958,13 +958,15 @@ func recordRedactionValidate(settings *RecordBodySettings, body *protocol.Redact
 }
 
 // One replacement's shape: a whole reference, one layer of body bytes that its first entry's kind takes, and the
-// erasure that follows. A kind whose stored body is a Signed, or that is private itself, is never replaced.
+// erasure that follows. A kind recordRedactedKind does not name is never replaced.
 func recordRedactedValidate(body *protocol.RedactedBody) error {
 	kind := RecordKind(body.GetOriginalKind())
-	_, _, signed := kind.NewSignedBody()
+	replaced, _ := recordRedactedKind(kind)
 	if err := errors.Join(
 		recordBodyRule(recordContentRefWhole(body.GetOriginal()), "an original that is no whole reference"),
-		recordBodyRule(kind.Writable() && !signed && !kind.privateRedaction(), "a replacement of kind %s", kind),
+		recordBodyRule(body.GetFirst() == nil || recordContentRefWhole(body.GetFirst()) && !proto.Equal(body.GetFirst(), body.GetOriginal()),
+			"a first entry that is no whole reference, or the original itself"),
+		recordBodyRule(replaced, "a replacement of kind %s", kind),
 		recordBodyRule(len(body.GetErasureId()) == recordIdByteCount, "erasure_id of %d bytes", len(body.GetErasureId())),
 		recordBodyRule(0 < len(body.GetBody()), "a replacement of no bytes"),
 	); err != nil {
@@ -1218,6 +1220,7 @@ func recordCoverageValidate(body *protocol.Coverage) error {
 		recordBodyRule(recordBodyLength(body.GetRunId(), recordIdByteCount, true), "run_id of %d bytes", len(body.GetRunId())),
 		recordBodyRule(body.GetFirstSeq() <= body.GetLastSeq(), "first_seq %d past last_seq %d", body.GetFirstSeq(), body.GetLastSeq()),
 		recordBodyRule(runFindCountsValid(body.GetFiles().GetFinds()), "find counts out of order, or of a tier no find has"),
+		recordBodyRule(runPrivateCountsValid(body.GetPrivate()), "private counts out of order, of no kind, or that do not add up"),
 	}
 	for _, source := range body.GetSources() {
 		checks = append(checks, recordBodyRule(RecordCoverageSourceKnown(source), "a coverage source section 6.4 does not name"))
@@ -1338,6 +1341,7 @@ var recordTeamStrippedFields = map[protoreflect.FullName][]protoreflect.Name{
 	"urnetwork.sidecar.PermissionBody":     {"tool_name", "arguments_sha256"},
 	"urnetwork.sidecar.RestoreBody":        {"paths"},
 	"urnetwork.sidecar.SupportMessageBody": {"text", "agent_label", "bundle", "files"},
+	"urnetwork.sidecar.Coverage":           {"private"},
 }
 
 // ContextBody.project, which T leaves empty when the run's repo is private (its comment).
@@ -1456,4 +1460,20 @@ func runFindCountsValid(finds []*protocol.FileFindCount) bool {
 		}
 	}
 	return true
+}
+
+// Whether the counts are ones a run can have: each kind once, by its name, ascending, no more of a kind asked about or
+// decided than were found, and no more of ur's own redacted or stand-ins ended than there were. Nil is a run with none.
+func runPrivateCountsValid(counts *protocol.PrivateCounts) bool {
+	previous, redacted := "", uint64(0)
+	for _, value := range counts.GetValues() {
+		kind, found := value.GetKind(), value.GetFound()
+		if kind <= previous || strings.Trim(kind, "abcdefghijklmnopqrstuvwxyz0123456789-") != "" || found == 0 ||
+			found < value.GetAsked() || found < value.GetRedacted() || found-value.GetRedacted() < value.GetKept() {
+			return false
+		}
+		previous, redacted = kind, redacted+value.GetRedacted()
+	}
+	return counts.GetOwnRedacted() <= redacted && counts.GetInputsAnswered() <= counts.GetInputsAsked() &&
+		counts.GetInputsDeclined() <= counts.GetInputsAsked()-counts.GetInputsAnswered()
 }

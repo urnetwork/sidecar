@@ -70,6 +70,12 @@ func EnclaveIdTagAtom(enclaveId Id) Id {
 // Capability bit 3 (§11.4).
 const configCapabilityEnclave = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE)
 
+// Whether the row's capabilities are an agents' enclave's: bit 3, and beside it bit 4 alone, persistent_disk, which
+// every enclave in a person's own cloud has (D-ENC-19).
+func configRowAgentsShape(row *bridge.SidecarRow) bool {
+	return row.GetCapabilities()&^configCapabilityPersistentDisk == configCapabilityEnclave
+}
+
 // The create rule for a document-free network (DESIGN-COMPUTE §16.5,
 // QD-2124). The compiler requires both enclaves and compute_policy.
 // SSH access and tag claims require independent sponsor checks.
@@ -166,6 +172,23 @@ func ConfigRowEnclaveAdmission(row *bridge.SidecarRow) (*ConfigEnclaveAdmission,
 		return nil, false
 	}
 	return enclave, true
+}
+
+// The agents' enclave's incarnations admitted under its own tag, enclaveTagId, revoked tombstones included, whose
+// admission interval reached past sinceMs, in id order: whose calls its own budget counts together (DESIGN-COMPUTE §9.4).
+func (self *ConfigState) AgentsEnclaveIncarnationIds(enclaveTagId Id, sinceMs int64) []Id {
+	ids := []Id{}
+	for sidecarId, row := range self.sidecars {
+		if row.GetNotAfter() <= sinceMs {
+			continue
+		}
+		enclave, ok := ConfigRowEnclaveAdmission(row)
+		if ok && enclave.Agents && enclave.EnclaveTagId == enclaveTagId {
+			ids = append(ids, sidecarId)
+		}
+	}
+	slices.SortFunc(ids, Id.Cmp)
+	return ids
 }
 
 // Whether an admission names tag:enclave or a tag an enclave admission claimed, so the enclave rules judge it.

@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // A held store's ServiceHost.Push (§11.13.1's hints row, D-EVS-74; §6.8's local stores, D-PROTO-24): a Community
 // store belongs to no owning service, so its holder sends its own hints, the topics, kinds and bytes hosted evs and
@@ -181,9 +181,18 @@ type StorageHintRouter struct {
 	// the log's newest position HintTeam gave; 0 before any
 	teamVersion uint64
 	stats       StorageHintRouterStats
+	// what hears of a client whose stream was lost (StorageHintStream.Lose), nil for none
+	lost func(clientId Id)
 }
 
 var _ Push = (*StorageHintRouter)(nil)
+
+// Has lost hear of each client whose stream is lost from here on.
+func (self *StorageHintRouter) setLost(lost func(clientId Id)) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.lost = lost
+}
 
 // A router with nothing in its table, reading time on clock (nil: real time). settings may be nil for the defaults.
 func NewStorageHintRouter(clock Clock, settings *StorageHintRouterSettings) *StorageHintRouter {
@@ -640,6 +649,20 @@ func (self *StorageHintStream) next(ctx context.Context) (*StorageHintFrame, err
 func (self *StorageHintStream) Close() {
 	self.router.removeStream(self.clientId, self)
 	self.end(ErrStorageHintStreamClosed)
+}
+
+// Close for a stream whose device went without closing it, as a phone the system suspends does: what the stream was given
+// at the end may never have reached it, so the router's lost hook hears of the client (StorageWakePush's wakes).
+func (self *StorageHintStream) Lose() {
+	self.Close()
+	lost := func() func(clientId Id) {
+		self.router.stateLock.Lock()
+		defer self.router.stateLock.Unlock()
+		return self.router.lost
+	}()
+	if lost != nil {
+		lost(self.clientId)
+	}
 }
 
 // A batch as it goes (the file header's batches): each hint a later one of its topic repeats, the same kind and bytes,

@@ -6,10 +6,7 @@
 
 package sidecar
 
-import (
-	"context"
-	"os"
-)
+import "context"
 
 // This network's stores, made at first use. ErrSidecarStoreLocked before enrollment.
 func (self *Sidecar) harnessStores() (*redactionStores, error) {
@@ -39,8 +36,9 @@ func (self *Sidecar) harnessStores() (*redactionStores, error) {
 				}
 				return (&sealedStore{instance: self.instance, networkId: &networkId}).Directory(redactionDirectoryName, redactionStoreClass)
 			},
-			list: list,
-			ctx:  ctx,
+			list:  list,
+			homes: self.harnessHomes(),
+			ctx:   ctx,
 		})
 		if err != nil {
 			return nil, err
@@ -130,13 +128,10 @@ func (self *Sidecar) NoteHarnessStoreSession(session *HarnessStoreSession) error
 	return stores.note(session)
 }
 
-// Opens a session's transcript for the capture, with its revision: a changed one says that its bytes moved, its lines
-// did not.
-func (self *Sidecar) OpenHarnessTranscript(name string) (*os.File, uint64, error) {
-	stores, err := self.harnessStores()
-	if err != nil {
-		file, openErr := os.Open(name)
-		return file, 0, openErr
+// The homes this Sidecar shares with the other networks of its process, nil where its host shares none.
+func (self *Sidecar) harnessHomes() *HarnessHomes {
+	if host, ok := self.host.(HarnessHomesHost); ok {
+		return host.HarnessHomes()
 	}
-	return stores.openTranscript(name)
+	return nil
 }

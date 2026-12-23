@@ -298,6 +298,7 @@ func (self *HarnessRun) personInputUrls() []string {
 // Taints the run for good, write-ahead: fsynced before this returns, so the caller lets the data that tainted it
 // reach the model or return only after. An error fails the caller's call; the run reads tainted all the same.
 func (self *HarnessRun) Taint(ctx context.Context, reason RunTaintReason) error {
+	self.noteTaint()
 	if role := self.crossingRole(); role != nil && reason == harnessContainerTaint {
 		return self.enterContainer(ctx, role)
 	}
@@ -329,6 +330,7 @@ func (self *HarnessRun) taintReading(ctx context.Context, text string) error {
 // before the taint counts it: no action decided meanwhile can come of a text no model has read, and one that found the
 // run a read short would end the run's automatic approvals.
 func (self *HarnessRun) taintCovered(ctx context.Context) error {
+	self.noteTaint()
 	inputs := self.safetyInputs()
 	if inputs != nil {
 		inputs.Cover(self.runId, 1)
@@ -371,6 +373,11 @@ func (self *HarnessRun) Mark(ctx context.Context, marks HarnessMark) error {
 			return err
 		}
 	}
+	return self.persistMarks(ctx, marks)
+}
+
+// Writes marks whose crossing is decided into the run's file, which is not written again where it holds them.
+func (self *HarnessRun) persistMarks(ctx context.Context, marks HarnessMark) error {
 	for _, name := range marks.Names() {
 		if err := self.runs.Mark(ctx, self.runId, name); err != nil {
 			return fmt.Errorf("the run's %s mark did not persist: %w", name, err)

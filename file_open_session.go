@@ -127,10 +127,10 @@ func (self *Sidecar) fileSessionFind(ctx context.Context, args FileOpenArgs, que
 		if err := rank(nil); err != nil {
 			return nil, err
 		}
-	} else if held, err := self.rankWithHistory(ctx, rank); err != nil {
+	} else if missing, err := self.rankWithHistory(ctx, rank); err != nil {
 		return nil, err
-	} else if !held {
-		coverage = append(coverage, "Session history unavailable")
+	} else if missing != "" {
+		coverage = append(coverage, missing)
 	}
 	for _, match := range result.Files {
 		if matcher([]byte(match.Why)) {
@@ -196,7 +196,6 @@ func (self *Sidecar) fileListLocation(agentId, name string) string {
 func (self *Sidecar) fileWriter(ctx context.Context, signer Id, provenance *EvsPushProvenance) string {
 	device := ""
 	if names := agentsHostNames(self); names != nil {
-		// a page's Worker has no config client
 		device = names(signer)
 	}
 	if device == "" {

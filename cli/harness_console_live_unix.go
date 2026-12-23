@@ -27,6 +27,11 @@ func (self *urCli) liveHarnessConsole() *urHarnessConsole {
 	return self.fileConsole(newUrHarnessConsoleLocal(owner, self.runHarnessConsole))
 }
 
+// The private inputs of one network, which this platform's console answers.
+func newUrHumanInputs(daemon *sidecar.Daemon, clock sidecar.Clock) *sidecar.DaemonHumanInputs {
+	return sidecar.NewDaemonHumanInputs(&sidecar.DaemonHumanInputsArgs{Provider: daemon.PresenceProvider, Clock: clock})
+}
+
 // Only the poll worker touches the watched connection while attached. Display state stays on the main loop.
 type urHarnessConsolePoll struct {
 	after uint64
@@ -212,11 +217,14 @@ func (self *urHarnessLiveScreen) attach(ctx context.Context, client *sidecar.Dae
 	decoder := newUrHarnessConsoleDecoder(self.settings.draftBytes)
 	defer decoder.close()
 	self.input.lifetime = decoder.lifetime
+	self.humanCtx, self.humanOutcomes = ctx, make(chan string)
 	self.refreshPills(ctx)
 	threadFeed := self.view.threadFeed(ctx)
 	overrunFeed := self.view.overrunFeed(ctx)
+	humanFeed := self.view.humanFeed(ctx)
 	var escape <-chan time.Time
 	var decision *urHarnessConsoleEscapeDecision
+	var approval <-chan time.Time
 	resizes := terminal.resizes
 	receive := func(event *urHarnessConsoleInputEvent) {
 		self.receive(ctx, event)
@@ -233,9 +241,17 @@ func (self *urHarnessLiveScreen) attach(ctx context.Context, client *sidecar.Dae
 				return err
 			}
 		}
+		if !self.approvalWaits() || self.settings.approvalRetry <= 0 {
+			approval = nil
+		} else if approval == nil {
+			approval = time.After(self.settings.approvalRetry)
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-approval:
+			approval = nil
+			self.open(ctx, self.input.activePill)
 		case _, ok := <-resizes:
 			if !ok {
 				resizes = nil
@@ -258,6 +274,14 @@ func (self *urHarnessLiveScreen) attach(ctx context.Context, client *sidecar.Dae
 				continue
 			}
 			self.overrunSnapshot(ctx, overruns)
+		case humans, ok := <-humanFeed:
+			if !ok {
+				humanFeed = nil
+				continue
+			}
+			self.humanSnapshot(ctx, humans)
+		case outcome := <-self.humanOutcomes:
+			self.humanOutcome(outcome)
 		case poll, ok := <-polls:
 			if !ok {
 				return ctx.Err()

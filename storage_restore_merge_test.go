@@ -1,0 +1,230 @@
+//go:build !sidecar_http && !sidecar_page && !ios_extension && !js
+
+package sidecar
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"testing"
+	"time"
+)
+
+// §11.13.1's export read into the store in use, up to the words that open it: a phone on another device's store takes
+// the export beside it, the words go to the imported store alone and leave no trace in what this device keeps for the
+// store it uses, the window over they are wanted again, and at no step does the store in use change.
+func TestAnExportComesInBesideTheNetworksStore(t *testing.T) {
+	loss := newStorageRestoreTestLoss(t)
+	nasId := NewId()
+	phone := newStorageRestoreTestPhoneAt(t, loss, &nasId)
+	inUse := phone.inUse()
+	if inUse.Mode != StorageModeNetwork || inUse.HolderId == nil || *inUse.HolderId != nasId {
+		t.Fatalf("the phone uses %+v", inUse)
+	}
+	unchanged := func(step string) {
+		t.Helper()
+		if now := phone.inUse(); !storageMoveSameRef(now, inUse) || !bytes.Equal(now.GenesisSha256, inUse.GenesisSha256) || phone.component.Service() != nil {
+			t.Fatalf("%s: the store in use is %+v, want %+v", step, now, inUse)
+		}
+		if record, err := loadSidecarRecoveryRecord(phone.sidecar.currentCoreSecrets()); err != nil || record != nil {
+			t.Fatalf("%s: the store in use keeps a recovery %+v, %v", step, record, err)
+		}
+	}
+
+	// another move first: one held store at a time is a move's source
+	engine := phone.sidecar.StorageMigrations()
+	other, err := engine.Propose(t.Context(), &StorageMigrationProposal{
+		MigrationId: NewId(), Reason: SidecarMigrationDesignated, Destinations: []StorageStoreRef{inUse}, Repos: []*SidecarMigrationRepo{{RepoId: NewId(), Admin: true}},
+		Source: StorageStoreRef{Mode: StorageModeIsland, HolderId: &phone.device.sidecarId, GenesisSha256: bytes.Repeat([]byte{7}, 32)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := phone.importExport(t.Context(), loss.folder); !errors.Is(err, ErrStorageRestoreMoving) {
+		t.Fatalf("an import beside a move not done: %v", err)
+	}
+	phone.expectRestored("refused", "")
+	if err := engine.withdrawPending(other.Reason); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := phone.importExport(t.Context(), loss.folder); err != nil {
+		t.Fatal(err)
+	}
+	phone.expectRestored("imported", StorageRestoredWords)
+	unchanged("imported")
+	restored, _ := phone.component.restoredService()
+	record, err := phone.sidecar.storageStateRecord()
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := storageImportedRef(phone.device.sidecarId, record.StoreRestored)
+	if restored == nil || phone.component.sourceService(*source) != restored || phone.component.sourceService(inUse) != nil {
+		t.Fatal("the imported store does not open as its move's source")
+	}
+	for key, content := range loss.objects {
+		if read, ok := storageRestoreTestObject(t, restored, key); !ok || !bytes.Equal(read, content) {
+			t.Fatalf("%s did not come back as it was", key)
+		}
+	}
+
+	if result, err := phone.sidecar.RecoverWithCode(t.Context(), recoverTestCode(t, recoverTestWords(t, 0x41)), SidecarActConfirmed); !errors.Is(err, ErrSidecarRecoveryUnbound) {
+		t.Fatalf("another person's words: %+v, %v", result, err)
+	}
+	filed, err := phone.sidecar.RecoverWithCode(t.Context(), recoverTestCode(t, loss.words), SidecarActConfirmed)
+	if err != nil || filed.Entry == nil || filed.Phase != SidecarRecoveryPending ||
+		filed.ActivatesAfter.Before(phone.clock.Now().Add(DefaultConfigRecoverySettings().Window)) {
+		t.Fatalf("filed: %+v, %v", filed, err)
+	}
+	phone.expectRestored("filed", StorageRestoredWindow)
+	phone.pass()
+	unchanged("inside the window")
+
+	phone.reopen()
+	phone.expectRestored("opened again inside the window", StorageRestoredWindow)
+	phone.clock.advance(DefaultConfigRecoverySettings().Window + time.Minute)
+	restored, _ = phone.component.restoredService()
+	if err := restored.logTicks.activate(t.Context(), filed.StatementId); err != nil {
+		t.Fatal(err)
+	}
+	phone.pass()
+	phone.expectRestored("admitted", StorageRestoredWords)
+	unchanged("admitted")
+
+	// given up, nothing of it stays but the export
+	records := phone.sidecar.storageMigrationSecrets(phone.networkId, storageMigrationScopeDigest(*source))
+	if kept, err := loadSidecarRecoveryRecord(records); err != nil || kept == nil {
+		t.Fatalf("the import keeps its recovery as %+v, %v", kept, err)
+	}
+	if err := phone.sidecar.StorageRestoreGiveUp(t.Context(), SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	phone.expectRestored("given up", "")
+	if names, err := records.List(""); err != nil || len(names) != 0 {
+		t.Fatalf("given up, the import's keychain names stay: %d, %v", len(names), err)
+	}
+	for _, entry := range phone.restoredNames(loss) {
+		if entry.Name != storageLockName {
+			t.Errorf("%s stayed behind", entry.Name)
+		}
+	}
+	unchanged("given up")
+}
+
+// Once the import is recorded as a move, its store is that move's source and no longer one that waits for words: at
+// the next reconcile, as after a kill right behind the record, and after a restart. The same export brings nothing in
+// a second time. The device that holds the network's store keeps it open beside.
+func TestAnImportedStoreBecomesItsMovesSource(t *testing.T) {
+	for _, holds := range []bool{false, true} {
+		t.Run(fmt.Sprintf("holder=%t", holds), func(t *testing.T) { testImportedStoreIsItsMovesSource(t, holds) })
+	}
+}
+
+func testImportedStoreIsItsMovesSource(t *testing.T, holds bool) {
+	loss := newStorageRestoreTestLoss(t)
+	holderId := NewId()
+	if holds {
+		holderId = Id{}
+	}
+	phone := newStorageRestoreTestPhoneAt(t, loss, &holderId)
+	if err := phone.importExport(t.Context(), loss.folder); err != nil {
+		t.Fatal(err)
+	}
+	record, err := phone.sidecar.storageStateRecord()
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := storageImportedRef(phone.device.sidecarId, record.StoreRestored)
+	if _, err := phone.sidecar.StorageMigrations().Propose(t.Context(), &StorageMigrationProposal{
+		MigrationId: NewId(), Reason: SidecarMigrationImport, Source: *source, Destinations: []StorageStoreRef{phone.inUse()},
+		Repos: []*SidecarMigrationRepo{{RepoId: NewId(), Admin: true}}, SourceExportMillis: record.StoreRestored.ExportTimeMs,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	expect := func(step string) {
+		t.Helper()
+		phone.expectRestored(step, "")
+		if current := phone.component.Service(); (current != nil) != holds || holds && current.Directory() == StorageStoreDirectoryName(phone.networkId, storageJoinTestGenesis(loss.net)) {
+			t.Fatalf("%s: a store in use is open: %t", step, current != nil)
+		}
+		service := phone.component.sourceService(*source)
+		if beside, _ := phone.component.restoredService(); beside != nil || service == nil ||
+			service.Directory() != StorageStoreDirectoryName(phone.networkId, storageJoinTestGenesis(loss.net)) {
+			t.Fatalf("%s: the move's source is open: %t, a restored store: %t", step, service != nil, beside != nil)
+		}
+		for key, content := range loss.objects {
+			if read, ok := storageRestoreTestObject(t, service, key); !ok || !bytes.Equal(read, content) {
+				t.Fatalf("%s: %s is not in the move's source", step, key)
+			}
+		}
+	}
+	phone.component.reconcile()
+	expect("recorded")
+	phone.reopen()
+	expect("opened again")
+	if err := phone.importExport(t.Context(), loss.folder); !errors.Is(err, ErrStorageRestoreHere) {
+		t.Fatalf("the export a second time: %v", err)
+	}
+	if err := phone.sidecar.StorageRestoreGiveUp(t.Context(), SidecarActConfirmed); !errors.Is(err, ErrStorageRestoreAbsent) {
+		t.Fatalf("giving up a move's source: %v", err)
+	}
+}
+
+// A device on the hosted store takes no export of another log, and keeps nothing of it.
+func TestTheHostedStoreTakesNoExportOfAnotherLog(t *testing.T) {
+	loss := newStorageRestoreTestLoss(t)
+	nasId := NewId()
+	phone := newStorageRestoreTestPhoneAt(t, loss, &nasId)
+	tracker := phone.sidecar.storeTracker()
+	tracker.stateLock.Lock()
+	tracker.inUse = StorageStoreRef{Mode: StorageModeHosted, GenesisSha256: storageJoinTestGenesis(phone.own)}
+	tracker.stateLock.Unlock()
+	offer, err := phone.sidecar.StorageImport(t.Context(), loss.folder, SidecarActConfirmed)
+	if err == nil {
+		err = phone.sidecar.StorageRestoreExport(t.Context(), offer, SidecarActConfirmed)
+		offer.Reader.Close()
+	}
+	// the check already holds the export to the log in use, of which it is no copy
+	if !errors.Is(err, ErrStorageRestoreElsewhere) && !errors.Is(err, ErrStorageExportInvalid) {
+		t.Errorf("an import on the hosted store: %v", err)
+	}
+	phone.expectRestored("on the hosted store", "")
+}
+
+// A device the export's log admits already files nothing there: the words are held to its member's binding, and the
+// store opens with keys this device still has of it, or not at all.
+func TestAnExportOfAStoreThisDeviceUsedFilesNothing(t *testing.T) {
+	loss := newStorageRestoreTestLoss(t, "new phone")
+	nasId := NewId()
+	phone := newStorageRestoreTestPhoneAt(t, loss, &nasId)
+	if err := phone.importExport(t.Context(), loss.folder); err != nil {
+		t.Fatal(err)
+	}
+	record, err := phone.sidecar.storageStateRecord()
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &storageJoinRecoveryStore{sidecar: phone.sidecar, entry: storageRestoredEntry(phone.device.sidecarId, record.StoreRestored)}
+	if err := store.CatchUp(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	tip := store.Pin().GetVersion()
+	if result, err := phone.sidecar.RecoverWithCode(t.Context(), recoverTestCode(t, recoverTestWords(t, 0x41)), SidecarActConfirmed); !errors.Is(err, ErrSidecarRecoveryUnbound) {
+		t.Fatalf("another person's words: %+v, %v", result, err)
+	}
+	// this phone never held that store's keys
+	if result, err := phone.sidecar.RecoverWithCode(t.Context(), recoverTestCode(t, loss.words), SidecarActConfirmed); err == nil || errors.Is(err, ErrSidecarRecoveryAdmitted) {
+		t.Fatalf("a store without its keys: %+v, %v", result, err)
+	}
+	if err := store.CatchUp(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if now := store.Pin().GetVersion(); now != tip {
+		t.Errorf("the words took the export's log from %d to %d", tip, now)
+	}
+	phone.expectRestored("still closed", StorageRestoredWords)
+	if migrations, err := phone.sidecar.StorageMigrations().List(); err != nil || len(migrations) != 0 {
+		t.Errorf("a closed store's move is recorded: %d, %v", len(migrations), err)
+	}
+}

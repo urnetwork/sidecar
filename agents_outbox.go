@@ -228,3 +228,28 @@ func (self *AgentsClient) FlushOutbox(ctx context.Context) ([]*AgentMessage, err
 	}
 	return landed, firstErr
 }
+
+// Lands the message of that id where a send that failed left it here, its bytes as they were composed, so a first write
+// whose answer was lost settles as the same message. One whose seq its thread has passed since is dropped: a thread takes
+// each seq once. False where none is held after it, so the caller composes it anew.
+func (self *AgentsClient) landWaiting(ctx context.Context, id AgentMessageId, seq uint64) (bool, error) {
+	waiting, err := self.outboxList()
+	if err != nil {
+		return false, err
+	}
+	for _, entry := range waiting {
+		if entry.message.Id != id {
+			continue
+		}
+		if entry.message.Seq != seq {
+			return false, self.outboxRemove(id)
+		}
+		repo := self.args.Repo(entry.repoId)
+		if repo == nil {
+			return true, ErrAgentsUnavailable
+		}
+		_, err := self.landMessage(ctx, entry.repoId, repo, entry.message, entry.data, entry.agentId, entry.tainted)
+		return true, err
+	}
+	return false, nil
+}

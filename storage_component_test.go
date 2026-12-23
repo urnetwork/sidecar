@@ -157,6 +157,13 @@ func TestStorageComponentOpensTheIslandAtUnlock(t *testing.T) {
 	if count := instance.holdCount.Load(); count != 0 {
 		t.Errorf("an island holds the instance: %d", count)
 	}
+	// a store still open here is not the holder's once another device holds the one in use
+	nasId := NewId()
+	setTestStorageMode(t, sidecar, StorageModeNetwork, nasId)
+	if given := sidecar.StorageStatus(); component.Service() != service || given.HolderThis || given.CapBytes != 0 || given.DiskBytes != 0 || given.HolderReachable {
+		t.Errorf("the nas's store, never dialed, reads as %+v", given)
+	}
+	setTestStorageMode(t, sidecar, StorageModeIsland, thisId)
 
 	component.Locked()
 	if component.Service() != nil {
@@ -275,10 +282,21 @@ func TestStorageComponentHoldsTheNetworkStoreOnlyOnADaemon(t *testing.T) {
 		t.Fatalf("the hold outlived the store: %d", count)
 	}
 
-	// another device holds the network store: nothing opens here
+	// its log names another device: it holds the store until that one takes it over
 	sidecar.setStorageHolderSource(func() (*Id, string, bool) { return &otherId, "indexer", true })
 	daemon.Opened(&SidecarStoreEnv{NetworkId: testNetworkId})
-	if daemon.Service() != nil {
+	if daemon.Service() == nil {
+		t.Fatal("the store's holder closed it before its move")
+	}
+	daemon.Locked()
+	// another device holds the network store: nothing opens here
+	otherInstance, _, _ := enrolledInstance(t)
+	other := newTestStorageSidecar(t, otherInstance, thisId)
+	other.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	other.setStorageHolderSource(func() (*Id, string, bool) { return &otherId, "indexer", true })
+	otherDaemon := newTestStorageComponent(t, other, false)
+	otherDaemon.Opened(&SidecarStoreEnv{NetworkId: testNetworkId})
+	if otherDaemon.Service() != nil {
 		t.Fatal("a device that does not hold the network store opened it")
 	}
 	// a network hosted from its start: nothing opens
@@ -330,9 +348,20 @@ func TestStorageComponentKeepsItsStoreFromAnUpgradeUntilItsMove(t *testing.T) {
 			restarted := newTestStorageSidecar(t, instance, thisId)
 			again := newTestStorageComponent(t, restarted, false)
 			restarted.leg = &sidecarConnectLeg{sidecar: restarted, components: []SidecarComponent{again}}
+			// the limits answered first: the pass they woke found no store to listen for
+			wake := restarted.storageJoin().wake
+			select {
+			case <-wake:
+			default:
+			}
 			again.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: restarted.log})
 			if again.Service() == nil {
 				t.Fatalf("%s: the store did not open again after a restart", mode)
+			}
+			select {
+			case <-wake:
+			default:
+				t.Fatalf("%s: nothing listens for the other devices of a store that opened after the limits' answer", mode)
 			}
 			if inUse := restarted.CompleteStoreMove(); !storageCurrentTestIs(inUse, StorageModeHosted, nil) {
 				t.Fatalf("%s: after the move: InUse %+v", mode, inUse)

@@ -8,11 +8,15 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net"
 	"time"
 
 	"golang.org/x/crypto/ssh"
 )
+
+// The machine that answered is not the one this device verified.
+var errSshEnclaveHostKey = fmt.Errorf("%w: an enclave's host key is not the one registered for it", ErrSshDeviceKeyRefused)
 
 // Compare the exact Ed25519 wire key, including the SSH algorithm. A
 // certificate or another host with a valid registration is not this key.

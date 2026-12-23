@@ -10,19 +10,25 @@
 //	           key (EnclaveEgress.Direct)
 //	create     the network's mode for tag:enclave where a policy sets one, else auto (Q-ENC-2's answer, QD-1293); a
 //	           network that requires default egress for tag:enclave holds it on, so no enclave of it turns direct
-//	           (owner decision 607)
+//	           (owner decision 607), and neither does one a rule before the sponsor's own holds at none
+//	           (enclaveEgressDirectBar)
 //	set        EnclaveEgress.Set files the BridgeEgress for tag:enclave-<id> through BridgeFiler.SetEgress, a person's
 //	           confirmed act and its approval, the sponsor signing as the tag's claimant (configEnclaveEgressSponsor);
 //	           an enclave leaving none after it took tainted input there, its daemon's flag, files version 5's field
 //	           49, took_tainted, which its card shows; a move off direct clears the settings file's direct first,
-//	           since that narrows
+//	           since that narrows; and the file takes the mode once it is filed
 //	daemon     the incarnation reads its mode from the config's BridgeEgress for its tag, and direct from the
-//	           sponsor's settings file alone, never from the provider (EnclaveEgressStateOf); EnclaveEgressPlan applies
+//	           sponsor's settings file alone, never from the provider (enclaveEgressStateIn); where no BridgeEgress
+//	           stands the file's own none or exits holds the enclave closed, since an enclave made with none has a row
+//	           nowhere and auto files none; EnclaveEgressPlan applies
 //	           it to ur tun's default routes, IPv6's among them, and to the host firewall's table, closing before it
 //	           opens: to none, auto or exits the table first, then the routes; to direct the routes off first, then the
 //	           table. A mode it cannot apply, or a step that fails, leaves no default route and the table dropping.
 //	           The plan is web fetch's WebFetchEnclaveEgress too, so the daemon's fetches leave as its agents' traffic
 //	           does (fetch_enclave.go)
+//	start      a direct ends with the incarnation its approval named: the write that names the next one takes it, and
+//	           its effect key, out of the settings file (endDirect), and a daemon opens one only from a file that names
+//	           its own incarnation last, so no machine leaves by its provider's address on an approval given for another
 //
 // Under auto, connect's providers carry a non-network source only to ports from 1024 up but a few, and below 1024 to a
 // few named ones, so git over SSH to port 22 fails while HTTPS works (connect/ip_security_cfaa.go); the disclosure and
@@ -54,13 +60,37 @@ var (
 	ErrEnclaveEgressRefused = errors.New("enclave egress refused")
 	// The daemon could not apply its mode: it leaves no default route and the table dropping.
 	ErrEnclaveEgressNotApplied = errors.New("the enclave's egress mode was not applied")
+	// A mode was filed and the enclave's settings did not take it: the enclave opens no further than they allow.
+	ErrEnclaveEgressNotRecorded = errors.New("the enclave's egress mode was filed and its settings did not take it; file it again")
 )
+
+// Whether the file's newest incarnation is sidecarId's.
+func (self *EnclaveSettingsFile) newestIncarnationIs(sidecarId Id) bool {
+	if len(self.Incarnations) == 0 {
+		return false
+	}
+	last := self.Incarnations[len(self.Incarnations)-1]
+	return last != nil && last.SidecarId != nil && *last.SidecarId == sidecarId
+}
 
 // The egress's settings (QD-702).
 type EnclaveEgressSettings struct {
 	// How long one application of a mode may take, its routes and its table together: 60 s, two of the firewall's runs
 	// and a tun's routes with room.
 	ApplyTimeout time.Duration
+	// How often the daemon reads its enclave's mode again with no change of the config to wake it, for a change of the
+	// sponsor's settings file, direct's among them: 30 s; and how long after a read or an application that failed, which
+	// left none in force, it tries again: 5 s (enclave_egress_follow.go).
+	FollowInterval time.Duration
+	RetryInterval  time.Duration
+	// How long one read of the mode, the config's rows and the sponsor's file together, may take: 30 s.
+	ReadTimeout time.Duration
+	// How long after auto's link failed to open, or ended with its client generation, the next is opened: 2 s
+	// (enclave_egress_window.go).
+	AutoOpenInterval time.Duration
+	// How long the sponsor's device waits for an incarnation's word on its offline input before it counts as none given:
+	// 15 s (enclave_egress_device.go).
+	InputReportTimeout time.Duration
 	// Where the kernel's settings live, the tun's forwarding among them, which a container's replies through the tun
 	// need (enclave_egress_linux.go).
 	ProcSysPath string
@@ -69,8 +99,13 @@ type EnclaveEgressSettings struct {
 // The design's values.
 func DefaultEnclaveEgressSettings() *EnclaveEgressSettings {
 	return &EnclaveEgressSettings{
-		ApplyTimeout: 60 * time.Second,
-		ProcSysPath:  "/proc/sys",
+		ApplyTimeout:       60 * time.Second,
+		FollowInterval:     30 * time.Second,
+		RetryInterval:      5 * time.Second,
+		ReadTimeout:        30 * time.Second,
+		AutoOpenInterval:   2 * time.Second,
+		InputReportTimeout: 15 * time.Second,
+		ProcSysPath:        "/proc/sys",
 	}
 }
 
@@ -120,10 +155,71 @@ func enclaveEgressSpecOf(specs []*BridgeLedgerEgress, enclaveId Id, incarnationI
 	return own
 }
 
+// Why specs keep an enclave from direct whatever its sponsor's file holds, nil where they do not (§11.8): the row of the
+// incarnation's own sidecar or the network's for tag:enclave requires default egress or leaves none, either of them,
+// since a sidecar's own row, which its sponsor may file, lifts no rule of the network's here, and one whose body does not
+// read yet leaves none and hides what it requires; or the sponsor's own row, where it is the one in force, requires
+// default egress. incarnationId is the zero id where the caller knows no incarnation.
+func enclaveEgressDirectBar(specs []*BridgeLedgerEgress, enclaveId Id, incarnationId Id) error {
+	for _, spec := range []*BridgeLedgerEgress{enclaveEgressSpecOf(specs, enclaveId, incarnationId), enclaveEgressSpecOf(specs, enclaveId, Id{})} {
+		switch {
+		case spec == nil:
+		case spec.RequireDefaultEgress:
+			return fmt.Errorf("%w: the network requires default egress for its enclaves", ErrEnclaveEgressRefused)
+		case spec.Subject != EnclaveIdTagAtom(enclaveId) && EnclaveEgressStateOf(spec, nil).Mode == EnclaveEgressNone:
+			return enclaveEgressOverridden(spec)
+		}
+	}
+	return nil
+}
+
+// The refusal of a choice that spec, a rule before the sponsor's own, decides: whose rule it is and who removes it.
+func enclaveEgressOverridden(spec *BridgeLedgerEgress) error {
+	if spec.Subject == EnclaveTagAtom() {
+		return fmt.Errorf("%w: the network's egress rule for all its enclaves overrides this enclave's own; ask a network admin to remove that rule first", ErrEnclaveEgressRefused)
+	}
+	return fmt.Errorf("%w: an egress rule for this enclave's device overrides the enclave's own; ask who set it, or a network admin, to remove that rule first", ErrEnclaveEgressRefused)
+}
+
+// The enclave's egress among specs, the ledger's, with file, the sponsor's settings (nil for none): EnclaveEgressStateOf
+// of the spec in force, a direct that the specs bar read as if the file held none, and default egress required where the
+// spec in force or the one before any incarnation's requires it. What the incarnation's daemon applies and the sponsor's
+// device shows alike.
+func enclaveEgressStateIn(specs []*BridgeLedgerEgress, enclaveId Id, incarnationId Id, file *EnclaveSettingsFile) *EnclaveEgressState {
+	if enclaveEgressDirectBar(specs, enclaveId, incarnationId) != nil {
+		// a bar is a row's, and the mode is the row's then
+		file = nil
+	}
+	state := EnclaveEgressStateOf(enclaveEgressSpecOf(specs, enclaveId, incarnationId), file)
+	if spec := enclaveEgressSpecOf(specs, enclaveId, Id{}); spec != nil && spec.RequireDefaultEgress {
+		state.RequireDefaultEgress = true
+	}
+	return state
+}
+
+// The mode a next incarnation of an enclave whose settings hold mode is started with (§11.8, §11.11): the same one, but
+// auto, every subject's default, for direct, whose approval named the incarnation before it. The start's own approval
+// names the mode it answers.
+func enclaveEgressAtStart(mode string) string {
+	if EnclaveEgressMode(mode) == EnclaveEgressDirect {
+		return string(EnclaveEgressAuto)
+	}
+	return mode
+}
+
+// Takes a direct and its approval's effect key out of the file, as the write that records a next incarnation does. The
+// one before it, where it still runs, leaves direct with it, which narrows.
+func (self *EnclaveSettingsFile) endDirect() {
+	if EnclaveEgressMode(self.Egress) == EnclaveEgressDirect {
+		self.Egress, self.EgressOffEffectKey = enclaveEgressAtStart(self.Egress), ""
+	}
+}
+
 // The enclave's egress from spec, the one in force (enclaveEgressSpecOf, nil for none), and file, the sponsor's
 // settings as a reader took them (nil for none): direct where the file names kind 20's effect key and no spec requires
-// default egress; else the spec's mode, auto where none, and none for exits that name no exit yet or a mode no reader
-// knows, so what cannot be read leaves no default route.
+// default egress; else the spec's mode; else, where no spec stands, the mode the file holds, as the enclave was made
+// with it or as Set last recorded it (enclaveEgressFileMode), auto where it names none; and none for exits that name no
+// exit yet or a mode no reader knows, so what cannot be read leaves no default route.
 func EnclaveEgressStateOf(spec *BridgeLedgerEgress, file *EnclaveSettingsFile) *EnclaveEgressState {
 	state := &EnclaveEgressState{Mode: EnclaveEgressAuto}
 	if spec != nil {
@@ -135,6 +231,7 @@ func EnclaveEgressStateOf(spec *BridgeLedgerEgress, file *EnclaveSettingsFile) *
 		return state
 	}
 	if spec == nil {
+		state.Mode = enclaveEgressFileMode(file)
 		return state
 	}
 	switch spec.Mode {
@@ -153,6 +250,21 @@ func EnclaveEgressStateOf(spec *BridgeLedgerEgress, file *EnclaveSettingsFile) *
 		state.Mode = EnclaveEgressNone
 	}
 	return state
+}
+
+// The mode the settings file alone gives an enclave no spec names (§11.8): none where it was made with none or its
+// sponsor moved it there, since the config holds no row that says so until one is filed; none for exits, whose exit only
+// a spec names; auto, every subject's default, for auto, for no file and for a file that names no mode or a direct
+// without its approval's key.
+func enclaveEgressFileMode(file *EnclaveSettingsFile) EnclaveEgressMode {
+	if file == nil {
+		return EnclaveEgressAuto
+	}
+	switch EnclaveEgressMode(file.Egress) {
+	case "", EnclaveEgressAuto, EnclaveEgressDirect:
+		return EnclaveEgressAuto
+	}
+	return EnclaveEgressNone
 }
 
 // An effect key as the settings file holds it: 32 bytes in lowercase hex.
@@ -243,7 +355,8 @@ func (self *EnclaveEgress) DefaultAtCreate(ctx context.Context) (*EnclaveEgressS
 	return EnclaveEgressStateOf(networkSpec, nil), nil
 }
 
-// The enclave's egress as the sponsor's device reads it now: the specs in force for its tags, and its settings file.
+// The enclave's egress as the sponsor's device reads it now: the specs in force for its tags and for its running
+// incarnation, and its settings file.
 func (self *EnclaveEgress) Current(ctx context.Context, enclaveId Id) (*EnclaveEgressState, *EnclaveSettingsRead, error) {
 	specs, err := self.args.Filer.EgressSpecs(ctx)
 	if err != nil {
@@ -253,7 +366,14 @@ func (self *EnclaveEgress) Current(ctx context.Context, enclaveId Id) (*EnclaveE
 	if err != nil {
 		return nil, nil, err
 	}
-	return EnclaveEgressStateOf(enclaveEgressSpecOf(specs, enclaveId, Id{}), read.File), read, nil
+	// the newest incarnation's own row counts too, while it runs
+	incarnationId := Id{}
+	if read.File != nil && 0 < len(read.File.Incarnations) {
+		if last := read.File.Incarnations[len(read.File.Incarnations)-1]; last != nil && last.Step == EnclaveStepRunning && last.SidecarId != nil {
+			incarnationId = *last.SidecarId
+		}
+	}
+	return enclaveEgressStateIn(specs, enclaveId, incarnationId, read.File), read, nil
 }
 
 // What Set files: the enclave, its new BridgeEgress mode and exits, and whether its daemon flags it as having taken
@@ -273,7 +393,10 @@ type EnclaveEgressRequest struct {
 
 // `ur enclave egress <mode>` for auto, exits or none (§11.8): a move off direct clears the settings file's direct
 // first, which narrows; then the BridgeEgress for tag:enclave-<id> is filed as a person's confirmed act through §5.4's
-// gate (kind 5). direct refuses here: it is Direct's, kind 20's.
+// gate (kind 5), and the settings file takes the mode once it is, so the enclave, its cards and its Harness's crossings
+// read the one its sponsor chose. direct refuses here: it is Direct's, kind 20's. A file that does not take it answers
+// the filing with ErrEnclaveEgressNotRecorded: the enclave then opens no further than its file allows, and the same act
+// again records it.
 func (self *EnclaveEgress) Set(ctx context.Context, origin *BridgeFileOrigin, request *EnclaveEgressRequest) (*BridgeFiling, error) {
 	return self.set(ctx, origin, request, nil)
 }
@@ -294,7 +417,11 @@ func (self *EnclaveEgress) set(ctx context.Context, origin *BridgeFileOrigin, re
 	var narrowed *EnclaveSettingsRead
 	if current.Mode == EnclaveEgressDirect {
 		file := *read.File
-		file.Egress, file.EgressOffEffectKey = string(request.Mode), ""
+		// the bridge mode alone until the filing stands: closed at once on the way to none, else every subject's default
+		file.Egress, file.EgressOffEffectKey = string(EnclaveEgressAuto), ""
+		if request.Mode == EnclaveEgressNone {
+			file.Egress = string(EnclaveEgressNone)
+		}
 		if narrowed, err = self.args.Settings.Write(ctx, read, &file); err != nil {
 			return nil, err
 		}
@@ -318,7 +445,36 @@ func (self *EnclaveEgress) set(ctx context.Context, origin *BridgeFileOrigin, re
 			return nil, err
 		}
 	}
-	return self.args.Filer.SetEgress(ctx, origin, filing)
+	filed, err := self.args.Filer.SetEgress(ctx, origin, filing)
+	if err != nil {
+		return nil, err
+	}
+	return filed, self.record(ctx, request.EnclaveId, request.Mode)
+}
+
+// Writes the mode just filed into the enclave's settings, a compare-and-set read again once where another device's
+// write came between. A direct approved meanwhile stands: it is a later act of the sponsor's, under its own decision.
+func (self *EnclaveEgress) record(ctx context.Context, enclaveId Id, mode EnclaveEgressMode) error {
+	for attempt := 0; attempt < 2; attempt += 1 {
+		read, err := self.args.Settings.Read(ctx, enclaveId)
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrEnclaveEgressNotRecorded, err)
+		}
+		if read.File == nil || EnclaveEgressMode(read.File.Egress) == mode ||
+			EnclaveEgressMode(read.File.Egress) == EnclaveEgressDirect && enclaveEgressEffectKeyForm(read.File.EgressOffEffectKey) {
+			return nil
+		}
+		file := *read.File
+		file.Egress, file.EgressOffEffectKey = string(mode), ""
+		_, err = self.args.Settings.Write(ctx, read, &file)
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, ErrEnclaveSettingsConflict) {
+			return fmt.Errorf("%w: %w", ErrEnclaveEgressNotRecorded, err)
+		}
+	}
+	return fmt.Errorf("%w: the settings moved under every write", ErrEnclaveEgressNotRecorded)
 }
 
 // What Direct files: the enclave, its running incarnation, and the fields kind 20's card shows (§16.3's EnclaveFields).
@@ -342,7 +498,8 @@ type EnclaveEgressDirectRequest struct {
 // `ur enclave egress direct` (§11.8): kind 20, enclave_egress_direct, an outward action each time, through §5.4's gate;
 // its effect writes a version of enclaves/<id>.json naming the use's effect key, which the running incarnation applies.
 // Refused before anything is filed where the network requires default egress for the enclave's tags (owner decision
-// 607). Answers approval_pending's *ApprovalPendingError while the person decides.
+// 607) or a rule before the sponsor's own holds the enclave at none. Answers approval_pending's *ApprovalPendingError
+// while the person decides.
 func (self *EnclaveEgress) Direct(ctx context.Context, request *EnclaveEgressDirectRequest) error {
 	return self.direct(ctx, request, nil)
 }
@@ -354,11 +511,10 @@ func (self *EnclaveEgress) checkDirect(ctx context.Context, enclaveId Id, device
 	if err != nil {
 		return err
 	}
-	current := EnclaveEgressStateOf(enclaveEgressSpecOf(specs, enclaveId, deviceId), file)
-	if current.RequireDefaultEgress || EnclaveEgressStateOf(enclaveEgressSpecOf(specs, enclaveId, Id{}), file).RequireDefaultEgress {
-		return fmt.Errorf("%w: the network requires default egress for its enclaves", ErrEnclaveEgressRefused)
+	if err := enclaveEgressDirectBar(specs, enclaveId, deviceId); err != nil {
+		return err
 	}
-	if current.Mode == EnclaveEgressNone && !reviewed {
+	if current := enclaveEgressStateIn(specs, enclaveId, deviceId, file); current.Mode == EnclaveEgressNone && !reviewed {
 		return fmt.Errorf("%w: missing current input evidence for this incarnation", ErrEnclaveEgressRefused)
 	}
 	return nil
@@ -457,10 +613,34 @@ func (self *enclaveEgressDirectEffect) Run(ctx context.Context, effectKey []byte
 	return nil, fmt.Errorf("%w: the settings moved under every write", ErrSidecarEffectNotDone)
 }
 
+var _ SidecarEndedEffect = (*enclaveEgressDirectEffect)(nil)
+
+// Whether the sponsor has moved the enclave off the direct a use set: asked again after, it is a new act, which takes a
+// kind 20 approval of its own.
+func (self *enclaveEgressDirectEffect) Ended(ctx context.Context, effectRef []byte, doneAt time.Time) bool {
+	read, err := self.egress.args.Settings.Read(ctx, self.enclaveId)
+	if err != nil {
+		return false
+	}
+	return read.File == nil || EnclaveEgressMode(read.File.Egress) != EnclaveEgressDirect || read.File.EgressOffEffectKey != string(effectRef)
+}
+
 // ur tun's side of a mode: its default routes, IPv6's among them, through the tun or not (ur tun's exits; DESIGN
 // §17.11). The block and granted prefixes stay the tun's in every mode. The daemon's (ENC-M14-15) wraps its tun.
 type EnclaveEgressTun interface {
 	SetDefaultEgress(ctx context.Context, on bool) error
+}
+
+// An EnclaveEgressTun that routes each mode its own way, auto to the connect client's destination and exits to the
+// network's, as the enclave's daemon's does (cli/enclave_egress_tun.go): the plan names it the mode, and none and
+// direct take the default routes off, as SetDefaultEgress(false) does.
+type EnclaveEgressModeTun interface {
+	EnclaveEgressTun
+	// Applies mode's default routes, or answers why it did not; nothing it leaves then carries more than none does once
+	// SetDefaultEgress(false) has run.
+	SetEgressMode(ctx context.Context, mode EnclaveEgressMode) error
+	// Whether the default routes stand now as SetEgressMode(mode) left them.
+	EgressModeStands(mode EnclaveEgressMode) bool
 }
 
 // What NewEnclaveEgressPlan takes.
@@ -520,10 +700,9 @@ func (self *EnclaveEgressPlan) Apply(ctx context.Context, state *EnclaveEgressSt
 		if state.Mode == EnclaveEgressDirect && state.RequireDefaultEgress {
 			return fmt.Errorf("direct where the network requires default egress")
 		}
-		defaultEgress := state.Mode == EnclaveEgressAuto || state.Mode == EnclaveEgressExits
 		if state.Mode == EnclaveEgressDirect {
 			// the routes off first, so nothing takes the tun's default route while the table opens the host
-			if err := self.tun.SetDefaultEgress(ctx, false); err != nil {
+			if err := self.setTun(ctx, state.Mode); err != nil {
 				return fmt.Errorf("ur tun: %w", err)
 			}
 			return self.firewall.SetMode(ctx, state.Mode)
@@ -532,7 +711,7 @@ func (self *EnclaveEgressPlan) Apply(ctx context.Context, state *EnclaveEgressSt
 		if err := self.firewall.SetMode(ctx, state.Mode); err != nil {
 			return err
 		}
-		if err := self.tun.SetDefaultEgress(ctx, defaultEgress); err != nil {
+		if err := self.setTun(ctx, state.Mode); err != nil {
 			return fmt.Errorf("ur tun: %w", err)
 		}
 		return nil
@@ -558,6 +737,30 @@ func (self *EnclaveEgressPlan) Apply(ctx context.Context, state *EnclaveEgressSt
 	closeErr := errors.Join(self.tun.SetDefaultEgress(closeCtx, false), self.firewall.SetMode(closeCtx, EnclaveEgressNone))
 	self.log.Errorf("[enclave]the egress mode was not applied, so none holds: %v", errors.Join(err, closeErr))
 	return fmt.Errorf("%w: %w", ErrEnclaveEgressNotApplied, err)
+}
+
+// The tun's default routes for mode: by the mode where the tun takes one, else on under auto and exits alone.
+func (self *EnclaveEgressPlan) setTun(ctx context.Context, mode EnclaveEgressMode) error {
+	if modeTun, ok := self.tun.(EnclaveEgressModeTun); ok {
+		return modeTun.SetEgressMode(ctx, mode)
+	}
+	return self.tun.SetDefaultEgress(ctx, mode == EnclaveEgressAuto || mode == EnclaveEgressExits)
+}
+
+// Whether state is the one in force and the tun and the table still stand as it left them, so applying it again would
+// change nothing.
+func (self *EnclaveEgressPlan) Stands(state *EnclaveEgressState) bool {
+	self.applyLock.Lock()
+	defer self.applyLock.Unlock()
+	applied, ok := self.Applied()
+	if !ok || state == nil || *applied != *state {
+		return false
+	}
+	if installed, err := self.firewall.Installed(); err != nil || installed.Mode != state.Mode {
+		return false
+	}
+	modeTun, ok := self.tun.(EnclaveEgressModeTun)
+	return !ok || modeTun.EgressModeStands(state.Mode)
 }
 
 // The state in force, a copy, and false before the first application or after a failed one.

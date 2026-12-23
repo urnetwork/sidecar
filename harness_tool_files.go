@@ -22,6 +22,7 @@ package sidecar
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -203,7 +204,8 @@ func (self *harnessReadTool) Execute(ctx context.Context, callId string, args []
 		return nil, harnessMissingFile(ctx, workspace, held, err)
 	}
 	defer file.Close()
-	if info, err := file.Stat(); err == nil && info.IsDir() {
+	info, err := file.Stat()
+	if err == nil && info.IsDir() {
 		return nil, fmt.Errorf("%s is a directory", held)
 	}
 	startLine := 0
@@ -216,7 +218,8 @@ func (self *harnessReadTool) Execute(ctx context.Context, callId string, args []
 	}
 	// stream the file: count every line as Pi's split does, keep what read returns and no more
 	maxLines, maxBytes := self.settings.ReadLineCount, self.settings.OutputByteCount
-	reader := bufio.NewReader(file)
+	digest := sha256.New()
+	reader := bufio.NewReader(io.TeeReader(file, digest))
 	totalLines := 0
 	selectedCount := 0
 	kept := []string{}
@@ -281,6 +284,8 @@ func (self *harnessReadTool) Execute(ctx context.Context, callId string, args []
 	default:
 		text = strings.Join(kept, "\n")
 	}
+	// every line was counted, so the whole file has passed
+	workspace.names.noteDigest(held, info, digest.Sum(nil))
 	workspace.names.localActivity(ctx, callId, held, 2)
 	return &HarnessToolResult{Text: text, Trust: HarnessToolTrusted}, nil
 }

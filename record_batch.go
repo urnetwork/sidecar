@@ -339,8 +339,12 @@ func (self *recordWriter) run(ctx context.Context, tend func(ctx context.Context
 				self.log.Infof("[record]the spool is not drained: %s", err)
 			}
 		}
-		if err := self.pump(ctx, false); err != nil && self.log.V(1).Enabled() {
-			self.log.Infof("[record]a push did not commit: %s", err)
+		if err := self.pump(ctx, false); err != nil {
+			// its entries stay in the journal's queue, in order and never evicted, until the store can be reached
+			noteStoreWait(self.log, self.clock)
+			if self.log.V(1).Enabled() {
+				self.log.Infof("[record]a push did not commit: %s", err)
+			}
 		}
 		if ctx.Err() != nil {
 			// a writer that ended as the pass ran asks the clock for nothing
@@ -1089,6 +1093,11 @@ func (self *recordWriter) finishCommittedPlan(plan *recordPushPlan) error {
 	if err := self.chain.removeBodies(plan.LogId, bodySeqs); err != nil {
 		self.log.Warningf("[record]log %s kept a journaled body's file: %s", plan.LogId, err)
 	}
+	pushed := self.pushedHook()
+	var headers []*StoredRecordHeader
+	if pushed != nil && !plan.Deposit {
+		headers = self.planHeaders(plan)
+	}
 	hooks := func() []func(logId Id) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -1110,7 +1119,38 @@ func (self *recordWriter) finishCommittedPlan(plan *recordPushPlan) error {
 	for _, hook := range hooks {
 		hook(plan.LogId)
 	}
+	if pushed != nil && !plan.Deposit {
+		pushed(plan.LogId, headers)
+	}
 	return nil
+}
+
+// The headers of the entries a plan carries, its own from the queue that holds them until the plan settles, those of
+// one that no longer reads left out.
+func (self *recordWriter) planHeaders(plan *recordPushPlan) []*StoredRecordHeader {
+	signed := func() map[uint64][]byte {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		signed := map[uint64][]byte{}
+		for seq, entry := range self.queueWithLock(plan.LogId).planSeqEntries {
+			signed[seq] = bytes.Clone(entry.Signed)
+		}
+		return signed
+	}()
+	headers := []*StoredRecordHeader{}
+	for _, entry := range plan.Entries {
+		var header *StoredRecordHeader
+		var err error
+		if entry.Ingested != nil {
+			header, err = entry.Ingested.header()
+		} else {
+			header, _, err = recordSignedHeader(signed[entry.Seq])
+		}
+		if err == nil {
+			headers = append(headers, header)
+		}
+	}
+	return headers
 }
 
 // The pin a plan declares.

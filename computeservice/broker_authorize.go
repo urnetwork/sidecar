@@ -103,11 +103,15 @@ type ComputeDirectHoldRequest struct {
 	RequestId sidecar.Id
 	SidecarId sidecar.Id
 	AgentId   *sidecar.Id
-	// The member it counts to: an untagged sidecar's, on Community the network's owner (D-CACL-9); nil for a tagged one.
+	// The member it counts to: an untagged sidecar's, on Community the network's owner (D-CACL-9), or an agents'
+	// enclave's sponsor (§9.4); nil for any other tagged one.
 	MemberId *sidecar.Id
 	Tagged   bool
-	// The network's policy names budgets of its own, which only CACL's resolver reads (C§16.4).
-	PolicyNamesBudgets bool
+	// An agents' enclave's other incarnations this month, whose spend its own budget counts too; nil for any other
+	// caller.
+	IncarnationIds []sidecar.Id
+	// The network's policy's budget rows that bind the caller (C§16.4).
+	PolicyBudgets []*protocol.AclComputeBudgetRow
 	// The model, <provider>-<model>, and the catalog version that priced it.
 	CatalogId      string
 	CatalogVersion int64
@@ -161,22 +165,16 @@ func NewComputeDirectLedger(env operator.Env, settings *model.ComputeLedgerSetti
 // See ComputeDirectLedger: controller.ComputeHold on the direct path, which BAL-M12-21's script takes; until it lands
 // the ledger refuses the path (model.ErrComputeHoldPathUnbuilt), never holds it some other way.
 func (self *envComputeDirectLedger) Hold(ctx context.Context, request *ComputeDirectHoldRequest) (*ComputeDirectHoldAnswer, error) {
-	budgets := func(ctx context.Context, subjects *controller.ComputeBudgetSubjects) ([]*model.ComputeBudgetLine, error) {
-		return model.ComputeDefaultBudgetLines(self.settings, &model.ComputeBudgetCaller{
-			SidecarId:          subjects.SidecarId,
-			AgentId:            subjects.AgentId,
-			Tagged:             request.Tagged,
-			PolicyNamesBudgets: request.PolicyNamesBudgets,
-		})
-	}
-	lines, err := budgets(ctx, &controller.ComputeBudgetSubjects{
-		NetworkId: request.NetworkId, Kind: model.ComputeChargeKindInference, SidecarId: request.SidecarId,
-		AgentId: request.AgentId, MemberId: request.MemberId,
-	})
-	if errors.Is(err, model.ErrComputeBudgetsUnread) {
-		// a policy's own budgets the ledger cannot read yet: refused budget, as every call is (C§16.4)
-		return &ComputeDirectHoldAnswer{Refusal: &ComputeRefusal{Code: ComputeRefusalInsufficientQuota, Reason: string(controller.ComputeRefusalBudget)}}, nil
-	}
+	budgets := computeCountedBudgets(self.settings)
+	lines, err := (&computeCallBudgets{
+		networkId: request.NetworkId,
+		caller: &model.ComputeBudgetCaller{
+			SidecarId: request.SidecarId, AgentId: request.AgentId, Tagged: request.Tagged,
+		},
+		memberId:       request.MemberId,
+		policy:         request.PolicyBudgets,
+		incarnationIds: request.IncarnationIds,
+	}).lines(self.settings)
 	if err != nil {
 		return nil, err
 	}
@@ -464,6 +462,10 @@ func (self *computeDirectAuthorize) serve(request *ComputeRequest) {
 		request.Refuse(&ComputeRefusal{Code: ComputeRefusalModelRefused, Reason: reason})
 		return
 	}
+	if !computeEnclaveInfers(caller, parsed.GetModel(), request.Now()) {
+		request.Refuse(&ComputeRefusal{Code: ComputeRefusalModelRefused, Reason: ComputeDirectRefusedRule})
+		return
+	}
 	// 6: K_P and the provider's lookups
 	signer := engine.deps.HotkeySigner
 	if signer == nil {
@@ -526,10 +528,10 @@ func (self *computeDirectAuthorize) serve(request *ComputeRequest) {
 		request.Refuse(&ComputeRefusal{Code: ComputeRefusalCapacity, Reason: ComputeDirectCapacityLedger, RetryAfter: settings.DirectCapacityRetryAfter})
 		return
 	}
-	var memberId *sidecar.Id
-	if !caller.Tagged() && caller.MemberId != (sidecar.Id{}) {
-		id := caller.MemberId
-		memberId = &id
+	incarnationIds, ok := computeEnclaveIncarnationIds(caller, now)
+	if !ok {
+		request.Unavailable()
+		return
 	}
 	allowed, err := self.ledger().DirectAllowed(request.Ctx, caller.NetworkId, providerCode)
 	switch {
@@ -548,19 +550,20 @@ func (self *computeDirectAuthorize) serve(request *ComputeRequest) {
 		return
 	}
 	held, err := self.ledger().Hold(request.Ctx, &ComputeDirectHoldRequest{
-		NetworkId:          caller.NetworkId,
-		RequestId:          call.requestId,
-		SidecarId:          caller.SidecarId,
-		AgentId:            call.agentId,
-		MemberId:           memberId,
-		Tagged:             caller.Tagged(),
-		PolicyNamesBudgets: rows != nil && 0 < len(rows.GetBudgets()),
-		CatalogId:          call.name.Provider + "-" + call.name.Model,
-		CatalogVersion:     int64(version.Version),
-		Provider:           providerCode,
-		PriceRead:          priceRead,
-		HoldNanoUsd:        declared,
-		CostliestNanoUsd:   costliest,
+		NetworkId:        caller.NetworkId,
+		RequestId:        call.requestId,
+		SidecarId:        caller.SidecarId,
+		AgentId:          call.agentId,
+		MemberId:         caller.ChargedMemberId(),
+		Tagged:           caller.Tagged(),
+		IncarnationIds:   incarnationIds,
+		PolicyBudgets:    computePolicyBudgets(caller, now),
+		CatalogId:        call.name.Provider + "-" + call.name.Model,
+		CatalogVersion:   int64(version.Version),
+		Provider:         providerCode,
+		PriceRead:        priceRead,
+		HoldNanoUsd:      declared,
+		CostliestNanoUsd: costliest,
 	})
 	switch {
 	case errors.Is(err, model.ErrComputeHoldPathUnbuilt):

@@ -7,6 +7,8 @@ package main
 
 import (
 	"context"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -37,6 +39,14 @@ func (self *testUrRequestsTarget) decideRequest(ctx context.Context, approvalId 
 func (self *testUrRequestsTarget) cancelApproval(ctx context.Context, approvalId sidecar.Id) error {
 	self.cancels = append(self.cancels, approvalId)
 	return nil
+}
+
+func (self *testUrRequestsTarget) requestFile(ctx context.Context, approvalId sidecar.Id, index int) (*sidecar.SupportFileShown, error) {
+	return nil, sidecar.ErrApprovalFileUnknown
+}
+
+func (self *testUrRequestsTarget) requestUnderHarness(ctx context.Context, call *sidecar.DaemonCall) bool {
+	return false
 }
 
 // A dns_set request whose agent text claims other rdata than its action carries, as the approver's device renders it.
@@ -265,19 +275,88 @@ func TestApproveRequestUsesAndCancel(t *testing.T) {
 }
 
 // approvals.request and approvals.cancel are Confirm methods, so no mcp or hook session and no unconfirmed call reaches
-// them; the list is not.
+// them. The list is not, nor is approvals.file, which ur reads before it asks: it refuses those sessions itself
+// (TestDaemonApprovalFileGoesToNoAgentsSession).
 func TestRequestMethodsAreConfirmOnly(t *testing.T) {
 	methods := urApproveRequestMethods(&testUrRequestsTarget{})
-	if len(methods) != 3 {
+	if len(methods) != 4 {
 		t.Fatalf("%d methods", len(methods))
 	}
 	for _, method := range methods {
-		wantConfirm := method.Name != urMethodApprovalsRequests
+		wantConfirm := method.Name != urMethodApprovalsRequests && method.Name != urMethodApprovalsFile
 		if method.Confirm != wantConfirm {
 			t.Errorf("%s: Confirm %v", method.Name, method.Confirm)
 		}
 	}
 	if methods := urApproveRequestMethods(&testUrDaemonTarget{}); len(methods) != 0 {
 		t.Error("a target with no Sidecar serves the request methods")
+	}
+}
+
+// A message to support that waits with files, as the device that holds them lists it.
+type testUrFilesTarget struct {
+	testUrRequestsTarget
+	files   []*sidecar.SupportFileShown
+	reads   int
+	harness bool
+	shown   [][]string
+}
+
+func (self *testUrFilesTarget) requestFile(ctx context.Context, approvalId sidecar.Id, index int) (*sidecar.SupportFileShown, error) {
+	self.reads += 1
+	return self.files[index], nil
+}
+
+func (self *testUrFilesTarget) requestUnderHarness(ctx context.Context, call *sidecar.DaemonCall) bool {
+	return self.harness
+}
+
+func (self *testUrFilesTarget) decideRequest(ctx context.Context, approvalId sidecar.Id, decision *sidecar.SidecarRequestDecision) error {
+	self.shown = append(self.shown, decision.FilesShown)
+	return self.testUrRequestsTarget.decideRequest(ctx, approvalId, decision)
+}
+
+// ur approve prints each text file of a message whole before it asks and names what it printed; an image, which a
+// terminal cannot show, is approved by no yes there; a deny shows no file; and an agent's shell reads none.
+func TestApproveShowsAMessagesFilesFirst(t *testing.T) {
+	item := testUrDnsRequestItem(t, "")
+	card := func(index int, kind string) *sidecar.SupportFileCard {
+		return &sidecar.SupportFileCard{Index: index, Name: "notes.txt", Type: kind, Bytes: 9, Sha256: strings.Repeat(strconv.Itoa(index+1), 64)}
+	}
+	target := &testUrFilesTarget{testUrRequestsTarget: testUrRequestsTarget{requests: []*sidecar.SidecarRequestItem{item}}}
+	target.files = []*sidecar.SupportFileShown{
+		{SupportFileCard: *card(0, sidecar.ApprovalFileText), Lines: []string{"step 3", `failed \u{001B}`}},
+		{SupportFileCard: *card(1, sidecar.ApprovalFileText), Lines: []string{"second"}},
+	}
+	item.Files = &sidecar.SupportFileCards{Files: []*sidecar.SupportFileCard{card(0, sidecar.ApprovalFileText), card(1, sidecar.ApprovalFileText)}}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, _, stderr := newTestUrCli(daemon.socketPath)
+	run := func(answer string, args ...string) (int, string) {
+		tty := &testTty{lines: []string{answer}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		return cli.main(context.Background(), append([]string{"ur", "approve", item.ApprovalId.String()}, args...)), tty.written.String()
+	}
+	code, printed := run("yes")
+	if code != urExitOk || len(target.shown) != 1 || !slices.Equal(target.shown[0], []string{strings.Repeat("1", 64), strings.Repeat("2", 64)}) {
+		t.Fatalf("exit %d, %v: %s", code, target.shown, stderr.String())
+	}
+	before, _, _ := strings.Cut(printed, "approve it?")
+	for _, line := range []string{"file 1 of 2, notes.txt, 9 bytes", "  | step 3\n  | failed \\u{001B}\n", "  | second\n"} {
+		if !strings.Contains(before, line) {
+			t.Errorf("%q was not shown before the question:\n%s", line, printed)
+		}
+	}
+	reads := target.reads
+	if code, _ := run("yes", "--deny"); code != urExitOk || target.reads != reads || len(target.shown) != 2 || target.shown[1] != nil {
+		t.Errorf("a deny: exit %d, %d reads, %v", code, target.reads, target.shown)
+	}
+	target.harness = true
+	if code, printed := run("yes"); code != urExitFailed || len(target.shown) != 2 || strings.Contains(printed, "step 3") {
+		t.Errorf("under a harness: exit %d, %v", code, target.shown)
+	}
+	target.harness = false
+	item.Files.Files[1].Type = sidecar.ApprovalFilePng
+	if code, printed := run("yes"); code != urExitFailed || printed != "" || len(target.shown) != 2 || !strings.Contains(stderr.String(), "file 2 is an image") {
+		t.Errorf("an image: exit %d, %q: %s", code, printed, stderr.String())
 	}
 }

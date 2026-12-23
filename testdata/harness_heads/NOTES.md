@@ -101,3 +101,12 @@ Each line names a head, the sha256 of its golden and why it moved (entry 25 §50
 - `enclave-weak` 0183930e28dde51ab593b2da81aa2b43f23451a595febbd697a1068414bf36cf: Say connected harness in the models skill, never attached session. Each run on this head rewrites its cache once.
 - `local-strong` e8eb55eaf2a754c6a8adeba45d2405cf6eb753ca57aff1fef877ad56e010bda3: Say connected harness in the models skill, never attached session. Each run on this head rewrites its cache once.
 - `local-weak` e1a2ed5a51f34a78a352c4752678eb0df076be8941c747da6797850437c82f51: Say connected harness in the models skill, never attached session. Each run on this head rewrites its cache once.
+- `enclave-strong` 43ce621c7f6b86ff537927c848798f2d053ba3e0cfe09666d69bd60dc23afa0e: Say in the plan tool that a step has a width and may split into shards. Each run on this head rewrites its cache once.
+- `enclave-weak` eb6a52f5668f0d2f0a5da84855fe3851f1e0674cd3cb5fd3347297b3f9345a77: Say in the plan tool that a step has a width and may split into shards. Each run on this head rewrites its cache once.
+- `local-strong` 09b6c127af502ee6975047adfa7e6514fa4a33d1df31d72230b8d83a325390be: Say in the plan tool that a step has a width and may split into shards. Each run on this head rewrites its cache once.
+- `local-weak` 7048338b10b1d1bae46ca9074b9c558a201272d922719ebaa812e610a697d514: Say in the plan tool that a step has a width and may split into shards. Each run on this head rewrites its cache once.
+- `enclave-strong` d11ff7eadbb229f1bd3b7204e63cf0de778b683f39a91ca95e4e08b9baf0ca49: Say in ssh_exec that a build or test shard may run in one of several enclaves. Each run on this head rewrites its cache once.
+- `local-strong` abe8eb4c3db14395a9dc6867e0df051e221a1fcd9320417cbe0e017c8b7502fc: Say in ssh_exec that a build or test shard may run in one of several enclaves. Each run on this head rewrites its cache once.
+- `local-strong` 1d9160b588c972c80357846ec70dfc30e729ed0047830f9e95465e3a35e2cc49: Say in ssh_exec on a device that a command may read a private input its person types. Each run on this head rewrites its cache once.
+- `enclave-strong` 86ec0b023c45ce071fe59e7cc72b5dde022d68b1b63b2dc27e61da4b5a7e1dbd: Say in ssh_exec that a setup runs again after a failure. Each run on this head rewrites its cache once.
+- `local-strong` 5a9af2fbe181f83f49064d41e81622df2665ca1252e18bb116482ad5548e67d8: Say in ssh_exec that a setup runs again after a failure. Each run on this head rewrites its cache once.

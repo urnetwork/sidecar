@@ -4,8 +4,8 @@
 // remote-mode app call on the daemon to plan, create and manage a stack in the person's own cloud (cloud_wizard.go).
 // cloud.clouds, cloud.plan, cloud.stacks and cloud.status read. cloud.sign_in_begin, cloud.projects (the places the sign-in lets the
 // stack go, QD-1857) and cloud.sign_in_end run only from control;
-// cloud.create, cloud.start, cloud.stop, cloud.resize, cloud.delete and cloud.share are Confirm methods, the person's
-// acts. Every one is refused outside a control session: no MCP tool or hook reaches a cloud, and ur native-host relays
+// cloud.create, cloud.restart, cloud.update, cloud.start, cloud.stop, cloud.resize, cloud.delete and cloud.share are Confirm
+// methods, the person's acts. Every one is refused outside a control session: no MCP tool or hook reaches a cloud, and ur native-host relays
 // none (its allow-list names no cloud method). A refusal is the rpc's error, its text the CloudError's code and reason.
 
 package sidecar
@@ -25,6 +25,8 @@ const (
 	DaemonMethodCloudSignInEnd   = "cloud.sign_in_end"
 	DaemonMethodCloudProjects    = "cloud.projects"
 	DaemonMethodCloudCreate      = "cloud.create"
+	DaemonMethodCloudRestart     = "cloud.restart"
+	DaemonMethodCloudUpdate      = "cloud.update"
 	DaemonMethodCloudStart       = "cloud.start"
 	DaemonMethodCloudStop        = "cloud.stop"
 	DaemonMethodCloudResize      = "cloud.resize"
@@ -53,7 +55,8 @@ type DaemonCloudCreateParams struct {
 	CloudCreateParams
 }
 
-// The params of a method on one stack: cloud.status, cloud.start, cloud.stop and cloud.share.
+// The params of a method on one stack: cloud.status, cloud.restart, cloud.update, cloud.start, cloud.stop and
+// cloud.share.
 type DaemonCloudStackParams struct {
 	Network string `json:"network,omitempty"`
 	StackId Id     `json:"stack_id"`
@@ -182,6 +185,44 @@ func daemonCloudCreateMethod(backends *DaemonCloudBackends) *DaemonMethod {
 	}
 }
 
+// The confirmed restart of an enclave, or its move to the newest image, writes its next incarnation's record, and the
+// daemon owns the steps after it answers, as a create's. It answers what cloud.create does, and cloud.create goes on
+// with one that waits.
+func daemonCloudNextMethod(name string, backends *DaemonCloudBackends, next func(stackId Id) *CloudCreateParams) *DaemonMethod {
+	return &DaemonMethod{
+		Name: name, Network: true, Confirm: true,
+		Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+			wizard, err := daemonCloudWizard(backends, call)
+			if err != nil {
+				return nil, err
+			}
+			params := &DaemonCloudStackParams{}
+			if err := decodeDaemonSocketParams(call, params); err != nil {
+				return nil, err
+			}
+			return wizard.labeled(wizard.create(ctx, next(params.StackId), call.daemon.launchCloudCreate))
+		},
+	}
+}
+
+// The confirmed start of a stack's VM. An enclave's is a restart, whose steps the daemon owns after it answers.
+func daemonCloudStartMethod(backends *DaemonCloudBackends) *DaemonMethod {
+	return &DaemonMethod{
+		Name: DaemonMethodCloudStart, Network: true, Confirm: true,
+		Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+			wizard, err := daemonCloudWizard(backends, call)
+			if err != nil {
+				return nil, err
+			}
+			params := &DaemonCloudStackParams{}
+			if err := decodeDaemonSocketParams(call, params); err != nil {
+				return nil, err
+			}
+			return &DaemonCloudDoneReply{Done: true}, wizard.start(ctx, params.StackId, call.daemon.launchCloudCreate)
+		},
+	}
+}
+
 // The cloud methods over backends.
 func DaemonCloudMethods(backends *DaemonCloudBackends) []*DaemonMethod {
 	return []*DaemonMethod{
@@ -207,9 +248,13 @@ func DaemonCloudMethods(backends *DaemonCloudBackends) []*DaemonMethod {
 			return wizard.SignInProjects(ctx, params.SignInId, params.RedirectUrl)
 		}),
 		daemonCloudCreateMethod(backends),
-		daemonCloudMethod(DaemonMethodCloudStart, true, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudStackParams) (any, error) {
-			return &DaemonCloudDoneReply{Done: true}, wizard.Start(ctx, params.StackId)
+		daemonCloudNextMethod(DaemonMethodCloudRestart, backends, func(stackId Id) *CloudCreateParams {
+			return &CloudCreateParams{StackId: &stackId, restart: true}
 		}),
+		daemonCloudNextMethod(DaemonMethodCloudUpdate, backends, func(stackId Id) *CloudCreateParams {
+			return &CloudCreateParams{StackId: &stackId, update: true}
+		}),
+		daemonCloudStartMethod(backends),
 		daemonCloudMethod(DaemonMethodCloudStop, true, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudStackParams) (any, error) {
 			return &DaemonCloudDoneReply{Done: true}, wizard.Stop(ctx, params.StackId)
 		}),

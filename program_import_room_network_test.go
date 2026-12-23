@@ -1,0 +1,348 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// The setup container's way out (§43.9, Q-IMP-13) over a loopback in memory: what its resolver answers, where a
+// connection goes, what the log says, and that nothing is left once setup ends.
+
+package sidecar
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"io"
+	"net"
+	"net/netip"
+	"slices"
+	"sync"
+	"testing"
+
+	"golang.org/x/net/dns/dnsmessage"
+)
+
+// A listener of the loopback in memory.
+type importGateTestListener struct {
+	address string
+	conns   chan net.Conn
+	done    chan struct{}
+	once    sync.Once
+}
+
+func (self *importGateTestListener) Accept() (net.Conn, error) {
+	select {
+	case conn := <-self.conns:
+		return conn, nil
+	case <-self.done:
+		return nil, net.ErrClosed
+	}
+}
+
+func (self *importGateTestListener) Close() error {
+	self.once.Do(func() { close(self.done) })
+	return nil
+}
+
+func (self *importGateTestListener) Addr() net.Addr {
+	return net.TCPAddrFromAddrPort(netip.MustParseAddrPort(self.address))
+}
+
+// The inside of a setup container, whose loopback only the gate listens on, and the public side it dials.
+type importGateTestWorld struct {
+	stateLock sync.Mutex
+	listeners map[string]*importGateTestListener
+	answers   map[string][]netip.Addr
+	// What each dial was for, "host address".
+	dials []string
+	// Serves the public side of a dial.
+	serve func(conn net.Conn)
+}
+
+func (self *importGateTestWorld) PublicAddresses(ctx context.Context, host string) ([]netip.Addr, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.answers[host]), nil
+}
+
+func (self *importGateTestWorld) listen(network, address string) (net.Listener, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.listeners[address] != nil {
+		return nil, errors.New("the address is taken")
+	}
+	listener := &importGateTestListener{address: address, conns: make(chan net.Conn), done: make(chan struct{})}
+	self.listeners[address] = listener
+	return listener, nil
+}
+
+func (self *importGateTestWorld) dial(ctx context.Context, host string, addresses []netip.Addr) (net.Conn, error) {
+	near, far := net.Pipe()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.dials = append(self.dials, host+" "+addresses[0].String())
+	go self.serve(far)
+	return near, nil
+}
+
+// Connects from inside the container. No listener there refuses.
+func (self *importGateTestWorld) connect(address string) (net.Conn, error) {
+	listener := func() *importGateTestListener {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.listeners[address]
+	}()
+	if listener == nil {
+		return nil, errors.New("connection refused")
+	}
+	near, far := net.Pipe()
+	select {
+	case listener.conns <- far:
+		return near, nil
+	case <-listener.done:
+		return nil, net.ErrClosed
+	}
+}
+
+// Asks the resolver over TCP, as a library that heeds use-vc does.
+func (self *importGateTestWorld) ask(t *testing.T, kind dnsmessage.Type, name string) (dnsmessage.RCode, []netip.Addr) {
+	t.Helper()
+	conn, err := self.connect("127.83.0.1:53")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	query := importGateTestQuery(t, kind, name)
+	if _, err := conn.Write(append(binary.BigEndian.AppendUint16(nil, uint16(len(query))), query...)); err != nil {
+		t.Fatal(err)
+	}
+	var size [2]byte
+	if _, err := io.ReadFull(conn, size[:]); err != nil {
+		t.Fatal(err)
+	}
+	answer := make([]byte, binary.BigEndian.Uint16(size[:]))
+	if _, err := io.ReadFull(conn, answer); err != nil {
+		t.Fatal(err)
+	}
+	return importGateTestAnswer(t, answer)
+}
+
+func importGateTestQuery(t *testing.T, kind dnsmessage.Type, name string) []byte {
+	t.Helper()
+	message := dnsmessage.Message{
+		Header:    dnsmessage.Header{ID: 7, RecursionDesired: true},
+		Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName(name + "."), Type: kind, Class: dnsmessage.ClassINET}},
+	}
+	query, err := message.Pack()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return query
+}
+
+func importGateTestAnswer(t *testing.T, answer []byte) (dnsmessage.RCode, []netip.Addr) {
+	t.Helper()
+	var message dnsmessage.Message
+	if err := message.Unpack(answer); err != nil || message.ID != 7 || !message.Response || len(message.Questions) != 1 {
+		t.Fatal(message, err)
+	}
+	addresses := []netip.Addr{}
+	for _, resource := range message.Answers {
+		body, ok := resource.Body.(*dnsmessage.AResource)
+		if !ok {
+			t.Fatal(resource)
+		}
+		addresses = append(addresses, netip.AddrFrom4(body.A))
+	}
+	return message.RCode, addresses
+}
+
+func newImportGateTest(t *testing.T) (*programImportGate, *importGateTestWorld, *ProgramImportNetwork) {
+	t.Helper()
+	world := &importGateTestWorld{
+		listeners: map[string]*importGateTestListener{},
+		answers: map[string][]netip.Addr{
+			"registry.example": {netip.MustParseAddr("192.0.2.10")}, "files.mirror.example": {netip.MustParseAddr("192.0.2.11")},
+			"inside.mirror.example": {netip.MustParseAddr("10.0.0.7")}, "other.example": {netip.MustParseAddr("192.0.2.12")},
+		},
+		serve: func(conn net.Conn) {
+			defer conn.Close()
+			var hello [5]byte
+			if _, err := io.ReadFull(conn, hello[:]); err == nil {
+				conn.Write([]byte("package bytes"))
+			}
+		},
+	}
+	network := &ProgramImportNetwork{
+		resolver: world, check: importGateTestCheck(t), allowed: []string{"registry.example", "*.mirror.example"},
+		lookups: map[string]*importLookup{}, usageMaxCount: 4,
+	}
+	gate, err := openProgramImportGate(t.Context(), &programImportGateArgs{
+		Settings: DefaultProgramImportGateSettings(), ResolverAddress: DefaultEnclaveContainerSettings().SetupResolverAddress,
+		Network: network, Listen: world.listen, Dial: world.dial,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(gate.Close)
+	return gate, world, network
+}
+
+// The product's own check of a public answer, which takes the documentation addresses these tests use.
+func importGateTestCheck(t *testing.T) *EgressAddressCheck {
+	t.Helper()
+	return (&importRunnerFixture{}).AddressCheck()
+}
+
+// An approved host is reached on TCP 443 at the address its answer gave, its bytes counted, and nothing else is.
+func TestProgramImportGate(t *testing.T) {
+	gate, world, network := newImportGateTest(t)
+	code, addresses := world.ask(t, dnsmessage.TypeA, "Registry.example")
+	if code != dnsmessage.RCodeSuccess || !slices.Equal(addresses, []netip.Addr{netip.MustParseAddr("127.83.1.1")}) {
+		t.Fatal(code, addresses)
+	}
+	if _, again := world.ask(t, dnsmessage.TypeA, "registry.example"); !slices.Equal(again, addresses) {
+		t.Fatal(again)
+	}
+	if code, addresses := world.ask(t, dnsmessage.TypeAAAA, "registry.example"); code != dnsmessage.RCodeSuccess || len(addresses) != 0 {
+		t.Fatal(code, addresses)
+	}
+	conn, err := world.connect("127.83.1.1:443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Write([]byte("hello")); err != nil {
+		t.Fatal(err)
+	}
+	if body, err := io.ReadAll(conn); err != nil || string(body) != "package bytes" {
+		t.Fatal(string(body), err)
+	}
+	conn.Close()
+	if !slices.Equal(world.dials, []string{"registry.example 192.0.2.10"}) {
+		t.Fatal(world.dials)
+	}
+	// only 443 stands at the address
+	if _, err := world.connect("127.83.1.1:80"); err == nil {
+		t.Fatal("another port was open")
+	}
+	gate.Close()
+	if usage := network.close(); !slices.Equal(usage, []ProgramImportUsage{{Host: "registry.example", Bytes: 18}}) {
+		t.Fatal(usage)
+	}
+	if _, err := world.connect("127.83.1.1:443"); err == nil {
+		t.Fatal("a carrier outlived its setup")
+	}
+	if _, err := world.connect("127.83.0.1:53"); err == nil {
+		t.Fatal("the resolver outlived its setup")
+	}
+}
+
+// A name the review does not list, and one that answers with a private address, do not exist in setup. The log says so.
+func TestProgramImportGateDenies(t *testing.T) {
+	gate, world, network := newImportGateTest(t)
+	for _, host := range []string{"other.example", "mirror.example", "inside.mirror.example"} {
+		if code, addresses := world.ask(t, dnsmessage.TypeA, host); code != dnsmessage.RCodeNameError || len(addresses) != 0 {
+			t.Fatal(host, code, addresses)
+		}
+	}
+	if code, _ := world.ask(t, dnsmessage.TypeTXT, "registry.example"); code != dnsmessage.RCodeSuccess {
+		t.Fatal(code)
+	}
+	// names without end stop at the log's bound
+	for _, host := range []string{"a.other.example", "b.other.example", "c.other.example"} {
+		world.ask(t, dnsmessage.TypeA, host)
+	}
+	if gate.answer([]byte("no question")) != nil {
+		t.Fatal("bytes that ask nothing were answered")
+	}
+	want := []ProgramImportUsage{
+		{Host: "other.example", Denied: true}, {Host: "mirror.example", Denied: true},
+		{Host: "inside.mirror.example", Denied: true}, {Host: "a.other.example", Denied: true},
+	}
+	if usage := network.close(); !slices.Equal(usage, want) || len(world.dials) != 0 {
+		t.Fatal(usage, world.dials)
+	}
+}
+
+// Two programs, or one that asks for both kinds of address, resolve one name at once and both are answered.
+func TestProgramImportGateOverlappingLookups(t *testing.T) {
+	gate, _, _ := newImportGateTest(t)
+	query := importGateTestQuery(t, dnsmessage.TypeA, "files.mirror.example")
+	answers := make(chan []byte, 16)
+	for range cap(answers) {
+		go func() { answers <- gate.answer(query) }()
+	}
+	for range cap(answers) {
+		if code, addresses := importGateTestAnswer(t, <-answers); code != dnsmessage.RCodeSuccess || len(addresses) != 1 {
+			t.Fatal(code, addresses)
+		}
+	}
+}
+
+// A public address that turned private since its answer is not dialled.
+func TestProgramImportGateChecksEachConnection(t *testing.T) {
+	_, world, network := newImportGateTest(t)
+	world.ask(t, dnsmessage.TypeA, "registry.example")
+	func() {
+		world.stateLock.Lock()
+		defer world.stateLock.Unlock()
+		world.answers["registry.example"] = []netip.Addr{netip.MustParseAddr("192.168.7.7")}
+	}()
+	conn, err := world.connect("127.83.1.1:443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadAll(conn); err != nil {
+		t.Fatal(err)
+	}
+	if usage := network.close(); len(world.dials) != 0 || !slices.Equal(usage, []ProgramImportUsage{{Host: "registry.example", Denied: true}}) {
+		t.Fatal(world.dials, usage)
+	}
+}
+
+// The setup container has no socket, no interface and one nameserver, on its loopback, and no firewall rule is made
+// for it. Everything else is the agents' container's own.
+func TestEnclaveContainerSetupPlan(t *testing.T) {
+	settings := DefaultEnclaveContainerSettings()
+	agents, err := NewEnclaveContainerPlan(settings, EnclaveContainerRoleAgents, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := NewEnclaveContainerPlan(settings, EnclaveContainerRoleSetup, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.MachineName != agents.MachineName || plan.RootPath != agents.RootPath || plan.UidBase != agents.UidBase || plan.Network != nil {
+		t.Fatal(plan)
+	}
+	for _, mount := range plan.Mounts {
+		if mount.Target == "/run/ur" || mount.Source == "/run/ur/container" {
+			t.Fatal("setup has the container socket", mount)
+		}
+	}
+	if content := string(plan.Files[plan.ResolvConfPath]); content != "nameserver 127.83.0.1\noptions use-vc\n" {
+		t.Fatal(content)
+	}
+	runtime, err := NewEnclaveContainerRuntime(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	command, err := runtime.StartCommand(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !enclaveTestHas(command.Argv, "--private-network") || enclaveTestHas(command.Argv, "--network-veth") {
+		t.Fatal(command.Argv)
+	}
+	system := &enclaveContainerTestSystem{t: t, terminates: true}
+	container, err := NewEnclaveContainer(&EnclaveContainerArgs{Settings: settings, Role: EnclaveContainerRoleSetup, System: system})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := container.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := container.Stop(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if noted := system.noted(); !slices.Equal(noted, []string{"kernel", "root", "start", "leader", "cgroup", "open root", "terminate", "kill", "release"}) {
+		t.Fatal(noted)
+	}
+}

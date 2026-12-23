@@ -42,6 +42,29 @@ func TestSponsorCrossingViewNamesTheMembersEnclave(t *testing.T) {
 			t.Fatalf("egress %s reads as %+v, %v", egress, reach, err)
 		}
 	}
+	// a rule before the settings decides: the enclave its sponsor chose none for reaches out under the network's exits,
+	// so a tainted run's send to it asks (§7.8), and one held at none by the network does not
+	for _, row := range []struct {
+		signer  testConfigDevice
+		subject Id
+		mode    bridge.BridgeEgressMode
+		body    *bridge.BridgeEgressBody
+		want    map[string]EnclaveEgressMode
+	}{
+		{signer: net.owner, subject: EnclaveTagAtom(), mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, body: &bridge.BridgeEgressBody{ExitSidecarIds: [][]byte{net.owner.sidecarId.Bytes()}},
+			want: map[string]EnclaveEgressMode{"none": EnclaveEgressExits, "auto": EnclaveEgressExits, "direct": EnclaveEgressDirect}},
+		{signer: net.owner, subject: EnclaveTagAtom(), mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE,
+			want: map[string]EnclaveEgressMode{"none": EnclaveEgressNone, "auto": EnclaveEgressNone, "direct": EnclaveEgressNone}},
+	} {
+		net.mustPost(row.signer, bridge.SignedType_SIGNED_BRIDGE_EGRESS, net.bridgeEgress(row.subject, row.mode, row.body))
+		for egress, want := range row.want {
+			view, err := sponsorCrossingView(owner, read(func(read *EnclaveSettingsRead) { read.File.Egress = egress }), net.member, net.log.State(), time.UnixMilli(net.timeMs))
+			if err != nil || view.mode != want || view.reaches() != (want != EnclaveEgressNone) {
+				t.Errorf("%s under the network's %s: %+v, %v", egress, row.mode, view, err)
+			}
+		}
+	}
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_BRIDGE_EGRESS, net.bridgeEgress(EnclaveTagAtom(), bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO, nil))
 	other := testConfigId("another sidecar")
 	for name, mutate := range map[string]func(read *EnclaveSettingsRead){
 		"no file":                    func(read *EnclaveSettingsRead) { read.File = nil },
