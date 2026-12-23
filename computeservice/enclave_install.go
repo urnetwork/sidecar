@@ -15,6 +15,8 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/urnetwork/connect"
+
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/model"
 	"github.com/urnetwork/sidecar/protocol"
@@ -162,6 +164,11 @@ func (self *enclaveBrokerInstallation) unaccepted(ctx context.Context, request *
 		!engine.GroupLinked(ComputeMigrationGroupC1) || !engine.GroupLinked(ComputeMigrationGroupC2) || !engine.GroupLinked(ComputeMigrationGroupC3) {
 		return errors.New("enclave launch: the request or the block is incomplete")
 	}
+	if request.birthKey != ([sha256.Size]byte{}) {
+		if err := self.admitsAgentLaunch(ctx, request); err != nil {
+			return errors.Join(errEnclaveAgentLaunch, err)
+		}
+	}
 	provider, err := engine.providers.Enabled(ctx, ComputeProviderIdCathedral)
 	if err != nil || provider != self.provider {
 		return errors.Join(errors.New("enclave launch: the seller takes no new work"), err)
@@ -189,28 +196,54 @@ func (self *enclaveBrokerInstallation) unaccepted(ctx context.Context, request *
 	if !enclaveSellerTerms(ctx, prices, catalog, request.Shape, request.PricePerHourNanoUsd) {
 		return errors.New("enclave launch: the offer is not the seller's current machine and price")
 	}
-	if request.birthKey != ([sha256.Size]byte{}) && !self.deploysAgentLaunch(ctx, request) {
-		return errors.New("enclave launch: the deployment does not admit an agent-only network's launch")
-	}
 	if err := request.recheck(ctx); err != nil {
 		return errors.Join(errors.New("enclave launch: the launch no longer stands"), err)
 	}
 	return ctx.Err()
 }
 
-// The deployment's own check of an agent-only network's launch, which no
-// route's permits brought here. The caller names the launch's network and
-// sponsor alone, since no member's session stands behind it.
-func (self *enclaveBrokerInstallation) deploysAgentLaunch(ctx context.Context, request *EnclaveLaunchRequest) bool {
+// An agent-only network's own launch this block does not admit, by the
+// checks its device's launch would have met on the way in.
+var errEnclaveAgentLaunch = errors.New("enclave launch: an agent-only network's launch is not admitted")
+
+// What the guard and permits ask of a device's launch, asked of an
+// agent-only network's own, which no route of theirs brought here: the
+// compute gate, the network's standing and holds, the deployment's check,
+// and for a successor the running incarnation's authority as it is now and
+// its network's own policy. A birth's caller names the launch's network and
+// sponsor alone, since no member's session stands behind it and its network
+// has no policy before its enclave makes one. The agent's region is the MCP
+// front's to check, which alone sees its address.
+func (self *enclaveBrokerInstallation) admitsAgentLaunch(ctx context.Context, request *EnclaveLaunchRequest) error {
+	gate := self.engine.host.GatesOrClosed().Service(sidecar.ServiceGateCompute)
+	if !gate.Admits(connect.Id(request.NetworkId)) || !gate.Writes() {
+		return errors.New("the compute gate is closed")
+	}
+	if refusal := self.engine.networkAbuseRefusal(ctx, request.NetworkId); refusal != nil {
+		return fmt.Errorf("the network's compute is %s", refusal.Code)
+	}
 	if self.authorizeDeployment == nil {
-		return false
+		return errors.New("no deployment check")
 	}
 	check := EnclaveBrokerCheck{Route: ComputeRouteEnclaveCreate, EffectKey: request.Authorization.EffectKey, Launch: &protocol.EnclaveCreateRequest{
 		Bootstrap: bytes.Clone(request.Spec.Bootstrap), BootstrapSha256: bytes.Clone(request.Spec.BootstrapSha256),
 		Shape: request.Shape.ShapeId, Role: request.Role,
 	}}
 	caller := &ComputeCaller{NetworkId: request.NetworkId, SidecarId: request.SidecarId}
-	return self.authorizeDeployment(ctx, caller, check, enclaveDeploymentCopy(self.provider.settings)) == nil
+	if running := request.successorOf; running != nil {
+		// read again at each step, so one revoked since its call launches nothing
+		caller = (&ComputeRequest{engine: self.engine, Principal: running.Principal, Caller: running}).currentEnclaveManager(ctx, request.Role)
+		if caller == nil || caller.NetworkId != request.NetworkId || caller.SidecarId != request.SidecarId {
+			return errors.New("the running incarnation's authority ended")
+		}
+		if !self.hostedPermission(caller, check) {
+			return errors.New("the network's policy refuses it")
+		}
+	}
+	if err := self.authorizeDeployment(ctx, caller, check, enclaveDeploymentCopy(self.provider.settings)); err != nil {
+		return errors.Join(errors.New("the deployment refuses it"), err)
+	}
+	return nil
 }
 
 // Require one current CPU template and one matching unexpired stored
