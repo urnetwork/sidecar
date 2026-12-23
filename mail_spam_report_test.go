@@ -300,7 +300,7 @@ func TestMailSpamReportNamesTheProvider(t *testing.T) {
 }
 
 // The switches start with URnetwork on and the provider off, change one field at a time beside the inboxes' own
-// settings, and hold on the person's other devices; both off, a report marks the message and sends nothing.
+// settings; both off, a report marks the message and sends nothing.
 func TestMailSpamReportKeepsThePersonsSwitches(t *testing.T) {
 	ctx := t.Context()
 	world, api, mailboxId := newTestMailSpamReportWorld(t)
@@ -319,14 +319,11 @@ func TestMailSpamReportKeepsThePersonsSwitches(t *testing.T) {
 	if err := world.client.SetInboxSettings(ctx, &MailInboxPreferenceUpdate{Address: testMailIngestRecipient, DisplayName: &name}); err != nil {
 		t.Fatal(err)
 	}
-	phoneId := world.repos.fixture.device(world.member, world.device.Bytes())
-	world.repos.rebuild()
-	phone := newTestMailInboxPreferenceDevice(t, world, phoneId, world.ingest.store)
 	want = MailSpamReportPreference{NoticeSeen: true, Notice: MailSpamReportNotice}
-	if preference, err := phone.SpamReportPreference(ctx); err != nil || *preference != want {
-		t.Fatalf("on the phone %+v, %v", preference, err)
+	if preference, err := world.client.SpamReportPreference(ctx); err != nil || *preference != want {
+		t.Fatalf("once changed %+v, %v", preference, err)
 	}
-	if settings, err := phone.InboxSettings(ctx); err != nil || settings[testMailIngestRecipient] == nil || settings[testMailIngestRecipient].DisplayName != name {
+	if settings, err := world.client.InboxSettings(ctx); err != nil || settings[testMailIngestRecipient] == nil || settings[testMailIngestRecipient].DisplayName != name {
 		t.Fatalf("the inbox's settings %+v, %v", settings, err)
 	}
 	version := world.ingest.store.file(MailInboxPreferencesPath).version
@@ -345,6 +342,24 @@ func TestMailSpamReportKeepsThePersonsSwitches(t *testing.T) {
 	}
 	if shown := testMailSpamReportListed(t, world, ref); shown.Verdict != MailInboxVerdictSpam {
 		t.Errorf("the message is shown as %+v", shown)
+	}
+}
+
+// What the person switched off on one device, and the notice they read there, hold on their others.
+func TestMailSpamReportSwitchesFollowThePerson(t *testing.T) {
+	ctx := t.Context()
+	world := newMailClientTestWorld(t)
+	phoneId := world.repos.fixture.device(world.member, world.device.Bytes())
+	world.repos.rebuild()
+	world.enable()
+	off := false
+	if err := world.client.SetSpamReportPreference(ctx, &MailSpamReportPreferenceUpdate{ToNetwork: &off, NoticeSeen: true}); err != nil {
+		t.Fatal(err)
+	}
+	phone := newTestMailInboxPreferenceDevice(t, world, phoneId, world.ingest.store)
+	want := MailSpamReportPreference{NoticeSeen: true, Notice: MailSpamReportNotice}
+	if preference, err := phone.SpamReportPreference(ctx); err != nil || *preference != want {
+		t.Fatalf("on the phone %+v, %v", preference, err)
 	}
 }
 
