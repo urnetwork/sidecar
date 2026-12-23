@@ -1296,18 +1296,14 @@ func programShareVersions(ctx context.Context, record *SidecarRecord, vaultId Id
 	if err != nil {
 		return nil, err
 	}
-	reader := record.Reader()
-	if err := reader.Sync(ctx, vaultId); err != nil {
-		return nil, err
-	}
 	catalog := &programShareCatalog{head: journal.head}
-	err = reader.viewSynced(ctx, vaultId, nil, func(log *recordReadLog) {
+	err = record.Reader().syncPinned(ctx, vaultId, func(log *recordReadLog, pins *recordPins) {
 		if log == nil {
 			return
 		}
 		writer := record.writer.sidecarId
 		disputed := programScheduleDisputed(log, writer, journal)
-		catalog.complete = len(disputed) == 0 && programScheduleChainsComplete(log, writer, journal)
+		catalog.complete = len(disputed) == 0 && programScheduleChainsComplete(log, pins, writer, journal)
 		for _, entry := range log.ordered {
 			if entry.Kind() != RecordKindProgramShare {
 				continue

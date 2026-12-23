@@ -28,7 +28,7 @@ const urComputePlanCommunity = "community"
 var urComputeUnknownDeviceCodes = []string{"consented_device_required", "may_not_see"}
 
 // What a sign-in api refuses the view answers.
-var errUrComputeSignInNotOwner = errors.New("refused: the browser is not signed in as the owner of this device's network")
+var errUrComputeSignInNotOwner = errors.New("refused: allow this read signed in as the owner of this device's network, or run it on your own consented device")
 
 // Whether a harness process is among this process's ancestors. A test replaces it.
 var urComputeSignInUnderHarness = func(ctx context.Context, cli *urCli) (bool, error) {
@@ -36,21 +36,25 @@ var urComputeSignInUnderHarness = func(ctx context.Context, cli *urCli) (bool, e
 }
 
 // The Community network whose person may read the view with their own sign-in, where refused is api's answer to its
-// device; nil for any other refusal, caller or network.
-func urComputeSignInNetwork(ctx context.Context, cli *urCli, options docopt.Opts, refused error) *sidecar.Id {
+// device; nil for any other refusal, caller or network. The plan sheet says which plan the network is on: while it
+// cannot be read the refusal is kept, with that beside it, since the refusal alone reads as the device's own fault.
+func urComputeSignInNetwork(ctx context.Context, cli *urCli, options docopt.Opts, refused error) (*sidecar.Id, error) {
 	refusal := &urComputeRefusalError{}
 	if !errors.As(refused, &refusal) || !slices.Contains(urComputeUnknownDeviceCodes, refusal.code) {
-		return nil
+		return nil, refused
 	}
 	if under, err := urComputeSignInUnderHarness(ctx, cli); err != nil || under {
-		return nil
+		return nil, refused
 	}
 	tiers := &sidecar.ComputeTiers{}
 	err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeTiers, &sidecar.DaemonComputeParams{Network: urOptionString(options, "--network")}, false, tiers)
-	if err != nil || tiers.NetworkPlan != urComputePlanCommunity {
-		return nil
+	if err != nil {
+		return nil, fmt.Errorf("%w; on Community ur reads this with your own sign-in, but this network's plan cannot be read now: %w", refused, err)
 	}
-	return tiers.NetworkId
+	if tiers.NetworkPlan != urComputePlanCommunity || tiers.NetworkId == nil {
+		return nil, refused
+	}
+	return tiers.NetworkId, nil
 }
 
 // Reads a view through the daemon, and on Community with the person's own sign-in for commandOf's one read, whose answer
@@ -58,9 +62,12 @@ func urComputeSignInNetwork(ctx context.Context, cli *urCli, options docopt.Opts
 func callUrComputeView(ctx context.Context, cli *urCli, options docopt.Opts, method string, params any, answer *json.RawMessage,
 	commandOf func(networkId sidecar.Id) (*sidecar.AdminCommand, error), result any) error {
 	refused := callUrCompute(ctx, cli, method, params, false, result)
-	networkId := urComputeSignInNetwork(ctx, cli, options, refused)
-	if networkId == nil {
-		return refused
+	if refused == nil {
+		return nil
+	}
+	networkId, err := urComputeSignInNetwork(ctx, cli, options, refused)
+	if err != nil {
+		return err
 	}
 	command, err := commandOf(*networkId)
 	if err != nil {

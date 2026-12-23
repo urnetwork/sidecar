@@ -522,6 +522,118 @@ func TestHarnessDrivenLaterMessagesWait(t *testing.T) {
 	}
 }
 
+// What waits for the agent outlives the turn before it: where a later message's turn fails or is refused, those after it
+// stay queued in their order, and the person's next message brings them along.
+func TestHarnessDrivenQueueOutlivesATurn(t *testing.T) {
+	world := newHarnessDrivenTestWorld(t, importharness.Claude, func(message string) []*importharness.Step {
+		switch message {
+		case "first":
+			return []*importharness.Step{{Calls: []*importharness.Call{harnessDrivenTestCommand(t, importharness.Claude, "ls")}}}
+		case "second":
+			return []*importharness.Step{{Fail: "no more"}}
+		}
+		return []*importharness.Step{{Say: "Heard: " + message}}
+	})
+	agent := world.driven.agent
+	world.say(t, "first")
+	_, card := world.card(t)
+	agent.Steer("second")
+	agent.Steer("third")
+	agent.FollowUp("fourth")
+	world.answer(t, card, "Allow once")
+	world.settled(t, HarnessStopError)
+	if steering, followUps := agent.queues(); !slices.Equal(steering, []string{"third"}) || !slices.Equal(followUps, []string{"fourth"}) {
+		t.Fatalf("after the failed turn %q and %q wait", steering, followUps)
+	}
+	world.say(t, "fifth")
+	world.settled(t, HarnessStopEnded)
+	if got := world.program.Messages(); !slices.Equal(got, []string{"first", "second", "fifth", "third", "fourth"}) {
+		t.Errorf("the harness was sent %q", got)
+	}
+
+	// one taken for a run that is over by then goes back where it was
+	agent.Steer("later")
+	agent.Steer("last")
+	over, cancel := context.WithCancel(context.Background())
+	cancel()
+	agent.putBack(over, agent.takeNext())
+	if steering, _ := agent.queues(); !slices.Equal(steering, []string{"later", "last"}) {
+		t.Errorf("after it was put back %q wait", steering)
+	}
+}
+
+// A turn Codex starts by itself is stopped, shows nothing, and is not taken for the turn of the person's next message.
+func TestHarnessDrivenStopsATurnNobodyStarted(t *testing.T) {
+	world := &harnessDrivenTestWorld{harnessTestWorld: newHarnessTestWorld(t, nil, nil, nil), program: &importharness.Program{Name: importharness.Codex, Own: true,
+		Script: func(message string) []*importharness.Step { return []*importharness.Step{{Say: "Heard: " + message}} }}}
+	world.start(t)
+	world.say(t, "one")
+	world.settled(t, HarnessStopEnded)
+	world.say(t, "two")
+	world.settled(t, HarnessStopEnded)
+	if stops := world.program.Stops(); stops != 1 {
+		t.Errorf("its own turn was stopped %d times", stops)
+	}
+	if got, want := world.record(t), []string{"user: one", "assistant: Heard: one", "user: two", "assistant: Heard: two"}; !slices.Equal(got, want) {
+		t.Errorf("the record is %q, want %q", got, want)
+	}
+
+	// what such a turn asks for while a message's turn is under way is declined unseen, and its end is not the message's
+	link := newHarnessCodexLink(world.driven)
+	turn, ended := newHarnessDrivenTurn(context.Background(), world.driven, world.driven.agent, "", &[]*HarnessPiMessage{}), make(chan error, 1)
+	link.threadId, link.turn, link.ended, link.turnId = "thread", turn, ended, "mine"
+	for _, line := range []string{
+		`{"method":"turn/started","params":{"threadId":"thread","turn":{"id":"mine"}}}`,
+		`{"method":"turn/started","params":{"threadId":"thread","turn":{"id":"other"}}}`,
+		`{"method":"item/started","params":{"threadId":"thread","turnId":"other","item":{"type":"commandExecution","id":"c1","command":"ls"}}}`,
+		`{"method":"item/commandExecution/requestApproval","id":7,"params":{"threadId":"thread","turnId":"other","itemId":"c1","command":"ls"}}`,
+		`{"method":"turn/completed","params":{"threadId":"thread","turn":{"id":"other","status":"completed"}}}`,
+	} {
+		if err := link.receive([]byte(line)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(turn.asks) != 0 || len(turn.calls) != 0 || len(ended) != 0 || link.turn != turn {
+		t.Errorf("another turn's words reached the message's: %d prompts, %d calls, ended %t", len(turn.asks), len(turn.calls), len(ended) != 0)
+	}
+	if err := link.receive([]byte(`{"method":"turn/completed","params":{"threadId":"thread","turn":{"id":"mine","status":"completed"}}}`)); err != nil || len(ended) != 1 {
+		t.Errorf("the message's own turn did not end: %v", err)
+	}
+}
+
+// Whatever a pack calls its commands and says of them, the import's page takes the list, so its Talk and Stop stay.
+func TestHarnessDrivenCommandsFitThePage(t *testing.T) {
+	limits := DefaultProgramImportSettings()
+	listed := []*harnessDrivenCommand{
+		{full: "plain", about: "  Does  a thing.\nAnd more."},
+		{full: "silent"},
+		{full: "hidden", about: "Turns\u202e around"},
+		{full: "wide", about: strings.Repeat("\U0001F600", 400)},
+		{full: "odd\u202ename", about: "Its name can't be shown."},
+		{full: strings.Repeat("n", limits.CommandNameMaxByteCount), about: "Its name is too long."},
+	}
+	for i := range limits.CommandMaxCount {
+		listed = append(listed, &harnessDrivenCommand{full: "more-" + strings.Repeat("x", i%100) + string(rune('a'+i%26)) + string(rune('a'+i/26)), about: "One more."})
+	}
+	driven := &HarnessDriven{commands: harnessDrivenCommands(listed)}
+	commands := driven.Commands()
+	if len(commands) != limits.CommandMaxCount {
+		t.Errorf("%d commands are listed", len(commands))
+	}
+	for name, about := range commands {
+		if !featuredPlain(name) || !featuredPlain(about) || limits.CommandNameMaxByteCount < len(name) || limits.CommandDescriptionMaxByteCount < len(about) {
+			t.Errorf("the page takes no %q: %q", name, about)
+		}
+	}
+	if commands["/plain"] != "Does a thing." || commands["/silent"] != harnessDrivenNoAbout || commands["/hidden"] == "" || commands["/wide"] == "" {
+		t.Errorf("the list reads %q, %q, %q and %q", commands["/plain"], commands["/silent"], commands["/hidden"], commands["/wide"])
+	}
+	// one the list leaves out still goes as the person types it
+	if command, rest := driven.command("/odd\u202ename now"); command == nil || rest != " now" {
+		t.Error("a command that is not listed is not known when it is typed")
+	}
+}
+
 // A message from another run goes between untrusted-data markers, so no word of it is a command of the person's.
 func TestHarnessDrivenUntrustedMessage(t *testing.T) {
 	world := newHarnessDrivenTestWorld(t, importharness.Claude, func(message string) []*importharness.Step {

@@ -109,8 +109,9 @@ type SidecarSettings struct {
 	// §8.8's save on a config writer: the tier bounds it holds a document to beside GET /sidecar/limits' acl_* keys.
 	AclWriter *SidecarAclWriterSettings
 	// Whether an app's member device keeps §7.9's log in full on its disk, as its retain row has a desktop host do: it
-	// then restarts on its own verified policy with its store away. False, a phone's, keeps the newest entries and the
-	// pin, and a restart reads the rest from api. ur's daemon sets its followers' own.
+	// then restarts on its own verified policy with its store away. False, a phone's, keeps the newest entries, the pin
+	// and the newest bases' rows within a bound, and a restart does the same where they reach, and else reads the rest
+	// from api. ur's daemon sets its followers' own.
 	RetainFullAuthLog bool
 	// Community's storage service and cache (§5.4; owner decision 816; D-CORE-24): settings_storage.go.
 	Storage *SidecarStorageSettings

@@ -577,6 +577,41 @@ func (self *MailClient) awaitBound(ctx context.Context) error {
 	}
 }
 
+// Waits up to EnableBindTimeout for the detail of the rows engine holds, which names the addresses a device may send as:
+// a device that has just started, or taken a new configuration, stands on the rows first and reads their detail from the
+// config repo after, and until then every From looks refused. ErrMailUnbound past it, and nil at once where no detail is
+// on its way.
+func (self *MailClient) awaitPolicyDetail(ctx context.Context, engine *AclEngine) error {
+	if self.sidecar == nil || self.settings.EnableBindTimeout <= 0 {
+		return nil
+	}
+	follower := self.sidecar.ConfigFollower()
+	if follower == nil || follower.AclEngine() != engine {
+		return nil
+	}
+	aclFollower := follower.AclFollower()
+	if aclFollower == nil {
+		return nil
+	}
+	var timeout <-chan time.Time
+	for {
+		pending, changed := aclFollower.localPending()
+		if !pending {
+			return nil
+		}
+		if timeout == nil {
+			timeout = self.clock.After(self.settings.EnableBindTimeout)
+		}
+		select {
+		case <-changed:
+		case <-timeout:
+			return ErrMailUnbound
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
 // Closed when the network's config follower moves to another state, which is what an unbound client waits for: a person
 // turns mail on as soon as she is signed in, not a check interval later. Nil while no follower runs.
 func (self *MailClient) configMoved() <-chan struct{} {

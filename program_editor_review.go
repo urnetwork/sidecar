@@ -54,9 +54,9 @@ func (self *ProgramExport) editorCurrent(ctx context.Context, held *programEdito
 }
 
 // The first editor a person runs registers its agent, and that agent's repo is a new statement in the network's signed
-// config, which ends the scope their review was read under. Read the scope again under the config the registration
-// left, once, where the enrollment and the source version are still the reviewed ones. Any later config refuses as
-// before.
+// config, past the head their review was read under. Read the scope again under the config the registration left, once,
+// where the enrollment and the source version are still the reviewed ones. Any later config is held to what
+// programExportReview.current asks of the newest.
 func (self *ProgramExport) editorRegistered(ctx context.Context, held *programEditorHeld) bool {
 	source, err := self.read(ctx, held.shown.ProgramId)
 	if err != nil || source == nil || source.version != held.version || source.scope == nil ||

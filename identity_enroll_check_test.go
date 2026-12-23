@@ -63,6 +63,59 @@ func TestEnrollChecksWaitForOneAnother(t *testing.T) {
 	}
 }
 
+// The host of a calendar store whose first question is answered once release closes.
+type testHeldCalendarHost struct {
+	deviceSealHost
+	held    chan struct{}
+	release chan struct{}
+}
+
+// See deviceSealHost.
+func (self *testHeldCalendarHost) self() (*deviceSealSelf, error) {
+	close(self.held)
+	<-self.release
+	return nil, ErrDeviceSealRefused
+}
+
+// A look at the member's calendar links is one of the short checks too, so what else the device checks meanwhile, as an
+// agent's read of its spend does, waits for it and is not refused (HSTR-17).
+func TestEnrollCheckWaitsForALookAtTheCalendars(t *testing.T) {
+	member := NewId()
+	device := newTestCalendarLinkDevice(t, newTestDeviceSealWorld(t), &testDeviceSealDeviceArgs{member: &member, consented: true}, nil)
+	core, _ := newTestCalendarLinkReadCore(t, device)
+	host := &testHeldCalendarHost{held: make(chan struct{}), release: make(chan struct{})}
+	release := sync.OnceFunc(func() { close(host.release) })
+	defer release()
+	looked := make(chan struct{})
+	go func() {
+		defer close(looked)
+		core.calendarLinkReadScope(&CalendarLinkStore{sealer: &DeviceSealer{host: host}}, member)
+	}()
+	select {
+	case <-host.held:
+	case <-looked:
+		t.Fatal("the look ended before it asked who this device is")
+	}
+	checked := make(chan bool, 1)
+	go func() {
+		unlock, ok := core.lockEnrollCheck()
+		if ok {
+			unlock()
+		}
+		checked <- ok
+	}()
+	select {
+	case ok := <-checked:
+		t.Fatalf("a check was answered %t while the look held the enrollment", ok)
+	case <-time.After(100 * time.Millisecond):
+	}
+	release()
+	if !<-checked {
+		t.Fatal("a check was refused for a look at the calendars")
+	}
+	<-looked
+}
+
 // An enrollment, a pairing or a logout may be waiting for the caller, so a check is refused at once.
 func TestEnrollCheckRefusedDuringAnEnrollment(t *testing.T) {
 	world := newTestSafetyApprovalWorld(t, `{"version":1}`)

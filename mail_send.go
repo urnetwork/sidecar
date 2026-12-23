@@ -403,7 +403,13 @@ func (self *MailClient) planSendFrom(ctx context.Context, fromText string, burne
 	case from.Kind != MailAddressKindName && from.Kind != MailAddressKindAdmin:
 		return nil, ErrMailSendFromRefused
 	case !authority.MaySendAs(self.sidecarId, from.Address()):
-		return nil, ErrMailSendFromRefused
+		// a refusal before the policy's detail is here says nothing of the address
+		if err := self.awaitPolicyDetail(ctx, binding.Engine); err != nil {
+			return nil, err
+		}
+		if !authority.MaySendAs(self.sidecarId, from.Address()) {
+			return nil, ErrMailSendFromRefused
+		}
 	}
 	return &mailSendPlan{
 		binding:   binding,

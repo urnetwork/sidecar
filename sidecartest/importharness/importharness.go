@@ -106,6 +106,8 @@ type Program struct {
 	Mode string
 	// Never reads a request to stop.
 	Deaf bool
+	// Codex alone: after its first message's turn it starts one of its own, which works until it is stopped.
+	Own bool
 
 	stateLock sync.Mutex
 	argv      []string

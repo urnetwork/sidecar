@@ -7,7 +7,9 @@
 //	                            device` there), no declines it. A device paired with the store's device compares
 //	                            nothing again. <device> names the store's holder where more than one is listed. It
 //	                            lists again for some seconds before it says there is no store to join, since a store
-//	                            made on another device a moment ago is not listed yet
+//	                            made on another device a moment ago is not listed yet. Under a plan that hosts the
+//	                            network it joins the hosted store the same way, once another of the network's stores
+//	                            moved there (storage_join_hosted.go)
 //
 // The daemon goes on joining after ur ends, so an interrupted wait loses nothing and the command may be run again.
 
@@ -50,6 +52,8 @@ type urStorageJoinCandidate struct {
 	Admitted     bool       `json:"admitted,omitempty"`
 	Refused      string     `json:"refused,omitempty"`
 	Offline      bool       `json:"offline,omitempty"`
+	// the network's hosted store, whose log the holder's device founded
+	Hosted bool `json:"hosted,omitempty"`
 }
 
 // The join as both methods answer it: ids and numbers a person compares, never a digest or a key.
@@ -59,6 +63,7 @@ type urStorageJoinReply struct {
 	Lists      uint64                    `json:"lists"`
 	ListError  string                    `json:"list_error,omitempty"`
 	Joined     *sidecar.Id               `json:"joined,omitempty"`
+	Hosted     bool                      `json:"hosted,omitempty"`
 	Candidates []*urStorageJoinCandidate `json:"candidates"`
 }
 
@@ -113,12 +118,12 @@ func urStorageJoinReplyOf(running *sidecar.Sidecar) (*urStorageJoinReply, error)
 		ListError: status.ListError, Candidates: []*urStorageJoinCandidate{}}
 	if status.Joined != nil {
 		holderId := status.Joined.HolderId
-		reply.Joined = &holderId
+		reply.Joined, reply.Hosted = &holderId, status.Joined.Hosted
 	}
 	for _, candidate := range status.Candidates {
 		reply.Candidates = append(reply.Candidates, &urStorageJoinCandidate{Holder: candidate.HolderId, SafetyNumber: candidate.SafetyNumber,
 			Confirmed: candidate.Confirmed, Paired: candidate.ConfirmedBy == sidecar.StorageJoinConfirmedPaired,
-			Declined: candidate.Declined, Admitted: candidate.Admitted, Refused: candidate.Refused, Offline: candidate.Offline})
+			Declined: candidate.Declined, Admitted: candidate.Admitted, Refused: candidate.Refused, Offline: candidate.Offline, Hosted: candidate.Hosted})
 	}
 	return reply, nil
 }
@@ -196,7 +201,7 @@ func runUrStorageJoin(ctx context.Context, cli *urCli, network string, device st
 		return err
 	}
 	if reply.Joined != nil {
-		cli.printf("This device uses the network's store on %s.\n", *reply.Joined)
+		cli.printf("%s\n", reply.uses())
 		return nil
 	}
 	if candidate == nil {
@@ -224,7 +229,11 @@ func runUrStorageJoin(ctx context.Context, cli *urCli, network string, device st
 		if err != nil {
 			return fmt.Errorf("%w: %w", errUrNoTty, err)
 		}
-		fmt.Fprintf(tty, "Join the network's store on device %s.\n", candidate.Holder)
+		if candidate.Hosted {
+			fmt.Fprintf(tty, "Join the network's hosted storage, which device %s moved to first.\n", candidate.Holder)
+		} else {
+			fmt.Fprintf(tty, "Join the network's store on device %s.\n", candidate.Holder)
+		}
 		fmt.Fprintf(tty, "There, or on another device that store admits, run: ur approve device %s\n", reply.SidecarId)
 		fmt.Fprintf(tty, "Compare every digit with the safety number it shows.\n%s\n", sidecar.FormatSafetyNumber(candidate.SafetyNumber))
 		tty.Close()
@@ -253,6 +262,14 @@ func runUrStorageJoin(ctx context.Context, cli *urCli, network string, device st
 	if err != nil {
 		return err
 	}
-	cli.printf("This device uses the network's store on %s.\n", *joined.Joined)
+	cli.printf("%s\n", joined.uses())
 	return nil
+}
+
+// What a device that joined says of the store it uses.
+func (self *urStorageJoinReply) uses() string {
+	if self.Hosted {
+		return "This device uses the network's hosted storage. What it kept itself waits to move: ur storage migrate"
+	}
+	return fmt.Sprintf("This device uses the network's store on %s.", *self.Joined)
 }

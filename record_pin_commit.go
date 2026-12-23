@@ -19,6 +19,7 @@ func (self *recordPinHost) stage(ctx context.Context, reader *RecordReader, log 
 	out := NewBlobWriter(self.scratch, NewBlobBudget(0))
 	defer out.Abort()
 	gap := false
+	forked := map[Id]bool{}
 	source := func(emit mergeOrderVisit) error {
 		err := log.pinIndex.walk(ctx, func(row recordPinRow, writer bool) error {
 			next := mergeOrderRow{Writer: row.Id, Seq: row.Seq, Leaf: row.Leaf, Ordinal: row.Seq}
@@ -35,7 +36,13 @@ func (self *recordPinHost) stage(ctx context.Context, reader *RecordReader, log 
 				return emit(next)
 			}
 			if chain.seqLeafs[row.Seq] != row.Leaf {
-				return binary.Write(out, binary.BigEndian, recordPinFinding{Writer: row.Id, Fork: true})
+				// Neither a gap nor a fork can replace the head observed before it, as in RecordReader.pin.
+				forked[row.Id] = true
+				if err := binary.Write(out, binary.BigEndian, recordPinFinding{Writer: row.Id, Fork: true}); err != nil {
+					return err
+				}
+				next.Time = recordPinWriterKind
+				return emit(next)
 			}
 			return nil
 		})
@@ -48,7 +55,7 @@ func (self *recordPinHost) stage(ctx context.Context, reader *RecordReader, log 
 			}
 		}
 		for id, chain := range log.writerChains {
-			if chain.head > 0 {
+			if chain.head > 0 && !forked[id] {
 				row := mergeOrderRow{Time: recordPinWriterKind, Writer: id, Seq: chain.head, Leaf: chain.seqLeafs[chain.head], Ordinal: chain.head}
 				if err := emit(row); err != nil {
 					return err

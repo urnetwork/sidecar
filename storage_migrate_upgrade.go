@@ -6,7 +6,8 @@
 //	propose   at each limits answer, and as soon as this device has read its log under that tier, since a device that
 //	          starts hears of the plan before its log stands: the tier names the hosted store, this device still uses a
 //	          store it holds, an island or the network's, and either it founded that store's log, as api adopts a log
-//	          from its founder alone, and api holds no log of the network yet, or it is an Owner's device whose store
+//	          from its founder alone, and api holds no log of the network yet, an island only where no network store is
+//	          listed, which moves first (storage_join_hosted.go), or it is an Owner's device whose store
 //	          moved down before and api still holds that log's start. The move is recorded pending once, so the bar
 //	          shows it, and nothing moves until the person starts it
 //	repos     every repo the store's verified config names, the config repo first, listed again at the start and once
@@ -20,8 +21,9 @@
 //	withdraw  a tier that falls again before the log was handed over takes the pending proposal back: the store is
 //	          where the network's content belongs
 //
-// Incomplete: a further local store after the first, which joins the hosted log by a merge once its device is admitted
-// there, a join api has no route for yet; and a store another device founded, whose founder must hand it over.
+// An island whose network's hosted log is another store's joins that log and merges into it (storage_join_hosted.go).
+//
+// Incomplete: a store another device founded, whose founder must hand it over.
 
 package sidecar
 
@@ -46,7 +48,7 @@ func (self *Sidecar) proposeStoreUpgrade(ctx context.Context, engine *StorageMig
 	}
 	current := self.currentStoreRef()
 	if !storageRefHosted(current) {
-		if err := engine.withdrawUpgrades(); err != nil {
+		if err := engine.withdrawUpgrades(inUse); err != nil {
 			return nil, err
 		}
 		return self.proposeStoreDowngrade(ctx, engine, identity, current, inUse, initialized, state)
@@ -57,6 +59,10 @@ func (self *Sidecar) proposeStoreUpgrade(ctx context.Context, engine *StorageMig
 	proposal := storageMoveUpgradeProposal(identity.SidecarId, inUse, initialized, state)
 	if proposal == nil {
 		return nil, nil
+	}
+	if inUse.Mode == StorageModeIsland && !self.storageJoinIslandFirst() {
+		// the network store moves up first, and this island then merges into it (storage_join_hosted.go)
+		return nil, engine.withdrawPending(SidecarMigrationUpgrade)
 	}
 	recorded, err := engine.List()
 	if err != nil {
@@ -247,19 +253,34 @@ func (self *Sidecar) hostedConfigServed(ctx context.Context, signedGenesis []byt
 	return err == nil, err
 }
 
-// Takes back each upgrade no one started, its tier having fallen again.
-func (self *StorageMigrationEngine) withdrawUpgrades() error {
-	return self.withdrawPending(SidecarMigrationUpgrade)
+// Takes back each upgrade no one started, its tier having fallen again: the whole move up, and an island's merge into
+// the hosted log whose join never came about, this device still using that island (inUse).
+func (self *StorageMigrationEngine) withdrawUpgrades(inUse StorageStoreRef) error {
+	if err := self.withdrawPending(SidecarMigrationUpgrade); err != nil {
+		return err
+	}
+	migrations, err := self.List()
+	if err != nil {
+		return err
+	}
+	for _, migration := range migrations {
+		if !migration.Whole && migration.Reason == SidecarMigrationUpgrade && storageMoveSameRef(migration.Source, inUse) {
+			if err := self.withdrawMigration(migration); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
-// Takes back each move of reasons that no one started, the tier that named its destination having changed.
+// Takes back each whole move of reasons that no one started, the tier that named its destination having changed.
 func (self *StorageMigrationEngine) withdrawPending(reasons ...SidecarMigrationReason) error {
 	migrations, err := self.List()
 	if err != nil {
 		return err
 	}
 	for _, migration := range migrations {
-		if !slices.Contains(reasons, migration.Reason) || migration.State != SidecarMigrationPending || migration.LogHandedOver {
+		if !migration.Whole || !slices.Contains(reasons, migration.Reason) || migration.State != SidecarMigrationPending || migration.LogHandedOver {
 			continue
 		}
 		if err := self.withdraw(migration.MigrationId); err != nil {

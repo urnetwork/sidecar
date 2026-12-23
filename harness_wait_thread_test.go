@@ -13,8 +13,9 @@ import (
 )
 
 // Make the store and the ordinary test gate observe one original action.
-func harnessTestParkedThread(t *testing.T, drop bool) {
+func harnessTestParkedThread(t *testing.T, outcome HarnessParkedOutcome, tainted bool) {
 	t.Helper()
+	drop := outcome == HarnessParkedWithdrawn
 	store, _ := newThreadTestStore(nil)
 	approval := newHarnessApprovalWorld(t, nil)
 	request := approval.request(t)
@@ -27,6 +28,11 @@ func harnessTestParkedThread(t *testing.T, drop bool) {
 	})
 	approval.gate.runs = world.runs
 	agent := world.agent(t, nil).(*harnessAgent)
+	if tainted {
+		if err := agent.Run().Taint(t.Context(), RunTaintUntrustedData); err != nil {
+			t.Fatal(err)
+		}
+	}
 	log := harnessCollect(t, agent)
 	world.router.script(harnessToolsCall([3]string{"send", spec.Name, "{}"}), harnessTextCall("Waiting."), harnessTextCall("Complete."))
 	harnessPromptIdle(t, agent, "send a note")
@@ -76,7 +82,11 @@ func harnessTestParkedThread(t *testing.T, drop bool) {
 			t.Fatalf("dropping the call canceled %v, not its request %s", canceled, view.ApprovalId)
 		}
 	}
-	approval.approvals.decide(view.ApprovalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusApproved)
+	decision, evidence, effects := ApprovalStatusApproved, "approved, and the action ran", 1
+	if outcome == HarnessParkedDenied {
+		decision, evidence, effects = ApprovalStatusDenied, "the request was denied", 0
+	}
+	approval.approvals.decide(view.ApprovalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, decision)
 	ended := log.until(t, HarnessEventCallResumed)
 	result := ended[len(ended)-1].ParkedCall()
 	agent.parkedWorkers.Wait()
@@ -89,18 +99,25 @@ func harnessTestParkedThread(t *testing.T, drop bool) {
 		if result.Outcome != HarnessParkedWithdrawn || approval.effect.count() != 0 || thread.State != ThreadStateDropped {
 			t.Fatalf("withdrawn result %+v, effect count %d, thread %+v", result, approval.effect.count(), thread)
 		}
-	} else if result.Outcome != HarnessParkedRan || approval.effect.count() != 1 || thread.State != ThreadStateFinished ||
-		thread.Close == nil || thread.Close.Evidence != ThreadEvidenceSettled || thread.Close.Text != "approved, and the action ran" {
+	} else if result.Outcome != outcome || approval.effect.count() != effects || thread.State != ThreadStateFinished ||
+		thread.Close == nil || thread.Close.Evidence != ThreadEvidenceSettled || thread.Close.Text != evidence {
 		t.Fatalf("settled result %+v, effect count %d, thread %+v", result, approval.effect.count(), thread)
 	}
 }
 
 // A late approval after Drop cannot reserve a use.
 func TestHarnessParallelParkedThreadDrop(t *testing.T) {
-	harnessTestParkedThread(t, true)
+	harnessTestParkedThread(t, HarnessParkedWithdrawn, false)
 }
 
 // One approval closes one thread even after repeated end observations.
 func TestHarnessParallelParkedThreadApproved(t *testing.T) {
-	harnessTestParkedThread(t, false)
+	harnessTestParkedThread(t, HarnessParkedRan, false)
+}
+
+// A denial settles the call too, so nothing waits for the person any more, also where the run was tainted.
+func TestHarnessParallelParkedThreadDenied(t *testing.T) {
+	for _, tainted := range []bool{false, true} {
+		harnessTestParkedThread(t, HarnessParkedDenied, tainted)
+	}
 }
