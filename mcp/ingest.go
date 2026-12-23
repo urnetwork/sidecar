@@ -423,14 +423,9 @@ func (self *Ingest) saveRunWithLock(run *ingestRun) {
 	if err != nil {
 		return
 	}
-	if run.fileIdsDirty {
-		run.saveFileIdsWithLock(store, self.settings.RestoreManifestByteCount)
-	}
-	if err := run.saveCheckpointWithLock(store, self.settings.IngestStateByteCount); err != nil {
+	if err := run.saveWithLock(store, self.settings.RestoreManifestByteCount, self.settings.IngestStateByteCount); err != nil {
 		self.log.Warningf("[ingest]a run's state was not written: %s", err)
-		return
 	}
-	run.dirty = false
 }
 
 // Counts a gap on the run's file, where it occurred, and, for a gap that can hide a change, tells the restore point its
