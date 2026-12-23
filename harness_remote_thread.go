@@ -93,6 +93,10 @@ func (self *HarnessRemoteSession) managedRow(ctx context.Context, agent Id) (*Ha
 	}
 	response, err := self.exchange(ctx, cmd)
 	if err != nil {
+		if self.down() {
+			// the text comes after this answer, so none of it was sent
+			return nil, &harnessRemoteUnsent{err: err}
+		}
 		return nil, err
 	}
 	var row HarnessManageAgent

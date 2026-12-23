@@ -253,6 +253,20 @@ func TestHarnessRemoteControlLinkFollowsConfig(t *testing.T) {
 	}
 }
 
+// Ends a link as something is written to it.
+type testRemoteControlCut struct {
+	cut func() error
+}
+
+func (self *testRemoteControlCut) write(*enclaveStreamWrite) (int, error) {
+	self.cut()
+	return 0, ErrHarnessRpcClosed
+}
+
+func (self *testRemoteControlCut) finish() error {
+	return nil
+}
+
 // DUE-19 to DUE-25. What a person does on a host whose link is down dials it
 // first, or says that the host can't be reached and nothing was sent, and an
 // answer the host gave stands when the link ends after it. A lost right
@@ -325,12 +339,36 @@ func TestHarnessRemoteControlActsOnEndedLink(t *testing.T) {
 		t.Fatalf("an act once the host is back: %v after %d dials", err, count.Load())
 	}
 
+	// A link that ends as a prompt begins, or while it asks the host which run its agent has, carried none of it either.
+	live := func() *HarnessRemoteSession {
+		view.link.host.lock.Lock()
+		defer view.link.host.lock.Unlock()
+		return view.link.host.link
+	}
+	began := live()
+	began.codec.Close()
+	if _, err := began.ManageAgent(t.Context(), agentId, HarnessRpcPrompt, "Go on."); !errors.Is(err, ErrHarnessRpcRefused) ||
+		!errors.Is(view.unsent(t.Context(), err), ErrHarnessRemoteReconnecting) {
+		t.Fatalf("a prompt whose link had just ended: %v", err)
+	}
+	if _, err := act("manage", `{}`); err != nil || count.Load() != 5 {
+		t.Fatalf("an act after that: %v after %d dials", err, count.Load())
+	}
+	asked := live().codec
+	asked.link.(*sshDeviceLink).transmit = &testRemoteControlCut{cut: asked.Close}
+	if _, err := act("command", command); !errors.Is(err, ErrHarnessRemoteReconnecting) || count.Load() != 5 {
+		t.Fatalf("a prompt whose link ended as it asked for the agent's run: %v after %d dials", err, count.Load())
+	}
+	if _, err := act("manage", `{}`); err != nil || count.Load() != 6 {
+		t.Fatalf("an act after that: %v after %d dials", err, count.Load())
+	}
+
 	end()
 	devices.local.active = func() bool { return false }
 	if view.answered(t.Context()) {
 		t.Fatal("an answer was given after the right to it ended")
 	}
-	if _, err := act("launch", launch); !errors.Is(err, ErrHarnessRpcRefused) || count.Load() != 4 || len(host.harness.Agents()) != 1 {
+	if _, err := act("launch", launch); !errors.Is(err, ErrHarnessRpcRefused) || count.Load() != 6 || len(host.harness.Agents()) != 1 {
 		t.Fatalf("a launch without the right to it: %v after %d dials", err, count.Load())
 	}
 }
