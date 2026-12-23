@@ -195,7 +195,11 @@ func TestTemplateReviewIsTheAgentsOwn(t *testing.T) {
 		t.Fatalf("a hold reads as money spent: %d left of %d", left, run.approval.RunBudget.Amount)
 	}
 	judged := &templateAgentJudgedWork{templateAgentTestWork: work}
-	run.work, run.approval.Agents[0].Reviewer.Choice = judged, "auto"
+	run.work = judged
+	// the runner's own reading of the approval, whose card the agent's test world has off
+	approved := *run.approval
+	approved.Agents = []*ProgramStandingAgent{{Name: "fixer", Model: harnessTestModel, Reviewer: ProgramStandingReviewer{Choice: "auto"}}}
+	run.approval = &approved
 	judged.held = func() int { return ledger.holds() }
 	result, err := run.run(ctx)
 	if err != nil || result.attempts != 2 || result.review.failed() || result.review == nil || result.tree["api/user.go"] != "fixed" {
