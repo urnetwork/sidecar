@@ -52,6 +52,18 @@ type ProviderKeySettings struct {
 	AnswerMaxByteCount              int
 	AnswerToolCallMaxCount          int
 	AnswerToolArgumentsMaxByteCount int
+
+	// What one image may count for in the most a call can cost: 16,384 tokens, since a provider counts it by its size on
+	// the page and not its bytes.
+	ImageTokenMaxCount int
+	// This device's file of what each key cost this month and the last: at most 256 KiB.
+	MeterMaxByteCount int
+	// How often a device that spends tells the person's others its month's total, and asks for theirs: a minute (§56.6);
+	// the most a call waits for theirs, 5 s; one such total, at most 1 KiB; and how many are read for a key, 64.
+	ShareInterval     time.Duration
+	ShareTimeout      time.Duration
+	ShareMaxByteCount int
+	ShareMaxCount     int
 }
 
 // §56's values.
@@ -80,5 +92,11 @@ func DefaultProviderKeySettings() *ProviderKeySettings {
 		AnswerMaxByteCount:              64 * 1024 * 1024,
 		AnswerToolCallMaxCount:          128,
 		AnswerToolArgumentsMaxByteCount: 1024 * 1024,
+		ImageTokenMaxCount:              16_384,
+		MeterMaxByteCount:               256 * 1024,
+		ShareInterval:                   time.Minute,
+		ShareTimeout:                    5 * time.Second,
+		ShareMaxByteCount:               1024,
+		ShareMaxCount:                   64,
 	}
 }
