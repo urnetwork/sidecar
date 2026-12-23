@@ -541,6 +541,51 @@ type RecordAuthView interface {
 	Vault(memberId Id) (Id, bool)
 }
 
+// One answer of a state's rows about a position it keeps no state for (record_auth_past.go).
+type recordPastAnswer int
+
+const (
+	recordPastUnknown recordPastAnswer = iota
+	recordPastNo
+	recordPastYes
+)
+
+func (self recordPastAnswer) String() string {
+	switch self {
+	case recordPastNo:
+		return "no"
+	case recordPastYes:
+		return "yes"
+	}
+	return "unknown"
+}
+
+// What the rows say a sidecar held in a vault at a past position.
+type recordPastRight struct {
+	writes   recordPastAnswer
+	deposits recordPastAnswer
+	receipts recordPastAnswer
+	// whether the log is its own member's vault now, which that member's devices alone write programs, keys and
+	// membership into (RECORD.md section 6.3)
+	ownVault recordPastAnswer
+}
+
+// Whether the rows say it held no right of any kind.
+func (self recordPastRight) none() bool {
+	return self.writes == recordPastNo && self.deposits == recordPastNo && self.receipts == recordPastNo
+}
+
+// It held no right of any kind.
+func recordPastNone() recordPastRight {
+	return recordPastRight{writes: recordPastNo, deposits: recordPastNo, receipts: recordPastNo}
+}
+
+// A state that can say what its rows hold of a position it keeps no state for. The config log's does; a stand-in that
+// does not leaves such a position unjudged, as before.
+type recordPastRights interface {
+	vaultRightAt(logId Id, sidecarId Id, position uint64) recordPastRight
+}
+
 // The state a sidecar reads until TEAM's and ACL's states bind RecordAuthView: no pin, no key, no right and no log,
 // so every check that asks it refuses.
 type RecordAuthUnavailable struct{}
