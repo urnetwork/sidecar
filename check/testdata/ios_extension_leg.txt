@@ -168,7 +168,7 @@ evs_directory.go
 evs_drop_payload.go
 evs_epoch.go
 evs_epoch_read.go
-evs_format_extension.go
+evs_format_admitted.go
 evs_format_settings.go
 evs_git_delta.go
 evs_git_object.go
@@ -178,7 +178,6 @@ evs_key.go
 evs_log_reply.go
 evs_log_transcript.go
 evs_merkle.go
-evs_mirror_host_extension.go
 evs_mirror_layout.go
 evs_moved_statement.go
 evs_name.go
@@ -302,6 +301,7 @@ mls_secrettree.go
 mls_treekem.go
 mls_treemath.go
 monitor.go
+pairing_statement.go
 protocol/acl.pb.go
 protocol/attest.pb.go
 protocol/config.pb.go
@@ -358,6 +358,7 @@ record_receipt.go
 record_redact.go
 record_redact_entropy.go
 record_redact_rules.go
+record_redacted.go
 record_route.go
 record_run.go
 record_seal.go
@@ -405,6 +406,7 @@ scrub_history_reads.go
 scrub_list.go
 scrub_live.go
 scrub_match.go
+scrub_progress.go
 scrub_rules.go
 scrub_settings.go
 scrub_sidecar_off.go
@@ -415,6 +417,7 @@ service_tls.go
 service_tls_connect.go
 settings.go
 settings_connect.go
+settings_evs_upkeep.go
 settings_leg_ios.go
 settings_leg_other.go
 settings_mcp.go

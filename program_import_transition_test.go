@@ -35,6 +35,11 @@ func (self *importTransitionFixture) Now() time.Time {
 	return time.Unix(1, 0)
 }
 
+// A wake's wait is bounded by the wall, as a device's is.
+func (self *importTransitionFixture) AfterFunc(delay time.Duration, function func()) (stop func() bool) {
+	return time.AfterFunc(delay, function).Stop
+}
+
 // Observe a stable intermediate phase from every provider call. A second message
 // must stop before it can make any provider call of its own.
 func (self *importTransitionFixture) observe(ctx context.Context, event, phase string) {
@@ -53,7 +58,7 @@ func (self *importTransitionFixture) observe(ctx context.Context, event, phase s
 
 // A synthetic approved installation and its enrolled billing identity.
 func (self *importTransitionFixture) stopped() *ProgramImportSession {
-	s := &ProgramImportSession{id: NewId(), snapshot: ProgramSha256{1}, approved: 1_000_000_000, clock: self, runtime: self, limits: DefaultEnclaveTierLimits(), phase: "stopped"}
+	s := &ProgramImportSession{id: NewId(), snapshot: ProgramSha256{1}, approved: 1_000_000_000, clock: self, runtime: self, limits: DefaultEnclaveTierLimits(), wakeTimeout: time.Minute, phase: "stopped"}
 	self.session = s
 	self.charges = &ProgramImportCharges{
 		MemberId: NewId(), ProgramId: NewId(), BillingAgentId: NewId(), EnclaveId: s.id, Snapshot: s.snapshot,

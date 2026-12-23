@@ -252,6 +252,10 @@ func (self *ProgramScheduler) templateDeadline(ctx context.Context, start *Progr
 	case err == nil && standing.Deadline != nil:
 		limit = time.Duration(standing.Deadline.DefaultMinutes) * time.Minute
 	}
+	if start.Version != nil && start.Version.Program != nil && start.Version.Program.Template != nil && start.Version.Program.Template.Id == "evals" {
+		// hundreds of agents' runs, whose number the approval's budget bounds (§41.19)
+		limit = max(limit, self.Standing.program.templateEval().Timeout)
+	}
 	if limit <= 0 {
 		return time.Time{}, ErrProgramStandingNotCovered
 	}
@@ -406,9 +410,14 @@ func (self *ProgramSettings) runTemplateWorkspace(ctx context.Context, start *Pr
 	if source, ok := work.(interface{ history() templateObjectReader }); ok {
 		run.objects = source.history()
 	}
+	if program.Template.Id == "evals" {
+		// it measures rules and fixes nothing, so it has reports in place of findings (§41.19)
+		return self.runTemplateEvaluation(ctx, start, run, work)
+	}
 	run.evidence = run.cell.Measurement()
 	// the default branch's own tree, whichever branch the run starts from
 	main := maps.Clone(run.guard.base)
+	run.main = main
 	if start.delivery != nil {
 		held, err := start.delivery.begin(ctx, run, work)
 		if err != nil {

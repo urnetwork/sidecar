@@ -2182,6 +2182,8 @@ type recordBodySelection struct {
 	selects      func(entry *RecordReadEntry) bool
 	// Takes each body as it opens, the newest entry's first. The reader keeps none: its entry stays deferred.
 	visit func(entry *RecordReadEntry) error
+	// Fetches the newest entry's body first, so a fetch that runs out of time has kept what the person saw last.
+	newest bool
 }
 
 // Fetches the bodies of logId's deferred entries that match selects, nil for every one (DESIGN-COMPUTE §24.5, §24.7):
@@ -2309,7 +2311,7 @@ func (self *RecordReader) fetchBodiesWithLock(ctx context.Context, streams Recor
 		}
 		return pendings
 	}()
-	if selection.visit != nil {
+	if selection.visit != nil || selection.newest {
 		slices.Reverse(pendings)
 	}
 	if binding, ok := streams.(recordBodyReadStreams); ok && 0 < len(pendings) {

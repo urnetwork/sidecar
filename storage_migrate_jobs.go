@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The person's acts on this device's migrations, each run as a job that outlives its call (§5.8's storage.migrate;
 // §18.5's Migrations(); §11.13.1's driver, resume and bar rows; D-CORE-22, D-SDK-33): one set of rules, which ur
@@ -249,7 +249,7 @@ func storageJobRefused(code string, message string) error {
 // into its destination, a clashed one with every clash answered or a paused or killed one resumed, a review approved;
 // each runs as a job on the holder, which answers its record at once.
 func storageHeldMigrate(ctx context.Context, driver *StorageMigrateDriver, holderId Id, held *SidecarMigration, named string, origin SidecarActOrigin) (*StorageMigrationJobState, error) {
-	if err := held.wholeRefusal(); err != nil {
+	if err := held.heldRefusal(); err != nil {
 		return nil, err
 	}
 	migrationId := held.MigrationId

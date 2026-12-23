@@ -85,6 +85,7 @@ var testEnclaveValues = map[protoreflect.Name][]string{
 		"3 ENCLAVE_STOP_CAUSE_BALANCE", "4 ENCLAVE_STOP_CAUSE_LOSS", "5 ENCLAVE_STOP_CAUSE_KEEPER",
 		"6 ENCLAVE_STOP_CAUSE_AGE",
 	},
+	"EnclaveOfflineInput": {"0 ENCLAVE_OFFLINE_INPUT_UNSPECIFIED", "1 ENCLAVE_OFFLINE_INPUT_NONE", "2 ENCLAVE_OFFLINE_INPUT_TAKEN"},
 }
 
 // A field as listed: number, name, then its message's or enum's name or its kind, "repeated " first for a list.

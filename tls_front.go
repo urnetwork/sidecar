@@ -36,7 +36,9 @@
 // name the source lists beside the network's own, presenting the certificate installed for it on this device's key,
 // and for a custom name with none, or one past its not_after, it fails the handshake with unrecognized_name: never the
 // self-signed leaf and never the network's wildcard, which name another host. It keeps its registration's lists in
-// step through UpdateTls: the ALPN ids its mode and pending challenges give, each custom name from its certificate's
+// step through UpdateTls: the ALPN ids its mode and pending challenges give, the endpoint's name under each of the
+// network's aliases, which tlsedge's Find reaches only where a registration lists it and which the sockets service
+// keeps for a device whose certificate names the alias's pair (TLS-M6-03), each custom name from its certificate's
 // install until not_after less CertifiedMargin or until the source drops it (its row no longer custom_issued), and
 // each name it answers TLS-ALPN-01 for under a claim (SetCustomAlpnChallenge), sending a change at once.
 //
@@ -303,8 +305,8 @@ func (self *TlsFrontSettings) validate() error {
 type TlsFrontTarget struct {
 	// The registration's name, tls/<port>/<host> (§9.4).
 	Name string
-	// The DNS names visitors reach it by, lowercase: <host>.<net>.<root>, or <net>.<root> for @, and each live
-	// alias's (§13.5). A hello's SNI is one of them, or the front refuses it.
+	// The DNS names visitors reach it by, lowercase: <host>.<net>.<root>, or <net>.<root> for @, then each live
+	// alias's (§13.5), as tlsPublishServerNames orders them. A hello's SNI is one of them, or the front refuses it.
 	ServerNames []string
 	// The signed registration's AppMode (§9.5): "http", the default, or "raw".
 	AppMode string
@@ -746,11 +748,13 @@ func (self *TlsFront) customCertificate(serverName string, now time.Time) *tls.C
 	return entry.Certificate
 }
 
-// What the registration should list at now (17.2.10): the mode's ALPN ids, each custom name with a certificate whose
-// not_after is past now plus CertifiedMargin, sorted, and each pending custom challenge with its claim, sorted by name.
+// What the registration should list at now (17.2.10): the mode's ALPN ids, the endpoint's name under each alias and each
+// custom name with a certificate whose not_after is past now plus CertifiedMargin, sorted, and each pending custom
+// challenge with its claim, sorted by name.
 // The time the custom list next changes by the clock alone, zero for never.
 func (self *TlsFront) update(now time.Time) (*TlsFrontUpdate, time.Time) {
-	update := &TlsFrontUpdate{Alpn: self.ListenSettings().Alpn}
+	// after the network's own name, which needs no listing
+	update := &TlsFrontUpdate{Alpn: self.ListenSettings().Alpn, CertifiedNames: slices.Clone(self.target.ServerNames[1:])}
 	next := time.Time{}
 	if self.custom != nil {
 		for _, entry := range self.custom.CustomCertificates() {
@@ -765,9 +769,9 @@ func (self *TlsFront) update(now time.Time) (*TlsFrontUpdate, time.Time) {
 				}
 			}
 		}
-		slices.Sort(update.CertifiedNames)
-		update.CertifiedNames = slices.Compact(update.CertifiedNames)
 	}
+	slices.Sort(update.CertifiedNames)
+	update.CertifiedNames = slices.Compact(update.CertifiedNames)
 	nameClaimSeqs := func() map[string]uint64 {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()

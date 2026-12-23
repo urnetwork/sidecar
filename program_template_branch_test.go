@@ -18,6 +18,9 @@ import (
 	"time"
 )
 
+// When the tests' branches are committed, a time git can write.
+var templateTestCommitted = time.Unix(1_797_206_400, 0)
+
 // One stored object.
 type templateTestObject struct {
 	kind    string
@@ -215,7 +218,7 @@ func TestTemplateBranchHoldsTheRunsChangeAlone(t *testing.T) {
 	delete(candidate, "web/page.ts")
 	clientId := NewId()
 	built, err := repository.reader().build(ctx, &templateCommit{branch: "ur/guardrails/20261214", base: base, files: files, candidate: candidate,
-		message: "Guardrails: 3 fixes", name: "Guardrails", clientId: clientId, now: time.Unix(1_797_206_400, 0)})
+		message: "Guardrails: 3 fixes", name: "Guardrails", clientId: clientId, now: templateTestCommitted})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +255,7 @@ func TestTemplateBranchRefusesAGuestThatLies(t *testing.T) {
 	candidate := maps.Clone(files)
 	candidate["api/user.go"] = "fixed\n"
 	commit := func(files map[string]string) error {
-		_, err := repository.reader().build(ctx, &templateCommit{branch: "ur/guardrails/20261214", base: base, files: files, candidate: candidate, message: "fix", name: "Guardrails"})
+		_, err := repository.reader().build(ctx, &templateCommit{branch: "ur/guardrails/20261214", base: base, files: files, candidate: candidate, message: "fix", name: "Guardrails", now: templateTestCommitted})
 		return err
 	}
 	// the checks saw another text of a changed file than the base commit has
@@ -315,7 +318,7 @@ func TestTemplateBranchCarriesWhatTheHostLacks(t *testing.T) {
 	base := repository.commit(t, files)
 	first := maps.Clone(files)
 	first["api/user.go"] = "first\n"
-	built, err := repository.reader().build(ctx, &templateCommit{branch: "ur/guardrails/20261214", base: base, files: files, candidate: first, message: "one", name: "Guardrails"})
+	built, err := repository.reader().build(ctx, &templateCommit{branch: "ur/guardrails/20261214", base: base, files: files, candidate: first, message: "one", name: "Guardrails", now: templateTestCommitted})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -325,7 +328,7 @@ func TestTemplateBranchCarriesWhatTheHostLacks(t *testing.T) {
 	second := maps.Clone(first)
 	second["web/page.ts"] = "second\n"
 	again, err := repository.reader().build(ctx, &templateCommit{branch: "ur/guardrails/20261214", old: built.branch.Head, unpushed: built.commits,
-		base: base, files: files, candidate: second, contained: true, message: "two", name: "Guardrails"})
+		base: base, files: files, candidate: second, contained: true, message: "two", name: "Guardrails", now: templateTestCommitted})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -347,7 +350,7 @@ func TestTemplateBranchCarriesWhatTheHostLacks(t *testing.T) {
 		t.Fatalf("the host's earlier commit holds %v", held)
 	}
 	if _, err := repository.reader().build(ctx, &templateCommit{branch: "ur/guardrails/20261214", old: built.branch.Head, unpushed: []string{base},
-		base: base, files: files, candidate: second, contained: true, message: "two", name: "Guardrails"}); !errors.Is(err, ErrProgramInvalid) {
+		base: base, files: files, candidate: second, contained: true, message: "two", name: "Guardrails", now: templateTestCommitted}); !errors.Is(err, ErrProgramInvalid) {
 		t.Fatalf("commits that don't end at the branch's head: %v", err)
 	}
 }

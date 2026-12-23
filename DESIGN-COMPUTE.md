@@ -1310,6 +1310,8 @@ A TEE provider enters the catalog when it meets every eligibility rule E1-E7, or
 
 **E7 is read per model.** The provider's hourly catalog read (§9.6) counts each TEE model's instances, and stands for G-PROV-any's count each 90 days (§4.7). A model with fewer than 2 stays in the catalog, marked `unavailable` with its reason (§6.6.1's `InferCatalogModel` field 29): a device lists it with that reason and refuses it, the broker grants it no new hold, and calls already admitted end as they would. The provider's other models are untouched, no call moves to another provider, and the provider fails E7 as a whole only when no model of its it lists has 2. A page stands while a listed model is marked (§14.7), and the first read that counts 2 again takes the mark away. A read that gives no count, or fails, changes nothing. A model's direct row has no E7: N1-N5 ask no count. A device that meets a reason it does not know refuses the model too.
 
+**Chutes' read.** Each hour `compute_provider_prices` reads two public answers of Chutes', with no key: the model list (`llm.chutes.ai/v1/models`) and the count of each chute's active instances (`api.chutes.ai/chutes/utilization`). Only a model the list marks `confidential_compute` is read, by its `chute_id` and under the name its `id` gives (§6.3), at the list's dollars a million tokens, with the label AP and its serving code unmeasured; it enters the catalog only where the signed policy pins that name to that `chute_id`. A cached price the list omits is the input price, never free. A model takes the effort `off` alone until a capture says which levels Chutes takes. A list that is not whole, or a confidential model of it that does not read, refuses the read, so the hour keeps the last one; a count that does not read leaves the prices standing and says nothing of E7. The names of the chute's id, the prices and the instance count in those answers are settings with no default: until G-PROV-chutes' capture of the live answers gives them, the read refuses and no Chutes model is listed from it.
+
 | Label | Meaning | Who sees what |
 |---|---|---|
 | **A1** `tee` | E1-E4 hold, and every piece of code inside the TEE that handles plaintext is measured and pinned, so the provider cannot change what reads a request without changing the evidence | the miner is outside the boundary unless it mounts a physical attack (§2.6); the provider company is outside too |
@@ -2126,8 +2128,10 @@ name          <provider>-<model>-<effort>, lowercase: one namespace for every mo
               "/", "_", ":" and spaces made "-"; runs of "-" collapsed; only [a-z0-9.-] kept; a provider's own
               marks stay, as Chutes' "-tee", but a TEE mark (the word tee, tdx or confidential) is dropped from a
               model labeled none, whose name must not claim what its label denies (SayGM's "-tee" models,
-              Q-PROV-8); where two ids still give one name, the policy names one of them (§5.4), and a device
-              refuses a catalog in which two entries share a name
+              Q-PROV-8); where the id is no name, as Chutes' chute_id, the provider's public name for the model is
+              normalized in its place, and the signed policy pins that name to the id (§5.4), so a row whose name
+              and id it does not pin together is left out; where two ids still give one name, the policy names one
+              of them (§5.4), and a device refuses a catalog in which two entries share a name
   effort      off | minimal | low | medium | high | xhigh | max: OpenAI's levels, its none written off, since
               none is also a label (§4.3), a floor and an egress mode, and a request's none read as off; every
               provider's levels map into these ([Rpt:bt] all_inference_providers.md), mapped by the router onto
@@ -4787,7 +4791,7 @@ This section designs enclaves (CO-5, CO-7): what one is, what a provider must of
 
 A room requires the signed provider pins of §5.4 before creation. A match does not qualify any attestation. The provider sees only the launch inputs in §11.7 and the existing Cathedral disclosure still applies.
 
-**Launch exception (CO-143, QD-1632, QD-1769).** For launch, QD-1632 on 2 December clarified “Own cloud + Cathedral as offered”. A person may use their own Google Cloud or AWS account, or choose Cathedral. Only Cathedral gets broker orchestration and charging at launch. The shared work Cathedral needs proceeds. Entry 28 item 4 (QD-1632, QD-1633, QD-1689) supersedes QD-1484 for other Bittensor enclave providers. Their adapters, GPU enclaves and limits, reference provider, gate suite, A2 custody label and Bittensor indexer placement wait for a written provider commitment. Its rooms on the dedicated host are containers sharing one SEV-SNP guest across networks. Rooms restart with the host. No room has an individual attestation. URnetwork’s account key and Cathedral can read all contents. There is no new provider gate for this offering. While command access exists, give it no TEE assurance label. On the create sheet, label, Bot page, trust page and disclosures say “Cathedral: URnetwork and Cathedral can run commands inside”. This is an exception to I-2 and D-TRUST-4. For the mail indexer, disclose that URnetwork’s account key and Cathedral can read indexed mail, including password resets. The indexer gets no plan login. See [the owner’s choices](design/reports/Cathedral%20enclave%20integration.md#what-the-owner-decided).
+**Launch exception (CO-143, QD-1632, QD-1769).** For launch, QD-1632 on 2 December clarified “Own cloud + Cathedral as offered”. A person may use their own Google Cloud or AWS account, or choose Cathedral. Only Cathedral gets broker orchestration and charging at launch. The shared work Cathedral needs proceeds. Entry 28 item 4 (QD-1632, QD-1633, QD-1689) supersedes QD-1484 for other Bittensor enclave providers. Their adapters, GPU enclaves and limits, reference provider, gate suite, A2 custody label and Bittensor indexer placement wait for a written provider commitment. Its rooms on the dedicated host are containers sharing one SEV-SNP guest across networks. Rooms restart with the host. No room has an individual attestation. URnetwork’s account key and Cathedral can read all contents. There is no new provider gate for this offering. While command access exists, give it no TEE assurance label. On the create sheet, label, Bot page, trust page and disclosures say “Cathedral: URnetwork and Cathedral can run commands inside”. This is an exception to I-2 and D-TRUST-4. The disclosure names a risk, not a way in: the product never runs a command over Cathedral's exec channel. A person's and an agent's commands go over the room's own SSH (§12), so the channel needs no disclosure of its own. For the mail indexer, disclose that URnetwork’s account key and Cathedral can read indexed mail, including password resets. The indexer gets no plan login. See [the owner’s choices](design/reports/Cathedral%20enclave%20integration.md#what-the-owner-decided).
 
 Use the cpu-2 and cpu-4 sizes and request 64 GiB of disk. Pilot on test data in staging. Rotate the account key and keep the replacement in the vault. Under the dated exception to CO-32, pay the dedicated host in USD at launch and agree a written date to move to gamma. Use per-second or per-minute billing where offered until measured use favors a reservation. Show which public terms apply and seek a signed agreement after merge. §4.7’s requirements for TEE inference and §4.3.1’s custody checks do not grant these rooms an attestation.
 
@@ -5028,6 +5032,8 @@ After a crash the creator device can resume the confirmed cloud stack by its rec
 
 **A fresh boot (QD-1542, QD-1840).** Each restart needs fresh bootstrap data and an invite. Limit `compute.instances.setMetadata` to the stack’s own instances. Use `ec2:ModifyInstanceAttribute` for user data only while stopped and within the scope in §11.3. Verify both scopes at M8’s entry. On AWS, use exactly three newline-terminated user data lines, `ur-bootstrap=<B base64url>`, `ur-nonce=<nonce base64url>` and `ur-invite=<invite>`. The invite is printable ASCII. Use the same three names for GCP attributes. Reject the entire input if a key is missing, repeated or unknown.
 
+**An own-cloud enclave the person did not name.** An agents' enclave made with no name is called by its cloud and the last eight hex digits of its stack's id, such as `gcp-5f0c91ab`. Those digits are drawn at random; the id's first are the minute it was made in, by which two enclaves made together would take one name and the second be refused.
+
 **An own-cloud enclave's restart (ENC-6, SCOPE-4).** Every start of the VM is the next incarnation, so the person's Start of a stopped enclave is a restart, and Start of one that runs does nothing. In order: write the next number, B and nonce to the stack record beside the incarnation they replace; ask for kind 19 naming that number; revoke the incarnation that ran, as Stop does (§11.11), under the person's confirmed act; stop the VM, replace its B, nonce and invite together, and start it; then take the first incarnation's path, from the boot line to the settings. An indexer enclave's designation names the enclave, so it is not signed again. Rules:
 
 - **Who.** The device that made the stack, since it alone holds what the evidence is checked by (QD-1669). Where the log wants more than its confirmed signature for the revocation, stop with the VM untouched and answer `CLOUD_REVOKE_FIRST`.
@@ -5044,7 +5050,7 @@ After a crash the creator device can resume the confirmed cloud stack by its rec
 
 The release says what its image measures to on Google Cloud in `enclave-measurements.json`, format 2, a file `SHA256SUMS` lists beside `ur-cloud-images.json` and so under both release keys: the release's version and commit, the enclave image's digest, the payload root hash, Google's certificates that a VM's evidence chains to, and for each machine type its vCPU count, its CPU type and its registers, RTMR0 to 3 on TDX or the vTPM's PCRs with their events on SEV-SNP. An enclave is admitted only where the row for its machine type and the matched profile hold the same registers. The build's local report of the same name is format 1 and is refused.
 
-A device with no source of a release's signed files makes no enclave on Google's SEV-SNP machines, nor one whose image the policy pins for those alone: it says so before a VM exists. No production build has a source: no release publishes the file, its registers wait for boots on real `n2d` and `c3` machines, and the ML-DSA-87 release key is pinned nowhere. Where a device has a source, it holds AWS's and Google's TDX enclaves to the release too; without one those two are checked against the policy alone, as before.
+A device with no source of a release's signed files makes no enclave on Google's SEV-SNP machines, starts none again there and moves none to a newer image, nor makes one whose image the policy pins for those alone: it says so before anything is asked of the cloud. No production build has a source: no release publishes the file, its registers wait for boots on real `n2d` and `c3` machines, and the ML-DSA-87 release key is pinned nowhere. Where a device has a source, it holds AWS's and Google's TDX enclaves to the release too; without one those two are checked against the policy alone, as before.
 
 **A Google Cloud plan's price (2026-12-22; QD-1541, QD-2195).** The device reads Compute Engine's SKUs from the Billing Catalog with the person's own sign-in, when a plan first needs them, and keeps the result in memory for a day, bound to that project; an ended sign-in leaves it readable and starts no read. A price is the machine's vCPUs and memory, on an enclave the confidential fee on both, and the data disk, at list price; the boot disk, traffic and discounts are not in it, as they are not in AWS's table. Each part needs exactly one on-demand SKU for the region with one flat price in US dollars. Where one is missing, doubled, tiered or in another unit, the plan shows no price rather than a partial one, and a catalog that cannot be read is asked again after a minute. An approval that showed a price is refused once the price has changed, and where it can no longer be checked the device asks the person to sign in to Google again. The SKUs are found by their published names, which the release's settings hold; the confidential fees' names were not checked against the live catalog, and a wrong one gives no price. The comparison of Google's regions stays unavailable (QD-2178).
 
@@ -5386,6 +5392,8 @@ origin       5 before an exec of ur harness rpc, the origin@ur.io request: a §6
 The server takes keys through `VerifiedPublicKeyCallback`, which runs only after the client has proved it holds the key, and does checks 1 to 3 there, never in `PublicKeyCallback` (CVE-2024-45337: that callback's key may not be the one that authenticates). x/crypto/ssh's advisories cluster in every authentication callback, `VerifiedPublicKeyCallback`'s source-address handling included (CVE-2026-46595), so the module pins v0.59.0 or later and §18 fuzzes the server. Public keys are used, rather than a Tailscale-style "none" login on the overlay's identity alone, because the server must tie a login to a registered key and its flow both.
 
 **Amended by the owner 2026-11-25 (QD-1418, the plan's reading).** How does one of the person's own devices prove its SSH host key, and what does the attach origin name as its target, since §12.5 and §12.6 give both only for an enclave's incarnation? *Answer:* A device's host key is its own purpose-`ssh` key, the one it already registers with `KeyRegister` under its identity key (SSH-M14-01), as an incarnation's is, ENC-M14-03's `KEY_PURPOSE_SSH` serving both; the client checks a device's host key against that live row with no evidence step, refusing a mismatch and naming the device; and the attach origin names its target as an enclave's id and incarnation, or a device's sidecar id with incarnation 0, each in a field of its own, so an origin made for one device is refused at another and at every enclave (HARN-M14-11, a follow-up to HARN-M14-01). Why: the config already names every device's SSH key under its identity key, which is what an incarnation's host key check rests on beside its evidence.
+
+**Between paired devices** (CO-48; [owner decision 816](DESIGN.md#od-816)'s answer 19; DESIGN §8's D-ACL-29). Each island's config holds the keys of its own devices alone, so a device paired with this one is known here by the `PairedSshKey` it signed for this device in the pairing exchange (DESIGN §7.9), the key it registered in its own island. Check 1 takes that key for the paired device, and so does the client's check of a paired device's host key, while its bit-5 admission stands here, unsuspended, under the identity key the statement was signed with. Checks 2 to 4 and the origin's stay as they are, with the receiving island's policy and `enclaves` feature. A paired device takes a person's attach and management, and a person's agents' own reads, as an admitted device does. It takes no scheduler's sample or child, in either direction: its Harness keeps a child's records in its own island, where the parent reads nothing.
 
 *Answers folded elsewhere that also amend this section:* QD-1243 (§5.8), QD-1417 (§16.5).
 
@@ -6571,6 +6579,31 @@ mailbox_seat(d, R)   d reads the mailbox R by its member's grant alone: d the ru
 
 So the approval capability, the consent clauses' signers, `CanApplyTag`, the admission signers and every k of n test `config_signer`, never `consented` alone, and the rows-only checks that read an owner-bound repo's consented list, gkm's form-signer rule and evs's drop-signer check, read the signer's bit 3 from its row as they read `read_only`, so the list gives the enclave reading and never signing, and the members' Add check refuses it as a leaf, its keys coming by wraps (Appendix D). An agents' enclave's admission never carries `read_only`, so [owner decision 704](DESIGN.md#od-704), which leaves a read_only sidecar reading and depositing receipts, does not bind it: it writes and deposits as its sponsor's other devices do, and bit 3 alone keeps it from signing. A repo it creates for its agents (§20.5) is its sponsor's, owner-bound, a device of theirs forming the group as DESIGN §10's KF1 has one do for a tagged creator, and its admin acts are their `config_signer` devices' alone. CO-43's access and the indexer's narrower grants (CO-20, Q-ENC-13) stand as before; only the rights that never belonged to them are now refused by name.
 
+**An enclave's agent repo** (CO-43, §20.5; IMP-8, ENC-2; the owner's decision of 2026-12-22). The sponsor's signed admission of an agents' enclave is the approval for this one creation, and it reaches no further. The enclave gains no admin right by it, so the general repo `evs_member` above lets an incarnation create and administer stays refused until a decision opens it:
+
+```text
+who and what  an incarnation whose admission carries bit 3, inside its signed interval, neither revoked, parked nor
+              suspended, while its sponsor has the vault it runs their agents with, files RepoCreate of kind agent with
+              its label_mac; every other kind, and every other tagged or ephemeral sidecar, is refused as before
+owner         the sponsor: the row's owner_member_id is the admission's member, never one the statement names
+admins        the sponsor's config_signer devices consented at the entry, each a row the entry adds with the enclave as
+              its signer; the enclave gets none, so it signs no RepoAdmin, RepoDelete or DROP, holds no admin at evs
+              or gkm, and forms no group. A device the sponsor admits later adds itself, as in any owner-bound repo
+              (DESIGN §8.8). An entry while the sponsor has no such device is refused
+creator       read from the log, the signer of the repo's earliest admin rows; no field is added
+evs           the creating enclave places the repo and activates it while keying with its rw token; evs takes rw on
+              those two routes from that sidecar for that repo alone, and never for a migration's arrival, a delete,
+              a restore or a re-seed
+group         gkm's pending hint for the keying repo goes to the sponsor's devices that administer it, not to the
+              network's config writers; the first to act forms the group, generation 1 wrapped to the enclave. A
+              device that follows the entry tries without waiting for the hint. Nobody forms the group of an
+              incarnation that ended before one did
+no device up  the registration waits 20 s, once. Then the agent works without its repo, the person's messages to it
+              landing in the member's agents repo, and its next registration or send goes on with the same repo
+filing        the enclave's daemon files this one statement with nobody at a terminal, and no other
+```
+
+
 **Turning on a format** (R2-02). A release cannot change how a whole network reads its log: a device offline at a release returns with its old rules, and today's readers refuse an entry they cannot read and move past it (sidecar/config_apply.go:555-574; sidecar/config_admit.go:353, 495), so an old and a new reader could agree on a position and differ on who is admitted. Each format this document adds to the log, its rows or key delivery is therefore an **authorization feature**, with a defined starting base. Sidecar and its first compute release ship together. Each network sets `agent_repos`, `compute_policy`, `listeners` and `enclaves` from its first head (QD-1672). The four bits grant no individual approval, skip no disclosure and open no provider gate. The hold below remains for later formats.
 
 | Feature | Value | What it turns on | First needed | Gates that implement it first | Key distributors that must too |
@@ -7327,7 +7360,8 @@ A name is `[a-z0-9][a-z0-9-]{0,47}`, unique among the member's agents in the net
   else the harness config's default, else derives one from the task's first words
 2 it creates cards/<name>.json with a create-only write; a path that exists with a different agent_id is
   taken, so it tries <name>-2, -3 ... and the agent learns the name it got
-3 it creates the agent repo agent/<name> if this agent_id has none, unless agent_launch started it in its
+3 it creates the agent repo agent/<name> if this agent_id has none (in an enclave as its sponsor's repo, by §16.6's
+  rule, the agent starting without one while no device of theirs is up), unless agent_launch started it in its
   parent's Harness: such a child, most of them short-lived, gets one at its first agent_send, its card's
   agent_repo empty until then, and meanwhile a message to it lands in the agent repo of its nearest
   ancestor that has one, addressed to it, which their shared Harness delivers
@@ -12975,7 +13009,7 @@ func (self *Harness) Wait(ctx context.Context, w *HarnessWait, ready <-chan stru
 | `key` | a call behind another call that touches the same key: of its batch, a job's (34.6), or a first-pass call's ahead of later work (§35.13) |
 | `host` | a host's room: work that doesn't fit a host's CPU, memory or storage, until it has room or another host takes it (§35.15) |
 
-- **The least it holds.** A wait holds a call where it can, else the agent, else the run; a session or a device only where its row says so. Nothing in the Harness waits on the apps' UI thread or the person's input path (34.11).
+- **The least it holds.** A wait holds a call where it can, else the agent, else the run; a session or a device only where its row says so. Where a row says a turn, as an import's prompt does (K-124), the wait holds the agent whose turn it is. Nothing in the Harness waits on the apps' UI thread or the person's input path (34.11).
 - **Bounded** (R-PAR-6). A wait's deadline and default are its row's. A wait with none says why in its row: the agent can do nothing else, as when its own model needs the person's choice, and the rest of the run goes on; or the person asked for the stop, as `/plan` does; or the work it holds is no one's but a person's at their own pace, as a held version is.
 - **Seen.** Every wait emits `wait` as it starts and as it ends (§7.6): its row, cause, what it waits on, what it holds, its deadline and default, and at its end how it ended, done, at its deadline or canceled, and how long it took.
 - **One register.** Appendix K lists every wait in this design: what holds it, what goes on meanwhile, its deadline, what happens then, and its cause, each row with an id, `K-n`, that the code's `Row` names, but its rows of cause `outside`, which hold the build rather than a run (D-TEEP-8). A test reads the code's waits and the register and fails where they disagree, and a vet analyzer, as the support log has one (§18), flags a blocking receive, a sleep or a condition wait in the Harness's packages outside `Wait`, each allowed exception named with its reason (INTEGRATION.md's PAR-14). A row whose feature the owner holds until after version 1 is named by no code before that feature is built, and the check lists it with that reason: K-14 and K-15, the browser's own engine (CO-145).
@@ -14007,8 +14041,8 @@ commands  a command, build or test shard goes to another enclave only from an ag
           text on each enclave in an agent's tree, after which that enclave holds the data too; a setup that
           fails is the call's answer, and the command doesn't run; the answer names the enclave it ran in. Each
           enclave named must admit the command as one sent there directly, or it is left out: one that is
-          asleep, not the person's, whose provider's disclosure isn't acknowledged, or for which the command
-          would file kind 24. A run that is tainted, holds private data or was started by a schedule spreads
+          asleep or gives no report within 5 s, not the person's, whose provider's disclosure isn't
+          acknowledged, or for which the command would file kind 24. A run that is tainted, holds private data or was started by a schedule spreads
           none: its command runs on host, since a tainted run reads no host's capacity (QD-2069); so shards
           that run at once each have an agent of their own. An enclave's own agent runs its commands where it
           is: one enclave reaches another only by a rule naming both (Q-HARN-9), and an enclave's shell takes
@@ -14169,6 +14203,8 @@ The money budget (§16.4) and the deadline each bound the run (D-DUE-11). The fi
 - the time to the first pass against the hosts' utilization.
 
 It never scores a run against the agent's own estimate, which taught a model to pad its estimates (SelfBudgeter). It sets per model, each admitted on the held-out tasks as §31.8's settings are: whether the meter shows the countdown or the phase alone, and whether a model in a weak harness gets the phase steers (35.8); the reminders' thresholds and N; the reasoning effort for runs with a deadline; the estimate correction; the wrap-up window; whether a weak harness requires the passes, and refuses later steps before the first pass is due (§42.14); and whether attempts beat the same spend on one (35.18). It keeps the list of choices that mark a question about going on (35.8). Per kind of host it sets the CPU targets. The record (§24) keeps each run's deadline, first-pass time and overrun, and the device's duration log (35.10), for the person's own history.
+
+**How a CPU target is picked** (D-DUE-21). The kinds of host are a person's desktop, laptop or server, their phone, and an enclave. For one kind, the bench runs the same deadline tasks once at each target it compares, with the scheduler held to it. A target stays in only with as many first passes on time as the best of them. Of those it takes the lowest whose mean time to the first pass is within 5% of the fastest, since what a host has left is the person's. A target no run came near held nothing back, so its times say nothing of it and it is never taken; where none is left the kind keeps the default, 95%. The release's settings carry the target, and none is set until a bench host has measured one. A device doesn't know whether another of the person's devices is a phone, so it uses the lower of the two targets there, and that device admits the work by its own. Battery and heat lower a measured target as they do the default (35.19).
 
 ### 35.22 Who sees what
 
@@ -15618,7 +15654,8 @@ enclave   `ur bash` from a session on the laptop runs in the person's enclave, n
 dialog    the dialog opens where the person is (37.15), never in the harness's terminal, and the output comes
           back redacted (37.17)
 skills    the core `sidecar` skill (§20.9), which every harness with sidecar loads, gains the paragraph below;
-          the strong harness's prompt gains it too, beside §36.10's
+          the strong harness's prompt gains it too, beside §36.10's; the Harness on the person's device says in
+          `ssh_exec`'s own description that its command takes a stand-in, and an enclave's says nothing of it
 ```
 
 ```text
@@ -18118,6 +18155,15 @@ threads    each open pull request is an open thread of the program's (§36.16), 
 
 **How a run takes a branch up.** The program's branch is its own only while its head is the one the program's record holds. A pull request whose head differs has someone else's commits: the program leaves it alone, says so in its result, and opens no second one. Otherwise the run starts from the branch merged with the default branch, file by file and line by line; the guard still compares with the default branch, and the whole branch stays within one pull request's findings and lines. A branch that changes a check's own files is never taken up, nor is one whose lines the default branch changed another way: an open pull request then waits for the person, and a branch nobody was asked about, or that the person refused, gives way to a new one. A branch kept in EVS gathers at most twelve commits before that.
 
+**The independent review.** A template's run takes the reviewer its approval names (§49.10), and the runner asks it, since the runner alone knows when the work is finished:
+
+- **When.** Once, after every check, the guard and the template's own evidence passed on the finished tree, and before its branch is kept or anything is asked (§49.6). An attempt the checks refuse is never judged, and neither is a run that found nothing to change, a merge of the default branch into the open branch, or a "Changes checks:" proposal: none of these has work of a model in it, and each still needs the person's tap.
+- **What it sees.** The whole change its pull request would have against the default branch, from the runner's own two trees, each changed file whole, the counts of the checks, the agent's last words, and the one push, draft and ready mark that would follow. An open branch is judged with all its commits, not the newest alone.
+- **On a fail.** Its reasons go to one more attempt, as untrusted text naming the reviewer, among the run's three (§49.8). Failing again, or with no attempt left, the branch is kept, the result reads "didn't pass its independent review", and on the runner's own person's device "Send anyway" (kind 31) comes before the tap of §41.12, bound to that exact push. It releases the review alone: the tap still asks. Both share the one pause limit.
+- **What stands.** The verdict stays with the branch in the program's record until it is sent, so a later run that takes the branch up without a new verdict asks "Send anyway" again. Once sent over its review it isn't asked again for the same work. A pass covers only the work it judged.
+- **No reviewer.** An enclave that can't give the review the approval has on ends the run before anything is kept or asked. Only the person's own "off" delivers unreviewed.
+- **Cost.** The two checks of §49.12 are held for the whole run, its attempts together, from the agent's first prompt. The hold is not spent money: the run's result counts what the reviewer charged.
+
 ### 41.13 Checks people act on
 
 ```text
@@ -18275,7 +18321,7 @@ arms       no rule; the rule as written; and one rewording that keeps its meanin
            two drafts of each rule or skill, measured on the tasks they weren't drafted from (§31.14.1)
 runs       at least 3 per task and arm, on the models and agent CLIs the person names, by default the
            program's picked model in sidecar's Harness, each at the person's own settings, never temperature
-           0 for the eval's sake; through Inspect, with inspect_swe for agent CLIs, in the enclave; each from
+           0 for the eval's sake; in the enclave, agent CLIs through Inspect with inspect_swe; each from
            a snapshot of the task's base commit, its dependencies fetched first and its remote and later
            history removed, with egress `none` while the agent works, so no run reaches the change it is
            measured against (§31.14.1)
@@ -18304,6 +18350,18 @@ done       each rule's report holds its tasks, runs, arms, interval, verdict and
 ```
 
 The person's own rules get the same measurement as a template's: this is how a rule anyone adds is measured before it is trusted (R-TMPL-8).
+
+**How an evaluation runs in the agents' enclave (2026-12-22).** The suite's arms run in sidecar's own Harness, as measured agents of the template's scheduled run. Agent CLIs through Inspect and inspect_swe stay closed: their environments are downloads no release pins yet, so no plan can name one, and the release's `evals` definition lists the six languages' whole suites as its checks in place of Inspect.
+
+- **The plan's own file.** `.ur/evals/plan` in the repository, reviewed as any file is, holds the person's choices, one a line: `rule <path>` or `rule <path>#<heading>` for a section, `task <commit>` for a task they add, `rewordings 1` or `2`, and `//` for a comment. Without a rule line every rule file and skill is measured, up to the settings' count, and the report says which were left out. The result names each line it can't read and each rule it can't measure, and measures the rest.
+- **Tasks.** A merged pull request, by merge or squash, of the last year by default, is a task where its description says what to do and its own tests prove it: with them, the base commit fails at least one test that the merged commit passes. The checker is those tests and every other test that passed on the merged commit. What the agent wrote into those test files is replaced before grading, and tests of its own don't count.
+- **Rooms.** Each measured agent has `bash` alone, and each of its commands enters a room of its own: no network but loopback, its own user id with no capability, every other run's work covered, and a copy of the base commit with no `.git`. Before anything is spent a probe checks each of these from inside a room, and any difference refuses the whole evaluation: "The agents' enclave can't hold an agent without a network, so nothing was measured." The container's list of processes may stay readable where its kernel lets a room mount none of its own, so no check runs while an agent works. A measured agent gets no memory, no reviewer, no program note and no list of the enclave's tools.
+- **Who writes.** The rewordings and the drafts are written by agents with no tool at all: the first on the program's model, the second on the drafting model the approval names, from the runs of a quarter of the tasks. A program whose run is private has no drafts, and its report says so.
+- **The cap.** An evaluation's price is stated before it starts: tasks, arms, runs, cost and the smallest detectable effect. Where it passes the run's budget one kind 21 request asks for that exact total and never for more than the schedule's month has left. No, or no answer, measures nothing. Rules that don't fit wait for the next run, and the result says which. A model on the person's own device spends none of it: its arms are compared by the electricity their tokens take. A single run on a paid model stops at its expected price and the worst case of one more call, and how it ends is never the schedule's outcome.
+- **The deadline.** Without a window of its own an evaluation has 12 hours by default, or the person's own longer default. What was measured before a stop stands: a finished rule keeps its report where a later one was cut off, and a rule keeps its verdict where only its drafts were cut off.
+- **When.** A rule is due where its text, the model with its strength, sidecar's version or the evaluation's settings changed since its last report, and monthly regardless. A week with nothing due spends nothing and says "no rule, model or version changed since the last reports; nothing ran". A rule's last report under the same terms gives the spread its next smallest detectable effect is computed from. A removed rule's arm is the absent file.
+- **The reports.** Each is written whole, JSON, on the branch `ur/evals/reports`, and the schedule's signed record names it with its SHA-256. A reader recomputes the verdict from the report's own runs and refuses one that differs. `program.template.report` and the sdk's `TemplateReport` answer the newest report that asks something of the person, each other rule's words beside it, and `rule` picks one. To a repository on a git host nothing is written without the person's answer: its whole reports stay sealed on the runner that measured them, the record's words are what the person's other devices show, and a proposal's pull request quotes its report. "Too few tasks to tell" is said where the effect a plan could detect passes 100 points.
+- **The proposals.** A rule that hurts or costs more for nothing, and the draft with the largest gain where one helps, become one change for each rule, in the program's separate changes pull request on the branch `rules-<date>` with the report in its description. It waits for the person's merge. Closing it settles the matter while the rule's text stands.
 
 **Changing drafts on an installed eval (T14, QD-2161).** Only the verified person may open this settings review. The private `Preview` and `Install` requests use `draft_change: true`, `template: "evals"`, `update: false`, the exact `program_id` and `entry_id`. Select a model explicitly, or turn drafts off by omitting it on this change. The entry id makes an older host refuse the operation. Bind the current installed release and its verified prior receipt, the unambiguous program version, idle active schedule head, signed terms and pending approval to the new review. Keep the previously approved run and month limits. An increase requires a separate ordinary budget approval.
 
@@ -19699,6 +19757,8 @@ ImportFields{source 1, ref 2, commit 3, tree_sha256 4, formats 5 (repeated), har
              idle_stop 16 (minutes), budget_month 17 (nano-USD), featured 18 (FeaturedRef{name 1, release 2,
              sha256 3}), licences 19 (repeated {path 1, spdx 2}), update_of 20 (the commit an update replaces)}
 ```
+
+A phone's app runs its own core and has no approval gate to file through (QD-2025's private one serves mail alone), so there Get, Set up again and a Start that needs kind 19 are refused before anything is made: "this app can't ask for this approval itself; do this on your computer, and approve it here". The import then shows on the phone as on every device. An app of the person's whose core has a gate, their computer's daemon or ur.io's page, files as above.
 
 An approver too old to show field 5 refuses an action that carries it, as DESIGN D-MCP-17 has approvers refuse what they can't show. The approved effect is compared before setup starts, as §16.3 compares any approved call: a changed commit, digest or value goes back to the person.
 

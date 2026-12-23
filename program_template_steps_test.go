@@ -79,6 +79,14 @@ func newTemplateTestSteps(id, language string, base map[string]string, tools ...
 	return run, work
 }
 
+// One run of the steps, under an end as every claimed run has.
+func runTemplateTestSteps(t *testing.T, run *templateRun) (*templateRunResult, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	return run.run(ctx)
+}
+
 // The suite's report of these passing tests, as go test writes it.
 func templateSuiteOutput(names ...string) string {
 	var output strings.Builder
@@ -468,7 +476,7 @@ func TestProgramTemplateProposesProperties(t *testing.T) {
 			tree["wire/frame_test.go"] = "func TestFrame(t *testing.T) {}\n"
 			return tree
 		}
-		result, err := run.run(t.Context())
+		result, err := runTemplateTestSteps(t, run)
 		if len(work.requests) != row.asked {
 			t.Errorf("%s: the agent was asked %d times", row.name, len(work.requests))
 		}
@@ -499,7 +507,7 @@ func TestProgramTemplateProposesProperties(t *testing.T) {
 		tree["wire/wire.go"] += "// fixed\n"
 		return tree
 	}
-	if result, err := run.run(t.Context()); err == nil || !strings.Contains(err.Error(), "missing regression evidence") {
+	if result, err := runTemplateTestSteps(t, run); err == nil || !strings.Contains(err.Error(), "missing regression evidence") {
 		t.Errorf("a failure is fixed with no input kept: %+v: %v", result, err)
 	}
 }
@@ -623,6 +631,8 @@ func TestProgramTemplateSweepSignals(t *testing.T) {
 	} {
 		run, work := newTemplateTestSteps("dead-code", "Go", base, "deadcode")
 		run.commit = commit
+		run.checks = append(run.checks, ProgramTemplateCheck{Language: "Go", Tool: "Go", Version: "1", Seconds: 3, Command: []string{"go", "test"}, Reader: "test2json", Whole: true})
+		run.pins["Go@1"], run.suites = sha256.Sum256([]byte("Go")), map[string]bool{"Go/Go": true}
 		if row.objects {
 			run.objects = repository.history().read
 		}
@@ -631,13 +641,18 @@ func TestProgramTemplateSweepSignals(t *testing.T) {
 			digest := sha256.Sum256([]byte("func " + name + "() {}"))
 			run.answers = append(run.answers, templateAnsweredFinding{templateAskedFinding: templateAskedFinding{Rule: "deadcode", File: "cart/cart.go", Line: 1, Digest: digest[:]}, Thread: NewId(), Owner: item.question("deadcode")})
 		}
-		work.check = func(tree map[string]string, check ProgramTemplateCheck) string { return finder(tree) }
+		work.check = func(tree map[string]string, check ProgramTemplateCheck) string {
+			if check.Whole {
+				return templateSuiteOutput("TestCart")
+			}
+			return finder(tree)
+		}
 		work.fix = func(request ProgramTemplateFixRequest) map[string]string {
 			tree := maps.Clone(base)
 			tree["cart/cart.go"] = drop(tree["cart/cart.go"], row.drops...)
 			return tree
 		}
-		result, err := run.run(t.Context())
+		result, err := runTemplateTestSteps(t, run)
 		if len(work.requests) != row.asked {
 			t.Fatalf("%s: the agent was asked %d times: %v", row.name, len(work.requests), err)
 		}
@@ -685,7 +700,7 @@ func TestProgramTemplateSweepSignals(t *testing.T) {
 	run, work := newTemplateTestSteps("dead-code", "Go", map[string]string{"cart/cart.go": "package cart\n\nfunc unusedTotal() {}\n"}, "deadcode")
 	names, lines = []string{"unusedTotal"}, map[string]int{"unusedTotal": 3}
 	work.check = func(tree map[string]string, check ProgramTemplateCheck) string { return finder(tree) }
-	if result, err := run.run(t.Context()); err != nil || len(work.requests) != 0 || len(result.notes) != 1 || result.left != 1 {
+	if result, err := runTemplateTestSteps(t, run); err != nil || len(work.requests) != 0 || len(result.notes) != 1 || result.left != 1 {
 		t.Errorf("%+v: %v", result, err)
 	}
 }
@@ -739,7 +754,7 @@ func TestProgramTemplateScoreRatchet(t *testing.T) {
 			}
 			items = append(items, fmt.Sprintf(`{"line":%d,"column":1,"type":"ARITHMETIC_BASE","status":"%s"}`, i+1, status))
 		}
-		return `{"files":[{"file_name":"queue.go","mutations":[` + strings.Join(items, ",") + `]}]}`
+		return fmt.Sprintf(`{"files":[{"file_name":"queue.go","mutations":[%s]}],"mutants_total":%d}`, strings.Join(items, ","), len(items))
 	}
 	proof := ProgramTemplateMutantTest{Test: "a/TestLimit", Built: true, Passes: [5]bool{true, true, true, true, true}, FailedOnMutant: true, Asserts: true}
 	for _, row := range []struct {
@@ -777,7 +792,7 @@ func TestProgramTemplateScoreRatchet(t *testing.T) {
 			tree["queue_test.go"] = "package queue\nfunc TestLimit(t *testing.T) {}\n"
 			return tree
 		}
-		result, err := run.run(t.Context())
+		result, err := runTemplateTestSteps(t, run)
 		if row.want != "" {
 			if err == nil || !strings.Contains(err.Error(), row.want) || result.tree != nil || result.written != nil {
 				t.Errorf("%s: ended with %v", row.name, err)

@@ -33,7 +33,7 @@ import (
 var testExportAddresses = []string{"203.0.113.9", "192.0.2.0/24", "203.0.113.20", "198.51.100.7"}
 
 // The disclosure world, with entries a log admin's device writes straight to the team record whose bodies hold
-// addresses: a reach receipt naming its relay, a route with its cidrs, a publish of a host that is an address, and a
+// addresses: a mail receive's reach receipt naming its relay, a route with its cidrs, a publish of a host that is an address, and a
 // membership event.
 func newTestExportWorld(t *testing.T) *testDiscloseWorld {
 	t.Helper()
@@ -42,7 +42,7 @@ func newTestExportWorld(t *testing.T) *testDiscloseWorld {
 	grantId := bytes.Repeat([]byte{0x31}, 32)
 	drafts := []*sidecar.RecordDraft{
 		{Kind: sidecar.RecordKindReach, Source: sidecar.RecordSourceObserved, NoSession: true, GrantId: grantId, Body: &protocol.ReachReceipt{
-			GrantId: grantId, PolicyVersion: 3, Kind: uint32(sidecar.RecordReachKindForward), Peers: [][]byte{subject.Bytes()},
+			GrantId: grantId, PolicyVersion: 3, Kind: uint32(sidecar.RecordReachKindReceive), Peers: [][]byte{subject.Bytes()},
 			StreamCount: 2, ByteCount: 4096, Relays: []string{"relay.example 203.0.113.9 example-operator"},
 		}},
 		{Kind: sidecar.RecordKindRoute, Source: sidecar.RecordSourceObserved, NoSession: true, Body: &protocol.RouteBody{
@@ -173,7 +173,7 @@ func TestRecordExportLineVerifiesFromItself(t *testing.T) {
 	// fields is a convenience by proto field name: bytes as lowercase hex, repeated fields as arrays
 	reach := testExportLineOf(t, full, "reach")
 	fields := reach["fields"].(map[string]any)
-	if peers, ok := fields["peers"].([]any); !ok || len(peers) != 1 || len(peers[0].(string)) != 32 || fields["byte_count"] != float64(4096) {
+	if peers, ok := fields["peers"].([]any); !ok || len(peers) != 1 || len(peers[0].(string)) != 32 || fields["byte_count"] != float64(4096) || fields["relays_known"] != true {
 		t.Fatalf("the reach line's fields: %v", fields)
 	}
 }

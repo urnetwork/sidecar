@@ -15,6 +15,8 @@ type testHumanBashHost struct {
 	SidecarHost
 	input    *HumanInput
 	requests []HumanInputRequest
+	// how many commands reached the enclave
+	ran int
 }
 
 func (self *testHumanBashHost) HumanInputFor(*Sidecar) *HumanInput { return self.input }
@@ -29,6 +31,7 @@ func (self *testHumanBashHost) Destination() HumanDestination {
 }
 
 func (self *testHumanBashHost) Run(ctx context.Context, command string, descriptors []io.Reader) ([]byte, []byte, int, error) {
+	self.ran += 1
 	return []byte("ran"), nil, 0, nil
 }
 
@@ -72,11 +75,16 @@ func TestHumanBashCaller(t *testing.T) {
 			t.Fatalf("the person's command %d: %+v, %v", i, reply, err)
 		}
 	}
-	for _, params := range []string{`{}`, `{"command":"echo ⟦secret:Demo⟧"}`, `{"command":"echo","run_id":"x"}`, `{"command":"echo","agent":"x"}`, `{"command":null}`, `{"command":"echo","network":"other"}`} {
+	for _, params := range []string{`{}`, `{"command":"echo","run_id":"x"}`, `{"command":"echo","agent":"x"}`, `{"command":null}`, `{"command":"echo","network":"other"}`} {
 		if reply, err := server.humanBash(ctx, call(params, true)); err == nil || reply != nil || len(host.requests) != 2 {
 			t.Errorf("%s ran: %+v, %v", params, reply, err)
 		}
 	}
+	// a saved secret this device doesn't have is known only once the enclave is, and still nothing runs
+	if reply, err := server.humanBash(ctx, call(`{"command":"echo ⟦secret:Demo⟧"}`, true)); !errors.Is(err, ErrHumanInputUnavailable) || reply != nil || host.ran != 2 {
+		t.Errorf("a secret nobody saved: %+v, %v, %d ran", reply, err, host.ran)
+	}
+	host.requests = host.requests[:2]
 
 	run, agent := NewId(), NewId()
 	if err := runs.Create(ctx, &RunFile{RunId: run, Harness: "example", ProcessId: 20, ProcessStartMillis: 200}); err != nil {

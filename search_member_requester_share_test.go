@@ -85,6 +85,13 @@ func TestMemberRequesterWithholdsHitsWithoutThePhysicalIndexRef(t *testing.T) {
 // then: the rows are held against the erasure masks alone, and one the masks name is still withheld.
 func TestMemberRequesterReadsAnIndexWithNoVersionTable(t *testing.T) {
 	world := newTestSyncWorld(t, false)
+	// one push of ordinary files, whose writer has not indexed them yet
+	func() {
+		index := world.head.ref
+		index.stateLock.Lock()
+		defer index.stateLock.Unlock()
+		index.states = append(index.states, &testIndexState{head: &indexRefHead{version: 1, chain: [32]byte{1}}, files: map[string][]*testIndexFile{}})
+	}()
 	world.round(t)
 	if world.snapshot(t).Versions() != nil {
 		t.Fatal("an index no run was made for has a version table")

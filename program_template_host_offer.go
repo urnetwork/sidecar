@@ -176,6 +176,7 @@ func (self *programTemplateSession) readScope(ctx context.Context, scope Program
 		return err
 	}
 	current, err := store.templateReadScope(version)
+	current.Rule = scope.Rule
 	if err != nil || current != scope {
 		return ErrProgramStandingHistoryUnproved
 	}

@@ -72,7 +72,7 @@ func TestADelegationsAgentReadsByItsReaderKey(t *testing.T) {
 		t.Fatalf("the deliveries of generation 2: %v", recipients)
 	}
 	world.advance(time.Hour)
-	if key, err = agent.client.CurrentRepoKey(world.ctx, world.repoId); err != nil || key.Generation() != 2 {
+	if key, err = agent.client.RepoKey(world.ctx, world.repoId, 2); err != nil || key.Generation() != 2 {
 		t.Fatalf("the staged DelegationWrap: %v", err)
 	}
 
@@ -87,7 +87,7 @@ func TestADelegationsAgentReadsByItsReaderKey(t *testing.T) {
 	}
 	world.store.lateAsks = nil
 	world.advance(time.Hour)
-	_, _ = agent.client.CurrentRepoKey(world.ctx, world.repoId)
+	_, _ = agent.client.RepoKey(world.ctx, world.repoId, 3)
 	if slices.ContainsFunc(world.store.lateAsks, func(ask string) bool { return ask[:2] == "d:" }) ||
 		!slices.Contains(world.store.lateAsks, "s:"+hex.EncodeToString(covered.id.Bytes())+":3") {
 		t.Errorf("after the Delegation ended it asked for %v", world.store.lateAsks)

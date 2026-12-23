@@ -206,11 +206,16 @@ func (self *harnessAgent) placesCommands() bool {
 }
 
 // Read each host whose last report is too old to admit work, all at once, and
-// answer those that reported. One asleep or out of reach is left out.
+// answer those that reported. One asleep or out of reach is left out, and so
+// is one whose report takes longer than the time between two, so that what the
+// others answered still counts.
 func (self *harnessAgent) commandTargets(ctx context.Context, hosts []harnessCommandHost) []harnessHostTarget {
 	pool := self.harness.hostPool()
 	sources := pool.sourceSnapshot()
-	run := context.WithValue(ctx, harnessSchedulerAgent{}, self)
+	run, cancel := context.WithCancel(context.WithValue(ctx, harnessSchedulerAgent{}, self))
+	defer cancel()
+	stop := ClockAfterFuncAtAsync(pool.clock, pool.clock.Now().Add(pool.settings.SampleInterval), cancel)
+	defer stop()
 	answered := make([]bool, len(hosts))
 	var readers sync.WaitGroup
 	for i, host := range hosts {
