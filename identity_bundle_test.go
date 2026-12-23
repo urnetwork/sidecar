@@ -232,12 +232,14 @@ func TestAPreApprovedKeyAdmitsItsDevice(t *testing.T) {
 }
 
 // A reusable key's second device admits itself while the Delegation has admissions left; one more use signs nothing.
-// An --ephemeral device's row carries its mark and the Delegation's not_after, no other.
+// An ephemeral key's device's row carries its mark and the Delegation's not_after, no other; the mark is the key's, so a
+// device that keeps no state on a key that is not ephemeral is admitted without it.
 func TestAPreApprovedKeyAdmitsAsManyAsItsDelegation(t *testing.T) {
 	first := newTestBundleWorld(t)
 	log := first.api.log
 	delegation, bundle := log.preApproved(t, "ci", 2)
 	key := testBundleKey(t, bundle)
+	first.api.closeCapability = "synthetic-close-capability"
 	if err := first.sidecar.Enroll(context.Background(), &SidecarEnrollCredential{AuthKey: key, Ephemeral: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -248,8 +250,11 @@ func TestAPreApprovedKeyAdmitsAsManyAsItsDelegation(t *testing.T) {
 	for i, want := range []error{nil, ErrSidecarDelegationAdmit} {
 		world := newTestEnrollWorld(t)
 		world.api.networkId, world.api.log = first.api.networkId, log
-		if err := world.sidecar.Enroll(context.Background(), &SidecarEnrollCredential{AuthKey: key}); !errors.Is(err, want) {
+		if err := world.sidecar.Enroll(context.Background(), &SidecarEnrollCredential{AuthKey: key, Ephemeral: true}); !errors.Is(err, want) {
 			t.Fatalf("use %d: %v, want %v", i+2, err, want)
+		}
+		if want == nil && log.net.log.State().SidecarRow(testEnrolledSidecarId(t, world)).GetEphemeral() {
+			t.Error("a key that is not ephemeral admitted an ephemeral device")
 		}
 	}
 	if admissions := log.net.log.State().Delegation(delegation.id).GetAdmissions(); admissions != 2 {
@@ -339,6 +344,21 @@ func TestAPreApprovedKeysRefusalsKeepNothing(t *testing.T) {
 	}
 }
 
+// Waits for the first generation to run and for its own repost of what was pending at its start to end.
+func awaitTestBundleRepost(t *testing.T, world *testEnrollWorld) {
+	t.Helper()
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+	for {
+		// the status names the generation before it is published
+		number, changed := world.sidecar.runningGenerationNumber.Get()
+		if number == 1 {
+			break
+		}
+		<-changed
+	}
+	<-world.sidecar.runningGeneration().pendingDone
+}
+
 // A crash or a lost answer between the enrollment and its admission: the signed bytes stay with the enrollment, and
 // the device's next start posts the same ones, once on the log, though the signing seed is long gone.
 func TestAPreApprovedKeysAdmissionSurvivesACrash(t *testing.T) {
@@ -353,8 +373,7 @@ func TestAPreApprovedKeysAdmissionSurvivesACrash(t *testing.T) {
 	if err := world.sidecar.Enroll(context.Background(), &SidecarEnrollCredential{AuthKey: testBundleKey(t, bundle)}); err != nil {
 		t.Fatal(err)
 	}
-	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
-	<-world.sidecar.runningGeneration().pendingDone
+	awaitTestBundleRepost(t, world)
 	if admissions := log.net.log.State().Delegation(delegation.id).GetAdmissions(); admissions != 0 {
 		t.Fatalf("%d admissions before the restart", admissions)
 	}
@@ -395,8 +414,7 @@ func TestAPreApprovedKeysRefusedAdmissionIsNotRetried(t *testing.T) {
 	if !errors.Is(err, ErrSidecarBundleRefused) {
 		t.Fatalf("%v", err)
 	}
-	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
-	<-world.sidecar.runningGeneration().pendingDone
+	awaitTestBundleRepost(t, world)
 	if pendings, err := world.sidecar.pendingStatements(); err != nil || len(pendings) != 0 {
 		t.Errorf("%d pending: %v", len(pendings), err)
 	}
@@ -415,7 +433,7 @@ func TestAReenrollmentSignsNothingByItsBundle(t *testing.T) {
 	if err := world.sidecar.Enroll(context.Background(), &SidecarEnrollCredential{AuthKey: key}); err != nil {
 		t.Fatal(err)
 	}
-	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+	awaitTestBundleRepost(t, world)
 	world.sidecar.runningGeneration().tokenManager.Load().end(SidecarReasonRefused)
 	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 1))
 	genesis := sha256.Sum256([]byte("another network's genesis"))

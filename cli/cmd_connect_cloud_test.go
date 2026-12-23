@@ -46,6 +46,38 @@ func TestConnectTakesTheKeyFileOnce(t *testing.T) {
 	}
 }
 
+// A pre-approved key, one with a #<bundle>, enrolls from a file and never from the command line, where a copy that still
+// admits devices would stay in the shell's history: the daemon hears nothing, and the refusal names --token-file and
+// none of the key.
+func TestConnectTakesABundleFromAFileAlone(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no owner-only file mode")
+	}
+	target := &testUrDaemonTarget{}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, _, stderr := newTestUrCli(daemon.socketPath)
+	key := "ur-authkey-synthetic#c3ludGhldGljIGJ1bmRsZQ"
+	path := filepath.Join(t.TempDir(), "authkey")
+	if err := os.WriteFile(path, []byte(key+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"ur", "connect", "--token=" + key}, {"ur", "connect", "--token=" + key, "--token-file=" + path}} {
+		stderr.Reset()
+		if code := cli.main(context.Background(), args); code == urExitOk || len(target.authKeys) != 0 {
+			t.Fatalf("%d arguments: exit %d, %d keys", len(args), code, len(target.authKeys))
+		}
+		if text := stderr.String(); !strings.Contains(text, "--token-file") || strings.Contains(text, "c3ludGhldGlj") || strings.Contains(text, "ur-authkey-") {
+			t.Errorf("the refusal: %q", text)
+		}
+	}
+	if code := cli.main(context.Background(), []string{"ur", "connect", "--token-file=" + path}); code != urExitOk || len(target.authKeys) != 1 || target.authKeys[0] != key {
+		t.Fatalf("the file's key: exit %d, %d keys: %q", code, len(target.authKeys), stderr.String())
+	}
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Errorf("the key file is still there: %v", err)
+	}
+}
+
 // With an auth key in ur's environment nothing enrolls, from a file or from --token, the daemon hears nothing and
 // the file stays. Its twin, the same call under an ordinary environment, enrolls.
 func TestConnectRefusesAKeyInTheEnvironment(t *testing.T) {
