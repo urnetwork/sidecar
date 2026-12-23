@@ -260,6 +260,8 @@ The Hippius launch target is superseded by entry 28 item 4 (QD-1632, QD-1633, QD
 
 > UI-88 (2026-12-22): on whether a guest account, one with no sign-in, may buy compute plans and credits before it adds one: "Sign-in first, then resume (Recommended)"
 
+> UI-89 (2026-12-23): on whether lists on Windows, Linux and Mac use the desktop's own tighter sizing instead of the phone's: "Desktop sizing (Recommended)"
+
 ## How to read
 
 - **Mockups.** Two self-contained HTML files; open them in a browser.
@@ -331,6 +333,8 @@ Every list, graph and count picks its form from how much it holds, as well as fr
 Count the items the person may see, before a search or filter, across pages. Keep a zero count as the screen’s empty state. Small shows 1–12 entries in full. Medium groups 13–100, with attention first where the screen’s own order permits it. A compact pane opens the urgent or current group and leaves the rest under named counts. A wide pane opens all the groups. Large shows 101 or more as totals, a strip or map, a filter, search and incremental rows. It keeps the totals and the number of matches together. A program’s steps and items, the desktop submenus and bounded reviews have their own limits below. Fixed choices, prompts and disclosures always show in full, including every required warning.
 
 Use the window left to this screen. Follow the Apple horizontal size class and Android window width classes (compact under 600 dp, medium from 600 dp, expanded from 840 dp). In a compact window show the list, opening detail on top of it with Back to the same row. With room for two readable panes, keep list and detail side by side. On a separating fold use each pane’s usable width, one surface on each side. Keep the hinge clear. Below 480 dp in height let headings and controls scroll away. Growing the window opens the groups without changing the order. On shrinking, retain the open selection. The console uses the columns left for the list and falls back to one column and numbered choices.
+
+**Sizes (UI-89, Q-UI-115).** On a phone, a tablet and the web a row is at least 56 high and a control at least 48 to touch, 44 on iOS. Windows, Linux and macOS are made for a pointer, and share one tighter set: a row at least 48 high, a control 32 to 36, and list and page side by side once 680 is left beside the tabs, the list 280 wide and the page at least 400, since today’s desktop pages need 400. A narrower desktop window shows one at a time, like a compact one. Rows and controls grow with the person’s text size on every platform.
 
 Keep the current item by its stable identity, the scroll anchor, the query and keyboard focus when the tier or window changes. Preserve the screen’s order within groups. Give chronological lists and ordered rules consecutive sections without moving rows. Never include a hidden or unauthorized row in a count. Announce counts, state names, selection, group expansion and the result of loading more. A colored strip has text totals and the same choices by keyboard and screen reader. Long labels wrap. An empty search offers Clear. A failed page leaves earlier rows readable and offers Retry in place.
 
@@ -1187,6 +1191,7 @@ Each has a recommended answer, drawn as recommended in the mockups. The decider 
 | Q-UI-110 | Do README.md, the pitch and the plan lead with the focus too? | **Decided 2026-12-04, not as recommended:** "README, pitch and plan now". README.md opens with the CLI page's headline and points, the pitch becomes design/pitch6.html around the focus, and design/PLAN.md gains a dated line. *(Recommended was: README now, the pitch in a later pass.)* | CLI page, README.md |
 | Q-UI-111 | The owner's sixth point was "100% audited", but Q-OB-29 allows "audited" only scoped and never for sidecar, which the 2026 audit didn't cover. How does the point read? | **Decided 2026-12-04, as recommended:** "Full audit trail (Recommended)": "Full audit trail: every action is logged in your encrypted storage for review and compliance." | CLI page |
 | Q-UI-112 | When do the five tabs appear in each app? Only Android kept its old tabs until the network had the sidecar service; the others would have shown the five right away. | **Decided 2026-12-22 (UI-86), as recommended:** "Same rule everywhere (Recommended)". Every app keeps its present tabs until the server says the person's network has the sidecar service, then shows the five. | every screen |
+| Q-UI-115 | Do lists on Windows, Linux and Mac use the desktop's own tighter sizing? With the phone's, rows are 56 high with 48 to touch, and list and page stand side by side from 600 wide, where today's desktop pages, built for at least 400, would be cut off. | **Decided 2026-12-23 (UI-89), as recommended:** "Desktop sizing (Recommended)". Rows 48 high, controls 32 to 36, and list and page side by side once 680 is left beside the tabs, the list 280 and the page 400. A narrower window shows one at a time. | every screen on a desktop |
 
 ### Implementation decisions of 2026-12-17
 

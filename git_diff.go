@@ -302,17 +302,9 @@ func (self *GitRepository) worktreeSide(name string, info fs.FileInfo, held *Git
 	return &gitDiffSide{mode: mode, oid: gitBlobOid(content), content: content, loaded: true}, nil
 }
 
-// The index's own time, the mtime of .git/index, which a racy entry's stat is judged against; nil for none.
+// See GitWorktree.indexTime.
 func (self *GitRepository) indexTime() (*GitStatData, error) {
-	info, err := self.fileSystem.Lstat(gitIndexName)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	stat := gitStatDataOf(info)
-	return &stat, nil
+	return self.worktree.indexTime()
 }
 
 // The tree a revision's commit names.

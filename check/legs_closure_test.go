@@ -112,6 +112,10 @@ var iosExtensionLegSeams = []*closureSeam{
 		reason: "init sets evs_read.go's evsReadCache and evsReadOffline (D-EVS-76): the legs reach no store another device holds, so there a read caches nothing and a holder's EVS_HOLDER_OFFLINE reaches its caller as it came, and the forwarding role links no cache",
 	},
 	{
+		name:   "evs_read_shared.go",
+		reason: "init sets evs_read.go's newEvsReadSharing (DESIGN-THIRD-PASS §53.4): on the legs each read works alone and keeps nothing in memory, as the forwarding role's few reads always have, so it links no read cache",
+	},
+	{
 		name:   "program_team.go",
 		reason: "init registers programShareActionAllowed in sidecar_gate.go's sidecarGatePolicies (PROG-M13-14; DESIGN-DETAILS 4.2.3; QD-1932): the legs register no reading of programs.share, so there authorizePolicy refuses a program share with ErrSidecarActionPolicy, failing closed, and the forwarding role shares no program (owner decision 197)",
 	},

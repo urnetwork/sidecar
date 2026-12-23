@@ -1,0 +1,323 @@
+// WorkJoin (DESIGN-THIRD-PASS §53.4, R-MANY-2): identical work runs once for everyone waiting, a caller that gives up
+// ends only its own wait, and the next call after an answer works again. The counts are of work done, and every wait on
+// another goroutine is for a state of the join.
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"runtime"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// What one Do answered.
+type testWorkJoinAnswer struct {
+	value string
+	first bool
+	err   error
+}
+
+// How many callers wait for key's work in flight.
+func (self *WorkJoin[K, V]) callerCount(key K) int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if current := self.keyWorks[key]; current != nil {
+		return current.callerCount
+	}
+	return 0
+}
+
+// Waits until count callers wait for key.
+func awaitWorkJoinCallers[K comparable, V any](t *testing.T, join *WorkJoin[K, V], key K, count int) {
+	t.Helper()
+	deadline := time.After(ScaledForTest(10 * time.Second))
+	for join.callerCount(key) != count {
+		select {
+		case <-deadline:
+			t.Fatalf("%d callers wait, wanted %d", join.callerCount(key), count)
+		default:
+		}
+		runtime.Gosched()
+	}
+}
+
+// Starts one caller of key and answers through the channel.
+func startWorkJoinCaller(ctx context.Context, join *WorkJoin[string, string], key string, work func(ctx context.Context) (string, error)) chan *testWorkJoinAnswer {
+	answers := make(chan *testWorkJoinAnswer, 1)
+	go func() {
+		value, first, err := join.Do(ctx, key, work)
+		answers <- &testWorkJoinAnswer{value: value, first: first, err: err}
+	}()
+	return answers
+}
+
+// Two hundred callers of one key do its work once and get its value; a call after the answer works again.
+func TestWorkJoinOnce(t *testing.T) {
+	join := NewWorkJoin[string, string]()
+	count := atomic.Int64{}
+	held := make(chan struct{})
+	work := func(ctx context.Context) (string, error) {
+		count.Add(1)
+		<-held
+		return "value", nil
+	}
+	callers := []chan *testWorkJoinAnswer{}
+	for range 200 {
+		callers = append(callers, startWorkJoinCaller(t.Context(), join, "a", work))
+	}
+	awaitWorkJoinCallers(t, join, "a", 200)
+	close(held)
+	first := 0
+	for _, answers := range callers {
+		answer := <-answers
+		if answer.err != nil || answer.value != "value" {
+			t.Fatalf("a caller got %q and %v", answer.value, answer.err)
+		}
+		if answer.first {
+			first += 1
+		}
+	}
+	if first != 1 || count.Load() != 1 {
+		t.Errorf("%d callers did the work and it ran %d times, wanted one of each", first, count.Load())
+	}
+	if _, first, err := join.Do(t.Context(), "a", work); !first || err != nil || count.Load() != 2 {
+		t.Errorf("the next call was first %v, got %v, and the work ran %d times", first, err, count.Load())
+	}
+}
+
+// Work of other keys runs side by side: each waits for the other to have started.
+func TestWorkJoinKeysApart(t *testing.T) {
+	join := NewWorkJoin[string, string]()
+	started := sync.WaitGroup{}
+	started.Add(2)
+	callers := []chan *testWorkJoinAnswer{}
+	for _, key := range []string{"a", "b"} {
+		callers = append(callers, startWorkJoinCaller(t.Context(), join, key, func(ctx context.Context) (string, error) {
+			started.Done()
+			started.Wait()
+			return key, nil
+		}))
+	}
+	for i, key := range []string{"a", "b"} {
+		if answer := <-callers[i]; answer.value != key || !answer.first || answer.err != nil {
+			t.Errorf("key %s got %+v", key, answer)
+		}
+	}
+}
+
+// Everyone already waiting gets the one failure, and the next call asks again.
+func TestWorkJoinFailureShared(t *testing.T) {
+	join := NewWorkJoin[string, string]()
+	count := atomic.Int64{}
+	held := make(chan struct{})
+	failed := errors.New("failed")
+	work := func(ctx context.Context) (string, error) {
+		if count.Add(1) == 1 {
+			<-held
+			return "", failed
+		}
+		return "value", nil
+	}
+	callers := []chan *testWorkJoinAnswer{}
+	for range 8 {
+		callers = append(callers, startWorkJoinCaller(t.Context(), join, "a", work))
+	}
+	awaitWorkJoinCallers(t, join, "a", 8)
+	close(held)
+	for _, answers := range callers {
+		if answer := <-answers; !errors.Is(answer.err, failed) {
+			t.Errorf("a waiting caller got %v", answer.err)
+		}
+	}
+	if count.Load() != 1 {
+		t.Errorf("the failing work ran %d times", count.Load())
+	}
+	if value, first, err := join.Do(t.Context(), "a", work); value != "value" || !first || err != nil {
+		t.Errorf("the next call got %q, first %v, %v", value, first, err)
+	}
+}
+
+// The first caller gives up: it returns at once, its work goes on uncanceled, and the one still waiting gets the value.
+func TestWorkJoinFirstCallerLeaves(t *testing.T) {
+	join := NewWorkJoin[string, string]()
+	held := make(chan struct{})
+	workCtxs := make(chan context.Context, 1)
+	work := func(ctx context.Context) (string, error) {
+		workCtxs <- ctx
+		<-held
+		return "value", ctx.Err()
+	}
+	firstCtx, firstCancel := context.WithCancel(t.Context())
+	first := startWorkJoinCaller(firstCtx, join, "a", work)
+	workCtx := <-workCtxs
+	second := startWorkJoinCaller(t.Context(), join, "a", work)
+	awaitWorkJoinCallers(t, join, "a", 2)
+	firstCancel()
+	if answer := <-first; !errors.Is(answer.err, context.Canceled) || answer.value != "" || !answer.first {
+		t.Errorf("the first caller got %+v", answer)
+	}
+	if workCtx.Err() != nil {
+		t.Error("the work was canceled while another waited for it")
+	}
+	close(held)
+	if answer := <-second; answer.value != "value" || answer.first || answer.err != nil {
+		t.Errorf("the second caller got %+v", answer)
+	}
+}
+
+// Everyone gives up: the work is canceled, and a call that comes before it has stopped starts its own.
+func TestWorkJoinLastCallerCancels(t *testing.T) {
+	join := NewWorkJoin[string, string]()
+	canceled, stopped := make(chan struct{}), make(chan struct{})
+	started := make(chan struct{})
+	slow := func(ctx context.Context) (string, error) {
+		close(started)
+		<-ctx.Done()
+		close(canceled)
+		<-stopped
+		return "late", nil
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	callers := []chan *testWorkJoinAnswer{}
+	for range 2 {
+		callers = append(callers, startWorkJoinCaller(ctx, join, "a", slow))
+	}
+	awaitWorkJoinCallers(t, join, "a", 2)
+	<-started
+	cancel()
+	for _, answers := range callers {
+		if answer := <-answers; !errors.Is(answer.err, context.Canceled) {
+			t.Errorf("a caller got %v", answer.err)
+		}
+	}
+	<-canceled
+	held := make(chan struct{})
+	next := startWorkJoinCaller(t.Context(), join, "a", func(ctx context.Context) (string, error) {
+		<-held
+		return "value", ctx.Err()
+	})
+	awaitWorkJoinCallers(t, join, "a", 1)
+	// the abandoned work answers now, to nobody, and leaves the next call's in place
+	close(stopped)
+	joiner := startWorkJoinCaller(t.Context(), join, "a", slow)
+	awaitWorkJoinCallers(t, join, "a", 2)
+	close(held)
+	if answer := <-next; answer.value != "value" || !answer.first || answer.err != nil {
+		t.Errorf("the next call got %+v", answer)
+	}
+	if answer := <-joiner; answer.value != "value" || answer.first || answer.err != nil {
+		t.Errorf("a call joining it got %+v", answer)
+	}
+}
+
+// A caller whose context has ended starts nothing and joins nothing.
+func TestWorkJoinEndedCaller(t *testing.T) {
+	join := NewWorkJoin[string, string]()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, first, err := join.Do(ctx, "a", func(ctx context.Context) (string, error) {
+		t.Error("the work ran")
+		return "", nil
+	})
+	if first || !errors.Is(err, context.Canceled) || join.callerCount("a") != 0 {
+		t.Errorf("got %v with %d callers", err, join.callerCount("a"))
+	}
+}
+
+// A key of the values a caller's context carries.
+type testWorkJoinValue struct{}
+
+// The work reads the first caller's values, and neither its deadline nor its cancellation.
+func TestWorkJoinWorkContext(t *testing.T) {
+	join := NewWorkJoin[string, string]()
+	ctx, cancel := context.WithTimeout(context.WithValue(t.Context(), testWorkJoinValue{}, "first"), time.Hour)
+	defer cancel()
+	value, _, err := join.Do(ctx, "a", func(ctx context.Context) (string, error) {
+		if _, ok := ctx.Deadline(); ok {
+			t.Error("the work has the first caller's deadline")
+		}
+		value, _ := ctx.Value(testWorkJoinValue{}).(string)
+		return value, nil
+	})
+	if value != "first" || err != nil {
+		t.Errorf("got %q and %v", value, err)
+	}
+}
+
+// Work that panics panics every caller with its value and stack, and frees the key.
+func TestWorkJoinPanic(t *testing.T) {
+	join := NewWorkJoin[string, string]()
+	held := make(chan struct{})
+	faults := make(chan any, 2)
+	for range 2 {
+		go func() {
+			defer func() { faults <- recover() }()
+			join.Do(t.Context(), "a", func(ctx context.Context) (string, error) {
+				<-held
+				panic("broken work")
+			})
+		}()
+	}
+	awaitWorkJoinCallers(t, join, "a", 2)
+	close(held)
+	for range 2 {
+		fault, _ := (<-faults).(error)
+		if fault == nil || !strings.Contains(fault.Error(), "broken work") || !strings.Contains(fault.Error(), "work_join_test.go") {
+			t.Errorf("a caller's panic was %v", fault)
+		}
+	}
+	if value, first, err := join.Do(t.Context(), "a", func(ctx context.Context) (string, error) { return "value", nil }); value != "value" || !first || err != nil {
+		t.Errorf("the next call got %q, first %v, %v", value, first, err)
+	}
+}
+
+// Work that ends its goroutine answers an error rather than leaving its callers waiting.
+func TestWorkJoinUnanswered(t *testing.T) {
+	join := NewWorkJoin[string, string]()
+	_, _, err := join.Do(t.Context(), "a", func(ctx context.Context) (string, error) {
+		runtime.Goexit()
+		return "value", nil
+	})
+	if !errors.Is(err, errWorkJoinUnanswered) {
+		t.Errorf("got %v", err)
+	}
+}
+
+// Callers coming and going under many keys: each answer is its own key's, and nothing is left in flight.
+func TestWorkJoinChurn(t *testing.T) {
+	join := NewWorkJoin[int, int]()
+	callers := sync.WaitGroup{}
+	for caller := range 64 {
+		callers.Add(1)
+		go func() {
+			defer callers.Done()
+			for i := range 200 {
+				key := (caller + i) % 5
+				ctx, cancel := context.WithCancel(t.Context())
+				if i%3 == 0 {
+					go cancel()
+				}
+				value, _, err := join.Do(ctx, key, func(ctx context.Context) (int, error) {
+					runtime.Gosched()
+					return key, nil
+				})
+				if err == nil && value != key {
+					t.Errorf("key %d got %d", key, value)
+				}
+				if err != nil && !errors.Is(err, context.Canceled) {
+					t.Errorf("key %d got %v", key, err)
+				}
+				cancel()
+			}
+		}()
+	}
+	callers.Wait()
+	if count := len(join.keyWorks); count != 0 {
+		t.Errorf("%d keys are left in flight", count)
+	}
+}

@@ -43,6 +43,10 @@ func init() {
 	evsReadOffline = evsReadOfflineFile
 	evsObserveReadDrop = evsCacheObserveDrop
 	evsMirrorCachedDrops = evsCacheMirrorDropStore
+	evsReadFill = func(client *EvsClient, repoId Id, entry *protocol.EvsEntryVersion, objects *evsReadObjects) error {
+		_, _, err := client.cacheFill(repoId, entry, objects)
+		return err
+	}
 }
 
 // Uses one endpoint snapshot for both parts of the store identity.
