@@ -448,6 +448,34 @@ func (self *programImportLiveRegistry) release(b programImportBinding) {
 	}
 }
 
+// Runs b's claimed stop. One that fails, a lost connection's too, gives its claim back: a stop names one incarnation, so
+// asking for it again ends nothing else, and a claim kept would leave the import running and charged with no stop, no
+// turn and no idle stop (§43.7).
+func (self *programImportLiveRegistry) stopClaimed(b programImportBinding, stop func() error) error {
+	err := stop()
+	if err != nil {
+		self.release(b)
+	}
+	return err
+}
+
+// Whether a start or a stop of the program's import is claimed, whose end no newer look has shown.
+func (self *programImportLiveRegistry) claimed(programId Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	control := self.programIdControls[programId]
+	return control != nil && control.pending
+}
+
+// Gives back the claim of a start whose answer was lost, where its enclave, stopped still, may be started: it started
+// nothing. Call it with the turn held, which a start keeps until it is over, and with what was read since then. The next
+// Start asks for the same incarnation, so nothing starts twice.
+func (self *programImportLiveRegistry) settleStart(state *programImportState, canStart bool) {
+	if canStart && (state.binding.Phase == "stopped" || state.binding.Phase == "failed") {
+		self.release(state.binding)
+	}
+}
+
 // Rebuild one card. Read-only callers never register a runtime, stop
 // a machine, or start an agent on the strength of a displayed name.
 func (self *programImportOwner) importState(ctx context.Context, entryId Id) (*programImportState, error) {
@@ -577,8 +605,10 @@ func (self *programImportOwner) stopImportWhile(ctx context.Context, b programIm
 		self.live.release(b)
 		return nil
 	}
-	return facts.lifecycle.stopReviewed(ctx, facts.target, facts.card, EnclaveStopRecord{Cause: EnclaveStopPerson}, func() bool {
-		return self.liveCurrent(ctx) == nil
+	return self.live.stopClaimed(b, func() error {
+		return facts.lifecycle.stopReviewed(ctx, facts.target, facts.card, EnclaveStopRecord{Cause: EnclaveStopPerson}, func() bool {
+			return self.liveCurrent(ctx) == nil
+		})
 	})
 }
 

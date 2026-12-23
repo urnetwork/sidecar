@@ -272,6 +272,82 @@ func TestProgramImportOwnerReleasesRefusedStart(t *testing.T) {
 	}
 }
 
+// A stop whose request was lost leaves the import with its Stop and its turns, since its enclave still runs and is charged.
+// One that was sent leaves nothing to press until the enclave says what came of it.
+func TestProgramImportOwnerStopFails(t *testing.T) {
+	registry := &programImportLiveRegistry{programIdControls: map[Id]*programImportControl{}}
+	source := programImportBinding{MemberId: NewId(), ProgramId: NewId(), EntryId: NewId(), AgentId: NewId(), EnclaveId: NewId(), BillingAgentId: NewId(),
+		Incarnation: 3, Revision: NewId(), Phase: "ready"}
+	read := func() *programImportState {
+		t.Helper()
+		state := &programImportState{binding: source, canStop: true, session: NewId()}
+		if err := registry.attach(state); err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	lost := errors.New("the connection was lost")
+	for _, sent := range []error{lost, lost, nil} {
+		state := read()
+		if !state.canStop || state.session == (Id{}) {
+			t.Fatal("no Stop after a stop that was lost")
+		}
+		if err := registry.claim(state.binding, "stop"); err != nil {
+			t.Fatal(err)
+		}
+		if err := registry.stopClaimed(state.binding, func() error {
+			if registry.claim(read().binding, "stop") == nil {
+				t.Error("a second stop beside the first")
+			}
+			return sent
+		}); !errors.Is(err, sent) {
+			t.Fatal(err)
+		}
+	}
+	if state := read(); state.canStop || state.session != (Id{}) {
+		t.Fatal("a Stop beside the one that was sent")
+	}
+}
+
+// A start whose answer was lost gives its claim back once the enclave shows, stopped, that nothing started; not while it
+// cannot say so, and not where it runs.
+func TestProgramImportOwnerSettlesLostStart(t *testing.T) {
+	registry := &programImportLiveRegistry{programIdControls: map[Id]*programImportControl{}}
+	source := programImportBinding{MemberId: NewId(), ProgramId: NewId(), EntryId: NewId(), EnclaveId: NewId(), BillingAgentId: NewId(),
+		Incarnation: 3, Revision: NewId(), Phase: "stopped"}
+	read := func(source programImportBinding) *programImportState {
+		t.Helper()
+		state := &programImportState{binding: source, canWake: true}
+		if err := registry.attach(state); err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	if registry.claimed(source.ProgramId) {
+		t.Fatal("a claim nobody made")
+	}
+	if err := registry.claim(read(source).binding, "start"); err != nil {
+		t.Fatal(err)
+	}
+	registry.settleStart(read(source), false)
+	if !registry.claimed(source.ProgramId) || read(source).canWake {
+		t.Fatal("a start that may be under way was offered again")
+	}
+	registry.settleStart(read(source), true)
+	if registry.claimed(source.ProgramId) || !read(source).canWake {
+		t.Fatal("a start that was lost cannot be asked for again")
+	}
+	running := source
+	running.Incarnation, running.Phase, running.Revision = 4, "ready", NewId()
+	if err := registry.claim(read(running).binding, "stop"); err != nil {
+		t.Fatal(err)
+	}
+	registry.settleStart(read(running), true)
+	if !registry.claimed(source.ProgramId) {
+		t.Fatal("a stop under way was taken for a lost start")
+	}
+}
+
 // Exercise the actual decision verifier, gate, ledger and post-restart
 // policy check. The synthetic result represents one settled broker use.
 func TestProgramImportOwnerSignedRaise(t *testing.T) {

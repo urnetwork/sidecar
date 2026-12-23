@@ -175,6 +175,9 @@ func (self *programImportOwner) keepImport(ctx context.Context, receipt *Program
 		return false, err
 	}
 	observed := facts.observation
+	if self.live.claimed(receipt.programId) {
+		return false, self.settleStart(checkCtx, receipt)
+	}
 	switch {
 	case state.binding.Phase == "waking" && observed.fresh:
 		return false, self.resumeImport(ctx, state.binding)
@@ -246,6 +249,21 @@ func (self *programImportOwner) resumeImport(ctx context.Context, b programImpor
 		return nil
 	}
 	return self.restoreStarted(ctx, b, facts.lifecycle, receipt, facts.target)
+}
+
+// Looks at an import whose start or stop is claimed: where its start was lost on the way, its person may start it again.
+func (self *programImportOwner) settleStart(ctx context.Context, receipt *ProgramImportProgress) error {
+	if !self.live.mutation.TryLock() {
+		// it is under way
+		return nil
+	}
+	defer self.live.mutation.Unlock()
+	state, facts, err := self.keptState(ctx, receipt)
+	if err != nil {
+		return err
+	}
+	self.live.settleStart(state, facts.card.CanStart)
+	return nil
 }
 
 // Binds a ready import's runtime to this process again.
