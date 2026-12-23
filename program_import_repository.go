@@ -226,7 +226,7 @@ func (self *programImportStoreRepository) owned(ctx context.Context, run Program
 		if err != nil {
 			return err
 		}
-		if !programImportPushed(statement.Statement, provenance, devices, run.AgentId) {
+		if signer, ok := programImportPusher(statement.Statement, provenance, run.AgentId); !ok || !slices.Contains(devices, signer) {
 			return errProgramPullParked
 		}
 	}
