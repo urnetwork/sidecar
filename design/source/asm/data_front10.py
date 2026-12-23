@@ -3934,7 +3934,7 @@ INDEX += [
     (1122, 'What does a phone say of moving its storage, and of its backup?', 'That it cannot move its storage yet, with no Move button; and nothing of a backup until its app has one and the system has confirmed it.'),
     (1123, "Which price does an app show for a Team's seats?", "The store's own. Until the store has the product: Coming soon, with no price and no button."),
     (1124, 'Can a person refuse a device that waits for approval?', 'Not yet. The request has Approve alone and says that a device nobody approves gets no access.'),
-    (1125, 'How does a device judge a record entry whose pin is older than the states it holds?', 'Its right is read from the rows held now. One whose right has ended since, or is not known, shows as “not checked”: it may stop or hide something, never start, allow, answer or delete for good. Taken as recommended; not built.'),
+    (1125, 'How does a device judge a record entry whose pin is older than the states it holds?', 'Its right is read from the rows held now. Where it has ended since, or is not known, the entry counts if a standing device took it in or vouches for it, or this device judged it before. Else it shows as “not checked”: it may stop something, never start it. Taken as recommended; not built.'),
 ]
 _i = [r[0] for r in INDEX].index(197)
 INDEX[_i] = (197, INDEX[_i][1], INDEX[_i][2] + ' Refined by @@OD:1097@@: one the person leaves is paused for 5 minutes, then closes.')
