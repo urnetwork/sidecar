@@ -1473,7 +1473,7 @@ func TestTlsFrontListsItsNameUnderEachAlias(t *testing.T) {
 	fixture := newTlsFrontFixture(t, func(fixture *tlsFrontFixture) {
 		fixture.target.ServerNames = []string{tlsFrontTestServerName, aliasName}
 	})
-	if update := fixture.nextUpdate(); !slices.Equal(update.CertifiedNames, []string{aliasName}) || len(update.AcmeNames) != 0 {
+	if update, _ := fixture.front.update(fixture.clock.Now()); !slices.Equal(update.CertifiedNames, []string{aliasName}) || len(update.AcmeNames) != 0 {
 		t.Fatalf("with no custom name: %+v", update)
 	}
 	both := newTlsFrontFixture(t, func(fixture *tlsFrontFixture) {
