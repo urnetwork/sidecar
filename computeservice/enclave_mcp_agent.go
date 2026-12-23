@@ -158,9 +158,10 @@ func (self *McpEnclaveBroker) agentOnly(ctx context.Context, networkId sidecar.I
 }
 
 // Whether caller is the incarnation row names, and it runs. A sidecar no enclave ran as, or one whose room ended, is
-// not.
+// not. Nor is any for a later incarnation than the enclave's first: the row names that one by its sponsor (follow), a
+// device whose own launch needs a signature.
 func (self *McpEnclaveBroker) isRunning(ctx context.Context, row *McpEnclaveRow, sidecarId sidecar.Id) (bool, error) {
-	if row.SidecarId != sidecarId {
+	if row.SidecarId != sidecarId || row.Incarnation != 1 {
 		return false, nil
 	}
 	record, err := self.launcher.Read(ctx, row.ref())

@@ -62,6 +62,11 @@ func (self *ProgramTemplateCiEvidence) percentile() (time.Duration, bool) {
 
 // The checker counts every generated example, including the discarded ones.
 type ProgramTemplatePropertyEvidence struct {
+	// Its name in the suite's report.
+	Test string
+	// It holds on the code as it is, so there is no input to commit. The runner allows that only for a property it asked
+	// for, never for a finding that was fixed.
+	Quiet              bool
 	Generated          uint64
 	Discarded          uint64
 	SeededMutantCaught bool
@@ -72,7 +77,7 @@ type ProgramTemplatePropertyEvidence struct {
 // A property with too many discarded cases cannot support a bug fix.
 func (self ProgramTemplatePropertyEvidence) accepted(tree map[string]string) bool {
 	return self.Generated > 0 && self.Discarded <= (self.Generated-1)/10 && self.SeededMutantCaught &&
-		templatePath(self.Regression) && tree[self.Regression] != "" && self.Replays
+		(self.Quiet || templatePath(self.Regression) && tree[self.Regression] != "" && self.Replays)
 }
 
 // Independent replay of a minimized input. An unreproducible finding belongs
@@ -108,20 +113,6 @@ func (self ProgramTemplateFuzzEvidence) outcome(tree map[string]string) (string,
 		return "missing replayable regression", false
 	}
 	return fmt.Sprintf("%s: 3 of 3, %d hits", self.Target, self.Hits), true
-}
-
-// Keep the per-target and whole-run caps. Never continue past the remaining
-// budget just because a target still has coverage to gain.
-func templateFuzzBudget(remaining, perTarget time.Duration, pull bool) time.Duration {
-	if remaining <= 0 {
-		return 0
-	}
-	if pull {
-		perTarget = time.Minute
-	} else if perTarget == 0 {
-		perTarget = 10 * time.Minute
-	}
-	return max(time.Duration(0), min(remaining, perTarget, time.Hour))
 }
 
 // A sweep needs independent corroboration. Host review still belongs to the

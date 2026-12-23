@@ -351,3 +351,33 @@ func TestCacheMissNamesTheMovedPart(t *testing.T) {
 		}
 	}
 }
+
+// A Messages tool with defer_loading is read where a result first refers to it, so listing it moves nothing that came
+// before, and a changed definition moves what follows its reference alone.
+func TestCachePrefixReadsADeferredToolAtItsReference(t *testing.T) {
+	const read, load = `{"name":"read"}`, `{"name":"tools_load"}`
+	report := func(description string) string {
+		return `{"name":"report","defer_loading":true,"description":"` + description + `"}`
+	}
+	body := func(tools string, messages string) *InferCachePrefix {
+		return testCachePrefix(t, []byte(`{"model":"m","tools":[`+tools+`],"system":[{"type":"text","text":"the head"}],"messages":[`+messages+`]}`))
+	}
+	const asked = `{"role":"user","content":[{"type":"text","text":"report"}]}`
+	const referred = asked + `,{"role":"user","content":[{"type":"tool_result","tool_use_id":"c","content":[{"type":"tool_reference","tool_name":"report"}]}]}`
+	first := body(read+","+load, asked)
+	if listed := body(read+","+load+","+report("one"), asked); listed.ByteCount() != first.ByteCount() || listed.SharedByteCount(first) != first.ByteCount() {
+		t.Fatalf("a deferred tool nothing refers to changed a prefix of %d bytes to %d", first.ByteCount(), listed.ByteCount())
+	}
+	loaded := body(read+","+load+","+report("one"), referred)
+	if shared := loaded.SharedByteCount(first); shared != first.ByteCount() {
+		t.Fatalf("the load kept %d of %d bytes", shared, first.ByteCount())
+	}
+	changed := body(read+","+load+","+report("two"), referred)
+	if shared := changed.SharedByteCount(loaded); shared <= first.ByteCount() || loaded.ByteCount() <= shared {
+		t.Fatalf("another definition kept %d of %d bytes, %d of them before the load", shared, loaded.ByteCount(), first.ByteCount())
+	}
+	plain := body(read+","+load+`,{"name":"report"}`, asked)
+	if shared := plain.SharedByteCount(first); first.ByteCount() <= shared {
+		t.Fatalf("a tool added to the list kept all %d bytes", shared)
+	}
+}

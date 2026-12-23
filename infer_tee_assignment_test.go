@@ -173,8 +173,7 @@ func TestTeePathTakesNoBeaconEvidenceWithoutItsOwnRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	world.set(true, true)
-	clock := world.chutes.tdx.clock
-	clock.Set(clock.Now().Add(time.Minute))
+	world.chutes.tdx.clock.Set(world.chutes.tdx.clock.Now().Add(time.Minute))
 	world.requireRate(t, "a device whose read is past AssignmentMaxAge")
 	world.requirePrepares(t, inferTeeNonceAuthorityDevice)
 }

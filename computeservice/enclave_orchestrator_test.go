@@ -39,11 +39,17 @@ func (self *testEnclaveLifecycleStore) accept(ctx context.Context, requested *En
 		copy := *existing
 		return &copy, nil
 	}
-	if self.record != nil && self.record.Ref.EnclaveId == requested.Ref.EnclaveId {
+	last := self.record
+	for ref, record := range self.records {
+		if ref.EnclaveId == requested.Ref.EnclaveId && (last.Ref.EnclaveId != ref.EnclaveId || last.Ref.Incarnation < ref.Incarnation) {
+			last = record
+		}
+	}
+	if last != nil && last.Ref.EnclaveId == requested.Ref.EnclaveId {
 		if !start {
 			return nil, ErrEnclaveConflict
 		}
-		if err := enclaveCheckStart(requested, self.record, limits.tryMaxCount); err != nil {
+		if err := enclaveCheckStart(requested, last, limits.tryMaxCount); err != nil {
 			return nil, err
 		}
 	} else if start {

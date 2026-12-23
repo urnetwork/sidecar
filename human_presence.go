@@ -89,7 +89,7 @@ func humanInputDialogAnswer(request *HumanInputRequest, answer *HumanInputAnswer
 		}
 		if len(value) == 0 || len(value) > DefaultHumanInputSettings().ValueByteCount || !utf8.Valid(value) ||
 			(use != "" && use != HumanInputUseRun && use != HumanInputSave) || (field.Kind == "code" && use != "") ||
-			(use == HumanInputSave && !request.CanSave(field)) {
+			(use == HumanInputUseRun && !request.CanUseForRun(field)) || (use == HumanInputSave && !request.CanSave(field)) {
 			return false
 		}
 	}

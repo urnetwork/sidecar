@@ -3,6 +3,7 @@
 package computeservice
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"strings"
@@ -125,7 +126,9 @@ func TestEnclaveAuthorityHoldsAnApprovalToItsLaunch(t *testing.T) {
 	world.refuses("another enclave", caller, world.approved(1, func(fields *protocol.EnclaveFields) { fields.EnclaveId = sidecar.NewEnclaveId().Bytes() }))
 	world.refuses("another incarnation", caller, world.approved(1, func(fields *protocol.EnclaveFields) { fields.Incarnation = 2 }))
 	world.refuses("another shape", caller, world.approved(1, func(fields *protocol.EnclaveFields) { fields.Shape = "cpu-4" }))
-	world.refuses("another provider", caller, world.approved(1, func(fields *protocol.EnclaveFields) { fields.Provider = "engy" }))
+	world.refuses("another provider", caller, world.approved(1, func(fields *protocol.EnclaveFields) {
+		fields.Provider, fields.Label = "engy", string(sidecar.ComputeLabelNone)
+	}))
 	world.refuses("an attested machine", caller, world.approved(1, func(fields *protocol.EnclaveFields) { fields.Label = "AP" }))
 	undecided := world.approved(1, nil)
 	undecided.Launch.Decisions = nil
@@ -280,6 +283,31 @@ func TestEnclaveDeploymentFollowsThePolicysPins(t *testing.T) {
 		return line
 	})
 	refuses("a launch of a build the policy does not pin", caller)
+	// a pin that says its payload root holds B to it, until the image's end
+	pinned := func(payloadRoot string, end time.Time) *sidecar.ComputePolicy {
+		return disclosed(func(line *sidecar.EnclavePolicyLine) *sidecar.EnclavePolicyLine {
+			image := line.Cathedral.RoomImages[0]
+			image.PayloadRootSha256, image.ExpiresMs = payloadRoot, end.UnixMilli()
+			return line
+		})
+	}
+	const root = "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"
+	policy = pinned(root, clock.Now().Add(time.Hour))
+	refuses("a launch whose bundle names another payload root", caller)
+	bootstrap, err := sidecar.NewEnclaveBootstrap(&sidecar.EnclaveBootstrapArgs{
+		EnclaveId: spec.EnclaveId, Incarnation: 1, NetworkId: caller.NetworkId, Role: protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS,
+		ImageVersion: testCathedralImageVersion, PayloadRootSha256: bytes.Repeat([]byte{0x5a}, 32), BrokerUrl: "https://compute.example",
+		SidecarId: sidecar.NewId(),
+	}, sidecar.DefaultEnclaveFormatSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	check.Launch.Bootstrap = bootstrap
+	if err := deployment(t.Context(), caller, check, settings); err != nil {
+		t.Fatalf("a launch of the pinned payload root: %v", err)
+	}
+	policy = pinned(root, clock.Now())
+	refuses("a launch of an image that has ended", caller)
 	policy = disclosed(nil)
 	policy.NotAfterMs = clock.Now().Add(-time.Millisecond).UnixMilli()
 	refuses("a launch under a policy past its not_after", caller)
