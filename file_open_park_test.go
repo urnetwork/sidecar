@@ -40,7 +40,7 @@ func TestFileEditorParkedWriter(t *testing.T) {
 		queued := log.until(t, HarnessEventCallParked)
 		view := queued[len(queued)-1].ParkedCall()
 		limit := DefaultFileEditorSettings().ParkTimeout
-		if view == nil || view.Row != "K-102" || view.ApprovalId != (Id{}) || !view.Expires.Equal(world.clock.Now().Add(limit)) || effects.Load() != 0 {
+		if view == nil || view.Row != "K-102" || view.Need != HarnessNeedFile || view.NeedOf != "notes.md" || view.ApprovalId != (Id{}) || !view.Expires.Equal(world.clock.Now().Add(limit)) || effects.Load() != 0 {
 			t.Fatalf("unprotected write %+v", view)
 		}
 		log.until(t, HarnessEventAgentSettled)

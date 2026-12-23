@@ -9,7 +9,6 @@ import (
 	"context"
 	"errors"
 	"reflect"
-	"slices"
 	"time"
 )
 
@@ -26,6 +25,8 @@ type harnessHumanPrompt struct {
 	answer  chan *HumanInputAnswer
 	// Set before closing ready, read only after it closes.
 	declined bool
+	// It was not the person's refusal: they can't answer here.
+	notHere bool
 }
 
 // The secure dialog shows the current committed goal, with the capture
@@ -79,15 +80,14 @@ func (self *harnessHumanPrompt) ask(ctx context.Context) {
 		close(self.ready)
 		return
 	}
-	shown := self.request
-	shown.Fields = slices.Clone(shown.Fields)
-	answer, err := self.input.settings.Host.Prompt(ctx, &shown)
+	answer, err := self.input.ask(ctx, self.run, self.request)
 	if err != nil || answer == nil || ctx.Err() != nil {
 		answer.clear()
 		if errors.Is(err, ErrHumanInputDeclined) && ctx.Err() == nil {
 			self.input.noteDecline(self.run, self.request.Fields)
 		}
 		self.declined = true
+		self.notHere = errors.Is(err, ErrHumanInputNotHere)
 		close(self.ready)
 		return
 	}
@@ -150,6 +150,12 @@ func (self *harnessParkedCalls) watchHuman(ctx context.Context, entry *harnessPa
 		return true
 	case err != nil || !self.harness.clock.Now().Before(entry.view.Expires):
 		self.settle(ctx, entry, HarnessParkedExpired, "declined")
+		return true
+	case pending.notHere:
+		self.stateLock.Lock()
+		entry.view.Need = HarnessNeedPrivateInputNotHere
+		self.stateLock.Unlock()
+		self.settle(ctx, entry, HarnessParkedRefused, ErrHumanInputNotHere.Error())
 		return true
 	case pending.declined:
 		self.settle(ctx, entry, HarnessParkedDenied, "declined")

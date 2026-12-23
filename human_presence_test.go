@@ -237,9 +237,13 @@ func TestHumanInputDeviceNoPresenceIsNoDecline(t *testing.T) {
 		return nil, ErrHumanInputDeclined
 	}
 	for range settings.DeclineCount {
-		if _, err := input.resolve(t.Context(), *request, request.Fields); !errors.Is(err, ErrHumanInputUnavailable) {
+		if _, err := input.resolve(t.Context(), *request, request.Fields); !errors.Is(err, ErrHumanInputNotHere) {
 			t.Fatal(err)
 		}
+	}
+	// and it opens no further dialog that could not be answered
+	if _, err := input.resolve(t.Context(), *request, request.Fields); !errors.Is(err, ErrHumanInputNotHere) {
+		t.Fatal(err)
 	}
 	if shownCount != settings.DeclineCount {
 		t.Fatalf("the dialog was shown %d times", shownCount)

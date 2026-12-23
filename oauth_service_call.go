@@ -549,7 +549,7 @@ func (self *ServiceComponent) send(ctx context.Context, judgment *serviceJudgmen
 	}
 	filled, values, err := self.humanBody(ctx, call, target, arguments)
 	if err != nil {
-		return nil, false, serviceRefusal(ServiceCodeRefused, err, "human-only input was not approved")
+		return nil, false, serviceHumanRefusal(err)
 	}
 	defer clear(filled)
 	callCtx, timedOut, end := serviceCallContext(ctx, self.settings.CallTimeout, self.clock)
@@ -707,7 +707,7 @@ func (self *ServiceComponent) Call(ctx context.Context, env *ServiceToolEnv, raw
 		env.bindHumanInput(arguments.input)
 	}
 	if arguments.human && arguments.input == nil {
-		return nil, ErrServiceToolArgs
+		return nil, serviceToolErrorOf(serviceHumanRefusal(ErrHumanInputNotHere), "")
 	}
 	result, label, err := self.call(ctx, env, arguments)
 	if err != nil {

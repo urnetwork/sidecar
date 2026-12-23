@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"unicode"
@@ -26,9 +27,11 @@ const (
 var (
 	ErrHumanInputField       = errors.New("human input: malformed stand-in or unsupported field")
 	ErrHumanInputUnavailable = errors.New("human input: use a device with a secure dialog and registered presence key")
-	ErrHumanInputDeclined    = errors.New("declined")
-	ErrHumanInputRepeated    = errors.New("declined twice")
-	ErrHumanInputEnclave     = errors.New("ur bash runs only in your enclaves. Start one in Harness › Enclaves")
+	// An ErrHumanInputUnavailable, in its words: here is no secure dialog, or nothing to check the person with
+	ErrHumanInputNotHere  = fmt.Errorf("%w", ErrHumanInputUnavailable)
+	ErrHumanInputDeclined = errors.New("declined")
+	ErrHumanInputRepeated = errors.New("declined twice")
+	ErrHumanInputEnclave  = errors.New("ur bash runs only in your enclaves. Start one in Harness › Enclaves")
 )
 
 // What a person sees, supplied by the agent. The name of a saved value

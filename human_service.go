@@ -8,6 +8,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net"
 	"net/url"
 	"slices"
@@ -58,7 +59,10 @@ func (self *ServiceComponent) humanBody(ctx context.Context, call *ServiceCall, 
 	if !arguments.human {
 		return nil, arguments.input.echoesForRun(env.RunId), nil
 	}
-	if arguments.input == nil || target.Scheme != "https" || target.Hostname() != call.Host || target.User != nil || target.Port() != "" && target.Port() != "443" || !call.HasBody {
+	if arguments.input == nil {
+		return nil, nil, ErrHumanInputNotHere
+	}
+	if target.Scheme != "https" || target.Hostname() != call.Host || target.User != nil || target.Port() != "" && target.Port() != "443" || !call.HasBody {
 		return nil, nil, ErrHumanInputUnavailable
 	}
 	_, fields, err := humanServiceBody(call.Body, nil)
@@ -81,6 +85,14 @@ func (self *ServiceComponent) humanBody(ctx context.Context, call *ServiceCall, 
 		return nil, nil, ErrHumanInputField
 	}
 	return filled, values, nil
+}
+
+// Why a call with a stand-in did not run. An agent told that the person refused would not know to go on elsewhere.
+func serviceHumanRefusal(err error) error {
+	if errors.Is(err, ErrHumanInputNotHere) {
+		return serviceRefusal(ServiceCodeRefused, err, "human-only input can't be asked for on this device")
+	}
+	return serviceRefusal(ServiceCodeRefused, err, "human-only input was not approved")
 }
 
 // Remove echoes before the ordinary service mask, write-effect result,

@@ -379,7 +379,7 @@ func TestHarnessParallelParkedDialogChanged(t *testing.T) {
 	events := log.until(t, HarnessEventAgentSettled)
 	if !slices.ContainsFunc(events, func(event *HarnessEvent) bool {
 		parked := event.ParkedCall()
-		return parked != nil && parked.Row == "K-30"
+		return parked != nil && parked.Row == "K-30" && parked.Need == HarnessNeedConfirmation
 	}) {
 		t.Fatal("the confirmation held the turn")
 	}
