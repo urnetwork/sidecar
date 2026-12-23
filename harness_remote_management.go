@@ -21,6 +21,8 @@ type HarnessManagement struct {
 	stop     func() bool
 	watch    *HarnessWatchOptions
 	listener func(*HarnessRemoteSession, *HarnessEvent)
+	// the seq each agent's events came after as the watch began, nil until it has
+	starts map[string]uint64
 }
 
 // One target on the signed roster. Only read-only subscription state is
@@ -363,23 +365,25 @@ func (self *HarnessManagement) Watch(ctx context.Context, options *HarnessWatchO
 	if listener == nil {
 		return ErrHarnessRpcRefused
 	}
-	return self.watchLink(ctx, options, func(_ *HarnessRemoteSession, event *HarnessEvent) { listener(event) })
+	_, err := self.watchLink(ctx, options, func(_ *HarnessRemoteSession, event *HarnessEvent) { listener(event) })
+	return err
 }
 
-// A control dialog must also retain the exact delivering channel.
-func (self *HarnessManagement) watchLink(ctx context.Context, options *HarnessWatchOptions, listener func(*HarnessRemoteSession, *HarnessEvent)) error {
+// A control dialog must also retain the exact delivering channel. starts
+// is the seq that this view's events of each agent come after.
+func (self *HarnessManagement) watchLink(ctx context.Context, options *HarnessWatchOptions, listener func(*HarnessRemoteSession, *HarnessEvent)) (starts map[string]uint64, err error) {
 	if options == nil || listener == nil || options.Level != "" && options.Level != "status" && options.Level != "all" ||
 		options.Agents != nil && len(options.Agents) == 0 {
-		return ErrHarnessRpcRefused
+		return nil, ErrHarnessRpcRefused
 	}
 	for i, id := range options.Agents {
 		if _, ok := harnessWatchId(id); !ok || slices.Contains(options.Agents[:i], id) {
-			return ErrHarnessRpcRefused
+			return nil, ErrHarnessRpcRefused
 		}
 	}
 	for id := range options.From {
 		if _, ok := harnessWatchId(id); !ok || len(options.Agents) > 0 && !slices.Contains(options.Agents, id) {
-			return ErrHarnessRpcRefused
+			return nil, ErrHarnessRpcRefused
 		}
 	}
 	host := self.host
@@ -387,9 +391,9 @@ func (self *HarnessManagement) watchLink(ctx context.Context, options *HarnessWa
 	defer host.lock.Unlock()
 	link, err := self.currentWithLock(ctx)
 	if err != nil || !harnessSponsorPerson(link.codec.link) {
-		return ErrHarnessRpcRefused
+		return nil, ErrHarnessRpcRefused
 	}
-	old, prior := self.watch, self.listener
+	old, prior, begun := self.watch, self.listener, self.starts
 	replacement := false
 	for owner := range host.owners {
 		if owner.watch != nil {
@@ -402,6 +406,7 @@ func (self *HarnessManagement) watchLink(ctx context.Context, options *HarnessWa
 		self.watch.From = map[string]uint64{}
 	}
 	self.listener = listener
+	self.starts = nil
 	if replacement {
 		host.disconnectWithLock()
 		err = host.connectWithLock()
@@ -409,12 +414,13 @@ func (self *HarnessManagement) watchLink(ctx context.Context, options *HarnessWa
 		err = host.subscribeWithLock()
 	}
 	if err != nil {
-		self.watch, self.listener = old, prior
+		self.watch, self.listener, self.starts = old, prior, begun
 		if host.link == nil {
 			host.retryWithLock()
 		}
+		return nil, err
 	}
-	return err
+	return maps.Clone(self.starts), nil
 }
 
 // Request the union of views. A status-only group never receives
@@ -452,7 +458,45 @@ func (self *harnessManagementHost) subscribeWithLock() error {
 		options.Agents = nil
 	}
 	link := self.link
-	return link.Watch(self.life, options, func(event *HarnessEvent) { self.relay(link, event) })
+	starts, err := link.Watch(self.life, options, func(event *HarnessEvent) { self.relay(link, event) })
+	if err != nil {
+		return err
+	}
+	return self.startWithLock(starts)
+}
+
+// Tells each view where its events begin, before any of them reaches it. A view that asked from 0 goes on from there, so
+// that what the receiver drops while the link is down is a gap to it like any other view's. One told before that it had
+// every event since the first has lost some if they now begin later, and that is refused as a gap is.
+func (self *harnessManagementHost) startWithLock(starts map[string]uint64) error {
+	for owner := range self.owners {
+		if owner.watch == nil || owner.starts == nil {
+			continue
+		}
+		for name, after := range owner.watch.From {
+			if after == 0 && 0 < starts[name] {
+				return ErrHarnessRpcRefused
+			}
+		}
+	}
+	for owner := range self.owners {
+		if owner.watch == nil || owner.starts != nil {
+			continue
+		}
+		owner.starts = map[string]uint64{}
+		for name, start := range starts {
+			if len(owner.watch.Agents) != 0 && !slices.Contains(owner.watch.Agents, name) {
+				continue
+			}
+			after, asked := owner.watch.From[name]
+			if asked {
+				start = max(start, after)
+				owner.watch.From[name] = start
+			}
+			owner.starts[name] = start
+		}
+	}
+	return nil
 }
 
 // A late event from a closed connection cannot reach a new owner.

@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync"
 )
@@ -100,6 +101,9 @@ func (self *harnessDaemonRemote) handle(ctx context.Context, call *DaemonCall) (
 	}
 	if !self.admitted(ctx, call) {
 		return nil, ErrHarnessPersonOnly
+	}
+	if errors.Is(err, ErrHarnessRemoteOutdated) {
+		return nil, ErrHarnessRemoteOutdated
 	}
 	if err != nil {
 		return nil, ErrHarnessRpcRefused
