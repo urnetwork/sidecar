@@ -1739,7 +1739,7 @@ reader    checks each returned statement's signature against its config's writer
           removal of it or of a prefix after it refutes absent; a refuted reply raises the tamper alarm, and a
           creation on an absent reply takes max(b, m) + 1 with no m, b being past any collected removal (11.8;
           owner decision 566); then it pins (ref, v, C_v) durably, and keeps, sealed under §5's AEAD, one record
-          per path read (ref_id, path, entry version, pin at last read), at most HeadReadRecordCount = 16,384 a
+          per path read (ref_id, path, entry version, pin at last read), at most HeadReadRecordCount = 65,536 a
           network, least recently used out (§5.9), each also keeping the commit version of the entry it read,
           which a verified EvsReseed reads (11.13's re-seed row; owner decision 403); a read of a recorded path
           sets pin_version to the record's pin, not the ref's (a request of several paths takes the oldest of

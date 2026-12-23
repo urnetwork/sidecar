@@ -325,7 +325,7 @@ func (self *EvsClient) HeldMainRefModes(repoIds []Id) map[Id]protocol.EvsRefMode
 
 // The local state that must stand on both sides of a fresh read authorization check.
 type evsHeldMainRefState struct {
-	// The store installs a new record for each pin write.
+	// The store installs a new record for each pin write, and it counts only once it is durable.
 	pin           *EvsPin
 	ownFloor      uint64
 	hintedVersion uint64
@@ -347,7 +347,7 @@ func (self *EvsClient) heldMainRefState(key evsRefKey, held *evsRefEpoch) evsHel
 		return evsHeldMainRefState{}
 	}
 	pin := repo.refIdPins[key.refId]
-	if pin == nil || pin.Version != held.version || pin.Chain != held.signedMode.chain {
+	if pin == nil || pin.appended != nil || pin.Version != held.version || pin.Chain != held.signedMode.chain {
 		return evsHeldMainRefState{}
 	}
 	if !self.epochs.stateLock.TryLock() {
