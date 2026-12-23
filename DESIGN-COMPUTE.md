@@ -10731,18 +10731,23 @@ grant       the harness config's own key, support_auto: {"grants": [{agent_id, a
 covers      the network's: sidecar's own failures on each device of the member's, and the reports the person's
             agents ask for (ur support report from a harness's process). An agent's: that agent's reports alone,
             by its registered id. Where neither covers a report, it answers grant_required
-ends        with the agent's registration, whose revocation is the one switch that ends its reach; with the
-            person's agents switch off, which also removes every agent's grant; at its expiry
+ends        with the agent's registration, whose revocation is the one switch that ends its reach: the device that
+            held it drops the agent's waiting reports and refuses a session still open under it, under the network's
+            grant too; with the person's agents switch off, which also removes every agent's grant; at its expiry
 asks first  support:urnetwork acknowledged at its current version (28.13), the release's support switch on, and
             for an agent's the person's agents switch on. Turning one off asks nothing
 network     egress on and auto_only carry both; persons carries sidecar's own and no agent's; off carries none
 goes        a code of severity failed that this device's ring holds since the grant began, never one of support's
             own components, which would report themselves. One code goes at most once a day from a sender, and no
-            longer once its item is final or the person removed it, until ur's version changes
+            longer once its item is final or the person removed it, until ur's version changes. The service's answer to
+            a repeat says so too, where the item it joins stands in another member's conversation
 holds       FB section 10.3's fields and nothing else. An agent stands in it as an opaque agent_ref, a_ and the
             first 16 bytes of HMAC-SHA256 of its id under a key the config repo's K_ref gives, never its name
 checked     the grant, the disclosure, the network's setting and the release's switch are read again before a
-            report is queued and before it leaves; one that does not read sends nothing
+            report is queued and before each leaves; one that does not read sends nothing. A grant given anew covers
+            no report queued before it, and one that waited 7 days, the outbox's window, is dropped
+crash       the outbox takes a report before the state counts it, and is read again before the next is queued, so none
+            goes twice or past the limits
 record      each grant and its end are signed versions of the config file; each report is a kind-30 entry with its
             bytes' hash (28.12). The conversation shows one as from "automatic report", or the member's own agent's
             name
