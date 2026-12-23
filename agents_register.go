@@ -7,6 +7,8 @@
 //	          consented device of the member, since the kind is owner-bound to its creator's member; any other sidecar
 //	          answers ErrAgentsRepoAbsent until one has (§20.4), once it has read the newest configuration for it. A
 //	          device that starts an agent in an enclave of the member's makes it first (OpenRepo)
+//	          a repo that is still being made holds the registration: this device's until it stands, another's for
+//	          AgentsRepoWait as many as AgentsRepoWaitCount times
 //	1 name    the launch's (ur harness --agent, an app, the parent's agent_launch), else the harness config's default,
 //	          else derived from the task's first words (DeriveAgentName); the person's me is never an agent's, so a
 //	          registration asking for it takes me-2 (agents_me.go registers the person's)
@@ -97,9 +99,20 @@ func (self *AgentsClient) registerBaseName(args *AgentRegisterArgs) (AgentName, 
 }
 
 // The member's agents repo, created where none stands by this sidecar when it is an untagged consented device of the
-// member (§20.4), the state's first one in log order taken where another device's creation landed first.
+// member (§20.4), the state's first one in log order taken where another device's creation landed first. The state names
+// a repo from its RepoCreate, before its group forms and while no one can read it, so a call beside this device's own
+// creation waits for that to end.
 func (self *AgentsClient) ensureAgentsRepo(ctx context.Context, place *agentsPlace, statements EvsFileStatementFunction) error {
+	if err := self.agentsRepoLock.LockWithin(ctx); err != nil {
+		return err
+	}
+	defer self.agentsRepoLock.Unlock()
 	if place.agentsRepo != nil {
+		return nil
+	}
+	if made, err := self.place(); err == nil && made.agentsRepo != nil {
+		// the creation this call waited for
+		*place = *made
 		return nil
 	}
 	if self.args.CreateRepo == nil || !place.authority.UntaggedConsented(place.sidecarId, place.memberId) {
@@ -162,7 +175,7 @@ func (self *AgentsClient) Register(ctx context.Context, args *AgentRegisterArgs)
 	if err != nil {
 		return nil, err
 	}
-	registration, err := self.claimName(ctx, place, base, args.Scheduled, func(name AgentName, agentId Id) *AgentCard {
+	registration, err := self.claimNameSettled(ctx, place, base, args.Scheduled, func(name AgentName, agentId Id) *AgentCard {
 		return &AgentCard{
 			Name: name, AgentId: agentId, SidecarId: place.sidecarId, Host: args.Host, Harness: args.Harness,
 			Model: args.Model, Started: self.clock.Now(), Parent: parent, Program: args.Program,
@@ -186,6 +199,24 @@ func (self *AgentsClient) Register(ctx context.Context, args *AgentRegisterArgs)
 		}
 	}
 	return registration, nil
+}
+
+// claimName, read again while another device of the member still forms the group of the agents repo it just made
+// (connectionRepoUnsettled), AgentsRepoWaitCount times AgentsRepoWait: a program due as the member's first agent starts
+// would else end before its first model call.
+func (self *AgentsClient) claimNameSettled(ctx context.Context, place *agentsPlace, base AgentName, scheduled bool,
+	newCard func(name AgentName, agentId Id) *AgentCard) (*AgentRegistration, error) {
+	for waitCount := 0; ; waitCount += 1 {
+		registration, err := self.claimName(ctx, place, base, scheduled, newCard)
+		if err == nil || !connectionRepoUnsettled(err) || self.settings.AgentsRepoWaitCount <= waitCount {
+			return registration, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-self.clock.After(self.settings.AgentsRepoWait):
+		}
+	}
 }
 
 // Step 2: the first of base, base-2, ... up to NameSuffixMax that is free or this agent's own, its card written by
