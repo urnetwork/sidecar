@@ -258,13 +258,15 @@ func (self *programScheduleComponent) watch(generation *programScheduleGeneratio
 
 // Check the exact models of a verified occurrence. An opaque host
 // error is retained for the local caller but never used as UI text.
+// An evaluation's drafting model isn't asked about here: a rule keeps
+// its verdict where only its drafts can't be written (§41.19).
 func (self *ProgramScheduleHost) preflight(ctx context.Context, start *ProgramScheduledStart, device Id, current func() bool) error {
 	origin, _ := ctx.Value(approvalScheduleContextKey{}).(*programScheduledRun)
 	if self == nil || self.CheckModel == nil || current == nil || !current() || origin == nil || start == nil || start.Approval == nil || start.Version == nil ||
 		start.Approval.Schedule.RunnerSidecarId != device || device == (Id{}) || origin.approval != start.ApprovalId ||
 		origin.program != start.Approval.Schedule.ProgramId || origin.schedule != start.Approval.Schedule.ScheduleId ||
 		origin.root != start.RunId || origin.version != start.Version.EntryId || !origin.deadline.Equal(start.Deadline) ||
-		origin.root == (Id{}) || origin.approval == (Id{}) || origin.schedule == (Id{}) || origin.program == (Id{}) || origin.version == (Id{}) || len(origin.models) == 0 || len(origin.models) != len(start.Approval.Agents) {
+		origin.root == (Id{}) || origin.approval == (Id{}) || origin.schedule == (Id{}) || origin.program == (Id{}) || origin.version == (Id{}) || !origin.namesAgents(start.Approval.Agents) {
 		return ErrProgramScheduleRefused
 	}
 	seen := map[string]bool{}

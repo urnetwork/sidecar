@@ -27,7 +27,7 @@ func (self *programScheduledRun) currentInference(ctx context.Context) bool {
 		start.Version.EntryId != self.version || start.Approval.Schedule.ProgramId != self.program ||
 		start.Approval.Schedule.ScheduleId != self.schedule || start.Approval.Schedule.RunnerSidecarId != self.runnerId ||
 		start.Approval.Schedule.ManifestSha256 != self.manifest || start.Approval.RunBudget.Amount < self.runNanoUsd ||
-		start.Approval.MonthBudget.Amount < self.monthNanoUsd || len(start.Approval.Agents) != len(self.models) {
+		start.Approval.MonthBudget.Amount < self.monthNanoUsd || !self.namesAgents(start.Approval.Agents) {
 		return false
 	}
 	for _, agent := range start.Approval.Agents {
