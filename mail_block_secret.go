@@ -224,7 +224,8 @@ func (self *MailClient) blockReceivers(binding *MailBinding, state *AclState, me
 		return nil, err
 	}
 	selected, known := MailDesignatedReceivers(config, binding.IndexerServices)
-	if !known {
+	// a network store's holder is the one receiver (D-MAIL-17), and its designation may name the store and no service
+	if storage := self.storageState(); !known && (storage == nil || storage.Mode != string(StorageModeNetwork)) {
 		return nil, fmt.Errorf("%w: the mail indexers are not all known yet", ErrMailUnbound)
 	}
 	network := mailNetworkIndexers(config, selected)
