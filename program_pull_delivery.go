@@ -197,6 +197,7 @@ func (self programPullProposal) resume(ctx context.Context, host programPullHost
 	return self.examine(ctx, host, secrets, true)
 }
 
+// Checks the whole proposal against the host's repository. With begun, a delivery of it may have started there.
 func (self programPullProposal) examine(ctx context.Context, host programPullHost, secrets SafetySecretMatcher, begun bool) (*programPullReview, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

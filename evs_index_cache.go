@@ -39,6 +39,7 @@ type evsIndexCache struct {
 	loads     map[evsIndexCacheKey]*evsIndexCacheLoad
 }
 
+// One loaded index: the newest a ref has here, its size, and when a search last used it.
 type evsIndexCacheEntry struct {
 	key       evsIndexCacheKey
 	value     any
@@ -54,6 +55,7 @@ type evsIndexCacheLoad struct {
 	forgotten bool
 }
 
+// An empty cache, whose entries age on clock.
 func newEvsIndexCache(clock Clock) *evsIndexCache {
 	return &evsIndexCache{clock: clock, entries: map[[2]Id]*evsIndexCacheEntry{}, loads: map[evsIndexCacheKey]*evsIndexCacheLoad{}}
 }
@@ -170,6 +172,7 @@ func (self *evsIndexCache) forget(repoId Id) {
 	}
 }
 
+// Forgets what is held for ref. The caller holds the lock.
 func (self *evsIndexCache) dropWithLock(ref [2]Id) {
 	if entry := self.entries[ref]; entry != nil {
 		self.byteCount -= entry.byteCount
@@ -177,6 +180,7 @@ func (self *evsIndexCache) dropWithLock(ref [2]Id) {
 	}
 }
 
+// The repo and ref the content is of, by which one entry is kept.
 func (self evsIndexCacheKey) ref() [2]Id {
 	return [2]Id{self.content.repoId, self.content.refId}
 }

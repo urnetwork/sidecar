@@ -314,7 +314,7 @@ func (self *EvsRepo) streamVersion(ctx context.Context, result *evsReadResult, g
 	var payload *EvsCheckedPayload
 	switch {
 	case push.GetPartCount() == 0:
-		if payload, err = self.checkReadPushPayload(statement.Statement, batchRecord, tail); err != nil {
+		if payload, err = self.checkReadPushPayload(statement.Statement, batchRecord, tail, false); err != nil {
 			return nil, err
 		}
 	case batchRecord.Type == protocol.EvsBatchRecordType_EVS_BATCH_SEAL && 0 < push.GetPartCount():

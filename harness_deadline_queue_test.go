@@ -209,7 +209,7 @@ func TestHarnessDeadlineStoppedCommandEnds(t *testing.T) {
 	result := make(chan answer, 1)
 	go func() {
 		outcome, err := process.wait(ctx, world.clock, time.Hour, 10*time.Second)
-		result <- answer{outcome, err}
+		result <- answer{outcome: outcome, err: err}
 	}()
 	log.until(t, HarnessEventWait)
 	world.clock.Advance(20 * time.Minute)

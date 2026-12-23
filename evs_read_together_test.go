@@ -19,7 +19,7 @@ type EvsTogetherForTest struct {
 }
 
 func NewEvsTogetherForTest(repo *EvsRepo) *EvsTogetherForTest {
-	return &EvsTogetherForTest{repo.together(nil)}
+	return &EvsTogetherForTest{evsTogether: repo.together(nil)}
 }
 
 // What a read of paths releases, nil for one it leaves to a read of its own.

@@ -691,12 +691,18 @@ func (self *SessionContinue) plan(ctx context.Context, spec *SessionContinueSpec
 	if err != nil {
 		return nil, err
 	}
+	// The record leaves this device in batches, so it is sent first: a run that ended here a moment ago is continued
+	// from its last turn. What cannot be sent now is no reason to refuse a run the vault holds.
+	sent := self.reader.record.Flush(ctx)
 	views := map[Id]*SessionRunView{}
 	open := func(runId Id) (*SessionRunView, error) {
 		if view, ok := views[runId]; ok {
 			return view, nil
 		}
 		view, err := self.reader.Open(ctx, vaultId, runId)
+		if errors.Is(err, ErrSessionRunUnknown) && sent != nil {
+			err = errors.Join(err, sent)
+		}
 		if err != nil {
 			return nil, sessionContinueReadError(err)
 		}
@@ -874,6 +880,7 @@ func (self *SessionContinue) start(ctx context.Context, spec *SessionContinueSpe
 				}
 				continuation.CacheSaltLine = line
 			}
+			continuation.Systems = append(continuation.Systems, node.entry.Clone())
 			continue
 		}
 		continuation.Nodes = append(continuation.Nodes, node.entry.Clone())

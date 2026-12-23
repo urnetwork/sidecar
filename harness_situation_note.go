@@ -219,7 +219,9 @@ func (self *harnessTemplateTask) noteLines() string {
 		return ""
 	}
 	lines := []string{}
-	for _, part := range []struct{ name, text string }{{"Program", self.program}, {"Goal", self.goal}, {"Why", self.why}, {"Done", self.done}} {
+	for _, part := range []struct{ name, text string }{
+		{name: "Program", text: self.program}, {name: "Goal", text: self.goal}, {name: "Why", text: self.why}, {name: "Done", text: self.done},
+	} {
 		if text := HarnessSanitizeLine(part.text); text != "" {
 			lines = append(lines, part.name+" "+text)
 		}

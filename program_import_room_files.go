@@ -97,6 +97,7 @@ func openProgramImportRoomFiles(container ProgramImportRoomContainer, settings *
 	return &programImportRoomFiles{root: root, uidBase: int(container.Plan().UidBase), settings: settings, digests: map[string]programImportFileDigest{}}, nil
 }
 
+// Closes the root. The files stay.
 func (self *programImportRoomFiles) close() { self.root.Close() }
 
 // Gives name to the container's root or, with harness, to the harness's user.

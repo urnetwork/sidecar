@@ -110,6 +110,7 @@ func (self *Sidecar) preApprovalSources() (*ForwardingSetupSources, *SidecarIden
 	return setup.sources, identity, state, nil
 }
 
+// Why a key minted by sidecarId for tagIds would admit nobody at now, by the log's own rules; nil where it admits.
 func preApprovalRefusal(state *ConfigState, sidecarId Id, tagIds []Id, now time.Time) error {
 	if len(tagIds) == 0 {
 		return fmt.Errorf("%w: it admits tagged devices alone, so the key needs a tag", ErrPreApprovalRefused)

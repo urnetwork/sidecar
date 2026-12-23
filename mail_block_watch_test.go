@@ -14,6 +14,29 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
+// A share comes a moment before the key that a lease needs, so a receiver asks again at once, and ever less often where
+// that was not it.
+func TestMailBlockLeaseRetry(t *testing.T) {
+	settings := DefaultMailBlockSettings()
+	settings.LeaseRetryMinInterval, settings.RetryInterval = time.Second, 5*time.Second
+	watches := &mailBlockWatches{}
+	for index, test := range []struct {
+		leased bool
+		want   time.Duration
+	}{
+		{leased: true}, {want: time.Second}, {want: 2 * time.Second}, {want: 4 * time.Second}, {want: 5 * time.Second}, {want: 5 * time.Second},
+		{leased: true}, {want: time.Second},
+	} {
+		if wait := watches.retry(settings, test.leased); wait != test.want {
+			t.Fatalf("pass %d waits %s, not %s", index, wait, test.want)
+		}
+	}
+	settings.LeaseRetryMinInterval = 0
+	if settings.valid() {
+		t.Error("a lease that is never asked for again passes as a setting")
+	}
+}
+
 // A receiver that a member's share admits takes evs's hint of that member's block set, which evs gives to a lease alone.
 // Without one it kept the old set until its next look. A lease evs refuses is asked for again, the member's own device
 // takes none, and one goes with its share, with the store it stands at and with the receiver.

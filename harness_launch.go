@@ -110,6 +110,8 @@ type harnessRemoteReference interface {
 	Done() <-chan struct{}
 	readAnswer(context.Context, bool) (*HarnessOrigin, string, error)
 	agentResult(string) *harnessAgentOut
+	// Takes back the message of the child's end, which the parent read by agent_wait.
+	takeBack(parent *harnessAgent)
 }
 
 // What a launch asks (§7.9's agent_launch).

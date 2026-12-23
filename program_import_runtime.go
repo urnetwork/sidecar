@@ -99,6 +99,7 @@ func (self *programImportOwner) bindImportRuntime(ctx context.Context, ref *Prog
 	return self.settings.readImport(ctx, self.importClock(), func() error { return self.bindImportRuntimeOnce(ctx, ref) })
 }
 
+// One binding of the import's runtime and payments, verified before and after it is registered.
 func (self *programImportOwner) bindImportRuntimeOnce(ctx context.Context, ref *ProgramImportReference) error {
 	settings, err := self.runtimeSettings(ctx, ref)
 	if err != nil {

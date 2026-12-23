@@ -44,6 +44,7 @@ func ProgramTemplateKeptReportForTest(device *Sidecar, program Id, ref *ProgramT
 	return nil, ErrSidecarStoreAbsent
 }
 
+// The kept file, whole.
 func programTemplateKeptText(store SidecarStore, name string) ([]byte, error) {
 	reader, err := store.Open(name)
 	if err != nil {

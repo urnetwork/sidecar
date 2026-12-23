@@ -38,6 +38,7 @@ var _ HarnessTool = (*harnessAgentPromptTool)(nil)
 var _ HarnessRunTier = (*harnessAgentPromptTool)(nil)
 var _ HarnessOutwardTool = (*harnessAgentPromptTool)(nil)
 
+// The tool for this run's own agents and, where the Harness has the agents' messages, for agents elsewhere too.
 func newHarnessAgentPromptTool(tool *harnessAgentTool) *harnessAgentPromptTool {
 	self := &harnessAgentPromptTool{harnessAgentTool: tool}
 	skill, ok := tool.harness.skill.(*AgentsHarnessSkill)

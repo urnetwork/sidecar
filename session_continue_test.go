@@ -16,6 +16,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -276,11 +277,14 @@ func (self *testSessionHarnessHost) prompt(agent sidecar.HarnessAgent, text stri
 
 // A run journaled as the Harness journals one, on the world's own device: its system message, its model, a prompt and
 // the model's answer, with the call's model_call; answering the recorder and the answer's key, the run's tip.
-func testSessionContinueSource(t *testing.T, world *testSessionJournalWorld, prompt string, answer string) (*testSessionRecorder, string) {
+func testSessionContinueSource(t *testing.T, world *testSessionJournalWorld, prompt string, answer string, more ...*sidecar.HarnessPiMessage) (*testSessionRecorder, string) {
 	t.Helper()
 	recorder := newTestSessionRecorder(t, world)
 	recorder.model = testSessionContinueModel
-	system := recorder.message("", testSessionRebuildSystem("Plan the launch."), "")
+	system := ""
+	for _, message := range append([]*sidecar.HarnessPiMessage{testSessionRebuildSystem("Plan the launch.")}, more...) {
+		system = recorder.message(system, message, "")
+	}
 	change := sidecar.NewHarnessPiEntryId()
 	recorder.journal(sidecar.NewHarnessPiModelChangeEntry(change, system, recorder.now(), &sidecar.HarnessPiModelChange{
 		Provider: "engy", ModelId: recorder.model, ChangedBy: sidecar.HarnessModelChangedByPerson}), "", nil)
@@ -472,6 +476,78 @@ func TestSessionContinueOnPhoneHostSmallerModelRecordsModelChange(t *testing.T) 
 	}
 	if !found {
 		t.Fatal("no model_change names the smaller model and the one it replaced")
+	}
+}
+
+// A run whose tools pass the tool budget of the model that takes it up: the new run declares its own set, takes back the
+// tools and the skill the old run had beside it, so its call is one that model may be sent, and rebuilds from the
+// record. On a model that holds them it takes back nothing.
+func TestSessionContinueOnSmallerModelTakesBackToolsPastItsBudget(t *testing.T) {
+	world := newTestSessionJournalWorld(t, nil, nil)
+	schema := json.RawMessage(`{"type":"object","description":"` + strings.Repeat("a room and its seats ", 330) + `"}`)
+	wide, more := []string{}, []*sidecar.HarnessPiMessage{}
+	for i := range 6 {
+		wide = append(wide, fmt.Sprintf("venue_%d", i))
+		sections := []*sidecar.HarnessPiSection{}
+		if i == 0 {
+			sections = append(sections, &sidecar.HarnessPiSection{Name: "venues", Text: "How to book a venue."})
+		}
+		more = append(more, sidecar.NewHarnessPiSystemMessage(sections, []*sidecar.HarnessPiTool{{Name: wide[i], Description: "Read a venue.", Parameters: schema}},
+			1_800_000_000_000))
+	}
+	source, _ := testSessionContinueSource(t, world, "Which venue fits forty people?", "The loft on Fifth Street.", more...)
+	for _, model := range []string{testSessionContinueSmallModel, testSessionContinueModel} {
+		phone := newTestSessionHarnessHost(t, world.world, true)
+		continued, err := phone.continues.Continue(t.Context(), &sidecar.SessionContinueSpec{RunId: source.run.RunId, Model: model})
+		if err != nil {
+			t.Fatal(err)
+		}
+		agent, _ := phone.harness.Agent(continued.AgentId)
+		phone.prompt(agent, "Book it for Friday.")
+		requests := phone.router.made()
+		if len(requests) != 1 {
+			t.Fatalf("%s: %d requests", model, len(requests))
+		}
+		byteCount, held := 0, []string{}
+		for _, tool := range requests[0].Tools {
+			byteCount += len(tool.Name) + len(tool.Description) + len(tool.Schema)
+			if slices.Contains(wide, tool.Name) {
+				held = append(held, tool.Name)
+			}
+		}
+		told := strings.Contains(requests[0].Messages[0].Text(), "How to book a venue.")
+		if model == testSessionContinueSmallModel {
+			if budget := 32 * 1024; len(held) != 0 || told || budget < byteCount {
+				t.Errorf("the smaller model is sent %d tools of %d bytes, %v of them the old run's, its skill %t", len(requests[0].Tools), byteCount, held, told)
+			}
+			if texts := testSessionContinueTexts(requests[0]); !slices.Equal(texts[:2], []string{"Which venue fits forty people?", "The loft on Fifth Street."}) {
+				t.Errorf("the smaller model is sent %q", texts)
+			}
+		} else if !slices.Equal(held, wide) || !told {
+			t.Errorf("a model that holds the old run's tools is sent %v of them, its skill %t", held, told)
+		}
+		if err := phone.record.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		sessions := world.world.device(true).open().SessionReader()
+		view, err := sessions.Open(t.Context(), world.world.vaultId, continued.NewRunId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		call, ok := view.Call(1)
+		if !ok {
+			t.Fatalf("%s: the new run holds %d calls", model, len(view.Calls))
+		}
+		rebuilt, err := sidecar.SessionRebuild(t.Context(), &sidecar.SessionRebuildArgs{Run: view, Call: call,
+			OtherRun: func(ctx context.Context, runId sidecar.Id) (*sidecar.SessionRunView, error) {
+				return sessions.Open(ctx, world.world.vaultId, runId)
+			}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rebuilt.Check != sidecar.SessionCheckVerified {
+			t.Errorf("%s: the call rebuilds %s (%s)", model, rebuilt.Check, rebuilt.Fault)
+		}
 	}
 }
 

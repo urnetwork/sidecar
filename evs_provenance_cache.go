@@ -11,6 +11,7 @@ import (
 	"sync"
 )
 
+// A push's statement at the ref it was checked for.
 type evsProvenanceKey struct {
 	repoId          Id
 	refId           Id
@@ -25,6 +26,7 @@ type evsProvenanceCache struct {
 	order []evsProvenanceKey
 }
 
+// An empty cache.
 func newEvsProvenanceCache() *evsProvenanceCache {
 	return &evsProvenanceCache{answers: map[evsProvenanceKey]EvsPushProvenance{}}
 }
