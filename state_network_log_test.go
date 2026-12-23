@@ -653,6 +653,52 @@ func TestNetworkLogFailedAppendIsUncertain(t *testing.T) {
 	}
 }
 
+// A checkpoint syncs what was appended before it with appends going on, so no writer waits behind that sync with its own
+// locks held, and what comes during it is as durable as the rest.
+func TestNetworkLogCheckpointLetsAppendsGoOn(t *testing.T) {
+	disk, keyStore := newNetworkLogTestDisk(t)
+	store := networkLogTestStores(t, openNetworkLogTestInstance(t, disk, keyStore))["one"]
+	opened, err := store.(*sealedStore).openKeychain()
+	if err != nil {
+		t.Fatal(err)
+	}
+	commits := []*SidecarStoreCommit{}
+	appendOne := func(name string) {
+		batch := NewSidecarStoreBatch(store)
+		batch.Put(store, name, []byte("held"))
+		commit, err := batch.Append()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		commits = append(commits, commit)
+	}
+	appendOne("before")
+	disk.stateLock.Lock()
+	disk.onAppendSync = sync.OnceFunc(func() {
+		if !opened.log.appendLock.TryLock() {
+			t.Error("a checkpoint's first sync holds appends back")
+			return
+		}
+		opened.log.appendLock.Unlock()
+		appendOne("during")
+	})
+	disk.stateLock.Unlock()
+	if err := CheckpointSidecarStore(store); err != nil {
+		t.Fatal(err)
+	}
+	for i, commit := range commits {
+		if err := commit.Wait(); err != nil {
+			t.Errorf("append %d: %v", i, err)
+		}
+	}
+	disk.reboot(testDiskCutAll)
+	entries, err := networkLogTestStores(t, openNetworkLogTestInstance(t, disk, keyStore))["one"].List("")
+	if err != nil || len(entries) != 2 {
+		t.Errorf("%d of 2 files are there: %v", len(entries), err)
+	}
+}
+
 // A checkpoint leaves nothing of what was written or removed before it in the log, which is what an erase asks first.
 func TestNetworkLogCheckpointCuts(t *testing.T) {
 	disk, keyStore := newNetworkLogTestDisk(t)
