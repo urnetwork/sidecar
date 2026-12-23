@@ -168,6 +168,10 @@ func TestProgramTemplateEvalMeasuredAgent(t *testing.T) {
 	if len(requests[0].Tools) != 1 || requests[0].Tools[0].Name != harnessToolBash {
 		t.Fatalf("the agent holds the tools %+v", requests[0].Tools)
 	}
+	// a busy host makes it wait for a command and never hands it a job
+	if schema := string(requests[0].Tools[0].Schema); schema == "" || strings.Contains(schema, `"background"`) {
+		t.Fatalf("the agent may put a command in the background: %s", schema)
+	}
 	read := strings.Join(templateAgentTexts(requests[0]), "\n")
 	if !strings.Contains(read, "This repository's rules, from AGENTS.md:\nRun make.\n") || !strings.Contains(read, "Your task:\nHandle the error\n\nIt is dropped.") {
 		t.Errorf("the agent reads %q", read)
