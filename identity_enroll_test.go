@@ -106,6 +106,8 @@ type testEnrollApi struct {
 	// GET /network/config/projection's log and the log POST /network/config/delta appends to, nil for a network that has
 	// none (identity_bundle_test.go)
 	log *testEnrollLog
+	// the close capability of an ephemeral key's client, empty for any other key's
+	closeCapability string
 	// what it saw
 	paths    []string
 	bodies   [][]byte
@@ -182,6 +184,7 @@ func (self *testEnrollApi) RoundTrip(request *http.Request) (*http.Response, err
 			"client_id":      clientId,
 			"approval_state": "approved",
 			"admin_refused":  self.adminRefused,
+			"close":          self.closeCapability,
 		})
 	case "/sidecar/bind":
 		if self.onBind != nil {

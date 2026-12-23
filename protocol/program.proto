@@ -66,6 +66,9 @@ message ProgramScheduleBody {
   // shape, written by the person's device with no approval; never wider than the approval approval_id names, which
   // a run's start refuses. Empty reads as the approval's own scope.
   bytes narrowed_scope_json = 16;
+  // DESIGN-COMPUTE.md §41.8: what a template's last run came to, as RFC 8785 JSON, written by the runner that claimed
+  // last_run_id with its terminal outcome, cleared by the next claim and copied by every other version.
+  bytes last_result_json = 17;
 }
 
 message ProgramShareBody {

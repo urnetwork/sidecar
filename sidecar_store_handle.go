@@ -670,6 +670,9 @@ func (self *storageStoreTracker) moveWithNotifyLock(current *StorageStoreRef, ge
 				record.StoreInUse = &kept
 			}
 			record.StoreMoveOpen = moving
+			if !moving {
+				record.StoreArriving = nil
+			}
 		})
 		if err != nil && !errors.Is(err, errStorageStateNoNetwork) {
 			self.stateLock.Unlock()

@@ -144,7 +144,7 @@ func urRedact(ctx context.Context, cli *urCli, network string, text string) erro
 	question := fmt.Sprintf("Redact this %d-character string wherever it is met from now on?", preview.Length)
 	switch {
 	case preview.Listed == sidecar.RedactionStateRedact:
-		cli.printf("It is on your redaction list already, as redact. To look for it in attached harnesses' own files, run ur redactions stores with its entry from ur redactions.\n")
+		cli.printf("It is on your redaction list already, as redact. To look for it in connected harnesses' own files, run ur redactions stores with its entry from ur redactions.\n")
 		return nil
 	case preview.Listed == sidecar.RedactionStateKept:
 		question = fmt.Sprintf("You kept this %d-character string. Redact it from now on instead?", preview.Length)
@@ -188,10 +188,13 @@ func urRedact(ctx context.Context, cli *urCli, network string, text string) erro
 		}
 	}
 	if decided.HistoryRewritePending {
-		cli.printf("Earlier history has not been rewritten.\n")
+		cli.printf("Earlier history has not been rewritten. %s\n", urRedactionRewrites)
 	}
 	return urRedactionStores(ctx, cli, network, decided.EntryIds, decided.Stores)
 }
+
+// What follows an answer that turned a value to redact (DESIGN-COMPUTE §37.9): the rewrite runs behind it.
+const urRedactionRewrites = "The devices that hold it rewrite it next, and `ur redactions` says how far they came."
 
 // One earlier copy as its disclosure entry names it. The record holds no file's name.
 func urRedactionExport(export sidecar.RedactionExport) string {
@@ -263,7 +266,7 @@ func runUrRedactions(ctx context.Context, cli *urCli, options docopt.Opts) error
 			}
 		}
 		if decided.HistoryRewritePending {
-			cli.printf("Redacted from now on. Earlier history has not been rewritten.\n")
+			cli.printf("Redacted from now on. Earlier history has not been rewritten. %s\n", urRedactionRewrites)
 		}
 		return urRedactionStores(ctx, cli, network, decided.EntryIds, decided.Stores)
 	}
@@ -301,7 +304,8 @@ func printUrRedactions(cli *urCli, view *sidecar.RedactionListView) {
 	if open == 0 {
 		cli.printf("no open questions\n")
 	}
-	if view.HistoryRewritePending {
+	if view.HistoryRewritePending && !slices.ContainsFunc(view.Entries, func(entry *sidecar.RedactionEntry) bool { return view.Progress[entry.Id] != nil }) {
+		// once some device has said how far a value came, its own line says it
 		cli.printf("Earlier history has not been rewritten.\n")
 	}
 	if view.RescanPending {
@@ -346,6 +350,12 @@ func urRedactionLine(view *sidecar.RedactionListView, entry *sidecar.RedactionEn
 	}
 	if entry.LastCharacters != "" {
 		line += "  ends " + entry.LastCharacters
+	}
+	if progress := view.Progress[entry.Id]; progress != nil {
+		line += "  " + sidecar.HarnessSanitizeLine(progress.Text()) + "."
+		if reasoning := progress.ReasoningText(); reasoning != "" {
+			line += " " + reasoning
+		}
 	}
 	for _, caveat := range entry.Caveats() {
 		line += "  " + urRedactionCaveat(caveat)

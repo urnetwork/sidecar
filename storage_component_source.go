@@ -1,9 +1,9 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The island this device left, kept open as its move's source (§11.13.1's moves, copy and verify rows; D-EVS-77).
 //
-// Once a device joins the network's store, the storage component closes the island it held, since no client uses it
-// any more. The island's repos are still only there until the person moves them, so while a migration of this device's
+// Once a device joins the network's store, or an upgrade's move ends, the storage component closes the store it held,
+// since no client uses it any more. The island's repos are still only there until the person moves them, so while a migration of this device's
 // names the island as its source the component opens it again beside whatever store the device uses:
 //
 //	who       this device's own Sidecar alone, in process: no pairing, no remote mail, no driver's route and no
@@ -54,7 +54,7 @@ func (self *Sidecar) storageMigrationSourceIsland() (StorageStoreRef, bool, erro
 	}
 	ofIsland := func(migration *SidecarMigration) bool {
 		source := migration.Source
-		return source.Mode == StorageModeIsland && source.HolderId != nil && *source.HolderId == identity.SidecarId &&
+		return !storageRefHosted(source) && source.HolderId != nil && *source.HolderId == identity.SidecarId &&
 			len(source.GenesisSha256) != 0
 	}
 	migrations = slices.DeleteFunc(migrations, func(migration *SidecarMigration) bool { return !ofIsland(migration) })
@@ -96,7 +96,7 @@ func (self *storageComponent) syncSource() {
 		self.stateLock.Unlock()
 		return
 	}
-	service, err := self.openSourceService(networkId)
+	service, err := self.openSourceService(networkId, ref)
 	if err != nil {
 		self.sidecar.log.Warningf("[storage]the island this device moves from did not open: %s", err)
 		return
@@ -104,7 +104,7 @@ func (self *storageComponent) syncSource() {
 	kept := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if self.closed || self.networkId == nil || *self.networkId != networkId || self.service != nil || 0 < self.source.currentOpening {
+		if self.closed || self.networkId == nil || *self.networkId != networkId || self.sourceBlockedWithLock() {
 			return false
 		}
 		self.source.ref, self.source.service = ref, service
@@ -120,14 +120,21 @@ func (self *storageComponent) syncSource() {
 func (self *storageComponent) sourceState() (networkId Id, open *StorageService, blocked bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.closed || self.networkId == nil || self.service != nil || 0 < self.source.currentOpening {
+	if self.closed || self.networkId == nil || self.sourceBlockedWithLock() {
 		return Id{}, nil, true
 	}
 	return *self.networkId, self.source.service, false
 }
 
-// Opens store/<network_id>/ for this device's own calls alone, with the person's cap.
-func (self *storageComponent) openSourceService(networkId Id) (*StorageService, error) {
+// Whether the current store stands or opens where a source would: anywhere but in a restored store's own directory,
+// beside which the island this device founded is a source (storage_restore.go). Under stateLock.
+func (self *storageComponent) sourceBlockedWithLock() bool {
+	return self.service != nil && self.directoryGenesis == nil || 0 < self.source.currentOpening
+}
+
+// Opens store/<network_id>/, or a restored store this device moved on from at its own directory, for this device's own
+// calls alone, with the person's cap.
+func (self *storageComponent) openSourceService(networkId Id, ref StorageStoreRef) (*StorageService, error) {
 	record, err := self.sidecar.storageStateRecord()
 	if err != nil {
 		return nil, err
@@ -143,6 +150,7 @@ func (self *storageComponent) openSourceService(networkId Id) (*StorageService, 
 	}
 	service, err := OpenStorageService(&StorageServiceArgs{
 		NetworkId:      networkId,
+		GenesisSha256:  record.storeDirectoryGenesis(ref.GenesisSha256),
 		Fs:             self.fs,
 		StateDirectory: stateDirectory,
 		Engines:        self.engines,

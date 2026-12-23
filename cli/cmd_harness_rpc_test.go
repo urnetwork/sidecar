@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"strings"
@@ -111,18 +112,48 @@ func TestUrHarnessRpcPipedSessionUnconfirmedAndRefusalFails(t *testing.T) {
 	}
 }
 
-// The session mode is refused before any daemon is reached.
-func TestUrHarnessRpcRefusesUnbuiltFormsBeforeTheDaemon(t *testing.T) {
+// The person's session mode reaches the daemon as such: the open session they name by its id in either form, or a new
+// one, which names none, whether or not they write --new.
+func TestUrHarnessRpcSessionNamesItsSession(t *testing.T) {
 	hellos := make(chan *sidecar.DaemonHello, 4)
 	daemon := startTestUrDaemon(t, shortTestDirectory(t), fakeUrHarnessRpcMode(hellos, ""))
-	for _, args := range [][]string{
-		{"ur", "harness", "rpc"},
-		{"ur", "harness", "rpc", "--new"},
-		{"ur", "harness", "rpc", "--session=run-1", "--network=k7q2m9"},
+	named := sidecar.Id{1, 2, 3}
+	for _, test := range []struct {
+		args    []string
+		session string
+	}{
+		{args: []string{"ur", "harness", "rpc", "--network=k7q2m9"}},
+		{args: []string{"ur", "harness", "rpc", "--new", "--network=k7q2m9"}},
+		{args: []string{"ur", "harness", "rpc", "--session=" + named.String(), "--network=k7q2m9"}, session: named.String()},
+		{args: []string{"ur", "harness", "rpc", "--session=" + hex.EncodeToString(named[:]), "--network=k7q2m9"}, session: named.String()},
 	} {
 		cli, _, stderr := newTestUrCli(daemon.socketPath)
-		if code := cli.main(context.Background(), args); code != urExitFailed || !strings.Contains(stderr.String(), errUrHarnessRpcSessionNotBuilt.Error()) {
-			t.Fatalf("%v: exit %d, stderr %q", args, code, stderr.String())
+		cli.stdout = newSyncBuffer()
+		cli.stdinIsTerminal = func() bool { return true }
+		tty := &testUrHarnessTty{lines: make(chan string, 1)}
+		tty.lines <- `{"id":"1","type":"ur_hello","version":1,"pi":"1.5.0","mode":"session","harness":"ur"}`
+		close(tty.lines)
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		if code := cli.main(context.Background(), test.args); code != urExitOk {
+			t.Fatalf("%v: exit %d: %s", test.args, code, stderr.String())
+		}
+		hello := <-hellos
+		if !hello.Confirmed || hello.Network != "k7q2m9" || hello.RpcMode != string(sidecar.HarnessRpcModeSession) ||
+			hello.RpcHarness != sidecar.HarnessRpcHarnessUr || hello.RpcSession != test.session {
+			t.Fatalf("%v: the session's hello %+v", test.args, hello)
+		}
+	}
+}
+
+// A --session that is no id is refused before any daemon is reached, so a name is never taken for another session.
+func TestUrHarnessRpcSessionRefusesWhatIsNoId(t *testing.T) {
+	hellos := make(chan *sidecar.DaemonHello, 4)
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), fakeUrHarnessRpcMode(hellos, ""))
+	for _, named := range []string{"run-1", sidecar.Id{}.String()} {
+		cli, _, stderr := newTestUrCli(daemon.socketPath)
+		if code := cli.main(context.Background(), []string{"ur", "harness", "rpc", "--session=" + named}); code != urExitFailed ||
+			!strings.Contains(stderr.String(), errUrHarnessRpcSessionId.Error()) {
+			t.Fatalf("%q: exit %d, stderr %q", named, code, stderr.String())
 		}
 	}
 	if len(hellos) != 0 {

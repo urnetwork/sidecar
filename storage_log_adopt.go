@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 package sidecar
 
@@ -38,6 +38,8 @@ type ConfigSequencerCheckpoint struct {
 	Committed *bridge.AuthPin `json:"committed,omitempty"`
 	Floor     *bridge.AuthPin `json:"floor,omitempty"`
 	Writing   *bridge.AuthPin `json:"writing,omitempty"`
+	// Set while the log is stopped for its handoff (storage_log_moved.go): another holder appends to it.
+	Moved *ConfigSequencerMoved `json:"moved,omitempty"`
 }
 
 // Whether a restore is due or an adoption is half written. Appends answer
@@ -77,7 +79,8 @@ func (self *ConfigSequencer) checkpointRead(ctx context.Context, network *config
 	}
 	if (checkpoint.Committed != nil && !validConfigAdoptionPin(checkpoint.Committed)) ||
 		(checkpoint.Floor != nil && !validConfigAdoptionPin(checkpoint.Floor)) ||
-		(checkpoint.Writing != nil && !validConfigAdoptionPin(checkpoint.Writing)) {
+		(checkpoint.Writing != nil && !validConfigAdoptionPin(checkpoint.Writing)) ||
+		(checkpoint.Moved != nil && !validConfigAdoptionPin(checkpoint.Moved.Tip)) {
 		return errors.New("malformed config recovery checkpoint")
 	}
 	network.checkpoint = checkpoint
@@ -90,7 +93,7 @@ func (self *ConfigSequencer) checkpointRead(ctx context.Context, network *config
 func (self *ConfigSequencer) checkpointWrite(ctx context.Context, network *configSequencerNetwork, checkpoint ConfigSequencerCheckpoint) error {
 	if control := self.settings.Control; control != nil {
 		name := configSequencerControlName(network.id)
-		if checkpoint.restoring() || checkpoint.Committed != nil {
+		if checkpoint.restoring() || checkpoint.Committed != nil || checkpoint.Moved != nil {
 			body, err := json.Marshal(checkpoint)
 			if err != nil {
 				return err
@@ -818,14 +821,21 @@ func adoptConfigUploadsUnder(settings *ConfigLogSettings, floor *bridge.AuthPin,
 // counting as done, so a retry after a lost answer is safe. Refused while a
 // restore is due.
 func (self *ConfigSequencer) WriteRun(ctx context.Context, id Id, run *ConfigAdoptedRun) error {
-	return self.writeRun(ctx, id, run, false)
+	return self.writeRun(ctx, id, run, false, false)
+}
+
+// Writes a verified run as WriteRun does into a store that holds none of the log, or that handed the log to api and
+// takes it back: the run then continues what this store stopped at, and the stop ends in the write that commits the
+// run. A log stopped for another device stays that device's.
+func (self *ConfigSequencer) TakeRunBack(ctx context.Context, id Id, run *ConfigAdoptedRun) error {
+	return self.writeRun(ctx, id, run, false, true)
 }
 
 // Writes a witnessed run to end a restore (D-TEAM-39). A holder's alone,
 // since it needs the control files, and the run must hold the checkpoint's
 // floor.
 func (self *ConfigSequencer) Restore(ctx context.Context, id Id, run *ConfigAdoptedRun) error {
-	return self.writeRun(ctx, id, run, true)
+	return self.writeRun(ctx, id, run, true, false)
 }
 
 // The adoption write. It refuses a run of another network, of other rules or
@@ -836,7 +846,7 @@ func (self *ConfigSequencer) Restore(ctx context.Context, id Id, run *ConfigAdop
 // reach the run's tip, and commits the checkpoint. A restore with no descent
 // proof must keep the store's config head. A retry of the same run after a
 // kill at any step finishes it.
-func (self *ConfigSequencer) writeRun(ctx context.Context, id Id, run *ConfigAdoptedRun, restore bool) error {
+func (self *ConfigSequencer) writeRun(ctx context.Context, id Id, run *ConfigAdoptedRun, restore bool, back bool) error {
 	if run == nil || run.state == nil || run.state.NetworkId() != id || sha256.Sum256(run.genesis) != run.genesisSum {
 		return ErrConfigAdoptNoRun
 	}
@@ -861,6 +871,9 @@ func (self *ConfigSequencer) writeRun(ctx context.Context, id Id, run *ConfigAdo
 		return err
 	}
 	checkpoint := network.checkpoint
+	if err := checkpoint.movedRefusal(); err != nil && (!back || checkpoint.Moved.Holder != (Id{})) {
+		return err
+	}
 	if checkpoint.Floor != nil && !restore {
 		return configSequencerRestoreRequired()
 	}

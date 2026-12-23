@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The Sidecar's storage component (§5.4's Storage paragraph, Start and Stop; D-CORE-21's device half; owner decision
 // 816): added on every host (QD-1887), it learns the network's limits and so the device's storage mode, and where the
@@ -50,11 +50,13 @@
 // Once this device joins another store, the island it left stays open as its move's source, for its own calls alone
 // (storage_component_source.go).
 //
-// Not here yet: the second store at store/<network_id>-<g8>/, which a whole move's record opens at its destination.
+// A store an export brought back stands beside the current one at store/<network_id>-<g8>/, and stays there once it is
+// the store in use (storage_component_restored.go).
 
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"sync"
@@ -108,6 +110,11 @@ type storageComponent struct {
 	grace *StorageGraceStatus
 	// the island this device left, open as its move's source (storage_component_source.go)
 	source storageSourceStore
+	// the store an export brought back, open beside the current one until its log admits this device
+	// (storage_component_restored.go)
+	restored storageRestoredStore
+	// names the current store's directory where that is the restored store's own, nil for store/<network_id>/
+	directoryGenesis []byte
 }
 
 // D-PROTO-25's restricted sessions switch on the Sidecar, which storage-restricted-session adds (rpc_restricted.go):
@@ -183,6 +190,7 @@ func (self *storageComponent) Locked() {
 	self.closeIslandPairings()
 	self.closeGrace()
 	self.closeSource()
+	self.closeRestored()
 	self.closeStore()
 }
 
@@ -195,6 +203,7 @@ func (self *storageComponent) Close() {
 	self.closeIslandPairings()
 	self.closeGrace()
 	self.closeSource()
+	self.closeRestored()
 	self.closeStore()
 }
 
@@ -226,8 +235,16 @@ func (self *storageComponent) limitsAnswered() {
 	if grace != nil {
 		grace.Check()
 	}
+	if open {
+		if err := self.sidecar.followStoreUpgrade(context.Background()); err != nil {
+			self.sidecar.log.Warningf("[storage]the store's move was not followed: %s", err)
+		}
+		if err := self.sidecar.handBackHostedLog(context.Background()); err != nil {
+			self.sidecar.log.Warningf("[storage]the hosted log was not handed back: %s", err)
+		}
+	}
 	if _, confined := self.fs.(storageIndexerVolume); !confined && open && self.holdsStores() {
-		// the proposal reads only this device's verified state and its sealed records
+		// the proposal reads this device's verified state and its sealed records, and before an upgrade's asks api for a log
 		if _, err := self.sidecar.ProposeStorageMoves(context.Background()); err != nil {
 			self.sidecar.log.Warningf("[storage]the designated move was not recorded: %s", err)
 		}
@@ -302,9 +319,10 @@ func (self *storageComponent) reconcile() {
 		self.syncSource()
 		return
 	}
+	directoryGenesis := self.currentDirectoryGenesis()
 	self.stateLock.Lock()
 	open := self.service != nil
-	same := open && self.network == network
+	same := open && self.network == network && bytes.Equal(self.directoryGenesis, directoryGenesis)
 	self.stateLock.Unlock()
 	switch {
 	case !hold:
@@ -323,6 +341,11 @@ func (self *storageComponent) reconcile() {
 	if confined {
 		return
 	}
+	if directoryGenesis != nil {
+		// the island this device founded keeps store/<network_id>/ and is a move's source beside the store in use
+		self.syncSource()
+	}
+	self.syncRestored()
 	// Restore the island's evs/store listing and resume any unacknowledged hand-offs. A registration that cannot
 	// be made yet is tried at the next reconcile.
 	self.sidecar.islandPairings().syncListen()
@@ -354,8 +377,11 @@ func (self *storageComponent) holds() (hold bool, network bool, err error) {
 	}
 	if mode == StorageModeHosted {
 		// An upgrade names the hosted store at once, but this device's own store serves until its move completes
-		// (D-EVS-80).
+		// (D-EVS-80), and one a move down is bringing the network's store into stays open to its end.
 		inUse := self.sidecar.storageKeptInUse(record)
+		if arriving := record.StoreArriving; arriving != nil && identity != nil && arriving.HolderId != nil && *arriving.HolderId == identity.SidecarId {
+			inUse = StorageStoreRef(*arriving)
+		}
 		if identity == nil || inUse.HolderId == nil || *inUse.HolderId != identity.SidecarId {
 			return false, false, nil
 		}
@@ -377,8 +403,17 @@ func (self *storageComponent) holds() (hold bool, network bool, err error) {
 	}
 }
 
-// Opens store/<network_id>/ with the person's cap, holding the instance for the network store. A host with no engines
-// refuses.
+// The Genesis digest naming the directory of the store this device's clients use, nil for store/<network_id>/.
+func (self *storageComponent) currentDirectoryGenesis() []byte {
+	record, err := self.sidecar.storageStateRecord()
+	if err != nil {
+		return nil
+	}
+	return record.storeDirectoryGenesis(self.sidecar.storageKeptInUse(record).GenesisSha256)
+}
+
+// Opens store/<network_id>/, or the restored store in use at its own directory, with the person's cap, holding the
+// instance for the network store. A host with no engines refuses.
 func (self *storageComponent) openStore(networkId Id, network bool) error {
 	if !self.holdsStores() {
 		return errStorageNoEngines
@@ -413,8 +448,10 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 			wake.Close()
 		}
 	}()
+	directoryGenesis := self.currentDirectoryGenesis()
 	service, err := OpenStorageService(&StorageServiceArgs{
 		NetworkId:        networkId,
+		GenesisSha256:    directoryGenesis,
 		Fs:               self.fs,
 		StateDirectory:   stateDirectory,
 		Engines:          engines,
@@ -486,6 +523,7 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 		return service.Close()
 	}
 	self.service = service
+	self.directoryGenesis = directoryGenesis
 	self.wake, kept = wake, true
 	self.network = network
 	self.releaseHold = releaseHold
@@ -507,6 +545,7 @@ func (self *storageComponent) closeStore() {
 	closeDriver := self.closeDriver
 	pairingListener := self.pairingListener
 	self.service = nil
+	self.directoryGenesis = nil
 	self.wake = nil
 	self.network = false
 	self.releaseHold = nil

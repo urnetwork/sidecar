@@ -126,6 +126,67 @@ func TestHarnessBusyAdmission(t *testing.T) {
 	}
 }
 
+// A run the open session can't take as asked never enters it: it starts a
+// session of its own, at once for an idle session, and otherwise once its turn
+// comes and the device has a place. One the limit alone held back needs only
+// the place.
+func TestHarnessBusyApart(t *testing.T) {
+	settings := DefaultHarnessSettings()
+	settings.ExtraSessionCount = 1
+	pool := NewHarnessSessionQueue(settings)
+	facts := HarnessSessionFacts{Session: "claude", CanStart: true, CanPrompt: true, CanReadOnly: true, Directory: t.TempDir()}
+	offer := func(request HarnessSessionRequest) HarnessSessionDecision {
+		t.Helper()
+		request.Id = NewId()
+		decision, err := pool.Offer(facts, request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return decision
+	}
+	first := offer(HarnessSessionRequest{ReadOnly: true, Apart: true, WhenBusy: HarnessWhenBusyQueue})
+	if !first.NewSession || first.Reason != "started in a new session: it only reads" {
+		t.Fatalf("an idle session's run reads %+v", first)
+	}
+	if _, err := pool.Take(first.Id); err != nil {
+		t.Fatal(err)
+	}
+	facts.Busy = true
+	queued := offer(HarnessSessionRequest{Directory: t.TempDir(), Apart: true, WhenBusy: HarnessWhenBusyQueue})
+	limited := offer(HarnessSessionRequest{ReadOnly: true, Apart: true})
+	plain := offer(HarnessSessionRequest{Directory: facts.Directory})
+	if !queued.Queued || limited.Reason != "queued: 1 extra sessions already running" || !plain.Queued {
+		t.Fatalf("%+v %+v %+v", queued, limited, plain)
+	}
+	if _, ok := pool.Extra(facts.Session, true); ok {
+		t.Fatal("a run passed the device's limit")
+	}
+	pool.Finish(first.Id)
+	next, ok := pool.Extra(facts.Session, false)
+	if !ok || next.Id != limited.Id || !next.NewSession || next.Queued || next.Reason != "started in a new session: it only reads" {
+		t.Fatalf("a free place went to %+v", next)
+	}
+	if err := pool.Withdraw(next.Id); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := pool.Extra(facts.Session, false); ok {
+		t.Fatal("a run its sender queued started while the session was busy")
+	}
+	if next, ok := pool.Idle(facts.Session); !ok || next.Id != plain.Id {
+		t.Fatalf("the idle session took %+v", next)
+	}
+	if _, ok := pool.Extra(facts.Session, true); ok {
+		t.Fatal("a queued run started while the session worked on another")
+	}
+	if _, err := pool.Take(plain.Id); err != nil {
+		t.Fatal(err)
+	}
+	pool.Finish(plain.Id)
+	if next, ok := pool.Extra(facts.Session, true); !ok || next.Id != queued.Id || next.Reason != "started in a new session: it works in another folder" {
+		t.Fatalf("the idle session's next run reads %+v", next)
+	}
+}
+
 // Refuse a full queue without dropping a reservation already accepted.
 func TestHarnessBusyQueueFull(t *testing.T) {
 	pool := NewHarnessSessionQueue(nil)

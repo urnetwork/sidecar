@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 package sidecar
 
@@ -294,6 +294,9 @@ func (self *ConfigLogRoutes) postConfigReseed(ctx context.Context, caller Config
 	}
 	checkpoint, state, err := self.reseedState(ctx)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkpoint.movedRefusal(); err != nil {
 		return nil, err
 	}
 	if !checkpoint.restoring() && (state == nil || checkpoint.Committed == nil) {

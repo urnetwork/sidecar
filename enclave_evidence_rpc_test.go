@@ -40,6 +40,9 @@ func TestEnclaveEvidenceRpc(t *testing.T) {
 	allowed.Store(true)
 	server, err := NewEnclaveEvidenceServer(&EnclaveEvidenceServerArgs{
 		Bootstrap: bootstrapBytes,
+		OfflineInput: func(peerId Id) protocol.EnclaveOfflineInput {
+			return protocol.EnclaveOfflineInput_ENCLAVE_OFFLINE_INPUT_TAKEN
+		},
 		Authorize: func(peerId Id) bool { return allowed.Load() && peerId == callerIdentity.sidecarId },
 		Quote: func(ctx context.Context, nonce []byte) (*protocol.EnclaveEvidenceAnswer, error) {
 			quotes.Add(1)
@@ -78,7 +81,8 @@ func TestEnclaveEvidenceRpc(t *testing.T) {
 		quote := sha256.Sum256(nonce)
 		if !bytes.Equal(result.GetBootstrap(), bootstrapBytes) || !bytes.Equal(result.GetAnswer().GetEvidence(), quote[:]) ||
 			!proto.Equal(result.GetAnswer().GetSetupStatement(), statement) || !proto.Equal(result.GetAnswer().GetKeys(), keys) ||
-			!result.GetHarnessServing() || !result.GetCardsTakenOver() || result.GetMailReceiverUp() || result.GetSearchUp() {
+			!result.GetHarnessServing() || !result.GetCardsTakenOver() || result.GetMailReceiverUp() || result.GetSearchUp() ||
+			result.GetOfflineInput() != protocol.EnclaveOfflineInput_ENCLAVE_OFFLINE_INPUT_UNSPECIFIED {
 			t.Fatal("the RPC did not return the nonce's evidence with the boot, bound keys and agents' health")
 		}
 	}

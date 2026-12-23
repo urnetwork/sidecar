@@ -124,7 +124,27 @@ func (self *programImportRuntime) ImportBranchPushed(ctx context.Context, execut
 	if self.owner.stageImportPull(ctx, state.binding, host.review, host) != nil {
 		return fetch
 	}
+	// the push ends here; the request outlasts it, and the device's end alone cuts it short
+	go host.awaitTap(self.owner.member.ctx, self.owner.deliverImportPull)
 	return ""
+}
+
+// Delivers this proposal once its person approved its card, on whichever device they did: that is the one tap of
+// §43.12, with nothing left to press on the import's page. A proposal refused, left past its not_after or not delivered
+// gives its place to the import's next one, and its branch stays open work (fileBranch).
+func (self *programImportDraft) awaitTap(ctx context.Context, deliver func(ctx context.Context, draft *programImportDraft) error) {
+	owner := self.runtime.owner
+	defer owner.live.dropPull(self.execution.ProgramId, self)
+	gate, err := owner.member.ApprovalGate()
+	if err != nil {
+		return
+	}
+	if _, err := self.runtime.approved(ctx, gate, self.request, true); err != nil {
+		return
+	}
+	if err := deliver(ctx, self); err != nil && ctx.Err() == nil && self.completed.Load() == nil {
+		owner.member.log.Warningf("[programs]an import's approved pull request was not opened; its branch stays in the store")
+	}
 }
 
 // Reject an old run or newly protected destination before every effect.
