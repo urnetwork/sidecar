@@ -147,7 +147,7 @@ func SignedBytesSha256(purpose string, signedType SignedType, body []byte) [sha2
 // the client data's type and challenge, its origin against the per-platform list (webAuthnOrigins, QD-073),
 // and the signature. A registration compares no signCount.
 func VerifySigned(signed *Signed, purpose string, expectedType SignedType, keyAlg SignedKeyAlg, publicKey []byte) error {
-	return verifySigned(signed, purpose, expectedType, keyAlg, publicKey, webAuthnOrigins[:])
+	return verifySigned(signed, purpose, expectedType, keyAlg, publicKey, webAuthnOrigins)
 }
 
 // Checks the same identity signature as VerifySigned and returns the verified SignedBytesSha256. The caller
