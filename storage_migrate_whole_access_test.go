@@ -102,7 +102,7 @@ func TestStorageWholeAdoptRefusalsAreOnlyDefiniteAnswers(t *testing.T) {
 	}
 }
 
-// An upgrade's move is due only on the device that holds the store in use and founded its log.
+// An upgrade's move is due only on the device that holds the store in use, and founded its log or hands back api's own.
 func TestStorageMoveUpgradeProposal(t *testing.T) {
 	net := newTestConfigNet(t)
 	other := net.device("a second device", net.ownerMemberId)
@@ -129,8 +129,16 @@ func TestStorageMoveUpgradeProposal(t *testing.T) {
 	if storageMoveUpgradeProposal(thisId, StorageStoreRef{Mode: StorageModeNetwork, HolderId: &otherId, GenesisSha256: bytes.Clone(genesis)}, true, state) != nil {
 		t.Error("a move of a store another device holds")
 	}
-	if storageMoveUpgradeProposal(otherId, StorageStoreRef{Mode: StorageModeNetwork, HolderId: &otherId, GenesisSha256: bytes.Clone(genesis)}, true, state) != nil {
-		t.Error("a move by a device that did not found the log")
+	none, renewed := &ConfigProjection{}, &ConfigProjection{SignedGenesis: net.log.signedGenesis, Tip: state.Pin()}
+	if !storageMoveUpgradeTaken(thisId, true, none, state) || storageMoveUpgradeTaken(otherId, true, none, state) {
+		t.Error("an empty api takes the log from its founder alone")
+	}
+	if !storageMoveUpgradeTaken(otherId, true, renewed, state) || storageMoveUpgradeTaken(otherId, false, renewed, state) {
+		t.Error("api takes its own log back from any Owner's device alone")
+	}
+	fork := &ConfigProjection{SignedGenesis: renewed.SignedGenesis, Tip: aclTestEnginePin(state.Pin().GetVersion(), "a fork")}
+	if storageMoveUpgradeTaken(thisId, true, fork, state) || storageMoveUpgradeTaken(thisId, true, &ConfigProjection{SignedGenesis: []byte("another log"), Tip: state.Pin()}, state) {
+		t.Error("a log api holds another way was moved up whole")
 	}
 	if storageMoveUpgradeProposal(thisId, StorageStoreRef{Mode: StorageModeHosted}, true, state) != nil {
 		t.Error("a move of the hosted store")

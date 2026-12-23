@@ -15202,6 +15202,18 @@ keys      no device can freeze the hosted key service, so it answers a stopped r
           the members the log admits: a removed member's stay and go with the hosted copy
 place     the store arrives in the mover's own store directory. A device that still keeps a store of another log
           there refuses and says so, since it would have to hold two
+paid      under its claim the mover asks for the plan again. One that came back leaves the hosted store as it is;
+          else the mover records the store as arriving, and from there the move goes on to its end whatever the
+          plan does, its store open and taken into use though the tier names the hosted one
+again     a store that moved down and whose plan comes back moves up whole again. Its holder, any Owner's device and
+          not the log's founder alone, stops the log and hands api what follows api's own tip, or that tip alone
+          where nothing does (QD-1569); its repos arrive in the tombstones they left once their frees are done
+unclaimed where no device took the log, an Owner's device that still uses the hosted store hands api the tip it
+          verified, so the log goes on. It stops the config repo first, under an id every Owner's device derives from
+          that tip, and opens it after the answer, so a move down and a hand-back never pass each other. It is due
+          once the device saw the plan name another store, or api refuse an entry with local_store
+local Pro a paid plan whose store is local keeps its log at api, which goes on taking entries, so its hosted store does
+          not move down whole; the move refuses and says so
 ```
 
 **Upgrade, downgrade and the hosted deletion** (D-EVS-80):

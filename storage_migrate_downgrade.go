@@ -27,7 +27,7 @@ func (self *Sidecar) proposeStoreDowngrade(ctx context.Context, engine *StorageM
 		return nil, nil
 	}
 	proposal := storageMoveDowngradeProposal(identity.SidecarId, current, inUse, initialized, state)
-	if proposal == nil {
+	if proposal == nil || self.storageMovesDownTo(current) != nil {
 		return nil, nil
 	}
 	if limits, ok := self.StorageLimits(); ok && limits != nil && limits.GraceKind == StorageGraceKindLapse {

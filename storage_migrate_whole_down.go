@@ -12,6 +12,9 @@
 //	          store, which continues it. api's tip is read again after, and must be the same
 //	back      a store that holds another log, a claim another migration holds, or a run that does not verify opens the
 //	          config repo again and leaves the hosted store as it was
+//	paid      the plan is asked for again under the claim. One that came back leaves the hosted store as it is; from
+//	          there the store is recorded as arriving, and a payment later lets the move end, after which the store
+//	          moves up again past api's own tip (storage_migrate_upgrade.go)
 //	repo      once it is stopped, gkm serves its key objects to its mover (storage_migrate_hosted_source.go); they are
 //	          copied byte for byte and the destination bound to them, as a move up's are
 //	switch    this device's clients take the store it holds, under the same Genesis; the hosted copy of each repo was
@@ -61,8 +64,12 @@ func openStorageWholeDown(ctx context.Context, sidecar *Sidecar, source StorageS
 	if follower == nil || follower.Client() == nil {
 		return nil, ErrStorageRefused
 	}
-	if !sidecar.storageModeKnown() || !storageSameStore(sidecar.currentStoreRef(), destination) {
-		return nil, fmt.Errorf("%w: the plan keeps the store hosted", ErrStorageMoveUnnamed)
+	if arriving, err := sidecar.storageArriving(destination); err != nil {
+		return nil, err
+	} else if !arriving {
+		if err := sidecar.storageMovesDownTo(destination); err != nil {
+			return nil, err
+		}
 	}
 	if whole.service = component.Service(); whole.service == nil || whole.service.networkId != identity.NetworkId {
 		return nil, ErrStorageStoreUnreachable
@@ -108,6 +115,15 @@ func (self *storageWholeDown) handOver(ctx context.Context, migrationId Id, chec
 		// the cut may stand: the next run finds it
 		return errors.Join(errStorageMigrateRetryPending, err)
 	}
+	if err := self.arriving(ctx); err != nil {
+		if !errors.Is(err, ErrStorageMoveUnnamed) && !errors.Is(err, errStorageWholeLogTaken) {
+			return errors.Join(errStorageMigrateRetryPending, err)
+		}
+		if backErr := self.giveBack(ctx, migrationId, configRepoId); backErr != nil {
+			return errors.Join(errStorageMigrateRetryPending, err, backErr)
+		}
+		return errors.Join(ErrStorageMigrationHandoverRefused, err)
+	}
 	repos, err := self.sidecar.storageWholeRepos(ctx)
 	if err != nil {
 		return errors.Join(errStorageMigrateRetryPending, err)
@@ -134,6 +150,43 @@ func (self *storageWholeDown) handOver(ctx context.Context, migrationId Id, chec
 	return errors.Join(ErrStorageMigrationHandoverRefused, err)
 }
 
+// Under the claim, asks api again that the plan still leaves the store to this device, once, and records the store as
+// arriving here: from then the move goes on to its end, whatever the plan does (the file header's paid row).
+func (self *storageWholeDown) arriving(ctx context.Context) error {
+	if arriving, err := self.sidecar.storageArriving(self.destination); err != nil || arriving {
+		return err
+	}
+	if err := self.sidecar.refreshStorageLimits(ctx, self.sidecar.sidecarApi); err != nil {
+		return err
+	}
+	if err := self.sidecar.storageMovesDownTo(self.destination); err != nil {
+		return err
+	}
+	kept := storageStateStoreRef(self.destination.clone())
+	return self.sidecar.updateStorageStateRecord(func(record *StorageStateRecord) { record.StoreArriving = &kept })
+}
+
+// Whether a move down already brings the hosted store into destination here.
+func (self *Sidecar) storageArriving(destination StorageStoreRef) (bool, error) {
+	record, err := self.storageStateRecord()
+	if err != nil {
+		return false, err
+	}
+	return record.StoreMoveOpen && record.StoreArriving != nil && storageSameStore(StorageStoreRef(*record.StoreArriving), destination), nil
+}
+
+// Refuses a move down the plan does not call for: ErrStorageMoveUnnamed where it keeps the store hosted, and
+// errStorageWholeLogTaken on a paid plan whose store is local, since api takes that network's entries still.
+func (self *Sidecar) storageMovesDownTo(destination StorageStoreRef) error {
+	if !self.storageModeKnown() || !storageSameStore(self.currentStoreRef(), destination) {
+		return fmt.Errorf("%w: the plan keeps the store hosted", ErrStorageMoveUnnamed)
+	}
+	if limits, ok := self.StorageLimits(); !ok || limits.Tier != storageTierCommunity {
+		return errStorageWholeLogTaken
+	}
+	return nil
+}
+
 // Reads, verifies and writes the hosted log, then reads its tip again.
 func (self *storageWholeDown) takeLog(ctx context.Context, migrationId Id, configRepoId Id) error {
 	client := self.sidecar.ConfigFollower().Client()
@@ -148,7 +201,7 @@ func (self *storageWholeDown) takeLog(ctx context.Context, migrationId Id, confi
 	if held, err := sequencer.Read(ctx, networkId, 0); err == nil && len(held.SignedGenesis) != 0 && bridge.GenesisChain(held.SignedGenesis) != state.genesisChain {
 		return errStorageWholeKeepsOther
 	}
-	adoption, err := readConfigHandoffPages(ctx, self.log.ReadConfigProjection, tip)
+	adoption, err := readConfigHandoffPages(ctx, self.log.ReadConfigProjection, 0, tip)
 	if err != nil {
 		return err
 	}

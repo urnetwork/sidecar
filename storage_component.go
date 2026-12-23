@@ -230,6 +230,9 @@ func (self *storageComponent) limitsAnswered() {
 		if err := self.sidecar.followStoreUpgrade(context.Background()); err != nil {
 			self.sidecar.log.Warningf("[storage]the store's move was not followed: %s", err)
 		}
+		if err := self.sidecar.handBackHostedLog(context.Background()); err != nil {
+			self.sidecar.log.Warningf("[storage]the hosted log was not handed back: %s", err)
+		}
 	}
 	if _, confined := self.fs.(storageIndexerVolume); !confined && open && self.holdsStores() {
 		// the proposal reads this device's verified state and its sealed records, and before an upgrade's asks api for a log
@@ -359,8 +362,11 @@ func (self *storageComponent) holds() (hold bool, network bool, err error) {
 	}
 	if mode == StorageModeHosted {
 		// An upgrade names the hosted store at once, but this device's own store serves until its move completes
-		// (D-EVS-80).
+		// (D-EVS-80), and one a move down is bringing the network's store into stays open to its end.
 		inUse := self.sidecar.storageKeptInUse(record)
+		if arriving := record.StoreArriving; arriving != nil && identity != nil && arriving.HolderId != nil && *arriving.HolderId == identity.SidecarId {
+			inUse = StorageStoreRef(*arriving)
+		}
 		if identity == nil || inUse.HolderId == nil || *inUse.HolderId != identity.SidecarId {
 			return false, false, nil
 		}

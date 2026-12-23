@@ -44,6 +44,10 @@ import (
 var (
 	// A whole move in a direction with no run, refused before anything moves: see the file header.
 	errStorageMigrateWholeIncomplete = fmt.Errorf("%w: a whole move runs only between a store this device holds and the network's hosted store", ErrStorageMigrationIncomplete)
+	// api takes its own log back from an Owner's device alone.
+	errStorageWholeNotOwner = fmt.Errorf("%w: only an Owner's device hands a store's log back", ErrStorageMigrationIncomplete)
+	// A paid plan whose store is local: api goes on taking the network's entries, so no store may continue its log.
+	errStorageWholeLogTaken = fmt.Errorf("%w: the service still keeps this plan's log, so its hosted store cannot move down", ErrStorageMigrationIncomplete)
 	// api adopts a log from the device its Genesis names alone, so that device moves the store.
 	errStorageWholeNotFounder = fmt.Errorf("%w: only the device that started this store's log can hand it over", ErrStorageMigrationIncomplete)
 	// A store moves down to the device that will hold it, by that device's own hand.

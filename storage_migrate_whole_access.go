@@ -5,6 +5,9 @@
 //
 //	who       the device that holds the store, an Owner's, whose own sidecar the log's Genesis names, since api adopts
 //	          a log from that device alone (§7.9's who). Any other whole move is refused before anything is recorded
+//	renewal   a log api still holds the start of, which moved down from it and comes back, is handed over by the Owner's
+//	          device that holds it, whoever founded it: what follows api's own tip, or that tip alone where nothing
+//	          does (QD-1569)
 //	log       the move is recorded open first (BeginStoreMoveDurably), then the held log stops at its tip, durably, then
 //	          its whole run goes to api with the config repo's pushes from version 1. api verifies it from its Genesis
 //	back      an adoption api refuses while it holds no log of the network's gives the log back: it sequences on at the
@@ -48,6 +51,9 @@ type storageWholeAccess struct {
 	from        *EvsClient
 	to          *EvsClient
 	adopter     ConfigLogAdopter
+	// where api's own copy of this log ends, one that moved down from it: it takes what follows alone. Nil where api
+	// holds none
+	past *bridge.AuthPin
 }
 
 // Opens both stores of a whole move; with no source needed, only what the switch asks.
@@ -78,9 +84,15 @@ func openStorageWholeAccess(ctx context.Context, sidecar *Sidecar, source Storag
 	if err != nil {
 		return nil, err
 	}
+	if whole.past, err = sidecar.storageHostedLogPast(ctx, state); err != nil {
+		return nil, errors.Join(errStorageMigrateRetryPending, err)
+	}
 	identity := sidecar.currentIdentity()
-	if identity == nil || !bytes.Equal(state.Genesis().GetOwnerSidecarId(), identity.SidecarId.Bytes()) {
+	if identity == nil || whole.past == nil && !bytes.Equal(state.Genesis().GetOwnerSidecarId(), identity.SidecarId.Bytes()) {
 		return nil, errStorageWholeNotFounder
+	}
+	if whole.past != nil && !sidecar.storageGraceOwnerDevice() {
+		return nil, errStorageWholeNotOwner
 	}
 	whole.service = service
 	if whole.from, err = sidecar.storageMigrationClient(ctx, source); err != nil {
@@ -123,15 +135,17 @@ func (self *storageWholeAccess) handOver(ctx context.Context, migrationId Id, ch
 	if err := self.sidecar.BeginStoreMoveDurably(); err != nil {
 		return errors.Join(errStorageMigrateRetryPending, err)
 	}
-	tip, err := sequencer.StopMoved(ctx, networkId, Id{})
+	moved, err := sequencer.StopMovedPast(ctx, networkId, Id{}, self.past)
 	if err != nil {
-		if !configLogMoved(err) && !errors.Is(err, ErrConfigRestoreRequired) && !errors.Is(err, errConfigHandoffRun) {
+		if !configLogMoved(err) && !errors.Is(err, ErrConfigRestoreRequired) && !errors.Is(err, errConfigHandoffRun) &&
+			!errors.Is(err, ErrConfigAdoptDisagrees) {
 			// the stop may stand: the next run reads it
 			return errors.Join(errStorageMigrateRetryPending, err)
 		}
 		// the log did not stop here: it is another holder's, waits for its restore, or has no run
 		return errors.Join(ErrStorageMigrationHandoverRefused, err, self.sidecar.abandonStoreMove())
 	}
+	tip := moved.Tip
 	repos, err := self.repos(ctx)
 	if err != nil {
 		return errors.Join(errStorageMigrateRetryPending, err)
@@ -143,7 +157,7 @@ func (self *storageWholeAccess) handOver(ctx context.Context, migrationId Id, ch
 		}
 		return err
 	}
-	adoption, err := self.readRun(ctx, migrationId, tip)
+	adoption, err := self.readRun(ctx, migrationId, moved)
 	if err != nil {
 		// nothing was sent by this run, but an earlier one may have been
 		return errors.Join(errStorageMigrateRetryPending, err)
@@ -158,7 +172,20 @@ func (self *storageWholeAccess) handOver(ctx context.Context, migrationId Id, ch
 	if adoptErr == nil {
 		adoptErr = fmt.Errorf("%w: api answered another tip than the one handed over", ErrConfigAdoptDisagrees)
 	}
+	if adoption.Pin != nil {
+		// api holds every entry already, so nothing it holds tells whether it took the tip back
+		if configAdoptRefused(adoptErr) {
+			return self.giveBack(ctx, adoptErr)
+		}
+		return errors.Join(errStorageMigrateRetryPending, adoptErr)
+	}
 	held, err := configLogHeldAt(ctx, self.adopter, adoption, tip)
+	if err == nil && held == configLogHeldPart && moved.From != nil && configAdoptRefused(adoptErr) {
+		// api refused what follows its own tip: with that tip still its newest, nothing of the run was written
+		if past, pastErr := self.adopter.ReadConfigProjection(ctx, 0); pastErr == nil && equalConfigAdoptionPin(past.Tip, moved.From) {
+			held = configLogHeldNone
+		}
+	}
 	switch {
 	case err != nil:
 		return errors.Join(errStorageMigrateRetryPending, adoptErr, err)
@@ -173,18 +200,18 @@ func (self *storageWholeAccess) handOver(ctx context.Context, migrationId Id, ch
 }
 
 // The stopped log's run with the config repo's pushes its newest base names, from version 1.
-func (self *storageWholeAccess) readRun(ctx context.Context, migrationId Id, tip *bridge.AuthPin) (*ConfigAdoption, error) {
+func (self *storageWholeAccess) readRun(ctx context.Context, migrationId Id, moved *ConfigSequencerMoved) (*ConfigAdoption, error) {
 	client := self.sidecar.ConfigFollower().Client()
 	if err := client.CatchUp(ctx); err != nil {
 		return nil, err
 	}
 	state := client.State()
-	if state == nil || state.Base() == nil || !equalConfigAdoptionPin(state.Pin(), tip) {
+	if state == nil || state.Base() == nil || !equalConfigAdoptionPin(state.Pin(), moved.Tip) {
 		return nil, fmt.Errorf("%w: this device has not verified the log to the tip it stopped at", ErrStorageMigrationIncomplete)
 	}
-	adoption, err := readConfigHandoff(ctx, self.service.ConfigSequencer(), self.service.networkId, tip)
-	if err != nil {
-		return nil, err
+	adoption, err := readConfigHandoff(ctx, self.service.ConfigSequencer(), self.service.networkId, moved)
+	if err != nil || adoption.Pin != nil {
+		return adoption, err
 	}
 	configRepoId, err := IdFromBytes(state.Genesis().GetConfigRepoId())
 	if err != nil {
@@ -303,6 +330,23 @@ func (self *Sidecar) switchWholeStore(destination StorageStoreRef) error {
 	return nil
 }
 
+// Where api's own log of the network ends, where it is state's log up to there: one that moved down from the hosted
+// store and comes back. Nil where api holds no log, or another one.
+func (self *Sidecar) storageHostedLogPast(ctx context.Context, state *ConfigState) (*bridge.AuthPin, error) {
+	held, err := self.sidecarApi.ReadConfigProjection(ctx, 0)
+	refused := &SidecarApiError{}
+	if errors.As(err, &refused) && refused.localStore() {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if held.Tip == nil || len(held.SignedGenesis) == 0 || bridge.GenesisChain(held.SignedGenesis) != state.genesisChain || !state.OnChain(held.Tip) {
+		return nil, nil
+	}
+	return held.Tip, nil
+}
+
 // Whether a held log is the run handed over, another log, or none.
 type configLogHeld int
 
@@ -371,7 +415,9 @@ func (self *Sidecar) abandonStoreMove() error {
 	tracker := self.storeTracker()
 	tracker.notifyLock.Lock()
 	defer tracker.notifyLock.Unlock()
-	if err := self.updateStorageStateRecord(func(record *StorageStateRecord) { record.StoreMoveOpen = false }); err != nil {
+	if err := self.updateStorageStateRecord(func(record *StorageStateRecord) {
+		record.StoreMoveOpen, record.StoreArriving = false, nil
+	}); err != nil {
 		return err
 	}
 	tracker.stateLock.Lock()

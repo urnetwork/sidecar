@@ -136,6 +136,44 @@ func TestConfigLogHandedToApiIsTakenBack(t *testing.T) {
 	if err != nil || pin.GetVersion() != later.GetVersion()+1 || later.GetVersion() != stopped.GetVersion()+1 {
 		t.Fatalf("the log went on at %v past %v: %v", pin, later, err)
 	}
+	// a renewal: api still holds the log up to later, and is given what follows it alone
+	if _, err := back.StopMovedPast(ctx, id, sidecar.Id{}, &bridge.AuthPin{Version: 1, Chain: make([]byte, 32)}); !errors.Is(err, sidecar.ErrConfigAdoptDisagrees) {
+		t.Fatalf("a log stopped past a tip it never had: %v", err)
+	}
+	renewed, err := back.StopMovedPast(ctx, id, sidecar.Id{}, later)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := open().StopMovedPast(ctx, id, sidecar.Id{}, nil); err != nil || !proto.Equal(again.From, later) || !proto.Equal(again.Tip, pin) {
+		t.Fatalf("the stop after a restart: %+v, %v", again, err)
+	}
+	past, err := sidecar.ReadConfigHandoffForTest(ctx, back, id, renewed)
+	if err != nil || past.Pin != nil || len(past.Entries) != 1 {
+		t.Fatalf("what follows api's tip: %+v, %v", past, err)
+	}
+	var continued *sidecar.ConfigAdoptedRun
+	if err := api.WithNetwork(ctx, id, func(log *sidecar.ConfigLog) error {
+		continued, err = log.VerifyContinuation(past.Entries, past.Rows, nil)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := api.WriteRun(ctx, id, continued); err != nil {
+		t.Fatal(err)
+	}
+	if err := back.ContinueMoved(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	level, err := back.StopMovedPast(ctx, id, sidecar.Id{}, pin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if alone, err := sidecar.ReadConfigHandoffForTest(ctx, back, id, level); err != nil || !proto.Equal(alone.Pin, pin) || len(alone.Entries) != 0 {
+		t.Fatalf("a log api holds whole: %+v, %v", alone, err)
+	}
+	if err := back.ContinueMoved(ctx, id); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := back.StopMoved(ctx, id, sidecar.NewId()); err != nil {
 		t.Fatal(err)
 	}

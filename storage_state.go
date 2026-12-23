@@ -60,6 +60,12 @@ type StorageStateRecord struct {
 	StoreInUse *storageStateStoreRef `json:"store_in_use,omitempty"`
 	// Named switches are blocked while this device's durable migration is open or paused.
 	StoreMoveOpen bool `json:"store_move_open,omitempty"`
+	// The store of this device's own that an open move down is bringing the network's store into, from the move's claim
+	// until its clients switch: it stays open whatever the tier names meanwhile (storage_migrate_whole_down.go).
+	StoreArriving *storageStateStoreRef `json:"store_arriving,omitempty"`
+	// The hosted log this device's clients still use was seen to stop with the plan, so a plan that comes back needs an
+	// Owner's device to hand it back to api (storage_log_handback.go).
+	HostedLogStopped bool `json:"hosted_log_stopped,omitempty"`
 }
 
 // The sealed representation of one selected store, shared with the leg that compiles without store handles.
@@ -96,16 +102,23 @@ func (self *StorageStateRecord) clone() *StorageStateRecord {
 		backup := *self.Backup
 		record.Backup = &backup
 	}
-	if self.StoreInUse != nil {
-		inUse := *self.StoreInUse
-		if inUse.HolderId != nil {
-			holderId := *inUse.HolderId
-			inUse.HolderId = &holderId
-		}
-		inUse.GenesisSha256 = bytes.Clone(inUse.GenesisSha256)
-		record.StoreInUse = &inUse
-	}
+	record.StoreInUse = self.StoreInUse.clone()
+	record.StoreArriving = self.StoreArriving.clone()
 	return &record
+}
+
+// A copy, nil for none.
+func (self *storageStateStoreRef) clone() *storageStateStoreRef {
+	if self == nil {
+		return nil
+	}
+	ref := *self
+	if ref.HolderId != nil {
+		holderId := *ref.HolderId
+		ref.HolderId = &holderId
+	}
+	ref.GenesisSha256 = bytes.Clone(ref.GenesisSha256)
+	return &ref
 }
 
 // The cap in force: the person's, else settings'. 0 is none.

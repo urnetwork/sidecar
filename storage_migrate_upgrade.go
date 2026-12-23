@@ -4,8 +4,9 @@
 // moves the store this device holds up to the hosted store whole, its log included.
 //
 //	propose   at each limits answer: the tier names the hosted store, this device still uses a store it holds, an
-//	          island or the network's, it founded that store's log, as api adopts a log from its founder alone, and api
-//	          holds no log of the network yet. The move is recorded pending once, so the bar shows it, and nothing
+//	          island or the network's, and either it founded that store's log, as api adopts a log from its founder
+//	          alone, and api holds no log of the network yet, or it is an Owner's device whose store moved down before
+//	          and api still holds that log's start. The move is recorded pending once, so the bar shows it, and nothing
 //	          moves until the person starts it
 //	repos     every repo the store's verified config names, the config repo first, listed again at the start and once
 //	          the log stopped, so none made meanwhile is left behind. One this device does not administer stops the
@@ -28,6 +29,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Records the upgrade's whole move where one is due and withdraws one no longer due (the file header). Nil with no
@@ -67,8 +69,7 @@ func (self *Sidecar) proposeStoreUpgrade(ctx context.Context, engine *StorageMig
 		// api did not say: the next answer asks again
 		return nil, nil
 	}
-	if held.Tip != nil || len(held.SignedGenesis) != 0 {
-		// the network's hosted log is another store's: this one joins it by a merge
+	if !storageMoveUpgradeTaken(identity.SidecarId, self.storageGraceOwnerDevice(), held, state) {
 		return nil, nil
 	}
 	repos, err := storageMigrationWholeReposFrom(state, identity.SidecarId, self.clock.Now())
@@ -79,12 +80,20 @@ func (self *Sidecar) proposeStoreUpgrade(ctx context.Context, engine *StorageMig
 	return storageMoveProposeOnce(ctx, engine, proposal, true)
 }
 
-// The upgrade's proposal: the store thisId holds and uses, whose log it founded, whole into the hosted store. Nil where
-// it does not hold.
+// Whether api takes the log state is from thisId: with no log of its own, from the device that founded it, and after a
+// renewal, which finds api at the start of the same log (QD-1569), from an Owner's. Any other log api holds is another
+// store's, which this one joins by a merge.
+func storageMoveUpgradeTaken(thisId Id, owner bool, held *ConfigProjection, state *ConfigState) bool {
+	if held.Tip == nil && len(held.SignedGenesis) == 0 {
+		return bytes.Equal(state.Genesis().GetOwnerSidecarId(), thisId.Bytes())
+	}
+	return owner && len(held.SignedGenesis) != 0 && bridge.GenesisChain(held.SignedGenesis) == state.genesisChain && state.OnChain(held.Tip)
+}
+
+// The upgrade's proposal: the store thisId holds and uses, whole into the hosted store. Nil where it does not hold.
 func storageMoveUpgradeProposal(thisId Id, inUse StorageStoreRef, initialized bool, state *ConfigState) *StorageMigrationProposal {
 	if state == nil || !initialized || (inUse.Mode != StorageModeIsland && inUse.Mode != StorageModeNetwork) ||
-		inUse.HolderId == nil || *inUse.HolderId != thisId || !storageJoinStateOf(state, inUse) ||
-		!bytes.Equal(state.Genesis().GetOwnerSidecarId(), thisId.Bytes()) {
+		inUse.HolderId == nil || *inUse.HolderId != thisId || !storageJoinStateOf(state, inUse) {
 		return nil
 	}
 	source := inUse.clone()

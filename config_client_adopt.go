@@ -3,7 +3,8 @@
 // The upload of a held log to api (§7.9's upgrade row; D-TEAM-36; D-EVS-80): POST /network/config/adopt with the
 // Signed Genesis, the entries from the retention point, each base's rows and the config pushes from version 1, every
 // message verbatim. api verifies the run from its Genesis and becomes its writer; the same run again answers the same
-// tip. The caller has stopped the log first (storage_log_moved.go). Nothing here signs, creates or unwraps a key.
+// tip. After a renewal api still holds the log up to the tip it stopped at, and takes what follows it, or where nothing
+// does that tip alone (Pin), from an Owner's device (§7.9's downgrade row; QD-1569). The caller has stopped the log first (storage_log_moved.go). Nothing here signs, creates or unwraps a key.
 
 package sidecar
 
@@ -23,6 +24,9 @@ type ConfigAdoption struct {
 	Rows [][]byte
 	// the Signed EvsPush of each config version, oldest first, from version 1
 	ConfigPushes [][]byte
+	// the log's tip where the new holder has every entry already, sent alone in place of a run: an Owner's device hands
+	// api its own log back after a renewal
+	Pin *bridge.AuthPin
 }
 
 // What a whole move hands a log to: api for the hosted store.
@@ -37,10 +41,11 @@ var _ ConfigLogAdopter = (*SidecarApi)(nil)
 
 // POST /network/config/adopt's body (server's controller.NetworkConfigAdoptArgs reads alike).
 type sidecarConfigAdoptWire struct {
-	Genesis      []byte   `json:"genesis"`
-	Entries      [][]byte `json:"entries"`
-	Rows         [][]byte `json:"rows"`
-	ConfigPushes [][]byte `json:"config_pushes,omitempty"`
+	Pin          *sidecarConfigPinReply `json:"pin,omitempty"`
+	Genesis      []byte                 `json:"genesis,omitempty"`
+	Entries      [][]byte               `json:"entries"`
+	Rows         [][]byte               `json:"rows"`
+	ConfigPushes [][]byte               `json:"config_pushes,omitempty"`
 }
 
 // POST /network/config/adopt with the client's token as bearer. A refusal is a *SidecarApiError: 409 local_store for a
@@ -48,8 +53,18 @@ type sidecarConfigAdoptWire struct {
 // 503 while the store cannot be reached.
 func (self *SidecarApi) PostConfigAdopt(ctx context.Context, adoption *ConfigAdoption) (*bridge.AuthPin, error) {
 	route := "POST /network/config/adopt"
-	if adoption == nil || len(adoption.SignedGenesis) == 0 || len(adoption.Entries) == 0 {
+	if adoption == nil || adoption.Pin == nil && (len(adoption.SignedGenesis) == 0 || len(adoption.Entries) == 0) ||
+		adoption.Pin != nil && len(adoption.Entries) != 0 {
 		return nil, fmt.Errorf("sidecar api %s: %w", route, ErrSidecarApiArgs)
+	}
+	wire := &sidecarConfigAdoptWire{
+		Genesis:      adoption.SignedGenesis,
+		Entries:      adoption.Entries,
+		Rows:         adoption.Rows,
+		ConfigPushes: adoption.ConfigPushes,
+	}
+	if adoption.Pin != nil {
+		wire = &sidecarConfigAdoptWire{Pin: &sidecarConfigPinReply{N: adoption.Pin.GetVersion(), Chain: adoption.Pin.GetChain()}}
 	}
 	reply := &sidecarConfigPinReply{}
 	err := self.sendJson(ctx, &sidecarApiRequest{
@@ -58,12 +73,7 @@ func (self *SidecarApi) PostConfigAdopt(ctx context.Context, adoption *ConfigAdo
 		method:    "POST",
 		url:       self.settings.ApiUrl + "/network/config/adopt",
 		bearer:    true,
-	}, &sidecarConfigAdoptWire{
-		Genesis:      adoption.SignedGenesis,
-		Entries:      adoption.Entries,
-		Rows:         adoption.Rows,
-		ConfigPushes: adoption.ConfigPushes,
-	}, reply)
+	}, wire, reply)
 	if err != nil {
 		return nil, err
 	}
