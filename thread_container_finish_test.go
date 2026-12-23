@@ -171,13 +171,13 @@ func TestThreadContainerFinishMergesTheBranch(t *testing.T) {
 	}
 	repository, _, _, _ := gitWorldClone(t, world.world, world.person, "main", "")
 	commit, err := repository.Objects().ReadCommit(t.Context(), *evidence.Commit)
-	if err != nil || len(commit.ParentOids) != 2 || commit.ParentOids[0].String() != step.Base || commit.ParentOids[1].String() != step.Tip ||
-		!strings.Contains(string(commit.Committer), world.person.ClientId.String()) {
+	if err != nil || commit.Commit == nil || len(commit.ParentOids) != 2 || commit.ParentOids[0].String() != step.Base || commit.ParentOids[1].String() != step.Tip ||
+		!strings.Contains(string(commit.Commit.Committer), world.person.ClientId.String()) {
 		t.Errorf("the merge %+v, %v", commit, err)
 	}
 	branch, _, _, _ := gitWorldClone(t, world.world, world.person, "fix-cache", "")
 	tip, err := branch.Objects().ReadCommit(t.Context(), *filed.Version.Thread.Where.Oid)
-	if err != nil || !strings.Contains(string(tip.Committer), world.enclave.ClientId.String()) {
+	if err != nil || tip.Commit == nil || !strings.Contains(string(tip.Commit.Committer), world.enclave.ClientId.String()) {
 		t.Errorf("the pushed branch's commit %+v, %v", tip, err)
 	}
 	if again := world.threads.File(t, sidecar.ThreadWhatUnpushed, "fix-cache"); again != nil {
