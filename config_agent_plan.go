@@ -163,14 +163,18 @@ func (self *ConfigState) AgentRevokePlan(agentId Id, act AgentAct, compromise bo
 	}
 	switch act {
 	case AgentActRevoke:
-		if plan.Revoked {
-			return nil, ErrAgentPlanNothing
-		}
 		reason := bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED
 		if compromise {
 			reason = bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE
 			if sinceN == 0 {
 				plan.SinceN = row.GetAdmittedAt()
+			}
+		}
+		// as for a member's own device (deriveDeviceRevoke), an agent already revoked, an enclave that stopped for one, is
+		// revoked again only as compromised, and only from an earlier entry than its compromise that stands
+		if plan.Revoked {
+			if standing := deviceRevokeStandingSince(row); !compromise || standing != 0 && standing <= plan.SinceN {
+				return nil, ErrAgentPlanNothing
 			}
 		}
 		revoke := &bridge.SidecarRevoke{SidecarId: agentId.Bytes(), Reason: reason}

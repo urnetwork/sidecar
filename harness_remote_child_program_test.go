@@ -4,6 +4,7 @@ package sidecar_test
 
 import (
 	"errors"
+	"sync/atomic"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -13,14 +14,23 @@ import (
 // admission: it is no device of theirs, so the personal view of the programs answers it nothing (DESIGN-COMPUTE 7.9).
 func TestEnclaveReadsAParentsProgramByItsAdmission(t *testing.T) {
 	world := newTestRecordWorld(t)
-	pair, laptop := newTestSessionEnclave(t, world), world.device(true)
+	enclave, laptop := world.device(true), world.device(true)
 	record, program := laptop.open(), testVaultProgram()
 	testPutVaultProgram(t, testOpenProgramStore(t, record), program, nil, sidecar.RecordSourceObserved)
 	if err := record.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 
-	store := testOpenProgramStore(t, pair.host.record)
+	var closed atomic.Bool
+	admitted := enclave.open()
+	admitted.Bind(nil, func() sidecar.RecordAuthView {
+		vault := world.vaultId
+		if closed.Load() {
+			vault = sidecar.Id{}
+		}
+		return sidecar.TemplateEnclaveAuthForTest(world.auth.Tip(), world.memberId, vault, enclave.sidecarId)
+	})
+	store := testOpenProgramStore(t, admitted)
 	if _, err := store.Get(t.Context(), program.Id); !errors.Is(err, sidecar.ErrProgramVaultUnavailable) {
 		t.Errorf("the enclave's personal view of the programs: %v", err)
 	}
@@ -29,8 +39,8 @@ func TestEnclaveReadsAParentsProgramByItsAdmission(t *testing.T) {
 		t.Fatalf("the program as the enclave reads it: %+v, %v", version, err)
 	}
 
-	pair.unread.Store(true)
+	closed.Store(true)
 	if _, err := sidecar.ProgramStoreAdmittedReadsForTest(store).Get(t.Context(), program.Id); !errors.Is(err, sidecar.ErrProgramVaultUnavailable) {
-		t.Errorf("an enclave that may not read the vault: %v", err)
+		t.Errorf("an enclave whose admission opens no vault: %v", err)
 	}
 }
