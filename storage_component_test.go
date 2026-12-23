@@ -486,8 +486,8 @@ func TestStorageComponentKeepsTheNetworkStoreOverItsFirstLimitsAnswer(t *testing
 	}
 }
 
-// Two limits answers meet, as an ending generation's and the next one's do: the second waits for the store the first is
-// opening, and finds it open.
+// Two limits answers meet, as an ending generation's and the next one's do: the second leaves the store to the first,
+// which is opening it, and waits for nothing.
 func TestStorageComponentOpensItsStoreOnceForTwoLimitsAnswers(t *testing.T) {
 	instance, _, _ := enrolledInstance(t)
 	sidecar := newTestStorageSidecar(t, instance, NewId())
@@ -507,14 +507,8 @@ func TestStorageComponentOpensItsStoreOnceForTwoLimitsAnswers(t *testing.T) {
 	var answers sync.WaitGroup
 	answers.Go(func() { component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: logger}) })
 	<-opening
-	started := make(chan struct{})
-	answers.Go(func() {
-		close(started)
-		component.reconcile()
-	})
-	<-started
-	// the second answer reaches the store while the first still opens it
-	time.Sleep(50 * time.Millisecond)
+	// returns while the first still opens the store, as a job that the first's close would wait for must
+	component.reconcile()
 	close(open)
 	answers.Wait()
 	if component.Service() == nil || openings != 1 {

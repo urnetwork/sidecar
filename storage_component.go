@@ -85,10 +85,9 @@ type storageIndexerVolume interface {
 
 // The component.
 type storageComponent struct {
-	// held while the store opens or closes by the mode: the run loop's Opened and each generation's limits answers come
-	// on goroutines of their own, and a second one would find the store's lock taken by the first's
-	reconcileLock sync.Mutex
-	sidecar       *Sidecar
+	// held while an enclave's volume opens or closes its store
+	volumeLock sync.Mutex
+	sidecar    *Sidecar
 	// nil on a host that set none: the limits half alone runs
 	engines SidecarStorageEngines
 	fs      StorageFs
@@ -104,8 +103,11 @@ type storageComponent struct {
 	appLock sync.Mutex
 
 	stateLock sync.Mutex
-	networkId *Id
-	service   *StorageService
+	// one goroutine opens or closes the store by the mode now, and must look again once done (reconcile)
+	reconciling    bool
+	reconcileAgain bool
+	networkId      *Id
+	service        *StorageService
 	// the held store's wakes through api, closed with it (storage_backend_wake.go)
 	wake *StorageWake
 	// the store held is the network store
@@ -337,9 +339,41 @@ func (self *storageComponent) Service() *StorageService {
 
 // Opens the store the mode says this device holds, or closes the one it no longer does, and sets restricted sessions
 // by the mode. A host with no engines sets restricted sessions alone: it holds no store to open or close.
+//
+// One runs at a time: the run loop, each generation's limits answers and a move's end call it, and a second would find
+// the store's lock taken by the first. A call that meets one at work has it look again and does not wait, since that
+// one, closing the store, may be waiting for the caller's own request or job to end.
 func (self *storageComponent) reconcile() {
-	self.reconcileLock.Lock()
-	defer self.reconcileLock.Unlock()
+	if _, confined := self.fs.(storageIndexerVolume); confined {
+		self.volumeLock.Lock()
+		defer self.volumeLock.Unlock()
+		self.reconcileOnce()
+		return
+	}
+	starts := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.reconciling {
+			self.reconcileAgain = true
+			return false
+		}
+		self.reconciling = true
+		return true
+	}()
+	for starts {
+		self.reconcileOnce()
+		starts = func() bool {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			again := self.reconcileAgain
+			self.reconcileAgain, self.reconciling = false, again
+			return again
+		}()
+	}
+}
+
+// One look at the mode, and what it asks of the store. Under volumeLock or reconciling.
+func (self *storageComponent) reconcileOnce() {
 	_, confined := self.fs.(storageIndexerVolume)
 	self.stateLock.Lock()
 	networkId := self.networkId
