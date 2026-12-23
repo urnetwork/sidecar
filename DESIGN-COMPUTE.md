@@ -15532,6 +15532,8 @@ keys      in the console, a takeover with the field first and Submit and Cancel 
 - A daemon with no authenticator that holds the device's registered presence key, or with no console to draw the takeover, refuses the call at once and names a device that can answer.
 - A caller that holds its call open, as an attached harness does, waits up to 5 minutes in Needs you.
 - Private inputs stand last in Needs you, and one that arrives takes no keys from what the person is doing.
+- A lookalike is a host outside every domain the policy's services have that reads as one of them once its likely-confused letters do (`rn` and `m`, `0` and `o`), or that holds one before its own end. The dialog names the real domain. This warning is the dialog's alone: a value stays held or saved for its host as the services listed change.
+- The takeover's first line says who asks: the agent, "not ur" (37.20), an agent ur can't name, or `ur bash` where the daemon found no agent's run over it; and it says so where no task is known.
 
 **On ur.io (settled for the build, 2026-12-22).** "ur.io's page" above is the key origin's frame, not the page that frames it. The dialog is drawn in `https://sidecar.ur.io`'s own document, laid over the ur.io page while it is open, so ur.io's own scripts read neither the request nor a value (DESIGN §18.8):
 
@@ -15623,9 +15625,13 @@ records   the audit log, the session entries, EVS and transcripts keep the stand
           when, and how each field was filled, typed or picked, a picked one being the run's or saved; never
           the value, the field's label or its destination. Coverage keeps the counts alone (37.22). In a run of
           ur's own agents it is a session entry off the model's path; in an attached harness's, a `hook_event`
-          entry named `human_input`, source observed, which the daemon seals in the person's vault alone. An
-          answer that isn't kept fills nothing, and a command the person types at their own terminal, which is
-          of no run, has none
+          entry named `human_input`, source observed, which the daemon seals in the person's vault alone,
+          whether or not that harness ever sent a hook. An answer that isn't kept fills nothing, neither its
+          call nor a later one of the run, and a command the person types at their own terminal, which is of
+          no run, has none
+why       an entry of nothing filled says why: `declined`, the person cancelled; `expired`; `changed`, they
+          answered for a call that was no longer the one they saw; or `ended`, its caller, its run or the
+          device's own standing to ask went while the dialog was open, so the person declined nothing
 list      for the length of the run, the value's HMAC, length and fingerprint join the run's own list (37.6),
           so an echo in a result, as written or in any form 37.5 decodes, is redacted before the model, the
           record or the screen sees it; an echo transformed past those forms, split or rotated, can still
@@ -15738,10 +15744,13 @@ values    each different value once, under the rule that found it, as the person
           held since it started
 fills     each marker of a request that left: with its value, or without it. One that never left counts neither
 stand-ins asked, each field the person was shown, once however often its dialog is drawn again; answered; and
-          declined, which is cancelled, expired, or answered for a call that had changed. The rest wait. A value
-          kept for the run fills with no question and counts none
+          declined, which is cancelled, expired, ended with its caller, its run or ur's daemon, or answered for
+          a call that had changed. The rest wait. A value kept for the run fills with no question and counts
+          none. A call its caller held open that ends after its session did has the run's coverage written
+          again, after the call's own entry
 in a log  each result of a call that was given a private value and still held it after its tool took it out,
-          looked at before the model, a view or the record has it, and taken out there too. Only those calls
+          looked at before the model, a view or the record has it, and taken out there too, an attached
+          harness's as well as the Harness's own. A command's two streams are one result. Only those calls
           are looked at: a count over an agent's own words would tell it which of its guesses was right
 who       the person: their vault's entry and their run's card. T's entry, record_query, run_coverage and exports
           leave the counts out, so neither a Team's admins (37.21) nor an agent reads them

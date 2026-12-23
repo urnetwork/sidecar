@@ -25,8 +25,8 @@ type harnessHumanPrompt struct {
 	request HumanInputRequest
 	ready   chan struct{}
 	answer  chan *HumanInputAnswer
-	// Set before closing ready, read only after it closes.
-	declined bool
+	// Why nothing was answered, empty for an answer. Set before closing ready, read only after it closes.
+	unanswered string
 	// Whether the run's record says these stand-ins were filled (human_event.go).
 	filled atomic.Bool
 }
@@ -78,7 +78,7 @@ func (self *HarnessCall) parkHuman(input *HumanInput, run *humanInputRun, reques
 // result is cleared here even if the host disregards cancellation.
 func (self *harnessHumanPrompt) ask(ctx context.Context) {
 	if ctx.Err() != nil || self.run.ctx.Err() != nil {
-		self.declined = true
+		self.unanswered = harnessHumanWhyEnded
 		close(self.ready)
 		return
 	}
@@ -87,10 +87,11 @@ func (self *harnessHumanPrompt) ask(ctx context.Context) {
 	answer, err := self.input.settings.Host.Prompt(ctx, &shown)
 	if err != nil || answer == nil || ctx.Err() != nil {
 		answer.clear()
+		self.unanswered = harnessHumanWhyEnded
 		if errors.Is(err, ErrHumanInputDeclined) && ctx.Err() == nil {
+			self.unanswered = harnessHumanWhyDeclined
 			self.input.noteDecline(self.run, self.request.Fields)
 		}
-		self.declined = true
 		close(self.ready)
 		return
 	}
@@ -157,12 +158,16 @@ func (self *harnessParkedCalls) watchHuman(ctx context.Context, entry *harnessPa
 	switch {
 	case ctx.Err() != nil:
 		return true
-	case err != nil || !self.harness.clock.Now().Before(entry.view.Expires):
-		self.humanDeclined(ctx, entry, &pending.request, harnessHumanWhyExpired)
+	case err != nil || !self.harness.clock.Now().Before(entry.view.Expires) || pending.unanswered == harnessHumanWhyEnded:
+		why := harnessHumanWhyExpired
+		if self.harness.clock.Now().Before(entry.view.Expires) {
+			why = harnessHumanWhyEnded
+		}
+		self.humanDeclined(ctx, entry, &pending.request, why)
 		self.settle(ctx, entry, HarnessParkedExpired, "declined")
 		return true
-	case pending.declined:
-		self.humanDeclined(ctx, entry, &pending.request, harnessHumanWhyDeclined)
+	case pending.unanswered != "":
+		self.humanDeclined(ctx, entry, &pending.request, pending.unanswered)
 		self.settle(ctx, entry, HarnessParkedDenied, "declined")
 		return true
 	}
