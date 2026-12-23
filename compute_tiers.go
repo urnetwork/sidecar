@@ -191,9 +191,6 @@ func (self *ComputeTiers) Review(tier ComputeTier) *ComputeTierReview {
 	}
 	review := &ComputeTierReview{NetworkId: *self.NetworkId, NetworkPlan: self.NetworkPlan, Tier: tier}
 	if self.Period != nil {
-		if self.Period.Market != "stripe" {
-			return nil
-		}
 		review.Current = *self.Period
 	}
 	for _, plan := range self.Plans {
