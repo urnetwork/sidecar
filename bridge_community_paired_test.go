@@ -374,28 +374,16 @@ func TestBridgePairedForwardingKeyIsTheAnswers(t *testing.T) {
 func TestBridgePairedDialsAnExposedPortWithNoDocument(t *testing.T) {
 	net := newTestBridgePairedNet(t)
 	phone, own := net.paired("paired phone"), net.ownDevice("own laptop")
-	dialOf := func(compiled *BridgeCompiled, device testConfigDevice) []*bridge.BridgeRuleReach {
-		rules := &bridge.BridgeRules{}
-		if err := proto.Unmarshal(compiled.State.GetRules(), rules); err != nil {
-			t.Fatal(err)
-		}
-		for _, subject := range rules.GetSubjects() {
-			if bytes.Equal(subject.GetSidecarId(), device.sidecarId.Bytes()) {
-				return subject.GetDial()
-			}
-		}
-		return nil
-	}
 	answer := testBridgePairedAnswer(t, net.networkId, phone.sidecarId, 0)
-	compiled, _ := testBridgeCompile(t, net.view(), net.pairedLocal(answer))
-	rows, ownRows := dialOf(compiled, phone), dialOf(compiled, own)
-	if len(rows) == 0 || !slices.EqualFunc(rows, ownRows, func(a, b *bridge.BridgeRuleReach) bool { return proto.Equal(a, b) }) {
+	_, rules := testBridgeCompile(t, net.view(), net.pairedLocal(answer))
+	rows, ownRows := testBridgeCompileSubject(rules, phone.sidecarId).GetDial(), testBridgeCompileSubject(rules, own.sidecarId).GetDial()
+	if len(rows) == 0 || !reflect.DeepEqual(rows, ownRows) {
 		t.Errorf("a paired device's dial rows are %v, the member's own device's %v", rows, ownRows)
 	}
 	local := net.pairedLocal(answer)
 	local.RefusedPairedPeers = []Id{phone.sidecarId}
-	compiled, _ = testBridgeCompile(t, net.view(), local)
-	if rows := dialOf(compiled, phone); len(rows) != 0 {
+	_, rules = testBridgeCompile(t, net.view(), local)
+	if rows := testBridgeCompileSubject(rules, phone.sidecarId).GetDial(); len(rows) != 0 {
 		t.Errorf("a refused paired device keeps the dial rows %v", rows)
 	}
 }
