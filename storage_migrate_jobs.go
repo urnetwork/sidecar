@@ -249,7 +249,7 @@ func storageJobRefused(code string, message string) error {
 // into its destination, a clashed one with every clash answered or a paused or killed one resumed, a review approved;
 // each runs as a job on the holder, which answers its record at once.
 func storageHeldMigrate(ctx context.Context, driver *StorageMigrateDriver, holderId Id, held *SidecarMigration, named string, origin SidecarActOrigin) (*StorageMigrationJobState, error) {
-	if err := held.wholeRefusal(); err != nil {
+	if err := held.heldRefusal(); err != nil {
 		return nil, err
 	}
 	migrationId := held.MigrationId
