@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !js && !ios_extension && !sidecar_http && !sidecar_page
 
 package sidecar
 
@@ -142,4 +142,38 @@ func TestEnclaveDeviceEgressAsksTheRunningIncarnation(t *testing.T) {
 	observe("the same one again", "auto", true, true)
 	server.Close()
 	observe("one that stopped answering", "auto", false, false)
+}
+
+// An app that hosts no bridge files an enclave's mode too: the device's gate finds the act's lookup, the bridge's own
+// where it registered one, and neither once the choices are gone (DESIGN-COMPUTE §11.8, §16.6).
+func TestEnclaveEgressLookupsStandWithoutABridge(t *testing.T) {
+	world := newTestBridgeFileWorld(t, false)
+	egress, err := NewEnclaveEgress(&EnclaveEgressArgs{Gate: world.sidecar, Filer: world.filer, Settings: &testEnclaveEgressWorld{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	registered := func(kind SidecarActionKind) *sidecarEffectLookupEntry {
+		world.sidecar.records.stateLock.Lock()
+		defer world.sidecar.records.stateLock.Unlock()
+		return world.sidecar.records.effectLookups[kind]
+	}
+	remove := registerEnclaveEgressLookups(world.sidecar, egress, world.filer)
+	if change := registered(SidecarActionEgressChange); change == nil || !change.componentOwned || registered(SidecarActionEnclaveEgressDirect) == nil {
+		t.Error("an egress choice's acts have no lookup without a bridge")
+	}
+	remove()
+	if registered(SidecarActionEgressChange) != nil || registered(SidecarActionEnclaveEgressDirect) != nil {
+		t.Error("a lookup outlived its choices")
+	}
+	removeBridge := world.filer.Register()
+	bridgeOwn := registered(SidecarActionEgressChange)
+	remove = registerEnclaveEgressLookups(world.sidecar, egress, world.filer)
+	if registered(SidecarActionEgressChange) != bridgeOwn {
+		t.Error("the bridge's own lookup was replaced")
+	}
+	remove()
+	if registered(SidecarActionEgressChange) != bridgeOwn {
+		t.Error("the bridge's own lookup went with the choices")
+	}
+	removeBridge()
 }
