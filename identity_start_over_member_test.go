@@ -273,6 +273,202 @@ func TestStartOverWithAnUnnamedReceiptIsNobodys(t *testing.T) {
 	world.requireRetained(t)
 }
 
+// A tagged server's client is the network's and no person's: a team's names the owner of record, whom nobody signs in as,
+// and it has no parent client. So nobody starts it over, and no new key of its tag goes on in its files.
+func TestStartOverOfATaggedServerIsNobodys(t *testing.T) {
+	for name, tagged := range map[string]testTokenOwner{
+		"a team's":                {userId: NewId()},
+		"one whose token is mute": {},
+	} {
+		world := newStartOverTestWorldOf(t, tagged.token)
+		i := slices.IndexFunc(world.instance.Networks(), func(record SidecarNetworkRecord) bool { return record.NetworkId == world.api.networkId })
+		record := world.instance.Networks()[i]
+		if record.MemberId != tagged.userId || record.Child || record.ParentClientId != (Id{}) {
+			t.Fatalf("%s: the record %+v", name, record)
+		}
+		before := backendSnapshot(t, world.backend)
+		for _, signIn := range []SidecarSignIn{
+			{MemberId: NewId(), ClientId: NewId()},
+			{MemberId: NewId(), ClientId: record.ClientId},
+			{MemberId: NewId()},
+			{ClientId: record.ClientId},
+			{},
+		} {
+			_, err := world.sidecar.StartOverAsNewDevice(t.Context(), signIn, SidecarActConfirmed, false)
+			requireError(t, err, ErrSidecarOtherMember)
+		}
+		requireError(t, world.enroll(), ErrSidecarKeystoreLost)
+		requireSameBackend(t, before, world.backend)
+	}
+}
+
+// Two Sidecars of one process on one store.
+type twoSidecarsTestWorld struct {
+	*startOverTestWorld
+	other *Sidecar
+	// the clients minted for other
+	minted []Id
+}
+
+func newTwoSidecarsTestWorld(t *testing.T) *twoSidecarsTestWorld {
+	t.Helper()
+	world := newStartOverTestWorld(t)
+	two := &twoSidecarsTestWorld{startOverTestWorld: world, other: world.newSidecar(t, &world.api.networkId, world.api)}
+	awaitSidecarStatus(t, two.other, startOverTestLost)
+	return two
+}
+
+func (self *twoSidecarsTestWorld) startOver(t *testing.T, sidecar *Sidecar) error {
+	_, err := sidecar.StartOverAsNewDevice(t.Context(), self.signIn(), SidecarActConfirmed, false)
+	return err
+}
+
+// The other one enrolls the same person's new device, and whileMinting runs in the middle of it.
+func (self *twoSidecarsTestWorld) enrollOther(t *testing.T, whileMinting func()) error {
+	return self.other.Enroll(t.Context(), &SidecarEnrollCredential{
+		ParentClientId: NewId(),
+		MintChild: func(context.Context, []byte) (*SidecarAuthClientResult, error) {
+			whileMinting()
+			clientId := NewId()
+			self.minted = append(self.minted, clientId)
+			return &SidecarAuthClientResult{
+				ByClientJwt: testPairChildToken(self.api.networkId, clientId, true), ClientId: clientId, AdminRefused: true, StrictExp: true,
+			}, nil
+		},
+	})
+}
+
+func (self *twoSidecarsTestWorld) requireMintedRemoved(t *testing.T) {
+	t.Helper()
+	self.api.stateLock.Lock()
+	defer self.api.stateLock.Unlock()
+	for _, clientId := range self.minted {
+		if !slices.Contains(self.api.removed, clientId) {
+			t.Fatal("a refused enrollment's client stayed")
+		}
+	}
+}
+
+// Whether the network waits for its new device. The store holds that or the enrolled new device whole, as a process that
+// opens it next reads it, and nothing between the two. This ends the world where the new device stands.
+func (self *twoSidecarsTestWorld) requireWaitingOrEnrolled(t *testing.T) (waiting bool) {
+	t.Helper()
+	waiting = self.instance.startOverPending(self.api.networkId)
+	if !waiting {
+		// a running generation writes files of its own
+		closeStartOverTestSidecar(t, self.other)
+		self.close(t)
+	}
+	image := startOverTestImage(backendSnapshot(t, self.backend))
+	next := self.reopenAt(t, image)
+	if waiting {
+		awaitSidecarStatus(t, next.sidecar, startOverTestWaiting)
+		next.requireRetained(t)
+		if image[keychainWrapPath(self.api.networkId)] != nil {
+			t.Fatal("a new keychain beside a network that waits")
+		}
+		return waiting
+	}
+	awaitSidecarStatus(t, next.sidecar, atStatus(SidecarStateOffline, 1))
+	record, ok := next.sidecar.networkRecordOf(self.api.networkId)
+	if identity := next.sidecar.Identity(); !ok || identity.SidecarId == self.oldSidecarId || identity.SidecarId != record.SidecarId || identity.ClientId != record.ClientId {
+		t.Fatalf("the new device %+v, recorded %+v", identity, record)
+	}
+	next.requireRemoved(t)
+	return waiting
+}
+
+// Two Sidecars share the store, and one starts the network over while the other enrolls.
+func TestTwoSidecarsStartOverAndEnroll(t *testing.T) {
+	t.Run("an enrollment at each step of the start over", func(t *testing.T) {
+		two := newTwoSidecarsTestWorld(t)
+		steps := 0
+		two.backend.afterStep = func() {
+			steps += 1
+			// the old record still stands, so nothing is minted and nothing written
+			requireError(t, two.enrollOther(t, func() { t.Error("a client was minted during a start over") }), ErrSidecarKeystoreLost)
+		}
+		two.confirm(t)
+		two.backend.afterStep = nil
+		if steps != 3 || !two.requireWaitingOrEnrolled(t) {
+			t.Fatalf("%d steps", steps)
+		}
+		if err := two.enrollOther(t, func() {}); err != nil {
+			t.Fatal(err)
+		}
+		if two.requireWaitingOrEnrolled(t) {
+			t.Fatal("the network still waits")
+		}
+	})
+
+	t.Run("a start over in the middle of the enrollment", func(t *testing.T) {
+		two := newTwoSidecarsTestWorld(t)
+		two.confirm(t)
+		err := two.enrollOther(t, func() {
+			before := backendSnapshot(t, two.backend)
+			requireError(t, two.startOver(t, two.sidecar), ErrSidecarStartOverNothingLost)
+			requireSameBackend(t, before, two.backend)
+		})
+		if err != nil || two.requireWaitingOrEnrolled(t) {
+			t.Fatalf("the enrollment: %v", err)
+		}
+	})
+
+	t.Run("a start over by one that has not seen the new device", func(t *testing.T) {
+		two := newTwoSidecarsTestWorld(t)
+		two.confirm(t)
+		if err := two.enroll(); err != nil {
+			t.Fatal(err)
+		}
+		requireError(t, two.startOver(t, two.other), ErrSidecarStartOverNothingLost)
+		if two.requireWaitingOrEnrolled(t) {
+			t.Fatal("the new device was started over")
+		}
+	})
+
+	t.Run("two enrollments after it", func(t *testing.T) {
+		two := newTwoSidecarsTestWorld(t)
+		two.confirm(t)
+		first := Id{}
+		err := two.enrollOther(t, func() {
+			if err := two.enroll(); err != nil {
+				t.Error(err)
+			}
+			first = two.instance.Networks()[1].SidecarId
+		})
+		requireError(t, err, ErrSidecarEnrolled)
+		two.requireMintedRemoved(t)
+		if stands := two.instance.Networks()[1].SidecarId; stands != first || two.requireWaitingOrEnrolled(t) {
+			t.Fatal("the second enrollment took the first one's place")
+		}
+	})
+
+	t.Run("both at once", func(t *testing.T) {
+		for range 8 {
+			two := newTwoSidecarsTestWorld(t)
+			begin, startedOver := make(chan struct{}), make(chan error, 1)
+			go func() {
+				<-begin
+				startedOver <- two.startOver(t, two.sidecar)
+			}()
+			close(begin)
+			enrollErr := two.enrollOther(t, func() {})
+			if err := <-startedOver; err != nil {
+				t.Fatal(err)
+			}
+			if waiting := two.requireWaitingOrEnrolled(t); waiting == (enrollErr == nil) {
+				t.Fatalf("waiting %t after the enrollment answered %v", waiting, enrollErr)
+			}
+			if enrollErr != nil {
+				if !errors.Is(enrollErr, ErrSidecarKeystoreLost) && !errors.Is(enrollErr, ErrSidecarStartOverPending) {
+					t.Fatal(enrollErr)
+				}
+				two.requireMintedRemoved(t)
+			}
+		}
+	})
+}
+
 // A receipt with no replacement stands beside a record only for that record's own device.
 func TestStateDocumentTakesAReceiptBesideItsOwnRecord(t *testing.T) {
 	record := SidecarNetworkRecord{NetworkId: NewId(), ClientId: NewId(), SidecarId: NewId(), ConnectInstanceId: NewId(), MemberId: NewId()}

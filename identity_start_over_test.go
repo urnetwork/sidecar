@@ -127,6 +127,12 @@ const (
 
 func newStartOverTestWorld(t *testing.T) *startOverTestWorld {
 	t.Helper()
+	return newStartOverTestWorldOf(t, testClientTokenOf)
+}
+
+// A world whose auth keys enroll the clients that token makes.
+func newStartOverTestWorldOf(t *testing.T, token func(networkId Id, clientId Id) string) *startOverTestWorld {
+	t.Helper()
 	backend, err := newSidecarOsBackend(t.TempDir(), syncOsDirectory)
 	if err != nil {
 		t.Fatal(err)
@@ -136,6 +142,7 @@ func newStartOverTestWorld(t *testing.T) *startOverTestWorld {
 		keyStore: newFakeKeyStore(),
 		api:      newTestEnrollApi(t),
 	}
+	world.api.mint = func(clientId Id) string { return token(world.api.networkId, clientId) }
 	world.open(t, nil)
 	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 0))
 	if err := world.enroll(); err != nil {
