@@ -19,8 +19,8 @@ func TestHarnessParkedOutcomeChecked(t *testing.T) {
 		detail string
 		reason string
 	}{
-		{found: harnessReadback{verified: 1}, check: "passed", detail: "1 writes verified by readback", reason: HarnessStopEnded},
-		{found: harnessReadback{different: 1}, check: "failed", detail: "1 writes differ on readback. Do not repeat an outward action.", reason: HarnessStopCheckFailed},
+		{found: harnessReadback{verified: 1}, check: "passed", detail: "1 write verified by readback", reason: HarnessStopEnded},
+		{found: harnessReadback{different: 1, differences: []string{"the event's start"}}, check: "failed", detail: "1 write differs on readback: the event's start. Do not repeat an outward action.", reason: HarnessStopCheckFailed},
 		{found: harnessReadback{unknown: 1}, check: "none", detail: "A write could not be read back.", reason: HarnessStopEnded},
 	} {
 		approval := newHarnessApprovalWorld(t, nil)
