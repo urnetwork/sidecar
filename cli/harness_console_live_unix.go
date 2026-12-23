@@ -224,6 +224,7 @@ func (self *urHarnessLiveScreen) attach(ctx context.Context, client *sidecar.Dae
 	humanFeed := self.view.humanFeed(ctx)
 	var escape <-chan time.Time
 	var decision *urHarnessConsoleEscapeDecision
+	var approval <-chan time.Time
 	resizes := terminal.resizes
 	receive := func(event *urHarnessConsoleInputEvent) {
 		self.receive(ctx, event)
@@ -240,9 +241,17 @@ func (self *urHarnessLiveScreen) attach(ctx context.Context, client *sidecar.Dae
 				return err
 			}
 		}
+		if !self.approvalWaits() || self.settings.approvalRetry <= 0 {
+			approval = nil
+		} else if approval == nil {
+			approval = time.After(self.settings.approvalRetry)
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-approval:
+			approval = nil
+			self.open(ctx, self.input.activePill)
 		case _, ok := <-resizes:
 			if !ok {
 				resizes = nil
