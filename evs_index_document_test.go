@@ -563,6 +563,9 @@ func TestNeverRowExcludes(t *testing.T) {
 		{place: indexPlace{repoKind: general, groupInbox: true, path: "i/202611/0"}, excluded: true},
 		{place: indexPlace{repoKind: general, path: "m/202611/3f/1"}, excluded: false, kind: IndexDocFile},
 		{place: indexPlace{repoKind: protocol.RepoKind_REPO_KIND_RECORD, path: "notes.md"}, excluded: false, kind: IndexDocFile},
+		{place: indexPlace{repoKind: protocol.RepoKind_REPO_KIND_VAULT, path: "drafts/0f3c"}, excluded: true},
+		{place: indexPlace{repoKind: protocol.RepoKind_REPO_KIND_VAULT, path: "drafts.md"}, excluded: false, kind: IndexDocFile},
+		{place: indexPlace{repoKind: general, path: "drafts/letter.md"}, excluded: false, kind: IndexDocFile},
 	}
 	for _, family := range []string{"i/202611/0", "r/202611/3f/1", "vault/3f/1", "o/3f/1", "or/3f/1", "p/0011", "forward", "ra/3f/x", "f/202611/0", "s/model"} {
 		cases = append(cases, struct {
