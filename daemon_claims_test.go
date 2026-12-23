@@ -303,11 +303,11 @@ func TestClaimsFixedPerSession(t *testing.T) {
 		t.Fatalf("a session after the confirmation: %+v", resolution)
 	}
 
-	// a harness config that does not read leaves the team's default
+	// a harness config that does not read may hold the member's off
 	config.member, config.err = nil, errors.New("synthetic unreadable config")
 	world.commit("")
 	if resolution := world.daemon.SessionClaims(world.hello(DaemonModeMcp)).For(ctx, world.networkId); resolution.Claims != SidecarClaimsOff ||
-		resolution.Source != SidecarClaimsSourceTeam {
+		resolution.Source != SidecarClaimsSourceMember {
 		t.Fatalf("an unreadable harness config: %+v", resolution)
 	}
 }
