@@ -892,12 +892,21 @@ func harnessPiSystemSections(message *HarnessPiMessage) ([]*HarnessPiSection, bo
 	return sections, true
 }
 
-// The tools path's system messages declare that profile serves, in the order they were declared.
+// The tools path's system messages declare that profile serves and none takes back, in the order they were declared.
 func harnessDeclaredToolSet(registry *HarnessToolRegistry, profile HarnessProfile, path []*HarnessJournalNode) *harnessToolSet {
 	set := &harnessToolSet{}
 	for _, node := range path {
 		if !sessionHarnessIsSystem(node.Entry) {
 			continue
+		}
+		if removed := node.Entry.Message().toolsRemoved(); 0 < len(removed) {
+			kept := &harnessToolSet{}
+			for i, name := range set.names {
+				if !slices.Contains(removed, name) {
+					kept.add(name, set.tools[i], set.specs[i])
+				}
+			}
+			set = kept
 		}
 		declared := []*HarnessPiTool{}
 		if !node.Entry.Message().object.decode("toolsAdded", &declared) {

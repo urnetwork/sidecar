@@ -852,6 +852,7 @@ func (self *SessionContinue) start(ctx context.Context, spec *SessionContinueSpe
 				}
 				continuation.CacheSaltLine = line
 			}
+			continuation.Systems = append(continuation.Systems, node.entry.Clone())
 			continue
 		}
 		continuation.Nodes = append(continuation.Nodes, node.entry.Clone())
