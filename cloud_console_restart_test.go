@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"bytes"
+	"encoding/hex"
 	"testing"
 )
 
@@ -11,7 +12,7 @@ import (
 // line is the later boot's whole. Of two evidence sequences the last is the enrolled boot's.
 func TestCloudConsoleKeepsEachBootsLinesApart(t *testing.T) {
 	line := func(sidecarId Id) string {
-		return "ur-cloud-v1 boot sidecar_id=" + sidecarId.String() + " safety=" + string(bytes.Repeat([]byte("7"), 60)) + "\r\n"
+		return "ur-cloud-v1 boot sidecar_id=" + hex.EncodeToString(sidecarId.Bytes()) + " safety=" + string(bytes.Repeat([]byte("7"), 60)) + "\r\n"
 	}
 	first, second := testConfigId("the first boot"), testConfigId("the second boot")
 	settings := defaultGcpCloudEnclaveEvidenceSettings()
