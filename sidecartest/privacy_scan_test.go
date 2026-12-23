@@ -7,7 +7,6 @@ import (
 	"compress/zlib"
 	"encoding/base32"
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -20,6 +19,7 @@ import (
 	"sync"
 	"testing"
 	"testing/iotest"
+	"time"
 	"unicode/utf16"
 	"weak"
 
@@ -185,7 +185,7 @@ func TestScanFindsANeedleAcrossAChunkBoundary(t *testing.T) {
 	matcher := newPrivacyMatcher(capture.needles, nil, DefaultPrivacyCaptureSettings().SecretMinByteCount)
 	matcher.decode.MaxViewByteCount = 64
 	hits := 0
-	head, err := matcher.scanStream(iotest.OneByteReader(bytes.NewReader(haystack)), 64, func(pattern *privacyPattern, offset int64) { hits += 1 })
+	head, err := matcher.scanStream(iotest.OneByteReader(bytes.NewReader(haystack)), 64, 64, nil, func(pattern *privacyPattern, offset int64) { hits += 1 })
 	if err != nil || head != nil || hits != 2 {
 		t.Errorf("head %d bytes, %d hits, %v", len(head), hits, err)
 	}
@@ -304,20 +304,21 @@ func TestScanFindsNothingInRandomBytes(t *testing.T) {
 func TestPrefilterStaysSparseOverManyPatterns(t *testing.T) {
 	random := rand.New(rand.NewChaCha8([32]byte{0x7f}))
 	for _, count := range []int{0, 1, 1000, 200_000} {
-		patterns := make([]*privacyPattern, count)
-		for index := range patterns {
-			patterns[index] = &privacyPattern{body: binary.LittleEndian.AppendUint64(nil, random.Uint64())}
+		keys := make([]uint64, count)
+		prefilter := newPrivacyPrefilter()
+		for index := range keys {
+			keys[index] = random.Uint64()
+			prefilter.add(keys[index], uint32(index), 3)
 		}
-		prefilter := newPrivacyPrefilter(patterns)
-		for _, pattern := range patterns {
-			if !prefilter.mayHold(binary.LittleEndian.Uint64(pattern.body)) {
+		for index, key := range keys {
+			if places := prefilter.places(key, privacyKeyHash(key)); !prefilter.mayHold(privacyKeyHash(key)) || len(places) != 1 || prefilter.needles[places[0]] != uint32(index) {
 				t.Fatalf("a prefilter of %d patterns leaves one of them out", count)
 			}
 		}
 		const probeCount = 100_000
 		passed := 0
 		for range probeCount {
-			if prefilter.mayHold(random.Uint64()) {
+			if prefilter.mayHold(privacyKeyHash(random.Uint64())) {
 				passed++
 			}
 		}
@@ -453,6 +454,187 @@ func TestScanReadsItemsWithinItsBudget(t *testing.T) {
 	}
 	if len(found) != len(items) || held != 0 {
 		t.Errorf("found the key in %d of %d items, and %d bytes are still held", len(found), len(items), held)
+	}
+}
+
+// Streams of unknown length are read together while they are short, and each counts as the most a scan keeps of one
+// once it is longer.
+func TestScanReadsShortStreamsTogether(t *testing.T) {
+	settings := DefaultPrivacyCaptureSettings()
+	settings.ScanItemConcurrency, settings.ScanProbeByteCount = 8, 1000
+	settings.ScanItemsByteCount = 2 * int64(defaultPrivacyDecodeSettings().MaxViewByteCount)
+	capture := NewPrivacyCaptureWithSettings(settings)
+	secret := []byte("synthetic-key-bytes-of-a-test")
+	capture.AddSecret("a key", secret)
+	var stateLock sync.Mutex
+	long, items := 0, []*PrivacyItem{}
+	// a short one ends once eight are open, and a long one once it has been read past the probe
+	open := make(chan struct{}, 8)
+	var opened sync.WaitGroup
+	opened.Add(8)
+	for index := range 8 {
+		items = append(items, &PrivacyItem{Class: PrivacyClassObject, Name: fmt.Sprintf("short %d", index), Open: func() (io.ReadCloser, error) {
+			opened.Done()
+			opened.Wait()
+			open <- struct{}{}
+			return io.NopCloser(bytes.NewReader(secret)), nil
+		}})
+	}
+	for index := range 16 {
+		items = append(items, &PrivacyItem{Class: PrivacyClassObject, Name: fmt.Sprintf("long %d", index), Open: func() (io.ReadCloser, error) {
+			first, counted := true, false
+			return &testBudgetReader{Reader: testReaderFunc(func(body []byte) (int, error) {
+				if first {
+					first = false
+					return copy(body, bytes.Repeat([]byte("."), 2000)), nil
+				}
+				if counted {
+					return 0, io.EOF
+				}
+				// past the probe, so it has waited for its place
+				counted = true
+				stateLock.Lock()
+				defer stateLock.Unlock()
+				if long++; 2 < long {
+					t.Errorf("%d long streams were read at once", long)
+				}
+				return copy(body, secret), nil
+			}), closed: func() {
+				stateLock.Lock()
+				defer stateLock.Unlock()
+				long--
+			}}, nil
+		}})
+	}
+	done := make(chan []*PrivacyFinding, 1)
+	go func() { done <- capture.ScanItems(items).Findings }()
+	select {
+	case findings := <-done:
+		found := map[string]bool{}
+		for _, finding := range findings {
+			found[finding.Source] = true
+		}
+		if len(found) != len(items) || long != 0 {
+			t.Errorf("found the key in %d of %d streams, and %d are still counted", len(found), len(items), long)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatalf("only %d of 8 short streams were read at once", len(open))
+	}
+}
+
+// What is escaped is decoded and what only looks it stays, and a body that escapes nothing opens no view.
+func TestScanDecodesEscapesAlone(t *testing.T) {
+	for body, want := range map[string]string{
+		"":              "",
+		"a=b==":         "",
+		"=4":            "",
+		"=41=zz=42":     "A=zzB",
+		"a=\r\nb=\nc=":  "abc=",
+		"==41":          "=A",
+		"=E2=80=94 end": "\u2014 end",
+	} {
+		if decoded, _, ok := decodeQuotedPrintable([]byte(body)); string(decoded) != want || ok != (want != "") {
+			t.Errorf("%q decodes as %q, %v", body, decoded, ok)
+		}
+	}
+	for body, want := range map[string]string{
+		"100% sure%":  "",
+		"%4":          "",
+		"a%2Fb%2fc%z": "a/b/c%z",
+		"%25%32%35":   "%25",
+	} {
+		if decoded, _, ok := decodePercent([]byte(body)); string(decoded) != want || ok != (want != "") {
+			t.Errorf("%q decodes as %q, %v", body, decoded, ok)
+		}
+	}
+}
+
+// A value that an escape cuts is found wherever the escape stands in it, in a body whose escapes are far apart too, where
+// only what is around each is read again.
+func TestScanReadsAroundSparseEscapes(t *testing.T) {
+	capture := NewPrivacyCapture()
+	text := capture.CanaryText("subject")
+	filler := strings.Repeat("a line of a message without anything in it\n", 100)
+	bodies, want := []string{}, []string{}
+	for at := 1; at < len(text); at += 10 {
+		escaped := func(mark string) string { return fmt.Sprintf("%s%s%02X%s", text[:at], mark, text[at], text[at+1:]) }
+		bodies = append(bodies, filler+text[:at]+"=\r\n"+text[at:]+filler, filler+escaped("=")+filler, filler+escaped("%")+filler,
+			// two apart, and one within the other
+			filler+filler+escaped("%")+filler+filler+filler+escaped("=")+filler, filler+strings.ReplaceAll(escaped("%"), "%", "=25")+filler)
+		want = append(want, "quoted-printable", "quoted-printable", "percent", "percent quoted-printable", "quoted-printable > percent")
+	}
+	for index, body := range bodies {
+		found := map[string]bool{}
+		for _, finding := range capture.ScanItems([]*PrivacyItem{{Class: PrivacyClassHandler, Name: "a body", Body: []byte(body)}}).Findings {
+			if finding.NeedleKind == privacyNeedleCanaryText {
+				found[finding.View] = true
+			}
+		}
+		for _, view := range []string{"quoted-printable", "percent", "quoted-printable > percent"} {
+			alone := want[index] == view || want[index] == "percent quoted-printable" && view != "quoted-printable > percent"
+			if alone && !found[view] {
+				t.Errorf("body %d: the text is not found in %q, but in %v", index, view, found)
+			}
+		}
+	}
+}
+
+type testReaderFunc func(body []byte) (int, error)
+
+func (self testReaderFunc) Read(body []byte) (int, error) { return self(body) }
+
+// Keys given since the last scan are added to what it looked for, and a key costs the scan under a thousand bytes, not
+// the text of each of its forms.
+func TestScanLooksForKeysAddedSince(t *testing.T) {
+	source := rand.NewChaCha8([32]byte{0x44})
+	key := func() []byte {
+		body := make([]byte, 32)
+		source.Read(body)
+		return body
+	}
+	capture := NewPrivacyCapture()
+	const keyCount = 20_000
+	for range keyCount {
+		capture.AddSecret("a key", key())
+	}
+	heap := func() int64 {
+		runtime.GC()
+		stats := &runtime.MemStats{}
+		runtime.ReadMemStats(stats)
+		return int64(stats.HeapAlloc)
+	}
+	before := heap()
+	first := capture.needles[keyCount/2].body
+	found := func(body []byte, forms ...string) {
+		t.Helper()
+		findings := []string{}
+		for _, finding := range capture.ScanItems([]*PrivacyItem{{Class: PrivacyClassObject, Name: "object", Body: body}}).Findings {
+			findings = append(findings, finding.Form)
+		}
+		if !slices.Equal(findings, forms) {
+			t.Fatalf("found %v, want %v", findings, forms)
+		}
+	}
+	found(slices.Concat([]byte("..."), first, []byte("...")), "raw")
+	if held := (heap() - before) / keyCount; 1000 < held {
+		t.Errorf("a key of 32 bytes takes %d more", held)
+	}
+	matcher := capture.matcher
+	second := key()
+	capture.AddSecret("a later key", second)
+	found([]byte(hex.EncodeToString(second)+" "+base64.StdEncoding.EncodeToString(first)), "hex", "base64")
+	if capture.matcher != matcher {
+		t.Error("one more key had every form of the others made again")
+	}
+	// a scan under way keeps the keys it began with
+	third := key()
+	capture.ScanItems([]*PrivacyItem{{Class: PrivacyClassObject, Name: "object", Open: func() (io.ReadCloser, error) {
+		capture.AddSecret("a key added meanwhile", third)
+		found(third, "raw")
+		return io.NopCloser(bytes.NewReader(nil)), nil
+	}}})
+	if capture.matcher == matcher || matcher.scanCount != 0 || capture.matcher.scanCount != 0 || len(matcher.needles) != keyCount+1 || len(capture.matcher.needles) != keyCount+2 {
+		t.Errorf("a scan read %d keys while %d were looked for", len(matcher.needles), len(capture.matcher.needles))
 	}
 }
 
