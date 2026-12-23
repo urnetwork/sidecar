@@ -805,6 +805,51 @@ func TestHarnessHostsPreemptMeasuredLoad(t *testing.T) {
 	}
 }
 
+// K-97, PAR-3. The calls of one response ask at once. Those the host has room for start whatever order they come to it
+// in, so none of them is shown queued or answers its turn as a job, and one the calls before it leave no room for waits.
+func TestHarnessHostsCallsAskAtOnce(t *testing.T) {
+	clock := newHarnessTestClock()
+	sample := testHarnessHostSample(clock, Id{1})
+	h := testHarnessHostPool(t, clock, &sample)
+	pool, id := h.hosts, sample.SidecarId
+	for kind, size := range map[string]int64{"read": 1 << 20, "build": 9 << 30} {
+		if err := pool.measure(id, kind, size, .1, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, item := range []struct {
+		kind string
+		// the most of them the host's memory holds at once
+		room int
+	}{{kind: "read", room: 9}, {kind: "build", room: 1}} {
+		asking := []*harnessHostRequest{}
+		for range 9 {
+			pool.next++
+			asking = append(asking, &harnessHostRequest{work: testHarnessHostWork(id, item.kind), ordinal: pool.next})
+		}
+		pool.queue = slices.Clone(asking)
+		// the last to ask comes first to the pool
+		for index, request := range slices.Backward(asking) {
+			answer, err := h.tryHost(t.Context(), pool, request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if starts := index < item.room; starts != (answer.lease != nil) || starts == answer.behind {
+				t.Fatalf("%s %d of 9 had a lease %t and waits on %q", item.kind, index+1, answer.lease != nil, answer.on)
+			}
+			defer answer.lease.close()
+		}
+		held := len(pool.hosts[id].active)
+		if held != item.room {
+			t.Fatalf("the host holds %d of %s, not the %d it has room for", held, item.kind, item.room)
+		}
+		for lease := range pool.hosts[id].active {
+			lease.close()
+		}
+		pool.queue = nil
+	}
+}
+
 // DUE-13. The first pass's quick calls keep a short queue of their own: a few
 // start at once on cores a long job of the first pass keeps busy, and none waits
 // behind that job in the queue. Later calls, long ones, and quick ones beside
