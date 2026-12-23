@@ -2447,6 +2447,8 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-118 | In a team, people open the Bot sessions of their own other devices and cloud computers, and admins can turn it off | [BOT-5](#bot-5) |
 | UI-119 | In a team, everyone may let the team pay for data at other people's sites, and the team can turn it off | [WEB-2](#web-2) |
 | UI-123 | First setup and full use from any single app, the browser and `ur` included | [START-1](#start-1), [SITE-3](#site-3) |
+| UI-124 | ur.io/app receives a person's mail while its page is open | [SITE-6](#site-6), [START-1](#start-1) |
+| UI-125 | An address made, a mail sent and a mail received with `ur` alone | [START-1](#start-1), [MAIL-1](#mail-1) |
 
 **DESIGN-E2E-COVERAGE, Community's storage and clouds.**
 
@@ -7407,7 +7409,9 @@ when the page closes.
 - Nothing of the burner is kept in the browser. The address stays the member's.
 
 **Also:** The consented device's approval is refused. On Community the mailbox is reached only over the holder's
-store, from M13a, while it is online.
+store, from M13a, while it is online. A person whose only app is ur.io (UI-124; not built yet) gets mail while the page is
+open. With it closed the sender is told to try again later, the page says so, and the sender's retry arrives once the page
+is open again.
 
 *Uses* sdk: the page Worker (GetMail, GetSearch); services: api, auth, evs, gkm, mxedge; outside: a fixture site.
 
