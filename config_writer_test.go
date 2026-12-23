@@ -724,6 +724,31 @@ func TestAWritersReSignComputesItsShrinksAgain(t *testing.T) {
 	}
 }
 
+// The base that resumes a log its devices brought back (§7.9's site loss row) lands at the next position though the log
+// ends at a base with nothing after it: api refuses a network its tokens until one does (LIFE-5).
+func TestAWriterResumesALogAtRest(t *testing.T) {
+	world := newTestWriterWorld(t)
+	world.started()
+	client := world.client()
+	atRest := world.caughtUp(client)
+	if atRest.Base() == nil {
+		t.Fatal("the log at rest ends before its first base")
+	}
+	writer := world.writer(world.owner, client, nil, 0, sidecartest.NewFakeClock(world.clock.Now()))
+	if _, err := writer.PublishBase(world.ctx, false); !errors.Is(err, sidecar.ErrConfigWriterNothing) {
+		t.Fatalf("the log at rest has something to publish, so this shows nothing: %v", err)
+	}
+	tip := client.Pin().GetVersion()
+	pin, err := writer.PublishResumeBase(world.ctx)
+	if err != nil || pin.GetVersion() != tip+1 {
+		t.Fatalf("the base that resumes the log is at %d, %v, want %d", pin.GetVersion(), err, tip+1)
+	}
+	base := client.State().Base()
+	if base.GetFoldedThrough() != tip {
+		t.Errorf("it folds through %d, want %d", base.GetFoldedThrough(), tip)
+	}
+}
+
 // A base that would keep both the fold and the head says nothing new, and none is published.
 func TestAWriterPublishesNothingNew(t *testing.T) {
 	world := newTestWriterWorld(t)

@@ -362,6 +362,13 @@ func (self *ConfigWriter) PublishBase(ctx context.Context, fold bool) (*bridge.A
 	return self.publish(ctx, fold, nil, nil)
 }
 
+// Publishes the base that resumes a re-seeded log at its next position (§7.9's site loss row; Sidecar.ReseedNetwork).
+// api ends the network's re-seed mode only at that base, so one is due though the log ends at a base with nothing after
+// it, as a network at rest leaves it: folded through the tip, it always has something to say. Answers the base's pin.
+func (self *ConfigWriter) PublishResumeBase(ctx context.Context) (*bridge.AuthPin, error) {
+	return self.publish(ctx, true, nil, nil)
+}
+
 // Saves a head only for the network's bridge block, and publishes its base: its first drawn where the head holds none,
 // or the block every reader holds signed again where its signer no longer stands (ConfigWriterArgs.BridgeBlock;
 // QD-1205), as a revocation this device made needs at once (Sidecar.saveBridgeBlockAfter). Nil, with nothing saved,
