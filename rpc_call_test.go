@@ -287,6 +287,35 @@ func TestCallFailsOnAnswersOutsideTheProtocol(t *testing.T) {
 	}
 }
 
+// A call whose caller gives it up while connect still waits for a session with the peer ends CANCELLED then, on a clock
+// that stands still, and not at its deadline: of one envelope, and of a body in several, whose first the peer may hold.
+func TestCallEndsWithItsContextWhileConnectWaitsForASession(t *testing.T) {
+	for _, bodyByteCount := range []int{4, 64 * 1024} {
+		pair := newTestRpcPair(t)
+		a := pair.add(nil, nil)
+		b := pair.add(nil, nil)
+		if err := a.subprotocol.EnsureHello(t.Context(), Id(b.clientId)); err != nil {
+			t.Fatal(err)
+		}
+		// the session is lost after the Hello, so the call's own send waits for the next
+		session := a.holdSession(b.clientId)
+		ctx, cancel := context.WithCancel(t.Context())
+		errs := make(chan error, 1)
+		go func() {
+			_, err := a.subprotocol.Call(ctx, Id(b.clientId), testCallType, make([]byte, bodyByteCount), nil)
+			errs <- err
+		}()
+		if timeout := testAwait(t, session.sends, "the call's send"); timeout != a.settings.DefaultCallTimeout {
+			t.Errorf("a call of %d bytes waits %s for a session, want %s", bodyByteCount, timeout, a.settings.DefaultCallTimeout)
+		}
+		cancel()
+		err := testAwait(t, errs, "the end of the call")
+		if code, _ := SubprotocolErrorCode(err); code != protocol.ErrorCode_ERR_CANCELLED {
+			t.Errorf("a call of %d bytes ended with %v, want CANCELLED", bodyByteCount, err)
+		}
+	}
+}
+
 // A caller's cancel sends Cancel, which ends the running handler's ctx, and the call answers CANCELLED;
 // the handler's answer is not sent.
 func TestCancelReachesARunningHandler(t *testing.T) {
