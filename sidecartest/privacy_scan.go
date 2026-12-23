@@ -260,16 +260,31 @@ func (self *privacyMatcher) scanViews(view []byte, depth int, views []string, em
 	})
 }
 
+// scanStream's two buffers, held between items: a store's scan has tens of thousands of small ones.
+type privacyStreamBuffers struct {
+	buffer []byte
+	chunk  []byte
+}
+
+var privacyStreamBufferPool = sync.Pool{New: func() any {
+	return &privacyStreamBuffers{chunk: make([]byte, privacyStreamChunkByteCount)}
+}}
+
 // Scans a stream chunk by chunk, keeping the last maxByteCount-1 bytes of each for the next, so what
 // spans a boundary is found. Returns the stream's first keepByteCount bytes when it held no more, for
 // its views, else nil.
 func (self *privacyMatcher) scanStream(reader io.Reader, keepByteCount int, emit func(pattern *privacyPattern, offset int64)) ([]byte, error) {
 	carry := max(self.maxByteCount-1, privacyValueMinByteCount-1)
-	buffer := make([]byte, 0, carry+privacyStreamChunkByteCount)
+	buffers := privacyStreamBufferPool.Get().(*privacyStreamBuffers)
+	buffer := slices.Grow(buffers.buffer[:0], carry+privacyStreamChunkByteCount)
+	defer func() {
+		buffers.buffer = buffer
+		privacyStreamBufferPool.Put(buffers)
+	}()
 	var bufferOffset int64
 	var head []byte
 	whole := true
-	chunk := make([]byte, privacyStreamChunkByteCount)
+	chunk := buffers.chunk
 	for {
 		n, err := reader.Read(chunk)
 		if 0 < n {
