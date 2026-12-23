@@ -243,8 +243,8 @@ func (self *Sidecar) StorageStatus() *SidecarStorageState {
 	return state
 }
 
-// The holder of the network store this device's clients use, nil where they use none (storage_join.go). Nil in a build
-// that joins no store.
+// The other device whose network store this device's clients use, nil where they use none or this device's own, whose
+// holding storageJoinHolder judges (storage_join.go). Nil in a build that joins no store.
 var storageStatusHolderInUse func(sidecar *Sidecar) *Id
 
 // The mode and holder this device derives (StorageMode), and the backup switch storage.state keeps. A device the store's

@@ -106,8 +106,9 @@ func init() {
 		sidecar.storageJoin().signal(false)
 	}
 	storageStatusHolderInUse = func(sidecar *Sidecar) *Id {
+		identity := sidecar.currentIdentity()
 		inUse, initialized := sidecar.storageJoinInUse()
-		if !initialized || inUse.Mode != StorageModeNetwork {
+		if identity == nil || !initialized || inUse.Mode != StorageModeNetwork || inUse.HolderId == nil || *inUse.HolderId == identity.SidecarId {
 			return nil
 		}
 		return inUse.HolderId
