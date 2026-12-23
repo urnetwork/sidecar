@@ -413,6 +413,52 @@ func TestStorageMigrationsAreNamedByTheConfig(t *testing.T) {
 	}
 }
 
+// A device that joined the destination a moment ago has no name in the config in use yet: a kept-both copy is called by
+// the name the source's own config gives it, and by its short id once neither names it.
+func TestStorageMigrationSourceIsNamedByItsOwnConfig(t *testing.T) {
+	world := newTestImplicitTagPreviewWorld(t, "migration source names", testImplicitTagPreviewTags(t))
+	owner := world.net.owner
+	head, err := world.head.withDeviceName(owner.sidecarId, "laptop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.advanceHead(head)
+	world.publish()
+	if err := world.client.CatchUp(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	identity := &SidecarIdentity{NetworkId: world.net.networkId, SidecarId: owner.sidecarId, IdentityPublicKey: owner.publicKey()}
+	projection := &storageMigrationProjection{genesis: bridge.GenesisChain(world.net.signedGenesis)}
+	projection.last.Store(&ConfigProjection{Tip: world.client.State().Pin()})
+	source := &StorageMigrationStoreClients{
+		Config: world.client, projection: projection,
+		driver: storageMigrationDriver{
+			ctx: t.Context(), sidecar: &Sidecar{identity: identity.clone(), lifecycle: sidecarLifecycle{state: SidecarStateOffline}},
+			expected: identity,
+		},
+	}
+	mover := newTestSidecar(t)
+	strangerId := NewId()
+	for _, c := range []struct {
+		what   string
+		used   map[Id]string
+		holder Id
+		source *StorageMigrationStoreClients
+		want   string
+	}{
+		{what: "named by the source alone", holder: owner.sidecarId, source: source, want: "laptop"},
+		{what: "named by the config in use", used: map[Id]string{owner.sidecarId: "desk"}, holder: owner.sidecarId, source: source, want: "desk"},
+		{what: "named by neither", holder: strangerId, source: source, want: strangerId.String()[:8]},
+		{what: "of a source not open yet", holder: owner.sidecarId, want: owner.sidecarId.String()[:8]},
+	} {
+		mover.authorities.authority = &storageHolderNameTestAuthority{names: c.used}
+		ref := StorageStoreRef{Mode: StorageModeIsland, HolderId: &c.holder}
+		if label := mover.storageMigrationSourceLabel(t.Context(), ref, c.source); label != c.want {
+			t.Errorf("a source %s is called %q, not %q", c.what, label, c.want)
+		}
+	}
+}
+
 // A store move's act: the person's alone, and its reason and destination's mode one of the move row's.
 func TestStorageMoveActRefusesWhatTheMoveRowDoesNot(t *testing.T) {
 	sidecar := &Sidecar{}
