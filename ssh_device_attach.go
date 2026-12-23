@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Distinguish a permanently restricted channel even after its grant
@@ -245,6 +247,11 @@ type sshDeviceLink struct {
 	idle       time.Duration
 	read       atomic.Uint64
 	written    atomic.Uint64
+	// A person's texts to a paired device (harness_remote_paired_text.go): the caller's signature over one text's
+	// digest, nil at the host, and the place of the last text sent or taken.
+	signText func(exchange []byte) (*bridge.Signed, error)
+	textLock sync.Mutex
+	textSeq  uint64
 }
 
 // Keep the carried origin private from the consumer.

@@ -59,6 +59,10 @@ func harnessManageCommand(cmd *HarnessRpcCommand, requested bool) (Id, bool) {
 	switch cmd.Type {
 	case HarnessRpcPrompt, HarnessRpcSteer, HarnessRpcFollowUp:
 		var text string
+		if _, _, paired := harnessPairedText(cmd); paired && !requested && cmd.Decode("message", &text) && text != "" {
+			// signed for the link itself: only one with a paired device takes it
+			return id, true
+		}
 		if requested && cmd.Type == HarnessRpcFollowUp || len(cmd.fields) != 5 || !cmd.Decode("message", &text) || text == "" {
 			return Id{}, false
 		}
