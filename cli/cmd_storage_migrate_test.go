@@ -497,7 +497,9 @@ func TestUrStorageMigrateImportAsksFirst(t *testing.T) {
 	if code := cli.main(context.Background(), []string{"ur", "storage", "import", "--give-up"}); code != urExitOk || !strings.Contains(stdout.String(), "deleted") {
 		t.Fatalf("giving it up: exit %d, %q", code, stdout.String())
 	}
-	if calls := migrations.taken(); testUrParams(t, calls[len(calls)-1])["give_up"] != true {
+	calls = migrations.taken()
+	given := &sidecar.DaemonStorageImportParams{}
+	if err := json.Unmarshal(calls[len(calls)-1].params, given); err != nil || !given.GiveUp || given.Dir != "" {
 		t.Fatalf("giving it up asked %+v", calls[len(calls)-1])
 	}
 }

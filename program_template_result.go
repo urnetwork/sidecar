@@ -276,6 +276,10 @@ func templateRunOutcome(name string, run *templateRunResult, err error) *Program
 		}
 	case err == nil && run != nil:
 		result.State, result.Words = ProgramTemplateRunPassed, fmt.Sprintf("%s: %d fixed, %d left; checks pass", name, run.fixed, run.left)
+		if run.review.failed() {
+			// the person's to send or to leave (§49.8)
+			result.State = ProgramTemplateRunHeld
+		}
 	case run != nil && len(run.refusals) >= 2:
 		result.State, result.Words = ProgramTemplateRunRefused, name+": two changes refused; nothing was pushed"
 	case run != nil && run.ended && run.failed != "":
@@ -287,6 +291,9 @@ func templateRunOutcome(name string, run *templateRunResult, err error) *Program
 	}
 	if run != nil && err == nil && run.proposed != 0 {
 		result.Words = fmt.Sprintf("%s: %d properties added; checks pass", name, run.proposed)
+	}
+	if run != nil && err == nil && run.tree != nil && run.review.failed() {
+		result.Words = name + ": " + templateReviewFailed + strings.TrimPrefix(result.Words, name)
 	}
 	for _, note := range result.Notes {
 		// a quiet target's own account, and a crash that didn't come back, never "no bugs" (§41.17)
@@ -375,6 +382,7 @@ func (self *ProgramTemplateRunResult) encode(settings *ProgramSettings) ([]byte,
 		// the branch and the pull request are what the next run goes on from, so they stay, without the tools' words
 		texts := false
 		for _, delivery := range delivered {
+			texts = texts || delivery.Review != nil && delivery.Review.cut(limit)
 			for i := range delivery.Findings {
 				texts = texts || delivery.Findings[i].Text != ""
 				delivery.Findings[i].Text = ""
