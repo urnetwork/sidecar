@@ -23,8 +23,9 @@ func (self *MailClient) AddAddressBlocksForTest(ctx context.Context, addresses [
 	if err != nil {
 		return err
 	}
-	// a Done's own count: a push of many more names a folder and not its files, and each device reads the folder again
-	saveMaxCount := self.settings.Vault.blockSettings().BatchSize
+	// more than a Done's few, whose push would name its files: a device that looks meanwhile reads the whole folder after
+	// each. Nearer to them than a push's bound all the same, since who reads one is served its push's whole statement.
+	const saveMaxCount = 50
 	now := self.clock.Now().UnixMilli()
 	batch := NewId()
 	records := []*mailBlockDecision{}
