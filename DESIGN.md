@@ -13728,6 +13728,9 @@ import      ur evs import <dir> [<ref>]: a repo admin's daemon fetches <dir>'s h
 who       a device's own registered SSH key alone (KeyRegister, purpose ssh; DESIGN-COMPUTE.md §12.5), live, of a
           standing sidecar; a member's sshsig key signs commits and opens nothing here. The verified config is asked
           at the handshake and again as each command starts
+ends      the config is asked again of what runs at each entry the daemon's follower applies, and each
+          Local.GitSshRecheckInterval, 1 min, for a right that ends by its time: a revoked device's connection
+          closes, and a command its key may no longer run, a push held open included, ends and starts no hook
 fetch     git-upload-pack: a device the config lets read the repo now, whoever's it is; this device must read it still
 push      git-receive-pack: this device signs the push as its own, so only a member device of this device's own
           member, neither ephemeral nor paired, and both must be writers. Another person's device writes from its own
@@ -13735,7 +13738,9 @@ push      git-receive-pack: this device signs the push as its own, so only a mem
 opens     once a mount names a directory and another device could fetch it with a registered key: until then the port
           stays closed, `ur mount` says why, and the daemon opens it as its follower applies the first such key
 wire      ML-KEM-768 with X25519 alone (OpenSSH 9.9 and later); a handshake ends within the evs request timeout, and
-          at most Local.GitSshConnCount connections, 32, stand at once
+          at most Local.GitSshConnCount connections, 32, stand at once, each with at most
+          Local.GitSshSessionCount sessions, 10. An accept that fails for now, as while the daemon is out of
+          descriptors, waits Local.AcceptRetryDelay, 100 ms, at every local service, and ends none
 ```
 
 **Refs (D-EVS-28):**
