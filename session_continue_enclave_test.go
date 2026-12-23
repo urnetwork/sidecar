@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync/atomic"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -23,6 +24,8 @@ type testSessionEnclave struct {
 	store      sidecar.SidecarStore
 	sent       int
 	registered []*sidecar.HarnessAgentRegistration
+	// Whether the vault stopped answering the enclave.
+	unread atomic.Bool
 }
 
 // The enclave has a container, but continuing a session may never execute a command in it.
@@ -63,11 +66,25 @@ func (self *testSessionEnclave) reopen(t *testing.T) {
 type testSessionEnclaveAuth struct {
 	sidecar.RecordAuthView
 	target sidecar.SessionEnclaveTarget
+	unread *atomic.Bool
 }
 
 // Only the one admitted agents' device may receive runs.
 func (self *testSessionEnclaveAuth) AdmitsSessionEnclave(device sidecar.Id, enclave sidecar.Id, sponsor sidecar.Id) bool {
 	return self.target.SidecarId == device && self.target.EnclaveId == enclave && self.target.SponsorId == sponsor
+}
+
+// A tagged device is no consented device of its sponsor's, as the live roster answers for every enclave.
+func (self *testSessionEnclaveAuth) Consented(repoId sidecar.Id, device sidecar.Id) bool {
+	return device != self.target.SidecarId && self.RecordAuthView.Consented(repoId, device)
+}
+
+// The enclave reads its sponsor's vault by its admission, until the grant ends.
+func (self *testSessionEnclaveAuth) Reads(repoId sidecar.Id, device sidecar.Id) bool {
+	if device == self.target.SidecarId && self.unread != nil && self.unread.Load() {
+		return false
+	}
+	return self.RecordAuthView.Reads(repoId, device)
 }
 
 // A device with an admitted agents' enclave. Only the local roster knows its incarnation.
@@ -82,7 +99,7 @@ func newTestSessionEnclave(t *testing.T, world *testRecordWorld) *testSessionEnc
 	admitted := pair.target
 	for _, device := range []*testSessionHarnessHost{pair.sender, pair.host} {
 		device.record.Bind(nil, func() sidecar.RecordAuthView {
-			return &testSessionEnclaveAuth{RecordAuthView: world.auth.Tip(), target: admitted}
+			return &testSessionEnclaveAuth{RecordAuthView: world.auth.Tip(), target: admitted, unread: &pair.unread}
 		})
 	}
 	pair.reopen(t)
@@ -140,6 +157,26 @@ func TestHarnessContinueSendsNothingBeforeConfirmation(t *testing.T) {
 	}
 	if pair.sent != 0 || len(pair.registered) != 0 {
 		t.Fatal("a refused move reached the destination")
+	}
+}
+
+// The enclave's admission stands for its consent, never for its right to the vault.
+func TestHarnessContinueNeedsTheEnclavesReadOfTheVault(t *testing.T) {
+	ctx := t.Context()
+	world := newTestSessionJournalWorld(t, nil, nil)
+	source, _ := testSessionContinueSource(t, world, "Find a meeting time.", "Try Monday.")
+	pair := newTestSessionEnclave(t, world.world)
+	spec := &sidecar.SessionContinueSpec{RunId: source.run.RunId, Enclave: pair.target.Name}
+	pair.unread.Store(true)
+	if _, err := pair.sender.continues.Plan(ctx, spec); !errors.Is(err, sidecar.ErrSessionContinueEnclave) {
+		t.Fatalf("an enclave that cannot read the vault: %v", err)
+	}
+	pair.unread.Store(false)
+	if plan, err := pair.sender.continues.Plan(ctx, spec); err != nil || plan.Enclave == nil {
+		t.Fatalf("an admitted enclave that reads the vault: %v, %v", plan, err)
+	}
+	if pair.sent != 0 || len(pair.registered) != 0 {
+		t.Fatal("a preview reached the destination")
 	}
 }
 
