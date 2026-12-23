@@ -120,7 +120,8 @@ func (self *testEnrollLog) preApproved(t *testing.T, label string, maxAdmits uin
 	ci := testConfigId("tag ci")
 	statement, delegation := net.delegationStatement(label, []Id{ci}, maxAdmits, net.timeMs+30*24*60*60*1000)
 	statement.ReaderXwingPublicKey = readerKey.PublicKey().Bytes()
-	delegation.id = bytes.Clone(net.mustPost(net.owner, bridge.SignedType_SIGNED_DELEGATION, statement).StatementId[:])
+	posted := net.mustPost(net.owner, bridge.SignedType_SIGNED_DELEGATION, statement)
+	delegation.id = bytes.Clone(posted.StatementId[:])
 	genesisSha256 := bridge.GenesisChain(net.signedGenesis)
 	return delegation, &AuthKeyBundle{
 		GenesisSha256:         genesisSha256[:],
@@ -343,6 +344,21 @@ func TestAPreApprovedKeysRefusalsKeepNothing(t *testing.T) {
 	}
 }
 
+// Waits for the first generation to run and for its own repost of what was pending at its start to end.
+func awaitTestBundleRepost(t *testing.T, world *testEnrollWorld) {
+	t.Helper()
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+	for {
+		// the status names the generation before it is published
+		number, changed := world.sidecar.runningGenerationNumber.Get()
+		if number == 1 {
+			break
+		}
+		<-changed
+	}
+	<-world.sidecar.runningGeneration().pendingDone
+}
+
 // A crash or a lost answer between the enrollment and its admission: the signed bytes stay with the enrollment, and
 // the device's next start posts the same ones, once on the log, though the signing seed is long gone.
 func TestAPreApprovedKeysAdmissionSurvivesACrash(t *testing.T) {
@@ -357,8 +373,7 @@ func TestAPreApprovedKeysAdmissionSurvivesACrash(t *testing.T) {
 	if err := world.sidecar.Enroll(context.Background(), &SidecarEnrollCredential{AuthKey: testBundleKey(t, bundle)}); err != nil {
 		t.Fatal(err)
 	}
-	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
-	<-world.sidecar.runningGeneration().pendingDone
+	awaitTestBundleRepost(t, world)
 	if admissions := log.net.log.State().Delegation(delegation.id).GetAdmissions(); admissions != 0 {
 		t.Fatalf("%d admissions before the restart", admissions)
 	}
@@ -399,8 +414,7 @@ func TestAPreApprovedKeysRefusedAdmissionIsNotRetried(t *testing.T) {
 	if !errors.Is(err, ErrSidecarBundleRefused) {
 		t.Fatalf("%v", err)
 	}
-	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
-	<-world.sidecar.runningGeneration().pendingDone
+	awaitTestBundleRepost(t, world)
 	if pendings, err := world.sidecar.pendingStatements(); err != nil || len(pendings) != 0 {
 		t.Errorf("%d pending: %v", len(pendings), err)
 	}
@@ -419,7 +433,7 @@ func TestAReenrollmentSignsNothingByItsBundle(t *testing.T) {
 	if err := world.sidecar.Enroll(context.Background(), &SidecarEnrollCredential{AuthKey: key}); err != nil {
 		t.Fatal(err)
 	}
-	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+	awaitTestBundleRepost(t, world)
 	world.sidecar.runningGeneration().tokenManager.Load().end(SidecarReasonRefused)
 	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 1))
 	genesis := sha256.Sum256([]byte("another network's genesis"))

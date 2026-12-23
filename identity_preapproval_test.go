@@ -217,6 +217,30 @@ func TestAPreApprovalLandsOrAnswersNoKey(t *testing.T) {
 	}
 }
 
+// Owner decision 816: on Community the key is made where the network has a store indexer, whose sidecar_id the bundle
+// names. On an island, whose store no other device joins, it is refused before a key is minted or anything is signed.
+func TestAPreApprovalOnCommunityNamesTheStoresHolder(t *testing.T) {
+	world := newTestPreApprovalWorld(t, true)
+	world.sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	args := world.args(1, time.Hour)
+	if err := world.sidecar.PreApprovalRefusal(args.TagIds); !errors.Is(err, ErrPreApprovalRefused) {
+		t.Errorf("a key asked for on an island: %v", err)
+	}
+	if text, err := world.preApprove(args); text != "" || !errors.Is(err, ErrPreApprovalRefused) || world.api.postCount() != 0 {
+		t.Errorf("a key made on an island: %v, %d posts", err, world.api.postCount())
+	}
+	holderId := testConfigId("store indexer")
+	world.sidecar.setStorageHolderSource(func() (*Id, string, bool) { return &holderId, "", true })
+	text, err := world.preApprove(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authKey, err := ParseAuthKey(text, nil)
+	if err != nil || !bytes.Equal(authKey.Bundle().HolderSidecarId, holderId.Bytes()) {
+		t.Errorf("the bundle does not name the store's holder: %v", err)
+	}
+}
+
 // A follower whose log never reaches the entry it is asked for.
 type testUnreadConfig struct {
 	testForwardingConfig
