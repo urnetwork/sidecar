@@ -31,8 +31,10 @@
 //
 //	judged/<log_id>  for each writer with an entry apart: the head read, {seq, leaf}, the span of seqs up to it that
 //	                 holds every entry this device did not judge, and how far up judged entries vouched for them. Sealed
-//	                 for the network, it names the log and this device, and a chain without that leaf at that seq gets
-//	                 nothing from it but an alarm. An absent one says nothing was judged; the reader never deletes it.
+//	                 for the network, it names the log, the member and this device, and a chain without that leaf at that
+//	                 seq gets nothing from it but an alarm. An absent one says nothing was judged, and so does one that
+//	                 does not open or decode, or names another log, member or device: the reader logs that and writes
+//	                 its own over it once it judged something. A store that fails to read ends the sync.
 //
 // A chain cut below, by BASE, has no contiguous head from seq 1 (record_pins.go), so nothing vouches on it. Every leg.
 
@@ -42,6 +44,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"iter"
 	"maps"
@@ -233,24 +236,29 @@ const (
 
 // The file's document, by writer in id order.
 type recordJudgedDocument struct {
-	Version   int                  `json:"version"`
-	LogId     Id                   `json:"log_id"`
+	Version int `json:"version"`
+	LogId   Id  `json:"log_id"`
+	// the member sidecarId is a device of, zero for a tagged one
+	MemberId  Id                   `json:"member_id"`
 	SidecarId Id                   `json:"sidecar_id"`
 	Chains    []*recordJudgedChain `json:"chains"`
 }
 
-// Reads what sidecarId keeps of a log's chains, none for an absent file. One that does not decode, or is another log's or
-// another device's, is an error and never read as judged.
-func readRecordJudged(chain *RecordChainStore, logId Id, sidecarId Id) (map[Id]*recordJudgedChain, error) {
+// Reads what sidecarId, a device of memberId, keeps of a log's chains, none for an absent file. One that does not open or
+// decode, or is another log's, member's or device's, is ErrRecordChainCorrupt and never read as judged.
+func readRecordJudged(chain *RecordChainStore, logId Id, memberId Id, sidecarId Id) (map[Id]*recordJudgedChain, error) {
 	chains := map[Id]*recordJudgedChain{}
+	corrupt := fmt.Errorf("%w: the judged chains of log %s", ErrRecordChainCorrupt, logId)
 	content, err := chain.readFile(recordJudgedDirectory + "/" + recordChainIdText(logId))
+	if errors.Is(err, errSealFormat) || errors.Is(err, errSealOpen) {
+		return nil, corrupt
+	}
 	if err != nil || content == nil {
 		return chains, err
 	}
-	corrupt := fmt.Errorf("%w: the judged chains of log %s", ErrRecordChainCorrupt, logId)
 	document := &recordJudgedDocument{}
 	if err := recordChainDecode(content, document); err != nil || document.Version != recordJudgedVersion ||
-		document.LogId != logId || document.SidecarId != sidecarId {
+		document.LogId != logId || document.MemberId != memberId || document.SidecarId != sidecarId {
 		return nil, corrupt
 	}
 	for _, judged := range document.Chains {
@@ -262,10 +270,10 @@ func readRecordJudged(chain *RecordChainStore, logId Id, sidecarId Id) (map[Id]*
 	return chains, nil
 }
 
-// Writes what sidecarId keeps of a log's chains, durably.
-func writeRecordJudged(chain *RecordChainStore, logId Id, sidecarId Id, chains map[Id]*recordJudgedChain) error {
+// Writes what sidecarId, a device of memberId, keeps of a log's chains, durably.
+func writeRecordJudged(chain *RecordChainStore, logId Id, memberId Id, sidecarId Id, chains map[Id]*recordJudgedChain) error {
 	content, err := json.Marshal(&recordJudgedDocument{
-		Version: recordJudgedVersion, LogId: logId, SidecarId: sidecarId,
+		Version: recordJudgedVersion, LogId: logId, MemberId: memberId, SidecarId: sidecarId,
 		Chains: slices.SortedFunc(maps.Values(chains), func(a *recordJudgedChain, b *recordJudgedChain) int {
 			return a.WriterId.Cmp(b.WriterId)
 		}),
@@ -304,8 +312,13 @@ func (self *RecordReader) settleApart(ctx context.Context, auth RecordAuthView, 
 	if !apart {
 		return nil
 	}
+	memberId, _ := auth.Member(self.sidecarId)
 	if log.judgedChains == nil {
-		judgedChains, err := readRecordJudged(self.chain, log.logId, self.sidecarId)
+		judgedChains, err := readRecordJudged(self.chain, log.logId, memberId, self.sidecarId)
+		if errors.Is(err, ErrRecordChainCorrupt) {
+			self.log.Warningf("[record]what was judged before counts for nothing: %s", err)
+			judgedChains, err = map[Id]*recordJudgedChain{}, nil
+		}
 		if err != nil {
 			return err
 		}
@@ -375,7 +388,7 @@ func (self *RecordReader) settleApart(ctx context.Context, auth RecordAuthView, 
 	if maps.EqualFunc(judgedChains, log.judgedChains, (*recordJudgedChain).equal) {
 		return nil
 	}
-	if err := writeRecordJudged(self.chain, log.logId, self.sidecarId, judgedChains); err != nil {
+	if err := writeRecordJudged(self.chain, log.logId, memberId, self.sidecarId, judgedChains); err != nil {
 		return err
 	}
 	log.judgedChains = judgedChains

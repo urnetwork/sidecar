@@ -475,31 +475,30 @@ verify      per entry, in stream order, on every reader:
             the stream of an ingester that wrote there at its push's pin, writes there still and is under no
             compromise revocation reaching that pin, whose own signed push so took it in as a deposit it judged. Or
             this reader judged it before, by its pinned head, which rises over judged entries alone, or by its sealed
-            judged/<log_id>, which names the log and the reader and holds, of each writer with an entry it did not
-            judge, the head read {seq, leaf}, the seqs up to it not judged and how far up others vouched; a chain
-            without that leaf gets nothing from it but the alarm. Or a device that stands judged it before and says so
-            (the word row). An unchecked entry with a judged one above it on its
-            writer's unforked chain, which signed over it, is vouched for: shown as any other, and still not judged,
-            since its writer may have had less right at its pin than at the later one. Nothing starts or allows
-            anything on an entry that is not judged. Those are kept apart from the log's entries and counted by
-            writer, beside what each stream held that was refused, and an unchecked one is shown only named so; an
-            erasure entry among them erases nothing, and a vault that holds one is not merged. A redaction at such a
-            pin is ignored and alarmed. Three things leave no row, and a position inside one reads as the rows around
-            it do: a Suspend since lifted, a deletion of the vault that a later one replaced, and a sponsor set away
-            and back. Nothing vouches in a chain cut from below, whose head does not reach from seq 1
+            judged/<log_id>, which names the log, the reader and its member and holds, of each writer with an entry it
+            did not judge, the head read {seq, leaf}, the seqs up to it not judged and how far up others vouched; a
+            chain without that leaf gets nothing from it but the alarm. Or a device that stands judged it before and
+            says so (the word row). An unchecked entry with a judged one above it on its writer's unforked chain,
+            which signed over it, is vouched for: shown as any other, and still not judged, since its writer may have
+            had less right at its pin than at the later one. Nothing starts or allows anything on an entry that is not
+            judged. Those are kept apart from the log's entries and counted by writer, beside what each stream held
+            that was refused, and an unchecked one is shown only named so; an erasure entry among them erases nothing,
+            and a vault that holds one is not merged. A redaction at such a pin is ignored and alarmed. Three things
+            leave no row, and a position inside one reads as the rows around it do: a Suspend since lifted, a deletion
+            of the vault that a later one replaced, and a sponsor set away and back. Nothing vouches in a chain cut
+            from below, whose head does not reach from seq 1
   word      once a device of member M is removed, each other consented device of M's writes one membership entry of
             that removal, event 2, with judged_heads: for each writer with no right in the vault any more and an entry
             the removed device wrote or took in, the {seq, leaf} up to which this device judged the writer's whole
-            chain itself, never on another's word nor over an entry not judged. Once a writer; of a device
-            removed before this device was admitted, once this device is JudgedWordAge (14 days) old. The entry
-            names the revocation's auth_position and no statement, and readers show one a removal. A reader
-            takes such a head while the entry's own writer is a device of the vault's owner that writes there, as
-            judging every entry of that chain at or below it, and neither pins nor keeps that as its own judgement.
-            A leaf that is not on the chain, or two devices' heads that name other leaves at one seq, make every head
-            named on that chain count for nothing, alarmed chain_fork, naming the writer and the device; a seq the
-            whole log does not hold makes that head alone count for nothing, alarmed chain_gap. A compromise
-            revocation refuses what it reaches before any head is asked. A build from before the field reads the entry
-            as any removal's
+            chain itself, never on another's word nor over an entry not judged. Once a writer; of a device removed
+            before this device was admitted, once this device is JudgedWordAge (14 days) old. The entry names the
+            revocation's auth_position and no statement, and readers show one a removal. A reader takes such a head
+            while the entry's own writer is a device of the vault's owner that writes there, as judging every entry of
+            that chain at or below it, and neither pins nor keeps that as its own judgement. A leaf that is not on the
+            chain, or two devices' heads that name other leaves at one seq, make every head named on that chain count
+            for nothing, alarmed chain_fork, naming the writer and the device; a seq the whole log does not hold makes
+            that head alone count for nothing, alarmed chain_gap. A compromise revocation refuses what it reaches
+            before any head is asked. A build from before the field reads the entry as any removal's
   expired   a gap, or a chain whose first readable entry is past seq 1, raises nothing once committed BASEs account for
             it (§11.8): where n equals seq, they removed those seqs' own paths; in an ingested stream, where paths do
             not map to seqs, they removed at least as many of the log's paths as the gap holds; any other gap stands;

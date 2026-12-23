@@ -42,22 +42,25 @@ func testRecordRights(entries []*RecordReadEntry) []RecordEntryRight {
 	return rights
 }
 
-func TestRecordJudgedChainsAreReadForTheirOwnLogAndDevice(t *testing.T) {
-	logId, otherLogId, sidecarId, writerId := Id{1}, Id{2}, Id{3}, Id{4}
+func TestRecordJudgedChainsAreReadForTheirOwnLogMemberAndDevice(t *testing.T) {
+	logId, otherLogId, sidecarId, writerId, memberId := Id{1}, Id{2}, Id{3}, Id{4}, Id{6}
 	chain := NewRecordChainStore(evsTestDiskStore(t), sidecarId)
-	if chains, err := readRecordJudged(chain, logId, sidecarId); err != nil || len(chains) != 0 {
+	if chains, err := readRecordJudged(chain, logId, memberId, sidecarId); err != nil || len(chains) != 0 {
 		t.Fatalf("an absent file read as %d chains, %v", len(chains), err)
 	}
 	leaf := sha256.Sum256([]byte("leaf"))
 	kept := map[Id]*recordJudgedChain{writerId: {WriterId: writerId, Seq: 9, Leaf: leaf[:], UnjudgedFrom: 2, UnjudgedTo: 4, VouchedSeq: 3}}
-	if err := writeRecordJudged(chain, logId, sidecarId, kept); err != nil {
+	if err := writeRecordJudged(chain, logId, memberId, sidecarId, kept); err != nil {
 		t.Fatal(err)
 	}
-	if chains, err := readRecordJudged(chain, logId, sidecarId); err != nil || !maps.EqualFunc(chains, kept, (*recordJudgedChain).equal) {
+	if chains, err := readRecordJudged(chain, logId, memberId, sidecarId); err != nil || !maps.EqualFunc(chains, kept, (*recordJudgedChain).equal) {
 		t.Fatalf("read back as %v, %v", chains, err)
 	}
-	if _, err := readRecordJudged(chain, logId, Id{5}); !errors.Is(err, ErrRecordChainCorrupt) {
+	if _, err := readRecordJudged(chain, logId, memberId, Id{5}); !errors.Is(err, ErrRecordChainCorrupt) {
 		t.Errorf("another device's: %v", err)
+	}
+	if _, err := readRecordJudged(chain, logId, Id{5}, sidecarId); !errors.Is(err, ErrRecordChainCorrupt) {
+		t.Errorf("another member's: %v", err)
 	}
 	content, err := chain.readFile("judged/" + recordChainIdText(logId))
 	if err != nil {
@@ -66,7 +69,7 @@ func TestRecordJudgedChainsAreReadForTheirOwnLogAndDevice(t *testing.T) {
 	if err := chain.writeFile("judged/"+recordChainIdText(otherLogId), content); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readRecordJudged(chain, otherLogId, sidecarId); !errors.Is(err, ErrRecordChainCorrupt) {
+	if _, err := readRecordJudged(chain, otherLogId, memberId, sidecarId); !errors.Is(err, ErrRecordChainCorrupt) {
 		t.Errorf("another log's: %v", err)
 	}
 	for _, change := range []func(judged *recordJudgedChain){
@@ -78,10 +81,10 @@ func TestRecordJudgedChainsAreReadForTheirOwnLogAndDevice(t *testing.T) {
 	} {
 		changed := *kept[writerId]
 		change(&changed)
-		if err := writeRecordJudged(chain, logId, sidecarId, map[Id]*recordJudgedChain{writerId: &changed}); err != nil {
+		if err := writeRecordJudged(chain, logId, memberId, sidecarId, map[Id]*recordJudgedChain{writerId: &changed}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := readRecordJudged(chain, logId, sidecarId); !errors.Is(err, ErrRecordChainCorrupt) {
+		if _, err := readRecordJudged(chain, logId, memberId, sidecarId); !errors.Is(err, ErrRecordChainCorrupt) {
 			t.Errorf("%+v: %v", changed, err)
 		}
 	}
@@ -141,7 +144,7 @@ func TestRecordReaderAlarmsAChainThatIsNotTheOneKept(t *testing.T) {
 	if !slices.Equal(log.ordered, entries[:1]) || !slices.Equal(log.apart, entries[1:]) || len(alarms) != 0 {
 		t.Fatalf("%d entries, %d apart, %d alarms", len(log.ordered), len(log.apart), len(alarms))
 	}
-	kept, err := readRecordJudged(reader.chain, logId, reader.sidecarId)
+	kept, err := readRecordJudged(reader.chain, logId, Id{}, reader.sidecarId)
 	if err != nil || len(kept) != 1 || kept[writerId].Seq != 3 || kept[writerId].UnjudgedFrom != 2 || kept[writerId].UnjudgedTo != 3 {
 		t.Fatalf("kept %v, %v", kept, err)
 	}
@@ -162,9 +165,37 @@ func TestRecordReaderAlarmsAChainThatIsNotTheOneKept(t *testing.T) {
 		if len(alarms) != 1 || alarms[0].Reason != other.reason || *alarms[0].SidecarId != writerId {
 			t.Fatalf("a chain of %d %q raised %d alarms", other.count, other.name, len(alarms))
 		}
-		again, err := readRecordJudged(reader.chain, logId, reader.sidecarId)
+		again, err := readRecordJudged(reader.chain, logId, Id{}, reader.sidecarId)
 		if err != nil || !maps.EqualFunc(again, kept, (*recordJudgedChain).equal) {
 			t.Fatalf("what was kept is gone: %v, %v", again, err)
+		}
+	}
+}
+
+// What is kept and does not decode says nothing was judged: the sync goes on, with every entry past the pin unchecked,
+// and the device's own judgements replace it.
+func TestRecordReaderJudgesNothingByAKeptFileItCannotRead(t *testing.T) {
+	logId, writerId := Id{21}, Id{4}
+	_, reader, _ := testPinSession(t, logId)
+	if err := reader.Sync(t.Context(), logId); err != ErrRecordStreamsUnavailable {
+		t.Fatal(err)
+	}
+	for _, content := range []string{"", "{", `{"version":2}`} {
+		if err := reader.chain.writeFile("judged/"+recordChainIdText(logId), []byte(content)); err != nil {
+			t.Fatal(err)
+		}
+		chain, entries := testRecordUncheckedChain(writerId, 3, "a")
+		log := reader.readLog(logId)
+		log.writerChains[writerId], log.ordered, log.apart, log.judgedChains = chain, nil, slices.Clone(entries), nil
+		if err := reader.settleApart(t.Context(), RecordAuthUnavailable{}, log, true); err != nil {
+			t.Fatalf("%q ends the sync: %v", content, err)
+		}
+		if len(log.ordered) != 0 || len(log.apart) != 3 {
+			t.Fatalf("%q judges %d entries", content, len(log.ordered))
+		}
+		kept, err := readRecordJudged(reader.chain, logId, Id{}, reader.sidecarId)
+		if err != nil || len(kept) != 1 || kept[writerId].UnjudgedFrom != 1 || kept[writerId].UnjudgedTo != 3 {
+			t.Fatalf("%q is replaced by %v, %v", content, kept, err)
 		}
 	}
 }
