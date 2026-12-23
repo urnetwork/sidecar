@@ -94,6 +94,10 @@ func (self *sshDeviceBridge) accept(ctx context.Context, who connect.BridgePrinc
 	if err != nil {
 		upstream.Close()
 		server.Close()
+		// The other device sees a closed port, and this one's log why.
+		if self.owner.log != nil {
+			self.owner.log.Infof("[ssh]a session from device %s is not opened: %v", Id(who.Subject), err)
+		}
 		return nil, err
 	}
 	self.stateLock.Lock()
