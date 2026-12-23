@@ -819,6 +819,33 @@ func TestStreamEdgeOpenWithNoHello(t *testing.T) {
 	testStreamsSettled(t, edge)
 }
 
+// An edge's open to a listener that is gone, with which connect gets no session, ends as its caller's context does and
+// not at DefaultCallTimeout, on a clock that stands still: a dialer goes on to the backup ticket after its accept
+// timeout (D-SOCK-6), as SITE-6's letter does to the computer at home while the laptop is off.
+func TestStreamEdgeOpenToAnAbsentPeerEndsWithItsContext(t *testing.T) {
+	pair := newTestRpcPair(t)
+	a := pair.add(nil, nil)
+	edge := pair.addEdge(nil)
+	session := edge.holdSession(a.clientId)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	errs := make(chan error, 1)
+	go func() {
+		_, err := edge.subprotocol.OpenStream(ctx, Id(a.clientId), &StreamOpenRequest{Target: "examplenet:tls/443/blog", EarlyData: []byte("client hello")})
+		errs <- err
+	}()
+	if timeout := testAwait(t, session.sends, "the open's send"); timeout != edge.settings.DefaultCallTimeout {
+		t.Errorf("the send waits %s for a session, want %s", timeout, edge.settings.DefaultCallTimeout)
+	}
+	cancel()
+	err := testAwait(t, errs, "the end of the open")
+	var subprotocolErr *SubprotocolError
+	if !errors.As(err, &subprotocolErr) || subprotocolErr.Code != protocol.ErrorCode_ERR_CANCELLED {
+		t.Errorf("the open ended with %v", err)
+	}
+	testStreamsSettled(t, edge)
+}
+
 // A sidecar opening to an edge, as §14's stream to smtpedge, runs no Hello, and the edge's answers come as
 // a Service-mode source's.
 func TestStreamSidecarOpensToAnEdge(t *testing.T) {
