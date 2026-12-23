@@ -474,8 +474,10 @@ func newUrEnclaveBridgeNetwork(wire *urBridgeWire, running *sidecar.Sidecar, fol
 		wire.close()
 		return nil, sidecar.ErrSidecarNoIdentity
 	}
+	filerSettings := sidecar.DefaultBridgeFilerSettings()
+	filerSettings.DeviceSshPort = wire.deviceSshPort
 	filer, err := sidecar.NewBridgeFiler(&sidecar.BridgeFilerArgs{
-		Sidecar: running, Config: client, Heads: follower.Heads(), AclLocal: follower.AclLocal,
+		Sidecar: running, Config: client, Heads: follower.Heads(), AclLocal: follower.AclLocal, Settings: filerSettings,
 	})
 	if err != nil {
 		wire.close()
