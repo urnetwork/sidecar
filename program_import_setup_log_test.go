@@ -54,6 +54,13 @@ func (self *importSetupFixture) installedSetup(ctx context.Context, reference *P
 	return self.owner.installedSetup(ctx, reference)
 }
 
+// Hands the phases this fixture, whose Setup looks at the page, in the embedded one's place.
+func (self *importSetupFixture) CreateImport(ctx context.Context, action *StoredCanonicalAction, run func(context.Context, Id, *StoredCanonicalAction, ProgramImportEnclave) error) error {
+	return self.importRunnerFixture.CreateImport(ctx, action, func(ctx context.Context, id Id, action *StoredCanonicalAction, _ ProgramImportEnclave) error {
+		return run(ctx, id, action, self)
+	})
+}
+
 // The page as another reader sees it while the phase runs.
 func (self *importSetupFixture) Setup(ctx context.Context, request *ProgramImportSetup) error {
 	views, err := self.owner.setupViews("")
@@ -61,6 +68,8 @@ func (self *importSetupFixture) Setup(ctx context.Context, request *ProgramImpor
 		self.t.Fatal(views, err)
 	}
 	self.seen = append(self.seen, views[0].phase)
+	// a Retry's setup starts with no host looked up, as the first did
+	self.lookups = nil
 	if err := self.importRunnerFixture.Setup(ctx, request); err != nil {
 		return err
 	}

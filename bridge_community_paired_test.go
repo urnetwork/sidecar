@@ -369,6 +369,37 @@ func TestBridgePairedForwardingKeyIsTheAnswers(t *testing.T) {
 	}
 }
 
+// With no document a paired device's subject carries the dial row the member's own device has, by which a host opens a
+// port the person exposed (§17.9's rule 1 asks for a row), and loses it with the pairing.
+func TestBridgePairedDialsAnExposedPortWithNoDocument(t *testing.T) {
+	net := newTestBridgePairedNet(t)
+	phone, own := net.paired("paired phone"), net.ownDevice("own laptop")
+	dialOf := func(compiled *BridgeCompiled, device testConfigDevice) []*bridge.BridgeRuleReach {
+		rules := &bridge.BridgeRules{}
+		if err := proto.Unmarshal(compiled.State.GetRules(), rules); err != nil {
+			t.Fatal(err)
+		}
+		for _, subject := range rules.GetSubjects() {
+			if bytes.Equal(subject.GetSidecarId(), device.sidecarId.Bytes()) {
+				return subject.GetDial()
+			}
+		}
+		return nil
+	}
+	answer := testBridgePairedAnswer(t, net.networkId, phone.sidecarId, 0)
+	compiled, _ := testBridgeCompile(t, net.view(), net.pairedLocal(answer))
+	rows, ownRows := dialOf(compiled, phone), dialOf(compiled, own)
+	if len(rows) == 0 || !slices.EqualFunc(rows, ownRows, func(a, b *bridge.BridgeRuleReach) bool { return proto.Equal(a, b) }) {
+		t.Errorf("a paired device's dial rows are %v, the member's own device's %v", rows, ownRows)
+	}
+	local := net.pairedLocal(answer)
+	local.RefusedPairedPeers = []Id{phone.sidecarId}
+	compiled, _ = testBridgeCompile(t, net.view(), local)
+	if rows := dialOf(compiled, phone); len(rows) != 0 {
+		t.Errorf("a refused paired device keeps the dial rows %v", rows)
+	}
+}
+
 // A live local drain wins the collision through its effective deadline. The paired route then takes the subnet
 // even while the withdrawn local filing is retained by the ledger.
 func TestBridgePairedSubnetsTakeOverAfterLocalDrain(t *testing.T) {

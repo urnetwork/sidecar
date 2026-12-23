@@ -132,7 +132,7 @@ func TestEnclaveKeyRelayWaitsOnlyItsBounds(t *testing.T) {
 	waits := clock.waitCount.Value()
 	done = startTestEnclaveKeyRun(ctx, relay, command)
 	<-commands
-	clock.awaitWaitDue(waits+1, due)
+	clock.awaitWaitDue(waits, due)
 	clock.Advance(relay.settings.AnswerTimeout)
 	if run := <-done; !errors.Is(run.err, ErrEnclaveKeyUnanswered) || run.answer != nil {
 		t.Errorf("a silent process: %v", run.err)
@@ -153,7 +153,7 @@ func TestEnclaveKeyRelayWaitsOnlyItsBounds(t *testing.T) {
 	go func() {
 		awaited <- relay.AwaitStand(ctx, enclaveId)
 	}()
-	clock.awaitWaitDue(waits+1, due)
+	clock.awaitWaitDue(waits, due)
 	clock.Advance(relay.settings.StandTimeout + time.Second)
 	if err := <-awaited; !errors.Is(err, ErrEnclaveKeyUnanswered) {
 		t.Errorf("a launch nobody stands by: %v", err)

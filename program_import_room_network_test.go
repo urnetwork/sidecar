@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js
 
 // The setup container's way out (§43.9, Q-IMP-13) over a loopback in memory: what its resolver answers, where a
 // connection goes, what the log says, and that nothing is left once setup ends.

@@ -206,7 +206,9 @@ type urBridgeWire struct {
 	removeExitDialer func()
 	// what the enclave's daemon opens its egress by, nil on every other host (enclave_egress_tun.go)
 	enclave *urEnclaveBridge
-	cancel  context.CancelFunc
+	// the port of this host's address its bridge keeps for device attach, 0 for none
+	deviceSshPort uint32
+	cancel        context.CancelFunc
 }
 
 // Builds a network's bridge and adds its component to the Sidecar: the posture restored first, so the device role is
@@ -233,6 +235,9 @@ func newUrBridgeWire(ctx context.Context, args *urBridgeWireArgs) (*urBridgeWire
 		settings.DeviceSsh = &device.BridgeDeviceSsh{Endpoint: args.Sidecar.DeviceSshBinding(cancelCtx, args.NetworkId)}
 	} else if args.EnclaveSsh != nil {
 		settings.DeviceSsh = &device.BridgeDeviceSsh{Endpoint: args.EnclaveSsh, Agents: true}
+	}
+	if settings.DeviceSsh != nil {
+		self.deviceSshPort = uint32(device.BridgeDeviceSshPort)
 	}
 	if !args.EnclaveEgressNone && urBridgeResolverUpstream != nil {
 		settings.ResolverUpstream = urBridgeResolverUpstream(self.routed)
