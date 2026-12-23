@@ -2943,8 +2943,7 @@ Names of `ur` in the designs that no test uses, and why:
 | a retrying MTA | [HOME-9](#home-9), [MAILDNS-16](#maildns-16) |
 | a scripted editor | [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-7](#open-7) |
 | a scripted host-metrics source | [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24) |
-| a stand-in GitHub release | [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-4](#upd-4), [UPD-5](#upd-5), [UPD-8](#upd-8), [UPD-11](#upd-11), [UPD-13](#upd-13) |
-| a stand-in for ur.io | [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-3](#upd-3), [UPD-4](#upd-4), [UPD-5](#upd-5), [UPD-6](#upd-6), [UPD-7](#upd-7), [UPD-8](#upd-8), [UPD-9](#upd-9), [UPD-11](#upd-11), [UPD-13](#upd-13) |
+| a stand-in for GitHub | [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-3](#upd-3), [UPD-4](#upd-4), [UPD-5](#upd-5), [UPD-6](#upd-6), [UPD-7](#upd-7), [UPD-8](#upd-8), [UPD-9](#upd-9), [UPD-11](#upd-11), [UPD-13](#upd-13) |
 | a stand-in price list | [TEE-8](#tee-8) |
 | a static check over the release's texts | [IREV-12](#irev-12) |
 | a test catalog | [IMP-22](#imp-22) |
@@ -3367,10 +3366,9 @@ missing seam is asked for, as section 7 says.
     None of these is built. Every test above but FIND-3, FIND-4 and BOT-13 also waits on its product, so these
     pieces can wait for their entry's build.
 16. **For UPD-1 to UPD-13** (in 10.10 since entry 17's fold; 11.3.37; [UPDATES-E2E-HANDOFF.md](UPDATES-E2E-HANDOFF.md)):
-    **a stand-in for ur.io** serving a test release's signed `latest.json`, sums, signatures and key statements, able
-    to replay, expire, withhold, break and send without end; **a stand-in GitHub release**; **the test release keys**
-    (pairs 1 to 3, RSA-4096 and ML-DSA-87, and the key statements between them); **Linux containers** as INST's, one
-    per install and package kind; a container clock set apart from the api's; and a Mac and a Windows computer for
+    **a stand-in for GitHub** serving test releases of `ur`, each with its signed `ur-release.json`, sums, signatures
+    and archives, able to replay, expire, withhold, break and send without end; **the test release keys** (Ed25519 and
+    ML-DSA-87, today's and a spare of each); **Linux containers** as INST's, one per install and package kind; a container clock set apart from the api's; and a Mac and a Windows computer for
     [UPD-6](#upd-6). None is built.
 17. **For the tests added after assessment** (11.4; INTEGRATION-SECOND-PASS.md §4 and the two E2E handoffs):
     - **FakeStores grown to the three compute tiers**: Pro's subscription group, upgrades and proration, store billing
@@ -17289,18 +17287,18 @@ compute-6), §2.8; Q-OVR-15.
 
 ##### UPD-1. A script install updates itself after one yes
 
-*P0 · M6 · stack (Linux containers) · from CO-105, CO-77, D821*
+*P0 · M6 · stack (Linux containers) · from CO-105, CO-77, D1149*
 
-On a Linux computer where install.sh installed `ur`, the daily check finds a newer promoted release; `ur update` shows
+On a Linux computer where install.sh installed `ur`, the daily check finds a newer release; `ur update` shows
 one preview and asks once, runs each root step through `sudo`, and moves the link in one rename; harnesses, units and
 the daemon carry on with the new release.
 
 **Who:** dana (a Debian container with install.sh's `ur` 0.4.2, its daemon's systemd user unit, Claude Code set up,
-and a sudoers entry that asks her password), a stand-in for ur.io serving a test release's signed `latest.json` and
-sums for 0.4.3, a stand-in GitHub release with its archives, and the test release keys.
+and a sudoers entry that asks her password), a stand-in for GitHub serving the signed test release 0.4.3 with its
+archives, and the test release keys.
 
-1. The daemon's daily check, at its drawn minute, reads `latest.json` and the signed sums; `ur status` reads "ur 0.4.3
-   is out (this is 0.4.2): ur update", and the console's hint line says so once when `ur` opens.
+1. The daemon's daily check, at its drawn minute, reads `ur-release.json` and the signed sums; `ur status` reads
+   "ur 0.4.3 is out (this is 0.4.2): ur update", and the console's hint line says so once when `ur` opens.
 2. Dana runs `ur update`: the preview names 0.4.2 to 0.4.3, "script install", "signed by both release keys", each
    `sudo` step as it will run, and the daemon's restart at its next idle minute; she answers y and types her password.
 3. The archive is copied into `/usr/local/lib/ur/.incoming/`, checked again there, unpacked into
@@ -17320,7 +17318,7 @@ sums for 0.4.3, a stand-in GitHub release with its archives, and the test releas
 minute, and their `ur status` says when.
 
 *Uses* sdk: `GetState`; CLI: `ur update`, `ur status`; services: api, connect; outside: Linux containers, a stand-in
-for ur.io, a stand-in GitHub release, the test release keys.
+for GitHub, the test release keys.
 
 *In* `user_upd_test.go`, `TestE2eUserUpd1`. *Builds on* DESIGN-COMPUTE §45.6, §45.8 (D-UPD-6, D-UPD-8, D-UPD-9);
 DESIGN §4.10.
@@ -17329,16 +17327,16 @@ DESIGN §4.10.
 
 ##### UPD-2. Both signatures, or nothing
 
-*P0 · M6 · stack (Linux containers) · from CO-105, D821*
+*P0 · M6 · stack (Linux containers) · from CO-105, D1149*
 
 `ur update` uses a release only when both release keys' signatures over the sums verify under the keys built into it
 and the file it needs is listed there; any failure changes nothing and names what failed.
 
-**Who:** dana (install.sh's `ur` 0.4.2), the stand-ins for ur.io and GitHub, and test releases each broken one way.
+**Who:** dana (install.sh's `ur` 0.4.2), the stand-in for GitHub, and test releases each broken one way.
 
-1. One at a time, the stand-in serves sums missing the ML-DSA-87 signature; sums whose RSA signature another key made;
-   an ML-DSA-87 signature under another context; signed sums whose line for `latest.json` doesn't match the file
-   served; an archive whose SHA-256 isn't the one listed; and an attacker's key in place of the published
+1. One at a time, the stand-in serves sums missing the ML-DSA-87 signature; sums whose Ed25519 signature another key
+   made; an ML-DSA-87 signature under another context; signed sums whose line for `ur-release.json` doesn't match the
+   file served; an archive whose SHA-256 isn't the one listed; and an attacker's key in place of the published
    `release-key.pub`.
 2. Dana runs `ur update` after each.
 
@@ -17351,8 +17349,8 @@ and the file it needs is listed there; any failure changes nothing and names wha
 **Also:** The sums verify, but the cached archive is changed between the first check and the copy: the copy in
 `.incoming` fails its second check, and nothing is unpacked.
 
-*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for ur.io, a stand-in
-GitHub release, the test release keys.
+*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for GitHub, the test
+release keys.
 
 *In* `user_upd_test.go`, `TestE2eUserUpd2`. *Builds on* DESIGN-COMPUTE §45.7, §45.8 (D-UPD-2, D-UPD-8); IC-41.
 
@@ -17365,26 +17363,27 @@ GitHub release, the test release keys.
 `ur update` never installs a release below the one running and refuses a statement older than one it has seen; a
 statement past its signed expiry still moves `ur` forward, and `ur` says it can't confirm it's current.
 
-**Who:** dana (install.sh's `ur` 0.4.3), sam on the same computer, the stand-in for ur.io, and a test clock.
+**Who:** dana (install.sh's `ur` 0.4.3), sam on the same computer, the stand-in for GitHub, and a test clock.
 
-1. The stand-in serves 0.4.5's statement, then replays 0.4.4's, both signed: the second is refused, "ur.io sent an
-   older release statement than one already seen".
+1. The stand-in serves 0.4.5's statement, then replays 0.4.4's, both signed: the second is refused, "GitHub sent
+   an older release statement than one already seen". So is 0.4.5's own, signed earlier.
 2. It serves 0.4.2's statement to sam, whose `ur` runs 0.4.3: nothing is offered.
-3. The clock passes 0.4.5's `expires` with no newer statement: `ur status` reads "The newest release statement ur can
-   find expired on …", and `ur update` still installs 0.4.5 over 0.4.3, after the same preview.
+3. The clock passes 0.4.5's `expires` with no newer statement: `ur status` reads "The newest signed release of
+   ur is too old to rely on (it was good until …)", and `ur update` still installs 0.4.5 over 0.4.3, after the same
+   preview.
 4. Dana's computer clock is set 90 days back: the statement is still named expired, judged by the api's time, and
    `ur status` says the clock is behind; set 5 days ahead of the api's time, a fresh statement isn't called expired,
-   and the clock is named instead; set earlier than the statement's `signed` time, `ur` says the clock is wrong.
+  and the clock is named instead; set earlier than the statement's `signed` time, `ur` says the clock is wrong.
 
 **Holds**
 
 - The floor survives a restart and a reboot, in the person's update state.
 - No statement ever moves `ur` backward, whatever the clock says.
 
-**Also:** The holders promote 0.4.5 again with a fresh `expires`: the warning clears.
+**Also:** 0.4.6 is released: the warning clears. The stand-in answers 404: `ur` says that no release is published yet.
 
-*Uses* sdk: `GetState`; CLI: `ur update`, `ur status`; services: api; outside: Linux containers, a stand-in for ur.io,
-a test clock.
+*Uses* sdk: `GetState`; CLI: `ur update`, `ur status`; services: api; outside: Linux containers, a stand-in for
+GitHub, a test clock.
 
 *In* `user_upd_test.go`, `TestE2eUserUpd3`. *Builds on* DESIGN-COMPUTE §45.7 (D-UPD-3, D-UPD-4).
 
@@ -17402,7 +17401,7 @@ that kills `ur update` between steps.
 
 1. `ur update` to 0.4.3: the self-test fails, the link is renamed back to 0.4.2 at once, and `ur` says so; 0.4.3's
    folder is removed.
-2. 0.4.4 is promoted; the update is killed after the copy, then after the unpack: each time `/usr/local/bin/ur` still
+2. 0.4.4 is released; the update is killed after the copy, then after the unpack: each time `/usr/local/bin/ur` still
    runs 0.4.2, and the next `ur update` names what it cleans first, then finishes.
 3. Dana runs `ur update --rollback` and answers y: the link names 0.4.2 again, and `ur update` then offers 0.4.4
    again.
@@ -17414,8 +17413,7 @@ that kills `ur update` between steps.
 
 **Also:** The disk fills during the unpack: the new folder is removed, and nothing in use changes.
 
-*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for ur.io, a stand-in
-GitHub release.
+*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for GitHub.
 
 *In* `user_upd_test.go`, `TestE2eUserUpd4`. *Builds on* DESIGN-COMPUTE §45.6, §45.8 (D-UPD-6, D-UPD-8).
 
@@ -17430,11 +17428,10 @@ copies it into `/var/cache/ur/`, checks it there again, and runs the package man
 file a package owns.
 
 **Who:** four containers, Debian with the `.deb`, Fedora with the `.rpm`, a Fedora-like one with `rpm` and no `dnf`,
-and Arch with the `.pkg.tar.zst`, each with `ur` 0.4.2 and a person who may use `sudo`; the stand-ins for ur.io and
-GitHub.
+and Arch with the `.pkg.tar.zst`, each with `ur` 0.4.2 and a person who may use `sudo`; the stand-in for GitHub.
 
 1. In each, the person runs `ur update`: the preview names the package and the command as it will run,
-   `sudo apt-get install /var/cache/ur/ur_0.4.3_amd64.deb`, `sudo dnf install …`, `sudo rpm -U …` or
+  `sudo apt-get install /var/cache/ur/ur_0.4.3_amd64.deb`, `sudo dnf install …`, `sudo rpm -U …` or
    `sudo pacman -U …`; they answer y.
 2. Afterward the package database names 0.4.3, and the cached package is gone.
 
@@ -17446,8 +17443,7 @@ GitHub.
 
 **Also:** A `ur` package of another vendor owns `/usr/bin/ur`: named, "not URnetwork's", and left alone.
 
-*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for ur.io, a stand-in
-GitHub release.
+*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for GitHub.
 
 *In* `user_upd_test.go`, `TestE2eUserUpd5`. *Builds on* DESIGN-COMPUTE §45.9 (D-UPD-10).
 
@@ -17474,7 +17470,7 @@ folder.
 
 **Also:** `ur update --check` in each exits 2, a newer release being out.
 
-*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for ur.io.
+*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for GitHub.
 
 *In* `user_upd_test.go`, `TestE2eUserUpd6`. *Builds on* DESIGN-COMPUTE §45.5 (D-UPD-1).
 
@@ -17482,26 +17478,25 @@ folder.
 
 ##### UPD-7. When the release keys change
 
-*P1 · M6 · stack (Linux containers) · from CO-105, D821*
+*P1 · M6 · stack (Linux containers) · from CO-105, D1149*
 
-A `ur` built with key pair n trusts a newer pair only through key statements, each signed by both keys of the pair
-before it and of the new pair, read in order; a broken statement stops the update.
+Every `ur` is built with today's two release keys and a spare of each kind. It takes a release that one key of each
+kind signed, and none that a key it wasn't built with signed.
 
-**Who:** dana (install.sh's `ur` 0.4.2, built with test pair 1), the stand-in for ur.io serving key statements 2 and
-3, and 0.4.5's sums signed by pair 3.
+**Who:** dana (install.sh's `ur` 0.4.2, built with the test keys and their spares), and the stand-in for GitHub serving
+releases signed by different keys.
 
-1. `ur update` reads statement 2, then 3, each verified under the pair before it, then 0.4.5's sums under pair 3, and
-   updates; 0.4.5 is built with pair 3.
-2. Statement 3 is served with one of its four signatures broken: the update stops, naming it.
-3. Statement 2 is withheld: pair 3's sums are refused, "signed by release keys this ur can't reach from its own".
+1. 0.4.3 is signed by the spare Ed25519 key and today's ML-DSA-87 key: `ur update` takes it.
+2. 0.4.4 is signed by both spares: `ur update` takes it.
+3. 0.4.5 is signed by one of today's keys and a new key of the other kind: it is refused, naming the signature.
 
 **Holds**
 
-- No sums signed only by a pair `ur` reached no other way are ever used.
+- No release signed by one kind of key alone, or by a key `ur` wasn't built with, is ever used.
 
-**Also:** After the update, the new `ur` refuses sums pair 1 signs.
+**Also:** install.sh, whose one pinned key isn't the spare, refuses 0.4.3.
 
-*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for ur.io, the test
+*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for GitHub, the test
 release keys.
 
 *In* `user_upd_test.go`, `TestE2eUserUpd7`. *Builds on* DESIGN-COMPUTE §45.7 (D-UPD-5).
@@ -17515,8 +17510,8 @@ release keys.
 The daily check is one GET of a public file at a random minute, with no cookie, query, id or version; downloads name
 only their file; nothing about updates is reported anywhere.
 
-**Who:** dana and sam on one computer with three instances between them, the stand-ins for ur.io and GitHub recording
-every request, and a test clock over 30 days.
+**Who:** dana and sam on one computer with three instances between them, the stand-in for GitHub recording every
+request, and a test clock over 30 days.
 
 1. Over 30 days the daemons check: each person once a day, at a minute that differs from day to day, one of dana's two
    daemons checking for both.
@@ -17524,18 +17519,18 @@ every request, and a test clock over 30 days.
 
 **Holds**
 
-- Each request is a GET of `latest.json`, the sums or the archive, with User-Agent `ur`, no cookie, no query string
-  and no header naming a version, account, token, sidecar or device.
+- Each request is a GET of `ur-release.json`, the sums, a signature or the archive, with User-Agent `ur`, no cookie,
+  no query string and no header naming a version, account, token, sidecar or device.
 - URnetwork's services receive nothing about a check or an update.
 
 **Also:** `HTTPS_PROXY` is set: the checks go through it. An exit of the network is on for model calls: the checks
 don't use it.
 
-*Uses* sdk: `GetState`; CLI: `ur update`; services: api, connect; outside: Linux containers, a stand-in for ur.io, a
-stand-in GitHub release, a test clock.
+*Uses* sdk: `GetState`; CLI: `ur update`; services: api, connect; outside: Linux containers, a stand-in for GitHub, a
+test clock.
 
 *In* `user_upd_test.go`, `TestE2eUserUpd8`. *Builds on* DESIGN-COMPUTE §45.10, §45.11 (D-UPD-11, D-UPD-12); DESIGN
-§2.8's ext-11, ext-17.
+§2.8's ext-17.
 
 <a id="upd-9"></a>
 
@@ -17546,7 +17541,7 @@ stand-in GitHub release, a test clock.
 `ur update --daily off` stops a person's daily checks, `/etc/ur/update.json` stops everyone's and wins, and
 `ur update` still checks when a person runs it.
 
-**Who:** dana and sam on one computer, the stand-in for ur.io recording requests, and a test clock.
+**Who:** dana and sam on one computer, the stand-in for GitHub recording requests, and a test clock.
 
 1. Dana runs `ur update --daily off`: her daemons make no request for 7 days, while sam's check daily.
 2. An administrator writes `/etc/ur/update.json` with `{"daily": "off"}`: sam's checks stop too, and sam's
@@ -17559,7 +17554,7 @@ stand-in GitHub release, a test clock.
 
 **Also:** Dana turns her checks on again with the administrator's file gone: the next check comes within the day.
 
-*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for ur.io, a test
+*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for GitHub, a test
 clock.
 
 *In* `user_upd_test.go`, `TestE2eUserUpd9`. *Builds on* DESIGN-COMPUTE §45.10 (D-UPD-11).
@@ -17603,7 +17598,7 @@ install.sh puts each release in its own folder with the links and names the dail
 `install-daemon` and the native host's manifests write the stable path; after updates and the oldest folder's removal,
 every entry still works.
 
-**Who:** dana on a fresh Debian container, Claude Code and Codex installed, and the stand-ins for ur.io and GitHub.
+**Who:** dana on a fresh Debian container, Claude Code and Codex installed, and the stand-in for GitHub.
 
 1. Dana runs install.sh: `/usr/local/lib/ur/0.4.2/` and the three links are in place, and its last lines read "Next:
    ur setup" and "ur checks for updates once a day: ur update --daily off turns that off".
@@ -17619,7 +17614,7 @@ every entry still works.
 made again.
 
 *Uses* sdk: `GetState`; CLI: `ur update`, `ur setup`, `ur install`; services: api, evs; outside: Linux containers,
-recorded harnesses, a stand-in for ur.io, a stand-in GitHub release.
+recorded harnesses, a stand-in for GitHub.
 
 *In* `user_upd_test.go`, `TestE2eUserUpd11`. *Builds on* DESIGN-COMPUTE §45.6, §45.13 (D-UPD-7, D-UPD-14); DESIGN
 §4.10, §5.8, §16.7.
@@ -17637,7 +17632,7 @@ person's update state, and keeps `/etc/ur/update.json`.
 **Who:** dana (install.sh's `ur` with 0.4.2 and 0.4.3 kept, a Codex entry naming `/usr/local/lib/ur/0.4.2/ur`, and a
 cut-off update's `.incoming`), an administrator's `/etc/ur/update.json`, and a test clock.
 
-1. The clock passes 8 days with the stand-in for ur.io unreachable: `ur doctor`'s Updates check fails, "the last good
+1. The clock passes 8 days with the stand-in for GitHub unreachable: `ur doctor`'s Updates check fails, "the last good
    check was 8 days ago", naming `ur update --check`.
 2. `ur doctor` lists the Codex entry and the cut-off update: after one approval it writes Codex's entry again with the
    stable path, and it prints the `sudo` commands that clean `.incoming`, running none.
@@ -17662,15 +17657,15 @@ a pseudo-terminal, recorded harnesses, a test clock.
 *P0 · M6 · stack (Linux containers) · from CO-105*
 
 What `ur update` reads before verifying has fixed caps, and each archive or package stops at the size the signed
-`latest.json` lists, so a server that sends without end fills no disk and holds no check open; install.sh caps its
+`ur-release.json` lists, so a server that sends without end fills no disk and holds no check open; install.sh caps its
 downloads the same way.
 
-**Who:** dana (install.sh's `ur` 0.4.2), the stand-ins for ur.io and GitHub, set to send without end, and a fresh
-Debian container for install.sh.
+**Who:** dana (install.sh's `ur` 0.4.2), the stand-in for GitHub, set to send without end, and a fresh Debian
+container for install.sh.
 
-1. The stand-in for ur.io sends a `latest.json` that never ends: the check stops at 64 KiB and fails, naming the file
-   and its limit; so do the sums at 1 MiB, a signature at 16 KiB and a key statement at 64 KiB.
-2. With a valid statement listing 0.4.3's archive and its size, the stand-in GitHub release sends the archive with
+1. The stand-in sends a `ur-release.json` that never ends: the check stops at 64 KiB and fails, naming the file and
+   its limit; so do the sums at 1 MiB and a signature file at 16 KiB.
+2. With a valid statement listing 0.4.3's archive and its size, the stand-in sends the archive with
    bytes after it, then without end: each download stops as it passes the listed size, and the part kept is removed.
 3. In the fresh container, install.sh meets the same endless archive: it stops past the listed size and refuses.
 
@@ -17681,8 +17676,7 @@ Debian container for install.sh.
 
 **Also:** An archive shorter than its listed size fails its SHA-256 check and is removed.
 
-*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for ur.io, a stand-in
-GitHub release.
+*Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for GitHub.
 
 *In* `user_upd_test.go`, `TestE2eUserUpd13`. *Builds on* DESIGN-COMPUTE §45.7 (D-UPD-17), §45.8, §45.9, §45.13.
 
@@ -24122,29 +24116,29 @@ The areas with the most tests to build now are LIFE (7), TEAM (6), DAY (4), NET 
 
 | Test | Pri. | Status | Build against (entry points) | Harness | Waits on |
 |---|---|---|---|---|---|
-| [UPD-1](#upd-1) A script install updates itself after one yes | P0 | waits: product | `ur update` (one preview, one yes), install.sh's layout, the daemon's idle restart | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for ur.io, a stand-in GitHub release, the test release keys |
-| [UPD-2](#upd-2) Both signatures, or nothing | P0 | waits: product | `ur update`'s two signature checks and the second hash check | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for ur.io, a stand-in GitHub release, the test release keys |
-| [UPD-3](#upd-3) No older release, and a withheld one noticed | P0 | waits: product | `ur update` with older, expired and clock-skewed statements | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for ur.io, a stand-in GitHub release, the test release keys |
-| [UPD-4](#upd-4) A bad release goes back, and a cut-off update leaves `ur` working | P0 | waits: product | `ur update`'s self-test, `--rollback`, cleanup after a cut-off update | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for ur.io, a stand-in GitHub release, the test release keys |
-| [UPD-5](#upd-5) A package install updates through its own manager | P0 | waits: product | `ur update` through apt, dnf, rpm and pacman | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for ur.io, a stand-in GitHub release, the test release keys |
-| [UPD-6](#upd-6) Each other install's own way, named | P1 | waits: product | `ur update` naming a snap, Homebrew, a cloud image, a source build, macOS and Windows | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for ur.io, a stand-in GitHub release, the test release keys |
-| [UPD-7](#upd-7) When the release keys change | P1 | waits: product | `ur update`'s key statements, read in order | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for ur.io, a stand-in GitHub release, the test release keys |
-| [UPD-8](#upd-8) A check names no one | P0 | waits: product | the daily check (one GET a day, `HTTPS_PROXY`) | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for ur.io, a stand-in GitHub release, the test release keys |
-| [UPD-9](#upd-9) Turning the checks off | P1 | waits: product | `ur update --daily off`, `/etc/ur/update.json` | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for ur.io, a stand-in GitHub release, the test release keys |
-| [UPD-10](#upd-10) Only the person updates `ur`, never root or an agent | P0 | waits: product | `ur update` refused to agents and to `sudo`; `--yes` from cron | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for ur.io, a stand-in GitHub release, the test release keys |
-| [UPD-11](#upd-11) install.sh's layout, and harnesses on the stable path | P1 | waits: product | install.sh's layout and last lines; `ur setup`; harness entries on the stable path | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for ur.io, a stand-in GitHub release, the test release keys |
+| [UPD-1](#upd-1) A script install updates itself after one yes | P0 | waits: product | `ur update` (one preview, one yes), install.sh's layout, the daemon's idle restart | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for GitHub, the test release keys |
+| [UPD-2](#upd-2) Both signatures, or nothing | P0 | waits: product | `ur update`'s two signature checks and the second hash check | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for GitHub, the test release keys |
+| [UPD-3](#upd-3) No older release, and a withheld one noticed | P0 | waits: product | `ur update` with older, expired and clock-skewed statements | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for GitHub, the test release keys |
+| [UPD-4](#upd-4) A bad release goes back, and a cut-off update leaves `ur` working | P0 | waits: product | `ur update`'s self-test, `--rollback`, cleanup after a cut-off update | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for GitHub, the test release keys |
+| [UPD-5](#upd-5) A package install updates through its own manager | P0 | waits: product | `ur update` through apt, dnf, rpm and pacman | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for GitHub, the test release keys |
+| [UPD-6](#upd-6) Each other install's own way, named | P1 | waits: product | `ur update` naming a snap, Homebrew, a cloud image, a source build, macOS and Windows | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for GitHub, the test release keys |
+| [UPD-7](#upd-7) When the release keys change | P1 | waits: product | `ur update`'s spare keys, one of each kind | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for GitHub, the test release keys |
+| [UPD-8](#upd-8) A check names no one | P0 | waits: product | the daily check (one GET a day, `HTTPS_PROXY`) | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for GitHub, the test release keys |
+| [UPD-9](#upd-9) Turning the checks off | P1 | waits: product | `ur update --daily off`, `/etc/ur/update.json` | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for GitHub, the test release keys |
+| [UPD-10](#upd-10) Only the person updates `ur`, never root or an agent | P0 | waits: product | `ur update` refused to agents and to `sudo`; `--yes` from cron | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for GitHub, the test release keys |
+| [UPD-11](#upd-11) install.sh's layout, and harnesses on the stable path | P1 | waits: product | install.sh's layout and last lines; `ur setup`; harness entries on the stable path | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for GitHub, the test release keys |
 | [UPD-12](#upd-12) `ur doctor` and the uninstall script know the layout | P1 | waits: product | `ur doctor`'s Updates check, the uninstall script (entry 8) | World, native `ur`, pty, recorded harnesses | entry 17's layout and entry 8's `ur doctor` and uninstall script (second pass); harness: Linux containers |
-| [UPD-13](#upd-13) Every download stops at a size it can't pass | P0 | waits: product | every download's cap, install.sh's too | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for ur.io, a stand-in GitHub release, the test release keys |
+| [UPD-13](#upd-13) Every download stops at a size it can't pass | P0 | waits: product | every download's cap, install.sh's too | World, native `ur`, pty, recorded harnesses | the update command and daily check (entry 17; no board item); harness: Linux containers, a stand-in for GitHub, the test release keys |
 
 - UPD-1: `TestE2eUserUpd1`, to write. Needs a Debian container with install.sh's layout and a sudoers entry; the stand-ins; recorded harnesses.
 - UPD-2: `TestE2eUserUpd2`, to write. Needs release fixtures broken one way each; a process that swaps the cached file.
-- UPD-3: `TestE2eUserUpd3`, to write. Needs the stand-in for ur.io; a container clock set apart from the api's.
+- UPD-3: `TestE2eUserUpd3`, to write. Needs the stand-in for GitHub; a container clock set apart from the api's.
 - UPD-4: `TestE2eUserUpd4`, to write. Needs a release whose binary exits at start; a harness that kills `ur update` between steps; a disk that fills.
 - UPD-5: `TestE2eUserUpd5`, to write. Needs four Linux containers, one per package kind; a watch on `/usr/bin/`.
 - UPD-6: `TestE2eUserUpd6`, to write. Needs containers laid out as each; a Mac and a Windows computer.
-- UPD-7: `TestE2eUserUpd7`, to write. Needs the test release keys, pairs 1 to 3, and their statements.
+- UPD-7: `TestE2eUserUpd7`, to write. Needs the test release keys, today's and a spare of each kind.
 - UPD-8: `TestE2eUserUpd8`, to write. Needs the stand-ins recording every request; the stack's clock over 30 days.
-- UPD-9: `TestE2eUserUpd9`, to write. Needs the stand-in for ur.io recording requests.
+- UPD-9: `TestE2eUserUpd9`, to write. Needs the stand-in for GitHub recording requests.
 - UPD-10: `TestE2eUserUpd10`, to write. Needs a pseudo-terminal; recorded harnesses; two sudoers setups.
 - UPD-11: `TestE2eUserUpd11`, to write. Needs a fresh Debian container; Claude Code and Codex.
 - UPD-12: `TestE2eUserUpd12`, to write. Needs the same containers; the stack's clock.
