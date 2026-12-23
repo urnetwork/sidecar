@@ -50,8 +50,6 @@ func (self *Sidecar) holdStoreBundle(admission *sidecarBundleAdmission) bool {
 			self.log.Warningf("[storage]the auth key's admission was not signed: no store it names was found in time")
 		}
 	}
-	stopTimer := clockOrReal(self.clock).AfterFunc(self.bundleSettings().StoreTimeout, drop)
-	stopClose := context.AfterFunc(self.ctx, drop)
 	earlier := func() *sidecarBundleAdmission {
 		join.stateLock.Lock()
 		defer join.stateLock.Unlock()
@@ -59,6 +57,9 @@ func (self *Sidecar) holdStoreBundle(admission *sidecarBundleAdmission) bool {
 		if join.stopBundle != nil {
 			join.stopBundle()
 		}
+		// a drop takes this lock, so one due at once still finds the bundle it drops
+		stopTimer := clockOrReal(self.clock).AfterFunc(self.bundleSettings().StoreTimeout, drop)
+		stopClose := context.AfterFunc(self.ctx, drop)
 		join.bundle = admission
 		join.stopBundle = func() {
 			stopTimer()
