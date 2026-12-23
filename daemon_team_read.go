@@ -158,7 +158,7 @@ func (self *daemonTeamReadParams) capture(ctx context.Context, call *DaemonCall)
 		self.Generation <= 0 || self.MemberId == (Id{}) {
 		return nil, nil, ErrMemberTeamScopeRefused
 	}
-	scope, err := call.Sidecar.CaptureMemberTeamScope(ctx, self.MemberId)
+	scope, err := call.Sidecar.captureDaemonMemberTeamScope(ctx, self.MemberId)
 	if err != nil || scope.NetworkId() != call.NetworkId || scope.owner.identity.SidecarId != self.SidecarId ||
 		scope.owner.identity.Generation != self.Generation {
 		return nil, nil, ErrMemberTeamScopeRefused
