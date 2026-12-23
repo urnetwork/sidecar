@@ -407,7 +407,7 @@ ur support report <code> [--network=<net>]
   registry and this device's support log, which must hold the code: severity, occurrences in FB's buckets, the day it
   first did, and ur's version, OS and architecture, never text.
 
-## ur jj (DESIGN-THIRD-PASS.md 52.3)
+## ur jj (DESIGN-COMPUTE.md §52.3)
 
 Stock jj on a ur:// repo. jj pushes and fetches through git, so it needs nothing of ur's but to know who it commits as.
 

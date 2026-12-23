@@ -185,17 +185,9 @@ func (sessionHarnessRenderer) Render(context *SessionRenderContext) (*InferReque
 
 // The request as the renderer of id renders it, its meters with their cached share where meterShare.
 func sessionHarnessRender(context *SessionRenderContext, id string, meterShare bool) (*InferRequest, error) {
-	params := &sessionHarnessCallParams{}
-	request := &params.InferRequest
-	if len(context.Params) != 0 {
-		decoder := json.NewDecoder(bytes.NewReader(context.Params))
-		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(params); err != nil {
-			return nil, fmt.Errorf("%w: params %s does not take: %v", ErrSessionRenderRefused, id, err)
-		}
-		if request.Messages != nil || request.Tools != nil {
-			return nil, fmt.Errorf("%w: params that hold messages or tools", ErrSessionRenderRefused)
-		}
+	request, untrusted, err := sessionHarnessRequestOf(context.Params, id)
+	if err != nil {
+		return nil, err
 	}
 	system, tools, skillSectionByteCounts, err := sessionHarnessSystem(context.System)
 	if err != nil {
@@ -206,8 +198,8 @@ func sessionHarnessRender(context *SessionRenderContext, id string, meterShare b
 	}
 	request.Tools = tools
 	request.harnessSkillSectionByteCounts = skillSectionByteCounts
-	untrustedResults := make(map[Id]bool, len(params.UntrustedToolResults))
-	for _, id := range params.UntrustedToolResults {
+	untrustedResults := make(map[Id]bool, len(untrusted))
+	for _, id := range untrusted {
 		untrustedResults[id] = true
 	}
 	for _, node := range context.Nodes {
@@ -222,6 +214,24 @@ func sessionHarnessRender(context *SessionRenderContext, id string, meterShare b
 		}
 	}
 	return request, nil
+}
+
+// The request a call's params hold, with no messages and no tools, and the tool results whose writer was not verified.
+// id is the renderer that takes them.
+func sessionHarnessRequestOf(encoded []byte, id string) (*InferRequest, []Id, error) {
+	params := &sessionHarnessCallParams{}
+	request := &params.InferRequest
+	if len(encoded) != 0 {
+		decoder := json.NewDecoder(bytes.NewReader(encoded))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(params); err != nil {
+			return nil, nil, fmt.Errorf("%w: params %s does not take: %v", ErrSessionRenderRefused, id, err)
+		}
+		if request.Messages != nil || request.Tools != nil {
+			return nil, nil, fmt.Errorf("%w: params that hold messages or tools", ErrSessionRenderRefused)
+		}
+	}
+	return request, params.UntrustedToolResults, nil
 }
 
 // The system text, tools and skill section sizes of the system messages in force: the first whole, each later one a patch.
@@ -485,21 +495,26 @@ func (sessionHarness1Renderer) Context(path []*SessionRenderNode, systemNodeId *
 	return sessionHarnessContext(path, systemNodeId, false)
 }
 
+// The entry a node's place in a context is read from.
+func sessionHarnessContextEntry(node *SessionRenderNode, packedWork bool) (*HarnessPiEntry, error) {
+	item := node.Item
+	if packedWork && sessionHasPackedWorkArguments(item) {
+		// This copy is only for structural selection. The input keeps the
+		// original item and part pointers for hash, send and display.
+		restored, err := SessionItemRestore(item, node.Parts, nil)
+		if err != nil {
+			return nil, err
+		}
+		item = restored
+	}
+	return sessionHarnessEntryOf(item)
+}
+
 // Selects system entries and context after the last compaction while preserving the original journal nodes.
 func sessionHarnessContext(path []*SessionRenderNode, systemNodeId *Id, packedWork bool) (*SessionRenderInput, error) {
 	entries := make([]*HarnessPiEntry, 0, len(path))
 	for _, node := range path {
-		item := node.Item
-		if packedWork && sessionHasPackedWorkArguments(item) {
-			// This copy is only for structural selection. The input below keeps
-			// the original item and part pointers for hash, send and display.
-			restored, err := SessionItemRestore(item, node.Parts, nil)
-			if err != nil {
-				return nil, err
-			}
-			item = restored
-		}
-		entry, err := sessionHarnessEntryOf(item)
+		entry, err := sessionHarnessContextEntry(node, packedWork)
 		if err != nil {
 			return nil, err
 		}

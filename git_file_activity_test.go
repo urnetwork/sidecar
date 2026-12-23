@@ -10,6 +10,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -19,9 +20,12 @@ func (self *gitTestToolWorld) recordFiles(id string, redactor func() (*Redactor,
 	self.t.Helper()
 	log := newHarnessTestRecordLog()
 	recorder := newHarnessRecorder(&harnessRecorderArgs{Writer: func() (RecordWriter, error) { return log, nil }, Redactor: redactor}, &harnessSessionJournal{})
-	node := &HarnessJournalNode{RunId: self.run.Id(), names: &self.workspace.names, Tool: &HarnessJournalTool{files: self.files}}
-	message := NewHarnessPiToolResultMessage(id, HarnessToolGit, nil, nil, false, 0)
-	recorder.writeToolCallWithLock(self.t.Context(), node, &harnessRecordRun{agentId: self.run.AgentId()}, message, &SessionJournaled{})
+	entry := NewHarnessPiMessageEntry("result", "", time.Time{}, NewHarnessPiToolResultMessage(id, HarnessToolGit, nil, nil, false, 0))
+	node := &HarnessJournalNode{RunId: self.run.Id(), AgentId: self.run.AgentId(), Entry: entry, names: &self.workspace.names, Tool: &HarnessJournalTool{files: self.files}}
+	recorder.journaled(node, &SessionJournaled{}, nil)
+	if err := recorder.wait(self.t.Context(), self.run.Id()); err != nil {
+		self.t.Fatal(err)
+	}
 	drafts, _ := log.ofKind(RecordKindToolCall)
 	if len(drafts) != 1 {
 		self.t.Fatalf("tool results %d", len(drafts))

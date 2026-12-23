@@ -129,10 +129,11 @@ func TestCommitGraphMatchesStockGit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := repository.objects.HistoryCommit(ctx, outside); err == nil {
+	if _, _, err := newGitPushSource(repository.objects).historyCommit(ctx, outside); err == nil {
 		t.Fatal("a walk answered a commit this worktree's refs do not reach, with no run to taint")
 	}
 	repository.objects.admission.add(tip)
+	walk := newGitPushSource(repository.objects)
 	walked, queue := map[EvsGitOid]bool{}, []EvsGitOid{tip}
 	for 0 < len(queue) {
 		oid := queue[0]
@@ -141,8 +142,8 @@ func TestCommitGraphMatchesStockGit(t *testing.T) {
 			continue
 		}
 		walked[oid] = true
-		parentOids, seconds, err := repository.objects.HistoryCommit(ctx, oid)
-		if err != nil || seconds == 0 {
+		parentOids, seconds, err := walk.historyCommit(ctx, oid)
+		if err != nil || seconds == 0 || seconds == gitHistoryNoTime {
 			t.Fatalf("%s at %d, %v", oid, seconds, err)
 		}
 		queue = append(queue, parentOids...)

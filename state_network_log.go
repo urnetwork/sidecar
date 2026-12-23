@@ -818,10 +818,15 @@ func (self *networkLog) cutWithLock() error {
 	return nil
 }
 
-// Makes the open segment whole and durable, and leaves the next append to start another.
+// Makes the open segment whole and durable, and leaves the next append to start another. What is appended so far is
+// synced with appends going on, so the sync that holds them back covers only what came during that one. It must hold
+// them: a segment made before the last one is whole would leave a start no way to tell a tail from damage.
 func (self *networkLog) endSegment() error {
 	self.syncLock.Lock()
 	defer self.syncLock.Unlock()
+	if err := self.syncWithLock(); err != nil {
+		return err
+	}
 	self.appendLock.Lock()
 	defer self.appendLock.Unlock()
 	return self.endSegmentWithLock()

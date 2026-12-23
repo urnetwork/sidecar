@@ -385,6 +385,7 @@ func (self *SessionJournal) Journal(ctx context.Context, run *SessionRun, nodes 
 	}
 	self.journalLock.Lock()
 	defer self.journalLock.Unlock()
+	state = self.stateToJournal(run.RunId, state)
 	journaled := []*SessionJournaled{}
 	for _, node := range nodes[:verifiedCount] {
 		if err := ctx.Err(); err != nil {
