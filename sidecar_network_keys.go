@@ -45,7 +45,7 @@ func (self *Sidecar) GkmGroupClientArgs(api GkmGroupApi, mls MlsEngine) (*GkmGro
 		SealAllowed:            self.groupSealAllowed(),
 		ReportFork:             self.reportHeadFork,
 		Settings:               self.settings.Gkm,
-		Clock:                  self.clock,
+		Clock:                  self.statementClock(),
 		Log:                    self.log,
 		beforeWork:             self.awaitWorkItem,
 	}, nil
@@ -104,7 +104,7 @@ func (self *Sidecar) MlsEngineArgs(admissionSha256 []byte, check MlsCredentialCh
 		Sign:              self.Sign,
 		Store:             self.instance.Store(networkId),
 		CheckCredential:   check,
-		Clock:             self.clock,
+		Clock:             self.statementClock(),
 	}, nil
 }
 

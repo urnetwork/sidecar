@@ -295,6 +295,69 @@ func TestRecordMakesTheVaultAnApproversAppAsksFor(t *testing.T) {
 	}
 }
 
+// The app's first filing may fail, its network having just come up. The app has nothing of its own to write that would
+// wake its loop, which wakes by itself until the vault stands: at PushCoalesce, then twice that.
+func TestRecordTriesTheVaultAnApproversAppAskedForAgain(t *testing.T) {
+	world := newTestRecordWorld(t)
+	device := world.device(true)
+	delete(world.fixture.Vaults, world.memberId)
+	world.publish()
+	record := device.open()
+	filings := make(chan int, 8)
+	count := 0
+	record.SetVaultFiler(func(context.Context) error {
+		count += 1
+		if 2 < count {
+			world.fixture.Vaults[world.memberId] = world.vaultId
+			world.publish()
+		}
+		filings <- count
+		if 2 < count {
+			return nil
+		}
+		return errors.New("the store did not answer")
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		record.Run(ctx)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	filed := func(want int) {
+		t.Helper()
+		select {
+		case got := <-filings:
+			if got != want {
+				t.Fatalf("filing %d, want %d", got, want)
+			}
+		case <-t.Context().Done():
+			t.Fatalf("filing %d of the vault the app asked for never came", want)
+		}
+	}
+	if !record.Approvals().AskVault() {
+		t.Fatal("a member with no vault has none to make")
+	}
+	filed(1)
+	for index, wait := range []time.Duration{device.settings.PushCoalesce, 2 * device.settings.PushCoalesce} {
+		if err := world.clock.AwaitTimers(t.Context(), 1); err != nil {
+			t.Fatal(err)
+		}
+		world.clock.Advance(wait - time.Millisecond)
+		if len(filings) != 0 {
+			t.Fatalf("filing %d came before its wait of %s", index+2, wait)
+		}
+		world.clock.Advance(time.Millisecond)
+		filed(index + 2)
+	}
+	if record.Approvals().AskVault() {
+		t.Error("a member with a vault has one to make")
+	}
+}
+
 // The first thing a member does on their only device may need their yes, before any device has made their vault, which
 // is where their devices list requests from. The push loop makes the vault for the request, trying again after a filing
 // that failed, and what waited lands. A note alone asks for no vault.
