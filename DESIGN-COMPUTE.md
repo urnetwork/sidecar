@@ -22400,7 +22400,7 @@ The owner decided Q-MANY-1, Q-MANY-7 and Q-MANY-8. The rest were built with the 
 
 **Q-MANY-4.** May two identical searches in flight be paid for once? *Options:* (a) no; (b) yes. *Answer:* (a), as built. R-SRCH-8 bars answering a later query, and joining them would test that line to save about $0.012. *Decider:* owner, not yet confirmed.
 
-**Q-MANY-5.** When does a hook answer? *Options:* (a) after its entry is synced; (b) once its taint and path holds are synced, the entry following. *Answer:* (b), but (a) where the Team requires the record and in the other cases 53.2 lists. A daemon that dies between the answer and the entry loses that entry, and the run's next start counts the time it was down. *Decider:* owner, not yet confirmed; `Ingest.HookAnswersFirst` false is (a) everywhere.
+**Q-MANY-5.** When does a hook answer? *Options:* (a) after its entry is synced; (b) once its taint and path holds are synced, the entry following. *Answer:* (b), as written and not yet joined, but (a) where the Team requires the record and in the other cases 53.2 lists. A daemon that dies between the answer and the entry loses that entry, and the run's next start counts the time it was down. *Decider:* owner, not yet confirmed; `Ingest.HookAnswersFirst` false is (a) everywhere.
 
 **Q-MANY-6.** How long may a call wait at a device limit? *Options:* (a) half its own timeout; (b) not at all; (c) its whole timeout. *Answer:* (a), as built, so 10 s for a fetch. That is long enough to absorb a burst and still leaves time to do the work. *Decider:* owner, not yet confirmed.
 
@@ -24866,12 +24866,12 @@ Q-BAL-16, which the second review added after CO-42 and CO-44 (R2-10), was the l
 
 ### G.2 Every open owner question, by what it blocks
 
-In §19.3's build order; a question blocks the first milestone whose scope it shapes. Since the fold of 2026-12-15 (QD-1834) the list holds only the questions still open: the owner confirmed the recommended answers of the 100 others it listed, which CO-44 let stand, each in the question ledger (QD-1258 to QD-1365, but QD-1260), and each is marked confirmed where it is asked and in Appendix B.
+In §19.3's build order; a question blocks the first milestone whose scope it shapes. Since the fold of 2026-12-15 (QD-1834) the list holds only the questions still open: the owner confirmed the recommended answers of the 100 others it listed, which CO-44 let stand, each in the question ledger (QD-1258 to QD-1365, but QD-1260), and each is marked confirmed where it is asked and in Appendix B. The third pass added 12 on 2026-12-23.
 
 | Blocks | Open owner questions |
 |---|---|
 | M13a's entry, and the listeners track | Q-LSTN-12 |
-| Nothing: built in the third pass with the recommended answer, each a setting or a small change to undo | Q-MANY-5, when a hook answers; Q-MANY-2, one run's fetches sharing a window; Q-JJ-3, stock jj supported officially; Q-JJ-5, jj's automatic snapshots; Q-JJ-7, `ur git worktree`; Q-JJ-8, how much history a phone keeps; Q-JJ-10, when a store leaves the device; Q-MANY-3, no pages shared across runs; Q-MANY-4, no searches shared; Q-MANY-6, how long a call waits |
+| Nothing: built in the third pass with the recommended answer, each a setting or a small change to undo | Q-MANY-5, when a hook answers (its code not yet joined); Q-MANY-2, one run's fetches sharing a window; Q-JJ-3, stock jj supported officially; Q-JJ-5, jj's automatic snapshots; Q-JJ-7, `ur git worktree`; Q-JJ-8, how much history a phone keeps; Q-JJ-10, when a store leaves the device; Q-MANY-3, no pages shared across runs; Q-MANY-4, no searches shared; Q-MANY-6, how long a call waits |
 | `ur jj`, which waits for its bench | Q-JJ-4 |
 | Room on a desktop that mounts large repos, once evs's mirror is measured | Q-JJ-9 |
 
