@@ -178,7 +178,7 @@ func RunPathEpochCopy(ctx context.Context, host *sidecar.ServiceHost, deps *EvsE
 	}
 	readSettings := *settings
 	// Tail lookup walks a history once. Keeping each record or page in a cache gains no later read.
-	readSettings.RecordCacheByteCount = 0
+	readSettings.RecordCacheByteCount, readSettings.ChangedPathsCacheByteCount = 0, 0
 	readSettings.LogPageCacheByteCount = 0
 	run := &copyRun{
 		ctx:        ctx,

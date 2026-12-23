@@ -338,7 +338,7 @@ func TestMailSentCopyRefusesSplitPush(t *testing.T) {
 	}
 }
 
-// A raw submission can have a Bcc in its original bytes and its own Message-ID. A conflict on f/
+// A raw submission can have a Bcc in its original bytes, and gains its send's Message-ID. A conflict on f/
 // preserves that copy byte for byte and keeps the Bcc out of the signed message after restart.
 func TestMailSentCopyRawFlagConflict(t *testing.T) {
 	world := newMailSentHolderWorld(t)
@@ -349,9 +349,11 @@ func TestMailSentCopyRawFlagConflict(t *testing.T) {
 	result, err := world.client.SubmitMessage(t.Context(), &MailSubmitArgs{
 		Message: message, Recipients: []string{"friend@outside.example", "copy@outside.example"},
 	})
-	if err != nil || !result.SentCopy || result.SendId != (Id{}) {
+	if err != nil || !result.SentCopy || result.SendId == (Id{}) {
 		t.Fatalf("raw submission: %+v, %v", result, err)
 	}
+	_, domain, _ := strings.Cut(testMailSendFrom, "@")
+	message = bytes.Replace(message, []byte("plans@outside.example"), []byte(MailOutboxMessageId(result.SendId, domain)), 1)
 	waiting, err := world.writer.test.client.QueueWaiting(false)
 	if err != nil || len(waiting) != 1 {
 		t.Fatalf("waiting for one change: %v, %v", waiting, err)
@@ -391,7 +393,7 @@ func TestMailSentCopyRawFlagConflict(t *testing.T) {
 		bytes.Contains(testSmtpOutboxMessage(t, file), []byte("copy@outside.example")) {
 		t.Fatalf("wrong signed bytes after replay: %v", err)
 	}
-	if named, _, err := mailbox.ReadSendOutcomes(t.Context(), result.EffectKey); err != nil || named != (Id{}) {
-		t.Fatalf("raw outcome gained a composed send id: %v", err)
+	if named, _, err := mailbox.ReadSendOutcomes(t.Context(), result.EffectKey); err != nil || named != result.SendId {
+		t.Fatalf("the raw send's outcome names %s, not its send: %v", named, err)
 	}
 }

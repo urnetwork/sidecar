@@ -713,6 +713,14 @@ func (self *MailClient) deliverSend(ctx context.Context, plan *mailSendPlan, con
 		defer ruled.Close()
 		message = ruled
 		flags |= SmtpFlagBurner
+	} else if content.draft == nil && opaqueId {
+		// a message written elsewhere, before the copy too: §14.6's Message-ID is the sidecar's, the one form assembly
+		// takes, and the send's record, its list and its copy name it by that
+		declared, err := mailSendDeclareMessageId(message, messageId)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrMailSendInvalid, err)
+		}
+		message = declared
 	}
 	// what leaves this device for another reader names no Bcc: its header rewritten, its body the message's own
 	sendable, err := mailSendStripBcc(message)
@@ -805,6 +813,7 @@ func (self *MailClient) deliverSend(ctx context.Context, plan *mailSendPlan, con
 			message:    sendable,
 			flags:      flags,
 			notAfter:   content.notAfter(ctx),
+			sendBefore: content.replyDeadline,
 		})
 		if err != nil {
 			return nil, err
@@ -863,8 +872,8 @@ func (self *MailClient) priorSend(ctx context.Context, plan *mailSendPlan, conte
 	return content.replayedSend(queued.SendId, queued.EffectKey)
 }
 
-// The result known on replay. A raw submission may carry a client-chosen Message-ID, and an old outcome may
-// omit send_id. A draft needs its committed id for GetSendResult.
+// The result known on replay. A submission queued by an older version kept its client's Message-ID, and an old outcome
+// may omit send_id. A draft needs its committed id for GetSendResult.
 func (self *mailSendContent) replayedSend(sendId Id, effectKey []byte) (*MailSendResult, error) {
 	if sendId == (Id{}) && self.draft != nil {
 		return nil, fmt.Errorf("%w: the recorded outcome names no send", ErrMailSendUncertain)
@@ -892,6 +901,8 @@ type mailSendQueueArgs struct {
 	message  BlobSource
 	flags    uint32
 	notAfter time.Time
+	// from when nobody sends it any more, zero for never
+	sendBefore time.Time
 }
 
 // The original message, including Bcc, whose signed, stripped envelope shares its copy's push (QD-1897).
@@ -1108,30 +1119,52 @@ func mailSendStripBcc(message BlobSource) (BlobSource, error) {
 	if !found {
 		return message, nil
 	}
-	return BlobConcat(bytes.NewReader(mailSendStripBccHeader(header)), mailSourceFrom(message, int64(blankAt))), nil
+	return BlobConcat(bytes.NewReader(mailSendStripField(header, "bcc")), mailSourceFrom(message, int64(blankAt))), nil
 }
 
-// A header's fields but Bcc, each through its line end and folding: header ends with its last field's line end, CRLF
-// or a bare LF.
-func mailSendStripBccHeader(header []byte) []byte {
-	lineEnd := []byte("\r\n")
-	if !bytes.HasSuffix(header, lineEnd) {
-		lineEnd = []byte("\n")
+// message under messageId in place of every Message-ID its writer gave it, the rest byte for byte: a view, as
+// mailSendStripBcc's is, and errMailHeaderUnbounded for a header past the bound. One of a header alone gains the blank
+// line that ends it.
+func mailSendDeclareMessageId(message BlobSource, messageId string) (BlobSource, error) {
+	prefix, err := mailSourcePrefix(message, mailHeaderMaxByteCount+4)
+	if err != nil {
+		return nil, err
 	}
+	header, blankAt, found, err := mailHeaderSplit(prefix, message.Size())
+	if err != nil {
+		return nil, err
+	}
+	body := BlobSource(bytes.NewReader([]byte("\r\n")))
+	if found {
+		body = mailSourceFrom(message, int64(blankAt))
+	} else if header = prefix; !bytes.HasSuffix(header, []byte("\n")) {
+		header = slices.Concat(header, []byte("\r\n"))
+	}
+	lineEnd := "\n"
+	if bytes.HasSuffix(header, []byte("\r\n")) {
+		lineEnd = "\r\n"
+	}
+	declared := append(mailSendStripField(header, "message-id"), "Message-ID: <"+messageId+">"+lineEnd...)
+	return BlobConcat(bytes.NewReader(declared), body), nil
+}
+
+// A header's fields but those of name, lowercase, each through its line end and folding: header ends with its last
+// field's line end. A bare LF ends a line of a CRLF header too, as every reader of it takes it.
+func mailSendStripField(header []byte, name string) []byte {
 	stripped := make([]byte, 0, len(header))
-	inBcc := false
+	inField := false
 	for 0 < len(header) {
 		line := header
-		if index := bytes.Index(header, lineEnd); 0 <= index {
-			line = header[:index+len(lineEnd)]
+		if index := bytes.IndexByte(header, '\n'); 0 <= index {
+			line = header[:index+1]
 		}
 		header = header[len(line):]
 		folded := 0 < len(line) && (line[0] == ' ' || line[0] == '\t')
 		if !folded {
-			name, _, _ := bytes.Cut(line, []byte(":"))
-			inBcc = strings.EqualFold(strings.TrimSpace(string(name)), "bcc")
+			fieldName, _, _ := bytes.Cut(line, []byte(":"))
+			inField = strings.EqualFold(strings.TrimSpace(string(fieldName)), name)
 		}
-		if !inBcc {
+		if !inField {
 			stripped = append(stripped, line...)
 		}
 	}

@@ -5,6 +5,8 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
+	"time"
 )
 
 // Whether the person's or their Team's current model policy, and nothing
@@ -105,34 +107,112 @@ func (self *attachedReservation) end(ctx context.Context, vault *attachedVault, 
 	return err
 }
 
+// A run that its session left behind, kept until its thread says how it ended.
+type attachedEndedRun struct {
+	session *attachedHostSession
+	held    *attachedReservation
+	// The one message that says so, whichever try lands it.
+	endingId AgentMessageId
+	// When the host stops trying: a closed session's offer has left the picker by then.
+	until time.Time
+}
+
 // The session is over, so nothing later can answer for what it still holds: a
 // run it worked on ends here without a result, and one that waited behind it is
 // refused. The thread is this device's own answer even as the hook that brought
-// the end gives up, and a session another registration took over keeps its runs.
-func (self *AttachedHarnessHost) endTasks(ctx context.Context, row *attachedHostSession) {
-	ctx = context.WithoutCancel(ctx)
-	if len(row.tasks) == 0 || row.claim != nil && !row.claim.lease.verify(ctx) {
-		return
+// the end gives up, and a session another device took over keeps its runs.
+func (self *AttachedHarnessHost) endTasks(ctx context.Context, row *attachedHostSession) error {
+	if len(row.tasks) == 0 {
+		return nil
 	}
 	vault, err := self.vault()
 	if err != nil {
-		return
+		return err
 	}
+	until := self.clock.Now().Add(vault.agents.settings.Attached.OfferExpiry)
 	for id, held := range row.tasks {
-		card, _, err := held.latest(ctx, vault)
-		if err != nil || card.finished() {
-			continue
-		}
-		if card.withdrawing && !card.started {
-			self.withdraw(ctx, vault, row, card)
-			continue
-		}
-		over := &AgentAttachedRun{Op: "refused", Code: attachedSessionClosed, Reason: "The session closed before it reached this task."}
-		if card.started {
-			text := ""
-			over = &AgentAttachedRun{Op: "result", Text: &text, StopReason: attachedSessionClosed}
-		}
-		vault.reply(ctx, card, over, AgentMessageId{})
+		self.ended = append(self.ended, &attachedEndedRun{session: row, held: held, until: until})
 		self.release(row, id)
 	}
+	return self.tellEnded(ctx, vault)
+}
+
+// Writes the end of each run that still waits for one. A word that does not
+// land, as on a device that went offline with its session, is tried again later.
+func (self *AttachedHarnessHost) tellEnded(ctx context.Context, vault *attachedVault) error {
+	settings := vault.agents.settings
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settings.Attached.WatchTimeout)
+	defer cancel()
+	var failed error
+	reachable := true
+	self.ended = slices.DeleteFunc(self.ended, func(run *attachedEndedRun) bool {
+		if !self.clock.Now().Before(run.until) {
+			return true
+		}
+		if !reachable {
+			return false
+		}
+		err := self.tellEnd(ctx, vault, run)
+		// a stale thread says nothing of the next one, and a store that did not answer does
+		reachable = err == nil || errors.Is(err, errAttachedStale)
+		failed = errors.Join(failed, err)
+		return err == nil
+	})
+	if len(self.ended) > 0 && self.endedStop == nil && settings.WatchRetryWait > 0 {
+		self.endedStop = self.clock.AfterFunc(settings.WatchRetryWait, self.retellEnded)
+	}
+	return failed
+}
+
+// The next try. A vault that cannot be opened now is asked again at the next end.
+func (self *AttachedHarnessHost) retellEnded() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.endedStop = nil
+	if vault, err := self.vault(); err == nil {
+		self.tellEnded(context.Background(), vault)
+	}
+}
+
+// Nothing is left to say once the thread has ended, or another device holds the
+// session. A session opened since under the same name finds a request that never
+// started in its own inbox.
+func (self *AttachedHarnessHost) tellEnd(ctx context.Context, vault *attachedVault, run *attachedEndedRun) error {
+	if claim := run.session.claim; claim != nil {
+		if ours, err := self.heldLast(ctx, claim); err != nil || !ours {
+			return err
+		}
+	}
+	card, _, err := run.held.latest(ctx, vault)
+	if err != nil || card.finished() {
+		return err
+	}
+	if next := self.sessions[run.session.session.Session]; !card.started && next != nil && next != run.session {
+		return nil
+	}
+	if card.started && run.held.extra != nil && run.held.extra.ending != nil {
+		// a run in a session of its own had ended before, and only its thread did not say so yet
+		return vault.replyEnding(ctx, card, run.held.extra)
+	}
+	over := &AgentAttachedRun{Op: "refused", Code: attachedSessionClosed, Reason: "The session closed before it reached this task."}
+	receipt := AgentMessageId{}
+	if card.started {
+		text := ""
+		over = &AgentAttachedRun{Op: "result", Text: &text, StopReason: attachedSessionClosed}
+	} else if card.withdrawing {
+		over, receipt = run.held.withdrawn(card)
+	}
+	if receipt == (AgentMessageId{}) {
+		if run.endingId == (AgentMessageId{}) {
+			if run.endingId, err = NewAgentMessageId(); err != nil {
+				return err
+			}
+		}
+		receipt = run.endingId
+	}
+	if waiting, err := vault.agents.landWaiting(ctx, receipt, card.latest+1); waiting || err != nil {
+		return err
+	}
+	_, err = vault.reply(ctx, card, over, receipt)
+	return err
 }

@@ -223,14 +223,14 @@ func copilotToolArgs(toolArgs json.RawMessage) json.RawMessage {
 }
 
 // The line `ur hook copilot` prints for event, with no daemon: for a preToolUse of ur's, the reading's ask for a tool
-// the catalog names outward or does not name at all, the closed direction (geminiHookToolTier's lookup); nil, printing
+// the catalog names outward or does not name at all, the closed direction (hookToolTier's lookup); nil, printing
 // nothing, for any other event or tool, which leaves Copilot CLI's own settings to decide. permissionRequest is never
 // answered: no hook of ur's answers a person's prompt (DESIGN-COMPUTE D-HARN-25).
 func CopilotHookAnswer(event *HookEvent) []byte {
 	if event == nil || event.Harness != copilotHookHarness || event.HarnessEvent != copilotAnsweringEvent || event.ToolServer != urMcpServerName {
 		return nil
 	}
-	if outward, known := geminiHookToolTier(event.ToolName); known && !outward {
+	if outward, known := hookToolTier(event.ToolName); known && !outward {
 		return nil
 	}
 	return []byte(copilotHookAskAnswer)

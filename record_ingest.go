@@ -207,6 +207,7 @@ func (self *RecordIngester) ingestDeposit(auth RecordAuthView, logId Id, deposit
 		return false
 	}
 	if err != nil {
+		self.log.Warningf("[record]a deposit by %s in log %s refused: %s", depositorId, logId, err)
 		self.raise(SidecarRecordAlarmBadEntry, logId, depositorId)
 		return true
 	}
@@ -230,23 +231,29 @@ const (
 	recordDepositKept
 )
 
+// Why steps 2 to 5 refused a deposited entry, and the alarm that raises.
+type recordDepositRefusal struct {
+	alarm SidecarRecordAlarm
+	why   string
+}
+
 // Steps 2 to 5 for one entry of depositorId's deposit, its right at the deposit's own pin (pinView) and its
 // compromise and ended right in the state now (auth): the entry's header, and what the steps made of it, with the
 // alarm a refusal raises. The header is nil where the entry's Signed does not parse.
-func recordJudgeDeposited(auth RecordAuthView, pinView RecordAuthView, logId Id, depositorId Id, deposit *RecordStreamDepositVersion, entry *RecordDepositedEntry, settings *SidecarRecordSettings) (*StoredRecordHeader, recordDepositVerdict, SidecarRecordAlarm) {
+func recordJudgeDeposited(auth RecordAuthView, pinView RecordAuthView, logId Id, depositorId Id, deposit *RecordStreamDepositVersion, entry *RecordDepositedEntry, settings *SidecarRecordSettings) (*StoredRecordHeader, recordDepositVerdict, *recordDepositRefusal) {
 	header, signed, err := recordSignedHeader(entry.Signed)
 	if err != nil {
-		return nil, recordDepositRefused, SidecarRecordAlarmBadEntry
+		return nil, recordDepositRefused, &recordDepositRefusal{alarm: SidecarRecordAlarmBadEntry, why: "its Signed does not parse"}
 	}
 	writerId := recordIdOf(header.Header.GetWriterSidecarId())
 	// 2 signer
 	if writerId != depositorId || !bytes.Equal(signed.GetSignerId(), writerId[:]) || !bytes.Equal(header.Header.GetLogId(), logId[:]) ||
 		signed.GetType() != uint32(bridge.SignedType_SIGNED_RECORD_HEADER) {
-		return header, recordDepositRefused, SidecarRecordAlarmBadEntry
+		return header, recordDepositRefused, &recordDepositRefusal{alarm: SidecarRecordAlarmBadEntry, why: "its header names another signer, log or type"}
 	}
 	key := pinView.IdentityKey(writerId)
 	if len(key) == 0 || bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgSigning, key) != nil {
-		return header, recordDepositRefused, SidecarRecordAlarmBadEntry
+		return header, recordDepositRefused, &recordDepositRefusal{alarm: SidecarRecordAlarmBadEntry, why: "its signature does not verify at the deposit's pin"}
 	}
 	// 3 right, at the deposit's own pin
 	pinVersion := deposit.AuthPin.GetVersion()
@@ -259,32 +266,33 @@ func recordJudgeDeposited(auth RecordAuthView, pinView RecordAuthView, logId Id,
 		rightHeld = false
 	}
 	if !rightHeld {
-		return header, recordDepositRefused, SidecarRecordAlarmBadEntry
+		return header, recordDepositRefused, &recordDepositRefusal{alarm: SidecarRecordAlarmBadEntry, why: "its depositor holds no right in the log at the deposit's pin"}
 	}
 	// 4 body
 	if err := recordOpenCheck(header, entry.SealedBody, entry.Key, entry.Salt); err != nil {
 		if !errors.Is(err, ErrRecordBodyInvalid) {
 			// the batch did not read, which judges nothing of it: kept for a later pass
-			return header, recordDepositKept, ""
+			return header, recordDepositKept, nil
 		}
-		return header, recordDepositRefused, SidecarRecordAlarmBadEntry
+		return header, recordDepositRefused, &recordDepositRefusal{alarm: SidecarRecordAlarmBadEntry, why: "its body does not open"}
 	}
 	// 5 class
 	if recordProgramKind(header.Kind()) || (pinView.ReceiptOnly(logId, writerId) &&
 		(header.Kind() != RecordKindRead || RecordSource(header.Header.GetSource()) != RecordSourceObserved)) {
-		return header, recordDepositRefused, SidecarRecordAlarmDepositorKind
+		return header, recordDepositRefused, &recordDepositRefusal{alarm: SidecarRecordAlarmDepositorKind, why: "a kind its depositor may not write"}
 	}
-	return header, recordDepositPassed, ""
+	return header, recordDepositPassed, nil
 }
 
 // Steps 2 to 8 for one deposited entry: true once it is written or refused.
 func (self *RecordIngester) ingestEntry(auth RecordAuthView, pinView RecordAuthView, logId Id, depositorId Id, deposit *RecordStreamDepositVersion, entry *RecordDepositedEntry) bool {
-	header, verdict, alarm := recordJudgeDeposited(auth, pinView, logId, depositorId, deposit, entry, self.settings)
+	header, verdict, refusal := recordJudgeDeposited(auth, pinView, logId, depositorId, deposit, entry, self.settings)
 	switch verdict {
 	case recordDepositKept:
 		return false
 	case recordDepositRefused:
-		self.raise(alarm, logId, depositorId)
+		self.log.Warningf("[record]an entry deposited by %s in log %s refused: %s", depositorId, logId, refusal.why)
+		self.raise(refusal.alarm, logId, depositorId)
 		return true
 	}
 	// 6 erased

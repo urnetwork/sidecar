@@ -14,6 +14,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -203,6 +204,8 @@ type evsTestWorld struct {
 	mutatePath    func(reply *protocol.EvsReadPathReply)
 	headOverride  *protocol.EvsHeadSummary
 	headOnlyExact bool
+	// Whether a read of the repo's erasure ref answers that nothing was ever erased, rather than a refusal.
+	nothingErased bool
 	logPageCount  int
 	reads         int
 	// a git-mode world's ref mode, its tree as git would hash it, and the next push's sealed metadata
@@ -260,6 +263,10 @@ type evsTestWorld struct {
 	// each slot a push the stand-in committed introduced, by its 16-byte id, until an ERASE names it: what a read
 	// naming its id is served, a record-class repo's records being keyed by them
 	slots map[string][]byte
+
+	// the type it serves a whole push's record under, a push record's own where unset: a store the repo was re-seeded
+	// into keeps it under EVS_BATCH_RESEED
+	pushRecordType protocol.EvsBatchRecordType
 }
 
 // One token path a request showed evs, by the epoch it named it in, with the current epoch then.
@@ -1100,7 +1107,22 @@ func (self *evsTestWorld) ServeHTTP(writer http.ResponseWriter, request *http.Re
 		self.reads += 1
 		body, _ := io.ReadAll(request.Body)
 		read := &protocol.EvsReadRequest{}
-		if err := proto.Unmarshal(body, read); err != nil || !bytes.Equal(read.GetRefId(), self.refId.Bytes()) {
+		err := proto.Unmarshal(body, read)
+		if erasureRefId := EvsErasureRefId(self.repoId); err == nil && self.nothingErased && bytes.Equal(read.GetRefId(), erasureRefId.Bytes()) {
+			chain := EvsChainStart(self.repoId, erasureRefId)
+			writer.WriteHeader(http.StatusOK)
+			for _, frame := range []*protocol.EvsReadFrame{{Head: &protocol.EvsHeadSummary{RefId: erasureRefId.Bytes(),
+				RefKind: protocol.EvsRefKind_EVS_REF_ERASURE, RefMode: protocol.EvsRefMode_EVS_REF_FILE, Chain: chain[:]}}, {End: true}} {
+				encoded, err := EncodeEvsReadFrame(frame)
+				if err != nil {
+					self.t.Error(err)
+					return
+				}
+				writer.Write(encoded)
+			}
+			return
+		}
+		if err != nil || !bytes.Equal(read.GetRefId(), self.refId.Bytes()) {
 			writer.WriteHeader(http.StatusBadRequest)
 			return
 		}
@@ -1284,7 +1306,7 @@ func (self *evsTestWorld) pushRecordWithLock(pushId []byte, version uint64, part
 	}
 	// the batch record as its place holds it
 	record := &EvsBatchRecord{
-		Type: protocol.EvsBatchRecordType_EVS_BATCH_PUSH, RepoId: self.repoId, RefId: self.refId, PushId: Id(pushId),
+		Type: cmp.Or(self.pushRecordType, protocol.EvsBatchRecordType_EVS_BATCH_PUSH), RepoId: self.repoId, RefId: self.refId, PushId: Id(pushId),
 		SignerSidecarId: Id(commit.parsed.Push.GetSignerSidecarId()), TimeMs: commit.parsed.Push.GetTimeMs(),
 		Body: evsJoinItems([][]byte{commit.statement, commit.built.Payload}),
 	}

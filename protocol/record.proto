@@ -1154,4 +1154,5 @@ message RedactionSweep {                    // one decision's rewrite of the who
   repeated bytes erasure_ids = 3;           // <= 256 the erasures it made
   uint32 place_count = 4;                   // the entries it rewrote
   uint32 reasoning_count = 5;               // the entries of their runs that encrypted reasoning went from
+  int64 read_ms = 6;                        // evs's time up to which the sweep read every push; 0 = unknown, read anew
 }

@@ -354,3 +354,26 @@ func TestTemplateBranchCarriesWhatTheHostLacks(t *testing.T) {
 		t.Fatalf("commits that don't end at the branch's head: %v", err)
 	}
 }
+
+// A suppression that the branch only moved, and the default branch has dropped since, doesn't come back with the branch.
+// One the branch's own run was allowed stays.
+func TestTemplateBranchBringsNoDroppedSuppressionBack(t *testing.T) {
+	ctx := context.Background()
+	repository := newTemplateTestRepository()
+	free := func(string) bool { return false }
+	const quiet = "\tclose(file) //nolint:errcheck\n"
+	lines := "a\nb\nc\nd\ne\nf\ng\nh\n"
+	files := map[string]string{"api/user.go": quiet + lines}
+	fork := repository.commit(t, files)
+	moved := repository.commit(t, map[string]string{"api/user.go": lines + quiet}, fork)
+	if taken, err := repository.reader().takeUp(ctx, files, fork, moved, free); err != nil || taken["api/user.go"] != lines+quiet {
+		t.Fatalf("a moved suppression leaves %v, %v", taken, err)
+	}
+	if taken, err := repository.reader().takeUp(ctx, map[string]string{"api/user.go": lines}, fork, moved, free); !errors.Is(err, errTemplateBranchConflict) {
+		t.Fatalf("a dropped suppression came back in %v, %v", taken, err)
+	}
+	added := repository.commit(t, map[string]string{"api/user.go": quiet + lines + "\topen(file) //nolint:errcheck\n"}, fork)
+	if taken, err := repository.reader().takeUp(ctx, map[string]string{"api/user.go": lines}, fork, added, free); err != nil || taken["api/user.go"] != lines+"\topen(file) //nolint:errcheck\n" {
+		t.Fatalf("the branch's own suppression leaves %v, %v", taken, err)
+	}
+}

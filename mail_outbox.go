@@ -80,6 +80,8 @@ type MailOutboxQueueArgs struct {
 	Tl4Domains []string
 	// The approval's not_after, whence the entry's retry window; zero for none.
 	ApprovalNotAfter time.Time
+	// From when no host sends the entry any more; zero for never.
+	SendBefore time.Time
 }
 
 // A network's standing as GET /abuse/status gives it (SidecarApi.AbuseStatus).
@@ -274,6 +276,7 @@ func (self *MailOutbox) queue(ctx context.Context, args *MailOutboxQueueArgs, co
 		Tl4Domains:       slices.Clone(args.Tl4Domains),
 		CreateTime:       self.clock.Now(),
 		ApprovalNotAfter: args.ApprovalNotAfter,
+		SendBefore:       args.SendBefore,
 	}, self.sign)
 	if err != nil {
 		return nil, err

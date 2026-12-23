@@ -50,7 +50,7 @@ func (self *BridgeEgressPolicy) noteSshRefusal(state *bridgePolicyState, flow *c
 	switch {
 	case limited:
 		reason = "the pairing is refused here, or its island's reach is not proven yet"
-	case !state.hosted(flow.To.Addr().Unmap(), now):
+	case !state.answersSsh(flow.To.Addr().Unmap(), now):
 		reason = "the address is not this device's own"
 	case ssh.Endpoint == nil:
 		reason = "this device serves no sessions"

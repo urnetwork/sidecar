@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -243,5 +244,125 @@ func TestTemplateDeliveryStaysInALongRecord(t *testing.T) {
 	delivery.Branch = "main"
 	if raw, err = result.encode(settings); err != nil || programTemplateRunResult(raw, settings) != nil {
 		t.Fatalf("a delivery on main was read back: %v", err)
+	}
+}
+
+// What the runner keeps of a run says at every step what may have left it: nothing is asked for that could not be kept,
+// and the pull request stands there before the wait for its CI.
+func TestTemplateRunKeepsWhereItsDeliveryStands(t *testing.T) {
+	prepared := func() (*templateTestDelivery, *ProgramScheduledStart) {
+		world := newTemplateTestDelivery(t)
+		delivery := world.run()
+		if _, _, err := delivery.start(t.Context(), world.files, func(string) bool { return false }); err != nil {
+			t.Fatal(err)
+		}
+		candidate := maps.Clone(world.files)
+		candidate["api/user.go"] = "fixed\n"
+		kept, err := delivery.keep(t.Context(), candidate, []ProgramTemplateDeliveredFinding{templateTestFinding("api/user.go:1")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return world, &ProgramScheduledStart{delivery: delivery, result: &ProgramTemplateRunResult{State: ProgramTemplateRunPassed, Words: "Guardrails: 1 fixed, 0 left; checks pass", Delivery: kept}}
+	}
+	world, start := prepared()
+	full := errors.New("the synthetic disk is full")
+	start.keeps = func(outcome string, result *ProgramTemplateRunResult) error { return full }
+	if err := start.finishTemplate(t.Context()); !errors.Is(err, full) || len(world.host.asked) != 0 || start.result.Delivery.State != ProgramTemplateDeliveryKept {
+		t.Fatalf("with nowhere to keep it the run asks %d times and delivers %+v, %v", len(world.host.asked), start.result.Delivery, err)
+	}
+
+	world, start = prepared()
+	kept := []*ProgramTemplateRunResult{}
+	start.keeps = func(outcome string, result *ProgramTemplateRunResult) error {
+		copied := result.clone()
+		if kept = append(kept, &copied); outcome != ProgramScheduleStopped {
+			t.Errorf("a run cut off here would end %q", outcome)
+		}
+		return nil
+	}
+	world.host.checks = []func() (int, bool, bool, error){func() (int, bool, bool, error) {
+		// in the wait for its CI
+		if len(kept) != 2 || kept[1].Delivery.Pull != "1" || kept[1].Delivery.State != ProgramTemplateDeliveryDraft || kept[1].Delivery.Request == nil ||
+			kept[1].Words != "Guardrails: 1 fixed, 0 left; checks pass; pull request 1 is a draft; its enclave stopped before the run ended" {
+			t.Errorf("while CI goes on the runner keeps %d, the last %+v", len(kept), kept[len(kept)-1])
+		}
+		return 0, false, true, nil
+	}}
+	if err := start.finishTemplate(t.Context()); err != nil || start.result.Delivery.State != ProgramTemplateDeliveryReady {
+		t.Fatalf("the run delivers %+v, %v", start.result.Delivery, err)
+	}
+	if first := kept[0].Delivery; first.Reason != ProgramTemplateDeliveryUncertain || first.Pull != "" || first.Head != start.result.Delivery.Head || len(first.Unpushed) != 1 {
+		t.Fatalf("before its person was asked the runner kept %+v", first)
+	}
+	if last := kept[len(kept)-1]; last.Delivery.State != ProgramTemplateDeliveryReady || start.result.Words != "Guardrails: 1 fixed, 0 left; checks pass; pull request 1 is ready for review" {
+		t.Fatalf("at the end it keeps %+v, and the run says %q", last.Delivery, start.result.Words)
+	}
+}
+
+// The update of an open pull request that its person declined is left: the next run goes on from what the host has, asks
+// nothing for the declined commits, and proposes no declined change to a check again.
+func TestTemplateRunLeavesADeclinedUpdate(t *testing.T) {
+	head, next := strings.Repeat("ab", 20), strings.Repeat("cd", 20)
+	quarantine := func(place string) ProgramTemplateDeliveredFinding {
+		return ProgramTemplateDeliveredFinding{Check: "Go", Place: place, Change: ProgramTemplateChangeQuarantine}
+	}
+	opened := &ProgramTemplateRunDelivery{State: ProgramTemplateDeliveryReady, Repository: "acme/api", Branch: "ur/ci-gate/20261214", Head: head, Base: head, Pull: "4", PullHead: head,
+		Title: "CI gate: 1 fix", Findings: []ProgramTemplateDeliveredFinding{quarantine("api.TestOne")}}
+	declined := opened.clone()
+	declined.Head, declined.Unpushed, declined.Reason = next, []string{next}, ProgramTemplateDeliveryDeclined
+	declined.Findings = append(declined.Findings, quarantine("api.TestTwo"))
+	world := newTemplateTestHistory()
+	world.run(t, &ProgramTemplateRunResult{State: ProgramTemplateRunPassed, Words: "w", Delivery: opened, Changes: opened})
+	world.run(t, &ProgramTemplateRunResult{State: ProgramTemplateRunPassed, Words: "w", Delivery: declined, Changes: declined})
+	for name, prior := range map[string]*ProgramTemplateRunDelivery{
+		"fix": world.history.templateDelivered(world.head, world.settings),
+		"changes": func() *ProgramTemplateRunDelivery {
+			open, refused := world.history.templateProposed(world.head, world.settings)
+			one, two := quarantine("api.TestOne"), quarantine("api.TestTwo")
+			if !refused[two.changeKey()] || refused[one.changeKey()] {
+				t.Errorf("the declined proposals are %v", refused)
+			}
+			return open
+		}(),
+	} {
+		if prior == nil || prior.Head != head || len(prior.Unpushed) != 0 || prior.Reason != "" || len(prior.Findings) != 1 {
+			t.Errorf("the %s goes on from %+v", name, prior)
+		}
+	}
+	if words := declined.words(); words != "you declined the update of pull request 4" {
+		t.Fatalf("the run says %q", words)
+	}
+	// its open pull request stays the person's work, and says nothing of another tap
+	store, _ := newThreadTestStore(newTemplateTestDelivery(t).clock)
+	if thread := world.threads(t, store)["CI gate: 1 fix"]; thread == nil || thread.Thread.State != ThreadStateFinishing || thread.Thread.Next != "Review the pull request" {
+		t.Fatalf("its thread is %+v", thread)
+	}
+}
+
+// A run's workspace, and the objects its delivery reads.
+type templateTestWorkspace struct {
+	*programTemplateRun
+	objects *templateObjects
+}
+
+func (self *templateTestWorkspace) deliveryObjects(*ProgramTemplateDeliverySettings) *templateObjects {
+	return self.objects
+}
+
+// A run whose checkout has no objects, as a personal repository's has none, starts from the default branch. One that has
+// them reads its open branch under the run's own guard.
+func TestTemplateRunBeginsWithoutObjects(t *testing.T) {
+	world := newTemplateTestDelivery(t)
+	for name, objects := range map[string]*templateObjects{"none": nil, "some": world.repository.reader()} {
+		run := &templateRun{settings: DefaultProgramSettings(), guard: templateGuard{base: maps.Clone(world.files)}}
+		delivery := world.run()
+		delivery.host, delivery.connection = nil, Id{}
+		held, err := delivery.begin(t.Context(), run, &templateTestWorkspace{programTemplateRun: &programTemplateRun{guard: &run.guard}, objects: objects})
+		if err != nil || held != nil || run.start != nil || run.room == nil || run.leaves == nil || delivery.objects != objects {
+			t.Fatalf("with %s the run begins as %+v, %v", name, held, err)
+		}
+		if objects != nil && objects.guard != &run.guard {
+			t.Fatal("its open branch is read under another guard")
+		}
 	}
 }

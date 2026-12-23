@@ -9,10 +9,12 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Files the raise it is asked for, for a person who approved it, and keeps what it was asked.
@@ -26,6 +28,14 @@ func (self *templateEvalTestRaiser) BudgetRaise(ctx context.Context, raise *Harn
 	self.asked = append(self.asked, raise)
 	return &HarnessAuthorizeRequest{Kind: SidecarActionComputeBudgetRaise, Action: testBudgetRaiseStored(self.t, raise.AgentId, approvalComputeBudgetPeriodRun, raise.amountNanoUsd),
 		PolicyRisk: SidecarRiskNormal, AgentAskedRisk: SidecarRiskNormal, Effect: &harnessTestEffect{}}, nil
+}
+
+// A gate that spends every approval on an effect the broker didn't take.
+type templateEvalTestUndoneGate struct{}
+
+func (self *templateEvalTestUndoneGate) Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
+	action.Outcome = &SidecarOutcome{State: ApprovalOutcomeUncertain, Err: errors.New("the broker is away")}
+	return nil
 }
 
 // The agents of a claimed run of the eval suite, with calls scripted for the model and a person whose answer to a
@@ -74,6 +84,22 @@ func templateEvalTestRoom(slot int) *programTemplateRoom {
 	return &programTemplateRoom{guest: NewId(), root: templateAgentTestFolder, name: "room-1", work: "/workspace", userId: 52000 + slot, env: []string{"HOME=" + templateAgentTestFolder + "/room-1/home"}}
 }
 
+// Every error under err, one after the other.
+func templateEvalCauses(err error) string {
+	switch wrapped := err.(type) {
+	case nil:
+		return ""
+	case interface{ Unwrap() []error }:
+		text := err.Error()
+		for _, cause := range wrapped.Unwrap() {
+			text += "; " + templateEvalCauses(cause)
+		}
+		return text
+	default:
+		return err.Error() + "; " + templateEvalCauses(errors.Unwrap(err))
+	}
+}
+
 // The writer has no tool and words a rule until it is another text. The drafter has none either, and reads its evidence
 // as it was fenced for it.
 func TestProgramTemplateEvalWriters(t *testing.T) {
@@ -105,6 +131,11 @@ func TestProgramTemplateEvalWriters(t *testing.T) {
 	}
 	if agents.Spent() != 3000 {
 		t.Errorf("three calls were charged %d", agents.Spent())
+	}
+	// what broke is under the words for the person, and not among them
+	ctx, agents, _, _, _ = newTemplateEvalAgentTest(t, ApprovalStatusApproved, &harnessScriptedCall{refuse: &InferError{Code: InferErrorModelRefused, Model: harnessTestModel, Message: "the engine is gone"}})
+	if _, err := agents.Reword(ctx, "AGENTS.md", "Run make.\n", nil); !errors.Is(err, ErrProgramScheduledStopped) || templateStopWords(err) != "its agent stopped before it finished; nothing was pushed" || !strings.Contains(templateEvalCauses(err), "the engine is gone") {
+		t.Fatalf("a call that broke ends as %v: %s", err, templateEvalCauses(err))
 	}
 	// the same words twice are no rewording
 	ctx, agents, _, _, _ = newTemplateEvalAgentTest(t, ApprovalStatusApproved, harnessTextCall("Run make."), harnessTextCall(" Run make.\n"))
@@ -138,6 +169,10 @@ func TestProgramTemplateEvalMeasuredAgent(t *testing.T) {
 	if len(requests[0].Tools) != 1 || requests[0].Tools[0].Name != harnessToolBash {
 		t.Fatalf("the agent holds the tools %+v", requests[0].Tools)
 	}
+	// a busy host makes it wait for a command and never hands it a job
+	if schema := string(requests[0].Tools[0].Schema); schema == "" || strings.Contains(schema, `"background"`) {
+		t.Fatalf("the agent may put a command in the background: %s", schema)
+	}
 	read := strings.Join(templateAgentTexts(requests[0]), "\n")
 	if !strings.Contains(read, "This repository's rules, from AGENTS.md:\nRun make.\n") || !strings.Contains(read, "Your task:\nHandle the error\n\nIt is dropped.") {
 		t.Errorf("the agent reads %q", read)
@@ -169,6 +204,72 @@ func TestProgramTemplateEvalMeasuredAgent(t *testing.T) {
 	if agents.Spent() != 3000 {
 		t.Errorf("the runs were charged %d", agents.Spent())
 	}
+}
+
+// The person's threads, counting how often they are listed.
+type templateEvalTestThreads struct {
+	*ThreadStore
+	listed atomic.Int64
+}
+
+func (self *templateEvalTestThreads) List(ctx context.Context) ([]*ThreadVersion, error) {
+	self.listed.Add(1)
+	return self.ThreadStore.List(ctx)
+}
+
+// A measured agent's end neither reads nor files the person's threads, whichever way it ends.
+func TestProgramTemplateEvalMeasuredAgentLeavesNoThreads(t *testing.T) {
+	first := harnessToolsCall([3]string{"call-1", harnessToolBash, `{"command":"fix"}`})
+	first.events[len(first.events)-2].Usage.ChargeNanoUsd = harnessRunBudgetTestCharge
+	ctx, agents, _, world, _ := newTemplateEvalAgentTest(t, ApprovalStatusApproved, harnessTextCall("It works. Shall I add the tests too?"), first)
+	if err := agents.open(ctx); err != nil {
+		t.Fatal(err)
+	}
+	store, _ := newThreadTestStore(nil)
+	threads := &templateEvalTestThreads{ThreadStore: store}
+	world.harness.threads = newHarnessThreads(world.harness, threads)
+	if attempt, err := agents.Work(ctx, templateEvalTestRoom(0), "AGENTS.md", "", "Handle the error"); err != nil || attempt.calls != 1 {
+		t.Fatalf("the attempt is %+v: %v", attempt, err)
+	}
+	agents.runNanoUsd = harnessRunBudgetTestWorstCase + harnessRunBudgetTestCharge/2
+	if attempt, err := agents.Work(ctx, templateEvalTestRoom(1), "AGENTS.md", "", "Handle the error"); err != nil || attempt.calls != 1 {
+		t.Fatalf("the attempt past its cap is %+v: %v", attempt, err)
+	}
+	if listed := threads.listed.Load(); listed != 0 {
+		t.Errorf("two measured agents listed the person's threads %d times", listed)
+	}
+	if left, err := store.List(ctx); err != nil || len(left) != 0 {
+		t.Errorf("they left the person %d threads: %v", len(left), err)
+	}
+}
+
+// A store that is behind for a moment keeps no agent from its task, and one that stays behind ends the evaluation.
+func TestProgramTemplateEvalStartsAgain(t *testing.T) {
+	ctx, agents, _, world, _ := newTemplateEvalAgentTest(t, ApprovalStatusApproved, harnessTextCall("Nothing to do."))
+	if err := agents.open(ctx); err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	behind := func(count int) {
+		asked = 0
+		world.harness.sessionClaims = &harnessSessionClaims{clock: world.clock, settings: world.harness.settings, open: func() (*sessionClaimVault, error) {
+			if asked += 1; asked == count {
+				world.harness.sessionClaims = nil
+			}
+			return nil, ErrSessionClaimUnavailable
+		}}
+	}
+	behind(2)
+	attempt, err := agents.Work(ctx, templateEvalTestRoom(0), "AGENTS.md", "", "Handle the error")
+	if err != nil || attempt.output != "Nothing to do." || asked != 2 {
+		t.Fatalf("after %d refusals the attempt is %+v: %v", asked, attempt, err)
+	}
+	most := agents.settings.templateEval().RunStartMaxCount
+	behind(most + 1)
+	if attempt, err := agents.Work(ctx, templateEvalTestRoom(1), "AGENTS.md", "", "Handle the error"); attempt != nil || !errors.Is(err, ErrSessionClaimUnavailable) || asked != most {
+		t.Fatalf("a store that stays behind was asked %d times: %+v, %v", asked, attempt, err)
+	}
+	world.harness.sessionClaims = nil
 }
 
 // An agent that spent its own cap is graded as it stands. A model that refuses the call ends the evaluation.
@@ -216,5 +317,19 @@ func TestProgramTemplateEvalRaise(t *testing.T) {
 	}
 	if _, run, _, _ := agents.Room(); run != 10*worst {
 		t.Fatalf("after a no, %d of the run", run)
+	}
+	// a yes that the broker didn't take is no refusal of the person's
+	ctx, agents, _, _, _ = newTemplateEvalAgentTest(t, ApprovalStatusApproved)
+	if err := agents.open(ctx); err != nil {
+		t.Fatal(err)
+	}
+	agents.writer.run.gate = &templateEvalTestUndoneGate{}
+	err := agents.Raise(ctx, 60*worst, "Measure AGENTS.md: 324 runs.")
+	if errors.Is(err, ErrHarnessApprovalRefused) || !errors.Is(err, ErrProgramScheduledStopped) || templateStopWords(err) != "the raise you approved didn't go through; nothing was measured" ||
+		!strings.Contains(templateEvalCauses(err), "the broker is away") {
+		t.Fatalf("a raise that the broker didn't take reads as %v: %s", err, templateEvalCauses(err))
+	}
+	if _, run, _, _ := agents.Room(); run != 10*worst {
+		t.Fatalf("after it, %d of the run", run)
 	}
 }

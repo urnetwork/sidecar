@@ -47,6 +47,9 @@ const (
 	CalendarCodeRateLimited        CalendarErrorCode = "rate_limited"
 	CalendarCodeTooLarge           CalendarErrorCode = "too_large"
 	CalendarCodeInvalidEvent       CalendarErrorCode = "invalid_event"
+	// A link the person has, whose secret is not sealed to this device: a device admitted minutes ago waits for another of
+	// the member's to seal it one, and ur.io's page never holds the secret of a link that no connection carries (QD-2038).
+	CalendarCodeLinkNotHere CalendarErrorCode = "link_not_here"
 	// A google or microsoft link's connection answers as its own tools do on a device where it is not yet usable
 	// (§25.13's On each device row, §25.7): §25's codes, beside §23.11's.
 	CalendarCodeConnectOnDevice CalendarErrorCode = "connect_on_device"
@@ -75,6 +78,7 @@ var calendarErrorTexts = map[CalendarErrorCode]string{
 	CalendarCodeRateLimited:        "too many calendar calls: wait and try again",
 	CalendarCodeTooLarge:           "the calendar's answer was past what a call reads: narrow the window",
 	CalendarCodeInvalidEvent:       "the provider refused the event, or a field is past what the approval card shows whole: shorten it",
+	CalendarCodeLinkNotHere:        "the calendar is linked, but this device cannot open its link, so there is no link to add: a device that was only just added gets it from another of the person's devices within minutes of being online, and a browser reads a calendar only through a connection, never one linked with an app password or a secret address",
 	// §25's text for both (25.7): the person makes the connection usable here, which no agent can do
 	CalendarCodeConnectOnDevice: "the calendar's connection is not usable on this device yet: the person must make it usable here once (Use on this device in the app, or ur connect <label> --here)",
 	CalendarCodeAccountMismatch: "the calendar's connection signed in on this device as another account: the person must make it usable here once with its own account (Use on this device in the app, or ur connect <label> --here)",

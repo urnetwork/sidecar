@@ -343,7 +343,19 @@ func mailBlockDigest(key []byte, senders []mailBlockSender, readers []mailBlockR
 // Brings the receivers' set to the mailbox's decisions. Done publishes, and so does each pass of each of her devices, so
 // two may write at once: the one that lost takes the decisions and the set as the other left them and goes again.
 func (self *MailClient) publishMailBlocks(ctx context.Context, book *mailBlockBook) error {
-	return publishMailBlockBook(ctx, book, func(book *mailBlockBook) error { return self.publishMailBlocksOnce(ctx, book) })
+	return self.publishMailBlocksInTurn(ctx, book, func(book *mailBlockBook) error { return self.publishMailBlocksOnce(ctx, book) })
+}
+
+// Runs publish while no other publish of this device does. A Done and the pass its own writes wake would each find the
+// set's repo not yet shared with a receiver, and each file the same share in the network's log.
+func (self *MailClient) publishMailBlocksInTurn(ctx context.Context, book *mailBlockBook, publish func(book *mailBlockBook) error) error {
+	select {
+	case self.blockPublishTurn <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-self.blockPublishTurn }()
+	return publishMailBlockBook(ctx, book, publish)
 }
 
 // Publishes what the person has just chosen on this device. A device that joined a moment ago, in a network whose store is

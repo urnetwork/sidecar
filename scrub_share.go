@@ -24,8 +24,8 @@
 //
 // The pass runs beside the record's push loop, in its own goroutine, since it reads the key's repo: woken by a change
 // of the list, a push to the vault or a sync that read something new, and every ScrubSettings.ShareInterval, which
-// reads the vault again, since a device may miss the word of a push. An agents' enclave takes decisions and writes
-// none: a person's device alone writes them. Safe for concurrent use.
+// reads the vault again, since a device may miss the word of a push. An agents' enclave takes decisions, confirms them
+// and writes none: a person's device alone decides, and rewrites. Safe for concurrent use.
 
 package sidecar
 
@@ -52,14 +52,47 @@ type scrubShareVersion struct {
 	commitment []byte
 	timeMs     int64
 	body       *protocol.RedactionBody
+	// how many versions before it, in its own line, redact what the one before them redacted
+	round int
+	// its writer is one of the person's devices now. A device that comes later, from after its log's base, reads no
+	// other's versions (record_verify.go), so what only a removed device decided is written again
+	standing bool
+}
+
+// Whether other decides over self: the stronger, the one after more rounds, one that every device reads, the newest.
+func (self *scrubShareVersion) less(other *scrubShareVersion) bool {
+	stands := func(version *scrubShareVersion) int {
+		if version.standing {
+			return 1
+		}
+		return 0
+	}
+	return cmp.Or(
+		cmp.Compare(scrubShareState(self.body.GetState()).rank(), scrubShareState(other.body.GetState()).rank()),
+		cmp.Compare(self.round, other.round),
+		cmp.Compare(stands(self), stands(other)),
+		cmp.Compare(self.timeMs, other.timeMs),
+		self.entryId.Cmp(other.entryId),
+	) < 0
 }
 
 // One value's decision as the vault has it.
 type scrubShareValue struct {
-	// the version that decides it: the strongest, the newest among equals
-	head *scrubShareVersion
-	// every version that redacts it. A device that applied one of them applied the redaction
+	versions []*scrubShareVersion
+	// the version that decides it (scrubShareVersion.less), and the one of those the person's devices of now wrote, nil
+	// where they wrote none
+	head     *scrubShareVersion
+	standing *scrubShareVersion
+	// the versions of the last round that redact it, a removed device's only where no other is. A device that applied
+	// one of them applied the redaction. A version
+	// that redacts what the one before it redacted already starts a round: its writer met the value in earlier history
+	// again, so what was confirmed and swept before says nothing any more
 	redactIds []Id
+	round     int
+	// the other versions that redact it, whose sweeps still count the places they rewrote
+	pastIds []Id
+	// the devices that filed any version of it
+	writerIds []Id
 }
 
 // A decision's state in the list, or empty for one this build applies nothing of.
@@ -83,27 +116,51 @@ func (self *scrubShareValue) rank() int {
 	return scrubShareState(self.head.body.GetState()).rank()
 }
 
+// Whether earlier history may hold the value as written, by what its versions say: as RedactionEntry.pastWritten.
+func (self *scrubShareValue) pastWritten() bool {
+	body := self.head.body
+	return 0 < self.round || body.GetDecidedBy() != RedactionDeciderRule || body.GetFirstSeenMs() < body.GetDecidedMs()
+}
+
 // Takes version into the value.
 func (self *scrubShareValue) take(version *scrubShareVersion) {
-	state := scrubShareState(version.body.GetState())
-	if state == "" {
+	if scrubShareState(version.body.GetState()) == "" {
 		return
 	}
-	if state == RedactionStateRedact {
-		self.redactIds = append(self.redactIds, version.entryId)
+	self.versions = append(self.versions, version)
+	if !slices.Contains(self.writerIds, version.writerId) {
+		self.writerIds = append(self.writerIds, version.writerId)
 	}
-	if self.head == nil || cmp.Or(
-		cmp.Compare(self.rank(), state.rank()),
-		cmp.Compare(self.head.timeMs, version.timeMs),
-		self.head.entryId.Cmp(version.entryId),
-	) < 0 {
+	if self.head == nil || self.head.less(version) {
 		self.head = version
+	}
+	if version.standing && (self.standing == nil || self.standing.less(version)) {
+		self.standing = version
+	}
+}
+
+// Sorts out which of its versions redact the value now, once each was taken.
+func (self *scrubShareValue) settle() {
+	if self.rank() != RedactionStateRedact.rank() {
+		return
+	}
+	// no redaction is of a later round than the one that decides
+	self.round = self.head.round
+	for _, version := range self.versions {
+		switch {
+		case scrubShareState(version.body.GetState()) != RedactionStateRedact:
+		case version.round == self.round && version.standing == self.head.standing:
+			self.redactIds = append(self.redactIds, version.entryId)
+		default:
+			self.pastIds = append(self.pastIds, version.entryId)
+		}
 	}
 }
 
 // Every value's decision in entries, the vault's kind-62 rows as its reader verified them, by the value's id in the
-// list. A version counts once the one it names does; a predecessor whose key is gone counts by its header.
-func scrubShareFold(vault Id, entries []*RecordReadEntry) map[string]*scrubShareValue {
+// list. A version counts once the one it names does; a predecessor whose key is gone counts by its header. standing says
+// whether a writer is one of the person's devices now.
+func scrubShareFold(vault Id, entries []*RecordReadEntry, standing func(writerId Id) bool) map[string]*scrubShareValue {
 	held := map[Id]*RecordReadEntry{}
 	for _, entry := range entries {
 		held[entry.EntryId] = entry
@@ -134,6 +191,7 @@ func scrubShareFold(vault Id, entries []*RecordReadEntry) map[string]*scrubShare
 		}
 	}
 	values := map[string]*scrubShareValue{}
+	rounds := map[Id]int{}
 	for 0 < len(ready) {
 		entry := ready[0]
 		ready = ready[1:]
@@ -152,14 +210,22 @@ func scrubShareFold(vault Id, entries []*RecordReadEntry) map[string]*scrubShare
 			value = &scrubShareValue{}
 			values[id] = value
 		}
+		previousId := recordIdOf(row.GetReplaces().GetObjectId())
+		rounds[entry.EntryId] = rounds[previousId]
+		if row.GetState() == scrubRecordRedact && rows[previousId].GetState() == scrubRecordRedact {
+			rounds[entry.EntryId] += 1
+		}
 		value.take(&scrubShareVersion{
 			entryId: entry.EntryId, writerId: recordIdOf(header.GetWriterSidecarId()), commitment: header.GetBodyCommitment(),
-			timeMs: header.GetTimeMillis(), body: row,
+			timeMs: header.GetTimeMillis(), body: row, round: rounds[entry.EntryId], standing: standing(recordIdOf(header.GetWriterSidecarId())),
 		})
 		ready = append(ready, waiting[entry.EntryId]...)
 		delete(waiting, entry.EntryId)
 	}
 	maps.DeleteFunc(values, func(id string, value *scrubShareValue) bool { return value.head == nil })
+	for _, value := range values {
+		value.settle()
+	}
 	return values
 }
 
@@ -173,7 +239,9 @@ func scrubSharePlace(place string) string {
 }
 
 // The version that says what entry says, following before, nil for the value's first, and the source that makes it.
-// nowMs is the writer's clock, which no time in it passes. What names the value is its first version's.
+// nowMs is the writer's clock, which no time in it passes. What names the value is its first version's. A rule's decision
+// about a value a scan met in earlier history is as of then, later than its first sighting: that is how another device
+// reads that history holds it (RedactionEntry.pastWritten).
 func scrubShareBody(entry *RedactionEntry, before *scrubShareVersion, vault Id, nowMs int64) (*protocol.RedactionBody, RecordSource, error) {
 	var row *protocol.RedactionBody
 	if before != nil {
@@ -211,6 +279,12 @@ func scrubShareBody(entry *RedactionEntry, before *scrubShareVersion, vault Id, 
 		}
 		row.DecidedBy, row.DecidedHow = entry.DecidedBy, entry.DecidedHow
 		row.DecidedMs = min(max(entry.DecidedMs, row.FirstSeenMs), nowMs)
+		if entry.DecidedBy == RedactionDeciderRule && entry.pastWritten() && row.DecidedMs <= row.FirstSeenMs {
+			row.DecidedMs = nowMs
+			if before == nil {
+				row.FirstSeenMs = min(row.FirstSeenMs, nowMs-1)
+			}
+		}
 		if entry.DecidedBy == RedactionDeciderYou {
 			source = RecordSourceApprover
 		}
@@ -236,7 +310,8 @@ type scrubShareMerged struct {
 }
 
 // Takes the vault's decisions into the list: a value it does not hold joins, and one it holds takes a stronger state,
-// which closes the questions it answers. No state weakens, and an entry's own metadata stays.
+// which closes the questions it answers, or the word that earlier history holds it. No state weakens, and an entry's own
+// metadata stays.
 func (self *RedactionList) mergeShared(values map[string]*scrubShareValue) (scrubShareMerged, error) {
 	merged := scrubShareMerged{}
 	self.stateLock.Lock()
@@ -256,6 +331,9 @@ func (self *RedactionList) mergeShared(values map[string]*scrubShareValue) (scru
 		}
 		entry := self.entries[id]
 		switch {
+		case entry == nil && state == RedactionStateAsked && self.following.Load():
+			// a question is the person's to read on their own devices: here the value is any match
+			continue
 		case entry == nil:
 			if self.settings.ListEntryCount <= len(self.entries) {
 				continue
@@ -280,6 +358,10 @@ func (self *RedactionList) mergeShared(values map[string]*scrubShareValue) (scru
 			if state == RedactionStateRedact {
 				entry.LastCharacters = ""
 			}
+		case state == RedactionStateRedact && entry.State == RedactionStateRedact && values[id].pastWritten() && !entry.pastWritten():
+			entry.InHistory = true
+			changed, decided = true, true
+			continue
 		default:
 			continue
 		}
@@ -315,9 +397,9 @@ func (self *RedactionList) askRemoteWithLock(entry *RedactionEntry, writerId Id)
 	entry.AskId = ask.Id
 }
 
-// Copies of the entries another device could match and whose decision is stronger than rank says the vault's is, at most
-// limit of them, the first seen first, and whether there are more.
-func (self *RedactionList) unshared(rank func(id string) int, limit int) ([]*RedactionEntry, bool, error) {
+// Copies of the entries another device could match and that says holds something the vault does not, at most limit of
+// them, the first seen first, and whether there are more.
+func (self *RedactionList) unshared(says func(entry *RedactionEntry) bool, limit int) ([]*RedactionEntry, bool, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if err := self.loadWithLock(); err != nil {
@@ -329,7 +411,7 @@ func (self *RedactionList) unshared(rank func(id string) int, limit int) ([]*Red
 	}
 	entries := []*RedactionEntry{}
 	for _, entry := range self.entries {
-		if shared[entry.Epoch] && rank(entry.Id) < entry.State.rank() {
+		if shared[entry.Epoch] && says(entry) {
 			copied := *entry
 			entries = append(entries, &copied)
 		}
@@ -341,6 +423,18 @@ func (self *RedactionList) unshared(rank func(id string) int, limit int) ([]*Red
 		return entries[:limit], true, nil
 	}
 	return entries, false, nil
+}
+
+// The vault knows that earlier history holds the values of ids.
+func (self *RedactionList) historyTold(ids []string) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, id := range ids {
+		if entry := self.entries[id]; entry != nil && entry.HistoryMs != 0 {
+			entry.HistoryMs, self.dirty = 0, true
+		}
+	}
+	return self.flushWithLock()
 }
 
 // Whether the person has decided about a value on this device while an epoch it made entries under is not shared yet.
@@ -380,9 +474,10 @@ type scrubShare struct {
 	hints chan struct{}
 
 	stepLock sync.Mutex
-	// what the last fold read: the reader's log and its revision
+	// what the last fold read: the reader's log and its revision, and the state it judged the writers by
 	log      *recordReadLog
 	revision uint64
+	pinned   uint64
 	vault    Id
 	of       *RedactionList
 	values   map[string]*scrubShareValue
@@ -397,9 +492,16 @@ type scrubShare struct {
 	rewrite *scrubRewrite
 	memory  *scrubMemory
 	left    map[string]int
+	// this device's own look at what another rewrites, before it confirms (checked)
+	check *scrubRewrite
 	// the vault is read again before the next pass's fold, and when it is with nothing to say that it moved
 	syncDue bool
 	syncAt  time.Time
+	// when the last whole read of the vault began, since what was pushed after may not be here, and how many there were
+	syncedAt  time.Time
+	syncCount uint64
+	// by erasure this device's reader took no word of (scrubConfirms.unread): the read of the vault that brought its name
+	unread map[Id]uint64
 	// when the key is looked at next with nothing to say so, and whether the last look left what this device needs
 	keysAt    time.Time
 	keysAsked bool
@@ -467,11 +569,8 @@ func (self *scrubShare) step(ctx context.Context) (time.Duration, error) {
 	defer self.stepLock.Unlock()
 	list := self.list()
 	if list == nil {
-		settings := DefaultScrubSettings()
-		if held, err := self.stepEnclave(ctx); err != nil || !held {
-			return settings.ShareRetryTimeout, err
-		}
-		return settings.ShareInterval, nil
+		// no person's list applies here, or not yet
+		return DefaultScrubSettings().ShareRetryTimeout, nil
 	}
 	settings := list.Settings()
 	select {
@@ -482,7 +581,7 @@ func (self *scrubShare) step(ctx context.Context) (time.Duration, error) {
 	if self.of != list {
 		self.of, self.log, self.values, self.keysAt, self.keysAsked = list, nil, nil, time.Time{}, false
 		self.pending = map[string]*scrubShareVersion{}
-		self.confirms, self.confirmed, self.rewrite, self.left = nil, nil, nil, nil
+		self.confirms, self.confirmed, self.rewrite, self.left, self.check = nil, nil, nil, nil, nil
 		self.syncDue = true
 		list.wakesShare(self.wake)
 	}
@@ -547,9 +646,14 @@ func (self *scrubShare) stepVault(ctx context.Context, list *RedactionList, vaul
 			self.keysAt = now.Add(settings.ShareRetryTimeout)
 		}
 	}
-	if device, ok := recordProgramVault(writer.auth(), writer.sidecarId); ok && device == vault {
-		if err := self.publish(list, vault); err != nil {
-			return errors.Join(failed, err)
+	auth := writer.auth()
+	device, own := recordProgramVault(auth, writer.sidecarId)
+	_, followed, follows := recordProgramRunnerVault(auth, writer.sidecarId)
+	if own && device == vault || follows && followed == vault {
+		if own && !list.following.Load() {
+			if err := self.publish(list, vault); err != nil {
+				return errors.Join(failed, err)
+			}
 		}
 		if err := self.settle(ctx, list, vault, fresh); err != nil {
 			failed = errors.Join(failed, err)
@@ -572,7 +676,8 @@ func (self *scrubShare) sync(ctx context.Context, vault Id, interval time.Durati
 	if err := self.record.reader.Sync(ctx, vault); err != nil {
 		return err
 	}
-	self.syncDue, self.syncAt = false, now.Add(interval)
+	self.syncDue, self.syncAt, self.syncedAt = false, now.Add(interval), now
+	self.syncCount += 1
 	return nil
 }
 
@@ -585,7 +690,7 @@ func (self *scrubShare) synced(vault Id) bool {
 	return log != nil && log.complete
 }
 
-// Folds the vault's decisions where its reader's log changed since the last fold.
+// Folds the vault's decisions where its reader's log, or who the person's devices are, changed since the last fold.
 func (self *scrubShare) read(vault Id) {
 	reader := self.record.reader
 	reader.stateLock.Lock()
@@ -595,25 +700,33 @@ func (self *scrubShare) read(vault Id) {
 		revision = log.searchRevision
 	}
 	reader.stateLock.Unlock()
-	if self.values != nil && self.log == log && self.revision == revision && self.vault == vault {
+	auth := self.record.writer.auth()
+	pinned := auth.Pin().GetVersion()
+	if self.values != nil && self.log == log && self.revision == revision && self.vault == vault && self.pinned == pinned {
 		return
 	}
 	if self.vault != vault {
 		clear(self.pending)
-		self.confirmed, self.rewrite = nil, nil
+		self.confirmed, self.rewrite, self.check, self.unread = nil, nil, nil, nil
 	}
 	entries, _ := reader.EntriesOfKinds(vault, 0, RecordKindRedaction)
-	self.log, self.revision, self.vault = log, revision, vault
-	self.values = scrubShareFold(vault, entries)
+	self.log, self.revision, self.vault, self.pinned = log, revision, vault, pinned
+	self.values = scrubShareFold(vault, entries, func(writerId Id) bool {
+		own, ok := recordProgramVault(auth, writerId)
+		return ok && own == vault
+	})
 	confirms, _ := reader.EntriesOfKinds(vault, 0, RecordKindRedactionConfirm, RecordKindErasure)
-	auth := self.record.writer.auth()
-	self.confirms = scrubConfirmFold(confirms, func(sidecarId Id) bool { return scrubEnclave(auth, sidecarId) })
+	self.confirms = scrubConfirmFold(confirms, func(entry *RecordReadEntry) bool {
+		return !scrubEnclave(auth, recordIdOf(entry.Header.Header.GetWriterSidecarId())) && recordPushedByAdmin(auth, vault, entry)
+	})
 	maps.DeleteFunc(self.pending, func(id string, version *scrubShareVersion) bool {
 		return slices.ContainsFunc(entries, func(entry *RecordReadEntry) bool { return entry.EntryId == version.entryId })
 	})
 }
 
-// Writes each decision of the list the vault holds none as strong as, at most ScrubSettings.ShareVersionCount of them.
+// Writes each decision of the list the vault holds none as strong as from a device of the person's of now, and again one
+// whose value a scan of earlier history met since, at most ScrubSettings.ShareVersionCount of them. An open question is
+// written once: it was its device's.
 func (self *scrubShare) publish(list *RedactionList, vault Id) error {
 	writer := self.record.writer
 	head := func(id string) *scrubShareVersion {
@@ -624,14 +737,31 @@ func (self *scrubShare) publish(list *RedactionList, vault Id) error {
 		if value == nil {
 			return nil
 		}
-		return value.head
+		return value.standing
 	}
-	entries, more, err := list.unshared(func(id string) int {
-		version := head(id)
-		if version == nil {
-			return 0
+	told := []string{}
+	entries, more, err := list.unshared(func(entry *RedactionEntry) bool {
+		version, rank := head(entry.Id), 0
+		if version != nil {
+			rank = scrubShareState(version.body.GetState()).rank()
 		}
-		return scrubShareState(version.body.GetState()).rank()
+		value := self.values[entry.Id]
+		if rank < entry.State.rank() {
+			return entry.State != RedactionStateAsked || value == nil
+		}
+		if entry.State == RedactionStateRedact && self.pending[entry.Id] == nil && version.round < value.round {
+			// a removed device met it in earlier history again
+			return true
+		}
+		if entry.State != RedactionStateRedact || entry.HistoryMs == 0 || self.pending[entry.Id] != nil {
+			return false
+		}
+		if value.pastWritten() && !self.confirms.swept(value) && slices.Contains(value.writerIds, writer.sidecarId) {
+			// a rewrite under way takes it, and waits for this device's own look (settle)
+			told = append(told, entry.Id)
+			return false
+		}
+		return true
 	}, list.Settings().ShareVersionCount)
 	if err != nil {
 		return err
@@ -656,6 +786,14 @@ func (self *scrubShare) publish(list *RedactionList, vault Id) error {
 			entryId: refs[0].EntryId, writerId: writer.sidecarId, commitment: refs[0].Commitment[:], timeMs: nowMs, body: row,
 		}
 		written += 1
+		if entry.State == RedactionStateRedact && entry.HistoryMs != 0 {
+			told = append(told, entry.Id)
+		}
+	}
+	if len(told) != 0 {
+		if err := list.historyTold(told); err != nil {
+			return err
+		}
 	}
 	if more && 0 < written {
 		self.signal()
@@ -681,9 +819,30 @@ func (self *scrubShare) say(ctx context.Context, vault Id, body *protocol.Redact
 }
 
 // Confirms what device applied and the vault does not know yet: of applied, the values its list redacts, and every
-// erasure of a redaction its reader read, whose bodies went as it read them.
+// erasure of a redaction its reader read, whose bodies went as it read them, or that a whole read since its name came
+// passed.
 func (self *scrubShare) confirm(ctx context.Context, vault Id, applied []*scrubShareValue) error {
-	body := self.confirms.owes(self.record.writer.sidecarId, applied)
+	id := self.record.writer.sidecarId
+	unread, passed := map[Id]uint64{}, []Id{}
+	for _, erasureId := range self.confirms.unread {
+		if self.confirms.erasures[id][erasureId] {
+			continue
+		}
+		at, named := self.unread[erasureId]
+		if !named {
+			at = self.syncCount
+		}
+		unread[erasureId] = at
+		if at < self.syncCount {
+			passed = append(passed, erasureId)
+		}
+	}
+	self.unread = unread
+	if len(passed) < len(unread) {
+		// the next pass reads the vault again
+		self.pushed()
+	}
+	body := self.confirms.owes(id, applied, passed)
 	if body == nil {
 		return nil
 	}
@@ -701,26 +860,6 @@ func (self *scrubShare) confirm(ctx context.Context, vault Id, applied []*scrubS
 			self.confirmed[Id(id)] = true
 		}
 	})
-}
-
-// One pass of an enclave of the person's agents, which holds their history and no list: it confirms the erasures. False
-// where this device is no such enclave, or not yet.
-func (self *scrubShare) stepEnclave(ctx context.Context) (bool, error) {
-	writer := self.record.writer
-	_, vault, ok := recordProgramRunnerVault(writer.auth(), writer.sidecarId)
-	if !ok {
-		return false, nil
-	}
-	select {
-	case <-self.hints:
-		self.syncDue = true
-	default:
-	}
-	if err := self.sync(ctx, vault, DefaultScrubSettings().ShareInterval); err != nil {
-		return true, err
-	}
-	self.read(vault)
-	return true, self.confirm(ctx, vault, nil)
 }
 
 // What a value redacted on one device still needs on the others (scrub_confirm.go): this device's confirmation of what
@@ -748,7 +887,8 @@ func (self *scrubShare) settle(ctx context.Context, list *RedactionList, vault I
 			}
 		}
 	}
-	failed := self.confirm(ctx, vault, applied)
+	applied, failed := self.checked(ctx, list, vault, values, applied, holders)
+	failed = errors.Join(failed, self.confirm(ctx, vault, applied))
 	if failed == nil && fresh && len(values) != 0 {
 		failed = self.rewriteHistory(ctx, list, vault, values, redacted, holders)
 	}
@@ -761,6 +901,39 @@ func (self *scrubShare) settle(ctx context.Context, list *RedactionList, vault I
 	return failed
 }
 
+// What of applied this device may confirm now. A device that filed a version of a value and may not rewrite the vault is
+// the one that met the value there, perhaps by rules the rewriting device's release does not have: it confirms once the
+// bodies it holds show the value no more, by its own rules, so the redaction never ends on a scan that read less than it
+// did (DESIGN-COMPUTE §37.9's confirms).
+func (self *scrubShare) checked(ctx context.Context, list *RedactionList, vault Id, values map[string]*RedactionEntry,
+	applied []*scrubShareValue, holders []scrubHolder) ([]*scrubShareValue, error) {
+	id := self.record.writer.sidecarId
+	unchecked := map[string]*RedactionEntry{}
+	if !slices.ContainsFunc(holders, func(holder scrubHolder) bool { return holder.id == id && holder.admin }) {
+		for valueId, entry := range values {
+			value := self.values[valueId]
+			if value == nil || !slices.Contains(applied, value) || !slices.Contains(value.writerIds, id) {
+				continue
+			}
+			if _, confirmed := self.confirms.confirmed(id, value); !confirmed {
+				unchecked[valueId] = entry
+			}
+		}
+	}
+	if len(unchecked) == 0 {
+		self.check = nil
+		return applied, nil
+	}
+	if self.check == nil {
+		self.check = &scrubRewrite{record: self.record, vault: vault}
+	}
+	standing, err := self.check.standing(ctx, list, unchecked)
+	return slices.DeleteFunc(applied, func(value *scrubShareValue) bool {
+		valueId := hex.EncodeToString(value.head.body.GetValueHmac())
+		return standing[valueId] || err != nil && unchecked[valueId] != nil
+	}), err
+}
+
 // Rewrites the vault's history of values where that is this device's turn, and says so once a scan left nothing.
 func (self *scrubShare) rewriteHistory(ctx context.Context, list *RedactionList, vault Id, values map[string]*RedactionEntry,
 	redacted map[string]*scrubShareValue, holders []scrubHolder) error {
@@ -768,7 +941,7 @@ func (self *scrubShare) rewriteHistory(ctx context.Context, list *RedactionList,
 	now := writer.clock.Now()
 	var newest *scrubShareVersion
 	uncovered := map[string][]Id{}
-	// when the last thing the vault waits for the rewrite of was said, and when the oldest finished scan was
+	// when the last thing the vault waits for the rewrite of was said, and up to when the oldest finished scan read
 	waitedMillis, sinceMillis := int64(0), int64(-1)
 	for id, entry := range values {
 		value := redacted[id]
@@ -784,7 +957,7 @@ func (self *scrubShare) rewriteHistory(ctx context.Context, list *RedactionList,
 		swept := int64(0)
 		for _, decisionId := range value.redactIds {
 			for _, sweep := range self.confirms.sweeps[decisionId] {
-				swept = max(swept, sweep.pushTimeMillis)
+				swept = max(swept, sweep.readMillis)
 			}
 		}
 		if sinceMillis < 0 || swept < sinceMillis {
@@ -838,8 +1011,7 @@ func (self *scrubShare) rewriteHistory(ctx context.Context, list *RedactionList,
 			clean[device] = last
 		}
 	}
-	auth := writer.auth()
-	result, err := self.rewrite.run(ctx, list, values, max(sinceMillis, 0), clean, func(sidecarId Id) bool { return scrubEnclave(auth, sidecarId) })
+	result, err := self.rewrite.run(ctx, list, values, max(sinceMillis, 0), clean)
 	self.left = map[string]int{}
 	for id, left := range result.left {
 		self.left[id] = len(left)
@@ -881,6 +1053,8 @@ func (self *scrubShare) sweep(ctx context.Context, vault Id, redacted map[string
 		}
 		return encoded
 	}
+	// a scan may take hours, or sleep with its device: what others pushed meanwhile is not read
+	readMs := min(self.syncedAt.UnixMilli(), result.readMillis)
 	sweeps := []*protocol.RedactionSweep{}
 	for _, id := range slices.Sorted(maps.Keys(uncovered)) {
 		value, confirmIds := redacted[id], uncovered[id]
@@ -893,7 +1067,7 @@ func (self *scrubShare) sweep(ctx context.Context, vault Id, redacted map[string
 		for _, chunk := range chunks {
 			sweeps = append(sweeps, &protocol.RedactionSweep{
 				DecisionId: value.head.entryId.Bytes(), ConfirmIds: raw(confirmIds), ErasureIds: raw(chunk),
-				PlaceCount: uint32(placeCount), ReasoningCount: uint32(reasoningCount),
+				PlaceCount: uint32(placeCount), ReasoningCount: uint32(reasoningCount), ReadMs: readMs,
 			})
 		}
 	}

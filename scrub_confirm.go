@@ -8,11 +8,14 @@
 //	           revoked or removed meanwhile is a holder no more, so nothing waits on it
 //	decisions  a device confirms one version that redacts a value once its own list has it and what it shows is
 //	           redrawn. All it sealed before that comes before the confirmation in its own chain, and what it seals
-//	           after is masked. An enclave holds no list, so it confirms no decision
-//	erasures   a holder confirms each erasure of a redaction once its reader dropped the bodies it names
+//	           after is masked. An enclave confirms like any device: it holds the list, and decides nothing of it
+//	erasures   a holder confirms each erasure of a redaction once its reader dropped the bodies it names. One that a
+//	           sweep names and its reader took no word of, as a removed device's from before this one's log, it
+//	           confirms once it read the vault whole after that sweep: the keys were gone before it, so no body opened
 //	sweeps     the device that rewrites history says, for each value, which confirmations it had read when a whole scan
-//	           found the value nowhere, which erasures were not yet confirmed by all, and how many entries it was in
-//	done       a sweep covers a confirmation of every device, and every holder confirmed every erasure the value's
+//	           found the value nowhere, which erasures were not yet confirmed by all, and how many entries it was in.
+//	           Only one that could rewrite the vault when it was pushed counts
+//	done       a sweep covers a confirmation of every holder, and every holder confirmed every erasure the value's
 //	           sweeps name. A device that comes to the person's later confirms like any other
 
 package sidecar
@@ -29,8 +32,6 @@ import (
 // One device or enclave that holds the history a redaction rewrites.
 type scrubHolder struct {
 	id Id
-	// an enclave of the person's agents, which holds bodies and no list
-	enclave bool
 	// it may erase in the vault, so it can rewrite its history
 	admin bool
 }
@@ -42,8 +43,8 @@ type scrubSweep struct {
 	placeCount int
 	// the entries of the value's runs that a provider's encrypted reasoning went from
 	reasoningCount int
-	// evs's time for the push that held it
-	pushTimeMillis int64
+	// all that was pushed before it was read, by evs's time: 0 where its device said nothing of it
+	readMillis int64
 }
 
 // What the vault's confirmations say.
@@ -57,6 +58,8 @@ type scrubConfirms struct {
 	sweeps map[Id][]*scrubSweep
 	// every erasure a redaction made that this device's reader applied, in read order
 	redactions []Id
+	// the other erasures the sweeps name
+	unread []Id
 }
 
 // One confirmation of a decision.
@@ -67,8 +70,9 @@ type scrubConfirm struct {
 }
 
 // The confirmations and the redactions' erasures among entries, the vault's kinds 44 and 36 as its reader verified
-// them. enclave says whether a writer is one, whose sweeps count for nothing: it rewrites no history.
-func scrubConfirmFold(entries []*RecordReadEntry, enclave func(sidecarId Id) bool) *scrubConfirms {
+// them. rewrites says whether an entry's writer could rewrite the vault's history when it was pushed: any other one's
+// sweeps count for nothing.
+func scrubConfirmFold(entries []*RecordReadEntry, rewrites func(entry *RecordReadEntry) bool) *scrubConfirms {
 	confirms := &scrubConfirms{decisions: map[Id]map[Id]scrubConfirm{}, erasures: map[Id]map[Id]bool{}, sweeps: map[Id][]*scrubSweep{}}
 	for _, entry := range entries {
 		if entry.Header == nil || entry.Header.Header == nil || entry.State != RecordEntryLive || entry.BodyInvalid {
@@ -105,22 +109,30 @@ func scrubConfirmFold(entries []*RecordReadEntry, enclave func(sidecarId Id) boo
 			for _, id := range body.GetErasureIds() {
 				confirms.erasures[writerId][Id(id)] = true
 			}
-			if enclave(writerId) {
+			if len(body.GetSweeps()) == 0 || !rewrites(entry) {
 				continue
 			}
 			for _, row := range body.GetSweeps() {
-				sweep := &scrubSweep{confirmIds: map[Id]bool{}, placeCount: int(row.GetPlaceCount()), reasoningCount: int(row.GetReasoningCount()), pushTimeMillis: entry.PushTimeMillis}
+				sweep := &scrubSweep{
+					confirmIds: map[Id]bool{}, placeCount: int(row.GetPlaceCount()), reasoningCount: int(row.GetReasoningCount()),
+					// no scan read past its own word
+					readMillis: min(row.GetReadMs(), entry.PushTimeMillis),
+				}
 				for _, id := range row.GetConfirmIds() {
 					sweep.confirmIds[Id(id)] = true
 				}
 				for _, id := range row.GetErasureIds() {
 					sweep.erasureIds = append(sweep.erasureIds, Id(id))
+					if !slices.Contains(confirms.unread, Id(id)) {
+						confirms.unread = append(confirms.unread, Id(id))
+					}
 				}
 				decisionId := Id(row.GetDecisionId())
 				confirms.sweeps[decisionId] = append(confirms.sweeps[decisionId], sweep)
 			}
 		}
 	}
+	confirms.unread = slices.DeleteFunc(confirms.unread, func(id Id) bool { return slices.Contains(confirms.redactions, id) })
 	return confirms
 }
 
@@ -139,9 +151,6 @@ func (self *scrubConfirms) confirmed(device Id, value *scrubShareValue) (scrubCo
 func (self *scrubConfirms) confirmsOf(value *scrubShareValue, holders []scrubHolder) ([]Id, bool) {
 	ids, all := []Id{}, true
 	for _, holder := range holders {
-		if holder.enclave {
-			continue
-		}
 		confirm, ok := self.confirmed(holder.id, value)
 		if !ok {
 			all = false
@@ -167,11 +176,16 @@ func (self *scrubConfirms) covered(value *scrubShareValue, ids []Id) bool {
 	return false
 }
 
+// Whether a whole scan for value ended since its last round began.
+func (self *scrubConfirms) swept(value *scrubShareValue) bool {
+	return slices.ContainsFunc(value.redactIds, func(id Id) bool { return len(self.sweeps[id]) != 0 })
+}
+
 // How far value's redaction came among holders.
 func (self *scrubConfirms) progress(value *scrubShareValue, holders []scrubHolder) *RedactionProgress {
 	progress := &RedactionProgress{DeviceCount: len(holders)}
 	owed := map[Id]bool{}
-	for _, decisionId := range value.redactIds {
+	for _, decisionId := range slices.Concat(value.pastIds, value.redactIds) {
 		for _, sweep := range self.sweeps[decisionId] {
 			progress.PlaceCount = max(progress.PlaceCount, sweep.placeCount)
 			progress.ReasoningCount = max(progress.ReasoningCount, sweep.reasoningCount)
@@ -181,11 +195,8 @@ func (self *scrubConfirms) progress(value *scrubShareValue, holders []scrubHolde
 		}
 	}
 	for _, holder := range holders {
-		waits := false
-		if !holder.enclave {
-			_, confirmed := self.confirmed(holder.id, value)
-			waits = !confirmed
-		}
+		_, confirmed := self.confirmed(holder.id, value)
+		waits := !confirmed
 		for erasureId := range owed {
 			waits = waits || !self.erasures[holder.id][erasureId]
 		}
@@ -211,8 +222,9 @@ func (self *scrubConfirms) unconfirmed(holders []scrubHolder) []Id {
 }
 
 // What the holder id has still to confirm: one version that redacts each value of applied it has confirmed none of, and
-// each erasure a redaction made. Nil for nothing; at most a body's caps, the rest at the next pass.
-func (self *scrubConfirms) owes(id Id, applied []*scrubShareValue) *protocol.RedactionConfirmBody {
+// each erasure a redaction made, those of unread among them. Nil for nothing; at most a body's caps, the rest at the
+// next pass.
+func (self *scrubConfirms) owes(id Id, applied []*scrubShareValue, unread []Id) *protocol.RedactionConfirmBody {
 	limit := DefaultRecordBodySettings().RedactionConfirmCount
 	body := &protocol.RedactionConfirmBody{}
 	for _, value := range applied {
@@ -220,7 +232,7 @@ func (self *scrubConfirms) owes(id Id, applied []*scrubShareValue) *protocol.Red
 			body.DecisionIds = append(body.DecisionIds, value.redactIds[0].Bytes())
 		}
 	}
-	for _, erasureId := range self.redactions {
+	for _, erasureId := range slices.Concat(self.redactions, unread) {
 		if !self.erasures[id][erasureId] && len(body.ErasureIds) < limit {
 			body.ErasureIds = append(body.ErasureIds, erasureId.Bytes())
 		}

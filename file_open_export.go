@@ -5,7 +5,9 @@ package sidecar
 
 import (
 	"encoding/hex"
+	"errors"
 	"path"
+	"slices"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -17,10 +19,14 @@ type fileExportTicket struct {
 	action string
 	link   *protocol.FileLink
 	vault  Id
+	// What the platform did with the copy, once it said so, until the
+	// person's record holds it.
+	owed *FileDestination
 }
 
 // The handoff owns its own bytes. An empty file is an empty base64
-// string on JSON surfaces. No second picker can displace the first.
+// string on JSON surfaces. No second picker can displace the first, nor
+// can a second copy leave before the record holds the first.
 func (self *fileOpenSession) prepareExport(current *fileEditorVersion, action string, link *protocol.FileLink, vault Id) (*FileExportData, error) {
 	if self.export != nil {
 		return nil, ErrFileEditorBusy
@@ -31,12 +37,28 @@ func (self *fileOpenSession) prepareExport(current *fileEditorVersion, action st
 	return &FileExportData{Ticket: ticket, Name: path.Base(current.path), Content: append([]byte{}, current.data...), Version: current.token, Warning: FileExportWarning}, nil
 }
 
-// Ignore stale responses without ever consuming a later handoff.
-func (self *fileOpenSession) takeExport(id string) *fileExportTicket {
-	if self.export == nil || self.export.id != id {
-		return nil
-	}
+// Ends the handoff that id names. A stale response never consumes a later
+// one. A copy the platform took stays owed to the record until record has
+// it, so a failure there is made good at the next attempt.
+func (self *fileOpenSession) endExport(id string, destination *FileDestination, record func(*fileExportTicket) error) error {
 	active := self.export
-	self.export = nil
-	return active
+	if active == nil || active.id != id {
+		return ErrFileExportCanceled
+	}
+	if active.owed == nil {
+		kinds := []string{"folder", "download"}
+		if active.action == "share" {
+			kinds = append(kinds, "share")
+		}
+		if destination == nil || !slices.Contains(kinds, destination.Kind) {
+			self.export = nil
+			return ErrFileExportCanceled
+		}
+		active.owed = destination
+	}
+	err := record(active)
+	if err == nil || errors.Is(err, ErrFileExportCanceled) {
+		self.export = nil
+	}
+	return err
 }

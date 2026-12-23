@@ -44,6 +44,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -99,6 +100,9 @@ var (
 	ErrRedactionHistoryLeft = errors.New("redaction: earlier history still holds a redacted value")
 	// An answer that is neither redact nor keep.
 	ErrRedactionAnswer = errors.New("redaction: an answer is redact or keep")
+	// The person decides on their own devices: a tagged sidecar holds no list of theirs, or follows it as their agents'
+	// enclave does (RedactionList.follow).
+	ErrRedactionsTagged = errors.New("redaction: a tagged sidecar decides nothing of a person's redaction list; every match they have not kept is redacted there")
 )
 
 // Where the redactor met a value: the run, where it knows one, and the place, such as prompt or tool_result.
@@ -170,6 +174,8 @@ type RedactionEntry struct {
 	// a scan of earlier history met it there as written, so a rule that redacted it at first sight redacts more than
 	// what comes
 	InHistory bool `json:"in_history,omitempty"`
+	// when a scan last met a redacted value there, until a version of this device's says so to the others
+	HistoryMs int64 `json:"history_ms,omitempty"`
 }
 
 // Whether the entry's card recommends Redact: a vendor format's, and ur's own (§37.7's choices row).
@@ -257,8 +263,14 @@ type RedactionPreview struct {
 	Listed RedactionState `json:"listed,omitempty"`
 	// true when every local body in the current vault could be checked
 	PlacesCounted bool `json:"places_counted"`
-	PlaceCount    int  `json:"place_count,omitempty"`
-	RunCount      int  `json:"run_count,omitempty"`
+	// the record's entries that hold it
+	PlaceCount int `json:"place_count,omitempty"`
+	// Where it stands, as the question counts it (Found): each run that holds it, however often, each of the person's
+	// memory's notes and each thread, then each entry that is of neither.
+	RunCount    int `json:"run_count,omitempty"`
+	MemoryCount int `json:"memory_count,omitempty"`
+	ThreadCount int `json:"thread_count,omitempty"`
+	OtherCount  int `json:"other_count,omitempty"`
 	// A sample of matching places, never the matched text.
 	Places []RedactionPlace `json:"places,omitempty"`
 	// Prior disclosures whose export filters include a matching entry, or whose packet names one.
@@ -409,6 +421,8 @@ type RedactionList struct {
 	settings *ScrubSettings
 	clock    Clock
 	random   io.Reader
+	// see follow
+	following atomic.Bool
 
 	stateLock sync.Mutex
 	loaded    bool
@@ -758,6 +772,14 @@ func (self *RedactionList) settleWithLock(value []byte, now time.Time) *Redactio
 	return found
 }
 
+// Whether this list only follows what the person's devices decided, as on their agents' enclave (DESIGN-COMPUTE §37.6):
+// a value the person redacts is its marker there too, one they keep goes as written, and every other match is redacted
+// at seal, as on any tagged sidecar (§37.5's tagged row). It asks nothing, remembers no value of its own, refuses every
+// decision, and never makes or writes the shared key's record.
+func (self *RedactionList) follow(follows bool) {
+	self.following.Store(follows)
+}
+
 // The marker for value under the newest epoch.
 func (self *RedactionList) markerWithLock(rule string, value []byte) string {
 	sum := redactionMac(self.newestWithLock().Key, value)
@@ -779,8 +801,8 @@ func (self *RedactionList) considerWithLock(candidate *scrubCandidate, where *Re
 		entry = candidate.entry
 	}
 	if entry == nil {
-		if self.settings.ListEntryCount <= len(self.entries) {
-			// past the cap nothing new is remembered: redacted at seal, failing closed, and ur's formats always
+		if self.following.Load() || self.settings.ListEntryCount <= len(self.entries) {
+			// here, or past the cap, nothing new is remembered: redacted at seal, failing closed, and ur's formats always
 			return !live || candidate.class == ScrubClassAlways, marker, nil
 		}
 		entry = self.newEntryWithLock(candidate, where, now)
@@ -802,7 +824,7 @@ func (self *RedactionList) considerWithLock(candidate *scrubCandidate, where *Re
 	if live {
 		return false, marker, entry
 	}
-	return !self.settings.KeepNewValuesUntilAnswered, marker, entry
+	return self.following.Load() || !self.settings.KeepNewValuesUntilAnswered, marker, entry
 }
 
 // A new entry for candidate: redact by rule for ur's formats, asked and in its run's ask for every other.
@@ -942,6 +964,10 @@ func scrubStandsAlone(data []byte, start int, end int) bool {
 // Hashes the values of the secret-named variables in environment, NAME=VALUE lines, at a session's start, so they are
 // matched exactly for this process's life (§37.5's exact row). Only their lengths, fingerprints and HMACs are kept.
 func (self *RedactionList) NoteVariables(environment []string) error {
+	if self.following.Load() {
+		// a tagged sidecar's environment is not the person's
+		return nil
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if err := self.loadWithLock(); err != nil {
@@ -1080,6 +1106,9 @@ func (self *RedactionList) Decide(decisions []*RedactionDecision) (*RedactionDec
 
 // Decide, before anyone is told.
 func (self *RedactionList) decide(decisions []*RedactionDecision) (*RedactionDecided, error) {
+	if self.following.Load() {
+		return nil, ErrRedactionsTagged
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if err := self.loadWithLock(); err != nil {
@@ -1171,6 +1200,9 @@ func (self *RedactionList) Drop(askId string) (*RedactionDecided, error) {
 
 // Drop, before anyone is told.
 func (self *RedactionList) drop(askId string) (*RedactionDecided, error) {
+	if self.following.Load() {
+		return nil, ErrRedactionsTagged
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if err := self.loadWithLock(); err != nil {
@@ -1323,6 +1355,9 @@ func (self *RedactionList) tellRedacted() {
 
 // Redact, before anyone is told.
 func (self *RedactionList) redact(value []byte) (*RedactionDecided, error) {
+	if self.following.Load() {
+		return nil, ErrRedactionsTagged
+	}
 	if len(value) == 0 {
 		return nil, errors.New("redaction: there is nothing to redact")
 	}
@@ -1392,6 +1427,9 @@ func (self *RedactionList) noteSentWithLock(entries []*RedactionEntry, sentTo *R
 // Starts a new epoch of K_r after a suspected leak (§37.6's epochs row): new entries take it, and each old epoch's key
 // stays to match the entries made under it.
 func (self *RedactionList) Rotate() error {
+	if self.following.Load() {
+		return ErrRedactionsTagged
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if err := self.loadWithLock(); err != nil {

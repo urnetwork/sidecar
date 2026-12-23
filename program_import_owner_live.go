@@ -61,6 +61,8 @@ type programImportObservation struct {
 	silent bool
 	// The guest holds this device's runtime link.
 	bound bool
+	// It is ready and holds no device's runtime link, so it takes no turn.
+	unlinked bool
 	// How long it has had no turn and nobody attached, nil where it has either or does not say.
 	idle *time.Duration
 }
@@ -362,7 +364,7 @@ func (self *programImportFacts) state(receipt *ProgramImportProgress) (*programI
 		}
 		b.AgentId = a.Id
 		state.runId, state.session, state.agentName = a.Run, a.Run, a.Name
-		state.commands = maps.Clone(observed.commands)
+		state.commands, state.unlinked = maps.Clone(observed.commands), observed.unlinked
 	case protocol.EnclaveState_ENCLAVE_STATE_STOPPING:
 		b.Phase = "stopping"
 	case protocol.EnclaveState_ENCLAVE_STATE_STOPPED:
@@ -847,7 +849,7 @@ func (self *programImportOwner) restoreStarted(ctx context.Context, b programImp
 	}
 	restored, err := self.provider.importRestore(ctx, next, b.Snapshot)
 	if err != nil {
-		return fail(ErrProgramImportChanged, "start")
+		return fail(ErrProgramImportChanged, importRestoreFailure(err))
 	}
 	if restored != b.Snapshot {
 		return fail(ErrProgramImportChanged, "snapshot")
@@ -866,6 +868,15 @@ func (self *programImportOwner) restoreStarted(ctx context.Context, b programImp
 		return fail(err, "start")
 	}
 	return nil
+}
+
+// What a refused restore is shown as (importFailure): its snapshot where that or its files are what failed, so its page
+// offers Set up again too, else its start (§43.9).
+func importRestoreFailure(err error) string {
+	if errors.Is(err, ErrProgramImportSnapshot) || errors.Is(err, ErrProgramImportSnapshotSize) {
+		return "snapshot"
+	}
+	return "start"
 }
 
 // Store one immutable checked proposal under the exact installed run.

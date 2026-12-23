@@ -279,6 +279,42 @@ func testListenersNextAsk(t *testing.T, asks chan testListenersAsked) testListen
 	}
 }
 
+// A list's time is written to the minute, so a Refresh in the minute of the host's last write must still show what the
+// host answered, whether or not the viewer had read that write; and a write of the same minute that lands after the
+// answer, such as a hide, stands over it.
+func TestListenersViewerRefreshShowsTheAnswerOfTheLastWritesMinute(t *testing.T) {
+	world := newTestListenersViewWorld(t)
+	minute := world.clock.Now().Truncate(time.Minute)
+	asker := &testListenersFakeAsker{t: t, settings: world.settings, updated: minute.Add(20 * time.Second), asks: make(chan testListenersAsked, 16)}
+	dumps := 0
+	viewer := testListenersAskingViewer(t, world, asker, &dumps)
+	requireListed := func(when string, ports ...uint32) {
+		t.Helper()
+		view, err := viewer.List(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if listed, _ := testListenersViewPorts(testListenersDeviceIn(t, view, world.desktop)); !slices.Equal(listed, ports) {
+			t.Fatalf("%s the desktop lists %v, want %v", when, listed, ports)
+		}
+	}
+	write := func(at time.Time, entries ...*protocol.ListenersEntry) {
+		world.files.write(world.desktop.SidecarId, world.desktop.SidecarId, world.file(world.desktop, at, 0, entries...))
+	}
+
+	write(minute.Add(10*time.Second), testListenersViewSocket(3000, "node"), testListenersViewSocket(5432, "postgres"))
+	if err := viewer.Refresh(t.Context(), world.desktop.SidecarId); err != nil {
+		t.Fatal(err)
+	}
+	requireListed("after a Refresh by a viewer that had not read the write,", 3000)
+	write(minute.Add(30*time.Second), testListenersViewSocket(8080, "docs"))
+	requireListed("once a later write of the minute landed,", 8080)
+	if err := viewer.Refresh(t.Context(), world.desktop.SidecarId); err != nil {
+		t.Fatal(err)
+	}
+	requireListed("after another Refresh,", 3000)
+}
+
 // §26.8's Refresh: one device asked, its own view too only where it is another of the viewer's person's devices or a
 // tagged one they sponsor; a refresh of this device dumps its own tables; a device the config does not hold is not
 // found; with no asker none is sent.

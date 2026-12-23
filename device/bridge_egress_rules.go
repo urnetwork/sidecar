@@ -165,8 +165,10 @@ type bridgePolicyState struct {
 	previousBlock           netip.Prefix
 	previousBlockDrainUntil time.Time
 	hostedAddrs             []netip.Addr
-	maps                    []*bridgePolicyMap
-	served                  []*bridgePolicyServed
+	// where device SSH alone is answered (BridgeRules.paired_ssh_address); invalid for none
+	pairedSshAddr netip.Addr
+	maps          []*bridgePolicyMap
+	served        []*bridgePolicyServed
 
 	// Only private direct SSH admission consults these tables. They never
 	// participate in service, alias, discovery or ordinary reach.
@@ -326,6 +328,9 @@ func newBridgePolicyState(input *BridgePolicyInput, generation uint64, settings 
 	}
 	for _, address := range rules.GetAddresses() {
 		self.hostedAddrs = append(self.hostedAddrs, bridgeRuleAddr(address))
+	}
+	if address := rules.GetPairedSshAddress(); address != 0 && (settings.DeviceSsh == nil || !settings.DeviceSsh.Agents) {
+		self.pairedSshAddr = bridgeRuleAddr(address)
 	}
 	for _, ruleMap := range rules.GetMaps() {
 		match, _ := bridgeRulePrefix(ruleMap.GetMatchPrefix())
@@ -700,6 +705,12 @@ func (self *bridgePolicyState) hosted(addr netip.Addr, now time.Time) bool {
 	return slices.Contains(self.hostedAddrs, addr) && !self.lapsedInPreviousBlock(addr, now)
 }
 
+// Whether device SSH is answered at the address at now: one of this host's, or the one it states to its paired devices
+// alone.
+func (self *bridgePolicyState) answersSsh(addr netip.Addr, now time.Time) bool {
+	return self.hosted(addr, now) || self.pairedSshAddr.IsValid() && addr == self.pairedSshAddr
+}
+
 // Whether the address may be this device's own, for rule 0.
 func (self *bridgePolicyState) localAddress(addr netip.Addr) bool {
 	if addr.IsLoopback() || addr.IsUnspecified() || !self.localAddrsKnown {
@@ -823,7 +834,7 @@ func (self *bridgePolicyState) resolve(
 	deviceSsh := settings.DeviceSsh
 	attach := deviceSsh != nil && profile == BridgePolicyProfileHost &&
 		flow.Protocol == connect.IpProtocolTcp && flow.To.Port() == BridgeDeviceSshPort &&
-		self.hosted(flow.To.Addr().Unmap(), now)
+		self.answersSsh(flow.To.Addr().Unmap(), now)
 	if attach && (mode != protocol.ProvideMode_Network || forwardDelegationId != nil ||
 		!flow.SourceSubjectSidecarHeld || flow.SourceSubject == (connect.Id{}) || flow.SourceNetwork != self.networkId ||
 		deviceSsh.Endpoint == nil) {

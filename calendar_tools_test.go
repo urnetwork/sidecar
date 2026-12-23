@@ -24,6 +24,8 @@ type testCalendarToolLinks struct {
 	stateLock sync.Mutex
 	entries   []*sidecar.CalendarLinkEntry
 	secrets   map[sidecar.Id]string
+	// what Open answers instead, where it is set
+	refused error
 }
 
 func (self *testCalendarToolLinks) List(ctx context.Context) ([]*sidecar.CalendarLinkEntry, error) {
@@ -35,6 +37,9 @@ func (self *testCalendarToolLinks) List(ctx context.Context) ([]*sidecar.Calenda
 func (self *testCalendarToolLinks) Open(ctx context.Context, repoId sidecar.Id) (*sidecar.CalendarLinkOpened, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.refused != nil {
+		return nil, self.refused
+	}
 	for _, entry := range self.entries {
 		if entry.RepoId == repoId {
 			return sidecar.NewCalendarLinkOpenedForTest(repoId, entry.Link.Clone(), []byte(self.secrets[repoId])), nil
@@ -185,6 +190,32 @@ func TestCalendarListModelFields(t *testing.T) {
 		if strings.Contains(result.Text, never) {
 			t.Errorf("the model reads %q", never)
 		}
+	}
+}
+
+// On a device that the link's secret is not sealed to, one admitted minutes ago or ur.io's page, the model is told that
+// the calendar is linked: "no_link" would have the person add the link they have. A link that is gone is no link.
+func TestCalendarListNamesALinkNotHere(t *testing.T) {
+	stand := newTestCalendarStand(t)
+	tools, links := stand.tools(nil)
+	for refused, want := range map[error]sidecar.CalendarErrorCode{
+		sidecar.ErrDeviceSealNoEntry: sidecar.CalendarCodeLinkNotHere, sidecar.ErrCalendarLinkNotFound: sidecar.CalendarCodeNoLink,
+	} {
+		links.refused = refused
+		result, err := tools.List(context.Background(), stand.env(&testCalendarRun{}, false), testCalendarListArgs(stand, ""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		listed := &sidecar.CalendarListResult{}
+		if err := json.Unmarshal(result.Details, listed); err != nil {
+			t.Fatal(err)
+		}
+		if len(listed.Calendars) != 1 || listed.Calendars[0].Error != want {
+			t.Errorf("a link that opens with %q is listed as %+v, want %s", refused, listed.Calendars, want)
+		}
+	}
+	if requests := stand.fake.Requests(); len(requests) != 0 {
+		t.Errorf("%d requests to the provider with no secret", len(requests))
 	}
 }
 

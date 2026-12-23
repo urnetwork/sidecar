@@ -28,6 +28,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
@@ -414,12 +415,11 @@ func (self *storageServiceTestGatedEngine) GateCache() *sidecar.AclGateCache {
 	return self.gate
 }
 
-// The gate evs and gkm judge every caller by holds each entry by the time its append is answered: a device that made a
-// repo is let into it at once, and one revoked is let into nothing. On this clock the gate's poll never comes.
-func TestStorageServiceGateHoldsEachEntryOnceAnswered(t *testing.T) {
-	world := newStorageServiceTestWorld()
-	log := sidecartest.NewConfigLogSuiteWorldFor(t.Context(), nil, world.networkId, sidecar.NewId(), sidecar.NewId())
-	world.clock = log.Clock()
+// Opens the world's store with a gate its evs and gkm judge every caller by, and answers a check that the gate holds
+// the log at a version. On this clock the gate's poll never comes.
+func (self *storageServiceTestWorld) openGated(t *testing.T) (*sidecar.StorageService, func(version uint64)) {
+	t.Helper()
+	world := self
 	world.osClock = newStorageTestOsClock(world.clock)
 	engines := &storageServiceTestEngines{}
 	args := world.args(engines)
@@ -438,13 +438,22 @@ func TestStorageServiceGateHoldsEachEntryOnceAnswered(t *testing.T) {
 		service.Close()
 		gate.CloseAndWait()
 	})
-	requireVersion := func(version uint64) {
+	return service, func(version uint64) {
 		t.Helper()
 		snapshot, status := gate.State(world.networkId)
 		if status != sidecar.AclGateLoaded || snapshot.Pin.GetVersion() != version {
 			t.Fatalf("the gate is at %v, status %d, once the log answered %d", snapshot, status, version)
 		}
 	}
+}
+
+// The gate evs and gkm judge every caller by holds each entry by the time its append is answered: a device that made a
+// repo is let into it at once, and one revoked is let into nothing.
+func TestStorageServiceGateHoldsEachEntryOnceAnswered(t *testing.T) {
+	world := newStorageServiceTestWorld()
+	log := sidecartest.NewConfigLogSuiteWorldFor(t.Context(), nil, world.networkId, sidecar.NewId(), sidecar.NewId())
+	world.clock = log.Clock()
+	service, requireVersion := world.openGated(t)
 	sequencer := sidecartest.ConfigSequencerAdmission{Core: service.ConfigSequencer()}
 	if err := log.Start(sequencer); err != nil {
 		t.Fatal(err)
@@ -455,6 +464,69 @@ func TestStorageServiceGateHoldsEachEntryOnceAnswered(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireVersion(pin.GetVersion())
+}
+
+// The gate holds a log another store gave this one by the time it is taken, the entries that store appended among them:
+// the repos that follow it hold statements signed at those, which the gate would refuse until its next poll.
+func TestStorageServiceGateHoldsALogOnceTaken(t *testing.T) {
+	ctx := t.Context()
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	blobs := func() sidecar.BlobCluster {
+		cluster, err := sidecartest.NewFakeBlobs(clock, nil, nil, nil).FirstCluster()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cluster
+	}
+	fixture, err := sidecartest.NewConfigLogAdoptFixture(ctx, blobs(), sidecartest.NewConfigLogFixtureSequencer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handed, err := fixture.Handoff()
+	if err != nil {
+		t.Fatal(err)
+	}
+	world := newStorageServiceTestWorld()
+	world.networkId, world.clock = fixture.World.NetworkId(), fixture.World.Clock()
+	id, otherId := world.networkId, sidecar.NewId()
+	service, requireVersion := world.openGated(t)
+	log := fixture.Projection
+	taken, err := service.ConfigSequencer().VerifyConfigHandoff(log.SignedGenesis, log.Entries, log.Rows, fixture.Pushes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.ConfigSequencer().WriteRun(ctx, id, taken); err != nil {
+		t.Fatal(err)
+	}
+	requireVersion(handed.Tip().GetVersion())
+
+	// the log goes on at another device's store, and comes back
+	if _, err := service.ConfigSequencer().StopMoved(ctx, id, otherId); err != nil {
+		t.Fatal(err)
+	}
+	other := sidecartest.NewConfigLogFixtureSequencer(fixture.World.Clock(), blobs(), &sidecartest.ConfigLogMemoryControl{}, nil)
+	if err := other.WriteRun(ctx, id, handed); err != nil {
+		t.Fatal(err)
+	}
+	later, err := other.AppendTick(ctx, id, &bridge.ApiTick{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := other.Read(ctx, id, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := service.ConfigSequencer().VerifyConfigHandoff(page.SignedGenesis, page.Entries, page.Rows, fixture.Pushes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.ConfigSequencer().TakeRunBack(ctx, id, run, otherId); err != nil {
+		t.Fatal(err)
+	}
+	if later.GetVersion() <= handed.Tip().GetVersion() {
+		t.Fatalf("the other store's log ended at %d, after %d", later.GetVersion(), handed.Tip().GetVersion())
+	}
+	requireVersion(later.GetVersion())
 }
 
 // A second store, while a migration runs, opens beside the first in <network_id>-<g8>, with its own lock and its own

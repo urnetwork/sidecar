@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -433,6 +434,91 @@ func TestStorageComponentKeepsItsStoreFromAnUpgradeUntilItsMove(t *testing.T) {
 	}
 }
 
+// The network store's holder starts again, and api's limits come before the join's first pass and before the holder's
+// config is read: the device stays the network store's holder, and the store its clients use stays open.
+func TestStorageComponentKeepsTheNetworkStoreOverItsFirstLimitsAnswer(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	thisId := NewId()
+	first := newTestStorageSidecar(t, instance, thisId)
+	// the last limits answer finds an island, and only then does the network's log designate the device
+	first.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	first.setStorageHolderSource(func() (*Id, string, bool) { return &thisId, "nas", true })
+	component := newTestStorageComponent(t, first, false)
+	first.leg = &sidecarConnectLeg{sidecar: first, components: []SidecarComponent{component}}
+	component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: first.log})
+	if component.Service() == nil {
+		t.Fatal("the network store did not open")
+	}
+	component.Close()
+
+	localPro := &QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: 0}}
+	for _, limits := range []*QuotaLimits{{Tier: storageTierCommunity}, localPro} {
+		func() {
+			restarted := newTestStorageSidecar(t, instance, thisId)
+			again := newTestStorageComponent(t, restarted, false)
+			defer again.Close()
+			restarted.leg = &sidecarConnectLeg{sidecar: restarted, components: []SidecarComponent{again}}
+			again.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: restarted.log})
+			service := again.Service()
+			if service == nil {
+				t.Fatalf("%s: the network store did not open after a restart", limits.Tier)
+			}
+			if mode, holderId, _ := restarted.storageModeAndHolder(); mode != StorageModeNetwork || holderId == nil || *holderId != thisId {
+				t.Errorf("%s: before the limits the mode is %s, held by %v", limits.Tier, mode, holderId)
+			}
+			restarted.setStorageLimits(limits)
+			again.reconcile()
+			if again.Service() != service {
+				t.Errorf("%s: the first limits answer closed the store its clients use", limits.Tier)
+			}
+			if inUse := restarted.RefreshCurrentStore(); !storageCurrentTestIs(inUse, StorageModeNetwork, &thisId) {
+				t.Errorf("%s: after the first limits answer InUse is %+v", limits.Tier, inUse)
+			}
+		}()
+	}
+
+	// the limits come before anything read the store in use
+	early := newTestStorageSidecar(t, instance, thisId)
+	early.installStorageJoinHolder()
+	early.setStorageLimits(localPro)
+	if mode, holderId, _ := early.storageModeAndHolder(); mode != StorageModeNetwork || holderId == nil || *holderId != thisId {
+		t.Fatalf("before the store in use is read the mode is %s, held by %v", mode, holderId)
+	}
+}
+
+// Two limits answers meet, as an ending generation's and the next one's do: the second leaves the store to the first,
+// which is opening it, and waits for nothing.
+func TestStorageComponentOpensItsStoreOnceForTwoLimitsAnswers(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	sidecar := newTestStorageSidecar(t, instance, NewId())
+	logger := &testLineLogger{}
+	sidecar.log = logger
+	sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	component := newTestStorageComponent(t, sidecar, false)
+	opening, open, openings := make(chan struct{}), make(chan struct{}), 0
+	component.engines = func(host *ServiceHost) (HttpEngine, HttpEngine, error) {
+		openings++
+		if openings == 1 {
+			close(opening)
+			<-open
+		}
+		return hostHttpEngine{}, hostHttpEngine{}, nil
+	}
+	var answers sync.WaitGroup
+	answers.Go(func() { component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: logger}) })
+	<-opening
+	// returns while the first still opens the store, as a job that the first's close would wait for must
+	component.reconcile()
+	close(open)
+	answers.Wait()
+	if component.Service() == nil || openings != 1 {
+		t.Fatalf("the store stands %t after %d openings", component.Service() != nil, openings)
+	}
+	if text := logger.text(); strings.Contains(text, "did not open") {
+		t.Fatalf("the second answer met the first's lock:\n%s", text)
+	}
+}
+
 // D-PROTO-25's restricted sessions follow the mode at each Opened and each limits answer: on for an island and for a
 // network store another device holds, off for Pro and Team; nothing is set while the instance is locked, and the
 // component a host's settings make takes the Sidecar's switch exactly where the build has one.
@@ -585,4 +671,90 @@ func TestStorageComponentIsActiveWhileAStreamIsOpen(t *testing.T) {
 	if !active.Active() {
 		t.Error("not active with a stream open")
 	}
+}
+
+// An app's island runs its jobs from its open, before any generation and off the network: with the person's cap set, its
+// files are counted, which the history's own caps wait for (§11.13.1's work row, §11.13's session caps).
+func TestStorageComponentCountsAnAppsIsland(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	thisId := NewId()
+	sidecar := newTestStorageSidecar(t, instance, thisId)
+	// the app runs
+	sidecar.ctx = t.Context()
+	if err := sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
+		record.LastMode, record.LastHolderId = string(StorageModeIsland), &thisId
+		record.CapSet, record.CapByteCount = true, 1<<20
+	}); err != nil {
+		t.Fatal(err)
+	}
+	component := newTestStorageComponent(t, sidecar, true)
+	component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log})
+	service := component.Service()
+	if service == nil {
+		t.Fatal("the app's island did not open")
+	}
+	deadline := time.Now().Add(sidecarTestTimeout)
+	for {
+		status, err := service.Status()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status.StoreCounted {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the app's island never counts its files: %+v", status)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// The jobs stop with the app role's generation when the app leaves the foreground and go on with the next one.
+func TestStorageComponentPausesAnAppsJobsWithTheApp(t *testing.T) {
+	local, _, _, clock := openForegroundTestSidecar(t, SidecarForegroundSettings{ForegroundOnly: true, PauseGrace: time.Second})
+	tasks := NewStorageTasks(t.Context(), clock, DefaultStorageTasksSettings())
+	tasks.SetInUse(false)
+	component := &storageComponent{sidecar: local, appHost: true, service: &StorageService{tasks: tasks}}
+	awaitInUse := func(want bool, when string) {
+		t.Helper()
+		deadline := time.Now().Add(sidecarTestTimeout)
+		for {
+			tasks.stateLock.Lock()
+			inUse := tasks.inUse
+			tasks.stateLock.Unlock()
+			if inUse == want {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s the jobs may run: %t", when, inUse)
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+	generationCtx, endGeneration := context.WithCancel(t.Context())
+	defer endGeneration()
+	if err := component.Attach(&SidecarEnv{Ctx: generationCtx, SidecarApi: local.sidecarApi}); err != nil {
+		t.Fatal(err)
+	}
+	awaitInUse(true, "with the app open")
+
+	local.SetForeground(false)
+	clock.Advance(2 * time.Second)
+	endGeneration()
+	awaitInUse(false, "with the app in the background past its grace")
+
+	local.SetForeground(true)
+	deadline := time.Now().Add(sidecarTestTimeout)
+	for local.ForegroundPaused() {
+		if time.Now().After(deadline) {
+			t.Fatal("the app came back and stays paused")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	nextCtx, endNext := context.WithCancel(t.Context())
+	defer endNext()
+	if err := component.Attach(&SidecarEnv{Ctx: nextCtx, SidecarApi: local.sidecarApi}); err != nil {
+		t.Fatal(err)
+	}
+	awaitInUse(true, "with the app back")
 }

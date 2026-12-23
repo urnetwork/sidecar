@@ -71,6 +71,11 @@ func (self *Sidecar) proposeStoreUpgrade(ctx context.Context, engine *StorageMig
 		return nil, nil
 	}
 	held, err := self.sidecarApi.ReadConfigProjection(ctx, 0)
+	var refused *SidecarApiError
+	if errors.As(err, &refused) && refused.localStore() {
+		// a log that a device's store keeps since before the plan: api holds none until this move brings it
+		held, err = &ConfigProjection{}, nil
+	}
 	if err != nil {
 		// api did not say: the next answer asks again
 		return nil, nil
@@ -164,26 +169,29 @@ func storageMigrationWholeReposFrom(state *ConfigState, sidecarId Id, now time.T
 	return repos, nil
 }
 
-// The store of another device's this device still uses though the tier names the hosted one, whose holder does not
-// answer: it may have moved up. False for any other.
-func (self *Sidecar) silentStoreBeforeUpgrade() (StorageStoreRef, bool) {
+// The store of another device's this device still uses though the tier names the hosted one, and how long its holder
+// has not answered: it may have moved up. Nil for any other, or one whose holder answers.
+func (self *Sidecar) silentStoreBeforeUpgrade() (StorageStoreRef, *time.Duration) {
 	if !self.storageModeKnown() || !storageRefHosted(self.currentStoreRef()) || self.sidecarApi == nil {
-		return StorageStoreRef{}, false
+		return StorageStoreRef{}, nil
 	}
 	inUse, initialized := self.storageJoinInUse()
 	identity := self.currentIdentity()
 	if !initialized || identity == nil || inUse.Mode != StorageModeNetwork || inUse.HolderId == nil ||
 		*inUse.HolderId == identity.SidecarId || len(inUse.GenesisSha256) != sha256.Size {
-		return StorageStoreRef{}, false
+		return StorageStoreRef{}, nil
 	}
 	remote := self.storageRemoteInUse()
-	return inUse, remote != nil && !remote.reachable()
+	if remote == nil {
+		return StorageStoreRef{}, nil
+	}
+	return inUse, remote.silentFor()
 }
 
 // Has this device follow a store another device held up to the hosted store (the file header's follow row).
 func (self *Sidecar) followStoreUpgrade(ctx context.Context) error {
-	inUse, silent := self.silentStoreBeforeUpgrade()
-	if !silent {
+	inUse, silentFor := self.silentStoreBeforeUpgrade()
+	if silentFor == nil {
 		return nil
 	}
 	held, err := self.sidecarApi.ReadConfigProjection(ctx, 0)

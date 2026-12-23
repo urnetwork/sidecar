@@ -64,6 +64,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -97,8 +98,9 @@ func init() {
 		tracker.stateLock.Lock()
 		inUse := tracker.inUse.clone()
 		tracker.stateLock.Unlock()
-		return sidecar.joinedStorageAnchor(inUse)
+		return sidecar.storageLogAnchor(inUse)
 	}
+	joinedStoreAnchorOf = (*Sidecar).joinedStorageAnchor
 	checkJoinedStoreFollower = checkStorageJoinFollower
 	keepJoinedStoreFloor = newStorageJoinFloorKeeper
 	noteJoinedStoreState = (*SidecarConfigFollower).noteJoinedStoreState
@@ -595,7 +597,8 @@ func (self *storageJoin) markWithLock(genesisSha256 [sha256.Size]byte) {
 	}
 }
 
-// Installs the join's holder source where none is set (setStorageHolderSource), once.
+// Installs the join's holder source where none is set (setStorageHolderSource), once: as the storage component opens, and
+// at the first pass on a host without one.
 func (self *Sidecar) installStorageJoinHolder() {
 	join := self.storageJoin()
 	join.stateLock.Lock()
@@ -657,6 +660,12 @@ func (self *Sidecar) storageJoinHolder() (*Id, string, bool) {
 	}
 	thisId := identity.SidecarId
 	inUse, initialized := self.storageJoinInUse()
+	if !initialized {
+		// the store in use the record keeps, which the first read takes
+		if record, err := self.storageStateRecord(); err == nil && record.StoreInUse != nil {
+			inUse, initialized = StorageStoreRef(*record.StoreInUse).clone(), true
+		}
+	}
 	state, _ := self.verifiedConfigState()
 	answer := func(holderId Id) (*Id, string, bool) {
 		id := holderId
@@ -817,12 +826,19 @@ func (self *Sidecar) storageJoinPass(ctx context.Context) time.Duration {
 			return wait
 		}
 		// A store another device held says where it went only while that device answers.
-		if _, silent := self.silentStoreBeforeUpgrade(); silent {
-			if err := self.followStoreUpgrade(ctx); err != nil && ctx.Err() == nil {
+		if _, silentFor := self.silentStoreBeforeUpgrade(); silentFor != nil {
+			defaults := DefaultSidecarStorageSettings()
+			least := cmp.Or(max(settings.HolderRetryInterval, 0), defaults.HolderRetryInterval)
+			most := max(least, cmp.Or(max(settings.HolderRetryMaxInterval, 0), defaults.HolderRetryMaxInterval))
+			readCtx, cancel := context.WithTimeout(ctx, least)
+			err := self.followStoreUpgrade(readCtx)
+			cancel()
+			if err != nil && ctx.Err() == nil {
 				self.log.Infof("[storage]whether the store of a device that is away moved up is not known yet: %s", err)
 			}
-			if _, silent := self.silentStoreBeforeUpgrade(); silent {
-				return join.nextRetry(settings, interval)
+			if _, silentFor := self.silentStoreBeforeUpgrade(); silentFor != nil {
+				// by how long it has been away, so no other wake puts the next look off
+				return min(max(least, *silentFor), most, interval)
 			}
 		}
 		join.resetRetry()
@@ -1602,7 +1618,7 @@ func (self *Sidecar) storageJoinLogSettings() *ConfigLogSettings {
 	if follower := self.ConfigFollower(); follower != nil {
 		return follower.logSettings()
 	}
-	settings := DefaultConfigLogSettings()
+	settings := ConfigLogSettingsWithSpendCheck(nil)
 	settings.Log = self.log
 	return settings
 }

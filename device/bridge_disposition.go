@@ -176,8 +176,13 @@ func (self *bridgePolicyState) admission(profile BridgePolicyProfile, at time.Ti
 			}
 		}
 		if allowAll || 0 < len(dialAtoms) {
-			// one tag an address, so an address's end closes its flows alone
-			for _, addr := range hostedAddrs {
+			// one tag an address, so an address's end closes its flows alone; a session at the address stated to paired
+			// devices alone stays as the device claims that address, whose tag is the same
+			answered := hostedAddrs
+			if self.pairedSshAddr.IsValid() {
+				answered = append(slices.Clone(hostedAddrs), self.pairedSshAddr)
+			}
+			for _, addr := range answered {
 				ruleId := bridgeHostedRuleId(addr)
 				add(ruleId[:], slices.Concat([]string{"hosted:" + addr.String()}, dialAtoms, allowAllAtoms)...)
 			}

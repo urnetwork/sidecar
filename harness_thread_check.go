@@ -68,10 +68,16 @@ type harnessThreadGathered struct {
 	waiting []*harnessQuestionWait
 }
 
+// Whether the run's end is read for what it leaves open. Not a measured agent's: its room is removed with all it did,
+// the evaluation alone reads its answer, and hundreds of them would each list the person's threads (§41.19).
+func (self *harnessAgent) checksThreads() bool {
+	return self.harness.threads != nil && !self.template.isMeasured()
+}
+
 // At the run's natural end: true where it delivered the strong harness's one follow-up, so the run takes another turn.
 func (self *harnessAgent) threadsEndCheck(ctx context.Context, newMessages *[]*HarnessPiMessage) bool {
 	threads := self.harness.threads
-	if threads == nil || ctx.Err() != nil {
+	if !self.checksThreads() || ctx.Err() != nil {
 		return false
 	}
 	settings := threads.store.Settings()
@@ -110,7 +116,7 @@ func (self *harnessAgent) filesThreads() bool {
 // What agent_end lists: the natural end's check, or for a run that ended otherwise, a check now that files at once.
 func (self *harnessAgent) threadsLeftOpen(newMessages []*HarnessPiMessage, end *harnessRunEnd) []*HarnessThreadView {
 	threads := self.harness.threads
-	if threads == nil {
+	if !self.checksThreads() {
 		return nil
 	}
 	switch end.stopReason {

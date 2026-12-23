@@ -21,6 +21,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -266,7 +267,10 @@ func (self *Subprotocol) startStreamOpen(ctx context.Context, peerId connect.Id,
 
 	barrierKey := peerId.String()
 	testHookBarrier("stream.open.before", barrierKey)
-	sendErr := self.sendEnvelopeAcked(peerId, stream.envelope(protocol.MessageType_STREAM_OPEN, body), stream.ackFunction(time.Time{}), remaining, stream.opts...)
+	// connect holds the send until it has a session with the peer, so it ends with ctx: a dialer that gives a listener
+	// that is gone 5 s would otherwise wait out remaining, and have no time left for its next ticket (D-SOCK-6)
+	opts := append(slices.Clone(stream.opts), connect.Ctx(ctx))
+	sendErr := self.sendEnvelopeAcked(peerId, stream.envelope(protocol.MessageType_STREAM_OPEN, body), stream.ackFunction(time.Time{}), remaining, opts...)
 	testHookBarrier("stream.open.after", barrierKey)
 	if sendErr != nil {
 		stream.endLocal(protocol.StreamResetCode_RST_TRANSFER_FAILED)

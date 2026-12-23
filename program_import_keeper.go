@@ -150,8 +150,14 @@ func (self *programImportKeeper) pass(ctx context.Context) (bool, error) {
 	return waking, errors.Join(failures...)
 }
 
-// The name of this device's import whose enclave is enclaveId, where it is stopped and may start, else empty.
-func (self *programImportKeeper) stoppedImport(ctx context.Context, enclaveId Id) string {
+// Whether enclave, as a card of its agent names it, is the import's: the one with the tag of the import's enclave alone.
+func (self *ProgramImportReference) runsIn(enclave *AgentsEnclave) bool {
+	enclaveId, err := ParseId(self.Enclave)
+	return err == nil && slices.Contains(enclave.TagIds, EnclaveIdTagAtom(enclaveId))
+}
+
+// The name of this device's import that runs in enclave, where it is stopped and may start, else empty.
+func (self *programImportKeeper) stoppedImport(ctx context.Context, enclave *AgentsEnclave) string {
 	ctx, cancel := context.WithTimeout(ctx, self.settings.CheckTimeout)
 	defer cancel()
 	owner, items, err := self.installed(ctx)
@@ -159,7 +165,7 @@ func (self *programImportKeeper) stoppedImport(ctx context.Context, enclaveId Id
 		return ""
 	}
 	for _, item := range items {
-		if item.Reference.Enclave != enclaveId.String() {
+		if !item.Reference.runsIn(enclave) {
 			continue
 		}
 		state, _, err := owner.keptState(ctx, item)

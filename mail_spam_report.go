@@ -492,6 +492,13 @@ func (self *MailClient) reportSpamToProvider(ctx context.Context, ref MailMessag
 		return MailSpamReportStateFailed, nil
 	}
 	defer message.Close()
+	if err := self.mailSpamReportSendable(message, entry); errors.Is(err, ErrSmtpAssemble) {
+		// octets no mail server takes, a bare CR among them: said now, before the person is asked, not by a send that fails
+		return MailSpamReportStateRefused, nil
+	} else if err != nil {
+		self.log.Warningf("[mail]a spam report to a provider was not read back")
+		return MailSpamReportStateFailed, nil
+	}
 	testHookBarrier("mail.spam_report.provider.before", "")
 	sent, err := self.SubmitMessage(ctx, &MailSubmitArgs{Source: message, Recipients: []string{recipient}})
 	testHookBarrier("mail.spam_report.provider.after", "")
@@ -518,6 +525,24 @@ func (self *MailClient) reportSpamToProvider(ctx context.Context, ref MailMessag
 	}
 	self.noteSpamReported(ctx, ref, MailLabelReportedProvider)
 	return MailSpamReportStateReported, nil
+}
+
+// Whether the report can go as mail: §14.6's assembly of it, made and dropped. ErrSmtpAssemble where it cannot.
+func (self *MailClient) mailSpamReportSendable(message BlobSource, entry *protocol.IndexEntry) error {
+	_, domain, _ := strings.Cut(dnsAsciiLower(entry.GetAddress()), "@")
+	declared, err := mailSendDeclareMessageId(message, MailOutboxMessageId(Id{}, domain))
+	if err != nil {
+		return err
+	}
+	wire, err := AssembleSmtpMessage(&SmtpAssembleArgs{
+		Source: declared, Store: self.store, Budget: self.newBlobBudget(), HeaderFromDomain: domain, MessageIdDomain: domain,
+		Now: self.clock.Now(), Settings: self.smtpSenderSettings(),
+	})
+	if err != nil {
+		return err
+	}
+	wire.Close()
+	return nil
 }
 
 // Leaves label on the message, which keeps every device from sending the same report again. A label that did not write
@@ -547,7 +572,6 @@ func (self *MailClient) noteSpamReported(ctx context.Context, ref MailMessageRef
 // verdict's time, so the report made twice is one message.
 func mailSpamReportMessage(entry *protocol.IndexEntry, verdictMillis uint64, recipient string, report *mailSpamReport) io.Reader {
 	from := dnsAsciiLower(entry.GetAddress())
-	_, domain, _ := strings.Cut(from, "@")
 	name := hex.EncodeToString(report.sha256[:])
 	boundary := mailSpamReportBoundaryPrefix + name[:32]
 	encoding := "7bit"
@@ -561,7 +585,6 @@ func mailSpamReportMessage(entry *protocol.IndexEntry, verdictMillis uint64, rec
 		"To: " + recipient + "\r\n" +
 		"Subject: Spam report\r\n" +
 		"Date: " + date(verdictMillis) + "\r\n" +
-		"Message-ID: <" + mailSpamReportBoundaryPrefix + name + "@" + domain + ">\r\n" +
 		"MIME-Version: 1.0\r\n" +
 		"Content-Type: multipart/report; report-type=feedback-report;\r\n\tboundary=\"" + boundary + "\"\r\n" +
 		"\r\n" +

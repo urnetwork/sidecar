@@ -60,6 +60,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -455,9 +458,10 @@ func (self *AclGateCache) load(network *aclGateNetwork) error {
 			defer network.stateLock.Unlock()
 			return network.floor
 		}()
-		log, err = restoreConfigLogRowsOnly(logSettings, &ConfigRetained{SignedGenesis: genesis, Entries: entries}, rowsSource, floor, &networkId)
+		coldSettings := aclGateColdSettings(logSettings, entries, nil)
+		log, err = restoreConfigLogRowsOnly(coldSettings, &ConfigRetained{SignedGenesis: genesis, Entries: entries}, rowsSource, floor, &networkId)
 		if err != nil {
-			if errors.Is(err, ErrConfigRunRefused) || errors.Is(err, ErrConfigBelowPin) || errors.Is(err, ErrConfigFork) {
+			if !aclGateReadEnded(err) && (errors.Is(err, ErrConfigRunRefused) || errors.Is(err, ErrConfigBelowPin) || errors.Is(err, ErrConfigFork)) {
 				return self.alarm(networkId, err)
 			}
 			return self.loadFailed(networkId, "cold start", err)
@@ -483,7 +487,7 @@ func (self *AclGateCache) load(network *aclGateNetwork) error {
 			// verified pin until a signed base and its entire tail verify.
 			retained := &ConfigRetained{SignedGenesis: log.signedGenesis, Entries: entries}
 			var restored *ConfigLog
-			restored, err = restoreConfigLogRowsOnly(logSettings, retained, rowsSource, log.Pin(), &networkId)
+			restored, err = restoreConfigLogRowsOnly(aclGateColdSettings(logSettings, entries, log), retained, rowsSource, log.Pin(), &networkId)
 			if err == nil {
 				log = restored
 				network.stateLock.Lock()
@@ -492,7 +496,7 @@ func (self *AclGateCache) load(network *aclGateNetwork) error {
 			}
 		}
 		if err != nil {
-			if errors.Is(err, ErrConfigRunRefused) || errors.Is(err, ErrConfigFork) {
+			if !aclGateReadEnded(err) && (errors.Is(err, ErrConfigRunRefused) || errors.Is(err, ErrConfigFork)) {
 				loadErr = self.alarm(networkId, err)
 			} else {
 				loadErr = self.loadFailed(networkId, "run", err)
@@ -511,6 +515,55 @@ func (self *AclGateCache) load(network *aclGateNetwork) error {
 		return err
 	}
 	return loadErr
+}
+
+// A copy of settings for a log that starts cold at the newest base of entries, whose rows name each signing key by its
+// hash alone (D-TEAM-44): its store holds the keys the entries carry, those before the base included, and the keys of
+// held, the log it replaces, nil for none. Without them this gate alone would refuse every statement of a device
+// admitted before that base, a grant it activates or a decision it signs. A store finds a key by its hash, so an entry
+// can add none a row does not name. A key whose entry retention took before a cold start is still not found. Settings
+// that name a store keep it.
+func aclGateColdSettings(settings *ConfigLogSettings, entries [][]byte, held *ConfigLog) *ConfigLogSettings {
+	if settings.SigningKeys != nil {
+		return settings
+	}
+	coldSettings := *settings
+	if held != nil {
+		coldSettings.SigningKeys = held.State().signingKeys
+	}
+	if coldSettings.SigningKeys == nil {
+		coldSettings.SigningKeys = newConfigSigningKeyStore(nil)
+	}
+	keep := func(body proto.Message) {
+		// bytes that are no key are refused here, as the statement carrying them is where it applies
+		switch body := body.(type) {
+		case *protocol.SidecarAdmit:
+			_, _ = coldSettings.SigningKeys.Keep(body.GetIdentityPublicKey())
+		case *protocol.Delegation:
+			_, _ = coldSettings.SigningKeys.Keep(body.GetPubkey())
+		}
+	}
+	for _, entryBytes := range entries {
+		entry := &bridge.AuthEntry{}
+		if proto.Unmarshal(entryBytes, entry) != nil || entry.GetKind() != bridge.AuthEntryKindStatement {
+			continue
+		}
+		statement, err := configParseStatementUnverified(entry)
+		if err != nil {
+			continue
+		}
+		keep(statement.body)
+		// a change k members sign is the proposal's statement
+		if proposal, ok := statement.body.(*protocol.AuthorityProposal); ok {
+			signedType := bridge.SignedType(proposal.GetStatementType())
+			if purpose, ok := ConfigStatementPurpose(signedType); ok {
+				if body, err := ParseConfigStatement(purpose, signedType, proposal.GetStatement()); err == nil {
+					keep(body)
+				}
+			}
+		}
+	}
+	return &coldSettings
 }
 
 // Installs a state's snapshot, never one at or below what the network holds, then the network's sidecars in the
@@ -572,6 +625,12 @@ func (self *AclGateCache) loadFailed(networkId Id, step string, err error) error
 	self.loadFailureCount.Add(1)
 	self.log.Warningf("[acl_gate]%s load failed at its %s: %v", networkId, step, err)
 	return err
+}
+
+// Whether err is a read that the gate's close or LoadTimeout ended. The replay names any rows it could not read a fork,
+// and one that ended early says nothing of the log.
+func aclGateReadEnded(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
 // A run the chain check refused, a lower n or a fork, while the old state keeps serving: err, alarmed.

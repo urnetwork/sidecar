@@ -162,6 +162,34 @@ func (self *templatePullHost) Head(ctx context.Context, branch string) (string, 
 	return head.String(), nil
 }
 
+// The pull requests open from a branch of the repository itself. The host filters by the head's owner alone, so each is
+// held to the branch and the repository again.
+func (self *templatePullHost) pulls(ctx context.Context, branch string) ([]*templateHostPullPage, error) {
+	owner, _, _ := strings.Cut(self.host.Name, "/")
+	query := threadHostPage(1, self.args.settings.HostPageCount)
+	query.Set("state", "open")
+	query.Set("head", owner+":"+branch)
+	pulls := []*templateHostPullPage{}
+	if _, err := self.host.Get(ctx, "/pulls", query, &pulls); err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(pulls, func(pull *templateHostPullPage) bool {
+		return pull == nil || pull.State != "open" || pull.Head.Ref != branch || pull.Head.Repo == nil || !strings.EqualFold(pull.Head.Repo.FullName, self.host.Name)
+	}), nil
+}
+
+// See templatePublishHost.
+func (self *templatePullHost) Open(ctx context.Context, branch string) (string, error) {
+	if self.host == nil {
+		return "", errTemplateNoHost
+	}
+	pulls, err := self.pulls(ctx, branch)
+	if err != nil || len(pulls) != 1 {
+		return "", err
+	}
+	return strconv.Itoa(pulls[0].Number), nil
+}
+
 // A pull request as its own page gives it, with the id GraphQL knows it by.
 type templateHostPullPage struct {
 	threadHostPull
@@ -218,51 +246,78 @@ func templateCiStatus(state string) (bool, bool) {
 	return false, true
 }
 
-// See templatePublishHost.
+// See templatePublishHost. A list the connection may not read, and one with more pages than a run reads, count as still
+// going: a red check could stand in what wasn't read.
 func (self *templatePullHost) Checks(ctx context.Context, head string) (int, bool, bool, error) {
 	if self.host == nil {
 		return 0, false, false, errTemplateNoHost
 	}
 	failed, count, going := 0, 0, false
-	statuses := struct {
-		Statuses []struct {
-			State  string `json:"state"`
-			Status string `json:"status"`
-		} `json:"statuses"`
-	}{}
-	if _, err := self.host.Get(ctx, "/commits/"+head+"/status", threadHostPage(1, self.args.settings.HostPageCount), &statuses); err != nil && !threadHostRefused(err) {
+	unread, err := self.ciPages(func(page url.Values) (int, bool, error) {
+		statuses := struct {
+			Statuses []struct {
+				State  string `json:"state"`
+				Status string `json:"status"`
+			} `json:"statuses"`
+		}{}
+		more, err := self.host.Get(ctx, "/commits/"+head+"/status", page, &statuses)
+		for _, status := range statuses.Statuses {
+			count++
+			red, open := templateCiStatus(cmp.Or(status.State, status.Status))
+			if red {
+				failed++
+			}
+			going = going || open
+		}
+		return len(statuses.Statuses), more, err
+	})
+	if err != nil {
 		return 0, false, false, err
 	}
-	for _, status := range statuses.Statuses {
-		count++
-		red, open := templateCiStatus(cmp.Or(status.State, status.Status))
-		if red {
-			failed++
-		}
-		going = going || open
-	}
+	going = going || unread
 	if !self.host.checkRuns {
 		return failed, going, count != 0, nil
 	}
-	runs := struct {
-		CheckRuns []struct {
-			Status     string `json:"status"`
-			Conclusion string `json:"conclusion"`
-		} `json:"check_runs"`
-	}{}
-	if _, err := self.host.Get(ctx, "/commits/"+head+"/check-runs", threadHostPage(1, self.args.settings.HostPageCount), &runs); err != nil && !threadHostRefused(err) {
+	unread, err = self.ciPages(func(page url.Values) (int, bool, error) {
+		runs := struct {
+			CheckRuns []struct {
+				Status     string `json:"status"`
+				Conclusion string `json:"conclusion"`
+			} `json:"check_runs"`
+		}{}
+		more, err := self.host.Get(ctx, "/commits/"+head+"/check-runs", page, &runs)
+		for _, run := range runs.CheckRuns {
+			count++
+			switch {
+			case run.Status != "completed":
+				going = true
+			case !slices.Contains([]string{"success", "neutral", "skipped"}, run.Conclusion):
+				failed++
+			}
+		}
+		return len(runs.CheckRuns), more, err
+	})
+	if err != nil {
 		return 0, false, false, err
 	}
-	for _, run := range runs.CheckRuns {
-		count++
+	return failed, going || unread, count != 0, nil
+}
+
+// Reads each page of one of a commit's lists, and says whether something of it stays unread.
+func (self *templatePullHost) ciPages(read func(page url.Values) (int, bool, error)) (bool, error) {
+	settings := self.args.settings
+	for page := 1; page <= max(settings.HostHeadPageCount, 1); page++ {
+		count, more, err := read(threadHostPage(page, settings.HostPageCount))
 		switch {
-		case run.Status != "completed":
-			going = true
-		case !slices.Contains([]string{"success", "neutral", "skipped"}, run.Conclusion):
-			failed++
+		case threadHostRefused(err):
+			return true, nil
+		case err != nil:
+			return false, err
+		case !more || count == 0:
+			return false, nil
 		}
 	}
-	return failed, going, count != 0, nil
+	return true, nil
 }
 
 // A request as the policy, the connection's switches and the signed rules judge it now, refused unless they list it as a
@@ -361,18 +416,11 @@ func (self *templatePull) Read(ctx context.Context, p programPullProposal) (*pro
 	view.Pushed = view.Head == p.NewHead
 	// the new head follows the old one, or starts a branch: the Harness built it so
 	view.FastForward = view.Head == p.OldHead
-	owner, _, _ := strings.Cut(host.host.Name, "/")
-	query := threadHostPage(1, host.args.settings.HostPageCount)
-	query.Set("state", "open")
-	query.Set("head", owner+":"+p.Branch)
-	pulls := []*templateHostPullPage{}
-	if _, err := host.host.Get(ctx, "/pulls", query, &pulls); err != nil {
+	pulls, err := host.pulls(ctx, p.Branch)
+	if err != nil {
 		return nil, err
 	}
 	for _, pull := range pulls {
-		if pull.State != "open" || pull.Head.Ref != p.Branch || pull.Head.Repo == nil || !strings.EqualFold(pull.Head.Repo.FullName, host.host.Name) {
-			continue
-		}
 		if view.OpenPull != "" || pull.Base.Ref != p.Target {
 			view.Uncertain = true
 		}
@@ -481,21 +529,16 @@ func templatePullOfSummary(summary string) (*programPullProposal, error) {
 
 // See templatePublishHost.
 func (self *templatePullHost) Deliver(ctx context.Context, args *templateDeliverArgs) (*templateDelivered, error) {
-	if self.host == nil || self.remote == nil {
-		return nil, errTemplateNoHost
-	}
-	member := self.args.member
-	secrets, err := member.SecretMatcher()
+	approvals, err := self.approvals()
 	if err != nil {
 		return nil, err
 	}
-	gate, err := member.ApprovalGate()
-	if err != nil {
-		return nil, err
-	}
-	if gate == nil || gate.args.SidecarId != self.args.owner.DeviceId || member.authorizePolicy(SidecarActionServiceWrite) != nil {
-		return nil, errTemplateNoHost
-	}
+	return self.deliver(ctx, args, approvals)
+}
+
+// Deliver under the approvals it asks.
+func (self *templatePullHost) deliver(ctx context.Context, args *templateDeliverArgs, approvals *templatePullApprovals) (*templateDelivered, error) {
+	gate, secrets := approvals.gate, approvals.secrets
 	pull := &templatePull{host: self, args: args, proposal: args.proposal.clone(), clock: gate.args.Clock}
 	if _, err := self.readyEffect(ctx, templateReadyNode); err == nil {
 		pull.proposal.Ready = true
@@ -505,14 +548,22 @@ func (self *templatePullHost) Deliver(ctx context.Context, args *templateDeliver
 		return nil, err
 	}
 	if SafetySecretHolds(summary, secrets) || SafetySecretHolds(args.difference, secrets) {
-		return nil, errProgramPullParked
+		return nil, errTemplateSecret
+	}
+	delivered, request, err := self.asked(ctx, gate, pull, summary)
+	if err != nil || delivered != nil {
+		return delivered, err
 	}
 	// the request's id is the ledger's to give, and the review binds it
 	staged := pull.proposal.clone()
 	staged.Request = NewId()
-	first, err := staged.review(ctx, pull, secrets)
-	if err != nil {
+	first, err := pull.review(ctx, staged, secrets, request != nil)
+	switch {
+	case errors.Is(err, errProgramPullParked), threadHostRefused(err):
 		return nil, errors.Join(errTemplateNoHost, err)
+	case err != nil:
+		// the host didn't answer, which says nothing about the connection
+		return nil, err
 	}
 	stored, err := ParseStoredCanonicalAction(first.action)
 	if err != nil {
@@ -521,7 +572,7 @@ func (self *templatePullHost) Deliver(ctx context.Context, args *templateDeliver
 	// one pause for both questions, on the schedule's clock
 	ends := clockOrReal(self.args.clock).Now().Add(self.args.pauseLimit)
 	if args.review != nil {
-		if err := self.overReview(ctx, gate, args, stored, ends, member.Authorize); err != nil {
+		if err := self.overReview(ctx, gate, args, stored, ends, approvals.authorize); err != nil {
 			return nil, err
 		}
 	}
@@ -529,14 +580,16 @@ func (self *templatePullHost) Deliver(ctx context.Context, args *templateDeliver
 	if err != nil {
 		return nil, err
 	}
-	request, err := self.ask(ctx, gate, action)
-	if err != nil {
-		return nil, err
+	begun := request != nil
+	if !begun {
+		if request, err = self.ask(ctx, gate, action, ends); err != nil {
+			return nil, err
+		}
 	}
 	id := request.ApprovalId()
 	bound := pull.proposal.clone()
 	bound.Request = id
-	review, err := bound.review(ctx, pull, secrets)
+	review, err := pull.review(ctx, bound, secrets, begun)
 	if err != nil || !bytes.Equal(review.action, first.action) || !bytes.Equal(review.proposal.Action[:], request.Request.GetActionId()) {
 		return nil, errors.Join(errProgramPullParked, err)
 	}
@@ -561,18 +614,19 @@ func (self *templatePullHost) Deliver(ctx context.Context, args *templateDeliver
 	effect.expires = status.NotAfter
 	action.Effect = effect
 	action.mayReserve = func(approvalId Id) bool { return approvalId == id && ctx.Err() == nil }
-	if err := member.Authorize(ctx, action, nil); err != nil {
-		return nil, err
+	answered := &templateDelivered{Request: id}
+	if err := approvals.authorize(ctx, action, nil); err != nil {
+		return answered, err
 	}
 	if action.Outcome == nil || action.Outcome.State != ApprovalOutcomeDone || action.Outcome.Err != nil || !effect.consumed.Load() {
-		return nil, errProgramPullParked
+		return answered, errProgramPullParked
 	}
 	view, err := pull.Read(ctx, review.proposal.clone())
 	if err != nil {
-		return nil, err
+		return answered, err
 	}
 	if !view.Sent || view.OpenPull == "" {
-		return nil, errProgramPullParked
+		return answered, errProgramPullParked
 	}
 	return &templateDelivered{Pull: view.OpenPull, Request: id}, nil
 }
@@ -589,8 +643,14 @@ func templatePersonalAction(stored *StoredCanonicalAction, run Id, summary strin
 	return action, nil
 }
 
-// Files the request the person answers, exactly as this run made it.
-func (self *templatePullHost) ask(ctx context.Context, gate *ApprovalGate, action *SidecarAction) (*StoredApprovalRequest, error) {
+// Files the request the person answers, exactly as this run made it. It ends with the run's wait, on the approval's own
+// clock, so nobody is left to say yes to what no run would send any more.
+func (self *templatePullHost) ask(ctx context.Context, gate *ApprovalGate, action *SidecarAction, ends time.Time) (*StoredApprovalRequest, error) {
+	remaining := ends.Sub(clockOrReal(self.args.clock).Now())
+	if remaining < time.Millisecond {
+		return nil, errTemplateUnanswered
+	}
+	action.notAfter = gate.args.Clock.Now().Add(remaining)
 	request, err := gate.Router().FindOrFile(ctx, action)
 	if err != nil {
 		return nil, err
@@ -625,7 +685,7 @@ func (self *templatePullHost) overReview(ctx context.Context, gate *ApprovalGate
 	if err != nil {
 		return err
 	}
-	request, err := self.ask(ctx, gate, action)
+	request, err := self.ask(ctx, gate, action, ends)
 	if err != nil {
 		return err
 	}
@@ -669,9 +729,10 @@ func (self *templatePullHost) answered(ctx context.Context, gate *ApprovalGate, 
 			return err
 		}
 		switch status.State {
-		case ApprovalStatusApproved:
+		case ApprovalStatusApproved, ApprovalStatusUncertain:
+			// an uncertain use is this request's own, which its next try completes
 			return ctx.Err()
-		case ApprovalStatusDenied:
+		case ApprovalStatusDenied, ApprovalStatusCancelled:
 			return errTemplateDeclined
 		case ApprovalStatusPending:
 		case ApprovalStatusExpired:

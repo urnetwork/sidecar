@@ -140,6 +140,7 @@ func (self *Sidecar) HostProgramImportRoom(ctx context.Context, args ProgramImpo
 			self.webFetchEnclave() && modelEnclavePair(state, deviceId, identity.SidecarId, self.clock.Now())
 	}
 	args.Exits, args.Clock, args.Billing = NewProgramImportExits(self), self.clock, self.BindImportBilling
+	args.Grant = self.restoreContainerGrant
 	args.Holds = func() map[Id]uint64 {
 		ledger, err := self.BudgetLedger()
 		if err != nil {

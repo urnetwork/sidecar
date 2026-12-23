@@ -150,6 +150,12 @@ func redactMatchesIn(text []byte, withPii bool, publicDocumentKeys map[[2]int]bo
 			if start < 0 || start == end {
 				continue
 			}
+			if compiled.rule.sentenceEnd {
+				end = start + len(bytes.TrimRight(text[start:end], "."))
+				if start == end {
+					continue
+				}
+			}
 			secret := text[start:end]
 			if compiled.rule.id == "pii-email" && scrubUrlPasswordPrefix.Match(text[max(0, start-160):start]) {
 				// A connection string's password and host belong to the
@@ -267,7 +273,7 @@ func (self *Redactor) Rotate(random io.Reader) error {
 	return nil
 }
 
-// Attaches the person's redaction list, used while personal answers true: on the person's own devices and enclaves,
+// Attaches the person's redaction list, used while personal answers true: on the person's own devices and their agents' enclaves,
 // never on a tagged sidecar (DESIGN-COMPUTE §37.5's tagged row). A nil list detaches it.
 func (self *Redactor) SetList(list *RedactionList, personal func() bool) {
 	self.stateLock.Lock()

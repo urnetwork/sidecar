@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/netip"
@@ -214,6 +215,9 @@ type importRoomsTestWorld struct {
 	programs map[string]func(root string, spec *EnclaveContainerExec) int
 	ran      []string
 	setups   []*importRoomTestContainer
+	// The gateway grants a room asked for again, and what refuses them.
+	grants     []string
+	grantError error
 	// Whether the calling device is the import's person's.
 	mine bool
 	// The agents the enclave's calls were to be charged to, and what binding one answers.
@@ -390,6 +394,10 @@ func (self *importRoomsTestWorld) start(incarnation uint64) {
 		Refused: func(op string, err error) { self.t.Logf("the room refused %s: %v", op, err) },
 		Driver:  self.driver, Writes: self.writes, Clock: &self.clock, Egress: func() EnclaveEgressMode { return "auto" }, Holds: func() map[Id]uint64 { return map[Id]uint64{} },
 		Billing: func(agentId Id) error { return self.bill(agentId) },
+		Grant: func(ctx context.Context, harness string) error {
+			self.grants = append(self.grants, fmt.Sprintf("%s of incarnation %d after %d starts", harness, incarnation, len(self.driver.starts)))
+			return self.grantError
+		},
 		ReadVault: func(ctx context.Context, vaultId Id, path string, out io.Writer) error {
 			return self.vault.read(ctx, vaultId, path, 0, out)
 		},
@@ -611,6 +619,10 @@ func TestProgramImportRoomsRestore(t *testing.T) {
 	if next, err := world.rooms.importRestore(world.ctx, world.target, snapshot); err != nil || next != snapshot {
 		t.Fatal(next, err)
 	}
+	// setup's own install makes its incarnation's grant, and a later incarnation has none until its room asks
+	if !slices.Equal(world.grants, []string{"claude of incarnation 2 after 1 starts"}) {
+		t.Fatal("the gateway grants", world.grants)
+	}
 	if world.text("home/agent/tool") != "built" || !strings.Contains(world.text("work/pack/skills/draw/SKILL.md"), "Draw.\n") || len(world.driver.starts) != 2 {
 		t.Fatal("the restored files", len(world.driver.starts))
 	}
@@ -628,6 +640,22 @@ func TestProgramImportRoomsRestore(t *testing.T) {
 	}
 	if _, err := world.rooms.importReserve(world.ctx, world.claim); !errors.Is(err, ErrProgramImportChanged) {
 		t.Fatal("a removed import's enclave was taken up again", err)
+	}
+}
+
+// An import whose harness gets no gateway grant is not started, since not one of its turns would reach a model.
+func TestProgramImportRoomsRestoreWithoutGrant(t *testing.T) {
+	world := newImportRoomsTestWorld(t)
+	snapshot, _ := world.get()
+	world.room.Close()
+	world.start(2)
+	world.grantError = ErrHarnessConfigUnavailable
+	_, err := world.rooms.importRestore(world.ctx, world.target, snapshot)
+	if err == nil || len(world.driver.starts) != 1 || len(world.grants) != 1 {
+		t.Fatal(err, len(world.driver.starts), world.grants)
+	}
+	if failure := importRestoreFailure(err); failure != "start" {
+		t.Fatalf("shown as a failed %s: %v", failure, err)
 	}
 }
 
@@ -653,7 +681,7 @@ func TestProgramImportRoomsRestoreEnds(t *testing.T) {
 	<-entered
 	settings := DefaultProgramImportRoomsSettings()
 	clock.Advance(settings.ReachTimeout + settings.StepTimeout)
-	if err := <-answers; !errors.Is(err, ErrHarnessWaitDeadline) || !errors.Is(err, ErrProgramImportUnavailable) {
+	if err := <-answers; !errors.Is(err, ErrHarnessWaitDeadline) || !errors.Is(err, ErrProgramImportUnavailable) || importRestoreFailure(err) != "start" {
 		t.Fatalf("a restore its room never answered: %v", err)
 	}
 }
@@ -666,7 +694,7 @@ func TestProgramImportRoomsTamperedSnapshot(t *testing.T) {
 	world.vault.files[key][len(world.vault.files[key])/2] ^= 1
 	world.room.Close()
 	world.start(2)
-	if _, err := world.rooms.importRestore(world.ctx, world.target, snapshot); !errors.Is(err, ErrProgramImportSnapshot) {
+	if _, err := world.rooms.importRestore(world.ctx, world.target, snapshot); !errors.Is(err, ErrProgramImportSnapshot) || importRestoreFailure(err) != "snapshot" {
 		t.Fatal(err)
 	}
 	if entries, err := os.ReadDir(world.layer); err != nil || len(entries) != 0 || len(world.driver.starts) != 1 {
@@ -674,6 +702,25 @@ func TestProgramImportRoomsTamperedSnapshot(t *testing.T) {
 	}
 	if seen, err := world.rooms.importObservation(world.ctx, world.target, "2026-12"); err != nil || seen.restored || seen.agent.Name != "" {
 		t.Fatalf("%+v %v", seen, err)
+	}
+}
+
+// A snapshot whose files are not those the seal was made of starts nothing, and is what the page names.
+func TestProgramImportRoomsOtherSeal(t *testing.T) {
+	world := newImportRoomsTestWorld(t)
+	snapshot, _ := world.get()
+	record, err := world.rooms.record(world.target.EnclaveId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record.Seal = ProgramSha256{1}.String()
+	if err := world.rooms.save(record); err != nil {
+		t.Fatal(err)
+	}
+	world.room.Close()
+	world.start(2)
+	if _, err := world.rooms.importRestore(world.ctx, world.target, snapshot); importRestoreFailure(err) != "snapshot" || len(world.driver.starts) != 1 {
+		t.Fatal(err, len(world.driver.starts))
 	}
 }
 
@@ -774,6 +821,14 @@ func TestProgramImportRoomsRuntime(t *testing.T) {
 	binding := programImportBinding{EnclaveId: world.target.EnclaveId, Incarnation: 1}
 	paid := errors.New("the month is spent")
 	var refusal error
+	unlinked := func() bool {
+		t.Helper()
+		seen, err := world.rooms.importObservation(world.ctx, world.target, "2026-12")
+		if err != nil || !seen.restored {
+			t.Fatal(seen, err)
+		}
+		return seen.unlinked
+	}
 	payments := programImportPayments{check: func(context.Context) error { return refusal }, wake: func(context.Context, *programImportWake) error { return nil }}
 	settings := &ProgramSettings{importWrites: func() *ProgramImportWrites { return scope }}
 	if err := world.rooms.bindImportRuntime(world.ctx, binding, settings); !errors.Is(err, ErrProgramImportChanged) {
@@ -788,10 +843,16 @@ func TestProgramImportRoomsRuntime(t *testing.T) {
 		t.Fatal("a runtime was bound without the import's billing agent")
 	}
 	world.billing = nil
+	if !unlinked() {
+		t.Fatal("a ready room that takes no turn yet does not say so")
+	}
 	for range 2 {
 		if err := world.rooms.bindImportRuntime(world.ctx, binding, settings); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if unlinked() {
+		t.Fatal("a linked room says it takes no turn")
 	}
 	if !slices.Equal(world.billed, []Id{world.claim.agentId, world.claim.agentId}) {
 		t.Fatal("the enclave's calls were charged to", world.billed)
@@ -799,6 +860,9 @@ func TestProgramImportRoomsRuntime(t *testing.T) {
 	bound := member.ProgramImportWrites()
 	if bound == nil || bound.host == nil || bound.name != "sketch" || bound.entryId != entryId || bound.programId != programId || bound.enclaveId != world.target.EnclaveId {
 		t.Fatalf("%+v", bound)
+	}
+	if bound.owner == nil || !bound.owner(world.claim.agentId) {
+		t.Fatal("the room does not know which devices are its person's")
 	}
 	run, err := bound.host.CurrentImportRun(world.ctx)
 	if err != nil || *run != host.run {
@@ -864,8 +928,8 @@ func TestProgramImportWritesHolder(t *testing.T) {
 		t.Fatal("an unknown room does not refuse")
 	}
 	first, second := &importRoomTestHost{}, &importRoomTestHost{}
-	holder.bind("sketch", NewId(), NewId(), NewId(), NewId(), first)
-	holder.bind("sketch", NewId(), NewId(), NewId(), NewId(), second)
+	holder.bind("sketch", NewId(), NewId(), NewId(), NewId(), first, nil)
+	holder.bind("sketch", NewId(), NewId(), NewId(), NewId(), second, nil)
 	holder.unbind(first)
 	if scope := member.ProgramImportWrites(); scope == nil || scope.host != ProgramImportWriteHost(second) {
 		t.Fatal("an old link took the new one's scope")

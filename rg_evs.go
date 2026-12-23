@@ -30,6 +30,8 @@ type RgRepoReader interface {
 // current path again, including paths supplied by the stored listing.
 type RgRepo struct {
 	Remote EvsRepoRemote
+	// The same remote by its network's canonical id (EvsRepoIdUrl), which git takes for it too; empty for none.
+	IdUrl  string
 	Reader RgRepoReader
 	// An authorized marked node requires the private mark before any lookup.
 	Private bool
@@ -146,12 +148,11 @@ func (self *RgAccess) operand(text string) (*rgEvsRef, rgWalkOperand, error) {
 		if repo == nil || repo.Reader == nil || repo.Allow == nil || repo.Remote.Url == "" {
 			continue
 		}
-		rest, ok := strings.CutPrefix(text, repo.Remote.Url)
+		root, rest, ok := cutEvsRepoUrl(text, repo.Remote.Url, repo.IdUrl)
 		if !ok {
 			continue
 		}
 		ref := ""
-		root := repo.Remote.Url
 		if named, ok := strings.CutPrefix(rest, "@"); ok {
 			var inside string
 			ref, inside, _ = strings.Cut(named, "/")

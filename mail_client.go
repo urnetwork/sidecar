@@ -288,14 +288,16 @@ type MailClientArgs struct {
 
 // The mail on one device for one network. See the file header.
 type MailClient struct {
-	blocks    mailBlockCache
-	networkId Id
-	sidecarId Id
-	store     SidecarStore
-	secrets   SidecarSecrets
-	settings  *MailSettings
-	clock     Clock
-	log       Logger
+	blocks mailBlockCache
+	// holds one value while this device publishes its mailbox's block set (publishMailBlocksInTurn)
+	blockPublishTurn chan struct{}
+	networkId        Id
+	sidecarId        Id
+	store            SidecarStore
+	secrets          SidecarSecrets
+	settings         *MailSettings
+	clock            Clock
+	log              Logger
 	// the Sidecar the component binds from, nil for a client a host binds itself
 	sidecar *Sidecar
 	// rises at each message this device's ingest writes: IDLE's hint (mail_imap.go)
@@ -406,6 +408,7 @@ func NewMailClient(args *MailClientArgs) (*MailClient, error) {
 		log:                log,
 		imapHints:          NewMonitorValue(uint64(0)),
 		credentialInstalls: NewMonitorValue(uint64(0)),
+		blockPublishTurn:   make(chan struct{}, 1),
 		views:              map[Id]*MailView{},
 		imapStores:         map[Id]*MailImapStore{},
 		vaults:             map[Id]*MailVault{},
@@ -513,6 +516,15 @@ func (self *MailClient) bindWhen(binding *MailBinding, accept func(*MailBinding)
 		// so a restart reconciles a reserved send with no caller alive
 		self.registerOutboxLookup(copied.Gate)
 	}
+}
+
+// Has the component look now at what this device's own act changed in the group repos, landed whole or in part. evs
+// hints no device of its own push, and the group a device just made is its to ingest, so with no look before
+// CheckInterval nobody would read the group's first letters until then.
+func (self *MailClient) lookAgain() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.notifyWithLock()
 }
 
 // Wakes whoever waits on a change.
@@ -1250,6 +1262,7 @@ func (self *MailClient) createGroup(ctx context.Context, args *MailCreateGroupAr
 	if err != nil {
 		return nil, err
 	}
+	defer self.lookAgain()
 	return repos.FiledBy(fileStatement).CreateGroup(ctx, config, args)
 }
 
@@ -1280,6 +1293,7 @@ func (self *MailClient) addGroupMember(ctx context.Context, group string, expect
 	if err != nil {
 		return err
 	}
+	defer self.lookAgain()
 	return repos.FiledBy(fileStatement).addGroupMember(ctx, config, group, expectedGroupRepoId, memberId)
 }
 

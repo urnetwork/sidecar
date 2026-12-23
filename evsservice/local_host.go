@@ -29,6 +29,7 @@ func LocalEvsSettings(memoryByteCount int64) *LocalEvsHostSettings {
 	settings := DefaultEvsSettings()
 	cacheByteCount := max(0, memoryByteCount) / 4
 	settings.RecordCacheByteCount = min(settings.RecordCacheByteCount, cacheByteCount)
+	settings.ChangedPathsCacheByteCount = min(settings.ChangedPathsCacheByteCount, cacheByteCount)
 	settings.LogPageCacheByteCount = min(settings.LogPageCacheByteCount, cacheByteCount)
 	cacheCount := int(min(cacheByteCount/int64(settings.PriceBlockByteCount)/6, int64(math.MaxInt)))
 	settings.Place.CacheCount = min(settings.Place.CacheCount, cacheCount)
@@ -106,7 +107,8 @@ func NewLocalEvs(ctx context.Context, host *sidecar.ServiceHost, settings *Local
 	if _, ok := receipts.issuing(clock.Now()); !ok {
 		return nil, errors.New("local evs could not create a receipt key")
 	}
-	self := &LocalEvs{gate: sidecar.NewAclGateCache(ctx, sidecar.NewAclGateDirectSource(host.Redis, host.Blobs, settings.Gate), clock, settings.Gate)}
+	gateSettings := sidecar.StorageAclGateSettings(settings.Gate)
+	self := &LocalEvs{gate: sidecar.NewAclGateCache(ctx, sidecar.NewAclGateDirectSource(host.Redis, host.Blobs, gateSettings), clock, gateSettings)}
 	fail := func(err error) (*LocalEvs, error) {
 		self.Close()
 		return nil, err

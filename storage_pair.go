@@ -1961,18 +1961,43 @@ func (self *Sidecar) holdIslandPairingAdmit(ctx context.Context, peerId Id, peer
 	if err != nil {
 		return nil, err
 	}
-	return islandPairingHeldAct{held: held}, nil
+	return islandPairingHeldAct{sidecar: self, held: held}, nil
 }
 
 // A held act as the engine files it.
 type islandPairingHeldAct struct {
-	held *sidecarHeldAct
+	sidecar *Sidecar
+	held    *sidecarHeldAct
 }
 
-// Files the held admission: kept in the pending records, then posted to this island's log.
+// Files the held admission: kept in the pending records, then posted to this island's log, then waited for in this
+// device's own state, which the follower reads from the log.
 func (self islandPairingHeldAct) File(ctx context.Context) error {
-	_, err := self.held.File(ctx)
+	pins, err := self.held.File(ctx)
+	for _, pin := range pins {
+		self.sidecar.awaitFiledAdmission(ctx, pin)
+	}
 	return err
+}
+
+// Waits until this device's config holds the log up to pin, at most FiledAdmissionWait. The admission is filed whether
+// or not it comes in time, so a wait that ends early is only told.
+func (self *Sidecar) awaitFiledAdmission(ctx context.Context, pin *bridge.AuthPin) {
+	follower := self.ConfigFollower()
+	if follower == nil || pin == nil {
+		return
+	}
+	client := follower.Client()
+	if client == nil {
+		return
+	}
+	waitCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := self.clock.AfterFunc(self.storageSettings().Pairing.FiledAdmissionWait, cancel)
+	defer stop()
+	if _, err := client.WaitForPin(waitCtx, pin.GetVersion()); err != nil {
+		self.log.Infof("[config]a pairing's admission is filed at %d and not yet in this device's state: %s\n", pin.GetVersion(), err)
+	}
 }
 
 // Signs this island's SidecarRevoke{unpaired} after the required presence check, leaving filing to the journal.

@@ -356,6 +356,15 @@ type evsCall struct {
 // request can use the push retry count when the service is unavailable.
 type evsWritePlanningKey struct{}
 
+// The caller keeps what it could not write and says so, as the person's editor does ("Waits for the store"), so a
+// store that does not serve is its answer: its planning requests go again as often as a read's alone.
+type evsWriteKeptKey struct{}
+
+// The context of a write whose caller keeps it while the store is away (evsWriteKeptKey).
+func withEvsWriteKept(ctx context.Context) context.Context {
+	return context.WithValue(ctx, evsWriteKeptKey{}, struct{}{})
+}
+
 // A segment PUT's raw bytes, or a push part's or a path-map part's request, as a call streams them (owner decisions 814
 // and 815): their exact count, which the request's Content-Length states, and how to open a reader of the same bytes
 // from the first, which each attempt does, and the transport again for a retry of its own (http.Request.GetBody).
@@ -722,7 +731,7 @@ func (self *evsHttp) send(ctx context.Context, call *evsCall) (*evsHttpResponse,
 		}
 		retryCount := self.settings.ReadRetryCount
 		if evsError.Status == http.StatusServiceUnavailable && evsError.Code == protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE && !evsError.Recorded &&
-			ctx.Value(evsWritePlanningKey{}) != nil {
+			ctx.Value(evsWritePlanningKey{}) != nil && ctx.Value(evsWriteKeptKey{}) == nil {
 			retryCount = max(retryCount, self.settings.PushRetryCount)
 		}
 		if retryCount <= attempt {

@@ -137,24 +137,44 @@ type MailConfigAuthority interface {
 	// Whether a version signerSidecarId signed may change a record whose mailbox is mailboxRepoId: a consented
 	// device (§8.5) of the member who owns that mailbox, or for a group one of the group repo's admins (reading 15).
 	MayChangeRecord(signerSidecarId Id, mailboxRepoId Id) bool
+	// Whether a version whose push signerSidecarId signed at the log entry authPosition counts: MayChangeRecord now, or
+	// for a mailbox's a device since removed or lost that was its owner's consented device at that entry
+	// (AclState.ConsentedForBeforeRemoval). So a label a lost phone burned stays burned once the phone is out.
+	ChangedRecord(signerSidecarId Id, mailboxRepoId Id, authPosition uint64) bool
 }
 
-// MailConfigAuthority over the installed AclEngine.
-//
-// A later version is judged at the installed state, not at its push's own pin: EvsHistoryVersion carries no pin
-// yet, so a version a device signed while consented and since revoked counts for nothing here, and the record reads
-// as it stood before it. That errs toward the record's earlier state, never toward another mailbox; judging each
-// version at its pin is the review phase's (it needs the pin from History).
+// MailConfigAuthority over the installed AclEngine. A group's version is judged at the installed state alone, whose
+// admin rows keep no history: one a former admin signed counts for nothing, and the record reads as it stood before.
 type MailConfigAclAuthority struct {
 	Engine *AclEngine
 }
 
-// AclEngine.AllowAlias for the creator's listen.
+// AclEngine.AllowCreatorAlias for the creator's listen.
 func (self *MailConfigAclAuthority) HonorsRecord(creatorSidecarId Id, alias string, now time.Time) bool {
 	if self == nil || self.Engine == nil {
 		return false
 	}
-	return self.Engine.AllowAlias(AclSidecarSubject(creatorSidecarId), protocol.AclAction_ACL_ACTION_LISTEN, alias, now).Allowed
+	return self.Engine.AllowCreatorAlias(creatorSidecarId, alias, now).Allowed
+}
+
+// See MailConfigAuthority.
+func (self *MailConfigAclAuthority) ChangedRecord(signerSidecarId Id, mailboxRepoId Id, authPosition uint64) bool {
+	if self.MayChangeRecord(signerSidecarId, mailboxRepoId) {
+		return true
+	}
+	if self == nil || self.Engine == nil {
+		return false
+	}
+	state := self.Engine.State()
+	if state == nil {
+		return false
+	}
+	repo := state.Repo(mailboxRepoId)
+	if repo == nil || repo.GetKind() != protocol.RepoKind_REPO_KIND_MAILBOX {
+		return false
+	}
+	ownerMemberId, err := IdFromBytes(repo.GetOwnerMemberId())
+	return err == nil && state.ConsentedForBeforeRemoval(signerSidecarId, ownerMemberId, authPosition)
 }
 
 // The owner's consented devices for a mailbox, the repo's admins for a group's general repo, those of them whose member is

@@ -129,26 +129,28 @@ type ProgramTemplatePreview struct {
 	suites map[string]bool
 	// What Guardrails' job looks for on a pull request beside its own checks (addFinders).
 	finders            []ProgramTemplateCheck
-	Instructions       string                  `json:"instructions"`
-	Tests              *ProgramTemplateTests   `json:"tests,omitempty"`
-	Line               *ProgramTemplateLine    `json:"line,omitempty"`
-	Prefix             string                  `json:"prefix"`
-	Trigger            string                  `json:"trigger"`
-	Zone               string                  `json:"zone"`
-	Model              string                  `json:"model"`
-	Task               string                  `json:"task"`
-	RunNanoUsd         uint64                  `json:"run_nano_usd"`
-	MonthNanoUsd       uint64                  `json:"month_nano_usd"`
-	RunnerId           Id                      `json:"runner_id"`
-	Runner             string                  `json:"runner"`
-	CreatePriceNanoUsd uint64                  `json:"create_price_nano_usd,omitempty"`
-	Hosted             bool                    `json:"hosted"`
-	Actions            bool                    `json:"actions"`
-	CanInstall         bool                    `json:"can_install"`
-	Previous           string                  `json:"previous,omitempty"`
-	Changes            []ProgramTemplateChange `json:"changes,omitempty"`
-	Proposal           bool                    `json:"proposal,omitempty"`
-	PreviewSha256      string                  `json:"preview_sha256"`
+	Instructions       string                `json:"instructions"`
+	Tests              *ProgramTemplateTests `json:"tests,omitempty"`
+	Line               *ProgramTemplateLine  `json:"line,omitempty"`
+	Prefix             string                `json:"prefix"`
+	Trigger            string                `json:"trigger"`
+	Zone               string                `json:"zone"`
+	Model              string                `json:"model"`
+	Task               string                `json:"task"`
+	RunNanoUsd         uint64                `json:"run_nano_usd"`
+	MonthNanoUsd       uint64                `json:"month_nano_usd"`
+	RunnerId           Id                    `json:"runner_id"`
+	Runner             string                `json:"runner"`
+	CreatePriceNanoUsd uint64                `json:"create_price_nano_usd,omitempty"`
+	Hosted             bool                  `json:"hosted"`
+	Actions            bool                  `json:"actions"`
+	// The person's connection the install's branch leaves by, so an approval names the one way out it was given for.
+	Connection    Id                      `json:"connection,omitzero"`
+	CanInstall    bool                    `json:"can_install"`
+	Previous      string                  `json:"previous,omitempty"`
+	Changes       []ProgramTemplateChange `json:"changes,omitempty"`
+	Proposal      bool                    `json:"proposal,omitempty"`
+	PreviewSha256 string                  `json:"preview_sha256"`
 }
 
 // Missing provider evidence must never turn into a local shell or a guessed host.
@@ -633,7 +635,7 @@ func (self *ProgramStanding) detectTemplate(request *ProgramTemplateRequest, pro
 		Template: template.Id, Name: program.Name, Version: template.Version, Sha256: template.Sha256, Task: template.Task, Repository: repository, Base: snapshot.Base,
 		Trigger: cmp.Or(request.Trigger, template.Trigger), Zone: cmp.Or(request.Zone, snapshot.Zone), Model: snapshot.Model, RunnerId: snapshot.RunnerId, Runner: snapshot.Runner,
 		RunNanoUsd: min(template.RunNanoUsd, ceilings.RunNanoUsd), MonthNanoUsd: min(template.MonthNanoUsd, ceilings.MonthNanoUsd),
-		CodeOwner: request.CodeOwner, CreatePriceNanoUsd: snapshot.CreatePriceNanoUsd, Hosted: snapshot.Hosted, Actions: snapshot.Hosted && snapshot.Actions, Prefix: template.Prefix,
+		CodeOwner: request.CodeOwner, CreatePriceNanoUsd: snapshot.CreatePriceNanoUsd, Hosted: snapshot.Hosted, Actions: snapshot.Hosted && snapshot.Actions, Connection: snapshot.Connection, Prefix: template.Prefix,
 		Instructions: "Goal\n" + template.Goal + "\nWhy\n" + template.Why + "\nDone\n" + template.Done + "\n", Baseline: ".ur/" + template.Id + "/baseline.json",
 	}
 	codeOwner := ""

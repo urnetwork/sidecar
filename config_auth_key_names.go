@@ -103,14 +103,7 @@ func (self *ConfigHead) withAuthKeyName(authKeyId Id, name string, settings *Con
 	if over := len(edited.AuthKeys) - max(settings.MaxCount, 1); 0 < over {
 		edited.AuthKeys = edited.AuthKeys[over:]
 	}
-	if len(edited.GetNames()) == 0 && len(edited.GetAuthKeys()) == 0 && len(edited.GetRepos()) == 0 {
-		return self.WithFile(ConfigHeadNamesPath, nil)
-	}
-	data, err := proto.MarshalOptions{Deterministic: true}.Marshal(edited)
-	if err != nil {
-		return nil, err
-	}
-	return self.WithFile(ConfigHeadNamesPath, data)
+	return self.withNameTable(edited)
 }
 
 // The auth keys the network's config names, as this device last verified it: false before it holds a verified head.

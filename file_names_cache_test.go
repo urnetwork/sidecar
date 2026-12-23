@@ -71,6 +71,71 @@ func TestFileNamesCacheKeepsTheMostRecentRepos(t *testing.T) {
 	}
 }
 
+// What a full cache puts away leaves the memory too: a find of it reads the names again, which gives them their place
+// back and puts another repo's away.
+func TestFileNamesCachePutsNamesAwayFromMemoryToo(t *testing.T) {
+	store, settings := newEvsTestStore(t), DefaultEvsSettings()
+	settings.NamesCacheByteCount = 1 << 20
+	client := &EvsClient{args: &EvsClientArgs{Store: store}, settings: settings, pins: NewEvsPinStore(store, settings), clock: newTestConfigClock()}
+	refId, indexId, head, auth := NewId(), NewId(), &indexRefHead{version: 1}, []byte("a policy")
+	repos := []*EvsRepo{}
+	for index := range 3 {
+		repo := &EvsRepo{client: client, repoId: NewId()}
+		repos = append(repos, repo)
+		read := &EvsReadRecord{RefId: refId, Path: "notes/plan.md", EntryVersion: 1, PinVersion: 1, UsedAt: time.UnixMilli(int64(100 + index))}
+		if err := client.pins.RaiseReadRecords(repo.repoId, []*EvsReadRecord{read}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	held := func(when string, want ...bool) {
+		t.Helper()
+		for index, repo := range repos {
+			if names := repo.heldNamesAt(refId, head, indexId, head, auth); (names != nil) != want[index] {
+				t.Errorf("%s the memory holds the names of repo %d: %t, want %t", when, index, names != nil, want[index])
+			}
+		}
+	}
+	for _, repo := range repos {
+		repo.cacheFileNames(&FileNames{HeadVersion: 1, RepoId: repo.repoId, RefId: refId}, head, indexId, head, auth)
+	}
+	held("with room for all", true, true, true)
+
+	shelf, err := store.Directory("file-names", "search")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := shelf.List(fileNamesCacheKey(repos[0].repoId, refId))
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("the first repo's names are %d entries, %v", len(entries), err)
+	}
+	settings.NamesCacheByteCount = entries[0].ByteCount * 5 / 2
+	last := repos[2]
+	last.cacheFileNames(&FileNames{HeadVersion: 1, RepoId: last.repoId, RefId: refId}, head, indexId, head, auth)
+	held("with room for two", false, true, true)
+}
+
+// A find lists and reads the index of every repo, and only a read of a file of the person's says they opened the repo.
+func TestFileNamesCacheCountsNoIndexReadAsAnOpening(t *testing.T) {
+	repoId, listedId, refId := NewId(), NewId(), NewId()
+	pins := NewEvsPinStore(newEvsTestStore(t), DefaultEvsSettings())
+	read := func(id Id, path string, ms int64) {
+		t.Helper()
+		if err := pins.RaiseReadRecords(id, []*EvsReadRecord{{RefId: refId, Path: path, EntryVersion: 1, PinVersion: 1, UsedAt: time.UnixMilli(ms)}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read(repoId, "notes/plan.md", 100)
+	for _, id := range []Id{repoId, listedId} {
+		read(id, "", 150)
+		read(id, ".ur-index", 200)
+		read(id, ".ur-index/manifest", 300)
+	}
+	opened, err := pins.openedNames()
+	if err != nil || len(opened) != 1 || opened[fileNamesCacheKey(repoId, refId)] != 100 {
+		t.Fatalf("the repos count as opened at %v, %v", opened, err)
+	}
+}
+
 // A phone and a browser keep 32 MiB of names and say which device lacks the rest. Every other device keeps them all.
 func TestNamesCacheSettings(t *testing.T) {
 	if settings := DefaultEvsSettings(); settings.NamesCacheByteCount != 0 || settings.NamesCacheWhere != "" {
