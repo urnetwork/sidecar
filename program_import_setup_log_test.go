@@ -68,6 +68,8 @@ func (self *importSetupFixture) Setup(ctx context.Context, request *ProgramImpor
 		self.t.Fatal(views, err)
 	}
 	self.seen = append(self.seen, views[0].phase)
+	// a Retry's setup starts with no host looked up, as the first did
+	self.lookups = nil
 	if err := self.importRunnerFixture.Setup(ctx, request); err != nil {
 		return err
 	}
