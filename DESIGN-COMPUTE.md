@@ -5024,6 +5024,7 @@ The broker carries B's hash, the nonce, the evidence and the sealed bundle, and 
             admission (DESIGN §7.9) as step 6 above does, the cloud's firmware against its endorsement or its
             reproduced measurement, the image by RTMRs on TDX and by the vTPM's quote on Google's SEV-SNP, the
             report data binding the nonce, B and H; any failure deletes the VM
+            (a check the person ends is none: its VM stands, unadmitted and sent nothing, until checked again)
  6 device   admits it as step 7 above does, its tags and role, an agents' enclave as its sponsor's device with
             bit 3, every cloud enclave with bit 4, persistent_disk, and sends the settings sealed to P over the
             overlay; designates the indexer or, on Community,
