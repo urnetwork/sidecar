@@ -17,6 +17,7 @@ import (
 	"errors"
 	"net/http"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -571,7 +572,7 @@ func TestEvsFileEraseIsListedFromADropInParts(t *testing.T) {
 		defer lineage.Close()
 		values := [][]byte{}
 		for i := range DefaultEvsFormatSettings().PayloadMaxByteCount/sha256.Size + 1 {
-			value := evsTestDropValue(i)
+			value := sha256.Sum256([]byte(strconv.Itoa(i)))
 			values = append(values, value[:])
 		}
 		if err := lineage.Relist(values); err != nil {
