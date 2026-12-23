@@ -1232,11 +1232,13 @@ func TestStorageJoinQuietSuccessorRebindsAtExactTip(t *testing.T) {
 		Header: log.header(), SidecarId: world.holder.sidecarId.Bytes(), Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Retire: true,
 	})
 	log.mustPost(log.owner, bridge.SignedType_SIGNED_INDEXER_SET, log.storeIndexerSet(successor))
+	log.mustPost(log.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, log.revocation(world.holder, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
 	lastState, lastPin := log.log.State(), log.log.Pin()
 	client.position = NewMonitorValue(lastPin.GetVersion())
-	// This follower verified the successor designation at the old holder. Its last file write was pending.
+	// This follower verified the successor designation at the old holder, which the log no longer lets hold the store.
+	// Its last file write was pending.
 	if err := client.args.keepJoinFloor(nil, lastState, original.selection); err == nil {
-		t.Fatal("the old holder still satisfied the new designation")
+		t.Fatal("the revoked holder still satisfied the new designation")
 	}
 	client.saveDue = true
 	sidecar.setStorageHolderSource(func() (*Id, string, bool) { return &successor.sidecarId, "", true })

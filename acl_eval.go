@@ -393,7 +393,7 @@ func (self *AclState) nextSubjectRule(source *aclResolved, destination *aclResol
 			word &= ^uint64(0) << (uint32(from) & 63)
 		}
 		if source.sidecar != nil {
-			word &= source.sidecar.srcRules[w]
+			word &= source.sidecar.sourceRules(w, actions)
 		}
 		if destination.sidecar != nil {
 			candidates := uint64(0)
@@ -492,7 +492,7 @@ func (self *AclState) nextResourceRule(resolved *aclResolved, nowMs int64, actio
 			word &= ^uint64(0) << (uint32(from) & 63)
 		}
 		if resolved.sidecar != nil {
-			word &= resolved.sidecar.srcRules[w]
+			word &= resolved.sidecar.sourceRules(w, 1<<uint32(action))
 		}
 		for word != 0 {
 			bit := bits.TrailingZeros64(word)

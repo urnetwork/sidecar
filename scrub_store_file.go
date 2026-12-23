@@ -24,6 +24,7 @@ import (
 	"path"
 	"runtime"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -32,6 +33,12 @@ const (
 	scrubStoreTempPrefix = ".ur-redact-"
 	scrubStoreTempEnding = ".tmp"
 )
+
+// Whether a file's name is one a rewrite gives the text that is to replace a store.
+func scrubStoreIsTemp(name string) bool {
+	base := path.Base(name)
+	return strings.HasPrefix(base, scrubStoreTempPrefix) && strings.HasSuffix(base, scrubStoreTempEnding)
+}
 
 var (
 	// the store is refused for the reason beside it
@@ -227,6 +234,22 @@ func scrubStoreReadLine(reader *bufio.Reader, byteCount int) ([]byte, error) {
 	}
 }
 
+// The version the lines of in name last, empty where none names one: read alone, so a long session is read fast.
+func scrubStoreLastVersion(ctx context.Context, in io.Reader, shape *scrubStoreShape, stores *ScrubStoreSettings) string {
+	reader := bufio.NewReaderSize(in, stores.OverlapByteCount)
+	last := ""
+	for ctx.Err() == nil {
+		line, err := scrubStoreReadLine(reader, stores.LineByteCount)
+		if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, bufio.ErrTooLong) || len(line) == 0 {
+			break
+		}
+		if version := shape.version(line); version != "" {
+			last = version
+		}
+	}
+	return last
+}
+
 // One file about to be rewritten.
 type scrubStoreRewrite struct {
 	home  *os.Root
@@ -234,13 +257,13 @@ type scrubStoreRewrite struct {
 	id    string
 	place scrubStorePlace
 	shape *scrubStoreShape
-	// refuses a pass by its versions, empty where they are all known
-	versions func(pass *scrubStorePass) string
+	// why what a pass found may not be swapped in, empty where it may
+	refusal func(pass *scrubStorePass) string
 	// whether the file may be swapped now: asked once before the work and once at its end, with no file of ours open
 	// where the system would call that another's use
 	free func() bool
-	// runs swap while no capture opens the file, having noted that its bytes move
-	commit func(swap func() error) error
+	// runs swap, having kept what the pass masked
+	commit func(pass *scrubStorePass, swap func() error) error
 }
 
 // Rewrites the file in place (the file's comment). errScrubStoreHeld where it is in use or changed; errScrubStoreRefused
@@ -250,6 +273,9 @@ func (self *scrubStoreMatcher) rewrite(ctx context.Context, rewrite *scrubStoreR
 		pass.refuse(reason)
 		return pass, errScrubStoreRefused
 	}
+	temp := path.Join(path.Dir(rewrite.name), scrubStoreTempPrefix+rewrite.id+scrubStoreTempEnding)
+	// one a crash left behind goes, whatever becomes of the file: it lacks this rewrite's values alone
+	_ = rewrite.home.Remove(temp)
 	before, err := rewrite.home.Lstat(rewrite.name)
 	if err != nil {
 		return &scrubStorePass{}, err
@@ -272,9 +298,6 @@ func (self *scrubStoreMatcher) rewrite(ctx context.Context, rewrite *scrubStoreR
 	if opened, err := in.Stat(); err != nil || !os.SameFile(before, opened) {
 		return &scrubStorePass{}, errScrubStoreHeld
 	}
-	temp := path.Join(path.Dir(rewrite.name), scrubStoreTempPrefix+rewrite.id+scrubStoreTempEnding)
-	// one a crash left behind holds masked text alone
-	_ = rewrite.home.Remove(temp)
 	out, err := rewrite.home.OpenFile(temp, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
 	if err != nil {
 		return refuse(&scrubStorePass{}, RedactionStoreReasonPermission)
@@ -292,7 +315,7 @@ func (self *scrubStoreMatcher) rewrite(ctx context.Context, rewrite *scrubStoreR
 		return pass, err
 	}
 	if pass.refused == "" {
-		pass.refuse(rewrite.versions(pass))
+		pass.refuse(rewrite.refusal(pass))
 	}
 	if pass.refused != "" {
 		return pass, errScrubStoreRefused
@@ -317,7 +340,7 @@ func (self *scrubStoreMatcher) rewrite(ctx context.Context, rewrite *scrubStoreR
 		// a name can't be taken from a file that is open
 		in.Close()
 	}
-	err = rewrite.commit(func() error {
+	err = rewrite.commit(pass, func() error {
 		now, err := rewrite.home.Lstat(rewrite.name)
 		if err != nil || !os.SameFile(before, now) || now.Size() != before.Size() || !now.ModTime().Equal(before.ModTime()) || !rewrite.free() {
 			return errScrubStoreHeld
