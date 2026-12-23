@@ -64,6 +64,8 @@ type ProgramTemplateDeliverySettings struct {
 	PackMaxByteCount   int
 	// Commits one branch may gather while nobody answers. Past them the next run begins again from the default branch.
 	UnpushedMaxCount int
+	// Files that a parked install's request names beside its title, of those its preview didn't list.
+	UnlistedMaxCount int
 	// How long a run waits for the repository's CI on its draft before the draft is left for the next run (K-116).
 	CiWaitTimeout time.Duration
 	// How often it looks.
@@ -81,6 +83,7 @@ func DefaultProgramTemplateDeliverySettings() *ProgramTemplateDeliverySettings {
 		ObjectMaxByteCount:  32 * 1024 * 1024,
 		PackMaxByteCount:    32 * 1024 * 1024,
 		UnpushedMaxCount:    12,
+		UnlistedMaxCount:    5,
 		CiWaitTimeout:       6 * time.Hour,
 		CiPollInterval:      time.Minute,
 		QuarantineTimeout:   14 * 24 * time.Hour,

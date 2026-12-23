@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -91,6 +92,32 @@ type ProgramTemplateRunResult struct {
 	// The same two for its "Changes checks:" pull request, which no fix depends on (§41.11).
 	Changes      *ProgramTemplateRunDelivery `json:"changes,omitempty"`
 	ChangesEnded *ProgramTemplateEndedPull   `json:"changes_ended,omitempty"`
+	// What a first run or an update installed in a repository on a git host, nil for any other run (§41.29).
+	Install *ProgramTemplateInstallRecord `json:"install,omitempty"`
+}
+
+// An install in a repository on a git host, as its runner's signed record has it: a commit there names no record of the
+// member's.
+type ProgramTemplateInstallRecord struct {
+	// The schedule entry whose approval asked for it.
+	Entry    Id     `json:"entry"`
+	Branch   string `json:"branch"`
+	Findings int    `json:"findings"`
+	// It waited for the person's own answer, since it changes files the preview didn't list or an installed one's checks.
+	Parked bool `json:"parked,omitempty"`
+	// Its pull request on the host and whether it was marked ready, "" while the person has not answered.
+	Pull  string `json:"pull,omitempty"`
+	Ready bool   `json:"ready,omitempty"`
+}
+
+// Whether the record is one a runner writes.
+func (self *ProgramTemplateInstallRecord) valid() bool {
+	if self == nil {
+		return true
+	}
+	number, err := strconv.Atoi(cmp.Or(self.Pull, "1"))
+	return self.Entry != (Id{}) && self.Findings >= 0 && templateOwnBranch(self.Branch) && err == nil && 0 < number &&
+		(self.Pull == "" || strconv.Itoa(number) == self.Pull) && (self.Pull != "" || !self.Ready && self.Parked)
 }
 
 // A problem of the run's tools or repository, in words the person reads. The run changes nothing to get past it.
@@ -387,6 +414,10 @@ func (self *ProgramTemplateRunResult) clone() ProgramTemplateRunResult {
 		ended := *self.ChangesEnded
 		result.ChangesEnded = &ended
 	}
+	if self.Install != nil {
+		install := *self.Install
+		result.Install = &install
+	}
 	return result
 }
 
@@ -408,7 +439,7 @@ func programTemplateRunResult(raw []byte, settings *ProgramSettings) *ProgramTem
 		result.Fixed < 0 || result.Left < 0 || result.Attempts < 0 || result.Millis < 0 {
 		return nil
 	}
-	if !slices.Contains([]string{ProgramTemplateRunQuiet, ProgramTemplateRunPassed, ProgramTemplateRunFailed, ProgramTemplateRunRefused, ProgramTemplateRunBroken, ProgramTemplateRunStopped, ProgramTemplateRunHeld}, result.State) || result.Delivery != nil && !result.Delivery.valid() || result.Changes != nil && !result.Changes.valid() || !result.Ended.valid() || !result.ChangesEnded.valid() {
+	if !slices.Contains([]string{ProgramTemplateRunQuiet, ProgramTemplateRunPassed, ProgramTemplateRunFailed, ProgramTemplateRunRefused, ProgramTemplateRunBroken, ProgramTemplateRunStopped, ProgramTemplateRunHeld}, result.State) || result.Delivery != nil && !result.Delivery.valid() || result.Changes != nil && !result.Changes.valid() || !result.Ended.valid() || !result.ChangesEnded.valid() || !result.Install.valid() {
 		return nil
 	}
 	for _, note := range result.Notes {
