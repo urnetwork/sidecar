@@ -19103,7 +19103,8 @@ group:<group>       a general repo on a file-mode ref, whose readers are the gro
                         TL4 domains, tl4_domains, with the approval's id (§14.4); its bytes u32be(length)
                         || Signed || the message, the Signed of type SIGNED_SMTP_OUTBOX (0x1601, purpose
                         smtp-outbox) over SmtpOutboxEntry{effect_key, message_sha256, sender, recipients,
-                        flags, tl4_domains, create_time_ms, approval_not_after}; mailboxes only
+                        flags, tl4_domains, create_time_ms, approval_not_after,
+                        send_before_ms}; mailboxes only
   or/<h>/<effect_key>   MailOutcomeRecord{outcomes, send_id}: that send's MailOutcome{domain, mode,
                         byte_count, cap_byte_count, outcome, reply_code, retry_after_ms,
                         update_time_ms, tls_level} per recipient domain (§14.5), and its send_id, the
