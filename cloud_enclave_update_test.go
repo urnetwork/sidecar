@@ -173,10 +173,12 @@ func TestCloudEnclaveUpdateRefusals(t *testing.T) {
 	}
 	wizard.args.Adapters[CloudGcp] = world.adapter
 	unpin := testPinShielded(world.verify.provider, newest)
+	world.onMachine(t, stackId, "n2d-standard-2")
 	if _, err := wizard.Update(t.Context(), stackId); CloudErrorCode(err) != CloudCodeEvidence || !strings.Contains(err.Error(), "no signed measurements") {
 		t.Fatalf("an SEV-SNP machine was updated with no release source: %v", err)
 	}
 	unpin()
+	world.onMachine(t, stackId, first.MachineType)
 	world.runsAs(t, first, 2)
 
 	world.enrollNext(t, "second")
@@ -416,4 +418,36 @@ func TestCloudGcpCredentialNamesTheStackAfterAnUpdate(t *testing.T) {
 			t.Fatalf("another stack's names passed: %v", other)
 		}
 	}
+}
+
+// A cloud whose price goes up once an update was approved: from the second plan on.
+type testCloudPriceRise struct {
+	*testCloudAdapter
+	planCount *int
+}
+
+// The plan at the price of the moment.
+func (self testCloudPriceRise) Plan(ctx context.Context, args *CloudPlanArgs) (*CloudPlan, error) {
+	plan, err := self.testCloudAdapter.Plan(ctx, args)
+	if *self.planCount += 1; err == nil && 1 < *self.planCount {
+		plan.Price.VmNanoUsdPerHour += 1
+	}
+	return plan, err
+}
+
+// A price that changes between an update's approval and its next VM ends the update: no VM is made at a price nobody
+// approved, and the enclave runs on as it was.
+func TestCloudEnclaveUpdateAtAnotherPriceLeavesTheEnclaveRunning(t *testing.T) {
+	world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS)
+	first := world.finished(t, CloudKindAgentsEnclave)
+	world.releaseImage()
+	world.adapter.signIn()
+	wizard := world.currentWizard()
+	wizard.args.Adapters[CloudGcp] = testCloudPriceRise{testCloudAdapter: world.adapter, planCount: new(int)}
+	refused, err := wizard.Update(t.Context(), first.StackId)
+	if CloudErrorCode(err) != CloudCodeInvalid || !strings.Contains(err.Error(), "no longer the one that was approved") || refused == nil ||
+		!cloudStackRecordsEqual(refused.Record, first) {
+		t.Fatalf("the update at another price: %+v, %v", refused, err)
+	}
+	world.runsAs(t, first, 2)
 }
