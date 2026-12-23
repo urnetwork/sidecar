@@ -181,7 +181,8 @@ invite    ur-invite-<invite_id>-<secret>[#<base64url(fragment)>]                
             sign-in as fresh as that command needs, and on the person's yes posts it to
             /network/member-invite-accept with the person's own sign-in, never an admin token, takes it out of the
             address, and switches to the Team for this one consent; the browser stays signed in where it was. A no
-            joins nothing, and a refusal is shown and signs in nowhere
+            joins nothing, and a refusal is shown and signs in nowhere; so is a join that waits for a seat (20.9),
+            after which the person signs the device in with ur login, from the Team, and an admin lets it in
   join      the daemon takes its anchor from the fragment (5.6), so another genesis is refused, and posts the
             invite's id and the join MAC beside its first binding (5.15). A sign-in that is no Team member's, a
             device already enrolled, an ephemeral one and any credential but an auth key are refused
