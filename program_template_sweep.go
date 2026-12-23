@@ -55,6 +55,9 @@ func (self *templateSweepItem) open(api bool) bool {
 	return !self.held && (self.codemod || self.symbol != "" && self.entry == "" && self.signal != "" && (!self.public || api))
 }
 
+// How a question ends whose yes is the owner's word that a name may go. No other question's yes is one.
+const templateRemoveQuestion = " Remove it?"
+
 // The question its owner reads.
 func (self *templateSweepItem) question(rule string) string {
 	name := cmp.Or(self.symbol, "this")
@@ -64,9 +67,9 @@ func (self *templateSweepItem) question(rule string) string {
 	case self.entry != "":
 		return fmt.Sprintf("%s finds no use of %s, but %s. Is it still used?", rule, name, self.entry)
 	case self.public && self.signal != "":
-		return fmt.Sprintf("%s finds no use of %s, and %s, but others can import it. Remove it?", rule, name, self.signal)
+		return fmt.Sprintf("%s finds no use of %s, and %s, but others can import it."+templateRemoveQuestion, rule, name, self.signal)
 	}
-	return fmt.Sprintf("%s finds no use of %s, and nothing outside the code says it is gone. Remove it?", rule, name)
+	return fmt.Sprintf("%s finds no use of %s, and nothing outside the code says it is gone."+templateRemoveQuestion, rule, name)
 }
 
 // The forms a sweep reads names from.
@@ -420,6 +423,7 @@ func templateSweepSignal(item *templateSweepItem, files map[string]string, flags
 // The base's findings of a sweep, each with its signal. A checkout with no history has the other signals alone.
 func (self *templateRun) sweepItems(ctx context.Context, base []*templateMachineReport, skipped map[string]bool) ([]*templateSweepItem, error) {
 	var items []*templateSweepItem
+	var tools []string
 	deletions := false
 	for i, report := range base {
 		active, _ := report.withoutPaused(self.checks[i], skipped)
@@ -427,7 +431,7 @@ func (self *templateRun) sweepItems(ctx context.Context, base []*templateMachine
 			item := templateSweepItemOf(self.checks[i], finding, self.guard.base)
 			item.held = item.file != "" && self.guard.controlled(item.file)
 			deletions = deletions || !item.codemod
-			items = append(items, item)
+			items, tools = append(items, item), append(tools, self.checks[i].Tool)
 		}
 	}
 	if !deletions {
@@ -442,10 +446,25 @@ func (self *templateRun) sweepItems(ctx context.Context, base []*templateMachine
 		// a history that can't be read gives no signal, and takes none away
 		flags = nil
 	}
-	for _, item := range items {
+	for i, item := range items {
 		templateSweepSignal(item, self.guard.base, flags, false)
+		if item.signal == "" && item.entry == "" && !item.held && self.ownerSaid(tools[i], item) {
+			templateSweepSignal(item, self.guard.base, flags, true)
+		}
 	}
 	return items, nil
+}
+
+// Whether the code's owner answered this finding's question with a yes, and its line still reads as it did then.
+func (self *templateRun) ownerSaid(rule string, item *templateSweepItem) bool {
+	lines := strings.Split(self.guard.base[item.file], "\n")
+	if item.symbol == "" || item.line < 1 || len(lines) < item.line {
+		return false
+	}
+	digest := templateLineDigest(lines[item.line-1])
+	return digest != "" && slices.ContainsFunc(self.answers, func(answer templateAnsweredFinding) bool {
+		return answer.Owner == item.question(rule) && answer.Rule == rule && answer.File == item.file && fmt.Sprintf("%x", answer.Digest) == digest
+	})
 }
 
 // Whether this run read the language's public API on the finished work.

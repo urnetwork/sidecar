@@ -89,7 +89,8 @@ func (self *ProgramScheduler) templateDelivery(ctx context.Context, start *Progr
 		return newTemplatePublishHost(templatePullHostArgs{member: self.runner,
 			owner:   ProgramTemplateOwner{MemberId: scope.memberId, VaultId: scope.vaultId, DeviceId: self.RunnerId},
 			program: program.Id, run: start.RunId, connection: repo.Connection, repository: card.Repository, prefix: card.Prefix, base: repo.Base,
-			pauseLimit: time.Duration(start.Approval.Schedule.PauseLimitMinutes) * time.Minute, settings: threadSettingsOr(threads), current: delivery.current})
+			pauseLimit: time.Duration(start.Approval.Schedule.PauseLimitMinutes) * time.Minute, clock: delivery.clock,
+			settings: threadSettingsOr(threads), current: delivery.current})
 	}
 	// one goroutine uses a host, and the two ask at the same time
 	delivery.host, start.changes.host = host(), host()
@@ -154,7 +155,7 @@ func (self *templateDelivery) retained(ctx context.Context, run *templateRun, re
 		self.words.checks = append(self.words.checks, line)
 	}
 	for _, test := range result.mutants {
-		self.words.tests = append(self.words.tests, fmt.Sprintf("%s: passes 5 runs on the unchanged code and fails on its mutant; coverage %+d", test.Test, test.CoverageDelta))
+		self.words.tests = append(self.words.tests, fmt.Sprintf("%s: passes 5 runs on the unchanged code and fails on %s; coverage %+d", test.Test, cmp.Or(test.Mutant, "its mutant"), test.CoverageDelta))
 	}
 	kept, err := self.keep(ctx, tree, result.delivered)
 	if err != nil {

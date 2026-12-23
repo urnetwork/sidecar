@@ -17,6 +17,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -199,7 +200,7 @@ func (self *ProgramSettings) getProgramImport(ctx context.Context, gate ProgramI
 		if err != nil || !proto.Equal(actual, detail) || CheckCanonicalActionDetail5(approved.Action, actual) != nil {
 			return ErrProgramImportChanged
 		}
-		return self.setupImport(ctx, enclave, policy, &ProgramImportReference{Name: actual.Name, Task: "build", Fields: actual.Import}, id, state)
+		return self.waitSetup(ctx, enclave, policy, &ProgramImportReference{Name: actual.Name, Task: "build", Fields: actual.Import}, id, state)
 	})
 	if err == nil && state.Phase != "ready" {
 		err = ErrProgramImportChanged

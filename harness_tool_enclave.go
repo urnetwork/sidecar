@@ -78,6 +78,7 @@ func (self *harnessEnclaveTool) Outward(ctx context.Context, call *HarnessCall, 
 		if !sshControlFields(args, &in, "name", "shape", "provider", "egress", "reserve_month") {
 			return nil, ErrSidecarActionInvalid
 		}
+		tools.proposal = call.agent.enclaveProposal()
 		return tools.Create(ctx, in)
 	}
 	var in enclaveToolName

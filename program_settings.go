@@ -36,6 +36,13 @@ type ProgramSettings struct {
 	// The bytes and files of one repository a template reads. Zero reads none.
 	TemplateTreeMaxByteCount int64
 	TemplateTreeFileMaxCount int
+	// One answer of a git host's: its bytes, the objects in it, and the commits a run's read of the history asks for at
+	// once. Zero reads no repository on a git host.
+	TemplateFetchMaxByteCount   int64
+	TemplateFetchObjectMaxCount int
+	TemplateFetchCommitCount    int
+	// Branches of one repository on a git host that a runner keeps until their person answers, the oldest dropped first.
+	TemplateKeptBranchMaxCount int
 	// The commits a reader follows from a branch's tip to find an approved base or a delivery.
 	TemplateHistoryMaxCount int
 	// Where a runner lays out a checkout inside the agents' container. Each has a new directory of its own.
@@ -227,6 +234,10 @@ func DefaultProgramSettings() *ProgramSettings {
 		TemplateToolCacheMaxByteCount:    4 * 1024 * 1024 * 1024,
 		TemplateTreeMaxByteCount:         256 * 1024 * 1024,
 		TemplateTreeFileMaxCount:         50_000,
+		TemplateFetchMaxByteCount:        512 * 1024 * 1024,
+		TemplateFetchObjectMaxCount:      500_000,
+		TemplateFetchCommitCount:         100,
+		TemplateKeptBranchMaxCount:       16,
 		TemplateHistoryMaxCount:          10_000,
 		TemplateWorkDirectory:            "/var/tmp",
 		TemplateStopTimeout:              10 * time.Second,

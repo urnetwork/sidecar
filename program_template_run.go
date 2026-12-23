@@ -74,6 +74,8 @@ type templateRun struct {
 	crashes map[int][]templateCrash
 	fuzzed  time.Duration
 	notes   []ProgramTemplateRunNote
+	// What the replays of its crashes are timed by, nil for the device's clock.
+	clock Clock
 	// The program's own open branch the run starts from, nil for the base commit's tree (§41.12).
 	start map[string]string
 	// What the one pull request still takes, nil for a new one's.
@@ -212,7 +214,7 @@ func (self *templateRun) verify(ctx context.Context) error {
 }
 
 // Runs one row on a tree under the base's rules. more is the time beside the row's own that a step was given.
-func (self *templateRun) start(ctx context.Context, tree map[string]string, check ProgramTemplateCheck, more time.Duration) ([]byte, int, error) {
+func (self *templateRun) startRow(ctx context.Context, tree map[string]string, check ProgramTemplateCheck, more time.Duration) ([]byte, int, error) {
 	if _, _, err := self.meter(ctx); err != nil {
 		return nil, 0, err
 	}
@@ -267,7 +269,7 @@ func (self *templateRun) read(ctx context.Context, tree map[string]string) ([]*t
 
 // One row's report on a tree.
 func (self *templateRun) readRow(ctx context.Context, tree map[string]string, check ProgramTemplateCheck) (*templateMachineReport, error) {
-	output, exit, err := self.start(ctx, tree, check, 0)
+	output, exit, err := self.startRow(ctx, tree, check, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -398,6 +400,8 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		}
 		open = nil
 		for i, item := range items {
+			// its pull request names it (§41.18)
+			described[i].Signal = templateDeliveryLine(item.signal, 160)
 			switch {
 			case edits[i] != nil:
 				// the person's yes leaves it in place
@@ -436,7 +440,7 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 	if below := result.score.below(recorded); self.template.Id == "mutation" && below != "" {
 		request.Failure = below + "\n" + request.Failure
 	}
-	told := result.notes
+	told, noted := result.notes, len(self.notes)
 	if evidence := self.evidence; evidence != nil && evidence.Cell == self.cell && evidence.Cell.Template == self.template.Id && evidence.Cell.Manifest == self.template.Sha256 &&
 		evidence.Cell.Model == self.template.Selection.Model && evidence.InstructionsAllowed() {
 		request.Instructions = self.instructions
@@ -483,7 +487,12 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		var questions []ProgramTemplateRunNote
 		questions, explained = templateQuestions(self.checks, candidate, skipped, result.reply, self.settings.TemplateResultTextMaxCharCount)
 		templateNoteLines(questions, tree)
-		result.notes = slices.Concat(told, questions)
+		result.notes = slices.Concat(told, self.notes[noted:], questions)
+		if len(findings) != 0 && self.flakyCrashes() == len(findings) {
+			// none came back in time to prove a fix, so each is the person's to answer (K-117)
+			result.observations, result.left = nil, len(findings)
+			return result, nil
+		}
 		unchanged := maps.Equal(tree, self.guard.base)
 		if unchanged && proposal != "" {
 			// it was asked for properties and saw none worth adding
