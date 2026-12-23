@@ -387,12 +387,16 @@ type redactionListFile struct {
 	// A new mandatory rule can mask history despite an earlier Keep.
 	MandatoryHistory bool `json:"mandatory_history,omitempty"`
 	// The person has decided about a value on this device, which lets it make the repo the shared key lives in.
-	ShareConfirmed bool              `json:"share_confirmed,omitempty"`
-	Version        int               `json:"version"`
-	RulesVersion   int               `json:"rules_version"`
-	Epochs         []*redactionEpoch `json:"epochs"`
-	Entries        []*RedactionEntry `json:"entries"`
-	Asks           []*RedactionAsk   `json:"asks"`
+	ShareConfirmed bool `json:"share_confirmed,omitempty"`
+	// By value, the notes of the person's memory this device's rewrite met it in, of the vault that memory is in
+	// (scrub_rewrite_memory.go): once a note is written again nothing in the vault says that it held the value.
+	MemoryVaultId *Id               `json:"memory_vault_id,omitempty"`
+	MemoryNotes   map[string][]Id   `json:"memory_notes,omitempty"`
+	Version       int               `json:"version"`
+	RulesVersion  int               `json:"rules_version"`
+	Epochs        []*redactionEpoch `json:"epochs"`
+	Entries       []*RedactionEntry `json:"entries"`
+	Asks          []*RedactionAsk   `json:"asks"`
 }
 
 // A secret-named variable's value, matched exactly for a session: its length, fingerprint and HMAC under the list's

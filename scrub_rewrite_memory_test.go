@@ -305,6 +305,38 @@ func TestRedactionRewriteOfTheMemoryGoesOn(t *testing.T) {
 	}
 }
 
+// SCRUB-4: a daemon that restarts after it rewrote the memory, and before it said in how many places the value was, still
+// counts the notes that held it. The list keeps them only until the redaction is done.
+func TestRedactionRewriteOfTheMemoryCountsAfterARestart(t *testing.T) {
+	world := newTestScrubMemoryWorld(t)
+	store := &testRedactionListStore{}
+	world.list = newTestRedactionList(t, store, 9)
+	held := []Id{world.note("the back door takes " + testScrubMemoryValue), world.note("so does the side door: " + testScrubMemoryValue)}
+	id := world.redact(testScrubMemoryValue)
+	if result, err := world.pass(); err != nil || len(result.places[id]) != len(held) || len(result.left[id]) != 0 {
+		t.Fatalf("the first pass came to %+v, %v", result, err)
+	}
+	restart := func() {
+		world.list = newTestRedactionList(t, store, 9)
+		world.memory = &scrubMemory{open: world.memory.open}
+	}
+	restart()
+	result, err := world.pass()
+	if err != nil || len(result.places[id]) != len(held) || !result.places[id][held[0]] || !result.places[id][held[1]] || len(result.left[id]) != 0 {
+		t.Fatalf("after a restart the pass came to %+v, %v", result, err)
+	}
+	world.list.setProgress(map[string]*RedactionProgress{id: {Done: true}})
+	world.note("the shed takes amber-anchor")
+	other := world.redact("amber-anchor")
+	if _, err := world.pass(); err != nil {
+		t.Fatal(err)
+	}
+	restart()
+	if result, err := world.pass(); err != nil || len(result.places[id]) != 0 || len(result.places[other]) != 1 {
+		t.Fatalf("once the first redaction was done the list kept %+v, %v", result, err)
+	}
+}
+
 // What cannot go is counted, so the redaction stays open: a memory nothing here can write again, and versions with no key
 // to end.
 func TestRedactionRewriteOfTheMemoryNamesWhatItLeaves(t *testing.T) {
