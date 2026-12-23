@@ -407,12 +407,22 @@ func (self *EnclaveSettingsStore) Read(ctx context.Context, enclaveId Id) (*Encl
 func (self *EnclaveSettingsStore) readAt(ctx context.Context, place *enclaveSettingsPlace, enclaveId Id) (*EnclaveSettingsRead, error) {
 	path := EnclaveSettingsPath(enclaveId)
 	read := &EnclaveSettingsRead{EnclaveId: enclaveId, vaultId: place.vaultId}
-	history, err := place.vault.History(ctx, &EvsReadArgs{Path: path})
-	if errors.Is(err, ErrEvsPathAbsent) {
-		return read, nil
-	}
-	if err != nil {
-		return nil, err
+	// The newest version alone answers nearly every read. The older ones, a request each, are asked for only where the
+	// store passes that one over: a file is written at every step of its enclave, and read more often still.
+	var history *EvsHistory
+	for _, versionCount := range []int{1, 0} {
+		var err error
+		history, err = place.vault.History(ctx, &EvsReadArgs{Path: path, VersionCount: versionCount})
+		if errors.Is(err, ErrEvsPathAbsent) {
+			return read, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if history.Whole || 0 < len(history.Versions) && !history.Versions[0].Ignored &&
+			place.authority.ConfigWriter(history.Versions[0].SignerSidecarId, place.memberId) {
+			break
+		}
 	}
 	read.head = history.HeadVersion
 	if 0 < len(history.Versions) {
@@ -433,9 +443,11 @@ func (self *EnclaveSettingsStore) readAt(ctx context.Context, place *enclaveSett
 		if version.Removed {
 			return read, nil
 		}
-		if read.File, err = self.readVersion(ctx, place, enclaveId, version.Version); err != nil {
+		file, err := self.readVersion(ctx, place, enclaveId, version.Version)
+		if err != nil {
 			return nil, err
 		}
+		read.File = file
 		return read, nil
 	}
 	if !history.Whole {

@@ -68,6 +68,19 @@ type ProgramDefinitionSnapshot struct {
 	Cursor   ProgramDefinitionCursor
 }
 
+// The program's version in the snapshot, nil for none.
+func (self *ProgramDefinitionSnapshot) version(programId Id) *ProgramVersion {
+	if self == nil {
+		return nil
+	}
+	for _, version := range self.Versions {
+		if version != nil && version.Program != nil && version.Program.Id == programId {
+			return version
+		}
+	}
+	return nil
+}
+
 // Identifies a definition view within one opened program store and vault.
 type ProgramDefinitionCursor struct {
 	storeId  Id
