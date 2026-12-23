@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // What a hosting process supplies to a server engine, and what the engine gives back (§4.5). Engines
 // are the <svc>service child packages. server hosts them, and they never import it, so go-redis,
@@ -10,7 +10,7 @@
 // a struct of those types, so every engine compiles unchanged until the build's review phase moves
 // the call sites to the Env (§4.18). Each ServiceHost.<member> names the Env accessor of that name.
 //
-// Every host_ file carries !sidecar_http, since no hosted engine runs in the page Worker (§4.4), and
+// Every host_ file carries !sidecar_http, since no engine runs in the extension's Worker (§4.4), and
 // so may name connect types, connect.Id included: §20.7 declares Quota in them.
 //
 // Every interface a ServiceHost holds is safe for concurrent use, and a call that does I/O takes a ctx

@@ -25,7 +25,7 @@ type programImportOwner struct {
 // A runtime copy deliberately lacks every personal capability.
 func (self *Sidecar) ProgramPacks() (*ProgramSettings, error) {
 	if self == nil || self.instance == nil || self.settings == nil || self.settings.Program == nil ||
-		self.settings.Program.importWrites != nil {
+		self.settings.Program.importWrites != nil || self.ProgramImportWrites() != nil {
 		return nil, ErrProgramImportUnavailable
 	}
 	network := self.knownNetworkId()

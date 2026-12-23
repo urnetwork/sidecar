@@ -481,17 +481,6 @@ type evsPushDrop interface {
 	check(statement *EvsStatement, push *EvsPushPlan) error
 }
 
-// Whether the plan's writes may be of format 2: the client's gate as the plan first asked, for every write of it. The
-// gate closes for the moment between a notice of core's and the answer it asks for, so a plan that asked it once a
-// write could take the index's files into the push and then write them versioned, which every reader ignores.
-func (self *EvsWritePlan) admitsFormat2(client *EvsClient) bool {
-	if self.format2 == nil {
-		admitted := client.Format2Admitted()
-		self.format2 = &admitted
-	}
-	return *self.format2
-}
-
 // Adds an index writer's writes to the plan the hook was given, which PlanWrite plans in the same push once the hook
 // returns: each the index's reserved writer's (EvsWriteOptions.Reserved, EvsReservedIndex), under .ur-index/ on a
 // file-mode ref (§11.14's paths row).

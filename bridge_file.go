@@ -188,6 +188,10 @@ type BridgeFilerSettings struct {
 	// public addresses by the million, so it is an exit in parts, which only 0.0.0.0/0 asks for by its name. Refused
 	// before anybody is asked; a reader holds no route to it. Non-positive takes any.
 	SubnetPrefixMinLength int
+	// The TCP port of this host's address that its daemon answers itself, device attach's (QD-2018): the bridge gives it
+	// to no map, so one over it is refused by its name instead of filed to answer nobody. 0 for a host without one, the
+	// default; ur's daemon sets it.
+	DeviceSshPort uint32
 	// The ledger the filer opens, nil its defaults.
 	Ledger *BridgeLedgerSettings
 	// The compile's settings PairedRoutes reads paired devices' answers by, as the bridge component's compile does;
@@ -782,6 +786,9 @@ func (self *BridgeFiler) mapPlan(view *bridgeFileView, request *BridgeMapRequest
 		lastPort := request.LastPort
 		if lastPort == 0 {
 			lastPort = request.FirstPort
+		}
+		if own := self.settings.DeviceSshPort; plan.protocol == bridgeProtocolTcp && 0 < own && request.FirstPort <= own && own <= lastPort {
+			return nil, fmt.Errorf("%w: port %d of this device's address is its daemon's own, which `ur ssh` reaches; expose another port, as in ur bridge expose :2222=127.0.0.1:%d", ErrBridgeFileRefused, own, own)
 		}
 		plan.ports = []*bridge.BridgePortRange{{First: request.FirstPort, Last: lastPort}}
 		// one port's target is written out, so the approval binds the port the map dials
@@ -2225,7 +2232,10 @@ func BridgePairedPeerOf(peerId Id, reach *PairReach) *BridgePairedPeer {
 	if reach == nil {
 		return nil
 	}
-	return &BridgePairedPeer{SidecarId: peerId, Address: reach.Address, Derivation: reach.Derivation, Routes: slices.Clone(reach.Routes)}
+	return &BridgePairedPeer{
+		SidecarId: peerId, Address: reach.Address, Derivation: reach.Derivation, Routes: slices.Clone(reach.Routes),
+		ForwardDelegationId: bytes.Clone(reach.ForwardDelegationId), ForwardKeySha256: bytes.Clone(reach.ForwardKeySha256),
+	}
 }
 
 // The compile's settings for paired devices' answers (BridgeFilerSettings.Compile).

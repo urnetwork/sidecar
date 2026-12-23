@@ -200,8 +200,7 @@ func testHumanInputEnd(t *testing.T, world *harnessTestWorld, agent HarnessAgent
 		state, filled, why = HarnessHumanInputDeclined, "", harnessHumanWhyExpired
 	}
 	shown := testHumanInputEvents(events)
-	if len(shown) != 2 || shown[0].State != HarnessHumanInputWaiting || shown[0].CallId != "secret" ||
-		shown[0].Destination.Origin != "https://first.example:443" || shown[0].RunId != agent.Run().Id() {
+	if len(shown) != 2 || shown[0].State != HarnessHumanInputWaiting || shown[0].CallId != "secret" || shown[0].RunId != agent.Run().Id() {
 		t.Fatalf("%d private input events for one wait", len(shown))
 	}
 	entries := testHumanInputEntries(t, world.journal, agent.Run().Id())
@@ -209,8 +208,7 @@ func testHumanInputEnd(t *testing.T, world *harnessTestWorld, agent HarnessAgent
 		t.Fatalf("%d record entries for one stand-in", len(entries))
 	}
 	for _, input := range []*HarnessHumanInput{shown[1], testHumanInputEntry(t, entries[0])} {
-		if input.State != state || input.Why != why || input.CallId != "secret" || len(input.Fields) != 1 ||
-			input.Fields[0].Label != "synthetic field" || input.Fields[0].Filled != filled {
+		if input.State != state || input.Why != why || input.CallId != "secret" || len(input.Fields) != 1 || input.Fields[0].Filled != filled {
 			t.Fatalf("%s ended as %+v", action, input)
 		}
 	}

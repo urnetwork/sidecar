@@ -335,7 +335,7 @@ func recordDisclosureBodyAllowed(auth RecordAuthView, entry *RecordReadEntry, re
 	if !recordFileBodyAllowed(auth, entry, record) {
 		return false
 	}
-	if entry.Body == nil || entry.State == RecordEntryErased {
+	if entry.Body == nil || entry.State.KeyGone() {
 		return true
 	}
 	return (entry.Kind() != RecordKindSessionEntry || recordSessionOriginalAllowed(entry.Body)) && record.redactionAllows(entry.Kind(), entry.Body)
@@ -366,7 +366,7 @@ func (self *RecordDisclosure) choose(ctx context.Context, args *RecordDiscloseAr
 	unsafeBody := false
 	var pieces map[Id]*RecordReadEntry
 	take := func(entry *RecordReadEntry, opened bool) {
-		if opened && entry.Kind() == RecordKindSessionBlob && entry.Body != nil && entry.State != RecordEntryErased {
+		if opened && entry.Kind() == RecordKindSessionBlob && entry.Body != nil && !entry.State.KeyGone() {
 			if pieces == nil {
 				pieces = recordDisclosurePieces(auth, args.LogId, args.EntryIds, entries)
 			}
@@ -379,7 +379,7 @@ func (self *RecordDisclosure) choose(ctx context.Context, args *RecordDiscloseAr
 			unsafeBody = true
 			return
 		}
-		choices = append(choices, &recordDisclosureChoice{entry: entry, opened: opened && entry.Body != nil && entry.State != RecordEntryErased})
+		choices = append(choices, &recordDisclosureChoice{entry: entry, opened: opened && entry.Body != nil && !entry.State.KeyGone()})
 	}
 	approvalEntries := func(approvalIds map[Id]bool, request bool, uses bool) {
 		for _, entry := range entries {
@@ -762,7 +762,7 @@ func (self *RecordDisclosure) Open(ctx context.Context, args *RecordOpenArgs) (*
 		if !ok {
 			return nil, fmt.Errorf("%w: entry %s", ErrRecordDisclosureNotFound, entryId)
 		}
-		if entry.Kind() == RecordKindSessionBlob && entry.Body != nil && entry.State != RecordEntryErased {
+		if entry.Kind() == RecordKindSessionBlob && entry.Body != nil && !entry.State.KeyGone() {
 			if pieces == nil {
 				local, _ := record.reader.EntriesOfKinds(vault.logId, 0, RecordKindSessionEntry, RecordKindSessionBlob)
 				pieces = recordDisclosurePieces(auth, vault.logId, args.EntryIds, local)
@@ -774,7 +774,7 @@ func (self *RecordDisclosure) Open(ctx context.Context, args *RecordOpenArgs) (*
 		}
 		opening := &protocol.Opening{Header: bytes.Clone(entry.SignedBytes)}
 		item := &RecordDisclosureItem{EntryId: entry.EntryId, Kind: entry.Kind(), TimeMillis: entry.Header.Header.GetTimeMillis(), Erased: entry.State.KeyGone()}
-		if entry.Body != nil && entry.State != RecordEntryErased {
+		if entry.Body != nil && !entry.State.KeyGone() {
 			opening.Salt = bytes.Clone(entry.Salt)
 			opening.Body = bytes.Clone(entry.CommittedBody())
 			opening.Version = recordOpeningVersion(entry.Version)

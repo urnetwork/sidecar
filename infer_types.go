@@ -188,6 +188,10 @@ type InferRequest struct {
 	cacheEfforts []inferCacheEffort
 	// The caller knows this call ends the conversation (classifier, reviewer or title).
 	cacheOneShot bool
+	// The bench's own probe, which alone still reaches a pair that failed one (harness_probe.go).
+	harnessProbe bool
+	// A person's single call through the daemon, which belongs to no run of the Harness.
+	outsideHarness bool
 	// A local observation only. The hedge gets fresh evidence and a new invocation.
 	teeRace       *inferTeeRace
 	teeHedge      *inferTeeHedge
@@ -206,6 +210,8 @@ type InferRequest struct {
 	cacheProgramId Id
 	cacheTaskType  string
 	cacheBurst     *harnessCacheBurst
+	// The program's agent a run's own turn counts for (infer_program_usage.go).
+	programUse *inferProgramUse
 }
 
 // Marks a final call for the provider's write policy. This dispatch hint never enters the journal.
@@ -294,6 +300,12 @@ func (self InferApiForm) toolsLeadThePrefix() bool {
 // configuration_update item, so the change breaks no prefix (entry 25 §50.4 rule 2, D-CACHE-27).
 func (self InferApiForm) changesSettingsInBand() bool {
 	return self == InferApiMessages || self == InferApiResponses
+}
+
+// Whether form takes a tool's definition deferred: left out of the prefix, and read where a tool result refers to it, so
+// a load moves no byte that came before it (entry 25 §50.4 rules 1 and 9, D-CACHE-31).
+func (self InferApiForm) defersTools() bool {
+	return self == InferApiMessages
 }
 
 // A tool call the model makes: its id, the tool's name, and its arguments as JSON text, whole on tool_call_end and a

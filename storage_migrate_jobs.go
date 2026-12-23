@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The person's acts on this device's migrations, each run as a job that outlives its call (§5.8's storage.migrate;
 // §18.5's Migrations(); §11.13.1's driver, resume and bar rows; D-CORE-22, D-SDK-33): one set of rules, which ur
@@ -249,8 +249,8 @@ func storageJobRefused(code string, message string) error {
 // into its destination, a clashed one with every clash answered or a paused or killed one resumed, a review approved;
 // each runs as a job on the holder, which answers its record at once.
 func storageHeldMigrate(ctx context.Context, driver *StorageMigrateDriver, holderId Id, held *SidecarMigration, named string, origin SidecarActOrigin) (*StorageMigrationJobState, error) {
-	if held.Whole {
-		return nil, errStorageMigrateWholeIncomplete
+	if err := held.heldRefusal(); err != nil {
+		return nil, err
 	}
 	migrationId := held.MigrationId
 	switch held.State {
@@ -401,9 +401,9 @@ func (self *StorageMigrationJobs) Migrate(ctx context.Context, running *Sidecar,
 		// a repeat call while its act runs
 		return state, nil
 	}
-	if migration.Whole {
-		// a whole move's run is not wired (storage_migrate_whole.go): refused at once, never answered as running
-		return nil, errStorageMigrateWholeIncomplete
+	if err := migration.wholeRefusal(); err != nil {
+		// a direction with no run (storage_migrate_whole.go): refused at once, never answered as running
+		return nil, err
 	}
 	switch migration.State {
 	case SidecarMigrationPending:

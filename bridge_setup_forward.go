@@ -133,6 +133,13 @@ type ForwardingSetupConfig interface {
 
 var _ ForwardingSetupConfig = (*ConfigClient)(nil)
 
+// A config that tells of each entry it applies, as ConfigClient does.
+type forwardingEntries interface {
+	AddEntryCallback(callback SidecarAuthorityEntryFunction) func()
+}
+
+var _ forwardingEntries = (*ConfigClient)(nil)
+
 // What a host gives the setup beyond the sidecar itself.
 type ForwardingSetupSources struct {
 	// The network's verified config.
@@ -181,18 +188,47 @@ type forwardingSetupRecord struct {
 }
 
 // Installs forwarding's setup over sources, replacing any before; the answer removes it, if it is still installed.
-// With none installed every setup is refused.
+// With none installed every setup is refused. The callbacks hear of it, and of each entry of a Community network's log
+// that sources' config applies.
 func (self *Sidecar) InstallForwardingSetup(sources *ForwardingSetupSources) func() {
 	setup := &sidecarForwardingSetup{sources: sources, settings: DefaultForwardingSetupSettings()}
 	if sources != nil && sources.Settings != nil {
 		setup.settings = sources.Settings
 	}
 	self.forwardingSetup.Store(setup)
+	removeEntries := func() {}
+	if sources != nil {
+		if log, ok := sources.Config.(forwardingEntries); ok {
+			removeEntries = log.AddEntryCallback(func(*SidecarAuthorityEntry) {
+				if mode := self.PairedBridgeStorageMode(); mode == StorageModeIsland || mode == StorageModeNetwork {
+					self.forwardingChanged()
+				}
+			})
+		}
+	}
+	self.forwardingChanged()
 	var once sync.Once
 	return func() {
 		once.Do(func() {
+			removeEntries()
 			self.forwardingSetup.CompareAndSwap(setup, &sidecarForwardingSetup{})
 		})
+	}
+}
+
+// Calls callback, which must not block, each time the app's VPN component may lack something this role holds: a setup
+// was installed, or a Community network's log applied an entry, which no server tells the component of (§18.6's
+// community row). On hosted api tells it. Until the answer is called.
+func (self *Sidecar) AddForwardingCallback(callback func()) func() {
+	callbackId := self.forwardingCallbacks.Add(callback)
+	return func() {
+		self.forwardingCallbacks.Remove(callbackId)
+	}
+}
+
+func (self *Sidecar) forwardingChanged() {
+	for _, callback := range self.forwardingCallbacks.Get() {
+		callback()
 	}
 }
 

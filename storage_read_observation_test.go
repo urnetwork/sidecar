@@ -93,7 +93,7 @@ func (self *testStorageReadLookup) CurrentRepoKey(ctx context.Context, repoId Id
 // POST, so an owner attached only to the POST would miss the entire call.
 func TestStorageReadLedgerLookup(t *testing.T) {
 	wire := testStorageAttemptTransport(t, []string{testStorageFixed, testStorageChunked})
-	lookup := &testStorageReadLookup{transport: &storageRemoteTransport{transport: wire}, err: errors.New("lookup stopped")}
+	lookup := &testStorageReadLookup{transport: &storageRemoteTransport{store: &storageRemoteStore{}, transport: wire}, err: errors.New("lookup stopped")}
 	repo := newEvsTestWriter(t).repo
 	repo.client.args.Gkm = lookup
 	args := &EvsReadArgs{Version: 1, Path: "p", NoWait: true}
@@ -124,7 +124,7 @@ func testStorageReadRequest(t *testing.T, owner *storageReadLedger) *http.Reques
 // The cache supplies no evidence about any of the three HTTP assignments.
 func TestStorageReadLedgerRetry(t *testing.T) {
 	wire := testStorageAttemptTransport(t, []string{testStorageFixed, ""}, []string{testStorageFixed})
-	remote := &storageRemoteTransport{transport: wire}
+	remote := &storageRemoteTransport{store: &storageRemoteStore{}, transport: wire}
 	owner := new(storageReadLedger)
 	for range 2 {
 		response, err := remote.RoundTrip(testStorageReadRequest(t, owner))
@@ -154,7 +154,7 @@ func TestStorageReadLedgerTerminal(t *testing.T) {
 			if name == "failed" {
 				reply = ""
 			}
-			remote := &storageRemoteTransport{transport: testStorageAttemptTransport(t, []string{reply})}
+			remote := &storageRemoteTransport{store: &storageRemoteStore{}, transport: testStorageAttemptTransport(t, []string{reply})}
 			owner := new(storageReadLedger)
 			response, err := remote.RoundTrip(testStorageReadRequest(t, owner))
 			if name == "failed" {

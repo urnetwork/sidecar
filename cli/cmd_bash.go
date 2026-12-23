@@ -4,15 +4,17 @@ package main
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/docopt/docopt-go"
 
 	"github.com/urnetwork/sidecar"
 )
 
-// The method is intentionally separate from a terminal shell.
+// The method is intentionally separate from a terminal shell. The daemon
+// serves it (sidecar.Daemon.HumanBashMethod) and binds it to its caller.
 const urBashMethod = sidecar.HumanBashMethod
 
 // Registers the same caller and daemon path on every desktop.
@@ -23,39 +25,72 @@ func init() {
 		summary: "run a command in your enclave with human-only input",
 		run:     runUrBash,
 	})
-	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urBashMethods)
 }
 
-// The host obtains the network from the daemon binding. The client
-// cannot supply a run identity, prompt response or device proof.
-func urBashMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
-	return []*sidecar.DaemonMethod{{
-		Name:    urBashMethod,
-		Network: true,
-		Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-			if call.Hello == nil || call.Hello.Mode != sidecar.DaemonModeControl || call.Hello.PeerPid <= 0 || call.Sidecar == nil {
-				return nil, sidecar.ErrHumanInputEnclave
-			}
-			var params sidecar.HumanBashParams
-			if err := json.Unmarshal(call.Params, &params); err != nil {
-				return nil, sidecar.ErrHumanInputField
-			}
-			return call.Sidecar.HumanBash(ctx, &params, sidecar.Id{}, sidecar.Id{})
-		},
-	}}
+// Asks the person on their controlling terminal, never on stdin, before
+// a command that will show them no dialog of ur's own.
+func confirmUrBash(cli *urCli, params *sidecar.HumanBashParams) error {
+	tty, err := cli.openTty()
+	if err != nil {
+		return err
+	}
+	defer tty.Close()
+	place := "your enclave"
+	if params.Enclave != "" {
+		place = "enclave " + urCommandText(params.Enclave)
+	}
+	if _, err := fmt.Fprintf(tty, "Run in %s, where your agents work:\n%s\nConfirm this one command [y/N] ", place, urCommandText(params.Command)); err != nil {
+		return err
+	}
+	answer, err := tty.readLine()
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(answer, "y") && !strings.EqualFold(answer, "yes") {
+		return errors.New("declined")
+	}
+	return nil
 }
 
 // Prints only the redacted result supplied by the enclave call.
 func runUrBash(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	params := &sidecar.HumanBashParams{Network: urOptionString(options, "--network"), Enclave: urOptionString(options, "--enclave"), Command: urOptionString(options, "<command>")}
-	result := &sidecar.HumanBashResult{}
-	if err := cli.callDaemon(ctx, urBashMethod, params, false, result); err != nil {
+	reply := &sidecar.DaemonHumanBashReply{}
+	if err := cli.awaitDaemon(ctx, urBashMethod, params, false, reply); err != nil {
 		return err
 	}
-	cli.printf("%s", result.Stdout)
-	fmt.Fprint(cli.stderr, result.Stderr)
-	if result.ExitCode != 0 {
-		return fmt.Errorf("enclave command exited with status %d", result.ExitCode)
+	if reply.NeedsTerminal {
+		if err := confirmUrBash(cli, params); err != nil {
+			return err
+		}
+		reply = &sidecar.DaemonHumanBashReply{}
+		if err := cli.awaitDaemon(ctx, urBashMethod, params, true, reply); err != nil {
+			return err
+		}
+		if reply.NeedsTerminal {
+			return sidecar.ErrHumanInputEnclave
+		}
+	}
+	if err := urWriteCommandOutput(cli.stdout, reply.Stdout); err != nil {
+		return err
+	}
+	if err := urWriteCommandOutput(cli.stderr, reply.Stderr); err != nil {
+		return err
+	}
+	if reply.Truncated {
+		if err := urWriteCommandOutput(cli.stderr, "\nCommand output was truncated.\n"); err != nil {
+			return err
+		}
+	}
+	if reply.TimedOut {
+		return errors.New("the enclave stopped the command at its time limit")
+	}
+	if reply.ExitCode != 0 {
+		code := reply.ExitCode
+		if code < 1 || code > 255 {
+			code = urExitFailed
+		}
+		return &urExitError{code: code, err: fmt.Errorf("enclave command exited with status %d", reply.ExitCode)}
 	}
 	return nil
 }

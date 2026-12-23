@@ -1228,6 +1228,8 @@ type fakeSupportEventOut struct {
 	Tier      string    `json:"tier,omitempty"`
 	ClientRef string    `json:"client_ref,omitempty"`
 	At        time.Time `json:"at"`
+	// an enumerated report's own fields, sent as a message's body is
+	Report *sidecar.SupportReportFields `json:"report,omitempty"`
 }
 
 // The caller's conversation past a cursor, server-sent, ending at what is held now.
@@ -1302,6 +1304,12 @@ func (self *FakeSupport) serveEvents(w http.ResponseWriter, r *http.Request, cal
 				}{}
 				if json.Unmarshal(body, &text) == nil {
 					out.Body = text.Text
+				}
+				report := struct {
+					Report *sidecar.SupportReportFields `json:"report"`
+				}{}
+				if event.kind == fakeSupportSubmitted && json.Unmarshal(event.entry.report, &report) == nil {
+					out.Report = report.Report
 				}
 			}
 			data, err := json.Marshal(out)

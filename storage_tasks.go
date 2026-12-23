@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // A held store's ServiceHost.Tasks (§11.13.1's work row): every taskworker job of §11.12 and §11.13 the store needs
 // runs in its holder's service, by the same once-keyed requests an engine makes of taskworker.

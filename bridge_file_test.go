@@ -100,8 +100,8 @@ func (self *testBridgeFileAuthority) Pin() *bridge.AuthPin {
 // POST /network/config/delta onto the net: each post sequenced and judged there, answered with its entry, or 403 for a
 // statement the log refused, and a statement the log holds answered with its entry again (§7.9's retry identity). A
 // scripted answer "dropped" is a post that never applied and whose answer was lost, "lost" one that applied and whose
-// answer was lost, and "refused" one api refused unsequenced. POST /network/auth-client goes to authClient, which
-// answers a status and a body; nil refuses every mint.
+// answer was lost, "refused" one api refused unsequenced, and "moved" one refused as the tip moved. POST
+// /network/auth-client goes to authClient, which answers a status and a body; nil refuses every mint.
 type testBridgeFileApi struct {
 	stateLock sync.Mutex
 	net       *testConfigNet
@@ -150,6 +150,8 @@ func (self *testBridgeFileApi) RoundTrip(request *http.Request) (*http.Response,
 	switch answer {
 	case "dropped":
 		return nil, errors.New("the post was lost")
+	case "moved":
+		return respond(http.StatusConflict, map[string]any{"error": "The tip moved past the statement's pin.", "code": "config_moved"}), nil
 	case "refused":
 		return respond(http.StatusForbidden, map[string]any{"error": "The statement fails at the tip.", "code": "config_refused"}), nil
 	}
@@ -947,6 +949,27 @@ func TestBridgeExposeRefusesASubnetWiderThanAnyPrivateRange(t *testing.T) {
 	} {
 		if _, err := world.filer.Expose(ctx, world.confirmed(), request); err != nil {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// A map over the port the daemon keeps for device attach would answer nobody, so it is refused by that port with nobody
+// asked, alone or inside a range, while the same port over UDP and the port beside it go on.
+func TestBridgeExposeRefusesTheDaemonsOwnPort(t *testing.T) {
+	world := newTestBridgeFileWorld(t, false)
+	ctx := context.Background()
+	world.filer.settings.DeviceSshPort = 22
+	for _, request := range []*BridgeMapRequest{{FirstPort: 22}, {FirstPort: 20, LastPort: 25}, {FirstPort: 22, TargetPort: 2022}} {
+		if _, err := world.filer.ExposeMap(ctx, world.confirmed(), request); !errors.Is(err, ErrBridgeFileRefused) || !strings.Contains(err.Error(), "port 22 of this device's address is its daemon's own") {
+			t.Errorf("the refusal of %d to %d: %v", request.FirstPort, request.LastPort, err)
+		}
+	}
+	if world.api.postCount() != 0 || len(world.gate.seen()) != 0 {
+		t.Errorf("the refusals posted %d and asked %d times", world.api.postCount(), len(world.gate.seen()))
+	}
+	for _, request := range []*BridgeMapRequest{{FirstPort: 2222, TargetPort: 22}, {FirstPort: 22, Protocol: bridgeProtocolUdp}} {
+		if _, err := world.filer.ExposeMap(ctx, world.confirmed(), request); err != nil {
+			t.Errorf("port %d over protocol %d: %v", request.FirstPort, request.Protocol, err)
 		}
 	}
 }

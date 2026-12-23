@@ -81,6 +81,8 @@ type SidecarSettings struct {
 	Ingest *SidecarIngestSettings
 	// §16.8's record defaults.
 	Record *SidecarRecordSettings
+	// The index files pushed beside each record log (record_index.go), at Record's CardInterval.
+	RecordIndex *RecordIndexSettings
 	// §16.10's limits, 5.9's index cache and §11.14's remote search.
 	Search *SidecarSearchSettings
 	// §16.11's team directory.
@@ -351,6 +353,10 @@ type SidecarLocalSettings struct {
 	// The longest an events call waits for an event before it answers none: 25 s, under RequestTimeout's 30 s, so the
 	// wait answers before the request bound does, and so under ur's call bound and the sdk's.
 	EventWaitTimeout time.Duration
+	// The most connections git's ssh front holds at once (evs_local_ssh_daemon.go), authenticated or not: 32, a reading,
+	// far past a few devices' fetches, so a host on the LAN that opens connections and never authenticates holds
+	// bounded memory. One past it closes at once.
+	GitSshConnCount int
 	// How long an act a remote-mode app's call began waits, built and unsigned, for the app's next call (§5.8's two
 	// calls, daemon_approvals.go): 2 min, room for the person's presence check on the app between them, which is
 	// outside each call's RequestTimeout (QD-518), and the sdk's own bound on such a call. Past it the act ends
@@ -966,6 +972,11 @@ type GkmSettings struct {
 	// KF1: how many group ids a creation draws while each is another repo's at the owner marker: 4. Ids are 16
 	// random bytes, so a second draw means a squatter.
 	CreateGroupDrawCount int
+	// How often and how many times a device tries again to form the group of an agent repo its member's enclave just
+	// created (DESIGN-COMPUTE §16.6), which evs places just after its RepoCreate: every 3 s, 5 times; gkm's pending
+	// hint tries it again after that.
+	AgentRepoFormWait     time.Duration
+	AgentRepoFormTryCount int
 	// QD-074's rule 4: the most Signed GenRotates one ladder call of a re-form carries: 64, the protocol's value,
 	// which gkm holds too. Below 1 sends one a call.
 	LadderBatchCount int
@@ -1040,6 +1051,8 @@ func DefaultGkmSettings() *GkmSettings {
 		PendingPassCount:             4,
 		CommitSendCount:              3,
 		CreateGroupDrawCount:         4,
+		AgentRepoFormWait:            3 * time.Second,
+		AgentRepoFormTryCount:        5,
 		LadderBatchCount:             64,
 		MovedLadderReplyMaxByteCount: 1200 * 1024,
 		GroupReplyMaxByteCount:       4*1024*1024 + 5,
@@ -1338,13 +1351,15 @@ func DefaultSidecarSettings() *SidecarSettings {
 			EventRingEventCount:    1024,
 			EventReplyEventCount:   256,
 			EventWaitTimeout:       25 * time.Second,
+			GitSshConnCount:        32,
 			PresenceActTimeout:     2 * time.Minute,
 			PresenceActCount:       16,
 			ClockSkewThreshold:     5 * time.Minute,
 		},
-		Mcp:    defaultSidecarMcpSettings(),
-		Ingest: defaultSidecarIngestSettings(),
-		Record: defaultSidecarRecordSettings(),
+		Mcp:         defaultSidecarMcpSettings(),
+		Ingest:      defaultSidecarIngestSettings(),
+		Record:      defaultSidecarRecordSettings(),
+		RecordIndex: DefaultRecordIndexSettings(),
 		Search: &SidecarSearchSettings{
 			CacheByteCount:         4 * 1024 * 1024 * 1024,
 			MemoryByteCount:        64 * 1024 * 1024,
