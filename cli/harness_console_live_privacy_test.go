@@ -56,7 +56,7 @@ func TestUrHarnessConsoleLiveRedaction(t *testing.T) {
 		t.Fatal("private field or older transcript exposed")
 	}
 	feed("\r")
-	if !strings.Contains(screen.layout(size).screen(), "1 local record") {
+	if !strings.Contains(screen.layout(size).screen(), "Found in 1 place: 1 run.") {
 		t.Fatal("preview unavailable")
 	}
 	feed("\r")
