@@ -56,7 +56,7 @@ type urHostProbe struct {
 	Failure string
 	// urHostChainPinned, urHostChainIntercepted or urHostChainUnpinned, when reached.
 	Chain string
-	// Whether the chain verified against the system's roots.
+	// Whether the chain verified against the system's roots, or the ones connect dials with.
 	Verified bool
 	// The common name of the chain's last issuer, for the person.
 	Issuer string
@@ -129,11 +129,16 @@ func (self *urHostProber) probe(ctx context.Context, entry sidecar.SidecarHostLi
 	for _, certificate := range state.PeerCertificates[1:] {
 		intermediates.AddCert(certificate)
 	}
-	chains, verifyErr := state.PeerCertificates[0].Verify(x509.VerifyOptions{
-		DNSName:       entry.Host,
-		Roots:         self.roots,
-		Intermediates: intermediates,
-	})
+	verify := func(roots *x509.CertPool) ([][]*x509.Certificate, error) {
+		return state.PeerCertificates[0].Verify(x509.VerifyOptions{DNSName: entry.Host, Roots: roots, Intermediates: intermediates})
+	}
+	chains, verifyErr := verify(self.roots)
+	if verifyErr != nil && self.roots == nil {
+		// connect's own roots, a private deployment's authority among them: ur's dials take what the system may not
+		if config, err := connect.DefaultTlsConfig(); err == nil {
+			chains, verifyErr = verify(config.RootCAs)
+		}
+	}
 	probe.Verified = verifyErr == nil && 0 < len(chains)
 	if !probe.Verified {
 		chains = [][]*x509.Certificate{state.PeerCertificates}
