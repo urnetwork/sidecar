@@ -32,6 +32,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync"
 )
 
 // The keychain record of the core's namespace holding this sidecar's first ReaderKey, an X-Wing seed (§10.5): the
@@ -415,6 +416,22 @@ func (self *Sidecar) lockEnrollCheck() (func(), bool) {
 		self.enrollLock.Unlock()
 		self.enrollCheckLock.Unlock()
 	}, true
+}
+
+// lockEnrollCheck for a check that may not wait at all: it answers the lock that is held instead, for its caller to wait
+// out with nothing held.
+func (self *Sidecar) tryEnrollCheck() (func(), sync.Locker) {
+	if !self.enrollCheckLock.TryLock() {
+		return nil, &self.enrollCheckLock
+	}
+	if !self.enrollLock.TryLock() {
+		self.enrollCheckLock.Unlock()
+		return nil, &self.enrollLock
+	}
+	return func() {
+		self.enrollLock.Unlock()
+		self.enrollCheckLock.Unlock()
+	}, nil
 }
 
 // Waits while the instance is open and the run loop has yet to take the Sidecar out of Locked, which it does after
