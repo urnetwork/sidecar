@@ -172,6 +172,9 @@ func (self *cloudCreateRun) approveEnclave(ctx context.Context, read *CloudStack
 		return read, "", err
 	}
 	stored, err := self.reviewEnclave(ctx, record)
+	if record.awaitsNext() && cloudRequestStale(err) {
+		return read, "", errCloudRequestStale
+	}
 	if err != nil {
 		return read, "", err
 	}

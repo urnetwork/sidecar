@@ -24480,7 +24480,8 @@ func (self *SidecarCloudSetup) Update(resourceId *Id, callback SidecarResultCall
 	// (DESIGN-COMPUTE.md §11.11). Answers once begun; Resume follows it. CLOUD_SIGN_IN asks for SignInTo first,
 	// CLOUD_HOLDS_STORE for the store to be moved, CLOUD_NOT_OFFERED for a cloud or kind with no such move
 func (self *SidecarCloudSetup) Stop(resourceId *Id, callback SidecarResultCallback) // a store holder's devices then work
-	// from their caches and write queues (§11.11)
+	// from their caches and write queues (§11.11). An enclave's incarnation is revoked first (DESIGN-COMPUTE.md §11.11);
+	// CLOUD_HOLDS_STORE for one that holds the store
 func (self *SidecarCloudSetup) Resize(resourceId *Id, size string, diskByteCount int64, callback SidecarResultCallback)
 	// another of the kind's sizes, priced first by Plan, and a larger disk, 0 keeping it: stops, resizes and starts
 	// the VM
