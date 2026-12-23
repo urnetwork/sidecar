@@ -249,6 +249,15 @@ func (self *EvsClient) noteRefEpoch(repoId Id, refId Id, head *protocol.EvsHeadS
 	}
 }
 
+// The signed mode of a shared ref at version, which a read of that head left; unspecified where none did.
+func (self *EvsClient) heldRefMode(repoId Id, refId Id, version uint64) protocol.EvsRefMode {
+	held := self.refEpochState(repoId, refId)
+	if held == nil || held.version != version || held.signedMode == nil {
+		return protocol.EvsRefMode_EVS_REF_MODE_UNSPECIFIED
+	}
+	return held.signedMode.mode
+}
+
 // The signed modes that ordinary reads have already observed at the held main pins of the requested repos.
 // Reads no keys or remote heads. Callers also apply their own access and exposure rules to the repo listing.
 func (self *EvsClient) HeldMainRefModes(repoIds []Id) map[Id]protocol.EvsRefMode {

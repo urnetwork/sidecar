@@ -60,6 +60,13 @@ func TestEvsHeldMainRefModesFromSignedReads(t *testing.T) {
 		if modes := reader.client.HeldMainRefModes(repoIds); len(modes) != 1 || modes[world.repoId] != mode {
 			t.Fatalf("signed main mode %v, want %s", modes, mode)
 		}
+		version := head.Version
+		if held := reader.client.heldRefMode(world.repoId, world.refId, version); held != mode {
+			t.Fatalf("the mode at the head is %s, want %s", held, mode)
+		}
+		if held := reader.client.heldRefMode(world.repoId, world.refId, version+1); held != protocol.EvsRefMode_EVS_REF_MODE_UNSPECIFIED {
+			t.Fatalf("a head never read has the mode %s", held)
+		}
 	}
 }
 
