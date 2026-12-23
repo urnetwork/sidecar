@@ -55,6 +55,9 @@ type HumanInputRequest struct {
 	Tainted     bool              `json:"tainted"`
 	Fields      []HumanInputField `json:"fields"`
 	NotAfterMs  int64             `json:"not_after_ms"`
+	// Said to the dialog alone, never signed: this device can't check the person. It shows the request, so they learn
+	// that their agent asked, with no field and with Cancel. Any value it returns is refused.
+	NoPresence bool `json:"-"`
 }
 
 // The host transfers ownership of each buffer on return. Neither the

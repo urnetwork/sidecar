@@ -185,8 +185,28 @@ func TestHumanInputDeviceUnsupported(t *testing.T) {
 	world.authority.stateLock.Lock()
 	world.authority.liveKeys = nil
 	world.authority.stateLock.Unlock()
-	if _, err := device.Prompt(t.Context(), request); !errors.Is(err, ErrHumanInputUnavailable) {
-		t.Fatal("prompted with no presence credential")
+	held = []byte("271804")
+	if _, err := device.Prompt(t.Context(), request); !errors.Is(err, ErrHumanInputUnavailable) || !bytes.Equal(held, make([]byte, len(held))) {
+		t.Fatal("accepted or retained a code with no presence credential")
+	}
+	// without one, the person's Cancel and the end of the wait are all it takes
+	device.dialog = func(_ context.Context, shown *HumanInputRequest) (*HumanInputAnswer, error) {
+		if !shown.NoPresence || request.NoPresence {
+			t.Error("the dialog was not told that this device can't answer")
+		}
+		return nil, ErrHumanInputDeclined
+	}
+	if _, err := device.Prompt(t.Context(), request); !errors.Is(err, ErrHumanInputDeclined) {
+		t.Fatal(err)
+	}
+	ended, end := context.WithCancel(t.Context())
+	device.dialog = func(ctx context.Context, _ *HumanInputRequest) (*HumanInputAnswer, error) {
+		end()
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	if _, err := device.Prompt(ended, request); !errors.Is(err, ErrHumanInputDeclined) {
+		t.Fatal(err)
 	}
 }
 
@@ -226,18 +246,18 @@ func TestHumanInputDeviceDialogMutation(t *testing.T) {
 	}
 }
 
-// Reject keys of another member, the wrong purpose or a revoked row
-// before exposing any information about the request to the native UI.
+// A key of another member, of the wrong purpose or revoked checks nobody:
+// the request is shown as one that this device can't answer.
 func TestHumanInputDeviceKeyBeforePrompt(t *testing.T) {
 	testHumanInputDeviceKeyBeforePrompt(t, "member")
 }
 
-// A key with the wrong purpose cannot open the dialog.
+// A key with the wrong purpose cannot answer.
 func TestHumanInputDeviceKeyBeforePromptPurpose(t *testing.T) {
 	testHumanInputDeviceKeyBeforePrompt(t, "purpose")
 }
 
-// A revoked key cannot open the dialog.
+// A revoked key cannot answer.
 func TestHumanInputDeviceKeyBeforePromptRevoked(t *testing.T) {
 	testHumanInputDeviceKeyBeforePrompt(t, "revoked")
 }
@@ -258,11 +278,14 @@ func testHumanInputDeviceKeyBeforePrompt(t *testing.T, fault string) {
 		}
 	}
 	world.authority.stateLock.Unlock()
-	device.dialog = func(context.Context, *HumanInputRequest) (*HumanInputAnswer, error) {
-		t.Fatal("opened a private dialog without a usable registered key")
-		return nil, nil
+	held := []byte("synthetic-private-response")
+	device.dialog = func(_ context.Context, shown *HumanInputRequest) (*HumanInputAnswer, error) {
+		if !shown.NoPresence {
+			t.Error("opened as one that can be answered without a usable registered key")
+		}
+		return &HumanInputAnswer{Uses: []string{""}, Values: [][]byte{held}}, nil
 	}
-	if _, err := device.Prompt(t.Context(), request); !errors.Is(err, ErrHumanInputUnavailable) {
-		t.Fatal("accepted an unusable key")
+	if _, err := device.Prompt(t.Context(), request); !errors.Is(err, ErrHumanInputUnavailable) || !bytes.Equal(held, make([]byte, len(held))) {
+		t.Fatal("accepted an unusable key or retained private input")
 	}
 }

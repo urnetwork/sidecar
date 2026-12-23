@@ -111,11 +111,9 @@ func (self *humanInputDevice) Prompt(ctx context.Context, request *HumanInputReq
 			break
 		}
 	}
-	if !usable {
-		return nil, ErrHumanInputUnavailable
-	}
 	shown := *request
 	shown.Fields = slices.Clone(request.Fields)
+	shown.NoPresence = !usable
 	answer, err := self.dialog(ctx, &shown)
 	ok := false
 	defer func() {
@@ -125,6 +123,9 @@ func (self *humanInputDevice) Prompt(ctx context.Context, request *HumanInputReq
 	}()
 	if err != nil || ctx.Err() != nil {
 		return nil, ErrHumanInputDeclined
+	}
+	if !usable {
+		return nil, ErrHumanInputUnavailable
 	}
 	if !humanInputDialogAnswer(request, answer) {
 		return nil, ErrHumanInputField
