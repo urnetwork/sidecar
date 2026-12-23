@@ -256,6 +256,37 @@ func TestRemoteHarnessDevicesRefuseChangedSnapshot(t *testing.T) {
 	}
 }
 
+// HSTR-17. Other work takes a lock the read's last check needs, as a key's write does. The read says it was busy, and the
+// list, which can wait, answers once that work lets go.
+func TestRemoteHarnessListWaitsOutOtherWork(t *testing.T) {
+	core, net := testRemoteHarnessController(t)
+	desktop := net.admitRemoteHarnessDevice("desktop")
+	net.registerRemoteHarnessKey(desktop, "desktop key", bridge.KeyPurpose_KEY_PURPOSE_SSH)
+	lock := &core.instance.operationLock
+	clock := &testRemoteHarnessClock{fixedClock: fixedClock{at: time.UnixMilli(net.timeMs)}, advance: lock.Lock}
+	core.clock = clock
+	rows, err := core.remoteHarnessDevices(t.Context(), net.member)
+	lock.Unlock()
+	var busy *memberTeamScopeBusy
+	if rows != nil || !errors.As(err, &busy) || !errors.Is(err, ErrMemberTeamScopeRefused) {
+		t.Fatalf("a read under a held lock = %+v, %v", rows, err)
+	}
+
+	held := make(chan struct{})
+	clock.advance = func() {
+		lock.Lock()
+		close(held)
+	}
+	go func() {
+		<-held
+		lock.Unlock()
+	}()
+	list, err := core.RemoteHarnessList(t.Context())
+	if err != nil || len(list.Harnesses) != 1 || list.Harnesses[0].Id != "device:"+desktop.sidecarId.String() {
+		t.Fatalf("the list after other work let go = %+v, %v", list, err)
+	}
+}
+
 // The sdk's rows: each device's id, name, kind and probe state, reach unknown, under fixed JSON names; another member
 // is refused, and a member with no other device answers an empty list rather than nil.
 func TestRemoteHarnessesForMemberViewsTheRoster(t *testing.T) {

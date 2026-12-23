@@ -86,8 +86,9 @@ func (self *Sidecar) remoteHarnessDevices(ctx context.Context, expectedMemberId 
 			Id: "device:" + id.String(), Name: names[id], Kind: "device", State: "unknown",
 		})
 	}
-	if !scope.Current() {
-		return nil, ErrMemberTeamScopeRefused
+	// A lock other work holds for a moment says nothing of the scope: the list waits for it and reads again.
+	if err := scope.withCurrent(nil); err != nil {
+		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
