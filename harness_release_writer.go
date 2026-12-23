@@ -348,7 +348,8 @@ func (self *harnessDeviceRelease) ReleaseSource(ctx context.Context, id Id) (*Ha
 				return nil, ErrHarnessHoldUnavailable
 			}
 			return &HarnessHoldView{SponsorId: place.memberId, EnclaveId: id, DeviceId: *last.SidecarId, Incarnation: last.Incarnation,
-				Egress: read.File.Egress, DialsServices: acl.enclaveDials(AclSidecarSubject(*last.SidecarId), self.owner.clock.Now()), Settings: read}, nil
+				Egress:        string(enclaveCrossingMode(acl.EgressMode(AclSidecarSubject(*last.SidecarId)), read.File)),
+				DialsServices: acl.enclaveDials(AclSidecarSubject(*last.SidecarId), self.owner.clock.Now()), Settings: read}, nil
 		},
 		Repo: func(repoId Id) HarnessHoldRepo {
 			client := self.owner.EvsClient()
