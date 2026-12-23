@@ -15,15 +15,23 @@ import (
 	"time"
 )
 
-// Later and speculative requests cannot jump a waiting first pass.
+// The order ready work takes hosts in (§35.18). Later and speculative requests cannot jump a waiting first pass.
 type harnessHostRank int
 
 const (
 	harnessHostFirst harnessHostRank = iota
 	harnessHostCheck
+	// wider tests of an open first pass, and attempts at its steps (harness_deadline_idle.go)
+	harnessHostWider
 	harnessHostLater
 	harnessHostHelp
 )
+
+// Whether the work gives its room back to the first pass and its checks, and runs below the person's own.
+func (self harnessHostRank) yields() bool { return harnessHostCheck < self }
+
+// Whether the work only helps, so none of it runs at serious heat (§35.19).
+func (self harnessHostRank) helps() bool { return self == harnessHostWider || self == harnessHostHelp }
 
 // Transfer cost is determined by the native workspace and cache indexes.
 // A pinned request has only its original host, even if another has space.
@@ -68,7 +76,7 @@ type harnessHostWork struct {
 
 // Only the first pass's quick calls have a queue of their own (§35.13).
 func (self *harnessHostWork) ownQueue() bool {
-	return self.quick && self.rank <= harnessHostCheck
+	return self.quick && !self.rank.yields()
 }
 
 // K-98 has one absolute deadline, including any number of sample changes.
@@ -142,7 +150,7 @@ func (self *harnessHost) brakeWithLock(pressure bool) []context.CancelFunc {
 		if !work.restartable || lease.stopped {
 			continue
 		}
-		if self.sample.Thermal == "critical" && !work.waiting || self.sample.Thermal == "serious" && work.rank == harnessHostHelp {
+		if self.sample.Thermal == "critical" && !work.waiting || self.sample.Thermal == "serious" && work.rank.helps() {
 			lease.stopped = true
 			stop = append(stop, lease.cancel)
 		} else if pressure && (youngest == nil || lease.request.ordinal > youngest.request.ordinal) {
@@ -326,7 +334,7 @@ func (self *HarnessHostPool) fitWithLock(host *harnessHost, work harnessHostWork
 		fit.resource = "storage"
 	case host.source.Phone && !sample.Foreground:
 		fit.resource = "foreground"
-	case sample.Thermal == "critical" && !work.waiting || sample.Thermal == "serious" && work.rank == harnessHostHelp:
+	case sample.Thermal == "critical" && !work.waiting || sample.Thermal == "serious" && work.rank.helps():
 		fit.resource = "thermal"
 	case work.localEngine && engineBusy && host.source.Phone:
 		fit.resource = "engine"

@@ -294,7 +294,7 @@ func (self *harnessIdleHelp) look(step *AgentWorkStep) bool {
 	if err != nil || !tests && !competes {
 		return true
 	}
-	lease, err := self.agent.localLease(self.ctx, harnessHostWork{kind: harnessCommandKind(args), rank: harnessHostHelp, shell: true, threads: 1,
+	lease, err := self.agent.localLease(self.ctx, harnessHostWork{kind: harnessCommandKind(args), rank: harnessHostWider, shell: true, threads: 1,
 		optional: true, restartable: true})
 	if err != nil || lease == nil {
 		return self.ctx.Err() != nil

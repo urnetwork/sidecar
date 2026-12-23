@@ -415,9 +415,10 @@ func TestHarnessHostsBatteryHeatAndLocalEngine(t *testing.T) {
 	host.sample.Thermal = "fair"
 	check("CPU")
 	host.sample.Load = .2
-	work.rank = harnessHostHelp
 	host.sample.Thermal = "serious"
-	check("thermal")
+	for _, work.rank = range []harnessHostRank{harnessHostWider, harnessHostHelp} {
+		check("thermal")
+	}
 	work.rank = harnessHostFirst
 	check("")
 	host.sample.Thermal = "critical"

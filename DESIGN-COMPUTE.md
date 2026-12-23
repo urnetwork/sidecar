@@ -14133,7 +14133,10 @@ wider     the run's whole test, configured or the repository's, runs on a copy o
 compete   attempts start only at a step whose call waits for a key, once for each step, where §31.11's own
           conditions hold: a model the bench found gaining, the budget for every attempt, and the person's
           switch on; the agent's own work is the first of the 2 to 4 attempts the bench set, so one fewer
-          child starts; each works in its own copy, is ranked as helping work, and leaves the 10% of 35.20
+          child starts; each works in its own copy and leaves the 10% of 35.20
+ranked    both rank behind the first pass's checks and ahead of later work, as the order says: they take idle
+          room before a later item that is ready for it, stop none that runs, and where the first pass needs
+          cores later work gives its own back first; at serious heat neither runs (35.19)
 kept      once all of a step's attempts have ended, the first in the order they started that passed the whole
           test is kept, and none that changed or removed a test or changed how the tests run; its change goes
           into the files only while they are what it started from and no call holds their keys; if they have
