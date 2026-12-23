@@ -1743,7 +1743,7 @@ miss        if the leg still exceeds the goal at M4's entry, RS1 ships it under 
   - *Who.* Only a full member device on a protected page origin (18.8). A quick burner, a read-only browser and the extension have none. The signed admission is read again before each open, act, read and change, and another enrollment, a sign-out or a lost admission ends every open view.
   - *Where.* A view belongs to the frame that opened it, in the tab that holds the network's lock. It is never relayed, sent over the BroadcastChannel, or asked again of another holder.
   - *Secrets.* Keys, tokens and the core stay in the Worker, and nothing of them is in a snapshot. A controller clears what it revealed when its page is hidden or its view closes. WebAuthn stays in the page, with the presence operations.
-  - *Size.* The gate above does not move for them. Each controller's cost is measured as it joins, and if they come near the gate they move to a package of their own that package sdk forwards to.
+  - *Size.* The gate above does not move for them. On this leg package sdk is the sidecar's own files and the few they are written with: every other linked file carries `!sidecar_page`, and a test names a new one that joins (sdk's sidecar_page_leg_test.go). With what the controllers share and the first of them, the program is 138,159,791 B stripped (2026-12-23), about 0.5 MB more than without them. Each controller's cost is measured as it joins.
 
 ### 18.11 Alternatives considered
 
