@@ -15397,7 +15397,9 @@ clash     the two logs each name their own of what a network or a member holds o
           repo offers skip alone, since what it holds is bound to the log it was made under. What is skipped stays
           readable where it is, the bar counting it. A vault the source lists
           no object of, as the one an app makes for its member before anything is put in it, holds nothing to move or
-          to ask about: a joining island's merge leaves it out, and an island that holds no more has no merge
+          to ask about: a joining island's merge leaves it out, and an island that holds no more has no merge, nor
+          has one that holds only the list of what each device listens on besides, since each device writes its own
+          again in the store it joins (the listeners row's rule; §11.12's merge table)
 names     a repo meets another of its kind by the display names the two logs' configs give them (11.12), where merge
           is offered for a general repo whose refs all hold files: a git ref's merge runs through a device's own
           mounts of the store it uses, so such a repo is kept beside the other or stays. Once every clash is
