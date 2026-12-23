@@ -48,6 +48,7 @@ func TestStorageServiceWakesForAStreamThatFailed(t *testing.T) {
 			map[sidecar.Id]sidecar.Id{peer.ClientId: peer.SidecarId}, func(context.Context, sidecar.Id, sidecar.Id) bool { return true }); err != nil {
 			t.Fatal(err)
 		}
+		served.clock.Advance(sidecar.DefaultSidecarStorageSettings().Hints.CoalesceInterval)
 		if frame := next(); frame.Hint.GetTopic() != topic {
 			t.Fatalf("the stream carries %+v", frame)
 		}
