@@ -258,7 +258,7 @@ func testProgramTemplateEnrolledInstall(t *testing.T, mode string) {
 		Baseline: ".ur/guardrails/baseline", Checks: run.checks[:1], ToolPins: run.pins, Files: []ProgramTemplateChange{{Path: "a.cfg", After: "safe"}}}
 	target := ProgramTemplateCheckout{Scope: ProgramTemplateRunScope{ProgramId: NewId(), ScheduleId: NewId()}, InstallEntryId: NewId(), Revision: NewId()}
 	guest := &testTemplateInstallGuest{testTemplateGuest: &testTemplateGuest{templateTestRunWork: tools, target: target}}
-	work := &programTemplateInstall{private: guest, preview: preview, programTemplateGuest: programTemplateGuest{
+	work := &programTemplateInstall{private: guest, preview: preview, reads: templateReadChecks(preview.Checks), programTemplateGuest: programTemplateGuest{
 		target: target, guest: guest, settings: run.settings, checks: preview.Checks, pins: preview.ToolPins,
 		recheck: func(ctx context.Context, observed Id) error { return ctx.Err() }}}
 	defer work.Close()

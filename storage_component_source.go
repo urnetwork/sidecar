@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The island this device left, kept open as its move's source (§11.13.1's moves, copy and verify rows; D-EVS-77).
 //

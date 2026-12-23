@@ -172,7 +172,11 @@ func (self *urSshTerminal) open(ctx context.Context, name, user, command string)
 	if _, err := io.WriteString(self.tty, prompt.String()); err != nil {
 		return err
 	}
-	answer, err := self.tty.readLine()
+	read := self.tty.readLine
+	if user == "root" {
+		read = func() (string, error) { return sidecar.AwaitRootLogin(self.tty.readLine) }
+	}
+	answer, err := read()
 	if err != nil {
 		return err
 	}

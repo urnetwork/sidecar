@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // A held log stopped for its handoff (§7.9's handoff and upgrade rows; D-TEAM-36; §11.13.1's copy row): the source
 // sequences until the destination holds every entry, then stops at its tip, and two sequencers never append to one

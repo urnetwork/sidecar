@@ -24,6 +24,9 @@ type HarnessHostSettings struct {
 	MaximumAge time.Duration
 	// Maximum delay for the cache owner. Must be positive.
 	LocalityWait time.Duration
+	// Time between reads of the enclaves a command may run in, while it may wait
+	// for the one that holds its data. Zero reads them each sample interval.
+	LocalityInterval time.Duration
 	// Length of each memory peak window. Must be positive.
 	PeakInterval time.Duration
 	// Age at which peaks expire. At least one window.
@@ -63,6 +66,9 @@ type HarnessHostSettings struct {
 	MoveWait time.Duration
 	// Times one step may move. Zero leaves every step where it started.
 	MoveCount int
+	// Other enclaves one command may name to run in (§35.16). Zero runs every
+	// command on the host it names.
+	CommandHostCount int
 	// Extra first-token latency fraction allowed beside a first pass.
 	EngineSlowdown float64
 	// Number of list schedules compared. At least one is run.
@@ -168,7 +174,9 @@ type HarnessHostSource struct {
 	launch     harnessStepLauncher
 	attachment *harnessHostAttachment
 	// The run whose own child keeps this link, zero for a person's session.
-	run          Id
+	run Id
+	// Kept for the commands agents place there, which it only reports for.
+	commands     bool
 	openPressure func(func()) *harnessPressureWatch
 	SidecarId    Id
 	Local        bool
@@ -273,7 +281,7 @@ func NewHarnessHostPool(settings HarnessHostSettings, clock Clock, sources ...Ha
 		settings.MemoryMargin < 0 || settings.MemoryMargin >= 1 || settings.StorageMargin < 0 || settings.StorageMargin >= 1 ||
 		settings.PeakMargin < 0 || settings.OomMargin <= 0 || settings.OomExtraBytes <= 0 || settings.WriterLimit < 1 || settings.WriterFraction <= 0 ||
 		settings.QuickCount < 0 || settings.QuickCount > 0 && settings.QuickInterval <= 0 ||
-		settings.MoveCount < 0 || settings.MoveCount > 0 && settings.MoveWait <= 0 {
+		settings.MoveCount < 0 || settings.MoveCount > 0 && settings.MoveWait <= 0 || settings.CommandHostCount < 0 || settings.LocalityInterval < 0 {
 		return nil, errors.New("invalid host capacity settings")
 	}
 	pool := &HarnessHostPool{settings: settings, clock: clockOrReal(clock), sources: map[Id]HarnessHostSource{}, hosts: map[Id]*harnessHost{}, changed: make(chan struct{})}

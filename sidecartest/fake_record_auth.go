@@ -249,6 +249,11 @@ func (self *fakeRecordAuthView) Consented(repoId sidecar.Id, sidecarId sidecar.I
 	return slices.Contains(self.repo(repoId).Consented, sidecarId)
 }
 
+// sidecar.RecordHistoryHolders: the fixture's consented devices of the repo.
+func (self *fakeRecordAuthView) HistoryHolders(repoId sidecar.Id) []sidecar.Id {
+	return slices.Clone(self.repo(repoId).Consented)
+}
+
 func (self *fakeRecordAuthView) Reads(repoId sidecar.Id, sidecarId sidecar.Id) bool {
 	return slices.Contains(self.repo(repoId).Readers, sidecarId)
 }

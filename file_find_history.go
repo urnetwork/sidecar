@@ -81,7 +81,7 @@ func (self *Sidecar) fileHistory(ctx context.Context) *fileHistory {
 		if ctx.Err() != nil {
 			return nil
 		}
-		if entry == nil || entry.Header == nil || entry.State != RecordEntryLive || entry.BodyInvalid || entry.BodyGeneric {
+		if entry == nil || entry.Header == nil || !entry.State.worded() || entry.BodyInvalid || entry.BodyGeneric {
 			continue
 		}
 		runId, err := IdFromBytes(entry.Header.Header.GetRunId())

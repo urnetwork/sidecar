@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The moves a store indexer's designation and a store move make (STORAGE-814 T48; §11.13.1's designate, join, move and
 // bar rows; D-EVS-77, D-TEAM-36, D-TEAM-42; owner decision 816's answers 19 and 21): each recorded as a pending

@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // What a Sidecar gives its engine for a whole move up, a move down's being storage_migrate_whole_down.go's
 // and one between two devices storage_migrate_whole_across.go's (§7.9's upgrade row; §11.13.1's copy row; D-EVS-80, D-TEAM-36):

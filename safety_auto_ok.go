@@ -451,19 +451,18 @@ func SafetyAutoOk(ctx context.Context, args *SafetyAutoArgs, sources *SafetyAuto
 
 // Waits up to timeout on clock for runId's inputs to be scored; one still waiting after reads as unscored.
 func safetyWaitScored(ctx context.Context, inputs *SafetyInputs, runId Id, clock Clock, timeout time.Duration) {
-	waitCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		inputs.Wait(waitCtx, runId)
-	}()
-	select {
-	case <-done:
-	case <-clock.After(timeout):
-		cancel()
-		<-done
+	if !inputs.awaitsScore(runId) {
+		return
 	}
+	waitForWork(ctx, clock, safetyDecisionWait(clock, timeout), func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, inputs.Wait(ctx, runId)
+	})
+}
+
+// The wait for the classifier, which decides first in auto mode; past timeout the verdict is ask.
+func safetyDecisionWait(clock Clock, timeout time.Duration) *HarnessWait {
+	return &HarnessWait{Row: "K-60", Cause: HarnessWaitApproval, Holds: HarnessWaitHoldsCall, On: "the safety check",
+		Deadline: clock.Now().Add(timeout)}
 }
 
 // The action's text's score (see the file comment): each view less the spans copied from the same view of the person's

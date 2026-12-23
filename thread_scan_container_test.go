@@ -249,8 +249,9 @@ func TestThreadContainerScanRefusesForgedAnswers(t *testing.T) {
 			branch(answer).Title = strings.Repeat("a", settings.TitleMaxCharCount+1)
 		}),
 		"a branch git refuses": change(func(answer *threadContainerAnswer) {
-			branch(answer).Branch = "fix cache"
-			answer.Repositories[0].Branches["fix cache"] = branch(answer).Oid
+			finding := branch(answer)
+			finding.Branch = "fix cache"
+			answer.Repositories[0].Branches["fix cache"] = finding.Oid
 		}),
 		"a merge by a pull request": change(func(answer *threadContainerAnswer) {
 			answer.Repositories[0].Merged = map[string]*threadContainerMerged{"fix-cache": {Evidence: ThreadEvidenceMergedPullRequest, Text: "merged"}}

@@ -14,8 +14,8 @@
 //	              instance asked, relayed byte for byte under chutes-e2e-v1. The broker verifies none of it (§5.6)
 //	Usage         through the deployment's authenticated read by invocation. Absent that read the provider
 //	              refuses. Settlement separately authenticates the pre-dispatch binding and exact billed units.
-//	Catalog       refused: no read of Chutes' models and gamma prices is built for the adapter, so a deployment that
-//	              enabled Chutes would list none of its models (the hourly read keeps its last for it)
+//	Catalog       its public list of confidential models with their prices, and its count of each one's instances
+//	              (provider_chutes_catalog.go), refused until a capture confirms the names it needs
 //  Payment       SN64 gamma at the configured triple after a live services.json check at each gate.
 //                Only the explicit K-112 fallback uses the prepaid API key instead.
 //  Balance       gamma's account in nano-USD, read under K_P (CO-97).
@@ -63,6 +63,8 @@ type ComputeChutesProviderSettings struct {
 	// Bounds on the SN64 service and payment reads, independent of model responses.
 	PaymentMaxByteCount int64
 	PaymentTimeout      time.Duration
+	// The hourly catalog read, whose unconfirmed names keep it refused by default.
+	Catalog *ComputeChutesCatalogSettings
 	// The adapter's bounds and Chutes' documented facts, its unconfirmed invocation id header among them.
 	Tee *ComputeChutesTeeSettings
 	// The broker's TEE bounds the provider's reads take: the instance list's limits, and the prepare and invoke
@@ -78,6 +80,7 @@ func DefaultComputeChutesProviderSettings() *ComputeChutesProviderSettings {
 	return &ComputeChutesProviderSettings{
 		PaymentMaxByteCount: 64 * 1024,
 		PaymentTimeout:      10 * time.Second,
+		Catalog:             DefaultComputeChutesCatalogSettings(),
 		Tee:                 DefaultComputeChutesTeeSettings(),
 		Broker:              DefaultComputeTeeBrokerSettings(),
 		Attest:              sidecar.DefaultAttestSettings(),
@@ -98,6 +101,9 @@ func (self *ComputeChutesProviderSettings) Validate() error {
 		if err != nil || triple.Netuid != computeChutesNetuid || self.UsdcFallback {
 			return errors.New("chutes: gamma requires its SN64 triple with fallback off")
 		}
+	}
+	if err := self.Catalog.Validate(); err != nil {
+		return err
 	}
 	if err := self.Tee.Validate(); err != nil {
 		return err
@@ -370,28 +376,9 @@ func (self *chutesProvider) evidenceEntries(ctx context.Context, modelId string,
 	}
 	target := &url.URL{Scheme: "https", Host: endpoint.Host, Path: strings.Replace(endpoint.Path, "{model}", modelId, 1),
 		RawQuery: url.Values{"nonce": []string{hex.EncodeToString(nonce)}}.Encode()}
-	ctx, cancel := context.WithTimeout(ctx, attest.ChutesEvidenceTimeout)
-	defer cancel()
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
-	if err != nil || request.URL.Host != endpoint.Host {
-		return nil, fmt.Errorf("%w: the evidence endpoint does not make a request", errComputeChutesProvider)
-	}
-	request.Header.Set("Accept", computeChutesListType)
-	client := *self.args.HttpClient
-	client.CheckRedirect = func(request *http.Request, via []*http.Request) error {
-		return http.ErrUseLastResponse
-	}
-	response, err := client.Do(request)
+	document, err := self.publicAnswer(ctx, target, attest.ChutesEvidenceTimeout, attest.ChutesEvidenceMaxByteCount)
 	if err != nil {
 		return nil, fmt.Errorf("%w: evidence: %w", errComputeChutesProvider, err)
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%w: evidence answered %d", errComputeChutesProvider, response.StatusCode)
-	}
-	document, err := io.ReadAll(io.LimitReader(response.Body, int64(attest.ChutesEvidenceMaxByteCount)+1))
-	if err != nil || attest.ChutesEvidenceMaxByteCount < len(document) {
-		return nil, fmt.Errorf("%w: evidence unread or past its bound", errComputeChutesProvider)
 	}
 	list := &computeChutesEvidenceList{}
 	if json.Unmarshal(document, list) != nil || list.Evidence == nil {
@@ -408,6 +395,35 @@ func (self *chutesProvider) evidenceEntries(ctx context.Context, modelId string,
 	return entries, nil
 }
 
+// One of Chutes' public answers, read without URnetwork's key and with no redirect followed: refused where it is no 200,
+// or longer than maxByteCount.
+func (self *chutesProvider) publicAnswer(ctx context.Context, target *url.URL, timeout time.Duration, maxByteCount int) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
+	if err != nil || request.URL.Host != target.Host {
+		return nil, errors.New("the endpoint does not make a request")
+	}
+	request.Header.Set("Accept", computeChutesListType)
+	client := *self.args.HttpClient
+	client.CheckRedirect = func(request *http.Request, via []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("answered %d", response.StatusCode)
+	}
+	document, err := io.ReadAll(io.LimitReader(response.Body, int64(maxByteCount)+1))
+	if err != nil || maxByteCount < len(document) {
+		return nil, errors.New("unread or past its bound")
+	}
+	return document, nil
+}
+
 // Query the deployment's authenticated lookup. A missing binding or a mismatched reply
 // never answers unknown, which could cause a premature release.
 func (self *chutesProvider) Usage(ctx context.Context, requestId string) (*ComputeUsage, error) {
@@ -420,9 +436,4 @@ func (self *chutesProvider) Usage(ctx context.Context, requestId string) (*Compu
 	}
 	answer := *usage
 	return &answer, nil
-}
-
-// See ComputeProvider: refused (the file header's Catalog row).
-func (self *chutesProvider) Catalog(ctx context.Context) (*ComputeProviderCatalog, error) {
-	return nil, fmt.Errorf("%w: no catalog read of Chutes' models and gamma prices is built", errComputeChutesProvider)
 }
