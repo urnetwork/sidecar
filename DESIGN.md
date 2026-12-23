@@ -2017,6 +2017,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # references and bundles. Preserve authorized holds. Restore under restore_hold and reconcile surviving
 # authority before lifting any hold. Physical copies need independent evidence of timely expiry (§21).
 # api-13 distinguishes uncharged grace starts and warnings from storage on credits (QD-1549, QD-1933).
+# It also keeps that a failed payment began a lapse's grace, payment_failed, and no other reason (§20.7).
 # v86, updated 2026-12-18 for entry 29 (QD-1703). This entry distinguishes the three Cathedral room launch fields from the broker’s first reply.
 # The create request carries the bootstrap and its hash. Only the hash belongs in compute-4.
 # v87, updated 2026-12-19 for balance stops (QD-2225, QD-2226). The two private compute-4 fields keep the existing lifecycle retention.
@@ -5923,6 +5924,11 @@ witness  refreshes witnessed_at only when, after reconciliation, the peer is adm
 stops    no consistent witness: alarm at 24 h and, in shared groups, stop sealing new content at
            witness_bound_hours; PROOF OF WITHHOLDING: alarm and stop sealing in shared groups at once, until
            api serves the entries; rotations, Removes and revocations never stop
+           a device that was off or asleep as the 24 h alarm came due, so sees it HeadCheckInterval or more late,
+           compares before it alarms: the alarm waits one HeadCheckInterval, in which it runs a round, and the stop
+           waits for nothing. Every device keeps these rows whichever store its network uses, a native one on the
+           hosted store as the page Worker and a local store's devices do; while it is offline there, sealing what it
+           queues, its persisted stops judge, and a stops file that does not open stops sealing
 alarms   FORK, PROOF OF WITHHOLDING, UNVERIFIED and the 24 h alarm raise §5.4's head_alarm event (fork,
            withheld, unverified, unwitnessed) with both pins and the peer's sidecar_id; Status() shows
            witnessed_at and each UNVERIFIED pin held; a push reset that lowers a durable topic raises the
@@ -13627,6 +13633,22 @@ import      ur evs import <dir> [<ref>]: a repo admin's daemon fetches <dir>'s h
 
 **Binding (owner decisions [84](#od-84), [130](#od-130); D-TRUST-8).** Listeners bind all interfaces unless `--listen` narrows them (cli/UI.md:11). Plain http with Basic auth, which git needs before 2.46 (https://github.com/git/git/blob/v2.46.0/Documentation/RelNotes/2.46.0.txt), answers only on 127.0.0.1 and ::1; beyond loopback the mount serves only ssh, whose host key `ur mount` prints, or https with the device's §13 certificate, else a self-signed one whose fingerprint it prints (§15.10). HTTP checks Host; an ssh key maps to the sidecar or an isolated agent (§5.5). The http front, on loopback and off, takes Basic with username `ur` and a per-mount secret, 32 random bytes `ur mount add` draws and keeps in the sealed store (§5.9), compared in constant time, else 401; `git-credential-ur` (§4.10, §7.17), which `ur mount add` and `ur mount share` set as the clone's `credential.<url>.helper`, dials the daemon's control socket, whose peer-uid check (§5.8) is the real authentication, and prints the username and secret for a host and port the daemon serves, nothing for any other. The secret never enters a remote URL, an environment variable, MCP output or a log, and grants only what the daemon grants its OS user, as §15.10's credential does ([owner decision 47](#od-47)); no service token is involved, so I-7 takes no exception.
 
+**Git over ssh (owner decisions [84](#od-84), [130](#od-130); D-TRUST-8):**
+
+```text
+who       a device's own registered SSH key alone (KeyRegister, purpose ssh; DESIGN-COMPUTE.md §12.5), live, of a
+          standing sidecar; a member's sshsig key signs commits and opens nothing here. The verified config is asked
+          at the handshake and again as each command starts
+fetch     git-upload-pack: a device the config lets read the repo now, whoever's it is; this device must read it still
+push      git-receive-pack: this device signs the push as its own, so only a member device of this device's own
+          member, neither ephemeral nor paired, and both must be writers. Another person's device writes from its own
+          daemon, under its own name
+opens     once a mount names a directory and another device could fetch it with a registered key: until then the port
+          stays closed, `ur mount` says why, and the daemon opens it as its follower applies the first such key
+wire      ML-KEM-768 with X25519 alone (OpenSSH 9.9 and later); a handshake ends within the evs request timeout, and
+          at most Local.GitSshConnCount connections, 32, stand at once
+```
+
 **Refs (D-EVS-28):**
 
 ```text
@@ -15039,6 +15061,37 @@ refusal   at the cap, and while the disk's free space is under Storage.ReserveBy
           cap and the reserve
 ```
 
+**Format 2** (owner decisions [163](#od-163), [169](#od-169), [174](#od-174), [513](#od-513), [816](#od-816)):
+
+```text
+who       the hosted store's format 2 (11.6), purge and drops (11.13) are turned on by an operator's edit of
+          sidecar.yml (§19.11), which reaches no held store. The person who holds one is its operator: they turn it
+          on, off until then, by `ur storage format2 on [--purge] [--drop]` on the holder, asked on /dev/tty and sent
+          confirmed, never by an agent, another device of the network or a release
+method    `storage.format2 {format2: on|off, purge, drop}`, beside 5.8's storage.cap and under its rules: a Confirm
+          method on the holder alone, never through MCP, a hook or the browser's native host, answering
+          STORAGE_NOT_DRIVER elsewhere and STORAGE_REFUSED on a hosted network
+deletes   on alone deletes nothing: the purge counts what it would delete and a drop runs through verify, as the hosted
+          modes observe. `--purge` has replaced content of a path whose versioning is off deleted as 11.13's purge
+          says, with a pass at once over what was kept before, and `--drop` has a removed history's content deleted
+          once its wait ends. Each command says the whole choice, so `on` alone turns both back to observing. The
+          question names each deletion as for good
+off       `ur storage format2 off` refuses new format-2 pushes and stops both deletions; what is written stays
+          readable, since nothing lowers a repo's format (11.6)
+kept      in the holder's storage.state, in force at once with no restart. It is that holder's alone: a store that
+          moves to another device starts there with format 2 off until that device's person turns it on, and its
+          format-2 repos stay readable meanwhile
+devices   every answer the holder's service gives a device its store admits carries X-Urnetwork-Store-Format2: `off`,
+          or `on` with `purge` and `drop` after it. A device writes format 2 to a held store from the first such
+          answer on, never on api's gates, and writes format 1 before one, after `off`, and to a holder of a release
+          that sends none. The header opens nothing: the holder's engine judges each push by its own gate. An answer
+          to a device not admitted yet carries none
+shown     `ur storage status` and the storage event say the format and which deletions run, on every device
+apps      an app that holds a store itself, a phone's island among them, has no terminal: its storage settings ask the
+          same question, naming each deletion, and take the same act (18.5's SidecarStorage.SetFormat2). Until an
+          app's settings offer it, its store stays at format 1
+```
+
 **Access over `evs/store`** (D-EVS-74):
 
 ```text
@@ -15188,6 +15241,29 @@ grants    then the driver files again the RepoGrants, and the shares, of subject
           sets in the destination, and never a grant for a subject the destination does not admit
 jobs      an app and the daemon run moves through one job layer: one move at a time a device, admitted while the
           Sidecar is open and joined by its close, so a kill or a lock leaves the record to resume
+```
+
+**A held store's whole move up** (D-EVS-80, D-TEAM-36; the narrowest readings of §7.9's upgrade and handoff rows):
+
+```text
+who       the device that holds the store and founded its log, since api adopts a log from the device its Genesis
+          names alone (§7.9). It proposes the move at the limits answer that names the hosted store, while api holds
+          no log of the network. A tier that falls again before anyone starts it takes the proposal back
+repos     every repo the held log names is listed again at the start and once more where the log stopped, so none
+          made meanwhile is left behind. One the mover may not read and administer is a clash before the log leaves:
+          its admin grants the right, or the person leaves it behind by name
+log       the held log stops first, durably, at its tip, and every later append answers 409 local_store_moved naming
+          no holder. Its whole run then goes to api with the config repo's pushes from version 1. An answer that is
+          lost leaves it stopped, and the same run goes again: two sequencers never append to one log
+back      an adoption api refuses while it holds none of the run gives the log back at the tip it stopped at, and the
+          migration waits as it did before its start. Once api holds the run, the move only goes on
+order     a repo's history is read to the mover's mirror while the store still takes pushes. Then the repo is cut,
+          its arrival reserved and bound to the frozen source's generation floor and group forms, its key objects
+          copied, its last history copied, and it is verified by its objects' hashes, activated and freed. Its
+          writes wait in each device's queue from the cut until that device uses the hosted store
+switch    the mover's clients take the hosted store once every repo is freed or left behind. Another device takes it
+          at the held store's moved answer, or once its holder no longer answers and api serves the log of the
+          Genesis that device already trusts, never on the holder's silence alone
 ```
 
 **Upgrade, downgrade and the hosted deletion** (D-EVS-80):
@@ -23873,6 +23949,10 @@ func (self *SidecarStorage) SetCap(byteCount int64, callback SidecarResultCallba
 	// it holds, now or later: 0 none, the default; past it the holder refuses pushes that add payload as §20.7's
 	// over-limit list does, maintenance, erasure, closure and config pushes passing, and deletes nothing; the
 	// person's act; remote: storage.cap, confirmed
+func (self *SidecarStorage) SetFormat2(on bool, purge bool, drop bool, callback SidecarResultCallback) // whether the
+	// store this device holds takes storage format 2 (§11.13.1's Format 2 table), off until the person who holds it
+	// turns it on; on alone deletes nothing, and purge and drop delete for good, so the app asks first and names each;
+	// the call says the whole choice; the person's act, never an agent's; remote: storage.format2, confirmed
 func (self *SidecarStorage) SetCacheCap(byteCount int64, callback SidecarResultCallback) // this device's cache of a
 	// store another device holds, Community's alone (§11.11): 0 none, -1 the host class's default (18.4); a lower cap
 	// evicts clean, unpinned content
@@ -25030,7 +25110,10 @@ messages    postMessage, accepted only when event.origin is exactly https://ur.i
             lists; never localhost or http:); requests name an operation (sign-in, list, read view, record
             view, directory view, drop states, search, search more, search cancel, search status, search
             policy, from M13a storage status, storage caps, export, import, migrations and a migration's
-            start, answer, pause and resume (owner decision 816), sign-out); replies carry plaintext views
+            start, answer, pause and resume (owner decision 816), the files' find, card, mentions, open,
+            status, draft, save, discard, leave, export and disclose (DESIGN-COMPUTE.md §39.20), sign-out); a
+            file's text travels beside the request's JSON and an exported file's bytes come back as a Blob,
+            only after the person's Share or Export; replies carry plaintext views
             only, search hits as display fields and states, and an export's sealed files, which the page writes
             (Islands, below); GetSecret's strings never leave the Worker
 storage     one IndexedDB database per network, urnetwork-sidecar-v1-<network_id>, each its own sidecar
@@ -26595,6 +26678,12 @@ sidecar:
   drained: []                # W1: lb interfaces the dns edges and warpctl dns's <env>-lb sets leave out
   certs: {enabled: false}    # §13.15's two installs, api's and taskworker's: off, nothing of certs runs, so the
                              # first real CA order is the owner's act (owner decision 429)
+  community_local: {enabled: false}  # whether a Community network's log and store are its own devices' (§11.13.1;
+                             # owner decision 816), read by every process that judges a network by it, so api,
+                             # taskworker, the compute block and the edges' blocks turn with one push: off, every
+                             # log is api's; the operator turns it on once, when the devices' storage service is
+                             # released, and never off again, which would give those networks' logs a second home;
+                             # a process that has read no good file yet answers a Community network unavailable
   preview_networks: []       # §7.4 (D-PHASE-3): networks that enroll sidecars before stage 2
   sockets_control_qps: {rate: 50, burst: 500}  # §9.10 (D-SOCK-15), per process and calling client; edges: W2's 2,000 Finds/s
   urnetwork_edge: <network_id>                 # §6.10.1, §9.6: the urnetwork-edge platform network's id
@@ -27214,7 +27303,12 @@ note     §16.8's erasure entry, a new record, waits until the network is below 
 // Retry-After, or stream quota. QuotaLimits also carries `enforced`, enforce_sidecar_limits's state,
 // which local pre-checks follow (20.5, owner decision 520), and the hosted stored_byte_count already
 // visible to api-13, so the migration wizard can show the room left (§11.13.1, QD-1581). During a grace
-// on uncharged copies, grace_kind and grace_end_time give the Owners' devices the kind and days left.
+// on uncharged copies, grace_kind and grace_end_time give the Owners' devices the kind and days left. In a lapse
+// that a failed payment began (D-QUOTA-18's payment_failed or billing_retry_exhausted), the body also carries
+// grace_reason: payment_failed beside these fields, so DESIGN-UI's ST14 can name the payment. It is the network's
+// billing, so api gives it only where the caller's person may read GET /subscription/details: an untagged,
+// lasting device bound to an active sidecar, of the network's Owner or a Billing admin. Every other caller,
+// reason and kind reads no field, an unread role included; agents never see it, since the MCP server leaves it out.
 // Hosted reserves and suspension apply independently (20.7). Only suspension starts a deletion clock
 // for storage on credits.
 type QuotaRefusal struct {
@@ -27482,7 +27576,9 @@ network_sidecar_limit(network_id, limit_key, limit_value, reason)        until l
 network_quota_state(network_id, stored_byte_count, storage_over,         until its network is deleted
   spent_time, grace_kind varchar(8) NULL, grace_end_time NULL,           grace fields only until the
   grace_change_time NULL, grace_warned_lead_days NULL,                   applicable grace ends
-  grace_warned_time NULL)
+  grace_warned_time NULL, grace_reason varchar(16) NULL)
+  grace_reason is payment_failed in a lapse whose market said so,
+  written with the kind and NULL for every other reason (20.7).
   Market falls use NetworkDowngradeTime. The 60-second spent pass
   starts a provisional 90 days and the hourly pass shortens this
   to 30 only for a chosen downgrade (QD-1549, D-QUOTA-18).

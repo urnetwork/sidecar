@@ -122,6 +122,11 @@ func (self *EnclaveTools) Create(ctx context.Context, in EnclaveToolCreate) (*Ha
 // No changes to provider, machine, keeper or monthly terms through a
 // start. The review and spend both use the verified stopped boot.
 func (self *EnclaveTools) Start(ctx context.Context, name string) (*HarnessAuthorizeRequest, error) {
+	if self.current(ctx) == nil {
+		return nil, ErrSidecarGateDenied
+	}
+	// an import's enclave has an opaque name, so a run asks for it by the import's (§43.7); its person's yes is the same
+	name = self.core.typedEnclaveName(ctx, name)
 	read, v, err := self.named(ctx, name)
 	if err != nil {
 		return nil, err

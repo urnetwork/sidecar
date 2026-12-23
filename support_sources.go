@@ -16,6 +16,8 @@
 //	SupportSecretSource      credentials the scan refuses beyond Sidecar.SecretMatcher's (support_form.go)
 //	SupportPersonSource      the person's switches in their harness config, one key for all of their devices (§28.6);
 //	                         with none, each device keeps its own
+//	SupportAutoSource        the person's grants of automatic reports beside it, and the key their senders are named
+//	                         under (support_auto.go); with none, no automatic report goes
 //
 // Each is set on a SupportClient with SetSources, by its host or a test. Safe for concurrent use as their implementations
 // are.
@@ -201,6 +203,8 @@ type SupportSources struct {
 	Secrets     SupportSecretSource
 	// nil keeps the person's switches on this device alone
 	Person SupportPersonSource
+	// The person's grants of automatic reports (support_auto.go); nil holds none and takes none
+	Auto SupportAutoSource
 }
 
 // The host named by the verified policy, empty while the policy names none.
