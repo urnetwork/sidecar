@@ -410,6 +410,7 @@ type evsDropTable struct {
 	at time.Time
 }
 
+// Asks evs for the repo's drops, with its clock as it answers. A body that does not parse is ErrEvsReplyInvalid.
 func (self *EvsRepo) dropTable(ctx context.Context) (*evsDropTable, error) {
 	call := &evsCall{
 		route:  "GET /evs/v1/repos/{repo_id}/drops",

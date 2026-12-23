@@ -7,7 +7,10 @@
 //	window   ApplyExecutedDrop applies nothing before the DROP's not_before_ms by this device's clock, nor a drop a
 //	         committed cancel names or evs reports refused (ErrSidecarDropNotExecuted); a drop whose deletions a hold
 //	         defers on evs is executed here all the same, and reads done (owner decision 184)
-//	mirror   the repo's sealed mirror loses the segment and slot copies listed versions name
+//	mirror   a repo's partial mirror loses the segment and slot copies listed versions name. A full mirror keeps them
+//	         (EvsMirrorStore.RemoveDropped): a re-seed cannot send a version whose content is gone yet, and would stop
+//	         there, losing every later version with it. So a person's dropped content, which evs has deleted, stays
+//	         sealed on a device that keeps a full mirror
 //	cache    the index cache: the repo's open searches and remote cursors end (DESIGN-DETAILS 7.2.5, 7.2.7), its
 //	         retained buckets go, as at an ERASE, since no rewrite reaches a file the ref no longer lists, the index file
 //	         versions the DROP's rewrites replaced go with their derived data, and the local layer's entries of listed
@@ -116,7 +119,7 @@ type SidecarExecutedDrop struct {
 	// The index file versions the DROP's index rewrites, or the backfill that made them, replaced, which held listed
 	// versions' postings (§11.14's drop row): any copy in the index cache goes with its derived data.
 	IndexReplaced []SearchCacheKey
-	// The repo's sealed mirror on this device (EvsClient.Mirror), nil where it mirrors none.
+	// The repo's sealed mirror on this device (EvsClient.Mirror), full or partial, nil where it mirrors none.
 	Mirror *EvsMirrorStore
 	// Whether a version no executed drop lists names object, so it stays (§11.7's rule row): the kept head's chunk set, a
 	// rename, a copy on another ref, a revert. Required: a drop with no way to keep what is live deletes nothing. An
@@ -324,8 +327,13 @@ func applyDropToMirror(ctx context.Context, drop *SidecarExecutedDrop, applied *
 			errs = append(errs, err)
 			return
 		}
-		if err := drop.Mirror.Remove(key); err != nil {
+		removed, err := drop.Mirror.RemoveDropped(key)
+		if err != nil {
 			errs = append(errs, err)
+			return
+		}
+		if !removed {
+			applied.KeptCount += 1
 			return
 		}
 		*count += 1
