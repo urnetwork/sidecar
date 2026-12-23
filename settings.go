@@ -215,6 +215,9 @@ type SidecarSettings struct {
 	// How long a Community revocation's pending remove-client waits before it goes to api again, after a post api did
 	// not answer (§7.10's Community paragraph; identity_remove_api.go): 30 s. Non-positive is the default.
 	PendingRemoveRetryInterval time.Duration
+	// How long a signed statement whose post's answer was lost, or that api could not take, waits before its post goes
+	// again (§5.6's sign row; identity_pending.go): 30 s. Non-positive is the default.
+	PendingStatementRetryInterval time.Duration
 	// Whether this sidecar signs the recovery bindings derived from the §5.9 code.
 	RecoveryBindings bool
 
@@ -1512,17 +1515,18 @@ func DefaultSidecarSettings() *SidecarSettings {
 		Cloud:         DefaultCloudSettings(),
 		Plan:          DefaultPlanSettings(),
 
-		ComponentQueueMessageCount: 256,
-		ComponentQueueByteCount:    1024 * 1024,
-		MemoryBudgetByteCount:      defaultSidecarMemoryBudgetByteCount(),
-		StreamChunkByteCount:       4000,
-		ApiResponseByteCount:       2 * 1024 * 1024,
-		ApiClockMaxRoundTrip:       30 * time.Second,
-		ApiClockRetryShift:         5 * time.Second,
-		StatementTimeout:           7 * 24 * time.Hour,
-		StatementClockMargin:       time.Minute,
-		ActFollowTimeout:           10 * time.Second,
-		PendingRemoveRetryInterval: 30 * time.Second,
+		ComponentQueueMessageCount:    256,
+		ComponentQueueByteCount:       1024 * 1024,
+		MemoryBudgetByteCount:         defaultSidecarMemoryBudgetByteCount(),
+		StreamChunkByteCount:          4000,
+		ApiResponseByteCount:          2 * 1024 * 1024,
+		ApiClockMaxRoundTrip:          30 * time.Second,
+		ApiClockRetryShift:            5 * time.Second,
+		StatementTimeout:              7 * 24 * time.Hour,
+		StatementClockMargin:          time.Minute,
+		ActFollowTimeout:              10 * time.Second,
+		PendingRemoveRetryInterval:    30 * time.Second,
+		PendingStatementRetryInterval: 30 * time.Second,
 	}
 	switch sidecarSettingsLeg {
 	case sidecarLegIos, sidecarLegAndroid:
