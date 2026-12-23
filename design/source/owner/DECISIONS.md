@@ -7327,7 +7327,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: Yes. Tuning runs may use such a key, and so may the person's own agents.
     - It changes Q-GW-4 (DESIGN-COMPUTE.md §8.12), which kept a person's own API keys out, for sidecar's own Harness. The owner was not asked whether another program may use such a key through the gateway.
     - Cost: a run on such a key doesn't go through the compute balance, so URnetwork earns nothing on it.
-    - Not built (2026-12-23). Its design comes with the own-keys track.
+    - Not built (2026-12-23). Its design is entry 5 of DESIGN-THIRD-PASS.md (CO-190), to become DESIGN-COMPUTE.md §56. Limits, Teams, enclaves and which other providers count are that entry's proposals, not the owner's words.
 
 1137. **Where do the bench's tasks live?**
     - Statement: the owner first chose “New private GitHub repo”, then asked “won't the bench need to be bundled into the sdk tho to run on user devices?” and decided: “if so the repo needs to be public. I prefer we just keep them at sidecar/bench” (2026-12-23). The same day: “if they are bundled into the app they have to be public since the app requires reprodicible open source”.
