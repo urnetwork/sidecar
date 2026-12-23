@@ -7,6 +7,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 )
