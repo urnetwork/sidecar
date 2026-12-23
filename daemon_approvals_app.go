@@ -46,6 +46,8 @@ type DaemonApprovalsAppItem struct {
 	// A verified kind 31 navigation target, and the private equality check for this card.
 	ReviewRunId   *Id    `json:"review_run_id,omitempty"`
 	ReviewBinding string `json:"review_binding,omitempty"`
+	// What the card shows as fields, beside ReviewBinding; left out where Text alone shows it whole.
+	Delivery *DeliveryReviewCard `json:"delivery,omitempty"`
 	// Nil for a request shown refused, which takes no decision.
 	ApprovalId *Id `json:"approval_id,omitempty"`
 	EntryId    Id  `json:"entry_id"`
@@ -166,6 +168,7 @@ func DaemonApprovalsAppMethods() []*DaemonMethod {
 							run := item.Render.RunId
 							replyItem.ReviewRunId = &run
 							replyItem.ReviewBinding = item.ReviewBinding
+							replyItem.Delivery = item.Delivery
 						}
 						replyItem.Template = item.Render.Template
 						replyItem.Uses = item.Render.Uses

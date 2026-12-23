@@ -83,6 +83,9 @@ type HarnessUiRequest struct {
 	DisclosureVersion uint32
 	// A connect's request body, CONN's (§25.7).
 	Connect json.RawMessage
+	// What a delivery review's question asks about, as fields (T70). Nil for any other request, and where the title
+	// alone holds it whole.
+	Review *DeliveryReviewCard
 }
 
 // The request in Pi's member order. A disclosure's carries its id, method, disclosure id and version alone.
@@ -121,6 +124,9 @@ func (self *HarnessUiRequest) object() harnessPiObject {
 			object.setRaw("connect", compacted)
 		}
 	}
+	if self.Review != nil {
+		object.set("review", self.Review)
+	}
 	return object
 }
 
@@ -152,6 +158,10 @@ func (self *HarnessUiRequest) UnmarshalJSON(data []byte) error {
 		request.Facts = nil
 	}
 	object.decode("disclosureVersion", &request.DisclosureVersion)
+	if !object.decode("review", &request.Review) {
+		// none, or not one this build reads: the title has the words
+		request.Review = nil
+	}
 	*self = request
 	return nil
 }
