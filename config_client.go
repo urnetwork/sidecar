@@ -1068,7 +1068,7 @@ func (self *ConfigClient) followJoining(ctx context.Context) error {
 		}
 		held = self.watchConfigKey(configRepoId)
 	}
-	if held && self.unconfirmed.Load() == nil {
+	if held && self.unconfirmed.Load() == nil && !configKeyLacks(confirmErr) {
 		// the config key was held before any rows-only pass: the full check alone, from base 1
 		return confirmErr
 	}
@@ -1076,6 +1076,13 @@ func (self *ConfigClient) followJoining(ctx context.Context) error {
 		return err
 	}
 	return confirmErr
+}
+
+// Whether a full pass stopped for want of a config key: the keychain holds a generation of the config repo, but a head
+// is sealed under one made since, which the key client takes only at a state, and it has none before this log stands.
+// The rows-only pass gives it the unconfirmed one, for the config repo's keys alone, as for a device that holds none.
+func configKeyLacks(err error) bool {
+	return errors.Is(err, ErrGkmUnavailable) || errors.Is(err, ErrGkmKeyMissing)
 }
 
 // The full pass of a joining device (QD-817): the log from the genesis api serves, every base's head judged in full,
