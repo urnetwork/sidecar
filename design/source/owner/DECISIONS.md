@@ -7232,6 +7232,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: asked with owner decision 1099’s question, the owner answered “Yes, all three (Recommended)”. This entry is the second of the three.
     - Answer: Yes. `ur daemon` runs on the person's own device, so its round trips are that device's, and it holds the cloud credentials the wizard uses. It makes CL5's region comparison and T67's own-cloud offers with the checks a phone makes (QD-2178, QD-2195), and only when the person asks in the app: never at startup, on a list, in the background or for an agent. A missing or stale proof still answers no rows. Amends QD-2178's and QD-2195's limit to an app that runs the sidecar in its own process.
     - Cost: none. The cloud sees one connection to each region from this device, as it does for a phone, once the person asked.
+    - On T67: the person's own tap on Start an enclave, on Retry or on Refresh asks, and each tap compares once. A sheet that comes back after a payment or as the app starts again compares nothing, and says so with Refresh. Settled the same day as the recommended answer, under the owner's standing word to take those.
     - Not taken: kept measurements, which would age, and measuring before the person asks.
     - Raised by: the desktop apps' daemon calls, 2026-12-23.
 1101. **Can a desktop app set up another device as the mail store?**

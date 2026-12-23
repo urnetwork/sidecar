@@ -1237,6 +1237,7 @@ Each has a recommended answer, drawn as recommended in the mockups. The decider 
   - *`own_ur`*: the person's own `ur` already keeps it running. It shows on, can't be pressed, and says "The ur you installed yourself keeps it running."
   - *Errors*, in the line under the switch: `indexer`, "This computer is your network's indexer, so it has to keep running."; `failed`, "The setting couldn't be saved, so it didn't change. Try again."
   - *Scheduling a program* (T18): under a first schedule, while the switch is off, the page may say "This runs only while URnetwork is open" with a link to the switch.
+- **The person's own clouds on T67 (DESIGN.md §5.8, owner decision 1100, QD-2195).** A desktop app's daemon compares prices only when the person asks. Their own tap on Start an enclave, on Retry or on Refresh asks, and each tap compares once. T67 that comes back after a payment, or that is still open when the app starts again, reads the sellers and leaves the clouds out. In their place it says "Your own clouds' prices weren't read." with Refresh. The shared view controller holds the rule (`clouds_wait` in its launch state), so no app decides it. An app that runs the sidecar itself reads both together, as before.
 
 ## Next
 
