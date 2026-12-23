@@ -14075,7 +14075,8 @@ commands  a command, build or test shard goes to another enclave only from an ag
           each enclave in an agent's tree, after which that enclave holds the data too, while a call that names
           no setup leaves host its data's only holder; a setup that fails is the call's answer, and the command
           doesn't run; one that failed, or whose end was never confirmed, runs again before the next command
-          there, as does any after the device's daemon restarts; the answer names the enclave it ran in. Each
+          there, as does any after the device's daemon restarts; commands that need one setup at once take turns
+          at it, which shows as a wait with cause host (K-97); the answer names the enclave it ran in. Each
           enclave named must admit the command as one sent there directly, or it is left out: one that is asleep
           or gives no report within 5 s, not the person's, whose provider's disclosure isn't acknowledged, or for
           which the command would file kind 24. A run that is tainted, holds private data or was started by a
