@@ -7394,4 +7394,10 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: Yes, over SSH, with keys the person adds, and never with an access token. The app asks the person once for git's name and address, with the network's name and `git@<you>.ur.network` filled in. A section of the settings edits these and the other tools' sign-ins.
     - It amends Q-GIT-2 (QD-1305), which kept the local Harness to repositories stored in URnetwork.
     - Cost: a key on a git host usually opens everything its owner can reach there, so the design has to hold an agent to the repositories the person allows.
-    - Not built, and its design isn't written yet (2026-12-23). Until then the app's git reaches repositories stored in URnetwork alone.
+    - Not built (2026-12-23). Until then the app's git reaches repositories stored in URnetwork alone.
+
+1147. **One SSH key for all of a person's devices, or one for each device?**
+    - Statement: asked about the SSH key that opens git hosts outside URnetwork (owner decision 1146), the owner chose “One key for all devices” (2026-12-23).
+    - Answer: One key, sealed to each of the person's devices, so they add it at a host once.
+    - Cost: a lost device had the key, and only the git host can end that. The person then makes a new key and removes the old one at each host. One key for each device would confine the loss to that device.
+    - Not built (2026-12-23).

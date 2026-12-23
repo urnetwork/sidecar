@@ -5557,7 +5557,7 @@ No hooks, attributes-driven filters, smudge or clean drivers, config includes or
 
 **Q-GIT-2.** Other remotes (GitHub) from the local Harness? *Answer:* no: CO-6 gives the local Harness EVS for storage, and a GitHub remote would be network access by another name; enclaves use the system git for GitHub, through their egress. *Decider:* owner, confirmed (CO-44, QD-1305).
 
-**Amended by [owner decision 1146](DESIGN.md#od-1146) (2026-12-23; decided, not built).** The local Harness may also clone from and push to GitHub and other git hosts, on a phone too. It signs in with the person's own SSH keys and never with an access token. Until it is built, the bundled git reaches `ur://` remotes alone. How a key is kept, which repositories an agent may use and what a person approves is still to be designed.
+**Amended by [owner decision 1146](DESIGN.md#od-1146) (2026-12-23; decided, not built).** The local Harness may also clone from and push to GitHub and other git hosts, on a phone too. It signs in with the person's own SSH keys and never with an access token. A person has one key for all their devices ([owner decision 1147](DESIGN.md#od-1147)). Until it is built, the bundled git reaches `ur://` remotes alone. How a key is kept, which repositories an agent may use and what a person approves comes as an entry of DESIGN-THIRD-PASS.md.
 
 ### 13.12 Risks
 
