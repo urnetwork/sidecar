@@ -30,11 +30,12 @@ func EnclaveContainerWorkerArgForTest(args []string) bool {
 	return 0 < len(args) && (args[0] == gitContainerWorkerArg || args[0] == threadContainerWorkerArg)
 }
 
-// Runs Git over directory of this enclave's container, as its agents' own `ur git` there does.
-func (self *Harness) EnclaveGitForTest(ctx context.Context, directory string, args ...string) (*GitResult, error) {
-	container, ok := self.container.(threadContainerWorker)
-	if !ok {
-		return nil, ErrHarnessContainerUnavailable
-	}
-	return container.threadContainerGit(ctx, self, directory, args)
+// Gives the enclaves of this test the agents' own git, which only the image's build registers (git_container_linux.go):
+// the same tool, the daemon's half with the credentials and the guard. Call it before the enclave's Harness opens. It
+// ends with the test.
+func UseEnclaveGitToolForTest(t testing.TB) {
+	t.Helper()
+	own := gitGuestTool
+	gitGuestTool = func(tool *GitTool) HarnessTool { return &gitContainerTool{GitTool: tool} }
+	t.Cleanup(func() { gitGuestTool = own })
 }
