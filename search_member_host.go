@@ -145,8 +145,12 @@ func (self *memberSearchHost) open() (*SearchEngine, error) {
 		syncer.Close()
 		return nil, err
 	}
-	// a deletion of what the cache holds of a repo takes this device's own pushes there with it
-	removeHooks, err := cache.AddDeleteHooks(&SearchDeleteHooks{EndRepo: local.forget})
+	// a deletion of what the cache holds of a repo takes this device's own pushes there with it, and the indexes that
+	// its agents' searches keep
+	removeHooks, err := cache.AddDeleteHooks(&SearchDeleteHooks{EndRepo: func(repoId Id) {
+		local.forget(repoId)
+		evs.searchIndexes.forget(repoId)
+	}})
 	if err != nil {
 		syncer.Close()
 		return nil, err

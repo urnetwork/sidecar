@@ -36,6 +36,8 @@ func TestReleaseAuditFindsExtraWordsAndInstructions(t *testing.T) {
 		"skill/core/SKILL.md":        {Data: []byte("show your\nreasoning")},
 		"calendar_tools.go":          {Data: []byte("package test\nvar spec = HarnessToolSpec{Name: \"Take care with the calendar.\"}")},
 		"evs_client.go":              {Data: []byte("package test\nconst note = \"MUST hold, and no model reads it\"")},
+		"mcp/tools_mail.go":          {Data: []byte("package mcp\nvar spec = McpToolSpec[in]{Description: \"IMPORTANT: check again.\"}")},
+		"mcp/session.go":             {Data: []byte("package mcp\nconst note = \"MUST hold, and no model reads it\"")},
 		"agents_notes_test.go":       {Data: []byte("not a source file")},
 	}
 	report, err := AuditRelease(fixture)
@@ -46,7 +48,8 @@ func TestReleaseAuditFindsExtraWordsAndInstructions(t *testing.T) {
 	for _, finding := range report.Findings {
 		notes = append(notes, finding.Note)
 	}
-	if len(report.Files) != 5 || report.WeakPromptWords != 303 || !slices.Equal(notes, []string{"weak prompt exceeds 300 words by 3", "effort instruction: MUST", "effort instruction: think harder", "effort instruction: show your reasoning", "effort instruction: Take care"}) {
+	if len(report.Files) != 6 || report.WeakPromptWords != 303 || !slices.Equal(notes, []string{"weak prompt exceeds 300 words by 3", "effort instruction: MUST", "effort instruction: think harder", "effort instruction: show your reasoning", "effort instruction: Take care",
+		"effort instruction: IMPORTANT", "effort instruction: check again"}) {
 		t.Fatalf("release audit %+v", report)
 	}
 }
@@ -98,6 +101,7 @@ func TestReleaseAuditIsKept(t *testing.T) {
 		"infer_settings.go":          {Data: []byte("package test")},
 		"agents_tools.go":            {Data: []byte("package test\nconst description = \"IMPORTANT\"")},
 		"skill/core/SKILL.md":        {Data: []byte("Be brief.")},
+		"mcp/tools_mail.go":          {Data: []byte("package mcp\nvar spec = McpToolSpec[in]{Description: \"Reads mail.\"}")},
 	}
 	path := filepath.Join(t.TempDir(), "audit.json")
 	if _, err := KeepReleaseAudit(fixture, "", path); err == nil {
@@ -119,7 +123,7 @@ func TestReleaseAuditIsKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(kept, audit.Report("v2026.12.22")) || kept.Release != "v2026.12.22" || kept.WeakPromptWords != 3 || kept.WeakPromptWordLimit != 300 ||
-		kept.CommandWords != 3 || len(kept.Files) != 4 || len(kept.Findings) != 1 || kept.Findings[0].Note != "effort instruction: IMPORTANT" {
+		kept.CommandWords != 3 || len(kept.Files) != 5 || len(kept.Findings) != 1 || kept.Findings[0].Note != "effort instruction: IMPORTANT" {
 		t.Fatalf("the kept report %s", data)
 	}
 }

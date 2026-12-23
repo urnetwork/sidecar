@@ -240,6 +240,7 @@ func (self *PlanSignin) start(ctx context.Context, args *PlanSigninArgs, kind st
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrPlanSigninRefused, err)
 	}
+	self.store.wantDefinitions()
 	definition, policyVersion, err := self.store.Definition(args.PlanId)
 	if err != nil {
 		return nil, err

@@ -39,11 +39,39 @@ func TestMailBlockCandidatesProtectSensitiveSenders(t *testing.T) {
 	if len(candidates) != 2 || candidates[0].card.Key != "list:letters1.example" || candidates[1].card.Opened != 2 || candidates[0].card.Subjects[0] != "Subject 0" {
 		t.Fatalf("ranking or exclusions %+v", candidates)
 	}
-	if !mailBlockSensitive("Your invoice", "") || !mailBlockSensitive("New login", "Security alert") {
-		t.Fatal("protected mail")
-	}
 	if own := mailBlockCandidates(DefaultMailBlockSettings(), now, messages, nil, map[string]bool{"example.org": true}, ""); len(own) != 0 {
 		t.Fatal("network sender offered")
+	}
+}
+
+// Orders, bills, statements, deliveries and security alerts as shops, banks and couriers write them (D-BW-12), and a
+// newsletter's words that are none of these.
+func TestMailBlockSensitiveMail(t *testing.T) {
+	for _, message := range []struct {
+		subject, snippet string
+		want             bool
+	}{
+		{subject: "Your receipt", want: true},
+		{subject: "Order #4011 confirmed", want: true},
+		{subject: "Order confirmed", snippet: "One kettle", want: true},
+		{subject: "We sent your refund", want: true},
+		{subject: "Your invoice", want: true},
+		{subject: "The water bill is ready", want: true},
+		{subject: "Account 12", snippet: "Amount due: 30.00", want: true},
+		{subject: "Your statement for May", want: true},
+		{subject: "Parcel 7 is out for delivery", want: true},
+		{subject: "Your package has arrived", want: true},
+		{subject: "New login", snippet: "Security alert", want: true},
+		{subject: "New login to your account", want: true},
+		{subject: "Your password was changed", want: true},
+		{subject: "Harbor tide tables", snippet: "High water at nine, in order of height."},
+		{subject: "This week only", snippet: "Order by Friday and save."},
+		{subject: "You were picked", snippet: "Claim it today."},
+		{subject: "The bill before parliament", snippet: "What it changes."},
+	} {
+		if got := mailBlockSensitive(message.subject, message.snippet); got != message.want {
+			t.Errorf("%q, %q reads as mail its person needs: %t", message.subject, message.snippet, got)
+		}
 	}
 }
 

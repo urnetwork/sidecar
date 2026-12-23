@@ -183,6 +183,9 @@ func NewConfigSequencer(cluster BlobCluster, settings *ConfigSequencerSettings, 
 		resolved.Verifier = defaults.Verifier
 	}
 	verifier := *resolved.Verifier
+	if verifier.copiedFrom == nil {
+		verifier.copiedFrom = resolved.Verifier
+	}
 	verifier.BridgeBodyJudge = nil
 	if verifier.Recovery != nil {
 		recovery := *verifier.Recovery
@@ -203,6 +206,13 @@ func NewConfigSequencer(cluster BlobCluster, settings *ConfigSequencerSettings, 
 		sequencer.hooks = *hooks
 	}
 	return sequencer
+}
+
+// A sequencer over the same store and under the same rules that has read nothing, with no hooks: it reads a half-written
+// run that this one's checkpoint waits to finish, and a run it verified is this one's to write.
+func (self *ConfigSequencer) Unread() *ConfigSequencer {
+	settings := self.settings
+	return NewConfigSequencer(self.cluster, &settings, nil)
 }
 
 // An active writer or waiter keeps its slot through eviction. Only an idle

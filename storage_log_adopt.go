@@ -267,7 +267,9 @@ type ConfigAdoptedRun struct {
 }
 
 // The rules that can change a verdict. A spend check is an opaque callback,
-// so its evidence belongs to the verifier that ran it.
+// so its evidence belongs to the settings that name it: a sequencer verifies
+// each network under its own copy of them (ConfigSequencer.verifierSettings),
+// and every copy is one policy.
 type configAdoptPolicy struct {
 	pinRetentionMs int64
 	recovery       ConfigRecoverySettings
@@ -291,6 +293,9 @@ func configAdoptPolicyOf(settings *ConfigLogSettings) configAdoptPolicy {
 	}
 	if settings.AclSpendCheck != nil {
 		policy.spend = settings
+		if settings.copiedFrom != nil {
+			policy.spend = settings.copiedFrom
+		}
 	}
 	return policy
 }

@@ -1310,7 +1310,8 @@ func TestForwarderCommunityHandsALongLogWorkingSetStaysUnder4MiB(t *testing.T) {
 		return
 	}
 	ctx := context.Background()
-	store := evsReadWorkingSetDiskStore(t)
+	// 65,536 records are written and removed one by one
+	store := evsReadWorkingSetUnflushedStore(t)
 	signedGenesis := []byte("a long log's signed genesis")
 	genesisChain := bridge.GenesisChain(signedGenesis)
 	feed, err := NewForwarderCommunity(&ForwarderCommunityArgs{

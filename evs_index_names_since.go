@@ -11,8 +11,8 @@
 //	bounds    EvsSettings.NamePushCount and NameChangeCount: past either the answer is incomplete, holding the newest
 //	          pushes, and its reader says "indexing"
 //
-// Every name, version and time comes from the ref's verified head: the log says only where to look. Names stay on the
-// device (I-13).
+// Every name, version and time comes from the ref's verified head: the log says only where to look, and one that leaves
+// a version out is refused, since a find would miss that push and say nothing. Names stay on the device (I-13).
 
 package sidecar
 
@@ -27,6 +27,9 @@ import (
 
 	"github.com/urnetwork/sidecar/protocol"
 )
+
+// The log lacks a version between the partition and the verified head.
+var errEvsNamesLogGap = fmt.Errorf("%w: a log that leaves out a version of a ref's names", ErrEvsChainBroken)
 
 // What one push past the partition changed, as its verified record names it.
 type evsNamesPush struct {
@@ -181,6 +184,8 @@ func (self *EvsRepo) namesPushes(ctx context.Context, refId Id, held map[uint64]
 	}
 	complete := true
 	changeCount := 0
+	// the version the log has to hold next, newest first
+	next := through
 	unread := []*EvsVerifiedStatement{}
 	// a merged ref's statements at or below its EvsMoved are proven together, before any payload is read
 	boundary := self.client.MovedBoundary(self.repoId, refId)
@@ -190,6 +195,10 @@ func (self *EvsRepo) namesPushes(ctx context.Context, refId Id, held map[uint64]
 		if version < first || through < version {
 			continue
 		}
+		if version != next {
+			return nil, false, errEvsNamesLogGap
+		}
+		next -= 1
 		statement, err := self.client.verifier.verifyWalked(ctx, sent.GetStatement(), self.repoId, refId, version, boundary)
 		if err != nil {
 			return nil, false, err
@@ -213,6 +222,9 @@ func (self *EvsRepo) namesPushes(ctx context.Context, refId Id, held map[uint64]
 		} else {
 			unread = append(unread, &EvsVerifiedStatement{Version: version, Statement: statement})
 		}
+	}
+	if complete && first <= next {
+		return nil, false, errEvsNamesLogGap
 	}
 	if err := self.client.verifier.vouchMovedStatements(ctx, boundary, movedSha256s); err != nil {
 		return nil, false, err

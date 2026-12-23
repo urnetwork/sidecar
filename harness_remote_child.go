@@ -33,6 +33,9 @@ type HarnessRemoteChild struct {
 	answer       string
 	listeners    []func()
 	held         func()
+	// Orders the message that says how the child ended with the agent_wait that reads the same (hearRemoteChild).
+	tellLock sync.Mutex
+	told     bool
 }
 
 // Closing the link cancels a blocked command. No abort can be sent to

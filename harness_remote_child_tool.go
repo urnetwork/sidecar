@@ -4,7 +4,10 @@
 // scheduler supplies its independently verified device to launchRemote.
 package sidecar
 
-import "context"
+import (
+	"context"
+	"errors"
+)
 
 // The launch connection itself verifies availability. Discovery never
 // authorizes an operation and cannot upgrade the run to a person.
@@ -42,6 +45,14 @@ func (self *Harness) launchOnRemote(ctx context.Context, caller *harnessAgent, s
 	if err != nil {
 		return nil, err
 	}
+	// The child's end is still to wake this run, as a child's here is.
+	arrived := caller.awaitWaking()
+	child.onDone(func() {
+		defer arrived()
+		if err := caller.hearRemoteChild(child); err != nil && !errors.Is(err, ErrHarnessAgentClosed) && caller.lifeCtx.Err() == nil {
+			self.log.Warningf("[harness]a remote child's end did not reach its parent: %v", err)
+		}
+	})
 	return child.agentResult("launched"), nil
 }
 
