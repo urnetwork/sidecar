@@ -10,8 +10,11 @@ package sidecar_test
 import (
 	"bytes"
 	"errors"
+	"slices"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -199,5 +202,53 @@ func TestAclLogListsEachHead(t *testing.T) {
 	}
 	if _, version := world.head(); entries[len(entries)-1].ConfigVersion != version {
 		t.Errorf("the newest entry names %d, the head is %d", entries[len(entries)-1].ConfigVersion, version)
+	}
+}
+
+// A document whose audit block follows its opt-in reaches at once: the save's base folds the opt-in, which a base that
+// kept the older fold would compile the block without. The same document saved again publishes nothing.
+func TestAclSaveFoldsTheAuditOptInItsBlockNeeds(t *testing.T) {
+	const tagOwners = `"tagOwners": { "tag:audit": ["autogroup:admin"] }`
+	world := newTestAclSaveWorld(t)
+	if _, err := sidecar.AclSave(world.ctx, world.ownerWriter, world.plan(`{ `+tagOwners+` }`)); err != nil {
+		t.Fatal(err)
+	}
+	head, _ := world.head()
+	tags := &protocol.ConfigAtomTable{}
+	if err := proto.Unmarshal(head.File(sidecar.ConfigHeadTagsPath), tags); err != nil {
+		t.Fatal(err)
+	}
+	at := slices.IndexFunc(tags.GetAtoms(), func(atom *protocol.ConfigAtomName) bool { return atom.GetName() == "audit" })
+	if at < 0 {
+		t.Fatalf("the head's tags %v hold no tag:audit", tags.GetAtoms())
+	}
+	reader := tags.GetAtoms()[at].GetAtomId()
+	optIn, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.AuditOptIn{
+		Header: world.header(), ReaderAtoms: [][]byte{reader}, NotAfter: world.clock.Now().Add(7 * 24 * time.Hour).UnixMilli(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := world.api.AppendStatement(world.ctx, world.networkId, world.statement(world.owner, bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL, &protocol.AuthorityProposal{
+		Header: world.header(), StatementType: uint32(bridge.SignedType_SIGNED_AUDIT_OPT_IN), Statement: optIn,
+	})); err != nil {
+		t.Fatal(err)
+	}
+	source := `{ ` + tagOwners + `, "audit": { "reader": "tag:audit", "repos": ["kind:secret"] } }`
+	pin, err := sidecar.AclSave(world.ctx, world.ownerWriter, world.plan(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	acl, err := world.caughtUp(world.client).Acl()
+	if err != nil {
+		t.Fatal(err)
+	}
+	audit := acl.Rows().GetAudit()
+	if !slices.Equal(audit.GetRepoKinds(), []uint32{uint32(protocol.RepoKind_REPO_KIND_SECRET)}) || len(audit.GetReaderAtoms()) != 1 || !bytes.Equal(audit.GetReaderAtoms()[0], reader) {
+		t.Fatalf("the saved audit block reads %v", audit)
+	}
+	again, err := sidecar.AclSave(world.ctx, world.ownerWriter, world.plan(source))
+	if err != nil || again.GetVersion() != pin.GetVersion() {
+		t.Fatalf("the same document saved again answered %v, not the base at %d: %v", again, pin.GetVersion(), err)
 	}
 }
