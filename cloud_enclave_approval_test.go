@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"testing"
 
@@ -151,5 +152,33 @@ func TestCloudRegionEstimate(t *testing.T) {
 		if _, err := cloudEnclaveEstimate(price); err == nil {
 			t.Fatalf("accepted a malformed estimate: %+v", price)
 		}
+	}
+}
+
+// The card names the enclave as the person did, and the decision covers no other name.
+func TestCloudEnclaveApprovalNamesTheEnclave(t *testing.T) {
+	world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS)
+	t.Cleanup(world.admit.sidecar.InstallGate(world.approvals.gate))
+	params := testCloudEnclaveCreateParams(CloudKindAgentsEnclave).CloudCreateParams
+	params.Name = "builder"
+	started, err := world.currentWizard().Create(t.Context(), &params)
+	if err != nil || started.Pending != "approval" || started.Record.ApprovalId == nil {
+		t.Fatalf("preapproval: %+v, %v", started, err)
+	}
+	request := world.approvals.pendingRequest(&ApprovalPendingError{ApprovalId: *started.Record.ApprovalId})
+	detail, err := world.admit.sidecar.OpenActionDetail5(request.Action)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf("builder, stack %s (%s, %d GiB)", started.Record.StackId, started.Record.MachineType, started.Record.DataDiskGiB); detail.GetName() != want {
+		t.Fatalf("the card names %q, want %q", detail.GetName(), want)
+	}
+	if _, err := world.approvals.inbox.Receive(t.Context(), world.approvals.approve(request)); err != nil {
+		t.Fatal(err)
+	}
+	renamed := cloneCloudStackRecord(started.Record)
+	renamed.Name = "other"
+	if _, err := world.currentWizard().runCreate(t.Context(), &CloudStackRead{Record: renamed}); !errors.Is(err, ErrSidecarGateDenied) || world.minter.count() != 0 {
+		t.Fatalf("the approval moved to another name: %v", err)
 	}
 }
