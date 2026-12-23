@@ -178,7 +178,9 @@ func (self *templateMachineReport) withoutIgnored(reader string, data []byte, ig
 // reported even when it is zero. No equivalent mutant may acquire a test.
 type ProgramTemplateMutantTest struct {
 	// Its name in the suite's report.
-	Test           string
+	Test string
+	// The mutant it fails on, "CONDITIONALS_BOUNDARY at api/limit.go:4", for its pull request to name.
+	Mutant         string
 	Built          bool
 	Passes         [5]bool
 	FailedOnMutant bool

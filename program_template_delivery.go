@@ -89,6 +89,8 @@ type ProgramTemplateDeliveredFinding struct {
 	Id *Id `json:"id,omitempty"`
 	// The thread whose yes suppressed it, nil for one that was fixed.
 	Thread *Id `json:"thread,omitempty"`
+	// What says from outside the code that a deleted name is gone (§41.18), "" for any other finding.
+	Signal string `json:"signal,omitempty"`
 	// What a "Changes checks:" pull request does about it, "" for a fix: ProgramTemplateChangeQuarantine and its like.
 	Change string `json:"change,omitempty"`
 }
@@ -332,6 +334,9 @@ func (self *ProgramTemplateDeliveredFinding) line() string {
 	}
 	if self.Text != "" {
 		text += ": `" + self.Text + "`"
+	}
+	if self.Signal != "" {
+		text += "; outside signal: `" + self.Signal + "`"
 	}
 	if self.Thread != nil {
 		text += "; suppressed, as you answered in thread " + threadReviewId(*self.Thread)[:8]

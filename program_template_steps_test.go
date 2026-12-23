@@ -593,6 +593,12 @@ func TestProgramTemplateSweepSignals(t *testing.T) {
 		if err != nil || result.fixed != len(row.drops) || result.left != len(names)-len(row.drops) {
 			t.Fatalf("%s: %+v: %v", row.name, result, err)
 		}
+		// the pull request names what says each is gone
+		for _, delivered := range result.delivered {
+			if line := delivered.line(); delivered.Signal == "" || !strings.Contains(line, "; outside signal: `"+delivered.Signal+"`") {
+				t.Errorf("%s: a deletion is delivered as %q", row.name, line)
+			}
+		}
 		var owners []string
 		for _, note := range result.notes {
 			if note.Kind != ProgramTemplateNoteOwner {

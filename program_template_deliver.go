@@ -155,7 +155,7 @@ func (self *templateDelivery) retained(ctx context.Context, run *templateRun, re
 		self.words.checks = append(self.words.checks, line)
 	}
 	for _, test := range result.mutants {
-		self.words.tests = append(self.words.tests, fmt.Sprintf("%s: passes 5 runs on the unchanged code and fails on its mutant; coverage %+d", test.Test, test.CoverageDelta))
+		self.words.tests = append(self.words.tests, fmt.Sprintf("%s: passes 5 runs on the unchanged code and fails on %s; coverage %+d", test.Test, cmp.Or(test.Mutant, "its mutant"), test.CoverageDelta))
 	}
 	kept, err := self.keep(ctx, tree, result.delivered)
 	if err != nil {

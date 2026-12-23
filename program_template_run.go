@@ -398,6 +398,8 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		}
 		open = nil
 		for i, item := range items {
+			// its pull request names it (§41.18)
+			described[i].Signal = templateDeliveryLine(item.signal, 160)
 			switch {
 			case edits[i] != nil:
 				// the person's yes leaves it in place
