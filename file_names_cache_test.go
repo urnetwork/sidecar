@@ -83,6 +83,7 @@ func TestFileNamesCacheCountsNoIndexReadAsAnOpening(t *testing.T) {
 	}
 	read(repoId, "notes/plan.md", 100)
 	for _, id := range []Id{repoId, listedId} {
+		read(id, "", 150)
 		read(id, ".ur-index", 200)
 		read(id, ".ur-index/manifest", 300)
 	}
