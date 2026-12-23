@@ -71,6 +71,9 @@ func TestUrRedactTerminalAndConsole(t *testing.T) {
 		if strings.Count(stdout.String(), "Also in a file's name in ur://acme/ops") != 1 {
 			t.Fatal("missing or repeated repository warning")
 		}
+		if strings.Count(stdout.String(), urRedactionCommits) != 1 || !strings.HasSuffix(strings.TrimRight(stdout.String(), "\n"), urRedactionCommits) {
+			t.Fatal("the result does not end with what commits keep", stdout.String())
+		}
 		if strings.Contains(stdout.String()+stderr.String()+tty.written.String(), value) {
 			t.Fatal("the command echoed the value")
 		}
@@ -89,6 +92,28 @@ func TestUrRedactTerminalAndConsole(t *testing.T) {
 	}
 	if len(calls) != 0 {
 		t.Fatal("untrusted input reached daemon")
+	}
+}
+
+// A value redacted from the list says what commits keep, and a kept one doesn't.
+func TestUrRedactionsDecideSaysCommitsStay(t *testing.T) {
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: sidecar.RedactionsDaemonMethodDecide, Confirm: true, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			return &sidecar.RedactionDecided{EntryIds: []string{"entry"}}, nil
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
+	for answer, count := range map[string]int{"redact": 1, "keep": 0} {
+		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+		cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+		if code := cli.main(t.Context(), []string{"ur", "redactions", answer, "entry"}); code != urExitOk {
+			t.Fatalf("%s: exit %d: %s", answer, code, stderr)
+		}
+		if strings.Count(stdout.String(), urRedactionCommits) != count {
+			t.Errorf("%s: %s", answer, stdout.String())
+		}
 	}
 }
 
