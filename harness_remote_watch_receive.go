@@ -116,6 +116,12 @@ func (self *harnessWatchSender) subscribe(ctx context.Context, cmd *HarnessRpcCo
 		}
 		return err
 	}
+	// events are all that a link has of the plan, and one that changed before any view was there made none
+	for id := range next {
+		if agent, open := self.harness.agentOf(id); open {
+			agent.tellWork()
+		}
+	}
 	go self.tail(life, view, next, backlogs, attached)
 	return nil
 }

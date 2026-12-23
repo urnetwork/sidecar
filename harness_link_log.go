@@ -54,6 +54,19 @@ type HarnessLinkStart struct {
 	Standing []json.RawMessage
 }
 
+// The plan of the agent, by the events of its links.
+type HarnessLinkWork struct {
+	// Its newest change, whose Work is nil for a plan that was cleared. Nil unless IsKnown. Not to be changed.
+	Update *HarnessWorkUpdate
+	// An event told the plan. Until one does, nothing says whether there is one: a device of an earlier version tells a plan
+	// only as it changes.
+	IsKnown bool
+	// The number of the event that told it.
+	Seq uint64
+	// The agent works now.
+	Running bool
+}
+
 // See the file header.
 type HarnessLinkLog struct {
 	agentId Id
@@ -69,6 +82,8 @@ type HarnessLinkLog struct {
 	entries  []harnessLinkEntry
 	// the entry named last, empty for none
 	leafId string
+	// what the events say of the plan
+	work HarnessLinkWork
 	// the thread that started last did so in the middle of something
 	isBroken bool
 	// the thread is to start again
@@ -96,7 +111,7 @@ func (self *HarnessLinkLog) Begin(start uint64) {
 	}
 	self.view.beginAt(self.agentId, start)
 	if self.begun {
-		self.meetings, self.entries, self.leafId = nil, nil, ""
+		self.meetings, self.entries, self.leafId, self.work = nil, nil, "", HarnessLinkWork{}
 		self.restartWithLock()
 	}
 	self.begun = true
@@ -126,6 +141,10 @@ func (self *HarnessLinkLog) Add(event *HarnessEvent) {
 	case HarnessEventAgentSettled:
 		self.running = false
 		self.meetWithLock(event.Seq)
+	case HarnessEventWorkUpdate:
+		// one that doesn't read leaves the plan unknown rather than the one before it
+		update := event.WorkUpdate()
+		self.work = HarnessLinkWork{Update: update, IsKnown: update != nil, Seq: event.Seq}
 	}
 	entryId := ""
 	if event.Decode("entry", &entryId) && entryId != "" {
@@ -186,6 +205,15 @@ func (self *HarnessLinkLog) Start() *HarnessLinkStart {
 // The number of the last event kept.
 func (self *HarnessLinkLog) Seq() uint64 {
 	return self.view.seqOf(self.agentId)
+}
+
+// The plan as the events have it now.
+func (self *HarnessLinkLog) Work() *HarnessLinkWork {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	work := self.work
+	work.Running = self.running
+	return &work
 }
 
 // Whether a dialog waits on the person. Its answer goes by the link that brought it, so a link after that one has to bring

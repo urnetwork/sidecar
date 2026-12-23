@@ -290,9 +290,11 @@ func (self *Harness) EarlierWorkGoals(agentId Id, runId Id, before uint64) ([]*A
 type harnessWorkEvents struct {
 	stateLock sync.Mutex
 	latest    uint64
-	next      time.Time
-	pending   *HarnessWorkUpdate
-	active    chan struct{}
+	// the last that made an event, before latest where nothing watched at the change
+	told    uint64
+	next    time.Time
+	pending *HarnessWorkUpdate
+	active  chan struct{}
 }
 
 // An accepted report can change or clear the plan.
@@ -305,6 +307,17 @@ func (self *harnessAgent) workProgressChanged() {
 	self.publishWork(false)
 }
 
+// Tells the plan as it is to a view that began to watch the agent by its events alone, where no event did: a plan that
+// changed with nothing watching, or that the run was opened again with. To be called once the view watches. A change at the
+// same moment is read here, or finds the view and tells it after this: the serial keeps the order, and no change is told
+// twice.
+func (self *harnessAgent) tellWork() {
+	at := self.harness.clock.Now()
+	if update := self.run.workUpdate(at, self.harness.workSettings()); update != nil {
+		self.offerWork(update, at)
+	}
+}
+
 // Offers the current revision to the existing bounded work event stream.
 func (self *harnessAgent) publishWork(allowClear bool) {
 	at := self.harness.clock.Now()
@@ -313,6 +326,10 @@ func (self *harnessAgent) publishWork(allowClear bool) {
 		return
 	}
 	agentsHarnessTurnHook.noteWork(self)
+	self.offerWork(update, at)
+}
+
+func (self *harnessAgent) offerWork(update *HarnessWorkUpdate, at time.Time) {
 	entry := self.workEntryAgent()
 	serial := entry.workActivity.observePlan(self.id, self == entry, update, at, false)
 	if update.Work != nil {
@@ -370,7 +387,7 @@ func (self *harnessAgent) workObserved() bool {
 // Gives this agent's latest revision to the existing publication or starts one.
 func (self *harnessWorkEvents) offer(update *HarnessWorkUpdate, serial uint64, observed bool, clock Clock, interval time.Duration, emit func(*HarnessWorkUpdate)) {
 	self.stateLock.Lock()
-	if serial <= self.latest {
+	if serial <= self.told || serial < self.latest {
 		self.stateLock.Unlock()
 		return
 	}
@@ -379,6 +396,7 @@ func (self *harnessWorkEvents) offer(update *HarnessWorkUpdate, serial uint64, o
 		self.stateLock.Unlock()
 		return
 	}
+	self.told = serial
 	self.pending = update
 	if self.active != nil {
 		self.stateLock.Unlock()
