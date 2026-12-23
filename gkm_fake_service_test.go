@@ -100,6 +100,8 @@ type gkmFakeStore struct {
 	down bool
 	// what a call answers while gkm is stopped, in place of the transport's fault: a store's holder that is away
 	holderAway error
+	// a repo on the move: this store holds its gkm objects in part, so a pinned read answers 503
+	inPart bool
 	// the lb's own answer a test planted at a route, a 502 or 504, once each (QD-876): in place of gkm acting, both of
 	// nginx's tries having failed, or after gkm acted, the block having died once it wrote
 	lbBeforeStatuses map[string][]int
@@ -520,6 +522,49 @@ func (self *gkmFakeApi) MovedLadderPage(ctx context.Context, repoId sidecar.Id, 
 			reply.Generations = []*bridge.Signed{generations[since]}
 		}
 		return nil
+	})
+	return reply, err
+}
+
+// Answers a pinned read's 503 while the store holds the repo in part.
+func (self *gkmFakeApi) pinned(route string, read func() error) error {
+	inPart := false
+	err := self.call(route, func() error {
+		inPart = self.store.inPart
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if inPart {
+		return gkmFakeRefusal(http.StatusServiceUnavailable, nil)
+	}
+	return read()
+}
+
+func (self *gkmFakeApi) PinnedGenerations(ctx context.Context, repoId sidecar.Id, groupId sidecar.Id, since uint64) (*protocol.GkmGenerationsReply, error) {
+	var reply *protocol.GkmGenerationsReply
+	err := self.pinned("PinnedGenerations", func() (err error) {
+		reply, err = self.MovedLadderPage(ctx, repoId, groupId, since)
+		return err
+	})
+	return reply, err
+}
+
+func (self *gkmFakeApi) PinnedEpochs(ctx context.Context, repoId sidecar.Id, groupId sidecar.Id, after uint64) (*protocol.GkmEpochsReply, error) {
+	var reply *protocol.GkmEpochsReply
+	err := self.pinned("PinnedEpochs", func() (err error) {
+		reply, err = self.Epochs(ctx, repoId, groupId, after)
+		return err
+	})
+	return reply, err
+}
+
+func (self *gkmFakeApi) PinnedDropKeys(ctx context.Context, repoId sidecar.Id, since uint64) (*protocol.GkmGenerationsReply, error) {
+	var reply *protocol.GkmGenerationsReply
+	err := self.pinned("PinnedDropKeys", func() (err error) {
+		reply, err = self.DropKeys(ctx, repoId, since)
+		return err
 	})
 	return reply, err
 }

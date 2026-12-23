@@ -174,6 +174,12 @@ func (self *gkmGroupManager) newestDropGenerationInFlow(ctx context.Context, sta
 			if first && 0 < pins.generation {
 				// the pinned generation, as gkm serves it now
 				first = false
+				if groupId != pins.groupId {
+					// an arrival's first forms name an earlier group until its newest lands
+					if err := self.checkDropKeyPin(ctx, pins); err != nil {
+						return nil, err
+					}
+				}
 				if groupId != pins.groupId || !bytes.Equal(generation.Rotate.GetCommitment(), pins.commitment) {
 					local, remote := pins.genHead(), &protocol.GenHead{GroupId: groupId.Bytes(), Generation: since, Commitment: generation.Rotate.GetCommitment()}
 					return nil, client.pinForked(self.repoId, pins, HeadForkGen, local, remote, nil, true, "gkm serves another commitment at this depositor's pin")
@@ -191,6 +197,9 @@ func (self *gkmGroupManager) newestDropGenerationInFlow(ctx context.Context, sta
 		}
 	}
 	if first && 0 < pins.generation {
+		if err := self.checkDropKeyPin(ctx, pins); err != nil {
+			return nil, err
+		}
 		return nil, client.pinForked(self.repoId, pins, HeadForkGen, pins.genHead(), nil, nil, true, "gkm serves nothing at this depositor's pin")
 	}
 	if newest == nil {
@@ -235,6 +244,20 @@ func (self *gkmGroupManager) newestDropGenerationInFlow(ctx context.Context, sta
 		return nil, err
 	}
 	return held, nil
+}
+
+// Whether a drop-key answer without this depositor's pin is a fork: nil when it is, the store holding the repo whole
+// without the pin; ErrGkmWait when the pin landed since, so the next deposit reads again; the store's own error when
+// it cannot say (gkm_pinned_read.go).
+func (self *gkmGroupManager) checkDropKeyPin(ctx context.Context, pins *gkmRepoPins) error {
+	stands, err := self.client.pinnedDropKeyStands(ctx, self.repoId, pins)
+	if err != nil {
+		return err
+	}
+	if stands {
+		return fmt.Errorf("%w: gkm serves generation %d again", ErrGkmWait, pins.generation)
+	}
+	return nil
 }
 
 // The renewal: a SCHEDULE rotation when this device writes a repo whose kind takes deposits and the newest

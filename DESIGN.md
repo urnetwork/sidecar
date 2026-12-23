@@ -11742,6 +11742,12 @@ use       the recipient opens only a delivery to itself and to a key it holds wh
                                                decision 372)
   POST /gkm/groups/<id>/group-info (409 when its epoch does not rise), /ack (Redis)
   GET  /gkm/groups/<id>/gen?since=             GenRotates, in order, to gkm's bound, as the epochs route
+       pinned=1 on the epochs, gen and drop-key reads: a device whose pin the plain answer lacked asks again before
+                                               it calls that a fork: answered only over a repo gkm holds whole,
+                                               read from repo/ before and after the listing (keying, active,
+                                               deleted or moving), and 503 while it arrives or once it moved or
+                                               is shredded, which the device takes as an outage: no alarm, its
+                                               sealing not stopped, its pin where it was (owner decision 816)
   GET  /gkm/welcomes                           each pointer with its Welcome, which no other route serves
   GET  /gkm/groups/<id>/wraps/<g>?recipient=&want=<k8>&since=   the caller's deliveries of g, the object at
                                                want first, the recipient's prefix on a miss, which hints
@@ -15408,7 +15414,10 @@ keys      repos keep their ids and keys: each moved repo's readers under the des
           or a recovery wrap that waits is tried once more in the same run, after the driver has read the
           destination's log to its tip and, where the destination is the store its device uses, copied that device's
           own keys of that one repo into the migration's namespace; nothing leaves the device's sealed keychain, and
-          one that still waits stays for the next run
+          one that still waits stays for the next run. While the objects land and while the source frees them, both
+          stores still resolve the group and serve less than a device pins, which is no rollback: such a device asks
+          again with 10.14's pinned read, refused 503 by a store that does not hold the repo whole, and neither
+          alarms nor stops sealing on an absence no whole store confirms
 readmit   sidecars admitted only in the source (agents, tagged servers) are listed for re-admission under the
           destination's config, which a signer the destination's rules allow signs there; grants the source's
           access log held for subjects the destination admits, the driver files again there

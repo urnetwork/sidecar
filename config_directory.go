@@ -141,6 +141,7 @@ func TeamRecordDue(state *ConfigState, sidecarId Id) bool {
 	return teamRepoDue(state, sidecarId, protocol.RepoKind_REPO_KIND_TEAM_RECORD)
 }
 
+// TeamDirectoryDue and TeamRecordDue, by the repo's kind.
 func teamRepoDue(state *ConfigState, sidecarId Id, kind protocol.RepoKind) bool {
 	if state == nil || state.Base() == nil || !state.IsConfigWriter(sidecarId) {
 		return false
@@ -187,19 +188,38 @@ func FileTeamRecord(ctx context.Context, args *TeamDirectoryArgs) (*TeamDirector
 	return fileTeamRepo(ctx, args, protocol.RepoKind_REPO_KIND_TEAM_RECORD)
 }
 
-// What the errors and the barriers of a filing call its repo.
-func teamRepoName(kind protocol.RepoKind) (text string, barrier string) {
+// What the errors of a filing call its repo.
+func teamRepoName(kind protocol.RepoKind) string {
 	if kind == protocol.RepoKind_REPO_KIND_TEAM_RECORD {
-		return "team record", "team_record"
+		return "team record"
 	}
-	return "team directory", "team_directory"
+	return "team directory"
 }
 
+// The barrier before a filing's RepoCreate, each kind's under its own name, which the barriers' inventory reads.
+func teamRepoFilingBarrier(kind protocol.RepoKind, sidecarId Id) {
+	if kind == protocol.RepoKind_REPO_KIND_TEAM_RECORD {
+		testHookBarrier("team_record.file.before", sidecarId.String())
+		return
+	}
+	testHookBarrier("team_directory.file.before", sidecarId.String())
+}
+
+// The barrier once a filing's RepoCreate landed. See teamRepoFilingBarrier.
+func teamRepoFiledBarrier(kind protocol.RepoKind, sidecarId Id) {
+	if kind == protocol.RepoKind_REPO_KIND_TEAM_RECORD {
+		testHookBarrier("team_record.file.after", sidecarId.String())
+		return
+	}
+	testHookBarrier("team_directory.file.after", sidecarId.String())
+}
+
+// FileTeamDirectory and FileTeamRecord, by the repo's kind.
 func fileTeamRepo(ctx context.Context, args *TeamDirectoryArgs, kind protocol.RepoKind) (*TeamDirectoryResult, error) {
 	if args == nil || args.State == nil || args.FileStatement == nil || args.CreateRepo == nil {
 		return nil, ErrTeamDirectoryUnwired
 	}
-	name, barrier := teamRepoName(kind)
+	name := teamRepoName(kind)
 	state := args.State()
 	if state == nil || state.Base() == nil {
 		return nil, ErrTeamDirectoryNoState
@@ -216,7 +236,7 @@ func fileTeamRepo(ctx context.Context, args *TeamDirectoryArgs, kind protocol.Re
 
 	repoId := NewEvsRepoId()
 	create := &protocol.RepoCreate{RepoId: repoId.Bytes(), Kind: kind}
-	testHookBarrier(barrier+".file.before", args.SidecarId.String())
+	teamRepoFilingBarrier(kind, args.SidecarId)
 	if err := args.FileStatement(ctx, bridge.SignedType_SIGNED_REPO_CREATE, create); err != nil {
 		// another filer's may have landed first: the log refuses a second, and its repo answers this one
 		if args.CatchUp != nil {
@@ -231,7 +251,7 @@ func fileTeamRepo(ctx context.Context, args *TeamDirectoryArgs, kind protocol.Re
 		}
 		return nil, fmt.Errorf("%s: RepoCreate: %w", name, err)
 	}
-	testHookBarrier(barrier+".file.after", args.SidecarId.String())
+	teamRepoFiledBarrier(kind, args.SidecarId)
 	if _, err := args.CreateRepo(ctx, &EvsCreateRepoArgs{Kind: kind, ResumeRepoId: &repoId}); err != nil {
 		return &TeamDirectoryResult{RepoId: repoId, Filed: true}, fmt.Errorf("%s: the repo: %w", name, err)
 	}
@@ -241,7 +261,7 @@ func fileTeamRepo(ctx context.Context, args *TeamDirectoryArgs, kind protocol.Re
 // The directory or team record that stands: resumed through CreateRepo where this device filed it and it is not
 // deleted, else left as it is.
 func resumeTeamRepo(ctx context.Context, args *TeamDirectoryArgs, repo *protocol.AclRepo) (*TeamDirectoryResult, error) {
-	name, _ := teamRepoName(repo.GetKind())
+	name := teamRepoName(repo.GetKind())
 	repoId, err := IdFromBytes(repo.GetRepoId())
 	if err != nil {
 		return nil, fmt.Errorf("%s: a row of %d bytes: %w", name, len(repo.GetRepoId()), err)
