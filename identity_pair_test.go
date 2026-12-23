@@ -21,14 +21,14 @@ func testPairChildToken(networkId Id, clientId Id, strictExp bool) string {
 }
 
 // A child's token of networkId whose marks are the JSON members given, as written, "" for none: api's mint of a client
-// whose owner row has no admin_refused mark leaves that claim out.
+// whose owner row has no admin_refused mark leaves that claim out. The child is testClientTokenOf's owner's.
 func testPairChildTokenMarked(networkId Id, clientId Id, marks string) string {
 	now := time.Now()
 	if marks != "" {
 		marks = "," + marks
 	}
-	return testClientJwt(fmt.Sprintf(`{"jti":%q,"iat":%d,"exp":%d,"network_id":%q,"client_id":%q,"device_id":%q%s}`,
-		NewId().String(), now.Unix(), now.Add(7*24*time.Hour).Unix(), networkId, clientId, NewId(), marks))
+	return testClientJwt(fmt.Sprintf(`{"jti":%q,"iat":%d,"exp":%d,"network_id":%q,"client_id":%q,"device_id":%q,"user_id":%q%s}`,
+		NewId().String(), now.Unix(), now.Add(7*24*time.Hour).Unix(), networkId, clientId, NewId(), networkId, marks))
 }
 
 // A world enrolled top-level by ur login, its first generation Online.
