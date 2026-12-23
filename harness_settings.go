@@ -300,6 +300,9 @@ type HarnessSettings struct {
 	// §34.8's backstop per run is 32 agents or half the host's logical cores.
 	// An explicitly smaller host capacity applies across runs. Non-positive starts none.
 	AgentConcurrentCount int
+	// The agents one run may have at work on a desktop (DESIGN-COMPUTE §53.7, Q-MANY-8): 200. Phones, browsers and
+	// enclaves keep AgentConcurrentCount, and so does a desktop where that is more, or an explicitly smaller capacity.
+	AgentDesktopConcurrentCount int
 	// Per-device limit on extra attached sessions and per-session waiting runs (§34.11).
 	ExtraSessionCount int
 	// Deliver a child's answer between turns unless disabled for this worker.
@@ -522,13 +525,14 @@ func DefaultHarnessSettings() *HarnessSettings {
 		WorkEventInterval:          time.Second / 2,
 		WorkEventSuffixByteCount:   16 * 1024 * 1024,
 
-		AgentConcurrentCount: harnessHostBackstop(),
-		ExtraSessionCount:    2,
-		PushChildAnswers:     true,
-		SessionQueueCount:    8,
-		AgentDepthCount:      4,
-		AgentWaitTimeout:     10 * time.Minute,
-		AgentWaitMaxTimeout:  30 * time.Minute,
+		AgentConcurrentCount:        harnessHostBackstop(),
+		AgentDesktopConcurrentCount: 200,
+		ExtraSessionCount:           2,
+		PushChildAnswers:            true,
+		SessionQueueCount:           8,
+		AgentDepthCount:             4,
+		AgentWaitTimeout:            10 * time.Minute,
+		AgentWaitMaxTimeout:         30 * time.Minute,
 
 		RpcLineByteCount:        16 * 1024 * 1024,
 		RpcReplayEventCount:     4096,
