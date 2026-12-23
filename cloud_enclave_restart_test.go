@@ -319,8 +319,12 @@ func TestCloudEnclaveRestartInterruptedAfterEvidenceTakesTheNextNumber(t *testin
 func (self *testCloudEnclaveDaemonWorld) decide(t *testing.T, waiting *CloudCreateResult, verdict protocol.ApprovalVerdict) {
 	t.Helper()
 	request := self.approvals.pendingRequest(&ApprovalPendingError{ApprovalId: *waiting.Record.ApprovalId})
+	uses := uint32(0)
+	if verdict == protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE {
+		uses = 1
+	}
 	if _, err := self.approvals.inbox.Receive(t.Context(), self.approvals.decision(request, self.approvals.spend.phone,
-		protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, verdict, 0)); err != nil {
+		protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, verdict, uses)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -485,6 +489,26 @@ func TestCloudEnclaveStopEndsTheIncarnation(t *testing.T) {
 	if started.Incarnation != 2 || len(world.posted(t)) != posted+2 {
 		t.Fatalf("the enclave after its stop and start: %+v, %d posts", started, len(world.posted(t))-posted)
 	}
+}
+
+// The person gives the store up with the enclave that holds it: "delete the store too" ends its incarnation, which nothing
+// else of theirs could, and then deletes its VM. Without those words nothing is revoked or deleted.
+func TestCloudEnclaveDeleteWithItsStoreEndsTheIncarnation(t *testing.T) {
+	world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER)
+	first := world.finished(t, CloudKindIndexerEnclave)
+	posted := len(world.posted(t))
+	wizard := world.currentWizard()
+	wizard.network = &testCloudStoreKeeper{cloudWizardNetwork: wizard.network, holderId: *first.SidecarId}
+	if err := wizard.Delete(t.Context(), first.StackId, false); CloudErrorCode(err) != CloudCodeHoldsStore {
+		t.Fatalf("the store's holder was deleted without a word on the store: %v", err)
+	}
+	if len(world.posted(t)) != posted || world.adapter.count("delete") != 0 {
+		t.Fatal("a refused delete revoked or deleted the enclave")
+	}
+	if err := wizard.Delete(t.Context(), first.StackId, true); err != nil || len(world.adapter.stacks) != 0 {
+		t.Fatalf("the delete with the store: %v, %d stacks", err, len(world.adapter.stacks))
+	}
+	world.logRevocation(t, posted, *first.SidecarId)
 }
 
 // A restart cut off after its admission left an incarnation admitted that the record no longer names. The delete finds it

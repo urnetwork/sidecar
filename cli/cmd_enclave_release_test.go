@@ -89,7 +89,7 @@ func TestUrEnclaveReleaseExplicitRefs(t *testing.T) {
 func TestUrEnclaveHeldMetadata(t *testing.T) {
 	held := &sidecar.HarnessHeldVersion{HarnessHoldVersion: sidecar.HarnessHoldVersion{
 		RepoId: sidecar.NewId(), Path: "draft.md", Version: 7,
-	}}
+	}, Waits: "your release of this version"}
 	held.Ref = held.HarnessHoldVersion.Ref()
 	target := &testUrEnclaveRelease{}
 	target.id = sidecar.NewId()
@@ -108,7 +108,7 @@ func TestUrEnclaveHeldMetadata(t *testing.T) {
 			t.Fatalf("%s returned %d after %d reads, filed %v, %s", verb, code, target.reads.Load(), target.filed.Load(), stderr.String())
 		}
 		if got := output.String(); !strings.Contains(got, held.Ref) || !strings.Contains(got, held.Path) ||
-			!strings.Contains(got, "attribution unavailable") || i != 0 && first != got {
+			!strings.Contains(got, "attribution unavailable  waits for your release of this version") || i != 0 && first != got {
 			t.Fatalf("%s metadata %q, earlier %q", verb, got, first)
 		} else {
 			first = got

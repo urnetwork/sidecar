@@ -175,6 +175,9 @@ func (self *Sidecar) proposeIslandMerge(ctx context.Context, destination Storage
 	}
 	// counted while this device still reads its island: once joined it no longer does
 	proposal.Repos, proposal.Count, proposal.LeaveEmptyVaults = repos, self.EvsClient() != nil, true
+	if record, err := self.storageStateRecord(); err == nil && record.StoreRestored != nil && bytes.Equal(record.StoreRestored.GenesisSha256, destination.GenesisSha256) {
+		proposal.DestinationExportMillis = record.StoreRestored.ExportTimeMs
+	}
 	_, err = storageMoveProposeOnce(ctx, engine, proposal, false)
 	return err
 }

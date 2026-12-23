@@ -197,6 +197,10 @@ func beginInferTeeAdmission(ctx context.Context, call *InferCall, sharedVerifier
 	if ctx.Err() != nil {
 		return nil, inferErrorOf(ctx.Err())
 	}
+	if errors.Is(err, errHarnessWaitRunLimit) {
+		// the run ended first: nothing was learned of the instances, and nothing is reported of them
+		return nil, inferErrorOf(errHarnessWaitRunLimit)
+	}
 	if err != nil {
 		return nil, inferTeeRefuse(SupportLogTeeRefusalEvidenceUnreachable, inferTeeEvidenceError(call, err, verifier.clock.Now()))
 	}

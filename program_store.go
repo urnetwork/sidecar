@@ -927,9 +927,11 @@ func (self *ProgramStore) programHistoryEntry(entry *RecordReadEntry, pending bo
 		writer: recordIdOf(header.GetWriterSidecarId()), seq: header.GetSeq(),
 		pushTimeMillis: entry.PushTimeMillis, pending: pending, source: source,
 	}
-	if !entry.State.KeyGone() {
+	// a redacted entry whose replacement went as well reads as an erased one
+	redacted := entry.State == RecordEntryRedacted && len(entry.Body) != 0
+	if redacted || !entry.State.KeyGone() {
 		version, err := programVersionOf(entry, &self.settings)
-		if err != nil {
+		if err != nil || redacted && !programShown(version) {
 			return nil
 		}
 		candidate.version = version
@@ -1310,6 +1312,19 @@ func programVersionOf(entry *RecordReadEntry, settings *ProgramSettings) (*Progr
 
 // Decodes a definition, enforcing settings and the stored manifest binding.
 func programFromBody(body *protocol.ProgramBody, settings *ProgramSettings) (*Program, error) {
+	program, err := programDefinitionOf(body, settings)
+	if err != nil {
+		return nil, err
+	}
+	hash, err := programManifestSha256WithWork(program, body.GetWorkJson())
+	if err != nil || !bytes.Equal(hash[:], body.GetManifestSha256()) {
+		return nil, ErrProgramInvalid
+	}
+	return program, nil
+}
+
+// Decodes a definition, enforcing settings but not the manifest digest beside it.
+func programDefinitionOf(body *protocol.ProgramBody, settings *ProgramSettings) (*Program, error) {
 	if len(body.GetAgents()) > settings.AgentMaxCount || len(body.GetEdges()) > settings.EdgeMaxCount ||
 		len(body.GetInputs()) > settings.InputMaxCount {
 		return nil, ErrProgramInvalid
@@ -1405,10 +1420,6 @@ func programFromBody(body *protocol.ProgramBody, settings *ProgramSettings) (*Pr
 	}
 	if err := program.validateDefinition(settings); err != nil {
 		return nil, err
-	}
-	hash, err := programManifestSha256WithWork(program, work)
-	if err != nil || !bytes.Equal(hash[:], body.GetManifestSha256()) {
-		return nil, ErrProgramInvalid
 	}
 	return program, nil
 }

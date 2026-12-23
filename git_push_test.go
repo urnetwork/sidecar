@@ -551,3 +551,37 @@ func gitReopen(t *testing.T, repository *sidecar.GitRepository, device *evsgit.D
 	}
 	return reopened
 }
+
+// `git push origin <branch>` sends a branch to its own name, as stock git does: a new one with no upstream, whose
+// upstream it does not set, and one whose upstream has another name.
+func TestGitPushNamedBranch(t *testing.T) {
+	world, writer, bundled := newGitWorld(t)
+	dir := writer.Clone()
+	writer.Commit(dir, "first", map[string]*string{"a.txt": evsgit.Text("a\n")})
+	if out, ok := writer.Push(dir, "origin", "HEAD:refs/heads/main"); !ok {
+		t.Fatalf("the writer's push: %s", out)
+	}
+	porcelain := gitWorldPorcelain(t, bundled)
+	porcelain.run("clone", gitWorldUrl(world))
+	for _, name := range []string{"topic", "other"} {
+		porcelain.run("switch", "-c", name)
+		porcelain.write("a.txt", name+"\n")
+		porcelain.run("commit", "-a", "-m", name)
+		if name == "other" {
+			porcelain.run("push", "-u", "origin", "other:kept")
+		}
+		if pushed := porcelain.run("push", "origin", name); !strings.Contains(pushed.Stderr, " * [new branch]      "+name+" -> "+name) {
+			t.Fatalf("the push of %s said %q", name, pushed.Stderr)
+		}
+		if err := writer.Replay(name); err != nil {
+			t.Fatal(err)
+		}
+		if tip := writer.LocalRef("refs/heads/" + name); tip == "" || tip != strings.TrimSpace(gitStock(t, porcelain.dir, "rev-parse", name)) {
+			t.Fatalf("the store has %s at %q", name, tip)
+		}
+	}
+	porcelain.run("switch", "topic")
+	if bare := porcelain.try("push"); bare.ExitCode != 128 || !strings.Contains(bare.Stderr, "has no upstream branch") {
+		t.Fatalf("a push of no name after it: %d %q", bare.ExitCode, bare.Stderr)
+	}
+}

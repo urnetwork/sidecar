@@ -410,6 +410,9 @@ type checkedNode struct {
 	fact   Node
 	result *ToolResult
 	streak callStreak
+	// a node the harness wrote again on a branch of its own, and the entry that ends the copies after this node
+	copied   bool
+	copyTail string
 }
 
 // A verified blob in the earlier native prefix.
@@ -645,6 +648,7 @@ func (self *observedPrefix) observeOriginal(node *checkedNode) error {
 	}
 	redactedOrStubbed := node.fact.Redactions != 0 || node.fact.Stubs != 0
 	self.result.Incomplete = self.result.Incomplete || redactedOrStubbed || node.fact.OmittedParts
+	self.markCopy(node, pi)
 	message := pi.Message()
 	if message == nil {
 		self.result.Incomplete = self.result.Incomplete || pi.Type() == sidecar.HarnessPiEntryMessage

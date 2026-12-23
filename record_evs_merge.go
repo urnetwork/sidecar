@@ -186,14 +186,18 @@ func (self *RecordEvsStreams) MergeDeposit(ctx context.Context, repoId Id, migra
 	if migrationId == (Id{}) || deposit == nil || deposit.AuthPin == nil || deposit.DepositId == (Id{}) || deposit.Batch == nil {
 		return nil, fmt.Errorf("%w: a merge deposit of no migration, id, pin or batch", ErrRecordDraftInvalid)
 	}
-	if deposit.DepositorSidecarId != self.sidecarId() {
+	sidecarId, err := self.ownSidecarId()
+	if err != nil {
+		return nil, err
+	}
+	if deposit.DepositorSidecarId != sidecarId {
 		return nil, &RecordStreamRefusal{Code: protocol.EvsRefusalCode_EVS_REFUSAL_REF_MODE}
 	}
 	state, err := self.client.verifier.config()
 	if err != nil {
 		return nil, err
 	}
-	if !slices.Contains(state.RepoWriters(repoId), self.sidecarId()) {
+	if !slices.Contains(state.RepoWriters(repoId), sidecarId) {
 		return nil, &RecordStreamRefusal{Code: protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE}
 	}
 	digest, err := recordEvsDepositDigest(repoId, deposit)
@@ -257,6 +261,10 @@ func (self *RecordEvsStreams) MergeDeposit(ctx context.Context, repoId Id, migra
 // This device's merge refs of the repo that hold a deposit: see the file header's merge ref row.
 func (self *RecordEvsStreams) MergeRefs(ctx context.Context, repoId Id) ([]*RecordMergeHead, error) {
 	prefix := recordEvsMergePrefix(repoId, nil)
+	sidecarId, err := self.ownSidecarId()
+	if err != nil {
+		return nil, err
+	}
 	entries, err := self.store.List(prefix)
 	if err != nil {
 		return nil, err
@@ -278,7 +286,7 @@ func (self *RecordEvsStreams) MergeRefs(ctx context.Context, repoId Id) ([]*Reco
 				return nil, err
 			}
 			if 0 < len(files) {
-				heads = append(heads, &RecordMergeHead{SidecarId: self.sidecarId(), MigrationId: migrationId, Version: files[len(files)-1].version})
+				heads = append(heads, &RecordMergeHead{SidecarId: sidecarId, MigrationId: migrationId, Version: files[len(files)-1].version})
 			}
 		}
 	}
@@ -288,7 +296,11 @@ func (self *RecordEvsStreams) MergeRefs(ctx context.Context, repoId Id) ([]*Reco
 // Each standing deposit of this device's merge ref given to visit in version order, its batch held for that visit
 // alone; another depositor's is none here.
 func (self *RecordEvsStreams) ReadMergeDeposits(ctx context.Context, repoId Id, depositorSidecarId Id, migrationId Id, visit func(deposit *RecordStreamDepositVersion) error) error {
-	if depositorSidecarId != self.sidecarId() {
+	sidecarId, err := self.ownSidecarId()
+	if err != nil {
+		return err
+	}
+	if depositorSidecarId != sidecarId {
 		return nil
 	}
 	files, err := self.mergeFiles(repoId, migrationId)
@@ -336,7 +348,11 @@ func (self *RecordEvsStreams) ConsumeMerge(ctx context.Context, repoId Id, migra
 	if consume == nil || len(consume.DepositIds) == 0 {
 		return nil, fmt.Errorf("%w: a merge CONSUME of no deposit", ErrRecordDraftInvalid)
 	}
-	if consume.DepositorSidecarId != self.sidecarId() {
+	sidecarId, err := self.ownSidecarId()
+	if err != nil {
+		return nil, err
+	}
+	if consume.DepositorSidecarId != sidecarId {
 		return nil, &RecordStreamRefusal{Code: protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT}
 	}
 	self.mergeLock.Lock()
@@ -374,7 +390,11 @@ func (self *RecordEvsStreams) AppendMerged(ctx context.Context, repoId Id, migra
 	if migrationId == (Id{}) || push == nil || len(push.Entries) == 0 || len(push.Bodies) != 0 {
 		return nil, fmt.Errorf("%w: a merge stream's push of no migration or entry, or of a body file", ErrRecordDraftInvalid)
 	}
-	if push.WriterSidecarId != self.sidecarId() {
+	sidecarId, err := self.ownSidecarId()
+	if err != nil {
+		return nil, err
+	}
+	if push.WriterSidecarId != sidecarId {
 		return nil, &RecordStreamRefusal{Code: protocol.EvsRefusalCode_EVS_REFUSAL_REF_MODE}
 	}
 	key := recordStreamKey{repoId: repoId, writerSidecarId: push.WriterSidecarId, migrationId: migrationId}
@@ -401,7 +421,10 @@ func (self *RecordEvsStreams) CloseMerged(ctx context.Context, repoId Id, migrat
 	if err != nil {
 		return err
 	}
-	sidecarId := self.sidecarId()
+	sidecarId, err := self.ownSidecarId()
+	if err != nil {
+		return err
+	}
 	if !EvsRepoAdminIn(state, repoId, sidecarId) {
 		return refused(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
 	}

@@ -177,6 +177,10 @@ func (self *Harness) renewWhileWaiting(ctx context.Context, wait *HarnessWait) f
 	if wait.Cause == HarnessWaitApproval && ctx.Value(harnessParkedDeadlineKey{}) != nil {
 		return nil
 	}
+	if wait.Row == "K-60" {
+		// the safety classifier's decision takes seconds, and the person's wait that may follow needs the head
+		return nil
+	}
 	current, _ := self.Agent(wait.AgentId)
 	agent, ok := current.(*harnessAgent)
 	if !ok || agent == nil {
