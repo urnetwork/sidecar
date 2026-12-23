@@ -5,6 +5,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -208,7 +209,7 @@ func TestHarnessDeadlineWeakLaterWaitsForIdleCapacity(t *testing.T) {
 		wait := func() *HarnessWaitRecord {
 			for {
 				events := log.until(t, HarnessEventWait)
-				if record := events[len(events)-1].Wait(); record.CallId == "start" {
+				if record := events[len(events)-1].Wait(); record.CallId == "start" && record.Cause == HarnessWaitHost {
 					return record
 				}
 			}
@@ -247,5 +248,32 @@ func TestHarnessDeadlineWeakLaterWaitsForIdleCapacity(t *testing.T) {
 		if told := testHarnessAskToolText(t, calls[2], "start"); strings.Contains(told, "the first pass is due: deliver it before later work") != late {
 			t.Fatalf("the model was told %q", told)
 		}
+	}
+}
+
+// DUE-3. A later step's wait for room is given up as the clock that wakes it also ends its time. The wait's end says so,
+// and does not say that the room was found.
+func TestHarnessWaitGivenUpAsItWakes(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, nil)
+	log := harnessCollect(t, agent)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	wake := make(chan struct{})
+	wait := &HarnessWait{Row: "K-97", Cause: HarnessWaitHost, On: "host: CPU", Holds: HarnessWaitHoldsCall, AgentId: agent.Id(), RunId: agent.Run().Id(), CallId: "start",
+		again: func() <-chan struct{} {
+			cancel()
+			return nil
+		}}
+	done := make(chan error, 1)
+	go func() { done <- world.harness.Wait(ctx, wait, wake, nil) }()
+	log.until(t, HarnessEventWait)
+	close(wake)
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("the wait answered %v", err)
+	}
+	events := log.until(t, HarnessEventWait)
+	if end := events[len(events)-1].Wait(); end.Phase != HarnessWaitPhaseEnd || end.Ended != HarnessWaitCanceled {
+		t.Fatalf("the wait ended as %+v", end)
 	}
 }

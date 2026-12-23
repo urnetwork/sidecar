@@ -439,11 +439,17 @@ func (self *Harness) Wait(ctx context.Context, w *HarnessWait, ready <-chan stru
 		}
 		select {
 		case <-ready:
-			if checked.again != nil && ctx.Err() == nil {
-				if next := checked.again(); next != nil {
-					ready = next
-					stopRefresh()
-					continue
+			if checked.again != nil {
+				if ctx.Err() == nil {
+					if next := checked.again(); next != nil {
+						ready = next
+						stopRefresh()
+						continue
+					}
+				}
+				// the wake came as the wait was given up, so what it waited for was not taken
+				if ctx.Err() != nil {
+					ended, answer = HarnessWaitCanceled, ctx.Err()
 				}
 			}
 		case <-ctx.Done():
