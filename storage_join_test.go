@@ -1260,6 +1260,84 @@ func TestStorageJoinAnchorsItsStoreOnceItMovedUp(t *testing.T) {
 	}
 }
 
+// A device that stopped after its clients took the hosted store and before its log was kept there starts from the copy
+// beside the store it left, never below the position it had, and keeps the log in the new place from then on. A copy
+// of another log's is none.
+func TestAFollowerStartsFromTheLogItLeft(t *testing.T) {
+	world := newStorageJoinTestWorld(t)
+	log := world.net
+	device := newStorageJoinTestDevice(t, log.networkId, log.owner)
+	genesisChain := bridge.GenesisChain(log.signedGenesis)
+	if err := device.sidecar.TrustFirstUse(genesisChain[:]); err != nil {
+		t.Fatal(err)
+	}
+	device.ownIsland(log)
+	device.holders.serve(world.holder.sidecarId, world.store)
+	device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, genesisChain[:]))
+	if status := device.pass(); status.Joined == nil {
+		t.Fatalf("the test store did not join: %+v", status)
+	}
+	running := device.sidecar
+	running.sidecarApi = newTestSidecarApi(t, answerWith(503, `{}`))
+	device.limits = &QuotaLimits{Tier: "pro"}
+	running.setStorageLimits(device.limits)
+	if ref, err := running.FollowStoreMoved(StorageMoveClaim{Mode: StorageModeHosted}); err != nil || ref.Mode != StorageModeHosted {
+		t.Fatalf("the move to hosted: %+v, %v", ref, err)
+	}
+	pin := log.log.Pin()
+	keep := func(directory string, signedGenesis []byte) SidecarStore {
+		store, err := running.LocalStore().Directory(directory, sidecarAuthlogClass)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writer, err := store.Create(configClientFileName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := errors.Join(writeConfigClientDocument(writer, &configClientDocument{
+			Version: configClientDocumentVersion, NetworkId: log.networkId, SignedGenesis: signedGenesis,
+			Pin: &sidecarConfigPinReply{N: pin.GetVersion(), Chain: pin.GetChain()}, Entries: [][]byte{},
+		}), writer.Commit(), writer.Close()); err != nil {
+			t.Fatal(err)
+		}
+		return store
+	}
+	start := func() *ConfigClient {
+		ctx, cancel := context.WithCancel(t.Context())
+		t.Cleanup(cancel)
+		follower := &SidecarConfigFollower{
+			sidecar: running, ctx: ctx, cancel: cancel, settings: DefaultSidecarConfigFollowerSettings(), clock: running.clock,
+			log: NewNoopLogger(), args: &SidecarConfigFollowerArgs{Heads: newTestConfigHeadReader(log)},
+			state: NewMonitorValue(SidecarConfigFollowerAnchoring),
+		}
+		client, err := follower.startClient(log.networkId, &SidecarAnchor{GenesisSha256: genesisChain[:], Source: SidecarAnchorFirstUse})
+		if err != nil {
+			t.Fatal(err)
+		}
+		client.Close()
+		// the last follow it had begun has ended
+		client.followLock.Lock()
+		defer client.followLock.Unlock()
+		return client
+	}
+	floor := func(client *ConfigClient) *bridge.AuthPin {
+		client.stateLock.Lock()
+		defer client.stateLock.Unlock()
+		return client.floor
+	}
+	keep(sidecarAuthlogDirectoryFor(StorageModeNetwork, genesisChain), []byte("another log's Genesis"))
+	if client := start(); floor(client) != nil {
+		t.Fatalf("another log's copy gave the floor %v", floor(client))
+	}
+	left := keep(sidecarAuthlogDirectoryFor(StorageModeIsland, genesisChain), log.signedGenesis)
+	if client := start(); !proto.Equal(floor(client), pin) {
+		t.Fatalf("the start after a stop stands on %v, not on its own %v", floor(client), pin)
+	}
+	if !configClientKeepsLogOf(left, genesisChain) {
+		t.Fatal("the copy went before the log was kept anywhere else")
+	}
+}
+
 func TestStorageJoinQuietSuccessorRebindsAtExactTip(t *testing.T) {
 	ctx := t.Context()
 	world := newStorageJoinTestWorld(t)

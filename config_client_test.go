@@ -761,9 +761,12 @@ func TestConfigClientKeepsItsLogBesideTheStoreItMovedTo(t *testing.T) {
 		t.Fatalf("a client with nothing kept: %v, then %v", err, fresh.FollowError())
 	}
 	fresh.Close()
-	world.store = before
-	if got := world.client(desktop).Pin(); !proto.Equal(got, pin) {
-		t.Fatalf("the copy the log left behind stands at %v, not %v", got, pin)
+	genesisChain := bridge.GenesisChain(net.signedGenesis)
+	if configClientKeepsLogOf(before, genesisChain) || !configClientKeepsLogOf(after, genesisChain) {
+		t.Fatal("the log is kept beside the store it left, and not beside the one it moved to alone")
+	}
+	if configClientKeepsLogOf(after, sha256.Sum256([]byte("another log"))) {
+		t.Fatal("a kept log reads as another Genesis's")
 	}
 }
 
