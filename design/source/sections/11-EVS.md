@@ -1789,7 +1789,9 @@ judged    (owner decisions 706, 707) each statement's authority is judged at its
           722); a merged repo's history at or below its ref's verified EvsMoved (11.13.1's boundary row) is
           taken as a statement pinned before the window is, its pin, which lies in another store's log, never
           judged, its signature checked where this store's rows admit its signer and otherwise vouched for by
-          the EvsMoved's signer, a repo admin judged at the EvsMoved's own pin (owner decision 816)
+          the EvsMoved's signer, a repo admin judged at the EvsMoved's own pin (owner decision 816); this row judges
+          the statement, and a record entry it carries has a right of its own, which §16.8 judges at such a pin
+          (owner decision 1125)
 collected from T, the end of the UTC minute in the replacing record's EvsPlace plus 60 s, every read of a replaced
           versionless version answers `collected` by evs's checked clock, whether or not its bytes remain (staged in
           a batch, purge: observe, or kept by a hold), evs serving it before T and never using time_ms, which may
@@ -2488,7 +2490,9 @@ vault      the member's one vault: every entry from both, in time order, each so
            only for the merge, which the ingester files in a stream of its own that the merge's EvsMoved closes
            (11.13.1's boundary row), so a reader can tell a merged entry: it keeps the source's log_id, bytes,
            signature and writer's chain under a new key slot, its right judged with no pin check, and its stream ends
-           at the EvsMoved; an entry the source erased stays erased (§16.8; RECORD.md section 4.1)
+           at the EvsMoved; an entry the source erased stays erased (§16.8; RECORD.md section 4.1). Written and not
+           wired in (2026-12-23): no program registers this merge and evs's part of it is missing, so a clash of
+           two vaults offers skip alone
 agents     the member's one agents repo: the union of both repos' paths, an agent whose name the destination holds
            for another agent_id taking DESIGN-COMPUTE.md §20.5's next free suffix, its card, status and summary
            moving to that name and its agent/<name> repo's label with them, its threads keeping their paths
