@@ -57,6 +57,9 @@ type RemoteHarnessTarget struct {
 	DeviceId    Id
 	EnclaveId   Id
 	Incarnation uint64
+	// Opened by a person's permission for one control connection (harnessLinkPermit): the link serves that connection's
+	// views alone, and neither the files of its session nor a place for an agent's child is there for any other caller.
+	personOnly bool
 }
 
 // Only the host that knows the current grant and the verified endpoint
@@ -74,6 +77,49 @@ type remoteHarnessComponent struct {
 	closed    bool
 	stateLock sync.Mutex
 	host      *RemoteHarnessHost
+}
+
+// Why no link to another device was opened, as an id a page has words for: a RemoteHarnessDeniedBy id where a setting of
+// the network keeps the member's devices apart, or HarnessLinkUnlockPrefix with the reason a computer's unlock was not
+// given.
+type HarnessLinkRefusal struct {
+	Reason string
+}
+
+// Before the reason of the computer's unlock (person_unlock.go) in a HarnessLinkRefusal.
+const HarnessLinkUnlockPrefix = "unlock_"
+
+// The reasons of an unlock that a link itself finds: this computer has none to ask with, and what the person was asked
+// for changed while they were asked.
+const (
+	HarnessLinkUnlockUnsupported = HarnessLinkUnlockPrefix + "unsupported"
+	HarnessLinkUnlockChanged     = HarnessLinkUnlockPrefix + "changed"
+)
+
+// Before the reason in a refusal's text, which is all of it that ur daemon answers.
+const harnessLinkRefusalText = "no link to the device: "
+
+// The reason alone.
+func (self *HarnessLinkRefusal) Error() string {
+	return harnessLinkRefusalText + self.Reason
+}
+
+// The refusal that message, a daemon's, carries.
+func HarnessLinkRefusalIn(message string) (*HarnessLinkRefusal, bool) {
+	_, rest, ok := strings.Cut(message, harnessLinkRefusalText)
+	if !ok {
+		return nil, false
+	}
+	reason := rest
+	if end := strings.IndexFunc(rest, func(letter rune) bool { return letter != '_' && (letter < 'a' || 'z' < letter) }); 0 <= end {
+		reason = rest[:end]
+	}
+	return &HarnessLinkRefusal{Reason: reason}, reason != ""
+}
+
+// A refusal, and a target that is not available, as it was before it had a reason.
+func (self *HarnessLinkRefusal) Unwrap() []error {
+	return []error{ErrHarnessRpcRefused, ErrRemoteHarnessUnavailable}
 }
 
 // Per-device controller component.
@@ -147,6 +193,7 @@ type RemoteHarnessList struct {
 	NotBuilt  []string                  `json:"not_built"`
 	// Which setting of the network keeps all of the member's devices apart, a RemoteHarnessDeniedBy id, "" for none.
 	// Before a network turns on enclaves no device can register its key there, so none is listed and this alone says why.
+	// ur daemon answers HarnessLinkUnlockUnsupported on a computer with no unlock to ask for, which opens none of them.
 	DevicesDeniedBy string `json:"devices_denied_by,omitempty"`
 }
 
@@ -253,10 +300,11 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, capture memberTea
 		}
 	}
 	if _, joining := ctx.Value(sshJoinTarget{}).(Id); joining {
-		selected, err = sshJoinHarnessName(selected, targets)
+		name, err := sshJoinHarnessName(selected, targets)
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, nil, nil, self.harnessAbsence(ctx, capture, list, selected)
 		}
+		selected = name
 	}
 	if host == nil || host.Observe == nil {
 		list.NotBuilt = append(list.NotBuilt, "probe", "reach", "agents")

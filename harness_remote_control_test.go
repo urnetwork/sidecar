@@ -16,6 +16,13 @@ import (
 // signed roster. No operating system socket or external provider.
 func testHarnessRemoteControl(t *testing.T) (*Sidecar, *testSshDevices, string, *atomic.Int32, func()) {
 	t.Helper()
+	core, devices, name, count, detach, _ := testHarnessRemoteControlNet(t)
+	return core, devices, name, count, detach
+}
+
+// testHarnessRemoteControl with the network that the calling device reads its own config of.
+func testHarnessRemoteControlNet(t *testing.T) (*Sidecar, *testSshDevices, string, *atomic.Int32, func(), *testEnclaveNet) {
+	t.Helper()
 	core, network := testRemoteHarnessController(t)
 	devices := newTestSshDevices(t)
 	testHarnessManagementHost(t, devices, false)
@@ -51,7 +58,7 @@ func testHarnessRemoteControl(t *testing.T) (*Sidecar, *testSshDevices, string, 
 		t.Fatal(err)
 	}
 	t.Cleanup(detach)
-	return core, devices, "device:" + desktop.sidecarId.String(), count, detach
+	return core, devices, "device:" + desktop.sidecarId.String(), count, detach, network
 }
 
 // Two verified callers each get an independent lease. Closing one

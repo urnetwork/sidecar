@@ -64,13 +64,13 @@ func TestUrHarnessListCurrentAndLive(t *testing.T) {
 
 // An empty list says which setting of the network keeps the member's devices out of it, where one does.
 func TestUrHarnessListSaysWhatKeepsDevicesApart(t *testing.T) {
-	for _, deniedBy := range []string{sidecar.RemoteHarnessDeniedByFeature, sidecar.RemoteHarnessDeniedByPolicy, "a later reason"} {
+	for _, deniedBy := range []string{sidecar.RemoteHarnessDeniedByFeature, sidecar.RemoteHarnessDeniedByPolicy, sidecar.HarnessLinkUnlockUnsupported, "a later reason"} {
 		target := &testUrHarnessListTarget{requests: make(chan urHarnessListRequest, 1), devicesDeniedBy: deniedBy}
 		cli, stdout, stderr := newTestUrCli(startTestControlDaemon(t, target, nil).socketPath)
 		if code := cli.main(t.Context(), []string{"ur", "harness", "ls", "--live"}); code != urExitOk {
 			t.Fatal(code, stderr.String())
 		}
-		words := urHarnessDeniedWords[deniedBy]
+		words := urHarnessLinkReason(deniedBy)
 		if says := strings.Contains(stdout.String(), "can't be opened from here"); says != (words != "") || says != (deniedBy != "a later reason") ||
 			!strings.Contains(stdout.String(), words) {
 			t.Errorf("%s: %q", deniedBy, stdout.String())

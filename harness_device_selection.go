@@ -115,8 +115,8 @@ func (self *Sidecar) currentHarnessDevice(ctx context.Context, capture memberTea
 
 // A continuation and an attachment require the same current own-device
 // permission, independently of any requested grants.
-func (self *Sidecar) deviceManagementAllowed(ctx context.Context, target HarnessDeviceTarget) bool {
-	current, err := self.currentHarnessDevice(ctx, self.CaptureMemberTeamScope, target.Caller, target.Device)
+func (self *Sidecar) deviceManagementAllowed(ctx context.Context, capture memberTeamScopeCapture, target HarnessDeviceTarget) bool {
+	current, err := self.currentHarnessDevice(ctx, capture, target.Caller, target.Device)
 	if err != nil || current != target {
 		return false
 	}

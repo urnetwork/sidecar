@@ -30,6 +30,10 @@ type harnessDaemonRemote struct {
 	controls map[harnessDaemonRemoteOwner]*HarnessRemoteControl
 	reviews  map[*HarnessRemoteControl]harnessDeviceDecision
 	person   func(context.Context, *DaemonCall) bool
+	// how the computer's unlock is asked for before a link now, nil or answering nil for a computer with none
+	askLink func() harnessLinkAsk
+	// where this device's end of a link is written
+	linkRecord func(*Sidecar) (RecordWriter, error)
 }
 
 // Preserve the existing cross-network ancestry check on every request,
@@ -62,7 +66,8 @@ func (self *harnessDaemonRemote) control(call *DaemonCall) *HarnessRemoteControl
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	control := call.Sidecar.NewHarnessRemoteControl(ctx)
-	control.listScope = harnessDaemonListScope(call.Sidecar)
+	control.listScope = harnessDaemonScope(call.Sidecar)
+	control.permitLink = self.deviceLinks(control.owner, call).permit
 	control.presence = self.presence
 	control.terminalOwner = self.terminalOwner(call)
 	self.controls[key] = control
@@ -88,6 +93,9 @@ func (self *harnessDaemonRemote) handle(ctx context.Context, call *DaemonCall) (
 	if !harnessRemoteBody(call.Params, params) || params.Network != call.Network {
 		return nil, errHarnessDaemonParams
 	}
+	if !params.forMemberOf(call.Sidecar) {
+		return nil, ErrMemberTeamScopeRefused
+	}
 	control := self.control(call)
 	if !self.admitted(ctx, call) {
 		return nil, ErrHarnessPersonOnly
@@ -106,25 +114,32 @@ func (self *harnessDaemonRemote) handle(ctx context.Context, call *DaemonCall) (
 	if errors.Is(err, ErrMemberTeamScopeRefused) && params.Operation == "list" {
 		return nil, err
 	}
+	if refusal := (*HarnessLinkRefusal)(nil); errors.As(err, &refusal) {
+		return nil, refusal
+	}
 	if err != nil {
 		return nil, ErrHarnessRpcRefused
 	}
 	if reply, ok := result.(*HarnessRemoteReply); ok && reply != nil && reply.List != nil {
-		harnessDaemonListed(reply.List)
+		self.listed(reply.List)
 	}
 	return result, nil
 }
 
-// The member scope over the daemon's own follower, for listing the member's other devices to the person's own control
-// session (decided 2026-12-23, §7.10). A listing asks the person nothing, so it opens no link: a device's management, a
-// joined session and an agent's tools keep the replica's form, which ur daemon has none of.
-func harnessDaemonListScope(core *Sidecar) memberTeamScopeCapture {
+// The member scope over the daemon's own follower, for the person's own control session (decided 2026-12-23, §7.10): it
+// lists the member's other devices, which asks nothing and opens no link, and opens links to one by the person's
+// permission (harness_device_link.go). An agent's tools, an enclave's commands and a program's export keep the replica's
+// form, which ur daemon has none of.
+func harnessDaemonScope(core *Sidecar) memberTeamScopeCapture {
 	return core.captureDaemonMemberTeamScope
 }
 
 // Leaves names, ids and states in a listing that no link was opened for. What an agent wrote of its own work is for
-// the person who joins it.
-func harnessDaemonListed(list *RemoteHarnessList) {
+// the person who joins it. A computer with no unlock to ask for says so here, before anybody tries to open a device.
+func (self *harnessDaemonRemote) listed(list *RemoteHarnessList) {
+	if list.DevicesDeniedBy == "" && self.linkAsk() == nil {
+		list.DevicesDeniedBy = HarnessLinkUnlockUnsupported
+	}
 	for _, row := range list.Harnesses {
 		if row.Live {
 			continue
@@ -135,9 +150,17 @@ func harnessDaemonListed(list *RemoteHarnessList) {
 	}
 }
 
+// How the computer's unlock is asked for now, nil for none.
+func (self *harnessDaemonRemote) linkAsk() harnessLinkAsk {
+	if self.askLink == nil {
+		return nil
+	}
+	return self.askLink()
+}
+
 // A single connection owns the read side and its confirmed dispatch.
 func newHarnessDaemonRemote(person func(context.Context, *DaemonCall) bool, presence func(*Sidecar) SidecarPresenceCheck, hosted func() []DaemonNetwork) *harnessDaemonRemote {
-	return &harnessDaemonRemote{reviews: map[*HarnessRemoteControl]harnessDeviceDecision{}, controls: map[harnessDaemonRemoteOwner]*HarnessRemoteControl{}, person: person, presence: presence, hosted: hosted}
+	return &harnessDaemonRemote{reviews: map[*HarnessRemoteControl]harnessDeviceDecision{}, controls: map[harnessDaemonRemoteOwner]*HarnessRemoteControl{}, person: person, presence: presence, hosted: hosted, linkRecord: harnessDaemonLinkRecord}
 }
 
 // Use only the existing local, confirmed network control path.

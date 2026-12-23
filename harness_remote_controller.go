@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 	"sync"
 )
 
@@ -65,7 +66,19 @@ func (self *Sidecar) ManageRemoteHarness(ctx context.Context, name string) (*Har
 // The host binds the transport to the current target and admission. A
 // detached binding must not authorize a later operation.
 func (self *Sidecar) openRemoteHarness(ctx context.Context, name string, sessionId Id) (*HarnessRemoteSession, error) {
-	list, targets, host, err := self.remoteHarnessList(ctx, name)
+	return self.openRemoteHarnessAs(ctx, nil, name, sessionId)
+}
+
+// openRemoteHarness by permit, nil for an app's own over its member replica.
+func (self *Sidecar) openRemoteHarnessAs(ctx context.Context, permit *harnessLinkPermit, name string, sessionId Id) (*HarnessRemoteSession, error) {
+	capture := memberTeamScopeCapture(self.CaptureMemberTeamScope)
+	if permit != nil {
+		if !permit.current() {
+			return nil, ErrHarnessRpcRefused
+		}
+		capture = permit.capture
+	}
+	list, targets, host, err := self.remoteHarnessListFor(ctx, capture, name, Id{})
 	if err != nil {
 		return nil, err
 	}
@@ -78,12 +91,23 @@ func (self *Sidecar) openRemoteHarness(ctx context.Context, name string, session
 		}
 	}
 	rowIndex := slices.IndexFunc(list.Harnesses, func(row *RemoteHarnessListEntry) bool { return row.Id == name })
-	if rowIndex < 0 || !list.Harnesses[rowIndex].available() {
-		return nil, ErrRemoteHarnessUnavailable
+	if rowIndex < 0 {
+		return nil, self.harnessAbsence(ctx, capture, list, name)
 	}
-	opened, err := self.openRemoteHarnessTarget(ctx, host, targets[name], sessionId)
+	if err := list.Harnesses[rowIndex].refusal(); err != nil {
+		return nil, err
+	}
+	target := targets[name]
+	target.personOnly = permit != nil
+	opened, err := self.openRemoteHarnessTarget(ctx, host, target, sessionId)
 	if err != nil {
 		return nil, err
+	}
+	if permit != nil {
+		if err := permit.opened(opened); err != nil {
+			opened.Close()
+			return nil, err
+		}
 	}
 	if joining {
 		// Keep event delivery bound to the identifier selected in T9. The
@@ -96,6 +120,32 @@ func (self *Sidecar) openRemoteHarness(ctx context.Context, name string, session
 // Open only an authorized and answering target.
 func (self *RemoteHarnessListEntry) available() bool {
 	return self.Reach == "allowed" && (self.State == "reachable" || self.State == "running")
+}
+
+// Why the target of name is not in list: the setting that keeps the member's devices apart, for one that is theirs. What
+// is not theirs has no more of an answer than what does not exist.
+func (self *Sidecar) harnessAbsence(ctx context.Context, capture memberTeamScopeCapture, list *RemoteHarnessList, name string) error {
+	identity := self.currentIdentity()
+	device, ok := strings.CutPrefix(name, "device:")
+	deviceId, valid := harnessWatchId(device)
+	if list.DevicesDeniedBy == "" || identity == nil || !ok || !valid {
+		return ErrRemoteHarnessUnavailable
+	}
+	if _, err := self.currentHarnessDevice(ctx, capture, identity.SidecarId, deviceId); err != nil {
+		return ErrRemoteHarnessUnavailable
+	}
+	return &HarnessLinkRefusal{Reason: list.DevicesDeniedBy}
+}
+
+// Why the row's target can't be opened, nil where it can.
+func (self *RemoteHarnessListEntry) refusal() error {
+	switch {
+	case self.DeniedBy != "":
+		return &HarnessLinkRefusal{Reason: self.DeniedBy}
+	case !self.available():
+		return ErrRemoteHarnessUnavailable
+	}
+	return nil
 }
 
 // Pin discovery and opening to the same member, caller and target. The
@@ -172,6 +222,10 @@ func (self *Sidecar) openRemoteHarnessChecked(ctx context.Context, host *RemoteH
 	}
 	if sessionId == (Id{}) {
 		return newHarnessRemoteEndpoint(ctx, &options, HarnessRpcCaller, HarnessRpcModeManage)
+	}
+	if target.personOnly {
+		// the two registrations below are the whole process's: under ur daemon any caller could use them
+		return NewHarnessRemoteSession(ctx, &options)
 	}
 	if editor, ok := any(self).(remoteHarnessFileHost); ok {
 		register := options.OnOpen
