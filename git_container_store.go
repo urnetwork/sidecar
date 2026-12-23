@@ -58,7 +58,10 @@ func (self *gitContainerStorePlace) open(settings *GitSettings) (*GitStore, erro
 	if err := self.files.send(&gitPipeFrame{Op: "store", Name: self.name, Exclusive: true}); err != nil {
 		return nil, err
 	}
-	return newGitStore(self.storeDirectory(), &gitContainerStoreHost{files: self.files}, func() error { return nil }, settings)
+	// a guest wrote it, so nothing in it is read past the limits of a file
+	guest := *settings
+	guest.StoreObjectByteCount = 0
+	return newGitStore(self.storeDirectory(), &gitContainerStoreHost{files: self.files}, func() error { return nil }, &guest)
 }
 
 // The store's files, each frame of theirs marked.

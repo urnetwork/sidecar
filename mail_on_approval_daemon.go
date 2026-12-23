@@ -339,12 +339,14 @@ func (self *mailOnApprovalDaemon) wait(ctx context.Context, call *DaemonCall) (a
 	if params.WaitMs <= 0 {
 		return self.standing(action), nil
 	}
-	timer := time.NewTimer(min(time.Duration(min(params.WaitMs, mailOnApprovalWaitMax.Milliseconds()))*time.Millisecond, mailOnApprovalWaitMax))
-	defer timer.Stop()
+	elapsed := make(chan struct{})
+	wait := time.Duration(min(params.WaitMs, mailOnApprovalWaitMax.Milliseconds())) * time.Millisecond
+	stop := call.Sidecar.clock.AfterFunc(wait, func() { close(elapsed) })
+	defer stop()
 	select {
 	case <-action.done:
 		return action.reply, action.err
-	case <-timer.C:
+	case <-elapsed:
 		return self.standing(action), nil
 	case <-call.SessionDone:
 		return nil, context.Canceled

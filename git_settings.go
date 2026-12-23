@@ -183,6 +183,10 @@ type GitSettings struct {
 	StorePackCount          int
 	// How often a connected device looks at its stores for what is due: 5 minutes; non-positive never does.
 	StoreUpkeepInterval time.Duration
+	// The largest delta a store's upkeep reads whole where the system git packed it, a file past FileByteCount that a
+	// mount took: 512 MiB, git's core.bigFileThreshold, past which it makes none. A file that stands whole is streamed
+	// at any size. What is no more than FileByteCount holds the upkeep to that limit too, as a container's store is.
+	StoreObjectByteCount int64
 	// How long an object no root reaches stays after it was written: 14 days, git's; and the time between two looks for
 	// such objects: 1 day.
 	StorePruneAge      time.Duration
@@ -261,6 +265,7 @@ func DefaultGitSettings() *GitSettings {
 		StoreLoosePackByteCount:  64 * 1024 * 1024,
 		StorePackCount:           50,
 		StoreUpkeepInterval:      5 * time.Minute,
+		StoreObjectByteCount:     512 * 1024 * 1024,
 		StorePruneAge:            14 * 24 * time.Hour,
 		StorePruneInterval:       24 * time.Hour,
 		StoreForgetAge:           30 * 24 * time.Hour,

@@ -433,15 +433,13 @@ func (self *EvsRepo) readHeadAloneFromPin(ctx context.Context, refId Id, fresh b
 	if err != nil {
 		return nil, err
 	}
-	pin, pinned := ask.pin, ask.pin != nil
+	pin, pinned, noticed := ask.pin, ask.pin != nil, false
 	if pinned {
 		fromVersion, fromChain = pin.Version, pin.Chain
-		if pin.Version < self.client.hintedVersion(self.repoId, refId) {
-			fresh = true
-		}
+		noticed = pin.Version < self.client.hintedVersion(self.repoId, refId)
 	}
 	// held to this device's own pushes, as a round's request is (evs_read.go's own pushes row)
-	reply, objects, err := self.postReadSeeingOwnPushes(ctx, refId, &protocol.EvsReadRequest{RefId: refId.Bytes(), PinVersion: fromVersion, Fresh: fresh}, nil)
+	reply, objects, err := self.postReadSeeingOwnPushes(ctx, refId, ask, &protocol.EvsReadRequest{RefId: refId.Bytes(), PinVersion: fromVersion, Fresh: fresh}, noticed, nil)
 	if err != nil {
 		return nil, err
 	}

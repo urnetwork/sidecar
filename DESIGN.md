@@ -5044,6 +5044,7 @@ type MemberDevice struct { // Devices(): this member's admitted sidecars, this o
 	This       bool      // the calling sidecar, which signs out instead
 	ReadOnly   bool      // a page Worker (§18.8)
 	Ephemeral  bool      // a quick burner
+	CanApprove bool      // it can answer this member's approvals (§16.6); false while this sidecar can't tell
 	State      string    // live, pending (suspended while its revocation awaits cosigns), parked, stale (§10.9
 	                     // removed its leaf as stale from every group this device is a leaf of that seated it,
 	                     // at least one) or revoked
@@ -24321,6 +24322,7 @@ type SidecarDevice struct { // json in the C ABI and js; §5.4's MemberDevice
 	This             bool   // this device: Sign out, never Revoke
 	ReadOnly         bool   // a page Worker
 	Ephemeral        bool   // a quick burner
+	CanApprove       bool   // it can answer this member's approvals (§16.6): what an app names where this device can't
 	State            string // live | pending | parked | stale | revoked (§5.4)
 	AdmittedMillis   int64
 	LastChangeMillis int64 // 0: none seen

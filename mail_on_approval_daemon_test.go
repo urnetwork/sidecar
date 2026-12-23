@@ -201,6 +201,62 @@ func TestMailOnApprovalDaemonSendsOnce(t *testing.T) {
 	}
 }
 
+// A clock whose timers are the test's to fire.
+type testMailOnApprovalClock struct {
+	RealClock
+	timers chan testMailOnApprovalTimer
+}
+
+type testMailOnApprovalTimer struct {
+	timeout  time.Duration
+	function func()
+}
+
+func (self *testMailOnApprovalClock) AfterFunc(timeout time.Duration, function func()) func() bool {
+	self.timers <- testMailOnApprovalTimer{timeout: timeout, function: function}
+	return func() bool { return false }
+}
+
+// A wait ends on the Sidecar's own clock, at the longest one the socket allows however long was asked for, and says that
+// the action still waits.
+func TestMailOnApprovalDaemonWaitEndsOnTheClock(t *testing.T) {
+	world := newTestMailOnApprovalWorld(t)
+	clock := &testMailOnApprovalClock{timers: make(chan testMailOnApprovalTimer, 1)}
+	world.core.clock = clock
+	app := world.app()
+	action, approvalId := app.held(DaemonMethodMailOnApprovalSend, world.draft())
+	for asked, want := range map[time.Duration]time.Duration{
+		time.Second: time.Second, mailOnApprovalWaitMax: mailOnApprovalWaitMax, 48 * time.Hour: mailOnApprovalWaitMax,
+	} {
+		type answer struct {
+			reply *DaemonMailOnApprovalReply
+			err   error
+		}
+		answers := make(chan answer, 1)
+		go func() {
+			reply, err := app.wait(action, asked)
+			answers <- answer{reply: reply, err: err}
+		}()
+		var timer testMailOnApprovalTimer
+		select {
+		case timer = <-clock.timers:
+		case early := <-answers:
+			t.Fatalf("a wait of %s ended with no timer: %+v, %v", asked, early.reply, early.err)
+		}
+		if timer.timeout != want {
+			t.Errorf("a wait of %s takes %s, want %s", asked, timer.timeout, want)
+		}
+		timer.function()
+		if standing := <-answers; standing.err != nil || standing.reply.Done || standing.reply.ApprovalId == nil || *standing.reply.ApprovalId != approvalId {
+			t.Errorf("a wait of %s answered %+v, %v", asked, standing.reply, standing.err)
+		}
+	}
+	world.nothingSent("after the waits", approvalId)
+	if !app.withdraw(action) {
+		t.Error("the action no longer waits")
+	}
+}
+
 // One approval creates the exact address once.
 func TestMailOnApprovalDaemonCreatesOnce(t *testing.T) {
 	world := newTestMailOnApprovalWorld(t)
