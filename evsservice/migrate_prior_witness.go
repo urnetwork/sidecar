@@ -323,7 +323,7 @@ func (self *EvsEngine) migrationWitnessChain(request *EvsRequest, head *EvsStore
 	windowFirst := EvsHeadWindowFirstVersion(head.Head)
 	if windowFirst <= version+1 {
 		settings := *self.settings
-		settings.RecordCacheByteCount = 0
+		settings.RecordCacheByteCount, settings.ChangedPathsCacheByteCount = 0, 0
 		cache := NewRecordCache(&settings)
 		chain, err := sidecar.EvsChainFromBytes(head.Head.GetWindowBaseChain())
 		if err != nil {

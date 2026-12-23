@@ -58,7 +58,7 @@ type recordCacheItem struct {
 	recordBytes []byte
 	// a one-part push's record once checked, which no one changes afterwards; nil until a push source keeps it
 	push *recordPush
-	// what the item counts for in the cache: its record's bytes, and as many again with its push
+	// what the item counts for in the cache: its record's bytes, and with its push that push's own (byteCount)
 	byteCount int64
 }
 
@@ -66,10 +66,12 @@ type recordCacheItem struct {
 type RecordCache struct {
 	settings *EvsSettings
 
-	stateLock  sync.Mutex
-	keyItems   map[recordCacheKey]*list.Element
-	recency    *list.List
-	byteCount  int64
+	stateLock sync.Mutex
+	keyItems  map[recordCacheKey]*list.Element
+	recency   *list.List
+	byteCount int64
+	// what the recent pushes change (changed_paths.go)
+	paths      *changedPathsCache
 	hitCount   int
 	readCount  int
 	evictCount int
@@ -77,7 +79,7 @@ type RecordCache struct {
 
 // An empty cache.
 func NewRecordCache(settings *EvsSettings) *RecordCache {
-	return &RecordCache{settings: settings, keyItems: map[recordCacheKey]*list.Element{}, recency: list.New()}
+	return &RecordCache{settings: settings, keyItems: map[recordCacheKey]*list.Element{}, recency: list.New(), paths: newChangedPathsCache()}
 }
 
 // The record's bytes at place, if this process holds them.
@@ -150,8 +152,7 @@ func (self *RecordCache) keepCheckedPush(clusterId string, place *protocol.EvsPl
 	if item.push != nil {
 		return
 	}
-	// its changes point into the record's bytes; their own structs come to about as many again
-	added := int64(len(item.recordBytes))
+	added := push.byteCount()
 	if self.settings.RecordCacheByteCount < item.byteCount+added {
 		return
 	}
