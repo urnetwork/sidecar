@@ -3400,8 +3400,9 @@ devices   every answer the holder's service gives a device its store admits carr
           that sends none. The header opens nothing: the holder's engine judges each push by its own gate. An answer
           to a device not admitted yet carries none
 shown     `ur storage status` and the storage event say the format and which deletions run, on every device
-apps      an app that holds a store itself, a phone's island among them, has no such act in its settings yet, so its
-          store stays at format 1
+apps      an app that holds a store itself, a phone's island among them, has no terminal: its storage settings ask the
+          same question, naming each deletion, and take the same act (18.5's SidecarStorage.SetFormat2). Until an
+          app's settings offer it, its store stays at format 1
 ```
 
 **Access over `evs/store`** (D-EVS-74):

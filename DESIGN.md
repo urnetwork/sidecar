@@ -15047,8 +15047,9 @@ devices   every answer the holder's service gives a device its store admits carr
           that sends none. The header opens nothing: the holder's engine judges each push by its own gate. An answer
           to a device not admitted yet carries none
 shown     `ur storage status` and the storage event say the format and which deletions run, on every device
-apps      an app that holds a store itself, a phone's island among them, has no such act in its settings yet, so its
-          store stays at format 1
+apps      an app that holds a store itself, a phone's island among them, has no terminal: its storage settings ask the
+          same question, naming each deletion, and take the same act (18.5's SidecarStorage.SetFormat2). Until an
+          app's settings offer it, its store stays at format 1
 ```
 
 **Access over `evs/store`** (D-EVS-74):
@@ -23875,6 +23876,10 @@ func (self *SidecarStorage) SetCap(byteCount int64, callback SidecarResultCallba
 	// it holds, now or later: 0 none, the default; past it the holder refuses pushes that add payload as §20.7's
 	// over-limit list does, maintenance, erasure, closure and config pushes passing, and deletes nothing; the
 	// person's act; remote: storage.cap, confirmed
+func (self *SidecarStorage) SetFormat2(on bool, purge bool, drop bool, callback SidecarResultCallback) // whether the
+	// store this device holds takes storage format 2 (§11.13.1's Format 2 table), off until the person who holds it
+	// turns it on; on alone deletes nothing, and purge and drop delete for good, so the app asks first and names each;
+	// the call says the whole choice; the person's act, never an agent's; remote: storage.format2, confirmed
 func (self *SidecarStorage) SetCacheCap(byteCount int64, callback SidecarResultCallback) // this device's cache of a
 	// store another device holds, Community's alone (§11.11): 0 none, -1 the host class's default (18.4); a lower cap
 	// evicts clean, unpinned content
