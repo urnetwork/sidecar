@@ -375,6 +375,9 @@ type islandPairingEngine struct {
 	reaches map[Id]*PairReach
 	ctx     context.Context
 	cancel  context.CancelFunc
+
+	// held over each reading of whether to be listed and the listing after it
+	listenLock sync.Mutex
 }
 
 // An engine on deps, nothing open and nothing in flight.
@@ -531,6 +534,9 @@ func (self *islandPairingEngine) syncListen() error {
 	if err := self.resume(); err != nil {
 		return err
 	}
+	// one at a time, so that what an earlier call read never undoes a later one's listing
+	self.listenLock.Lock()
+	defer self.listenLock.Unlock()
 	return self.deps.listen(self.ctx, self.listenWanted())
 }
 

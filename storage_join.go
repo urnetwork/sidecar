@@ -105,6 +105,9 @@ func init() {
 	noteJoinedStoreState = (*SidecarConfigFollower).noteJoinedStoreState
 	storageJoinFollowerStanding = func(sidecar *Sidecar) {
 		sidecar.storageJoin().signal(false)
+		if component := sidecar.storageComponent(); component != nil {
+			component.followerStanding()
+		}
 	}
 	storageStatusHolderInUse = func(sidecar *Sidecar) *Id {
 		identity := sidecar.currentIdentity()
