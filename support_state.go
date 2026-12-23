@@ -282,7 +282,11 @@ func (self *supportState) apply(event *SupportServiceEvent, now time.Time, maxCo
 func (self *supportState) applySent(answer *supportEntryAnswer, item *supportOutboxItem, body *SupportBody, now time.Time, maxCount int) bool {
 	viewed := self.itemOrNew(answer.Id, now, maxCount)
 	if answer.Status != "" {
-		viewed.Status = answer.Status
+		// the item as it stood once the service took the message
+		viewed.Status, viewed.Final = answer.Status, answer.Final
+		if answer.FixedIn != "" {
+			viewed.FixedIn = answer.FixedIn
+		}
 	}
 	for _, message := range viewed.Messages {
 		if supportSameClientRef(message.ClientRef, item.ClientRef) || message.Seq == answer.Seq {

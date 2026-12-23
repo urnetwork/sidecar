@@ -113,6 +113,23 @@ var Exceptions = map[string]string{
 	"harness_tools_run.go:runTools:group.Wait()":                               "Join all dispatched workers before recording results.",
 	"harness_tools_run.go:runTools:read.finished.Wait()":                       "Join reads started during streaming.",
 	"harness_tools_run.go:runTools:early[i].finished.Wait()":                   "Join early reads before recording ordered turn edits.",
+
+	"harness_driven.go:run:process.Wait()":                "The process reaper owns the driven harness's end, whoever ends it.",
+	"harness_driven.go:Close:<-self.done":                 "Join the harness, killed where it has not left within StopTimeout, before its agent closes.",
+	"harness_driven.go:await:<-ended":                     "A driven harness's turn is its agent at work, not a wait: a prompt that holds it is K-124.",
+	"harness_driven.go:await:<-self.done":                 "The harness's own end ends its turn.",
+	"harness_driven.go:await:<-ctx.Done()":                "Stop or the run's limit ends the turn at the harness.",
+	"harness_driven.go:await:<-turn.failed":               "A record that failed ends the turn at the harness.",
+	"harness_driven.go:await:<-late":                      "Past StopTimeout a harness that was asked to stop is killed.",
+	"harness_driven_claude.go:open:<-answered":            "The harness's own handshake as it starts, within StartTimeout. No run is open yet.",
+	"harness_driven_claude.go:open:<-self.driven.done":    "The harness's end ends that handshake.",
+	"harness_driven_claude.go:open:<-ctx.Done()":          "StartTimeout or the caller ends that handshake.",
+	"harness_driven_codex.go:ask:<-answered":              "The harness's own handshake as it starts, within StartTimeout. No run is open yet.",
+	"harness_driven_codex.go:ask:<-self.driven.done":      "The harness's end ends that handshake.",
+	"harness_driven_codex.go:ask:<-ctx.Done()":            "StartTimeout or the caller ends that handshake.",
+	"harness_driven_turn.go:finish:self.asking.Wait()":    "Join the canceled K-124 prompts' records before the turn's end is written.",
+	"harness_remote_resume.go:resume:<-next.closed":       "The resumed session's end releases what it held, behind the view.",
+	"harness_remote_watch_receive.go:leave:<-self.tailed": "Join the canceled tail, so none of its events follow the subscription's end.",
 }
 
 // Whether the analyzer reads the root package's file of this name: the Harness's own files and the work activity

@@ -85,6 +85,16 @@ func (self *testSigninClock) After(wait time.Duration) <-chan time.Time {
 	return wake
 }
 
+// A poll's pace is a wait of Appendix K, which sets its timer so: here it passes at once, as After's does.
+func (self *testSigninClock) AfterFunc(wait time.Duration, function func()) (stop func() bool) {
+	if !self.polling {
+		return self.Clock.AfterFunc(wait, function)
+	}
+	<-self.After(wait)
+	function()
+	return func() bool { return false }
+}
+
 // Two issuers on one test listener, with a switchable signed-policy source.
 type testSigninWorld struct {
 	*testPlanFixture
