@@ -15459,6 +15459,8 @@ list      the string joins the list as redact, by its HMAC, length and fingerpri
           ingest from then on, and 37.9 runs
 ```
 
+**Built (SCRUB-9).** The count is of runs, of the memory's notes over every version that still opens, of threads by their id, of record entries that are of none of these ("1 other record", such as a saved program) and of exports, each once however often it holds the string. A part of the history that could not be read is said, never counted as clean.
+
 ### 37.13 Attached harnesses
 
 Attached harnesses keep their own sessions (§7.12, §24.8), so redaction reaches what sidecar records and offers the rest (D-SCRUB-8):

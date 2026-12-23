@@ -200,6 +200,32 @@ func (self *testScrubMemoryWorld) opens() map[uint64]string {
 	return texts
 }
 
+// SCRUB-9: the question before a redaction counts each note that holds the string once, over every version that still
+// opens, writes nothing, and finds none once the rewrite is through.
+func TestRedactionPreviewCountsTheMemorysNotes(t *testing.T) {
+	world := newTestScrubMemoryWorld(t)
+	world.note("the back door takes " + testScrubMemoryValue)
+	world.note("answer in one line")
+	world.note(testScrubMemoryValue + " is for deliveries")
+	newest := world.vault.data.newest()
+	count := func(want int) {
+		t.Helper()
+		memory := &scrubMemory{open: world.memory.open}
+		if held, err := memory.count(t.Context(), []byte(testScrubMemoryValue), DefaultScrubSettings()); err != nil || held != want {
+			t.Fatalf("%d notes hold the string, not %d: %v", held, want, err)
+		}
+	}
+	count(2)
+	if world.vault.data.newest() != newest || world.vault.closureCount != 0 || world.vault.eraseCount != 0 {
+		t.Error("counting wrote to the memory")
+	}
+	world.redact(testScrubMemoryValue)
+	if _, err := world.pass(); err != nil {
+		t.Fatal(err)
+	}
+	count(0)
+}
+
 // SCRUB-4: a redacted value leaves the person's memory and every older version of it, the notes stay with the marker in
 // its place, and a pass with nothing new writes and opens nothing, and still names the note the value was in: the first
 // pass on the device that decided comes before it may say anything.
