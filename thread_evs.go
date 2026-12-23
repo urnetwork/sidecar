@@ -41,7 +41,7 @@ func (self *threadReplayObjects) WriteGitObject(kind string, content []byte) (Ev
 		return EvsGitOid{}, ErrGitFileTooLarge
 	}
 	self.left -= int64(len(content))
-	self.files.replay[oid] = &threadPackObject{kind: kind, content: bytes.Clone(content)}
+	self.files.replay[oid] = &gitPackedObject{kind: kind, content: bytes.Clone(content)}
 	return oid, nil
 }
 
@@ -97,7 +97,7 @@ func (self *threadScan) evsSnapshot(connect ThreadScanEvs) (*ThreadRemoteSnapsho
 		return nil, ErrEvsReplyInvalid
 	}
 	gate := newGitFetchGate(args, remote.RepoId)
-	self.fileSystem.replay = map[EvsGitOid]*threadPackObject{}
+	self.fileSystem.replay = map[EvsGitOid]*gitPackedObject{}
 	objects := &threadReplayObjects{GitObjectStore: self.objects, files: self.fileSystem, left: self.scan.PackCacheByteCount}
 	replayer := newEvsGitReplayerWith(repo, objects, &evsGitReplayOptions{
 		provenance: func(ctx context.Context, refId Id, statement *EvsVerifiedStatement, metadata *protocol.EvsSealedMetadata) error {
