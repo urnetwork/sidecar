@@ -180,7 +180,7 @@ func TestRecordApprovalsListARequestFiledTwiceOnce(t *testing.T) {
 	approver := world.device(true)
 	requesterRecord := requester.open()
 	approverRecord := approver.open()
-	file := func(request *StoredApprovalRequest) {
+	file := func(request *sidecar.StoredApprovalRequest) {
 		t.Helper()
 		if ref, err := requesterRecord.Approvals().FileRequest(request); err != nil || ref.LogId != world.vaultId {
 			t.Fatalf("filing: %+v, %v", ref, err)
@@ -188,7 +188,7 @@ func TestRecordApprovalsListARequestFiledTwiceOnce(t *testing.T) {
 	}
 	first := testRecordParsedRequest(t, world.approvalRequest(requester, testRecordDnsSet(t, "198.51.100.7").Bytes, "set app.example", nil))
 	second := testRecordParsedRequest(t, world.approvalRequest(requester, testRecordDnsSet(t, "198.51.100.8").Bytes, "set app.example", nil))
-	for _, request := range []*StoredApprovalRequest{first, first, second} {
+	for _, request := range []*sidecar.StoredApprovalRequest{first, first, second} {
 		file(request)
 	}
 	if err := requesterRecord.Flush(t.Context()); err != nil {
