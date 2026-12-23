@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -92,6 +93,41 @@ func TestScrubAttachedSessionNamesWhereItWent(t *testing.T) {
 	}
 	if held, err := os.ReadFile(path); err != nil || string(held) != "token: "+ingestTestSecret+"\n" {
 		t.Errorf("the capture changed the run's file: %v", err)
+	}
+}
+
+// A value the person kept stays as written in what a later session's capture seals, and that session's own model has read
+// it all the same: redacted afterward, its caveats name both sessions.
+func TestScrubAttachedSessionNamesAKeptValuesReader(t *testing.T) {
+	env := newIngestTestEnv(t)
+	env.install()
+	list, err := sidecar.NewRedactionList(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.redactor.SetList(list, func() bool { return true })
+	harness := env.harnessIn(sidecartest.FakeHarnessClaudeCode)
+	// a format the person is asked about, where ur's own, as ingestTestSecret has, is redacted with no question
+	input := map[string]any{"command": "cat deploy.env", "description": "token: ghp_" + strings.Repeat("a1B2c3D4e", 4)}
+	runIds := []sidecar.Id{}
+	for _, session := range []string{"s1", "s2"} {
+		harness.SessionStart(session, "startup")
+		harness.ToolCall(session, true, "Bash", input)
+		runIds = append(runIds, env.runOf("claude", session))
+		if session == "s1" {
+			if _, err := list.Decide([]*sidecar.RedactionDecision{{EntryId: ingestSentEntry(t, list).Id, Answer: sidecar.RedactionAnswerKeep}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	entry := ingestSentEntry(t, list)
+	if entry.State != sidecar.RedactionStateKept || len(entry.SentTo) != len(runIds) {
+		t.Fatalf("the kept token, %s, went to %+v, not to both sessions' model", entry.State, entry.SentTo)
+	}
+	for index, sent := range entry.SentTo {
+		if sent.Kind != sidecar.RedactionSentToHarness || sent.Model != "Claude Code" || sent.RunId == nil || *sent.RunId != runIds[index] {
+			t.Errorf("session %d's read is noted as %+v", index+1, sent)
+		}
 	}
 }
 

@@ -323,6 +323,7 @@ type pageHumanInputAttempt struct {
 	steps chan pageHumanInputStep
 }
 
+// A try that ends with ctx, or once it is canceled.
 func newPageHumanInputAttempt(ctx context.Context) *pageHumanInputAttempt {
 	ctx, cancel := context.WithCancel(ctx)
 	return &pageHumanInputAttempt{ctx: ctx, cancel: cancel, answers: make(chan *HumanInputAnswer, 1), steps: make(chan pageHumanInputStep, 1)}

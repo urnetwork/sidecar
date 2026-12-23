@@ -520,7 +520,7 @@ func harnessAgentStopCall(ctx context.Context, tool *harnessAgentTool, call *Har
 			return nil, errHarnessAgentStopNo
 		}
 	}
-	target.Abort()
+	target.stopFor(caller)
 	target.Close()
 	return harnessAgentResult(&harnessAgentOut{Agent: target.id.String(), Name: target.name, Status: "stopped"}, HarnessToolTrusted)
 }

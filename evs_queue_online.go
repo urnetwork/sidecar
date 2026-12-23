@@ -126,7 +126,10 @@ func (self *evsQueue) finishOnlineFailure(record *evsQueueRecord, failure error)
 	}
 	offline, away := EvsHolderOfflineOf(failure)
 	unapplied := evsQueueFileUnapplied(record, failure)
-	wait := away || unapplied || evsQueueStoreCutover(failure) || errors.Is(failure, errEvsQueueFirst) ||
+	// A holder that has just gone is silent before it is known to be away, and the caller's time may run out in that
+	// silence. A deposit, which nobody's later write contradicts, waits for the holder as it does once that is known.
+	silent := record.Kind == EvsQueueKindDeposit && errors.Is(failure, context.DeadlineExceeded)
+	wait := away || silent || unapplied || evsQueueStoreCutover(failure) || errors.Is(failure, errEvsQueueFirst) ||
 		errors.Is(failure, errEvsQueueStoreChanged)
 	definitive := refused && pushId != nil && !refusal.OutcomeUnknown && !refusal.RefusesNothing() &&
 		refusal.Code != protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED &&

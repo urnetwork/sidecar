@@ -5,6 +5,7 @@ package sidecar
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -101,7 +102,8 @@ func TestDaemonConnectionsListRefusesWithdrawnConsent(t *testing.T) {
 func TestDaemonConnectionsActsRefuseFailClosed(t *testing.T) {
 	read := newTestConnectionStatusRead(t)
 	client := startTestConnectionsDaemon(t, read.core, *read.core.networkId)
-	for _, method := range []string{DaemonMethodConnectionsDisconnect, DaemonMethodConnectionsConnect, DaemonMethodConnectionsEgress, DaemonMethodConnectionsLeave} {
+	for _, method := range []string{DaemonMethodConnectionsDisconnect, DaemonMethodConnectionsConnect, DaemonMethodConnectionsEgress, DaemonMethodConnectionsLeave,
+		DaemonMethodConnectionsAnswer} {
 		var rpcErr *DaemonRpcError
 		err := client.Call(t.Context(), method, map[string]any{}, false, nil)
 		if !errors.As(err, &rpcErr) || rpcErr.Code != DaemonRpcConfirmationRequired {
@@ -128,6 +130,9 @@ func TestDaemonConnectionsActsRefuseFailClosed(t *testing.T) {
 	raw = callTestConnections(t, client, DaemonMethodConnectionsEgress, &DaemonConnectionEgressParams{Label: "personal",
 		Egress: AclComputeEgressDirect}, true)
 	requireTestConnectionsRefusal(t, raw, DaemonConnectionCodeUnavailable)
+	raw = callTestConnections(t, client, DaemonMethodConnectionsAnswer, &DaemonConnectionAnswerParams{RequestId: "a-card",
+		Answer: ConnectionRequestAnswer{Answer: ConnectionRequestDeclined}}, true)
+	requireTestConnectionsRefusal(t, raw, DaemonConnectionCodeUnavailable)
 	if after, err := read.core.ConnectionViewByLabel(t.Context(), "personal"); err != nil || after.Egress != view.Egress {
 		t.Fatalf("a refused route change changed the connection: %v, %v", after, err)
 	}
@@ -152,6 +157,8 @@ func TestDaemonConnectionRefusalCodes(t *testing.T) {
 	}{
 		{err: ErrSidecarNoIdentity, code: DaemonConnectionCodeNotEnrolled},
 		{err: ErrConnectionNotFound, code: DaemonConnectionCodeNotFound},
+		{err: ErrConnectionRequestNotFound, code: DaemonConnectionCodeNotFound},
+		{err: fmt.Errorf("%w: no answer", ErrConnectionRequestAnswer), code: DaemonConnectionCodeInvalid},
 		{err: ErrConnectionDisconnectChanged, code: DaemonConnectionCodeChanged},
 		{err: errors.Join(ErrPlanNotRevoked, ErrPlanEndNoCopy), code: DaemonConnectionCodeNotRevoked},
 		{err: &PlanEndNoCopyError{PlanId: PlanIdChatGpt}, code: DaemonConnectionCodeNoCopy},
@@ -162,6 +169,7 @@ func TestDaemonConnectionRefusalCodes(t *testing.T) {
 		{err: ErrConnectDeclined, code: DaemonConnectionCodeDeclined},
 		{err: ErrConnectFlowExpired, code: DaemonConnectionCodeExpired},
 		{err: ErrConnectRedirect, code: DaemonConnectionCodeRedirect},
+		{err: fmt.Errorf("%w: another nonce", ErrConnectIdToken), code: DaemonConnectionCodeRedirect},
 		{err: ErrConnectionRefused, code: DaemonConnectionCodeRefused},
 		{err: ErrConnectRefused, code: DaemonConnectionCodeRefused},
 		{err: ErrConnectionInvalid, code: DaemonConnectionCodeInvalid},

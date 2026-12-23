@@ -19,9 +19,13 @@ const (
 type LocalEvsJobSettings struct {
 	LeaseSweepInterval time.Duration
 	ReconcileInterval  time.Duration
-	DropScanInterval   time.Duration
-	DropHintCount      int
-	DropHintRetry      time.Duration
+	// The wait before the walk runs again after one that left a repo as it was for an error: 1 min, doubling with each
+	// such walk in a row to ReconcileInterval. The first walk comes as the store opens, before its authorization state
+	// has loaded, and a day is longer than many a device runs.
+	ReconcileRetryInterval time.Duration
+	DropScanInterval       time.Duration
+	DropHintCount          int
+	DropHintRetry          time.Duration
 	// The number of durable heads one startup copy recovery job checks.
 	EpochRecoveryPageCount int
 }
@@ -31,6 +35,7 @@ func DefaultLocalEvsJobSettings() *LocalEvsJobSettings {
 	return &LocalEvsJobSettings{
 		LeaseSweepInterval:     24 * time.Hour,
 		ReconcileInterval:      24 * time.Hour,
+		ReconcileRetryInterval: 1 * time.Minute,
 		DropScanInterval:       24 * time.Hour,
 		DropHintCount:          10000,
 		DropHintRetry:          10 * time.Second,
@@ -46,7 +51,7 @@ type localEvsJob struct {
 
 // Starts the same job chains a hosted taskworker runs, within this store's task queue.
 func (self *LocalEvs) registerJobs(ctx context.Context, host *sidecar.ServiceHost, settings *LocalEvsJobSettings, deps LocalEvsDeps, authState *AclEvsAuthState) error {
-	if settings.LeaseSweepInterval <= 0 || settings.ReconcileInterval <= 0 || settings.DropScanInterval <= 0 || settings.DropHintCount <= 0 || settings.DropHintRetry <= 0 || settings.EpochRecoveryPageCount <= 0 {
+	if settings.LeaseSweepInterval <= 0 || settings.ReconcileInterval <= 0 || settings.ReconcileRetryInterval <= 0 || settings.DropScanInterval <= 0 || settings.DropHintCount <= 0 || settings.DropHintRetry <= 0 || settings.EpochRecoveryPageCount <= 0 {
 		return errors.New("local evs needs positive maintenance intervals, a drop hint queue, and an epoch recovery page size")
 	}
 	clock := host.ClockOrReal()
@@ -65,6 +70,8 @@ func (self *LocalEvs) registerJobs(ctx context.Context, host *sidecar.ServiceHos
 	repeat := func(ctx context.Context, name string, interval time.Duration) error {
 		return host.Tasks.Schedule(ctx, localEvsJobStart(name, clock.Now().Add(interval)))
 	}
+	// the walk's own, whose runs never overlap
+	walkRetry := settings.ReconcileRetryInterval
 	jobs := []localEvsJob{
 		{name: EvsEvacuateTaskName, first: EvsEvacuateStartTaskRequest(now), run: func(ctx context.Context, args []byte) error {
 			_, err := RunEvacuation(ctx, host, evacuator, args)
@@ -104,8 +111,18 @@ func (self *LocalEvs) registerJobs(ctx context.Context, host *sidecar.ServiceHos
 			if err := repeat(ctx, EvsReconcileTaskName, settings.ReconcileInterval); err != nil {
 				return err
 			}
-			_, err := RunReconcile(ctx, host, reconcile)
-			return err
+			counts, err := RunReconcile(ctx, host, reconcile)
+			if err != nil {
+				return err
+			}
+			if counts.Failed == 0 {
+				walkRetry = settings.ReconcileRetryInterval
+				return nil
+			}
+			wait := walkRetry
+			walkRetry = min(2*walkRetry, settings.ReconcileInterval)
+			// asked beside the daily one under the same once key, it takes the sooner time
+			return repeat(ctx, EvsReconcileTaskName, wait)
 		}},
 		{name: EvsErasureFinishTaskName, run: func(ctx context.Context, args []byte) error {
 			repoId, through, ok := ParseErasureFinishArgs(args)

@@ -1010,13 +1010,13 @@ func (self *SidecarApi) ComputeCharges(ctx context.Context, cursor string) (*Com
 		Charges    []*computeChargeAnswer `json:"charges"`
 		NextCursor string                 `json:"next_cursor"`
 	}{}
-	err := self.sendJson(ctx, &sidecarApiRequest{
+	err := self.sendComputeView(ctx, &sidecarApiRequest{
 		route:     computeChargesRoute,
 		operation: "compute_charges",
 		method:    "GET",
 		url:       self.computeUrl("/compute/charges", query),
 		bearer:    true,
-	}, nil, &answer)
+	}, &answer)
 	if err != nil {
 		return nil, err
 	}
@@ -1118,13 +1118,13 @@ func (self *SidecarApi) ComputeStatement(ctx context.Context, month string) (*Co
 		Lots     []*computeLotAnswer          `json:"lots"`
 		Reserves []*ComputeReserve            `json:"reserves"`
 	}{}
-	err := self.sendJson(ctx, &sidecarApiRequest{
+	err := self.sendComputeView(ctx, &sidecarApiRequest{
 		route:     computeStatementRoute,
 		operation: "compute_statement",
 		method:    "GET",
 		url:       self.computeUrl("/compute/statement", url.Values{"month": []string{month}}),
 		bearer:    true,
-	}, nil, &answer)
+	}, &answer)
 	if err != nil {
 		return nil, err
 	}
@@ -1422,7 +1422,7 @@ func (self *SidecarApi) computeSpend(ctx context.Context, by ComputeSpendBy, bea
 		UpdateTimeMs   computeSpendField[*int64]                    `json:"update_time_ms"`
 		Lines          computeSpendField[[]*computeSpendLineAnswer] `json:"lines"`
 	}{}
-	if err := self.sendJson(ctx, request, nil, &answer); err != nil {
+	if err := self.sendComputeView(ctx, request, &answer); err != nil {
 		var refusal *SidecarApiError
 		if !legacyRefusal || !errors.As(err, &refusal) || refusal.Route != computeSpendRoute ||
 			refusal.Status != http.StatusBadRequest || refusal.Code != "bad_request" || refusal.QuotaRefusal != nil || refusal.RetryAfterMs != 0 {

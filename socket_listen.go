@@ -1190,6 +1190,11 @@ func socketListenArgs(format *SocketFormatSettings, sockets *SidecarSocketSettin
 		if args.AppMode != socketListenDefaultTlsAppMode && args.AppMode != socketListenTlsAppModeRaw {
 			return nil, fmt.Errorf("%w: an app mode is http or raw", errSocketRegistrationInvalid)
 		}
+		if args.AppMode == socketListenDefaultTlsAppMode && len(args.Alpns) == 0 {
+			// what http's visitors offer (§13.7's dispatch): the find gives a visitor no listener without one of its ids,
+			// and `ur socket listen`, whose program ends the TLS itself, names none
+			args.Alpns = []string{tlsAlpnH2, tlsAlpnHttp11}
+		}
 	} else if args.AppMode != socketListenNoAppMode || 0 < len(args.Alpns) {
 		return nil, fmt.Errorf("%w: only tls/ takes an app mode or ALPN ids", errSocketRegistrationInvalid)
 	}

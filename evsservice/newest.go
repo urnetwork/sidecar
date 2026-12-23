@@ -77,7 +77,8 @@ func (self *EvsCommittedChange) Removes() bool {
 }
 
 // Where the newest rule reads a window version's changes: the push committed at version, whose window entry is
-// entry, and of its changes those on tokenPath or on a prefix holding it, each writing one with its entry version.
+// entry, and of its changes the one on tokenPath and the removals of a prefix holding it, a change that writes one with
+// its entry version. What a push writes on a prefix, the names of a directory above, says nothing of the path.
 type EvsPushSource interface {
 	ChangesAt(ctx context.Context, version uint64, entry *sidecar.EvsWindowEntry, tokenPath sidecar.EvsTokenPath) ([]*EvsCommittedChange, error)
 }
@@ -491,8 +492,9 @@ type recordPush struct {
 	// the repo and ref its record names
 	repoId sidecar.Id
 	refId  sidecar.Id
-	// a one-part push's changes, all of them
+	// a one-part push's changes, all of them, and its payload as checked, which a read's proofs are made of
 	changes []*EvsCommittedChange
+	payload *sidecar.EvsCheckedPayload
 	// a sealed push's parts, and the changes of those read
 	sealParts   []*sidecar.EvsSealPart
 	partChanges map[int][]*EvsCommittedChange
@@ -502,6 +504,20 @@ type recordPush struct {
 	// a DROP's body as checked (format 2): a one-part push's from its record, a sealed push's with allChanges; nil
 	// for any other push (fold_format2.go)
 	drop *sidecar.EvsCheckedDrop
+}
+
+// About the bytes a checked one-part push takes beside its record's, which its entry versions and source paths point into.
+func (self *recordPush) byteCount() int64 {
+	// a change's two structs and its message, their pointers, its digests and the headers of its slices
+	const changeByteCount = 512
+	byteCount := int64(len(self.changes)) * changeByteCount
+	if self.payload != nil {
+		byteCount += int64(len(self.payload.NewObjects)+len(self.payload.ReuseList)+len(self.payload.SlotBodies)+len(self.payload.Erased)) * changeByteCount / 2
+	}
+	for _, change := range self.changes {
+		byteCount += int64(len(change.TokenPath)) * sidecar.EvsTokenByteCount
+	}
+	return byteCount
 }
 
 // A source for one ref of one repo on its cluster, reading a record whose batch evacuation emptied through locator
@@ -547,6 +563,9 @@ func (self *RecordPushSource) readRecord(ctx context.Context, place *protocol.Ev
 func (self *RecordPushSource) ChangesAt(ctx context.Context, version uint64, entry *sidecar.EvsWindowEntry, tokenPath sidecar.EvsTokenPath) ([]*EvsCommittedChange, error) {
 	push, ok := self.versionPushes[version]
 	if !ok {
+		if self.cache.rulesOut(self.cluster.ClusterId(), entry, self.repoId, self.refId, tokenPath) {
+			return nil, nil
+		}
 		var err error
 		push, err = self.readPush(ctx, entry)
 		if err != nil {
@@ -578,8 +597,8 @@ func (self *RecordPushSource) ChangesAt(ctx context.Context, version uint64, ent
 	return changes, nil
 }
 
-// The changes on tokenPath or on a prefix holding it, of changes in strictly ascending token path order, as a push's
-// are checked to be.
+// The change on tokenPath and the removals of a prefix holding it, of changes in strictly ascending token path order, as
+// a push's are checked to be.
 func touching(changes []*EvsCommittedChange, tokenPath sidecar.EvsTokenPath) []*EvsCommittedChange {
 	touched := []*EvsCommittedChange{}
 	for length := range len(tokenPath) + 1 {
@@ -587,7 +606,7 @@ func touching(changes []*EvsCommittedChange, tokenPath sidecar.EvsTokenPath) []*
 		index, ok := slices.BinarySearchFunc(changes, tokenPath[:length], func(change *EvsCommittedChange, prefix sidecar.EvsTokenPath) int {
 			return change.TokenPath.Compare(prefix)
 		})
-		if ok {
+		if ok && (length == len(tokenPath) || changes[index].Removes()) {
 			touched = append(touched, changes[index])
 		}
 	}
@@ -614,6 +633,7 @@ func (self *RecordPushSource) readPush(ctx context.Context, entry *sidecar.EvsWi
 	clusterId := self.cluster.ClusterId()
 	if push := self.cache.checkedPush(clusterId, entry.Place); push != nil && push.repoId == self.repoId && push.refId == self.refId &&
 		entry.Names(sidecar.Id(push.statement.Push.GetPushId()), push.statement.Sha256) {
+		self.cache.keepChangedPaths(clusterId, entry.Place, push)
 		return push, nil
 	}
 	record, err := self.readRecord(ctx, entry.Place)
@@ -638,9 +658,11 @@ func (self *RecordPushSource) readPush(ctx context.Context, entry *sidecar.EvsWi
 			return nil, fmt.Errorf("%w: %v", ErrEvsStatementMismatch, err)
 		}
 		push := &recordPush{
-			statement: statement, repoId: self.repoId, refId: self.refId, changes: committedChanges(checked.Changes), drop: checked.Drop,
+			statement: statement, repoId: self.repoId, refId: self.refId, changes: committedChanges(checked.Changes), payload: checked,
+			drop: checked.Drop,
 		}
 		self.cache.keepCheckedPush(clusterId, entry.Place, push)
+		self.cache.keepChangedPaths(clusterId, entry.Place, push)
 		return push, nil
 	case protocol.EvsBatchRecordType_EVS_BATCH_SEAL:
 		statementBytes, parts, err := sidecar.ParseEvsSealRecordBody(record.Body)

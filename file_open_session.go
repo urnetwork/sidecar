@@ -191,6 +191,9 @@ func (self *Sidecar) fileListLocation(agentId, name string) string {
 	return path.Dir(name)
 }
 
+// The person at this device, as a card names them.
+const fileWriterPerson = "you"
+
 // Who made a version, as its card names them: the agent its sealed provenance names, the person at this device, or
 // another device by the name the config gives it. A version whose provenance is unknown names its device alone.
 func (self *Sidecar) fileWriter(ctx context.Context, signer Id, provenance *EvsPushProvenance) string {
@@ -208,7 +211,7 @@ func (self *Sidecar) fileWriter(ctx context.Context, signer Id, provenance *EvsP
 		return "an agent on " + device
 	}
 	if identity := self.Identity(); identity != nil && identity.SidecarId == signer {
-		return "you"
+		return fileWriterPerson
 	}
 	return device
 }

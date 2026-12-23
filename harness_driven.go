@@ -329,6 +329,7 @@ func (self *harnessDrivenLines) Write(data []byte) (int, error) {
 	return count, nil
 }
 
+// Reads no further line, and ends the driven program with err as the refusal.
 func (self *harnessDrivenLines) fail(err error) {
 	self.broken, self.partial = true, nil
 	self.driven.kill(fmt.Errorf("%w: %w", ErrHarnessDrivenRefused, err))
@@ -339,6 +340,7 @@ type harnessDrivenErrors struct {
 	driven *HarnessDriven
 }
 
+// Keeps the last bytes of what the program writes to its error stream, at most ErrorMaxByteCount.
 func (self *harnessDrivenErrors) Write(data []byte) (int, error) {
 	self.driven.stateLock.Lock()
 	defer self.driven.stateLock.Unlock()
@@ -357,11 +359,23 @@ func (self *HarnessDriven) Agent() HarnessManageAgent {
 	return row
 }
 
-// The pack's commands as the person types them, each with its one line.
+// The pack's commands as the person types them, each with its one line. Whatever a pack calls its commands, the list
+// is one the import's page shows (programImportState.view): a command the list leaves out still goes as typed.
 func (self *HarnessDriven) Commands() map[string]string {
+	limits := DefaultProgramImportSettings()
 	commands := map[string]string{}
 	for _, command := range self.commands {
-		commands["/"+command.name] = command.about
+		if limits.CommandMaxCount <= len(commands) {
+			break
+		}
+		name, about := "/"+command.name, command.about
+		if !featuredPlain(name) || limits.CommandNameMaxByteCount < len(name) {
+			continue
+		}
+		if !featuredPlain(about) || limits.CommandDescriptionMaxByteCount < len(about) {
+			about = harnessDrivenNoAbout
+		}
+		commands[name] = about
 	}
 	return commands
 }
@@ -416,9 +430,10 @@ func (self *HarnessDriven) messages(ctx context.Context, agent *harnessAgent, in
 		return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: "this agent's harness takes text alone, so the pictures were not sent and nothing was started"}
 	}
 	item := &harnessQueued{calendar: input.calendar, decisions: input.decisions, wake: input.wake, text: input.text, origin: input.origin, inbox: input.inbox}
-	waiting := []*harnessQueued{}
-	// the run gives its own message back itself (runPrompt)
-	defer func() { agent.leaveInbox(ctx, waiting) }()
+	// the message taken from the queue and not in the record yet, nil for the run's own, which it gives back itself
+	// (runPrompt)
+	var taken *harnessQueued
+	defer func() { agent.putBack(ctx, taken) }()
 	for {
 		if ctx.Err() != nil || !agent.lease.live() {
 			return agent.aborted()
@@ -427,7 +442,7 @@ func (self *HarnessDriven) messages(ctx context.Context, agent *harnessAgent, in
 		agent.hooks(func(hook HarnessTurnHook) { hook.TurnStart(agent) })
 		entryId, text, err := self.deliver(ctx, agent, item, newMessages)
 		if err == nil {
-			waiting = waiting[min(1, len(waiting)):]
+			taken = nil
 			// after the message is in the record, so the person sees which one was not sent
 			if err = self.start.Check(ctx); err == nil {
 				err = self.turn(ctx, agent, entryId, text, newMessages)
@@ -439,11 +454,11 @@ func (self *HarnessDriven) messages(ctx context.Context, agent *harnessAgent, in
 		if err != nil {
 			return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 		}
-		waiting = append(append(waiting, agent.takeSteering()...), agent.takeFollowUps()...)
-		if len(waiting) == 0 {
+		// one alone: a turn that fails or is stopped leaves the rest in the queue, where the person sees it
+		if taken = agent.takeNext(); taken == nil {
 			return &harnessRunEnd{stopReason: HarnessStopEnded}
 		}
-		item = waiting[0]
+		item = taken
 		agent.run.startPrompt()
 	}
 }
@@ -554,7 +569,7 @@ func harnessDrivenCommands(listed []*harnessDrivenCommand) []*harnessDrivenComma
 			command.name = name
 		}
 		about, _, _ := strings.Cut(strings.TrimSpace(command.about), "\n")
-		command.about = harnessDrivenCut(harnessDrivenText(about), harnessDrivenAboutCharCount)
+		command.about = harnessDrivenCut(harnessDrivenLine(about), harnessDrivenAboutCharCount)
 	}
 	return commands
 }
@@ -564,6 +579,8 @@ const (
 	harnessDrivenOwnSkill = "sidecar"
 	// A command's one line in the composer's list.
 	harnessDrivenAboutCharCount = 200
+	// The line of a command whose pack gives it none that can be shown.
+	harnessDrivenNoAbout = "Its pack doesn't say what it does."
 )
 
 // text cut to count characters, a cut shown by its last one.

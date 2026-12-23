@@ -46,7 +46,7 @@ func (self *recordWriterHistory) close() {
 
 // Carry the preceding push and every possible FILE base across page boundaries. Verifying each page as an
 // independent walk would miss a change of owner, a falling fence, or a dishonest base in the preceding page.
-func (self *recordWriterHistory) verify(ctx context.Context, streams *RecordEvsStreams, head *EvsVerifiedHead, writerId Id) error {
+func (self *recordWriterHistory) verify(ctx context.Context, streams *RecordEvsStreams, head *EvsVerifiedHead, writerId Id) (*recordStreamWalk, error) {
 	client := streams.client
 	verifier := client.verifier
 	boundary := client.MovedBoundary(head.RepoId, head.RefId)
@@ -122,26 +122,35 @@ func (self *recordWriterHistory) verify(ctx context.Context, streams *RecordEvsS
 		return nil
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	self.statements = wire
 	if boundary != nil && version != 0 && version < boundary.Version {
 		if err := verifier.vouchMovedChain(ctx, boundary, version, chain); err != nil {
-			return recordEvsRefusal(err)
+			return nil, recordEvsRefusal(err)
 		}
 	}
 	if err := recordCheckStreamHead(head, writerId, previous, chain); err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := client.http.endpointFor(ctx); err != nil {
-		return err
+		return nil, err
 	}
 	// Use the normal in-flight pin judgment. Only chains from the asked pin on are needed for it.
 	if err := verifier.Pin(trail.head(head)); err != nil {
-		return err
+		return nil, err
 	}
+	// a later read goes on from here, the chains a push after the head may be based on with it (record_evs_walk.go)
+	before := &evsWalkBefore{}
+	for base := version - min(version, lag-1); base <= version; base += 1 {
+		before.chains = append(before.chains, bases[base%lag])
+	}
+	if previous != nil {
+		before.push = evsWalkPushOf(previous)
+	}
+	walk := &recordStreamWalk{version: version, before: before, boundary: boundary, reseeds: head.ask.reseeds}
 	self.changes = NewBlobWriter(streams.store, NewBlobBudget(0))
-	return nil
+	return walk, nil
 }
 
 // Read the exact bytes verified above. Check framing and the final chain on each pass. The moved flag

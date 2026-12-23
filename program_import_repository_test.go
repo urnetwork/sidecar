@@ -50,6 +50,8 @@ type testImportRepositoryArgs struct {
 	notAdmin bool
 	// The policy lists the mark that makes a draft ready.
 	ready bool
+	// The host's default branch, empty for main. It holds what main does.
+	defaultBranch string
 }
 
 func newTestImportRepositoryWorld(t *testing.T, args *testImportRepositoryArgs) *testImportRepositoryWorld {
@@ -82,7 +84,7 @@ func newTestImportRepositoryWorld(t *testing.T, args *testImportRepositoryArgs) 
 			t.Fatal(err)
 		}
 	}
-	if err := host.AddRepository(ctx, &computetest.FakeGitRepositoryArgs{Owner: "acme", Name: "api", Private: true}); err != nil {
+	if err := host.AddRepository(ctx, &computetest.FakeGitRepositoryArgs{Owner: "acme", Name: "api", Private: true, DefaultBranch: args.defaultBranch}); err != nil {
 		t.Fatal(err)
 	}
 	definition, err := host.ServiceDefinition(&computetest.FakeGitServiceArgs{Issuer: issuer, ClientId: clientId, Ready: args.ready})
@@ -130,6 +132,11 @@ func newTestImportRepositoryWorld(t *testing.T, args *testImportRepositoryArgs) 
 	self.person.MustGit(self.folder, "remote", "add", "github", host.CloneUrl(testImportHostRepository))
 	if out, ok := self.person.GitIn(self.folder, host.ClientEnv(token), "push", "-q", "github", "HEAD:refs/heads/main"); !ok {
 		t.Fatal(out)
+	}
+	if args.defaultBranch != "" {
+		if out, ok := self.person.GitIn(self.folder, host.ClientEnv(token), "push", "-q", "github", "HEAD:refs/heads/"+args.defaultBranch); !ok {
+			t.Fatal(out)
+		}
 	}
 	self.person.MustGit(self.folder, "update-ref", "refs/remotes/github/main", "HEAD")
 	self.imported = self.device(self.folder, "")
@@ -290,6 +297,17 @@ func TestProgramImportRepositoryUnlistedPush(t *testing.T) {
 	}
 }
 
+// A host whose default branch has a name that means another one in the host's paths, as "m%61in" is main there, gives only
+// the fetch: what was read of one branch would be taken for the other's.
+func TestProgramImportRepositoryDefaultBranchName(t *testing.T) {
+	world := newTestImportRepositoryWorld(t, &testImportRepositoryArgs{defaultBranch: "m%61in"})
+	branch, tip := world.push("limits", "Add rate limits")
+	read, err := world.imported.Branch(t.Context(), branch, tip)
+	if err != nil || read.Host != "" || read.Connection != (sidecar.Id{}) || !strings.HasSuffix(read.Fetch, " refs/heads/"+branch) {
+		t.Fatalf("%+v %v", read, err)
+	}
+}
+
 // A push somebody else made on a branch of the import's name proves no work of its: another agent's, one no agent made,
 // and one of a device the import never ran as.
 func TestProgramImportRepositoryOwnBranchAlone(t *testing.T) {
@@ -374,6 +392,9 @@ func TestProgramImportRepositoryOpensPastItsOwnPush(t *testing.T) {
 		world.pushAs(name, args, "Add rate limits")
 		if err := world.imported.OpensInRoom(ctx, owner, device); !errors.Is(err, sidecar.ErrHarnessHoldUnavailable) {
 			t.Fatalf("%s: the room opened a held branch: %v", name, err)
+		}
+		if !world.imported.RoomLogged("push 1 of a branch is held", branch) || !world.imported.RoomLogged("a branch moved since the clone fetched it", branch) {
+			t.Fatal("the room's own log does not say what held")
 		}
 	}
 }

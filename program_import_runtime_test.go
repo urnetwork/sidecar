@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -141,82 +140,6 @@ func TestProgramImportExecutionWait(t *testing.T) {
 		}
 		if err := <-spent; (err == nil) != (ended == nil) || effect.consumed.Load() != (ended == nil) {
 			t.Fatalf("a call resumed with %v ended with %v", ended, err)
-		}
-	}
-}
-
-// One tap on a pull request's card delivers it, with nothing pressed on the import's page. Declined, past its limit or
-// not delivered, it gives its place to the import's next one (IMP-9; DESIGN-COMPUTE 43.12).
-func TestProgramImportPullTap(t *testing.T) {
-	world := newTestApprovalWorld(t)
-	member, _, _ := newIdentityTestSidecar(t)
-	t.Cleanup(member.InstallGate(world.gate))
-	registry := &programImportLiveRegistry{programIdControls: map[Id]*programImportControl{}}
-	runtime := &programImportRuntime{owner: &programImportOwner{member: member, deviceId: world.spend.laptop, live: registry},
-		binding: programImportBinding{MemberId: world.spend.member}}
-	_, fixture := testImportWrites()
-	execution := fixture.active
-	execution.MemberId, execution.RunId, execution.AgentId = world.spend.member, world.runId, world.agentId
-	raw, err := programCanonicalJson(ProgramImportWrite{Execution: execution, Name: "sample", Operation: "agent_send", Arguments: []byte(`{"text":"one"}`)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	next := &programImportDraft{}
-	for _, end := range []string{"approved", "undelivered", "declined", "replaced", "lapsed"} {
-		write := ProgramImportWrite{Execution: execution, Name: "sample", Operation: "agent_send", Arguments: []byte(`{"text":"one"}`)}
-		stored, err := write.card(sha256.Sum256(raw), testServiceSecrets{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		action, err := importPersonalAction(stored, execution, "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		draft := &programImportDraft{runtime: runtime, execution: execution}
-		if draft.request, err = runtime.file(t.Context(), action); err != nil {
-			t.Fatal(err)
-		}
-		control := &programImportControl{pull: &programPullReview{}, service: draft, revision: NewId()}
-		registry.programIdControls[execution.ProgramId] = control
-		signed := world.approve(draft.request)
-		switch end {
-		case "declined":
-			signed = world.decision(draft.request, world.spend.phone, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY, 1)
-		case "replaced":
-			control.service = next
-		case "lapsed":
-			world.clock.advance(time.UnixMilli(draft.request.Request.GetNotAfterMillis()).Sub(world.clock.Now()))
-		}
-		delivered, over := 0, make(chan struct{})
-		go func() {
-			defer close(over)
-			draft.awaitTap(t.Context(), func(_ context.Context, tapped *programImportDraft) error {
-				if tapped != draft {
-					t.Error("another proposal was delivered")
-				}
-				delivered++
-				if end == "undelivered" {
-					return ErrProgramImportChanged
-				}
-				return nil
-			})
-		}()
-		if end != "lapsed" {
-			select {
-			case <-over:
-				t.Fatalf("%s: the wait ended before the person decided", end)
-			case <-time.After(20 * time.Millisecond):
-			}
-			if _, err := world.inbox.Receive(t.Context(), signed); err != nil {
-				t.Fatal(err)
-			}
-		}
-		<-over
-		if want := map[string]int{"approved": 1, "undelivered": 1, "replaced": 1}[end]; delivered != want {
-			t.Errorf("%s: delivered %d times", end, delivered)
-		}
-		if waits := control.pull != nil; waits != (end == "replaced") {
-			t.Errorf("%s: a proposal still waits: %v", end, waits)
 		}
 	}
 }

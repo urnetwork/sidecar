@@ -9,17 +9,23 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"maps"
 	"net/http"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 )
 
-// Counts only. An event returned by a provider never reaches the model
-// through the outcome check, including a changed title or description.
+// Counts, and what a differing write differs in. An event returned by a provider never reaches the model
+// through the outcome check, including a changed title or description: a difference names the parts that
+// differ, in URnetwork's words or by the fields the write itself named.
 type harnessReadback struct {
-	verified  int
-	different int
-	unknown   int
+	verified    int
+	different   int
+	unknown     int
+	differences []string
 }
 
 // Each result belongs to its issuing tool until journaled in the turn's order.
@@ -27,6 +33,38 @@ func (self *harnessReadback) add(other harnessReadback) {
 	self.verified += other.verified
 	self.different += other.different
 	self.unknown += other.unknown
+	self.differences = append(self.differences, other.differences...)
+}
+
+// Counts a write whose readback differs in what.
+func (self *harnessReadback) differ(what string) {
+	self.different++
+	self.differences = append(self.differences, what)
+}
+
+// The writes that differ as the check's evidence says it (§31.7): "1 write differs on readback: the event's start and end."
+func (self *harnessReadback) differenceText() string {
+	writes := "1 write differs on readback"
+	if self.different != 1 {
+		writes = fmt.Sprintf("%d writes differ on readback", self.different)
+	}
+	return writes + ": " + strings.Join(self.differences, "; ") + ". Do not repeat an outward action."
+}
+
+// The writes whose readback holds what was written.
+func (self *harnessReadback) verifiedText() string {
+	if self.verified == 1 {
+		return "1 write verified by readback"
+	}
+	return fmt.Sprintf("%d writes verified by readback", self.verified)
+}
+
+// names in a sentence: "start", "start and end", "title, start and end".
+func harnessReadbackNames(names []string) string {
+	if len(names) < 2 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
 }
 
 // Check a single confirmed write once, while the same link, authorization,
@@ -44,22 +82,33 @@ func (self *harnessReadback) calendar(ctx context.Context, client CalendarClient
 		self.unknown++
 		return
 	}
-	ok := false
+	difference := ""
 	switch {
 	case state == CalendarStateDeleted && event.Occurrence.IsZero():
-		ok = missing
+		if !missing {
+			difference = "the event is still there"
+		}
 	case missing || read == nil:
+		difference = "the event is not there"
 	case state == CalendarStateDeleted:
-		ok = slices.ContainsFunc(read.ExceptionDates, func(excluded time.Time) bool { return excluded.Equal(event.Occurrence) })
-	case event.Occurrence.IsZero():
-		ok = calendarEventHolds(read, action, zone)
+		if !slices.ContainsFunc(read.ExceptionDates, func(excluded time.Time) bool { return excluded.Equal(event.Occurrence) }) {
+			difference = "the occurrence is still there"
+		}
 	default:
-		ok = calendarEventHolds(calendarOverrideAt(read, event.Occurrence), action, zone)
+		held := read
+		if !event.Occurrence.IsZero() {
+			held = calendarOverrideAt(read, event.Occurrence)
+		}
+		if held == nil {
+			difference = "the occurrence is not there"
+		} else if names := calendarEventDifferences(held, action, zone); 0 < len(names) {
+			difference = "the event's " + harnessReadbackNames(names)
+		}
 	}
-	if ok {
+	if difference == "" {
 		self.verified++
 	} else {
-		self.different++
+		self.differ(difference)
 	}
 }
 
@@ -123,7 +172,7 @@ func (self *harnessReadback) service(write, read *ServiceCallDetails) {
 		return
 	}
 	if write.Method == http.MethodDelete {
-		self.different++
+		self.differ("the item is still there")
 		return
 	}
 	var wanted, got map[string]json.RawMessage
@@ -131,15 +180,22 @@ func (self *harnessReadback) service(write, read *ServiceCallDetails) {
 		self.unknown++
 		return
 	}
-	for name, requested := range wanted {
-		left, err := CanonicalJson(requested)
+	fields := []string{}
+	for _, name := range slices.Sorted(maps.Keys(wanted)) {
+		left, err := CanonicalJson(wanted[name])
 		right, other := CanonicalJson(got[name])
 		if err != nil || other != nil || !bytes.Equal(left, right) {
-			self.different++
-			return
+			fields = append(fields, strconv.Quote(name))
 		}
 	}
-	self.verified++
+	switch len(fields) {
+	case 0:
+		self.verified++
+	case 1:
+		self.differ("the field " + fields[0])
+	default:
+		self.differ("the fields " + harnessReadbackNames(fields))
+	}
 }
 
 // Observe only this invocation's check, separately from the delivery result.
@@ -154,7 +210,7 @@ func mailSentCopyObserver(ctx context.Context) func(string) {
 		case "verified":
 			call.readback.verified++
 		case "different":
-			call.readback.different++
+			call.readback.differ("the copy in Sent")
 		default:
 			call.readback.unknown++
 		}

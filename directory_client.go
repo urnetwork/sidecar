@@ -81,6 +81,9 @@ type DirectoryClientArgs struct {
 	// Each run's taint, which a run's item carries as written (directory_run.go, RECORD-M6-16); nil reads every run
 	// tainted.
 	Runs RecordRunView
+	// Where SetRuns keeps the member's value: a DirectoryRunsConfig, held as any since the forwarding leg links none; nil
+	// keeps none.
+	RunsConfig any
 	// The network the directory is of, which every card and repo file names (directory_card.go): zero judges none of
 	// them, and writes none.
 	NetworkId Id
@@ -135,6 +138,8 @@ type DirectoryClient struct {
 	// this sidecar's run announcements (directory_run.go, which no ios_extension leg links), made at the first Runs:
 	// held as any, so this file, which the forwarding leg links, names none of their types
 	runs any
+	// where SetRuns keeps the member's value (DirectoryClientArgs.RunsConfig), a DirectoryRunsConfig
+	runsConfig any
 	// the client's other parts by name, each made at its first use and held as any for the same reason: the worker
 	// item (directory_worker.go), the requests (directory_request.go) and the decisions (directory_decide.go)
 	parts map[string]any
@@ -207,6 +212,7 @@ func NewDirectoryClient(args *DirectoryClientArgs) (*DirectoryClient, error) {
 
 		repoDisplayName: args.RepoDisplayName,
 		runView:         runView,
+		runsConfig:      args.RunsConfig,
 		networkId:       args.NetworkId,
 		sign:            args.Sign,
 
@@ -220,6 +226,10 @@ func NewDirectoryClient(args *DirectoryClientArgs) (*DirectoryClient, error) {
 // format 2's card and repo file versions for a fold of this client's, set by directory_card.go, which no ios_extension
 // leg links: each new file judged by its path's rules, then every accepted one's items. Nil folds entries alone.
 var directoryFoldFiles func(client *DirectoryClient, fold *DirectoryFold) []*directoryVersion
+
+// Where a Sidecar's directory client keeps the member's claims value (DirectoryClientArgs.RunsConfig), set by
+// directory_runs_config.go, which neither the ios_extension nor the sidecar_http leg links. Nil keeps none.
+var directoryRunsConfigOf func(sidecar *Sidecar) any
 
 // §16.11's readers row for the directory's ERASEs, set by directory_revoke.go, which no ios_extension leg links: the
 // ERASEs the reader takes, those of a directory admin, the rest alarming. Nil takes every one.
@@ -516,6 +526,7 @@ func (self *DirectoryClient) setSyncOnAsk(on bool) {
 	self.syncOnAsk = on
 }
 
+// Whether what a person asks is synced for first, since no loop syncs this client.
 func (self *DirectoryClient) syncsOnAsk() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -669,6 +680,10 @@ func (self *Sidecar) DirectoryClient() (*DirectoryClient, error) {
 	if spool, err := self.Spool(); err == nil {
 		redactor = spool.Redactor()
 	}
+	var runsConfig any
+	if directoryRunsConfigOf != nil {
+		runsConfig = directoryRunsConfigOf(self)
+	}
 	self.records.stateLock.Lock()
 	defer self.records.stateLock.Unlock()
 	self.records.forNetworkWithLock(*networkId)
@@ -690,6 +705,7 @@ func (self *Sidecar) DirectoryClient() (*DirectoryClient, error) {
 		Writer:         record.Writer(),
 		Redactor:       redactor,
 		Runs:           self,
+		RunsConfig:     runsConfig,
 		NetworkId:      *networkId,
 		Sign:           self.Sign,
 	})

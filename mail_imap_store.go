@@ -35,8 +35,11 @@
 // mailbox's own reads do: its keys are gone, and the store never holds a copy of its own, so it can resurrect
 // nothing (§2.18). A copy a client made before is beyond recall, which §2.18 discloses.
 //
-// The store holds no message: each folder's snapshot is its keys, entries and flags, read again at each Select,
-// Poll and Idle wake. Safe for concurrent use.
+// The store holds no message: each folder's snapshot is its keys, entries and flags, read again at a Select, Poll or
+// Idle wake once the mailbox moved since a session last read it, the months alone that did. While its head, its erasure
+// notes and its waiting changes stand, and no group's mail is referenced in it, whose own repo moves by itself, the
+// snapshot a session still holds is every session's: a client's each command asks, and the lists of a folder of 50,000
+// messages are 12 MB. Safe for concurrent use.
 
 package sidecar
 
@@ -47,7 +50,9 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
+	"weak"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -160,6 +165,25 @@ type MailImapSnapshot struct {
 	Validity uint32
 	Next     uint32
 	Messages []*MailImapMessage
+	// where the mailbox stood as the folder was read, nil where a later read cannot tell whether it moved
+	mark *mailImapMark
+}
+
+// Where a mailbox stands: between two equal marks nothing was written that a folder shows.
+type mailImapMark struct {
+	head evsHeadMark
+	// the erasure ref's version the view read through
+	erasedThrough uint64
+	// the purges this store made, which its mailbox may not hold yet
+	purges uint64
+}
+
+// One folder as its sessions share it.
+type mailImapFolderKept struct {
+	// held by the one that reads the folder, so sessions that ask together read it once
+	turn chan struct{}
+	// the newest snapshot that has a mark, while a session holds it: under turn
+	snapshot weak.Pointer[MailImapSnapshot]
 }
 
 // What NewMailImapStore builds on.
@@ -195,6 +219,10 @@ type MailImapStore struct {
 	// rises at each purge and each flag write here, so a selected session's wait wakes to expunge or to fetch
 	// the change
 	revision *MonitorValue[uint64]
+
+	stateLock   sync.Mutex
+	folderKepts map[string]*mailImapFolderKept
+	purgeCount  uint64
 }
 
 var _ MailLocalPurge = (*MailImapStore)(nil)
@@ -231,6 +259,8 @@ func NewMailImapStore(args *MailImapStoreArgs) (*MailImapStore, error) {
 		uids:     newMailImapUids(state, clockOrReal(args.Clock), settings),
 		settings: settings,
 		revision: NewMonitorValue(uint64(0)),
+
+		folderKepts: map[string]*mailImapFolderKept{},
 	}, nil
 }
 
@@ -274,7 +304,7 @@ func mailImapLabelFolderValid(label string) bool {
 // ask a thousand times, and a client's every command reads its folder again.
 func (self *MailImapStore) listAll(ctx context.Context, args *MailListArgs) ([]*MailViewEntry, error) {
 	entries := []*MailViewEntry{}
-	page := &MailListArgs{Folder: args.Folder, Label: args.Label, Limit: self.settings.FolderMaxMessageCount + 1}
+	page := &MailListArgs{Folder: args.Folder, Label: args.Label, Limit: self.settings.FolderMaxMessageCount + 1, reads: args.reads}
 	for {
 		listed, err := self.view.List(ctx, page)
 		if err != nil {
@@ -320,8 +350,68 @@ func (self *MailImapStore) Folders(ctx context.Context) ([]*MailImapFolder, erro
 	return folders, nil
 }
 
+// The folder of that name as its sessions share it, made at its first use.
+func (self *MailImapStore) folder(name string) *mailImapFolderKept {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	kept := self.folderKepts[name]
+	if kept == nil {
+		kept = &mailImapFolderKept{turn: make(chan struct{}, 1)}
+		self.folderKepts[name] = kept
+	}
+	return kept
+}
+
+// Where the mailbox stands now, nil where the store cannot tell or this device has a change waiting for the store's
+// holder, which shows here before the mailbox holds it; and with it whether a path, or anything below it, may have moved
+// since last was read, everything where last is nil.
+func (self *MailImapStore) markNow(ctx context.Context, last *MailImapSnapshot) (*mailImapMark, func(path string) bool) {
+	moves, ok := self.mailbox.(mailStoreMoves)
+	if !ok {
+		return nil, nil
+	}
+	mark := &mailImapMark{}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		mark.purges = self.purgeCount
+	}()
+	for _, family := range []string{mailIndexFamily, mailFlagFamily, mailGroupRefFamily} {
+		if queued, err := mailStoreHolderOf(self.mailbox).queuedPaths(ctx, family); err != nil || 0 < len(queued) {
+			return nil, nil
+		}
+	}
+	erased, err := self.view.readErased(ctx, self.mailboxId)
+	if err != nil {
+		return nil, nil
+	}
+	if erased != nil {
+		mark.erasedThrough = erased.readThrough()
+	}
+	var since *evsHeadMark
+	if last != nil {
+		since = &last.mark.head
+	}
+	_, moved, head, err := moves.listMoves(ctx, mailIndexFamily, since, nil)
+	if err != nil || head == nil {
+		return nil, nil
+	}
+	mark.head = *head
+	return mark, moved
+}
+
+// Whether the mailbox references no group's message, whose entry and flags its group's repo holds.
+func (self *MailImapStore) holdsAllItLists(ctx context.Context) bool {
+	if self.groups == nil {
+		return true
+	}
+	months, err := self.mailbox.List(ctx, mailGroupRefFamily)
+	return errors.Is(err, ErrEvsPathAbsent) || (err == nil && len(months) == 0)
+}
+
 // The folder's snapshot as the mailbox stands now: every message it lists with its UID, a message new to the
-// folder taking the next, oldest first, and one that left giving its UID up. A purged message is never shown.
+// folder taking the next, oldest first, and one that left giving its UID up. A purged message is never shown. No one
+// edits a snapshot it gave: while nothing moved it gives the same one again, and it reads the months alone that did.
 func (self *MailImapStore) Select(ctx context.Context, folder string) (*MailImapSnapshot, error) {
 	args, ok := self.folderArgs(folder)
 	if !ok {
@@ -330,30 +420,79 @@ func (self *MailImapStore) Select(ctx context.Context, folder string) (*MailImap
 	if strings.EqualFold(folder, MailImapFolderInbox) {
 		folder = MailImapFolderInbox
 	}
-	self.view.Invalidate()
+	kept := self.folder(folder)
+	select {
+	case kept.turn <- struct{}{}:
+		defer func() { <-kept.turn }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	last := kept.snapshot.Value()
+	// before the read, so what is written during it moves the mailbox past the snapshot's mark
+	mark, moved := self.markNow(ctx, last)
+	if last != nil && mark != nil && *last.mark == *mark {
+		return last, nil
+	}
+	messages := []*MailImapMessage{}
+	if last != nil && mark != nil && last.mark.erasedThrough == mark.erasedThrough && last.mark.purges == mark.purges {
+		// the months nothing touched, as the last snapshot holds them
+		stands := map[MailYearMonth]bool{}
+		args.reads = func(month MailYearMonth) bool {
+			stood, ok := stands[month]
+			if !ok {
+				stood = !moved(MailIndexDirectory(month)) && !moved(MailFlagDirectory(month)) && !moved(mailGroupRefFamily+"/"+month.String())
+				stands[month] = stood
+			}
+			return !stood
+		}
+		for _, message := range last.Messages {
+			if !args.reads(message.Key.Month) {
+				messages = append(messages, message)
+			}
+		}
+	}
 	entries, err := self.listAll(ctx, args)
 	if err != nil {
 		return nil, err
 	}
+	for _, entry := range entries {
+		key := MailImapKey{RepoId: entry.RepoId, Month: MailYearMonthOf(entry.Entry.GetTime()), Id: mailEntryId(entry.Entry)}
+		messages = append(messages, &MailImapMessage{Key: key, Entry: entry.Entry, Flags: entry.Flags, Spam: entry.Spam})
+	}
+	if self.settings.FolderMaxMessageCount < len(messages) {
+		return nil, ErrMailImapFolderTooLarge
+	}
 	// oldest first, so new messages take rising UIDs in arrival order
-	slices.Reverse(entries)
-	keys := make([]MailImapKey, len(entries))
-	for index, entry := range entries {
-		keys[index] = MailImapKey{RepoId: entry.RepoId, Month: MailYearMonthOf(entry.Entry.GetTime()), Id: mailEntryId(entry.Entry)}
+	slices.SortFunc(messages, func(a *MailImapMessage, b *MailImapMessage) int {
+		return cmp.Or(cmp.Compare(a.Entry.GetTime(), b.Entry.GetTime()), mailIdCompare(a.Key.Id, b.Key.Id))
+	})
+	keys := make([]MailImapKey, len(messages))
+	for index, message := range messages {
+		keys[index] = message.Key
 	}
 	assignment, err := self.uids.Assign(folder, keys)
 	if err != nil {
 		return nil, err
 	}
 	snapshot := &MailImapSnapshot{Folder: folder, Validity: assignment.Validity, Next: assignment.Next}
-	for index, entry := range entries {
+	for index, message := range messages {
 		uid := assignment.Uids[index]
 		if uid == 0 {
 			continue
 		}
-		snapshot.Messages = append(snapshot.Messages, &MailImapMessage{Uid: uid, Key: keys[index], Entry: entry.Entry, Flags: entry.Flags, Spam: entry.Spam})
+		if message.Uid != uid {
+			// a message of the last snapshot may be another session's to read
+			numbered := *message
+			numbered.Uid = uid
+			message = &numbered
+		}
+		snapshot.Messages = append(snapshot.Messages, message)
 	}
 	slices.SortFunc(snapshot.Messages, func(a *MailImapMessage, b *MailImapMessage) int { return cmp.Compare(a.Uid, b.Uid) })
+	if mark != nil && self.holdsAllItLists(ctx) {
+		snapshot.mark = mark
+		kept.snapshot = weak.Make(snapshot)
+	}
 	return snapshot, nil
 }
 
@@ -385,6 +524,44 @@ func (self *MailImapStore) Body(ctx context.Context, message *MailImapMessage) (
 		return nil, err
 	}
 	return raw, nil
+}
+
+// Whether bodies can be read together.
+func (self *MailImapStore) readsTogether() bool {
+	_, ok := self.mailbox.(mailStoreTogether)
+	return ok
+}
+
+// Bodies read together, those of the mailbox itself in as few reads as its store takes, one call after another.
+type mailImapTogether struct {
+	store    *MailImapStore
+	together mailTogether
+}
+
+// A reader of bodies together, which the caller closes: for a store that readsTogether.
+func (self *MailImapStore) together() *mailImapTogether {
+	return &mailImapTogether{store: self, together: self.mailbox.(mailStoreTogether).together()}
+}
+
+// Body for each of messages.
+func (self *mailImapTogether) bodies(ctx context.Context, messages []*MailImapMessage) ([]*Blob, []error) {
+	store := self.store
+	raws, errs := make([]*Blob, len(messages)), make([]error, len(messages))
+	indexes, paths := []int{}, []string{}
+	for index, message := range messages {
+		if tombstoned, err := store.uids.Tombstoned(message.Key); err == nil && !tombstoned && message.Key.RepoId == store.mailboxId {
+			indexes, paths = append(indexes, index), append(paths, MailMessagePath(message.Key.Month, message.Key.Id))
+		}
+	}
+	for at, raw := range self.together.read(ctx, paths, int64(store.settings.BodyMaxByteCount)) {
+		raws[indexes[at]] = raw
+	}
+	for index, message := range messages {
+		if raws[index] == nil {
+			raws[index], errs[index] = store.Body(ctx, message)
+		}
+	}
+	return raws, errs
 }
 
 // One flag change a client stores.
@@ -545,6 +722,11 @@ func (self *MailImapStore) PurgeMail(ctx context.Context, repoId Id, messageIds 
 	if err := self.uids.Purge(keys); err != nil {
 		return err
 	}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.purgeCount += 1
+	}()
 	self.revision.Update(func(revision uint64) uint64 { return revision + 1 })
 	return nil
 }

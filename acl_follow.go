@@ -266,6 +266,18 @@ func (self *AclFollower) Local() (*AclLocalPolicy, chan struct{}) {
 	return self.localInstalled.Get()
 }
 
+// Whether the engine's rows wait for their detail: their base names a config head this follower still reads, as after a
+// start or with a new base, and until it is installed a check of a mail address or a port finds none and refuses. The
+// channel closes at the next install. Never with no head reader, whose engine holds no detail.
+func (self *AclFollower) localPending() (bool, <-chan struct{}) {
+	_, changed := self.localInstalled.Get()
+	if self.args.Heads == nil || self.installedLocal() != nil {
+		return false, changed
+	}
+	state := self.args.Source.State()
+	return state != nil && len(state.Base().GetConfigHeadSha256()) == sha256.Size, changed
+}
+
 // The local policy installed with the engine's state, nil for none.
 func (self *AclFollower) installedLocal() *AclLocalPolicy {
 	if installed := self.args.Engine.installed.Load(); installed != nil {

@@ -193,6 +193,32 @@ func TestRegisterTaggedSidecarFollowsTheRepoItsMemberJustMade(t *testing.T) {
 	}
 }
 
+// PICK-17. A read of the configuration that fails says nothing of the repo, so it is made again: only one read to its end
+// refuses the agent.
+func TestRegisterTaggedSidecarReadsTheConfigurationAgainWhereItFailed(t *testing.T) {
+	world := newTestAgentCardsWorld(t)
+	phone, cloud := world.client(world.phone), world.client(world.cloud)
+	followCount, failed := 0, errors.New("the read ended early")
+	cloud.args.teamCatchUp = func(ctx context.Context) error {
+		followCount++
+		return nil
+	}
+	if _, err := cloud.Register(world.ctx, &AgentRegisterArgs{Name: "counter", Harness: "ur 1.0"}); !errors.Is(err, ErrAgentsRepoAbsent) || followCount != 1 {
+		t.Fatalf("no repo in the newest configuration, read %d times: %v", followCount, err)
+	}
+	followCount = 0
+	cloud.args.teamCatchUp = func(ctx context.Context) error {
+		followCount++
+		if followCount == 1 {
+			return failed
+		}
+		return phone.OpenRepo(ctx)
+	}
+	if _, err := cloud.Register(world.ctx, &AgentRegisterArgs{Name: "counter", Harness: "ur 1.0"}); err != nil || followCount != 2 {
+		t.Fatalf("the first agent of all, its configuration read %d times: %v", followCount, err)
+	}
+}
+
 func TestRegisterRefusedWhileAgentReposOff(t *testing.T) {
 	world := newTestAgentCardsWorld(t)
 	world.featureOn = false

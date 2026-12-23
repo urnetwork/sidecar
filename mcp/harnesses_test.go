@@ -70,7 +70,7 @@ func TestHookRegistrySelectsCurrentAdapters(t *testing.T) {
 		},
 		{
 			id:      "grok",
-			payload: `{"conversation_id":"s1","hook_event_name":"beforeMCPExecution","server":"ur","tool_name":"mail_send"}`,
+			payload: `{"conversation_id":"s1","hook_event_name":"beforeMCPExecution","server":"ur","tool_name":"dns_set"}`,
 			kind:    HookEventPreToolUse,
 			answer:  `{"permission":"ask"}`,
 		},

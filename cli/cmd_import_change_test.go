@@ -154,6 +154,12 @@ func TestUrImportShowRemovedAndPulled(t *testing.T) {
 					reference.Removed, phase = true, "removed"
 				}
 				progress := &sidecar.ProgramImportProgress{Phase: phase, Reference: reference}
+				if input == "gone" || input == "pulled" {
+					progress.Branches = []sidecar.ProgramImportBranchRow{
+						{Repository: "ur://acme/api", Branch: "ur/" + input + "/limits", State: "open", Fetch: "git fetch ur://acme/api refs/heads/ur/" + input + "/limits"},
+						{Repository: "ur://acme/api", Branch: "ur/" + input + "/older", State: "finished", PullRequest: "#7"}}
+					progress.BranchesUnread = input == "gone"
+				}
 				if input == "refused" {
 					progress.Phase = "failed"
 					progress.Live = &sidecar.ProgramImportLive{SetupStep: "snapshot", Log: "The snapshot could not be verified."}
@@ -196,8 +202,10 @@ func TestUrImportShowRemovedAndPulled(t *testing.T) {
 		has  []string
 		lack []string
 	}{
-		"gone":       {has: []string{"gone  removed  claude  model  " + commit + "\n"}, lack: []string{"this month", "pulled from"}},
-		"pulled":     {has: []string{"pulled was pulled from Featured skills on 2026-12-03: a security problem in the version you have.  Remove it.  The warning waits for you to remove, update or keep it.\n", "this month"}, lack: []string{"later release"}},
+		"gone": {has: []string{"gone  removed  claude  model  " + commit + "\nur/gone/limits  open  git fetch ur://acme/api refs/heads/ur/gone/limits\nur/gone/older  finished  pull request #7\nYour records can't be reached now"},
+			lack: []string{"this month", "pulled from"}},
+		"pulled": {has: []string{"pulled was pulled from Featured skills on 2026-12-03: a security problem in the version you have.  Remove it.  The warning waits for you to remove, update or keep it.\n", "this month",
+			"\nur/pulled/limits  open  git fetch ur://acme/api refs/heads/ur/pulled/limits\nur/pulled/older  finished  pull request #7\n"}, lack: []string{"later release", "can't be reached"}},
 		"fixed":      {has: []string{"Remove it.  A later release features " + strings.Repeat("b", 40) + ", which ur import update fixed shows.  The warning waits for you to remove, update or keep it.\n"}},
 		"refused":    {has: []string{"refused  failed  ", "this month\nsnapshot: The snapshot could not be verified.\n"}},
 		"unfinished": {has: []string{"unfinished  failed  ", "\nsetup: The approved setup did not finish.\n", "\nfetch: Checked 3 files.\nsetup: Reached registry.example: 43 bytes."}, lack: []string{"\u202e"}},

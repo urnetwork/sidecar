@@ -86,7 +86,7 @@ func (self *gitContainerTool) remote(ctx context.Context, call *HarnessCall, own
 		}
 		return ctx.Err()
 	}
-	guard := &gitContainerGuard{repo: client.Repo(remote.RepoId), hold: hold, authorize: authorize}
+	guard := &gitContainerGuard{repo: client.Repo(remote.RepoId), hold: hold, authorize: authorize, log: owner.log}
 	if scope := owner.ProgramImportWrites(); scope != nil {
 		execution, ok := ctx.Value(gitImportExecutionKey{}).(ProgramImportExecution)
 		if !ok || execution.NetworkId != identity.NetworkId {
@@ -244,7 +244,8 @@ func (self *gitContainerTool) run(ctx context.Context, call *HarnessCall, params
 				return self.remote(ctx, call, network.sidecar, hold, remote)
 			}}
 		args.observedBranch = func(repository *GitRepository, _ *GitCommitResult, push *GitPushResult) {
-			if repository == nil || push == nil || push.UpToDate || push.PushId == (Id{}) || push.NewTip == nil {
+			// one that moves nothing too: the device may have missed the push that moved it
+			if repository == nil || push == nil || !push.UpToDate && push.PushId == (Id{}) || push.NewTip == nil {
 				return
 			}
 			evs, repo, err := repository.connected()

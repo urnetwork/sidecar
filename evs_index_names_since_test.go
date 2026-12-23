@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
@@ -109,6 +110,37 @@ func TestFileNamesOfARefWithoutAPartition(t *testing.T) {
 	}
 	if held, _ := read(); held.Coverage == "" {
 		t.Fatal("a reading past its bound said nothing of it")
+	}
+}
+
+// A find that evs's log hides a push from is refused, since it would miss that push's file and say nothing.
+func TestFileNamesRefuseALogWithAGap(t *testing.T) {
+	writer := newEvsTestWriter(t)
+	versions := []uint64{}
+	for _, name := range []string{"one.md", "two.md", "three.md"} {
+		result, err := writer.write(t, name, []byte(name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		versions = append(versions, result.Version)
+	}
+	for _, version := range versions {
+		func() {
+			writer.world.stateLock.Lock()
+			defer writer.world.stateLock.Unlock()
+			writer.world.omitVersion = version
+		}()
+		if names, err := writer.repo.FileNames(t.Context(), nil, false); !errors.Is(err, ErrEvsChainBroken) {
+			t.Fatalf("a log without version %d gave %+v, %v", version, names, err)
+		}
+	}
+	func() {
+		writer.world.stateLock.Lock()
+		defer writer.world.stateLock.Unlock()
+		writer.world.omitVersion = 0
+	}()
+	if names, err := writer.repo.FileNames(t.Context(), nil, false); err != nil || len(names.Files) != len(versions) {
+		t.Fatalf("the whole log gave %+v, %v", names, err)
 	}
 }
 

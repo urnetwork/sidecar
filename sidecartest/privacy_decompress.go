@@ -21,6 +21,7 @@ import (
 	"compress/zlib"
 	"encoding/hex"
 	"io"
+	"sync"
 
 	"github.com/andybalholm/brotli"
 	"github.com/klauspost/compress/zstd"
@@ -53,6 +54,31 @@ var (
 	// zlib's headers for a 32 KiB window, at each of its four levels
 	zlibMagics = [][]byte{{0x78, 0x01}, {0x78, 0x5e}, {0x78, 0x9c}, {0x78, 0xda}}
 )
+
+// The decoders of the two headerless formats, which every item is tried with at each start: a new one takes tens of KiB,
+// and a store's scan has tens of thousands of items. Reset gives one its first state back.
+var (
+	privacyDeflateReaders = sync.Pool{New: func() any { return flate.NewReader(bytes.NewReader(nil)) }}
+	privacyBrotliReaders  = sync.Pool{New: func() any { return brotli.NewReader(bytes.NewReader(nil)) }}
+)
+
+// The view that a headerless format opens field as.
+func readHeaderlessPrivacyView(readers *sync.Pool, field []byte, settings *privacyDecodeSettings) ([]byte, bool) {
+	reader := readers.Get().(io.Reader)
+	defer readers.Put(reader)
+	reset := func(source io.Reader) error {
+		if resetter, ok := reader.(flate.Resetter); ok {
+			return resetter.Reset(source, nil)
+		}
+		return reader.(*brotli.Reader).Reset(source)
+	}
+	// field is not held past this
+	defer reset(bytes.NewReader(nil))
+	if err := reset(bytes.NewReader(field)); err != nil {
+		return nil, false
+	}
+	return readPrivacyView(reader, settings, false)
+}
 
 // Reads what reader decodes, to the bound. ok when it decoded cleanly, or, if partial is allowed, when
 // it decoded something at all.
@@ -98,15 +124,15 @@ func privacyViewStarts(body []byte, magic []byte) []int {
 	return starts
 }
 
-// The views body opens, one level down.
-func openPrivacyViews(body []byte, settings *privacyDecodeSettings) []*privacyView {
+// Hands opened the views body opens, one level down, each as it is opened: held together, the views of one large body
+// are many times its size.
+func openPrivacyViews(body []byte, settings *privacyDecodeSettings, opened func(view *privacyView)) {
 	if len(body) < 2 || settings.MaxViewByteCount < len(body) {
-		return nil
+		return
 	}
-	views := []*privacyView{}
 	add := func(name string, view []byte, ok bool) {
 		if ok && !bytes.Equal(view, body) {
-			views = append(views, &privacyView{name: name, body: view})
+			opened(&privacyView{name: name, body: view})
 		}
 	}
 	for _, start := range privacyViewStarts(body, gzipMagic) {
@@ -145,9 +171,9 @@ func openPrivacyViews(body []byte, settings *privacyDecodeSettings) []*privacyVi
 	}
 	for _, start := range privacyViewStarts(body, nil) {
 		field := body[start:]
-		view, ok := readPrivacyView(flate.NewReader(bytes.NewReader(field)), settings, false)
+		view, ok := readHeaderlessPrivacyView(&privacyDeflateReaders, field, settings)
 		add("deflate", view, ok)
-		view, ok = readPrivacyView(brotli.NewReader(bytes.NewReader(field)), settings, false)
+		view, ok = readHeaderlessPrivacyView(&privacyBrotliReaders, field, settings)
 		add("brotli", view, ok)
 	}
 	if view, ok := decodeQuotedPrintable(body); ok {
@@ -156,7 +182,6 @@ func openPrivacyViews(body []byte, settings *privacyDecodeSettings) []*privacyVi
 	if view, ok := decodePercent(body); ok {
 		add("percent", view, true)
 	}
-	return views
 }
 
 // body with quoted-printable's soft breaks taken out and its =XX escapes decoded, leniently: what is

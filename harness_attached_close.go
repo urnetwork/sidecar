@@ -21,8 +21,10 @@ func attachedPolicyRefusal(binary string, cause error) bool {
 // the session can run, and every reader and this daemon apply the current
 // policy to it. What waits is refused now, including requests from older
 // sending devices, and a run already started ends without a result, its stop
-// reason naming the policy. Any other cause ends the binding, and nothing is
-// answered from a revoked registration or an unverified identity.
+// reason naming the policy. Any other cause ends the binding. What the session
+// held then ends with it, in words only while this device proves that it was
+// the last to hold the session (tellEnd), so nothing is answered from a revoked
+// registration or an unverified identity.
 func (self *AttachedHarnessHost) closeIneligible(ctx context.Context, vault *attachedVault, row *attachedHostSession, cause error) error {
 	if err := ctx.Err(); err != nil {
 		// the check that gave cause may have ended with its caller
@@ -113,7 +115,8 @@ type attachedEndedRun struct {
 	held    *attachedReservation
 	// The one message that says so, whichever try lands it.
 	endingId AgentMessageId
-	// When the host stops trying: a closed session's offer has left the picker by then.
+	// When the host stops trying: a closed session's offer has left the picker by
+	// then. Set at the first try with a vault.
 	until time.Time
 }
 
@@ -122,30 +125,55 @@ type attachedEndedRun struct {
 // refused. The thread is this device's own answer even as the hook that brought
 // the end gives up, and a session another device took over keeps its runs.
 func (self *AttachedHarnessHost) endTasks(ctx context.Context, row *attachedHostSession) error {
-	if len(row.tasks) == 0 {
+	if !self.leaveTasks(row) {
 		return nil
 	}
-	vault, err := self.vault()
-	if err != nil {
-		return err
-	}
-	until := self.clock.Now().Add(vault.agents.settings.Attached.OfferExpiry)
+	return self.tellLeft(ctx)
+}
+
+// Moves what the session holds to the runs whose threads are still to say how
+// they ended, and answers whether it held any.
+func (self *AttachedHarnessHost) leaveTasks(row *attachedHostSession) bool {
+	left := len(row.tasks) != 0
 	for id, held := range row.tasks {
-		self.ended = append(self.ended, &attachedEndedRun{session: row, held: held, until: until})
+		self.ended = append(self.ended, &attachedEndedRun{session: row, held: held})
 		self.release(row, id)
 	}
+	return left
+}
+
+// Ends the runs that sessions left behind, now or, where the vault cannot be
+// opened, once it can.
+func (self *AttachedHarnessHost) tellLeft(ctx context.Context) error {
+	vault, err := self.vault()
+	if err != nil {
+		self.retryEnded()
+		return err
+	}
 	return self.tellEnded(ctx, vault)
+}
+
+// Asks again later while a run waits for its end. The settings are those of the
+// last vault this host published in, which every session's offer goes through.
+func (self *AttachedHarnessHost) retryEnded() {
+	if self.settings != nil && len(self.ended) > 0 && self.endedStop == nil && self.settings.WatchRetryWait > 0 {
+		self.endedStop = self.clock.AfterFunc(self.settings.WatchRetryWait, self.retellEnded)
+	}
 }
 
 // Writes the end of each run that still waits for one. A word that does not
 // land, as on a device that went offline with its session, is tried again later.
 func (self *AttachedHarnessHost) tellEnded(ctx context.Context, vault *attachedVault) error {
 	settings := vault.agents.settings
+	self.settings = settings
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settings.Attached.WatchTimeout)
 	defer cancel()
 	var failed error
 	reachable := true
 	self.ended = slices.DeleteFunc(self.ended, func(run *attachedEndedRun) bool {
+		if run.until.IsZero() {
+			run.until = self.clock.Now().Add(settings.Attached.OfferExpiry)
+		}
 		if !self.clock.Now().Before(run.until) {
 			return true
 		}
@@ -158,20 +186,16 @@ func (self *AttachedHarnessHost) tellEnded(ctx context.Context, vault *attachedV
 		failed = errors.Join(failed, err)
 		return err == nil
 	})
-	if len(self.ended) > 0 && self.endedStop == nil && settings.WatchRetryWait > 0 {
-		self.endedStop = self.clock.AfterFunc(settings.WatchRetryWait, self.retellEnded)
-	}
+	self.retryEnded()
 	return failed
 }
 
-// The next try. A vault that cannot be opened now is asked again at the next end.
+// The next try.
 func (self *AttachedHarnessHost) retellEnded() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.endedStop = nil
-	if vault, err := self.vault(); err == nil {
-		self.tellEnded(context.Background(), vault)
-	}
+	self.tellLeft(context.Background())
 }
 
 // Nothing is left to say once the thread has ended, or another device holds the

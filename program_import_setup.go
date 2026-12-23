@@ -75,12 +75,16 @@ type ProgramImportProgress struct {
 	installedEntryId  Id
 	rollback          func(context.Context) error
 	track             *programImportSetupTrack
-	MonthSpentNanoUsd uint64                  `json:"month_spent_nano_usd"`
-	Phase             string                  `json:"phase"`
-	SetupLog          []ProgramImportLogLine  `json:"setup_log,omitempty"`
-	Usage             []ProgramImportUsage    `json:"usage,omitempty"`
-	Seal              ProgramSha256           `json:"-"`
-	Reference         *ProgramImportReference `json:"reference,omitempty"`
+	MonthSpentNanoUsd uint64                 `json:"month_spent_nano_usd"`
+	Phase             string                 `json:"phase"`
+	SetupLog          []ProgramImportLogLine `json:"setup_log,omitempty"`
+	Usage             []ProgramImportUsage   `json:"usage,omitempty"`
+	// Its branches and pull requests, the open ones first, and whether they could not all be read now: on its own page alone
+	// (§43.17).
+	Branches       []ProgramImportBranchRow `json:"branches,omitempty"`
+	BranchesUnread bool                     `json:"branches_unread,omitempty"`
+	Seal           ProgramSha256            `json:"-"`
+	Reference      *ProgramImportReference  `json:"reference,omitempty"`
 }
 
 // A private Get attempt links discovery, approval and setup. No entry, subject,

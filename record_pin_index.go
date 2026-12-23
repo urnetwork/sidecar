@@ -109,6 +109,15 @@ func (self *recordPinHost) head(index *recordPinIndex, writer Id) (RecordChainHe
 	return RecordChainHead{Seq: row.Seq, Leaf: row.Leaf}, err
 }
 
+// Every row, for one view: a program's history is judged by the heads of all its vault's writers.
+func (self *recordPinHost) whole(ctx context.Context, index *recordPinIndex) (*recordPins, error) {
+	if err := self.enter(); err != nil {
+		return nil, err
+	}
+	defer self.leave()
+	return index.maps(ctx)
+}
+
 // Binary search one section, the rows from low up to high, through a single scoped page reader.
 func (self *recordPinHost) search(index *recordPinIndex, low, high int64, id Id) (recordPinRow, error) {
 	if err := self.enter(); err != nil {
@@ -156,7 +165,7 @@ func (self *recordPinIndex) walk(ctx context.Context, visit func(recordPinRow, b
 	return nil
 }
 
-// Leaving the local store restores the ordinary hosted representation.
+// Both sections as the ordinary representation, which leaving the local store restores.
 func (self *recordPinIndex) maps(ctx context.Context) (*recordPins, error) {
 	pins := &recordPins{streamVersions: map[Id]uint64{}, writerHeads: map[Id]RecordChainHead{}}
 	err := self.walk(ctx, func(row recordPinRow, writer bool) error {

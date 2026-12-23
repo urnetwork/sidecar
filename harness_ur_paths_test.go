@@ -80,6 +80,11 @@ func TestHarnessUrOpenTellsWordsFromAPath(t *testing.T) {
 		"open '*.md'":        {Pattern: "*.md"},
 		"open odd":           {Query: "odd"},
 		"open release notes": {Query: "release notes"},
+		// words of a description, which no name is spelled as
+		"open the v2.1 release notes": {Query: "the v2.1 release notes"},
+		"open 'the and/or list'":      {Query: "the and/or list"},
+		"open 'notes/week 1.md'":      {Query: "notes/week 1.md"},
+		"open 'notes/week *.md'":      {Pattern: "notes/week *.md"},
 	} {
 		args, err := json.Marshal(map[string]string{"command": command})
 		if err != nil {

@@ -42,11 +42,8 @@ func (self *ProgramStore) healthWrite(ctx context.Context, id, entry Id) (*templ
 	if err != nil {
 		return nil, err
 	}
-	if err := self.record.Reader().Sync(ctx, scope.vaultId); err != nil {
-		return nil, err
-	}
 	view := &programDefinitionView{}
-	history, complete, err := self.readProgramHistory(ctx, scope.vaultId, pending, view)
+	history, complete, err := self.syncProgramHistory(ctx, scope.vaultId, pending, view)
 	if err != nil {
 		return nil, err
 	}
@@ -243,12 +240,12 @@ func (self *ProgramScheduler) appendTemplateChecks(ctx context.Context, record *
 	}
 	auth := record.writer.auth()
 	var proved, moved bool
-	if err := record.Reader().viewSynced(ctx, view.vaultId, nil, func(log *recordReadLog) {
+	if err := record.Reader().viewPinned(ctx, view.vaultId, func(log *recordReadLog, pins *recordPins) {
 		moved = write.moved(log, self.RunnerId)
 		if log == nil || log.searchRevision != write.revision || log.pins == nil || log.pins.writerHeads[self.RunnerId] != write.head {
 			return
 		}
-		heads, err := templateHealthHeads(log, auth)
+		heads, err := templateHealthHeads(log, pins, auth)
 		if err != nil {
 			return
 		}

@@ -41,6 +41,8 @@ var (
 	ErrProgramImportSnapshotSize = errors.New("the installed import is too large to keep")
 	// The sealed snapshot could not be read, or is not the one that was installed.
 	ErrProgramImportSnapshot = errors.New("the import's snapshot could not be read back whole")
+	// A link among the files a seal covers leads where none can.
+	ErrProgramImportLink = errors.New("a link among the import's settings leads to a folder that no seal can cover")
 	// This release's enclave cannot run the harness the import is set to.
 	ErrProgramImportNoDriver = errors.New("this enclave's release cannot run an import's harness")
 )
@@ -73,21 +75,6 @@ const (
 	programImportOpRuntime       = "runtime"
 )
 
-// The bounds of a room's streams.
-type ProgramImportWireSettings struct {
-	// The most of a JSON frame, and the size of a part of a body.
-	MessageMaxByteCount int
-	PartByteCount       int
-	// How often a side with nothing to say shows it is there, and how long the other waits without a word.
-	AliveInterval  time.Duration
-	SilenceTimeout time.Duration
-}
-
-// The defaults: a reviewed pack's list of items and its trust files fit one message.
-func DefaultProgramImportWireSettings() *ProgramImportWireSettings {
-	return &ProgramImportWireSettings{MessageMaxByteCount: 8 * 1024 * 1024, PartByteCount: 32 * 1024, AliveInterval: 10 * time.Second, SilenceTimeout: 45 * time.Second}
-}
-
 // The first frame of a stream.
 type programImportRoomCall struct {
 	Op          string          `json:"op"`
@@ -111,9 +98,18 @@ func programImportRoomErrors() []struct {
 		code string
 		err  error
 	}{
-		{"setup_failed", ErrProgramImportSetupFailed}, {"install_failed", ErrProgramImportInstallFailed}, {"snapshot_size", ErrProgramImportSnapshotSize},
-		{"snapshot", ErrProgramImportSnapshot}, {"no_driver", ErrProgramImportNoDriver}, {"held", ErrProgramImportHeld}, {"budget", ErrProgramImportBudget},
-		{"tree", ErrProgramImportTree}, {"changed", ErrProgramImportChanged}, {"timeout", context.DeadlineExceeded}, {"unavailable", ErrProgramImportUnavailable},
+		{code: "setup_failed", err: ErrProgramImportSetupFailed},
+		{code: "install_failed", err: ErrProgramImportInstallFailed},
+		{code: "snapshot_size", err: ErrProgramImportSnapshotSize},
+		{code: "snapshot", err: ErrProgramImportSnapshot},
+		{code: "link", err: ErrProgramImportLink},
+		{code: "no_driver", err: ErrProgramImportNoDriver},
+		{code: "held", err: ErrProgramImportHeld},
+		{code: "budget", err: ErrProgramImportBudget},
+		{code: "tree", err: ErrProgramImportTree},
+		{code: "changed", err: ErrProgramImportChanged},
+		{code: "timeout", err: context.DeadlineExceeded},
+		{code: "unavailable", err: ErrProgramImportUnavailable},
 	}
 }
 
@@ -147,6 +143,7 @@ type programImportRoomLink struct {
 	ended bool
 }
 
+// A link over conn, whose frames are held to settings.
 func newProgramImportRoomLink(conn net.Conn, settings *ProgramImportWireSettings) *programImportRoomLink {
 	return &programImportRoomLink{conn: conn, settings: *settings}
 }
@@ -260,9 +257,13 @@ type programImportRoomRefusal struct {
 	usage []ProgramImportUsage
 }
 
+// The failure's own words.
 func (self *programImportRoomRefusal) Error() string { return self.err.Error() }
+
+// The failure as this side's own error.
 func (self *programImportRoomRefusal) Unwrap() error { return self.err }
 
+// The refusal a failure frame carries.
 func (self *programImportRoomLink) failure(payload []byte) error {
 	failure := programImportRoomFailure{}
 	if err := programImportRoomDecode(payload, &failure); err != nil {

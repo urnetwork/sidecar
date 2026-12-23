@@ -175,6 +175,7 @@ func (self *programImportOwner) DeleteImport(ctx context.Context, entryId Id, be
 	}
 	self.live.stateLock.Lock()
 	delete(self.live.programIdControls, receipt.programId)
+	delete(self.live.programIdPulls, receipt.programId)
 	self.live.stateLock.Unlock()
 	return self.liveCurrent(ctx)
 }

@@ -92,7 +92,19 @@ func newTestDaemonApprovalSettingsWorld(t *testing.T, data string) (*testSafetyA
 	if client.Pin().GetVersion() != pin.GetVersion() || core.MemberReplica() != nil || core.EvsClient() != evs {
 		t.Fatal("the anchored daemon components did not stand on the selected member vault")
 	}
-	return world, follower
+	// the follower stands at its verified state, and its policy reads once the head's local policy is installed beside it
+	for {
+		_, installed := follower.AclFollower().Local()
+		_, err := core.ComputePolicy()
+		if err == nil {
+			return world, follower
+		}
+		select {
+		case <-installed:
+		case <-ctx.Done():
+			t.Fatalf("the network's policy never read: %v", err)
+		}
+	}
 }
 
 // Serves signed projection pages and accepts the follower's acknowledgment in process.

@@ -433,8 +433,8 @@ func NewHarnessPlanLimitEvent(limit *PlanLimit) *HarnessEvent {
 	return newHarnessEventOf(HarnessEventPlanLimit, "plan", limit.Plan, "resetAtMs", limit.ResetAtMs, "wait", limit.Wait, "options", []string{PlanLimitWait, PlanLimitLocal, PlanLimitPaid})
 }
 
-// The same for a limit that stopped only the run's mentor: the worker goes on. Once the person picked a model in the
-// mentor's place the event comes again, with it as standIn.
-func newHarnessMentorLimitEvent(limit *PlanLimit) *HarnessEvent {
-	return newHarnessEventOf(HarnessEventPlanLimit, "plan", limit.Plan, "resetAtMs", limit.ResetAtMs, "wait", limit.Wait, "options", planLimitMentorOptions(), "mentor", true)
+// The same for a limit that stopped only the run's mentor, with the choices options: the worker goes on. Once the person
+// picked a model in the mentor's place the event comes again, with it as standIn and no choice left.
+func newHarnessMentorLimitEvent(limit *PlanLimit, options []string) *HarnessEvent {
+	return newHarnessEventOf(HarnessEventPlanLimit, "plan", limit.Plan, "resetAtMs", limit.ResetAtMs, "wait", limit.Wait, "options", options, "mentor", true)
 }

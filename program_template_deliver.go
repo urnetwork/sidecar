@@ -126,8 +126,9 @@ func (self *ProgramScheduler) templateDelivery(ctx context.Context, start *Progr
 func (self *templateDelivery) begin(ctx context.Context, run *templateRun, work ProgramTemplateRunWorkspace) (*ProgramTemplateRunResult, error) {
 	workspace, ok := work.(templateDeliveryWorkspace)
 	if ok {
-		self.objects = workspace.deliveryObjects(self.settings)
-		self.objects.guard = &run.guard
+		if self.objects = workspace.deliveryObjects(self.settings); self.objects != nil {
+			self.objects.guard = &run.guard
+		}
 	}
 	taken, held, err := self.start(ctx, run.guard.base, run.guard.controlled)
 	if err != nil {

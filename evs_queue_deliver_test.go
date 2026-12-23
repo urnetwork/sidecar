@@ -291,38 +291,45 @@ func TestEvsQueueKeepsAnOnlineAttemptAtItsOriginalStore(t *testing.T) {
 // A deposit whose caller runs out of time while the holder is silent answers that it waits, since its kept record
 // delivers it: a caller told that it failed would deposit it again.
 func TestEvsQueueKeepsADepositItsCallerRanOutOfTimeFor(t *testing.T) {
-	writer := newEvsQueueTestWriter(t)
-	client := writer.test.client
-	repoId := writer.world.repoId
-	key, err := evsTestRepoKey(repoId, 1).DropKeyPair()
-	if err != nil {
-		t.Fatal(err)
-	}
-	client.args.Gkm = &mailSendCheckpointGkm{GkmClient: writer.gkm, drop: &GkmDropKey{
-		RepoId: repoId, GroupId: evsTestId("queue deposit group"), Generation: 1,
-		Commitment: evsTestBytes("queue deposit commitment", 32), PublicKey: key.PublicKey().Bytes(),
-		NotAfter: writer.test.clock.Now().Add(time.Hour),
-	}}
-	ctx, runOut := context.WithCancel(t.Context())
-	defer runOut()
-	segments := &evsTestTransport{handler: http.HandlerFunc(writer.server.serveSegment)}
-	posts := 0
-	writer.holder.next = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
-		if request.Method == http.MethodPut {
-			return segments.RoundTrip(request)
-		}
-		// the deposit may have landed: nothing answers it until the caller gives up
-		posts += 1
-		runOut()
-		return nil, ctx.Err()
-	})
-	body := []byte("the holder said nothing")
-	result, err := writer.repo.Deposit(ctx, &EvsDepositArgs{Body: bytes.NewReader(body), Size: int64(len(body))})
-	if err != nil || result == nil || result.Queued == nil || posts != 1 {
-		t.Fatalf("a deposit its caller ran out of time for: %+v, %v, %d POSTs", result, err, posts)
-	}
-	if waiting, err := client.QueueWaiting(true); err != nil || len(waiting) != 1 || waiting[0].QueueId != result.Queued.QueueId {
-		t.Fatalf("what waits for the holder: %d changes, %v", len(waiting), err)
+	for _, tc := range []struct {
+		name string
+		// the request nothing answers
+		silent string
+	}{
+		{name: "before anything was sent", silent: http.MethodPut},
+		{name: "once it may have landed", silent: http.MethodPost},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			writer := newEvsQueueTestWriter(t)
+			client := writer.test.client
+			repoId := writer.world.repoId
+			key, err := evsTestRepoKey(repoId, 1).DropKeyPair()
+			if err != nil {
+				t.Fatal(err)
+			}
+			client.args.Gkm = &mailSendCheckpointGkm{GkmClient: writer.gkm, drop: &GkmDropKey{
+				RepoId: repoId, GroupId: evsTestId("queue deposit group"), Generation: 1,
+				Commitment: evsTestBytes("queue deposit commitment", 32), PublicKey: key.PublicKey().Bytes(),
+				NotAfter: writer.test.clock.Now().Add(time.Hour),
+			}}
+			segments := &evsTestTransport{handler: http.HandlerFunc(writer.server.serveSegment)}
+			unanswered := 0
+			writer.holder.next = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+				if request.Method != tc.silent {
+					return segments.RoundTrip(request)
+				}
+				unanswered += 1
+				return nil, context.DeadlineExceeded
+			})
+			body := []byte("the holder said nothing")
+			result, err := writer.repo.Deposit(t.Context(), &EvsDepositArgs{Body: bytes.NewReader(body), Size: int64(len(body))})
+			if err != nil || result == nil || result.Queued == nil || unanswered == 0 {
+				t.Fatalf("a deposit its caller ran out of time for: %+v, %v, %d unanswered", result, err, unanswered)
+			}
+			if waiting, err := client.QueueWaiting(true); err != nil || len(waiting) != 1 || waiting[0].QueueId != result.Queued.QueueId {
+				t.Fatalf("what waits for the holder: %d changes, %v", len(waiting), err)
+			}
+		})
 	}
 }
 

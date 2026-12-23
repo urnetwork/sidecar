@@ -7,6 +7,8 @@ package sidecar
 
 import "context"
 
+// Starts the import's enclave as the person's own act, by the approval its host asks for where that host proves none
+// itself.
 func (self *programImportOwner) startByPerson(ctx context.Context, facts *programImportFacts) (EnclaveLifecycleTarget, error) {
 	launcher, err := self.member.EnclaveLauncher()
 	if err != nil {

@@ -248,7 +248,8 @@ type HarnessSettings struct {
 	NearestPathEntryCount int
 	// Return immediately after asking an attended question. Disable for models that need the answer in the tool result.
 	AskAndContinue bool
-	// How long an attended question waits before using the recommendation. Zero waits until an answer or stop.
+	// How long an attended question waits before using the recommendation, where its program names no time of its own
+	// (Program.QuestionTimeout). Zero waits until an answer or stop.
 	QuestionTimeout time.Duration `settings:"zero"`
 	// The most ask_person calls one prompt makes in strong harness (§33.5): 3, unless the bench sets another (§33.12).
 	// A call past it is refused.

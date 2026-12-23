@@ -48,7 +48,11 @@ func (self *HarnessRpcServer) manageExisting(ctx context.Context, link HarnessAt
 		response, err = selected.remoteSessionCommand(ctx, local)
 	} else if native, ok := link.(*sshDeviceLink); ok && native.grant.paired() {
 		text, taken := native.takePairedText(cmd, row)
-		if !taken {
+		if !taken || !self.mayListAgents(ctx, link, peer) {
+			return nil, ErrHarnessRpcRefused
+		}
+		// signed for the run named above: the agent may have begun another while the signature was checked
+		if now, open := selected.manageListRow(); !open || now.Id != row.Id || now.Run != row.Run {
 			return nil, ErrHarnessRpcRefused
 		}
 		local := NewHarnessRpcCommand(cmd.Id, cmd.Type)

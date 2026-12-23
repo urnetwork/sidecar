@@ -137,7 +137,7 @@ func newTestRecordIndexSchedule(t *testing.T) *testRecordIndexSchedule {
 	self := &testRecordIndexSchedule{clock: newTestConfigClock(), logId: evsTestId("vault")}
 	host, err := newRecordIndexHost(&recordIndexArgs{
 		record: &SidecarRecord{}, client: &EvsClient{}, auth: func() RecordAuthView { return RecordAuthUnavailable{} }, interval: 5 * time.Minute,
-		settings: &RecordIndexSettings{RunCount: 2, LookInterval: 5 * time.Second}, clock: self.clock,
+		settings: &RecordIndexSettings{RunCount: 2, LookInterval: 5 * time.Second, FlushTimeout: 3 * time.Second}, clock: self.clock,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -261,9 +261,9 @@ func TestRecordIndexIsPushedAtOnceForARunThatMovedDuringABuild(t *testing.T) {
 		kind   RecordKind
 		answer testRecordIndexAnswer
 	}{
-		{"a run begins", RecordKindContext, testRecordIndexAnswer{done: true}},
-		{"the run ends", RecordKindCoverage, testRecordIndexAnswer{done: true}},
-		{"another begins, the build failing", RecordKindContext, testRecordIndexAnswer{err: errors.New("evs is away")}},
+		{when: "a run begins", kind: RecordKindContext, answer: testRecordIndexAnswer{done: true}},
+		{when: "the run ends", kind: RecordKindCoverage, answer: testRecordIndexAnswer{done: true}},
+		{when: "another begins, the build failing", kind: RecordKindContext, answer: testRecordIndexAnswer{err: errors.New("evs is away")}},
 	} {
 		schedule.answers = []testRecordIndexAnswer{moved.answer}
 		schedule.meanwhile = func() { schedule.push(moved.kind, "b") }

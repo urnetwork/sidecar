@@ -153,6 +153,11 @@ func TestDirectReceiptKeepsPendingStreamBudget(t *testing.T) {
 				result.end.Receipt = nil
 				wantUsage = InferUsage{InputTokens: 99, chargeUnknown: true}
 			}
+			// it names the version the broker authorized the call under (DESIGN-COMPUTE 6.8)
+			wantUsage.catalogVersion = result.catalogVersion
+			if wantUsage.catalogVersion == 0 {
+				t.Fatal("the authorized call has no catalog version")
+			}
 			recorderCtx := withInferDirectReceiptCapture(t.Context())
 			sourceCtx, cancel := context.WithCancel(recorderCtx)
 			defer cancel()

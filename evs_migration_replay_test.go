@@ -416,10 +416,10 @@ func TestStorageMigrationProvesAConsumedDepositsSlot(t *testing.T) {
 		consumes map[uint64]bool
 		want     bool
 	}{
-		{"both entries consumed, one after the other", []*EvsCheckedChange{body, entry}, map[string]uint64{body.TokenPath.KeyString(): 2, entry.TokenPath.KeyString(): 3}, map[uint64]bool{2: true, 3: true}, true},
-		{"one entry still stands", []*EvsCheckedChange{body, entry}, map[string]uint64{body.TokenPath.KeyString(): 2, entry.TokenPath.KeyString(): 1}, map[uint64]bool{2: true}, false},
-		{"replaced by a write", []*EvsCheckedChange{body}, map[string]uint64{body.TokenPath.KeyString(): 2}, nil, false},
-		{"named by no entry", []*EvsCheckedChange{change(1, otherSlotId)}, map[string]uint64{body.TokenPath.KeyString(): 2}, map[uint64]bool{2: true}, false},
+		{name: "both entries consumed, one after the other", changes: []*EvsCheckedChange{body, entry}, newest: map[string]uint64{body.TokenPath.KeyString(): 2, entry.TokenPath.KeyString(): 3}, consumes: map[uint64]bool{2: true, 3: true}, want: true},
+		{name: "one entry still stands", changes: []*EvsCheckedChange{body, entry}, newest: map[string]uint64{body.TokenPath.KeyString(): 2, entry.TokenPath.KeyString(): 1}, consumes: map[uint64]bool{2: true}, want: false},
+		{name: "replaced by a write", changes: []*EvsCheckedChange{body}, newest: map[string]uint64{body.TokenPath.KeyString(): 2}, consumes: nil, want: false},
+		{name: "named by no entry", changes: []*EvsCheckedChange{change(1, otherSlotId)}, newest: map[string]uint64{body.TokenPath.KeyString(): 2}, consumes: map[uint64]bool{2: true}, want: false},
 	} {
 		content := &evsPushContent{Payload: &EvsCheckedPayload{Changes: each.changes}}
 		consumed, err := evsMigrationConsumed(content, 1, slotId.Bytes(),

@@ -57,6 +57,14 @@ type ThreadReviewRow struct {
 	Question *HarnessQuestionRequest `json:"question,omitempty"`
 }
 
+// How long the thread has waited, as a terminal's row says it: "8d", "3h" or "12m", "" where it ages no more.
+func (self *ThreadReviewRow) Age() string {
+	if self.AgeMillis <= 0 {
+		return ""
+	}
+	return harnessThreadAge(time.Duration(self.AgeMillis) * time.Millisecond)
+}
+
 // What a terminal's row says of the work beside where it is: that it can vanish with a temporary folder, how old the
 // remote-tracking refs were that judged it, and what brings its branch to the person's own clone.
 func (self *ThreadReviewRow) Marks() []string {
@@ -377,8 +385,16 @@ func (self *harnessThreads) notifyReview() {
 	}
 }
 
-// Register before reading, so an answer or store append racing the read can't be missed. Bounded polling
-// also observes remote updates, expiry and the amber deadline without scanning a folder or retaining a badge.
+// What a thread store hears of the person's other devices. A store that hears nothing does not implement it.
+type threadArrivals interface {
+	// Calls arrived as entries reach this device's copy of the person's vault, until the returned function is called. The
+	// call must not block.
+	threadArrivals(arrived func()) (func(), error)
+}
+
+// Register before reading, so an answer or store append racing the read can't be missed. What another device wrote
+// wakes the wait as it arrives. Bounded polling also observes expiry and the amber deadline, without scanning a folder
+// or retaining a badge.
 func (self *Harness) WatchThreads(ctx context.Context, after string) (*ThreadReview, error) {
 	if self == nil || self.threads == nil {
 		return nil, ErrThreadVaultUnavailable
@@ -390,6 +406,18 @@ func (self *Harness) WatchThreads(ctx context.Context, after string) (*ThreadRev
 	if closed {
 		return nil, ErrThreadVaultUnavailable
 	}
+	arrived := make(chan struct{}, 1)
+	if store, ok := threads.store.(threadArrivals); ok && after != "" {
+		// with no vault to follow yet, the bounded wait reads again
+		if stop, err := store.threadArrivals(func() {
+			select {
+			case arrived <- struct{}{}:
+			default:
+			}
+		}); err == nil {
+			defer stop()
+		}
+	}
 	review, err := self.ThreadReview(ctx)
 	if err != nil || after == "" || review.Cursor != after {
 		return review, err
@@ -397,17 +425,36 @@ func (self *Harness) WatchThreads(ctx context.Context, after string) (*ThreadRev
 	done := make(chan struct{})
 	stop := self.clock.AfterFunc(self.settings.DaemonViewWait, func() { close(done) })
 	defer stop()
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-changed:
-	case <-done:
+	for {
+		more := false
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-changed:
+		case <-done:
+		case <-arrived:
+			more = true
+			gathered := make(chan struct{})
+			stopGathering := self.clock.AfterFunc(threads.store.Settings().ArrivalDelay, func() { close(gathered) })
+			select {
+			case <-ctx.Done():
+				stopGathering()
+				return nil, ctx.Err()
+			case <-changed:
+			case <-done:
+			case <-gathered:
+			}
+			stopGathering()
+		}
+		threads.stateLock.Lock()
+		closed = threads.closed
+		threads.stateLock.Unlock()
+		if closed {
+			return nil, ErrThreadVaultUnavailable
+		}
+		// what arrived is most often no thread, and then the wait goes on
+		if review, err = self.ThreadReview(ctx); !more || err != nil || review.Cursor != after {
+			return review, err
+		}
 	}
-	threads.stateLock.Lock()
-	closed = threads.closed
-	threads.stateLock.Unlock()
-	if closed {
-		return nil, ErrThreadVaultUnavailable
-	}
-	return self.ThreadReview(ctx)
 }

@@ -150,6 +150,12 @@ func redactMatchesIn(text []byte, withPii bool, publicDocumentKeys map[[2]int]bo
 			if start < 0 || start == end {
 				continue
 			}
+			if compiled.rule.sentenceEnd {
+				end = start + len(bytes.TrimRight(text[start:end], "."))
+				if start == end {
+					continue
+				}
+			}
 			secret := text[start:end]
 			if compiled.rule.id == "pii-email" && scrubUrlPasswordPrefix.Match(text[max(0, start-160):start]) {
 				// A connection string's password and host belong to the
@@ -325,6 +331,14 @@ func (self *Redactor) RedactAt(where *RedactWhere, text []byte) ([]byte, []Redac
 	return self.redactWith(key, text, pii, where)
 }
 
+// RedactAt for text that sentTo had as written before it came here, as an attached harness's own model has: each is
+// noted on every value of the list text holds, one that is sealed as written too (DESIGN-COMPUTE §37.10, §37.13).
+func (self *Redactor) RedactSentAt(where *RedactWhere, text []byte, sentTo ...*RedactionSentTo) ([]byte, []RedactMatch) {
+	key, pii := self.state()
+	defer clear(key)
+	return self.redactWith(key, text, pii, where, sentTo...)
+}
+
 // The kinds record.redact.pii's hashing spares (DESIGN-COMPUTE §24.9, Q-CTXH-15): a run's session entries and blobs.
 func RecordKindPiiExempt(kind RecordKind) bool {
 	return kind == RecordKindSessionEntry || kind == RecordKindSessionBlob
@@ -344,9 +358,9 @@ func (self *Redactor) RedactKindAt(kind RecordKind, where *RedactWhere, text []b
 }
 
 // Redact's marking: by the person's list where one applies and reads, else every candidate under key, PII when pii.
-func (self *Redactor) redactWith(key []byte, text []byte, pii bool, where *RedactWhere) ([]byte, []RedactMatch) {
+func (self *Redactor) redactWith(key []byte, text []byte, pii bool, where *RedactWhere, sentTo ...*RedactionSentTo) ([]byte, []RedactMatch) {
 	if list := self.activeList(); list != nil {
-		if out, matches, err := list.redactText(text, pii, where, false, nil, nil); err == nil {
+		if out, matches, err := list.redactText(text, pii, where, false, nil, sentTo...); err == nil {
 			return out, matches
 		}
 		return scrubUnavailable(text)

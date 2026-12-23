@@ -29,6 +29,7 @@ func LocalEvsSettings(memoryByteCount int64) *LocalEvsHostSettings {
 	settings := DefaultEvsSettings()
 	cacheByteCount := max(0, memoryByteCount) / 4
 	settings.RecordCacheByteCount = min(settings.RecordCacheByteCount, cacheByteCount)
+	settings.ChangedPathsCacheByteCount = min(settings.ChangedPathsCacheByteCount, cacheByteCount)
 	settings.LogPageCacheByteCount = min(settings.LogPageCacheByteCount, cacheByteCount)
 	cacheCount := int(min(cacheByteCount/int64(settings.PriceBlockByteCount)/6, int64(math.MaxInt)))
 	settings.Place.CacheCount = min(settings.Place.CacheCount, cacheCount)

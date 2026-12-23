@@ -967,6 +967,13 @@ func (self *TlsFront) Close() error {
 	return err
 }
 
+// Whether the front was closed.
+func (self *TlsFront) isClosed() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.closed
+}
+
 // Accepts until the listener closes, the front does or its context ends, and then closes the front, so an end from
 // outside stops the probe and the HTTP front too.
 func (self *TlsFront) run() {

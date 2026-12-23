@@ -64,18 +64,32 @@ type MailImapServerSettings struct {
 	// rather than part of an answer: 65,536 and 4,096.
 	SearchHitMaxCount  int
 	SearchPageMaxCount int
+	// How many reads one FETCH keeps, answered in the messages' order still, and the most bytes those past the message it
+	// answers next may hold together: 3 and 1 MiB. A mail app takes a folder in ranges of hundreds over several
+	// connections, and the store of another device answers four requests at once (StorageSettings.StreamCount), which the
+	// person's other reads and writes share. At most one reads one at a time.
+	FetchAheadCount     int
+	FetchAheadByteCount int64
+	// The most messages one read takes together, and the most bytes of a message that is read with others: 32 and 8 KiB,
+	// which an evs read of several takes (evs_read_together.go).
+	FetchTogetherCount     int
+	FetchTogetherByteCount int64
 }
 
 // The defaults, a fresh value each call.
 func DefaultMailImapServerSettings() *MailImapServerSettings {
 	return &MailImapServerSettings{
-		IdlePollInterval:   60 * time.Second,
-		CommandTimeout:     60 * time.Second,
-		ConnectionMaxCount: 64,
-		SearchMaxDepth:     32,
-		SearchTermMaxCount: 16,
-		SearchHitMaxCount:  64 * 1024,
-		SearchPageMaxCount: 4096,
+		IdlePollInterval:       60 * time.Second,
+		CommandTimeout:         60 * time.Second,
+		ConnectionMaxCount:     64,
+		SearchMaxDepth:         32,
+		SearchTermMaxCount:     16,
+		SearchHitMaxCount:      64 * 1024,
+		SearchPageMaxCount:     4096,
+		FetchAheadCount:        3,
+		FetchAheadByteCount:    1024 * 1024,
+		FetchTogetherCount:     32,
+		FetchTogetherByteCount: 8 * 1024,
 	}
 }
 
@@ -260,7 +274,12 @@ func (self *MailImapServer) shutdown() {
 
 // A context for one command's store calls, ended at CommandTimeout or with the server.
 func (self *MailImapServer) commandContext() (context.Context, func()) {
-	ctx, cancel := context.WithCancel(self.ctx)
+	return self.commandContextOf(self.ctx)
+}
+
+// commandContext, ended with parent too.
+func (self *MailImapServer) commandContextOf(parent context.Context) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(parent)
 	stop := self.clock.AfterFunc(self.settings.CommandTimeout, cancel)
 	return ctx, func() {
 		stop()

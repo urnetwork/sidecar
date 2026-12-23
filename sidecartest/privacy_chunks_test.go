@@ -70,6 +70,56 @@ func TestPrivacyChunksHoldOnceWhatAServerRepeats(t *testing.T) {
 	}
 }
 
+// A body given again is held once and read once, and each item that gave it has its findings, under its own name.
+func TestPrivacyChunksFindInEachItemOfARepeatedBody(t *testing.T) {
+	whole, chunked := NewPrivacyCapture(), NewPrivacyCapture()
+	chunked.HoldChunks()
+	secret, answer := make([]byte, 64), make([]byte, 20000)
+	for _, random := range [][]byte{secret, answer} {
+		if _, err := rand.Read(random); err != nil {
+			t.Fatal(err)
+		}
+	}
+	copy(answer[7000:], secret)
+	whole.AddSecret("statement key", secret)
+	chunked.AddSecret("statement key", secret)
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(answer) })
+	engines := []string{"evs", "evs", "relay", "evs"}
+	for _, engine := range engines {
+		whole.WrapHandler(engine, chunked.WrapHandler(engine, handler)).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/read", nil))
+	}
+	bodies := map[*privacyChunkedBody]int{}
+	for _, item := range chunked.items {
+		if item.chunked != nil && item.chunked.byteCount == len(answer) {
+			bodies[item.chunked]++
+		}
+	}
+	if len(bodies) != 1 {
+		t.Errorf("one body given %d times is held %d times", len(engines), len(bodies))
+	}
+	found := func(capture *PrivacyCapture) (findings []PrivacyFinding, sources []string) {
+		for _, finding := range capture.Scan() {
+			findings = append(findings, *finding)
+			// random bytes may open as a view too, in which the key is found once more
+			if finding.View == "" && finding.Offset == 7000 && finding.Needle == "statement key" {
+				sources = append(sources, finding.Source)
+			}
+		}
+		return findings, sources
+	}
+	wantSources := []string{}
+	for _, engine := range engines {
+		wantSources = append(wantSources, engine+" response body")
+	}
+	want, sources := found(whole)
+	if !slices.Equal(sources, wantSources) {
+		t.Errorf("whole bodies: the key is found in %v, want %v", sources, wantSources)
+	}
+	if got, _ := found(chunked); !slices.Equal(got, want) {
+		t.Errorf("chunked bodies: found %v, whole ones %v", got, want)
+	}
+}
+
 // What a server answered is counted by the route a request asked for, whether the capture holds bodies whole or by
 // their chunks.
 func TestPrivacyCaptureCountsWhatAServerAnswered(t *testing.T) {

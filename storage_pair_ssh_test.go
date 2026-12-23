@@ -24,6 +24,8 @@ type testPairedSshIsland struct {
 	public []byte
 	// what this device states in place of its own signed key, nil for its own
 	forge func(peerId Id, peerKeySha256 [bridge.SigningKeyHashSize]byte) []byte
+	// what a write of a peer's statement answers, nil for one that is kept
+	keepErr error
 }
 
 func newTestPairedSshIsland(world *islandPairTestWorld, label string) *testPairedSshIsland {
@@ -39,6 +41,9 @@ func newTestPairedSshIsland(world *islandPairTestWorld, label string) *testPaire
 		deps.keepSshKey = func(peerId Id, record []byte) error {
 			island.stateLock.Lock()
 			defer island.stateLock.Unlock()
+			if island.keepErr != nil {
+				return island.keepErr
+			}
 			island.records[name(peerId)] = bytes.Clone(record)
 			return nil
 		}
@@ -121,6 +126,13 @@ func (self *testPairedSshIsland) held(peer *testPairedSshIsland) []byte {
 	return nil
 }
 
+// The reach peer answered last, nil for none held.
+func (self *testPairedSshIsland) reach(peer *testPairedSshIsland) *PairReach {
+	self.engine.stateLock.Lock()
+	defer self.engine.stateLock.Unlock()
+	return self.engine.reaches[peer.sidecarId]
+}
+
 // Asks peer its reach, which carries both keys.
 func (self *testPairedSshIsland) ask(peer *testPairedSshIsland) {
 	self.world.t.Helper()
@@ -197,16 +209,104 @@ func TestStoragePairSshKeyEndsAtItsAge(t *testing.T) {
 	}
 }
 
+// Of two statements of one device the later issued stands, whichever came last: one that another exchange overtook
+// brings no key back, and one from a clock far ahead is passed over, so it stands over none.
+func TestStoragePairSshKeyIssuedLastStands(t *testing.T) {
+	world := newIslandPairTestWorld(t)
+	a, b := newTestPairedSshIsland(world, "a"), newTestPairedSshIsland(world, "b")
+	islandPairTestPair(t, a.islandPairTestIsland, b.islandPairTestIsland)
+	first := b.state(a.sidecarId, bridge.SigningKeyHash(a.key.PublicKey()))
+	stated := func(signed []byte) {
+		t.Helper()
+		b.forge = func(Id, [bridge.SigningKeyHashSize]byte) []byte { return signed }
+		a.ask(b)
+		b.forge = nil
+	}
+	world.clock.advance(time.Second)
+	b.public = nil
+	a.ask(b)
+	stated(first)
+	if a.held(b) != nil {
+		t.Fatal("a statement from before the revocation brought the key back")
+	}
+
+	ahead := func(d time.Duration, label string) []byte {
+		return testPairedSshSigned(t, b.key, world.networkId, b.sidecarId, a.sidecarId, bridge.SigningKeyHash(a.key.PublicKey()),
+			testPairedSshPublic(label), world.clock.Now().Add(d).UnixMilli())
+	}
+	skew := DefaultSidecarStorageSettings().Pairing.PairedIssuedSkew
+	stated(ahead(skew+time.Millisecond, "far ahead"))
+	if a.held(b) != nil {
+		t.Fatal("a statement from a clock far ahead was taken")
+	}
+	stated(ahead(skew, "ahead"))
+	if !bytes.Equal(a.held(b), testPairedSshPublic("ahead")) {
+		t.Fatal("a statement within the skew was not taken")
+	}
+	world.clock.advance(skew)
+	b.public = testPairedSshPublic("b, replaced")
+	a.ask(b)
+	if !bytes.Equal(a.held(b), b.public) {
+		t.Fatal("the later statement was not taken")
+	}
+}
+
+// A statement that cannot be written stands all the same: a key the peer revoked names it no more, not after a restart
+// either, and what it states is written at the next exchange that can.
+func TestStoragePairSshKeyRevokedWhileTheStoreFails(t *testing.T) {
+	world := newIslandPairTestWorld(t)
+	a, b := newTestPairedSshIsland(world, "a"), newTestPairedSshIsland(world, "b")
+	islandPairTestPair(t, a.islandPairTestIsland, b.islandPairTestIsland)
+	if a.held(b) == nil || a.unpairRecord(sidecarPairedSshPrefix, b.islandPairTestIsland) == nil {
+		t.Fatal("the pairing gave no key")
+	}
+	fail := func(err error) {
+		a.stateLock.Lock()
+		defer a.stateLock.Unlock()
+		a.keepErr = err
+	}
+	fail(ErrSidecarStoreFailed)
+	b.public = nil
+	a.ask(b)
+	if a.held(b) != nil {
+		t.Fatal("a key its device revoked still names it")
+	}
+	a.start()
+	if a.held(b) != nil {
+		t.Fatal("a restart brought the revoked key back")
+	}
+	b.public = testPairedSshPublic("b, replaced")
+	a.ask(b)
+	if !bytes.Equal(a.held(b), b.public) {
+		t.Fatal("a key that could not be written was not taken")
+	}
+	fail(nil)
+	a.ask(b)
+	if a.unpairRecord(sidecarPairedSshPrefix, b.islandPairTestIsland) == nil {
+		t.Fatal("the next exchange did not write the key")
+	}
+}
+
 // An unpairing on either side drops the other's key at once on both, its record with it.
 func TestStoragePairUnpairDropsTheSshKeys(t *testing.T) {
 	world := newIslandPairTestWorld(t)
 	a, b := newTestPairedSshIsland(world, "a"), newTestPairedSshIsland(world, "b")
 	islandPairTestPair(t, a.islandPairTestIsland, b.islandPairTestIsland)
+	a.ask(b)
+	if a.reach(b) == nil {
+		t.Fatal("the answered reach is not held")
+	}
 	if err := a.engine.unpair(context.Background(), b.sidecarId, SidecarActConfirmed, nil); err != nil {
 		t.Fatal(err)
 	}
 	if a.held(b) != nil || a.unpairRecord(sidecarPairedSshPrefix, b.islandPairTestIsland) != nil {
 		t.Fatal("the unpairing device still holds the other's key")
+	}
+	if a.reach(b) != nil {
+		t.Fatal("the unpairing device still holds the other's last reach")
+	}
+	if a.engine.keepReach(b.sidecarId, &PairReach{Address: "192.0.2.1"}) || a.reach(b) != nil {
+		t.Fatal("an answer that came after the unpairing was kept")
 	}
 	b.await("the unpaired device's own drop", func() bool {
 		return b.engine.peerRefused(a.sidecarId) && b.unpairRecord(sidecarPairedSshPrefix, a.islandPairTestIsland) == nil

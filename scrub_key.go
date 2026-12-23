@@ -15,7 +15,8 @@
 //	          from then on, and a Rotate on one device becomes the record's current
 //	raced     where two devices filed a repo at once, the one with the lower id is the record, and the devices that hold
 //	          the other's epochs add them to it; the other repo stays, holding nothing the first does not
-//	asked     a device with no seal of an epoch asks for one, and any that holds it answers (oauth_seal_ask.go)
+//	asked     a device with no seal of an epoch asks for one as soon as it reads the record, and any that holds it answers
+//	          (oauth_seal_ask.go)
 //	written   held to the version read, read again where another device's write landed between; never by a read_only
 //	          device or an enclave of the member's agents, and never while a repo of the member's could not be read, since it may be the record
 //
@@ -140,6 +141,8 @@ type redactionKeyStore struct {
 	syncLock sync.Mutex
 	// a repo this device made whose record was not written yet
 	madeId *Id
+	// the epochs this device found no seal of its own for, and had its keeper ask for
+	asked map[int64]bool
 }
 
 // Brings this device's list and the record together. confirmed says that a person's confirmed act about their
@@ -247,7 +250,15 @@ func (self *redactionKeyStore) syncOnce(ctx context.Context, confirmed bool) (bo
 			}
 			value, _, err := epoch.Value.Open(ctx, store.sealer, entry.repoId)
 			if errors.Is(err, ErrDeviceSealNoEntry) || errors.Is(err, ErrDeviceSealNoReaderKey) {
-				// this device's keeper asks for its seal, and the next sync opens it
+				// this device's keeper asks for its seal, now rather than at its next sync, and the next sync here after the
+				// answer opens it
+				if !self.asked[epoch.Epoch] {
+					if self.asked == nil {
+						self.asked = map[int64]bool{}
+					}
+					self.asked[epoch.Epoch] = true
+					store.poke()
+				}
 				continue
 			}
 			if err != nil {

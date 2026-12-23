@@ -37,18 +37,27 @@ type programImportSetupTrack struct {
 	phase string
 	log   []ProgramImportLogLine
 	usage []ProgramImportUsage
+	// Called as each phase begins, nil for none.
+	entered func()
 }
 
 // Names the setup's *programImportSetupTrack in its context.
 type programImportTrackKey struct{}
 
+// Moves the setup to phase, and tells who follows it.
 func (self *programImportSetupTrack) enter(phase string) {
 	if self == nil {
 		return
 	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.phase = phase
+	entered := func() func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.phase = phase
+		return self.entered
+	}()
+	if entered != nil {
+		entered()
+	}
 }
 
 // Adds a line to the phase under way.

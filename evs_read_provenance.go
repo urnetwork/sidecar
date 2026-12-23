@@ -7,8 +7,9 @@
 //	fetch    a path read carries its version's statement and entry, never the push's sealed metadata, so the push's
 //	         record is read by its push id and version (evs_push_record.go) and checked against the statement the
 //	         read verified: one more round for a one-part push. Within one read each push is read once
-//	         (evsProvenanceReads), so a History whose versions share a push reads it once. Nothing evs stores or is
-//	         asked changes: the request is the one export and replay send (I-18)
+//	         (evsProvenanceReads), so a History whose versions share a push reads it once, and the client keeps each
+//	         answer it checked for the reads after it (evs_provenance_cache.go), never an unknown or a refused one. Nothing evs
+//	         stores or is asked changes: the request is the one export and replay send (I-18)
 //	open     the sealed metadata under manifest_g of the push's generation; one that does not open is tampering,
 //	         alarmed, and fails the read
 //	check    EvsCheckPushProvenance over the statement the read verified at its own pin, whose double signature
@@ -28,6 +29,7 @@ package sidecar
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -69,9 +71,17 @@ func (self *evsProvenanceReads) of(ctx context.Context, statement *EvsVerifiedSt
 	if read, ok := self.pushIdReads[pushId]; ok {
 		return read, nil
 	}
-	read, err := self.read(ctx, statement)
-	if err != nil {
-		return nil, err
+	client := self.repo.client
+	key := evsProvenanceKey{repoId: self.repo.repoId, refId: self.refId, statementSha256: sha256.Sum256(statement.Statement.Bytes)}
+	read := client.provenances.get(key)
+	if read == nil {
+		if read, err = self.read(ctx, statement); err != nil {
+			return nil, err
+		}
+		if read != nil && !read.Refused {
+			// a refused one is read again, and alarmed again, each time
+			client.provenances.put(key, read, client.settings.ProvenanceCacheCount)
+		}
 	}
 	self.pushIdReads[pushId] = read
 	return read, nil
@@ -80,7 +90,7 @@ func (self *evsProvenanceReads) of(ctx context.Context, statement *EvsVerifiedSt
 // One push's record read, opened and checked.
 func (self *evsProvenanceReads) read(ctx context.Context, statement *EvsVerifiedStatement) (*EvsPushProvenance, error) {
 	// its sealed metadata alone: a push in parts' changes stay on disk, never walked (owner decision 815)
-	content, err := self.repo.pushContentWalked(ctx, self.head, statement)
+	content, err := self.repo.pushContentElided(ctx, self.head, statement)
 	if errors.Is(err, ErrEvsObjectMissing) {
 		// evs keeps no record of the push to serve: unknown
 		return nil, nil

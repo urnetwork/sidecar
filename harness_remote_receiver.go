@@ -77,7 +77,8 @@ func (self *Harness) serveRemoteAttach(ctx context.Context, args *HarnessRemoteS
 			id := args.target
 			server.AllowHosts(func(ctx context.Context, link HarnessAttachLink, peer Id, target *Harness) error {
 				pool := self.hostPool()
-				if target != self || pool == nil || link != args.Link || peer != header.SidecarId ||
+				// a paired device takes no sample, whatever its link asks for (D-ACL-29)
+				if target != self || pool == nil || link != args.Link || peer != header.SidecarId || sshPairedLink(link) ||
 					args.Authorize(ctx, link, peer) != nil {
 					return ErrHarnessRpcRefused
 				}

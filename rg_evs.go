@@ -261,9 +261,9 @@ func (self *rgEvsRef) open(ctx context.Context, args *rgArgs, query *SearchQuery
 	if err := self.retainFrame(); err != nil {
 		return err
 	}
-	if !query.Empty() && self.coverage == "" {
+	if !query.Empty() && (self.coverage == "" || self.offline) {
 		if repo, ok := self.repo.Reader.(*EvsRepo); ok {
-			self.candidates = repo.rgIndexAt(ctx, self.ref, self.refId, self.head, query, self.repo.Remote.RefMode == "git")
+			self.candidates = repo.rgIndexAt(ctx, self.ref, self.refId, self.head, query, self.repo.Remote.RefMode == "git", self.offline)
 			if self.candidates != nil {
 				self.candidates.ahead = self.filesAfter
 			}
@@ -286,7 +286,13 @@ func (self *rgEvsRef) list(ctx context.Context, dir string) error {
 		return errRgWalkWithheld
 	}
 	args := &EvsReadArgs{RefName: self.ref, Path: name, Fresh: dir == ".", NoWait: true}
-	listing, err := self.repo.Reader.List(ctx, args)
+	listing, err := (*EvsListing)(nil), error(nil)
+	if repo, ok := self.repo.Reader.(*EvsRepo); ok && dir != "." && !self.offline {
+		listing = repo.listingKnownAt(self.refId, self.head, name)
+	}
+	if listing == nil {
+		listing, err = self.repo.Reader.List(ctx, args)
+	}
 	if _, offline := EvsHolderOfflineOf(err); offline && args.Fresh {
 		args.Fresh = false
 		listing, err = self.repo.Reader.List(ctx, args)
@@ -411,6 +417,11 @@ func (self *rgEvsDirectory) readFileCounted(ctx context.Context, name string, li
 	}
 	if !ref.repo.Allow(string(ref.ref), full) {
 		return rgWalkRead{}, errRgWalkWithheld
+	}
+	// A head that moved also takes the index from the search, so the next file may be one it would have ruled out: start
+	// over before a body is fetched for an answer that is dropped.
+	if err := ref.checkFrame(); err != nil {
+		return rgWalkRead{}, &rgWalkSourceError{cause: err}
 	}
 	sink := &rgEvsGuardedBuffer{harnessLimitedBuffer: harnessLimitedBuffer{limit: limit}, ref: ref, path: full}
 	info, err := ref.repo.Reader.ReadHead(ctx, &EvsReadArgs{RefName: ref.ref, Path: full, NoWait: true, MaxByteCount: limit, Provenance: true}, sink)

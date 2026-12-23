@@ -46,10 +46,23 @@ func (self *harnessAgent) remoteWait(ctx context.Context, call *HarnessCall, chi
 	if !settled {
 		return harnessAgentResult(out, HarnessToolTrusted)
 	}
+	defer child.takeBack(self)
+	out, origin := remoteChildEnd(ctx, child)
+	if origin == nil {
+		return harnessAgentResult(out, HarnessToolTrusted)
+	}
+	return harnessAgentResult(out, HarnessToolUntrusted)
+}
+
+// How a child on another host ended: its answer and the origin of its words, or why there is none, and no origin. Only
+// an answer that passes every check of the link is read; anything else is told in this host's own words.
+func remoteChildEnd(ctx context.Context, child harnessRemoteReference) (*harnessAgentOut, *HarnessOrigin) {
+	out := child.agentResult("settled")
 	origin, text, err := child.readAnswer(ctx, false)
 	if err != nil || origin == nil || origin.Kind != HarnessOriginRun || !origin.Tainted {
-		return nil, ErrHarnessAgentUnknown
+		out.StopReason, out.StopMessage = HarnessStopError, "its host returned no usable answer"
+		return out, nil
 	}
-	out.Status, out.StopReason, out.Message = "settled", HarnessStopEnded, text
-	return harnessAgentResult(out, HarnessToolUntrusted)
+	out.StopReason, out.Message = HarnessStopEnded, text
+	return out, origin
 }

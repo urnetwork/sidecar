@@ -306,7 +306,7 @@ func TestHarnessRunRecordsContextToolCallModelCall(t *testing.T) {
 	coverages, _ := world.record.ofKind(RecordKindCoverage)
 	coverage := harnessRecordBody(t, coverages[len(coverages)-1], &protocol.Coverage{})
 	if !slices.Contains(coverage.GetSources(), RecordCoverageSourceHarness) || coverage.GetHarness() != HarnessRunHarnessName ||
-		coverage.GetFirstSeq() == 0 || coverage.GetLastSeq() < coverage.GetFirstSeq() {
+		coverage.GetRulesVersion() != ScrubRulesVersion || coverage.GetFirstSeq() == 0 || coverage.GetLastSeq() < coverage.GetFirstSeq() {
 		t.Fatalf("the coverage: %v", coverage)
 	}
 }

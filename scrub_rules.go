@@ -14,7 +14,7 @@
 // Never a candidate: placeholders and templates, vendors' documented example keys, sidecar's own markers and
 // stand-ins, a generic value that is a UUID, and PEM blocks that hold no private key, which no rule matches.
 //
-// The rules are versioned: ScrubRulesVersion names the set, and each run's coverage may name it (§37.5's versions
+// The rules are versioned: ScrubRulesVersion names the set, and each run's coverage names it (§37.5's versions
 // row). The rescan a new version starts is scrub_review.go's.
 
 package sidecar
@@ -37,9 +37,9 @@ const (
 	ScrubClassPii     ScrubClass = "pii"
 )
 
-// The version of the rule set: 2 since §37.5's generic kinds, decoding and pairs joined §16.7's subset. A version
-// number.
-const ScrubRulesVersion = 2
+// The version of the rule set: 2 since §37.5's generic kinds, decoding and pairs joined §16.7's subset, 3 since a known
+// token ends at the mark or bracket prose puts after it. A version number.
+const ScrubRulesVersion = 3
 
 // The rule ids the redactor writes beside the rules' own. Format values.
 const (
@@ -109,7 +109,8 @@ var scrubGenericRules = []*redactRule{
 		keywords: []string{"authorization", "bearer"},
 		pattern: "(?i)(?:\\bauthorization[\"']?\\s*[:=]\\s*[\"']?(?:bearer|basic|token|digest)\\s+|\\bbearer\\s+)" +
 			"([A-Za-z0-9._~+/-]{8,}=*)",
-		entropy: 3,
+		entropy:     3,
+		sentenceEnd: true,
 	},
 	// a session cookie's value, which holds no backslash (RFC 6265): in JSON text one opens an escape after it
 	{
@@ -126,6 +127,8 @@ var scrubGenericRules = []*redactRule{
 		class:    ScrubClassGeneric,
 		keywords: []string{"signature", "sig=", "security-token"},
 		pattern:  "(?i)[?&](?:x-amz-signature|x-goog-signature|signature|sig|x-amz-security-token)=([A-Za-z0-9%._~+/=-]{16,})",
+
+		sentenceEnd: true,
 	},
 	// a secret in a query string, which holds no backslash either
 	{
@@ -134,7 +137,8 @@ var scrubGenericRules = []*redactRule{
 		keywords: []string{"token=", "key=", "secret=", "password=", "passwd=", "pwd=", "auth="},
 		pattern: "(?i)[?&](?:access_token|refresh_token|id_token|api_key|apikey|api-key|token|auth|key|secret|" +
 			"client_secret|password|passwd|pwd)=((?:[^&#\\s\"'<>\\\\]|\\\\/){8,})",
-		entropy: 3,
+		entropy:     3,
+		sentenceEnd: true,
 	},
 	// a connection string's password: Password=...; or Pwd=...;
 	{

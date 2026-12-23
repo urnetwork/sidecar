@@ -15,25 +15,13 @@ import (
 	"io"
 	"slices"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 )
 
 const programImportSetupsDirectory = "program-import-setups"
 
-// The bounds of the kept setups.
-type ProgramImportSetupSettings struct {
-	// The most kept, the newest ones, and for how long. A failed one past either has no page any more.
-	RecordMaxCount int
-	RecordTimeout  time.Duration
-	// The most bytes one takes.
-	RecordMaxByteCount int64
-}
-
-// The defaults: readings, each a page's worth.
-func DefaultProgramImportSetupSettings() *ProgramImportSetupSettings {
-	return &ProgramImportSetupSettings{RecordMaxCount: 64, RecordTimeout: 30 * 24 * time.Hour, RecordMaxByteCount: 1 << 20}
-}
-
-// One setup that ended.
+// One setup that ended, or one that began: a device that goes away in the middle of it finds it here.
 type programImportSetupRecord struct {
 	Revision  Id                      `json:"revision"`
 	NetworkId Id                      `json:"network_id"`
@@ -42,8 +30,10 @@ type programImportSetupRecord struct {
 	Reference *ProgramImportReference `json:"reference"`
 	Offer     ProgramImportOffer      `json:"offer"`
 	// Empty for an installed one, whose reference then names its enclave and snapshot.
-	Failure   string                 `json:"failure,omitempty"`
-	Reason    string                 `json:"reason,omitempty"`
+	Failure string `json:"failure,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+	// The step it was in, empty once it ended.
+	Step      string                 `json:"step,omitempty"`
 	Log       []ProgramImportLogLine `json:"log,omitempty"`
 	Usage     []ProgramImportUsage   `json:"usage,omitempty"`
 	EndMillis int64                  `json:"end_millis"`
@@ -59,6 +49,15 @@ type programImportSetupRun struct {
 
 var _ programImportSetupHost = (*programImportOwner)(nil)
 
+// The setups' settings, the defaults where the host gave none.
+func (self *programImportOwner) setupSettings() *ProgramImportSetupSettings {
+	if self.settings != nil && self.settings.ImportSetups != nil {
+		return self.settings.ImportSetups
+	}
+	return DefaultProgramImportSetupSettings()
+}
+
+// Where this device keeps a record of each setup.
 func (self *programImportOwner) setupRecords() (SidecarStore, error) {
 	if self.member == nil || self.member.LocalStore() == nil {
 		return nil, ErrProgramImportUnavailable
@@ -84,7 +83,7 @@ func (self *programImportOwner) setupRecord(store SidecarStore, file string) (*p
 		return nil, err
 	}
 	defer in.Close()
-	limit := DefaultProgramImportSetupSettings().RecordMaxByteCount
+	limit := self.setupSettings().RecordMaxByteCount
 	raw, err := io.ReadAll(io.LimitReader(in, limit+1))
 	if err != nil {
 		return nil, err
@@ -108,7 +107,7 @@ func (self *programImportOwner) keptSetups() ([]*programImportSetupRecord, error
 	if err != nil {
 		return nil, err
 	}
-	settings, now := DefaultProgramImportSetupSettings(), self.importClock().Now()
+	settings, now := self.setupSettings(), self.importClock().Now()
 	records := []*programImportSetupRecord{}
 	for _, entry := range entries {
 		record, err := self.setupRecord(store, entry.Name)
@@ -154,7 +153,7 @@ func (self *programImportOwner) keepSetup(record *programImportSetupRecord) erro
 	if err != nil {
 		return err
 	}
-	for len(records) > DefaultProgramImportSetupSettings().RecordMaxCount {
+	for len(records) > self.setupSettings().RecordMaxCount {
 		if err := store.Remove(self.setupRecordName(records[0].Reference.Name)); err != nil {
 			return err
 		}
@@ -169,46 +168,105 @@ func (self *programImportOwner) followImportSetup(reference *ProgramImportRefere
 	if self.live != nil {
 		self.live.followSetup(run)
 	}
+	keep := func(record *programImportSetupRecord) {
+		if err := self.keepSetup(record); err != nil && self.member.log != nil {
+			self.member.log.Infof("[import] a setup's log was not kept: %v", err)
+		}
+	}
+	record := func() *programImportSetupRecord {
+		step, log, usage := track.read()
+		return &programImportSetupRecord{
+			Revision: run.id, NetworkId: self.networkId, DeviceId: self.deviceId, VaultId: self.scope.vaultId,
+			Reference: run.reference, Offer: run.offer, Step: step, Log: log, Usage: usage, EndMillis: self.importClock().Now().UnixMilli(),
+		}
+	}
+	if !replaces {
+		track.entered = func() { keep(record()) }
+	}
 	return func(ctx context.Context, state *ProgramImportProgress, err error) {
 		if self.live != nil {
 			defer self.live.endSetup(run)
 		}
-		step, log, usage := track.read()
+		record := record()
+		step := record.Step
 		if step == "" || replaces && err != nil {
 			// refused before anything was approved, so nothing of it is left to look for; or the installed import runs on
 			// as before, its own log with it
 			return
 		}
-		record := &programImportSetupRecord{
-			Revision: run.id, NetworkId: self.networkId, DeviceId: self.deviceId, VaultId: self.scope.vaultId,
-			Reference: run.reference, Offer: run.offer, Log: log, Usage: usage, EndMillis: self.importClock().Now().UnixMilli(),
-		}
+		record.Step = ""
 		if err == nil && state != nil && state.Reference != nil {
 			record.Reference = state.Reference.clone()
 		} else {
 			record.Failure, record.Reason = importSetupFailure(step, err)
 			if state != nil && state.rollback != nil {
-				record.Log = append(record.Log, ProgramImportLogLine{Phase: step, Text: "Its enclave could not be ended and may still run. Stop it under Enclaves."})
+				record.Log = append(record.Log, ProgramImportLogLine{Phase: step, Text: "Its enclave could not be ended yet and may still run. This device keeps trying, and you can stop it under Enclaves."})
 			}
 		}
-		if err := self.keepSetup(record); err != nil && self.member.log != nil {
-			self.member.log.Infof("[import] a setup's log was not kept: %v", err)
-		}
+		keep(record)
 	}
 }
 
+// The kept setups that began on this device and never ended, since it went away in the middle of them.
+func (self *programImportOwner) openSetups() ([]*programImportSetupRecord, error) {
+	records, err := self.keptSetups()
+	if err != nil {
+		return nil, err
+	}
+	running := map[Id]bool{}
+	for _, run := range self.live.runningSetups() {
+		running[run.id] = true
+	}
+	return slices.DeleteFunc(records, func(record *programImportSetupRecord) bool { return record.Step == "" || running[record.Revision] }), nil
+}
+
+// Ends the open setups as they ended: one of items holds what was installed, and every other failed. Call it with the
+// turn held, so none of them can still become one of items.
+func (self *programImportOwner) settleSetups(items []*ProgramImportProgress) error {
+	records, err := self.openSetups()
+	if err != nil {
+		return err
+	}
+	for _, record := range records {
+		i := slices.IndexFunc(items, func(item *ProgramImportProgress) bool {
+			return item.Reference.Name == record.Reference.Name && proto.Equal(item.Reference.detail(), record.Reference.detail())
+		})
+		if 0 <= i {
+			record.Reference = items[i].Reference.clone()
+		} else {
+			record.Failure, record.Reason = record.ended()
+		}
+		record.Step = ""
+		if err := self.keepSetup(record); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Why it failed: as it says itself, or, of one that never ended, that this device went away in its step.
+func (self *programImportSetupRecord) ended() (string, string) {
+	if self.Step == "" {
+		return self.Failure, self.Reason
+	}
+	return importSetupFailure(self.Step, context.Canceled)
+}
+
+// Lists a setup as under way on this device.
 func (self *programImportLiveRegistry) followSetup(run *programImportSetupRun) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.setups = append(self.setups, run)
 }
 
+// Takes a setup off the list.
 func (self *programImportLiveRegistry) endSetup(run *programImportSetupRun) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.setups = slices.DeleteFunc(self.setups, func(held *programImportSetupRun) bool { return held == run })
 }
 
+// The setups under way, in the order they were asked for.
 func (self *programImportLiveRegistry) runningSetups() []*programImportSetupRun {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -234,6 +292,8 @@ func importSetupFailure(step string, err error) (string, string) {
 		return code, fmt.Sprintf("It ran past its %d minutes.", int(DefaultProgramImportSettings().SetupTimeout.Minutes()))
 	case errors.Is(err, ErrProgramImportSnapshotSize):
 		return code, "The installed import is too large to keep."
+	case errors.Is(err, ErrProgramImportLink):
+		return code, "One of its settings links to a folder that a start empties or a turn changes, so nothing could check it later."
 	case errors.Is(err, ErrProgramImportNoDriver):
 		return code, "This enclave's release cannot run an import's harness."
 	case errors.Is(err, ErrProgramImportBudget):
@@ -280,11 +340,12 @@ func (self *programImportOwner) setupViews(name string) ([]*programImportSetupVi
 	}
 	failed := []*programImportSetupView{}
 	for _, record := range records {
-		if record.Failure == "" || name != "" && record.Reference.Name != name || running[record.Reference.Name] {
+		failure, reason := record.ended()
+		if failure == "" || name != "" && record.Reference.Name != name || running[record.Reference.Name] {
 			continue
 		}
 		failed = append(failed, &programImportSetupView{
-			revision: record.Revision, reference: record.Reference, offer: record.Offer, phase: "failed", failure: record.Failure, reason: record.Reason,
+			revision: record.Revision, reference: record.Reference, offer: record.Offer, phase: "failed", failure: failure, reason: reason,
 			log: record.Log, usage: record.Usage,
 		})
 	}
@@ -298,7 +359,7 @@ func (self *programImportOwner) installedSetup(ctx context.Context, reference *P
 		return nil, nil
 	}
 	record, err := self.setupRecord(store, self.setupRecordName(reference.Name))
-	if err != nil || record == nil || record.Failure != "" || record.Reference.Enclave != reference.Enclave || record.Reference.Snapshot != reference.Snapshot {
+	if err != nil || record == nil || record.Failure != "" || record.Step != "" || record.Reference.Enclave != reference.Enclave || record.Reference.Snapshot != reference.Snapshot {
 		return nil, nil
 	}
 	return record.Log, record.Usage

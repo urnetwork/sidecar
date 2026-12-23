@@ -130,10 +130,11 @@ func (self *Sidecar) supportStoreScopeWith(networkId Id, prior *supportStoreScop
 	if instance == nil || instance.ctx == nil || self.ctx == nil || networkId == (Id{}) {
 		return supportStoreScope{}, nil, ErrSupportUnavailable
 	}
-	if !self.enrollLock.TryLock() {
+	unlock, held := self.tryEnrollCheck()
+	if held != nil {
 		return supportStoreScope{}, nil, errSupportScopeBusy
 	}
-	defer self.enrollLock.Unlock()
+	defer unlock()
 	// A write can reach the backend before its new network row or keychain records are published in memory.
 	if !instance.operationLock.TryLock() {
 		return supportStoreScope{}, nil, errSupportScopeBusy

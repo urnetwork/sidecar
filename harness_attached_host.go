@@ -104,6 +104,8 @@ type AttachedHarnessHost struct {
 	// The runs whose sessions are over and whose threads do not say so yet, and the timer of the next try.
 	ended     []*attachedEndedRun
 	endedStop func() bool
+	// Those of the last vault the host published in, nil before the first.
+	settings *SkillSettings
 }
 
 // No gateway grant or active run handle may offer models as the person's
@@ -393,6 +395,7 @@ func (self *AttachedHarnessHost) publish(ctx context.Context) error {
 		}
 		return err
 	}
+	self.settings = vault.agents.settings
 	// What the device offers is not its caller's, whose process may have gone:
 	// a session that ended is withdrawn by then too, and no other with it.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), vault.agents.settings.Attached.WatchTimeout)

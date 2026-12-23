@@ -34,10 +34,11 @@ func (self *templateHealthOrigin) validHeads() bool {
 
 // Resolve the complete authenticated writer set independently from the
 // stored observation. This includes surviving chains of former writers.
-func templateHealthWriters(log *recordReadLog, auth RecordAuthView) (map[Id]bool, error) {
+// pins are every writer's, as viewPinned reads them.
+func templateHealthWriters(log *recordReadLog, pins *recordPins, auth RecordAuthView) (map[Id]bool, error) {
 	config, ok := auth.(*configRecordAuth)
 	if !ok || config == nil || config.state == nil || log == nil || !log.complete ||
-		!programDefinitionChainsComplete(log) || log.pinIndex != nil && log.pinIndex.retainedGap {
+		!programDefinitionChainsComplete(log, pins) || log.pinIndex != nil && log.pinIndex.retainedGap {
 		return nil, ErrProgramStandingHistoryUnproved
 	}
 	writers := map[Id]bool{}
@@ -46,7 +47,7 @@ func templateHealthWriters(log *recordReadLog, auth RecordAuthView) (map[Id]bool
 			writers[id] = true
 		}
 	}
-	for id, pin := range log.pins.writerHeads {
+	for id, pin := range pins.writerHeads {
 		if pin.Seq == 0 {
 			continue
 		}
@@ -63,15 +64,15 @@ func templateHealthWriters(log *recordReadLog, auth RecordAuthView) (map[Id]bool
 }
 
 // At append capture every signed head in one synchronized reader view.
-func templateHealthHeads(log *recordReadLog, auth RecordAuthView) ([]templateHealthHead, error) {
-	writers, err := templateHealthWriters(log, auth)
+func templateHealthHeads(log *recordReadLog, pins *recordPins, auth RecordAuthView) ([]templateHealthHead, error) {
+	writers, err := templateHealthWriters(log, pins, auth)
 	if err != nil {
 		return nil, err
 	}
 	ids := slices.SortedFunc(maps.Keys(writers), func(a, b Id) int { return a.Cmp(b) })
 	var heads []templateHealthHead
 	for _, id := range ids {
-		head := log.pins.writerHeads[id]
+		head := pins.writerHeads[id]
 		heads = append(heads, templateHealthHead{WriterId: id, Sequence: head.Seq, Leaf: head.Leaf})
 	}
 	return heads, nil

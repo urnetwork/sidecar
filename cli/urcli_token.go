@@ -73,14 +73,18 @@ type urcliSettings struct {
 	CommandAttemptCount int
 	// The longest answer read from the issuer or the api: 64 KiB.
 	ResponseMaxByteCount int64
+	// The longest answer to a command that only reads, a page of a directory, a log or a compute view: 2 MiB, half of
+	// what one request to the daemon holds.
+	ReadResponseMaxByteCount int64
 }
 
 func defaultUrcliSettings() *urcliSettings {
 	return &urcliSettings{
-		CallbackTimeout:      10 * time.Minute,
-		RequestTimeout:       30 * time.Second,
-		CommandAttemptCount:  3,
-		ResponseMaxByteCount: 64 * 1024,
+		CallbackTimeout:          10 * time.Minute,
+		RequestTimeout:           30 * time.Second,
+		CommandAttemptCount:      3,
+		ResponseMaxByteCount:     64 * 1024,
+		ReadResponseMaxByteCount: 2 * 1024 * 1024,
 	}
 }
 
@@ -192,12 +196,17 @@ func (self *urcliHttpError) Error() string {
 // Reads one answer within the bound: its body on 2xx, else an urcliHttpError with the OAuth error code if it has
 // one.
 func (self *urcliEnv) readResponse(response *http.Response) ([]byte, error) {
+	return self.readResponseWithin(response, self.settings.ResponseMaxByteCount)
+}
+
+// readResponse with maxByteCount as its bound.
+func (self *urcliEnv) readResponseWithin(response *http.Response, maxByteCount int64) ([]byte, error) {
 	defer response.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(response.Body, self.settings.ResponseMaxByteCount+1))
+	body, err := io.ReadAll(io.LimitReader(response.Body, maxByteCount+1))
 	if err != nil {
 		return nil, err
 	}
-	if self.settings.ResponseMaxByteCount < int64(len(body)) {
+	if maxByteCount < int64(len(body)) {
 		return nil, errors.New("ur-cli: an answer past its bound")
 	}
 	if response.StatusCode < 200 || 300 <= response.StatusCode {
@@ -444,6 +453,9 @@ func urcliRunCommand(ctx context.Context, env *urcliEnv, grant *urcliAdminGrant)
 			response, err := env.httpClient.Do(request)
 			if err != nil {
 				return nil, err
+			}
+			if grant.command.Method == http.MethodGet {
+				return env.readResponseWithin(response, env.settings.ReadResponseMaxByteCount)
 			}
 			return env.readResponse(response)
 		}()

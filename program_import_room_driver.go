@@ -55,6 +55,7 @@ type programImportRoomStart struct {
 	Environment map[string]string `json:"environment,omitempty"`
 }
 
+// Whether every field names something a room can start.
 func (self *programImportRoomStart) valid() bool {
 	return self != nil && isDnsLowerLdhLabel(self.Name) && (self.Harness == "claude" || self.Harness == "codex") && self.Model != "" && self.Workspace == programImportWorkspace
 }

@@ -5,8 +5,14 @@
 //
 //	idle       an import with no turn and nobody attached for its idle stop is stopped, its person's own standing choice,
 //	           which their Get approved
+//	spent      an import whose month's spend reached its budget is stopped, in a turn or between two: its machine draws on
+//	           the budget while it only runs, and a turn asks only as it starts and before each call it pays for
 //	started    an import whose enclave runs with nothing in it yet, because a keeper, another device or a run its person
 //	           said yes to started it, gets its snapshot back, as a wake on this device does
+//	left       what a setup, an update or a removal left behind when this device went away in the middle of it is ended
+//	           (program_import_recover.go)
+//	asked      a pull request the person's card asks for, which no process of this device waits for any more or could not
+//	           deliver, is waited for again (program_import_pull_wait.go)
 //	linked     an import whose link to this device ended, as this device restarts, gets a new one, without which it
 //	           starts no turn
 //	ended      an import whose harness ended by itself is stopped, and its page says so, with Retry
@@ -25,21 +31,6 @@ import (
 
 const programImportKeeperComponent = "program-import-keeper"
 
-// The bounds of the keeper.
-type ProgramImportKeeperSettings struct {
-	// The pause between two passes over this device's imports, so an idle stop comes at most this much late.
-	CheckInterval time.Duration
-	// The pause while an import's enclave starts, so it gets its snapshot back as soon as it can take it.
-	WakingInterval time.Duration
-	// The most one import's checks take beside a restore, which has a bound of its own.
-	CheckTimeout time.Duration
-}
-
-// The defaults: a minute, small beside the least idle stop, five.
-func DefaultProgramImportKeeperSettings() *ProgramImportKeeperSettings {
-	return &ProgramImportKeeperSettings{CheckInterval: time.Minute, WakingInterval: 5 * time.Second, CheckTimeout: time.Minute}
-}
-
 // One per Sidecar. It runs only on a device that can launch enclaves.
 type programImportKeeper struct {
 	device   *Sidecar
@@ -51,12 +42,18 @@ type programImportKeeper struct {
 	looks chan struct{}
 }
 
+// Registers the keeper with the compute components.
 func init() {
 	registerComputeComponent(programImportKeeperComponent, newProgramImportKeeper, (*programImportKeeper).close)
 }
 
+// The keeper of device, at work at once where the device can launch enclaves.
 func newProgramImportKeeper(device *Sidecar) (*programImportKeeper, error) {
-	self := &programImportKeeper{device: device, settings: *DefaultProgramImportKeeperSettings(), looks: make(chan struct{}, 1)}
+	keeper := DefaultProgramImportKeeperSettings()
+	if settings := device.settings; settings != nil && settings.Program != nil && settings.Program.ImportKeeper != nil {
+		keeper = settings.Program.ImportKeeper
+	}
+	self := &programImportKeeper{device: device, settings: *keeper, looks: make(chan struct{}, 1)}
 	self.ctx, self.cancel = context.WithCancel(device.ctx)
 	if settings := device.settings; settings != nil && settings.Enclave != nil && settings.Enclave.Client != nil && settings.Enclave.Client.Provision != nil {
 		self.running.Go(self.run)
@@ -64,11 +61,13 @@ func newProgramImportKeeper(device *Sidecar) (*programImportKeeper, error) {
 	return self, nil
 }
 
+// Ends the keeper, and waits for a pass under way.
 func (self *programImportKeeper) close() {
 	self.cancel()
 	self.running.Wait()
 }
 
+// Looks after the device's imports every CheckInterval, and at once when asked, until close.
 func (self *programImportKeeper) run() {
 	pause := self.settings.CheckInterval
 	for {
@@ -111,7 +110,8 @@ func (self *programImportKeeper) any() bool {
 	return err == nil && 0 < len(entries)
 }
 
-// This device's owner of imports and those it installed itself, none where it hosts none or held none.
+// This device's owner of imports and every import of its person's, none where it hosts none or held none. One that another
+// device installed, which that device looks after, has no installedEntryId.
 func (self *programImportKeeper) installed(ctx context.Context) (*programImportOwner, []*ProgramImportProgress, error) {
 	if !self.any() {
 		return nil, nil, nil
@@ -129,8 +129,6 @@ func (self *programImportKeeper) installed(ctx context.Context) (*programImportO
 	if err != nil {
 		return nil, nil, err
 	}
-	// what another device installed, that device looks after
-	items = slices.DeleteFunc(slices.Clone(items), func(item *ProgramImportProgress) bool { return item.installedEntryId == (Id{}) })
 	return owner, items, nil
 }
 
@@ -141,12 +139,19 @@ func (self *programImportKeeper) pass(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	var failures []error
+	if owner == nil {
+		return false, nil
+	}
+	failures := []error{owner.recoverImports(ctx, items, self.settings.CheckTimeout)}
 	waking := false
 	for _, item := range items {
+		if item.installedEntryId == (Id{}) {
+			continue
+		}
 		starts, err := owner.keepImport(ctx, item, self.settings.CheckTimeout)
 		waking, failures = waking || starts, append(failures, err)
 	}
+	failures = append(failures, owner.resumePulls(ctx, items, &self.settings, owner.resumePull))
 	return waking, errors.Join(failures...)
 }
 
@@ -165,7 +170,7 @@ func (self *programImportKeeper) stoppedImport(ctx context.Context, enclave *Age
 		return ""
 	}
 	for _, item := range items {
-		if !item.Reference.runsIn(enclave) {
+		if item.installedEntryId == (Id{}) || !item.Reference.runsIn(enclave) {
 			continue
 		}
 		state, _, err := owner.keptState(ctx, item)
@@ -186,6 +191,9 @@ func (self *programImportOwner) keepImport(ctx context.Context, receipt *Program
 		return false, err
 	}
 	observed := facts.observation
+	if self.live.claimed(receipt.programId) {
+		return false, self.settleStart(checkCtx, receipt)
+	}
 	switch {
 	case state.binding.Phase == "waking" && observed.fresh:
 		return false, self.resumeImport(ctx, state.binding)
@@ -202,10 +210,10 @@ func (self *programImportOwner) keepImport(ctx context.Context, receipt *Program
 			return false, err
 		}
 	}
-	if !observed.idleFor(receipt.Reference) {
-		return false, nil
+	if observed.idleFor(receipt.Reference) {
+		return false, self.stopIdleImport(checkCtx, state.binding)
 	}
-	return false, self.stopIdleImport(checkCtx, state.binding)
+	return false, self.stopSpentImport(checkCtx, state.binding, receipt)
 }
 
 // Whether its harness ended in an enclave that still runs, the one failure the device itself stops an import for. One
@@ -243,6 +251,18 @@ func (self *programImportOwner) stopIdleImport(ctx context.Context, b programImp
 	})
 }
 
+// Stops an import whose month's spend has reached its budget, unless its person raised that meanwhile.
+func (self *programImportOwner) stopSpentImport(ctx context.Context, b programImportBinding, receipt *ProgramImportProgress) error {
+	_, budget, err := self.importBudget(ctx, receipt)
+	if err != nil || !budget.reached() {
+		return err
+	}
+	return self.stopImportWhile(ctx, b, func(receipt *ProgramImportProgress) bool {
+		_, budget, err := self.importBudget(ctx, receipt)
+		return err == nil && budget.reached()
+	})
+}
+
 // Puts an import back into an enclave that something else than this device's own wake started.
 func (self *programImportOwner) resumeImport(ctx context.Context, b programImportBinding) error {
 	if !self.live.mutation.TryLock() {
@@ -257,6 +277,21 @@ func (self *programImportOwner) resumeImport(ctx context.Context, b programImpor
 		return nil
 	}
 	return self.restoreStarted(ctx, b, facts.lifecycle, receipt, facts.target)
+}
+
+// Looks at an import whose start or stop is claimed: where its start was lost on the way, its person may start it again.
+func (self *programImportOwner) settleStart(ctx context.Context, receipt *ProgramImportProgress) error {
+	if !self.live.mutation.TryLock() {
+		// it is under way
+		return nil
+	}
+	defer self.live.mutation.Unlock()
+	state, facts, err := self.keptState(ctx, receipt)
+	if err != nil {
+		return err
+	}
+	self.live.settleStart(state, facts.card.CanStart)
+	return nil
 }
 
 // Binds a ready import's runtime to this process again.

@@ -613,6 +613,8 @@ type harnessSidecarThreads struct {
 	templatesRevision uint64
 }
 
+var _ threadArrivals = (*harnessSidecarThreads)(nil)
+
 // The Sidecar's threads under settings, nil taking the defaults, by the Harness's clock.
 func newHarnessSidecarThreads(sidecar *Sidecar, settings *ThreadSettings, clock Clock) *harnessSidecarThreads {
 	return &harnessSidecarThreads{sidecar: sidecar, settings: threadSettingsOr(settings), clock: clock, hosts: newThreadHosts(sidecar)}
@@ -697,6 +699,19 @@ func (self *harnessSidecarThreads) AddListener(listener func(*ThreadVersion)) fu
 	}
 	self.listeners = append(self.listeners, listener)
 	return func() {}
+}
+
+// See threadArrivals.
+func (self *harnessSidecarThreads) threadArrivals(arrived func()) (func(), error) {
+	store, err := self.opened()
+	if err != nil {
+		return nil, err
+	}
+	log, ok := store.log.(*threadRecordLog)
+	if !ok {
+		return nil, ErrThreadVaultUnavailable
+	}
+	return log.arrivals(arrived)
 }
 
 // The thread settings the store opens with.

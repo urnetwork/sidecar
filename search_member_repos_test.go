@@ -274,4 +274,20 @@ func TestMemberSearchReadsTheMailTableAgain(t *testing.T) {
 	if source.heldMail(mailboxId) == nil {
 		t.Fatal("a search that names the mailbox did not wait for its table")
 	}
+	join.Invalidate()
+	search.refreshMail(ctx, nil)
+	if source.heldMail(mailboxId) == nil {
+		t.Fatal("a search of everything did not wait for the mail table")
+	}
+	// a read that has waited for the store as long as a search may holds no later search of everything up
+	join.Invalidate()
+	func() {
+		source.host.mailSyncLock.Lock()
+		defer source.host.mailSyncLock.Unlock()
+		source.host.mailSynced, source.host.mailSyncStartedAt = make(chan struct{}), search.clock.Now().Add(-time.Minute)
+	}()
+	search.refreshMail(withSearchSyncWait(t.Context(), search.clock, time.Second), nil)
+	if source.heldMail(mailboxId) != nil {
+		t.Fatal("the mail table was read while another read of it ran")
+	}
 }

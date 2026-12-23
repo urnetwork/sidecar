@@ -14,9 +14,16 @@ import (
 func TestHarnessWeakWriterSavesItsBranch(t *testing.T) {
 	settings := DefaultHarnessSettings()
 	settings.SmallToolNames = []string{harnessToolUr, "read"}
-	world := newHarnessStrengthTestWorldWith(t, settings, map[string]*HarnessToolSpec{
-		harnessToolUr: harnessToolSpecs[harnessToolUr], HarnessToolGit: harnessToolSpecs[HarnessToolGit]})
 	clientId := NewId()
+	// the registered tool is off without a network, which this Harness has none of; it commits by this client
+	git := *harnessToolSpecs[HarnessToolGit]
+	git.New = func(harness *Harness) (HarnessTool, error) {
+		tool := NewGitTool(harness, nil)
+		tool.clientOf = func() *Id { return &clientId }
+		return tool, nil
+	}
+	world := newHarnessStrengthTestWorldWith(t, settings, map[string]*HarnessToolSpec{
+		harnessToolUr: harnessToolSpecs[harnessToolUr], HarnessToolGit: &git})
 	for _, row := range []struct {
 		name  string
 		tools []string
@@ -32,8 +39,6 @@ func TestHarnessWeakWriterSavesItsBranch(t *testing.T) {
 		if _, _, declared := child.toolSet.tool(HarnessToolGit); declared {
 			t.Fatal("a weak child declares git from the start")
 		}
-		native, _, _ := child.harness.tools.Tool(HarnessToolGit, child.profile)
-		native.(*GitTool).clientOf = func() *Id { return &clientId }
 		repo := newGitTestToolWorld(t, nil)
 		repo.run, repo.workspace = child.run, child.workspace
 		repo.git("-C", "repo", "init")

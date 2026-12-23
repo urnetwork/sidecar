@@ -55,6 +55,9 @@ type PrivacyCaptureSettings struct {
 	// How many items a scan reads at once, each on a processor of its own: at most 8, for the views of each are held while
 	// it is read.
 	ScanItemConcurrency int
+	// How many bytes the items a scan reads at once may have together, a stream counted as the most it keeps for its
+	// views unless its length is known: 128 MiB. A larger item is read alone.
+	ScanItemsByteCount int64
 }
 
 // A new instance on every call.
@@ -66,6 +69,7 @@ func DefaultPrivacyCaptureSettings() *PrivacyCaptureSettings {
 		PeerTextMaxByteCount: 4096,
 		ChunkByteCount:       1024,
 		ScanItemConcurrency:  min(runtime.GOMAXPROCS(0), 8),
+		ScanItemsByteCount:   128 * 1024 * 1024,
 	}
 }
 
@@ -145,6 +149,8 @@ type PrivacyItem struct {
 	Body []byte
 	// When set, read in place of Body: a large object streams through the scan.
 	Open func() (io.ReadCloser, error)
+	// About how long that stream is, for a scan's budget alone. 0 where nobody knows.
+	openByteCount int64
 	// When set, the body in place of Body (HoldChunks).
 	chunked *privacyChunkedBody
 }
@@ -562,26 +568,36 @@ func (self *PrivacyCapture) matchItems(items []*PrivacyItem) (findings []*Privac
 		}) || slices.ContainsFunc(credentialRules, func(rule *privacyCredentialRule) bool {
 			return finding.NeedleKind == privacyNeedleSecret && finding.Class == rule.class &&
 				strings.HasPrefix(finding.Needle, rule.kindPrefix) && strings.HasPrefix(finding.Source, rule.sourcePrefix) &&
-				(rule.says == nil || rule.says.Match(item.Body))
+				(rule.says == nil || rule.says.Match(item.heldBody()))
 		})
 	}
+	givenItems := items
+	items, itemAts := privacyDistinctItems(givenItems)
 	// the matcher is only read from here on; the findings keep the items' order
 	itemFindings := make([][]*PrivacyFinding, len(items))
 	var taken atomic.Int64
 	var scans sync.WaitGroup
+	budget := newPrivacyScanBudget(self.settings.ScanItemsByteCount)
 	for range min(max(1, self.settings.ScanItemConcurrency), len(items)) {
 		scans.Go(func() {
 			for at := int(taken.Add(1)) - 1; at < len(items); at = int(taken.Add(1)) - 1 {
 				if items[at].Class != PrivacyClassMx4Input {
-					itemFindings[at] = matcher.scanItem(items[at])
+					func() {
+						defer budget.take(matcher.itemByteCount(items[at]))()
+						itemFindings[at] = matcher.scanItem(items[at])
+					}()
 				}
 			}
 		})
 	}
 	scans.Wait()
-	for at, item := range items {
+	for i, item := range givenItems {
 		classItemCounts[item.Class] += 1
-		for _, finding := range itemFindings[at] {
+		for _, bodyFinding := range itemFindings[itemAts[i]] {
+			// under this item's own name, where the body was read for another
+			itemFinding := *bodyFinding
+			itemFinding.Class, itemFinding.Source = item.Class, item.Name
+			finding := &itemFinding
 			if !declared(item, finding) {
 				findings = append(findings, finding)
 			}

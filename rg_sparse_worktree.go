@@ -129,7 +129,7 @@ func (self *GitRepository) rgRuledOut(ctx context.Context, query *SearchQuery, p
 		if err != nil {
 			return nil, err
 		}
-		candidates := repo.rgIndexAt(ctx, nil, refId, head.Version, query, true)
+		candidates := repo.rgIndexAt(ctx, nil, refId, head.Version, query, true, false)
 		if candidates == nil {
 			continue
 		}

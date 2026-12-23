@@ -128,6 +128,12 @@ func (self *sshDeviceGrant) paired() bool {
 	return state == nil || configRowPaired(state.SidecarRow(self.source.Id)) || configRowPaired(state.SidecarRow(self.target))
 }
 
+// Whether the link joins two paired devices (sshDeviceGrant.paired).
+func sshPairedLink(link HarnessAttachLink) bool {
+	native, ok := link.(*sshDeviceLink)
+	return ok && native.grant != nil && native.grant.paired()
+}
+
 // Check the current config before dispatch and before returning data.
 // Pin the origin's signing key at authentication, before sharing this grant.
 func (self *sshDeviceGrant) verify() error {
@@ -241,16 +247,18 @@ type sshDeviceLink struct {
 	exchange   []byte
 	hostsOnly  bool
 	launchOnly bool
-	joinOnly   Id
-	grant      *sshDeviceGrant
-	channel    ssh.Channel
-	conn       net.Conn
-	header     HarnessAttachHeader
-	once       sync.Once
-	stop       func() bool
-	idle       time.Duration
-	read       atomic.Uint64
-	written    atomic.Uint64
+	// Set once the host took this link's one launch (sshDeviceRunFollow).
+	launched atomic.Bool
+	joinOnly Id
+	grant    *sshDeviceGrant
+	channel  ssh.Channel
+	conn     net.Conn
+	header   HarnessAttachHeader
+	once     sync.Once
+	stop     func() bool
+	idle     time.Duration
+	read     atomic.Uint64
+	written  atomic.Uint64
 	// A person's texts to a paired device (harness_remote_paired_text.go): the caller's signature over one text's
 	// digest, nil at the host, and the place of the last text sent or taken.
 	signText func(exchange []byte) (*bridge.Signed, error)

@@ -43,6 +43,7 @@ type harnessClaudeLink struct {
 	shown    bool
 }
 
+// A link to driven with no request waiting.
 func newHarnessClaudeLink(driven *HarnessDriven) *harnessClaudeLink {
 	return &harnessClaudeLink{driven: driven, waiting: map[string]chan *harnessClaudeResponse{}, streamed: map[string]bool{}}
 }
@@ -295,6 +296,7 @@ func (self *harnessClaudeLink) receive(line []byte) error {
 	return nil
 }
 
+// Hands a control response to the request that waits for it. One nobody waits for is dropped.
 func (self *harnessClaudeLink) answered(response *harnessClaudeResponse) {
 	if response == nil {
 		return

@@ -129,18 +129,17 @@ func (self *AttachedHarnessHost) forget(name string) {
 	if session == nil {
 		return
 	}
-	// The harness itself may be gone before its pipe is seen to close, and
-	// whoever notices first ends what it held.
-	if session.relay.Current != nil && !session.relay.Current() {
-		self.endTasks(context.Background(), session)
-	}
+	// Whoever notices first that the session is over ends what it held, whatever
+	// ended it: its harness gone, its claim lost, a policy that cannot be read or
+	// a transport that failed.
+	held := self.leaveTasks(session)
 	self.forgetFinish(name)
-	for id := range session.tasks {
-		self.release(session, id)
-	}
 	delete(self.sessions, name)
 	if session.claim != nil {
 		session.claim.lease.release()
+	}
+	if held {
+		self.tellLeft(context.Background())
 	}
 }
 

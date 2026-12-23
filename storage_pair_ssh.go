@@ -12,7 +12,10 @@
 //	reach     each reach form and its answer carry them again, so a key registered, replaced or revoked since is
 //	          learned at the next one; the statement that arrives stands in place of the last, a key of none among them
 //	kept      paired-ssh/<peer> in the core namespace, with the time it arrived; checked again as it is read, under the
-//	          key this island's row of the peer names, and good for Storage.Pairing.PairedSshKeyMaxAge after it arrived
+//	          key this island's row of the peer names, and good for Storage.Pairing.PairedSshKeyMaxAge after it arrived.
+//	          Of two statements the later issued stands, whichever came last, and one issued more than PairedIssuedSkew
+//	          ahead of this device's clock is passed over, since it would stand over every later one. One that cannot be
+//	          written stands in memory, so that a key revoked or replaced names its device no more
 //	ended     an unpairing on either side drops it at once, before either island's config says so
 //
 // It proves whose key a key is and opens nothing: the attach rule of the island that receives the session, both
@@ -49,6 +52,19 @@ type pairedSshRecord struct {
 	// signature once
 	public  []byte
 	parties *pairedStatementParties
+}
+
+// Whether statement, checked for parties, may stand in the record's place, by when each was issued, and whether both
+// hold the same key. Every one may where there is no record, or one of another identity or pairing.
+func (self *pairedSshRecord) yieldsTo(parties *pairedStatementParties, statement *bridge.PairedSshKey) (yields bool, sameKey bool) {
+	if self == nil {
+		return true, false
+	}
+	last, err := parties.sshKey(self.signed)
+	if err != nil {
+		return true, false
+	}
+	return last.GetIssuedMs() <= statement.GetIssuedMs(), bytes.Equal(last.GetSshPublicKey(), statement.GetSshPublicKey())
 }
 
 // The record's envelope.
@@ -104,9 +120,9 @@ func (self *islandPairingEngine) ownSshKey(peerId Id, peerKeySha256 [bridge.Sign
 	return signed
 }
 
-// Keeps the statement a paired peer's own stream brought, in place of the last. One that does not check, and none,
-// leave what is held as it is. filed says that this device filed the peer's admission just now, which its config may
-// not show yet; the key is read only once it does (pairedSshKeys).
+// Keeps the statement a paired peer's own stream brought, in place of the last. One that does not check, one issued
+// before the last, and none, leave what is held as it is. filed says that this device filed the peer's admission just
+// now, which its config may not show yet; the key is read only once it does (pairedSshKeys).
 func (self *islandPairingEngine) takeSshKey(peerId Id, peerKeySha256 [bridge.SigningKeyHashSize]byte, signed []byte, filed bool) {
 	if len(signed) == 0 || self.deps.keepSshKey == nil {
 		return
@@ -121,6 +137,10 @@ func (self *islandPairingEngine) takeSshKey(peerId Id, peerKeySha256 [bridge.Sig
 	}
 	held := self.heldSshKey(peerId)
 	now := self.deps.clock.Now()
+	settings := self.settings()
+	if now.Add(settings.PairedIssuedSkew).UnixMilli() < statement.GetIssuedMs() {
+		return
+	}
 	record := &pairedSshRecord{signed: bytes.Clone(signed), at: now, keptAt: now, public: statement.GetSshPublicKey(), parties: parties}
 	// under the journal's lock, which an unpairing holds while it drops the record, so none is kept after it
 	self.deps.journalLock.Lock()
@@ -132,13 +152,25 @@ func (self *islandPairingEngine) takeSshKey(peerId Id, peerKeySha256 [bridge.Sig
 	if self.ctx.Err() != nil || refused || !filed && (!admission.standing || admission.identityKeySha256 != peerKeySha256) {
 		return
 	}
-	if held != nil && now.Sub(held.keptAt) < self.settings().PairedSshKeyKeepInterval {
-		if last, err := parties.sshKey(held.signed); err == nil && bytes.Equal(last.GetSshPublicKey(), statement.GetSshPublicKey()) {
-			record.keptAt = held.keptAt
-		}
+	self.stateLock.Lock()
+	if last := self.sshKeys[peerId]; last != nil {
+		// another exchange with the peer may have ended since the read above
+		held = last
 	}
-	if record.keptAt.Equal(now) && self.deps.keepSshKey(peerId, record.encode()) != nil {
+	self.stateLock.Unlock()
+	yields, sameKey := held.yieldsTo(parties, statement)
+	if !yields {
 		return
+	}
+	if sameKey && now.Sub(held.keptAt) < settings.PairedSshKeyKeepInterval {
+		record.keptAt = held.keptAt
+	} else if self.deps.keepSshKey(peerId, record.encode()) != nil {
+		// taken all the same, and written at the next exchange; the record before it goes, so a restart brings no key back
+		// that the peer replaced or revoked
+		record.keptAt = time.Time{}
+		if !sameKey && self.deps.dropSshKey != nil {
+			self.deps.dropSshKey(peerId)
+		}
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -148,18 +180,19 @@ func (self *islandPairingEngine) takeSshKey(peerId Id, peerKeySha256 [bridge.Sig
 	self.sshKeys[peerId] = record
 }
 
-// Forgets an unpaired peer's key, once the peer is refused here. A record that cannot be dropped names no key while the
-// peer is refused, and none once its row is revoked.
-func (self *islandPairingEngine) forgetSshKey(peerId Id) {
+// Forgets what an unpaired peer stated, its key and its last reach, once the peer is refused here. A record that cannot
+// be dropped names no key while the peer is refused, and none once its row is revoked.
+func (self *islandPairingEngine) forgetStated(peerId Id) {
 	self.deps.journalLock.Lock()
 	defer self.deps.journalLock.Unlock()
-	self.forgetSshKeyWithJournal(peerId)
+	self.forgetStatedWithJournal(peerId)
 }
 
-// See forgetSshKey; the caller holds the journal's lock.
-func (self *islandPairingEngine) forgetSshKeyWithJournal(peerId Id) {
+// See forgetStated; the caller holds the journal's lock.
+func (self *islandPairingEngine) forgetStatedWithJournal(peerId Id) {
 	self.stateLock.Lock()
 	delete(self.sshKeys, peerId)
+	delete(self.reaches, peerId)
 	self.stateLock.Unlock()
 	if self.deps.dropSshKey != nil {
 		self.deps.dropSshKey(peerId)

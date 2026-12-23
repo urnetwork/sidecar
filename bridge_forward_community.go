@@ -582,6 +582,26 @@ func (self *ForwarderCommunity) Community() bool {
 	return self.mode == forwarderCommunityModeOn
 }
 
+// Whether api's last answer kept, for the log store's records follow, is that the network's own devices hold it (the
+// file's tier row). Such a log is one store's, which a device leaves when it joins another store of its network, where a
+// hosted network has one log for good (owner decision 816). A store api never marked, one it serves the log of now and
+// one whose client it refused all answer false.
+func ForwarderStoreHeldLocally(store ForwarderStore) (bool, error) {
+	reader, err := store.Open(forwarderCommunityModeName)
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	// read to its end, so a record that does not open is an error and never a yes
+	mode, err := io.ReadAll(reader)
+	if err := errors.Join(err, reader.Close()); err != nil {
+		return false, err
+	}
+	return string(mode) == forwarderCommunityModeOn, nil
+}
+
 // Reads the mode and the range once.
 func (self *ForwarderCommunity) loadWithLock() error {
 	if self.loaded {

@@ -3,7 +3,8 @@
 // The bundled git's one kind of remote (DESIGN-COMPUTE §13.4's remote row, Q-GIT-2; GIT-M13-02): ur://<net>/<repo>,
 // DESIGN §11.11's names, so the local Harness reaches nothing but EVS. The caller resolves <net> to the evs client by
 // label, alias, or the canonical id of an unlabeled hosted network. <repo> is id:<repo_id>, dashed or as 32 hex digits,
-// as the local tier's git-remote-ur takes it. Display names require names from the config repo. Every other remote,
+// alone: a name the network's config gives a repo is for git-remote-ur, whose daemon reads that config (EvsGitRepoNamed),
+// and a person who changes it leaves this git's worktrees where they are. Every other remote,
 // http, https, ssh, git, file, scp's host:path and a local path among them, answers "not supported by ur git"
 // (the owner's answer to Q-GIT-2, QD-1305: a GitHub remote would be network access by another name; enclaves use the
 // system git for GitHub, through their egress).
@@ -49,7 +50,7 @@ func ParseGitRemoteUrl(url string) (*GitRemoteUrl, error) {
 	}
 	idText, found := strings.CutPrefix(repo, "id:")
 	if !found {
-		return nil, fmt.Errorf("%w: repos are named id:<repo_id> until the config repo carries their names", ErrGitRemoteInvalid)
+		return nil, fmt.Errorf("%w: ur git takes a repo as id:<repo_id>, never by its name", ErrGitRemoteInvalid)
 	}
 	if repoId, err := ParseId(idText); err == nil {
 		return &GitRemoteUrl{Network: network, RepoId: repoId}, nil

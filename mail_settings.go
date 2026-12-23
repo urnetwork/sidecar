@@ -76,7 +76,8 @@ type MailSettings struct {
 	// How often it looks while the Sidecar holds nothing to bind yet: no evs component, or no verified state, which
 	// land without telling mail.
 	UnboundCheckInterval time.Duration
-	// How long turning mail on waits for the first binding on a device that was just enrolled. Nonpositive asks once.
+	// How long turning mail on waits for the first binding on a device that was just enrolled, and a send for the detail
+	// of the policy that names its From (awaitPolicyDetail). Nonpositive asks once.
 	EnableBindTimeout time.Duration
 	// The most group repos whose hints the component watches at once (mail_component_group.go). Each watch is a
 	// subscription to its repo's refs, and evs lets a device subscribe to 500 repos (§20.4's evs_repos_per_client), so

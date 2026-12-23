@@ -117,6 +117,12 @@ func TestDaemonSearchNamedRepoScansGrantedFileWithIndexOff(t *testing.T) {
 	}) {
 		t.Fatalf("granted reader did not verify the admin's off settings: %+v, %v", status, err)
 	}
+	// what `rg --files` and a find print: without a names partition the pushes hold every name
+	names, err := readerRepo.FileNames(world.ctx, sidecar.EvsMainRefName, false)
+	if err != nil || names.Coverage != "" || names.HeadVersion != offListing.HeadVersion ||
+		!slices.ContainsFunc(names.Files, func(file *sidecar.FileName) bool { return file.Path == path && file.Version == commit.PathVersion }) {
+		t.Fatalf("granted reader's file names with the index off: %+v, %v", names, err)
+	}
 	syncDaemonReaderRepo(t, world, client, pair.networkId, repoId)
 
 	// The ordinary head read records the verified name at the new ref pin.

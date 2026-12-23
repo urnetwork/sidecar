@@ -76,15 +76,15 @@ type programImportFileDigest struct {
 type programImportRoomFiles struct {
 	root *os.Root
 	// What the container's user 0 is outside, which the daemon owns files as.
-	uidBase int
-	user    ProgramImportUserSettings
+	uidBase  int
+	settings *ProgramImportRoomSettings
 
 	stateLock sync.Mutex
 	digests   map[string]programImportFileDigest
 }
 
 // Opens the root of a running container.
-func openProgramImportRoomFiles(container ProgramImportRoomContainer, user ProgramImportUserSettings) (*programImportRoomFiles, error) {
+func openProgramImportRoomFiles(container ProgramImportRoomContainer, settings *ProgramImportRoomSettings) (*programImportRoomFiles, error) {
 	handle, err := container.RootHandle()
 	if err != nil {
 		return nil, err
@@ -94,16 +94,17 @@ func openProgramImportRoomFiles(container ProgramImportRoomContainer, user Progr
 	if err != nil {
 		return nil, err
 	}
-	return &programImportRoomFiles{root: root, uidBase: int(container.Plan().UidBase), user: user, digests: map[string]programImportFileDigest{}}, nil
+	return &programImportRoomFiles{root: root, uidBase: int(container.Plan().UidBase), settings: settings, digests: map[string]programImportFileDigest{}}, nil
 }
 
+// Closes the root. The files stay.
 func (self *programImportRoomFiles) close() { self.root.Close() }
 
 // Gives name to the container's root or, with harness, to the harness's user.
 func (self *programImportRoomFiles) own(name string, harness bool) error {
 	uid, gid := 0, 0
 	if harness {
-		uid, gid = self.user.Uid, self.user.Gid
+		uid, gid = self.settings.User.Uid, self.settings.User.Gid
 	}
 	return programImportLayerChown(self.root, name, self.uidBase+uid, self.uidBase+gid)
 }
@@ -130,6 +131,21 @@ func (self *programImportRoomFiles) folder(name string, harness bool) error {
 		if err := self.own(at, harness); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// Makes folder anew and empty, the container's root's, in place of whatever was there. Every folder above it must be one,
+// since a link there would lead it to where the harness's user writes.
+func (self *programImportRoomFiles) remake(folder string) error {
+	if err := self.root.RemoveAll(folder); err != nil {
+		return err
+	}
+	if err := self.folder(folder, false); err != nil {
+		return err
+	}
+	if at, err := self.follow(folder); err != nil || at != folder {
+		return errors.Join(fmt.Errorf("%w: a link leads /%s elsewhere", ErrProgramImportInstallFailed, folder), err)
 	}
 	return nil
 }
@@ -237,16 +253,16 @@ func programImportPackArchive(pack map[string][]byte, executable []string, out i
 // Makes the harness's user in the container where the image has none of its number, with its home.
 func (self *programImportRoomFiles) makeUser() error {
 	for name, line := range map[string]string{
-		"etc/passwd": fmt.Sprintf("%s:x:%d:%d::/%s:/bin/sh", self.user.Name, self.user.Uid, self.user.Gid, programImportHomeFolder),
-		"etc/group":  fmt.Sprintf("%s:x:%d:", self.user.Name, self.user.Gid),
+		"etc/passwd": fmt.Sprintf("%s:x:%d:%d::/%s:/bin/sh", self.settings.User.Name, self.settings.User.Uid, self.settings.User.Gid, programImportHomeFolder),
+		"etc/group":  fmt.Sprintf("%s:x:%d:", self.settings.User.Name, self.settings.User.Gid),
 	} {
 		data, err := self.read(name, 1<<20)
 		if err != nil {
 			return err
 		}
-		id := fmt.Sprint(self.user.Uid)
+		id := fmt.Sprint(self.settings.User.Uid)
 		if name == "etc/group" {
-			id = fmt.Sprint(self.user.Gid)
+			id = fmt.Sprint(self.settings.User.Gid)
 		}
 		if slices.ContainsFunc(strings.Split(string(data), "\n"), func(line string) bool {
 			fields := strings.Split(line, ":")
@@ -335,7 +351,77 @@ func programImportClaudeSealed(state []byte) ([]byte, error) {
 	return programImportCanonicalJson(sealed)
 }
 
-// The digest, in hex, of a file, a link or a whole folder, nil where nothing is there.
+// Whether name is folder or lies below it, both below the root.
+func programImportBelow(folder, name string) bool {
+	return folder == "." || name == folder || strings.HasPrefix(name, folder+"/")
+}
+
+// Where name leads once every link in it is followed as the container's own programs follow it, from the container's
+// root, which os.Root does not do for a link that starts at the root. Empty where nothing is there.
+func (self *programImportRoomFiles) follow(name string) (string, error) {
+	at, rest, links := ".", strings.Split(name, "/"), 0
+	for len(rest) != 0 {
+		part := rest[0]
+		rest = rest[1:]
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			at = path.Dir(at)
+			continue
+		}
+		next := path.Join(at, part)
+		info, err := self.root.Lstat(next)
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", nil
+		}
+		if err != nil {
+			return "", err
+		}
+		if info.Mode()&fs.ModeSymlink == 0 {
+			if len(rest) != 0 && !info.IsDir() {
+				return "", nil
+			}
+			at = next
+			continue
+		}
+		if links++; self.settings.LinkMaxCount < links {
+			// no program gets through it either
+			return "", nil
+		}
+		target, err := self.root.Readlink(next)
+		if err != nil {
+			return "", err
+		}
+		if strings.HasPrefix(target, "/") {
+			at = "."
+		}
+		rest = append(strings.Split(target, "/"), rest...)
+	}
+	return at, nil
+}
+
+// Refuses a place no seal can cover: one a start makes anew, and one that holds the harness's own home or the workspace,
+// whose files a turn changes. A device such as /dev/null has nothing to cover.
+func (self *programImportRoomFiles) sealable(name string) error {
+	for _, folder := range slices.Concat(self.settings.Transient, []string{"dev", "proc", "sys"}) {
+		if !programImportBelow(folder, name) {
+			continue
+		}
+		if info, err := self.root.Lstat(name); err != nil || info.Mode()&fs.ModeDevice == 0 {
+			return errors.Join(ErrProgramImportLink, err)
+		}
+	}
+	for _, holds := range []string{programImportHomeFolder, strings.TrimPrefix(programImportWorkspace, "/")} {
+		if programImportBelow(name, holds) {
+			return ErrProgramImportLink
+		}
+	}
+	return nil
+}
+
+// The digest, in hex, of a file, a link or a whole folder, nil where nothing is there. A link counts with all it leads to,
+// however many links that takes, since that is what the harness loads through it.
 func (self *programImportRoomFiles) digest(ctx context.Context, name string) ([]byte, error) {
 	if _, err := self.root.Lstat(name); errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -343,10 +429,34 @@ func (self *programImportRoomFiles) digest(ctx context.Context, name string) ([]
 		return nil, err
 	}
 	total := sha256.New()
-	err := fs.WalkDir(self.root.FS(), name, func(at string, entry fs.DirEntry, err error) error {
+	covered := []string{name}
+	for i := 0; i < len(covered); i++ {
+		links, err := self.digestTree(ctx, covered[i], total)
 		if err != nil {
-			return err
+			return nil, err
 		}
+		for _, link := range links {
+			target, err := self.follow(link)
+			if err != nil {
+				return nil, err
+			}
+			fmt.Fprintf(total, "%q leads to %q\n", link, target)
+			if target == "" || slices.ContainsFunc(covered, func(folder string) bool { return programImportBelow(folder, target) }) {
+				continue
+			}
+			if err := self.sealable(target); err != nil {
+				return nil, err
+			}
+			covered = append(covered, target)
+		}
+	}
+	return []byte(hex.EncodeToString(total.Sum(nil))), nil
+}
+
+// Adds a file, a link or a whole folder to total, and answers the links in it.
+func (self *programImportRoomFiles) digestTree(ctx context.Context, name string, total hash.Hash) ([]string, error) {
+	links := []string{}
+	add := func(at string) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -357,6 +467,7 @@ func (self *programImportRoomFiles) digest(ctx context.Context, name string) ([]
 		fmt.Fprintf(total, "%q %o ", at, info.Mode())
 		switch {
 		case info.Mode()&fs.ModeSymlink != 0:
+			links = append(links, at)
 			target, err := self.root.Readlink(at)
 			fmt.Fprintf(total, "%q\n", target)
 			return err
@@ -365,11 +476,19 @@ func (self *programImportRoomFiles) digest(ctx context.Context, name string) ([]
 		}
 		fmt.Fprintln(total)
 		return nil
-	})
-	if err != nil {
-		return nil, err
 	}
-	return []byte(hex.EncodeToString(total.Sum(nil))), nil
+	if info, err := self.root.Lstat(name); err != nil || !info.IsDir() {
+		// WalkDir would go through a link of that name
+		err = errors.Join(err, add(name))
+		return links, err
+	}
+	err := fs.WalkDir(self.root.FS(), name, func(at string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		return add(at)
+	})
+	return links, err
 }
 
 // Adds a file's digest to total, from the last read of it where the disk says that nothing changed it since.

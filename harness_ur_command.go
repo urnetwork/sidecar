@@ -151,7 +151,7 @@ func harnessUrRefusal(words []string) error {
 		name += " " + words[1]
 	}
 	switch words[0] {
-	case "approve", "approvals", "secrets", "redact", "connect", "install", "setup", "doctor":
+	case "approve", "approvals", "secrets", "redact", "redactions", "connect", "install", "setup", "doctor":
 		return errors.New("Only the person can run that command.")
 	case "bash":
 		return errors.New("Use the bash tool in an enclave.")
@@ -204,9 +204,10 @@ func (self harnessUrCommand) arguments(ctx context.Context, harness *Harness, wo
 		if len(words) == 0 || strings.HasPrefix(words[0], "-") {
 			return nil, invalid
 		}
-		// a slash, a dot or a glob makes it a path. Anything else is words, which find looks for in names
+		// a slash, a dot or a glob makes one word a path. Several words are what find looks for in names, dots and
+		// slashes among them, and a path with a space in it is the name they match whole
 		target, field := strings.Join(words, " "), "query"
-		if strings.ContainsAny(target, "/.*?[") {
+		if strings.ContainsAny(target, "*?[") || strings.ContainsAny(target, "/.") && len(strings.Fields(target)) == 1 {
 			field = "pattern"
 		}
 		fields[field] = target

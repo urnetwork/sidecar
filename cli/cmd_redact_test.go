@@ -46,7 +46,7 @@ func TestUrRedactTerminalAndConsole(t *testing.T) {
 				}
 				calls <- name
 				if confirm {
-					return &sidecar.RedactionDecided{HistoryRewritePending: true, FileRepositories: []string{"ur://acme/ops"},
+					return &sidecar.RedactionDecided{HistoryRewritePending: true, Unreached: sidecar.RedactionUnreached, FileRepositories: []string{"ur://acme/ops"},
 						Caveats: []sidecar.RedactionCaveat{early, late}, Exports: []sidecar.RedactionExport{exported, packet}}, nil
 				}
 				return &sidecar.RedactionPreview{Length: len(value), FileRepositories: []string{"ur://acme/ops"}, Caveats: []sidecar.RedactionCaveat{early},
@@ -78,6 +78,9 @@ func TestUrRedactTerminalAndConsole(t *testing.T) {
 		}
 		if strings.Count(stdout.String(), "Also in a file's name in ur://acme/ops") != 1 {
 			t.Fatal("missing or repeated repository warning")
+		}
+		if strings.Count(stdout.String(), sidecar.RedactionUnreached) != 1 {
+			t.Fatalf("the places no program reaches are missing or repeated: %s", stdout)
 		}
 		if strings.Count(stdout.String(), urRedactionCaveat(early)) != 1 || strings.Count(stdout.String(), urRedactionCaveat(late)) != 1 {
 			t.Fatalf("a place the value went is missing or repeated: %s", stdout)

@@ -5,6 +5,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -132,6 +133,22 @@ func bindFileSession(draft *RecordDraft, session *harnessAgent) error {
 	return nil
 }
 
+// A file's text as the record holds it, and whether that covers a secret.
+// Where it covers none the bytes are the file's own, not a second copy.
+func recordedFileText(redactor *Redactor, data []byte) ([]byte, bool) {
+	text, redacted := redactor.Redact(data)
+	return sameFileText(text, data), len(redacted) != 0
+}
+
+// text, or held where that says the same: an editor holds a large file once
+// for all its versions that are equal. Nothing writes into a version's bytes.
+func sameFileText(text, held []byte) []byte {
+	if bytes.Equal(text, held) {
+		return held
+	}
+	return text
+}
+
 // Redaction precedes hashing, the blob and the change. The written file
 // is never substituted with the redacted bytes used for the record.
 // Answers the names of the agents told of the save. session is the one it was made from, nil for none.
@@ -144,16 +161,16 @@ func (self *Sidecar) recordFileChange(ctx context.Context, session *harnessAgent
 	if err != nil {
 		return nil, err
 	}
-	after, redacted := redactor.Redact(saved.data)
+	after, redacted := recordedFileText(redactor, saved.data)
 	sum := sha256.Sum256(after)
 	changed := &protocol.ChangedPath{Path: link.Path, AfterSha256: sum[:], Attribution: 4}
 	var before []byte
 	if base.token != "" {
-		before, _ = redactor.Redact(base.data)
+		before, _ = recordedFileText(redactor, base.data)
 		hash := sha256.Sum256(before)
 		changed.BeforeSha256 = hash[:]
 	}
-	blob := &protocol.BlobBody{Path: link.Path, Content: after, Sha256: sum[:], Redacted: len(redacted) > 0, Size: uint64(len(after))}
+	blob := &protocol.BlobBody{Path: link.Path, Content: after, Sha256: sum[:], Redacted: redacted, Size: uint64(len(after))}
 	refs, err := record.Writer().Append(&RecordDraft{Kind: RecordKindBlob, Source: RecordSourceApprover, NoSession: true, Body: blob})
 	if err != nil {
 		return nil, err
@@ -195,6 +212,9 @@ func (self *Sidecar) fileExportBegin(ctx context.Context, id, action string) (*F
 		return nil, err
 	}
 	defer session.end()
+	if err := self.recordOwedExport(editor); err != nil {
+		return nil, err
+	}
 	current, err := editor.store.read(ctx, session.base.path)
 	if err != nil {
 		return nil, err
@@ -220,45 +240,54 @@ func (self *Sidecar) fileExportEnd(id, ticket string, destination *FileDestinati
 	if err != nil {
 		return nil, err
 	}
-	session := editor.session
-	if err := session.begin(); err != nil {
+	if err := editor.session.begin(); err != nil {
 		return nil, err
 	}
-	defer session.end()
-	handoff := editor.takeExport(ticket)
-	if handoff == nil || destination == nil {
-		return nil, ErrFileExportCanceled
+	defer editor.session.end()
+	return self.recordFileExport(editor, ticket, destination)
+}
+
+// Files what the platform did with a copy. The caller holds the session.
+func (self *Sidecar) recordFileExport(editor *fileOpenSession, ticket string, destination *FileDestination) (*FileDestination, error) {
+	var told *FileDestination
+	err := editor.endExport(ticket, destination, func(handoff *fileExportTicket) error {
+		record, redactor, vault, err := self.fileRecorder()
+		if err != nil {
+			return err
+		}
+		if handoff.vault != vault {
+			return ErrFileExportCanceled
+		}
+		kind := map[string]uint32{"share": 1, "folder": 2, "download": 3}[handoff.owed.Kind]
+		label, _ := redactor.Redact([]byte(strings.Join(strings.Fields(handoff.owed.Target), " ")))
+		target := indexCutUtf8(string(label), DefaultRecordBodySettings().FileTargetByteCount)
+		body := &protocol.DisclosureBody{Act: RecordDisclosureActFile, Destination: kind, Target: target, File: handoff.link}
+		draft := &RecordDraft{Kind: RecordKindDisclosure, Source: RecordSourceApprover, NoSession: true, LogId: &vault, Body: body}
+		// the exported link is the session's too, where the file was opened from one
+		if err := bindFileSession(draft, editor.store.sessionAgent()); err != nil {
+			return err
+		}
+		if _, err := record.Writer().Append(draft); err != nil {
+			return err
+		}
+		exported := editor.session.result(HarnessFileExported, editor.session.base, nil)
+		if kind == 1 {
+			exported.State = HarnessFileShared
+		}
+		editor.store.sessionAgent().emitFile(exported.File())
+		told = &FileDestination{Kind: handoff.owed.Kind, Target: target}
+		return nil
+	})
+	return told, err
+}
+
+// Files a copy that left and that the record could not take then.
+func (self *Sidecar) recordOwedExport(editor *fileOpenSession) error {
+	if editor.export == nil || editor.export.owed == nil {
+		return nil
 	}
-	record, redactor, vault, err := self.fileRecorder()
-	if err != nil {
-		return nil, err
-	}
-	if handoff.vault != vault {
-		return nil, ErrFileExportCanceled
-	}
-	link, action := handoff.link, handoff.action
-	kinds := map[string]uint32{"share": 1, "folder": 2, "download": 3}
-	kind, ok := kinds[destination.Kind]
-	if !ok || kind == 1 && action != "share" {
-		return nil, ErrFileExportCanceled
-	}
-	label, _ := redactor.Redact([]byte(strings.Join(strings.Fields(destination.Target), " ")))
-	target := indexCutUtf8(string(label), DefaultRecordBodySettings().FileTargetByteCount)
-	body := &protocol.DisclosureBody{Act: RecordDisclosureActFile, Destination: kind, Target: target, File: link}
-	draft := &RecordDraft{Kind: RecordKindDisclosure, Source: RecordSourceApprover, NoSession: true, LogId: &vault, Body: body}
-	// the exported link is the session's too, where the file was opened from one
-	if err := bindFileSession(draft, editor.store.sessionAgent()); err != nil {
-		return destination, err
-	}
-	if _, err := record.Writer().Append(draft); err != nil {
-		return destination, err
-	}
-	exported := session.result(HarnessFileExported, session.base, nil)
-	if kind == 1 {
-		exported.State = HarnessFileShared
-	}
-	editor.store.sessionAgent().emitFile(exported.File())
-	return &FileDestination{Kind: destination.Kind, Target: target}, nil
+	_, err := self.recordFileExport(editor, editor.export.id, nil)
+	return err
 }
 
 // A local app can perform both steps with a callback to its picker.

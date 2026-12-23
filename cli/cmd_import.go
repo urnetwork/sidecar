@@ -177,6 +177,7 @@ func runUrImport(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			}
 			if ref.Removed {
 				cli.printf("%s\n", sidecar.HarnessSanitizeLine(fmt.Sprintf("%s  removed  %s  %s  %s", ref.Name, ref.Fields.Harness, ref.Fields.Model, ref.Fields.Commit)))
+				cli.printf("%s", urImportBranchText(row))
 				continue
 			}
 			cli.printf("%s\n", sidecar.HarnessSanitizeLine(fmt.Sprintf("%s  %s  %s  %s  %s  %s this month", ref.Name, row.Phase, ref.Fields.Harness, ref.Fields.Model, ref.Fields.Commit, urProgramBudgetUsd(row.MonthSpentNanoUsd))))
@@ -189,6 +190,7 @@ func runUrImport(ctx context.Context, cli *urCli, options docopt.Opts) error {
 				for _, line := range row.SetupLog {
 					cli.printf("%s\n", sidecar.HarnessSanitizeLine(line.Phase+": "+line.Text))
 				}
+				cli.printf("%s", urImportBranchText(row))
 			}
 		}
 		return nil
@@ -215,6 +217,36 @@ func runUrImport(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return nil
 	}
 	return confirmUrImport(ctx, cli, request.Network, review, asJson)
+}
+
+// What the import pushed, a line each: its pull request, or that one waits for a yes to its card, and how the person gets
+// the branch.
+func urImportBranchText(row *sidecar.ProgramImportProgress) string {
+	waits := map[string]bool{}
+	if row.Live != nil {
+		for _, action := range row.Live.Actions {
+			if action.Pull != nil {
+				waits[action.Pull.Branch] = true
+			}
+		}
+	}
+	var text strings.Builder
+	for _, branch := range row.Branches {
+		line := branch.Branch + "  " + branch.State
+		if branch.PullRequest != "" {
+			line += "  pull request " + branch.PullRequest
+		} else if waits[branch.Branch] {
+			line += "  a pull request waits for your approval"
+		}
+		if branch.Fetch != "" {
+			line += "  " + branch.Fetch
+		}
+		text.WriteString(sidecar.HarnessSanitizeLine(line) + "\n")
+	}
+	if row.BranchesUnread {
+		text.WriteString("Your records can't be reached now, so its branches may not all be here.\n")
+	}
+	return text.String()
 }
 
 // Both a public link and a received reference use the same private

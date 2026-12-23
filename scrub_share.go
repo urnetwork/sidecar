@@ -307,6 +307,8 @@ type scrubShareMerged struct {
 	redacted bool
 	// a decision under an epoch this device holds no key of
 	missing bool
+	// the values redacted elsewhere that a full list here has no room for
+	full []string
 }
 
 // Takes the vault's decisions into the list: a value it does not hold joins, and one it holds takes a stronger state,
@@ -336,6 +338,9 @@ func (self *RedactionList) mergeShared(values map[string]*scrubShareValue) (scru
 			continue
 		case entry == nil:
 			if self.settings.ListEntryCount <= len(self.entries) {
+				if state == RedactionStateRedact {
+					merged.full = append(merged.full, id)
+				}
 				continue
 			}
 			entry = &RedactionEntry{
@@ -488,6 +493,8 @@ type scrubShare struct {
 	// what the vault's confirmations say, folded with values, and what this device confirmed that was not read back
 	confirms  *scrubConfirms
 	confirmed map[Id]bool
+	// the decisions this device said its list has no room for, which it may confirm yet
+	full map[Id]bool
 	// this device's rewrite of the vault's history, and the places it found that no replacement takes, by value
 	rewrite *scrubRewrite
 	memory  *scrubMemory
@@ -581,7 +588,7 @@ func (self *scrubShare) step(ctx context.Context) (time.Duration, error) {
 	if self.of != list {
 		self.of, self.log, self.values, self.keysAt, self.keysAsked = list, nil, nil, time.Time{}, false
 		self.pending = map[string]*scrubShareVersion{}
-		self.confirms, self.confirmed, self.rewrite, self.left, self.check = nil, nil, nil, nil, nil
+		self.confirms, self.confirmed, self.full, self.rewrite, self.left, self.check = nil, nil, nil, nil, nil, nil
 		self.syncDue = true
 		list.wakesShare(self.wake)
 	}
@@ -655,7 +662,7 @@ func (self *scrubShare) stepVault(ctx context.Context, list *RedactionList, vaul
 				return errors.Join(failed, err)
 			}
 		}
-		if err := self.settle(ctx, list, vault, fresh); err != nil {
+		if err := self.settle(ctx, list, vault, fresh, merged.full); err != nil {
 			failed = errors.Join(failed, err)
 		}
 	}
@@ -707,7 +714,7 @@ func (self *scrubShare) read(vault Id) {
 	}
 	if self.vault != vault {
 		clear(self.pending)
-		self.confirmed, self.rewrite, self.check, self.unread = nil, nil, nil, nil
+		self.confirmed, self.full, self.rewrite, self.check, self.unread = nil, nil, nil, nil, nil
 	}
 	entries, _ := reader.EntriesOfKinds(vault, 0, RecordKindRedaction)
 	self.log, self.revision, self.vault, self.pinned = log, revision, vault, pinned
@@ -820,8 +827,9 @@ func (self *scrubShare) say(ctx context.Context, vault Id, body *protocol.Redact
 
 // Confirms what device applied and the vault does not know yet: of applied, the values its list redacts, and every
 // erasure of a redaction its reader read, whose bodies went as it read them, or that a whole read since its name came
-// passed.
-func (self *scrubShare) confirm(ctx context.Context, vault Id, applied []*scrubShareValue) error {
+// passed. Of refused, the values its full list cannot take, it says that instead, so the person reads why their redaction
+// waits for this device.
+func (self *scrubShare) confirm(ctx context.Context, vault Id, applied []*scrubShareValue, refused []*scrubShareValue) error {
 	id := self.record.writer.sidecarId
 	unread, passed := map[Id]uint64{}, []Id{}
 	for _, erasureId := range self.confirms.unread {
@@ -842,13 +850,14 @@ func (self *scrubShare) confirm(ctx context.Context, vault Id, applied []*scrubS
 		// the next pass reads the vault again
 		self.pushed()
 	}
-	body := self.confirms.owes(id, applied, passed)
+	body := self.confirms.owes(id, applied, passed, refused)
 	if body == nil {
 		return nil
 	}
 	said := func(id []byte) bool { return self.confirmed[Id(id)] }
 	body.DecisionIds, body.ErasureIds = slices.DeleteFunc(body.DecisionIds, said), slices.DeleteFunc(body.ErasureIds, said)
-	if len(body.DecisionIds)+len(body.ErasureIds) == 0 {
+	body.FullIds = slices.DeleteFunc(body.FullIds, func(id []byte) bool { return self.full[Id(id)] })
+	if len(body.DecisionIds)+len(body.ErasureIds)+len(body.FullIds) == 0 {
 		// written, and on its way
 		return nil
 	}
@@ -859,13 +868,19 @@ func (self *scrubShare) confirm(ctx context.Context, vault Id, applied []*scrubS
 		for _, id := range slices.Concat(body.DecisionIds, body.ErasureIds) {
 			self.confirmed[Id(id)] = true
 		}
+		if self.full == nil {
+			self.full = map[Id]bool{}
+		}
+		for _, id := range body.FullIds {
+			self.full[Id(id)] = true
+		}
 	})
 }
 
 // What a value redacted on one device still needs on the others (scrub_confirm.go): this device's confirmation of what
 // it applied, the rewrite of the vault's history where that is its turn, and what the person is told of it. fresh says
-// that this pass read the vault to its head.
-func (self *scrubShare) settle(ctx context.Context, list *RedactionList, vault Id, fresh bool) error {
+// that this pass read the vault to its head, and full which values this device's list has no room for.
+func (self *scrubShare) settle(ctx context.Context, list *RedactionList, vault Id, fresh bool, full []string) error {
 	writer := self.record.writer
 	auth := writer.auth()
 	holders, ok := self.holders(auth, vault)
@@ -877,18 +892,21 @@ func (self *scrubShare) settle(ctx context.Context, list *RedactionList, vault I
 		return err
 	}
 	redacted := map[string]*scrubShareValue{}
-	applied := []*scrubShareValue{}
+	applied, refused := []*scrubShareValue{}, []*scrubShareValue{}
 	for _, id := range slices.Sorted(maps.Keys(self.values)) {
 		value := self.values[id]
 		if value.rank() == RedactionStateRedact.rank() {
 			redacted[id] = value
-			if list.redacts(id) {
+			switch {
+			case list.redacts(id):
 				applied = append(applied, value)
+			case slices.Contains(full, id):
+				refused = append(refused, value)
 			}
 		}
 	}
 	applied, failed := self.checked(ctx, list, vault, values, applied, holders)
-	failed = errors.Join(failed, self.confirm(ctx, vault, applied))
+	failed = errors.Join(failed, self.confirm(ctx, vault, applied, refused))
 	if failed == nil && fresh && len(values) != 0 {
 		failed = self.rewriteHistory(ctx, list, vault, values, redacted, holders)
 	}

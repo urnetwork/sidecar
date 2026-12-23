@@ -18,6 +18,8 @@
 //	  <repo>/cache/dir/<name>                       a directory's listing a List verified: its rows' names and kinds,
 //	                                                the head, erasure pin and read record it was listed at, replaced at
 //	                                                each listing; keyed as ver/'s names are
+//	  <repo>/cache/erased                           the repo's ERASEs as the last read of its erasure ref verified them,
+//	                                                without their keys, and the head read (evs_erase_offline.go)
 //	  cache/index/<page>                            the index: each file's size, coarse last access and pins
 //	  cache/key                                     the key a version's name is keyed under, and the page count
 //	  cache/offline                                 the repos the person keeps offline
@@ -30,6 +32,7 @@
 //	list     List's verified listing of a directory at the newest head (evs_list.go): its rows as evs folds them, which a
 //	         List away from the holder answers from (evs_list_offline.go; QD-1886). A listing under a prefix rule, of
 //	         the listeners kind, or asked by version is not kept
+//	erased   ReadErasures' verified ERASEs, which keep an erased message out of the mail listed from the cache
 //	write    each segment this device uploaded, once the holder's receipt held to it (evs_upload.go): written
 //	         segments stay cached, clean, since the holder holds them
 //	queued   a queued write's content, put with the queued pin by the write queue (storage-queue) and released once
@@ -131,6 +134,7 @@ const (
 	evsCacheVersion
 	evsCacheInline
 	evsCacheListing
+	evsCacheErasures
 )
 
 // The cache's names: a repo's files under mirror/<repo>/cache/, the index and its own files under mirror/cache/.
@@ -141,6 +145,7 @@ const (
 	evsCacheVersionDirectory = "ver/"
 	evsCacheInlineDirectory  = "inl/"
 	evsCacheListingDirectory = "dir/"
+	evsCacheErasuresName     = "erased"
 	evsCacheIndexDirectory   = "index/"
 	evsCacheKeyName          = "key"
 	evsCacheOfflineName      = "offline"
@@ -286,7 +291,7 @@ func decodeEvsCachePage(data []byte) ([]*evsCacheEntry, error) {
 			if entry.version, ok = uvarint(); !ok {
 				return nil, refused
 			}
-		case evsCacheSegment, evsCacheRange, evsCacheSlot, evsCacheInline, evsCacheListing:
+		case evsCacheSegment, evsCacheRange, evsCacheSlot, evsCacheInline, evsCacheListing, evsCacheErasures:
 		default:
 			return nil, refused
 		}
@@ -1601,11 +1606,24 @@ func (self *EvsClient) cacheRead(
 				continue
 			}
 			name := evsCacheRangeName(objectId, key.offset, blob.Size())
+			if result.keptRanges[name] {
+				// kept with an earlier file of this reader's
+				if held, err := cache.heldWithLock(repoId, name); err != nil {
+					return err
+				} else if held {
+					cached.objects = append(cached.objects, name)
+					touched = append(touched, name)
+					continue
+				}
+			}
 			entry := &evsCacheEntry{kind: evsCacheRange, name: name, byteCount: blob.Size(), pins: objectPins}
 			if err := cache.putWithLock(repoId, entry, now, func(writer io.Writer) error {
 				return evsCacheCopy(writer, blob.Reader(), blob.Size())
 			}); err != nil {
 				return err
+			}
+			if result.keptRanges != nil {
+				result.keptRanges[name] = true
 			}
 			cached.objects = append(cached.objects, name)
 		case protocol.EvsReadObjectKind_EVS_READ_OBJECT_SLOT:
@@ -1614,11 +1632,24 @@ func (self *EvsClient) cacheRead(
 			}
 			// a slot copy as this read fetched it, replacing the one held: evs rewrites a slot only to drop erased keys
 			name := evsCacheSlotName(objectId)
+			if result.keptSlots[name] {
+				// this read's own copy, kept with an earlier file of it
+				if held, err := cache.heldWithLock(repoId, name); err != nil {
+					return err
+				} else if held {
+					cached.objects = append(cached.objects, name)
+					touched = append(touched, name)
+					continue
+				}
+			}
 			entry := &evsCacheEntry{kind: evsCacheSlot, name: name, byteCount: blob.Size(), pins: objectPins}
 			if err := cache.putWithLock(repoId, entry, now, func(writer io.Writer) error {
 				return evsCacheCopy(writer, blob.Reader(), blob.Size())
 			}); err != nil {
 				return err
+			}
+			if result.keptSlots != nil {
+				result.keptSlots[name] = true
 			}
 			cached.objects = append(cached.objects, name)
 		}

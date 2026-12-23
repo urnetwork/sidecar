@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -16,6 +17,8 @@ type testUrEnclaveChange struct {
 	testUrEnclaveResolver
 	deviceId sidecar.Id
 	replaced bool
+	// Closed once the person has approved the removal, nil where they approve at once.
+	approved chan struct{}
 
 	stateLock sync.Mutex
 	confirmed *sidecar.EnclaveLifecycleReview
@@ -46,6 +49,13 @@ func (self *testUrEnclaveChange) ReviewChange(ctx context.Context, id sidecar.Id
 
 // Caller must confirm this operation on this incarnation.
 func (self *testUrEnclaveChange) ConfirmChange(ctx context.Context, review sidecar.EnclaveLifecycleReview, origin sidecar.SidecarActOrigin) error {
+	if self.approved != nil {
+		select {
+		case <-self.approved:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if origin != sidecar.SidecarActConfirmed || review.Target.EnclaveId != self.id ||
@@ -112,5 +122,29 @@ func TestUrEnclaveRmRefusesChangedTarget(t *testing.T) {
 	args := []string{"ur", "enclave", "rm", "studio", "--network=work"}
 	if code := cli.main(t.Context(), args); code == urExitOk || tty.written.Len() != 0 || target.result() != nil {
 		t.Fatal("replacement inherited a review")
+	}
+}
+
+// A person may take longer over the removal's approval than any request to the daemon may take.
+func TestUrEnclaveRmWaitsForItsPerson(t *testing.T) {
+	target := &testUrEnclaveChange{deviceId: sidecar.NewId(), approved: make(chan struct{})}
+	target.id = sidecar.NewId()
+	for _, method := range urEnclaveChangeMethods(target) {
+		if method.Finishes != (method.Name == urEnclaveChangeMethod) {
+			t.Errorf("%s is bounded as no wait for a person is: %t", method.Name, method.Finishes)
+		}
+	}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, output, stderr := newTestUrCli(daemon.socketPath)
+	cli.settings.CallTimeout = 2 * time.Second
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"y"}}, nil }
+	approving := time.AfterFunc(3*time.Second, func() { close(target.approved) })
+	defer approving.Stop()
+	if code := cli.main(t.Context(), []string{"ur", "enclave", "rm", "studio", "--network=work"}); code != urExitOk ||
+		!strings.Contains(output.String(), "removed enclave "+target.id.String()) {
+		t.Fatalf("a removal approved after three seconds ended with %d: %s%s", code, output.String(), stderr.String())
+	}
+	if confirmed := target.result(); confirmed == nil || !confirmed.Remove {
+		t.Fatalf("the approved removal was not confirmed: %+v", confirmed)
 	}
 }

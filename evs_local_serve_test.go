@@ -201,7 +201,8 @@ func TestEvsLocalServeNamesAnotherHistory(t *testing.T) {
 
 // On Community, with the store's holder away: a fetch and a clone get what this device last read, a push is taken and
 // waits for the holder, and it lands once the holder is back. A repo this device has read nothing of is refused, not
-// shown as an empty one.
+// shown as an empty one. A device that knows it is out of the network is served nothing meanwhile, and its push is not
+// taken.
 func TestEvsLocalServeWithTheHolderAway(t *testing.T) {
 	publisher := newEvsTestPublisher(t)
 	commit := publisher.commit(map[string]string{"README": "hello\n"})
@@ -210,7 +211,8 @@ func TestEvsLocalServeWithTheHolderAway(t *testing.T) {
 	}
 	client := publisher.writer.test.client
 	holder := &evsQueuedGitTestHolder{holderId: evsTestId("git store holder"), genesis: [32]byte{1}}
-	var away atomic.Bool
+	var away, removed atomic.Bool
+	client.args.Out = removed.Load
 	holder.RoundTripper = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
 		if away.Load() {
 			if request.Body != nil {
@@ -255,12 +257,26 @@ func TestEvsLocalServeWithTheHolderAway(t *testing.T) {
 	publisher.writer.server.know("README")
 	evsTestGit(t, dir, "commit", "-q", "-am", "written on a train")
 	tip := strings.TrimSpace(evsTestGit(t, dir, "rev-parse", "HEAD"))
-	if out, ok := evsTestGitWith(t, env, "-C", dir, "push", "origin", "HEAD:refs/heads/main"); !ok {
-		t.Fatalf("a push while the holder is away: %s", out)
-	}
 	mount, ok := mounts.Get(world.repoId)
 	if !ok {
 		t.Fatal("the clone left no mount")
+	}
+	removed.Store(true)
+	for _, args := range [][]string{
+		{"-C", dir, "fetch", "origin"},
+		{"clone", "-q", url, filepath.Join(t.TempDir(), "removed")},
+		{"-C", dir, "push", "origin", "HEAD:refs/heads/main"},
+	} {
+		if out, ok := evsTestGitWith(t, env, args...); ok || !strings.Contains(out, "no longer one of the network's devices") {
+			t.Errorf("git %v on a removed device: %s", args, out)
+		}
+	}
+	if local, _ := mount.localRef(t.Context(), "refs/heads/main"); local == nil || local.String() != commit.String() {
+		t.Errorf("a removed device's push left the mount's main at %v", local)
+	}
+	removed.Store(false)
+	if out, ok := evsTestGitWith(t, env, "-C", dir, "push", "origin", "HEAD:refs/heads/main"); !ok {
+		t.Fatalf("a push while the holder is away: %s", out)
 	}
 	if local, _ := mount.localRef(t.Context(), "refs/heads/main"); local == nil || local.String() != tip {
 		t.Fatalf("the taken push left the mount's main at %v", local)
@@ -352,16 +368,34 @@ func TestEvsGitRemoteHelperProtocol(t *testing.T) {
 	}
 }
 
-// <repo>'s forms: id:<repo_id> dashed or as 32 hex digits; a display name refused, naming the id form.
-func TestEvsGitRepoOfForms(t *testing.T) {
-	repoId := evsTestId("repo")
-	for _, form := range []string{"id:" + repoId.String(), "id:" + evsUrlId(repoId)} {
-		if got, err := EvsGitRepoOf(form); err != nil || got != repoId {
+// <repo>'s forms: id:<repo_id> dashed or as 32 hex digits, or a name the config gives one repo, percent-encoded or not.
+// A name nobody gave and one that two repos have are refused, naming the id form and both ids.
+func TestEvsGitRepoForms(t *testing.T) {
+	repoId, notes, twin := evsTestId("repo"), evsTestId("notes"), evsTestId("twin")
+	names := map[Id]string{repoId: "field notes", notes: "plans/50%25", twin: "plans"}
+	for form, want := range map[string]Id{
+		"id:" + repoId.String(): repoId, "id:" + evsUrlId(repoId): repoId,
+		"field notes": repoId, "field%20notes": repoId, "plans/50%25": notes, "plans%2F50%2525": notes, "plans": twin,
+	} {
+		if got, err := EvsGitRepoNamed(form, names); err != nil || got != want {
 			t.Errorf("%s: %v %v", form, got, err)
 		}
 	}
-	if _, err := EvsGitRepoOf("project notes"); err == nil || !strings.Contains(err.Error(), "id:<repo_id>") {
-		t.Errorf("a display name: %v", err)
+	for _, form := range []string{"id:" + evsUrlId(notes) + "0", "id:field notes", "Field notes", "field", "", "field%2"} {
+		if got, err := EvsGitRepoNamed(form, names); !errors.Is(err, ErrEvsGitRepoName) || got != (Id{}) || !strings.Contains(err.Error(), "id:<repo_id>") {
+			t.Errorf("%q: %v %v", form, got, err)
+		}
+	}
+	names[twin] = "field notes"
+	if _, err := EvsGitRepoNamed("field%20notes", names); !errors.Is(err, ErrEvsGitRepoName) ||
+		!strings.Contains(err.Error(), "id:"+repoId.String()) || !strings.Contains(err.Error(), "id:"+twin.String()) {
+		t.Errorf("a name two repos have: %v", err)
+	}
+	if got, err := EvsGitRepoOf("id:" + repoId.String()); err != nil || got != repoId {
+		t.Errorf("the id form alone: %v %v", got, err)
+	}
+	if _, err := EvsGitRepoOf("field notes"); !errors.Is(err, ErrEvsGitRepoName) {
+		t.Errorf("a name where only an id does: %v", err)
 	}
 }
 

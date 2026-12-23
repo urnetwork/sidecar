@@ -15,6 +15,9 @@ type RedactionHolder struct {
 	SidecarId Id `json:"sidecar_id"`
 	// The name the person gave it, its id's first characters where this device knows none.
 	Name string `json:"name,omitempty"`
+	// It said that its redaction list is full, so it cannot take the value: only its removal from the person's devices
+	// ends the wait.
+	ListFull bool `json:"list_full,omitempty"`
 }
 
 // How far one value's redaction came.
@@ -60,7 +63,11 @@ func (self *RedactionProgress) Text() string {
 	case len(self.WaitingFor) != 0:
 		names := []string{}
 		for _, holder := range self.WaitingFor {
-			names = append(names, holder.label())
+			name := holder.label()
+			if holder.ListFull {
+				name += " (its redaction list is full)"
+			}
+			names = append(names, name)
 		}
 		return "Redacting: waits for " + redactionWaitOn(strings.Join(names, ", "))
 	}

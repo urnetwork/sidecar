@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/docopt/docopt-go"
 
@@ -50,10 +49,7 @@ func urThreadsLines(review *sidecar.ThreadReview) []string {
 			if row.Untrusted {
 				label = "[untrusted] " + label
 			}
-			age := ""
-			if row.AgeMillis > 0 {
-				age = (time.Duration(row.AgeMillis) * time.Millisecond).Round(time.Minute).String()
-			}
+			age := row.Age()
 			if row.Amber {
 				age = "• " + age
 			}

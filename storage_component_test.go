@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -217,7 +218,8 @@ func TestStorageComponentOpensFormat2ByTheHostsSetting(t *testing.T) {
 
 // The limits that name an app's island come before the island opens, so its store listeners hear first of a store they
 // cannot reach. Once it opens they hear of it again, served: a client built before the limits leaves hosted's endpoints,
-// and the app's first use makes its group in its own store.
+// and the app's first use makes its group in its own store. The run loop wakes too, which attaches the components that
+// found no store to use.
 func TestStorageComponentTellsTheListenersItsStoreOpened(t *testing.T) {
 	instance, _, _ := enrolledInstance(t)
 	thisId := NewId()
@@ -241,12 +243,16 @@ func TestStorageComponentTellsTheListenersItsStoreOpened(t *testing.T) {
 	if !slices.Equal(served, []bool{false}) {
 		t.Fatalf("the listeners heard %v before the island opened", served)
 	}
+	wakes := sidecar.wakes.Value()
 	component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log})
 	if component.Service() == nil {
 		t.Fatal("the island did not open")
 	}
 	if !slices.Equal(served, []bool{false, true}) {
 		t.Fatalf("the listeners heard %v once the island opened", served)
+	}
+	if sidecar.wakes.Value() == wakes {
+		t.Fatal("the run loop slept through the island's opening")
 	}
 }
 
@@ -481,6 +487,91 @@ func TestStorageComponentClosesTheStoreAMoveWasDrivenThrough(t *testing.T) {
 	}
 	if _, inUse := sidecar.StorageStoreRefs(); component.Service() != nil || !storageCurrentTestIs(inUse, StorageModeHosted, nil) {
 		t.Errorf("after the move the store is open or in use: %+v", inUse)
+	}
+}
+
+// The network store's holder starts again, and api's limits come before the join's first pass and before the holder's
+// config is read: the device stays the network store's holder, and the store its clients use stays open.
+func TestStorageComponentKeepsTheNetworkStoreOverItsFirstLimitsAnswer(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	thisId := NewId()
+	first := newTestStorageSidecar(t, instance, thisId)
+	// the last limits answer finds an island, and only then does the network's log designate the device
+	first.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	first.setStorageHolderSource(func() (*Id, string, bool) { return &thisId, "nas", true })
+	component := newTestStorageComponent(t, first, false)
+	first.leg = &sidecarConnectLeg{sidecar: first, components: []SidecarComponent{component}}
+	component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: first.log})
+	if component.Service() == nil {
+		t.Fatal("the network store did not open")
+	}
+	component.Close()
+
+	localPro := &QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: 0}}
+	for _, limits := range []*QuotaLimits{{Tier: storageTierCommunity}, localPro} {
+		func() {
+			restarted := newTestStorageSidecar(t, instance, thisId)
+			again := newTestStorageComponent(t, restarted, false)
+			defer again.Close()
+			restarted.leg = &sidecarConnectLeg{sidecar: restarted, components: []SidecarComponent{again}}
+			again.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: restarted.log})
+			service := again.Service()
+			if service == nil {
+				t.Fatalf("%s: the network store did not open after a restart", limits.Tier)
+			}
+			if mode, holderId, _ := restarted.storageModeAndHolder(); mode != StorageModeNetwork || holderId == nil || *holderId != thisId {
+				t.Errorf("%s: before the limits the mode is %s, held by %v", limits.Tier, mode, holderId)
+			}
+			restarted.setStorageLimits(limits)
+			again.reconcile()
+			if again.Service() != service {
+				t.Errorf("%s: the first limits answer closed the store its clients use", limits.Tier)
+			}
+			if inUse := restarted.RefreshCurrentStore(); !storageCurrentTestIs(inUse, StorageModeNetwork, &thisId) {
+				t.Errorf("%s: after the first limits answer InUse is %+v", limits.Tier, inUse)
+			}
+		}()
+	}
+
+	// the limits come before anything read the store in use
+	early := newTestStorageSidecar(t, instance, thisId)
+	early.installStorageJoinHolder()
+	early.setStorageLimits(localPro)
+	if mode, holderId, _ := early.storageModeAndHolder(); mode != StorageModeNetwork || holderId == nil || *holderId != thisId {
+		t.Fatalf("before the store in use is read the mode is %s, held by %v", mode, holderId)
+	}
+}
+
+// Two limits answers meet, as an ending generation's and the next one's do: the second leaves the store to the first,
+// which is opening it, and waits for nothing.
+func TestStorageComponentOpensItsStoreOnceForTwoLimitsAnswers(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	sidecar := newTestStorageSidecar(t, instance, NewId())
+	logger := &testLineLogger{}
+	sidecar.log = logger
+	sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	component := newTestStorageComponent(t, sidecar, false)
+	opening, open, openings := make(chan struct{}), make(chan struct{}), 0
+	component.engines = func(host *ServiceHost) (HttpEngine, HttpEngine, error) {
+		openings++
+		if openings == 1 {
+			close(opening)
+			<-open
+		}
+		return hostHttpEngine{}, hostHttpEngine{}, nil
+	}
+	var answers sync.WaitGroup
+	answers.Go(func() { component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: logger}) })
+	<-opening
+	// returns while the first still opens the store, as a job that the first's close would wait for must
+	component.reconcile()
+	close(open)
+	answers.Wait()
+	if component.Service() == nil || openings != 1 {
+		t.Fatalf("the store stands %t after %d openings", component.Service() != nil, openings)
+	}
+	if text := logger.text(); strings.Contains(text, "did not open") {
+		t.Fatalf("the second answer met the first's lock:\n%s", text)
 	}
 }
 

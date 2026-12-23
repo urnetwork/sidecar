@@ -47,10 +47,7 @@ func (self *programImportPlacing) place(ctx context.Context) error {
 		return err
 	}
 	for _, item := range self.request.Items {
-		if item.Kind == "plugin" || slices.ContainsFunc(plugins, func(plugin ProgramImportItem) bool {
-			// a plugin that is on brings the rest of what its folder holds, all but what the copy left out
-			return plugin.Folder == item.Folder || strings.HasPrefix(item.Folder, "plugins/"+programImportPluginName(plugin))
-		}) {
+		if item.Kind == "plugin" || slices.ContainsFunc(plugins, func(plugin ProgramImportItem) bool { return programImportPluginBrings(plugin, item) }) {
 			continue
 		}
 		if err := self.placeItem(ctx, item); err != nil {
@@ -60,9 +57,11 @@ func (self *programImportPlacing) place(ctx context.Context) error {
 	return nil
 }
 
-func programImportPluginName(item ProgramImportItem) string {
-	name, _, _ := strings.Cut(item.Name, "@")
-	return name
+// Whether a plugin that is on brings item too, all but what its copy left out: what lies in its own folder, and each
+// skill of its skills folder. A skill elsewhere under it, such as the pack's own .claude/skills, no harness loads as the
+// plugin's.
+func programImportPluginBrings(plugin, item ProgramImportItem) bool {
+	return item.Folder == plugin.Folder || item.Kind == "skill" && path.Dir(item.Folder) == path.Join(plugin.Folder, "skills")
 }
 
 // Copies the pack without what is off and has the harness install each plugin from the copy.
@@ -210,6 +209,7 @@ func (self *programImportPlacing) placeSkill(ctx context.Context, item ProgramIm
 	return self.files.own(link, true)
 }
 
+// A file of the sealed pack, which must be there.
 func (self *programImportPlacing) packFile(name string) ([]byte, error) {
 	data, err := self.files.read(path.Join(self.pack, name), 8<<20)
 	if err == nil && data == nil {
@@ -296,7 +296,7 @@ func programImportCodexServer(name string, definition json.RawMessage) ([]byte, 
 	}
 	table := &strings.Builder{}
 	fmt.Fprintf(table, "\n[mcp_servers.%s]\n", programImportTomlString(name))
-	for _, field := range []struct{ key, value string }{{"command", server.Command}, {"cwd", server.Cwd}, {"url", server.Url}} {
+	for _, field := range []struct{ key, value string }{{key: "command", value: server.Command}, {key: "cwd", value: server.Cwd}, {key: "url", value: server.Url}} {
 		if field.value != "" {
 			fmt.Fprintf(table, "%s = %s\n", field.key, programImportTomlString(field.value))
 		}
@@ -311,7 +311,7 @@ func programImportCodexServer(name string, definition json.RawMessage) ([]byte, 
 	for _, field := range []struct {
 		key    string
 		values map[string]string
-	}{{"env", server.Env}, {"http_headers", server.Headers}} {
+	}{{key: "env", values: server.Env}, {key: "http_headers", values: server.Headers}} {
 		if len(field.values) == 0 {
 			continue
 		}

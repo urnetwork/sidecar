@@ -62,6 +62,12 @@ type SkillSettings struct {
 	// How many such waits it makes: 10, 20 s in all, once for each agent. With no device awake the agent starts without
 	// its repo, and takes it at a later registration or send. Zero asks once.
 	EnclaveRepoWaitCount int `settings:"zero"`
+	// How long a registration waits before it reads the member's agents repo again while another device still forms the
+	// group of the one it just created (§20.4, §20.5): 250 ms, since that takes a few of its requests. Positive.
+	AgentsRepoWait time.Duration
+	// How many such waits it makes: 40, 10 s in all, past which the registration fails with the read's error. Zero waits
+	// for none.
+	AgentsRepoWaitCount int `settings:"zero"`
 
 	// The integration skills (§20.9).
 	// Names carried by this release, read in the release table's order. Nil takes the release defaults: every skill
@@ -98,6 +104,9 @@ type SkillSettings struct {
 	// How old a status reads offline (§20.6): 15 minutes, the clearly intended reading of "whose sidecar holds no live
 	// client", since no reader sees another sidecar's clients. Positive.
 	OfflineAfter time.Duration
+	// Fresh listings of a status after the first, each where the version the last one named was replaced before its
+	// content was read: 3, as EvsSettings.ReadReplacedRestartCount. Zero leaves each read with one listing.
+	StatusReadRestartCount int
 	// The longest activity a status carries, in characters (§20.6): 200. A format limit. Positive.
 	StatusActivityCharCount int
 	// The longest task a status carries, in characters (§20.6): 120. A format limit. Positive.
@@ -282,6 +291,8 @@ func DefaultSkillSettings() *SkillSettings {
 		AncestorWalkMaxCount:  16,
 		EnclaveRepoWait:       2 * time.Second,
 		EnclaveRepoWaitCount:  10,
+		AgentsRepoWait:        250 * time.Millisecond,
+		AgentsRepoWaitCount:   40,
 
 		Installed: []string{
 			SkillName, SkillGitName, SkillApprovalsName, SkillNetworkName, SkillSharingName, SkillPublishName, SkillMailName,
@@ -295,6 +306,7 @@ func DefaultSkillSettings() *SkillSettings {
 		InstalledRefreshInterval: 10 * time.Minute,
 
 		StatusMinInterval:       time.Minute,
+		StatusReadRestartCount:  3,
 		StatusRefreshInterval:   5 * time.Minute,
 		OfflineAfter:            15 * time.Minute,
 		StatusActivityCharCount: 200,

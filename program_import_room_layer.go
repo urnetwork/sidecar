@@ -26,22 +26,6 @@ import (
 	"github.com/klauspost/compress/zstd"
 )
 
-// The bounds of a snapshot.
-type ProgramImportLayerSettings struct {
-	// The most a packed snapshot holds (§43.7). An import past it is refused. Zero refuses every snapshot.
-	PackedMaxByteCount int64
-	// The most files one holds, and the most bytes they come to unpacked.
-	EntryMaxCount        int
-	UnpackedMaxByteCount int64
-	// The zstd window one unpacks with at most.
-	WindowMaxByteCount uint64
-}
-
-// The design's 2 GiB, and bounds on what it unpacks to that a toolchain stays far below.
-func DefaultProgramImportLayerSettings() *ProgramImportLayerSettings {
-	return &ProgramImportLayerSettings{PackedMaxByteCount: 2 << 30, EntryMaxCount: 2_000_000, UnpackedMaxByteCount: 32 << 30, WindowMaxByteCount: 64 << 20}
-}
-
 // What the disk says of a file beyond fs.FileInfo.
 type programImportLayerStat struct {
 	uid, gid int
@@ -61,6 +45,7 @@ type programImportLayerWriter struct {
 	limit int64
 }
 
+// Writes on while the whole stays within the limit.
 func (self *programImportLayerWriter) Write(p []byte) (int, error) {
 	if self.limit-self.count < int64(len(p)) {
 		return 0, ErrProgramImportSnapshotSize
@@ -76,12 +61,14 @@ type programImportDigest struct {
 	hash hash.Hash
 }
 
+// Writes to out what is written to it, up to limit bytes, and hashes that.
 func newProgramImportDigest(out io.Writer, limit int64) *programImportDigest {
 	digest := &programImportDigest{hash: sha256.New()}
 	digest.programImportLayerWriter = programImportLayerWriter{out: io.MultiWriter(out, digest.hash), limit: limit}
 	return digest
 }
 
+// The digest of what was written.
 func (self *programImportDigest) sum() ProgramSha256 { return ProgramSha256(self.hash.Sum(nil)) }
 
 // Packs layer to out and answers the archive's SHA-256 and size. Of the folders in transient only the folder is packed.

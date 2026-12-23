@@ -43,6 +43,7 @@ type clientKeyListing struct {
 	done chan struct{}
 }
 
+// A listing that has read nothing yet: read asks for the keys the platform serves for this client.
 func newClientKeyListing(keys clientKeyPublisher, postQuantum bool, log Logger, read func() (*connect.GetClientKeyResult, error)) *clientKeyListing {
 	return &clientKeyListing{
 		keys:        keys,

@@ -248,6 +248,13 @@ type tlsPublish struct {
 	chargesToEnd bool
 }
 
+// Whether the publish is over though nobody ended it here: its grant ran out, was revoked or left with its rule, and
+// its listener closed with it, and the front with the listener.
+func (self *tlsPublish) isOver() bool {
+	endpoint, ok := self.endpoint.(interface{ isClosed() bool })
+	return ok && endpoint.isClosed()
+}
+
 // What a publish's action is kept by (GrantActionKeeper): the name, audience, app mode and sign-in fields its action
 // names, the local port and the ALPN ids its request binds beside it, and the end it asks as its caller gave it, so
 // the same publish asked again finds the action its request was filed with and one asking another end, or other
@@ -578,15 +585,27 @@ func tlsPublishClientCertificate(path string, serverName string, now time.Time, 
 	return spkiSha256[:], nil
 }
 
-// Holds name for a publish on its way; false when the name is published or another publish of it is running.
+// Holds name for a publish on its way; false when the name is published or another publish of it is running. One that
+// is over (isOver) gives the name up with its client-certificate file; its grant, where the listener ended before it
+// did, runs out by itself.
 func (self *tlsPublisher) reserve(name string) bool {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if _, ok := self.publishes[name]; ok {
-		return false
+	over, reserved := func() (*tlsPublish, bool) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		publish, ok := self.publishes[name]
+		if ok && (publish == nil || !publish.isOver()) {
+			return nil, false
+		}
+		self.publishes[name] = nil
+		return publish, true
+	}()
+	if over != nil {
+		if over.result.ClientCertificateFile != "" {
+			os.Remove(over.result.ClientCertificateFile)
+		}
+		self.kept.Forget(over.key)
 	}
-	self.publishes[name] = nil
-	return true
+	return reserved
 }
 
 // Ends a reservation, with the publish that came of it or with none.
@@ -889,7 +908,7 @@ func (self *tlsPublisher) list() []*TlsPublishResult {
 	defer self.stateLock.Unlock()
 	results := []*TlsPublishResult{}
 	for _, publish := range self.publishes {
-		if publish != nil {
+		if publish != nil && !publish.isOver() {
 			copied := *publish.result
 			results = append(results, &copied)
 		}
@@ -957,6 +976,11 @@ type sidecarTlsPublishEndpoint struct {
 // Closes the front, which closes its listener.
 func (self *sidecarTlsPublishEndpoint) Close() error {
 	return self.front.Close()
+}
+
+// See tlsPublish.isOver.
+func (self *sidecarTlsPublishEndpoint) isClosed() bool {
+	return self.front.isClosed()
 }
 
 // See tlsPublishBackend. ErrSidecarNoIdentity before enrollment.
