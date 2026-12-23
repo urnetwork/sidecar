@@ -2530,12 +2530,17 @@ var _ SidecarEndedEffect = (*bridgeEgressEffect)(nil)
 
 // Whether another egress has taken the place of the one a use filed: none asked again after auto is a new change, which
 // takes a decision and files a statement of its own, where the first none's outcome would say done and change nothing.
+// A change this device's config does not show yet has not ended: its statement, effectRef's, may still be on its way to
+// the log here, until StandingMarkerKeepTimeout has passed, by when the ring may have dropped it too.
 func (self *bridgeEgressEffect) Ended(ctx context.Context, effectRef []byte, doneAt time.Time) bool {
 	view, err := self.filer.view(ctx)
-	if err != nil {
+	if err != nil || self.request.stands(view.ledger.Egress()) {
 		return false
 	}
-	return !self.request.stands(view.ledger.Egress())
+	if len(effectRef) == sha256.Size && view.state.ringHolds(view.state.Pin().GetVersion()+1, [sha256.Size]byte(effectRef)) {
+		return true
+	}
+	return doneAt.Add(self.filer.settings.StandingMarkerKeepTimeout).UnixMilli() < view.state.TimeMs()
 }
 
 // Whether specs hold for the subject just what the request files; auto leaves its subject no spec.

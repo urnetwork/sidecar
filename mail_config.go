@@ -157,8 +157,9 @@ func (self *MailConfigAclAuthority) HonorsRecord(creatorSidecarId Id, alias stri
 	return self.Engine.AllowAlias(AclSidecarSubject(creatorSidecarId), protocol.AclAction_ACL_ACTION_LISTEN, alias, now).Allowed
 }
 
-// The owner's consented devices for a mailbox, the repo's admins for a group's general repo, nobody for any other
-// kind or a repo the state does not hold.
+// The owner's consented devices for a mailbox, the repo's admins for a group's general repo, those of them whose member is
+// an Owner or Admin now for the network's admin inbox (AclState.RepoAdminCounts), nobody for any other kind or a repo the
+// state does not hold.
 func (self *MailConfigAclAuthority) MayChangeRecord(signerSidecarId Id, mailboxRepoId Id) bool {
 	if self == nil || self.Engine == nil {
 		return false
@@ -176,11 +177,7 @@ func (self *MailConfigAclAuthority) MayChangeRecord(signerSidecarId Id, mailboxR
 		ownerMemberId, err := IdFromBytes(repo.GetOwnerMemberId())
 		return err == nil && state.ConsentedFor(signerSidecarId, ownerMemberId)
 	case protocol.RepoKind_REPO_KIND_GENERAL:
-		for _, admin := range repo.GetAdmins() {
-			if adminId, err := IdFromBytes(admin.GetSidecarId()); err == nil && adminId == signerSidecarId && AclRepoAdminStands(admin) {
-				return true
-			}
-		}
+		return state.RepoAdminCounts(mailboxRepoId, signerSidecarId)
 	}
 	return false
 }

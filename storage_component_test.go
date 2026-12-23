@@ -341,9 +341,20 @@ func TestStorageComponentKeepsItsStoreFromAnUpgradeUntilItsMove(t *testing.T) {
 			restarted := newTestStorageSidecar(t, instance, thisId)
 			again := newTestStorageComponent(t, restarted, false)
 			restarted.leg = &sidecarConnectLeg{sidecar: restarted, components: []SidecarComponent{again}}
+			// the limits answered first: the pass they woke found no store to listen for
+			wake := restarted.storageJoin().wake
+			select {
+			case <-wake:
+			default:
+			}
 			again.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: restarted.log})
 			if again.Service() == nil {
 				t.Fatalf("%s: the store did not open again after a restart", mode)
+			}
+			select {
+			case <-wake:
+			default:
+				t.Fatalf("%s: nothing listens for the other devices of a store that opened after the limits' answer", mode)
 			}
 			if inUse := restarted.CompleteStoreMove(); !storageCurrentTestIs(inUse, StorageModeHosted, nil) {
 				t.Fatalf("%s: after the move: InUse %+v", mode, inUse)

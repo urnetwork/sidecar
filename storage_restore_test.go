@@ -205,6 +205,14 @@ func (self *storageRestoreTestPhone) start() {
 		self.t.Fatal(err)
 	}
 	self.sidecar.clock = self.clock
+	if self.storeHolderId != nil {
+		func() {
+			device := &self.sidecar.storage
+			device.stateLock.Lock()
+			defer device.stateLock.Unlock()
+			device.limits.holderSource = func() (*Id, string, bool) { return self.storeHolderId, "", true }
+		}()
+	}
 	self.sidecar.setIdentity(secrets, &SidecarIdentity{
 		NetworkId: self.networkId, SidecarId: self.device.sidecarId, IdentityPublicKey: self.device.publicKey(),
 	})
@@ -214,7 +222,7 @@ func (self *storageRestoreTestPhone) start() {
 	self.ownIsland(self.own)
 	self.component.Opened(&SidecarStoreEnv{NetworkId: self.networkId, Log: self.sidecar.log})
 	if (self.component.Service() == nil) != (self.storeHolderId != nil && *self.storeHolderId != self.device.sidecarId) {
-		self.t.Fatalf("the store open on the phone is %v", self.component.Service())
+		self.t.Fatalf("a store is open on the phone: %t", self.component.Service() != nil)
 	}
 }
 

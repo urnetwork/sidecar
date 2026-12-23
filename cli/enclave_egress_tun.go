@@ -5,8 +5,8 @@
 //
 //	none     the gate closed, the destination closed and the default routes off; the block, the granted prefixes and
 //	         the private names stay the tun's
-//	auto     the enclave's window to a public exit (sidecar.EnclaveEgressWindow) opened as the tun's destination, then
-//	         the gate at auto, then the default routes on
+//	auto     the gate at auto, then the enclave's window to a public exit (sidecar.EnclaveEgressWindow) opened as the
+//	         tun's destination, without which the gate passes nothing, then the default routes on
 //	exits    the gate at exits, so the bridge routes to the exits its rules name, then the default routes on
 //	direct   as none: what leaves then leaves by the enclave's own interface, which the plan's table opens
 //	order    a mode closes before it opens, so nothing of one mode's rides another's way, and route local traffic is

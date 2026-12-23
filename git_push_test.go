@@ -580,6 +580,15 @@ func TestGitPushNamedBranch(t *testing.T) {
 			t.Fatalf("the store has %s at %q", name, tip)
 		}
 	}
+	// what stock git takes for a deletion moves nothing
+	for _, name := range []string{":topic", "topic:"} {
+		if refused := porcelain.try("push", "origin", name); refused.ExitCode != 128 || !strings.Contains(refused.Stderr, "deletes none") {
+			t.Fatalf("the push of %s: %d %q", name, refused.ExitCode, refused.Stderr)
+		}
+	}
+	if err := writer.Replay("topic"); err != nil || writer.LocalRef("refs/heads/topic") == writer.LocalRef("refs/heads/other") {
+		t.Fatalf("topic moved to the current branch, %v", err)
+	}
 	porcelain.run("switch", "topic")
 	if bare := porcelain.try("push"); bare.ExitCode != 128 || !strings.Contains(bare.Stderr, "has no upstream branch") {
 		t.Fatalf("a push of no name after it: %d %q", bare.ExitCode, bare.Stderr)
