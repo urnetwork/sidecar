@@ -323,35 +323,26 @@ func TestTemplateSendAnywayIsThePersons(t *testing.T) {
 			held := world.mailAction("dana@example.org")
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
-			filed := make(chan Id, 16)
-			defer world.inbox.AddUpdateCallback(func(id Id) {
-				select {
-				case filed <- id:
-				default:
-				}
-			})()
 			asked := make(chan *StoredApprovalRequest, 1)
 			go func() {
 				defer close(asked)
-				select {
-				case id := <-filed:
-					state, err := world.ledger.State(id)
-					if err != nil {
-						t.Error(err)
-						return
-					}
-					request, err := ParseStoredApprovalRequest(state.Request)
-					if err != nil {
-						t.Error(err)
-						return
-					}
-					asked <- request
-					if one.answer != nil {
-						if _, err := world.inbox.Receive(ctx, one.answer(world, request)); err != nil {
-							t.Error(err)
+				look := time.NewTicker(5 * time.Millisecond)
+				defer look.Stop()
+				for {
+					if filed := world.inbox.filedRequests(SidecarActionDeliveryReview, &world.runId, nil); len(filed) != 0 {
+						asked <- filed[0]
+						if one.answer != nil {
+							if _, err := world.inbox.Receive(ctx, one.answer(world, filed[0])); err != nil {
+								t.Error(err)
+							}
 						}
+						return
 					}
-				case <-ctx.Done():
+					select {
+					case <-look.C:
+					case <-ctx.Done():
+						return
+					}
 				}
 			}()
 			args := &templateDeliverArgs{line: "Open pull request: Guardrails, 1 fix in acme/api", review: fail,
