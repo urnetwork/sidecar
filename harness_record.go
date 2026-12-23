@@ -1061,7 +1061,7 @@ func (self *harnessRecorder) writeTurnReceiptWithLock(ctx context.Context, runId
 		return
 	}
 	usage := receipt.usage
-	args := &InferModelCallArgs{Call: &InferCall{Entry: selected.entry, Name: selected.name}, Usage: usage,
+	args := &InferModelCallArgs{Call: &InferCall{Entry: selected.entry, Name: selected.name, anySeller: selected.anySeller}, Usage: usage,
 		Attestation: receipt.attestation, StartedAt: receipt.startedAt}
 	if !receipt.startedAt.IsZero() {
 		args.Duration = now.Sub(receipt.startedAt)

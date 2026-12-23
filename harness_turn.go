@@ -1090,8 +1090,8 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 		if observed != nil {
 			*observed = winner.observed
 		}
+		move = route.notice(winner)
 		if winner.hedge || winner.selection.Name != resolution.Name {
-			move = route.moveNotice(winner.hedge, winner.selection.Entry.Provider, resolution.Entry.Provider)
 			resolution = winner.selection
 			model = resolution.Name
 			stream.model, stream.provider = model, resolution.Entry.Provider
