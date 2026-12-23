@@ -318,10 +318,11 @@ func (self *searchEngineStream) allFinished(finished map[[2]Id]bool) bool {
 
 // Phase 2's next partitions from "search more", on the page, within ctx: each shard landed since, searched now and
 // queued in landing order, the first begun; else, where the page holds a hit, false at once, so no hit waits on the
-// download (QD-999); else waits for the next landing, the window's end or ctx's. A window is begun where none runs, so
-// the download goes on whatever the page answers. Where nothing begins now (every ref finished, a hit held, a wait, a
-// stall, ctx's end or the search's), whether every ref is finished, read in the same step that took the last landed
-// shards, so no shard a window lands as it finishes is left out of a search that says it is done.
+// download (QD-999); else waits, its daemon slot given up, for the next landing, the window's end or ctx's. A window is
+// begun where none runs, so the download goes on whatever the page answers. Where nothing begins now (every ref
+// finished, a hit held, a wait, a stall, ctx's end or the search's), whether every ref is finished, read in the same
+// step that took the last landed shards, so no shard a window lands as it finishes is left out of a search that says it
+// is done.
 func (self *searchEngineStream) awaitMore(ctx context.Context, holding bool) (bool, bool, error) {
 	more := self.more
 	if self.engine.args.Policy == nil {
@@ -371,7 +372,13 @@ func (self *searchEngineStream) awaitMore(ctx context.Context, holding bool) (bo
 		if self.report != nil && more.takeRelay() {
 			self.report(self.progressNow())
 		}
-		if err := more.waitIdle(ctx, self.lifetime, notify); err != nil {
+		admission := searchAdmissionOf(ctx)
+		admission.yield()
+		err := more.waitIdle(ctx, self.lifetime, notify)
+		if err == nil {
+			err = admission.hold(ctx)
+		}
+		if err != nil {
 			return false, false, nil
 		}
 	}

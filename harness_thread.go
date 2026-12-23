@@ -202,7 +202,7 @@ var (
 		ThreadWhatAsked: "asked", ThreadWhatProse: "last message", ThreadWhatAsk: "ask", ThreadWhatRedacted: "redacted",
 		ThreadWhatUncommitted: "uncommitted", ThreadWhatUnpushed: "unpushed", ThreadWhatUnmerged: "unmerged",
 		ThreadWhatWorktree: "worktree", ThreadWhatStash: "stash", ThreadWhatPullRequest: "pull request",
-		ThreadWhatUnreadable: "unreadable", ThreadWhatLaterList: "later list", ThreadWhatParkedCall: "parked call",
+		ThreadWhatUnreadable: "unreadable", ThreadWhatChange: "change", ThreadWhatLaterList: "later list", ThreadWhatParkedCall: "parked call",
 		ThreadWhatJobResult: "job result", ThreadWhatCheckpoint: "checkpoint", ThreadWhatChildBranch: "child branch",
 		ThreadWhatWorkspace: "workspace", ThreadWhatEditorDraft: "editor draft",
 	}

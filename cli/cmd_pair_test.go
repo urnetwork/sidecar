@@ -338,8 +338,8 @@ func TestUrPairShowsRefusals(t *testing.T) {
 	}
 }
 
-// The daemon's composition carries the island pairing methods beside the app pairing's, the acts Confirm methods
-// and the list plain.
+// The daemon's composition carries the island pairing methods beside the app pairing's, and the setup of a paired
+// receiver as the mail store with them: the acts are Confirm methods and the reads plain.
 func TestUrPairMethodsAreRegistered(t *testing.T) {
 	daemon := startTestUrDaemon(t, shortTestDirectory(t), nil)
 	if len(urIslandPairMethods(&urDaemonNetwork{})) != 0 || len(urIslandPairMethods(&testUrDaemonTarget{})) != 0 {
@@ -357,13 +357,18 @@ func TestUrPairMethodsAreRegistered(t *testing.T) {
 		sidecar.DaemonMethodStorageUnpair:       true,
 		sidecar.DaemonMethodStorageUnpairBegin:  true,
 		sidecar.DaemonMethodStorageUnpairFinish: true,
+
+		sidecar.DaemonMethodMailStoreAllowed:         false,
+		sidecar.DaemonMethodMailStoreReceiver:        false,
+		sidecar.DaemonMethodMailStoreDesignateBegin:  true,
+		sidecar.DaemonMethodMailStoreDesignateFinish: true,
 	} {
 		method := methods[name]
 		if method == nil || method.Confirm != confirm || !method.Network {
 			t.Errorf("%s: %+v", name, method)
 		}
 	}
-	if len(methods) != 7 {
+	if len(methods) != 11 {
 		t.Errorf("%d island pairing methods", len(methods))
 	}
 	// the native host's allow-list carries the plain list (§5.8) and none of the acts
@@ -374,6 +379,12 @@ func TestUrPairMethodsAreRegistered(t *testing.T) {
 	} {
 		if relayed := slices.Contains(nativeHostRelayedMethods, name); relayed == confirm {
 			t.Errorf("the native host relays %s: %t", name, relayed)
+		}
+	}
+	// the mail store is set up in the person's own app alone, so a browser's page reaches none of it
+	for _, name := range nativeHostRelayedMethods {
+		if strings.HasPrefix(name, "mail.store.") {
+			t.Errorf("the native host relays %s", name)
 		}
 	}
 }

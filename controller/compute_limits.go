@@ -17,6 +17,10 @@
 // agent's x402 top-up (§48.8, D-TIER-14), names no payer and is held to the daily load and the cap alone: the
 // new-account limits, which bound stolen cards, don't bind it, while it counts to its network's sums as a Play purchase
 // does. Each limit's figure is the ledger's settings'.
+//
+// A refused purchase is told what the limits let through now, the largest amount of §48.7's steps, or when a day's or a
+// new account's limit lets one through again ("Paying is always easy", 2026-12-22): the device names the limit and fills
+// that amount in.
 
 package controller
 
@@ -58,6 +62,11 @@ type ComputeLimitBreach struct {
 	Reason ComputeLimitReason
 	// The payer's limit, not the network's.
 	Payer bool
+	// What it still lets through, zero for nothing.
+	RoomNanoUsd int64
+	// When it lets more through again: the next UTC day, or a new account's end; nil for the cap, which charges make
+	// room under.
+	OpenTime *time.Time
 }
 
 // What a load is checked as.
@@ -74,9 +83,12 @@ type computeLoad struct {
 // limits; then, for a payer, the payer's daily load and new-account limits.
 func computeLoadBreachesInTx(env operator.Env, ctx context.Context, tx operator.DbTx, settings *model.ComputeLedgerSettings, load *computeLoad, now time.Time) ([]*ComputeLimitBreach, error) {
 	breaches := []*ComputeLimitBreach{}
-	add := func(reason ComputeLimitReason, payer bool) {
-		breaches = append(breaches, &ComputeLimitBreach{Reason: reason, Payer: payer})
+	check := func(reason ComputeLimitReason, payer bool, limit int64, loaded int64, open *time.Time) {
+		if room := limit - loaded; room < load.amount {
+			breaches = append(breaches, &ComputeLimitBreach{Reason: reason, Payer: payer, RoomNanoUsd: max(room, 0), OpenTime: open})
+		}
 	}
+	nextDay := model.ComputeUtcDay(now).Add(24 * time.Hour)
 	account, err := model.ComputeAccountInTx(env, ctx, tx, load.networkId)
 	if err != nil {
 		return nil, err
@@ -85,27 +97,22 @@ func computeLoadBreachesInTx(env operator.Env, ctx context.Context, tx operator.
 	if account != nil {
 		settled = account.SettledNanoUsd
 	}
-	if settings.BalanceCapNanoUsd < settled+load.amount {
-		add(ComputeLimitBalanceCap, false)
-	}
+	check(ComputeLimitBalanceCap, false, settings.BalanceCapNanoUsd, settled, nil)
 	loads, err := model.ComputeNetworkLoadsInTx(env, ctx, tx, load.networkId, now, settings.NewAccountWindow)
 	if err != nil {
 		return nil, err
 	}
-	if settings.DailyLoadNanoUsd < loads.LoadedNanoUsd+load.amount {
-		add(ComputeLimitDailyLoad, false)
-	}
+	check(ComputeLimitDailyLoad, false, settings.DailyLoadNanoUsd, loads.LoadedNanoUsd, &nextDay)
 	// a network or payer is new until its first purchase's window ends; one with none is new, this purchase its first
-	inWindow := func(first *time.Time) bool {
-		return first == nil || now.Before(model.ComputeUtcDay(*first).Add(settings.NewAccountWindow))
+	windowEnd := func(first *time.Time) time.Time {
+		if first == nil {
+			return model.ComputeUtcDay(now).Add(settings.NewAccountWindow)
+		}
+		return model.ComputeUtcDay(*first).Add(settings.NewAccountWindow)
 	}
-	if load.purchase && inWindow(loads.FirstPurchaseTime) {
-		if settings.NewAccountDayNanoUsd < loads.PurchasedNanoUsd+load.amount {
-			add(ComputeLimitNewAccountDay, false)
-		}
-		if settings.NewAccountWindowNanoUsd < loads.WindowPurchasedNanoUsd+load.amount {
-			add(ComputeLimitNewAccountWindow, false)
-		}
+	if end := windowEnd(loads.FirstPurchaseTime); load.purchase && now.Before(end) {
+		check(ComputeLimitNewAccountDay, false, settings.NewAccountDayNanoUsd, loads.PurchasedNanoUsd, &nextDay)
+		check(ComputeLimitNewAccountWindow, false, settings.NewAccountWindowNanoUsd, loads.WindowPurchasedNanoUsd, &end)
 	}
 	if load.payerHash == nil {
 		return breaches, nil
@@ -114,16 +121,10 @@ func computeLoadBreachesInTx(env operator.Env, ctx context.Context, tx operator.
 	if err != nil {
 		return nil, err
 	}
-	if settings.DailyLoadNanoUsd < payer.DayNanoUsd+load.amount {
-		add(ComputeLimitDailyLoad, true)
-	}
-	if load.purchase && inWindow(payer.FirstPurchaseDay) {
-		if settings.NewAccountDayNanoUsd < payer.DayNanoUsd+load.amount {
-			add(ComputeLimitNewAccountDay, true)
-		}
-		if settings.NewAccountWindowNanoUsd < payer.WindowNanoUsd+load.amount {
-			add(ComputeLimitNewAccountWindow, true)
-		}
+	check(ComputeLimitDailyLoad, true, settings.DailyLoadNanoUsd, payer.DayNanoUsd, &nextDay)
+	if end := windowEnd(payer.FirstPurchaseDay); load.purchase && now.Before(end) {
+		check(ComputeLimitNewAccountDay, true, settings.NewAccountDayNanoUsd, payer.DayNanoUsd, &nextDay)
+		check(ComputeLimitNewAccountWindow, true, settings.NewAccountWindowNanoUsd, payer.WindowNanoUsd, &end)
 	}
 	return breaches, nil
 }
@@ -166,6 +167,41 @@ func (self *ComputePurchaseAnswer) Code() string {
 		}
 	}
 	return ComputeLimitDailyLoad.Code()
+}
+
+// The most a purchase refused for its limits could be instead, on §48.7's steps and within what they sell at once; zero
+// where the limits let through no step, and for an allowed purchase.
+func (self *ComputePurchaseAnswer) MaxSoldNanoUsd(settings *model.ComputeLedgerSettings) int64 {
+	if len(self.Breaches) == 0 || settings.CreditStepNanoUsd <= 0 {
+		return 0
+	}
+	room := settings.CreditMaxNanoUsd
+	for _, breach := range self.Breaches {
+		room = min(room, breach.RoomNanoUsd)
+	}
+	room -= room % settings.CreditStepNanoUsd
+	if room < settings.CreditMinNanoUsd {
+		return 0
+	}
+	return room
+}
+
+// When a purchase refused for its limits is let through again, where they let no step through now: the latest opening of
+// the limits that are full. nil where a step is sold now, and where the balance cap, which has no time, is full.
+func (self *ComputePurchaseAnswer) RetryTime(settings *model.ComputeLedgerSettings) *time.Time {
+	var open *time.Time
+	for _, breach := range self.Breaches {
+		if settings.CreditMinNanoUsd <= breach.RoomNanoUsd {
+			continue
+		}
+		if breach.OpenTime == nil {
+			return nil
+		}
+		if open == nil || open.Before(*breach.OpenTime) {
+			open = breach.OpenTime
+		}
+	}
+	return open
 }
 
 // Checks request against §9.11's limits before payment (see the file header): the network's always, the payer's

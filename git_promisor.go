@@ -3,17 +3,18 @@
 // The promisor (DESIGN-COMPUTE §13.4's clone row, D-GIT-2; GIT-M13-02): the blobs a sparse worktree has not fetched,
 // as a promisor remote's are, each fetched from evs the first time a command reads it.
 //
-//	table    .git/ur/promised/xx/<rest of the oid>, one locator a blob (EvsGitBlobLocator): the ref and version whose
-//	         push carries it, the chains before and at that version, and whether it is one of the push's entries or
-//	         history records. The store holds a promised blob for every check a replay makes (HasGitObject), so trees
-//	         and commits build over it; only a read fetches it
+//	table    git_promised.go's, one locator a blob (EvsGitBlobLocator): the ref and version whose push carries it, the
+//	         chains before and at that version, and whether it is one of the push's entries or history records. The
+//	         store holds a promised blob for every check a replay makes (HasGitObject), so trees and commits build
+//	         over it; only a read fetches it
 //	fetch    the blobs asked for, by version: the statement read from the log and walked from the kept chain before
 //	         it, held to the kept chain at it, so it is the very push the replay took; its record read and its sealed
 //	         metadata opened; its provenance judged and the run tainted first where it is untrusted (§13.6), before any
 //	         blob is written; then each blob reconstructed as export reconstructs it, an entry's held to its sealed oid
-//	         and a history record's to its size and oid, before it is written to the store; its locator dropped
-//	         after. A blob a history record carries as a diff applies to its base copied from the store into a Blob,
-//	         never whole in memory (R-EVS-14; owner decision 815), that base fetched in turn where it is promised too
+//	         and a history record's to its size and oid, before it is written, to the device's store where the worktree
+//	         borrows one; its locator is spent, and goes when the table's files are joined. A blob a history record
+//	         carries as a diff applies to its base copied from the store into a Blob, never whole in memory (R-EVS-14;
+//	         owner decision 815), that base fetched in turn where it is promised too
 //	missing  a blob neither held nor promised is ErrEvsGitObjectMissing, as in any store; a promised one with no evs
 //	         connected is ErrGitNotConnected, so a command run offline says why
 //
@@ -24,102 +25,13 @@ package sidecar
 import (
 	"cmp"
 	"context"
-	"encoding/hex"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"io/fs"
-	"path"
 	"slices"
 
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
-
-// The promisor table's directory.
-const gitPromisedDirectory = ".git/ur/promised"
-
-// A locator as the table keeps it, hex for ids and chains.
-type gitLocatorFile struct {
-	Size        uint64 `json:"size"`
-	RefId       string `json:"ref_id"`
-	Version     uint64 `json:"version"`
-	ChainBefore string `json:"chain_before"`
-	Chain       string `json:"chain"`
-	History     bool   `json:"history,omitempty"`
-}
-
-// The table of promised blobs on a worktree's file system.
-type gitPromisorTable struct {
-	fileSystem GitFileSystem
-	settings   *GitSettings
-}
-
-// The table's file for oid.
-func gitLocatorName(oid EvsGitOid) string {
-	hexOid := hex.EncodeToString(oid[:])
-	return gitPromisedDirectory + "/" + hexOid[:2] + "/" + hexOid[2:]
-}
-
-// Keeps a blob's locator.
-func (self *gitPromisorTable) record(locator *EvsGitBlobLocator) error {
-	content, err := json.Marshal(&gitLocatorFile{
-		Size: locator.Size, RefId: locator.RefId.String(), Version: locator.Version,
-		ChainBefore: hex.EncodeToString(locator.ChainBefore[:]), Chain: hex.EncodeToString(locator.Chain[:]),
-		History: locator.History,
-	})
-	if err != nil {
-		return err
-	}
-	name := gitLocatorName(locator.Oid)
-	if err := self.fileSystem.MkdirAll(path.Dir(name), 0o755); err != nil {
-		return err
-	}
-	return gitWriteFileAtomic(self.fileSystem, gitUrDirectory, name, content, 0o644, false)
-}
-
-// A blob's locator, nil where none is kept.
-func (self *gitPromisorTable) read(oid EvsGitOid) (*EvsGitBlobLocator, error) {
-	content, err := gitReadFile(self.fileSystem, gitLocatorName(oid), self.settings.StateFileByteCount)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	refused := fmt.Errorf("%w: a promisor locator that does not read", ErrGitObjectCorrupt)
-	file := &gitLocatorFile{}
-	if err := json.Unmarshal(content, file); err != nil {
-		return nil, refused
-	}
-	refId, err := ParseId(file.RefId)
-	if err != nil {
-		return nil, refused
-	}
-	chainBefore, err := hex.DecodeString(file.ChainBefore)
-	if err != nil || len(chainBefore) != len([32]byte{}) {
-		return nil, refused
-	}
-	chain, err := hex.DecodeString(file.Chain)
-	if err != nil || len(chain) != len([32]byte{}) || file.Version == 0 {
-		return nil, refused
-	}
-	return &EvsGitBlobLocator{
-		Oid: oid, Size: file.Size, RefId: refId, Version: file.Version, ChainBefore: [32]byte(chainBefore),
-		Chain: [32]byte(chain), History: file.History,
-	}, nil
-}
-
-// Drops a fetched blob's locator.
-func (self *gitPromisorTable) remove(oid EvsGitOid) {
-	self.fileSystem.Remove(gitLocatorName(oid))
-}
-
-// The repository's promisor table.
-func (self *GitRepository) promisorTable() *gitPromisorTable {
-	return &gitPromisorTable{fileSystem: self.fileSystem, settings: self.settings}
-}
 
 // The store's promisor: the table, and the repository's evs connection for a fetch.
 type gitEvsPromisor struct {
@@ -129,12 +41,11 @@ type gitEvsPromisor struct {
 
 // Whether the table keeps a locator for oid.
 func (self *gitEvsPromisor) promised(oid EvsGitOid) bool {
-	_, err := self.table.fileSystem.Lstat(gitLocatorName(oid))
-	return err == nil
+	return self.table.promised(oid)
 }
 
-// The store with only what it holds counting as held: what a lazy fetch's reconstruction writes into, so a promised
-// blob is fetched rather than passed over as held.
+// The worktree's store with only what it holds counting as held: what a lazy fetch's reconstruction writes into, so a
+// promised blob is fetched rather than passed over as held.
 type gitLocalObjects struct {
 	*GitObjectStore
 }
@@ -148,7 +59,7 @@ func (self *gitLocalObjects) HasGitObject(oid EvsGitOid) bool {
 func (self *gitEvsPromisor) fetch(ctx context.Context, store *GitObjectStore, oids []EvsGitOid) error {
 	locators := []*EvsGitBlobLocator{}
 	for _, oid := range oids {
-		if store.Local(oid) {
+		if store.here(oid) {
 			continue
 		}
 		locator, err := self.table.read(oid)
@@ -174,7 +85,22 @@ func (self *gitEvsPromisor) fetch(ctx context.Context, store *GitObjectStore, oi
 		}
 		return cmp.Compare(a.Version, b.Version)
 	})
-	replayer := newEvsGitReplayer(repo, &gitLocalObjects{GitObjectStore: store})
+	// a borrowing worktree's blobs go to the device's store, where every worktree of the repo then reads them
+	borrows, release, err := self.repository.holdStore(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	sink := evsGitReplayStore(&gitLocalObjects{GitObjectStore: store})
+	var writer *gitStoreWriter
+	if borrows {
+		if writer, err = store.lent.writer(); err != nil {
+			return err
+		}
+		defer writer.Abort()
+		sink = &gitReplayObjects{objects: store, writer: writer, here: true}
+	}
+	replayer := newEvsGitReplayer(repo, sink)
 	for start := 0; start < len(locators); {
 		end := start + 1
 		for end < len(locators) && locators[end].RefId == locators[start].RefId && locators[end].Version == locators[start].Version {
@@ -185,11 +111,15 @@ func (self *gitEvsPromisor) fetch(ctx context.Context, store *GitObjectStore, oi
 		}
 		start = end
 	}
+	if borrows {
+		if err := writer.Finish(ctx); err != nil {
+			return err
+		}
+	}
 	for _, locator := range locators {
-		if !store.Local(locator.Oid) {
+		if !store.here(locator.Oid) {
 			return fmt.Errorf("%w: a promised blob its push did not carry", ErrEvsGitObjectMissing)
 		}
-		self.table.remove(locator.Oid)
 	}
 	return nil
 }

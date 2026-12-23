@@ -113,6 +113,13 @@ func (self *evsTestReadCounts) take() map[evsTestReadKind]int {
 	return counts
 }
 
+// How many requests of kind came since the last take.
+func (self *evsTestReadCounts) count(kind evsTestReadKind) int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.counts[kind]
+}
+
 // Requires counts to be exactly want, a kind left out being none.
 func evsTestRequireReads(t *testing.T, when string, counts map[evsTestReadKind]int, want map[evsTestReadKind]int) {
 	t.Helper()
@@ -241,7 +248,7 @@ func TestEvsAListingKeepsSettingsOfItsOwnHeadAlone(t *testing.T) {
 	counts := reader.countReads(world)
 	repo := reader.client.Repo(world.repoId)
 	args := &EvsReadArgs{Path: "docs", Settings: true}
-	list := func(when string, pathReads int) {
+	list := func(when string, pathReads int, keepsSettings bool) {
 		t.Helper()
 		listing, err := repo.List(t.Context(), args)
 		if err != nil || len(listing.Entries) != fileCount {
@@ -249,6 +256,10 @@ func TestEvsAListingKeepsSettingsOfItsOwnHeadAlone(t *testing.T) {
 		}
 		if got := counts.take()[evsTestReadsPath]; got != pathReads {
 			t.Errorf("%s: %d path reads, not %d", when, got, pathReads)
+		}
+		kept := reader.client.epochs.cachedListing(world.repoId, world.refId, listing.HeadVersion, "docs")
+		if kept == nil || (kept.versionings != nil) != keepsSettings {
+			t.Errorf("%s: kept for its head %+v, its settings wanted %t", when, kept, keepsSettings)
 		}
 	}
 	// the ref moves between the listing's own read and its settings
@@ -258,10 +269,9 @@ func TestEvsAListingKeepsSettingsOfItsOwnHeadAlone(t *testing.T) {
 			once.Do(func() { world.push(&evsTestChange{path: "docs/000.md", content: []byte("moved")}) })
 		}
 	})
-	list("the ref moved during it", 1+3)
-	list("at the new head", 1+3)
-	list("again at that head", 1)
-	list("and again", 1)
+	list("the ref moved during it", 1+3, false)
+	list("at the new head", 1+3, true)
+	list("again at that head", 1, true)
 }
 
 // The receipt gate still refuses a listing whose rows this device has opened at this head.

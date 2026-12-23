@@ -411,7 +411,7 @@ func TestEvsLocalReceiveImportHelperTakesOnlyItsDeletion(t *testing.T) {
 }
 
 // pre-receive refuses the whole push, printing why: a commit whose committer is no client of this sidecar, with both
-// config values and ur evs import named; and a ref outside refs/heads/ and refs/tags/.
+// config values, git's and jj's commands for them and ur evs import named; and a ref outside refs/heads/ and refs/tags/.
 func TestEvsLocalReceivePreReceiveRefusals(t *testing.T) {
 	publisher := newEvsTestPublisher(t)
 	receiver := newEvsTestReceiver(t, publisher)
@@ -422,6 +422,13 @@ func TestEvsLocalReceivePreReceiveRefusals(t *testing.T) {
 	if ok || !strings.Contains(out, "someone@example.invalid") || !strings.Contains(out, SidecarCommitterEmail(publisher.writer.test.client.args.Identity().ClientId)) ||
 		!strings.Contains(out, "ur evs import") {
 		t.Fatalf("a foreign committer: %v %s", ok, out)
+	}
+	// jj ignores git's committer settings, so its own two commands stand beside them
+	email := SidecarCommitterEmail(publisher.writer.test.client.args.Identity().ClientId)
+	for _, command := range []string{"git config committer.email '" + email + "'", "jj config set --repo user.name ", "jj config set --repo user.email " + email, "ur jj setup"} {
+		if !strings.Contains(out, command) {
+			t.Errorf("the refusal leaves out %q: %s", command, out)
+		}
 	}
 	if version := receiver.headVersion("main"); version != 0 {
 		t.Fatalf("evs took a refused push: %d", version)

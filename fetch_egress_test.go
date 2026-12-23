@@ -329,10 +329,19 @@ type testEgressLinks struct {
 	// links name no exit while set; askedExit closes at the first such link's first ask
 	unnamed   bool
 	askedExit chan struct{}
-	opened    []*testEgressLink
+	// set before use: a link opens once it closes
+	held   chan struct{}
+	opened []*testEgressLink
 }
 
 func (self *testEgressLinks) OpenLink(ctx context.Context, args *sidecar.SidecarEgressLinkArgs, receive connect.ReceivePacketFunction) (sidecar.SidecarEgressLink, error) {
+	if self.held != nil {
+		select {
+		case <-self.held:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	asked := &sidecar.SidecarEgressLinkArgs{Country: args.Country, Exclude: slices.Clone(args.Exclude)}
@@ -362,6 +371,13 @@ func (self *testEgressLinks) OpenLink(ctx context.Context, args *sidecar.Sidecar
 	}
 	self.opened = append(self.opened, link)
 	return link, nil
+}
+
+// The links opened so far.
+func (self *testEgressLinks) openedLinks() []*testEgressLink {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.opened)
 }
 
 // The links' arguments so far.
@@ -954,11 +970,13 @@ func TestEgressNetworkUnknownRefused(t *testing.T) {
 	}
 }
 
-// The egress holds at most its window bound of sessions, refusing the next as busy until one closes.
+// The egress holds at most its window bound of sessions, refusing the next as busy until one closes, here where no
+// call may wait (TestEgressWindowWaits where one may).
 func TestEgressWindowBound(t *testing.T) {
 	world := newTestEgressWorld(t)
 	egress := world.egress(func(settings *sidecar.FetchSettings) {
 		settings.EgressWindowMaxCount = 1
+		settings.DeviceLimit = &sidecar.DeviceLimitSettings{}
 	}, nil)
 	first, err := egress.Session(context.Background(), &sidecar.SidecarEgressSessionArgs{})
 	if err != nil {
@@ -993,6 +1011,51 @@ func TestEgressWindowBound(t *testing.T) {
 		t.Errorf("the closed egress's window was left open")
 	}
 	third.Close()
+}
+
+// Model calls have windows of their own (§53.7): the tools' calls holding every one of theirs refuse no model call, nor
+// model calls holding theirs a tool's, and each count gives back only its own.
+func TestEgressModelWindowsAreTheirOwn(t *testing.T) {
+	world := newTestEgressWorld(t)
+	egress := world.egress(func(settings *sidecar.FetchSettings) {
+		settings.EgressWindowMaxCount = 2
+		settings.EgressModelWindowMaxCount = 1
+		// a call past its count is refused at once
+		settings.DeviceLimit = &sidecar.DeviceLimitSettings{}
+	}, nil)
+	open := func(model bool) (*sidecar.SidecarEgressSession, sidecar.SidecarEgressCode) {
+		session, err := egress.Session(context.Background(), &sidecar.SidecarEgressSessionArgs{Model: model})
+		return session, sidecar.SidecarEgressCodeOf(err)
+	}
+	held := map[bool][]*sidecar.SidecarEgressSession{}
+	for _, model := range []bool{false, false, true} {
+		session, code := open(model)
+		if session == nil {
+			t.Fatalf("a session, model %t, beside %d: %s", model, len(held[false])+len(held[true]), code)
+		}
+		held[model] = append(held[model], session)
+	}
+	for _, model := range []bool{false, true} {
+		if _, code := open(model); code != sidecar.SidecarEgressCodeBusy {
+			t.Errorf("a session past its own count, model %t: %q", model, code)
+		}
+	}
+	for _, model := range []bool{false, true} {
+		held[model][0].Close()
+		if _, code := open(!model); code != sidecar.SidecarEgressCodeBusy {
+			t.Errorf("a closed session, model %t, made room for the other kind: %q", model, code)
+		}
+		session, code := open(model)
+		if session == nil {
+			t.Fatalf("a session in its own kind's place, model %t: %s", model, code)
+		}
+		held[model][0] = session
+	}
+	for _, sessions := range held {
+		for _, session := range sessions {
+			session.Close()
+		}
+	}
 }
 
 // Ask for a country and require that very country before the first lookup.

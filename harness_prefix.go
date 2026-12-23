@@ -349,14 +349,15 @@ func (self *harnessAgent) planCompactionBranch(nodes []*harnessContextNode, lead
 }
 
 // Takes a compaction's branch (the file header's summary and branch rows): the context from nodes[lead.pinned] up to
-// nodes[cut] gives way to summary. Answers the first kept entry's id, the summary's where nothing is kept;
+// nodes[cut] gives way to summary. Answers the first kept entry's id, the summary's where nothing is kept, and the id of
+// the branch's first entry, which the session shows the compaction by;
 // errHarnessCompactionNoBranch where the journal or the path takes no branch, or the leaf moved, nothing journaled;
 // another error where a branch's entry did not journal, the leaf left where it was.
 func (self *harnessAgent) compactByBranch(ctx context.Context, nodes []*harnessContextNode, lead *harnessCompactionLead, cut int,
-	summary string, leaf string, system string) (string, error) {
+	summary string, leaf string, system string) (firstKept string, entryId string, err error) {
 	plan, err := self.planCompaction(nodes, lead, cut, leaf, system, summary)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	branch := plan.branch
 	if func() bool {
@@ -364,14 +365,14 @@ func (self *harnessAgent) compactByBranch(ctx context.Context, nodes []*harnessC
 		defer self.stateLock.Unlock()
 		return self.leafNodeId != leaf || self.systemNodeId != system
 	}() {
-		return "", errHarnessCompactionNoBranch
+		return "", "", errHarnessCompactionNoBranch
 	}
 	runId := self.run.Id()
 	for _, node := range branch.entries {
 		journalNode := &HarnessJournalNode{RunId: runId, AgentId: self.id, Entry: node.entry, Tainted: branch.tainted, Marks: branch.marks,
 			Untrusted: node.untrusted, Sender: node.sender, Tool: node.tool}
 		if err := plan.journal.journalCopy(ctx, journalNode); err != nil {
-			return "", fmt.Errorf("the compaction did not journal, so nothing is sent: %w", err)
+			return "", "", fmt.Errorf("the compaction did not journal, so nothing is sent: %w", err)
 		}
 	}
 	// the context the next request carries: what led it before the branch hangs, then the branch's context nodes, each
@@ -392,7 +393,6 @@ func (self *harnessAgent) compactByBranch(ctx context.Context, nodes []*harnessC
 			kept = append(kept, node)
 		}
 	}
-	firstKept := ""
 	for _, node := range branch.entries[1:] {
 		if node.copyOf == "" {
 			kept = append(kept, &harnessContextNode{entry: node.entry, tokens: self.entryTokens(node.entry)})
@@ -426,7 +426,7 @@ func (self *harnessAgent) compactByBranch(ctx context.Context, nodes []*harnessC
 			self.contextEdit.authority[node.entry.Id()] = node.authority
 		}
 	}
-	return firstKept, nil
+	return firstKept, branch.entries[0].entry.Id(), nil
 }
 
 // The openings among nodes, in order: what a fallback compaction writes again after Pi's compaction entry.

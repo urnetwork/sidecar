@@ -667,6 +667,13 @@ func installUrMcpCatalog(ctx context.Context, server *mcp.McpServer, sink mcp.Mc
 
 // Runs the daemon until ctx ends, Close, or an auto-spawned daemon's idle exit.
 func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr error) {
+	// last, once this daemon has closed all it held: what starts the next where the app is to run in the background
+	var signIn *urDaemonSignIn
+	defer func() {
+		if runErr == nil && ctx.Err() == nil {
+			signIn.ended(ctx)
+		}
+	}()
 	evsReadExtension, err := urEvsReadOption(cli.settings, options)
 	if err != nil {
 		return err
@@ -1101,6 +1108,16 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		daemon.Close()
 		return err
 	}
+	// the app's "Keep running in the background" (app_daemon_sign_in.go)
+	if !ephemeral {
+		signIn = newUrDaemonSignIn(cli, daemon.SetIdleExit, network, unit, autoSpawned, log)
+		for _, method := range signIn.methods() {
+			if err := daemon.RegisterMethod(method); err != nil {
+				daemon.Close()
+				return err
+			}
+		}
+	}
 	// the MCP bridge tools file and forward through the bridges ur bridge's methods use (MCP-M4-01)
 	if bridges := network.sharedDaemonBridges(); bridges != nil {
 		mcpServer.SetBridges(bridges)
@@ -1121,7 +1138,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	}
 	// DESIGN-COMPUTE §45.10's daily check, and §45.8's restart at the idle minute once ur update put another release at
 	// ur's stable path, which ends the daemon for its unit or the next ur to start again (daemon_update.go)
-	update := startUrDaemonUpdate(ctx, cli, daemon, localInference, unit, autoSpawned, ephemeral, appUr, log)
+	update := startUrDaemonUpdate(ctx, cli, daemon, localInference, signIn, unit, autoSpawned, ephemeral, appUr, log)
 	defer update.stop()
 	// an interrupt or a terminate ends the run, which Accept alone would not see
 	stopOnSignal := context.AfterFunc(ctx, daemon.Close)

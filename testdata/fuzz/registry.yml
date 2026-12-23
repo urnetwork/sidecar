@@ -522,3 +522,17 @@ rows:
     milestone: M6
     targets:
       - {name: FuzzTlsRouteTable, package: ".", reference: testTlsRouteReference}
+
+  - id: jj-state
+    spec: "DESIGN-THIRD-PASS.md 52.5: FuzzThreadJjState, the readers of jj's own files total on anything a hostile repository holds, refusing without a panic, only commit ids, git ref names and change ids of the right shape coming out"
+    owner: GIT-M13-02
+    milestone: M16
+    targets:
+      - {name: FuzzThreadJjState, package: "."}
+
+  - id: network-log
+    spec: "DESIGN-COMPUTE §53.2 (DESIGN-THIRD-PASS.md; D-MANY-1): FuzzNetworkLogSegment, the reader of a network log's segments total on any bytes, refusing without a panic, and giving back no batch that was not appended"
+    owner: CORE-M1-02
+    milestone: M16
+    targets:
+      - {name: FuzzNetworkLogSegment, package: "."}

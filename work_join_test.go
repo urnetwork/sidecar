@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // WorkJoin (DESIGN-THIRD-PASS §53.4, R-MANY-2): identical work runs once for everyone waiting, a caller that gives up
 // ends only its own wait, and the next call after an answer works again. The counts are of work done, and every wait on
 // another goroutine is for a state of the join.

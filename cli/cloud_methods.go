@@ -25,10 +25,15 @@ func init() {
 
 // The cloud methods over target where it hosts Sidecars; none for a target that hosts none.
 func urCloudMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
-	if _, ok := target.(*urDaemonNetwork); !ok {
+	running, ok := target.(*urDaemonNetwork)
+	if !ok {
 		return nil
 	}
-	return sidecar.DaemonCloudMethods(&sidecar.DaemonCloudBackends{Wizard: urCloudWizards.wizard})
+	backends := &sidecar.DaemonCloudBackends{Wizard: urCloudWizards.wizard}
+	if running.daemon != nil {
+		return running.daemon.CloudMethods(backends)
+	}
+	return sidecar.DaemonCloudMethods(backends)
 }
 
 // Each hosted Sidecar's wizard, made once by make and kept.

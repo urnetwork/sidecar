@@ -115,6 +115,11 @@ func (self *PushClient) Subscribe(topic string, callback PushNoticeFunction) (re
 	return self.feed.subscribe(topic, callback)
 }
 
+// See pushFeed.subscribeFirst.
+func (self *PushClient) subscribeFirst(topic string, callback PushNoticeFunction, reconnected func()) (remove func(), err error) {
+	return self.feed.subscribeFirst(topic, callback, reconnected)
+}
+
 // The topic's owner verified its state at version: applied, and its alarm ended.
 func (self *PushClient) Reconcile(topic string, version uint64) {
 	self.feed.reconcile(topic, version)
@@ -161,4 +166,14 @@ func (self *Subprotocol) Subscribe(topic string, callback PushNoticeFunction) (r
 		return nil, ErrSidecarPushUnattached
 	}
 	return client.Subscribe(topic, callback)
+}
+
+// Subscribe, told of each notice before every subscriber that Subscribe added, and of each reconnect
+// (pushFeed.subscribeFirst).
+func (self *Subprotocol) subscribeFirst(topic string, callback PushNoticeFunction, reconnected func()) (remove func(), err error) {
+	client := self.pushClient.Load()
+	if client == nil {
+		return nil, ErrSidecarPushUnattached
+	}
+	return client.subscribeFirst(topic, callback, reconnected)
 }

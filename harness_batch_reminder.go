@@ -118,7 +118,8 @@ func (self *harnessAgent) deliverBatchReminder(ctx context.Context, messages *[]
 	now := self.harness.clock.Now()
 	const kind = "ur-batch-reads"
 	entry := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), leaf, now, kind, harnessBatchReminder, false)
-	if err := self.journalWith(ctx, entry, nil, self.run.Tainted(), "batch reminder"); err != nil {
+	untrusted := self.run.Tainted()
+	if err := self.journalWith(ctx, entry, nil, untrusted, "batch reminder"); err != nil {
 		self.harness.log.Warningf("[harness]a batching reminder was not journaled: %v", err)
 		return
 	}
@@ -126,5 +127,5 @@ func (self *harnessAgent) deliverBatchReminder(ctx context.Context, messages *[]
 	self.stateLock.Lock()
 	self.contextNodes = append(self.contextNodes, &harnessContextNode{entry: entry, tokens: tokens})
 	self.stateLock.Unlock()
-	self.emitDeliveredMessage(NewHarnessPiCustomMessage(kind, harnessBatchReminder, false, nil, now.UnixMilli()), messages)
+	self.emitDeliveredMessage(NewHarnessPiCustomMessage(kind, harnessBatchReminder, false, nil, now.UnixMilli()).journaledAs(entry, untrusted), messages)
 }

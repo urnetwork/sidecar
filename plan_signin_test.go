@@ -500,22 +500,22 @@ func TestPlanSecondAccountRetriesFailedRevocation(t *testing.T) {
 	}
 }
 
-// Each phone completes through the app's private-use URI. A callback with a
-// different authority or an escaped path is never handed to the exchange.
+// Each phone completes through the apps' own private-use URI, network.ur:/cb/chatgpt (the sdk's SidecarPlanAppScheme). A
+// callback with a different authority or an escaped path is never handed to the exchange.
 func TestPlanAppRedirectStaysOnThePhone(t *testing.T) {
 	for _, platform := range []sidecar.DeviceSealPlatform{sidecar.DeviceSealPlatformIos, sidecar.DeviceSealPlatformAndroid} {
 		fixture := newTestSigninWorld(t)
 		phone := fixture.device(&sidecar.ConnectDeviceArgsForTest{Platform: platform})
 		signin, _ := phone.TestSignin(fixture.settings, fixture.clock, false)
-		for _, target := range []string{"com.example.plan://other.example/cb/chatgpt", "com.example.plan:/cb%2Fchatgpt", "com.example.plan:///cb/chatgpt", "com.example.plan:/cb/chatgpt"} {
+		for _, target := range []string{"network.ur://other.example/cb/chatgpt", "network.ur:/cb%2Fchatgpt", "network.ur:///cb/chatgpt", "network.ur:/cb/chatgpt"} {
 			args := testPlanBrowserArgs()
-			args.AppScheme = "com.example.plan"
+			args.AppScheme = "network.ur"
 			flow, err := signin.BeginBrowser(t.Context(), args)
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(flow.Close)
-			if flow.Loopback() != nil || flow.RedirectUri() != "com.example.plan:/cb/chatgpt" {
+			if flow.Loopback() != nil || flow.RedirectUri() != "network.ur:/cb/chatgpt" {
 				t.Fatal("not the app callback")
 			}
 			redirect := fixture.authorize(flow, nil)

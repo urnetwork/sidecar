@@ -84,7 +84,7 @@ func (self *harnessAgent) steerAmplifier(ctx context.Context, point *harnessTurn
 		self.leafNodeId = entry.Id()
 		self.contextNodes = append(slices.Clone(point.nodes), node)
 	}()
-	self.emitDeliveredMessage(NewHarnessPiCustomMessage(kind, text, false, nil, entry.Timestamp().UnixMilli()), messages)
+	self.emitDeliveredMessage(NewHarnessPiCustomMessage(kind, text, false, nil, entry.Timestamp().UnixMilli()).journaledAs(entry, false), messages)
 	return nil
 }
 

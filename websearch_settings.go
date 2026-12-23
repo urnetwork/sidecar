@@ -61,6 +61,8 @@ type WebSearchSettings struct {
 	// A device's pace (§21.9): at most 25 searches a minute, each two requests, against the gateway's 60 an address.
 	DevicePaceCount  int
 	DevicePaceWindow time.Duration
+	// How a search waits at the device's pace (DESIGN-THIRD-PASS §53.6). Nil takes DefaultDeviceLimitSettings.
+	DeviceLimit *DeviceLimitSettings
 	// A 429's Retry-After waited and retried through the same exit, never another (§21.9): at most twice a request,
 	// each wait at most 60 s; past either the outcome is refused.
 	RateLimitedRetryCount int
@@ -142,6 +144,7 @@ func DefaultWebSearchSettings() *WebSearchSettings {
 
 		DevicePaceCount:       25,
 		DevicePaceWindow:      time.Minute,
+		DeviceLimit:           DefaultDeviceLimitSettings(),
 		RateLimitedRetryCount: 2,
 		RateLimitedWaitMax:    60 * time.Second,
 

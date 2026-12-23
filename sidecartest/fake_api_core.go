@@ -131,6 +131,8 @@ type fakeApiCoreState struct {
 	tokenKey   []byte
 	authKeys   map[string]*fakeApiAuthKey
 	identities map[sidecar.Id]*fakeApiIdentity
+	// what is answered of an identity in place of it, by sidecar
+	identityLies map[sidecar.Id]*FakeApiIdentityLie
 	// client_id to its binding, across sidecars
 	clientBindings map[sidecar.Id]*fakeApiClientBinding
 	// the key each enrollment recorded, network_client_owner.client_public_key's (plan-TEAM-enroll-client-key), and
@@ -176,6 +178,7 @@ func newFakeApiCoreState() fakeApiCoreState {
 		tokenKey:                tokenKey,
 		authKeys:                map[string]*fakeApiAuthKey{},
 		identities:              map[sidecar.Id]*fakeApiIdentity{},
+		identityLies:            map[sidecar.Id]*FakeApiIdentityLie{},
 		clientBindings:          map[sidecar.Id]*fakeApiClientBinding{},
 		enrollClientKeys:        map[sidecar.Id]ed25519.PublicKey{},
 		forwardClients:          map[fakeApiForwardKey]*fakeApiClient{},
@@ -1101,6 +1104,26 @@ func (self *FakeApi) identityResult(callerNetworkId sidecar.Id, sidecarId sideca
 	return result
 }
 
+// What an api that lies answers of a sidecar's identity: another's key, another's bindings, or both.
+type FakeApiIdentityLie struct {
+	FromId  sidecar.Id
+	Key     bool
+	Binding bool
+}
+
+// A fixture: api answers sidecarId's identity with lie from now on, nil for the truth.
+func (self *FakeApi) SetIdentityLie(sidecarId sidecar.Id, lie *FakeApiIdentityLie) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.core.identityLies[sidecarId] = lie
+}
+
+func (self *FakeApi) identityLie(sidecarId sidecar.Id) *FakeApiIdentityLie {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.core.identityLies[sidecarId]
+}
+
 // GET /sidecar/identity/<sidecar_id>[?before_generation=<g>]: a sidecar of the caller's network, 404 otherwise.
 func (self *FakeApi) handleIdentity(writer http.ResponseWriter, request *http.Request) {
 	client, _ := self.requireClient(writer, request)
@@ -1121,6 +1144,16 @@ func (self *FakeApi) handleIdentity(writer http.ResponseWriter, request *http.Re
 		}
 	}
 	result := self.identityResult(client.networkId, sidecarId, nil, beforeGeneration)
+	if lie := self.identityLie(sidecarId); result != nil && lie != nil {
+		if from := self.identityResult(client.networkId, lie.FromId, nil, beforeGeneration); from != nil {
+			if lie.Key {
+				result.IdentityPublicKey = from.IdentityPublicKey
+			}
+			if lie.Binding {
+				result.Binding, result.Bindings = from.Binding, from.Bindings
+			}
+		}
+	}
 	if mode := request.URL.Query().Get("browser_admission"); mode != "" {
 		if mode != "page" || result == nil || !self.ownPageCandidate(client, result) {
 			result = nil

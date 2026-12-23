@@ -109,6 +109,7 @@ func (self *harnessDaemonWork) items(ctx context.Context, call *DaemonCall) (any
 		State:  params.State,
 		Search: params.Search,
 		Cursor: params.Cursor,
+		Cells:  params.Cells,
 	})
 }
 

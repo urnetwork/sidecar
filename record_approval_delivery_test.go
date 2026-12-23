@@ -44,6 +44,12 @@ func TestHarnessReviewBindingFormat(t *testing.T) {
 // action and run. The identity clock is independent from the gate's.
 func testDeliveryCard(t *testing.T, world *testApproverWorld, requester Id) Id {
 	t.Helper()
+	return testDeliveryCardOf(t, world, requester, "")
+}
+
+// As testDeliveryCard, with the action's preview, or the fixture's words where empty.
+func testDeliveryCardOf(t *testing.T, world *testApproverWorld, requester Id, preview string) Id {
+	t.Helper()
 	stored, _ := testDeliveryReview(t, newTestApprovalWorld(t))
 	review, err := parseDeliveryReviewAction(stored.Action.GetDeviceAction())
 	if err != nil {
@@ -52,6 +58,9 @@ func testDeliveryCard(t *testing.T, world *testApproverWorld, requester Id) Id {
 	now := world.sidecar.clock.Now()
 	review.CreatedMillis = now.UnixMilli()
 	review.ExpiresMillis = now.Add(7 * 24 * time.Hour).UnixMilli()
+	if preview != "" {
+		review.Preview = preview
+	}
 	action, err := NewDeliveryReviewAction(review)
 	if err != nil {
 		t.Fatal(err)
@@ -142,5 +151,32 @@ func TestHarnessReviewAppOwnRequest(t *testing.T) {
 	world.sidecar.clock.(*identityTestClock).advance(7 * 24 * time.Hour)
 	if world.item(id).ReviewBinding != "" || world.decisionCount() != 0 {
 		t.Fatal("expired review")
+	}
+}
+
+// The fields come with the binding alone, from the payload it proves, and only
+// where they show the action whole.
+func TestHarnessReviewAppCard(t *testing.T) {
+	world := newTestApproverWorld(t)
+	world.approver = world.approver.ForHost(ApprovalHostAppRemote)
+	id := testDeliveryCardOf(t, world, world.requesterId, testReviewMailPreview)
+	item := world.item(id)
+	now := world.sidecar.clock.Now()
+	card := item.Delivery
+	if item.ReviewBinding == "" || card == nil || card.Severity != "major" || len(card.Reasons) != 1 || len(card.Actions) != 1 ||
+		card.Actions[0].Kind != "mail_send" || card.Result[0] != "Version one" ||
+		card.CreatedMillis != now.UnixMilli() || card.ExpiresMillis != now.Add(7*24*time.Hour).UnixMilli() {
+		t.Fatalf("card: %+v", card)
+	}
+	duplicate := world.log.pending[0]
+	world.log.pending = append(world.log.pending, duplicate)
+	if item := world.item(id); item.ReviewBinding != "" || item.Delivery != nil {
+		t.Fatal("a card without its binding")
+	}
+
+	words := newTestApproverWorld(t)
+	words.approver = words.approver.ForHost(ApprovalHostAppRemote)
+	if item := words.item(testDeliveryCard(t, words, words.requesterId)); item.ReviewBinding == "" || item.Delivery != nil || item.Render.Text() == "" {
+		t.Fatal("words read as fields")
 	}
 }

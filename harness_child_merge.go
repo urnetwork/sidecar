@@ -50,8 +50,12 @@ func (self *harnessAgent) checkChildMerge(ctx context.Context, callId string, di
 	if err != nil {
 		return
 	}
-	store := newGitObjectStore(files, settings)
-	graph := newGitMergeGraph(store)
+	view, err := openGitView(files, settings, self.harness.gitStoreDirectory)
+	if err != nil {
+		return
+	}
+	defer view.Close()
+	graph := newGitMergeGraph(view.objects)
 	found := false
 	for branch, tip := range candidates {
 		if branch.remote != remote.String() {
@@ -105,7 +109,14 @@ func (self *harnessAgent) checkMergedFiles(ctx context.Context, dir string, head
 		return 0, err
 	}
 	defer closeSource()
-	store := newGitObjectStore(source, settings)
+	// Opening the repository normally rewrites its config and attaches a
+	// promisor while another call can be running.
+	view, err := openGitView(source, settings, self.harness.gitStoreDirectory)
+	if err != nil {
+		return 0, err
+	}
+	defer view.Close()
+	store := view.objects
 	if details == nil {
 		commit, err := store.ReadCommit(ctx, head)
 		if err != nil {
@@ -114,14 +125,8 @@ func (self *harnessAgent) checkMergedFiles(ctx context.Context, dir string, head
 		if len(commit.ParentOids) == 0 {
 			return 0, nil
 		}
-		// Read only the two trees. Opening the repository normally rewrites
-		// its config and attaches a promisor while another call can be running.
-		repo := &GitRepository{
-			fileSystem: source, settings: settings, objects: store,
-			refs: newGitRefs(source, settings), state: &gitRepositoryState{},
-			worktree: newGitWorktree(source, settings, store, &GitWorktreeHabits{}),
-		}
-		diff, err := repo.Diff(ctx, &GitDiffArgs{From: commit.ParentOids[0].String(), To: head.String(), Context: 0})
+		// Read only the two trees.
+		diff, err := view.Diff(ctx, &GitDiffArgs{From: commit.ParentOids[0].String(), To: head.String(), Context: 0})
 		if err != nil {
 			return 0, err
 		}

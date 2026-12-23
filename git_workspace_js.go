@@ -20,3 +20,12 @@ func gitWorkspaceHasMetadata(workspace *harnessWorkspace, held string) bool {
 	entry, err := workspace.entry(path.Join(held, ".git"), "stat")
 	return err == nil && entry.directory
 }
+
+// The page's workspace has no directory, so its worktrees are not linked.
+func openGitWorkspaceWorktree(workspace *harnessWorkspace, name string) (*gitOpenedWorktree, *GitWorktreeDirectories, error) {
+	fileSystem, closeFileSystem, err := newGitWorkspaceFileSystem(workspace, name)
+	if err != nil {
+		return nil, nil, err
+	}
+	return &gitOpenedWorktree{GitFileSystem: fileSystem, close: closeFileSystem}, nil, nil
+}

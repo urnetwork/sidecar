@@ -126,6 +126,9 @@ func (self *GitRepository) BranchDelete(ctx context.Context, name string, force 
 	if head.Symbolic == GitBranchPrefix+name {
 		return EvsGitOid{}, fmt.Errorf("%w: '%s'", ErrGitBranchCurrent, name)
 	}
+	if err := self.checkBranchElsewhere(name); err != nil {
+		return EvsGitOid{}, err
+	}
 	oid, err := self.refs.Read(GitBranchPrefix + name)
 	if err != nil {
 		return EvsGitOid{}, err
@@ -250,6 +253,9 @@ func (self *GitRepository) Switch(ctx context.Context, branch string, create boo
 			return nil, fmt.Errorf("%w: %s", ErrGitBranchMissing, branch)
 		}
 		target, result.Created, result.Tracking = *tracked, true, GitRemoteName+"/"+branch
+	}
+	if err := self.checkBranchElsewhere(branch); err != nil {
+		return nil, err
 	}
 	if err := self.checkoutTwoWay(ctx, &target, result); err != nil {
 		return nil, err

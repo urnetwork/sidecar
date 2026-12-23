@@ -210,6 +210,130 @@ func TestRefresh401WithFreshTokenRejects(t *testing.T) {
 	}
 }
 
+// Ten calls are refused one token at once: it is refreshed once, every call goes on with that token, and the connection
+// stays active (DESIGN-THIRD-PASS §53.4, MANY-8).
+func TestRefreshOnceForManyRefused(t *testing.T) {
+	connect := newTestConnect(t, nil)
+	desktop := connect.world.Device(nil)
+	ctx := testConnectContext(t)
+	args := &sidecar.ConnectionTokenArgs{RepoId: connect.connectGoogle(desktop, "personal").Entry.RepoId}
+	// minted for a call that is done with it, and held for the ten
+	if _, err := desktop.Client.Token(ctx, args); err != nil {
+		t.Fatal(err)
+	}
+	refused := []*sidecar.ConnectionAccess{}
+	for range 10 {
+		access, err := desktop.Client.Token(ctx, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		refused = append(refused, access)
+	}
+	for _, access := range refused {
+		if access.Fresh || !bytes.Equal(access.AccessToken(), refused[0].AccessToken()) {
+			t.Fatal("the ten calls do not share the held token")
+		}
+	}
+	refreshes := testConnectRefreshCount(connect.google)
+	type unauthorizedCall struct {
+		access *sidecar.ConnectionAccess
+		err    error
+	}
+	answers := make(chan *unauthorizedCall, len(refused))
+	for _, access := range refused {
+		go func() {
+			again, err := desktop.Client.Unauthorized(ctx, access)
+			answers <- &unauthorizedCall{access: again, err: err}
+		}()
+	}
+	var token []byte
+	fresh := 0
+	for range refused {
+		answer := <-answers
+		if answer.err != nil {
+			t.Errorf("a refused call: %v", answer.err)
+			continue
+		}
+		if token == nil {
+			token = answer.access.AccessToken()
+		}
+		if !bytes.Equal(answer.access.AccessToken(), token) || bytes.Equal(token, refused[0].AccessToken()) {
+			t.Error("a refused call did not get the one new token")
+		}
+		if answer.access.Fresh {
+			fresh += 1
+		}
+	}
+	if count := testConnectRefreshCount(connect.google) - refreshes; count != 1 || fresh != 1 {
+		t.Errorf("%d refreshes, the token fresh for %d calls, wanted one of each", count, fresh)
+	}
+	if connection := connect.world.Connection(args.RepoId); connection.State != sidecar.ConnectionStateActive {
+		t.Errorf("the record: %s %s", connection.State, connection.Reason)
+	}
+}
+
+// A 401 for a token another call has already replaced says nothing of the grant, fresh or not: the call takes the token
+// held now, or a new one where the held one is gone too, and only the newest token's own 401 rejects the connection.
+func TestRefresh401AfterNewerToken(t *testing.T) {
+	connect := newTestConnect(t, nil)
+	desktop := connect.world.Device(nil)
+	ctx := testConnectContext(t)
+	args := &sidecar.ConnectionTokenArgs{RepoId: connect.connectGoogle(desktop, "personal").Entry.RepoId}
+	token := func() *sidecar.ConnectionAccess {
+		t.Helper()
+		access, err := desktop.Client.Token(ctx, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return access
+	}
+	refresh := func(refused *sidecar.ConnectionAccess) *sidecar.ConnectionAccess {
+		t.Helper()
+		access, err := desktop.Client.Unauthorized(ctx, refused)
+		if err != nil {
+			t.Fatalf("a replaced token's 401: %v", err)
+		}
+		if connection := connect.world.Connection(args.RepoId); connection.State != sidecar.ConnectionStateActive {
+			t.Fatalf("the record after a replaced token's 401: %s %s", connection.State, connection.Reason)
+		}
+		return access
+	}
+	// the first call's token was minted for it; the second, holding a copy, is refused it first and refreshes
+	first, second := token(), token()
+	replaced := refresh(second)
+	if !first.Fresh || second.Fresh || !replaced.Fresh {
+		t.Fatalf("fresh %v, held %v, refreshed %v", first.Fresh, second.Fresh, replaced.Fresh)
+	}
+	refreshes := testConnectRefreshCount(connect.google)
+	if again := refresh(first); again.Fresh || !bytes.Equal(again.AccessToken(), replaced.AccessToken()) || testConnectRefreshCount(connect.google) != refreshes {
+		t.Error("the first call did not take the token held")
+	}
+	// the same for the token the refresh minted: a third call replaces it before the second is refused it
+	held := token()
+	newest := refresh(held)
+	if again := refresh(replaced); !bytes.Equal(again.AccessToken(), newest.AccessToken()) {
+		t.Error("the second call did not take the token held")
+	}
+	// the held token is refused too, and its refresh does not arrive: nothing is held
+	held = token()
+	connect.google.FailNext(&computetest.FakeOauthFailure{Endpoint: computetest.FakeOauthEndpointToken,
+		GrantType: "refresh_token", Status: http.StatusServiceUnavailable})
+	if _, err := desktop.Client.Unauthorized(ctx, held); sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeUnreachable {
+		t.Fatalf("a refresh that did not arrive: %v", err)
+	}
+	last := refresh(replaced)
+	if !last.Fresh || bytes.Equal(last.AccessToken(), newest.AccessToken()) {
+		t.Error("the call did not get a new token")
+	}
+	// the newest token, minted for this very call, is refused: the grant is broken
+	if _, err := desktop.Client.Unauthorized(ctx, last); sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeConnectionRejected {
+		t.Fatalf("the newest token's 401: %v", err)
+	}
+	if connection := connect.world.Connection(args.RepoId); connection.State != sidecar.ConnectionStateRejected || connection.Reason != sidecar.ConnectionReasonUnauthorized {
+		t.Errorf("the record: %s %s", connection.State, connection.Reason)
+	}
+}
+
 // A refusal that names the client, not the grant, marks the member's connections to that service suspended, not
 // rejected: records kept, the tools answering service_suspended, another service's connection untouched.
 func TestRefreshClientRefusalSuspends(t *testing.T) {

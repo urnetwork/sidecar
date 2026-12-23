@@ -12,7 +12,6 @@ package sidecar
 import (
 	"context"
 	"errors"
-	"slices"
 )
 
 // Every run file that reads, for the binder's index; a file that does not read is passed over, and reads tainted by
@@ -82,20 +81,19 @@ func ancestorRunsOn(ctx context.Context, runs *RunStore, table ProcessTable, ing
 	if err != nil {
 		return nil
 	}
-	identities := []ProcessIdentity{}
+	processes := []runProcess{}
 	for _, ancestor := range ancestors {
-		identities = append(identities, ancestor.Identity)
+		if ancestor.Identity.Known() {
+			processes = append(processes, runProcess{processId: ancestor.Identity.Pid, startMillis: ancestor.Identity.StartMillis})
+		}
 	}
-	files, err := runs.List(ctx)
+	runIds, err := runs.processRuns(ctx, processes)
 	if err != nil {
 		return err
 	}
 	errs := []error{}
-	for _, file := range files {
-		process := ProcessIdentity{Pid: file.ProcessId, StartMillis: file.ProcessStartMillis}
-		if process.Known() && slices.Contains(identities, process) {
-			errs = append(errs, apply(file.RunId))
-		}
+	for _, runId := range runIds {
+		errs = append(errs, apply(runId))
 	}
 	return errors.Join(errs...)
 }

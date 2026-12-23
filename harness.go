@@ -12,9 +12,9 @@
 // phones. A seam left nil fails closed: no skill, no agent; no journal, no call, since a context that cannot be
 // journaled is not sent (IC-19); no store, no run.
 //
-// An agent's events go to its subscribers and to the Harness's, each through its own bounded queue, so a slow view
-// never holds a loop: past the queue a message_update is dropped, message_end carrying the whole message, and a view
-// that falls further behind is unsubscribed.
+// An agent's events go to its subscribers and to the Harness's, each through its own bounded queue (harness_event_queue.go),
+// so a slow view never holds a loop: text joins what the view has waiting and is never lost, and a view whose queue fills
+// is told, unsubscribed, and reads the session from the record from where it stopped.
 //
 // Safe for concurrent use.
 
@@ -43,6 +43,8 @@ var (
 	ErrHarnessAgentRunning = errors.New("the agent is running: steer or follow up instead")
 	// The agent was closed.
 	ErrHarnessAgentClosed = errors.New("the agent is closed")
+	// The agent has had no prompt, so it has no run, and no run card.
+	ErrHarnessNotPrompted = errors.New("the agent has not started a prompt")
 	// The Harness was closed.
 	ErrHarnessClosed = errors.New("the harness is closed")
 	// The spec asks what this Harness does not run: a profile it does not serve, no model.
@@ -116,6 +118,9 @@ type HarnessJournalNode struct {
 	// The verified run writer's sequence. Vault delivery can arrive in a
 	// different order. Meter restore uses this order independently of context.
 	recordSequence uint64
+	// The entry's text was released to the session: it names its calls and results, and holds no words
+	// (harness_record_release.go).
+	released bool
 }
 
 // The tool a journaled tool result came from, as the record's exceptions read it (§24.9): its name, whether it is built
@@ -265,7 +270,8 @@ type HarnessArgs struct {
 	// The workspace cap; 0 takes the settings' desktop cap.
 	WorkspaceByteCount int64
 	// Called with each event as it is emitted, on the emitting goroutine, before any subscriber has it: a recorder's or a
-	// test's view in the loop's own order. It must not block. Nil for none.
+	// test's view in the loop's own order. Two agents' events may call it at once. The time it takes holds its agent's
+	// events and no other's. Nil for none.
 	Observer func(agentId Id, event *HarnessEvent)
 	// The network's support client (DESIGN-COMPUTE §28.4), read at use: on a Sidecar its compute component, which
 	// constructs after the Harness. Nil while the release's support switch is off, which leaves the support tools,
@@ -298,20 +304,23 @@ type HarnessArgs struct {
 
 // One subscriber: its queue and its goroutine.
 type harnessSubscriber struct {
-	queue    chan *HarnessEvent
+	queue    *HarnessEventQueue
 	done     chan struct{}
 	graceful chan struct{}
 	listener func(event *HarnessEvent)
-	stopOnce sync.Once
+	// called once where the queue filled, after the listener's last event; nil for none
+	fellBehind func()
+	stopOnce   sync.Once
 }
 
 // A subscriber delivering to listener in order on its own goroutine, its queue bounded by settings.
-func newHarnessSubscriber(settings *HarnessSettings, listener func(event *HarnessEvent)) *harnessSubscriber {
+func newHarnessSubscriber(settings *HarnessSettings, listener func(event *HarnessEvent), fellBehind func()) *harnessSubscriber {
 	subscriber := &harnessSubscriber{
-		queue:    make(chan *HarnessEvent, max(1, settings.EventSubscriberBufferCount)),
-		done:     make(chan struct{}),
-		graceful: make(chan struct{}),
-		listener: listener,
+		queue:      NewHarnessEventQueue(settings),
+		done:       make(chan struct{}),
+		graceful:   make(chan struct{}),
+		listener:   listener,
+		fellBehind: fellBehind,
 	}
 	go subscriber.run()
 	return subscriber
@@ -327,13 +336,20 @@ func (self *harnessSubscriber) run() {
 		default:
 		}
 		select {
-		case event := <-self.queue:
-			self.listener(event)
-		case <-self.done:
-			return
 		case <-self.graceful:
 			self.drainWork()
 			return
+		default:
+		}
+		if event := self.queue.Take(); event != nil {
+			self.listener(event)
+			continue
+		}
+		select {
+		case <-self.queue.Wake():
+		case <-self.done:
+			return
+		case <-self.graceful:
 		}
 	}
 }
@@ -347,25 +363,19 @@ func (self *harnessSubscriber) drainWork() {
 			return
 		default:
 		}
-		select {
-		case event := <-self.queue:
-			if event.Type == HarnessEventWorkUpdate {
-				self.listener(event)
-			}
-		default:
+		event := self.queue.Take()
+		if event == nil {
 			return
+		}
+		if event.Type == HarnessEventWorkUpdate {
+			self.listener(event)
 		}
 	}
 }
 
 // Offers event without waiting: false where the queue is full.
 func (self *harnessSubscriber) offer(event *HarnessEvent) bool {
-	select {
-	case self.queue <- event:
-		return true
-	default:
-		return false
-	}
+	return self.queue.Offer(event)
 }
 
 // Stops the subscriber's goroutine.
@@ -389,9 +399,10 @@ func newHarnessSubscribers(settings *HarnessSettings, log Logger) *harnessSubscr
 	return &harnessSubscribers{settings: settings, log: log, idSubs: map[int]*harnessSubscriber{}}
 }
 
-// Adds listener; the answer removes it.
-func (self *harnessSubscribers) add(listener func(event *HarnessEvent)) func() {
-	subscriber := newHarnessSubscriber(self.settings, listener)
+// Adds listener; the answer removes it. fellBehind, where given, is called once if the listener's queue fills, after which
+// it hears no more.
+func (self *harnessSubscribers) add(listener func(event *HarnessEvent), fellBehind func()) func() {
+	subscriber := newHarnessSubscriber(self.settings, listener, fellBehind)
 	id := func() int {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -415,33 +426,34 @@ func (self *harnessSubscribers) hasListeners() bool {
 	return len(self.idSubs) != 0
 }
 
-// Hands event to each subscriber without waiting: a full queue drops a message_update, and a subscriber whose queue is
-// full for anything else is dropped. Each subscriber owns its copy.
+// Hands event to each subscriber without waiting. A delta joins the text a slow subscriber has waiting, so none is lost.
+// A subscriber whose queue is full is told and removed: its owner reads the session from the record. Each subscriber owns
+// its copy.
 func (self *harnessSubscribers) deliver(event *HarnessEvent) {
-	subscribers := func() map[int]*harnessSubscriber {
+	subscribers := func() []*harnessSubscriber {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		if len(self.idSubs) == 0 {
 			return nil
 		}
-		copied := make(map[int]*harnessSubscriber, len(self.idSubs))
-		for id, subscriber := range self.idSubs {
-			copied[id] = subscriber
-		}
-		return copied
+		return slices.Collect(maps.Values(self.idSubs))
 	}()
-	for id, subscriber := range subscribers {
-		if subscriber.offer(event.Clone()) || event.Type == HarnessEventMessageUpdate {
+	for _, subscriber := range subscribers {
+		if subscriber.offer(event.Clone()) {
 			continue
 		}
 		func() {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
-			delete(self.idSubs, id)
+			maps.DeleteFunc(self.idSubs, func(_ int, other *harnessSubscriber) bool { return other == subscriber })
 		}()
 		subscriber.stop()
 		if self.log != nil {
-			self.log.Warningf("[harness]a subscriber fell behind and was dropped")
+			self.log.Warningf("[harness]a subscriber fell behind and was removed")
+		}
+		if subscriber.fellBehind != nil {
+			// never on the emitting goroutine, which holds the emit lock
+			go subscriber.fellBehind()
 		}
 	}
 }
@@ -459,6 +471,9 @@ func (self *harnessSubscribers) close() {
 
 // One sidecar host's Harness.
 type Harness struct {
+	// Where the device keeps the store of a remote's repo; a test's in place of the network's (git_tool.go).
+	gitStoreOf func(remote *GitRemoteUrl) string
+
 	tokens        harnessJobTokens
 	hosts         *HarnessHostPool
 	workspaceRate harnessVolumeRate
@@ -512,10 +527,8 @@ type Harness struct {
 	host atomic.Pointer[harnessHostSlot]
 	// the check before every model call (DESIGN-COMPUTE §37.8; harness_scrub.go)
 	liveCheck *ScrubLiveCheck
-	// the events a view reads after the fact, nil until a view first asks (harness_view_log.go)
+	// the events a view reads after the fact (harness_view_log.go)
 	view atomic.Pointer[harnessViewLog]
-	// held across one emission: never stateLock
-	emitLock sync.Mutex
 	// Serializes opening a registered run and appending its initial salt when needed.
 	reopenLock sync.Mutex
 	// A shared capacity where this host imposes a narrower limit than the per-run backstop.
@@ -606,6 +619,7 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 		return nil, err
 	}
 	harness.liveCheck = liveCheck
+	harness.view.Store(newHarnessViewLog(settings))
 	harness.ui = NewHarnessUiBroker(&HarnessUiBrokerArgs{harness: harness, Emit: harness.Emit, Acks: args.Acks, Clock: harness.clock})
 	harness.questions = newHarnessQuestions(harness, args.OpenRuns, args.QuestionSafetyInputs)
 	harness.parked = newHarnessParkedCalls(harness)
@@ -695,9 +709,8 @@ func (self *Harness) publishEventByOrigin(agentId Id, event *HarnessEvent, calen
 	if event != nil && event.localModelCall {
 		event = event.Clone()
 	}
-	// Give each queue the agent's events in stamp order, without waiting for its listeners.
-	self.emitLock.Lock()
-	defer self.emitLock.Unlock()
+	// Give each queue the agent's events in stamp order, without waiting for its listeners or for another agent's.
+	defer self.stamper.lockAgent(agentId)()
 	if event == nil {
 		return 0, ErrHarnessEventInvalid
 	}
@@ -776,9 +789,15 @@ func (self *Harness) publishEventByOrigin(agentId Id, event *HarnessEvent, calen
 var _ HarnessEventSink = (*Harness)(nil)
 
 // Adds a listener of every agent's events, in each agent's order; the answer removes it. The listener runs on its own
-// goroutine and must not hold it long: a listener that falls behind is dropped.
+// goroutine. While it is held, text joins what waits for it and is never lost; one whose queue fills is removed.
 func (self *Harness) Subscribe(listener func(event *HarnessEvent)) (unsubscribe func()) {
-	return self.subscribers.add(listener)
+	return self.subscribers.add(listener, nil)
+}
+
+// Subscribe for a listener that says what follows when its queue filled: fellBehind is called once, on a goroutine of its
+// own, and the listener hears no more. Its owner adds it again and reads what it missed from the record.
+func (self *Harness) SubscribeUntilBehind(listener func(event *HarnessEvent), fellBehind func()) (unsubscribe func()) {
+	return self.subscribers.add(listener, fellBehind)
 }
 
 // Whether the Harness holds an open run, which keeps its daemon from idling out (§20.7).

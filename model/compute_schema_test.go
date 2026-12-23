@@ -35,7 +35,7 @@ var testComputeLedgerColumnClasses = map[string][]string{
 		"device_units", "provider_units", "pack_credits", "monthly_credits", "top_up_day_count", "failure_day_count",
 		"failure_run_count", "redeem_max_count", "redeem_count", "search_cap_override", "attempt", "approval_use",
 		"cache_write_tokens", "held_bytes", "storage_warned_lead_days",
-		"overrun_count", "since_answer",
+		"overrun_count", "since_answer", "try_count",
 	},
 	// times and UTC days
 	"time": {
@@ -46,14 +46,14 @@ var testComputeLedgerColumnClasses = map[string][]string{
 		"storage_deleted_time",
 		"credit_expire_time",
 		"anchor",
-		"first_time", "latest_time", "window_start", "answer_time",
+		"first_time", "latest_time", "window_start", "answer_time", "passed_end", "move_from", "move_to", "next_try_time",
 	},
 	// identifiers, enums, flags and versions
 	"code": {
 		"state", "kind", "market", "provider", "shard", "mode", "enabled", "off_reason", "period",
 		"paid_lot_required", "version", "catalog_version", "price_read", "terms_version", "clause", "draw_index",
 		"review", "tier", "source", "renew", "first_paid", "paid", "failed", "final_failure", "sent", "team",
-		"paused", "answer", "revision", "binding_budget",
+		"paused", "answer", "revision", "binding_budget", "renews", "stop", "refunded",
 	},
 	// another party's id for the same money, model or call: a PaymentIntent, a transaction, an order, a catalog id,
 	// an instance and its nonce, a Stripe customer, method or subscription, a store's subscription, the provider's id
@@ -172,7 +172,7 @@ func TestComputeSchemaHoldsNoContentColumn(t *testing.T) {
 		"compute_budget_raise", "compute_promo_code", "compute_promo_redemption", "compute_payer",
 		"compute_payer_day", "compute_terms", "compute_direct_mismatch", "compute_tier", "compute_reserve",
 		"compute_paygo", "compute_paygo_setup", "compute_paygo_usage",
-		"compute_overrun_question",
+		"compute_overrun_question", "compute_other_plan",
 	}
 	if !slices.Equal(names, want) {
 		t.Errorf("MG-C1 creates %v, want %v", names, want)

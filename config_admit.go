@@ -30,6 +30,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -482,6 +483,82 @@ func (self *ConfigState) admitSigners(signers []ConfigSigner, admission *configA
 		return ConfigSigner{}, fmt.Errorf("%w: self_admit is off", ErrConfigAuthority)
 	}
 	return signer, nil
+}
+
+// What signerId's signature is worth on an admission of the untagged device sidecarId under memberId at this state:
+// admitSigners' own answer where one signer admits it, and the counted rule's for an AdminSet member's device, which
+// needs k. The signer must also be approval-capable (§16.6): the verifier does not ask that of a signature, but a
+// person's approval does.
+func (self *ConfigState) AdmissionSigning(signerId Id, sidecarId Id, memberId Id) SidecarAdmissionSigning {
+	signing := SidecarAdmissionSigning{SignaturesNeeded: 1}
+	member := self.members[memberId]
+	if member == nil {
+		return signing
+	}
+	if configRoleInAdminSet(member.GetRole()) {
+		signing.SignaturesNeeded, _ = self.Threshold()
+	}
+	acl, err := self.Acl()
+	if err != nil || !acl.ApprovalCapable(signerId) {
+		return signing
+	}
+	signers := []ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: signerId}}
+	admission := &configAdmission{sidecarId: sidecarId, memberId: memberId}
+	if 1 < signing.SignaturesNeeded {
+		signing.Counts = 0 < len(self.countedAt(signers, admission.targets(), self.timeMs))
+		return signing
+	}
+	_, err = self.admitSigners(signers, admission, self.timeMs)
+	signing.Counts = err == nil
+	return signing
+}
+
+// The open proposals admitting an untagged device that a further signer's cosign counts for (configCheckCosign), by the
+// entry that carried each: the k of n of an AdminSet member's device, and a recovery-scoped one, which one admission
+// signer completes. One in Recovery's window takes no such cosign, and an agents' enclave's is its own kind's.
+func (self *ConfigState) AdmissionProposals() []*SidecarAdmissionProposal {
+	proposals := []*SidecarAdmissionProposal{}
+	for _, proposal := range self.proposals {
+		if !proposal.open(self.timeMs) || proposal.statement == nil {
+			continue
+		}
+		kind := bridge.ProposalKind(proposal.row.GetKind())
+		scoped := kind == bridge.ProposalKind_PROPOSAL_KIND_RECOVERY_SCOPED
+		if !scoped && (kind != bridge.ProposalKind_PROPOSAL_KIND_AUTHORITY || proposal.windowed()) {
+			continue
+		}
+		admit, ok := proposal.statement.body.(*protocol.SidecarAdmit)
+		if !ok {
+			continue
+		}
+		admission, err := configSidecarAdmission(admit)
+		if err != nil || admission.tagged {
+			continue
+		}
+		waiting := &SidecarAdmissionProposal{
+			ProposalId:        bytes.Clone(proposal.row.GetProposalId()),
+			SidecarId:         admission.sidecarId,
+			MemberId:          admission.memberId,
+			IdentityPublicKey: bytes.Clone(admit.GetIdentityPublicKey()),
+			Capabilities:      admit.GetCapabilities(),
+			ProposedAt:        proposal.row.GetProposedAt(),
+			RecoverySigned:    scoped,
+			CountedMemberIds:  []Id{},
+			SignaturesNeeded:  1,
+		}
+		if !scoped {
+			waiting.CountedMemberIds = self.countedAt(proposal.statement.signers, admission.targets(), self.timeMs)
+			waiting.SignaturesNeeded, _ = self.Threshold()
+		}
+		proposals = append(proposals, waiting)
+	}
+	slices.SortFunc(proposals, func(a *SidecarAdmissionProposal, b *SidecarAdmissionProposal) int {
+		if order := cmp.Compare(a.ProposedAt, b.ProposedAt); order != 0 {
+			return order
+		}
+		return bytes.Compare(a.ProposalId, b.ProposalId)
+	})
+	return proposals
 }
 
 // A SidecarAdmit's device and its member's AdminSet standing.

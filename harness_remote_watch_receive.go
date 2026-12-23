@@ -122,7 +122,7 @@ func (self *harnessWatchSender) tail(ctx context.Context, view *harnessViewLog, 
 	}()
 	for self.allowed(ctx) {
 		view.stateLock.Lock()
-		changed := view.changed
+		changed := view.changedWithLock()
 		view.stateLock.Unlock()
 		rows, err := self.harness.manageListAgents()
 		if err != nil {

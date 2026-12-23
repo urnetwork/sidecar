@@ -9,13 +9,16 @@
 //	           a device that restarts refreshes from EVS. While held, each is in the daemon's secret matcher
 //	           (ComputeCustodySource), so no tool result carries one
 //	refresh    when the device holds none for the connection, holds one within RefreshBeforeExpiry of its expiry, or a
-//	           call got a 401 (Unauthorized), through the connection's exit (§25.8), one refresh at a time per
-//	           connection on this device; by the definition's rotation: none and rotating here and in oauth_refresh.go,
-//	           strict under its attempt (oauth_strict.go)
-//	answers    invalid_grant, or a 401 with a fresh token, marks the connection rejected, and the apps ask the person to
-//	           connect again; invalid_client, unauthorized_client or deleted_client marks the member's connections to
-//	           that service suspended (a person's own definition's alone, its client its own), their records kept, no
-//	           one asked to reconnect, the tools answering service_suspended (D-CONN-14); each change emits its event
+//	           call got a 401 (Unauthorized) for the one held, through the connection's exit (§25.8), one refresh at a
+//	           time per connection on this device; by the definition's rotation: none and rotating here and in
+//	           oauth_refresh.go, strict under its attempt (oauth_strict.go)
+//	one 401    calls that were each refused one token refresh it once (DESIGN-THIRD-PASS §53.4): a call that comes to the
+//	           slot after another's refresh takes the token held now, and says nothing of the one it was refused
+//	answers    invalid_grant, or a 401 with a fresh token no newer one has followed, marks the connection rejected, and
+//	           the apps ask the person to connect again; invalid_client, unauthorized_client or deleted_client marks the
+//	           member's connections to that service suspended (a person's own definition's alone, its client its own),
+//	           their records kept, no one asked to reconnect, the tools answering service_suspended (D-CONN-14); each
+//	           change emits its event
 //	platform   a per_platform definition's token is used only by devices of the platform whose client minted it, though
 //	           every device of the member holds it (QD-1659), so one whose platform the record holds no token of makes
 //	           the connection usable by Use on this device (oauth_here.go), and until then the connection's tools raise
@@ -69,6 +72,8 @@ type connectionHeldKey struct {
 type connectionHeld struct {
 	accessToken []byte
 	expiresAt   time.Time
+	// which of the tokens this process was given for its key it is, counted from 1
+	mint uint64
 }
 
 // See the file header.
@@ -83,6 +88,8 @@ type ConnectionClient struct {
 
 	stateLock sync.Mutex
 	held      map[connectionHeldKey]*connectionHeld
+	// how many tokens this process was given for each key
+	keyMints map[connectionHeldKey]uint64
 	// one refresh at a time per connection on this device
 	refreshing map[Id]chan struct{}
 	// Android: the connections whose subject this process read at its first token (§25.7)
@@ -111,6 +118,7 @@ func newConnectionClient(args *connectionClientArgs) (*ConnectionClient, error) 
 		log:            args.Connector.log,
 		supportLog:     SupportLogOrNone(args.SupportLog),
 		held:           map[connectionHeldKey]*connectionHeld{},
+		keyMints:       map[connectionHeldKey]uint64{},
 		refreshing:     map[Id]chan struct{}{},
 		androidChecked: map[Id]bool{},
 		refreshedAt:    map[Id]time.Time{},
@@ -146,9 +154,12 @@ type ConnectionAccess struct {
 	// The client the token was minted for.
 	ClientId  string
 	ExpiresAt time.Time
-	// Minted by a refresh for this call: a 401 answering it rejects the connection (§25.7).
+	// Minted by a refresh for this call: a 401 answering it rejects the connection (§25.7), unless another call was
+	// given a newer one since.
 	Fresh       bool
 	accessToken []byte
+	// the held token's (connectionHeld)
+	mint uint64
 }
 
 // The access token, borrowed: valid until Clear.
@@ -209,11 +220,17 @@ func (self *ConnectionClient) Token(ctx context.Context, args *ConnectionTokenAr
 		return nil, err
 	}
 	defer release()
-	return self.token(ctx, args, false)
+	return self.token(ctx, args)
 }
 
-// Token's body, its slot held; forceRefresh drops a held token first, as a 401 does.
-func (self *ConnectionClient) token(ctx context.Context, args *ConnectionTokenArgs, forceRefresh bool) (*ConnectionAccess, error) {
+// The access of a call given held, its own copy, fresh where a refresh got it for this call.
+func newConnectionAccess(repoId Id, connection *Connection, definition *ServiceDefinition, clientId string, held *connectionHeld, fresh bool) *ConnectionAccess {
+	return &ConnectionAccess{RepoId: repoId, Connection: connection, Definition: definition, ClientId: clientId,
+		ExpiresAt: held.expiresAt, Fresh: fresh, accessToken: held.accessToken, mint: held.mint}
+}
+
+// Token's body, its slot held.
+func (self *ConnectionClient) token(ctx context.Context, args *ConnectionTokenArgs) (*ConnectionAccess, error) {
 	asked := false
 	for range max(0, self.settings.ConnectionWriteRetryCount) + 2 {
 		store, err := self.connector.store()
@@ -241,7 +258,7 @@ func (self *ConnectionClient) token(ctx context.Context, args *ConnectionTokenAr
 		}
 		if android := definition.Client(ServicePlatformAndroid); me.Platform == DeviceSealPlatformAndroid && android != nil &&
 			android.Redirect.Kind == ServiceRedirectAndroidAuthorization {
-			return self.androidToken(ctx, args, entry, definition, android, forceRefresh, false)
+			return self.androidToken(ctx, args, entry, definition, android, false)
 		}
 		if me.Platform == DeviceSealPlatformPage && !entry.Connection.pageServiceClient(definition) {
 			self.drop(args.RepoId)
@@ -259,11 +276,8 @@ func (self *ConnectionClient) token(ctx context.Context, args *ConnectionTokenAr
 			continue
 		}
 		key := connectionHeldKey{repoId: args.RepoId, clientId: tokenEntry.ClientId}
-		if forceRefresh {
-			self.dropKey(key)
-		} else if held := self.heldToken(key); held != nil {
-			return &ConnectionAccess{RepoId: args.RepoId, Connection: entry.Connection, Definition: definition,
-				ClientId: tokenEntry.ClientId, ExpiresAt: held.expiresAt, accessToken: held.accessToken}, nil
+		if held := self.heldToken(key); held != nil {
+			return newConnectionAccess(args.RepoId, entry.Connection, definition, tokenEntry.ClientId, held, false), nil
 		}
 		var access *ConnectionAccess
 		again := false
@@ -299,8 +313,9 @@ func (self *ConnectionClient) reportPlainRefreshFailure(code ServiceErrorCode) {
 	}
 }
 
-// A call's 401 for access (§25.7): one minted fresh for the call means the grant is broken, and the connection is
-// rejected; an older one is dropped and refreshed once, the answer the new token.
+// A call's 401 for access (§25.7). Where another call has been given a newer token since, the answer is that one, held
+// or refreshed again, and access's 401 says nothing of the grant. For the newest, one minted fresh for the call means
+// the grant is broken, and the connection is rejected; an older one is dropped and refreshed once.
 func (self *ConnectionClient) Unauthorized(ctx context.Context, access *ConnectionAccess) (*ConnectionAccess, error) {
 	if access == nil {
 		return nil, serviceRefusal(ServiceCodeNoConnection, nil, "no token to judge")
@@ -310,14 +325,26 @@ func (self *ConnectionClient) Unauthorized(ctx context.Context, access *Connecti
 		return nil, err
 	}
 	defer release()
-	self.dropKey(connectionHeldKey{repoId: access.RepoId, clientId: access.ClientId})
-	if access.Fresh {
+	newest := self.refused(connectionHeldKey{repoId: access.RepoId, clientId: access.ClientId}, access.mint)
+	if newest && access.Fresh {
 		if err := self.reject(ctx, access.RepoId, ConnectionReasonUnauthorized, nil); err != nil {
 			return nil, err
 		}
 		return nil, serviceRefusal(ServiceCodeConnectionRejected, nil, "the provider refused a fresh token: the person must connect again")
 	}
-	return self.token(ctx, &ConnectionTokenArgs{RepoId: access.RepoId}, true)
+	return self.token(ctx, &ConnectionTokenArgs{RepoId: access.RepoId})
+}
+
+// Drops the token held for key where mint names it, the one a call was refused, and answers whether mint is the newest
+// this process was given for key.
+func (self *ConnectionClient) refused(key connectionHeldKey, mint uint64) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if held := self.held[key]; held != nil && held.mint == mint {
+		clear(held.accessToken)
+		delete(self.held, key)
+	}
+	return self.keyMints[key] <= mint
 }
 
 // A copy of the held token of key while it is good: ahead of its expiry by more than RefreshBeforeExpiry. One that
@@ -335,7 +362,7 @@ func (self *ConnectionClient) heldToken(key connectionHeldKey) *connectionHeld {
 		delete(self.held, key)
 		return nil
 	}
-	return &connectionHeld{accessToken: slices.Clone(held.accessToken), expiresAt: held.expiresAt}
+	return &connectionHeld{accessToken: slices.Clone(held.accessToken), expiresAt: held.expiresAt, mint: held.mint}
 }
 
 // Holds accessToken for key, lasting expiresIn, at most AccessTokenMaxAge, from now; the access a caller takes, its
@@ -353,10 +380,12 @@ func (self *ConnectionClient) hold(key connectionHeldKey, accessToken []byte, ex
 		if previous := self.held[key]; previous != nil {
 			clear(previous.accessToken)
 		}
+		self.keyMints[key] += 1
+		held.mint = self.keyMints[key]
 		self.held[key] = held
 		self.refreshedAt[key.repoId] = now
 	}()
-	return &connectionHeld{accessToken: slices.Clone(accessToken), expiresAt: held.expiresAt}
+	return &connectionHeld{accessToken: slices.Clone(accessToken), expiresAt: held.expiresAt, mint: held.mint}
 }
 
 // Drops every token held for repoId's connection.
@@ -452,6 +481,7 @@ func (self *ConnectionClient) Session(store *ConnectionStore, entry *ConnectionE
 		Route:    &ServiceRoute{Egress: entry.Connection.Egress, Exit: entry.Connection.Exit},
 		Hosts:    definition.EgressHosts(hosts),
 		KeepExit: store.KeepExit(entry.RepoId),
+		Keep:     &entry.RepoId,
 	})
 }
 

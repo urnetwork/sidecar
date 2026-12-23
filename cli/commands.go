@@ -248,6 +248,8 @@ type urCli struct {
 	// the working directory and pid a hello names
 	cwd func() (string, error)
 	pid int
+	// the person's jj, from their PATH, which ur jj setup and ur mount add --jj run
+	lookJj func() (string, error)
 	// what ur update reads of the computer and runs on it (cmd_update.go); nil is the system's
 	updateHost         *urUpdateHost
 	installSettings    *urInstallSettings
@@ -282,6 +284,7 @@ func newUrCli() *urCli {
 		getenv:           os.Getenv,
 		cwd:              os.Getwd,
 		pid:              os.Getpid(),
+		lookJj:           func() (string, error) { return exec.LookPath("jj") },
 		updateHost:       newUrUpdateHost(),
 		installSettings:  defaultUrInstallSettings(),
 	}

@@ -106,9 +106,13 @@ type Daemon struct {
 	cloudCreates     sync.WaitGroup
 	// the last time a session opened or a request arrived, for the idle exit
 	lastActivity time.Time
+	// the daemon ends once idle: AutoSpawned's at its start, then SetIdleExit's
+	idleExit bool
 	// raised whenever a session opens or closes or a request arrives, so the idle loop re-reads
 	activity *MonitorValue[uint64]
-	closed   bool
+	// raised by each hello of another release, which is refused (OtherVersionHello)
+	otherVersions *MonitorValue[uint64]
+	closed        bool
 	// the local services' listeners open, for ur status (daemon_local.go)
 	localListeners map[*DaemonLocalListener]bool
 	// the Sidecar of each network hosted (daemon_networks.go)
@@ -177,7 +181,10 @@ func newDaemonOn(ctx context.Context, settings *DaemonSettings, lock io.Closer, 
 		modes:        map[string]DaemonModeHandler{},
 		sessions:     map[net.Conn]bool{},
 		lastActivity: clock.Now(),
+		idleExit:     settings.AutoSpawned,
 		activity:     NewMonitorValue[uint64](0),
+
+		otherVersions: NewMonitorValue[uint64](0),
 	}
 }
 
@@ -351,6 +358,13 @@ func (self *Daemon) noteRequest() {
 	self.touchActivity()
 }
 
+// Closed by the next hello of another release, which this daemon refuses: a ur of that release may have asked, outside the
+// socket, for this daemon to restart.
+func (self *Daemon) OtherVersionHello() <-chan struct{} {
+	_, changed := self.otherVersions.Get()
+	return changed
+}
+
 // Wakes the idle loop to re-read the sessions and the last activity.
 func (self *Daemon) touchActivity() {
 	self.activity.Update(func(count uint64) uint64 { return count + 1 })
@@ -358,10 +372,10 @@ func (self *Daemon) touchActivity() {
 
 // The idle exit (§5.8): an auto-spawned daemon with IdleExitTimeout set closes once no session is open and none has
 // made a request for that long, unless something keeps it busy (daemon_idle.go), which it asks again each timeout.
-// Never for a unit-run daemon.
+// Never for a unit-run daemon, unless SetIdleExit says so.
 func (self *Daemon) idle() {
 	timeout := self.settings.Local.IdleExitTimeout
-	if !self.settings.AutoSpawned || timeout <= 0 {
+	if timeout <= 0 {
 		return
 	}
 	for {
@@ -376,7 +390,7 @@ func (self *Daemon) idle() {
 				exiting := func() bool {
 					self.stateLock.Lock()
 					defer self.stateLock.Unlock()
-					if 0 < len(self.sessions) || 0 < self.cloudCreateCount || !self.lastActivity.Add(timeout).Equal(idleAt) {
+					if !self.idleExit || 0 < len(self.sessions) || 0 < self.cloudCreateCount || !self.lastActivity.Add(timeout).Equal(idleAt) {
 						return false
 					}
 					self.closed = true
@@ -441,6 +455,9 @@ func (self *Daemon) serve(conn net.Conn) {
 	if err == nil && hello.Mode == DaemonModeSocket {
 		// the daemon's own, as control and hook are: its sockets live here
 		handler = self.Sockets().serveSession
+	}
+	if code == DaemonHelloErrorVersionSkew {
+		self.otherVersions.Update(func(count uint64) uint64 { return count + 1 })
 	}
 	encoded, _ := json.Marshal(answer)
 	if _, err := conn.Write(append(encoded, '\n')); err != nil || answer.Error != "" {

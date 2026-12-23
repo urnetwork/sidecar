@@ -21,8 +21,8 @@
 //	           daemon alone, through the connection's own egress session listing the one host; no redirect followed, one
 //	           request, within CallTimeout on the device's clock, the answer's body at most ResponseMaxByteCount
 //	401        the token dropped and refreshed once (§25.7), and the same request sent once more, since a request a 401
-//	           answers was not applied (RFC 9110 section 15.5.2); a second 401 rejects the connection. A kind-26 effect
-//	           sends nothing a second time (oauth_action.go)
+//	           answers was not applied (RFC 9110 section 15.5.2); a second 401, for the token minted for this call,
+//	           rejects the connection. A kind-26 effect sends nothing a second time (oauth_action.go)
 //
 // Safe for concurrent use: nothing here keeps state but the rates (oauth_component.go).
 
@@ -444,13 +444,33 @@ func (self *ServiceComponent) sameCall(judgment *serviceJudgment, access *Connec
 	return nil
 }
 
+// Admits a call about to be sent: it waits its turn on this device, and is then held to the caps and rates by the run
+// as it reads after the wait, counting in each. The answer carries the turn and the counts through the call, whose
+// end gives them back where a limit of the device's refused it.
+func (self *ServiceComponent) admit(ctx context.Context, env *ServiceToolEnv, call *ServiceCall) (*DeviceCall, error) {
+	device := newDeviceCall(&DeviceCallArgs{AgentId: env.AgentId, RunId: env.RunId, Timeout: self.settings.CallTimeout,
+		Settings: self.settings.DeviceLimit, Clock: self.clock})
+	place, err := self.rates.device.Take(ctx, device)
+	if err != nil {
+		return nil, err
+	}
+	device.took(place.GiveBack)
+	uncount, err := self.hold(env, call, true)
+	if err != nil {
+		device.giveBack()
+		return nil, err
+	}
+	device.took(uncount)
+	return device, nil
+}
+
 // Holds a call to §25.8's caps and rates, and a tainted run's read to §25.10's check of what it would send, by the run
-// as it reads now, taking one of each rate where take is set.
-func (self *ServiceComponent) admit(env *ServiceToolEnv, call *ServiceCall, take bool) error {
+// as it reads now, counting it in each rate where count is set; the answer takes the count back.
+func (self *ServiceComponent) hold(env *ServiceToolEnv, call *ServiceCall, count bool) (func(), error) {
 	tainted := env.Tainted()
 	reads := call.Class == ServiceRuleRead
 	if (tainted || (env.CountsTainted && !reads)) && self.settings.TaintedRequestBodyMaxByteCount < len(call.Body) {
-		return serviceRefusal(ServiceCodeTooLarge, nil, "a request body past %d bytes in a run that has read untrusted content",
+		return nil, serviceRefusal(ServiceCodeTooLarge, nil, "a request body past %d bytes in a run that has read untrusted content",
 			self.settings.TaintedRequestBodyMaxByteCount)
 	}
 	if tainted && reads {
@@ -460,10 +480,10 @@ func (self *ServiceComponent) admit(env *ServiceToolEnv, call *ServiceCall, take
 			matcher = secrets
 		}
 		if SafetySecretHolds(call.leaving(), matcher) {
-			return serviceRefusal(ServiceCodeSecretInRequest, nil, "a tainted run's read that holds what looks like a secret")
+			return nil, serviceRefusal(ServiceCodeSecretInRequest, nil, "a tainted run's read that holds what looks like a secret")
 		}
 	}
-	return self.rates.take(env.AgentId, env.RunId, tainted && reads, take)
+	return self.rates.take(env.AgentId, env.Allowance.of(env.RunId), tainted && reads, count)
 }
 
 // A context bounded by the device clock, whether the deadline has arrived,
@@ -713,7 +733,7 @@ func (self *ServiceComponent) call(ctx context.Context, env *ServiceToolEnv, arg
 	if env.verifyOnly != nil && !harnessSameResource(env.verifyOnly, judgment.call) {
 		return nil, label, serviceRefusal(ServiceCodeRefused, nil, "no matching read for this change")
 	}
-	if err := self.admit(env, judgment.call, false); err != nil {
+	if _, err := self.hold(env, judgment.call, false); err != nil {
 		return nil, label, err
 	}
 	if err := self.disclosed(ctx, judgment.definition, env.Ask); err != nil {
@@ -737,11 +757,19 @@ func (self *ServiceComponent) call(ctx context.Context, env *ServiceToolEnv, arg
 	readerTarget := func() bool { return env.readerTarget != nil && env.readerTarget(judgment.call) }
 	outward := env.writeNeedsReview(ctx, judgment.call) || readerTarget()
 	if !outward {
-		if err := self.admit(env, judgment.call, true); err != nil {
+		device, err := self.admit(ctx, env, judgment.call)
+		if err != nil {
 			return nil, label, err
 		}
+		defer device.end()
 		testHookBarrier("oauth_service_call.send.before", judgment.call.RepoId.String())
 		outward = env.writeNeedsReview(ctx, judgment.call) || readerTarget()
+		if outward {
+			// it goes only once approved, admitted again then
+			device.giveBack()
+		} else {
+			ctx = device.context(ctx)
+		}
 	}
 	if outward {
 		access.Clear()
@@ -773,9 +801,12 @@ func serviceMarkRefusal(err error) error {
 // result untrusted.
 func (self *ServiceComponent) read(ctx context.Context, env *ServiceToolEnv, judgment *serviceJudgment, access *ConnectionAccess, arguments *serviceCallArguments) (*HarnessToolResult, error) {
 	// by the run as it was before this read taints it
-	if err := self.admit(env, judgment.call, true); err != nil {
+	device, err := self.admit(ctx, env, judgment.call)
+	if err != nil {
 		return nil, err
 	}
+	defer device.end()
+	ctx = device.context(ctx)
 	if err := env.MarkRead(ctx, access.Definition); err != nil {
 		return nil, serviceMarkRefusal(err)
 	}

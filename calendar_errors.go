@@ -156,8 +156,18 @@ func calendarServiceCode(code ServiceErrorCode) CalendarErrorCode {
 	return ""
 }
 
-// err as a *CalendarError: itself where it is one, the egress's refusal mapped, a context's end a timeout, and anything
-// else unreachable, its cause kept and never printed.
+// err as another call that waited for the same read is told it: a device limit's refusal with a time of its own to try
+// again.
+func calendarErrorAgain(err error) error {
+	limitErr, limited := deviceLimitErrorOf(err)
+	if !limited || limitErr.Err != nil {
+		return err
+	}
+	return calendarErrorOf(limitErr.again())
+}
+
+// err as a *CalendarError: itself where it is one, a limit of the device's rate_limited, the egress's refusal mapped, a
+// context's end a timeout, and anything else unreachable, its cause kept and never printed.
 func calendarErrorOf(err error) *CalendarError {
 	if err == nil {
 		return nil
@@ -165,6 +175,10 @@ func calendarErrorOf(err error) *CalendarError {
 	var refusal *CalendarError
 	if errors.As(err, &refusal) {
 		return refusal
+	}
+	if deviceLimitRefuses(err) {
+		limitErr, _ := deviceLimitErrorOf(err)
+		return &CalendarError{Code: CalendarCodeRateLimited, RetryAfter: limitErr.RetryAfter, cause: err}
 	}
 	if code := calendarServiceCode(ServiceErrorCodeOf(err)); code != "" {
 		return calendarRefusal(code, err)

@@ -19,8 +19,11 @@
 //     again rather than going at R
 //  4. policy     the compute block's fetch object, read at each fetch: off answers fetch_off; its egress, auto or
 //     exits with its exit, but on an enclave's daemon the enclave's own mode (fetch_enclave.go)
-//  5. rates      RunFetchMaxCount a run and AgentFetchMinuteMaxCount an AgentFetchWindow an agent, rate_limited past
-//     either; the device's rate is the fetcher's
+//  5. rates      RunFetchMaxCount a run, shared by its agents and growing with them (harness_run_allowance.go), and
+//     AgentFetchMinuteMaxCount an AgentFetchWindow an agent, rate_limited past either; then the fetch's turn at the
+//     device's rate, the fetcher's, waited for before the tier is checked again and the fetch counted, so one refused
+//     at a limit of the device counts nowhere (DESIGN-THIRD-PASS §53.6). A run's R calls for one URL at once are one
+//     fetch, counted once, its page or refusal each one's to render (§53.4)
 //  6. fetch      FetchClient through the Sidecar's egress (fetch_get.go): an R call's here, an O call's as kind 23's
 //     effect, once under its effect key
 //  7. result     the page's links listed for the run and the page kept in the run cache; to the model, between the
@@ -91,6 +94,12 @@ type WebFetchFetcher interface {
 	Fetch(ctx context.Context, rawUrl string, route *ComputeRoutePolicy) (*FetchedPage, error)
 }
 
+// A fetcher whose device holds its fetches to a rate: Turn waits for a fetch's place in it, which ctx's DeviceCall
+// holds for the Fetch that follows.
+type webFetchTurns interface {
+	Turn(ctx context.Context, rawUrl string) error
+}
+
 // What NewWebFetchTool builds on.
 type WebFetchToolArgs struct {
 	// Nil takes DefaultFetchSettings.
@@ -141,6 +150,17 @@ type WebFetchTool struct {
 	runFetchCounts  map[Id]int
 	// each O call's effect once it ran, until its Execute takes it
 	callEffects map[*HarnessCall]*fetchUnlistedUrlEffect
+
+	// the R fetches in flight, a run's identical ones made once (§53.4)
+	fetches *WorkJoin[webFetchKey, *FetchedPage]
+}
+
+// What tells a run's fetches in flight apart. A tainted run's fills differ from an untainted one's, so its fetch is its
+// own (DESIGN-COMPUTE §37.8).
+type webFetchKey struct {
+	runId   Id
+	url     string
+	tainted bool
 }
 
 // A tool over args.
@@ -220,6 +240,7 @@ func NewWebFetchTool(args *WebFetchToolArgs) (*WebFetchTool, error) {
 		agentFetchTimes: map[Id][]time.Time{},
 		runFetchCounts:  map[Id]int{},
 		callEffects:     map[*HarnessCall]*fetchUnlistedUrlEffect{},
+		fetches:         NewWorkJoin[webFetchKey, *FetchedPage](),
 	}, nil
 }
 
@@ -265,6 +286,20 @@ type webFetchSidecarFetcher struct {
 	sidecar *Sidecar
 }
 
+// See webFetchTurns.
+func (self *webFetchSidecarFetcher) Turn(ctx context.Context, rawUrl string) error {
+	client, err := self.sidecar.FetchClient()
+	if err != nil {
+		SupportLogOrNone(self.sidecar.settings.SupportLog).Event(SupportLogCodeFetchUnavailable)
+		return fetchRefusal(FetchCodeUnreachable, err, "no fetcher on this device")
+	}
+	if err := client.Turn(ctx, rawUrl); err != nil {
+		self.logFailure(err)
+		return err
+	}
+	return nil
+}
+
 // See WebFetchFetcher.
 func (self *webFetchSidecarFetcher) Fetch(ctx context.Context, rawUrl string, route *ComputeRoutePolicy) (*FetchedPage, error) {
 	// Cache hits and stored effect replays bypass this adapter.
@@ -279,6 +314,13 @@ func (self *webFetchSidecarFetcher) Fetch(ctx context.Context, rawUrl string, ro
 		supportLog.Event(SupportLogCodeFetchCompleted)
 		return page, nil
 	}
+	self.logFailure(err)
+	return page, err
+}
+
+// Notes in the support log how a fetch failed.
+func (self *webFetchSidecarFetcher) logFailure(err error) {
+	supportLog := SupportLogOrNone(self.sidecar.settings.SupportLog)
 	switch FetchCodeOf(err) {
 	case FetchCodeUrlRefused, FetchCodeRedirectRefused, FetchCodeRobotsDisallowed,
 		string(SidecarEgressCodeAddressRefused), string(SidecarEgressCodePortRefused), string(SidecarEgressCodeNameRefused):
@@ -295,7 +337,6 @@ func (self *webFetchSidecarFetcher) Fetch(ctx context.Context, rawUrl string, ro
 	default:
 		supportLog.Event(SupportLogCodeFetchFailed)
 	}
-	return page, err
 }
 
 // See HarnessTool.
@@ -432,7 +473,7 @@ func (self *WebFetchTool) RunTier(call *HarnessCall, args []byte) string {
 	if _, cached := self.cache.Get(view.RunId(), arguments.Url); cached {
 		return HarnessToolTierRead
 	}
-	if self.listing(call, view, arguments.Url, false) == FetchListingOutward {
+	if listing, _ := self.listing(call, view, arguments.Url, false); listing == FetchListingOutward {
 		return HarnessToolTierOutward
 	}
 	return HarnessToolTierRead
@@ -452,7 +493,8 @@ func (self *WebFetchTool) Outward(ctx context.Context, call *HarnessCall, args [
 	if _, err := self.policy.FetchRoute(); err != nil {
 		return nil, err
 	}
-	if err := self.checkRates(view.RunId(), call.AgentId(), false); err != nil {
+	caller := webFetchCallerOf(call, view)
+	if _, err := self.countFetch(caller, false); err != nil {
 		return nil, err
 	}
 	secrets, err := self.secrets()
@@ -473,14 +515,9 @@ func (self *WebFetchTool) Outward(ctx context.Context, call *HarnessCall, args [
 	if err != nil {
 		return nil, fetchRefusal(FetchCodeUrlRefused, err, "no approval can show this URL")
 	}
-	runId, agentId := view.RunId(), call.AgentId()
-	var fills *ScrubRunFills
-	if run := call.Run(); run != nil {
-		fills = run.ScrubFills()
-	}
 	effect := &fetchUnlistedUrlEffect{
 		fetch: func(ctx context.Context) (*FetchedPage, error) {
-			return self.fetch(ctx, runId, agentId, arguments.Url, fills, view.Tainted())
+			return self.fetch(ctx, caller, arguments.Url, nil)
 		},
 		entries: self.entries,
 		ran: func(effect *fetchUnlistedUrlEffect) {
@@ -535,11 +572,27 @@ func (self *WebFetchTool) Execute(ctx context.Context, callId string, args []byt
 			page = cached
 			break
 		}
-		if self.listing(call, view, arguments.Url, true) == FetchListingOutward || !call.scheduledFetchAllowed(ctx, arguments.Url) {
-			return nil, ErrWebFetchAskAgain
+		// the tier as it reads now and, the fetch having waited its turn, once more as it goes
+		tier := func(take bool) (func(), error) {
+			listing, giveBack := self.listing(call, view, arguments.Url, take)
+			if listing == FetchListingOutward || !call.scheduledFetchAllowed(ctx, arguments.Url) {
+				giveBack()
+				return nil, ErrWebFetchAskAgain
+			}
+			return giveBack, nil
 		}
-		page, err = self.fetch(ctx, runId, call.AgentId(), arguments.Url, call.Run().ScrubFills(), view.Tainted())
+		if _, err := tier(false); err != nil {
+			return nil, err
+		}
+		var first bool
+		key := webFetchKey{runId: runId, url: arguments.Url, tainted: view.Tainted()}
+		page, first, err = self.fetches.Do(ctx, key, func(ctx context.Context) (*FetchedPage, error) {
+			return self.fetch(ctx, webFetchCallerOf(call, view), arguments.Url, func() (func(), error) { return tier(true) })
+		})
 		if err != nil {
+			if !first {
+				err = fetchRefusalAgain(err)
+			}
 			return nil, err
 		}
 		fetched = true
@@ -592,16 +645,63 @@ func (self *WebFetchTool) outwardPage(outcome *SidecarOutcome, effect *fetchUnli
 	return nil, errors.New("web_fetch: the approved fetch's outcome is uncertain and it is never sent again")
 }
 
-// One fetch of rawUrl for runId's agentId: the policy, the rates taken, the fetcher, and the page kept in the run
-// cache.
-func (self *WebFetchTool) fetch(ctx context.Context, runId Id, agentId Id, rawUrl string, fills *ScrubRunFills, tainted bool) (*FetchedPage, error) {
+// Whose fetch it is, and what holds it.
+type webFetchCaller struct {
+	runId   Id
+	agentId Id
+	// where it counts, and up to how many
+	allowance RunAllowance
+	// the run's scrubbed values; nil for none
+	fills *ScrubRunFills
+	// whether the run is tainted, as it reads now
+	tainted func() bool
+}
+
+// call's fetch, its run as view shows it.
+func webFetchCallerOf(call *HarnessCall, view FetchRunView) webFetchCaller {
+	caller := webFetchCaller{runId: view.RunId(), agentId: call.AgentId(), tainted: view.Tainted}
+	if run := call.Run(); run != nil {
+		caller.allowance, caller.fills = run.Allowance(), run.ScrubFills()
+	}
+	return caller
+}
+
+// One fetch of rawUrl for caller: the policy, the run's and the agent's rates, the fetch's turn on this device, then,
+// as all of it reads once the turn has come, takeTier where given, which holds an R call to its tier and answers what
+// gives its count back, and the rates counted; the fetcher, and the page kept in the run cache. What was taken goes back
+// where a limit of the device's refused the fetch.
+func (self *WebFetchTool) fetch(ctx context.Context, caller webFetchCaller, rawUrl string, takeTier func() (func(), error)) (*FetchedPage, error) {
 	route, err := self.policy.FetchRoute()
 	if err != nil {
 		return nil, err
 	}
-	if err := self.checkRates(runId, agentId, true); err != nil {
+	if _, err := self.countFetch(caller, false); err != nil {
 		return nil, err
 	}
+	device := newDeviceCall(&DeviceCallArgs{AgentId: caller.agentId, RunId: caller.runId, Timeout: self.settings.FetchTimeout,
+		Settings: self.settings.DeviceLimit, Clock: self.clock})
+	defer device.end()
+	ctx = device.context(ctx)
+	if turns, ok := self.fetcher.(webFetchTurns); ok {
+		if err := turns.Turn(ctx, rawUrl); err != nil {
+			return nil, err
+		}
+	}
+	if takeTier != nil {
+		giveBack, err := takeTier()
+		if err != nil {
+			device.giveBack()
+			return nil, err
+		}
+		device.took(giveBack)
+	}
+	uncount, err := self.countFetch(caller, true)
+	if err != nil {
+		device.giveBack()
+		return nil, err
+	}
+	device.took(uncount)
+	fills, tainted := caller.fills, caller.tainted()
 	// a marker's value goes only to its own service, over https, in an untainted run; the cache keeps the marker
 	// (DESIGN-COMPUTE §37.8's service row)
 	filledUrl := rawUrl
@@ -613,7 +713,7 @@ func (self *WebFetchTool) fetch(ctx context.Context, runId Id, agentId Id, rawUr
 	}
 	page, err := self.fetcher.Fetch(ctx, filledUrl, route)
 	if err != nil {
-		if filledUrl != rawUrl {
+		if filledUrl != rawUrl && !deviceLimitRefuses(err) {
 			// A transport error can quote the request URL.
 			return nil, &FetchError{Code: FetchCodeOf(err), Sent: FetchSent(err), Message: "the private request failed"}
 		}
@@ -633,51 +733,58 @@ func (self *WebFetchTool) fetch(ctx context.Context, runId Id, agentId Id, rawUr
 		}
 		page = clean
 	}
-	self.cache.Put(runId, rawUrl, page)
+	self.cache.Put(caller.runId, rawUrl, page)
 	return page, nil
 }
 
-// rate_limited past the run's or the agent's fetches, taking one of each where take is set and both pass.
-func (self *WebFetchTool) checkRates(runId Id, agentId Id, take bool) error {
+// rate_limited past the fetches caller's run shares or its agent's; else counts one in each where count is set, answering
+// what takes the count back.
+func (self *WebFetchTool) countFetch(caller webFetchCaller, count bool) (func(), error) {
+	allowance, agentId := caller.allowance.of(caller.runId), caller.agentId
+	runId, runMaxCount := allowance.RunId, allowance.MaxCount(self.settings.RunFetchMaxCount)
 	now := self.clock.Now()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	// the agents with no fetch in their window go, so the map holds the active ones
 	for id, times := range self.agentFetchTimes {
-		kept := times[:0]
-		for _, at := range times {
-			if now.Sub(at) < self.settings.AgentFetchWindow {
-				kept = append(kept, at)
-			}
-		}
+		kept := serviceTimesWithin(times, self.settings.AgentFetchWindow, now)
 		if len(kept) == 0 {
 			delete(self.agentFetchTimes, id)
 		} else {
 			self.agentFetchTimes[id] = kept
 		}
 	}
-	if self.settings.RunFetchMaxCount <= self.runFetchCounts[runId] {
-		return &FetchError{Code: FetchCodeRateLimited, Message: fmt.Sprintf("past the run's %d fetches", self.settings.RunFetchMaxCount)}
+	if runMaxCount <= self.runFetchCounts[runId] {
+		return nil, &FetchError{Code: FetchCodeRateLimited, Message: fmt.Sprintf("past the run's %d fetches", runMaxCount)}
 	}
 	times := self.agentFetchTimes[agentId]
 	if self.settings.AgentFetchMinuteMaxCount <= len(times) {
-		return &FetchError{Code: FetchCodeRateLimited, Message: "past the agent's fetches a window",
+		return nil, &FetchError{Code: FetchCodeRateLimited, Message: "past the agent's fetches a window",
 			RetryAfter: times[0].Add(self.settings.AgentFetchWindow).Sub(now)}
 	}
-	if take {
-		if self.settings.ListedRunMaxCount <= len(self.runFetchCounts) && self.runFetchCounts[runId] == 0 {
-			// a run beyond the kept ones: the least counted goes, which only a long-idle run is
-			var leastId Id
-			least := -1
-			for id, count := range self.runFetchCounts {
-				if least < 0 || count < least {
-					leastId, least = id, count
-				}
-			}
-			delete(self.runFetchCounts, leastId)
-		}
-		self.runFetchCounts[runId] += 1
-		self.agentFetchTimes[agentId] = append(times, now)
+	if !count {
+		return func() {}, nil
 	}
-	return nil
+	if self.settings.ListedRunMaxCount <= len(self.runFetchCounts) && self.runFetchCounts[runId] == 0 {
+		// a run beyond the kept ones: the least counted goes, which only a long-idle run is
+		var leastId Id
+		least := -1
+		for id, count := range self.runFetchCounts {
+			if least < 0 || count < least {
+				leastId, least = id, count
+			}
+		}
+		delete(self.runFetchCounts, leastId)
+	}
+	self.runFetchCounts[runId] += 1
+	self.agentFetchTimes[agentId] = append(times, now)
+	return sync.OnceFunc(func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		// a run whose count went meanwhile counts anew
+		if 0 < self.runFetchCounts[runId] {
+			self.runFetchCounts[runId] -= 1
+		}
+		self.agentFetchTimes[agentId] = withoutTime(self.agentFetchTimes[agentId], now)
+	}), nil
 }

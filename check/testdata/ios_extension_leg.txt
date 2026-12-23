@@ -354,6 +354,7 @@ record_redact_entropy.go
 record_redact_rules.go
 record_route.go
 record_run.go
+record_run_index.go
 record_seal.go
 record_seam.go
 record_slot.go
@@ -433,10 +434,13 @@ smtp_settings.go
 socket_key_ring.go
 socket_name.go
 state_backend.go
+state_batch.go
 state_class.go
 state_dir.go
+state_document.go
 state_json.go
 state_log.go
+state_network_log.go
 state_seal.go
 state_store.go
 storage_component_none.go

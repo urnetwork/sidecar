@@ -9,6 +9,8 @@
 //	             page hides
 //	window       from start, max_chars characters, with the total and where to read on (next_start), as web_fetch's
 //	             text is read; max_chars 0 reads to the end
+//	once         a message is read from the store into a blob and parsed there, never held whole. What an agent's read
+//	             needs of it is kept briefly for the next one, under the device's memory limit (mail_read_kept.go)
 //	attachments  by name, type and size, never their bytes (MailClient.Read's)
 //	invitation   the first text/calendar part, parsed on the device by the calendar's reader under its caps
 //	             (CalendarParseInvitation), as each event's method, title, start, end, zone, all-day, location,
@@ -76,12 +78,16 @@ type harnessMailParts struct {
 	calendarCut bool
 }
 
-// One walk of raw (see the file header): the first text/plain, text/html and text/calendar parts, decoded.
-func harnessMailWalk(raw []byte, parse *MailParseSettings, calendarMaxByteCount int) *harnessMailParts {
+// One walk of message (see the file header): the first text/plain, text/html and text/calendar parts, decoded. A header
+// section past the parse's bound gives none.
+func harnessMailWalk(message *mailParseSource, parse *MailParseSettings, calendarMaxByteCount int) *harnessMailParts {
 	parts := &harnessMailParts{}
-	reader := textproto.NewReader(bufio.NewReader(io.LimitReader(bytes.NewReader(raw), int64(len(raw)))))
+	message.limit(parse.HeaderMaxByteCount, 1)
+	reader := textproto.NewReader(bufio.NewReaderSize(message, mailParseBufferByteCount))
 	header, err := reader.ReadMIMEHeader()
-	if err != nil && len(header) == 0 {
+	cut := message.limited
+	message.unlimit()
+	if cut || (err != nil && len(header) == 0) {
 		return parts
 	}
 	visited := 0
@@ -143,6 +149,20 @@ func harnessMailWalk(raw []byte, parse *MailParseSettings, calendarMaxByteCount 
 	return parts
 }
 
+// Gives read the parts as an agent's read uses them: the plain part's text, else the HTML part's.
+func (self *harnessMailParts) fill(read *mailMessageRead, fetch *FetchExtractSettings) {
+	read.calendar, read.calendarCut = self.calendar, self.calendarCut
+	switch {
+	case 0 < len(bytes.TrimSpace(self.plain)) || (self.plain != nil && self.html == nil):
+		read.body, read.hasBody = mailCleanText(self.plain, len(self.plain)), true
+	case self.html != nil:
+		read.hasBody = true
+		if page, err := FetchExtract(self.html, "text/html", "", fetch); err == nil {
+			read.body, read.fromHtml = page.Text, true
+		}
+	}
+}
+
 // text's window from start, at most maxChars characters, 0 reading to the end: its text, its total in characters and
 // where to read on, 0 where it reaches the end.
 func harnessMailWindow(text string, start int, maxChars int) (string, int, int) {
@@ -165,37 +185,48 @@ func (self *MailClient) ReadForAgent(ctx context.Context, args *HarnessMailReadA
 	if args == nil {
 		return nil, ErrMailClientInvalid
 	}
-	read, err := self.Read(ctx, &MailReadArgs{Month: args.Month, Id: args.Id})
-	if err != nil {
-		return nil, err
-	}
-	_, parts, err := self.bound()
-	if err != nil {
-		return nil, err
-	}
-	raw, _, err := parts.store(read.RepoId).Read(ctx, MailMessagePath(args.Month, args.Id), self.settings.ReadMaxByteCount)
-	if err != nil {
-		return nil, err
-	}
 	calendar := args.Calendar
 	if calendar == nil {
 		calendar = DefaultCalendarSettings()
 	}
-	parse := DefaultMailParseSettings()
-	if self.settings.Ingest != nil && self.settings.Ingest.Parse != nil {
-		parse = self.settings.Ingest.Parse
+	readArgs := &MailReadArgs{Month: args.Month, Id: args.Id}
+	load := func(ctx context.Context, repoId Id) (*mailMessageRead, error) {
+		return self.readMessage(ctx, repoId, readArgs, func(message *mailParseSource, read *mailMessageRead) {
+			harnessMailWalk(message, self.parseSettings(), calendar.InvitationMaxByteCount).fill(read, args.Fetch)
+		})
 	}
-	walked := harnessMailWalk(raw, parse, calendar.InvitationMaxByteCount)
-	agent := &HarnessMailRead{MailReadResult: read}
-	switch {
-	case 0 < len(bytes.TrimSpace(walked.plain)) || (walked.plain != nil && walked.html == nil):
-		agent.Body = mailCleanText(walked.plain, len(walked.plain))
-	case walked.html != nil:
-		page, err := FetchExtract(walked.html, "text/html", "", args.Fetch)
-		if err == nil {
-			agent.Body, agent.FromHtml = page.Text, true
+	remote, err := self.remoteFor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var read *MailReadResult
+	var message *mailMessageRead
+	if remote != nil {
+		// the receiver's answer, its parts read here
+		if read, err = remote.readMessage(ctx, readArgs); err != nil {
+			return nil, err
 		}
-	default:
+		message, err = load(ctx, read.RepoId)
+	} else {
+		// the entry first, for every call: an erased message gives nothing, kept or not
+		var viewEntry *MailViewEntry
+		if viewEntry, err = self.readEntry(ctx, readArgs); err != nil {
+			return nil, err
+		}
+		key := mailReadKey{repoId: viewEntry.RepoId, month: args.Month, id: args.Id,
+			calendarMaxByteCount: calendar.InvitationMaxByteCount, extract: args.Fetch}
+		message, err = self.messageReads().read(ctx, key, func(ctx context.Context) (*mailMessageRead, error) {
+			return load(ctx, viewEntry.RepoId)
+		})
+		if err == nil {
+			read, err = self.readResult(readArgs, viewEntry, message)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	agent := &HarnessMailRead{MailReadResult: read, Body: message.body, FromHtml: message.fromHtml}
+	if !message.hasBody {
 		// a body the walk did not reach: MailClient.Read's own text
 		agent.Body = read.Text
 	}
@@ -204,10 +235,10 @@ func (self *MailClient) ReadForAgent(ctx context.Context, args *HarnessMailReadA
 	}
 	agent.Window, agent.TotalChars, agent.NextStart = harnessMailWindow(agent.Body, args.Start, args.MaxChars)
 	agent.Start = min(max(0, args.Start), agent.TotalChars)
-	if walked.calendar != nil || walked.calendarCut {
+	if message.calendar != nil || message.calendarCut {
 		caps := NewCalendarIcsCaps(calendar, calendar.InvitationMaxByteCount, calendar.InvitationEventMaxCount)
-		invitation, err := CalendarParseInvitation(walked.calendar, &CalendarInvitationArgs{Caps: caps, Zone: args.Zone})
-		if err != nil || walked.calendarCut {
+		invitation, err := CalendarParseInvitation(message.calendar, &CalendarInvitationArgs{Caps: caps, Zone: args.Zone})
+		if err != nil || message.calendarCut {
 			agent.InvitationUnread = true
 		} else {
 			agent.Invitation = invitation

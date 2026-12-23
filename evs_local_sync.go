@@ -243,7 +243,7 @@ func (self *EvsGitSyncEngine) run(ctx context.Context) error {
 			}
 		}
 		if err := self.maybeGc(ctx); err != nil && ctx.Err() == nil {
-			self.client.log.Warningf("[evs]git gc of repo %s: %v", repoId, err)
+			self.client.log.Warningf("[evs]git store upkeep of repo %s: %v", repoId, err)
 		}
 	}
 }
@@ -1549,8 +1549,10 @@ func (self *evsGitReplayRun) flush(ctx context.Context) error {
 	return nil
 }
 
-// Runs git gc on the mount, M held exclusively, at most once each GcMinInterval, once its loose objects or packs
-// pass their thresholds (DESIGN-DETAILS 8.2.11).
+// Packs and prunes the mount's bare repository, M held exclusively, at most once each GcMinInterval, once its loose
+// objects or packs pass their thresholds (DESIGN-DETAILS 8.2.11). It is the device's store of its repo, so its upkeep is
+// the store's, which knows what each worktree that borrows it reaches and the blobs it defers (git_store_gc.go); `git gc`
+// knows neither. A store a command holds now is left to the next round.
 func (self *EvsGitSyncEngine) maybeGc(ctx context.Context) error {
 	now := self.clock.Now()
 	due := func() bool {
@@ -1583,8 +1585,24 @@ func (self *EvsGitSyncEngine) maybeGc(ctx context.Context) error {
 		return err
 	}
 	defer release()
-	prune := "--prune=" + strconv.FormatInt(int64(self.settings.GcPruneAge/time.Second), 10) + ".seconds.ago"
-	if _, err := self.mount.Git(ctx, "gc", "--quiet", prune); err != nil {
+	settings := *self.client.gitSettings()
+	settings.StoreLoosePackCount, settings.StorePackCount, settings.StorePruneAge = self.settings.GcLooseObjectCount, self.settings.GcPackCount, self.settings.GcPruneAge
+	settings.StoreLockTimeout = 0
+	store, err := openGitStore(self.mount.BareDir, &settings)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	_, err = store.upkeep(ctx, &gitStoreUpkeepArgs{packer: self.mount.git.packStore, prune: true, now: true})
+	switch {
+	case errors.Is(err, ErrGitStoreBusy):
+		return nil
+	case errors.Is(err, ErrGitStoreUnproven):
+		self.client.log.Warningf("[evs]a mount's git store kept what it could not prove unreached")
+	case err != nil:
+		return err
+	}
+	if _, err := self.mount.Git(ctx, "pack-refs", "--all", "--prune"); err != nil {
 		return err
 	}
 	self.stateLock.Lock()

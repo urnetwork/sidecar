@@ -112,6 +112,11 @@ func (self *harnessMemoryWorkspace) Usage() (int64, error) {
 	return self.heldByteCount, nil
 }
 
+// Usage: nothing writes behind a workspace in memory, so what it holds needs no count of its own.
+func (self *harnessMemoryWorkspace) Recount() (int64, error) {
+	return self.Usage()
+}
+
 // held's mutation lock, the queue a write to it waits in.
 func (self *harnessMemoryWorkspace) pathLock(held string) *sync.Mutex {
 	self.stateLock.Lock()

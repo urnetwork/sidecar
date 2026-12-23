@@ -271,7 +271,7 @@ func (self *harnessResultReadTool) Execute(ctx context.Context, callId string, a
 	if parsed.Id == "" || from < 1 || (parsed.Lines != nil && lines < 1) {
 		return nil, errHarnessResultReadArgs
 	}
-	text, untrusted, err := agent.recordedResult(parsed.Id)
+	text, untrusted, err := agent.recordedResult(ctx, parsed.Id)
 	if err != nil {
 		return nil, err
 	}
@@ -330,7 +330,7 @@ func harnessResultLines(text string, from int64, lines int64, capByteCount int) 
 }
 
 // The text and trust of the tool result entry id of the agent's run, as its record keeps it.
-func (self *harnessAgent) recordedResult(id string) (string, bool, error) {
+func (self *harnessAgent) recordedResult(ctx context.Context, id string) (string, bool, error) {
 	journal, ok := self.harness.journal.(harnessContextEditJournal)
 	if !ok {
 		return "", false, errHarnessResultReadUnknown
@@ -346,7 +346,18 @@ func (self *harnessAgent) recordedResult(id string) (string, bool, error) {
 	if source, ok := harnessPersonMessageOf(node.Entry); ok && !node.Untrusted && !node.untrustedAccounting {
 		return source.text, false, nil
 	}
-	message := node.Entry.Message()
+	entry := node.Entry
+	if node.released {
+		// no call carries it now, so its text is the session's to answer
+		texts, ok := journal.(harnessTextJournal)
+		if !ok {
+			return "", false, errHarnessResultReadUnknown
+		}
+		if entry, err = texts.nodeEntry(ctx, node.RunId, id); err != nil {
+			return "", false, err
+		}
+	}
+	message := entry.Message()
 	if message == nil || message.Role() != HarnessPiRoleToolResult || (node.Tool != nil && node.Tool.KeepFalse) {
 		return "", false, errHarnessResultReadUnknown
 	}

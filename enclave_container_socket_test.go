@@ -309,9 +309,15 @@ func (self *enclaveSocketTest) open(peer EnclaveContainerPeer, hello map[string]
 	client, server := net.Pipe()
 	self.setPeer(server, peer)
 	done := make(chan error, 1)
+	// admitted as Serve admits it
+	self.socket.stateLock.Lock()
+	self.socket.sessionCount += 1
+	self.socket.stateLock.Unlock()
+	place := &enclaveContainerSessionPlace{socket: self.socket}
 	go func() {
-		done <- self.socket.serveConn(context.Background(), server)
-		server.Close()
+		defer server.Close()
+		defer place.leave()
+		done <- self.socket.serveConn(context.Background(), server, place)
 	}()
 	session := &enclaveSocketTestClient{t: self.t, conn: client, reader: bufio.NewReader(client), done: done}
 	self.t.Cleanup(func() { client.Close() })
@@ -736,36 +742,89 @@ func (self *enclaveSocketTestListener) Addr() net.Addr {
 	return &net.UnixAddr{Name: "synthetic", Net: "unix"}
 }
 
-func TestEnclaveContainerSocketBoundsSessions(t *testing.T) {
-	test := newEnclaveSocketTest(t, nil, nil)
-	test.socket.settings = &EnclaveContainerSocketSettings{Path: "/run/ur/container/ur.sock", MountPath: "/run/ur/ur.sock", SessionCount: 1}
+// Serves test's socket on a listener and answers what opens a session on it: the client's end and the hello's answer,
+// "closed" for a session refused before its hello.
+func (self *enclaveSocketTest) serve(settings *EnclaveContainerSocketSettings) func(mode string) (net.Conn, string) {
+	t := self.t
+	t.Helper()
+	self.socket.settings = settings
 	listener := &enclaveSocketTestListener{conns: make(chan net.Conn), closed: make(chan struct{})}
 	ctx, cancel := context.WithCancel(context.Background())
 	served := make(chan error, 1)
-	go func() {
-		served <- test.socket.Serve(ctx, listener)
-	}()
-	first, firstServer := net.Pipe()
-	test.setPeer(firstServer, enclaveSocketTestPeer(enclaveSocketTestRelay))
-	listener.conns <- firstServer
-	line, _ := json.Marshal(map[string]any{"ur_local": 1, "version": "v-test", "mode": DaemonModeMcp})
-	if _, err := first.Write(append(line, '\n')); err != nil {
-		t.Fatal(err)
+	go func() { served <- self.socket.Serve(ctx, listener) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-served; err != nil {
+			t.Errorf("the socket ended with %v", err)
+		}
+	})
+	return func(mode string) (net.Conn, string) {
+		client, server := net.Pipe()
+		t.Cleanup(func() { client.Close() })
+		self.setPeer(server, enclaveSocketTestPeer(enclaveSocketTestRelay))
+		listener.conns <- server
+		line, _ := json.Marshal(map[string]any{"ur_local": 1, "version": "v-test", "mode": mode})
+		if _, err := client.Write(append(line, '\n')); err != nil {
+			return client, "closed"
+		}
+		answerLine, err := bufio.NewReader(client).ReadBytes('\n')
+		if err != nil {
+			return client, "closed"
+		}
+		answer := &daemonHelloAnswer{}
+		if err := json.Unmarshal(answerLine, answer); err != nil {
+			t.Fatal(err)
+		}
+		return client, answer.Error
 	}
-	if _, err := bufio.NewReader(first).ReadBytes('\n'); err != nil {
-		t.Fatal(err)
+}
+
+// The socket's settings with these bounds.
+func enclaveSocketTestBounds(sessionCount int, mcpSessionCount int) *EnclaveContainerSocketSettings {
+	settings := DefaultEnclaveContainerSocketSettings()
+	settings.SessionCount, settings.McpSessionCount = sessionCount, mcpSessionCount
+	return settings
+}
+
+func TestEnclaveContainerSocketBoundsSessions(t *testing.T) {
+	test := newEnclaveSocketTest(t, nil, nil)
+	open := test.serve(enclaveSocketTestBounds(1, 1))
+	if _, refusal := open(DaemonModeControl); refusal != "" {
+		t.Fatalf("the first session was refused: %s", refusal)
 	}
 	// the first session is open: a second is closed at once
-	second, secondServer := net.Pipe()
-	test.setPeer(secondServer, enclaveSocketTestPeer(enclaveSocketTestRelay))
-	listener.conns <- secondServer
-	if _, err := second.Read(make([]byte, 1)); err == nil {
-		t.Error("a session past the bound was served")
+	if _, refusal := open(DaemonModeControl); refusal != "closed" {
+		t.Errorf("a session past the bound was answered %q", refusal)
 	}
-	cancel()
-	if err := <-served; err != nil {
-		t.Errorf("the socket ended with %v", err)
+}
+
+// D5: MCP relays that stay open take no hook's place, however many there are, and one past their own bound is told so
+// while hooks still pass.
+func TestEnclaveContainerSocketBoundsMcpSessionsApart(t *testing.T) {
+	test := newEnclaveSocketTest(t, nil, nil)
+	// two: a hook that stays open, and the place a relay takes until its hello
+	open := test.serve(enclaveSocketTestBounds(2, 3))
+	relays := []net.Conn{}
+	for range 3 {
+		relay, refusal := open(DaemonModeMcp)
+		if refusal != "" {
+			t.Fatalf("relay %d was refused: %s", len(relays), refusal)
+		}
+		relays = append(relays, relay)
 	}
-	first.Close()
-	second.Close()
+	if _, refusal := open(DaemonModeMcp); refusal != enclaveContainerSocketBusyError {
+		t.Errorf("a relay past the bound was answered %q", refusal)
+	}
+	if _, refusal := open(DaemonModeHook); refusal != "" {
+		t.Errorf("a hook beside three relays was refused: %s", refusal)
+	}
+	// a relay that ends gives its own place back, once its session has unwound
+	relays[0].Close()
+	refusal := enclaveContainerSocketBusyError
+	for refusal == enclaveContainerSocketBusyError || refusal == "closed" {
+		_, refusal = open(DaemonModeMcp)
+	}
+	if refusal != "" {
+		t.Errorf("the freed place was refused: %s", refusal)
+	}
 }

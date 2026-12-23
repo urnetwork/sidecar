@@ -14,7 +14,7 @@
 //	program.show      {program}: the program's page (ProgramPage), with its status object and its shown run's plan
 //	program.status    {program?}: the program's status object (ProgramStatus), or with none every program's
 //	                  (ProgramStatusView), as the sdk's Programs().Subscribe reads them over a remote backend
-//	program.items     {program, step, run?, state?, search?, cursor?}: a page of one step's items of the program's run
+//	program.items     {program, step, run?, state?, search?, cursor?, cells?}: a page of one step's items of the program's run
 //	                  this device runs (ProgramItemsPage), ur program show --items
 //	program.single_attempt {program, version, single_attempt} on the specified network, confirmed by the person
 //	program.favorite  {program, favorite}: the person's act
@@ -73,7 +73,8 @@ type DaemonProgramStatusParams struct {
 	Program string `json:"program,omitempty"`
 }
 
-// program.items's params: the program, its step, and optionally the run, a state filter, a search and a cursor.
+// program.items's params: the program, its step, and optionally the run, a state filter, a search, a cursor and the
+// most cells to show the whole list as.
 type DaemonProgramItemsParams struct {
 	Network string `json:"network,omitempty"`
 	Program string `json:"program"`
@@ -82,6 +83,7 @@ type DaemonProgramItemsParams struct {
 	State   string `json:"state,omitempty"`
 	Search  string `json:"search,omitempty"`
 	Cursor  string `json:"cursor,omitempty"`
+	Cells   int    `json:"cells,omitempty"`
 }
 
 // program.show's and program.stop's params.
@@ -450,7 +452,7 @@ func programDaemonMethods(daemon *Daemon, source *programDaemonSource) []*Daemon
 				return nil, err
 			}
 			args := &ProgramItemsArgs{Step: params.Step, State: AgentWorkState(params.State), Search: params.Search,
-				Cursor: params.Cursor}
+				Cursor: params.Cursor, Cells: params.Cells}
 			if params.Run != "" {
 				run, err := ParseId(params.Run)
 				if err != nil || run == (Id{}) {

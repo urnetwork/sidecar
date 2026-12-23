@@ -4,10 +4,11 @@
 // R-MANY-2, R-MANY-3): identical work in flight is joined (WorkJoin), and a verified file and a push's sealed metadata
 // are kept in memory after it.
 //
-//	head     a request for a ref's head and paths that is not fresh is joined by an identical one: the same pin, paths
-//	         and held drops, and the same version this device's own pushes hold reads to (evsClientEpochs.ownFloor), so
-//	         a read begun before an own push is never joined after it. Nothing of it is kept: every call still reads a
-//	         head. A fresh request is never joined, since it asks for what evs holds from that moment on
+//	head     a request for a ref's head and paths is joined by an identical one, the same pin, paths and held drops,
+//	         of a caller that knows the same of the ref (evsReadKnown). So a read never joins one begun before this
+//	         device's own push, before a notice that the ref may have moved (evs_hint.go's joined row), or before
+//	         another read raised the pin its answer is judged against. Nothing of it is kept: every call still reads a
+//	         head. A caller that asks fresh joins nothing, since it asks for what evs holds from that moment on
 //	file     a version's content, by repo, ref, path, version, commit and its entry's bytes. A caller comes here only
 //	         with the version the head it just verified names, so a version no head names is never served. A version
 //	         with a slot is read alone: an ERASE destroys a slot's key and moves no ref head, so nothing a caller has
@@ -61,6 +62,8 @@ type evsSharedKey struct {
 	name     string
 	owner    *evsHttp
 	endpoint *evsHttpEndpoint
+	// for a head, what its callers know of the ref
+	known evsReadKnown
 }
 
 // Sealed objects as bytes that need no closing. Nobody writes them.
@@ -196,13 +199,14 @@ func evsShareWork[V any](ctx context.Context, shares *evsReadShares, join *WorkJ
 }
 
 // evsReadSharing's.
-func (self *evsReadShares) reply(ctx context.Context, repo *EvsRepo, refId Id, request *protocol.EvsReadRequest, ownFloor uint64, budget *BlobBudget) (*evsReadReply, *evsReadObjects, error) {
+func (self *evsReadShares) reply(ctx context.Context, repo *EvsRepo, refId Id, request *protocol.EvsReadRequest, known evsReadKnown, budget *BlobBudget) (*evsReadReply, *evsReadObjects, error) {
 	client := self.client
 	requestBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(request)
 	if err != nil {
 		return nil, nil, err
 	}
-	key := self.key(ctx, self.name("head", repo.repoId, refId, fmt.Sprintf("%d/%x", ownFloor, sha256.Sum256(requestBytes))))
+	key := self.key(ctx, self.name("head", repo.repoId, refId, fmt.Sprintf("%x", sha256.Sum256(requestBytes))))
+	key.known = known
 	// the work may outlive the caller that began it, which goes on to change its request
 	asked := proto.Clone(request).(*protocol.EvsReadRequest)
 	shared, _, err := self.replies.Do(ctx, key, func(ctx context.Context) (*evsSharedReply, error) {

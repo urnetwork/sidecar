@@ -78,12 +78,12 @@ func TestHarnessDaemonWorkItemsBindRun(t *testing.T) {
 		[3]string{"items", AgentToolWorkItems, `{"step":"audit","items":[{"id":"invoice-1","name":"Invoice one","state":"done"},{"id":"invoice-2","name":"Invoice two","state":"todo"}]}`})
 	methods := newTestHarnessDaemonMethods(world, nil)
 	person := &testHarnessCaller{pid: 100, confirmed: true}
-	params := &HarnessWorkItemsParams{Agent: agent.Id(), Run: agent.Run().Id(), Step: "audit", State: AgentWorkDone}
+	params := &HarnessWorkItemsParams{Agent: agent.Id(), Run: agent.Run().Id(), Step: "audit", State: AgentWorkDone, Cells: 5}
 	page := &HarnessWorkItemPage{}
 	if err := person.call(methods[HarnessDaemonMethodWorkItems], params, page); err != nil {
 		t.Fatal(err)
 	}
-	if len(page.Items) != 1 || page.Items[0].Id != "invoice-1" {
+	if len(page.Items) != 1 || page.Items[0].Id != "invoice-1" || len(page.Cells) != 1 || page.Cells[0].Count != 1 {
 		t.Fatalf("the done items: %+v", page)
 	}
 	for _, ids := range [][2]Id{{agent.Id(), other.Run().Id()}, {other.Id(), agent.Run().Id()}, {NewId(), agent.Run().Id()}} {

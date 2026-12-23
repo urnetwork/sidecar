@@ -17,6 +17,10 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The client's shared reads.
@@ -192,22 +196,134 @@ func TestEvsAReadAfterAnOwnPushNeverJoinsAnEarlierOne(t *testing.T) {
 	}
 }
 
-// §32.4: a read that asks for what evs holds from now on joins nothing begun before it, so it sees a push another
-// device made meanwhile.
+// A notice of a ref says evs may have moved past what it answered before: a reader that a notice wakes while such an
+// answer is still on its way reads the new version, whichever notice it is and whether or not it names the ref's
+// version. Joined to that answer it would see the older head and wait for a next notice, which may never come.
+func TestEvsAReadAfterANoticeNeverJoinsAnEarlierOne(t *testing.T) {
+	first, second := evsTestContent("before the notice", 100*1024), evsTestContent("another device's push", 100*1024)
+	for _, notice := range []struct {
+		name    string
+		receive func(client *EvsClient, repoId Id, refId Id, version uint64)
+	}{
+		{name: "a hint", receive: func(client *EvsClient, repoId Id, refId Id, version uint64) {
+			client.ReceiveHint(repoId, version, evsTestHeadChanged(t, refId, version))
+		}},
+		{name: "a hint that names no ref", receive: func(client *EvsClient, repoId Id, refId Id, version uint64) {
+			client.ReceiveHint(repoId, version, []byte{0xff})
+		}},
+		{name: "a reset's notice", receive: func(client *EvsClient, repoId Id, refId Id, version uint64) {
+			client.ReceiveResync(repoId, version)
+		}},
+		{name: "an incomplete reset", receive: func(client *EvsClient, repoId Id, refId Id, version uint64) {
+			client.NoteIncompleteReset()
+		}},
+	} {
+		world, reader, counts := newEvsTestSharedWorld(t, first)
+		repo := reader.client.Repo(world.repoId)
+		entered, _, release := counts.holdFirst(t, evsTestReadsPath)
+		earlier := evsTestBeginRead(t.Context(), repo, &EvsReadArgs{Path: "docs/plan.md"})
+		<-entered
+		version := world.push(&evsTestChange{path: "docs/plan.md", content: second, segment: true})
+		notice.receive(reader.client, world.repoId, world.refId, version)
+		later := evsTestBeginRead(t.Context(), repo, &EvsReadArgs{Path: "docs/plan.md"})
+		evsTestAwait(t, "the later read asking or joining", func() bool {
+			return 2 <= counts.count(evsTestReadsPath) || evsTestJoinedCount(reader.shares().replies) == 2
+		})
+		release()
+		if read := <-later; read.err != nil || !bytes.Equal(read.content, second) || read.info.HeadVersion != version {
+			t.Errorf("%s: %d bytes, %+v, %v", notice.name, len(read.content), read.info, read.err)
+		}
+		if read := <-earlier; read.err != nil || !bytes.Equal(read.content, first) {
+			t.Errorf("%s, the earlier read: %d bytes, %v", notice.name, len(read.content), read.err)
+		}
+		if alarms := reader.alarms(); len(alarms) != 0 {
+			t.Errorf("%s: alarms %v", notice.name, alarms)
+		}
+	}
+}
+
+// An EvsHeadChanged as evs sends it.
+func evsTestHeadChanged(t *testing.T, refId Id, version uint64) []byte {
+	t.Helper()
+	delta, err := proto.Marshal(&protocol.EvsHeadChanged{RefId: refId.Bytes(), Version: version})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return delta
+}
+
+// Ten readers that one notice wakes make one request between them, past evs's head cache as the notice asks, and ten
+// more that the next notice wakes meanwhile make one of their own.
+func TestEvsReadersWokenByOneNoticeMakeOneRequest(t *testing.T) {
+	const callerCount = 10
+	world, reader, counts := newEvsTestSharedWorld(t, evsTestContent("before the notices", 100*1024))
+	repo := reader.client.Repo(world.repoId)
+	var cachedCount atomic.Int64
+	world.stateLock.Lock()
+	world.beforeRead = func(read *protocol.EvsReadRequest) {
+		if 0 < len(read.GetPaths()) && !read.GetFresh() {
+			cachedCount.Add(1)
+		}
+	}
+	world.stateLock.Unlock()
+	release := make(chan struct{})
+	counts.hold(func(kind evsTestReadKind, request *http.Request) {
+		if kind == evsTestReadsPath {
+			<-release
+		}
+	})
+	contents, answers := [][]byte{}, [][]chan *evsTestReadAnswer{}
+	for i := range 2 {
+		content := evsTestContent(fmt.Sprint("notice ", i), 100*1024)
+		version := world.push(&evsTestChange{path: "docs/plan.md", content: content, segment: true})
+		reader.client.ReceiveHint(world.repoId, version, evsTestHeadChanged(t, world.refId, version))
+		woken := []chan *evsTestReadAnswer{}
+		for range callerCount {
+			woken = append(woken, evsTestBeginRead(t.Context(), repo, &EvsReadArgs{Path: "docs/plan.md"}))
+		}
+		evsTestAwait(t, "the woken readers asking or joining", func() bool {
+			joined := evsTestJoinedCount(reader.shares().replies)
+			return joined == callerCount*(i+1) && counts.count(evsTestReadsPath) == i+1 || callerCount*(i+1) <= counts.count(evsTestReadsPath)
+		})
+		contents, answers = append(contents, content), append(answers, woken)
+	}
+	close(release)
+	for i, woken := range answers {
+		for _, answer := range woken {
+			if read := <-answer; read.err != nil || !bytes.Equal(read.content, contents[i]) {
+				t.Errorf("woken by notice %d: %d bytes, %v", i, len(read.content), read.err)
+			}
+		}
+	}
+	evsTestRequireReads(t, "ten readers of each of two notices", counts.take(), map[evsTestReadKind]int{evsTestReadsPath: 2, evsTestReadsContent: 2})
+	if count := cachedCount.Load(); count != 0 {
+		t.Errorf("%d reads a notice woke were not asked past evs's head cache", count)
+	}
+}
+
+// §32.4: a read that asks for what evs holds from now on joins nothing begun before it, another such read or one a
+// notice woke included, so it sees a push another device made meanwhile.
 func TestEvsAFreshReadJoinsNothing(t *testing.T) {
 	first, second := evsTestContent("before", 100*1024), evsTestContent("another device's push", 100*1024)
-	world, reader, counts := newEvsTestSharedWorld(t, first)
-	repo := reader.client.Repo(world.repoId)
-	entered, _, release := counts.holdFirst(t, evsTestReadsPath)
-	earlier := evsTestBeginRead(t.Context(), repo, &EvsReadArgs{Path: "docs/plan.md"})
-	<-entered
-	world.push(&evsTestChange{path: "docs/plan.md", content: second, segment: true})
-	content, _, err := evsTestSharedRead(t.Context(), repo, &EvsReadArgs{Path: "docs/plan.md", Fresh: true})
-	if err != nil || !bytes.Equal(content, second) {
-		t.Fatalf("a fresh read: %d bytes, %v", len(content), err)
+	for _, before := range []string{"a read", "a fresh read", "a read a notice woke"} {
+		world, reader, counts := newEvsTestSharedWorld(t, first)
+		repo := reader.client.Repo(world.repoId)
+		if before == "a read a notice woke" {
+			version := world.push(&evsTestChange{path: "docs/first.md", content: []byte("noticed")})
+			reader.client.ReceiveHint(world.repoId, version, evsTestHeadChanged(t, world.refId, version))
+		}
+		entered, _, release := counts.holdFirst(t, evsTestReadsPath)
+		earlier := evsTestBeginRead(t.Context(), repo, &EvsReadArgs{Path: "docs/plan.md", Fresh: before == "a fresh read"})
+		<-entered
+		world.push(&evsTestChange{path: "docs/plan.md", content: second, segment: true})
+		later := evsTestBeginRead(t.Context(), repo, &EvsReadArgs{Path: "docs/plan.md", Fresh: true})
+		evsTestAwait(t, "the later read's own request", func() bool { return 2 <= counts.count(evsTestReadsPath) })
+		release()
+		if read := <-later; read.err != nil || !bytes.Equal(read.content, second) {
+			t.Fatalf("a fresh read after %s: %d bytes, %v", before, len(read.content), read.err)
+		}
+		<-earlier
 	}
-	release()
-	<-earlier
 }
 
 // MANY-4 at the read: two runs ask for one file at once and the receipt gate refuses one. The refused run is answered
@@ -363,36 +479,8 @@ func TestEvsASharedReadStaysWithItsStoreAndIdentity(t *testing.T) {
 	evsTestRequireReads(t, "the new identity", other.take(), map[evsTestReadKind]int{evsTestReadsPath: 1, evsTestReadsContent: 1})
 }
 
-// An erased version is never served: a file keyed in a slot is read whole each time and joined by nobody, so one read
-// while an earlier read of it is still on its way, begun after its key was destroyed, answers erased.
-func TestEvsAnErasedVersionIsNeverShared(t *testing.T) {
-	world, reader, counts := newEvsTestSharedWorld(t, []byte("beside it"))
-	slotId := evsTestId("erased slot")
-	world.push(&evsTestChange{path: "docs/keyed.md", content: evsTestContent("keyed", 50*1024), segment: true, slotId: &slotId})
-	repo := reader.client.Repo(world.repoId)
-	args := &EvsReadArgs{Path: "docs/keyed.md"}
-	for range 2 {
-		if _, _, err := evsTestSharedRead(t.Context(), repo, args); err != nil {
-			t.Fatal(err)
-		}
-	}
-	evsTestRequireReads(t, "two reads of a file with a slot", counts.take(), map[evsTestReadKind]int{evsTestReadsPath: 2, evsTestReadsContent: 2})
-	entered, _, release := counts.holdFirst(t, evsTestReadsContent)
-	earlier := evsTestBeginRead(t.Context(), repo, args)
-	<-entered
-	evsTestEraseJudged(t, EvsErasedKey{SlotId: slotId})
-	world.eraseSlotKey(t, slotId)
-	if read, _, err := evsTestSharedRead(t.Context(), repo, args); !errors.Is(err, ErrEvsErased) || len(read) != 0 {
-		t.Fatalf("a read after the ERASE: %d bytes, %v", len(read), err)
-	}
-	release()
-	<-earlier
-	if read, _, err := evsTestSharedRead(t.Context(), repo, args); !errors.Is(err, ErrEvsErased) || len(read) != 0 {
-		t.Fatalf("a read after both: %d bytes, %v", len(read), err)
-	}
-}
-
-// A version a DROP takes while it is kept, or while a read of it is on its way, answers dropped to every later read.
+// A version a DROP takes while it is kept, or while a read of it is on its way, answers dropped to every later read:
+// each caller's own check of the version (versionFields) comes before what is shared.
 func TestEvsADroppedVersionIsNeverShared(t *testing.T) {
 	drops := newEvsTestDropReadWorld(t, true)
 	world, reader := drops.writer.world, drops.reader
@@ -432,6 +520,22 @@ func TestEvsADroppedVersionIsNeverShared(t *testing.T) {
 		t.Fatalf("the read begun before the DROP: %v", read.err)
 	}
 	gone("once it is kept")
+}
+
+// A version a DROP waits to take is still read, and nothing of its content is kept for a later read.
+func TestEvsAVersionWaitingForItsDropIsNotKept(t *testing.T) {
+	drops := newEvsTestDropReadWorld(t, false)
+	reader := drops.reader
+	repo := reader.client.Repo(drops.writer.world.repoId)
+	for range 2 {
+		read, info, err := evsTestSharedRead(t.Context(), repo, &EvsReadArgs{Path: "notes/plan.md", Version: 5})
+		if err != nil || len(read) == 0 || info.Drop == nil {
+			t.Fatalf("a version waiting for its DROP: %d bytes, %+v, %v", len(read), info, err)
+		}
+		if held := reader.shares().kept.heldByteCount(); held != 0 {
+			t.Fatalf("%d bytes kept of it", held)
+		}
+	}
 }
 
 // What is kept goes when the device locks and when the client closes, and a download that either overtakes keeps

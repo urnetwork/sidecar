@@ -7,7 +7,9 @@
 //	          whichever ur it names, else this ur's own auto-spawned daemon, which ends once nothing uses it. It
 //	          installs no unit. An older ur than the one that last ran the instance starts nothing (daemon_release.go)
 //	restart   ends a daemon of another release that would come back as this one, at the person's press in the app, and
-//	          starts it. The daemon ends itself once it reads the request (daemon_update.go), within WatchInterval
+//	          starts it. The daemon ends itself once it reads the request, at the next look here (daemon_update.go)
+//	background  start, at the person's sign-in to Windows and after such a daemon ends by itself, for whichever release
+//	          this ur is, and only while the app is to run in the background (app_daemon_sign_in.go)
 //
 // The macOS app, which is sandboxed, cannot run it: it has the system open ur.app, which then does start (urOpenedArgs).
 //
@@ -36,7 +38,7 @@ import (
 func init() {
 	registerUrCommand(&urCommand{
 		name:    "app-daemon",
-		usage:   "  ur app-daemon (look | start | restart) --app-version=<version>",
+		usage:   "  ur app-daemon (look | start | restart) --app-version=<version>\n  ur app-daemon background",
 		summary: "for the URnetwork app: find, start or restart the instance's daemon",
 		run:     runUrAppDaemon,
 	})
@@ -78,6 +80,10 @@ func runUrAppDaemon(ctx context.Context, cli *urCli, options docopt.Opts) error 
 	}
 	if restart, _ := options.Bool("restart"); restart {
 		command = daemon.restart
+	}
+	if background, _ := options.Bool("background"); background {
+		daemon.appVersion = sidecar.Version
+		command = daemon.background
 	}
 	answer, err := command(ctx)
 	if err != nil {
@@ -160,6 +166,7 @@ func (self *urAppDaemon) start(ctx context.Context) (*urAppDaemonAnswer, error) 
 		answer.Result = urAppDaemonOtherVersion
 		return answer, nil
 	}
+	self.refreshSignIn(ctx)
 	if self.startUnit(ctx) {
 		if answer, err = self.await(ctx); err != nil || answer.Result != urAppDaemonNone {
 			return answer, err
@@ -195,6 +202,38 @@ func (self *urAppDaemon) spawn() error {
 		return self.cli.spawnDaemon(args)
 	}
 	return self.cli.spawnCopy(exec.Command(copied, append(append([]string{"daemon"}, args...), "--app-ur="+program)...))
+}
+
+// start, where the app is to run in the background.
+func (self *urAppDaemon) background(ctx context.Context) (*urAppDaemonAnswer, error) {
+	signIn, err := newUrAppSignIn(self.cli)
+	if err != nil {
+		return nil, err
+	}
+	entry, err := signIn.read()
+	if err != nil {
+		return nil, err
+	}
+	if entry.state != urBackgroundOn {
+		return &urAppDaemonAnswer{Result: urAppDaemonNone, UrVersion: sidecar.Version}, nil
+	}
+	return self.start(ctx)
+}
+
+// Points the app's sign-in entry at this ur where the one it names was moved away. What fails here fails for the entry
+// alone: the daemon starts without it.
+func (self *urAppDaemon) refreshSignIn(ctx context.Context) {
+	signIn, err := newUrAppSignIn(self.cli)
+	if err != nil {
+		return
+	}
+	program, err := signIn.updater.host.executable()
+	if err != nil {
+		return
+	}
+	if err := signIn.refresh(ctx, program); err != nil {
+		fmt.Fprintf(self.cli.stderr, "ur: what starts the daemon at sign-in is not brought up to date: %s\n", err)
+	}
 }
 
 // Starts the person's installed unit of the instance. False where there is none, or it does not start.
