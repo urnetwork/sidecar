@@ -279,7 +279,7 @@ func (self *HarnessHostPool) forecast(plan *AgentWorkPlan, enclave bool) (Harnes
 			sample.Pressure || sample.Thermal == "critical" || host.source.Phone && !sample.Foreground {
 			continue
 		}
-		cores := sample.cores(self.settings) * sample.target(self.settings)
+		cores := sample.cores(self.settings) * sample.target(host.source.classSettings(self.settings))
 		if cores > 0 {
 			capacities = append(capacities, int(math.Ceil(min(cores, float64(wanted)))))
 		}
