@@ -6,8 +6,8 @@
 //
 //	sent      ListSends: the Sent folder's copies, newest first, a page at a time. Each names its send by its own
 //	          Message-ID (MailOutboxMessageId) and carries the outcomes or/ holds for it now, each recipient domain's.
-//	          Mail to the network's own addresses alone, a mail client's submission under its own Message-ID, and a
-//	          send past or/'s 30 days have none to show, and say so by an empty state
+//	          Mail to the network's own addresses alone, and a send past or/'s 30 days, have none to show, and say so
+//	          by an empty state
 //	open      with Open, the sends still on their way or needing the person alone, for B1's row and the Outbox, whether
 //	          or not this mailbox keeps a copy: every or/ record with such an outcome, every o/ entry no host has
 //	          started and this device's own sends its queue still holds. A failed send whose copy the person moved to

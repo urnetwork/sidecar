@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -235,13 +236,50 @@ func TestMailSpamReportSendsTheProviderTheMessageThroughTheGate(t *testing.T) {
 		t.Fatalf("%d queued, %d reports to URnetwork", len(outbox), len(api.taken()))
 	}
 	for _, file := range outbox {
-		testMailSpamReportCheckProviderMessage(t, testSmtpOutboxMessage(t, file), message)
+		queued := testSmtpOutboxMessage(t, file)
+		testMailSpamReportCheckProviderMessage(t, queued, message)
+		// what the member's host does with it next: §14.6's assembly, which takes the send's Message-ID and 7-bit octets alone
+		_, domain, _ := strings.Cut(testMailIngestRecipient, "@")
+		wire, err := AssembleSmtpMessage(&SmtpAssembleArgs{Message: queued, HeaderFromDomain: domain, MessageIdDomain: domain, Now: time.Now()})
+		if err != nil {
+			t.Fatalf("the report cannot leave: %v", err)
+		}
+		wire.Close()
 	}
 	if _, states := testMailSpamReportStates(t, world, ref, false); states != "not_carried reported" || len(testMailSendOutbox(t, world)) != 1 {
 		t.Fatalf("reported again: %s", states)
 	}
 	if actions, _ := world.gate.counts(); actions != actionsBefore+2 {
 		t.Errorf("%d actions reached the gate, want 2", actions-actionsBefore)
+	}
+}
+
+// A message no mail server would take again, with a bare CR or a header in no character set, is refused before anyone is
+// asked: nothing is queued, the gate hears of nothing, and no label says it was reported.
+func TestMailSpamReportRefusesTheProviderWhatMailCannotCarry(t *testing.T) {
+	world, _, mailboxId := newTestMailSpamReportWorld(t)
+	on := true
+	if err := world.client.SetSpamReportPreference(t.Context(), &MailSpamReportPreferenceUpdate{ToProvider: &on}); err != nil {
+		t.Fatal(err)
+	}
+	refs := []MailMessageRef{}
+	for _, message := range [][]byte{
+		append(testMailSpamReportMessage("eve@sender.example", "Return"), "one\rtwo\r\n"...),
+		testMailSpamReportMessage("eve@sender.example", "Caf\xe9"),
+	} {
+		refs = append(refs, testMailSpamReportDeposit(t, world, mailboxId, message, "sender.example", "sender.example", "out.mailer.example"))
+	}
+	actionsBefore, _ := world.gate.counts()
+	for index, ref := range refs {
+		if _, states := testMailSpamReportStates(t, world, ref, true); states != "not_carried refused" {
+			t.Errorf("message %d: %s", index, states)
+		}
+		if listed := testMailSpamReportListed(t, world, ref); slices.Contains(listed.Labels, MailLabelReportedProvider) {
+			t.Errorf("message %d is noted as reported", index)
+		}
+	}
+	if actions, _ := world.gate.counts(); actions != actionsBefore || len(testMailSendOutbox(t, world)) != 0 {
+		t.Errorf("%d actions reached the gate, %d reports are queued", actions-actionsBefore, len(testMailSendOutbox(t, world)))
 	}
 }
 
