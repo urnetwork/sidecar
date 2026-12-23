@@ -146,9 +146,11 @@ type DaemonStorageMigrationRepo struct {
 	// A vault's history, counted apart.
 	Vault bool `json:"vault,omitempty"`
 	// Whether this device can move it, and a device that can where it cannot.
-	Admin         bool   `json:"admin"`
-	AdminDeviceId *Id    `json:"admin_device_id,omitempty"`
-	Step          string `json:"step"`
+	Admin         bool `json:"admin"`
+	AdminDeviceId *Id  `json:"admin_device_id,omitempty"`
+	// Another device of the person's made it, and the move's start makes this one an admin of it too, for good.
+	JoinsAdmins bool   `json:"joins_admins,omitempty"`
+	Step        string `json:"step"`
 	// Freed at the source, or left there by a skip.
 	Finished    bool   `json:"finished,omitempty"`
 	MismatchKey string `json:"mismatch_key,omitempty"`
@@ -420,7 +422,7 @@ func newDaemonStorageMigration(state *StorageMigrationJobState, driverId *Id) *D
 	for _, repo := range migration.Repos {
 		wireRepo := &DaemonStorageMigrationRepo{
 			RepoId: repo.RepoId, Name: repo.Name, ObjectCount: repo.ObjectCount, ByteCount: repo.ByteCount,
-			Vault: repo.Vault, Admin: repo.Movable(), AdminDeviceId: storageMigrateCloneId(repo.AdminDeviceId),
+			Vault: repo.Vault, Admin: repo.Movable(), AdminDeviceId: storageMigrateCloneId(repo.AdminDeviceId), JoinsAdmins: repo.JoinsAdmins(),
 			Step: string(repo.Step), Finished: repo.Finished(), MismatchKey: repo.MismatchKey, Error: repo.Error,
 		}
 		if repo.Kind != 0 {

@@ -198,11 +198,12 @@ func (self *storageMigrationRun) takeWholeRepos(ctx context.Context) error {
 	for _, repo := range listed {
 		held := migration.repo(repo.RepoId)
 		if held == nil {
+			// the person's start named none made since, their own among them
 			held = repo.clone()
-			held.Step = SidecarMigrationStepNone
+			held.Step, held.Own = SidecarMigrationStepNone, false
 		}
 		held.Name, held.Kind, held.Vault, held.Mail = repo.Name, repo.Kind, repo.Vault, repo.Mail
-		held.Admin, held.AdminDeviceId, held.Joins, held.Own = repo.Admin, repo.AdminDeviceId, repo.Joins, repo.Own
+		held.Admin, held.AdminDeviceId, held.Joins, held.Own = repo.Admin, repo.AdminDeviceId, repo.Joins, held.Own && repo.Own
 		repos = append(repos, held)
 	}
 	migration.Repos = repos
@@ -233,14 +234,14 @@ func (self *storageMigrationRun) takeWholeRepos(ctx context.Context) error {
 	return errStorageMigrateClashOpen
 }
 
-// Has this device join the admins of each listed repo of its own member's and of each the person answered with take,
-// but for one left out of the move. Answers what the source's log refused, by repo; nil where none was due. A statement
+// Has this device join the admins of each listed repo of its own member's that the move named to the person before its
+// start, and of each they answered with take, but for one left out of the move. Answers what the source's log refused, by repo; nil where none was due. A statement
 // whose answer was lost is asked for again by the next run, which finds the right standing or files it once more.
 func (self *storageMigrationRun) administerWholeRepos(ctx context.Context, listed []*SidecarMigrationRepo) (map[Id]error, error) {
 	var refused map[Id]error
 	for _, repo := range listed {
 		held := self.migration.repo(repo.RepoId)
-		if repo.Admin || held != nil && held.Finished() || !repo.Own && (held == nil || !held.Take) || self.whole.Administer == nil {
+		if repo.Admin || self.whole.Administer == nil || held == nil || held.Finished() || !(held.Own && repo.Own) && !held.Take {
 			continue
 		}
 		if refused == nil {

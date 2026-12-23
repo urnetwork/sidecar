@@ -15491,15 +15491,17 @@ who       the device that holds the store and founded its log, since api adopts 
           falls again before anyone starts it takes the proposal back
 repos     every repo the held log names is listed again at the start and once more where the log stopped, so none
           made meanwhile is left behind. The mover first joins, by its own RepoAdmin{add} in the held log, the admins
-          of each repo bound to its own member (§15.7), such as the vault another device of theirs made: the start
-          the person confirmed is that act's yes, and it reads and writes those already. That comes before the
-          review, since only an admin may list what the review counts (§11.12's list row), so one of these left out
-          at the review stays in its source with the mover among its admins. Any other one it may not read and
-          administer is a clash before the log leaves. Its admin grants the right, the person answers that this
-          device joins its admins and moves it, or leaves it behind by name. The second answer is offered only
-          where the held log would take the statement (§8.8's RepoAdmin row: a config writer's), names what it does,
-          and is recorded before it is filed. A log that refuses either statement leaves the clash open with its
-          reason, and nothing moved. The mover stays an admin afterwards, as the log that goes on says
+          of each repo bound to its own member (§15.7), such as the vault another device of theirs made: it reads and
+          writes those already, and the wizard names each, with what the start does to it, before the start the
+          person confirms, which is that act's yes. One made since they were named is asked about as any other. The
+          join comes before the review, since only an admin may list what the review counts (§11.12's list row), so
+          one of these left out at the review stays in its source with the mover among its admins. Any other one it
+          may not read and administer is a clash before the log leaves. Its admin grants the right, the person
+          answers that this device joins its admins and moves it, or leaves it behind by name. The second answer
+          is offered only where the held log would take the statement (§8.8's RepoAdmin row: a config writer's),
+          names what it does, and is recorded before it is filed. A log that refuses either statement leaves the
+          clash open with its reason, and nothing moved. The mover stays an admin afterwards, as the log that goes
+          on says
 log       the held log stops first, durably, at its tip, and every later append answers 409 local_store_moved naming
           no holder. Its whole run then goes to api with the config repo's pushes from version 1. An answer that is
           lost leaves it stopped, and the same run goes again: two sequencers never append to one log
