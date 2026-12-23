@@ -98,6 +98,10 @@ func TestFileSaveJournaledInItsSession(t *testing.T) {
 	world.router.script(harnessTextCall("Ready."))
 	opened := world.agent(t, nil)
 	harnessPromptIdle(t, opened, "Wait for me.")
+	// the turn it started tells notices too
+	if err := opened.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	world.harness.stateLock.Lock()
 	agent := world.harness.agents[opened.Id()]
 	world.harness.stateLock.Unlock()
@@ -145,6 +149,10 @@ func TestFileSaveToldAfterTheAgentsOwnWrite(t *testing.T) {
 	world.router.script(harnessTextCall("Ready."))
 	opened := world.agent(t, nil)
 	harnessPromptIdle(t, opened, "Wait for me.")
+	// the turn it started tells notices too
+	if err := opened.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	world.harness.stateLock.Lock()
 	agent := world.harness.agents[opened.Id()]
 	world.harness.stateLock.Unlock()
