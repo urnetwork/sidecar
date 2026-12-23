@@ -124,6 +124,13 @@ type foldRef struct {
 	refId  sidecar.Id
 }
 
+// One ref's fold in the entries declared to the budget: a ref can have a fold at each rank at once.
+type foldEntriesKey struct {
+	clusterId string
+	ref       foldRef
+	rank      sidecar.WriteP2Rank
+}
+
 // What a process keeps of one ref's folds.
 type foldRefState struct {
 	clusterId string
@@ -177,6 +184,11 @@ type Folder struct {
 	clusterUnfoldedCounts map[string]uint64
 	// background folds finished, for a test to wait on before it reads what they wrote
 	backgroundCount *sidecar.MonitorValue[int]
+
+	// taken with no other lock of the folder's held
+	entriesLock sync.Mutex
+	// what the folds waiting off the reply path have yet to write, in priced bytes
+	entryByteCounts map[foldEntriesKey]int64
 }
 
 // A folder for one process until ctx ends. blobs and budget are the engine's, metadata writes held to the budget; a
@@ -214,6 +226,7 @@ func NewFolder(
 		settings:              settings,
 		log:                   log,
 		refStates:             map[foldRef]*foldRefState{},
+		entryByteCounts:       map[foldEntriesKey]int64{},
 		clusterUnfoldedCounts: map[string]uint64{},
 		backgroundCount:       sidecar.NewMonitorValue(0),
 	}
@@ -766,14 +779,23 @@ func (self *foldRun) planSkips(window []*sidecar.EvsWindowEntry, firstVersion ui
 // changes name; then each removal's markers below it in version order, the path's own marker before its LIST, and
 // below it the keys of the named sources (fold_sources.go).
 func (self *foldRun) writeRange() error {
+	entryCount := 0
+	for _, path := range self.paths {
+		if !path.skip {
+			entryCount += 1
+		}
+	}
+	defer self.declareEntries(0)
 	for _, pathId := range self.sortedIds {
 		path := self.paths[pathId]
 		if path.skip {
 			continue
 		}
+		self.declareEntries(entryCount)
 		if err := self.writePath(path); err != nil {
 			return err
 		}
+		entryCount -= 1
 	}
 	if err := self.writeRemovedMarks(); err != nil {
 		return err
@@ -952,6 +974,20 @@ func (self *foldRun) putAt(epoch uint64, tokenPath sidecar.EvsTokenPath, read *E
 		return fmt.Errorf("%w: %v", ErrEvsFoldInvalid, err)
 	}
 	return err
+}
+
+// Declares to the budget the entries a fold off the reply path has yet to write, an estimate like declareBacklog's. It
+// queues for one entry at a time, and a version can change any number of paths: undeclared, a spent budget would fund
+// one entry an interval, however many are left (§11.13). Zero withdraws it.
+func (self *foldRun) declareEntries(count int) {
+	if self.request.NoWait {
+		return
+	}
+	price, err := self.folder.priceTable.Price(WriteOperation{Kind: WriteOperationOverwrite, Count: float64(count)})
+	if err != nil {
+		return
+	}
+	self.folder.declareEntries(self.cluster.ClusterId(), foldRef{repoId: self.request.RepoId, refId: self.request.RefId}, self.request.Rank, price)
 }
 
 // The P2 grant one write spends: never waiting for a page-out's fold, which then defers, and rereading repo/ as it
@@ -1396,6 +1432,27 @@ func (self *Folder) runBackgroundFold(ref foldRef, clusterId string, rank sideca
 	if err != nil && self.ctx.Err() == nil {
 		self.log.Warningf("[evs] fold of repo %s ref %s: %v", sidecar.EvsKeyId(ref.repoId), sidecar.EvsKeyId(ref.refId), err)
 	}
+}
+
+// Sets what the ref's fold at rank has yet to write, in priced bytes, and declares the rank's sum over the cluster's
+// refs: the budget keeps one figure for each owner and rank.
+func (self *Folder) declareEntries(clusterId string, ref foldRef, rank sidecar.WriteP2Rank, byteCount int64) {
+	self.entriesLock.Lock()
+	defer self.entriesLock.Unlock()
+	key := foldEntriesKey{clusterId: clusterId, ref: ref, rank: rank}
+	if 0 < byteCount {
+		self.entryByteCounts[key] = byteCount
+	} else {
+		delete(self.entryByteCounts, key)
+	}
+	var sum int64
+	for other, count := range self.entryByteCounts {
+		if other.clusterId == clusterId && other.rank == rank {
+			sum += count
+		}
+	}
+	// declared under the lock, so a later figure is never followed by an earlier one
+	self.budget.DeclareP2Backlog(clusterId, "fold entries", rank, true, sum)
 }
 
 // Declares to the budget the folds the cluster's refs owe this process, in priced bytes: one entry overwrite a
