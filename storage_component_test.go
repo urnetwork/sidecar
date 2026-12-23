@@ -440,6 +440,7 @@ func TestStorageComponentKeepsTheNetworkStoreOverItsFirstLimitsAnswer(t *testing
 	instance, _, _ := enrolledInstance(t)
 	thisId := NewId()
 	first := newTestStorageSidecar(t, instance, thisId)
+	// the last limits answer finds an island, and only then does the network's log designate the device
 	first.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
 	first.setStorageHolderSource(func() (*Id, string, bool) { return &thisId, "nas", true })
 	component := newTestStorageComponent(t, first, false)
@@ -461,6 +462,9 @@ func TestStorageComponentKeepsTheNetworkStoreOverItsFirstLimitsAnswer(t *testing
 			service := again.Service()
 			if service == nil {
 				t.Fatalf("%s: the network store did not open after a restart", limits.Tier)
+			}
+			if mode, holderId, _ := restarted.storageModeAndHolder(); mode != StorageModeNetwork || holderId == nil || *holderId != thisId {
+				t.Errorf("%s: before the limits the mode is %s, held by %v", limits.Tier, mode, holderId)
 			}
 			restarted.setStorageLimits(limits)
 			again.reconcile()

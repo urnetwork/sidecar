@@ -301,6 +301,16 @@ func (self *Sidecar) storageModeForNetwork(required *Id) (StorageMode, *Id, stri
 		case StorageModeHosted:
 			return mode, nil, ""
 		case StorageModeIsland, StorageModeNetwork:
+			// the last answer can be older than the designation that made this island the network's store in place, or
+			// than a join: the store in use, kept since, says which local store it is
+			if kept := record.StoreInUse; mode == StorageModeIsland && kept != nil && kept.Mode == StorageModeNetwork && kept.HolderId != nil {
+				identity := self.currentIdentity()
+				left := record.StoreLeft && identity != nil && *kept.HolderId == identity.SidecarId
+				if !left {
+					id := *kept.HolderId
+					return StorageModeNetwork, &id, kept.Name
+				}
+			}
 			return mode, record.LastHolderId, record.LastHolder
 		default:
 			return "", nil, ""
