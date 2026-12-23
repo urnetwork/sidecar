@@ -443,7 +443,8 @@ func TestHttpLegPassesInAWorker(t *testing.T) {
 
 	// these two read the source tree, which a Worker has no file system for
 	skip := "^(TestHookFilesSplitOnTag|TestHooksEmptyWithoutTag)$"
-	output, err := runInWorkerHarness(t, wasmPath, "-test.v", "-test.count=1", "-test.skip", skip)
+	// a test that hangs ends the leg by its name, before go test's own limit ends this test and leaves node running
+	output, err := runInWorkerHarness(t, wasmPath, "-test.v", "-test.count=1", "-test.timeout=8m", "-test.skip", skip)
 	if err != nil {
 		t.Fatalf("the leg's tests failed: %v\n%s", err, output)
 	}
