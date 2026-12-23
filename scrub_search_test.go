@@ -285,7 +285,7 @@ func TestScrubRootReplacement(t *testing.T) {
 	check := &scrubRecordCheck{vault: vault, previous: prior, history: scrubHistory{RedactionList: list}, replacementSource: RecordSourceApprover}
 	next := &protocol.RecordHeader{Source: uint32(RecordSourceApprover), EntryId: NewId().Bytes()}
 	projected := proto.Clone(original).(*protocol.SessionEntryBody)
-	if !check.history.projectRoot(projected) || SessionNodeCheck(projected, nil) != nil ||
+	if check.history.rewriteNode(projected) != nil || SessionNodeCheck(projected, nil) != nil ||
 		bytes.Equal(projected.ItemSha256, original.ItemSha256) || bytes.Equal(projected.ChainSha256, original.ChainSha256) ||
 		len(projected.Links) != 1 || bytes.Contains(projected.Item, []byte("orchard")) {
 		t.Fatal("root rewrite is not self-consistent")

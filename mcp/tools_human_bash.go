@@ -46,7 +46,11 @@ func mcpHumanBash(ctx context.Context, call *McpCall, in *mcpEnclaveCommand, res
 	if err != nil || out == nil || !live(ctx) {
 		return nil, declined
 	}
-	return &mcpEnclaveCommandResult{
-		Stdout: result.Fence(out.Stdout), Stderr: result.Fence(out.Stderr), ExitCode: int64(out.ExitCode),
-	}, nil
+	reply := &mcpEnclaveCommandResult{
+		Stdout: result.Fence(out.Stdout), Stderr: result.Fence(out.Stderr), ExitCode: int64(out.ExitCode), TimedOut: out.TimedOut,
+	}
+	if out.Truncated || out.TimedOut {
+		reply.Truncated = &out.Truncated
+	}
+	return reply, nil
 }

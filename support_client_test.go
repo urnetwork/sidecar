@@ -39,6 +39,9 @@ type testSupportService struct {
 	posts       []*testSupportPost
 	attachments []string
 	failNext    int
+	// the status every post is refused with while it is set, and how many were
+	refuseStatus int
+	refusedCount int
 	// the posts whose entry the service makes and whose answer is lost, answered 503
 	loseAnswerNext int
 	nextEntry      int
@@ -117,6 +120,11 @@ func (self *testSupportService) entries_(writer http.ResponseWriter, request *ht
 		if 0 < self.failNext {
 			self.failNext -= 1
 			http.Error(writer, "unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if self.refuseStatus != 0 {
+			self.refusedCount += 1
+			http.Error(writer, `{"error":"refused"}`, self.refuseStatus)
 			return
 		}
 		self.posts = append(self.posts, post)

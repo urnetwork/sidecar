@@ -428,6 +428,10 @@ func (self *searchEngineRemoteView) openRef(ctx context.Context, ask searchRemot
 	if engine.args.Local != nil {
 		opened.local = engine.args.Local(repo.RepoId, ref.RefId, snapshot.Pin().Version)
 	}
+	if err := opened.joinTail(ctx, companion); err != nil {
+		snapshot.Release()
+		return searchRemoteRefRow{}, nil, err
+	}
 	var localNewest searchLocalNewestFunc
 	if opened.local != nil {
 		localNewest = opened.local.newest

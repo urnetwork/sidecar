@@ -554,6 +554,11 @@ func runUrProgramShow(ctx context.Context, cli *urCli, options docopt.Opts) erro
 			cli.printf("%s\n", line)
 		}
 	}
+	if page.Schedule != nil {
+		for _, line := range urProgramResultLines(page.Schedule.LastResult) {
+			cli.printf("%s\n", sidecar.HarnessSanitizeLine(line))
+		}
+	}
 	if page.Program.TemplateOrigin != "" {
 		cli.printf("%s\n", sidecar.HarnessSanitizeLine(page.Program.TemplateOrigin))
 	}

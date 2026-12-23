@@ -311,3 +311,60 @@ exit 10`
 		}
 	}
 }
+
+// A check that only a change has anything for runs on a pull request alone, with its base's branch: the public API held
+// against it, Cosmic Ray over the changed lines, and 60 seconds of fuzzing for each target of a package it touches.
+func TestProgramTemplatePullOnlyWorkflow(t *testing.T) {
+	step := func(id string, base string, tools map[string]string, names ...string) (string, bool) {
+		preview := &ProgramTemplatePreview{Template: id}
+		for _, check := range releaseTemplate(id).Template.Checks {
+			if slices.Contains(names, check.Tool) {
+				check.Holds = true
+				preview.Checks = append(preview.Checks, check)
+			}
+		}
+		env := []string{}
+		if base != "" {
+			env = append(env, "GITHUB_BASE_REF="+base)
+		}
+		return testTemplateStep(t, testTemplateWorkflowJobs(t, templateWorkflow(preview))["checks"], env, tools)
+	}
+	api := map[string]string{"cargo": `echo "api $*"`}
+	if output, passed := step("dead-code", "main", api, "cargo-semver-checks"); !passed || !strings.Contains(output, "api semver-checks check-release --baseline-rev origin/main\n") {
+		t.Errorf("a pull request's API: %v %s", passed, output)
+	}
+	if output, passed := step("dead-code", "", api, "cargo-semver-checks"); !passed || strings.Contains(output, "api ") {
+		t.Errorf("a push has no API to compare: %v %s", passed, output)
+	}
+	if output, passed := step("dead-code", "main", map[string]string{"cargo": "exit 1"}, "cargo-semver-checks"); passed {
+		t.Errorf("a broken API passes: %s", output)
+	}
+	cosmic := map[string]string{"cosmic-ray.toml": "branch = \"main\"", "cosmic-ray": `echo "$1 $(grep -c 'branch = "origin/release"' "$2")"`,
+		"cr-filter-git": `echo "filter $*"`, "cr-rate": `echo "rate $*"; exit ${RATE:-0}`}
+	output, passed := step("mutation", "release", cosmic, "Cosmic Ray")
+	if !passed || !strings.Contains(output, "init 1\n") || !strings.Contains(output, "exec 1\n") || !strings.Contains(output, "filter --config ") || !strings.Contains(output, "rate --fail-over 0 ur-session.sqlite") {
+		t.Errorf("a pull request's mutants: %v %s", passed, output)
+	}
+	if output, passed = step("mutation", "", cosmic, "Cosmic Ray"); !passed || strings.Contains(output, "filter") || !strings.Contains(output, "rate --fail-over 0") {
+		t.Errorf("a push's mutants: %v %s", passed, output)
+	}
+	cosmic["cr-rate"] = "exit 1"
+	if output, passed = step("mutation", "release", cosmic, "Cosmic Ray"); passed {
+		t.Errorf("a survivor passes a check that holds: %s", output)
+	}
+	fuzz := map[string]string{"parse/parse_test.go": "func FuzzParse(f *testing.F) {}\nfunc FuzzLine(f *testing.F) {}", "wire/wire_test.go": "func FuzzWire(f *testing.F) {}",
+		"git": `case "$1" in
+grep) printf 'parse/parse_test.go\nwire/wire_test.go\n' ;;
+diff) for word in "$@"; do last=$word; done; [ "$last" = wire ] ;;
+esac`, "go": `echo "go $*"`}
+	if output, passed = step("properties", "main", fuzz, "go fuzz"); !passed || strings.Count(output, "-fuzztime=60s ./parse") != 2 || strings.Contains(output, "wire") {
+		t.Errorf("a pull request fuzzes: %v %s", passed, output)
+	}
+	if output, passed = step("properties", "", fuzz, "go fuzz"); !passed || strings.Contains(output, "fuzztime") {
+		t.Errorf("a push fuzzes: %v %s", passed, output)
+	}
+	fuzz["go"] = "exit 1"
+	if output, passed = step("properties", "main", fuzz, "go fuzz"); passed {
+		t.Errorf("a crash passes a check that holds: %s", output)
+	}
+}

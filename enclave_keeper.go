@@ -69,8 +69,11 @@ type EnclaveKeeperCard struct {
 	Restart     bool
 	Replace     bool
 	// A lost enclave that nobody restarts, whose reserved month its sponsor gets back.
-	ReleaseMonth    bool
-	AskPerson       bool
+	ReleaseMonth bool
+	AskPerson    bool
+	// What a lost incarnation leaves waiting: the enclave's next one, for a person's device (K-45), and the open runs of
+	// an agents' enclave, for that incarnation (K-47).
+	Waits           []*HarnessWaitRecord
 	MakeBeforeBreak bool
 	replacement     EnclaveProfileReplacement
 	view            *protocol.EnclaveView
@@ -204,7 +207,29 @@ func (self *EnclaveKeeper) Card(ctx context.Context, enclaveId Id) (*EnclaveKeep
 	}
 	card.Restart = canStart && placed && !facts.CatalogOut && facts.Revoked
 	card.AskPerson = (!canStart || !placed || facts.CatalogOut) && !card.RevokeLost
-	return card, nil
+	return card, card.holdLost(facts)
+}
+
+// Fills Waits for a confirmed loss.
+func (self *EnclaveKeeperCard) holdLost(facts *EnclaveKeeperObservation) error {
+	if !facts.ProviderLost {
+		return nil
+	}
+	waits := []*HarnessWait{}
+	if self.AskPerson {
+		waits = append(waits, &HarnessWait{Row: "K-45", Cause: HarnessWaitDevice, Holds: HarnessWaitHoldsCall, On: "a person's device to start the enclave again"})
+	}
+	if !self.Indexer {
+		waits = append(waits, &HarnessWait{Row: "K-47", Cause: HarnessWaitDevice, Holds: HarnessWaitHoldsRun, On: "the enclave's next incarnation"})
+	}
+	for _, wait := range waits {
+		held, err := HoldWait(wait, facts.LastSeen)
+		if err != nil {
+			return err
+		}
+		self.Waits = append(self.Waits, held)
+	}
+	return nil
 }
 
 // A sponsor's next device handles a confirmed loss even if another device

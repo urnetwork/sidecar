@@ -8,8 +8,9 @@
 //	ur admin members [list] [--after=]          GET /network/members, a page: the first, or with --after the one past
 //	                                            that member_id, which the command's signed body names, since the
 //	                                            command covers no query, each page its own authorization (QD-1162)
-//	ur admin members invite <email>             POST /network/member-invite; the bearer is printed, and the link's
-//	                                            client-only fragment, which the inviting device appends, is not yet
+//	ur admin members invite <email>             POST /network/member-invite; then the daemon makes the bearer's link
+//	                                            (admin.members.invite_link, §7.5's invite block), which is printed
+//	                                            once; where this computer's device makes none, the bearer is, with why
 //	ur admin members remove <member_id>         the MemberRevoke's plan from the verified log, confirmed on
 //	                                            /dev/tty; then POST /network/member-remove, the server's denial at
 //	                                            once, the member's auth keys and API keys among what it ends and
@@ -167,10 +168,11 @@ var (
 	})
 )
 
-// The control methods ur admin members remove calls.
+// The control methods ur admin members calls.
 const (
-	urMethodAdminMemberPlan = "admin.members.plan"
-	urMethodAdminMemberAct  = "admin.members.act"
+	urMethodAdminMemberPlan       = "admin.members.plan"
+	urMethodAdminMemberAct        = "admin.members.act"
+	urMethodAdminMemberInviteLink = "admin.members.invite_link"
 )
 
 func init() {
@@ -299,8 +301,17 @@ func runUrAdminMembers(ctx context.Context, cli *urCli, options docopt.Opts) err
 			cli.printf("its bearer was in an answer that was lost: invite the person again; this invite expires unspent\n")
 			return nil
 		}
-		cli.printf("its bearer, for the person alone: %s\n", result.InviteBearer)
-		cli.printf("the link's fragment, which lets the person's first device be admitted from the invite, is not appended yet\n")
+		link := &urMemberInviteLinkReply{}
+		if err := cli.callDaemon(ctx, urMethodAdminMemberInviteLink, &urMemberInviteLinkParams{
+			InviteBearer: result.InviteBearer, Role: role, ExpireMillis: result.ExpireTime.UnixMilli(),
+		}, false, link); err != nil {
+			// the invite stands at api, and its bearer still joins in an app
+			cli.printf("its bearer, for the person alone: %s\n", result.InviteBearer)
+			cli.printf("this computer makes no invite link (%v), and ur login --invite needs one: the person joins with the bearer in a URnetwork app, and an admin's device then lets their first device in\n", err)
+			return nil
+		}
+		cli.printf("its link, for the person alone, shown once: %s\n", link.Link)
+		cli.printf("they join with it: ur login --invite '<the link>'. This computer then asks you about their first device\n")
 		return nil
 	case urOptionBool(options, "remove"):
 		return runUrAdminMemberRemove(ctx, cli, options)
@@ -347,10 +358,21 @@ func runUrAdminMembers(ctx context.Context, cli *urCli, options docopt.Opts) err
 	return nil
 }
 
-// What ur admin members remove asks of a target hosting a Sidecar.
+// What ur admin members asks of a target hosting a Sidecar.
 type urAdminMembersTarget interface {
 	planMemberRevoke(memberId sidecar.Id) (*sidecar.MemberRevokePlan, error)
 	signMemberRevoke(ctx context.Context, memberId sidecar.Id) (*sidecar.MemberRevocation, error)
+	issueMemberInvite(issue *sidecar.MemberInviteIssue) (string, error)
+}
+
+// The link of an invite api made, which only this computer's own device can admit by. It signs nothing: the person's
+// approval of the invited device does.
+func (self *urDaemonNetwork) issueMemberInvite(issue *sidecar.MemberInviteIssue) (string, error) {
+	running, err := self.onlySidecar()
+	if err != nil {
+		return "", err
+	}
+	return running.IssueMemberInvite(issue)
 }
 
 func (self *urDaemonNetwork) planMemberRevoke(memberId sidecar.Id) (*sidecar.MemberRevokePlan, error) {
@@ -392,6 +414,19 @@ type urMemberRevokeActReply struct {
 	EntryVersion uint64 `json:"entry_version,omitempty"`
 	ProposalId   string `json:"proposal_id,omitempty"`
 	Pending      bool   `json:"pending,omitempty"`
+}
+
+// admin.members.invite_link's params: what POST /network/member-invite answered, with the role it was asked for. The
+// bearer is a credential, as the link is.
+type urMemberInviteLinkParams struct {
+	InviteBearer string `json:"invite_bearer"`
+	Role         string `json:"role"`
+	ExpireMillis int64  `json:"expire_ms"`
+}
+
+// What admin.members.invite_link answers.
+type urMemberInviteLinkReply struct {
+	Link string `json:"link"`
 }
 
 // The members methods over target, when it hosts a Sidecar.
@@ -444,6 +479,26 @@ func urAdminMemberMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					reply.ProposalId = fmt.Sprintf("%x", revocation.ProposalId)
 				}
 				return reply, nil
+			},
+		},
+		{
+			Name: urMethodAdminMemberInviteLink,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &urMemberInviteLinkParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				role, err := sidecar.MemberInviteRole(params.Role)
+				if err != nil {
+					return nil, err
+				}
+				link, err := members.issueMemberInvite(&sidecar.MemberInviteIssue{
+					Bearer: params.InviteBearer, Role: role, ExpireTime: time.UnixMilli(params.ExpireMillis),
+				})
+				if err != nil {
+					return nil, err
+				}
+				return &urMemberInviteLinkReply{Link: link}, nil
 			},
 		},
 	}

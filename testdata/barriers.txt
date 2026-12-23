@@ -173,8 +173,13 @@ barrier cloud.enclave.admit.after cloud_enclave.go
 barrier cloud.enclave.admit.before cloud_enclave.go
 barrier cloud.enclave.delete.after cloud_enclave.go
 barrier cloud.enclave.delete.before cloud_enclave.go
+barrier cloud.enclave.retire.after cloud_enclave_restart.go
+barrier cloud.enclave.retire.before cloud_enclave_restart.go
+barrier cloud.restart.vm cloud_wizard.go
 barrier cloud.stack.write.after cloud_stack.go
 barrier cloud.stack.write.before cloud_stack.go
+barrier cloud.update.disk cloud_enclave_update.go
+barrier cloud.update.vm cloud_wizard.go
 barrier compute.abuse_hold.fill.after computeservice/abuse_hold.go
 barrier compute.abuse_hold.fill.before computeservice/abuse_hold.go
 barrier compute.catalog.publish.after computeservice/broker_catalog.go

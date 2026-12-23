@@ -189,3 +189,24 @@ func TestSshExecTaintsRun(t *testing.T) {
 		t.Fatal("lost authority")
 	}
 }
+
+// A long command runs beside its run's other calls. What those read after the
+// guest confirmed its start costs it nothing. Before that it stops it.
+func TestSshExecGoesOnPastALaterTaint(t *testing.T) {
+	prepared := &RunFile{Harness: HarnessRunHarnessName, NativeHarness: true}
+	tainted := &RunFile{Harness: HarnessRunHarnessName, NativeHarness: true, Tainted: true, TaintReasons: []RunTaintReason{RunTaintUntrustedData}}
+	if !sshExecSameRun(prepared, prepared, false) || sshExecSameRun(prepared, tainted, false) || sshExecSameRun(prepared, nil, true) {
+		t.Fatal("a command that has not begun ran past a change of its run")
+	}
+	if !sshExecSameRun(prepared, tainted, true) {
+		t.Fatal("a running command was lost to what its run read meanwhile")
+	}
+	if sshExecSameRun(tainted, prepared, true) {
+		t.Fatal("a run lost its taint")
+	}
+	other := *tainted
+	other.Scheduled = true
+	if sshExecSameRun(prepared, &other, true) {
+		t.Fatal("another kind of run took the reply")
+	}
+}

@@ -407,14 +407,11 @@ func (self *CalendarComponent) Lookup(ctx context.Context, canonical []byte, eff
 	return outcome, err
 }
 
-// Waits until at, false where ctx ends first.
+// Waits until at, when a write whose answer was lost may be read, false where ctx ends first.
 func (self *CalendarComponent) waitUntil(ctx context.Context, at time.Time) bool {
-	select {
-	case <-self.clock.After(at.Sub(self.clock.Now())):
-		return true
-	case <-ctx.Done():
-		return false
-	}
+	wait := &HarnessWait{Row: "K-70", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall,
+		On: "the calendar, to read whether it took a change", Deadline: at}
+	return WaitRegistered(ctx, self.clock, wait, nil, func() error { return nil }) == nil
 }
 
 // When a receipt left sending may be read (the file header's settle row).

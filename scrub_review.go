@@ -193,14 +193,15 @@ func scrubInspectEntry(repo Id, entry *RecordReadEntry, inspect func(string, []b
 	if entry.LogId != repo || entry.EntryId == (Id{}) || entry.Header == nil || entry.Header.Header == nil {
 		return errScrubHistoryUnreadable
 	}
-	if entry.State.KeyGone() || entry.Kind().privateRedaction() {
-		// a decision and a confirmation hold no captured text, and a replacement only what its masks left
+	if entry.State.KeyGone() && entry.Redacted == nil || entry.Kind().privateRedaction() {
+		// a decision and a confirmation hold no captured text, and a replacement is read as the entry it stands for
 		return nil
 	}
-	if entry.State != RecordEntryLive || entry.Body == nil || entry.BodyInvalid || entry.BodyGeneric {
+	body := entry.wordedBody()
+	if !entry.State.worded() || body == nil || entry.BodyInvalid || entry.BodyGeneric {
 		return errScrubHistoryUnreadable
 	}
-	_, _, err := (scrubHistory{inspect: inspect, preview: true}).projectHistoryFields(entry.Kind(), entry.Body)
+	_, _, err := (scrubHistory{inspect: inspect, preview: true}).projectHistoryFields(entry.Kind(), body)
 	return err
 }
 
@@ -272,6 +273,11 @@ func (self *RedactionList) reviewMatches(where *RedactWhere, matches []scrubCand
 		if entry == nil {
 			return false
 		}
+		if !entry.InHistory && (candidate.class == ScrubClassAlways || entry.State == RedactionStateRedact) {
+			entry.InHistory = true
+			self.historyRedacted = true
+			self.dirty = true
+		}
 		if candidate.class == ScrubClassAlways && entry.State != RedactionStateRedact && !self.file.MandatoryHistory {
 			self.file.MandatoryHistory = true
 			self.historyRedacted = true
@@ -335,7 +341,7 @@ func (self *scrubRuleReview) teamPage(ctx context.Context, repo, member Id, auth
 			self.flags = nil
 			return
 		}
-		if !entry.State.KeyGone() {
+		if !entry.State.KeyGone() || entry.Redacted != nil {
 			if entry.Header == nil || entry.Header.Header == nil {
 				return
 			}

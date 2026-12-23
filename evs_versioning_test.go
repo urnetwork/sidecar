@@ -213,29 +213,32 @@ func TestEvsFormat2AdmittedReadsCoresGates(t *testing.T) {
 }
 
 // api's gates speak for its own stores: with format2 open there, a client of an island or of a network's store on a NAS
-// still writes format 1, which that store takes, unless this host's own setting opens it, and it needs no core answer to
-// know so.
+// still writes format 1, which that store takes, unless its holder's answers or this host's own setting open it, and it
+// needs no core answer to know so.
 func TestEvsFormat2GateOfAHeldStoreIsItsHolders(t *testing.T) {
 	open := &SidecarSyncCore{Version: 2, Gates: []string{EvsFormat2GateName}}
 	for _, c := range []struct {
 		inUseHeld   bool
 		reachesHeld bool
 		heldAdmits  bool
+		heldKnown   bool
 		core        *SidecarSyncCore
 		admitted    bool
 		known       bool
 	}{
 		{core: open, admitted: true, known: true},
 		{core: nil},
-		{inUseHeld: true, reachesHeld: true, core: open, known: true},
-		{inUseHeld: true, reachesHeld: true, core: nil, known: true},
-		{inUseHeld: true, reachesHeld: true, heldAdmits: true, core: nil, admitted: true, known: true},
-		{heldAdmits: true, core: &SidecarSyncCore{Version: 2}, known: true},
+		{inUseHeld: true, reachesHeld: true, heldKnown: true, core: open, known: true},
+		{inUseHeld: true, reachesHeld: true, heldKnown: true, core: nil, known: true},
+		{inUseHeld: true, reachesHeld: true, heldAdmits: true, heldKnown: true, core: nil, admitted: true, known: true},
+		// the holder has not answered this device yet
+		{inUseHeld: true, reachesHeld: true, core: open},
+		{heldAdmits: true, heldKnown: true, core: &SidecarSyncCore{Version: 2}, known: true},
 		// between two stores
-		{inUseHeld: true, heldAdmits: true, core: open, known: true},
-		{reachesHeld: true, heldAdmits: true, core: open, known: true},
+		{inUseHeld: true, heldAdmits: true, heldKnown: true, core: open, known: true},
+		{reachesHeld: true, heldAdmits: true, heldKnown: true, core: open, known: true},
 	} {
-		if admitted, known := evsFormat2GateOf(c.inUseHeld, c.reachesHeld, c.heldAdmits, c.core); admitted != c.admitted || known != c.known {
+		if admitted, known := evsFormat2GateOf(c.inUseHeld, c.reachesHeld, c.heldAdmits, c.heldKnown, c.core); admitted != c.admitted || known != c.known {
 			t.Errorf("held %t, reached held %t, its holder admits %t, core %v: admitted %t, known %t",
 				c.inUseHeld, c.reachesHeld, c.heldAdmits, c.core, admitted, known)
 		}
