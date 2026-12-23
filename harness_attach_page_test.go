@@ -137,7 +137,7 @@ func TestPageAttachDesktopOverCarrier(t *testing.T) {
 	}
 	defer session.Close()
 	events := make(chan *HarnessEvent, 4)
-	if err := session.Watch(ctx, &HarnessWatchOptions{Agents: []string{agent.String()}, From: map[string]uint64{agent.String(): 0}}, func(e *HarnessEvent) { events <- e }); err != nil {
+	if _, err := session.Watch(ctx, &HarnessWatchOptions{Agents: []string{agent.String()}, From: map[string]uint64{agent.String(): 0}}, func(e *HarnessEvent) { events <- e }); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := session.ManageAgent(ctx, agent, HarnessRpcSteer, "review locally"); err != nil {

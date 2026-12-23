@@ -87,9 +87,11 @@ func (self *harnessRemoteControlView) joinedCall(ctx context.Context, p *Harness
 				return nil, ErrHarnessRpcRefused
 			}
 		}
-		if err := session.WatchSession(ctx, options.From[agent], func(event *HarnessEvent) { self.deliver(session, event) }); err != nil {
+		start, err := session.WatchSession(ctx, options.From[agent], func(event *HarnessEvent) { self.deliver(session, event) })
+		if err != nil {
 			return nil, err
 		}
+		reply.Starts = map[string]uint64{agent: start}
 	case "events":
 		if !harnessRemoteBody(p.Body, &struct{}{}) {
 			return nil, ErrHarnessRpcRefused
