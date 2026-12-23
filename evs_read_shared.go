@@ -1,16 +1,23 @@
 //go:build !ios_extension
 
 // EVS reads done once and used by every caller that asks for the same thing (DESIGN-THIRD-PASS §53.4; D-MANY-2,
-// R-MANY-2, R-MANY-3): identical work in flight is joined (WorkJoin), and a push's sealed metadata is kept in memory
-// after it.
+// R-MANY-2, R-MANY-3): identical work in flight is joined (WorkJoin), and a verified file and a push's sealed metadata
+// are kept in memory after it.
 //
+//	file     a version's content, by repo, ref, path, version, commit and its entry's bytes. A caller comes here only
+//	         with the version the head it just verified names, so a version no head names is never served. A version
+//	         with a slot is read alone: an ERASE destroys a slot's key and moves no ref head, so nothing a caller has
+//	         checked would tell a kept one is erased. So is one a DROP names, one past
+//	         EvsSettings.ReadShareValueByteCount, and any of a repo that is not a general one
 //	push     a push's sealed metadata as its checked record held it, still sealed: each use opens it with its own keys
 //	         and runs the signer's checks (evs_read_provenance.go). A record evs lacks is not kept
 //	trust    sharing work never shares trust: a caller's guard, its own head and path checks, the receipt gate, the
 //	         drop, size and mail checks and the store it began on are its own, in readFileOnline's order
 //	memory   kept values are at most EvsSettings.ReadShareByteCount together, the least recently used going first. They
 //	         go when the instance locks and when the client closes, and work that either overtakes keeps nothing. It is
-//	         one client's memory and no file, so processes share none of it
+//	         one client's memory and no file, so processes share none of it. On a holder's store each caller also gets
+//	         the sealed ranges, which it keeps in the disk cache as if it had fetched them, and the disk cache fills
+//	         what memory lacks (evs_read_offline.go)
 //
 // On every leg but the ios_extension legs, where evs_read.go's seam is nil and each read works alone. Safe for
 // concurrent use: no lock is held across a request.
@@ -22,10 +29,15 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"sync"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // What holding a value takes beside its bytes, about: its name, its list entry and its struct.
 const evsSharedValueByteCount = 1024
+
+// Fills objects with what the disk cache holds of entry's chain (evs_read_offline.go), nil on the legs with no cache.
+var evsReadFill func(client *EvsClient, repoId Id, entry *protocol.EvsEntryVersion, objects *evsReadObjects) error
 
 // Registers the sharing a client's reads go through (evs_read.go's seam).
 func init() {
@@ -45,11 +57,26 @@ type evsSharedKey struct {
 	endpoint *evsHttpEndpoint
 }
 
+// Sealed objects as bytes that need no closing. Nobody writes them.
+type evsSharedObjects struct {
+	keyBytes  map[evsReadObjectKey][]byte
+	missing   map[string]bool
+	byteCount int64
+}
+
+// A version's checked content, with its sealed ranges where the callers keep them on disk.
+type evsSharedFile struct {
+	content []byte
+	oid     EvsGitOid
+	objects *evsSharedObjects
+}
+
 // One client's shared reads: see the file header.
 type evsReadShares struct {
 	client *EvsClient
-	// the sealed metadata, by name
+	// the checked contents and sealed metadata, by name
 	kept   *searchDecodedCache
+	files  *WorkJoin[evsSharedKey, *evsSharedFile]
 	pushes *WorkJoin[evsSharedKey, []byte]
 
 	stateLock sync.Mutex
@@ -63,6 +90,7 @@ func newEvsReadShares(client *EvsClient) *evsReadShares {
 	return &evsReadShares{
 		client: client,
 		kept:   newSearchDecodedCache(client.settings.ReadShareByteCount),
+		files:  NewWorkJoin[evsSharedKey, *evsSharedFile](),
 		pushes: NewWorkJoin[evsSharedKey, []byte](),
 	}
 }
@@ -153,6 +181,67 @@ func evsShareWork[V any](ctx context.Context, shares *evsReadShares, join *WorkJ
 }
 
 // evsReadSharing's.
+func (self *evsReadShares) content(ctx context.Context, repo *EvsRepo, result *evsReadResult, verified *EvsVerifiedPath, fields *protocol.EvsSealedFields, fileId Id) (*Blob, EvsGitOid, bool, error) {
+	client, entry := self.client, verified.Entry
+	maxByteCount := uint64(max(0, client.settings.ReadShareValueByteCount))
+	chainByteCount := uint64(0)
+	for _, locator := range entry.GetChain() {
+		chainByteCount += uint64(locator.GetLength())
+	}
+	switch {
+	case result.searchReceipt != nil, result.receiptExempt, verified.Drop != nil, 0 < len(entry.GetSlotIds()):
+		return nil, EvsGitOid{}, false, nil
+	case 0 < len(result.objects.objects):
+		// the reply carried the chain already
+		return nil, EvsGitOid{}, false, nil
+	case maxByteCount < fields.GetSize(), 2*maxByteCount < chainByteCount:
+		// a chain takes about half more than its file, or far more where an earlier version was far larger
+		return nil, EvsGitOid{}, false, nil
+	}
+	path := result.pathOf(verified)
+	row, err := repo.repoRow()
+	if path == nil || err != nil || row.GetKind() != protocol.RepoKind_REPO_KIND_GENERAL || evsRepoSlotKeyed(row) {
+		return nil, EvsGitOid{}, false, nil
+	}
+	// the work's own read: no other caller's keys or objects, which end with their caller
+	own, keepsObjects := *result, result.keepsObjects
+	of := fmt.Sprintf("%t/%d/%d/%x/%s", keepsObjects, entry.GetVersion(), verified.CommitVersion, sha256.Sum256(verified.EntryBytes), path.path)
+	shared, err := evsShareWork(ctx, self, self.files, self.name("file", repo.repoId, result.refId, of), func(ctx context.Context) (*evsSharedFile, int64, error) {
+		own.keys, own.objects = newEvsReadKeys(repo), newEvsReadObjects(client)
+		defer func() { own.objects.close() }()
+		if keepsObjects && evsReadFill != nil {
+			if err := evsReadFill(client, repo.repoId, entry, own.objects); err != nil {
+				client.log.Warningf("[evs]a read of repo %s not filled from the cache: %v", repo.repoId, err)
+			}
+		}
+		content, oid, err := repo.versionContent(ctx, &own, verified, fields, fileId, nil)
+		if err != nil {
+			return nil, 0, err
+		}
+		defer content.Close()
+		file := &evsSharedFile{oid: oid}
+		if file.content, err = evsBlobBytes(content); err != nil {
+			return nil, 0, err
+		}
+		byteCount := int64(evsSharedValueByteCount + len(file.content))
+		if keepsObjects {
+			if file.objects, err = evsShareObjects(own.objects, -1); err != nil {
+				return nil, 0, err
+			}
+			byteCount += file.objects.byteCount
+		}
+		return file, byteCount, nil
+	})
+	if err != nil {
+		return nil, EvsGitOid{}, true, err
+	}
+	if keepsObjects {
+		shared.objects.addTo(result.objects)
+	}
+	return BlobOf(shared.content), shared.oid, true, nil
+}
+
+// evsReadSharing's.
 func (self *evsReadShares) pushMetadata(ctx context.Context, repo *EvsRepo, refId Id, statement *EvsVerifiedStatement, read func(ctx context.Context) ([]byte, error)) ([]byte, error) {
 	if len(statement.Statement.Bytes) == 0 {
 		// nothing to tell this statement from another by
@@ -167,4 +256,35 @@ func (self *evsReadShares) pushMetadata(ctx context.Context, repo *EvsRepo, refI
 		}
 		return sealed, byteCount, err
 	})
+}
+
+// The objects as shared bytes, nil where they are past maxByteCount, which a negative one never is.
+func evsShareObjects(objects *evsReadObjects, maxByteCount int64) (*evsSharedObjects, error) {
+	shared := &evsSharedObjects{keyBytes: map[evsReadObjectKey][]byte{}, missing: map[string]bool{}}
+	for _, blob := range objects.objects {
+		shared.byteCount += blob.Size()
+	}
+	if 0 <= maxByteCount && maxByteCount < shared.byteCount {
+		return nil, nil
+	}
+	for key, blob := range objects.objects {
+		data, err := evsBlobBytes(blob)
+		if err != nil {
+			return nil, err
+		}
+		shared.keyBytes[key] = data
+	}
+	for id := range objects.missing {
+		shared.missing[id] = true
+	}
+	return shared, nil
+}
+
+// Puts the bytes among a caller's own objects, each a blob it may close.
+func (self *evsSharedObjects) addTo(objects *evsReadObjects) {
+	blobs := make(map[evsReadObjectKey]*Blob, len(self.keyBytes))
+	for key, data := range self.keyBytes {
+		blobs[key] = BlobOf(data)
+	}
+	objects.merge(&evsReadObjects{objects: blobs, missing: self.missing})
 }

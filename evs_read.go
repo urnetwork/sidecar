@@ -215,6 +215,9 @@ var evsProvenanceRead evsProvenanceReadFunction
 // What one client's reads do once and share (evs_read_shared.go; DESIGN-THIRD-PASS §53.4). Every method answers a caller
 // that has passed its own gates, and holds what it answers to none of them.
 type evsReadSharing interface {
+	// The checked content of the version verified answers, whose fields and file id the caller opened, and its oid;
+	// false for one that is read alone. The caller closes the content.
+	content(ctx context.Context, repo *EvsRepo, result *evsReadResult, verified *EvsVerifiedPath, fields *protocol.EvsSealedFields, fileId Id) (*Blob, EvsGitOid, bool, error)
 	// The sealed metadata of a verified statement's push, which read reads from its record and checks. Nobody writes it.
 	pushMetadata(ctx context.Context, repo *EvsRepo, refId Id, statement *EvsVerifiedStatement, read func(ctx context.Context) ([]byte, error)) ([]byte, error)
 	// Drops what is kept and keeps nothing more.
@@ -551,6 +554,10 @@ type evsReadResult struct {
 	// set only by ReadHead and ReadVersion (EvsReadArgs.MaxByteCount): a file past it by its sealed size is refused
 	// before its chain is read, 0 for any size
 	maxByteCount int64
+	// set only by ReadHead and ReadVersion: the content may be another caller's work (evsReadSharing), and keepsObjects
+	// says the caller keeps the sealed ranges after, so they come with it
+	shares       bool
+	keepsObjects bool
 }
 
 // One round's reply: its parts as they arrived and their objects, its head verified but not pinned, and the ref pin
@@ -1109,6 +1116,10 @@ func (self *EvsRepo) readFileOnline(ctx context.Context, refId Id, args *EvsRead
 	}
 	result.mailSegment = mailSegment
 	result.maxByteCount = args.MaxByteCount
+	// a version under prefix rules or a listeners repo's is held to more than its entry, and a mail segment's original
+	// bytes go to the mailbox's own readers alone
+	result.shares = !mailSegment && !listeners && view == nil && ruled == nil
+	result.keepsObjects = keep != nil
 	if !args.Provenance || evsProvenanceRead == nil {
 		info, err := self.reconstruct(ctx, result, verified, out)
 		if err != nil {

@@ -151,6 +151,44 @@ func evsTestSharedRead(ctx context.Context, repo *EvsRepo, args *EvsReadArgs) ([
 	return out.Bytes(), info, err
 }
 
+// A file read again at the version read before costs the request for its path and head alone, no download and no push
+// record (R-MANY-2; B2, B3); a new version is downloaded, and an older one read by its number is not.
+func TestEvsAFileReadAgainAsksOnlyForItsHead(t *testing.T) {
+	world := newEvsTestWorld(t)
+	world.entriesAlone = true
+	first, second := evsTestContent("shared first", 200*1024), evsTestContent("shared second", 200*1024)
+	world.pushTainted(t, &evsTestChange{path: "docs/plan.md", content: first, segment: true})
+	reader := world.reader(t, evsTestId("reader"))
+	counts := reader.countReads(world)
+	repo := reader.client.Repo(world.repoId)
+	read := func(when string, args *EvsReadArgs, content []byte, want map[evsTestReadKind]int) {
+		t.Helper()
+		got, info, err := evsTestSharedRead(t.Context(), repo, args)
+		if err != nil || !bytes.Equal(got, content) {
+			t.Fatalf("%s: %d bytes, %v", when, len(got), err)
+		}
+		if info.Provenance == nil || !info.Provenance.Tainted {
+			t.Errorf("%s: provenance %+v", when, info.Provenance)
+		}
+		if info.Size != uint64(len(content)) || info.GitOid != evsGitObjectOid("blob", content) || info.Mode == 0 || info.Path != args.Path {
+			t.Errorf("%s: %+v", when, info)
+		}
+		evsTestRequireReads(t, when, counts.take(), want)
+	}
+	newest := &EvsReadArgs{Path: "docs/plan.md", Provenance: true}
+	// a client's first read of a ref reads its head for the path epoch besides
+	read("the first read", newest, first, map[evsTestReadKind]int{evsTestReadsHead: 1, evsTestReadsPath: 1, evsTestReadsContent: 1, evsTestReadsPush: 1})
+	read("the same version again", newest, first, map[evsTestReadKind]int{evsTestReadsPath: 1})
+	world.pushTainted(t, &evsTestChange{path: "docs/other.md", content: []byte("beside it")})
+	read("the same version at a newer head", newest, first, map[evsTestReadKind]int{evsTestReadsPath: 1})
+	world.pushTainted(t, &evsTestChange{path: "docs/plan.md", content: second, segment: true})
+	read("a new version", newest, second, map[evsTestReadKind]int{evsTestReadsPath: 1, evsTestReadsContent: 1, evsTestReadsPush: 1})
+	read("the older version by its number", &EvsReadArgs{Path: "docs/plan.md", Version: 1, Provenance: true}, first, map[evsTestReadKind]int{evsTestReadsPath: 1})
+	if alarms := reader.alarms(); len(alarms) != 0 {
+		t.Errorf("alarms %v", alarms)
+	}
+}
+
 // evs_list with settings reads each child's setting once a head (B4): the same listing at the same head asks for the
 // directory alone, a push that moves the head reads them again, and what one caller does to its answer reaches no
 // other.
