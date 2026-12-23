@@ -543,7 +543,7 @@ func TestDaemonStorageMigrateRetireRefusesAStoreDesignation(t *testing.T) {
 }
 
 // A repo a whole move stopped at is offered what its run offers beside try again and leave it, and one the move joins the
-// admins of by itself is shown as this device's to move.
+// admins of by itself is shown as this device's to move, and that its start joins them.
 func TestDaemonStorageMigrateOffersToJoinARepo(t *testing.T) {
 	general, record, vault, driverId := NewId(), NewId(), NewId(), NewId()
 	wire := newDaemonStorageMigration(&StorageMigrationJobState{Migration: &SidecarMigration{
@@ -558,7 +558,7 @@ func TestDaemonStorageMigrateOffersToJoinARepo(t *testing.T) {
 		!slices.Equal(wire.Clashes[0].Choices, []string{"retry", "skip", "take"}) || !slices.Equal(wire.Clashes[1].Choices, []string{"retry", "skip"}) {
 		t.Fatalf("the clashes: %+v, %+v", wire.Clashes[0], wire.Clashes[1])
 	}
-	if wire.Repos[0].Admin || wire.Repos[1].Admin || !wire.Repos[2].Admin {
+	if wire.Repos[0].Admin || wire.Repos[1].Admin || !wire.Repos[2].Admin || wire.Repos[0].JoinsAdmins || wire.Repos[1].JoinsAdmins || !wire.Repos[2].JoinsAdmins {
 		t.Fatalf("which repos this device moves: %+v, %+v, %+v", wire.Repos[0], wire.Repos[1], wire.Repos[2])
 	}
 }

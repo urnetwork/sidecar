@@ -771,6 +771,9 @@ func urStorageWhatMovesLines(migration *sidecar.DaemonStorageMigration) []string
 		if repo.Vault {
 			line += ", a vault's history"
 		}
+		if repo.JoinsAdmins {
+			line += ", another of your devices made it: the move makes this one an admin of it too, for good"
+		}
 		if !repo.Admin {
 			line += ", which this device cannot move"
 			if repo.AdminDeviceId != nil {

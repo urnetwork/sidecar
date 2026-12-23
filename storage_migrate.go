@@ -190,7 +190,8 @@ type SidecarMigrationRepo struct {
 	Admin         bool `json:"admin"`
 	AdminDeviceId *Id  `json:"admin_device_id,omitempty"`
 	// A whole move's repo this device cannot move, whose log would take it among the repo's admins by its own statement,
-	// and one bound to its own member, which every device of theirs reads and writes already: a vault, say.
+	// and one of those bound to its own member, which every device of theirs reads and writes already, as the proposal
+	// named it to the person: a vault, say.
 	Joins bool                 `json:"joins,omitempty"`
 	Own   bool                 `json:"own,omitempty"`
 	Step  SidecarMigrationStep `json:"step"`
@@ -215,6 +216,11 @@ type SidecarMigrationRepo struct {
 // Whether this device moves the repo without a question: it is an admin of it, or joins the admins of its own member's.
 func (self *SidecarMigrationRepo) Movable() bool {
 	return self.Admin || self.Own
+}
+
+// Whether the start of the move makes this device an admin of the repo, which the person is shown before it.
+func (self *SidecarMigrationRepo) JoinsAdmins() bool {
+	return self.Own && !self.Admin && !self.Finished()
 }
 
 // Whether a repo was freed and its key deliveries finished, or it was left at the source.
