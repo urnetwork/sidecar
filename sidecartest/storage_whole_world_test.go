@@ -307,7 +307,7 @@ func TestStorageWholeMoveComesBackIntoItsTombstone(t *testing.T) {
 	if err != nil || outcome != evsservice.EvsShredFirstPassDone {
 		t.Fatalf("the moved repo's frees: %v, %v", outcome, err)
 	}
-	migration, err = engine.Start(world.ctx, world.migrationId, world.holderId, sidecar.SidecarActConfirmed)
+	migration, err = engine.Resume(world.ctx, world.migrationId, sidecar.SidecarActConfirmed)
 	if err != nil {
 		t.Fatal(err)
 	}
