@@ -45,6 +45,19 @@ func (self *recordWriter) finishCaptureWithLock() error {
 	return ErrRecordStreamsUnavailable
 }
 
+// An entry on its way to its log's queue, which this host never has.
+type recordQueuedEntry struct {
+	route  *recordRoute
+	sealed *RecordSealedEntry
+	kind   RecordKind
+	rides  bool
+}
+
+// No entry is sealed or appended here.
+func (self *recordWriter) appendSealed(seal func(appending *recordChainAppend, env *RecordSealEnv) ([]recordQueuedEntry, error)) error {
+	return ErrRecordStreamsUnavailable
+}
+
 // No draft or spool entry can be sealed by a forwarding delegation.
 func (self *recordWriter) sealRoutes(draft *recordSpoolDraft, routes *recordRoutes, captureId []byte) ([]*RecordEntryRef, error) {
 	return nil, ErrRecordStreamsUnavailable
