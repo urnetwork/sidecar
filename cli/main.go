@@ -20,7 +20,7 @@ func urSignalContext() (context.Context, context.CancelFunc) {
 
 func main() {
 	ctx, cancel := urSignalContext()
-	exitCode := newUrCli().main(ctx, os.Args)
+	exitCode := newUrCli().main(ctx, urOpenedArgs(os.Args))
 	cancel()
 	os.Exit(exitCode)
 }
