@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -651,33 +652,56 @@ func TestTheForwarderAnchorsFollowsAndCompilesAFirstState(t *testing.T) {
 	}
 }
 
-// §8.9's revocation path: a revocation reaches the sink as a delta at its own position and nothing compiles, and an
-// entry that opens reaches it as a delta and then only by a compile's state.
+// §8.9's revocation path: a revocation reaches the sink as a delta at its own position before anything compiles, a
+// device's is then compiled, so that no state goes on naming it (§12.9), and an entry that opens reaches the sink as a
+// delta and then only by a compile's state.
 func TestARevocationReachesTheSinkWithNoCompileAndAnOpeningOnlyByOne(t *testing.T) {
 	world := newTestForwarderWorld(t)
-	forwarder := world.forwarder()
+	world.settings.CompileDelay = time.Hour
+	// the names of each state the sink took
+	named := []string{}
 	net := world.net
+	// the repo key the devices' addresses are sealed under, without which a state names nobody
+	world.rotate(world.recipient())
+	world.forwardHeads.files = map[string][]byte{ConfigHeadNamesPath: testConfigMarshal(t, &protocol.ConfigNameTable{Names: []*protocol.ConfigName{
+		{SidecarId: world.host.sidecarId.Bytes(), Name: "laptop"}, {SidecarId: world.peer.sidecarId.Bytes(), Name: "peer"},
+	}})}
+	world.sink.onState = func(state *bridge.BridgeState) error {
+		named = append(named, strings.Join(slices.Sorted(maps.Keys(state.GetNames())), " "))
+		return nil
+	}
+	forwarder := world.forwarder()
+	world.advance(forwarder, time.Hour)
+	if !slices.Equal(named, []string{"laptop peer"}) {
+		t.Fatalf("the states before the revocation name %q", named)
+	}
 	revoked := net.mustPost(world.host, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(world.peer, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST)).Pin.GetVersion()
 	world.hint(forwarder)
 	if events := world.events.list(); events[len(events)-1] != fmt.Sprint("deltas ", revoked) {
 		t.Fatalf("the revocation's calls: %v", events)
 	}
 	if status := forwarder.Status(); status.CompileCount != 1 || status.Decision.Pin.GetVersion() != revoked || status.CompiledPin.GetVersion() != revoked-1 {
-		t.Fatalf("a revocation compiled: %+v", status)
+		t.Fatalf("a revocation waited for a compile: %+v", status)
 	}
 	if _, inForce := forwarder.LinkTargets(); !inForce {
 		t.Error("a denial above the state took it out of force")
+	}
+	// with no later entry to bring one, the revocation's own compile takes the name out
+	world.advance(forwarder, time.Hour)
+	if status := forwarder.Status(); status.CompileCount != 2 || status.CompiledPin.GetVersion() != revoked || !slices.Equal(named, []string{"laptop peer", "laptop"}) {
+		t.Fatalf("after the revocation's compile the states name %q: %+v", named, status)
 	}
 
 	net.consentedMember("other")
 	opened := net.n
 	world.hint(forwarder)
+	world.advance(forwarder, time.Hour)
 	events := world.events.list()
 	state := fmt.Sprintf("state %d of %d entries", opened, opened)
 	if events[len(events)-1] != state || !strings.HasPrefix(events[len(events)-2], "deltas ") {
 		t.Fatalf("an opening's calls: %v", events)
 	}
-	if status := forwarder.Status(); status.CompileCount != 2 || status.CompiledPin.GetVersion() != opened {
+	if status := forwarder.Status(); status.CompileCount != 3 || status.CompiledPin.GetVersion() != opened {
 		t.Errorf("status %+v", status)
 	}
 }

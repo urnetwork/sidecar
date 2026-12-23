@@ -143,8 +143,12 @@ type MailConfigAuthority interface {
 	ChangedRecord(signerSidecarId Id, mailboxRepoId Id, authPosition uint64) bool
 }
 
-// MailConfigAuthority over the installed AclEngine. A group's version is judged at the installed state alone, whose
-// admin rows keep no history: one a former admin signed counts for nothing, and the record reads as it stood before.
+// MailConfigAuthority over the installed AclEngine. A group's version is judged at the installed state alone. A device
+// that left keeps its admin row, so what it signed counts still (AclState.RepoAdminCounts); one whose row a
+// RepoAdmin{remove} ended counts for nothing, and the record reads as it stood before. It is not judged at its own
+// authPosition, though the rows tell who was an admin there (AclState.RepoAdminAt): unlike a removed device, a former
+// admin's still stands and may push here, and evs holds a push's pin only to no less than its ref's last, so a version
+// signed today could name an entry from before the removal.
 type MailConfigAclAuthority struct {
 	Engine *AclEngine
 }
