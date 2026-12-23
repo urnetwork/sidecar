@@ -456,6 +456,20 @@ func (self *enclaveAttempt) readAdmitted(ctx context.Context, admission *Enclave
 	}
 }
 
+// Turns the network's config key where a revocation asks for it, as the one of the incarnation before this does. A
+// device may and an enclave may not, and a room joins only once it is turned, so without this one started right after
+// a stop waits on a hint to some device of the network. A key service that cannot answer now leaves it to that hint.
+func (self *EnclaveProvisioner) turnConfigKey(ctx context.Context) error {
+	follower := self.device.ConfigFollower()
+	if follower == nil {
+		return ctx.Err()
+	}
+	if _, err := follower.CurrentConfigKey(ctx); err != nil {
+		self.device.log.Infof("[enclave]the config key was not looked at before an admission: %v", err)
+	}
+	return ctx.Err()
+}
+
 // The guest's sealed auth key is one-use and short-lived. No caller
 // carries its text, the sponsor's harness configuration or a credential.
 func (self *enclaveAttempt) admit(ctx context.Context) error {
@@ -463,6 +477,9 @@ func (self *enclaveAttempt) admit(ctx context.Context) error {
 		return err
 	}
 	p := self.host
+	if err := p.turnConfigKey(ctx); err != nil {
+		return err
+	}
 	self.target = EnclaveLifecycleTarget{EnclaveId: self.review.EnclaveId, Incarnation: self.review.Incarnation, SidecarId: NewId()}
 	admission, err := p.admitter.Admit(ctx, &EnclaveAdmitArgs{Bootstrap: self.state.Bootstrap, SidecarId: self.target.SidecarId,
 		IdentityPublicKey: self.identity, PersistentDisk: self.image.PersistentVolume, ProfileExpiresMs: self.image.ProfileExpiresMs, Origin: SidecarActConfirmed})
