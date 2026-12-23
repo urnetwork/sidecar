@@ -433,7 +433,7 @@ func TestAReenrollmentSignsNothingByItsBundle(t *testing.T) {
 	if err := world.sidecar.Enroll(context.Background(), &SidecarEnrollCredential{AuthKey: key}); err != nil {
 		t.Fatal(err)
 	}
-	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+	awaitTestBundleRepost(t, world)
 	world.sidecar.runningGeneration().tokenManager.Load().end(SidecarReasonRefused)
 	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 1))
 	genesis := sha256.Sum256([]byte("another network's genesis"))
