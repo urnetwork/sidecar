@@ -86,6 +86,14 @@ func (self *threadMergeView) Open(name string) (io.ReadCloser, error) {
 	return self.threadGitFileSystem.Open(name)
 }
 
+// List existing directories: a review of replayed branches alone has none.
+func (self *threadMergeView) ReadDir(name string) ([]fs.DirEntry, error) {
+	if self.threadGitFileSystem == nil {
+		return nil, fs.ErrNotExist
+	}
+	return self.threadGitFileSystem.ReadDir(name)
+}
+
 // Only exclusive loose-object temporaries can be created.
 func (self *threadMergeView) Create(name string, perm fs.FileMode, exclusive bool) (GitFile, error) {
 	if self.files[name] != nil {

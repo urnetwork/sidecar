@@ -387,6 +387,22 @@ func TestHarnessMailReadsPerRun(t *testing.T) {
 	if err := read(newTestHarnessMailRun(), id); err != nil {
 		t.Errorf("another run's read: %v", err)
 	}
+	// the runs of one root's agents share theirs, half as many again with twelve at work
+	allowance := RunAllowance{RunId: NewId(), AgentCount: 12, BaseAgentCount: 8}
+	agents := []*testHarnessMailRun{newTestHarnessMailRun(), newTestHarnessMailRun()}
+	for _, agent := range agents {
+		agent.env.Allowance = allowance
+	}
+	for i := range 4 {
+		if err := read(agents[i%2], id); err != nil {
+			t.Fatalf("shared read %d: %v", i, err)
+		}
+	}
+	for _, agent := range agents {
+		if err := read(agent, id); !errors.Is(err, errHarnessMailReadsSpent) {
+			t.Fatalf("a read past the shared ones: %v", err)
+		}
+	}
 }
 
 // A mail document's search hit of the run's own search stands for an id, alone, and opens only the message it names in

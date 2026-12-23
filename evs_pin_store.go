@@ -68,13 +68,24 @@
 //	          pin it was asked at it is no regression, only a head is
 //
 // Layout: pin-authority holds the sealed random namespace id a client's first open establishes.
-// pins/<repo_id> and reads/<repo_id> each hold the repo's records as JSON, rewritten whole by Commit, so a kill
-// leaves the old file or the new one. Writes serialize on writeLock, which is never held with stateLock's work on the
-// store; memory answers reads under stateLock. Safe for concurrent use.
+// pins/<repo_id> and reads/<repo_id> each hold the repo's records as JSON, and beside each, in a store with a log, the
+// changes since (state_document.go), so a raise writes the records it raises and not the rest of the repo's.
+//
+// Writes are made in order under writeLock and waited for outside it, so the reads waiting at once share one sync
+// (DESIGN-COMPUTE §53.2). Memory has a change from its append on, for the next one to build on, and every answer of
+// this store waits first for the append of what it names: nothing a caller is told of is less durable than when each
+// write was waited for under the lock. A sync that fails takes its changes back, and memory is read from the files
+// again.
+//
+// A read that finds the head where its pin is, and its paths' records as they would be raised, writes nothing: the
+// times they were last pinned and used stay in memory until the record next changes or the file is written whole. The
+// records are kept in the order of their use, so a read past the bound takes the first ones out and sorts nothing
+// (§53.7). Only a start sorts, once. Safe for concurrent use.
 
 package sidecar
 
 import (
+	"container/list"
 	cryptorand "crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -82,6 +93,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"runtime"
 	"slices"
 	"strings"
@@ -118,6 +130,10 @@ type EvsPin struct {
 	VerifiedSince time.Time
 	// The newest verified EvsReseed that lowered it, nil when none did.
 	Loss *EvsPinLoss
+	// In the store's memory alone: the append it waits for, nil once it is durable, and the newest durable pin before
+	// it, nil for none.
+	appended *SidecarStoreCommit
+	before   *EvsPin
 }
 
 // What a verified EvsReseed took from a pin: shown to the person as a loss (§11.13).
@@ -146,8 +162,11 @@ type evsSearchObservation struct {
 // One path's read record.
 type EvsReadRecord struct {
 	search *evsSearchObservation
-	RepoId Id
-	RefId  Id
+	// In the store's memory alone: its place in the order of use, and the append it waits for, nil once it is durable.
+	element  *list.Element
+	appended *SidecarStoreCommit
+	RepoId   Id
+	RefId    Id
 	// The path as this device names it, raw names joined by /.
 	Path string
 	// The entry version last read, and the ref version its push committed at, 0 for a record stored before that was
@@ -218,11 +237,42 @@ type evsReadRecordRecord struct {
 	IgnoredThrough  uint64 `json:"ignored_through,omitempty"`
 }
 
-// One repo's state as memory holds it.
+// A change of a repo's pins, as their file's changes hold it.
+type evsPinsChange struct {
+	Set []*evsPinRecord `json:"set"`
+}
+
+// A change of a repo's read records, as their file's changes hold it: those set, and those taken out.
+type evsReadsChange struct {
+	Set    []*evsReadRecordRecord `json:"set,omitempty"`
+	Remove []*evsReadRemoval      `json:"remove,omitempty"`
+}
+
+// A read record taken out.
+type evsReadRemoval struct {
+	RefId string `json:"ref_id"`
+	Path  string `json:"path"`
+}
+
+// One repo's state as memory holds it. A pin or record in it is never changed but for its time, its place and its
+// append, so a pointer names what it was.
 type evsRepoState struct {
 	refIdPins map[Id]*EvsPin
 	// path key (ref id, path) to record
 	reads map[evsReadKey]*EvsReadRecord
+	// the two files, under writeLock
+	pinsDocument  *storeDocument
+	readsDocument *storeDocument
+}
+
+// An empty repo's state.
+func newEvsRepoState(repoId Id) *evsRepoState {
+	return &evsRepoState{
+		refIdPins:     map[Id]*EvsPin{},
+		reads:         map[evsReadKey]*EvsReadRecord{},
+		pinsDocument:  &storeDocument{name: evsPinDirectory + repoId.String()},
+		readsDocument: &storeDocument{name: evsReadDirectory + repoId.String()},
+	}
 }
 
 // A read record's key.
@@ -244,12 +294,18 @@ type EvsPinStore struct {
 // The live pins and read records shared by EVS clients of one sealed directory.
 // Each client continues to use its own storage handle and settings.
 type evsPinAuthority struct {
-	// serializes every file write, outside stateLock
+	// orders every change, outside stateLock, and is let go before a change's sync. What the files hold is changed in
+	// memory under both locks, so a holder of either may read it
 	writeLock sync.Mutex
 
-	stateLock   sync.Mutex
-	loaded      bool
-	repoIdRepos map[Id]*evsRepoState
+	stateLock sync.Mutex
+	loaded    bool
+	// what memory was read from: another instance, or a failed sync since, has it read again
+	loadedInstance *SidecarInstance
+	loadedEpoch    uint64
+	repoIdRepos    map[Id]*evsRepoState
+	// every repo's read records, the least recently used first
+	readOrder *list.List
 	// per ref, the verified EvsReseeds this store took since it opened, in memory only: a read in flight that loaded
 	// the ref's records loads them again when it moves
 	refReseedCounts map[evsRefKey]uint64
@@ -296,6 +352,7 @@ func NewEvsPinStore(store SidecarStore, settings *EvsSettings) *EvsPinStore {
 func newEvsPinAuthority() *evsPinAuthority {
 	return &evsPinAuthority{
 		repoIdRepos:     map[Id]*evsRepoState{},
+		readOrder:       list.New(),
 		refReseedCounts: map[evsRefKey]uint64{},
 		refReadCounts:   map[evsRefKey]int{},
 		refChains:       map[evsRefKey]*evsRefChains{},
@@ -365,7 +422,14 @@ func (self *EvsPinStore) bind() error {
 	return nil
 }
 
-// Loads every repo's files once. A file that fails to open is an error, never read as empty (D-CORE-15).
+// Whether memory is what the store's files hold with every change since; under stateLock.
+func (self *EvsPinStore) isLoadedWithLock() bool {
+	sealed, ok := self.store.(*sealedStore)
+	return self.loaded && (!ok || self.loadedInstance == sealed.instance && self.loadedEpoch == SidecarStoreEpoch(self.store))
+}
+
+// Loads every repo's files once, and again after a failed sync took changes back. A file that fails to open is an
+// error, never read as empty (D-CORE-15).
 func (self *EvsPinStore) load() error {
 	if err := self.bind(); err != nil {
 		return err
@@ -373,114 +437,124 @@ func (self *EvsPinStore) load() error {
 	loaded := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return self.loaded
-	}()
-	if loaded {
+		return self.isLoadedWithLock()
+	}
+	if loaded() {
 		return nil
 	}
 	self.writeLock.Lock()
 	defer self.writeLock.Unlock()
-	repoIdRepos := map[Id]*evsRepoState{}
-	repo := func(repoId Id) *evsRepoState {
-		state := repoIdRepos[repoId]
-		if state == nil {
-			state = &evsRepoState{refIdPins: map[Id]*EvsPin{}, reads: map[evsReadKey]*EvsReadRecord{}}
-			repoIdRepos[repoId] = state
-		}
-		return state
+	if loaded() {
+		return nil
 	}
+	epoch := SidecarStoreEpoch(self.store)
+	repoIdRepos := map[Id]*evsRepoState{}
 	for _, directory := range []string{evsPinDirectory, evsReadDirectory} {
 		entries, err := self.store.List(directory)
 		if err != nil {
 			return err
 		}
+		documentNames := map[string][]string{}
 		for _, entry := range entries {
-			repoId, err := ParseId(strings.TrimPrefix(entry.Name, directory))
+			name, _, _ := strings.Cut(strings.TrimPrefix(entry.Name, directory), ".")
+			documentNames[name] = append(documentNames[name], entry.Name)
+		}
+		for name, names := range documentNames {
+			repoId, err := ParseId(name)
 			if err != nil {
 				continue
 			}
-			data, err := self.readFile(entry.Name)
+			state := repoIdRepos[repoId]
+			if state == nil {
+				state = newEvsRepoState(repoId)
+				repoIdRepos[repoId] = state
+			}
+			if directory == evsPinDirectory {
+				state.pinsDocument, err = openStoreDocument(self.store, directory+name, names, 0, func(content []byte, isChange bool) error {
+					return state.readPins(repoId, content, isChange)
+				})
+			} else {
+				state.readsDocument, err = openStoreDocument(self.store, directory+name, names, 0, func(content []byte, isChange bool) error {
+					return state.readReads(repoId, content, isChange)
+				})
+			}
 			if err != nil {
 				return err
 			}
-			if directory == evsPinDirectory {
-				records := []*evsPinRecord{}
-				if err := json.Unmarshal(data, &records); err != nil {
-					return fmt.Errorf("%w: evs pins do not parse", ErrSidecarStoreFailed)
-				}
-				for _, record := range records {
-					pin, err := record.pin(repoId)
-					if err != nil {
-						return err
-					}
-					repo(repoId).refIdPins[pin.RefId] = pin
-				}
-			} else {
-				records := []*evsReadRecordRecord{}
-				if err := json.Unmarshal(data, &records); err != nil {
-					return fmt.Errorf("%w: evs read records do not parse", ErrSidecarStoreFailed)
-				}
-				for _, record := range records {
-					refId, err := ParseId(record.RefId)
-					if err != nil {
-						return fmt.Errorf("%w: an evs read record's ref", ErrSidecarStoreFailed)
-					}
-					read := &EvsReadRecord{
-						search:        record.Search,
-						RepoId:        repoId,
-						RefId:         refId,
-						Path:          record.Path,
-						EntryVersion:  record.EntryVersion,
-						CommitVersion: record.CommitVersion,
-						PinVersion:    record.PinVersion,
-						UsedAt:        time.UnixMilli(record.UsedAtMs),
-						Floor:         record.Floor,
-						PinEpoch:      record.PinEpoch,
-					}
-					if record.Accepted {
-						accepted := &EvsReadAccepted{
-							Version:       record.AcceptedVersion,
-							CommitVersion: record.AcceptedCommit,
-							Absent:        record.AcceptedAbsent,
-							IgnoredAbove:  record.IgnoredAbove,
-						}
-						if !accepted.Absent {
-							if accepted.PushId, err = ParseId(record.AcceptedPushId); err != nil {
-								return fmt.Errorf("%w: an evs read record's accepted push", ErrSidecarStoreFailed)
-							}
-						}
-						read.Accepted, read.IgnoredThrough = accepted, record.IgnoredThrough
-					}
-					if record.PinChain != "" {
-						chainBytes, err := hex.DecodeString(record.PinChain)
-						if err != nil || len(chainBytes) != sha256.Size {
-							return fmt.Errorf("%w: an evs read record's chain", ErrSidecarStoreFailed)
-						}
-						chain := [sha256.Size]byte(chainBytes)
-						read.PinChain = &chain
-					}
-					repo(repoId).reads[evsReadKey{refId: refId, path: record.Path}] = read
-				}
-			}
 		}
+	}
+	records := []*EvsReadRecord{}
+	for _, state := range repoIdRepos {
+		for _, record := range state.reads {
+			records = append(records, record)
+		}
+	}
+	slices.SortStableFunc(records, func(a *EvsReadRecord, b *EvsReadRecord) int { return a.UsedAt.Compare(b.UsedAt) })
+	readOrder := list.New()
+	for _, record := range records {
+		record.element = readOrder.PushBack(record)
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if !self.loaded {
-		self.repoIdRepos = repoIdRepos
-		self.loaded = true
+	self.repoIdRepos, self.readOrder = repoIdRepos, readOrder
+	self.loaded, self.loadedEpoch, self.loadedInstance = true, epoch, nil
+	if sealed, ok := self.store.(*sealedStore); ok {
+		self.loadedInstance = sealed.instance
+	}
+	// what raises kept may be of a pin that is gone: a read in flight past it reads again
+	clear(self.refChains)
+	return nil
+}
+
+// Takes the pins of a file or of a change to it.
+func (self *evsRepoState) readPins(repoId Id, content []byte, isChange bool) error {
+	change := &evsPinsChange{}
+	var err error
+	if isChange {
+		err = json.Unmarshal(content, change)
+	} else {
+		err = json.Unmarshal(content, &change.Set)
+	}
+	if err != nil {
+		return fmt.Errorf("%w: evs pins do not parse", ErrSidecarStoreFailed)
+	}
+	for _, record := range change.Set {
+		pin, err := record.pin(repoId)
+		if err != nil {
+			return err
+		}
+		self.refIdPins[pin.RefId] = pin
 	}
 	return nil
 }
 
-// A file's plaintext.
-func (self *EvsPinStore) readFile(name string) ([]byte, error) {
-	reader, err := self.store.Open(name)
-	if err != nil {
-		return nil, err
+// Takes the read records of a file or of a change to it.
+func (self *evsRepoState) readReads(repoId Id, content []byte, isChange bool) error {
+	change := &evsReadsChange{}
+	var err error
+	if isChange {
+		err = json.Unmarshal(content, change)
+	} else {
+		err = json.Unmarshal(content, &change.Set)
 	}
-	defer reader.Close()
-	return io.ReadAll(reader)
+	if err != nil {
+		return fmt.Errorf("%w: evs read records do not parse", ErrSidecarStoreFailed)
+	}
+	for _, record := range change.Set {
+		read, err := record.record(repoId)
+		if err != nil {
+			return err
+		}
+		self.reads[evsReadKey{refId: read.RefId, path: read.Path}] = read
+	}
+	for _, removal := range change.Remove {
+		refId, err := ParseId(removal.RefId)
+		if err != nil {
+			return fmt.Errorf("%w: an evs read record's ref", ErrSidecarStoreFailed)
+		}
+		delete(self.reads, evsReadKey{refId: refId, path: removal.Path})
+	}
+	return nil
 }
 
 // Replaces a file durably.
@@ -494,6 +568,93 @@ func (self *EvsPinStore) writeFile(name string, data []byte) error {
 		return err
 	}
 	return writer.Commit()
+}
+
+// The read record a stored one gives.
+func (self *evsReadRecordRecord) record(repoId Id) (*EvsReadRecord, error) {
+	refId, err := ParseId(self.RefId)
+	if err != nil {
+		return nil, fmt.Errorf("%w: an evs read record's ref", ErrSidecarStoreFailed)
+	}
+	read := &EvsReadRecord{
+		search:        self.Search,
+		RepoId:        repoId,
+		RefId:         refId,
+		Path:          self.Path,
+		EntryVersion:  self.EntryVersion,
+		CommitVersion: self.CommitVersion,
+		PinVersion:    self.PinVersion,
+		UsedAt:        time.UnixMilli(self.UsedAtMs),
+		Floor:         self.Floor,
+		PinEpoch:      self.PinEpoch,
+	}
+	if self.Accepted {
+		accepted := &EvsReadAccepted{
+			Version:       self.AcceptedVersion,
+			CommitVersion: self.AcceptedCommit,
+			Absent:        self.AcceptedAbsent,
+			IgnoredAbove:  self.IgnoredAbove,
+		}
+		if !accepted.Absent {
+			if accepted.PushId, err = ParseId(self.AcceptedPushId); err != nil {
+				return nil, fmt.Errorf("%w: an evs read record's accepted push", ErrSidecarStoreFailed)
+			}
+		}
+		read.Accepted, read.IgnoredThrough = accepted, self.IgnoredThrough
+	}
+	if self.PinChain != "" {
+		chainBytes, err := hex.DecodeString(self.PinChain)
+		if err != nil || len(chainBytes) != sha256.Size {
+			return nil, fmt.Errorf("%w: an evs read record's chain", ErrSidecarStoreFailed)
+		}
+		chain := [sha256.Size]byte(chainBytes)
+		read.PinChain = &chain
+	}
+	return read, nil
+}
+
+// The stored form of a read record.
+func evsReadRecordRecordOf(record *EvsReadRecord) *evsReadRecordRecord {
+	stored := &evsReadRecordRecord{
+		Search:        record.search,
+		RefId:         record.RefId.String(),
+		Path:          record.Path,
+		EntryVersion:  record.EntryVersion,
+		CommitVersion: record.CommitVersion,
+		PinVersion:    record.PinVersion,
+		UsedAtMs:      record.UsedAt.UnixMilli(),
+		Floor:         record.Floor,
+		PinEpoch:      record.PinEpoch,
+	}
+	if record.PinChain != nil {
+		stored.PinChain = hex.EncodeToString(record.PinChain[:])
+	}
+	if accepted := record.Accepted; accepted != nil {
+		stored.Accepted, stored.IgnoredThrough = true, record.IgnoredThrough
+		stored.AcceptedVersion, stored.AcceptedCommit = accepted.Version, accepted.CommitVersion
+		stored.AcceptedAbsent, stored.IgnoredAbove = accepted.Absent, accepted.IgnoredAbove
+		if !accepted.Absent {
+			stored.AcceptedPushId = accepted.PushId.String()
+		}
+	}
+	return stored
+}
+
+// Whether two records of a path say the same, whenever each was used.
+func (self *EvsReadRecord) says(other *EvsReadRecord) bool {
+	sameChain := self.PinChain == other.PinChain || self.PinChain != nil && other.PinChain != nil && *self.PinChain == *other.PinChain
+	sameAccepted := self.Accepted == other.Accepted || self.Accepted != nil && other.Accepted != nil && *self.Accepted == *other.Accepted
+	return sameChain && sameAccepted && self.search == other.search && self.EntryVersion == other.EntryVersion &&
+		self.CommitVersion == other.CommitVersion && self.PinVersion == other.PinVersion && self.Floor == other.Floor &&
+		self.PinEpoch == other.PinEpoch && self.IgnoredThrough == other.IgnoredThrough
+}
+
+// Whether two pins of a ref say the same, whenever each was raised.
+func (self *EvsPin) says(other *EvsPin) bool {
+	sameLoss := self.Loss == other.Loss || self.Loss != nil && other.Loss != nil && self.Loss.FromVersion == other.Loss.FromVersion &&
+		self.Loss.At.Equal(other.Loss.At) && slices.Equal(self.Loss.IncidentId, other.Loss.IncidentId)
+	return sameLoss && self.Version == other.Version && self.Chain == other.Chain && self.GroupId == other.GroupId &&
+		self.VerifiedSince.Equal(other.VerifiedSince)
 }
 
 // The pin a stored record gives.
@@ -555,9 +716,10 @@ func evsPinRecordOf(pin *EvsPin) *evsPinRecord {
 	return record
 }
 
-// A copy of a pin.
+// A copy of a pin, for a caller.
 func (self *EvsPin) clone() *EvsPin {
 	clone := *self
+	clone.appended, clone.before = nil, nil
 	if self.Loss != nil {
 		loss := *self.Loss
 		loss.IncidentId = slices.Clone(self.Loss.IncidentId)
@@ -570,41 +732,77 @@ func (self *EvsPin) clone() *EvsPin {
 func (self *EvsPinStore) repoWithLock(repoId Id) *evsRepoState {
 	state := self.repoIdRepos[repoId]
 	if state == nil {
-		state = &evsRepoState{refIdPins: map[Id]*EvsPin{}, reads: map[evsReadKey]*EvsReadRecord{}}
+		state = newEvsRepoState(repoId)
 		self.repoIdRepos[repoId] = state
 	}
 	return state
 }
 
+// Runs look on memory under stateLock, and once more should an append it names have failed: look answers what it named,
+// and what it learned is durable when this returns nil.
+func (self *EvsPinStore) look(look func() []*SidecarStoreCommit) error {
+	for {
+		if err := self.load(); err != nil {
+			return err
+		}
+		appended := func() []*SidecarStoreCommit {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			return look()
+		}()
+		if waitEvsAppends(appended) == nil {
+			return nil
+		}
+	}
+}
+
+// Waits for each append, nil ones passed over.
+func waitEvsAppends(appended []*SidecarStoreCommit) error {
+	for i, commit := range appended {
+		if commit == nil || i != 0 && commit == appended[i-1] {
+			continue
+		}
+		if err := commit.Wait(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // The pin of a ref, false when none is held.
 func (self *EvsPinStore) Pin(repoId Id, refId Id) (*EvsPin, bool, error) {
-	if err := self.load(); err != nil {
-		return nil, false, err
-	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	state := self.repoIdRepos[repoId]
-	if state == nil || state.refIdPins[refId] == nil {
-		return nil, false, nil
-	}
-	return state.refIdPins[refId].clone(), true, nil
+	var pin *EvsPin
+	err := self.look(func() []*SidecarStoreCommit {
+		pin = nil
+		state := self.repoIdRepos[repoId]
+		if state == nil || state.refIdPins[refId] == nil {
+			return nil
+		}
+		pin = state.refIdPins[refId].clone()
+		return []*SidecarStoreCommit{state.refIdPins[refId].appended}
+	})
+	return pin, pin != nil && err == nil, err
 }
 
 // Every pin of one repo, by ref id; every repo's for the zero id.
 func (self *EvsPinStore) Pins(repoId *Id) ([]*EvsPin, error) {
-	if err := self.load(); err != nil {
+	var pins []*EvsPin
+	err := self.look(func() []*SidecarStoreCommit {
+		pins = []*EvsPin{}
+		appended := []*SidecarStoreCommit{}
+		for stateRepoId, state := range self.repoIdRepos {
+			if repoId != nil && stateRepoId != *repoId {
+				continue
+			}
+			for _, pin := range state.refIdPins {
+				pins = append(pins, pin.clone())
+				appended = append(appended, pin.appended)
+			}
+		}
+		return appended
+	})
+	if err != nil {
 		return nil, err
-	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	pins := []*EvsPin{}
-	for stateRepoId, state := range self.repoIdRepos {
-		if repoId != nil && stateRepoId != *repoId {
-			continue
-		}
-		for _, pin := range state.refIdPins {
-			pins = append(pins, pin.clone())
-		}
 	}
 	slices.SortFunc(pins, func(a *EvsPin, b *EvsPin) int {
 		if c := a.RepoId.Cmp(b.RepoId); c != 0 {
@@ -619,9 +817,8 @@ func (self *EvsPinStore) Pins(repoId *Id) ([]*EvsPin, error) {
 // (ErrEvsPinLower) and the same version with another chain (ErrEvsPinFork); the same pin again changes nothing but
 // its time, its group and a gap mark the raise carries.
 func (self *EvsPinStore) Raise(pin *EvsPin) error {
-	return self.update(pin.RepoId, func(state *evsRepoState) error {
-		held := state.refIdPins[pin.RefId]
-		if held != nil {
+	return self.change(func(change *evsPinChange) error {
+		if held := change.pin(pin.RepoId, pin.RefId); held != nil {
 			if pin.Version < held.Version {
 				return ErrEvsPinLower
 			}
@@ -629,33 +826,25 @@ func (self *EvsPinStore) Raise(pin *EvsPin) error {
 				return ErrEvsPinFork
 			}
 		}
-		raised := pin.clone()
-		if held != nil {
-			if raised.VerifiedSince.IsZero() {
-				raised.VerifiedSince = held.VerifiedSince
-			}
-			if raised.Loss == nil {
-				raised.Loss = held.Loss
-			}
-			if raised.GroupId == (Id{}) {
-				raised.GroupId = held.GroupId
-			}
-		}
-		state.refIdPins[pin.RefId] = raised
+		change.raisePin(pin)
 		return nil
 	})
 }
 
 // The ref's pin and count of reseeds as a read asks at them (see the file header's ask row).
 func (self *EvsPinStore) ask(repoId Id, refId Id) (*evsPinAsk, error) {
-	if err := self.load(); err != nil {
-		return nil, err
-	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	ask := &evsPinAsk{reseeds: self.refReseedCounts[evsRefKey{repoId: repoId, refId: refId}]}
-	if state := self.repoIdRepos[repoId]; state != nil && state.refIdPins[refId] != nil {
+	var ask *evsPinAsk
+	err := self.look(func() []*SidecarStoreCommit {
+		ask = &evsPinAsk{reseeds: self.refReseedCounts[evsRefKey{repoId: repoId, refId: refId}]}
+		state := self.repoIdRepos[repoId]
+		if state == nil || state.refIdPins[refId] == nil {
+			return nil
+		}
 		ask.pin = state.refIdPins[refId].clone()
+		return []*SidecarStoreCommit{state.refIdPins[refId].appended}
+	})
+	if err != nil {
+		return nil, err
 	}
 	return ask, nil
 }
@@ -770,17 +959,24 @@ func (self *EvsPinStore) standingWithLock(verified *EvsVerifiedHead, held *EvsPi
 // standingWithLock against the pin as it stands now, which a raise judges again: what a read asks of a head it has
 // verified before it reads its paths, and what a page of a walk that raises nothing is held to.
 func (self *EvsPinStore) standing(verified *EvsVerifiedHead) (evsPinStanding, *EvsPin, error) {
-	if err := self.load(); err != nil {
+	var standing evsPinStanding
+	var mine *EvsPin
+	var standingErr error
+	err := self.look(func() []*SidecarStoreCommit {
+		var held *EvsPin
+		if state := self.repoIdRepos[verified.RepoId]; state != nil {
+			held = state.refIdPins[verified.RefId]
+		}
+		standing, _, mine, standingErr = self.standingWithLock(verified, held)
+		if held == nil {
+			return nil
+		}
+		return []*SidecarStoreCommit{held.appended}
+	})
+	if err != nil {
 		return 0, nil, err
 	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	var held *EvsPin
-	if state := self.repoIdRepos[verified.RepoId]; state != nil {
-		held = state.refIdPins[verified.RefId]
-	}
-	standing, _, mine, err := self.standingWithLock(verified, held)
-	return standing, mine, err
+	return standing, mine, standingErr
 }
 
 // Raises the ref's pin to pin, the head verified from its ask, durably, judged against the pin as it stands under
@@ -790,64 +986,37 @@ func (self *EvsPinStore) standing(verified *EvsVerifiedHead) (evsPinStanding, *E
 // the store held placed its walk or there was no pin; a raise from a reader's own start that nothing placed keeps its
 // own alone, since what was kept of the history below the pin it moved off is not known to be its history.
 func (self *EvsPinStore) raiseRead(pin *EvsPin, verified *EvsVerifiedHead) (evsPinStanding, *EvsPin, error) {
-	if err := self.load(); err != nil {
-		return 0, nil, err
-	}
-	self.writeLock.Lock()
-	defer self.writeLock.Unlock()
-	// keep: whether the walk's chains are kept, which they are where something the store held placed the walk or no
-	// pin stood; drop: whether what was kept goes first, the pin moving off the history it was kept of
-	var keep, drop bool
-	standing, mine, err := func() (evsPinStanding, *EvsPin, error) {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		var held *EvsPin
-		if state := self.repoIdRepos[pin.RepoId]; state != nil {
-			held = state.refIdPins[pin.RefId]
+	var standing evsPinStanding
+	var mine *EvsPin
+	err := self.change(func(change *evsPinChange) error {
+		// the pin the head is judged against, which is durable before the answer
+		held := change.pin(pin.RepoId, pin.RefId)
+		var placed bool
+		var err error
+		standing, placed, mine, err = self.standingWithLock(verified, held)
+		if err != nil || standing == evsPinStale {
+			return err
 		}
-		standing, placed, mine, err := self.standingWithLock(verified, held)
 		switch {
-		case err != nil, standing == evsPinStale:
 		case placed, held == nil, verified.Gap:
-			// a gap head keeps its own chain alone (keepChainsWithLock), its walk being evs's word
-			keep = true
+			// kept where something the store held placed the walk or no pin stood; a gap head keeps its own chain alone
+			// (keepChainsWithLock), its walk being evs's word
+			change.keepChains(verified, false)
 		case standing == evsPinAbove:
-			// a reader's own start above the pin that nothing places: the pin moves onto it as Raise moves one
-			keep, drop = true, true
+			// a reader's own start above the pin that nothing places: the pin moves onto it as Raise moves one, and what
+			// was kept of the history it moves off goes first
+			change.keepChains(verified, true)
+		}
+		if standing == evsPinAbove {
+			change.raisePin(pin)
+		}
+		return nil
+	})
+	if err != nil {
+		if mine == nil {
+			standing = 0
 		}
 		return standing, mine, err
-	}()
-	if err != nil || standing == evsPinStale {
-		return standing, mine, err
-	}
-	if standing == evsPinAbove {
-		err := self.updateWithWriteLock(pin.RepoId, func(state *evsRepoState) error {
-			raised := pin.clone()
-			if held := state.refIdPins[pin.RefId]; held != nil {
-				if raised.VerifiedSince.IsZero() {
-					raised.VerifiedSince = held.VerifiedSince
-				}
-				if raised.Loss == nil {
-					raised.Loss = held.Loss
-				}
-				if raised.GroupId == (Id{}) {
-					raised.GroupId = held.GroupId
-				}
-			}
-			state.refIdPins[pin.RefId] = raised
-			return nil
-		})
-		if err != nil {
-			return 0, nil, err
-		}
-	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if drop {
-		delete(self.refChains, evsRefKey{repoId: verified.RepoId, refId: verified.RefId})
-	}
-	if keep {
-		self.keepChainsWithLock(verified)
 	}
 	return standing, nil, nil
 }
@@ -889,49 +1058,20 @@ func (self *EvsPinStore) keepChainsWithLock(verified *EvsVerifiedHead) {
 // header). The records are durable first. The pin keeps the group and gap mark held, and the same head again keeps
 // the loss already held.
 func (self *EvsPinStore) lowerByReseed(pin *EvsPin, incidentId []byte, at time.Time, headEpoch uint64) error {
-	if err := self.load(); err != nil {
-		return err
-	}
-	self.writeLock.Lock()
-	defer self.writeLock.Unlock()
-	reads, changed := func() (map[evsReadKey]*EvsReadRecord, bool) {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		reads := map[evsReadKey]*EvsReadRecord{}
-		changed := false
+	return self.change(func(change *evsPinChange) error {
+		// the records are first in the batch, so a store that keeps no batch whole has them durable first
 		for key, record := range self.repoWithLock(pin.RepoId).reads {
 			if key.refId != pin.RefId {
-				reads[key] = record
 				continue
 			}
-			lowered := evsReseedReadRecord(record, pin, headEpoch)
-			if lowered != record {
-				changed = true
-			}
-			if lowered != nil {
-				reads[key] = lowered
+			if lowered := evsReseedReadRecord(record, pin, headEpoch); lowered == nil {
+				change.removeRead(pin.RepoId, key)
+			} else if lowered != record {
+				change.setRead(pin.RepoId, lowered)
 			}
 		}
-		return reads, changed
-	}()
-	if changed {
-		if err := self.writeReadsWithWriteLock(pin.RepoId, reads); err != nil {
-			return err
-		}
-	}
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		if changed {
-			self.repoWithLock(pin.RepoId).reads = reads
-		}
-		key := evsRefKey{repoId: pin.RepoId, refId: pin.RefId}
-		self.refReseedCounts[key] += 1
-		// what raises kept is of the history the incident lost, above the re-seeded head or not
-		delete(self.refChains, key)
-	}()
-	return self.updateWithWriteLock(pin.RepoId, func(state *evsRepoState) error {
-		held := state.refIdPins[pin.RefId]
+		change.reseeded = &evsRefKey{repoId: pin.RepoId, refId: pin.RefId}
+		held := change.pin(pin.RepoId, pin.RefId)
 		lowered := pin.clone()
 		if held != nil {
 			if pin.Version < held.Version {
@@ -947,7 +1087,7 @@ func (self *EvsPinStore) lowerByReseed(pin *EvsPin, incidentId []byte, at time.T
 				lowered.VerifiedSince = held.VerifiedSince
 			}
 		}
-		state.refIdPins[pin.RefId] = lowered
+		change.setPin(lowered)
 		return nil
 	})
 }
@@ -993,69 +1133,453 @@ func (self *EvsPinStore) reseedCount(repoId Id, refId Id) uint64 {
 
 // Drops every pin and read record of a repo, as a shred does (§11.12).
 func (self *EvsPinStore) Forget(repoId Id) error {
-	if err := self.load(); err != nil {
-		return err
+	for {
+		batch := NewSidecarStoreBatch(self.store)
+		if err := self.load(); err != nil {
+			return err
+		}
+		err := func() error {
+			self.writeLock.Lock()
+			defer self.writeLock.Unlock()
+			pins, reads := func() (*storeDocument, *storeDocument) {
+				self.stateLock.Lock()
+				defer self.stateLock.Unlock()
+				state := self.repoWithLock(repoId)
+				return state.pinsDocument, state.readsDocument
+			}()
+			pins.remove(batch, self.store)
+			reads.remove(batch, self.store)
+			if err := batch.Commit(); err != nil {
+				return err
+			}
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			for _, record := range self.repoIdRepos[repoId].reads {
+				self.readOrder.Remove(record.element)
+			}
+			delete(self.repoIdRepos, repoId)
+			for key := range self.refChains {
+				if key.repoId == repoId {
+					delete(self.refChains, key)
+				}
+			}
+			return nil
+		}()
+		if errors.Is(err, ErrSidecarStoreBatchStale) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		// the paths the log still holds go with the files
+		return CheckpointSidecarStore(self.store)
 	}
+}
+
+// One change of the store as change's caller makes it: pins and records to set, records to take out, and what it was
+// judged by. Its calls are made under stateLock, and what they set is not in memory yet.
+type evsPinChange struct {
+	store *EvsPinStore
+	repos map[Id]*evsRepoChange
+	// how many records the change leaves beside those there are, and the records it uses, in order
+	readDelta int
+	used      []evsReadUse
+	// the appends of the pins and records it read, which the caller's answer rests on
+	appended []*SidecarStoreCommit
+	// a verified EvsReseed's ref
+	reseeded *evsRefKey
+	// the head whose walk's chains are kept, and whether what was kept goes first
+	verified   *EvsVerifiedHead
+	dropChains bool
+}
+
+// One repo's part of a change.
+type evsRepoChange struct {
+	pins map[Id]*EvsPin
+	// nil for a record taken out
+	reads map[evsReadKey]*EvsReadRecord
+}
+
+// A record a read used, and when.
+type evsReadUse struct {
+	repoId Id
+	key    evsReadKey
+	at     time.Time
+}
+
+// The repo's part, made at its first use.
+func (self *evsPinChange) repo(repoId Id) *evsRepoChange {
+	repo := self.repos[repoId]
+	if repo == nil {
+		repo = &evsRepoChange{pins: map[Id]*EvsPin{}, reads: map[evsReadKey]*EvsReadRecord{}}
+		self.repos[repoId] = repo
+	}
+	return repo
+}
+
+// The ref's pin with the change made, nil for none.
+func (self *evsPinChange) pin(repoId Id, refId Id) *EvsPin {
+	if pin := self.repo(repoId).pins[refId]; pin != nil {
+		return pin
+	}
+	pin := self.store.repoWithLock(repoId).refIdPins[refId]
+	if pin != nil && pin.appended != nil {
+		self.appended = append(self.appended, pin.appended)
+	}
+	return pin
+}
+
+// Sets a pin, or only the time of one that says the same.
+func (self *evsPinChange) setPin(pin *EvsPin) {
+	if held := self.pin(pin.RepoId, pin.RefId); held != nil && held.says(pin) {
+		held.PinnedAt = pin.PinnedAt
+		return
+	}
+	self.repo(pin.RepoId).pins[pin.RefId] = pin
+}
+
+// Sets a pin over the one held, keeping of it the gap mark, loss and group the raise does not carry.
+func (self *evsPinChange) raisePin(pin *EvsPin) {
+	raised := pin.clone()
+	if held := self.pin(pin.RepoId, pin.RefId); held != nil {
+		if raised.VerifiedSince.IsZero() {
+			raised.VerifiedSince = held.VerifiedSince
+		}
+		if raised.Loss == nil {
+			raised.Loss = held.Loss
+		}
+		if raised.GroupId == (Id{}) {
+			raised.GroupId = held.GroupId
+		}
+	}
+	self.setPin(raised)
+}
+
+// Keeps a head's walk's chains once the change is in memory.
+func (self *evsPinChange) keepChains(verified *EvsVerifiedHead, dropsKept bool) {
+	self.verified, self.dropChains = verified, dropsKept
+}
+
+// The path's record with the change made, nil for none.
+func (self *evsPinChange) read(repoId Id, key evsReadKey) *EvsReadRecord {
+	if record, ok := self.repo(repoId).reads[key]; ok {
+		return record
+	}
+	record := self.store.repoWithLock(repoId).reads[key]
+	if record != nil && record.appended != nil {
+		self.appended = append(self.appended, record.appended)
+	}
+	return record
+}
+
+// Sets a record.
+func (self *evsPinChange) setRead(repoId Id, record *EvsReadRecord) {
+	key := evsReadKey{refId: record.RefId, path: record.Path}
+	if self.read(repoId, key) == nil {
+		self.readDelta += 1
+	}
+	self.repo(repoId).reads[key] = record
+}
+
+// Takes a record out.
+func (self *evsPinChange) removeRead(repoId Id, key evsReadKey) {
+	if self.read(repoId, key) != nil {
+		self.readDelta -= 1
+	}
+	self.repo(repoId).reads[key] = nil
+}
+
+// Notes a record as used at, the newest of all.
+func (self *evsPinChange) useRead(repoId Id, key evsReadKey, at time.Time) {
+	self.used = append(self.used, evsReadUse{repoId: repoId, key: key, at: at})
+}
+
+// Takes the least recently used records out past the bound: those the change does not use first, then its own in the
+// order it used them.
+func (self *evsPinChange) evictReads() {
+	excess := self.store.readOrder.Len() + self.readDelta - self.store.settings.HeadReadRecordCount
+	if excess <= 0 {
+		return
+	}
+	isUsed := map[Id]map[evsReadKey]bool{}
+	for _, use := range self.used {
+		if isUsed[use.repoId] == nil {
+			isUsed[use.repoId] = map[evsReadKey]bool{}
+		}
+		isUsed[use.repoId][use.key] = true
+	}
+	for element := self.store.readOrder.Front(); element != nil && 0 < excess; element = element.Next() {
+		record := element.Value.(*EvsReadRecord)
+		key := evsReadKey{refId: record.RefId, path: record.Path}
+		if isUsed[record.RepoId][key] || self.read(record.RepoId, key) == nil {
+			continue
+		}
+		self.removeRead(record.RepoId, key)
+		excess -= 1
+	}
+	for _, use := range self.used {
+		if excess <= 0 {
+			return
+		}
+		if self.read(use.repoId, use.key) != nil {
+			self.removeRead(use.repoId, use.key)
+			excess -= 1
+		}
+	}
+}
+
+// Makes edit's change in memory and in the files, in the order of the calls, and returns once it is durable, or, where
+// it changes nothing, once what it read is. edit runs under stateLock on the state as it stands, and again should a
+// sync that failed meanwhile have taken some of that back. A refusal changes nothing.
+func (self *EvsPinStore) change(edit func(change *evsPinChange) error) error {
+	for {
+		batch := NewSidecarStoreBatch(self.store)
+		if err := self.load(); err != nil {
+			return err
+		}
+		change, commit, err := self.appendChange(batch, edit)
+		if errors.Is(err, ErrSidecarStoreBatchStale) || waitEvsAppends(change.appended) != nil {
+			// what it was judged by is gone, and its own append with it
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if err := commit.Wait(); err != nil {
+			// memory is read from the files again, now rather than at the next call: some readers take it as it is
+			return errors.Join(err, self.load())
+		}
+		self.settleChange(change, commit)
+		return nil
+	}
+}
+
+// Judges and appends a change, and takes it into memory, all under writeLock. The change is answered with a refusal too.
+func (self *EvsPinStore) appendChange(batch *SidecarStoreBatch, edit func(change *evsPinChange) error) (*evsPinChange, *SidecarStoreCommit, error) {
 	self.writeLock.Lock()
 	defer self.writeLock.Unlock()
-	if err := self.store.Remove(evsPinDirectory + repoId.String()); err != nil {
-		return err
+	change := &evsPinChange{store: self, repos: map[Id]*evsRepoChange{}}
+	if err := func() error {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return edit(change)
+	}(); err != nil {
+		return change, nil, err
 	}
-	if err := self.store.Remove(evsReadDirectory + repoId.String()); err != nil {
-		return err
+	documents := map[**storeDocument]*storeDocument{}
+	for repoId, repo := range change.repos {
+		if len(repo.pins) == 0 && len(repo.reads) == 0 {
+			continue
+		}
+		state := func() *evsRepoState {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			return self.repoWithLock(repoId)
+		}()
+		if len(repo.reads) != 0 {
+			next, err := self.putReads(batch, state, repo.reads)
+			if err != nil {
+				return change, nil, err
+			}
+			documents[&state.readsDocument] = next
+		}
+		if len(repo.pins) != 0 {
+			next, err := self.putPins(batch, state, repo.pins)
+			if err != nil {
+				return change, nil, err
+			}
+			documents[&state.pinsDocument] = next
+		}
+	}
+	commit, err := batch.Append()
+	if err != nil {
+		return change, nil, err
+	}
+	for document, next := range documents {
+		*document = next
+		keepStoreDocumentFold(self.store, next, self.fold)
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	delete(self.repoIdRepos, repoId)
-	for key := range self.refChains {
-		if key.repoId == repoId {
-			delete(self.refChains, key)
-		}
-	}
-	return nil
+	self.installWithLock(change, commit)
+	return change, commit, nil
 }
 
-// Runs change on a copy of one repo's pins and writes them, swapping the copy in only once the file is durable.
-func (self *EvsPinStore) update(repoId Id, change func(state *evsRepoState) error) error {
-	if err := self.load(); err != nil {
-		return err
-	}
-	self.writeLock.Lock()
-	defer self.writeLock.Unlock()
-	return self.updateWithWriteLock(repoId, change)
-}
-
-// update, under writeLock, the store loaded.
-func (self *EvsPinStore) updateWithWriteLock(repoId Id, change func(state *evsRepoState) error) error {
-	copied := func() *evsRepoState {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
+// Takes an appended change into memory.
+func (self *EvsPinStore) installWithLock(change *evsPinChange, commit *SidecarStoreCommit) {
+	for repoId, repo := range change.repos {
 		state := self.repoWithLock(repoId)
-		copied := &evsRepoState{refIdPins: map[Id]*EvsPin{}, reads: state.reads}
-		for refId, pin := range state.refIdPins {
-			copied.refIdPins[refId] = pin
+		for refId, pin := range repo.pins {
+			pin.appended = commit
+			if held := state.refIdPins[refId]; held != nil {
+				pin.before = held
+				if held.appended != nil {
+					pin.before = held.before
+				}
+			}
+			state.refIdPins[refId] = pin
 		}
-		return copied
-	}()
-	if err := change(copied); err != nil {
-		return err
+		for key, record := range repo.reads {
+			held := state.reads[key]
+			if record == nil {
+				if held != nil {
+					self.readOrder.Remove(held.element)
+					delete(state.reads, key)
+				}
+				continue
+			}
+			record.appended = commit
+			if held != nil {
+				record.element = held.element
+				record.element.Value = record
+			} else {
+				record.element = self.readOrder.PushBack(record)
+			}
+			state.reads[key] = record
+		}
 	}
+	for _, use := range change.used {
+		if record := self.repoWithLock(use.repoId).reads[use.key]; record != nil {
+			record.UsedAt = use.at
+			self.readOrder.MoveToBack(record.element)
+		}
+	}
+	if change.reseeded != nil {
+		self.refReseedCounts[*change.reseeded] += 1
+		// what raises kept is of the history the incident lost, above the re-seeded head or not
+		delete(self.refChains, *change.reseeded)
+	}
+	if change.verified != nil {
+		if change.dropChains {
+			delete(self.refChains, evsRefKey{repoId: change.verified.RepoId, refId: change.verified.RefId})
+		}
+		self.keepChainsWithLock(change.verified)
+	}
+}
+
+// Marks what a change set as durable, where nothing has replaced it since.
+func (self *EvsPinStore) settleChange(change *evsPinChange, commit *SidecarStoreCommit) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, repo := range change.repos {
+		for _, pin := range repo.pins {
+			pin.appended, pin.before = nil, nil
+		}
+		for _, record := range repo.reads {
+			if record != nil {
+				record.appended = nil
+			}
+		}
+	}
+}
+
+// Puts a repo's changed pins in batch; under writeLock.
+func (self *EvsPinStore) putPins(batch *SidecarStoreBatch, state *evsRepoState, changed map[Id]*EvsPin) (*storeDocument, error) {
+	change := &evsPinsChange{Set: evsPinRecordsOf(changed)}
+	encoded, err := json.Marshal(change)
+	if err != nil {
+		return nil, err
+	}
+	return state.pinsDocument.put(batch, self.store, encoded, func() ([]byte, error) {
+		pins := maps.Clone(state.refIdPins)
+		maps.Copy(pins, changed)
+		return json.Marshal(evsPinRecordsOf(pins))
+	})
+}
+
+// The stored form of pins, by ref.
+func evsPinRecordsOf(pins map[Id]*EvsPin) []*evsPinRecord {
 	records := []*evsPinRecord{}
-	for _, pin := range copied.refIdPins {
+	for _, pin := range pins {
 		records = append(records, evsPinRecordOf(pin))
 	}
 	slices.SortFunc(records, func(a *evsPinRecord, b *evsPinRecord) int { return strings.Compare(a.RefId, b.RefId) })
-	data, err := json.Marshal(records)
+	return records
+}
+
+// Puts a repo's changed read records in batch, nil for one taken out; under writeLock.
+func (self *EvsPinStore) putReads(batch *SidecarStoreBatch, state *evsRepoState, changed map[evsReadKey]*EvsReadRecord) (*storeDocument, error) {
+	change := &evsReadsChange{Set: evsReadRecordRecordsOf(changed)}
+	for key, record := range changed {
+		if record == nil {
+			change.Remove = append(change.Remove, &evsReadRemoval{RefId: key.refId.String(), Path: key.path})
+		}
+	}
+	encoded, err := json.Marshal(change)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if err := self.writeFile(evsPinDirectory+repoId.String(), data); err != nil {
-		return err
+	return state.readsDocument.put(batch, self.store, encoded, func() ([]byte, error) {
+		reads := maps.Clone(state.reads)
+		maps.Copy(reads, changed)
+		return json.Marshal(evsReadRecordRecordsOf(reads))
+	})
+}
+
+// The stored form of the read records there are, by ref and path.
+func evsReadRecordRecordsOf(reads map[evsReadKey]*EvsReadRecord) []*evsReadRecordRecord {
+	records := []*evsReadRecordRecord{}
+	for _, record := range reads {
+		if record != nil {
+			records = append(records, evsReadRecordRecordOf(record))
+		}
 	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.repoWithLock(repoId).refIdPins = copied.refIdPins
-	return nil
+	slices.SortFunc(records, func(a *evsReadRecordRecord, b *evsReadRecordRecord) int {
+		if c := strings.Compare(a.RefId, b.RefId); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Path, b.Path)
+	})
+	return records
+}
+
+// Writes every repo's file that has changes whole, as an older version reads it (state_document.go).
+func (self *EvsPinStore) fold() error {
+	for {
+		batch := NewSidecarStoreBatch(self.store)
+		if err := self.load(); err != nil {
+			return err
+		}
+		commit, err := self.appendFold(batch)
+		if errors.Is(err, ErrSidecarStoreBatchStale) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		return commit.Wait()
+	}
+}
+
+// Appends every file that has changes, whole.
+func (self *EvsPinStore) appendFold(batch *SidecarStoreBatch) (*SidecarStoreCommit, error) {
+	self.writeLock.Lock()
+	defer self.writeLock.Unlock()
+	documents := map[**storeDocument]*storeDocument{}
+	for _, state := range self.repoIdRepos {
+		if state.pinsDocument.hasChanges() {
+			content, err := json.Marshal(evsPinRecordsOf(state.refIdPins))
+			if err != nil {
+				return nil, err
+			}
+			documents[&state.pinsDocument] = state.pinsDocument.putWhole(batch, self.store, content)
+		}
+		if state.readsDocument.hasChanges() {
+			content, err := json.Marshal(evsReadRecordRecordsOf(state.reads))
+			if err != nil {
+				return nil, err
+			}
+			documents[&state.readsDocument] = state.readsDocument.putWhole(batch, self.store, content)
+		}
+	}
+	commit, err := batch.Append()
+	if err != nil {
+		return nil, err
+	}
+	for document, next := range documents {
+		*document = next
+	}
+	return commit, nil
 }
 
 // Every pin, from memory alone: none before the store has loaded, so a caller that must not block or do I/O, as
@@ -1072,7 +1596,13 @@ func (self *EvsPinStore) loadedPins() []*EvsPin {
 	pins := []*EvsPin{}
 	for _, state := range self.repoIdRepos {
 		for _, pin := range state.refIdPins {
-			pins = append(pins, pin.clone())
+			if pin.appended != nil {
+				// not durable yet, and this may not wait: the one before it
+				pin = pin.before
+			}
+			if pin != nil {
+				pins = append(pins, pin.clone())
+			}
 		}
 	}
 	slices.SortFunc(pins, func(a *EvsPin, b *EvsPin) int {
@@ -1086,125 +1616,79 @@ func (self *EvsPinStore) loadedPins() []*EvsPin {
 
 // The read record of one path, false when none is held.
 func (self *EvsPinStore) ReadRecord(repoId Id, refId Id, path string) (*EvsReadRecord, bool, error) {
-	if err := self.load(); err != nil {
-		return nil, false, err
-	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	state := self.repoIdRepos[repoId]
-	if state == nil {
-		return nil, false, nil
-	}
-	record := state.reads[evsReadKey{refId: refId, path: path}]
-	if record == nil {
-		return nil, false, nil
-	}
-	copied := *record
-	return &copied, true, nil
+	var found *EvsReadRecord
+	err := self.look(func() []*SidecarStoreCommit {
+		found = nil
+		state := self.repoIdRepos[repoId]
+		if state == nil {
+			return nil
+		}
+		record := state.reads[evsReadKey{refId: refId, path: path}]
+		if record == nil {
+			return nil
+		}
+		copied := *record
+		copied.element, copied.appended = nil, nil
+		found = &copied
+		return []*SidecarStoreCommit{record.appended}
+	})
+	return found, found != nil && err == nil, err
 }
 
 // Raises the read records of one repo's reads, each to its entry version, with that entry's commit version, and pin,
-// its floor to the lower of the two, and evicts the network's least recently used past HeadReadRecordCount. A record
-// never falls: an older entry is the caller's refusal, which it makes before calling this, unless another read raised
-// the record past it meanwhile, which keeps the newer entry and pin. A record pinned above its ref's pin raises
-// nothing: a verified EvsReseed lowered the pin after the read pinned a head of the history the incident lost, and a
-// record of it would hold that history's entry over the re-seeded one (QD-816).
+// its floor to the lower of the two, and evicts the network's least recently used past HeadReadRecordCount. One that
+// would say what it says already is only used again, in memory. A record never falls: an older entry is the caller's
+// refusal, which it makes before calling this, unless another read raised the record past it meanwhile, which keeps
+// the newer entry and pin. A record pinned above its ref's pin raises nothing: a verified EvsReseed lowered the pin
+// after the read pinned a head of the history the incident lost, and a record of it would hold that history's entry
+// over the re-seeded one (QD-816).
 func (self *EvsPinStore) RaiseReadRecords(repoId Id, records []*EvsReadRecord) error {
 	if len(records) == 0 {
 		return nil
 	}
-	if err := self.load(); err != nil {
-		return err
-	}
-	self.writeLock.Lock()
-	defer self.writeLock.Unlock()
-	// what changes: this repo's records, and any repo an eviction reaches
-	changed := map[Id]map[evsReadKey]*EvsReadRecord{}
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		copyOf := func(repoId Id) map[evsReadKey]*EvsReadRecord {
-			if reads, ok := changed[repoId]; ok {
-				return reads
-			}
-			reads := map[evsReadKey]*EvsReadRecord{}
-			for key, record := range self.repoWithLock(repoId).reads {
-				reads[key] = record
-			}
-			changed[repoId] = reads
-			return reads
-		}
-		reads := copyOf(repoId)
-		refIdPins := self.repoWithLock(repoId).refIdPins
+	return self.change(func(change *evsPinChange) error {
 		for _, record := range records {
-			if pin := refIdPins[record.RefId]; pin != nil && pin.Version < record.PinVersion {
+			if pin := change.pin(repoId, record.RefId); pin != nil && pin.Version < record.PinVersion {
 				continue
 			}
 			key := evsReadKey{refId: record.RefId, path: record.Path}
 			raised := *record
-			raised.RepoId = repoId
-			if held := reads[key]; held != nil {
-				switch {
-				case raised.CommitVersion != 0 && held.CommitVersion != 0:
-					// where each committed orders them, a directory's merged deltas among them (see the file header)
-					if raised.CommitVersion < held.CommitVersion {
-						raised.EntryVersion, raised.CommitVersion = held.EntryVersion, held.CommitVersion
-					}
-				case raised.EntryVersion < held.EntryVersion:
-					raised.EntryVersion, raised.CommitVersion = held.EntryVersion, held.CommitVersion
-				case raised.EntryVersion == held.EntryVersion && held.CommitVersion != 0:
-					// an entry version commits once, and the first read of it knew its commit as well as any later one
-					raised.CommitVersion = held.CommitVersion
-				}
-				if raised.PinVersion < held.PinVersion {
-					raised.PinVersion, raised.PinChain, raised.PinEpoch = held.PinVersion, held.PinChain, held.PinEpoch
-				}
-				raised.Floor = evsLowerFloor(raised.Floor, held.Floor)
-				// what the reader believes moves only through NoteAccepted
-				raised.Accepted, raised.IgnoredThrough = held.Accepted, held.IgnoredThrough
-				if raised.PinVersion == held.PinVersion && raised.EntryVersion == held.EntryVersion {
-					raised.search = held.search
-				}
-			} else {
+			raised.RepoId, raised.element, raised.appended = repoId, nil, nil
+			held := change.read(repoId, key)
+			change.useRead(repoId, key, record.UsedAt)
+			if held == nil {
 				raised.Accepted, raised.IgnoredThrough = nil, 0
+				change.setRead(repoId, &raised)
+				continue
 			}
-			reads[key] = &raised
-		}
-		// least recently used out, across the network
-		type located struct {
-			repoId Id
-			key    evsReadKey
-			usedAt time.Time
-		}
-		all := []located{}
-		for stateRepoId, state := range self.repoIdRepos {
-			stateReads := state.reads
-			if reads, ok := changed[stateRepoId]; ok {
-				stateReads = reads
+			switch {
+			case raised.CommitVersion != 0 && held.CommitVersion != 0:
+				// where each committed orders them, a directory's merged deltas among them (see the file header)
+				if raised.CommitVersion < held.CommitVersion {
+					raised.EntryVersion, raised.CommitVersion = held.EntryVersion, held.CommitVersion
+				}
+			case raised.EntryVersion < held.EntryVersion:
+				raised.EntryVersion, raised.CommitVersion = held.EntryVersion, held.CommitVersion
+			case raised.EntryVersion == held.EntryVersion && held.CommitVersion != 0:
+				// an entry version commits once, and the first read of it knew its commit as well as any later one
+				raised.CommitVersion = held.CommitVersion
 			}
-			for key, record := range stateReads {
-				all = append(all, located{repoId: stateRepoId, key: key, usedAt: record.UsedAt})
+			if raised.PinVersion < held.PinVersion {
+				raised.PinVersion, raised.PinChain, raised.PinEpoch = held.PinVersion, held.PinChain, held.PinEpoch
+			}
+			raised.Floor = evsLowerFloor(raised.Floor, held.Floor)
+			// what the reader believes moves only through NoteAccepted
+			raised.Accepted, raised.IgnoredThrough = held.Accepted, held.IgnoredThrough
+			if raised.PinVersion == held.PinVersion && raised.EntryVersion == held.EntryVersion {
+				raised.search = held.search
+			}
+			if !raised.says(held) {
+				change.setRead(repoId, &raised)
 			}
 		}
-		excess := len(all) - self.settings.HeadReadRecordCount
-		if 0 < excess {
-			slices.SortFunc(all, func(a located, b located) int { return a.usedAt.Compare(b.usedAt) })
-			for _, evicted := range all[:excess] {
-				delete(copyOf(evicted.repoId), evicted.key)
-			}
-		}
-	}()
-	for changedRepoId, reads := range changed {
-		if err := self.writeReadsWithWriteLock(changedRepoId, reads); err != nil {
-			return err
-		}
-	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	for changedRepoId, reads := range changed {
-		self.repoWithLock(changedRepoId).reads = reads
-	}
-	return nil
+		change.evictReads()
+		return nil
+	})
 }
 
 // Drops the read records a read loaded, each only while the store holds it as loaded, at the same entry version and
@@ -1215,45 +1699,16 @@ func (self *EvsPinStore) DropReadRecords(repoId Id, records []*EvsReadRecord) er
 	if len(records) == 0 {
 		return nil
 	}
-	if err := self.load(); err != nil {
-		return err
-	}
-	self.writeLock.Lock()
-	defer self.writeLock.Unlock()
-	reads := func() map[evsReadKey]*EvsReadRecord {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		state := self.repoIdRepos[repoId]
-		if state == nil {
-			return nil
-		}
-		var reads map[evsReadKey]*EvsReadRecord
+	return self.change(func(change *evsPinChange) error {
 		for _, record := range records {
 			key := evsReadKey{refId: record.RefId, path: record.Path}
-			held := state.reads[key]
-			if held == nil || held.EntryVersion != record.EntryVersion || held.PinVersion != record.PinVersion {
-				continue
+			held := change.read(repoId, key)
+			if held != nil && held.EntryVersion == record.EntryVersion && held.PinVersion == record.PinVersion {
+				change.removeRead(repoId, key)
 			}
-			if reads == nil {
-				reads = map[evsReadKey]*EvsReadRecord{}
-				for readKey, read := range state.reads {
-					reads[readKey] = read
-				}
-			}
-			delete(reads, key)
 		}
-		return reads
-	}()
-	if reads == nil {
 		return nil
-	}
-	if err := self.writeReadsWithWriteLock(repoId, reads); err != nil {
-		return err
-	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.repoWithLock(repoId).reads = reads
-	return nil
+	})
 }
 
 // Sets what a reader of a ruled repo believes of one path (DESIGN-DETAILS 16.2.5): the version it accepts and the
@@ -1261,29 +1716,10 @@ func (self *EvsPinStore) DropReadRecords(repoId Id, records []*EvsReadRecord) er
 // that holds a record takes it: the record's entry, pin, floor and epoch are a verified read's, which this never
 // moves, and a path with none is walked again at its next read.
 func (self *EvsPinStore) NoteAccepted(repoId Id, refId Id, path string, accepted *EvsReadAccepted, ignoredThrough uint64) error {
-	if err := self.load(); err != nil {
-		return err
-	}
-	self.writeLock.Lock()
-	defer self.writeLock.Unlock()
-	key := evsReadKey{refId: refId, path: path}
-	reads := func() map[evsReadKey]*EvsReadRecord {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		state := self.repoIdRepos[repoId]
-		if state == nil || state.reads[key] == nil {
+	return self.change(func(change *evsPinChange) error {
+		held := change.read(repoId, evsReadKey{refId: refId, path: path})
+		if held == nil || accepted == nil && held.Accepted == nil {
 			return nil
-		}
-		held := state.reads[key]
-		if accepted == nil && held.Accepted == nil {
-			return nil
-		}
-		if accepted != nil && held.Accepted != nil && *accepted == *held.Accepted && held.IgnoredThrough == ignoredThrough {
-			return nil
-		}
-		reads := map[evsReadKey]*EvsReadRecord{}
-		for readKey, record := range state.reads {
-			reads[readKey] = record
 		}
 		noted := *held
 		noted.Accepted, noted.IgnoredThrough = nil, 0
@@ -1291,58 +1727,9 @@ func (self *EvsPinStore) NoteAccepted(repoId Id, refId Id, path string, accepted
 			copied := *accepted
 			noted.Accepted, noted.IgnoredThrough = &copied, ignoredThrough
 		}
-		reads[key] = &noted
-		return reads
-	}()
-	if reads == nil {
+		if !noted.says(held) {
+			change.setRead(repoId, &noted)
+		}
 		return nil
-	}
-	if err := self.writeReadsWithWriteLock(repoId, reads); err != nil {
-		return err
-	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.repoWithLock(repoId).reads = reads
-	return nil
-}
-
-// Writes one repo's read records whole, under writeLock.
-func (self *EvsPinStore) writeReadsWithWriteLock(repoId Id, reads map[evsReadKey]*EvsReadRecord) error {
-	stored := []*evsReadRecordRecord{}
-	for _, record := range reads {
-		storedRecord := &evsReadRecordRecord{
-			Search:        record.search,
-			RefId:         record.RefId.String(),
-			Path:          record.Path,
-			EntryVersion:  record.EntryVersion,
-			CommitVersion: record.CommitVersion,
-			PinVersion:    record.PinVersion,
-			UsedAtMs:      record.UsedAt.UnixMilli(),
-			Floor:         record.Floor,
-			PinEpoch:      record.PinEpoch,
-		}
-		if record.PinChain != nil {
-			storedRecord.PinChain = hex.EncodeToString(record.PinChain[:])
-		}
-		if accepted := record.Accepted; accepted != nil {
-			storedRecord.Accepted, storedRecord.IgnoredThrough = true, record.IgnoredThrough
-			storedRecord.AcceptedVersion, storedRecord.AcceptedCommit = accepted.Version, accepted.CommitVersion
-			storedRecord.AcceptedAbsent, storedRecord.IgnoredAbove = accepted.Absent, accepted.IgnoredAbove
-			if !accepted.Absent {
-				storedRecord.AcceptedPushId = accepted.PushId.String()
-			}
-		}
-		stored = append(stored, storedRecord)
-	}
-	slices.SortFunc(stored, func(a *evsReadRecordRecord, b *evsReadRecordRecord) int {
-		if c := strings.Compare(a.RefId, b.RefId); c != 0 {
-			return c
-		}
-		return strings.Compare(a.Path, b.Path)
 	})
-	data, err := json.Marshal(stored)
-	if err != nil {
-		return err
-	}
-	return self.writeFile(evsReadDirectory+repoId.String(), data)
 }

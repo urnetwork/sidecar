@@ -8,7 +8,9 @@
 //     search/parallel/<mode> at its price (WebSearchPolicy); else search_off, nothing sent
 //  2. budget    the device's own budget check holds the search's price first (WebSearchBudget, INFER's ledger), since a
 //     query the broker then refuses has reached the gateway unpaid: insufficient_quota
-//  3. pace      at most DevicePaceCount searches a DevicePaceWindow from this device: rate_limited
+//  3. pace      at most DevicePaceCount searches a DevicePaceWindow from this device, taken before the budget's hold: a
+//     search past it waits its turn, at most half of AnswerTimeout, and is then refused rate_limited (device_limit.go;
+//     DESIGN-THIRD-PASS §53.6). One refused here, at the budget or for want of a window takes no place
 //  4. egress    a session on auto egress whatever the network's egress mode (R-SRCH-4), on an exit other than the last
 //     search's where the egress offers one (WebSearchDialer): DoH through it, the policy's host dialed pinned, TLS to
 //     that host alone, so a query goes nowhere but there; no egress answers unavailable
@@ -41,7 +43,7 @@
 // payment that may have settled is never offered against a new 402, and an answer lost after it is paid for (CO-30).
 // No query, objective or result reaches a log, a metric or an error.
 //
-// Safe for concurrent use: the pace and the last exit sit under stateLock; each search keeps its own state.
+// Safe for concurrent use: the last exit sits under stateLock; each search keeps its own state.
 
 package sidecar
 
@@ -56,6 +58,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -199,9 +202,10 @@ type WebSearchClient struct {
 	rootCAs       *x509.CertPool
 	version       string
 	random        io.Reader
+	// this device's searches, DevicePaceCount a DevicePaceWindow
+	pace *DeviceLimit
 
 	stateLock sync.Mutex
-	paced     []time.Time
 	lastExit  string
 }
 
@@ -239,6 +243,8 @@ func NewWebSearchClient(args *WebSearchClientArgs) (*WebSearchClient, error) {
 		rootCAs:       args.RootCAs,
 		version:       args.Version,
 		random:        random,
+		pace: NewDeviceLimit(&DeviceLimitArgs{On: fmt.Sprintf("%d web searches a %s", settings.DevicePaceCount, settings.DevicePaceWindow),
+			MaxCount: settings.DevicePaceCount, Window: settings.DevicePaceWindow, Settings: settings.DeviceLimit, Clock: clock}),
 	}, nil
 }
 
@@ -284,25 +290,47 @@ func (self *WebSearchClient) checkQuery(query *WebSearchQuery) (string, error) {
 	return mode, nil
 }
 
-// Takes a place in the device's pace, or answers rate_limited with when one frees.
-func (self *WebSearchClient) pace() error {
-	now := self.clock.Now()
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	kept := self.paced[:0]
-	for _, at := range self.paced {
-		if now.Before(at.Add(self.settings.DevicePaceWindow)) {
-			kept = append(kept, at)
-		}
+// The call a search is part of, as the device's limits see it: ctx's, or a new one its caller ends, and whether ctx's.
+func (self *WebSearchClient) deviceCall(ctx context.Context) (*DeviceCall, bool) {
+	return deviceCallOf(ctx, &DeviceCallArgs{Timeout: self.settings.AnswerTimeout, Settings: self.settings.DeviceLimit, Clock: self.clock})
+}
+
+// Waits for a search's turn on this device, held by ctx's DeviceCall for the Search that follows, so that its caller
+// reads what may have changed meanwhile, its run's taint and counts, after the wait and not before it.
+func (self *WebSearchClient) Turn(ctx context.Context) error {
+	call, carried := self.deviceCall(ctx)
+	if !carried {
+		return errors.New("web search: a turn with no call to hold it")
 	}
-	self.paced = kept
-	if self.settings.DevicePaceCount <= len(self.paced) {
-		refusal := webSearchRefusal(WebSearchCodeRateLimited, nil, "at most %d searches a %s from this device", self.settings.DevicePaceCount, self.settings.DevicePaceWindow)
-		refusal.RetryAfter = self.paced[0].Add(self.settings.DevicePaceWindow).Sub(now)
-		return refusal
+	return self.turn(ctx, call)
+}
+
+// Takes call's place in the device's pace, where it holds none.
+func (self *WebSearchClient) turn(ctx context.Context, call *DeviceCall) error {
+	if call.holdsTurn() {
+		return nil
 	}
-	self.paced = append(self.paced, now)
+	place, err := self.pace.Take(ctx, call)
+	if err != nil {
+		return webSearchLimitRefusal(err)
+	}
+	call.tookTurn(place)
 	return nil
+}
+
+// A device limit's err as what a search answers: rate_limited with when to retry, or timeout where the search ended as
+// it waited; nil where err is of no limit.
+func webSearchLimitRefusal(err error) error {
+	limitErr, limited := deviceLimitErrorOf(err)
+	switch {
+	case !limited:
+		return nil
+	case limitErr.Err != nil:
+		return webSearchRefusal(WebSearchCodeTimeout, err, "the search ended as it waited its turn")
+	}
+	refusal := webSearchRefusal(WebSearchCodeRateLimited, err, "%s", limitErr)
+	refusal.RetryAfter = limitErr.RetryAfter
+	return refusal
 }
 
 // The last search's exit, which the next avoids where it can.
@@ -344,15 +372,44 @@ func (self *WebSearchClient) Search(ctx context.Context, query *WebSearchQuery) 
 	if err != nil {
 		return nil, err
 	}
+	call, carried := self.deviceCall(ctx)
+	if !carried {
+		ctx = call.context(ctx)
+		defer call.end()
+	}
+	if err := self.turn(ctx, call); err != nil {
+		return nil, err
+	}
+	run, err := self.prepare(ctx, query, mode)
+	if err != nil {
+		// refused before anything left
+		call.giveBack()
+		return nil, err
+	}
+	defer run.releaseFirstHold()
+	session, err := self.dialer.Session(ctx, &WebSearchSessionArgs{Egress: AclComputeEgressAuto, AvoidExit: self.avoidExit()})
+	if err != nil {
+		if refusal := webSearchLimitRefusal(err); refusal != nil {
+			return nil, refusal
+		}
+		return nil, webSearchRefusal(WebSearchCodeUnavailable, err, "no egress for the search: %v", err)
+	}
+	defer session.Close()
+	self.setLastExit(session.Exit())
+	run.session = session
+	defer run.closeConnection()
+	return run.search(ctx)
+}
+
+// query under the policy, at the catalog's price and held by the device's budget, ready to go but for its session; the
+// caller releases its first hold.
+func (self *WebSearchClient) prepare(ctx context.Context, query *WebSearchQuery, mode string) (*webSearchRun, error) {
 	line, err := self.policy.Line(ctx)
 	if err != nil {
 		return nil, err
 	}
 	price, err := self.policy.Price(ctx, WebSearchEngineParallel, mode)
 	if err != nil {
-		return nil, err
-	}
-	if err := self.pace(); err != nil {
 		return nil, err
 	}
 	body, err := json.Marshal(&webSearchBody{Objective: query.Objective, SearchQueries: query.Queries, Mode: mode})
@@ -365,17 +422,7 @@ func (self *WebSearchClient) Search(ctx context.Context, query *WebSearchQuery) 
 	if err := self.budget.Hold(ctx, holdId, query.AgentId, price.NanoUsdPerSearch); err != nil {
 		return nil, webSearchRefusal(WebSearchCodeInsufficientQuota, err, "%v", err)
 	}
-	run := &webSearchRun{client: self, query: query, mode: mode, line: line, price: price, body: body, firstHold: &holdId}
-	defer run.releaseFirstHold()
-	session, err := self.dialer.Session(ctx, &WebSearchSessionArgs{Egress: AclComputeEgressAuto, AvoidExit: self.avoidExit()})
-	if err != nil {
-		return nil, webSearchRefusal(WebSearchCodeUnavailable, err, "no egress for the search: %v", err)
-	}
-	defer session.Close()
-	self.setLastExit(session.Exit())
-	run.session = session
-	defer run.closeConnection()
-	return run.search(ctx)
+	return &webSearchRun{client: self, query: query, mode: mode, line: line, price: price, body: body, firstHold: &holdId}, nil
 }
 
 // One search's state.

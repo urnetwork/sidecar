@@ -221,7 +221,7 @@ func (self *Harness) RunCard(ctx context.Context, agentId, runId Id) (*HarnessRu
 	card.Reviewed = state.reviewed
 	state.lock.Unlock()
 	if card.Clock.Revision == 0 {
-		return nil, errors.New("the agent has not started a prompt")
+		return nil, ErrHarnessNotPrompted
 	}
 	card.Clock.phaseAt(card.At, self.settings.Deadline)
 	card.Fit = agent.deadlineFit(card.At)

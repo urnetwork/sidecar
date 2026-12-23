@@ -26,9 +26,8 @@
 //	         replay state passes its own version; a fetch that fails there leaves the push committed, said in the
 //	         result, and the next fetch catches up
 //
-// The walks read every commit the refs reach, once a push, and keep the graph in memory for the push: a date-ordered
-// walk that stops early, as git's does, is not built (incomplete). A tag's push (GIT-M14-01) and a deletion are not
-// built here: Push takes a branch.
+// Each walk stops near the first commits both its sides reach (git_history_walk.go), and what a push's walks read is
+// kept in memory for the push. A tag's push (GIT-M14-01) and a deletion are not built here: Push takes a branch.
 //
 // A GitRepository is one command's: not safe for concurrent use.
 
@@ -36,6 +35,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -243,10 +243,7 @@ func (self *GitRepository) push(ctx context.Context, args *GitPushArgs, refetch 
 			coreArgs.Base = head.Head.GetBase()
 		}
 	}
-	state, err := newGitReplaySourceState(ctx, source, states)
-	if err != nil {
-		return nil, err
-	}
+	state := newGitReplaySourceState(source, states)
 	coreArgs.Source, coreArgs.State = source, state
 	journal := self.journal()
 	publishCtx, err := self.evs.container.publication(ctx, refId, states, coreArgs, journal)
@@ -342,22 +339,23 @@ func gitShortHex(oid EvsGitOid) string {
 }
 
 // The bundled git's gitPublishSource: the store's objects, and its history walked here against the refs the worktree's
-// fetches replayed, each commit's parents read once a push.
+// fetches replayed, each commit read once a push.
 type gitPushSource struct {
 	store   *GitObjectStore
-	parents map[EvsGitOid][]EvsGitOid
-	// what each walked tip reaches, it included, kept for the push
-	closures map[EvsGitOid]map[EvsGitOid]bool
+	commits map[EvsGitOid]gitPushCommit
 	// each tip peeled to its commit
 	peeled map[EvsGitOid]EvsGitOid
 }
 
+// What a push's walks keep of a commit.
+type gitPushCommit struct {
+	parents []EvsGitOid
+	time    int64
+}
+
 // A source over the store.
 func newGitPushSource(store *GitObjectStore) *gitPushSource {
-	return &gitPushSource{
-		store: store, parents: map[EvsGitOid][]EvsGitOid{}, closures: map[EvsGitOid]map[EvsGitOid]bool{},
-		peeled: map[EvsGitOid]EvsGitOid{},
-	}
+	return &gitPushSource{store: store, commits: map[EvsGitOid]gitPushCommit{}, peeled: map[EvsGitOid]EvsGitOid{}}
 }
 
 // See EvsGitObjectSource.
@@ -371,17 +369,31 @@ func (self *gitPushSource) CopyBlob(ctx context.Context, oid EvsGitOid, out io.W
 	return self.store.CopyBlob(ctx, oid, out)
 }
 
+// See gitHistorySource.
+func (self *gitPushSource) historyCommit(ctx context.Context, oid EvsGitOid) ([]EvsGitOid, int64, error) {
+	commit, ok := self.commits[oid]
+	if !ok {
+		parents, seconds, held, err := self.store.graphHistory(oid)
+		if err != nil {
+			return nil, 0, err
+		}
+		commit = gitPushCommit{parents: parents, time: seconds}
+		if !held {
+			view, err := self.store.ReadCommit(ctx, oid)
+			if err != nil {
+				return nil, 0, err
+			}
+			commit = gitPushCommit{parents: view.ParentOids, time: gitHistoryTime(view)}
+		}
+		self.commits[oid] = commit
+	}
+	return commit.parents, commit.time, nil
+}
+
 // A commit's parents, read once.
 func (self *gitPushSource) parentsOf(ctx context.Context, oid EvsGitOid) ([]EvsGitOid, error) {
-	if parents, ok := self.parents[oid]; ok {
-		return parents, nil
-	}
-	view, err := self.store.ReadCommit(ctx, oid)
-	if err != nil {
-		return nil, err
-	}
-	self.parents[oid] = view.ParentOids
-	return view.ParentOids, nil
+	parents, _, err := self.historyCommit(ctx, oid)
+	return parents, err
 }
 
 // The commit a tip names, an annotated tag peeled.
@@ -397,86 +409,43 @@ func (self *gitPushSource) peel(ctx context.Context, oid EvsGitOid) (EvsGitOid, 
 	return peeled, nil
 }
 
-// Every commit tip reaches, it included, kept for the push.
-func (self *gitPushSource) closure(ctx context.Context, tip EvsGitOid) (map[EvsGitOid]bool, error) {
-	if reached, ok := self.closures[tip]; ok {
-		return reached, nil
-	}
-	reached := map[EvsGitOid]bool{}
-	stack := []EvsGitOid{tip}
-	for 0 < len(stack) {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		oid := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		if reached[oid] {
-			continue
-		}
-		if held, ok := self.closures[oid]; ok && oid != tip {
-			// a commit whose own closure is kept already brings all of it
-			for held := range held {
-				reached[held] = true
-			}
-			continue
-		}
-		reached[oid] = true
-		parents, err := self.parentsOf(ctx, oid)
-		if err != nil {
-			return nil, err
-		}
-		for _, parent := range parents {
-			if !reached[parent] {
-				stack = append(stack, parent)
-			}
-		}
-	}
-	self.closures[tip] = reached
-	return reached, nil
-}
-
-// What any of tips reaches, each peeled.
-func (self *gitPushSource) closureOf(ctx context.Context, tips []EvsGitOid) (map[EvsGitOid]bool, error) {
-	union := map[EvsGitOid]bool{}
-	for _, tip := range tips {
+// The commits tips name, each peeled.
+func (self *gitPushSource) peelAll(ctx context.Context, tips []EvsGitOid) ([]EvsGitOid, error) {
+	commits := make([]EvsGitOid, len(tips))
+	for i, tip := range tips {
 		peeled, err := self.peel(ctx, tip)
 		if err != nil {
 			return nil, err
 		}
-		reached, err := self.closure(ctx, peeled)
-		if err != nil {
-			return nil, err
-		}
-		for oid := range reached {
-			union[oid] = true
-		}
+		commits[i] = peeled
 	}
-	return union, nil
+	return commits, nil
 }
 
 // Whether commit is one of excl or an ancestor of one (gitPublishSource).
 func (self *gitPushSource) reachedBy(ctx context.Context, commit EvsGitOid, excl []EvsGitOid) (bool, error) {
-	for _, tip := range excl {
-		peeled, err := self.peel(ctx, tip)
-		if err != nil {
-			return false, err
-		}
-		reached, err := self.closure(ctx, peeled)
-		if err != nil {
-			return false, err
-		}
-		if reached[commit] {
-			return true, nil
-		}
+	tips, err := self.peelAll(ctx, excl)
+	if err != nil {
+		return false, err
 	}
-	return false, nil
+	return gitHistoryReached(ctx, self, commit, tips)
 }
 
-// The commits peeled reaches that held does not, parents first: a depth-first walk, each commit after its parents
-// in their order, so the order is fixed by the graph alone. And the boundary: each parent of one of them held holds,
-// in the order the walk meets it.
-func (self *gitPushSource) carriedOrder(ctx context.Context, peeled EvsGitOid, held map[EvsGitOid]bool) ([]EvsGitOid, []EvsGitOid, error) {
-	if held[peeled] {
+// The commits commit reaches, it included, that no wall does (rev-list commit --not walls).
+func (self *gitPushSource) past(ctx context.Context, commit EvsGitOid, walls []EvsGitOid) (map[EvsGitOid]bool, error) {
+	held, err := self.peelAll(ctx, walls)
+	if err != nil {
+		return nil, err
+	}
+	past, _, err := gitHistoryApart(ctx, self, []EvsGitOid{commit}, held, false, self.store.settings.HistorySlopCount)
+	return past, err
+}
+
+// The commits past holds, what peeled reaches past some walls, parents first: a depth-first walk, each commit after
+// its parents in their order, so the order is fixed by the graph alone. And the boundary: each parent of one of them
+// a wall reaches, in the order the walk meets it.
+func (self *gitPushSource) carriedOrder(ctx context.Context, peeled EvsGitOid, past map[EvsGitOid]bool) ([]EvsGitOid, []EvsGitOid, error) {
+	if !past[peeled] {
 		return []EvsGitOid{}, []EvsGitOid{}, nil
 	}
 	type frame struct {
@@ -500,7 +469,7 @@ func (self *gitPushSource) carriedOrder(ctx context.Context, peeled EvsGitOid, h
 		for stack[at].next < len(parents) {
 			parent := parents[stack[at].next]
 			stack[at].next += 1
-			if held[parent] {
+			if !past[parent] {
 				if !bounded[parent] {
 					bounded[parent] = true
 					boundaries = append(boundaries, parent)
@@ -534,11 +503,11 @@ func (self *gitPushSource) carried(ctx context.Context, refId Id, peeled EvsGitO
 	for _, ref := range refs {
 		walls = append(walls, ref.Tip)
 	}
-	held, err := self.closureOf(ctx, walls)
+	past, err := self.past(ctx, peeled, walls)
 	if err != nil {
 		return nil, err
 	}
-	commits, boundaries, err := self.carriedOrder(ctx, peeled, held)
+	commits, boundaries, err := self.carriedOrder(ctx, peeled, past)
 	if err != nil {
 		return nil, err
 	}
@@ -587,10 +556,10 @@ func (self *gitPushSource) carried(ctx context.Context, refId Id, peeled EvsGitO
 	// C taken again against excl and the sources' tips alone, rev-list's walk for B: past sixteen sources what it
 	// gains is carried, and within them it is C
 	walls = append(slices.Clone(excl), tips...)
-	if held, err = self.closureOf(ctx, walls); err != nil {
+	if past, err = self.past(ctx, peeled, walls); err != nil {
 		return nil, err
 	}
-	if carried.commits, boundaries, err = self.carriedOrder(ctx, peeled, held); err != nil {
+	if carried.commits, boundaries, err = self.carriedOrder(ctx, peeled, past); err != nil {
 		return nil, err
 	}
 	if carried.blobs, err = self.carriedBlobs(ctx, carried.commits, boundaries); err != nil {
@@ -602,8 +571,19 @@ func (self *gitPushSource) carried(ctx context.Context, refId Id, peeled EvsGitO
 // The source a commit is held through: of the refs whose tip reaches it, other than refId, a shared ref before an
 // owned one, then the most recently applied, then the lower ref id; nil when none does.
 func (self *gitPushSource) sourceOf(ctx context.Context, refId Id, commit EvsGitOid, refs []*EvsGitSourceRef) (*EvsGitSourceRef, error) {
-	var chosen *EvsGitSourceRef
-	for _, source := range refs {
+	shared := func(source *EvsGitSourceRef) bool { return source.Kind == protocol.EvsRefKind_EVS_REF_SHARED }
+	// the ones to choose first come first, so the walk of the first that reaches it is the last
+	ranked := slices.Clone(refs)
+	slices.SortStableFunc(ranked, func(a *EvsGitSourceRef, b *EvsGitSourceRef) int {
+		switch {
+		case shared(a) && !shared(b):
+			return -1
+		case shared(b) && !shared(a):
+			return 1
+		}
+		return cmp.Compare(b.AppliedOrder, a.AppliedOrder)
+	})
+	for _, source := range ranked {
 		if source.RefId == refId || source.Version == 0 {
 			continue
 		}
@@ -611,22 +591,11 @@ func (self *gitPushSource) sourceOf(ctx context.Context, refId Id, commit EvsGit
 		if err != nil {
 			return nil, err
 		}
-		if !reached {
-			continue
-		}
-		shared := source.Kind == protocol.EvsRefKind_EVS_REF_SHARED
-		switch {
-		case chosen == nil:
-			chosen = source
-		case shared != (chosen.Kind == protocol.EvsRefKind_EVS_REF_SHARED):
-			if shared {
-				chosen = source
-			}
-		case chosen.AppliedOrder < source.AppliedOrder:
-			chosen = source
+		if reached {
+			return source, nil
 		}
 	}
-	return chosen, nil
+	return nil, nil
 }
 
 // B (8.2.3): the blobs the trees of commits hold that the trees of the boundary do not, rev-list --objects' answer
@@ -720,16 +689,16 @@ func (self *gitPushSource) overlayBase(ctx context.Context, refId Id, tip EvsGit
 	}
 	if 0 < searchCount {
 		if shared {
-			order, err := self.topoOrder(ctx, tip, searchCount)
-			if err != nil {
+			walk := newGitHistoryWalk(self, func(marks gitHistoryMarks) bool { return true })
+			if err := walk.mark(ctx, tip, gitHistoryFirst); err != nil {
 				return nil, err
 			}
-			live := map[EvsGitOid]bool{tip: true}
-			for _, oid := range order {
-				if !live[oid] {
-					continue
+			for walked := 0; walked < searchCount && 0 < walk.queue.Len(); walked += 1 {
+				node, err := walk.next(ctx)
+				if err != nil {
+					return nil, err
 				}
-				found, err := state.TipsOf(ctx, oid)
+				found, err := state.TipsOf(ctx, node.oid)
 				if err != nil {
 					return nil, err
 				}
@@ -743,12 +712,8 @@ func (self *gitPushSource) overlayBase(ctx context.Context, refId Id, tip EvsGit
 				if ended {
 					continue
 				}
-				parents, err := self.parentsOf(ctx, oid)
-				if err != nil {
+				if err := walk.markAll(ctx, node.parents, gitHistoryFirst); err != nil {
 					return nil, err
-				}
-				for _, parent := range parents {
-					live[parent] = true
 				}
 			}
 		} else {
@@ -800,66 +765,18 @@ func (self *gitPushSource) overlayBase(ctx context.Context, refId Id, tip EvsGit
 		}
 	}
 	// the candidate whose tip leaves the fewest commits of tip (rev-list --count tip --not candidate)
-	reachedFromTip, err := self.closure(ctx, tip)
-	if err != nil {
-		return nil, err
-	}
 	var chosen *EvsGitSourceRef
 	chosenCount := 0
 	for _, candidate := range candidates {
-		peeled, err := self.peel(ctx, candidate.Tip)
+		past, err := self.past(ctx, tip, []EvsGitOid{candidate.Tip})
 		if err != nil {
 			return nil, err
 		}
-		reachedFromCandidate, err := self.closure(ctx, peeled)
-		if err != nil {
-			return nil, err
-		}
-		count := 0
-		for oid := range reachedFromTip {
-			if !reachedFromCandidate[oid] {
-				count += 1
-			}
-		}
-		if chosen == nil || count < chosenCount || (count == chosenCount && evsOverlayBaseBefore(candidate, chosen)) {
-			chosen, chosenCount = candidate, count
+		if chosen == nil || len(past) < chosenCount || (len(past) == chosenCount && evsOverlayBaseBefore(candidate, chosen)) {
+			chosen, chosenCount = candidate, len(past)
 		}
 	}
 	return chosen, nil
-}
-
-// The first count commits tip reaches, children before parents (rev-list --topo-order's guarantee), each line taken
-// depth first along its first parent.
-func (self *gitPushSource) topoOrder(ctx context.Context, tip EvsGitOid, count int) ([]EvsGitOid, error) {
-	reached, err := self.closure(ctx, tip)
-	if err != nil {
-		return nil, err
-	}
-	children := map[EvsGitOid]int{}
-	for oid := range reached {
-		parents, err := self.parentsOf(ctx, oid)
-		if err != nil {
-			return nil, err
-		}
-		for _, parent := range parents {
-			children[parent] += 1
-		}
-	}
-	order := []EvsGitOid{}
-	stack := []EvsGitOid{tip}
-	for 0 < len(stack) && len(order) < count {
-		oid := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		order = append(order, oid)
-		parents := self.parents[oid]
-		for i := len(parents) - 1; 0 <= i; i -= 1 {
-			children[parents[i]] -= 1
-			if children[parents[i]] == 0 {
-				stack = append(stack, parents[i])
-			}
-		}
-	}
-	return order, nil
 }
 
 // Replay's state as a push reads it (EvsGitSourceState), over the replay states the worktree's fetches kept
@@ -868,16 +785,19 @@ func (self *gitPushSource) topoOrder(ctx context.Context, tip EvsGitOid, count i
 // AppliedOrder is the version that set its tip, an order within the ref that breaks ties alike on every run; any
 // source that holds the commit at the version it names is one every reader takes.
 type gitReplaySourceState struct {
+	source *gitPushSource
 	states map[Id]*EvsGitReplayState
 	// each ref with a tip, by ref id
 	refs []*EvsGitSourceRef
-	// every applied version's tip, by the commit it peels to
+	// every applied version's tip, by ref id and then version
+	moved []*EvsGitSourceRef
+	// moved by the commit each peels to, nil until a new branch's base or a tag's proof asks for one
 	tips map[EvsGitOid][]*EvsGitSourceRef
 }
 
-// The state of the kept replay states, each tip peeled through source.
-func newGitReplaySourceState(ctx context.Context, source *gitPushSource, states map[Id]*EvsGitReplayState) (*gitReplaySourceState, error) {
-	self := &gitReplaySourceState{states: states, tips: map[EvsGitOid][]*EvsGitSourceRef{}}
+// The state of the kept replay states, a tag's tips peeled through source when they are asked for.
+func newGitReplaySourceState(source *gitPushSource, states map[Id]*EvsGitReplayState) *gitReplaySourceState {
+	self := &gitReplaySourceState{source: source, states: states}
 	refIds := make([]Id, 0, len(states))
 	for refId := range states {
 		refIds = append(refIds, refId)
@@ -891,11 +811,7 @@ func newGitReplaySourceState(ctx context.Context, source *gitPushSource, states 
 			if moved.Tip == nil || self.stopped(state, moved.Version) {
 				continue
 			}
-			peeled, err := source.peel(ctx, *moved.Tip)
-			if err != nil {
-				return nil, err
-			}
-			self.tips[peeled] = append(self.tips[peeled], &EvsGitSourceRef{
+			self.moved = append(self.moved, &EvsGitSourceRef{
 				RefId: refId, Kind: state.Kind, Version: moved.Version, Tip: *moved.Tip, AppliedOrder: moved.Version, Tag: tag,
 			})
 			if state.Tip != nil && *moved.Tip == *state.Tip {
@@ -908,7 +824,7 @@ func newGitReplaySourceState(ctx context.Context, source *gitPushSource, states 
 			})
 		}
 	}
-	return self, nil
+	return self
 }
 
 // Whether a refusal stopped the ref at version, which replay did not apply: within a stopped span, before the DELETE
@@ -937,8 +853,22 @@ func (self *gitReplaySourceState) Refs(ctx context.Context) ([]*EvsGitSourceRef,
 	return slices.Clone(self.refs), nil
 }
 
-// See EvsGitSourceState.
+// See EvsGitSourceState. A branch's tip is a commit, as git holds every branch to, so only a tag's is read to peel it.
 func (self *gitReplaySourceState) TipsOf(ctx context.Context, oid EvsGitOid) ([]*EvsGitSourceRef, error) {
+	if self.tips == nil {
+		tips := map[EvsGitOid][]*EvsGitSourceRef{}
+		for _, moved := range self.moved {
+			commit := moved.Tip
+			if moved.Tag {
+				var err error
+				if commit, err = self.source.peel(ctx, moved.Tip); err != nil {
+					return nil, err
+				}
+			}
+			tips[commit] = append(tips[commit], moved)
+		}
+		self.tips = tips
+	}
 	return slices.Clone(self.tips[oid]), nil
 }
 

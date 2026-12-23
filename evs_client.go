@@ -100,6 +100,11 @@ type EvsClientArgs struct {
 	Gkm      GkmClient
 	// The evs component's sealed directory.
 	Store SidecarStore
+	// The absolute directory the network's plaintext git repositories sit in on this device (DESIGN §11.11, DESIGN-COMPUTE
+	// §52.2), a mount's and the bundled git's store of a repo being one: "" on a leg with no disk of its own.
+	GitDirectory string
+	// How those repositories are packed and pruned, nil for DefaultGitSettings.
+	Git *GitSettings
 	// Nil: no state verifies, so every read refuses.
 	Config EvsConfigFunction
 	// Waits for Config's log to reach a statement's pin above the state Config gives, within

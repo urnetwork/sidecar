@@ -110,6 +110,15 @@ func (self *urDoctor) daemon(ctx context.Context) []urDoctorFinding {
 	} else if status.Version != "" && urReleaseName(status.Version) != self.updater.host.version {
 		reason = fmt.Sprintf("The daemon runs %s, this ur is %s.", urReleaseName(status.Version), self.updater.host.version)
 	}
+	if signIn, err := newUrAppSignIn(cli); err == nil {
+		if entry, err := signIn.read(); err == nil && entry.program != "" && entry.program != self.executable {
+			// not this ur's to replace: the person turned it on in the app
+			if reason != "" {
+				return []urDoctorFinding{urDoctorFailure(reason + " The URnetwork app runs the daemon. Open the app, and update both.")}
+			}
+			return []urDoctorFinding{urDoctorNote("The URnetwork app runs the daemon in the background.")}
+		}
+	}
 	gateway, err := sidecar.ReadGatewayState(self.state, sidecar.DefaultGatewaySettings().StateFileByteCount)
 	if err != nil {
 		return []urDoctorFinding{urDoctorFailure("Cannot read the gateway state. Run ur gateway status.")}

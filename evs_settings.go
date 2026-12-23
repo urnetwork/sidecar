@@ -50,7 +50,7 @@ type EvsSettings struct {
 	// and the verifier's decoded objects make the operation's live memory a separate measure.
 	CatchUpByteCount int64
 	// The per-path read records a head reader keeps for one network, least recently used out
-	// (g0-recheck-0-head-reader-read-paths#1): 16,384.
+	// (g0-recheck-0-head-reader-read-paths#1): 65,536 (DESIGN-COMPUTE §53.7).
 	HeadReadRecordCount int
 	// The in-memory bytes the blobs of one operation share, a read's, a plan's, a push's or an export's (BlobBudget;
 	// owner decision 814), a delta base's among them: 1 MiB (§11.7). Past it a blob goes to the sealed local store, so
@@ -439,7 +439,7 @@ func DefaultEvsSettings() *EvsSettings {
 		LogReplyMaxByteCount:     5 * 1024 * 1024,
 		LogRequestStatementCount: 128,
 		CatchUpByteCount:         4 * 1024 * 1024,
-		HeadReadRecordCount:      16384,
+		HeadReadRecordCount:      65536,
 		DeltaBaseMemoryByteCount: 1024 * 1024,
 		PushPartReadCount:        64,
 		HistoryVersionCount:      1000,

@@ -30,6 +30,7 @@ package sidecar
 import (
 	"bytes"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -247,20 +248,11 @@ func gitDiffAbbrev(store *GitObjectStore, oid *EvsGitOid, settings *GitSettings)
 	if store == nil {
 		return full[:length]
 	}
-	entries, err := store.fileSystem.ReadDir(gitObjectsDirectory + "/" + full[:2])
-	if err != nil {
-		return full[:length]
-	}
-	shares := func(length int) bool {
-		for _, entry := range entries {
-			other := full[:2] + entry.Name()
-			if other != full && len(other) == len(full) && other[:length] == full[:length] {
-				return true
-			}
+	for length < len(full) {
+		oids, err := store.candidates(*oid, length, settings.Diff.ShortOidCandidateCount)
+		if err != nil || !slices.ContainsFunc(oids, func(other EvsGitOid) bool { return other != *oid }) {
+			break
 		}
-		return false
-	}
-	for length < len(full) && shares(length) {
 		length += 1
 	}
 	return full[:length]

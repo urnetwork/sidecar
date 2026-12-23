@@ -40,6 +40,7 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 		options = append(options, HarnessFailureAnotherProvider)
 	}
 	message := failure.Message
+	facts := &HarnessUiFacts{Model: failure.Model, Code: failure.Code, Reason: failure.Reason}
 	if failure.Code == InferErrorInsufficientQuota {
 		switch failure.Reason {
 		case InferQuotaReasonBalance:
@@ -50,6 +51,7 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 					options = append(options, HarnessFailureAddCredit)
 				case err == nil && who != "":
 					message += fmt.Sprintf(" %s may add credit.", who)
+					facts.Buyer = who
 				}
 			}
 		case InferQuotaReasonBudget:
@@ -64,6 +66,8 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 			Title:   fmt.Sprintf("%s failed: %s", failure.Model, failure.Code),
 			Message: message,
 			Options: options,
+			Purpose: HarnessUiPurposeModelFailure,
+			Facts:   facts,
 		})
 		if err != nil {
 			if ctx.Err() != nil {
@@ -132,7 +136,7 @@ func (self *harnessAgent) pickModel(ctx context.Context, failure *InferError) (b
 		return false, nil
 	}
 	response, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{waitRow: "K-17", Method: HarnessUiSelect,
-		Title: "Another model", Options: names})
+		Title: "Another model", Options: names, Purpose: HarnessUiPurposeModel, Facts: &HarnessUiFacts{Model: failure.Model}})
 	if err != nil || response.Cancelled || response.Value == nil {
 		if ctx.Err() != nil {
 			return false, self.aborted()
