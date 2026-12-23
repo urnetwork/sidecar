@@ -18164,7 +18164,8 @@ one        at most one open fix pull request per template and repository; a run 
            it up to date with the default branch and adds to it, rather than open another (K-118)
 small      at most 20 findings or 400 changed lines, one directory or one kind of finding
 draft      opened as a draft, and marked ready once the repository's CI passes on it, read through the
-           person's connection to the host (§36.8; K-116); never ready while red
+           person's connection to the host (§36.8; K-116); never ready while red, and one that is behind the
+           default branch only once CI passes on its update, since the program takes no mark back
 body       built by the Harness from the checks' results: each finding's rule and place, what changed and
            why, the checks' results, the template's id and version, and the agent's summary, at most 500
            characters, under its own heading
