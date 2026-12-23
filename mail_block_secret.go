@@ -227,6 +227,7 @@ func (self *MailClient) blockReceivers(binding *MailBinding, state *AclState, me
 		return nil, ErrMailUnbound
 	}
 	network := mailNetworkIndexers(config, selected)
+	enclave := self.enclaveReceivers(config, binding.IndexerServices)
 	storage := self.storageState()
 	var devices []Id
 	for i := range state.sidecars {
@@ -239,10 +240,11 @@ func (self *MailClient) blockReceivers(binding *MailBinding, state *AclState, me
 				continue
 			}
 		} else {
-			if !state.MayListen(AclSidecarSubject(device.id), AclSocketName{PublicName: aclMailReceiverName}, self.clock.Now()).Allowed || !MailReceiverEligible(config, device.id, binding.IndexerServices) {
+			if !state.MayListen(AclSidecarSubject(device.id), AclSocketName{PublicName: aclMailReceiverName}, self.clock.Now()).Allowed {
 				continue
 			}
-			if !state.ConsentedFor(device.id, member) && !slices.Contains(network, device.id) {
+			if !slices.Contains(enclave, device.id) && (!MailReceiverEligible(config, device.id, binding.IndexerServices) ||
+				(!state.ConsentedFor(device.id, member) && !slices.Contains(network, device.id))) {
 				continue
 			}
 		}
