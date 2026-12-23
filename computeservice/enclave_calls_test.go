@@ -287,10 +287,13 @@ func TestTunnelRefusesAnEnclaveEverySetupAddress(t *testing.T) {
 	conn.Close()
 }
 
+// Named apart, since a field named Redis would hide the Env's method.
+type testBudgetReadRedis = operator.Redis
+
 // An Env whose Redis answers a budget read alone, and whose database does not answer.
 type testBudgetReadEnv struct {
 	operator.Env
-	operator.Redis
+	testBudgetReadRedis
 	clock operator.Clock
 	// the reply's values
 	counted []string
