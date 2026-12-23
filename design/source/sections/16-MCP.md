@@ -1307,19 +1307,32 @@ semantics  DESIGN.md's, which RECORD.md may not change: the logs' reader and wri
 ```text
 no            the rows say the writer had no right there: refused, bad_entry
 yes, and now  it had the right and holds it today: shown as any other entry
-yes, ended    it had the right, which has ended since: shown, marked not checked
-not known     the rows can't say: shown, marked not checked
+yes, ended    it had the right, which has ended since, or the rows can't say: judged in full, for starting things
+or not known  too, on any one of the three grounds below; with none, shown and marked not checked
+ground 1      a standing device took it in: it lies in another device's stream as an ingested deposit, that device
+              stands today, and no compromise reaches the position at which it took the entry in. That it was a
+              deposit is read from that device's own signed bytes, never from the depositor's
+ground 2      this device judged it before: it lies at or below the writer's last judged {seq, leaf}, kept sealed,
+              bound to the network, the member and the log, and apart from the last one read. A missing record,
+              or one that doesn't open, means not judged
+ground 3      a standing device's word: when a device ends, another device of the member that judged its entries
+              while it held the state writes that writer's last judged {seq, leaf} into its own membership entry
+              (RECORD.md 6.4). Entries up to that leaf count as judged while the writer of the word stands
+the word      only from the device's own judgment, never from another's word nor over a marked entry; for devices
+              replaced earlier, written once for each device and network, and not by a device only days old. A
+              leaf off that writer's chain, or two standing devices that contradict each other: it counts for
+              nothing, and an alarm names both
+compromise    one with a position beats each ground
 marked        may stop, cancel or hide; never starts, allows or answers, and deletes nothing for good. A marked
               ERASE, CUT, CLOSURE or cancel removes nothing from storage, neither now nor in a BASE this device
               writes later; what it hides is counted and named, and a person can show it again
 redaction     refused at such a pin
-verified      an entry this device verified while it held the state stays verified, but for a compromise: by its own
-              index, sealed and bound to the network, the member and the log. A missing index, or one that doesn't
-              open, means not verified
 deposit       taken where the rows say yes and its depositor holds the right today; otherwise it stands, unconsumed
 counts        entries shown, not checked and refused, for each writer, so no sync is silent; an app shows the mark
               once for a device or a run
-accepted      inside a suspension lifted later, the rows read as if the right had stood
+accepted      inside a suspension lifted later, inside an older deletion of the vault that a later one replaced, and
+              while a sponsor was changed away and back, the rows read as they did around it. A wrong yes there
+              helps nobody, since the right today is needed as well; and 2.10's row on a device that vouches
 ```
 
 - **Erasure.** The body (paths, commands, recipients, text) is sealed under a per-entry key kept with its 256-bit salt in its own key slot (owner decision 61), apart from the entry file's key; `key_slot_id` and `key_index` name it. An ERASE push naming that key (§11.12), which no backup holds (owner decision 90), though on Community an export taken before it does until the person deletes the export, as a phone island's OS backup does until the platform replaces it (§11.13.1's backup row), its import having every device re-apply each ERASE it holds that the export predates (§11.13.1; owner decision 816), erases the body at once, under a preservation hold too (owner decision 133), and needs no CLOSURE, so it goes first even at the storage limit; the eraser then reads the stream heads again and ERASEs any copy found now, and in a format-2 repo a CUT on the repo's `ur/index` then lists the entry and, through its epoch, the run card of each stream holding it, so every projection made before the CUT is listed, and none made after it can hold the entry, since a builder that reads a new epoch reads the log's erasure ref first and applies every ERASE on it before it folds (§11.12; owner decision 460); the eraser folds each of those cards again in its own index head, and CLOSUREs rewrite in place the search-index files holding the entry's postings and the cards' listed versions (§11.14, 16.10), each followed by its ERASE of the old keys; where the rewrite finds no file holding a listed version (the index never indexed the entry's documents, the index is off, a listed card was never built, or the eraser's own re-entry push rewrote the only file in place under the same key), no ERASE with a key is left to say complete, and the eraser ends the erasure with a completion ERASE (§11.12's push row; owner decision 658). Mail keeps its CUT first (§15.7). Should the eraser die between the ERASE and the CUT, another device resumes with the CUT (§11.12's reconcile row), and between the two a builder that holds the ERASE builds no card or entry document of that run. A log admin's daemon that ERASEs, under the same erasure, a copy ingested after it calls the CUT again for that copy, listing its documents and its stream's card (owner decision 461). An erasure of a context entry lists that entry and its run's card; the run's other entry documents written before it keep the agent label and session ids it gave them (fields 9 and 11), and from its CUT on a builder takes them from the first context entry of the run its stream holds that no erasure names, which `ur record erase` says when it lists what it will destroy (owner decision 460). On its hint, readers and mirrors delete the key, its slot copies and every decrypted copy of the body they hold (entry, search and `ur://record` caches), and refuse the key; copies an agent already took stay beyond recall (§11.12's residual). An `erasure` entry follows in the eraser's stream, retried while §11.13's limit refuses it (at the storage limit, or while spent); until it lands, the committed ERASE on the `erasure` ref records the erasure. Headers and chains still verify, since every eraser of the record names only body rows and deposit slots; an ERASE of an entry file's own key, which no record client sends, takes the header with the body, so the binding leaves that entry out, and its version once nothing else in it stands, and readers read the hole as a gap in its writer's chain, alarmed as any gap is and read past (RECORD.md 5.5; owner decision 672).
