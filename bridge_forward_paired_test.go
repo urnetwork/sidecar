@@ -8,6 +8,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -111,6 +112,22 @@ func TestForwarderCommunityRoutesTheAnswerAPairedDeviceSigned(t *testing.T) {
 	paired.hand(laptop, (&ForwarderCommunityPairedFrame{SidecarId: paired.tablet.sidecarId}).Marshal())
 	if !paired.routed(paired.tablet, 1) || paired.forwarder.Status().CompileCount != compiles {
 		t.Fatalf("a device that did not answer lost its answer, or compiled again: %+v", paired.forwarder.Status())
+	}
+	// the same answers signed anew, as each run of the role's brings them, are kept and compile nothing
+	later := paired.frame(paired.laptop, paired.laptop, 0, time.Minute, "192.0.2.0/24")
+	paired.hand(later, tablet)
+	if _, frames, _, err := paired.feed.pairedSnapshot(); err != nil || len(frames) != 2 || !bytes.Equal(frames[0].Marshal(), later) && !bytes.Equal(frames[1].Marshal(), later) {
+		t.Fatalf("the later answer was not kept: %v", err)
+	}
+	if !paired.routed(paired.laptop, 0) || paired.forwarder.Status().CompileCount != compiles {
+		t.Fatalf("the same answer signed anew compiled again: %+v", paired.forwarder.Status())
+	}
+	// another route in it does
+	laptop = paired.frame(paired.laptop, paired.laptop, 0, 2*time.Minute, "198.51.100.0/24")
+	paired.hand(laptop, tablet)
+	if paired.forwarder.Status().CompileCount != compiles+1 || testBridgeCompileEntry(paired.rules, testBridgePrefix(192, 0, 2, 0, 24)) != nil ||
+		testBridgeCompileEntry(paired.rules, testBridgePrefix(198, 51, 100, 0, 24)) == nil {
+		t.Fatalf("another route did not compile: %+v", paired.forwarder.Status())
 	}
 	paired.hand(laptop)
 	if !paired.routed(paired.laptop, 0) || paired.routed(paired.tablet, 1) {

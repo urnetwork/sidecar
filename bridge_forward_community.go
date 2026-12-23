@@ -1435,10 +1435,27 @@ func (self *ForwarderCommunity) pairedSnapshot() (bool, []*ForwarderCommunityPai
 	frames := slices.DeleteFunc(kept, func(frame *ForwarderCommunityPairedFrame) bool { return len(frame.SignedReach) == 0 })
 	var data []byte
 	for _, frame := range frames {
-		item := frame.Marshal()
+		item := frame.compiled()
 		data = append(binary.AppendUvarint(data, uint64(len(item))), item...)
 	}
 	return true, frames, data, nil
+}
+
+// What a compile reads of a kept answer: the device, the key that signed and what the answer states but for its time
+// of issue, which every run of the role's moves. An answer that states the same again compiles nothing. One that does
+// not parse is taken as it is, so another in its place compiles.
+func (self *ForwarderCommunityPairedFrame) compiled() []byte {
+	signed, reach := &bridge.Signed{}, &bridge.PairedReach{}
+	if proto.Unmarshal(self.SignedReach, signed) != nil || proto.Unmarshal(signed.GetBody(), reach) != nil {
+		return self.Marshal()
+	}
+	reach.IssuedMs = 0
+	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(reach)
+	if err != nil {
+		return self.Marshal()
+	}
+	key := bridge.SigningKeyHash(signed.GetPublicKey())
+	return slices.Concat(self.SidecarId.Bytes(), key[:], body)
 }
 
 // Hashes the paired input. An empty Community set has a digest so records written before this field recompile once.
