@@ -1201,6 +1201,57 @@ func TestStorageJoinFloorFollowsVerifiedHolderHandoff(t *testing.T) {
 	}
 }
 
+// A device that joined a store at its holder goes on with that log in the hosted store once it moved up whole, across a
+// restart too: on that join's anchor, since its enrollment's names the island it had before. The device that founded the
+// log keeps its enrollment's.
+func TestStorageJoinAnchorsItsStoreOnceItMovedUp(t *testing.T) {
+	for name, founded := range map[string]bool{"joined": false, "founded": true} {
+		t.Run(name, func(t *testing.T) {
+			world := newStorageJoinTestWorld(t)
+			log := world.net
+			device := newStorageJoinTestDevice(t, log.networkId, log.owner)
+			enrolled := sha256.Sum256([]byte("the Genesis of the island before"))
+			if founded {
+				enrolled = [sha256.Size]byte(storageJoinTestGenesis(log))
+			}
+			if err := device.sidecar.TrustFirstUse(enrolled[:]); err != nil {
+				t.Fatal(err)
+			}
+			device.ownIsland(log)
+			device.holders.serve(world.holder.sidecarId, world.store)
+			device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(log)))
+			if status := device.pass(); status.Joined == nil {
+				t.Fatalf("the test store did not join: %+v", status)
+			}
+			joined, err := device.sidecar.LogAnchor()
+			if err != nil || joined.Source != SidecarAnchorStoreJoin {
+				t.Fatalf("the join's anchor: %+v, %v", joined, err)
+			}
+
+			device.limits = &QuotaLimits{Tier: "pro"}
+			before := device.sidecar
+			before.setStorageLimits(device.limits)
+			if ref, err := before.FollowStoreMoved(StorageMoveClaim{Mode: StorageModeHosted}); err != nil || ref.Mode != StorageModeHosted {
+				t.Fatalf("the move to hosted: %+v, %v", ref, err)
+			}
+			for _, running := range []*Sidecar{before, device.restart()} {
+				follower := &SidecarConfigFollower{sidecar: running, settings: DefaultSidecarConfigFollowerSettings()}
+				anchor, err := follower.anchor(log.networkId)
+				if err != nil || !bytes.Equal(anchor.GenesisSha256, storageJoinTestGenesis(log)) {
+					t.Fatalf("the hosted store's anchor: %+v, %v", anchor, err)
+				}
+				if founded && anchor.Source != SidecarAnchorFirstUse ||
+					!founded && (anchor.Source != SidecarAnchorStoreMoved || !proto.Equal(anchor.Head, joined.Head)) {
+					t.Fatalf("the hosted store's anchor is of source %d at %v, the join's at %v", anchor.Source, anchor.Head, joined.Head)
+				}
+				if said, err := running.LogAnchor(); err != nil || said.Source != anchor.Source || !bytes.Equal(said.GenesisSha256, anchor.GenesisSha256) {
+					t.Fatalf("the log's anchor is said to be %+v, %v", said, err)
+				}
+			}
+		})
+	}
+}
+
 func TestStorageJoinQuietSuccessorRebindsAtExactTip(t *testing.T) {
 	ctx := t.Context()
 	world := newStorageJoinTestWorld(t)

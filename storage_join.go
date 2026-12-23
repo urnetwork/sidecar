@@ -98,8 +98,9 @@ func init() {
 		tracker.stateLock.Lock()
 		inUse := tracker.inUse.clone()
 		tracker.stateLock.Unlock()
-		return sidecar.joinedStorageAnchor(inUse)
+		return sidecar.storageLogAnchor(inUse)
 	}
+	joinedStoreAnchorOf = (*Sidecar).joinedStorageAnchor
 	checkJoinedStoreFollower = checkStorageJoinFollower
 	keepJoinedStoreFloor = newStorageJoinFloorKeeper
 	noteJoinedStoreState = (*SidecarConfigFollower).noteJoinedStoreState
