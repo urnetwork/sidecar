@@ -73,7 +73,7 @@ func (self *programTemplateGuest) Tool(ctx context.Context, tool, version string
 		if stream != nil {
 			_ = stream.Close()
 		}
-		return nil, empty, ErrProgramTemplateUnavailable
+		return nil, empty, templateRefused(err)
 	}
 	data, readErr := io.ReadAll(io.LimitReader(stream, limit+1))
 	closeErr := stream.Close()

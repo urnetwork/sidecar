@@ -33,6 +33,24 @@ type EnclaveProvisionSource interface {
 	RoomHarnessConfig(context.Context, EnclaveLaunchReview) ([]byte, error)
 }
 
+// A source that only adds to another one, which it answers.
+type enclaveProvisionSourceWrapper interface {
+	wrappedProvisionSource() EnclaveProvisionSource
+}
+
+// Source as T, or the source it wraps: whoever asks whether a provision source can do more than its interface asks each
+// of them.
+func enclaveProvisionSourceAs[T any](source EnclaveProvisionSource) (T, bool) {
+	if found, ok := source.(T); ok {
+		return found, true
+	}
+	if wrapper, ok := source.(enclaveProvisionSourceWrapper); ok {
+		return enclaveProvisionSourceAs[T](wrapper.wrappedProvisionSource())
+	}
+	var none T
+	return none, false
+}
+
 // Values pinned by the selected current policy and image inventory.
 type EnclaveRoomImage struct {
 	// True only for a reviewed volume which outlives this incarnation.
@@ -113,7 +131,7 @@ func (self *EnclaveProvisioner) DeviceLifecycle() *EnclaveLifecycle { return sel
 // settings name (EnclaveInspector). A broker that doesn't answer, or holds another incarnation, leaves the card its
 // settings alone, so one enclave between two incarnations never hides the others.
 func (self *EnclaveProvisioner) InspectEnclave(ctx context.Context, enclaveId Id, incarnation uint64) (*EnclaveInspection, error) {
-	if source, ok := self.EnclaveProvisionSource.(EnclaveInspector); ok {
+	if source, ok := enclaveProvisionSourceAs[EnclaveInspector](self.EnclaveProvisionSource); ok {
 		return source.InspectEnclave(ctx, enclaveId, incarnation)
 	}
 	view, err := self.client.Get(ctx, enclaveId)
@@ -723,7 +741,7 @@ type EnclaveStartAuthority interface {
 // The standing form can only restart an unchanged, already placed room.
 func (self *EnclaveProvisioner) restart(ctx context.Context, target EnclaveLifecycleTarget, mode uint32) (EnclaveLifecycleTarget, error) {
 	none := EnclaveLifecycleTarget{}
-	source, ok := self.EnclaveProvisionSource.(EnclaveStartAuthority)
+	source, ok := enclaveProvisionSourceAs[EnclaveStartAuthority](self.EnclaveProvisionSource)
 	if !ok || (mode != EnclaveStartPerson && mode != EnclaveStartKeeper) {
 		return none, ErrSidecarGateDenied
 	}
