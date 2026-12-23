@@ -32,6 +32,7 @@ type evsSearchTextKey struct {
 	version uint64
 }
 
+// A text that is kept, and when a search last used it.
 type evsSearchText struct {
 	key     evsSearchTextKey
 	content []byte
@@ -52,6 +53,7 @@ type evsSearchTexts struct {
 	sweeping    bool
 }
 
+// Keeps nothing yet. The clock times the sweeps.
 func newEvsSearchTexts(clock Clock) *evsSearchTexts {
 	return &evsSearchTexts{clock: clock, places: map[evsSearchTextKey]*list.Element{}, order: list.New()}
 }
@@ -121,6 +123,7 @@ func (self *evsSearchTexts) drop(repoId *Id) {
 	}
 }
 
+// Forgets the text at place, for a caller that holds stateLock.
 func (self *evsSearchTexts) dropWithLock(place *list.Element) {
 	text := self.order.Remove(place).(*evsSearchText)
 	delete(self.places, text.key)
