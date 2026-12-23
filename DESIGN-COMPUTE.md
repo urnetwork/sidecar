@@ -19889,6 +19889,8 @@ The person talks to an import as a remote harness, by its name (§7.10; CO-48), 
 ```text
 trailers   the Harness removes AI-attribution trailers from each commit on the branch, `Co-Authored-By:`
            lines naming an AI tool or model and "Generated with …" lines, and from the pull request's body;
+           a name with a model's after it, as "Claude Opus 4.5", goes by the harness's word and the address
+           that harness signs its credit with, together, so a person of that name keeps theirs;
            the branch is the import's own and not yet pushed to the host, so no one else's history changes;
            gstack's `/gstack-ship`, for one, adds a `Co-Authored-By: Claude` line
 tap        every run in an import is tainted, so the pull request waits for one tap, kind 26
@@ -19919,7 +19921,7 @@ host       the person's connection whose service's signed rules list the push, `
            means, and a person's own unsigned definition never counts. The repository is one the remotes of the
            person's checkout name, else the binding's `owner/name`; the host's default branch must hold the commit
            the branch starts from, so another repository of the same name is never written; the draft goes to that
-           default branch
+           default branch, whose name must be one that means nothing else in a path or a shell, else only the fetch
 stage      commits that lost a trailer replace the branch in the store, from the person's device, tainted and in
            the import's agent's name, only while it is where the review read it; their committer is that device,
            as for any commit a device writes, and their author stays
@@ -19930,17 +19932,25 @@ card       the request's summary, set out for a person: the line "Open pull requ
 tap        one yes to the card, on whichever of the person's devices, is the whole of it: the device that filed it
            then delivers, with nothing left to press on the import's page. One proposal of an import waits at a time,
            and a push meanwhile gives the fetch; a proposal refused, past its not_after or not delivered gives its
-           place to the next. It waits through the turns the import begins and ends, since the person comes to the
-           card when they come to it. A yes that comes once the import has stopped, started again or runs another
-           version opens nothing, and the branch stays in Left open
+           place to the next. The person comes to the card when they come to it, so it waits through the turns the
+           import begins and ends, its idle stop and its next starts: the enclave has no part in the delivery. It is
+           the installed version's: once the import is updated or removed, a yes opens nothing and the branch stays
+           in Left open. A yes to a card whose branch has moved since opens nothing either, and the newer head gets
+           a card of its own; a head once asked about isn't asked about again by a push that moves nothing
+later      the request, in the person's approvals, is all that a proposal is made of again. The device that filed it
+           looks through those still open, before their not_after, at each of its keeper's looks (43.7), and takes up
+           one that no proposal of this process holds: it waits for the card as before, or after a yes delivers what
+           the host doesn't have yet, the push and the draft each read at the host first. So a yes given while the
+           device was off, a crash or a lost connection between the two delivers once. Where the host or the store is
+           out of reach the pause between two looks at that one doubles, up to `PullRetryMaxWait` (1 h)
 push       one ref, created only where the host has none of that name; no force, no delete; sent once. A lost answer
            is read back from the host, never sent again
 draft      through a host whose API has GitHub's form, the one with a draft flag this version reads; another host
            gives the fetch. One already open from this branch at this head is the delivery; one somebody closed,
            or opened, from it waits for the person
 fetch      `git fetch ur://<network>/id:<repo id> refs/heads/<branch>`, with every branch, delivered or not: the
-           import's push answers it, and the branch's row in Left open has it for the person as "Get the branch",
-           at the terminal and in the row the apps read
+           branch's row in Left open has it for the person as "Get the branch", at the terminal and in the row the
+           apps read, as has the import's own page (43.17); the import's push answers it where it filed no card
 ```
 
 **Writes outside its branches** (Q-IMP-3, CO-101, item 4; D-IMP-10). In the first version, any other write an import makes, an EVS write outside `ur/<import>/`, a mail send, a calendar or service write, parks for the person whatever tier it would otherwise have, so its work lands only as its own branches and pull requests (K-126; IC-39).
@@ -20173,7 +20183,9 @@ ur import <featured-name | owner/repo[@ref] | url> [--harness <h>] [--model <id>
           acknowledged; then one question, "Import gstack into its own enclave? [y/N]", which files kind 19
           from an approval-capable device; `--dry-run` prints the review alone
 ur import list [--json]          the person's imports: state, harness, model, commit, spend this month
-ur import show <import>          one import: its values, source, commit, licences, branches and pull requests
+ur import show <import>          one import: its values, source, commit, licences, branches and pull requests,
+                                 each with its state and, while it is open, its fetch, from the person's
+                                 threads (§36.16); a removed import's too; none the person dropped
 ur import update <import> [--dry-run]   the diff (43.16), then one question
 ur import remove <import>        what is deleted and kept, then one question, kind 22
 ur import featured [--category <c>] [--json]   the panel's rows, by category, each with its one line and price

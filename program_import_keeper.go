@@ -11,6 +11,8 @@
 //	           said yes to started it, gets its snapshot back, as a wake on this device does
 //	left       what a setup, an update or a removal left behind when this device went away in the middle of it is ended
 //	           (program_import_recover.go)
+//	asked      a pull request the person's card asks for, which no process of this device waits for any more or could not
+//	           deliver, is waited for again (program_import_pull_wait.go)
 //	linked     an import whose link to this device ended, as this device restarts, gets a new one, without which it
 //	           starts no turn
 //	ended      an import whose harness ended by itself is stopped, and its page says so, with Retry
@@ -145,6 +147,7 @@ func (self *programImportKeeper) pass(ctx context.Context) (bool, error) {
 		starts, err := owner.keepImport(ctx, item, self.settings.CheckTimeout)
 		waking, failures = waking || starts, append(failures, err)
 	}
+	failures = append(failures, owner.resumePulls(ctx, items, &self.settings, owner.resumePull))
 	return waking, errors.Join(failures...)
 }
 
