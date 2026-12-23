@@ -1419,7 +1419,8 @@ func TestServiceCallRates(t *testing.T) {
 // retry, nothing sent and nothing counted: the run still makes every call it may (DESIGN-THIRD-PASS §53.6, R-MANY-4).
 func TestServiceCallsWaitTheirTurn(t *testing.T) {
 	settings := sidecar.DefaultOauthSettings()
-	settings.DeviceCallWindow = 10 * time.Second
+	// well before half a call's time
+	settings.DeviceCallWindow = 5 * time.Second
 	settings.RunCallMaxCount = settings.DeviceCallMaxCount + 2
 	calls := newTestServiceCalls(t, &testServiceCallsArgs{world: &sidecar.ServiceWorldArgsForTest{Settings: settings}})
 	calls.still = true
@@ -1429,11 +1430,14 @@ func TestServiceCallsWaitTheirTurn(t *testing.T) {
 	}
 	start := func() chan error {
 		answered := make(chan error, 1)
+		waits := calls.testConnect.world.WaitCount()
 		go func() {
 			_, err := calls.world.Call(testConnectContext(t), sidecar.ServiceToolCall, write)
 			answered <- err
 		}()
 		sidecar.AwaitServiceTurnsForTest(t, calls.world.Component, 1)
+		// its deadline is set too, which this clock would set late if it moved first
+		calls.testConnect.world.AwaitWait(waits, settings.CallTimeout/2)
 		return answered
 	}
 	waiting := start()

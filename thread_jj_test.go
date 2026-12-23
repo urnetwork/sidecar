@@ -18,6 +18,7 @@ import (
 	"strings"
 	"testing"
 
+	"golang.org/x/sys/unix"
 	"google.golang.org/protobuf/encoding/protowire"
 )
 
@@ -534,6 +535,13 @@ func TestThreadScanJjUnknownFormatIsSaid(t *testing.T) {
 		"a git directory outside": func(repository *jjTestRepository) {
 			repository.write(".jj/repo/store/git_target", []byte(outside))
 		},
+		// opened as a directory, a pipe holds its reader until someone writes
+		"a pipe for the operations": func(repository *jjTestRepository) {
+			heads := filepath.Join(repository.folder, ".jj/repo/op_heads/heads")
+			if err := errors.Join(os.RemoveAll(heads), unix.Mkfifo(heads, 0o600)); err != nil {
+				t.Fatal(err)
+			}
+		},
 		"a linked log":    func(repository *jjTestRepository) { link(repository, ".jj/repo/op_store") },
 		"a linked folder": func(repository *jjTestRepository) { link(repository, ".jj") },
 		"a file for a .jj": func(repository *jjTestRepository) {
@@ -573,10 +581,15 @@ func TestThreadScanJjUnknownFormatIsSaid(t *testing.T) {
 func TestThreadScanJjBounds(t *testing.T) {
 	for what, change := range map[string]func(scan *ThreadScanSettings){
 		"bytes of a file":    func(scan *ThreadScanSettings) { scan.JjFileByteCount = 16 },
-		"operations at once": func(scan *ThreadScanSettings) { scan.JjOperationHeadCount = 0 },
+		"operations at once": func(scan *ThreadScanSettings) { scan.JjHeadCount = 0 },
 		"commits":            func(scan *ThreadScanSettings) { scan.CommitWalkCount = 1 },
+		"remotes' refs":      func(scan *ThreadScanSettings) { scan.Git.PackedRefsByteCount = 16 },
+		// the one more is counted though its folder is gone, so a list of nothing but those ends too
+		"workspaces": func(scan *ThreadScanSettings) { scan.WorktreeCount = 1 },
 	} {
 		repository := newJjTestRepository(t, false)
+		repository.folders["gone"] = filepath.Join(filepath.Dir(repository.folder), "gone")
+		repository.writeOperation("2")
 		settings := DefaultThreadSettings()
 		change(settings.Scan)
 		result := repository.scan(repository.folder, settings)
@@ -586,22 +599,37 @@ func TestThreadScanJjBounds(t *testing.T) {
 	}
 }
 
+// A workspace the repository places at a pipe is passed over like one whose folder is gone, not waited on.
+func TestThreadScanJjPassesOverAWorkspaceThatIsAPipe(t *testing.T) {
+	repository := newJjTestRepository(t, true)
+	pipe := filepath.Join(filepath.Dir(repository.folder), "pipe")
+	if err := unix.Mkfifo(pipe, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	repository.folders["pipe"] = pipe
+	repository.writeOperation("2")
+	repository.expect(repository.scan(repository.folder, nil), "change | kkkkkkkk: no description", "change | mmmmmmmm: add the parser")
+}
+
 // Views of operations that ran at once are one: each one's work is listed until jj joins them.
 func TestThreadJjViewJoinsOperations(t *testing.T) {
 	one, two := EvsGitOid{1}, EvsGitOid{2}
-	view := &threadJjView{workingCopies: map[string]EvsGitOid{}, bookmarks: map[string][]EvsGitOid{}}
+	view := newThreadJjView(1024)
 	conflicted := jjTestField(2, jjTestField(3, jjTestMessage(jjTestField(1, jjTestField(1, one[:])), jjTestField(2, jjTestField(1, two[:])), jjTestField(2, nil))))
 	for _, content := range [][]byte{
 		jjTestMessage(jjTestField(1, one[:]), jjTestField(5, jjTestMessage(jjTestField(1, []byte("topic")), conflicted))),
 		// a remote's bookmark as an older release writes it, inside the local one
 		jjTestMessage(jjTestField(1, two[:]), jjTestField(1, one[:]), jjTestField(5, jjTestMessage(jjTestField(1, []byte("topic")), jjTestField(2, jjTestField(1, one[:])),
 			jjTestField(3, jjTestMessage(jjTestField(1, []byte("origin")), jjTestField(2, jjTestField(1, two[:]))))))),
+		// both views have this one at the same commit, so it is at one
+		jjTestMessage(jjTestField(1, two[:]), jjTestField(5, jjTestMessage(jjTestField(1, []byte("main")), jjTestField(2, jjTestField(1, one[:]))))),
+		jjTestMessage(jjTestField(1, two[:]), jjTestField(5, jjTestMessage(jjTestField(1, []byte("main")), jjTestField(2, jjTestField(1, one[:]))))),
 	} {
 		if err := view.add(content); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if !slices.Equal(view.heads, []EvsGitOid{one, two}) || !slices.Equal(view.bookmarks["topic"], []EvsGitOid{two, one}) || len(view.branches()) != 0 ||
+	if !slices.Equal(view.heads, []EvsGitOid{one, two, one, two, two}) || !slices.Equal(view.branches(), []GitRef{{Name: "refs/heads/main", Oid: one}}) ||
 		!slices.Equal(view.remotes, []GitRef{{Name: "refs/remotes/origin/topic", Oid: two}}) {
 		t.Errorf("the views join as %+v", view)
 	}
@@ -639,7 +667,7 @@ func FuzzThreadJjState(f *testing.F) {
 		if viewId, err := threadJjOperationView(content); err == nil && len(viewId) != threadJjOperationIdByteCount {
 			t.Fatalf("a view id of %d bytes", len(viewId))
 		}
-		view := &threadJjView{workingCopies: map[string]EvsGitOid{}, bookmarks: map[string][]EvsGitOid{}}
+		view := newThreadJjView(1024 * 1024)
 		if err := view.add(content); err == nil {
 			for _, ref := range slices.Concat(view.remotes, view.branches()) {
 				if err := GitCheckRefName(ref.Name); err != nil {
