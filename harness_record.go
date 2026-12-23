@@ -262,7 +262,9 @@ func (self *harnessSessionJournal) journal(ctx context.Context, node *HarnessJou
 		if node.ParentRunId != nil {
 			self.inheritWithLock(sessionRun, node)
 		}
-		sessionRun.keyNodes[node.Entry.Id()] = &harnessSessionNode{node: node, journaled: journaled[0], native: native}
+		held := &harnessSessionNode{node: node, journaled: journaled[0], native: native}
+		sessionRun.keyNodes[node.Entry.Id()] = held
+		sessionRun.release.added = append(sessionRun.release.added, held)
 		if self.recorder != nil && record {
 			return harnessModelChangeAfterAppend(sessionRun, node.Entry)
 		}
