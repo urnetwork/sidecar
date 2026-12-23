@@ -4,8 +4,6 @@
 // sdk use the same parameter types. The value travels only in a secret request.
 package sidecar
 
-import "errors"
-
 // The methods' names.
 const (
 	RedactionsDaemonMethodList    = "redactions.list"
@@ -18,9 +16,6 @@ const (
 	// the person's answer for the stores named, this time only
 	RedactionsDaemonMethodStoresRedact = "redactions.stores.redact"
 )
-
-// A tagged sidecar holds no person's list.
-var ErrRedactionsTagged = errors.New("redaction: a tagged sidecar holds no person's redaction list; every match there is redacted")
 
 // redactions.list's params.
 type RedactionsListParams struct {
