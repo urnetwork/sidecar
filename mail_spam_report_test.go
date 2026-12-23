@@ -393,11 +393,11 @@ func TestMailSpamReportRefusesWhatIsNotThePersonsReceivedMail(t *testing.T) {
 	for _, folder := range []MailFolder{MailFolderInbox, MailFolderSent} {
 		read := testMailSendRead(t, world, folder, "Lunch")
 		if read == nil {
-			t.Fatalf("%s holds no copy", folder)
+			t.Fatalf("%v holds no copy", folder)
 		}
 		member := MailMessageRef{Month: MailYearMonthOf(read.Entry.GetTime()), Id: mailEntryId(read.Entry)}
 		if _, err := world.client.ReportSpam(ctx, member, &MailSpamReportArgs{Confirmed: true, NoticeSeen: true}); !errors.Is(err, ErrMailSpamReportScope) {
-			t.Errorf("%s: %v", folder, err)
+			t.Errorf("%v: %v", folder, err)
 		}
 	}
 	if _, err := world.client.ReportSpam(ctx, MailMessageRef{Month: ref.Month, Id: NewId()}, &MailSpamReportArgs{Confirmed: true, NoticeSeen: true}); err == nil {
