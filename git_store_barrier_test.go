@@ -1,7 +1,7 @@
 //go:build sidecar_testhooks && !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind && !windows
 
 // The device's store at each step that moves or removes an object (DESIGN-COMPUTE §52.2; R-JJ-1, JJ-3): stopped at every
-// barrier of a settle, a packing, a prune and an erase, another process that reads a borrowing worktree finds its whole
+// barrier of a settle, a packing and a prune, another process that reads a borrowing worktree finds its whole
 // history, and one that writes to another worktree beside a packing is not kept waiting.
 
 package sidecar_test

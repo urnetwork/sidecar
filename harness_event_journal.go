@@ -20,6 +20,8 @@ type harnessEventJournalEntry struct {
 	seq   uint64
 	json  json.RawMessage
 	run   *harnessDeltaRun
+	// its newest event's place among the events of every stream its owner keeps, 0 for an owner that keeps one
+	order uint64
 }
 
 // The bytes the entry holds.
@@ -81,10 +83,15 @@ func (self *harnessEventJournal) append(entry harnessEventJournalEntry, eventCou
 // Drops the oldest entries past the limits, releasing what they held.
 func (self *harnessEventJournal) trim(eventCount int, byteCount int64) {
 	for len(self.events) > 0 && (eventCount < len(self.events) || byteCount < self.byteCount) {
-		self.byteCount -= self.events[0].byteCount()
-		clear(self.events[:1])
-		self.events = self.events[1:]
+		self.dropOldest()
 	}
+}
+
+// Drops the oldest entry kept, which must be there, releasing what it held.
+func (self *harnessEventJournal) dropOldest() {
+	self.byteCount -= self.events[0].byteCount()
+	clear(self.events[:1])
+	self.events = self.events[1:]
 }
 
 // Forgets the events through seq, which no reader is owed any more.
@@ -114,13 +121,17 @@ func (self *harnessEventJournal) read(after uint64, eventCount int, byteCount in
 	return harnessEventJournalEncode(reads), next, gap
 }
 
+// The seq before the oldest event kept, from which on nothing is missing.
+func (self *harnessEventJournal) oldestAfter() uint64 {
+	if len(self.events) == 0 {
+		return max(self.base, self.seq)
+	}
+	return max(self.base, self.events[0].first-1)
+}
+
 // Read's work under the owner's lock: joined text is copied and not yet encoded, so the lock is held no longer than that.
 func (self *harnessEventJournal) collect(after uint64, eventCount int, byteCount int) (reads []harnessEventJournalRead, next uint64, gap bool) {
-	retainedAfter := self.seq
-	if len(self.events) > 0 {
-		retainedAfter = self.events[0].first - 1
-	}
-	gap = after < max(self.base, retainedAfter)
+	gap = after < self.oldestAfter()
 	next = after
 	total := 0
 	start := sort.Search(len(self.events), func(i int) bool { return after < self.events[i].seq })

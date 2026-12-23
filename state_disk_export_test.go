@@ -35,7 +35,7 @@ func NewDiskWithoutLogForTest(t *testing.T) *DiskForTest {
 	t.Helper()
 	self := NewDiskForTest(t)
 	self.instance.Close()
-	self.instance = openNetworkLogTestInstance(t, struct{ SidecarStoreBackend }{self.disk}, self.keyStore)
+	self.instance = openNetworkLogTestInstance(t, struct{ SidecarStoreBackend }{SidecarStoreBackend: self.disk}, self.keyStore)
 	return self
 }
 

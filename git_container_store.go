@@ -11,7 +11,6 @@
 //	packing   by the daemon's writer, at the end of the command that passed a threshold: nothing else runs for a container
 //	keeping   nothing is pruned, since this host cannot look at the worktrees that borrow it. The store goes with the
 //	          container
-//	erase     an executed drop does not reach into a container; the container's files are its agents' own
 
 package sidecar
 
@@ -59,7 +58,10 @@ func (self *gitContainerStorePlace) open(settings *GitSettings) (*GitStore, erro
 	if err := self.files.send(&gitPipeFrame{Op: "store", Name: self.name, Exclusive: true}); err != nil {
 		return nil, err
 	}
-	return newGitStore(self.storeDirectory(), &gitContainerStoreHost{files: self.files}, func() error { return nil }, settings)
+	// a guest wrote it, so nothing in it is read past the limits of a file; and one pipe answers one read at a time
+	guest := *settings
+	guest.StoreObjectByteCount, guest.PackWorkerCount = 0, 1
+	return newGitStore(self.storeDirectory(), &gitContainerStoreHost{files: self.files}, func() error { return nil }, &guest)
 }
 
 // The store's files, each frame of theirs marked.

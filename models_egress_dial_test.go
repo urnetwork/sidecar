@@ -65,7 +65,7 @@ type testModelRoute struct {
 func (self *testModelRoute) Session(ctx context.Context, args *ServiceEgressDialArgs) (ServiceEgressDialSession, error) {
 	self.t.Helper()
 	self.attempts++
-	if args.Egress != self.mode || args.RequiredCountry != self.country || args.Exit != self.selector || (self.id != (Id{}) && (args.ClientId == nil || *args.ClientId != self.id)) {
+	if !args.Model || args.Egress != self.mode || args.RequiredCountry != self.country || args.Exit != self.selector || (self.id != (Id{}) && (args.ClientId == nil || *args.ClientId != self.id)) {
 		self.t.Fatalf("attempt %d used another way: %+v", self.attempts, args)
 	}
 	if self.attempts <= self.away {

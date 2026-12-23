@@ -237,11 +237,12 @@ type evsReadRecordRecord struct {
 	IgnoredThrough  uint64 `json:"ignored_through,omitempty"`
 }
 
-// A change of a repo's pins, and one of its read records, as their files' changes hold them.
+// A change of a repo's pins, as their file's changes hold it.
 type evsPinsChange struct {
 	Set []*evsPinRecord `json:"set"`
 }
 
+// A change of a repo's read records, as their file's changes hold it: those set, and those taken out.
 type evsReadsChange struct {
 	Set    []*evsReadRecordRecord `json:"set,omitempty"`
 	Remove []*evsReadRemoval      `json:"remove,omitempty"`

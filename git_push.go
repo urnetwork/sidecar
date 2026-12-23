@@ -373,11 +373,18 @@ func (self *gitPushSource) CopyBlob(ctx context.Context, oid EvsGitOid, out io.W
 func (self *gitPushSource) historyCommit(ctx context.Context, oid EvsGitOid) ([]EvsGitOid, int64, error) {
 	commit, ok := self.commits[oid]
 	if !ok {
-		view, err := self.store.ReadCommit(ctx, oid)
+		parents, seconds, held, err := self.store.graphHistory(oid)
 		if err != nil {
 			return nil, 0, err
 		}
-		commit = gitPushCommit{parents: view.ParentOids, time: gitHistoryTime(view)}
+		commit = gitPushCommit{parents: parents, time: seconds}
+		if !held {
+			view, err := self.store.ReadCommit(ctx, oid)
+			if err != nil {
+				return nil, 0, err
+			}
+			commit = gitPushCommit{parents: view.ParentOids, time: gitHistoryTime(view)}
+		}
 		self.commits[oid] = commit
 	}
 	return commit.parents, commit.time, nil

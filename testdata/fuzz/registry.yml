@@ -529,3 +529,10 @@ rows:
     milestone: M16
     targets:
       - {name: FuzzThreadJjState, package: "."}
+
+  - id: network-log
+    spec: "DESIGN-COMPUTE §53.2 (DESIGN-THIRD-PASS.md; D-MANY-1): FuzzNetworkLogSegment, the reader of a network log's segments total on any bytes, refusing without a panic, and giving back no batch that was not appended"
+    owner: CORE-M1-02
+    milestone: M16
+    targets:
+      - {name: FuzzNetworkLogSegment, package: "."}

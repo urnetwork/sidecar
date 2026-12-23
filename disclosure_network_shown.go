@@ -35,7 +35,14 @@ type ComputeNetworkDisclosureReview struct {
 // Opens the texts an expected Owner or Admin may acknowledge on this app's enrolled device.
 func (self *Sidecar) CaptureNetworkDisclosureReview(ctx context.Context, expectedNetworkId, expectedMemberId Id,
 	expectedGeneration int64, locale string) (*ComputeNetworkDisclosureReview, *ComputeDisclosureList, error) {
-	scope, err := self.CaptureMemberTeamScope(ctx, expectedMemberId)
+	return self.captureNetworkDisclosureReviewFrom(ctx, self.CaptureMemberTeamScope, expectedNetworkId, expectedMemberId,
+		expectedGeneration, locale)
+}
+
+// CaptureNetworkDisclosureReview over the member scope capture reads.
+func (self *Sidecar) captureNetworkDisclosureReviewFrom(ctx context.Context, capture memberTeamScopeCapture,
+	expectedNetworkId, expectedMemberId Id, expectedGeneration int64, locale string) (*ComputeNetworkDisclosureReview, *ComputeDisclosureList, error) {
+	scope, err := capture(ctx, expectedMemberId)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %w", ErrNetworkDisclosureRefused, err)
 	}

@@ -642,15 +642,16 @@ func (self *GitRepository) settle(ctx context.Context) error {
 		return nil
 	}
 	store := self.objects.lent
-	oidErasedAts, err := store.erased()
-	if err != nil {
-		return err
-	}
 	writer, err := store.writer()
 	if err != nil {
 		return err
 	}
 	defer writer.Abort()
+	// a person's own git commits files of any size, and all a pushed commit names goes where the commit does
+	loose := self.objects
+	if store.wide != store.loose {
+		loose, writer.loose = self.objects.unlimited(), store.wide
+	}
 	// the worktree's own objects a walk from the tips meets, each after the one that led to it
 	own := []EvsGitOid{}
 	seen := map[EvsGitOid]bool{}
@@ -667,8 +668,8 @@ func (self *GitRepository) settle(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		names, err := self.ownNames(oid)
-		if errors.Is(err, ErrGitObjectCorrupt) {
+		names, err := gitLooseNames(loose, oid)
+		if errors.Is(err, ErrGitObjectCorrupt) || errors.Is(err, ErrGitFileTooLarge) {
 			// it stays as it is, and is no one's to borrow
 			continue
 		}
@@ -680,24 +681,15 @@ func (self *GitRepository) settle(ctx context.Context) error {
 	}
 	// what an object names goes before it, so whatever stands in the store has all it names, even where this stops
 	copied := own[:0:0]
-	// those an erase would have taken had the store known the worktree: one written since is a new push's
-	outlived := map[EvsGitOid]bool{}
 	for at := len(own) - 1; 0 <= at; at -= 1 {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		oid := own[at]
-		if erasedAt, erased := oidErasedAts[oid]; erased {
-			info, err := self.fileSystem.Lstat(gitObjectName(oid))
-			if err != nil {
-				return err
-			}
-			outlived[oid] = !erasedAt.Before(info.ModTime())
-		}
-		kind, size, content, err := self.objects.openLoose(oid)
+		kind, size, content, err := loose.openLoose(oid)
 		if err == nil {
 			held := false
-			if held, err = store.has(oid); err == nil && !held && !outlived[oid] {
+			if held, err = store.has(oid); err == nil && !held {
 				err = gitStoreCopy(ctx, writer, kind, content, size, oid)
 			}
 			content.Close()
@@ -721,12 +713,12 @@ func (self *GitRepository) settle(ctx context.Context) error {
 	}
 	testHookBarrier("git.settle_registered", "")
 	for _, oid := range copied {
-		// what the store does not answer stays here, but for what outlived its erase
+		// what the store does not answer stays here
 		held, err := store.has(oid)
 		if err != nil {
 			return err
 		}
-		if !held && !outlived[oid] {
+		if !held {
 			continue
 		}
 		if err := self.fileSystem.Remove(gitObjectName(oid)); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -739,9 +731,9 @@ func (self *GitRepository) settle(ctx context.Context) error {
 	return self.writeBorrowState()
 }
 
-// What one of the worktree's own loose objects names, a blob's nothing.
-func (self *GitRepository) ownNames(oid EvsGitOid) ([]EvsGitOid, error) {
-	kind, _, content, err := self.objects.openLoose(oid)
+// What one of loose's objects names, a blob's nothing.
+func gitLooseNames(loose *GitObjectStore, oid EvsGitOid) ([]EvsGitOid, error) {
+	kind, _, content, err := loose.openLoose(oid)
 	if err != nil {
 		return nil, err
 	}

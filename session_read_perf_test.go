@@ -120,6 +120,7 @@ func TestSessionReadPerfOpenWhole(t *testing.T) {
 		t.Logf("entries=%d: header sync %v, open %v, body reads %d, held with the view %d KiB, held after it %d KiB", entryCount,
 			synced.Round(time.Microsecond), opened.Round(time.Microsecond), streams.reads(),
 			testSessionPerfKiB(before, withView), testSessionPerfKiB(before, after))
+		runtime.KeepAlive(world)
 		runtime.KeepAlive(record)
 	}
 }
@@ -168,7 +169,7 @@ func TestSessionReadPerfPages(t *testing.T) {
 			t.Fatalf("%d nodes of %d", nodeCount, entryCount)
 		}
 		page = nil
-		afterAll := testSessionPerfHeap()
+		// what a device keeps on disk is in the test's store: once it is gone from there, what stays is the core's
 		copied := int64(0)
 		entries, err := store.List("copy/")
 		if err != nil {
@@ -176,14 +177,19 @@ func TestSessionReadPerfPages(t *testing.T) {
 		}
 		for _, entry := range entries {
 			copied += entry.ByteCount
+			if err := store.Remove(entry.Name); err != nil {
+				t.Fatal(err)
+			}
 		}
-		t.Logf("entries=%d: newest page %v with %d body reads, again from this device %v with %d, slowest older page %v, held after the first page %d KiB, after all %d KiB, of which the copy's files %d KiB",
+		entries = nil
+		held := testSessionPerfKiB(before, testSessionPerfHeap())
+		t.Logf("entries=%d: newest page %v with %d body reads, again from this device %v with %d, slowest older page %v, held after the first page %d KiB with its files, after all %d KiB beside %d KiB of files",
 			entryCount, fetched.Round(time.Microsecond), fetchReads, again.Round(time.Microsecond), againReads, slowest.Round(time.Microsecond),
-			testSessionPerfKiB(before, afterFirst), testSessionPerfKiB(before, afterAll), copied/1024)
-		// what a device keeps on disk is in the test's store, and is no memory of the read's
-		if held := testSessionPerfKiB(before, afterAll) - copied/1024; 4*1024 < held {
+			testSessionPerfKiB(before, afterFirst), held, copied/1024)
+		if 4*1024 < held {
 			t.Errorf("entries=%d: %d KiB stay in memory after paging through the run", entryCount, held)
 		}
+		runtime.KeepAlive(world)
 		runtime.KeepAlive(files)
 		runtime.KeepAlive(record)
 	}

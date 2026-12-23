@@ -15,25 +15,30 @@ import (
 // Recovery unlock requires a closed keychain for one recorded app network and an absent store item.
 var ErrSidecarRecoveryUnlockUnavailable = errors.New("recovery unlock is unavailable for this sidecar")
 
-// Restores access to a local app network's recorded sidecar with its recovery code after loss of the OS store item.
-func (self *Sidecar) UnlockWithRecoveryCode(words string) error {
+// Restores access to a local app network's recorded sidecar with its recovery code after loss of the OS store item, for
+// memberId, the person the app is signed in as (the sign-in's member_id, or its user_id in a personal network). A team is
+// one network of several people, so the network alone never says whose code it is.
+func (self *Sidecar) UnlockWithRecoveryCode(words string, memberId Id) error {
 	self.enrollLock.Lock()
 	defer self.enrollLock.Unlock()
 	if self.instance == nil || self.isClosed() {
 		return ErrSidecarClosed
 	}
 	networkId := self.enrolledNetworkId()
-	if networkId == nil || self.settings.Instance != SidecarInstanceForNetwork(*networkId) ||
-		self.lifecycleState() == SidecarStateRevoked {
+	if networkId == nil || memberId == (Id{}) || self.lifecycleState() == SidecarStateRevoked ||
+		self.settings.Instance != SidecarInstanceForMember(*networkId, memberId) &&
+			self.settings.Instance != SidecarInstanceForNetwork(*networkId) {
 		return ErrSidecarRecoveryUnlockUnavailable
 	}
-	err := self.instance.unlockWithRecoveryCode(*networkId, words)
+	err := self.instance.unlockWithRecoveryCode(*networkId, memberId, words)
 	self.wake()
 	return err
 }
 
-// Checks the loss and authenticates the exact recorded keychain before committing either wrap.
-func (self *SidecarInstance) unlockWithRecoveryCode(networkId Id, words string) error {
+// Checks the loss, authenticates the exact recorded keychain, and checks that it is memberId's, all in memory, before
+// committing either wrap. The keychain itself says whose it is: the code opens the roots in its recovery copy, and those
+// open the client token sealed beside it, though the store item that opens both without a code is gone.
+func (self *SidecarInstance) unlockWithRecoveryCode(networkId Id, memberId Id, words string) error {
 	self.operationLock.Lock()
 	defer self.operationLock.Unlock()
 	if self.ctx.Err() != nil {
@@ -101,6 +106,10 @@ func (self *SidecarInstance) unlockWithRecoveryCode(networkId Id, words string) 
 	}()
 	if err := verifyRecoveredIdentity(opened, record); err != nil {
 		return err
+	}
+	// a token that names nobody is nobody's match, and another person learns no more than from a wrong code
+	if boundId, ok := opened.boundMemberId(); !ok || boundId != memberId {
+		return ErrRecoveryCopyKey
 	}
 	if err := self.commitRecoveryUnlockWithLock(document.InstanceId, unlock, wrap, opened.generationRoots); err != nil {
 		return err

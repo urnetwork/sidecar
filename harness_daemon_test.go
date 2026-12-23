@@ -547,8 +547,7 @@ func testHarnessDaemonWorkEstimate(t *testing.T, withEvents bool) {
 	finishReport()
 	waitStart()
 	// The wait-only reply follows the last stamped event from this held call.
-	world.harness.emitLock.Lock()
-	world.harness.emitLock.Unlock()
+	world.harness.stamper.lockAgent(agent.Id())()
 	method := newTestHarnessDaemonMethods(world, nil)[HarnessDaemonMethodEvents]
 	pollsDone := make(chan struct{})
 	defer close(pollsDone)

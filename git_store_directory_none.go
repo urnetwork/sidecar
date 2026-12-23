@@ -17,8 +17,3 @@ func (self *EvsClient) gitStoreDirectory(repoId Id) string {
 // Nothing: see gitDirectory.
 func (self *EvsClient) runGitStores(ctx context.Context) {
 }
-
-// Nothing: see gitDirectory.
-func (self *Sidecar) applyDropToGitStore(ctx context.Context, drop *SidecarExecutedDrop) error {
-	return nil
-}

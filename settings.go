@@ -292,9 +292,10 @@ type SidecarKeychainSettings struct {
 	// §53.2): 16 MiB, a reading. A larger log syncs each file less often and takes longer to replay at a start.
 	LogCheckpointByteCount int64
 	// When a document kept with its changes beside it is written whole again (state_document.go): once the changes pass
-	// both its own size and 64 KiB, or are 256 files. A start reads every one.
+	// both its own size and 64 KiB, or are DocumentChangeCount files.
 	DocumentChangeByteCount int64
-	DocumentChangeCount     int
+	// The most change files a document keeps beside it before it is written whole again: 256. A start reads every one.
+	DocumentChangeCount int
 }
 
 // The daemon's local IPC (§5.8). §5.4 names sockets, idle exit and a request bound without values, so

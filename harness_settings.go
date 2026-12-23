@@ -310,6 +310,9 @@ type HarnessSettings struct {
 	// §34.8's backstop per run is 32 agents or half the host's logical cores.
 	// An explicitly smaller host capacity applies across runs. Non-positive starts none.
 	AgentConcurrentCount int
+	// The agents one run may have at work on a desktop (DESIGN-COMPUTE §53.7, Q-MANY-8): 200. Phones, browsers and
+	// enclaves keep AgentConcurrentCount, and so does a desktop where that is more, or an explicitly smaller capacity.
+	AgentDesktopConcurrentCount int
 	// How many agents at work a run's shared allowances are set for (DESIGN-THIRD-PASS §53.7): 8. Each one past them adds
 	// a part of each allowance, an eighth. 0 never grows them.
 	RunAllowanceAgentCount int
@@ -338,6 +341,14 @@ type HarnessSettings struct {
 	ManageLinkReconnectBase time.Duration
 	ManageLinkReconnectMax  time.Duration
 
+	// The entries of one run that may wait for the disk (§53.3): 64, past a turn's largest batch of tool results. Its
+	// next entry then waits, and no other run's does. Below 1 takes one at a time.
+	RecordQueueEntryCount int
+	// The least text of an answer or a tool's result, in bytes, that an open run lets go once no call carries it, to be
+	// read back from its session (harness_record_release.go): 1 KiB, about what a node takes without it. Non-positive
+	// lets none go.
+	ReleasedTextByteCount int
+
 	// §7.11's terminal renderer (HARN-M11-09). The last lines of a tool's output its card shows: 6. Non-positive
 	// shows none.
 	TerminalToolOutputLineCount int
@@ -357,6 +368,9 @@ type HarnessSettings struct {
 	// them. A seq older than what is kept answers a gap. Non-positive keeps none.
 	DaemonViewEventCount     int
 	DaemonViewEventByteCount int64
+	// The bytes of events kept for all agents together (DESIGN-COMPUTE §53.7): 512 MiB, where 200 agents' own would
+	// come to 3.1 GiB. Past it the oldest event of any agent is dropped. Non-positive keeps none.
+	DaemonViewTotalByteCount int64
 	// The largest event kept whole: 4 MiB. A larger one is kept as a stub naming its type, seq and size. Non-positive
 	// stubs every event.
 	DaemonViewEventMaxByteCount int
@@ -535,20 +549,24 @@ func DefaultHarnessSettings() *HarnessSettings {
 		WorkEventInterval:          time.Second / 2,
 		WorkEventSuffixByteCount:   16 * 1024 * 1024,
 
-		AgentConcurrentCount:   harnessHostBackstop(),
-		RunAllowanceAgentCount: 8,
-		ExtraSessionCount:      2,
-		PushChildAnswers:       true,
-		SessionQueueCount:      8,
-		AgentDepthCount:        4,
-		AgentWaitTimeout:       10 * time.Minute,
-		AgentWaitMaxTimeout:    30 * time.Minute,
+		AgentConcurrentCount:        harnessHostBackstop(),
+		AgentDesktopConcurrentCount: 200,
+		RunAllowanceAgentCount:      8,
+		ExtraSessionCount:           2,
+		PushChildAnswers:            true,
+		SessionQueueCount:           8,
+		AgentDepthCount:             4,
+		AgentWaitTimeout:            10 * time.Minute,
+		AgentWaitMaxTimeout:         30 * time.Minute,
 
 		RpcLineByteCount:        16 * 1024 * 1024,
 		RpcReplayEventCount:     4096,
 		RpcReplayByteCount:      64 * 1024 * 1024,
 		ManageLinkReconnectBase: 1 * time.Second,
 		ManageLinkReconnectMax:  60 * time.Second,
+
+		RecordQueueEntryCount: 64,
+		ReleasedTextByteCount: 1024,
 
 		TerminalToolOutputLineCount: 6,
 		TerminalThinkingLineCount:   3,
@@ -558,6 +576,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 
 		DaemonViewEventCount:        4096,
 		DaemonViewEventByteCount:    16 * 1024 * 1024,
+		DaemonViewTotalByteCount:    512 * 1024 * 1024,
 		DaemonViewEventMaxByteCount: 4 * 1024 * 1024,
 		ViewEventByteCount:          4 * 1024 * 1024,
 		ViewStandingEventCount:      256,

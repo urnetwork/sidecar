@@ -149,6 +149,9 @@ func (self *Sidecar) deriveRevokeProposal(authority SidecarAuthority, identity *
 		}
 		plan.Items = append(plan.Items, items...)
 	}
+	names := self.deviceNames()
+	plan.Name = names[targetId]
+	nameDeviceRevokeItems(plan.Items, names)
 	plan.Presence = authority.PresenceRequired(deviceRevokeStatement(identity.SidecarId, bridge.SignedType_SIGNED_AUTHORITY_COSIGN,
 		&protocol.AuthorityCosign{ProposalId: bytes.Clone(row.GetProposalId())}))
 	return plan, nil

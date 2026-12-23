@@ -318,6 +318,10 @@ type SidecarRecordSettings struct {
 	ReadAgentVersion2ByteCount int
 	// An AgentSignedBody's agent id, key id, signature or certificate past this does not read: 64 KiB.
 	ReadAgentFieldByteCount int
+	// Header signatures a sync checks at once, ahead of the entries it takes in order: half the device's cores, so a
+	// first sync of a long log leaves the rest to the person, and 1 in the network extension; 1 checks each entry as it is
+	// taken (section 5.5's step 2).
+	SignatureCheckCount int
 	// An entry whose time_millis is past its push's time_ms by more than this reads as skewed: 10 min
 	// (section 5.3's time row). An ingester takes the same tolerance for section 5.4's right step, §16.11's
 	// 10 min between a log entry ending a depositor's right and the deposit's push.
@@ -480,6 +484,7 @@ func defaultSidecarRecordSettings() *SidecarRecordSettings {
 		ReadBodyWholeByteCount:     2 * 1024 * 1024,
 		ReadAgentVersion2ByteCount: 8*1024*1024 + 64*1024,
 		ReadAgentFieldByteCount:    64 * 1024,
+		SignatureCheckCount:        defaultSignatureCheckCount(),
 		TimeSkewTimeout:            10 * time.Minute,
 		ChainGapTimeout:            1 * time.Hour,
 		CardInterval:               5 * time.Minute,

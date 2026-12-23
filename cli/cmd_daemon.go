@@ -319,6 +319,11 @@ func (self *urDaemonNetwork) lock() {
 	self.instance.Lock()
 }
 
+// An auth key of another member than the enrolled sidecar's. ur logout deletes that person's keys here, so it is named,
+// never done for this one.
+var errUrOtherMember = errors.New("this computer is set up for another person of the network, or under a tag: " +
+	"sign that one out first with ur logout, which deletes its keys here")
+
 // Enrolls credential: into the hosted network named, re-enrolling it; else, with no network named, into the only
 // hosted network when it waits to re-enroll, and otherwise as a further network through the unenrolled Sidecar, which
 // then joins the registry under the network its enrollment names. A further enrollment whose key is for a network
@@ -350,6 +355,9 @@ func (self *urDaemonNetwork) enroll(ctx context.Context, credential *sidecar.Sid
 		}
 	}
 	if err := target.Enroll(ctx, credential); err != nil {
+		if errors.Is(err, sidecar.ErrSidecarOtherMember) {
+			return 0, errUrOtherMember
+		}
 		return 0, err
 	}
 	if further {

@@ -7,12 +7,11 @@ package sidecar
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -57,12 +56,14 @@ func (self *EvsClient) gitSettings() *GitSettings {
 	return self.args.Git
 }
 
-// Looks at the network's stores each StoreUpkeepInterval until ctx ends.
+// Takes what commands that died left in the network's stores, then looks at them each StoreUpkeepInterval until ctx
+// ends.
 func (self *EvsClient) runGitStores(ctx context.Context) {
 	settings := self.gitSettings()
 	if self.args.GitDirectory == "" || settings.StoreUpkeepInterval <= 0 {
 		return
 	}
+	self.sweepGitStores(ctx)
 	for {
 		select {
 		case <-ctx.Done():
@@ -76,11 +77,53 @@ func (self *EvsClient) runGitStores(ctx context.Context) {
 	}
 }
 
+// Takes what commands that died left half written in each of the network's stores, a mount's among them, however new it
+// is (GitStore.sweep). A store with none is not opened. What fails is left to the store's next command or upkeep.
+func (self *EvsClient) sweepGitStores(ctx context.Context) {
+	entries, err := os.ReadDir(self.args.GitDirectory)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		directory := filepath.Join(self.args.GitDirectory, entry.Name())
+		if ctx.Err() != nil {
+			return
+		}
+		packs, err := os.ReadDir(filepath.Join(directory, "objects", "pack"))
+		if err != nil || !slices.ContainsFunc(packs, func(pack fs.DirEntry) bool { return strings.HasPrefix(pack.Name(), gitStoreTempPrefix) }) {
+			continue
+		}
+		store, err := openGitStore(directory, self.gitSettings())
+		if err != nil {
+			continue
+		}
+		if release, locked, err := store.tryPackLock(); err == nil && locked {
+			store.sweep()
+			release()
+		}
+		store.Close()
+	}
+}
+
+// The packs in a bare repository's directory of at least byteCount bytes: 0 where byteCount is not positive.
+func gitLargePackCount(directory string, byteCount int64) int {
+	entries, err := os.ReadDir(filepath.Join(directory, "objects", "pack"))
+	if err != nil || byteCount <= 0 {
+		return 0
+	}
+	count := 0
+	for _, entry := range entries {
+		if info, err := entry.Info(); err == nil && strings.HasSuffix(entry.Name(), ".pack") && byteCount <= info.Size() {
+			count += 1
+		}
+	}
+	return count
+}
+
 // The mount registry as the stores' upkeep asks it, nil on a leg or a device with none.
 type gitStoreTier interface {
 	gitStorePacker() GitStorePacker
 	mountedAt(directory string) bool
-	holdMountAt(ctx context.Context, directory string) (func(), error)
 }
 
 // See gitStoreTier.
@@ -97,53 +140,6 @@ func gitStorePackerOf(tier gitStoreTier) GitStorePacker {
 		return nil
 	}
 	return tier.gitStorePacker()
-}
-
-// Takes the content an executed drop lists out of its repo's store on this device and out of every worktree registered
-// with it (D-JJ-1's erase row). Nothing where the device keeps no store of the repo.
-func (self *Sidecar) applyDropToGitStore(ctx context.Context, drop *SidecarExecutedDrop) error {
-	networkId := self.enrolledNetworkId()
-	if networkId == nil || len(drop.Versions) == 0 {
-		return nil
-	}
-	directory := self.gitDirectory(*networkId)
-	if directory == "" {
-		return nil
-	}
-	directory = filepath.Join(directory, evsUrlId(drop.RepoId)+evsLocalBareRepoExtension)
-	if _, err := os.Stat(filepath.Join(directory, "HEAD")); errors.Is(err, fs.ErrNotExist) {
-		return nil
-	} else if err != nil {
-		return err
-	}
-	var tier gitStoreTier
-	if client := self.EvsClient(); client != nil {
-		tier = client.gitStoreTier()
-	}
-	if tier != nil {
-		release, err := tier.holdMountAt(ctx, directory)
-		if err != nil {
-			return err
-		}
-		defer release()
-	}
-	settings := self.settings.Git
-	if settings == nil {
-		settings = DefaultGitSettings()
-	}
-	store, err := openGitStore(directory, settings)
-	if err != nil {
-		return err
-	}
-	defer store.Close()
-	_, err = store.erase(ctx, gitStorePackerOf(tier), func(ctx context.Context, content io.Reader) (bool, error) {
-		sum := sha256.New()
-		if _, err := io.Copy(sum, content); err != nil {
-			return false, err
-		}
-		return drop.DroppedContent(ctx, [sha256.Size]byte(sum.Sum(nil)))
-	})
-	return err
 }
 
 // Packs and prunes what is due in each of the network's stores on this device but a mount's, whose sync engine does,

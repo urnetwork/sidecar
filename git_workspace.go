@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"os"
 	"path"
 	"path/filepath"
 	"strings"
@@ -122,6 +123,22 @@ func (self *gitWorkspaceFileSystem) Create(name string, perm fs.FileMode, exclus
 		return nil, err
 	}
 	return &gitWorkspaceFile{GitFile: file, workspace: self.workspace}, nil
+}
+
+// See gitFileCloner.
+func (self *gitWorkspaceFileSystem) cloneFile(source *os.File, name string, perm fs.FileMode, byteCount int64) (bool, error) {
+	cloner, ok := self.GitFileSystem.(gitFileCloner)
+	if !ok {
+		return false, nil
+	}
+	self.note(name, false)
+	cloned := false
+	err := self.workspace.changeFiles(func() error {
+		var err error
+		cloned, err = cloner.cloneFile(source, name, perm, byteCount)
+		return err
+	})
+	return cloned, err
 }
 
 // See GitFileSystem.

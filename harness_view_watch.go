@@ -71,9 +71,16 @@ func (self *Harness) openAgent(agentId Id) (*harnessAgent, bool) {
 	return agent, ok
 }
 
+// What a watch of agent begins from: the place opened gives, with the agent's state now where its view has not started.
 func harnessViewStartOf(agent *harnessAgent, opened *harnessViewStart) *HarnessViewStart {
+	// The agent says that it settled a moment before it is idle. A thread that starts between the two has that event behind
+	// it and is told nothing more, so what the events say counts, and the agent only where they say nothing.
+	running := opened.running
+	if !opened.started {
+		running = agent.Running()
+	}
 	start := &HarnessViewStart{AgentId: agent.id, RunId: agent.run.Id(), After: opened.after, LeafNodeId: opened.leafId,
-		Running: opened.running || agent.Running(), Standing: opened.standing}
+		Running: running, Standing: opened.standing}
 	if !opened.started {
 		// no turn yet: a new agent, or one opened again from its record
 		start.LeafNodeId = func() string {

@@ -461,158 +461,149 @@ func TestStorePruneKeepsWhatItCannotProveUnreached(t *testing.T) {
 	}
 }
 
-// JJ-4's store half: an erase stopped at any step is finished by the next, and then no object or half-written pack holds
-// the content, while everything else reads.
-func TestStoreEraseStopsAnywhere(t *testing.T) {
-	ctx := context.Background()
-	settings := gitStoreTestSettings(&gitStoreTestClock{now: time.Now()})
-	chosen := func(ctx context.Context, content io.Reader) (bool, error) {
-		held, err := io.ReadAll(content)
-		return bytes.HasPrefix(held, []byte("chain 0 2 file 1 ")) || bytes.HasPrefix(held, []byte("chain 1 0 file 2 ")), err
-	}
-	steps := 0
-	for ; ; steps += 1 {
+// Files past FileByteCount, which a mount's git takes: an upkeep packs, joins and prunes a store that holds them, whole
+// or as a delta, and a worktree that borrows it is refused them as it is refused its own.
+func TestStoreUpkeepTakesLargeFiles(t *testing.T) {
+	ctx := t.Context()
+	for _, packer := range gitStoreTestPackers(t) {
+		clock := &gitStoreTestClock{now: time.Now()}
+		settings := gitStoreTestSettings(clock)
+		settings.FileByteCount, settings.StoreLoosePackCount = 4*1024, 1
 		directory := filepath.Join(t.TempDir(), "store.git")
 		store := gitStoreTestOpen(t, directory, settings)
-		oids := []EvsGitOid{}
-		for at, count := range []int{4, 1} {
-			_, written, err := gitStoreTestChain(ctx, store, NewId(), t.TempDir(), "chain "+strconv.Itoa(at), count)
+		random := rand.New(rand.NewPCG(1, 2))
+		content := []byte{}
+		for len(content) < 64*1024 {
+			content = fmt.Appendf(content, "%x\n", random.Uint64())
+		}
+		write := func(kind string, input string) string {
+			t.Helper()
+			return strings.TrimSpace(gitStockInput(t, directory, input, "hash-object", "-w", "--stdin", "-t", kind))
+		}
+		blobs, commits := []string{}, []string{}
+		for at := range 3 {
+			blobs = append(blobs, write(evsGitBlobKind, fmt.Sprintf("version %d\n%s", at, content)))
+			tree := strings.TrimSpace(gitStockInput(t, directory, "100644 blob "+blobs[at]+"\tlarge.txt\n", "mktree"))
+			commit := "tree " + tree + "\n"
+			for _, parent := range commits[max(0, at-1):] {
+				commit += "parent " + parent + "\n"
+			}
+			commits = append(commits, write(evsGitCommitKind, commit+fmt.Sprintf("author a <a@example.com> %d +0000\ncommitter a <a@example.com> %d +0000\n\none\n", 1700000000+at, 1700000000+at)))
+			gitStock(t, directory, "update-ref", "refs/heads/main", commits[at])
+			if at == 1 {
+				// the two versions in one pack, one a delta of the other
+				gitStock(t, directory, "repack", "-a", "-d", "-q")
+			}
+		}
+		stray := write(evsGitBlobKind, "nothing reaches this\n"+string(content))
+		clock.now = clock.now.Add(settings.StorePruneAge + time.Hour)
+		for range 2 {
+			if _, err := store.upkeep(ctx, &gitStoreUpkeepArgs{packer: packer, prune: true, now: true}); err != nil {
+				t.Fatalf("with git's packer %v: %v", packer != nil, err)
+			}
+		}
+		if packs := store.packs.list(); len(packs) != 1 {
+			t.Fatalf("with git's packer %v: %d packs", packer != nil, len(packs))
+		}
+		held := gitStock(t, directory, "cat-file", "--batch-all-objects", "--batch-check=%(objectname)")
+		if strings.Contains(held, stray) {
+			t.Fatalf("with git's packer %v: what nothing reaches stands", packer != nil)
+		}
+		for _, blob := range blobs {
+			oid, err := evsGitOidDecodeHex([]byte(blob))
 			if err != nil {
 				t.Fatal(err)
 			}
-			oids = append(oids, written...)
-		}
-		erased := []EvsGitOid{oids[2*5+1], oids[4*5+2]}
-		stopping := gitStoreTestOpen(t, directory, settings)
-		stop := &gitTestStop{left: steps}
-		gitTestStopStore(stopping, stop)
-		count, err := stopping.erase(ctx, nil, chosen)
-		stopping.Close()
-		if stop.stopped {
-			if err == nil {
-				t.Fatalf("an erase stopped at step %d answered success", steps)
+			if !strings.Contains(held, blob) {
+				t.Fatalf("with git's packer %v: a large file is gone", packer != nil)
 			}
-			if _, err := gitStoreTestOpen(t, directory, settings).erase(ctx, nil, chosen); err != nil {
-				t.Fatalf("the erase after step %d: %v", steps, err)
-			}
-		} else if err != nil || count != len(erased) {
-			t.Fatalf("%d erased, %v", count, err)
-		}
-		after := gitStoreTestOpen(t, directory, settings)
-		for _, oid := range oids {
-			held, err := after.has(oid)
-			if err != nil || held == slices.Contains(erased, oid) {
-				t.Fatalf("after step %d: %s held %v, %v", steps, oid, held, err)
-			}
-			if held {
-				if _, _, err := after.read(ctx, oid); err != nil {
-					t.Fatalf("after step %d: %v", steps, err)
-				}
+			if _, _, err := store.read(ctx, oid); !errors.Is(err, ErrGitFileTooLarge) {
+				t.Fatalf("with git's packer %v: a borrower reads a file past its limit: %v", packer != nil, err)
 			}
 		}
-		names, err := filepath.Glob(filepath.Join(directory, "objects/pack/*"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, name := range names {
-			base := strings.TrimSuffix(strings.TrimSuffix(name, ".pack"), ".idx")
-			if strings.HasPrefix(filepath.Base(name), "tmp") || !slices.Contains(names, base+".idx") || !slices.Contains(names, base+".pack") {
-				t.Fatalf("after step %d: %s is left", steps, filepath.Base(name))
-			}
-		}
-		known, err := after.erased()
-		if err != nil || known[erased[0]].IsZero() || known[erased[1]].IsZero() {
-			t.Fatalf("after step %d: the erased oids are not remembered: %v", steps, err)
-		}
-		if !stop.stopped {
-			break
-		}
-	}
-	if steps < 10 {
-		t.Fatalf("an erase is %d steps, too few to say anything", steps)
+		gitStock(t, directory, "fsck", "--full", "--strict", "--no-dangling")
 	}
 }
 
-// After an erase, a worktree the store did not know settles no copy of the content from before it, and loses its own; the
-// same content written and pushed since is a push's like any other, and moves into the store.
-func TestStoreErasedContentPushedAnewIsKept(t *testing.T) {
+// A file past FileByteCount that a person's own git committed in a worktree goes to the store with the pushed commit
+// that names it, so the command that settles there does not fail.
+func TestStoreSettlesALargeFile(t *testing.T) {
 	ctx := t.Context()
 	settings := DefaultGitSettings()
-	directory := filepath.Join(t.TempDir(), "store.git")
-	content := []byte("erased, then pushed anew\n")
-	worktree := func(writtenAt time.Time) (*GitRepository, EvsGitOid) {
-		t.Helper()
-		dir := t.TempDir()
-		fileSystem, closeFileSystem, err := NewGitOsFileSystem(dir, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { closeFileSystem() })
-		repository, err := InitGitRepository(ctx, &GitInitArgs{FileSystem: fileSystem, Settings: settings, Branch: "main"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { repository.Close() })
-		first := true
-		oids := []EvsGitOid{}
-		tip, _, err := gitStoreTestCommit(func(kind string, held []byte) (EvsGitOid, error) {
-			if first {
-				held, first = content, false
-			}
-			oid, err := repository.objects.WriteGitObject(kind, held)
-			oids = append(oids, oid)
-			return oid, err
-		}, nil, "a push", 1700000000)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chtimes(filepath.Join(dir, gitObjectName(oids[0])), writtenAt, writtenAt); err != nil {
-			t.Fatal(err)
-		}
-		if err := repository.refs.Set(GitRemotePrefix+"main", tip); err != nil {
-			t.Fatal(err)
-		}
-		if err := repository.borrowFrom(directory, dir, true, nil); err != nil {
-			t.Fatal(err)
-		}
-		return repository, oids[0]
-	}
-	first, blob := worktree(time.Now())
-	if err := first.settle(ctx); err != nil {
+	settings.FileByteCount = 4 * 1024
+	directory, dir := filepath.Join(t.TempDir(), "store.git"), t.TempDir()
+	fileSystem, closeFileSystem, err := NewGitOsFileSystem(dir, nil)
+	if err != nil {
 		t.Fatal(err)
 	}
-	first.Close()
+	defer closeFileSystem()
+	repository, err := InitGitRepository(ctx, &GitInitArgs{FileSystem: fileSystem, Settings: settings, Branch: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repository.Close()
+	large := bytes.Repeat([]byte("a large file\n"), 1000)
+	oids := []EvsGitOid{}
+	tip, _, err := gitStoreTestCommit(func(kind string, content []byte) (EvsGitOid, error) {
+		if len(oids) == 0 {
+			content = large
+		}
+		oid, err := repository.objects.unlimited().WriteGitObject(kind, content)
+		oids = append(oids, oid)
+		return oid, err
+	}, nil, "a push", 1700000000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.refs.Set(GitRemotePrefix+"main", tip); err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.borrowFrom(directory, dir, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.settle(ctx); err != nil {
+		t.Fatal(err)
+	}
 	store := gitStoreTestOpen(t, directory, settings)
-	held := func() bool {
-		t.Helper()
-		held, err := store.has(blob)
-		if err != nil {
+	for _, oid := range oids {
+		if held, err := store.has(oid); err != nil || !held || repository.objects.Local(oid) {
+			t.Fatalf("%s: in the store %v, in the worktree %v, %v", oid, held, repository.objects.Local(oid), err)
+		}
+	}
+	gitStock(t, directory, "fsck", "--full", "--strict", "--no-dangling")
+}
+
+// A prune takes what a stopped command left half written once it is past the prune's age by the host's own time, and
+// leaves a new one, which a command laying the store out may be about to name, whatever the settings' clock says.
+func TestStorePruneLeavesNewTemporaries(t *testing.T) {
+	ctx := t.Context()
+	clock := &gitStoreTestClock{now: time.Now()}
+	settings := gitStoreTestSettings(clock)
+	directory := filepath.Join(t.TempDir(), "store.git")
+	store := gitStoreTestOpen(t, directory, settings)
+	if _, _, err := gitStoreTestChain(ctx, store, NewId(), t.TempDir(), "kept", 1); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-settings.StorePruneAge - time.Hour)
+	stands := map[string]bool{}
+	for _, name := range []string{"ur/tmp-old", "ur/tmp-new", "objects/pack/tmp_old", "objects/pack/tmp_new", "objects/pack/pack-old.pack", "objects/pack/pack-new.pack"} {
+		if err := os.WriteFile(filepath.Join(directory, name), []byte("half"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		return held
-	}
-	if !held() {
-		t.Fatal("the pushed content is not in the store")
-	}
-	if count, err := store.erase(ctx, nil, func(ctx context.Context, held io.Reader) (bool, error) {
-		read, err := io.ReadAll(held)
-		return bytes.Equal(read, content), err
-	}); err != nil || count != 1 {
-		t.Fatalf("%d erased, %v", count, err)
-	}
-	for _, row := range []struct {
-		writtenAt time.Time
-		kept      bool
-	}{{writtenAt: time.Now().Add(-time.Hour), kept: false}, {writtenAt: time.Now().Add(time.Hour), kept: true}} {
-		repository, _ := worktree(row.writtenAt)
-		if err := repository.settle(ctx); err != nil {
-			t.Fatal(err)
+		stands[name] = !strings.Contains(name, "old")
+		if !stands[name] {
+			if err := os.Chtimes(filepath.Join(directory, name), old, old); err != nil {
+				t.Fatal(err)
+			}
 		}
-		if repository.objects.Local(blob) {
-			t.Errorf("a copy from %v is left in the worktree", row.writtenAt)
-		}
-		if held() != row.kept {
-			t.Errorf("a copy from %v is in the store: %v, want %v", row.writtenAt, !row.kept, row.kept)
+	}
+	clock.now = clock.now.Add(2 * settings.StorePruneAge)
+	if result, err := store.upkeep(ctx, &gitStoreUpkeepArgs{prune: true, now: true}); err != nil || !result.Pruned {
+		t.Fatalf("the prune: %+v, %v", result, err)
+	}
+	for name, want := range stands {
+		if _, err := os.Lstat(filepath.Join(directory, name)); (err == nil) != want {
+			t.Errorf("%s stands %v, want %v", name, err == nil, want)
 		}
 	}
 }
@@ -774,9 +765,10 @@ func TestStoreManyProcesses(t *testing.T) {
 	gitStoreTestHolds(t, directory, DefaultGitSettings(), held, "after every process")
 }
 
-// JJ-4: once a drop is executed on this device, no pack and no loose object of the repo's store, nor of a worktree
-// registered with it, holds the content it lists; a content a kept version holds too stays, as does another repo's store.
-func TestExecutedDropLeavesNoCopyInGit(t *testing.T) {
+// JJ-4: a drop executed on this device takes nothing git holds, though the content it lists stands in the repo's store as
+// live history and in a worktree as work no push carried. A DROP goes to a file-mode ref, whose content never enters
+// git, and what keeps a kept version (SidecarExecutedDrop.Live) knows nothing of either.
+func TestExecutedDropLeavesGitAlone(t *testing.T) {
 	ctx := t.Context()
 	state := t.TempDir()
 	backend, err := NewSidecarOsBackend(state)
@@ -793,50 +785,13 @@ func TestExecutedDropLeavesNoCopyInGit(t *testing.T) {
 	}
 	settings := gitStoreTestSettings(world.clock)
 	world.sidecar.settings.Git = settings
-	repoId, otherId := NewId(), NewId()
-	contents := map[string][]byte{"dropped": []byte("listed by the drop\n"), "shared": []byte("listed, and a kept version's too\n"), "kept": []byte("kept\n")}
-	oids := map[string]EvsGitOid{}
-	directories := map[Id]string{}
-	for _, id := range []Id{repoId, otherId} {
-		directory := filepath.Join(EvsGitDirectory(state, world.networkId), evsUrlId(id)+evsLocalBareRepoExtension)
-		directories[id] = directory
-		store := gitStoreTestOpen(t, directory, settings)
-		if _, _, err := gitStoreTestChain(ctx, store, NewId(), t.TempDir(), "history", 4); err != nil {
-			t.Fatal(err)
-		}
-		// some packed by a fetch, one more loose
-		for _, names := range [][]string{{"dropped", "shared", "kept", ""}, {"dropped"}} {
-			if err := store.lock(ctx, false); err != nil {
-				t.Fatal(err)
-			}
-			writer, err := store.writer()
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, name := range names {
-				for at := range 12 {
-					content := contents[name]
-					if name == "" {
-						content = fmt.Appendf(nil, "beside %d\n", at)
-					} else if 0 < at {
-						break
-					}
-					oid, err := writer.Write(ctx, evsGitBlobKind, bytes.NewReader(content), int64(len(content)))
-					if err != nil {
-						t.Fatal(err)
-					}
-					if name != "" {
-						oids[name] = oid
-					}
-				}
-			}
-			if err := writer.Finish(ctx); err != nil {
-				t.Fatal(err)
-			}
-			store.release()
-		}
+	repoId := NewId()
+	directory := filepath.Join(EvsGitDirectory(state, world.networkId), evsUrlId(repoId)+evsLocalBareRepoExtension)
+	store := gitStoreTestOpen(t, directory, settings)
+	_, history, err := gitStoreTestChain(ctx, store, NewId(), t.TempDir(), "history", 4)
+	if err != nil {
+		t.Fatal(err)
 	}
-	// a worktree with a loose copy of its own, as one from before the store has
 	dir := t.TempDir()
 	fileSystem, closeFileSystem, err := NewGitOsFileSystem(dir, nil)
 	if err != nil {
@@ -847,7 +802,7 @@ func TestExecutedDropLeavesNoCopyInGit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := worktree.borrowFrom(directories[repoId], dir, false, nil); err != nil {
+	if err := worktree.borrowFrom(directory, dir, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, release, err := worktree.holdStore(ctx); err != nil {
@@ -855,48 +810,38 @@ func TestExecutedDropLeavesNoCopyInGit(t *testing.T) {
 	} else {
 		release()
 	}
-	for _, content := range contents {
-		own := &gitOsFileSystem{root: fileSystem.(*gitOsFileSystem).root}
-		if _, err := newGitObjectStore(own, settings).WriteGitObject(evsGitBlobKind, content); err != nil {
-			t.Fatal(err)
-		}
+	unpushed := []byte("work no push carried\n")
+	unpushedOid, err := worktree.objects.WriteGitObject(evsGitBlobKind, unpushed)
+	if err != nil {
+		t.Fatal(err)
 	}
 	if err := worktree.Close(); err != nil {
 		t.Fatal(err)
 	}
 
-	shared := sha256.Sum256(contents["shared"])
+	// every blob git holds here, listed by the drop, and no kept version's
+	versions := []*SidecarDroppedVersion{{Path: "unpushed", Version: 1, ContentSha256: sha256.Sum256(unpushed)}}
+	for _, oid := range history {
+		if kind, content, err := store.read(ctx, oid); err != nil {
+			t.Fatal(err)
+		} else if kind == evsGitBlobKind {
+			versions = append(versions, &SidecarDroppedVersion{Path: oid.String(), Version: 1, ContentSha256: sha256.Sum256(content)})
+		}
+	}
+	if len(versions) < 4 {
+		t.Fatalf("%d versions listed, too few to say anything", len(versions))
+	}
 	drop := &SidecarExecutedDrop{
-		RepoId: repoId, RefId: NewId(), DropId: NewId(), NotBefore: world.clock.Now().Add(-time.Hour),
-		Versions: []*SidecarDroppedVersion{
-			{Path: "a", Version: 1, ContentSha256: sha256.Sum256(contents["dropped"])}, {Path: "b", Version: 1, ContentSha256: shared},
-		},
-		Live: testDropLive([][]byte{shared[:]}, nil, nil),
+		RepoId: repoId, RefId: NewId(), DropId: NewId(), NotBefore: world.clock.Now().Add(-time.Hour), Versions: versions,
+		Live: testDropLive(nil, nil, nil),
 	}
 	if _, err := world.sidecar.ApplyExecutedDrop(ctx, drop); err != nil {
 		t.Fatal(err)
 	}
-	for where, wantDropped := range map[string]bool{directories[repoId]: false, dir: false, directories[otherId]: true} {
-		held := gitStock(t, where, "cat-file", "--batch-all-objects", "--batch-check=%(objectname)")
-		for name, oid := range oids {
-			if want := name != "dropped" || wantDropped; strings.Contains(held, oid.String()) != want {
-				t.Errorf("%s in %s: held %v, want %v", name, filepath.Base(where), !want, want)
-			}
-		}
-		// and no file git reads holds it under another name
-		if err := filepath.WalkDir(where, func(name string, entry fs.DirEntry, err error) error {
-			if err != nil || entry.IsDir() || !strings.HasSuffix(name, ".pack") || filepath.Base(filepath.Dir(name)) != "pack" {
-				return err
-			}
-			if listed := gitStock(t, where, "verify-pack", "-v", strings.TrimSuffix(name, ".pack")+".idx"); !wantDropped && strings.Contains(listed, oids["dropped"].String()) {
-				t.Errorf("a pack of %s holds the dropped content", filepath.Base(where))
-			}
-			return nil
-		}); err != nil {
-			t.Fatal(err)
-		}
+	gitStoreTestHolds(t, directory, settings, history, "after the drop")
+	if held := gitStock(t, dir, "cat-file", "-p", unpushedOid.String()); held != string(unpushed) {
+		t.Fatalf("the worktree's own work reads as %q after the drop", held)
 	}
-	gitStoreTestHolds(t, directories[repoId], settings, []EvsGitOid{oids["shared"], oids["kept"]}, "after the drop")
 }
 
 // The workspace's cap counts what stands in the workspace alone: a worktree on a store larger than the cap checks out

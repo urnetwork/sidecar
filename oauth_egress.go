@@ -307,6 +307,8 @@ func (self *ServiceEgressHost) check() error {
 type ServiceEgressDialArgs struct {
 	// A model call requires its named country. A service has only a country preference.
 	RequiredCountry string
+	// A model call's, whose window is one of the model calls' own (§53.7).
+	Model bool
 	// auto, exits or direct.
 	Egress AclComputeEgress
 	// Under exits: the policy's exit, a tag: or sidecar: selector.
