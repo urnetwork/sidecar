@@ -181,15 +181,6 @@ func (self programImportBinding) awake() bool {
 	return self.Phase == "ready" || self.Phase == "running"
 }
 
-// What a Talk is held to: the binding, the same at rest and at work, so a turn that begins or ends doesn't end the Talk
-// it is part of. A stop, and any other change, does.
-func (self programImportBinding) talk() programImportBinding {
-	if self.awake() {
-		self.Phase = "ready"
-	}
-	return self
-}
-
 // Whether both are of one start of one installation. Only what a turn changes as it begins or ends may differ.
 func (self programImportBinding) sameStart(other programImportBinding) bool {
 	if !self.awake() || !other.awake() {

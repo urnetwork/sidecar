@@ -18,13 +18,6 @@ func TestImportTalkCurrentReview(t *testing.T) {
 		t.Fatal("current review refused", err)
 	}
 	saved := f.active
-	// the import begins to work on what its person said there, and rests again
-	for _, phase := range []string{"running", "ready"} {
-		f.active.binding.Phase = phase
-		if working, _, err := s.reviewedImportTalk(t.Context(), req); err != nil || working.binding.talk() != saved.binding.talk() {
-			t.Fatalf("the Talk ended as its import was %s: %v", phase, err)
-		}
-	}
 	for _, change := range []func(*programImportState){
 		func(s *programImportState) { s.binding.Incarnation++ },
 		func(s *programImportState) { s.binding.Revision = NewId() },

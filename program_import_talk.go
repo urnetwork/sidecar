@@ -187,7 +187,7 @@ func (self *programImportAttachment) current(ctx context.Context) error {
 		return ErrHarnessRpcRefused
 	}
 	state, model, err := self.core.importTalkState(ctx, self.request)
-	if err != nil || state.binding.talk() != self.binding.talk() || state.session != self.session || model != self.model {
+	if err != nil || state.binding != self.binding || state.session != self.session || model != self.model {
 		return ErrHarnessRpcRefused
 	}
 	rows, err := self.core.sshEnclaveRoster(ctx, self.binding.MemberId)
