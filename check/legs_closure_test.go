@@ -119,6 +119,18 @@ var iosExtensionLegSeams = []*closureSeam{
 		name:   "cloud_revoke_host.go",
 		reason: "init sets prepareCloudRevokeHost in identity_revoke_cloud.go (QD-2055, QD-2234). Only a native host restores provider adapters after restart. Forwarding leaves this hook nil and keeps known cloud access open until confirmed.",
 	},
+	{
+		name:   "storage_join.go",
+		reason: "init sets identity_anchor.go's joinedLogAnchor (DESIGN 11.13.1): the legs join no store another device holds, so there a log's anchor is the one this device keeps",
+	},
+	{
+		name:   "storage_join_bundle.go",
+		reason: "init sets identity_bundle.go's hold of an admission for the store its auth key named (DESIGN 5.6, 7.9): the legs enroll no device, so no admission waits there for a store",
+	},
+	{
+		name:   "storage_join_recover.go",
+		reason: "init sets identity_recover.go's recoveryConfirmedStore (DESIGN 11.13.1): the legs recover no device, so there no recovery asks for a confirmed store",
+	},
 }
 
 // The list's header, which a rewrite writes above its sorted names.
