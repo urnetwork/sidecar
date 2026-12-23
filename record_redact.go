@@ -150,6 +150,12 @@ func redactMatchesIn(text []byte, withPii bool, publicDocumentKeys map[[2]int]bo
 			if start < 0 || start == end {
 				continue
 			}
+			if compiled.rule.sentenceEnd {
+				end = start + len(bytes.TrimRight(text[start:end], "."))
+				if start == end {
+					continue
+				}
+			}
 			secret := text[start:end]
 			if compiled.rule.id == "pii-email" && scrubUrlPasswordPrefix.Match(text[max(0, start-160):start]) {
 				// A connection string's password and host belong to the

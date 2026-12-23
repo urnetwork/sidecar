@@ -403,6 +403,50 @@ func TestScrubDropKeepsAndReopens(t *testing.T) {
 	}
 }
 
+// A token at the end of a sentence is the token alone: the period, which the rules for an assignment, a header and a URL
+// would take with it, is no part of the value. So a value the person redacted asks nothing more where a sentence ends in
+// it, and one they are asked about there is the value met anywhere else.
+func TestScrubValueEndsBeforeSentencePeriod(t *testing.T) {
+	const alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+	token, other := testScrubToken("ghp_", alphabet, 36, 21), testScrubToken("", alphabet, 40, 22)
+	texts := func(value string) []string {
+		return []string{
+			"Put the staging desk's token into deploy.env: " + value + ". It is for the desk.",
+			"The desk's token: " + value + ".",
+			"It sends Authorization: Bearer " + value + ".\nThen it waits.",
+			"Open https://desk.example/run?token=" + value + ".",
+			"The desk's token: " + value + "...",
+			"The desk's token: " + value,
+		}
+	}
+	for _, value := range []string{token, other} {
+		asked := newTestRedactionList(t, &testRedactionListStore{}, 5)
+		for _, text := range texts(value) {
+			out, matches, err := asked.redactText([]byte(text), false, nil, false, nil, nil)
+			if err != nil || len(matches) != 1 || text[matches[0].Start:matches[0].End] != value || bytes.Contains(out, []byte(value)) {
+				t.Errorf("%q: %q %+v %v", text, out, matches, err)
+			}
+		}
+		if view, err := asked.List(); err != nil || len(view.Entries) != 1 {
+			t.Errorf("the one value is listed as %+v: %v", view, err)
+		}
+
+		redacted := newTestRedactionList(t, &testRedactionListStore{}, 6)
+		if _, err := redacted.Redact([]byte(value)); err != nil {
+			t.Fatal(err)
+		}
+		for _, text := range texts(value) {
+			out, _, err := redacted.redactText([]byte(text), false, nil, true, nil, nil)
+			if err != nil || bytes.Contains(out, []byte(value)) {
+				t.Errorf("a model reads %q as %q: %v", text, out, err)
+			}
+		}
+		if view, err := redacted.List(); err != nil || len(view.Entries) != 1 || view.Entries[0].State != RedactionStateRedact {
+			t.Errorf("after a redaction the list holds %+v: %v", view, err)
+		}
+	}
+}
+
 // A string the person redacts is found by a window wherever it is met, in any text, decoded or not, matched by its
 // HMAC; a short one only where it stands alone; the preview keeps nothing and says what it can't count yet.
 func TestScrubRedactedValueFoundByWindow(t *testing.T) {
