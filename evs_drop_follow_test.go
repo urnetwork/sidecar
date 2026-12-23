@@ -279,7 +279,7 @@ func TestFollowedDropWaitsForItsWindow(t *testing.T) {
 	notBefore := evsTime(device.status.GetNotBeforeMs())
 	device.report(device.status)
 	device.nextRead(t, 24*time.Hour)
-	device.caches(t, "started by evs's clock, not yet by this device's", 4, 3)
+	device.caches(t, "done by evs's clock, its window not passed by this device's", 4, 3)
 	void := &protocol.EvsDropStatus{DropId: device.status.GetDropId()}
 	for _, state := range []protocol.EvsDropState{protocol.EvsDropState_EVS_DROP_CANCELLED, protocol.EvsDropState_EVS_DROP_REFUSED} {
 		void.State = state
@@ -288,9 +288,16 @@ func TestFollowedDropWaitsForItsWindow(t *testing.T) {
 		device.caches(t, state.String(), 4, 3)
 		notBefore = device.host.clock.Now()
 	}
+	for _, state := range []protocol.EvsDropState{protocol.EvsDropState_EVS_DROP_EXECUTING, protocol.EvsDropState_EVS_DROP_OBSERVED} {
+		undone := proto.Clone(device.status).(*protocol.EvsDropStatus)
+		undone.State, undone.Phase = state, protocol.EvsDropPhase_EVS_DROP_DELETE
+		device.report(undone)
+		device.nextRead(t, 24*time.Hour)
+		device.caches(t, state.String(), 4, 3)
+	}
 	device.report(device.status)
 	device.nextRead(t, 24*time.Hour)
-	device.caches(t, "started", 0, 3)
+	device.caches(t, "done", 0, 3)
 }
 
 // The follower looks again at the end of a pending drop's window, not a day after it.

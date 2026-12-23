@@ -12,10 +12,11 @@
 //	which    the repos it holds content of. With none, nothing is asked
 //	asks     a repo: evs's table of its drops, one request. A drop there not followed yet: the ref's head, the DROP's
 //	         statement and its push's record. At most DropFollowCount such drops a pass, those left before last
-//	checks   evs reports the drop started and its window passed by this device's clock; its statement verifies, its
-//	         signer is shown to be one who may drop (evsDropSignerProved) and its body is the one signed. Where it
-//	         stands on its ref, and that no cancel names it, are evs's word, as they are to the list a person sees. One
-//	         that may never apply is raised as history_drop invalid; one this device cannot show is left
+//	checks   evs reports the drop done, as a mirror waits for (evs_mirror_format2.go), and its window passed by this
+//	         device's clock; its statement verifies, its signer is shown to be one who may drop (evsDropSignerProved)
+//	         and its body is the one signed. Where it stands on its ref, and that no cancel names it, are evs's word, as
+//	         they are to the list a person sees. One that may never apply is raised as history_drop invalid; one this
+//	         device cannot show is left
 //	takes    from the disk cache, each version the DROP covers and what of its chain no other cached version names,
 //	         never a queued write's (evs_mirror_cache_sweep.go); then, through Sidecar.ApplyExecutedDrop, the repo's
 //	         open searches, its retained index buckets and the index files the DROP replaced; then what this process
@@ -223,13 +224,13 @@ func evsEarlier(a time.Time, b time.Time) time.Time {
 	return a
 }
 
-// Follows one repo's started drops, of at most left: when it is due next, and what kept a drop from its end.
+// Follows one repo's done drops, of at most left: when it is due next, and what kept a drop from its end.
 func (self *evsDropFollower) followRepo(ctx context.Context, repoId Id, followed *evsRepoDropsFollowed, left *int) (time.Time, error) {
 	settings := self.client.settings
 	repo := self.client.Repo(repoId)
 	now := self.client.clock.Now()
 	next, retry := now.Add(settings.DropFollowInterval), now.Add(settings.DropFollowRetryInterval)
-	statuses, err := repo.dropStatuses(ctx)
+	table, err := repo.dropTable(ctx)
 	if err != nil {
 		if evsDropRefused(err) {
 			// as for a repo this device left
@@ -237,6 +238,7 @@ func (self *evsDropFollower) followRepo(ctx context.Context, repoId Id, followed
 		}
 		return retry, err
 	}
+	statuses := table.statuses
 	slices.SortStableFunc(statuses, func(a *protocol.EvsDropStatus, b *protocol.EvsDropStatus) int {
 		tried := func(status *protocol.EvsDropStatus) int {
 			if slices.ContainsFunc(followed.LeftIds, func(dropId Id) bool { return bytes.Equal(dropId.Bytes(), status.GetDropId()) }) {
@@ -263,9 +265,9 @@ func (self *evsDropFollower) followRepo(ctx context.Context, repoId Id, followed
 		case protocol.EvsDropState_EVS_DROP_PENDING:
 			next = evsEarlier(next, notBefore)
 			continue
-		case protocol.EvsDropState_EVS_DROP_EXECUTING, protocol.EvsDropState_EVS_DROP_DONE, protocol.EvsDropState_EVS_DROP_OBSERVED:
+		case protocol.EvsDropState_EVS_DROP_DONE:
 		default:
-			// a drop cancelled or refused takes nothing, ever
+			// one cancelled or refused takes nothing, ever, and one at work or observed may still end so
 			continue
 		}
 		if now.Before(notBefore) {
@@ -311,7 +313,7 @@ func evsDropRefused(err error) bool {
 	return ok && 400 <= evsError.Status && evsError.Status < 500 && evsError.Status != http.StatusTooManyRequests
 }
 
-// One started drop, checked and then taken out of what this device holds: see the file header.
+// One done drop, checked and then taken out of what this device holds: see the file header.
 func (self *evsDropFollower) followDrop(ctx context.Context, repo *EvsRepo, heads map[Id]*EvsVerifiedHead, status *protocol.EvsDropStatus) error {
 	client := self.client
 	refId, err := IdFromBytes(status.GetRefId())
