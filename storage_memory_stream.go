@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // StorageMemory's streams: XADD, XRANGE and the consumer groups behind §19.4's push sender, as production's Redis
 // keeps them. An entry's id is the clock's ms and a sequence, ascending however fast entries arrive; MAXLEN ~ trims

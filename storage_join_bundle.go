@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // A pre-approved auth key on Community (identity_bundle.go; D-TEAM-37, §7.9's join and scoped rows): api holds no log
 // there, so the device admits itself on the log of the network store its key names, as its join finds it.

@@ -272,6 +272,9 @@ ur id rm <name> [--network=<net>]
 ```text
 ur mail enable [--network=<net>]    asks on /dev/tty, then turns mail on: mailcfg, this member's mailbox, then
                                     POST /mail/enable
+ur mail enable --here               asks on /dev/tty, then makes this device a Community network's receiver with a new
+                                    mailbox in its store, once the device that received is gone; refused while another
+                                    device still receives
 ur mail disable [--network=<net>]   asks on /dev/tty, then turns mail off: the network's addresses take no mail, its
                                     messages stay
 ur mail status [--network=<net>]    the network's mail status, this device's receiver and sender, and the indexer

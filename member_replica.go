@@ -391,6 +391,8 @@ func (self *MemberReplica) open() error {
 		// an app's device may be its network's first, which signs the Genesis at its first use, or its own island's
 		// (§7.9); a store join anchors the replica it opens to the joined store, whose Genesis is its holder's
 		BootstrapFirstOwner: self.running.Paired(),
+		// a full member page signs no network's Genesis but its own browser island's
+		BootstrapOwnIsland: self.pageConfigWrites,
 	})
 	if err != nil {
 		return err

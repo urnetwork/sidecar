@@ -104,14 +104,14 @@ type testPageHumanResult struct {
 	err    error
 }
 
-// Starts a call that needs fields' values, as a page's tool does.
-func (self *testPageHumanWorld) resolve(t *testing.T, ctx context.Context, runId Id, fields ...HumanInputField) <-chan testPageHumanResult {
+// Starts a call that needs fields' values, as a page's tool does, of a run that read outside content when tainted.
+func (self *testPageHumanWorld) resolve(t *testing.T, ctx context.Context, runId Id, tainted bool, fields ...HumanInputField) <-chan testPageHumanResult {
 	t.Helper()
 	results := make(chan testPageHumanResult, 1)
 	request := HumanInputRequest{RunId: runId, AgentId: NewId(), AgentName: "build-helper", Tool: "service_call",
 		Task: "Publish the page", Call: "POST https://demo.example/login\n" + testPageHumanStandIn,
 		Destination: HumanDestination{Origin: "https://demo.example:443", ConnectionId: NewId(), Warning: "Check this host."},
-		Tainted:     true}
+		Tainted:     tainted}
 	go func() {
 		values, err := self.input.resolve(ctx, request, fields)
 		results <- testPageHumanResult{values: values, err: err}
@@ -128,7 +128,7 @@ func TestPageHumanInputNeedsTheBrowsersPresence(t *testing.T) {
 	}
 	field := HumanInputField{Kind: "password", Label: "Site password"}
 	code := HumanInputField{Kind: "code", Label: "Sign-in code"}
-	results := world.resolve(t, t.Context(), NewId(), field, code)
+	results := world.resolve(t, t.Context(), NewId(), true, field, code)
 	view := world.await(t, testPageHumanAsking)
 	dialog := view.Dialog
 	if dialog.AgentName != "build-helper" || dialog.Task != "Publish the page" || !dialog.Tainted || dialog.Tool != "service_call" ||
@@ -136,19 +136,20 @@ func TestPageHumanInputNeedsTheBrowsersPresence(t *testing.T) {
 		dialog.Destination.Origin != "https://demo.example:443" || dialog.Destination.Warning == "" || dialog.NotAfterMs == 0 {
 		t.Fatalf("the dialog: %+v", dialog)
 	}
-	if len(dialog.Fields) != 2 || !dialog.Fields[0].CanUseForRun || !dialog.Fields[0].CanSave || dialog.Fields[1].CanUseForRun || dialog.Fields[1].CanSave {
+	if len(dialog.Fields) != 2 || dialog.Fields[0].CanUseForRun || !dialog.Fields[0].CanSave || dialog.Fields[1].CanUseForRun || dialog.Fields[1].CanSave {
 		t.Fatalf("the fields: %+v", dialog.Fields)
 	}
 	if late := world.call(t, map[string]any{"op": PageHumanInputOpView}); !late.Ok || late.HumanInput.Dialog == nil || late.HumanInput.Dialog.Request != dialog.Request {
 		t.Fatalf("a frame that reads late: %+v", late)
 	}
 	secret, digits := "synthetic-page-secret", "493201"
-	answers := []map[string]any{{"value": []byte(secret), "use": HumanInputUseRun}, {"value": []byte(digits)}}
+	answers := []map[string]any{{"value": []byte(secret)}, {"value": []byte(digits)}}
 	for name, request := range map[string]map[string]any{
 		"another dialog":      {"op": PageHumanInputOpAnswer, "request": NewId().String(), "answers": answers},
 		"a missing field":     {"op": PageHumanInputOpAnswer, "request": dialog.Request, "answers": answers[:1]},
 		"an empty field":      {"op": PageHumanInputOpAnswer, "request": dialog.Request, "answers": []map[string]any{{}, {}}},
 		"a code kept for use": {"op": PageHumanInputOpAnswer, "request": dialog.Request, "answers": []map[string]any{answers[0], {"value": []byte(digits), "use": HumanInputUseRun}}},
+		"a tainted run's use": {"op": PageHumanInputOpAnswer, "request": dialog.Request, "answers": []map[string]any{{"value": []byte(secret), "use": HumanInputUseRun}, answers[1]}},
 		"another field":       {"op": PageHumanInputOpAnswer, "request": dialog.Request, "answers": answers, "confirmed": true},
 	} {
 		if reply := world.call(t, request); reply.Ok || reply.PresenceStep != nil ||
@@ -196,14 +197,42 @@ func TestPageHumanInputNeedsTheBrowsersPresence(t *testing.T) {
 	}
 }
 
+// The dialog offers to keep a value for the run only where the answer may: in a run that read no outside content (§37.18).
+func TestPageHumanInputKeepsAValueForAnUntaintedRun(t *testing.T) {
+	world := newTestPageHumanWorld(t, true)
+	field := HumanInputField{Kind: "password", Label: "Site password"}
+	runId, secret := NewId(), "synthetic-page-secret"
+	results := world.resolve(t, t.Context(), runId, false, field)
+	dialog := world.await(t, testPageHumanAsking).Dialog
+	if dialog.Tainted || len(dialog.Fields) != 1 || !dialog.Fields[0].CanUseForRun {
+		t.Fatalf("the dialog: %+v", dialog)
+	}
+	submitted := world.call(t, map[string]any{"op": PageHumanInputOpAnswer, "request": dialog.Request,
+		"answers": []map[string]any{{"value": []byte(secret), "use": HumanInputUseRun}}})
+	if !submitted.Ok || submitted.PresenceStep == nil {
+		t.Fatalf("submit asked no presence: %+v", submitted)
+	}
+	if step, err := world.browser.complete(world.channel, submitted.PresenceStep); err != nil || !step.Done {
+		t.Fatalf("the ceremony: %+v %v", step, err)
+	}
+	result := <-results
+	if result.err != nil {
+		t.Fatal(result.err)
+	}
+	defer result.values.close()
+	if string(result.values.byField[field]) != secret {
+		t.Fatal("the call did not get what the person typed")
+	}
+}
+
 // A decline and a refused ceremony each fail their own call and supply nothing; a second call waits its turn behind the
 // first, and its dialog is then its own.
 func TestPageHumanInputDeclinesOneCall(t *testing.T) {
 	world := newTestPageHumanWorld(t, true)
 	field := HumanInputField{Kind: "password", Label: "Site password"}
-	first := world.resolve(t, t.Context(), NewId(), field)
+	first := world.resolve(t, t.Context(), NewId(), true, field)
 	shown := world.await(t, testPageHumanAsking)
-	second := world.resolve(t, t.Context(), NewId(), field)
+	second := world.resolve(t, t.Context(), NewId(), true, field)
 	waiting := world.await(t, func(view *PageHumanInputView) bool { return view.Waiting == 2 })
 	if waiting.Dialog == nil || waiting.Dialog.Request != shown.Dialog.Request {
 		t.Fatalf("a second call replaced the dialog: %+v", waiting)
@@ -246,7 +275,7 @@ func TestPageHumanInputNotReadyOpensNoDialog(t *testing.T) {
 
 	world = newTestPageHumanWorld(t, true)
 	field := HumanInputField{Kind: "password", Label: "Site password"}
-	results := world.resolve(t, t.Context(), NewId(), field)
+	results := world.resolve(t, t.Context(), NewId(), true, field)
 	shown := world.await(t, testPageHumanAsking)
 	// another ceremony of the page's holds its one session, so the dialog stays for another try
 	status, err := world.channel.PresenceStatus(t.Context())

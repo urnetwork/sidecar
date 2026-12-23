@@ -716,7 +716,7 @@ message ReadBody {                          // read: §16.8's read receipt
 message ErasureBody {                       // erasure: §16.8's entry in the eraser's stream
   bytes erasure_id = 1;                     // §11.12's id; its ERASE and CLOSURE notes name it
   repeated bytes entry_ids = 2;             // <= 1,024; a larger erasure writes several
-  uint32 reason = 3;                        // 1 person, 2 retention, 3 moderation, 4 revocation
+  uint32 reason = 3;                        // 1 person, 2 retention, 3 moderation, 4 revocation, 5 redaction
   bytes request_id = 4;                     // reason 4: the DirectoryErasureRequest
   repeated bytes announcement_ids = 5;      // reason 3 (QD-1148): the 16 B announcement ids a moderation took off a
                                             // card, which its ERASEs' notes name and whose writer journals each its last
