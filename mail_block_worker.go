@@ -381,7 +381,10 @@ func (self *MailClient) passMailBlocks(run *mailComponentRun) time.Duration {
 	if err != nil || len(book.decisions) == 0 {
 		return wait
 	}
-	if err := self.publishMailBlocks(run.ctx, book); err != nil {
+	if err := self.publishMailBlocks(run.ctx, book); errors.Is(err, ErrDeviceSealNoReaderKey) {
+		// a receiver that is away for a week holds up no unsubscribe, nor its end
+		wait = self.settings.Vault.blockSettings().RetryInterval
+	} else if err != nil {
 		return self.settings.Vault.blockSettings().RetryInterval
 	}
 	now := self.clock.Now()

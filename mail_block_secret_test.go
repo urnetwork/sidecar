@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 )
 
@@ -32,6 +33,48 @@ func TestMailBlockStoreTakes(t *testing.T) {
 	}
 	if err := mailBlockStoreTakes(nil); !errors.Is(err, ErrMailUnbound) {
 		t.Errorf("no store: %v", err)
+	}
+}
+
+// A receiver that was away for longer than its ReaderKey lasts, or has served none, is left out of the set the others
+// get, and is in it again under its new key.
+func TestMailBlockReadersLeaveOutAnAbsentReceiver(t *testing.T) {
+	ctx := t.Context()
+	world := newTestDeviceSealWorld(t)
+	member := NewId()
+	writer := world.device(&testDeviceSealDeviceArgs{member: &member, consented: true})
+	away, here, fresh := world.device(nil), world.device(nil), world.device(nil)
+	repo := world.newRepo(member)
+	for _, key := range fresh.keys {
+		key.uploaded = false
+	}
+	world.clock.Advance(GkmReaderKeyLifetime)
+	here.newReaderKey()
+	read := func(receivers ...*testDeviceSealDevice) []Id {
+		t.Helper()
+		ids := []Id{}
+		for _, receiver := range receivers {
+			ids = append(ids, receiver.id)
+		}
+		readers, err := mailBlockReaders(ctx, writer.sealer, repo, ids, world.clock.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := []Id{}
+		for _, reader := range readers {
+			found = append(found, reader.device)
+		}
+		return found
+	}
+	if found := read(away, here, fresh); !slices.Equal(found, []Id{here.id}) {
+		t.Fatalf("the set goes to %v, not to %s alone", found, here.id)
+	}
+	if found := read(away); len(found) != 0 {
+		t.Fatalf("a lapsed ReaderKey still takes a set: %v", found)
+	}
+	away.newReaderKey()
+	if found := read(away, here); !slices.Equal(found, []Id{away.id, here.id}) {
+		t.Fatalf("once it is back the set goes to %v", found)
 	}
 }
 
