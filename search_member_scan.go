@@ -105,7 +105,7 @@ func (self *memberSearchSource) scan(ctx context.Context, repo, ref Id) (*Search
 		current, found, err := pins.Pin(repo, ref)
 		return err == nil && found && current.Version == pin.Version && current.Chain == pin.Chain
 	}
-	return &SearchScanView{Source: memberFileSearchScan(rows), RefKey: key, valid: valid}, nil
+	return &SearchScanView{Source: &memberFileSearchScan{repoId: repo, documents: rows, text: self.text(repo, ref)}, RefKey: key, valid: valid}, nil
 }
 
 // The log as its last sync left it and its revision, nil where this device has not read it whole. A search's context
@@ -231,16 +231,42 @@ func memberSearchCopyVisible(now time.Time, day time.Duration, policy *RecordRet
 		(policy == nil || uint64(copy.TimeMillis/1000) >= searchSearchableSinceSeconds(now.UnixMilli(), memberSearchAge(policy.SearchableDays, day)))
 }
 
-// A bounded snapshot of names; pin changes invalidate every page that retained it.
-type memberFileSearchScan []*SearchScanDocument
+// A bounded snapshot of names, each with the text of its version where this device still holds it; pin changes
+// invalidate every page that retained it.
+type memberFileSearchScan struct {
+	repoId    Id
+	documents []*SearchScanDocument
+	// What this device's own reads showed; nil where it keeps no text of the repo.
+	text SearchTextSource
+}
 
-// Visits held names in their stable order until the requested page fills.
-func (self memberFileSearchScan) SearchScan(ctx context.Context, after uint64, visit func(uint64, *SearchScanDocument) (bool, error)) error {
-	for i := after; i < uint64(len(self)); i++ {
+// The document as the scan matches it: its text where the device holds that very version, else its name alone (§11.14's
+// off row).
+func (self *memberFileSearchScan) document(ctx context.Context, named *SearchScanDocument) (*SearchScanDocument, error) {
+	if self.text == nil {
+		return named, nil
+	}
+	documents, held, err := self.text.SearchDocuments(ctx, &SearchTextRequest{RepoId: self.repoId, RefId: named.RefId, Kind: named.Kind, Name: named.Name, Version: named.Version})
+	if err != nil || !held || len(documents) == 0 {
+		return named, err
+	}
+	read := *named
+	read.Documents, read.Display = documents, nil
+	return &read, nil
+}
+
+// Visits held files in their stable order until the requested page fills. A text is taken out only as its file is
+// visited.
+func (self *memberFileSearchScan) SearchScan(ctx context.Context, after uint64, visit func(uint64, *SearchScanDocument) (bool, error)) error {
+	for i := after; i < uint64(len(self.documents)); i++ {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		more, err := visit(i+1, self[i])
+		document, err := self.document(ctx, self.documents[i])
+		if err != nil {
+			return err
+		}
+		more, err := visit(i+1, document)
 		if err != nil || !more {
 			return err
 		}
