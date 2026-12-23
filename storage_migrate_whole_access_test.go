@@ -63,15 +63,15 @@ func TestStorageWholeReadsWhatApiHoldsAfterAnUnclearAnswer(t *testing.T) {
 		api  *testConfigAdopter
 		want configLogHeld
 	}{
-		"no log":        {&testConfigAdopter{}, configLogHeldNone},
-		"a local store": {&testConfigAdopter{err: &SidecarApiError{Status: http.StatusConflict, Code: storageLogLocalCode}}, configLogHeldNone},
-		"the run":       {&testConfigAdopter{genesis: adoption.SignedGenesis, entries: adoption.Entries}, configLogHeldRun},
+		"no log":        {api: &testConfigAdopter{}, want: configLogHeldNone},
+		"a local store": {api: &testConfigAdopter{err: &SidecarApiError{Status: http.StatusConflict, Code: storageLogLocalCode}}, want: configLogHeldNone},
+		"the run":       {api: &testConfigAdopter{genesis: adoption.SignedGenesis, entries: adoption.Entries}, want: configLogHeldRun},
 		"the run, continued": {
-			&testConfigAdopter{genesis: adoption.SignedGenesis, entries: later}, configLogHeldRun},
-		"another log": {&testConfigAdopter{genesis: []byte("another"), entries: adoption.Entries}, configLogHeldOther},
+			api: &testConfigAdopter{genesis: adoption.SignedGenesis, entries: later}, want: configLogHeldRun},
+		"another log": {api: &testConfigAdopter{genesis: []byte("another"), entries: adoption.Entries}, want: configLogHeldOther},
 		"a fork at the tip": {
-			&testConfigAdopter{genesis: adoption.SignedGenesis, entries: [][]byte{entry(1, "a"), entry(2, "b"), entry(3, "x")}}, configLogHeldOther},
-		"a part of it": {&testConfigAdopter{genesis: adoption.SignedGenesis, entries: adoption.Entries[:2]}, configLogHeldPart},
+			api: &testConfigAdopter{genesis: adoption.SignedGenesis, entries: [][]byte{entry(1, "a"), entry(2, "b"), entry(3, "x")}}, want: configLogHeldOther},
+		"a part of it": {api: &testConfigAdopter{genesis: adoption.SignedGenesis, entries: adoption.Entries[:2]}, want: configLogHeldPart},
 	} {
 		if held, err := configLogHeldAt(t.Context(), test.api, adoption, tip); err != nil || held != test.want {
 			t.Errorf("%s: held %d, wanted %d: %v", name, held, test.want, err)

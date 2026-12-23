@@ -98,9 +98,18 @@ func programImportRoomErrors() []struct {
 		code string
 		err  error
 	}{
-		{"setup_failed", ErrProgramImportSetupFailed}, {"install_failed", ErrProgramImportInstallFailed}, {"snapshot_size", ErrProgramImportSnapshotSize},
-		{"snapshot", ErrProgramImportSnapshot}, {"link", ErrProgramImportLink}, {"no_driver", ErrProgramImportNoDriver}, {"held", ErrProgramImportHeld}, {"budget", ErrProgramImportBudget},
-		{"tree", ErrProgramImportTree}, {"changed", ErrProgramImportChanged}, {"timeout", context.DeadlineExceeded}, {"unavailable", ErrProgramImportUnavailable},
+		{code: "setup_failed", err: ErrProgramImportSetupFailed},
+		{code: "install_failed", err: ErrProgramImportInstallFailed},
+		{code: "snapshot_size", err: ErrProgramImportSnapshotSize},
+		{code: "snapshot", err: ErrProgramImportSnapshot},
+		{code: "link", err: ErrProgramImportLink},
+		{code: "no_driver", err: ErrProgramImportNoDriver},
+		{code: "held", err: ErrProgramImportHeld},
+		{code: "budget", err: ErrProgramImportBudget},
+		{code: "tree", err: ErrProgramImportTree},
+		{code: "changed", err: ErrProgramImportChanged},
+		{code: "timeout", err: context.DeadlineExceeded},
+		{code: "unavailable", err: ErrProgramImportUnavailable},
 	}
 }
 

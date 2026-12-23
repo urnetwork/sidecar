@@ -46,10 +46,10 @@ func TestAgentPromptReachesAnEnclavesAgent(t *testing.T) {
 		args string
 		want error
 	}{
-		"steer":    {`{"agent":"builder","text":"faster","mode":"steer"}`, errHarnessAgentSteerElsewhere},
-		"person":   {`{"agent":"` + string(env.me.Name) + `","text":"hello"}`, ErrAgentToolArguments},
-		"nobody":   {`{"agent":"stranger","text":"hello"}`, ErrHarnessAgentUnknown},
-		"neighbor": {`{"agent":"neighbor","text":"hello","thread":"` + NewId().String() + `"}`, errHarnessAgentThreadHere},
+		"steer":    {args: `{"agent":"builder","text":"faster","mode":"steer"}`, want: errHarnessAgentSteerElsewhere},
+		"person":   {args: `{"agent":"` + string(env.me.Name) + `","text":"hello"}`, want: ErrAgentToolArguments},
+		"nobody":   {args: `{"agent":"stranger","text":"hello"}`, want: ErrHarnessAgentUnknown},
+		"neighbor": {args: `{"agent":"neighbor","text":"hello","thread":"` + NewId().String() + `"}`, want: errHarnessAgentThreadHere},
 	} {
 		if _, err := prompt("refused-"+name, refused.args); !errors.Is(err, refused.want) {
 			t.Errorf("%s: %v, wanted %v", name, err, refused.want)

@@ -155,16 +155,16 @@ func TestProgramImportLeftovers(t *testing.T) {
 		row   *ProgramImportProgress
 		left  programImportLeft
 	}{
-		{"", nil, programImportLeftSetup},
-		{"rollback", nil, programImportLeftSetup},
-		{"ready", nil, programImportLeftUnnamed},
-		{"failed", nil, programImportLeftNothing},
-		{"erased", nil, programImportLeftNothing},
-		{"ready", installed, programImportLeftNothing},
-		{"ready", signed, programImportLeftReceipt},
-		{"erased", signed, programImportLeftReceipt},
-		{"", signed, programImportLeftNothing},
-		{"rollback", installed, programImportLeftNothing},
+		{phase: "", row: nil, left: programImportLeftSetup},
+		{phase: "rollback", row: nil, left: programImportLeftSetup},
+		{phase: "ready", row: nil, left: programImportLeftUnnamed},
+		{phase: "failed", row: nil, left: programImportLeftNothing},
+		{phase: "erased", row: nil, left: programImportLeftNothing},
+		{phase: "ready", row: installed, left: programImportLeftNothing},
+		{phase: "ready", row: signed, left: programImportLeftReceipt},
+		{phase: "erased", row: signed, left: programImportLeftReceipt},
+		{phase: "", row: signed, left: programImportLeftNothing},
+		{phase: "rollback", row: installed, left: programImportLeftNothing},
 	} {
 		if left := (&programImportRoomRecord{Phase: c.phase}).left(c.row); left != c.left {
 			t.Errorf("a room %q, its import signed %t: %d, want %d", c.phase, c.row != nil, left, c.left)

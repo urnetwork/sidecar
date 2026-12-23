@@ -238,15 +238,15 @@ func TestScrubRecordKindsStayPrivate(t *testing.T) {
 		kind RecordKind
 		body proto.Message
 	}{
-		"a fingerprint of no length":        {RecordKindRedaction, &protocol.RedactionBody{Epoch: 1, ValueHmac: mac, FirstSeenMs: 1, State: 1, Fingerprint: mac[:8]}},
-		"a state past the format's":         {RecordKindRedaction, &protocol.RedactionBody{Epoch: 1, ValueHmac: mac, FirstSeenMs: 1, State: 5}},
-		"a replacement of a signed kind":    {RecordKindRedacted, &protocol.RedactedBody{Original: original, OriginalKind: uint32(RecordKindApprovalDecision), ErasureId: id, Body: mac}},
-		"a replacement of a log's own kind": {RecordKindRedacted, &protocol.RedactedBody{Original: original, OriginalKind: uint32(RecordKindErasure), ErasureId: id, Body: testScrubEncode(t, &protocol.ErasureBody{ErasureId: id, EntryIds: [][]byte{id}, Reason: 1})}},
-		"a replacement of a replacement":    {RecordKindRedacted, &protocol.RedactedBody{Original: original, OriginalKind: uint32(RecordKindRedacted), ErasureId: id, Body: []byte{1}}},
-		"a confirmation of nothing":         {RecordKindRedactionConfirm, &protocol.RedactionConfirmBody{}},
-		"a sweep that names no decision":    {RecordKindRedactionConfirm, &protocol.RedactionConfirmBody{Sweeps: []*protocol.RedactionSweep{{PlaceCount: 1}}}},
-		"a confirmation of a cut-short id":  {RecordKindRedactionConfirm, &protocol.RedactionConfirmBody{DecisionIds: [][]byte{id[:15]}}},
-		"an erasure for a reason past five": {RecordKindErasure, &protocol.ErasureBody{ErasureId: id, EntryIds: [][]byte{id}, Reason: 6}},
+		"a fingerprint of no length":        {kind: RecordKindRedaction, body: &protocol.RedactionBody{Epoch: 1, ValueHmac: mac, FirstSeenMs: 1, State: 1, Fingerprint: mac[:8]}},
+		"a state past the format's":         {kind: RecordKindRedaction, body: &protocol.RedactionBody{Epoch: 1, ValueHmac: mac, FirstSeenMs: 1, State: 5}},
+		"a replacement of a signed kind":    {kind: RecordKindRedacted, body: &protocol.RedactedBody{Original: original, OriginalKind: uint32(RecordKindApprovalDecision), ErasureId: id, Body: mac}},
+		"a replacement of a log's own kind": {kind: RecordKindRedacted, body: &protocol.RedactedBody{Original: original, OriginalKind: uint32(RecordKindErasure), ErasureId: id, Body: testScrubEncode(t, &protocol.ErasureBody{ErasureId: id, EntryIds: [][]byte{id}, Reason: 1})}},
+		"a replacement of a replacement":    {kind: RecordKindRedacted, body: &protocol.RedactedBody{Original: original, OriginalKind: uint32(RecordKindRedacted), ErasureId: id, Body: []byte{1}}},
+		"a confirmation of nothing":         {kind: RecordKindRedactionConfirm, body: &protocol.RedactionConfirmBody{}},
+		"a sweep that names no decision":    {kind: RecordKindRedactionConfirm, body: &protocol.RedactionConfirmBody{Sweeps: []*protocol.RedactionSweep{{PlaceCount: 1}}}},
+		"a confirmation of a cut-short id":  {kind: RecordKindRedactionConfirm, body: &protocol.RedactionConfirmBody{DecisionIds: [][]byte{id[:15]}}},
+		"an erasure for a reason past five": {kind: RecordKindErasure, body: &protocol.ErasureBody{ErasureId: id, EntryIds: [][]byte{id}, Reason: 6}},
 	} {
 		if RecordBodyValidate(refused.kind, refused.body) == nil {
 			t.Fatalf("%s was admitted", name)

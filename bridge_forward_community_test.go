@@ -321,9 +321,9 @@ func TestAForwarderStoreIsHeldLocallyOnlyByApisMarker(t *testing.T) {
 		mode string
 		want bool
 	}{
-		{forwarderCommunityModeRefused, false},
-		{forwarderCommunityModeOn, true},
-		{forwarderCommunityModeHosted, false},
+		{mode: forwarderCommunityModeRefused, want: false},
+		{mode: forwarderCommunityModeOn, want: true},
+		{mode: forwarderCommunityModeHosted, want: false},
 	} {
 		if err := feed.setMode(answer.mode); err != nil {
 			t.Fatal(err)

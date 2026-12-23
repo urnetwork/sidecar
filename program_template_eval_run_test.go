@@ -515,7 +515,7 @@ func TestProgramTemplateEvalExcerpt(t *testing.T) {
 		text  string
 		limit int
 		want  string
-	}{{"short", 10, "short"}, {"", 10, "(nothing)"}, {"ééééééééééééééé", 13, "é\n[cut]\né"}, {"a\x00b", 10, "ab"}, {"abcdefghij", 4, "\n[cut]\n"}} {
+	}{{text: "short", limit: 10, want: "short"}, {text: "", limit: 10, want: "(nothing)"}, {text: "ééééééééééééééé", limit: 13, want: "é\n[cut]\né"}, {text: "a\x00b", limit: 10, want: "ab"}, {text: "abcdefghij", limit: 4, want: "\n[cut]\n"}} {
 		if got := templateEvalExcerpt(row.text, row.limit); got != row.want {
 			t.Errorf("%q within %d reads %q", row.text, row.limit, got)
 		}

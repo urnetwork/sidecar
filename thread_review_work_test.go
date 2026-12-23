@@ -96,12 +96,12 @@ func TestThreadReviewGetsTheBranch(t *testing.T) {
 		state ThreadState
 		want  string
 	}{
-		{"a pushed branch", ThreadWhatChildBranch, ThreadWhere{Repository: "ur://acme/api", Branch: branch}, ThreadStateOpen, "git fetch ur://acme/api refs/heads/" + branch},
-		{"its pull request", ThreadWhatPullRequest, ThreadWhere{Repository: "ur://acme/api", Branch: branch}, ThreadStateOpen, "git fetch ur://acme/api refs/heads/" + branch},
-		{"a finished one", ThreadWhatChildBranch, ThreadWhere{Repository: "ur://acme/api", Branch: branch}, ThreadStateFinished, ""},
-		{"a worktree's", ThreadWhatWorktree, ThreadWhere{Repository: "ur://acme/api", Branch: branch}, ThreadStateOpen, ""},
-		{"a folder's", ThreadWhatChildBranch, ThreadWhere{Repository: "/src/api", Branch: branch}, ThreadStateOpen, ""},
-		{"a shell's words", ThreadWhatChildBranch, ThreadWhere{Repository: "ur://acme/api", Branch: "ur/stackpack/$(id)"}, ThreadStateOpen, ""},
+		{name: "a pushed branch", what: ThreadWhatChildBranch, where: ThreadWhere{Repository: "ur://acme/api", Branch: branch}, state: ThreadStateOpen, want: "git fetch ur://acme/api refs/heads/" + branch},
+		{name: "its pull request", what: ThreadWhatPullRequest, where: ThreadWhere{Repository: "ur://acme/api", Branch: branch}, state: ThreadStateOpen, want: "git fetch ur://acme/api refs/heads/" + branch},
+		{name: "a finished one", what: ThreadWhatChildBranch, where: ThreadWhere{Repository: "ur://acme/api", Branch: branch}, state: ThreadStateFinished, want: ""},
+		{name: "a worktree's", what: ThreadWhatWorktree, where: ThreadWhere{Repository: "ur://acme/api", Branch: branch}, state: ThreadStateOpen, want: ""},
+		{name: "a folder's", what: ThreadWhatChildBranch, where: ThreadWhere{Repository: "/src/api", Branch: branch}, state: ThreadStateOpen, want: ""},
+		{name: "a shell's words", what: ThreadWhatChildBranch, where: ThreadWhere{Repository: "ur://acme/api", Branch: "ur/stackpack/$(id)"}, state: ThreadStateOpen, want: ""},
 	} {
 		thread := &Thread{Id: NewId(), Kind: ThreadKindWork, What: one.what, State: one.state, Title: "Import stackpack", Where: one.where,
 			Source: ThreadSource{Kind: ThreadSourceRun, RunId: &runId, AgentId: &agentId}, WaitsOn: ThreadWaitsOnPerson}

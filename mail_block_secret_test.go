@@ -190,13 +190,13 @@ func TestMailBlockSetSaysToItsOwnersDevicesWhatItHolds(t *testing.T) {
 		markKey []byte
 		digest  []byte
 	}{
-		{"a block taken back", content, markKey, fewer},
-		{"a new block key", content, markKey, rotated},
-		{"a receiver's new key", content, markKey, resealed},
-		{"a receiver that tries the block key as the mark's", content, key, digest},
-		{"a device with no mark key yet", content, nil, digest},
-		{"a set with no mark", unmarked, markKey, digest},
-		{"a file that is no set", []byte("{"), markKey, digest},
+		{what: "a block taken back", content: content, markKey: markKey, digest: fewer},
+		{what: "a new block key", content: content, markKey: markKey, digest: rotated},
+		{what: "a receiver's new key", content: content, markKey: markKey, digest: resealed},
+		{what: "a receiver that tries the block key as the mark's", content: content, markKey: key, digest: digest},
+		{what: "a device with no mark key yet", content: content, markKey: nil, digest: digest},
+		{what: "a set with no mark", content: unmarked, markKey: markKey, digest: digest},
+		{what: "a file that is no set", content: []byte("{"), markKey: markKey, digest: digest},
 	} {
 		if mailBlockStands(other.content, other.markKey, other.digest) {
 			t.Errorf("%s passed for the set that stands", other.what)
