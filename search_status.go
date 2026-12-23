@@ -84,6 +84,9 @@ func (self *SearchEngine) refStatus(entry *searchScopedRef) (*SearchStatus, stri
 		reason = SearchExcludedIndexOff
 	case !status.FormatSupported:
 		reason = SearchExcludedUpdate
+	case !snapshot.manifest.readyForRoot(indexRepoRoot(entry.repo.Kind, entry.repo.GroupInbox)):
+		// as a search leaves it out: after an erasure, until a device that writes the index lands the next
+		reason = SearchExcludedUnbuilt
 	}
 	if fromMs := snapshot.LatestFromMs(); 0 < fromMs {
 		status.LatestFrom = time.UnixMilli(fromMs).UTC()

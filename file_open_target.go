@@ -65,11 +65,10 @@ func (self *Sidecar) fileTarget(agentId, name string, settings *FileEditorSettin
 		}
 	}
 	for id, remote := range network.EvsRepoRemotes(kinds) {
-		suffix, ok := strings.CutPrefix(name, remote.Url)
-		if !ok || remote.Url == "" || kinds[id] != protocol.RepoKind_REPO_KIND_GENERAL {
+		prefix, suffix, ok := cutEvsRepoUrl(name, remote.Url, EvsRepoIdUrl(identity, id))
+		if !ok || kinds[id] != protocol.RepoKind_REPO_KIND_GENERAL {
 			continue
 		}
-		prefix := remote.Url
 		var ref string
 		if named, ok := strings.CutPrefix(suffix, "@"); ok {
 			namedRef, relative, slash := strings.Cut(named, "/")
@@ -219,7 +218,7 @@ func (self *fileEvsTarget) save(ctx context.Context, base *fileEditorVersion, co
 		version := base.link.Version
 		write.IfBaseVersion = &version
 	}
-	result, err := repo.WritePaths(ctx, &EvsWritePathsArgs{RefName: self.refName(), Writes: []*EvsPathWrite{write}})
+	result, err := repo.WritePaths(withEvsWriteKept(ctx), &EvsWritePathsArgs{RefName: self.refName(), Writes: []*EvsPathWrite{write}})
 	if err != nil {
 		return nil, fileEvsEditError(err)
 	}

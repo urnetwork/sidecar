@@ -316,10 +316,12 @@ func testAttachedSessionClaimQueue(t *testing.T, duringRecord bool) {
 }
 
 // A harness that exits takes its process and its pipe with it, and either may
-// be seen first. The run it worked on ends and the one behind it is refused. A
-// session that another device took over keeps both.
+// be seen first. The run it worked on ends and the one behind it is refused, and
+// so they are where the harness goes on but its session here is over: its claim
+// lapsed, its policy cannot be read, or this device's own standing could not be
+// for a while. A session that another device took over keeps both.
 func TestAttachedSessionClaimClose(t *testing.T) {
-	for _, seen := range []string{"pipe", "process", "takeover"} {
+	for _, seen := range []string{"pipe", "process", "takeover", "lease", "policy", "standing"} {
 		ctx := t.Context()
 		_, a, b := testAttachedClaimPair(t)
 		if err := a.host.BindQueue(NewHarnessSessionQueue(nil)); err != nil {
@@ -368,14 +370,54 @@ func TestAttachedSessionClaimClose(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		a.live.Store(false)
-		if seen == "process" {
+		refused := func() {
+			t.Helper()
 			if task, err := a.host.Next(ctx, a.relay, "session", "hook", false); task != nil || !errors.Is(err, errAttachedStale) {
-				t.Fatal("delivered without the current process", err)
+				t.Fatalf("delivered to a session that is over, seen by its %s: %v", seen, err)
 			}
 		}
-		if err := a.host.CloseRelay(ctx, a.relay); err != nil {
-			t.Fatal(err)
+		switch seen {
+		case "lease":
+			// whether its watcher or this step sees it first, it is over once this returns
+			a.host.sessions["session"].claim.lease.cancel()
+			refused()
+		case "policy":
+			a.host.eligible = func(context.Context, *attachedVault, *AttachedHarnessRelay) error {
+				return errors.New("the policy cannot be read")
+			}
+			a.hook.Start = false
+			if err := a.host.Observe(ctx, a.relay, a.hook); err == nil {
+				t.Fatal("a session under no readable policy was observed")
+			}
+			refused()
+		case "standing":
+			vault, clock := a.host.vault, newHarnessTestClock()
+			clock.now = a.host.clock.Now()
+			func() {
+				a.host.stateLock.Lock()
+				defer a.host.stateLock.Unlock()
+				a.host.clock = clock
+				a.host.vault = func() (*attachedVault, error) { return nil, errAttachedStale }
+				a.host.publish(ctx)
+			}()
+			refused()
+			if worked, waited := card(cut), card(behind); worked.finished() || waited.finished() {
+				t.Fatalf("a device without its standing answered: %+v, %+v", worked, waited)
+			}
+			func() {
+				a.host.stateLock.Lock()
+				defer a.host.stateLock.Unlock()
+				a.host.vault = vault
+			}()
+			clock.Advance(a.vault.agents.settings.WatchRetryWait)
+		default:
+			a.live.Store(false)
+			if seen == "process" {
+				refused()
+			}
+			if err := a.host.CloseRelay(ctx, a.relay); err != nil {
+				t.Fatal(err)
+			}
 		}
 		if seen == "takeover" {
 			if worked, waited := card(cut), card(behind); worked.finished() || waited.finished() {

@@ -76,7 +76,9 @@ type threadDecision struct {
 	message string
 	origin  *HarnessOrigin
 	work    *threadWorkDecision
-	draft   *fileDraftReview
+	// a drop of work whose folder is no longer on this device, so the thread alone is dropped
+	gone  bool
+	draft *fileDraftReview
 	// the device that holds the run, where that is another of the person's: it decides
 	owner *threadOwner
 	// continues a run that is closed, where its agent is no longer open
@@ -358,6 +360,11 @@ func (self *Harness) threadDecision(ctx context.Context, choice *ThreadChoice) (
 		}
 		return decision, nil
 	}
+	if choice.Verb == ThreadDrop && self.threads.work.folderGone(v) {
+		decision.gone = true
+		decision.preview.Lines = append(decision.preview.Lines, "Drop only this thread. "+t.Where.Repository+" is no longer on this device, so nothing is removed. Restore the thread within 30 days.")
+		return decision, nil
+	}
 	if threadLeftover(t) && choice.Verb != ThreadFinish {
 		// the Harness's own leftover: no repository holds it, so there is nothing to archive
 		decision.preview.Lines = append(decision.preview.Lines, threadLeftoverLines(t, choice.Verb)...)
@@ -521,7 +528,7 @@ func (self *Harness) ApplyThread(ctx context.Context, choice *ThreadChoice, dige
 		request, waits := self.parked.requestOf(decision.version)
 		var dropped *ThreadVersion
 		text := "Dropped"
-		if decision.version.Thread.What != ThreadWhatPullRequest && threadGone(decision.version.Thread) {
+		if decision.gone || decision.version.Thread.What != ThreadWhatPullRequest && threadGone(decision.version.Thread) {
 			text = threadDroppedGone
 		}
 		dropped, err = decision.mark(ctx, ThreadStateDropped, ThreadEvidenceDropped, text)

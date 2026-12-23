@@ -11,6 +11,7 @@ package sidecar_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	mathrand "math/rand/v2"
 	"net"
@@ -680,5 +681,43 @@ func TestDirectoryRunResumesFailedWithdrawal(t *testing.T) {
 	}
 	if items := env.writer.items(t); len(items) != 2 || owed == nil || !proto.Equal(owed, items[1]) {
 		t.Fatalf("recovered %d items, wanted the original withdrawal", len(items))
+	}
+}
+
+// A runs config that takes no value.
+type testRunsConfigRefusing struct {
+	err error
+}
+
+func (self *testRunsConfigRefusing) SetMemberClaims(ctx context.Context, projectKey string, claims sidecar.DirectoryRunClaims) error {
+	return self.err
+}
+
+// SetRuns at off withdraws the project's run before its value is kept, and says why the value was not.
+func TestDirectoryClientSetRunsSaysWhyNoValueIsKept(t *testing.T) {
+	env := newTestRunsEnv(t)
+	refused := errors.New("a synthetic device that writes no harness config")
+	client, err := sidecar.NewDirectoryClient(&sidecar.DirectoryClientArgs{
+		SidecarId:  env.sidecarId,
+		Store:      sidecartest.NewFakeStore().Root(),
+		Auth:       func() sidecar.DirectoryAuthView { return env.auth.Tip() },
+		Clock:      env.clock,
+		Settings:   sidecar.DefaultSidecarSettings().Directory,
+		Writer:     env.writer,
+		Runs:       env.runView,
+		RunsConfig: &testRunsConfigRefusing{err: refused},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.runs = client.Runs()
+	env.start(sidecar.DirectoryRunClaimsAuto)
+	env.clock.Advance(10 * time.Second)
+	err = client.SetRuns(t.Context(), "", sidecar.DirectoryRunClaimsOff)
+	if !errors.Is(err, sidecar.ErrDirectoryRunsConfigUnavailable) || !errors.Is(err, refused) {
+		t.Fatalf("SetRuns: %v", err)
+	}
+	if items := env.writer.items(t); len(items) != 2 || items[1].GetState() != uint32(sidecar.DirectoryAnnouncementStateWithdrawn) {
+		t.Fatalf("items %v", items)
 	}
 }

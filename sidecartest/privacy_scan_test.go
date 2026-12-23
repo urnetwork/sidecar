@@ -14,11 +14,14 @@ import (
 	"math/rand/v2"
 	"mime/quotedprintable"
 	"net/url"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/iotest"
 	"unicode/utf16"
+	"weak"
 
 	"github.com/andybalholm/brotli"
 	"github.com/klauspost/compress/zstd"
@@ -363,6 +366,72 @@ func TestScanOfManyItemsKeepsTheirOrder(t *testing.T) {
 			t.Errorf("%d at once: found %q of %d items, want %q", concurrency, found, report.ClassItemCounts[PrivacyClassObject], want)
 		}
 	}
+}
+
+// A view is let go before the next is opened: together, those of a large body are many times its size.
+func TestScanHoldsOneViewOfABody(t *testing.T) {
+	var body bytes.Buffer
+	for index := range 3 {
+		writer := gzip.NewWriter(&body)
+		writer.Write(bytes.Repeat([]byte{byte('a' + index)}, 1024*1024))
+		writer.Close()
+	}
+	var before weak.Pointer[privacyView]
+	count := 0
+	openPrivacyViews(body.Bytes(), defaultPrivacyDecodeSettings(), func(view *privacyView) {
+		runtime.GC()
+		if 0 < count && before.Value() != nil {
+			t.Errorf("view %d was still held as view %d was read", count-1, count)
+		}
+		before = weak.Make(view)
+		count += 1
+	})
+	if count < 3 {
+		t.Errorf("%d views of 3 members", count)
+	}
+}
+
+// The items read at once stay in the budget, a larger one is read alone, and each is read.
+func TestScanReadsItemsWithinItsBudget(t *testing.T) {
+	settings := DefaultPrivacyCaptureSettings()
+	settings.ScanItemConcurrency, settings.ScanItemsByteCount = 8, 100
+	capture := NewPrivacyCaptureWithSettings(settings)
+	secret := []byte("synthetic-key-bytes-of-a-test")
+	capture.AddSecret("a key", secret)
+	var stateLock sync.Mutex
+	held, items := int64(0), []*PrivacyItem{}
+	for index := range 64 {
+		byteCount := []int64{30, 45, 60, 500}[index%4]
+		items = append(items, &PrivacyItem{Class: PrivacyClassObject, Name: fmt.Sprintf("object %03d", index), openByteCount: byteCount, Open: func() (io.ReadCloser, error) {
+			stateLock.Lock()
+			defer stateLock.Unlock()
+			if held += byteCount; settings.ScanItemsByteCount < held && held != byteCount {
+				t.Errorf("%d bytes were read at once", held)
+			}
+			return &testBudgetReader{Reader: bytes.NewReader(secret), closed: func() {
+				stateLock.Lock()
+				defer stateLock.Unlock()
+				held -= byteCount
+			}}, nil
+		}})
+	}
+	found := map[string]bool{}
+	for _, finding := range capture.ScanItems(items).Findings {
+		found[finding.Source] = true
+	}
+	if len(found) != len(items) || held != 0 {
+		t.Errorf("found the key in %d of %d items, and %d bytes are still held", len(found), len(items), held)
+	}
+}
+
+type testBudgetReader struct {
+	io.Reader
+	closed func()
+}
+
+func (self *testBudgetReader) Close() error {
+	self.closed()
+	return nil
 }
 
 // A declared value passes only in the class of the row that declares it, and only while §2.8's list

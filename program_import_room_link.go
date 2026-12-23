@@ -28,9 +28,6 @@ const (
 	programImportAskCheck     = "check"
 )
 
-// The most questions of one link open at once: calls that wait for the person among them.
-const programImportAskMaxCount = 64
-
 // The installed import a link is for, which the enclave holds every answer against.
 type programImportRuntimeArgs struct {
 	Name      string `json:"name"`
@@ -90,7 +87,7 @@ func (self *programImportRoomHost) ask(ctx context.Context, method string, args,
 	id := func() uint64 {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if self.closed || programImportAskMaxCount <= len(self.asks) {
+		if self.closed || self.link.settings.AskMaxCount <= len(self.asks) {
 			return 0
 		}
 		self.last++
@@ -256,7 +253,7 @@ func (self *ProgramImportRoom) serveRuntime(ctx context.Context, link *programIm
 		}
 		previous := self.host
 		self.host = host
-		self.args.Writes.bind(args.Name, args.EntryId, args.ProgramId, self.args.EnclaveId, args.NetworkId, host)
+		self.args.Writes.bind(args.Name, args.EntryId, args.ProgramId, self.args.EnclaveId, args.NetworkId, host, self.args.Authorize)
 		return previous, nil
 	}()
 	if err != nil {
@@ -336,7 +333,7 @@ func (self *programImportRuntimeServer) serve(ctx context.Context) error {
 func (self *programImportRuntimeServer) open(id uint64, cancel context.CancelFunc) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if id == 0 || self.cancels[id] != nil || programImportAskMaxCount <= len(self.cancels) {
+	if id == 0 || self.cancels[id] != nil || self.link.settings.AskMaxCount <= len(self.cancels) {
 		return false
 	}
 	self.cancels[id] = cancel

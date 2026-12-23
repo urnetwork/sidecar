@@ -130,9 +130,9 @@ func (self *MailClient) viewOf(mailboxId Id) (*MailView, error) {
 	}
 	view := NewMailView(&MailViewArgs{
 		MailboxId: mailboxId,
-		Mailbox:   parts.store(mailboxId),
+		Mailbox:   mailShownStore(parts.store(mailboxId)),
 		Groups: func(ctx context.Context, repoId Id) (mailStore, error) {
-			return parts.store(repoId), nil
+			return mailShownStore(parts.store(repoId)), nil
 		},
 		Settings: self.settings.Store,
 	})
@@ -241,7 +241,7 @@ func (self *MailClient) Read(ctx context.Context, args *MailReadArgs) (*MailRead
 	if err != nil {
 		return nil, err
 	}
-	content, _, err := parts.store(viewEntry.RepoId).ReadBlob(ctx, MailMessagePath(args.Month, args.Id), int64(self.settings.ReadMaxByteCount))
+	content, _, err := mailShownStore(parts.store(viewEntry.RepoId)).ReadBlob(ctx, MailMessagePath(args.Month, args.Id), int64(self.settings.ReadMaxByteCount))
 	if err != nil {
 		return nil, err
 	}

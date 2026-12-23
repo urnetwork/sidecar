@@ -142,6 +142,19 @@ type ProgramImportPublicForTest struct {
 	check *EgressAddressCheck
 }
 
+// The agent whose budget an import's own enclave charges its model calls to, zero before the import is bound to it.
+func ProgramImportBillingForTest(t testing.TB, enclave *Sidecar) Id {
+	t.Helper()
+	infer, err := sidecarComputeComponent[sidecarInfer](enclave, computeInferComponentName)
+	if err != nil {
+		t.Fatalf("the enclave's own models: %v", err)
+	}
+	if agentId := infer.router.importBillingAgentId.Load(); agentId != nil {
+		return *agentId
+	}
+	return Id{}
+}
+
 // The public reads of device, a room's enrolled guest.
 func NewProgramImportPublicForTest(ctx context.Context, device *Sidecar) (*ProgramImportPublicForTest, error) {
 	exits := NewProgramImportExits(device)

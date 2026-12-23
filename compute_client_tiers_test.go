@@ -156,6 +156,12 @@ type testComputeMonthHost struct {
 	*testComputeHost
 	names map[Id]string
 	err   error
+	store SidecarStore
+}
+
+// The device's store, which its next client opens too.
+func (self *testComputeMonthHost) LocalStore() SidecarStore {
+	return self.store
 }
 
 // The member's own name, or the vault's error.
@@ -163,8 +169,8 @@ func (self *testComputeMonthHost) computeEnclaveName(ctx context.Context, enclav
 	return self.names[enclaveId], self.err
 }
 
-// A month the balance can't renew asks for compute once, on a device of the enclave's sponsor alone, and again only
-// for the enclave's next month (TIER-10).
+// A month the balance can't renew asks for compute once, on a device of the enclave's sponsor alone, through that
+// device's restarts too, and again only for the enclave's next month (TIER-10).
 func TestComputeMonthDueRaisedOnceToItsSponsor(t *testing.T) {
 	own, others := NewId(), NewId()
 	month := func(enclaveId Id, periodEndMs int64) string {
@@ -179,12 +185,14 @@ func TestComputeMonthDueRaisedOnceToItsSponsor(t *testing.T) {
 			return http.StatusOK, testComputeBalanceBody(ComputeAccountStateActive, 1, extra)
 		},
 	}))
-	host := &testComputeMonthHost{testComputeHost: scripted, names: map[Id]string{own: "mail-indexer"}, err: ErrEnclaveSettingsUnavailable}
+	host := &testComputeMonthHost{testComputeHost: scripted, names: map[Id]string{own: "mail-indexer"}, err: ErrEnclaveSettingsUnavailable,
+		store: newTestMemoryStore()}
 	client := newTestComputeClient(t, host, nil)
 	for _, step := range []struct {
-		extra  string
-		err    error
-		raised int
+		extra   string
+		err     error
+		raised  int
+		restart bool
 	}{
 		{},
 		// the vault does not read yet, so the read after it raises the prompt
@@ -193,9 +201,14 @@ func TestComputeMonthDueRaisedOnceToItsSponsor(t *testing.T) {
 		{extra: first},
 		{},
 		{extra: first},
+		{extra: first, restart: true},
 		{extra: second, raised: 1},
-		{extra: second},
+		{extra: second, restart: true},
 	} {
+		if step.restart {
+			client.Close()
+			client = newTestComputeClient(t, host, nil)
+		}
 		extra, host.err = step.extra, step.err
 		if err := client.readBalance(t.Context()); err != nil {
 			t.Fatal(err)

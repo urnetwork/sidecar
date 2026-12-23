@@ -610,6 +610,8 @@ func (self *directoryFiles) seqAt(path string) uint64 {
 type directoryFileJudgement struct {
 	verdict directoryFileVerdict
 	alarm   SidecarRecordAlarm
+	// why it was refused, for the log
+	why string
 	// the sidecar the alarm names: the push's signer unless set
 	alarmSidecarId *Id
 	taken          *directoryAcceptedFile
@@ -618,6 +620,12 @@ type directoryFileJudgement struct {
 // A refusal raising alarm.
 func directoryFileRefusal(alarm SidecarRecordAlarm) directoryFileJudgement {
 	return directoryFileJudgement{verdict: directoryFileRefused, alarm: alarm}
+}
+
+// The refusal with its reason for the log.
+func (self directoryFileJudgement) because(why string) directoryFileJudgement {
+	self.why = why
+	return self
 }
 
 // Raises judgement's alarm for file, once a path, version and reason.
@@ -642,6 +650,7 @@ func (self *directoryFiles) alarm(file *DirectoryCardFile, judgement directoryFi
 	if judgement.alarmSidecarId != nil {
 		sidecarId = *judgement.alarmSidecarId
 	}
+	self.client.log.Warningf("[directory]the file %s, version %d, by %s refused, %s: %s", file.Path, file.PushVersion, sidecarId, judgement.alarm, judgement.why)
 	directoryId, _ := self.client.DirectoryId()
 	self.client.raise(judgement.alarm, directoryId, &sidecarId)
 }
@@ -817,7 +826,7 @@ func (self *directoryFiles) judgeCard(auth DirectoryAuthView, recordAuth RecordA
 		return directoryFileJudgement{verdict: directoryFilePending}
 	}
 	if recordIdOf(card.GetNetworkId()) != networkId {
-		return directoryFileRefusal(SidecarRecordAlarmBadEntry)
+		return directoryFileRefusal(SidecarRecordAlarmBadEntry).because("its network is another")
 	}
 	readerPin := auth.Pin()
 	if readerPin == nil || readerPin.GetVersion() < card.GetAt().GetVersion() {
@@ -825,26 +834,33 @@ func (self *directoryFiles) judgeCard(auth DirectoryAuthView, recordAuth RecordA
 	}
 	key := recordAuth.IdentityKey(sidecarId)
 	if len(key) == 0 || bridge.VerifySigned(stored.Signed, DirectorySignedPurpose, bridge.SignedType_SIGNED_DIRECTORY_CARD, bridge.SignedKeyAlgSigning, key) != nil {
-		return directoryFileRefusal(SidecarRecordAlarmBadEntry)
+		return directoryFileRefusal(SidecarRecordAlarmBadEntry).because("its signature does not verify at its signer's key")
 	}
 	if card.GetSeq() <= self.seqAt(file.Path) {
 		// not above the last version this copy accepted: a replay or a rollback
-		return directoryFileRefusal(SidecarRecordAlarmBadEntry)
+		return directoryFileRefusal(SidecarRecordAlarmBadEntry).because("its seq is not above the last one accepted")
 	}
 	if settings.PinPositionCount < readerPin.GetVersion()-card.GetAt().GetVersion() {
 		// an auth pin out of range
-		return directoryFileRefusal(SidecarRecordAlarmBadEntry)
+		return directoryFileRefusal(SidecarRecordAlarmBadEntry).because("its pin is out of range")
 	}
 	standing, err := auth.SignerStanding(sidecarId, card.GetAt())
 	switch {
+	case errors.Is(err, ErrDirectoryAuthNotRetained):
+		// a pin from before the reader's own log, which starts at its newest base on a phone or a new device, is judged at
+		// the state it holds, as the repo file row does: a signer standing today shows, and another is not judged, so
+		// hidden with an alarm about no one
+		if standing, err := auth.SignerStanding(sidecarId, readerPin); err != nil || standing != DirectoryStandingStanding {
+			return directoryFileRefusal("")
+		}
 	case errors.Is(err, ErrDirectoryAuthAhead), errors.Is(err, ErrDirectoryAuthUnavailable):
 		return directoryFileJudgement{verdict: directoryFilePending}
 	case err != nil:
-		return directoryFileRefusal(SidecarRecordAlarmBadEntry)
+		return directoryFileRefusal(SidecarRecordAlarmBadEntry).because("its pin is off the log")
 	case standing == DirectoryStandingUnconsented:
 		return directoryFileRefusal(SidecarRecordAlarmParkedWriter)
 	case standing != DirectoryStandingStanding:
-		return directoryFileRefusal(SidecarRecordAlarmBadEntry)
+		return directoryFileRefusal(SidecarRecordAlarmBadEntry).because("its signer did not stand at its pin")
 	}
 	return directoryFileJudgement{verdict: directoryFileAccepted, taken: &directoryAcceptedFile{file: file, seq: card.GetSeq(), card: stored, closure: closure}}
 }

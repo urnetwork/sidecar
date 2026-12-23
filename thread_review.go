@@ -57,6 +57,14 @@ type ThreadReviewRow struct {
 	Question *HarnessQuestionRequest `json:"question,omitempty"`
 }
 
+// How long the thread has waited, as a terminal's row says it: "8d", "3h" or "12m", "" where it ages no more.
+func (self *ThreadReviewRow) Age() string {
+	if self.AgeMillis <= 0 {
+		return ""
+	}
+	return harnessThreadAge(time.Duration(self.AgeMillis) * time.Millisecond)
+}
+
 // What a terminal's row says of the work beside where it is: that it can vanish with a temporary folder, how old the
 // remote-tracking refs were that judged it, and what brings its branch to the person's own clone.
 func (self *ThreadReviewRow) Marks() []string {

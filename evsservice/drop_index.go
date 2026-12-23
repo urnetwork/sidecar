@@ -207,7 +207,8 @@ func (self *DropIndex) Body(ctx context.Context, cluster sidecar.BlobCluster, re
 	}
 	var bodyBytes []byte
 	switch record.Type {
-	case protocol.EvsBatchRecordType_EVS_BATCH_PUSH:
+	// a one-part DROP re-seeded with its repo lies here under the reseed type (§11.13's re-seed row; QD-725)
+	case protocol.EvsBatchRecordType_EVS_BATCH_PUSH, protocol.EvsBatchRecordType_EVS_BATCH_RESEED:
 		_, payloadBytes, err := sidecar.ParseEvsPushRecordBody(record.Body)
 		if err != nil {
 			return nil, err

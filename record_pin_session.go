@@ -5,8 +5,8 @@ package sidecar
 
 import "context"
 
-// Each index belongs to one reader and one log. Program views use the local
-// writer in log.pins and the gap bit below. Neither needs to open the index.
+// Each index belongs to one reader and one log. The local writer's head in log.pins and the gap bit below answer
+// without opening the index. What concerns every writer reads its rows (viewPinned).
 type recordPinIndex struct {
 	rows        *Blob
 	streams     int64
@@ -22,6 +22,7 @@ type recordPinSession interface {
 	load(ctx context.Context, reader *RecordReader, auth RecordAuthView, log *recordReadLog) error
 	version(index *recordPinIndex, stream Id) (uint64, error)
 	head(index *recordPinIndex, writer Id) (RecordChainHead, error)
+	whole(ctx context.Context, index *recordPinIndex) (*recordPins, error)
 	pin(ctx context.Context, reader *RecordReader, log *recordReadLog) error
 	close() error
 }
@@ -86,4 +87,44 @@ func (self *RecordReader) pinnedHead(log *recordReadLog, writer Id) (RecordChain
 		return self.pinSession.head(log.pinIndex, writer)
 	}
 	return log.pins.writerHeads[writer], nil
+}
+
+// Runs view on logId as viewSynced does, with every pin of the log: beside an index, log.pins holds only this
+// device's own head, and the rows hold every writer's. They are read before the state lock is taken, and only for
+// this view. pins is nil for a log this reader never read, or one with no pins yet.
+func (self *RecordReader) viewPinned(ctx context.Context, logId Id, view func(log *recordReadLog, pins *recordPins)) error {
+	log, err := self.lockViewed(ctx, logId, nil)
+	if err != nil {
+		return err
+	}
+	if log == nil {
+		view(nil, nil)
+		return nil
+	}
+	defer log.syncLock.Unlock()
+	return self.viewPinnedWithLock(ctx, log, view)
+}
+
+// Syncs logId and runs view on what that very sync read, as viewPinned does. A caller that syncs and then views leaves
+// a moment in between, in which another's sync can begin and be cut off by its own context: the log then reads as one
+// with entries unread, and what only a whole vault proves is refused though nothing in the vault is amiss.
+func (self *RecordReader) syncPinned(ctx context.Context, logId Id, view func(log *recordReadLog, pins *recordPins)) error {
+	return self.syncLogThen(ctx, logId, nil, func(log *recordReadLog) error {
+		return self.viewPinnedWithLock(ctx, log, view)
+	})
+}
+
+// viewPinned of a log whose sync lock the caller holds.
+func (self *RecordReader) viewPinnedWithLock(ctx context.Context, log *recordReadLog, view func(log *recordReadLog, pins *recordPins)) error {
+	pins := log.pins
+	if log.pinIndex != nil {
+		var err error
+		if pins, err = self.pinSession.whole(ctx, log.pinIndex); err != nil {
+			return err
+		}
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	view(log, pins)
+	return nil
 }

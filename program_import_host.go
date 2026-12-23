@@ -223,6 +223,13 @@ func (self *ProgramSettings) readImport(ctx context.Context, clock Clock, read f
 		if self.importReread != nil {
 			self.importReread(err)
 		}
+		if wait := self.ImportReadRetryWait << (try - 1); 0 < wait {
+			select {
+			case <-clock.After(wait):
+			case <-ctx.Done():
+				return err
+			}
+		}
 	}
 }
 

@@ -706,6 +706,7 @@ const (
 	DaemonMethodConnectionsConnectCheck   = "connections.connect.check"
 	DaemonMethodConnectionsConnect        = "connections.connect"
 	DaemonMethodConnectionsEgress         = "connections.egress"
+	DaemonMethodConnectionsAnswer         = "connections.answer"
 	DaemonNotifyConnectionsConnectBrowser = "connections.connect.browser"
 )
 
@@ -756,6 +757,19 @@ type DaemonConnectionLeaveParams struct {
 	RepoIds     []Id   `json:"repo_ids"`
 	LinkRepoIds []Id   `json:"link_repo_ids"`
 	Anyway      bool   `json:"anyway,omitempty"`
+}
+
+// connections.answer's params: the person's answer to the connection_request card that waits under RequestId
+// (oauth_request.go).
+type DaemonConnectionAnswerParams struct {
+	Network   string                  `json:"network,omitempty"`
+	RequestId string                  `json:"request_id"`
+	Answer    ConnectionRequestAnswer `json:"answer"`
+}
+
+// connections.answer's result: the card that closed.
+type DaemonConnectionAnswered struct {
+	RequestId string `json:"request_id"`
 }
 
 // connections.connect.check's and connections.connect's params (DESIGN-COMPUTE §15.1's ur connect rows): a new
@@ -849,7 +863,7 @@ func ConnectionRefusalCode(err error) string {
 	switch {
 	case errors.Is(err, ErrSidecarNoIdentity):
 		return DaemonConnectionCodeNotEnrolled
-	case errors.Is(err, ErrConnectionNotFound):
+	case errors.Is(err, ErrConnectionNotFound), errors.Is(err, ErrConnectionRequestNotFound):
 		return DaemonConnectionCodeNotFound
 	case errors.Is(err, ErrConnectionUnconfirmed):
 		return DaemonConnectionCodeUnconfirmed
@@ -869,11 +883,11 @@ func ConnectionRefusalCode(err error) string {
 		return DaemonConnectionCodeDeclined
 	case errors.Is(err, ErrConnectFlowExpired), errors.Is(err, ErrConnectFlowSpent):
 		return DaemonConnectionCodeExpired
-	case errors.Is(err, ErrConnectRedirect):
+	case errors.Is(err, ErrConnectRedirect), errors.Is(err, ErrConnectIdToken):
 		return DaemonConnectionCodeRedirect
 	case errors.Is(err, ErrConnectionRefused), errors.Is(err, ErrConnectRefused), errors.Is(err, ErrPlanSigninRefused):
 		return DaemonConnectionCodeRefused
-	case errors.Is(err, ErrConnectionInvalid):
+	case errors.Is(err, ErrConnectionInvalid), errors.Is(err, ErrConnectionRequestAnswer):
 		return DaemonConnectionCodeInvalid
 	case errors.Is(err, ErrComputePolicyUnread), errors.Is(err, ErrComputeDisclosurePolicyUnavailable):
 		return DaemonConnectionCodePolicyUnread

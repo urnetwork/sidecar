@@ -104,6 +104,9 @@ type SessionContinueSpec struct {
 	// The agents' enclave the person selected. A continuation there requires the exact preview they confirmed.
 	Enclave   string               `json:"enclave,omitempty"`
 	Confirmed *SessionContinuePlan `json:"confirmed_plan,omitempty"`
+	// The Harness's entry a live run's own agent stands at, for the plan of its crossing alone: the run may hold newer
+	// ones beside its path. Empty for every other plan.
+	leaf string
 }
 
 // What a continuation would take before it starts: DESIGN-UI.md's T10, where it last ran, the model, and what carries
@@ -385,6 +388,21 @@ func sessionContinueEntryOf(item []byte) *HarnessPiEntry {
 		return nil
 	}
 	return entry
+}
+
+// The held node of the run whose Harness entry is leaf, or nil.
+func sessionContinueLeaf(view *SessionRunView, leaf string) *SessionReadNode {
+	for _, node := range view.Nodes {
+		if node.Body == nil || node.Invalid != nil {
+			continue
+		}
+		if itemNode, ok := view.itemOf(node); ok {
+			if entry := sessionContinueEntryOf(itemNode.Body.GetItem()); entry != nil && entry.Id() == leaf {
+				return node
+			}
+		}
+	}
+	return nil
 }
 
 // The newest held node by its writer's seq, skipping failed answers and detached compaction branches like Reopen.
@@ -692,6 +710,10 @@ func (self *SessionContinue) plan(ctx context.Context, spec *SessionContinueSpec
 	tip, tipErr := sessionContinueTip(view)
 	var start *SessionReadNode
 	switch {
+	case spec.leaf != "":
+		if start = sessionContinueLeaf(view, spec.leaf); start == nil {
+			return nil, fmt.Errorf("%w: its agent's entry is not in the record", ErrSessionContinueUnheld)
+		}
 	case spec.At != "":
 		if start, err = self.nodeNamed(view, spec.At); err != nil {
 			return nil, err

@@ -432,7 +432,7 @@ func (self *EvsRepo) fetchObjects(ctx context.Context, result *evsReadResult, mi
 	}
 	for _, request := range requests {
 		// a round's ranges in the read's one budget
-		reply, objects, err := self.client.postReadWithin(ctx, self.repoId, request, result.objects.blobBudget())
+		reply, objects, err := self.readVersionRound(ctx, result, request, verified)
 		if err != nil {
 			return err
 		}
@@ -449,6 +449,40 @@ func (self *EvsRepo) fetchObjects(ctx context.Context, result *evsReadResult, mi
 		result.objects.merge(objects)
 	}
 	return nil
+}
+
+// One round of the ranges and slots of the version verified answers. Where the path epoch moved since that version was
+// read, as it does after a device's removal, the request names no token path in the head's current epoch: evs answers
+// the path stale_epoch and serves none of its staged segments, which says nothing of whether they stand. The round is
+// then asked again on this head (DESIGN-DETAILS 9.2.4), the path named in the epochs a fresh read of it gives, at most
+// ReadStaleRetryCount times, past which it is ErrEvsReadStale.
+func (self *EvsRepo) readVersionRound(ctx context.Context, result *evsReadResult, request *protocol.EvsReadRequest, verified *EvsVerifiedPath) (*evsReadReply, *evsReadObjects, error) {
+	for staleCount := 0; ; staleCount += 1 {
+		reply, objects, err := self.client.postReadWithin(ctx, self.repoId, request, result.objects.blobBudget())
+		if err != nil {
+			return nil, nil, err
+		}
+		if !slices.ContainsFunc(reply.paths, (*protocol.EvsReadPathReply).GetStaleEpoch) {
+			return reply, objects, nil
+		}
+		objects.close()
+		if self.client.settings.ReadStaleRetryCount <= staleCount {
+			return nil, nil, fmt.Errorf("%w: a version's content, its path's epoch moving at each round", ErrEvsReadStale)
+		}
+		read := result.pathOf(verified)
+		again := &evsReadPath{path: read.path, token: read.token}
+		fresh, err := self.readPaths(ctx, result.refId, []*evsReadPath{again}, true)
+		if err != nil {
+			return nil, nil, err
+		}
+		fresh.objects.close()
+		if len(again.epochPaths) == 0 {
+			// the path is in none: its staged segments answer missing, and the gone row decides
+			request.Paths = nil
+			continue
+		}
+		request.Paths[0].TokenPaths = again.epochPaths
+	}
 }
 
 // §11.9's request row: one read names at most 64 ranges, of at most 32 MiB in all.

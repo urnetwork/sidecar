@@ -7,6 +7,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 )
@@ -281,6 +282,34 @@ func TestProgramImportProofReadAgain(t *testing.T) {
 		if err := settings.readImport(t.Context(), importLiveClock{}, func() error { reads++; return refusal }); !errors.Is(err, refusal) || reads != 1 {
 			t.Fatalf("%d reads, %v", reads, err)
 		}
+	}
+}
+
+// A clock whose every wait ends at once and is written down.
+type importPauseClock struct {
+	importLiveClock
+	pauses []time.Duration
+}
+
+func (self *importPauseClock) After(wait time.Duration) <-chan time.Time {
+	self.pauses = append(self.pauses, wait)
+	over := make(chan time.Time, 1)
+	over <- self.Now()
+	return over
+}
+
+// The reads of a moving import stand apart, so one stop of it does not take them all; one that ends has no pause left.
+func TestProgramImportReadPauses(t *testing.T) {
+	settings, clock, reads := DefaultProgramSettings(), &importPauseClock{}, 0
+	moved := importMoved("its enclave's state", nil)
+	if err := settings.readImport(t.Context(), clock, func() error { reads++; return moved }); !errors.Is(err, moved) || reads != 4 ||
+		!slices.Equal(clock.pauses, []time.Duration{250 * time.Millisecond, 500 * time.Millisecond, time.Second}) {
+		t.Fatalf("%d reads, the pauses %v, %v", reads, clock.pauses, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	reads = 0
+	if err := settings.readImport(ctx, importLiveClock{}, func() error { reads++; cancel(); return moved }); !errors.Is(err, moved) || reads != 1 {
+		t.Fatalf("%d reads by a page nobody waits for: %v", reads, err)
 	}
 }
 

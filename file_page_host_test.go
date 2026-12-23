@@ -253,6 +253,13 @@ func TestFilePageHostAnswersOnlyTheMembersDevice(t *testing.T) {
 	if want := []string{"files.open", "files.leave"}; !slices.Equal(core.methods, want) || core.calls[len(core.calls)-1].SessionId != "s2" {
 		t.Fatalf("the core was asked %q", core.methods)
 	}
+	core.authorized, core.during = nil, nil
+	core.open(t, host, "s3", "text")
+	core.during = func() { core.authorized = lost }
+	text := "more"
+	if reply, answer := core.ask(t, host, `{"id":"a","op":"file_save","session":"s3"}`, &text); reply.Ok || reply.Reason != FilePageReasonUnconfirmed || answer.Text != nil {
+		t.Fatalf("a save that outlived the standing answered %s", answer.Reply)
+	}
 	bare, err := NewFilePageHost(&FilePageHostArgs{Find: core.find, Call: core.call})
 	if err != nil {
 		t.Fatal(err)

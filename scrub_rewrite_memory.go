@@ -8,7 +8,8 @@
 //	         today's list, on the condition that no other device wrote meanwhile
 //	erase    then the key of every version that held a value goes. Versions of one chain share a key, so where the one
 //	         that stands is of such a chain a CLOSURE seals it again first, and a clean version of the chain goes too
-//	places   each note a value stood in counts as one, as an entry of the record does
+//	places   each note a value stood in counts as one, as an entry of the record does. The list keeps which they were
+//	         before a note is written again, so a daemon that restarts before it has said the count says no less
 //	leaves   a memory that cannot be masked, or a version with no key of its own, keeps the redaction open and is
 //	         counted. A version that does not read now is tried again at the next pass
 //
@@ -58,9 +59,9 @@ type scrubMemory struct {
 	values map[string]bool
 	// every version up to this one holds none of it, or is gone
 	settled uint64
-	// by value, the notes every pass so far found it in: the pass that rewrites one is often not the pass that says in
-	// how many places the value was (scrubShare.sweep), and nothing in the vault marks a note as an entry's replacement
-	// marks the entry
+	// by value, the notes every pass so far found it in, those of an earlier process among them
+	// (RedactionList.memoryNotes): the pass that rewrites one is often not the pass that says in how many places the
+	// value was (scrubShare.sweep), and nothing in the vault marks a note as an entry's replacement marks the entry
 	places map[string]map[Id]bool
 }
 
@@ -143,6 +144,9 @@ func (self *scrubMemory) rewrite(ctx context.Context, list *RedactionList, value
 	file, err := self.open()
 	if self.places == nil || file != nil && self.vaultId != file.vaultId {
 		self.places = map[string]map[Id]bool{}
+		if file != nil {
+			self.places = list.memoryNotes(file.vaultId)
+		}
 	}
 	result := &scrubMemoryRewritten{places: self.places, left: map[string]map[Id]bool{}}
 	if err != nil || file == nil {
@@ -158,7 +162,14 @@ func (self *scrubMemory) rewrite(ctx context.Context, list *RedactionList, value
 	if err != nil || standing == nil {
 		return result, err
 	}
-	result.take(result.places, held...)
+	met := func(held []*scrubMemoryVersion) {
+		result.take(result.places, held...)
+		if len(held) != 0 {
+			// the count alone suffers where they are not kept, and only past a restart: the value goes all the same
+			_ = list.keepMemoryNotes(file.vaultId, result.places)
+		}
+	}
+	met(held)
 	if slices.ContainsFunc(held, func(version *scrubMemoryVersion) bool { return version.version == standing.version }) {
 		err := file.mask(ctx)
 		if errors.Is(err, errHarnessMemoryInvalid) || errors.Is(err, ErrHarnessConfigUnreadable) || errors.Is(err, ErrHarnessConfigTooLarge) {
@@ -171,7 +182,7 @@ func (self *scrubMemory) rewrite(ctx context.Context, list *RedactionList, value
 		if standing, held, err = self.look(ctx, file, list, values); err != nil || standing == nil {
 			return result, err
 		}
-		result.take(result.places, held...)
+		met(held)
 		if at := slices.IndexFunc(held, func(version *scrubMemoryVersion) bool { return version.version == standing.version }); 0 <= at {
 			// what holds it is no text of a note, which nothing here writes over
 			result.take(result.left, held[at])
@@ -235,6 +246,51 @@ func (self *scrubMemory) rewrite(ctx context.Context, list *RedactionList, value
 	}
 	self.settled = last
 	return result, nil
+}
+
+// The notes of the memory in vaultId this device's rewrite met each value in, as the list kept them (keepMemoryNotes).
+func (self *RedactionList) memoryNotes(vaultId Id) map[string]map[Id]bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	notes := map[string]map[Id]bool{}
+	if self.loadWithLock() != nil || self.file.MemoryVaultId == nil || *self.file.MemoryVaultId != vaultId {
+		return notes
+	}
+	for id, noteIds := range self.file.MemoryNotes {
+		notes[id] = map[Id]bool{}
+		for _, noteId := range noteIds {
+			notes[id][noteId] = true
+		}
+	}
+	return notes
+}
+
+// Keeps with the list which notes of the memory in vaultId each value was met in, for the count this device has still
+// to say. Those of a value whose redaction is done were said.
+func (self *RedactionList) keepMemoryNotes(vaultId Id, places map[string]map[Id]bool) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err := self.loadWithLock(); err != nil {
+		return err
+	}
+	kept := map[string][]Id{}
+	for id, noteIds := range places {
+		if progress := self.progress[id]; len(noteIds) != 0 && self.entries[id] != nil && (progress == nil || !progress.Done) {
+			kept[id] = slices.SortedFunc(maps.Keys(noteIds), Id.Cmp)
+		}
+	}
+	beforeVaultId, before := self.file.MemoryVaultId, self.file.MemoryNotes
+	if beforeVaultId != nil && *beforeVaultId == vaultId && maps.EqualFunc(before, kept, slices.Equal[[]Id]) {
+		return nil
+	}
+	self.file.MemoryVaultId, self.file.MemoryNotes = &vaultId, kept
+	self.dirty = true
+	if err := self.flushWithLock(); err != nil {
+		// a list past its cap still takes the person's decisions
+		self.file.MemoryVaultId, self.file.MemoryNotes = beforeVaultId, before
+		return err
+	}
+	return nil
 }
 
 // Adds each value's notes in versions to of.

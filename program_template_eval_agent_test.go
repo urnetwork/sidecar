@@ -9,6 +9,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -205,6 +206,72 @@ func TestProgramTemplateEvalMeasuredAgent(t *testing.T) {
 	}
 }
 
+// The person's threads, counting how often they are listed.
+type templateEvalTestThreads struct {
+	*ThreadStore
+	listed atomic.Int64
+}
+
+func (self *templateEvalTestThreads) List(ctx context.Context) ([]*ThreadVersion, error) {
+	self.listed.Add(1)
+	return self.ThreadStore.List(ctx)
+}
+
+// A measured agent's end neither reads nor files the person's threads, whichever way it ends.
+func TestProgramTemplateEvalMeasuredAgentLeavesNoThreads(t *testing.T) {
+	first := harnessToolsCall([3]string{"call-1", harnessToolBash, `{"command":"fix"}`})
+	first.events[len(first.events)-2].Usage.ChargeNanoUsd = harnessRunBudgetTestCharge
+	ctx, agents, _, world, _ := newTemplateEvalAgentTest(t, ApprovalStatusApproved, harnessTextCall("It works. Shall I add the tests too?"), first)
+	if err := agents.open(ctx); err != nil {
+		t.Fatal(err)
+	}
+	store, _ := newThreadTestStore(nil)
+	threads := &templateEvalTestThreads{ThreadStore: store}
+	world.harness.threads = newHarnessThreads(world.harness, threads)
+	if attempt, err := agents.Work(ctx, templateEvalTestRoom(0), "AGENTS.md", "", "Handle the error"); err != nil || attempt.calls != 1 {
+		t.Fatalf("the attempt is %+v: %v", attempt, err)
+	}
+	agents.runNanoUsd = harnessRunBudgetTestWorstCase + harnessRunBudgetTestCharge/2
+	if attempt, err := agents.Work(ctx, templateEvalTestRoom(1), "AGENTS.md", "", "Handle the error"); err != nil || attempt.calls != 1 {
+		t.Fatalf("the attempt past its cap is %+v: %v", attempt, err)
+	}
+	if listed := threads.listed.Load(); listed != 0 {
+		t.Errorf("two measured agents listed the person's threads %d times", listed)
+	}
+	if left, err := store.List(ctx); err != nil || len(left) != 0 {
+		t.Errorf("they left the person %d threads: %v", len(left), err)
+	}
+}
+
+// A store that is behind for a moment keeps no agent from its task, and one that stays behind ends the evaluation.
+func TestProgramTemplateEvalStartsAgain(t *testing.T) {
+	ctx, agents, _, world, _ := newTemplateEvalAgentTest(t, ApprovalStatusApproved, harnessTextCall("Nothing to do."))
+	if err := agents.open(ctx); err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	behind := func(count int) {
+		asked = 0
+		world.harness.sessionClaims = &harnessSessionClaims{clock: world.clock, settings: world.harness.settings, open: func() (*sessionClaimVault, error) {
+			if asked += 1; asked == count {
+				world.harness.sessionClaims = nil
+			}
+			return nil, ErrSessionClaimUnavailable
+		}}
+	}
+	behind(2)
+	attempt, err := agents.Work(ctx, templateEvalTestRoom(0), "AGENTS.md", "", "Handle the error")
+	if err != nil || attempt.output != "Nothing to do." || asked != 2 {
+		t.Fatalf("after %d refusals the attempt is %+v: %v", asked, attempt, err)
+	}
+	most := agents.settings.templateEval().RunStartMaxCount
+	behind(most + 1)
+	if attempt, err := agents.Work(ctx, templateEvalTestRoom(1), "AGENTS.md", "", "Handle the error"); attempt != nil || !errors.Is(err, ErrSessionClaimUnavailable) || asked != most {
+		t.Fatalf("a store that stays behind was asked %d times: %+v, %v", asked, attempt, err)
+	}
+	world.harness.sessionClaims = nil
+}
+
 // An agent that spent its own cap is graded as it stands. A model that refuses the call ends the evaluation.
 func TestProgramTemplateEvalMeasuredAgentStops(t *testing.T) {
 	first := harnessToolsCall([3]string{"call-1", harnessToolBash, `{"command":"fix"}`})
@@ -253,6 +320,9 @@ func TestProgramTemplateEvalRaise(t *testing.T) {
 	}
 	// a yes that the broker didn't take is no refusal of the person's
 	ctx, agents, _, _, _ = newTemplateEvalAgentTest(t, ApprovalStatusApproved)
+	if err := agents.open(ctx); err != nil {
+		t.Fatal(err)
+	}
 	agents.writer.run.gate = &templateEvalTestUndoneGate{}
 	err := agents.Raise(ctx, 60*worst, "Measure AGENTS.md: 324 runs.")
 	if errors.Is(err, ErrHarnessApprovalRefused) || !errors.Is(err, ErrProgramScheduledStopped) || templateStopWords(err) != "the raise you approved didn't go through; nothing was measured" ||

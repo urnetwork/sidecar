@@ -412,3 +412,25 @@ func TestAgentSendStartsAStoppedImport(t *testing.T) {
 		t.Fatalf("a message to a running import runs at %s", tier)
 	}
 }
+
+// The keeper's bounds are its device's settings.
+func TestProgramImportKeeperSettings(t *testing.T) {
+	member := newImportTestMember(t)
+	member.ctx = t.Context()
+	for _, want := range []*ProgramImportKeeperSettings{nil, {CheckInterval: 3 * time.Second, WakingInterval: time.Second, CheckTimeout: time.Hour}} {
+		settings := *member.settings
+		settings.Program = &ProgramSettings{ImportKeeper: want}
+		member.settings = &settings
+		keeper, err := newProgramImportKeeper(member)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keeper.close()
+		if want == nil {
+			want = DefaultProgramSettings().ImportKeeper
+		}
+		if keeper.settings != *want {
+			t.Fatalf("%+v, not %+v", keeper.settings, *want)
+		}
+	}
+}

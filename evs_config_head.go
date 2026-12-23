@@ -727,9 +727,10 @@ func (self *EvsConfigHeadReader) readPayloads(ctx context.Context, head *EvsVeri
 		if record == nil {
 			return nil, fmt.Errorf("%w: the push record at version %d, which evs did not serve", ErrEvsObjectMissing, statement.Version)
 		}
-		// the batch record as its place holds it: its header, then the push's statement and payload
+		// the batch record as its place holds it: its header, then the push's statement and payload. A store the config
+		// repo was re-seeded into, as a whole move does, keeps it under the reseed type (QD-725, §11.13.1)
 		batchRecord, err := ParseEvsBatchRecord(record)
-		if err != nil || batchRecord.Type != protocol.EvsBatchRecordType_EVS_BATCH_PUSH {
+		if err != nil || batchRecord.Type != protocol.EvsBatchRecordType_EVS_BATCH_PUSH && batchRecord.Type != protocol.EvsBatchRecordType_EVS_BATCH_RESEED {
 			return nil, fmt.Errorf("%w: a push record that is not one push's", ErrEvsEntryRefused)
 		}
 		statementBytes, payloadBytes, err := ParseEvsPushRecordBody(batchRecord.Body)

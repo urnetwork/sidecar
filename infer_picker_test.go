@@ -136,6 +136,39 @@ func TestInferPickerLostDefault(t *testing.T) {
 	}
 }
 
+// A pair offers its worker's sign-in only where that makes the pair one the person can pick.
+func TestInferPickerPairSignIn(t *testing.T) {
+	const offer, refused = "Sign in to ChatGPT to use it", "Your team doesn't allow ChatGPT"
+	pair := PickerCombination{Worker: "chatgpt-luna-high", Mentor: "chatgpt-astra-high", Role: "mentor"}
+	member := func(name string, unavailable string, refusedBy ComputeModelRule, connect string) *InferModelsEntry {
+		return &InferModelsEntry{Name: name, Kind: InferCatalogKindPlan, Provider: PlanIdChatGpt, Label: ComputeLabelNone, Signed: true,
+			Unavailable: unavailable, RefusedBy: refusedBy, connect: connect}
+	}
+	open := member(pair.Worker, "", "", "")
+	signIn := member(pair.Worker, offer, "", PlanIdChatGpt)
+	mentorOpen := member(pair.Mentor, "", "", "")
+	mentorSignIn := member(pair.Mentor, offer, "", PlanIdChatGpt)
+	mentorRefused := member(pair.Mentor, "no glob of allow matches it", ComputeModelRuleProvider, "")
+	for _, test := range []struct {
+		name     string
+		worker   *InferModelsEntry
+		mentor   *InferModelsEntry
+		disabled string
+		connect  string
+	}{
+		{name: "both open", worker: open, mentor: mentorOpen},
+		{name: "one sign-in opens both", worker: signIn, mentor: mentorSignIn, disabled: offer, connect: PlanIdChatGpt},
+		{name: "the worker's alone", worker: signIn, mentor: mentorOpen, disabled: offer, connect: PlanIdChatGpt},
+		{name: "the mentor's alone", worker: open, mentor: mentorSignIn, disabled: offer, connect: PlanIdChatGpt},
+		{name: "the mentor stays refused", worker: signIn, mentor: mentorRefused, disabled: refused},
+	} {
+		row := inferPickerRow(pair, test.worker, test.mentor, "", nil, PickerTag{})
+		if row.Disabled != test.disabled || row.Connect != test.connect {
+			t.Errorf("%s: the pair reads %q and connects %q", test.name, row.Disabled, row.Connect)
+		}
+	}
+}
+
 // A public test release with a stronger plan mentor and two eligible pairs.
 func testPickerTable(t *testing.T, worker string, mentor string) *PickerTable {
 	t.Helper()

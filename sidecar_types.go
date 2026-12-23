@@ -103,7 +103,9 @@ type Sidecar struct {
 	// The k > 1 revocations this device proposed, watched for their completing cosign (identity_revoke_device.go).
 	revokeWatches sidecarRevokeWatches
 	// Community's removals at api, retried one loop at a time (identity_remove_api.go).
-	apiRemovalRetry sidecarApiRemovalRetry
+	apiRemovalRetry sidecarRetryLoop
+	// The statements a post left pending, retried one loop at a time (identity_pending.go).
+	pendingStatementRetry sidecarRetryLoop
 	// A code-only recovery's seams and its one-at-a-time lock (identity_recover.go).
 	recoveries sidecarRecoveries
 	// §5.9's search state, the index cache and §5.4's search seams (sidecar_search.go), made on first use. Held as any,
@@ -265,6 +267,9 @@ type SidecarAction struct {
 	// Additional local refusal before a person is asked, for an effect that would refuse whatever they answered. Not
 	// consulted where a decision or a use of this action stands already. Never authorizes. Nil asks.
 	mayAsk func(context.Context) error
+	// When the asker stops waiting, after which its request takes no answer. Only ever shortens the request's life.
+	// Zero leaves it.
+	notAfter time.Time
 	// A typed value from a tainted reader selected this action's destination.
 	// Applies only to this action and never grants authority or changes its bytes.
 	readerTarget bool

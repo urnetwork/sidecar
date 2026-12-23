@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -290,9 +291,15 @@ func (self *testProgramEditorSkill) Register(ctx context.Context, registration *
 	return self.HarnessSkill.Register(ctx, registration)
 }
 
-// The config moves twice under a held review. The editor's own registration leaves the review standing, and a later
-// change made by anyone still ends it.
+// The config moves twice under a held review: by the editor's own registration and by another statement of the network
+// while the person decides. The review stands under the newest head, and ends with the enrollment it was read under.
 func TestProgramEditorRegistrationMovesTheConfig(t *testing.T) {
+	for _, ended := range []bool{false, true} {
+		t.Run(fmt.Sprintf("ended=%t", ended), func(t *testing.T) { testProgramEditorConfigMoves(t, ended) })
+	}
+}
+
+func testProgramEditorConfigMoves(t *testing.T, ended bool) {
 	world := newTestProgramEditor(t)
 	fixed := world.controller.read
 	world.controller.read = func(ctx context.Context, id Id) (*programExportSource, error) {
@@ -319,8 +326,15 @@ func TestProgramEditorRegistrationMovesTheConfig(t *testing.T) {
 	}
 
 	testConsentRowsRepo(world.fixture.net, world.fixture.net.owner, "another repo", protocol.RepoKind_REPO_KIND_GENERAL)
-	if _, err := world.controller.Decide(t.Context(), &ProgramEditorDecision{Proposal: preview.Proposal, Decision: "accept"}, true); err == nil || world.saved != 0 {
-		t.Fatalf("a proposal was accepted under a config nobody reviewed: %v, %d saved", err, world.saved)
+	if ended {
+		before.generation.cancel()
+	}
+	_, err := world.controller.Decide(t.Context(), &ProgramEditorDecision{Proposal: preview.Proposal, Decision: "accept"}, true)
+	if ended && (err == nil || world.saved != 0) {
+		t.Fatalf("a proposal was accepted past the enrollment it was reviewed under: %v, %d saved", err, world.saved)
+	}
+	if !ended && (err != nil || world.saved != 1) {
+		t.Fatalf("another repo of the network refused the reviewed proposal: %v, %d saved", err, world.saved)
 	}
 }
 

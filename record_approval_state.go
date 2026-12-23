@@ -1114,6 +1114,9 @@ func (self *ApprovalRouter) newRequest(action *SidecarAction, stored *StoredCano
 	if expiresMillis := stored.Action.GetExpiresMillis(); 0 < expiresMillis && expiresMillis < notAfterMillis {
 		notAfterMillis = expiresMillis
 	}
+	if !action.notAfter.IsZero() {
+		notAfterMillis = min(notAfterMillis, action.notAfter.UnixMilli())
+	}
 	if notAfterMillis <= now.UnixMilli() {
 		return nil, errors.New("the action's own expiry has passed, so no decision could activate it")
 	}

@@ -577,8 +577,8 @@ func (self *tlsPublisher) listings() []*TlsPublishListing {
 	defer self.stateLock.Unlock()
 	listings := []*TlsPublishListing{}
 	for _, publish := range self.publishes {
-		if publish == nil {
-			// on its way, not yet live
+		if publish == nil || publish.isOver() {
+			// on its way, not yet live, or live no more
 			continue
 		}
 		listings = append(listings, &TlsPublishListing{

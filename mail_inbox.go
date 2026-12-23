@@ -658,9 +658,9 @@ func (self *MailClient) inboxView(hlc *MailHlc) (*MailView, Id, mailClientParts,
 	}
 	view := NewMailView(&MailViewArgs{
 		MailboxId: mailboxId,
-		Mailbox:   parts.store(mailboxId),
+		Mailbox:   mailShownStore(parts.store(mailboxId)),
 		Groups: func(ctx context.Context, repoId Id) (mailStore, error) {
-			return parts.store(repoId), nil
+			return mailShownStore(parts.store(repoId)), nil
 		},
 		Hlc:      hlc,
 		Settings: self.settings.Store,

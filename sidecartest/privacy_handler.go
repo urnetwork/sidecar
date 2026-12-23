@@ -17,6 +17,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 
 	"github.com/urnetwork/sidecar"
@@ -29,6 +30,8 @@ type privacyRequest struct {
 	method    string
 	target    string
 	byteCount int
+	// How long the response body was, 0 for a connection the handler took over.
+	answeredByteCount int
 }
 
 func (self *privacyRequest) String() string {
@@ -58,7 +61,7 @@ func (self *PrivacyCapture) wrapHandler(engineName string, handler http.Handler,
 			requestHead := &bytes.Buffer{}
 			fmt.Fprintf(requestHead, "%s %s\n", request.Method, request.URL.RequestURI())
 			request.Header.Write(requestHead)
-			self.AddItem(&PrivacyItem{Class: PrivacyClassHandler, Name: engineName + " request head", Body: requestHead.Bytes()})
+			self.AddItem(self.handlerItem(engineName+" request head", requestHead.Bytes()))
 		}
 		hijacked := false
 		recording := &privacyResponseWriter{ResponseWriter: writer, hijack: func() (net.Conn, *bufio.ReadWriter, error) {
@@ -79,7 +82,7 @@ func (self *PrivacyCapture) wrapHandler(engineName string, handler http.Handler,
 			fmt.Fprintf(responseHead, "%d\n", recording.statusCode())
 			recording.Header().Write(responseHead)
 			self.AddItem(&PrivacyItem{Class: PrivacyClassHandler, Name: engineName + " response head", Body: responseHead.Bytes()})
-			self.AddItem(self.responseItem(engineName+" response body", recording.body.Bytes()))
+			self.AddItem(self.handlerItem(engineName+" response body", recording.body.Bytes()))
 		}
 		self.AddItem(&PrivacyItem{Class: PrivacyClassHandler, Name: engineName + " request body", Body: requestBody.Bytes()})
 
@@ -91,6 +94,8 @@ func (self *PrivacyCapture) wrapHandler(engineName string, handler http.Handler,
 			method:    request.Method,
 			target:    request.URL.RequestURI(),
 			byteCount: requestBody.Len(),
+
+			answeredByteCount: recording.body.Len(),
 		})
 	})
 }
@@ -282,4 +287,17 @@ func (self *privacyVerbose) Info(args ...any) {
 
 func (self *privacyVerbose) Infof(format string, args ...any) {
 	self.logger.Infof(format, args...)
+}
+
+// The bytes the engine named engineName has answered so far to the requests whose target begins with targetPrefix.
+func (self *PrivacyCapture) AnsweredByteCount(engineName string, targetPrefix string) int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	total := 0
+	for _, request := range self.requests {
+		if request.engine == engineName && strings.HasPrefix(request.target, targetPrefix) {
+			total += request.answeredByteCount
+		}
+	}
+	return total
 }

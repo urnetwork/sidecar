@@ -78,6 +78,15 @@ func TestIndexerMailboxSearchRemoteView(t *testing.T) {
 			t.Fatal("local or non-owner query borrowed the seat")
 		}
 	}
+	// the guest, which has no table of flags, keeps the index of the mailbox its owner let it into, and of no other
+	now := world.grant.Clock.Now()
+	if !source.syncsMail(state, acl, world.mailbox, now) {
+		t.Fatal("the seated guest keeps no index of the mailbox")
+	}
+	stranger := &memberSearchSource{host: source.host, record: &SidecarRecord{writer: &recordWriter{sidecarId: owner}}}
+	if source.syncsMail(state, acl, NewId(), now) || stranger.syncsMail(state, acl, world.mailbox, now) {
+		t.Fatal("a mailbox without a seat, or a device that is no indexer, is indexed")
+	}
 	settings.RemoteServe = false
 	if repo.valid() {
 		t.Fatal("serving was turned off")
@@ -101,5 +110,15 @@ func TestIndexerMailboxSearchRemoteView(t *testing.T) {
 	}
 	if repo.valid() {
 		t.Fatal("the cursor outlived the seat")
+	}
+	withdrawn, err := world.grant.State()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if acl, err = withdrawn.Acl(); err != nil {
+		t.Fatal(err)
+	}
+	if source.syncsMail(withdrawn, acl, world.mailbox, now) {
+		t.Fatal("the index outlived the seat")
 	}
 }

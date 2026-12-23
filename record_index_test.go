@@ -137,7 +137,7 @@ func newTestRecordIndexSchedule(t *testing.T) *testRecordIndexSchedule {
 	self := &testRecordIndexSchedule{clock: newTestConfigClock(), logId: evsTestId("vault")}
 	host, err := newRecordIndexHost(&recordIndexArgs{
 		record: &SidecarRecord{}, client: &EvsClient{}, auth: func() RecordAuthView { return RecordAuthUnavailable{} }, interval: 5 * time.Minute,
-		settings: &RecordIndexSettings{RunCount: 2, LookInterval: 5 * time.Second}, clock: self.clock,
+		settings: &RecordIndexSettings{RunCount: 2, LookInterval: 5 * time.Second, FlushTimeout: 3 * time.Second}, clock: self.clock,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -361,6 +361,26 @@ func TestRecordIndexLooksOnceTheNetworksStateIsThere(t *testing.T) {
 	}
 	if next := schedule.host.begin(); !next.IsZero() {
 		t.Fatalf("the host looks again at %s", next)
+	}
+}
+
+// A host that exits stays for the build under way, whose log no longer reads as owed.
+func TestRecordIndexFlushWaitsForTheBuildUnderWay(t *testing.T) {
+	schedule := newTestRecordIndexSchedule(t)
+	record := &SidecarRecord{}
+	record.setIndexing(schedule.host)
+	ended, end := context.WithCancel(t.Context())
+	end()
+	schedule.meanwhile = func() {
+		// nothing else is owed, so a flush that answers now lets the device exit before the build's push
+		if err := record.FlushIndex(ended); !errors.Is(err, context.Canceled) {
+			t.Errorf("a flush while a build runs answered %v", err)
+		}
+	}
+	schedule.push(RecordKindCoverage, "a")
+	schedule.step(t, "as the run ends", 1)
+	if err := record.FlushIndex(t.Context()); err != nil || len(schedule.builtAt) != 1 {
+		t.Fatalf("a flush once the build ended: %v, %d builds", err, len(schedule.builtAt))
 	}
 }
 

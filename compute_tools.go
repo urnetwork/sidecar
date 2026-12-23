@@ -190,82 +190,92 @@ func (self *Sidecar) captureComputeSpendPermission() (*computeSpendPermission, e
 		authority: authority, revision: revision, state: state, follower: follower,
 	}
 	_, currentEpoch := api.currentBearer()
-	if !permission.current(self, api, self.currentIdentity(), currentEpoch, false) {
+	if permission.current(self, api, self.currentIdentity(), currentEpoch, false) != nil {
 		return nil, ErrComputeSpendNotConsentedDevice
 	}
 	return permission, nil
 }
 
-// Compares published state only. Checking the cached head and compiling its ACL happen before this check.
-func (self *computeSpendPermission) current(core *Sidecar, api *SidecarApi, identity *SidecarIdentity, epoch uint64, nonblocking bool) bool {
+// Nil while the permission stands, else why it does not. It compares published state only: checking the cached head and
+// compiling its ACL happen before this check. A nonblocking check that meets a held lock is a *computeSpendCrossed.
+func (self *computeSpendPermission) current(core *Sidecar, api *SidecarApi, identity *SidecarIdentity, epoch uint64, nonblocking bool) error {
 	if self.owner != core || self.api != api || self.epoch != epoch || !computeSpendIdentityMatches(self.identity, identity) {
-		return false
+		return ErrComputeSpendNotConsentedDevice
 	}
 	client := self.authority.client
 	if client.ctx == nil || client.ctx.Err() != nil || client.State() != self.state {
-		return false
+		return ErrComputeSpendNotConsentedDevice
 	}
 	if nonblocking {
-		if !tryComputeSpendForkFree(client) {
-			return false
+		if err := tryComputeSpendForkFree(client); err != nil {
+			return err
 		}
 	} else if client.Fork() != nil {
-		return false
+		return ErrComputeSpendNotConsentedDevice
 	}
-	if !lockComputeSpendState(&core.authorities.stateLock, nonblocking) {
-		return false
+	if err := lockComputeSpendState(&core.authorities.stateLock, nonblocking); err != nil {
+		return err
 	}
 	defer core.authorities.stateLock.Unlock()
 	if core.authorities.authority != self.authority || core.authorities.changes != self.revision {
-		return false
+		return ErrComputeSpendNotConsentedDevice
 	}
 	follower, _ := core.configFollower.Load().(*SidecarConfigFollower)
 	if follower != self.follower {
-		return false
+		return ErrComputeSpendNotConsentedDevice
 	}
 	if follower != nil {
 		// refuseGenesis marks its fork before delivering the alarm and before withdrawing Standing.
-		if !lockComputeSpendState(&follower.stateLock, nonblocking) {
-			return false
+		if err := lockComputeSpendState(&follower.stateLock, nonblocking); err != nil {
+			return err
 		}
 		defer follower.stateLock.Unlock()
-		if follower.genesisRefused || follower.client != client || follower.ctx == nil || follower.ctx.Err() != nil ||
-			!lockComputeSpendState(&follower.state.stateLock, nonblocking) {
-			return false
+		if follower.genesisRefused || follower.client != client || follower.ctx == nil || follower.ctx.Err() != nil {
+			return ErrComputeSpendNotConsentedDevice
+		}
+		if err := lockComputeSpendState(&follower.state.stateLock, nonblocking); err != nil {
+			return err
 		}
 		defer follower.state.stateLock.Unlock()
 		if follower.state.value != SidecarConfigFollowerStanding {
-			return false
+			return ErrComputeSpendNotConsentedDevice
 		}
 	}
-	return client.State() == self.state && client.ctx.Err() == nil
+	if client.State() != self.state || client.ctx.Err() != nil {
+		return ErrComputeSpendNotConsentedDevice
+	}
+	return nil
 }
 
 // Tries once for a nonblocking check and waits for ordinary state reads.
-func lockComputeSpendState(lock *sync.Mutex, nonblocking bool) bool {
-	if nonblocking {
-		return lock.TryLock()
+func lockComputeSpendState(lock *sync.Mutex, nonblocking bool) error {
+	if !nonblocking {
+		lock.Lock()
+	} else if !lock.TryLock() {
+		return &computeSpendCrossed{lock: lock}
 	}
-	lock.Lock()
-	return true
+	return nil
 }
 
 // The same held forks and re-derivations as ConfigClient.Fork, with no wait in final admission.
-func tryComputeSpendForkFree(client *ConfigClient) bool {
+func tryComputeSpendForkFree(client *ConfigClient) error {
 	for _, log := range []*ConfigLog{client.configLog.Load(), client.unconfirmed.Load()} {
 		if log == nil {
 			continue
 		}
 		if !log.stateLock.TryLock() {
-			return false
+			return &computeSpendCrossed{lock: &log.stateLock}
 		}
 		forked := log.fork != nil || log.rederive != nil
 		log.stateLock.Unlock()
 		if forked {
-			return false
+			return ErrComputeSpendNotConsentedDevice
 		}
 	}
-	return client.startFork.Load() == nil
+	if client.startFork.Load() != nil {
+		return ErrComputeSpendNotConsentedDevice
+	}
+	return nil
 }
 
 // Whether this sidecar is its person's consented device (§9.10, Q-BAL-11; the route's ConsentedDevice): admitted

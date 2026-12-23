@@ -38,6 +38,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 )
@@ -135,6 +136,9 @@ type DaemonComputeChargesParams struct {
 	Network string `json:"network,omitempty"`
 	// The page's cursor, as the last page answered it; empty for the first.
 	Cursor string `json:"cursor,omitempty"`
+	// What api answered the person's own sign-in for this read (compute_view_command.go), taken only from the person
+	// themself; empty for a read the daemon sends with its own token.
+	Answer json.RawMessage `json:"answer,omitempty"`
 }
 
 // compute.statement's params.
@@ -142,6 +146,9 @@ type DaemonComputeStatementParams struct {
 	Network string `json:"network,omitempty"`
 	// YYYY-MM, UTC.
 	Month string `json:"month"`
+	// What api answered the person's own sign-in for this read (compute_view_command.go), taken only from the person
+	// themself; empty for a read the daemon sends with its own token.
+	Answer json.RawMessage `json:"answer,omitempty"`
 }
 
 // compute.spend's params.
@@ -149,6 +156,9 @@ type DaemonComputeSpendParams struct {
 	Network string `json:"network,omitempty"`
 	// provider, model, enclave, member or agent; empty for none.
 	By string `json:"by,omitempty"`
+	// What api answered the person's own sign-in for this read (compute_view_command.go), taken only from the person
+	// themself; empty for a read the daemon sends with its own token.
+	Answer json.RawMessage `json:"answer,omitempty"`
 }
 
 // compute.refund's params.
@@ -243,6 +253,10 @@ func DaemonComputeMethods(backends *DaemonComputeBackends) []*DaemonMethod {
 			return nil, err
 		}
 		return result, nil
+	}
+	// whether the call is the person's own, at a terminal with no harness process above it
+	personal := func(ctx context.Context, call *DaemonCall) bool {
+		return call.Hello != nil && call.Hello.Mode == DaemonModeControl && call.Agent == nil && backends.Personal != nil && backends.Personal(ctx, call)
 	}
 	return []*DaemonMethod{
 		{
@@ -479,6 +493,9 @@ func DaemonComputeMethods(backends *DaemonComputeBackends) []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
+				if ctx, err = withComputeViewAnswer(ctx, computeChargesRoute, params.Answer, personal(ctx, call)); err != nil {
+					return nil, err
+				}
 				return answer(client.Charges(ctx, params.Cursor))
 			},
 		},
@@ -489,6 +506,9 @@ func DaemonComputeMethods(backends *DaemonComputeBackends) []*DaemonMethod {
 				params := &DaemonComputeStatementParams{}
 				client, err := open(call, params)
 				if err != nil {
+					return nil, err
+				}
+				if ctx, err = withComputeViewAnswer(ctx, computeStatementRoute, params.Answer, personal(ctx, call)); err != nil {
 					return nil, err
 				}
 				return answer(client.Statement(ctx, params.Month))
@@ -507,8 +527,11 @@ func DaemonComputeMethods(backends *DaemonComputeBackends) []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				personal := call.Hello != nil && call.Hello.Mode == DaemonModeControl && call.Agent == nil && backends.Personal != nil && backends.Personal(ctx, call)
-				return answer(client.readRecentSpend(ctx, by, computeSpendReadOptions{personal: personal}))
+				person := personal(ctx, call)
+				if ctx, err = withComputeViewAnswer(ctx, computeSpendRoute, params.Answer, person); err != nil {
+					return nil, err
+				}
+				return answer(client.readRecentSpend(ctx, by, computeSpendReadOptions{personal: person}))
 			},
 		},
 		{

@@ -28,7 +28,9 @@ type templateEvalTestRooms struct {
 	trees     map[*programTemplateRoom]map[string]string
 	users     map[int]bool
 	opened    int
-	kept      map[string]string
+	// The checks of every tree, and those before the first agent worked.
+	checks, mined int
+	kept          map[string]string
 }
 
 var _ templateEvalRooms = (*templateEvalTestRooms)(nil)
@@ -42,6 +44,7 @@ func (self *templateEvalTestRooms) EvalCheck(ctx context.Context, tree map[strin
 	if !check.Whole || pin == (ProgramSha256{}) || env["DO_NOT_TRACK"] != "1" {
 		self.t.Errorf("a check ran as %+v", check)
 	}
+	self.checks++
 	exit, output := 0, strings.Builder{}
 	for name, passed := range templateEvalTestSuites(tree) {
 		name, action := strings.ReplaceAll(name, "/", "."), "pass"
@@ -142,6 +145,9 @@ func (self *templateEvalTestAgents) Work(ctx context.Context, room *programTempl
 	}
 	self.rooms.stateLock.Lock()
 	defer self.rooms.stateLock.Unlock()
+	if self.works == 1 {
+		self.rooms.mined = self.rooms.checks
+	}
 	tree := self.rooms.trees[room]
 	if tree[fmt.Sprintf("m%d/a_test.go", module)] != "" || strings.Contains(task, "test") {
 		self.t.Errorf("the agent of module %d has its hidden test", module)
@@ -244,6 +250,10 @@ func TestProgramTemplateEvaluationMeasuresARule(t *testing.T) {
 	}
 	if agents.works != 324 || rooms.opened != 324 || len(rooms.trees) != 0 || len(rooms.kept) != 1 || len(agents.raised) != 0 {
 		t.Fatalf("%d agents worked in %d rooms, %d still open; the branch holds %d files", agents.works, rooms.opened, len(rooms.trees), len(rooms.kept))
+	}
+	// the agents without a rule left 18 of the tasks as they were, three times each
+	if graded := rooms.checks - rooms.mined; graded != 324-3*18 {
+		t.Errorf("%d trees were graded by their tests", graded)
 	}
 	ref := outcome.Reports[0]
 	if len(outcome.Reports) != 1 || !ref.valid() || ref.SpreadPpm < 500_000 || ref.SpreadPpm > 510_000 {

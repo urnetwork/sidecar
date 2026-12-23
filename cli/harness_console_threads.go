@@ -220,10 +220,10 @@ func (self *urHarnessLiveScreen) threadShow() {
 
 // Show time only when the current move belongs to this person.
 func urHarnessThreadAge(row *sidecar.ThreadReviewRow) string {
-	if row == nil || row.WaitsOn != "person" || row.AgeMillis <= 0 || row.State == "finished" || row.State == "dropped" {
+	if row == nil || row.WaitsOn != "person" || row.State == "finished" || row.State == "dropped" {
 		return ""
 	}
-	return (time.Duration(row.AgeMillis) * time.Millisecond).Round(time.Minute).String()
+	return row.Age()
 }
 
 // Reload from the daemon before opening the rows. Never reuse a snapshot from another network.

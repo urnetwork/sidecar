@@ -7,6 +7,7 @@ import (
 	"maps"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -143,5 +144,93 @@ func TestConfigRepoNameRefusals(t *testing.T) {
 	world.publish()
 	if err := member.SetRepoNames(t.Context(), map[Id]string{repoId: "notes"}, SidecarActConfirmed); !errors.Is(err, ErrServiceSettingsSigner) {
 		t.Errorf("a member's device named a repo: %v", err)
+	}
+}
+
+// What a name a person types may mean: the repos the config names, less one the network's log does not hold, whose row
+// a config may keep.
+func TestStandingRepoNames(t *testing.T) {
+	world := newTestImplicitTagPreviewWorld(t, "standing repo names", testImplicitTagPreviewTags(t))
+	running := testImplicitTagPreviewSidecar(world, world.net.owner)
+	acl, err := running.authority().(*ConfigAuthority).client.State().Acl()
+	if err != nil || len(acl.RepoIds()) == 0 {
+		t.Fatalf("the world's repos: %v", err)
+	}
+	standing, gone := acl.RepoIds()[0], testConfigId("a repo that is gone")
+	if names, known := running.StandingRepoNames(); !known || len(names) != 0 {
+		t.Errorf("a config that names nothing names %v, %t", names, known)
+	}
+	head, err := world.head.withRepoNames(map[Id]string{standing: "notes", gone: "notes"}, DefaultConfigRepoNameSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.advanceHead(head)
+	if names, ok := running.RepoNames(); !ok || len(names) != 2 {
+		t.Fatalf("the config names %v, %t", names, ok)
+	}
+	if names, known := running.StandingRepoNames(); !known || len(names) != 1 || names[standing] != "notes" {
+		t.Errorf("the repos that stand are named %v, %t", names, known)
+	}
+}
+
+// A clock on which each wait passes at once, after doing what the wait was for.
+type testRepoNamesClock struct {
+	RealClock
+	waits  int
+	during func()
+}
+
+func (self *testRepoNamesClock) After(time.Duration) <-chan time.Time {
+	self.waits++
+	self.during()
+	passed := make(chan time.Time, 1)
+	passed <- time.Time{}
+	return passed
+}
+
+// A git session that names its repo while the daemon still opens the network's config waits for it (STORE-1's push on
+// an island whose daemon git itself started again). Past the bound it says that the names are not read yet, never that
+// there is no such repo, and an id waits for nothing.
+func TestEvsGitSessionByNameWaitsForTheConfig(t *testing.T) {
+	world := newTestImplicitTagPreviewWorld(t, "git by name", testImplicitTagPreviewTags(t))
+	running := testImplicitTagPreviewSidecar(world, world.net.owner)
+	acl, err := running.authority().(*ConfigAuthority).client.State().Acl()
+	if err != nil || len(acl.RepoIds()) == 0 {
+		t.Fatalf("the world's repos: %v", err)
+	}
+	repoId := acl.RepoIds()[0]
+	head, err := world.head.withRepoNames(map[Id]string{repoId: "notes"}, DefaultConfigRepoNameSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.advanceHead(head)
+	authority := running.authority()
+	hold := func(authority SidecarAuthority) {
+		running.authorities.stateLock.Lock()
+		defer running.authorities.stateLock.Unlock()
+		running.authorities.authority = authority
+	}
+	hold(nil)
+	clock := &testRepoNamesClock{during: func() {}}
+	client := &EvsClient{settings: DefaultEvsSettings(), clock: clock}
+	session := func(repo string) *DaemonGitSession { return &DaemonGitSession{Sidecar: running, Repo: repo} }
+
+	if got, err := client.gitRepoOf(t.Context(), session("id:"+repoId.String())); err != nil || got != repoId || clock.waits != 0 {
+		t.Errorf("an id before the config: %v %v after %d waits", got, err, clock.waits)
+	}
+	bound := int(client.settings.GitNamesWaitTimeout / client.settings.GitNamesPollInterval)
+	if _, err := client.gitRepoOf(t.Context(), session("notes")); !errors.Is(err, ErrEvsGitNamesUnknown) || clock.waits != bound {
+		t.Errorf("a name with no config at all: %v after %d waits, want %d", err, clock.waits, bound)
+	}
+	clock.waits, clock.during = 0, func() {
+		if clock.waits == 3 {
+			hold(authority)
+		}
+	}
+	if got, err := client.gitRepoOf(t.Context(), session("notes")); err != nil || got != repoId || clock.waits != 3 {
+		t.Errorf("a name whose config opened at the third look: %v %v after %d waits", got, err, clock.waits)
+	}
+	if _, err := client.gitRepoOf(t.Context(), session("other")); !errors.Is(err, ErrEvsGitRepoName) {
+		t.Errorf("a name nobody gave: %v", err)
 	}
 }

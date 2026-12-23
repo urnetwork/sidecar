@@ -434,6 +434,9 @@ func (self *islandPairingEngine) settings() *SidecarStoragePairingSettings {
 	if settings.PairedSshKeyKeepInterval <= 0 {
 		settings.PairedSshKeyKeepInterval = defaults.PairedSshKeyKeepInterval
 	}
+	if settings.PairedIssuedSkew <= 0 {
+		settings.PairedIssuedSkew = defaults.PairedIssuedSkew
+	}
 	return settings
 }
 
@@ -1123,7 +1126,7 @@ func (self *islandPairingEngine) unpair(ctx context.Context, peerId Id, origin S
 	entry.unpair = &islandPairingUnpair{signed: bytes.Clone(signed), flags: pending.flags}
 	self.refused[peerId] = true
 	self.stateLock.Unlock()
-	self.forgetSshKey(peerId)
+	self.forgetStated(peerId)
 	self.changed()
 
 	applyCtx, cancel := context.WithCancel(ctx)
@@ -1554,7 +1557,7 @@ func (self *islandPairingEngine) serveUnpair(peer *islandPairingPeer, request *I
 	// refused at once, whether or not the record keeps
 	self.refused[peer.sidecarId] = true
 	self.stateLock.Unlock()
-	self.forgetSshKeyWithJournal(peer.sidecarId)
+	self.forgetStatedWithJournal(peer.sidecarId)
 	changed = true
 	if self.deps.keepUnpair == nil || self.deps.keepUnpair(sidecarUnpairedByPrefix, peer.sidecarId, request.Revoke) != nil {
 		return &IslandPairingAnswer{Refusal: IslandPairingRefusalFailed}
@@ -2217,18 +2220,24 @@ func islandPairReach(ctx context.Context, engine *islandPairingEngine, peerId Id
 			return nil, islandPairingErr(ErrIslandPairingRefused, "the other device's signed reach does not check", err)
 		}
 	}
-	engine.keepReach(peerId, reach)
+	if !engine.keepReach(peerId, reach) {
+		return nil, ErrIslandPairingUnknown
+	}
 	return reach, nil
 }
 
-// Keeps the reach peerId answered last.
-func (self *islandPairingEngine) keepReach(peerId Id, reach *PairReach) {
+// Keeps the reach peerId answered last, false for a peer unpaired while it answered.
+func (self *islandPairingEngine) keepReach(peerId Id, reach *PairReach) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.refused[peerId] {
+		return false
+	}
 	if self.reaches == nil {
 		self.reaches = map[Id]*PairReach{}
 	}
 	self.reaches[peerId] = reach
+	return true
 }
 
 // The reach peerId answered last since this device started, nil for none and for a device refused here or no longer

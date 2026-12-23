@@ -718,6 +718,8 @@ func ConfigLogSettingsWithSpendCheck(settings *ConfigLogSettings) *ConfigLogSett
 	checked := *settings
 	if checked.AclSpendCheck == nil {
 		checked.AclSpendCheck = NewSpendCheck(nil)
+		// another check than the settings these are a copy of
+		checked.copiedFrom = nil
 	}
 	return &checked
 }

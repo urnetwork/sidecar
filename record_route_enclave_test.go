@@ -103,6 +103,10 @@ func TestAgentsEnclaveKeepsItsSponsorsThreads(t *testing.T) {
 		if err := record.PrepareDirectWrites(t.Context()); err != nil {
 			t.Fatal(row.name, err)
 		}
+		// OPEN-8: its agents hear of the sponsor's saves from the same vault
+		if saves, ok := record.fileSavesVault(); ok != row.kept || ok && saves != vaultId {
+			t.Errorf("%s: the enclave follows the saves of %s, %t", row.name, saves, ok)
+		}
 		store, err := NewThreadStore(record, nil, nil)
 		if err != nil {
 			t.Fatal(row.name, err)

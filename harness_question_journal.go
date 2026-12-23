@@ -1571,12 +1571,13 @@ func (self *harnessQuestions) resumeQuestionBatch(ctx context.Context, agent *ha
 
 // Adds the question's prompt and turn identity to the batch context.
 func harnessQuestionBatchTurn(ctx context.Context, message *HarnessPiMessage, prompt harnessQuestionPromptPosition,
-	strength HarnessStrength, questionCap int64, turnCount int, recovered *harnessQuestionRecord) (context.Context, bool) {
+	strength HarnessStrength, questionCap int64, turnCount int, recovered *harnessQuestionRecord, programTimeout time.Duration) (context.Context, bool) {
 	id := message.object.str(harnessQuestionTurnIdMember)
 	if id == "" || prompt.Entry.Key == "" || message.object.str(harnessQuestionPromptIdMember) != prompt.Entry.Key {
 		return ctx, false
 	}
-	turn := harnessQuestionTurn{id: id, prompt: prompt, strength: strength, questionCap: questionCap, turnCount: turnCount, recovered: recovered}
+	turn := harnessQuestionTurn{id: id, prompt: prompt, strength: strength, questionCap: questionCap, turnCount: turnCount, recovered: recovered,
+		programTimeout: programTimeout}
 	return context.WithValue(ctx, harnessQuestionTurnKey{}, turn), recovered != nil
 }
 

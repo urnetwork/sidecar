@@ -2915,6 +2915,7 @@ key store (SidecarForwardKeyStore, the platform stores §5.9 names); net8 = the 
   fwd.<net8>.root            the forwarding root key, 32 B random, which seals the files below
   fwd.<net8>.token           F's jwt, replaced at each refresh
   fwd.<net8>.floor           u64be(n) || A_n, 40 B: the highest pin this component committed
+  fwd.<net8>.floor.<g8>      the same for another store of the network it moved to (below)
 files, each sealed (below), under fwd/<network_id hex>/
   posture/<name>             device.PostureStore's records: manifest, base entry, rows, entries, state
   log/<n, 20 digits>         the entries from the newest base's retention point up to that base, which the judge
@@ -2922,10 +2923,15 @@ files, each sealed (below), under fwd/<network_id hex>/
   head/<config_head_sha256>  a verified config head's files, the newest two kept
   gen/<g, 20 digits>         RK_g with its Signed GenRotate, every generation opened
   setup                      the ForwardingHandOff without its token
+  stores                     once it moved between stores: their genesis hashes, 32 B each, the first's unprefixed above
+  at-<g8>-posture/<name>,    another store's records, <g8> its genesis hash's first 8 B, hex
+  at-<g8>-log/<n>, ...
 sealed record  "UFS1" || file id (16 random B) || chunks of 64 KiB plaintext, each AES-256-GCM under
                HKDF-SHA256(root key, salt file id, info "urnetwork-sidecar-v1/forward-store" || name),
                nonce u32be(0) || u64be(chunk index), AAD name || file id || u64be(index) || u8(final)
 ```
+
+**One posture per store.** On Community each of a network's stores has a log of its own (owner decision 816), and a device leaves its island's when it joins another. A posture refuses a state off the chain it is anchored to, so a hand-off whose Pending names another genesis than the kept one starts that store's own posture, Forwarder records and floor: written pending before `setup` names it, then put on the send route in the old one's place. The records left stay, for a return to that store under its own floor, and a wipe removes them all. The component moves only while api marks the network's log `local_store` to its own client F. On a hosted network, whose log is one for good, a hand-off with another genesis is refused once the posture enforces, as a fork is.
 
 AES-GCM because `sidecar/device` may import only std, connect and `protocol/bridge`; a per-file key makes the counter nonce safe; the final-chunk byte detects truncation; the name in the key and AAD stops a record being moved. Rows stream through it in 64 KiB chunks, never held whole.
 

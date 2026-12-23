@@ -98,6 +98,9 @@ type SkillSettings struct {
 	// How old a status reads offline (§20.6): 15 minutes, the clearly intended reading of "whose sidecar holds no live
 	// client", since no reader sees another sidecar's clients. Positive.
 	OfflineAfter time.Duration
+	// Fresh listings of a status after the first, each where the version the last one named was replaced before its
+	// content was read: 3, as EvsSettings.ReadReplacedRestartCount. Zero leaves each read with one listing.
+	StatusReadRestartCount int
 	// The longest activity a status carries, in characters (§20.6): 200. A format limit. Positive.
 	StatusActivityCharCount int
 	// The longest task a status carries, in characters (§20.6): 120. A format limit. Positive.
@@ -295,6 +298,7 @@ func DefaultSkillSettings() *SkillSettings {
 		InstalledRefreshInterval: 10 * time.Minute,
 
 		StatusMinInterval:       time.Minute,
+		StatusReadRestartCount:  3,
 		StatusRefreshInterval:   5 * time.Minute,
 		OfflineAfter:            15 * time.Minute,
 		StatusActivityCharCount: 200,

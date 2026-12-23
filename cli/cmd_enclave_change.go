@@ -88,7 +88,9 @@ func urEnclaveChangeMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			},
 		},
 		{
-			Name: urEnclaveChangeMethod, Confirm: true,
+			// a removal waits for the person's own approval, which takes as long as they take, and one approved runs on
+			// whatever its caller does
+			Name: urEnclaveChangeMethod, Confirm: true, Finishes: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				params := &urEnclaveChangeParams{}
 				if err := decodeUrParams(call, params); err != nil || !call.Confirmed || params.Review == nil ||
@@ -142,7 +144,7 @@ func runUrEnclaveChange(ctx context.Context, cli *urCli, options docopt.Opts) er
 		return nil
 	}
 	params.Review = review
-	if err := cli.callDaemon(ctx, urEnclaveChangeMethod, params, true, &struct{}{}); err != nil {
+	if err := cli.awaitDaemon(ctx, urEnclaveChangeMethod, params, true, &struct{}{}); err != nil {
 		return err
 	}
 	if remove {

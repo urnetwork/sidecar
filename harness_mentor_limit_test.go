@@ -50,7 +50,8 @@ func TestHarnessMentorPlanLimitAsksBesideWorker(t *testing.T) {
 		}
 	}
 	question := next()
-	if !slices.Equal(question.Options, []string{PlanLimitWait, PlanLimitLocalMentor, PlanLimitPaidMentor}) || !strings.Contains(question.Message, "resets at") {
+	// this device runs no local model
+	if !slices.Equal(question.Options, []string{PlanLimitWait, PlanLimitPaidMentor}) || !strings.Contains(question.Message, "resets at") {
 		t.Fatalf("the mentor's limit asked %+v", question)
 	}
 	// the worker's third turn runs while the question is open
@@ -103,6 +104,70 @@ func TestHarnessMentorPlanLimitAsksBesideWorker(t *testing.T) {
 	}
 	if agent.mentor.consults != 2 {
 		t.Errorf("the run counts %d consults, want the two that were read", agent.mentor.consults)
+	}
+}
+
+// A limited mentor offers only what can stand in for it: not the worker's own model, nor a paid one the person's
+// pairing does not let read the run. Where only waiting is left, nothing is asked.
+func TestHarnessMentorPlanLimitOffersStandIns(t *testing.T) {
+	const local = "local-gemma-4-26b-a4b-off"
+	mentor := testInferRemoteEntry("engy", "mentor", ComputeLabelA1, InferEffortHigh)
+	paid := testInferRemoteEntry("engy", "standin", ComputeLabelA1, InferEffortHigh)
+	worker := testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh)
+	open := testInferRemoteEntry("engy", "open", ComputeLabelNone, InferEffortHigh)
+	for _, test := range []struct {
+		name         string
+		model        string
+		memoryGib    int64
+		entries      []*InferCatalogEntry
+		acknowledged bool
+		want         []string
+	}{
+		{name: "all", model: "engy-glm-5.2-high", memoryGib: 64, entries: []*InferCatalogEntry{worker, mentor, paid},
+			want: []string{PlanLimitWait, PlanLimitLocalMentor, PlanLimitPaidMentor}},
+		{name: "the worker is the device's model", model: local, memoryGib: 64, entries: []*InferCatalogEntry{mentor, paid}, acknowledged: true,
+			want: []string{PlanLimitWait, PlanLimitPaidMentor}},
+		{name: "a device too small", model: "engy-glm-5.2-high", memoryGib: 4, entries: []*InferCatalogEntry{worker, mentor, paid},
+			want: []string{PlanLimitWait, PlanLimitPaidMentor}},
+		{name: "a paid model of another label", model: "engy-glm-5.2-high", memoryGib: 64, entries: []*InferCatalogEntry{worker, mentor, open},
+			want: []string{PlanLimitWait, PlanLimitLocalMentor}},
+		{name: "waiting alone", model: local, memoryGib: 64, entries: []*InferCatalogEntry{mentor}, acknowledged: true,
+			want: []string{PlanLimitWait}},
+	} {
+		catalog, err := testInferLocalCatalog(t, testInferManifest(), testInferDevice("darwin/arm64", InferDeviceClassDesktop, test.memoryGib, true, InferAcceleratorGpu)).Join(test.entries)
+		if err != nil {
+			t.Fatal(err)
+		}
+		router := newHarnessScriptedRouter(t)
+		router.catalog = catalog
+		world := newHarnessTestWorld(t, router, nil, nil)
+		agent := world.agent(t, &HarnessAgentSpec{Model: test.model, Mentor: "engy-mentor-high", MentorLabelAcknowledged: test.acknowledged}).(*harnessAgent)
+		detach := world.harness.UiBroker().AttachPerson(agent.Run().Id())
+		events := make(chan *HarnessEvent, 16)
+		stop := agent.Subscribe(func(event *HarnessEvent) {
+			if event.Type == HarnessEventPlanLimit || event.Type == HarnessEventUiRequest {
+				events <- event
+			}
+		})
+		agent.mentorLimited((&PlanLimit{Plan: PlanIdChatGpt, ResetAtMs: world.clock.Now().Add(time.Hour).UnixMilli()}).failure(), false)
+		options := []string{}
+		if event := <-events; event.Type != HarnessEventPlanLimit || !event.Decode("options", &options) || !slices.Equal(options, test.want) {
+			t.Errorf("%s: the limit's event offers %q, want %q", test.name, options, test.want)
+		}
+		agent.stateLock.Lock()
+		asks := agent.mentor.ask != nil
+		agent.stateLock.Unlock()
+		if asks != (1 < len(test.want)) {
+			t.Errorf("%s: the person is asked: %t", test.name, asks)
+		}
+		if asks {
+			if question := (<-events).UiRequest(); question == nil || !slices.Equal(question.Options, test.want) {
+				t.Errorf("%s: the person is asked %+v, want %q", test.name, question, test.want)
+			}
+		}
+		agent.endMentorAsk()
+		stop()
+		detach()
 	}
 }
 

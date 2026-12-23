@@ -178,7 +178,10 @@ type mailBlockPublication struct {
 	Version   uint64 `json:"version"`
 	// the key of the marks on the repo's sets, which only the owner's devices hold
 	MarkKey []byte `json:"mark_key,omitempty"`
-	version uint64
+	// the one of her devices that files the repo's shares now, and until when the others leave them to it
+	SharesBy    Id    `json:"shares_by,omitzero"`
+	SharesUntil int64 `json:"shares_until,omitempty"`
+	version     uint64
 }
 
 // The mailbox's private receipt for the one receiver repo.
@@ -288,29 +291,65 @@ func mailBlockDeparture(previous, current []Id) bool {
 	return false
 }
 
-// Withdraws departed receivers and grants access only to current non-owner receivers.
-func mailBlockShares(ctx context.Context, binding *MailBinding, state *AclState, member, repo Id, devices []Id) error {
+// Another of her devices files the repo's shares this moment.
+var errMailBlockSharesTaken = errors.New("mail: another of the person's devices shares the block set with its receivers")
+
+// Takes the filing of the repo's shares for this device, in the receipt that all of her devices read and write by
+// version. Each of them publishes a choice as it hears of it, and would file every share again. A claim lapses after
+// half the time a choice waits for its receivers, and one from a clock further ahead than that is none.
+func (self *mailBlockPublication) claimShares(ctx context.Context, vault *MailVault, device Id) error {
+	now, claim := vault.clock.Now(), vault.settings.blockSettings().ReceiverTimeout/2
+	if left := time.UnixMilli(self.SharesUntil).Sub(now); 0 < left && left <= claim && self.SharesBy != (Id{}) {
+		if self.SharesBy == device {
+			return nil
+		}
+		return errMailBlockSharesTaken
+	}
+	self.SharesBy, self.SharesUntil = device, now.Add(claim).UnixMilli()
+	return self.save(ctx, vault)
+}
+
+// The shares that state's repo lacks for devices, and those of receivers that departed.
+func mailBlockShareChanges(state *AclState, member, repo Id, devices []Id) (missing []Id, departed []Id) {
+	shared := map[Id]bool{}
+	for _, share := range state.repos[repo].shares {
+		if !share.valid {
+			continue
+		}
+		if !shared[share.subject] && !slices.Contains(devices, share.subject) && !state.ConsentedFor(share.subject, member) {
+			departed = append(departed, share.subject)
+		}
+		shared[share.subject] = true
+	}
+	for _, device := range devices {
+		if !state.ConsentedFor(device, member) && !shared[device] {
+			missing = append(missing, device)
+		}
+	}
+	return missing, departed
+}
+
+// Withdraws departed receivers and grants access only to current non-owner receivers, once claim lets this device file.
+func mailBlockShares(ctx context.Context, binding *MailBinding, state *AclState, member, repo Id, devices []Id, claim func() error) error {
 	row := state.repos[repo]
 	if row == nil || row.kind != protocol.RepoKind_REPO_KIND_SECRET || row.deleted || row.ownerId != member || binding.FileStatement == nil {
 		return fmt.Errorf("%w: the block set's repo does not stand yet", ErrMailUnbound)
 	}
-	shared := map[Id]bool{}
-	for _, share := range row.shares {
-		if !share.valid {
-			continue
-		}
-		shared[share.subject] = true
-		if !slices.Contains(devices, share.subject) && !state.ConsentedFor(share.subject, member) {
-			if err := binding.FileStatement(ctx, bridge.SignedType_SIGNED_REPO_REVOKE, &protocol.RepoRevoke{RepoId: repo.Bytes(), Subject: share.subject.Bytes()}); err != nil {
-				return err
-			}
+	missing, departed := mailBlockShareChanges(state, member, repo, devices)
+	if len(missing) == 0 && len(departed) == 0 {
+		return nil
+	}
+	if err := claim(); err != nil {
+		return err
+	}
+	for _, device := range departed {
+		if err := binding.FileStatement(ctx, bridge.SignedType_SIGNED_REPO_REVOKE, &protocol.RepoRevoke{RepoId: repo.Bytes(), Subject: device.Bytes()}); err != nil {
+			return err
 		}
 	}
-	for _, device := range devices {
-		if !state.ConsentedFor(device, member) && !shared[device] {
-			if err := binding.FileStatement(ctx, bridge.SignedType_SIGNED_EVS_SHARE, &protocol.EvsShare{RepoId: repo.Bytes(), Subject: device.Bytes()}); err != nil {
-				return err
-			}
+	for _, device := range missing {
+		if err := binding.FileStatement(ctx, bridge.SignedType_SIGNED_EVS_SHARE, &protocol.EvsShare{RepoId: repo.Bytes(), Subject: device.Bytes()}); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -378,10 +417,10 @@ func mailBlockRepoCreated(err error) error {
 	return err
 }
 
-// Whether another of her devices may be making the set's repo this moment: it took the id, or the repo stands in the
-// network's state and its group, key or activation has not reached this device.
+// Whether another of her devices may be making the set's repo this moment: it took the id, it files the shares, or the
+// repo stands in the network's state and its group, key or activation has not reached this device.
 func mailBlockRepoForming(err error) bool {
-	return errors.Is(err, errMailBlockRepoTaken) || connectionRepoUnsettled(err)
+	return errors.Is(err, errMailBlockRepoTaken) || errors.Is(err, errMailBlockSharesTaken) || connectionRepoUnsettled(err)
 }
 
 // Runs publish until it knows the receivers and no other device is making the set's repo, every ReceiverCheckInterval and
@@ -467,7 +506,8 @@ func (self *MailClient) publishMailBlocksOnce(ctx context.Context, book *mailBlo
 			return fmt.Errorf("%w: no network state is verified yet", ErrMailUnbound)
 		}
 	}
-	if err := mailBlockShares(ctx, binding, state, owner, repo, devices); err != nil {
+	claim := func() error { return publication.claimShares(ctx, book.vault, self.sidecarId) }
+	if err := mailBlockShares(ctx, binding, state, owner, repo, devices, claim); err != nil {
 		return err
 	}
 	keyDigest := sha256.Sum256(key)

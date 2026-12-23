@@ -5,6 +5,8 @@ package sidecar
 import (
 	"context"
 	"maps"
+	"net/http"
+	"net/url"
 	"testing"
 	"time"
 )
@@ -34,6 +36,8 @@ type TemplatePullArgsForTest struct {
 	Answer func()
 	// What happens each time a run waits for CI. Nil is nothing.
 	Wait func()
+	// How many rows of a list the host gives on a page, zero for the usual.
+	PageCount int
 }
 
 // One git object of a kept branch.
@@ -157,12 +161,17 @@ func (self *TemplatePullForTest) Run(ctx context.Context, base string, files, ch
 	self.args.Start = self.args.Start.Add(7 * 24 * time.Hour)
 	current := func(ctx context.Context) error { return ctx.Err() }
 	program, run := NewId(), NewId()
+	threads := DefaultThreadSettings()
+	if 0 < self.args.PageCount {
+		threads.HostPageCount = self.args.PageCount
+	}
 	host := &templatePullTestHost{world: self, granted: map[Id]*programPullPermit{}, templatePullHost: &templatePullHost{args: templatePullHostArgs{
 		program: program, run: run, connection: self.args.Connection, repository: self.args.Repository, prefix: "ur/guardrails/", base: base,
-		pauseLimit: time.Hour, clock: clock, settings: DefaultThreadSettings(), current: current}}}
+		pauseLimit: time.Hour, clock: clock, settings: threads, current: current}}}
 	delivery := &templateDelivery{settings: settings, clock: clock, words: templateDeliveryWords{name: "Guardrails", version: "1.0.0", sha256: "ab", why: "Findings shrink."},
 		prefix: "ur/guardrails/", repository: self.args.Repository, program: program, run: run, connection: self.args.Connection, clientId: NewId(), base: base,
-		prior: self.last.clone(), objects: &templateObjects{guest: self, settings: settings}, host: host, current: current}
+		prior: self.last.clone(), objects: &templateObjects{guest: self, settings: settings}, host: host, current: current,
+		secrets: func() (SafetySecretMatcher, error) { return templateTestSecret("synthetic-credential"), nil }}
 	start, held, err := delivery.start(ctx, files, func(string) bool { return false })
 	if err != nil {
 		self.t.Fatal(err)
@@ -183,4 +192,19 @@ func (self *TemplatePullForTest) Run(ctx context.Context, base string, files, ch
 	}
 	self.last = held
 	return &TemplateDeliveredForTest{State: held.State, Reason: held.Reason, Branch: held.Branch, Head: held.Head, Pull: held.Pull, Ci: held.Ci}
+}
+
+// Whether a commit's CI counts as read where its pages answer as answers say, one a page, and how many were asked for.
+func TemplateCiPagesForTest(settings *ThreadSettings, answers ...error) (bool, int, error) {
+	host, asked := &templatePullHost{args: templatePullHostArgs{settings: settings}}, 0
+	unread, err := host.ciPages(func(page url.Values) (int, bool, error) {
+		asked++
+		return 1, asked < len(answers), answers[asked-1]
+	})
+	return !unread, asked, err
+}
+
+// A list the connection has no right to.
+func ThreadHostRefusedForTest() error {
+	return &threadHostStatusError{Status: http.StatusForbidden}
 }

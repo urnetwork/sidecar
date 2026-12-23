@@ -101,11 +101,7 @@ func rgNetworkAccess(ctx context.Context, network harnessDesignNetwork, clock Cl
 		if err != nil {
 			continue
 		}
-		idUrl := ""
-		if identity != nil && identity.NetworkId != (Id{}) {
-			idUrl = (&GitRemoteUrl{Network: identity.NetworkId.String(), RepoId: id}).String()
-		}
-		access.Repos = append(access.Repos, &RgRepo{Remote: remote, IdUrl: idUrl, Private: kinds[id] == protocol.RepoKind_REPO_KIND_VAULT, Reader: reader, Allow: func(ref, name string) bool {
+		access.Repos = append(access.Repos, &RgRepo{Remote: remote, IdUrl: EvsRepoIdUrl(identity, id), Private: kinds[id] == protocol.RepoKind_REPO_KIND_VAULT, Reader: reader, Allow: func(ref, name string) bool {
 			operation := harnessRepoRead
 			if name == "" {
 				operation = harnessRepoName

@@ -38,10 +38,10 @@ type fileDraftBody struct {
 	DroppedMillis int64              `json:"dropped_ms"`
 }
 
-// The object as encoding/json writes it, in one buffer of its size: json's own buffers take three to four times that,
-// which a file at the editor's bound does not leave room for in a browser's Worker (DESIGN §18.4). An absent text is
-// null, as there, which fileDraftDecode refuses.
-func (self *fileDraftBody) encode() ([]byte, error) {
+// The object as encoding/json writes it, its texts encoded as they are read: a whole copy would take three times a file
+// at the editor's bound, which a browser's Worker (DESIGN §18.4) has no room for beside the texts. An absent text is
+// null, as there, which fileDraftDecode refuses. The source reads the body's texts, which nobody changes in place.
+func (self *fileDraftBody) source() (BlobSource, error) {
 	head, err := json.Marshal(struct {
 		Format uint32             `json:"format"`
 		Id     string             `json:"id"`
@@ -51,32 +51,56 @@ func (self *fileDraftBody) encode() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	head = head[:len(head)-1]
-	base, edited, tail := `,"base":`, `,"edited":`, fmt.Sprintf(`,"waiting":%t,"dropped_ms":%d}`, self.Waiting, self.DroppedMillis)
-	data := make([]byte, 0, len(head)+len(base)+fileDraftTextLen(self.Base)+len(edited)+fileDraftTextLen(self.Edited)+len(tail))
-	data = appendFileDraftText(append(append(data, head...), base...), self.Base)
-	data = appendFileDraftText(append(data, edited...), self.Edited)
-	return append(data, tail...), nil
+	sources := []BlobSource{BlobOf(head[:len(head)-1])}
+	for _, field := range []struct {
+		name string
+		text []byte
+	}{{name: "base", text: self.Base}, {name: "edited", text: self.Edited}} {
+		if field.text == nil {
+			sources = append(sources, BlobOf([]byte(`,"`+field.name+`":null`)))
+			continue
+		}
+		sources = append(sources, BlobOf([]byte(`,"`+field.name+`":"`)), fileDraftText(field.text), BlobOf([]byte(`"`)))
+	}
+	tail := fmt.Sprintf(`,"waiting":%t,"dropped_ms":%d}`, self.Waiting, self.DroppedMillis)
+	return BlobConcat(append(sources, BlobOf([]byte(tail)))...), nil
 }
 
-// What a text takes in the object.
-func fileDraftTextLen(text []byte) int {
-	if text == nil {
-		return len("null")
-	}
-	return len(`""`) + base64.StdEncoding.EncodedLen(len(text))
+// A text's bytes as the base64 encoding/json writes, encoded where they are read.
+type fileDraftText []byte
+
+// The encoding's size.
+func (self fileDraftText) Size() int64 {
+	return int64(base64.StdEncoding.EncodedLen(len(self)))
 }
 
-// A text as encoding/json writes one.
-func appendFileDraftText(data, text []byte) []byte {
-	if text == nil {
-		return append(data, "null"...)
+// Encodes the groups of three bytes that p's place in the encoding falls in.
+func (self fileDraftText) ReadAt(p []byte, off int64) (int, error) {
+	if off < 0 {
+		return 0, errBlobOffset
 	}
-	return append(base64.StdEncoding.AppendEncode(append(data, '"'), text), '"')
+	read := 0
+	for read < len(p) && off+int64(read) < self.Size() {
+		at := off + int64(read)
+		text := self[at/4*3:]
+		if whole := (len(p) - read) / 4 * 3; at%4 == 0 && 0 < whole {
+			text = text[:min(whole, len(text))]
+			base64.StdEncoding.Encode(p[read:], text)
+			read += base64.StdEncoding.EncodedLen(len(text))
+			continue
+		}
+		var group [4]byte
+		base64.StdEncoding.Encode(group[:], text[:min(3, len(text))])
+		read += copy(p[read:], group[at%4:])
+	}
+	if read < len(p) {
+		return read, io.EOF
+	}
+	return read, nil
 }
 
 // An empty text where there is none, sharing the bytes of any other.
-func fileDraftText(text []byte) []byte {
+func fileDraftPresent(text []byte) []byte {
 	if text == nil {
 		return []byte{}
 	}
@@ -127,7 +151,8 @@ func fileDraftDecode(data []byte, id Id, expected *protocol.FileLink, name strin
 // session may choose a vault, thread or path on the person's behalf.
 type fileDraftVault interface {
 	load(ctx context.Context, id Id) ([]byte, uint64, error)
-	replace(ctx context.Context, id Id, version uint64, data []byte) (uint64, error)
+	// a nil data removes the draft
+	replace(ctx context.Context, id Id, version uint64, data BlobSource) (uint64, error)
 	file(ctx context.Context, id Id, name string) error
 	close(ctx context.Context, id Id, dropped bool) error
 }
@@ -156,7 +181,7 @@ func (self *fileDraftCheckpoint) write(ctx context.Context, base *fileEditorVers
 	if !bytes.Equal(sum[:], link.Sha256) {
 		return ErrFileVersionChanged
 	}
-	body := &fileDraftBody{Format: 1, Id: hex.EncodeToString(self.id[:]), File: link, Path: base.path, Base: fileDraftText(base.data), Edited: fileDraftText(edit), Waiting: waiting}
+	body := &fileDraftBody{Format: 1, Id: hex.EncodeToString(self.id[:]), File: link, Path: base.path, Base: fileDraftPresent(base.data), Edited: fileDraftPresent(edit), Waiting: waiting}
 	if err := self.replace(ctx, body); err != nil {
 		return err
 	}
@@ -171,10 +196,10 @@ func (self *fileDraftCheckpoint) write(ctx context.Context, base *fileEditorVers
 
 // Publish the new version only after the compare-and-swap committed.
 func (self *fileDraftCheckpoint) replace(ctx context.Context, body *fileDraftBody) error {
-	var data []byte
+	var data BlobSource
 	if body != nil {
 		var err error
-		data, err = body.encode()
+		data, err = body.source()
 		if err != nil {
 			return err
 		}

@@ -40,6 +40,11 @@ func (self *urFileEditor) chooseConsoleCard(ctx context.Context, selection sidec
 	if result == nil || result.More <= 0 {
 		return self.chooseCard(ctx, result)
 	}
+	if len(result.Cards) == 1 {
+		// one strong match, which shows its card as the only match does
+		fmt.Fprintf(self.tty, "%d more. Use /open with more words to find them.\n", result.More)
+		return self.chooseCard(ctx, result)
+	}
 	for _, gap := range result.Coverage {
 		fmt.Fprintln(self.tty, urSearchSafe(gap))
 	}

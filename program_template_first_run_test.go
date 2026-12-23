@@ -378,3 +378,37 @@ func TestProgramTemplateFirstRunWritesItsEnd(t *testing.T) {
 	}
 	run.check(t, "", sidecar.ProgramScheduleRunning, sidecar.ProgramScheduleCompleted)
 }
+
+// A schedule its person narrows or turns off while its install is under way lets nothing more of that install leave.
+func TestProgramTemplateFirstRunStopsWithItsSchedule(t *testing.T) {
+	for name, act := range map[string]func(ctx context.Context, run *templateFirstRun) error{
+		"narrowed": func(ctx context.Context, run *templateFirstRun) error {
+			return sidecar.NarrowScheduleForTest(ctx, run.standing, run.world.gate.presented[0])
+		},
+		"turned off": func(ctx context.Context, run *templateFirstRun) error {
+			_, err := sidecar.NewProgramSchedules(run.standing, run.world.records.clock, nil, nil).Unschedule(ctx, run.program)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			run := newTemplateFirstRun(t)
+			checked := false
+			run.host.opened = func(ctx context.Context) {
+				if err := sidecar.TemplateInstallCurrentForTest(ctx); err != nil {
+					t.Errorf("the approved install is stopped by %v", err)
+				}
+				if err := act(ctx, run); err != nil {
+					t.Error(err)
+				}
+				if err := sidecar.TemplateInstallCurrentForTest(ctx); !errors.Is(err, sidecar.ErrProgramScheduleRefused) {
+					t.Errorf("the install may go on: %v", err)
+				}
+				checked = true
+			}
+			_, _ = sidecar.InstallTemplateForTest(t.Context(), run.scheduler(), run.schedule)
+			if !checked {
+				t.Fatal("the install never started")
+			}
+		})
+	}
+}

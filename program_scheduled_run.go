@@ -44,6 +44,8 @@ type ProgramScheduler struct {
 	// Timer workers that currently keep a desktop runner active.
 	activity func(int64)
 	runner   *Sidecar
+	// Where a runner with no device behind it keeps a template run's end, nil for nowhere.
+	kept SidecarStore
 	// Only the locally verified daemon installs a reader for scheduled actions.
 	review func(context.Context, *HarnessCall) (*programStandingDecision, error)
 	// A device-level watch pins the vault and each activation separately.
@@ -83,6 +85,9 @@ type ProgramScheduledStart struct {
 	answers []templateAnsweredFinding
 	// The eval suite's reports as its earlier runs left them (§41.19).
 	reports []ProgramTemplateEvalRef
+	// Keeps on the runner what a template's run came to so far, nil where there is no device to keep it on
+	// (program_schedule_settle.go).
+	keeps func(outcome string, result *ProgramTemplateRunResult) error
 }
 
 // A skipped or completed occurrence, and the next timer if the trigger
@@ -197,17 +202,17 @@ func (self *programScheduleView) appendVersion(ctx context.Context, body *protoc
 // A changed view refuses both a person's edit and an outcome. Only the
 // latter can request the separate verified incarnation route.
 func (self *programScheduleView) appendChecked(ctx context.Context, body *protocol.ProgramScheduleBody, runner bool) (Id, error) {
-	complete, current := false, false
+	current := false
 	if err := self.record.Reader().viewSynced(ctx, self.vaultId, nil, func(log *recordReadLog) {
-		complete = log != nil && log.complete
-		current = complete && log.searchRevision == self.catalog.revision
+		current = log != nil && log.complete && log.searchRevision == self.catalog.revision
 	}); err != nil {
 		return Id{}, err
 	}
 	switch {
-	case !complete:
+	case !self.catalog.complete:
 		return Id{}, ErrProgramStandingHistoryUnproved
 	case !current:
+		// after a whole read, a log with entries unread is one that another sync, cut off, has begun to read
 		return Id{}, errProgramScheduleMoved
 	}
 	if err := self.store.checkReadVault(ctx, self.vaultId); err != nil {
@@ -242,7 +247,7 @@ func (self *ProgramScheduler) prepare(ctx context.Context, scheduleId Id) (Id, e
 	if err != nil {
 		return Id{}, err
 	}
-	view, err := self.read(ctx, record, store)
+	view, err := self.readSettled(ctx, record, store)
 	if err != nil {
 		return Id{}, err
 	}
@@ -344,6 +349,10 @@ func (self *ProgramScheduler) claim(ctx context.Context, scheduleId Id, expected
 	if err != nil {
 		return nil, nil, err
 	}
+	if outcome == ProgramScheduleRunning && self.Standing.runs.of(recordIdOf(body.GetProgramId())) {
+		// its claim holds nothing back any more, and the run itself still ends
+		outcome = ProgramScheduleSkippedBusy
+	}
 	if !settings.scheduleWindows(body) {
 		return nil, nil, ErrProgramScheduleRefused
 	}
@@ -359,6 +368,9 @@ func (self *ProgramScheduler) claim(ctx context.Context, scheduleId Id, expected
 	}
 	if err := view.write(ctx, head, result); err != nil {
 		return nil, nil, err
+	}
+	if result.Outcome == ProgramScheduleRunning {
+		self.Standing.runs.add(result.RunId, recordIdOf(body.GetProgramId()))
 	}
 	if held != nil {
 		self.hold.CompareAndSwap(held, nil)
@@ -425,8 +437,10 @@ func (self *ProgramScheduler) checked(ctx context.Context, scheduleId Id, result
 	return scheduled, nil
 }
 
-// Writes a run's outcome, again on a fresh read for as long as another entry comes between.
+// Writes a run's outcome, again on a fresh read for as long as another entry comes between. No run stands behind the
+// claim afterwards, so one whose outcome didn't get in is ended at the runner's next look at its schedules.
 func (self *ProgramScheduler) finish(ctx context.Context, scheduleId Id, result *ProgramScheduleResult) error {
+	defer self.Standing.runs.remove(result.RunId)
 	return programScheduleSettle(ctx, func() error { return self.finishOnce(ctx, scheduleId, result) })
 }
 
@@ -472,7 +486,7 @@ func (self *ProgramScheduler) finishOnce(ctx context.Context, scheduleId Id, res
 
 // Run at most one due occurrence. A rollback or simultaneous wake cannot
 // consume the same signed claim twice. An uncertain finish leaves the claim
-// held for reconciliation, without another start.
+// held until readSettled ends it, without another start.
 func (self *ProgramScheduler) RunDue(ctx context.Context, scheduleId Id) (*ProgramScheduleResult, error) {
 	if self == nil || self.Standing == nil || self.Eligible == nil || self.Decision == nil || self.Run == nil || scheduleId == (Id{}) {
 		return nil, ErrProgramScheduleRefused
@@ -504,6 +518,9 @@ func (self *ProgramScheduler) runClaimed(ctx context.Context, scheduleId Id, res
 				err = ErrProgramScheduleRefused
 			} else {
 				origin.templateScheduler = self
+				start.keeps = func(outcome string, result *ProgramTemplateRunResult) error {
+					return self.keepEnd(scheduleId, start.RunId, outcome, result)
+				}
 			}
 		}
 		origin.clock = self.Clock
@@ -539,7 +556,15 @@ func (self *ProgramScheduler) runClaimed(ctx context.Context, scheduleId Id, res
 	default:
 		result.Outcome = ProgramScheduleStopped
 	}
-	return result, errors.Join(err, self.finish(ctx, scheduleId, result))
+	if start != nil && start.keeps != nil && result.Template != nil {
+		// the vault may take no entry any more, and the runner's next look at its schedules then writes this end
+		_ = start.keeps(result.Outcome, result.Template)
+	}
+	finishErr := self.finish(ctx, scheduleId, result)
+	if finishErr == nil && start != nil && start.keeps != nil {
+		self.dropEnd(scheduleId)
+	}
+	return result, errors.Join(err, finishErr)
 }
 
 // Whether a run due while this device was off waited for it past its catch-up window (K-84), whose last millisecond

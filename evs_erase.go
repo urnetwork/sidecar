@@ -257,13 +257,44 @@ func (self *EvsRepo) postErase(ctx context.Context, attempt *evsPushAttempt) (*p
 	return reply, nil
 }
 
+// The cache's seams (evs_erase_offline.go), nil on the legs that build no cache, where nothing answers for the holder.
+var (
+	// Begins keeping what a ReadErasures is about to verify: nil where nothing is kept.
+	evsErasuresCache func(repo *EvsRepo) evsErasuresCacheFunction
+	// Every ERASE of the repo as the cache keeps them, without their keys, or offline itself where it cannot answer.
+	evsErasuresOffline func(repo *EvsRepo, offline *EvsHolderOfflineError) ([]*EvsErasure, error)
+)
+
+// Keeps the ERASEs after afterVersion that a read through head verified.
+type evsErasuresCacheFunction func(head *EvsVerifiedHead, afterVersion uint64, erasures []*EvsErasure)
+
+// Every ERASE this device knows of, as its cache keeps them while the store's holder is away (offline), without their
+// keys: for a reader that only holds cached content back by them. offline itself where the cache does not hold them all.
+func (self *EvsRepo) cachedErasures(offline *EvsHolderOfflineError) ([]*EvsErasure, error) {
+	if evsErasuresOffline == nil {
+		return nil, offline
+	}
+	return evsErasuresOffline(self, offline)
+}
+
 // The repo's committed ERASEs after afterVersion of its erasure ref, oldest first, each with its erased keys and its
 // note opened: see the file header's read row.
 func (self *EvsRepo) ReadErasures(ctx context.Context, afterVersion uint64) ([]*EvsErasure, error) {
 	refId := EvsErasureRefId(self.repoId)
+	// begun before the read, which must not be kept as another store's
+	keep := func(*EvsVerifiedHead, uint64, []*EvsErasure) {}
+	if evsErasuresCache != nil {
+		if begun := evsErasuresCache(self); begun != nil {
+			keep = begun
+		}
+	}
 	head, err := self.readHeadAlone(ctx, refId, true)
-	if err != nil || head.Version <= afterVersion {
+	if err != nil {
 		return nil, err
+	}
+	if head.Version <= afterVersion {
+		keep(head, afterVersion, nil)
+		return nil, nil
 	}
 	walked, err := self.client.verifier.walkToHead(ctx, head)
 	if err != nil {
@@ -322,6 +353,9 @@ func (self *EvsRepo) ReadErasures(ctx context.Context, afterVersion uint64) ([]*
 		}
 		erasures = append(erasures, erasure)
 	}
+	walkedHead := *head
+	walkedHead.Statements, walkedHead.FromVersion, walkedHead.fromChain = walked, 0, EvsChainStart(self.repoId, refId)
+	keep(&walkedHead, afterVersion, erasures)
 	return erasures, nil
 }
 

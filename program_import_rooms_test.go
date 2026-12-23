@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -129,6 +130,8 @@ func (self *importRoomTestDriver) Close()                { self.closed = true }
 type importRoomTestVault struct {
 	stateLock sync.Mutex
 	files     map[string][]byte
+	// What the next reads fail with, nil for none.
+	unread error
 }
 
 func (self *importRoomTestVault) write(ctx context.Context, vaultId Id, path string, content io.Reader, size int64) error {
@@ -145,6 +148,9 @@ func (self *importRoomTestVault) write(ctx context.Context, vaultId Id, path str
 func (self *importRoomTestVault) read(ctx context.Context, vaultId Id, path string, limit int64, out io.Writer) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.unread != nil {
+		return self.unread
+	}
 	data, ok := self.files[vaultId.String()+" "+path]
 	if !ok {
 		return ErrEvsPathAbsent
@@ -650,8 +656,12 @@ func TestProgramImportRoomsRestoreWithoutGrant(t *testing.T) {
 	world.room.Close()
 	world.start(2)
 	world.grantError = ErrHarnessConfigUnavailable
-	if _, err := world.rooms.importRestore(world.ctx, world.target, snapshot); err == nil || len(world.driver.starts) != 1 || len(world.grants) != 1 {
+	_, err := world.rooms.importRestore(world.ctx, world.target, snapshot)
+	if err == nil || len(world.driver.starts) != 1 || len(world.grants) != 1 {
 		t.Fatal(err, len(world.driver.starts), world.grants)
+	}
+	if failure := importRestoreFailure(err); failure != "start" {
+		t.Fatalf("shown as a failed %s: %v", failure, err)
 	}
 }
 
@@ -677,7 +687,7 @@ func TestProgramImportRoomsRestoreEnds(t *testing.T) {
 	<-entered
 	settings := DefaultProgramImportRoomsSettings()
 	clock.Advance(settings.ReachTimeout + settings.StepTimeout)
-	if err := <-answers; !errors.Is(err, ErrHarnessWaitDeadline) || !errors.Is(err, ErrProgramImportUnavailable) {
+	if err := <-answers; !errors.Is(err, ErrHarnessWaitDeadline) || !errors.Is(err, ErrProgramImportUnavailable) || importRestoreFailure(err) != "start" {
 		t.Fatalf("a restore its room never answered: %v", err)
 	}
 }
@@ -690,7 +700,7 @@ func TestProgramImportRoomsTamperedSnapshot(t *testing.T) {
 	world.vault.files[key][len(world.vault.files[key])/2] ^= 1
 	world.room.Close()
 	world.start(2)
-	if _, err := world.rooms.importRestore(world.ctx, world.target, snapshot); !errors.Is(err, ErrProgramImportSnapshot) {
+	if _, err := world.rooms.importRestore(world.ctx, world.target, snapshot); !errors.Is(err, ErrProgramImportSnapshot) || importRestoreFailure(err) != "snapshot" {
 		t.Fatal(err)
 	}
 	if entries, err := os.ReadDir(world.layer); err != nil || len(entries) != 0 || len(world.driver.starts) != 1 {
@@ -698,6 +708,46 @@ func TestProgramImportRoomsTamperedSnapshot(t *testing.T) {
 	}
 	if seen, err := world.rooms.importObservation(world.ctx, world.target, "2026-12"); err != nil || seen.restored || seen.agent.Name != "" {
 		t.Fatalf("%+v %v", seen, err)
+	}
+}
+
+// A vault that could not be read says nothing of the snapshot: the start failed, and its page offers Retry and no Set up
+// again. One that says the snapshot is gone, or is not what was written, does.
+func TestProgramImportRoomsUnreadVault(t *testing.T) {
+	for _, sample := range []struct {
+		err  error
+		want string
+	}{
+		{errors.New("dial tcp: no route to host"), "start"}, {ErrEvsHolderOffline, "start"}, {&os.PathError{Op: "write", Path: "archive", Err: syscall.ENOSPC}, "start"},
+		{ErrEvsPathAbsent, "snapshot"}, {fmt.Errorf("%w: a record cut short", ErrEvsSealInvalid), "snapshot"}, {ErrEvsErased, "snapshot"}, {ErrEvsObjectMissing, "snapshot"},
+	} {
+		world := newImportRoomsTestWorld(t)
+		snapshot, _ := world.get()
+		world.room.Close()
+		world.start(2)
+		world.vault.unread = sample.err
+		if _, err := world.rooms.importRestore(world.ctx, world.target, snapshot); err == nil || importRestoreFailure(err) != sample.want || len(world.driver.starts) != 1 {
+			t.Errorf("a vault that answers %v failed the %s, want the %s (%v)", sample.err, importRestoreFailure(err), sample.want, err)
+		}
+	}
+}
+
+// A snapshot whose files are not those the seal was made of starts nothing, and is what the page names.
+func TestProgramImportRoomsOtherSeal(t *testing.T) {
+	world := newImportRoomsTestWorld(t)
+	snapshot, _ := world.get()
+	record, err := world.rooms.record(world.target.EnclaveId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record.Seal = ProgramSha256{1}.String()
+	if err := world.rooms.save(record); err != nil {
+		t.Fatal(err)
+	}
+	world.room.Close()
+	world.start(2)
+	if _, err := world.rooms.importRestore(world.ctx, world.target, snapshot); importRestoreFailure(err) != "snapshot" || len(world.driver.starts) != 1 {
+		t.Fatal(err, len(world.driver.starts))
 	}
 }
 
@@ -838,6 +888,9 @@ func TestProgramImportRoomsRuntime(t *testing.T) {
 	if bound == nil || bound.host == nil || bound.name != "sketch" || bound.entryId != entryId || bound.programId != programId || bound.enclaveId != world.target.EnclaveId {
 		t.Fatalf("%+v", bound)
 	}
+	if bound.owner == nil || !bound.owner(world.claim.agentId) {
+		t.Fatal("the room does not know which devices are its person's")
+	}
 	run, err := bound.host.CurrentImportRun(world.ctx)
 	if err != nil || *run != host.run {
 		t.Fatal(run, err)
@@ -902,8 +955,8 @@ func TestProgramImportWritesHolder(t *testing.T) {
 		t.Fatal("an unknown room does not refuse")
 	}
 	first, second := &importRoomTestHost{}, &importRoomTestHost{}
-	holder.bind("sketch", NewId(), NewId(), NewId(), NewId(), first)
-	holder.bind("sketch", NewId(), NewId(), NewId(), NewId(), second)
+	holder.bind("sketch", NewId(), NewId(), NewId(), NewId(), first, nil)
+	holder.bind("sketch", NewId(), NewId(), NewId(), NewId(), second, nil)
 	holder.unbind(first)
 	if scope := member.ProgramImportWrites(); scope == nil || scope.host != ProgramImportWriteHost(second) {
 		t.Fatal("an old link took the new one's scope")

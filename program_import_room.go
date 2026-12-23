@@ -85,6 +85,8 @@ type ProgramImportRoomSettings struct {
 	StopTimeout time.Duration
 	// Folders of the changed files whose content a snapshot leaves out: what a start makes anew.
 	Transient []string
+	// The most links followed from one name to what it leads to, as the enclave's own kernel follows them.
+	LinkMaxCount int
 }
 
 // The defaults.
@@ -93,6 +95,7 @@ func DefaultProgramImportRoomSettings() *ProgramImportRoomSettings {
 		Wire: DefaultProgramImportWireSettings(), Gate: DefaultProgramImportGateSettings(), Layer: DefaultProgramImportLayerSettings(),
 		User: ProgramImportUserSettings{Name: "agent", Uid: 1000, Gid: 1000}, PackMaxByteCount: 256 << 20, ReadMaxByteCount: 64 << 20,
 		CallMaxCount: 16, StopTimeout: 30 * time.Second, Transient: []string{"run", "tmp", "var/tmp", "var/log"},
+		LinkMaxCount: 40,
 	}
 }
 
@@ -517,7 +520,7 @@ func (self *ProgramImportRoom) setup(ctx context.Context, raw json.RawMessage, b
 			err = fmt.Errorf("%w: %w", ErrProgramImportSetupFailed, stopErr)
 		}
 	}()
-	files, err := openProgramImportRoomFiles(container, self.settings.User)
+	files, err := openProgramImportRoomFiles(container, &self.settings)
 	if err != nil {
 		return nil, err
 	}
@@ -697,6 +700,13 @@ func (self *ProgramImportRoom) placeInstall(ctx context.Context, files *programI
 	if err := root.run(ctx, "chown", "-Rh", step.user, "/"+programImportHomeFolder); err != nil {
 		return err
 	}
+	// The administrator's own folders are remade: what a setup left in one, or a link in its place, would be rules nobody
+	// reviewed, or the harness user's to change.
+	for _, folder := range []string{programImportManagedFolder, programImportStateFolder} {
+		if err := files.remake(folder); err != nil {
+			return err
+		}
+	}
 	for name, text := range args.Trust {
 		if err := files.write(path.Join(programImportStateFolder, "trust", name), []byte(text), 0o600, false); err != nil {
 			return err
@@ -755,7 +765,7 @@ func (self *ProgramImportRoom) agents(ctx context.Context) (ProgramImportRoomCon
 	if err != nil {
 		return nil, nil, err
 	}
-	files, err := openProgramImportRoomFiles(container, self.settings.User)
+	files, err := openProgramImportRoomFiles(container, &self.settings)
 	if err != nil {
 		service.Close()
 		return nil, nil, err
@@ -901,15 +911,16 @@ func (self *ProgramImportRoom) restore(ctx context.Context, raw json.RawMessage)
 		}
 	}()
 	if err := self.unpack(ctx, args); err != nil {
-		if ctx.Err() == nil && !errors.Is(err, ErrProgramImportSnapshotSize) {
-			err = fmt.Errorf("%w: %w", ErrProgramImportSnapshot, err)
-		}
 		return nil, err
 	}
 	if _, _, err := self.agents(ctx); err != nil {
 		return nil, err
 	}
 	if err := self.sealed(ctx, args.Seal); err != nil {
+		if errors.Is(err, ErrProgramImportChanged) {
+			// the snapshot's own files are not those that were installed
+			err = fmt.Errorf("%w: %w", ErrProgramImportSnapshot, err)
+		}
 		return nil, err
 	}
 	func() {
@@ -929,6 +940,14 @@ func (self *ProgramImportRoom) restore(ctx context.Context, raw json.RawMessage)
 	return &programImportSnapshotResult{Snapshot: args.Snapshot}, nil
 }
 
+// Whether err is the vault's word that a snapshot is gone, or is not what was written there. A vault that could not be
+// read says nothing of it, and another start may read it, so its import is not to be set up again for that (§43.7).
+func programImportSnapshotLost(err error) bool {
+	return slices.ContainsFunc([]error{
+		ErrEvsPathAbsent, ErrEvsErased, ErrEvsCollected, ErrEvsObjectMissing, ErrEvsSealInvalid, ErrEvsSegmentInvalid, ErrEvsEntryRefused, ErrEvsReadTooLarge,
+	}, func(lost error) bool { return errors.Is(err, lost) })
+}
+
 // Reads the archive to the enclave's disk, checks its SHA-256, and only then unpacks it.
 func (self *ProgramImportRoom) unpack(ctx context.Context, args *programImportRestoreArgs) error {
 	file, err := self.scratch()
@@ -938,6 +957,9 @@ func (self *ProgramImportRoom) unpack(ctx context.Context, args *programImportRe
 	defer (&programImportRoomBody{file: file}).close()
 	digest := newProgramImportDigest(file, self.settings.Layer.PackedMaxByteCount)
 	if err := self.args.ReadVault(ctx, args.VaultId, args.Path, digest); err != nil {
+		if programImportSnapshotLost(err) {
+			err = fmt.Errorf("%w: %w", ErrProgramImportSnapshot, err)
+		}
 		return err
 	}
 	if digest.sum() != args.Snapshot {

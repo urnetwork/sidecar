@@ -288,6 +288,11 @@ func (self *testTemplateInstallHost) Head(ctx context.Context, branch string) (s
 }
 
 // See templatePublishHost.
+func (self *testTemplateInstallHost) Open(ctx context.Context, branch string) (string, error) {
+	return "", ctx.Err()
+}
+
+// See templatePublishHost.
 func (self *testTemplateInstallHost) Deliver(ctx context.Context, args *templateDeliverArgs) (*templateDelivered, error) {
 	self.delivered++
 	return &templateDelivered{Pull: "8", Request: NewId()}, self.refuse
@@ -335,6 +340,7 @@ func TestProgramTemplateInstallKeepsSecrets(t *testing.T) {
 		"new file":  {files: map[string]string{"main.go": long, "new.go": long + "synthetic-credential\n"}, holds: "new.go"},
 		"old file":  {files: map[string]string{"main.go": long + "synthetic-credential\n"}, holds: "main.go"},
 		"committed": {files: map[string]string{"old.go": "first\n" + before["old.go"]}},
+		"one more":  {files: map[string]string{"old.go": "key = synthetic-credential\n" + before["old.go"]}, holds: "old.go"},
 	} {
 		if holds := templateSecretFile(before, one.files, secrets); holds != one.holds {
 			t.Errorf("%s: %q holds a secret, not %q", name, holds, one.holds)

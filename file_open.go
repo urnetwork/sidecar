@@ -147,7 +147,9 @@ func (self *Sidecar) fileCards(ctx context.Context, args FileOpenArgs, alone boo
 		return nil, err
 	}
 	result.More, result.Coverage = matches.Remaining, matches.Coverage
-	for _, match := range matches.Files {
+	// Words typed in a session show the one strong match's card alone. A shell asks which of the matches to open.
+	strong := args.AgentId != "" && args.Query != "" && !args.NamesOnly && settings.CardLeadTierCount <= matches.lead
+	for index, match := range matches.Files {
 		if match.Kind != "file" || args.Path != "" && match.Path == args.Path {
 			continue
 		}
@@ -158,6 +160,10 @@ func (self *Sidecar) fileCards(ctx context.Context, args FileOpenArgs, alone boo
 		}
 		if card, err := self.fileCard(ctx, args.AgentId, match.Path, match.Why, settings); err == nil {
 			result.Cards = append(result.Cards, card)
+			if index == 0 && strong {
+				result.More += len(matches.Files) - 1
+				break
+			}
 		}
 	}
 	return result, ctx.Err()
@@ -201,6 +207,25 @@ func (self *fileOpenStore) finish(ctx context.Context, dropped bool) error {
 	}
 	self.sidecar.forgetSave(id)
 	return nil
+}
+
+// The person took the file's other version. Their own text stays the open
+// draft it is, which no later edit in this editor may write over.
+func (self *fileOpenStore) keep() {
+	if self.checkpoint != nil {
+		self.checkpoint = &fileDraftCheckpoint{vault: self.checkpoint.vault, clock: self.checkpoint.clock}
+	}
+}
+
+// Record a save that got through without an answer. Where somebody else
+// wrote the same text, it is their version, and the person's is taken as it.
+func (self *fileOpenStore) settle(ctx context.Context, base, saved *fileEditorVersion) error {
+	if saved.writer != "" && saved.writer != fileWriterPerson {
+		return nil
+	}
+	told, err := self.sidecar.recordFileChange(ctx, self.sessionAgent(), base, saved)
+	saved.told = told
+	return err
 }
 
 // Record the committed bytes only after the host's compare-and-swap.
@@ -371,7 +396,7 @@ func (self *Sidecar) FileOpen(ctx context.Context, args FileOpenArgs) (*FileEdit
 			if waiting && backing.reconnectSave(ctx, vault) != nil {
 				waiting = false
 			}
-			session.base, session.mine, session.waiting = base, edit, waiting
+			session.resume(base, edit, waiting)
 			result = session.result("draft", base, edit)
 			result.DraftId = hex.EncodeToString(id[:])
 			result.EditByteCount = settings.EditByteCount
@@ -453,6 +478,9 @@ func (self *Sidecar) FileLeave(id string) error {
 	}
 	if err := editor.session.begin(); err != nil {
 		return err
+	}
+	if err := self.recordOwedExport(editor); err != nil {
+		self.log.Warningf("[file]a copy the person shared or exported is not in their record")
 	}
 	// A closed handle stays busy. Late requests which already looked it up
 	// must not reach the store after the session is gone.

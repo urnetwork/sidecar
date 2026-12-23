@@ -4,6 +4,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/urnetwork/connect"
 	"github.com/urnetwork/sidecar"
 )
 
@@ -328,6 +330,61 @@ func TestDoctorIndependentChecks(t *testing.T) {
 	for _, text := range []string{"timed out", "clock", "ur setup", "ur unlock", "extension", "intercepted", "Cannot reach", "fixture failure"} {
 		if !strings.Contains(output.String(), text) {
 			t.Fatalf("missing %s\n%s", text, output)
+		}
+	}
+}
+
+// A private deployment's authority, which connect is told of and the system is not, is trusted.
+func TestDoctorTrustsAPrivateDeployment(t *testing.T) {
+	privateCa := newTestHostCa(t, "synthetic private issuer")
+	world := newTestHostWorld(t)
+	list := testHostList(t)
+	for _, entry := range list.Hosts {
+		world.serve(entry.Host, privateCa)
+	}
+	doctor, _, _ := testUrDoctor(t)
+	doctor.cli.hostList = func() (*sidecar.SidecarHostList, error) { return list, nil }
+	doctor.cli.hostProber = &urHostProber{connectSettings: world.prober().connectSettings}
+	t.Setenv(connect.ExtraRootCAFileEnv, "")
+	if findings := doctor.hosts(t.Context()); len(findings) != len(list.Hosts) {
+		t.Fatalf("hosts of an authority nobody named: %+v", findings)
+	}
+	file := filepath.Join(t.TempDir(), "private.pem")
+	if err := os.WriteFile(file, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: privateCa.certificate.Raw}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(connect.ExtraRootCAFileEnv, file)
+	if findings := doctor.hosts(t.Context()); len(findings) != 0 {
+		t.Fatalf("hosts of the deployment's own authority: %+v", findings)
+	}
+}
+
+// A host the table pins no issuer for is named where this computer does not trust who answers for it, and one both trust
+// is not. A pinned one is named once, for its pin.
+func TestDoctorNamesAnUntrustedCertificate(t *testing.T) {
+	realCa := newTestHostCa(t, "synthetic real issuer")
+	otherCa := newTestHostCa(t, "synthetic other issuer")
+	world := newTestHostWorld(t, realCa)
+	list := testHostList(t)
+	opened := list.Hosts[0].Host
+	for _, entry := range list.Hosts {
+		world.serve(entry.Host, realCa)
+	}
+	doctor, _, _ := testUrDoctor(t)
+	doctor.cli.hostList = func() (*sidecar.SidecarHostList, error) { return list, nil }
+	doctor.cli.hostProber = world.prober()
+	if findings := doctor.hosts(t.Context()); len(findings) != 0 {
+		t.Fatalf("hosts this computer trusts: %+v", findings)
+	}
+	world.serve(opened, otherCa)
+	for _, pins := range [][]string{nil, {realCa.spkiDigest()}} {
+		list = testHostList(t, pins...)
+		want := "The certificate of " + opened + " is not trusted here"
+		if pins != nil {
+			want = "Connection to " + opened + " intercepted"
+		}
+		if findings := doctor.hosts(t.Context()); len(findings) != 1 || !findings[0].failure || !strings.HasPrefix(findings[0].message, want) {
+			t.Errorf("with the pins %q: %+v, want %q", pins, findings, want)
 		}
 	}
 }

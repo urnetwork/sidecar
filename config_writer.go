@@ -5,7 +5,8 @@
 //	fold     folded_through is the previous base's, or the tip when folding, and always the tip once the tail would
 //	         pass 4,096 entries, or where the network's mail waits for its tag:mail indexers' rules, which a base writes
 //	         over the mail repos its fold holds (configMailIndexersWait), turning mail on publishing one where they wait
-//	         (FoldForMailIndexers); a fold saves a head holding the entries in (the previous fold, the tip] as records,
+//	         (FoldForMailIndexers), or where an audit opt-in stands that the previous fold lacks, which a document's audit
+//	         block reaches nothing without (configAuditOptInUnfolded); a fold saves a head holding the entries in (the previous fold, the tip] as records,
 //	         BASE entries included
 //	compile  rows = compile(head, L(folded_through)), L the previous base's rows when the fold did not move, else this
 //	         device's state at folded_through, the open proposals and the replay ring with it
@@ -606,6 +607,11 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 		if fork := log.Fork(); fork != nil {
 			return fmt.Errorf("%w: %w", ErrConfigWriterNotWriter, fork)
 		}
+		if unfolded, err := configAuditOptInUnfolded(log, state, foldedThrough); err != nil {
+			return err
+		} else if unfolded {
+			foldedThrough = state.n
+		}
 		// the ledger at the fold, which can stop it below a body this writer could not open
 		if head.FoldedThrough() < foldedThrough {
 			var err error
@@ -741,6 +747,22 @@ func configMailIndexersWait(head *ConfigHead, state *ConfigState) (bool, error) 
 		return false, err
 	}
 	return acl.mailIndexersUnnamed(), nil
+}
+
+// Whether an AuditOptIn stands at state that the rows at foldedThrough lack. Validation takes a document's audit block
+// by the opt-in standing at the tip, and compile gives the block its kinds and repos only with the opt-in among the rows
+// its base folds: a base that kept the older fold would name the reader and let it read nothing until the next fold.
+// Once folded, the opt-in is among each later base's rows. The caller holds the client's followLock.
+func configAuditOptInUnfolded(log *ConfigLog, state *ConfigState, foldedThrough uint64) (bool, error) {
+	standing := state.aclRows.GetAudit().GetAuditOptIn()
+	if len(standing) == 0 || state.n <= foldedThrough {
+		return false, nil
+	}
+	rows, err := log.foldRows(state, &bridge.ProjectionHeader{FoldedThrough: foldedThrough})
+	if err != nil {
+		return false, err
+	}
+	return !bytes.Equal(rows.AclStatements.GetAudit().GetAuditOptIn(), standing), nil
 }
 
 // The bridge ledger's fold through foldedThrough over the head being extended, by args.BridgeFold. With none, the fold

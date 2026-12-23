@@ -13,14 +13,17 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"io/fs"
+	"os"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The next step of a waiting drop the holder could not carry out as the person saw it.
 const (
-	threadDropChanged = "This changed after you dropped it. Look at it again"
-	threadDropIgnored = "Dropping this deletes files no archive keeps. Look at it again on "
+	threadDropChanged   = "This changed after you dropped it. Look at it again"
+	threadDropIgnored   = "Dropping this deletes files no archive keeps. Look at it again on "
+	threadDropUnwatched = "This folder isn't one you added. Add it, then drop this again on "
 )
 
 // Carries out the drops that wait for this device. One the vault cannot take yet keeps waiting.
@@ -86,6 +89,14 @@ func (self *threadWorkHost) carryDrop(ctx context.Context, store *ThreadStore, v
 	if !asked.Thread.sameStateAs(version.Thread) {
 		return askDropAgain(ctx, store, version, threadDropChanged)
 	}
+	if self.folderGone(version) {
+		_, err := (&threadDecision{store: store, version: version}).mark(ctx, ThreadStateDropped, ThreadEvidenceDropped, threadDroppedGone)
+		return err
+	}
+	againOn := func(next string) error {
+		device := self.drops.holderName(ctx, *version.Thread.Source.SidecarId)
+		return askDropAgain(ctx, store, version, threadTextCut(next+device, store.Settings().NextMaxCharCount))
+	}
 	choice := &ThreadChoice{Id: threadReviewId(version.Thread.Id), Verb: ThreadDrop}
 	decision := &threadDecision{store: store, version: version, work: &threadWorkDecision{}}
 	err := self.previewDrop(ctx, decision, choice)
@@ -96,16 +107,33 @@ func (self *threadWorkHost) carryDrop(ctx context.Context, store *ThreadStore, v
 	if err == nil {
 		for _, file := range decision.preview.Loss.Files {
 			if file.State == threadDropIgnoredState {
-				device := self.drops.holderName(ctx, *version.Thread.Source.SidecarId)
-				return askDropAgain(ctx, store, version, threadTextCut(threadDropIgnored+device, store.Settings().NextMaxCharCount))
+				return againOn(threadDropIgnored)
 			}
 		}
 		err = self.applyDrop(ctx, decision, choice)
+	}
+	if errors.Is(err, ErrThreadFolderUnwatched) {
+		return againOn(threadDropUnwatched)
 	}
 	if errors.Is(err, ErrThreadReviewChanged) || errors.Is(err, ErrThreadNeedsOwner) {
 		return askDropAgain(ctx, store, version, threadDropChanged)
 	}
 	return err
+}
+
+// Whether version's work was in a folder of this device that is no longer there, so nothing of it can be archived or
+// removed. One the device cannot read is not gone, and an enclave's or another device's folder is theirs to tell.
+func (self *threadWorkHost) folderGone(version *ThreadVersion) bool {
+	thread := version.Thread
+	if self.drops == nil || !threadLocalWork(thread) || thread.What == ThreadWhatWorkspace {
+		return false
+	}
+	place, _, err := self.drops.resolve()
+	if err != nil || threadHolder(version) != place.Holder {
+		return false
+	}
+	_, err = os.Lstat(thread.Where.Repository)
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 // Wakes the monitor the first time a read of the review finds a drop that waits for this device, so a laptop in use does

@@ -366,6 +366,7 @@ func (self *MailClient) requestUnsubscribe(ctx context.Context, ref MailMessageR
 		status, sendErr := plan.fetcher.postUnsubscribe(ctx, target, egress, settings)
 		if sendErr != nil {
 			status = 0
+			self.log.Infof("[mail]an unsubscribe had no answer: %s", mailBlockReason(sendErr))
 		}
 		job.postResult(self.clock.Now(), status)
 		job.Claim = Id{}

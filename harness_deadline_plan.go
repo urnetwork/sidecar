@@ -376,7 +376,9 @@ func (self *harnessAgent) deadlineTool(tier string, spec *HarnessToolSpec, tool 
 	state.lock.Lock()
 	hasPlan := state.scope != nil
 	state.lock.Unlock()
-	if !hasPlan && self.needsFirstPlan() {
+	// the end check's follow-up asks for this filing once the prompt is answered, and a follow-up asks for no plan (§33.6)
+	files := spec.BuiltIn && spec.Name == HarnessToolThreadFile && self.threadCheck.followUpSent
+	if !hasPlan && !files && self.needsFirstPlan() {
 		return errHarnessFirstPass
 	}
 	if spec.Name == HarnessToolAgentLaunch && reading.Phase == "wrap-up" {

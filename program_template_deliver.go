@@ -25,7 +25,8 @@ type templateDeliveryWorkspace interface {
 
 var _ templateDeliveryWorkspace = (*programTemplateRun)(nil)
 
-// The newest delivery among a schedule's versions, whichever run recorded it, nil for none.
+// The newest delivery among a schedule's versions, whichever run recorded it, nil for none. Of a pull request whose update
+// the person declined it is what the host has, so the declined work is left (§41.12's again).
 func (self *programScheduleHistory) templateDelivered(head *programScheduleVersion, settings *ProgramSettings) *ProgramTemplateRunDelivery {
 	for version := head; version != nil; version = self.entries[recordIdOf(version.body.GetReplaces())] {
 		if raw := version.body.GetLastResultJson(); len(raw) != 0 {
@@ -34,7 +35,7 @@ func (self *programScheduleHistory) templateDelivered(head *programScheduleVersi
 				continue
 			}
 			if result.Delivery != nil {
-				return result.Delivery
+				return self.templatePushed(version, result.Delivery, settings, func(result *ProgramTemplateRunResult) *ProgramTemplateRunDelivery { return result.Delivery })
 			}
 			if result.Ended != nil {
 				// what an older run delivered is merged or closed
@@ -43,6 +44,27 @@ func (self *programScheduleHistory) templateDelivered(head *programScheduleVersi
 		}
 	}
 	return nil
+}
+
+// What the host has of held, a delivery that version records: held itself, or where its person declined to update a pull
+// request, what the run that last pushed it recorded.
+func (self *programScheduleHistory) templatePushed(version *programScheduleVersion, held *ProgramTemplateRunDelivery, settings *ProgramSettings,
+	of func(result *ProgramTemplateRunResult) *ProgramTemplateRunDelivery) *ProgramTemplateRunDelivery {
+	if held.Reason != ProgramTemplateDeliveryDeclined || held.Pull == "" || len(held.Unpushed) == 0 {
+		return held
+	}
+	for version = self.entries[recordIdOf(version.body.GetReplaces())]; version != nil; version = self.entries[recordIdOf(version.body.GetReplaces())] {
+		raw := version.body.GetLastResultJson()
+		if len(raw) == 0 {
+			continue
+		}
+		if result := programTemplateRunResult(raw, settings); result != nil {
+			if pushed := of(result); pushed != nil && pushed.Branch == held.Branch && pushed.Pull == held.Pull && pushed.Head == held.PullHead && len(pushed.Unpushed) == 0 {
+				return pushed
+			}
+		}
+	}
+	return held
 }
 
 // The delivery of one claimed run, from the schedule's own record and the person's connection. A repository with no
@@ -70,6 +92,7 @@ func (self *ProgramScheduler) templateDelivery(ctx context.Context, start *Progr
 		words:    templateDeliveryWords{name: program.Name, version: program.Template.Version, sha256: program.Template.Sha256, why: program.Template.Why},
 		template: card.Id, prefix: card.Prefix, repository: card.Repository, program: program.Id, run: start.RunId,
 		connection: repo.Connection, clientId: identity.ClientId, base: repo.Base}
+	delivery.secrets = func() (SafetySecretMatcher, error) { return self.runner.SecretMatcher() }
 	delivery.current = func(ctx context.Context) error { return self.currentTemplateReview(ctx, start, delivery.observed) }
 	if prior := view.history.templateDelivered(view.history.heads[start.Approval.Schedule.ScheduleId], settings); prior != nil && prior.Repository == card.Repository {
 		delivery.prior = prior.clone()
@@ -103,7 +126,9 @@ func (self *ProgramScheduler) templateDelivery(ctx context.Context, start *Progr
 func (self *templateDelivery) begin(ctx context.Context, run *templateRun, work ProgramTemplateRunWorkspace) (*ProgramTemplateRunResult, error) {
 	workspace, ok := work.(templateDeliveryWorkspace)
 	if ok {
-		self.objects = workspace.deliveryObjects(self.settings)
+		if self.objects = workspace.deliveryObjects(self.settings); self.objects != nil {
+			self.objects.guard = &run.guard
+		}
 	}
 	taken, held, err := self.start(ctx, run.guard.base, run.guard.controlled)
 	if err != nil {
@@ -118,7 +143,7 @@ func (self *templateDelivery) begin(ctx context.Context, run *templateRun, work 
 		}
 		run.start, run.guard.base = taken, taken
 	}
-	run.preview = self.preview
+	run.preview, run.leaves = self.preview, self.withoutSecrets
 	room := templateRunRoom{}
 	room.findings, room.lines = self.room()
 	run.room = &room

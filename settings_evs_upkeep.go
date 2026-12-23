@@ -87,9 +87,15 @@ type RecordIndexSettings struct {
 	// How long a start that cannot read the network's state yet waits to look again for the logs it writes: 5 s, a
 	// reading. Positive.
 	LookInterval time.Duration
+	// How long a device that stops, or an app that leaves the foreground, stays for the index files its streams owe: 3 s,
+	// within the few seconds a phone leaves an app that is no longer seen, a reading. What is left waits for the next
+	// start, which owes every log a build. Positive.
+	FlushTimeout time.Duration
 }
 
 // The defaults, a fresh value each call.
 func DefaultRecordIndexSettings() *RecordIndexSettings {
-	return &RecordIndexSettings{Content: DefaultIndexRecordContentSettings(), RunCount: 4096, LookInterval: 5 * time.Second}
+	return &RecordIndexSettings{
+		Content: DefaultIndexRecordContentSettings(), RunCount: 4096, LookInterval: 5 * time.Second, FlushTimeout: 3 * time.Second,
+	}
 }

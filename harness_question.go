@@ -372,6 +372,8 @@ type harnessQuestionTurn struct {
 	// How long a question or permission prompt of a driven harness's own waits (K-124), zero for ask_person. The person
 	// is asked wherever they are, the harness's turn waits, and at the limit nothing is decided for them.
 	waits time.Duration
+	// The program's own Program.QuestionTimeout, zero where it names none.
+	programTimeout time.Duration
 }
 
 // Returns the question call limit for the active strength.
@@ -385,10 +387,13 @@ func (self harnessQuestionTurn) limit(settings *HarnessSettings) int {
 	return settings.QuestionStrongCallCount
 }
 
-// How long the question waits for the person, zero for no limit.
+// How long the question waits for the person, zero for no limit: as its program says, else as this device does.
 func (self harnessQuestionTurn) timeout(settings *HarnessSettings) time.Duration {
 	if 0 < self.waits {
 		return self.waits
+	}
+	if 0 < self.programTimeout {
+		return self.programTimeout
 	}
 	return settings.QuestionTimeout
 }

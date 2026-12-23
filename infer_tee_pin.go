@@ -16,7 +16,8 @@
 //	        10-minute rule on an instance, and the harvest cap counts runs, not minutes. The run moves only for cause:
 //	          a failed check  the call's admission did not verify the kept instance
 //	          a changed key   it verified the instance under another key than the one it was kept with
-//	          a delisting     the device's own list, or prepare's answer, no longer holds it
+//	          a delisting     the device's own list, or prepare's answer, no longer holds it, or the provider answers
+//	                          the call that it has no such instance, and the call moved on to a fresh pair
 //	          a refusal       the instance answered at capacity, and the call moved on to the next of its selection,
 //	                          which the run then keeps; or it refused the call (inferTeeInstanceRefused), and the pin
 //	                          is dropped, so the run's next call draws anew
