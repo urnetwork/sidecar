@@ -13,8 +13,15 @@
 //	no vault    a tagged sidecar, a cloud one among them, reads no vault: defaults, never a stale copy
 //	writers     a version is taken only where its push's writer is consented for the member at the newest verified
 //	            state, untagged and no enclave (capability bit 3); any other writer's version is passed over and alarmed
-//	            (record_alarm path_rule, once a version), and the newest version the read takes is read instead, so
-//	            nothing an enclave or a tagged sidecar writes is ever taken, and none outlasts its revocation (IC-23)
+//	            (record_alarm path_rule, once a writer's newest version), and the newest version the read takes is read
+//	            instead, so nothing an enclave or a tagged sidecar writes is ever taken, and none outlasts its revocation
+//	            (IC-23)
+//	bound       a read passes over at most ConfigReadVersionMaxCount versions and the next goes on from there
+//	            (vault_file_walk.go), since a removed device may have written any number. Until one reaches the end the
+//	            read is not_read_to_end: it holds nothing of the file and stops no write. A write then starts the file
+//	            again and names in "older_below" how far the versions before it were read. While a file holds that key, a
+//	            setting that limits what runs, models leave or decisions pass is unanswered where the file does not hold
+//	            it, never at its default, since an older version may be stricter
 //	write       only the person's act: origin SidecarActConfirmed, no harness process among the caller's ancestors,
 //	            on an approval-capable device; MCP, a hook and an unconfirmed control call are refused before anything
 //	            is read, as MCP's guard refuses the vault's harness/ path (DESIGN §16.6). One base-versioned write of
@@ -36,6 +43,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
+	"strconv"
 	"sync"
 	"unicode/utf8"
 )
@@ -47,6 +56,8 @@ const MemberHarnessConfigPath = "harness/config.json"
 const (
 	memberHarnessConfigVersionKey = "version"
 	memberHarnessConfigVersion    = 1
+	// a file started again over a history that was not read to its end: no version at or past this one counted then
+	memberHarnessConfigOlderBelowKey = "older_below"
 )
 
 // The coverage gap a file that does not read names (DESIGN §16.7).
@@ -64,6 +75,8 @@ const (
 	MemberHarnessConfigSourceUnreadable MemberHarnessConfigSource = "unreadable"
 	// A sidecar that reads no vault, a tagged one: the defaults.
 	MemberHarnessConfigSourceNoVault MemberHarnessConfigSource = "no_vault"
+	// The versions read so far hold none that counts, and older ones may: see the file header's bound row.
+	MemberHarnessConfigSourceNotReadToEnd MemberHarnessConfigSource = "not_read_to_end"
 )
 
 var (
@@ -106,6 +119,13 @@ type MemberHarnessConfigAuthority interface {
 	ConfigWriter(sidecarId Id, memberId Id) bool
 	// Whether the sidecar may write the member's config on the person's act: approval-capable (DESIGN §16.6).
 	ApprovalCapable(sidecarId Id) bool
+}
+
+// An authority that can tell since when the member's config writers stand: no version signed at an earlier authorization
+// pin is one of theirs. With one that can't, a walk reads on to the path's first version.
+type memberHarnessConfigAdmissions interface {
+	// The earliest admission's position among the sidecars ConfigWriter takes now, 0 for none known.
+	ConfigWritersSince(memberId Id) uint64
 }
 
 // The store's judgments at one verified state: its rows, its acl and its record logs.
@@ -153,6 +173,26 @@ func (self *memberHarnessConfigStateAuthority) ConfigWriter(sidecarId Id, member
 		return false
 	}
 	return self.acl.ConsentedFor(sidecarId, memberId)
+}
+
+// The earliest admission among the member's devices that count today, one admitted a second time included: only a
+// paired device is ever admitted again, with its later admission alone in its row, and it had no right to write to a
+// vault before that one.
+func (self *memberHarnessConfigStateAuthority) ConfigWritersSince(memberId Id) uint64 {
+	since := uint64(0)
+	for _, sidecarId := range self.state.SidecarIds() {
+		if !self.ConfigWriter(sidecarId, memberId) {
+			continue
+		}
+		admittedAt := self.state.SidecarRow(sidecarId).GetAdmittedAt()
+		if admittedAt == 0 {
+			return 0
+		}
+		if since == 0 || admittedAt < since {
+			since = admittedAt
+		}
+	}
+	return since
 }
 
 // AclState.ApprovalCapable, refusing an enclave's row as well.
@@ -213,6 +253,9 @@ type MemberHarnessConfigRead struct {
 	// The versions passed over above the one taken, newest first: an enclave's, a tagged sidecar's or another
 	// writer's the store takes nothing from.
 	PassedOver []uint64
+	// The version below which the file's history was not read when this one, or this read, started from nothing; 0 where
+	// it was read to its end.
+	OlderBelow uint64
 	// The path's newest version, which a write is made on: 0 where evs shows nothing of the path.
 	base uint64
 	// the file's bytes and its object, nil for the defaults
@@ -254,6 +297,9 @@ type MemberHarnessConfig struct {
 	args     *MemberHarnessConfigArgs
 	settings *ModelsKeySettings
 
+	// how far each file's versions were read
+	walks *vaultFileWalks
+
 	stateLock sync.Mutex
 	// the pushes whose versions were alarmed on, each once
 	alarmedPushIds map[Id]bool
@@ -268,7 +314,7 @@ func NewMemberHarnessConfig(args *MemberHarnessConfigArgs) (*MemberHarnessConfig
 	if settings == nil {
 		settings = DefaultModelsKeySettings()
 	}
-	return &MemberHarnessConfig{args: args, settings: settings, alarmedPushIds: map[Id]bool{}}, nil
+	return &MemberHarnessConfig{args: args, settings: settings, walks: newVaultFileWalks(), alarmedPushIds: map[Id]bool{}}, nil
 }
 
 // Where this sidecar reads: the authority, this sidecar and its member, and the vault's id and calls; a read of the
@@ -328,54 +374,69 @@ func (self *MemberHarnessConfig) readAt(ctx context.Context, place *memberHarnes
 // The same authenticated version selection and size limit serve the
 // separate memory file. Neither path is supplied by a tool or a caller.
 func (self *MemberHarnessConfig) readFileAt(ctx context.Context, place *memberHarnessConfigPlace, path string) (*MemberHarnessConfigRead, error) {
+	return self.readFileBelow(ctx, place, path, 0)
+}
+
+// The file as it stood below a version, for what a person asks to see again: 0 reads it as it is now.
+func (self *MemberHarnessConfig) readFileBelow(ctx context.Context, place *memberHarnessConfigPlace, path string, below uint64) (*MemberHarnessConfigRead, error) {
 	read := &MemberHarnessConfigRead{Source: MemberHarnessConfigSourceMissing, VaultId: place.vaultId}
-	history, err := place.vault.History(ctx, &EvsReadArgs{Path: path})
+	key := vaultFileKey{vaultId: place.vaultId, path: path, below: below}
+	walk, err := self.walks.read(ctx, place.vault, key, newVaultFileJudge(place.authority, place.memberId), &EvsReadArgs{}, self.settings.ConfigReadVersionMaxCount)
 	if errors.Is(err, ErrEvsPathAbsent) {
 		return read, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	if 0 < len(history.Versions) {
-		read.base = history.Versions[0].Version
+	read.base, read.PassedOver = walk.newest.Version, walk.passedOver
+	for _, version := range walk.writers {
+		self.alarm(place.vaultId, version)
 	}
-	for i, version := range history.Versions {
-		if self.settings.ConfigReadVersionMaxCount <= i {
-			return readUnreadable(read, fmt.Sprintf("no version among the newest %d is one a member's device wrote", self.settings.ConfigReadVersionMaxCount)), nil
+	version := walk.taken
+	if version == nil {
+		if walk.isUnfinished() {
+			read.Source, read.OlderBelow = MemberHarnessConfigSourceNotReadToEnd, read.PassedOver[len(read.PassedOver)-1]
+			read.Reason = fmt.Sprintf("no version from %d on is one a member's device wrote, and the older ones are not read yet", read.OlderBelow)
 		}
-		if version.Ignored {
-			// a version this device does not follow under the repo's prefix rules, which evs_alarm names
-			read.PassedOver = append(read.PassedOver, version.Version)
-			continue
-		}
-		if !place.authority.ConfigWriter(version.SignerSidecarId, place.memberId) {
-			read.PassedOver = append(read.PassedOver, version.Version)
-			self.alarm(place.vaultId, version)
-			continue
-		}
-		read.Version, read.WriterSidecarId = version.Version, version.SignerSidecarId
-		if version.Removed {
-			return read, nil
-		}
-		buffer := &harnessConfigBuffer{maxByteCount: self.settings.ConfigMaxByteCount}
-		if _, err := place.vault.ReadHead(ctx, &EvsReadArgs{Path: path, Version: version.Version}, buffer); err != nil {
-			if errors.Is(err, errHarnessConfigOversize) {
-				return readUnreadable(read, fmt.Sprintf("version %d is past %d bytes", version.Version, self.settings.ConfigMaxByteCount)), nil
-			}
-			return nil, err
-		}
-		object, err := parseHarnessConfig(buffer.data, self.settings)
-		if err != nil {
-			return readUnreadable(read, fmt.Sprintf("version %d: %v", version.Version, err)), nil
-		}
-		read.Source, read.data, read.object = MemberHarnessConfigSourceFile, buffer.data, object
 		return read, nil
 	}
-	if !history.Whole {
-		// an older life the walk did not reach may hold a version a member's device wrote
-		return readUnreadable(read, "the versions the read reached hold none a member's device wrote"), nil
+	read.Version, read.WriterSidecarId = version.Version, version.SignerSidecarId
+	if version.Removed {
+		return read, nil
+	}
+	return self.readVersionAt(ctx, place, path, read)
+}
+
+// Fills read with the bytes of the version it names.
+func (self *MemberHarnessConfig) readVersionAt(ctx context.Context, place *memberHarnessConfigPlace, path string, read *MemberHarnessConfigRead) (*MemberHarnessConfigRead, error) {
+	buffer := &harnessConfigBuffer{maxByteCount: self.settings.ConfigMaxByteCount}
+	if _, err := place.vault.ReadHead(ctx, &EvsReadArgs{Path: path, Version: read.Version}, buffer); err != nil {
+		if errors.Is(err, errHarnessConfigOversize) {
+			return readUnreadable(read, fmt.Sprintf("version %d is past %d bytes", read.Version, self.settings.ConfigMaxByteCount)), nil
+		}
+		return nil, err
+	}
+	object, err := parseHarnessConfig(buffer.data, self.settings)
+	if err != nil {
+		return readUnreadable(read, fmt.Sprintf("version %d: %v", read.Version, err)), nil
+	}
+	read.Source, read.data, read.object = MemberHarnessConfigSourceFile, buffer.data, object
+	if raw, held := read.Key(memberHarnessConfigOlderBelowKey); held && json.Unmarshal(raw, &read.OlderBelow) != nil {
+		// a mark that doesn't read is one all the same
+		read.OlderBelow = read.Version
 	}
 	return read, nil
+}
+
+// Whether nobody knows the value at the key's path: the file does not read, or holds no such key over versions that were
+// not read, which may hold a stricter one. A setting that limits something asks this before it takes its default, and
+// the person's own version of it ends the question for good.
+func (self *MemberHarnessConfigRead) isUnanswered(path ...string) bool {
+	if self.Source == MemberHarnessConfigSourceUnreadable {
+		return true
+	}
+	_, held := self.Key(path...)
+	return self.OlderBelow != 0 && !held
 }
 
 // read as the defaults with the gap and why.
@@ -475,6 +536,11 @@ func (self *MemberHarnessConfig) updateFileAt(ctx context.Context, place *member
 		data := read.data
 		if data == nil {
 			data = []byte(fmt.Sprintf(`{"%s":%d}`, memberHarnessConfigVersionKey, memberHarnessConfigVersion))
+			if read.OlderBelow != 0 {
+				edits = append(slices.Clip(edits), &MemberHarnessConfigEdit{
+					Path: []string{memberHarnessConfigOlderBelowKey}, Value: json.RawMessage(strconv.FormatUint(read.OlderBelow, 10)),
+				})
+			}
 		}
 		for _, edit := range edits {
 			if data, err = applyHarnessConfigEdit(data, edit); err != nil {
@@ -512,6 +578,7 @@ func (self *MemberHarnessConfig) updateFileAt(ctx context.Context, place *member
 			Source:          MemberHarnessConfigSourceFile,
 			VaultId:         place.vaultId,
 			WriterSidecarId: place.sidecarId,
+			OlderBelow:      read.OlderBelow,
 			data:            data,
 			object:          object,
 		}
