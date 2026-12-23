@@ -13,9 +13,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"io"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -267,28 +269,60 @@ func TestMailSubmitSendKeepsNoSuccessRefForAFailedDelivery(t *testing.T) {
 	}
 }
 
-// A submission with a client's own Message-ID can queue successfully. The receipt carries no trackable send id,
-// including on the first call, and the queued bytes keep the client's header.
-func TestMailSubmitSendPreservesAClientMessageId(t *testing.T) {
+// A message written elsewhere leaves under its send's own Message-ID, the one form §14.6's assembly takes, in place of
+// every one its writer gave it, so its receipt names a send and a replay answers the same send. Everything else of it stays as written.
+func TestMailSubmitSendDeclaresItsOwnMessageId(t *testing.T) {
 	ctx := t.Context()
 	world, _, _ := newMailSendTestWorld(t)
-	raw := []byte("From: " + testMailSendFrom + "\r\nTo: someone@outside.example\r\nMessage-ID: <client-1@laptop.example>\r\nSubject: Plans\r\n\r\nDinner at eight.\r\n")
-	submission := &MailSubmitArgs{Message: raw, Recipients: []string{"someone@outside.example"}}
-	first, err := world.client.SubmitMessage(ctx, submission)
-	if err != nil || first.SendId != (Id{}) || len(first.Recipients) != 1 || first.Recipients[0].Outcome != MailSendQueued {
-		t.Fatalf("raw submission %+v: %v", first, err)
-	}
 	mailbox, err := world.client.SmtpMailbox()
 	if err != nil {
 		t.Fatal(err)
 	}
-	file, err := mailbox.ReadOutbox(ctx, first.EffectKey)
-	if err != nil || !bytes.Equal(testSmtpOutboxMessage(t, file), raw) {
-		t.Fatalf("queued submission changed: %v", err)
+	_, domain, _ := strings.Cut(testMailSendFrom, "@")
+	const text = "\r\nDinner at eight.\r\n"
+	for index, row := range []struct{ named, kept string }{
+		{"Message-ID: <client-1@laptop.example>\r\nSubject: Plans 0\r\n", "Subject: Plans 0\r\n"},
+		{"Subject: Plans 1\r\nmessage-id:\r\n <client-1@laptop.example>\r\nX-Client: a\nMessage-ID: <second@laptop.example>\r\n", "Subject: Plans 1\r\nX-Client: a\n"},
+		{"Subject: Plans 2\r\n", "Subject: Plans 2\r\n"},
+		// another send's id is nobody's to claim
+		{"Message-ID: <" + MailOutboxMessageId(NewId(), domain) + ">\r\nSubject: Plans 3\r\n", "Subject: Plans 3\r\n"},
+	} {
+		head := "From: " + testMailSendFrom + "\r\nTo: someone@outside.example\r\n"
+		submission := &MailSubmitArgs{Message: []byte(head + row.named + text), Recipients: []string{"someone@outside.example"}}
+		first, err := world.client.SubmitMessage(ctx, submission)
+		if err != nil || first.SendId == (Id{}) || len(first.Recipients) != 1 || first.Recipients[0].Outcome != MailSendQueued {
+			t.Fatalf("submission %d %+v: %v", index, first, err)
+		}
+		want := head + row.kept + "Message-ID: <" + MailOutboxMessageId(first.SendId, domain) + ">\r\n" + text
+		file, err := mailbox.ReadOutbox(ctx, first.EffectKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		queued := testSmtpOutboxMessage(t, file)
+		if string(queued) != want {
+			t.Fatalf("submission %d was queued as %q, want %q", index, queued, want)
+		}
+		wire, err := AssembleSmtpMessage(&SmtpAssembleArgs{Message: queued, HeaderFromDomain: domain, MessageIdDomain: domain, Now: time.Now()})
+		if err != nil {
+			t.Fatalf("submission %d cannot leave: %v", index, err)
+		}
+		wire.Close()
+		again, err := world.client.SubmitMessage(ctx, submission)
+		if err != nil || again.SendId != first.SendId || !bytes.Equal(again.EffectKey, first.EffectKey) {
+			t.Fatalf("submission %d replayed %+v: %v", index, again, err)
+		}
 	}
-	again, err := world.client.SubmitMessage(ctx, submission)
-	if err != nil || again.SendId != (Id{}) || !bytes.Equal(again.EffectKey, first.EffectKey) {
-		t.Fatalf("replayed raw submission %+v: %v", again, err)
+}
+
+// A Bcc behind a bare line feed is a field to every reader of the message, so it leaves with no copy of it.
+func TestMailSendStripsABccBehindABareLineFeed(t *testing.T) {
+	sendable, err := mailSendStripBcc(bytes.NewReader([]byte("From: a@n1.example\r\nX-Client: a\nBcc: hidden@outside.example\r\nTo: b@n1.example\r\n\r\nBcc: text\r\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, err := io.ReadAll(io.NewSectionReader(sendable, 0, sendable.Size()))
+	if err != nil || string(read) != "From: a@n1.example\r\nX-Client: a\nTo: b@n1.example\r\n\r\nBcc: text\r\n" {
+		t.Fatalf("what leaves is %q: %v", read, err)
 	}
 }
 
