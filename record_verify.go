@@ -61,6 +61,11 @@ type RecordVerifiedHeader struct {
 // position stands. ErrRecordAuthAhead is a pin this state has not reached: the caller waits, rather than judges. A pin
 // before what the state retains is refused, unless arrival asks for it to be judged at the state itself.
 func VerifyRecordEntry(auth RecordAuthView, logId Id, signedBytes []byte, arrival *RecordEntryArrival) (*RecordVerifiedHeader, error) {
+	return verifyRecordEntry(auth, logId, signedBytes, arrival, nil)
+}
+
+// VerifyRecordEntry, taking the signature's check from checked where that covers these bytes under the writer's key.
+func verifyRecordEntry(auth RecordAuthView, logId Id, signedBytes []byte, arrival *RecordEntryArrival, checked *recordCheckedSignature) (*RecordVerifiedHeader, error) {
 	header, signed, err := recordSignedHeader(signedBytes)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrRecordEntryRefused, err)
@@ -118,8 +123,10 @@ func VerifyRecordEntry(auth RecordAuthView, logId Id, signedBytes []byte, arriva
 	if len(key) == 0 {
 		return nil, fmt.Errorf("%w: no identity key for its writer", ErrRecordEntryRefused)
 	}
-	if err := bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgSigning, key); err != nil {
-		return nil, fmt.Errorf("%w: its signature: %v", ErrRecordEntryRefused, err)
+	if !checked.covers(signedBytes, key) {
+		if err := verifyRecordSignature(signed, key); err != nil {
+			return nil, fmt.Errorf("%w: its signature: %v", ErrRecordEntryRefused, err)
+		}
 	}
 	if header.Kind().reservedRedaction() {
 		// Never accept a deposit, a reader's assertion of authority or

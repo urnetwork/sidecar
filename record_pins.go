@@ -37,6 +37,9 @@ type recordReadChain struct {
 	forkedLeafs map[[sha256.Size]byte]bool
 	// the highest seq every seq below which, from 1, is held unforked
 	head uint64
+	// the highest seq held, and how many were held when it was found: seqs are only added
+	highestSeq   uint64
+	highestCount int
 	// when the current gap was first seen, Unix milliseconds, 0 for none
 	gapMillis  int64
 	gapAlarmed bool
@@ -73,7 +76,9 @@ func (self *recordReadChain) add(seq uint64, prev [sha256.Size]byte, leaf [sha25
 		self.forkedLeafs[leaf] = true
 		return verdict
 	}
+	highestSeq := max(self.highest(), seq)
 	self.seqLeafs[seq] = leaf
+	self.highestSeq, self.highestCount = highestSeq, len(self.seqLeafs)
 	for {
 		if _, ok := self.seqLeafs[self.head+1]; !ok {
 			break
@@ -86,6 +91,9 @@ func (self *recordReadChain) add(seq uint64, prev [sha256.Size]byte, leaf [sha25
 
 // The highest seq held.
 func (self *recordReadChain) highest() uint64 {
+	if self.highestCount == len(self.seqLeafs) {
+		return self.highestSeq
+	}
 	var highest uint64
 	for seq := range self.seqLeafs {
 		highest = max(highest, seq)

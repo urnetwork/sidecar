@@ -478,6 +478,8 @@ type recordReadLog struct {
 	// use a sink, always under syncLock and cleared before unlock.
 	syncLock sync.Mutex
 	payloads *recordPayloadSink
+	// The signatures of the stream being read, checked ahead, under syncLock as payloads is.
+	signatures *recordSignatures
 
 	// the reader's stateLock guards the rest
 	// With an index, pins holds only the local head used by program views.
@@ -771,6 +773,11 @@ func (self *RecordReader) syncLog(ctx context.Context, logId Id, payloads *recor
 				return staged.walk(ctx, visit)
 			}
 			defer CloseRecordStreamVersions(versions)
+			log.signatures = newRecordSignatures(auth, self.settings.SignatureCheckCount, versions, readVersion)
+			defer func() {
+				log.signatures.close()
+				log.signatures = nil
+			}()
 			for _, version := range versions {
 				ahead, err := visit(version, nil)
 				if err != nil || ahead {
@@ -1176,7 +1183,7 @@ func (self *RecordReader) readVersionFrom(ctx context.Context, streams RecordStr
 			verified, chainId, err = self.verifyMerged(auth, log, streamId, fields, version)
 		} else {
 			arrival := &RecordEntryArrival{StreamSidecarId: streamId, PushPin: version.AuthPin, UnretainedAtHead: self.unretainedAtHead}
-			verified, err = VerifyRecordEntry(auth, log.logId, fields.signed, arrival)
+			verified, err = verifyRecordEntry(auth, log.logId, fields.signed, arrival, log.signatures.of(streamEntry))
 			if errors.Is(err, ErrRecordAuthAhead) {
 				return true, nil
 			}
@@ -1730,7 +1737,7 @@ func verifyRecordMergedEntry(auth RecordAuthView, logId Id, signedBytes []byte, 
 	if len(key) == 0 {
 		return nil, Id{}, fmt.Errorf("%w: no identity key for its writer", ErrRecordEntryRefused)
 	}
-	if err := bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgSigning, key); err != nil {
+	if err := verifyRecordSignature(signed, key); err != nil {
 		return nil, Id{}, fmt.Errorf("%w: its signature: %v", ErrRecordEntryRefused, err)
 	}
 	return &RecordVerifiedHeader{Header: header, Signed: signed, SignedBytes: bytes.Clone(signedBytes)}, entryLogId, nil
