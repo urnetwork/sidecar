@@ -472,24 +472,23 @@ type mailUnsubscribeSigner struct {
 	selector string
 }
 
-// The signatures that passed at reception, from the Authentication-Results field ingest wrote first in prefix
-// (mail_ingest_headers.go): its clauses each follow ";\r\n\t", which no value it writes can hold, since each is one
-// line. A clause in any other shape, a quoted d= or s=, or a prefix that does not open with that field, gives none.
-// ok is false where DMARC did not pass or no signature did.
-func mailUnsubscribeSealedPasses(prefix []byte) ([]mailUnsubscribeSigner, bool) {
+// The clauses of the Authentication-Results field ingest wrote first in prefix (mail_ingest_headers.go), and the
+// offset the next field starts at. Each clause follows ";\r\n\t", which no value ingest writes can hold, since each is
+// one line. ok is false for a prefix that does not open with that field, or whose field holds no clause.
+func mailSealedAuthClauses(prefix []byte) (clauses []string, next int, ok bool) {
 	text := string(prefix)
 	opening := mailUnsubscribeAuthResultsName + ": "
 	if !strings.HasPrefix(text, opening) {
-		return nil, false
+		return nil, 0, false
 	}
 	// the field runs to the first line break not followed by a continuation
 	end := -1
 	for offset := len(opening); offset < len(text); {
 		index := strings.Index(text[offset:], "\r\n")
 		if index < 0 {
-			return nil, false
+			return nil, 0, false
 		}
-		next := offset + index + 2
+		next = offset + index + 2
 		if next == len(text) || (text[next] != ' ' && text[next] != '\t') {
 			end = next - 2
 			break
@@ -497,16 +496,26 @@ func mailUnsubscribeSealedPasses(prefix []byte) ([]mailUnsubscribeSigner, bool) 
 		offset = next
 	}
 	if end < 0 {
-		return nil, false
+		return nil, 0, false
 	}
 	value := strings.TrimSuffix(text[len(opening):end], "\r\n\t(checks incomplete)")
-	clauses := strings.Split(value, ";\r\n\t")
+	clauses = strings.Split(value, ";\r\n\t")
 	if len(clauses) < 2 || (!isMailHostName(clauses[0]) && clauses[0] != mailUnknownAuthservId) {
+		return nil, 0, false
+	}
+	return clauses[1:], next, true
+}
+
+// The signatures that passed at reception, from the clauses ingest sealed (mailSealedAuthClauses). A clause in any
+// other shape, or a quoted d= or s=, gives none. ok is false where DMARC did not pass or no signature did.
+func mailUnsubscribeSealedPasses(prefix []byte) ([]mailUnsubscribeSigner, bool) {
+	clauses, _, ok := mailSealedAuthClauses(prefix)
+	if !ok {
 		return nil, false
 	}
 	passes := []mailUnsubscribeSigner{}
 	dmarc := false
-	for _, clause := range clauses[1:] {
+	for _, clause := range clauses {
 		words := strings.Split(clause, " ")
 		switch {
 		case len(words) == 3 && words[0] == "dkim=pass":
