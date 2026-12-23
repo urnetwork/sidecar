@@ -22,6 +22,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -307,6 +308,93 @@ func TestRemoveNeedsOwnLiveKey(t *testing.T) {
 	keys, err := world.sidecar.PresenceKeys(world.provider)
 	if err != nil || len(keys) != 2 {
 		t.Fatalf("%d keys, %v", len(keys), err)
+	}
+}
+
+// A registration signed, its answer lost, waits by its key_id until it lands or its bytes run out, the new key staying
+// on the authenticator; and the key a check asks for is one the state holds live, never one that waits.
+func TestRegisteredKeyWaitsUntilItLands(t *testing.T) {
+	world := newTestPresenceWorld(t, bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256)
+	waiting := func(want [][]byte) {
+		t.Helper()
+		keyIds, revoked, err := world.sidecar.PendingPresenceKeyIds()
+		if err != nil || len(revoked) != 0 || !slices.EqualFunc(keyIds, want, bytes.Equal) {
+			t.Fatalf("waiting: %x and %x revoked, %v; want %x", keyIds, revoked, err, want)
+		}
+	}
+	noKey := func() {
+		t.Helper()
+		if keyId, err := world.sidecar.HeldPresenceKeyId(world.provider); keyId != nil || !errors.Is(err, ErrPresenceNoKey) {
+			t.Fatalf("a key to ask for: %x, %v", keyId, err)
+		}
+	}
+	waiting([][]byte{})
+	noKey()
+	deltaApi := world.sidecar.sidecarApi.Transport().(*absoluteUrlTransport).transport.(*testDeltaApi)
+	deltaApi.answers = []string{"lost"}
+	key, err := world.sidecar.RegisterPresenceKey(t.Context(), world.provider, SidecarActConfirmed, nil)
+	if key == nil || !errors.Is(err, ErrSidecarActPending) {
+		t.Fatalf("a lost answer: %+v, %v", key, err)
+	}
+	if !world.provider.Holds(key.KeyId) {
+		t.Error("the authenticator lost a key whose registration may land")
+	}
+	waiting([][]byte{key.KeyId})
+	noKey()
+	world.sidecar.clock.(*identityTestClock).advance(8 * 24 * time.Hour)
+	waiting([][]byte{})
+	world.sidecar.clock.(*identityTestClock).advance(-8 * 24 * time.Hour)
+	if err := world.sidecar.PostPendingStatements(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	waiting([][]byte{})
+	world.authority.give(world.sidecarId, world.provider.row(key.KeyId, world.memberId, world.sidecarId))
+	if held, err := world.sidecar.HeldPresenceKeyId(world.provider); err != nil || !bytes.Equal(held, key.KeyId) {
+		t.Errorf("the landed key: %x, %v", held, err)
+	}
+	if _, err := world.sidecar.HeldPresenceKeyId(nil); !errors.Is(err, ErrPresenceUnavailable) {
+		t.Errorf("no authenticator: %v", err)
+	}
+}
+
+// A phone removes its own key under that key's countersignature, and the key leaves the authenticator only once the
+// revocation is signed.
+func TestRemovePresenceKeyOfThisDevice(t *testing.T) {
+	world := newTestPresenceWorld(t, bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256)
+	keyId := world.liveKey(world.sidecarId)
+	refused := func(countersignedBytes []byte) (*bridge.WebAuthnEvidence, error) {
+		return nil, errors.New("the person cancelled")
+	}
+	for _, c := range []struct {
+		name   string
+		origin SidecarActOrigin
+		check  SidecarPresenceCheck
+		want   error
+	}{
+		{name: "a hook", origin: SidecarActHook, check: refused, want: ErrSidecarActMode},
+		{name: "a refused check", origin: SidecarActConfirmed, check: refused, want: ErrSidecarActPresence},
+		{name: "no check", origin: SidecarActConfirmed, want: ErrSidecarActPresence},
+	} {
+		if err := world.sidecar.RemovePresenceKey(t.Context(), keyId, world.provider, c.origin, c.check); !errors.Is(err, c.want) {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		if len(postedStatements(t, world.sidecar)) != 0 || !world.provider.Holds(keyId) {
+			t.Fatalf("%s signed a revocation or took the key", c.name)
+		}
+	}
+	deltaApi := world.sidecar.sidecarApi.Transport().(*absoluteUrlTransport).transport.(*testDeltaApi)
+	deltaApi.answers = []string{"lost"}
+	err := world.sidecar.RemovePresenceKey(t.Context(), keyId, world.provider, SidecarActConfirmed, NewPresencePrompt(world.sidecar, world.provider))
+	if !errors.Is(err, ErrSidecarActPending) {
+		t.Fatalf("a lost answer: %v", err)
+	}
+	posted := postedStatements(t, world.sidecar)
+	if len(posted) != 1 || !bytes.Equal(posted[0].GetWebauthn().GetKeyId(), keyId) || world.provider.Holds(keyId) {
+		t.Fatalf("the removal: %+v", posted)
+	}
+	registered, revoked, err := world.sidecar.PendingPresenceKeyIds()
+	if err != nil || len(registered) != 0 || len(revoked) != 1 || !bytes.Equal(revoked[0], keyId) {
+		t.Errorf("a revocation on its way: %x and %x, %v", registered, revoked, err)
 	}
 }
 

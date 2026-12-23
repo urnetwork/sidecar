@@ -3,8 +3,8 @@
 // Presence keys and their registration (MCP-M3-09; D-MCP-19, I-8, FS-124, FS-28), on every leg that holds a member's
 // config but the iOS network extension and the sidecar_http leg, which is no member device, so a host's
 // authenticator and the protected page's browser one (sidecar_page) register through one flow (page-member-presence,
-// CO-48: the page Worker's own requests take PRESENCE, §16.6). The daemon's prompt, its authenticator and revocation
-// stay in daemon_presence.go:
+// CO-48: the page Worker's own requests take PRESENCE, §16.6). The daemon's prompt and its authenticator stay in
+// daemon_presence.go:
 //
 //	register  RegisterPresenceKey: §16.6's register row, on a person's confirmation alone (ur keys add-presence on
 //	          /dev/tty, ur login's offer, the protected page's confirmation), never a harness's word: a consented,
@@ -15,7 +15,12 @@
 //	          refuses registers nothing, and the label it reads is answered with the key (QD-885). A browser asks for
 //	          attestation none and answers none (QD-1035). The label changes no authorization, and nothing stores
 //	          it: the statement stays in the KeyRegister, and a reader's release labels it again
-//	list      PresenceKeys: the member's live presence keys, each with its registering device and position
+//	list      PresenceKeys: the member's live presence keys, each with its registering device and position;
+//	          HeldPresenceKeyId, the one of this device's the authenticator holds; PendingPresenceKeyIds, those this
+//	          device signed a registration or a revocation of that has not landed, so nobody makes a second key
+//	          meanwhile or takes a key on its way out for a lost one
+//	remove    RemovePresenceKey: §16.6's remove row for a presence key, on a phone as on a computer. The daemon's
+//	          RevokePresenceKey is it, and takes the member's SSH keys besides
 //
 // A webauthn-es256 proof verifies only from an origin of §16.6's list, read from the client data's origin alone: a
 // browser ceremony runs in the protected top-level https://ur.io document, and one a frame of another origin ran is
@@ -116,6 +121,55 @@ func (self *Sidecar) heldPresenceKey(provider PresenceProvider) (*bridge.KeyRow,
 		}
 	}
 	return nil, ErrPresenceNoKey
+}
+
+// The key_id a presence check of this sidecar's asks provider for: its first live key provider holds. ErrPresenceNoKey
+// for none.
+func (self *Sidecar) HeldPresenceKeyId(provider PresenceProvider) ([]byte, error) {
+	if provider == nil {
+		return nil, ErrPresenceUnavailable
+	}
+	key, err := self.heldPresenceKey(provider)
+	if err != nil {
+		return nil, err
+	}
+	return bytes.Clone(key.GetKeyId()), nil
+}
+
+// The key_ids of the presence keys this sidecar signed a KeyRegister of and those it signed a KeyRevoke of, each still
+// being posted, in id order. A revoked key may be an SSH one.
+func (self *Sidecar) PendingPresenceKeyIds() (registered [][]byte, revoked [][]byte, err error) {
+	pendings, err := self.pendingStatements()
+	if err != nil {
+		return nil, nil, err
+	}
+	now := self.statementTime().UnixMilli()
+	for _, pending := range pendings {
+		if pending.notAfterMs <= now {
+			continue
+		}
+		signed := &bridge.Signed{}
+		if err := proto.Unmarshal(pending.signed, signed); err != nil {
+			return nil, nil, ErrSidecarStoreFailed
+		}
+		switch bridge.SignedType(signed.GetType()) {
+		case bridge.SignedType_SIGNED_KEY_REGISTER:
+			register := &protocol.KeyRegister{}
+			if err := proto.Unmarshal(signed.GetBody(), register); err != nil {
+				return nil, nil, ErrSidecarStoreFailed
+			}
+			if register.GetPurpose() == bridge.KeyPurpose_KEY_PURPOSE_PRESENCE {
+				registered = append(registered, bytes.Clone(register.GetKeyId()))
+			}
+		case bridge.SignedType_SIGNED_KEY_REVOKE:
+			revoke := &protocol.KeyRevoke{}
+			if err := proto.Unmarshal(signed.GetBody(), revoke); err != nil {
+				return nil, nil, ErrSidecarStoreFailed
+			}
+			revoked = append(revoked, bytes.Clone(revoke.GetKeyId()))
+		}
+	}
+	return registered, revoked, nil
 }
 
 // One of the member's live presence keys, as ur keys ls lists it.
@@ -289,4 +343,51 @@ func (self *Sidecar) registerPresenceKey(
 		key.Position = pins[0].GetVersion()
 	}
 	return key, err
+}
+
+// §16.6's remove row for a presence key of the member's: on the person's confirmation alone, its KeyRevoke, from a
+// device that registered a live presence key of its own, countersigned by check. ErrSidecarApprovalUnknown for a key
+// that is no live one of the member's. provider, nil for none, drops the key once the revocation is signed.
+func (self *Sidecar) RemovePresenceKey(ctx context.Context, keyId []byte, provider PresenceProvider, origin SidecarActOrigin, check SidecarPresenceCheck) error {
+	if origin != SidecarActConfirmed {
+		return ErrSidecarActMode
+	}
+	authority, identity, own, err := self.presenceStanding()
+	if err != nil {
+		return err
+	}
+	keys, err := self.PresenceKeys(nil)
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(keys, func(key *SidecarPresenceKey) bool { return bytes.Equal(key.KeyId, keyId) }) {
+		return fmt.Errorf("%w: no live key of member %s has that key_id", ErrSidecarApprovalUnknown, own.MemberId)
+	}
+	ownKeys := authority.LiveKeys(identity.SidecarId)
+	if !slices.ContainsFunc(ownKeys, func(key *bridge.KeyRow) bool { return key.GetPurpose() == bridge.KeyPurpose_KEY_PURPOSE_PRESENCE }) {
+		return fmt.Errorf("%w: a presence key is removed only from a device that registered a live one of its own", ErrSidecarApprovalNotEligible)
+	}
+	return self.revokeMemberKey(ctx, keyId, provider, origin, check)
+}
+
+// The KeyRevoke of keyId, which the caller found this device may sign, countersigned by check where the log covers
+// it, then provider's removal of the key.
+func (self *Sidecar) revokeMemberKey(ctx context.Context, keyId []byte, provider PresenceProvider, origin SidecarActOrigin, check SidecarPresenceCheck) error {
+	act, err := self.newAct(origin)
+	if err != nil {
+		return err
+	}
+	if err := act.Add(bridge.SignedType_SIGNED_KEY_REVOKE, &protocol.KeyRevoke{KeyId: bytes.Clone(keyId)}); err != nil {
+		return err
+	}
+	_, err = act.Run(ctx, check)
+	if err != nil && !errors.Is(err, ErrSidecarActPending) {
+		return err
+	}
+	if provider != nil && provider.Holds(keyId) {
+		if removeErr := provider.Remove(keyId); removeErr != nil {
+			self.log.Warningf("[presence]a revoked key stays on the authenticator: %s", removeErr)
+		}
+	}
+	return err
 }
