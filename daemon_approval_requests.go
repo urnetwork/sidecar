@@ -214,7 +214,8 @@ func DaemonApprovalRequestMethods(requests *DaemonApprovalRequests) []*DaemonMet
 		{
 			Name: DaemonMethodApprovalsFile,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
-				if requests.UnderHarness == nil || requests.UnderHarness(ctx, call) {
+				// a harness that no run binds yet has no process to find, so its mcp or hook session is refused as one
+				if call.Hello == nil || call.Hello.Mode != DaemonModeControl || requests.UnderHarness == nil || requests.UnderHarness(ctx, call) {
 					return nil, ErrDaemonApprovalFilePersonOnly
 				}
 				params := &DaemonApprovalFileParams{}
