@@ -308,6 +308,16 @@ func TestHarnessRemoteControlActsOnEndedLink(t *testing.T) {
 			t.Fatalf("%s on a host that can't be dialed: %v", operation, err)
 		}
 	}
+	// so does one whose link ended after the view found it up, which dials it itself, while an act that failed any other
+	// way may have reached the host
+	agentId, _ := harnessWatchId(reply.Agent)
+	if err := view.link.Command(t.Context(), agentId, HarnessRpcPrompt, "Go on."); err == nil || errors.Is(err, ErrHarnessRemoteReconnecting) ||
+		!errors.Is(view.unsent(t.Context(), err), ErrHarnessRemoteReconnecting) {
+		t.Fatalf("an act whose own dial failed: %v", err)
+	}
+	if lost := errors.New("the link ended before its answer"); view.unsent(t.Context(), lost) != lost {
+		t.Fatal("an act that may have been sent reads as unsent")
+	}
 	view.link.host.lock.Lock()
 	view.link.host.open = open
 	view.link.host.lock.Unlock()
