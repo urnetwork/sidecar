@@ -8,5 +8,5 @@ import (
 
 // A phone hosts no enclave's container, and so no gateway of one.
 func (self *Sidecar) restoreContainerGrant(ctx context.Context, harness string) error {
-	return ErrEnclaveContainerNoGrant
+	return ErrHarnessConfigUnavailable
 }
