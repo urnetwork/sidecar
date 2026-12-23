@@ -1,7 +1,9 @@
 //go:build !ios_extension && !sidecar_http
 
 // Local sealed copies of authenticated names. A cached ref is only
-// usable under the same content pin, companion pin and authorization.
+// usable under the same content pin, companion pin and authorization. A device
+// that is offline uses it under a later authorization too, where that one still
+// lets it read the whole repo: finding answers from what the device holds.
 // The remote is always tried first, even immediately after a local hit.
 package sidecar
 
@@ -15,6 +17,8 @@ import (
 	"io"
 	"slices"
 	"strings"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // Content and index may live on different refs in git mode.
@@ -74,8 +78,15 @@ func (self *EvsClient) holdNames(cache *fileNamesCache) {
 	self.namesHeld.Store(key, cache)
 }
 
-// Read all authenticated chunks through EOF before consulting the rows.
+// What the disk holds of the ref's names under the policy whose chain is auth.
 func (self *EvsRepo) cachedFileNames(pin *EvsPin, auth []byte) *FileNames {
+	return self.cachedFileNamesOf(pin, auth, false)
+}
+
+// Read all authenticated chunks through EOF before consulting the rows. moved
+// takes names read under an earlier policy than auth's too, for a caller that
+// has asked the policy in force whether this device reads the repo.
+func (self *EvsRepo) cachedFileNamesOf(pin *EvsPin, auth []byte, moved bool) *FileNames {
 	if self.client.args.Store == nil {
 		return nil
 	}
@@ -94,6 +105,9 @@ func (self *EvsRepo) cachedFileNames(pin *EvsPin, auth []byte) *FileNames {
 	if decoder.Decode(cached) != nil || decoder.Decode(new(any)) != io.EOF {
 		return nil
 	}
+	if moved {
+		auth = cached.Auth
+	}
 	index, found, err := self.client.pins.Pin(self.repoId, cached.IndexId)
 	if err != nil || !found || !cached.matches(pin, index, auth) {
 		return nil
@@ -104,6 +118,16 @@ func (self *EvsRepo) cachedFileNames(pin *EvsPin, auth []byte) *FileNames {
 		}
 	}
 	return cached.Names
+}
+
+// Whether the policy in force lets this device read every file of the repo, and
+// so every name it holds of it. Any member's new device moves the policy, and
+// takes nothing from a reader.
+func (self *EvsRepo) readsEveryName(state GkmAuthView) bool {
+	row := state.Repo(self.repoId)
+	sidecarId, err := self.indexSidecarId()
+	return err == nil && row.GetKind() == protocol.RepoKind_REPO_KIND_GENERAL && !AclRepoIsInbox(row) && len(row.GetPrefixRules()) == 0 &&
+		slices.Contains(state.RepoReadersAt(self.repoId, self.client.clock.Now()), sidecarId)
 }
 
 // Snapshot replacement is optional. A locked or full cache must not
