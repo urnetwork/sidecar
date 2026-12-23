@@ -26,6 +26,7 @@ type templateAgentTestContainer struct {
 	tree      map[string]string
 	commands  []string
 	folders   []string
+	entered   [][]string
 }
 
 // Advertise the fixed workspace layout, so the environment is inventoried as on an enclave.
@@ -52,6 +53,7 @@ func (self *templateAgentTestContainer) Exec(ctx context.Context, spec *EnclaveC
 	if command != harnessEnvironmentProbe && !slices.Contains(spec.Argv, "-n") {
 		self.commands = append(self.commands, command)
 		self.folders = append(self.folders, spec.Dir)
+		self.entered = append(self.entered, slices.Clone(spec.Argv))
 	}
 	process.exit(0)
 	return process, nil
