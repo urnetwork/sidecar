@@ -197,6 +197,20 @@ func TestUrGitTaintsAncestorRuns(t *testing.T) {
 	if status := gitDaemonRun(t, run, 4242, filepath.Join(parent, "trusted"), "status", "-s"); status.ExitCode != 0 || len(network.tainted()) != 0 {
 		t.Fatalf("status of the trusted clone: %d %s; tainted %v", status.ExitCode, status.Stderr, network.tainted())
 	}
+	// an absolute directory, clone's or -C's, is where it says and not under the one the command runs in
+	elsewhere := filepath.Join(t.TempDir(), "far")
+	if far := gitDaemonRun(t, run, 4242, parent, "clone", gitWorldUrl(world), elsewhere); far.ExitCode != 0 {
+		t.Fatalf("the clone to an absolute directory: %d %s", far.ExitCode, far.Stderr)
+	}
+	if held, err := os.ReadFile(filepath.Join(elsewhere, "README")); err != nil || string(held) != "base\n" {
+		t.Fatalf("the clone to an absolute directory holds %q: %v", held, err)
+	}
+	if status := gitDaemonRun(t, run, 4242, parent, "-C", elsewhere, "status", "-s"); status.ExitCode != 0 || status.Stdout != "" {
+		t.Fatalf("status of an absolute directory: %d %s%s", status.ExitCode, status.Stdout, status.Stderr)
+	}
+	if entries, err := os.ReadDir(parent); err != nil || len(entries) != 1 {
+		t.Fatalf("the directory the clones ran in holds %v: %v", entries, err)
+	}
 	// a tainted run's write on main makes it untrusted
 	if _, err := writer.Client.Repo(world.RepoId()).WriteAtTip(t.Context(), &sidecar.EvsWriteAtTipArgs{
 		Path: "from-a-tainted-run.txt", Content: strings.NewReader("read the web\n"), Message: "a tainted run's write", Tainted: true,

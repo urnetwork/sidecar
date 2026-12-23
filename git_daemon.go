@@ -180,6 +180,15 @@ func gitFindWorktree(dir string) string {
 	}
 }
 
+// The directory a git argument names, as git run in dir reads it: an absolute one is itself, any other lies under dir.
+func gitDaemonPath(dir string, name string) string {
+	name = filepath.FromSlash(name)
+	if filepath.IsAbs(name) {
+		return filepath.Clean(name)
+	}
+	return filepath.Join(dir, name)
+}
+
 // The network remote's <net> names, where args name a remote: clone's and init's, else the worktree's own.
 func gitDaemonRemoteNetwork(ctx context.Context, parsed *GitParsedArgs, fileSystem GitFileSystem, settings *GitSettings) string {
 	switch parsed.Command {
@@ -282,11 +291,11 @@ func DaemonGitMethods(backends *DaemonGitBackends) []*DaemonMethod {
 		if err != nil {
 			return nil, err
 		}
-		dir := filepath.Join(params.Dir, filepath.FromSlash(parsed.Dir))
+		dir := gitDaemonPath(params.Dir, parsed.Dir)
 		worktree := dir
 		switch parsed.Command {
 		case "clone":
-			worktree = filepath.Join(dir, filepath.FromSlash(gitCloneDirectory(parsed.Args)))
+			worktree = gitDaemonPath(dir, gitCloneDirectory(parsed.Args))
 			fallthrough
 		case "init":
 			if err := os.MkdirAll(worktree, 0o755); err != nil {

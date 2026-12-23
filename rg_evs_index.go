@@ -28,6 +28,9 @@ type rgIndexCandidates struct {
 	oids map[string]EvsGitOid
 	// The next files of a file's directory, read with it; nil reads each file's version alone.
 	ahead func(name string, count int) []string
+	// The head searched, under which the client keeps each file's checked version for its next search; nil where this
+	// device's pin does not name it.
+	head *evsFileVersionHead
 }
 
 // Whether a file's own rows at the held pin rule it out, and its origin where the caller asked for it.
@@ -111,27 +114,35 @@ func (self *EvsRepo) rgIndexAt(ctx context.Context, ref []byte, refId Id, versio
 		}
 	}
 	candidates.winners.dropRefRows()
+	if pin, found, err := self.client.pins.Pin(self.repoId, refId); err == nil && found && pin.Version == version {
+		candidates.head = &evsFileVersionHead{repoId: self.repoId, refId: refId, version: version, chain: pin.Chain}
+	}
 	return candidates
 }
 
 // Check the current sealed path version at the held pin before narrowing. A search asks this of every file it visits, so
-// the versions of a directory's next files come with the first one's, up to one read's path count.
+// the versions of a directory's next files come with the first one's, up to one read's path count, and one an earlier
+// search read at the same head comes from the client.
 func (self *rgIndexCandidates) excludes(ctx context.Context, name string, needsTrust bool) (*EvsFileInfo, bool) {
 	if self == nil || self.query.Empty() {
 		return nil, false
 	}
 	verdict, judged := self.verdicts[name]
 	if !judged {
+		if self.verdicts == nil {
+			self.verdicts = map[string]rgIndexVerdict{}
+		}
+		if self.recall(name, needsTrust) {
+			verdict = self.verdicts[name]
+			return verdict.info, verdict.excluded
+		}
 		names := []string{name}
 		if self.ahead != nil {
 			for _, next := range self.ahead(name, DefaultEvsFormatSettings().ReadMaxPathCount-1) {
-				if _, judged := self.verdicts[next]; !judged {
+				if _, judged := self.verdicts[next]; !judged && !self.recall(next, needsTrust) {
 					names = append(names, next)
 				}
 			}
-		}
-		if self.verdicts == nil {
-			self.verdicts = map[string]rgIndexVerdict{}
 		}
 		if !self.judge(ctx, names, needsTrust) && 1 < len(names) {
 			// one path's own failure fails the whole read: from here each file is asked for alone
@@ -143,6 +154,19 @@ func (self *rgIndexCandidates) excludes(ctx context.Context, name string, needsT
 	return verdict.info, verdict.excluded
 }
 
+// Judges name by the version an earlier search read at this head; false where the client keeps none that says enough.
+func (self *rgIndexCandidates) recall(name string, needsTrust bool) bool {
+	if self.head == nil {
+		return false
+	}
+	version, held := self.content.repo.client.fileVersions.get(*self.head, name)
+	if !held || needsTrust && version.file && version.provenance == nil {
+		return false
+	}
+	self.verdicts[name] = self.verdict(name, &version, needsTrust)
+	return true
+}
+
 // Reads the current versions of names in one read and keeps each one's verdict; false where the read failed. The
 // metadata reader opens no body, even for a version without a digest.
 func (self *rgIndexCandidates) judge(ctx context.Context, names []string, needsTrust bool) bool {
@@ -152,25 +176,48 @@ func (self *rgIndexCandidates) judge(ctx context.Context, names []string, needsT
 		return false
 	}
 	defer result.objects.close()
-	if indexHeadOfEvs(result.head).version != self.version || len(result.replies) != len(names) {
+	head := indexHeadOfEvs(result.head)
+	if head.version != self.version || len(result.replies) != len(names) {
 		return false
 	}
 	if err := repo.client.preDecrypt(ctx, repo.repoId, self.refId, nil); err != nil {
 		return false
 	}
 	for index, verified := range result.replies {
-		self.verdicts[names[index]] = self.verdict(ctx, result, names[index], verified, needsTrust)
+		version, err := self.versionOf(ctx, result, names[index], verified, needsTrust)
+		if err != nil {
+			self.verdicts[names[index]] = rgIndexVerdict{}
+			continue
+		}
+		if self.head != nil && self.head.chain == head.chain {
+			repo.client.fileVersions.put(*self.head, names[index], *version, repo.client.settings.FileVersionCacheCount)
+		}
+		self.verdicts[names[index]] = self.verdict(names[index], version, needsTrust)
 	}
 	return true
 }
 
-// One file's verdict from its verified version at the pin.
-func (self *rgIndexCandidates) verdict(ctx context.Context, result *evsReadResult, name string, verified *EvsVerifiedPath, needsTrust bool) rgIndexVerdict {
+// What a verified answer shows at a path, its push's origin with it where the caller asks for that.
+func (self *rgIndexCandidates) versionOf(ctx context.Context, result *evsReadResult, name string, verified *EvsVerifiedPath, needsTrust bool) (*evsFileVersion, error) {
 	if verified.Absent || verified.Removal != nil || verified.Entry == nil || verified.Entry.GetKind() != uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE) {
-		return rgIndexVerdict{}
+		return &evsFileVersion{}, nil
 	}
-	version, err := self.content.fileVersion(ctx, result, name, verified)
-	if err != nil || version.byteCount < 0 || !self.excludesVersion(name, version.version, uint64(version.byteCount)) {
+	read, err := self.content.fileVersion(ctx, result, name, verified)
+	if err != nil {
+		return nil, err
+	}
+	version := &evsFileVersion{file: true, version: read.version, byteCount: read.byteCount, gitOid: read.gitOid, signerSidecarId: read.signerSidecarId}
+	if needsTrust && evsProvenanceRead != nil {
+		if version.provenance, err = evsProvenanceRead(ctx, self.content.repo, result, verified); err != nil {
+			return nil, err
+		}
+	}
+	return version, nil
+}
+
+// One file's verdict from its verified version at the pin.
+func (self *rgIndexCandidates) verdict(name string, version *evsFileVersion, needsTrust bool) rgIndexVerdict {
+	if !version.file || version.byteCount < 0 || !self.excludesVersion(name, version.version, uint64(version.byteCount)) {
 		return rgIndexVerdict{}
 	}
 	if self.oids != nil {
@@ -186,12 +233,8 @@ func (self *rgIndexCandidates) verdict(ctx context.Context, result *evsReadResul
 	if evsProvenanceRead == nil {
 		return rgIndexVerdict{}
 	}
-	provenance, err := evsProvenanceRead(ctx, self.content.repo, result, verified)
-	if err != nil {
-		return rgIndexVerdict{}
-	}
 	return rgIndexVerdict{excluded: true, info: &EvsFileInfo{
-		RefId: self.refId, HeadVersion: self.version, Version: version.version, SignerSidecarId: version.signerSidecarId, Provenance: provenance,
+		RefId: self.refId, HeadVersion: self.version, Version: version.version, SignerSidecarId: version.signerSidecarId, Provenance: version.provenance,
 	}}
 }
 
