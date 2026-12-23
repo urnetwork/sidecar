@@ -128,7 +128,7 @@ func (self *programTemplateNative) newestRunner(ctx context.Context, owner Progr
 	}
 	// the name is only a label: one this device can't read leaves the id, which names the same enclave
 	name := runner.String()
-	if given := self.device.templateRunnerName(ctx, runner); given != "" && programPlainText(given, false) {
+	if given := self.device.templateRunnerLabel(ctx, runner); given != "" && programPlainText(given, false) {
 		name = given
 	}
 	return runner, name, nil
