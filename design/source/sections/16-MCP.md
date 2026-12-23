@@ -355,13 +355,26 @@ webauthn-es256 (COSE -7)  FIDO2 keys and Windows Hello through the platform WebA
   origins                 webAuthnOrigins, one table in protocol/bridge/signed_presence.go that VerifySigned and
                           VerifyPresenceCountersign read, so every verifier refuses alike and §6.9's signature
                           stays: https://ur.io for iOS passkeys, Windows Hello through the platform WebAuthn API
-                          and FIDO keys over CTAP2, where ur builds the client data; android:apk-key-hash:<the
-                          unpadded base64url SHA-256 of the signing certificate> for Android passkeys, only the
-                          certificate that signs released builds, which the owner names and which lands with
-                          M8's Android host (the published assetlinks.json also lists debug keys); exact match,
-                          no subdomain or wildcard; tests use fixture origins in testdata/
-ecdsa-p256-sha256         Secure Enclave keys created with kSecAccessControlUserPresence: the iOS app, and the
-                          macOS ur bundle through purego (D-CORE-12)
+                          and FIDO keys over CTAP2, where ur builds the client data;
+                          android:apk-key-hash:<the unpadded base64url SHA-256 of the signing certificate>
+                          for Android passkeys, one for each certificate that signs released builds, kept as
+                          fingerprints in that file (androidReleaseCertificates): Google Play's app signing
+                          key and its two upgraded ones (RSA, ML-DSA), the one GitHub and F-Droid share, and
+                          the Solana dApp Store's (QD-073: read on 2026-12-23, at the owner's word, from
+                          ur.io's published assetlinks.json and, for GitHub and Solana, the published APKs).
+                          Refused, since not listed: the three debug certificates that assetlinks.json also
+                          names, Play's upload key, and Ethos' until that build ships again. An app reports
+                          its current signer's certificate, which for a rotated key depends on the Android
+                          version, so those of before and after a rotation are both listed. The app reads
+                          this table through the sdk and keeps none of its own. Exact match, no subdomain or
+                          wildcard; tests use fixture origins in testdata/. The Android entries are on a
+                          branch not yet joined (2026-12-23); until then every Android passkey is refused
+ecdsa-p256-sha256         Secure Enclave keys created with kSecAccessControlUserPresence: the iOS app, and
+                          the macOS ur bundle through purego (D-CORE-12); the iOS app's key is also made
+                          with kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, under one name for each
+                          network's sidecar and key id (16 random bytes), so turning the phone's passcode
+                          off removes the key, and another device then removes its row. The iOS part is
+                          written and has not run on an iPhone (2026-12-23)
   registration            no remote attestation of a Secure Enclave key's access control exists on an unmanaged
                           device, and none is asked; its label is presence, as every key's is (owner decision 608)
   per use                 DER ECDSA P-256 over §6.9's signed bytes; presence is the registering device's assertion
