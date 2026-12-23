@@ -70,7 +70,11 @@ func (self *harnessWatchSender) subscribe(ctx context.Context, cmd *HarnessRpcCo
 			}
 			continue
 		}
-		view.open(row.Id, seq)
+		if opts.Level == "status" {
+			view.open(row.Id, seq)
+		} else {
+			seq = view.beginNow(row.Id, seq)
+		}
 		next[row.Id], started.Starts[name] = seq, seq
 	}
 	if len(opts.Agents) > 0 && len(opts.Agents) != len(next) {

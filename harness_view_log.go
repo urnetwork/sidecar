@@ -341,6 +341,21 @@ func (self *harnessViewLog) beginWatch(agentId Id, seq uint64, after uint64) (st
 	return &harnessWatchStart{after: after, next: after}, true
 }
 
+// Begins a watch of the agent from now on, seq being the agent's now, and keeps its events from then on. Where something it
+// said still waits on the person, the watch begins with that, as long as it is kept: one who comes later can answer it too.
+func (self *harnessViewLog) beginNow(agentId Id, seq uint64) (after uint64) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	ring := self.ringWithLock(agentId, seq)
+	after = seq
+	for _, standing := range ring.standing {
+		if standing.waits && ring.journal.oldestAfter() < standing.seq {
+			after = min(after, standing.seq-1)
+		}
+	}
+	return after
+}
+
 // Whether the agent closed and seq was its last event, so that a watch that has it is owed nothing more.
 func (self *harnessViewLog) endedAt(agentId Id, seq uint64) bool {
 	self.stateLock.Lock()

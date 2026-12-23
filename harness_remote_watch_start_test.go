@@ -73,6 +73,40 @@ func TestHarnessWatchBeginsAtTheOldestKept(t *testing.T) {
 	}
 }
 
+// A watch from now on begins with what still waits on the person, and past the last event where nothing does or the log has
+// let go of it.
+func TestHarnessWatchFromNowHasWhatWaits(t *testing.T) {
+	view, agentId, _, _ := testWatchLog(t, 16)
+	seq := uint64(0)
+	say := func(event *HarnessEvent) {
+		seq += 1
+		event.Agent, event.Seq = agentId.String(), seq
+		view.add(agentId, event)
+	}
+	check := func(what string, want uint64) {
+		t.Helper()
+		if after := view.beginNow(agentId, seq); after != want {
+			t.Errorf("%s: it begins after %d of %d, want %d", what, after, seq, want)
+		}
+	}
+	say(NewHarnessAgentStartEvent())
+	say(NewHarnessAgentStartEvent())
+	check("nothing waits", 2)
+	say(newHarnessEventOf(HarnessEventApprovalPending, "approvalId", "one"))
+	say(NewHarnessAgentStartEvent())
+	say(newHarnessEventOf(HarnessEventApprovalPending, "approvalId", "two"))
+	check("two approvals wait", 2)
+	say(newHarnessEventOf(HarnessEventApprovalResolved, "approvalId", "one"))
+	check("the second waits still", 4)
+	for range 16 {
+		say(NewHarnessAgentStartEvent())
+	}
+	check("it is gone from the log", seq)
+	if after := view.beginNow(NewId(), 40); after != 40 {
+		t.Errorf("an agent whose events were not kept begins after %d", after)
+	}
+}
+
 // What is dropped once a watch has begun was already taken with its start: all of the log may go, and nothing is missed.
 func TestHarnessWatchBacklogOutlivesTheLog(t *testing.T) {
 	view, agentId, add, seqNow := testWatchLog(t, 4)
