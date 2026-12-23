@@ -27,6 +27,8 @@ func TestSignedTypeNumbersStable(t *testing.T) {
 	}{
 		{signedType: SignedType_SIGNED_SOCKET_REGISTRATION, number: 0x1001},
 		{signedType: SignedType_SIGNED_SOCKET_TICKET, number: 0x1002},
+		{signedType: SignedType_SIGNED_PAIRED_REACH, number: 0x1003},
+		{signedType: SignedType_SIGNED_PAIRED_SSH_KEY, number: 0x1004},
 
 		{signedType: SignedType_SIGNED_GRANT_ACTIVATE, number: 0x1101},
 		{signedType: SignedType_SIGNED_GRANT_REVOKE, number: 0x1102},
