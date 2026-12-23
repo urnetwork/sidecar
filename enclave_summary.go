@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The host's independently verified current status. Address and PrivateName
@@ -88,13 +89,44 @@ func (self *Sidecar) EnclaveSummaries(ctx context.Context, name string, locale s
 	if registry, err := self.ComputeDisclosureRegistry(); err == nil {
 		line = registry.Line
 	}
-	return store.summaries(ctx, name, locale, inspector, line)
+	return store.summaries(ctx, name, locale, inspector, line, self.enclaveCardAcl())
+}
+
+// The newest config's access rules for a card's egress; nil where this device reads none.
+func (self *Sidecar) enclaveCardAcl() *AclState {
+	state, err := self.verifiedConfigState()
+	if err != nil || state == nil {
+		return nil
+	}
+	acl, err := state.Acl()
+	if err != nil {
+		return nil
+	}
+	return acl
+}
+
+// The egress the enclave's card says (§11.8): the mode in force for its newest incarnation by acl's rows, a rule's
+// before what the settings say, the indexer's none where no row names it an exit; and the settings' own word where acl
+// is nil or that incarnation doesn't run.
+func (self *EnclaveSettingsFile) cardEgress(acl *AclState) string {
+	if acl == nil || len(self.Incarnations) == 0 {
+		return self.Egress
+	}
+	last := self.Incarnations[len(self.Incarnations)-1]
+	if last == nil || last.SidecarId == nil || last.Step != EnclaveStepRunning {
+		return self.Egress
+	}
+	rows := acl.EgressMode(AclSidecarSubject(*last.SidecarId))
+	if self.Role == "indexer" && rows == bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO {
+		return string(EnclaveEgressNone)
+	}
+	return string(enclaveCrossingMode(rows, self))
 }
 
 // Inspect only after checking all names. Ambiguous names cannot select an
 // arbitrary file even when one incarnation still answers.
 func (self *EnclaveSettingsStore) summaries(ctx context.Context, name string, locale string, inspector EnclaveInspector,
-	line func(string, string) (string, error)) ([]*EnclaveSummary, error) {
+	line func(string, string) (string, error), acl *AclState) ([]*EnclaveSummary, error) {
 	var cards []*EnclaveSummary
 	hashes := map[Id][]byte{}
 	err := self.walk(ctx, func(file *EnclaveSettingsFile) error {
@@ -106,7 +138,7 @@ func (self *EnclaveSettingsStore) summaries(ctx context.Context, name string, lo
 		}
 		card := &EnclaveSummary{
 			EnclaveId: file.EnclaveId, Name: file.Name, Shape: file.Shape, Provider: file.Provider, Role: file.Role,
-			Label: file.Label, Egress: file.Egress, Keeper: file.Keeper, State: "unavailable",
+			Label: file.Label, Egress: file.cardEgress(acl), Keeper: file.Keeper, State: "unavailable",
 		}
 		if file.Provider == EnclaveProviderCathedral {
 			card.Label = ""
