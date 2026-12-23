@@ -37,6 +37,8 @@ type MailSentSettings struct {
 	LinkMaxByteCount int
 	// The most bytes of the text a mailto link gives a new message: 8 KiB.
 	MailToTextMaxByteCount int
+	// The most files one message lists: 1,000. The rest are counted.
+	FileMaxCount int
 	// What one picture is held to.
 	Picture *MailSentPictureSettings
 }
@@ -55,6 +57,7 @@ func DefaultMailSentSettings() *MailSentSettings {
 		PictureMaxCount:        64,
 		LinkMaxByteCount:       4 * 1024,
 		MailToTextMaxByteCount: 8 * 1024,
+		FileMaxCount:           1000,
 		Picture:                DefaultMailSentPictureSettings(),
 	}
 }
@@ -63,7 +66,7 @@ func DefaultMailSentSettings() *MailSentSettings {
 func (self *MailSentSettings) valid() bool {
 	return 0 < self.HtmlMaxByteCount && 0 < self.DepthMaxCount && 0 < self.Duration && 0 < self.BlockMaxCount && 0 < self.SpanMaxCount &&
 		0 < self.LinkMaxCount && 0 < self.TextMaxByteCount && 0 < self.BlockMaxByteCount && 0 < self.PictureMaxCount &&
-		0 < self.LinkMaxByteCount && 0 < self.MailToTextMaxByteCount && self.Picture != nil && self.Picture.valid()
+		0 < self.LinkMaxByteCount && 0 < self.MailToTextMaxByteCount && 0 < self.FileMaxCount && self.Picture != nil && self.Picture.valid()
 }
 
 // What one picture of a message is held to, so reading it holds at most about 55 MiB: its bytes, its decoded pixels,

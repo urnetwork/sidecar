@@ -15,7 +15,7 @@ import (
 
 // The message html gives, its body one HTML part.
 func testMailSentHtml(html string, settings *MailSentSettings, parts ...string) *MailSentMessage {
-	walk := newMailSentWalk(settings.HtmlMaxByteCount)
+	walk := newMailSentWalk(settings)
 	for index, part := range parts {
 		walk.parts[part] = &mailSentPart{leafNumber: index + 2, attachment: index + 1}
 	}
@@ -224,7 +224,7 @@ func TestMailSentWalkChoosesTheParts(t *testing.T) {
 			[]string{"rich", "--\\nthe list"}},
 		{"html in a file", multipart("mixed", "m", part("text/plain", "plain"), part("text/html; name=page.html", "<p>no</p>")), false, []string{}},
 	} {
-		walk := newMailSentWalk(1024)
+		walk := newMailSentWalk(DefaultMailSentSettings())
 		if _, err := mailParseVisit(strings.NewReader("Subject: x\r\n"+c.mime), nil, walk); err != nil {
 			t.Fatal(err)
 		}
@@ -233,7 +233,9 @@ func TestMailSentWalkChoosesTheParts(t *testing.T) {
 			t.Errorf("%s: html %t, %q, want %q", c.name, message.Html, got, c.want)
 		}
 	}
-	walk := newMailSentWalk(20)
+	settings := DefaultMailSentSettings()
+	settings.HtmlMaxByteCount = 20
+	walk := newMailSentWalk(settings)
 	if _, err := mailParseVisit(strings.NewReader(part("text/html", "<p>one two three</p><p>four</p>")), nil, walk); err != nil {
 		t.Fatal(err)
 	}

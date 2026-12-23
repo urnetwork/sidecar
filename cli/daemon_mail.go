@@ -31,6 +31,7 @@
 //	                     (MailClient.ReadSent), never the HTML itself. It and mail.read_picture are for the person's
 //	                     screen: a caller under a harness reads mail.read's text
 //	mail.read_picture    one picture that came inside it, as the core wrote it anew (MailClient.ReadSentPicture)
+//	mail.read_file       one file of it, in parts (daemon_mail_file.go), for the person's own app alone
 //	mail.unread          the Inbox folder's unread counts by address and burner (MailClient.Unread). A plain read
 //	mail.flags           a person's changes to messages' seen, flagged and trash flags and their spam verdict
 //	                     (MailClient.SetMessageFlags): a Confirm method for a known caller outside the hosted networks'
@@ -90,6 +91,7 @@ const (
 	urMethodMailRead             = "mail.read"
 	urMethodMailReadSent         = "mail.read_sent"
 	urMethodMailReadPicture      = "mail.read_picture"
+	urMethodMailReadFile         = "mail.read_file"
 	urMethodMailUnread           = "mail.unread"
 	urMethodMailFlags            = "mail.flags"
 	urMethodMailInboxSettings    = "mail.inbox_settings"
@@ -517,6 +519,8 @@ type urMailInboxClient interface {
 	ReadMessage(ctx context.Context, ref sidecar.MailMessageRef) (*sidecar.MailInboxRead, error)
 	ReadSent(ctx context.Context, ref sidecar.MailMessageRef) (*sidecar.MailSentMessage, error)
 	ReadSentPicture(ctx context.Context, ref sidecar.MailMessageRef, number int) (*sidecar.MailSentImage, error)
+	OpenFile(ctx context.Context, ref sidecar.MailMessageRef, number int) (*sidecar.MailOpenedFile, error)
+	CheckMessage(ctx context.Context, ref sidecar.MailMessageRef) error
 	Unread(ctx context.Context) (*sidecar.MailInboxUnread, error)
 	SetMessageFlags(ctx context.Context, refs []sidecar.MailMessageRef, flags *sidecar.MailInboxFlags) (*sidecar.MailInboxFlagsResult, error)
 }
@@ -681,6 +685,7 @@ func urMailInboxMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		}
 		return person.mailFlagsClient(ctx, network, pid)
 	}
+	files := newUrMailFiles(sidecar.RealClock{})
 	untrusted := func(message *sidecar.MailInboxMessage) bool {
 		return message.Trust != string(sidecar.MailTrustMember)
 	}
@@ -795,6 +800,28 @@ func urMailInboxMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					return nil, err
 				}
 				return &urMailReadPictureReply{MailSentImage: image, Data: image.Data}, nil
+			},
+		},
+		{
+			Name: urMethodMailReadFile,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &urMailReadFileParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				ref, err := sidecar.ParseMailMessageRef(params.Id)
+				if err != nil {
+					return nil, err
+				}
+				inbox, err := screen(ctx, call, params.Network)
+				if err != nil {
+					return nil, err
+				}
+				return files.part(ctx, urMailFileKey{network: params.Network, ref: ref, number: params.File}, params.Offset,
+					func() error { return inbox.CheckMessage(ctx, ref) },
+					func(ctx context.Context) (*sidecar.MailOpenedFile, error) {
+						return inbox.OpenFile(ctx, ref, params.File)
+					})
 			},
 		},
 		{

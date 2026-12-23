@@ -91,7 +91,11 @@ func (self *mailRemoteCall) send(ctx context.Context, call string, request []byt
 		}
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, self.client.remoteSettings().CallTimeout)
+	timeout := self.client.remoteSettings().CallTimeout
+	if call == MailRemoteCallOpenFile {
+		timeout = self.client.remoteSettings().FileTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	reply, err := caller.Call(ctx, call, request)
 	if err != nil {
 		cancel()

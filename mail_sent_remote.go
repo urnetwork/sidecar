@@ -40,8 +40,8 @@ func (self *mailRemoteCall) readSent(ctx context.Context, ref MailMessageRef) (*
 	}
 	defer reply.Close()
 	settings := self.client.sentSettings()
-	// the text, its escapes, and each block's, span's and link's own words
-	data, err := mailSentRemoteBody(reply, int64(8*settings.TextMaxByteCount+4*settings.HtmlMaxByteCount))
+	// the text, its escapes, each block's, span's and link's own words, and its files
+	data, err := mailSentRemoteBody(reply, int64(8*settings.TextMaxByteCount+4*settings.HtmlMaxByteCount+2*1024*settings.FileMaxCount))
 	if err != nil {
 		return nil, err
 	}
@@ -56,6 +56,9 @@ func (self *mailRemoteCall) readSent(ctx context.Context, ref MailMessageRef) (*
 func (self *MailSentMessage) valid(settings *MailSentSettings) bool {
 	if self.LeftOut == nil {
 		self.LeftOut = &MailSentLeftOut{}
+	}
+	if !mailFilesValid(self.Files, settings.FileMaxCount) || self.FileCount < len(self.Files) {
+		return false
 	}
 	if settings.BlockMaxCount < len(self.Blocks) || settings.LinkMaxCount < len(self.Links) || settings.PictureMaxCount < len(self.Pictures) {
 		return false

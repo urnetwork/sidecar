@@ -491,6 +491,12 @@ type mailRemoteSentPictureRequest struct {
 	Picture int `json:"picture"`
 }
 
+// open_file's request: a file by its number in the message (MailSentFile.Number).
+type mailRemoteFileRequest struct {
+	mailRemoteMessageRequest
+	File int `json:"file"`
+}
+
 // read's reply beside its body, the text: MailReadResult less Text.
 type mailRemoteReadResult struct {
 	RepoId          Id                    `json:"repo_id"`

@@ -15,6 +15,8 @@
 //	pictures  by number. One inside the message (cid:, data:) is read by ReadSentPicture, decoded here and written
 //	          anew, so the system's decoder never sees a sender's bytes (mail_sent_picture.go); one from the web is a
 //	          place with its host, and nothing here asks for it
+//	files     every attachment with its size as it is saved and what its first bytes say it is (mail_file.go), the ones
+//	          whose picture shows among them, so a person can save each
 //	left out  counted by kind, so the page says in one line that something is missing
 //	broken    HTML nested past DepthMaxCount or read past Duration gives no blocks: the text stands for it
 //	stored    nothing: each read makes it again from the message, whose repo's erasures are read afresh
@@ -105,7 +107,7 @@ type MailSentPicture struct {
 	Height int `json:"height,omitempty"`
 	// It came inside the message, and ReadSentPicture reads it.
 	Inside bool `json:"inside,omitempty"`
-	// Its place among the message's attachments from 1, where it is one, so a list of files need not repeat it.
+	// Its place in Files from 1, where it is one of them.
 	Attachment int `json:"attachment,omitempty"`
 	// For one from the web, the host it would be asked from, in ASCII.
 	Host string `json:"host,omitempty"`
@@ -142,7 +144,10 @@ type MailSentMessage struct {
 	Blocks   []*MailSentBlock   `json:"blocks"`
 	Links    []*MailSentLink    `json:"links"`
 	Pictures []*MailSentPicture `json:"pictures"`
-	LeftOut  *MailSentLeftOut   `json:"left_out"`
+	// The files it carries, at most MailSentSettings.FileMaxCount of FileCount, whether or not it has HTML.
+	Files     []*MailSentFile  `json:"files"`
+	FileCount int              `json:"file_count"`
+	LeftOut   *MailSentLeftOut `json:"left_out"`
 	// As MailInboxMessage.Trust: whoever puts it before anything but the person's own screen reads it.
 	Trust MailTrust `json:"trust"`
 }
@@ -170,6 +175,10 @@ type mailSentWalk struct {
 	// the sections of each multipart open, the message itself first
 	open  []*mailSentMultipart
 	parts map[string]*mailSentPart
+	// the message's files, at most fileMaxCount of them
+	fileMaxCount int
+	fileCount    int
+	files        []*MailSentFile
 }
 
 // One multipart open in the walk.
@@ -187,9 +196,10 @@ type mailSentPart struct {
 // The most bytes of a Content-ID a picture is found by.
 const mailSentPartNameMaxByteCount = 256
 
-func newMailSentWalk(maxByteCount int) *mailSentWalk {
+func newMailSentWalk(settings *MailSentSettings) *mailSentWalk {
 	return &mailSentWalk{
-		maxByteCount: maxByteCount,
+		maxByteCount: settings.HtmlMaxByteCount,
+		fileMaxCount: settings.FileMaxCount,
 		open:         []*mailSentMultipart{{}},
 		parts:        map[string]*mailSentPart{},
 	}
@@ -231,8 +241,13 @@ func (self *mailSentWalk) leaf(leaf *mailParseLeaf) bool {
 		}
 	}
 	if leaf.attachment != 0 {
-		// the walk reads its body through
-		return false
+		self.fileCount += 1
+		if len(self.files) < self.fileMaxCount {
+			// its bytes go nowhere, so nothing can fail
+			file, _ := mailFileRead(leaf, nil)
+			self.files = append(self.files, file)
+		}
+		return true
 	}
 	remaining := self.maxByteCount - self.byteCount
 	// one byte past what is left tells a cut from an end
@@ -284,7 +299,7 @@ func (self *MailClient) readSentLocal(ctx context.Context, ref MailMessageRef) (
 		return nil, Id{}, err
 	}
 	settings := self.sentSettings()
-	walk := newMailSentWalk(settings.HtmlMaxByteCount)
+	walk := newMailSentWalk(settings)
 	if err := self.visitMessage(ctx, entry.RepoId, ref, walk); err != nil {
 		return nil, Id{}, err
 	}
@@ -292,6 +307,7 @@ func (self *MailClient) readSentLocal(ctx context.Context, ref MailMessageRef) (
 	if err := ctx.Err(); err != nil {
 		return nil, Id{}, err
 	}
+	message.Files, message.FileCount = append(message.Files, walk.files...), walk.fileCount
 	message.Trust = MailTrustMember
 	if MailEntryUntrusted(entry.Entry) {
 		message.Trust = MailTrustUntrusted
@@ -347,7 +363,9 @@ func mailSentMessageOf(ctx context.Context, walk *mailSentWalk, settings *MailSe
 
 // A message with nothing in it.
 func newMailSentMessage() *MailSentMessage {
-	return &MailSentMessage{Blocks: []*MailSentBlock{}, Links: []*MailSentLink{}, Pictures: []*MailSentPicture{}, LeftOut: &MailSentLeftOut{}}
+	return &MailSentMessage{
+		Blocks: []*MailSentBlock{}, Links: []*MailSentLink{}, Pictures: []*MailSentPicture{}, Files: []*MailSentFile{}, LeftOut: &MailSentLeftOut{},
+	}
 }
 
 // The message has no picture of that number, or it did not come inside it.

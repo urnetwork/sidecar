@@ -111,7 +111,7 @@ func (self *MailClient) remoteHandler(judge MailRemoteJudge) http.Handler {
 		}
 		recordPoll()
 		if closer, ok := replyBody.(io.Closer); ok {
-			// a proved send's message, kept in a blob until it has gone
+			// a proved send's message or a message's file, kept in a blob until it has gone
 			defer closer.Close()
 		}
 		writeMailRemoteReply(w, payload, replyBody)
@@ -206,6 +206,21 @@ func (self *MailClient) serveRemote(ctx context.Context, call string, body []byt
 			return nil, nil, err
 		}
 		return mailRemoteServeJson(image, bytes.NewReader(image.Data))
+	case MailRemoteCallOpenFile:
+		request := &mailRemoteFileRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil {
+			return nil, nil, ErrMailClientInvalid
+		}
+		opened, err := self.OpenFile(ctx, MailMessageRef{Month: request.Month, Id: request.Id}, request.File)
+		if err != nil {
+			return nil, nil, err
+		}
+		payload, _, err := mailRemoteServeJson(opened, nil)
+		if err != nil {
+			opened.Close()
+			return nil, nil, err
+		}
+		return payload, &mailRemoteBlobBody{reader: opened.Bytes.Reader(), blob: opened.Bytes}, nil
 	case MailRemoteCallUnread:
 		if err := mailRemoteUnjsonRequest(body, &struct{}{}); err != nil {
 			return nil, nil, ErrMailClientInvalid

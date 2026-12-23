@@ -423,6 +423,8 @@ type testUrMailInboxClient struct {
 	preferences       map[string]*sidecar.MailInboxPreference
 	preferenceReads   int
 	preferenceUpdates []*sidecar.MailInboxPreferenceUpdate
+	// what CheckMessage answers: the message is gone
+	goneErr error
 }
 
 func (self *testUrMailInboxClient) ListSelected(ctx context.Context, selection *sidecar.MailInboxSelect, args *sidecar.MailListArgs) (*sidecar.MailInboxPage, error) {
@@ -454,6 +456,31 @@ func (self *testUrMailInboxClient) ReadSentPicture(ctx context.Context, ref side
 	defer self.inboxLock.Unlock()
 	self.reads = append(self.reads, ref)
 	return &sidecar.MailSentImage{Type: "image/png", Width: number, Height: 1, Trust: sidecar.MailTrust(self.read.Trust), Data: []byte("a synthetic picture")}, nil
+}
+
+// A file of 2.5 parts, its bytes telling their place.
+func (self *testUrMailInboxClient) OpenFile(ctx context.Context, ref sidecar.MailMessageRef, number int) (*sidecar.MailOpenedFile, error) {
+	self.inboxLock.Lock()
+	defer self.inboxLock.Unlock()
+	self.reads = append(self.reads, ref)
+	data := testUrMailFile()
+	return &sidecar.MailOpenedFile{
+		MailSentFile: sidecar.MailSentFile{Number: number, Name: "lease.pdf", ByteCount: int64(len(data))}, Trust: sidecar.MailTrustUntrusted, Bytes: sidecar.BlobOf(data),
+	}, nil
+}
+
+func (self *testUrMailInboxClient) CheckMessage(ctx context.Context, ref sidecar.MailMessageRef) error {
+	self.inboxLock.Lock()
+	defer self.inboxLock.Unlock()
+	return self.goneErr
+}
+
+func testUrMailFile() []byte {
+	data := make([]byte, 5*urMailFilePartByteCount/2)
+	for i := range data {
+		data[i] = byte(i ^ i>>8 ^ i>>16)
+	}
+	return data
 }
 
 func (self *testUrMailInboxClient) Unread(ctx context.Context) (*sidecar.MailInboxUnread, error) {
@@ -651,22 +678,22 @@ func TestUrMailInboxAnswersNoOutsideMailToAnUnknownCaller(t *testing.T) {
 	}
 }
 
-// A message as it was sent and its pictures are for the person's screen: a caller under a harness, or one whose process
-// the system did not report, gets neither, and the mailbox is not read for them.
+// A message as it was sent, its pictures and its files are for the person's screen: a caller under a harness, or one whose
+// process the system did not report, gets none of them, and the mailbox is not read for them.
 func TestUrMailScreenIsNoAgents(t *testing.T) {
 	ref := testUrMailInboxMessage(1, sidecar.MailTrustMember).Id
 	client := &testUrMailInboxClient{}
 	target := &testUrMailInboxTarget{client: client, flagCallerErr: errUrMailFlagsPersonOnly, flagCalls: make(chan testUrMailFlagCall, 8)}
 	asked := 0
 	for _, method := range urMailInboxMethods(target) {
-		if method.Name != urMethodMailReadSent && method.Name != urMethodMailReadPicture {
+		extra, screen := map[string]string{
+			urMethodMailReadSent: "", urMethodMailReadPicture: `,"picture":1`, urMethodMailReadFile: `,"file":1`,
+		}[method.Name]
+		if !screen {
 			continue
 		}
 		asked += 1
-		params := json.RawMessage(`{"network":"acme","id":"` + ref + `"}`)
-		if method.Name == urMethodMailReadPicture {
-			params = json.RawMessage(`{"network":"acme","id":"` + ref + `","picture":1}`)
-		}
+		params := json.RawMessage(`{"network":"acme","id":"` + ref + `"` + extra + `}`)
 		call := &sidecar.DaemonCall{Params: params, Hello: &sidecar.DaemonHello{Mode: sidecar.DaemonModeControl}}
 		if reply, err := method.Handler(t.Context(), call); reply != nil || !errors.Is(err, errUrMailScreenPersonOnly) || len(target.flagCalls) != 0 {
 			t.Errorf("%s to a caller nobody can name: %v, %v", method.Name, reply, err)
@@ -679,7 +706,7 @@ func TestUrMailScreenIsNoAgents(t *testing.T) {
 			t.Errorf("%s asked after %+v", method.Name, checked)
 		}
 	}
-	if asked != 2 || len(client.reads) != 0 {
+	if asked != 3 || len(client.reads) != 0 {
 		t.Errorf("%d methods, %d reads", asked, len(client.reads))
 	}
 }
