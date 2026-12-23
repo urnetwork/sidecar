@@ -96,6 +96,16 @@ func TestUrComputeViewsAskNoSignInOffCommunity(t *testing.T) {
 			t.Errorf("%s: exit %d, %q", c.name, code, output.stderr.String())
 		}
 	}
+	// a plan that cannot be read is said beside the refusal
+	installTestUrComputeSignIn(t, false)
+	stand := newTestUrComputeStand()
+	stand.replies[sidecar.DaemonMethodComputeTiers] = []any{&sidecar.DaemonComputeRefusalReply{Refusal: &sidecar.DaemonComputeRefusal{Code: "unavailable"}}}
+	stand.replies[sidecar.DaemonMethodComputeSpend] = []any{&sidecar.DaemonComputeRefusalReply{Refusal: &sidecar.DaemonComputeRefusal{Code: "consented_device_required"}}}
+	cli, output := testUrComputeCli(t, stand)
+	if code := cli.main(t.Context(), []string{"ur", "compute", "spend"}); code == urExitOk ||
+		!strings.Contains(output.stderr.String(), "refused: consented_device_required") || !strings.Contains(output.stderr.String(), "plan cannot be read now") {
+		t.Errorf("an unread plan: exit %d, %q", code, output.stderr.String())
+	}
 	if len(*runs) != 0 {
 		t.Errorf("asked for %d sign-ins", len(*runs))
 	}
