@@ -224,6 +224,7 @@ var (
 	errMcpEvsVersioning  = NewMcpError(McpCodeFailedPrecondition, "versioning off is refused here: outside format 2, in a locked repo or on a git-mode ref every version is kept", false)
 	errMcpEvsCollected   = NewMcpError(McpCodeFailedPrecondition, "this version was replaced and is versionless, so evs keeps none of its content: read the path's newest version", false)
 	errMcpEvsDropped     = NewMcpError(McpCodeFailedPrecondition, "EVS_DROPPED: this version's history was dropped, so nothing of it is read", false)
+	errMcpEvsNoRoom      = NewMcpError(McpCodeFailedPrecondition, "EVS_QUOTA_LIMIT: the store has no room for this write, so nothing of it was kept: a person may make room there, or raise its cap", false)
 	errMcpEvsDropFollow  = NewMcpError(McpCodeInvalidArguments, "follow, a dry run through renames, is not built: preview the path alone", false)
 	errMcpEvsDropLineage = NewMcpError(McpCodeFailedPrecondition, "the path's history cannot be previewed as one drop: evs cannot follow its lineage, or it is past one drop's bounds", false)
 	errMcpEvsDropScope   = NewMcpError(McpCodeRefused, "evs takes a drop's dry run only from the repo's admins", false)
@@ -364,6 +365,10 @@ func mcpEvsError(err error) error {
 		return mcpEvsPrefixRuleError(err)
 	case errors.Is(err, sidecar.ErrEvsWriteInvalid):
 		return errMcpEvsInvalid
+	}
+	if evsError, ok := sidecar.EvsErrorOf(err); ok && evsError.Code == protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT {
+		// a held store at its cap or its disk's reserve, or the hosted one at the plan's limit (D-EVS-75)
+		return errMcpEvsNoRoom
 	}
 	return err
 }

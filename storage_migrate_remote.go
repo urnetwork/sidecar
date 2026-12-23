@@ -168,7 +168,8 @@ func storageMigrateDriverSettings(settings *SidecarStorageMigrateSettings) *Side
 	return &copied
 }
 
-// Ends the route's jobs, each stopping as a kill would, and waits for them.
+// Ends the route's jobs, each stopping as a kill would, and waits for them, but for one that closes the store itself
+// (leaveStorageMigrateDriverRoute).
 func (self *storageMigrateDriverRoute) close() {
 	self.cancel()
 	self.jobs.Wait()
@@ -308,10 +309,22 @@ func (self *storageMigrateDriverRoute) serve(ctx context.Context, engine *Storag
 // Runs act as a job under the route's lifetime. Its outcome is the engine's record, which the next call answers.
 func (self *storageMigrateDriverRoute) job(act func(ctx context.Context)) {
 	self.jobs.Add(1)
+	leave := sync.OnceFunc(self.jobs.Done)
 	go func() {
-		defer self.jobs.Done()
-		act(self.ctx)
+		defer leave()
+		act(context.WithValue(self.ctx, storageMigrateDriverJobKey{}, leave))
 	}()
+}
+
+// Under this key a job's context holds the function that ends its route's wait for it.
+type storageMigrateDriverJobKey struct{}
+
+// Ends the wait of the route whose job ctx is, for a run that is done with the store the route stands on and is about to
+// have it closed: the close would wait for the run, and the run for the close. Nothing for any other run.
+func leaveStorageMigrateDriverRoute(ctx context.Context) {
+	if leave, ok := ctx.Value(storageMigrateDriverJobKey{}).(func()); ok {
+		leave()
+	}
 }
 
 // The refusal err stands for, "" for none.
