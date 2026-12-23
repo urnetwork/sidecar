@@ -413,8 +413,11 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 		self.harness.log.Warningf("[harness]the turn's entries did not leave: %v", err)
 	}
 	self.keepProgramWork(ctx)
-	if self.parent != nil && (end.stopReason == HarnessStopEnded || self.step != nil && end.stopReason != HarnessStopBackgrounded) {
-		if err := self.tellParent(cut); err != nil && !errors.Is(err, ErrHarnessAgentClosed) {
+	if self.parent != nil && end.stopReason != HarnessStopBackgrounded {
+		spoke := slices.ContainsFunc(newMessages, func(message *HarnessPiMessage) bool {
+			return message.Role() == HarnessPiRoleAssistant
+		})
+		if err := self.tellParent(cut, spoke); err != nil && !errors.Is(err, ErrHarnessAgentClosed) {
 			self.harness.log.Warningf("[harness]child answer withheld: %v", err)
 		}
 	}

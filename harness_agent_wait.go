@@ -133,6 +133,10 @@ func harnessWaitAnswerForRun(ctx context.Context, run *HarnessRun, caller *harne
 	target.stateLock.Lock()
 	message, stopReason := target.lastMessage, target.lastStopReason
 	out.StopMessage = target.lastDisclosureStop
+	if out.StopMessage == "" && stopReason != HarnessStopEnded && target.reader == nil {
+		// a run that ended otherwise names its error in its result (§7.4)
+		out.StopMessage = target.lastError
+	}
 	out.Branches = target.lastBranches
 	out.LeftOpen = target.lastLeftOpen
 	target.stateLock.Unlock()
