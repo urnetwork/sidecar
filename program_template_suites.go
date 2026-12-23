@@ -172,17 +172,22 @@ ur_again() {
 }
 `
 
-// What a change does to the workflows themselves. A local action and an image by its digest are pinned already. The gate's
-// own install is such a change, so the pattern is written as no line of this script reads.
+// What a change does to the workflows themselves. A local action and an image by its digest are pinned already. The key may
+// stand in quotes, before a space or more than once on a line, and one whose value is on the next line is refused. The
+// gate's own install is such a change, so the pattern is written as no line of this script reads.
 const templateActionsScript = `if [ -n "${GITHUB_BASE_REF:-}" ]; then
   git -c core.quotePath=false diff -U0 --no-color --no-ext-diff "origin/$GITHUB_BASE_REF..." -- .github | awk '
-    /^[+][^+]/ && match($0, /use[s]: */) {
-      action = substr($0, RSTART + RLENGTH)
-      gsub(/["\047]/, "", action)
-      sub(/[ #].*$/, "", action)
-      if (action ~ /^\.\// || action ~ /@sha256:/) next
-      ref = action
-      if (!sub(/^[^@]*@/, "", ref) || length(ref) != 40 || ref ~ /[^0-9a-f]/) { print "::error title=ur-gate::pin " action " by its commit"; bad = 1 }
+    /^[+][^+]/ {
+      rest = $0
+      while (match(rest, /use[s]["\047]?[ \t]*:[ \t]*/)) {
+        rest = substr(rest, RSTART + RLENGTH)
+        action = rest
+        gsub(/["\047]/, "", action)
+        sub(/[ \t#,}].*$/, "", action)
+        if (action ~ /^\.\// || action ~ /@sha256:/) continue
+        ref = action
+        if (!sub(/^[^@]*@/, "", ref) || length(ref) != 40 || ref ~ /[^0-9a-f]/) { print "::error title=ur-gate::pin " (action == "" ? "each action" : action) " by its commit"; bad = 1 }
+      }
     }
     END { exit bad }' || failed=1
 fi

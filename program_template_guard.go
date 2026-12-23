@@ -248,6 +248,29 @@ func (self *templateGuard) inspect(file, before, after string) error {
 	return nil
 }
 
+// Every directive of a file, by its key.
+func (self *templateGuard) directives(text string) map[string]int {
+	lines, counts := strings.Split(text, "\n"), map[string]int{}
+	for i, line := range lines {
+		if marker, _ := self.directive(line); marker != "" {
+			counts[templateDirectiveKey(lines, i)]++
+		}
+	}
+	return counts
+}
+
+// Whether a file merged from an open branch has a suppression that neither the default branch has now nor the branch
+// itself added, which its own run's guard passed. fork and branch are the file where the branch began and where it is.
+func (self *templateGuard) restores(fork, branch, current, merged string) bool {
+	began, added, stands := self.directives(fork), self.directives(branch), self.directives(current)
+	for key, count := range self.directives(merged) {
+		if stands[key]+max(added[key]-began[key], 0) < count {
+			return true
+		}
+	}
+	return false
+}
+
 // Even a justified lock edit must name an actual lock file.
 func templateLockFile(file string) bool {
 	leaf := path.Base(file)

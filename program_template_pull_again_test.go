@@ -115,13 +115,20 @@ func TestTemplateInstallDeliversOnceAcrossARestart(t *testing.T) {
 	}
 }
 
-// A connection lost in the middle of the yes leaves its use uncertain. The next start finishes that one use: it finds
-// the draft whose answer was lost, or sends the one that never arrived over the branch that did.
+// A connection lost in the middle of the yes leaves its use uncertain. The next start finds the draft whose answer was
+// lost. One that never arrived can't be told from it by the runner's own record, so it is not sent again: the install
+// ends without a pull request, and its person isn't asked twice.
 func TestTemplateInstallFinishesALostDelivery(t *testing.T) {
-	for name, kind := range map[string]computetest.FakeGitFaultKind{"answer lost": computetest.FakeGitFaultDropAfter, "draft lost": computetest.FakeGitFaultDropBefore} {
+	for name, one := range map[string]struct {
+		kind computetest.FakeGitFaultKind
+		pull string
+	}{
+		"answer lost": {kind: computetest.FakeGitFaultDropAfter, pull: "1"},
+		"draft lost":  {kind: computetest.FakeGitFaultDropBefore},
+	} {
 		t.Run(name, func(t *testing.T) {
 			world, install := newTestTemplateInstallPull(t)
-			fault, err := world.host.AddFault(&computetest.FakeGitFault{Kind: kind, Operation: "pulls.create", Count: -1})
+			fault, err := world.host.AddFault(&computetest.FakeGitFault{Kind: one.kind, Operation: "pulls.create", Count: -1})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -132,11 +139,16 @@ func TestTemplateInstallFinishesALostDelivery(t *testing.T) {
 			if pushes := world.hostPushes(testTemplateInstallBranch); len(pushes) != 1 {
 				t.Fatalf("the host has %d pushes", len(pushes))
 			}
+			sent := len(world.host.Calls("pulls.create"))
 			pull, request, err := install.Start(func(stop func()) {})
-			if err != nil || pull != "1" || !install.Spent(request) || install.Asked() != 1 {
+			if pull != one.pull || (err == nil) != (one.pull != "") || err == nil && !install.Spent(request) || install.Asked() != 1 {
 				t.Fatalf("the next start came to %q %v after %d questions", pull, err, install.Asked())
 			}
-			if pushes, pulls := world.hostPushes(testTemplateInstallBranch), world.hostPulls(); len(pushes) != 1 || len(pulls) != 1 || !pulls[0].Draft {
+			if again := len(world.host.Calls("pulls.create")); again != sent {
+				t.Fatalf("the next start sent %d more drafts", again-sent)
+			}
+			pulls := world.hostPulls()
+			if pushes := world.hostPushes(testTemplateInstallBranch); len(pushes) != 1 || (len(pulls) != 0) != (one.pull != "") || len(pulls) == 1 && !pulls[0].Draft || 1 < len(pulls) {
 				t.Fatalf("the host has %d pushes and %d pull requests", len(pushes), len(pulls))
 			}
 		})

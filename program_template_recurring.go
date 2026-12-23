@@ -1,7 +1,8 @@
 //go:build !ios_extension && !sidecar_http
 
 // A recurring check starts after the installation receipt and a separate
-// signed runner claim. The run has no install, push or pull-request method.
+// signed runner claim. Its workspace has no install, push or pull-request
+// method: the scheduler delivers the finished work once that is closed.
 package sidecar
 
 import (

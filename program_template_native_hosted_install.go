@@ -99,10 +99,12 @@ func templateInstallDifference(unlisted []string, before, after map[string]strin
 }
 
 // The first file that would take a secret to the host, "" for none. The tap shows only a part of a long change, so the
-// whole of each file is read. A secret that the approved commit already has in that file is there already.
+// whole of each file is read. A secret that the approved commit already has in that file is there already, and one more
+// beside it isn't.
 func templateSecretFile(before, files map[string]string, secrets SafetySecretMatcher) string {
 	for _, name := range slices.Sorted(maps.Keys(files)) {
-		if SafetySecretHolds(files[name], secrets) && (before[name] == "" || !SafetySecretHolds(before[name], secrets)) {
+		if SafetySecretHolds(files[name], secrets) && (before[name] == "" || !SafetySecretHolds(before[name], secrets) ||
+			SafetySecretHolds(templateRemovedLines(files[name], before[name]), secrets)) {
 			return name
 		}
 	}
@@ -201,7 +203,7 @@ func (self *programTemplateHostedInstall) finish(ctx context.Context, clock Cloc
 		if errors.Is(err, errTemplateUnanswered) || errors.Is(err, errTemplateDeclined) {
 			return &record, ctx.Err()
 		}
-		if errors.Is(err, errProgramPullParked) || errors.Is(err, errTemplateNoHost) {
+		if errors.Is(err, errProgramPullParked) || errors.Is(err, errTemplateNoHost) || errors.Is(err, errTemplateSecret) {
 			return nil, templateRefusal(err, "The install's pull request could not be opened.")
 		}
 		if err != nil {
