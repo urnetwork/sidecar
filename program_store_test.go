@@ -233,8 +233,13 @@ func TestProgramStoreDefinitionSnapshotRequiresEveryWriterLink(t *testing.T) {
 		}
 		other.pushHand([]uint64{2}, []*sidecar.RecordSealedEntry{first}, nil)
 		snapshot, err := store.DefinitionSnapshot(t.Context())
-		for _, id := range []sidecar.Id{first.EntryId, second.EntryId} {
-			if entry, ok := record.Reader().Entry(world.vaultId, id); !ok || entry.State != sidecar.RecordEntryLive {
+		// the reader itself marks a late predecessor its successor does not name
+		states := map[sidecar.Id]sidecar.RecordEntryState{first.EntryId: sidecar.RecordEntryLive, second.EntryId: sidecar.RecordEntryLive}
+		if !joins {
+			states[first.EntryId] = sidecar.RecordEntryForked
+		}
+		for id, state := range states {
+			if entry, ok := record.Reader().Entry(world.vaultId, id); !ok || entry.State != state {
 				t.Fatalf("the reader must hold both signed entries before the linkage verdict: %s", id)
 			}
 		}
@@ -1292,7 +1297,7 @@ func TestProgramStoreContinuesAVerifiedDefinitionPastUnrelatedBase(t *testing.T)
 	if saved, err := view.Get(t.Context(), program.Id); err != nil || saved.EntryId != predecessor.EntryId {
 		t.Fatalf("the unrelated note changed the verified program: %+v, %v", saved, err)
 	}
-	if entry, ok := reopened.Reader().Entry(world.vaultId, fork.EntryId); !ok || entry.State != sidecar.RecordEntryLive {
+	if entry, ok := reopened.Reader().Entry(world.vaultId, fork.EntryId); !ok || entry.State != sidecar.RecordEntryForked {
 		t.Fatal("the fixture must expose the incompatible link alongside the pinned entry")
 	}
 	edit := *program
