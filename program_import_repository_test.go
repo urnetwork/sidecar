@@ -337,7 +337,7 @@ func TestProgramImportRepositoryOpensPastItsOwnPush(t *testing.T) {
 	} {
 		world := newTestImportRepositoryWorld(t, &testImportRepositoryArgs{})
 		device, owner := world.enclave.SidecarId, world.person.SidecarId
-		branch, tip := world.push("limits", "Add rate limits")
+		branch, tip := world.push("limits", "Add rate limits\n\nCo-Authored-By: Claude <noreply@claude.example>\n")
 		if err := world.imported.OpensInRoom(ctx, owner, device); err != nil {
 			t.Fatalf("after its own push: %v", err)
 		}
