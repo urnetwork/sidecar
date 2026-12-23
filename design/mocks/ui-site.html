@@ -1790,7 +1790,7 @@ FAIL  3 of 20 runs</pre></div>
     <p>Studio changed hands 26 days ago. Check that you recognize the network before continuing.</p>
     <p>The site will learn your account ID, and your network’s ID and name.</p>
     <label><input type="checkbox"><span>Pay for your own data on docs.<wbr>studio.<wbr>ur.network</span></label>
-    <p class="sc-note"><b>Who pays</b> Your network, from its data balance.<br><b>How much</b> All traffic to and from this site while you’re connected. There is no limit. Close the page to stop it.<br><b>To whom</b> URnetwork, for carrying the traffic. Studio receives nothing.<br><b>How long</b> Each time you visit, until you end this permission in Connected apps, in the URnetwork app.</p>
+    <p class="sc-note">If you agree:<br><b>Who pays</b> Your network, from its data balance.<br><b>How much</b> All traffic to and from this site while you’re connected. There is no limit. Close the page to stop it.<br><b>To whom</b> URnetwork, for carrying the traffic. Studio receives nothing.<br><b>How long</b> Each time you visit, until you end this permission on ur.io, under Account › Connected apps.</p>
     <p class="sc-note">If you don’t agree, or your balance runs out, the site pays.</p>
     <button type="button" class="s-btn">Sign in</button> <button class="sc-cancel" type="button">Cancel</button>
     <output>Studio pays for your traffic.</output>
@@ -1801,11 +1801,11 @@ FAIL  3 of 20 runs</pre></div>
     <h3>Sign in to media.<wbr>studio.<wbr>ur.network</h3>
     <p>The site will learn your account ID, and your network’s ID and name.</p>
     <label><input type="checkbox"><span>Pay for your own data on media.<wbr>studio.<wbr>ur.network · Required</span></label>
-    <p class="sc-note"><b>Who pays</b> Your network, from its data balance.<br><b>How much</b> All traffic to and from this site while you’re connected. There is no limit. Close the page to stop it.<br><b>To whom</b> URnetwork, for carrying the traffic. Studio receives nothing.<br><b>How long</b> Each time you visit, until you end this permission in Connected apps, in the URnetwork app.</p>
+    <p class="sc-note">If you agree:<br><b>Who pays</b> Your network, from its data balance.<br><b>How much</b> All traffic to and from this site while you’re connected. There is no limit. Close the page to stop it.<br><b>To whom</b> URnetwork, for carrying the traffic. Studio receives nothing.<br><b>How long</b> Each time you visit, until you end this permission on ur.io, under Account › Connected apps.</p>
     <p class="sc-note">You need to agree to enter.</p>
     <button type="button" class="s-btn" disabled>Sign in and pay for my data</button> <button class="sc-cancel" type="button">Cancel</button>
-    <output data-consent-state>Agree to pay to continue.</output>
-    <details><summary>When your balance is empty</summary><p>Add data before entering this site.</p><span class="s-btn">Top up</span></details>
+    <output data-consent-state></output>
+    <details><summary>When your balance is empty</summary><p>You can agree and sign in now. The site opens once you add data.</p><span class="s-btn">Top up</span></details>
     <p><a href="ui-app.html#n6">Report this name</a></p>
   </article>
   <article class="sc-case" id="w-consent-off">
@@ -1830,8 +1830,8 @@ FAIL  3 of 20 runs</pre></div>
     const required = card.id === 'w-consent-required';
     const choice = () => {
       button.disabled = required && !box.checked;
-      result.textContent = button.disabled ? 'Agree to pay to continue.' :
-        box?.checked ? 'Sign in and pay for my data' : 'Studio pays for your traffic.';
+      result.textContent = button.disabled ? '' :
+        box?.checked ? 'Your data balance pays for your traffic.' : 'Studio pays for your traffic.';
     };
     choice();
     box?.addEventListener('change', choice);

@@ -174,7 +174,7 @@ Folded on 2026-12-17 (QD-1838) in commit 9e93d3600. See DESIGN.md, DESIGN-COMPUT
 
 ## 27. Peer identity, TLS sign-in and sharing programs
 
-Folded on 2026-12-17 (QD-1838) in commit 3c61757a5. See DESIGN.md, DESIGN-COMPUTE.md, CONNECT-HANDOFF.md and RECORD.md and [the MERGE tests](INTEGRATION.md#merge-1) in INTEGRATION.md §10.10. Since 2026-12-23 the consent page says who pays, how much, to whom and how long, and waits for Connected apps in every app (DESIGN-UI.md D-UI-108, taken under UI-115). <a id="merge-1"></a><a id="merge-2"></a><a id="merge-3"></a><a id="merge-4"></a><a id="merge-5"></a><a id="merge-6"></a><a id="merge-7"></a><a id="merge-8"></a><a id="merge-9"></a><a id="merge-10"></a><a id="merge-11"></a><a id="merge-12"></a><a id="merge-13"></a><a id="merge-14"></a><a id="merge-15"></a><a id="merge-16"></a><a id="merge-17"></a>
+Folded on 2026-12-17 (QD-1838) in commit 3c61757a5. See DESIGN.md, DESIGN-COMPUTE.md, CONNECT-HANDOFF.md and RECORD.md and [the MERGE tests](INTEGRATION.md#merge-1) in INTEGRATION.md §10.10. Since 2026-12-23 the consent page says who pays, how much, to whom and how long, and its payment part waits for Connected apps on ur.io (DESIGN-UI.md D-UI-108, taken under UI-115). <a id="merge-1"></a><a id="merge-2"></a><a id="merge-3"></a><a id="merge-4"></a><a id="merge-5"></a><a id="merge-6"></a><a id="merge-7"></a><a id="merge-8"></a><a id="merge-9"></a><a id="merge-10"></a><a id="merge-11"></a><a id="merge-12"></a><a id="merge-13"></a><a id="merge-14"></a><a id="merge-15"></a><a id="merge-16"></a><a id="merge-17"></a>
 
 ## 28. First-release choices for compute, mail and support
 
