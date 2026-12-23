@@ -67,12 +67,14 @@ func runTestUrProcess(version string, args []string) int {
 	return cli.main(ctx, args)
 }
 
-// What the served api says of itself on its first line of stdout: where it is, and one signed-in device of a network.
+// What the served api says of itself on its first line of stdout: where it is, and one signed-in device of each of two
+// members of a team.
 type testUrApiAnswer struct {
-	Url         string     `json:"url"`
-	NetworkId   sidecar.Id `json:"network_id"`
-	ClientId    sidecar.Id `json:"client_id"`
-	ByClientJwt string     `json:"by_client_jwt"`
+	Url              string     `json:"url"`
+	NetworkId        sidecar.Id `json:"network_id"`
+	ClientId         sidecar.Id `json:"client_id"`
+	ByClientJwt      string     `json:"by_client_jwt"`
+	OtherByClientJwt string     `json:"other_by_client_jwt"`
 }
 
 // Serves sidecartest's api on a loopback port until stdin ends.
@@ -93,7 +95,8 @@ func serveTestUrApi() int {
 		settings.AuthOrigin = settings.Origin
 		api := sidecartest.NewFakeApi(context.Background(), clock, faults, nil, cluster, settings)
 		answer := &testUrApiAnswer{Url: settings.Origin, NetworkId: sidecar.NewId(), ClientId: sidecar.NewId()}
-		answer.ByClientJwt = api.DeviceToken(answer.NetworkId, answer.ClientId)
+		answer.ByClientJwt = api.MemberDeviceToken(answer.NetworkId, answer.ClientId, sidecar.NewId(), sidecar.NewId())
+		answer.OtherByClientJwt = api.MemberDeviceToken(answer.NetworkId, sidecar.NewId(), sidecar.NewId(), sidecar.NewId())
 		line, err := json.Marshal(answer)
 		if err != nil {
 			return err
