@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -92,8 +93,15 @@ func TestACompileWaitsForANewBasesPorts(t *testing.T) {
 			})
 		}
 		if at, ports := world.portsInForce(component, n); at != wantN || !slices.Equal(ports, want) {
-			t.Fatalf("%s: the state at %d opens the ports %v, want the one at %d and %v; compiled %+v after %v", what, at, ports, wantN, want,
-				component.Compiled(), world.events.list())
+			state := world.client.State()
+			acl, err := state.Acl()
+			if err != nil {
+				t.Fatal(err)
+			}
+			local := world.aclLocal.Value()
+			t.Fatalf("%s: the state at %d opens the ports %v, want the one at %d and %v; document %t, dial rules %+v, detail held %t of %+v; compiled with detail %t from %p of %p, waiting %t, after %v",
+				what, at, ports, wantN, want, acl.HasDocument(), acl.DialRules(AclSidecarSubject(world.peer.sidecarId), AclSidecarSubject(world.host.sidecarId), time.UnixMilli(state.TimeMs())),
+				bridgeDetailHeld(state, local), local, component.compiledWhole, component.compiledLocal, local, component.detailWaiting, world.events.list())
 		}
 	}
 	// a state names a sidecar that may dial only once its client is known
