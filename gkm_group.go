@@ -384,7 +384,7 @@ func (self *GkmGroupClient) formNewAgentRepos(ctx context.Context) {
 			self.logFlowError("form", err)
 			return
 		}
-		if self.wait(ctx, self.settings.AgentRepoFormWait) != nil {
+		if self.waitUntil(ctx, self.clock.Now().Add(self.settings.AgentRepoFormWait)) != nil {
 			return
 		}
 	}
