@@ -137,6 +137,10 @@ func (self *HarnessRemoteSession) publishManagement(ctx context.Context, cmd *Ha
 	if address == nil {
 		row, err := self.managedRow(ctx, agent)
 		if err != nil {
+			if self.down() {
+				// the link ended while it was asked, before the text went anywhere
+				err = &harnessRemoteUnsent{err: err}
+			}
 			return refused("the agent's name and run there", err)
 		}
 		to, err := client.managementAddress(ctx, link.grant.target, row.Name)

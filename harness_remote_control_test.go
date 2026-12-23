@@ -299,7 +299,7 @@ func TestHarnessRemoteControlActsOnEndedLink(t *testing.T) {
 
 	// While the host can't be dialed an act says so, and that nothing was sent; once it can, the act goes there.
 	view.link.host.lock.Lock()
-	open := view.link.host.open
+	ended, open := view.link.host.link, view.link.host.open
 	view.link.host.open = func(context.Context, string) (*HarnessRemoteSession, error) { return nil, errors.New("no route to it") }
 	view.link.host.lock.Unlock()
 	command := `{"agent":"` + reply.Agent + `","mode":"` + HarnessRpcPrompt + `","text":"Go on."}`
@@ -314,6 +314,10 @@ func TestHarnessRemoteControlActsOnEndedLink(t *testing.T) {
 	if err := view.link.Command(t.Context(), agentId, HarnessRpcPrompt, "Go on."); err == nil || errors.Is(err, ErrHarnessRemoteReconnecting) ||
 		!errors.Is(view.unsent(t.Context(), err), ErrHarnessRemoteReconnecting) {
 		t.Fatalf("an act whose own dial failed: %v", err)
+	}
+	var unsent *harnessRemoteUnsent
+	if _, err := ended.ManageAgent(t.Context(), agentId, HarnessRpcPrompt, "Go on."); !errors.As(err, &unsent) {
+		t.Fatalf("an act on a link that had ended: %v", err)
 	}
 	if lost := errors.New("the link ended before its answer"); view.unsent(t.Context(), lost) != lost {
 		t.Fatal("an act that may have been sent reads as unsent")
