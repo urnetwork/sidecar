@@ -1237,6 +1237,14 @@ Each has a recommended answer, drawn as recommended in the mockups. The decider 
 
 - **Send when approved (B1, B2, B9, B12, QD-2011, AN-58, AN-75).** Asked where a person opts in to mail that this device sends the moment they approve it, the owner chose "One switch, off at first (Recommended)": one switch, “Send when approved”, in the menu of the screen that writes a message, kept on this device, off at first, with the same choice beside Create address. The shared view controllers hold the switch and its rule, so every app has the same. Existing installs start with it off, since nobody was asked before. A sign-out removes the choice.
 
+### Owner decisions of 2026-12-23
+
+- **Keep running in the background (Settings, T18; DESIGN.md §18.4, owner decision 1098).** Asked whether the apps on Windows, Linux and Mac should offer a switch that keeps the sidecar running while the app is closed, the owner chose "A switch, off at first (Recommended)". Settings gets it in its System group, under "Launch URnetwork on system startup", with one line under it: "Scheduled programs and new mail don't wait for the app." On, the sidecar starts when the person signs in to the computer. Turning it off ends no running work. The app saves nothing itself: `SidecarDaemon` in package sdk says whether there is such a switch here, how it stands and why a change failed.
+  - *Drawn* while the snapshot's `background` is not empty. The App Store's app, a Flatpak, an AppImage, a phone and ur.io have none. It can't be pressed while no daemon is attached or a change is under way.
+  - *`own_ur`*: the person's own `ur` already keeps it running. It shows on, can't be pressed, and says "The ur you installed yourself keeps it running."
+  - *Errors*, in the line under the switch: `indexer`, "This computer is your network's indexer, so it has to keep running."; `failed`, "The setting couldn't be saved, so it didn't change. Try again."
+  - *Scheduling a program* (T18): under a first schedule, while the switch is off, the page may say "This runs only while URnetwork is open" with a link to the switch.
+
 ## Next
 
 1. Apply the changes listed under "What this changes in other documents": DESIGN-COMPUTE.md's in this repo, the site's in mmm, and DESIGN.md's through DESIGN.md's own track.

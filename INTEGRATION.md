@@ -2067,7 +2067,7 @@ parentheses.
 | [NOTICE-5](#notice-5) | Evidence and setup metrics identify no host | P0 | second pass, on M14 | stack (local metrics registry and scripted relay) |
 | [NOTICE-6](#notice-6) | The last daily row and the last operation govern cleanup | P0 | second pass, on M12a | stack (transactional ledger fixture and test clock) |
 | [NOTICE-7](#notice-7) | Removal, personal deletion and Team deletion have different effects | P0 | second pass, on M6 | stack (local Team and identity fixtures) |
-| [NOTICE-8](#notice-8) | The Android shell and forwarding have separate controls | P0 | second pass, on M6 | stack (scripted Android navigation and fake SDK) |
+| [NOTICE-8](#notice-8) | The Android shell and forwarding have separate controls | P0 | second pass, on M6 | stack (scripted navigation on each platform and fake SDK) |
 | [NOTICE-9](#notice-9) | An Android fill ends with the operating system request | P0 | second pass, on M9 | stack (test fill service and local vault) |
 | [NOTICE-10](#notice-10) | The support acknowledgment follows the whole signed version | P0 | second pass, on M13a | stack (two policy fixtures and a local composer) |
 | [NOTICE-11](#notice-11) | Mail links ask first and Trash remains reachable | P1 | second pass, on M9 | stack (scripted message viewer and local clock) |
@@ -2425,6 +2425,10 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-83 | Remove the negative score label | [TIER-20](#tier-20) |
 | UI-84 | Explain what compute credits buy | [TIER-18](#tier-18) |
 | UI-85 | Local and private model use cases | [TIER-20](#tier-20) |
+| UI-86 | One rule in every app for when the five tabs appear, and they stay while the server can't be reached | [NOTICE-8](#notice-8) |
+| UI-87 | Network, Earnings, Settings and Developer in the Account list, the same 11 rows on phones and desktops | [NOTICE-8](#notice-8) |
+| UI-88 | A guest account signs in first, and its purchase then goes on | [PAY-1](#pay-1) |
+| UI-89 | Windows, Linux and Mac use the desktop's own tighter list sizing | [NOTICE-8](#notice-8) |
 
 **DESIGN-E2E-COVERAGE, Community's storage and clouds.**
 
@@ -5816,7 +5820,7 @@ outside: a fake of OpenAI's API.
 ##### PAY-1. Buy credit, and see where it went
 
 *P0 · M12a; direct models at M12b, search at M13b, enclaves at M14 · stack; live (Stripe test mode, the App Store
-sandbox's test notice) · from CO-3, CO-22, CF-4, CO-118, CO-120*
+sandbox's test notice) · from CO-3, CO-22, CF-4, CO-118, CO-120, UI-88*
 
 A person buys compute in the store or on the web, uses models, agents and enclaves, and sees exactly where it went.
 
@@ -5837,7 +5841,8 @@ A person buys compute in the store or on the web, uses models, agents and enclav
   returned, and names only labels the device can resolve.
 
 **Also:** A purchase for a closed network. A chargeback reverses, suspends and lapses promotions. A charge settles
-across midnight and across a database failover. The Play phone offers the plan, never credits.
+across midnight and across a database failover. The Play phone offers the plan, never credits. A guest account buys a
+plan: it adds a sign-in first, and the same purchase then goes on and credits once (UI-88).
 
 *Uses* sdk: `Compute` (Balance, Tiers, StorePurchase, Subscribe, BuyCredits, Spend); CLI: `ur compute status`,
 `ur compute buy`, `ur compute spend`, `ur compute charges`, `ur compute statement`; MCP: `compute_spend`,
@@ -22506,13 +22511,16 @@ model that caches by itself.
 
 ##### NOTICE-8. The Android shell and forwarding have separate controls
 
-*P0 · second pass, on M6 · stack (scripted Android navigation and fake SDK) · from QD-1707, QD-1720*
+*P0 · second pass, on M6 · stack (scripted navigation on each platform and fake SDK) · from QD-1707, QD-1720, UI-86, UI-87, UI-89*
 
 **Who** — A person opening the app before setup, after setup and while forwarding is enabled.
 
 1. Start closed. Verify the four tabs and Feedback, no app Sidecar and no setup key or file. Only the debug fixture offers the manual switch.
 2. Change the SDK availability answer. Inspect the five titled tabs, the Account destinations and honest unavailable states. No screen switch enables forwarding.
 3. After the device prerequisites are present, close the app gate on a configured device. Keep its forwarding state subject to the SDK’s independent switch.
+4. Run steps 1 and 2 on Windows, Linux, Apple and ur.io/app, each with the tabs it has today. Once open, restart with the server out of reach: the five tabs stay, each section says that it is offline, and what is saved on the device opens. A no hides them at once, and signing out forgets the yes (UI-86).
+5. Open Account in every app. Phones and desktops list the same 11 rows, with Network, Earnings, Settings and Developer below the account’s own (UI-87).
+6. Resize the desktop window around 680 beside the tabs. List and page stand side by side from there, the page at least 400 wide, and one shows at a time below it. Rows are 48 high there and 56 on a phone, and both grow with the text size (UI-89).
 
 <a id="notice-9"></a>
 
