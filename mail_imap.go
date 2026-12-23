@@ -64,18 +64,25 @@ type MailImapServerSettings struct {
 	// rather than part of an answer: 65,536 and 4,096.
 	SearchHitMaxCount  int
 	SearchPageMaxCount int
+	// How many messages one FETCH reads at once, answered in their order still, and the most bytes those past the one it
+	// answers next may hold together: 8 and 1 MiB. A mail app takes a folder in ranges of hundreds, and one message at a
+	// time is a round trip to the mailbox's store each. At most one reads one at a time.
+	FetchAheadCount     int
+	FetchAheadByteCount int64
 }
 
 // The defaults, a fresh value each call.
 func DefaultMailImapServerSettings() *MailImapServerSettings {
 	return &MailImapServerSettings{
-		IdlePollInterval:   60 * time.Second,
-		CommandTimeout:     60 * time.Second,
-		ConnectionMaxCount: 64,
-		SearchMaxDepth:     32,
-		SearchTermMaxCount: 16,
-		SearchHitMaxCount:  64 * 1024,
-		SearchPageMaxCount: 4096,
+		IdlePollInterval:    60 * time.Second,
+		CommandTimeout:      60 * time.Second,
+		ConnectionMaxCount:  64,
+		SearchMaxDepth:      32,
+		SearchTermMaxCount:  16,
+		SearchHitMaxCount:   64 * 1024,
+		SearchPageMaxCount:  4096,
+		FetchAheadCount:     8,
+		FetchAheadByteCount: 1024 * 1024,
 	}
 }
 
@@ -260,7 +267,12 @@ func (self *MailImapServer) shutdown() {
 
 // A context for one command's store calls, ended at CommandTimeout or with the server.
 func (self *MailImapServer) commandContext() (context.Context, func()) {
-	ctx, cancel := context.WithCancel(self.ctx)
+	return self.commandContextOf(self.ctx)
+}
+
+// commandContext, ended with parent too.
+func (self *MailImapServer) commandContextOf(parent context.Context) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(parent)
 	stop := self.clock.AfterFunc(self.settings.CommandTimeout, cancel)
 	return ctx, func() {
 		stop()
