@@ -186,7 +186,7 @@ func (self *Sidecar) recordHeldHumanInput(ctx context.Context, agentId Id, input
 		if err != nil {
 			return err
 		}
-		if _, err := runs.Get(input.RunId); errors.Is(err, ErrRunUnknown) {
+		if _, err := runs.Get(input.RunId); errors.Is(err, ErrSidecarStoreAbsent) {
 			return nil
 		} else if err != nil {
 			return err
