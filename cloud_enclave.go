@@ -40,19 +40,17 @@
 // (Admitted), SealSettings and SendSettings over the Sidecar's dispatcher, then DesignateIndexer. The guest's half is
 // enclave_guest_cloud.go, and the data disk's mount enclave_datadisk.go.
 //
-// Held, each failing closed: Google Cloud's launch endorsement and Shielded vTPM path and AWS's VLEK chain (cloud-attest),
-// without which the policy lists no such profile, NewBootstrap and the verifier refuse; and cmd_enclave.go's resize
-// and remove through the kept credential. The restart, the next incarnation on the same VM and data disk, is
+// Where CloudEnclaveSettings.Release gives this device a source of the release's signed files, they hold the measurement
+// beside the policy (cloud_enclave_release.go). Google Cloud's SEV-SNP machines pass on no other terms, since their
+// report covers Google's firmware alone and the Shielded VM's vTPM quotes the image.
+//
+// Held, each failing closed: that source, which no build has until a release publishes its enclave measurements and both
+// release keys are pinned, so in production no enclave is made on those machines (checkMachine); and cmd_enclave.go's
+// resize and remove through the kept credential. The restart, the next incarnation on the same VM and data disk, is
 // cloud_enclave_restart.go.
 //
 // Every limit is a CloudEnclaveSettings field (QD-702), which CloudSettings.Enclave carries. Safe for concurrent use:
 // everything is read per call.
-//
-// Where CloudEnclaveSettings.Release gives this device a source of the release's signed files, they hold the measurement
-// beside the policy (cloud_enclave_release.go). Google Cloud's SEV-SNP machines pass on no other terms, since their
-// report covers Google's firmware alone and the Shielded VM's vTPM quotes the image. No build has a source until a
-// release publishes its enclave measurements and both release keys are pinned, so in production NewBootstrap refuses an
-// image the policy pins for those machines alone.
 
 package sidecar
 
@@ -108,6 +106,10 @@ type CloudEnclaveSettings struct {
 	// How long the device waits for the answer before it deletes the VM. 15 minutes, the invite's own life, past
 	// which the VM could not have enrolled either.
 	EvidenceWaitTimeout time.Duration
+	// How often the sealed settings go again to an admitted incarnation that has not taken them. 2 s.
+	SettingsSendInterval time.Duration
+	// How long they go again before the create fails. 5 minutes, half the wizard's own time for the step.
+	SettingsSendTimeout time.Duration
 	// Where a release's signed files for its cloud images are read (cloud_enclave_release.go). Nil, the default and
 	// every build's: the evidence is checked against the policy alone, and Google Cloud's SEV-SNP machines hold no
 	// enclave.
@@ -126,6 +128,8 @@ func DefaultCloudEnclaveSettings() *CloudEnclaveSettings {
 		AwsEvidence:          defaultAwsCloudEnclaveEvidenceSettings(),
 		EvidencePollInterval: 5 * time.Second,
 		EvidenceWaitTimeout:  15 * time.Minute,
+		SettingsSendInterval: 2 * time.Second,
+		SettingsSendTimeout:  5 * time.Minute,
 		GcpRegionPlaces: map[string]CloudRegionPlace{
 			"us-central1": {Country: "US"}, "europe-west3": {Country: "DE", Eea: true},
 			"europe-west4": {Country: "NL", Eea: true}, "asia-southeast1": {Country: "SG"},
@@ -671,8 +675,7 @@ func (self *CloudEnclaveProvider) NewBootstrap(args *CloudEnclaveBootstrapArgs) 
 		return nil, nil, fmt.Errorf("%w: %w", ErrCloudEnclaveInvalid, err)
 	}
 	if image.ShieldedVm && self.settings.Release == nil {
-		// Google's SEV-SNP machines alone run it, and their evidence passes only beside the release's signed measurements
-		return nil, nil, cloudRefusal(CloudCodeEvidence, "this device has no signed measurements of the enclave image on Google Cloud's AMD machines, which their evidence is checked by")
+		return nil, nil, cloudReleaseSourceRefusal()
 	}
 	nonce, err := self.args.Verifier.Nonce()
 	if err != nil {

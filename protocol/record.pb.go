@@ -3877,7 +3877,7 @@ type ReachReceipt struct {
 	Peers             [][]byte `protobuf:"bytes,7,rep,name=peers,proto3" json:"peers,omitempty"`
 	StreamCount       uint64   `protobuf:"varint,8,opt,name=stream_count,json=streamCount,proto3" json:"stream_count,omitempty"`
 	ByteCount         uint64   `protobuf:"varint,9,opt,name=byte_count,json=byteCount,proto3" json:"byte_count,omitempty"`
-	Relays            []string `protobuf:"bytes,10,rep,name=relays,proto3" json:"relays,omitempty"`                           // host, IP and operator of each relay or edge in the path
+	Relays            []string `protobuf:"bytes,10,rep,name=relays,proto3" json:"relays,omitempty"`                           // host, IP and operator of each relay the endpoint proved, mail's alone; empty: none known
 	ServerName        string   `protobuf:"bytes,11,opt,name=server_name,json=serverName,proto3" json:"server_name,omitempty"` // the name the visitor asked for, the TLS SNI, which only the TLS
 	// front's publish receipts set (§13.7; QD-850); never a relay
 	// kind 7 ssh alone, one receipt a session, never coalesced (DESIGN-COMPUTE §12.7; compute-plan-enc-readings (3)):
@@ -6148,7 +6148,7 @@ type ErasureBody struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	ErasureId       []byte                 `protobuf:"bytes,1,opt,name=erasure_id,json=erasureId,proto3" json:"erasure_id,omitempty"`                   // §11.12's id; its ERASE and CLOSURE notes name it
 	EntryIds        [][]byte               `protobuf:"bytes,2,rep,name=entry_ids,json=entryIds,proto3" json:"entry_ids,omitempty"`                      // <= 1,024; a larger erasure writes several
-	Reason          uint32                 `protobuf:"varint,3,opt,name=reason,proto3" json:"reason,omitempty"`                                         // 1 person, 2 retention, 3 moderation, 4 revocation
+	Reason          uint32                 `protobuf:"varint,3,opt,name=reason,proto3" json:"reason,omitempty"`                                         // 1 person, 2 retention, 3 moderation, 4 revocation, 5 redaction
 	RequestId       []byte                 `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`                   // reason 4: the DirectoryErasureRequest
 	AnnouncementIds [][]byte               `protobuf:"bytes,5,rep,name=announcement_ids,json=announcementIds,proto3" json:"announcement_ids,omitempty"` // reason 3 (QD-1148): the 16 B announcement ids a moderation took off a
 	unknownFields   protoimpl.UnknownFields
@@ -10309,13 +10309,15 @@ func (x *RedactionPosting) GetField() string {
 }
 
 type RedactedBody struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Original      *ContentRef            `protobuf:"bytes,1,opt,name=original,proto3" json:"original,omitempty"`
-	OriginalKind  uint32                 `protobuf:"varint,2,opt,name=original_kind,json=originalKind,proto3" json:"original_kind,omitempty"`
-	Body          []byte                 `protobuf:"bytes,3,opt,name=body,proto3" json:"body,omitempty"`                            // rewritten body of original_kind
-	ErasureId     []byte                 `protobuf:"bytes,4,opt,name=erasure_id,json=erasureId,proto3" json:"erasure_id,omitempty"` // the following reason-5 erasure
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	Original         *ContentRef            `protobuf:"bytes,1,opt,name=original,proto3" json:"original,omitempty"`
+	OriginalKind     uint32                 `protobuf:"varint,2,opt,name=original_kind,json=originalKind,proto3" json:"original_kind,omitempty"`
+	Body             []byte                 `protobuf:"bytes,3,opt,name=body,proto3" json:"body,omitempty"`                                                  // rewritten body of original_kind
+	ErasureId        []byte                 `protobuf:"bytes,4,opt,name=erasure_id,json=erasureId,proto3" json:"erasure_id,omitempty"`                       // the following reason-5 erasure
+	First            *ContentRef            `protobuf:"bytes,5,opt,name=first,proto3" json:"first,omitempty"`                                                // the first entry, where original is itself a replacement
+	ReasoningDropped bool                   `protobuf:"varint,6,opt,name=reasoning_dropped,json=reasoningDropped,proto3" json:"reasoning_dropped,omitempty"` // a provider's encrypted reasoning went from the body as well
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *RedactedBody) Reset() {
@@ -10374,6 +10376,20 @@ func (x *RedactedBody) GetErasureId() []byte {
 		return x.ErasureId
 	}
 	return nil
+}
+
+func (x *RedactedBody) GetFirst() *ContentRef {
+	if x != nil {
+		return x.First
+	}
+	return nil
+}
+
+func (x *RedactedBody) GetReasoningDropped() bool {
+	if x != nil {
+		return x.ReasoningDropped
+	}
+	return false
 }
 
 type RedactionConfirmBody struct {
@@ -10437,13 +10453,14 @@ func (x *RedactionConfirmBody) GetSweeps() []*RedactionSweep {
 }
 
 type RedactionSweep struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	DecisionId    []byte                 `protobuf:"bytes,1,opt,name=decision_id,json=decisionId,proto3" json:"decision_id,omitempty"`  // the redaction entry
-	ConfirmIds    [][]byte               `protobuf:"bytes,2,rep,name=confirm_ids,json=confirmIds,proto3" json:"confirm_ids,omitempty"`  // <= 256 holders' confirmations of it that the sweep read past
-	ErasureIds    [][]byte               `protobuf:"bytes,3,rep,name=erasure_ids,json=erasureIds,proto3" json:"erasure_ids,omitempty"`  // <= 256 the erasures it made
-	PlaceCount    uint32                 `protobuf:"varint,4,opt,name=place_count,json=placeCount,proto3" json:"place_count,omitempty"` // the entries it rewrote
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	DecisionId     []byte                 `protobuf:"bytes,1,opt,name=decision_id,json=decisionId,proto3" json:"decision_id,omitempty"`              // the redaction entry
+	ConfirmIds     [][]byte               `protobuf:"bytes,2,rep,name=confirm_ids,json=confirmIds,proto3" json:"confirm_ids,omitempty"`              // <= 256 holders' confirmations of it that the sweep read past
+	ErasureIds     [][]byte               `protobuf:"bytes,3,rep,name=erasure_ids,json=erasureIds,proto3" json:"erasure_ids,omitempty"`              // <= 256 the erasures it made
+	PlaceCount     uint32                 `protobuf:"varint,4,opt,name=place_count,json=placeCount,proto3" json:"place_count,omitempty"`             // the entries it rewrote
+	ReasoningCount uint32                 `protobuf:"varint,5,opt,name=reasoning_count,json=reasoningCount,proto3" json:"reasoning_count,omitempty"` // the entries of their runs that encrypted reasoning went from
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *RedactionSweep) Reset() {
@@ -10500,6 +10517,13 @@ func (x *RedactionSweep) GetErasureIds() [][]byte {
 func (x *RedactionSweep) GetPlaceCount() uint32 {
 	if x != nil {
 		return x.PlaceCount
+	}
+	return 0
+}
+
+func (x *RedactionSweep) GetReasoningCount() uint32 {
+	if x != nil {
+		return x.ReasoningCount
 	}
 	return 0
 }
@@ -11518,18 +11542,20 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\bpostings\x18\x10 \x03(\v2#.urnetwork.sidecar.RedactionPostingR\bpostings\"C\n" +
 	"\x10RedactionPosting\x12\x19\n" +
 	"\bentry_id\x18\x01 \x01(\fR\aentryId\x12\x14\n" +
-	"\x05field\x18\x02 \x01(\tR\x05field\"\xa1\x01\n" +
+	"\x05field\x18\x02 \x01(\tR\x05field\"\x83\x02\n" +
 	"\fRedactedBody\x129\n" +
 	"\boriginal\x18\x01 \x01(\v2\x1d.urnetwork.sidecar.ContentRefR\boriginal\x12#\n" +
 	"\roriginal_kind\x18\x02 \x01(\rR\foriginalKind\x12\x12\n" +
 	"\x04body\x18\x03 \x01(\fR\x04body\x12\x1d\n" +
 	"\n" +
-	"erasure_id\x18\x04 \x01(\fR\terasureId\"\x95\x01\n" +
+	"erasure_id\x18\x04 \x01(\fR\terasureId\x123\n" +
+	"\x05first\x18\x05 \x01(\v2\x1d.urnetwork.sidecar.ContentRefR\x05first\x12+\n" +
+	"\x11reasoning_dropped\x18\x06 \x01(\bR\x10reasoningDropped\"\x95\x01\n" +
 	"\x14RedactionConfirmBody\x12!\n" +
 	"\fdecision_ids\x18\x01 \x03(\fR\vdecisionIds\x12\x1f\n" +
 	"\verasure_ids\x18\x02 \x03(\fR\n" +
 	"erasureIds\x129\n" +
-	"\x06sweeps\x18\x03 \x03(\v2!.urnetwork.sidecar.RedactionSweepR\x06sweeps\"\x94\x01\n" +
+	"\x06sweeps\x18\x03 \x03(\v2!.urnetwork.sidecar.RedactionSweepR\x06sweeps\"\xbd\x01\n" +
 	"\x0eRedactionSweep\x12\x1f\n" +
 	"\vdecision_id\x18\x01 \x01(\fR\n" +
 	"decisionId\x12\x1f\n" +
@@ -11538,7 +11564,8 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\verasure_ids\x18\x03 \x03(\fR\n" +
 	"erasureIds\x12\x1f\n" +
 	"\vplace_count\x18\x04 \x01(\rR\n" +
-	"placeCount*\x89\n" +
+	"placeCount\x12'\n" +
+	"\x0freasoning_count\x18\x05 \x01(\rR\x0ereasoningCount*\x89\n" +
 	"\n" +
 	"\x11SidecarActionKind\x12#\n" +
 	"\x1fSIDECAR_ACTION_KIND_UNSPECIFIED\x10\x00\x12\x1f\n" +
@@ -11819,12 +11846,13 @@ var file_protocol_record_proto_depIdxs = []int32{
 	7,   // 65: urnetwork.sidecar.RedactionBody.replaces:type_name -> urnetwork.sidecar.ContentRef
 	101, // 66: urnetwork.sidecar.RedactionBody.postings:type_name -> urnetwork.sidecar.RedactionPosting
 	7,   // 67: urnetwork.sidecar.RedactedBody.original:type_name -> urnetwork.sidecar.ContentRef
-	104, // 68: urnetwork.sidecar.RedactionConfirmBody.sweeps:type_name -> urnetwork.sidecar.RedactionSweep
-	69,  // [69:69] is the sub-list for method output_type
-	69,  // [69:69] is the sub-list for method input_type
-	69,  // [69:69] is the sub-list for extension type_name
-	69,  // [69:69] is the sub-list for extension extendee
-	0,   // [0:69] is the sub-list for field type_name
+	7,   // 68: urnetwork.sidecar.RedactedBody.first:type_name -> urnetwork.sidecar.ContentRef
+	104, // 69: urnetwork.sidecar.RedactionConfirmBody.sweeps:type_name -> urnetwork.sidecar.RedactionSweep
+	70,  // [70:70] is the sub-list for method output_type
+	70,  // [70:70] is the sub-list for method input_type
+	70,  // [70:70] is the sub-list for extension type_name
+	70,  // [70:70] is the sub-list for extension extendee
+	0,   // [0:70] is the sub-list for field type_name
 }
 
 func init() { file_protocol_record_proto_init() }

@@ -161,7 +161,8 @@ func searchNoIndexScan(ctx context.Context, args *searchScanArgs) (*searchScanRe
 			documents = append(append(documents, document), document.Folded...)
 		}
 		for _, document := range documents {
-			if args.admit != nil && !args.admit(document) {
+			// a position that holds no document, an erased entry's or one no search takes, is passed and gives no hit
+			if document == nil || args.admit != nil && !args.admit(document) {
 				continue
 			}
 			hits, err := searchScanOne(ctx, confirmer, document)

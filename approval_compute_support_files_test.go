@@ -74,6 +74,8 @@ func TestSupportFilesAreApprovedWhereEachIsShown(t *testing.T) {
 	identity := world.sidecar.currentIdentity()
 	request := world.put(identity.SidecarId, testSupportFilesAction(t, files), "")
 	key, keyId := addTestPresenceKey(t, world.authority)
+	// this device's member registered it, as an own request's approval takes
+	world.authority.liveKeys[len(world.authority.liveKeys)-1].MemberId = world.memberId.Bytes()
 	seen := []byte{}
 	decide := func(decision *SidecarRequestDecision) error {
 		return world.approver.Decide(t.Context(), request.ApprovalId(), decision, SidecarActConfirmed, testPresenceCheck(t, key, keyId, &seen))

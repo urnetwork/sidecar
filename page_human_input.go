@@ -228,10 +228,11 @@ func (self *pageHumanInputHost) Prompt(ctx context.Context, request *HumanInputR
 		return nil, ErrHumanInputUnavailable
 	}
 	defer func() { <-page.slot }()
+	// the call checks a signed answer after this returned (humanInputDevice.Verify), so only a prompt with no answer ends
+	// this context here: otherwise the call does, or the page's end
 	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
 	stop := context.AfterFunc(page.ctx, cancel)
-	defer stop()
+	context.AfterFunc(ctx, func() { stop() })
 	prompt := &pageHumanInputPrompt{ctx: ctx, answers: make(chan *HumanInputAnswer, 1), steps: make(chan pageHumanInputStep, 1),
 		ended: make(chan struct{})}
 	page.setActive(prompt)
@@ -240,7 +241,12 @@ func (self *pageHumanInputHost) Prompt(ctx context.Context, request *HumanInputR
 		page.setActive(nil)
 		page.post()
 	}()
-	return self.device.Prompt(ctx, request)
+	answer, err := self.device.Prompt(ctx, request)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	return answer, nil
 }
 
 // The device's own check of its own signature.
@@ -412,7 +418,7 @@ func (self *PageHumanInput) viewWithLock() *PageHumanInputView {
 	}
 	for _, field := range request.Fields {
 		view.Dialog.Fields = append(view.Dialog.Fields, PageHumanInputField{Kind: field.Kind, Label: ApprovalPrintable(field.Label),
-			Saved: field.Saved, CanUseForRun: !field.Saved && field.Kind != "code", CanSave: request.CanSave(field)})
+			Saved: field.Saved, CanUseForRun: request.CanUseForRun(field), CanSave: request.CanSave(field)})
 	}
 	return view
 }

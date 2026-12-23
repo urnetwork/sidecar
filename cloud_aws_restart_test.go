@@ -6,6 +6,7 @@
 package sidecar_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -153,8 +154,8 @@ func TestCloudAwsRestartGivesTheVmItsNextBootValues(t *testing.T) {
 	aws.SetStopReads(2)
 	device := newCloudAwsTestDevice(t, aws, clock, true)
 	restarter := device.adapter.(sidecar.CloudVmRestarter)
-	resources := device.createStackOf(t, aws, sidecar.CloudKindAgentsEnclave, "ur-authkey-synthetic-first", []byte("the first B"), []byte("the first nonce"))
-	boot := &sidecar.CloudVmBoot{Bootstrap: []byte("the second B\xff"), Nonce: []byte("the second nonce"), Invite: "ur-authkey-synthetic-second"}
+	resources := device.createStackOf(t, aws, sidecar.CloudKindAgentsEnclave, "ur-authkey-synthetic-first", []byte("the first B"), bytes.Repeat([]byte{0x5a}, 32))
+	boot := &sidecar.CloudVmBoot{Bootstrap: []byte("the second B\xff"), Nonce: bytes.Repeat([]byte{0xa5}, 32), Invite: "ur-authkey-synthetic-second"}
 	before := len(aws.Calls())
 	if err := restarter.RestartVm(t.Context(), resources, boot); err != nil {
 		t.Fatal(err)

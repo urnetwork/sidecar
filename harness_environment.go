@@ -78,6 +78,14 @@ func (self *harnessAgent) enclaveCheck(ctx context.Context, command string, synt
 // Check the original attempt authority immediately before dispatch, after
 // any wait for local capacity. Capacity alone cannot authorize a command.
 func (self *harnessAgent) enclaveCheckWhen(ctx context.Context, command string, syntax bool, allowed func(context.Context) bool) (*harnessBashResult, error) {
+	self.stateLock.Lock()
+	directory := self.enclaveDir
+	self.stateLock.Unlock()
+	return self.enclaveCheckIn(ctx, directory, command, syntax, allowed)
+}
+
+// The same in a named folder of the container, wherever the agent's next command runs.
+func (self *harnessAgent) enclaveCheckIn(ctx context.Context, directory, command string, syntax bool, allowed func(context.Context) bool) (*harnessBashResult, error) {
 	tool := func() *harnessBashTool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -95,40 +103,52 @@ func (self *harnessAgent) enclaveCheckWhen(ctx context.Context, command string, 
 	call.agent = self
 	call.commandSyntax = syntax
 	call.opening = ctx.Value(harnessOpeningKey{}) != nil
-	self.stateLock.Lock()
-	call.enclaveDir = self.enclaveDir
-	self.stateLock.Unlock()
+	call.enclaveDir = directory
 	data, err := json.Marshal(map[string]string{"command": command})
 	if err != nil {
 		return nil, err
 	}
-	if ctx.Value(harnessCheckoutSaveKey{}) == nil && self.harness.hostPool() != nil {
-		lease, err := self.localLease(ctx, harnessHostWork{kind: "enclave check", shell: true, threads: 1, rank: harnessHostCheck,
+	run := func(ctx context.Context) (*harnessBashResult, error) {
+		if allowed != nil && !allowed(ctx) {
+			return nil, ErrSessionClaimUnavailable
+		}
+		result, err := tool.Execute(harnessCallContext(ctx, call), "", data, nil)
+		if err != nil {
+			return nil, err
+		}
+		var output harnessBashResult
+		if err := json.Unmarshal(result.Details, &output); err != nil {
+			return nil, err
+		}
+		return &output, nil
+	}
+	if ctx.Value(harnessCheckoutSaveKey{}) != nil || self.harness.hostPool() == nil {
+		return run(ctx)
+	}
+	// a helper's test gives its cores back to the first pass, and runs again once there is room (§35.18)
+	restartable := syntax && self.spec != nil && self.spec.helps
+	for {
+		lease, err := self.localLease(ctx, harnessHostWork{kind: "enclave check", shell: true, threads: 1, rank: harnessHostCheck, restartable: restartable,
 			on: HarnessWait{Cause: HarnessWaitHost, Holds: HarnessWaitHoldsAgent, On: "enclave check"}})
 		if err != nil {
 			return nil, err
 		}
-		defer lease.completed(false)
-		ctx = lease.ctx
+		if lease == nil {
+			return run(ctx)
+		}
+		output, err := run(lease.ctx)
+		stopped := lease.interrupted()
+		lease.completed(false)
+		if !restartable || !stopped || ctx.Err() != nil {
+			return output, err
+		}
 	}
-	if allowed != nil && !allowed(ctx) {
-		return nil, ErrSessionClaimUnavailable
-	}
-	result, err := tool.Execute(harnessCallContext(ctx, call), "", data, nil)
-	if err != nil {
-		return nil, err
-	}
-	var output harnessBashResult
-	if err := json.Unmarshal(result.Details, &output); err != nil {
-		return nil, err
-	}
-	return &output, nil
 }
 
 // Inventory the selected repository once. A private run or limited tool
 // grant stays private, and never probes a local shell.
 func (self *harnessAgent) noteEnvironment(ctx context.Context, messages *[]*HarnessPiMessage) error {
-	if self.profile != HarnessProfileEnclave || self.environmentRead {
+	if self.profile != HarnessProfileEnclave || self.environmentRead || self.template.isMeasured() {
 		return nil
 	}
 	if !harnessHoldsRepository(self.harness.container) {
@@ -142,6 +162,10 @@ func (self *harnessAgent) noteEnvironment(ctx context.Context, messages *[]*Harn
 	if marker == "workspace" && self.enclaveDir == "" {
 		self.enterFolder(harnessAttemptSource)
 		marker, inventory, _ = strings.Cut(inventory, "\n")
+	}
+	if self.template != nil {
+		// the template's own checks name the suite, and the runner runs them
+		marker = ""
 	}
 	switch marker {
 	case "go":

@@ -57,6 +57,8 @@ const (
 	ThreadWhatAsk ThreadWhat = 3
 	// the redactor's question about a value it found (§37.7)
 	ThreadWhatRedacted ThreadWhat = 4
+	// a template's finding its agent left for the person, with yes or no (§41.11, §41.18)
+	ThreadWhatFinding ThreadWhat = 5
 
 	// uncommitted changes, staged or not, and untracked files git does not ignore
 	ThreadWhatUncommitted ThreadWhat = 10

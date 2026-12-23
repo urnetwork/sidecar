@@ -81,7 +81,7 @@ const (
 	daemonStorageRefusedExportHosted   = "a hosted network's store is URnetwork's: exporting it is not built"
 	daemonStorageRefusedExportHolder   = "only the device that holds an island's store exports it"
 	daemonStorageRefusedExportElse     = "an export of this network is running into another folder"
-	daemonStorageRefusedImportNotBuilt = "the export checked whole, but importing it as a migration source is not built yet"
+	daemonStorageRefusedImportNotBuilt = "the export checked whole, but bringing it back over the store this device uses is not built yet"
 )
 
 // storage.migrations's params.
@@ -94,6 +94,14 @@ type DaemonStorageFolderParams struct {
 	Network string `json:"network,omitempty"`
 	// An absolute directory of this host's.
 	Dir string `json:"dir"`
+}
+
+// storage.import's params: the folder the export is in, or the giving up of the store an earlier import brought back.
+type DaemonStorageImportParams struct {
+	Network string `json:"network,omitempty"`
+	// An absolute directory of this host's; "" with GiveUp.
+	Dir    string `json:"dir,omitempty"`
+	GiveUp bool   `json:"give_up,omitempty"`
 }
 
 // storage.migrate's params: a migration and its destination, or a clash and its answer.
@@ -257,8 +265,10 @@ type DaemonStorageImportCheck struct {
 // storage.import's reply: the check, and the refusal of what is not built (the file header). A refusal of the check
 // itself carries no check.
 type DaemonStorageImportReply struct {
-	Import  *DaemonStorageImportCheck `json:"import,omitempty"`
-	Refusal *DaemonStorageRefusal     `json:"refusal,omitempty"`
+	Import *DaemonStorageImportCheck `json:"import,omitempty"`
+	// What the store it brought back waits for (SidecarStorageState.Restored): the 12 words.
+	Restored string                `json:"restored,omitempty"`
+	Refusal  *DaemonStorageRefusal `json:"refusal,omitempty"`
 }
 
 // The storage jobs a daemon runs: each network's export, and each migration's act. Safe for concurrent use.
@@ -475,9 +485,12 @@ func DaemonStorageMigrateMethods(daemon *Daemon) []*DaemonMethod {
 			Network: true,
 			Confirm: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
-				params := &DaemonStorageFolderParams{}
+				params := &DaemonStorageImportParams{}
 				if err := decodeDaemonStorageParams(call, params); err != nil {
 					return nil, err
+				}
+				if params.GiveUp {
+					return jobs.giveUpImport(ctx, call.Sidecar, daemonStorageOrigin(call))
 				}
 				dir, err := daemonStorageDir(params.Dir)
 				if err != nil {
@@ -715,7 +728,9 @@ func (self *daemonStorageJobs) exportReply(networkId Id) *DaemonStorageExportRep
 	return &DaemonStorageExportReply{Export: &wire}
 }
 
-// storage.import: the export in dir checked whole, writing nothing; then the refusal of what is not built.
+// storage.import: the export in dir checked whole, writing nothing; then, on a device that keeps an island of its own,
+// the store of another log it holds restored beside that island (storage_restore.go), and else the refusal of what is
+// not built.
 func (self *daemonStorageJobs) checkImport(ctx context.Context, running *Sidecar, dir string, origin SidecarActOrigin) (*DaemonStorageImportReply, error) {
 	if origin != SidecarActConfirmed {
 		return nil, ErrSidecarActRefused
@@ -743,8 +758,31 @@ func (self *daemonStorageJobs) checkImport(ctx context.Context, running *Sidecar
 	if exportId, err := IdFromBytes(manifest.GetExportId()); err == nil {
 		check.ExportId = &exportId
 	}
-	return &DaemonStorageImportReply{
-		Import:  check,
-		Refusal: &DaemonStorageRefusal{Code: StorageRefusalRefused, Message: daemonStorageRefusedImportNotBuilt},
-	}, nil
+	if !offer.AnotherLog {
+		return &DaemonStorageImportReply{
+			Import:  check,
+			Refusal: &DaemonStorageRefusal{Code: StorageRefusalRefused, Message: daemonStorageRefusedImportNotBuilt},
+		}, nil
+	}
+	if err := running.StorageRestoreExport(ctx, offer, origin); err != nil {
+		if refusal := daemonStorageActRefusal(err); refusal != nil {
+			return &DaemonStorageImportReply{Import: check, Refusal: refusal}, nil
+		}
+		return nil, err
+	}
+	return &DaemonStorageImportReply{Import: check, Restored: running.StorageStatus().Restored}, nil
+}
+
+// storage.import with give_up: the store an earlier import brought back is deleted, its export untouched.
+func (self *daemonStorageJobs) giveUpImport(ctx context.Context, running *Sidecar, origin SidecarActOrigin) (*DaemonStorageImportReply, error) {
+	if origin != SidecarActConfirmed {
+		return nil, ErrSidecarActRefused
+	}
+	if err := running.StorageRestoreGiveUp(ctx, origin); err != nil {
+		if refusal := daemonStorageActRefusal(err); refusal != nil {
+			return &DaemonStorageImportReply{Refusal: refusal}, nil
+		}
+		return nil, err
+	}
+	return &DaemonStorageImportReply{}, nil
 }

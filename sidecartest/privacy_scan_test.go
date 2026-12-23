@@ -7,6 +7,7 @@ import (
 	"compress/zlib"
 	"encoding/base32"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -291,6 +292,34 @@ func TestScanFindsNothingInRandomBytes(t *testing.T) {
 	}})
 	if findings := capture.Scan(); len(findings) != 0 {
 		t.Errorf("%v", findings)
+	}
+}
+
+// The prefilter stays sparse however many patterns it holds, so most offsets cost no lookup, and passes each of them. The
+// keys of a repo of 120,000 files once left nearly every bit of it set, and a scan of a small world took four minutes.
+func TestPrefilterStaysSparseOverManyPatterns(t *testing.T) {
+	random := rand.New(rand.NewChaCha8([32]byte{0x7f}))
+	for _, count := range []int{0, 1, 1000, 200_000} {
+		patterns := make([]*privacyPattern, count)
+		for index := range patterns {
+			patterns[index] = &privacyPattern{body: binary.LittleEndian.AppendUint64(nil, random.Uint64())}
+		}
+		prefilter := newPrivacyPrefilter(patterns)
+		for _, pattern := range patterns {
+			if !prefilter.mayHold(binary.LittleEndian.Uint64(pattern.body)) {
+				t.Fatalf("a prefilter of %d patterns leaves one of them out", count)
+			}
+		}
+		const probeCount = 100_000
+		passed := 0
+		for range probeCount {
+			if prefilter.mayHold(random.Uint64()) {
+				passed++
+			}
+		}
+		if probeCount/16 < passed {
+			t.Errorf("a prefilter of %d patterns passes %d of %d offsets that hold none", count, passed, probeCount)
+		}
 	}
 }
 

@@ -635,6 +635,7 @@ func (self *SidecarApi) PostConfigDelta(ctx context.Context, signed []byte) (*br
 		bearer:    true,
 	}, &sidecarConfigDeltaWire{Signed: signed}, reply)
 	if err != nil {
+		self.noteHostedLogStopped(err)
 		return nil, err
 	}
 	if reply.N == 0 || len(reply.Chain) != 32 {

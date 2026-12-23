@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The folder an export is written to and an import reads (D-EVS-79; §11.13.1's export): three calls over names, which
 // the sdk adapts to what a phone hands an app (a document tree, a security-scoped folder), and NewStorageDirFolder

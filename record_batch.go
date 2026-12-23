@@ -339,8 +339,12 @@ func (self *recordWriter) run(ctx context.Context, tend func(ctx context.Context
 				self.log.Infof("[record]the spool is not drained: %s", err)
 			}
 		}
-		if err := self.pump(ctx, false); err != nil && self.log.V(1).Enabled() {
-			self.log.Infof("[record]a push did not commit: %s", err)
+		if err := self.pump(ctx, false); err != nil {
+			// its entries stay in the journal's queue, in order and never evicted, until the store can be reached
+			noteStoreWait(self.log, self.clock)
+			if self.log.V(1).Enabled() {
+				self.log.Infof("[record]a push did not commit: %s", err)
+			}
 		}
 		if ctx.Err() != nil {
 			// a writer that ended as the pass ran asks the clock for nothing

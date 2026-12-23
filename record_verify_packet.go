@@ -131,6 +131,10 @@ type RecordVerifyEntry struct {
 	Automatic    bool
 	AutoDeviceId Id
 	AutoModel    string
+	// An opened reach receipt's relays as its endpoint proved them (RecordReachRelays), and whether the receipt names
+	// none it proved, which a surface says as RecordReachNoRelayNote.
+	Relays       []string
+	NoRelayKnown bool
 	Failures     []string
 }
 
@@ -481,6 +485,15 @@ func VerifyRecordDisclosurePacket(packetBytes []byte, args *RecordVerifyArgs) (*
 				failEntry("entry %s: its %s is not read, so nothing of it is checked", reportEntry.EntryId, header.Kind())
 				continue
 			}
+		}
+		if header.Kind() == RecordKindReach && reportEntry.Opened && body.message != nil {
+			receipt := &protocol.ReachReceipt{}
+			if err := proto.Unmarshal(body.message, receipt); err != nil {
+				failEntry("entry %s: its receipt does not parse", reportEntry.EntryId)
+				continue
+			}
+			reportEntry.Relays = RecordReachRelays(receipt)
+			reportEntry.NoRelayKnown = len(reportEntry.Relays) == 0
 		}
 		if header.Kind() == RecordKindApproval && reportEntry.Opened {
 			if _, err := ParseStoredApprovalRequest(body.message); err != nil {
