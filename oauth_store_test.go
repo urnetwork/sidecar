@@ -33,6 +33,8 @@ type testConnectionRepos struct {
 	deleted []Id
 	// what each write answers in place of landing, nil to land; guarded by the world's stateLock
 	writeErr error
+	// runs before a write answers writeErr; nil for none
+	beforeFailure func()
 }
 
 func (self *testConnectionRepos) createRepo(ctx context.Context, memberId Id, confirmed bool) (Id, error) {
@@ -45,6 +47,9 @@ func (self *testConnectionRepos) createRepo(ctx context.Context, memberId Id, co
 }
 
 func (self *testConnectionRepos) deleteRepo(ctx context.Context, repoId Id) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	self.world.stateLock.Lock()
 	defer self.world.stateLock.Unlock()
 	repo := self.world.repos[repoId]
@@ -68,6 +73,9 @@ func (self *testConnectionRepos) write(ctx context.Context, repoId Id, writes []
 		return self.writeErr
 	}()
 	if writeErr != nil {
+		if self.beforeFailure != nil {
+			self.beforeFailure()
+		}
 		return writeErr
 	}
 	return self.testDeviceSealDevice.write(ctx, repoId, writes, head)
@@ -948,5 +956,87 @@ func TestConnectionSaveRefusals(t *testing.T) {
 		if len(device.repos.created) != 0 {
 			t.Errorf("%s made a repo for a refused save", device.id)
 		}
+	}
+}
+
+// A save once begun is finished, or undone, whoever leaves: a person who cancels, or an app whose connection ends, while
+// the record is written gets the whole connection; a write that fails then leaves no repo behind; and before the repo is
+// made, nothing is.
+func TestConnectionStoreSaveIsNeverHalf(t *testing.T) {
+	world, _, _, desktop := newTestConnectionWorld(t)
+	ctx, leave := context.WithCancel(t.Context())
+	world.beforeWrite = func(repoId Id, writer Id) { leave() }
+	entry, err := desktop.store.Save(ctx, testConnectionGoogleSave(t, "personal", []byte("a refresh token")))
+	if err != nil || ctx.Err() == nil {
+		t.Fatalf("a save its person left: %v", err)
+	}
+	if listed, err := desktop.store.List(t.Context()); err != nil || len(listed) != 1 || listed[0].RepoId != entry.RepoId {
+		t.Fatalf("after the save: %v %v", listed, err)
+	}
+
+	ctx, leave = context.WithCancel(t.Context())
+	failure := errors.New("the write failed")
+	world.beforeWrite = nil
+	desktop.repos.failWrites(failure)
+	desktop.repos.beforeFailure = leave
+	if _, err := desktop.store.Save(ctx, testConnectionGoogleSave(t, "work", []byte("a refresh token"))); !errors.Is(err, failure) || ctx.Err() == nil {
+		t.Fatalf("a save whose write failed after its person left: %v", err)
+	}
+	if created, deleted := desktop.repos.created, desktop.repos.deleted; len(created) != 2 || len(deleted) != 1 || deleted[0] != created[1] {
+		t.Fatalf("created %v, undone %v", created, deleted)
+	}
+
+	// left before it began
+	if _, err := desktop.store.Save(ctx, testConnectionGoogleSave(t, "late", []byte("a refresh token"))); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a save of a person who had left: %v", err)
+	}
+	if len(desktop.repos.created) != 2 {
+		t.Fatalf("a repo was made: %v", desktop.repos.created)
+	}
+}
+
+// A sign-in begun for one member is not saved for another: the device was signed in again while its page stood open.
+func TestConnectionStoreSaveHoldsToItsMember(t *testing.T) {
+	_, member, _, desktop := newTestConnectionWorld(t)
+	args := testConnectionGoogleSave(t, "personal", []byte("a refresh token"))
+	other := NewId()
+	args.MemberId = &other
+	if _, err := desktop.store.Save(t.Context(), args); !errors.Is(err, ErrSidecarOtherMember) {
+		t.Fatalf("a sign-in another member began: %v", err)
+	}
+	if len(desktop.repos.created) != 0 {
+		t.Fatal("a repo was made for it")
+	}
+	args.MemberId = &member
+	if _, err := desktop.store.Save(t.Context(), args); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The page a browser is sent to is on a host of the service's definition, over https on 443, wherever its endpoint was
+// read; any other makes no redirect, so no page and no open port.
+func TestConnectPageIsTheDefinitionsHost(t *testing.T) {
+	definition := testConnectionDefinition(t, "google")
+	flow := &ConnectFlow{connector: &Connector{settings: DefaultOauthSettings()}, definition: definition, request: &ConnectRequest{},
+		client: connectionClientFor(definition, DeviceSealPlatformDesktop)}
+	for _, page := range []string{
+		"https://signin.elsewhere.example/auth",
+		"http://" + definition.Hosts[0] + "/auth",
+		"https://" + definition.Hosts[0] + ":8443/auth",
+		"https://person@" + definition.Hosts[0] + "/auth",
+		"file:///etc/hosts",
+	} {
+		flow.endpoints = &ServiceEndpoints{Authorization: page}
+		if err := flow.makeRedirect(&ConnectArgs{}); !errors.Is(err, ErrServiceDefinition) || flow.loopback != nil || flow.authorize != "" {
+			t.Fatalf("%s: %v", page, err)
+		}
+	}
+	flow.endpoints = &ServiceEndpoints{Authorization: "https://" + definition.Hosts[0] + "/auth"}
+	if err := flow.makeRedirect(&ConnectArgs{}); err != nil || flow.loopback == nil {
+		t.Fatal(err)
+	}
+	defer flow.loopback.Close()
+	if !strings.HasPrefix(flow.AuthorizationUrl(), "https://"+definition.Hosts[0]+"/auth?") {
+		t.Fatalf("the page is %s", flow.AuthorizationUrl())
 	}
 }

@@ -690,6 +690,10 @@ const (
 	DaemonConnectionCodeDeclined     = "declined"
 	DaemonConnectionCodeExpired      = "expired"
 	DaemonConnectionCodeRedirect     = "redirect_refused"
+	// The app is signed in as another member than this device.
+	DaemonConnectionCodeOtherMember = "other_member"
+	// Another sign-in was begun while this one's page stood open, which ended it.
+	DaemonConnectionCodeReplaced = "replaced"
 )
 
 // connections.ls's params.
@@ -720,10 +724,16 @@ type DaemonConnectionDisconnectParams struct {
 
 // connections.connect.check's and connections.connect's params (DESIGN-COMPUTE §15.1's ur connect rows): a new
 // connection of a policy's service, or of a person's own definition by its issuer (desktops), or a sign-in again for a
-// connection by its label: a feature added, or the connection made usable on this device.
+// connection by its repo or its label: a feature added, the connection made usable on this device, or one that its
+// provider ended connected again.
 type DaemonConnectionConnectParams struct {
 	Network string         `json:"network,omitempty"`
 	Purpose ConnectPurpose `json:"purpose"`
+	// The member the app is signed in as: a device of another's is refused before anything is read or asked
+	// (other_member). A terminal names none.
+	ExpectedMemberId *Id `json:"expected_member_id,omitempty"`
+	// A sign-in again's connection, as connections.ls names it; none for the one of Label.
+	RepoId *Id `json:"repo_id,omitempty"`
 	// A new connection of a policy's service.
 	Service string `json:"service,omitempty"`
 	// A new connection: the features the person chose, none for all of the service's. Adding a feature: the one added.
@@ -821,6 +831,10 @@ func ConnectionRefusalCode(err error) string {
 		return DaemonConnectionCodeLabelTaken
 	case errors.Is(err, ErrConnectionService):
 		return DaemonConnectionCodeNoService
+	case errors.Is(err, ErrSidecarOtherMember):
+		return DaemonConnectionCodeOtherMember
+	case errors.Is(err, ErrConnectReplaced):
+		return DaemonConnectionCodeReplaced
 	case errors.Is(err, ErrConnectDeclined):
 		return DaemonConnectionCodeDeclined
 	case errors.Is(err, ErrConnectFlowExpired), errors.Is(err, ErrConnectFlowSpent):
