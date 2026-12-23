@@ -25,6 +25,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -205,7 +206,9 @@ type EvsListing struct {
 	RefId       Id
 	Path        string
 	HeadVersion uint64
-	Entries     []*EvsListEntry
+	// The head's chain, which a later read verifies the pushes since from (evs_touched.go).
+	headChain [sha256.Size]byte
+	Entries   []*EvsListEntry
 	// Set where the store's holder was away and the cache answered (evs_list_offline.go): the listing this device
 	// verified at HeadVersion, with its own waiting changes laid over it, and when it was listed (CachedAt). nil for
 	// the holder's own answer.
