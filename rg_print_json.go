@@ -67,13 +67,13 @@ type rgPrintJsonFile struct {
 	line []byte
 }
 
-// Starts a file's clock.
+// Starts a file's clock, the machine's own: the summary says how long the search took.
 func newRgPrintJsonFile(
 	ctx context.Context, args *rgArgs, compiled *rgCompiledPatterns, path string,
 	redact func([]byte) ([]byte, error), emit func([]byte, []byte) rgPrintLineDecision,
 ) *rgPrintJsonFile {
 	return &rgPrintJsonFile{
-		rgLineMatches: rgLineMatches{ctx: ctx, compiled: compiled}, path: path, lineNumbers: args.LineNumber, nullData: args.NullData, redact: redact, emit: emit, started: time.Now(),
+		rgLineMatches: rgLineMatches{ctx: ctx, compiled: compiled}, path: path, lineNumbers: args.LineNumber, nullData: args.NullData, redact: redact, emit: emit, started: RealClock{}.Now(),
 	}
 }
 
@@ -208,7 +208,7 @@ func (self *rgPrintJsonFile) finish(binaryAt int) {
 	if !self.began {
 		return
 	}
-	self.stats.elapsed = time.Since(self.started)
+	self.stats.elapsed = RealClock{}.Now().Sub(self.started)
 	self.stats.searchCount = 1
 	if self.stats.matchedLineCount != 0 {
 		self.stats.matchedSearchCount = 1

@@ -513,8 +513,8 @@ func (self *programImportRoomFiles) digestFile(name string, info fs.FileInfo, to
 		return err
 	}
 	digest := ProgramSha256(one.Sum(nil))
-	// a change within the clock's own step after the read would keep the key, so a fresh file is read again
-	if known && time.Since(info.ModTime()) > time.Minute {
+	// a change within the file system's own clock's step after the read would keep the key, so a fresh file is read again
+	if known && (RealClock{}).Now().Sub(info.ModTime()) > time.Minute {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.digests[name] = programImportFileDigest{key: key, digest: digest}

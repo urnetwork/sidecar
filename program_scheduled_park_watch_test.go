@@ -108,7 +108,8 @@ func TestScheduledPauseOutlivesItsSession(t *testing.T) {
 		"past the limit":   {short: 0, want: ErrProgramSchedulePausedTimeout},
 		"before the limit": {short: time.Minute, want: ErrProgramScheduledStopped},
 	} {
-		t.Run(name, func(t *testing.T) {
+		func() {
+			defer nameTestCase(t, name)()
 			parked := newTestScheduledPark(t)
 			_, claims, _ := testSessionClaimPair(t, parked.agent.run.Id())
 			lease, err := claims.acquire(t.Context(), parked.agent.run.Id())
@@ -126,6 +127,6 @@ func TestScheduledPauseOutlivesItsSession(t *testing.T) {
 			if _, reserves := parked.approval.gate.counts(); reserves != 0 || parked.approval.effect.count() != 0 {
 				t.Fatalf("the parked action ran, %d uses", reserves)
 			}
-		})
+		}()
 	}
 }

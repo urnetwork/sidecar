@@ -306,7 +306,7 @@ func TestHarnessRemoteManagementDialsAgain(t *testing.T) {
 		if opens != 2 {
 			t.Fatalf("dialed %d times before the interval", opens)
 		}
-		<-time.After(world.local.settings.RemoteHarnessProbeInterval)
+		<-RealClock{}.After(world.local.settings.RemoteHarnessProbeInterval)
 		synctest.Wait()
 		if err := act(); err != nil || opens != 3 {
 			t.Fatalf("an act after the scheduled dial: %v after %d dials", err, opens)

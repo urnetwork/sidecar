@@ -36,6 +36,8 @@ type testDaemonBridgeBackend struct {
 	grantId   []byte
 	live      bool
 	expiresAt time.Time
+	// what a route's read fails with, nil for none
+	routeErr error
 	// what was asked
 	forwards []*BridgeForwardRequest
 	origins  []*BridgeFileOrigin
@@ -119,6 +121,9 @@ func (self *testDaemonBridgeBackend) SetBlock(ctx context.Context, origin *Bridg
 func (self *testDaemonBridgeBackend) ForwardRoute(ctx context.Context, request *BridgeForwardRequest, grantId []byte) (*DaemonBridgeForwardRoute, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.routeErr != nil {
+		return nil, self.routeErr
+	}
 	return &DaemonBridgeForwardRoute{Address: netip.MustParseAddr("100.80.4.10"), Live: self.live, ExpiresAt: self.expiresAt}, nil
 }
 
@@ -371,6 +376,7 @@ func TestBridgeForwardStopsAtItsGrantsExpiry(t *testing.T) {
 }
 
 // A GrantRevoke closes the forward's listener: the reread the config's move asks for finds the grant not active.
+// One that cannot be judged yet, as while a new head's ports are being read, leaves the forward and its connection.
 // bridge.close of the grant's id files the revocation and ends the forwards it admitted; a forward under another
 // reread that still finds its grant stays.
 func TestBridgeForwardClosesWhenItsGrantIsRevoked(t *testing.T) {
@@ -382,6 +388,18 @@ func TestBridgeForwardClosesWhenItsGrantIsRevoked(t *testing.T) {
 		t.Fatal("a reread that finds the grant closed the forward")
 	}
 	world.bridges.GrantsChanged(NewId())
+	world.backend.set(func() { world.backend.live, world.backend.routeErr = false, ErrBridgeFileNoState })
+	world.bridges.GrantsChanged(world.networkId)
+	if len(world.bridges.Forwards(world.networkId)) != 1 {
+		t.Fatal("a reread that could not judge the grant closed the forward")
+	}
+	if _, err := conn.Write([]byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(conn, make([]byte, 1)); err != nil {
+		t.Fatalf("the connection ended with a reread that could not judge the grant: %v", err)
+	}
+	world.backend.set(func() { world.backend.live, world.backend.routeErr = true, nil })
 	reply, err := world.bridges.CloseId(context.Background(), world.networkId, nil, &BridgeFileOrigin{Act: SidecarActConfirmed},
 		&DaemonBridgeCloseParams{Id: "09090909"})
 	if err != nil || reply.GrantId != "09090909" || reply.ForwardClosed {

@@ -53,7 +53,7 @@ type storageWholeDown struct {
 // Opens both stores of a whole move down; with no source needed, only what the switch asks.
 func openStorageWholeDown(ctx context.Context, sidecar *Sidecar, source StorageStoreRef, destination StorageStoreRef, sourceNeeded bool) (*StorageMigrationWholeAccess, error) {
 	whole := &storageWholeDown{sidecar: sidecar, source: source, destination: destination}
-	access := &StorageMigrationWholeAccess{Switch: func(ctx context.Context) error { return sidecar.switchWholeStore(destination) }}
+	access := &StorageMigrationWholeAccess{Switch: func(ctx context.Context) error { return sidecar.switchWholeStore(ctx, destination) }}
 	if !sourceNeeded {
 		return access, nil
 	}

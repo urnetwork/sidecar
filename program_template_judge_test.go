@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -73,7 +74,8 @@ func TestTemplateReviewJudgesFinishedWork(t *testing.T) {
 		"failed after two checks": {mode: "retry", choice: "auto", verdicts: []*HarnessReview{fail, fail}, attempts: 3, judged: []int{2, 3}, failed: true, words: "Guardrails: didn't pass its independent review: 1 fixed, 0 left; checks pass"},
 		"turned off":              {mode: "clean", choice: "none", attempts: 1, words: "Guardrails: 1 fixed, 0 left; checks pass"},
 	} {
-		t.Run(name, func(t *testing.T) {
+		func() {
+			defer nameTestCase(t, name)()
 			result, work, err := runTemplateTestJudged(t, one.mode, one.choice, one.verdicts...)
 			if err != nil || result.attempts != one.attempts || len(work.requests) != one.attempts || result.tree["api/user.go"] != "fixed" || result.review.failed() != one.failed {
 				t.Fatalf("the run came to %+v after %d attempts: %v", result, len(work.requests), err)
@@ -99,7 +101,7 @@ func TestTemplateReviewJudgesFinishedWork(t *testing.T) {
 			if outcome.Words != one.words || (outcome.State == ProgramTemplateRunHeld) != one.failed || !one.failed && outcome.State != ProgramTemplateRunPassed {
 				t.Fatalf("its result is %s, %q", outcome.State, outcome.Words)
 			}
-		})
+		}()
 	}
 }
 
@@ -316,7 +318,8 @@ func TestTemplateSendAnywayIsThePersons(t *testing.T) {
 		}},
 		"nobody": {pause: 50 * time.Millisecond, want: errTemplateUnanswered},
 	} {
-		t.Run(name, func(t *testing.T) {
+		func() {
+			defer nameTestCase(t, name)()
 			world := newTestApprovalWorld(t)
 			world.lookups[SidecarActionDeliveryReview] = harnessReviewLookup
 			host := &templatePullHost{args: templatePullHostArgs{owner: ProgramTemplateOwner{MemberId: world.spend.member, DeviceId: world.spend.laptop}, run: world.runId}}
@@ -326,8 +329,6 @@ func TestTemplateSendAnywayIsThePersons(t *testing.T) {
 			asked := make(chan *StoredApprovalRequest, 1)
 			go func() {
 				defer close(asked)
-				look := time.NewTicker(5 * time.Millisecond)
-				defer look.Stop()
 				for {
 					if filed := world.inbox.filedRequests(SidecarActionDeliveryReview, &world.runId, nil); len(filed) != 0 {
 						asked <- filed[0]
@@ -339,9 +340,10 @@ func TestTemplateSendAnywayIsThePersons(t *testing.T) {
 						return
 					}
 					select {
-					case <-look.C:
 					case <-ctx.Done():
 						return
+					default:
+						runtime.Gosched()
 					}
 				}
 			}()
@@ -364,7 +366,7 @@ func TestTemplateSendAnywayIsThePersons(t *testing.T) {
 			if _, effects := world.effect.counts(); effects != 0 {
 				t.Fatal("the answer to the review sent the work itself")
 			}
-		})
+		}()
 	}
 }
 

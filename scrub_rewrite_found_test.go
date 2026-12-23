@@ -169,7 +169,8 @@ func TestRedactionBeginsAgain(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(name, func(t *testing.T) {
+		func() {
+			defer sidecar.NameTestCaseForTest(t, name)()
 			world := newTestRecordWorld(t)
 			laptop, desktop := world.shareDevice(1, nil), world.shareDevice(2, nil)
 			world.admit(laptop.testRecordDevice)
@@ -214,6 +215,6 @@ func TestRedactionBeginsAgain(t *testing.T) {
 				}
 			}
 			testShareAlarms(t, laptop.testRecordDevice, desktop.testRecordDevice)
-		})
+		}()
 	}
 }

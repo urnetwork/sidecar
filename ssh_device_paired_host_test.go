@@ -20,7 +20,10 @@ import (
 // address, or once the laptop refuses the pairing.
 func TestPairedDevicesWindowReachesTheHostsSshEndpoint(t *testing.T) {
 	for name, claimed := range map[string]bool{"an address of its own": true, "only the address it states": false} {
-		t.Run(name, func(t *testing.T) { holdPairedHostsSsh(t, sidecar.CompilePairedHost(t, claimed), claimed) })
+		func() {
+			defer sidecar.NameTestCaseForTest(t, name)()
+			holdPairedHostsSsh(t, sidecar.CompilePairedHost(t, claimed), claimed)
+		}()
 	}
 }
 

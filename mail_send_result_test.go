@@ -15,6 +15,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -620,7 +621,8 @@ func TestMailSendWatchAsksAgainUntilTheKeyComes(t *testing.T) {
 		select {
 		case <-ctx.Done():
 			t.Fatal("the watch did not read or/ again once the key came")
-		case <-time.After(time.Millisecond):
+		default:
+			runtime.Gosched()
 		}
 	}
 	world.writeOutcomes(effectKey, &SmtpDomainOutcome{Domain: "a.example", Mode: SmtpModeBdat, Outcome: SmtpOutcomeSent, UpdateTime: now, TlsLevel: SmtpTlsLevelDane})

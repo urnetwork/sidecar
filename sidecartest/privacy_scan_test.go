@@ -7,6 +7,7 @@ import (
 	"compress/zlib"
 	"encoding/base32"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -419,6 +420,51 @@ func TestScanOpensABodyAfterOneThatFailed(t *testing.T) {
 			view, ok := readHeaderlessPrivacyView(readers, field, settings)
 			if want := bytes.Equal(field, whole); ok != want || want && !bytes.Equal(view, text) {
 				t.Errorf("%s: a field of %d bytes opened to %d bytes, %t", name, len(field), len(view), ok)
+			}
+		}
+	}
+}
+
+// Random bytes that read as a brotli block of 16 MiB cost no buffer of that size, and every whole brotli stream still
+// opens, one of blocks that are not compressed too.
+func TestScanTriesNoBrotliBlockPastItsEnd(t *testing.T) {
+	random := make([]byte, 300_000)
+	rand.NewChaCha8([32]byte{41}).Read(random)
+	// WBITS 24, not the last block, six nibbles of length less one, uncompressed
+	header := binary.LittleEndian.AppendUint64(nil, 0b1111|0<<4|2<<5|0xffffff<<7|1<<31)
+	field := append(header[:4:4], random[:1000]...)
+	settings := defaultPrivacyDecodeSettings()
+	before, after := runtime.MemStats{}, runtime.MemStats{}
+	runtime.ReadMemStats(&before)
+	for range 20 {
+		openPrivacyViews(field, settings, func(view *privacyView) {
+			if view.name == "brotli" {
+				t.Errorf("a block past its end opened to %d bytes", len(view.body))
+			}
+		})
+	}
+	runtime.ReadMemStats(&after)
+	if took := after.TotalAlloc - before.TotalAlloc; 8<<20 < took {
+		t.Errorf("%d bytes taken for a field of %d", took, len(field))
+	}
+	text := bytes.Repeat([]byte("the words of a message, "), 4000)
+	for name, body := range map[string][]byte{"text": text, "random": random, "short": random[:40], "one byte": random[:1]} {
+		for _, options := range []brotli.WriterOptions{{Quality: 0}, {Quality: 1, LGWin: 10}, {Quality: 5, LGWin: 16}, {Quality: 5, LGWin: 17}, {Quality: 9, LGWin: 24}, {Quality: 11}} {
+			compressed := &bytes.Buffer{}
+			writer := brotli.NewWriterOptions(compressed, options)
+			writer.Write(body)
+			writer.Close()
+			whole := compressed.Bytes()
+			if brotliBlockPastEnd(whole) {
+				t.Errorf("%s at %+v is refused", name, options)
+			}
+			if view, ok := readHeaderlessPrivacyView(&privacyBrotliReaders, whole, settings); !ok || !bytes.Equal(view, body) {
+				t.Errorf("%s at %+v opened to %d bytes, %t", name, options, len(view), ok)
+			}
+			for cut := range min(len(whole), 200) {
+				if _, ok := readHeaderlessPrivacyView(&privacyBrotliReaders, whole[:cut], settings); ok && brotliBlockPastEnd(whole[:cut]) {
+					t.Errorf("%s at %+v opens at %d bytes and is refused", name, options, cut)
+				}
 			}
 		}
 	}

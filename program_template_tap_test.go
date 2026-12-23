@@ -35,7 +35,8 @@ func TestTemplateTapWaitsOnTheSchedulesClock(t *testing.T) {
 			return world.decision(request, world.spend.phone, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY, 0)
 		}},
 	} {
-		t.Run(name, func(t *testing.T) {
+		func() {
+			defer nameTestCase(t, name)()
 			world := newTestApprovalWorld(t)
 			request := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(world.mailAction("dana@example.org")), nil))
 			if one.answer != nil {
@@ -53,6 +54,6 @@ func TestTemplateTapWaitsOnTheSchedulesClock(t *testing.T) {
 			if waited := clock.Now().Sub(began); waited != pause || !world.clock.Now().Equal(asked) {
 				t.Fatalf("the wait was set for %s of the schedule's clock, and the approval's moved to %s", waited, world.clock.Now())
 			}
-		})
+		}()
 	}
 }

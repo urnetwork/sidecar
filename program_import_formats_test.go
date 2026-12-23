@@ -38,7 +38,7 @@ func testImportSkill(name string) string {
 func TestProgramImportFormats(t *testing.T) {
 	const (
 		clock = `{"mcpServers":{"clock":{"command":"clock"}}}`
-		agent = `{"$schema":"https://agent-plugins.org/schemas/plugin-1.0.0.json","name":"whole"}`
+		agent = `{"$schema":"` + importAgentPluginsSchema + `plugin-1.0.0.json","name":"whole"}`
 	)
 	for name, test := range map[string]struct {
 		files   map[string]string

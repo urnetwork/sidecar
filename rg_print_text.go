@@ -91,14 +91,14 @@ type rgPrintTextFile struct {
 	line    []byte
 }
 
-// Starts a file's clock. path is empty where its lines show none.
+// Starts a file's clock, the machine's own: the summary says how long the search took. path is empty where its lines show none.
 func newRgPrintTextFile(
 	ctx context.Context, args *rgArgs, compiled *rgCompiledPatterns, path string, printedBefore bool,
 	redact func([]byte) ([]byte, error), emit func([]byte, []byte) rgPrintLineDecision,
 ) *rgPrintTextFile {
 	return &rgPrintTextFile{
 		rgLineMatches: rgLineMatches{ctx: ctx, compiled: compiled}, args: args, path: path, printedBefore: printedBefore,
-		redact: redact, emit: emit, started: time.Now(),
+		redact: redact, emit: emit, started: RealClock{}.Now(),
 	}
 }
 
@@ -577,7 +577,7 @@ func rgGraphemesByteCount(text []byte, count uint64) int {
 
 // Counts a file the search is done with.
 func (self *rgPrintTextFile) finish(searchedByteCount int) {
-	self.stats.elapsed = time.Since(self.started)
+	self.stats.elapsed = RealClock{}.Now().Sub(self.started)
 	self.stats.searchCount = 1
 	if self.matched {
 		self.stats.matchedSearchCount = 1
