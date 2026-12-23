@@ -7205,6 +7205,13 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1096. **Where do the view controllers of ur.io's sidecar screens run?**
     - Statement: asked “For ur.io/app, may the shared Go view controllers run inside the page's background Worker, next to the sidecar core?”, the owner answered “Run them in the Worker (Recommended)”.
     - Answer: Each complex screen has one view controller in package sdk, which every app only draws. On ur.io, one over the member's data runs in the page Worker, whose `sidecar_page` leg links package sdk for it. One over the Api alone runs in sdk.wasm, which still links no core. Amends D-SDK-19 and entry 794's leg, which linked no sdk. The leg's gate, the key origin, the keys and what a page may receive do not change.
-    - Cost: about 2.3 MB more in the page Worker's compressed download and 11.6 MB in its stripped binary, most of the room left under its gate; more code beside the keys.
+    - Cost, as the owner was told: about 2.3 MB more in the page Worker's compressed download and 11.6 MB in its stripped binary, most of the room left under its gate; more code beside the keys. As built on 2026-12-23, with only the part of package sdk that the controllers need: about 0.1 MB more compressed and 0.5 MB stripped for what they share and the first of them, Memory, which leaves 12,976,680 B under the gate; about 0.2 MB stripped for each controller after it.
     - Not taken: the controllers in sdk.wasm over an operation for each of the core's reads, which adds nothing to the Worker but decodes the member's mail on the page's own thread and holds it twice; and a second Worker with its own program, which has the same second copy and at least sdk.wasm's size again.
     - Raised by: the web app's screens, 2026-12-22.
+
+1097. **Does a phone's sidecar close the moment the person leaves the app?**
+    - Statement: asked “When someone leaves the phone app for a moment, to copy a code or pick a photo, may the sidecar stay paused for a few minutes instead of closing?”, the owner answered “Pause it for a few minutes (Recommended)”.
+    - Answer: On Android and iOS it is paused for 5 minutes, then closes. Paused, it takes on no work and keeps its instance and its unlocked keys in memory, and the last screen is back at once. It closes at once when memory is short, at a sign-out or a replaced sign-in, when the app's sidecar gate closes, and when credential storage is closed. A reopen waits for the close's answer, not for a fixed time. Refines entry 197, which runs the role only while the app is open.
+    - Cost: the unlocked keys stay in the phone's memory for up to 5 minutes more. A test on a real phone, before the release, confirms that a paused app sends nothing.
+    - Not taken: closing at once, as Android did, after which each return began from an empty screen and waited up to 3 seconds.
+    - Raised by: the phone apps' shell, 2026-12-22.

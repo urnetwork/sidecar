@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync/atomic"
 )
 
 // The script link takes precedence over the package path only when it identifies this very
@@ -30,7 +31,14 @@ func urStableExecutable(goos, executable string, settings *urUpdateSettings) (st
 	return path, nil
 }
 
-// All persistent command writers use the same locations as the updater.
+// The app's installed ur, where this daemon runs from a copy of it (app_daemon_copy.go), nil otherwise.
+var urAppProgramPath atomic.Pointer[string]
+
+// All persistent command writers use the same locations as the updater. A daemon that runs from a copy of the app's ur
+// names the app's, which stays where it is as releases change.
 func urStableCommandPath(executable string) (string, error) {
+	if path := urAppProgramPath.Load(); path != nil {
+		return *path, nil
+	}
 	return urStableExecutable(runtime.GOOS, executable, defaultUrUpdateSettings())
 }

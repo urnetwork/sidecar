@@ -13,6 +13,8 @@
 // --auto-spawned is the relay's: such a daemon exits when idle. --unit is its unit's (install-daemon), and never
 // idles out; neither does a daemon a person runs by hand. On a Linux release each runs the person's daily update check,
 // and once ur update puts another release at ur's stable path it restarts at its idle minute (daemon_update.go).
+// A ur older than the one that last ran the instance refuses to, except at that one's path or with --allow-older
+// (daemon_release.go). --app-ur names the app's installed ur that this one is a copy of (app_daemon_copy.go).
 // --ephemeral keeps everything in memory, for an ephemeral enrollment (§5.6). --port sets the first port of the local
 // services and --listen the addresses they bind, every interface otherwise (owner decision 84; plan-CORE-cli-ui-missing
 // #6). Service urls come from §18.9's host table, the one copy of those names (QD-119), and every dial goes through
@@ -59,7 +61,7 @@ const urKeyStoreDirectoryName = "keystore"
 func init() {
 	registerUrCommand(&urCommand{
 		name:    "daemon",
-		usage:   "  ur daemon [--auto-spawned | --unit] [--ephemeral] [--port=<port>] [--listen=<ip>...] [--mcp-evs-read-extension=<name>] [--cloud-boot=<cloud>]",
+		usage:   "  ur daemon [--auto-spawned | --unit] [--allow-older] [--app-ur=<path>] [--ephemeral] [--port=<port>] [--listen=<ip>...] [--mcp-evs-read-extension=<name>] [--cloud-boot=<cloud>]",
 		summary: "run the instance's daemon in the foreground",
 		run:     runUrDaemon,
 	})
@@ -670,6 +672,14 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		return err
 	}
 	autoSpawned, _ := options.Bool("--auto-spawned")
+	unit, _ := options.Bool("--unit")
+	appUr, _ := options.String("--app-ur")
+	if appUr != "" {
+		if !filepath.IsAbs(appUr) {
+			return errors.New("--app-ur names no program: it is not absolute")
+		}
+		urAppProgramPath.Store(&appUr)
+	}
 	ephemeral, _ := options.Bool("--ephemeral")
 	log := newUrStderrLogger(cli.stderr)
 	// a cloud VM's first start, its options checked before anything starts (cloud_boot.go)
@@ -768,6 +778,14 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			return fmt.Errorf("a daemon already runs for instance %s", cli.instance)
 		}
 		return err
+	}
+	if !ephemeral {
+		// under the instance's lock, and before its networks are opened (daemon_release.go)
+		allowOlder, _ := options.Bool("--allow-older")
+		if err := takeUrDaemonRelease(stateDirectory, cli.instance, sidecar.Version, unit, autoSpawned, allowOlder); err != nil {
+			daemon.Close()
+			return err
+		}
 	}
 	if gateway != nil {
 		if err := startUrDaemonGateway(daemon, gateway, settings, log); err != nil {
@@ -1103,8 +1121,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	}
 	// DESIGN-COMPUTE §45.10's daily check, and §45.8's restart at the idle minute once ur update put another release at
 	// ur's stable path, which ends the daemon for its unit or the next ur to start again (daemon_update.go)
-	unit, _ := options.Bool("--unit")
-	update := startUrDaemonUpdate(ctx, cli, daemon, localInference, unit, autoSpawned, ephemeral, log)
+	update := startUrDaemonUpdate(ctx, cli, daemon, localInference, unit, autoSpawned, ephemeral, appUr, log)
 	defer update.stop()
 	// an interrupt or a terminate ends the run, which Accept alone would not see
 	stopOnSignal := context.AfterFunc(ctx, daemon.Close)

@@ -53,7 +53,41 @@ func listenDaemon(socketPath string) (net.Listener, error) {
 	})
 }
 
-// Dials the daemon's pipe.
-func dialDaemon(ctx context.Context, socketPath string) (net.Conn, error) {
-	return winio.DialPipeContext(ctx, socketPath)
+// Dials the daemon's pipe, which the caller's own user must own: any user may create a pipe of a name not in use, and a
+// caller hands the daemon credentials. No container is Windows'.
+func dialDaemon(ctx context.Context, socketPath string, container bool) (net.Conn, error) {
+	conn, err := winio.DialPipeContext(ctx, socketPath)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkDaemonPipeOwner(conn); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	return conn, nil
+}
+
+// Whether the user, or the administrators' group, which owns what an elevated process of the user's makes, owns conn's
+// pipe: ErrDaemonSocketOwner where neither does.
+func checkDaemonPipeOwner(conn net.Conn) error {
+	pipe, ok := conn.(interface{ Fd() uintptr })
+	if !ok {
+		return ErrDaemonSocketOwner
+	}
+	descriptor, err := windows.GetSecurityInfo(windows.Handle(pipe.Fd()), windows.SE_KERNEL_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	if err != nil {
+		return err
+	}
+	owner, _, err := descriptor.Owner()
+	if err != nil {
+		return err
+	}
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return err
+	}
+	if owner == nil || !(owner.Equals(user.User.Sid) || owner.IsWellKnown(windows.WinBuiltinAdministratorsSid)) {
+		return ErrDaemonSocketOwner
+	}
+	return nil
 }
