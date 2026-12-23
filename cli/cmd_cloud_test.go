@@ -127,12 +127,12 @@ func TestUrCloudListsServersNobodyChecked(t *testing.T) {
 		}
 	}
 	stand.statuses[1].Claim.ConsoleUrl = "https://console.example/x"
-	output.stdout.Reset()
+	cli, output, _ = stand.cli(t)
 	if code := cli.main(t.Context(), []string{"ur", "cloud"}); code != urExitOk || !strings.Contains(output.stdout.String(), "console: https://console.example/x\n") {
 		t.Fatalf("%d %s", code, output.stdout)
 	}
 	stand.statuses = nil
-	output.stdout.Reset()
+	cli, output, _ = stand.cli(t)
 	if code := cli.main(t.Context(), []string{"ur", "cloud"}); code != urExitOk || output.stdout.String() != "No server of yours in a cloud.\n" {
 		t.Fatalf("%d %s", code, output.stdout)
 	}

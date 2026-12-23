@@ -274,7 +274,7 @@ func TestUrProgramSubcommandTable(t *testing.T) {
 		}
 	}
 	slices.Sort(words)
-	if !slices.Equal(words, []string{"export", "favorite", "import", "ls", "new", "notify", "refine", "run", "schedule", "share", "show", "stop", "templates", "trust", "unschedule", "unshare", "update"}) {
+	if !slices.Equal(words, []string{"export", "favorite", "import", "keep", "ls", "new", "notify", "refine", "run", "schedule", "share", "show", "stop", "templates", "trust", "unschedule", "unshare", "update"}) {
 		t.Fatalf("ur program subcommands = %v", words)
 	}
 	func() {

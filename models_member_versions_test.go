@@ -185,7 +185,13 @@ func TestMemberConfigWritersStandFromTheirAdmission(t *testing.T) {
 	if rights.Has(AclEvsWrite) {
 		t.Fatal("a paired device writes to the vault")
 	}
+	// a paired device joins in full by its network's join, for which a store indexer stands a moment
+	store := net.device("owner store", net.ownerMemberId)
+	net.admitDevice(net.owner, store, 0)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, storeIndexerStatement(net, store, testConfigSealKey(3)))
 	net.admitDevice(net.owner, phone, 0)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.indexerSet(store, protocol.IndexerScope_INDEXER_SCOPE_NETWORK, true))
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(store, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
 	again := net.log.State().SidecarRow(phone.sidecarId).GetAdmittedAt()
 	if again <= pairedAt {
 		t.Fatalf("admitted again at %d, paired at %d", again, pairedAt)

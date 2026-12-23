@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"os"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -215,7 +216,12 @@ func (self *testRecordPastLog) step() {
 	member := self.pick(len(self.firsts))
 	first, tagId, vaultId := self.firsts[member], self.tagIds[member], self.vaultIds[member]
 	target := self.devices[self.pick(len(self.devices))]
-	switch self.pick(24) {
+	act := self.pick(24)
+	if target.sidecarId == net.owner.sidecarId && slices.Contains([]int{12, 13, 16}, act) {
+		// the network's one config writer stays, or nothing after it is signed
+		return
+	}
+	switch act {
 	case 0, 1:
 		signer, capabilities := self.devices[self.pick(len(self.devices))], uint32(0)
 		if self.pick(4) == 0 {

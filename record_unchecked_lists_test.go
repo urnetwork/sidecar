@@ -279,7 +279,7 @@ func TestProgramARemovedPhoneWroteStartsInNoText(t *testing.T) {
 
 	list, err := sidecar.NewProgramList(&sidecar.ProgramListSources{
 		Definitions: fresh.store.List, Unchecked: fresh.store.Unchecked, Put: fresh.store.Put, SidecarId: world.fresh.sidecarId,
-		Now: world.clock.Now,
+		Now: world.clock.Now, Tagged: func() bool { return false },
 	}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -345,6 +345,7 @@ func TestProgramScheduleHoldsForAProgramARemovedPhoneChanged(t *testing.T) {
 	phone := newTestStandingDevice(t, world.testRecordWorld, world.phone)
 	phone.program, phone.ref = laptop.program, laptop.ref
 	phone.edit(func(program *sidecar.Program) { program.Description = "The phone's text." })
+	world.flush(phone.record)
 	world.removePhone()
 	for _, device := range []*testRecordDevice{world.laptop, world.fresh} {
 		standing := newTestStandingDevice(t, world.testRecordWorld, device)
@@ -412,6 +413,9 @@ func TestRecordApprovalsARemovedPhoneAnswered(t *testing.T) {
 // the phone's that would end entries sooner ends none.
 func TestRecordRetentionWaitsForAPolicyOfARemovedPhone(t *testing.T) {
 	world := newTestRecordPastWorld(t)
+	for _, device := range []*testRecordDevice{world.phone, world.fresh} {
+		world.network.AddRepoAdmin(world.laptop.sidecarId, world.vaultId, device.sidecarId)
+	}
 	laptop, phone := world.laptop.open(), world.phone.open()
 	set := func(record *sidecar.SidecarRecord, class sidecar.RecordClass, days uint32) {
 		t.Helper()

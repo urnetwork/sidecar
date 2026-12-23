@@ -75,6 +75,16 @@ func (self *RecordAuthTestNetwork) CreateVault(signerId Id, vaultId Id) uint64 {
 	return self.net.n
 }
 
+// Makes sidecarId an admin of repoId, by signerId, which is one.
+func (self *RecordAuthTestNetwork) AddRepoAdmin(signerId Id, repoId Id, sidecarId Id) uint64 {
+	self.net.t.Helper()
+	self.net.mustPost(self.devices[signerId], bridge.SignedType_SIGNED_REPO_ADMIN, &protocol.RepoAdmin{
+		Header: self.net.header(), RepoId: repoId.Bytes(), SidecarId: sidecarId.Bytes(),
+		Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD,
+	})
+	return self.net.n
+}
+
 // Revokes sidecarId by signerId as lost, or as compromised from sinceN on where that is not zero.
 func (self *RecordAuthTestNetwork) Revoke(signerId Id, sidecarId Id, sinceN uint64) uint64 {
 	self.net.t.Helper()

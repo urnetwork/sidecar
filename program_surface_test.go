@@ -22,7 +22,7 @@ var testProgramToolNouns = []string{"program", "programs", "agentx"}
 // The acts no Harness tool takes on a program.
 var testProgramToolActs = []string{
 	"list", "ls", "show", "run", "start", "stop", "abort", "favorite", "star", "export", "import", "trust", "share",
-	"unshare", "schedule", "unschedule", "delete", "rm", "remove",
+	"unshare", "schedule", "unschedule", "delete", "rm", "remove", "keep",
 }
 
 // The names among names that act on a program: a program word with an act's, or a program word alone, which reads as
