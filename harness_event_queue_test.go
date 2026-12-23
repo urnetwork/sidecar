@@ -8,6 +8,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
@@ -315,5 +316,46 @@ func TestHarnessViewLogDeltaCostIsTheDeltas(t *testing.T) {
 	short, long := allocs(100), allocs(50000)
 	if short*1.1 < long || long*1.1 < short {
 		t.Errorf("a delta makes %.0f allocations after 100 events and %.0f after 50,000", short, long)
+	}
+}
+
+// A delta carries its nested event past every stage, and is parsed again where its member was set anew, as a restricted view
+// does, or changed in place.
+func TestHarnessDeltaIsWhatItsMemberSays(t *testing.T) {
+	emitted := harnessStreamBenchDelta("secret words")
+	nestedOf := func(event *HarnessEvent) string {
+		nested, isDelta := harnessEventIsDelta(event)
+		if !isDelta {
+			t.Fatal("no delta")
+		}
+		return nested.Delta
+	}
+	read := &HarnessEvent{}
+	encoded, err := emitted.Json()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(encoded, read); err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range []*HarnessEvent{emitted, emitted.Clone(), read} {
+		if text := nestedOf(event); text != "secret words" {
+			t.Errorf("the delta reads %q", text)
+		}
+	}
+	if allocs := testing.AllocsPerRun(100, func() { harnessEventIsDelta(emitted) }); allocs != 0 {
+		t.Errorf("%v allocations to look at a delta", allocs)
+	}
+	withheld := emitted.Clone()
+	withheld.fields.set("assistantMessageEvent", (&HarnessAssistantMessageEvent{Type: HarnessAssistantEventTextDelta}).object())
+	if text := nestedOf(withheld); text != "" {
+		t.Errorf("a member set anew reads %q", text)
+	}
+	copy(emitted.fields.get("assistantMessageEvent")[bytes.Index(emitted.fields.get("assistantMessageEvent"), []byte("secret")):], "xxxxxx")
+	if text := nestedOf(emitted); text != "xxxxxx words" {
+		t.Errorf("a member changed in place reads %q", text)
+	}
+	if invalid := harnessStreamBenchDelta("a\xffb"); nestedOf(invalid) != "a\ufffdb" {
+		t.Errorf("text that is not UTF-8 reads %q", nestedOf(invalid))
 	}
 }

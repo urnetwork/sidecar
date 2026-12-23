@@ -119,14 +119,14 @@ func (self *harnessDeltaRun) event() *HarnessEvent {
 	if self.single != nil {
 		return self.single
 	}
-	nested, _ := (&HarnessAssistantMessageEvent{
-		Type: self.kind, ContentIndex: self.contentIndex, Delta: string(self.text), workPayload: self.workPayload,
-	}).object().MarshalJSON()
+	nested := &HarnessAssistantMessageEvent{Type: self.kind, ContentIndex: self.contentIndex, Delta: string(self.text), workPayload: self.workPayload}
+	encoded, _ := nested.object().MarshalJSON()
 	usage := self.usage
 	if usage == nil {
 		usage, _ = json.Marshal(&HarnessPiUsage{})
 	}
-	event := newHarnessEventOf(HarnessEventMessageUpdate, "usage", usage, "assistantMessageEvent", json.RawMessage(nested))
+	event := newHarnessEventOf(HarnessEventMessageUpdate, "usage", usage, "assistantMessageEvent", json.RawMessage(encoded))
+	event.setDelta(encoded, nested)
 	event.Agent, event.Enclave, event.Seq = self.agent, self.enclave, self.last
 	return event
 }

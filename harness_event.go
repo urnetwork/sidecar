@@ -18,7 +18,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
+	"unicode/utf8"
 )
 
 // An event's type.
@@ -199,6 +201,15 @@ type HarnessEvent struct {
 	// The agent's leaf node as a turn_start or an agent_settled was emitted, for the view log's start of a thread
 	// (harness_view_log.go). Never part of the event's JSON.
 	leafNodeId string
+	// A delta's nested event as its emitter gave it, so that no stage of the delivery parses it again
+	// (harnessEventIsDelta). Nil for any other event, and for one read from its JSON.
+	delta *harnessEventDelta
+}
+
+// The nested event of a delta, and the JSON it holds for: a member set anew is parsed. Neither is changed.
+type harnessEventDelta struct {
+	encoded json.RawMessage
+	nested  *HarnessAssistantMessageEvent
 }
 
 // An event of type with no members yet.
@@ -459,7 +470,21 @@ func NewHarnessMessageUpdateEvent(usage *HarnessPiUsage, assistantEvent *Harness
 		usage = &HarnessPiUsage{}
 	}
 	nested, _ := assistantEvent.object().MarshalJSON()
-	return newHarnessEventOf(HarnessEventMessageUpdate, "usage", usage, "assistantMessageEvent", json.RawMessage(nested))
+	event := newHarnessEventOf(HarnessEventMessageUpdate, "usage", usage, "assistantMessageEvent", json.RawMessage(nested))
+	event.setDelta(nested, &HarnessAssistantMessageEvent{Type: assistantEvent.Type, ContentIndex: assistantEvent.ContentIndex,
+		Delta: assistantEvent.Delta, workPayload: assistantEvent.workPayload})
+	return event
+}
+
+// Keeps the nested event that encoded is of, where it is a delta that reads back from its JSON as it is.
+func (self *HarnessEvent) setDelta(encoded json.RawMessage, nested *HarnessAssistantMessageEvent) {
+	switch nested.Type {
+	case HarnessAssistantEventTextDelta, HarnessAssistantEventThinkingDelta, HarnessAssistantEventToolCallDelta:
+		if utf8.ValidString(nested.Delta) {
+			// its own copy, so that what changes the member's bytes in place cannot leave the two apart
+			self.delta = &harnessEventDelta{encoded: slices.Clone(encoded), nested: nested}
+		}
+	}
 }
 
 // The nested event of a message_update, or nil.

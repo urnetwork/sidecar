@@ -554,28 +554,36 @@ func TestSessionPartReadsByRange(t *testing.T) {
 // The copy stays within its bound, whole runs going first the one used longest ago, and a page of a run it let go is
 // fetched again.
 func TestSessionCopyKeepsWithinItsBound(t *testing.T) {
-	settings := sidecar.DefaultSessionSettings()
-	settings.LocalCopyByteCount = 40 * 1024
-	world := newTestSessionJournalWorld(t, settings, nil)
-	files, store := testSessionPageStore(t)
-	world.record.KeepSessionText(store, settings)
-	runs := []*sidecar.SessionRun{}
-	for range 6 {
-		run := testSessionRun()
-		world.world.runs.StartRun(run.RunId)
-		testSessionPageNodes(world, run, 0, 20)
-		if err := world.record.Flush(t.Context()); err != nil {
-			t.Fatal(err)
+	keep := func(settings *sidecar.SessionSettings, runCount int) (*testSessionJournalWorld, []*sidecar.SessionRun, int64) {
+		world := newTestSessionJournalWorld(t, settings, nil)
+		files, store := testSessionPageStore(t)
+		world.record.KeepSessionText(store, settings)
+		runs := []*sidecar.SessionRun{}
+		for range runCount {
+			run := testSessionRun()
+			world.world.runs.StartRun(run.RunId)
+			testSessionPageNodes(world, run, 0, 20)
+			if err := world.record.Flush(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			runs = append(runs, run)
 		}
-		runs = append(runs, run)
+		byteCount := int64(0)
+		for _, path := range files.Paths() {
+			content, _ := files.Contents(path)
+			byteCount += int64(len(content))
+		}
+		return world, runs, byteCount
 	}
-	byteCount := 0
-	for _, path := range files.Paths() {
-		content, _ := files.Contents(path)
-		byteCount += len(content)
+	_, _, runByteCount := keep(sidecar.DefaultSessionSettings(), 1)
+	if runByteCount == 0 {
+		t.Fatal("the copy holds nothing of a run")
 	}
-	if byteCount == 0 || 40*1024 < byteCount {
-		t.Fatalf("the copy holds %d bytes within 40 KiB", byteCount)
+	settings := sidecar.DefaultSessionSettings()
+	settings.LocalCopyByteCount = 3*runByteCount + runByteCount/2
+	world, runs, byteCount := keep(settings, 6)
+	if byteCount < 2*runByteCount || settings.LocalCopyByteCount < byteCount {
+		t.Fatalf("the copy holds %d bytes of runs of %d within %d", byteCount, runByteCount, settings.LocalCopyByteCount)
 	}
 	for _, run := range runs {
 		checkSessionPageTexts(t, "after the bound", testSessionPageBack(t, world.record.SessionReader(), run.RunId, 8, false), 20)

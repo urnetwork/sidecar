@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The event encoded holds.
@@ -154,8 +155,14 @@ func TestHarnessThreadStartsWithParkedCallsAndWaits(t *testing.T) {
 	view := harness.threadLog()
 	agentId := NewId()
 	mustEmit(t, harness, agentId, harnessTestTurnStart(""))
+	// the harness alone emits these
+	publish := func(event *HarnessEvent) {
+		if _, err := harness.publishEvent(agentId, event, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
 	parked := func(name string, eventType HarnessEventType, id Id, outcome HarnessParkedOutcome) {
-		mustEmit(t, harness, agentId, newHarnessParkedEvent(eventType, &HarnessParkedCall{Id: id, CallId: name, ToolName: "send_mail", ApprovalId: NewId(), Outcome: outcome}))
+		publish(newHarnessParkedEvent(eventType, &HarnessParkedCall{Id: id, CallId: name, ToolName: "send_mail", ApprovalId: NewId(), Outcome: outcome}))
 	}
 	still, changed, ran := NewId(), NewId(), NewId()
 	parked("still", HarnessEventCallParked, still, "")
@@ -165,7 +172,7 @@ func TestHarnessThreadStartsWithParkedCallsAndWaits(t *testing.T) {
 	parked("ran", HarnessEventCallResumed, ran, HarnessParkedRan)
 	for id, phases := range map[uint64][]string{7: {HarnessWaitPhaseStart}, 8: {HarnessWaitPhaseStart, HarnessWaitPhaseEnd}} {
 		for _, phase := range phases {
-			mustEmit(t, harness, agentId, NewHarnessWaitEvent(&HarnessWaitRecord{Id: id, Phase: phase, Row: "K-1", On: "a model"}))
+			publish(NewHarnessWaitEvent(&HarnessWaitRecord{Id: id, Phase: phase, Row: "K-1", On: "a model"}))
 		}
 	}
 	mustEmit(t, harness, agentId, harnessTestTurnStart("node 2"))
@@ -260,5 +267,73 @@ func TestHarnessThreadOfARun(t *testing.T) {
 	}
 	if _, _, err := world.harness.OpenThread(NewId()); !errors.Is(err, ErrHarnessAgentUnknown) {
 		t.Fatalf("a thread of an agent that is not open: %v", err)
+	}
+}
+
+// A plan that changes with nothing watching the agent makes no event, so its close waits for none, and a thread that opens
+// later is told the plan as it is then. While the thread watches, a change is an event again.
+func TestHarnessThreadStartsWithThePlanNothingWatched(t *testing.T) {
+	world, agent := newHarnessWorkEventWorld(t, nil)
+	harnessWorkPrompt(t, world, agent, [3]string{"plan", AgentToolWorkPlan, `{"goal":"First goal"}`})
+	if agent.(*harnessAgent).workObserved() {
+		t.Fatal("a log no thread reads counts as something watching the agent")
+	}
+	planOf := func(start *HarnessViewStart) *HarnessWorkUpdate {
+		t.Helper()
+		var plan *HarnessWorkUpdate
+		for _, encoded := range start.Standing {
+			if event := harnessTestEventOf(t, encoded); event.Type == HarnessEventWorkUpdate {
+				plan = event.WorkUpdate()
+			}
+		}
+		return plan
+	}
+	start, closeThread, err := world.harness.OpenThread(agent.Id())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeThread()
+	if plan := planOf(start); plan == nil || plan.Revision != 1 || plan.Work == nil || plan.Work.Goal != "First goal" {
+		t.Fatalf("the plan at the thread's start: %+v", plan)
+	}
+	if !agent.(*harnessAgent).workObserved() {
+		t.Fatal("a thread does not count as something watching the agent")
+	}
+	harnessWorkPrompt(t, world, agent, [3]string{"plan2", AgentToolWorkPlan, `{"goal":"Second goal"}`})
+	// progress on the first plan may come before it, and the change waits for its place in the cadence
+	world.clock.Advance(time.Second)
+	for after, told := start.After, false; !told; {
+		read, err := world.harness.ViewEvents(t.Context(), agent.Id(), after, 20*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		after = read.Next
+		for _, encoded := range read.Events {
+			event := harnessTestEventOf(t, encoded)
+			if event.Type != HarnessEventWorkUpdate {
+				continue
+			}
+			if plan := event.WorkUpdate(); plan.Revision == 2 {
+				told = plan.Work != nil && plan.Work.Goal == "Second goal"
+				if !told {
+					t.Fatalf("the change is told as %+v", plan)
+				}
+			}
+		}
+	}
+	// a second thread finds that plan in the log and is not told of it twice
+	again, closeAgain, err := world.harness.OpenThread(agent.Id())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeAgain()
+	plans := 0
+	for _, encoded := range again.Standing {
+		if harnessTestEventOf(t, encoded).Type == HarnessEventWorkUpdate {
+			plans += 1
+		}
+	}
+	if 1 < plans {
+		t.Fatalf("%d plans stand", plans)
 	}
 }

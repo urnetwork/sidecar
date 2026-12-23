@@ -82,7 +82,32 @@ func harnessViewStartOf(agent *harnessAgent, opened *harnessViewStart) *HarnessV
 			return agent.leafNodeId
 		}()
 	}
+	if work := harnessViewWorkOf(agent, opened); work != nil {
+		start.Standing = append(start.Standing, work)
+	}
 	return start
+}
+
+// The agent's plan now, as an event, where the log does not have it: a plan that changes with nothing watching makes no
+// event (harnessAgent.workObserved), and the next change could not be told from the plan before it. Nil where the log has it.
+func harnessViewWorkOf(agent *harnessAgent, opened *harnessViewStart) json.RawMessage {
+	update, err := agent.harness.WorkState(agent.id, agent.run.Id())
+	if err != nil || update == nil || update.Revision == 0 {
+		return nil
+	}
+	told := &HarnessEvent{}
+	if opened.work != nil && json.Unmarshal(opened.work, told) == nil {
+		if held := told.WorkUpdate(); held != nil && held.RunId == update.RunId && update.Revision <= held.Revision {
+			return nil
+		}
+	}
+	event := NewHarnessWorkUpdateEvent(update)
+	event.Agent, event.Seq = agent.id.String(), opened.after
+	encoded, err := event.Json()
+	if err != nil {
+		return nil
+	}
+	return encoded
 }
 
 // The agent's events past after, at once where there are some, else after the first or after wait. ErrHarnessAgentUnknown
