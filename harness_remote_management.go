@@ -433,7 +433,7 @@ func (self *HarnessManagement) watchLink(ctx context.Context, options *HarnessWa
 			host.disconnectWithLock()
 			err = host.connectWithLock()
 		} else {
-			err = host.subscribeWithLock()
+			err = host.subscribeOpenWithLock()
 		}
 		if err == nil {
 			break
@@ -495,6 +495,16 @@ func (self *harnessManagementHost) unionWithLock() *HarnessWatchOptions {
 		options.Agents = nil
 	}
 	return options
+}
+
+// Subscribes on the link that is open, within the time that a new one has to open and subscribe (connectWithLock), since
+// every other call of a view of this target waits meanwhile. A receiver that takes longer loses the link and not only the
+// view that asked: all views share the link, its replies come in order, and so none of them gets one before the late one.
+func (self *harnessManagementHost) subscribeOpenWithLock() error {
+	link := self.link
+	stop := clockOrReal(self.core.clock).AfterFunc(self.core.settings.Ssh.EvidenceTimeout, func() { link.Close() })
+	defer stop()
+	return self.subscribeWithLock()
 }
 
 // Subscribes the link to what the views watch. Those that go on from an earlier link do so from the event that each has.
