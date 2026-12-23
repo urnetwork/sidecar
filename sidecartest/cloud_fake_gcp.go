@@ -26,6 +26,7 @@ package sidecartest
 
 import (
 	"bytes"
+	"context"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/rand"
@@ -903,6 +904,60 @@ func (self *FakeGcp) DiskUser(disk string) string {
 	return self.diskUserWithLock(disk)
 }
 
+// The person, in Google's console, attaches disk to the VM called instance, one of their own, made where it does not
+// stand; Google's own refusal is the error.
+func (self *FakeGcp) AttachByHand(ctx context.Context, zone string, instance string, disk string) error {
+	if _, state := self.Instance(instance); state == "" {
+		made := map[string]any{"name": instance, "machineType": "zones/" + zone + "/machineTypes/e2-small", "disks": []any{map[string]any{"boot": true}}}
+		if err := self.ownerPost(ctx, "zones/"+zone+"/instances", made); err != nil {
+			return err
+		}
+	}
+	return self.ownerPost(ctx, "zones/"+zone+"/instances/"+instance+"/attachDisk", map[string]any{
+		"source": "projects/" + self.args.Project + "/zones/" + zone + "/disks/" + disk, "deviceName": disk, "mode": "READ_WRITE",
+	})
+}
+
+// The person, in Google's console, takes disk off the VM that has it.
+func (self *FakeGcp) DetachByHand(ctx context.Context, zone string, disk string) error {
+	instance := self.DiskUser(disk)
+	body, _ := self.Instance(instance)
+	disks, _ := body["disks"].([]any)
+	for _, raw := range disks {
+		attached, _ := raw.(map[string]any)
+		if source, _ := attached["source"].(string); source != "" && fakeGcpLast(source) == disk {
+			device := url.QueryEscape(fmt.Sprint(attached["deviceName"]))
+			return self.ownerPost(ctx, "zones/"+zone+"/instances/"+instance+"/detachDisk?deviceName="+device, nil)
+		}
+	}
+	return errors.New("no VM has the disk")
+}
+
+// The project's owner posts body to a compute path of the project's.
+func (self *FakeGcp) ownerPost(ctx context.Context, path string, body map[string]any) error {
+	data, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	address := "https://compute.gcp.example/compute/v1/projects/" + self.args.Project + "/" + path
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, address, bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Authorization", "Bearer "+self.OwnerToken())
+	request.Header.Set("Content-Type", "application/json")
+	response, err := self.Transport().RoundTrip(request)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		answer, _ := io.ReadAll(response.Body)
+		return fmt.Errorf("fake gcp: %d %s", response.StatusCode, answer)
+	}
+	return nil
+}
+
 // A metadata fingerprint: a digest of the items.
 func fakeGcpFingerprint(items []map[string]string) string {
 	data, _ := json.Marshal(items)
@@ -1137,9 +1192,11 @@ func (self *FakeGcp) diskWithLock(call *fakeGcpRequest, zone string, name string
 			delete(self.disks, name)
 			return self.operationWithLock(request, "zones/"+zone, name)
 		}
-		return fakeGcpAnswer(request, http.StatusOK, map[string]any{
-			"name": name, "sizeGb": strconv.FormatInt(disk.sizeGb, 10), "labels": disk.labels,
-		})
+		answer := map[string]any{"name": name, "sizeGb": strconv.FormatInt(disk.sizeGb, 10), "labels": disk.labels}
+		if user := self.diskUserWithLock(name); user != "" {
+			answer["users"] = []string{"https://compute.gcp.example/compute/v1/projects/" + self.args.Project + "/zones/" + zone + "/instances/" + user}
+		}
+		return fakeGcpAnswer(request, http.StatusOK, answer)
 	case "resize":
 		read := struct {
 			SizeGb string `json:"sizeGb"`

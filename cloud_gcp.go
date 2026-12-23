@@ -120,6 +120,8 @@ var (
 	// Google refused the act for the project's quota, its billing, or the machines its zone has left; the credential
 	// that asked stands. The refusal's code says which (cloudGcpHoldReason).
 	errCloudGcpHeld = errors.New("gcp holds the project back")
+	// A VM that is not the stack's has its data disk, which Google attaches for writing to one VM at a time.
+	errCloudGcpDiskElsewhere = errors.New("another VM has the stack's data disk")
 	// Google refused the call otherwise, a 4xx not above.
 	errCloudGcpRefused = errors.New("gcp refused the call")
 	// Google did not answer, or answered 5xx: the call may be tried again.
@@ -975,6 +977,8 @@ func cloudGcpEngineError(err error) error {
 		return cloudRefusal(CloudCodeAccessRemoved, "Google Cloud refused this device's access: its provider, the stack's pool or its service account was removed in the console; sign in again")
 	case errors.Is(err, errCloudGcpHeld) && errors.As(err, &statusError):
 		return cloudRefusal(CloudCodeRefused, cloudGcpHoldReason(statusError.code)+" ("+statusError.code+")")
+	case errors.Is(err, errCloudGcpDiskElsewhere):
+		return cloudRefusal(CloudCodeConflict, "another VM has the stack's data disk: detach it there in the Google Cloud console, then try again")
 	case errors.Is(err, errCloudGcpNotOffered):
 		return cloudRefusal(CloudCodeNotOffered, "Google Cloud does not offer this kind, machine type or region here")
 	case errors.Is(err, errCloudGcpSettings):
@@ -1458,7 +1462,7 @@ func (self *CloudGcpAdapter) NextVm(resources *CloudStackResources, incarnation 
 	return self.resourcesOf(stack), nil
 }
 
-// Makes the next VM from the release's image, without the data disk, and binds the stack's role on it, so every device
+// Makes the next VM from the release's image, without the data disk, which no VM but the stack's may have, and binds the stack's role on it, so every device
 // that manages the stack acts on it as on the one before (CloudVmMover).
 func (self *CloudGcpAdapter) MakeNextVm(ctx context.Context, args *CloudNextVmArgs) error {
 	if args == nil {

@@ -195,6 +195,63 @@ func TestCloudGcpUpdateMovesTheStackToItsNextVm(t *testing.T) {
 	}
 }
 
+// Google gives a disk to one VM at a time. While a VM of the person's own has the stack's data disk, no next VM is made and
+// a move already begun stops nothing; both say so, and both go on once the disk is free again.
+func TestCloudGcpUpdateWaitsForADiskAnotherVmHas(t *testing.T) {
+	world := newTestCloudGcpWorld(t)
+	device := world.adapterDevice(t, nil)
+	ctx := t.Context()
+	stack, resources := device.createEnclave(t, testCloudGcpBoot("first"))
+	next, err := device.adapter.NextVm(resources, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := &sidecar.CloudNextVmArgs{
+		Next: next, Kind: sidecar.CloudKindAgentsEnclave, MachineType: device.plan(t, sidecar.CloudKindAgentsEnclave, "cpu-2").MachineType, Boot: testCloudGcpBoot("second"),
+	}
+	device.signIn(t, stack.StackId)
+	if err := world.fake.AttachByHand(ctx, testCloudGcpZone, "a-vm-by-hand", stack.Disk); err == nil || !strings.Contains(err.Error(), "RESOURCE_IN_USE") {
+		t.Fatalf("a second VM took the disk: %v", err)
+	}
+	elsewhere := func() {
+		t.Helper()
+		if err := world.fake.DetachByHand(ctx, testCloudGcpZone, stack.Disk); err != nil {
+			t.Fatal(err)
+		}
+		if err := world.fake.AttachByHand(ctx, testCloudGcpZone, "a-vm-by-hand", stack.Disk); err != nil {
+			t.Fatal(err)
+		}
+	}
+	elsewhere()
+	testCloudGcpRefusedWith(t, "a next VM while another has the disk", device.adapter.MakeNextVm(ctx, args), sidecar.CloudCodeConflict)
+	if _, state := world.fake.Instance(next.Names["instance"]); state != "" {
+		t.Fatalf("the next VM was made: %s", state)
+	}
+
+	if err := world.fake.DetachByHand(ctx, testCloudGcpZone, stack.Disk); err != nil {
+		t.Fatal(err)
+	}
+	if err := device.adapter.MakeNextVm(ctx, args); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.fake.AttachByHand(ctx, testCloudGcpZone, "a-vm-by-hand", stack.Disk); err != nil {
+		t.Fatal(err)
+	}
+	testCloudGcpRefusedWith(t, "the move while another has the disk", device.adapter.MoveDataDisk(ctx, resources, next), sidecar.CloudCodeConflict)
+	if _, state := world.fake.Instance(stack.Instance); state != "RUNNING" || world.fake.DiskUser(stack.Disk) != "a-vm-by-hand" {
+		t.Fatalf("after the refused move the first VM is %s and %s has the disk", state, world.fake.DiskUser(stack.Disk))
+	}
+	if err := device.adapter.MoveReady(resources); err != nil {
+		t.Fatalf("a refused move spent the sign-in: %v", err)
+	}
+	if err := world.fake.DetachByHand(ctx, testCloudGcpZone, stack.Disk); err != nil {
+		t.Fatal(err)
+	}
+	if err := device.adapter.MoveDataDisk(ctx, resources, next); err != nil || world.fake.DiskUser(stack.Disk) != next.Names["instance"] {
+		t.Fatalf("the move of a free disk: %v, on %q", err, world.fake.DiskUser(stack.Disk))
+	}
+}
+
 // While an update has two VMs the stack is found by the later one, and a VM that only carries the label is never taken.
 func TestCloudGcpFindsTheLaterOfAStacksTwoVms(t *testing.T) {
 	world := newTestCloudGcpWorld(t)

@@ -250,16 +250,41 @@ func (self *cloudGcpApi) createNext(ctx context.Context, token []byte, args *clo
 	if err != nil {
 		return err
 	}
+	if err := self.checkDataDisk(ctx, token, stack); err != nil {
+		return err
+	}
 	if err := self.insertCompute(ctx, token, stack.Project, "/zones/"+url.PathEscape(stack.Zone)+"/instances", instance); err != nil {
 		return err
 	}
 	return self.bindResource(ctx, token, stack, "instances", stack.Instance)
 }
 
+// Fails where a VM that is not the stack's has the stack's data disk, so a move the cloud would refuse at its last step
+// makes and stops nothing.
+func (self *cloudGcpApi) checkDataDisk(ctx context.Context, token []byte, stack *cloudGcpStack) error {
+	path := cloudGcpComputePath(stack.Project, "/zones/"+url.PathEscape(stack.Zone)+"/disks/"+url.PathEscape(stack.Disk))
+	read := struct {
+		// the instances, by url
+		Users []string `json:"users"`
+	}{}
+	if err := self.call(ctx, token, http.MethodGet, CloudGcpServiceCompute, path, nil, &read); err != nil {
+		return err
+	}
+	for _, user := range read.Users {
+		if _, ok := cloudGcpInstanceIncarnation(stack.StackId, cloudGcpLastSegment(user)); !ok {
+			return errCloudGcpDiskElsewhere
+		}
+	}
+	return nil
+}
+
 // Moves the stack's data disk from from's VM, stopped first so its last writes are down, to next's, under the setup
 // token. Google attaches a disk for writing to one VM at a time, so it is detached before it is attached, and a run
 // that stopped between the two goes on from there. A VM already gone holds nothing.
 func (self *cloudGcpApi) moveDataDisk(ctx context.Context, token []byte, from *cloudGcpStack, next *cloudGcpStack) error {
+	if err := self.checkDataDisk(ctx, token, next); err != nil {
+		return err
+	}
 	source, err := self.instance(ctx, token, from)
 	if err != nil {
 		return err
