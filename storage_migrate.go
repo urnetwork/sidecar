@@ -1548,6 +1548,10 @@ func storageMigrateRetryableRepoError(err error) bool {
 	if gkm, ok := GkmErrorOf(err); ok {
 		return gkm.RefusesNothing()
 	}
+	if errors.Is(err, errEvsNoServiceToken) || errors.Is(err, errGkmNoServiceToken) {
+		// the request never went: api gave no token for now, or refused one for good
+		return !sidecarServiceTokenRefusalOf(err).final
+	}
 	var transport storeTransportFailure
 	_, holderOffline := EvsHolderOfflineOf(err)
 	return errors.As(err, &transport) || holderOffline || errors.Is(err, ErrGkmNoAnswer)
