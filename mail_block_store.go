@@ -13,8 +13,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"iter"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -125,54 +123,6 @@ type mailBlockBook struct {
 	decisions map[string]*mailBlockDecision
 }
 
-// A copy of each decision this vault holds of paths that still stands at the version it was read at. The versions of all
-// come in a few rounds, where 5,000 decisions read one by one take minutes, at every pass and every look at the history.
-func (self *MailVault) heldBlockDecisions(ctx context.Context, paths []string) (map[string]*mailBlockDecision, error) {
-	store, ok := self.store.(mailStoreVersions)
-	if !ok {
-		return nil, nil
-	}
-	held := map[string]*mailBlockDecision{}
-	heldPaths := []string{}
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		for _, path := range paths {
-			if record := self.blockDecisions[path]; record != nil {
-				copied := *record
-				held[path] = &copied
-				heldPaths = append(heldPaths, path)
-			}
-		}
-	}()
-	if len(heldPaths) == 0 {
-		return nil, nil
-	}
-	versions, err := store.headVersions(ctx, heldPaths)
-	if err != nil {
-		return nil, err
-	}
-	for _, path := range heldPaths {
-		if version, ok := versions[path]; !ok || version != held[path].version {
-			delete(held, path)
-		}
-	}
-	return held, nil
-}
-
-// Holds a copy of each of records for the next read, which checks its version. With whole, records are all there are.
-func (self *MailVault) holdBlockDecisions(records iter.Seq[*mailBlockDecision], whole bool) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if whole {
-		self.blockDecisions = map[string]*mailBlockDecision{}
-	}
-	for record := range records {
-		copied := *record
-		self.blockDecisions[record.Sender.path()] = &copied
-	}
-}
-
 // The current choices, accessible only while the device has owner consent.
 func (self *MailVault) blockBook(ctx context.Context) (*mailBlockBook, error) {
 	if err := self.consented(); err != nil {
@@ -186,7 +136,6 @@ func (self *MailVault) blockBook(ctx context.Context) (*mailBlockBook, error) {
 	if err != nil {
 		return nil, err
 	}
-	paths := []string{}
 	for _, shard := range shards {
 		if len(shard) != len(MailShard("")) || !isDnsLowerBytes(shard, "") {
 			continue
@@ -200,39 +149,21 @@ func (self *MailVault) blockBook(ctx context.Context) (*mailBlockBook, error) {
 			if len(name) != evsTokenEncoding.EncodedLen(sha256.Size) || !isDnsLowerBytes(name, "") || MailShard(name) != shard {
 				continue
 			}
-			paths = append(paths, parent+"/"+name)
-		}
-	}
-	held, err := self.heldBlockDecisions(ctx, paths)
-	if err != nil {
-		return nil, err
-	}
-	for _, path := range paths {
-		record := held[path]
-		if record == nil {
-			if record, err = self.readBlockDecision(ctx, path); err != nil {
+			path := parent + "/" + name
+			content, version, err := self.store.Read(ctx, path, self.settings.blockSettings().DecisionMaxByteCount)
+			if err != nil {
 				return nil, err
 			}
+			var record mailBlockDecision
+			if json.Unmarshal(content, &record) != nil || record.Sender.path() != path || record.Card.Key != record.Sender.key() || record.Batch == (Id{}) || record.Device == (Id{}) {
+				return nil, errMailBlockInvalid
+			}
+			record.settings = self.settings.blockSettings()
+			record.version = version
+			book.decisions[record.Card.Key] = &record
 		}
-		book.decisions[record.Card.Key] = record
 	}
-	self.holdBlockDecisions(maps.Values(book.decisions), true)
 	return book, nil
-}
-
-// One decision from its file, refused unless it is its path's.
-func (self *MailVault) readBlockDecision(ctx context.Context, path string) (*mailBlockDecision, error) {
-	content, version, err := self.store.Read(ctx, path, self.settings.blockSettings().DecisionMaxByteCount)
-	if err != nil {
-		return nil, err
-	}
-	record := &mailBlockDecision{}
-	if json.Unmarshal(content, record) != nil || record.Sender.path() != path || record.Card.Key != record.Sender.key() || record.Batch == (Id{}) || record.Device == (Id{}) {
-		return nil, errMailBlockInvalid
-	}
-	record.settings = self.settings.blockSettings()
-	record.version = version
-	return record, nil
 }
 
 // Writes only against the versions the caller read, updating its snapshot after success.
@@ -269,7 +200,6 @@ func (self *mailBlockBook) save(ctx context.Context, records []*mailBlockDecisio
 		record.version = versions[i]
 		self.decisions[record.Card.Key] = record
 	}
-	self.vault.holdBlockDecisions(slices.Values(records), false)
 	return nil
 }
 

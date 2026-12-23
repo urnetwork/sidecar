@@ -8,7 +8,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"maps"
 	"math"
@@ -303,42 +302,6 @@ func TestMailStoreRefusesASegmentPastOneMiBUnread(t *testing.T) {
 	}
 	if content, _, err := store.Read(ctx, "i/202611/1", mailIndexSegmentReadMaxByteCount); !errors.Is(err, ErrMailStoreTooLarge) || content != nil {
 		t.Errorf("a segment past 1 MiB: %d bytes, %v", len(content), err)
-	}
-}
-
-// mailEvsStore answers the versions of more paths than one round reads as Read answers each, an updated one's too, and
-// leaves out what is no file.
-func TestMailEvsStoreHeadVersionsAreItsReads(t *testing.T) {
-	writer := newEvsTestWriter(t)
-	store := newMailEvsStore(writer.repo, nil, nil)
-	ctx := context.Background()
-	paths := []string{}
-	writes := []*mailStoreWrite{}
-	for index := range DefaultEvsFormatSettings().ReadMaxPathCount + 2 {
-		path := fmt.Sprintf("m/202611/00/%d", index)
-		paths = append(paths, path)
-		writes = append(writes, &mailStoreWrite{Path: path, Content: []byte(path)})
-	}
-	writer.server.know(paths...)
-	written, err := store.Write(ctx, writes)
-	if err != nil {
-		t.Fatal(err)
-	}
-	last := len(paths) - 1
-	if _, err := store.Write(ctx, []*mailStoreWrite{{Path: paths[last], Content: []byte("again"), IfVersion: written[last]}}); err != nil {
-		t.Fatal(err)
-	}
-	versions, err := store.headVersions(ctx, append(slices.Clone(paths), "m/202611/00", "m/202611/00/absent"))
-	if err != nil || len(versions) != len(paths) {
-		t.Fatalf("the versions of %d of %d files: %v", len(versions), len(paths), err)
-	}
-	for _, path := range []string{paths[0], paths[last]} {
-		if _, version, err := store.Read(ctx, path, 64); err != nil || versions[path] != version {
-			t.Errorf("%s is at version %d and reads at %d: %v", path, versions[path], version, err)
-		}
-	}
-	if versions[paths[last]] == written[last] {
-		t.Error("an updated file kept its version")
 	}
 }
 

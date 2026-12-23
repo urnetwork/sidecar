@@ -236,14 +236,6 @@ type mailStoreAtHolder interface {
 	queuedPaths(ctx context.Context, directory string) ([]string, error)
 }
 
-// What a store that reads many paths' versions in one round answers, for a reader that holds their contents and reads
-// again only those that changed. A reader of a store without it reads each path.
-type mailStoreVersions interface {
-	// The version Read would answer for each of paths. One it cannot tell without that read is left out: a path no file
-	// stands at, or any path of a store whose holder is away or whose versions a rule judges.
-	headVersions(ctx context.Context, paths []string) (map[string]uint64, error)
-}
-
 // store's reads and writes at its holder: its own where it has them, else store's, which is its own holder.
 func mailStoreHolderOf(store mailStore) mailStoreAtHolder {
 	if holder, ok := store.(mailStoreAtHolder); ok {
@@ -463,34 +455,6 @@ func (self *mailEvsStore) List(ctx context.Context, directory string) ([]string,
 		return nil, err
 	}
 	return mailListingNames(listing), nil
-}
-
-// See mailStoreVersions: the entries' verified versions, with no content opened.
-func (self *mailEvsStore) headVersions(ctx context.Context, paths []string) (map[string]uint64, error) {
-	versions := map[string]uint64{}
-	if ruled, err := self.repo.prefixRuled(); err != nil || ruled != nil {
-		return versions, err
-	}
-	refId, err := self.repo.resolveRefId(ctx, self.refName, nil)
-	if err != nil {
-		return nil, err
-	}
-	for batch := range slices.Chunk(paths, DefaultEvsFormatSettings().ReadMaxPathCount) {
-		result, err := self.repo.read(ctx, refId, batch, 0, false)
-		if _, offline := EvsHolderOfflineOf(err); offline {
-			return versions, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-		result.objects.close()
-		for index, verified := range result.replies {
-			if verified.Base == nil && !verified.Absent && verified.Removal == nil && verified.Drop == nil && verified.Entry.GetKind() == uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE) {
-				versions[batch[index]] = verified.Entry.GetVersion()
-			}
-		}
-	}
-	return versions, nil
 }
 
 // See mailStoreAtHolder: List's answer where the holder gave it, and the holder's absence where the cache did. The
