@@ -1490,6 +1490,47 @@ func (self *harnessAgent) takeFollowUps() []*harnessQueued {
 	return taken
 }
 
+// Takes the queue's next message alone, steering before follow-ups, nil for none: for a loop that starts one turn for
+// each message, whose others stay in the queue until their turn.
+func (self *harnessAgent) takeNext() *harnessQueued {
+	taken := func() *harnessQueued {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		for _, queue := range []*[]*harnessQueued{&self.steering, &self.followUps} {
+			if 0 < len(*queue) {
+				taken := (*queue)[0]
+				*queue = slices.Clone((*queue)[1:])
+				return taken
+			}
+		}
+		return nil
+	}()
+	if taken != nil {
+		steering, followUps := self.queues()
+		self.emit(NewHarnessQueueUpdateEvent(steering, followUps))
+	}
+	return taken
+}
+
+// Puts a message takeNext took back at the queue's head, where no journal has it: what the person typed is never lost
+// with a turn. One from the inbox goes where a turn's others go (leaveInbox). Nil puts back nothing.
+func (self *harnessAgent) putBack(ctx context.Context, item *harnessQueued) {
+	if item == nil {
+		return
+	}
+	if item.inbox != nil {
+		self.leaveInbox(ctx, []*harnessQueued{item})
+		return
+	}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.steering = append([]*harnessQueued{item}, self.steering...)
+	}()
+	steering, followUps := self.queues()
+	self.emit(NewHarnessQueueUpdateEvent(steering, followUps))
+}
+
 // Ends the turn: the run settles with stop reason aborted.
 func (self *harnessAgent) Abort() {
 	self.stateLock.Lock()

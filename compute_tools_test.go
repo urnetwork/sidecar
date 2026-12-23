@@ -365,6 +365,39 @@ func TestComputeSpendToolRechecksHostAfterBindingWait(t *testing.T) {
 	}
 }
 
+// Other work of the device holds one of its state locks for a moment as the read checks its scope, as many agents at
+// work do. The read waits for it, and neither its request nor its result is refused for that (HSTR-17).
+func TestComputeSpendToolWaitsOutOtherWork(t *testing.T) {
+	world := newTestComputeToolConsentWorld(t, answerWith(http.StatusOK, testComputeToolSpendBody(t)), nil)
+	core := world.host.Sidecar
+	for name, lock := range map[string]*sync.Mutex{
+		"the client's":     &world.host.client.stateLock,
+		"the device's":     &core.stateLock,
+		"the instance's":   &core.instance.stateLock,
+		"the api's":        &core.sidecarApi.stateLock,
+		"the authorities'": &core.authorities.stateLock,
+	} {
+		func() {
+			defer testComputeCase(t, name)()
+			asked := 0
+			world.host.consent = func() (bool, error) {
+				// the read asks before it takes its scope, then just before each check, and again after one it made in vain
+				if asked++; asked%2 == 0 {
+					lock.Lock()
+					time.AfterFunc(5*time.Millisecond, lock.Unlock)
+				}
+				return true, nil
+			}
+			if view, err := NewComputeTools(world.host).SpendView(t.Context(), ComputeSpendByModel); err != nil || view == nil {
+				t.Fatalf("the read crossed other work and answered %+v, %v", view, err)
+			}
+			if asked < 2 {
+				t.Fatalf("the host was asked %d times", asked)
+			}
+		}()
+	}
+}
+
 func TestComputeSpendToolPinsTheBindingThroughHostConsent(t *testing.T) {
 	for _, changed := range []string{"committed binding", "signed consent"} {
 		func() {

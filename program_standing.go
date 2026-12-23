@@ -1336,15 +1336,12 @@ func (self *ProgramStore) standingView(ctx context.Context, programId Id) (*prog
 	if err != nil {
 		return nil, err
 	}
-	if err := self.record.Reader().Sync(ctx, vaultId); err != nil {
+	history, complete, err := self.syncProgramHistory(ctx, vaultId, nil, nil)
+	if err != nil {
 		return nil, err
 	}
 	if current, err := self.readableVault(); err != nil || current != vaultId {
 		return nil, ErrProgramVaultUnavailable
-	}
-	history, complete, err := self.readProgramHistory(ctx, vaultId, nil, nil)
-	if err != nil {
-		return nil, err
 	}
 	if history.unavailable[programId] {
 		return nil, ErrProgramStandingHistoryUnproved

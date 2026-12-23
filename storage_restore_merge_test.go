@@ -44,7 +44,7 @@ func TestAnExportComesInBesideTheNetworksStore(t *testing.T) {
 		t.Fatalf("an import beside a move not done: %v", err)
 	}
 	phone.expectRestored("refused", "")
-	if err := engine.withdrawPending(other.Reason); err != nil {
+	if err := engine.withdrawMigration(other); err != nil {
 		t.Fatal(err)
 	}
 

@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !js && !ios_extension && !sidecar_http
 
 // Three devices on one synthetic network. Use the signed policy, the
 // real record verifier and the member's independent approval signature.
@@ -7,6 +7,7 @@ package sidecar
 import (
 	"bytes"
 	"crypto/sha256"
+	"maps"
 	"testing"
 	"time"
 
@@ -140,7 +141,7 @@ func TestProgramTemplateVaultSignedHistory(t *testing.T) {
 	schedule.LastOutcome = ProgramScheduleRunning
 	schedule.LastRunId = run.Bytes()
 	claim := fixture.add(runner, NewId(), RecordKindProgramSchedule, RecordSourceObserved, testConfigMarshal(t, schedule), nil)
-	heads, err := templateHealthHeads(log, auth)
+	heads, err := templateHealthHeads(log, log.pins, auth)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +174,7 @@ func TestProgramTemplateVaultSignedHistory(t *testing.T) {
 	schedule.Replaces = claim.EntryId.Bytes()
 	schedule.LastOutcome = ProgramScheduleCompleted
 	settled := fixture.add(runner, NewId(), RecordKindProgramSchedule, RecordSourceObserved, testConfigMarshal(t, schedule), nil)
-	prefix, err := proof.prefix(log, templateHealthPosition{writer: runner.sidecarId, sequence: observed.Header.Header.GetSeq()})
+	prefix, err := proof.prefix(log, log.pins, templateHealthPosition{writer: runner.sidecarId, sequence: observed.Header.Header.GetSeq()})
 	if err != nil {
 		t.Fatal("prefix", err)
 	}
@@ -191,7 +192,7 @@ func TestProgramTemplateVaultSignedHistory(t *testing.T) {
 		t.Fatal("stored definitions")
 	}
 	history := programHistory{entries: map[Id]*programHistoryEntry{installed.EntryId: before, observed.EntryId: next}}
-	history.verifyHealth(log, auth, settings)
+	history.verifyHealth(log, log.pins, auth, settings)
 	if history.unavailable[program.Id] || !history.currentHealthVersion(next) {
 		t.Fatal("lost signed historical observation")
 	}
@@ -199,7 +200,7 @@ func TestProgramTemplateVaultSignedHistory(t *testing.T) {
 	schedule.Replaces = settled.EntryId.Bytes()
 	schedule.State = programScheduleStateOff
 	fixture.add(sponsor, NewId(), RecordKindProgramSchedule, RecordSourceApprover, testConfigMarshal(t, schedule), nil)
-	history.verifyHealth(log, auth, settings)
+	history.verifyHealth(log, log.pins, auth, settings)
 	if history.unavailable[program.Id] {
 		t.Fatal("a later change of the schedule erased the observation")
 	}
@@ -210,14 +211,14 @@ func TestProgramTemplateVaultSignedHistory(t *testing.T) {
 	}
 	forged.Signature[0] ^= 1
 	prefix.decision.Body = testConfigMarshal(t, forged)
-	history.verifyHealth(log, auth, settings)
+	history.verifyHealth(log, log.pins, auth, settings)
 	if !history.unavailable[program.Id] {
 		t.Fatal("admitted altered decision")
 	}
 	history.unavailable = nil
 	prefix.decision.Body = original
 	claim.State = RecordEntryForked
-	history.verifyHealth(log, auth, settings)
+	history.verifyHealth(log, log.pins, auth, settings)
 	if !history.unavailable[program.Id] {
 		t.Fatal("admitted disputed claim")
 	}
@@ -259,6 +260,70 @@ func TestProgramTemplateVaultSignedHistory(t *testing.T) {
 	prefix.decision.Body = original
 	if !held() {
 		t.Fatal("kept a refusal after the log was whole again")
+	}
+
+	// an island's reader keeps the heads of the vault's other writers in rows, and all of the above holds there too
+	_, island, session := testPinSession(t, vault)
+	island.logs[vault] = log
+	store.record.reader = island
+	whole := log.pins
+	index := func(pins *recordPins) {
+		candidate, err := session.build(t.Context(), island.sidecarId, recordMapPinSource(pins))
+		if err != nil {
+			t.Fatal(err)
+		}
+		session.keep(candidate.index.rows)
+		log.pinIndex, log.pins = candidate.index, candidate.summary
+	}
+	index(whole)
+	if len(whole.writerHeads) < 2 || len(log.pins.writerHeads) != 0 {
+		t.Fatal("the island's index holds no other writer's head")
+	}
+	if programDefinitionChainsComplete(log, log.pins) {
+		t.Fatal("this device's own head alone proved every writer's chain")
+	}
+	log.searchChangedWithLock()
+	proves := func(scheduled bool) {
+		t.Helper()
+		view := &programDefinitionView{}
+		if _, _, err := store.readProgramHistory(t.Context(), vault, nil, view); err != nil || (view.log != nil) != scheduled {
+			t.Fatal("definition view", view.log != nil, err)
+		}
+		if err := island.viewPinned(t.Context(), vault, func(log *recordReadLog, pins *recordPins) {
+			if complete := programScheduleChainsComplete(log, pins, island.sidecarId, &programJournal{}); complete != scheduled {
+				t.Fatal("schedule chains complete", complete)
+			}
+			if _, err := templateHealthHeads(log, pins, auth); (err == nil) != scheduled {
+				t.Fatal("template heads", err)
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	proves(true)
+	if !held() {
+		t.Fatal("lost the observation on an island")
+	}
+	prefix.decision.Body = testConfigMarshal(t, forged)
+	if !held() {
+		t.Fatal("replayed an unchanged log on an island")
+	}
+	prefix.decision.Body = original
+	for name, head := range map[string]RecordChainHead{
+		"past what was read": {Seq: writerHead.Seq + 1, Leaf: sha256.Sum256([]byte("an entry not read yet"))},
+		"of another chain":   {Seq: writerHead.Seq, Leaf: sha256.Sum256([]byte("an entry the writer forked"))},
+	} {
+		pinned := maps.Clone(whole.writerHeads)
+		pinned[runner.sidecarId] = head
+		index(&recordPins{writerHeads: pinned})
+		if held() {
+			t.Fatal("relied on a replay under a pinned head", name)
+		}
+		proves(false)
+	}
+	index(whole)
+	if proves(true); !held() {
+		t.Fatal("kept an island's refusal after its log was whole again")
 	}
 }
 

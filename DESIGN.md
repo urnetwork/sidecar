@@ -15553,7 +15553,14 @@ upgrade   on moving to a hosted plan the hosted store becomes current. Until the
           whole move: api verifies the migrated log from its Genesis, adopts it (POST /network/config/adopt, §7.9's
           upgrade row) and becomes its writer, and gates enforce its projection from then on (§8.9); every other
           local store shows the bar until it moves as a merge, its clashes with the hosted config asked one at a
-          time; a local store's devices keep using it until its move completes, then switch to hosted
+          time; a local store's devices keep using it until its move completes, then switch to hosted. An island
+          offers that whole move only while the listeners list names no network store. Once api holds another store's
+          log, a device with an island joins the hosted store as §7.9's join row has it join a network store: it reads
+          the log over GET /network/config/projection as a new device does, api's word counting as a listing's, the
+          person compares the safety number over that Genesis unless the island admits its owner device paired, a
+          device of the hosted log admits it, and the island's repos are then recorded as the merge and the hosted
+          store is in use. A merge that waits, no repo of it part done, follows its destination where that store
+          moves whole
 credits   on a tier change, offer the move to a local store. Hosted copies on credits stay charged and reserved.
           Only compute suspension starts their deletion clock. Apply §20.7's warnings and checks and keep config,
           its keys, the signed hosted log and head, and the tier. Neither of the following graces applies.

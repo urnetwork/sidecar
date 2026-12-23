@@ -188,7 +188,7 @@ func TestRecordPinSessionSwap(t *testing.T) {
 	}
 	reader.chain.store = store
 	durable, err := readRecordPins(reader.chain, logId)
-	if err != nil || durable.streamVersions[missing] != 4 || durable.streamVersions[local] != 3 || durable.writerHeads[local].Seq != 2 || durable.writerHeads[behind].Seq != 7 || durable.writerHeads[missing].Seq != 9 {
+	if err != nil || durable.streamVersions[missing] != 4 || durable.streamVersions[local] != 3 || durable.writerHeads[local] != original.writerHeads[local] || durable.writerHeads[behind].Seq != 7 || durable.writerHeads[missing].Seq != 9 {
 		t.Fatalf("incorrect candidate: %v %v", durable, err)
 	}
 	if err := reader.Sync(t.Context(), logId); err != nil {

@@ -549,20 +549,34 @@ type AgentStatusRead struct {
 
 // The status of card's agent in memberId's agents repo: its newest version its writer pushed (see the file header),
 // each other version passed over through alarm. A path evs shows nothing of, or whose newest kept version's content evs
-// no longer serves, reads as no status.
+// no longer serves, reads as no status. A version its writer replaced between the listing and its content is read again
+// from a fresh listing, at most SkillSettings.StatusReadRestartCount times, while each listing shows a newer one.
 func agentsReadStatus(ctx context.Context, repo AgentsRepoAccess, authority AgentsAuthority, memberId Id, card *AgentCard,
 	settings *SkillSettings, now time.Time, alarm func(version *EvsHistoryVersion)) (*AgentStatusRead, error) {
+	replaced := uint64(0)
+	for attempt := 0; ; attempt += 1 {
+		read, gone, err := agentsReadListedStatus(ctx, repo, authority, memberId, card, settings, now, alarm)
+		if err != nil || gone == 0 || gone == replaced || settings.StatusReadRestartCount <= attempt {
+			return read, err
+		}
+		replaced = gone
+	}
+}
+
+// One listing's status, and the listing's newest version where evs no longer held its content.
+func agentsReadListedStatus(ctx context.Context, repo AgentsRepoAccess, authority AgentsAuthority, memberId Id, card *AgentCard,
+	settings *SkillSettings, now time.Time, alarm func(version *EvsHistoryVersion)) (*AgentStatusRead, uint64, error) {
 	read := &AgentStatusRead{}
 	if card == nil || card.Person() {
-		return read, nil
+		return read, 0, nil
 	}
 	path := agentStatusPath(card.Name)
 	history, err := repo.History(ctx, &EvsReadArgs{Path: path})
 	if errors.Is(err, ErrEvsPathAbsent) {
-		return read, nil
+		return read, 0, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	for i, version := range history.Versions {
 		if settings.SummaryHistoryMaxCount <= i {
@@ -578,8 +592,11 @@ func agentsReadStatus(ctx context.Context, repo AgentsRepoAccess, authority Agen
 		buffer := &agentCardBuffer{maxByteCount: agentStatusReadByteCount(settings)}
 		info, err := repo.ReadHead(ctx, &EvsReadArgs{Path: path, Version: version.Version, Provenance: true}, buffer)
 		if errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrEvsCollected) {
-			// a versionless version replaced and collected: its successor was passed over, so none stands
-			return read, nil
+			// a versionless version replaced and collected: none stands where its successor was passed over
+			if len(read.PassedOver) != 0 {
+				return read, 0, nil
+			}
+			return read, version.Version, nil
 		}
 		if errors.Is(err, errAgentCardOversize) {
 			read.PassedOver = append(read.PassedOver, version.Version)
@@ -589,7 +606,7 @@ func agentsReadStatus(ctx context.Context, repo AgentsRepoAccess, authority Agen
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		status, err := ParseAgentStatus(buffer.data, settings)
 		if err != nil {
@@ -609,9 +626,9 @@ func agentsReadStatus(ctx context.Context, repo AgentsRepoAccess, authority Agen
 			read.State = AgentStateOffline
 		}
 		read.Trusted = agentsTextTrusted(authority, memberId, version.SignerSidecarId, read.Provenance)
-		return read, nil
+		return read, 0, nil
 	}
-	return read, nil
+	return read, 0, nil
 }
 
 // The status of the agent at name, held to its writer: no status where none stands.

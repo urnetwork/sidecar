@@ -1,10 +1,11 @@
-//go:build !ios_extension
+//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !windows
 
 package sidecar
 
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -19,8 +20,9 @@ type testMailImapMovingStore struct {
 	*mailTestStore
 
 	stateLock sync.Mutex
-	// what its head was moved by beside its writes
-	moves int
+	// what its head was moved by beside its writes, and where alone it moved since any mark, nil for anywhere
+	moves     int
+	moveSpots []string
 	// a change of this device waits for the store's holder
 	queued bool
 	// the lists read
@@ -69,7 +71,10 @@ func (self *testMailImapMovingStore) listMoves(ctx context.Context, directory st
 	defer self.stateLock.Unlock()
 	self.mailTestStore.stateLock.Lock()
 	defer self.mailTestStore.stateLock.Unlock()
-	return names, func(path string) bool { return true }, &evsHeadMark{version: uint64(1 + self.moves + self.mailTestStore.writeCount)}, err
+	spots := self.moveSpots
+	return names, func(path string) bool {
+		return since == nil || spots == nil || slices.Contains(spots, path)
+	}, &evsHeadMark{version: uint64(1 + self.moves + self.mailTestStore.writeCount)}, err
 }
 
 func (self *testMailImapMovingStore) readAtHolder(ctx context.Context, path string, maxByteCount int) ([]byte, uint64, error) {
@@ -208,6 +213,98 @@ func TestMailImapReadsAFolderAgainOnceItMoved(t *testing.T) {
 	}
 	moving.listReads()
 	noop("it waits no more and nothing moved", false)
+}
+
+// Beside months that stand, a folder's moved month alone is read again: its new message and another device's flag show,
+// the other months' messages staying as they were.
+func TestMailImapReadsTheMovedMonthAlone(t *testing.T) {
+	world, moving := newTestMailImapMovingWorld(t, nil, 0, nil)
+	const month = uint64(31 * 24 * 3600 * 1000)
+	for n := range uint64(3) {
+		testMailImapDeliver(t, moving.mailTestStore, n+1, testMailImapBaseMillis+n*month)
+	}
+	store := world.networks[0].store
+	first, err := store.Select(t.Context(), "INBOX")
+	if err != nil || len(first.Messages) != 3 {
+		t.Fatalf("%+v, %v", first, err)
+	}
+	whole := moving.listReads()
+	middle := MailYearMonthOf(testMailImapBaseMillis + month)
+
+	testMailImapDeliver(t, moving.mailTestStore, 4, testMailImapBaseMillis+month+1000)
+	moving.set(func() {
+		moving.moves += 1
+		moving.moveSpots = []string{MailIndexDirectory(middle)}
+	})
+	second, err := store.Select(t.Context(), "INBOX")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reads := moving.listReads(); reads == 0 || whole <= reads {
+		t.Errorf("a message in one month read %d lists, the whole folder %d", reads, whole)
+	}
+	held := []string{}
+	for _, message := range second.Messages {
+		held = append(held, fmt.Sprintf("%d:%d", message.Uid, slices.IndexFunc([]Id{testMailId(1), testMailId(2), testMailId(3), testMailId(4)}, func(id Id) bool { return id == message.Key.Id })+1))
+	}
+	if want := "1:1 2:2 3:3 4:4"; strings.Join(held, " ") != want {
+		t.Errorf("the folder holds %q, not %q", held, want)
+	}
+	if second.Messages[0] != first.Messages[0] || second.Messages[2] != first.Messages[2] {
+		t.Error("a month that stood was read again")
+	}
+
+	// flags another device set in the first month, which its own directory tells of
+	other, err := NewMailImapStore(&MailImapStoreArgs{
+		MailboxId: testMailMailboxId, Mailbox: moving.mailTestStore, Hlc: NewMailHlc(world.clock), SidecarId: testMailId(0xee), State: newTestMemoryStore(), Clock: world.clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := other.SetFlags(t.Context(), "INBOX", first.Messages[:1], []*MailImapFlagChange{{Flag: string(imap.FlagFlagged), Set: true}}); err != nil {
+		t.Fatal(err)
+	}
+	moving.set(func() { moving.moveSpots = []string{MailFlagDirectory(first.Messages[0].Key.Month)} })
+	third, err := store.Select(t.Context(), "INBOX")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(third.Messages) != 4 || !third.Messages[0].Flags.Flagged || first.Messages[0].Flags.Flagged || third.Messages[3] != second.Messages[3] {
+		t.Errorf("after another device's flag the folder holds %d messages, the first flagged %t", len(third.Messages), third.Messages[0].Flags.Flagged)
+	}
+	runtime.KeepAlive(first)
+	runtime.KeepAlive(second)
+}
+
+// Sessions that ask for a folder together read it once.
+func TestMailImapSessionsReadAFolderOnce(t *testing.T) {
+	world, moving := newTestMailImapMovingWorld(t, nil, 3, nil)
+	store := world.networks[0].store
+	snapshots := make([]*MailImapSnapshot, 8)
+	var selects sync.WaitGroup
+	for index := range snapshots {
+		selects.Go(func() {
+			snapshot, err := store.Select(t.Context(), "INBOX")
+			if err != nil {
+				t.Error(err)
+			}
+			snapshots[index] = snapshot
+		})
+	}
+	selects.Wait()
+	reads := moving.listReads()
+	for _, snapshot := range snapshots {
+		if snapshot != snapshots[0] {
+			t.Error("two sessions hold a folder each")
+		}
+	}
+	single, alone := newTestMailImapMovingWorld(t, nil, 3, nil)
+	if _, err := single.networks[0].store.Select(t.Context(), "INBOX"); err != nil {
+		t.Fatal(err)
+	}
+	if want := alone.listReads(); reads != want {
+		t.Errorf("eight sessions read %d lists, one %d", reads, want)
+	}
 }
 
 // A mailbox that references a group's message is read at each command, since the group's own repo moves by itself.
