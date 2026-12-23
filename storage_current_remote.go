@@ -488,9 +488,10 @@ func (self *storageRemoteStore) announce() {
 			}
 			if sidecar := self.sidecar.Value(); sidecar != nil {
 				sidecar.StorageChanged()
-				if _, silent := sidecar.silentStoreBeforeUpgrade(); silent {
+				if _, silentFor := sidecar.silentStoreBeforeUpgrade(); silentFor != nil {
 					// the plan names the hosted store, so the one this device uses may have moved there
 					sidecar.storageJoin().signal(false)
+					sidecar.startStorageJoin()
 				}
 			}
 		}
@@ -502,6 +503,20 @@ func (self *storageRemoteStore) reachable() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.answered && !self.closed
+}
+
+// How long the holder has not answered, none for one not dialed yet; nil while it answers, or once the store is closed.
+func (self *storageRemoteStore) silentFor() *time.Duration {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.answered || self.closed {
+		return nil
+	}
+	silentFor := time.Duration(0)
+	if !self.offlineSince.IsZero() {
+		silentFor = max(0, self.clock.Now().Sub(self.offlineSince))
+	}
+	return &silentFor
 }
 
 // RetryStoreHolder's: the link redials at once where it is offline, and its hints stream's wait ends. Where the link

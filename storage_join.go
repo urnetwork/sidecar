@@ -64,6 +64,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -814,12 +815,19 @@ func (self *Sidecar) storageJoinPass(ctx context.Context) time.Duration {
 			return wait
 		}
 		// A store another device held says where it went only while that device answers.
-		if _, silent := self.silentStoreBeforeUpgrade(); silent {
-			if err := self.followStoreUpgrade(ctx); err != nil && ctx.Err() == nil {
+		if _, silentFor := self.silentStoreBeforeUpgrade(); silentFor != nil {
+			defaults := DefaultSidecarStorageSettings()
+			least := cmp.Or(max(settings.HolderRetryInterval, 0), defaults.HolderRetryInterval)
+			most := max(least, cmp.Or(max(settings.HolderRetryMaxInterval, 0), defaults.HolderRetryMaxInterval))
+			readCtx, cancel := context.WithTimeout(ctx, least)
+			err := self.followStoreUpgrade(readCtx)
+			cancel()
+			if err != nil && ctx.Err() == nil {
 				self.log.Infof("[storage]whether the store of a device that is away moved up is not known yet: %s", err)
 			}
-			if _, silent := self.silentStoreBeforeUpgrade(); silent {
-				return join.nextRetry(settings, interval)
+			if _, silentFor := self.silentStoreBeforeUpgrade(); silentFor != nil {
+				// by how long it has been away, so no other wake puts the next look off
+				return min(max(least, *silentFor), most, interval)
 			}
 		}
 		join.resetRetry()

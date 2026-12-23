@@ -239,8 +239,9 @@ func (self *storageComponent) limitsAnswered() {
 		grace.Check()
 	}
 	if open {
-		if err := self.sidecar.followStoreUpgrade(context.Background()); err != nil {
-			self.sidecar.log.Warningf("[storage]the store's move was not followed: %s", err)
+		if _, silentFor := self.sidecar.silentStoreBeforeUpgrade(); silentFor != nil {
+			// the pass below looks whether another device's store moved up
+			self.sidecar.startStorageJoin()
 		}
 		if err := self.sidecar.handBackHostedLog(context.Background()); err != nil {
 			self.sidecar.log.Warningf("[storage]the hosted log was not handed back: %s", err)

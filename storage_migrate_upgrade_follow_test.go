@@ -98,6 +98,12 @@ func TestAnotherDeviceFollowsAStoreThatMovedUp(t *testing.T) {
 			if wait != want || (asked == 0) != test.answers {
 				t.Fatalf("it looks again in %v, not %v, and asked api %d times", wait, want, asked)
 			}
+			if !test.answers && !test.follows {
+				// another wake puts the next look off no further
+				if again := device.storageJoinPass(t.Context()); again != want {
+					t.Fatalf("after another wake it looks again in %v, not %v", again, want)
+				}
+			}
 			if test.answers {
 				// the holder falling silent has it look at once
 				join := device.storageJoin()
