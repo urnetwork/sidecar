@@ -138,17 +138,16 @@ func TestHarnessManagementStarts(t *testing.T) {
 		return owner
 	}
 	whole, resumed := watch(0), watch(9)
-	if err := host.startWithLock(map[string]uint64{a: 0}); err != nil || whole.starts[a] != 0 || whole.watch.From[a] != 0 ||
+	if host.startWithLock(map[string]uint64{a: 0}); whole.starts[a] != 0 || whole.watch.From[a] != 0 ||
 		resumed.starts[a] != 9 || resumed.watch.From[a] != 9 {
-		t.Fatalf("%v: %v %v", err, whole.starts, resumed.starts)
+		t.Fatalf("%v %v", whole.starts, resumed.starts)
 	}
-	if err := host.startWithLock(map[string]uint64{a: 6}); !errors.Is(err, ErrHarnessRpcRefused) {
-		t.Fatalf("a gap after a reconnect: %v", err)
+	if host.startWithLock(map[string]uint64{a: 6}); !whole.missed() || whole.watch != nil || resumed.missed() || resumed.watch == nil {
+		t.Fatalf("a gap after a reconnect: %v %v", whole.ended, resumed.ended)
 	}
-	delete(host.owners, whole)
 	late := watch(0)
-	if err := host.startWithLock(map[string]uint64{a: 6}); err != nil || late.starts[a] != 6 || late.watch.From[a] != 6 {
-		t.Fatalf("%v: %v %v", err, late.starts, late.watch.From)
+	if host.startWithLock(map[string]uint64{a: 6}); late.starts[a] != 6 || late.watch.From[a] != 6 {
+		t.Fatalf("%v %v", late.starts, late.watch.From)
 	}
 }
 

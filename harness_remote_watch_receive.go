@@ -76,9 +76,12 @@ func (self *harnessWatchSender) subscribe(ctx context.Context, cmd *HarnessRpcCo
 	if len(opts.Agents) > 0 && len(opts.Agents) != len(next) {
 		return refuse()
 	}
-	for name := range opts.From {
+	for name, after := range opts.From {
 		id, _ := harnessWatchId(name)
-		if _, open := next[id]; !open {
+		// A watch of every agent keeps its place in one that closed since, and nothing is sent for one it has all of. The
+		// caller may read it as long as it may read any, which is asked again here. Else one that closed, one of another
+		// harness and one that never was get the same answer.
+		if _, open := next[id]; !open && !(self.allowed(ctx) && view.endedAt(id, after)) {
 			return refuse()
 		}
 	}

@@ -519,6 +519,9 @@ func (self *harnessRemoteControlView) answer(ctx context.Context, answer *Harnes
 // abort. The management transport independently checks its role.
 func (self *harnessRemoteControlView) call(ctx context.Context, p *HarnessRemoteParams) (*HarnessRemoteReply, error) {
 	if !self.current(ctx) {
+		if self.link.missed() {
+			return nil, ErrHarnessRemoteMissed
+		}
 		if p.Operation == "events" && harnessRemoteBody(p.Body, &struct{}{}) && self.reconnecting(ctx) {
 			return &HarnessRemoteReply{Reconnecting: true}, nil
 		}

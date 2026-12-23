@@ -102,8 +102,10 @@ func (self *harnessDaemonRemote) handle(ctx context.Context, call *DaemonCall) (
 	if !self.admitted(ctx, call) {
 		return nil, ErrHarnessPersonOnly
 	}
-	if errors.Is(err, ErrHarnessRemoteOutdated) {
-		return nil, ErrHarnessRemoteOutdated
+	for _, told := range []error{ErrHarnessRemoteOutdated, ErrHarnessRemoteMissed} {
+		if errors.Is(err, told) {
+			return nil, told
+		}
 	}
 	if err != nil {
 		return nil, ErrHarnessRpcRefused
