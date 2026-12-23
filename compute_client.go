@@ -477,9 +477,22 @@ func (self *ComputeClient) SetAutoRenew(ctx context.Context, change *ComputeAuto
 	return nil, computeRenewalUnavailable()
 }
 
-// A labeler over one read of the client's sources.
-func (self *ComputeClient) labeler(ctx context.Context) *ComputeLabeler {
-	return NewComputeLabeler(ctx, self.sources, self.settings, self.inferSettings, self.log)
+// A labeler over one read of the client's sources, for a view whose charges name the enclaves of charged.
+func (self *ComputeClient) labeler(ctx context.Context, charged ...*Id) *ComputeLabeler {
+	labeler := NewComputeLabeler(ctx, self.sources, self.settings, self.inferSettings, self.log)
+	labeler.nameRemovedEnclaves(ctx, self.sources, charged, self.log)
+	return labeler
+}
+
+// The labeler of a spend view.
+func (self *ComputeClient) spendLabeler(ctx context.Context, spend *ComputeSpend) *ComputeLabeler {
+	charged := []*Id{}
+	for _, line := range spend.Lines {
+		for _, row := range line.Rows {
+			charged = append(charged, row.EnclaveId)
+		}
+	}
+	return self.labeler(ctx, charged...)
 }
 
 // One page of the charges the caller may see, from cursor ("" for the first), each id named on the device.
@@ -494,7 +507,11 @@ func (self *ComputeClient) Charges(ctx context.Context, cursor string) (*Compute
 	if err != nil {
 		return nil, err
 	}
-	return self.labeler(ctx).ChargesView(charges), nil
+	charged := []*Id{}
+	for _, charge := range charges.Charges {
+		charged = append(charged, charge.EnclaveId)
+	}
+	return self.labeler(ctx, charged...).ChargesView(charges), nil
 }
 
 // A month's statement (YYYY-MM, UTC), each id named on the device (§9.13).
@@ -509,7 +526,14 @@ func (self *ComputeClient) Statement(ctx context.Context, month string) (*Comput
 	if err != nil {
 		return nil, err
 	}
-	return self.labeler(ctx).StatementView(statement), nil
+	charged := []*Id{}
+	for _, row := range statement.Rows {
+		charged = append(charged, row.EnclaveId)
+	}
+	for _, reserve := range statement.Reserves {
+		charged = append(charged, &reserve.EnclaveId)
+	}
+	return self.labeler(ctx, charged...).StatementView(statement), nil
 }
 
 // Reads the server's omitted-width view with its IDs named on the device.
@@ -524,7 +548,7 @@ func (self *ComputeClient) Spend(ctx context.Context, by ComputeSpendBy) (*Compu
 	if err != nil {
 		return nil, err
 	}
-	return self.labeler(ctx).SpendView(spend), nil
+	return self.spendLabeler(ctx, spend).SpendView(spend), nil
 }
 
 // Reads and encodes the app's 30 UTC days and all-time totals under one live Sidecar credential.
@@ -769,7 +793,7 @@ func (self *ComputeClient) readRecentSpend(ctx context.Context, by ComputeSpendB
 	}
 	var view *ComputeSpendView
 	if err == nil {
-		view = self.labeler(ctx).SpendView(spend)
+		view = self.spendLabeler(ctx, spend).SpendView(spend)
 		if options.personal && core != nil && view != nil {
 			view.Plans = core.personalPlanUsage(ctx, identity.SidecarId, self.clock.Now())
 		}
