@@ -2339,6 +2339,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-183 | 200 agents on one desktop, and one run may use them all | [MANY-14](#many-14) |
 | CO-187 | Long threads in real time, their older text read from the session in EVS | [LONG-1](#long-1), [LONG-2](#long-2), [LONG-3](#long-3), [LONG-4](#long-4) |
 | CO-188 | The recommended answers stand until the owner says otherwise | [JJ-5](#jj-5), [JJ-6](#jj-6), [MANY-7](#many-7) |
+| CO-192 | `ur`'s releases on the sidecar repository, signed by the keys that sign the apps' releases | [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-3](#upd-3), [UPD-7](#upd-7), [UPD-8](#upd-8), [UPD-13](#upd-13) |
 
 **DESIGN-UI, the owner's statements.**
 
