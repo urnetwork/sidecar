@@ -443,6 +443,7 @@ signing_keys.go
 smtp_proof.go
 smtp_settings.go
 socket_key_ring.go
+socket_key_rotate.go
 socket_name.go
 state_backend.go
 state_class.go

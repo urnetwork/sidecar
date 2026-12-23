@@ -136,6 +136,8 @@ type SidecarConfigFollowerSettings struct {
 	// The acl follower's and its engine's; nil is their defaults, on the Sidecar's clock and log.
 	Acl       *AclSettings
 	AclEngine *AclEngineSettings
+	// K_sock's rotation (§9.4; socket_key_rotate.go); nil is its defaults.
+	SocketKeyRing *SocketKeyRingSettings
 }
 
 // The values in the settings' comments, first use off.
@@ -145,6 +147,7 @@ func DefaultSidecarConfigFollowerSettings() *SidecarConfigFollowerSettings {
 		AnchorRetryMaxInterval: 10 * time.Minute,
 		AnchorReadTimeout:      60 * time.Second,
 		RepoKeyTimeout:         10 * time.Second,
+		SocketKeyRing:          DefaultSocketKeyRingSettings(),
 	}
 }
 
@@ -1091,6 +1094,9 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 		}
 		settings := DefaultConfigWriterSettings()
 		settings.Clock, settings.Log = self.clock, self.log
+		if self.settings.SocketKeyRing != nil {
+			settings.SocketKeyRing = self.settings.SocketKeyRing
+		}
 		args := &ConfigWriterArgs{
 			SidecarId: identity.SidecarId, Client: client, Heads: headRef, Publisher: projection,
 			Settings: settings,
@@ -1115,7 +1121,8 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 			context.AfterFunc(client.ctx, writer.Close)
 		} else {
 			// Only a person's confirmed save selects this writer (ConfigClient.ConfirmedWriter): an ACL save, `ur bridge
-			// block`, and a revocation's own flow re-signing the bridge block (QD-1205). It never registers a general
+			// block`, and a revocation's own flow re-signing the bridge block (QD-1205) and rotating K_sock, which this
+			// device does later where it was off (socket_key_watch.go). It never registers a general
 			// config writer or starts a periodic fold. A confirmed save performs its own fold.
 			client.confirmedAclWriter = newConfigWriter(client.ctx, args)
 		}
@@ -1310,6 +1317,7 @@ func (self *SidecarConfigFollower) stand(networkId Id, sidecarId Id, client *Con
 	if self.log.V(1).Enabled() {
 		self.log.Infof("[config]%s follows its log at %d", networkId, client.Pin().GetVersion())
 	}
+	go self.watchSocketKey(sidecarId, client, aclFollower)
 }
 
 // Serializes the signing authority publication with T43's selection changes. The alarm and
