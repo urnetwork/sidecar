@@ -55,8 +55,14 @@ type EnclaveStopReader struct {
 	Slack time.Duration
 
 	stateLock sync.Mutex
-	// The balance stops this device wrote, which a read of its own spooled entry may not show yet.
-	written map[EnclaveLifecycleTarget]bool
+	// The balance stops this device writes, true once written: a read of the record may not show its own spooled entry yet.
+	written map[enclaveStopKey]bool
+}
+
+// One incarnation, as the stops are remembered.
+type enclaveStopKey struct {
+	enclaveId   Id
+	incarnation uint64
 }
 
 // The cause of the stop view shows, empty where none is known. An incarnation that did not stop has none.
@@ -87,6 +93,9 @@ func (self *EnclaveStopReader) read(ctx context.Context, enclaveId Id, incarnati
 	if view.GetState() == protocol.EnclaveState_ENCLAVE_STATE_FAILED || EnclaveCloudKnown(view.GetProvider()) || view.GetStateMs() <= 0 {
 		return EnclaveStopRecord{}, false
 	}
+	if self.wrote(enclaveStopKey{enclaveId: enclaveId, incarnation: incarnation}) {
+		return EnclaveStopRecord{Cause: EnclaveStopBalance}, true
+	}
 	suspension, err := self.Suspension(ctx)
 	if err != nil || suspension == nil || !suspension.holds(time.UnixMilli(view.GetStateMs()), self.Slack) {
 		return EnclaveStopRecord{}, false
@@ -98,33 +107,43 @@ func (self *EnclaveStopReader) read(ctx context.Context, enclaveId Id, incarnati
 	return EnclaveStopRecord{Cause: EnclaveStopBalance}, false
 }
 
+// Whether this device wrote the balance as key's cause.
+func (self *EnclaveStopReader) wrote(key enclaveStopKey) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.written[key]
+}
+
 // Writes the balance as target's cause, once, where that is what stopped it and the record does not say so yet.
 func (self *EnclaveStopReader) recordBalance(ctx context.Context, target EnclaveLifecycleTarget, view *protocol.EnclaveView) error {
 	stop, recorded := self.read(ctx, target.EnclaveId, target.Incarnation, view)
 	if recorded || stop.Cause != EnclaveStopBalance {
 		return nil
 	}
+	key := enclaveStopKey{enclaveId: target.EnclaveId, incarnation: target.Incarnation}
 	claimed := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if self.written[target] {
+		if _, writing := self.written[key]; writing {
 			return false
 		}
 		if self.written == nil {
-			self.written = map[EnclaveLifecycleTarget]bool{}
+			self.written = map[enclaveStopKey]bool{}
 		}
-		self.written[target] = true
+		self.written[key] = false
 		return true
 	}()
 	if !claimed {
 		return nil
 	}
-	if err := self.Write(ctx, target, stop); err != nil {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		delete(self.written, target)
+	err := self.Write(ctx, target, stop)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err != nil {
+		delete(self.written, key)
 		return err
 	}
+	self.written[key] = true
 	return nil
 }
 
