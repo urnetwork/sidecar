@@ -1,0 +1,23 @@
+{
+  "v": 1,
+  "requests": [
+    {
+      "id": "models-2",
+      "skill": "sidecar-models",
+      "kind": "need",
+      "request": "Tomorrow I'm on a plane for ten hours with no wifi, on this laptop, 16 GB of memory. Set me up with an assistant that still answers up there."
+    },
+    {
+      "id": "models-3",
+      "skill": "sidecar-models",
+      "kind": "need",
+      "request": "What have I spent on AI this week, and which jobs ate the most of it?"
+    },
+    {
+      "id": "models-5",
+      "skill": "sidecar-models",
+      "kind": "near_miss",
+      "request": "In plain words, what is a token, and why do AI companies charge by it?"
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "v": 1,
+  "requests": [
+    {
+      "id": "network-1",
+      "skill": "sidecar-network",
+      "kind": "need",
+      "request": "Our test database runs on the machine under my desk at home and I'm in a hotel. I need to query it from here, without opening anything on my router."
+    },
+    {
+      "id": "network-4",
+      "skill": "sidecar-network",
+      "kind": "near_miss",
+      "request": "If the network drops, load() in api.js should try three times before it gives up.",
+      "files": {
+        "api.js": "export async function load(path) {\n  const res = await fetch(path);\n  if (!res.ok) throw new Error(`load ${path}: ${res.status}`);\n  return res.json();\n}\n"
+      }
+    },
+    {
+      "id": "network-6",
+      "skill": "sidecar-network",
+      "kind": "need",
+      "request": "Since this morning my tablet can't open the admin page on the server in my office. My laptop still can. What's stopping it?"
+    }
+  ]
+}

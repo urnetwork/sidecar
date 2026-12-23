@@ -7321,3 +7321,57 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Reason: routes and invites open a service to people outside the network, which is a change of who may reach what (§7.5's roles table).
     - Built in the core on 2026-12-23, as the device's own check: other devices don't check the signer's role yet (§8.8).
     - Raised by: the Team screens' plan (the team-access track), 2026-12-23.
+
+1136. **May people connect their own provider API keys?**
+    - Statement: asked whether people may connect their own provider API key, for example Anthropic's, OpenAI's or that of a provider of open models, for tuning runs only, the owner chose “Yes, for agents too” (2026-12-23). Asked the same day whether other agent programs, such as Claude Code or Codex, may use such a key through the gateway, they chose “Yes, off at first”.
+    - Answer: Yes. Tuning runs may use such a key, and so may the person's own agents. Another agent program may use it through the gateway once the person turns that on, with one switch for each program and computer. That the key must have a monthly limit for it is the design's rule, not the owner's words.
+    - It changes Q-GW-4 (DESIGN-COMPUTE.md §8.12), which kept a person's own API keys out,. A Google AI plan still never goes through the gateway: this answer is about API keys.
+    - Cost: a run on such a key doesn't go through the compute balance, so URnetwork earns nothing on it.
+    - Not built (2026-12-23). Its design is entry 5 of DESIGN-THIRD-PASS.md (CO-190), to become DESIGN-COMPUTE.md §56. Limits, Teams, enclaves and which other providers count are that entry's proposals, not the owner's words.
+
+1137. **Where do the bench's tasks live?**
+    - Statement: the owner first chose “New private GitHub repo”, then asked “won't the bench need to be bundled into the sdk tho to run on user devices?” and decided: “if so the repo needs to be public. I prefer we just keep them at sidecar/bench” (2026-12-23). The same day: “if they are bundled into the app they have to be public since the app requires reprodicible open source”.
+    - Answer: In this repository under `bench/`, in the open: every task that measures a model, a setting or a skill, with its fixtures, keys and checkers. The held-out tasks and the requests of the skills' opening check are among them. There is no private repository for them.
+    - It changes: DESIGN-COMPUTE.md §18.1, which kept them private so that no model trains on them, with §31.4, §31.14.1, §31.15, §40.6 and §40.12; and DESIGN-THIRD-PASS.md's 54.4.
+    - What stays: nothing is tuned on the held-out tasks, in `bench/check/`. Whoever rewrites a skill's description doesn't read `bench/openings/judge/`, a model included.
+    - Cost: tasks in the open can be trained on, so a good result on them alone proves little. A report names its tasks' version and date. A tuned setting is also tried on tasks written after it was made, and those then join `bench/check/`. How many comes from a simulation on made-up runs, not from the owner: 12 new tasks at first, one of each kind, together with the 36 of `bench/check/`, in 3 rounds. If that can't tell, 24 more at a time, up to 84 new ones (DESIGN-THIRD-PASS.md 55.8).
+    - In the repository so far (2026-12-23): the opening requests. The tasks to tune on and the held-out ones are still to be written.
+
+1138. **Does the web app send a person on a computer to the desktop app?**
+    - Statement: “when on mac, the user can still use the web app. the app should suggest to install the desktop app, but allow the user to use the web app if they don't want the desktop. there should be a "remember my choice" to stop asking about using the desktop app and accep tthe previous choice” (2026-12-23). Asked whether Windows and Linux do the same, the owner chose “Yes, all three”.
+    - Answer: It suggests the desktop app on Mac, Windows and Linux, and can still be used there. “Remember my choice” ends the question, and the last answer holds from then on.
+    - It adds to UI-7, by which a computer gets the web app and a phone the apps. Phones are unchanged.
+    - Not built (2026-12-23). DESIGN-UI.md holds the page and its words.
+
+1139. **Does the raw log export mask sign-in secrets too?**
+    - Statement: asked whether sign-in tokens and codes should be masked in “Export all logs (raw)” as well, the owner chose “Mask only sign-in secrets” (2026-12-23).
+    - Answer: Yes, those alone. The raw export and the export of selected logs mask tokens, codes and keys. Addresses, ports and client ids stay as they were logged, and the README in the export says so.
+    - Reason: the normal export and log uploads already mask them. Whoever got a raw export could sign in as that person while a code or token in it was still valid, and nothing told the person.
+    - Not in a release yet (2026-12-23).
+
+1140. **How long does the server keep what people send through the form on ur.io's Services page?**
+    - Statement: the owner chose “Delete after 12 months” (2026-12-23).
+    - Answer: 12 months. A daily job then deletes the entry: the name, email address, company and message. The page says so.
+    - Reason: nothing deleted them, not even when a person deleted their URnetwork account, since the entries aren't linked to accounts.
+    - The copy that goes to URnetwork's Slack is entry 1141's.
+    - Not deployed (2026-12-23). Nothing is deleted before the server with the job runs.
+
+1141. **What about the copies of those requests in Slack?**
+    - Statement: each request from the Services form (entry 1140) is also posted to a channel of URnetwork's Slack, where the server can't delete it. Asked whether they set that channel to delete its messages after 12 months, the owner chose “Yes, I'll set it” (2026-12-23).
+    - Answer: The owner sets it in Slack, before the new Services page goes live. Nobody else can see or change the setting.
+    - Not known to be set yet (2026-12-23).
+
+1142. **Which device has a session, and may it go on without a network?**
+    - Statement: the owner was not asked this one by itself. It takes the recommended answer under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: A session on the person's own device starts and goes on while the network's store doesn't answer. Only silence counts as offline: any answer that doesn't confirm the claim stops the turn. What would act outside waits for the claim, except an act that the person approves on this device after the network went. A session is held while it works and given up after one idle minute, so that another device can take it.
+    - It carries out R-HARN-13 and amends QD-2094. DESIGN-COMPUTE.md §7.10 holds the rules.
+    - Reason: today a session ends 30 to 90 seconds after the network goes, and none starts without it. One left open on a laptop can't be continued on the phone.
+    - Cost: a network that lets nothing through looks the same as no network. So a revoked device whose connection is blocked can go on with a model on the device, with nothing going outward by itself.
+    - Not built (2026-12-23).
+    - Raised by the build (the tp-session track), 2026-12-23.
+
+1143. **What does ur.io's privacy page say about the Services form?**
+    - Statement: shown the whole text of a new section, “Services requests”, the owner chose “Yes, add it as written” (2026-12-23).
+    - Answer: The section goes in word for word. Its text is in ur.io/docs/legal/privacy.md, in mmm, and isn't repeated here. A change to it needs the owner again.
+    - It goes live together with the deletion after 12 months (entry 1140), once the owner has set the Slack channel (entry 1141).
+    - No lawyer has read it (2026-12-23). Not live yet.
