@@ -162,6 +162,10 @@ func (self *HumanInput) bash(ctx context.Context, host HumanEnclaveHost, enclave
 		}
 		defer values.close()
 	}
+	if call, ok := HarnessCallFromContext(ctx); ok {
+		// the result is looked at once more before the model has it (§37.22)
+		call.givenPrivate(values)
+	}
 	if ctx.Err() != nil || session.Destination() != destination {
 		return nil, ErrHumanInputEnclave
 	}

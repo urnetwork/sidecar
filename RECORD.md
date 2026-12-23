@@ -631,7 +631,7 @@ Personal and Team give the log an entry lands in, by mode (section 4.2). "Route"
 | 44 | `redaction_confirm` | log | V | V | the owner's daemon or sdk, or their agents' enclave | observed | second pass, entry 6 |
 | 48 | `transcript` | capture | V | V | the daemon | hook | M3 |
 | 49 | `tool_call` | capture | V | V | the daemon | hook; observed for its own MCP calls | M3 |
-| 50 | `hook_event` | capture | V | V | the daemon | hook; observed for `ur-tty-confirm` (section 5.1) | M3 |
+| 50 | `hook_event` | capture | V | V | the daemon | hook; observed for `ur-tty-confirm` (section 5.1) and `human_input` (DESIGN-COMPUTE.md 37.17) | M3 |
 | 51 | `file_event` | capture | V | V | the daemon | observed | M6 |
 | 52 | `blob` | capture | V | V | the daemon | observed | M3 |
 | 53 | `model_call` | capture | V | V | the daemon | hook | M6 |

@@ -338,19 +338,20 @@ func TestUrStorageCacheGoesAtOnce(t *testing.T) {
 }
 
 // FS-141's CLI part: the extension's native host relays storage.status, whose state its bar shows, and refuses
-// storage.cap, the person's act, before the daemon.
-func TestNativeHostRelaysStorageStatusAndRefusesCap(t *testing.T) {
+// storage.cap and storage.format2, the person's acts, before the daemon.
+func TestNativeHostRelaysStorageStatusAndRefusesThePersonsActs(t *testing.T) {
 	storage := &testUrStorage{reply: testUrStorageIsland()}
 	daemon := startTestStorageDaemon(t, storage)
 	stdout, _, code := runTestNativeHost(t, daemon.socketPath, nil, []string{"chrome-extension://" + testNativeHostChromeId + "/"},
 		`{"jsonrpc":"2.0","id":1,"method":"storage.status"}`,
 		`{"jsonrpc":"2.0","id":2,"method":"storage.cap","params":{"cap":"none"}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"storage.format2","params":{"format2":"on","purge":true}}`,
 	)
 	if code != urExitOk {
 		t.Fatalf("exit %d", code)
 	}
 	replies := testNativeHostReplies(t, stdout)
-	if len(replies) != 2 {
+	if len(replies) != 3 {
 		t.Fatalf("%d replies", len(replies))
 	}
 	result, _ := replies[0]["result"].(map[string]any)
@@ -358,11 +359,13 @@ func TestNativeHostRelaysStorageStatusAndRefusesCap(t *testing.T) {
 	if state["mode"] != "island" || state["holder_this"] != true {
 		t.Errorf("status relayed %v", replies[0])
 	}
-	if code, message := testNativeHostError(replies[1]); code != -32601 || !strings.Contains(message, "does not relay") {
-		t.Errorf("storage.cap answered %d %q", code, message)
-	}
-	if len(storage.callsOf(sidecar.DaemonMethodStorageCap)) != 0 {
-		t.Error("storage.cap reached the daemon")
+	for i, method := range []string{sidecar.DaemonMethodStorageCap, sidecar.DaemonMethodStorageFormat2} {
+		if code, message := testNativeHostError(replies[i+1]); code != -32601 || !strings.Contains(message, "does not relay") {
+			t.Errorf("%s answered %d %q", method, code, message)
+		}
+		if len(storage.callsOf(method)) != 0 {
+			t.Errorf("%s reached the daemon", method)
+		}
 	}
 }
 

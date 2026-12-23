@@ -40,18 +40,17 @@
 // (Admitted), SealSettings and SendSettings over the Sidecar's dispatcher, then DesignateIndexer. The guest's half is
 // enclave_guest_cloud.go, and the data disk's mount enclave_datadisk.go.
 //
-// Held, each failing closed: Google Cloud's launch endorsement and Shielded vTPM path and AWS's VLEK chain (cloud-attest),
-// without which the policy lists no such profile, NewBootstrap and the verifier refuse; and cmd_enclave.go's start,
-// stop, resize and remove through the kept credential, with the next incarnation on the same data disk.
+// Where CloudEnclaveSettings.Release gives this device a source of the release's signed files, they hold the measurement
+// beside the policy (cloud_enclave_release.go). Google Cloud's SEV-SNP machines pass on no other terms, since their
+// report covers Google's firmware alone and the Shielded VM's vTPM quotes the image.
+//
+// Held, each failing closed: that source, which no build has until a release publishes its enclave measurements and both
+// release keys are pinned, so in production no enclave is made on those machines (checkMachine); and cmd_enclave.go's
+// resize and remove through the kept credential. The restart, the next incarnation on the same VM and data disk, is
+// cloud_enclave_restart.go.
 //
 // Every limit is a CloudEnclaveSettings field (QD-702), which CloudSettings.Enclave carries. Safe for concurrent use:
 // everything is read per call.
-//
-// Where CloudEnclaveSettings.Release gives this device a source of the release's signed files, they hold the measurement
-// beside the policy (cloud_enclave_release.go). Google Cloud's SEV-SNP machines pass on no other terms, since their
-// report covers Google's firmware alone and the Shielded VM's vTPM quotes the image. No build has a source until a
-// release publishes its enclave measurements and both release keys are pinned, so in production NewBootstrap refuses an
-// image the policy pins for those machines alone.
 
 package sidecar
 
@@ -87,6 +86,9 @@ var (
 	// The incarnation did not take the settings sent: the call failed, or its answer is malformed or names other bytes.
 	// A retry sends the same sealed bytes.
 	ErrCloudEnclaveSettings = errors.New("cloud enclave: the incarnation did not take its settings")
+	// The image on the VM's boot disk is no longer one the verified policy pins: it starts no more, and only the newest
+	// image's VM takes the enclave on.
+	ErrCloudEnclaveImage = errors.New("cloud enclave: the policy no longer pins the VM's image")
 	// Beside a refusal: the refused VM's deletion failed, so it still runs, admitted by no one.
 	ErrCloudEnclaveVmStands = errors.New("cloud enclave: the refused VM could not be deleted")
 )
@@ -612,13 +614,20 @@ type CloudEnclaveBootstrapArgs struct {
 	Role  protocol.EnclaveRole
 	// The enclave's id (NewEnclaveId), drawn once per enclave.
 	EnclaveId Id
+	// The incarnation's number; 0 is the first.
+	Incarnation uint64
+	// For a VM that starts again from its own boot disk, the B it last booted with, whose image B names again; nil names
+	// the newest.
+	Current []byte
 }
 
-// B for a first incarnation in the person's own cloud and the nonce its evidence binds (§11.7's step 2 there): B names
+// B for an incarnation in the person's own cloud and the nonce its evidence binds (§11.7's step 2 there): B names
 // this device's network and sidecar, the cloud and no broker url, and the ur-enclave release the newest verified
 // policy's current first-form profiles for that cloud pin, the first it lists, with that release's one payload root
 // hash; the nonce is the verifier's own draw. A policy that lists no such profile for the cloud, as the production one
-// does until cloud-attest's profiles are in it, refuses here, before any VM is made.
+// does until cloud-attest's profiles are in it, refuses here, before any VM is made. A VM that starts again boots the
+// image it has, so its B names that release while the policy still pins it, and is refused (ErrCloudEnclaveImage) once
+// it does not.
 func (self *CloudEnclaveProvider) NewBootstrap(args *CloudEnclaveBootstrapArgs) ([]byte, []byte, error) {
 	if args == nil || !EnclaveCloudKnown(args.Cloud) || args.EnclaveId == (Id{}) {
 		return nil, nil, fmt.Errorf("%w: no cloud or enclave id", ErrCloudEnclaveInvalid)
@@ -639,16 +648,28 @@ func (self *CloudEnclaveProvider) NewBootstrap(args *CloudEnclaveBootstrapArgs) 
 		return nil, nil, fmt.Errorf("%w: the policy pins no ur-enclave image for %s", ErrCloudEnclaveEvidence, args.Cloud)
 	}
 	image := rules.Images[0]
+	if args.Current != nil {
+		current, err := ParseEnclaveBootstrap(args.Current, self.settings.Formats)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%w: the VM's B: %w", ErrCloudEnclaveInvalid, err)
+		}
+		index := slices.IndexFunc(rules.Images, func(image *EnclaveImage) bool {
+			return image.Version == current.GetImageVersion() && bytes.Equal(image.PayloadRootSha256, current.GetPayloadRootSha256())
+		})
+		if index < 0 {
+			return nil, nil, fmt.Errorf("%w: %s", ErrCloudEnclaveImage, current.GetImageVersion())
+		}
+		image = rules.Images[index]
+	}
 	bootstrap, err := NewEnclaveBootstrap(&EnclaveBootstrapArgs{
-		EnclaveId: args.EnclaveId, Incarnation: 1, NetworkId: identity.NetworkId, Role: args.Role, ImageVersion: image.Version,
+		EnclaveId: args.EnclaveId, Incarnation: max(args.Incarnation, 1), NetworkId: identity.NetworkId, Role: args.Role, ImageVersion: image.Version,
 		PayloadRootSha256: image.PayloadRootSha256, SidecarId: identity.SidecarId, Cloud: args.Cloud,
 	}, self.settings.Formats)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %w", ErrCloudEnclaveInvalid, err)
 	}
 	if image.ShieldedVm && self.settings.Release == nil {
-		// Google's SEV-SNP machines alone run it, and their evidence passes only beside the release's signed measurements
-		return nil, nil, cloudRefusal(CloudCodeEvidence, "this device has no signed measurements of the enclave image on Google Cloud's AMD machines, which their evidence is checked by")
+		return nil, nil, cloudReleaseSourceRefusal()
 	}
 	nonce, err := self.args.Verifier.Nonce()
 	if err != nil {
