@@ -314,6 +314,8 @@ type MailClient struct {
 	config       *MailConfig
 	configRepoId Id
 	views        map[Id]*MailView
+	// the messages agents have just read (mail_read_kept.go)
+	keptReads *mailKeptReads
 	// the search join of each mailbox's view, built at first use and made again when its view is (mail_search.go)
 	searchJoins map[Id]*MailSearchJoin
 	// the mailbox's store as IMAP sees it, by mailbox, built at first use over the binding (mail_imap_store.go)
@@ -386,6 +388,7 @@ func NewMailClient(args *MailClientArgs) (*MailClient, error) {
 		log:        log,
 		imapHints:  NewMonitorValue(uint64(0)),
 		views:      map[Id]*MailView{},
+		keptReads:  newMailKeptReads(settings.AgentRead, args.Clock),
 		imapStores: map[Id]*MailImapStore{},
 		vaults:     map[Id]*MailVault{},
 		changed:    make(chan struct{}),
@@ -470,6 +473,8 @@ func (self *MailClient) bindWhen(binding *MailBinding, accept func(*MailBinding)
 		self.config = nil
 		self.configRepoId = Id{}
 		self.views = map[Id]*MailView{}
+		self.keptReads.close()
+		self.keptReads = newMailKeptReads(self.settings.AgentRead, self.clock)
 		self.searchJoins = nil
 		self.imapStores = map[Id]*MailImapStore{}
 		self.vaults = map[Id]*MailVault{}
@@ -1226,6 +1231,7 @@ func (self *MailClient) closeParts() {
 		self.config = nil
 		self.repos = nil
 		self.views = map[Id]*MailView{}
+		self.keptReads.close()
 		self.searchJoins = nil
 		self.imapStores = map[Id]*MailImapStore{}
 		self.vaults = map[Id]*MailVault{}

@@ -590,6 +590,7 @@ barrier fetch_egress.dial.before fetch_egress.go
 barrier fetch_egress.exit_addresses.after fetch_egress.go
 barrier fetch_egress.exit_addresses.before fetch_egress.go
 barrier fetch_egress.window.open fetch_egress.go
+barrier fetch_egress_kept.opened.before fetch_egress_kept.go
 barrier fetch_get.request.after fetch_get.go
 barrier fetch_get.request.before fetch_get.go
 barrier fetch_robots.keep fetch_robots.go

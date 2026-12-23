@@ -130,9 +130,13 @@ func (self *testServiceDirectStack) resolverSettings() *connect.DnsResolverSetti
 // A direct route over the stack, on clock, its network's addresses network's.
 func (self *testServiceDirectStack) direct(t *testing.T, ctx context.Context, clock sidecar.Clock, network sidecar.SidecarEgressNetwork, settings *sidecar.ServiceEgressSettings) *sidecar.ServiceEgressDirect {
 	t.Helper()
+	fetchSettings := sidecar.DefaultFetchSettings()
+	// a session past the bound is refused at once
+	fetchSettings.DeviceLimit = &sidecar.DeviceLimitSettings{}
 	direct, err := sidecar.NewServiceEgressDirect(&sidecar.ServiceEgressDirectArgs{
 		Ctx:                 ctx,
 		Settings:            settings,
+		FetchSettings:       fetchSettings,
 		Network:             network,
 		DnsResolverSettings: self.resolverSettings(),
 		DialContext:         self.dial,
