@@ -18665,6 +18665,8 @@ base        the approval names the commit, the model and the runner. A main bran
             model or a second or renamed enclave doesn't void it; a base that is no longer in main's history does
 checkout    a new directory in the agents' container for each install and each run, removed at its end. Every
             check runs in a copy of its own, without the check reports the repository already held
+model       the one the person's own picks give the template's task. None is chosen for them, so without a pick the
+            preview asks for one first and nothing is filed; an update keeps the model its install was approved with
 tools       fetched by the runner through the enclave's own egress, over https at every step, with no cookie and
             no credential, held to the pinned SHA-256 before a byte is kept, unpacked only inside the tool's
             own directory, and first on the check's search path; the runner's store keeps verified bytes alone
