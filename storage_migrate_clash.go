@@ -779,10 +779,14 @@ func (self *storageMigrationRun) detect(ctx context.Context) error {
 	return nil
 }
 
-// Whether a clash of kind offers merge: a registered merge, and for the config a config writer's seam to sign through
+// Whether a clash of kind offers merge: a registered merge, for a store of another log that log's own repos, which the
+// source is freed by (checkMerged), and for the config a config writer's seam to sign through
 // (storage_migrate_merge_config.go), so an engine with none never offers a merge it would refuse.
 func (self *storageMigrationRun) mergeOffered(kind protocol.RepoKind) bool {
-	if self.engine.merges().Lookup(kind) == nil || self.mergeAccess != nil && !storageMigrateMergesAcross(kind) {
+	if self.engine.merges().Lookup(kind) == nil {
+		return false
+	}
+	if self.mergeAccess != nil && (self.mergeAccess.Repos == nil || !storageMigrateMergesAcross(kind)) {
 		return false
 	}
 	return kind != protocol.RepoKind_REPO_KIND_CONFIG || self.configSeam() != nil

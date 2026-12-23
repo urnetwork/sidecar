@@ -418,8 +418,10 @@ func TestStorageRecoverFinishesAloneAtTheExportsTip(t *testing.T) {
 			if slices.Contains(host.gates.InboundMigrations(), recoveryId) {
 				t.Fatal("the finished recovery left the gate on")
 			}
+			// the device that types the words knows the log only to the export's tip
+			world.SetTip(loss.store.tip)
 			pin, err := owner.PostConfigDelta(ctx, world.MemberAdmit())
-			if err != nil || pin.GetVersion() != loss.tip.GetVersion()+1 {
+			if err != nil || pin.GetVersion() != loss.store.tip.GetVersion()+1 {
 				t.Fatalf("the store did not continue the export's log: %v %v", pin, err)
 			}
 		})
