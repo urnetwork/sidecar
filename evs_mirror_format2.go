@@ -14,8 +14,9 @@
 //	           - its window passed by this device's clock, and evs, by its own, reports it started: a clock that runs
 //	             fast deletes nothing a cancel can still save. A drop evs lists no more ended (its table keeps one 30 d,
 //	             and one cancelled or refused for good), which is taken DropUnlistedAge after its window
-//	           - its statement verifies, its signer may drop (evsDropSignedBy), and its lists are exactly the history the
-//	             mirror replayed (cacheDropExact); one that fails is history_drop invalid and never applies
+//	           - its statement verifies, its signer is shown to be one who may drop (evsDropSignerProved), as the mirror
+//	             took it or now, and its lists are exactly the history the mirror replayed (cacheDropExact); one that
+//	             fails is history_drop invalid and never applies
 //	           - the mirror holds every version of every ref whole, up to the heads the sync listed: one it lacks may
 //	             name what the drop lists
 //	         Then the executed drop is built by Covers over every version the mirror holds of every ref
@@ -54,15 +55,14 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// A mirror that lacks what would prove no other version uses what a drop lists: nothing is deleted, and the drop waits.
-var ErrEvsDropUnproved = errors.New("evs: this device cannot prove what a drop may take")
-
 // A DROP the mirror holds whose window has not passed, or whose apply has not run.
 type EvsMirrorDrop struct {
 	RefId       Id     `json:"ref_id"`
 	Version     uint64 `json:"version"`
 	DropId      Id     `json:"drop_id"`
 	NotBeforeMs int64  `json:"not_before_ms"`
+	// Its signer's right to drop was shown as the mirror took it, which a later state may no longer show.
+	SignerProved bool `json:"signer_proved,omitempty"`
 }
 
 // After a version is held whole: the newest-version rule over its changes, and its DROP noted. See the file header.
@@ -79,9 +79,8 @@ func (self *evsMirrorRun) holdFormat2(ctx context.Context, head *EvsVerifiedHead
 			if err != nil {
 				return fmt.Errorf("%w: a drop id", ErrEvsMirrorRecordInvalid)
 			}
-			// its signer is judged now, while the pin it signed at is likely held, and again before it applies
-			err = evsDropSignedBy(self.mirror.client.verifier, statement.Statement, self.mirror.repoId, false)
-			if errors.Is(err, ErrEvsStatementRefused) {
+			signerErr := evsDropSignerProved(self.mirror.client.verifier, statement.Statement, self.mirror.repoId)
+			if errors.Is(signerErr, ErrEvsStatementRefused) {
 				self.dropInvalid(head.RefId, dropId, statement.Statement)
 				break
 			}
@@ -90,7 +89,9 @@ func (self *evsMirrorRun) holdFormat2(ctx context.Context, head *EvsVerifiedHead
 				return drop.RefId == head.RefId && drop.Version == statement.Version && drop.DropId == dropId
 			})
 			if !held {
-				self.drops = append(self.drops, &EvsMirrorDrop{RefId: head.RefId, Version: statement.Version, DropId: dropId, NotBeforeMs: history.GetNotBeforeMs()})
+				self.drops = append(self.drops, &EvsMirrorDrop{
+					RefId: head.RefId, Version: statement.Version, DropId: dropId, NotBeforeMs: history.GetNotBeforeMs(), SignerProved: signerErr == nil,
+				})
 			}
 		case evsDropActionCancel:
 			kept := self.drops[:0]
@@ -356,15 +357,17 @@ func (self *evsMirrorRun) applyDrop(ctx context.Context, drop *EvsMirrorDrop, re
 }
 
 // Whether the held DROP may take anything: its signature, its signer at its own pin, and its lists against the history
-// the mirror replayed. ErrEvsDropInvalid for one that may not, ever.
+// the mirror replayed. ErrEvsDropInvalid for one that may not, ever, and ErrEvsDropUnproved for one not shown to.
 func (self *evsMirrorRun) checkDrop(ctx context.Context, drop *EvsMirrorDrop, walked *EvsVerifiedStatement, checkedDrop *EvsCheckedDrop) error {
 	verifier := self.mirror.client.verifier
 	if _, err := verifier.VerifyStatement(ctx, walked.Statement.Bytes, self.mirror.repoId, drop.RefId); err != nil {
 		return err
 	}
-	if err := evsDropSignedBy(verifier, walked.Statement, self.mirror.repoId, false); errors.Is(err, ErrEvsStatementRefused) {
+	err := evsDropSignerProved(verifier, walked.Statement, self.mirror.repoId)
+	switch {
+	case errors.Is(err, ErrEvsStatementRefused):
 		return fmt.Errorf("%w: its signer: %w", ErrEvsDropInvalid, err)
-	} else if err != nil {
+	case err != nil && !(drop.SignerProved && errors.Is(err, ErrEvsDropUnproved)):
 		return err
 	}
 	exact, err := self.cacheDropExact(ctx, drop.RefId, walked, checkedDrop, self.mirror.client.newBlobBudget())

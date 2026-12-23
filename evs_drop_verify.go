@@ -51,6 +51,10 @@ import (
 // A DROP that fails a reader's checks of its lineage, its list or its boundary: history_drop in state invalid.
 var ErrEvsDropInvalid = errors.New("evs: a DROP that fails this reader's checks")
 
+// A drop this device cannot show it may apply, its signer not judged here or another version perhaps using what it
+// lists: nothing is deleted, and it waits.
+var ErrEvsDropUnproved = errors.New("evs: this device cannot prove what a drop may take")
+
 // One checked DROP as a read found it.
 type evsReadDrop struct {
 	statement *EvsStatement
@@ -336,6 +340,29 @@ func (self *evsFormat2Rules) dropOf(ctx context.Context, verifier *EvsVerifier, 
 		}
 	}
 	return &evsReadDrop{statement: statement, version: version, lists: lists, dropId: dropId, signer: signerId}, nil
+}
+
+// Whether this device can show that a verified DROP's signer might sign it, before anything of a drop is deleted here:
+// evsDropSignedBy's refusal for one that might not, and ErrEvsDropUnproved where this device cannot judge it, its state
+// not holding the repo, as after leaving it, or no longer retaining the pin the DROP was signed at. A read takes such a
+// DROP as evs did (QD-1178); a deletion does not.
+func evsDropSignerProved(verifier *EvsVerifier, statement *EvsStatement, repoId Id) error {
+	newest, err := verifier.config()
+	if err != nil {
+		return err
+	}
+	if newest.Repo(repoId) == nil {
+		return fmt.Errorf("%w: its repo is not in this device's state", ErrEvsDropUnproved)
+	}
+	_, err = newest.At(statement.Push.GetAuth())
+	unjudged := errors.Is(err, ErrGkmAuthNotRetained)
+	if err := evsDropSignedBy(verifier, statement, repoId, false); err != nil {
+		return err
+	}
+	if unjudged {
+		return fmt.Errorf("%w: the state its signer signed at is no longer kept", ErrEvsDropUnproved)
+	}
+	return nil
 }
 
 // Whether the verified DROP's signer may sign it at the statement's own auth pin. It must be a repo admin outside an
