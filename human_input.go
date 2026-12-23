@@ -74,6 +74,12 @@ func (self *HumanInputRequest) CanSave(field HumanInputField) bool {
 	return !field.Saved && field.Kind != "code" && !slices.Contains(self.SavedNames, field.Label)
 }
 
+// Whether the dialog may offer "Use for this run" for a field: never for a code or a saved reference, nor in a run that
+// read outside content, whose every such call is the person's own to approve (§37.18, §37.20).
+func (self *HumanInputRequest) CanUseForRun(field HumanInputField) bool {
+	return !field.Saved && field.Kind != "code" && !self.Tainted
+}
+
 // The host transfers ownership of each buffer on return. Neither the
 // value nor the proof can be serialized in the ordinary response path.
 type HumanInputAnswer struct {
@@ -150,6 +156,9 @@ type HumanInputSettings struct {
 	// Counts what a caller that holds its call open asked and was answered, in its run's tally. A run's agent counts
 	// its own by its events (harness_private_counts.go). Nil counts nothing.
 	Count func(ctx context.Context, runId Id, count func(tally *RunPrivateTally))
+	// Keeps what became of such a caller's stand-ins beside its run, an answer before the call can use it: one that is
+	// not kept fills nothing. Nil keeps nothing.
+	Record func(ctx context.Context, agentId Id, input *HarnessHumanInput) error
 	// The dialog window of a caller that holds its call open, in the absence of a shorter request deadline. A parked
 	// call waits as an approval does instead (K-100, HarnessSettings.ParkedCallTimeout). Must be positive.
 	PromptTimeout time.Duration
@@ -495,7 +504,7 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 		}
 	}
 	if len(request.Fields) == 0 {
-		if call.humanFilled(ctx, &request, fields, afresh, standIns) != nil {
+		if self.recordFilled(ctx, call, &request, fields, afresh, standIns) != nil {
 			return nil, ErrHumanInputUnavailable
 		}
 		ok = true
@@ -514,10 +523,23 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 		prompt := request
 		prompt.Fields = slices.Clone(request.Fields)
 		self.count(ctx, &prompt, func(tally *RunPrivateTally, callId string) { tally.ask(callId, uint64(len(prompt.Fields))) })
+		cancelled := false
 		defer func() {
 			self.count(ctx, &prompt, func(tally *RunPrivateTally, callId string) { tally.settle(callId, ok) })
+			switch {
+			case ok:
+			case !self.settings.Clock.Now().Before(deadline):
+				self.recordUnfilled(ctx, &request, harnessHumanWhyExpired)
+			case wait.Err() != nil:
+				self.recordUnfilled(ctx, &request, harnessHumanWhyEnded)
+			case cancelled:
+				self.recordUnfilled(ctx, &request, harnessHumanWhyDeclined)
+			case answer != nil:
+				self.recordUnfilled(ctx, &request, harnessHumanWhyChanged)
+			}
 		}()
 		answer, err = self.settings.Host.Prompt(wait, &prompt)
+		cancelled = errors.Is(err, ErrHumanInputDeclined)
 	}
 	defer answer.clear()
 	if wait.Err() != nil || !self.settings.Clock.Now().Before(deadline) {
@@ -538,7 +560,7 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 	if err := self.recordAnswer(wait, run, &request, bound, standIns, values, uses, answer.Values); err != nil {
 		return nil, err
 	}
-	if call.humanFilled(wait, &request, fields, afresh, standIns) != nil {
+	if self.recordFilled(wait, call, &request, fields, afresh, standIns) != nil {
 		return nil, ErrHumanInputUnavailable
 	}
 	if pending != nil {
@@ -604,7 +626,8 @@ func (self *HumanInput) recordAnswer(ctx context.Context, run *humanInputRun, re
 		return ErrHumanInputDeclined
 	}
 	for i, field := range request.Fields {
-		if uses[i] != HumanInputUseRun && !field.Saved {
+		if uses[i] != HumanInputUseRun && !field.Saved || request.Tainted {
+			// a run that read outside content is asked each time, so nothing is held for it
 			continue
 		}
 		key := humanInputKey{field: standIns[i], destination: bound}

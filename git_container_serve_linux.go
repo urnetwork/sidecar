@@ -4,7 +4,6 @@ package sidecar
 
 import (
 	"os"
-	"strconv"
 )
 
 // Serves the worktree args name, the directory and whether to make it, on this process's own pipes. Whoever calls it
@@ -13,23 +12,5 @@ func serveGitContainerWorker(args []string) error {
 	if len(args) != 2 {
 		return errGitPipe
 	}
-	dir, err := gitContainerDir(args[0], &GitParsedArgs{})
-	if err != nil {
-		return errGitPipe
-	}
-	create, err := strconv.ParseBool(args[1])
-	if err != nil {
-		return errGitPipe
-	}
-	if create {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return errGitPipe
-		}
-	}
-	files, closeFiles, err := NewGitOsFileSystem(dir, nil)
-	if err != nil {
-		return errGitPipe
-	}
-	defer closeFiles()
-	return serveGitPipe(files, os.Stdin, os.Stdout)
+	return serveGitContainerFolder("/", args[0], args[1], os.Stdin, os.Stdout)
 }

@@ -730,3 +730,55 @@ func TestForwardingWitnessCarriesThePinAndAFork(t *testing.T) {
 		t.Fatalf("a fork: %+v %v", witness, err)
 	}
 }
+
+// A verified config whose log the test applies an entry to.
+type testForwardingEntriesConfig struct {
+	testForwardingConfig
+	callbacks *CallbackList[SidecarAuthorityEntryFunction]
+}
+
+func (self testForwardingEntriesConfig) AddEntryCallback(callback SidecarAuthorityEntryFunction) func() {
+	callbackId := self.callbacks.Add(callback)
+	return func() { self.callbacks.Remove(callbackId) }
+}
+
+// The callbacks hear of a setup's installing and of each entry a Community network's log applies, which nobody else
+// tells the VPN component of; not of a hosted network's entries, which api tells it of, nor of a removed setup's.
+func TestForwardingCallbackHearsOfTheSetupAndACommunityLog(t *testing.T) {
+	world := newTestForwardingWorld(t)
+	calls := 0
+	remove := world.sidecar.AddForwardingCallback(func() { calls += 1 })
+	defer remove()
+	config := testForwardingEntriesConfig{
+		testForwardingConfig: testForwardingConfig{testBridgeFileConfig: testBridgeFileConfig{net: world.net}},
+		callbacks:            &CallbackList[SidecarAuthorityEntryFunction]{},
+	}
+	removeSetup := world.sidecar.InstallForwardingSetup(&ForwardingSetupSources{Config: config, Store: world.store})
+	apply := func() {
+		for _, callback := range config.callbacks.Get() {
+			callback(&SidecarAuthorityEntry{})
+		}
+	}
+	setTier := func(tier string) {
+		world.sidecar.storage.stateLock.Lock()
+		defer world.sidecar.storage.stateLock.Unlock()
+		world.sidecar.storage.limits.limits = &QuotaLimits{Tier: tier}
+	}
+	if calls != 1 {
+		t.Fatalf("installing a setup told the callbacks %d times", calls)
+	}
+	setTier(storageTierTeam)
+	apply()
+	if calls != 1 {
+		t.Error("a hosted network's entry told the callbacks")
+	}
+	setTier(storageTierCommunity)
+	apply()
+	if calls != 2 {
+		t.Errorf("a Community network's entry told the callbacks %d times", calls-1)
+	}
+	removeSetup()
+	if apply(); calls != 2 || len(config.callbacks.Get()) != 0 {
+		t.Error("a removed setup still follows its log")
+	}
+}

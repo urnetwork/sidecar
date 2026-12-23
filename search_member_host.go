@@ -25,6 +25,10 @@ type memberSearchHost struct {
 	syncer    *SearchSync
 	// Ends what ties the engine to its client's hints and to this device's own pushes; set with engine.
 	stopWrites func()
+
+	mailSyncLock sync.Mutex
+	// Ends with the read of the mail table that searches started (syncMail); nil where none runs.
+	mailSynced chan struct{}
 }
 
 // Binds the hosted network's existing clients. The cache and queries open on first use, after enrollment.

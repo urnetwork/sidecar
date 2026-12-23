@@ -1097,7 +1097,7 @@ Nothing merges into a `sidecar` branch or main without the owner's OK.
 16. The Harness's turn meter reads its own agent's budget (`harness_turn_meter_budget.go:17`), while the budget gate charges the session agent.
 17. §51.24: field 80 (`record.proto:305`) has no rating member, FB isn't built, and `ur doctor` (§38.16) doesn't exist.
 18. §51.27 for sidecar: sidecar builds against connect's `sidecar` branch, which lacks the clock offset. That branch takes connect main first.
-19. §51.8, "as today": the stores sell no Team. Only Stripe does, monthly only, with seats metered, not licensed (`team_checkout_controller.go:22`). DESIGN §20.9's yearly Team and store products are unbuilt, so this is the owner's call.
+19. §51.8, "as today": the stores sell no Team. Only Stripe does, monthly only; a further seat is a licensed quantity bought up front (DESIGN §20.9's "Seats as built"). DESIGN §20.9's yearly Team and store products are unbuilt, so this is the owner's call.
 20. AGENTS-HANDOFF item 1, "stripe.yml unchanged": it needs `team_prices`.
 21. §51.8's lapse: Team grants run 24 hours of grace (`subscription_grant_model.go:103`). The prepaid x402 grant has none, as §51.8 says.
 22. §51.8's conversion: team-create refuses keys, OAuth and MCP credentials (`network_team_model.go:347`), so the x402 month converts through a server-side path.
