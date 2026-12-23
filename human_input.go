@@ -257,6 +257,22 @@ func (self *HumanInput) EndRun(id Id) {
 	clear(run.declines)
 }
 
+// Ends every run the broker holds a value or a wait for.
+func (self *HumanInput) endRuns() {
+	if self == nil {
+		return
+	}
+	self.stateLock.Lock()
+	runIds := []Id{}
+	for runId := range self.runs {
+		runIds = append(runIds, runId)
+	}
+	self.stateLock.Unlock()
+	for _, runId := range runIds {
+		self.EndRun(runId)
+	}
+}
+
 // Creates a volatile list for the run. Even a short code embedded inside
 // a larger word must not survive an echo.
 func (self *HumanInput) runWithLock(id Id) (*humanInputRun, error) {
