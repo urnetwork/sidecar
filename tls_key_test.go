@@ -88,6 +88,7 @@ func TestDefaultSidecarTlsSettingsMatchDesign(t *testing.T) {
 		CertOrderPollMaxInterval:       5 * time.Minute,
 		CertRetryMinInterval:           time.Minute,
 		CertRetryMaxInterval:           time.Hour,
+		RulesCompileTimeout:            5 * time.Second,
 		CertChainMaxCount:              8,
 		CertStateMaxByteCount:          1024 * 1024,
 		CtWatchInterval:                6 * time.Hour,

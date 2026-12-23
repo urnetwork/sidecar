@@ -397,7 +397,7 @@ func TestBridgePairedUnclaimedDeviceAnswersSshWhereItSays(t *testing.T) {
 	own := net.ownDevice("unclaimed laptop")
 	local := func() *BridgeCompileLocal {
 		local := net.pairedLocal()
-		local.SidecarId = own.sidecarId
+		local.SidecarId, local.DedicatedHarness = own.sidecarId, true
 		return local
 	}
 	if _, rules := testBridgeCompile(t, net.view(), local()); rules.GetPairedSshAddress() != 0 {
@@ -417,10 +417,12 @@ func TestBridgePairedUnclaimedDeviceAnswersSshWhereItSays(t *testing.T) {
 	if got := bridgeAddressOf(rules.GetPairedSshAddress()).String(); got != address || i != 0 || len(rules.GetAddresses()) != 0 {
 		t.Errorf("the device answers at %s and holds %v, its answer states %s, i %d", got, rules.GetAddresses(), address, i)
 	}
-	hosted := local()
-	hosted.Community = false
-	if _, rules := testBridgeCompile(t, net.view(), hosted); rules.GetPairedSshAddress() != 0 {
-		t.Error("a device of a hosted network answers at an address it never claimed")
+	hosted, unread := local(), local()
+	hosted.Community, unread.DedicatedHarness = false, false
+	for name, other := range map[string]*BridgeCompileLocal{"a hosted network's device": hosted, "a sink that reads no such field": unread} {
+		if _, rules := testBridgeCompile(t, net.view(), other); rules.GetPairedSshAddress() != 0 {
+			t.Errorf("%s is told an address it never claimed", name)
+		}
 	}
 	net.mustPost(own, bridge.SignedType_SIGNED_BRIDGE_ADDRESS, net.bridgeAddress(own, rules.GetPairedSshAddress()))
 	_, rules = testBridgeCompile(t, net.view(), local())
@@ -454,7 +456,7 @@ func CompilePairedHost(t *testing.T, claimed bool) *PairedHostFixture {
 		host, other = own.sidecarId, net.peer
 	}
 	local := net.pairedLocal(answer)
-	local.SidecarId = host
+	local.SidecarId, local.DedicatedHarness = host, true
 	standing, rules := testBridgeCompile(t, view, local)
 	address := rules.GetPairedSshAddress()
 	if claimed {

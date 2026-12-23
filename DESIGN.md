@@ -9207,6 +9207,8 @@ message AclComputeRows {
   // JSON for "custodian" or one allow or deny list. Require a broker that enforces it and independent evidence
   // of the allowed place. The person's narrowing, private marks and anonymous exceptions stay on devices.
   string residency = 10;
+  // The block turns off attaching between a member's own devices (DESIGN-COMPUTE.md §7.10, QD-2006). Devices read it.
+  bool own_device_attach_off = 11;
 }
 enum ProgramsShareMode {
   PROGRAMS_SHARE_MODE_UNSPECIFIED = 0;    // the block leaves it out: anyone
@@ -15491,7 +15493,9 @@ paid      under its claim the mover asks for the plan again. One that came back 
           plan does, its store open and taken into use though the tier names the hosted one
 again     a store that moved down and whose plan comes back moves up whole again. Its holder, any Owner's device and
           not the log's founder alone, stops the log and hands api what follows api's own tip, or that tip alone
-          where nothing does (QD-1569); its repos arrive in the tombstones they left once their frees are done
+          where nothing does (QD-1569); its repos arrive in the tombstones they left once their frees are done.
+          A device's store that takes a log back holds its gate at the log's tip before any repo follows, as for an
+          entry it appends, since the repos bring statements signed at the entries the other store took
 unclaimed where no device took the log, an Owner's device that still uses the hosted store hands api the tip it
           verified, so the log goes on. It stops the config repo first, under an id every Owner's device derives from
           that tip, and opens it after the answer, so a move down and a hand-back never pass each other. It is due
@@ -22827,7 +22831,8 @@ claim    a sidecar's BridgeAddress files the first of its derivations that no ot
 stated   a device that has claimed no address states the derivation a claim would file now in its reach
          answers, and signs no claim for it: its own hook answers its paired devices' Harness attach there, on
          TCP 22 under its island's policy, and nothing else, no hosted port, map, listener or name, which wait
-         for the person's own claim as on any device (BridgeRules.paired_ssh_address); a claim replaces it
+         for the person's own claim as on any device (BridgeRules.paired_ssh_address, 15, which QD-2105's
+         restriction covers: only a sink that reads the private Harness fields gets it); a claim replaces it
 meet     where a paired device's address equals a sidecar of the other device's own island, which that
          device finds as it takes the reach answer, it routes its own island's sidecar and says so in its own
          reach answer, and of the two the one with the greater sidecar_id moves to its next derivation, its
