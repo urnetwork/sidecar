@@ -144,6 +144,8 @@ func importFailure(code string) (string, string) {
 		return "start", "The enclave did not start."
 	case "run":
 		return "run", "The import's harness ended by itself."
+	case "silent":
+		return "run", "The import's enclave can't be reached. It still runs and is charged until you stop it."
 	}
 	return "", ""
 }
@@ -179,7 +181,9 @@ func (self *programImportState) view(ctx context.Context, record *ProgramImportP
 	visible := *budget
 	visible.BillingAgentId = ""
 	live := &ProgramImportLive{Commands: maps.Clone(self.commands), PricePerHour: self.pricePerHour, Budget: &visible}
-	if budget.BillingAgentId != "" && budget.BillingAgentId == self.binding.BillingAgentId.String() &&
+	// what a silent import's calls hold is not known, so only its stop is offered
+	silent := self.binding.Phase == "failed" && self.failure == "silent"
+	if !silent && budget.BillingAgentId != "" && budget.BillingAgentId == self.binding.BillingAgentId.String() &&
 		self.binding.BillingAgentId != (Id{}) && budget.LimitNanoUsd < math.MaxInt64 && budget.SpentNanoUsd >= budget.LimitNanoUsd {
 		raw, err := programCanonicalJson(visible)
 		if err != nil {
@@ -207,6 +211,9 @@ func (self *programImportState) view(ctx context.Context, record *ProgramImportP
 		}
 	case "failed":
 		live.SetupStep, live.Log = importFailure(self.failure)
+		if silent && self.canStop {
+			operations = append(operations, "stop")
+		}
 		if self.canRetry && live.SetupStep != "" && available {
 			operations = append(operations, "retry")
 			if self.canWake && (live.SetupStep == "snapshot" || live.SetupStep == "install") {

@@ -57,6 +57,8 @@ type programImportObservation struct {
 	// Its enclave runs and the import is not in it yet; fresh where nothing was begun there, so it can be restored.
 	waking bool
 	fresh  bool
+	// Its enclave runs and does not answer: nothing its guest says is known, and holds has none of its calls.
+	silent bool
 	// The guest holds this device's runtime link.
 	bound bool
 	// How long it has had no turn and nobody attached, nil where it has either or does not say.
@@ -66,7 +68,7 @@ type programImportObservation struct {
 // What it says of the import, in words for its person.
 func (self *programImportObservation) report() []string {
 	return []string{
-		fmt.Sprintf("its enclave is starting: %t", self.waking), fmt.Sprintf("its files are restored: %t", self.restored),
+		fmt.Sprintf("its enclave is silent: %t", self.silent), fmt.Sprintf("its enclave is starting: %t", self.waking), fmt.Sprintf("its files are restored: %t", self.restored),
 		fmt.Sprintf("its enclave says %q failed", self.failure), fmt.Sprintf("its agent is %q", self.agent.Status),
 		fmt.Sprintf("its run is %s", self.agent.Run), fmt.Sprintf("%d of its calls hold a charge", len(self.holds)),
 		fmt.Sprintf("this device answers its enclave: %t", self.bound), fmt.Sprintf("it offers %d commands", len(self.commands)),
@@ -344,9 +346,13 @@ func (self *programImportFacts) state(receipt *ProgramImportProgress) (*programI
 			b.Phase, state.failure = "failed", observed.failure
 			break
 		}
+		if observed.silent || self.card.Unreachable || self.view.Unreachable {
+			b.Phase, state.failure = "failed", "silent"
+			break
+		}
 		b.Phase = "ready"
 		a := observed.agent
-		if !observed.restored || !observed.tainted || !observed.gatewayOnly || observed.failure != "" || self.card.Unreachable || self.view.Unreachable ||
+		if !observed.restored || !observed.tainted || !observed.gatewayOnly || observed.failure != "" ||
 			a.Id == (Id{}) || a.Id == observed.billingAgentId || a.Run == (Id{}) || a.Parent != nil ||
 			a.Name != receipt.Reference.Name || a.Model != receipt.Reference.Fields.Model || !a.Status.valid() || a.Status == AgentStateOffline {
 			return nil, ErrProgramImportChanged
