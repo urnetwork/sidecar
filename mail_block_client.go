@@ -194,6 +194,7 @@ func (self *MailClient) beginBlockBatch(ctx context.Context, only Id, spamOnly, 
 		if only != (Id{}) {
 			return nil, ErrMailBlockChoice
 		}
+		self.sidecar.noteHeldWait(&HarnessWait{Row: "K-132", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsCall, On: "your Done"})
 		return mailBlockBatchOf(records, true, false), nil
 	}
 	messages, own, ref, err := self.scanBlockMessages(ctx, only)

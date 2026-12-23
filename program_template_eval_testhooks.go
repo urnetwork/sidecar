@@ -1,9 +1,10 @@
 //go:build sidecar_testhooks && !ios_extension && !sidecar_http
 
 // The eval suite's seam for the test worlds outside this package (DESIGN-COMPUTE §41.19): the product's own plan and
-// statistics over the runs a world scripts, as the evidence an enclave's report reader answers with. Nothing in the
-// product mines the tasks or starts an evaluation yet. Only the sidecar_testhooks build has it, so no shipped build can
-// be given a report from here.
+// statistics over the runs a world scripts, as the evidence an enclave's report reader answers with. The product's
+// own runs mine their tasks and start by themselves (program_template_eval_run.go); this one states a plan's facts for a
+// world that shows a report alone. Only the sidecar_testhooks build has it, so no shipped build can be given a report
+// from here.
 
 package sidecar
 

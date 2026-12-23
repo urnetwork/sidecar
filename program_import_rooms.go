@@ -223,6 +223,9 @@ func (self *ProgramImportRooms) reach(ctx context.Context, target EnclaveLifecyc
 	}
 }
 
+// The local folder of the records, one file by enclave.
+const programImportRoomsDirectory = "program-import-rooms"
+
 // What this device keeps of one import's enclave.
 type programImportRoomRecord struct {
 	NetworkId      Id     `json:"network_id"`
@@ -249,7 +252,7 @@ func (self *ProgramImportRooms) records() (SidecarStore, error) {
 	if local == nil {
 		return nil, ErrProgramImportUnavailable
 	}
-	return local.Directory("program-import-rooms", "program-import-rooms")
+	return local.Directory(programImportRoomsDirectory, programImportRoomsDirectory)
 }
 
 // The record of an import's enclave, which must be this person's, on this device.
@@ -472,7 +475,7 @@ func (self *programImportRoomClient) setup(ctx context.Context, request *Program
 
 // See ProgramImportEnclave.
 func (self *programImportRoomClient) Install(ctx context.Context, request *ProgramImportInstall) error {
-	if self.pack == nil || self.start != nil || len(request.Command) != 4 {
+	if self.pack == nil || self.start != nil || len(request.Command) < 4 || !slices.Equal(request.Command, importInstallCommand(request.Command[2])) {
 		return ErrProgramImportChanged
 	}
 	if request.Egress == "hosts" {
@@ -609,9 +612,24 @@ func (self *ProgramImportRooms) importObservation(ctx context.Context, target En
 	}
 	observed := &programImportRoomObservation{}
 	if err := self.call(ctx, target, programImportOpObserve, struct{}{}, nil, nil, 0, observed); err != nil {
-		return nil, err
+		if self.paymentsAt(target) || card.Unreachable {
+			return nil, err
+		}
+		// started, and its daemon not up yet
+		observation.waking = true
+		return observation, nil
 	}
 	observation.revision, observation.egress, observation.commands, observation.agent = observed.Revision, observed.Egress, observed.Commands, observed.Agent
+	observation.fresh = observed.Phase == programImportRoomNew
+	observation.waking = observation.fresh || observed.Phase == programImportRoomInstalled
+	observation.bound = observed.Bound && self.linked(target.EnclaveId, target.Incarnation)
+	if observed.Phase == programImportRoomFailed {
+		observation.failure = "run"
+	}
+	if observed.IdleMillis != nil {
+		idle := time.Duration(*observed.IdleMillis) * time.Millisecond
+		observation.idle = &idle
+	}
 	// Every call through an import's container is a tainted run's, and `ur install --gateway` gives its harness no
 	// other way to a model, so both hold of a room whose files are its seal's.
 	observation.restored = observed.Restored && observed.Phase == programImportRoomReady && observed.Snapshot == snapshot && observed.Seal == seal
@@ -713,6 +731,12 @@ func (self *ProgramImportRooms) bindImportPayments(ctx context.Context, binding 
 	return ctx.Err()
 }
 
+// Whether this process bound the hooks of exactly this incarnation, so its room has answered before.
+func (self *ProgramImportRooms) paymentsAt(target EnclaveLifecycleTarget) bool {
+	bound := self.paymentsOf(target.EnclaveId)
+	return bound != nil && bound.binding.Incarnation == target.Incarnation
+}
+
 // The hooks bound for an import's enclave, nil for none.
 func (self *ProgramImportRooms) paymentsOf(enclaveId Id) *programImportRoomsPayments {
 	self.stateLock.Lock()
@@ -747,7 +771,8 @@ func (self *ProgramImportRooms) bindImportRuntime(ctx context.Context, binding p
 		return errors.Join(ErrProgramImportUnavailable, err)
 	}
 	link := newProgramImportRoomLink(conn, self.settings.Wire)
-	raw, err := json.Marshal(&programImportRuntimeArgs{Name: record.Name, EntryId: scope.entryId, ProgramId: scope.programId, NetworkId: scope.networkId})
+	raw, err := json.Marshal(&programImportRuntimeArgs{Name: record.Name, EntryId: scope.entryId, ProgramId: scope.programId, NetworkId: scope.networkId,
+		BillingAgentId: record.BillingAgentId})
 	if err == nil {
 		err = link.sendJson(programImportFrameCall, &programImportRoomCall{Op: programImportOpRuntime, EnclaveId: target.EnclaveId, Incarnation: target.Incarnation, Args: raw})
 	}

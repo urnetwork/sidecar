@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The dialer's half of evs/store (§9.9, §11.13.1's socket and caller rows; D-SOCK-17, D-EVS-74, D-ARCH-5): how a
 // Community device reaches the store another device holds. Its evs, gkm and log routes ride HTTP/1.1 over StoreOpen

@@ -225,8 +225,8 @@ type evsReadDropFunction func(*EvsRepo, *evsHttpEndpoint, *EvsVerifiedHead, stri
 // for a caller that will not wait, else the pass again once the holder answers.
 type evsReadOfflineFunction func(ctx context.Context, repo *EvsRepo, refId Id, args *EvsReadArgs, fresh bool, out io.Writer, mailSegment bool, offline *EvsHolderOfflineError) (*EvsFileInfo, error)
 
-// The held store's cache and offline reads, registered by init in evs_read_offline.go. The sidecar_http,
-// sidecar_page and ios_extension builds leave these hooks nil and pass holder errors through unchanged.
+// The held store's cache and offline reads, registered by init in evs_read_offline.go. The sidecar_http and
+// ios_extension builds leave these hooks nil and pass holder errors through unchanged.
 var (
 	evsReadCache       func(repo *EvsRepo) evsReadCacheFunction
 	evsReadOffline     evsReadOfflineFunction

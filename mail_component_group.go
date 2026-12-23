@@ -7,7 +7,8 @@
 //	roles     each look reads the group and admin addresses of the signed mailcfg and, at the installed state, what
 //	          this device does for each group repo that stands with the inbox marker its address's kind names: it
 //	          ingests a repo it reads and writes, and adds its member's r/ references where the address lists the
-//	          member, the device reads the repo and it writes the member's mailbox (mailGroupRoles)
+//	          member, or the member is an Owner or Admin for a Team's admin@, the device reads the repo and it writes
+//	          the member's mailbox (mailGroupRoles)
 //	watch     each group repo with a role runs on a goroutine of its own while the generation lives (mailGroupInbox),
 //	          holding a subscription to the repo's refs as the mailbox's ingestor holds one to the mailbox's
 //	          (MailIngestor.Run), so each change a hint brings wakes a pass over that group alone: a group's message
@@ -50,7 +51,8 @@ import (
 type mailGroupRole struct {
 	// It reads and writes the repo: it ingests the repo's deposits, as MailIngestAuthority.Ingests gates them.
 	ingest bool
-	// The repo's address lists its member, it reads the repo and it writes the member's mailbox: it adds the
+	// The repo's address lists its member, or it is the admin inbox and its member an Owner or Admin, it reads the repo
+	// and it writes the member's mailbox: it adds the
 	// member's references to the repo's messages (MailGroupRefs).
 	reference bool
 }
@@ -142,7 +144,13 @@ func (self *MailClient) mailGroupRoles(ctx context.Context, binding *MailBinding
 		rights := state.EvsAccess(subject, groupId, AclTokenAudienceEvs, now).Rights
 		role := roles[groupId]
 		role.ingest = role.ingest || rights.Has(AclEvsRead|AclEvsWrite)
-		role.reference = role.reference || mailboxWritable && rights.Has(AclEvsRead) && slices.Contains(address.MemberIds, memberId)
+		// a group's readers are the members its record lists; the admin inbox's are whoever is an Owner or Admin now
+		// (mail_repos_admin.go), whom its record does not list
+		listed := slices.Contains(address.MemberIds, memberId)
+		if inbox == protocol.RepoInbox_REPO_INBOX_ADMIN {
+			listed = state.memberAdmin(memberId)
+		}
+		role.reference = role.reference || mailboxWritable && rights.Has(AclEvsRead) && listed
 		if role.ingest || role.reference {
 			roles[groupId] = role
 		}

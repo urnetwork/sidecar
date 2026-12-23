@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -73,10 +74,12 @@ type threadDrops struct {
 	stateLock     sync.Mutex
 	wake          chan struct{}
 	resolve       threadArchiveResolve
-	local         threadFoldersLocal
-	clock         Clock
-	settings      *ThreadSettings
-	files         threadDropFiles
+	// has this device erase in the vault, before an archive it will have to erase is written; nil where it already does
+	admin    func(ctx context.Context) error
+	local    threadFoldersLocal
+	clock    Clock
+	settings *ThreadSettings
+	files    threadDropFiles
 	// the files of the enclave of the person's that writes as holder, nil where none does (thread_container_work.go)
 	container func(ctx context.Context, holder Id) *threadContainerFiles
 	// carries out the drops made on another device (thread_drop_waiting.go); nil where none can come
@@ -429,10 +432,17 @@ func (self *threadWorkHost) applyDrop(ctx context.Context, d *threadDecision, ch
 		if err != nil || choice.Verb != ThreadDrop {
 			return ErrThreadInvalid
 		}
+		now := d.store.Now()
+		// the thread itself keeps the wait: the holder carries the drop out when it is back (thread_drop_waiting.go)
+		waiting, err := HoldWait(&HarnessWait{Row: "K-99", Cause: HarnessWaitDevice, Holds: HarnessWaitHoldsCall,
+			On: cmp.Or(drops.holderName(ctx, holder), "the device that holds the work")}, now)
+		if err != nil {
+			return err
+		}
 		_, err = d.store.changeReviewed(ctx, v.Thread.Id, &v.EntryId, RecordSourceApprover, func(t *Thread) error {
 			t.Source.SidecarId = &holder
-			t.DropMillis = d.store.Now().UnixMilli()
-			t.Next = threadTextCut(threadDropWaits+drops.holderName(ctx, holder), drops.settings.NextMaxCharCount)
+			t.DropMillis = waiting.Started.UnixMilli()
+			t.Next = threadTextCut(threadDropWaits+waiting.On, drops.settings.NextMaxCharCount)
 			return nil
 		})
 		if err == nil {
@@ -547,6 +557,11 @@ func (self *threadDrops) seal(ctx context.Context, op *threadDropDecision) error
 	for _, prev := range journals {
 		if prev.Receipt.Label.Thread == j.Receipt.Label.Thread && !prev.Receipt.Restored && prev.Phase != "retired" {
 			return ErrThreadReviewChanged
+		}
+	}
+	if self.admin != nil {
+		if err := self.admin(ctx); err != nil {
+			return err
 		}
 	}
 	j.Receipt.Label.Archive = NewId()

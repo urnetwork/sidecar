@@ -15,6 +15,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -97,4 +98,46 @@ func (self *SidecarApi) AbuseStatus(ctx context.Context) (*AbuseStatus, error) {
 		status.Actions = []*AbuseStatusAction{}
 	}
 	return status, nil
+}
+
+// POST /abuse/mail-report's body (§21.8's Burner's reports): one message's header block, base64 in JSON.
+type abuseMailReportArgs struct {
+	Headers []byte `json:"headers"`
+}
+
+// POST /abuse/mail-report's answer, the same whether or not the headers named a sending network.
+type abuseMailReportResult struct {
+	Received bool `json:"received"`
+}
+
+// The route as errors name it.
+const abuseMailReportRoute = "POST /abuse/mail-report"
+
+// What ends a header block (RFC 5322).
+var abuseMailReportBlankLine = []byte("\r\n\r\n")
+
+// POST /abuse/mail-report (§21.8, §21.16; Client class, on §7.4's strict_exp allowlist), with the jwt as bearer: the
+// headers of one message URnetwork carried that a person reported as spam (mail_spam_report.go). Refuses, before
+// sending, anything but one header block that ends in its blank line, so no byte of a message's text can leave by
+// this route. The answer never says whether the headers named a network.
+func (self *SidecarApi) AbuseMailReport(ctx context.Context, headers []byte) error {
+	end := bytes.Index(headers, abuseMailReportBlankLine)
+	if end <= 0 || end+len(abuseMailReportBlankLine) != len(headers) {
+		return fmt.Errorf("sidecar api %s: %w", abuseMailReportRoute, ErrSidecarApiArgs)
+	}
+	result := &abuseMailReportResult{}
+	err := self.sendJson(ctx, &sidecarApiRequest{
+		route:     abuseMailReportRoute,
+		operation: "abuse_mail_report",
+		method:    "POST",
+		url:       self.settings.ApiUrl + "/abuse/mail-report",
+		bearer:    true,
+	}, &abuseMailReportArgs{Headers: headers}, result)
+	if err != nil {
+		return err
+	}
+	if !result.Received {
+		return fmt.Errorf("sidecar api %s: %w", abuseMailReportRoute, ErrSidecarApiReply)
+	}
+	return nil
 }

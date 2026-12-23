@@ -216,7 +216,7 @@ func harnessHostRoom(total, free int64, margin float64) int64 {
 // Check permanent failures before transient ones. A full memory bar cannot
 // disguise that the requested copy would never fit on this volume.
 func (self *HarnessHostPool) fitWithLock(host *harnessHost, work harnessHostWork, target harnessHostTarget, now time.Time) harnessHostFit {
-	settings := self.settings
+	settings := host.source.classSettings(self.settings)
 	sample := host.sample
 	memory, cpu := self.demandWithLock(host, work.kind, now)
 	if work.readAhead > 0 {
@@ -368,6 +368,9 @@ func harnessPreferHost(a, b *harnessHostFit, work harnessHostWork) bool {
 	return a.spare > b.spare
 }
 
+// None of the work's hosts may take it now, or none reports.
+var errHarnessNoHost = errors.New("no authorized host is reachable")
+
 // Ignore sleeping hosts. A full data holder can keep the request at most
 // once, and only if an eligible alternative actually exists.
 func (self *HarnessHostPool) chooseWithLock(request *harnessHostRequest, now time.Time) (*harnessHostFit, bool, error) {
@@ -404,7 +407,7 @@ func (self *HarnessHostPool) chooseWithLock(request *harnessHostRequest, now tim
 	if reason != "" {
 		return nil, false, fmt.Errorf("no host fits the required %s", reason)
 	}
-	return nil, false, errors.New("no authorized host is reachable")
+	return nil, false, errHarnessNoHost
 }
 
 // Choose the first request that fits on this host. A larger head of queue
@@ -436,6 +439,17 @@ func (self *HarnessHostPool) stale(source HarnessHostSource) (stale, reachable b
 		return false, false
 	}
 	return self.clock.Now().Sub(host.sample.At) > self.settings.MaximumAge, host.reachable
+}
+
+// How old the source's last sample is.
+func (self *HarnessHostPool) sampleAge(source HarnessHostSource) time.Duration {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	host := self.activeHostWithLock(source)
+	if host == nil {
+		return 0
+	}
+	return self.clock.Now().Sub(host.sample.At)
 }
 
 // Whether this machine's counters have ever answered. Where they can't be

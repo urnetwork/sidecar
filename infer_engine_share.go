@@ -89,10 +89,11 @@ func (self *inferEngineShare) acquire(ctx context.Context) error {
 	if self.waited != nil {
 		self.waited()
 	}
-	select {
-	case <-waiter.grant:
+	// no deadline: whole calls, in arrival order
+	wait := &HarnessWait{Row: "K-11", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsAgent, On: "the local model, busy with an earlier call"}
+	err := WaitRegistered(ctx, nil, wait, waiter.grant, nil)
+	if err == nil {
 		return nil
-	case <-ctx.Done():
 	}
 	waiting := func() bool {
 		self.stateLock.Lock()
@@ -108,7 +109,7 @@ func (self *inferEngineShare) acquire(ctx context.Context) error {
 		// granted as ctx ended: the slot is this call's, and it gives it back
 		self.release()
 	}
-	return ctx.Err()
+	return err
 }
 
 // Frees a slot: to the first waiting call, else back to the share.

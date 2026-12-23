@@ -36,6 +36,7 @@ func TestProgramProtoFields(t *testing.T) {
 		{message: &ProgramAgentBody{}, name: "plan_model_picked", number: 3},
 		{message: &ProgramScheduleBody{}, name: "last_time_millis", number: 15},
 		{message: &ProgramScheduleBody{}, name: "narrowed_scope_json", number: 16},
+		{message: &ProgramScheduleBody{}, name: "last_result_json", number: 17},
 		{message: &ProgramShareBody{}, name: "revoked_millis", number: 12},
 		{message: &ProgramShareBody{}, name: "audience", number: 13},
 	} {

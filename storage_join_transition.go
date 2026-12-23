@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 package sidecar
 
@@ -169,7 +169,7 @@ func (self *Sidecar) reconcileStorageJoin(ctx context.Context, tier string) bool
 	if transition.resuming == nil {
 		if transition.selected {
 			candidate := transition.candidate
-			if ref.Mode == StorageModeNetwork && ref.HolderId != nil && *ref.HolderId == candidate.HolderId &&
+			if ref.Mode == candidate.storeRef().Mode && ref.HolderId != nil && *ref.HolderId == candidate.HolderId &&
 				bytes.Equal(ref.GenesisSha256, candidate.GenesisSha256) {
 				return self.advanceStorageJoin(ctx)
 			}
@@ -244,8 +244,18 @@ func checkStorageJoinFollower(sidecar *Sidecar, anchor *SidecarAnchor, state *Co
 	inUse, active := sidecar.storeTracker().activeSelection(selection, false)
 	identity := sidecar.currentIdentity()
 	indexer, designated := state.StoreIndexer()
-	if !active || inUse.Mode != StorageModeNetwork || inUse.HolderId == nil ||
-		!bytes.Equal(inUse.GenesisSha256, anchor.GenesisSha256) || !designated || indexer.SidecarId != *inUse.HolderId ||
+	held := false
+	switch {
+	case inUse.HolderId == nil || identity == nil:
+	case *inUse.HolderId == identity.SidecarId:
+		// this device's own store, whatever its log designates
+		held = true
+	case designated && inUse.Mode == StorageModeNetwork:
+		// a holder keeps the store until its move's handoff, though the log names the device that takes it over by then
+		_, standing := state.standingSidecar(*inUse.HolderId, max(state.timeMs, sidecar.clock.Now().UnixMilli()))
+		held = indexer.SidecarId == *inUse.HolderId || standing && !state.Suspended(*inUse.HolderId)
+	}
+	if !active || !held || !bytes.Equal(inUse.GenesisSha256, anchor.GenesisSha256) ||
 		identity == nil || !storageJoinAdmits(state, identity, sidecar.clock.Now()) {
 		return StorageStoreRef{}, fmt.Errorf("%w: the joined store's selection, designation or admission no longer holds", ErrSidecarAnchorMismatch)
 	}

@@ -5,6 +5,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"testing"
 )
 
@@ -66,6 +67,33 @@ func VerifyDeviceBudgetsCountChargesForTest(t *testing.T, device *Sidecar) {
 	} {
 		if got, err := host.BudgetCap(t.Context(), c.raise); err != nil || got != c.want {
 			t.Fatalf("the cap to raise for the %s is %d, want %d: %v", c.raise.Period, got, c.want, err)
+		}
+	}
+
+	// an evaluation asks for its exact total, which is a raise of the cap or refused before anybody is asked
+	prior := computeBudgetRaiseEffectSource
+	t.Cleanup(func() { computeBudgetRaiseEffectSource = prior })
+	computeBudgetRaiseEffectSource = func(*ComputeClient, *StoredCanonicalAction) SidecarEffect { return &testComputeEffect{} }
+	client, err := device.ComputeClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ asked, want uint64 }{
+		{want: testBudgetUsd(20) * uint64(client.settings.BudgetRaiseCapMultiple)}, {asked: testBudgetUsd(31.50), want: testBudgetUsd(31.50)},
+		{asked: testBudgetUsd(20)}, {asked: testBudgetUsd(3)}, {asked: 1<<62 + 1},
+	} {
+		request, err := host.BudgetRaise(t.Context(), &HarnessBudgetRaise{AgentId: active, Period: "run", Budget: &HarnessBudget{RunNanoUsd: testBudgetUsd(20)}, amountNanoUsd: c.asked})
+		if c.want == 0 {
+			if !errors.Is(err, ErrComputeBudgetRaiseInvalid) {
+				t.Fatalf("a raise from 20 USD to %d nano: %v", c.asked, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if budget := request.Action.Action.GetBudget(); budget.GetAmount() != c.want || budget.GetCurrent() != testBudgetUsd(20) {
+			t.Fatalf("asked for %d nano, the request says %d over %d", c.asked, budget.GetAmount(), budget.GetCurrent())
 		}
 	}
 }

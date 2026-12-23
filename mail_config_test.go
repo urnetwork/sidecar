@@ -414,7 +414,13 @@ func (self *mailConfigTestGate) Authorize(ctx context.Context, action *SidecarAc
 		case self.lookups[action.Kind] == nil:
 			return nil, errors.New("a kind with no registered lookup is refused before its reserve")
 		}
-		if outcome := self.outcomes[string(action.Canonical)]; outcome != nil && outcome.State != ApprovalOutcomeUncertain {
+		outcome := self.outcomes[string(action.Canonical)]
+		if ended, ok := action.Effect.(SidecarEndedEffect); ok && outcome != nil && outcome.State == ApprovalOutcomeDone &&
+			ended.Ended(ctx, bytes.Clone(outcome.EffectRef), time.UnixMilli(1793923200000)) {
+			// what the use did has ended since, so it speaks for no call made now (ApprovalGate.candidate)
+			outcome = nil
+		}
+		if outcome != nil && outcome.State != ApprovalOutcomeUncertain {
 			return &SidecarOutcome{State: outcome.State, EffectRef: bytes.Clone(outcome.EffectRef)}, nil
 		}
 		self.runCount += 1

@@ -5116,8 +5116,8 @@ exist.
 
 **Holds**
 
-- The packet verifies from its own contents and the team's published keys, says which relays carried the work, and
-  shows what was withheld.
+- The packet verifies from its own contents and the team's published keys, names the relay of each mail receipt, says
+  of any other receipt that no relay is known, and shows what was withheld.
 - A changed, missing or reordered entry fails. The disclosure is itself on the record.
 - The erased entry opens for nobody, the chain still verifies with the gap shown, and the app says which copies
   remain.
@@ -6527,9 +6527,10 @@ A person creates an enclave, checks it is what it says, works in it over SSH and
 - Running time is charged by the second, once, and a removal leaves no key, disk or charge. The repo keeps all that
   the agent pushed.
 
-**Also:** Cathedral's exec channel shows its own disclosure before it is used. The create is approved and the phone
-dies: another device finishes. A production device refuses the development provider's evidence. Two people create at
-once.
+**Also:** before a create on Cathedral, the disclosure says that URnetwork's account key and Cathedral can run commands
+inside. No command of a person's or an agent's ever runs over that access, Cathedral's exec channel: they go over the
+room's own SSH. The create is approved and the phone dies: another device finishes. A production device refuses the
+development provider's evidence. Two people create at once.
 
 *Uses* sdk: `Enclaves` (Create, List, Egress, Start, Stop), `OpenSsh`, `NewHarness` (Attach), `GetApprovals`,
 `AckDisclosure`; CLI: `ur enclave create`, `ur enclave ls`, `ur enclave ssh`, `ur enclave attach`,
@@ -21497,18 +21498,20 @@ of input and the other's at half.
 
 *P1 · M12b · stack (FakeInferenceProvider speaking Messages and Responses) · from CO-136*
 
-Every setting a provider counts in the prefix is set at the run's start and kept, or changed in-band where the
-provider allows; `tool_use` inputs serialize canonically.
+Every setting a run sends that a provider counts in the prefix is set at the run's start and kept, or changed in-band
+where the provider allows; the settings no run sends are never sent; `tool_use` inputs serialize canonically.
 
 **Who:** dana's runs on a Messages model and a Responses model; a mid-run change of effort; a tool narrowed mid-run; a
 run on a Chat Completions model whose effort changes.
 
-1. Each run starts with its service tier, output schema, verbosity, parallel tool calls and image settings set.
+1. Each run starts with its model, its effort and its tools. It has no service tier, output schema, verbosity, parallel
+   tool call or image setting to choose.
 2. Mid-run, its effort changes and a tool is narrowed; a tool call's input map is built in two key orders.
 
 **Holds**
 
-- No request after the first changes service tier, output schema, verbosity, parallel tool calls or image settings.
+- No request of a run, the first or a later one, holds a service tier, an output schema, a verbosity, a parallel tool call
+  or an image setting: the provider's own default stands, and nothing can change it mid-run.
 - On Messages the effort change goes in a mid-conversation system message, and on Responses in a
   `configuration_update` item, with `allowed_tools` narrowing the tool; neither prefix breaks.
 - On the Chat Completions model the effort change is a planned break, labeled so.
@@ -21570,18 +21573,21 @@ it needs it.
 
 *P1 · M12a · stack (FakeInferenceProvider) · from CO-136, CO-89*
 
-The Harness changes a run's model mid-run for price only when the price gap over the remaining input exceeds the new
-model's write of the context; a person's switch shows its cache cost first.
+A change of a run's model mid-run for price, when it is asked for, goes through only when the price gap over the
+remaining input exceeds the new model's write of the context; no run asks for one by itself; a person's switch shows its
+cache cost first.
 
 **Who:** dana's run 80,000 tokens in on a model; a cheaper model whose saving over the run's expected remaining input
 is under, then over, its write of the context; Dana switching the model herself; a quick question to a third model.
 
-1. The Harness weighs the cheaper model twice, at the two remaining-input estimates.
+1. The Harness is asked to weigh the cheaper model twice, at the two remaining-input estimates; between the two the run
+   goes on unasked.
 2. Dana picks another model in the picker.
 3. The agent asks the third model a quick question.
 
 **Holds**
 
+- Unasked, the run keeps its model, though a cheaper one is offered.
 - At the smaller estimate the run keeps its model; at the larger it changes, the change labeled a planned break.
 - Dana's switch shows its cache cost before it applies, and applies when she confirms.
 - The quick question goes to a sub-agent on the third model with a short brief, not the run's whole context.

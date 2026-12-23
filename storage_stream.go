@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The StoreOpen stream (§9.9; protocol/storage.proto's StoreOpenKind): every stream to a held store opens with a
 // fixed two-byte header, version u8 (1) | kind u8, and any other version or kind resets it.

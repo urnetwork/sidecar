@@ -134,7 +134,12 @@ func (self *MailClient) blockReply(ctx context.Context, record *mailBlockDecisio
 			return nil
 		}
 	}
-	if !now.Before(record.deadline()) {
+	held, err := HoldWait(&HarnessWait{Row: "K-133", Cause: HarnessWaitDevice, Holds: HarnessWaitHoldsCall, On: "one of your computers to send it",
+		Deadline: record.deadline()}, time.UnixMilli(record.Finished))
+	if err != nil {
+		return err
+	}
+	if held.Over(now) {
 		if err := mailbox.RemoveOutbox(ctx, key); err != nil && !errors.Is(err, ErrSmtpMailboxNotFound) {
 			return err
 		}

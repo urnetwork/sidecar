@@ -20,9 +20,11 @@ type EnclaveTools struct {
 	place      *enclaveSettingsPlace
 	scope      *MemberTeamScope
 	run, agent Id
-	live       func(context.Context) bool
-	taint      func(context.Context, RunTaintReason) error
-	lock       sync.Mutex
+	// What a create would save the asking agent's plan, in the agent's words.
+	proposal string
+	live     func(context.Context) bool
+	taint    func(context.Context, RunTaintReason) error
+	lock     sync.Mutex
 }
 
 // Pin the same untagged member and device for the lifetime of one

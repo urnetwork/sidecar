@@ -242,7 +242,8 @@ func TestEnclaveKeeperRecordsABalanceStop(t *testing.T) {
 	if !slices.Equal(stops.writes, []EnclaveStopRecord{{Cause: EnclaveStopBalance}}) {
 		t.Fatalf("wrote %+v", stops.writes)
 	}
-	stops.suspension.Until = stops.at.Add(time.Minute)
+	// the account pays again, by a clock days behind the broker's, and the record does not show the write yet
+	stops.suspension.Until = stops.at.Add(-24 * time.Hour)
 	world.facts.BalanceReady = true
 	if card, err = keeper.Card(t.Context(), world.enclaveId); err != nil || !card.Restart || card.Stop.Cause != EnclaveStopBalance {
 		t.Fatalf("once paid: %+v %v", card, err)

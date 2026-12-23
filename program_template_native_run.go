@@ -1,6 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
-// One claimed run's checkout in the member's agents' enclave (DESIGN-COMPUTE §41.8, §41.10, §41.23). The scheduler's
+// One claimed run's checkout in the member's agents' enclave (DESIGN-COMPUTE §41.8, §41.10, §41.29). The scheduler's
 // verified claim opened it; the outer workspace decides what may be asked of it and in which order. Its evidence is
 // what the checks said here, on copies of the base and of the agent's work, and never what the agent says of them.
 package sidecar
@@ -24,6 +24,10 @@ type programTemplateNativeRun struct {
 	// What the run's agent used of the approval's budget and turns so far (program_template_native_fix.go).
 	usedNanoUsd uint64
 	usedTurns   int
+	// The run's agent, nil before its first attempt.
+	agent *programTemplateAgent
+	// The commit an evaluation read last (program_template_eval_host.go).
+	evals programTemplateEvalTree
 }
 
 // One whole suite's check with the pin and the environment its caller verified.
