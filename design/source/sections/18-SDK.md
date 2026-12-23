@@ -1512,9 +1512,10 @@ person      a team is one network of several people, who may share a browser, an
             (GET /account/networks), and only once the api has accepted it does the frame take the network and
             the member from its claims (member_id, or user_id where the token names no member, as a personal
             network's does); the token stays in the frame and reaches neither the Worker nor storage; the
-            sign-in's session and client token must name the same member (owner decision 219); at pagehide the
-            frame ends its Worker and forgets the person, and a page that the back button brings back says
-            hello again
+            sign-in's session and client token must name the same member (owner decision 219); a frame serves
+            one person: of two sign-ins under way at once, the first that the api answers for opens, and the
+            other is refused with the reads sent after it; at pagehide the frame ends its Worker and forgets the
+            person, and a page that the back button brings back says hello again
 messages    postMessage, accepted only when event.origin is exactly https://ur.io in production (per-env
             lists; never localhost or http:); requests name an operation (hello, sign-in, list, read view, record
             view, directory view, drop states, search, search more, search cancel, search status, search
