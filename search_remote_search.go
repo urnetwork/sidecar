@@ -657,18 +657,14 @@ func (self *searchRemoteSearch) plan() []searchRemoteMergeKey {
 		}
 	}
 	for _, leg := range legs {
-		func() {
-			client.stateLock.Lock()
-			defer client.stateLock.Unlock()
-			client.healthWithLock(leg.indexerId).tokens -= 1
-		}()
 		self.legs = append(self.legs, leg)
 		self.ask(leg, 0, nil)
 	}
 	return nil
 }
 
-// The reason a repo with no indexer to ask falls back for: the skip of an eligible indexer, else none.
+// The reason a repo with no indexer to ask falls back for: the skip of an eligible indexer, busy where one is only past
+// RemoteRequesterRate by this device's count, else none.
 func (self *searchRemoteSearch) skipReason(view *searchRemoteOrderView, repoId Id) string {
 	client := self.client
 	client.stateLock.Lock()
@@ -677,6 +673,15 @@ func (self *searchRemoteSearch) skipReason(view *searchRemoteOrderView, repoId I
 	for _, indexerId := range view.eligible[repoId] {
 		if health := client.health[indexerId]; health != nil && now.Before(health.skipUntil) && health.skipReason != "" {
 			return health.skipReason
+		}
+	}
+	for _, indexerId := range view.eligible[repoId] {
+		health := client.health[indexerId]
+		if health == nil || health.dropped || self.repos[repoId].tried[indexerId] || now.Before(health.refusedUntil[repoId]) {
+			continue
+		}
+		if !health.rateAllowsWithLock(now, client.settings.RemoteRequesterRate) {
+			return SearchFallbackBusy
 		}
 	}
 	return SearchFallbackNone
@@ -729,6 +734,9 @@ func (self *searchRemoteSearch) ask(leg *searchRemoteLeg, page uint32, supersede
 				self.post(&searchRemoteLegEvent{leg: leg, page: page, err: errSearchRemoteNoTransport})
 				return
 			}
+			if !client.countRequest(self.ctx, indexerId) {
+				return
+			}
 			answers := make(chan *searchRemoteLegEvent, 1)
 			deadline := client.clock.After(timeout)
 			go func() {
@@ -737,9 +745,11 @@ func (self *searchRemoteSearch) ask(leg *searchRemoteLeg, page uint32, supersede
 			}()
 			select {
 			case event := <-answers:
+				client.requestEnded(indexerId)
 				self.post(event)
 				return
 			case <-deadline:
+				client.requestEnded(indexerId)
 			case <-self.ctx.Done():
 				return
 			}
