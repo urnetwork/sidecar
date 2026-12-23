@@ -225,6 +225,8 @@ func (self *ProgramTemplateRunDelivery) thread() *Thread {
 			thread.Next = "Connect its host, or merge the kept branch yourself"
 		case ProgramTemplateDeliveryUnanswered:
 			thread.Next = "The next run asks for your tap again"
+		case ProgramTemplateDeliverySecret:
+			thread.Next = "Its words hold a secret: the next run writes them anew"
 		default:
 			thread.Next = "The next run takes the kept branch up"
 		}

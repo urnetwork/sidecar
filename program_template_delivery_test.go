@@ -176,7 +176,8 @@ func (self *templateTestDelivery) run() *templateDelivery {
 		checks: []string{"golangci-lint: passed"}, left: 3, summary: "Handled the errors.\n# not a heading `x` @dana"},
 		prefix: "ur/guardrails/", repository: "acme/api", program: NewId(), run: NewId(), connection: NewId(), clientId: NewId(), base: self.base,
 		prior: self.last.clone(), objects: &templateObjects{guest: self.repository, settings: settings}, host: self.host,
-		current: func(ctx context.Context) error { return ctx.Err() }}
+		current: func(ctx context.Context) error { return ctx.Err() },
+		secrets: func() (SafetySecretMatcher, error) { return templateTestSecret("synthetic-credential"), nil }}
 }
 
 // main moves on by change.
@@ -548,5 +549,58 @@ func TestTemplateDeliveryFindsWhatItsAnswerDidNotSay(t *testing.T) {
 	world.host.undrafted = false
 	if next, err := world.deliver(t, map[string]string{"api/user.go": "fixed\n"}, templateTestFinding("api/user.go:1")); err != nil || next.Pull != "1" || next.Branch == pushed.Branch || len(next.Findings) != 1 {
 		t.Fatalf("after it the run delivers %+v, %v", next, err)
+	}
+}
+
+// The one credential a test's device holds. See SafetySecretMatcher.
+type templateTestSecret string
+
+func (self templateTestSecret) Matches(text []byte) bool {
+	return strings.Contains(string(text), string(self))
+}
+
+// A secret of the device's leaves with no template's work: no branch takes a file that gained one, and no description
+// the summary that says one. One the default branch has already is there already.
+func TestTemplateDeliveryKeepsSecrets(t *testing.T) {
+	world := newTemplateTestDelivery(t)
+	world.advance(t, map[string]string{"old.md": "old synthetic-credential\n"})
+	finding := templateTestFinding("api/user.go:1")
+	for name, file := range map[string][2]string{
+		"a changed file":     {"api/user.go", "one\ntoken = synthetic-credential\n"},
+		"a new file":         {"api/new.go", "token = synthetic-credential\n"},
+		"one more in a file": {"old.md", "old synthetic-credential\nnew synthetic-credential\n"},
+	} {
+		candidate := maps.Clone(world.files)
+		candidate[file[0]] = file[1]
+		if kept, err := world.run().keep(t.Context(), candidate, []ProgramTemplateDeliveredFinding{finding}); !errors.Is(err, errTemplateSecret) || kept != nil ||
+			!strings.Contains(err.Error(), file[0]) || strings.Contains(err.Error(), "synthetic-credential") {
+			t.Errorf("%s with a secret is kept as %+v, %v", name, kept, err)
+		}
+	}
+	candidate := maps.Clone(world.files)
+	candidate["old.md"] = "new line\nold synthetic-credential\n"
+	delivery := world.run()
+	delivery.words.summary = "I read synthetic-credential."
+	kept, err := delivery.keep(t.Context(), candidate, []ProgramTemplateDeliveredFinding{finding})
+	if err != nil {
+		t.Fatalf("beside a committed secret: %v", err)
+	}
+	held, err := delivery.propose(t.Context(), kept)
+	if err != nil || held.Pull == "" || len(world.host.asked) != 1 {
+		t.Fatalf("beside a committed secret the delivery is %+v, %v", held, err)
+	}
+	if body := world.host.asked[0].proposal.Body; strings.Contains(body, "synthetic-credential") {
+		t.Fatalf("the pull request says %q", body)
+	}
+	// no way to know the secrets keeps nothing
+	for name, secrets := range map[string]func() (SafetySecretMatcher, error){
+		"none":   nil,
+		"locked": func() (SafetySecretMatcher, error) { return nil, ErrSidecarStoreLocked },
+	} {
+		delivery := world.run()
+		delivery.secrets = secrets
+		if kept, err := delivery.keep(t.Context(), candidate, []ProgramTemplateDeliveredFinding{finding}); err == nil {
+			t.Errorf("%s: kept %+v", name, kept)
+		}
 	}
 }

@@ -59,6 +59,8 @@ const (
 	ProgramTemplateDeliveryFull = "full"
 	// The default branch has everything the pull request changed.
 	ProgramTemplateDeliveryEmpty = "empty"
+	// Its words hold a secret of the person's, so nothing was asked or sent.
+	ProgramTemplateDeliverySecret = "secret"
 )
 
 // How CI stands on the delivered head.
@@ -77,6 +79,7 @@ var (
 	errTemplateDeclined = errors.New("the person declined the template's pull request")
 	// The connection or its signed rules can't carry the branch and its draft, so nobody was asked.
 	errTemplateNoHost = errors.New("no connection carries the template's branch")
+	errTemplateSecret = errors.New("a secret would go to the host")
 )
 
 // One finding a delivery fixes, by its rule and place.
@@ -228,6 +231,8 @@ func (self *ProgramTemplateRunDelivery) words() string {
 		text = pull + " and " + cmp.Or(self.Target, "the default branch") + " change the same lines, so it waits for you"
 	case ProgramTemplateDeliveryUncertain:
 		text = "the host didn't confirm " + pull + ", and its branch is kept"
+	case ProgramTemplateDeliverySecret:
+		text = pull + " would hold a secret, so its branch is kept and nothing was sent"
 	case ProgramTemplateDeliveryFull:
 		// the template's new fixes here, for as long as the person takes
 		text = pull + " has all it may hold, and the rest waits for " +
@@ -535,6 +540,8 @@ type templateDelivery struct {
 	review *HarnessReview
 	// Set by keep.
 	built *templateBuilt
+	// The device's secrets, which no branch and no pull request may take to the host. Nil keeps nothing at all.
+	secrets func() (SafetySecretMatcher, error)
 	// Hears of the pull request as soon as the host has it, before the wait for its CI. Nil for nobody.
 	landed func(delivery *ProgramTemplateRunDelivery)
 }
@@ -737,6 +744,9 @@ func (self *templateDelivery) keep(ctx context.Context, candidate map[string]str
 	if err := self.current(ctx); err != nil {
 		return nil, err
 	}
+	if err := self.withoutSecrets(self.files, candidate); err != nil {
+		return nil, err
+	}
 	result := &ProgramTemplateRunDelivery{State: ProgramTemplateDeliveryKept, Repository: self.repository, Branch: self.branchName(""),
 		Base: self.base, Findings: slices.Clone(findings), Lines: templateBranchLines(self.files, candidate, self.settings.LineMaxCount)}
 	commit := &templateCommit{base: self.base, files: self.files, candidate: candidate, name: self.words.name, clientId: self.clientId, now: self.clock.Now()}
@@ -783,6 +793,31 @@ func (self *templateDelivery) keep(ctx context.Context, candidate map[string]str
 	result.Head, result.Unpushed = built.branch.Head, built.commits
 	self.built = built
 	return result, nil
+}
+
+// Refuses work that brings a secret into a file, which the refusal names without it, and leaves out an agent's summary
+// that holds one.
+func (self *templateDelivery) withoutSecrets(before, candidate map[string]string) error {
+	if self.secrets == nil {
+		return ErrProgramTemplateUnavailable
+	}
+	secrets, err := self.secrets()
+	if err != nil {
+		return err
+	}
+	changed := map[string]string{}
+	for name, text := range candidate {
+		if have, ok := before[name]; !ok || have != text {
+			changed[name] = text
+		}
+	}
+	if name := templateSecretFile(before, changed, secrets); name != "" {
+		return fmt.Errorf("%w: %s", errTemplateSecret, name)
+	}
+	if SafetySecretHolds(self.words.summary, secrets) {
+		self.words.summary = ""
+	}
+	return nil
 }
 
 // The outward action a run's finished work leads to, for its reviewer: one push, one draft and its ready mark (§41.12).
@@ -850,6 +885,9 @@ func (self *templateDelivery) propose(ctx context.Context, kept *ProgramTemplate
 		return result, nil
 	case errors.Is(err, errTemplateNoHost):
 		result.Reason = ProgramTemplateDeliveryNoHost
+		return result, nil
+	case errors.Is(err, errTemplateSecret):
+		result.Reason = ProgramTemplateDeliverySecret
 		return result, nil
 	case err != nil:
 		result.Reason = ProgramTemplateDeliveryUncertain

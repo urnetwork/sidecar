@@ -8,6 +8,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -86,6 +87,8 @@ type templateRun struct {
 	main map[string]string
 	// The outward action the finished work would lead to, as its reviewer reads it, nil for none (§49.5).
 	preview func() string
+	// What a tree may not take to the host from the one it started from, nil for a run that delivers nothing.
+	leaves func(before, tree map[string]string) error
 	// The findings the person said to suppress (§41.11).
 	answers []templateAnsweredFinding
 	// The day of the run, as the quarantine counts them (§41.15), "" for one that counts none.
@@ -520,6 +523,14 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		}
 		if refusal == nil {
 			refusal = templateLostTest(base, candidate)
+		}
+		if refusal == nil && self.leaves != nil {
+			// the agent hears which file, before anything of it is kept (§41.11)
+			if err := self.leaves(self.guard.base, tree); errors.Is(err, errTemplateSecret) {
+				refusal = fmt.Errorf("refused: %w", err)
+			} else if err != nil {
+				return result, err
+			}
 		}
 		if refusal != nil {
 			request.Failure, request.Reviewer = refusal.Error(), ""

@@ -18298,6 +18298,8 @@ threads    each open pull request is an open thread of the program's (§36.16), 
 
 **A declined update.** The person's no to new commits on the open pull request leaves the pull request as the host has it. The next run goes on from there, neither carries the declined commits nor asks for them again, and adds no declined "Changes checks:" proposal a second time.
 
+**Secrets.** No template's work takes a secret to the host: a credential the device holds, or anything that reads as one by the record's redaction rules (§27.7). A run's finished work is refused where a file gains one, naming the file alone, before any reviewer or branch gets it, and the agent may try again within the run's refusals. A "Changes checks:" proposal that would is not kept, an agent's summary that has one is left out of the description, and a request whose words still have one is not asked. A secret that the default branch's own file already holds stays that file's. A device that can't read its secrets keeps nothing.
+
 **What a request outlives.** Each question of a run, "Send anyway" and the tap, ends with the run's wait: no yes is taken for a push that no run would make any more.
 
 **What CI passed means.** Every page of the commit's statuses and check runs was read, at least one is there, and each ended green. A list the connection may not read, or one longer than the thread settings' pages, counts as still going.

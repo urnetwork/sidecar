@@ -548,7 +548,7 @@ func (self *templatePullHost) deliver(ctx context.Context, args *templateDeliver
 		return nil, err
 	}
 	if SafetySecretHolds(summary, secrets) || SafetySecretHolds(args.difference, secrets) {
-		return nil, errProgramPullParked
+		return nil, errTemplateSecret
 	}
 	delivered, request, err := self.asked(ctx, gate, pull, summary)
 	if err != nil || delivered != nil {

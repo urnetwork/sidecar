@@ -92,6 +92,7 @@ func (self *ProgramScheduler) templateDelivery(ctx context.Context, start *Progr
 		words:    templateDeliveryWords{name: program.Name, version: program.Template.Version, sha256: program.Template.Sha256, why: program.Template.Why},
 		template: card.Id, prefix: card.Prefix, repository: card.Repository, program: program.Id, run: start.RunId,
 		connection: repo.Connection, clientId: identity.ClientId, base: repo.Base}
+	delivery.secrets = func() (SafetySecretMatcher, error) { return self.runner.SecretMatcher() }
 	delivery.current = func(ctx context.Context) error { return self.currentTemplateReview(ctx, start, delivery.observed) }
 	if prior := view.history.templateDelivered(view.history.heads[start.Approval.Schedule.ScheduleId], settings); prior != nil && prior.Repository == card.Repository {
 		delivery.prior = prior.clone()
@@ -141,7 +142,7 @@ func (self *templateDelivery) begin(ctx context.Context, run *templateRun, work 
 		}
 		run.start, run.guard.base = taken, taken
 	}
-	run.preview = self.preview
+	run.preview, run.leaves = self.preview, self.withoutSecrets
 	room := templateRunRoom{}
 	room.findings, room.lines = self.room()
 	run.room = &room

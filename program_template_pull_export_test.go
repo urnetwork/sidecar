@@ -170,7 +170,8 @@ func (self *TemplatePullForTest) Run(ctx context.Context, base string, files, ch
 		pauseLimit: time.Hour, clock: clock, settings: threads, current: current}}}
 	delivery := &templateDelivery{settings: settings, clock: clock, words: templateDeliveryWords{name: "Guardrails", version: "1.0.0", sha256: "ab", why: "Findings shrink."},
 		prefix: "ur/guardrails/", repository: self.args.Repository, program: program, run: run, connection: self.args.Connection, clientId: NewId(), base: base,
-		prior: self.last.clone(), objects: &templateObjects{guest: self, settings: settings}, host: host, current: current}
+		prior: self.last.clone(), objects: &templateObjects{guest: self, settings: settings}, host: host, current: current,
+		secrets: func() (SafetySecretMatcher, error) { return templateTestSecret("synthetic-credential"), nil }}
 	start, held, err := delivery.start(ctx, files, func(string) bool { return false })
 	if err != nil {
 		self.t.Fatal(err)

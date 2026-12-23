@@ -340,6 +340,7 @@ func TestProgramTemplateInstallKeepsSecrets(t *testing.T) {
 		"new file":  {files: map[string]string{"main.go": long, "new.go": long + "synthetic-credential\n"}, holds: "new.go"},
 		"old file":  {files: map[string]string{"main.go": long + "synthetic-credential\n"}, holds: "main.go"},
 		"committed": {files: map[string]string{"old.go": "first\n" + before["old.go"]}},
+		"one more":  {files: map[string]string{"old.go": "key = synthetic-credential\n" + before["old.go"]}, holds: "old.go"},
 	} {
 		if holds := templateSecretFile(before, one.files, secrets); holds != one.holds {
 			t.Errorf("%s: %q holds a secret, not %q", name, holds, one.holds)
