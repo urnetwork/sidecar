@@ -63,6 +63,11 @@ func (self *ScrubShareForTest) Rescan(ctx context.Context, vault Id, depth int) 
 	return nil
 }
 
+// Has the list follow the person's devices, as on their agents' enclave.
+func (self *RedactionList) FollowForTest() {
+	self.follow(true)
+}
+
 // Has redacted called after each value turns to redact on this device.
 func (self *RedactionList) OnRedactedForTest(redacted func()) {
 	self.onRedacted(redacted)
