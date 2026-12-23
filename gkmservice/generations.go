@@ -261,6 +261,10 @@ func (self *GkmEngine) serveGenerationsRead(request *GkmRequest) {
 		}
 	}
 	groupId := *request.GroupId
+	if arriving, err := self.wholeArriving(request); err != nil || arriving {
+		self.answerStoreError(request, err)
+		return
+	}
 	count = min(count, self.settings.GenerationListMaxCount)
 	generations, err := listGkmGenerationKeys(request.Ctx, request.Cluster, groupId, since, self.settings.ListPageCount, count, true)
 	if err != nil {
@@ -280,6 +284,21 @@ func (self *GkmEngine) serveGenerationsRead(request *GkmRequest) {
 		return
 	}
 	request.Reply(&protocol.GkmGenerationsReply{Generations: signeds})
+}
+
+// Whether a whole move (§11.13.1) still copies the repo here. Its forms arrive before its generations, so until the repo
+// is active a listing can end below the generation a device pinned, which that device takes for a fork and seals no
+// more on. The state is read before the listing, and read again past the cache unless it is active: the store may have
+// given the same repo away moments before.
+func (self *GkmEngine) wholeArriving(request *GkmRequest) (bool, error) {
+	repo, err := self.repos.read(request.Ctx, request.Cluster, request.RepoId)
+	if err == nil && repo.GetState() != protocol.EvsRepoState_EVS_REPO_ACTIVE {
+		repo, err = self.repos.readFresh(request.Ctx, request.Cluster, request.RepoId)
+	}
+	if errors.Is(err, errGkmRepoNotFound) {
+		return false, nil
+	}
+	return err == nil && sidecar.EvsRepoWholeArrival(repo.GetState()), err
 }
 
 // POST /gkm/groups/<id>/gen/<g>: a Signed GenRotate, the claim of generation g, where alone it is created (D-KEYS-15),

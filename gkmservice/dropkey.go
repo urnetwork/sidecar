@@ -51,6 +51,10 @@ func (self *GkmEngine) serveDropKey(request *GkmRequest) {
 	}
 	groupId := form.GroupId
 	request.GroupId = &groupId
+	if arriving, err := self.wholeArriving(request); err != nil || arriving {
+		self.answerStoreError(request, err)
+		return
+	}
 	generations, err := self.generationNumbers(request.Ctx, request.Cluster, groupId, since)
 	if err != nil {
 		self.answerStoreError(request, err)
