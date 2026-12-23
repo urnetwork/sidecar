@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"sync/atomic"
 )
 
 // One verified session or sponsor link. Waiting on changed only tails
@@ -17,6 +18,12 @@ type harnessWatchSender struct {
 	authorize func(context.Context) bool
 	options   *HarnessWatchOptions
 	cancel    context.CancelFunc
+	// Set by the daemon's own session mode alone: whether a link is this device's session of its person, whose origin
+	// the daemon read. No link from another device is one.
+	local func(HarnessAttachLink) bool
+	// Closed when the tail wrote its last event, and whether the link goes on after it.
+	tailed chan struct{}
+	left   atomic.Bool
 }
 
 // The selector carries no rights. Check the actual host, live person
@@ -24,7 +31,8 @@ type harnessWatchSender struct {
 func (self *harnessWatchSender) allowed(ctx context.Context) bool {
 	link := self.codec.link
 	session := self.selected != (Id{}) && self.codec.Mode() == HarnessRpcModeSession && sshJoinLink(link, sshJoinedRun(link))
-	return ctx.Err() == nil && self.codec.endedErr() == nil && (sshAgentManagement(link) || session) &&
+	local := self.selected != (Id{}) && self.codec.Mode() == HarnessRpcModeSession && self.local != nil && self.local(link)
+	return ctx.Err() == nil && self.codec.endedErr() == nil && (sshAgentManagement(link) || session || local) &&
 		!sshRequestedManagement(self.codec.link) && self.authorize(ctx)
 }
 
@@ -32,6 +40,15 @@ func (self *harnessWatchSender) allowed(ctx context.Context) bool {
 func (self *harnessWatchSender) close() {
 	if self.cancel != nil {
 		self.cancel()
+	}
+}
+
+// Ends the subscription and leaves the link open, returning once none of its events can follow.
+func (self *harnessWatchSender) leave() {
+	self.left.Store(true)
+	self.close()
+	if self.tailed != nil {
+		<-self.tailed
 	}
 }
 
@@ -114,6 +131,7 @@ func (self *harnessWatchSender) subscribe(ctx context.Context, cmd *HarnessRpcCo
 		}
 		return err
 	}
+	self.tailed = make(chan struct{})
 	go self.tail(life, view, next, attached)
 	return nil
 }
@@ -122,7 +140,12 @@ func (self *harnessWatchSender) subscribe(ctx context.Context, cmd *HarnessRpcCo
 // The journal wake is sampled before enumerating agents to include a
 // newly launched root even when the initial roster was empty.
 func (self *harnessWatchSender) tail(ctx context.Context, view *harnessViewLog, next map[Id]uint64, attached map[Id]func()) {
-	defer self.codec.Close()
+	defer func() {
+		if !self.left.Load() {
+			self.codec.Close()
+		}
+		close(self.tailed)
+	}()
 	// The other device sees only that its link ended, and this one's log why.
 	failed := func(why string, err error) {
 		if ctx.Err() == nil && self.codec.endedErr() == nil && self.harness.log != nil {

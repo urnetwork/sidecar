@@ -82,6 +82,20 @@ func followUrDirectory(ctx context.Context, running *sidecar.Sidecar, config *si
 	}
 }
 
+// Registers what settles the grants this network files itself: a forward's, and the access_request a person asks another
+// member with to manage their agents (DESIGN-COMPUTE §7.10). A team with no directory asks too, so the second is not left
+// to the directory's host. Without it an approved request is refused before its use. The answer removes both.
+func registerUrGrantLookups(running interface {
+	RegisterEffectLookup(kind sidecar.SidecarActionKind, lookup sidecar.SidecarEffectLookup) func()
+}, grants *sidecar.AclGrantFiler) func() {
+	removeForward := running.RegisterEffectLookup(sidecar.SidecarActionForward, grants.Lookup)
+	removeAccess := running.RegisterEffectLookup(sidecar.SidecarActionAccessRequest, grants.LookupAccessRequest)
+	return func() {
+		removeAccess()
+		removeForward()
+	}
+}
+
 // Both control and MCP reach this network's own signer and verified log. The effect lookups retire with the wire.
 func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, follower *sidecar.SidecarConfigFollower, client *sidecar.ConfigClient, harness *mcp.HarnessEvidenceStore) (*urBridgeNetwork, error) {
 	identity := running.Identity()
@@ -141,7 +155,7 @@ func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, foll
 		wire.close()
 		return nil, err
 	}
-	removeForward := running.RegisterEffectLookup(sidecar.SidecarActionForward, grants.Lookup)
+	removeGrants := registerUrGrantLookups(running, grants)
 	removeRules := filer.Register()
 	gate, removeGate, err := running.InstallApprovalGateIfAbsent(&sidecar.ApprovalGateSources{
 		Grants:      engine,
@@ -161,7 +175,7 @@ func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, foll
 			removeGate()
 		}
 		removeRules()
-		removeForward()
+		removeGrants()
 		wire.close()
 		return nil, err
 	}
@@ -193,7 +207,7 @@ func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, foll
 			removeGate()
 		}
 		removeRules()
-		removeForward()
+		removeGrants()
 		wire.close()
 	}
 	return network, nil

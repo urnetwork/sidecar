@@ -23,9 +23,6 @@ import (
 	"unicode/utf8"
 )
 
-// The name exposed in a local harness.
-const HarnessToolRg = "rg"
-
 // Enable ref searches on every native device with an enrolled network.
 func init() {
 	harnessNetworkSearchSpecs = map[string]*HarnessToolSpec{

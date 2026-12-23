@@ -144,7 +144,7 @@ func urRedact(ctx context.Context, cli *urCli, network string, text string) erro
 	question := fmt.Sprintf("Redact this %d-character string wherever it is met from now on?", preview.Length)
 	switch {
 	case preview.Listed == sidecar.RedactionStateRedact:
-		cli.printf("It is on your redaction list already, as redact. To look for it in attached harnesses' own files, run ur redactions stores with its entry from ur redactions.\n")
+		cli.printf("It is on your redaction list already, as redact. To look for it in connected harnesses' own files, run ur redactions stores with its entry from ur redactions.\n")
 		return nil
 	case preview.Listed == sidecar.RedactionStateKept:
 		question = fmt.Sprintf("You kept this %d-character string. Redact it from now on instead?", preview.Length)

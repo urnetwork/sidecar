@@ -12,7 +12,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -238,7 +237,7 @@ func (self *cloudRevokeHost) stack(ctx context.Context, id Id, authority Sidecar
 		return nil, err
 	}
 	if gcp, ok := adapter.(*CloudGcpAdapter); ok {
-		if _, err := gcp.stackOf(resources); err != nil || credential != nil && !maps.Equal(resources.Names, credential.Identifiers) {
+		if _, err := gcp.stackOf(resources); err != nil || credential != nil && !cloudGcpSameStack(id, resources.Names, credential.Identifiers) {
 			return nil, ErrCloudStackUnreadable
 		}
 	}
