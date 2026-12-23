@@ -19180,6 +19180,11 @@ host       the person's connection whose service's signed rules list the push, `
 stage      commits that lost a trailer replace the branch in the store, from the person's device, tainted and in
            the import's agent's name, only while it is where the review read it; their committer is that device,
            as for any commit a device writes, and their author stays
+tap        one yes to the card, on whichever of the person's devices, is the whole of it: the device that filed it
+           then delivers, with nothing left to press on the import's page. One proposal of an import waits at a time,
+           and a push meanwhile gives the fetch; a proposal refused, past its not_after or not delivered gives its
+           place to the next. A yes that comes once the import has stopped, or runs another version, opens nothing,
+           and the branch stays in Left open
 push       one ref, created only where the host has none of that name; no force, no delete; sent once. A lost answer
            is read back from the host, never sent again
 draft      through a host whose API has GitHub's form, the one with a draft flag this version reads; another host
