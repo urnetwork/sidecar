@@ -2,6 +2,7 @@ package computeservice
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -95,6 +96,105 @@ func TestCatalogDirectModelNeedsNoInstanceCount(t *testing.T) {
 	job.run(testCatalogRead(ComputeProviderIdEngy, 1_000_000_000, direct))
 	if model := testCatalogModel(job.store.newest(t).Answer, "engy", "direct"); model == nil || model.GetUnavailable() != testCatalogOk {
 		t.Fatalf("the direct model on one instance: %v", model)
+	}
+}
+
+// A policy that stops being confirmed while a run reads its sellers takes nothing out: the run fails, and the published
+// catalog stands until a run knows the policy again (§5.4). One that ended is known, and its models go.
+func TestCatalogRunStopsWhereThePolicyIsNoLongerConfirmed(t *testing.T) {
+	policy := testCatalogVerifiedTeePolicy(t, sidecartest.DefaultClockStart(), func(policy *sidecar.ComputePolicy, provider *sidecar.ComputePolicyProvider) {
+		policy.NotAfterMs = sidecartest.DefaultClockStart().Add(72 * time.Hour).UnixMilli()
+		provider.Profiles[0].ExpiresMs = policy.NotAfterMs
+		provider.Models = append(provider.Models, &sidecar.ComputePolicyModel{Model: "other-model", ProviderModelId: "Other_Model"})
+	})
+	job := newTestCatalogTeeJob(t, policy, nil)
+	// refuses from the read numbered from on
+	var refusal error
+	readCount, from := 0, 0
+	job.job.args.CurrentPolicy = func() (*sidecar.ComputePolicy, error) {
+		readCount += 1
+		if refusal != nil && from <= readCount {
+			return nil, refusal
+		}
+		return policy, nil
+	}
+	job.run(testCatalogCountedRead(t, 2))
+	runReads := readCount
+	if newest := job.store.newest(t); newest.Version != 1 || len(newest.Answer.GetModels()) != 2 || runReads < 2 {
+		t.Fatalf("version %d lists %v after %d reads", newest.Version, newest.Answer.GetModels(), runReads)
+	}
+	// at the day's rebuild, at each of the run's reads in turn
+	refusal = fmt.Errorf("%w: planted", sidecar.ErrComputePolicyUnconfirmed)
+	job.clock.Advance(DefaultComputeBrokerSettings().CatalogRebuildInterval)
+	for from = 1; from <= runReads; from += 1 {
+		readCount = 0
+		if err := job.job.Run(t.Context()); !errors.Is(err, sidecar.ErrComputePolicyUnconfirmed) {
+			t.Fatalf("unconfirmed at read %d of %d: %v", from, runReads, err)
+		}
+		if newest := job.store.newest(t); newest.Version != 1 {
+			t.Fatalf("unconfirmed at read %d of %d: version %d was published", from, runReads, newest.Version)
+		}
+	}
+	// and at an hour's prune
+	refusal = nil
+	job.run(testCatalogCountedRead(t, 2))
+	standing := job.store.newest(t).Version
+	job.clock.Advance(time.Hour)
+	refusal, readCount, from = fmt.Errorf("%w: planted", sidecar.ErrComputePolicyUnconfirmed), 0, 1
+	if err := job.job.Run(t.Context()); !errors.Is(err, sidecar.ErrComputePolicyUnconfirmed) || job.store.newest(t).Version != standing {
+		t.Fatalf("unconfirmed at the prune: %v, version %d, wanted %d", err, job.store.newest(t).Version, standing)
+	}
+	refusal = fmt.Errorf("%w: planted", sidecar.ErrComputePolicyNotCurrent)
+	if err := job.job.Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if newest := job.store.newest(t); newest.Version != standing+1 || len(newest.Answer.GetModels()) != 0 {
+		t.Fatalf("a policy that ended still lists %v in version %d", newest.Answer.GetModels(), newest.Version)
+	}
+}
+
+// The mark is the newest version's: a request that still names the version before it, as it may for its price, takes no
+// new hold, and takes one again once a version lists the model with its instances.
+func TestTeeHoldReadsTheNewestMark(t *testing.T) {
+	name, err := sidecar.InferParseModelName("chutes-harbor-27b-high", sidecar.DefaultInferSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	store := &fakeComputeCatalogStore{}
+	engine := &ComputeEngine{settings: &ComputeEngineSettings{}, deps: &ComputeEngineDeps{testCatalogStore: store}, clock: clock}
+	engine.catalog = newComputeCatalogCache(engine)
+	publish := func(version uint64, unavailable protocol.InferCatalogUnavailable) {
+		t.Helper()
+		// past what the broker keeps of the versions it read
+		clock.Advance(DefaultComputeBrokerSettings().CatalogCacheMaxAge)
+		if err := store.Publish(t.Context(), &ComputeCatalogVersion{Version: version, PublishedTime: clock.Now(), Answer: &protocol.InferCatalogAnswer{
+			Version: version, Models: []*protocol.InferCatalogModel{{
+				Provider: "chutes", Model: "harbor-27b", Kind: protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE,
+				Efforts: []string{"high"}, ProviderModelId: "chute-harbor", Unavailable: unavailable,
+			}},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	grants := func(catalogVersion uint64) bool {
+		version, entry := engine.teeCatalogModel(t.Context(), catalogVersion, name, "chute-harbor")
+		if (version == nil) != (entry == nil) || version != nil && version.Version != catalogVersion {
+			t.Fatalf("version %d answered %v and %v", catalogVersion, version, entry)
+		}
+		return entry != nil
+	}
+	publish(1, testCatalogOk)
+	if !grants(1) {
+		t.Fatal("a model with its instances takes no hold")
+	}
+	publish(2, testCatalogFewInstances)
+	if grants(2) || grants(1) {
+		t.Fatalf("a marked model takes a hold: under its version %t, under the one before %t", grants(2), grants(1))
+	}
+	publish(3, testCatalogOk)
+	if !grants(3) || grants(2) || grants(1) {
+		t.Fatalf("after the mark: %t under version 3, %t under 2, %t under 1", grants(3), grants(2), grants(1))
 	}
 }
 
