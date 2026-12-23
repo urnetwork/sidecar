@@ -10,6 +10,8 @@
 //	          second stop for the same holder answers the same tip, one for another holder is refused
 //	continue  ContinueMoved takes the stop away, only for a handover its destination refused while it held no entry of
 //	          the log (the caller's check): a log whose destination may have taken it stays stopped
+//	release   a device the store moves to asks for the stop itself, naming the tip it has read and verified the log to
+//	          (ReleaseMoved): a log past that tip goes on and answers its own, so nothing is left behind the stop
 //	past      a destination that holds the log's start already, api after a renewal, is recorded with its tip in the
 //	          first stop, and is handed what follows that tip alone (StopMovedPast)
 //	hand over readConfigHandoff reads the stopped log's whole run, the Signed Genesis, the entries from the retention
@@ -115,6 +117,50 @@ func (self *ConfigSequencer) StopMovedPast(ctx context.Context, id Id, holder Id
 		return nil, err
 	}
 	return checkpoint.Moved.clone(), nil
+}
+
+// Stops the log at tip, its newest entry, for holder, a device that has read it that far and asks itself; authorize
+// judges the asking at the log's own newest state, under the same gate. A log past tip refuses with its own
+// (ErrConfigTipMoved) and goes on. A log stopped for holder already answers the tip it stopped at.
+func (self *ConfigSequencer) ReleaseMoved(ctx context.Context, id Id, holder Id, tip *bridge.AuthPin, authorize func(*ConfigState) error) (*bridge.AuthPin, error) {
+	if self.settings.Control == nil || holder == (Id{}) {
+		return nil, configSequencerRefused(nil, fmt.Errorf("%w: a handoff needs durable control and a holder", ErrConfigAdoptNoRun))
+	}
+	network, err := self.acquire(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	defer self.release(network, true)
+	if err := self.checkpointRead(ctx, network); err != nil {
+		return nil, configSequencerUnavailable(nil, err)
+	}
+	checkpoint := network.checkpoint
+	if checkpoint.restoring() {
+		return nil, configSequencerRestoreRequired()
+	}
+	if err := self.catchUp(ctx, network); err != nil {
+		return nil, configSequencerUnavailable(nil, err)
+	}
+	if network.log == nil {
+		return nil, configSequencerRefused(nil, errConfigHandoffRun)
+	}
+	if checkpoint.Moved != nil {
+		if checkpoint.Moved.Holder != holder {
+			return nil, checkpoint.movedRefusal()
+		}
+		return checkpoint.Moved.clone().Tip, nil
+	}
+	if err := authorize(network.log.State()); err != nil {
+		return nil, err
+	}
+	if !equalConfigAdoptionPin(network.log.Pin(), tip) {
+		return nil, configSequencerRefused(network.log.Pin(), ErrConfigTipMoved)
+	}
+	checkpoint.Moved = (&ConfigSequencerMoved{Holder: holder, Tip: tip}).clone()
+	if err := self.checkpointWrite(ctx, network, checkpoint); err != nil {
+		return nil, configSequencerUnavailable(nil, err)
+	}
+	return checkpoint.Moved.clone().Tip, nil
 }
 
 // A copy that shares no pin.

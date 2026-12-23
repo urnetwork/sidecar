@@ -178,6 +178,14 @@ func (self *StorageMigrationEngine) withdrawPending(reasons ...SidecarMigrationR
 	return nil
 }
 
+// Takes back migration where no one started it.
+func (self *StorageMigrationEngine) withdrawMigration(migration *SidecarMigration) error {
+	if migration.State != SidecarMigrationPending || migration.LogHandedOver {
+		return nil
+	}
+	return self.withdraw(migration.MigrationId)
+}
+
 // Removes a pending migration's record, one a run has claimed since excepted.
 func (self *StorageMigrationEngine) withdraw(migrationId Id) error {
 	release, err := self.claimRun(migrationId)

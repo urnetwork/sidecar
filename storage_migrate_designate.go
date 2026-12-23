@@ -28,10 +28,12 @@
 // the wizard's choices. A merge runs through the engine's merge provider (storage_migrate_scoped_merge.go), with the island the
 // device left reopened as its source (storage_component_source.go).
 //
-// Incomplete: the indexer's second store beside its own island; a merge proposal lost to a restart between a join's
-// completion and its record (the join keeps no island Genesis); the new designation or the retire a store move's
-// wizard signs, which the designation refuses while a store indexer stands and storage.designate's retire refuses
-// while the store is held (daemon_storage_migrate.go); a lost holder's move, which is the recovery's
+// A store move recorded on its holder is not run there: the device that takes the store runs the one it proposes to
+// itself as the log names it (storage_migrate_whole_across.go).
+//
+// Incomplete: a merge proposal lost to a restart between a join's completion and its record (the join keeps no island
+// Genesis); the retire a removal's wizard signs, which storage.designate refuses while the store is held
+// (daemon_storage_migrate.go); a lost holder's move, which is the recovery's
 // (storage_recover.go); and the removal's other devices, whose islands are built from their write queues
 // (storage_migrate_removal.go is not built).
 
@@ -85,6 +87,9 @@ func (self *Sidecar) ProposeStorageMoves(ctx context.Context) (*SidecarMigration
 		return nil, nil
 	}
 	inUse, initialized := self.storageJoinInUse()
+	if taken, err := self.proposeStoreTake(ctx, engine, identity, inUse, initialized, state); taken != nil || err != nil {
+		return taken, err
+	}
 	proposal := storageMoveDesignatedProposal(identity.SidecarId, inUse, initialized, state)
 	if proposal == nil || storageRefHosted(self.currentStoreRef()) {
 		// at a paid tier the store moves up instead (storage_migrate_upgrade.go)

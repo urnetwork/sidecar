@@ -136,7 +136,7 @@ func (self *Sidecar) storageWholeSourceState(source StorageStoreRef) (*ConfigSta
 	if identity == nil {
 		return nil, ErrStorageRefused
 	}
-	anchor, err := self.Anchor()
+	anchor, err := self.LogAnchor()
 	if err != nil {
 		return nil, err
 	}

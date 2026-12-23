@@ -98,24 +98,9 @@ func openStorageWholeDown(ctx context.Context, sidecar *Sidecar, source StorageS
 // Takes the hosted log into this device's store (the file header's claim, log and back rows). Safe to run again at any
 // point.
 func (self *storageWholeDown) handOver(ctx context.Context, migrationId Id, check func(repos []*SidecarMigrationRepo) error) error {
-	state, err := self.sidecar.storageWholeSourceState(self.source)
-	if err != nil {
-		return errors.Join(errStorageMigrateRetryPending, err)
-	}
-	configRepoId, err := IdFromBytes(state.Genesis().GetConfigRepoId())
+	configRepoId, err := self.claim(ctx, migrationId)
 	if err != nil {
 		return err
-	}
-	if err := self.sidecar.BeginStoreMoveDurably(); err != nil {
-		return errors.Join(errStorageMigrateRetryPending, err)
-	}
-	err = storageMigrateMove(ctx, self.from, migrationId, configRepoId, protocol.EvsRepoState_EVS_REPO_MOVING, protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED)
-	switch {
-	case IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY), IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED):
-		return errors.Join(ErrStorageMigrationHandoverRefused, errStorageWholeClaimed, err, self.sidecar.abandonStoreMove())
-	case err != nil:
-		// the cut may stand: the next run finds it
-		return errors.Join(errStorageMigrateRetryPending, err)
 	}
 	if err := self.arriving(ctx); err != nil {
 		if !errors.Is(err, ErrStorageMoveUnnamed) && !errors.Is(err, errStorageWholeLogTaken) {
@@ -150,6 +135,30 @@ func (self *storageWholeDown) handOver(ctx context.Context, migrationId Id, chec
 		return errors.Join(errStorageMigrateRetryPending, err, backErr)
 	}
 	return errors.Join(ErrStorageMigrationHandoverRefused, err)
+}
+
+// Stops the config repo under the move's id (the file header's claim row), the move recorded open first.
+func (self *storageWholeDown) claim(ctx context.Context, migrationId Id) (Id, error) {
+	state, err := self.sidecar.storageWholeSourceState(self.source)
+	if err != nil {
+		return Id{}, errors.Join(errStorageMigrateRetryPending, err)
+	}
+	configRepoId, err := IdFromBytes(state.Genesis().GetConfigRepoId())
+	if err != nil {
+		return Id{}, err
+	}
+	if err := self.sidecar.BeginStoreMoveDurably(); err != nil {
+		return Id{}, errors.Join(errStorageMigrateRetryPending, err)
+	}
+	err = storageMigrateMove(ctx, self.from, migrationId, configRepoId, protocol.EvsRepoState_EVS_REPO_MOVING, protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED)
+	switch {
+	case IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY), IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED):
+		return Id{}, errors.Join(ErrStorageMigrationHandoverRefused, errStorageWholeClaimed, err, self.sidecar.abandonStoreMove())
+	case err != nil:
+		// the cut may stand: the next run finds it
+		return Id{}, errors.Join(errStorageMigrateRetryPending, err)
+	}
+	return configRepoId, nil
 }
 
 // Under the claim, asks api again that the plan still leaves the store to this device, once, and records the store as
@@ -206,7 +215,7 @@ func (self *storageWholeDown) takeLog(ctx context.Context, migrationId Id, confi
 	if !equalConfigAdoptionPin(released, run.Tip()) {
 		return errors.Join(errStorageWholeNotReleased, ErrConfigAdoptDisagrees)
 	}
-	return self.service.ConfigSequencer().TakeRunBack(ctx, self.service.networkId, run)
+	return self.service.ConfigSequencer().TakeRunBack(ctx, self.service.networkId, run, storageMigrateHolder(self.source))
 }
 
 // The source's log to the newest entry this device has verified, read whole and verified from its Genesis with the

@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"slices"
 	"sync"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -35,18 +36,31 @@ type storageRestoredStore struct {
 	recovery *StorageRecovery
 }
 
-// The Genesis digest that names the directory of the store ref names: the restored store's own, nil for
-// store/<network_id>/.
+// The Genesis digest that names the directory of the store ref names: the restored store's own and that of one that
+// arrived whole from another device, nil for store/<network_id>/.
 func (self *StorageStateRecord) storeDirectoryGenesis(genesisSha256 []byte) []byte {
-	if self == nil || self.StoreRestored == nil || len(genesisSha256) == 0 || !bytes.Equal(self.StoreRestored.GenesisSha256, genesisSha256) {
+	if self == nil || len(genesisSha256) == 0 {
 		return nil
 	}
-	return bytes.Clone(self.StoreRestored.GenesisSha256)
+	if self.StoreRestored != nil && bytes.Equal(self.StoreRestored.GenesisSha256, genesisSha256) ||
+		slices.ContainsFunc(self.StoresBeside, func(beside []byte) bool { return bytes.Equal(beside, genesisSha256) }) {
+		return bytes.Clone(genesisSha256)
+	}
+	return nil
+}
+
+// The store a move is bringing whole into the device identity names, nil for none (StoreArriving).
+func (self *StorageStateRecord) arrivingAt(identity *SidecarIdentity) *storageStateStoreRef {
+	if self == nil || self.StoreArriving == nil || identity == nil || self.StoreArriving.HolderId == nil ||
+		*self.StoreArriving.HolderId != identity.SidecarId {
+		return nil
+	}
+	return self.StoreArriving
 }
 
 // Whether the restored store is the one this device's clients use.
 func (self *Sidecar) storageRestoredInUse(record *StorageStateRecord) bool {
-	return record.StoreRestored != nil && record.storeDirectoryGenesis(self.storageKeptInUse(record).GenesisSha256) != nil
+	return record.StoreRestored != nil && bytes.Equal(record.StoreRestored.GenesisSha256, self.storageKeptInUse(record).GenesisSha256)
 }
 
 // The disk the component's stores are on: the host's, or this system's under the state directory's store/.

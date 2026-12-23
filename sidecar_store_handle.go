@@ -671,6 +671,9 @@ func (self *storageStoreTracker) moveWithNotifyLock(current *StorageStoreRef, ge
 			}
 			record.StoreMoveOpen = moving
 			if !moving {
+				if arrived := record.StoreArriving; arrived != nil && storageSameStore(StorageStoreRef(*arrived), inUse) {
+					record.StoreLeft = false
+				}
 				record.StoreArriving = nil
 			}
 		})

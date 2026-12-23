@@ -123,9 +123,12 @@ func (self *Sidecar) joinedStorageAnchor(ref StorageStoreRef) (*SidecarAnchor, e
 		!bytes.Equal(record.GenesisSha256, ref.GenesisSha256) || record.HeadVersion == 0 || len(record.HeadChain) != sha256.Size {
 		return nil, fmt.Errorf("%w: the store's join anchor does not match this device and Genesis", ErrSidecarStoreFailed)
 	}
-	if own && record.HolderId != identity.SidecarId {
-		// a store this device joined at another holder and holds by now, whose log it follows as its own
-		return nil, nil
+	if own && record.HolderId != identity.SidecarId && ref.Mode != StorageModeNetwork {
+		// a store this device joined at another holder and holds as its island by now: where it founded that log its
+		// enrollment's anchor is the one it follows
+		if enrollment, err := self.Anchor(); err != nil || bytes.Equal(enrollment.GenesisSha256, ref.GenesisSha256) {
+			return nil, err
+		}
 	}
 	return &SidecarAnchor{
 		GenesisSha256: record.GenesisSha256, Source: SidecarAnchorStoreJoin,

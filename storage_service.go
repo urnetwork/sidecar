@@ -196,6 +196,9 @@ type StorageServiceArgs struct {
 	ResumeMigrations func(ctx context.Context, service *StorageService) error
 	// Hears each entry the store's log took, after its hints; nil for none.
 	landed func()
+	// Hears that the store's log stopped for the device it names the store indexer (ConfigLogRoutes.PostConfigRelease);
+	// nil for none.
+	released func()
 	// Where the tasks log a failed run; nil is the leg's default.
 	Log Logger
 	// The process's support log, SidecarSettings.SupportLog (DESIGN-COMPUTE §28.7, QD-1693), which the store's backend
@@ -511,6 +514,7 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 	}
 	self.logRoutes = NewConfigLogRoutes(self.sequencer, self.networkId, tuning.LogRoutes)
 	self.logRoutes.verifyPairedJoin = args.verifyPairedJoin
+	self.logRoutes.released = args.released
 	evsHandler := evs.Handler()
 	self.routes = []*storageRoute{
 		{pattern: "/evs/v1/", access: StorageRouteScoped, handler: evsHandler, engine: evs},

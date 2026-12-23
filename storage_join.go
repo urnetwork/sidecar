@@ -649,10 +649,12 @@ func (self *Sidecar) storageJoinHolder() (*Id, string, bool) {
 	}
 	if initialized && inUse.Mode == StorageModeNetwork && inUse.HolderId != nil {
 		holderId := *inUse.HolderId
-		// the holder keeps the store until a move's handoff ends its holding (storage-moves), and a retire or a
+		// the holder keeps the store until a move's handoff ends its holding (leaveHeldStore), and a retire or a
 		// revocation of its designation ends the designation, never the holding (§7.9's store indexer paragraph)
 		if holderId == thisId {
-			return answer(thisId)
+			if record, err := self.storageStateRecord(); err != nil || !record.StoreLeft {
+				return answer(thisId)
+			}
 		}
 		// another device's store: whom its own log designates, so a moved answer is followed only to that holder
 		// (FollowStoreMoved); its holder while this device's verified state is not that store's log
@@ -806,6 +808,7 @@ func (self *Sidecar) storageJoinPass(ctx context.Context) time.Duration {
 		self.RefreshCurrentStore()
 	}
 	self.storageJoinRestore()
+	self.leaveHeldStore(ctx)
 	self.storageJoinObserve()
 	self.storageJoinKeep()
 	if wait, waits := self.storageJoinServe(ctx, settings, device); waits {
@@ -894,7 +897,8 @@ func (self *Sidecar) storageJoinListen(ctx context.Context, settings *SidecarSto
 	state, err := service.ConfigSequencer().State(listenCtx, service.networkId)
 	identity := self.currentIdentity()
 	now := self.clock.Now()
-	genesis := storageJoinListenGenesis(state, identity, now)
+	giving := self.givesHeldStore()
+	genesis := storageJoinListenGenesis(state, identity, now, giving)
 	if err != nil || genesis == nil || !service.evs.Ready() || !service.gkm.Ready() {
 		join.closeNetworkListener()
 		switch {
@@ -906,7 +910,7 @@ func (self *Sidecar) storageJoinListen(ctx context.Context, settings *SidecarSto
 		return errors.New("its engines are not ready")
 	}
 	gate, err := service.classifier.snapshot()
-	if err != nil || !state.OnChain(gate.Pin) || !bytes.Equal(genesis, storageJoinListenGenesis(gate.Config, identity, now)) {
+	if err != nil || !state.OnChain(gate.Pin) || !bytes.Equal(genesis, storageJoinListenGenesis(gate.Config, identity, now, giving)) {
 		join.closeNetworkListener()
 		if err != nil {
 			return fmt.Errorf("its gate holds no state: %w", err)
@@ -952,8 +956,9 @@ func (self *storageJoin) closeNetworkListener() {
 	}
 }
 
-// Returns the Genesis to advertise while this identity remains eligible to serve the network store.
-func storageJoinListenGenesis(state *ConfigState, identity *SidecarIdentity, now time.Time) []byte {
+// Returns the Genesis to advertise while this identity remains eligible to serve the network store: the store indexer,
+// or the device that still holds the store the store indexer takes over (giving).
+func storageJoinListenGenesis(state *ConfigState, identity *SidecarIdentity, now time.Time, giving bool) []byte {
 	if state == nil || identity == nil || state.NetworkId() != identity.NetworkId {
 		return nil
 	}
@@ -963,7 +968,7 @@ func storageJoinListenGenesis(state *ConfigState, identity *SidecarIdentity, now
 		return nil
 	}
 	indexer, ok := state.StoreIndexer()
-	if !ok || indexer.SidecarId != identity.SidecarId {
+	if !ok || indexer.SidecarId != identity.SidecarId && !giving {
 		return nil
 	}
 	return state.genesisChain[:]

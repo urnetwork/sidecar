@@ -244,9 +244,17 @@ func checkStorageJoinFollower(sidecar *Sidecar, anchor *SidecarAnchor, state *Co
 	inUse, active := sidecar.storeTracker().activeSelection(selection, false)
 	identity := sidecar.currentIdentity()
 	indexer, designated := state.StoreIndexer()
-	held := designated && inUse.Mode == StorageModeNetwork && inUse.HolderId != nil && indexer.SidecarId == *inUse.HolderId ||
-		// a store an export brought back is this device's own, whatever its log designated before
-		identity != nil && inUse.Mode == StorageModeIsland && inUse.HolderId != nil && *inUse.HolderId == identity.SidecarId
+	held := false
+	switch {
+	case inUse.HolderId == nil || identity == nil:
+	case *inUse.HolderId == identity.SidecarId:
+		// this device's own store, whatever its log designates
+		held = true
+	case designated && inUse.Mode == StorageModeNetwork:
+		// a holder keeps the store until its move's handoff, though the log names the device that takes it over by then
+		_, standing := state.standingSidecar(*inUse.HolderId, max(state.timeMs, sidecar.clock.Now().UnixMilli()))
+		held = indexer.SidecarId == *inUse.HolderId || standing && !state.Suspended(*inUse.HolderId)
+	}
 	if !active || !held || !bytes.Equal(inUse.GenesisSha256, anchor.GenesisSha256) ||
 		identity == nil || !storageJoinAdmits(state, identity, sidecar.clock.Now()) {
 		return StorageStoreRef{}, fmt.Errorf("%w: the joined store's selection, designation or admission no longer holds", ErrSidecarAnchorMismatch)
