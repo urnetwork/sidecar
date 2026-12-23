@@ -138,13 +138,16 @@ func harnessDrivenHides(r rune) bool {
 		unicode.In(r, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point)
 }
 
-// A time limit in words: whole minutes, or as Go writes it.
+// A time limit in words: whole minutes or seconds, or as Go writes it.
 func harnessDrivenTime(limit time.Duration) string {
-	if limit == time.Minute {
-		return "1 minute"
-	}
-	if 0 < limit && limit%time.Minute == 0 {
-		return fmt.Sprintf("%d minutes", limit/time.Minute)
+	for unit, name := range map[time.Duration]string{time.Minute: "minute", time.Second: "second"} {
+		switch count := limit / unit; {
+		case limit <= 0 || limit%unit != 0 || unit == time.Second && limit%time.Minute == 0:
+		case count == 1:
+			return "1 " + name
+		default:
+			return fmt.Sprintf("%d %ss", count, name)
+		}
 	}
 	return limit.String()
 }

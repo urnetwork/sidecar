@@ -39,6 +39,8 @@ type AttachedHarnessSettings struct {
 	NewSessionOpenTimeout time.Duration
 	// Positive bound on each later call to such a session's adapter, past which the run's outcome is unknown.
 	NewSessionCallTimeout time.Duration
+	// Positive bound on such a session's turn ending once its run was stopped, past which the session is closed.
+	NewSessionStopTimeout time.Duration
 }
 
 // The offer, queue and prompt defaults of §7.12.
@@ -48,7 +50,8 @@ func DefaultAttachedHarnessSettings() *AttachedHarnessSettings {
 		OfferMaxByteCount: 1 << 20, QueueMaxCount: 8, WorkingInterval: 5 * time.Minute, ProgressMaxCount: 20,
 		PromptRelayTimeout: 70 * time.Second, WatchTimeout: time.Minute,
 		NewSessionOpenTimeout: 30 * time.Second, NewSessionCallTimeout: 10 * time.Second,
-		AwayAfter: time.Minute,
+		NewSessionStopTimeout: 30 * time.Second,
+		AwayAfter:             time.Minute,
 	}
 }
 

@@ -837,9 +837,16 @@ func (self *SocketComponent) pairedTokenPath(ctx context.Context, sidecarId Id, 
 		return nil, err
 	}
 	if err != nil {
+		// the dial's own error is the same for a peer that is off and one with no such name, so this device's log alone
+		// says which, and never the name
+		self.log.Infof("[sockets]the paired device %s gave no reach: %s\n", sidecarId, err)
 		return nil, &SocketCodeError{Err: ErrSocketNoListener}
 	}
-	return socketPairedToken(reach, name)
+	token, err := socketPairedToken(reach, name)
+	if errors.Is(err, ErrSocketNoListener) {
+		self.log.Infof("[sockets]the paired device %s lets this one dial %d names, and the one asked is none of them\n", sidecarId, len(reach.Sockets))
+	}
+	return token, err
 }
 
 // The newest token path reach gives for name, which its listener registers through a rotation's overlap too.

@@ -197,7 +197,7 @@ func (self *ProgramSettings) InstalledPacks(ctx context.Context, name string) ([
 	host, ok := self.ImportHost.(programImportLiveHost)
 	for i, item := range items {
 		if ok && !(item.Phase == "unavailable" && item.Seal == (ProgramSha256{})) {
-			live, _, err := self.livePack(ctx, host, item)
+			live, err := self.shownPack(ctx, host, item)
 			if err != nil {
 				return nil, err
 			}

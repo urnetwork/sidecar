@@ -21,6 +21,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The client JWT scopes all three routes. An API cannot mint a local approval.
@@ -365,6 +366,8 @@ type mailRecordsTestApi struct {
 	*mailClientTestApi
 	repairs int
 	want    string
+	// called as api takes a repair
+	onRepair func()
 }
 
 // The snapshot deliberately knows nothing of a lost burner selector.
@@ -381,6 +384,9 @@ func (self *mailRecordsTestApi) CheckMailRecords(ctx context.Context) (*MailReco
 // Count requests to repair server state.
 func (self *mailRecordsTestApi) RepairMailRecords(ctx context.Context) (*MailRecords, error) {
 	self.repairs++
+	if self.onRepair != nil {
+		self.onRepair()
+	}
 	return self.GetMailRecords(ctx, false)
 }
 
@@ -443,6 +449,89 @@ func TestMailRecordsDeviceApproval(t *testing.T) {
 	client.withMailRecordKeys(answer, nil, client.mailRecordAuthority(client.binding)())
 	if answer.Domains[0].Prompt != "another_device" || answer.Preview != "" {
 		t.Fatal("missing hosted-key ownership gate")
+	}
+}
+
+// Api tells a device of the repair it approved, which wakes a pass that binds the client again: the approved repair still
+// posts the device's lost key. A pass that binds other routes, or an admin who is one no more, ends it, and a key that
+// replaces another ends with any new binding.
+func TestMailRecordsApprovedRepairSurvivesItsWake(t *testing.T) {
+	world := newMailClientTestWorld(t)
+	client := world.client
+	client.setNetworkRow(NetworkLabelRow{Label: "n1", Root: "root.example", NetworkId: testNetworkId})
+	api := &mailRecordsTestApi{mailClientTestApi: world.api, want: "proposed"}
+	binding := *client.binding
+	binding.Api = api
+	client.Bind(&binding)
+	testMailRecordRole(t, world, bridge.MemberRole_MEMBER_ROLE_ADMIN)
+	_, secrets := newSmtpDkimTestSecrets(t)
+	publisher := &smtpDkimTestPublisher{}
+	keys := newSmtpDkimTestKeys(secrets, publisher, newSmtpDkimTestClock())
+	held, err := keys.Current(t.Context(), testDkimBurnerDomain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held.Release()
+	var values []string
+	var onLookup func()
+	keys.SetDomainAnswers(&SmtpDkimDomainAnswers{Root: "root.example", authority: func(context.Context, string, uint16) ([]string, error) {
+		if onLookup != nil {
+			onLookup()
+		}
+		return values, nil
+	}})
+	client.componentRun = &mailComponentRun{smtp: &mailComponentSmtp{dkim: keys}}
+	defer func() { client.componentRun = nil }()
+	apply := func(during func()) (int, error) {
+		t.Helper()
+		api.onRepair = nil
+		preview, err := client.MailRecords(t.Context(), &MailRecordsRequest{Action: "preview"})
+		if err != nil || preview.Preview == "" {
+			t.Fatalf("preview %+v %v", preview, err)
+		}
+		before := publisher.callCount()
+		api.onRepair = during
+		_, err = client.MailRecords(t.Context(), &MailRecordsRequest{Action: "apply", Preview: preview.Preview})
+		return publisher.callCount() - before, err
+	}
+	if posts, err := apply(func() { client.Bind(&binding) }); err != nil || posts != 1 {
+		t.Errorf("a repair whose own wake bound the client again posted %d keys: %v", posts, err)
+	}
+	if posts, err := apply(func() {
+		other := binding
+		other.Api = &mailRecordsTestApi{mailClientTestApi: world.api, want: "proposed"}
+		client.Bind(&other)
+	}); !errors.Is(err, ErrMailRecordsApproval) || posts != 0 {
+		t.Errorf("a repair over other routes than the approved ones posted %d keys: %v", posts, err)
+	}
+	client.Bind(&binding)
+	values = []string{"substitution"}
+	preview, err := client.MailRecords(t.Context(), &MailRecordsRequest{Action: "preview"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := ""
+	for _, domain := range preview.Domains {
+		for _, row := range domain.Records {
+			if row.Replacement != "" {
+				replacement = row.Replacement
+			}
+		}
+	}
+	if replacement == "" {
+		t.Fatalf("no replacement to approve in %+v", preview)
+	}
+	before := publisher.callCount()
+	onLookup = func() { client.Bind(&binding) }
+	if _, err := client.MailRecords(t.Context(), &MailRecordsRequest{Action: "replace", Preview: replacement}); !errors.Is(err, ErrMailRecordsApproval) || publisher.callCount() != before {
+		t.Errorf("a replacement posted %d keys across a new binding: %v", publisher.callCount()-before, err)
+	}
+	onLookup, values = nil, nil
+	if posts, err := apply(func() {
+		client.Bind(&binding)
+		testMailRecordRole(t, world, bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	}); !errors.Is(err, ErrMailRecordsApproval) || posts != 0 {
+		t.Errorf("an admin no more posted %d keys: %v", posts, err)
 	}
 }
 

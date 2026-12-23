@@ -105,6 +105,14 @@ func init() {
 	storageJoinFollowerStanding = func(sidecar *Sidecar) {
 		sidecar.storageJoin().signal(false)
 	}
+	storageStatusHolderInUse = func(sidecar *Sidecar) *Id {
+		identity := sidecar.currentIdentity()
+		inUse, initialized := sidecar.storageJoinInUse()
+		if identity == nil || !initialized || inUse.Mode != StorageModeNetwork || inUse.HolderId == nil || *inUse.HolderId == identity.SidecarId {
+			return nil
+		}
+		return inUse.HolderId
+	}
 	memberReplicaJoinPending = func(sidecar *Sidecar) bool {
 		return sidecar.storageJoin().rebinding.Load()
 	}

@@ -867,3 +867,60 @@ func TestRecordTeamCaptureResumesEachDestinationOnce(t *testing.T) {
 		}
 	}
 }
+
+// An owner's own request goes to her vault and to the team record, and her devices read both: her other device lists it
+// once, the vault's, and not again from the team record once it is answered there.
+func TestRecordTeamOwnersRequestIsListedOnce(t *testing.T) {
+	world := newTestTeamWorld(t)
+	owners := func() *testRecordDevice {
+		device := world.device(true)
+		repo := world.fixture.Repos[world.teamRecordId]
+		repo.Readers, repo.Writers = append(repo.Readers, device.sidecarId), append(repo.Writers, device.sidecarId)
+		if err := world.streams.Grant(world.teamRecordId, device.sidecarId, sidecartest.RecordStreamsScope{Read: true, Write: true}); err != nil {
+			t.Fatal(err)
+		}
+		return device
+	}
+	laptop, phone := owners(), owners()
+	world.publish()
+	laptopRecord, phoneRecord := laptop.open(), phone.open()
+	request := testRecordParsedRequest(t, world.approvalRequest(laptop, testRecordDnsSet(t, "198.51.100.7").Bytes, "set it", nil))
+	if ref, err := laptopRecord.Approvals().FileRequest(request); err != nil || ref.LogId != world.vaultId {
+		t.Fatalf("filing: %+v, %v", ref, err)
+	}
+	if err := laptopRecord.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	requests := func(logId sidecar.Id) int {
+		t.Helper()
+		if err := phoneRecord.Reader().Sync(t.Context(), logId); err != nil {
+			t.Fatal(err)
+		}
+		count := 0
+		for _, entry := range phoneRecord.Reader().Entries(logId) {
+			if entry.Kind() == sidecar.RecordKindApproval {
+				count += 1
+			}
+		}
+		return count
+	}
+	if vaultCount, teamCount := requests(world.vaultId), requests(world.teamRecordId); vaultCount != 1 || teamCount != 1 {
+		t.Fatalf("the request is %d times in the vault and %d times in the team record", vaultCount, teamCount)
+	}
+	pending, err := phoneRecord.Approvals().Pending(t.Context())
+	if err != nil || len(pending) != 1 || pending[0].LogId != world.vaultId || pending[0].Request == nil {
+		t.Fatalf("her phone lists %d requests, %v", len(pending), err)
+	}
+	if _, err := phoneRecord.Approvals().FileDecision(t.Context(), world.vaultId, phone.decide(pending[0].Request), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := phoneRecord.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := phoneRecord.Approvals().Pending(t.Context()); err != nil || len(pending) != 0 {
+		t.Errorf("after her answer: %d pending, %v", len(pending), err)
+	}
+	if decision, err := laptopRecord.Approvals().Decision(t.Context(), request.ApprovalId()); err != nil || decision == nil {
+		t.Errorf("her laptop reads no decision: %v", err)
+	}
+}

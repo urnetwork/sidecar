@@ -162,6 +162,15 @@ func (self *Sidecar) pairReach(ctx context.Context, askerId Id) (*PairReach, err
 	return reach, nil
 }
 
+// pairReach for the pairing stream, whose asker is told no more than that it was refused: this device's log says why.
+func (self *Sidecar) answerPairReach(ctx context.Context, askerId Id) (*PairReach, error) {
+	reach, err := self.pairReach(ctx, askerId)
+	if err != nil {
+		self.log.Infof("[sockets]the paired device %s was given no reach: %s\n", askerId, err)
+	}
+	return reach, err
+}
+
 // This device and peerId as the parties of what this device states: its own identity, and the peer's key by the hash
 // this island's standing paired admission holds.
 func (self *Sidecar) pairedParties(peerId Id) (*pairedStatementParties, error) {

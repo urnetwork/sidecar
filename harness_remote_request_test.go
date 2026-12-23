@@ -28,6 +28,7 @@ type testHarnessManagementOwner struct {
 func newTestHarnessManagementOwner() *testHarnessManagementOwner {
 	owner := &testHarnessManagementOwner{status: ApprovalStatusPending}
 	owner.source = &harnessManagementSource{
+		turn:    make(chan struct{}, 1),
 		granted: func() int64 { return owner.until },
 		landed:  func([]byte) bool { return owner.landed },
 		filed:   func() *harnessManagementFiled { return owner.filed },
@@ -93,9 +94,20 @@ func TestHarnessManagementRequestStands(t *testing.T) {
 func TestHarnessManagementRequestRefused(t *testing.T) {
 	expires := time.UnixMilli(1_800_000_000_000)
 	owner := newTestHarnessManagementOwner()
-	owner.filed, owner.status = &harnessManagementFiled{approvalId: testConfigId("approval"), expiresMs: expires.UnixMilli()}, ApprovalStatusDenied
-	if result, err := owner.source.stand(t.Context(), expires.Add(time.Hour)); err != nil || result.State != HarnessManagementRefused || len(owner.expires) != 0 {
-		t.Fatalf("a refused request reads %+v, %v after %d requests", result, err, len(owner.expires))
+	for _, over := range []bool{false, true} {
+		until := expires.Add(time.Minute).UnixMilli()
+		owner.filed, owner.status = &harnessManagementFiled{approvalId: testConfigId("approval"), expiresMs: expires.UnixMilli(), over: over, refusedMs: until}, ApprovalStatusDenied
+		if result, err := owner.source.stand(t.Context(), expires.Add(time.Hour)); err != nil || result.State != HarnessManagementRefused || result.ExpiresMs != until || len(owner.expires) != 0 {
+			t.Fatalf("a refused request reads %+v, %v after %d requests", result, err, len(owner.expires))
+		}
+	}
+	// nothing but a no outlives the end asked for
+	for _, status := range []ApprovalStatusState{ApprovalStatusPending, ApprovalStatusApproved, ApprovalStatusUncertain, ApprovalStatusSpent} {
+		owner := newTestHarnessManagementOwner()
+		owner.filed, owner.status = &harnessManagementFiled{approvalId: testConfigId("approval"), expiresMs: expires.UnixMilli(), over: true}, status
+		if result, err := owner.source.stand(t.Context(), time.Time{}); err != nil || result.State != HarnessManagementNone || len(owner.expires) != 0 {
+			t.Fatalf("a request that is %s past its end reads %+v, %v", status, result, err)
+		}
 	}
 	for _, status := range []ApprovalStatusState{ApprovalStatusCancelled, ApprovalStatusExpired} {
 		owner := newTestHarnessManagementOwner()
@@ -124,10 +136,33 @@ func TestHarnessManagementRequestRefused(t *testing.T) {
 	}
 }
 
+// While one ask is read and filed a second waits for it, and looks for the
+// request only then.
+func TestHarnessManagementAsksInTurn(t *testing.T) {
+	owner := newTestHarnessManagementOwner()
+	owner.answer = &ApprovalPendingError{ApprovalId: testConfigId("approval")}
+	expires := time.UnixMilli(1_800_000_000_000)
+	owner.source.turn <- struct{}{}
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+	if result, err := owner.source.stand(gone, expires); !errors.Is(err, context.Canceled) || len(owner.expires) != 0 {
+		t.Fatalf("an ask beside another reads %+v, %v after %d requests", result, err, len(owner.expires))
+	}
+	<-owner.source.turn
+	for range 2 {
+		result, err := owner.source.stand(t.Context(), expires)
+		if err != nil || result.State != HarnessManagementWaiting || len(owner.expires) != 1 {
+			t.Fatalf("the request reads %+v, %v after %d requests", result, err, len(owner.expires))
+		}
+		owner.filed = &harnessManagementFiled{approvalId: testConfigId("approval"), expiresMs: expires.UnixMilli()}
+	}
+}
+
 // Only this device's own request for exactly that device, its end ahead, is
 // the one that stands, and of two the newer.
 func TestHarnessManagementNewest(t *testing.T) {
-	now := time.UnixMilli(1_700_000_000_000)
+	// every request here was asked for an hour ago, by its id
+	now := time.UnixMilli(time.Now().Add(time.Hour).UnixMilli())
 	device, target := testConfigId("asking device"), testConfigId("asked device")
 	request := func(subject, target Id, expires time.Time) *StoredApprovalRequest {
 		t.Helper()
@@ -138,19 +173,32 @@ func TestHarnessManagementNewest(t *testing.T) {
 		}
 		return &StoredApprovalRequest{Request: &protocol.ApprovalRequest{ApprovalId: NewId().Bytes()}, Action: action}
 	}
+	newest := func(requests []*StoredApprovalRequest) *harnessManagementFiled {
+		return harnessManagementNewest(requests, device, target, now, 0)
+	}
 	newer, older := request(device, target, now.Add(time.Minute)), request(device, target, now.Add(time.Hour))
 	others := []*StoredApprovalRequest{
 		request(testConfigId("another device"), target, now.Add(time.Hour)),
 		request(device, testConfigId("another target"), now.Add(time.Hour)),
 		request(device, target, now),
 	}
-	if found := harnessManagementNewest(others, device, target, now); found != nil {
+	if found := newest(others); found != nil {
 		t.Fatalf("found %+v", found)
 	}
-	found := harnessManagementNewest(slices.Concat(others, []*StoredApprovalRequest{newer, older}), device, target, now)
+	found := newest(slices.Concat(others, []*StoredApprovalRequest{newer, older}))
 	want := AclGrantId(newer.ApprovalId(), newer.Action.PayloadSha256())
-	if found == nil || found.approvalId != newer.ApprovalId() || found.expiresMs != now.Add(time.Minute).UnixMilli() || !slices.Equal(found.grantId, want[:]) {
+	if found == nil || found.approvalId != newer.ApprovalId() || found.expiresMs != now.Add(time.Minute).UnixMilli() || !slices.Equal(found.grantId, want[:]) || found.over {
 		t.Fatalf("found %+v", found)
+	}
+	// a request with a moment's end is remembered for its refusal
+	asked := time.Now()
+	short := request(device, target, asked.Add(-time.Second))
+	found = harnessManagementNewest([]*StoredApprovalRequest{short}, device, target, asked.Add(time.Minute), time.Hour)
+	if found == nil || !found.over || found.refusedMs < asked.Add(time.Hour-time.Minute).UnixMilli() || asked.Add(time.Hour+time.Minute).UnixMilli() < found.refusedMs {
+		t.Fatalf("a minute after it was asked for: %+v", found)
+	}
+	if found := harnessManagementNewest([]*StoredApprovalRequest{short}, device, target, asked.Add(2*time.Hour), time.Hour); found != nil {
+		t.Fatalf("two hours after it was asked for: %+v", found)
 	}
 }
 

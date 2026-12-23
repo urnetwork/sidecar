@@ -500,12 +500,22 @@ func recordExportAgentLabels(entries []*RecordReadEntry) map[string]string {
 // A body can have both late decisions and PII. Apply both projections to
 // the same detached body, preserving the opening only if neither changed it.
 func recordExportPrivateLine(line map[string]any, fields map[string]any, entry *RecordReadEntry, redactor *Redactor, list *RedactionList) (map[string]any, error) {
-	if entry.Body == nil || entry.State == RecordEntryErased {
+	if entry.State == RecordEntryErased {
 		return fields, nil
 	}
 	body := entry.Body
 	var piiCount, maskCount int
 	var err error
+	if source := entry.BodySource(); body == nil && list != nil && source != nil {
+		// a body past ReadBodyByteCount is read whole for the list, as its capture read it, within its kind's cap; one
+		// the list leaves as it is still streams into its line
+		if body, err = RecordStreamBytes(source); err != nil {
+			return nil, err
+		}
+	}
+	if body == nil {
+		return fields, nil
+	}
 	if RecordKindPiiExempt(entry.Kind()) {
 		body, piiCount, err = sessionExportPii(redactor, entry)
 		if err != nil {
@@ -573,7 +583,7 @@ func (self *RecordExport) lines(auth RecordAuthView, args *RecordExportArgs, ent
 			header.BodyBlob, header.CommittedBlob = nil, nil
 			entry = &header
 		} else if list != nil {
-			if withData && (large || entry.BodyGeneric || entry.Body == nil && entry.BodySource() != nil) {
+			if withData && (entry.BodyGeneric || !large && entry.Body == nil && entry.BodySource() != nil) {
 				return nil, errScrubHistoryUnreadable
 			}
 			masked, _, err := (scrubHistory{RedactionList: list}).projectHistory([]byte(label))

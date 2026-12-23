@@ -487,6 +487,9 @@ type recordReadLog struct {
 	// lock and with the change: an entry or a copy read, a state, body or erasure change, a stream's ref or pushes, a
 	// stream found wound back. A sync that changes none of them leaves it.
 	searchRevision uint64
+	// A redaction review stopped because a sync was under way (scrub_review.go), under the reader's state lock: the end
+	// of a sync that read nothing new wakes it all the same.
+	reviewStopped bool
 	// where the check histories of every program in the log were last replayed and held, under the reader's state lock
 	// (program_template_health_vault.go)
 	programHealth programHealthProof

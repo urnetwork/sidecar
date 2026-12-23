@@ -281,7 +281,7 @@ func TestAttachedStarterRefusesAnotherSession(t *testing.T) {
 		if session, err := env.open(t); err == nil || session != nil {
 			t.Fatalf("%s: the session was taken", name)
 		}
-		if !slices.Equal(env.opener.started.calls, []string{"close"}) || len(env.server.attached.own.records) != 0 {
+		if !slices.Equal(env.opener.started.calls, []string{"close"}) {
 			t.Fatalf("%s: the harness was given %q", name, env.opener.started.calls)
 		}
 	}
@@ -296,5 +296,27 @@ func TestAttachedStarterRefusesAnotherSession(t *testing.T) {
 		if _, err := starter.Open(t.Context(), opening); err == nil || len(env.opener.openings) != 0 {
 			t.Fatalf("the harness was asked for %+v", opening)
 		}
+	}
+}
+
+// A session closed before its own start hook came is offered to nobody when it
+// does come, once. What opens under that name later is a session as any other.
+func TestAttachedStarterLateStart(t *testing.T) {
+	env := newTestAttachedStarterEnv(t)
+	env.pass()
+	start := env.opener.run
+	env.opener.run = nil
+	session, err := env.open(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session.Close()
+	start("own")
+	if starts := len(env.server.attached.starts); starts != 0 || len(env.server.attached.own.records) != 0 {
+		t.Fatalf("the late start of a closed session waits to be offered: %d", starts)
+	}
+	start("own")
+	if starts := len(env.server.attached.starts); starts != 1 {
+		t.Fatalf("a session opened since waits %d times to be offered", starts)
 	}
 }

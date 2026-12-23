@@ -329,12 +329,7 @@ func (self *enclaveAttempt) run(ctx context.Context, request *protocol.EnclaveCr
 	request.Role = self.role
 	request.Bootstrap = self.state.Bootstrap
 	request.BootstrapSha256 = self.hash[:]
-	var view *protocol.EnclaveView
-	// one effect key is one room, however often it is asked for
-	err := enclaveAsk(ctx, p.device.clock, p.store.settings.EvidencePollTimeout, p.store.settings.ReadinessPollInterval, func() (err error) {
-		view, err = p.client.launchRoom(ctx, request, self.state.EffectKey, v.Incarnation > 1)
-		return err
-	})
+	view, err := p.client.askRoom(ctx, request, self.state.EffectKey, v.Incarnation > 1, p.device.clock, p.store.settings)
 	if err != nil {
 		return enclaveLimitRefused(err, p.device.clock.Now())
 	}

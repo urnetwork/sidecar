@@ -61,14 +61,19 @@ func init() {
 	recoveryImportedStore = (*Sidecar).recoverImported
 }
 
-// Whether an export's repos move into the store this device uses: the network's, at any device.
+// Whether an export's repos move into the store this device uses: the network's, at any device, as storage.state keeps
+// it until this run's first read of it.
 func (self *Sidecar) storageImportsIntoUse() bool {
 	component, identity := self.storageComponent(), self.currentIdentity()
 	if component == nil || !component.holdsStores() || identity == nil {
 		return false
 	}
-	inUse, initialized := self.storageJoinInUse()
-	return initialized && inUse.Mode == StorageModeNetwork && inUse.HolderId != nil
+	record, err := self.storageStateRecord()
+	if err != nil {
+		return false
+	}
+	inUse := self.storageKeptInUse(record)
+	return inUse.Mode == StorageModeNetwork && inUse.HolderId != nil
 }
 
 // Whether the store of genesisSha256 may come in beside this device's recorded moves, restored naming it once it has.
