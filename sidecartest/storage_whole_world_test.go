@@ -287,7 +287,7 @@ func TestStorageWholeMoveComesBackIntoItsTombstone(t *testing.T) {
 			infos, _, err := cluster.List(ctx, "gkm/", "", 1000)
 			for _, info := range infos {
 				if err == nil && info.Key != gkmservice.GkmFormKey(repoId, 1) {
-					err = cluster.Delete(ctx, info.Key)
+					err = home.cluster.Delete(ctx, info.Key)
 				}
 			}
 			return err
