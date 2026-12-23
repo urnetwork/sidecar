@@ -45,7 +45,7 @@ func TestEnclaveContainerExecLimits(t *testing.T) {
 	for ceiling, want := range map[string]string{
 		// half of the scope's own ceiling, or of the VM's where the scope has none
 		"1000000000\n": "500000000",
-		"max\n":        "4294967250",
+		"max\n":        "4294967296",
 	} {
 		root := t.TempDir()
 		scope := enclaveLimitsTestCgroup(t, root, "scope", map[string]string{"cgroup.subtree_control": "", "memory.max": ceiling})

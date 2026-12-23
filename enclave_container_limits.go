@@ -85,8 +85,9 @@ func (self *EnclaveContainerExecLimits) apply(scopePath string, leafPath string,
 			return err
 		}
 	}
-	// divided first, since a ceiling times 100 may pass an int64
-	return writeEnclaveCgroupFile(filepath.Join(leafPath, enclaveCgroupMemoryMaxName), strconv.FormatInt(ceiling/100*int64(self.MemoryMaxPercent), 10))
+	// the hundreds and the rest apart, since a ceiling times 100 may pass an int64
+	percent := int64(self.MemoryMaxPercent)
+	return writeEnclaveCgroupFile(filepath.Join(leafPath, enclaveCgroupMemoryMaxName), strconv.FormatInt(ceiling/100*percent+ceiling%100*percent/100, 10))
 }
 
 // A cgroup's memory ceiling in bytes, false for none.
