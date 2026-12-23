@@ -70,8 +70,9 @@ type SocketPolicy interface {
 	MayDial(subject AclSubject, nameToken []byte, now time.Time) AclDecision
 }
 
-// SocketPolicy over an AclEngine. It holds no follower, so WaitPosition answers at once from the installed state: a
-// listener behind a ticket's position answers retry (§9.6's step 6) until the engine's host installs a newer state.
+// SocketPolicy over an AclEngine. It holds no follower: WaitPosition waits for the state that the engine's host installs
+// from its own, which a listener behind a ticket's position gives ListenPositionWait before it answers retry (§9.6's
+// step 6). A device is behind for a moment after each change of its network's config.
 type socketEnginePolicy struct {
 	engine *AclEngine
 }
@@ -86,9 +87,9 @@ func (self *socketEnginePolicy) Position() uint64 {
 	return self.engine.Pin().GetVersion()
 }
 
-// See SocketPolicy. At once, from the installed state.
+// See SocketPolicy.
 func (self *socketEnginePolicy) WaitPosition(ctx context.Context, position uint64) bool {
-	return position <= self.Position()
+	return self.engine.WaitPosition(ctx, position)
 }
 
 // See SocketPolicy.
