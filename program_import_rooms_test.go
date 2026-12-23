@@ -314,7 +314,8 @@ func (self *importRoomsTestWorld) start(incarnation uint64) {
 			}
 			return container(), &EnclaveDaemonService{Done: make(chan struct{}), Close: func() {}}, nil
 		},
-		Driver: self.driver, Writes: self.writes, Clock: &self.clock, Egress: func() EnclaveEgressMode { return "auto" }, Holds: func() map[Id]uint64 { return map[Id]uint64{} },
+		Refused: func(op string, err error) { self.t.Logf("the room refused %s: %v", op, err) },
+		Driver:  self.driver, Writes: self.writes, Clock: &self.clock, Egress: func() EnclaveEgressMode { return "auto" }, Holds: func() map[Id]uint64 { return map[Id]uint64{} },
 		Billing: func(agentId Id) error { return self.bill(agentId) },
 		ReadVault: func(ctx context.Context, vaultId Id, path string, out io.Writer) error {
 			return self.vault.read(ctx, vaultId, path, 0, out)
