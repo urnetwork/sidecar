@@ -339,6 +339,10 @@ type ConfigClient struct {
 	stateLock sync.Mutex
 	// the newest pin this device held, persisted: no restart lands below it
 	floor *bridge.AuthPin
+	// the authlog/ the next follow keeps the log in from then on, nil for none (keepIn)
+	nextStore SidecarStore
+	// what stopped the last follow, nil once one ends well
+	followErr error
 	// the newest position a team hint named
 	hinted uint64
 	// hinted as it stood when the follow under way last read api (readProjection), set by the follower: what
@@ -669,7 +673,9 @@ func (self *ConfigClient) waitApplied(ctx context.Context, n uint64) (*ConfigSta
 func (self *ConfigClient) CatchUp(ctx context.Context) error {
 	followCtx, cancel := context.WithTimeout(ctx, self.settings.FollowTimeout)
 	defer cancel()
-	return self.follow(followCtx)
+	err := self.follow(followCtx)
+	self.noteFollowed(err)
+	return err
 }
 
 // A team hint (§6.8's push, topic team): its version is a log position, which a follow fetches through. A resync
@@ -743,6 +749,7 @@ func (self *ConfigClient) run() {
 		if self.ctx.Err() != nil {
 			return
 		}
+		self.noteFollowed(err)
 		wait := self.settings.FollowInterval
 		if err != nil {
 			if self.log.V(1).Enabled() {
@@ -760,6 +767,45 @@ func (self *ConfigClient) run() {
 		case <-self.clock.After(wait):
 		case <-self.takeConfigKeyWait():
 		}
+	}
+}
+
+// Keeps what the last follow ended with (FollowError).
+func (self *ConfigClient) noteFollowed(err error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.followErr = err
+}
+
+// What stopped the last follow, nil where it ended well or none has ended yet.
+func (self *ConfigClient) FollowError() error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.followErr
+}
+
+// Keeps the log in store from the next follow on, which it asks for: the store this device uses changed and its log
+// went on, so a restart there starts from this device's own pin and never from nothing.
+func (self *ConfigClient) keepIn(store SidecarStore) {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.nextStore = store
+	}()
+	self.requestFollow()
+}
+
+// Takes the authlog/ keepIn named, which holds nothing of this follow's log until it is saved. Under followLock.
+func (self *ConfigClient) takeNextStore() {
+	store := func() SidecarStore {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		store := self.nextStore
+		self.nextStore = nil
+		return store
+	}()
+	if store != nil {
+		self.args.Store, self.saveDue = store, true
 	}
 }
 
@@ -783,6 +829,7 @@ func (self *ConfigClient) follow(ctx context.Context) error {
 		self.uncover()
 		return fork
 	}
+	self.takeNextStore()
 	var saveErr error
 	if self.saveDue {
 		// an earlier write to authlog/ failed: the store catches up before more is applied where it can, and the

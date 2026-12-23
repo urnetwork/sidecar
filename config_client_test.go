@@ -713,6 +713,55 @@ func TestConfigClientRestartResumesWithNoLowerPin(t *testing.T) {
 	}
 }
 
+// A log that went on in another store is kept where a restart there reads it, with no new entry to bring it there: the
+// restart stands at the pin this device had, and none lands below it.
+func TestConfigClientKeepsItsLogBesideTheStoreItMovedTo(t *testing.T) {
+	world := newTestConfigClientWorld(t)
+	net := world.net
+	for _, label := range []string{"a", "b"} {
+		net.admitMember(net.owner, testConfigId(label), bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	}
+	net.fold(net.owner, net.n, 2)
+	net.admitMember(net.owner, testConfigId("c"), bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	world.publish()
+	desktop := DefaultConfigClientSettings()
+	desktop.RetainFullTail = true
+	client := world.client(desktop)
+	pin := world.caughtUp(client).Pin()
+
+	before, after := world.store, newTestConfigClientStore()
+	client.keepIn(after)
+	if err := client.CatchUp(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	client.Close()
+	world.projection.stateLock.Lock()
+	world.projection.withheldFrom = 1
+	world.projection.stateLock.Unlock()
+	world.store = after
+	restarted := world.client(desktop)
+	if got := restarted.Pin(); !proto.Equal(got, pin) {
+		t.Fatalf("the restart at the store the log moved to stands at %v, not %v", got, pin)
+	}
+	restarted.Close()
+	// with nothing kept and the heads away it stands nowhere, and says what stopped it
+	world.store = newTestConfigClientStore()
+	func() {
+		world.heads.stateLock.Lock()
+		defer world.heads.stateLock.Unlock()
+		world.heads.away = true
+	}()
+	fresh := world.client(desktop)
+	if err := fresh.CatchUp(t.Context()); err == nil || fresh.State() != nil || fresh.FollowError() == nil {
+		t.Fatalf("a client with nothing kept: %v, then %v", err, fresh.FollowError())
+	}
+	fresh.Close()
+	world.store = before
+	if got := world.client(desktop).Pin(); !proto.Equal(got, pin) {
+		t.Fatalf("the copy the log left behind stands at %v, not %v", got, pin)
+	}
+}
+
 // A desktop whose store is away when it starts stands on the log it kept (§7.9's retain row): its log still begins at
 // entry 1 after several bases, whose older heads it cannot read and whose oldest rows it no longer keeps, and its
 // newest base's head is the one it verified before. The store back, it follows on from there.
