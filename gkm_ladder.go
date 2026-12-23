@@ -157,6 +157,17 @@ func (self *gkmGroupManager) refreshGenerationsInFlow(ctx context.Context, state
 				return fmt.Errorf("%w: gen/%d", ErrGkmReplyInvalid, number)
 			}
 		}
+		if len(page) == 0 || standing.GetGeneration() != number {
+			// a move's source or destination holds the repo in part, which is no rollback
+			stands, err := client.pinnedGenerationStands(ctx, self.repoId, pins, number)
+			if err != nil {
+				return err
+			}
+			if stands {
+				// it landed since the read, which goes again
+				continue
+			}
+		}
 		if len(page) == 0 || standing.GetGeneration() != number || !bytes.Equal(standing.GetCommitment(), top.generation.Rotate.GetCommitment()) {
 			local := &protocol.GenHead{GroupId: pins.groupId.Bytes(), Generation: number, Commitment: top.generation.Rotate.GetCommitment()}
 			var remote *protocol.GenHead

@@ -354,6 +354,9 @@ func (self *MailClient) planSendDraft(ctx context.Context, args *MailSendArgs, b
 // that policy lets this device send as. burnerLabel, a reply's, holds a burner's From to its live label in this
 // member's mailbox instead (MailClient.Reply).
 func (self *MailClient) planSendFrom(ctx context.Context, fromText string, burnerLabel string, lists ...[]string) (*mailSendPlan, error) {
+	if err := self.awaitSeat(ctx, mailSeatBound); err != nil {
+		return nil, err
+	}
 	binding, parts, _, err := self.state()
 	if err != nil {
 		return nil, err
@@ -617,6 +620,9 @@ func (self *MailClient) deliverSend(ctx context.Context, plan *mailSendPlan, con
 		}
 		var err error
 		if config == nil {
+			if err := self.awaitSeat(ctx, mailSeatConfig); err != nil {
+				return nil, err
+			}
 			if config, err = self.syncedConfig(ctx); err != nil {
 				return nil, err
 			}

@@ -84,6 +84,9 @@ func (self *MailClient) Reply(ctx context.Context, args *MailReplyArgs) (*MailSe
 	if args == nil {
 		return nil, fmt.Errorf("%w: no reply", ErrMailSendInvalid)
 	}
+	if err := self.awaitSeat(ctx, mailSeatConfig); err != nil {
+		return nil, err
+	}
 	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
 		if err != nil {
 			return nil, err

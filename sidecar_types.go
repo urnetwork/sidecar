@@ -725,7 +725,8 @@ const (
 	SidecarSearchAlarmOmission SidecarSearchAlarm = "omission"
 )
 
-// Which alarm a head_alarm carries: one of §6.4's four, or §6.8's rollback (owner decision 300).
+// Which alarm a head_alarm carries: one of §6.4's four, or a rollback of the log or of a push topic (§6.4, §6.8; owner
+// decision 300).
 type SidecarHeadAlarm string
 
 const (
@@ -741,7 +742,9 @@ const (
 	// QD-928). A resident's or a poll's reset showing one lower raises nothing and sends the client to versions, whose
 	// page judges it (QD-1044). SidecarId is nil and Evidence the two TopicVersions as protobuf bytes, the held one
 	// first, then the offered one. The push client's Consistent() is false until the topic's owner reconciles it, as
-	// for every head alarm.
+	// for every head alarm. The config follower raises it too, for an authorization log whose holder names a tip below
+	// this device's pin (§7.9's restore row; ConfigClient.checkRollback): Evidence is then the two AuthPins, this
+	// device's first, then the holder's.
 	SidecarHeadAlarmRollback SidecarHeadAlarm = "rollback"
 )
 
@@ -796,7 +799,7 @@ type SidecarEvent struct {
 	// head_alarm.
 	HeadAlarm SidecarHeadAlarm
 	// head_alarm: this device's pin and the peer's or api's, as §6.5 encodes them (AuthPin, GroupHead,
-	// GenHead or RefHead), or for rollback the TopicVersion held and the one offered, as protobuf bytes;
+	// GenHead or RefHead), or for a push topic's rollback the TopicVersion held and the one offered, as protobuf bytes;
 	// recovery_rebind at a void: the AuthPins at which keychain.wrap was sealed to the voided binding and
 	// re-sealed (§5.9); ct_alarm: [0], the leaf's SHA-256.
 	Evidence [2][]byte

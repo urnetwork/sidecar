@@ -37,7 +37,7 @@ func (self *memberIndexSource) Replay(ctx context.Context, pin SearchSyncPin) (*
 			return nil, err
 		}
 	}
-	if self.store.companion {
+	if self.store.companion && memberSearchCompanion(self.kind) {
 		// Discover stream ids from their signed heads without opening a record body. Pins survive a restart.
 		streams := self.member.record.writer.boundStreams()
 		if streams == nil {
@@ -58,6 +58,10 @@ func (self *memberIndexSource) Replay(ctx context.Context, pin SearchSyncPin) (*
 	kind := verified.Head.GetRefKind()
 	fileRef := kind == protocol.EvsRefKind_EVS_REF_SHARED || !self.store.companion && kind == protocol.EvsRefKind_EVS_REF_OWNED
 	if verified.Version != 0 && (verified.Head.GetRefMode() != protocol.EvsRefMode_EVS_REF_FILE || !fileRef) {
+		if !self.store.companion && kind == protocol.EvsRefKind_EVS_REF_SHARED && verified.Head.GetRefMode() == protocol.EvsRefMode_EVS_REF_GIT {
+			// its index is ur/index, which the next look at the scope follows in its place
+			self.member.learnGit(self.store.repo.repoId, id)
+		}
 		return nil, ErrSearchSyncUnfollowed
 	}
 	head := indexHeadOfEvs(verified)

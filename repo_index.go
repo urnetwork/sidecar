@@ -93,7 +93,10 @@ type repoIndexArgs struct {
 	desktop       func() bool
 	indexer       func() bool
 	indexerServes func(repoId Id) bool
-	search        *SidecarSearchSettings
+	// Takes the documents of each git push, which this device's own searches read until ur/index holds the push (§11.14's
+	// companion row); nil keeps none.
+	committed func(write *searchLocalWrite)
+	search    *SidecarSearchSettings
 	// Nil takes the defaults.
 	settings *RepoIndexSettings
 	clock    Clock
@@ -267,6 +270,13 @@ func (self *repoIndexHost) journal(ctx context.Context, push *evsGitPublished) e
 			}
 		}
 	}
+	if self.args.committed != nil {
+		if write, err := self.localWrite(ctx, push, refKey); err != nil {
+			self.args.log.Infof("[index]a push to repo %s is searchable here once its index holds it: %s", push.repoId, err)
+		} else if write != nil {
+			self.args.committed(write)
+		}
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	repo, err := self.repoWithLock(push.repoId)
@@ -287,6 +297,110 @@ func (self *repoIndexHost) journal(ctx context.Context, push *evsGitPublished) e
 	default:
 	}
 	return nil
+}
+
+// The documents of a git push from the texts this device just committed, each at the version the push gave its path, with
+// a tombstone for each document the path no longer has: what the companion push will say of them. Nil for a deleted ref,
+// and for a push whose texts pass Search.CompanionBuildByteCount, which coverage counts as not yet searchable.
+func (self *repoIndexHost) localWrite(ctx context.Context, push *evsGitPublished, refKey []byte) (*searchLocalWrite, error) {
+	if push.deletesRef || push.source == nil {
+		return nil, nil
+	}
+	normalizer, err := indexNewNormalizer(indexLinkedTables())
+	if err != nil {
+		return nil, err
+	}
+	changes := map[string]*EvsGitPathChange{}
+	for _, change := range push.changes {
+		changes[change.Path] = change
+	}
+	settings := DefaultIndexFormatSettings()
+	remaining := int64(self.args.search.CompanionBuildByteCount)
+	write := &searchLocalWrite{repoId: push.repoId, refId: push.refId, version: push.version, signedTimeMs: push.signedTimeMs}
+	// a text's documents, and how many it has
+	extract := func(path string, version uint64, oid EvsGitOid) (map[uint32]*indexStreamDocument, uint32, error) {
+		text := &bytes.Buffer{}
+		if _, err := push.source.CopyBlob(ctx, oid, &repoIndexTextWriter{out: text, remaining: &remaining}); err != nil {
+			return nil, 0, err
+		}
+		documents, count := map[uint32]*indexStreamDocument{}, uint32(0)
+		readable, err := indexExtractFileStream(&indexStreamArgs{
+			template:   &IndexDocument{Kind: IndexDocFile, Name: []byte(path), Version: version, Tainted: push.plan.Tainted},
+			byteCount:  uint64(text.Len()),
+			normalizer: normalizer,
+			companion:  true,
+			refId:      push.refId,
+			settings:   settings,
+			emit: func(document *indexStreamDocument) error {
+				count = max(count, document.chunk+1)
+				if !document.skipped {
+					documents[document.chunk] = document
+				}
+				return nil
+			},
+		}, bytes.NewReader(text.Bytes()))
+		if err != nil || !readable {
+			return nil, 0, err
+		}
+		return documents, count, nil
+	}
+	for _, planned := range push.plan.Paths {
+		if planned.Path == "" || planned.Kind == protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY {
+			continue
+		}
+		change := changes[planned.Path]
+		if change == nil {
+			return nil, nil
+		}
+		version := planned.Version
+		if planned.Remove {
+			version = planned.BaseEntryVersion + 1
+		}
+		var documents map[uint32]*indexStreamDocument
+		var count, stood uint32
+		if !planned.Remove {
+			documents, count, err = extract(planned.Path, version, change.Oid)
+		}
+		if err == nil && change.Stood == protocol.EvsEntryKind_EVS_ENTRY_FILE {
+			_, stood, err = extract(planned.Path, planned.BaseEntryVersion, change.StoodOid)
+		}
+		if errors.Is(err, errRepoIndexTextBound) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		for chunk := range max(count, stood) {
+			key, err := indexDocKey(refKey, push.refId, []byte(planned.Path), chunk)
+			if err != nil {
+				return nil, err
+			}
+			switch document := documents[chunk]; {
+			case document != nil:
+				write.pending = append(write.pending, &indexPendingDocument{kind: indexEntryFull, key: key, version: version, keys: document.keys, row: document.row})
+			case chunk < stood:
+				write.pending = append(write.pending, &indexPendingDocument{kind: indexEntryTombstone, key: key, version: version})
+			}
+		}
+	}
+	return write, nil
+}
+
+// A push's texts pass what one build of its documents reads.
+var errRepoIndexTextBound = errors.New("repo index: the push's texts pass the bound of one build")
+
+// Takes a text within what remains of the bound, and refuses the rest.
+type repoIndexTextWriter struct {
+	out       *bytes.Buffer
+	remaining *int64
+}
+
+func (self *repoIndexTextWriter) Write(data []byte) (int, error) {
+	if *self.remaining < int64(len(data)) {
+		return 0, errRepoIndexTextBound
+	}
+	*self.remaining -= int64(len(data))
+	return self.out.Write(data)
 }
 
 // Does everything due now and answers when to go on.
@@ -499,40 +613,9 @@ func (self *repoIndexHost) upkeep(ctx context.Context, repoId Id) error {
 	if !self.args.admits() || !client.Format2Admitted() {
 		return nil
 	}
-	repo := client.Repo(repoId)
-	listing, err := repo.ListRefs(ctx, nil)
+	refIds, git, err := client.Repo(repoId).indexedRefs(ctx, nil)
 	if err != nil {
 		return err
-	}
-	mainRefId, err := repo.RefIdOf(ctx, EvsMainRefName)
-	if err != nil {
-		return err
-	}
-	keys := newEvsReadKeys(repo)
-	refIds, git := []Id{}, true
-	for _, head := range listing.Refs {
-		refId, err := IdFromBytes(head.GetRefId())
-		if err != nil || head.GetDeleted() || head.GetBase() != nil || head.GetRefKind() != protocol.EvsRefKind_EVS_REF_SHARED {
-			continue
-		}
-		switch {
-		case head.GetRefMode() == protocol.EvsRefMode_EVS_REF_GIT:
-			if refId != mainRefId {
-				manifest, err := keys.manifest(ctx, head.GetGeneration())
-				if err != nil {
-					return err
-				}
-				if name, err := EvsOpenRefName(manifest, refId, head.GetSealedRefName()); err != nil || bytes.HasPrefix(name, []byte(evsGitTagRefPrefix)) {
-					continue
-				}
-			}
-			refIds = append(refIds, refId)
-		case refId == mainRefId && head.GetRefMode() == protocol.EvsRefMode_EVS_REF_FILE:
-			refIds, git = []Id{refId}, false
-		}
-		if !git {
-			break
-		}
 	}
 	if len(refIds) == 0 {
 		return nil
@@ -585,6 +668,51 @@ func (self *repoIndexHost) upkeep(ctx context.Context, repoId Id) error {
 		errs = append(errs, tick.errs...)
 	}
 	return errors.Join(errs...)
+}
+
+// The content refs that one index of the repo covers, and whether they are git refs, whose one index is ur/index: a
+// file-mode ref alone, the one named or main for nil, or else every branch, no tag, overlay or inbox among them. None
+// where the repo lists no such ref.
+func (self *EvsRepo) indexedRefs(ctx context.Context, refName []byte) ([]Id, bool, error) {
+	if len(refName) == 0 {
+		refName = EvsMainRefName
+	}
+	listing, err := self.ListRefs(ctx, nil)
+	if err != nil {
+		return nil, false, err
+	}
+	mainRefId, err := self.RefIdOf(ctx, EvsMainRefName)
+	if err != nil {
+		return nil, false, err
+	}
+	namedRefId, err := self.RefIdOf(ctx, refName)
+	if err != nil {
+		return nil, false, err
+	}
+	keys := newEvsReadKeys(self)
+	refIds := []Id{}
+	for _, head := range listing.Refs {
+		refId, err := IdFromBytes(head.GetRefId())
+		if err != nil || head.GetDeleted() || head.GetBase() != nil || head.GetRefKind() != protocol.EvsRefKind_EVS_REF_SHARED {
+			continue
+		}
+		switch {
+		case head.GetRefMode() == protocol.EvsRefMode_EVS_REF_GIT:
+			if refId != mainRefId {
+				manifest, err := keys.manifest(ctx, head.GetGeneration())
+				if err != nil {
+					return nil, false, err
+				}
+				if name, err := EvsOpenRefName(manifest, refId, head.GetSealedRefName()); err != nil || bytes.HasPrefix(name, []byte(evsGitTagRefPrefix)) {
+					continue
+				}
+			}
+			refIds = append(refIds, refId)
+		case refId == namedRefId && head.GetRefMode() == protocol.EvsRefMode_EVS_REF_FILE:
+			return []Id{refId}, false, nil
+		}
+	}
+	return refIds, true, nil
 }
 
 // What one build of a repo's index runs on: its store, keys and content, on the repo's current key.
@@ -725,7 +853,8 @@ func (self *Sidecar) bindRepoIndex(ctx context.Context, client *EvsClient) (func
 			return Id{}
 		},
 		repos: self.writtenGeneralRepos, admits: func() bool { return self.searchOf().writes.Load() },
-		mayMerge: self.mayMergeIndexes,
+		committed: self.searchOf().local.commit,
+		mayMerge:  self.mayMergeIndexes,
 		desktop: func() bool {
 			conditions, _ := self.SearchConditions()
 			foreground, _ := self.SearchForeground()

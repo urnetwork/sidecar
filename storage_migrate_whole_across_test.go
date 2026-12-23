@@ -110,7 +110,11 @@ func TestStoreMoveIsProposedByTheDeviceTheLogNames(t *testing.T) {
 func TestStoreMoveJoinsItsOwnMembersReposAlone(t *testing.T) {
 	across := newStorageAcrossTestNet(t)
 	net := across.net
-	stranger := net.admitMemberDevice("another member")
+	// a vault takes a consented device, as the device a whole move runs on is
+	for _, device := range []testConfigDevice{across.holder, across.next} {
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_OWNER_CONFIRM, net.ownerConfirm(device))
+	}
+	_, stranger := net.consentedMember("another member")
 	vaultId, strangeVaultId := NewId(), NewId()
 	for _, made := range []struct {
 		device testConfigDevice
