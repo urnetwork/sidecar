@@ -373,6 +373,12 @@ func (self *searchSignerJobRunner) pass(name string) bool {
 		outcome = searchSignerJobOutcome(err)
 	}
 	self.passCounter.Add(1, name, outcome)
+	if outcome != searchSignerJobOutcomeOk && leadCtx.Err() != nil {
+		// cut short as the lead ended, on a host that stops or lost the lock: it says nothing of the job, which the next
+		// leader's pass runs again, so it is no error in the log
+		testHookBarrier(BarrierSearchSignerJobPassAfter, name)
+		return true
+	}
 	changed := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()

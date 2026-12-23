@@ -100,3 +100,56 @@ func TestHarnessHostsFailedReadLeavesItsStatusDue(t *testing.T) {
 		t.Fatalf("the status was kept at %s and %d times more, want the run's end at %s alone", at, len(saves), due)
 	}
 }
+
+// DUE-17. A status the vault did not take is written again with the next report, and one it took is left alone until its
+// interval is over.
+func TestHarnessHostsFailedWriteIsMadeAgain(t *testing.T) {
+	world, value := newHarnessWorkEventWorld(t, nil)
+	agent := value.(*harnessAgent)
+	settings := world.harness.settings.Hosts
+	started := world.clock.Now()
+	reads, saves := make(chan time.Time, 16), make(chan time.Time, 16)
+	source := HarnessHostSource{SidecarId: Id{1}, Local: true, Allowed: func(ctx context.Context) bool { return ctx.Err() == nil },
+		Sample: func(context.Context) (*HarnessHostSample, error) {
+			sample := testHarnessHostSample(world.clock, Id{1})
+			reads <- sample.At
+			return &sample, nil
+		},
+		Save: func(ctx context.Context, sample HarnessHostSample) error {
+			saves <- sample.At
+			if sample.At.Equal(started) {
+				return errors.New("the vault is out of reach")
+			}
+			return nil
+		}}
+	pool, err := NewHarnessHostPool(settings, world.clock, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.harness.hosts = pool
+	stop := agent.reportHosts(t.Context())
+	<-reads
+	world.harness.hostSaves.Wait()
+	if at := <-saves; !at.Equal(started) {
+		t.Fatalf("the first status is of %s, want %s", at, started)
+	}
+	due := started
+	for i := range 2 {
+		if err := world.clock.AwaitTimers(t.Context(), 1); err != nil {
+			t.Fatal(err)
+		}
+		due = due.Add(settings.SampleInterval)
+		world.clock.Advance(settings.SampleInterval)
+		<-reads
+		if i == 0 {
+			if at := <-saves; !at.Equal(due) {
+				t.Fatalf("the status was written again at %s, want the next report's %s", at, due)
+			}
+		}
+	}
+	stop()
+	world.harness.hostSaves.Wait()
+	if at := <-saves; !at.Equal(due) || len(saves) != 0 {
+		t.Fatalf("the status was kept at %s and %d times more, want the run's end at %s alone", at, len(saves), due)
+	}
+}

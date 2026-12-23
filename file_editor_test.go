@@ -66,9 +66,9 @@ func TestFileEditorTextTakesItsOwnSize(t *testing.T) {
 		content []byte
 		copies  uint64
 	}{
-		{"newlines", content, 1},
+		{name: "newlines", content: content, copies: 1},
 		// Its separators and the line diff beside it.
-		{"carriage returns", bytes.Replace(content, []byte("\n"), []byte("\r\n"), 1), 16},
+		{name: "carriage returns", content: bytes.Replace(content, []byte("\n"), []byte("\r\n"), 1), copies: 16},
 	} {
 		var decoded *fileEditorText
 		if got := allocated(func() { decoded = fileEditorDecode(testCase.content, settings) }); decoded.reason != "" || testCase.copies*uint64(len(content))*5/4 < got {

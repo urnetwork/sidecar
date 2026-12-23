@@ -14,7 +14,8 @@
 //	           replays the repo's followed refs, and the refs the store lists that it does not follow yet, before
 //	           the service starts, so a clone needs no prior mount and a fetch shows another device's new branch
 //	away       while the store's holder cannot be reached a push is taken and queued, and a clone or a fetch gets what
-//	           this device last read; a repo it has read nothing of is refused, never shown as an empty one
+//	           this device last read; a repo it has read nothing of is refused, never shown as an empty one, and so is
+//	           every repo on a device that knows it is out of the network (Sidecar.out)
 //	file mode  a repo whose main keeps files and that has no branch is refused to a clone or a fetch, saying which tools
 //	           do read it, and a push to such a main is refused by the receive path the same way
 //	trust      the hello selects a protocol, never a privilege; only a same-uid process reaches the daemon (§5.8's
@@ -179,9 +180,13 @@ func (self *EvsClient) ServeGit(ctx context.Context, session *DaemonGitSession) 
 			return refuseDaemonGit(session.Stream, "ur: the repo cannot be mounted")
 		}
 	}
-	if err := mount.sync.ReplayFollowed(ctx); err != nil && !mount.sync.servesAway(session.Service, err) {
+	if err := mount.sync.ReplayFollowed(ctx); err != nil && (self.checkNotOut() != nil || !mount.sync.servesAway(session.Service, err)) {
 		self.log.Warningf("[evs]git is served nothing of repo %s: %v", repoId, err)
-		return refuseDaemonGit(session.Stream, "ur: "+evsGitReadRefusal(err))
+		words := evsGitReadRefusal(err)
+		if self.checkNotOut() != nil {
+			words = "this computer is no longer one of the network's devices"
+		}
+		return refuseDaemonGit(session.Stream, "ur: "+words)
 	}
 	if session.Service == daemonGitUploadPack && mount.sync.filesAlone(ctx) {
 		// git would call it an empty repository, which it is not

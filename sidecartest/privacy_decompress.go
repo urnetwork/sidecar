@@ -21,6 +21,7 @@ import (
 	"compress/zlib"
 	"encoding/hex"
 	"io"
+	"sync"
 
 	"github.com/andybalholm/brotli"
 	"github.com/klauspost/compress/zstd"
@@ -44,6 +45,9 @@ func defaultPrivacyDecodeSettings() *privacyDecodeSettings {
 type privacyView struct {
 	name string
 	body []byte
+	// For a view that is the body it was opened from but for its escapes: where each stood. What stands at none of them
+	// stands in that body too. nil for any other view, and for one with so many that all of it is read.
+	changes []int
 }
 
 var (
@@ -53,6 +57,31 @@ var (
 	// zlib's headers for a 32 KiB window, at each of its four levels
 	zlibMagics = [][]byte{{0x78, 0x01}, {0x78, 0x5e}, {0x78, 0x9c}, {0x78, 0xda}}
 )
+
+// The decoders of the two headerless formats, which every item is tried with at each start: a new one takes tens of KiB,
+// and a store's scan has tens of thousands of items. Reset gives one its first state back.
+var (
+	privacyDeflateReaders = sync.Pool{New: func() any { return flate.NewReader(bytes.NewReader(nil)) }}
+	privacyBrotliReaders  = sync.Pool{New: func() any { return brotli.NewReader(bytes.NewReader(nil)) }}
+)
+
+// The view that a headerless format opens field as.
+func readHeaderlessPrivacyView(readers *sync.Pool, field []byte, settings *privacyDecodeSettings) ([]byte, bool) {
+	reader := readers.Get().(io.Reader)
+	defer readers.Put(reader)
+	reset := func(source io.Reader) error {
+		if resetter, ok := reader.(flate.Resetter); ok {
+			return resetter.Reset(source, nil)
+		}
+		return reader.(*brotli.Reader).Reset(source)
+	}
+	// field is not held past this
+	defer reset(bytes.NewReader(nil))
+	if err := reset(bytes.NewReader(field)); err != nil {
+		return nil, false
+	}
+	return readPrivacyView(reader, settings, false)
+}
 
 // Reads what reader decodes, to the bound. ok when it decoded cleanly, or, if partial is allowed, when
 // it decoded something at all.
@@ -109,6 +138,11 @@ func openPrivacyViews(body []byte, settings *privacyDecodeSettings, opened func(
 			opened(&privacyView{name: name, body: view})
 		}
 	}
+	addEscapes := func(name string, view []byte, changes []int, ok bool) {
+		if ok && !bytes.Equal(view, body) {
+			opened(&privacyView{name: name, body: view, changes: changes})
+		}
+	}
 	for _, start := range privacyViewStarts(body, gzipMagic) {
 		if reader, err := gzip.NewReader(bytes.NewReader(body[start:])); err == nil {
 			// one member: a second gzip after it is its own start
@@ -145,74 +179,82 @@ func openPrivacyViews(body []byte, settings *privacyDecodeSettings, opened func(
 	}
 	for _, start := range privacyViewStarts(body, nil) {
 		field := body[start:]
-		view, ok := readPrivacyView(flate.NewReader(bytes.NewReader(field)), settings, false)
+		view, ok := readHeaderlessPrivacyView(&privacyDeflateReaders, field, settings)
 		add("deflate", view, ok)
-		view, ok = readPrivacyView(brotli.NewReader(bytes.NewReader(field)), settings, false)
+		view, ok = readHeaderlessPrivacyView(&privacyBrotliReaders, field, settings)
 		add("brotli", view, ok)
 	}
-	if view, ok := decodeQuotedPrintable(body); ok {
-		add("quoted-printable", view, true)
-	}
-	if view, ok := decodePercent(body); ok {
-		add("percent", view, true)
-	}
+	view, changes, ok := decodeQuotedPrintable(body)
+	addEscapes("quoted-printable", view, changes, ok)
+	view, changes, ok = decodePercent(body)
+	addEscapes("percent", view, changes, ok)
 }
 
 // body with quoted-printable's soft breaks taken out and its =XX escapes decoded, leniently: what is
 // no escape stays as it is, so a value is found whatever its writer escaped and wherever a soft break
-// fell inside it. ok only when something was decoded.
-func decodeQuotedPrintable(body []byte) ([]byte, bool) {
-	if bytes.IndexByte(body, '=') < 0 {
-		return nil, false
-	}
-	decoded := make([]byte, 0, len(body))
-	changed := false
-	for index := 0; index < len(body); index += 1 {
-		b := body[index]
-		if b != '=' {
-			decoded = append(decoded, b)
-			continue
-		}
-		rest := body[index+1:]
+// fell inside it. As decodeEscapes.
+func decodeQuotedPrintable(body []byte) (decoded []byte, changes []int, ok bool) {
+	return decodeEscapes(body, '=', func(rest []byte) (int, []byte) {
 		switch {
 		case bytes.HasPrefix(rest, []byte("\r\n")):
-			index += 2
-			changed = true
+			return 2, nil
 		case bytes.HasPrefix(rest, []byte("\n")):
-			index += 1
-			changed = true
-		case 2 <= len(rest) && isHexDigit(rest[0]) && isHexDigit(rest[1]):
-			value, _ := hex.DecodeString(string(rest[:2]))
-			decoded = append(decoded, value[0])
-			index += 2
-			changed = true
-		default:
-			decoded = append(decoded, b)
+			return 1, nil
 		}
-	}
-	return decoded, changed
+		return decodeHexEscape(rest)
+	})
 }
 
-// body with its %XX escapes decoded, leniently, and nothing else changed. ok only when something was
-// decoded.
-func decodePercent(body []byte) ([]byte, bool) {
-	if bytes.IndexByte(body, '%') < 0 {
-		return nil, false
-	}
-	decoded := make([]byte, 0, len(body))
-	changed := false
-	for index := 0; index < len(body); index += 1 {
-		b := body[index]
-		if b == '%' && index+2 < len(body) && isHexDigit(body[index+1]) && isHexDigit(body[index+2]) {
-			value, _ := hex.DecodeString(string(body[index+1 : index+3]))
-			decoded = append(decoded, value[0])
-			index += 2
-			changed = true
+// body with its %XX escapes decoded, leniently, and nothing else changed. As decodeEscapes.
+func decodePercent(body []byte) (decoded []byte, changes []int, ok bool) {
+	return decodeEscapes(body, '%', decodeHexEscape)
+}
+
+// body with each escape decoded: escape is given what follows a mark, and answers how much of it the escape takes, 0
+// for none, and what it stands for. changes is where in decoded each stood, nil where one stands in every
+// privacyEscapeSparseByteCount bytes or more often. ok only when something was decoded: a body that escapes nothing, as
+// most that hold a mark, is not copied.
+func decodeEscapes(body []byte, mark byte, escape func(rest []byte) (byteCount int, value []byte)) (decoded []byte, changes []int, ok bool) {
+	copied := 0
+	for offset := 0; ; {
+		index := bytes.IndexByte(body[offset:], mark)
+		if index < 0 {
+			break
+		}
+		at := offset + index
+		offset = at + 1
+		byteCount, value := escape(body[offset:])
+		if byteCount == 0 {
 			continue
 		}
-		decoded = append(decoded, b)
+		if !ok {
+			decoded, ok = make([]byte, 0, len(body)), true
+		}
+		decoded = append(decoded, body[copied:at]...)
+		changes = append(changes, len(decoded))
+		decoded = append(decoded, value...)
+		offset += byteCount
+		copied = offset
 	}
-	return decoded, changed
+	if !ok {
+		return nil, nil, false
+	}
+	if len(body)/privacyEscapeSparseByteCount < len(changes) {
+		changes = nil
+	}
+	return append(decoded, body[copied:]...), changes, true
+}
+
+// How far apart a body's escapes stand on average, at least, where only what is around them is read again.
+const privacyEscapeSparseByteCount = 512
+
+func decodeHexEscape(rest []byte) (int, []byte) {
+	if len(rest) < 2 || !isHexDigit(rest[0]) || !isHexDigit(rest[1]) {
+		return 0, nil
+	}
+	value := make([]byte, 1)
+	hex.Decode(value, rest[:2])
+	return 2, value
 }
 
 func isHexDigit(b byte) bool {

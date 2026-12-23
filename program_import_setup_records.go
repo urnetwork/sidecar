@@ -49,6 +49,7 @@ type programImportSetupRun struct {
 
 var _ programImportSetupHost = (*programImportOwner)(nil)
 
+// The setups' settings, the defaults where the host gave none.
 func (self *programImportOwner) setupSettings() *ProgramImportSetupSettings {
 	if self.settings != nil && self.settings.ImportSetups != nil {
 		return self.settings.ImportSetups
@@ -56,6 +57,7 @@ func (self *programImportOwner) setupSettings() *ProgramImportSetupSettings {
 	return DefaultProgramImportSetupSettings()
 }
 
+// Where this device keeps a record of each setup.
 func (self *programImportOwner) setupRecords() (SidecarStore, error) {
 	if self.member == nil || self.member.LocalStore() == nil {
 		return nil, ErrProgramImportUnavailable
@@ -250,18 +252,21 @@ func (self *programImportSetupRecord) ended() (string, string) {
 	return importSetupFailure(self.Step, context.Canceled)
 }
 
+// Lists a setup as under way on this device.
 func (self *programImportLiveRegistry) followSetup(run *programImportSetupRun) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.setups = append(self.setups, run)
 }
 
+// Takes a setup off the list.
 func (self *programImportLiveRegistry) endSetup(run *programImportSetupRun) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.setups = slices.DeleteFunc(self.setups, func(held *programImportSetupRun) bool { return held == run })
 }
 
+// The setups under way, in the order they were asked for.
 func (self *programImportLiveRegistry) runningSetups() []*programImportSetupRun {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

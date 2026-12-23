@@ -45,6 +45,14 @@ func (self *templateEvalTestRooms) EvalCheck(ctx context.Context, tree map[strin
 		self.t.Errorf("a check ran as %+v", check)
 	}
 	self.checks++
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		// the hidden tests are laid out where no agent's room is left
+		if len(self.trees) != 0 {
+			self.t.Errorf("a suite ran with %d rooms open", len(self.trees))
+		}
+	}()
 	exit, output := 0, strings.Builder{}
 	for name, passed := range templateEvalTestSuites(tree) {
 		name, action := strings.ReplaceAll(name, "/", "."), "pass"
@@ -515,7 +523,7 @@ func TestProgramTemplateEvalExcerpt(t *testing.T) {
 		text  string
 		limit int
 		want  string
-	}{{"short", 10, "short"}, {"", 10, "(nothing)"}, {"ééééééééééééééé", 13, "é\n[cut]\né"}, {"a\x00b", 10, "ab"}, {"abcdefghij", 4, "\n[cut]\n"}} {
+	}{{text: "short", limit: 10, want: "short"}, {text: "", limit: 10, want: "(nothing)"}, {text: "ééééééééééééééé", limit: 13, want: "é\n[cut]\né"}, {text: "a\x00b", limit: 10, want: "ab"}, {text: "abcdefghij", limit: 4, want: "\n[cut]\n"}} {
 		if got := templateEvalExcerpt(row.text, row.limit); got != row.want {
 			t.Errorf("%q within %d reads %q", row.text, row.limit, got)
 		}

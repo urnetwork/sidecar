@@ -63,7 +63,8 @@ ls -A "$2"
 echo --
 sed -n 's/^\(CapPrm\|CapEff\|CapBnd\|NoNewPrivs\):[[:space:]]*//p' /proc/self/status`
 
-// One room. Its agent's commands may run together; everything else of it has one caller at a time.
+// One room. Its agent's commands may run together; everything else of it has one caller at a time, whatever is done with
+// other rooms meanwhile.
 type programTemplateRoom struct {
 	guest Id
 	// The checkout's directory in the container, the room's name in it, and the directory both are in.
@@ -111,21 +112,27 @@ func (self *programTemplateSandbox) proveRoom(ctx context.Context, room *program
 	return nil
 }
 
-// Lays a snapshot in a room of its own, with what the suites already fetched and built as its home, and proves it.
+// Lays a snapshot in a room of its own, with what the suites already fetched and built as its home, and proves it. Rooms
+// may be opened at the same time.
 func (self *programTemplateSandbox) openRoom(ctx context.Context, guest Id, slot int, tree map[string]string, modes *programTemplateTree, env map[string]string) (*programTemplateRoom, error) {
 	first := self.settings.templateEval().RoomUserId
 	if first <= 0 || slot < 0 || guest == (Id{}) {
 		return nil, ErrProgramTemplateUnavailable
 	}
-	self.rooms++
-	room := &programTemplateRoom{guest: guest, root: self.root, work: path.Clean(self.settings.TemplateWorkDirectory), name: fmt.Sprintf("room-%d", self.rooms), userId: first + slot}
+	number, err := func() (int, error) {
+		self.roomLock.Lock()
+		defer self.roomLock.Unlock()
+		self.rooms++
+		return self.rooms, self.make(ctx)
+	}()
+	if err != nil {
+		return nil, err
+	}
+	room := &programTemplateRoom{guest: guest, root: self.root, work: path.Clean(self.settings.TemplateWorkDirectory), name: fmt.Sprintf("room-%d", number), userId: first + slot}
 	home, temporary := path.Join(room.root, room.name, "home"), path.Join(room.root, room.name, "tmp")
 	room.env = []string{"PATH=" + path.Join(self.root, "bin") + ":" + self.searchPath, "HOME=" + home, "TMPDIR=" + temporary}
 	for _, name := range slices.Sorted(maps.Keys(env)) {
 		room.env = append(room.env, name+"="+env[name])
-	}
-	if err := self.make(ctx); err != nil {
-		return nil, err
 	}
 	for _, argv := range [][]string{
 		{"mkdir", "-m", "700", "--", path.Join(self.root, room.name), temporary},

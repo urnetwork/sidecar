@@ -340,6 +340,7 @@ func (self *StorageRecovery) FinishAlone(ctx context.Context, origin SidecarActO
 	return self.finish(ctx, origin, true)
 }
 
+// Finish and, with alone, FinishAlone.
 func (self *StorageRecovery) finish(ctx context.Context, origin SidecarActOrigin, alone bool) error {
 	if err := storageMigrateConfirmed(origin); err != nil {
 		return err

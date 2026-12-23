@@ -399,7 +399,9 @@ func TestCredentialRefusedDuringTheStartIsRefreshed(t *testing.T) {
 		instance, enrollment := newTestEnrolledInstance(t)
 		platform := newTestRefusingSidecarPlatform(cause)
 		sidecar := newTestRunningSidecar(t, instance, &enrollment.networkId, testSidecarSettings(platform))
-		status := awaitSidecarStatus(t, sidecar, atStatus(SidecarStateUnenrolled, 1))
+		// until the start, an enrolled sidecar reads as Unenrolled at the generation it is about to run, for no reason
+		atRefusal := atStatus(SidecarStateUnenrolled, 1)
+		status := awaitSidecarStatus(t, sidecar, func(status SidecarStatus) bool { return atRefusal(status) && status.Reason != "" })
 		if status.Reason != SidecarReasonRefused {
 			t.Errorf("close %d: reason %q", cause, status.Reason)
 		}

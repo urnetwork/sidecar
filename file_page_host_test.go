@@ -191,6 +191,16 @@ func TestFilePageHostAsksTheCore(t *testing.T) {
 	if reply, _ := core.ask(t, host, `{"id":"a","op":"file_status","session":"s1"}`, nil); reply.Code != programPageCodeNotFound {
 		t.Fatalf("a discarded editor answered %+v", reply)
 	}
+	// a card's Share and Export open a file the editor can't take, for them alone
+	core.answer = &FileEditorAnswer{Editor: &FileEditorResult{SessionId: "s2", State: "opened", Path: "ur://notes.example/chart.png", ReadOnly: "Can't be edited here yet"}}
+	reply, _ = core.ask(t, host, `{"id":"h","op":"file_open","path":"ur://notes.example/chart.png","agent":"g","hand_over":true}`, nil)
+	core.answer = nil
+	if want := (FileOpenArgs{Path: "ur://notes.example/chart.png", AgentId: "g", HandOver: true}); !reply.Ok || core.calls[len(core.calls)-1].FileOpenArgs != want {
+		t.Fatalf("the hand-over answered %+v and asked %+v", reply, core.calls[len(core.calls)-1].FileOpenArgs)
+	}
+	if reply, _ := core.ask(t, host, `{"id":"e","op":"file_export","session":"s2","act":"export"}`, nil); !reply.Ok {
+		t.Fatalf("the export of what was handed over answered %+v", reply)
+	}
 }
 
 // A text and an export's bytes come beside the reply, whose JSON says how many there are and holds none.

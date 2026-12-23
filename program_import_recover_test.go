@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -154,16 +155,16 @@ func TestProgramImportLeftovers(t *testing.T) {
 		row   *ProgramImportProgress
 		left  programImportLeft
 	}{
-		{"", nil, programImportLeftSetup},
-		{"rollback", nil, programImportLeftSetup},
-		{"ready", nil, programImportLeftUnnamed},
-		{"failed", nil, programImportLeftNothing},
-		{"erased", nil, programImportLeftNothing},
-		{"ready", installed, programImportLeftNothing},
-		{"ready", signed, programImportLeftReceipt},
-		{"erased", signed, programImportLeftReceipt},
-		{"", signed, programImportLeftNothing},
-		{"rollback", installed, programImportLeftNothing},
+		{phase: "", row: nil, left: programImportLeftSetup},
+		{phase: "rollback", row: nil, left: programImportLeftSetup},
+		{phase: "ready", row: nil, left: programImportLeftUnnamed},
+		{phase: "failed", row: nil, left: programImportLeftNothing},
+		{phase: "erased", row: nil, left: programImportLeftNothing},
+		{phase: "ready", row: installed, left: programImportLeftNothing},
+		{phase: "ready", row: signed, left: programImportLeftReceipt},
+		{phase: "erased", row: signed, left: programImportLeftReceipt},
+		{phase: "", row: signed, left: programImportLeftNothing},
+		{phase: "rollback", row: installed, left: programImportLeftNothing},
 	} {
 		if left := (&programImportRoomRecord{Phase: c.phase}).left(c.row); left != c.left {
 			t.Errorf("a room %q, its import signed %t: %d, want %d", c.phase, c.row != nil, left, c.left)
@@ -184,6 +185,8 @@ func TestProgramImportStopsCutOffRoom(t *testing.T) {
 	}{
 		"it runs":                    {step: EnclaveStepRunning, state: protocol.EnclaveState_ENCLAVE_STATE_RUNNING, stops: 1},
 		"it stopped":                 {step: EnclaveStepRunning, state: protocol.EnclaveState_ENCLAVE_STATE_STOPPED},
+		"it comes up":                {step: EnclaveStepRunning, state: protocol.EnclaveState_ENCLAVE_STATE_JOINING, err: ErrProgramImportUnavailable},
+		"nobody knows its state":     {step: EnclaveStepRunning, err: ErrProgramImportUnavailable},
 		"it still starts":            {step: EnclaveStepCreate, status: EnclaveRemovalStatus{Known: true, Starting: true}, stops: 1},
 		"its start ended":            {step: EnclaveStepCreate, status: EnclaveRemovalStatus{Known: true}},
 		"another provider's":         {step: EnclaveStepCreate, err: ErrProgramImportUnavailable},
@@ -317,6 +320,31 @@ func TestProgramImportEnclaveRemoved(t *testing.T) {
 	for name, enclaveId := range map[string]Id{"one that is there": world.enclaveId, "one it never saw": NewId()} {
 		if gone, err := importEnclaveRemoved(t.Context(), lifecycle, enclaveId); err != nil || gone {
 			t.Fatal(name, gone, err)
+		}
+	}
+}
+
+// The page of a failed setup says that its enclave may still run exactly where it could not be ended.
+func TestProgramImportSetupSaysEnclaveRuns(t *testing.T) {
+	owner := newImportSetupFixture(t).owner
+	program, _ := testProgramImportDefinition(t)
+	for name, runs := range map[string]bool{"runs-on": true, "ended": false} {
+		setup, track, state := program.Import.clone(), &programImportSetupTrack{}, &ProgramImportProgress{}
+		setup.Name, setup.Enclave, setup.Snapshot = name, "", ""
+		if runs {
+			state.rollback = func(context.Context) error { return errors.New("the broker did not answer") }
+		}
+		ended := owner.followImportSetup(setup, ProgramImportOffer{}, track, false)
+		track.enter("fetch")
+		ended(t.Context(), state, ErrProgramImportChanged)
+		views, err := owner.setupViews(name)
+		if err != nil || len(views) != 1 || views[0].phase != "failed" {
+			t.Fatal(name, views, err)
+		}
+		if says := slices.ContainsFunc(views[0].log, func(line ProgramImportLogLine) bool {
+			return line.Phase == "fetch" && strings.HasPrefix(line.Text, "Its enclave could not be ended yet and may still run.")
+		}); says != runs {
+			t.Fatal(name, views[0].log)
 		}
 	}
 }

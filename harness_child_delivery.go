@@ -96,10 +96,37 @@ func (self *harnessAgent) claimRunMessageWithLock() (context.Context, *harnessIn
 	return nil, nil
 }
 
-// Use exactly the answer and access checks of agent_wait, including the
-// child's marks. A refused answer never falls back to its raw text. A child
-// cut by its deadline has no answer, whatever it said last.
-func (self *harnessAgent) tellParent(cut bool) error {
+// Who had a child stopped, zero for the person, a deadline or the run around it.
+type harnessStopper int
+
+const (
+	// The child's own parent, whose agent_stop answered it.
+	harnessStoppedByParent harnessStopper = iota + 1
+	// Another agent of the run.
+	harnessStoppedByAgent
+)
+
+// Aborts the agent for caller's agent_stop, nil for a call from outside the agents.
+func (self *harnessAgent) stopFor(caller *harnessAgent) {
+	if caller != nil {
+		by := harnessStoppedByAgent
+		if caller == self.parent {
+			by = harnessStoppedByParent
+		}
+		self.stateLock.Lock()
+		self.stoppedBy = by
+		self.stateLock.Unlock()
+	}
+	self.Abort()
+}
+
+// Tells the parent that this child's run ended: its answer, or why there is
+// none (D-PAR-6). An answer passes exactly the checks of agent_wait, including
+// the child's marks. A refused answer never falls back to its raw text: the
+// parent then hears the host's own words. A child cut by its deadline has no
+// answer, whatever it said last. spoke says whether this run wrote any message,
+// since a run that wrote none still holds the last one of the run before.
+func (self *harnessAgent) tellParent(cut bool, spoke bool) error {
 	parent := self.parent
 	// Internal attempts have a single consumer. The parent checks their
 	// results and compares passing diffs before exposing any of their work.
@@ -121,14 +148,19 @@ func (self *harnessAgent) tellParent(cut bool) error {
 	if ctx == nil || ctx.Err() != nil {
 		return nil
 	}
+	self.stateLock.Lock()
+	stopReason, failure, stoppedBy := self.lastStopReason, self.lastFailure, self.stoppedBy
+	answers := &harnessAgentWaitTarget{agent: self, idle: self.idle}
+	self.stateLock.Unlock()
 	out, trust, err := harnessWaitAnswer(ctx, parent, self)
-	if err == nil && cut {
-		out.StopReason = harnessChildCut
-	}
-	if err != nil || self.step != nil && out.StopReason != HarnessStopEnded {
-		if self.step == nil {
-			return err
+	ended := stopReason
+	if cut {
+		ended = harnessChildCut
+		if err == nil {
+			out.StopReason = harnessChildCut
 		}
+	}
+	if self.step != nil && (err != nil || out.StopReason != HarnessStopEnded) {
 		// No authored data can escape on refusal or an unsuccessful stop.
 		origin := HarnessRunOrigin(self.run.Id(), self.id, false)
 		reason := "its answer was withheld"
@@ -137,15 +169,56 @@ func (self *harnessAgent) tellParent(cut bool) error {
 		}
 		return parent.deliverStepMessage(ctx, origin, fmt.Sprintf("Step %q stopped: %s. The steps that need it cannot start.", self.step.Step, reason), self.step.finish(AgentWorkFailed))
 	}
+	wake := true
+	if self.step == nil && stopReason == HarnessStopAborted && !cut {
+		if stoppedBy == harnessStoppedByParent {
+			return nil
+		}
+		// The person may have stopped the whole run, its parent just before or after it. The parent then hears of this
+		// child when it next runs, and nobody's stop starts it again.
+		wake = stoppedBy == harnessStoppedByAgent
+	}
+	heading := "Child answer"
+	switch {
+	case err != nil:
+		self.harness.log.Warningf("[harness]child answer withheld: %v", err)
+		heading, trust = harnessChildNoAnswer, HarnessToolTrusted
+		out = &harnessAgentOut{Agent: self.id.String(), Name: self.name, Status: "settled", StopReason: ended, StopMessage: harnessChildStop(ended, failure)}
+		if ended == HarnessStopEnded {
+			out.StopMessage = "its answer was withheld, because it did not pass the checks its launch set"
+		}
+	case out.StopReason != HarnessStopEnded:
+		heading = harnessChildNoAnswer
+		if out.StopMessage == "" {
+			out.StopMessage = harnessChildStop(out.StopReason, failure)
+		}
+		if !spoke {
+			out.Message = ""
+		}
+	}
 	text, err := harnessJsonOf(out)
 	if err != nil {
 		return err
 	}
-	self.stateLock.Lock()
-	answers := &harnessAgentWaitTarget{agent: self, idle: self.idle}
-	self.stateLock.Unlock()
-	return parent.deliverWake(ctx, &harnessQueued{wake: true, origin: HarnessRunOrigin(self.run.Id(), self.id, trust == HarnessToolUntrusted),
-		text: fmt.Sprintf("Child answer\n%s", text), step: self.step.finish(AgentWorkDone), answers: answers})
+	return parent.deliverWake(ctx, &harnessQueued{wake: wake, origin: HarnessRunOrigin(self.run.Id(), self.id, trust == HarnessToolUntrusted),
+		text: fmt.Sprintf("%s\n%s", heading, text), step: self.step.finish(AgentWorkDone), answers: answers})
+}
+
+// The first line of a message that says a child ended and brings no answer.
+const harnessChildNoAnswer = "Child ended without an answer"
+
+// Why a child ended, in the host's own words: nothing here is the child's or its model's text.
+func harnessChildStop(stopReason string, failure *InferError) string {
+	if stopReason == harnessChildCut {
+		return "its deadline came before it was done"
+	}
+	if stopReason == HarnessStopError && failure != nil {
+		if failure.Model == "" {
+			return fmt.Sprintf("its model call failed: %s", failure.Code)
+		}
+		return fmt.Sprintf("its model call failed: %s from %s", failure.Code, failure.Model)
+	}
+	return harnessStepStop(stopReason)
 }
 
 // Why a plan step's child stopped, in the host's own words.

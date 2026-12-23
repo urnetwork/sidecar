@@ -155,6 +155,8 @@ type urcliAdminGrant struct {
 	accessToken string
 	dpopKey     *sidecar.AdminDpopKey
 	expireTime  time.Time
+	// headers sent beside the command, which neither the consent nor the token binds
+	beside http.Header
 }
 
 // Drops the token and erases the DPoP key, so neither outlives the command.
@@ -180,7 +182,8 @@ type urcliTokenResponse struct {
 	Scope       string `json:"scope"`
 }
 
-// An issuer or api answer that is not a success: its status and, for an OAuth error, its code. Never its body.
+// An issuer or api answer that is not a success: its status and its code, an OAuth error's or an api refusal's, where it
+// has one. Never its body.
 type urcliHttpError struct {
 	Status int
 	Code   string
@@ -193,8 +196,8 @@ func (self *urcliHttpError) Error() string {
 	return fmt.Sprintf("ur-cli: status %d", self.Status)
 }
 
-// Reads one answer within the bound: its body on 2xx, else an urcliHttpError with the OAuth error code if it has
-// one.
+// Reads one answer within the bound: its body on 2xx, else an urcliHttpError with the OAuth error's or the api
+// refusal's code if it has one.
 func (self *urcliEnv) readResponse(response *http.Response) ([]byte, error) {
 	return self.readResponseWithin(response, self.settings.ResponseMaxByteCount)
 }
@@ -214,10 +217,16 @@ func (self *urcliEnv) readResponseWithin(response *http.Response, maxByteCount i
 			Error string `json:"error"`
 		}{}
 		json.Unmarshal(body, oauthError)
+		refusal := &struct {
+			Code string `json:"code"`
+		}{}
+		json.Unmarshal(body, refusal)
 		code := ""
 		// only a code's characters, so nothing the server wrote reaches the terminal
-		if len(oauthError.Error) <= 64 && strings.Trim(oauthError.Error, "abcdefghijklmnopqrstuvwxyz_") == "" {
-			code = oauthError.Error
+		for _, text := range []string{oauthError.Error, refusal.Code} {
+			if code == "" && len(text) <= 64 && strings.Trim(text, "abcdefghijklmnopqrstuvwxyz_") == "" {
+				code = text
+			}
 		}
 		return nil, &urcliHttpError{Status: response.StatusCode, Code: code}
 	}
@@ -449,6 +458,9 @@ func urcliRunCommand(ctx context.Context, env *urcliEnv, grant *urcliAdminGrant)
 			request.Header.Set("DPoP", proof)
 			if 0 < len(grant.command.Body) {
 				request.Header.Set("Content-Type", "application/json")
+			}
+			for name, values := range grant.beside {
+				request.Header[name] = values
 			}
 			response, err := env.httpClient.Do(request)
 			if err != nil {

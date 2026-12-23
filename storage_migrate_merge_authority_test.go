@@ -147,7 +147,7 @@ func TestStorageMergeAdministersTheVaultItMergesInto(t *testing.T) {
 		t.Fatal("the vault's maker alone administers it at first")
 	}
 	for name, ask := range map[string]struct{ repoId, sidecarId Id }{
-		"its maker": {vaultId, first.sidecarId}, "another member's device": {vaultId, destination.owner.sidecarId}, "a repo of files": {notesId, second.sidecarId},
+		"its maker": {repoId: vaultId, sidecarId: first.sidecarId}, "another member's device": {repoId: vaultId, sidecarId: destination.owner.sidecarId}, "a repo of files": {repoId: notesId, sidecarId: second.sidecarId},
 	} {
 		if admin := storageMergeVaultAdmin(destination.log.State(), ask.repoId, ask.sidecarId, at); admin != nil {
 			t.Errorf("%s files %v", name, admin)

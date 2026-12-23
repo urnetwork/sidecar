@@ -1,0 +1,420 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// One import's branch in its person's store and at its host, and this device's process between the two, which a test ends
+// and begins again over the same approval ledger.
+type testImportPullWorld struct {
+	t         *testing.T
+	approvals *testApprovalWorld
+	settings  *ProgramSettings
+	version   *ProgramVersion
+	execution ProgramImportExecution
+	repoId    Id
+	keeper    *ProgramImportKeeperSettings
+
+	member *Sidecar
+	owner  *programImportOwner
+
+	stateLock sync.Mutex
+	// why the version that pushed the branch is not the one installed, nil where it is
+	moved   error
+	held    *programImportBranch
+	objects importFixtureGit
+	// the host's branch, the head its open pull request is of, and what was asked of it
+	hostHead string
+	opened   string
+	pushes   int
+	sends    int
+	keys     map[string]bool
+	// the host goes out of reach as it takes the branch, or as it opens the pull request
+	loses string
+	away  bool
+}
+
+func newTestImportPullWorld(t *testing.T) *testImportPullWorld {
+	t.Helper()
+	branch := testImportBranch(t)
+	branch.Title, branch.Body = "Add rate limits", "One a second."
+	world := &testImportPullWorld{t: t, approvals: newTestApprovalWorld(t), settings: DefaultProgramSettings(), version: branch.Version, repoId: NewId(),
+		keeper: DefaultProgramImportKeeperSettings(), held: branch, objects: branch.Objects.(importFixtureGit), keys: map[string]bool{}}
+	world.settings.importStore = &importControlStore{current: branch.Version}
+	world.approvals.lookups[SidecarActionServiceWrite] = world.approvals.effect.lookup
+	world.execution = ProgramImportExecution{NetworkId: NewId(), MemberId: world.approvals.spend.member, ProgramId: branch.Version.Program.Id,
+		EntryId: branch.Version.EntryId, EnclaveId: NewId(), AgentId: world.approvals.agentId, Incarnation: 1, RunId: world.approvals.runId, Tainted: true}
+	world.start()
+	t.Cleanup(func() { world.member.cancel() })
+	return world
+}
+
+// This device's process begins, where one ran before that one is over.
+func (self *testImportPullWorld) start() {
+	self.t.Helper()
+	if self.member != nil {
+		self.member.cancel()
+	}
+	self.approvals.open()
+	self.member, _, _ = newIdentityTestSidecar(self.t)
+	self.member.clock = self.approvals.clock
+	self.member.ctx, self.member.cancel = context.WithCancel(self.t.Context())
+	self.member.InstallGate(self.approvals.gate)
+	self.owner = &programImportOwner{member: self.member, deviceId: self.approvals.spend.laptop, networkId: self.execution.NetworkId,
+		live: &programImportLiveRegistry{}, settings: self.settings}
+}
+
+func (self *testImportPullWorld) runtime() *programImportRuntime {
+	return &programImportRuntime{owner: self.owner, ref: self.version.Program.Import.clone(),
+		binding: programImportBinding{MemberId: self.execution.MemberId, ProgramId: self.execution.ProgramId, EntryId: self.execution.EntryId},
+		stands: func(context.Context) error {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			return self.moved
+		},
+		sends: func(_ context.Context, call ServiceCall) (SidecarEffect, error) {
+			return &testImportPullSend{world: self}, nil
+		},
+	}
+}
+
+// What the import's push of its branch as it stands comes to.
+func (self *testImportPullWorld) push() string {
+	return self.runtime().propose(self.t.Context(), &testImportPullRepository{testImportPullWorld: self}, &programImportPushed{execution: self.execution, repoId: self.repoId, branch: self.held.Branch, tip: self.tip()})
+}
+
+// The import commits once more on its branch, as its clone has it after a fetch.
+func (self *testImportPullWorld) commits(text string) {
+	self.t.Helper()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	blob := self.objects.put(evsGitBlobKind, []byte(text))
+	tree, err := (&EvsGitTree{Entries: []EvsGitTreeEntry{{Mode: EvsGitModeFile, Name: []byte("rates.go"), Oid: blob}}}).Encode()
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	author := []byte("A developer <dev@example.org> 123456789 +0000")
+	raw, err := (&EvsGitCommit{Author: author, Committer: author, TreeOid: self.objects.put(evsGitTreeKind, tree), ParentOids: []EvsGitOid{self.held.Tip}, Message: []byte(text + "\n")}).Encode()
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	self.held.Tip = self.objects.put(evsGitCommitKind, raw)
+	self.held.Commits = append(self.held.Commits, self.held.Tip)
+}
+
+func (self *testImportPullWorld) tip() EvsGitOid {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.held.Tip
+}
+
+// The keeper's pass, a while after the last.
+func (self *testImportPullWorld) pass() error {
+	self.approvals.clock.advance(self.keeper.PullRetryMaxWait)
+	items := []*ProgramImportProgress{{programId: self.execution.ProgramId, installedEntryId: self.version.EntryId, Reference: self.version.Program.Import.clone()}}
+	return self.owner.resumePulls(self.t.Context(), items, self.keeper, func(ctx context.Context, _ *ProgramImportProgress, request *StoredApprovalRequest, proposal *programPullProposal) error {
+		head, err := evsGitOidDecodeHex([]byte(proposal.NewHead))
+		if err != nil {
+			return err
+		}
+		return self.runtime().resume(ctx, &testImportPullRepository{testImportPullWorld: self}, &programImportPushed{execution: self.execution, repoId: self.repoId, branch: proposal.Branch, tip: head}, request)
+	})
+}
+
+// The person's cards, newest first.
+func (self *testImportPullWorld) cards() []*StoredApprovalRequest {
+	return self.approvals.inbox.requestsOf(SidecarActionServiceWrite)
+}
+
+func (self *testImportPullWorld) decides(request *StoredApprovalRequest, verdict protocol.ApprovalVerdict) {
+	self.t.Helper()
+	signed := self.approvals.decision(request, self.approvals.spend.phone, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, verdict, 1)
+	if _, err := self.approvals.inbox.Receive(self.t.Context(), signed); err != nil {
+		self.t.Fatal(err)
+	}
+}
+
+func (self *testImportPullWorld) approves(request *StoredApprovalRequest) {
+	self.t.Helper()
+	self.decides(request, protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE)
+}
+
+func (self *testImportPullWorld) until(what string, done func() bool) {
+	self.t.Helper()
+	deadline := time.After(30 * time.Second)
+	for !done() {
+		select {
+		case <-deadline:
+			self.t.Fatalf("not %s", what)
+		case <-time.After(2 * time.Millisecond):
+		}
+	}
+}
+
+// Whether a proposal has the import's one place in this process.
+func (self *testImportPullWorld) waits() bool {
+	return self.owner.live.pullTaken(&ProgramImportProgress{programId: self.execution.ProgramId, installedEntryId: self.version.EntryId})
+}
+
+// Fails unless the host took the branch pushes times and was asked to open sends pull requests, the last of head.
+func (self *testImportPullWorld) host(pushes int, sends int, head string) {
+	self.t.Helper()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.pushes != pushes || self.sends != sends || self.opened != head {
+		self.t.Fatalf("the host took %d pushes and %d requests, and has one open of %q: want %d, %d and %q", self.pushes, self.sends, self.opened, pushes, sends, head)
+	}
+}
+
+func (self *testImportPullWorld) set(change func()) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	change()
+}
+
+// The store and the host as the device reads them.
+type testImportPullRepository struct{ *testImportPullWorld }
+
+// See programImportRepository.
+func (self *testImportPullRepository) protection(_ context.Context, ref string) (*programImportProtection, error) {
+	return &programImportProtection{NetworkId: self.execution.NetworkId, RepoId: self.repoId, Ref: ref, Default: "main"}, nil
+}
+
+// See programImportRepository.
+func (self *testImportPullRepository) branch(_ context.Context, run ProgramImportExecution, ref string, tip EvsGitOid) (*programImportBranch, Id, []string, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if ref != self.held.Branch || tip != self.held.Tip {
+		return nil, Id{}, nil, errProgramPullParked
+	}
+	branch := *self.held
+	branch.Run, branch.Version, branch.Commits = run.RunId, nil, slices.Clone(branch.Commits)
+	return &branch, self.repoId, nil, nil
+}
+
+// See programImportRepository.
+func (self *testImportPullRepository) stage(_ context.Context, _ ProgramImportExecution, oldTip EvsGitOid, proposal programPullProposal, commits [][]byte) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if oldTip != self.held.Tip {
+		return errProgramPullParked
+	}
+	self.held.Commits = nil
+	for _, raw := range commits {
+		self.held.Tip = self.objects.put(evsGitCommitKind, raw)
+		self.held.Commits = append(self.held.Commits, self.held.Tip)
+	}
+	return nil
+}
+
+// See programImportRepository.
+func (self *testImportPullRepository) read(_ context.Context, p programPullProposal) (*programPullView, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.away {
+		return nil, errors.New("the host is out of reach")
+	}
+	body, err := programCanonicalJson(map[string]any{"title": p.Title, "body": p.Body, "head": p.Branch, "base": p.Target, "draft": true})
+	if err != nil {
+		return nil, err
+	}
+	view := &programPullView{ImportCurrent: true, ImportEntry: p.ImportEntry, ImportName: p.ImportName, Prefix: "ur/" + p.ImportName + "/", Target: "main", Base: p.Base,
+		Program: p.Program, BranchGranted: true, PolicyAllowsGit: true, FastForward: self.hostHead == "", Head: self.hostHead, Pushed: self.hostHead == p.NewHead,
+		Draft: ServiceCall{RepoId: p.Connection, Label: "work", Service: "git", Account: "person", Method: "POST", Host: "git.example", Path: "/" + p.Repository + "/pulls",
+			Body: string(body), HasBody: true, Class: ServiceRuleSend, Feature: "pulls", Ruled: true}}
+	if self.opened == p.NewHead {
+		view.OpenPull, view.Sent = "7", true
+	}
+	return view, nil
+}
+
+// See programImportRepository.
+func (self *testImportPullRepository) push(_ context.Context, p programPullProposal, _ programPullPermit) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.away || self.hostHead != "" || p.NewHead != self.held.Tip.String() {
+		return errProgramPullParked
+	}
+	self.pushes += 1
+	self.hostHead = p.NewHead
+	self.away = self.loses == "branch"
+	return nil
+}
+
+// The one request that opens the draft.
+type testImportPullSend struct{ world *testImportPullWorld }
+
+func (self *testImportPullSend) Run(_ context.Context, key []byte) ([]byte, error) {
+	world := self.world
+	world.stateLock.Lock()
+	defer world.stateLock.Unlock()
+	if world.away || world.keys[string(key)] {
+		return nil, errors.New("it may have been sent before")
+	}
+	world.keys[string(key)] = true
+	world.sends += 1
+	world.opened = world.hostHead
+	if world.loses == "answer" {
+		world.away = true
+		return nil, errors.New("the host's answer was lost")
+	}
+	return []byte(`{"status":201}`), nil
+}
+
+// One yes opens the draft, whatever became of this device's process between the card and the yes, and between the two
+// things a delivery does. Nothing is done twice.
+func TestProgramImportPullDelivers(t *testing.T) {
+	for _, name := range []string{"at once", "ended before the yes", "approved while it was off", "host gone after the branch", "host's answer lost"} {
+		t.Run(name, func(t *testing.T) {
+			world := newTestImportPullWorld(t)
+			if said := world.push(); said != "" || len(world.cards()) != 1 || !world.waits() {
+				t.Fatalf("the import's push put %d cards to its person and said %q", len(world.cards()), said)
+			}
+			card, head := world.cards()[0], world.tip().String()
+			world.host(0, 0, "")
+			switch name {
+			case "at once":
+				world.approves(card)
+			case "ended before the yes":
+				world.start()
+				if err := world.pass(); err != nil || !world.waits() || len(world.cards()) != 1 {
+					t.Fatalf("the card of the process before is not waited for: %v", err)
+				}
+				world.approves(world.cards()[0])
+			case "approved while it was off":
+				world.start()
+				world.approves(card)
+				world.host(0, 0, "")
+				if err := world.pass(); err != nil {
+					t.Fatal(err)
+				}
+			case "host gone after the branch", "host's answer lost":
+				sends, opened := 0, ""
+				world.loses = "branch"
+				if name == "host's answer lost" {
+					sends, opened, world.loses = 1, head, "answer"
+				}
+				world.approves(card)
+				world.until("over", func() bool { return !world.waits() })
+				world.host(1, sends, opened)
+				if err := world.pass(); err == nil || world.waits() {
+					t.Fatalf("it was taken up with its host still away: %v", err)
+				}
+				world.set(func() { world.loses, world.away = "", false })
+				if err := world.pass(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			world.until("delivered", func() bool {
+				status, err := world.approvals.inbox.Status(card.ApprovalId())
+				return err == nil && status.State == ApprovalStatusSpent && !world.waits()
+			})
+			world.host(1, 1, head)
+			// it is over: no later pass takes it up, and the same head is not asked about again
+			if err := world.pass(); err != nil || world.waits() {
+				t.Errorf("a delivered pull request is taken up again: %v", err)
+			}
+			if said := world.push(); !strings.HasPrefix(said, "git fetch ") || len(world.cards()) != 1 {
+				t.Errorf("a push that moved nothing asked again, and said %q", said)
+			}
+			world.host(1, 1, head)
+		})
+	}
+}
+
+// A card opens nothing once its version of the import is gone, its person said no or its limit passed, and no pass brings
+// it back.
+func TestProgramImportPullOpensNothing(t *testing.T) {
+	for _, name := range []string{"another version", "refused", "lapsed"} {
+		t.Run(name, func(t *testing.T) {
+			world := newTestImportPullWorld(t)
+			if said := world.push(); said != "" {
+				t.Fatalf("the push said %q", said)
+			}
+			card := world.cards()[0]
+			switch name {
+			case "another version":
+				world.set(func() { world.moved = ErrProgramImportChanged })
+				world.approves(card)
+				world.until("over", func() bool { return !world.waits() })
+				if err := world.pass(); err == nil || world.waits() {
+					t.Errorf("the card of a version that is gone is waited for: %v", err)
+				}
+				// nor is it looked at once the list of imports has another
+				world.version = &ProgramVersion{Source: world.version.Source, EntryId: NewId(), Program: world.version.Program}
+			case "refused":
+				world.decides(card, protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY)
+				world.until("over", func() bool { return !world.waits() })
+			case "lapsed":
+				world.start()
+				world.approvals.clock.advance(time.UnixMilli(card.Request.GetNotAfterMillis()).Sub(world.approvals.clock.Now()))
+			}
+			if err := world.pass(); err != nil || world.waits() {
+				t.Errorf("it is waited for: %v", err)
+			}
+			world.host(0, 0, "")
+		})
+	}
+}
+
+// Work the import pushes to the branch while its card waits is not on the card. A yes to the card opens nothing then, and
+// the branch as it stands is put to the person, one card at a time.
+func TestProgramImportPullOfNewerWork(t *testing.T) {
+	world := newTestImportPullWorld(t)
+	if said := world.push(); said != "" {
+		t.Fatalf("the push said %q", said)
+	}
+	// a push that moves nothing leaves the card as it is
+	if said := world.push(); !strings.HasPrefix(said, "git fetch ") {
+		t.Errorf("a push that moved nothing said %q", said)
+	}
+	older := world.tip().String()
+	world.commits("third")
+	if said := world.push(); !strings.HasPrefix(said, "git fetch ") || len(world.cards()) != 1 {
+		t.Fatalf("a push beside a waiting card said %q and left %d cards", said, len(world.cards()))
+	}
+	world.approves(world.cards()[0])
+	world.until("asked about the newer work", func() bool { return len(world.cards()) == 2 })
+	world.host(0, 0, "")
+	card, head := world.cards()[0], world.tip().String()
+	if asked := importPullAsked(card); asked == nil || asked.NewHead != head || head == older || len(asked.Commits) != 3 {
+		t.Fatalf("the second card asks for %+v", asked)
+	}
+	world.until("waiting", func() bool { return world.waits() })
+	world.approves(card)
+	world.until("opened", func() bool { return !world.waits() })
+	world.host(1, 1, head)
+}
+
+// The pause between two tries at a request doubles up to its longest, and a request that is over is forgotten.
+func TestProgramImportPullTries(t *testing.T) {
+	registry, settings := &programImportLiveRegistry{}, &ProgramImportKeeperSettings{CheckInterval: time.Minute, PullRetryMaxWait: 5 * time.Minute}
+	approvalId, now := NewId(), time.Date(2026, 12, 23, 1, 0, 0, 0, time.UTC)
+	tries := []int{}
+	for minute := range 20 {
+		if registry.tryPull(approvalId, now.Add(time.Duration(minute)*time.Minute), settings) {
+			tries = append(tries, minute)
+		}
+	}
+	if !slices.Equal(tries, []int{0, 1, 3, 7, 12, 17}) {
+		t.Errorf("tried at minutes %v", tries)
+	}
+	registry.keepPullTries([]Id{approvalId})
+	if registry.tryPull(approvalId, now, settings) {
+		t.Error("an open request's pause was forgotten")
+	}
+	registry.keepPullTries(nil)
+	if !registry.tryPull(approvalId, now, settings) {
+		t.Error("a request that is over still pauses")
+	}
+}

@@ -62,6 +62,12 @@ type SkillSettings struct {
 	// How many such waits it makes: 10, 20 s in all, once for each agent. With no device awake the agent starts without
 	// its repo, and takes it at a later registration or send. Zero asks once.
 	EnclaveRepoWaitCount int `settings:"zero"`
+	// How long a registration waits before it reads the member's agents repo again while another device still forms the
+	// group of the one it just created (§20.4, §20.5): 250 ms, since that takes a few of its requests. Positive.
+	AgentsRepoWait time.Duration
+	// How many such waits it makes: 40, 10 s in all, past which the registration fails with the read's error. Zero waits
+	// for none.
+	AgentsRepoWaitCount int `settings:"zero"`
 
 	// The integration skills (§20.9).
 	// Names carried by this release, read in the release table's order. Nil takes the release defaults: every skill
@@ -285,6 +291,8 @@ func DefaultSkillSettings() *SkillSettings {
 		AncestorWalkMaxCount:  16,
 		EnclaveRepoWait:       2 * time.Second,
 		EnclaveRepoWaitCount:  10,
+		AgentsRepoWait:        250 * time.Millisecond,
+		AgentsRepoWaitCount:   40,
 
 		Installed: []string{
 			SkillName, SkillGitName, SkillApprovalsName, SkillNetworkName, SkillSharingName, SkillPublishName, SkillMailName,

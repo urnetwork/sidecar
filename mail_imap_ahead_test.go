@@ -331,6 +331,98 @@ func TestMailImapReadsAGroupsFolderEachTime(t *testing.T) {
 	}
 }
 
+// The store of a test, which reads bodies together too and keeps what each read took.
+type testMailImapTogetherStore struct {
+	*testMailImapMovingStore
+	togethers  [][]string
+	closeCount int
+	// the paths it leaves to a read of their own
+	alone map[string]bool
+}
+
+func (self *testMailImapTogetherStore) together() mailTogether {
+	return self
+}
+
+func (self *testMailImapTogetherStore) close() {
+	self.set(func() { self.closeCount += 1 })
+}
+
+func (self *testMailImapTogetherStore) read(ctx context.Context, paths []string, maxByteCount int64) []*Blob {
+	self.set(func() { self.togethers = append(self.togethers, paths) })
+	blobs := make([]*Blob, len(paths))
+	for index, path := range paths {
+		if !self.alone[path] {
+			blobs[index], _, _ = mailTestReadBlob(ctx, self.mailTestStore, path, maxByteCount)
+		}
+	}
+	return blobs
+}
+
+// A FETCH takes small messages together, in order and each its own; a large one by itself, and one the store leaves
+// out by itself too.
+func TestMailImapFetchReadsSmallMessagesTogether(t *testing.T) {
+	const count = 11
+	for _, each := range []struct {
+		togetherByteCount int64
+		want              [][2]int
+	}{
+		{togetherByteCount: 8 * 1024, want: [][2]int{{0, 4}, {4, 8}, {8, 11}}},
+		// none is small
+		{togetherByteCount: 1},
+	} {
+		t.Run(fmt.Sprint(each.togetherByteCount), func(t *testing.T) {
+			settings := DefaultMailImapServerSettings()
+			settings.FetchTogetherCount, settings.FetchTogetherByteCount = 4, each.togetherByteCount
+			world, moving := newTestMailImapMovingWorld(t, settings, count, nil)
+			together := &testMailImapTogetherStore{testMailImapMovingStore: moving, alone: map[string]bool{}}
+			store, err := NewMailImapStore(&MailImapStoreArgs{
+				MailboxId: testMailMailboxId, Mailbox: together, Hlc: NewMailHlc(world.clock), SidecarId: testMailImapSidecarId,
+				State: newTestMemoryStore(), Clock: world.clock,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			world.networks[0].account.Store = func() (*MailImapStore, error) { return store, nil }
+			snapshot, err := store.Select(t.Context(), "INBOX")
+			if err != nil || len(snapshot.Messages) != count {
+				t.Fatalf("%+v, %v", snapshot, err)
+			}
+			paths := []string{}
+			for _, message := range snapshot.Messages {
+				paths = append(paths, MailMessagePath(message.Key.Month, message.Key.Id))
+			}
+			together.alone[paths[1]] = true
+
+			client := world.signedIn(nil)
+			all := imap.SeqSet{}
+			all.AddRange(1, 0)
+			messages, err := client.Fetch(all, &imap.FetchOptions{UID: true, BodySection: []*imap.FetchItemBodySection{{Peek: true}}}).Collect()
+			if err != nil || len(messages) != count {
+				t.Fatalf("%d messages, %v", len(messages), err)
+			}
+			for index, message := range messages {
+				want, _, err := moving.mailTestStore.Read(t.Context(), paths[index], 1<<20)
+				if err != nil || message.UID != imap.UID(index+1) || len(message.BodySection) != 1 || string(message.BodySection[0].Bytes) != string(want) {
+					t.Errorf("message %d is another's: %v", index+1, err)
+				}
+			}
+			taken, want := [][]string{}, [][]string{}
+			closeCount := 0
+			moving.set(func() { taken, closeCount = append(taken, together.togethers...), together.closeCount })
+			for _, bounds := range each.want {
+				want = append(want, paths[bounds[0]:bounds[1]])
+			}
+			if fmt.Sprint(taken) != fmt.Sprint(want) {
+				t.Errorf("the reads took %v, not %v", taken, want)
+			}
+			if closed := closeCount == 1; closed != (0 < len(want)) {
+				t.Errorf("%d readers were closed", closeCount)
+			}
+		})
+	}
+}
+
 // A FETCH reads up to FetchAheadCount messages at once, within FetchAheadByteCount, and answers them in order; one cut
 // short leaves no read running.
 func TestMailImapFetchReadsAhead(t *testing.T) {

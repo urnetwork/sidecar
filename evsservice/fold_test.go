@@ -116,6 +116,7 @@ type gatedBudget struct {
 
 	stateLock   sync.Mutex
 	closed      bool
+	tryCount    int
 	opened      chan struct{}
 	waiting     chan struct{}
 	waitingOnce sync.Once
@@ -140,7 +141,19 @@ func (self *gatedBudget) isClosed() bool {
 	return self.closed
 }
 
+// How often a caller asked without waiting.
+func (self *gatedBudget) tries() int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.tryCount
+}
+
 func (self *gatedBudget) TryAcquireP2(ctx context.Context, clusterId string, work *sidecar.WriteP2Work) (sidecar.WriteGrant, bool, error) {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.tryCount += 1
+	}()
 	if self.isClosed() {
 		return nil, false, nil
 	}
@@ -563,6 +576,58 @@ func TestPageOutWhoseFoldMeets412s(t *testing.T) {
 	}
 }
 
+// DUE-18, step 5: a page-out the budget refuses is finished off the reply path, its writes queued in the budget where
+// they are demand a share is made for. The next commit then drops the page's entries with no budget of its own, and a
+// commit that finds no page of its window written ahead asks again. While the page is written off the reply path, a
+// commit folds nothing beside it.
+func TestAPageOutTheBudgetRefusesIsFinishedOffTheReplyPath(t *testing.T) {
+	world := newEvsWorld(t)
+	files := []sidecar.EvsTokenPath{worldPath("a"), worldPath("b"), worldPath("c")}
+	push := func() {
+		t.Helper()
+		if _, err := world.commit(world.pageOutStep(), world.nextWrite(files[world.head.Version()%3])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for world.head.Version() < EvsWindowPageOutEntryCount {
+		push()
+	}
+	for _, pageLast := range []uint64{63, 127} {
+		for int(world.head.Version()-EvsHeadWindowFirstVersion(world.head.Head))+1 < EvsWindowPageOutEntryCount {
+			push()
+		}
+		first := EvsHeadWindowFirstVersion(world.head.Head)
+		budget := newGatedBudget(world.host.Budget)
+		world.folder.budget = budget
+		_, finished := world.folder.BackgroundFolds()
+		push()
+		if EvsHeadWindowFirstVersion(world.head.Head) != first {
+			t.Fatalf("a page went out without budget: the window starts at %d", EvsHeadWindowFirstVersion(world.head.Head))
+		}
+		awaitClosed(t, budget.waiting, "the page-out's wait in P2's queue")
+		tries := budget.tries()
+		push()
+		if start := EvsHeadWindowFirstVersion(world.head.Head); start != first || budget.tries() != tries {
+			t.Fatalf("a commit beside the page-out off the reply path: the window starts at %d, %d writes asked for", start, budget.tries()-tries)
+		}
+		budget.open()
+		awaitClosed(t, finished, "the page-out off the reply path")
+		if _, err := world.cluster.Head(world.ctx, LogPageKey(world.repoId, world.refId, EvsLogPageOf(pageLast))); err != nil {
+			t.Fatalf("the page of version %d: %v", pageLast, err)
+		}
+
+		world.folder.budget = newGatedBudget(world.host.Budget)
+		push()
+		if start := EvsHeadWindowFirstVersion(world.head.Head); start != pageLast+1 || world.head.Head.GetFoldedThrough() < pageLast {
+			t.Fatalf("the window starts at %d, folded through %d, with page %d written ahead", start, world.head.Head.GetFoldedThrough(), EvsLogPageOf(pageLast))
+		}
+		world.folder.budget = world.host.Budget
+	}
+	for _, path := range files {
+		world.requireNewest(path)
+	}
+}
+
 // FS-58: folds blocked until the window reaches 255, when the next push gets 429 FOLD_BEHIND with retry_after_ms and
 // commits nothing; released, each push pages one page out until the window is back under 127.
 func TestFoldsBlockedUntilTheWindowReaches255ThenReleased(t *testing.T) {
@@ -590,7 +655,10 @@ func TestFoldsBlockedUntilTheWindowReaches255ThenReleased(t *testing.T) {
 	if len(lines) != 1 || !strings.Contains(lines[0], sidecar.EvsKeyId(world.repoId)) || !strings.Contains(lines[0], "no P2 budget now") {
 		t.Fatalf("the refusal's log is %q", lines)
 	}
+	// the page the process was writing off the reply path, which the pushes leave to it, first
+	_, finished := world.folder.BackgroundFolds()
 	budget.open()
+	awaitClosed(t, finished, "the page-out off the reply path")
 	for _, want := range []struct {
 		first      uint64
 		entryCount int

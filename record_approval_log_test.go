@@ -609,19 +609,7 @@ func TestRecordApprovalsCancelAfterDecision(t *testing.T) {
 	if _, err := approverRecord.Approvals().FileDecision(t.Context(), world.vaultId, approver.decide(request), nil); err != nil {
 		t.Fatal(err)
 	}
-	cancelBody, err := proto.Marshal(&protocol.ApprovalCancel{ApprovalId: request.ApprovalId().Bytes()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	cancel, err := proto.Marshal(&bridge.Signed{
-		Body:      cancelBody,
-		SignerId:  approver.sidecarId.Bytes(),
-		Signature: sidecartest.SigningKeyOf(approver.key).Sign(sidecar.ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_CANCEL, cancelBody),
-		Type:      uint32(bridge.SignedType_SIGNED_APPROVAL_CANCEL),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	cancel := approver.cancel(request)
 	if _, err := approverRecord.Approvals().FileCancel(t.Context(), world.vaultId, cancel); err != nil {
 		t.Fatal(err)
 	}

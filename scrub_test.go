@@ -331,7 +331,7 @@ func TestScrubListAsksOnceARunAndRemembers(t *testing.T) {
 		t.Fatalf("asks %d", len(view.Asks))
 	}
 	decided, err := list.Decide([]*RedactionDecision{{EntryId: patEntry.Id[:10], Answer: RedactionAnswerKeep}})
-	if err != nil || len(decided.EntryIds) != 1 || len(decided.ClosedAskIds) != 0 || decided.HistoryRewritePending {
+	if err != nil || len(decided.EntryIds) != 1 || len(decided.ClosedAskIds) != 0 || decided.HistoryRewritePending || decided.Unreached != "" {
 		t.Fatalf("decided %+v: %v", decided, err)
 	}
 	if redacted, _ := redactor.Redact([]byte("now " + pat)); !bytes.Contains(redacted, []byte(pat)) {
@@ -361,7 +361,7 @@ func TestScrubListAsksOnceARunAndRemembers(t *testing.T) {
 		}
 	}
 	decided, err = again.Decide([]*RedactionDecision{{EntryId: slackId, Answer: RedactionAnswerRedact}})
-	if err != nil || !slices.Equal(decided.ClosedAskIds, []string{ask.Id}) || !decided.HistoryRewritePending {
+	if err != nil || !slices.Equal(decided.ClosedAskIds, []string{ask.Id}) || !decided.HistoryRewritePending || decided.Unreached != RedactionUnreached {
 		t.Fatalf("decided %+v: %v", decided, err)
 	}
 	if _, err := again.Decide([]*RedactionDecision{{EntryId: "abc", Answer: RedactionAnswerKeep}}); err == nil {
@@ -458,7 +458,7 @@ func TestScrubRedactedValueFoundByWindow(t *testing.T) {
 		t.Fatalf("preview %+v: %v", preview, err)
 	}
 	decided, err := list.Redact([]byte(value))
-	if err != nil || len(decided.EntryIds) != 1 || !decided.HistoryRewritePending {
+	if err != nil || len(decided.EntryIds) != 1 || !decided.HistoryRewritePending || decided.Unreached != RedactionUnreached {
 		t.Fatalf("redact %+v: %v", decided, err)
 	}
 	if bytes.Contains(store.data, []byte(value)) {

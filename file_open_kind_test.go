@@ -12,16 +12,20 @@ import (
 func TestFileEditorKinds(t *testing.T) {
 	settings := DefaultFileEditorSettings()
 	image := fileEditorDecode([]byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"), settings)
-	if image.kind != "image/png" || image.reason != "Can't be edited here yet" || image.text != "" {
+	if !image.foreign || image.kind != "image/png" || image.reason != "Can't be edited here yet" || image.text != "" {
 		t.Errorf("an image reads as %q, %q", image.kind, image.reason)
 	}
 	for _, text := range []string{"plain\n", "bad\xff", "\xef\xbb\xbfmarked\r\n", "\xff\xfea\x00"} {
-		if view := fileEditorDecode([]byte(text), settings); view.kind != "" {
+		view := fileEditorDecode([]byte(text), settings)
+		if view.kind != "" {
 			t.Errorf("%q is taken for %q", text, view.kind)
+		}
+		if view.foreign != strings.HasPrefix(view.reason, "Not UTF-8") {
+			t.Errorf("%q, which says %q, reads as foreign %v", text, view.reason, view.foreign)
 		}
 	}
 	long := fileEditorDecode([]byte(strings.Repeat("line\n", settings.EditByteCount/5+1)), settings)
-	if long.reason != "Read only: past 4 MiB" || long.text == "" {
+	if long.foreign || long.reason != "Read only: past 4 MiB" || long.text == "" {
 		t.Errorf("a long text says %q and shows %d bytes", long.reason, len(long.text))
 	}
 }

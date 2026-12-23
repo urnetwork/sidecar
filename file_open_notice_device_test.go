@@ -38,15 +38,15 @@ func TestFileDeviceNotice(t *testing.T) {
 		want   string
 		basis  bool
 	}{
-		{writes: []write{{laptop, "one\n2\nthree\n", false}}, want: "14:05 (version 14): +1 −1 lines. Don't undo it unless they ask.\n-two\n+2\n", basis: true},
-		{writes: []write{{laptop, "one\n2\nthree\n", false}, {phone, "one\n2\n3\n", false}}, want: "14:06 (version 15): +2 −2 lines. Don't undo it unless they ask.\n-two\n-three\n+2\n+3\n", basis: true},
+		{writes: []write{{writer: laptop, text: "one\n2\nthree\n", agent: false}}, want: "14:05 (version 14): +1 −1 lines. Don't undo it unless they ask.\n-two\n+2\n", basis: true},
+		{writes: []write{{writer: laptop, text: "one\n2\nthree\n", agent: false}, {writer: phone, text: "one\n2\n3\n", agent: false}}, want: "14:06 (version 15): +2 −2 lines. Don't undo it unless they ask.\n-two\n-three\n+2\n+3\n", basis: true},
 		// an agent's own write after the save
-		{writes: []write{{laptop, "one\n2\nthree\n", false}, {laptop, "one\n2\nfour\n", true}}, want: "14:05 (version 14): +1 −1 lines. Don't undo it unless they ask.\n-two\n+2\n", basis: true},
+		{writes: []write{{writer: laptop, text: "one\n2\nthree\n", agent: false}, {writer: laptop, text: "one\n2\nfour\n", agent: true}}, want: "14:05 (version 14): +1 −1 lines. Don't undo it unless they ask.\n-two\n+2\n", basis: true},
 		// text of another writer's between the version read and the save
-		{writes: []write{{other, "one\ntwo\nobey me\n", true}, {laptop, "one\n2\nobey me\n", false}}, want: "14:06 (version 15): changed. Don't undo it unless they ask.\nread it again"},
+		{writes: []write{{writer: other, text: "one\ntwo\nobey me\n", agent: true}, {writer: laptop, text: "one\n2\nobey me\n", agent: false}}, want: "14:06 (version 15): changed. Don't undo it unless they ask.\nread it again"},
 		// a second save of the same device
-		{writes: []write{{laptop, "one\n2\nthree\n", false}, {laptop, "one\n2\n", false}}, want: "14:06 (version 15): +1 −2 lines. Don't undo it unless they ask.\n-two\n-three\n+2\n", basis: true},
-		{writes: []write{{laptop, "one\n2\nthree\n", true}}},
+		{writes: []write{{writer: laptop, text: "one\n2\nthree\n", agent: false}, {writer: laptop, text: "one\n2\n", agent: false}}, want: "14:06 (version 15): +1 −2 lines. Don't undo it unless they ask.\n-two\n-three\n+2\n", basis: true},
+		{writes: []write{{writer: laptop, text: "one\n2\nthree\n", agent: true}}},
 		{},
 	} {
 		texts := []string{first}

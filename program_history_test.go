@@ -185,3 +185,32 @@ func TestProgramHistoryMultipleRuns(t *testing.T) {
 		t.Fatal("run boundaries, content address or disclosure lost")
 	}
 }
+
+// The record of what leaves is in the person's vault before the file's first byte. Where the vault does not take it, no
+// byte leaves and the person reads why and that they may ask again, in words that carry nothing of the store's answer.
+func TestProgramExportSaysItsRecordDidNotLand(t *testing.T) {
+	world := newTestProgramEditor(t)
+	args, land, busy := &ProgramExportArgs{ProgramId: world.args.ProgramId, History: true}, world.history.disclose, true
+	world.history.disclose = func(ctx context.Context, runId Id, ids []Id) error {
+		if busy {
+			return &RecordStreamRefusal{Code: protocol.EvsRefusalCode_EVS_REFUSAL_RESOURCE_EXHAUSTED}
+		}
+		return land(ctx, runId, ids)
+	}
+	export := func() (string, error) {
+		sheet, err := world.controller.Review(t.Context(), args, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		_, err = world.controller.Export(t.Context(), sheet.ReviewId, &out, true)
+		return out.String(), err
+	}
+	if out, err := export(); out != "" || err == nil || !strings.HasSuffix(err.Error(), ": "+string(errProgramExportRecord)) || strings.Contains(err.Error(), "429") {
+		t.Fatalf("an export whose record did not land wrote %d bytes: %v", len(out), err)
+	}
+	busy = false
+	if out, err := export(); out == "" || err != nil {
+		t.Fatalf("the export asked for again wrote %d bytes: %v", len(out), err)
+	}
+}

@@ -53,6 +53,11 @@ var (
 	ErrPlanWaitingForDevice = errors.New("Waiting for another of your devices")
 )
 
+// A definition source that reads a policy the device fetches only once it is wanted.
+type planDefinitionWanter interface {
+	WantPlanDefinitions()
+}
+
 // What builds a PlanStore.
 type planStoreArgs struct {
 	Connections *ConnectionStore
@@ -117,6 +122,13 @@ func (self *PlanStore) Definition(planId string) (*PlanDefinition, uint64, error
 	return definition, definitions.PolicyVersion, nil
 }
 
+// A plan in use, or about to be: this device keeps up with the policy that defines it.
+func (self *PlanStore) wantDefinitions() {
+	if source, ok := self.definitions.(planDefinitionWanter); ok {
+		source.WantPlanDefinitions()
+	}
+}
+
 // The person's logins, of every plan, sorted by plan, then by when each was connected, then by repo id: see the file
 // header.
 func (self *PlanStore) List(ctx context.Context) ([]*ConnectionEntry, error) {
@@ -132,6 +144,9 @@ func (self *PlanStore) list(ctx context.Context, memberId Id) ([]*ConnectionEntr
 	entries, err := self.connections.listKind(ctx, memberId, ConnectionKindPlan)
 	if err != nil {
 		return nil, err
+	}
+	if 0 < len(entries) {
+		self.wantDefinitions()
 	}
 	slices.SortFunc(entries, func(a *ConnectionEntry, b *ConnectionEntry) int {
 		return cmp.Or(
@@ -293,6 +308,19 @@ func (self *PlanStore) draft(args *PlanSaveArgs, definition *PlanDefinition, pol
 	return connection, nil
 }
 
+// nil once this device knows that its network can keep a plan's login. An answer still on its way is waited for, so the
+// login a company gave is not lost to a change another device made meanwhile.
+func (self *PlanStore) awaitKept(ctx context.Context) error {
+	admitted, err := self.connections.repos.awaitVersionlessAdmitted(ctx, self.settings.SignInGateWaitMax)
+	switch {
+	case err != nil:
+		return fmt.Errorf("%w: %w", ErrPlanSigninUnkept, err)
+	case !admitted:
+		return fmt.Errorf("%w: %w", ErrPlanSigninUnkept, errConnectionVersionless)
+	}
+	return nil
+}
+
 // Saves a sign-in's new login: see the file header. The saved entry, as read back once written, before which the
 // caller uses neither token.
 func (self *PlanStore) Save(ctx context.Context, args *PlanSaveArgs) (*ConnectionEntry, error) {
@@ -307,8 +335,8 @@ func (self *PlanStore) Save(ctx context.Context, args *PlanSaveArgs) (*Connectio
 		return nil, err
 	}
 	store := self.connections
-	if !store.repos.versionlessAdmitted() {
-		return nil, fmt.Errorf("%w: %w", ErrPlanSigninUnkept, errConnectionVersionless)
+	if err := self.awaitKept(ctx); err != nil {
+		return nil, err
 	}
 	definition, policyVersion, err := self.Definition(args.PlanId)
 	if err != nil {

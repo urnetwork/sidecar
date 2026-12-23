@@ -7,6 +7,7 @@ package sidecar
 // offer one that waits for none of the repository's jobs.
 const templateReadsWorkflows = false
 
+// No workflow is read here, so none is found.
 func templateGateWorkflow(map[string]string) (string, []templateGateNeed, bool) {
 	return "", nil, false
 }

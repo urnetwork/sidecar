@@ -224,6 +224,15 @@ func (self *ThreadStore) Settings() *ThreadSettings {
 	return self.settings
 }
 
+// Calls arrived as entries reach this device's copy of the person's vault, its own among them.
+func (self *threadRecordLog) arrivals(arrived func()) (func(), error) {
+	vaultId, err := self.vault()
+	if err != nil {
+		return nil, err
+	}
+	return self.record.writer.boundStreams().Subscribe(vaultId, func(Id) { arrived() }), nil
+}
+
 // Calls listener with each version this store writes, outside every lock; the returned function removes it.
 func (self *ThreadStore) AddListener(listener func(*ThreadVersion)) func() {
 	self.stateLock.Lock()

@@ -18,6 +18,7 @@ import (
 	"io"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -46,6 +47,9 @@ type testEnclaveVault struct {
 	writer Id
 	// every write's content, in order
 	written [][]byte
+	// how many versions each History asked for, 0 for all, and how many they were answered
+	asked    []int
+	answered int
 }
 
 func newTestEnclaveVault() *testEnclaveVault {
@@ -77,7 +81,13 @@ func (self *testEnclaveVault) History(ctx context.Context, args *EvsReadArgs) (*
 		return nil, ErrEvsPathAbsent
 	}
 	history := &EvsHistory{Path: args.Path, HeadVersion: self.newest(args.Path), Whole: true}
+	self.asked = append(self.asked, args.VersionCount)
 	for i := len(versions) - 1; 0 <= i; i -= 1 {
+		if 0 < args.VersionCount && args.VersionCount <= len(history.Versions) {
+			history.Whole = false
+			break
+		}
+		self.answered += 1
 		version := versions[i]
 		history.Versions = append(history.Versions, &EvsHistoryVersion{
 			Version: version.version, PushId: version.pushId, SignerSidecarId: version.signer, Removed: version.removed, AuthPosition: version.authPosition,
@@ -476,6 +486,38 @@ func TestEnclaveSettingsIgnoresEnclaveWriter(t *testing.T) {
 	}
 	if _, err := world.storeOf(t, world.other).Write(context.Background(), read, file); err == nil {
 		t.Errorf("another member's device wrote the sponsor's settings")
+	}
+}
+
+// A read asks for the newest version alone, whatever number of steps the enclave has written, and for the older ones
+// only where the newest is one the store passes over: it then takes the newest below it that a member's device wrote.
+func TestEnclaveSettingsReadAsksForTheNewestVersionAlone(t *testing.T) {
+	world := newTestEnclaveStoreWorld()
+	store := world.storeOf(t, world.phone)
+	file, _, _ := testEnclaveSettingsFile(t, 3)
+	data, err := MarshalEnclaveSettingsFile(file, world.settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := EnclaveSettingsPath(file.EnclaveId)
+	for range 6 {
+		world.vault.put(path, world.laptop, data)
+	}
+	read, err := store.Read(t.Context(), file.EnclaveId)
+	if err != nil || read.File == nil || read.Version != 6 || read.base != 6 || len(read.PassedOver) != 0 {
+		t.Fatalf("a read of six versions: %+v, %v", read, err)
+	}
+	if !slices.Equal(world.vault.asked, []int{1}) || world.vault.answered != 1 {
+		t.Fatalf("it asked for %v versions and was answered %d", world.vault.asked, world.vault.answered)
+	}
+	world.vault.put(path, world.other, data)
+	world.vault.asked, world.vault.answered = nil, 0
+	read, err = store.Read(t.Context(), file.EnclaveId)
+	if err != nil || read.File == nil || read.Version != 6 || read.base != 7 || !slices.Equal(read.PassedOver, []uint64{7}) || len(world.alarms) != 1 {
+		t.Fatalf("a read past another member's version: %+v, %d alarms, %v", read, len(world.alarms), err)
+	}
+	if !slices.Equal(world.vault.asked, []int{1, 0}) || world.vault.answered != 1+7 {
+		t.Fatalf("it asked for %v versions and was answered %d", world.vault.asked, world.vault.answered)
 	}
 }
 

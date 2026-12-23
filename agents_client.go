@@ -116,6 +116,8 @@ type AgentsClient struct {
 	inboxReceipts map[agentInboxReceiptKey]*agentInboxReceipt
 	// The person's callbacks in flight and the accepted messages whose seen records need a retry. Protected by takenLock.
 	personMessageClaims map[agentsPersonMessageKey]*agentsPersonMessageClaim
+	// held while this device makes the member's agents repo, so that a registration beside the first waits for its group
+	agentsRepoLock gkmFlowLock
 	// Serializes Team inbox provision and resume on this device, and protects teamInboxReady.
 	teamInboxToken chan struct{}
 	teamInboxReady Id

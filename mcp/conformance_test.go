@@ -393,13 +393,14 @@ func conformanceStart(t *testing.T, env *ingestTestEnv, kind string, sessionId s
 	return harness
 }
 
-// A payload of kind's asking about a mail_send call, with extra fields beside its own.
+// A payload of kind's asking about a call, with extra fields beside its own: of mail_send, or for Grok Build of an
+// outward tool, since `ur hook` answers ask there for those alone.
 func conformanceAsking(harness *sidecartest.FakeHarness, kind string, sessionId string, extra map[string]any) []byte {
 	input := map[string]any{"to": []string{"someone@mail.example"}, "subject": "a report"}
 	fields := map[string]any{}
 	if kind == sidecartest.FakeHarnessGrok {
-		encoded, _ := json.Marshal(input)
-		fields = map[string]any{"tool_name": "mail_send", "tool_input": string(encoded), "command": "/tmp/sidecartest/bin/ur mcp"}
+		encoded, _ := json.Marshal(map[string]any{"name": "build.acme.root.example", "type": "A", "values": []string{"192.0.2.10"}})
+		fields = map[string]any{"tool_name": "dns_set", "tool_input": string(encoded), "command": "/tmp/sidecartest/bin/ur mcp"}
 	} else {
 		fields = map[string]any{"tool_name": "mcp__ur__mail_send", "tool_input": input}
 	}

@@ -8,8 +8,75 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 )
+
+// A store that says it takes no format 2 is told apart from one this device has not heard from.
+func TestMailBlockStoreTakes(t *testing.T) {
+	for _, test := range []struct {
+		admitted, known bool
+		maxFormat       int
+		want            error
+	}{
+		{admitted: true, known: true, maxFormat: 2},
+		{known: true, maxFormat: 2, want: ErrMailBlockFormat},
+		{maxFormat: 2, want: ErrMailUnbound},
+		{admitted: true, known: true, maxFormat: 1, want: ErrMailUnbound},
+	} {
+		settings := DefaultEvsSettings()
+		settings.MaxFormat = test.maxFormat
+		evs := &EvsClient{settings: settings, format2Source: func() (bool, bool) { return test.admitted, test.known }}
+		if err := mailBlockStoreTakes(evs); !errors.Is(err, test.want) {
+			t.Errorf("a store that answers %t, %t to format %d: %v, not %v", test.admitted, test.known, test.maxFormat, err, test.want)
+		}
+	}
+	if err := mailBlockStoreTakes(nil); !errors.Is(err, ErrMailUnbound) {
+		t.Errorf("no store: %v", err)
+	}
+}
+
+// A receiver that was away for longer than its ReaderKey lasts, or has served none, is left out of the set the others
+// get, and is in it again under its new key.
+func TestMailBlockReadersLeaveOutAnAbsentReceiver(t *testing.T) {
+	ctx := t.Context()
+	world := newTestDeviceSealWorld(t)
+	member := NewId()
+	writer := world.device(&testDeviceSealDeviceArgs{member: &member, consented: true})
+	away, here, fresh := world.device(nil), world.device(nil), world.device(nil)
+	repo := world.newRepo(member)
+	for _, key := range fresh.keys {
+		key.uploaded = false
+	}
+	world.clock.Advance(GkmReaderKeyLifetime)
+	here.newReaderKey()
+	read := func(receivers ...*testDeviceSealDevice) []Id {
+		t.Helper()
+		ids := []Id{}
+		for _, receiver := range receivers {
+			ids = append(ids, receiver.id)
+		}
+		readers, err := mailBlockReaders(ctx, writer.sealer, repo, ids, world.clock.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := []Id{}
+		for _, reader := range readers {
+			found = append(found, reader.device)
+		}
+		return found
+	}
+	if found := read(away, here, fresh); !slices.Equal(found, []Id{here.id}) {
+		t.Fatalf("the set goes to %v, not to %s alone", found, here.id)
+	}
+	if found := read(away); len(found) != 0 {
+		t.Fatalf("a lapsed ReaderKey still takes a set: %v", found)
+	}
+	away.newReaderKey()
+	if found := read(away, here); !slices.Equal(found, []Id{away.id, here.id}) {
+		t.Fatalf("once it is back the set goes to %v", found)
+	}
+}
 
 // Only a receiving device may open the block secret.
 func TestMailBlockSecretOnlyReceiversOpen(t *testing.T) {
@@ -123,13 +190,13 @@ func TestMailBlockSetSaysToItsOwnersDevicesWhatItHolds(t *testing.T) {
 		markKey []byte
 		digest  []byte
 	}{
-		{"a block taken back", content, markKey, fewer},
-		{"a new block key", content, markKey, rotated},
-		{"a receiver's new key", content, markKey, resealed},
-		{"a receiver that tries the block key as the mark's", content, key, digest},
-		{"a device with no mark key yet", content, nil, digest},
-		{"a set with no mark", unmarked, markKey, digest},
-		{"a file that is no set", []byte("{"), markKey, digest},
+		{what: "a block taken back", content: content, markKey: markKey, digest: fewer},
+		{what: "a new block key", content: content, markKey: markKey, digest: rotated},
+		{what: "a receiver's new key", content: content, markKey: markKey, digest: resealed},
+		{what: "a receiver that tries the block key as the mark's", content: content, markKey: key, digest: digest},
+		{what: "a device with no mark key yet", content: content, markKey: nil, digest: digest},
+		{what: "a set with no mark", content: unmarked, markKey: markKey, digest: digest},
+		{what: "a file that is no set", content: []byte("{"), markKey: markKey, digest: digest},
 	} {
 		if mailBlockStands(other.content, other.markKey, other.digest) {
 			t.Errorf("%s passed for the set that stands", other.what)

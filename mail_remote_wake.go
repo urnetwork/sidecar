@@ -517,7 +517,11 @@ type MailRemoteWakeRead struct {
 // app itself, so a client not bound yet is waited for, within ctx and EnableBindTimeout; one that stays so answers
 // ErrMailUnbound.
 func (self *MailClient) WakeRemote(ctx context.Context) (*MailRemoteWakeRead, error) {
-	if err := self.awaitBound(ctx); errors.Is(err, ErrMailUnbound) || ctx.Err() != nil {
+	if err := self.awaitBound(ctx); errors.Is(err, ErrMailUnbound) {
+		return nil, err
+	}
+	// a client bound all along waits for nothing, also once the push's time is up
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	_, moved, remote, err := self.askRemoteChanges(ctx)

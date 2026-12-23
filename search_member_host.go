@@ -29,6 +29,8 @@ type memberSearchHost struct {
 	mailSyncLock sync.Mutex
 	// Ends with the read of the mail table that searches started (syncMail); nil where none runs.
 	mailSynced chan struct{}
+	// when the read that mailSynced ends began
+	mailSyncStartedAt time.Time
 }
 
 // Binds the hosted network's existing clients. The cache and queries open on first use, after enrollment.
@@ -145,8 +147,12 @@ func (self *memberSearchHost) open() (*SearchEngine, error) {
 		syncer.Close()
 		return nil, err
 	}
-	// a deletion of what the cache holds of a repo takes this device's own pushes there with it
-	removeHooks, err := cache.AddDeleteHooks(&SearchDeleteHooks{EndRepo: local.forget})
+	// a deletion of what the cache holds of a repo takes this device's own pushes there with it, and the indexes that
+	// its agents' searches keep
+	removeHooks, err := cache.AddDeleteHooks(&SearchDeleteHooks{EndRepo: func(repoId Id) {
+		local.forget(repoId)
+		evs.searchIndexes.forget(repoId)
+	}})
 	if err != nil {
 		syncer.Close()
 		return nil, err
@@ -572,7 +578,7 @@ func (self *memberSearchSource) refs(repo *SearchScopeRepo, unrestricted bool, l
 		}
 		self.evs.pins.stateLock.Unlock()
 	}
-	if unrestricted && !repo.privateScan && defaultFileRef != "" && !memberSearchRecordKind(repo.Kind) {
+	if unrestricted && !repo.privateScan && defaultFileRef != "" && (!memberSearchRecordKind(repo.Kind) || self.seatedMailbox(repo)) {
 		id, err := EvsRefId(key, []byte(defaultFileRef))
 		if err != nil {
 			return nil, err

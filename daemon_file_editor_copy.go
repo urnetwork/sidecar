@@ -41,6 +41,7 @@ type fileEditorLease struct {
 func init() {
 	fileMakeCopy = (*Sidecar).fileMakeCopy
 	fileRecoverCopies = (*Sidecar).fileRecoverCopies
+	fileProcessExited = fileLeaseExited
 }
 
 // Keep recovery metadata out of the temporary directory.

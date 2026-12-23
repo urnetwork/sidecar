@@ -25,7 +25,8 @@
 //	6 swap all  once all's shards as T lists them are held or staged and the latest set is at T
 //	7 retire    files and runs no manifest, plan or open snapshot names go
 //
-// Triggers (7.2.7): a hint or wake, leading-edge per repo over Search.HintCoalesce (QD-048); the app coming to the
+// Triggers (7.2.7): a hint or wake, leading-edge per repo over Search.HintCoalesce (QD-048); a DROP this device has
+// pinned, of which evs hints no index's lease, taken as a hint (EvsClient.noteDropped); the app coming to the
 // foreground; Search.ResyncInterval; a background window; "search more", which also asks for the all set. A round
 // that fails on a read keeps its plan and staged files and is tried again after Search.SyncRetryInterval, doubling up
 // to ResyncInterval, or at the next trigger. At most Search.SyncRoundCount rounds run at once, the most recently

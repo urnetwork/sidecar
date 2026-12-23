@@ -513,7 +513,7 @@ func (self testEndedContextTransport) RoundTrip(request *http.Request) (*http.Re
 // minted is removed all the same. The default bounds end an enrollment within a local request's.
 func TestAPreApprovedKeysGoneCallerLeavesNoClient(t *testing.T) {
 	world := newTestBundleWorld(t)
-	world.sidecar.sidecarApi.setTransport(testEndedContextTransport{world.api})
+	world.sidecar.sidecarApi.setTransport(testEndedContextTransport{RoundTripper: world.api})
 	log := world.api.log
 	delegation, bundle := log.preApproved(t, "ci", 1)
 	ctx, cancel := context.WithCancel(context.Background())

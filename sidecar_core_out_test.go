@@ -9,14 +9,14 @@ func TestSidecarOutTellsARemovedDeviceFromOneThatIsAway(t *testing.T) {
 		lifecycle sidecarLifecycle
 		out       bool
 	}{
-		{sidecarLifecycle{state: SidecarStateOnline}, false},
-		{sidecarLifecycle{state: SidecarStateOffline}, false},
-		{sidecarLifecycle{state: SidecarStateLocked}, false},
-		{sidecarLifecycle{state: SidecarStateUnenrolled, reason: SidecarReasonExpired}, false},
-		{sidecarLifecycle{state: SidecarStateUnenrolled, reason: SidecarReasonParentLost}, true},
-		{sidecarLifecycle{state: SidecarStateUnenrolled, reason: SidecarReasonSessionEnded}, true},
-		{sidecarLifecycle{state: SidecarStateUnenrolled, reason: SidecarReasonRefused}, true},
-		{sidecarLifecycle{state: SidecarStateRevoked, reason: SidecarReasonSigned}, true},
+		{lifecycle: sidecarLifecycle{state: SidecarStateOnline}, out: false},
+		{lifecycle: sidecarLifecycle{state: SidecarStateOffline}, out: false},
+		{lifecycle: sidecarLifecycle{state: SidecarStateLocked}, out: false},
+		{lifecycle: sidecarLifecycle{state: SidecarStateUnenrolled, reason: SidecarReasonExpired}, out: false},
+		{lifecycle: sidecarLifecycle{state: SidecarStateUnenrolled, reason: SidecarReasonParentLost}, out: true},
+		{lifecycle: sidecarLifecycle{state: SidecarStateUnenrolled, reason: SidecarReasonSessionEnded}, out: true},
+		{lifecycle: sidecarLifecycle{state: SidecarStateUnenrolled, reason: SidecarReasonRefused}, out: true},
+		{lifecycle: sidecarLifecycle{state: SidecarStateRevoked, reason: SidecarReasonSigned}, out: true},
 	} {
 		if out := (&Sidecar{lifecycle: step.lifecycle}).out(); out != step.out {
 			t.Errorf("%+v: out %t", step.lifecycle, out)

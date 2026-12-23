@@ -14,6 +14,8 @@ type MailBlockRequest struct {
 	Key       string `json:"key,omitempty"`
 	Choice    string `json:"choice,omitempty"`
 	MessageId *Id    `json:"message_id,omitempty"`
+	// The contacts' addresses of the action contacts (SetContactAddresses), none where the app may not read them.
+	Contacts []string `json:"contacts,omitempty"`
 }
 
 // The optional answer to an operation, with neither keys nor request destinations.
@@ -25,7 +27,7 @@ type MailBlockResult struct {
 
 // Rejects mixed or incomplete arguments before dispatching an owner operation.
 func (self *MailClient) BlockRequest(ctx context.Context, request *MailBlockRequest) (*MailBlockResult, error) {
-	if request == nil || (request.Review != "") != (request.Action == "finish_reviewed") || (request.MessageId != nil) != (request.Action == "sender" || request.Action == "preview_sender") || (request.Key != "") != (request.Action == "decide" || request.Action == "unblock") || (request.Choice != "") != (request.Action == "decide") {
+	if request == nil || (request.Review != "") != (request.Action == "finish_reviewed") || (request.MessageId != nil) != (request.Action == "sender" || request.Action == "preview_sender") || (request.Key != "") != (request.Action == "decide" || request.Action == "unblock") || (request.Choice != "") != (request.Action == "decide") || len(request.Contacts) != 0 && request.Action != "contacts" {
 		return nil, ErrMailBlockChoice
 	}
 	result := &MailBlockResult{}
@@ -41,6 +43,8 @@ func (self *MailClient) BlockRequest(ctx context.Context, request *MailBlockRequ
 		result.Batch, err = self.GetSpamBlockBatch(ctx)
 	case "batch":
 		result.Batch, err = self.GetBlockBatch(ctx)
+	case "contacts":
+		self.SetContactAddresses(request.Contacts)
 	case "decide":
 		err = self.DecideBlock(ctx, request.Key, request.Choice)
 	case "finish_reviewed":

@@ -36,6 +36,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -107,13 +108,17 @@ func (self *GkmGroupClient) DropKey(ctx context.Context, repoId Id) (*GkmDropKey
 
 // The verifies, newest and pin rows: reads the repo's GenRotates from this depositor's pin to gkm's newest, holds
 // each to its signer's key and to its parent's commitment, judges the newest, keeps it and moves the pin. A device
-// that already holds the repo's generations as a reader takes them as a reader does.
+// that already holds the repo's generations as a reader takes them as a reader does while it still
+// is one.
 func (self *gkmGroupManager) newestDropGenerationInFlow(ctx context.Context, state GkmAuthView) (*gkmHeldGeneration, error) {
 	client := self.client
 	pins, err := client.repoPins(self.repoId)
 	switch {
 	case err == nil && 0 < pins.generation:
-		if _, openedErr := client.newestOpenedGeneration(self.repoId); openedErr == nil {
+		// only while it reads: gkm serves the ladder to readers alone, and a device whose share ended may still deposit,
+		// a mail receiver whose member withdrew their mailbox (DESIGN-COMPUTE 11.10), from the pin it kept
+		reads := slices.Contains(state.RepoReadersAt(self.repoId, client.clock.Now()), client.args.SidecarId)
+		if _, openedErr := client.newestOpenedGeneration(self.repoId); reads && openedErr == nil {
 			// a reader's own refresh also opens what it can
 			if err := self.refreshGenerationsInFlow(ctx, state); err != nil {
 				return nil, err

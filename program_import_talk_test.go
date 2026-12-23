@@ -33,7 +33,7 @@ func TestImportTalkUsesExactSession(t *testing.T) {
 		t.Fatal("matching row refused")
 	}
 	for _, change := range []func(*HarnessManageAgent){
-		func(a *HarnessManageAgent) { a.Id = NewId() }, func(a *HarnessManageAgent) { a.Run = NewId() }, func(a *HarnessManageAgent) { a.Name = "other" },
+		func(a *HarnessManageAgent) { a.Id = Id{} }, func(a *HarnessManageAgent) { a.Run = NewId() }, func(a *HarnessManageAgent) { a.Name = "other" },
 		func(a *HarnessManageAgent) { a.Parent = &a.Id }, func(a *HarnessManageAgent) { a.Model = "changed" },
 	} {
 		other := agent
@@ -46,6 +46,36 @@ func TestImportTalkUsesExactSession(t *testing.T) {
 		if proof.observed(list) {
 			t.Fatal("accepted a duplicate binding")
 		}
+	}
+}
+
+// The roster's row has the id of the agent's card, which is never the running agent's. The session it opens has the
+// running agent's, and is held to it.
+func TestImportTalkFindsTheAgentByItsCard(t *testing.T) {
+	device, cardId, runId := NewId(), NewId(), NewId()
+	proof := &programImportAttachment{binding: programImportBinding{EnclaveId: NewId(), Incarnation: 1, AgentId: NewId()},
+		target: RemoteHarnessTarget{Name: "enclave:sample"}, request: ProgramImportTalk{Input: "sample"}, session: runId, model: "reviewed"}
+	read := &AgentRead{
+		Card: &AgentCardView{AgentCardRead: &AgentCardRead{Card: &AgentCard{Name: "sample", AgentId: cardId, SidecarId: device, Model: "reviewed"},
+			WriterSidecarId: device}},
+		Status: &AgentStatusRead{Status: &AgentStatus{State: AgentStateIdle, RunId: runId}, WriterSidecarId: device, State: AgentStateIdle},
+	}
+	rows := sshDeviceAgentRows([]*AgentRead{read}, device)
+	if len(rows) != 1 || rows[0].Id != cardId || rows[0].Id == proof.binding.AgentId {
+		t.Fatalf("the roster lists %+v", rows)
+	}
+	list := &RemoteHarnessList{Harnesses: []*RemoteHarnessListEntry{{
+		RemoteHarnessView: RemoteHarnessView{Id: proof.target.Name, State: "running", Kind: "enclave", Reach: "allowed"}, Agents: rows}}}
+	if !proof.observed(list) {
+		t.Fatal("the import's own agent is not found by its card")
+	}
+	opened := rows[0]
+	if proof.matches(opened) {
+		t.Fatal("an opened session of another agent than the import's is accepted")
+	}
+	opened.Id = proof.binding.AgentId
+	if !proof.matches(opened) {
+		t.Fatal("the import's own session is refused")
 	}
 }
 

@@ -5,6 +5,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"runtime"
@@ -125,6 +126,84 @@ func TestRecordReaderLocalInlineRetry(t *testing.T) {
 				t.Fatalf("%s: note %d changed after source close", mode, i+1)
 			}
 		}
+	}
+}
+
+// Streams that give one push a part, and end with fault, where one is set, before the second.
+type testPartedStreams struct {
+	testRecordBodySink
+	world  *testRecordBodyWorld
+	slots  []*RecordSlot
+	pushes []*RecordStreamVersion
+	fault  error
+	asked  []uint64
+}
+
+func (self *testPartedStreams) Streams(ctx context.Context, repoId Id) ([]*RecordStreamHead, error) {
+	return []*RecordStreamHead{{SidecarId: self.world.writerId, Version: uint64(len(self.pushes))}}, nil
+}
+
+func (self *testPartedStreams) readStreamParts(ctx context.Context, repoId Id, writerId Id, after uint64, visit func(versions []*RecordStreamVersion) (bool, error)) error {
+	self.asked = append(self.asked, after)
+	for n := after; n < uint64(len(self.pushes)); n += 1 {
+		if n == 1 && self.fault != nil {
+			return self.fault
+		}
+		if stop, err := visit(self.pushes[n : n+1]); err != nil || stop {
+			return err
+		}
+	}
+	return nil
+}
+
+func (self *testPartedStreams) ReadSlot(ctx context.Context, repoId Id, slotId Id) (*RecordSlot, error) {
+	for _, slot := range self.slots {
+		if slot.SlotId == slotId {
+			return slot, nil
+		}
+	}
+	return nil, ErrRecordStreamsUnavailable
+}
+
+// A sync canceled inside a stream keeps the pushes it verified, without calling the log read, and the next one asks for
+// what comes after them.
+func TestRecordReaderCanceledSyncGoesOnFromWhatItVerified(t *testing.T) {
+	world := newTestRecordBodyWorld()
+	logId := world.auth.logId
+	host, reader, _ := testPinSession(t, logId)
+	t.Cleanup(host.Close)
+	world.writerId = reader.sidecarId
+	world.auth.writerId = world.writerId
+	streams := &testPartedStreams{world: world, fault: context.Canceled}
+	env := testRecordSealEnv(t, world.writerId, world.key, slices.Concat(testRecordSealedFixture().randoms...))
+	for i, text := range []string{"first", "second"} {
+		note, err := RecordSeal(env, testRecordNoteArgs(logId, text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		slot := &RecordSlot{SlotId: NewEvsSlotId(), Rows: []*RecordSlotRow{note.SlotRow(0)}}
+		streams.slots = append(streams.slots, slot)
+		streams.pushes = append(streams.pushes, &RecordStreamVersion{
+			Version: uint64(i + 1), SlotId: slot.SlotId, AuthPin: world.auth.Pin(), TimeMillis: 1762387200000,
+			Entries: []*RecordStreamEntry{{Path: fmt.Sprintf("e/0/0/%d", i+1), Entry: BlobOf(note.EntryBytes(&slot.SlotId, 0))}},
+		})
+	}
+	record, err := host.Record()
+	if err != nil {
+		t.Fatal(err)
+	}
+	record.Bind(streams, func() RecordAuthView { return world.auth })
+	err = reader.Sync(t.Context(), logId)
+	log := reader.readLog(logId)
+	if !errors.Is(err, context.Canceled) || log.complete || log.streamVersions[world.writerId] != 1 || len(reader.Entries(logId)) != 1 {
+		t.Fatalf("a canceled sync holds %d entries through %d, complete %t: %v", len(reader.Entries(logId)), log.streamVersions[world.writerId], log.complete, err)
+	}
+	streams.fault = nil
+	if err := reader.Sync(t.Context(), logId); err != nil || !log.complete || len(reader.Entries(logId)) != 2 {
+		t.Fatalf("the next sync holds %d entries, complete %t: %v", len(reader.Entries(logId)), log.complete, err)
+	}
+	if !slices.Equal(streams.asked, []uint64{0, 1}) {
+		t.Fatalf("the syncs read on after %v", streams.asked)
 	}
 }
 

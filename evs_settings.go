@@ -217,7 +217,8 @@ type EvsSettings struct {
 	// The format's bound on the epochs one read names a path in (EvsFormatSettings.ReadPathMaxEpochCount), which a
 	// read keeps to whatever ReadEpochCount says.
 	ReadPathMaxEpochCount int
-	// The verified listings a client keeps in memory for lookups, by ref, directory and head version: 256.
+	// The verified listings a client keeps in memory for lookups and searches, by ref, directory and head version, a
+	// search visiting every directory of a repo: 2,048.
 	ListingCacheCount int
 	// The checked provenances of pushes a client keeps in memory, by ref and statement, so that opening many files of
 	// one push reads its record once: 1,024.
@@ -225,6 +226,11 @@ type EvsSettings struct {
 	// The checked file versions a client keeps in memory, each ref's at its newest head searched, so that the searches
 	// of one run ask evs once which files an index still speaks for: 65,536.
 	FileVersionCacheCount int
+	// The merged indexes a client keeps in memory, each ref's at its newest head searched, so that a run's next search
+	// reads no shard again, nor any at all once the store is out of reach: 32 MiB of them, each for an hour after its
+	// last search.
+	SearchIndexCacheByteCount int64
+	SearchIndexKeepTimeout    time.Duration
 	// The memory a client gives to what it holds for a person's looks at their repos (evs_look.go), all repos
 	// together: 8 MiB. A look past it asks evs, as any other read does.
 	LookHeldByteCount int64
@@ -363,6 +369,9 @@ type EvsSettings struct {
 	// Retries from a fresh head when a versionless file is replaced during ReadHead or an index changes during
 	// IndexStatus. Default 3. Zero leaves each read with one attempt.
 	ReadReplacedRestartCount int
+	// The most bytes of a segment between two records small files read together lie in that are asked for with them,
+	// 64 KiB, evs's own block of a segment. Non-positive asks for each apart.
+	ReadJoinGapByteCount int64
 	// How many times a read whose head another read of the same client raised the pin past while it was in flight,
 	// and which the pin store cannot place on the pinned history, is read again, fresh, before it answers
 	// ErrEvsReadStale: 4. Each read again asks at the pin then, which only a further overlapping raise passes again.
@@ -423,6 +432,9 @@ type EvsSettings struct {
 	// cuts, 256, both as mail's erasures read them (MailEraseSettings).
 	FileEraseTextGrowthFactor int
 	FileEraseDocumentMaxCount int
+	// How long a file erasure waits to know which storage format its network admits, which a device just back online does
+	// not yet: 30 s.
+	FileEraseGateWaitTimeout time.Duration
 	// Between tries of a file erasure this device has not finished (evs_file_erase_journal.go), a CUT's that a ref's full
 	// erasure set made wait among them: 10 min, doubling after each that fails to 6 h, so one that keeps failing files
 	// at most four of a day's dry runs. 0 runs none by itself.
@@ -561,7 +573,7 @@ func DefaultEvsSettings() *EvsSettings {
 		PathEpochDueWait:         10 * time.Second,
 		EpochFreshFor:            5 * time.Second,
 		ReadEpochCount:           8,
-		ListingCacheCount:        256,
+		ListingCacheCount:        2048,
 		ProvenanceCacheCount:     1024,
 		FileVersionCacheCount:    65536,
 		LookHeldByteCount:        8 * 1024 * 1024,
@@ -571,6 +583,8 @@ func DefaultEvsSettings() *EvsSettings {
 		EpochOverdueAfter:        time.Hour,
 		ReadEpochRoundCount:      8,
 
+		SearchIndexCacheByteCount:      32 << 20,
+		SearchIndexKeepTimeout:         time.Hour,
 		ReadPathMaxEpochCount:          DefaultEvsFormatSettings().ReadPathMaxEpochCount,
 		EpochOverdueAlarmInterval:      24 * time.Hour,
 		PathEpochMaxSourceCount:        DefaultEvsFormatSettings().PathEpochMaxSourceCount,
@@ -615,6 +629,7 @@ func DefaultEvsSettings() *EvsSettings {
 		LookupVersionCount:             10000,
 		MaxFormat:                      2,
 		ReadReplacedRestartCount:       3,
+		ReadJoinGapByteCount:           64 * 1024,
 		ReadStaleRetryCount:            4,
 		PinChainCount:                  1024,
 		AuthPinWaitTimeout:             DefaultConfigClientSettings().FollowTimeout,
@@ -637,6 +652,7 @@ func DefaultEvsSettings() *EvsSettings {
 		FileErasePreviewKeepCount:      16,
 		FileEraseTextGrowthFactor:      4,
 		FileEraseDocumentMaxCount:      256,
+		FileEraseGateWaitTimeout:       30 * time.Second,
 		FileEraseRetryInterval:         10 * time.Minute,
 		FileEraseRetryMaxWait:          6 * time.Hour,
 		HolderStatementCount:           512,

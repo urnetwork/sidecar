@@ -250,6 +250,21 @@ type mailStoreMoves interface {
 	listMoves(ctx context.Context, directory string, since *evsHeadMark, own func(version uint64) bool) (names []string, moved func(path string) bool, mark *evsHeadMark, err error)
 }
 
+// What a store gives a reader of hundreds of small files (mail_imap_session.go's FETCH). A store without it, an
+// in-memory one, has each read by itself.
+type mailStoreTogether interface {
+	// A reader of the store's small files, which the caller closes.
+	together() mailTogether
+}
+
+// Reads of small files, one after another. Not for concurrent use.
+type mailTogether interface {
+	// ReadBlob for each of paths, in as few requests as the store takes: nil for one ReadBlob is to be asked for, which
+	// gives its content or its error. The caller closes what it is given.
+	read(ctx context.Context, paths []string, maxByteCount int64) []*Blob
+	close()
+}
+
 // store's List with what moved since a mark: its own answer where it has one, else that everything did.
 func mailStoreListMoves(ctx context.Context, store mailStore, directory string, since *evsHeadMark, own func(version uint64) bool) ([]string, func(path string) bool, *evsHeadMark, error) {
 	if moves, ok := store.(mailStoreMoves); ok {
@@ -478,6 +493,58 @@ func (self *mailEvsStore) readBlob(ctx context.Context, path string, maxByteCoun
 		return nil, 0, err
 	}
 	return content, info.Version, nil
+}
+
+// See mailStoreTogether: the outbox's queued changes as ReadBlob gives them, the rest by evsTogether.
+type mailEvsTogether struct {
+	*evsTogether
+	store *mailEvsStore
+}
+
+// Reads of small files of this store, the outbox's queued changes among them.
+func (self *mailEvsStore) together() mailTogether {
+	return &mailEvsTogether{evsTogether: self.repo.together(self.refName), store: self}
+}
+
+// The files at paths, nil for one to read alone.
+func (self *mailEvsTogether) read(ctx context.Context, paths []string, maxByteCount int64) []*Blob {
+	blobs := make([]*Blob, len(paths))
+	asked := make([]int, 0, len(paths))
+	for index, path := range paths {
+		if _, _, segment := parseMailIndexPath(path); segment {
+			continue
+		}
+		if self.store.outbox {
+			content, _, queued, err := self.store.readQueued(path, maxByteCount)
+			if queued {
+				if err == nil {
+					blobs[index] = content
+				}
+				continue
+			}
+		}
+		asked = append(asked, index)
+	}
+	for indexes := range slices.Chunk(asked, DefaultEvsFormatSettings().ReadMaxPathCount) {
+		names := make([]string, len(indexes))
+		for at, index := range indexes {
+			names[at] = paths[index]
+		}
+		if err := self.evsTogether.read(ctx, names, max(maxByteCount, 0), func(at int, release func(out io.Writer) (*EvsFileInfo, error)) {
+			content, err := writeBlob(self.repo.client.args.Store, self.repo.client.newBlobBudget(), func(writer *BlobWriter) error {
+				writer.SetLimit(max(maxByteCount, 0))
+				_, err := release(writer)
+				return err
+			})
+			if err == nil {
+				blobs[indexes[at]] = content
+			}
+		}); err != nil {
+			// ReadBlob says what is wrong, for each path it is wrong for
+			break
+		}
+	}
+	return blobs
 }
 
 // The signed erasure notes for readers that serve messages or cached list entries.

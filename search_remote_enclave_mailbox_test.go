@@ -5,6 +5,7 @@
 package sidecar
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -120,5 +121,76 @@ func TestIndexerMailboxSearchRemoteView(t *testing.T) {
 	}
 	if source.syncsMail(withdrawn, acl, world.mailbox, now) {
 		t.Fatal("the index outlived the seat")
+	}
+}
+
+// The network's indexer enclave follows and leases the index of the mailbox its owner let it into, whose main ref it has
+// never read: it has no mail client there to pin the ref. It follows none before the owner's yes and none after the
+// owner took it back.
+func TestMemberSearchFollowsTheMailboxAnIndexerIsLetInto(t *testing.T) {
+	world := newTestIndexerGrantWorld(t)
+	keys, generations := gkmTestLadder(t, newGkmTestSigner("mailbox"))
+	refKey, err := NewEvsRefKey(keys[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	mainRefId, err := EvsRefId(refKey, EvsMainRefName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := (&gkmHeldGeneration{generation: generations[0], key: keys[0]}).encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	syncWorld, policy := newTestSyncWorld(t, false), newTestEngineWorld(t, nil).policy
+	leased := []Id{}
+	sourceOf := func(device testConfigDevice) *memberSearchSource {
+		source, _ := newTestMemberReposOf(t, world.net.testConfigNet, device, testConfigId("directory repo"))
+		running := source.host.running
+		running.clock = world.grant.Clock
+		if err := running.instance.secrets(world.net.networkId, gkmUpkeepSecretsNamespace).Put(gkmGenerationRecordName(world.mailbox, 1), held); err != nil {
+			t.Fatal(err)
+		}
+		source.evs = newEvsTestClient(t, nil, newEvsTestStore(t)).client
+		source.evs.args.NetworkId = world.net.networkId
+		source.syncer, source.policy = syncWorld.sync, policy
+		source.lease = func(repoId Id, ref *SearchScopeRef) *memberSearchLease {
+			leased = append(leased, repoId, ref.indexId())
+			return &memberSearchLease{cancel: func() {}}
+		}
+		return source
+	}
+	follows := func(source *memberSearchSource) bool {
+		t.Helper()
+		if _, err := source.Repos(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		return len(syncWorld.sync.followedRefs(&world.mailbox)) != 0
+	}
+	guest := sourceOf(world.net.incarnation("search indexer"))
+	if follows(guest) {
+		t.Fatal("the indexer follows a mailbox nobody let it into")
+	}
+	plan := testIndexerSeat(t, world)
+	if plan.SidecarId != guest.record.writer.sidecarId {
+		t.Fatalf("the seat is %s's, not the indexer's", plan.SidecarId)
+	}
+	for range 2 {
+		if !follows(guest) {
+			t.Fatal("the indexer follows no index of the mailbox it was let into")
+		}
+	}
+	if !slices.Equal(leased, []Id{world.mailbox, mainRefId}) || syncWorld.sync.refs[[2]Id{world.mailbox, mainRefId}] == nil {
+		t.Fatalf("leased %v, want the main ref %s once", leased, mainRefId)
+	}
+	if err := world.grant.Revoke(t.Context(), plan.Consent, testMemberConfigConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	if follows(guest) {
+		t.Fatal("the indexer follows the mailbox past its withdrawal")
+	}
+	// a member's own device pins the ref as it reads the member's mail, and until then follows nothing
+	if follows(sourceOf(world.net.sponsorDevice)) {
+		t.Fatal("a device that is no indexer follows a mailbox whose mail it has not read")
 	}
 }

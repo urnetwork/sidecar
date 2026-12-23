@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"sync/atomic"
 
 	"google.golang.org/protobuf/proto"
@@ -162,6 +163,10 @@ func (self *harnessChildGrant) prepare(ctx context.Context) error {
 	outcome, err := self.parent.run.Authorize(ctx, &HarnessAuthorizeRequest{Kind: SidecarActionTaintedSend, Action: self.action, PolicyRisk: SidecarRiskNormal,
 		AgentAskedRisk: SidecarRiskNormal, Uses: 1, Effect: self})
 	if err != nil || outcome == nil || outcome.State != ApprovalOutcomeDone || outcome.Err != nil || !self.released.Load() || !self.current(ctx) {
+		if ctx.Err() == nil && !self.current(ctx) {
+			// for this device's log: an approval holds for the enclave and the configuration its card was made at
+			return fmt.Errorf("%w: the enclave or the network's configuration changed while a person decided", ErrHarnessRpcRefused)
+		}
 		return ErrHarnessRpcRefused
 	}
 	return ctx.Err()

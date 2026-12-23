@@ -19,26 +19,28 @@ import (
 // Ready says that a template's draft is marked ready once CI passes on NewHead
 // (§41.12), and an import's never is.
 type programPullProposal struct {
-	CommitMessages []string      `json:"commit_messages,omitempty"`
-	ImportEntry    string        `json:"import_entry,omitempty"`
-	ImportName     string        `json:"import_name,omitempty"`
-	Request        Id            `json:"request"`
-	Program        Id            `json:"program"`
-	Run            Id            `json:"run"`
-	Connection     Id            `json:"connection"`
-	Repository     string        `json:"repository"`
-	Target         string        `json:"target"`
-	Base           string        `json:"base"`
-	Branch         string        `json:"branch"`
-	OldHead        string        `json:"old_head,omitempty"`
-	NewHead        string        `json:"new_head"`
-	Pull           string        `json:"pull,omitempty"`
-	Commits        []string      `json:"commits"`
-	Files          []string      `json:"files"`
-	Title          string        `json:"title"`
-	Body           string        `json:"body"`
-	Ready          bool          `json:"ready,omitempty"`
-	Action         ProgramSha256 `json:"action"`
+	CommitMessages []string `json:"commit_messages,omitempty"`
+	ImportEntry    string   `json:"import_entry,omitempty"`
+	ImportName     string   `json:"import_name,omitempty"`
+	Request        Id       `json:"request"`
+	Program        Id       `json:"program"`
+	Run            Id       `json:"run"`
+	Connection     Id       `json:"connection"`
+	Repository     string   `json:"repository"`
+	// An import's repository in the person's store, <network>/id:<repo_id>, "" for a template's.
+	Store   string        `json:"store,omitempty"`
+	Target  string        `json:"target"`
+	Base    string        `json:"base"`
+	Branch  string        `json:"branch"`
+	OldHead string        `json:"old_head,omitempty"`
+	NewHead string        `json:"new_head"`
+	Pull    string        `json:"pull,omitempty"`
+	Commits []string      `json:"commits"`
+	Files   []string      `json:"files"`
+	Title   string        `json:"title"`
+	Body    string        `json:"body"`
+	Ready   bool          `json:"ready,omitempty"`
+	Action  ProgramSha256 `json:"action"`
 }
 
 // The signed host reader supplies the current admission, private ownership of
@@ -187,6 +189,16 @@ func (self programPullProposal) canonical(view *programPullView, secrets SafetyS
 // Freeze both effects for a trusted review. A bare service action can never
 // substitute for the separate local digest of the entire branch proposal.
 func (self programPullProposal) review(ctx context.Context, host programPullHost, secrets SafetySecretMatcher) (*programPullReview, error) {
+	return self.examine(ctx, host, secrets, false)
+}
+
+// The review of a proposal whose delivery may have begun: its host may have the branch by now, or the pull request too.
+func (self programPullProposal) resume(ctx context.Context, host programPullHost, secrets SafetySecretMatcher) (*programPullReview, error) {
+	return self.examine(ctx, host, secrets, true)
+}
+
+// Checks the whole proposal against the host's repository. With begun, a delivery of it may have started there.
+func (self programPullProposal) examine(ctx context.Context, host programPullHost, secrets SafetySecretMatcher, begun bool) (*programPullReview, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -206,7 +218,7 @@ func (self programPullProposal) review(ctx context.Context, host programPullHost
 	if err != nil {
 		return nil, err
 	}
-	if view == nil || view.Pushed || view.Sent {
+	if view == nil || !begun && (view.Pushed || view.Sent) {
 		return nil, errProgramPullParked
 	}
 	return self.freeze(view, secrets)

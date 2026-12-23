@@ -5,7 +5,9 @@
 //	the member's own  a consented device follows its member's mailbox already, and each publication ends with a write
 //	                  there, so its hint is the set's hint
 //	shared            a receiver that an EvsShare admits follows no mailbox. evs hints only who holds a lease, so it
-//	                  leases each set it may read. A lease evs refused is asked for again after RetryInterval
+//	                  leases each set it may read. A share reaches its log a moment before the repo's key reaches it,
+//	                  so a lease it could not have is asked for again after LeaseRetryMinInterval, twice as long each
+//	                  time to RetryInterval
 //	a new share       the verified log brings it, and with it the next pass, which leases the set and reads it
 //
 // The leases and the log's callback last while the receiver runs. The component's goroutine alone uses them.
@@ -33,9 +35,21 @@ type mailBlockWatches struct {
 	// Each shared set's lease, by repo: what ends it. They stand at evs, which a storage join replaces.
 	leases map[Id]func()
 	evs    *EvsClient
+	// How long the last pass that could not lease every set waited to ask again, zero once each has its lease.
+	retryWait time.Duration
 	// The verified log the callback stands on, and what removes it.
 	authority     *ConfigAuthority
 	removeEntries func()
+}
+
+// How long the next pass waits after one that leased every set, or did not: none, or longer than the last did.
+func (self *mailBlockWatches) retry(settings *MailBlockSettings, leased bool) time.Duration {
+	if leased {
+		self.retryWait = 0
+	} else {
+		self.retryWait = min(max(2*self.retryWait, settings.LeaseRetryMinInterval), settings.RetryInterval)
+	}
+	return self.retryWait
 }
 
 // The secret repos of members with a mailbox that this device may read at now.

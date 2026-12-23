@@ -83,6 +83,22 @@ func (self *RecordEvsStreams) savedWalk(key recordStreamKey) *recordStreamWalk {
 	return self.streamKeyWalks[key]
 }
 
+// The walk that ends at through, a version of head's statements, where walk is the one that reached head on from the
+// saved replay's or from C_0.
+func recordStreamWalkThrough(head *EvsVerifiedHead, saved *recordStreamReplay, walk *recordStreamWalk, through uint64) *recordStreamWalk {
+	var start *recordStreamWalk
+	if 0 < head.FromVersion && saved != nil {
+		start = saved.walk
+	}
+	part := &EvsVerifiedHead{RepoId: head.RepoId, RefId: head.RefId, Version: through, ask: head.ask}
+	for _, statement := range head.Statements {
+		if statement.Version <= through {
+			part.Statements = append(part.Statements, statement)
+		}
+	}
+	return newRecordStreamWalk(part, start, walk.boundary)
+}
+
 // Keeps walk as the stream key's newest, dropping the stream walked least recently past StreamReplayCount. One of a
 // head another read passed meanwhile is not kept over that read's.
 func (self *RecordEvsStreams) keepStreamWalk(key recordStreamKey, walk *recordStreamWalk) {

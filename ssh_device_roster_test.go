@@ -108,8 +108,8 @@ func TestSshDeviceProbeTellsACauseOnce(t *testing.T) {
 		cause  string
 		told   bool
 	}{
-		{laptop, "", false}, {laptop, "no route", true}, {laptop, "no route", false}, {phone, "no route", true},
-		{laptop, "refused", true}, {laptop, "", false}, {laptop, "refused", true}, {phone, "no route", false},
+		{device: laptop, cause: "", told: false}, {device: laptop, cause: "no route", told: true}, {device: laptop, cause: "no route", told: false}, {device: phone, cause: "no route", told: true},
+		{device: laptop, cause: "refused", told: true}, {device: laptop, cause: "", told: false}, {device: laptop, cause: "refused", told: true}, {device: phone, cause: "no route", told: false},
 	} {
 		if told := probes.newCause(step.device, step.cause); told != step.told {
 			t.Errorf("step %d, the cause %q: told %t", i, step.cause, told)

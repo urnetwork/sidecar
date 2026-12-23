@@ -272,6 +272,7 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				TeamRecordSearchableDays: 90,
 				// RECORD.md section 18
 				DepositInterval:            5 * time.Minute,
+				AnswerRetryInterval:        15 * time.Second,
 				DepositByteCount:           1024 * 1024,
 				ReadBodyByteCount:          1024 * 1024,
 				ReadBodyWholeByteCount:     2 * 1024 * 1024,

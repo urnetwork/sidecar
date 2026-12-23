@@ -107,6 +107,7 @@ func (self *CaseClose) ScanPrivacy(name string, capture *PrivacyCapture, setting
 			}
 			reading.Looked(string(class), report.ClassItemCounts[class])
 		}
+		reading.Note("read", fmt.Sprintf("%d MB, and %d MB more that were read before", report.ReadByteCount>>20, report.RepeatedByteCount>>20))
 		for class, count := range report.ClassItemCounts {
 			if !slices.Contains(settings.Classes, class) {
 				reading.Note(string(class), fmt.Sprint(count))

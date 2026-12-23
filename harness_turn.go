@@ -413,8 +413,11 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 		self.harness.log.Warningf("[harness]the turn's entries did not leave: %v", err)
 	}
 	self.keepProgramWork(ctx)
-	if self.parent != nil && (end.stopReason == HarnessStopEnded || self.step != nil && end.stopReason != HarnessStopBackgrounded) {
-		if err := self.tellParent(cut); err != nil && !errors.Is(err, ErrHarnessAgentClosed) {
+	if self.parent != nil && end.stopReason != HarnessStopBackgrounded {
+		spoke := slices.ContainsFunc(newMessages, func(message *HarnessPiMessage) bool {
+			return message.Role() == HarnessPiRoleAssistant
+		})
+		if err := self.tellParent(cut, spoke); err != nil && !errors.Is(err, ErrHarnessAgentClosed) {
 			self.harness.log.Warningf("[harness]child answer withheld: %v", err)
 		}
 	}
@@ -1298,8 +1301,12 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 		stopReason := stream.finalStopReason(failure, failure.Code == InferErrorCanceled && ctx.Err() != nil, hasTools)
 		partial := stream.message(stopReason, failure.Error())
 		partial.object.set(harnessResponseUsageMember, response)
-		// the failed call's partial output is kept beside the leaf, off the context's path
-		self.journalAside(partial)
+		if receipt != nil {
+			receipt.cut = true
+		}
+		// the failed call's partial output is kept beside the leaf, off the context's path, and is what its signed call
+		// names as written (§6.8)
+		self.journalAside(partial, receipt)
 		if stream.started {
 			self.emitCallEnd(partial, resolution.Entry.Kind, receipt)
 		} else if receipt != nil && stream.actualUsage != nil {
@@ -1361,7 +1368,7 @@ func (self *harnessAgent) emitCallEnd(message *HarnessPiMessage, kind InferCatal
 }
 
 // Journals a failed call's partial message beside the leaf, leaving the leaf where it was.
-func (self *harnessAgent) journalAside(message *HarnessPiMessage) {
+func (self *harnessAgent) journalAside(message *HarnessPiMessage, receipt *harnessTurnReceipt) {
 	leaf := func() string {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -1373,7 +1380,12 @@ func (self *harnessAgent) journalAside(message *HarnessPiMessage) {
 		marks = harnessMarkAll
 	}
 	node := &HarnessJournalNode{names: self.workspaceNames(), session: self.name, RunId: self.run.Id(), AgentId: self.id, Entry: entry, Tainted: self.run.Tainted(), Marks: marks}
-	if err := self.harness.journal.Journal(context.Background(), node); err != nil {
+	// a stopped call's context has ended, and its output is kept all the same
+	ctx := context.Background()
+	if receipt != nil {
+		ctx = context.WithValue(ctx, harnessTurnAppendKey{}, receipt)
+	}
+	if err := self.harness.journal.Journal(ctx, node); err != nil {
 		self.harness.log.Warningf("[harness]a failed call's output did not journal: %v", err)
 	}
 }

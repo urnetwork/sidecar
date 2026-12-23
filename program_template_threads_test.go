@@ -334,9 +334,9 @@ func TestTemplateOwnersYesIsTheirWordToRemove(t *testing.T) {
 		name, text, answer string
 		said               bool
 	}{
-		{"her yes", remove, templateAnswerYes, true},
-		{"her no", remove, templateAnswerNo, false},
-		{"a yes that it is used", entered.question("deadcode"), templateAnswerYes, false},
+		{name: "her yes", text: remove, answer: templateAnswerYes, said: true},
+		{name: "her no", text: remove, answer: templateAnswerNo, said: false},
+		{name: "a yes that it is used", text: entered.question("deadcode"), answer: templateAnswerYes, said: false},
 	} {
 		clock := newTemplateTestDelivery(t).clock
 		store, log := newThreadTestStore(clock)

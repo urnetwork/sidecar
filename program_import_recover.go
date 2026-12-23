@@ -21,6 +21,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The enclaves a device made for imports, as its own rooms keep them. A source without it leaves nothing to take up.
@@ -154,10 +156,15 @@ func stopImportRoom(ctx context.Context, lifecycle *EnclaveLifecycle, enclaveId 
 		if err != nil {
 			return err
 		}
-		if !card.Running && !card.CanStop {
+		switch card.view.GetState() {
+		case protocol.EnclaveState_ENCLAVE_STATE_STOPPING, protocol.EnclaveState_ENCLAVE_STATE_STOPPED,
+			protocol.EnclaveState_ENCLAVE_STATE_FAILED, protocol.EnclaveState_ENCLAVE_STATE_DELETING, protocol.EnclaveState_ENCLAVE_STATE_DELETED:
 			return nil
+		case protocol.EnclaveState_ENCLAVE_STATE_RUNNING:
+			return lifecycle.stopReviewed(ctx, card.Target, card, EnclaveStopRecord{Cause: EnclaveStopPerson}, nil)
 		}
-		return lifecycle.stopReviewed(ctx, card.Target, card, EnclaveStopRecord{Cause: EnclaveStopPerson}, nil)
+		// it may still come up, so a later look asks again
+		return ErrProgramImportUnavailable
 	} else if !errors.Is(err, ErrEnclaveSettingsUnavailable) {
 		return err
 	}
@@ -234,6 +241,8 @@ func (self *programImportOwner) recoverImports(ctx context.Context, items []*Pro
 	return errors.Join(append(failures, self.settleSetups(items))...)
 }
 
+// Settles one enclave by what was left of its import: a setup cut off is undone, one its record names gets its receipt
+// again, and one no record names is stopped.
 func (self *programImportOwner) recoverRoom(ctx context.Context, rooms programImportKeptRooms, items []*ProgramImportProgress, record *programImportRoomRecord, left programImportLeft) error {
 	switch left {
 	case programImportLeftSetup:
@@ -370,6 +379,7 @@ func (self *programImportLiveRegistry) halted(enclaveId Id) bool {
 	return self.haltedEnclaveIds[enclaveId]
 }
 
+// Notes that this process stopped an enclave no signed record names.
 func (self *programImportLiveRegistry) halt(enclaveId Id) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

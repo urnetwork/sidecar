@@ -187,7 +187,11 @@ func TestCloudAwsDaemonCreateThroughTheConsole(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, secret := range []string{"ASIA", "ur-authkey-", "secretAccessKey", "sessionToken"} {
+	issued := aws.IssuedSecrets()
+	if len(issued) != 2*sessions || slices.Contains(issued, "") {
+		t.Fatalf("%d sessions gave %d secrets", sessions, len(issued))
+	}
+	for _, secret := range append(issued, "ASIA", "ur-authkey-", "secretAccessKey", "sessionToken") {
 		if strings.Contains(string(encoded), secret) {
 			t.Errorf("a reply holds %q", secret)
 		}

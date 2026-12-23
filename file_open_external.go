@@ -165,6 +165,7 @@ func (self *Sidecar) fileExternal(ctx context.Context, id string, finished bool)
 	} else {
 		defer session.setHold(false)
 		editor.external = false
+		self.editors().openIn(editor, "", nil)
 	}
 	revision, err := target.external(ctx, session.base, finished)
 	var observed *fileObservedWrite

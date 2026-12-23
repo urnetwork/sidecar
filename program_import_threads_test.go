@@ -3,6 +3,8 @@
 package sidecar
 
 import (
+	"context"
+	"maps"
 	"testing"
 )
 
@@ -82,4 +84,67 @@ func TestProgramImportThreads(t *testing.T) {
 	if thread = counted()[other]; thread == nil || thread.Where.PullRequest != "8" {
 		t.Fatalf("a dropped branch's pull request: %+v", thread)
 	}
+
+	// the import's page has each once, the newest first, and no other import's
+	file("ur/"+ref.Name+"-two/limits", branch.Tip)
+	if _, err := store.Close(ctx, first.Thread.Id, ThreadStateFinished, &ThreadClose{By: ThreadCloserPerson, Evidence: ThreadEvidenceMergedPullRequest, AtMillis: 2}, RecordSourceApprover); err != nil {
+		t.Fatal(err)
+	}
+	third := "ur/" + ref.Name + "/third"
+	file(third, branch.Tip)
+	drop.AtMillis = 3
+	if _, err := store.Close(ctx, file("ur/"+ref.Name+"/dropped", branch.Tip).Thread.Id, ThreadStateDropped, drop, RecordSourceApprover); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := listImportBranches(ctx, store, ref.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byBranch := map[string]ProgramImportBranchRow{}
+	for _, row := range rows {
+		byBranch[row.Branch] = row
+	}
+	fetch := func(name string) string { return "git fetch ur://acme/api refs/heads/" + name }
+	if want := map[string]ProgramImportBranchRow{
+		branch.Branch: {Repository: "ur://acme/api", Branch: branch.Branch, PullRequest: "7", State: "finished"},
+		other:         {Repository: "ur://acme/api", Branch: other, PullRequest: "8", State: "open", Fetch: fetch(other)},
+		third:         {Repository: "ur://acme/api", Branch: third, State: "open", Fetch: fetch(third)},
+	}; len(rows) != len(want) || !maps.Equal(byBranch, want) {
+		t.Fatalf("the import's page lists %+v", rows)
+	}
+}
+
+// The branches are on the page of one import, a removed one's among them, and an unreachable vault hides nothing else.
+func TestProgramImportPageBranches(t *testing.T) {
+	p, _ := testProgramImportDefinition(t)
+	p.Import.Removed, p.Import.Enclave, p.Import.Snapshot = true, "", ""
+	host := &importBranchFixture{importRemovedFixture: &importRemovedFixture{importRunnerFixture: &importRunnerFixture{importFixture: testImportFixture(t)},
+		versions: []*ProgramVersion{{Program: p, EntryId: NewId(), Source: RecordSourceApprover}}}, asked: p.Import.Name}
+	settings := DefaultProgramSettings()
+	settings.ImportHost = host
+	for _, unread := range []error{nil, ErrThreadVaultUnavailable} {
+		host.err = unread
+		rows, err := settings.ShownPacks(t.Context(), p.Import.Name)
+		if err != nil || len(rows) != 1 || rows[0].Phase != "removed" || len(rows[0].Branches) != 1 || rows[0].Branches[0].Branch != "ur/x/y" || rows[0].BranchesUnread != (unread != nil) {
+			t.Errorf("with %v: %+v, %v", unread, rows, err)
+		}
+	}
+	host.asked = "no other name"
+	if _, err := settings.ShownPacks(t.Context(), ""); err != nil {
+		t.Errorf("the list of imports: %v", err)
+	}
+}
+
+// A removed import whose one branch stays.
+type importBranchFixture struct {
+	*importRemovedFixture
+	asked string
+	err   error
+}
+
+func (self *importBranchFixture) importBranches(_ context.Context, name string) ([]ProgramImportBranchRow, error) {
+	if name != self.asked {
+		return nil, ErrProgramImportChanged
+	}
+	return []ProgramImportBranchRow{{Repository: "ur://acme/api", Branch: "ur/x/y", State: "open"}}, self.err
 }

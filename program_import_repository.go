@@ -401,7 +401,8 @@ func (self *programImportStoreRepository) at(ctx context.Context, store *Connect
 	}
 	// a draft is asked for in the one dialect that has it, whose API is at its host's root (§41.12)
 	if strings.Contains(strings.TrimPrefix(found.api, serviceCallScheme), "/") || view.DefaultBranch == "" ||
-		GitCheckRefName(GitBranchPrefix+view.DefaultBranch) != nil {
+		// it is put into the host's paths and a command, where another name would mean something else
+		gitFetchCommand(gitRemoteScheme+self.name, view.DefaultBranch) == "" {
 		return nil, nil, nil
 	}
 	// the host may hold a commit of a fork's: the branch must start from its own default branch

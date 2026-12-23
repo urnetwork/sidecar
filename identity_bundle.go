@@ -47,6 +47,7 @@ import (
 // a person may still admit it.
 var ErrSidecarBundleRefused = errors.New("the network refused the auth key's admission: this device is enrolled, and waits for a person to admit it")
 
+// Lets a generation's start post a bundle's kept admission again.
 func init() {
 	repostBundleAdmission = (*Sidecar).repostAdmission
 }
@@ -308,6 +309,7 @@ type bundleLogReader struct {
 	settings *SidecarBundleSettings
 }
 
+// Asks api again, at growing intervals, while it does not answer; any answer, a refusal too, is passed on.
 func (self *bundleLogReader) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
 	for wait := self.settings.RetryInterval; ; wait = min(2*wait, self.settings.RetryMaxInterval) {
 		page, err := self.api.ReadConfigProjection(ctx, after)

@@ -134,6 +134,7 @@ var testMailMessageFields = map[string][]string{
 	"SmtpOutboxEntry": {
 		"1 bytes effect_key", "2 bytes message_sha256", "3 string sender", "4 repeated string recipients",
 		"5 uint32 flags", "6 repeated string tl4_domains", "7 uint64 create_time_ms", "8 uint64 approval_not_after",
+		"9 uint64 send_before_ms",
 	},
 	"MailOutcome": {
 		"1 string domain", "2 MailSendMode mode", "3 uint64 byte_count", "4 uint64 cap_byte_count",
