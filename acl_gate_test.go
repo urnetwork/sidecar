@@ -62,6 +62,8 @@ type aclGateTestSource struct {
 	started      chan struct{}
 	// rewrites what Entries answers
 	rewrite func(networkId Id, after *bridge.AuthPin, entries [][]byte) [][]byte
+	// where set, each Rows call reports here and answers once its ctx ended
+	rowsStarted chan struct{}
 }
 
 func newAclGateTestSource() *aclGateTestSource {
@@ -118,8 +120,13 @@ func (self *aclGateTestSource) Entries(ctx context.Context, networkId Id, after 
 
 func (self *aclGateTestSource) Rows(ctx context.Context, networkId Id, rowsSha256 []byte) ([]byte, error) {
 	self.stateLock.Lock()
-	rows := self.rows[networkId]
+	rows, started := self.rows[networkId], self.rowsStarted
 	self.stateLock.Unlock()
+	if started != nil {
+		started <- struct{}{}
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
 	if rows == nil {
 		return nil, ErrBlobNotFound
 	}
@@ -362,6 +369,41 @@ func TestAclGateRefusesAGapAndAForkWithAnAlarm(t *testing.T) {
 	cache.Changed(net.networkId)
 	if load := aclGateTestNextLoad(t, loads); load.err != nil || !proto.Equal(load.pin, net.log.Pin()) {
 		t.Errorf("the true run: %v", load.err)
+	}
+}
+
+// A base's rows whose read the gate's close or its time limit ended are a load that failed, never an alarm of a fork: a
+// store that stops while it reads would else report its own log as forked.
+func TestAclGateReadThatEndedIsNoFork(t *testing.T) {
+	net := newTestConfigNet(t)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_MEMBER_ADMIT, net.memberAdmitStatement("a"))
+	for _, c := range []struct {
+		name    string
+		timeout time.Duration
+		ended   error
+	}{
+		{name: "the gate closes", ended: context.Canceled},
+		{name: "the time limit", timeout: time.Millisecond, ended: context.DeadlineExceeded},
+	} {
+		source := newAclGateTestSource()
+		source.publish(net)
+		source.rowsStarted = make(chan struct{}, 1)
+		settings := DefaultAclGateSettings()
+		settings.LoadTimeout = c.timeout
+		cache, loads := newAclGateTestCache(t, source, newAclGateTestClock(), settings)
+		cache.Changed(net.networkId)
+		select {
+		case <-source.rowsStarted:
+		case load := <-loads:
+			t.Fatalf("%s: the load read no rows: %v", c.name, load.err)
+		}
+		if c.timeout == 0 {
+			cache.Close()
+		}
+		load := aclGateTestNextLoad(t, loads)
+		if stats := cache.Stats(); !errors.Is(load.err, c.ended) || !errors.Is(load.err, ErrConfigFork) || stats.AlarmCount != 0 || stats.LoadFailureCount != 1 {
+			t.Errorf("%s: %v, %+v", c.name, load.err, stats)
+		}
 	}
 }
 
