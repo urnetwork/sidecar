@@ -3929,6 +3929,7 @@ INDEX += [
     (1099, 'Does a send or a new address in a desktop app finish by itself once it is approved?', "Yes, where the person chose “Send when approved”. `ur daemon` holds the exact action for that app's session, under the rules a phone holds it under, and drops it when the app closes, at a restart, a sign-out or a lock."),
     (1100, 'Can a desktop app compare cloud regions and enclave offers?', "Yes. `ur daemon` measures and matches on the app's own device, with the checks a phone makes, and only when the person asks in the app: never at startup, on a list or for an agent."),
     (1101, 'Can a desktop app set up another device as the mail store?', "Yes. `ur daemon` checks the Owner, the paired receiver, the signer and the quorum, asks the receiver again at confirmation, and signs only with the person's presence evidence from the app."),
+    (1102, "May a desktop app show a saved login's password, and make a new one?", "Yes, with an unlock each time. `ur` hands over one password, code or notes at a time, for the login the person opened, once they unlocked the computer for a prompt that names it. On Linux a small helper of the packages, which runs as root and never sees a password, shows that prompt."),
     (1120, 'Where does an app open the view controller of a sidecar screen?', 'From the Sidecar, or from the Api where the screen also shows without one: the desktop apps and ur.io have no device. The controllers are in package sdk, one for all the apps, with their performance tests.'),
     (1121, 'How does an app show a long session?', "From a window with a bound in bytes. Older text is read from the session's record in EVS a page at a time, and new text shows as it arrives."),
     (1122, 'What does a phone say of moving its storage, and of its backup?', 'That it cannot move its storage yet, with no Move button; and nothing of a backup until its app has one and the system has confirmed it.'),
@@ -3999,6 +4000,7 @@ DATES.update({
     1099: '2026-12-23',
     1100: '2026-12-23',
     1101: '2026-12-23',
+    1102: '2026-12-23',
     **{_n: '2026-12-23' for _n in range(1120, 1129)}, 1136: '2026-12-23', 1137: '2026-12-23', 1138: '2026-12-23', 1139: '2026-12-23', 1140: '2026-12-23', 1141: '2026-12-23', 1142: '2026-12-23', 1143: '2026-12-23', 1144: '2026-12-23', 1145: '2026-12-23', 1146: '2026-12-23', 1147: '2026-12-23',
 })
 DECISION_SOURCES = {
