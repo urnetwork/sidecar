@@ -373,6 +373,11 @@ func (self *HarnessRun) Mark(ctx context.Context, marks HarnessMark) error {
 			return err
 		}
 	}
+	return self.persistMarks(ctx, marks)
+}
+
+// Writes marks whose crossing is decided into the run's file, which is not written again where it holds them.
+func (self *HarnessRun) persistMarks(ctx context.Context, marks HarnessMark) error {
 	for _, name := range marks.Names() {
 		if err := self.runs.Mark(ctx, self.runId, name); err != nil {
 			return fmt.Errorf("the run's %s mark did not persist: %w", name, err)

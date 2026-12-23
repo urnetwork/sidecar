@@ -242,6 +242,9 @@ func (self *harnessAgent) settleLaterItem(ctx context.Context, item *harnessLate
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
+	if private != nil && !errors.Is(private, ErrConnectionPrivateContainer) {
+		return false, private
+	}
 	if private == nil && item.done && self.deadlineSnapshot(self.harness.clock.Now()).Phase != "stop" {
 		var err error
 		if merged, err = self.openMerged(ctx, &item.copied); err != nil {
