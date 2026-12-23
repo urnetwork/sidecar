@@ -1,19 +1,24 @@
-// The daemon's update job (DESIGN-COMPUTE §45.8, §45.10; D-UPD-9, D-UPD-11; DESIGN §5.8): on a Linux release's daemon,
-// the person's daily check (cmd_update_daily.go) and the restart once `ur update` has put another release at ur's
-// stable path.
+// The daemon's update job (DESIGN-COMPUTE §45.8, §45.10; D-UPD-9, D-UPD-11; DESIGN §5.8): on a release's daemon, the
+// restart once another release is at ur's stable path, and on Linux the person's daily check (cmd_update_daily.go).
 //
 //	watch     at its start the daemon notes the stable path that names it, /usr/local/bin/ur for a script install or
 //	          /usr/bin/ur for a package's, and the file it resolves to then; where neither names it (a build from
 //	          source, another install, or a unit that names a release's folder) it watches none, so it never restarts
-//	          into a release its unit would not run
+//	          into a release its unit would not run. The URnetwork app's own ur (daemon_release.go) is watched where
+//	          the app's package or bundle puts it, on macOS and Windows too, and checks for no release of its own: the
+//	          app's update brings the next. On Windows the daemon runs from a copy of it (app_daemon_copy.go)
 //	idle      once the stable path names another file, the daemon restarts at its next idle minute: no session open,
 //	          so no harness session, git transfer or socket stream, and none for RestartIdleTimeout, no socket forward,
 //	          share or storage job (the root's Daemon.Quiet), no Harness run open and no model pull; and once
 //	          RestartTimeout, 24 h, has passed, whatever is open. A rollback before then is a change back, and nothing
 //	          restarts
-//	now       `ur update --restart now`'s time in the person's state, after this daemon started, restarts it at once
+//	removed   an auto-spawned daemon of the app's own ur ends at an idle minute once the app is no longer there
+//	now       `ur update --restart now`'s time in the person's state, or `ur app-daemon restart`'s for this instance,
+//	          after this daemon started, restarts it at once
 //	how       a unit-run daemon asks its unit to restart it (unit.go's unitRestartCommand), and where that cannot run it
-//	          ends with an error, which its unit's Restart=on-failure starts again; an auto-spawned daemon ends, and the
+//	          ends with an error, which its unit's Restart=on-failure, or launchd's KeepAlive, starts again. Windows'
+//	          logon task starts nothing again, so there a unit-run daemon restarts only when it is asked to, and the
+//	          one that asks runs its task (cmd_app_daemon.go); an auto-spawned daemon ends, and the
 //	          next ur that needs one spawns the new release; a daemon run by hand says once that it keeps its release
 //	          until it is restarted
 //
@@ -25,6 +30,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -42,6 +48,8 @@ type urDaemonUpdateArgs struct {
 	// The daemon runs from its unit (--unit), or was spawned by a ur (--auto-spawned); neither is a daemon run by hand.
 	Unit        bool
 	AutoSpawned bool
+	// The app's installed ur this daemon runs a copy of (--app-ur), empty for none.
+	AppUr string
 	// Whether the daemon has had its idle minute of quiet: the root's Daemon.Quiet with the host's runs and transfers.
 	Quiet func(quiet time.Duration) bool
 	// Ends the daemon, with err as its exit's error where it is not nil.
@@ -65,17 +73,21 @@ type urDaemonUpdate struct {
 	stableInfo os.FileInfo
 	// since when the stable path names another file, zero while it names this daemon's
 	changedAt time.Time
+	// an auto-spawned daemon of the app's own ur, which goes with the app, and since when that ur is gone
+	followsApp bool
+	removedAt  time.Time
+	// the person's daily check is this daemon's to run
+	daily bool
 	// the daemon has restarted, or said it keeps its release
 	restarted bool
 	// when the daily check needs its next step
 	dailyNext time.Time
 }
 
-// The job of a daemon of cli's, nil where there is none: a system other than Linux, or a build from source, which
-// compares no release.
+// The job of a daemon of cli's, nil for a build from source, which compares no release.
 func newUrDaemonUpdate(cli *urCli, args *urDaemonUpdateArgs) *urDaemonUpdate {
 	updater := cli.updater()
-	if updater.host.goos != "linux" || updater.host.version == "" {
+	if updater.host.version == "" {
 		return nil
 	}
 	if args.Daemon != nil {
@@ -88,22 +100,32 @@ func newUrDaemonUpdate(cli *urCli, args *urDaemonUpdateArgs) *urDaemonUpdate {
 		clock = sidecar.RealClock{}
 	}
 	job := &urDaemonUpdate{updater: updater, args: args, clock: clock, startedAt: clock.Now()}
-	job.watchStablePath()
+	executable, err := args.AppUr, error(nil)
+	if executable == "" {
+		executable, err = updater.host.executable()
+	}
+	appShipped := args.AppUr != "" || err == nil && urAppShipped(updater.host.goos, executable, updater.settings)
+	job.daily = updater.host.goos == "linux" && !appShipped
+	job.followsApp = appShipped && args.AutoSpawned
+	if err == nil && (updater.host.goos == "linux" || (appShipped && !(updater.host.goos == "windows" && args.Unit))) {
+		job.watchStablePath(executable)
+	}
 	return job
 }
 
-// Notes the stable path that names this daemon's release now: the script install's link, else a package's /usr/bin/ur.
-func (self *urDaemonUpdate) watchStablePath() {
-	executable, err := self.updater.host.executable()
-	if err != nil {
-		return
-	}
+// Notes the stable path that names this daemon's release now: the script install's link, a package's /usr/bin/ur, or
+// where the app put its own.
+func (self *urDaemonUpdate) watchStablePath(executable string) {
 	resolved, err := filepath.EvalSymlinks(executable)
 	if err != nil {
 		resolved = executable
 	}
 	settings := self.updater.settings
-	for _, path := range []string{filepath.Join(settings.ScriptBinDirectory, "ur"), settings.PackageBinPath} {
+	paths := append([]string{filepath.Join(settings.ScriptBinDirectory, "ur"), settings.PackageBinPath}, settings.AppBinPaths...)
+	if self.updater.host.goos != "linux" || self.args.AppUr != "" {
+		paths = []string{executable}
+	}
+	for _, path := range paths {
 		target, err := filepath.EvalSymlinks(path)
 		if err != nil || target != resolved {
 			continue
@@ -120,13 +142,22 @@ func (self *urDaemonUpdate) watchStablePath() {
 // Why this daemon restarts now, empty while it does not: `--restart now` after its start; or another release at its
 // stable path, at the idle minute or past RestartTimeout.
 func (self *urDaemonUpdate) restartReason(now time.Time) string {
-	if state, err := self.updater.readState(); err == nil && state.RestartAt.After(self.startedAt) {
-		return "ur update --restart now asked for it"
+	if state, err := self.updater.readState(); err == nil {
+		if state.RestartAt.After(self.startedAt) {
+			return "ur update --restart now asked for it"
+		}
+		if state.InstanceRestartAt[self.updater.cli.instance].After(self.startedAt) {
+			return "the URnetwork app asked for it"
+		}
 	}
 	if self.stablePath == "" {
 		return ""
 	}
 	info, err := os.Stat(self.stablePath)
+	if self.followsApp && errors.Is(err, os.ErrNotExist) {
+		return self.removedReason(now)
+	}
+	self.removedAt = time.Time{}
 	if err != nil || os.SameFile(info, self.stableInfo) {
 		// the same release, or one put back before this daemon restarted; a path that is gone is no release to take
 		self.changedAt = time.Time{}
@@ -144,6 +175,19 @@ func (self *urDaemonUpdate) restartReason(now time.Time) string {
 		return fmt.Sprintf("another release of ur has been at %s for %s", self.stablePath, urUpdateDistance(now.Sub(self.changedAt)))
 	}
 	return ""
+}
+
+// Why a daemon of the app's ends once the app was removed, empty while it does not: it is idle, and the path has been
+// empty for longer than an update of the app leaves it so.
+func (self *urDaemonUpdate) removedReason(now time.Time) string {
+	if self.removedAt.IsZero() {
+		self.removedAt = now
+	}
+	idle := self.updater.settings.RestartIdleTimeout
+	if now.Sub(self.removedAt) < idle || !self.args.Quiet(idle) {
+		return ""
+	}
+	return fmt.Sprintf("the URnetwork app's ur is gone from %s, and this daemon had its idle minute", self.stablePath)
 }
 
 // Restarts this daemon for reason, as it runs: through its unit, by ending it, or not at all when run by hand.
@@ -184,7 +228,7 @@ func (self *urDaemonUpdate) step(ctx context.Context) time.Time {
 	// Add restores the monotonic reading lost by truncating or persisting a drawn minute.
 	scheduleNow := self.startedAt.Add(now.Sub(self.startedAt))
 	next := now.Add(self.updater.settings.WatchInterval)
-	if self.dailyNext.IsZero() || !scheduleNow.Before(self.dailyNext) {
+	if self.daily && (self.dailyNext.IsZero() || !scheduleNow.Before(self.dailyNext)) {
 		step := self.updater.dailyStepAt(ctx, scheduleNow)
 		if step.err != nil {
 			self.args.Log.Warningf("[ur]the daily update check: %s", step.err)
@@ -224,7 +268,7 @@ type urDaemonUpdateRun struct {
 // Starts the update job of runUrDaemon's daemon: the root's quiet and each hosted Harness's runs, beside the model pulls,
 // decide its idle minute, and a restart closes the daemon. None for an ephemeral daemon, whose state is in memory.
 func startUrDaemonUpdate(ctx context.Context, cli *urCli, daemon *sidecar.Daemon, localInference *urLocalInference,
-	unit bool, autoSpawned bool, ephemeral bool, log sidecar.Logger) *urDaemonUpdateRun {
+	unit bool, autoSpawned bool, ephemeral bool, appUr string, log sidecar.Logger) *urDaemonUpdateRun {
 	running := &urDaemonUpdateRun{}
 	if ephemeral {
 		return running
@@ -233,6 +277,7 @@ func startUrDaemonUpdate(ctx context.Context, cli *urCli, daemon *sidecar.Daemon
 		Daemon:      daemon,
 		Unit:        unit,
 		AutoSpawned: autoSpawned,
+		AppUr:       appUr,
 		Quiet: func(quiet time.Duration) bool {
 			return daemon.Quiet(quiet) && !localInference.pulling() && !urDaemonHarnessRunOpen(daemon)
 		},

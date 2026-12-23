@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -216,6 +217,8 @@ type urCli struct {
 	dialDaemon func(ctx context.Context, socketPath string, hello *sidecar.DaemonHello) (*sidecar.DaemonClient, error)
 	// starts `ur daemon` detached with args after "daemon", its output going nowhere near stdout
 	spawnDaemon func(args []string) error
+	// Starts the daemon command of a copy of this ur, detached (app_daemon_copy.go).
+	spawnCopy func(command *exec.Cmd) error
 	// TEAM-M1-08's ur-cli login, nil until it lands
 	login urLoginFunction
 	// ur login --device's: the same login by RFC 8628's device grant (cmd_login_device.go)
@@ -263,6 +266,7 @@ func newUrCli() *urCli {
 		socketPath:      sidecar.DaemonSocketPath,
 		dialDaemon:      sidecar.DialDaemon,
 		spawnDaemon:     spawnDetachedDaemon,
+		spawnCopy:       spawnDetached,
 		login:           urcliLoginEntry,
 		loginDevice:     urcliDeviceLoginEntry,
 		ingest:          sidecar.DefaultSidecarSettings().Ingest,
@@ -286,6 +290,7 @@ func newUrCli() *urCli {
 		cli.socketPath = func(string) (string, error) { return urContainerSocketPath, nil }
 		cli.dialDaemon = dialContainerDaemon
 		cli.spawnDaemon = func([]string) error { return sidecar.ErrEnclaveContainerCaller }
+		cli.spawnCopy = func(*exec.Cmd) error { return sidecar.ErrEnclaveContainerCaller }
 	}
 	cli.openSocketSession = cli.socketSession
 	cli.stdoutIsTerminal = func() bool { return isTerminal(os.Stdout) }
@@ -521,7 +526,10 @@ func (self *urCli) connectDaemon(ctx context.Context, hello *sidecar.DaemonHello
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	// none answers: spawn one, once, and wait for it
+	// none answers: spawn one, once, and wait for it, unless a newer ur ran the instance last (daemon_release.go)
+	if err := self.checkDaemonRelease(); err != nil {
+		return nil, err
+	}
 	if err := self.spawnDaemon(append([]string{"--instance", self.instance, "--auto-spawned"}, spawnArgs...)); err != nil {
 		return nil, fmt.Errorf("no daemon answers and none could start: %w", err)
 	}
