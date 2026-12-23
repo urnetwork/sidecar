@@ -74,6 +74,8 @@ type remoteHarnessComponent struct {
 	closed    bool
 	stateLock sync.Mutex
 	host      *RemoteHarnessHost
+	// Held while a person's request to manage another member's device is read and filed (AskHarnessManagement).
+	askLock sync.Mutex
 }
 
 // Per-device controller component.
