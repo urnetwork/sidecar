@@ -547,6 +547,16 @@ func (self *evsHttp) defaultEndpoint() *evsHttpEndpoint {
 	}
 }
 
+// What tells work on one store from work on another: the endpoint configured when ctx's operation selected its own, with
+// the client that did, or the one configured now, and no client, where ctx selected none and each request takes the
+// endpoint of its time. A nil endpoint is the client's default route.
+func (self *evsHttp) selection(ctx context.Context) (*evsHttp, *evsHttpEndpoint) {
+	if selected, ok := ctx.Value(evsHttpQueueEndpointKey{}).(*evsHttpQueueEndpoint); ok {
+		return selected.owner, selected.configured
+	}
+	return nil, self.endpoint.Load()
+}
+
 // Uses the endpoint authorized by the operation.
 func (self *evsHttp) endpointFor(ctx context.Context) (*evsHttpEndpoint, error) {
 	if selected, ok := ctx.Value(evsHttpQueueEndpointKey{}).(*evsHttpQueueEndpoint); ok {
