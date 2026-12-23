@@ -221,6 +221,17 @@ func importInstallCommand(harness string) []string {
 	return command
 }
 
+// The import's first message waits for its four phases (K-122), within the setup's budget; past it the import fails and
+// its page names the phase it was in.
+func (self *ProgramSettings) waitSetup(ctx context.Context, enclave ProgramImportEnclave, policy ProgramImportPolicy, reference *ProgramImportReference, id Id, state *ProgramImportProgress) error {
+	wait := &HarnessWait{Row: "K-122", Cause: HarnessWaitJob, Holds: HarnessWaitHoldsCall, On: "the import's setup",
+		Deadline: time.Now().Add(DefaultProgramImportSettings().SetupTimeout)}
+	_, err := waitForWork(ctx, nil, wait, func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, self.setupImport(ctx, enclave, policy, reference, id, state)
+	})
+	return err
+}
+
 // The phase transitions are irreversible for this attempt. A mismatch returns before setup.
 func (self *ProgramSettings) setupImport(ctx context.Context, enclave ProgramImportEnclave, policy ProgramImportPolicy, reference *ProgramImportReference, id Id, state *ProgramImportProgress) error {
 	state.enter("fetch")

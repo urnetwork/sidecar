@@ -21,12 +21,16 @@ const CauseOutside = "outside"
 // Causes are the causes a run's wait may have (§34.5).
 var Causes = []string{"person", "approval", "job", "agent", "provider", "store", "session", "device", "key", "host"}
 
+// Why no code names the rows of the browser's own engine (K-14, K-15): the owner holds that feature until after version 1
+// (CO-145), so nothing of it waits.
+const laterEngine = "§6.5, the browser's own engine, held until after version 1"
+
 // RowsAwaitingCode are the rows of Appendix K a run's work waits on whose waits the code makes its own way, not yet
 // through Harness.Wait, each with the sections its code lives in. A row both named by the code and listed fails as
 // stale, so the list only shrinks.
 var RowsAwaitingCode = map[string]string{
-	"K-14": "§6.5", "K-15": "§6.5", "K-85": "§29.10", "K-101": "§37.9", "K-116": "§41.12", "K-117": "§41.17",
-	"K-118": "§41.12", "K-124": "§43.11, §7.12",
+	"K-14": laterEngine, "K-15": laterEngine, "K-101": "§37.9", "K-116": "§41.12", "K-117": "§41.17",
+	"K-118": "§41.12",
 }
 
 // Row is one row of Appendix K, or of a decided amendment to it, its cells as the design writes them.
@@ -353,6 +357,8 @@ func readCall(at string, literal *ast.CompositeLit) *Call {
 		case "Deadline":
 			call.HasDeadline = true
 		case "Default":
+			// one the code computes can't be read here, and Harness.Wait refuses any but the row's own
+			call.Default = "words the code computes"
 			if literal, ok := field.Value.(*ast.BasicLit); ok {
 				call.Default, _ = strconv.Unquote(literal.Value)
 			}

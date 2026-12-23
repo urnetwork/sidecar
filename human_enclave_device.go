@@ -48,10 +48,18 @@ func init() {
 	}
 }
 
-// One caller's host: the person's own command, or an attached run's.
+// One caller's host: the person's own command, an attached run's, or one call of this device's own Harness.
 type humanEnclaveDevice struct {
 	core   *Sidecar
 	person bool
+	// The Harness call's own authority, which ends with the call's run. Nil for the other two.
+	harness *EnclaveTools
+}
+
+// Whether the Harness call's authority is this very request's: its device, run and agent, for a command its person is
+// asked about. One that asks nothing goes by ssh_exec's own path.
+func (self *humanEnclaveDevice) harnessCall(request *HumanInputRequest, asks int) bool {
+	return !self.person && self.harness.core == self.core && self.harness.run == request.RunId && self.harness.agent == request.AgentId && asks != 0
 }
 
 // The person's agents' enclave the command goes to. A name is only ever one of their own signed settings'.
@@ -144,7 +152,13 @@ func (self *humanEnclaveDevice) Begin(ctx context.Context, request HumanInputReq
 		return nil, errHumanEnclaveSecret
 	}
 	command := &humanEnclaveCommand{core: core, asks: len(found)}
-	if !self.person {
+	switch {
+	case self.harness != nil:
+		if !self.harnessCall(&request, command.asks) {
+			return nil, ErrHumanInputEnclave
+		}
+		command.tools = self.harness
+	case !self.person:
 		if request.AgentId == (Id{}) {
 			return nil, ErrHumanInputEnclave
 		}
@@ -157,6 +171,8 @@ func (self *humanEnclaveDevice) Begin(ctx context.Context, request HumanInputReq
 		if err != nil {
 			return nil, ErrHumanInputEnclave
 		}
+	}
+	if command.tools != nil {
 		// what comes back is the enclave's, so the run is tainted before anything is asked or sent (§7.8)
 		if err := command.tools.taint(ctx, RunTaintUntrustedData); err != nil {
 			return nil, ErrHumanInputEnclave

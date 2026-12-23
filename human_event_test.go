@@ -298,3 +298,92 @@ func TestHumanInputEventAuthorityAndRendering(t *testing.T) {
 		t.Fatalf("an unknown state rendered as %v", lines)
 	}
 }
+
+// A call that waits at the dialog itself, as an attached harness's does, has every end kept beside its run: how each
+// field was filled before the call has the value, and else why it was not. What is kept says no label, no destination
+// and no value, and an answer that is not kept fills nothing.
+func TestHumanInputRecordsAHeldCall(t *testing.T) {
+	const sample = "fictional value"
+	clock := newTestClock()
+	host := &testHumanHost{text: sample, use: HumanInputUseRun}
+	input := newTestHuman(t, host)
+	input.settings.Clock, input.settings.MemberId = clock, NewId()
+	runId, agentId := NewId(), NewId()
+	defer input.EndRun(runId)
+	kept, unkept := []*HarnessHumanInput{}, error(nil)
+	input.settings.Record = func(ctx context.Context, asker Id, ended *HarnessHumanInput) error {
+		if asker != agentId || ctx.Err() != nil {
+			t.Errorf("an end of %s's is kept with %v", asker, ctx.Err())
+		}
+		kept = append(kept, ended)
+		return unkept
+	}
+	request := HumanInputRequest{RunId: runId, AgentId: agentId, Tool: "enclave_exec", Call: "login < demo", Destination: HumanDestination{Origin: "https://demo.example:443"}}
+	left, leave := context.WithCancel(t.Context())
+	leave()
+	leaving := &testHumanLeavingHost{testHumanHost: host}
+	for i, step := range []struct {
+		label  string
+		set    func()
+		state  HarnessHumanInputState
+		filled string
+		why    string
+	}{
+		{label: "synthetic field", set: func() {}, state: HarnessHumanInputAnswered, filled: HarnessHumanFilledTyped},
+		{label: "synthetic field", set: func() {}, state: HarnessHumanInputAnswered, filled: HarnessHumanFilledRun},
+		{label: "another field", set: func() { host.declined = true }, state: HarnessHumanInputDeclined, why: harnessHumanWhyDeclined},
+		{label: "third field", set: func() { host.declined, host.wrongDevice = false, true }, state: HarnessHumanInputDeclined, why: harnessHumanWhyChanged},
+		{label: "fourth field", set: func() {
+			host.wrongDevice = false
+			leaving.leave = func() { clock.Advance(2 * input.settings.PromptTimeout) }
+			input.settings.Host = leaving
+		}, state: HarnessHumanInputDeclined, why: harnessHumanWhyExpired},
+		{label: "fifth field", set: func() { leaving.leave = func() { input.EndRun(runId) } }, state: HarnessHumanInputDeclined, why: harnessHumanWhyEnded},
+	} {
+		step.set()
+		values, err := input.resolve(t.Context(), request, []HumanInputField{{Kind: "text", Label: step.label}})
+		if (err == nil) != (step.state == HarnessHumanInputAnswered) || len(kept) != i+1 {
+			t.Fatalf("step %d: %v, %d ends kept", i, err, len(kept))
+		}
+		if values != nil {
+			values.close()
+		}
+		ended := kept[i]
+		if ended.State != step.state || ended.Why != step.why || ended.CallId != "" || ended.RunId != runId || ended.ToolName != "enclave_exec" ||
+			ended.MemberId != input.settings.MemberId || ended.DeviceId != input.settings.DeviceId || !ended.At.Equal(clock.Now()) ||
+			len(ended.Fields) != 1 || ended.Fields[0].Filled != step.filled {
+			t.Fatalf("step %d is kept as %+v", i, ended)
+		}
+		encoded, err := json.Marshal(ended)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, private := range []string{sample, step.label, "demo.example", host.prompt.RequestId.String()} {
+			if bytes.Contains(encoded, []byte(private)) {
+				t.Fatalf("step %d keeps %q: %s", i, private, encoded)
+			}
+		}
+	}
+	// a caller that left before the dialog was never asked
+	if _, err := input.resolve(left, request, []HumanInputField{{Kind: "text", Label: "sixth field"}}); err == nil || len(kept) != 6 {
+		t.Fatalf("a caller that had left: %v, %d ends kept", err, len(kept))
+	}
+	input.settings.Host, unkept = host, errors.New("the vault takes nothing")
+	if values, err := input.resolve(t.Context(), request, []HumanInputField{{Kind: "text", Label: "seventh field"}}); err == nil || values != nil {
+		t.Fatal("an answer that was not kept filled its call")
+	}
+}
+
+// A dialog that something else ends while it is open.
+type testHumanLeavingHost struct {
+	*testHumanHost
+	leave func()
+}
+
+// Shows the request, then ends the wait with no answer.
+func (self *testHumanLeavingHost) Prompt(ctx context.Context, request *HumanInputRequest) (*HumanInputAnswer, error) {
+	self.testHumanHost.prompt = request
+	self.leave()
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
