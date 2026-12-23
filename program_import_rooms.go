@@ -643,6 +643,7 @@ func (self *ProgramImportRooms) importObservation(ctx context.Context, target En
 	observation.fresh = observed.Phase == programImportRoomNew
 	observation.waking = observation.fresh || observed.Phase == programImportRoomInstalled
 	observation.bound = observed.Bound && self.linked(target.EnclaveId, target.Incarnation)
+	observation.unlinked = observed.Phase == programImportRoomReady && !observed.Bound
 	if observed.Phase == programImportRoomFailed {
 		observation.failure = "run"
 	}

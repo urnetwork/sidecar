@@ -61,6 +61,8 @@ type programImportObservation struct {
 	silent bool
 	// The guest holds this device's runtime link.
 	bound bool
+	// It is ready and holds no device's runtime link, so it takes no turn.
+	unlinked bool
 	// How long it has had no turn and nobody attached, nil where it has either or does not say.
 	idle *time.Duration
 }
@@ -362,7 +364,7 @@ func (self *programImportFacts) state(receipt *ProgramImportProgress) (*programI
 		}
 		b.AgentId = a.Id
 		state.runId, state.session, state.agentName = a.Run, a.Run, a.Name
-		state.commands = maps.Clone(observed.commands)
+		state.commands, state.unlinked = maps.Clone(observed.commands), observed.unlinked
 	case protocol.EnclaveState_ENCLAVE_STATE_STOPPING:
 		b.Phase = "stopping"
 	case protocol.EnclaveState_ENCLAVE_STATE_STOPPED:
