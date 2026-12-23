@@ -5,6 +5,7 @@ package sidecar
 import (
 	"context"
 	"slices"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -36,12 +37,65 @@ func (self *memberSearchSource) display(Id, Id) SearchDisplaySource {
 func (self *memberSearchSource) mailJoin() *MailSearchJoin {
 	mail := self.mailClient()
 	if mail == nil {
-		return nil
+		return self.sharedMailJoin()
 	}
 	join, err := mail.searchJoin()
 	if err != nil {
 		return nil
 	}
+	return join
+}
+
+// The mailbox a share alone opens to this ephemeral device, a quick burner (§18.8): false for every other device, whose
+// member's mail is its own client's to hold.
+func sharedMailboxOf(acl *AclState, sidecarId Id, now time.Time) (Id, bool) {
+	device := acl.sidecarState(sidecarId)
+	if device == nil || !device.ephemeral {
+		return Id{}, false
+	}
+	for _, repoId := range acl.RepoIds() {
+		if row := acl.Repo(repoId); row.GetKind() != protocol.RepoKind_REPO_KIND_MAILBOX || !mailRepoOwnedBy(row, device.memberId) {
+			continue
+		}
+		access := acl.EvsAccess(AclSidecarSubject(sidecarId), repoId, AclTokenAudienceEvs, now)
+		if access.Rights.Has(AclEvsRead) && access.Reason == AclReasonEvsShare {
+			return repoId, true
+		}
+	}
+	return Id{}, false
+}
+
+// A quick burner runs no mail client. Its join reads the flags of the one mailbox its share opens, and passes over what
+// the mailbox refers to in a group's repo, which no share opens to it.
+func (self *memberSearchSource) sharedMailJoin() *MailSearchJoin {
+	state := self.state()
+	if state == nil {
+		return nil
+	}
+	acl, err := state.Acl()
+	if err != nil {
+		return nil
+	}
+	mailbox, ok := sharedMailboxOf(acl, self.record.writer.sidecarId, self.host.running.clock.Now())
+	if !ok {
+		return nil
+	}
+	self.sharedLock.Lock()
+	defer self.sharedLock.Unlock()
+	if self.sharedJoin != nil && self.sharedJoin.source.MailboxId == mailbox {
+		return self.sharedJoin
+	}
+	settings := DefaultMailSettings()
+	join, err := NewMailSearchJoin(&MailSearchJoinArgs{
+		View: &MailViewArgs{
+			MailboxId: mailbox, Mailbox: newMailEvsStore(self.evs.Repo(mailbox), nil, settings.Store), Settings: settings.Store,
+		},
+		Settings: settings.Search, Clock: self.host.running.clock,
+	})
+	if err != nil {
+		return nil
+	}
+	self.sharedJoin = join
 	return join
 }
 
