@@ -54,6 +54,9 @@ type attachedOwnKey struct {
 // What the session's own start hook binds: the process it came from and the
 // record entry it may write.
 type attachedOwnRecord struct {
+	// The session is over and its start hook never came. One on its way still
+	// may, and is no session of the person's.
+	over    bool
 	bound   chan struct{}
 	process sidecar.ProcessIdentity
 	start   func(context.Context, sidecar.AttachedTaskOrigin) error
@@ -81,10 +84,15 @@ func (self *attachedOwnSessions) expect(key attachedOwnKey) *attachedOwnRecord {
 	return record
 }
 
-// Forgets a session that is over, or never started.
+// Forgets a session that is over, or never started, once its own start hook
+// came. Until then only that hook is remembered.
 func (self *attachedOwnSessions) forget(key attachedOwnKey) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if record := self.records[key]; record != nil && record.start == nil {
+		record.over = true
+		return
+	}
 	delete(self.records, key)
 }
 
@@ -96,6 +104,11 @@ func (self *attachedOwnSessions) note(key attachedOwnKey, process sidecar.Proces
 	record := self.records[key]
 	if record == nil {
 		return false
+	}
+	if record.over {
+		// anything but that late start is a session opened since, or nothing's
+		delete(self.records, key)
+		return event.Kind == HookEventSessionStart && event.Start == HookStartFresh
 	}
 	if event.Kind == HookEventSessionEnd {
 		delete(self.records, key)
@@ -223,7 +236,7 @@ func (self *attachedNewSession) Answer(ctx context.Context, prompt string, decis
 }
 
 // See sidecar.AttachedNewSession. A hook of the closed process that is still on
-// its way starts nothing: it is no start.
+// its way starts nothing: it is no start, or it is the one still remembered.
 func (self *attachedNewSession) Close() {
 	self.attachedStartedSession.Close()
 	self.starter.own.forget(self.key)

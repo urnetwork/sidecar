@@ -8,12 +8,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
 
 // Resolve nested and linked paths before declaring two writes independent.
 func TestHarnessBusySeparateFolders(t *testing.T) {
+	harnessSeparateFolders := func(one, other string) bool { return newHarnessFolder(one).apart(newHarnessFolder(other)) }
 	root := t.TempDir()
 	notes, site := filepath.Join(root, "notes"), filepath.Join(root, "site")
 	child := filepath.Join(notes, "drafts")
@@ -63,7 +65,7 @@ func TestHarnessBusyAdmission(t *testing.T) {
 	if !pool.Holds(facts.Session) || pool.Holds("codex") {
 		t.Fatal("the waiting runs are not the session's own")
 	}
-	extra := offer(HarnessSessionRequest{Directory: other})
+	extra := offer(HarnessSessionRequest{Directory: t.TempDir()})
 	if !extra.Queued || !strings.Contains(extra.Reason, "2 extra sessions") {
 		t.Fatal(extra)
 	}
@@ -92,6 +94,9 @@ func TestHarnessBusyAdmission(t *testing.T) {
 		t.Fatalf("queue instead %#v %v", changed, err)
 	}
 	if err := pool.Withdraw(follow.Id); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.Withdraw(explicit.Id); err != nil {
 		t.Fatal(err)
 	}
 	if next, ok := pool.Idle(facts.Session); !ok || next.Id != write.Id || next.Queued {
@@ -184,6 +189,81 @@ func TestHarnessBusyApart(t *testing.T) {
 	pool.Finish(plain.Id)
 	if next, ok := pool.Extra(facts.Session, true); !ok || next.Id != queued.Id || next.Reason != "started in a new session: it works in another folder" {
 		t.Fatalf("the idle session's next run reads %+v", next)
+	}
+}
+
+// A session this device started for a run is as busy as the one it runs beside.
+// Auto starts nothing that goes on with its work or writes in its folder, and
+// neither a free place nor an idle session does so later. Its end lets the run
+// go. The sender's pick stands over all of it.
+func TestHarnessBusyBesideAnExtraSession(t *testing.T) {
+	pool := NewHarnessSessionQueue(nil)
+	notes, site, weekly := t.TempDir(), t.TempDir(), NewId()
+	facts := HarnessSessionFacts{Session: "claude", Busy: true, CanStart: true, CanPrompt: true, CanReadOnly: true, Directory: notes}
+	offer := func(request HarnessSessionRequest) HarnessSessionDecision {
+		t.Helper()
+		request.Id = NewId()
+		decision, err := pool.Offer(facts, request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return decision
+	}
+	building := offer(HarnessSessionRequest{Directory: site, Apart: true, Program: weekly})
+	if _, err := pool.Take(building.Id); err != nil {
+		t.Fatal(err)
+	}
+	writes := offer(HarnessSessionRequest{Directory: site, Apart: true})
+	follows := offer(HarnessSessionRequest{Directory: notes, Program: weekly, ReadOnly: true})
+	last := offer(HarnessSessionRequest{Directory: notes, Program: weekly})
+	if writes.Reason != "queued: it would write in the same folder" || follows.Reason != "queued: it continues the current work" || !last.Queued {
+		t.Fatalf("beside the session at work in site: %+v, %+v and %+v", writes, follows, last)
+	}
+	// the open session's turn ends while the other goes on
+	for _, idle := range []bool{false, true} {
+		if next, ok := pool.Extra(facts.Session, idle); ok {
+			t.Fatalf("started %+v beside the work it waits for", next)
+		}
+	}
+	if next, ok := pool.Idle(facts.Session); ok {
+		t.Fatalf("the open session took %+v beside the work it waits for", next)
+	}
+	picked := offer(HarnessSessionRequest{Directory: site, Apart: true, WhenBusy: HarnessWhenBusyNew})
+	if !picked.NewSession {
+		t.Fatalf("the sender's pick reads %+v", picked)
+	}
+	if err := pool.Withdraw(picked.Id); err != nil {
+		t.Fatal(err)
+	}
+	pool.Finish(building.Id)
+	started := []Id{}
+	for {
+		next, ok := pool.Extra(facts.Session, false)
+		if !ok {
+			break
+		}
+		started = append(started, next.Id)
+	}
+	if !slices.Equal(started, []Id{writes.Id, follows.Id}) {
+		t.Fatalf("the end of that work started %v, want %v and %v", started, writes, follows)
+	}
+	// the program's last run waits for the one sent before it
+	if next, ok := pool.Idle(facts.Session); ok {
+		t.Fatalf("the open session took %+v before the run it follows ended", next)
+	}
+	if err := pool.Withdraw(follows.Id); err != nil {
+		t.Fatal(err)
+	}
+	if next, ok := pool.Idle(facts.Session); !ok || next.Id != last.Id {
+		t.Fatalf("the open session took %+v", next)
+	}
+
+	// an idle session is no way around it
+	pool, facts.Busy = NewHarnessSessionQueue(nil), false
+	beside := offer(HarnessSessionRequest{Directory: site, Apart: true, Program: weekly})
+	follow := offer(HarnessSessionRequest{Directory: notes, Program: weekly})
+	if !beside.NewSession || !follow.Queued || follow.Reason != "queued: it continues the current work" {
+		t.Fatalf("the idle session's runs read %+v and %+v", beside, follow)
 	}
 }
 
