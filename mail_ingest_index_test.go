@@ -687,6 +687,11 @@ func testMailIndexFirstBuildOfOldMail(t *testing.T, kind protocol.RepoKind) {
 	if documentCount != 3 {
 		t.Fatalf("%d documents in the shards", documentCount)
 	}
+	// what `ur evs index rebuild` asks builds the same mail again
+	rebuilt, err := world.writer.repo.IndexRebuild(ctx, nil)
+	if err != nil || rebuilt.RefId != result.RefId || rebuilt.Version <= result.Version || rebuilt.EntryCount != 3 {
+		t.Fatalf("the rebuild %+v, %v", rebuilt, err)
+	}
 	for _, plan := range world.seen() {
 		for _, content := range plan.indexFiles {
 			if bytes.Contains(content, []byte(canary)) {
