@@ -1,6 +1,7 @@
 // A fake of AWS for the AWS adapter's tests (§22.4, owner decision 817, STORAGE-814 T67): the CloudFormation console
 // a quick-create link opens, which checks the link's parameters against the template the release publishes, makes the
-// stack in memory on the Net's clock and answers its Return to the app link; and the three APIs the kept credential
+// stack in memory on the Net's clock and answers its Return to the app link, and which makes a further device's small
+// stack from the release's device template (SetDeviceTemplateUrl); and the three APIs the kept credential
 // calls, EC2's and CloudFormation's Query APIs and IAM Roles Anywhere's JSON API, at each service's endpoint in each
 // region, reached through Transport alone. Its IAM (cloud_fake_aws_iam.go) checks every signature itself and grants a
 // session the stack's role alone, as the template's policy scopes it. Every call is kept with what it named and AWS's
@@ -44,6 +45,7 @@ const (
 	fakeAwsAccount = "123456789012"
 	// The console's routes.
 	fakeAwsQuickCreateRoute = "/stacks/create/review"
+	fakeAwsOutputsRoute     = "/stacks/outputs"
 	// The Return to the app link's start, as the template's output names it.
 	fakeAwsReturnUrl = "ur://cloud/aws"
 	// The tag the template puts on every resource.
@@ -90,6 +92,8 @@ type fakeAwsStack struct {
 	anchorArn  string
 	profileArn string
 	roleArn    string
+	// a device stack's: the name of the stack its device manages
+	managedName string
 }
 
 // One EC2 instance.
@@ -99,8 +103,10 @@ type fakeAwsInstance struct {
 	stackTag string
 	state    string
 	// why the instance is in its state, as stateReason names it: a code and words, both "" for none
-	reasonCode   string
-	reason       string
+	reasonCode string
+	reason     string
+	// the reads left that answer stopping
+	stopReads    int
 	instanceType string
 	userData     string
 	console      []byte
@@ -157,6 +163,8 @@ type FakeAws struct {
 	templateUrl string
 	// the template's parameters, by name: its AllowedPattern, AllowedValues and number bounds
 	parameters map[string]*fakeAwsParameter
+	// the same of the device template
+	deviceParameters map[string]*fakeAwsParameter
 
 	stateLock sync.Mutex
 	stacks    map[string]*fakeAwsStack
@@ -167,6 +175,12 @@ type FakeAws struct {
 	roles     map[string]*fakeAwsRole
 	sessions  map[string]*fakeAwsSession
 	calls     []*FakeAwsCall
+	// the device template's url, "" for a release that publishes none
+	deviceTemplateUrl string
+	// how many reads of a stopping VM still answer stopping (SetStopReads)
+	stopReads int
+	// what a VM started again writes to its console, from its user data (OnVmStart)
+	onVmStart func(userData string) []byte
 	// whether AWS holds the account back, and whether its quota of vCPUs is spent
 	blocked    bool
 	quotaSpent bool
@@ -189,18 +203,46 @@ func (self *Net) AddFakeAws(templateUrl string) *FakeAws {
 
 // AWS on now, whose console takes links naming templateUrl. Its parameters' constraints are the embedded template's.
 func NewFakeAws(now func() time.Time, templateUrl string) *FakeAws {
-	template := struct {
-		Parameters map[string]*fakeAwsParameter `json:"Parameters"`
-	}{}
-	if err := json.Unmarshal(sidecar.CloudAwsStackTemplate(), &template); err != nil {
-		panic(fmt.Sprintf("the AWS template does not read: %v", err))
-	}
 	return &FakeAws{
-		now: now, templateUrl: templateUrl, parameters: template.Parameters,
-		stacks: map[string]*fakeAwsStack{}, instances: map[string]*fakeAwsInstance{}, volumes: map[string]*fakeAwsVolume{},
+		now: now, templateUrl: templateUrl, parameters: fakeAwsTemplateParameters(sidecar.CloudAwsStackTemplate()),
+		deviceParameters: fakeAwsTemplateParameters(sidecar.CloudAwsDeviceTemplate()),
+		stacks:           map[string]*fakeAwsStack{}, instances: map[string]*fakeAwsInstance{}, volumes: map[string]*fakeAwsVolume{},
 		anchors: map[string]*fakeAwsAnchor{}, profiles: map[string]*fakeAwsProfile{}, roles: map[string]*fakeAwsRole{},
 		sessions: map[string]*fakeAwsSession{},
 	}
+}
+
+// The parameters an embedded template declares.
+func fakeAwsTemplateParameters(encoded []byte) map[string]*fakeAwsParameter {
+	template := struct {
+		Parameters map[string]*fakeAwsParameter `json:"Parameters"`
+	}{}
+	if err := json.Unmarshal(encoded, &template); err != nil {
+		panic(fmt.Sprintf("the AWS template does not read: %v", err))
+	}
+	return template.Parameters
+}
+
+// The console also takes links naming url, the release's device template (sidecar.CloudAwsDeviceTemplate).
+func (self *FakeAws) SetDeviceTemplateUrl(url string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.deviceTemplateUrl = url
+}
+
+// A VM asked to stop is read as stopping count times before it is read as stopped, as EC2's take a while to stop.
+func (self *FakeAws) SetStopReads(count int) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.stopReads = count
+}
+
+// A stopped VM that starts again writes what write answers for its user data to its serial console, as the image's own
+// boot would; nil writes nothing. write is called under the fake's lock and must not call the fake.
+func (self *FakeAws) OnVmStart(write func(userData string) []byte) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.onVmStart = write
 }
 
 // The account every stack is made in.
@@ -262,7 +304,7 @@ func fakeAwsUuid() string {
 // The person approves the stack a quick-create link describes in their console: the link must open the console's
 // quick-create page for the release's template, name a stack ur-<id> no live stack has, and set exactly the template's
 // parameters, each within its constraints, as CloudFormation checks them. The stack is made at once and its Return to
-// the app link answered.
+// the app link answered. A link for the device template makes a device's stack (approveDevice).
 func (self *FakeAws) ApproveQuickCreate(link string) (string, error) {
 	parsed, err := url.Parse(link)
 	if err != nil || parsed.Scheme != "https" {
@@ -278,19 +320,6 @@ func (self *FakeAws) ApproveQuickCreate(link string) (string, error) {
 	if err != nil {
 		return "", errors.New("the link's query does not read")
 	}
-	if query.Get("templateURL") != self.templateUrl {
-		return "", errors.New("the link names another template")
-	}
-	match := fakeAwsStackNamePattern.FindStringSubmatch(query.Get("stackName"))
-	if match == nil {
-		return "", errors.New("the stack's name is not ur-<stack id>")
-	}
-	stackName := match[1]
-	stackId, err := sidecar.ParseId(stackName)
-	if err != nil {
-		return "", errors.New("the stack's name holds no id")
-	}
-	stackName = query.Get("stackName")
 	values := map[string]string{}
 	for name, value := range query {
 		parameter, found := strings.CutPrefix(name, "param_")
@@ -305,7 +334,25 @@ func (self *FakeAws) ApproveQuickCreate(link string) (string, error) {
 		}
 		values[parameter] = value[0]
 	}
-	if err := self.checkParameters(values); err != nil {
+	self.stateLock.Lock()
+	deviceTemplateUrl := self.deviceTemplateUrl
+	self.stateLock.Unlock()
+	stackName := query.Get("stackName")
+	switch templateUrl := query.Get("templateURL"); {
+	case templateUrl != "" && templateUrl == deviceTemplateUrl:
+		return self.approveDevice(region, stackName, values)
+	case templateUrl != self.templateUrl:
+		return "", errors.New("the link names another template")
+	}
+	match := fakeAwsStackNamePattern.FindStringSubmatch(stackName)
+	if match == nil {
+		return "", errors.New("the stack's name is not ur-<stack id>")
+	}
+	stackId, err := sidecar.ParseId(match[1])
+	if err != nil {
+		return "", errors.New("the stack's name holds no id")
+	}
+	if err := fakeAwsCheckParameters(self.parameters, values); err != nil {
 		return "", err
 	}
 	kind := values["Kind"]
@@ -357,19 +404,84 @@ func (self *FakeAws) ApproveQuickCreate(link string) (string, error) {
 		arn: stack.roleArn, stackId: stackId, stackName: stackName,
 		attributeConditioned: values["AttributeConditioned"] == "true", anchorTagConditioned: values["AnchorTagConditioned"] == "true",
 	}
-	return fakeAwsReturnUrl + "#account=" + fakeAwsAccount + "&region=" + region + "&stack=" + stackName +
-		"&anchor=" + stack.anchorArn + "&profile=" + stack.profileArn + "&role=" + stack.roleArn, nil
+	return stack.returnLink(stack.anchorArn), nil
 }
 
-// Refuses values unless they set exactly the template's parameters, each as its constraints allow; one with a default
-// may be left out.
-func (self *FakeAws) checkParameters(values map[string]string) error {
+// The Return to the app link of the stack's outputs, naming anchorArn.
+func (self *fakeAwsStack) returnLink(anchorArn string) string {
+	return fakeAwsReturnUrl + "#account=" + fakeAwsAccount + "&region=" + self.region + "&stack=" + self.name +
+		"&anchor=" + anchorArn + "&profile=" + self.profileArn + "&role=" + self.roleArn
+}
+
+// The person opens the outputs page of the stack a link names and takes its Return to the app link: the stack's own, or
+// a device stack's with that device's trust anchor.
+func (self *FakeAws) OpenOutputs(link string) (string, error) {
+	parsed, err := url.Parse(link)
+	if err != nil || parsed.Scheme != "https" {
+		return "", errors.New("not a console link")
+	}
+	route, stackName, found := strings.Cut(parsed.EscapedFragment(), "?stackId=")
+	if !found || route != fakeAwsOutputsRoute {
+		return "", errors.New("not the outputs page")
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if stack := self.stacks[stackName]; stack != nil && stack.region == parsed.Query().Get("region") {
+		if managed := self.stacks[stack.managedName]; managed != nil {
+			return managed.returnLink(stack.anchorArn), nil
+		}
+		return stack.returnLink(stack.anchorArn), nil
+	}
+	return "", errors.New("no such stack in the region")
+}
+
+// The stack of one more device over the device template: a trust anchor for its CA, tagged with the stack it will manage,
+// whose Return to the app link names that stack.
+func (self *FakeAws) approveDevice(region string, stackName string, values map[string]string) (string, error) {
+	if err := fakeAwsCheckParameters(self.deviceParameters, values); err != nil {
+		return "", err
+	}
+	caDer, err := base64.StdEncoding.DecodeString(values["DeviceCa"])
+	if err != nil {
+		return "", errors.New("the device CA is not base64")
+	}
+	if _, err := x509.ParseCertificate(caDer); err != nil {
+		return "", errors.New("the device CA does not read")
+	}
+	managedName := "ur-" + values["Stack"]
+	if stackName == managedName || !strings.HasPrefix(stackName, managedName+"-") {
+		return "", errors.New("the device stack's name is not the managed stack's with the device's digits")
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.stacks[stackName] != nil {
+		return "", errors.New("AlreadyExistsException: the stack exists")
+	}
+	stack := &fakeAwsStack{
+		name: stackName, region: region, status: "CREATE_COMPLETE", kind: "device", managedName: managedName,
+		arn:        "arn:aws:cloudformation:" + region + ":" + fakeAwsAccount + ":stack/" + stackName + "/" + fakeAwsUuid(),
+		anchorArn:  "arn:aws:rolesanywhere:" + region + ":" + fakeAwsAccount + ":trust-anchor/" + fakeAwsUuid(),
+		profileArn: values["Profile"], roleArn: "arn:aws:iam::" + fakeAwsAccount + ":role/" + managedName + "-devices",
+	}
+	self.stacks[stackName] = stack
+	self.anchors[stack.anchorArn] = &fakeAwsAnchor{
+		arn: stack.anchorArn, id: stack.anchorArn[strings.LastIndex(stack.anchorArn, "/")+1:], region: region,
+		name: stackName, stackTag: values["Stack"], certificateDer: caDer, enabled: true,
+	}
+	// the template's output is built from its own parameters, so it answers for a stack the account does not hold too
+	managed := &fakeAwsStack{name: managedName, region: region, profileArn: stack.profileArn, roleArn: stack.roleArn}
+	return managed.returnLink(stack.anchorArn), nil
+}
+
+// Refuses values unless they set exactly a template's parameters, each as its constraints allow; one with a default may
+// be left out.
+func fakeAwsCheckParameters(parameters map[string]*fakeAwsParameter, values map[string]string) error {
 	for name := range values {
-		if self.parameters[name] == nil {
+		if parameters[name] == nil {
 			return fmt.Errorf("the template has no parameter %s", name)
 		}
 	}
-	for name, parameter := range self.parameters {
+	for name, parameter := range parameters {
 		value, ok := values[name]
 		if !ok {
 			if parameter.Default == nil {
@@ -676,11 +788,28 @@ func (self *FakeAws) ec2WithLock(form url.Values, role *fakeAwsRole, region stri
 			if instance.region != region || (tag != "" && instance.stackTag != tag) || (id != "" && instance.id != id) {
 				continue
 			}
+			if instance.state == "stopping" {
+				if instance.stopReads -= 1; instance.stopReads < 0 {
+					instance.state = "stopped"
+				}
+			}
 			items += `<item><reservationId>r-` + fakeAwsHex(9)[:17] + `</reservationId><instancesSet><item><instanceId>` + instance.id +
 				`</instanceId><instanceState><name>` + instance.state + `</name></instanceState><instanceType>` + instance.instanceType +
 				`</instanceType>` + fakeAwsStateReason(instance) + fakeAwsTagSet(instance.stackTag) + `</item></instancesSet></item>`
 		}
 		return `<DescribeInstancesResponse><reservationSet>` + items + `</reservationSet></DescribeInstancesResponse>`, http.StatusOK, ""
+	case "DescribeInstanceAttribute":
+		// EC2 scopes no Describe call, so the role reads any instance's
+		instance := self.instances[form.Get("InstanceId")]
+		call.Resource = form.Get("InstanceId")
+		if instance == nil || instance.region != region {
+			return "", http.StatusBadRequest, "InvalidInstanceID.NotFound"
+		}
+		if form.Get("Attribute") != "userData" {
+			return "", http.StatusBadRequest, "InvalidParameterValue"
+		}
+		return `<DescribeInstanceAttributeResponse><instanceId>` + instance.id + `</instanceId><userData><value>` +
+			base64.StdEncoding.EncodeToString([]byte(instance.userData)) + `</value></userData></DescribeInstanceAttributeResponse>`, http.StatusOK, ""
 	case "DescribeVolumes":
 		tag, id, ok := fakeAwsFilter(form, "VolumeId.1")
 		if !ok {
@@ -769,12 +898,18 @@ func (self *FakeAws) instanceActWithLock(action string, instance *fakeAwsInstanc
 		if instance.state == "stopped" && self.quotaSpent {
 			return "", http.StatusBadRequest, "VcpuLimitExceeded"
 		}
+		if instance.state == "stopped" && self.onVmStart != nil {
+			instance.console = append(instance.console, self.onVmStart(instance.userData)...)
+		}
 		instance.state, instance.reasonCode, instance.reason = "running", "", ""
 	case "StopInstances":
 		if instance.state == "terminated" {
 			return "", http.StatusBadRequest, "IncorrectInstanceState"
 		}
-		instance.state = "stopped"
+		instance.state, instance.stopReads = "stopped", 0
+		if 0 < self.stopReads {
+			instance.state, instance.stopReads = "stopping", self.stopReads
+		}
 		instance.reasonCode, instance.reason = "Client.UserInitiatedShutdown", "Client.UserInitiatedShutdown: User initiated shutdown"
 	case "TerminateInstances":
 		instance.state = "terminated"
