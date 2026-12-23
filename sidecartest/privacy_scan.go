@@ -32,12 +32,6 @@ const (
 // How much of a stream is read at a time.
 const privacyStreamChunkByteCount = 1024 * 1024
 
-// What a stream is read into, taken again by the next: a store holds tens of thousands of small objects.
-var privacyStreamChunks = sync.Pool{New: func() any {
-	chunk := make([]byte, privacyStreamChunkByteCount)
-	return &chunk
-}}
-
 // The patterns of one folding by their first 8 bytes, each as the place of its needle and its own among its needle's
 // forms (privacyMatcher.pattern). A world's test hook gives hundreds of thousands of keys, each looked for in about
 // twenty forms, whose texts took more memory than the world itself. Its adds have one caller at a time, and no reader.
@@ -72,7 +66,7 @@ func (self *privacyPrefilter) resize(wordBits int) {
 func (self *privacyPrefilter) set(place uint32, key uint64) {
 	hash := privacyKeyHash(key)
 	self.words[hash>>self.shift] |= privacyHashBits(hash)
-	bucket := hash & uint64(len(self.buckets)-1)
+	bucket := self.bucket(hash)
 	self.nexts[place] = self.buckets[bucket]
 	self.buckets[bucket] = place + 1
 }
@@ -88,10 +82,14 @@ func (self *privacyPrefilter) add(key uint64, needle uint32, form uint8) {
 	self.set(uint32(place), key)
 }
 
+func (self *privacyPrefilter) bucket(hash uint64) uint64 {
+	return (hash << 6) >> (64 - bits.TrailingZeros(uint(len(self.buckets))))
+}
+
 // The places of the patterns that start with key, whose hash is hash, in the order they were added.
 func (self *privacyPrefilter) places(key uint64, hash uint64) []uint32 {
 	var places []uint32
-	for next := self.buckets[hash&uint64(len(self.buckets)-1)]; next != 0; next = self.nexts[next-1] {
+	for next := self.buckets[self.bucket(hash)]; next != 0; next = self.nexts[next-1] {
 		if self.keys[next-1] == key {
 			places = append(places, next-1)
 		}
@@ -106,27 +104,30 @@ func (self *privacyPrefilter) mayHold(hash uint64) bool {
 	return self.words[hash>>self.shift]&set == set
 }
 
+const privacyHashFirstFactor, privacyHashSecondFactor = 0x9e3779b97f4a7c15, 0xa0761d6478bd642f
+
+// Its upper bits, which name a word, depend on every byte of key.
 func privacyKeyHash(key uint64) uint64 {
-	high, low := bits.Mul64(key^0x9e3779b97f4a7c15, 0xa0761d6478bd642f)
-	return high ^ low
+	hash := key * privacyHashFirstFactor
+	hash ^= hash >> 32
+	return hash * privacyHashSecondFactor
 }
 
+// The three bits that a key sets in its word, from the bits of its hash below the word's.
 func privacyHashBits(hash uint64) uint64 {
-	return 1<<(hash&63) | 1<<(hash>>6&63) | 1<<(hash>>12&63)
+	return 1<<(hash>>34&63) | 1<<(hash>>28&63) | 1<<(hash>>22&63)
 }
 
-// The 8 bytes of key with each ASCII upper-case letter made lower case, every byte at once: a byte's
-// low seven bits plus 0x3f carry into its top bit exactly when they are 'A' or above, plus 0x25 when
-// they are past 'Z', and no byte carries into the next.
-func foldUint64(key uint64) uint64 {
-	const ones = 0x0101010101010101
-	const highs = 0x8080808080808080
-	low := key & (0x7f * ones)
-	atLeastA := low + (0x80-'A')*ones
-	pastZ := low + (0x80-'Z'-1)*ones
-	upper := atLeastA &^ pastZ &^ key & highs
-	return key | upper>>2
-}
+// Each byte in lower case, where it is an ASCII letter.
+var privacyFoldedBytes = func() (folded [256]uint8) {
+	for value := range folded {
+		folded[value] = uint8(value)
+		if 'A' <= value && value <= 'Z' {
+			folded[value] += 'a' - 'A'
+		}
+	}
+	return folded
+}()
 
 func hasPrefixFolded(body []byte, folded []byte) bool {
 	if len(body) < len(folded) {
@@ -248,24 +249,35 @@ func (self *privacyMatcher) scanRange(view []byte, from int, to int, emit func(p
 	for _, needle := range self.mailForwardCodes {
 		scanMailForwardCodeFields(view, from, to, needle, emit)
 	}
-	for offset := from; offset < to; offset += 1 {
-		key := binary.LittleEndian.Uint64(view[offset:])
-		hash := privacyKeyHash(key)
-		if self.exact.mayHold(hash) {
+	if to <= from {
+		return
+	}
+	// one pass over gigabytes, in a test's build that inlines no call: the filters' own steps (privacyKeyHash, mayHold)
+	// are written out, and the 8 bytes at an offset are those at the one before with one more
+	exactWords, exactShift, foldedWords, foldedShift := self.exact.words, self.exact.shift, self.folded.words, self.folded.shift
+	key, folded := uint64(0), uint64(0)
+	for _, value := range view[from : from+privacyValueMinByteCount-1] {
+		key, folded = key>>8|uint64(value)<<56, folded>>8|uint64(privacyFoldedBytes[value])<<56
+	}
+	for index, value := range view[from+privacyValueMinByteCount-1 : to+privacyValueMinByteCount-1] {
+		key, folded = key>>8|uint64(value)<<56, folded>>8|uint64(privacyFoldedBytes[value])<<56
+		hash := key * privacyHashFirstFactor
+		hash = (hash ^ hash>>32) * privacyHashSecondFactor
+		set := uint64(1)<<(hash>>34&63) | 1<<(hash>>28&63) | 1<<(hash>>22&63)
+		foldedHash := folded * privacyHashFirstFactor
+		foldedHash = (foldedHash ^ foldedHash>>32) * privacyHashSecondFactor
+		foldedSet := uint64(1)<<(foldedHash>>34&63) | 1<<(foldedHash>>28&63) | 1<<(foldedHash>>22&63)
+		if exactWords[hash>>exactShift]&set == set {
 			for _, place := range self.exact.places(key, hash) {
-				if pattern := self.pattern(self.exact, place); bytes.HasPrefix(view[offset:], pattern.body) {
-					emit(pattern, offset)
+				if pattern := self.pattern(self.exact, place); bytes.HasPrefix(view[from+index:], pattern.body) {
+					emit(pattern, from+index)
 				}
 			}
 		}
-		folded := foldUint64(key)
-		if folded != key {
-			hash = privacyKeyHash(folded)
-		}
-		if self.folded.mayHold(hash) {
-			for _, place := range self.folded.places(folded, hash) {
-				if pattern := self.pattern(self.folded, place); hasPrefixFolded(view[offset:], pattern.body) {
-					emit(pattern, offset)
+		if foldedWords[foldedHash>>foldedShift]&foldedSet == foldedSet {
+			for _, place := range self.folded.places(folded, foldedHash) {
+				if pattern := self.pattern(self.folded, place); hasPrefixFolded(view[from+index:], pattern.body) {
+					emit(pattern, from+index)
 				}
 			}
 		}
@@ -438,13 +450,11 @@ func (self *privacyMatcher) scanViews(view []byte, depth int, views []string, em
 // its views, else nil. long, unless nil, is called once, before more than probeByteCount are kept.
 func (self *privacyMatcher) scanStream(reader io.Reader, keepByteCount int, probeByteCount int64, long func(), emit func(pattern *privacyPattern, offset int64)) ([]byte, error) {
 	carry := max(self.maxByteCount-1, privacyValueMinByteCount-1)
-	// grows with what it holds: most streams are a small part of a chunk
-	var buffer []byte
+	buffer := make([]byte, 0, carry+privacyStreamChunkByteCount)
 	var bufferOffset int64
 	var head []byte
 	whole := true
-	chunk := *privacyStreamChunks.Get().(*[]byte)
-	defer privacyStreamChunks.Put(&chunk)
+	chunk := make([]byte, privacyStreamChunkByteCount)
 	for {
 		n, err := reader.Read(chunk)
 		if 0 < n {
