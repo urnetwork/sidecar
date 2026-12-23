@@ -362,6 +362,54 @@ func TestTemplateDeliveryWaitsForCiAndNoLonger(t *testing.T) {
 	}
 }
 
+// A host whose second look at CI gets no answer.
+type templateTestHungHost struct {
+	*templateTestHost
+	looked int
+}
+
+func (self *templateTestHungHost) Checks(ctx context.Context, head string) (int, bool, bool, error) {
+	if self.looked++; self.looked == 1 {
+		return 0, true, true, nil
+	}
+	<-ctx.Done()
+	return 0, false, false, ctx.Err()
+}
+
+// The wait for CI is its row's (K-116): at the limit it ends a look the host never answers too, and the draft stays one.
+func TestTemplateDeliveryEndsALookAtCiAtTheLimit(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	world, clock := newTemplateTestDelivery(t), newHarnessTestClock()
+	delivery := world.run()
+	host := &templateTestHungHost{templateTestHost: world.host}
+	delivery.clock, delivery.host = clock, host
+	result := &ProgramTemplateRunDelivery{State: ProgramTemplateDeliveryDraft, Pull: "1", Head: "ab"}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		delivery.watch(ctx, result)
+	}()
+	// the limit's timer and the next look's
+	if err := clock.AwaitTimers(ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(delivery.settings.CiPollInterval)
+	clock.Advance(delivery.settings.CiWaitTimeout)
+	<-done
+	if ctx.Err() != nil || result.State != ProgramTemplateDeliveryDraft || result.CiText() != "CI didn't finish" || len(world.host.readied) != 0 || clock.TimerCount() != 0 {
+		t.Fatalf("at the limit: %+v, %d timers, %v", result, clock.TimerCount(), ctx.Err())
+	}
+}
+
+// A pull request that has all it may hold waits for its review, and the template's further fixes with it (K-118).
+func TestTemplateDeliverySaysAFullPullRequestWaitsForItsReview(t *testing.T) {
+	full := &ProgramTemplateRunDelivery{State: ProgramTemplateDeliveryReady, Reason: ProgramTemplateDeliveryFull, Pull: "7"}
+	if text := full.words(); text != "pull request 7 has all it may hold, and the rest waits for its review" {
+		t.Fatalf("the person reads %q", text)
+	}
+}
+
 func TestTemplateDeliveryStaysSmall(t *testing.T) {
 	world := newTemplateTestDelivery(t)
 	delivery := world.run()
