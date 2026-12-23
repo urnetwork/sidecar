@@ -166,7 +166,6 @@ func TestFilePageHostAsksTheCore(t *testing.T) {
 		{request: `{"id":"a","op":"file_save","session":"s1","choice":"mine"}`},
 		{request: `{"id":"a","op":"file_export","session":"s1","act":"share"}`},
 		{request: `{"id":"a","op":"file_disclose","session":"s1","ticket":"t","destination":"download"}`},
-		{request: `{"id":"a","op":"file_open","path":"ur://notes.example/plan.md","agent":"g","hand_over":true}`},
 		{request: `{"id":"a","op":"file_discard","session":"s1"}`},
 	} {
 		if reply, _ := core.ask(t, host, request.request, request.text); !reply.Ok {
@@ -174,15 +173,12 @@ func TestFilePageHostAsksTheCore(t *testing.T) {
 		}
 	}
 	if want := []string{"files.open", "files.card", "files.card", "files.mentions", "files.status", "files.draft", "files.save", "files.save",
-		"files.save", "files.export", "files.disclose", "files.open", "files.discard"}; !slices.Equal(core.methods, want) {
+		"files.save", "files.export", "files.disclose", "files.discard"}; !slices.Equal(core.methods, want) {
 		t.Fatalf("the core was asked %q", core.methods)
 	}
 	card, mention := core.calls[1].FileOpenArgs, core.calls[2].FileOpenArgs
 	if card != (FileOpenArgs{Query: "budget", AgentId: "g", NamesOnly: true}) || mention != (FileOpenArgs{Run: "r", Node: "n", Link: 2}) {
 		t.Fatalf("the cards asked were %+v and %+v", card, mention)
-	}
-	if handOver := core.calls[11].FileOpenArgs; handOver != (FileOpenArgs{Path: "ur://notes.example/plan.md", AgentId: "g", HandOver: true}) {
-		t.Fatalf("the hand-over asked was %+v", handOver)
 	}
 	save, resolve, mine, export, disclose := core.calls[6], core.calls[7], core.calls[8], core.calls[9], core.calls[10]
 	if save.Text != edit || save.Choice != "" || resolve.Text != edit || resolve.Choice != "resolve" || mine.Text != "" || mine.Choice != "mine" {
@@ -194,6 +190,16 @@ func TestFilePageHostAsksTheCore(t *testing.T) {
 	// the discard left the editor
 	if reply, _ := core.ask(t, host, `{"id":"a","op":"file_status","session":"s1"}`, nil); reply.Code != programPageCodeNotFound {
 		t.Fatalf("a discarded editor answered %+v", reply)
+	}
+	// a card's Share and Export open a file the editor can't take, for them alone
+	core.answer = &FileEditorAnswer{Editor: &FileEditorResult{SessionId: "s2", State: "opened", Path: "ur://notes.example/chart.png", ReadOnly: "Can't be edited here yet"}}
+	reply, _ = core.ask(t, host, `{"id":"h","op":"file_open","path":"ur://notes.example/chart.png","agent":"g","hand_over":true}`, nil)
+	core.answer = nil
+	if want := (FileOpenArgs{Path: "ur://notes.example/chart.png", AgentId: "g", HandOver: true}); !reply.Ok || core.calls[len(core.calls)-1].FileOpenArgs != want {
+		t.Fatalf("the hand-over answered %+v and asked %+v", reply, core.calls[len(core.calls)-1].FileOpenArgs)
+	}
+	if reply, _ := core.ask(t, host, `{"id":"e","op":"file_export","session":"s2","act":"export"}`, nil); !reply.Ok {
+		t.Fatalf("the export of what was handed over answered %+v", reply)
 	}
 }
 
