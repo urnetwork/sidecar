@@ -192,22 +192,25 @@ func TestEvsAReadAfterAnOwnPushNeverJoinsAnEarlierOne(t *testing.T) {
 	}
 }
 
-// §32.4: a read that asks for what evs holds from now on joins nothing begun before it, so it sees a push another
-// device made meanwhile.
+// §32.4: a read that asks for what evs holds from now on joins nothing begun before it, another such read included, so
+// it sees a push another device made meanwhile.
 func TestEvsAFreshReadJoinsNothing(t *testing.T) {
 	first, second := evsTestContent("before", 100*1024), evsTestContent("another device's push", 100*1024)
-	world, reader, counts := newEvsTestSharedWorld(t, first)
-	repo := reader.client.Repo(world.repoId)
-	entered, _, release := counts.holdFirst(t, evsTestReadsPath)
-	earlier := evsTestBeginRead(t.Context(), repo, &EvsReadArgs{Path: "docs/plan.md"})
-	<-entered
-	world.push(&evsTestChange{path: "docs/plan.md", content: second, segment: true})
-	content, _, err := evsTestSharedRead(t.Context(), repo, &EvsReadArgs{Path: "docs/plan.md", Fresh: true})
-	if err != nil || !bytes.Equal(content, second) {
-		t.Fatalf("a fresh read: %d bytes, %v", len(content), err)
+	for _, earlierFresh := range []bool{false, true} {
+		world, reader, counts := newEvsTestSharedWorld(t, first)
+		repo := reader.client.Repo(world.repoId)
+		entered, _, release := counts.holdFirst(t, evsTestReadsPath)
+		earlier := evsTestBeginRead(t.Context(), repo, &EvsReadArgs{Path: "docs/plan.md", Fresh: earlierFresh})
+		<-entered
+		world.push(&evsTestChange{path: "docs/plan.md", content: second, segment: true})
+		later := evsTestBeginRead(t.Context(), repo, &EvsReadArgs{Path: "docs/plan.md", Fresh: true})
+		evsTestAwait(t, "the later read's own request", func() bool { return 2 <= counts.count(evsTestReadsPath) })
+		release()
+		if read := <-later; read.err != nil || !bytes.Equal(read.content, second) {
+			t.Fatalf("a fresh read after one with fresh %t: %d bytes, %v", earlierFresh, len(read.content), read.err)
+		}
+		<-earlier
 	}
-	release()
-	<-earlier
 }
 
 // MANY-4 at the read: two runs ask for one file at once and the receipt gate refuses one. The refused run is answered
@@ -392,7 +395,8 @@ func TestEvsAnErasedVersionIsNeverShared(t *testing.T) {
 	}
 }
 
-// A version a DROP takes while it is kept, or while a read of it is on its way, answers dropped to every later read.
+// A version a DROP takes while it is kept, or while a read of it is on its way, answers dropped to every later read:
+// each caller's own check of the version (versionFields) comes before what is shared.
 func TestEvsADroppedVersionIsNeverShared(t *testing.T) {
 	drops := newEvsTestDropReadWorld(t, true)
 	world, reader := drops.writer.world, drops.reader
