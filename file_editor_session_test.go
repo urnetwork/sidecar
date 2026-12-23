@@ -308,3 +308,72 @@ func TestFileEditorSettlesAChoiceWithoutAnAnswer(t *testing.T) {
 		}
 	}
 }
+
+// Reads answer a new copy each time, as the real hosts' do.
+type testFileEditorCopies struct {
+	*testFileEditorStore
+	over *fileEditorVersion
+}
+
+func (self *testFileEditorCopies) read(ctx context.Context, name string) (*fileEditorVersion, error) {
+	version, err := self.testFileEditorStore.read(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	copied := *version
+	copied.data = bytes.Clone(version.data)
+	return &copied, nil
+}
+
+func (self *testFileEditorCopies) save(ctx context.Context, base *fileEditorVersion, content []byte) (*fileEditorVersion, error) {
+	self.over = base
+	return self.testFileEditorStore.save(ctx, base, content)
+}
+
+// What a host answers a save with.
+type testFileSaveTarget struct {
+	fileOpenTarget
+	saved *fileEditorVersion
+}
+
+func (self *testFileSaveTarget) save(ctx context.Context, base *fileEditorVersion, content []byte) (*fileEditorVersion, error) {
+	return self.saved, nil
+}
+
+// A page's Worker saves a file of 4 MB within 64 MiB (STORE-3), so the version read again before a save, the one read
+// after it and the text the record takes are the bytes the editor holds already, wherever they say the same.
+func TestFileEditorHoldsATextOnce(t *testing.T) {
+	store := &testFileEditorCopies{testFileEditorStore: &testFileEditorStore{version: &fileEditorVersion{path: "notes.md", token: "1", data: []byte("a\nb\n")}}}
+	session := &fileEditorSession{store: store, settings: DefaultFileEditorSettings()}
+	opened := &fileEditorVersion{path: "notes.md", token: "1", data: []byte("a\nb\n")}
+	session.resume(opened, nil, false)
+	if view, err := session.save(t.Context(), "a\nB\n", ""); err != nil || view.State != "saved" {
+		t.Fatalf("saved %+v, %v", view, err)
+	}
+	if &store.over.data[0] != &opened.data[0] {
+		t.Error("the version read before a save is a second copy of the opened one")
+	}
+
+	core, _, _ := testFileEditorHost(t)
+	edit, target := []byte("mine"), &testFileSaveTarget{saved: &fileEditorVersion{path: "notes.md", data: []byte("mine")}}
+	// nothing here can record it, which comes after
+	_, _ = (&fileOpenStore{fileOpenTarget: target, sidecar: core}).save(t.Context(), &fileEditorVersion{}, edit)
+	if &target.saved.data[0] != &edit[0] {
+		t.Error("the version read after a save is a second copy of the edit")
+	}
+	target.saved.data = []byte("theirs")
+	_, _ = (&fileOpenStore{fileOpenTarget: target, sidecar: core}).save(t.Context(), &fileEditorVersion{}, edit)
+	if string(target.saved.data) != "theirs" {
+		t.Error("a file that holds something else was told as the edit")
+	}
+
+	redactor, plain := newTestRedactor(t), []byte("nothing to hide\n")
+	if text, covered := recordedFileText(redactor, plain); &text[0] != &plain[0] || covered {
+		t.Error("the record's text is a second copy of the file's")
+	}
+	token, _, _ := expandRedactTestText(t, "ghp_{alnum:36}", 12)
+	secret := []byte("push " + token + "\n")
+	if text, covered := recordedFileText(redactor, secret); !covered || bytes.Contains(text, []byte(token)) || string(secret) != "push "+token+"\n" {
+		t.Errorf("the record's text is %q, covered %t", text, covered)
+	}
+}
