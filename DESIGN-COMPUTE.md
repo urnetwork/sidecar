@@ -6593,11 +6593,14 @@ So the approval capability, the consent clauses' signers, `CanApplyTag`, the adm
 who and what  an incarnation whose admission carries bit 3, inside its signed interval, neither revoked, parked nor
               suspended, while its sponsor has the vault it runs their agents with, files RepoCreate of kind agent with
               its label_mac; every other kind, and every other tagged or ephemeral sidecar, is refused as before
+one each      a RepoCreate under a label_mac the same incarnation has a standing repo for is refused, so two sends at
+              once, or a daemon restarted before it read its own entry back, leave no repo that no card names
 owner         the sponsor: the row's owner_member_id is the admission's member, never one the statement names
 admins        the sponsor's config_signer devices consented at the entry, each a row the entry adds with the enclave as
               its signer; the enclave gets none, so it signs no RepoAdmin, RepoDelete or DROP, holds no admin at evs
               or gkm, and forms no group. A device the sponsor admits later adds itself, as in any owner-bound repo
-              (DESIGN §8.8). An entry while the sponsor has no such device is refused
+              (DESIGN §8.8). A suspended one gets its row too, which counts from its Unsuspend on, as every admin's
+              does. An entry while the sponsor has no such device is refused
 creator       read from the log, the signer of the repo's earliest admin rows; no field is added
 evs           the creating enclave places the repo and activates it while keying with its rw token; evs takes rw on
               those two routes from that sidecar for that repo alone, and never for a migration's arrival, a delete,
@@ -6605,10 +6608,15 @@ evs           the creating enclave places the repo and activates it while keying
 group         gkm's pending hint for the keying repo goes to the sponsor's devices that administer it, not to the
               network's config writers; the first to act forms the group, generation 1 wrapped to the enclave. A
               device that follows the entry tries without waiting for the hint. Nobody forms the group of an
-              incarnation that ended before one did
+              incarnation that ended before one did, and gkm hints and watches its repo no longer; a parked one's
+              waits, with no hint, for its confirmation
 no device up  the registration waits 20 s, once. Then the agent works without its repo, the person's messages to it
-              landing in the member's agents repo, and its next registration or send goes on with the same repo
+              landing in the member's agents repo, and its next registration, agent_register or send goes on with
+              the same repo. So it does where the log or the daemon refuses the creation: a repo it cannot have
+              keeps no agent from starting
 filing        the enclave's daemon files this one statement with nobody at a terminal, and no other
+revocation    the repo stays the sponsor's when its creator is revoked, for a compromise too, whose plan tells it
+              once among what stands, whatever the number of its admins
 ```
 
 
