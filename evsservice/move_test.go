@@ -2,6 +2,8 @@ package evsservice
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -293,6 +295,34 @@ func TestReconcilerQueuesAMovedSourcesFrees(t *testing.T) {
 	walk("once all is freed", 0)
 	if object := fixture.repoObject(repoId); object.GetState() != protocol.EvsRepoState_EVS_REPO_MOVED {
 		t.Fatalf("repo/ %s after the frees", object.GetState())
+	}
+}
+
+// A projection that cannot be read.
+type unreadRepoDeletions struct{}
+
+func (unreadRepoDeletions) RepoDeletion(context.Context, sidecar.Id, sidecar.Id) (*EvsRepoDeletionFacts, error) {
+	return nil, errors.New("the network's authorization state is not loaded")
+}
+
+// A device's store walks its repos as it opens, before its projection has loaded: a moved repo's frees, which a lost
+// queue dropped, are queued all the same, and a repo the projection may change is left for a later walk.
+func TestReconcilerQueuesAMovedSourcesFreesWithNoProjection(t *testing.T) {
+	fixture := newEvsFixture(t)
+	repoId, activeId, admin := testId("repo"), testId("repo that stays"), testId("sidecar-a")
+	fixture.activeRepo(repoId, admin)
+	fixture.activeRepo(activeId, admin)
+	fixture.plantRepoObjects(repoId)
+	fixture.moveOut(repoId, admin, testId("migration"), protocol.EvsStoreMode_EVS_STORE_HOSTED)
+	host := fixture.host.ServiceHost()
+	tasks := sidecartest.NewFakeTasks(fixture.clock, sidecartest.NewFaultQueue(), nil)
+	host.Tasks = tasks
+	counts, err := RunReconcile(fixture.ctx, host, &EvsReconcileDeps{Deletions: unreadRepoDeletions{}})
+	if err != nil || counts.Repos != 2 || counts.Queued != 1 || counts.Failed != 1 {
+		t.Fatalf("the walk with no projection: %+v, %v", counts, err)
+	}
+	if requests := tasks.Pending(); len(requests) != 1 || requests[0].Name != EvsShredTaskName {
+		t.Fatalf("the walk queued %v", requests)
 	}
 }
 
