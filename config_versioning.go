@@ -48,6 +48,8 @@ var (
 	ErrConfigVersioningUnknown = errors.New("the network's VersioningRules are unknown to a reader that opens no config head")
 	// The rules cover no path of this repo: config and mailcfg, or a repo this state does not hold.
 	ErrConfigVersioningNotCovered = errors.New("versioning rules cover no path of this repo")
+	// This device may not sign a VersioningRules (configVersioningRulesSignerRole). Nothing was signed.
+	ErrVersioningRulesSigner = errors.New("only an Owner's, an Admin's or a Network admin's standing device signs VersioningRules")
 	// A VersioningRules record no reader takes.
 	ErrConfigVersioningMalformed = errors.New("versioning rules malformed")
 )
@@ -227,7 +229,8 @@ func (self *Sidecar) VersioningRules() (*protocol.VersioningRules, bool, error) 
 // MCP or a hook, D-CORE-13), through this network's general config writer, or where none runs, as in the stock ur
 // daemon, through its writer for confirmed saves, whose EXACT_HEAD push refuses the save if the head moved since it was
 // read (QD-1424); a device that runs neither refuses. Every reader checks the record's signer is an Owner's, Admin's or
-// Network admin's device at the base that names the head.
+// Network admin's device at the base that names the head, and this device asks it first (ErrVersioningRulesSigner), so
+// an IT admin's, which writes config heads, signs nothing.
 func (self *Sidecar) SaveVersioningRules(ctx context.Context, rules *protocol.VersioningRules, origin SidecarActOrigin) error {
 	if origin != SidecarActConfirmed {
 		return ErrSidecarActMode
@@ -242,6 +245,13 @@ func (self *Sidecar) SaveVersioningRules(ctx context.Context, rules *protocol.Ve
 	writer := authority.client.ConfirmedWriter()
 	if writer == nil {
 		return errors.New("no config writer runs for this network on this device")
+	}
+	state := authority.client.State()
+	if state == nil {
+		return ErrAgentPlanNoState
+	}
+	if err := configRecordSigner(state, writer.args.SidecarId, configVersioningRulesSignerRole, ErrVersioningRulesSigner); err != nil {
+		return err
 	}
 	signed, err := configSignRecord(writer.args.Sign, bridge.SignedType_SIGNED_VERSIONING_RULES, rules)
 	if err != nil {

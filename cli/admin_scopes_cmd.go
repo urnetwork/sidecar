@@ -72,6 +72,8 @@ type urAdminScopesReply struct {
 	Carried *sidecar.ConfigCarriedRecord `json:"carried,omitempty"`
 	// The daemon could not read the head's records now, so Carried says nothing.
 	CarriedUnknown bool `json:"carried_unknown,omitempty"`
+	// The records a save left out of the head, signed by a device that may not sign them; empty for none.
+	LeftOut []*sidecar.ConfigLeftOutRecord `json:"left_out,omitempty"`
 }
 
 // A scope as the methods answer it.
@@ -140,11 +142,16 @@ func urAdminScopesMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					return nil, err
 				}
 				// a person confirmed it on /dev/tty, which the Confirm method holds the call to
-				filed, err := call.Sidecar.SaveTeamScope(ctx, binding, sidecar.SidecarActConfirmed)
+				var filed sidecar.AclScope
+				leftOut, err := call.Sidecar.ConfigSaveLeftOut(func() error {
+					var err error
+					filed, err = call.Sidecar.SaveTeamScope(ctx, binding, sidecar.SidecarActConfirmed)
+					return err
+				})
 				if err != nil {
 					return nil, err
 				}
-				return &urAdminScopesReply{Scopes: []*urAdminScope{urAdminScopeOf(filed)}}, nil
+				return &urAdminScopesReply{Scopes: []*urAdminScope{urAdminScopeOf(filed)}, LeftOut: leftOut}, nil
 			},
 		},
 	}
@@ -202,6 +209,7 @@ func runUrAdminScopes(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	if err := cli.callDaemon(ctx, urMethodAdminScopesAdd, params, true, reply); err != nil {
 		return err
 	}
+	cli.printConfigLeftOut(reply.LeftOut)
 	for _, scope := range reply.Scopes {
 		cli.printf("filed %s; readers take it once a base holds the head\n", urAdminScopeLine(scope))
 	}

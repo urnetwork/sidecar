@@ -590,9 +590,12 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 		return nil, err
 	}
 
-	// the head: the current one with the edit, the network's bridge block where it holds none or its signer no longer
-	// stands, the bridge ledger and the fold, saved when any changes it
-	next := head
+	// the head: the current one, its records those in force, with the edit, the network's bridge block where it holds
+	// none or its signer no longer stands, the bridge ledger and the fold, saved when any changes it
+	next, leftOut, err := self.headInForce(ctx, state, head, version)
+	if err != nil {
+		return nil, err
+	}
 	if edit != nil {
 		if next, err = edit(next); err != nil {
 			return nil, err
@@ -632,6 +635,14 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 		if err := configCheckImplicitTagSeal(next, settings); err != nil {
 			return nil, err
 		}
+		// and one with a record the edit filed that readers would refuse for its signer
+		refused, err := configHeadRecordsRefused(state, next)
+		if err != nil {
+			return nil, err
+		}
+		if 0 < len(refused) {
+			return nil, refused[0].err
+		}
 	}
 	if headChanged {
 		push, err := self.args.Heads.PrepareConfigHead(ctx, next, version)
@@ -647,6 +658,14 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 			return nil, err
 		}
 		version, chain = push.Version, push.Chain
+		if 0 < len(leftOut) {
+			for _, record := range leftOut {
+				record.LeftOutVersion = version
+				self.log.Warningf("[config]%s head %d leaves out %s of head %d, whose signer %s may not sign it",
+					self.args.Client.NetworkId(), version, record.Record, record.ConfigVersion, record.SignerId)
+			}
+			self.args.Client.keepLeftOut(leftOut)
+		}
 	}
 	if foldedThrough == base.GetFoldedThrough() && version == base.GetConfigVersion() {
 		// a plan this publish made before pushed its head or stood on one, and the newest base names that head, or one

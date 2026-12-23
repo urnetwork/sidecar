@@ -90,6 +90,33 @@ type urAdminSettingsReply struct {
 	Carried []*sidecar.ConfigCarriedRecord `json:"carried,omitempty"`
 	// The daemon could not read the head's records now, so Carried says nothing.
 	CarriedUnknown bool `json:"carried_unknown,omitempty"`
+	// The records a save left out of the head, signed by a device that may not sign them; empty for none.
+	LeftOut []*sidecar.ConfigLeftOutRecord `json:"left_out,omitempty"`
+}
+
+// admin.settings.feature's answer: the feature as it stands, and what the save left out.
+type urAdminSettingsFeatureReply struct {
+	*sidecar.AuthFeatureStatus
+	LeftOut []*sidecar.ConfigLeftOutRecord `json:"left_out,omitempty"`
+}
+
+// Tells the person whose save left records out of the head which, and which device signed each, on stderr.
+func (self *urCli) printConfigLeftOut(leftOut []*sidecar.ConfigLeftOutRecord) {
+	for _, record := range leftOut {
+		if record != nil {
+			fmt.Fprintf(self.stderr, "%s\n", urConfigLeftOutLine(record))
+		}
+	}
+}
+
+// One record left out as ur prints it.
+func urConfigLeftOutLine(record *sidecar.ConfigLeftOutRecord) string {
+	signer := record.SignerId.String()
+	if record.MemberId != nil {
+		signer += " of member " + record.MemberId.String()
+	}
+	return fmt.Sprintf("left out: %s in config version %d, signed by %s, which may not sign it; the record in force before it stands",
+		record.Record, record.ConfigVersion, signer)
 }
 
 // What lists the head's carried records: a Sidecar is one.
@@ -224,12 +251,18 @@ func urAdminSettingsMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					return nil, err
 				}
 				// a person confirmed it on /dev/tty, which the Confirm method holds the call to
-				filed, err := call.Sidecar.SaveServiceSettings(ctx, change, sidecar.SidecarActConfirmed)
+				var filed *sidecar.ConfigTeamSettings
+				leftOut, err := call.Sidecar.ConfigSaveLeftOut(func() error {
+					var err error
+					filed, err = call.Sidecar.SaveServiceSettings(ctx, change, sidecar.SidecarActConfirmed)
+					return err
+				})
 				if err != nil {
 					return nil, err
 				}
 				// the save returns once this device took the base naming the head, so the listing is that head's
 				reply := urAdminSettingsReplyOf(filed)
+				reply.LeftOut = leftOut
 				urAdminSettingsListCarried(ctx, call.Sidecar, reply)
 				return reply, nil
 			},
@@ -249,11 +282,20 @@ func urAdminSettingsMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				}
 				// a person confirmed it on /dev/tty or in an app's UI, which the Confirm method holds the call to; the
 				// root refuses a caller under a harness process
-				return call.Sidecar.TurnOnAuthFeature(ctx, &sidecar.AuthFeatureTurnOnArgs{
-					Feature:         feature,
-					Confirmed:       true,
-					HarnessAncestor: call.Sidecar.HarnessAncestor(ctx, urCallPid(call)),
+				reply := &urAdminSettingsFeatureReply{}
+				reply.LeftOut, err = call.Sidecar.ConfigSaveLeftOut(func() error {
+					var err error
+					reply.AuthFeatureStatus, err = call.Sidecar.TurnOnAuthFeature(ctx, &sidecar.AuthFeatureTurnOnArgs{
+						Feature:         feature,
+						Confirmed:       true,
+						HarnessAncestor: call.Sidecar.HarnessAncestor(ctx, urCallPid(call)),
+					})
+					return err
 				})
+				if err != nil {
+					return nil, err
+				}
+				return reply, nil
 			},
 		},
 	}
@@ -447,6 +489,7 @@ func runUrAdminSettings(ctx context.Context, cli *urCli, options docopt.Opts) er
 	if err := cli.callDaemon(ctx, urMethodAdminSettings, params, true, reply); err != nil {
 		return err
 	}
+	cli.printConfigLeftOut(reply.LeftOut)
 	cli.printf("ServiceSettings filed, honored from the base that names the head:\n")
 	printUrAdminSettings(cli, reply)
 	return nil
@@ -480,11 +523,12 @@ func runUrAdminSettingsFeature(ctx context.Context, cli *urCli, params *urAdminS
 	if !confirmed {
 		return errors.New("not confirmed: nothing was signed")
 	}
-	reply := &sidecar.AuthFeatureStatus{}
+	reply := &urAdminSettingsFeatureReply{AuthFeatureStatus: &sidecar.AuthFeatureStatus{}}
 	if err := cli.callDaemon(ctx, urMethodAdminSettingsFeature, &urAdminSettingsParams{Network: params.Network, Feature: params.Feature}, true, reply); err != nil {
 		return err
 	}
+	cli.printConfigLeftOut(reply.LeftOut)
 	cli.printf("%s filed into the network's ServiceSettings, on from the base that names the head:\n", reply.Name)
-	printUrAdminSettingsFeature(cli, reply)
+	printUrAdminSettingsFeature(cli, reply.AuthFeatureStatus)
 	return nil
 }

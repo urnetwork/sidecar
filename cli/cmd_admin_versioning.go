@@ -41,7 +41,8 @@ func init() {
 // What the versioning methods act on.
 type urAdminVersioningTarget interface {
 	versioningRules() (*protocol.VersioningRules, bool, error)
-	saveVersioningRules(ctx context.Context, rules *protocol.VersioningRules) error
+	// Answers the records the save left out of the head.
+	saveVersioningRules(ctx context.Context, rules *protocol.VersioningRules) ([]*sidecar.ConfigLeftOutRecord, error)
 	// The head's records whose signer no longer stands (sidecar.CarriedConfigRecords).
 	carriedConfigRecords(ctx context.Context) ([]*sidecar.ConfigCarriedRecord, error)
 }
@@ -63,12 +64,14 @@ func (self *urDaemonNetwork) carriedConfigRecords(ctx context.Context) ([]*sidec
 }
 
 // A confirmed control call.
-func (self *urDaemonNetwork) saveVersioningRules(ctx context.Context, rules *protocol.VersioningRules) error {
+func (self *urDaemonNetwork) saveVersioningRules(ctx context.Context, rules *protocol.VersioningRules) ([]*sidecar.ConfigLeftOutRecord, error) {
 	running, err := self.onlySidecar()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return running.SaveVersioningRules(ctx, rules, sidecar.SidecarActConfirmed)
+	return running.ConfigSaveLeftOut(func() error {
+		return running.SaveVersioningRules(ctx, rules, sidecar.SidecarActConfirmed)
+	})
 }
 
 // One rule as --rules writes it.
@@ -158,6 +161,8 @@ type urVersioningReply struct {
 	Carried *sidecar.ConfigCarriedRecord `json:"carried,omitempty"`
 	// The daemon could not read the head's records now, so Carried says nothing.
 	CarriedUnknown bool `json:"carried_unknown,omitempty"`
+	// The records a save left out of the head, signed by a device that may not sign them; empty for none.
+	LeftOut []*sidecar.ConfigLeftOutRecord `json:"left_out,omitempty"`
 }
 
 type urVersioningParams struct {
@@ -210,7 +215,11 @@ func urAdminVersioningMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				return nil, versioning.saveVersioningRules(ctx, rules)
+				leftOut, err := versioning.saveVersioningRules(ctx, rules)
+				if err != nil {
+					return nil, err
+				}
+				return &urVersioningReply{LeftOut: leftOut}, nil
 			},
 		},
 	}
@@ -250,9 +259,11 @@ func runUrAdminVersioning(ctx context.Context, cli *urCli, options docopt.Opts) 
 		cli.printf("nothing changed\n")
 		return nil
 	}
-	if err := cli.callDaemon(ctx, urMethodAdminVersioningSave, &urVersioningParams{Rules: text}, true, nil); err != nil {
+	reply := &urVersioningReply{}
+	if err := cli.callDaemon(ctx, urMethodAdminVersioningSave, &urVersioningParams{Rules: text}, true, reply); err != nil {
 		return err
 	}
+	cli.printConfigLeftOut(reply.LeftOut)
 	cli.printf("the network's VersioningRules are saved\n")
 	return nil
 }

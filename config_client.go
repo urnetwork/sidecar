@@ -348,6 +348,8 @@ type ConfigClient struct {
 	verifiedHeads map[[sha256.Size]byte]*configVerifiedHead
 	// Signed RecoveryVetoes this device holds off the log (HoldVeto), newest last
 	heldVetoes [][]byte
+	// the records this device's writer left out of the heads it pushed (config_records_in_force.go), oldest first
+	leftOut []*ConfigLeftOutRecord
 	// where a reader that started at a base began, which entry callbacks fire after
 	startBase uint64
 	// while joining, a channel closed once the keychain next takes a generation of the config repo (watchConfigKey),
