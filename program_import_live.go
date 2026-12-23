@@ -154,6 +154,10 @@ func importFailure(code string) (string, string) {
 
 // Bind one visible action, its exact revision and any associated proposal.
 func (self *programImportState) digest(action string, proposal ProgramSha256) (ProgramSha256, error) {
+	binding := self.binding
+	if action == "talk" {
+		binding = binding.talk()
+	}
 	data, err := programCanonicalJson(struct {
 		Action   string
 		Binding  programImportBinding
@@ -161,7 +165,7 @@ func (self *programImportState) digest(action string, proposal ProgramSha256) (P
 		Failure  string
 		Proposal ProgramSha256
 		Price    uint64
-	}{Action: "import." + action, Binding: self.binding, Session: self.session, Failure: self.failure, Proposal: proposal, Price: self.pricePerHour})
+	}{Action: "import." + action, Binding: binding, Session: self.session, Failure: self.failure, Proposal: proposal, Price: self.pricePerHour})
 	if err != nil {
 		return ProgramSha256{}, err
 	}
