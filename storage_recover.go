@@ -34,14 +34,15 @@
 // What no export, OS backup, mirror or cache holds is lost, as the storage screen says (R-EVS-33). Only a person's
 // confirmed act restores, re-seeds or finishes (ErrStorageRefused otherwise): storage acts are the person's.
 //
-// Incomplete: the wizard's half on the Owner's device, which names the new holder and drives it over evs/store
-// (storage_migrate_remote.go); the new holder's open of its recovered store, which must serve before the designation
-// naming it can be filed (the log takes no append until it is restored), so the storage component, which opens the
-// network store only once a designation names this device, cannot open it: it needs the second-store open a
-// migration's record makes (storage_component.go's header), passing ResumeStorageRecovery as its ResumeMigrations and
-// holding the recovery until Finish; a Sidecar act that runs the restore into this device's store directory; a phone's
-// island restored from its OS backup, which restores no export; and the IndexerSet's filing after the recovery, which
-// the existing designation (DesignateStoreIndexer) makes once the lost holder is revoked.
+// The restore and the resume run on a device whose every other device is gone: it keeps an island of its own by then,
+// the export's store opens beside it, and its person's 12 words admit it there (storage_restore.go).
+//
+// Incomplete: the devices row's caller, so a network whose holder is lost while another of its devices lives: that
+// device's import is refused (daemonStorageRefusedImportNotBuilt), since its log is the export's and its own store is
+// the lost holder's; with it the wizard's half on the Owner's device, which names the new holder and drives it over
+// evs/store (storage_migrate_remote.go), and the IndexerSet's filing after the recovery, which the existing
+// designation (DesignateStoreIndexer) makes once the lost holder is revoked; and a phone's island restored from its OS
+// backup, which restores no export.
 
 package sidecar
 
@@ -100,8 +101,8 @@ type StorageRecoveryRecord struct {
 	ExportId      Id     `json:"export_id"`
 	GenesisSha256 []byte `json:"genesis_sha256"`
 	// The export's log tip (n, C_n): the restore's floor, which devices' retained runs must carry the log to or past.
-	FloorVersion uint64 `json:"floor_version"`
-	FloorChain   []byte `json:"floor_chain"`
+	FloorVersion uint64               `json:"floor_version"`
+	FloorChain   []byte               `json:"floor_chain"`
 	Phase        StorageRecoveryPhase `json:"phase"`
 	// The objects the restore's runs wrote, summed over them.
 	WrittenCount int64 `json:"written_count"`
@@ -541,4 +542,3 @@ func storageRecoverRepoOrder(repoIds []Id, configRepoId *Id) []Id {
 	}
 	return ordered
 }
-

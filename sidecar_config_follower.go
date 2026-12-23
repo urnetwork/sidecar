@@ -942,7 +942,7 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 	}
 	directory := sidecarAuthlogDirectoryFor(ref.Mode, genesisChain)
 	if anchor.Source == SidecarAnchorStoreJoin {
-		if ref.Mode != StorageModeNetwork || ref.HolderId == nil || handle.selection == 0 {
+		if ref.HolderId == nil || handle.selection == 0 || ref.Mode != StorageModeNetwork && anchor.joinedHolderId != *ref.HolderId {
 			return nil, ErrStorageStoreUnreachable
 		}
 		directory = fmt.Sprintf("%s-joined-%x", sidecarAuthlogDirectoryName, genesisChain)

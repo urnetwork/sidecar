@@ -194,6 +194,8 @@ type StorageServiceArgs struct {
 	verifyPairedJoin func(context.Context, *StoragePeer) bool
 	// Resumes migrate/'s records (§11.12), after the store opens and before it serves; nil resumes nothing.
 	ResumeMigrations func(ctx context.Context, service *StorageService) error
+	// Hears each entry the store's log took, after its hints; nil for none.
+	landed func()
 	// Where the tasks log a failed run; nil is the leg's default.
 	Log Logger
 	// The process's support log, SidecarSettings.SupportLog (DESIGN-COMPUTE §28.7, QD-1693), which the store's backend
@@ -297,6 +299,7 @@ type StorageService struct {
 	closed     bool
 	streams    sync.WaitGroup
 	migrations map[Id]*storageServiceMigration
+	landed     func()
 	closeOnce  sync.Once
 	closeErr   error
 }
@@ -355,6 +358,7 @@ func OpenStorageService(args *StorageServiceArgs) (*StorageService, error) {
 		cancel:     cancel,
 		states:     &storageServiceStates{},
 		migrations: map[Id]*storageServiceMigration{},
+		landed:     args.landed,
 	}
 	if err := self.open(args, storageFs); err != nil {
 		self.closeParts()
@@ -547,6 +551,9 @@ func (self *StorageService) logLanded(ctx context.Context, networkId Id, pin *br
 		self.logTicks.landed(ctx, state, pin.GetVersion())
 	}
 	self.hints.LogLanded(ctx, networkId, pin, state, entry)
+	if self.landed != nil {
+		self.landed()
+	}
 }
 
 // The store's directory name under <state>/store/.

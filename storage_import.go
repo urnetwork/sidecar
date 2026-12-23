@@ -24,6 +24,8 @@
 //
 // Only a person's confirmed act imports (storage.import is a Confirm method; never hook or mcp mode).
 //
+// Where the export comes back: storage_restore.go, on a device that keeps an island of its own.
+//
 // Incomplete: the merge (StorageImportOffer.MergeInto answers ErrStorageMigrationIncomplete), and the wizard's bar:
 // the migration engine reads its sources as evs clients of a store (StorageMigrationStoreFunction), which an export is
 // not, and its whole moves are not built (storage-migrate-engine), so a restore here runs outside the engine's records
@@ -356,6 +358,8 @@ type StorageExportCheck struct {
 	NetworkId Id
 	// The Genesis this device's own log starts at; nil where it holds none yet.
 	Genesis *bridge.Genesis
+	// That Genesis's A_0, which its Genesis alone does not give; nil where Genesis is.
+	GenesisSha256 []byte
 	// A_0, the SHA-256 of the Signed Genesis this device anchors on (SidecarAnchor), which a device that enrolled or
 	// recovered holds before it has read any log; nil for none. With neither, the export's own log is the only one
 	// there is.
@@ -530,6 +534,10 @@ func FindStorageExport(folder StorageFolder, networkId Id, settings *StorageExpo
 // A checked export, offered as a migration source. Close its Reader once done.
 type StorageImportOffer struct {
 	Reader *StorageExportReader
+	// The export's log is another one than this device follows, which uses an island of its own: the store of devices
+	// that are gone, which comes back beside the island and is read only under the member's 12 words
+	// (storage_restore.go). False: a copy of the store in use.
+	AnotherLog bool
 	// What every device does once the export is restored.
 	Residual *StorageImportResidual
 }
@@ -705,7 +713,43 @@ func (self *Sidecar) StorageImport(ctx context.Context, folder StorageFolder, or
 			settings = service.ExportSettings()
 		}
 	}
-	return ImportStorageCheck(ctx, folder, check, settings)
+	// A device that keeps a store of its own takes another log's export too, held to its own Genesis alone here and to
+	// the words' genesis_sig before it is used; one whose store has no log yet knows no other. Every other device takes
+	// its own log's.
+	another := self.storageJoinHoldsIsland()
+	if another && (check.Genesis != nil || check.AnchorGenesisSha256 != nil) {
+		if another, err = storageImportOfAnotherLog(folder, check, settings); err != nil {
+			return nil, err
+		}
+	}
+	if another {
+		check = &StorageExportCheck{NetworkId: check.NetworkId}
+	}
+	offer, err := ImportStorageCheck(ctx, folder, check, settings)
+	if err != nil {
+		return nil, err
+	}
+	offer.AnotherLog = another
+	return offer, nil
+}
+
+// Whether the manifest of the export the import takes names another Genesis than check's, before anything of the export
+// is believed.
+func storageImportOfAnotherLog(folder StorageFolder, check *StorageExportCheck, settings *StorageExportSettings) (bool, error) {
+	directory, err := FindStorageExport(folder, check.NetworkId, settings)
+	if err != nil {
+		return false, err
+	}
+	reader, err := OpenStorageExportReadOnly(folder, directory, settings)
+	if err != nil {
+		return false, err
+	}
+	defer reader.Close()
+	genesisSha256 := reader.Manifest().GetGenesisSha256()
+	if check.AnchorGenesisSha256 != nil {
+		return !bytes.Equal(check.AnchorGenesisSha256, genesisSha256), nil
+	}
+	return !bytes.Equal(check.GenesisSha256, genesisSha256), nil
 }
 
 // What this device holds an export of its network to: the log it follows now, which for a device that joined a store is
@@ -717,7 +761,7 @@ func (self *Sidecar) storageImportCheck() (*StorageExportCheck, error) {
 	}
 	check := &StorageExportCheck{NetworkId: *networkId}
 	if state, err := self.configState(); err == nil {
-		check.Genesis = state.Genesis()
+		check.Genesis, check.GenesisSha256 = state.Genesis(), bytes.Clone(state.genesisChain[:])
 	}
 	switch anchor, err := self.LogAnchor(); {
 	case err == nil && anchor != nil:
