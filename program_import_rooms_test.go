@@ -22,6 +22,8 @@ import (
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A process of a test's container that already ended.
@@ -223,6 +225,77 @@ func (self *importRoomsTestWorld) bill(agentId Id) error {
 	self.billed = append(self.billed, agentId)
 	return self.billing
 }
+
+// A launching source that says which client an incarnation enrolled as.
+type importRoomsTestPeerSource struct {
+	EnclaveProvisionSource
+	dispatcher *Subprotocol
+	clientId   Id
+}
+
+func (self *importRoomsTestPeerSource) RoomPeer(context.Context, EnclaveLifecycleTarget) (*Subprotocol, Id, error) {
+	return self.dispatcher, self.clientId, nil
+}
+
+// The owner's device reaches an import's room at the client its enclave enrolled as, whose Hello names that enclave. A
+// client that is another Sidecar's gets no stream, nor does a device that is not the sponsor's.
+func TestProgramImportRoomsOpenTheEnclavesClient(t *testing.T) {
+	network := newTestEnclaveNet(t)
+	incarnation := network.incarnation("import agents")
+	network.mustPost(network.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, network.enclaveAdmission(incarnation, network.member, testConfigId("import")))
+	state := network.log.State()
+
+	pair := newTestRpcPair(t)
+	pair.authority = newTestAdmissionAuthority()
+	add := func(sidecarId Id) *testRpcSide {
+		identity := newTestRpcIdentity()
+		identity.sidecarId = sidecarId
+		pair.authority.admit(identity.sidecarId, identity.identitySeed, nil)
+		return pair.add(identity, nil)
+	}
+	owner, room, stranger := add(network.sponsorDevice.sidecarId), add(incarnation.sidecarId), add(NewId())
+	opened, misdirected := testStreamAccepting(t, room, programImportRoomTarget), testStreamAccepting(t, stranger, programImportRoomTarget)
+
+	open := func(deviceId Id, client *testRpcSide) (net.Conn, error) {
+		instance, _, _ := enrolledInstance(t)
+		device := &Sidecar{identity: &SidecarIdentity{NetworkId: testNetworkId, SidecarId: deviceId}}
+		device.authorities.authority = &testEnclaveAdmitAuthority{testActAuthority: newTestActAuthority(), state: state}
+		rooms, err := NewProgramImportRooms(&ProgramImportRoomsArgs{
+			Settings: DefaultProgramImportRoomsSettings(), Device: device, Source: &importRoomsTestPeerSource{dispatcher: owner.subprotocol, clientId: Id(client.clientId)},
+			Image: func() *ProgramImportRoomsImage { return nil },
+			vault: &importRoomTestVault{files: map[string][]byte{}}, store: instance.Store(&testNetworkId), clock: &importRoomsTestTime{now: time.UnixMilli(state.TimeMs())},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rooms.args.open(t.Context(), EnclaveLifecycleTarget{EnclaveId: testConfigId("import"), SidecarId: incarnation.sidecarId, Incarnation: 1})
+	}
+	conn, err := open(network.sponsorDevice.sidecarId, room)
+	if err != nil {
+		t.Fatalf("the sponsor's device: %v", err)
+	}
+	defer conn.Close()
+	if incoming := testAwait(t, opened, "the room's stream"); incoming.Target != programImportRoomTarget || incoming.Peer == nil || incoming.Peer.SidecarId != network.sponsorDevice.sidecarId {
+		t.Fatalf("the room was opened as %+v", incoming)
+	}
+	if _, err := open(network.sponsorDevice.sidecarId, stranger); !errors.Is(err, ErrProgramImportUnavailable) {
+		t.Errorf("another Sidecar's client: %v", err)
+	}
+	if _, err := open(network.owner.sidecarId, room); !errors.Is(err, ErrProgramImportUnavailable) {
+		t.Errorf("a device that is not the sponsor's: %v", err)
+	}
+	if len(opened)+len(misdirected) != 0 {
+		t.Error("a refused call opened a stream")
+	}
+}
+
+// A clock that stands.
+type importRoomsTestTime struct {
+	RealClock
+	now time.Time
+}
+
+func (self *importRoomsTestTime) Now() time.Time { return self.now }
 
 func newImportRoomsTestWorld(t *testing.T) *importRoomsTestWorld {
 	t.Helper()
