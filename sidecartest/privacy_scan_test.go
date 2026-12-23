@@ -391,6 +391,38 @@ func TestScanHoldsOneViewOfABody(t *testing.T) {
 	}
 }
 
+// A decoder that stopped inside one body opens the next one whole, and holds nothing of it afterward: the headerless
+// formats' decoders are kept between items.
+func TestScanOpensABodyAfterOneThatFailed(t *testing.T) {
+	text := bytes.Repeat([]byte("the words of a message, "), 4000)
+	compressed := func(name string) []byte {
+		body := &bytes.Buffer{}
+		var writer io.WriteCloser
+		if name == "brotli" {
+			writer = brotli.NewWriter(body)
+		} else {
+			writer, _ = flate.NewWriter(body, flate.BestCompression)
+		}
+		writer.Write(text)
+		writer.Close()
+		return body.Bytes()
+	}
+	settings := defaultPrivacyDecodeSettings()
+	for name, readers := range map[string]*sync.Pool{"deflate": &privacyDeflateReaders, "brotli": &privacyBrotliReaders} {
+		whole := compressed(name)
+		broken := slices.Clone(whole)
+		for index := len(broken) / 2; index < len(broken); index += 1 {
+			broken[index] ^= 0xff
+		}
+		for _, field := range [][]byte{whole, whole[:len(whole)/2], whole, broken, whole, nil, whole} {
+			view, ok := readHeaderlessPrivacyView(readers, field, settings)
+			if want := bytes.Equal(field, whole); ok != want || want && !bytes.Equal(view, text) {
+				t.Errorf("%s: a field of %d bytes opened to %d bytes, %t", name, len(field), len(view), ok)
+			}
+		}
+	}
+}
+
 // The items read at once stay in the budget, a larger one is read alone, and each is read.
 func TestScanReadsItemsWithinItsBudget(t *testing.T) {
 	settings := DefaultPrivacyCaptureSettings()
