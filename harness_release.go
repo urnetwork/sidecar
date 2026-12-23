@@ -10,12 +10,14 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"sync/atomic"
+	"time"
 	"unicode/utf8"
 
 	"google.golang.org/protobuf/proto"
@@ -70,7 +72,22 @@ type harnessReleaseCurrent struct {
 	sponsor Id
 	device  Id
 	hold    *HarnessHold
-	pin     *bridge.AuthPin
+	// The configuration it was judged under, and when.
+	state *ConfigState
+	at    time.Time
+}
+
+// What the sponsor's yes to a release rests on (harness_crossing_rights.go): the versions' own content is in its action.
+func (self *harnessReleaseCurrent) facts() []harnessYesFact {
+	read := self.read
+	return append([]harnessYesFact{
+		newHarnessYesFact(harnessYesEnclave, self.list.EnclaveId.Bytes(), self.list.GuestId.Bytes(), []byte(self.list.Name),
+			binary.BigEndian.AppendUint64(nil, self.list.Incarnation)),
+		newHarnessYesFact(harnessYesSponsor, self.sponsor.Bytes()),
+		newHarnessYesFact(harnessYesInternet, []byte(self.list.Egress)),
+		newHarnessYesFact(harnessYesServices, harnessYesBool(self.list.DialsServices)),
+		newHarnessYesFact(harnessYesSettings, binary.BigEndian.AppendUint64(nil, read.Version), read.WriterSidecarId.Bytes()),
+	}, harnessYesRights(self.state, self.list.GuestId, self.sponsor, self.device, self.at)...)
 }
 
 // Text exists only for a sponsor's live approval. Nothing is written in the
@@ -155,7 +172,7 @@ func (self *HarnessRelease) current(ctx context.Context, id Id) (*harnessRelease
 	if err != nil {
 		return nil, err
 	}
-	return &harnessReleaseCurrent{read: read, hold: &hold, pin: state.Pin(), sponsor: place.memberId, device: place.sidecarId,
+	return &harnessReleaseCurrent{read: read, hold: &hold, state: state, at: time.UnixMilli(now), sponsor: place.memberId, device: place.sidecarId,
 		list: &HarnessReleaseList{EnclaveId: id, Name: file.Name, GuestId: *guest.SidecarId, Incarnation: guest.Incarnation,
 			Version: read.Version, Egress: view.Egress, DialsServices: view.DialsServices, Held: held}}, nil
 }
@@ -384,8 +401,12 @@ type harnessReleaseEffect struct {
 	prepared *harnessReleasePrepared
 }
 
-// Recheck the exact content and current actor just before the write.
-// A conflict needs a new review. No retries can transfer the decision.
+// The person may review and release the same versions again after a use that wrote nothing (SidecarReaskedEffect).
+func (self *harnessReleaseEffect) AsksAgain() bool { return true }
+
+// Recheck the exact content and current actor just before the write, at
+// the newest verified state. A change of anything the decision rests on
+// needs a new review. No retries can transfer the decision.
 func (self *harnessReleaseEffect) Run(ctx context.Context, effectKey []byte) ([]byte, error) {
 	previous := self.prepared
 	spend, ok := ApprovalSpendFromContext(ctx)
@@ -398,11 +419,13 @@ func (self *harnessReleaseEffect) Run(ctx context.Context, effectKey []byte) ([]
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, err)
 	}
-	if !proto.Equal(fresh.current.pin, previous.current.pin) {
-		return nil, fmt.Errorf("%w: the network's configuration went from version %d to %d", ErrSidecarEffectNotDone,
-			previous.current.pin.GetVersion(), fresh.current.pin.GetVersion())
+	if changed := harnessYesChanged(previous.current.facts(), fresh.current.facts()); 0 < len(changed) {
+		return nil, &harnessYesChangedError{what: changed}
 	}
-	if !bytes.Equal(fresh.action.Bytes, previous.action.Bytes) || fresh.current.device != previous.current.device ||
+	if !bytes.Equal(fresh.action.Bytes, previous.action.Bytes) {
+		return nil, &harnessYesChangedError{what: []string{harnessYesVersions}}
+	}
+	if fresh.current.device != previous.current.device ||
 		fresh.current.sponsor != previous.current.sponsor || fresh.current.read.Version != previous.current.read.Version ||
 		fresh.current.list.DialsServices != previous.current.list.DialsServices || fresh.current.read.vaultId != previous.current.read.vaultId ||
 		fresh.current.read.WriterSidecarId != previous.current.read.WriterSidecarId ||

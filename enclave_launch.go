@@ -397,6 +397,16 @@ func (self *EnclaveLauncher) cathedralPolicy(review *EnclaveLaunchReview) error 
 	return nil
 }
 
+// cathedralPolicy, once the policy of the newest statement is installed. Any member's statement moves the head a moment
+// before that, which refused a launch its rules allow (ENC-4).
+func (self *EnclaveLauncher) settledCathedralPolicy(ctx context.Context, review *EnclaveLaunchReview) error {
+	var settings *ModelsKeySettings
+	if self.device.settings != nil {
+		settings = self.device.settings.ModelsKey
+	}
+	return self.device.settledPolicy(ctx, settings, func() error { return self.cathedralPolicy(review) })
+}
+
 // A different matching permission cannot supply the selected rule's
 // private shape list. Reject ambiguous or incomplete local projections.
 func enclaveLocalShapeAllowed(local *AclLocalPolicy, id Id, shape string) bool {
@@ -475,7 +485,7 @@ func (self *EnclaveLauncher) plan(ctx context.Context, spec EnclaveLaunchSpec, i
 	}
 	review.Store, review.RegionClaim, review.NeedsKey = quote.Store, quote.RegionClaim, quote.NeedsKey
 	review.Provider, review.Label, review.HourNanoUsd = quote.Provider, quote.Label, quote.HourNanoUsd
-	if err := self.cathedralPolicy(review); err != nil {
+	if err := self.settledCathedralPolicy(ctx, review); err != nil {
 		return nil, err
 	}
 	review.ReserveMonth = ComputeEnclaveReserveOn(spec.ReserveMonth, review.Role == "indexer", review.Keeper)

@@ -7,6 +7,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -129,21 +130,27 @@ type EnclaveIndexerVerification struct {
 
 // The device's current verifier. All calls run outside the lock.
 type enclaveMailboxComponent struct {
-	stateLock    sync.Mutex
+	stateLock sync.Mutex
+	// The device's own check (enclave_indexer_verify.go), and the one its host installed in its place.
+	device       *EnclaveIndexerVerification
 	verification *EnclaveIndexerVerification
+	// Who runs the incarnation last seen, for the device's notice.
+	provider   string
+	providerOf Id
 }
 
 // Keep per-device verification separate from the host's provider account.
 const enclaveMailboxComponentName = "enclave-mailbox"
 
-// Install the device component, which by default permits withdrawal alone.
+// Install the device component, which checks the indexer itself.
 func init() {
 	registerComputeComponent(enclaveMailboxComponentName, func(sidecar *Sidecar) (*enclaveMailboxComponent, error) {
-		return &enclaveMailboxComponent{}, nil
+		return &enclaveMailboxComponent{device: sidecar.deviceEnclaveIndexerVerification()}, nil
 	}, nil)
 }
 
-// Binds the local evidence verifier, signed services and receipt judgment.
+// Binds the host's own evidence verifier, signed services and receipt
+// judgment in place of the device's.
 func (self *Sidecar) InstallEnclaveIndexerVerification(verification EnclaveIndexerVerification) (func(), error) {
 	if verification.Verify == nil || verification.Services == nil || verification.Receives == nil {
 		return nil, ErrEnclaveIndexerGrant
@@ -180,7 +187,7 @@ func (self *Sidecar) EnclaveIndexerGrant() (*EnclaveIndexerGrant, error) {
 	}
 	grant := &EnclaveIndexerGrant{Seats: self.enclaveIndexerSeats(), Config: config, State: self.verifiedConfigState, Clock: self.clock}
 	component.stateLock.Lock()
-	verification := component.verification
+	verification := cmp.Or(component.verification, component.device)
 	component.stateLock.Unlock()
 	if verification == nil {
 		return grant, nil

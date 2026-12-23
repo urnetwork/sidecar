@@ -508,8 +508,12 @@ func (self *ApprovalGate) candidate(ctx context.Context, action *StoredCanonical
 	return Id{}, false, nil
 }
 
-// Whether a use is done and what effect filed under it has ended since, so the use speaks for no call made now.
+// Whether a use is done and what effect filed under it has ended since, or did nothing and may be asked for again, so
+// the use speaks for no call made now.
 func approvalUseEnded(ctx context.Context, effect SidecarEffect, outcome *ApprovalOutcome) bool {
+	if again, ok := effect.(SidecarReaskedEffect); ok && outcome != nil && outcome.State == ApprovalOutcomeNotDone && again.AsksAgain() {
+		return true
+	}
 	ended, ok := effect.(SidecarEndedEffect)
 	return ok && outcome != nil && outcome.State == ApprovalOutcomeDone && ended.Ended(ctx, bytes.Clone(outcome.EffectRef), time.UnixMilli(outcome.Millis))
 }

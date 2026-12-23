@@ -168,6 +168,8 @@ type urMailStatusReply struct {
 	MailIndexer      bool               `json:"mail_indexer"`
 	MailIndexerKnown bool               `json:"mail_indexer_known"`
 	Prompt           string             `json:"prompt,omitempty"`
+	// What the member is told of an indexer enclave that reads their incoming mail (DESIGN-COMPUTE §11.10).
+	IndexerNotice *sidecar.MailIndexerNotice `json:"indexer_notice,omitempty"`
 }
 
 // mail.status's sender part (sidecar.MailClientSenderStatus): whether this device's sender runs, and why not where it
@@ -190,6 +192,7 @@ func urMailStatusReplyOf(status *sidecar.MailClientStatus) *urMailStatusReply {
 		MailIndexer:      status.MailIndexer,
 		MailIndexerKnown: status.MailIndexerKnown,
 		Prompt:           status.Prompt,
+		IndexerNotice:    status.IndexerNotice,
 	}
 	if status.Network != nil {
 		reply.NetworkKnown = true
@@ -404,6 +407,9 @@ func formatUrMailStatus(reply *urMailStatusReply) []string {
 	}
 	if reply.Prompt != "" {
 		lines = append(lines, "note:       "+reply.Prompt)
+	}
+	if reply.IndexerNotice != nil {
+		lines = append(lines, "note:       "+sidecar.HarnessSanitizeLine(reply.IndexerNotice.Text()))
 	}
 	return lines
 }

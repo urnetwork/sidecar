@@ -14,17 +14,25 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// Trusted evidence kept beside the card. A pin change invalidates a
-// pending request even when the readable arguments happen to match.
+// Trusted evidence kept beside the card. A later configuration is
+// compared with the card's in all that the person's yes rests on
+// (harness_crossing_rights.go), even when the readable arguments match.
 type harnessCrossingView struct {
 	read    *EnclaveSettingsRead
 	owner   *Sidecar
 	guest   Id
 	sponsor Id
+	// The sidecar that asks: the enclave itself, or its sponsor's device.
+	asker   Id
 	enclave *protocol.EnclaveFields
 	pin     *bridge.AuthPin
-	mode    EnclaveEgressMode
-	dials   bool
+	// The configuration the pin names, and the time it was judged at.
+	state *ConfigState
+	at    time.Time
+	mode  EnclaveEgressMode
+	dials bool
+	// The sponsor's own view, which holds a card to one version of the settings.
+	sponsors bool
 }
 
 // All of these values come from one serving incarnation.
@@ -104,7 +112,7 @@ func (self *Sidecar) crossingView(ctx context.Context, file *EnclaveSettingsFile
 	if !ok || applied == nil || applied.Mode != enclaveCrossingMode(acl.EgressMode(source), file) {
 		return refuse("the egress in force is not the settings' or the rules'")
 	}
-	return &harnessCrossingView{owner: self, guest: guest, sponsor: admission.MemberId, pin: acl.Pin(), mode: applied.Mode,
+	return &harnessCrossingView{owner: self, guest: guest, sponsor: admission.MemberId, asker: guest, pin: acl.Pin(), state: state, at: now, mode: applied.Mode,
 		dials: acl.enclaveDials(source, now), enclave: &protocol.EnclaveFields{EnclaveId: file.EnclaveId.Bytes(), Name: file.Name, Provider: file.Provider,
 			Incarnation: last.Incarnation, Shape: file.Shape, Label: file.Label}}, nil
 }
@@ -148,12 +156,15 @@ func sponsorCrossingView(owner *Sidecar, read *EnclaveSettingsRead, sponsor Id, 
 	if !ok || !admission.Agents || admission.MemberId != sponsor || admission.EnclaveTagId != EnclaveIdTagAtom(file.EnclaveId) || !acl.EvsMember(guest, sponsor, now) {
 		return nil, ErrEnclaveSettingsUnavailable
 	}
-	view := &harnessCrossingView{read: read, owner: owner, guest: guest, sponsor: sponsor, pin: acl.Pin(),
+	view := &harnessCrossingView{read: read, owner: owner, guest: guest, sponsor: sponsor, pin: acl.Pin(), state: state, at: now, sponsors: true,
 		mode:    enclaveCrossingMode(acl.EgressMode(AclSidecarSubject(guest)), file),
 		dials:   acl.enclaveDials(AclSidecarSubject(guest), now),
 		enclave: &protocol.EnclaveFields{EnclaveId: file.EnclaveId.Bytes(), Name: file.Name, Provider: file.Provider, Incarnation: last.Incarnation, Shape: file.Shape, Label: file.Label}}
 	if !view.valid() {
 		return nil, ErrEnclaveSettingsUnavailable
+	}
+	if identity := owner.currentIdentity(); identity != nil {
+		view.asker = identity.SidecarId
 	}
 	return view, nil
 }

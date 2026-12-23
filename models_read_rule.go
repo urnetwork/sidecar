@@ -40,15 +40,26 @@ func (self *Sidecar) McpModelFloor(ctx context.Context, networkId Id) (ComputeMo
 // is installed, and that moment is no answer about the rule: this waits it out, within ReadRuleMovedTimeout. A device
 // that has no policy, or no head, is refused at once. Nil settings are the defaults.
 func (self *Sidecar) settledMcpReadRule(ctx context.Context, identity *SidecarIdentity, read *HarnessModelsKeyRead, settings *ModelsKeySettings) (ComputeModelRule, error) {
+	var rule ComputeModelRule
+	err := self.settledPolicy(ctx, settings, func() (err error) {
+		rule, err = self.currentMcpReadRule(identity, read)
+		return err
+	})
+	return rule, err
+}
+
+// What judge answers once the policy of this device's head is installed, waited for within ReadRuleMovedTimeout. judge
+// decides alone: a refusal with nothing on its way stands after one more read. Nil settings are the defaults.
+func (self *Sidecar) settledPolicy(ctx context.Context, settings *ModelsKeySettings, judge func() error) error {
 	if settings == nil {
 		settings = DefaultModelsKeySettings()
 	}
 	clock := clockOrReal(self.clock)
 	end := clock.Now().Add(settings.ReadRuleMovedTimeout)
 	for settled := false; ; {
-		rule, err := self.currentMcpReadRule(identity, read)
+		err := judge()
 		if err == nil || settled || !clock.Now().Before(end) {
-			return rule, err
+			return err
 		}
 		if !self.computePolicyInstalling() {
 			// installed since the read, or refused for another reason: one more read tells
@@ -58,7 +69,7 @@ func (self *Sidecar) settledMcpReadRule(ctx context.Context, identity *SidecarId
 		select {
 		case <-clock.After(settings.ReadRuleMovedInterval):
 		case <-ctx.Done():
-			return rule, err
+			return err
 		}
 	}
 }

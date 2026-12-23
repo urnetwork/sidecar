@@ -242,7 +242,7 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 		// nothing new for the gate (no decision yet, or one it did not count): the loop parks the call where it may,
 		// else waits for the approval to move
 		if loopCall != nil && loopCall.parkable != nil && loopCall.parkable() {
-			return nil, &harnessParkedError{ApprovalId: approvalId, Kind: request.Kind, Action: request.Action, NotAfter: status.NotAfter}
+			return nil, &harnessParkedError{ApprovalId: approvalId, Kind: request.Kind, Action: request.Action, facts: request.yesFacts(), NotAfter: status.NotAfter}
 		}
 		setWaiting(true)
 		for moved := false; !moved; {
