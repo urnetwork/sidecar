@@ -18,7 +18,7 @@ import (
 // A version that never reached its branch, for the one that takes its place.
 type programTemplateAgain struct {
 	version *ProgramVersion
-	// The ended install, nil for a version that was never approved after no other.
+	// The ended install it comes after, nil where none came before.
 	after *Id
 }
 
