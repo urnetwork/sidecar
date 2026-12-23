@@ -18022,6 +18022,10 @@ covered    that push and pull request go ahead under the install's approval when
            any outward act of a run that read untrusted input (§29.10); no model reads anything in this run,
            so nothing it read can steer it, and the person approved this very effect, which the Harness
            compares before it goes, as §16.3 compares any approved call
+permission an install adds a CI job, which a host such as GitHub takes only under a permission of its own: the
+           signed definition of the connection (§25) asks for it with its write feature, whose consent words
+           name CI jobs; a connection without it keeps the install from being pushed, the run says that the
+           pull request could not be opened, and nothing asks for the permission by itself
 fails      a check that won't run or read on this repository stops the install before its push; the person
            sees why, "golangci-lint fails to load: go 1.27 needed", and nothing is pushed
 ```
