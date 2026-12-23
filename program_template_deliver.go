@@ -127,7 +127,7 @@ func (self *templateDelivery) begin(ctx context.Context, run *templateRun, work 
 	workspace, ok := work.(templateDeliveryWorkspace)
 	if ok {
 		self.objects = workspace.deliveryObjects(self.settings)
-		self.objects.guard = run.guard
+		self.objects.guard = &run.guard
 	}
 	taken, held, err := self.start(ctx, run.guard.base, run.guard.controlled)
 	if err != nil {
