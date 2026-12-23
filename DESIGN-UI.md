@@ -404,6 +404,8 @@ All of it grows with the person's text size. Colors are DESIGNSTYLE's roles.
 | D-UI-56 (taken 2026-12-23, UI-115) | TM2, A4 | Join a Team is one page, opened by an invite's link or, in a personal network, from Team for a pasted invite, with the sign-in it will join as |
 | D-UI-57 (taken 2026-12-23, UI-115) | TM10, TM11 | Pages, not dialogs. The domain's page holds its ownership, records and mail |
 | D-UI-58 (proposed) | ST4 | The sizes a cap can have: none, then 1, 2, 5, 10, 20, 50, 100, 200, 500 and 1000 GB up to the disk's own size, and the present cap, in decimal units. The agents' choice, not asked about |
+| D-UI-59 (taken 2026-12-23 by the coordinator, under CO-185) | B1 to B9, B12 to B20 | Burner on ur.io/app lists a category's logins and says what each holds: password, passkey, code, notes. It never shows, copies, makes or changes one, and none of them reaches the page, which renders views and holds no secret (DESIGN §18.8). Above the logins stands one sentence, a state of its own: "Passwords can't be shown on ur.io yet. Open this login in the app." A code that arrived by mail shows, as in the apps. What needs the mail engine, which the page doesn't run, says "Not available right now": blocked senders and Block sender (B25, B26), Review senders (B23, B24), mail tools (B18), mail records with their fix (B21, B22) and the mail indexer (B10, B11). Unsubscribe (B19) and Send when approved (B12) aren't offered there |
+| D-UI-60 (taken 2026-12-23 by the coordinator, under CO-185; not built) | B6 to B8 | How ur.io/app will show a login's password: the key origin's own frame, https://sidecar.ur.io, served direct and with its code pinned, shows and copies it. The page only opens the frame for a login's id, so the page still holds no secret, and ur.io works like the apps (DESIGN.md owner decision 794, CO-48) |
 
 ### Where the apps stand (2026-12-23)
 
@@ -421,7 +423,7 @@ This is a dated note, not a rule. All of it is on local branches: nothing is pus
 
 **Decided, and not on every branch yet.** The owner's standing answer (UI-115) came after Android's first drawing, so these were still built otherwise there that morning:
 
-- Burner: the gear in the bar with New message at the foot, and a category on one line with its code at the end (B1); All inboxes from the second inbox on (B1); "Opportunistic" as the only label on a row (B3); the day headings in B6 and the chips in B14; people by role or name (B15 to B17); Later in the bar (B23); B26 as a sheet or a dialog.
+- Burner: the gear in the bar with New message at the foot, and a category on one line with a mailed code in a row under it (B1); All inboxes from the second inbox on (B1); "Opportunistic" as the only label on a row (B3); the day headings in B6 and the chips in B14; people by role or name (B15 to B17); Later in the bar (B23); B26 as a sheet or a dialog.
 - Bot: the deadline's card at the head of the run (T1); a harness's own page (T2); T3 as a sheet of three steps; an agent's card as one group of rows (T8); the Privacy page splitting at 12 rows (T40, T41); Keep using at once and the plan sheet's shorter cards (T60, T63), which are written and not yet tested.
 - Account: Join a Team (TM2, A4); the words about sending an invite (TM2, B17); the audit log by day (TM1); Copy at the end of a row (BR2, BR3); a page for each connected site (A5).
 - Privacy: a redaction's last sentence, about commits (T39, CN10), isn't shown yet by any app or by `ur redact`.
