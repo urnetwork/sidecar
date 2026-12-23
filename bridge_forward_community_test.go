@@ -282,7 +282,7 @@ func TestForwarderCommunityProTwinRefusesPagesAndFollowsApi(t *testing.T) {
 		t.Fatalf("a Pro component's store holds %v", names)
 	}
 	local := &BridgeCompileLocal{}
-	if _, err := community.feed.compileLocal(local); err != nil {
+	if _, err := community.feed.compileLocal(local, net.log.State()); err != nil {
 		t.Fatal(err)
 	}
 	if local.Community || local.PairedPeers != nil {
