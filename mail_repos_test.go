@@ -618,6 +618,7 @@ func newMailGroupReplacementTest(t *testing.T) *mailGroupReplacementTest {
 			t.Fatal(err)
 		}
 		authority.own(repoId, adminDeviceId)
+		world.setKeyed(adminDeviceId, repoId, true)
 	}
 	fixture.putGroup(t, fixture.groupRepoId, nil)
 	return fixture

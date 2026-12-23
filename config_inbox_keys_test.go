@@ -12,13 +12,19 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// A shared inbox a device of the test network makes.
+// A shared inbox a device of the test network makes, the admin inbox read by every Owner and Admin.
 func (self *testConfigNet) inbox(creator testConfigDevice, label string, kind protocol.RepoInbox) Id {
 	self.t.Helper()
 	repoId := testConfigId(label)
 	self.mustPost(creator, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
 		Header: self.header(), RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, Inbox: kind,
 	})
+	if kind == protocol.RepoInbox_REPO_INBOX_ADMIN {
+		self.mustPost(creator, bridge.SignedType_SIGNED_REPO_GRANT, &protocol.RepoGrant{
+			Header: self.header(), RepoId: repoId.Bytes(), Subject: AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_ADMIN).Bytes(),
+			Role: protocol.RepoGrantRole_REPO_GRANT_ROLE_READER,
+		})
+	}
 	return repoId
 }
 

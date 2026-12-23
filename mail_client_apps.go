@@ -269,14 +269,16 @@ func (self *MailRepos) removeGroupMember(ctx context.Context, config *MailConfig
 }
 
 // Holds the removal of a reader, before anything is written, while this device holds no key of the group: the reader's
-// devices may hold the only one, and a device without it can't rotate it away from them either. An *InboxKeysError.
+// devices may hold the only one, and a device without it can't rotate it away from them either. An *InboxKeysError. A
+// device that does not administer the group is left to the refusal it gets for that.
 func (self *MailRepos) holdForGroupKey(ctx context.Context, repoId Id, memberId Id) error {
 	state, err := self.verifiedState()
 	if err != nil {
 		return err
 	}
 	repo := state.Repo(repoId)
-	if self.gkm == nil || !mailRepoGrantStands(repo, memberId, protocol.RepoGrantRole_REPO_GRANT_ROLE_READER) {
+	if self.gkm == nil || !state.RepoAdminCounts(repoId, self.sidecarId) ||
+		!mailRepoGrantStands(repo, memberId, protocol.RepoGrantRole_REPO_GRANT_ROLE_READER) {
 		return nil
 	}
 	if _, err := self.gkm.CurrentRepoKey(ctx, repoId); err != nil {
