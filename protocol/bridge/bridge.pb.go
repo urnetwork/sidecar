@@ -3796,17 +3796,20 @@ func (x *BridgeWithdraw) GetMode() BridgeWithdrawMode {
 // hashes, so a statement holds for the pair whose number the two persons compared and for no other. They travel on
 // the pairing stream and the device RPC, never to a server, so neither takes a §2.8 row.
 type PairedReach struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	NetworkId     []byte                 `protobuf:"bytes,1,opt,name=network_id,json=networkId,proto3" json:"network_id,omitempty"`
-	PairingSha256 []byte                 `protobuf:"bytes,2,opt,name=pairing_sha256,json=pairingSha256,proto3" json:"pairing_sha256,omitempty"`
-	SidecarId     []byte                 `protobuf:"bytes,3,opt,name=sidecar_id,json=sidecarId,proto3" json:"sidecar_id,omitempty"`               // the stating device
-	PeerSidecarId []byte                 `protobuf:"bytes,4,opt,name=peer_sidecar_id,json=peerSidecarId,proto3" json:"peer_sidecar_id,omitempty"` // the one device it answers
-	Address       string                 `protobuf:"bytes,5,opt,name=address,proto3" json:"address,omitempty"`                                    // its derived overlay address, dotted, and the i it is derivation of (§17.4)
-	Derivation    uint32                 `protobuf:"varint,6,opt,name=derivation,proto3" json:"derivation,omitempty"`
-	Routes        []string               `protobuf:"bytes,7,rep,name=routes,proto3" json:"routes,omitempty"`                      // the subnet routes its island's policy opens to the peer
-	IssuedMs      int64                  `protobuf:"varint,8,opt,name=issued_ms,json=issuedMs,proto3" json:"issued_ms,omitempty"` // of two, the later stands
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	NetworkId           []byte                 `protobuf:"bytes,1,opt,name=network_id,json=networkId,proto3" json:"network_id,omitempty"`
+	PairingSha256       []byte                 `protobuf:"bytes,2,opt,name=pairing_sha256,json=pairingSha256,proto3" json:"pairing_sha256,omitempty"`
+	SidecarId           []byte                 `protobuf:"bytes,3,opt,name=sidecar_id,json=sidecarId,proto3" json:"sidecar_id,omitempty"`               // the stating device
+	PeerSidecarId       []byte                 `protobuf:"bytes,4,opt,name=peer_sidecar_id,json=peerSidecarId,proto3" json:"peer_sidecar_id,omitempty"` // the one device it answers
+	Address             string                 `protobuf:"bytes,5,opt,name=address,proto3" json:"address,omitempty"`                                    // its derived overlay address, dotted, and the i it is derivation of (§17.4)
+	Derivation          uint32                 `protobuf:"varint,6,opt,name=derivation,proto3" json:"derivation,omitempty"`
+	Routes              []string               `protobuf:"bytes,7,rep,name=routes,proto3" json:"routes,omitempty"`                                                        // the subnet routes its island's policy opens to the peer
+	IssuedMs            int64                  `protobuf:"varint,8,opt,name=issued_ms,json=issuedMs,proto3" json:"issued_ms,omitempty"`                                   // of two, the later stands
+	ForwardDelegationId []byte                 `protobuf:"bytes,9,opt,name=forward_delegation_id,json=forwardDelegationId,proto3" json:"forward_delegation_id,omitempty"` // the stating device's forwarding Delegation in force in its own island,
+	//   32 B, which no other island's log holds; empty: none (§18.6)
+	ForwardKeySha256 []byte `protobuf:"bytes,10,opt,name=forward_key_sha256,json=forwardKeySha256,proto3" json:"forward_key_sha256,omitempty"` // bridge.SigningKeyHash of that Delegation's key, 32 B, under which the peer
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *PairedReach) Reset() {
@@ -3893,6 +3896,20 @@ func (x *PairedReach) GetIssuedMs() int64 {
 		return x.IssuedMs
 	}
 	return 0
+}
+
+func (x *PairedReach) GetForwardDelegationId() []byte {
+	if x != nil {
+		return x.ForwardDelegationId
+	}
+	return nil
+}
+
+func (x *PairedReach) GetForwardKeySha256() []byte {
+	if x != nil {
+		return x.ForwardKeySha256
+	}
+	return nil
 }
 
 type PairedSshKey struct {
@@ -4303,7 +4320,7 @@ const file_protocol_bridge_bridge_proto_rawDesc = "" +
 	"\x0eBridgeWithdraw\x12:\n" +
 	"\x06header\x18\x01 \x01(\v2\".urnetwork.sidecar.StatementHeaderR\x06header\x12\x17\n" +
 	"\arule_id\x18\x02 \x01(\fR\x06ruleId\x129\n" +
-	"\x04mode\x18\x03 \x01(\x0e2%.urnetwork.sidecar.BridgeWithdrawModeR\x04mode\"\x89\x02\n" +
+	"\x04mode\x18\x03 \x01(\x0e2%.urnetwork.sidecar.BridgeWithdrawModeR\x04mode\"\xeb\x02\n" +
 	"\vPairedReach\x12\x1d\n" +
 	"\n" +
 	"network_id\x18\x01 \x01(\fR\tnetworkId\x12%\n" +
@@ -4316,7 +4333,10 @@ const file_protocol_bridge_bridge_proto_rawDesc = "" +
 	"derivation\x18\x06 \x01(\rR\n" +
 	"derivation\x12\x16\n" +
 	"\x06routes\x18\a \x03(\tR\x06routes\x12\x1b\n" +
-	"\tissued_ms\x18\b \x01(\x03R\bissuedMs\"\xde\x01\n" +
+	"\tissued_ms\x18\b \x01(\x03R\bissuedMs\x122\n" +
+	"\x15forward_delegation_id\x18\t \x01(\fR\x13forwardDelegationId\x12,\n" +
+	"\x12forward_key_sha256\x18\n" +
+	" \x01(\fR\x10forwardKeySha256\"\xde\x01\n" +
 	"\fPairedSshKey\x12\x1d\n" +
 	"\n" +
 	"network_id\x18\x01 \x01(\fR\tnetworkId\x12%\n" +

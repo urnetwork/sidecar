@@ -91,6 +91,31 @@ func (self *testForwarderPaired) routed(device testConfigDevice, i int) bool {
 	return testBridgeCompileEntry(self.rules, testBridgePairedHost(testBridgePairedIpv4(self.t, self.world.net.networkId, device.sidecarId, i))) != nil
 }
 
+// A VPN component takes no paired device's links, so the forwarding key an answer states reaches no identity of its
+// compile, and another one compiles nothing.
+func TestForwarderCommunityReadsNoForwardingKey(t *testing.T) {
+	paired := newTestForwarderPaired(t)
+	networkId := paired.world.net.networkId
+	frame := func(label string, by time.Duration) []byte {
+		answer := testBridgePairedAnswer(t, networkId, paired.laptop.sidecarId, 0)
+		answer.ForwardDelegationId = bytes.Repeat(testConfigId(label).Bytes(), 2)
+		answer.ForwardKeySha256 = testSigningKeyHash(testForwardingKey(label).PublicKey())
+		reach := testPairedReach(t, networkId, paired.laptop, paired.world.host, paired.nowMs(by), answer)
+		return (&ForwarderCommunityPairedFrame{
+			SidecarId: paired.laptop.sidecarId, SignedReach: testPairedSigned(t, paired.laptop, bridge.SignedType_SIGNED_PAIRED_REACH, reach),
+		}).Marshal()
+	}
+	paired.hand(frame("first", 0))
+	if !paired.routed(paired.laptop, 0) {
+		t.Fatal("the answer was not routed")
+	}
+	first := paired.rules
+	paired.hand(frame("second", time.Second))
+	if paired.rules != first {
+		t.Fatal("another forwarding key compiled again")
+	}
+}
+
 // The two paired devices' signed answers route each at its address and through its subnet route, and a device the next
 // snapshot does not name, or that this island unpaired, is routed no more.
 func TestForwarderCommunityRoutesTheAnswerAPairedDeviceSigned(t *testing.T) {

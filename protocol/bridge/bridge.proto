@@ -512,6 +512,10 @@ message PairedReach {
   uint32 derivation = 6;
   repeated string routes = 7;            // the subnet routes its island's policy opens to the peer
   int64 issued_ms = 8;                   // of two, the later stands
+  bytes forward_delegation_id = 9;       // the stating device's forwarding Delegation in force in its own island,
+                                         //   32 B, which no other island's log holds; empty: none (§18.6)
+  bytes forward_key_sha256 = 10;         // bridge.SigningKeyHash of that Delegation's key, 32 B, under which the peer
+                                         //   takes that device's WindowDelegations (17.9's verify); empty with 9
 }
 
 message PairedSshKey {

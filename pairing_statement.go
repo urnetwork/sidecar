@@ -133,6 +133,10 @@ func (self *pairedStatementParties) reach(signedBytes []byte) (*bridge.PairedRea
 	if slices.Contains(reach.GetRoutes(), "") {
 		return nil, fmt.Errorf("%w: a route that names nothing", ErrPairedStatementRefused)
 	}
+	if id, key := len(reach.GetForwardDelegationId()), len(reach.GetForwardKeySha256()); (id != 0 || key != 0) &&
+		(id != sha256.Size || key != bridge.SigningKeyHashSize) {
+		return nil, fmt.Errorf("%w: a forwarding key of %d and %d bytes", ErrPairedStatementRefused, id, key)
+	}
 	return reach, nil
 }
 

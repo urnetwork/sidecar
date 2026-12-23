@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -395,6 +397,49 @@ func TestStoragePairReachUsesTheClaimedDerivation(t *testing.T) {
 	}
 	if reach.Address != want.String() || reach.Derivation != derivation {
 		t.Fatalf("the reach address: %s, i %d, wanted %s, i %d", reach.Address, reach.Derivation, want, derivation)
+	}
+	if len(reach.ForwardDelegationId) != 0 || len(reach.ForwardKeySha256) != 0 {
+		t.Fatalf("a device that forwards nothing states a key: %x %x", reach.ForwardDelegationId, reach.ForwardKeySha256)
+	}
+
+	// its VPN component's Delegation in force in its own island, which the asker's log never holds, goes signed; one
+	// revoked goes no more
+	host := testConfigDevice{sidecarId: world.hostId}
+	statement, forwardKey := world.net.forwardingStatement(host, "pair reach host")
+	file := func(signedType bridge.SignedType, body proto.Message) ConfigVerdict {
+		purpose, _ := ConfigStatementPurpose(signedType)
+		signed, err := world.sidecar.Sign(purpose, signedType, testConfigMarshal(t, body), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		verdict := world.net.push(world.net.makeEntry(bridge.AuthEntryKindStatement, testConfigMarshal(t, signed)))
+		if !verdict.Accepted() {
+			t.Fatalf("%s: %v", signedType, verdict.Refusal)
+		}
+		return verdict
+	}
+	verdict := file(bridge.SignedType_SIGNED_DELEGATION, statement)
+	parties, err := world.sidecar.pairedParties(asker.sidecarId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reach, err = world.sidecar.pairReach(t.Context(), asker.sidecarId); err != nil {
+		t.Fatal(err)
+	}
+	// as the asker reads it: from the signed part alone
+	carried := &PairReach{Address: reach.Address, Derivation: reach.Derivation, Routes: reach.Routes, Signed: reach.Signed}
+	if err := checkPairReachSigned(parties, carried); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(carried.ForwardDelegationId, verdict.StatementId[:]) || !bytes.Equal(carried.ForwardKeySha256, testSigningKeyHash(forwardKey.PublicKey())) {
+		t.Fatalf("the forwarding key stated: %x %x", carried.ForwardDelegationId, carried.ForwardKeySha256)
+	}
+	file(bridge.SignedType_SIGNED_DELEGATION_REVOKE, world.net.delegationRevoke(verdict.StatementId[:], 0))
+	if reach, err = world.sidecar.pairReach(t.Context(), asker.sidecarId); err != nil {
+		t.Fatal(err)
+	}
+	if len(reach.ForwardDelegationId) != 0 || len(reach.ForwardKeySha256) != 0 {
+		t.Fatal("a revoked forwarding key is still stated")
 	}
 }
 

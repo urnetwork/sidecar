@@ -8372,6 +8372,7 @@ removal    a signed revocation binds the holder and every device, never api, whi
 message PairedReach {                 // Signed, purpose paired-reach (0x1003)
   bytes network_id = 1; bytes pairing_sha256 = 2; bytes sidecar_id = 3; bytes peer_sidecar_id = 4;
   string address = 5; uint32 derivation = 6; repeated string routes = 7; int64 issued_ms = 8;
+  bytes forward_delegation_id = 9; bytes forward_key_sha256 = 10;
 }
 message PairedSshKey {                // Signed, purpose paired-ssh-key (0x1004)
   bytes network_id = 1; bytes pairing_sha256 = 2; bytes sidecar_id = 3; bytes peer_sidecar_id = 4;
@@ -8392,6 +8393,15 @@ reach        the reach form's answer states its address, i and routes so, and no
              than 10 minutes ahead of the component's clock is passed over, and a device that did not answer keeps
              its last, as the component keeps its last verified state between the role's runs. An answer that does
              not check refuses the page that brings it and changes nothing
+forwarding   a device whose VPN component bridges for it (§18.6) also states the forwarding Delegation in force in its
+             own island and that key's hash, since that Delegation is in no other island's log and the peer's host
+             takes a window client only under a key it can check (§17.9's verify). The peer's daemon alone reads it,
+             asks again every 30 seconds and holds it no longer than the answer that states it, so a Delegation
+             revoked or superseded there ends at the next answer, or at the first ask that fails; its VPN component,
+             where no paired device's link ends, reads none. A key or id that any Delegation in the reader's own log
+             names, live or ended, is never taken, and one that two paired devices state is neither's. The key signs
+             what §7.9's forwarding row lets it, that device's WindowDelegations, and gives no reach the island's
+             policy does not give the device
 ssh key      the Ed25519 key the device registered in its own island (DESIGN-COMPUTE.md §12.5), or none where its
              person registered none: a statement never makes or registers a key. Each side's travels in the confirm
              form and its answer, the answering side's once its person confirmed too, and in each reach form and
@@ -23227,7 +23237,9 @@ verify   once per contract, before the first flow's dial: the signature, by the 
          pinned through its SidecarAdmit and neither revoked nor suspended at this state, by the key of the
          subject's forwarding Delegation live at this state (§7.9's forwarding row: forward names the
          subject, and it is neither superseded, revoked nor void; a 32-byte signer_id is its delegation_id,
-         verified only under the key whose hash is that subject's BridgeIdentity.forward_key_sha256, never by trying keys), which
+         verified only under the key whose hash is that subject's BridgeIdentity.forward_key_sha256, never by trying keys;
+         for a device paired across islands, whose Delegation is in its own island's log, the one its PairedReach
+         states, §7.9), which
          the host denies again from the entry that revokes or supersedes it (§17.8's forwarding roles), or by
          a ShareSigner that share signers
          admit; window_client_id = the contract's source; window_client_public_key = the

@@ -58,6 +58,7 @@ func testPairedReach(t testing.TB, networkId Id, signer testConfigDevice, peer t
 	return &bridge.PairedReach{
 		NetworkId: networkId.Bytes(), PairingSha256: pairing[:], SidecarId: signer.sidecarId.Bytes(), PeerSidecarId: peer.sidecarId.Bytes(),
 		Address: answer.Address, Derivation: uint32(answer.Derivation), Routes: answer.Routes, IssuedMs: issuedMs,
+		ForwardDelegationId: answer.ForwardDelegationId, ForwardKeySha256: answer.ForwardKeySha256,
 	}
 }
 
@@ -154,7 +155,12 @@ func TestPairedReachChecksOnlyForItsPairing(t *testing.T) {
 		"no IPv4 address":               changed(func(reach *bridge.PairedReach) { reach.Address = "2001:db8::9" }),
 		"no derivation of the block":    changed(func(reach *bridge.PairedReach) { reach.Derivation = CommunityBridgeDerivationCount }),
 		"a route that names nothing":    changed(func(reach *bridge.PairedReach) { reach.Routes = []string{"192.0.2.0/24", ""} }),
-		"an SSH key's statement":        testPairedSigned(t, world.laptop, bridge.SignedType_SIGNED_PAIRED_SSH_KEY, reach()),
+		"a forwarding key of no id":     changed(func(reach *bridge.PairedReach) { reach.ForwardKeySha256 = make([]byte, 32) }),
+		"a forwarding id of no key":     changed(func(reach *bridge.PairedReach) { reach.ForwardDelegationId = make([]byte, 32) }),
+		"half a forwarding key's hash": changed(func(reach *bridge.PairedReach) {
+			reach.ForwardDelegationId, reach.ForwardKeySha256 = make([]byte, 32), make([]byte, 16)
+		}),
+		"an SSH key's statement": testPairedSigned(t, world.laptop, bridge.SignedType_SIGNED_PAIRED_SSH_KEY, reach()),
 	}
 	for what, data := range cases {
 		if checked, err := world.parties(world.laptop).reach(data); !errors.Is(err, ErrPairedStatementRefused) || checked != nil {

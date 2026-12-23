@@ -46,6 +46,11 @@ type PairReach struct {
 	Routes     []string           `json:"routes"`
 	Sockets    []*PairReachSocket `json:"sockets"`
 	Signed     []byte             `json:"signed"`
+
+	// The answering device's forwarding Delegation in force and its key's hash, as Signed states them and read from it
+	// alone; both empty for none (§18.6).
+	ForwardDelegationId []byte `json:"-"`
+	ForwardKeySha256    []byte `json:"-"`
 }
 
 // No derived address: not Community, or no identity.
@@ -132,6 +137,12 @@ func (self *Sidecar) pairReach(ctx context.Context, askerId Id) (*PairReach, err
 	if err != nil {
 		return nil, err
 	}
+	if view != nil {
+		if delegationId, publicKey, ok := view.state.ForwardingKey(parties.signerId); ok {
+			keyHash := bridge.SigningKeyHash(publicKey)
+			reach.ForwardDelegationId, reach.ForwardKeySha256 = delegationId, keyHash[:]
+		}
+	}
 	reach.Signed, err = self.signPairedStatement(pairedReachPurpose, bridge.SignedType_SIGNED_PAIRED_REACH, &bridge.PairedReach{
 		NetworkId:     parties.networkId.Bytes(),
 		PairingSha256: pairing[:],
@@ -141,6 +152,9 @@ func (self *Sidecar) pairReach(ctx context.Context, askerId Id) (*PairReach, err
 		Derivation:    uint32(reach.Derivation),
 		Routes:        slices.Clone(reach.Routes),
 		IssuedMs:      self.clock.Now().UnixMilli(),
+
+		ForwardDelegationId: reach.ForwardDelegationId,
+		ForwardKeySha256:    reach.ForwardKeySha256,
 	})
 	if err != nil {
 		return nil, err
@@ -179,7 +193,7 @@ func (self *Sidecar) signPairedStatement(purpose string, signedType bridge.Signe
 }
 
 // The signed part of a paired device's answer, checked against the pairing and held to the answer beside it, so what
-// this device reads of it and what its VPN component reads are one answer.
+// this device reads of it and what its VPN component reads are one answer. reach takes the forwarding key it states.
 func checkPairReachSigned(parties *pairedStatementParties, reach *PairReach) error {
 	signed, err := parties.reach(reach.Signed)
 	if err != nil {
@@ -188,5 +202,6 @@ func checkPairReachSigned(parties *pairedStatementParties, reach *PairReach) err
 	if signed.GetAddress() != reach.Address || int(signed.GetDerivation()) != reach.Derivation || !slices.Equal(signed.GetRoutes(), reach.Routes) {
 		return fmt.Errorf("%w: it states another answer", ErrPairedStatementRefused)
 	}
+	reach.ForwardDelegationId, reach.ForwardKeySha256 = signed.GetForwardDelegationId(), signed.GetForwardKeySha256()
 	return nil
 }

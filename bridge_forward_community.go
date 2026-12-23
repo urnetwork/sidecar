@@ -1450,6 +1450,8 @@ func (self *ForwarderCommunityPairedFrame) compiled() []byte {
 		return self.Marshal()
 	}
 	reach.IssuedMs = 0
+	// a VPN component takes no paired device's links, so it reads no forwarding key (pairedPeers)
+	reach.ForwardDelegationId, reach.ForwardKeySha256 = nil, nil
 	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(reach)
 	if err != nil {
 		return self.Marshal()
