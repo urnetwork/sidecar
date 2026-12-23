@@ -194,6 +194,8 @@ func TestEvsMirrorHostTakesAHintedErasureOut(t *testing.T) {
 	if held, err := store.Has(key); err != nil || !held {
 		t.Fatalf("the slot before its erasure: %v %v", held, err)
 	}
+	// the lease's own first reread may find the erasure before the hint does, so the wait counts from before it
+	count, _ := hosted.host.Rounds()
 	erased := []*sidecar.EvsErasedKey{{SlotId: smallSlot, KeyIndex: 0}}
 	erasureId := sidecar.NewId()
 	if _, err := writer.repo.Closure(world.ctx, &sidecar.EvsClosureArgs{
@@ -209,7 +211,6 @@ func TestEvsMirrorHostTakesAHintedErasureOut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	count, _ := hosted.host.Rounds()
 	reader.client.ReceiveHint(world.repoId, 1, delta)
 	// the change wakes the host, which waits HintWait for those that follow it
 	hosted.awaitRound(count)
