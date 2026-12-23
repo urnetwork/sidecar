@@ -413,7 +413,7 @@ This is a dated note, not a rule. All of it is on local branches: nothing is pus
 
 | App | Drawn | Still missing |
 |---|---|---|
-| The shared controllers (sdk) | A controller for every group of screens in the table above, with its tests | What "None yet" names. The core has no answer yet for: a spam model and reporting (B18, B20), an agent's addresses (T8), who set a Team's rule and the two holder switches (T62), and prices at several sellers (T48) |
+| The shared controllers (sdk) | A controller for every group of screens in the table above, with its tests | What "None yet" names. The core has no answer yet for: a spam model and reporting (B18, B20), an agent's addresses (T8), who set a Team's rule and the two holder switches (T62), and prices at several sellers (T48). On Account's pages it has none for refusing a waiting device (TM3), a Team's own roles and access rules (TM5 to TM7), mapping a provider's groups to roles (TM8), a new auth key's name, role and pre-approval (TM4), the Team's billing row (TM1), asking for access to a blocked endpoint (BR4), or buying Team seats, which wait for the store's product (A4). The apps grey these with “Coming soon” or leave them out |
 | Android | Every area, joined on one branch | The forms below; a real phone |
 | iPhone and iPad | The five tabs and Account's list. Burner and Storage are being drawn. Compiled here, never run | The other areas |
 | Mac | The same as iPhone and iPad; the direct-download app also starts its own `ur` | The other areas |
@@ -425,9 +425,10 @@ This is a dated note, not a rule. All of it is on local branches: nothing is pus
 
 - Burner: the gear in the bar with New message at the foot, and a category on one line with a mailed code in a row under it (B1); All inboxes from the second inbox on (B1); "Opportunistic" as the only label on a row (B3); the day headings in B6 and the chips in B14; people by role or name (B15 to B17); Later in the bar (B23); B26 as a sheet or a dialog.
 - Bot: the deadline's card at the head of the run (T1); a harness's own page (T2); T3 as a sheet of three steps; an agent's card as one group of rows (T8); the Privacy page splitting at 12 rows (T40, T41); Keep using at once and the plan sheet's shorter cards (T60, T63), which are written and not yet tested.
-- Account: Join a Team (TM2, A4); the words about sending an invite (TM2, B17); the audit log by day (TM1); Copy at the end of a row (BR2, BR3); a page for each connected site (A5).
 - Privacy: a redaction's last sentence, about commits (T39, CN10), isn't shown yet by any app or by `ur redact`.
 - Storage and Support: "This phone can't move its storage yet. It stays on this phone." (ST1, ST7) and the short conversation at the bottom (S1), written and waiting for their tests; the sizes a cap can have (ST4, D-UI-58).
+
+**Built on Android since that morning.** Account's part is in the joined app: Join a Team (TM2, A4), the words about sending an invite (TM2, B17), the audit log by day (TM1), Copy at the end of a row (BR2, BR3) and a page for each connected site (A5). The pictures of these pages are still being checked.
 
 ChatGPT's sign-in on a phone (A6) has never been tried with a real account.
 
