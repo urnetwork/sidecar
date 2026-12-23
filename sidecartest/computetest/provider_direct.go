@@ -639,6 +639,14 @@ func (self *FakeInferenceProvider) streamCall(writer http.ResponseWriter, reques
 		self.endCall(call, FakeInferenceCallClosed, 0)
 		return
 	}
+	if chat, ok := frames.(*fakeProviderChatFrames); ok {
+		for _, delta := range turn.Reasoning {
+			if !writeAll(chat.reasoning(delta)) {
+				self.endCall(call, FakeInferenceCallClosed, 0)
+				return
+			}
+		}
+	}
 	for index, delta := range turn.Deltas {
 		if 0 < turn.CutAfterDeltas && index == turn.CutAfterDeltas {
 			self.endCall(call, FakeInferenceCallCut, 0)

@@ -16,7 +16,6 @@
 package sidecar
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"sync"
@@ -244,7 +243,7 @@ func (self *programImportOwner) oldestIdleImport(ctx context.Context) string {
 		if err != nil || state.binding.Phase != "ready" || !state.canStop || facts.observation.idle == nil {
 			continue
 		}
-		if idle := *facts.observation.idle; name == "" || 0 < cmp.Compare(idle, oldest) {
+		if idle := *facts.observation.idle; name == "" || oldest < idle {
 			oldest, name = idle, item.Reference.Name
 		}
 	}
