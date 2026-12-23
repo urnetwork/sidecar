@@ -15559,8 +15559,10 @@ downgrade only in the uncharged market grace on a fall to Community, the store t
           and uploads refused through §20.7's over-limit list whatever enforce_sidecar_limits says, but for a lapse's
           mail (below), while reads, erasures and maintenance pass, and api stops writing the log; through the grace,
           30 days after a chosen downgrade and 90 after a lapse, the wizard on an Owner's device moves the store down
-          whole, the mail repos first (§15.4), to the network store or, with no store indexer, to one chosen device's
-          island, first offering to designate one, since without it every other device holds an island of its own; the
+          whole, the mail repos first (§15.4), to the network store, at the store indexer the hosted log designates,
+          which every device names as the store's holder from the plan's end on, or, with no store indexer, to one
+          chosen device's island, first offering to designate one, since without it every other device holds an
+          island of its own; the
           destination's holder first takes api's log through its tip, verifies it from its Genesis and continues it
           unbroken, before any other write (§7.9's downgrade row); until a destination is named, devices queue their
           writes (11.11); a lapse's grace still accepts mail deposits into the hosted mail repos until they move, mail
