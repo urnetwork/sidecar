@@ -296,11 +296,14 @@ func EvsRepoKindRecordClass(kind protocol.RepoKind) bool {
 		kind != protocol.RepoKind_REPO_KIND_LISTENERS
 }
 
-// Whether sidecarId is one of the repo's admins in state: its access log's RepoAdmins that stand, and for the config
-// repo its writers. In the network's admin inbox a row counts only while it names an untagged device of an Owner or
-// Admin, as aclRepoState.administeredBy has it (§15.8), so one that outlived its member's role erases, drops, moves and
-// re-seeds nothing.
+// Whether sidecarId is one of the repo's admins in state: its access log's RepoAdmins that stand, and those its kind
+// gives it (evsKindAdmin). In the network's admin inbox a row counts only while it names an untagged device of an Owner
+// or Admin, as aclRepoState.administeredBy has it (§15.8), so one that outlived its member's role erases, drops, moves
+// and re-seeds nothing.
 func evsRepoAdmin(state GkmAuthView, repo *protocol.AclRepo, sidecarId Id) bool {
+	if evsKindAdmin(state, repo, sidecarId) {
+		return true
+	}
 	standing := slices.ContainsFunc(repo.GetAdmins(), func(admin *protocol.AclRepoAdminRow) bool {
 		return AclRepoAdminStands(admin) && bytes.Equal(admin.GetSidecarId(), sidecarId.Bytes())
 	})
@@ -317,6 +320,30 @@ func evsRepoAdmin(state GkmAuthView, repo *protocol.AclRepo, sidecarId Id) bool 
 	}
 	member := state.Member(memberId)
 	return member != nil && aclRoleAutogroups(member.GetRole())&aclAutogroupBit(protocol.AclAutogroup_ACL_AUTOGROUP_ADMIN) != 0
+}
+
+// A state that names its config writers and holds its repos' access: *ConfigState.
+type evsKindAdminState interface {
+	IsConfigWriter(sidecarId Id) bool
+	Acl() (*AclState, error)
+}
+
+// Whether sidecarId administers the repo by its kind, which no row of the repo says and AclState.EvsAccess gives alike:
+// every config writer the config repo (owner decision 352), and each consented one its team's directory (§8.5, D-ACL-24).
+func evsKindAdmin(state GkmAuthView, repo *protocol.AclRepo, sidecarId Id) bool {
+	kind := repo.GetKind()
+	if kind != protocol.RepoKind_REPO_KIND_CONFIG && kind != protocol.RepoKind_REPO_KIND_DIRECTORY {
+		return false
+	}
+	writers, ok := state.(evsKindAdminState)
+	if !ok || !writers.IsConfigWriter(sidecarId) {
+		return false
+	}
+	if kind == protocol.RepoKind_REPO_KIND_CONFIG {
+		return true
+	}
+	acl, err := writers.Acl()
+	return err == nil && acl.Consented(sidecarId)
 }
 
 // Checks whether sidecarId is one of repoId's standing admins in state, as re-seed and unpinned moved statements require.
