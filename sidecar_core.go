@@ -453,8 +453,8 @@ func (self *Sidecar) Close() {
 	}
 }
 
-// Gives open runs a chance to release their claims while still enrolled,
-// then closes and joins the generation and components until ctx ends.
+// Gives open runs a chance to release their claims while still enrolled, and
+// the record's index files one to be pushed (record_index_flush.go), then closes and joins the generation and components until ctx ends.
 // Never call this from a callback or component it would have to join.
 func (self *Sidecar) CloseAndWait(ctx context.Context) error {
 	first := func() bool {
@@ -471,6 +471,8 @@ func (self *Sidecar) CloseAndWait(ctx context.Context) error {
 	if first {
 		if self.ctx != nil && self.ctx.Err() == nil && ctx.Err() == nil {
 			self.drainHarnessClaims(ctx)
+			// after the runs, whose ends their logs' index files carry too, and while the generation still pushes
+			self.flushRecordIndex(ctx)
 		}
 		self.Close()
 	}

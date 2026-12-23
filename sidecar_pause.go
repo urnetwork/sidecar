@@ -162,11 +162,17 @@ func (self *Sidecar) OpenForegroundWindow(kind string, budgetMillis int64) (<-ch
 
 // Updates the app report and its hold on an already unlocked instance. Repeated background reports do not extend grace.
 func (self *sidecarForeground) setForeground(on bool) {
+	// an app that leaves pushes the index files its record owes first, as one more admitted item, which the pause waits
+	// for (15.2.9's when row)
+	flush := false
 	changed := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		if self.closed || self.foreground == on {
 			return false
+		}
+		if flush = !on && self.allowedWithLock(); flush {
+			self.itemCount++
 		}
 		self.foreground = on
 		if on {
@@ -185,6 +191,12 @@ func (self *sidecarForeground) setForeground(on bool) {
 		}
 		return true
 	}()
+	if flush {
+		go func() {
+			defer self.endItem()
+			self.core.flushRecordIndex(self.core.ctx)
+		}()
+	}
 	if changed {
 		self.core.wake()
 	}

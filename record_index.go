@@ -93,7 +93,7 @@ func newRecordIndexHost(args *recordIndexArgs) (*recordIndexHost, error) {
 	if settings == nil {
 		settings = DefaultRecordIndexSettings()
 	}
-	if settings.RunCount <= 0 || settings.LookInterval <= 0 {
+	if settings.RunCount <= 0 || settings.LookInterval <= 0 || settings.FlushTimeout <= 0 {
 		return nil, errInvalidSettings
 	}
 	host := &recordIndexHost{args: &copied, settings: settings, wake: make(chan struct{}, 1), done: make(chan struct{}), building: make(chan struct{}, 1), logs: map[Id]*recordIndexLog{}}
