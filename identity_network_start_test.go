@@ -267,6 +267,44 @@ func TestAStoresHolderStartsItsLogOnTheClientItHas(t *testing.T) {
 	}
 }
 
+// The store refuses the Genesis of a person who may not start the network, once: the device goes back to the app's child,
+// with no ask left, and a new one starts over.
+func TestARefusedStartGoesBackToTheChild(t *testing.T) {
+	world := newNetworkStartWorld(t)
+	ctx, running := t.Context(), world.sidecar
+	running.refuseNetworkStart()
+	if running.NetworkStartRefused() {
+		t.Fatal("a device that was asked nothing was refused")
+	}
+	if err := running.StartNetwork(ctx, SidecarActConfirmed, world.mint); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, running, atStatus(SidecarStateOnline, 2))
+	running.refuseNetworkStart()
+	if !running.NetworkStartRefused() || running.NetworkStart() != SidecarNetworkStartReturn || world.follower(running).bootstraps(StorageModeHosted) {
+		t.Fatalf("after the refusal: %q", running.NetworkStart())
+	}
+	if err := running.Enroll(ctx, testChildCredential(world.api.networkId, NewId(), NewId())); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, running, atStatus(SidecarStateOnline, 3))
+	if !running.Paired() || testNetworkStartAsked(running) || !running.NetworkStartRefused() {
+		t.Fatal("the refused device didn't go back to the app's child")
+	}
+	if err := running.StartNetwork(ctx, SidecarActConfirmed, world.mint); err != nil || world.mints != 2 {
+		t.Fatalf("asked anew: %d clients, %v", world.mints, err)
+	}
+	if running.NetworkStartRefused() || running.NetworkStart() != SidecarNetworkStartAsked {
+		t.Fatalf("asked anew: %q", running.NetworkStart())
+	}
+	// another device started it meanwhile
+	running.refuseNetworkStart()
+	world.serve(running, testNetworkStarter())
+	if start := running.NetworkStart(); start != SidecarNetworkStartReturn {
+		t.Fatalf("with another device's log standing: %q", start)
+	}
+}
+
 // Another device was first: this one takes its Genesis, names it, and goes back to the app's child to wait.
 func TestTheSecondStarterNamesTheFirst(t *testing.T) {
 	world := newNetworkStartWorld(t)

@@ -114,6 +114,8 @@ type Sidecar struct {
 	networkLogAbsent atomic.Pointer[Id]
 	// The SidecarNetworkStart the host heard last.
 	networkStartTold atomic.Value
+	// The store refused the network the person asked this device to start (NetworkStartRefused).
+	networkStartRefusal atomic.Bool
 	// The SidecarOnlyDevice the host heard last (identity_only_device.go).
 	onlyDeviceTold atomic.Value
 	// The enrolled app or browser host owns one GKM and EVS replica for its identity.

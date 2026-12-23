@@ -52,6 +52,8 @@ const (
 	sidecarNetworkStartStays byte = 2
 	// any, in the Community store it holds
 	sidecarNetworkStartIsland byte = 3
+	// the account's, made for it, and the store refused its genesis: the device goes back without a log
+	sidecarNetworkStartRefused byte = 4
 )
 
 // The sidecar_id that signed the genesis this device anchored on at its first use.
@@ -67,7 +69,8 @@ const (
 	SidecarNetworkStartAbsent SidecarNetworkStart = "absent"
 	// This device was asked to start it, and no genesis is anchored yet.
 	SidecarNetworkStartAsked SidecarNetworkStart = "asked"
-	// A genesis is anchored, and this device still runs on the client that could start it: the host enrolls its child.
+	// A genesis is anchored, or the store refused this device's, and it still runs on the client made for the start: the
+	// host enrolls its child.
 	SidecarNetworkStartReturn SidecarNetworkStart = "return"
 )
 
@@ -105,9 +108,10 @@ func (self *Sidecar) StartNetwork(ctx context.Context, origin SidecarActOrigin, 
 	switch {
 	case island:
 		ask = sidecarNetworkStartIsland
-	case self.Paired(), self.networkStartAsk() == sidecarNetworkStartReturns:
+	case self.Paired(), self.networkStartReturns():
 		ask = sidecarNetworkStartReturns
 	}
+	self.networkStartRefusal.Store(false)
 	if err := self.instance.secrets(*networkId, sidecarCoreSecretsNamespace).Put(sidecarNetworkStartName, []byte{ask}); err != nil {
 		return err
 	}
@@ -147,7 +151,7 @@ func (self *Sidecar) tellNetworkStart() {
 func (self *Sidecar) NetworkStart() SidecarNetworkStart {
 	ask := self.networkStartAsk()
 	switch _, err := self.Anchor(); {
-	case err == nil && ask == sidecarNetworkStartReturns && !self.Paired():
+	case !self.Paired() && (err == nil && ask == sidecarNetworkStartReturns || ask == sidecarNetworkStartRefused):
 		return SidecarNetworkStartReturn
 	case err == nil:
 		return SidecarNetworkStartNone
@@ -161,6 +165,35 @@ func (self *Sidecar) NetworkStart() SidecarNetworkStart {
 		return SidecarNetworkStartAbsent
 	}
 	return SidecarNetworkStartNone
+}
+
+// Whether the store refused the genesis of the network the person last asked this device to start: a person who may not
+// start it, or not any more. Known until the next ask, and not after a restart.
+func (self *Sidecar) NetworkStartRefused() bool {
+	return self.networkStartRefusal.Load()
+}
+
+// The store refused this device's genesis, which asking again wouldn't change: the ask is over.
+func (self *Sidecar) refuseNetworkStart() {
+	networkId, ask := self.enrolledNetworkId(), self.networkStartAsk()
+	if ask == 0 || networkId == nil {
+		return
+	}
+	self.networkStartRefusal.Store(true)
+	if ask != sidecarNetworkStartReturns {
+		self.endNetworkStart()
+		return
+	}
+	if err := self.instance.secrets(*networkId, sidecarCoreSecretsNamespace).Put(sidecarNetworkStartName, []byte{sidecarNetworkStartRefused}); err != nil {
+		self.log.Warningf("[identity]the network's refused start was not kept: %s", err)
+	}
+	self.tellNetworkStart()
+}
+
+// Whether the client this device runs on was made for the start.
+func (self *Sidecar) networkStartReturns() bool {
+	ask := self.networkStartAsk()
+	return ask == sidecarNetworkStartReturns || ask == sidecarNetworkStartRefused
 }
 
 // The sidecar_id of the device that started the network, false while this device has not anchored on its genesis or
@@ -226,7 +259,7 @@ func (self *Sidecar) startsNetwork(mode StorageMode) bool {
 
 // A genesis was anchored, this device's or another's: the ask is over on a device that has no child to go back to.
 func (self *Sidecar) networkStarted() {
-	if ask := self.networkStartAsk(); ask != 0 && ask != sidecarNetworkStartReturns {
+	if self.networkStartAsk() != 0 && !self.networkStartReturns() {
 		self.endNetworkStart()
 		return
 	}
