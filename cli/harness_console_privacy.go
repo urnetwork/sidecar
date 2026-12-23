@@ -17,9 +17,6 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-// These copies live outside the alternate screen and the device's list.
-const urRedactionOutsideConsole = "Earlier main-screen output, terminal logs, multiplexer history, screenshots, and pasted copies may still contain the text."
-
 // The view owner supplies actions over the daemon and the private
 // presence channel. There is deliberately no ordinary chat callback.
 type urHarnessConsolePrivacy struct {
@@ -334,7 +331,7 @@ func (self *urHarnessConsoleInputView) submitPrivate() {
 	self.history = nil
 	self.search = urHarnessConsoleSearchResults{}
 	self.query = ""
-	hint := "Redacted on this device. " + urRedactionOutsideConsole
+	hint := "Redacted on this device. " + sidecar.RedactionUnreached
 	if decided.Stores != nil {
 		hint += " Connected harnesses' own files may hold it too: " + urRedactionStoresCommand(decided.EntryIds) + " in a terminal names each and asks."
 	}

@@ -7701,6 +7701,9 @@ entry 0   proj/<network_id>/00000000000000000000/_ holds the Signed Genesis byte
           written If-None-Match and kept for the network's life: retention never deletes n = 0; GET
           /network/config/projection?after=0 returns genesis beside the entries, to unadmitted clients too,
           and answers 503 while entry 1 exists without entry 0 (§2.8 api-7)
+page tip  each page names its newest entry's (n, A_n) as its tip, and one with nothing after the position asked
+          names the entry at that position, none where the log ends before it: a reader that must hold the whole
+          log, as a merge into the store does (§11.13.1), tells the two apart
 exchange  issues repo:<config_repo_id>:admin from base 1 to that sidecar, then the only config writer, which
           creates the repo (§11.12), forms the group from its draft, the repo activating once generation 1's
           deliveries stand (§10.7's KF1), and then pushes the head; a race's loser is admitted
@@ -19633,7 +19636,7 @@ Its actions are Keep, Unsubscribe and block (or Block, where no unsubscribe is o
 
 **Which senders (D-BW-1, D-BW-12).** The device builds a batch from its own index (15.7): the person's inboxes' mail of the last 60 days, the Inbox and Spam folders, never categories (Q-BW-15) or group inboxes (Q-BW-17). A sender is a candidate when its mail is list mail (a List-Id or List-Unsubscribe header) or the spam detector scores it as spam, it holds at least 3 messages in the window, and no decision covers it. Each candidate's score is its messages × (1 − the share the person opened), from `f/`'s seen flags and never from tracking pixels; ties go to the newest. Senders are grouped by their key (below). Never on a card, protected:
 - an address the person has written to or replied to, from their sent copies (`f/`'s label `sent`);
-- a contact, where the app may read the device's contacts;
+- a contact, where the app may read the device's contacts and hands their addresses over (`GetMail.SetContactAddresses`), which stay in the device's memory;
 - the network's own members;
 - any sender with mail that holds a one-time code (`IndexEntry.one_time_code`), or that the detector reads as a receipt, an order, a bill, a statement, a delivery or a security alert, in the 60 days.
 
@@ -21295,6 +21298,7 @@ message Coverage {                          // at run end, or after 10 min idle 
                                             // whose session bodies its spool dropped, gap spool_drop, ascending
   FileCounts files = 9;                     // DESIGN-COMPUTE.md §39.21; absent for none
   PrivateCounts private = 10;               // V: DESIGN-COMPUTE.md §37.22; absent for none
+  uint32 rules_version = 11;                // DESIGN-COMPUTE.md §37.5: the redaction rules' version, 0 for none named
 }
 message FileCounts {                        // counts alone, never a path, a word of a find or a file's text
   repeated FileFindCount finds = 1;         // each tier and linked once, ascending
@@ -24363,6 +24367,15 @@ func (self *SidecarStorage) Import(dir string, callback SidecarResultCallback) /
 	// remote: storage.import, confirmed
 func (self *SidecarStorage) GiveUpImport(callback SidecarResultCallback) // deletes the store Import brought back, until
 	// the 12 words took it into use; the person's act; remote: storage.import with give_up, confirmed
+func (self *SidecarStorage) GetStoreJoin(refresh bool, callback SidecarResultCallback) // this device's join of the
+	// store the network uses (§7.9's D-TEAM-37; DESIGN-UI ST7's first step), Value its JSON: the stage, each store found
+	// with its holder and the safety number to compare, the network's hosted storage marked, and whose store was joined;
+	// refresh looks again now; no digest and no key; remote: storage.join_status
+func (self *SidecarStorage) ConfirmStoreJoin(holderId *Id, safetyNumber string, callback SidecarResultCallback) // the
+	// person's yes in the app's UI, with the number they compared: the store is taken once it admits this device, and
+	// another number than the one shown declines it, STORAGE_REFUSED; remote: storage.join, confirmed
+func (self *SidecarStorage) DeclineStoreJoin(holderId *Id, callback SidecarResultCallback) // the person's no: nothing of
+	// that store is joined while the app runs; remote: storage.join with decline, confirmed
 func (self *SidecarStorage) SetFolders(folders SidecarStorageFolders) // app hosts, at each start (18.7's storage hosts)
 func (self *SidecarStorage) SetBackupHost(host SidecarStorageBackupHost) // phones, at each start: SetBackup's switch
 	// applied to the island's directory at once and at each change (18.7's storage hosts; QD-1563)

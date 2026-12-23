@@ -840,6 +840,13 @@ func (self *Sidecar) storageJoinPass(ctx context.Context) time.Duration {
 		return join.nextRetry(settings, interval)
 	case tier != storageTierCommunity:
 		self.storageJoinKeep()
+		// before the island's own move is offered: whether another of the network's stores goes first
+		joinsHosted, hostedWait := self.storageJoinHostedDue(), interval
+		if joinsHosted {
+			hostedWait = self.storageJoinWhenDue(forced || tierMoved, func() time.Duration {
+				return self.storageJoinHostedList(ctx, settings, device)
+			})
+		}
 		self.offerTierMove(ctx, interval)
 		// After an upgrade this device's network store serves its devices until its move completes (D-EVS-80). A device
 		// with no network store open stops listening here.
@@ -862,10 +869,8 @@ func (self *Sidecar) storageJoinPass(ctx context.Context) time.Duration {
 				return min(max(least, *silentFor), most, interval)
 			}
 		}
-		if self.storageJoinHostedDue() {
-			return self.storageJoinWhenDue(forced || tierMoved, func() time.Duration {
-				return self.storageJoinHostedList(ctx, settings, device)
-			})
+		if joinsHosted {
+			return hostedWait
 		}
 		join.resetRetry()
 		return interval

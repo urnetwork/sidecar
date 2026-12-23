@@ -695,14 +695,22 @@ func printUrDirectoryItem(cli *urCli, item *sidecar.DaemonDirectoryListItem, pro
 	where := announcement.GetWhere()
 	switch item.Kind {
 	case "run":
-		line += fmt.Sprintf(", agent %s (%s)", announcement.GetWho().GetAgentLabel(), announcement.GetWho().GetHarness())
+		// a session names no agent of its own, and a folder outside git no branch
+		if label := announcement.GetWho().GetAgentLabel(); label != "" {
+			line += fmt.Sprintf(", agent %s (%s)", label, announcement.GetWho().GetHarness())
+		} else {
+			line += ", agent " + announcement.GetWho().GetHarness()
+		}
 		switch {
 		case where.GetPrivate():
 			if repoId, err := sidecar.IdFromBytes(where.GetRepoId()); err == nil {
 				line += ", repo " + repoId.String() + " private"
 			}
 		case where.GetProject() != "":
-			line += fmt.Sprintf(", %s on %s", where.GetProject(), where.GetBranch())
+			line += ", " + where.GetProject()
+			if where.GetBranch() != "" {
+				line += " on " + where.GetBranch()
+			}
 		}
 	case "worker":
 		names := []string{}

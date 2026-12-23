@@ -2920,9 +2920,9 @@ work_plan may mark each step's pass, 1 or later: steps marked 1 are delivered as
 pass, and once they are past due no later step starts until they are; later steps are kept only where
 the checks still pass. In the run's last part no new step starts, and at the deadline later steps stop.
 When you finish, the Harness runs the check the opening note names, and a failure comes back once. File
-what you leave open, a question or unmerged work, with thread_file, and say why. If the task or the
-environment is broken, say so with report_problem. When the task is done, reply without calling a tool,
-and say what you produced and where.
+what you leave open, a question or unmerged work, with thread_file, and say why. If the task or
+environment is broken, use report_problem when available. Otherwise explain it in your result.
+When the task is done, reply without calling a tool, and say what you produced and where.
 ```
 
 **The meter** (Q-HARN-28). At both strengths, after each turn that called a tool, the Harness adds one line to the turn's last tool result, which the model reads before its next request:
@@ -15180,6 +15180,7 @@ decodes   base64, at any offset inside a longer base64 string by its three align
           TruffleHog do; the same forms count for a value already on the list
 ends      a period that ends a sentence, or an ellipsis, is no part of the value before it, so a token written at
           a sentence's end is the value met everywhere else, asked about once and redacted everywhere by one answer
+          a token of a known format also ends before the comma, bracket, quote or other mark prose puts after it
 always    ur's own formats and PEM private keys are redacted at seal and before sending, with no ask, as §16.7
           does today (Q-SCRUB-11, CO-75: "Yes, always redacted (Recommended)")
 asked     every other match is kept as written until the person answers (37.7)
@@ -15449,7 +15450,7 @@ named     what no program reaches is named in the result: what `ur` printed to t
 away      a device away redraws when it returns, before it shows the run again
 ```
 
-**Built, on the device that holds the list (QD-1937).** A decision to redact masks the events the Harness keeps for its views, then gives each open agent's views a `redaction` event with `state: redacted` and no value. The console reads the kept events again and redraws from them. An app sends each text it holds to `redactions.display`, the sdk's `SidecarRedactions.Display`, and draws the answer in its place. A view opened later reads the masked events, and `ur harness show` masks a run sealed before the redaction. The event stays on its device: each other device sends its own once the shared decision reaches its list (37.6), before it confirms, so a device away redraws before it shows the run again. A view of a run on another device is masked by the list of the device that shows it, which sends the event for each agent it has shown. An answer's deltas from that device pass as they come, and the message that ends them is masked.
+**Built, on the device that holds the list (QD-1937).** A decision to redact masks the events the Harness keeps for its views, then gives each open agent's views a `redaction` event with `state: redacted` and no value. The console reads the kept events again and redraws from them. An app sends each text it holds to `redactions.display`, the sdk's `SidecarRedactions.Display`, and draws the answer in its place. A view opened later reads the masked events, and `ur harness show` masks a run sealed before the redaction. The event stays on its device: each other device sends its own once the shared decision reaches its list (37.6), before it confirms, so a device away redraws before it shows the run again. A view of a run on another device is masked by the list of the device that shows it, which sends the event for each agent it has shown. An answer's deltas from that device pass as they come, and the message that ends them is masked. The answer to a redaction carries the named row in `unreached`, so `ur` and the apps show the same text.
 
 ### 37.12 The `redact` command
 
@@ -19042,7 +19043,7 @@ Its description is short: "Runs one sidecar command, as the CLI would, and retur
 
 ### 42.8 The weak harness's prompt budget
 
-A weak harness's own prompt, the text before the sidecar skill's core, holds at most 300 words (Q-HSTR-22). Its text as this section sets it has 293. With it go the descriptions of the tools up front, `ur`'s about 40 words. Freehand found a heavy prompt and tool set put back cost 2.5 to 3.8 points at 53% to 68% more spend, and a heavy prompt alone made a model refuse a harmless task 10 times out of 10 (42.4).
+A weak harness's own prompt, the text before the sidecar skill's core, holds at most 300 words (Q-HSTR-22). Its text as this section sets it has 298. With it go the descriptions of the tools up front, `ur`'s about 40 words. Freehand found a heavy prompt and tool set put back cost 2.5 to 3.8 points at 53% to 68% more spend, and a heavy prompt alone made a model refuse a harmless task 10 times out of 10 (42.4).
 
 ```text
 counted     the prompt's words, as the Harness renders it for a model; the skill's core, the person's own
@@ -19070,9 +19071,9 @@ work_plan may mark each step's pass, 1 or later: steps marked 1 are delivered as
 pass, and once they are past due no later step starts until they are; later steps are kept only where
 the checks still pass. In the run's last part no new step starts, and at the deadline later steps stop.
 When you finish, the Harness runs the check the opening note names, and a failure comes back once. File
-what you leave open, a question or unmerged work, with thread_file, and say why. If the task or the
-environment is broken, say so with report_problem. When the task is done, reply without calling a tool,
-and say what you produced and where.
+what you leave open, a question or unmerged work, with thread_file, and say why. If the task or
+environment is broken, use report_problem when available. Otherwise explain it in your result.
+When the task is done, reply without calling a tool, and say what you produced and where.
 ```
 
 **The check, up front.** At both strengths, the note that opens each new prompt (§33.8) also says what the Harness will check when the run ends, and that a failure comes back once: "When you finish, the Harness runs `go test ./...` in the repository and parses the files you wrote; a failure comes back once." Where nothing can be checked, it says so. A model told the check in advance aims at it, and the post pairs every check with criteria stated before the work.
@@ -19176,7 +19177,8 @@ The strong harness's prompt gains a paragraph, beside §34.12's, §35.8's and §
 ```text
 The line after your tool results shows every limit that can end this run: its turns of the cap, its
 budget, its deadline, and its turns without progress once they count. The budget and time shown are
-the run's to use. If the task or the environment is broken, say so with report_problem.
+the run's to use. If the task or environment is broken, use report_problem when available.
+Otherwise explain it in your result.
 ```
 
 The weak harness's prompt says the same within its budget (42.8). The early stops are backstops in a weak harness: the no-progress limit comes from the bench's traces at the 99th percentile, at least 30 turns, and the run's budget is its only cost stop. Hard limits stay hard: the broker's budgets (§16.4), 32 agents a run and depth 4 (§34.8), the 1,000-turn backstop and the stop at the deadline (§35.9). Each is shown, and none is hidden.
@@ -19356,8 +19358,8 @@ harness-audit   over the Harness's code: its loop and its limits, tools and thei
                 agents_*.go and the Harness's settings), against the newest frontier model the catalog serves
                 and the baseline
 prompt-audit    over every text a model reads: both strengths' prompts and paragraphs, the reminders, the
-                skills (skill/*/SKILL.md) and the tool descriptions, `ur`'s among them; it also checks the
-                weak harness's prompt against its budget (42.8)
+                skills (skill/*/SKILL.md) and the tool descriptions, `ur`'s and those of `ur`'s MCP server
+                among them; it also checks the weak harness's prompt against its budget (42.8)
 findings        each finding is a hypothesis, never an edit by itself: the search's proposers may draft the
                 edit it suggests (§31.14.1), and it becomes a bench comparison, the component on and off,
                 paired, decided by 42.9's rule; the release notes list the findings and what the bench decided;
@@ -19866,9 +19868,9 @@ The person talks to an import as a remote harness, by its name (§7.10; CO-48), 
 
 **The harness agent.** The import's enclave runs its Harness, as every agents' enclave does (11.10). Its one agent, named after the import, is a harness agent: its loop is the import's harness, which the enclave's Harness drives through the harness's documented headless interface and whose events it renders as its own (§7.6). Claude Code runs as `claude -p` with stream-json in and out; with `--setting-sources user`, so no settings file in a workspace loads; with `--strict-mcp-config` and the MCP list `ur install` wrote, sidecar's tools and the pack's servers that are on, so no other server starts; and with a permission-prompt tool that the Harness answers by asking the person. Since 2.1.302 its print mode starts in Manual mode, so every call that needs approval reaches that tool. Codex runs as its app-server, as §7.12 drives it. Grok Build, Copilot CLI, Antigravity and Gemini CLI each run in their print mode with JSON output, `grok -p`, `copilot -p`, `agy -p` and `gemini -p`, once each runs imports, their prompts relayed as §7.12's lifecycle has it for each (Q-IMP-14). A harness whose print mode can't ask mid-run, Antigravity's among them, which denies quietly and still exits 0, has each denial read from its JSON output and put to the person; on Allow, the Harness runs the turn again with that call allowed. Every harness runs as the container's unprivileged user, never as root; only setup's second phase runs as root (43.9). The person can also open a terminal in the container with `ur enclave ssh`, as in any enclave.
 
-**How it is driven.** The harness is one process for as long as the room runs, started idle once setup's snapshot is sealed or restored, and speaking to the Harness alone, over its input and output. Each message the person sends goes in as typed, one at a time; one sent during a turn, a steer too, waits for the turn's end. Before each, the Harness asks the import's owner whether a turn may start (its month, its unchanged install), and without a yes the message goes nowhere and the run says why. Nothing starts a turn by itself: Claude Code's background tasks and schedules are off, and a turn no message started is stopped. Text from anyone but the person goes in between the untrusted-data markers, so it can't type a command. Pictures aren't sent yet, and the run says so. Stop asks the harness to stop its turn, takes back its prompts, and kills it where it hasn't stopped within 10 seconds. Once the process has ended the agent is over and the import shows as failed: its next start begins a new conversation, and a restarted Harness never takes the old run up with its own loop. An import with no turn under way, whose conversation is open on none of the person's devices, counts as idle (§43.7). The model is the one it was started with. Claude Code's prompts come over the same stream (`--permission-mode manual`, `--permission-prompt-tool stdio`), and a session that reports a mode in which it would decide by itself is ended. Codex's `app-server` takes no `--profile`, so setup runs `ur install codex --gateway --default`; its thread starts with approvals `untrusted`, by the person, and writes kept to the workspace, and one that opens on other terms is ended. The harness's tokens are charged and counted by the gateway alone. The commands are checked against Claude Code 2.1.355 and Codex 0.179.0.
+**How it is driven.** The harness is one process for as long as the room runs, started idle once setup's snapshot is sealed or restored, and speaking to the Harness alone, over its input and output. Each message the person sends goes in as typed, one at a time; one sent during a turn, a steer too, waits for the turn's end, and where that turn fails or is stopped it stays in the agent's queue, in its place, until the person's next message. Before each, the Harness asks the import's owner whether a turn may start (its month, its unchanged install), and without a yes the message goes nowhere and the run says why. Nothing starts a turn by itself: Claude Code's background tasks and schedules are off, and a turn no message started is stopped: nothing of it shows as a message's turn, nobody is asked for what it wants, and its end is not that of the person's own. Text from anyone but the person goes in between the untrusted-data markers, so it can't type a command. Pictures aren't sent yet, and the run says so. Stop asks the harness to stop its turn, takes back its prompts, and kills it where it hasn't stopped within 10 seconds. Once the process has ended the agent is over and the import shows as failed: its next start begins a new conversation, and a restarted Harness never takes the old run up with its own loop. An import with no turn under way, whose conversation is open on none of the person's devices, counts as idle (§43.7). The model is the one it was started with. Claude Code's prompts come over the same stream (`--permission-mode manual`, `--permission-prompt-tool stdio`), and a session that reports a mode in which it would decide by itself is ended. Codex's `app-server` takes no `--profile`, so setup runs `ur install codex --gateway --default`; its thread starts with approvals `untrusted`, by the person, and writes kept to the workspace, and one that opens on other terms is ended. The harness's tokens are charged and counted by the gateway alone. The commands are checked against Claude Code 2.1.355 and Codex 0.179.0.
 
-**Its commands.** Setup reads the pack's commands, `/office-hours` and gstack's others, from the files 43.6 placed. The composer's slash menu lists them under the import's name, each with its one line; one typed is sent to the harness as typed.
+**Its commands.** Setup reads the pack's commands, `/office-hours` and gstack's others, from the files 43.6 placed. The composer's slash menu lists them under the import's name, each with its one line; one typed is sent to the harness as typed. The list holds only names and lines that can be shown, within `ProgramImportSettings`' limits on it: a command past them still goes as typed, and one whose line can't be shown says that its pack gives none, so no pack's command takes the import's page, with its Talk and Stop, away.
 
 **Its questions and permission prompts.** They reach the person as T21's and T32's do, on the device they're using, under §7.12's rules: the safety classifier decides none of them, "always allow" is never relayed, and one unanswered at its limit is denied (K-124). Each is a question card of the import's run, shown as from a tainted run (§7.6). A permission's has two choices, Allow once and Deny, neither recommended; words typed instead deny it and are the reason the harness gets. It shows the whole of what would be done, with each character that could hide or reorder text written as its number, and not the model's own description of it. What is longer than a card shows whole, 2 KiB, is denied with nobody asked, and the harness is told why; a file's new content alone may be cut, its size stated. A command Codex would run again outside its sandbox is a card of its own, saying so; a lasting grant is never given. The limit is 10 minutes, a setting, since neither harness's headless interface has one; at it the harness is told nobody answered, and nothing is decided for the person. Its own questions show with its own choices, answered in its own words; one that a card can't show, secret or without two to four choices, isn't asked, and the harness is told so. Sidecar's own tools, which act through the container's socket, aren't asked about twice: the socket's gate asks.
 

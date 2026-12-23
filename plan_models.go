@@ -125,12 +125,13 @@ func (self *planPath) join(ctx context.Context, base *InferCatalog, provider str
 		if provider != "" && provider != id {
 			continue
 		}
-		definition, version, err := store.Definition(id)
-		if err != nil {
-			continue
-		}
+		// the login first: finding one has the device fetch a policy to follow one that expired
 		entry, err := store.Get(ctx, id)
 		if err != nil || (entry.Connection.State != ConnectionStateActive && entry.Connection.State != ConnectionStateLimited) {
+			continue
+		}
+		definition, version, err := store.Definition(id)
+		if err != nil {
 			continue
 		}
 		selection := &planSelection{path: self, repoId: entry.RepoId, version: version}

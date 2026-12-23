@@ -234,6 +234,7 @@ func (self *fileOpenStore) save(ctx context.Context, base *fileEditorVersion, ed
 	if err != nil {
 		return nil, err
 	}
+	saved.data = sameFileText(saved.data, edit)
 	told, err := self.sidecar.recordFileChange(ctx, self.sessionAgent(), base, saved)
 	if err != nil {
 		return nil, err

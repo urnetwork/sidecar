@@ -38,8 +38,13 @@ type redactRule struct {
 	class ScrubClass
 }
 
-// gitleaks' trailing delimiter, which keeps a token from matching inside a longer word.
-const redactTokenEnd = "(?:[\\x60'\"\\s;]|\\\\[nr]|$)"
+// gitleaks' trailing delimiter, which keeps an assignment's value from matching inside a longer word.
+const redactValueEnd = "(?:[\\x60'\"\\s;]|\\\\[nr]|$)"
+
+// What ends a token of a known format: whatever cannot go on a longer word, a path, a host or an encoding, so that one
+// before a comma or a closing bracket, or at a sentence's end, is the value met everywhere else (DESIGN-COMPUTE §37.5's
+// ends). A sentence's mark ends one only where no such character follows it.
+const redactTokenEnd = "(?:[^\\w.:!?/+=@%#$~-]|[.:!?]+(?:[^\\w.:!?/+=@%#$~-]|$)|$)"
 
 // The rules, in the order a marker's rule is chosen where two overlap: §16.7's own first.
 var redactRules = []*redactRule{
@@ -64,7 +69,7 @@ var redactRules = []*redactRule{
 		id:       "jwt",
 		keywords: []string{"ey"},
 		pattern: "\\b(ey[a-zA-Z0-9]{17,}\\.ey(?:[a-zA-Z0-9/_-]|\\\\/){17,}\\.(?:(?:[a-zA-Z0-9/_-]|\\\\/){10,}={0,2})?)" +
-			"(?:[\\x60'\"\\s;\\\\]|$)",
+			redactTokenEnd,
 		entropy: 3,
 	},
 	// URnetwork's auth key with any client-only #bundle, whole (§7.8): ur-authkey-<id>-<secret>[#<bundle>]

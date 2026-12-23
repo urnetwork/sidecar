@@ -40,6 +40,9 @@ func TestRunPrivateCountsItsValues(t *testing.T) {
 		if held, err := json.Marshal(runPrivateCountsOf(coverage.GetPrivate())); err != nil || string(held) != want {
 			t.Fatalf("the coverage counts %s, %v, want %s", held, err, want)
 		}
+		if coverage.GetRulesVersion() != ScrubRulesVersion {
+			t.Fatalf("the coverage names version %d of the rules, not %d", coverage.GetRulesVersion(), ScrubRulesVersion)
+		}
 		return coverage
 	}
 	check(run, `{"values":[{"kind":"github-pat","found":1,"asked":1},{"kind":"slack-bot-token","found":1,"asked":1},{"kind":"urn-api-key","found":1,"redacted":1}],`+
