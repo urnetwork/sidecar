@@ -496,25 +496,30 @@ func (self *harnessAgent) copyLease(ctx context.Context, parent *harnessAgent) (
 		if err := claim.claimAgain(ctx, parent, []HarnessToolKey{harnessWorkspaceKey(".", false)}); err != nil {
 			return nil, err
 		}
-		if err := self.takeParentMarks(ctx, parent); err != nil {
+		if err := self.takeMarks(ctx, parent); err != nil {
 			return nil, err
 		}
 	}
 }
 
-// Give the child the taint and marks its parent has by now. It started with
-// those of before its wait, and copies what the parent did since.
-func (self *harnessAgent) takeParentMarks(ctx context.Context, parent *harnessAgent) error {
-	marks, err := parent.run.Marks()
+// Give the agent the taint and marks another has by now, whose files it takes. A
+// child started with those its parent had before its wait, and copies what the
+// parent did since. A parent takes a child's with a later item's files.
+func (self *harnessAgent) takeMarks(ctx context.Context, from *harnessAgent) error {
+	marks, err := from.run.Marks()
 	if err != nil {
 		marks = harnessMarkAll
+	}
+	// a mark the run already has was taken, and a crossing decided, when it got it
+	if own, err := self.run.Marks(); err == nil {
+		marks &^= own
 	}
 	if marks != 0 {
 		if err := self.run.Mark(ctx, marks); err != nil {
 			return err
 		}
 	}
-	if parent.run.Tainted() && !self.run.Tainted() {
+	if from.run.Tainted() && !self.run.Tainted() {
 		return self.run.Taint(ctx, RunTaintUntrustedData)
 	}
 	return nil

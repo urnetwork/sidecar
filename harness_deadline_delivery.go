@@ -506,7 +506,7 @@ func (self *harnessAgent) nextLater(ctx context.Context) (*harnessQueued, error)
 			if step.Pass != AgentWorkLater || step.State.finished() || step.Agent != nil || !item.isStep(step) {
 				continue
 			}
-			if self.canStartStep(step, reading, at) != nil {
+			if self.canStartStep(step, reading, at) != nil || d.needsDropped(step) {
 				continue
 			}
 			if err := self.openLaterWorkspace(ctx); err != nil {
@@ -868,6 +868,12 @@ func (self *harnessAgent) settleLater(ctx context.Context, checks harnessOutcome
 			result.Detail = keepErr.Error()
 		}
 	}
+	return self.recordLater(ctx, result)
+}
+
+// Records what a later item came to, and says so.
+func (self *harnessAgent) recordLater(ctx context.Context, result HarnessPassResult) error {
+	d := &self.delivery
 	if d.dropped == nil {
 		d.dropped = map[string]bool{}
 	}
