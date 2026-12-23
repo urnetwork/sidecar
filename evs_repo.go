@@ -260,6 +260,9 @@ type EvsHistoryVersion struct {
 	SignerSidecarId Id
 	ClientId        Id
 	Time            time.Time
+	// The authorization log's position its push was signed at, its pin's: what the signer was then, a row that has
+	// changed since does not show.
+	AuthPosition uint64
 	// The removal that ended the path at this version, if it is one.
 	Removed bool
 	// A creation, which names no version it replaces and starts a life of the path: the first version, or one made
@@ -556,9 +559,7 @@ func (self *EvsRepo) administers() bool {
 	if state == nil || identity == nil || state.Repo(self.repoId) == nil {
 		return true
 	}
-	return slices.ContainsFunc(state.Repo(self.repoId).GetAdmins(), func(admin *protocol.AclRepoAdminRow) bool {
-		return bytes.Equal(admin.GetSidecarId(), identity.SidecarId.Bytes()) && AclRepoAdminStands(admin)
-	})
+	return EvsRepoAdminIn(state, self.repoId, identity.SidecarId)
 }
 
 // Files RepoDelete{repo_id, a new deletion_id, now} and answers the DELETE that follows it.

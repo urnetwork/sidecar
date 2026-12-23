@@ -190,6 +190,16 @@ func TestEnclaveAgentStartsWithoutARepo(t *testing.T) {
 	if _, err := world.client(world.phone).Register(world.ctx, &AgentRegisterArgs{Name: "pocket", Harness: "ur 1.0"}); !errors.Is(err, ErrSidecarActRefused) {
 		t.Fatalf("a person's device whose create the log refuses: %v", err)
 	}
+	// neither does a daemon that files no such statement now, or an id another creator placed first
+	for _, refusal := range []error{
+		fmt.Errorf("evs: RepoCreate: %w: this sidecar is no agents' enclave in standing", ErrEvsNoStatementPoster),
+		&EvsError{Status: http.StatusConflict, Code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED},
+	} {
+		refuse(refusal, enclave)
+		if again, err := world.client(enclave).Register(world.ctx, &AgentRegisterArgs{Name: "builder", Harness: "ur 1.0"}); err != nil || again.Card.AgentRepo != (Id{}) {
+			t.Fatalf("an enclave's agent whose create ends with %v: %+v, %v", refusal, again, err)
+		}
+	}
 	lost := &SidecarApiError{Route: refused.Route, Status: http.StatusServiceUnavailable, Code: "unavailable"}
 	refuse(lost, enclave)
 	if _, err := world.client(enclave).Register(world.ctx, &AgentRegisterArgs{Name: "builder", Harness: "ur 1.0"}); !errors.Is(err, lost) {
@@ -252,6 +262,54 @@ func TestEnclaveAgentWaitsOnceForItsReposGroup(t *testing.T) {
 	other, err := world.client(enclave).Register(world.ctx, &AgentRegisterArgs{Name: "tester", Harness: "ur 1.0"})
 	if err != nil || other.InboxRepoId == (Id{}) || other.InboxRepoId == third.InboxRepoId {
 		t.Fatalf("a second agent: %+v, %v", other, err)
+	}
+}
+
+// agent_register in an enclave goes on with the repo its session's registration left keying, asking once and filing
+// nothing, and answers it; a child, whose first send makes its repo, is left as it is.
+func TestAgentRegisterToolResumesAnEnclaveAgentsRepo(t *testing.T) {
+	world := newTestAgentCardsWorld(t)
+	if _, err := world.client(world.laptop).Register(world.ctx, &AgentRegisterArgs{Name: "local", Harness: "ur 1.0"}); err != nil {
+		t.Fatal(err)
+	}
+	enclave := testConfigId("agents enclave whose person wakes")
+	world.addIncarnation(enclave, &AgentsEnclave{TagIds: []Id{testConfigId("agents tag enclave")}, SponsorId: world.member})
+	client := world.client(enclave)
+	world.noFormer = true
+	if first, err := client.Register(world.ctx, &AgentRegisterArgs{Name: "builder", Harness: "ur 1.0"}); err != nil || first.Card.AgentRepo != (Id{}) {
+		t.Fatalf("the registration with no device awake: %+v, %v", first, err)
+	}
+	if _, err := client.Register(world.ctx, &AgentRegisterArgs{Name: "helper", Harness: "ur 1.0", Parent: "builder", ChildOfHarness: true}); err != nil {
+		t.Fatal(err)
+	}
+	tools, err := NewAgentsTools(&AgentsToolsArgs{Client: func() (*AgentsClient, error) { return client, nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := &testAgentsCaller{}
+	registered := func(name string) string {
+		t.Helper()
+		answer, err := tools.Register(world.ctx, session.caller(name), &AgentRegisterToolArgs{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return answer.Data.(*AgentRegisterToolResult).AgentRepo
+	}
+	if repo := registered("builder"); repo != "" {
+		t.Fatalf("agent_register with no device awake answers the repo %s", repo)
+	}
+	world.noFormer = false
+	world.creations = nil
+	repo := registered("builder")
+	card, err := client.Card(world.ctx, "builder")
+	if err != nil || repo == "" || repo != agentCardIdText(card.Card.AgentRepo) {
+		t.Fatalf("agent_register once a device formed the group answers %q, %+v, %v", repo, card, err)
+	}
+	if len(world.creations) != 1 || world.creations[0].ResumeRepoId == nil || *world.creations[0].FormWaitCount != 0 {
+		t.Fatalf("the creations %+v", world.creations)
+	}
+	if repo := registered("helper"); repo != "" || len(world.creations) != 1 {
+		t.Fatalf("a child's agent_register answers %q after %d creations", repo, len(world.creations))
 	}
 }
 

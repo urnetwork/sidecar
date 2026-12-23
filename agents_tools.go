@@ -473,6 +473,9 @@ func (self *AgentsTools) Register(ctx context.Context, caller *AgentsToolCaller,
 	if session.Agent != caller.Agent && caller.Registered != nil {
 		caller.Registered(name)
 	}
+	if err := client.resumeEnclaveRepo(ctx, name); err != nil {
+		return nil, err
+	}
 	view, err := client.Card(ctx, name)
 	if err != nil {
 		return nil, err

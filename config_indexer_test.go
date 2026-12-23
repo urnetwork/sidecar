@@ -745,7 +745,7 @@ func TestIndexerStoreNamesAnEnclaveOnlyWithPersistentDisk(t *testing.T) {
 }
 
 // The device a store hands itself out to whole (§11.12's store row): an Owner's own consented device while it stands,
-// and no other member's, no paired or tagged one, and none that is suspended or revoked.
+// and no other member's, no paired or read_only one, and none that is suspended or revoked.
 func TestOwnersConsentedDeviceAlone(t *testing.T) {
 	net := newTestConfigNet(t)
 	expect := func(what string, device testConfigDevice, at time.Time, want bool) {
@@ -760,6 +760,9 @@ func TestOwnersConsentedDeviceAlone(t *testing.T) {
 	_, member := net.consentedMember("member")
 	expect("a member's consented device", member, now, false)
 	expect("the owner's paired device", net.admitPaired("the owner's paired laptop"), now, false)
+	frame := net.device("the owner's picture frame", net.ownerMemberId)
+	net.admitDevice(net.owner, frame, uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY))
+	expect("the owner's read_only device", frame, time.UnixMilli(net.log.State().TimeMs()), false)
 	phone := net.device("the owner's phone", net.ownerMemberId)
 	net.admitDevice(net.owner, phone, 0)
 	now = time.UnixMilli(net.log.State().TimeMs())

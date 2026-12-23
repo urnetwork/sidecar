@@ -335,6 +335,10 @@ type harnessAgent struct {
 	step   *harnessStepReceipt
 	// The plan's step this agent was launched for, nil for any other agent.
 	place *harnessStepPlace
+	// How often the agent was told to stop, and what ends the moves of its
+	// plan's steps that are under way (harness_host_move.go).
+	stopCount int
+	moves     map[*harnessStepPlace]context.CancelFunc
 	// What a later child has written in its parent's folder, for its undo.
 	changes harnessChildChanges
 	depth   int
@@ -1475,6 +1479,10 @@ func (self *harnessAgent) Abort() {
 	defer self.stateLock.Unlock()
 	for _, child := range self.remoteChildren {
 		child.Cancel()
+	}
+	self.stopCount++
+	for _, cancel := range self.moves {
+		cancel()
 	}
 	if self.cancelRun != nil {
 		self.cancelRun()

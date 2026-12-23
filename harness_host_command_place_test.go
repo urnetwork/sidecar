@@ -20,13 +20,16 @@ type testCommandWorld struct {
 	hosts  []harnessCommandHost
 	loads  []float64
 	asleep []bool
+	// How many of an enclave's next reports get lost, and how many it gave.
+	lost, gave []int
 }
 
 // The first enclave holds the data. The others need the setup.
 func newTestCommandWorld(t *testing.T, loads ...float64) *testCommandWorld {
 	t.Helper()
 	world, value := newHarnessWorkEventWorld(t, nil)
-	self := &testCommandWorld{world: world, agent: value.(*harnessAgent), loads: loads, asleep: make([]bool, len(loads))}
+	self := &testCommandWorld{world: world, agent: value.(*harnessAgent), loads: loads, asleep: make([]bool, len(loads)),
+		lost: make([]int, len(loads)), gave: make([]int, len(loads))}
 	local := testHarnessHostSample(world.clock, Id{9})
 	world.harness.hosts = testHarnessHostPool(t, world.clock, &local).hosts
 	device := world.harness.hosts.sources[local.SidecarId]
@@ -57,11 +60,21 @@ func newTestCommandWorld(t *testing.T, loads ...float64) *testCommandWorld {
 				if self.asleep[i] {
 					return nil, errors.New("asleep")
 				}
+				if self.lost[i] > 0 {
+					self.lost[i]--
+					self.gave[i] = 0
+					return nil, errors.New("lost")
+				}
+				self.gave[i]++
+				if self.agent.run.Tainted() {
+					return nil, errors.New("a tainted run is refused here")
+				}
 				sample := testHarnessHostSample(world.clock, id)
 				sample.Logical, sample.Load = sample.Physical, self.loads[i]
 				return &sample, nil
 			}}}
 		if i > 0 {
+			host.other = true
 			host.setup = world.harness.commandHosts.setup(self.agent, id, "git fetch origin 0123abcd")
 		}
 		self.hosts = append(self.hosts, host)
@@ -77,12 +90,12 @@ func (self *testCommandWorld) load(i int, load float64) {
 	self.loads[i] = load
 }
 
-// The enclave gives no more reports.
-func (self *testCommandWorld) sleep(i int) {
+// The enclave gives no more reports, until it wakes.
+func (self *testCommandWorld) sleep(i int, asleep bool) {
 	pool := self.world.harness.hosts
 	pool.stateLock.Lock()
 	defer pool.stateLock.Unlock()
-	self.asleep[i] = true
+	self.asleep[i] = asleep
 }
 
 // Where one command went.
@@ -193,7 +206,7 @@ func TestHarnessHostsCommandLeavesOutSleepingHosts(t *testing.T) {
 		t.Fatalf("the command went to %q, %v", placed.host, placed.err)
 	}
 	placed.lease.close()
-	world.sleep(0)
+	world.sleep(0, true)
 	world.world.clock.Advance(2 * time.Second)
 	if placed = <-world.place(t, false); placed.err != nil || placed.host != "build2" {
 		t.Fatalf("the command went to the sleeping %q, %v", placed.host, placed.err)
@@ -204,6 +217,52 @@ func TestHarnessHostsCommandLeavesOutSleepingHosts(t *testing.T) {
 	if placed := <-world.place(t, false); placed.err != nil || placed.lease != nil || placed.host != "" {
 		t.Fatalf("the command went to %q, %v", placed.host, placed.err)
 	}
+}
+
+// An enclave that was asleep when the command came takes it once it wakes with
+// room, while the others are still full.
+func TestHarnessHostsCommandTakesAHostThatWakes(t *testing.T) {
+	world := newTestCommandWorld(t, 1, .1)
+	world.asleep[1] = true
+	placed := world.place(t, false)
+	world.awaitWait(t, "K-97")
+	world.sleep(1, false)
+	world.world.clock.Advance(world.world.harness.hosts.settings.SampleInterval)
+	result := <-placed
+	if result.err != nil || result.host != "build2" {
+		t.Fatalf("the command went to %q, %v", result.host, result.err)
+	}
+	result.lease.close()
+}
+
+// One lost report of every enclave does not send a waiting command to the full
+// one it names. It asks them again, and waits for those that answer.
+func TestHarnessHostsCommandOutlastsLostReports(t *testing.T) {
+	world := newTestCommandWorld(t, 1, 1)
+	placed := world.place(t, false)
+	world.awaitWait(t, "K-97")
+	pool := world.world.harness.hosts
+	pool.stateLock.Lock()
+	world.lost[0], world.lost[1] = 1, 1
+	pool.stateLock.Unlock()
+	world.world.clock.Advance(pool.settings.SampleInterval)
+	testMoveUntil(t, "the enclaves are asked again", func() bool {
+		pool.stateLock.Lock()
+		defer pool.stateLock.Unlock()
+		return len(placed) != 0 || world.lost[0]+world.lost[1] == 0 && world.gave[0] > 0 && world.gave[1] > 0
+	})
+	if len(placed) != 0 {
+		result := <-placed
+		t.Fatalf("after one lost report the command went to %q, %v", result.host, result.err)
+	}
+	world.awaitWait(t, "K-97")
+	world.load(1, .1)
+	world.world.clock.Advance(pool.settings.SampleInterval)
+	result := <-placed
+	if result.err != nil || result.host != "build2" {
+		t.Fatalf("the command went to %q, %v", result.host, result.err)
+	}
+	result.lease.close()
 }
 
 // An enclave whose report never comes holds a command up no longer than the
@@ -247,6 +306,100 @@ func TestHarnessHostsCommandStaysOnceTainted(t *testing.T) {
 				t.Fatalf("%d enclaves were asked", links)
 			}
 		})
+	}
+}
+
+// A run that reads something untrusted while its command waits stops the wait,
+// and the command stays on the host it names. The enclaves stay in reach of
+// every other agent's commands.
+func TestHarnessHostsCommandStopsWaitingOnceTainted(t *testing.T) {
+	world := newTestCommandWorld(t, 1, 1)
+	placed := world.place(t, false)
+	world.awaitWait(t, "K-97")
+	if err := world.agent.run.Taint(world.ctx, RunTaintUntrustedData); err != nil {
+		t.Fatal(err)
+	}
+	pool := world.world.harness.hosts
+	world.world.clock.Advance(pool.settings.SampleInterval)
+	if result := <-placed; result.err != nil || result.lease != nil || result.host != "" {
+		t.Fatalf("the command went to %q, %v", result.host, result.err)
+	}
+	pool.stateLock.Lock()
+	defer pool.stateLock.Unlock()
+	for i := range world.hosts {
+		if host := pool.hosts[Id{byte(i + 1)}]; !host.reachable {
+			t.Fatalf("a tainted run's request put build%d out of everyone's reach", i+1)
+		}
+	}
+}
+
+// A command that says nothing of a setup has its data on the host it names
+// first. It goes there while there is room, and waits for it before it leaves.
+func TestHarnessHostsCommandWithNoSetupKeepsItsHost(t *testing.T) {
+	world := newTestCommandWorld(t, .5, .1)
+	world.hosts[1].setup = nil
+	placed := <-world.place(t, false)
+	if placed.err != nil || placed.host != "build1" {
+		t.Fatalf("with room on build1 the command went to %q, %v", placed.host, placed.err)
+	}
+	placed.lease.close()
+	world.load(0, 1)
+	world.world.clock.Advance(2 * time.Second)
+	waiting := world.place(t, false)
+	world.awaitWait(t, "K-98")
+	world.world.clock.Advance(world.world.harness.hosts.settings.LocalityWait)
+	if placed = <-waiting; placed.err != nil || placed.host != "build2" {
+		t.Fatalf("after the wait the command went to %q, %v", placed.host, placed.err)
+	}
+	placed.lease.close()
+}
+
+// DUE-24. A read its asker gave up says nothing of the host, which stays in
+// reach of the others. Nor does the request of a tainted run, which the host
+// would refuse, and which is not sent. A host that fails to answer is lost.
+func TestHarnessHostsReadGivenUpKeepsTheHost(t *testing.T) {
+	world := newTestCommandWorld(t, .1, .1)
+	placed := <-world.place(t, false)
+	if placed.err != nil {
+		t.Fatal(placed.err)
+	}
+	placed.lease.close()
+	pool := world.world.harness.hosts
+	source := pool.sourceSnapshot()[Id{2}]
+	reachable := func() bool {
+		pool.stateLock.Lock()
+		defer pool.stateLock.Unlock()
+		return pool.hosts[Id{2}].reachable
+	}
+	asker := context.WithValue(world.ctx, harnessSchedulerAgent{}, world.agent)
+	read := source
+	ctx, cancel := context.WithCancel(asker)
+	read.Sample = func(ctx context.Context) (*HarnessHostSample, error) {
+		cancel()
+		return nil, ctx.Err()
+	}
+	if _, err := pool.refresh(ctx, read, false); err == nil || !reachable() {
+		t.Fatalf("a read that was given up: %v, reachable %t", err, reachable())
+	}
+	asked := 0
+	read.Sample = func(ctx context.Context) (*HarnessHostSample, error) {
+		asked++
+		if err := world.agent.run.Taint(ctx, RunTaintUntrustedData); err != nil {
+			t.Error(err)
+		}
+		return nil, errors.New("a tainted run is refused here")
+	}
+	for range 2 {
+		if _, err := pool.refresh(asker, read, false); err == nil || !reachable() {
+			t.Fatalf("a tainted run's read: %v, reachable %t", err, reachable())
+		}
+	}
+	if asked != 1 {
+		t.Fatalf("the host was asked %d times, once before the run was tainted", asked)
+	}
+	read.Sample = func(context.Context) (*HarnessHostSample, error) { return nil, errors.New("no answer") }
+	if _, err := pool.refresh(world.ctx, read, false); err == nil || reachable() {
+		t.Fatalf("a host that gave no answer: %v, reachable %t", err, reachable())
 	}
 }
 
@@ -313,6 +466,11 @@ func TestHarnessSshExecOtherHosts(t *testing.T) {
 	} {
 		if _, err := tool.input(call, []byte(args)); !errors.Is(err, ErrSshCommandRefused) {
 			t.Fatalf("accepted %s: %v", args, err)
+		}
+	}
+	for setup, want := range map[bool]string{false: `enclave "build2": lost`, true: `enclave "build2": the command was not sent, since its setup gave no result: lost`} {
+		if err := (&harnessSshHostError{host: "build2", setup: setup, err: errors.New("lost")}); err.Error() != want {
+			t.Fatalf("a failure of the setup %t says %q", setup, err)
 		}
 	}
 	plain := harnessCallKeys(tool, []byte(`{"host":"build1","command":"make"}`))

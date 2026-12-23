@@ -3,11 +3,12 @@
 // The first migration of an upgrade (§7.9's upgrade row; §11.13.1's upgrade and bar rows; D-EVS-80; D-TEAM-36), which
 // moves the store this device holds up to the hosted store whole, its log included.
 //
-//	propose   at each limits answer: the tier names the hosted store, this device still uses a store it holds, an
-//	          island or the network's, and either it founded that store's log, as api adopts a log from its founder
-//	          alone, and api holds no log of the network yet, or it is an Owner's device whose store moved down before
-//	          and api still holds that log's start. The move is recorded pending once, so the bar shows it, and nothing
-//	          moves until the person starts it
+//	propose   at each limits answer, and as soon as this device has read its log under that tier, since a device that
+//	          starts hears of the plan before its log stands: the tier names the hosted store, this device still uses a
+//	          store it holds, an island or the network's, and either it founded that store's log, as api adopts a log
+//	          from its founder alone, and api holds no log of the network yet, or it is an Owner's device whose store
+//	          moved down before and api still holds that log's start. The move is recorded pending once, so the bar
+//	          shows it, and nothing moves until the person starts it
 //	repos     every repo the store's verified config names, the config repo first, listed again at the start and once
 //	          the log stopped, so none made meanwhile is left behind. One this device does not administer stops the
 //	          move before its log leaves, as a clash naming a device that does
@@ -78,6 +79,35 @@ func (self *Sidecar) proposeStoreUpgrade(ctx context.Context, engine *StorageMig
 	}
 	proposal.Repos, proposal.Count = repos, self.EvsClient() != nil
 	return storageMoveProposeOnce(ctx, engine, proposal, true)
+}
+
+// Offers the move between this device's store and the hosted one, up or down, that the tier asks for once the log this
+// device follows stands: the limits' answer that named the tier may have come before it, and the next is an hour away.
+// It looks again no sooner than interval after the last look, since the way up asks api. Under the join's passLock.
+func (self *Sidecar) offerTierMove(ctx context.Context, interval time.Duration) {
+	component, join := self.storageComponent(), self.storageJoin()
+	if component == nil || !component.holdsStores() {
+		return
+	}
+	if _, confined := component.fs.(storageIndexerVolume); confined {
+		return
+	}
+	inUse, initialized := self.storageJoinInUse()
+	if !initialized || storageRefHosted(inUse) == storageRefHosted(self.currentStoreRef()) {
+		return
+	}
+	if _, err := self.verifiedConfigState(); err != nil {
+		// no verified state yet: nothing is known to be due
+		return
+	}
+	now := self.clock.Now()
+	if !join.tierMoveOfferedAt.IsZero() && now.Before(join.tierMoveOfferedAt.Add(interval)) {
+		return
+	}
+	join.tierMoveOfferedAt = now
+	if _, err := self.ProposeStorageMoves(ctx); err != nil {
+		self.log.Warningf("[storage]the move the plan asks for was not recorded: %s", err)
+	}
 }
 
 // Whether api takes the log state is from thisId: with no log of its own, from the device that founded it, and after a

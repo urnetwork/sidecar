@@ -299,7 +299,7 @@ func (self *evsFormat2Rules) dropOf(ctx context.Context, verifier *EvsVerifier, 
 	if len(statementBytes) == 0 {
 		return nil, tamper("a drop state with no DROP statement")
 	}
-	statement, err := verifier.VerifyStatement(ctx, statementBytes, head.RepoId, head.RefId)
+	statement, err := verifier.verifyAlone(ctx, statementBytes, head.RepoId, head.RefId, version)
 	if err != nil {
 		return nil, err
 	}
@@ -340,22 +340,18 @@ func (self *evsFormat2Rules) dropOf(ctx context.Context, verifier *EvsVerifier, 
 
 // Whether the verified DROP's signer may sign it at the statement's own auth pin. It must be a repo admin outside an
 // enclave and, in an owner-bound repo, a consented device of its owner. A drop also needs no standing lock
-// (AclState.MayDrop and RepoLockAllowsDrop). A pin before what the reader retains is not judged (QD-1178): the
-// statement, which VerifyStatement took on its signature, still may not drop in a config or mailcfg repo, the kind its
-// creation fixed, and nothing else of its signer is judged.
+// (AclState.MayDrop and RepoLockAllowsDrop). A pin before what the reader retains is not judged (QD-1178), nor is a
+// merged ref's DROP at or below its EvsMoved: the statement, taken on its signature, still may not drop in a config or
+// mailcfg repo, the kind its creation fixed, and nothing else of its signer is judged.
 func evsDropSignedBy(verifier *EvsVerifier, statement *EvsStatement, repoId Id, cancel bool) error {
 	newest, err := verifier.config()
 	if err != nil {
 		return err
 	}
 	push := statement.Push
-	state, err := newest.At(push.GetAuth())
-	unjudged := errors.Is(err, ErrGkmAuthNotRetained)
-	switch {
-	case unjudged:
-		state = newest
-	case err != nil:
-		return fmt.Errorf("%w: its authorization pin: %w", ErrEvsStatementRefused, err)
+	state, unjudged, err := evsStatementState(newest, statement)
+	if err != nil {
+		return err
 	}
 	repo := state.Repo(repoId)
 	signerId, err := IdFromBytes(push.GetSignerSidecarId())

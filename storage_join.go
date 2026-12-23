@@ -105,6 +105,14 @@ func init() {
 	storageJoinFollowerStanding = func(sidecar *Sidecar) {
 		sidecar.storageJoin().signal(false)
 	}
+	storageStatusHolderInUse = func(sidecar *Sidecar) *Id {
+		identity := sidecar.currentIdentity()
+		inUse, initialized := sidecar.storageJoinInUse()
+		if identity == nil || !initialized || inUse.Mode != StorageModeNetwork || inUse.HolderId == nil || *inUse.HolderId == identity.SidecarId {
+			return nil
+		}
+		return inUse.HolderId
+	}
 	memberReplicaJoinPending = func(sidecar *Sidecar) bool {
 		return sidecar.storageJoin().rebinding.Load()
 	}
@@ -267,7 +275,9 @@ type storageJoin struct {
 	listenRetry  time.Duration
 	listenReason string
 	transition   *storageJoinTransition
-	rebinding    atomic.Bool
+	// when the move the tier asks for was last looked for (offerTierMove), zero for not under this tier
+	tierMoveOfferedAt time.Time
+	rebinding         atomic.Bool
 
 	stateLock sync.Mutex
 	started   bool
@@ -772,6 +782,7 @@ func (self *Sidecar) storageJoinPass(ctx context.Context) time.Duration {
 	join.tier = tier
 	join.stateLock.Unlock()
 	if tierMoved {
+		join.tierMoveOfferedAt = time.Time{}
 		join.listIdentities.close()
 		join.changed()
 	}
@@ -794,6 +805,7 @@ func (self *Sidecar) storageJoinPass(ctx context.Context) time.Duration {
 		return join.nextRetry(settings, interval)
 	case tier != storageTierCommunity:
 		self.storageJoinKeep()
+		self.offerTierMove(ctx, interval)
 		// After an upgrade this device's network store serves its devices until its move completes (D-EVS-80). A device
 		// with no network store open stops listening here.
 		if wait, waits := self.storageJoinServe(ctx, settings, device); waits {
@@ -810,6 +822,7 @@ func (self *Sidecar) storageJoinPass(ctx context.Context) time.Duration {
 	self.storageJoinRestore()
 	self.leaveHeldStore(ctx)
 	self.offerStoreTake(ctx)
+	self.offerTierMove(ctx, interval)
 	self.storageJoinObserve()
 	self.storageJoinKeep()
 	if wait, waits := self.storageJoinServe(ctx, settings, device); waits {

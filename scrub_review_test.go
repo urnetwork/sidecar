@@ -133,6 +133,61 @@ func TestScrubRuleReview(t *testing.T) {
 	}
 }
 
+// A sync under way as the pass runs stops it, and what it then reads is
+// nothing new. The end of that sync must wake the pass again, once.
+func TestScrubRuleReviewOverlapsSync(t *testing.T) {
+	world, auth := testScrubSearchWorld(t, &testRedactionListStore{})
+	auth.pin = &bridge.AuthPin{Version: 1, Chain: bytes.Repeat([]byte{1}, 32)}
+	running, record := world.source.host.running, world.source.record
+	running.records.record = record
+	record.writer.wake = make(chan struct{}, 1)
+	woken := func() bool {
+		select {
+		case <-record.writer.wake:
+			return true
+		default:
+			return false
+		}
+	}
+	list := running.historyList()
+	if _, err := list.List(); err != nil {
+		t.Fatal(err)
+	}
+	list.stateLock.Lock()
+	list.file.RulesVersion = ScrubRulesVersion - 1
+	list.stateLock.Unlock()
+	synced := record.wakeHistory()
+	review := &scrubRuleReview{owner: running, record: record}
+	world.log.complete = true
+	synced(t.Context(), world.repo)
+	if !woken() {
+		t.Fatal("the first sync did not wake the pass")
+	}
+	synced(t.Context(), world.repo)
+	if woken() {
+		t.Fatal("a sync that read nothing new woke a pass nothing had stopped")
+	}
+	world.log.complete = false
+	review.step(t.Context())
+	if view, err := list.List(); err != nil || !view.RescanPending {
+		t.Fatalf("the pass ended over a sync under way: %v", err)
+	}
+	world.log.complete = true
+	synced(t.Context(), world.repo)
+	if !woken() {
+		t.Fatal("the sync that stopped the pass ended and did not wake it")
+	}
+	review.step(t.Context())
+	if view, err := list.List(); err != nil || view.RescanPending {
+		t.Fatalf("the pass did not end once the sync had: %v", err)
+	}
+	woken()
+	synced(t.Context(), world.repo)
+	if woken() {
+		t.Fatal("a sync that read nothing new woke the finished pass")
+	}
+}
+
 // A prepared notice names only the authenticated entry, the descriptor
 // field and an eligible recipient. Another member's list is untouched.
 func TestScrubTeamFlags(t *testing.T) {

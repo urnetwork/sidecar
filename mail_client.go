@@ -1225,6 +1225,11 @@ var ErrMailRemoteAdminInbox = errors.New("mail: a paired device does not make th
 
 // Creates the signed group inbox and its address on a confirmed command.
 func (self *MailClient) CreateGroup(ctx context.Context, args *MailCreateGroupArgs) (*EvsRepo, error) {
+	return self.createGroup(ctx, args, nil)
+}
+
+// CreateGroup, its statements filed by fileStatement, nil for the binding's own (MailClientFiledBy).
+func (self *MailClient) createGroup(ctx context.Context, args *MailCreateGroupArgs, fileStatement EvsFileStatementFunction) (*EvsRepo, error) {
 	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
 		if err != nil {
 			return nil, err
@@ -1239,21 +1244,22 @@ func (self *MailClient) CreateGroup(ctx context.Context, args *MailCreateGroupAr
 	if err != nil {
 		return nil, err
 	}
-	return repos.CreateGroup(ctx, config, args)
+	return repos.FiledBy(fileStatement).CreateGroup(ctx, config, args)
 }
 
 // A member joined to a group (`ur id group-add`, the only way in, §16.11): the mailcfg record and the RepoGrant.
 func (self *MailClient) AddGroupMember(ctx context.Context, group string, memberId Id) error {
-	return self.addGroupMember(ctx, group, nil, memberId)
+	return self.addGroupMember(ctx, group, nil, memberId, nil)
 }
 
 // Adds a member and their reader grant for the selected group.
 func (self *MailClient) AddGroupMemberForRepo(ctx context.Context, group string, expectedGroupRepoId Id, memberId Id) error {
-	return self.addGroupMember(ctx, group, &expectedGroupRepoId, memberId)
+	return self.addGroupMember(ctx, group, &expectedGroupRepoId, memberId, nil)
 }
 
-// Runs add with the member's mail configuration and optional selected repo.
-func (self *MailClient) addGroupMember(ctx context.Context, group string, expectedGroupRepoId *Id, memberId Id) error {
+// Runs add with the member's mail configuration and optional selected repo, its grant filed by fileStatement, nil for
+// the binding's own.
+func (self *MailClient) addGroupMember(ctx context.Context, group string, expectedGroupRepoId *Id, memberId Id, fileStatement EvsFileStatementFunction) error {
 	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
 		if err != nil {
 			return err
@@ -1268,7 +1274,7 @@ func (self *MailClient) addGroupMember(ctx context.Context, group string, expect
 	if err != nil {
 		return err
 	}
-	return repos.addGroupMember(ctx, config, group, expectedGroupRepoId, memberId)
+	return repos.FiledBy(fileStatement).addGroupMember(ctx, config, group, expectedGroupRepoId, memberId)
 }
 
 // The zone's row as the component last read it, each retiring alias whose tombstone time has come on the client's

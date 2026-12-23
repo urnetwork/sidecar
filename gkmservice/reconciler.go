@@ -14,9 +14,10 @@
 //     ephemeral one, has no group until a member device forms it (QD-638): while such a repo stands keying with no
 //     form, pending goes to the network's config writers every PendingHintInterval, naming no group, since none
 //     exists, and the first member device that may form it runs KF1's steps 2 to 4 (sidecar's FormAgentRepos); for
-//     an agents' enclave's agent repo it goes to its sponsor's devices, its admins (DESIGN-COMPUTE §16.6). A repo is
-//     watched for this from the state that first holds it until it has a form, is active, or is gone, so one placed
-//     after its RepoCreate is still found. Work is driven by
+//     an agents' enclave's agent repo it goes to its sponsor's devices, its admins, while that incarnation's
+//     admission stands (DESIGN-COMPUTE §16.6). A repo is watched for this from the state that first holds it until it
+//     has a form, is active, or is gone, or the enclave that created it ended, so one placed after its RepoCreate is
+//     still found. Work is driven by
 //     the state's changes ({acl_<networkId>}v, through GkmReconcilerState.Watch) and those expiry times, never by a
 //     scan of every repo each minute; what a change costs is its own network's repos, and a gate's check reads its
 //     repo's newest form and generation.
@@ -1207,15 +1208,21 @@ func (self *GkmReconciler) sweepNetworkDelegationKeys(networkId sidecar.Id, stat
 // The formless row of the file header for one repo gkm holds no form of: while it stands keying and a sidecar with
 // no leaf created it, pending to the config writers, or for an agents' enclave's agent repo to its sponsor's devices that
 // administer it, naming no group, and the repo watched for its interval; while it is not placed yet, watched with no
-// hint; once it has a form, is active or is gone, or a member device created it, forgotten. A read that fails keeps it
-// watched, so nothing is decided on a guess.
+// hint; once it has a form, is active or is gone, or a member device created it, or an agents' enclave whose admission
+// ended, forgotten. A read that fails keeps it watched, so nothing is decided on a guess.
 func (self *GkmReconciler) reconcileFormless(state *GkmNetworkState, networkId sidecar.Id, repoId sidecar.Id, configWriterIds []sidecar.Id, now time.Time) {
+	enclaveRepo, enclaveCreated := sidecar.GkmEnclaveAgentRepoAt(state.View, repoId, now)
+	if enclaveCreated && enclaveRepo.Ended {
+		// nobody forms the group of an incarnation that ended: its successor's agents get repos of their own
+		self.trackFormless(networkId, repoId, false, now)
+		return
+	}
 	watch, hint := self.formlessAgentRepo(state.View, repoId)
 	if hint {
 		formerIds := configWriterIds
-		if adminIds, ok := sidecar.GkmEnclaveAgentRepoFormers(state.View, repoId); ok {
+		if enclaveCreated {
 			// an enclave's agent repo is its sponsor's, whose devices may write no config (DESIGN-COMPUTE §16.6)
-			formerIds = adminIds
+			formerIds = enclaveRepo.FormerIds
 		}
 		self.sendHint(formerIds, protocol.GkmHintKind_GKM_HINT_PENDING, nil)
 	}

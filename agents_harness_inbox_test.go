@@ -177,6 +177,37 @@ func TestHarnessInboxLimitReachesTheStatus(t *testing.T) {
 	}
 }
 
+// A message from outside that waits for the person shows while it waits and no longer. A limit's reason, which the person
+// also ends, goes before it, and neither passes for the other between two passes.
+func TestHarnessInboxHeldReasonLeavesWithItsMessage(t *testing.T) {
+	inboxes := newAgentsHarnessInboxes(nil, NewNoopLogger())
+	world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Untaken: inboxes})
+	agent := world.agent(t, &HarnessAgentSpec{Name: "planner"}).(*harnessAgent)
+	inboxes.harness = world.harness
+	shows := func(step string, want string) {
+		t.Helper()
+		measured, err := world.harness.WorkActivity(agent.Id(), agent.Run().Id())
+		if err != nil || measured.Activity != want {
+			t.Fatalf("%s: the idle agent reads %q, %v, want %q", step, measured.Activity, err, want)
+		}
+	}
+	const outside = "Messages wait for you: from outside your devices and agents"
+	const limit = "Messages wait for you: a full thread"
+	waits := []*HarnessWaitRecord{{Row: "K-63", Cause: HarnessWaitPerson}}
+	inboxes.held("planner", waits)
+	shows("a message from outside", outside)
+	inboxes.limited("planner", AgentWakeRefusalThread)
+	shows("a limit besides", limit)
+	inboxes.held("planner", waits)
+	shows("the pass's end", limit)
+	agent.heardPerson(HarnessPersonOrigin())
+	shows("the person's word", "")
+	inboxes.held("planner", waits)
+	shows("a later message from outside", outside)
+	inboxes.held("planner", []*HarnessWaitRecord{{Row: "K-61", Cause: HarnessWaitAgent}})
+	shows("the message handed on", "")
+}
+
 // A message that lands while its agent's run is closed is taken once, when a run of that name opens again.
 func TestHarnessInboxTakesOnceOnReopen(t *testing.T) {
 	env := newTestAgentDeliverEnv(t)

@@ -66,6 +66,7 @@ var Exceptions = map[string]string{
 	"harness_deadline_idle.go:close:self.active.Wait()":                        "Join the canceled helper of idle cores before its clones go.",
 	"harness_host_prefetch.go:prefetchBuild:worker.Wait()":                     "Join cancelled read-only cache advice after reaping the one authorized build.",
 	"harness_host_help.go:helpWhileWaiting:worker.Wait()":                      "Join the canceled read of the agent's own files, at most one block, once the model has answered.",
+	"harness_remote_child.go:end:<-self.done":                                  "Join the canceled child's link before its step starts elsewhere. The cancel ends every read of that link.",
 	"harness_host_command_place.go:commandTargets:readers.Wait()":              "Join one capacity read of each enclave a command names, all at once and each bounded, before K-97 or K-98 waits for room.",
 	"harness_host_command_place.go:watchCommandHosts:<-due":                    "Pace the capacity reads beside the command's own registered K-97 or K-98 wait.",
 	"harness_host_command_place.go:watchCommandHosts:<-watch.Done()":           "End those reads once the command has its host or stopped.",

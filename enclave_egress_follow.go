@@ -5,16 +5,20 @@
 // file into the plan in force (EnclaveEgressPlan), from the join until the daemon ends.
 //
 //	reads     each pass reads the rows at the config's newest verified state and the sponsor's file as the agents' role
-//	          may (Sidecar.EnclaveDaemonSponsorReader), and takes the mode of the two (enclaveEgressSpecOf,
-//	          EnclaveEgressStateOf), never anything of the provider's or of the enclave's own
+//	          may (Sidecar.EnclaveDaemonSponsorReader), and takes the mode of the two (enclaveEgressStateIn), never
+//	          anything of the provider's or of the enclave's own
 //	applies   a mode that is not the one standing, closing before it opens
 //	closed    a read that fails, a file that is not there or a mode that does not apply leaves none in force, at once,
 //	          and the pass runs again RetryInterval later; a mode that stood is not kept on a read that failed, since
 //	          what could not be read may be the move to none
+//	direct    opens from a file alone that names this incarnation last: an older version still served says what was
+//	          approved for the one before, so none stands until the newer one arrives (§11.8)
 //	indexer   the network's indexer enclave reads no member's settings file, so none of it can say whether it was made
 //	          with none: it opens for a row that names an exit alone, and is none without one
 //	when      at once, at each Wake (the config moved, or what the bridge enforces did) and every FollowInterval, for a
-//	          version of the sponsor's file, which no config change tells of
+//	          version of the sponsor's file, which no config change tells of; after a pass that failed, no Wake brings the
+//	          next before its RetryInterval, since applying a mode moves what the bridge enforces, so each failure would
+//	          wake the next without end
 //
 // Safe for concurrent use.
 
@@ -96,13 +100,14 @@ func (self *EnclaveEgressFollower) Run(ctx context.Context) {
 		self.closeEgress(closeCtx)
 	}()
 	for ctx.Err() == nil {
-		interval := self.settings.FollowInterval
+		interval, wake := self.settings.FollowInterval, self.wake
 		if err := self.Pass(ctx); err != nil {
-			interval = self.settings.RetryInterval
+			// a wake kept meanwhile brings a pass after the retry, never the retry itself (the file header's when row)
+			interval, wake = self.settings.RetryInterval, nil
 		}
 		select {
 		case <-ctx.Done():
-		case <-self.wake:
+		case <-wake:
 		case <-self.clock.After(interval):
 		}
 	}
@@ -167,12 +172,11 @@ func (self *EnclaveEgressFollower) read(ctx context.Context) (*EnclaveEgressStat
 	if err != nil {
 		return nil, fmt.Errorf("%w: the config's egress rows: %w", ErrEnclaveEgressNotApplied, err)
 	}
-	spec := enclaveEgressSpecOf(specs, self.args.EnclaveId, self.args.IncarnationId)
 	if self.args.File == nil {
-		if spec == nil {
+		if enclaveEgressSpecOf(specs, self.args.EnclaveId, self.args.IncarnationId) == nil {
 			return &EnclaveEgressState{Mode: EnclaveEgressNone}, nil
 		}
-		return EnclaveEgressStateOf(spec, nil), nil
+		return enclaveEgressStateIn(specs, self.args.EnclaveId, self.args.IncarnationId, nil), nil
 	}
 	file, err := self.args.File(ctx)
 	if err != nil {
@@ -181,8 +185,11 @@ func (self *EnclaveEgressFollower) read(ctx context.Context) (*EnclaveEgressStat
 	if file == nil {
 		return nil, fmt.Errorf("%w: the sponsor's settings hold no file for this enclave", ErrEnclaveEgressNotApplied)
 	}
+	if EnclaveEgressMode(file.Egress) == EnclaveEgressDirect && !file.newestIncarnationIs(self.args.IncarnationId) {
+		return nil, fmt.Errorf("%w: the settings' direct is another incarnation's", ErrEnclaveEgressNotApplied)
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return EnclaveEgressStateOf(spec, file), nil
+	return enclaveEgressStateIn(specs, self.args.EnclaveId, self.args.IncarnationId, file), nil
 }
