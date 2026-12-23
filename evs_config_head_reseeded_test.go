@@ -1,3 +1,5 @@
+//go:build !js
+
 // A config repo re-seeded into another store, read by a device that holds nothing of it yet.
 
 package sidecar
