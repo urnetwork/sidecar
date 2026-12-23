@@ -268,6 +268,46 @@ func testEnclaveWaits(clock *tokenTestClock, pause time.Duration, run func()) {
 	}
 }
 
+// §11.7: a create whose answer was lost is asked for again under its own effect key. One the broker answered is not, one
+// that it is unavailable for too, which it also says while the enclave's last room stands: a refused start must not wait
+// for that room's end and then make its own.
+func TestEnclaveRoomIsAskedForAgainOnlyUnanswered(t *testing.T) {
+	request := testEnclaveCreateRequest(t)
+	bootstrap, err := ParseEnclaveBootstrap(request.GetBootstrap(), DefaultEnclaveFormatSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := testEnclaveClientView()
+	view.EnclaveId, view.BootstrapSha256 = bootstrap.GetEnclaveId(), request.BootstrapSha256
+	settings := DefaultEnclaveSettings()
+	for _, c := range []struct {
+		name    string
+		answers []string
+		code    string
+	}{
+		{name: "made", answers: []string{"creating"}},
+		{name: "twice lost", answers: []string{"lost", "lost", "creating"}},
+		{name: "while the last room stands", answers: []string{"unavailable"}, code: "unavailable"},
+		{name: "lost and then refused", answers: []string{"lost", "unavailable"}, code: "unavailable"},
+		{name: "not this device's to make", answers: []string{"scope"}, code: "scope"},
+	} {
+		broker := &testEnclaveAnswers{view: view, answers: c.answers}
+		client, clock := broker.client(t), newTokenTestClock()
+		client.shapes = testEnclaveShapes{{Provider: EnclaveProviderReference, ShapeId: request.Shape}}
+		asks := len(c.answers)
+		var made *protocol.EnclaveView
+		var err error
+		testEnclaveWaits(clock, settings.ReadinessPollInterval, func() {
+			made, err = client.askRoom(t.Context(), request, "synthetic-effect-key", false, clock, settings)
+		})
+		var refusal *ComputeServiceError
+		errors.As(err, &refusal)
+		if (made != nil) != (c.code == "") || (refusal != nil) != (c.code != "") || refusal != nil && refusal.Code != c.code || len(broker.asked) != asks {
+			t.Errorf("%s: %v, %v after %d asks", c.name, made, err, len(broker.asked))
+		}
+	}
+}
+
 // §11.7 steps 7 and 9: an answer lost on its way decides nothing. The broker's row does: a bundle is sent once, a report
 // again until the row runs, and a refused one that did not run is final. Whether the enclave may be charged is known.
 func TestEnclaveLostAnswersAreReadFromTheRow(t *testing.T) {
