@@ -90,7 +90,7 @@ A log is a repo holding `RecordEntry` files, and `log_id` is its `repo_id`. §16
 
 **Where a log lives** (owner decision 816). A log is in its network's current store: the hosted store on Pro and Team; on Community, whose personal networks keep every repo off URnetwork's servers, on their own devices, a VM in their own cloud among them, or on the network's indexer enclave's persistent volume, a cloud enclave's disk among them, the network store its store indexer holds or, while there is none, each device's island, whose vault holds only that device's entries and its admitted sidecars' deposits, which no other device reads until a migration gathers them (§11.12, §11.13.1). The holder runs evs's own code, so nothing in this document reads otherwise there: streams, deposits, chains, pins, erasure, retention and exports are the same, and a writer away from the holder seals and journals each entry as always, its push waiting in its write queue until the holder returns (§11.11; section 5.3). D and T, which only a Team holds, are never local.
 
-**A log in a migration** (owner decision 816; D-RECORD-16). A whole move carries a log as it carries any repo, the store's authorization log with it, its entries keeping their ids, paths, chains, key slots and erasures (§11.13.1). In a merge, a member's vault, one of its kind for its owner, is a singleton (§11.12): where it meets the destination's it is merged or skipped, never kept beside, since two vaults would leave section 4.2's routing two logs for one author; an R log is another record repo, kept beside or skipped, never merged. The merge is §11.12's for a vault: every entry from both, in time order, each of the source's, a deposit not yet ingested among them, written again into the destination's vault through a deposit by a device that may write there and its ingest (section 5.4), so it keeps its bytes, its signature and its writer's chain and takes a new key slot; each writer's chain then verifies across the destination's streams (section 5.5's step 4), an entry the source erased stays erased, since nothing opens it to deposit, and the source's runs continue on any device that reads the destination. Such an entry's signed `log_id` still names the source vault, and its right was judged in the source's log, so the destination's ingest and readers take it as §11.13.1's boundary row takes a merged repo's history below its `EvsMoved`: its signature and chain checked, the source's `log_id` accepted for it alone, and no pin judged. The vault's merge is written (record_merge.go) and not wired in: no daemon registers it and the evs binding holds no merge refs, so until both land a clash of two vaults offers skip alone.
+**A log in a migration** (owner decision 816; D-RECORD-16). A whole move carries a log as it carries any repo, the store's authorization log with it, its entries keeping their ids, paths, chains, key slots and erasures (§11.13.1). In a merge, a member's vault, one of its kind for its owner, is a singleton (§11.12): where it meets the destination's it is merged or skipped, never kept beside, since two vaults would leave section 4.2's routing two logs for one author; an R log is another record repo, kept beside or skipped, never merged. The merge is §11.12's for a vault: every entry from both, in time order, each of the source's, a deposit not yet ingested among them, written again into the destination's vault through a deposit by a device that may write there and its ingest (section 5.4), so it keeps its bytes, its signature and its writer's chain and takes a new key slot; each writer's chain then verifies across the destination's streams (section 5.5's step 4), an entry the source erased stays erased, since nothing opens it to deposit, and the source's runs continue on any device that reads the destination. Such an entry's signed `log_id` still names the source vault, and its right was judged in the source's log, so the destination's ingest and readers take it as §11.13.1's boundary row takes a merged repo's history below its `EvsMoved`: its signature and chain checked, the source's `log_id` accepted for it alone, and no pin judged. A source that holds an entry whose right its reader did not judge (section 5.5's old pin row; owner decision 1125) is refused, naming the writers, since a merged entry reads as judged there. The vault's merge is written (record_merge.go) and not wired in: no daemon registers it and the evs binding holds no merge refs, so until both land a clash of two vaults offers skip alone.
 
 ### 4.2 Modes and routing
 
@@ -452,12 +452,13 @@ verify      per entry, in stream order, on every reader:
             pin, so a member removed before ingest keeps what it filed while admitted; the ingester judged the
             deposit's own pin (section 5.4) and is trusted for that one judgment; no compromise revocation of the
             writer from a since_n at or before that position (§7.10); a merged vault's history at no pin (D-RECORD-16);
-            any failure: ignore and alarm
+            a position before the ones this reader's state keeps: the old pin row; any failure: ignore and alarm
   4 chain   per writer, across every stream of the log once this sync has read them all, since two ingesters can
-            split one writer's entries: seq is the pinned head's + 1 and prev_sha256 its leaf, then pin (I-16); a
-            leaf already held is a copy, shown once with every copy's location kept (section 5.4); a seq at or below
-            the head with another leaf is a fork, and so is an entry its successor, read before it, does not name:
-            keep both, alarm (§16.8), showing a fork's later branch as forked;
+            split one writer's entries: seq is the pinned head's + 1 and prev_sha256 its leaf, then pin (I-16), as
+            far as the old pin row leaves it judged; a leaf already held is a copy, shown once with every copy's
+            location kept (section 5.4); a seq at or below the head with another leaf is a fork, and so is an entry
+            its successor, read before it, does not name: keep both, alarm (§16.8), showing a fork's later branch as
+            forked;
             a higher seq is a gap, kept and alarmed at once from a writer with no deposit ref on this log, whose
             stream lands in seq order, and from a writer that deposits held open and alarmed only past
             ChainGapTimeout (1 h), since one ingester's push can land before another's; an entry whose own
@@ -465,6 +466,26 @@ verify      per entry, in stream order, on every reader:
             out, and its version once nothing else in it stands, so it reads here as a gap, alarmed so and read
             past, every later entry shown: no record client sends such an ERASE, so a header destroyed is an
             admin acting outside the record (owner decision 672)
+  old pin   a position before the ones this reader's config state keeps, which a device that starts keeps from the
+            newest base alone (§7.9): no state answers step 3 there, so the state's rows do, each sidecar's admission,
+            confirmations, revocation, parks and cascades standing with their positions for the network's life (owner
+            decision 1125). Every other check holds as at any pin, a compromise revocation's position included. The
+            rows say no: ignore and alarm. Yes, and the writer has the right still: judged, as any entry. Yes, but it
+            ended since, or the rows do not say: unchecked, unless one of two grounds judges it. The entry lies in
+            the stream of an ingester that wrote there at its push's pin, writes there still and is under no
+            compromise revocation reaching that pin, whose own signed push so took it in as a deposit it judged. Or
+            this reader judged it before, by its pinned head, which rises over judged entries alone, or by its sealed
+            judged/<log_id>, which names the log and the reader and holds, of each writer with an entry it did not
+            judge, the head read {seq, leaf}, the seqs up to it not judged and how far up others vouched; a chain
+            without that leaf gets nothing from it but the alarm. An unchecked entry with a judged one above it on its
+            writer's unforked chain, which signed over it, is vouched for: shown as any other, and still not judged,
+            since its writer may have had less right at its pin than at the later one. Nothing starts or allows
+            anything on an entry that is not judged. Those are kept apart from the log's entries and counted by
+            writer, beside what each stream held that was refused, and an unchecked one is shown only named so; an
+            erasure entry among them erases nothing, and a vault that holds one is not merged. A redaction at such a
+            pin is ignored and alarmed. Three things leave no row, and a position inside one reads as the rows around
+            it do: a Suspend since lifted, a deletion of the vault that a later one replaced, and a sponsor set away
+            and back. Nothing vouches in a chain cut from below, whose head does not reach from seq 1
   expired   a gap, or a chain whose first readable entry is past seq 1, raises nothing once committed BASEs account for
             it (§11.8): where n equals seq, they removed those seqs' own paths; in an ingested stream, where paths do
             not map to seqs, they removed at least as many of the log's paths as the gap holds; any other gap stands;

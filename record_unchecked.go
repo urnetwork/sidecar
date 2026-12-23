@@ -1,0 +1,442 @@
+// An entry whose pin is before the positions the state keeps (owner decision 1125; RECORD.md section 5.5's right step).
+// The config log keeps its states from the previous base on, and a device that starts keeps them from the newest alone,
+// so a new device could ask no state about most of a vault: it refused all of it, with no error. Its signature, its
+// writer and log, its chain, its place in evs's verified stream and its writer's compromise revocation are checked as at
+// any pin. Only the right is not a state's answer. The rows (record_auth_past.go) give it instead:
+//
+//	no                               refused, as at a pin the state keeps
+//	yes, and the writer has it still  judged
+//	yes, but it ended since, or the   unchecked, unless one of the grounds below stands
+//	rows do not say
+//
+// Two grounds judge such an entry in full:
+//
+//	ingested  It lies in the stream of another device, whose own signed push took it in as a deposit and judged it at
+//	          the state then held (section 5.4). That device writes there at its push's pin and still, and no compromise
+//	          revocation of it reaches that pin.
+//	kept      This device judged it before, and says so in its sealed store: at or below the head it pinned of the
+//	          writer (record_pins.go), or in judged/<log_id> below, on the chain that is read now. What it merely read
+//	          is in neither as judged.
+//
+// One more takes the mark off without judging: an entry is vouched for by a judged one above it on its writer's unforked
+// chain, which signed over it. That holds for showing it. The writer may have had less right at the lower entry's pin
+// than at the upper one's, so nothing starts or allows anything on a vouched entry.
+//
+// The two that are not judged are kept apart from the log's entries, so that nothing takes one for judged: Entries and
+// every reader over the log's order leave them out, EntriesApart alone answers them, and UnshownCounts counts them by
+// writer, beside what was refused, so a log that shows nothing never reads as an empty one. They have no effect here: an
+// erasure entry among them erases nothing. A redaction is refused at such a pin whatever the rows say, and a vault is
+// not merged while its source holds one of them.
+//
+//	judged/<log_id>  for each writer with an entry apart: the head read, {seq, leaf}, the span of seqs up to it that
+//	                 holds every entry this device did not judge, and how far up judged entries vouched for them. Sealed
+//	                 for the network, it names the log and this device, and a chain without that leaf at that seq gets
+//	                 nothing from it but an alarm. An absent one says nothing was judged; the reader never deletes it.
+//
+// A chain cut below, by BASE, has no contiguous head from seq 1 (record_pins.go), so nothing vouches on it. Every leg.
+
+package sidecar
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"iter"
+	"maps"
+	"slices"
+)
+
+// What a reader knows of the right an entry's writer had at the entry's own pin.
+type RecordEntryRight int
+
+const (
+	// Judged there, by a state or on one of the grounds that count as one (the file header).
+	RecordEntryRightJudged RecordEntryRight = iota
+	// Not judged, with a judged entry of its writer above it on the same unforked chain: shown as any other, and never
+	// the reason to start or allow something.
+	RecordEntryRightVouched
+	// Not judged, and shown only named so.
+	RecordEntryRightUnchecked
+)
+
+func (self RecordEntryRight) String() string {
+	switch self {
+	case RecordEntryRightJudged:
+		return "judged"
+	case RecordEntryRightVouched:
+		return "vouched"
+	case RecordEntryRightUnchecked:
+		return "unchecked"
+	}
+	return fmt.Sprintf("right %d", int(self))
+}
+
+// Step 3's answer for an entry at a pin before what the state keeps.
+type recordPastEntry struct {
+	// where the writer's right was asked of the rows, which a compromise revocation is held to
+	position uint64
+	right    recordPastRight
+	// neither the rows with the right today nor its ingester judge it
+	unchecked bool
+}
+
+// Judges by its rows an entry judgeRecordRight found at a position the state keeps no state for (the file header).
+func judgeRecordPast(auth RecordAuthView, logId Id, writerId Id, policyVersion uint64, arrival *RecordEntryArrival) (*recordPastEntry, error) {
+	rows, ok := auth.(recordPastRights)
+	if !ok {
+		return nil, ErrRecordAuthNotRetained
+	}
+	pushPosition := arrival.PushPin.GetVersion()
+	if arrival.StreamSidecarId == writerId {
+		right := rows.vaultRightAt(logId, writerId, pushPosition)
+		if right.writes == recordPastNo {
+			return nil, fmt.Errorf("%w: its writer wrote no stream here at its pin", ErrRecordEntryRefused)
+		}
+		return &recordPastEntry{
+			position: pushPosition, right: right, unchecked: right.writes != recordPastYes || !auth.Writes(logId, writerId),
+		}, nil
+	}
+	ingesterId := arrival.StreamSidecarId
+	ingesterWrote := recordPastNo
+	pushView, err := auth.At(arrival.PushPin)
+	if err != nil {
+		ingesterWrote = rows.vaultRightAt(logId, ingesterId, pushPosition).writes
+	} else if pushView.Writes(logId, ingesterId) {
+		ingesterWrote = recordPastYes
+	}
+	if ingesterWrote == recordPastNo {
+		return nil, fmt.Errorf("%w: its ingester wrote no stream here at its pin", ErrRecordEntryRefused)
+	}
+	if pushPosition < policyVersion {
+		return nil, fmt.Errorf("%w: policy_version past the ingester's pin", ErrRecordEntryRefused)
+	}
+	right := rows.vaultRightAt(logId, writerId, policyVersion)
+	if right.none() {
+		return nil, fmt.Errorf("%w: its writer neither wrote nor deposited here at its policy_version", ErrRecordEntryRefused)
+	}
+	since, compromised := auth.CompromisedSince(ingesterId)
+	ingested := auth.Writes(logId, ingesterId) && (!compromised || pushPosition < since)
+	held := (right.writes == recordPastYes || right.deposits == recordPastYes || right.receipts == recordPastYes) &&
+		(auth.Writes(logId, writerId) || auth.Deposits(logId, writerId))
+	return &recordPastEntry{
+		position: policyVersion, right: right, unchecked: ingesterWrote != recordPastYes || !ingested && !held,
+	}, nil
+}
+
+// What of a log as read is not among its entries, by sidecar.
+type RecordUnshownCount struct {
+	SidecarId Id
+	// Entries in this sidecar's own stream that failed a check, with a bad_entry each: nothing shows them.
+	RefusedCount int
+	// Entries it wrote that EntriesApart answers, by their Right.
+	VouchedCount   int
+	UncheckedCount int
+}
+
+// What this reader read of logId and leaves out of Entries, by sidecar in id order, empty when nothing is.
+func (self *RecordReader) UnshownCounts(logId Id) []*RecordUnshownCount {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	log := self.logs[logId]
+	if log == nil {
+		return nil
+	}
+	sidecarIdCounts := map[Id]*RecordUnshownCount{}
+	countOf := func(sidecarId Id) *RecordUnshownCount {
+		if sidecarIdCounts[sidecarId] == nil {
+			sidecarIdCounts[sidecarId] = &RecordUnshownCount{SidecarId: sidecarId}
+		}
+		return sidecarIdCounts[sidecarId]
+	}
+	for streamId, count := range log.refusedCounts {
+		countOf(streamId).RefusedCount += count
+	}
+	for _, entry := range log.apart {
+		count := countOf(recordIdOf(entry.Header.Header.GetWriterSidecarId()))
+		if entry.Right == RecordEntryRightVouched {
+			count.VouchedCount += 1
+		} else {
+			count.UncheckedCount += 1
+		}
+	}
+	return slices.SortedFunc(maps.Values(sidecarIdCounts), func(a *RecordUnshownCount, b *RecordUnshownCount) int {
+		return a.SidecarId.Cmp(b.SidecarId)
+	})
+}
+
+// The log's entries whose writer's right was not judged, in read order, each a copy whose Right says which of the two
+// it is. A person may be shown them, an unchecked one named so; nothing starts or allows anything on one.
+func (self *RecordReader) EntriesApart(logId Id) []*RecordReadEntry {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	log := self.logs[logId]
+	if log == nil {
+		return nil
+	}
+	entries := make([]*RecordReadEntry, 0, len(log.apart))
+	for _, entry := range log.apart {
+		entries = append(entries, entry.clone())
+	}
+	return entries
+}
+
+// Every entry the log holds, those apart last, for what an erasure, a coverage or a body fetch does to each.
+func (self *recordReadLog) heldWithLock() iter.Seq[*RecordReadEntry] {
+	return func(yield func(entry *RecordReadEntry) bool) {
+		for _, entries := range [][]*RecordReadEntry{self.ordered, self.apart} {
+			for _, entry := range entries {
+				if !yield(entry) {
+					return
+				}
+			}
+		}
+	}
+}
+
+// Counts a copy of an entry apart that is judged where it lies: settleApart then takes the entry in.
+func (self *recordReadLog) judgeEntryWithLock(chainId Id, entry *RecordReadEntry) {
+	entry.Right = RecordEntryRightJudged
+	if chain := self.writerChains[chainId]; chain != nil {
+		delete(chain.unjudged, entry.Header.Header.GetSeq())
+	}
+}
+
+// What this device keeps of a chain with entries apart (the file header's judged/<log_id>).
+type recordJudgedChain struct {
+	WriterId Id     `json:"writer_id"`
+	Seq      uint64 `json:"seq"`
+	Leaf     []byte `json:"leaf"`
+	// every seq from 1 to Seq outside UnjudgedFrom to UnjudgedTo was judged here
+	UnjudgedFrom uint64 `json:"unjudged_from"`
+	UnjudgedTo   uint64 `json:"unjudged_to"`
+	// a judged entry at this seq or below vouched for the ones below it, 0 for none
+	VouchedSeq uint64 `json:"vouched_seq"`
+}
+
+// Whether every seq and number of it can be of one chain.
+func (self *recordJudgedChain) valid() bool {
+	return len(self.Leaf) == sha256.Size && 1 <= self.UnjudgedFrom && self.UnjudgedFrom <= self.UnjudgedTo &&
+		self.UnjudgedTo <= self.Seq && self.VouchedSeq <= self.Seq
+}
+
+func (self *recordJudgedChain) equal(other *recordJudgedChain) bool {
+	return self.WriterId == other.WriterId && self.Seq == other.Seq && slices.Equal(self.Leaf, other.Leaf) &&
+		self.UnjudgedFrom == other.UnjudgedFrom && self.UnjudgedTo == other.UnjudgedTo && self.VouchedSeq == other.VouchedSeq
+}
+
+const (
+	recordJudgedDirectory = "judged"
+	recordJudgedVersion   = 1
+)
+
+// The file's document, by writer in id order.
+type recordJudgedDocument struct {
+	Version   int                  `json:"version"`
+	LogId     Id                   `json:"log_id"`
+	SidecarId Id                   `json:"sidecar_id"`
+	Chains    []*recordJudgedChain `json:"chains"`
+}
+
+// Reads what sidecarId keeps of a log's chains, none for an absent file. One that does not decode, or is another log's or
+// another device's, is an error and never read as judged.
+func readRecordJudged(chain *RecordChainStore, logId Id, sidecarId Id) (map[Id]*recordJudgedChain, error) {
+	chains := map[Id]*recordJudgedChain{}
+	content, err := chain.readFile(recordJudgedDirectory + "/" + recordChainIdText(logId))
+	if err != nil || content == nil {
+		return chains, err
+	}
+	corrupt := fmt.Errorf("%w: the judged chains of log %s", ErrRecordChainCorrupt, logId)
+	document := &recordJudgedDocument{}
+	if err := recordChainDecode(content, document); err != nil || document.Version != recordJudgedVersion ||
+		document.LogId != logId || document.SidecarId != sidecarId {
+		return nil, corrupt
+	}
+	for _, judged := range document.Chains {
+		if judged == nil || !judged.valid() || chains[judged.WriterId] != nil {
+			return nil, corrupt
+		}
+		chains[judged.WriterId] = judged
+	}
+	return chains, nil
+}
+
+// Writes what sidecarId keeps of a log's chains, durably.
+func writeRecordJudged(chain *RecordChainStore, logId Id, sidecarId Id, chains map[Id]*recordJudgedChain) error {
+	content, err := json.Marshal(&recordJudgedDocument{
+		Version: recordJudgedVersion, LogId: logId, SidecarId: sidecarId,
+		Chains: slices.SortedFunc(maps.Values(chains), func(a *recordJudgedChain, b *recordJudgedChain) int {
+			return a.WriterId.Cmp(b.WriterId)
+		}),
+	})
+	if err != nil {
+		return err
+	}
+	return chain.writeFile(recordJudgedDirectory+"/"+recordChainIdText(logId), content)
+}
+
+// At a sync's end, takes in the entries apart that are judged by now, as read last, so every reader that goes on from
+// where it was finds them, applies what one does here, marks the ones a judged entry vouches for, and keeps what this
+// device judged where that changed.
+func (self *RecordReader) settleApart(ctx context.Context, log *recordReadLog) error {
+	chainIds, apart := func() (map[Id]bool, bool) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		chainIds := map[Id]bool{}
+		for chainId, chain := range log.writerChains {
+			if len(chain.unjudged) != 0 {
+				chainIds[chainId] = true
+			}
+		}
+		return chainIds, len(log.apart) != 0
+	}()
+	if !apart {
+		return nil
+	}
+	if log.judgedChains == nil {
+		judgedChains, err := readRecordJudged(self.chain, log.logId, self.sidecarId)
+		if err != nil {
+			return err
+		}
+		log.judgedChains = judgedChains
+	}
+	pinnedHeads := map[Id]RecordChainHead{}
+	if log.pinIndex != nil {
+		var err error
+		if pinnedHeads, err = self.pinSession.heads(ctx, log.pinIndex, chainIds); err != nil {
+			return err
+		}
+	} else if log.pins != nil {
+		pinnedHeads = log.pins.writerHeads
+	}
+	type finding struct {
+		reason   SidecarRecordAlarm
+		writerId Id
+	}
+	findings := []*finding{}
+	judgedChains := maps.Clone(log.judgedChains)
+	judged := func() []*RecordReadEntry {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		changed := false
+		for chainId := range chainIds {
+			chain, kept := log.writerChains[chainId], judgedChains[chainId]
+			if kept != nil && !chain.holds(RecordChainHead{Seq: kept.Seq, Leaf: [sha256.Size]byte(kept.Leaf)}) {
+				reason := SidecarRecordAlarmChainFork
+				if chain.head < kept.Seq {
+					reason = SidecarRecordAlarmChainGap
+				}
+				if !chain.judgedAlarmed {
+					chain.judgedAlarmed = true
+					findings = append(findings, &finding{reason: reason, writerId: log.chainWriterWithLock(chainId)})
+				}
+				// it stays kept: what was read before is not given up for a chain that does not hold it
+				changed = chain.settle(pinnedHeads[chainId], nil) || changed
+				continue
+			}
+			changed = chain.settle(pinnedHeads[chainId], kept) || changed
+			if next := chain.judgedChain(chainId); next != nil {
+				judgedChains[chainId] = next
+			}
+		}
+		judged := []*RecordReadEntry{}
+		log.apart = slices.DeleteFunc(log.apart, func(entry *RecordReadEntry) bool {
+			if entry.Right == RecordEntryRightJudged {
+				judged = append(judged, entry)
+				return true
+			}
+			return false
+		})
+		log.ordered = append(log.ordered, judged...)
+		if changed || len(judged) != 0 {
+			log.searchChangedWithLock()
+		}
+		return judged
+	}()
+	for _, finding := range findings {
+		self.raise(finding.reason, log.logId, &finding.writerId)
+	}
+	for _, entry := range judged {
+		if entry.Kind() == RecordKindErasure && entry.Body != nil {
+			self.applyErasureEntry(log, entry)
+		}
+	}
+	if maps.EqualFunc(judgedChains, log.judgedChains, (*recordJudgedChain).equal) {
+		return nil
+	}
+	if err := writeRecordJudged(self.chain, log.logId, self.sidecarId, judgedChains); err != nil {
+		return err
+	}
+	log.judgedChains = judgedChains
+	return nil
+}
+
+// Whether head is on the chain, all of it below held.
+func (self *recordReadChain) holds(head RecordChainHead) bool {
+	leaf, held := self.seqLeafs[head.Seq]
+	return held && leaf == head.Leaf && head.Seq <= self.head
+}
+
+// Marks as judged the entries this device judged before, pinned being the head it pinned and kept what it keeps beside
+// it, a chain this one holds or nil, and as vouched the others with a judged entry above. True where any changed.
+func (self *recordReadChain) settle(pinned RecordChainHead, kept *recordJudgedChain) bool {
+	pinnedHeld := self.holds(pinned)
+	changed := false
+	for seq, entry := range self.unjudged {
+		if pinnedHeld && seq <= pinned.Seq || kept != nil && seq <= kept.Seq && (seq < kept.UnjudgedFrom || kept.UnjudgedTo < seq) {
+			entry.Right = RecordEntryRightJudged
+			delete(self.unjudged, seq)
+			changed = true
+		}
+	}
+	if kept != nil {
+		self.vouchedSeq = max(self.vouchedSeq, kept.VouchedSeq)
+	}
+	highest := self.head
+	for 0 < highest && self.unjudged[highest] != nil {
+		highest -= 1
+	}
+	self.vouchedSeq = max(self.vouchedSeq, highest)
+	for seq, entry := range self.unjudged {
+		if seq <= self.vouchedSeq && entry.Right != RecordEntryRightVouched {
+			entry.Right = RecordEntryRightVouched
+			changed = true
+		}
+	}
+	return changed
+}
+
+// What to keep of the chain past its pinned head, nil where every entry up to its contiguous head is judged, which the
+// pin says.
+func (self *recordReadChain) judgedChain(writerId Id) *recordJudgedChain {
+	from, to := uint64(0), uint64(0)
+	for seq := range self.unjudged {
+		if self.head < seq {
+			continue
+		}
+		if from == 0 {
+			from = seq
+		}
+		from, to = min(from, seq), max(to, seq)
+	}
+	if from == 0 {
+		return nil
+	}
+	leaf := self.seqLeafs[self.head]
+	return &recordJudgedChain{
+		WriterId: writerId, Seq: self.head, Leaf: leaf[:], UnjudgedFrom: from, UnjudgedTo: to, VouchedSeq: self.vouchedSeq,
+	}
+}
+
+// The contiguous head as far as every entry was judged: what record_pins.go pins, so that an entry this device only read
+// never reads as judged after a restart.
+func (self *recordReadChain) judgedHead() RecordChainHead {
+	seq := self.head
+	for unjudged := range self.unjudged {
+		seq = min(seq, unjudged-1)
+	}
+	if seq == 0 {
+		return RecordChainHead{}
+	}
+	return RecordChainHead{Seq: seq, Leaf: self.seqLeafs[seq]}
+}

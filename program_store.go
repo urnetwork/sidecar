@@ -710,7 +710,7 @@ func programDefinitionChainsComplete(log *recordReadLog) bool {
 			return false
 		}
 		head := programVerifiedHead(log, chain, RecordChainHead{})
-		if head.Seq != uint64(len(chain.seqLeafs)) || log.pins.writerHeads[writerId] != head {
+		if head.Seq != uint64(len(chain.seqLeafs)) || len(chain.unjudged) == 0 && log.pins.writerHeads[writerId] != head {
 			return false
 		}
 	}

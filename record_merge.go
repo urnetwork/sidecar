@@ -36,8 +36,9 @@
 // (storage_migrate_merge.go): a destination whose binding holds no merge refs; a driver that is no consented writer
 // and repo admin of the destination's vault, or no reader of the source's; a source or destination that is no vault,
 // the team record, the directory or a ledger, an R log keeping both or skipping as RepoKind_REPO_KIND_RECORD's clash
-// offers (no merge is registered for it); a source that does not read whole; a source deposit its state cannot judge
-// yet; a source entry of another log than the source's, as a vault that holds a merge of its own does; an entry the
+// offers (no merge is registered for it); a source that does not read whole, or that holds an entry whose right its
+// reader did not judge (record_unchecked.go), which would read as judged once merged; a source deposit its state cannot
+// judge yet; a source entry of another log than the source's, as a vault that holds a merge of its own does; an entry the
 // destination's state does not verify, its writer unknown there or a compromise revocation reaching it; and past
 // RecordMergeSettings.EntryCount. Once it has written, each failure goes back as it came, for the engine's rerun.
 //
@@ -72,6 +73,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 
 	"google.golang.org/protobuf/encoding/protowire"
@@ -401,6 +403,8 @@ type recordMergeSnapshot struct {
 	streamPushes   map[Id][]*RecordReadPush
 	leafEntries    map[[sha256.Size]byte]*RecordReadEntry
 	erasedEntryIds map[Id]bool
+	// the writers of the entries whose right was not judged, in id order (record_unchecked.go)
+	unjudgedWriterIds []Id
 }
 
 // Collapse to exactly RecordReader.Holds and RecordReader.Erased. Keep every leaf key, even a lost leaf,
@@ -470,7 +474,7 @@ func (self *RecordReader) takeMergeSnapshot(logId Id) (*recordMergeSnapshot, err
 	}
 	delete(self.logs, logId)
 	var first error
-	for _, entry := range log.ordered {
+	for entry := range log.heldWithLock() {
 		if entry.CommittedBlob != nil {
 			if err := entry.CommittedBlob.Close(); err != nil && first == nil {
 				first = err
@@ -482,12 +486,17 @@ func (self *RecordReader) takeMergeSnapshot(logId Id) (*recordMergeSnapshot, err
 	if first != nil {
 		return nil, first
 	}
+	unjudgedWriterIds := map[Id]bool{}
+	for _, entry := range log.apart {
+		unjudgedWriterIds[recordIdOf(entry.Header.Header.GetWriterSidecarId())] = true
+	}
 	return &recordMergeSnapshot{
-		complete:       log.complete,
-		ordered:        log.ordered,
-		streamPushes:   log.streamPushes,
-		leafEntries:    log.leafEntries,
-		erasedEntryIds: log.erasedEntryIds,
+		complete:          log.complete,
+		ordered:           log.ordered,
+		streamPushes:      log.streamPushes,
+		leafEntries:       log.leafEntries,
+		erasedEntryIds:    log.erasedEntryIds,
+		unjudgedWriterIds: slices.SortedFunc(maps.Keys(unjudgedWriterIds), Id.Cmp),
 	}, nil
 }
 
@@ -533,6 +542,10 @@ func (self *recordVaultMerge) carryStreams(ctx context.Context, log *recordMerge
 	args := self.args
 	if !log.complete {
 		return self.refuse("the source vault did not read whole")
+	}
+	if len(log.unjudgedWriterIds) != 0 {
+		// a merged entry reads as judged in its source's log (record_reader.go), which these were not
+		return self.refuse("the source vault holds entries of %v whose right is not judged", log.unjudgedWriterIds)
 	}
 	heads, err := args.Source.Streams(ctx, args.SourceLogId)
 	if err != nil {

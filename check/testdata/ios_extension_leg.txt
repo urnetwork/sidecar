@@ -361,6 +361,7 @@ record_slot.go
 record_spool.go
 record_spool_locked.go
 record_team.go
+record_unchecked.go
 record_verify.go
 record_verify_packet.go
 record_writer.go

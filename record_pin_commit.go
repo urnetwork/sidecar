@@ -48,8 +48,8 @@ func (self *recordPinHost) stage(ctx context.Context, reader *RecordReader, log 
 			}
 		}
 		for id, chain := range log.writerChains {
-			if chain.head > 0 {
-				row := mergeOrderRow{Time: recordPinWriterKind, Writer: id, Seq: chain.head, Leaf: chain.seqLeafs[chain.head], Ordinal: chain.head}
+			if head := chain.judgedHead(); head.Seq > 0 {
+				row := mergeOrderRow{Time: recordPinWriterKind, Writer: id, Seq: head.Seq, Leaf: head.Leaf, Ordinal: head.Seq}
 				if err := emit(row); err != nil {
 					return err
 				}
