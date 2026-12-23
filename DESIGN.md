@@ -24360,6 +24360,15 @@ func (self *SidecarStorage) Import(dir string, callback SidecarResultCallback) /
 	// remote: storage.import, confirmed
 func (self *SidecarStorage) GiveUpImport(callback SidecarResultCallback) // deletes the store Import brought back, until
 	// the 12 words took it into use; the person's act; remote: storage.import with give_up, confirmed
+func (self *SidecarStorage) GetStoreJoin(refresh bool, callback SidecarResultCallback) // this device's join of the
+	// store the network uses (§7.9's D-TEAM-37; DESIGN-UI ST7's first step), Value its JSON: the stage, each store found
+	// with its holder and the safety number to compare, the network's hosted storage marked, and whose store was joined;
+	// refresh looks again now; no digest and no key; remote: storage.join_status
+func (self *SidecarStorage) ConfirmStoreJoin(holderId *Id, safetyNumber string, callback SidecarResultCallback) // the
+	// person's yes in the app's UI, with the number they compared: the store is taken once it admits this device, and
+	// another number than the one shown declines it, STORAGE_REFUSED; remote: storage.join, confirmed
+func (self *SidecarStorage) DeclineStoreJoin(holderId *Id, callback SidecarResultCallback) // the person's no: nothing of
+	// that store is joined while the app runs; remote: storage.join with decline, confirmed
 func (self *SidecarStorage) SetFolders(folders SidecarStorageFolders) // app hosts, at each start (18.7's storage hosts)
 func (self *SidecarStorage) SetBackupHost(host SidecarStorageBackupHost) // phones, at each start: SetBackup's switch
 	// applied to the island's directory at once and at each change (18.7's storage hosts; QD-1563)
