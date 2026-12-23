@@ -612,7 +612,11 @@ run file    <state>/net/<network_id>/runs/<run_id>, file class run (§5.9): {run
             harness_process (pid and start time; local, never shown), session_ids[], worktree, tainted,
             taint_reasons[], gaps[], first_seq, last_seq}
 write-ahead tainted = true is fsynced before the daemon returns untrusted data to the agent or acks a hook
-            reporting a web tool; if that write fails, the call fails
+            reporting a web tool; if that write fails, the call fails, and so does a ur command's call whose
+            process has ended or whose ancestry does not read up to its top (5.8)
+limit       a program whose starter has ended has another parent, on Windows none that reads, so ur started by
+            `(ur ... &)` in an agent's shell reads as the person's: it taints no run and passes for the person
+            wherever a rule asks for the ancestry alone
 rejoin      after a daemon or relay restart a session rejoins its run by (harness, session_id) at the next
             hook event; until one binds it, it is unbound and so tainted; a missing or unreadable run file
             means tainted; every session or event under a harness process binds to the union of that
