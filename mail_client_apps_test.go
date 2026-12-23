@@ -426,6 +426,42 @@ func TestMailClientListsGroupsAndPeopleAndRemovesAMember(t *testing.T) {
 	}
 }
 
+// A device that changes a group has its component look at once, since evs hints it of no push of its own: the group a
+// daemon just made is that daemon's to ingest, and waited for the next CheckInterval.
+func TestMailClientGroupWritesHaveTheComponentLookAtOnce(t *testing.T) {
+	ctx := t.Context()
+	world := newMailClientTestWorld(t)
+	other, _ := world.repos.fixture.memberWithDevice(bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	world.repos.rebuild()
+	world.client = world.newClient()
+	world.enable()
+	looks := func(what string, act func() error) {
+		t.Helper()
+		changed := func() <-chan struct{} {
+			world.client.stateLock.Lock()
+			defer world.client.stateLock.Unlock()
+			return world.client.changed
+		}()
+		if err := act(); err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		select {
+		case <-changed:
+		default:
+			t.Errorf("%s left the component waiting", what)
+		}
+	}
+	looks("making a group", func() error {
+		repo, err := world.client.CreateGroup(ctx, &MailCreateGroupArgs{LocalPart: "team", Confirmed: true})
+		if err == nil {
+			world.configAuthority.own(repo.RepoId(), world.device)
+		}
+		return err
+	})
+	looks("adding a member", func() error { return world.client.AddGroupMember(ctx, "team", other) })
+	looks("removing a member", func() error { return world.client.RemoveGroupMember(ctx, "team", other) })
+}
+
 // Rotating a site's password writes the one it replaces into the entry's notes on a line of its own under the day,
 // beside its place in the history; the same password again, and a password changed without a rotation, write no line.
 func TestMailVaultRotatedPasswordIsDatedInTheNotes(t *testing.T) {
