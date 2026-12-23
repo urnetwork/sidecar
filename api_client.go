@@ -106,6 +106,9 @@ type SidecarApiError struct {
 	// delay-seconds, or its HTTP-date less the api's clock, a date already past asking for no wait.
 	// Zero: no hint. Past a uint32 is its largest.
 	RetryAfterMs uint32
+	// For a purchase past a limit, the most that can be bought now, in nano-USD: the body's max_nano_usd. Zero: none
+	// was said.
+	MaxNanoUsd int64
 	// A refusal by a sidecar limit (§20.7): the body's QuotaRefusal, whatever the status, 402 and 429
 	// alike, read whole only where its limit_key is a well formed key and each field its type (api_limits.go).
 	// Nil for any other refusal. It holds numbers and a key, nothing of the server's text.
@@ -644,6 +647,7 @@ type sidecarApiErrorBody struct {
 	Code         json.RawMessage `json:"code"`
 	Error        json.RawMessage `json:"error"`
 	RetryAfterMs json.RawMessage `json:"retry_after_ms"`
+	MaxNanoUsd   json.RawMessage `json:"max_nano_usd"`
 }
 
 // The refusal a non-2xx answer carries, read from its body and headers: a code only where one is
@@ -669,6 +673,10 @@ func newSidecarApiError(route string, response *http.Response, body []byte, now 
 		var retryAfterMs float64
 		if json.Unmarshal(errorBody.RetryAfterMs, &retryAfterMs) == nil {
 			apiErr.RetryAfterMs = clampRetryAfterMs(retryAfterMs)
+		}
+		var maxNanoUsd int64
+		if json.Unmarshal(errorBody.MaxNanoUsd, &maxNanoUsd) == nil {
+			apiErr.MaxNanoUsd = max(maxNanoUsd, 0)
 		}
 		apiErr.QuotaRefusal = decodeSidecarApiQuotaRefusal(body)
 	}

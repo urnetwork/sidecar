@@ -52,6 +52,8 @@ var testComputeRowFamilies = map[string][]MetadataFamily{
 		// a network's compute tier and its pay as you go (DESIGN-SECOND-PASS.md §48.17, §48.19)
 		{Kind: MetadataFamilyTable, Name: "compute_tier"}, {Kind: MetadataFamilyTable, Name: "compute_paygo"},
 		{Kind: MetadataFamilyTable, Name: "compute_paygo_setup"}, {Kind: MetadataFamilyTable, Name: "compute_paygo_usage"},
+		// its plans bought where another store billed one already (DESIGN-COMPUTE §48.6)
+		{Kind: MetadataFamilyTable, Name: "compute_other_plan"},
 	},
 	// the treasury's tables as the owner's simplification of 2026-12-02 leaves them (GAMMA-M12-01, CONTRACTS C-49), the
 	// recorded payment compute_payout among them (QD-1637), and the prepaid USDC or Chutes gamma account (QD-1793, QD-2020)
