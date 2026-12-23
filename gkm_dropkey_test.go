@@ -109,7 +109,8 @@ func TestAReaderWhoseShareEndedStillDeposits(t *testing.T) {
 	if err != nil || dropKey.Generation != 3 {
 		t.Fatalf("a deposit after the share ended: %+v, %v", dropKey, err)
 	}
-	if calls := world.store.callsOf(world.c.label)[asked:]; !slices.Equal(calls, []string{"DropKeys"}) {
+	// page after page of the depositors' route, and nothing of the readers'
+	if calls := world.store.callsOf(world.c.label)[asked:]; !slices.Equal(slices.Compact(calls), []string{"DropKeys"}) {
 		t.Errorf("the depositor asked gkm for %q", calls)
 	}
 	if _, _, pinned, err := receiver.client.TestPins(world.repoId); err != nil || pinned != 3 {
