@@ -241,6 +241,8 @@ func (self *EvsComponent) Attach(env *SidecarEnv) error {
 	go self.runPrefixRepair(env.Ctx)
 	// the write queue's delivery, where a store another device holds is reached (evs_queue_deliver.go)
 	go self.client.runQueue(env.Ctx)
+	// this device's file erasures cut off part way (evs_file_erase_journal.go)
+	go self.client.runFileErasures(env.Ctx)
 	// a reconnect: the owned refs' queues held for want of an enrolled client build on this generation (DESIGN-DETAILS
 	// 8.2.8's offline row; evs_local_receive.go)
 	localTier := func() interface{ reconnected() } {

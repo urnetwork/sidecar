@@ -105,11 +105,9 @@ func (self *CloudWizard) prepareRestart(ctx context.Context, read *CloudStackRea
 	if err := self.checkHoldsNoStore(record); err != nil {
 		return nil, err
 	}
-	if err := self.args.Enclaves.checkMachine(record.Cloud, record.MachineType); err != nil {
-		return nil, err
-	}
 	bootstrap, nonce, err := self.args.Enclaves.NewBootstrap(&CloudEnclaveBootstrapArgs{
-		Cloud: record.Cloud, Role: cloudEnclaveRole(record.Kind), EnclaveId: *record.EnclaveId, Incarnation: record.incarnation() + 1, Current: record.Bootstrap,
+		Cloud: record.Cloud, Cpu: cloudEnclaveCpu(record), Role: cloudEnclaveRole(record.Kind), EnclaveId: *record.EnclaveId,
+		Incarnation: record.incarnation() + 1, Current: record.Bootstrap,
 	})
 	if err != nil {
 		return nil, cloudBootstrapRefusal(err)
@@ -155,6 +153,11 @@ func (self *CloudWizard) endForStop(ctx context.Context, record *CloudStackRecor
 	if err := self.checkHoldsNoStore(record); err != nil {
 		return err
 	}
+	return self.end(ctx, record)
+}
+
+// Ends the enclave's standing incarnations under the person's confirmed act, a revocation on its way included.
+func (self *CloudWizard) end(ctx context.Context, record *CloudStackRecord) error {
 	if err := self.retire(ctx, record, Id{}); err != nil && !errors.Is(err, ErrSidecarActPending) {
 		return err
 	}

@@ -2328,23 +2328,38 @@ file      a person erases one file, standing or removed, of a general repo's sha
           table (DESIGN-DETAILS.md section 10), and deletes their segments 25 h 12 min to 26 h 12 min later (11.13),
           inline records staying sealed and unserved until a compaction. The
           latter needs format 2, and a file with versioning off has it turned on first, since a DROP lists no
-          versionless history; the preview's dry run refuses either before the removal. The erasure's id is the first
+          versionless history; the preview's dry run refuses either before the removal, and a DROP that would take
+          more than the versions below that removal, the path having been written and removed again since, is not
+          sent. The erasure's id is the first
           16 B of SHA-256 over a label, the repo, the ref, the newest version erased and the path, so a run again of
-          one erasure is that erasure, and one cut off after the removal is finished by erasing the path again. The
+          one erasure is that erasure. Before the removal the eraser's device keeps the erasure in its sealed store,
+          until its content is gone and its index rewritten, so one cut off after the removal goes on by itself at
+          that device's next start (the reconcile row below), under that id: at once, or after a try that failed
+          EvsSettings.FileEraseRetryInterval (10 min) later, doubling to 6 h. A try goes on only where the act would be
+          let through now and the path is still removed at the version confirmed. Where the file was written again, the
+          repo is locked or the device administers it no more, the erasure is held and shown stalled, no later right
+          resuming it, until a person erases the path again; and where the removal never committed nothing is done.
+          Until then only that device can list it, and erasing the path again finishes it from any admin's. The
           ERASE's erasure_note, and the DROP's, the one DROP that carries one, name in sealed metadata the ref, that
           version, the removal's ref version and the path, by which every reader lists the erasure with the drop's
-          state: rewriting until evs reports the drop done, stalled where a lock refused it
+          state: rewriting until evs reports the drop done, stalled where a lock refused it; a DROP whose note names a
+          path its lineages do not is listed as no erasure. What the path no longer names is not erased with it: a life
+          of it removed before a path epoch's cut-over and made again after is another lineage (11.7), and a copy or a
+          rename of the file is another path
 holders   which devices may still hold a copy is derived when asked and stored nowhere: every sidecar that read the
-          repo at the ERASE's or DROP's auth pin, or reads it now where a device no longer keeps that pin, less the
-          eraser, the device that asks, and each one shown to have synced past the erasure. Two things show it: its own
-          newest verified statement on the ref, signed after the erasure over a base that holds the removal, or on the
-          erasure ref over a base that holds the ERASE; and a ref head it named in a HeadCheck exchange (§6.4) at or
-          past either, its own word about itself, which each device keeps per peer and ref, sealed, for repos the peer
-          reads. Presence shows nothing and is not read. A device that lost its access since stays listed, marked so.
+          repo at the auth pin of any ERASE of the erasure or of its DROP, or reads it now where a device no longer
+          keeps that pin, less the newest one's eraser, the device that asks, and each one shown to have read past the
+          erasure: past its newest ERASE on the erasure ref, or past its DROP on the file's. The file's removal, which
+          comes before the ERASE, shows nothing of the keys a device holds. Two things show it: a verified statement of
+          its own over a base that holds that version, whatever its clock says; and a ref head it named in a HeadCheck
+          exchange (§6.4) at or past it, its own word about itself, which each device keeps per peer and ref, sealed,
+          for repos the peer reads. Either shows that the device read past the erasure, not that its copies are gone:
+          UR there deletes them as that sync ends, which no device reports, and the words shown say so.
+          Presence shows nothing and is not read. A device that lost its access since stays listed, marked so.
           The list errs toward listing: at most EvsSettings.HolderStatementCount (512) of a ref's newest statements
-          are read, and a device that writes nothing and exchanged no HeadCheck stays on it. No list can name a copy
-          made outside UR, a stock git clone's, a saved file's or a screenshot's, nor what a device removed before the
-          erasure had read, so every list is shown beside words that say a copy made outside UR cannot be known or
+          are read, and a device that signs nothing there and exchanged no HeadCheck stays on it. No list can name a
+          copy made outside UR, a stock git clone's, a saved file's or a screenshot's, nor what a device removed before
+          the erasure had read, so every list is shown beside words that say a copy made outside UR cannot be known or
           taken back. Record and mail erasures list their holders the same way
 reconcile an erasure resumes from evs's state, not one device's memory: its CUTs' sets list it until it is complete,
           which it is while its newest ERASE says so: where no ERASE with a key is left to say it, an index rewrite

@@ -98,6 +98,12 @@ type storageStateRestored struct {
 	Restored bool `json:"restored,omitempty"`
 	// The person's words filed this device's admission in the store's log.
 	Filed bool `json:"filed,omitempty"`
+	// That log admits this device, so the words typed again open the store (storage_restore_merge.go). Only a store
+	// that merges keeps it: one that takes the island's place is in use from then on.
+	Admitted bool `json:"admitted,omitempty"`
+	// Its repos move into the store in use, the network's, rather than the store taking that one's place
+	// (storage_restore_merge.go).
+	Merge bool `json:"merge,omitempty"`
 }
 
 // Whether the record is one.
@@ -115,7 +121,7 @@ func (self *StorageStateRecord) restoredStatus() (string, time.Time) {
 	switch {
 	case !restored.Restored:
 		return StorageRestoredUnfinished, at
-	case !restored.Filed:
+	case !restored.Filed || restored.Admitted:
 		return StorageRestoredWords, at
 	}
 	return StorageRestoredWindow, at

@@ -98,8 +98,13 @@ func scope4Restarted(world *fs145World, cloud string, kind string, name string, 
 		creates := world.world.Adapter(cloud).Took("create")
 		status, err := fs145RestartEnclave(ctx, world, name, drop())
 		if err != nil || status.Pending != "" || status.Code != "" {
-			return fmt.Errorf("%s's restart: %+v, %v", name, status, err)
+			step := ""
+			if status != nil && status.Record != nil {
+				step = status.Record.Step
+			}
+			return fmt.Errorf("%s's restart, after the step %q: %+v, %v", name, step, status, err)
 		}
+		world.setStopped(stackId, false)
 		if err := fs145Stands(ctx, world, kind, name); err != nil {
 			return err
 		}
@@ -140,6 +145,7 @@ func scope4Stopped(world *fs145World, cloud string, name string) *Step {
 		if after := world.world.Stacks().Record(stackId); after.Incarnation != before.Incarnation || len(world.world.Invites()) != invites {
 			return fmt.Errorf("%s's stop began another incarnation: %+v", name, after)
 		}
+		world.setStopped(stackId, true)
 		return nil
 	})
 }

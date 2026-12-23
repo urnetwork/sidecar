@@ -135,6 +135,8 @@ type testMemberConfigAuthority struct {
 	approvalCapable map[Id]bool
 	enclaves        map[Id]bool
 	vaults          map[Id]Id
+	// the log position each device since removed was revoked at
+	removedAt map[Id]uint64
 }
 
 func (self *testMemberConfigAuthority) Member(sidecarId Id) (Id, bool) {
@@ -150,6 +152,11 @@ func (self *testMemberConfigAuthority) Vault(memberId Id) (Id, bool) {
 func (self *testMemberConfigAuthority) ConfigWriter(sidecarId Id, memberId Id) bool {
 	owner, found := self.members[sidecarId]
 	return found && owner == memberId && self.consented[sidecarId] && !self.enclaves[sidecarId]
+}
+
+func (self *testMemberConfigAuthority) FormerConfigWriter(sidecarId Id, memberId Id, authPosition uint64) bool {
+	owner, found := self.members[sidecarId]
+	return found && owner == memberId && !self.consented[sidecarId] && !self.enclaves[sidecarId] && authPosition < self.removedAt[sidecarId]
 }
 
 func (self *testMemberConfigAuthority) ApprovalCapable(sidecarId Id) bool {
@@ -634,6 +641,55 @@ func TestMemberHarnessConfigAuthorityJudgesRows(t *testing.T) {
 	row := &bridge.SidecarRow{MemberId: net.ownerMemberId.Bytes(), Capabilities: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE)}
 	if !configRowEnclave(row) || configRowEnclave(&bridge.SidecarRow{Capabilities: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED)}) {
 		t.Fatal("bit 3 misread")
+	}
+}
+
+// What a device signed before the member removed or lost it is known from what it signed after, and from a compromised
+// device's: only the first is still the member's (FormerConfigWriter). The device's settings end with it all the same.
+func TestMemberHarnessConfigAuthorityFormerWriter(t *testing.T) {
+	net := newTestConfigNet(t)
+	member, first := net.consentedMember("m")
+	judge := func() MemberHarnessConfigAuthority {
+		authority, err := NewMemberHarnessConfigAuthority(net.log.State())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return authority
+	}
+	for _, reason := range []bridge.SidecarRevokeReason{
+		bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED,
+	} {
+		phone := net.device("m phone "+reason.String(), member)
+		net.admitDevice(first, phone, 0)
+		admittedAt := net.n
+		if judge().FormerConfigWriter(phone.sidecarId, member, admittedAt) {
+			t.Fatalf("%s: a standing device is a former one", reason)
+		}
+		net.mustPost(first, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(phone, reason))
+		authority := judge()
+		if authority.ConfigWriter(phone.sidecarId, member) {
+			t.Fatalf("%s: the device's settings outlast it", reason)
+		}
+		for _, c := range []struct {
+			memberId     Id
+			authPosition uint64
+			want         bool
+		}{
+			{memberId: member, authPosition: admittedAt - 1},
+			{memberId: member, authPosition: admittedAt, want: true},
+			{memberId: member, authPosition: net.n},
+			{memberId: net.ownerMemberId, authPosition: admittedAt},
+		} {
+			if got := authority.FormerConfigWriter(phone.sidecarId, c.memberId, c.authPosition); got != c.want {
+				t.Errorf("%s: signed at %d for %s, removed at %d: %v, want %v", reason, c.authPosition, c.memberId, net.n, got, c.want)
+			}
+		}
+		compromise := net.revocation(phone, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE)
+		compromise.SinceN = net.n
+		net.mustPost(first, bridge.SignedType_SIGNED_SIDECAR_REVOKE, compromise)
+		if judge().FormerConfigWriter(phone.sidecarId, member, admittedAt) {
+			t.Errorf("%s: a compromised device's word still counts", reason)
+		}
 	}
 }
 

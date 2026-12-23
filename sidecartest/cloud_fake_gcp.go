@@ -1108,6 +1108,7 @@ func (self *FakeGcp) instanceWithLock(call *fakeGcpRequest, zone string, name st
 			return fakeGcpError(request, http.StatusBadRequest, "FAILED_PRECONDITION")
 		}
 		vm.machineType = fakeGcpLast(read.MachineType)
+		vm.body["machineType"] = read.MachineType
 	case "setMetadata":
 		read := struct {
 			Fingerprint string              `json:"fingerprint"`

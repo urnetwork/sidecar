@@ -168,7 +168,9 @@ type DaemonStorageMigrationClash struct {
 	// Only its answers: keep-both, merge, skip as its kind offers them; retry and skip for a raised one.
 	Choices      []string `json:"choices"`
 	KeepBothName string   `json:"keep_both_name,omitempty"`
-	Choice       string   `json:"choice,omitempty"`
+	// keep-both gives that name to the destination's repo, and the one that moves keeps its own.
+	KeepBothHeld bool   `json:"keep_both_held,omitempty"`
+	Choice       string `json:"choice,omitempty"`
 	// Its place in D-UI-5's order, from 1.
 	Order int `json:"order,omitempty"`
 	// A config merge's review (ST9): the items it offers and what the writer approved.
@@ -433,7 +435,7 @@ func newDaemonStorageMigration(state *StorageMigrationJobState, driverId *Id) *D
 		wireClash := &DaemonStorageMigrationClash{
 			Clash: clash.RepoId.String(), Detected: clash.ClashId != nil, RepoId: clash.RepoId, Reason: clash.Reason,
 			WithRepoId: storageMigrateCloneId(clash.WithRepoId), Name: clash.Name, Choices: []string{},
-			KeepBothName: clash.KeepBothName, Choice: string(clash.Choice), Order: clash.Order, Review: clash.Review,
+			KeepBothName: clash.KeepBothName, KeepBothHeld: clash.KeepBothHeld, Choice: string(clash.Choice), Order: clash.Order, Review: clash.Review,
 			ReviewItems: slices.Clone(clash.ReviewItems), Approved: slices.Clone(clash.Approved), Open: clash.Open(),
 			Error: clash.Error,
 		}

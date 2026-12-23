@@ -34,7 +34,9 @@
 //	           appended, so a restart never writes a version again; Resume, at a start, ends the runs that ended
 //	           meanwhile (§16.11's offline row) and keeps the rest, which renew once they move
 //	offline    an entry written offline journals in the record writer and pushes once the sidecar is back, a
-//	           renewal carrying its old renewed time, so readers let the item expire while it was away
+//	           renewal carrying its old renewed time, so readers let the item expire while it was away; an item of
+//	           format 2's card, which has no journal, is kept with its run as it was written and goes to the card at
+//	           the first sync that reaches the directory again, unless a later version of it went first
 //	close      Close stops the renewal timer and every write after it: the process's stop, after which an open
 //	           run's item expires unless the next process's Resume or a move renews it
 //	moderated  a run whose item an erasure took, which this sidecar's card leaves out from its return on
@@ -59,6 +61,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"slices"
 	"strings"
 	"sync"
@@ -243,6 +246,8 @@ type directoryRun struct {
 	Moderated bool `json:"moderated,omitempty"`
 	// Exact terminal item still owed to the directory after interruption.
 	PendingTerminal *protocol.Announcement `json:"pending_terminal,omitempty"`
+	// The last item, exactly, when an outage kept it from the directory (the file's header's offline row).
+	Owed *protocol.Announcement `json:"owed,omitempty"`
 	// Kept in memory only: when it last moved, and whether an entry waits for its start delay.
 	movedMillis int64
 	startDue    bool
@@ -684,7 +689,7 @@ func (self *DirectoryRuns) Reconcile() error {
 		defer self.stateLock.Unlock()
 		runIds := []Id{}
 		for runId, run := range self.runIdRuns {
-			if run.PendingTerminal != nil || (run.open() && run.RepoId != nil) {
+			if run.PendingTerminal != nil || run.Owed != nil || (run.open() && run.RepoId != nil) {
 				runIds = append(runIds, runId)
 			}
 		}
@@ -697,7 +702,8 @@ func (self *DirectoryRuns) Reconcile() error {
 	return errors.Join(errs...)
 }
 
-// One run's where rewritten when it turned private since its last entry (§16.11's runs row).
+// One run's where rewritten when it turned private since its last entry (§16.11's runs row), else what an outage kept
+// from the directory.
 func (self *DirectoryRuns) reconcileRun(runId Id) error {
 	run, ok := self.runOf(runId)
 	if ok && run.PendingTerminal != nil {
@@ -707,6 +713,9 @@ func (self *DirectoryRuns) reconcileRun(runId Id) error {
 		return self.Withdraw(runId)
 	}
 	if !ok || !run.open() || run.RepoId == nil || run.Private || !self.repoPrivate(*run.RepoId) {
+		if ok && run.Owed != nil {
+			return self.publishOwed(runId)
+		}
 		return nil
 	}
 	_, err := self.update(runId, RecordSourceHook, func(run *directoryRun) (bool, error) {
@@ -896,6 +905,10 @@ func (self *DirectoryRuns) update(runId Id, source RecordSource, change func(run
 	}
 	if !run.open() {
 		run.PendingTerminal = item
+		run.Owed = nil
+	} else if run.Owed != nil {
+		// this version goes in the owed one's place
+		run.Owed = item
 	}
 	if err := self.persist(run); err != nil {
 		return nil, err
@@ -912,12 +925,61 @@ func (self *DirectoryRuns) update(runId Id, source RecordSource, change func(run
 		}
 		return nil, fmt.Errorf("%w: %s", ErrDirectoryRunModerated, runId)
 	}
+	if directoryAway(err) {
+		if err := self.owe(run, item); err != nil {
+			return nil, err
+		}
+		ref, err = &RecordEntryRef{Spooled: true}, nil
+	} else if err == nil && run.Owed != nil {
+		err = self.owe(run, nil)
+	}
 	if err != nil {
 		return nil, err
 	}
 	// the renewal timer runs while a run is open; setting it waits on nothing (scheduleRenew's timeout is positive)
 	self.scheduleRenew()
 	return ref, nil
+}
+
+// Whether err says that the directory could not be reached for now, which a journaled entry waits out.
+func directoryAway(err error) bool {
+	if code, ok := RecordStreamRefusalCode(err); ok {
+		return code == protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE
+	}
+	var networkErr net.Error
+	return errors.As(err, &networkErr)
+}
+
+// Keeps item as what the directory is still owed of run, nil once it has it. The caller holds writeLock.
+func (self *DirectoryRuns) owe(run *directoryRun, item *protocol.Announcement) error {
+	owing := *run
+	owing.Owed = item
+	if err := self.persist(&owing); err != nil {
+		return err
+	}
+	self.keep(&owing)
+	return nil
+}
+
+// Writes what an outage kept from the directory, as it was written then.
+func (self *DirectoryRuns) publishOwed(runId Id) error {
+	self.writeLock.Lock()
+	defer self.writeLock.Unlock()
+	run, ok := self.runOf(runId)
+	if self.isClosed() || !ok || run.Owed == nil || run.PendingTerminal != nil {
+		return nil
+	}
+	if moderated, err := self.moderatedRun(run); moderated || err != nil {
+		return err
+	}
+	_, err := self.append(run, run.Owed, RecordSourceHook)
+	if errors.Is(err, ErrDirectoryItemModerated) {
+		return self.markModerated(run)
+	}
+	if err != nil {
+		return err
+	}
+	return self.owe(run, nil)
 }
 
 // Clears the intent only once the writer has committed or durably queued the exact version.

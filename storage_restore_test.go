@@ -150,9 +150,18 @@ type storageRestoreTestPhone struct {
 	own       *testConfigNet
 	disk      StorageFs
 	memberId  Id
+	// the device whose store it uses, nil for its own island
+	storeHolderId *Id
 }
 
 func newStorageRestoreTestPhone(t *testing.T, loss *storageRestoreTestLoss) *storageRestoreTestPhone {
+	t.Helper()
+	return newStorageRestoreTestPhoneAt(t, loss, nil)
+}
+
+// The new phone on the store of storeHolderId, own then being that store's log, the zero id for its own network store;
+// nil for an island of its own.
+func newStorageRestoreTestPhoneAt(t *testing.T, loss *storageRestoreTestLoss, storeHolderId *Id) *storageRestoreTestPhone {
 	t.Helper()
 	disk, err := NewStorageOsFs(t.TempDir())
 	if err != nil {
@@ -164,8 +173,21 @@ func newStorageRestoreTestPhone(t *testing.T, loss *storageRestoreTestLoss) *sto
 		own:                   newStorageJoinTestNet(t, "restored network", "new phone"),
 		disk:                  disk,
 		memberId:              loss.net.ownerMemberId,
+		storeHolderId:         storeHolderId,
 	}
-	setTestStorageMode(t, phone.sidecar, StorageModeIsland, phone.device.sidecarId)
+	if storeHolderId != nil && *storeHolderId == (Id{}) {
+		*storeHolderId = phone.device.sidecarId
+	}
+	if storeHolderId == nil {
+		setTestStorageMode(t, phone.sidecar, StorageModeIsland, phone.device.sidecarId)
+	} else {
+		setTestStorageMode(t, phone.sidecar, StorageModeNetwork, *storeHolderId)
+		if err := phone.sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
+			record.StoreInUse = &storageStateStoreRef{Mode: StorageModeNetwork, HolderId: storeHolderId, GenesisSha256: storageJoinTestGenesis(phone.own)}
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	phone.start()
 	return phone
 }
@@ -187,8 +209,8 @@ func (self *storageRestoreTestPhone) start() {
 	self.sidecar.leg = &sidecarConnectLeg{sidecar: self.sidecar, components: []SidecarComponent{self.component}}
 	self.ownIsland(self.own)
 	self.component.Opened(&SidecarStoreEnv{NetworkId: self.networkId, Log: self.sidecar.log})
-	if self.component.Service() == nil {
-		self.t.Fatal("no store is open")
+	if (self.component.Service() == nil) != (self.storeHolderId != nil && *self.storeHolderId != self.device.sidecarId) {
+		self.t.Fatalf("the store open on the phone is %v", self.component.Service())
 	}
 }
 

@@ -355,7 +355,7 @@ func (self *testScriptedListener) Accept() (net.Conn, error) {
 // An accept that fails for now, as while the process is out of descriptors, ends no local service: the address waits
 // AcceptRetryDelay and serves the next connection. A failure that does not pass reaches the service.
 func TestDaemonLocalListenerOutlivesAnAcceptThatFailsForNow(t *testing.T) {
-	delay := DefaultSidecarSettings().Local.AcceptRetryDelay
+	delay := DefaultSidecarSettings().LocalSettings.AcceptRetryDelay
 	clock := newTestEnvelopeClock()
 	clock.firesWaits = true
 	listener := &DaemonLocalListener{

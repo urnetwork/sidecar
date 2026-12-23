@@ -841,6 +841,9 @@ func urStorageChoiceText(migration *sidecar.DaemonStorageMigration, clash *sidec
 	}
 	switch choice {
 	case string(sidecar.SidecarMigrationKeepBoth):
+		if clash.KeepBothHeld {
+			return fmt.Sprintf("%s: %s's comes over as %q, and the one beside it becomes %q", choice, source, clash.Name, clash.KeepBothName)
+		}
 		return fmt.Sprintf("%s: %s's comes over beside %s's as %q", choice, source, destination, clash.KeepBothName)
 	case string(sidecar.SidecarMigrationMerge):
 		if words, ok := urStorageMergeWords[clash.Kind]; ok {
