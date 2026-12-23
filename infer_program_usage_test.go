@@ -207,6 +207,8 @@ func TestPickerPricesATaskAtTheSignedShare(t *testing.T) {
 // takes the first's counts, and a run of another program between them changes neither.
 func TestHarnessRunRecordsItsPlacement(t *testing.T) {
 	world := newHarnessStrengthTestWorld(t)
+	// the device's own router, whose turns take the route that names their program
+	world.harness.router = world.router.harnessSidecarRouter
 	infer, err := sidecarComputeComponent[sidecarInfer](world.router.sidecar, computeInferComponentName)
 	if err != nil {
 		t.Fatal(err)
