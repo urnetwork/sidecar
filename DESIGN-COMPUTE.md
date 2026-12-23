@@ -5566,7 +5566,7 @@ scan        for §36's scanner alone, never an agent's tool: a read-only scan of
 | `reset` | `--soft`, `--mixed`, `--hard` (the worktree is a temp workspace, so `--hard` loses only unpushed work, and says so first) |
 | `merge` | fast-forward and three-way, with diff3 conflict markers in text files; a binary conflict keeps both versions as `<path>.ours` and `<path>.theirs` for the agent to choose; `--abort` |
 | `stash` | `push`, `pop`, `list`, `drop` |
-| `fetch`, `pull`, `push` | to and from `ur://` only |
+| `fetch`, `pull`, `push` | to and from `ur://` only; `push origin <branch>` sends the branch to its own name, whatever upstream it has, as stock git does; a push deletes no branch, and `:<branch>` is refused |
 | `tag` | lightweight and annotated |
 | `grep` | fixed strings and RE2 regular expressions, `-n`, `-i`, `-l`, paths |
 | Not supported | `rebase`, `cherry-pick`, `revert`, `bisect`, `blame`, `submodule`, `worktree`, `lfs`, hooks, filters, `config` beyond `user.*` reads; each answers "not supported by ur git; supported: …" so the agent changes approach instead of retrying |
