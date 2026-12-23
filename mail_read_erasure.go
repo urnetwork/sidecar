@@ -14,6 +14,15 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// Whether a version of path that the cache holds, and may still serve (evs_read_offline.go), has passed checkMailRead
+// against every ERASE this device knows. A body has: the cache keeps one only after its online check, which pinned
+// the erasure ref's head, and serves none once that pin has moved from where the read began. An index segment has not,
+// since the mail view's own read of one is kept with its rows still to be masked.
+func cachedMailBodyChecked(path string) bool {
+	_, _, body := parseMailMessagePath(path)
+	return body
+}
+
 // Checks only canonical mailbox message and segment paths on the main ref.
 func (self *EvsRepo) checkMailRead(ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath, content *Blob) error {
 	path := result.exportPath
