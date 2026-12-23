@@ -1114,7 +1114,7 @@ func (self *ConfigSequencer) appendStatement(ctx context.Context, id Id, signed 
 				return nil, verdict.Refusal
 			}
 			if self.settings.Control != nil && AclStatementNeedsTeamTier(signed) {
-				return nil, fmt.Errorf("%w: the directory is the team tier's", ErrConfigRule)
+				return nil, fmt.Errorf("%w: the directory and the team record are the team tier's", ErrConfigRule)
 			}
 			if self.hooks.CheckStatement != nil {
 				return nil, self.hooks.CheckStatement(ctx, id, network.log.State(), signed, verdict, timeMs)

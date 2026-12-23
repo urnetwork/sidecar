@@ -27,6 +27,8 @@ type programImportRuntimeEffect struct {
 	clock    Clock
 	expires  time.Time
 	current  func(context.Context) error
+	// What Run asks in current's place where deliver proves the same itself before each of its acts. Nil for current.
+	standing func(context.Context) error
 	deliver  func(context.Context, programPullPermit) ([]byte, error)
 	joint    ProgramSha256
 	consumed atomic.Bool
@@ -47,7 +49,11 @@ func (self *programImportRuntimeEffect) Run(ctx context.Context, key []byte) ([]
 	if !bytes.Equal(key, expected[:]) || !self.clock.Now().Before(self.expires) {
 		return nil, ErrSidecarEffectNotDone
 	}
-	if self.current(ctx) != nil || ctx.Err() != nil || !self.consumed.CompareAndSwap(false, true) {
+	current := self.current
+	if self.deliver != nil && self.standing != nil {
+		current = self.standing
+	}
+	if current(ctx) != nil || ctx.Err() != nil || !self.consumed.CompareAndSwap(false, true) {
 		if self.deliver != nil {
 			// a store out of reach now: the same yes delivers it once the store answers (resumePulls)
 			return nil, errProgramPullParked

@@ -38,6 +38,8 @@ type storageLimitsCache struct {
 	holderSource func() (*Id, string, bool)
 	// closed once the storage component's first ask ended, answered or not; nil on a host with no such component
 	firstAsk chan struct{}
+	// closed and replaced at each answer kept, nil while nobody watches (watchStorageTier)
+	answered chan struct{}
 }
 
 // What a tier reads as (§20.5).
@@ -118,6 +120,10 @@ func (self *Sidecar) setNetworkStorageLimitsWithReason(networkId *Id, limits *Qu
 	self.storage.limits.limits = limits
 	self.storage.limits.networkId = networkId
 	self.storage.limits.graceReason = graceReason
+	if self.storage.limits.answered != nil {
+		close(self.storage.limits.answered)
+		self.storage.limits.answered = nil
+	}
 	self.storage.stateLock.Unlock()
 	mode, holderId, holderName := self.knownStorageModeAndHolder()
 	if mode == "" {
@@ -141,6 +147,21 @@ func (self *Sidecar) setNetworkStorageLimitsWithReason(networkId *Id, limits *Qu
 		self.log.Warningf("[storage]the last mode was not kept: %s", err)
 	}
 	self.StorageChanged()
+}
+
+// The tier api last named for this device's network, "" while it named none, and what closes at its next answer.
+func (self *Sidecar) watchStorageTier() (string, <-chan struct{}) {
+	networkId := self.enrolledNetworkId()
+	self.storage.stateLock.Lock()
+	defer self.storage.stateLock.Unlock()
+	cache := &self.storage.limits
+	if cache.answered == nil {
+		cache.answered = make(chan struct{})
+	}
+	if cache.limits == nil || cache.networkId == nil || networkId == nil || *cache.networkId != *networkId {
+		return "", cache.answered
+	}
+	return cache.limits.Tier, cache.answered
 }
 
 // Sets who holds the network store (storage-network-store's seam, once a join verifies): nil reads no store indexer.

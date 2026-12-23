@@ -117,6 +117,9 @@ type EvsClientArgs struct {
 	// Files the RepoCreate of the member's agents repo or an agent's own where FileStatement is nil: a registration's,
 	// which waits for nobody (DESIGN-COMPUTE §20.4, §20.5). Nil refuses those too.
 	fileAgentRepo EvsFileStatementFunction
+	// Files a Team's directory and team record where this device is to and none stands, and goes on with one it filed,
+	// until ctx ends (team_repos.go): run on each generation of the client's component. Nil runs none.
+	runTeamRepos func(ctx context.Context, client *EvsClient)
 	// This device's epoch pin for a §10 group it is a leaf of (KEYS-M2-23's HeadCheckGroupSource.GroupHead), which a
 	// push's sealed metadata carries for HeadCheck's epoch pins. Nil, or a group it holds none of, carries none.
 	GroupHead func(groupId Id) (*protocol.GroupHead, bool)
@@ -227,6 +230,8 @@ type EvsClient struct {
 	fileVersions *evsFileVersionCache
 	// the merged index of each ref's head its searches read (evs_index_cache.go), under its own lock
 	searchIndexes *evsIndexCache
+	// holds one while this device files a Team's directory or team record (lockTeamRepos)
+	teamRepoFiling chan struct{}
 	// the text of the files its reads showed, for its searches (evs_search_text.go), under its own lock
 	searchTexts *evsSearchTexts
 	// the receipt gate, nil for the default that refuses (evs_read.go)
@@ -328,6 +333,7 @@ func NewEvsClient(args *EvsClientArgs) (*EvsClient, error) {
 		searchIndexes:  newEvsIndexCache(clock),
 		searchTexts:    newEvsSearchTexts(clock),
 		repoIdMirrors:  map[Id]*EvsMirrorStore{},
+		teamRepoFiling: make(chan struct{}, 1),
 	}
 	if args.PeerAuthenticated || args.observeStoreMove != nil {
 		self.http.setEndpoint(StorageEndpoint{
