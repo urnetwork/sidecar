@@ -1709,7 +1709,9 @@ downgrade  from NetworkDowngradeTime api appends no more, answering 409 local_st
 restore    a store restored from an export (§11.13.1), or a holder whose tip lies below a device's pin, as
            after a host rolled an indexer enclave's disk back, appends nothing until it has adopted devices'
            retained entries past its tip by site loss's local row; a device refuses its lower head meanwhile,
-           with an alarm (§6.4), and re-delivers what its write queue holds (§11.11)
+           with an alarm (§6.4's rollback), and re-delivers what its write queue holds (§11.11); a device that
+           kept its log takes nothing of a lower one, so a read past the end of a log answers no entry and the
+           log's own newest one as its tip, which tells the two apart
 removal    a signed revocation binds the holder and every device, never api, which sees no log, and the
            revoking device also removes the revoked client at api (7.10)
 ```

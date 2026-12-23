@@ -180,7 +180,7 @@ func urEvsIndexMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				status, err := repo.IndexStatus(ctx, &sidecar.EvsIndexStatusArgs{RefNames: params.refNames()})
+				status, err := repo.IndexStatus(ctx, &sidecar.EvsIndexStatusArgs{RefNames: params.refNames(), Coverage: true})
 				if err != nil {
 					return nil, err
 				}

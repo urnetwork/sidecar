@@ -2084,7 +2084,10 @@ The bare repository hides `refs/ur/` (`transfer.hideRefs`), where the daemon kee
 ```text
 store     one per repo: the shared file-mode ref ur/lfs, each object at <oid[0:2]>/<oid[2:4]>/<oid> (names sealed and
           tokenized), versioning 1, or 0 in a locked repo (§8.8); its content is uploaded once, and later versions
-          (touch, below) only cite it; pointers stay ordinary git blobs, so oids stay exact
+          (touch, below) only cite it; pointers stay ordinary git blobs, so oids stay exact; while §19.11's format2
+          gate is closed an unlocked repo takes no object: the put is refused with its reason, which git-lfs prints
+          and git stops the push on before its ref moves, since versioning 1 cannot be written yet and readers
+          ignore an object at 0 there (setting, below), so it would look stored and open nowhere
 agent     ur mount and git-remote-ur configure a standalone custom transfer agent (lfs.standalonetransferagent,
           lfs.customtransfer.<name>.path; git-lfs-config(5), https://www.mankier.com/5/git-lfs-config), so git-lfs
           moves objects through the daemon with no LFS server; uploads run in git-lfs's pre-push hook, before the
@@ -3762,7 +3765,11 @@ companion git-mode refs hold no versionless file (11.7) and record-class streams
 settings  <root>/settings, a versioned IndexSettings (files and format, below); a version counts only if one of
           the repo's admins (§8.8) signed it, else devices alarm and use the newest version an admin signed; absent,
           the index is on, with 30-day windows; `ur evs index on|off|window <days>` writes every root's settings in
-          a repo, and `ur evs index status|rebuild` reports coverage and sizes or rebuilds under the lock
+          a repo, and `ur evs index status|rebuild` reports coverage and sizes or rebuilds under the lock: a
+          general repo's from the text at evs's head, a file-mode ref's own index or, for a git ref, ur/index
+          whole with every branch, inside §19.11's format2 gate; a mailbox's or group inbox's from its mail; a
+          record log's and a directory's are their writers' own, and refuse, as do a repo with prefix rules
+          (§8.8) and one with no ref the index covers
 files     every other index file is versionless, versioning 2 (11.7), whatever the repo's versioning rules say
           (owner decision 159), and a repo lock does not refuse 2 (owner decision 168)
 never     config, mailcfg and secret repos; .ur-index/ paths and index files; binaries' text, their names being
@@ -4064,7 +4071,9 @@ companion for git-mode refs and streams, the committer journals the entries in i
           push commits, and pushes its head on ur/index at most once a minute on 1 KiB XFS blocks, else once every 5
           minutes, while it holds any (owner decision 172), at once when its head fills, and before it sleeps or
           exits; the head's coverage names, per content ref, the newest version whose changes it holds; its own
-          device searches the journal meanwhile; a git FORCE indexes the trees' difference, and a ref DELETE
+          device searches the journal meanwhile, the documents of a push whose texts fit
+          Search.CompanionBuildByteCount kept in memory from its commit until ur/index covers it, any other counted
+          as not yet searchable, as after a restart; a git FORCE indexes the trees' difference, and a ref DELETE
           journals a ref tombstone; a companion push is built in one order: its signed time taken, the head of
           ur/index read, then each content ref's head read from evs, the pin; it carries, per document of the
           committer's journaled versions at or below the pin, the newest, and drops one whose path the content ref
@@ -4102,7 +4111,12 @@ coverage  a push is indexed when it changes its writer's head (in-ref), a covera
           signer and re-enter it as a backfill, an old client's push having no mark and staying unindexed until
           backfilled, and a reader may classify a mailbox's non-m/ token prefixes with no fetch; readers derive
           indexed_through, the newest version up to which every push is indexed, and show later ones as not yet
-          searchable; an indexer serving the repo for search (above), else the next capable writer, backfills a push
+          searchable; a find (DESIGN-COMPUTE.md §39.5), which reads no slot for its names, takes a git ref's from
+          the headers of each writer's newest slot in the newest two buckets of ur/index
+          (EvsSettings.NameCoverageBucketCount 2, a reading, so a month's first days still show the month before;
+          none reads the ref's log from its start), and each companion push names again the horizon it read, so
+          the newest slots hold it; a file-mode ref's names commit with its pushes and need no such read; an
+          indexer serving the repo for search (above), else the next capable writer, backfills a push
           still unindexed 10 min after its commit into its own head and raises its horizon, from the content at a
           pin read as a companion push reads it, each path at its state there, a path changed again after the
           horizon left to that change's own entry, skipping the erasure set's documents and any whose content an

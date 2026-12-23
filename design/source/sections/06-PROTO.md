@@ -102,7 +102,13 @@ stops    no consistent witness: alarm at 24 h and, in shared groups, stop sealin
 alarms   FORK, PROOF OF WITHHOLDING, UNVERIFIED and the 24 h alarm raise §5.4's head_alarm event (fork,
            withheld, unverified, unwitnessed) with both pins and the peer's sidecar_id; Status() shows
            witnessed_at and each UNVERIFIED pin held; a push reset that lowers a durable topic raises the
-           event's fifth kind, rollback (§6.8; owner decision 300), fork staying for two pins that disagree
+           event's fifth kind, rollback (§6.8; owner decision 300), fork staying for two pins that disagree;
+           so does a log rolled back: api or the store's holder names, on a page with no entry past my pin, a
+           newest entry below it (§7.9's restore row), and still does when asked again a minute on
+           (ConfigClientSettings.RollbackConfirmInterval), so a holder behind for a moment raises nothing; once
+           until it reaches the pin again or falls lower still, with my pin and the tip it names; a holder that
+           answers nothing, or an older one that names no tip, raises nothing; the alarm stops no sealing, the
+           tip being the holder's word and no entry
 revoker  the signer of a revocation shows it unwitnessed until a HeadCheck peer holds an auth pin at or past
            its position, retrying every 10 min and at each start; the console alarms after 1 h
 ```

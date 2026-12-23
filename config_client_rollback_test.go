@@ -1,0 +1,248 @@
+// §7.9's restore row at a device (§6.4's rollback; DESIGN 22's FS-140): a log only grows, so a holder that names a tip
+// below this device's pin was rolled back. The device takes nothing of it, stands where it stood, and raises head_alarm
+// rollback once the holder, asked again, still says so. A holder that is behind for a moment, answers nothing, or is
+// too old to name a tip raises none.
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// A net's world, its log at least three entries long.
+func newTestConfigRollbackWorld(t *testing.T) *testConfigClientWorld {
+	world := newTestConfigClientWorld(t)
+	for _, name := range []string{"a", "b", "c"} {
+		world.net.admitMember(world.net.owner, testConfigId(name), bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	}
+	world.publish()
+	return world
+}
+
+// The same with a device standing at the net's tip.
+func newTestConfigRollback(t *testing.T) (*testConfigClientWorld, *ConfigClient) {
+	world := newTestConfigRollbackWorld(t)
+	client := world.client(nil)
+	world.caughtUp(client)
+	return world, client
+}
+
+// A holder that answers no page while an error is set, wrapping the one it answers through otherwise.
+type testConfigCutProjection struct {
+	reader ConfigProjectionReader
+
+	stateLock sync.Mutex
+	err       error
+}
+
+// Answers err to every read from now on, or pages again for nil.
+func (self *testConfigCutProjection) cutWith(err error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.err = err
+}
+
+func (self *testConfigCutProjection) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
+	err := func() error {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.err
+	}()
+	if err != nil {
+		return nil, err
+	}
+	return self.reader.ReadConfigProjection(ctx, after)
+}
+
+// Runs one follow, which must end as want says, nil for well.
+func testConfigRollbackFollow(t *testing.T, client *ConfigClient, want error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), testScaled(30*time.Second))
+	defer cancel()
+	if err := client.CatchUp(ctx); !errors.Is(err, want) {
+		t.Fatalf("a follow: %v, want %v", err, want)
+	}
+}
+
+// Fails unless the rollbacks raised so far each name the pin held and then the tip served, in order.
+func testConfigRollbackAlarms(t *testing.T, world *testConfigClientWorld, held uint64, served ...uint64) {
+	t.Helper()
+	world.stateLock.Lock()
+	defer world.stateLock.Unlock()
+	raised := 0
+	for _, event := range world.events {
+		if event.Kind != SidecarEventHeadAlarm {
+			continue
+		}
+		if event.HeadAlarm != SidecarHeadAlarmRollback || event.SidecarId != nil {
+			t.Fatalf("another alarm: %+v", event)
+		}
+		mine, theirs := &bridge.AuthPin{}, &bridge.AuthPin{}
+		if err := errors.Join(proto.Unmarshal(event.Evidence[0], mine), proto.Unmarshal(event.Evidence[1], theirs)); err != nil {
+			t.Fatal(err)
+		}
+		if len(served) <= raised || mine.GetVersion() != held || theirs.GetVersion() != served[raised] || len(theirs.GetChain()) != 32 {
+			t.Fatalf("rollback %d names %d held and %d served, want %d and %v", raised, mine.GetVersion(), theirs.GetVersion(), held, served)
+		}
+		raised += 1
+	}
+	if raised != len(served) {
+		t.Fatalf("%d rollbacks raised, want %d", raised, len(served))
+	}
+}
+
+// A holder rolled back below the pin of a device that stands on its log: the device keeps its state, asks again a
+// minute on by itself, and alarms once with both pins, whatever it reads after, until the holder falls lower still or
+// reaches the pin and is rolled back again. Nothing stops: the holder's word is no fork.
+func TestConfigClientAlarmsOnceForAHolderRolledBack(t *testing.T) {
+	world := newTestConfigRollbackWorld(t)
+	tip := world.net.n
+	raised := make(chan struct{}, 8)
+	client := world.clientWith(nil, func(args *ConfigClientArgs) {
+		emit := args.Emit
+		args.Emit = func(event SidecarEvent) {
+			emit(event)
+			raised <- struct{}{}
+		}
+	})
+	world.caughtUp(client)
+
+	world.projection.endBefore(tip)
+	testConfigRollbackFollow(t, client, nil)
+	testConfigRollbackAlarms(t, world, tip)
+	// the follower waits the minute, not its hour
+	for armed := range world.clock.armed {
+		if 0 < armed && armed <= client.settings.RollbackConfirmInterval {
+			break
+		}
+	}
+	world.clock.Advance(client.settings.RollbackConfirmInterval)
+	select {
+	case <-raised:
+	case <-time.After(testScaled(30 * time.Second)):
+		t.Fatal("the follower did not ask the holder again")
+	}
+	testConfigRollbackAlarms(t, world, tip, tip-1)
+	if client.Pin().GetVersion() != tip || client.Fork() != nil || !client.WithheldSince().IsZero() {
+		t.Fatalf("the device stands at %d, fork %v, withheld since %v", client.Pin().GetVersion(), client.Fork(), client.WithheldSince())
+	}
+
+	// once for the state, however often it is read
+	world.clock.Advance(client.settings.RollbackConfirmInterval)
+	testConfigRollbackFollow(t, client, nil)
+	testConfigRollbackAlarms(t, world, tip, tip-1)
+	// lower still is another
+	world.projection.endBefore(tip - 1)
+	testConfigRollbackFollow(t, client, nil)
+	testConfigRollbackAlarms(t, world, tip, tip-1, tip-2)
+
+	// the log is whole again, and rolled back anew
+	world.projection.endBefore(0)
+	testConfigRollbackFollow(t, client, nil)
+	world.projection.endBefore(tip)
+	testConfigRollbackFollow(t, client, nil)
+	testConfigRollbackAlarms(t, world, tip, tip-1, tip-2)
+	world.clock.Advance(client.settings.RollbackConfirmInterval)
+	testConfigRollbackFollow(t, client, nil)
+	testConfigRollbackAlarms(t, world, tip, tip-1, tip-2, tip-1)
+}
+
+// A holder behind the pin for a moment and then current raises nothing, then or later, and neither does one that reads
+// behind twice within the minute.
+func TestConfigClientRaisesNothingForAHolderBehindForAMoment(t *testing.T) {
+	world, client := newTestConfigRollback(t)
+	tip := world.net.n
+	world.projection.endBefore(tip)
+	testConfigRollbackFollow(t, client, nil)
+	world.clock.Advance(client.settings.RollbackConfirmInterval / 2)
+	testConfigRollbackFollow(t, client, nil)
+	world.projection.endBefore(0)
+	testConfigRollbackFollow(t, client, nil)
+	world.clock.Advance(2 * client.settings.RollbackConfirmInterval)
+	testConfigRollbackFollow(t, client, nil)
+	testConfigRollbackAlarms(t, world, tip)
+	// a later moment is judged by itself
+	world.projection.endBefore(tip)
+	testConfigRollbackFollow(t, client, nil)
+	world.projection.endBefore(0)
+	testConfigRollbackFollow(t, client, nil)
+	testConfigRollbackAlarms(t, world, tip)
+}
+
+// A holder too old to name a tip on a page with no entry answers one below the pin and one at it alike, so it raises
+// nothing, however long it answers so.
+func TestConfigClientRaisesNothingForAHolderThatNamesNoTip(t *testing.T) {
+	world, client := newTestConfigRollback(t)
+	tip := world.net.n
+	world.projection.stateLock.Lock()
+	world.projection.tipUnnamed = true
+	world.projection.stateLock.Unlock()
+	world.projection.endBefore(tip)
+	for range 3 {
+		testConfigRollbackFollow(t, client, nil)
+		world.clock.Advance(2 * client.settings.RollbackConfirmInterval)
+	}
+	testConfigRollbackAlarms(t, world, tip)
+	if client.Pin().GetVersion() != tip {
+		t.Fatalf("the device moved to %d", client.Pin().GetVersion())
+	}
+}
+
+// A holder that answers no page, cut off or restarting, says nothing of its log: only its next page does, and a page
+// that reaches the pin ends what an earlier one began.
+func TestConfigClientRaisesNothingForAHolderCutOff(t *testing.T) {
+	world := newTestConfigRollbackWorld(t)
+	tip := world.net.n
+	cut := errors.New("the holder is away")
+	reader := &testConfigCutProjection{reader: world.projection}
+	client := world.clientWith(nil, func(args *ConfigClientArgs) {
+		args.Projection = reader
+	})
+	world.caughtUp(client)
+	world.projection.endBefore(tip)
+	testConfigRollbackFollow(t, client, nil)
+	reader.cutWith(cut)
+	world.clock.Advance(2 * client.settings.RollbackConfirmInterval)
+	testConfigRollbackFollow(t, client, cut)
+	testConfigRollbackAlarms(t, world, tip)
+	world.projection.endBefore(0)
+	reader.cutWith(nil)
+	testConfigRollbackFollow(t, client, nil)
+	testConfigRollbackAlarms(t, world, tip)
+}
+
+// A device that kept its pin and no log to stand on starts on the holder's log, which ends below the pin: the start is
+// refused each time, the device stands nowhere, and the entries served are the evidence.
+func TestConfigClientAlarmsForARollbackAStartMeets(t *testing.T) {
+	world := newTestConfigRollbackWorld(t)
+	tip := world.net.n
+	pinAlone := DefaultConfigClientSettings()
+	pinAlone.RetainedEntryByteCount = 1
+	before := world.client(pinAlone)
+	world.caughtUp(before)
+	before.Close()
+	world.projection.endBefore(tip)
+	client := world.client(pinAlone)
+	testConfigRollbackFollow(t, client, ErrConfigBelowPin)
+	world.clock.Advance(client.settings.RollbackConfirmInterval)
+	testConfigRollbackFollow(t, client, ErrConfigBelowPin)
+	testConfigRollbackFollow(t, client, ErrConfigBelowPin)
+	testConfigRollbackAlarms(t, world, tip, tip-1)
+	if client.State() != nil || client.Fork() != nil {
+		t.Fatalf("the device stands at %d, fork %v", client.Pin().GetVersion(), client.Fork())
+	}
+	world.projection.endBefore(0)
+	testConfigRollbackFollow(t, client, nil)
+	if client.Pin().GetVersion() != tip {
+		t.Fatalf("the device stands at %d once the log is whole", client.Pin().GetVersion())
+	}
+	testConfigRollbackAlarms(t, world, tip, tip-1)
+}
