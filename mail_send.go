@@ -548,6 +548,7 @@ func (self *MailClient) sendPlanned(ctx context.Context, plan *mailSendPlan, con
 }
 
 // A fresh 32-byte effect key, for a send that keeps no use of the gate's: a standing grant's, or one records approve.
+// A paired device's burner and address under a standing grant take one too.
 func mailSendStandingEffectKey() []byte {
 	first, second := NewEvsRandomToken(), NewEvsRandomToken()
 	return append(first[:], second[:]...)
