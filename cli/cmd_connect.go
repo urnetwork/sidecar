@@ -13,6 +13,8 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"strings"
 
 	"github.com/docopt/docopt-go"
 )
@@ -49,12 +51,17 @@ func runUrConnect(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	replace, _ := options.Bool("--replace")
 	network, _ := options.String("--network")
 	// no client declares provider egress until `ur proxy` or a public exit exists to set it (§20.8)
-	return enrollThroughDaemon(ctx, cli, &urEnrollParams{
+	err = enrollThroughDaemon(ctx, cli, &urEnrollParams{
 		AuthKey:   authKey,
 		Ephemeral: ephemeral,
 		Replace:   replace,
 		Network:   network,
 	})
+	if err != nil && strings.Contains(err.Error(), errUrOtherMember.Error()) {
+		// whose the key is shows only once api has counted it, and api does not say whether it works again
+		return fmt.Errorf("%w; a key for one use is used up now, so make a new one after signing out", err)
+	}
+	return err
 }
 
 // Hands an auth key to the daemon to enroll with, spawning an ephemeral daemon for an ephemeral enrollment.
