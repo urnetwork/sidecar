@@ -101,6 +101,111 @@ func testMailRemoteAppsBurner(t *testing.T, receiver *mailBurnerTestWorld, label
 	return nil
 }
 
+// E's lists through R: a category by its current label or an earlier one, one address, All inboxes with its categories
+// left out, and a page's place, each the page R's own app reads; a selection R refuses reads as it does at R; a flag E
+// sets shows in E's next list; with R away the pages E read answer and no other does; and an unpaired E reads none.
+func TestMailRemoteAppsListsThroughThePairedReceiver(t *testing.T) {
+	ctx := context.Background()
+	pair, receiver := newMailRemoteAppsTestPair(t, true)
+	device := pair.paired.client
+	created, err := receiver.client.CreateBurner(ctx, &MailBurnerCreateArgs{Site: "shop.example.org"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rotated := testMailRotate(t, receiver, created.Address, false)
+	testMailAppend(t, receiver.ingest.store,
+		testMailInboxEntry(1, created.Address, 10),
+		testMailInboxEntry(2, rotated.Address, 20),
+		testMailInboxEntry(3, testMailIngestRecipient, 30),
+	)
+	inbox := &MailListArgs{Folder: MailFolderInbox}
+	same := func(name string, selection *MailInboxSelect, args *MailListArgs) *MailInboxPage {
+		t.Helper()
+		calls := len(pair.link.calls)
+		page, err := device.ListSelected(ctx, selection, args)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !slices.Equal(pair.link.calls[calls:], []string{MailRemoteCallListSelected}) {
+			t.Fatalf("%s asked R %v", name, pair.link.calls[calls:])
+		}
+		own, err := receiver.client.ListSelected(ctx, selection, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, _ := mailRemoteJson(page)
+		want, _ := mailRemoteJson(own)
+		if !bytes.Equal(got, want) {
+			t.Fatalf("%s: E reads %s, R %s", name, got, want)
+		}
+		return page
+	}
+	for _, label := range []string{rotated.Label, created.Label} {
+		page := same("the category by "+label, &MailInboxSelect{BurnerLabels: []string{label}}, inbox)
+		if ids := testMailInboxIds(page.Messages); !slices.Equal(ids, []string{testMailInboxIdOf(2), testMailInboxIdOf(1)}) ||
+			page.Messages[1].CategoryLabel != rotated.Label {
+			t.Fatalf("the category by %s: %v", label, ids)
+		}
+	}
+	if page := same("All inboxes", &MailInboxSelect{Inboxes: true}, inbox); len(page.Messages) == 0 ||
+		slices.ContainsFunc(page.Messages, func(message *MailInboxMessage) bool { return message.BurnerLabel != "" }) {
+		t.Fatalf("All inboxes %v", testMailInboxIds(page.Messages))
+	}
+	address := &MailInboxSelect{Addresses: []string{strings.ToUpper(testMailIngestRecipient)}}
+	first := same("an address's first page", address, &MailListArgs{Folder: MailFolderInbox, Limit: 1})
+	after, err := ParseMailListCursor(first.NextCursor)
+	if err != nil || len(first.Messages) != 1 {
+		t.Fatalf("the first page %+v: %v", first, err)
+	}
+	second := same("its second", address, &MailListArgs{Folder: MailFolderInbox, Limit: 1, After: after})
+	if len(second.Messages) != 1 || second.Messages[0].Id == first.Messages[0].Id {
+		t.Fatalf("the second page %+v", second)
+	}
+	if _, err := device.ListSelected(ctx, &MailInboxSelect{Inboxes: true, Addresses: []string{testMailIngestRecipient}}, inbox); !errors.Is(err, ErrMailClientInvalid) {
+		t.Fatalf("All inboxes naming an address: %v", err)
+	}
+
+	ref, err := ParseMailMessageRef(first.Messages[0].Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flagged := true
+	if _, err := device.SetMessageFlags(ctx, []MailMessageRef{ref}, &MailInboxFlags{Flagged: &flagged}); err != nil {
+		t.Fatal(err)
+	}
+	if page := same("after a flag", address, inbox); page.Messages[0].Id != first.Messages[0].Id || !page.Messages[0].Flagged {
+		t.Fatalf("E's list after its flag %+v", page.Messages[0])
+	}
+
+	pair.link.set(false, true)
+	if page, err := device.ListSelected(ctx, address, inbox); err != nil || len(page.Messages) == 0 {
+		t.Fatalf("the page E kept while R is away: %v", err)
+	}
+	if _, err := device.ListSelected(ctx, &MailInboxSelect{Inboxes: true}, &MailListArgs{Folder: MailFolderSpam}); !isTestMailOffline(err, receiver.device) {
+		t.Fatalf("a page E never read while R is away: %v", err)
+	}
+	pair.link.set(true, false)
+	if _, err := device.ListSelected(ctx, address, inbox); !errors.Is(err, ErrMailOnReceiver) {
+		t.Fatalf("an unpaired E's list: %v", err)
+	}
+	request, _ := mailRemoteJson(&mailRemoteListSelectedRequest{Inboxes: true})
+	if _, err := mailRemoteTestPost(ctx, pair.handler, pair.peer, MailRemoteCallListSelected, request); !errors.Is(err, ErrMailRemoteRefused) {
+		t.Fatalf("R answered an unpaired E: %v", err)
+	}
+	pair.link.set(true, true)
+	for _, body := range []string{`{"folder":0,"address":"bo@x.test"}`, `{"folder":0,"extra":1}`, `{"folder":0,"burner_labels":["not a label"]}`} {
+		if _, err := mailRemoteTestPost(ctx, pair.handler, pair.peer, MailRemoteCallListSelected, []byte(body)); !errors.Is(err, ErrMailClientInvalid) {
+			t.Fatalf("%s: %v", body, err)
+		}
+	}
+}
+
+// Whether err is EVS_HOLDER_OFFLINE naming holder.
+func isTestMailOffline(err error, holder Id) bool {
+	held, ok := EvsHolderOfflineOf(err)
+	return ok && held.HolderId == holder
+}
+
 // E makes a burner through R: written into R's mailcfg and R's vault, under E's gate's use alone, a retry answering the
 // same burner with no second run; then E lists it, pauses it and burns it at R, the vault entry reading burned there.
 func TestMailRemoteAppsBurnerThroughThePairedReceiver(t *testing.T) {
