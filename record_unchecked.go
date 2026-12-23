@@ -202,7 +202,8 @@ func (self *recordReadLog) shownWithLock() []*RecordReadEntry {
 func (self *recordReadLog) addWithLock(entry *RecordReadEntry) {
 	if entry.Right != RecordEntryRightJudged {
 		if self.withApart == nil {
-			self.withApart = slices.Clone(self.ordered)
+			// never nil, also where nothing was read before it
+			self.withApart = append([]*RecordReadEntry{}, self.ordered...)
 		}
 		self.apart = append(self.apart, entry)
 	} else {
