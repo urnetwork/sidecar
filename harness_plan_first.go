@@ -135,12 +135,13 @@ func (self *harnessAgent) reviewPlan(ctx context.Context, final bool, messages *
 		}
 		return nil
 	}
-	choice, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{Method: HarnessUiSelect, Title: "Review the plan\n" + card, Options: []string{"Go", "Steer", "Stop"}})
+	choice, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{Method: HarnessUiSelect, Title: "Review the plan\n" + card, Options: []string{HarnessPlanGo, HarnessPlanSteer, HarnessPlanStop},
+		Purpose: HarnessUiPurposePlanReview, Facts: &HarnessUiFacts{PlanRevision: revision}})
 	if err != nil || choice == nil || choice.Cancelled || choice.Value == nil {
 		return stop
 	}
 	switch *choice.Value {
-	case "Go":
+	case HarnessPlanGo:
 		// A late answer authorizes exactly the revision displayed. A replacement
 		// or a cleared plan remains read-only until it has its own review.
 		if latest, _ := self.currentPlan(); latest != revision {
@@ -156,8 +157,8 @@ func (self *harnessAgent) reviewPlan(ctx context.Context, final bool, messages *
 			}
 			return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 		}
-	case "Steer":
-		answer, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{Method: HarnessUiInput, Title: "How should the plan change?"})
+	case HarnessPlanSteer:
+		answer, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{Method: HarnessUiInput, Title: "How should the plan change?", Purpose: HarnessUiPurposePlanSteer})
 		if err != nil || answer == nil || answer.Cancelled || answer.Value == nil || strings.TrimSpace(*answer.Value) == "" {
 			return stop
 		}
