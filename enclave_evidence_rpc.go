@@ -35,6 +35,9 @@ type EnclaveEvidenceServerArgs struct {
 	Authorize func(Id) bool
 	// Readiness may be nil while the daemon is joining.
 	Readiness func() EnclaveReadiness
+	// What an agents' incarnation reports of its offline input to peerId, which asked for it: no report to any but a
+	// device of its sponsor's. Nil never reports.
+	OfflineInput func(peerId Id) protocol.EnclaveOfflineInput
 }
 
 // Attaches the same incarnation's EVIDENCE handler to successive client generations.
@@ -46,6 +49,7 @@ type EnclaveEvidenceServer struct {
 	quote     func(context.Context, []byte) (*protocol.EnclaveEvidenceAnswer, error)
 	authorize func(Id) bool
 	readiness func() EnclaveReadiness
+	offline   func(peerId Id) protocol.EnclaveOfflineInput
 	closed    atomic.Bool
 }
 
@@ -65,7 +69,7 @@ func NewEnclaveEvidenceServer(args *EnclaveEvidenceServerArgs) (*EnclaveEvidence
 	return &EnclaveEvidenceServer{
 		room:      args.room && bootstrap.GetCloud() == "",
 		bootstrap: bytes.Clone(args.Bootstrap), role: bootstrap.GetRole(), formats: *formats,
-		quote: args.Quote, authorize: args.Authorize, readiness: args.Readiness,
+		quote: args.Quote, authorize: args.Authorize, readiness: args.Readiness, offline: args.OfflineInput,
 	}, nil
 }
 
@@ -102,8 +106,8 @@ func (self *EnclaveEvidenceServer) handle(ctx context.Context, request *Subproto
 		return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_PERMISSION_DENIED}
 	}
 	evidenceRequest := &protocol.EnclaveEvidenceRequest{}
-	// The one bytes field has only a tag and a length in addition to its nonce.
-	if len(request.Body) > protowire.SizeTag(1)+protowire.SizeBytes(self.formats.NonceByteCount) ||
+	// The bytes field has only a tag and a length in addition to its nonce, the flag a tag and a byte.
+	if len(request.Body) > protowire.SizeTag(1)+protowire.SizeBytes(self.formats.NonceByteCount)+protowire.SizeTag(2)+protowire.SizeVarint(1) ||
 		proto.Unmarshal(request.Body, evidenceRequest) != nil ||
 		len(evidenceRequest.ProtoReflect().GetUnknown()) != 0 ||
 		CheckEnclaveEvidenceRequest(evidenceRequest, &self.formats) != nil {
@@ -137,6 +141,9 @@ func (self *EnclaveEvidenceServer) handle(ctx context.Context, request *Subproto
 			result.MailReceiverUp = health.MailReceiverUp
 			result.SearchUp = health.SearchUp
 		}
+	}
+	if evidenceRequest.GetOfflineInput() && self.offline != nil && self.role == protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS {
+		result.OfflineInput = self.offline(request.Peer.SidecarId)
 	}
 	if self.closed.Load() {
 		return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_UNAVAILABLE}

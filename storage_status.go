@@ -50,6 +50,9 @@ type SidecarStorageState struct {
 	// "": none; chosen (30 days), change (90 days to move Pro stores) or lapse (90 days with mail), the hosted
 	// store read-only meanwhile; paying restores all (§20.7).
 	GraceKind string
+	// Why a lapse began, for the apps to name (DESIGN-UI.md's ST14): payment_failed, on the device of an Owner or of a
+	// Billing admin alone, as api gives it (§20.7); "" for every other reason, one not known and every other device.
+	GraceReason string
 	// When the hosted copies are deleted; else zero.
 	GraceEnd time.Time
 	// The next warning: 7 and 1 days before a chosen downgrade's end, 30, 7 and 1 for a lapse or plan change; else zero.
@@ -70,6 +73,12 @@ type SidecarStorageState struct {
 	FreeBytes int64
 	// The holder is at its cap, refusing pushes that add payload (§20.7's list).
 	Full bool
+	// A held store takes storage format 2, as its holder turned it on, and deletes a versionless path's replaced content
+	// (Format2Purge) and dropped history (Format2Drop); false on a hosted one, whose operator is URnetwork
+	// (storage_format2.go).
+	Format2      bool
+	Format2Purge bool
+	Format2Drop  bool
 	// This device's cache of a Community store another device holds (§11.11).
 	CacheBytes int64
 	// 0: unbounded.
@@ -99,6 +108,9 @@ const (
 	StorageGraceKindChosen = "chosen"
 	StorageGraceKindChange = "change"
 )
+
+// The one reason a grace names (GraceReason): the market said a payment failed.
+const StorageGraceReasonPaymentFailed = "payment_failed"
 
 // §5.4's modes.
 const (

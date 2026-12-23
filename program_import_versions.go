@@ -81,6 +81,17 @@ func (self *ProgramSettings) importVersion(ctx context.Context, ref *ProgramImpo
 	return result, nil
 }
 
+// Whether current sets the import of previous up again (§43.7): the same commit with every choice the same, so nothing
+// the person approved changes but the enclave and the snapshot made in it.
+func importSetupAgain(previous, current *ProgramImportReference) bool {
+	before, after := previous.detail(), current.detail()
+	if before == nil || after == nil || before.Import == nil || after.Import == nil || after.Import.UpdateOf != before.Import.Commit {
+		return false
+	}
+	before.Import.UpdateOf, after.Import.UpdateOf = "", ""
+	return proto.Equal(before, after)
+}
+
 // A removed version never returns to service through an old approval. A
 // replacement can change its expected settings only on a different pin.
 func validImportTransition(previous, current *ProgramImportReference) bool {
@@ -92,7 +103,8 @@ func validImportTransition(previous, current *ProgramImportReference) bool {
 	if current.Removed {
 		return proto.Equal(previous.detail(), current.detail())
 	}
-	return current.Enclave != previous.Enclave && current.Fields.UpdateOf == previous.Fields.Commit && current.Fields.Commit != previous.Fields.Commit
+	return current.Enclave != previous.Enclave && current.Fields.UpdateOf == previous.Fields.Commit &&
+		(current.Fields.Commit != previous.Fields.Commit || importSetupAgain(previous, current))
 }
 
 // Use the same sealed direct journal as Get. The writer rechecks the

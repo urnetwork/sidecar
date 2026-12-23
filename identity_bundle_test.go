@@ -120,7 +120,8 @@ func (self *testEnrollLog) preApproved(t *testing.T, label string, maxAdmits uin
 	ci := testConfigId("tag ci")
 	statement, delegation := net.delegationStatement(label, []Id{ci}, maxAdmits, net.timeMs+30*24*60*60*1000)
 	statement.ReaderXwingPublicKey = readerKey.PublicKey().Bytes()
-	delegation.id = bytes.Clone(net.mustPost(net.owner, bridge.SignedType_SIGNED_DELEGATION, statement).StatementId[:])
+	verdict := net.mustPost(net.owner, bridge.SignedType_SIGNED_DELEGATION, statement)
+	delegation.id = bytes.Clone(verdict.StatementId[:])
 	genesisSha256 := bridge.GenesisChain(net.signedGenesis)
 	return delegation, &AuthKeyBundle{
 		GenesisSha256:         genesisSha256[:],
