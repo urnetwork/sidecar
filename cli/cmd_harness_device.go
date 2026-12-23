@@ -30,19 +30,29 @@ func urHarnessDeviceSelector(opts docopt.Opts) (string, error) {
 	return device, nil
 }
 
-// Why ur opened no link to a device, by its reason.
-var urHarnessLinkWords = map[string]string{
-	sidecar.HarnessLinkUnlockUnsupported: "ur can't ask for this computer's unlock here, and opens no other device without it",
-	sidecar.HarnessLinkUnlockChanged:     "the device changed while you were asked: try again",
+// Why ur opened no link to a device, by the unlock's reason, where urUnlockReasonWords speaks of a login.
+var urHarnessLinkWords = map[sidecar.PersonUnlockReason]string{
+	sidecar.PersonUnlockUnsupported: "ur can't ask for this computer's unlock here, and opens no other device without it",
+	sidecar.PersonUnlockChanged:     "the device changed while you were asked: try again",
+	sidecar.PersonUnlockOtherAsked:  "another program asked for your unlock at the same moment, so ur took neither",
+	sidecar.PersonUnlockNeverAsks:   "this computer is set to allow it without asking you, so ur opens no other device",
+	sidecar.PersonUnlockKeysLost:    "a network has lost its keys on this computer, and ur opens no other device until it is opened again or started new",
 }
 
-// The words for a reason, "" for one of the unlock's own or a later ur's.
+// The words for a reason, "" for a later ur's.
 func urHarnessLinkReason(reason string) string {
-	if words := urHarnessDeniedWords[reason]; words != "" {
+	unlock, ok := strings.CutPrefix(reason, sidecar.HarnessLinkUnlockPrefix)
+	if !ok {
+		return urHarnessDeniedWords[reason]
+	}
+	if words := urHarnessLinkWords[sidecar.PersonUnlockReason(unlock)]; words != "" {
 		return words
 	}
-	return urHarnessLinkWords[reason]
+	return urUnlockReasonWords[sidecar.PersonUnlockReason(unlock)]
 }
+
+// Lets the system ask for the person's password on this terminal while a call waits, where nothing else could.
+var urHarnessUnlockOnTerminal = urUnlockOnTerminal
 
 // err, with words for a link that ur daemon refused.
 func urHarnessLinkError(err error) error {
@@ -70,6 +80,9 @@ func (self *urCli) deviceHarnessCall(ctx context.Context, client urHarnessDevice
 	params := &sidecar.HarnessRemoteParams{Network: network, Operation: operation, Body: body}
 	confirmed := operation == sidecar.HarnessDeviceContinue || operation == sidecar.HarnessDeviceManage
 	if confirmed {
+		if daemon, ok := client.(interface{ DaemonPid() int }); ok {
+			defer urHarnessUnlockOnTerminal(ctx, daemon.DaemonPid())()
+		}
 		return urHarnessLinkError(client.Call(ctx, sidecar.HarnessDaemonMethodRemote, params, true, out))
 	}
 	call, cancel := context.WithTimeout(ctx, self.settings.CallTimeout)
