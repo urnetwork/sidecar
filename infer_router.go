@@ -957,10 +957,20 @@ func init() {
 }
 
 // Inference's component on a Sidecar: its one router, and the book of each model's cached share on this device the
-// router counts every call's usage into (infer_cache_share.go).
+// router counts every call's usage into (infer_cache_share.go), and that of each program's last runs
+// (infer_program_usage.go).
 type sidecarInfer struct {
-	router *inferRouter
-	shares *inferCacheShareBook
+	router   *inferRouter
+	shares   *inferCacheShareBook
+	programs *inferProgramUsageBook
+}
+
+// Counts one call's usage into both books.
+func inferCountUsage(shares *inferCacheShareBook, programs *inferProgramUsageBook) func(call *InferCall, usage *InferUsage) {
+	return func(call *InferCall, usage *InferUsage) {
+		shares.count(call, usage)
+		programs.count(call, usage)
+	}
 }
 
 // The clock the device's model calls read, from a machine's evidence and first token to a cache's lifetime: the device's,
@@ -982,13 +992,14 @@ func newSidecarInfer(sidecar *Sidecar) (*sidecarInfer, error) {
 	shares := newInferCacheShareBook(settings.CacheShare, sidecar.clock, func() (SidecarStore, error) {
 		return sidecar.LocalStore().Directory(inferCacheShareDirectory, inferCacheShareClass)
 	}, sidecar.log)
+	programs := newSidecarProgramUsageBook(sidecar, settings)
 	args := &inferRouterArgs{
 		Settings:      settings,
 		Log:           sidecar.log,
 		Clock:         sidecar.inferClock(),
 		RemotePaths:   newInferRemotePaths(sidecar, settings, inferRemotePathRegistrations),
 		Checker:       newInferSidecarChecker(sidecar, settings),
-		Usage:         shares.count,
+		Usage:         inferCountUsage(shares, programs),
 		ComputeNeeded: sidecarComputeNeeded(sidecar),
 		CacheLonger:   sidecar.HarnessCacheLonger,
 	}
@@ -1002,7 +1013,7 @@ func newSidecarInfer(sidecar *Sidecar) (*sidecarInfer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &sidecarInfer{router: router, shares: shares}, nil
+	return &sidecarInfer{router: router, shares: shares, programs: programs}, nil
 }
 
 // This Sidecar's router (D-INFER-1), the one the Harness and the gateway share, or an error wrapping
