@@ -309,7 +309,7 @@ func (unreadRepoDeletions) RepoDeletion(context.Context, sidecar.Id, sidecar.Id)
 // queue dropped, are queued all the same, and a repo the projection may change is left for a later walk.
 func TestReconcilerQueuesAMovedSourcesFreesWithNoProjection(t *testing.T) {
 	fixture := newEvsFixture(t)
-	repoId, activeId, admin := testId("repo"), testId("repo that stays"), testId("sidecar-a")
+	repoId, activeId, admin := testId("repo"), testId("stays here"), testId("sidecar-a")
 	fixture.activeRepo(repoId, admin)
 	fixture.activeRepo(activeId, admin)
 	fixture.plantRepoObjects(repoId)
