@@ -228,7 +228,7 @@ func (self *harnessSessionJournal) journal(ctx context.Context, node *HarnessJou
 	if err != nil {
 		return err
 	}
-	journaled, err := store.Journal(ctx, run, sessionNode)
+	journaled, err := self.journalNode(ctx, store, run, node, sessionNode, record)
 	if err != nil {
 		return err
 	}
@@ -257,6 +257,17 @@ func (self *harnessSessionJournal) journal(ctx context.Context, node *HarnessJou
 		self.recorder.journaled(ctx, node, journaled[0], committedModelChange)
 	}
 	return nil
+}
+
+// Journals the node, a tool's result in one append with its tool_call where the recorder writes to the same record.
+func (self *harnessSessionJournal) journalNode(ctx context.Context, store harnessSessionStore, run *SessionRun, node *HarnessJournalNode, sessionNode *SessionNode, record bool) ([]*SessionJournaled, error) {
+	native, ok := store.(*SessionJournal)
+	if ok && self.recorder != nil && record && self.recorder.writesTo(native) {
+		if toolCall := self.recorder.toolCallOf(node); toolCall != nil {
+			return native.JournalWith(ctx, run, toolCall, sessionNode)
+		}
+	}
+	return store.Journal(ctx, run, sessionNode)
 }
 
 // A model change takes effect at its entry, or at the named tail of its system patch chain for a strength transition.
@@ -806,12 +817,7 @@ func (self *harnessRecorder) append(ctx context.Context, runId Id, run *harnessR
 // Writes through the supplied append path with the ordinary run metadata and coverage accounting.
 func (self *harnessRecorder) appendWith(ctx context.Context, runId Id, run *harnessRecordRun, draft *RecordDraft,
 	appendDraft func(*RecordDraft) ([]*RecordEntryRef, error)) {
-	draft.Source = RecordSourceObserved
-	draft.RunId = &runId
-	if draft.AgentId == nil {
-		agentId := run.agentId
-		draft.AgentId = &agentId
-	}
+	harnessStampDraft(draft, runId, run.agentId)
 	refs, err := appendDraft(draft)
 	if err == nil {
 		for _, ref := range refs {
@@ -832,6 +838,15 @@ func (self *harnessRecorder) appendWith(ctx context.Context, runId Id, run *harn
 		}); ok {
 			runs.AddGap(ctx, runId, RecordCoverageGapMissedEvent)
 		}
+	}
+}
+
+// Names the run and, where the draft names none, its agent.
+func harnessStampDraft(draft *RecordDraft, runId Id, agentId Id) {
+	draft.Source = RecordSourceObserved
+	draft.RunId = &runId
+	if draft.AgentId == nil {
+		draft.AgentId = &agentId
 	}
 }
 
@@ -915,15 +930,43 @@ func (self *harnessRecorder) journaled(ctx context.Context, node *HarnessJournal
 	}
 }
 
-// A tool call's tool_call entry: empty input and output, its content the session entry holding its result and
-// details, and the action id joining them.
-func (self *harnessRecorder) writeToolCallWithLock(ctx context.Context, node *HarnessJournalNode, run *harnessRecordRun, message *HarnessPiMessage, journaled *SessionJournaled) {
+// Whether the recorder writes through the journal's own writer, so one append can take both their entries.
+func (self *harnessRecorder) writesTo(journal *SessionJournal) bool {
+	native, ok := journal.record.Writer().(*recordWriter)
+	if !ok || self.args.Writer == nil {
+		return false
+	}
+	writer, err := self.args.Writer()
+	own, isNative := writer.(*recordWriter)
+	return err == nil && isNative && own == native
+}
+
+// What builds a tool result's tool_call as its node is journaled, nil for any other node.
+func (self *harnessRecorder) toolCallOf(node *HarnessJournalNode) func() *RecordDraft {
+	if node.Entry.Type() != HarnessPiEntryMessage || node.Entry.Message().Role() != HarnessPiRoleToolResult {
+		return nil
+	}
+	agentId, started := func() (Id, time.Time) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		run := self.runWithLock(node.RunId, node.AgentId)
+		return run.agentId, run.toolStarted[node.Entry.Message().ToolCallId()]
+	}()
+	return func() *RecordDraft {
+		draft := self.toolCallDraft(node, node.Entry.Message(), agentId, started)
+		harnessStampDraft(draft, node.RunId, agentId)
+		return draft
+	}
+}
+
+// A tool call's tool_call entry: empty input and output, its content, which the caller adds, the session entry holding
+// its result and details, and the action id joining them.
+func (self *harnessRecorder) toolCallDraft(node *HarnessJournalNode, message *HarnessPiMessage, agentId Id, started time.Time) *RecordDraft {
 	toolCallId := message.ToolCallId()
 	body := &protocol.ToolCallBody{ToolName: message.ToolName(), ToolUseId: toolCallId, EndedMillis: self.args.Clock.Now().UnixMilli()}
-	body.Links, body.Paths = self.fileActivity(node, run.agentId, toolCallId, self.args.Clock.Now())
-	if started, ok := run.toolStarted[toolCallId]; ok {
+	body.Links, body.Paths = self.fileActivity(node, agentId, toolCallId, self.args.Clock.Now())
+	if !started.IsZero() {
 		body.StartedMillis = started.UnixMilli()
-		delete(run.toolStarted, toolCallId)
 	}
 	draft := &RecordDraft{Kind: RecordKindToolCall, Body: body}
 	if body.ToolName == WebSearchToolName && node.Tool != nil && node.Tool.billingAgentId != nil &&
@@ -933,6 +976,21 @@ func (self *harnessRecorder) writeToolCallWithLock(ctx context.Context, node *Ha
 	if actionId, err := RecordToolActionId(node.RunId, toolCallId); err == nil {
 		draft.ActionId = actionId[:]
 	}
+	return draft
+}
+
+// Writes a tool's tool_call, or counts the one its node was journaled with.
+func (self *harnessRecorder) writeToolCallWithLock(ctx context.Context, node *HarnessJournalNode, run *harnessRecordRun, message *HarnessPiMessage, journaled *SessionJournaled) {
+	toolCallId := message.ToolCallId()
+	started := run.toolStarted[toolCallId]
+	delete(run.toolStarted, toolCallId)
+	if journaled.hasCompanion {
+		self.appendWith(ctx, node.RunId, run, &RecordDraft{Kind: RecordKindToolCall}, func(*RecordDraft) ([]*RecordEntryRef, error) {
+			return journaled.companion, journaled.companionErr
+		})
+		return
+	}
+	draft := self.toolCallDraft(node, message, run.agentId, started)
 	if journaled.Entry != nil && !journaled.Entry.Spooled {
 		draft.Content = []*RecordContentRef{{LogId: journaled.Entry.LogId, EntryId: journaled.Entry.EntryId, Commitment: journaled.Entry.Commitment}}
 	}

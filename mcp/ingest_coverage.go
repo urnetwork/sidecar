@@ -155,6 +155,10 @@ func (self *Ingest) detach() {
 // the next start's downtime gap.
 func (self *Ingest) Close(ctx context.Context) {
 	self.stopFileWatches()
+	// the captures that follow their hooks' answers come before the coverage that counts them
+	if err := self.server.hooks.followers.waitAll(ctx); err != nil {
+		self.log.Warningf("[ingest]a hook's capture had not ended at the close: %s", err)
+	}
 	runs := func() []*ingestRun {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()

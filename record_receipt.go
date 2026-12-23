@@ -467,7 +467,7 @@ func (self *RecordReceipts) load(receiptLog *recordReceiptLog) error {
 		if document.Prepared {
 			if !held || !bytes.Equal(sealed.Leaf[:], document.Leaf) {
 				// A prepared receipt was never sent. Another journal entry may have since used its sequence.
-				if err := self.writer.store.Remove(recordReceiptName(receiptLog.logId, document.Seq)); err != nil {
+				if err := self.writer.chain.removeFiles(recordReceiptName(receiptLog.logId, document.Seq)); err != nil {
 					receiptLog.unload()
 					return err
 				}
@@ -502,7 +502,7 @@ func (self *RecordReceipts) load(receiptLog *recordReceiptLog) error {
 			delete(journaled, document.Seq)
 		}
 		if document.CommittedDay != day {
-			if err := self.writer.store.Remove(recordReceiptName(receiptLog.logId, document.Seq)); err != nil {
+			if err := self.writer.chain.removeFiles(recordReceiptName(receiptLog.logId, document.Seq)); err != nil {
 				self.writer.log.Warningf("[record]an old receipt's file stays until the next load: %s", err)
 			}
 			continue
@@ -628,6 +628,16 @@ func (self *RecordReceipts) pendingOf(sealed *RecordSealedEntry, purpose RecordR
 	return &recordReceiptPending{document: document, sealed: sealed}, nil
 }
 
+// Puts a receipt's file in a batch.
+func (self *RecordReceipts) putDocument(batch *SidecarStoreBatch, document *recordReceiptDocument) error {
+	content, err := json.Marshal(document)
+	if err != nil {
+		return fmt.Errorf("record receipt: %w", err)
+	}
+	batch.Put(self.writer.store, recordReceiptName(document.LogId, document.Seq), content)
+	return nil
+}
+
 // Writes a receipt's file, durably.
 func (self *RecordReceipts) writeDocument(document *recordReceiptDocument) error {
 	content, err := json.Marshal(document)
@@ -641,73 +651,31 @@ func (self *RecordReceipts) writeDocument(document *recordReceiptDocument) error
 }
 
 // Seals one receipt of objects as this sidecar's next entry in the log and writes its file with fresh ids, before it
-// is sent. Refused with nothing sealed when this sidecar may not deposit there or no pin is known. A file that fails
-// to write leaves the entry journaled with none, which the next load takes up.
+// is sent, both in one batch, whose sync it waits for with sealLock let go. Refused with nothing sealed when this
+// sidecar may not deposit there or no pin is known. A store that writes one file at a time may keep the entry with no
+// file, which the next load takes up.
 func (self *RecordReceipts) seal(receiptLog *recordReceiptLog, request *RecordReceiptRequest, objects []recordReceiptObject, source recordReceiptStore) (*recordReceiptPending, error) {
-	self.writer.sealLock.Lock()
-	defer self.writer.sealLock.Unlock()
-	auth := self.writer.auth()
-	if !auth.Deposits(receiptLog.logId, self.writer.sidecarId) {
-		return nil, fmt.Errorf("%w: %s", ErrRecordReceiptNotDepositor, receiptLog.logId)
-	}
-	pin := auth.Pin()
-	if pin == nil {
-		return nil, fmt.Errorf("%w: no auth pin to declare", ErrRecordReceiptRefused)
-	}
 	body := &protocol.ReadBody{Purpose: uint32(request.Purpose)}
 	for _, object := range objects {
 		body.ObjectIds = append(body.ObjectIds, []byte(object.id))
 	}
-	if err := RecordBodyValidate(RecordKindRead, body); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrRecordReceiptInvalid, err)
-	}
-	tainted := false
-	switch {
-	case request.RunId != nil:
-		tainted = self.writer.runs.RunTainted(*request.RunId)
-	case !request.NoSession:
-		tainted = true
-	}
-	if deposit, ok := recordLogMode(auth, self.writer.sidecarId, receiptLog.logId); ok && !deposit {
-		if err := self.writer.readyLog(receiptLog.logId); err != nil {
-			return nil, err
-		}
-	}
-	if err := self.writer.finishCaptureWithLock(); err != nil {
-		return nil, err
-	}
-	env := &RecordSealEnv{Chain: self.writer.chain, Sign: self.writer.sign, Random: self.writer.random}
 	var pending *recordReceiptPending
-	if source != (recordReceiptStore{}) {
-		env.stage = func(logId Id, build func(uint64, [sha256.Size]byte) (*RecordSealedEntry, error)) (*RecordSealedEntry, error) {
-			return self.writer.chain.append(logId, func(seq uint64, prev [sha256.Size]byte) (*RecordSealedEntry, error) {
-				entry, err := build(seq, prev)
-				if err != nil {
-					return nil, err
-				}
-				pending, err = self.pendingOf(entry, request.Purpose, body.GetObjectIds(), pin)
-				if err == nil {
-					pending.document.Store = &source
-					pending.document.Prepared = true
-					err = self.writeDocument(pending.document)
-				}
-				if err != nil {
-					entry.Clear()
-					return nil, err
-				}
-				return entry, nil
-			})
-		}
-	}
-	sealed, err := RecordSeal(env, &RecordSealArgs{
-		LogId:         receiptLog.logId,
-		Kind:          RecordKindRead,
-		Source:        RecordSourceObserved,
-		AgentSource:   RecordAgentSourceNone,
-		TimeMillis:    self.writer.clock.Now().UnixMilli(),
-		Tainted:       tainted,
-		PolicyVersion: pin.GetVersion(),
-		Body:          body,
+	err := self.writer.appendSealed(func(appending *recordChainAppend, env *RecordSealEnv) ([]recordQueuedEntry, error) {
+		pending = nil
+		return nil, self.stage(appending, env, receiptLog.logId, request, body, func(staged *recordReceiptPending) error {
+			pending = staged
+			if source == (recordReceiptStore{}) {
+				return nil
+			}
+			// before the entry: on a store that writes one file at a time, a kill between them leaves a file that says
+			// so, with the store it belongs to
+			pending.document.Store = &source
+			pending.document.Prepared = true
+			return self.putDocument(appending.batch, pending.document)
+		}, func() error {
+			pending.document.Prepared = false
+			return self.putDocument(appending.batch, pending.document)
+		})
 	})
 	if err != nil {
 		if pending != nil {
@@ -716,21 +684,67 @@ func (self *RecordReceipts) seal(receiptLog *recordReceiptLog, request *RecordRe
 		}
 		return nil, err
 	}
-	if pending == nil {
-		pending, err = self.pendingOf(sealed, request.Purpose, body.GetObjectIds(), pin)
-	} else {
-		pending.document.Prepared = false
-	}
-	if err == nil {
-		err = self.writeDocument(pending.document)
-	}
-	if err != nil {
-		sealed.Clear()
-		receiptLog.unload()
-		return nil, err
-	}
-	receiptLog.seqPendings[sealed.Seq] = pending
+	receiptLog.seqPendings[pending.sealed.Seq] = pending
 	return pending, nil
+}
+
+// Stages a receipt's entry in logId under sealLock: before is given what it will be, ahead of its journal record, and
+// after runs behind it.
+func (self *RecordReceipts) stage(appending *recordChainAppend, env *RecordSealEnv, logId Id, request *RecordReceiptRequest, body *protocol.ReadBody,
+	before func(pending *recordReceiptPending) error, after func() error) error {
+	auth := self.writer.auth()
+	if !auth.Deposits(logId, self.writer.sidecarId) {
+		return fmt.Errorf("%w: %s", ErrRecordReceiptNotDepositor, logId)
+	}
+	pin := auth.Pin()
+	if pin == nil {
+		return fmt.Errorf("%w: no auth pin to declare", ErrRecordReceiptRefused)
+	}
+	if err := RecordBodyValidate(RecordKindRead, body); err != nil {
+		return fmt.Errorf("%w: %v", ErrRecordReceiptInvalid, err)
+	}
+	tainted := false
+	switch {
+	case request.RunId != nil:
+		tainted = self.writer.runs.RunTainted(*request.RunId)
+	case !request.NoSession:
+		tainted = true
+	}
+	if deposit, ok := recordLogMode(auth, self.writer.sidecarId, logId); ok && !deposit {
+		if err := self.writer.readyLog(logId); err != nil {
+			return err
+		}
+	}
+	env.append = func(logId Id, build func(uint64, [sha256.Size]byte) (*RecordSealedEntry, error)) (*RecordSealedEntry, error) {
+		return appending.stage(logId, func(seq uint64, prev [sha256.Size]byte) (*RecordSealedEntry, error) {
+			entry, err := build(seq, prev)
+			if err != nil {
+				return nil, err
+			}
+			pending, err := self.pendingOf(entry, request.Purpose, body.GetObjectIds(), pin)
+			if err == nil {
+				err = before(pending)
+			}
+			if err != nil {
+				entry.Clear()
+				return nil, err
+			}
+			return entry, nil
+		})
+	}
+	if _, err := RecordSeal(env, &RecordSealArgs{
+		LogId:         logId,
+		Kind:          RecordKindRead,
+		Source:        RecordSourceObserved,
+		AgentSource:   RecordAgentSourceNone,
+		TimeMillis:    self.writer.clock.Now().UnixMilli(),
+		Tainted:       tainted,
+		PolicyVersion: pin.GetVersion(),
+		Body:          body,
+	}); err != nil {
+		return err
+	}
+	return after()
 }
 
 // Sends one pending receipt as its file names it, between its barriers. On evs's commit its file is marked; a
@@ -781,7 +795,7 @@ func (self *RecordReceipts) auditRead(ctx context.Context, receiptLog *recordRec
 		// an EvsShare subject's reads stay between it and the author
 		return nil
 	}
-	deposit, ok := recordLogMode(auth, writer.sidecarId, *teamRecordId)
+	_, ok := recordLogMode(auth, writer.sidecarId, *teamRecordId)
 	pin := auth.Pin()
 	if !ok || pin == nil {
 		return fmt.Errorf("%w: the team record takes nothing from this sidecar", ErrRecordReceiptNotDepositor)
@@ -798,10 +812,9 @@ func (self *RecordReceipts) auditRead(ctx context.Context, receiptLog *recordRec
 		// as the vault's receipt was sealed, by the read's run
 		tainted = header.Header.GetTainted()
 	}
-	sealed, err := func() (*RecordSealedEntry, error) {
-		writer.sealLock.Lock()
-		defer writer.sealLock.Unlock()
-		deposit, ok = recordLogMode(writer.auth(), writer.sidecarId, *teamRecordId)
+	var seq uint64
+	err := writer.appendSealed(func(appending *recordChainAppend, env *RecordSealEnv) ([]recordQueuedEntry, error) {
+		deposit, ok := recordLogMode(writer.auth(), writer.sidecarId, *teamRecordId)
 		if !ok {
 			return nil, ErrRecordReceiptNotDepositor
 		}
@@ -810,10 +823,7 @@ func (self *RecordReceipts) auditRead(ctx context.Context, receiptLog *recordRec
 				return nil, err
 			}
 		}
-		if err := writer.finishCaptureWithLock(); err != nil {
-			return nil, err
-		}
-		sealed, err := RecordSeal(&RecordSealEnv{Chain: writer.chain, Sign: writer.sign, Random: writer.random}, &RecordSealArgs{
+		sealed, err := RecordSeal(env, &RecordSealArgs{
 			LogId:         *teamRecordId,
 			Kind:          RecordKindRead,
 			Source:        RecordSourceObserved,
@@ -826,14 +836,14 @@ func (self *RecordReceipts) auditRead(ctx context.Context, receiptLog *recordRec
 		if err != nil {
 			return nil, err
 		}
-		writer.enqueue(&recordRoute{logId: *teamRecordId, deposit: deposit}, sealed, RecordKindRead)
-		return sealed, nil
-	}()
+		seq = sealed.Seq
+		return []recordQueuedEntry{{route: &recordRoute{logId: *teamRecordId, deposit: deposit}, sealed: sealed, kind: RecordKindRead, rides: RecordKindRead.BodyApart()}}, nil
+	})
 	if err != nil {
 		return err
 	}
 	marked := *pending.document
-	marked.AuditSeq = sealed.Seq
+	marked.AuditSeq = seq
 	if err := self.writeDocument(&marked); err != nil {
 		// the entry is journaled and goes out; a retry of this receipt seals one more, which reports the same read
 		writer.log.Warningf("[record]an audit read's seq was not kept, so a retry files it again: %s", err)
