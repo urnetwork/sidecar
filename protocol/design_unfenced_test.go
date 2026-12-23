@@ -182,6 +182,8 @@ message BridgeRules {
   // QD-2105. Only a matching private SSH consumer reads these optional witnesses.
   repeated BridgeRuleEntry harness_targets = 13;
   repeated BridgeRuleSubject harness_callers = 14;
+  // §17.4: a paired Community device's unclaimed address, where device SSH alone is answered.
+  fixed32 paired_ssh_address = 15;
 }
 message BridgeRuleComputeExit { string exit = 1; repeated BridgeRuleLink links = 2; }
 message BridgeRuleEntry {

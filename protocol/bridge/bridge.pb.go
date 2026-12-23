@@ -980,8 +980,12 @@ type BridgeRules struct {
 	// admitted direct caller for TCP 22 are kept distinct. Absent on an unknown or older reader.
 	HarnessTargets []*BridgeRuleEntry   `protobuf:"bytes,13,rep,name=harness_targets,json=harnessTargets,proto3" json:"harness_targets,omitempty"`
 	HarnessCallers []*BridgeRuleSubject `protobuf:"bytes,14,rep,name=harness_callers,json=harnessCallers,proto3" json:"harness_callers,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// The /32 this Community device states to the devices it is paired with while its ledger holds no address of its own
+	// (§7.9's PairedReach; §17.4), 0 for none. Device SSH alone is answered there: it is none of addresses, so no map,
+	// hosted port, listener or name is reached at it.
+	PairedSshAddress uint32 `protobuf:"fixed32,15,opt,name=paired_ssh_address,json=pairedSshAddress,proto3" json:"paired_ssh_address,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *BridgeRules) Reset() {
@@ -1110,6 +1114,13 @@ func (x *BridgeRules) GetHarnessCallers() []*BridgeRuleSubject {
 		return x.HarnessCallers
 	}
 	return nil
+}
+
+func (x *BridgeRules) GetPairedSshAddress() uint32 {
+	if x != nil {
+		return x.PairedSshAddress
+	}
+	return 0
 }
 
 // The exits one exit selector of the network's compute block resolves to (DESIGN-COMPUTE §16.4's fetch, connect and
@@ -4077,7 +4088,7 @@ const file_protocol_bridge_bridge_proto_rawDesc = "" +
 	"\rdelegation_at\x18\t \x01(\v2\x1a.urnetwork.sidecar.AuthPinR\fdelegationAt\x12\x1d\n" +
 	"\n" +
 	"name_zones\x18\n" +
-	" \x03(\tR\tnameZones\"\x88\a\n" +
+	" \x03(\tR\tnameZones\"\xb6\a\n" +
 	"\vBridgeRules\x129\n" +
 	"\x05block\x18\x01 \x01(\v2#.urnetwork.sidecar.BridgeIpv4PrefixR\x05block\x12J\n" +
 	"\x0eprevious_block\x18\x02 \x01(\v2#.urnetwork.sidecar.BridgeIpv4PrefixR\rpreviousBlock\x12;\n" +
@@ -4093,7 +4104,8 @@ const file_protocol_bridge_bridge_proto_rawDesc = "" +
 	"\x06shares\x18\v \x03(\v2\".urnetwork.sidecar.BridgeRuleShareR\x06shares\x12M\n" +
 	"\rcompute_exits\x18\f \x03(\v2(.urnetwork.sidecar.BridgeRuleComputeExitR\fcomputeExits\x12K\n" +
 	"\x0fharness_targets\x18\r \x03(\v2\".urnetwork.sidecar.BridgeRuleEntryR\x0eharnessTargets\x12M\n" +
-	"\x0fharness_callers\x18\x0e \x03(\v2$.urnetwork.sidecar.BridgeRuleSubjectR\x0eharnessCallers\"d\n" +
+	"\x0fharness_callers\x18\x0e \x03(\v2$.urnetwork.sidecar.BridgeRuleSubjectR\x0eharnessCallers\x12,\n" +
+	"\x12paired_ssh_address\x18\x0f \x01(\aR\x10pairedSshAddress\"d\n" +
 	"\x15BridgeRuleComputeExit\x12\x12\n" +
 	"\x04exit\x18\x01 \x01(\tR\x04exit\x127\n" +
 	"\x05links\x18\x02 \x03(\v2!.urnetwork.sidecar.BridgeRuleLinkR\x05links\"\xc3\x01\n" +
